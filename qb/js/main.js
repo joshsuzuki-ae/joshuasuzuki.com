@@ -96,7 +96,9 @@ function newGame(mode, opts = {}) {
   prefs.diff = app.diffKey;
   savePrefs();
   app.knobs = DIFFICULTIES[app.diffKey];
-  app.game = createGame(mode, app.knobs, { dateKey, ...opts });
+  const quiz = mode === "quiz";
+  app.game = createGame(quiz ? "practice" : mode, app.knobs, { dateKey, ...opts, quiz, analyze: !quiz });
+  app.quizTally = { right: 0, total: 0 };
   app.lastEntry = null;
   closeOverlay();
   buildDots();
@@ -119,6 +121,7 @@ function nextSnap({ huddle = true } = {}) {
   app.paused = false;
   app.lastEntry = null;
   app.recorded = false;
+  app.quiz = null;
   app.routeCache = null;
   setupHuddle(huddle);
   hudCenter.hidden = true;
@@ -233,6 +236,12 @@ function refreshActions() {
     if (app.game.mode === "twoMinute") actions.append(btn("Spike", ["X"], () => doSpike(), "", app.game.drive.down >= 4));
     return;
   }
+  if (app.quiz) {
+    if (!app.quiz.answer) {
+      for (const [fam, label] of QUIZ_CHOICES) actions.append(btn(label, null, () => answerQuiz(fam)));
+    } else actions.append(btn("Next look", ["Space"], () => nextSnap({ huddle: false }), "primary"));
+    return;
+  }
   if (s.phase === "live" || s.phase === "air" || s.phase === "yac") {
     actions.append(receiverButtons(app, (id) => throwTo(id)));
     actions.append(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
@@ -255,12 +264,40 @@ function refreshActions() {
   }
 }
 
+const QUIZ_CHOICES = [["C0", "Cover 0"], ["C1", "Cover 1"], ["C2", "Cover 2 / 2-Man"], ["C3", "Cover 3"], ["C4", "Quarters / Palms"], ["C6", "Cover 6"]];
+
+function answerQuiz(fam) {
+  const s = app.state;
+  let truth = COVERAGES[s.coverageKey].family;
+  if (truth === "FZ") truth = "C3";
+  const right = fam === truth;
+  app.quiz.answer = fam;
+  app.quiz.right = right;
+  app.quizTally.total += 1;
+  if (right) app.quizTally.right += 1;
+  audio[right ? "roar" : "groan"](0.3);
+  refreshAll();
+}
+
 function refreshStrip() {
   clear(strip);
   const s = app.state;
   if (!s) return;
   let main = "";
   let sub = "";
+  if (app.quiz) {
+    const q = app.quiz;
+    if (!q.answer) {
+      main = "Freeze. The rotation is done: what coverage is it?";
+      sub = "Count the deep safeties now, check the corners' depth and eyes, and look for anyone traveling with a receiver.";
+    } else {
+      main = `${q.right ? "Right" : "Not quite"}: ${COVERAGES[s.coverageKey].name}. ${COVERAGES[s.coverageKey].blurb}`;
+      sub = `${app.quizTally.right}/${app.quizTally.total} correct.${s.disguised ? ` They showed ${shellLabel(s.shownShell).toLowerCase()} pre-snap.` : ""}`;
+    }
+    strip.append(h("div", { text: main }));
+    if (sub) strip.append(h("small", { text: sub }));
+    return;
+  }
   if (s.phase === "presnap") {
     if (app.huddle && app.recall && app.recall.hidden) {
       main = "Relay the call to the huddle, word by word.";
@@ -704,10 +741,28 @@ canvas.addEventListener("pointermove", (ev) => {
   app.hoverId = over ? over.id : null;
 });
 
+// Touch: press on or near your QB and drag to move him in the pocket.
+const touchStick = { id: null, x0: 0, y0: 0, dx: 0, dy: 0 };
+function touchMove() {
+  if (touchStick.id === null) return {};
+  const l = Math.hypot(touchStick.dx, touchStick.dy);
+  if (l < 12) return { x: 0, y: 0 };
+  return { x: touchStick.dx / l, y: -touchStick.dy / l, sprint: l > 70 };
+}
+
 canvas.addEventListener("pointerdown", (ev) => {
   const s = app.state;
   if (!s || app.paused) return;
   closeMenu();
+  if (s.phase === "live" && ev.pointerType !== "mouse") {
+    const r = canvas.getBoundingClientRect();
+    const qp = project(app.cam, s.qb.x, s.qb.y, 1);
+    if (qp && Math.hypot(ev.clientX - r.left - qp.x, ev.clientY - r.top - qp.y) < Math.max(48, qp.scale * 2)) {
+      Object.assign(touchStick, { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, dx: 0, dy: 0 });
+      canvas.setPointerCapture(ev.pointerId);
+      return;
+    }
+  }
   if (s.phase === "live") {
     const g = groundAt(ev);
     if (!g) return;
@@ -723,7 +778,17 @@ canvas.addEventListener("pointerdown", (ev) => {
   }
 });
 
+canvas.addEventListener("pointermove", (ev) => {
+  if (ev.pointerId !== touchStick.id) return;
+  touchStick.dx = ev.clientX - touchStick.x0;
+  touchStick.dy = ev.clientY - touchStick.y0;
+});
+
 canvas.addEventListener("pointerup", (ev) => {
+  if (ev.pointerId === touchStick.id) {
+    touchStick.id = null;
+    return;
+  }
   const s = app.state;
   if (!s || !app.throwArm || s.phase !== "live") {
     app.throwArm = null;
@@ -809,6 +874,12 @@ window.addEventListener("keydown", (ev) => {
   const s = app.state;
   if (!s) return;
   if (code === "Space") ev.preventDefault();
+  if (app.quiz) {
+    if (code === "Space" && app.quiz.answer) nextSnap({ huddle: false });
+    const idx = ["Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit6"].indexOf(code);
+    if (idx >= 0 && !app.quiz.answer) answerQuiz(QUIZ_CHOICES[idx][0]);
+    return;
+  }
   if (code === "KeyV") return toggleView();
   if (code === "Slash" || ev.key === "?") return showHelp();
   if (code === "Escape") return showMenu();
@@ -931,7 +1002,8 @@ function showMenu() {
     { class: "choices" },
     h("button", { class: "choice", type: "button", onclick: () => newGame("daily", { diff }) }, h("strong", { text: `Daily Five · No. ${dailyNumber(dateKey)}` }), h("small", { text: today ? `Played: ${today.score} pts, rating ${today.rating.toFixed(1)}. Replays don't count.` : "Five snaps, same for everyone today. Graded out of 200 each." })),
     h("button", { class: "choice", type: "button", onclick: () => newGame("twoMinute", { diff, need: "TD" }) }, h("strong", { text: "Two-Minute Drill" }), h("small", { text: "Own 25, 2:00, three timeouts, down 4. Spike, hurry, get out of bounds." })),
-    h("button", { class: "choice", type: "button", onclick: () => newGame("quick", { diff }) }, h("strong", { text: "Quick Reps" }), h("small", { text: "Endless drive. Real downs and distance, situational defenses." }))
+    h("button", { class: "choice", type: "button", onclick: () => newGame("quick", { diff }) }, h("strong", { text: "Quick Reps" }), h("small", { text: "Endless drive. Real downs and distance, situational defenses." })),
+    h("button", { class: "choice", type: "button", onclick: () => newGame("quiz", { diff }) }, h("strong", { text: "Coverage ID drill" }), h("small", { text: "Snap, watch the rotation, freeze, and name the coverage. Keys 0-6." }))
   );
   const huddleSel = h(
     "select",
@@ -993,6 +1065,9 @@ function showHelp() {
         "K kills to Play 2, usually a man-beater for a zone-beater. Click a defender to declare him the Mike: the line slides to him. Click a receiver for a hot route, or keep a back in to block.",
         "A red ring is a rusher your protection can't block. He's yours: throw hot (the flame) before he gets there.",
         "H is a hard count. It can draw them offside or make blitzers flinch, and on the road it can make your own line jump.",
+        "The call ends with the snap count. Each Space is a \"hut\": on two, the ball comes on the second one. Loud road games use a silent count (one Space, no hard counts).",
+        "P is max protect: backs and tight ends stay in. It's great against a real blitz and costs you against a sim pressure.",
+        "Harder levels can lose the radio at 15 seconds: no protection call, no kill, no tip. In the menu you can switch the huddle to a recall challenge (relay the call word by word) or a wristband lookup.",
       ].map((t) => h("li", { text: t }))),
       h("h2", { text: "3. After the snap" }),
       h("ul", {}, [
@@ -1002,6 +1077,8 @@ function showHelp() {
         "W climbs the pocket (edge rushers run past you), A/D slides, S drifts back (don't: the edge gets a shorter path). Hold Shift to escape and scramble; receivers run the scramble drill.",
         "Outside the tackle box, T throws it away legally. Inside it, under pressure with nobody near, it's intentional grounding.",
       ].map((t) => h("li", { text: t }))),
+      h("h2", { text: "After the play" }),
+      h("p", { text: "The grade card shows the perfect throw for that snap and an Every throw table, both found by simulating every read. R runs the teach tape, which stops on the moments that decided the play. The Coverage ID drill freezes after the rotation so you can practice naming it." }),
       h("h2", { text: "Scoring" }),
       h("p", { text: "Each snap is graded out of 200: outcome (yards against the sticks), decision (how open your man was versus the best one), timing (on the beat), placement (away from leverage), plus pre-snap bonuses. A pick is −40. Your day also gets a passer rating." }),
       h("button", { class: "btn primary", type: "button", text: app.game ? "Back to the game" : "Pick a mode", onclick: () => (app.game ? (closeOverlay(), (app.paused = wasPaused && false)) : showMenu()) })
@@ -1087,7 +1164,12 @@ function frame(now) {
       finishSnap();
     } else if (s.phase !== "dead") {
       acc += dtReal;
-      if (s.phase === "live") command(s, { type: "move", ...moveVector() });
+      if (s.phase === "live") command(s, { type: "move", ...moveVector(), ...touchMove() });
+      if (app.game.options.quiz && !app.quiz && s.phase === "live" && s.t >= (s.confirmT || 0.4) + 0.35) {
+        app.quiz = { asked: true };
+        app.paused = true;
+        refreshAll();
+      }
       while (acc >= DT) {
         step(s, DT);
         acc -= DT;
@@ -1121,7 +1203,7 @@ function frame(now) {
       keyDefender: presnap && aids.keyRing ? keyDefender(s) : null,
       showFree: !app.huddle && !s.headsetCut,
       defLabels: app.cam.mode === "all22" || aids.coverageHint,
-      reveal: s.phase === "dead",
+      reveal: s.phase === "dead" || !!(app.quiz && app.quiz.answer),
       tele: app.replay ? app.replay.tele : null,
     };
     if (app.replay) s.ball.state = s._replayBallAir ? "air" : "carried";

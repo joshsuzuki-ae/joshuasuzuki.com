@@ -133,7 +133,7 @@ export function gradeSnap(state) {
     }
     parts.decision = Math.round(dec);
     if (tgt && top.id !== tgt.id && top.open - tOpen > 0.35) notes.push(`${state.byId[top.id].label} was the open man at release.`);
-    if (ti.stare > 0.8 && ["C2", "C3", "C4", "C6", "FZ"].includes(family)) notes.push("You stared him down. Zone defenders read your eyes and drifted to the throw.");
+    if (ti.stare > 0.8 && r.kind !== "complete" && ["C2", "C3", "C4", "C6", "FZ"].includes(family)) notes.push("You stared him down. Zone defenders read your eyes and drifted to the throw.");
     if (ti.lookedOff && r.kind === "complete") notes.push("You looked one way and threw the other. That's how you move a safety.");
   } else if (ti && ti.throwaway) {
     parts.decision = state.pressure.level === "clean" ? 15 : 35;

@@ -1,4 +1,6 @@
-import { CENTER_X } from "../sim/field.js";
+import { CENTER_X, FIELD_WIDTH } from "../sim/field.js";
+
+const FIELD_HALF = FIELD_WIDTH / 2;
 
 // A pinhole camera over the field. World: x across, y downfield, z up (yards).
 export function createCamera() {
@@ -56,11 +58,16 @@ export function cameraGoal(cam, state, aspect) {
   if (cam.mode === "all22") {
     return { x: CENTER_X, y: los - (narrow ? 34 : 26), z: narrow ? 46 : 34, lx: CENTER_X, ly: los + (narrow ? 12 : 10), lz: 0, fov: narrow ? 58 : 46 };
   }
-  let fx = CENTER_X + (state.ballX - CENTER_X) * 0.55;
-  let back = narrow ? 19 : 15;
-  let height = narrow ? 15 : 11.5;
+  // Back the camera off until both sidelines at the line are in frame (with a
+  // little margin), so the corners are always readable.
+  const fov = narrow ? 62 : 46;
+  const tanH = Math.tan((fov * Math.PI) / 360) * aspect;
+  const need = (FIELD_HALF + 2) / tanH;
+  const elev = 0.62; // camera pitch ~32 degrees
+  let back = need * Math.cos(elev) * 0.92;
+  let height = need * Math.sin(elev) * 0.92;
+  let fx = CENTER_X + (state.ballX - CENTER_X) * 0.25;
   let look = los + (narrow ? 15 : 13);
-  const fov = narrow ? 64 : 50;
   if (state.phase === "air" && state.ball && state.ball.target) {
     const deep = state.ball.target.y - los;
     if (deep > 18) {
@@ -74,13 +81,12 @@ export function cameraGoal(cam, state, aspect) {
     const ahead = c.y - los;
     if (ahead > 8) {
       look = c.y + 8;
-      back = 15 + (ahead > 0 ? 0 : 0);
-      return { x: CENTER_X + (c.x - CENTER_X) * 0.5, y: c.y - back - 4, z: height + 2, lx: CENTER_X + (c.x - CENTER_X) * 0.6, ly: look, lz: 0, fov };
+      return { x: CENTER_X + (c.x - CENTER_X) * 0.4, y: c.y - back * 0.8, z: height * 0.85, lx: CENTER_X + (c.x - CENTER_X) * 0.5, ly: look, lz: 0, fov };
     }
   }
   if (state.qbRunner) {
     const q = state.qb;
-    return { x: CENTER_X + (q.x - CENTER_X) * 0.5, y: q.y - back, z: height, lx: q.x, ly: q.y + 12, lz: 0, fov };
+    return { x: CENTER_X + (q.x - CENTER_X) * 0.4, y: q.y - back * 0.85, z: height * 0.9, lx: q.x, ly: q.y + 12, lz: 0, fov };
   }
   return { x: fx, y: los - back, z: height, lx: fx, ly: look, lz: 0, fov };
 }
