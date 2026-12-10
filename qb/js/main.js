@@ -230,7 +230,7 @@ function nextSnap() {
   const noise = game.knobs.crowdNoise ?? 0;
   events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, lateClose: lateClose(app.scenario), offenseHome: !game.road, noise, phase: "presnap" });
   startCall(false);
-  easeCamera(app.cam, camGoal(app.state), 0, true);
+  easeCamera(app.cam, camGoal(app.state, app.huddle), 0, true);
   refreshAll();
 }
 
@@ -1413,9 +1413,14 @@ function showSummary() {
 
 // ---------------------------------------------------------------- loop
 
-// The huddle plays out in the same wide broadcast angle as the snap.
-function camGoal(state) {
-  return cameraGoal(app.cam, state, app.W / app.H, !!app.replay);
+// The camera frames the action (the huddle, the formation, the routes, the
+// ball); figures draw beyond true size so they read at a glance.
+function figScale() {
+  return app.cam.mode === "all22" ? 1 : app.W < 600 ? 1.6 : 1.25;
+}
+
+function camGoal(state, huddle = false) {
+  return cameraGoal(app.cam, state, app.W / app.H, !!app.replay, { huddle, figScale: figScale() });
 }
 
 function huddleCenter(state) {
@@ -1615,7 +1620,7 @@ function frame(now) {
     // During the teach tape, frame the replayed moment, not the final whistle.
     const camState = app.replay ? { ...s, phase: s._replayBallAir ? "air" : "live", carrier: null, qbRunner: false } : s;
     const huddleK = s === app.state && app.flow && s.phase === "presnap" ? lineProgress(app.flow) : 1;
-    easeCamera(app.cam, camGoal(camState), dtReal);
+    easeCamera(app.cam, camGoal(camState, huddleK < 1), dtReal);
     const aids = app.aids || KNOBS.readAids;
     const presnap = s.phase === "presnap";
     const view = {
@@ -1638,7 +1643,7 @@ function frame(now) {
       quality,
       theme: app.theme,
       replay: !!app.replay,
-      figScale: app.W < 600 && app.cam.mode !== "all22" ? 1.35 : 1,
+      figScale: figScale(),
     };
     if (app.replay) s.ball.state = s._replayBallAir ? "air" : "carried";
     const saved = huddleK < 1 ? placeHuddle(s, huddleK) : null;

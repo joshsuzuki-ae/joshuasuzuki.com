@@ -420,7 +420,7 @@ export function render(ctx, cam, state, view, W, H, now) {
     if (alpha < 1) ctx.globalAlpha = 1;
     if (res) heads.set(p.id, res);
   }
-  drawBall(ctx, cam, state);
+  drawBall(ctx, cam, state, view.figScale || 1);
 
   // Labels above heads, nearest first so the closest players keep their spot.
   const placed = [];
@@ -562,7 +562,12 @@ function shortRole(r) {
   return { LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", LCB: "CB", RCB: "CB", NB: "NB", FS: "FS", SS: "SS", MIKE: "M", WILL: "W", SAM: "S", DIME: "DB" }[r] || r;
 }
 
-function drawBall(ctx, cam, state) {
+// The ball's recent flight, for the trail.
+const trail = { key: null, pts: [] };
+
+// The ball drawn larger than life with a white outline, a ground shadow and
+// a flight trail, so it can be followed at a glance.
+function drawBall(ctx, cam, state, figScale = 1) {
   const b = state.ball;
   let x;
   let y;
@@ -576,38 +581,55 @@ function drawBall(ctx, cam, state) {
     if (!holder) return;
     ({ x, y, z } = holdPoint(holder, state));
   }
+  if (trail.key !== state.byId || b.state !== "air") {
+    trail.key = state.byId;
+    trail.pts = [];
+  }
   if (b.state === "dead" && state.result && state.result.kind !== "incomplete") return;
   const g = P(cam, x, y, 0);
   const p = P(cam, x, y, Math.max(0.1, z));
   if (!g || !p) return;
+  const r = Math.max(3.2, p.scale * 0.14 * figScale);
   if (b.state === "air") {
-    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    const last = trail.pts[trail.pts.length - 1];
+    if (!last || Math.hypot(last.x - x, last.y - y) > 0.3) trail.pts.push({ x, y, z });
+    if (trail.pts.length > 16) trail.pts.shift();
+    const proj = trail.pts.map((q) => P(cam, q.x, q.y, Math.max(0.1, q.z))).filter(Boolean);
+    if (proj.length > 1) {
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "rgba(255,255,255,0.5)";
+      ctx.lineWidth = r * 0.9;
+      ctx.beginPath();
+      proj.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
     ctx.beginPath();
-    ctx.ellipse(g.x, g.y, Math.max(2, p.scale * 0.18), Math.max(1, p.scale * 0.07), 0, 0, Math.PI * 2);
+    ctx.ellipse(g.x, g.y, r * 1.5, r * 0.6, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  const r = Math.max(2.2, p.scale * 0.1);
   let ang = -0.4;
   if (b.state === "air") {
     const ahead = P(cam, b.target.x, b.target.y, 1);
     if (ahead) ang = Math.atan2(ahead.y - p.y, ahead.x - p.x);
   }
-  ctx.fillStyle = "#6e3514";
+  ctx.fillStyle = "#7a3b16";
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = Math.max(1.5, r * 0.3);
   ctx.beginPath();
   ctx.ellipse(p.x, p.y, r * 1.7, r, ang, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.fill();
-  ctx.fillStyle = "rgba(255,210,170,0.35)";
+  ctx.strokeStyle = "rgba(255,255,255,0.9)";
+  ctx.lineWidth = Math.max(1, r * 0.22);
   ctx.beginPath();
-  ctx.ellipse(p.x - Math.sin(ang) * r * 0.3, p.y - r * 0.35, r * 1.1, r * 0.4, ang, 0, Math.PI * 2);
-  ctx.fill();
-  if (r > 3) {
-    ctx.strokeStyle = "rgba(255,255,255,0.9)";
-    ctx.lineWidth = Math.max(0.8, r * 0.22);
-    ctx.beginPath();
-    ctx.moveTo(p.x - Math.cos(ang) * r * 0.55, p.y - Math.sin(ang) * r * 0.55 - r * 0.25);
-    ctx.lineTo(p.x + Math.cos(ang) * r * 0.55, p.y + Math.sin(ang) * r * 0.55 - r * 0.25);
-    ctx.stroke();
-  }
+  ctx.moveTo(p.x - Math.cos(ang) * r * 0.55, p.y - Math.sin(ang) * r * 0.55);
+  ctx.lineTo(p.x + Math.cos(ang) * r * 0.55, p.y + Math.sin(ang) * r * 0.55);
+  ctx.stroke();
 }
 
 function drawPressure(ctx, cam, state, W, H) {

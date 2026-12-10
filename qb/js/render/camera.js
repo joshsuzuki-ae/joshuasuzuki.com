@@ -1,6 +1,5 @@
 import { CENTER_X, FIELD_WIDTH } from "../sim/field.js";
-
-const FIELD_HALF = FIELD_WIDTH / 2;
+import { predictRoute } from "../sim/engine.js";
 
 // A pinhole camera over the field. World: x across, y downfield, z up (yards).
 export function createCamera() {
@@ -54,49 +53,151 @@ export function unproject(cam, sx, sy) {
 // Where the camera wants to be for this moment of the play. Every angle looks
 // straight downfield (no yaw), like a broadcast camera behind the offense; the
 // field renderer depends on that to draw the turf in horizontal strips.
-// `replay` is the lower, tighter SkyCam used for replays.
-export function cameraGoal(cam, state, aspect, replay = false) {
+//
+// The camera frames the action, not the field: the huddle and the defense,
+// then the formation and the defense, then as far as the routes reach, the
+// ball's flight and the catch, then the ball carrier. It comes as close as it
+// can while every player in the shot (feet and helmet) stays inside the safe
+// area of the screen. `replay` is the lower SkyCam used for replays;
+// `opts.huddle` frames the huddle; `opts.figScale` is how much the figures
+// are drawn beyond true size.
+export function cameraGoal(cam, state, aspect, replay = false, opts = {}) {
   const los = state.los;
   const narrow = aspect < 1.1;
   if (cam.mode === "all22") {
     // Film view: high above, looking nearly straight down at the whole play.
     return { x: CENTER_X, y: los - (narrow ? 22 : 16), z: narrow ? 88 : 66, lx: CENTER_X, ly: los + 10, lz: 0, fov: narrow ? 50 : 46 };
   }
-  // Back the camera off until both sidelines at the line are in frame (with a
-  // little margin), so the corners are always readable.
-  const fov = narrow ? 62 : 46;
-  const tanH = Math.tan((fov * Math.PI) / 360) * aspect;
-  const need = (FIELD_HALF + 2) / tanH;
-  // Portrait screens can't fit the width from behind, so go higher and steeper.
-  const elev = replay ? (narrow ? 0.78 : 0.44) : narrow ? 0.95 : 0.58;
-  const reach = replay ? (narrow ? 0.7 : 0.8) : narrow ? 0.78 : 0.92;
-  let back = need * Math.cos(elev) * reach;
-  let height = need * Math.sin(elev) * reach;
-  let fx = CENTER_X + (state.ballX - CENTER_X) * 0.25;
-  let look = los + (narrow ? 12 : 13);
-  if (state.phase === "air" && state.ball && state.ball.target) {
-    const deep = state.ball.target.y - los;
-    if (deep > 18) {
-      look = los + 13 + (deep - 18) * 0.7;
-      back -= Math.min(6, (deep - 18) * 0.3);
-    }
-    fx = CENTER_X + (state.ball.target.x - CENTER_X) * 0.4;
+  const fov = narrow ? 58 : 44;
+  const elev = replay ? (narrow ? 0.66 : 0.42) : narrow ? 0.78 : 0.56;
+  const pts = framePoints(state, !!opts.huddle);
+  // The call card covers the bottom of the screen during the huddle.
+  const safe = opts.huddle ? HUDDLE_SAFE : SAFE;
+  return fitShot(pts, aspect, fov, elev, (opts.figScale || 1) * 2.1, narrow ? 22 : 18, safe);
+}
+
+const frames = new WeakMap();
+const near = (list, x, y, r) => list.filter((p) => Math.hypot(p.x - x, p.y - y) < r);
+
+// What has to be in the shot.
+function framePoints(state, huddle) {
+  const all = [...state.offense, ...state.defense];
+  const at = (list) => list.map((p) => [p.x, p.y]);
+  if (huddle) {
+    const hx = state.ballX;
+    const hy = state.los - 9;
+    return [[hx - 3.5, hy - 2.5], [hx + 3.5, hy + 2.5], ...at(state.defense)];
   }
-  if ((state.phase === "yac" || state.phase === "dead") && state.carrier) {
+  if (state.phase === "presnap") return at(all);
+  const b = state.ball;
+  if (state.qbRunner && state.phase !== "dead") return at(near(all, state.qb.x, state.qb.y, 9)).concat([[state.qb.x, state.qb.y + 6]]);
+  if (state.carrier && (state.phase === "yac" || state.phase === "dead")) {
     const c = state.byId[state.carrier];
-    const ahead = c.y - los;
-    if (ahead > 8) {
-      look = c.y + 8;
-      const cx = CENTER_X + (c.x - CENTER_X) * 0.45;
-      return { x: cx, y: c.y - back * 0.8, z: height * 0.85, lx: cx, ly: look, lz: 0, fov };
+    return at(near(all, c.x, c.y, 9)).concat([[c.x, c.y + 5]]);
+  }
+  if ((state.phase === "air" || state.phase === "dead") && b && b.target && state.throwInfo && !state.throwInfo.throwaway) {
+    // Follow the ball to the catch point: the ball, the target and whoever
+    // is around him.
+    const t = b.target;
+    const pts = at(near(all, t.x, t.y, 7)).concat([[t.x, t.y]]);
+    if (state.phase === "air" && b.x !== undefined) pts.push([b.x, b.y]);
+    return pts;
+  }
+  if (state.phase === "live" || state.phase === "air") {
+    // As far as the routes reach in the next couple of seconds, plus the
+    // defense and the QB's drop; held steady for the play so the shot is calm.
+    let f = frames.get(state.byId);
+    if (!f) {
+      const dropY = state.los - (state.drop ? state.drop.setDepth : 7);
+      f = [[state.qb.x, dropY - 1], ...at(state.defense)];
+      for (const r of state.receivers.length ? state.receivers : state.offense.filter((o) => o.readNum)) {
+        const q = predictRoute(r, 2.2, state);
+        f.push([r.x, r.y], [q.x, q.y]);
+      }
+      frames.set(state.byId, f);
     }
+    return f;
   }
-  if (state.qbRunner) {
-    const q = state.qb;
-    const qx = CENTER_X + (q.x - CENTER_X) * 0.5;
-    return { x: qx, y: q.y - back * 0.85, z: height * 0.9, lx: qx, ly: q.y + 12, lz: 0, fov };
+  return at(all);
+}
+
+const shot = createCamera();
+const SAFE = { left: 0.05, right: 0.95, top: 0.19, bottom: 0.87 };
+const HUDDLE_SAFE = { ...SAFE, bottom: 0.64 };
+
+// The closest camera, at this pitch, that keeps every point (feet on the
+// turf, helmet `headZ` above) inside the safe area.
+function fitShot(pts, aspect, fov, elev, headZ, minD, SAFE) {
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (const [x, y] of pts) {
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
   }
-  return { x: fx, y: los - back, z: height, lx: fx, ly: look, lz: 0, fov };
+  const cx = Math.max(4, Math.min(FIELD_WIDTH - 4, (x0 + x1) / 2));
+  let ly = (y0 + y1) / 2;
+  const cosE = Math.cos(elev);
+  const sinE = Math.sin(elev);
+  const place = (D) => {
+    shot.x = cx;
+    shot.lx = cx;
+    shot.y = ly - D * cosE;
+    shot.z = D * sinE;
+    shot.ly = ly;
+    shot.lz = 0;
+    shot.fov = fov;
+    updateBasis(shot, aspect, 1);
+  };
+  // Extents of the points on screen, or null if any falls behind the camera.
+  const extent = () => {
+    let a = Infinity;
+    let b = -Infinity;
+    let top = Infinity;
+    let bottom = -Infinity;
+    for (const [x, y] of pts) {
+      const g = project(shot, x, y, 0);
+      const t = project(shot, x, y, headZ);
+      if (!g || !t) return null;
+      a = Math.min(a, g.x, t.x);
+      b = Math.max(b, g.x, t.x);
+      top = Math.min(top, t.y);
+      bottom = Math.max(bottom, g.y);
+    }
+    return { a, b, top, bottom };
+  };
+  const fits = (D) => {
+    place(D);
+    const e = extent();
+    return e && e.a >= SAFE.left * aspect && e.b <= SAFE.right * aspect && e.top >= SAFE.top && e.bottom <= SAFE.bottom;
+  };
+  let D = 110;
+  for (let pass = 0; pass < 3; pass++) {
+    let lo = minD;
+    let hi = 110;
+    if (fits(lo)) hi = lo;
+    else
+      for (let i = 0; i < 14; i++) {
+        const mid = (lo + hi) / 2;
+        if (fits(mid)) hi = mid;
+        else lo = mid;
+      }
+    D = hi;
+    // Center the shot vertically in the safe area, then fit again.
+    place(D);
+    const e = extent();
+    if (!e) break;
+    const off = (e.top + e.bottom) / 2 - (SAFE.top + SAFE.bottom) / 2;
+    if (Math.abs(off) < 0.01) break;
+    const g = unproject(shot, aspect / 2, 0.5 + off);
+    if (!g) break;
+    ly = g.y;
+  }
+  place(D);
+  return { x: shot.x, y: shot.y, z: shot.z, lx: shot.lx, ly: shot.ly, lz: 0, fov };
 }
 
 export function easeCamera(cam, goal, dt, snap = false) {

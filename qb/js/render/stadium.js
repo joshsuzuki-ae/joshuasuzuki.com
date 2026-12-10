@@ -111,10 +111,10 @@ function paintCrowd(theme, light, cheer, seed) {
       }
     }
   }
-  // A wash over the seats so the crowd reads as a soft mass of team color
-  // rather than speckle.
-  g.fillStyle = mix(home.primary, light.structure, 0.55);
-  g.globalAlpha = 0.6;
+  // A wash over the seats so the crowd reads as a soft, darker mass of team
+  // color that frames the play instead of competing with it.
+  g.fillStyle = mix(mix(home.primary, light.structure, 0.6), "#000000", 0.25);
+  g.globalAlpha = 0.78;
   g.fillRect(0, ROWS.upper[0], w, ROWS.upper[1] - ROWS.upper[0]);
   g.fillRect(0, ROWS.lower[0], w, ROWS.lower[1] - ROWS.lower[0]);
   g.globalAlpha = 1;
@@ -239,8 +239,8 @@ export function buildStadium(theme) {
   const people = [];
   const r = rand(77);
   for (const side of [-1, 1]) {
-    for (let i = 0; i < 14; i++) {
-      const coach = i < 2;
+    for (let i = 0; i < 8; i++) {
+      const coach = i < 1;
       const y = coach ? 40 + r() * 20 : 33 + r() * 34;
       const off = coach ? 2.8 + r() * 0.6 : 3.6 + r() * 4.2;
       people.push({ side, y, x: side < 0 ? -off : FIELD_WIDTH + off, kind: coach ? 3 : (r() * 3) | 0 });
