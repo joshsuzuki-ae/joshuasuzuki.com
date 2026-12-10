@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="robots" content="noindex" />
+    <title>QB1: first person (prototype)</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0f1a" />
+    <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
+    <link rel="stylesheet" href="/qb/styles.css?v=2" />
+    <link rel="stylesheet" href="/qb/fp/fp.css?v=1" />
+    <link rel="modulepreload" href="/qb/fp/js/main.js?v=1" />
+    <link rel="modulepreload" href="/qb/fp/js/renderer.js" />
+    <link rel="modulepreload" href="/qb/fp/js/shaders.js" />
+    <link rel="modulepreload" href="/qb/fp/js/figures.js" />
+    <link rel="modulepreload" href="/qb/fp/js/world.js" />
+    <link rel="modulepreload" href="/qb/fp/js/view.js" />
+    <link rel="modulepreload" href="/qb/fp/js/gl.js" />
+    <link rel="modulepreload" href="/qb/fp/js/mat.js" />
+    <link rel="modulepreload" href="/qb/fp/js/perf.js" />
+    <link rel="modulepreload" href="/qb/js/sim/engine.js" />
+    <link rel="modulepreload" href="/qb/js/sim/game.js" />
+    <link rel="modulepreload" href="/qb/js/sim/offense.js" />
+    <link rel="modulepreload" href="/qb/js/sim/defense.js" />
+    <link rel="modulepreload" href="/qb/js/sim/coverage.js" />
+    <link rel="modulepreload" href="/qb/js/sim/rush.js" />
+    <link rel="modulepreload" href="/qb/js/sim/ball.js" />
+    <link rel="modulepreload" href="/qb/js/sim/routes.js" />
+    <link rel="modulepreload" href="/qb/js/sim/players.js" />
+    <link rel="modulepreload" href="/qb/js/sim/grading.js" />
+    <link rel="modulepreload" href="/qb/js/sim/oracle.js" />
+  </head>
+  <body class="fp">
+    <div class="fp-stage" data-stage>
+      <canvas data-canvas aria-label="The field from the quarterback's eyes"></canvas>
+
+      <header class="fp-top">
+        <a class="brand" href="/qb/" data-brand-link>
+          <span class="brand-mark" aria-hidden="true" data-brand-mark>1</span>
+          <span class="brand-name" data-brand-name>QB1</span>
+        </a>
+        <span class="fp-tag">First person · prototype</span>
+        <div class="progress" data-dots aria-label="Snaps"></div>
+        <div class="top-actions">
+          <span class="rating" data-rating hidden><b data-rating-val>0.0</b> rating</span>
+          <button class="icon-btn" type="button" data-sound aria-label="Sound">Sound</button>
+          <button class="icon-btn" type="button" data-cam title="Helmet or film camera (V)">Film cam</button>
+          <button class="icon-btn" type="button" data-menu>Menu</button>
+        </div>
+      </header>
+
+      <div class="scorebug" data-hud-tl></div>
+      <div class="clockbug" data-hud-tr></div>
+      <div class="banner" data-hud-center hidden></div>
+      <div class="toast" data-bark hidden></div>
+      <div class="fp-reticle" data-reticle hidden aria-hidden="true"></div>
+      <div class="fp-focus" data-focus hidden aria-live="off"></div>
+      <div class="radio" data-radio hidden aria-live="polite">
+        <span class="radio-src"><span class="radio-dot" aria-hidden="true"></span><span data-radio-meta>Coordinator</span></span>
+        <p class="radio-text" data-radio-text></p>
+      </div>
+      <div class="lower-third" data-lower hidden></div>
+      <div class="rhythm" data-rhythm hidden>
+        <div class="rhythm-track" data-rhythm-track></div>
+        <div class="rhythm-now" data-rhythm-now></div>
+      </div>
+      <aside class="fp-side" data-panel hidden></aside>
+      <div class="fp-bottom">
+        <p class="hint" data-strip aria-live="polite"></p>
+        <div class="dock" data-actions></div>
+        <p class="keyline" data-keyline></p>
+      </div>
+      <pre class="fp-perf" data-perf hidden></pre>
+    </div>
+
+    <div class="overlay" data-overlay hidden></div>
+
+    <script type="module" src="/qb/fp/js/main.js?v=1"></script>
+  </body>
+</html>
