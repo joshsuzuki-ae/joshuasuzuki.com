@@ -1419,8 +1419,11 @@ function figScale() {
   return app.cam.mode === "all22" ? 1 : app.W < 600 ? 1.6 : 1.25;
 }
 
+// In the huddle the shot keeps every player above the caption card (the
+// coach's call, then the QB's relay).
 function camGoal(state, huddle = false) {
-  return cameraGoal(app.cam, state, app.W / app.H, !!app.replay, { huddle, figScale: figScale() });
+  const cardTop = huddle && !radio.hidden && app.H ? radio.offsetTop / app.H : 1;
+  return cameraGoal(app.cam, state, app.W / app.H, !!app.replay, { huddle, figScale: figScale(), cardTop });
 }
 
 function huddleCenter(state) {

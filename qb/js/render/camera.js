@@ -71,12 +71,24 @@ export function cameraGoal(cam, state, aspect, replay = false, opts = {}) {
   const fov = narrow ? 58 : 44;
   const elev = replay ? (narrow ? 0.66 : 0.42) : narrow ? 0.78 : 0.56;
   const pts = framePoints(state, !!opts.huddle);
-  // The call card covers the bottom of the screen during the huddle.
-  const safe = opts.huddle ? HUDDLE_SAFE : SAFE;
-  return fitShot(pts, aspect, fov, elev, (opts.figScale || 1) * 2.1, narrow ? 22 : 18, safe);
+  // The caption card covers the bottom of the screen during the huddle:
+  // `opts.cardTop` is its top edge as a fraction of the screen height.
+  const safe = opts.huddle ? { ...SAFE, bottom: Math.max(0.45, Math.min(SAFE.bottom, Math.floor(((opts.cardTop ?? 1) - 0.05) * 20) / 20)) } : SAFE;
+  // Most shots hold still (huddle, line, the pocket): solve only when what
+  // has to be in the shot, or the screen, changes.
+  let key = `${aspect.toFixed(3)}|${fov}|${elev}|${opts.figScale}|${safe.bottom.toFixed(3)}`;
+  for (const [x, y] of pts) key += `|${Math.round(x * 4)},${Math.round(y * 4)}`;
+  if (key !== solved.key) {
+    solved.key = key;
+    solved.goal = fitShot(pts, aspect, fov, elev, (opts.figScale || 1) * 2.1, narrow ? 22 : 18, safe);
+  }
+  return solved.goal;
 }
 
+const solved = { key: "", goal: null };
+
 const frames = new WeakMap();
+const lines = new WeakMap();
 const near = (list, x, y, r) => list.filter((p) => Math.hypot(p.x - x, p.y - y) < r);
 
 // What has to be in the shot.
@@ -88,7 +100,19 @@ function framePoints(state, huddle) {
     const hy = state.los - 9;
     return [[hx - 3.5, hy - 2.5], [hx + 3.5, hy + 2.5], ...at(state.defense)];
   }
-  if (state.phase === "presnap") return at(all);
+  if (state.phase === "presnap") {
+    // Framed from the alignment, with room for shifts and motion, and held
+    // so pre-snap movement doesn't keep nudging the shot.
+    let f = lines.get(state.byId);
+    if (!f) {
+      f = at(all);
+      const xs = f.map((p) => p[0]);
+      const y = state.los;
+      f.push([Math.min(...xs) - 2, y], [Math.max(...xs) + 2, y]);
+      lines.set(state.byId, f);
+    }
+    return f;
+  }
   const b = state.ball;
   if (state.qbRunner && state.phase !== "dead") return at(near(all, state.qb.x, state.qb.y, 9)).concat([[state.qb.x, state.qb.y + 6]]);
   if (state.carrier && (state.phase === "yac" || state.phase === "dead")) {
@@ -123,7 +147,6 @@ function framePoints(state, huddle) {
 
 const shot = createCamera();
 const SAFE = { left: 0.05, right: 0.95, top: 0.19, bottom: 0.87 };
-const HUDDLE_SAFE = { ...SAFE, bottom: 0.64 };
 
 // The closest camera, at this pitch, that keeps every point (feet on the
 // turf, helmet `headZ` above) inside the safe area.
