@@ -97,6 +97,8 @@ export function createSnap(setup) {
   state.silent = knobs.crowdNoise >= 0.7 && rng.chance(0.5);
   state.snapCount = state.silent ? 1 : rng.chance(0.6) ? 1 : 2;
   state.huts = 0;
+  chooseMotion(state);
+  state.audibles = audibleOptions(state);
   rebuildCall(state);
   predictProtection(state);
   return state;
@@ -104,7 +106,7 @@ export function createSnap(setup) {
 
 function rebuildCall(state) {
   const mm = state.motionMan ? state.byId[state.motionMan] : null;
-  state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? mm.label : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed });
+  state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed || !!state.audibled, system: state.setup.terminology || "westCoast" });
 }
 
 function jitter(p, rng) {
@@ -166,7 +168,7 @@ function applyConcept(state, conceptKey) {
   state.hotId = hot && routeMap[c.hot] !== "block" ? hot.id : state.reads[0]?.id;
   // Motion candidate: the inside backside receiver if there is one.
   const mm = byRole.b2 && byRole.b2.pos !== "TE" && byRole.b2.pos !== "FB" ? byRole.b2 : byRole.f2 && byRole.f2.pos === "WR" ? byRole.f2 : null;
-  state.motionMan = mm ? mm.id : null;
+  if (state.motionMan === undefined) state.motionMan = mm ? mm.id : null;
 }
 
 function predictProtection(state) {
@@ -243,6 +245,33 @@ function presnapCommand(state, cmd) {
     case "shell":
       state.shellTag = cmd.value;
       return true;
+    case "audible": {
+      if (state.audibled || !CONCEPTS[cmd.concept]) return false;
+      const late = state.playClock < 3;
+      state.audibled = cmd.concept;
+      state.concept = cmd.concept;
+      applyConcept(state, state.concept);
+      state.playClock -= 2;
+      if (late && rng.chance(0.45 * state.knobs.bustRate)) bustRandom(state, "the audible came too late");
+      rebuildCall(state);
+      predictProtection(state);
+      log(state, "kill", `Check! Check! ${CONCEPTS[cmd.concept].name}!`);
+      return true;
+    }
+    case "dummy": {
+      // A dummy call: sometimes the defense flinches into its real look; in a
+      // loud building your own guy might hear it as a change.
+      state.dummies = (state.dummies || 0) + 1;
+      state.playClock -= 1;
+      const fresh = state.dummies === 1 ? 1 : 0.3;
+      log(state, "bark", rng.pick(["Omaha! Omaha!", "Alert, alert! Black 80!", "Kill, kill... dummy!", "Easy, easy! Blue 42!"]));
+      if (rng.chance(state.knobs.crowdNoise * 0.06)) bustRandom(state, "he heard the dummy as a real check");
+      else if (rng.chance(0.45 * fresh)) {
+        state.revealUntil = state.t + 1.6;
+        log(state, "reveal", "They reset: for a moment you saw the real look.");
+      }
+      return true;
+    }
     case "motion":
       if (state.motion || !state.motionMan) return false;
       startMotion(state);
@@ -307,6 +336,18 @@ function presnapCommand(state, cmd) {
   }
 }
 
+function bustRandom(state, why) {
+  const victims = state.offense.filter((p) => p.readNum && p.pos !== "RB");
+  const v = state.rng.pick(victims);
+  if (!v) return;
+  const wrong = ["go", "hitch", "slant", "out"].filter((k) => k !== v.routeKey);
+  v.routeKey = state.rng.pick(wrong);
+  v.busted = true;
+  state.busted = v.id;
+  state.bustWhy = why;
+  log(state, "reveal", `${v.label} didn't get it: ${why}.`);
+}
+
 function hardCount(state) {
   const rng = state.rng;
   if (state.silent) {
@@ -335,17 +376,67 @@ function hardCount(state) {
   }
 }
 
+// The audible wheel: four plays this formation can run, ordered for the
+// situation, never the called play or its kill.
+function audibleOptions(state) {
+  const f = FORMATIONS[state.formation];
+  const hasBack = f.skill.some((sk) => sk.role === "rb");
+  const pool = ["slantFlat", "stick", "smash", "verts", "curlFlat", "mesh", "flood", "drive", "dagger", "yCross", "rpo"].filter((k) => k !== state.concept && k !== state.killConcept && (k !== "rpo" || hasBack));
+  const short = state.togo <= 4;
+  const long = state.togo >= 8;
+  const score = (k) => {
+    const c = CONCEPTS[k];
+    let v = state.rng.next() * 0.6;
+    if (short && c.family === "quick") v += 1;
+    if (long && (c.family === "dropback" || c.family === "shot")) v += 1;
+    if (state.down === 1 && k === "rpo") v += 0.6;
+    return v;
+  };
+  return pool.map((k) => [k, score(k)]).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
+}
+
+// Motion types. The called one runs when you press M.
+function chooseMotion(state) {
+  const rng = state.rng;
+  const te = state.offense.find((p) => p.pos === "TE" && (p.role === "f2" || p.role === "f3" || p.role === "b2"));
+  const gun = FORMATIONS[state.formation].qb === "gun";
+  const options = [["across", 3], ["jet", 3], ["return", 2]];
+  if (gun) options.push(["orbit", 1.5]);
+  if (te) options.push(["shift", 1.5]);
+  state.motionType = rng.weighted(options);
+  if (state.motionType === "shift") state.motionMan = te.id;
+}
+
+function motionPath(state, p, type) {
+  const side = p.x < state.ballX ? -1 : 1;
+  const los = state.los;
+  switch (type) {
+    case "return":
+      return [{ x: state.ballX + side * 3.2, y: p.y }, { x: p.x, y: p.y }];
+    case "orbit":
+      return [{ x: state.ballX + side * 2.5, y: los - 3.2 }, { x: state.ballX, y: los - 7.3 }, { x: state.ballX - side * 3, y: los - 5.5 }, { x: state.ballX - side * 6.2, y: los - 1.4 }];
+    case "shift":
+      return [{ x: state.ballX + side * 1.5, y: los - 2.2 }, { x: state.ballX - side * (2 * OL_SPACING + 1.25), y: los - 0.7 }];
+    case "jet":
+      return [{ x: state.ballX - side * 11, y: los - 1.1 }];
+    default:
+      return [{ x: state.ballX - side * 6.2, y: los - 1.4 }];
+  }
+}
+
 function startMotion(state) {
   const p = state.byId[state.motionMan];
-  const side = p.x < state.ballX ? -1 : 1;
-  const tx = state.ballX - side * 6.2;
-  state.motion = { id: p.id, from: { x: p.x, y: p.y }, to: { x: tx, y: state.los - 1.4 }, t0: state.t, done: false };
-  state.playClock -= 0.6;
+  const type = state.motionType || "across";
+  const path = motionPath(state, p, type);
+  state.motion = { id: p.id, type, path, idx: 0, from: { x: p.x, y: p.y }, dir: p.x < state.ballX ? 1 : -1, t0: state.t, done: false };
+  state.playClock -= type === "jet" ? 0.3 : 0.6;
   p.status = "motion";
-  // Man: the defender assigned to him travels with him. Zone: the defense bumps.
-  const follower = state.defense.find((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === p.id);
+  // Lock: the man defender travels with him. Bump: they pass him off by the
+  // numbers, which makes man look like zone. A shift resets everybody.
+  const follower = type === "shift" ? null : state.defense.find((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === p.id);
   const bump = follower && state.rng.chance(state.knobs.banjo);
   state.motion.followerId = follower && !bump ? follower.id : null;
+  state.motion.bump = !!bump;
   state.motion.read = follower && !bump ? "man" : "zone";
 }
 
@@ -353,30 +444,47 @@ function updateMotion(state, dt) {
   const m = state.motion;
   if (!m || m.done) return;
   const p = state.byId[m.id];
-  steer(p, m.to.x, m.to.y, dt, { speedFrac: 0.8 });
+  const wp = m.path[m.idx];
+  const last = m.idx === m.path.length - 1;
+  steer(p, wp.x, wp.y, dt, { speedFrac: m.type === "jet" ? 1 : 0.82, arrive: last });
   if (m.followerId) {
     const f = state.byId[m.followerId];
-    steer(f, p.x + (p.x < state.ballX ? 0.8 : -0.8), f.y, dt, { speedFrac: 0.85 });
+    // Trail over the top of motion in the backfield; otherwise run with him.
+    const ty = m.type === "orbit" ? Math.max(f.y, state.los + 1.5) : f.y;
+    steer(f, p.x + (p.x < state.ballX ? 0.8 : -0.8), ty, dt, { speedFrac: m.type === "jet" ? 1 : 0.85 });
   }
-  if (Math.hypot(p.x - m.to.x, p.y - m.to.y) < 0.25 && speedOf(p) < 0.5) {
-    m.done = true;
-    p.status = "set";
-    p.home = { x: p.x, y: p.y };
-    // Renumber and realign; man defenders keep their man.
-    const oldAssigns = new Map(state.defense.map((d) => [d.id, d.ai.assign]));
-    setupDefense(state);
-    for (const d of state.defense) {
-      const prev = oldAssigns.get(d.id);
-      if (prev && prev.t === "man" && prev.targetId) d.ai.assign = prev;
-      if (m.read === "man" && d.id === m.followerId) {
-        d.show = { x: p.x + (p.x < state.ballX ? 0.8 : -0.8), y: d.y };
-        d.truePre = d.show;
-      }
+  const dist = Math.hypot(p.x - wp.x, p.y - wp.y);
+  if (!last && dist < 0.8) m.idx += 1;
+  if (last && dist < 0.3 && speedOf(p) < 0.6) finishMotion(state);
+}
+
+function finishMotion(state) {
+  const m = state.motion;
+  const p = state.byId[m.id];
+  m.done = true;
+  p.status = "set";
+  p.home = { x: p.x, y: p.y };
+  const oldAssigns = new Map(state.defense.map((d) => [d.id, d.ai.assign]));
+  setupDefense(state);
+  for (const d of state.defense) {
+    const prev = oldAssigns.get(d.id);
+    if (!m.bump && m.type !== "shift" && prev && prev.t === "man" && prev.targetId) d.ai.assign = prev;
+    if (m.read === "man" && d.id === m.followerId) {
+      d.show = { x: p.x + (p.x < state.ballX ? 0.8 : -0.8), y: d.y };
+      d.truePre = d.show;
     }
-    applyConcept(state, state.concept);
-    predictProtection(state);
-    log(state, "motion", m.read === "man" ? "A defender ran with him: man coverage." : "Nobody traveled; the defense bumped over: zone.");
   }
+  applyConcept(state, state.concept);
+  predictProtection(state);
+  const text =
+    m.type === "shift"
+      ? "Shift: the strength flipped and the defense had to re-declare."
+      : m.read === "man"
+        ? "A defender ran with him: man coverage."
+        : m.bump
+          ? "They bumped him over: could be zone, could be man by the numbers."
+          : "Nobody traveled; the defense bumped over: zone.";
+  log(state, "motion", text);
 }
 
 function setEyes(state, cmd) {
@@ -418,10 +526,21 @@ function snap(state) {
   // Receivers and routes
   state.receivers = [];
   const strongMan = new Set(state.defense.filter((d) => d.ai.assign.t === "man").map((d) => d.ai.assign.targetId));
+  // Snapped during jet motion: he keeps his speed and runs to the flat.
+  const jet = state.motion && !state.motion.done && state.motion.type === "jet" ? state.motion : null;
+  if (state.motion && !state.motion.done) {
+    state.motion.done = true;
+    state.byId[state.motion.id].status = "set";
+  }
   for (const p of state.offense) {
     if (p.pos === "OL" || p.pos === "QB") continue;
-    const side = p.x < state.ballX ? -1 : 1;
+    let side = p.x < state.ballX ? -1 : 1;
     let key = p.routeKey || "checkdown";
+    if (jet && p.id === jet.id) {
+      key = "flat";
+      side = jet.from.x < state.ballX ? 1 : -1; // keep running the way he was going
+      p.jetSnap = true;
+    }
     if (key === "stick" && strongMan.has(p.id) && state.rng.chance(0.8)) key = ROUTES.stick.vsMan;
     p.route = buildRoutePath(key, side, p.x, state.los);
     p.route.idx = 0;
@@ -801,7 +920,8 @@ function presnapStep(state, dt) {
   // where they really need to be. Hard counts make them flinch early.
   const call = COVERAGES[state.coverageKey];
   const clockTell = clamp((8 - state.playClock) / 7, 0, 1);
-  const tell = clamp(Math.max(clockTell * state.knobs.tellAmount, state.revealed || 0), 0, 1);
+  const flinch = state.revealUntil && state.t < state.revealUntil ? 0.85 : 0;
+  const tell = clamp(Math.max(clockTell * state.knobs.tellAmount, state.revealed || 0, flinch), 0, 1);
   state.tell = tell;
   for (const d of state.defense) {
     if (state.motion && !state.motion.done && d.id === state.motion.followerId) continue;

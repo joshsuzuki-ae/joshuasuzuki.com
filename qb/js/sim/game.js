@@ -173,6 +173,10 @@ export function snapSetup(game, scenario) {
     kill: scenario.kill,
     coverage: scenario.coverage,
     mode: game.mode,
+    terminology: game.options.terminology || "westCoast",
+    weather: scenario.weather || null,
+    runCredibility: scenario.runCredibility,
+    opponent: scenario.opponent || null,
   };
 }
 

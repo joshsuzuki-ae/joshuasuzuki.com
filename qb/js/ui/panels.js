@@ -131,6 +131,8 @@ export function keysCard(app) {
       row(["1", "2", "0"], "Tag the shell: one-high, two-high, zero", phase === "presnap"),
       row(["M"], "Motion (man or zone tell)", phase === "presnap"),
       row(["K"], "Kill to Play 2", phase === "presnap"),
+      row(["A"], "Audible wheel: pick one of four checks", phase === "presnap"),
+      row(["D"], "Dummy call: can make the defense show its hand", phase === "presnap"),
       row(["H"], "Hard count", phase === "presnap"),
       row(["P"], "Max protect: backs and tight ends stay in", phase === "presnap"),
       row(["Click"], "A defender: he's the Mike (slide to him). A receiver: hot route", phase === "presnap"),

@@ -381,27 +381,76 @@ export function protectionFor(routeMap) {
   return { count: blockers + (checkRelease ? 1 : 0), checkRelease };
 }
 
-// Play-call grammar: [personnel] [formation] [strength] [motion?] [protection]
-// [concept] [tag?], kill [Play 2]. Each token carries its glossary entry.
-export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed }) {
+// Route-tree digits in the Air Coryell numbering: odd numbers break outside,
+// even break inside, and 9 is the go.
+const DIGITS = {
+  hitch: 0, flat: 1, arrow: 1, quickOut: 1, speedOut: 1, swing: 1, bubble: 1,
+  slant: 2, glance: 2, comeback: 3, curl: 4, stick: 4, stickOut: 4, snag: 4, checkdown: 4,
+  out: 5, sail: 5, whip: 5, dig: 6, daggerDig: 6, basic: 6, shallow: 6, meshHigh: 6, meshLow: 6, deepCross: 6, angle: 6,
+  corner: 7, post: 8, go: 9, fade: 9, seam: 9, bendSeam: 9, wheel: 9, outUp: 9, sluggo: 9,
+};
+export const TERMINOLOGIES = {
+  westCoast: { name: "West Coast", blurb: "Long calls: personnel, formation, strength, motion, protection, concept, kill, snap count." },
+  coryell: { name: "Coryell digits", blurb: "Numbers: the three digits are the routes for X, Y and Z from the route tree; tags handle everyone else." },
+  airRaid: { name: "Air Raid", blurb: "Short calls: formation, direction, and one word for the concept." },
+};
+
+const MOTION_GLOSS = {
+  jet: "full-speed motion across the formation; the ball can be snapped while he's moving.",
+  across: "motions across the formation and resets on the other side.",
+  return: "yo-yo: motions in and comes back to where he started.",
+  orbit: "loops behind the backfield to the other side.",
+  shift: "the tight end shifts to the other side, changing the strength.",
+};
+const MOTION_WORD = { jet: "Jet", across: "Zip", return: "Yo-yo", orbit: "Orbit", shift: "Shift" };
+
+// Play-call grammar, in one of three terminology systems. Each token carries
+// its glossary entry and a kind for color coding.
+export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, system = "westCoast" }) {
   const f = FORMATIONS[formation];
   const c = CONCEPTS[concept];
   const k = CONCEPTS[kill];
   const routes = conceptRoutes(concept, formation);
   const prot = protectionFor(routes);
   const protNum = prot.count >= 7 ? "70" : prot.count >= 6 ? "60" : "50";
-  const slideWord = slide > 0 ? "Ram" : "Lion";
-  const tokens = [
-    { kind: "personnel", text: f.personnel, gloss: `${f.personnel} personnel: ${f.personnel[0]} back, ${f.personnel[1]} tight end${f.personnel[1] === "1" ? "" : "s"}.` },
-    { kind: "formation", text: f.name, gloss: `${f.name}: ${f.qb === "gun" ? "QB in the gun at 5 yards" : "QB under center"}.` },
-    { kind: "strength", text: dir > 0 ? "Right" : "Left", gloss: "The call side: frontside receivers line up this way." },
-  ];
-  if (motion) tokens.push({ kind: "motion", text: `${motion}-Jet`, gloss: `${motion} motions across before the snap. A defender who follows him means man.` });
-  tokens.push({ kind: "protection", text: `${protNum} ${slideWord}`, gloss: `${protNum}: ${protNum[0]}-man protection. ${slideWord}: the line slides ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` });
-  tokens.push({ kind: "concept", text: killed ? `Kill → ${c.name}` : c.name, gloss: `${c.name}: ${c.keyNote}` });
+  const side = dir > 0 ? "Right" : "Left";
+  const labelOf = (role) => (f.skill.find((sk) => sk.role === role) || {}).label;
+  const tokens = [];
+  const motionTok = motion ? { kind: "motion", text: `${motion.label}-${MOTION_WORD[motion.type] || "Jet"}`, gloss: `${motion.label} ${MOTION_GLOSS[motion.type] || MOTION_GLOSS.jet} A defender who travels with him means man.` } : null;
+  const countTok = count === "silent" ? { kind: "count", text: "Silent", gloss: "Silent count: too loud to hear. The center snaps on your leg lift: one Space, and no hard counts." } : count ? { kind: "count", text: count === 2 ? "On two" : "On one", gloss: `Snap count: the ball comes on ${count === 2 ? "the second" : "the first"} "hut". Each Space is a hut.` } : null;
+  const killTok = killed ? null : { kind: "kill", text: system === "airRaid" ? `Check ${k.name}` : `Kill ${k.name}`, gloss: `Kill call: press K at the line to flip to ${k.name}. Beats ${k.beats}.` };
+  if (system === "airRaid") {
+    tokens.push({ kind: "formation", text: f.name.replace("Gun ", ""), gloss: `${f.name}: the Air Raid lives in the gun; personnel is implied by the formation.` });
+    tokens.push({ kind: "strength", text: dir > 0 ? "Rt" : "Lt", gloss: "Direction: frontside receivers line up this way." });
+    if (motionTok) tokens.push(motionTok);
+    tokens.push({ kind: "concept", text: killed ? `Kill → ${c.name}` : c.name, gloss: `In the Air Raid the concept name is the play. ${c.name}: ${c.keyNote} Protection is the base ${protNum[0]}-man unless you change it.` });
+  } else if (system === "coryell") {
+    tokens.push({ kind: "formation", text: `${f.name} ${side}`, gloss: `${f.name} ${side}: ${f.qb === "gun" ? "QB in the gun" : "QB under center"}, strength ${side.toLowerCase()}.` });
+    if (motionTok) tokens.push(motionTok);
+    tokens.push({ kind: "protection", text: `${protNum[0]}${slide > 0 ? 2 : 3}`, gloss: `${protNum[0]}-man protection; a ${slide > 0 ? "2 (even: slide right)" : "3 (odd: slide left)"} sets the slide. Any rusher past the count is yours: throw hot.` });
+    const digits = ["b1", "f2", "f1"].map((role) => (routes[role] !== undefined ? DIGITS[routes[role]] ?? 9 : null));
+    const order = ["X", "Y", "Z"];
+    const roleFor = { X: "b1", Y: "f2", Z: "f1" };
+    const dg = digits.map((d) => (d === null ? "" : String(d))).join("");
+    tokens.push({ kind: "concept", text: killed ? `Kill → ${dg}` : dg, gloss: `${order.map((l) => `${labelOf(roleFor[l]) || l}: ${DIGITS[routes[roleFor[l]]] ?? "–"} (${routes[roleFor[l]] || "none"})`).join(", ")}. Route tree: 0 hitch, 1 flat, 2 slant, 3 comeback, 4 curl, 5 out, 6 dig, 7 corner, 8 post, 9 go. This is ${c.name}.` });
+    for (const role of ["f3", "b2", "rb"]) {
+      const rk = routes[role];
+      if (!rk || rk === "block" || rk === "checkdown" || rk === "mesh") continue;
+      tokens.push({ kind: "tag", text: `${labelOf(role)}-${ROUTE_TAG[rk] || rk}`, gloss: `A tag: ${labelOf(role)} runs ${ROUTE_TAG[rk] || rk}.` });
+    }
+  } else {
+    tokens.push({ kind: "personnel", text: f.personnel, gloss: `${f.personnel} personnel: ${f.personnel[0]} back, ${f.personnel[1]} tight end${f.personnel[1] === "1" ? "" : "s"}.` });
+    tokens.push({ kind: "formation", text: f.name, gloss: `${f.name}: ${f.qb === "gun" ? "QB in the gun at 5 yards" : "QB under center"}.` });
+    tokens.push({ kind: "strength", text: side, gloss: "The call side: frontside receivers line up this way." });
+    if (motionTok) tokens.push(motionTok);
+    const slideWord = slide > 0 ? "Ram" : "Lion";
+    tokens.push({ kind: "protection", text: `${protNum} ${slideWord}`, gloss: `${protNum}: ${protNum[0]}-man protection. ${slideWord}: the line slides ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` });
+    tokens.push({ kind: "concept", text: killed ? `Kill → ${c.name}` : c.name, gloss: `${c.name}: ${c.keyNote}` });
+  }
   if (tag) tokens.push({ kind: "tag", text: tag, gloss: "A tag changes one route in the concept." });
-  if (!killed) tokens.push({ kind: "kill", text: `Kill ${k.name}`, gloss: `Kill call: press K at the line to flip to ${k.name}. Beats ${k.beats}.` });
-  if (count === "silent") tokens.push({ kind: "count", text: "Silent", gloss: "Silent count: too loud to hear. The center snaps on your leg lift: one Space, and no hard counts." });
-  else if (count) tokens.push({ kind: "count", text: count === 2 ? "On two" : "On one", gloss: `Snap count: the ball comes on ${count === 2 ? "the second" : "the first"} "hut". Each Space is a hut.` });
+  if (killTok) tokens.push(killTok);
+  if (countTok) tokens.push(countTok);
   return tokens;
 }
+
+const ROUTE_TAG = { shallow: "Drag", meshHigh: "Mesh", meshLow: "Mesh", flat: "Flat", arrow: "Arrow", swing: "Swing", wheel: "Wheel", seam: "Seam", bendSeam: "Seam", snag: "Snag", stick: "Stick", deepCross: "Over", dig: "Dig", post: "Post", corner: "Corner", go: "Go", hitch: "Hitch", slant: "Slant", out: "Out", sail: "Sail", curl: "Curl", bubble: "Bubble", glance: "Glance", daggerDig: "Dig", angle: "Angle" };

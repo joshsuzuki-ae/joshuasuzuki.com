@@ -2,6 +2,7 @@ import { FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, GOAL_OPP, END_LINE_OPP, END_LINE_OW
 import { project, updateBasis } from "./camera.js";
 import { predictRoute } from "../sim/engine.js";
 import { createRng } from "../sim/rng.js";
+import { BRAND } from "../brand.js";
 
 export const READ_COLORS = ["#ef5b3a", "#3b82f6", "#16a36f", "#a855f7", "#e0458f", "#d4a017"];
 const OFF = { jersey: "#f3f2ee", trim: "#f54e00", helmet: "#f6f5f0", stripe: "#f54e00", pants: "#d9d6cc", skin: "#7a5a43" };
@@ -181,10 +182,10 @@ function drawField(ctx, cam, state) {
     groundPoly(ctx, cam, [[0, ya], [FIELD_WIDTH, ya], [FIELD_WIDTH, yb], [0, yb]], dark ? "#2b7437" : "#318040");
   }
   // End zones
-  for (const [a, b, label] of [[END_LINE_OWN, 0, "QB"], [GOAL_OPP, END_LINE_OPP, "DIMES"]]) {
+  for (const [a, b, label] of [[END_LINE_OWN, 0, "QB"], [GOAL_OPP, END_LINE_OPP, BRAND.endZone]]) {
     if (b < minY || a > maxY) continue;
     groundPoly(ctx, cam, [[0, Math.max(a, minY)], [FIELD_WIDTH, Math.max(a, minY)], [FIELD_WIDTH, b], [0, b]], "#1d3f6e");
-    if (label === "DIMES") groundText(ctx, cam, label, FIELD_WIDTH / 2, GOAL_OPP + 3.2, 5.5, 0, "rgba(255,255,255,0.85)");
+    if (label === BRAND.endZone) groundText(ctx, cam, label, FIELD_WIDTH / 2, GOAL_OPP + 3.2, 5.5, 0, "rgba(255,255,255,0.85)");
   }
   const white = "rgba(255,255,255,0.92)";
   groundLine(ctx, cam, 0, minY, 0, END_LINE_OPP, white, 0.22);

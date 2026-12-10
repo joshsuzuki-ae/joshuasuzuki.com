@@ -1,7 +1,7 @@
 import { DT, command, step, leadPoint, boxCount } from "./sim/engine.js";
 import { DIFFICULTIES } from "./sim/difficulty.js";
 import { createGame, nextScenario, startSnap, recordSnap, todayKey, dailyNumber, applyRunoff, spike, timeout, fieldGoal } from "./sim/game.js";
-import { CONCEPTS, PACKAGES, FORMATIONS } from "./sim/offense.js";
+import { CONCEPTS, PACKAGES, FORMATIONS, TERMINOLOGIES } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating } from "./sim/grading.js";
@@ -10,9 +10,14 @@ import { render, cheer } from "./render/renderer.js";
 import { h, kbd, clear } from "./ui/dom.js";
 import { callCard, readsCard, keysCard, resultCard, receiverButtons, situationLine, fmtClock, routeName } from "./ui/panels.js";
 import { createAudio } from "./ui/audio.js";
+import { BRAND } from "./brand.js";
 import { FAMILY_NAMES, shellLabel } from "./sim/defense.js";
 
 const audio = createAudio();
+document.title = `${BRAND.name}: ${BRAND.tagline}`;
+document.querySelector("[data-brand-name]").textContent = BRAND.wordmark;
+document.querySelector("[data-brand-mark]").textContent = BRAND.mark;
+document.querySelector("[data-brand-link]").setAttribute("aria-label", `${BRAND.name} home`);
 
 const $ = (sel) => document.querySelector(sel);
 const canvas = $("[data-canvas]");
@@ -97,7 +102,7 @@ function newGame(mode, opts = {}) {
   savePrefs();
   app.knobs = DIFFICULTIES[app.diffKey];
   const quiz = mode === "quiz";
-  app.game = createGame(quiz ? "practice" : mode, app.knobs, { dateKey, ...opts, quiz, analyze: !quiz });
+  app.game = createGame(quiz ? "practice" : mode, app.knobs, { dateKey, ...opts, quiz, analyze: !quiz, terminology: prefs.terminology || "westCoast" });
   app.quizTally = { right: 0, total: 0 };
   app.lastEntry = null;
   closeOverlay();
@@ -230,6 +235,8 @@ function refreshActions() {
     actions.append(btn(s.silent ? "Snap (silent count)" : s.snapCount === 2 ? `Hut${s.huts ? " (snap)" : ""}: on two` : "Snap: on one", ["Space"], () => doSnap(), "primary"));
     actions.append(btn("Motion", ["M"], () => act({ type: "motion" }), s.motion ? "on" : "", !s.motionMan || !!s.motion));
     if (!s.headsetCut) actions.append(btn(`Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
+    actions.append(btn("Audible", ["A"], () => openAudibles(), s.audibled ? "on" : "", !!s.audibled));
+    actions.append(btn("Dummy call", ["D"], () => act({ type: "dummy" })));
     actions.append(btn("Hard count", ["H"], () => act({ type: "hardCount" })));
     actions.append(btn("Max protect", ["P"], () => act({ type: "maxProtect" }), s.maxProtect ? "on" : ""));
     for (const [v, label] of [["1", "1-high"], ["2", "2-high"], ["0", "0"]]) actions.append(btn(label, [v], () => act({ type: "shell", value: v }), s.shellTag === v ? "on" : ""));
@@ -846,7 +853,34 @@ function openRouteMenu(p, ev) {
   app.menu = m;
 }
 
+// The audible wheel: four checks for this formation and situation.
+function openAudibles() {
+  const s = app.state;
+  if (!s || s.phase !== "presnap" || app.huddle || s.audibled) return;
+  closeMenu();
+  const items = [h("b", { text: "Audible (costs 2 s of play clock)" })];
+  s.audibles.forEach((k, i) => {
+    const c = CONCEPTS[k];
+    items.push(h("button", { type: "button", onclick: () => pickAudible(i) }, h("kbd", { text: String(i + 1) }), ` ${c.name}`, h("small", { class: "muted", text: ` beats ${c.beats.split(" and ")[0]}` })));
+  });
+  const m = h("div", { class: "menu" }, items);
+  m.style.left = "50%";
+  m.style.top = "70px";
+  m.style.transform = "translateX(-50%)";
+  stage.append(m);
+  app.menu = m;
+  app.audibleOpen = true;
+}
+
+function pickAudible(i) {
+  const s = app.state;
+  const k = s.audibles[i];
+  closeMenu();
+  if (k) act({ type: "audible", concept: k });
+}
+
 function closeMenu() {
+  app.audibleOpen = false;
   if (app.menu) app.menu.remove();
   app.menu = null;
 }
@@ -886,12 +920,20 @@ window.addEventListener("keydown", (ev) => {
   }
   if (code === "KeyV") return toggleView();
   if (code === "Slash" || ev.key === "?") return showHelp();
-  if (code === "Escape") return showMenu();
+  if (code === "Escape") return app.audibleOpen ? closeMenu() : showMenu();
   if (ev.repeat) return;
   if (s.phase === "presnap") {
     if (code === "Space") return app.huddle ? breakHuddle() : doSnap();
     if (app.huddle) return;
-    if (code === "KeyK" && !s.headsetCut) act({ type: "kill" });
+    if (app.audibleOpen) {
+      const m = code.match(/^Digit([1-4])$/);
+      if (m) pickAudible(Number(m[1]) - 1);
+      else if (code === "KeyA" || code === "Escape") closeMenu();
+      return;
+    }
+    if (code === "KeyA") openAudibles();
+    else if (code === "KeyD") act({ type: "dummy" });
+    else if (code === "KeyK" && !s.headsetCut) act({ type: "kill" });
     else if (code === "KeyM") act({ type: "motion" });
     else if (code === "KeyH") act({ type: "hardCount" });
     else if (code === "KeyP") act({ type: "maxProtect" });
@@ -1015,6 +1057,11 @@ function showMenu() {
     { onchange: (e) => ((prefs.huddleStyle = e.target.value), savePrefs()) },
     [["standard", "Huddle: radio call"], ["recall", "Huddle: call-recall challenge"], ["wristband", "Huddle: wristband lookup"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.huddleStyle || "standard") === v }))
   );
+  const termSel = h(
+    "select",
+    { onchange: (e) => ((prefs.terminology = e.target.value), savePrefs()) },
+    Object.entries(TERMINOLOGIES).map(([v, t]) => h("option", { value: v, text: `Language: ${t.name}`, selected: (prefs.terminology || "westCoast") === v }))
+  );
   const practice = h(
     "div",
     {},
@@ -1030,11 +1077,12 @@ function showMenu() {
     h(
       "div",
       { class: "modal" },
-      h("h1", { text: "dimes" }),
+      h("h1", { text: BRAND.wordmark }),
       h("p", { class: "muted", text: "Be the quarterback. Get the call, read the shell, set the protection, beat the blitz, and throw it on time to the right man in the right spot." }),
       h("h2", { text: "Difficulty" }),
       diffRow,
-      h("div", { class: "select-row" }, huddleSel, h("span", { class: "muted", text: "Recall: memorize the call, then relay it word by word. Mistakes bust an assignment." })),
+      h("div", { class: "select-row" }, huddleSel, termSel),
+      h("p", { class: "muted", text: "Recall: memorize the call, then relay it word by word; mistakes bust an assignment. Language changes how the call is spoken: West Coast sentences, Coryell route numbers, or Air Raid one-word concepts." }),
       h("h2", { text: "Mode" }),
       modes,
       practice,
@@ -1099,7 +1147,7 @@ function showSummary() {
   let headline = `${s.score} points`;
   if (g.mode === "twoMinute") headline = d.points === 7 ? "Touchdown drive" : d.points === 3 ? "Field goal" : g.snaps.at(-1)?.drive || g.endReason || "Drive over";
   const marks = g.snaps.map((x) => ({ dime: "\u{1F7E2}", ok: "\u{1F535}", meh: "\u{1F7E1}", bad: "\u{1F534}" })[mark(x.grade.total)]).join("");
-  const share = `Dimes No. ${dailyNumber(dateKey)} · ${app.knobs.name}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
+  const share = `${BRAND.name} No. ${dailyNumber(dateKey)} · ${app.knobs.name}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: `${x.grade.total}` }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(

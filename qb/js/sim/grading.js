@@ -15,7 +15,7 @@ export function gradeSnap(state) {
   const parts = { outcome: 0, decision: 0, timing: 0, placement: 0, presnap: 0 };
   let label = "";
   // The simulated answer applies only if the play wasn't changed at the line.
-  const an = state.analysis && !state.killed && !state.motion && !state.maxProtect && !state.busted && !Object.keys(state.hotRoutes).length ? state.analysis : null;
+  const an = state.analysis && !state.killed && !state.audibled && !state.motion && !state.maxProtect && !state.busted && !Object.keys(state.hotRoutes).length ? state.analysis : null;
   let best = null;
   if (an && an.reads.length) {
     const b = an.reads[0];
@@ -36,11 +36,11 @@ export function gradeSnap(state) {
       notes.push(`Good diagnosis: ${shellName(trueShell)} post-snap.`);
     } else notes.push(`You called ${shellName(state.shellTag)}; it rotated to ${shellName(trueShell)}.`);
   }
-  if (state.killed) {
+  if (state.killed || state.audibled) {
     const fits = (c) => (c.beats || "").toLowerCase().includes(FAMILY_NAMES[family].toLowerCase()) || ((c.beats || "").toLowerCase().includes("man") && (family === "C0" || family === "C1"));
     if (fits(concept)) {
       parts.presnap += 10;
-      notes.push(`Kill call paid off: ${concept.name} beats ${FAMILY_NAMES[family]}.`);
+      notes.push(`${state.audibled ? "Audible" : "Kill call"} paid off: ${concept.name} beats ${FAMILY_NAMES[family]}.`);
     }
   }
 
@@ -48,7 +48,7 @@ export function gradeSnap(state) {
     parts.presnap += 5;
     notes.push("Relayed the call word for word.");
   }
-  if (state.busted) notes.push(`Busted assignment: ${state.byId[state.busted].label} ran the wrong route because the call didn't get through.`);
+  if (state.busted) notes.push(`Busted assignment: ${state.byId[state.busted].label} ran the wrong route (${state.bustWhy || "the call didn't get through"}).`);
   if (state.headsetCut) notes.push("The radio cut out at 15: no protection call, no kill.");
   if (state.maxProtect) {
     const call = COVERAGES[state.coverageKey];
@@ -228,7 +228,7 @@ function finish(total, label, notes, parts, best, state) {
     shown: state.shownShell,
     keyNote: c.keyNote,
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
-    everyThrow: state.analysis && !state.killed && !state.motion && !state.maxProtect ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
+    everyThrow: state.analysis && !state.killed && !state.audibled && !state.motion && !state.maxProtect ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
 }
 
