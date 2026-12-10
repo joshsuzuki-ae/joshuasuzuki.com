@@ -1,0 +1,171 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const sim = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "sim", file)).href);
+
+async function load() {
+  const [engine, difficulty, offense, defense, routes, ball, rush, game, grading] = await Promise.all(
+    ["engine.js", "difficulty.js", "offense.js", "defense.js", "routes.js", "ball.js", "rush.js", "game.js", "grading.js"].map(sim)
+  );
+  return { engine, difficulty, offense, defense, routes, ball, rush, game, grading };
+}
+
+function setup(m, overrides = {}) {
+  return {
+    seed: 42,
+    knobs: m.difficulty.DIFFICULTIES.pro,
+    los: 30,
+    ballX: 160 / 6,
+    dir: 1,
+    down: 1,
+    togo: 10,
+    formation: "gunTrips",
+    concept: "stick",
+    kill: "verts",
+    coverage: "cover3",
+    ...overrides,
+  };
+}
+
+function runToEnd(m, state, throwAt, pick) {
+  m.engine.command(state, { type: "snap" });
+  let thrown = false;
+  for (let i = 0; i < 1200 && state.phase !== "dead"; i++) {
+    if (!thrown && state.phase === "live" && state.t >= throwAt) {
+      const id = pick ? pick(state) : state.reads[0].id;
+      m.engine.command(state, { type: "throw", id, throwType: "bullet" });
+      thrown = true;
+    }
+    m.engine.step(state);
+  }
+  return state.result;
+}
+
+test("a snap is deterministic for a seed", async () => {
+  const m = await load();
+  const a = runToEnd(m, m.engine.createSnap(setup(m)), 1.2);
+  const b = runToEnd(m, m.engine.createSnap(setup(m)), 1.2);
+  assert.deepEqual(a, b);
+});
+
+test("formations put 11 on each side, in bounds", async () => {
+  const m = await load();
+  for (const formation of Object.keys(m.offense.FORMATIONS)) {
+    const s = m.engine.createSnap(setup(m, { formation, concept: "curlFlat", kill: "smash" }));
+    assert.equal(s.offense.length, 11, formation);
+    assert.equal(s.defense.length, 11, formation);
+    for (const p of [...s.offense, ...s.defense]) {
+      assert.ok(p.x > 0 && p.x < 160 / 3, `${formation} ${p.id} x=${p.x}`);
+    }
+    for (const p of s.offense) assert.ok(p.y <= s.los, `${p.id} is offside`);
+  }
+});
+
+test("a slant breaks inside and a quick out breaks outside", async () => {
+  const m = await load();
+  const right = m.routes.buildRoutePath("slant", 1, 45, 30);
+  assert.ok(right.pts.at(-1).x < 45);
+  const left = m.routes.buildRoutePath("quickOut", -1, 10, 30);
+  assert.ok(left.pts.at(-1).x < 10);
+  assert.ok(Math.abs(left.pts[0].y - 35) < 0.01);
+});
+
+test("man coverage never doubles a receiver and Cover 1 keeps one safety deep", async () => {
+  const m = await load();
+  for (const coverage of Object.keys(m.defense.COVERAGES)) {
+    const s = m.engine.createSnap(setup(m, { coverage }));
+    const targets = s.defense.filter((d) => d.ai.assign.t === "man").map((d) => d.ai.assign.targetId);
+    assert.equal(new Set(targets).size, targets.length, coverage);
+  }
+  const s = m.engine.createSnap(setup(m, { coverage: "cover1" }));
+  const deep = s.defense.filter((d) => d.ai.assign.t === "zone" && s.zones[d.ai.assign.zone].kind === "deep");
+  assert.equal(deep.length, 1);
+});
+
+test("more rushers than blockers leaves a free rusher", async () => {
+  const m = await load();
+  const ol = [0, 1, 2, 3, 4].map((i) => ({ id: `ol${i}`, pos: "OL", x: 24 + i * 1.3, y: 29.3 }));
+  const rushers = [21, 23.5, 26, 28.5, 31, 33].map((x, i) => ({ id: `r${i}`, x, y: 31 }));
+  const prot = m.rush.assignProtection(ol, rushers, 1, 26.6);
+  assert.equal(prot.free.length, 1);
+  // Sliding right leaves the left edge free.
+  assert.equal(prot.free[0], "r0");
+});
+
+test("a lob arcs higher and hangs longer than a bullet", async () => {
+  const m = await load();
+  const from = { x: 26, y: 22 };
+  const to = { x: 40, y: 50 };
+  const bullet = m.ball.solveArc(from, to, "bullet");
+  const lob = m.ball.solveArc(from, to, "lob");
+  assert.ok(lob.apex > bullet.apex + 3);
+  assert.ok(lob.T > bullet.T);
+  const fakeBall = { vz0: bullet.vz0 };
+  assert.ok(Math.abs(m.ball.ballHeightAt(fakeBall, bullet.T) - bullet.catchZ) < 1e-6);
+});
+
+test("a throwaway from inside the pocket under pressure is grounding; from outside it is legal", async () => {
+  const m = await load();
+  const inside = m.engine.createSnap(setup(m, { coverage: "cover0" }));
+  m.engine.command(inside, { type: "snap" });
+  for (let i = 0; i < 90; i++) m.engine.step(inside);
+  inside.pressure.level = "hurried";
+  m.engine.command(inside, { type: "throwAway" });
+  for (let i = 0; i < 600 && inside.phase !== "dead"; i++) m.engine.step(inside);
+  assert.equal(inside.result.kind, "grounding");
+
+  const outside = m.engine.createSnap(setup(m, { coverage: "cover0" }));
+  m.engine.command(outside, { type: "snap" });
+  for (let i = 0; i < 90; i++) m.engine.step(outside);
+  outside.outsidePocket = true;
+  outside.pressure.level = "hurried";
+  m.engine.command(outside, { type: "throwAway" });
+  for (let i = 0; i < 600 && outside.phase !== "dead"; i++) m.engine.step(outside);
+  assert.equal(outside.result.kind, "incomplete");
+});
+
+test("the daily is the same five snaps for everyone on a date", async () => {
+  const m = await load();
+  const knobs = m.difficulty.DIFFICULTIES.pro;
+  const a = m.game.createGame("daily", knobs, { dateKey: "2026-12-10" });
+  const b = m.game.createGame("daily", knobs, { dateKey: "2026-12-10" });
+  assert.equal(a.scenarios.length, 5);
+  assert.deepEqual(
+    a.scenarios.map((s) => [s.concept, s.coverage, s.los, s.down]),
+    b.scenarios.map((s) => [s.concept, s.coverage, s.los, s.down])
+  );
+});
+
+test("a full daily plays through and every grade is in range", async () => {
+  const m = await load();
+  const g = m.game.createGame("daily", m.difficulty.DIFFICULTIES.pro, { dateKey: "2026-12-10" });
+  while (!g.over) {
+    const sc = m.game.nextScenario(g);
+    const s = m.game.startSnap(g, sc);
+    runToEnd(m, s, 1.3);
+    const entry = m.game.recordSnap(g, sc, s);
+    assert.ok(entry.grade.total >= -40 && entry.grade.total <= 200, `${entry.grade.total}`);
+  }
+  assert.equal(g.snaps.length, 5);
+});
+
+test("a perfect passer rating is 158.3", async () => {
+  const m = await load();
+  const r = m.grading.passerRating({ att: 10, comp: 10, yds: 200, td: 2, ints: 0 });
+  assert.ok(Math.abs(r - 158.33) < 0.01);
+});
+
+test("the two-minute clock stops on incompletions and a timeout cancels the runoff", async () => {
+  const m = await load();
+  const g = m.game.createGame("twoMinute", m.difficulty.DIFFICULTIES.pro, { seed: 3 });
+  g.drive.runoff = 24;
+  const before = g.drive.clock;
+  assert.ok(m.game.timeout(g));
+  m.game.applyRunoff(g, false);
+  assert.equal(g.drive.clock, before);
+  assert.equal(g.drive.timeouts, 2);
+});

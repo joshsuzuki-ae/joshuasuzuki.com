@@ -1,0 +1,1116 @@
+import { createRng } from "./rng.js";
+import { clamp, lerp, angleDiff } from "./geom.js";
+import { FIELD_WIDTH, GOAL_OPP, OL_SPACING } from "./field.js";
+import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf } from "./players.js";
+import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
+import { FORMATIONS, CONCEPTS, DROPS, alignFormation, conceptRoutes, dropFor, buildCall } from "./offense.js";
+import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, choosePersonnel } from "./defense.js";
+import { coverageStep } from "./coverage.js";
+import { initRush, rushStep, blockStep, pressureRead, assignProtection } from "./rush.js";
+import { launch, ballStep, inFlightContest, resolveCatch } from "./ball.js";
+
+export const DT = 1 / 60;
+const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
+const PLAY_CLOCK_SCALE = 2.6; // play-clock seconds per real second at the line
+const LINE_CLOCK = 17; // play clock when the QB gets to the line
+
+export function createSnap(setup) {
+  const rng = createRng(setup.seed ?? 1);
+  const knobs = setup.knobs;
+  const los = setup.los;
+  const ballX = setup.ballX;
+  const dir = setup.dir ?? 1;
+  const state = {
+    rng,
+    knobs,
+    setup,
+    mode: setup.mode || "quick",
+    los,
+    ballX,
+    dir,
+    down: setup.down,
+    togo: setup.togo,
+    t: 0,
+    phase: "presnap",
+    playClock: setup.playClock ?? LINE_CLOCK,
+    formation: setup.formation,
+    concept: setup.concept,
+    killConcept: setup.kill,
+    killed: false,
+    coverageKey: setup.coverage,
+    events: [],
+    offense: [],
+    defense: [],
+    byId: {},
+    receivers: [],
+    rushers: [],
+    blockers: [],
+    ball: { state: "held" },
+    qbEyes: null,
+    scramble: null,
+    outsidePocket: false,
+    qbDrift: 0,
+    pocketCollapse: 0,
+    shellTag: null,
+    hardCounts: 0,
+    motion: null,
+    slide: setup.slide ?? -dir,
+    result: null,
+    pressure: { level: "clean", ttc: 9, angle: 0 },
+    platform: "set",
+    hotRoutes: {},
+  };
+  // Offense
+  const align = alignFormation(setup.formation, dir, ballX, los);
+  for (const a of align) {
+    const pos = a.pos;
+    const p = createPlayer({ id: `o_${a.label}`, side: "O", pos, role: a.role, label: a.label, x: a.x, y: a.y, num: JERSEYS[a.label] });
+    jitter(p, rng);
+    p.home = { x: a.x, y: a.y };
+    p.alignSide = a.side ?? 0;
+    state.offense.push(p);
+    state.byId[p.id] = p;
+  }
+  state.qb = state.byId.o_QB;
+  state.qb.attrs.speed = setup.qbSpeed ?? 7.6;
+  // Defense
+  const personnel = setup.personnel || choosePersonnel(FORMATIONS[setup.formation].personnel, setup.down, setup.togo);
+  state.defPersonnel = personnel;
+  const roster = defenseRoster(personnel);
+  for (const r of roster) {
+    const p = createPlayer({ id: `d_${r.role}`, side: "D", pos: r.pos, role: r.role, label: r.role, x: ballX, y: los + 5, num: JERSEYS[r.role] });
+    jitter(p, rng);
+    state.defense.push(p);
+    state.byId[p.id] = p;
+  }
+  state.shownShell = setup.shownShell ?? chooseShownShell(setup.coverage, rng, knobs.disguiseRate);
+  state.press = rng.chance(COVERAGES[setup.coverage].family === "C0" ? 0.7 : COVERAGES[setup.coverage].family === "C2" ? 0.35 : 0.25);
+  setupDefense(state);
+  applyConcept(state, setup.concept);
+  for (const d of state.defense) {
+    d.x = d.show.x;
+    d.y = d.show.y;
+  }
+  state.call = buildCall({ formation: setup.formation, dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: state.motionMan ? state.byId[state.motionMan].label : null });
+  predictProtection(state);
+  return state;
+}
+
+function jitter(p, rng) {
+  const a = p.attrs;
+  a.speed *= 1 + rng.gauss(0, 0.025);
+  a.hands = clamp(a.hands + rng.gauss(0, 0.04), 0.2, 0.97);
+  a.cover = clamp(0.72 + rng.gauss(0, 0.08), 0.45, 0.95);
+}
+
+function setupDefense(state) {
+  const numbering = numberReceivers(state.offense, state.ballX);
+  state.numbering = numbering;
+  state.zones = buildZones(state.ballX, numbering.strong);
+  const roster = state.defense.map((d) => ({ role: d.role, pos: d.pos, id: d.id }));
+  const assigns = assignCoverage(state.coverageKey, roster, numbering);
+  const call = COVERAGES[state.coverageKey];
+  const disguised = state.shownShell !== call.shell;
+  state.disguised = disguised;
+  for (const d of state.defense) {
+    const a = assigns[d.role];
+    const truePos = alignDefender(d.role, d.pos, call.shell, a, numbering, state.ballX, state.los, state.press);
+    const showPos = alignDefender(d.role, d.pos, state.shownShell, a, numbering, state.ballX, state.los, state.press && !disguised);
+    d.ai = {
+      assign: a,
+      react: (0.3 - 0.15 * d.attrs.cover) * state.knobs.defReact,
+      ballReact: (0.26 + state.rng.range(-0.04, 0.06)) * state.knobs.defReact,
+      bias: state.rng.range(-0.6, 0.6),
+      eyeTrust: d.pos === "S" ? 1 : d.pos === "LB" ? 0.85 : 0.45,
+      expand: state.rng.next(),
+      rotateDelay: 0,
+    };
+    d.show = showPos;
+    d.truePre = truePos;
+  }
+}
+
+// Concept → routes, reads, drop and hot receiver, keyed to the current alignment.
+function applyConcept(state, conceptKey) {
+  state.concept = conceptKey;
+  const c = CONCEPTS[conceptKey];
+  const routeMap = conceptRoutes(conceptKey, state.formation);
+  state.routeMap = routeMap;
+  state.dropKey = dropFor(conceptKey, state.formation);
+  state.drop = DROPS[state.dropKey];
+  state.reads = [];
+  const byRole = {};
+  for (const p of state.offense) if (p.role && p.role !== "ol" && p.role !== "qb") byRole[p.role] = p;
+  state.byRole = byRole;
+  c.reads.forEach((role, i) => {
+    const p = byRole[role];
+    if (p && routeMap[role] !== "block") state.reads.push({ id: p.id, n: i + 1, role });
+  });
+  for (const p of Object.values(byRole)) {
+    const key = state.hotRoutes[p.id] || routeMap[p.role] || "checkdown";
+    p.routeKey = key;
+    p.readNum = state.reads.find((r) => r.id === p.id)?.n ?? null;
+  }
+  const hot = byRole[c.hot];
+  state.hotId = hot && routeMap[c.hot] !== "block" ? hot.id : state.reads[0]?.id;
+  // Motion candidate: the inside backside receiver if there is one.
+  const mm = byRole.b2 && byRole.b2.pos !== "TE" && byRole.b2.pos !== "FB" ? byRole.b2 : byRole.f2 && byRole.f2.pos === "WR" ? byRole.f2 : null;
+  state.motionMan = mm ? mm.id : null;
+}
+
+function predictProtection(state) {
+  // Pre-snap: who looks like a rusher right now, and would he be blocked?
+  const blockers = protectionBlockers(state);
+  const looks = state.defense.filter((d) => d.pos === "DL" || d.pos === "EDGE" || d.y - state.los < 2.6);
+  const prot = assignProtection(blockers, looks, state.slide, state.ballX);
+  state.predictedFree = prot.free;
+}
+
+function protectionBlockers(state) {
+  return state.offense.filter((p) => p.pos === "OL" || p.routeKey === "block" || p.routeKey === "checkdown");
+}
+
+// ---------------------------------------------------------------- commands
+
+export function command(state, cmd) {
+  if (state.phase === "presnap") return presnapCommand(state, cmd);
+  if (state.phase === "live") return liveCommand(state, cmd);
+  return false;
+}
+
+function presnapCommand(state, cmd) {
+  const rng = state.rng;
+  switch (cmd.type) {
+    case "snap":
+      snap(state);
+      return true;
+    case "kill": {
+      if (state.killed) return false;
+      state.killed = true;
+      const late = state.playClock < 3;
+      [state.concept, state.killConcept] = [state.killConcept, state.concept];
+      applyConcept(state, state.concept);
+      if (late && rng.chance(0.35 * state.knobs.bustRate)) {
+        const victims = state.reads.filter((r) => r.role !== "rb");
+        const v = rng.pick(victims);
+        if (v) {
+          const p = state.byId[v.id];
+          const old = conceptRoutes(state.killConcept, state.formation)[p.role];
+          if (old) {
+            p.routeKey = old;
+            p.busted = true;
+          }
+        }
+      }
+      state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide });
+      state.call.forEach((tk) => tk.kind === "concept" && (tk.killed = true));
+      state.playClock -= 1.2;
+      log(state, "kill", `Kill, kill! ${CONCEPTS[state.concept].name}.`);
+      predictProtection(state);
+      return true;
+    }
+    case "shell":
+      state.shellTag = cmd.value;
+      return true;
+    case "motion":
+      if (state.motion || !state.motionMan) return false;
+      startMotion(state);
+      return true;
+    case "hardCount":
+      hardCount(state);
+      return true;
+    case "slide":
+      state.slide = cmd.value;
+      predictProtection(state);
+      state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide });
+      return true;
+    case "mike": {
+      // Declaring the Mike slides the line toward him; the back takes the other side.
+      const d = state.byId[cmd.id];
+      if (!d) return false;
+      state.mikeId = d.id;
+      state.slide = d.x < state.ballX ? -1 : 1;
+      state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide });
+      predictProtection(state);
+      log(state, "mike", `"${d.num || d.role} is the Mike!" Slide ${state.slide < 0 ? "left" : "right"}.`);
+      return true;
+    }
+    case "hotRoute": {
+      const p = state.byId[cmd.id];
+      if (!p || !ROUTES[cmd.route]) return false;
+      state.hotRoutes[p.id] = cmd.route;
+      p.routeKey = cmd.route;
+      p.hotRouted = true;
+      return true;
+    }
+    case "protect": {
+      // Keep a back or tight end in to block (adds a blocker, loses a receiver).
+      const p = state.byId[cmd.id];
+      if (!p || !(p.pos === "RB" || p.pos === "TE" || p.pos === "FB")) return false;
+      const keep = p.routeKey !== "block";
+      p.routeKey = keep ? "block" : state.routeMap[p.role] || "checkdown";
+      state.reads = state.reads.filter((r) => r.id !== p.id || !keep);
+      predictProtection(state);
+      return true;
+    }
+    case "look":
+      setEyes(state, cmd);
+      return true;
+    default:
+      return false;
+  }
+}
+
+function hardCount(state) {
+  const rng = state.rng;
+  state.hardCounts += 1;
+  state.playClock -= 1.5;
+  const fresh = state.hardCounts === 1 ? 1 : 0.35;
+  const third = state.down === 3 ? 1.6 : 1;
+  const aggressive = COVERAGES[state.coverageKey].pressure ? 1.4 : 1;
+  log(state, "bark", rng.pick(["Blue 80! Blue 80! HUT!", "Green 19! Green 19... HUT-HUT!", "Black 42... SET-HUT!"]));
+  if (rng.chance(state.knobs.crowdNoise * 0.05)) {
+    state.result = { kind: "falseStart", yards: -5, note: "False start: your own lineman jumped on the hard count." };
+    state.phase = "dead";
+    return;
+  }
+  if (rng.chance(0.09 * fresh * third * aggressive)) {
+    state.result = { kind: "offside", yards: 5, note: "Neutral zone infraction! The hard count drew them offside: five free yards." };
+    state.phase = "dead";
+    return;
+  }
+  if (rng.chance(0.55 * fresh * aggressive)) {
+    state.revealed = Math.max(state.revealed || 0, 0.8);
+    log(state, "reveal", "They flinched: the defense showed its hand.");
+  }
+}
+
+function startMotion(state) {
+  const p = state.byId[state.motionMan];
+  const side = p.x < state.ballX ? -1 : 1;
+  const tx = state.ballX - side * 6.5;
+  state.motion = { id: p.id, from: { x: p.x, y: p.y }, to: { x: tx, y: state.los - 1.4 }, t0: state.t, done: false };
+  state.playClock -= 0.6;
+  p.status = "motion";
+  // Man: the defender assigned to him travels with him. Zone: the defense bumps.
+  const follower = state.defense.find((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === p.id);
+  const bump = follower && state.rng.chance(state.knobs.banjo);
+  state.motion.followerId = follower && !bump ? follower.id : null;
+  state.motion.read = follower && !bump ? "man" : "zone";
+}
+
+function updateMotion(state, dt) {
+  const m = state.motion;
+  if (!m || m.done) return;
+  const p = state.byId[m.id];
+  steer(p, m.to.x, m.to.y, dt, { speedFrac: 0.62 });
+  if (m.followerId) {
+    const f = state.byId[m.followerId];
+    steer(f, p.x + (p.x < state.ballX ? 0.8 : -0.8), f.y, dt, { speedFrac: 0.7 });
+  }
+  if (Math.hypot(p.x - m.to.x, p.y - m.to.y) < 0.25 && speedOf(p) < 0.5) {
+    m.done = true;
+    p.status = "set";
+    p.home = { x: p.x, y: p.y };
+    // Renumber and realign; man defenders keep their man.
+    const oldAssigns = new Map(state.defense.map((d) => [d.id, d.ai.assign]));
+    setupDefense(state);
+    for (const d of state.defense) {
+      const prev = oldAssigns.get(d.id);
+      if (prev && prev.t === "man" && prev.targetId) d.ai.assign = prev;
+      if (m.read === "man" && d.id === m.followerId) {
+        d.show = { x: p.x + (p.x < state.ballX ? 0.8 : -0.8), y: d.y };
+        d.truePre = d.show;
+      }
+    }
+    applyConcept(state, state.concept);
+    predictProtection(state);
+    log(state, "motion", m.read === "man" ? "A defender ran with him: man coverage." : "Nobody traveled; the defense bumped over: zone.");
+  }
+}
+
+function setEyes(state, cmd) {
+  let x = cmd.x;
+  let y = cmd.y;
+  let id = null;
+  if (cmd.id) {
+    const p = state.byId[cmd.id];
+    if (p) {
+      x = p.x;
+      y = p.y;
+      id = p.id;
+    }
+  } else {
+    let best = 2.8;
+    for (const r of state.receivers.length ? state.receivers : state.offense.filter((o) => o.readNum)) {
+      const d = Math.hypot(r.x - x, r.y - y);
+      if (d < best) {
+        best = d;
+        id = r.id;
+      }
+    }
+  }
+  const prev = state.qbEyes;
+  const same = prev && prev.id && prev.id === id;
+  if (prev && !same && prev.id && prev.stare >= 0.3) state.lastLook = { id: prev.id, t: state.t, stare: prev.stare };
+  state.qbEyes = { x, y, id, follow: !!cmd.id, stare: same ? prev.stare : 0, since: same ? prev.since : state.t, angle: prev ? prev.angle : Math.PI / 2 };
+}
+
+// ---------------------------------------------------------------- the snap
+
+function snap(state) {
+  state.phase = "live";
+  state.snapClock = state.playClock;
+  state.t = 0;
+  for (const p of state.offense) p.trail = [];
+  for (const p of state.defense) p.trail = [];
+  const call = COVERAGES[state.coverageKey];
+  // Receivers and routes
+  state.receivers = [];
+  const strongMan = new Set(state.defense.filter((d) => d.ai.assign.t === "man").map((d) => d.ai.assign.targetId));
+  for (const p of state.offense) {
+    if (p.pos === "OL" || p.pos === "QB") continue;
+    const side = p.x < state.ballX ? -1 : 1;
+    let key = p.routeKey || "checkdown";
+    if (key === "stick" && strongMan.has(p.id) && state.rng.chance(0.8)) key = ROUTES.stick.vsMan;
+    p.route = buildRoutePath(key, side, p.x, state.los);
+    p.route.idx = 0;
+    p.route.side = side;
+    p.status = p.route.block ? "blocking" : "route";
+    p.releaseDelay = 0;
+    if (p.route.check) p.status = "check";
+    state.receivers.push(p);
+  }
+  // Press: a jam at the line costs the receiver a beat.
+  for (const d of state.defense) {
+    const a = d.ai.assign;
+    if (a.t === "man" && state.press && (d.role === "LCB" || d.role === "RCB")) {
+      const r = state.byId[a.targetId];
+      if (r && Math.hypot(r.x - d.x, r.y - d.y) < 2.2) {
+        r.releaseDelay = clamp(state.rng.gauss(0.22, 0.12), 0, 0.5);
+        a.press = true;
+      }
+    }
+  }
+  // Defenders: disguised players rotate to their true landmarks after the snap.
+  const disguiseTime = clamp(state.knobs.rotateTime + state.rng.gauss(0, 0.06), 0.2, 0.7);
+  state.confirmT = state.disguised ? disguiseTime + 0.1 : 0.25;
+  state.rushers = [];
+  for (const d of state.defense) {
+    d.facing = -Math.PI / 2;
+    const a = d.ai.assign;
+    if (a.t === "rush") state.rushers.push(d);
+    const moved = Math.hypot(d.x - d.truePre.x, d.y - d.truePre.y);
+    d.ai.rotateDelay = moved > 2.5 ? disguiseTime : 0;
+    d.ai.paBite = d.pos === "LB" && state.drop.fake ? state.knobs.runCredibility : 0;
+  }
+  state.blockers = protectionBlockers(state);
+  for (const b of state.blockers) b.home = { x: b.x, y: b.y };
+  initRush(state, state.rng);
+  // The back: check-release if nobody is his.
+  for (const b of state.blockers) {
+    if (b.pos === "OL") continue;
+    if (b.routeKey === "checkdown" && !b.block?.rusherId) b.block = null;
+    else b.status = "blocking";
+  }
+  state.blockers = state.blockers.filter((b) => b.pos === "OL" || b.block);
+  // Drop and rhythm beats
+  const drop = state.drop;
+  state.qbStart = { x: state.qb.x, y: state.qb.y };
+  const bootSide = CONCEPTS[state.concept].bootSide ? CONCEPTS[state.concept].bootSide * state.dir : 0;
+  state.dropTarget = { x: state.ballX + bootSide * 7, y: state.los - drop.setDepth };
+  state.beats = [drop.setTime];
+  for (let i = 1; i <= drop.hitches; i++) state.beats.push(drop.setTime + i * drop.beat);
+  state.lastBeat = state.beats[state.beats.length - 1];
+  state.qbSet = false;
+  state.platform = "dropping";
+  state.qb.faceTarget = null;
+  if (!state.qbEyes) setEyes(state, { id: state.reads[0]?.id });
+  log(state, "snap", "Hut!");
+  state.hotFree = state.protection.free.length > 0;
+  state.coverageName = call.name;
+}
+
+function liveCommand(state, cmd) {
+  if (state.ball.state !== "held" || state.qbDown) return false;
+  switch (cmd.type) {
+    case "look":
+      setEyes(state, cmd);
+      return true;
+    case "move":
+      state.moveInput = { x: cmd.x, y: cmd.y, sprint: !!cmd.sprint };
+      return true;
+    case "throw":
+      return throwTo(state, cmd);
+    case "throwAway":
+      return throwAway(state);
+    case "slide":
+      if (state.scramble && state.qb.y > state.los) {
+        endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "Slid to give himself up." });
+        return true;
+      }
+      return false;
+    default:
+      return false;
+  }
+}
+
+// ---------------------------------------------------------------- throws
+
+function throwTo(state, cmd) {
+  const qb = state.qb;
+  if (qb.y > state.los + 0.3) return false; // past the line: no forward pass
+  let aim;
+  let targetId = cmd.id || null;
+  if (cmd.id) {
+    const r = state.byId[cmd.id];
+    if (!r) return false;
+    aim = leadPoint(state, r, cmd.type2 || cmd.throwType || "bullet");
+    if (cmd.offset) {
+      aim.x += cmd.offset.x;
+      aim.y += cmd.offset.y;
+    }
+  } else {
+    aim = { x: cmd.x, y: cmd.y };
+    let best = 3.5;
+    for (const r of state.receivers) {
+      if (r.status === "blocking") continue;
+      const d = Math.hypot(r.x - aim.x, r.y - aim.y);
+      if (d < best) {
+        best = d;
+        targetId = r.id;
+      }
+    }
+  }
+  let typeKey = cmd.throwType || "bullet";
+  const pressure = state.pressure.level;
+  if (pressure === "hurried" && typeKey !== "bullet") typeKey = "bullet";
+  const hit = state.rushers.some((r) => Math.hypot(r.x - qb.x, r.y - qb.y) < 1.25);
+  // Throws that go nowhere near a receiver from inside the pocket are grounding.
+  const flightT = Math.hypot(aim.x - qb.x, aim.y - qb.y) / 20;
+  const nearRec = state.receivers.some((r) => {
+    if (r.status === "blocking") return false;
+    const fut = predictRoute(r, flightT, state);
+    return Math.hypot(fut.x - aim.x, fut.y - aim.y) < 5 || Math.hypot(r.x - aim.x, r.y - aim.y) < 5;
+  });
+  state.throwInfo = {
+    t: state.t,
+    targetId,
+    type: typeKey,
+    platform: state.platform,
+    pressure,
+    hit,
+    eyesOn: state.qbEyes?.id === targetId,
+    lookedOff: !!(state.lastLook && state.lastLook.id !== targetId && state.t - state.lastLook.t < 0.9),
+    stare: state.qbEyes?.stare || 0,
+    beatDelta: beatDelta(state, state.t),
+    readSnapshot: readSnapshot(state),
+    aim: { ...aim },
+    qb: { x: qb.x, y: qb.y },
+  };
+  if (!nearRec && underDuress(state) && !state.outsidePocket) {
+    state.throwInfo.grounding = true;
+  }
+  launch(state, aim, typeKey, { targetId, pressure, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2 }, state.rng);
+  state.phase = "air";
+  log(state, "throw", `${typeKey === "bullet" ? "Fires" : typeKey === "touch" ? "Lays it up" : "Lofts it"}${targetId ? ` for ${state.byId[targetId].label}` : ""}.`);
+  return true;
+}
+
+function underDuress(state) {
+  return state.pressure.level !== "clean" || state.rushers.some((r) => Math.hypot(r.x - state.qb.x, r.y - state.qb.y) < 3.5);
+}
+
+function throwAway(state) {
+  const qb = state.qb;
+  if (qb.y > state.los + 0.3) return false;
+  const side = qb.x < state.ballX ? -1 : qb.x > state.ballX ? 1 : state.rng.chance(0.5) ? -1 : 1;
+  const aim = { x: side < 0 ? -2.5 : FIELD_WIDTH + 2.5, y: Math.max(state.los + 4, qb.y + 12) };
+  const nearRec = state.receivers.some((r) => r.status !== "blocking" && Math.hypot(r.x - aim.x, r.y - aim.y) < 6);
+  const legal = state.outsidePocket || nearRec || !underDuress(state);
+  state.throwInfo = { t: state.t, targetId: null, type: "lob", platform: state.platform, pressure: state.pressure.level, throwaway: true, grounding: !legal, beatDelta: beatDelta(state, state.t), readSnapshot: readSnapshot(state), qb: { x: qb.x, y: qb.y } };
+  launch(state, aim, "lob", { throwaway: true, pressure: "clean", platform: "set", eyeAngle: Math.atan2(aim.y - qb.y, aim.x - qb.x), noError: true }, state.rng);
+  state.phase = "air";
+  log(state, "throw", "Throws it away.");
+  return true;
+}
+
+// Where to put the ball so the receiver catches it in stride.
+export function leadPoint(state, r, typeKey) {
+  const qb = state.qb;
+  let px = r.x;
+  let py = r.y;
+  const settled = r.status === "settled";
+  for (let i = 0; i < 4; i++) {
+    const d = Math.hypot(px - qb.x, py - qb.y);
+    const vh = typeKey === "bullet" ? 23 * clamp(1.05 - d / 220, 0.82, 1.05) : typeKey === "touch" ? 17 : 13;
+    const T = d / vh;
+    const fut = predictRoute(r, T, state);
+    px = fut.x;
+    py = fut.y;
+    if (settled) break;
+  }
+  return { x: px, y: py };
+}
+
+// Predict a route runner's position `T` seconds ahead along his path.
+export function predictRoute(r, T, state) {
+  if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: r.y + r.vy * T * 0.3 };
+  const sp = Math.max(speedOf(r), r.attrs.speed * 0.8);
+  let budget = sp * T;
+  let x = r.x;
+  let y = r.y;
+  const pts = r.route.pts;
+  let i = r.route.idx;
+  let guard = 0;
+  while (budget > 0 && guard++ < 12) {
+    let tx;
+    let ty;
+    if (i < pts.length) {
+      tx = pts[i].x;
+      ty = pts[i].y;
+    } else {
+      const a = pts[pts.length - 2] || { x: r.x, y: r.y - 1 };
+      const b = pts[pts.length - 1] || { x: r.x, y: r.y };
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const l = Math.hypot(dx, dy) || 1;
+      tx = x + (dx / l) * budget;
+      ty = y + (dy / l) * budget;
+    }
+    const seg = Math.hypot(tx - x, ty - y);
+    if (seg <= budget) {
+      budget -= seg;
+      x = tx;
+      y = ty;
+      if (i < pts.length && pts[i].stop) break;
+      if (i >= pts.length) break;
+      i++;
+      budget *= 0.82; // speed lost in the break
+    } else {
+      x += ((tx - x) / seg) * budget;
+      y += ((ty - y) / seg) * budget;
+      budget = 0;
+    }
+  }
+  return { x: clamp(x, 0.5, FIELD_WIDTH - 0.5), y };
+}
+
+function beatDelta(state, t) {
+  if (!state.beats) return 0;
+  let best = Infinity;
+  for (const b of state.beats) if (Math.abs(t - b) < Math.abs(best)) best = t - b;
+  return best;
+}
+
+// Openness of every read at this instant, for grading and the film room.
+export function readSnapshot(state) {
+  const out = [];
+  const qb = state.qb;
+  for (const r of state.receivers) {
+    if (r.status === "blocking") continue;
+    let dd = Infinity;
+    let near = null;
+    const ahead = predictRoute(r, 0.5, state);
+    for (const d of state.defense) {
+      if (d.rush && d.rush.phase !== "dropped") continue;
+      const dist = Math.min(Math.hypot(d.x - r.x, d.y - r.y), Math.hypot(d.x - ahead.x, d.y - ahead.y) + 0.4);
+      if (dist < dd) {
+        dd = dist;
+        near = d;
+      }
+    }
+    // A defender sitting in the throwing lane closes the window too.
+    let lane = Infinity;
+    for (const d of state.defense) {
+      if (d.rush) continue;
+      const ax = r.x - qb.x;
+      const ay = r.y - qb.y;
+      const l2 = ax * ax + ay * ay || 1;
+      const tt = clamp(((d.x - qb.x) * ax + (d.y - qb.y) * ay) / l2, 0.1, 0.92);
+      const cx = qb.x + ax * tt;
+      const cy = qb.y + ay * tt;
+      lane = Math.min(lane, Math.hypot(d.x - cx, d.y - cy));
+    }
+    const depth = r.y - state.los;
+    const open = clamp(Math.min(dd / 3.2, lane / 2.4 + 0.25), 0, 1.4);
+    out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, lane, depth, open, near: near ? near.id : null });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- tick
+
+export function step(state, dt = DT) {
+  if (state.phase === "dead") return;
+  if (state.phase === "presnap") return presnapStep(state, dt);
+  state.t += dt;
+  const t = state.t;
+  for (const p of state.offense) recordTrail(p, t);
+  for (const p of state.defense) recordTrail(p, t);
+  state.pocketCollapse = state.lastBeat !== undefined && t > state.lastBeat + 0.35 ? clamp((t - state.lastBeat - 0.35) * 0.9, 0, 1.2) : 0;
+  if (state.phase === "live" || state.phase === "air") {
+    updateQb(state, dt);
+    updateEyes(state, dt);
+    for (const r of state.receivers) receiverStep(state, r, dt);
+    for (const b of state.blockers) if (b.pos === "OL" || b.status === "blocking") blockStep(state, b, dt);
+    for (const d of state.defense) defenderStep(state, d, dt);
+    if (state.phase === "live") {
+      state.pressure = pressureRead(state);
+      checkSack(state);
+    }
+  }
+  if (state.phase === "air") airStep(state, dt);
+  if (state.phase === "yac") yacStep(state, dt);
+  for (const p of state.offense) integrate(p, dt);
+  for (const p of state.defense) integrate(p, dt);
+  if (state.phase === "live" && t > 9) endPlay(state, { kind: "sack", yards: state.qb.y - state.los, note: "Held it forever." });
+}
+
+function presnapStep(state, dt) {
+  state.playClock -= dt * PLAY_CLOCK_SCALE;
+  state.t += dt;
+  if (state.playClock <= 0) {
+    state.result = { kind: "delay", yards: -5, note: "Delay of game. The play clock hit zero." };
+    state.phase = "dead";
+    return;
+  }
+  // Tells: as the clock runs down, defenders drift from the look they show to
+  // where they really need to be. Hard counts make them flinch early.
+  const call = COVERAGES[state.coverageKey];
+  const clockTell = clamp((8 - state.playClock) / 7, 0, 1);
+  const tell = clamp(Math.max(clockTell * state.knobs.tellAmount, state.revealed || 0), 0, 1);
+  state.tell = tell;
+  for (const d of state.defense) {
+    if (state.motion && !state.motion.done && d.id === state.motion.followerId) continue;
+    const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+    let k = tell;
+    if (blitzer) k = Math.min(1, tell * 1.25);
+    if (call.fake && !blitzer && d.y - state.los < 3) k = 0; // a sim pressure keeps showing six
+    const tx = lerp(d.show.x, d.truePre.x, k);
+    const ty = lerp(d.show.y, d.truePre.y, k);
+    const sway = Math.sin(state.t * 1.7 + d.id.length) * 0.12;
+    steer(d, tx + sway, ty, dt, { speedFrac: 0.35 });
+    integrate(d, dt);
+  }
+  updateMotion(state, dt);
+  for (const p of state.offense) {
+    if (state.motion && p.id === state.motion.id) integrate(p, dt);
+  }
+  if (state.qbEyes && state.qbEyes.id) {
+    const p = state.byId[state.qbEyes.id];
+    if (p) {
+      state.qbEyes.x = p.x;
+      state.qbEyes.y = p.y;
+    }
+  }
+  if (Math.floor(state.t * 4) !== Math.floor((state.t - dt) * 4)) predictProtection(state);
+}
+
+function updateQb(state, dt) {
+  const qb = state.qb;
+  const drop = state.drop;
+  const t = state.t;
+  if (state.ball.state !== "held" && state.phase !== "live") {
+    brake(qb, dt);
+    return;
+  }
+  if (!state.qbSet) {
+    // Scripted drop: catch the snap, get to the launch point on time.
+    const s = clamp(t / drop.setTime, 0, 1);
+    let target;
+    if (drop.fake && t < drop.fake) {
+      const rb = state.byRole.rb;
+      const fakeX = rb ? lerp(state.qbStart.x, rb.home.x, 0.6) : state.qbStart.x;
+      target = { x: fakeX, y: state.qbStart.y - 1 };
+      state.blind = true;
+    } else {
+      state.blind = false;
+      target = { x: lerp(state.qbStart.x, state.dropTarget.x, s), y: lerp(state.qbStart.y, state.dropTarget.y, Math.min(1, s * 1.15)) };
+    }
+    steer(qb, target.x, target.y, dt, { arrive: true });
+    if (t >= drop.setTime) {
+      state.qbSet = true;
+      state.platform = "set";
+      state.setPoint = { x: qb.x, y: qb.y };
+      log(state, "set", "Top of the drop.");
+    }
+    if (state.moveInput && (state.moveInput.x || state.moveInput.y) && t > drop.setTime * 0.6) {
+      state.qbSet = true;
+      state.setPoint = { x: state.dropTarget.x, y: state.dropTarget.y };
+    }
+    return;
+  }
+  const mv = state.moveInput || { x: 0, y: 0 };
+  const moving = Math.abs(mv.x) + Math.abs(mv.y) > 0;
+  const tackleBox = 2 * OL_SPACING + 0.9;
+  if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > tackleBox + 0.4) {
+    state.outsidePocket = true;
+    log(state, "outside", "Outside the tackle box: he can throw it away.");
+  }
+  if (moving) {
+    const escaping = mv.sprint || state.outsidePocket || state.scramble;
+    if (escaping && !state.scramble && (mv.sprint || Math.abs(qb.x - state.ballX) > tackleBox + 1.2)) {
+      state.scramble = { t0: t, dir: Math.sign(mv.x || qb.x - state.ballX) || 1 };
+      log(state, "scramble", "Scramble drill!");
+    }
+    const frac = state.scramble ? 1 : 0.42;
+    moveDir(qb, mv.x, mv.y, frac, dt);
+    state.platform = "moving";
+    state.resetUntil = t + 0.22;
+  } else {
+    brake(qb, dt);
+    if (state.platform === "moving") state.platform = "resetting";
+    if (state.platform === "resetting" && t >= state.resetUntil && speedOf(qb) < 1) state.platform = "set";
+  }
+  const sp = state.setPoint || state.dropTarget;
+  state.qbDrift = clamp((sp.y - qb.y - 0.8) / 2.5, 0, 1);
+  if (state.scramble && qb.y > state.los + 0.5 && state.ball.state === "held") {
+    state.qbRunner = true;
+  }
+  if (qb.x < 0 || qb.x > FIELD_WIDTH) {
+    endPlay(state, { kind: state.qb.y > state.los ? "scramble" : "sack", yards: qb.y - state.los, note: "Ran out of bounds.", oob: true });
+  }
+}
+
+function updateEyes(state, dt) {
+  const qb = state.qb;
+  const eyes = state.qbEyes;
+  if (!eyes) return;
+  if (eyes.id && eyes.follow) {
+    const p = state.byId[eyes.id];
+    if (p) {
+      eyes.x = p.x;
+      eyes.y = p.y;
+    }
+  }
+  const want = Math.atan2(eyes.y - qb.y, eyes.x - qb.x);
+  const d = angleDiff(eyes.angle, want);
+  const maxStep = state.knobs.eyeSpeed * dt;
+  eyes.angle += clamp(d, -maxStep, maxStep);
+  if (Math.abs(d) < 0.2) eyes.stare += dt;
+  else eyes.stare = Math.max(0, eyes.stare - dt * 2);
+  qb.faceTarget = state.qbRunner ? null : { x: eyes.x, y: eyes.y };
+}
+
+function receiverStep(state, r, dt) {
+  if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
+    if (state.t - state.ball.releaseT > 0.12) {
+      // Adjust to the ball: get to the catch point when it gets there.
+      const b = state.ball;
+      const remain = Math.max(0.05, b.T - (state.t - b.releaseT));
+      const dx = b.target.x - r.x;
+      const dy = b.target.y - r.y;
+      const need = Math.hypot(dx, dy) / remain;
+      r.faceTarget = null;
+      if (need > r.attrs.speed * 1.05) steer(r, b.target.x, b.target.y, dt, { arrive: false });
+      else steer(r, b.target.x, b.target.y, dt, { arrive: true });
+      return;
+    }
+  }
+  if (r.status === "blocking") return;
+  const route = r.route;
+  if (state.scramble && state.t - state.scramble.t0 > 0.3 && !route.block) {
+    const tgt = scrambleTarget(r, state.qb, state.los, state.scramble.dir);
+    r.faceTarget = null;
+    steer(r, tgt.x, tgt.y, dt, { arrive: true, speedFrac: 0.9 });
+    r.status = "route";
+    return;
+  }
+  if (state.t < route.delay + r.releaseDelay) {
+    if (r.status === "check") {
+      // Check-release: help in protection, then leak out.
+      steer(r, r.x, r.y, dt);
+      r.faceTarget = { x: r.x, y: r.y + 5 };
+    } else brake(r, dt);
+    return;
+  }
+  if (r.status === "check") r.status = "route";
+  if (r.status === "settled") {
+    // Sit in the window: slide away from the nearest underneath defender.
+    let near = null;
+    let nd = 4;
+    for (const d of state.defense) {
+      if (d.rush) continue;
+      const dist = Math.hypot(d.x - r.x, d.y - r.y);
+      if (dist < nd) {
+        nd = dist;
+        near = d;
+      }
+    }
+    r.faceTarget = { x: state.qb.x, y: state.qb.y };
+    if (near && nd < 3) steer(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, r.settleX - 2, r.settleX + 2), r.y, dt, { speedFrac: 0.4 });
+    else brake(r, dt);
+    return;
+  }
+  const pts = route.pts;
+  if (route.idx >= pts.length) {
+    const a = pts[pts.length - 2] || { x: r.home.x, y: r.home.y };
+    const b = pts[pts.length - 1];
+    if (!b) return brake(r, dt);
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const l = Math.hypot(dx, dy) || 1;
+    let ux = dx / l;
+    const uy = dy / l;
+    if ((r.x < 2 && ux < 0) || (r.x > FIELD_WIDTH - 2 && ux > 0)) ux = 0;
+    moveDir(r, ux, uy || (ux === 0 ? 1 : 0), 1, dt);
+    return;
+  }
+  const wp = pts[route.idx];
+  const zoneCoverage = !COVERAGES[state.coverageKey].family.match(/C0|C1/) && !state.defense.some((d) => d.ai.assign.targetId === r.id);
+  steer(r, wp.x, wp.y, dt, { arrive: wp.stop || (wp.settleVsZone && zoneCoverage) });
+  const dist = Math.hypot(wp.x - r.x, wp.y - r.y);
+  if (dist < (wp.stop ? 0.35 : 0.8)) {
+    if (wp.stop || (wp.settleVsZone && zoneCoverage && windowHere(state, r))) {
+      r.status = "settled";
+      r.settleX = r.x;
+    } else route.idx += 1;
+  }
+}
+
+function windowHere(state, r) {
+  for (const d of state.defense) {
+    if (d.rush) continue;
+    if (Math.hypot(d.x - r.x, d.y - r.y) < 2.2) return false;
+  }
+  return true;
+}
+
+function defenderStep(state, d, dt) {
+  if (d.down > 0) {
+    d.down -= dt;
+    brake(d, dt);
+    return;
+  }
+  if (d.ai.rushConvert && !d.rush) {
+    d.rush = { blockerId: null, phase: "free", edge: false, side: d.x < state.ballX ? -1 : 1, engagedT: 0, winT: 0 };
+    state.rushers.push(d);
+  }
+  if (d.rush) {
+    if (state.phase === "air") {
+      // Rushers pull up and turn to chase once the ball is gone.
+      steer(d, state.ball.target.x, state.ball.target.y, dt, { speedFrac: 0.6 });
+      return;
+    }
+    rushStep(state, d, dt);
+    return;
+  }
+  // Play-action: linebackers step up on the fake before they drop.
+  if (d.ai.paBite && state.t < state.drop.fake + 0.15) {
+    steer(d, d.x, state.los + 2.2 - d.ai.paBite, dt, { speedFrac: 0.5 * d.ai.paBite });
+    d.faceTarget = { x: state.qb.x, y: state.qb.y };
+    return;
+  }
+  // Scramble: underneath zone defenders come up for the QB once he's past the line.
+  if (state.qbRunner && state.phase === "live") {
+    pursue(state, d, state.qb, dt);
+    return;
+  }
+  coverageStep(state, d, dt);
+}
+
+function pursue(state, d, carrier, dt) {
+  const dist = Math.hypot(carrier.x - d.x, carrier.y - d.y);
+  const lead = clamp(dist / Math.max(d.attrs.speed, 1), 0, 1.2) * 0.7;
+  d.faceTarget = null;
+  steer(d, carrier.x + carrier.vx * lead, carrier.y + carrier.vy * lead, dt, { arrive: false });
+}
+
+function checkSack(state) {
+  if (state.ball.state !== "held") return;
+  const qb = state.qb;
+  if (state.qbRunner) {
+    for (const d of state.defense) {
+      if (d.down > 0 || Math.hypot(d.x - qb.x, d.y - qb.y) > 0.85) continue;
+      if (state.rng.chance(1 - Math.exp(-DT * 7))) {
+        if (state.rng.chance(0.12)) {
+          d.down = 0.6;
+          log(state, "miss", "Made him miss!");
+        } else return tackleRunner(state, qb, d, true);
+      }
+    }
+    return;
+  }
+  for (const r of state.rushers) {
+    if (r.down > 0) continue;
+    const d = Math.hypot(r.x - qb.x, r.y - qb.y);
+    if (d > 0.85) continue;
+    if (state.qbRunner) {
+      tackleRunner(state, qb, r, true);
+      return;
+    }
+    // A moving QB can make the first guy miss.
+    const qsp = speedOf(qb);
+    if (!r.missed && qsp > 3 && state.rng.chance(0.28)) {
+      r.missed = true;
+      r.down = 0.5;
+      log(state, "escape", "Made him miss!");
+      continue;
+    }
+    const eyeAngle = state.qbEyes ? state.qbEyes.angle : Math.PI / 2;
+    const fromAngle = Math.atan2(r.y - qb.y, r.x - qb.x);
+    const blind = Math.abs(angleDiff(eyeAngle, fromAngle)) > 1.9;
+    let fumble = blind && state.rng.chance(0.3);
+    const recovered = fumble ? (state.rng.chance(0.5) ? "D" : "O") : null;
+    endPlay(state, {
+      kind: "sack",
+      yards: Math.min(0, qb.y - state.los),
+      by: r.id,
+      blind,
+      fumble,
+      turnover: recovered === "D",
+      note: fumble ? `Strip sack from the blind side${recovered === "D" ? ": defense recovers" : ", but you fell on it"}.` : blind ? "Sacked from the blind side." : "Sacked.",
+    });
+    return;
+  }
+}
+
+function airStep(state, dt) {
+  const contest = inFlightContest(state, state.rng);
+  if (contest) {
+    if (contest.kind === "int") {
+      const d = state.byId[contest.by];
+      startYac(state, d, { kind: "int", by: d.id, sep: 0 });
+      log(state, "int", "Picked off in the lane!");
+      return;
+    }
+    endPlay(state, { kind: "incomplete", why: contest.kind === "batted" ? "batted at the line" : "tipped", by: contest.by });
+    return;
+  }
+  if (ballStep(state, dt) !== "arrived") return;
+  if (state.throwInfo.grounding) {
+    endPlay(state, { kind: "grounding", note: "Intentional grounding: thrown from the pocket, under pressure, nowhere near a receiver." });
+    return;
+  }
+  const res = resolveCatch(state, state.rng);
+  state.catchInfo = res;
+  if (res.kind === "complete") {
+    const r = res.rec;
+    const b = state.ball;
+    const leadDot = ((b.target.x - r.x) * r.vx + (b.target.y - r.y) * r.vy) / (speedOf(r) + 0.01);
+    r.x = b.target.x;
+    r.y = b.target.y;
+    if (leadDot < -0.4) {
+      r.vx *= 0.35;
+      r.vy *= 0.35;
+    }
+    if (res.toeTap || b.target.x < 0.2 || b.target.x > FIELD_WIDTH - 0.2) {
+      endPlay(state, { kind: "complete", catcher: r.id, yards: r.y - state.los, oob: true, note: "Toe-tap on the sideline." });
+      return;
+    }
+    startYac(state, r, res);
+    return;
+  }
+  if (res.kind === "int") {
+    startYac(state, res.def, res);
+    return;
+  }
+  endPlay(state, { kind: res.kind === "pbu" ? "incomplete" : res.kind, why: res.kind === "pbu" ? "broken up" : res.why, by: res.def ? res.def.id : null });
+}
+
+function startYac(state, carrier, res) {
+  state.phase = "yac";
+  state.carrier = carrier.id;
+  state.catchPoint = { x: carrier.x, y: carrier.y };
+  state.catchKind = res.kind;
+  state.ball.state = "carried";
+  state.yacStart = state.t;
+  const stepOut = state.mode === "twoMinute" && res.kind === "complete" && (carrier.x < 4 || carrier.x > FIELD_WIDTH - 4);
+  state.stepOut = stepOut;
+  for (const d of state.defense) d.faceTarget = null;
+  log(state, res.kind === "int" ? "int" : "catch", res.kind === "int" ? "Intercepted!" : `Caught by ${carrier.label}.`);
+}
+
+function yacStep(state, dt) {
+  const c = state.byId[state.carrier];
+  const offenseBall = c.side === "O";
+  const chasers = offenseBall ? state.defense : state.offense;
+  const goalY = offenseBall ? GOAL_OPP + 1 : state.los - 60;
+  // Runner: head upfield, bend away from the nearest pursuers.
+  let ux = 0;
+  let uy = offenseBall ? 1 : -1;
+  for (const d of chasers) {
+    const dx = c.x - d.x;
+    const dy = c.y - d.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 7 || dist < 0.01) continue;
+    const w = 1.6 / (dist * dist);
+    ux += (dx / dist) * w;
+    uy += (dy / dist) * w * 0.35;
+  }
+  if (state.stepOut) ux = c.x < 26 ? -1.5 : 1.5;
+  if (c.x < 2.5) ux = Math.max(ux, state.stepOut ? -2 : 0.2);
+  if (c.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, state.stepOut ? 2 : -0.2);
+  moveDir(c, ux, uy, 1, dt);
+  for (const d of chasers) {
+    if (d.id === c.id) continue;
+    if (d.down > 0) {
+      d.down -= dt;
+      continue;
+    }
+    pursue(state, d, c, dt);
+    const dist = Math.hypot(d.x - c.x, d.y - c.y);
+    if (dist < 0.9) {
+      const p = 1 - Math.exp(-dt * 7 * (d.side === "D" ? 1 : 0.6));
+      if (state.rng.chance(p)) {
+        const miss = state.rng.chance(0.16 * c.attrs.agility);
+        if (miss) {
+          d.down = 0.6;
+          log(state, "miss", "Broken tackle!");
+        } else return tackleRunner(state, c, d, false);
+      }
+    }
+  }
+  for (const p of offenseBall ? state.offense : state.defense) {
+    if (p.id === c.id || p.pos === "OL") {
+      if (p.pos === "OL") steer(p, c.x, c.y - 3, dt, { speedFrac: 0.5 });
+      continue;
+    }
+    // Teammates escort toward the nearest threat.
+    let near = null;
+    let nd = 12;
+    for (const d of chasers) {
+      const dd = Math.hypot(d.x - c.x, d.y - c.y);
+      if (dd < nd) {
+        nd = dd;
+        near = d;
+      }
+    }
+    if (near) steer(p, (near.x + c.x) / 2, (near.y + c.y) / 2, dt, { speedFrac: 0.85 });
+  }
+  if (offenseBall && c.y >= GOAL_OPP) return endPlay(state, { kind: "complete", catcher: c.id, yards: GOAL_OPP - state.los, td: true });
+  if (!offenseBall && c.y <= 0) return endPlay(state, { kind: "int", by: c.id, pick6: true, yards: 0, turnover: true });
+  if (c.x < 0 || c.x > FIELD_WIDTH) {
+    if (offenseBall) return endPlay(state, { kind: "complete", catcher: c.id, yards: c.y - state.los, oob: true });
+    return endPlay(state, { kind: "int", by: c.id, turnover: true, returnTo: c.y });
+  }
+  if (state.t - state.yacStart > 12) tackleRunner(state, c, null, false);
+}
+
+function tackleRunner(state, c, by, isQb) {
+  if (c.side === "O") {
+    const kind = isQb || c.id === state.qb.id ? "scramble" : "complete";
+    endPlay(state, { kind, catcher: c.id, yards: c.y - state.los, by: by ? by.id : null });
+  } else {
+    endPlay(state, { kind: "int", by: c.id, turnover: true, returnTo: c.y });
+  }
+}
+
+function endPlay(state, result) {
+  if (state.phase === "dead") return;
+  state.phase = "dead";
+  state.result = { ...result, t: state.t, timeToThrow: state.throwInfo ? state.throwInfo.t : null };
+  if (result.kind === "complete" || result.kind === "scramble") state.result.yards = Math.round((result.yards ?? 0) * 10) / 10;
+  if (state.ball.state === "air") state.ball.state = "dead";
+}
+
+function log(state, kind, text) {
+  state.events.push({ t: state.t, kind, text, phase: state.phase });
+}
+
+export function familyOf(state) {
+  return COVERAGES[state.coverageKey].family;
+}
+
+export { FORMATIONS, CONCEPTS };

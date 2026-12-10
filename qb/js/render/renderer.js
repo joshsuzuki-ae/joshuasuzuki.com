@@ -1,0 +1,549 @@
+import { FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, GOAL_OPP, END_LINE_OPP, END_LINE_OWN } from "../sim/field.js";
+import { project, updateBasis } from "./camera.js";
+import { predictRoute } from "../sim/engine.js";
+import { createRng } from "../sim/rng.js";
+
+export const READ_COLORS = ["#ef5b3a", "#3b82f6", "#16a36f", "#a855f7", "#e0458f", "#d4a017"];
+const OFF = { jersey: "#f3f2ee", trim: "#f54e00", helmet: "#f6f5f0", stripe: "#f54e00", pants: "#d9d6cc", skin: "#7a5a43" };
+const DEF = { jersey: "#1c2c4c", trim: "#c9a227", helmet: "#1c2c4c", stripe: "#c9a227", pants: "#c9c2a8", skin: "#6b4b36" };
+
+const crowdRng = createRng(7);
+const CROWD = Array.from({ length: 900 }, () => ({ side: crowdRng.chance(0.5) ? -1 : 1, d: crowdRng.range(0, 1), y: crowdRng.range(-40, 150), hue: crowdRng.pick(["#d8d3c6", "#3b4a6b", "#f54e00", "#9aa3b5", "#1c2c4c", "#e8e2cf", "#5b6b8c"]), ph: crowdRng.range(0, 6.28) }));
+
+function P(cam, x, y, z = 0) {
+  return project(cam, x, y, z);
+}
+
+function groundPoly(ctx, cam, pts, fill, stroke, lw) {
+  const minY = cam.y + 1.5;
+  const proj = [];
+  for (const [x, y] of pts) {
+    const p = P(cam, x, Math.max(y, minY));
+    if (!p) return;
+    proj.push(p);
+  }
+  ctx.beginPath();
+  proj.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.closePath();
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lw || 1;
+    ctx.stroke();
+  }
+}
+
+// A painted line as a quad on the turf, so its width foreshortens correctly.
+function groundLine(ctx, cam, x1, y1, x2, y2, color, widthYards) {
+  const minY = cam.y + 1.5;
+  if (y1 < minY && y2 < minY) return;
+  if (y1 < minY) {
+    x1 = x1 + ((x2 - x1) * (minY - y1)) / (y2 - y1);
+    y1 = minY;
+  }
+  if (y2 < minY) {
+    x2 = x2 + ((x1 - x2) * (minY - y2)) / (y1 - y2);
+    y2 = minY;
+  }
+  const l = Math.hypot(x2 - x1, y2 - y1) || 1;
+  const nx = (-(y2 - y1) / l) * widthYards * 0.5;
+  const ny = ((x2 - x1) / l) * widthYards * 0.5;
+  const pts = [P(cam, x1 + nx, y1 + ny), P(cam, x2 + nx, y2 + ny), P(cam, x2 - nx, y2 - ny), P(cam, x1 - nx, y1 - ny)];
+  if (pts.some((p) => !p)) return;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.closePath();
+  ctx.fill();
+  // Keep hairlines visible in the distance.
+  const a = pts[0];
+  const b = pts[1];
+  if (Math.abs(a.x - pts[3].x) + Math.abs(a.y - pts[3].y) < 1) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+}
+
+function groundPath(ctx, cam, pts, color, width, dash, alpha = 1) {
+  const proj = pts.map((p) => P(cam, p.x, Math.max(p.y, cam.y + 1.5), p.z || 0)).filter(Boolean);
+  if (proj.length < 2) return;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath();
+  proj.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+  ctx.stroke();
+  ctx.restore();
+  return proj;
+}
+
+function arrowHead(ctx, a, b, color, size) {
+  const ang = Math.atan2(b.y - a.y, b.x - a.x);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(b.x, b.y);
+  ctx.lineTo(b.x - Math.cos(ang - 0.45) * size, b.y - Math.sin(ang - 0.45) * size);
+  ctx.lineTo(b.x - Math.cos(ang + 0.45) * size, b.y - Math.sin(ang + 0.45) * size);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function groundEllipse(ctx, cam, cx, cy, rx, ry, fill, stroke, lw = 1, segs = 28) {
+  const pts = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
+  }
+  groundPoly(ctx, cam, pts, fill, stroke, lw);
+}
+
+// Text painted on the turf: `rot` is the direction of the baseline in field coords.
+function groundText(ctx, cam, text, x, y, sizeYards, rot, color) {
+  const o = P(cam, x, y);
+  const bx = P(cam, x + Math.cos(rot), y + Math.sin(rot));
+  const up = rot + Math.PI / 2;
+  const ux = P(cam, x + Math.cos(up), y + Math.sin(up));
+  if (!o || !bx || !ux) return;
+  ctx.save();
+  const k = sizeYards / 20;
+  ctx.setTransform((bx.x - o.x) * k, (bx.y - o.y) * k, -(ux.x - o.x) * k, -(ux.y - o.y) * k, o.x, o.y);
+  ctx.fillStyle = color;
+  ctx.font = "700 20px Geist, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
+function drawStadium(ctx, cam, W, H, t) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, "#0b1220");
+  g.addColorStop(0.45, "#16213a");
+  g.addColorStop(1, "#0d1526");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // Stands rise away from both sidelines.
+  const y0 = cam.y + 2;
+  const y1 = cam.y + 140;
+  for (const side of [-1, 1]) {
+    const edge = side < 0 ? -5 : FIELD_WIDTH + 5;
+    const far = side < 0 ? -30 : FIELD_WIDTH + 30;
+    const pts = [
+      [edge, y0, 0],
+      [edge, y1, 0],
+      [far, y1, 16],
+      [far, y0, 16],
+    ].map(([x, y, z]) => P(cam, x, y, z));
+    if (pts.every(Boolean)) {
+      ctx.fillStyle = "#1a2438";
+      ctx.beginPath();
+      pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  for (const c of CROWD) {
+    const y = c.y;
+    if (y < cam.y + 3 || y > cam.y + 140) continue;
+    const x = c.side < 0 ? -6 - c.d * 22 : FIELD_WIDTH + 6 + c.d * 22;
+    const z = c.d * 14 + 0.6 + Math.max(0, Math.sin(t * 6 + c.ph)) * 0.12 * (cheer.level || 0);
+    const p = P(cam, x, y, z);
+    if (!p || p.x < -10 || p.x > W + 10) continue;
+    ctx.fillStyle = c.hue;
+    const s = Math.max(1, p.scale * 0.45);
+    ctx.fillRect(p.x - s / 2, p.y - s, s, s * 1.2);
+  }
+}
+
+export const cheer = { level: 0 };
+
+function drawField(ctx, cam, state) {
+  const minY = Math.max(END_LINE_OWN - 2, cam.y + 1.5);
+  const maxY = Math.min(END_LINE_OPP + 4, cam.y + 150);
+  groundPoly(ctx, cam, [[-5, minY], [FIELD_WIDTH + 5, minY], [FIELD_WIDTH + 5, maxY], [-5, maxY]], "#1f5a2b");
+  // Mowed stripes every 5 yards.
+  for (let y = Math.floor(minY / 5) * 5; y < Math.min(maxY, END_LINE_OPP); y += 5) {
+    const ya = Math.max(y, minY);
+    const yb = Math.min(y + 5, END_LINE_OPP);
+    if (yb <= ya) continue;
+    const dark = Math.floor(y / 5) % 2 === 0;
+    groundPoly(ctx, cam, [[0, ya], [FIELD_WIDTH, ya], [FIELD_WIDTH, yb], [0, yb]], dark ? "#2b7437" : "#318040");
+  }
+  // End zones
+  for (const [a, b, label] of [[END_LINE_OWN, 0, "QB"], [GOAL_OPP, END_LINE_OPP, "DIMES"]]) {
+    if (b < minY || a > maxY) continue;
+    groundPoly(ctx, cam, [[0, Math.max(a, minY)], [FIELD_WIDTH, Math.max(a, minY)], [FIELD_WIDTH, b], [0, b]], "#1d3f6e");
+    if (label === "DIMES") groundText(ctx, cam, label, FIELD_WIDTH / 2, GOAL_OPP + 3.2, 5.5, 0, "rgba(255,255,255,0.85)");
+  }
+  const white = "rgba(255,255,255,0.92)";
+  groundLine(ctx, cam, 0, minY, 0, END_LINE_OPP, white, 0.22);
+  groundLine(ctx, cam, FIELD_WIDTH, minY, FIELD_WIDTH, END_LINE_OPP, white, 0.22);
+  for (let y = 0; y <= 100; y += 5) {
+    if (y < minY || y > maxY) continue;
+    groundLine(ctx, cam, 0, y, FIELD_WIDTH, y, white, y % 50 === 0 ? 0.2 : 0.12);
+    if (y % 10 === 0 && y > 0 && y < 100) {
+      const n = String(y <= 50 ? y : 100 - y);
+      groundText(ctx, cam, n, 12 - 0.6, y, 2.1, -Math.PI / 2, "rgba(255,255,255,0.88)");
+      groundText(ctx, cam, n, FIELD_WIDTH - 12 + 0.6, y, 2.1, Math.PI / 2, "rgba(255,255,255,0.88)");
+    }
+  }
+  for (let y = 1; y < 100; y++) {
+    if (y % 5 === 0 || y < minY || y > maxY) continue;
+    for (const hx of [HASH_LEFT, HASH_RIGHT]) groundLine(ctx, cam, hx - 0.33, y, hx + 0.33, y, "rgba(255,255,255,0.75)", 0.1);
+    groundLine(ctx, cam, 0.2, y, 0.9, y, "rgba(255,255,255,0.6)", 0.1);
+    groundLine(ctx, cam, FIELD_WIDTH - 0.9, y, FIELD_WIDTH - 0.2, y, "rgba(255,255,255,0.6)", 0.1);
+  }
+  groundLine(ctx, cam, 0, END_LINE_OPP, FIELD_WIDTH, END_LINE_OPP, white, 0.2);
+  // Line of scrimmage and line to gain.
+  const los = state.los;
+  groundLine(ctx, cam, 0, los, FIELD_WIDTH, los, "rgba(80,150,255,0.95)", 0.22);
+  const ltg = los + state.togo;
+  if (ltg < GOAL_OPP) groundLine(ctx, cam, 0, ltg, FIELD_WIDTH, ltg, "rgba(255,214,0,0.95)", 0.22);
+}
+
+function figure(ctx, cam, p, colors, t, opts) {
+  const foot = P(cam, p.x, p.y, 0);
+  const head = P(cam, p.x, p.y, 1.88);
+  if (!foot || !head) return null;
+  const s = foot.scale;
+  // Shadow
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.beginPath();
+  ctx.ellipse(foot.x + s * 0.12, foot.y, s * 0.42, s * 0.16, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const camAng = Math.atan2(cam.basis.f[1], cam.basis.f[0]);
+  const rel = p.facing - camAng; // 0 = facing away from camera
+  const broad = 0.5 + 0.22 * Math.abs(Math.cos(rel));
+  const sp = Math.hypot(p.vx, p.vy);
+  const stride = Math.min(1, sp / 7) * Math.sin(t * 13 + p.x);
+  const h = foot.y - head.y;
+  const hip = foot.y - h * 0.47;
+  const shoulder = foot.y - h * 0.8;
+  const w = s * broad;
+  const down = p.down > 0;
+  if (down) {
+    // On the ground: a flattened body.
+    ctx.fillStyle = colors.jersey;
+    ctx.beginPath();
+    ctx.ellipse(foot.x, foot.y - s * 0.15, s * 0.8, s * 0.22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    return { head, foot, s };
+  }
+  // Legs
+  ctx.strokeStyle = colors.pants;
+  ctx.lineCap = "round";
+  ctx.lineWidth = Math.max(1.5, s * 0.17);
+  ctx.beginPath();
+  ctx.moveTo(foot.x - w * 0.18, hip);
+  ctx.lineTo(foot.x - w * 0.2 + stride * s * 0.25, foot.y - s * 0.04);
+  ctx.moveTo(foot.x + w * 0.18, hip);
+  ctx.lineTo(foot.x + w * 0.2 - stride * s * 0.25, foot.y - s * 0.04);
+  ctx.stroke();
+  // Torso
+  ctx.fillStyle = colors.jersey;
+  ctx.beginPath();
+  ctx.roundRect(foot.x - w / 2, shoulder, w, hip - shoulder + s * 0.08, Math.max(1, s * 0.12));
+  ctx.fill();
+  ctx.fillStyle = colors.trim;
+  ctx.fillRect(foot.x - w / 2, shoulder + (hip - shoulder) * 0.18, w, Math.max(1, s * 0.06));
+  // Arms
+  ctx.strokeStyle = colors.jersey;
+  ctx.lineWidth = Math.max(1.2, s * 0.13);
+  ctx.beginPath();
+  const armSwing = stride * s * 0.2;
+  ctx.moveTo(foot.x - w / 2, shoulder + s * 0.08);
+  ctx.lineTo(foot.x - w / 2 - s * 0.06 + armSwing, hip - s * 0.05);
+  ctx.moveTo(foot.x + w / 2, shoulder + s * 0.08);
+  ctx.lineTo(foot.x + w / 2 + s * 0.06 - armSwing, hip - s * 0.05);
+  ctx.stroke();
+  // Number on the back when facing away
+  if (s > 9 && p.num && Math.cos(rel) > 0.3) {
+    ctx.fillStyle = colors.trim;
+    ctx.font = `700 ${Math.round(s * 0.34)}px Geist, system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(p.num), foot.x, (shoulder + hip) / 2 + s * 0.04);
+  }
+  // Helmet with a facemask on the side he's looking.
+  const hr = Math.max(2, s * 0.26);
+  const hy = head.y + hr * 0.6;
+  ctx.fillStyle = colors.helmet;
+  ctx.beginPath();
+  ctx.arc(head.x, hy, hr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = colors.stripe;
+  ctx.lineWidth = Math.max(1, hr * 0.28);
+  ctx.beginPath();
+  ctx.arc(head.x, hy, hr * 0.98, -Math.PI * 0.95, -Math.PI * 0.05);
+  ctx.stroke();
+  const fx = Math.sin(rel);
+  const away = Math.cos(rel);
+  if (away < 0.6) {
+    ctx.strokeStyle = "rgba(40,40,40,0.85)";
+    ctx.lineWidth = Math.max(1, hr * 0.22);
+    ctx.beginPath();
+    const cx = head.x - fx * hr * 0.55;
+    ctx.arc(cx, hy + hr * 0.15, hr * 0.5, Math.PI * 0.1, Math.PI * 0.9);
+    ctx.stroke();
+  }
+  if (opts && opts.highlight) {
+    ctx.strokeStyle = opts.highlight;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(foot.x, foot.y, s * 0.75, s * 0.3, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  return { head: { x: head.x, y: head.y - hr * 0.4 }, foot, s };
+}
+
+function pill(ctx, x, y, text, bg, fg = "#fff", badge, badgeBg) {
+  ctx.font = "600 12px Geist, system-ui, sans-serif";
+  const tw = ctx.measureText(text).width;
+  const bw = badge ? 16 : 0;
+  const w = tw + 14 + bw;
+  const h = 19;
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - h, w, h, 9);
+  ctx.fill();
+  if (badge) {
+    ctx.fillStyle = badgeBg || "rgba(255,255,255,0.28)";
+    ctx.beginPath();
+    ctx.arc(x - w / 2 + 10, y - h / 2, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = fg;
+    ctx.font = "700 10px Geist, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(badge, x - w / 2 + 10, y - h / 2 + 0.5);
+  }
+  ctx.fillStyle = fg;
+  ctx.font = "600 12px Geist, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x + bw / 2, y - h / 2 + 0.5);
+}
+
+export function readColor(n) {
+  return READ_COLORS[(n - 1) % READ_COLORS.length] || "#888";
+}
+
+export function render(ctx, cam, state, view, W, H, now) {
+  updateBasis(cam, W, H);
+  drawStadium(ctx, cam, W, H, now);
+  drawField(ctx, cam, state);
+  const presnap = state.phase === "presnap";
+  const aids = view.aids;
+
+  // Coverage reveal (after the play).
+  if (state.phase === "dead" && view.reveal) drawReveal(ctx, cam, state);
+
+  // Route art before the snap; ghost routes after.
+  if (presnap && view.routes) {
+    for (const rt of view.routes) {
+      const color = rt.readNum ? readColor(rt.readNum) : "rgba(255,255,255,0.55)";
+      const pts = [{ x: rt.x, y: rt.y }, ...rt.pts.slice(0, 4)];
+      if (rt.block) continue;
+      const proj = groundPath(ctx, cam, pts, color, 3, rt.check ? [6, 5] : null, 0.85);
+      if (proj && proj.length >= 2) arrowHead(ctx, proj[proj.length - 2], proj[proj.length - 1], color, 9);
+    }
+  }
+  if (state.phase === "live" && aids.ghost > 0) {
+    for (const r of state.receivers) {
+      if (r.status === "blocking" || !r.readNum) continue;
+      const pts = [];
+      for (let k = 0; k <= 6; k++) pts.push(predictRoute(r, (k / 6) * aids.ghost, state));
+      groundPath(ctx, cam, pts, readColor(r.readNum), 2, [3, 5], 0.55);
+    }
+  }
+
+  // QB eye cone and the pocket clock ring.
+  if (state.qbEyes && state.phase !== "dead" && !state.blind) {
+    const q = state.qb;
+    const a = state.qbEyes.angle;
+    const len = 16;
+    const spread = 0.16;
+    groundPoly(ctx, cam, [[q.x, q.y], [q.x + Math.cos(a - spread) * len, q.y + Math.sin(a - spread) * len], [q.x + Math.cos(a + spread) * len, q.y + Math.sin(a + spread) * len]], `rgba(255,255,255,${0.08 + Math.min(state.qbEyes.stare, 1.2) * 0.1})`);
+  }
+  if ((state.phase === "live" || presnap) && state.ball.state === "held") {
+    const q = state.qb;
+    const ttc = presnap ? 3 : state.pressure.ttc;
+    const frac = Math.max(0, Math.min(1, ttc / 2.6));
+    const col = frac > 0.55 ? "#3ddc84" : frac > 0.3 ? "#ffd23f" : "#ff4d4d";
+    const pts = [];
+    const segs = 40;
+    for (let i = 0; i <= segs * frac; i++) {
+      const ang = -Math.PI / 2 + (i / segs) * Math.PI * 2;
+      pts.push({ x: q.x + Math.cos(ang) * 1.4, y: q.y + Math.sin(ang) * 1.4 });
+    }
+    groundEllipse(ctx, cam, q.x, q.y, 1.4, 1.4, null, "rgba(255,255,255,0.18)", 3);
+    if (pts.length > 1) groundPath(ctx, cam, pts, col, 4, null, 0.95);
+  }
+
+  // Key defender and predicted free rusher markers.
+  if (presnap && view.keyDefender && aids.keyRing) {
+    const d = state.byId[view.keyDefender];
+    if (d) groundEllipse(ctx, cam, d.x, d.y, 1.4, 1.4, null, "rgba(255,214,0,0.9)", 2);
+  }
+  if (presnap && state.predictedFree && view.showFree) {
+    for (const id of state.predictedFree) {
+      const d = state.byId[id];
+      if (d) groundEllipse(ctx, cam, d.x, d.y, 1.1, 1.1, "rgba(255,60,60,0.25)", "rgba(255,60,60,0.95)", 2);
+    }
+  }
+  if (state.mikeId && presnap) {
+    const d = state.byId[state.mikeId];
+    if (d) groundEllipse(ctx, cam, d.x, d.y, 1.2, 1.2, null, "rgba(255,255,255,0.9)", 2);
+  }
+
+  // Ball target marker while in flight.
+  if (state.phase === "air" && !state.ball.throwaway) {
+    const b = state.ball;
+    groundEllipse(ctx, cam, b.target.x, b.target.y, 0.8, 0.8, null, "rgba(255,255,255,0.5)", 1.5);
+  }
+
+  // Players and ball, far to near.
+  const all = [...state.defense, ...state.offense].map((p) => ({ p, d: P(cam, p.x, p.y) }));
+  all.sort((a, b) => (b.d ? b.d.depth : 0) - (a.d ? a.d.depth : 0));
+  const heads = new Map();
+  for (const { p, d } of all) {
+    if (!d) continue;
+    const hl = view.hoverId === p.id ? "rgba(255,255,255,0.9)" : null;
+    const res = figure(ctx, cam, p, p.side === "O" ? OFF : DEF, now, { highlight: hl });
+    if (res) heads.set(p.id, res);
+  }
+  drawBall(ctx, cam, state);
+
+  // Labels above heads.
+  for (const p of state.offense) {
+    const h = heads.get(p.id);
+    if (!h || p.pos === "OL") continue;
+    if (p.pos === "QB") continue;
+    if (p.routeKey === "block" && !presnap) continue;
+    const isRead = p.readNum && (aids.readNums || presnap);
+    const bg = isRead ? readColor(p.readNum) : "rgba(20,24,32,0.75)";
+    const badge = p.readNum && (aids.readNums || presnap) ? String(p.readNum) : null;
+    const hot = state.hotId === p.id && presnap ? " \u{1F525}" : "";
+    pill(ctx, h.head.x, h.head.y - 4, `${p.label}${presnap && view.routeNames ? " " + view.routeNames[p.id] : ""}${hot}`, bg, "#fff", badge);
+  }
+  if (view.defLabels) {
+    for (const d of state.defense) {
+      const h = heads.get(d.id);
+      if (!h) continue;
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.font = "600 10px Geist, system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(shortRole(d.role), h.head.x, h.head.y - 6);
+    }
+  }
+
+  // Play-action: the QB has his back to the defense.
+  if (state.blind) {
+    ctx.fillStyle = "rgba(5,10,20,0.55)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "rgba(255,255,255,0.8)";
+    ctx.font = "600 15px Geist, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Back to the defense: selling the fake", W / 2, H * 0.3);
+  }
+  drawPressure(ctx, cam, state, W, H);
+}
+
+function shortRole(r) {
+  return { LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", LCB: "CB", RCB: "CB", NB: "NB", FS: "FS", SS: "SS", MIKE: "M", WILL: "W", SAM: "S", DIME: "DB" }[r] || r;
+}
+
+function drawBall(ctx, cam, state) {
+  const b = state.ball;
+  let x;
+  let y;
+  let z;
+  if (b.state === "air" || b.state === "dead") {
+    x = b.x;
+    y = b.y;
+    z = b.z;
+  } else {
+    const holder = state.carrier ? state.byId[state.carrier] : state.qb;
+    if (!holder) return;
+    x = holder.x + Math.cos(holder.facing) * 0.25;
+    y = holder.y + Math.sin(holder.facing) * 0.25;
+    z = 1.3;
+  }
+  if (b.state === "dead" && state.result && state.result.kind !== "incomplete") return;
+  const g = P(cam, x, y, 0);
+  const p = P(cam, x, y, Math.max(0.1, z));
+  if (!g || !p) return;
+  if (b.state === "air") {
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.beginPath();
+    ctx.ellipse(g.x, g.y, Math.max(2, p.scale * 0.2), Math.max(1, p.scale * 0.08), 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const r = Math.max(2.5, p.scale * 0.16);
+  let ang = 0;
+  if (b.state === "air") {
+    const ahead = P(cam, b.target.x, b.target.y, 1);
+    if (ahead) ang = Math.atan2(ahead.y - p.y, ahead.x - p.x);
+  }
+  ctx.fillStyle = "#7a3f17";
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, r * 1.6, r, ang, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.85)";
+  ctx.lineWidth = Math.max(0.8, r * 0.25);
+  ctx.beginPath();
+  ctx.moveTo(p.x - Math.cos(ang) * r * 0.6, p.y - Math.sin(ang) * r * 0.6);
+  ctx.lineTo(p.x + Math.cos(ang) * r * 0.6, p.y + Math.sin(ang) * r * 0.6);
+  ctx.stroke();
+}
+
+function drawPressure(ctx, cam, state, W, H) {
+  if (state.phase !== "live" || state.ball.state !== "held") return;
+  const pr = state.pressure;
+  const k = pr.level === "hurried" ? 0.75 : pr.level === "muddy" ? 0.4 : pr.ttc < 1.6 ? 0.15 : 0;
+  if (!k) return;
+  const q = state.qb;
+  const r = state.byId[pr.rusherId];
+  if (!r) return;
+  const a = P(cam, q.x, q.y);
+  const b = P(cam, r.x, r.y);
+  if (!a || !b) return;
+  const dx = b.x - a.x;
+  const side = Math.abs(dx) < 30 ? "bottom" : dx < 0 ? "left" : "right";
+  let g;
+  if (side === "left") g = ctx.createLinearGradient(0, 0, W * 0.22, 0);
+  else if (side === "right") g = ctx.createLinearGradient(W, 0, W * 0.78, 0);
+  else g = ctx.createLinearGradient(0, H, 0, H * 0.75);
+  g.addColorStop(0, `rgba(255,40,40,${0.55 * k})`);
+  g.addColorStop(1, "rgba(255,40,40,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawReveal(ctx, cam, state) {
+  for (const d of state.defense) {
+    const a = d.ai.assign;
+    if (a.t === "zone") {
+      const z = state.zones[a.zone];
+      if (!z) continue;
+      const deep = z.kind === "deep";
+      groundEllipse(ctx, cam, z.lx, state.los + z.ld, deep ? 6 : 3.6, deep ? 4 : 2.6, deep ? "rgba(90,160,255,0.14)" : "rgba(255,190,60,0.16)", deep ? "rgba(90,160,255,0.7)" : "rgba(255,190,60,0.75)", 1.5);
+    } else if (a.t === "man" && a.targetId) {
+      const r = state.byId[a.targetId];
+      if (r) groundPath(ctx, cam, [{ x: d.x, y: d.y }, { x: r.x, y: r.y }], "rgba(255,90,90,0.8)", 2, [5, 5]);
+    } else if (d.rush) {
+      groundEllipse(ctx, cam, d.x, d.y, 0.9, 0.9, "rgba(255,60,60,0.35)", null);
+    }
+  }
+}

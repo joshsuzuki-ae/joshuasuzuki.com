@@ -1,0 +1,180 @@
+import { h, kbd } from "./dom.js";
+import { readColor } from "../render/renderer.js";
+import { CONCEPTS, DROPS, FORMATIONS } from "../sim/offense.js";
+import { COVERAGES, FAMILY_NAMES, shellLabel } from "../sim/defense.js";
+import { downLabel, describeSpot } from "../sim/field.js";
+
+const FAMILY_COLORS = ["#2f8f5b", "#4fb37c", "#8fd3a8", "#c9e9d4", "#e4f4ea"];
+
+export function situationLine(sc, game) {
+  const dd = `${downLabel(sc.down)} & ${sc.los + sc.togo >= 100 ? "Goal" : Math.max(1, Math.round(sc.togo))}`;
+  const spot = describeSpot(sc.los);
+  return { dd, spot: spot.charAt(0).toUpperCase() + spot.slice(1), extra: game.mode === "daily" ? `${sc.quarter} ${sc.clock}` : null };
+}
+
+export function callCard(app) {
+  const { state, scenario, game } = app;
+  const sit = situationLine(scenario, game);
+  const c = CONCEPTS[state.concept];
+  const f = FORMATIONS[state.formation];
+  const gloss = h("div", { class: "gloss", text: "Hover a word in the call to see what it tells you." });
+  const call = h(
+    "div",
+    { class: "call" },
+    state.call.map((tk, i) => {
+      const el = h("span", { class: `tok tok-${tk.kind}${tk.killed ? " killed" : ""}`, text: tk.text, tabindex: "0" });
+      el.style.animationDelay = app.callTyped ? "0s" : `${i * 0.22}s`;
+      const show = () => (gloss.textContent = tk.gloss);
+      el.addEventListener("mouseenter", show);
+      el.addEventListener("focus", show);
+      return el;
+    })
+  );
+  app.callTyped = true;
+  const scoreLine = game.mode === "daily" && scenario.score !== undefined ? scoreText(scenario) : game.mode === "twoMinute" ? `${fmtClock(game.drive.clock)} left · ${game.drive.timeouts} timeouts · need a ${game.drive.need}` : "";
+  const tend = scenario.tendencies;
+  const famBar = h("div", { class: "bar" }, tend.families.slice(0, 5).map(([, p], i) => h("i", { style: { width: `${p * 100}%`, background: FAMILY_COLORS[i] } })));
+  const famLegend = h("div", { class: "legend" }, tend.families.slice(0, 3).map(([n, p], i) => h("span", { vars: { "--c": FAMILY_COLORS[i] } }, `${n} `, h("b", { text: `${Math.round(p * 100)}%` }))));
+  const rushBar = h("div", { class: "bar" }, h("i", { style: { width: `${tend.blitz * 100}%`, background: "#e0483e" } }), h("i", { style: { width: `${tend.sim * 100}%`, background: "#e0a43e" } }), h("i", { style: { width: `${tend.normal * 100}%`, background: "#7d8799" } }));
+  const rushLegend = h("div", { class: "legend" }, h("span", { vars: { "--c": "#e0483e" } }, "Blitz ", h("b", { text: `${Math.round(tend.blitz * 100)}%` })), h("span", { vars: { "--c": "#e0a43e" } }, "Sim pressure ", h("b", { text: `${Math.round(tend.sim * 100)}%` })), h("span", { vars: { "--c": "#7d8799" } }, "Four-man ", h("b", { text: `${Math.round(tend.normal * 100)}%` })));
+  return h(
+    "div",
+    { class: "card" },
+    h("h2", { text: `${sit.dd} on ${sit.spot.toLowerCase()}` }),
+    scoreLine ? h("p", { class: "muted", text: scoreLine }) : null,
+    h("h3", { text: "The call" }),
+    call,
+    gloss,
+    h("div", { class: "tip" }, h("span", { text: "\u{1F3A7}" }), h("span", { text: scenario.tip })),
+    h("h3", { text: "Their coverage here", style: { marginTop: "14px" } }),
+    famBar,
+    famLegend,
+    h("h3", { text: "Their pass rush here", style: { marginTop: "12px" } }),
+    rushBar,
+    rushLegend,
+    h("p", { class: "muted", style: { marginTop: "10px", fontSize: "13px" } }, `${f.name}: ${DROPS[state.dropKey].name} drop${DROPS[state.dropKey].hitches ? `, ${DROPS[state.dropKey].hitches} hitch${DROPS[state.dropKey].hitches > 1 ? "es" : ""}` : ""}. Beats ${c.beats}.`)
+  );
+}
+
+function scoreText(sc) {
+  const s = sc.score;
+  const q = { Q1: "1st", Q2: "2nd", Q3: "3rd", Q4: "4th" }[sc.quarter] || "";
+  if (s === 0) return `Tied with ${sc.clock} left in the ${q}`;
+  return `${s > 0 ? "Up" : "Down"} ${Math.abs(s)} with ${sc.clock} left in the ${q}`;
+}
+
+export function fmtClock(sec) {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+export function readsCard(app) {
+  const { state } = app;
+  const c = CONCEPTS[state.concept];
+  const items = state.reads.map((r) => {
+    const p = state.byId[r.id];
+    return h("li", {}, h("span", { class: "n", vars: { "--c": readColor(r.n) }, text: String(r.n) }), h("span", {}, h("b", { text: p.label }), ` ${p.route ? p.route.name : routeName(p.routeKey)}`), state.hotId === r.id ? h("span", { class: "muted", text: "hot \u{1F525}" }) : null);
+  });
+  return h("div", { class: "card" }, h("h3", { text: `Progression: ${c.name}` }), h("p", { text: c.keyNote, style: { fontSize: "14px" } }), h("ul", { class: "reads" }, items));
+}
+
+export function routeName(key) {
+  const map = { go: "Go", fade: "Fade", seam: "Seam", bendSeam: "Seam", slant: "Slant", quickOut: "Quick out", out: "Out", sail: "Sail", hitch: "Hitch", curl: "Curl", comeback: "Comeback", dig: "Dig", daggerDig: "Dig", shallow: "Shallow", meshHigh: "Mesh", meshLow: "Mesh", post: "Post", corner: "Corner", flat: "Flat", arrow: "Arrow", stick: "Stick", stickOut: "Stick", snag: "Snag", wheel: "Wheel", swing: "Swing", checkdown: "Check", angle: "Angle", deepCross: "Cross", basic: "Dig", outUp: "Out & up", sluggo: "Slant-go", speedOut: "Speed out", whip: "Whip", block: "Block" };
+  return map[key] || key;
+}
+
+export function keysCard(app) {
+  const phase = app.state ? app.state.phase : "presnap";
+  const row = (keys, text, active) => [h("div", { class: "k" }, kbd(...keys)), h("div", { class: active ? "" : "muted", text })];
+  return h(
+    "div",
+    { class: "card" },
+    h("h3", { text: "Your keys" }),
+    h(
+      "div",
+      { class: "keys" },
+      row(["Space"], app.huddle ? "Break the huddle" : "Snap", phase === "presnap"),
+      row(["1", "2", "0"], "Tag the shell: one-high, two-high, zero", phase === "presnap"),
+      row(["M"], "Motion (man or zone tell)", phase === "presnap"),
+      row(["K"], "Kill to Play 2", phase === "presnap"),
+      row(["H"], "Hard count", phase === "presnap"),
+      row(["Click"], "A defender: he's the Mike (slide to him). A receiver: hot route", phase === "presnap"),
+      row(["Mouse"], "Your eyes. Defenders read them", phase !== "presnap"),
+      row(["1", "–", "5"], "Throw to that read. Shift for touch, L then number for a lob", phase !== "presnap"),
+      row(["Click"], "Throw to the spot. Tap = bullet, hold = touch, long hold = lob", phase !== "presnap"),
+      row(["Q", "E"], "Move your eyes back / forward in the progression", phase !== "presnap"),
+      row(["W", "A", "S", "D"], "Climb, slide, drift. Shift to escape and scramble", phase !== "presnap"),
+      row(["T"], "Throw it away (legal outside the tackle box)", phase !== "presnap"),
+      row(["C"], "Check it down", phase !== "presnap"),
+      row(["V"], "Broadcast / all-22 camera", true),
+      row(["R"], "Teach tape (after the play)", phase === "dead")
+    )
+  );
+}
+
+export function resultCard(app, entry) {
+  const g = entry.grade;
+  const state = app.state;
+  const color = g.total >= 150 ? "#2fbf71" : g.total >= 90 ? "#3b82f6" : g.total >= 30 ? "#d4a017" : "#e0483e";
+  const parts = g.parts;
+  const ti = state.throwInfo;
+  const film = ti && ti.readSnapshot ? filmRoom(state, ti) : null;
+  const best = g.best ? h("div", { class: "callout" }, h("b", { text: "The read: " }), `${g.best.label} on the ${g.best.route.toLowerCase()} vs ${g.coverage}. `, g.keyNote) : null;
+  return h(
+    "div",
+    { class: "card" },
+    h("span", { class: "tag", vars: { "--c": color }, text: g.label || "Result" }),
+    h("div", { class: "result-score" }, h("b", { text: String(g.total) }), h("span", { class: "muted", text: "/ 200" })),
+    h("ul", { class: "notes" }, g.notes.slice(0, 5).map((n) => h("li", { text: n }))),
+    h(
+      "div",
+      { class: "parts" },
+      h("span", { text: "Outcome" }),
+      h("span", { text: String(parts.outcome) }),
+      h("span", { text: "Decision" }),
+      h("span", { text: String(parts.decision) }),
+      h("span", { text: "Timing" }),
+      h("span", { text: String(parts.timing) }),
+      h("span", { text: "Placement" }),
+      h("span", { text: String(parts.placement) }),
+      parts.presnap ? [h("span", { text: "Pre-snap" }), h("span", { text: `+${parts.presnap}` })] : null,
+      g.timeToThrow ? [h("span", { text: "Time to throw" }), h("span", { text: `${g.timeToThrow.toFixed(2)} s`, style: { color: g.timeToThrow < 2.5 ? "#3ddc84" : g.timeToThrow < 3 ? "#ffd23f" : "#ff5a4f" } })] : null
+    ),
+    h("div", { class: "callout" }, h("b", { text: `${g.coverage}. ` }), g.disguised ? `They showed ${shellLabel(g.shown).toLowerCase()} and rotated. ` : "", g.coverageBlurb),
+    best,
+    film ? h("details", { open: true }, h("summary", { text: "Film room: how open each man was at release" }), film) : null
+  );
+}
+
+function filmRoom(state, ti) {
+  const rows = ti.readSnapshot
+    .filter((s) => s.readNum)
+    .sort((a, b) => a.readNum - b.readNum)
+    .map((s) => {
+      const pct = Math.round(Math.min(1, s.open) * 100);
+      const col = s.open > 0.75 ? "#3ddc84" : s.open > 0.45 ? "#ffd23f" : "#ff5a4f";
+      return h("div", { class: "film-row" }, h("b", { text: s.label }), h("div", { class: "meter" }, h("i", { style: { width: `${pct}%` }, vars: { "--c": col } })), h("span", { class: "muted", text: `${s.sep.toFixed(1)} yd${s.id === ti.targetId ? " \u{1F3C8}" : ""}` }));
+    });
+  return h("div", { class: "film" }, rows);
+}
+
+export function receiverButtons(app, onThrow) {
+  const { state } = app;
+  const list = state.reads.map((r) => state.byId[r.id]);
+  return h(
+    "div",
+    { class: "receivers" },
+    list.map((p) => {
+      const n = p.readNum;
+      return h("button", { class: `rcv${p.status === "blocking" ? " dim" : ""}`, vars: { "--c": readColor(n) }, type: "button", onclick: () => onThrow(p.id) }, h("strong", {}, p.label, " ", kbd(String(n))), h("small", { text: p.route ? p.route.name : routeName(p.routeKey) }));
+    })
+  );
+}
+
+export function familyName(f) {
+  return FAMILY_NAMES[f] || f;
+}
+
+export function coverageList() {
+  return Object.entries(COVERAGES).map(([k, v]) => [k, v.name]);
+}

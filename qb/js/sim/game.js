@@ -1,0 +1,312 @@
+import { createRng } from "./rng.js";
+import { clamp } from "./geom.js";
+import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP } from "./field.js";
+import { PACKAGES, CONCEPTS } from "./offense.js";
+import { COVERAGES, FAMILY_NAMES } from "./defense.js";
+import { createSnap } from "./engine.js";
+import { gradeSnap, passerRating } from "./grading.js";
+
+// Defensive tendencies by situation. These are the honest odds the HUD shows
+// (the "their coverage here" bars) and the distribution the defense draws from.
+export function tendencies(sit, knobs) {
+  const w = {
+    cover3: 22, cover1: 15, cover2: 9, tampa2: 5, twoMan: 4, cover4: 14, cover6: 8,
+    cover0: 2, cover1Blitz: 6, fireZone: 6, simPressure: 4,
+  };
+  const { down, togo, los, twoMinute } = sit;
+  if (down === 3 && togo >= 7) Object.assign(w, { twoMan: 11, cover0: 5, fireZone: 10, simPressure: 9, cover1Blitz: 9, cover3: 14, cover4: 12, cover1: 9 });
+  if (down >= 3 && togo <= 3) Object.assign(w, { cover0: 9, cover1: 22, cover1Blitz: 13, fireZone: 6, cover4: 8, cover2: 5 });
+  if (down === 1) Object.assign(w, { cover3: 28, cover1: 18 });
+  if (los >= 80) Object.assign(w, { cover0: 7, cover1: 22, cover1Blitz: 10, twoMan: 9, cover3: 12, cover4: 12 });
+  if (twoMinute) Object.assign(w, { cover2: 15, tampa2: 8, cover4: 16, cover6: 12, cover0: 1, cover1Blitz: 3, fireZone: 4 });
+  const pressureScale = knobs.blitzRate / 0.28;
+  for (const k of Object.keys(w)) if (COVERAGES[k].pressure || COVERAGES[k].fake) w[k] *= pressureScale;
+  const total = Object.values(w).reduce((a, b) => a + b, 0);
+  const calls = Object.entries(w).map(([k, v]) => [k, v / total]);
+  const fam = {};
+  let blitz = 0;
+  let sim = 0;
+  for (const [k, p] of calls) {
+    const f = COVERAGES[k].family;
+    const name = FAMILY_NAMES[f === "FZ" ? "C3" : f];
+    fam[name] = (fam[name] || 0) + p;
+    if (COVERAGES[k].pressure) blitz += p;
+    if (COVERAGES[k].fake) sim += p;
+  }
+  const families = Object.entries(fam).sort((a, b) => b[1] - a[1]);
+  return { calls, families, blitz, sim, normal: 1 - blitz - sim };
+}
+
+function pickPackage(rng, sit) {
+  const { down, togo, los, twoMinute } = sit;
+  let pool = PACKAGES;
+  if (down >= 3 && togo <= 4) pool = PACKAGES.filter((p) => ["stick", "slantFlat", "mesh", "smash"].includes(p.p1));
+  else if (down >= 3 && togo >= 8) pool = PACKAGES.filter((p) => ["dagger", "yCross", "flood", "drive", "smash", "verts"].includes(p.p1));
+  else if (los >= 82) pool = PACKAGES.filter((p) => ["slantFlat", "smash", "mesh", "flood", "stick"].includes(p.p1));
+  else if (twoMinute) pool = PACKAGES.filter((p) => !CONCEPTS[p.p1].family.includes("playaction"));
+  if (!pool.length) pool = PACKAGES;
+  return rng.pick(pool);
+}
+
+function coachTip(rng, sit, tend, pkg) {
+  const top = tend.families[0];
+  const tips = [
+    `They love ${top[0]} here: ${Math.round(top[1] * 100)}% of the time.`,
+    tend.blitz > 0.22 ? `Watch for pressure: they bring it ${Math.round(tend.blitz * 100)}% of the time in this spot.` : null,
+    tend.sim > 0.06 ? "They like to show six and drop out. Count who's really coming." : null,
+    `Don't be afraid to kill to ${CONCEPTS[pkg.p2].name} if they're in ${CONCEPTS[pkg.p2].beats.split(" and ")[0]}.`,
+    sit.down === 3 ? `It's 3rd and ${Math.round(sit.togo)}: get it past the sticks.` : null,
+    sit.los >= 62 && sit.los < 75 ? `${Math.max(1, 65 - Math.round(sit.los))} yards to field-goal range. Don't take a sack.` : null,
+  ].filter(Boolean);
+  return rng.pick(tips);
+}
+
+export function buildScenario(rng, sit, knobs, opts = {}) {
+  const tend = tendencies(sit, knobs);
+  const pkg = opts.package || pickPackage(rng, sit);
+  const coverage = opts.coverage || rng.weighted(tend.calls);
+  const dir = opts.dir || (rng.chance(0.5) ? 1 : -1);
+  return {
+    ...sit,
+    formation: pkg.formation,
+    concept: pkg.p1,
+    kill: pkg.p2,
+    coverage,
+    dir,
+    tendencies: tend,
+    tip: coachTip(rng, sit, tend, pkg),
+    seed: rng.int(1, 2 ** 30),
+  };
+}
+
+function hashFor(rng) {
+  return rng.pick([HASH_LEFT, CENTER_X, HASH_RIGHT, HASH_LEFT, HASH_RIGHT]);
+}
+
+// ---------------------------------------------------------------- modes
+
+export function todayKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function dailyNumber(key) {
+  const start = Date.UTC(2026, 11, 8);
+  const [y, m, d] = key.split("-").map(Number);
+  return Math.max(1, Math.round((Date.UTC(y, m - 1, d) - start) / 86400000) + 1);
+}
+
+export function createGame(mode, knobs, options = {}) {
+  const seedKey = mode === "daily" ? `daily:${options.dateKey || todayKey()}` : `${mode}:${options.seed ?? Math.floor(Math.random() * 1e9)}`;
+  const rng = createRng(seedKey);
+  const game = {
+    mode,
+    knobs,
+    rng,
+    seedKey,
+    snaps: [],
+    stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0, score: 0 },
+    index: 0,
+    over: false,
+    options,
+  };
+  if (mode === "daily") {
+    game.total = 5;
+    game.scenarios = [];
+    const quarters = ["Q1", "Q2", "Q3", "Q4"];
+    for (let i = 0; i < 5; i++) {
+      const down = rng.weighted([[1, 3], [2, 3], [3, 4]]);
+      const togo = down === 1 ? 10 : down === 2 ? rng.int(3, 10) : rng.weighted([[rng.int(1, 3), 3], [rng.int(4, 7), 3], [rng.int(8, 13), 3]]);
+      const los = rng.int(18, 78);
+      game.scenarios.push(buildScenario(rng, { down, togo, los, ballX: hashFor(rng), quarter: rng.pick(quarters), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) }, knobs));
+    }
+  } else if (mode === "twoMinute") {
+    game.drive = { los: 25, down: 1, togo: 10, ballX: CENTER_X, clock: options.clock ?? 120, timeouts: 3, need: options.need || "TD", points: 0 };
+  } else {
+    game.drive = { los: 25 + rng.int(0, 40), down: 1, togo: 10, ballX: CENTER_X };
+  }
+  return game;
+}
+
+export function nextScenario(game) {
+  if (game.mode === "daily") return game.scenarios[game.index];
+  const d = game.drive;
+  const sit = { down: d.down, togo: d.togo, los: d.los, ballX: d.ballX, twoMinute: game.mode === "twoMinute" };
+  const opts = {};
+  if (game.mode === "practice" && game.options.practice) Object.assign(opts, game.options.practice);
+  return buildScenario(game.rng, sit, game.knobs, opts);
+}
+
+export function startSnap(game, scenario) {
+  return createSnap({
+    seed: scenario.seed,
+    knobs: game.knobs,
+    los: scenario.los,
+    ballX: scenario.ballX,
+    dir: scenario.dir,
+    down: scenario.down,
+    togo: scenario.togo,
+    formation: scenario.formation,
+    concept: scenario.concept,
+    kill: scenario.kill,
+    coverage: scenario.coverage,
+    mode: game.mode,
+  });
+}
+
+// Record a finished snap: stats, grade, and the next down and distance.
+export function recordSnap(game, scenario, state) {
+  const grade = gradeSnap(state);
+  const r = state.result;
+  const s = game.stats;
+  const attempt = state.throwInfo && !state.throwInfo.throwaway && r.kind !== "grounding";
+  if (attempt || (state.throwInfo && state.throwInfo.throwaway)) s.att += 1;
+  if (r.kind === "complete") {
+    s.comp += 1;
+    s.yds += r.yards;
+    if (r.td) s.td += 1;
+  }
+  if (r.kind === "int") s.ints += 1;
+  if (r.kind === "sack") s.sacks += 1;
+  s.score += grade.total;
+  const entry = { scenario, result: r, grade, coverage: grade.coverage, concept: CONCEPTS[state.concept].name };
+  game.snaps.push(entry);
+  game.index += 1;
+  if (game.mode === "daily") {
+    if (game.index >= game.total) game.over = true;
+  } else advanceDrive(game, state, entry);
+  game.rating = passerRating(s);
+  return entry;
+}
+
+function playDuration(state) {
+  return clamp(state.result.t ?? 4, 2, 12);
+}
+
+function advanceDrive(game, state, entry) {
+  const d = game.drive;
+  const r = state.result;
+  let gained = 0;
+  let turnover = false;
+  let lossOfDown = false;
+  let clockStops = false;
+  let free = false;
+  switch (r.kind) {
+    case "complete":
+    case "scramble":
+      gained = r.yards;
+      clockStops = !!r.oob;
+      break;
+    case "sack":
+      gained = r.yards;
+      turnover = !!r.turnover;
+      break;
+    case "int":
+      turnover = true;
+      clockStops = true;
+      break;
+    case "grounding":
+      gained = Math.min(-10, (state.throwInfo ? state.throwInfo.qb.y : d.los) - d.los);
+      lossOfDown = true;
+      clockStops = true;
+      break;
+    case "delay":
+    case "falseStart":
+      gained = -5;
+      free = true;
+      clockStops = true;
+      break;
+    case "offside":
+      gained = 5;
+      free = true;
+      clockStops = true;
+      break;
+    default:
+      clockStops = true; // incomplete
+  }
+  if (game.mode === "twoMinute") {
+    d.clock = Math.max(0, d.clock - playDuration(state));
+    // The clock keeps running while you get to the line, unless it stopped.
+    d.runoff = clockStops ? 0 : 24;
+    entry.clockStops = clockStops;
+  }
+  if (r.td || d.los + gained >= GOAL_OPP) {
+    d.points = 7;
+    entry.drive = "TD";
+    game.over = true;
+    return;
+  }
+  if (turnover) {
+    entry.drive = "Turnover";
+    game.over = true;
+    return;
+  }
+  d.los = clamp(d.los + gained, 1, 99);
+  const endX = state.carrier ? state.byId[state.carrier].x : state.qb.x;
+  d.ballX = clamp(endX, HASH_LEFT, HASH_RIGHT);
+  if (free) {
+    d.togo = Math.max(1, d.togo - gained);
+  } else if (gained >= d.togo && !lossOfDown) {
+    d.down = 1;
+    d.togo = Math.min(10, GOAL_OPP - d.los);
+    entry.firstDown = true;
+  } else {
+    d.down += 1;
+    d.togo = Math.max(1, d.togo - (lossOfDown ? 0 : gained));
+  }
+  if (d.down > 4) {
+    entry.drive = "Turnover on downs";
+    game.over = true;
+    return;
+  }
+  if (game.mode === "twoMinute" && d.clock <= 0) {
+    entry.drive = "Time expired";
+    game.over = true;
+  }
+}
+
+// Two-minute drill: the time it takes to get the next snap off.
+export function applyRunoff(game, hurry) {
+  const d = game.drive;
+  if (!d || game.mode !== "twoMinute") return true;
+  const run = d.runoff ? (hurry ? 13 : d.runoff) : 0;
+  d.clock = Math.max(0, d.clock - run);
+  d.runoff = 0;
+  if (d.clock <= 0) {
+    game.over = true;
+    game.endReason = "Time expired";
+    return false;
+  }
+  return true;
+}
+
+export function spike(game) {
+  const d = game.drive;
+  if (!d || game.mode !== "twoMinute" || d.down >= 4) return false;
+  // Hurry to the line and spike: about 8 seconds if it was running, then it stops.
+  d.clock = Math.max(0, d.clock - (d.runoff ? 8 : 0) - 1);
+  d.runoff = 0;
+  d.down += 1;
+  if (d.clock <= 0) game.over = true;
+  return true;
+}
+
+export function timeout(game) {
+  const d = game.drive;
+  if (!d || d.timeouts <= 0) return false;
+  d.timeouts -= 1;
+  d.runoff = 0;
+  return true;
+}
+
+export function fieldGoal(game) {
+  const d = game.drive;
+  const dist = GOAL_OPP - d.los + 17;
+  const p = clamp(1.25 - dist / 62, 0.05, 0.98);
+  const good = game.rng.chance(p);
+  d.points = good ? 3 : 0;
+  game.over = true;
+  return { dist, good, p };
+}

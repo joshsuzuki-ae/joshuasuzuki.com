@@ -35,6 +35,9 @@ node --check theme-init.js
 node --check script.js
 node --check home.js
 node --check space.js
+for f in $(git ls-files 'qb/*.js' 'qb/**/*.js'); do
+  node --check "${f}"
+done
 
 echo "==> Unit tests"
 node scripts/fantasy-trade-engine.test.js
@@ -47,6 +50,7 @@ node scripts/fantasy-relay-client.test.js
 node --test scripts/fantasy-football-trade.test.js
 node scripts/sunset-score-engine.test.js
 node scripts/site-security.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim.test.js
 
 echo "==> ESPN connector"
 npm run check --prefix extensions/rosterlab-espn

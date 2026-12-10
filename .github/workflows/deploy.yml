@@ -284,6 +284,7 @@ jobs:
           set_cache "resume/index.html"
           set_cache "admin/index.html"
           set_cache "sunset/index.html"
+          set_cache "qb/index.html"
           set_cache "fantasy/index.html"
           set_cache "fantasy/football/index.html"
           set_cache "fantasy/connector/index.html"
@@ -330,6 +331,14 @@ jobs:
               --bucket "${S3_BUCKET}" \
               --key "${key}" \
               --body "sunset/index.html" \
+              --cache-control "no-cache, no-store, must-revalidate" \
+              --content-type "text/html; charset=utf-8" >/dev/null
+          done
+          for key in "qb" "qb/"; do
+            aws s3api put-object \
+              --bucket "${S3_BUCKET}" \
+              --key "${key}" \
+              --body "qb/index.html" \
               --cache-control "no-cache, no-store, must-revalidate" \
               --content-type "text/html; charset=utf-8" >/dev/null
           done

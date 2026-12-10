@@ -1,0 +1,206 @@
+import { CONCEPTS } from "./offense.js";
+import { COVERAGES, FAMILY_NAMES } from "./defense.js";
+import { clamp } from "./geom.js";
+
+const SHELL_OF_FAMILY = { C0: "0", C1: "1", C2: "2", C3: "1", C4: "2", C6: "2", FZ: "1" };
+
+// Grade a finished snap out of 200: outcome 100, decision 50, timing 30,
+// placement 20. A pick is -40 and nothing else counts.
+export function gradeSnap(state) {
+  const r = state.result;
+  const family = COVERAGES[state.coverageKey].family;
+  const concept = CONCEPTS[state.concept];
+  const ti = state.throwInfo;
+  const notes = [];
+  const parts = { outcome: 0, decision: 0, timing: 0, placement: 0, presnap: 0 };
+  let label = "";
+  const bestRoles = concept.best[family] || [];
+  const bestPlayer = bestRoles.map((role) => state.byRole[role]).find((p) => p && p.routeKey !== "block");
+  const best = bestPlayer ? { id: bestPlayer.id, label: bestPlayer.label, route: bestPlayer.route ? bestPlayer.route.name : bestPlayer.routeKey } : null;
+
+  // Pre-snap: did they diagnose the shell, and did they get to the right play?
+  const trueShell = SHELL_OF_FAMILY[family];
+  if (state.shellTag !== null && state.shellTag !== undefined) {
+    if (state.shellTag === trueShell) {
+      parts.presnap += 10;
+      notes.push(`Good diagnosis: ${shellName(trueShell)} post-snap.`);
+    } else notes.push(`You called ${shellName(state.shellTag)}; it rotated to ${shellName(trueShell)}.`);
+  }
+  if (state.killed) {
+    const fits = (c) => (c.beats || "").toLowerCase().includes(FAMILY_NAMES[family].toLowerCase()) || ((c.beats || "").toLowerCase().includes("man") && (family === "C0" || family === "C1"));
+    if (fits(concept)) {
+      parts.presnap += 10;
+      notes.push(`Kill call paid off: ${concept.name} beats ${FAMILY_NAMES[family]}.`);
+    }
+  }
+
+  if (r.kind === "delay" || r.kind === "falseStart") {
+    return finish(-10, "Flag", [r.note], parts, best, state);
+  }
+  if (r.kind === "offside") {
+    return finish(60, "Free yards", [r.note, "The hard count works best on 3rd down and against aggressive fronts."], parts, best, state);
+  }
+  if (r.kind === "int") {
+    notes.unshift(intNote(state));
+    return finish(-40, "Pick", notes, { outcome: -40, decision: 0, timing: 0, placement: 0, presnap: 0 }, best, state);
+  }
+  if (r.kind === "sack") {
+    label = r.fumble ? "Strip sack" : "Sack";
+    parts.outcome = r.turnover ? -40 : -20;
+    notes.unshift(sackNote(state));
+    if (state.hotFree && !ti) notes.push("A rusher came free: that one is yours. Throw hot to the flame route.");
+    if (state.down === 3) notes.push("Live for the next down: on 3rd down a throwaway keeps field-goal range; a sack can lose it.");
+    return finish(parts.outcome + parts.presnap, label, notes, parts, best, state);
+  }
+  if (r.kind === "grounding") {
+    notes.unshift("Intentional grounding: still inside the tackle box, under pressure, no receiver in the area. Slide outside the tackles first, then throw it past the line.");
+    return finish(-25, "Grounding", notes, { ...parts, outcome: -25 }, best, state);
+  }
+
+  // Timing: on the beat, or early (anticipation), is full marks.
+  if (ti) {
+    const w = state.knobs.rhythmWidth;
+    const d = ti.beatDelta;
+    const lateBy = ti.t - state.lastBeat;
+    if (d < -w && ti.t < state.beats[0] - w) {
+      parts.timing = 18;
+      notes.push("Threw before the top of the drop. Fast is good; off-platform costs accuracy.");
+    } else if (Math.abs(d) <= w || (d < 0 && ti.t <= state.lastBeat)) {
+      parts.timing = 30;
+    } else if (lateBy > 0) {
+      parts.timing = Math.round(clamp(30 - (lateBy - w) * 45, 0, 30));
+      if (parts.timing < 20) notes.push(`Late on the beat: released at ${ti.t.toFixed(2)} s, ${lateBy.toFixed(2)} s after the last hitch. Let your feet tell you when.`);
+    } else parts.timing = 26;
+  }
+
+  // Decision: how open was the man you chose compared to the best you had?
+  if (ti && ti.readSnapshot && !ti.throwaway) {
+    const snap = ti.readSnapshot;
+    const tgt = snap.find((s) => s.id === ti.targetId);
+    const top = snap.reduce((m, s) => (s.open > m.open ? s : m), { open: 0 });
+    const tOpen = tgt ? tgt.open : 0;
+    let dec = 50 * clamp(tOpen / Math.max(0.45, top.open), 0, 1);
+    if (best && ti.targetId === best.id) dec = Math.max(dec, 42);
+    parts.decision = Math.round(dec);
+    if (tgt && top.id !== tgt.id && top.open - tOpen > 0.35) notes.push(`${state.byId[top.id].label} was the open man at release.`);
+    if (ti.stare > 0.8 && ["C2", "C3", "C4", "C6", "FZ"].includes(family)) notes.push("You stared him down. Zone defenders read your eyes and drifted to the throw.");
+    if (ti.lookedOff) notes.push("Eyes held the safety. That's how you open a seam.");
+  } else if (ti && ti.throwaway) {
+    parts.decision = state.pressure.level === "clean" ? 15 : 35;
+  }
+
+  // Placement from the catch point.
+  const ci = state.catchInfo;
+  if (ci && ti && !ti.throwaway) {
+    if (r.kind === "complete") parts.placement = Math.round(20 * clamp((ci.sep + 0.5) / 2.8, 0.2, 1));
+    else if (ci.kind === "incomplete" && ci.why === "dropped") parts.placement = 14;
+  }
+
+  if (r.kind === "complete") {
+    const y = r.yards;
+    let o = clamp(30 + y * 3, 5, 90);
+    const conv = y >= state.togo;
+    if (conv) o = clamp(o + 25, 0, 100);
+    if (r.td) o = 100;
+    if (!conv && state.down >= 3) {
+      o = Math.min(o, 25);
+      notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down. Throw it past the line to gain.`);
+    }
+    parts.outcome = Math.round(o);
+    const total = parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap;
+    const air = state.catchPoint ? state.catchPoint.y - state.los : 0;
+    if (parts.placement >= 16 && parts.timing >= 26 && parts.decision >= 40 && (conv || r.td) && air >= 10) label = "Dime";
+    else if (parts.placement >= 16 && parts.timing >= 26 && parts.decision >= 40 && (conv || r.td)) label = "Laser";
+    else if (parts.placement >= 11) label = "Catchable";
+    else label = "Contested";
+    if (r.td) notes.unshift("Touchdown!");
+    else if (conv) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
+    else notes.unshift(`Gain of ${y.toFixed(0)}.`);
+    return finish(total, label, notes, parts, best, state);
+  }
+  if (r.kind === "scramble") {
+    parts.outcome = clamp(Math.round(20 + r.yards * 3 + (r.yards >= state.togo ? 25 : 0)), -10, 90);
+    notes.unshift(r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
+    return finish(parts.outcome + parts.presnap + parts.decision * 0.3, "Scramble", notes, parts, best, state);
+  }
+  // Incomplete
+  if (ti && ti.throwaway) {
+    parts.outcome = 15;
+    label = "Throwaway";
+    notes.unshift(state.pressure.level === "clean" ? "Threw it away with time. Was there really nothing?" : "Smart throwaway. Live for the next down.");
+  } else {
+    parts.outcome = 0;
+    label = r.why === "broken up" ? "Into leverage" : r.why === "dropped" ? "Drop" : r.why === "tipped" || r.why === "batted at the line" ? "Tipped" : "Incomplete";
+    notes.unshift(incNote(r));
+  }
+  return finish(parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap, label, notes, parts, best, state);
+}
+
+function finish(total, label, notes, parts, best, state) {
+  const c = CONCEPTS[state.concept];
+  const call = COVERAGES[state.coverageKey];
+  return {
+    total: Math.round(clamp(total, -40, 200)),
+    label,
+    notes,
+    parts,
+    best,
+    coverage: call.name,
+    coverageBlurb: call.blurb,
+    family: call.family,
+    disguised: state.disguised,
+    shown: state.shownShell,
+    keyNote: c.keyNote,
+    timeToThrow: state.throwInfo ? state.throwInfo.t : null,
+  };
+}
+
+function shellName(s) {
+  return s === "2" ? "two-high" : s === "1" ? "one-high" : "zero-high";
+}
+
+function intNote(state) {
+  const ci = state.catchInfo;
+  const ti = state.throwInfo;
+  if (ti && ti.stare > 0.8) return "Picked. You stared him down and the defender read your eyes all the way.";
+  if (ti && ti.t - state.lastBeat > 0.5) return "Picked. Late throws give the defense time to close.";
+  if (ci && ci.def) return `Picked by the ${ci.def.label}. The ball went to his leverage, not away from it.`;
+  return "Picked off in the throwing lane. Find the underneath defender before you let it go.";
+}
+
+function sackNote(state) {
+  const r = state.result;
+  const t = r.t;
+  if (r.blind) return `Sacked from the blind side at ${t.toFixed(2)} s.${r.fumble ? " The ball came out." : ""}`;
+  if (t > state.lastBeat + 0.6) return `Sacked at ${t.toFixed(2)} s. You got to the last hitch and held it: that's when the pocket closes.`;
+  return `Sacked at ${t.toFixed(2)} s.`;
+}
+
+function incNote(r) {
+  switch (r.why) {
+    case "broken up":
+      return "Broken up. The ball went to the defender's leverage; put it away from him.";
+    case "dropped":
+      return "Dropped. Catchable ball; nothing more you could do.";
+    case "tipped":
+      return "Tipped in the lane by an underneath defender. Throw over him with touch or move him with your eyes.";
+    case "batted at the line":
+      return "Batted at the line. Find a throwing lane: slide a step before you throw.";
+    case "out of bounds":
+      return "Out of bounds.";
+    case "overthrown":
+      return "Overthrown.";
+    default:
+      return "Incomplete: the ball wasn't catchable.";
+  }
+}
+
+export function passerRating({ att, comp, yds, td, ints }) {
+  if (!att) return 0;
+  const c = (v) => clamp(v, 0, 2.375);
+  const a = c((comp / att - 0.3) * 5);
+  const b = c((yds / att - 3) * 0.25);
+  const cc = c((td / att) * 20);
+  const d = c(2.375 - (ints / att) * 25);
+  return ((a + b + cc + d) / 6) * 100;
+}

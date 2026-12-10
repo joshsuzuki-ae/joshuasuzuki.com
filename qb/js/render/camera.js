@@ -1,0 +1,91 @@
+import { CENTER_X } from "../sim/field.js";
+
+// A pinhole camera over the field. World: x across, y downfield, z up (yards).
+export function createCamera() {
+  return { x: CENTER_X, y: 0, z: 12, lx: CENTER_X, ly: 20, lz: 0, fov: 50, mode: "broadcast", basis: null, W: 1, H: 1 };
+}
+
+function sub(a, b) {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+function cross(a, b) {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+function dot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+function normalize(a) {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+}
+
+export function updateBasis(cam, W, H) {
+  const pos = [cam.x, cam.y, cam.z];
+  const f = normalize(sub([cam.lx, cam.ly, cam.lz], pos));
+  const r = normalize(cross(f, [0, 0, 1]));
+  const u = cross(r, f);
+  const focal = H / 2 / Math.tan((cam.fov * Math.PI) / 360);
+  cam.basis = { pos, f, r, u, focal };
+  cam.W = W;
+  cam.H = H;
+}
+
+export function project(cam, x, y, z = 0) {
+  const { pos, f, r, u, focal } = cam.basis;
+  const d = [x - pos[0], y - pos[1], z - pos[2]];
+  const zc = dot(d, f);
+  if (zc < 0.4) return null;
+  return { x: cam.W / 2 + (focal * dot(d, r)) / zc, y: cam.H / 2 - (focal * dot(d, u)) / zc, depth: zc, scale: focal / zc };
+}
+
+// Screen point → point on the turf (z = 0).
+export function unproject(cam, sx, sy) {
+  const { pos, f, r, u, focal } = cam.basis;
+  const px = (sx - cam.W / 2) / focal;
+  const py = -(sy - cam.H / 2) / focal;
+  const dir = [f[0] + r[0] * px + u[0] * py, f[1] + r[1] * px + u[1] * py, f[2] + r[2] * px + u[2] * py];
+  if (dir[2] >= -1e-4) return null;
+  const t = -pos[2] / dir[2];
+  return { x: pos[0] + dir[0] * t, y: pos[1] + dir[1] * t };
+}
+
+// Where the camera wants to be for this moment of the play.
+export function cameraGoal(cam, state, aspect) {
+  const los = state.los;
+  const narrow = aspect < 1.1;
+  if (cam.mode === "all22") {
+    return { x: CENTER_X, y: los - (narrow ? 34 : 26), z: narrow ? 46 : 34, lx: CENTER_X, ly: los + (narrow ? 12 : 10), lz: 0, fov: narrow ? 58 : 46 };
+  }
+  let fx = CENTER_X + (state.ballX - CENTER_X) * 0.55;
+  let back = narrow ? 19 : 15;
+  let height = narrow ? 15 : 11.5;
+  let look = los + (narrow ? 15 : 13);
+  const fov = narrow ? 64 : 50;
+  if (state.phase === "air" && state.ball && state.ball.target) {
+    const deep = state.ball.target.y - los;
+    if (deep > 18) {
+      look = los + 13 + (deep - 18) * 0.7;
+      back -= Math.min(6, (deep - 18) * 0.3);
+    }
+    fx = CENTER_X + (state.ball.target.x - CENTER_X) * 0.4;
+  }
+  if ((state.phase === "yac" || state.phase === "dead") && state.carrier) {
+    const c = state.byId[state.carrier];
+    const ahead = c.y - los;
+    if (ahead > 8) {
+      look = c.y + 8;
+      back = 15 + (ahead > 0 ? 0 : 0);
+      return { x: CENTER_X + (c.x - CENTER_X) * 0.5, y: c.y - back - 4, z: height + 2, lx: CENTER_X + (c.x - CENTER_X) * 0.6, ly: look, lz: 0, fov };
+    }
+  }
+  if (state.qbRunner) {
+    const q = state.qb;
+    return { x: CENTER_X + (q.x - CENTER_X) * 0.5, y: q.y - back, z: height, lx: q.x, ly: q.y + 12, lz: 0, fov };
+  }
+  return { x: fx, y: los - back, z: height, lx: fx, ly: look, lz: 0, fov };
+}
+
+export function easeCamera(cam, goal, dt, snap = false) {
+  const k = snap ? 1 : 1 - Math.exp(-dt * 3.2);
+  for (const key of ["x", "y", "z", "lx", "ly", "lz", "fov"]) cam[key] += (goal[key] - cam[key]) * k;
+}
