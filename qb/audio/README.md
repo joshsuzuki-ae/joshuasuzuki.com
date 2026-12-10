@@ -56,6 +56,10 @@ r.duration; r.missing;         // as playCall; r.played is false until relay.mp3
 await r.ended;                 // "done" | "cut" | "stopped" | "skipped"
 r.cut(); audio.cutRelay();     // break the huddle early: he stops mid-word
 audio.relaying;                // true while he's talking
+audio.qb.relayCall(tokens, { count, down, togo });  // the hook sound-wiring.js registers:
+                               // relayTokens' call words only (count and "Ready, break!"
+                               // stay qb.breakHuddle's), no down and distance;
+                               // -> { duration, stop } (duration 0 if nothing plays)
 
 // QB at the line. Each returns the clip's length in seconds (0 if not loaded).
 audio.qb.mike(54);           // "Fifty-four's the Mike! Fifty-four!"

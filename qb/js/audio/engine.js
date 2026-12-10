@@ -350,10 +350,14 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
   // loads after the first load.
   const relayLookup = { has: hasClip, hasTake, dur: clipDur, clipId: relayId };
   const relayRendered = () => !!(manifest && manifest.sprites.relay);
+  // He doesn't repeat down and distance; the situation only picks the tier.
+  const relayOpts = (opts) => ({ tier: withTier(opts).tier });
+  // The count and "Ready, break!" are qb.breakHuddle's clip, not the relay's.
+  const callWordsOnly = (c) => (Array.isArray(c) ? c.filter((t) => t.kind !== "count" && t.kind !== "break") : c);
 
   function relayDuration(c, opts = {}) {
-    if (!relayRendered()) return estimateRelayDuration(c);
-    return planCall(c, relayLookup, withTier(opts), jitterFor(c, {}), HUDDLE).duration;
+    if (!relayRendered()) return estimateRelayDuration(callWordsOnly(c));
+    return planCall(callWordsOnly(c), relayLookup, relayOpts(opts), jitterFor(callWordsOnly(c), {}), HUDDLE).duration;
   }
 
   // Returns { duration, missing, played, ended, cut() } right away; `ended`
@@ -365,7 +369,8 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     if (!relayRendered() || !enabled || !ctx || !buffers.relay) {
       return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {} };
     }
-    const plan = planCall(c, relayLookup, withTier(opts), jitterFor(c, {}), HUDDLE);
+    const words = callWordsOnly(c);
+    const plan = planCall(words, relayLookup, relayOpts(opts), jitterFor(words, {}), HUDDLE);
     let resolve;
     const ended = new Promise((r) => (resolve = r));
     const t0 = ctx.currentTime + 0.03;
@@ -429,6 +434,14 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     check: (name) => sayChain(qbIds.check(name).filter(hasClip)),
     maxProtect: (on) => say(qbIds.maxProtect(on)),
     dummy: (text) => say((text && BARKS.get(norm(text))) || pick(DUMMY_IDS)),
+    // The hook qb/js/app/sound-wiring.js registers: relays the call words of
+    // relayTokens (count and break left to breakHuddle). duration is 0 when
+    // nothing plays (relay sprite not decoded yet), so the captions keep their
+    // own pace.
+    relayCall: (tokens, opts = {}) => {
+      const r = playRelay(tokens, opts);
+      return { duration: r.played ? r.duration : 0, stop: () => r.cut() };
+    },
     hardCount: (text) => say((text && BARKS.get(norm(text))) || pick(HARD_COUNT_IDS), undefined, TIER.max),
     // Each hut. The first one on the count gets the full cadence.
     hut: ({ first = false } = {}) => say(first ? pick(FIRST_HUT_IDS) : pick(["q.hut", "q.hut.2", "q.hut.3"])),

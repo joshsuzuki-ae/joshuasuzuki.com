@@ -7,6 +7,7 @@ import { FORMATIONS, CONCEPTS, buildCall } from "../qb/js/sim/offense.js";
 import { callClipGroups, callWords, qbIds, BARK_CLIPS, DUMMY_IDS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
+import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const audioDir = path.join(root, "qb", "audio");
@@ -36,7 +37,7 @@ test("sprites exist, match the manifest and stay small", () => {
   }
   assert.ok(first < 1.7 * MB, `first-load audio grew to ${(first / MB).toFixed(2)} MB`);
   assert.ok(late < 1.1 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
-  assert.ok(relay < 1.2 * MB, `huddle relay audio grew to ${(relay / MB).toFixed(2)} MB`);
+  assert.ok(relay < 1.0 * MB, `huddle relay audio grew to ${(relay / MB).toFixed(2)} MB`);
   for (const [id, c] of Object.entries(manifest.clips)) {
     assert.ok(manifest.sprites[c.sprite], `${id}: unknown sprite`);
     assert.ok(c.d > 0 && c.s > 0, `${id}: bad offsets`);
@@ -140,6 +141,26 @@ test("relay plan: the coach's words in the QB's clips, read quickly with no sque
   assert.ok(Math.abs(huddle.duration - words - (huddle.segments.length - 1) * HUDDLE.wordGap) < 1.5, "gaps stay short");
   const est = estimateRelayDuration(call);
   assert.ok(est > 0 && Math.abs(est - huddle.duration) / huddle.duration < 0.6, `estimate ${est} vs ${huddle.duration}`);
+});
+
+test("the huddle relay reads relayTokens' call words, at about the caption relay's pace", () => {
+  if (!manifest.sprites.relay) return;
+  const callWordsOnly = (toks) => toks.filter((t) => t.kind !== "count" && t.kind !== "break");
+  const secs = [];
+  for (const formation of Object.keys(FORMATIONS)) {
+    for (const concept of Object.keys(CONCEPTS)) {
+      const call = buildCall({ formation, dir: 1, concept, kill: "verts", slide: 1, count: 2, system: "westCoast" });
+      for (const tokens of [relayTokens(callTokens(call), 2), relayTokens(callTokens(call, { headsetCut: true }), 1)]) {
+        const plan = planCall(callWordsOnly(tokens), { has, dur, clipId: relayId }, {}, () => 0.5, HUDDLE);
+        assert.deepEqual(plan.missing, [], `${formation} ${concept}`);
+        assert.ok(plan.segments.every((s) => s.id.startsWith("r.")));
+        secs.push(plan.duration);
+      }
+    }
+  }
+  secs.sort((a, b) => a - b);
+  const median = secs[secs.length >> 1];
+  assert.ok(median > 2 && median < 4.5, `median relay ${median.toFixed(2)}s`);
 });
 
 test("every voice clip has a hot-tier take, and the snap lines a max one", () => {
