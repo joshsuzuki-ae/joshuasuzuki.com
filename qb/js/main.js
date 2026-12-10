@@ -37,7 +37,7 @@ const rhythmNow = $("[data-rhythm-now]");
 const dots = $("[data-dots]");
 const tapeCaption = $("[data-tape]");
 
-const STORE = "qb-dimes:v1";
+const STORE = "qb-game:v1";
 const prefs = loadPrefs();
 
 const app = {

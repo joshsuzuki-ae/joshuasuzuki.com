@@ -226,3 +226,10 @@ test("the four-minute clock runs between plays and a defensive timeout stops it"
   assert.equal(m.game.tickClock(g, 5), false);
   assert.ok(g.over && g.drive.won);
 });
+
+test("the page's static title and preview tags carry the brand name", async () => {
+  const { BRAND } = await import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "brand.js")).href);
+  const html = require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "index.html"), "utf8");
+  assert.ok(html.includes(`<title>${BRAND.name}:`), "index.html <title> must match BRAND.name");
+  assert.ok(html.includes(`og:title" content="${BRAND.name}"`), "og:title must match BRAND.name");
+});
