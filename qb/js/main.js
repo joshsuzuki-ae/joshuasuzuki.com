@@ -6,7 +6,9 @@ import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating } from "./sim/grading.js";
 import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis } from "./render/camera.js";
-import { render, cheer } from "./render/renderer.js";
+import { render, cheer, prepareTheme } from "./render/renderer.js";
+import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS } from "./render/teams.js";
+import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
 import { situationCard, callCard, readCard, progressionCard, resultCard, receiverButtons, situationLine, fmtClock, routeName, weatherLabel, keysTable, recallBlock, wristBlock } from "./ui/panels.js";
 import { createOracle } from "./app/oracle-client.js";
@@ -139,9 +141,17 @@ async function newGame(mode, opts = {}) {
     options.prebuilt = prebuilt;
   }
   app.game = createGame(quiz ? "practice" : mode, app.knobs, options);
+  app.theme = themeFor(app.game);
+  prepareTheme(app.theme);
   closeOverlay();
   buildDots();
   nextSnap({ huddle: !quiz });
+}
+
+// Team colors and kickoff for the broadcast: the playbook coach's team
+// unless the player picked one.
+function themeFor(game) {
+  return resolveTheme({ team: prefs.team, playbook: currentBook(), seedKey: game.seedKey, kickoff: prefs.kickoff, weather: game.weather });
 }
 
 const dailyCache = new Map();
@@ -590,8 +600,11 @@ function refreshHud() {
   if (!s) return;
   const sit = situationLine({ ...app.scenario, down: s.down, togo: s.togo, los: s.los }, app.game);
   const parts = [];
+  if (app.theme) parts.push(...scoreBugTeams(app.theme, app.scenario, app.game));
+  const qtr = quarterText(app.scenario, app.game);
+  if (qtr) parts.push(h("span", { class: "qtr", text: qtr }));
   if (app.game.mode === "daily") parts.push(h("span", { text: `${Math.min(app.game.total, app.game.index + (s.phase === "dead" ? 0 : 1))}/${app.game.total}` }));
-  if (isClockMode(app.game)) parts.push(h("span", { "data-gameclock": "", text: fmtClock(app.game.drive.clock) }));
+  if (isClockMode(app.game)) parts.push(h("span", { class: "qtr", "data-gameclock": "", text: fmtClock(app.game.drive.clock) }));
   parts.push(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
   if (s.weather && s.weather.kind !== "clear") parts.push(h("span", { class: "soft", text: weatherLabel(s.weather) }));
   if (s.phase === "presnap" && !app.huddle && app.aids.readNums) {
@@ -1624,6 +1637,19 @@ function showMenu() {
     { "aria-label": "Play clock", onchange: (e) => ((prefs.fastClock = e.target.value === "fast"), savePrefs()) },
     [["real", "Play clock: 40 s"], ["fast", "Play clock: 25 s (harder)"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.fastClock ? "fast" : "real") === v }))
   );
+  const bookTeam = TEAMS[PLAYBOOK_TEAMS[currentBook()]];
+  const teamSel = h(
+    "select",
+    { "aria-label": "Team colors", onchange: (e) => ((prefs.team = e.target.value || undefined), savePrefs(), app.game && (app.theme = themeFor(app.game))) },
+    h("option", { value: "", text: `Colors: playbook's team (${bookTeam.label})`, selected: !TEAMS[prefs.team] }),
+    TEAM_KEYS.map((k) => h("option", { value: k, text: `Colors: ${TEAMS[k].label}`, selected: prefs.team === k }))
+  );
+  const kickSel = h(
+    "select",
+    { "aria-label": "Kickoff", onchange: (e) => ((prefs.kickoff = e.target.value || undefined), savePrefs(), app.game && (app.theme = themeFor(app.game))) },
+    h("option", { value: "", text: "Kickoff: any time", selected: !KICKOFFS[prefs.kickoff] }),
+    Object.entries(KICKOFFS).map(([k, t]) => h("option", { value: k, text: `Kickoff: ${t}`, selected: prefs.kickoff === k }))
+  );
   const visionSel = h(
     "select",
     { "aria-label": "QB vision", onchange: (e) => ((prefs.vision = e.target.value === "on"), savePrefs()) },
@@ -1665,8 +1691,8 @@ function showMenu() {
       h(
         "details",
         { class: "fold" },
-        h("summary", { text: "Settings: huddle style and play-call language" }),
-        h("div", { class: "row" }, huddleSel, termSel, clockSel, visionSel),
+        h("summary", { text: "Settings: huddle style, play-call language, team colors" }),
+        h("div", { class: "row" }, huddleSel, termSel, clockSel, visionSel, teamSel, kickSel),
         h("p", { class: "sub", text: "Recall makes you relay the call word by word; mistakes bust an assignment. Calls can be West Coast sentences, Coryell route numbers or Air Raid one-word concepts." })
       ),
       app.game ? h("div", { class: "cta" }, btn("Back to the game", ["Esc"], () => closeOverlay(), "ghost")) : null
@@ -1759,7 +1785,7 @@ function camGoal(state) {
     const narrow = aspect < 1.1;
     return { x: c.x, y: c.y - (narrow ? 11 : 9), z: narrow ? 4.6 : 3.4, lx: c.x, ly: c.y + 18, lz: 1.4, fov: narrow ? 66 : 54 };
   }
-  return cameraGoal(app.cam, state, aspect);
+  return cameraGoal(app.cam, state, aspect, !!app.replay);
 }
 
 function huddleCenter(state) {
@@ -2010,7 +2036,9 @@ function frame(now) {
       defenseRead: s === app.state && !app.quiz ? aids.defenseRead : null,
       reveal: s.phase === "dead" || !!(app.quiz && app.quiz.answer),
       tele: app.replay ? app.replay.tele : null,
-      crowd: [900, 600, 380, 240][quality] * (app.W < 600 ? 0.6 : 1),
+      quality,
+      theme: app.theme,
+      replay: !!app.replay,
       figScale: app.W < 600 && app.cam.mode !== "all22" ? 1.35 : 1,
       stickHint: s === app.state && s.phase === "live" && !prefs.stickHinted && matchMedia("(hover: none)").matches && !s.qbRunner,
     };
@@ -2053,6 +2081,7 @@ if (params.get("mode")) {
   // A field to look at behind the first screen.
   const previewGame = createGame("practice", DIFFICULTIES.pro, { seed: 7, analyze: false });
   app.preview = startSnap(previewGame, nextScenario(previewGame));
+  app.theme = themeFor(previewGame);
   easeCamera(app.cam, cameraGoal(app.cam, app.preview, app.W / app.H), 0, true);
   // Warm today's daily in the worker while the first screen is up.
   buildDaily(dateKey);

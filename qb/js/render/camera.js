@@ -51,8 +51,11 @@ export function unproject(cam, sx, sy) {
   return { x: pos[0] + dir[0] * t, y: pos[1] + dir[1] * t };
 }
 
-// Where the camera wants to be for this moment of the play.
-export function cameraGoal(cam, state, aspect) {
+// Where the camera wants to be for this moment of the play. Every angle looks
+// straight downfield (no yaw), like a broadcast camera behind the offense; the
+// field renderer depends on that to draw the turf in horizontal strips.
+// `replay` is the lower, tighter SkyCam used for replays.
+export function cameraGoal(cam, state, aspect, replay = false) {
   const los = state.los;
   const narrow = aspect < 1.1;
   if (cam.mode === "all22") {
@@ -65,8 +68,8 @@ export function cameraGoal(cam, state, aspect) {
   const tanH = Math.tan((fov * Math.PI) / 360) * aspect;
   const need = (FIELD_HALF + 2) / tanH;
   // Portrait screens can't fit the width from behind, so go higher and steeper.
-  const elev = narrow ? 0.95 : 0.62;
-  const reach = narrow ? 0.78 : 0.92;
+  const elev = replay ? (narrow ? 0.78 : 0.44) : narrow ? 0.95 : 0.58;
+  const reach = replay ? (narrow ? 0.7 : 0.8) : narrow ? 0.78 : 0.92;
   let back = need * Math.cos(elev) * reach;
   let height = need * Math.sin(elev) * reach;
   let fx = CENTER_X + (state.ballX - CENTER_X) * 0.25;
@@ -84,17 +87,20 @@ export function cameraGoal(cam, state, aspect) {
     const ahead = c.y - los;
     if (ahead > 8) {
       look = c.y + 8;
-      return { x: CENTER_X + (c.x - CENTER_X) * 0.4, y: c.y - back * 0.8, z: height * 0.85, lx: CENTER_X + (c.x - CENTER_X) * 0.5, ly: look, lz: 0, fov };
+      const cx = CENTER_X + (c.x - CENTER_X) * 0.45;
+      return { x: cx, y: c.y - back * 0.8, z: height * 0.85, lx: cx, ly: look, lz: 0, fov };
     }
   }
   if (state.qbRunner) {
     const q = state.qb;
-    return { x: CENTER_X + (q.x - CENTER_X) * 0.4, y: q.y - back * 0.85, z: height * 0.9, lx: q.x, ly: q.y + 12, lz: 0, fov };
+    const qx = CENTER_X + (q.x - CENTER_X) * 0.5;
+    return { x: qx, y: q.y - back * 0.85, z: height * 0.9, lx: qx, ly: q.y + 12, lz: 0, fov };
   }
   return { x: fx, y: los - back, z: height, lx: fx, ly: look, lz: 0, fov };
 }
 
 export function easeCamera(cam, goal, dt, snap = false) {
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.2);
-  for (const key of ["x", "y", "z", "lx", "ly", "lz", "fov"]) cam[key] += (goal[key] - cam[key]) * k;
+  for (const key of ["x", "y", "z", "ly", "lz", "fov"]) cam[key] += (goal[key] - cam[key]) * k;
+  cam.lx = cam.x;
 }
