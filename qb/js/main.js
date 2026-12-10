@@ -211,7 +211,9 @@ function nextSnap({ huddle = true, clockAlreadyRun = false } = {}) {
   app.focusId = null;
   app.keyThrow = null;
   app.mem = new Map();
-  events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, mode: game.mode, bigMoment: isClockMode(game) && game.drive.clock < 40, phase: "presnap" });
+  // Home or road: the loud, silent-count levels are road games.
+  const noise = app.knobs.crowdNoise ?? 0;
+  events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, mode: game.mode, bigMoment: isClockMode(game) && game.drive.clock < 40, offenseHome: noise < 0.7, noise, phase: "presnap" });
   startCall(false);
   easeCamera(app.cam, camGoal(app.state), 0, true);
   refreshAll();
@@ -656,7 +658,7 @@ function tickHud() {
     const ev = s.events[app.eventsSeen++];
     if (SHOWN.has(ev.kind)) showBark(ev.text);
     const name = ev.kind === "throw" && /away/.test(ev.text) ? EV.THROWAWAY : ENGINE_EVENTS[ev.kind];
-    if (name) events.emit(name, { text: ev.text, phase: ev.phase, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined });
+    if (name) events.emit(name, { text: ev.text, phase: ev.phase, concept: CONCEPTS[s.concept].name, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined });
   }
   tickRadio();
 }
@@ -728,7 +730,7 @@ function startCall(replay) {
     return;
   }
   const v = events.callVoice;
-  const handle = v ? v.speakCall({ tokens: flow.script.lines, speech: flow.script.speech, short: app.plan.call === "short" }) : null;
+  const handle = v ? v.speakCall({ tokens: flow.script.lines, speech: flow.script.speech, short: app.plan.call === "short", down: s.down, togo: s.togo, goal: s.los + s.togo >= 100 }) : null;
   app.voice = handle;
   if (handle && handle.duration) {
     Promise.resolve(handle.duration).then((sec) => {
@@ -774,7 +776,8 @@ function onFlow(outs) {
       // Walking up, he saw everyone; his eyes start downfield.
       rememberAll(app.mem, s, performance.now() / 1000);
       if (!s.qbEyes) command(s, { type: "look", x: s.ballX, y: s.los + 14 });
-      events.emit(EV.AT_LINE, { playClock: s.playClock, phase: "presnap" });
+      const mike = s.defense.find((d) => d.role === "MIKE");
+      events.emit(EV.AT_LINE, { playClock: s.playClock, mikeNum: mike ? mike.num : null, slide: s.slide, phase: "presnap" });
     }
   }
   if (outs.length) {
@@ -1975,6 +1978,7 @@ function frame(now) {
     }
     if (s.phase !== app.lastPhase) {
       if (s.phase === "live" && app.mem) rememberAll(app.mem, s, now / 1000);
+      if (s === app.state && app.lastPhase && s.phase !== "presnap") events.emit(EV.PHASE, { from: app.lastPhase, to: s.phase, phase: s.phase });
       app.lastPhase = s.phase;
       if (s.phase !== "dead") refreshAll();
     }
@@ -2040,7 +2044,7 @@ function frame(now) {
 
 resize();
 const params = new URLSearchParams(location.search);
-if (params.has("debug")) window.qbApp = { app, project, updateBasis };
+if (params.has("debug")) window.qbApp = { app, project, updateBasis, audio, events };
 if (params.get("mode")) {
   const wx = params.get("weather");
   const weather = wx ? { kind: wx, mph: 12, wind: { x: 4, y: -3.5 } } : undefined;

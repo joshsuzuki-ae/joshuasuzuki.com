@@ -361,7 +361,7 @@ export const CONCEPTS = {
     beats: "Cover 3, Cover 4 and man (the dagger)",
   },
   rbScreen: {
-    name: "RB Screen",
+    name: "Screen (RB)",
     family: "screen",
     routes: { f1: "stalk", f2: "stalk", f3: "stalk", b1: "stalk", b2: "stalk", rb: "swing" },
     reads: ["rb"],
@@ -373,7 +373,7 @@ export const CONCEPTS = {
     beats: "Blitzes and upfield rushers",
   },
   bubbleScreen: {
-    name: "Bubble",
+    name: "Jet Sweep Bubble",
     family: "screen",
     routes: { f1: "stalk", f2: "bubble", f3: "stalk", b1: "stalk", b2: "stalk", rb: "block" },
     reads: ["f2"],
@@ -385,7 +385,7 @@ export const CONCEPTS = {
     beats: "Loaded boxes and soft corners",
   },
   zoneRun: {
-    name: "Zone",
+    name: "Inside Zone",
     family: "run",
     routes: { f1: "stalk", f2: "stalk", f3: "stalk", b1: "stalk", b2: "stalk", rb: "mesh" },
     reads: [],
@@ -397,7 +397,7 @@ export const CONCEPTS = {
     beats: "Light boxes",
   },
   leakShot: {
-    name: "Leak Shot",
+    name: "13 Leak Shot",
     family: "playaction",
     routes: { f1: "deepCross", f2: "seam", f3: "flat", b1: "go", b2: "flat", rb: "block" },
     reads: ["f2", "b2", "f1"],
@@ -469,7 +469,7 @@ export const CONCEPTS = {
     beats: "Cover 3 and Cover 1",
   },
   rpoSlants: {
-    name: "Double-Slant RPO",
+    name: "OZ Double-Slant RPO",
     family: "rpo",
     routes: { f1: "slant", f2: "slant", f3: "slant", b1: "stalk", b2: "stalk", rb: "mesh" },
     reads: ["f2", "f1"],
@@ -481,7 +481,7 @@ export const CONCEPTS = {
     beats: "Linebackers who fit the run",
   },
   rpoStick: {
-    name: "Stick RPO",
+    name: "IZ Stick RPO",
     family: "rpo",
     routes: { f1: "stalk", f2: "stick", f3: "flat", b1: "stalk", b2: "stalk", rb: "mesh" },
     reads: ["f2", "f3"],
@@ -529,7 +529,7 @@ export const CONCEPTS = {
     beats: "Linebackers who step up on the run",
   },
   paCrossers: {
-    name: "PA Crossers",
+    name: "Play-Action Crossers",
     family: "playaction",
     routes: { f1: "go", f2: "deepCross", f3: "shallow", b1: "post", b2: "block", rb: "block" },
     reads: ["f2", "f3", "b1"],
