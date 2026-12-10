@@ -34,14 +34,15 @@ export function tierClip(id, tier, has) {
 // The coach's call as a timed schedule. `has(id)` and `dur(id)` come from the
 // manifest; `rand` makes the jitter repeatable. The returned duration runs
 // from the squelch opening to it closing: pace the call phase by it.
-// opts.tier picks each word's take (see intensityTier).
-export function planCall(call, { has, dur }, opts = {}, rand = Math.random) {
+// opts.tier picks each word's take (see intensityTier), among those
+// `hasTake(id)` allows (default: `has`).
+export function planCall(call, { has, hasTake = has, dur }, opts = {}, rand = Math.random) {
   const { groups, missing } = callClipGroups(call, has, opts);
   const segments = [];
   let t = RADIO.openLead;
   groups.forEach((g, gi) => {
     g.forEach((word, wi) => {
-      const id = tierClip(word, opts.tier || 0, has);
+      const id = tierClip(word, opts.tier || 0, hasTake);
       segments.push({ id, at: round(t), dur: dur(id) });
       t += dur(id);
       const downTogo = id.startsWith("c.down.");

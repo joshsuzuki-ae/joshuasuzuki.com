@@ -540,7 +540,8 @@ def main():
         print(f"{name}.mp3  {meta['bytes'] / 1024:.0f} KB  {len(entries)} clips")
 
     add("sfx", build_sfx(WORKDIR, 22050), 22050, 6)
-    coach, qb = {}, {}
+    # Tier takes go in their own sprites, which the engine loads after the rest.
+    coach, qb, coach_hot, qb_hot = {}, {}, {}, {}
     for p in phrases:
         # Intensity tiers (grok_tts.py --tiers) are extra takes "<id>@1", "<id>@2".
         for cid in [p["id"], f"{p['id']}@1", f"{p['id']}@2"]:
@@ -549,13 +550,17 @@ def main():
                 continue
             x, sr_in = sf.read(path)
             if p["voice"] == "coach":
-                coach[cid] = coach_radio(x, sr_in, 16000)
+                (coach_hot if "@" in cid else coach)[cid] = coach_radio(x, sr_in, 16000)
             else:
                 # Grok lines already carry the urgency in their speech tags.
-                qb[cid] = qb_shout(x, sr_in, 16000, speedup=1.0 if grok else 1.06)
+                (qb_hot if "@" in cid else qb)[cid] = qb_shout(x, sr_in, 16000, speedup=1.0 if grok else 1.06)
     add("coach", coach, 16000, "16k")
     add("qb", qb, 16000, "24k")
     add("crowd", build_crowd(WORKDIR, 22050), 22050, 7)
+    if coach_hot:
+        add("coach-hot", coach_hot, 16000, "16k")
+    if qb_hot:
+        add("qb-hot", qb_hot, 16000, "24k")
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     print(f"manifest.json  {os.path.getsize(os.path.join(OUT, 'manifest.json')) / 1024:.1f} KB")

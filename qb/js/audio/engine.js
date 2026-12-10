@@ -1,6 +1,8 @@
 // QB1 game audio: the coach on the helmet radio, the QB at the line, the
-// crowd and the field. Clips are pre-rendered (scripts/qb-audio/) into four
-// MP3 sprites described by qb/audio/manifest.json.
+// crowd and the field. Clips are pre-rendered (scripts/qb-audio/) into MP3
+// sprites described by qb/audio/manifest.json: four that load() waits for,
+// then the voices' hotter intensity tiers, fetched afterwards in the
+// background (until they decode, every line plays its normal take).
 //
 // Nothing here blocks the main thread during play: decoding happens off
 // thread in decodeAudioData, and everything after that is scheduled on the
@@ -13,6 +15,7 @@ import { BARK_CLIPS, DUMMY_IDS, FIRST_HUT_IDS, HARD_COUNT_IDS, callParts, qbIds 
 import { crowdReaction, crowdTarget, estimateCallDuration, intensityTier, planCall, RADIO, TIER, tierClip } from "./plan.js";
 
 const SPRITE_ORDER = ["sfx", "coach", "qb", "crowd"];
+const LATE_SPRITES = ["coach-hot", "qb-hot"];
 const BED_LAYERS = ["murmur", "roar", "chant"];
 const LEVELS = { master: 0.9, radio: 1.0, voice: 0.95, crowd: 0.72, sfx: 0.8 };
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -97,12 +100,18 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
       const pending = [];
       for (const name of SPRITE_ORDER) pending.push(await fetchAndDecode(name));
       await Promise.all(pending);
+      loadLate();
       return true;
     })().catch((err) => {
       console.warn("QB1 audio:", err);
       return false;
     });
     return loading;
+  }
+
+  // Not awaited: the game is playable without them.
+  async function loadLate() {
+    for (const name of LATE_SPRITES) if (manifest.sprites[name]) await fetchAndDecode(name);
   }
 
   async function fetchAndDecode(name) {
@@ -128,6 +137,8 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     const c = clip(id);
     return !!(c && buffers[c.sprite] && ctx);
   };
+  // A tier take counts once its sprite has decoded.
+  const hasTake = (id) => !!(clip(id) && buffers[clip(id).sprite]);
 
   // Play one clip at `when` (ctx time) into `dest`. Returns the source node.
   function play(id, { when = 0, dest = bus.sfx, gainValue = 1, rate = 1, pan = 0 } = {}) {
@@ -246,7 +257,7 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
 
   function callDuration(c, opts = {}) {
     if (!manifest) return estimateCallDuration(c, opts);
-    return planCall(c, { has: hasClip, dur: clipDur }, withTier(opts), jitterFor(c, opts)).duration;
+    return planCall(c, { has: hasClip, hasTake, dur: clipDur }, withTier(opts), jitterFor(c, opts)).duration;
   }
 
   // Reads the call over the helmet radio. Returns { duration, missing, ended,
@@ -259,7 +270,7 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
       const duration = estimateCallDuration(c, opts);
       return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {} };
     }
-    const plan = planCall(c, { has: hasClip, dur: clipDur }, withTier(opts), jitterFor(c, opts));
+    const plan = planCall(c, { has: hasClip, hasTake, dur: clipDur }, withTier(opts), jitterFor(c, opts));
     const playing = enabled && ctx && buffers.coach && buffers.sfx;
     let resolve;
     const ended = new Promise((r) => (resolve = r));
@@ -335,7 +346,7 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
   // QB lines take the situation's tier (down, redZone, twoMinute, hurryUp,
   // lastSecond, playClock from setSituation); `min` raises it (the hard count).
   function say(base, when, min = TIER.normal) {
-    const id = tierClip(base, Math.max(min, intensityTier(situation)), hasClip);
+    const id = tierClip(base, Math.max(min, intensityTier(situation)), hasTake);
     if (!ready(id)) return 0;
     play(id, { when: when ?? ctx.currentTime, dest: bus.voice });
     return clipDur(id);

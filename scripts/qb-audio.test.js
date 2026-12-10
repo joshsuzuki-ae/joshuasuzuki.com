@@ -14,19 +14,28 @@ const manifest = JSON.parse(fs.readFileSync(path.join(audioDir, "manifest.json")
 const has = (id) => id in manifest.clips;
 const dur = (id) => manifest.clips[id].d;
 
+// The first load (what load() waits for) and the hot-tier takes fetched after it.
+const FIRST_LOAD = { sfx: 1, coach: 1, qb: 1, crowd: 1 };
+const LATE = { "coach-hot": 1, "qb-hot": 1 };
+const MB = 1024 * 1024;
+
 test("sprites exist, match the manifest and stay small", () => {
-  let total = 0;
+  let first = 0;
+  let late = 0;
   for (const [name, meta] of Object.entries(manifest.sprites)) {
     const file = path.join(audioDir, meta.url);
     assert.ok(fs.existsSync(file), `${meta.url} missing`);
     assert.equal(fs.statSync(file).size, meta.bytes, `${meta.url} size differs from the manifest: rebuild`);
-    total += meta.bytes;
-    assert.ok(name in { sfx: 1, coach: 1, qb: 1, crowd: 1 });
+    assert.ok(name in FIRST_LOAD || name in LATE, `unknown sprite ${name}`);
+    if (name in FIRST_LOAD) first += meta.bytes;
+    else late += meta.bytes;
   }
-  assert.ok(total < 1.7 * 1024 * 1024, `audio grew to ${(total / 1048576).toFixed(2)} MB`);
+  assert.ok(first < 1.7 * MB, `first-load audio grew to ${(first / MB).toFixed(2)} MB`);
+  assert.ok(late < 1.3 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
   for (const [id, c] of Object.entries(manifest.clips)) {
     assert.ok(manifest.sprites[c.sprite], `${id}: unknown sprite`);
     assert.ok(c.d > 0 && c.s > 0, `${id}: bad offsets`);
+    assert.equal(id.includes("@"), c.sprite in LATE, `${id}: tier takes belong in the hot sprites, and only they do`);
   }
 });
 
@@ -135,6 +144,10 @@ test("call plan: a hotter tier plays the tier's takes and times the call by them
   assert.deepEqual(hot.segments.map((s) => s.id.slice(0, -2)), base.segments.map((s) => s.id));
   assert.ok(hot.duration < base.duration);
   assert.deepEqual(planCall(call, { has: hotHas, dur: hotDur }, { down: 3, togo: 6 }, () => 0).segments, base.segments);
+  // Before the hot sprite decodes, the normal takes play and set the timing.
+  const notYet = planCall(call, { has: hotHas, hasTake: has, dur: hotDur }, { down: 3, togo: 6, tier: TIER.hot }, () => 0);
+  assert.deepEqual(notYet.segments, base.segments);
+  assert.equal(notYet.duration, base.duration);
 });
 
 test("crowd: road third down roars and chants, the home offense gets quiet at the line", () => {

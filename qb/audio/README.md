@@ -4,7 +4,10 @@ Pre-rendered voices, crowd and effects for `/qb/`, played by
 `qb/js/audio/engine.js`. Sources and licenses: [SOURCES.md](./SOURCES.md).
 
 About 1.5 MB in four MP3 sprites (mono; Chrome, Safari and iOS all decode
-MP3). Nothing loads until `load()`: the compatibility wrapper in
+MP3), plus the voices' hotter intensity tiers in `coach-hot.mp3` and
+`qb-hot.mp3` when they're rendered. `load()` resolves once the four are
+decoded and then fetches the hot sprites in the background; until they
+arrive, every line plays its normal take. Nothing loads until `load()`: the compatibility wrapper in
 `qb/js/ui/audio.js` starts it on the first tap or key after the page is up.
 Decoding runs off the main thread, and playback is scheduled on the Web Audio
 clock.
@@ -116,7 +119,8 @@ timestamps: `<loud>` at 1.25x for tier 0, exclaimed and `<loud><fast>` at
 `<fast>` and a capitalized last word ("HUT!") for tier 2. Without `--live` it
 only prints the requests, characters and cost: tier 0 alone is about 15,000
 characters (about $0.22 at $15 per 1M), all tiers about 38,000 (about $0.57).
-All tiers roughly double the voice sprites, past the 1.7 MB the test allows.
+`build.py` packs the tier takes into `coach-hot.mp3` and `qb-hot.mp3`; the
+test caps the first load at 1.7 MB and the hot sprites separately.
 
 ```sh
 python3 scripts/qb-audio/grok_tts.py ~/qbtts                        # dry run
