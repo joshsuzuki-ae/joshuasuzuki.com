@@ -225,6 +225,89 @@ function drawFog(ctx, cam, v, W, H) {
   ctx.fill("evenodd");
 }
 
+// Reading the defense at the line: safety depth and width, corner leverage
+// and cushion, and second-level defenders walked up into the box.
+const DEEP = 8;
+function deepDefenders(state) {
+  return state.defense.filter((d) => d.y - state.los >= DEEP).sort((a, b) => a.x - b.x);
+}
+
+function walkedUp(state, d) {
+  return d.pos !== "DL" && d.pos !== "EDGE" && d.pos !== "CB" && d.y - state.los < 3.2 && Math.abs(d.x - state.ballX) < 8;
+}
+
+function cornerRead(state, d) {
+  let r = null;
+  let best = 6;
+  for (const o of state.offense) {
+    if (o.pos === "OL" || o.pos === "QB" || o.pos === "RB" || o.pos === "FB") continue;
+    const dx = Math.abs(o.x - d.x);
+    if (dx < best) {
+      best = dx;
+      r = o;
+    }
+  }
+  if (!r) return null;
+  const out = Math.sign(r.x - state.ballX) || 1;
+  const rel = (d.x - r.x) * out;
+  return { r, depth: d.y - state.los, lev: rel < -0.4 ? "inside" : rel > 0.4 ? "outside" : "head-up", out };
+}
+
+function drawDefenseRead(ctx, cam, state, level) {
+  const deep = deepDefenders(state);
+  for (const d of deep) groundEllipse(ctx, cam, d.x, d.y, 1.3, 1.3, "rgba(79,155,255,0.16)", "rgba(110,170,255,0.95)", 2);
+  if (deep.length >= 2) {
+    // Two-high: the width between the outside safeties.
+    const a = deep[0];
+    const b = deep[deep.length - 1];
+    groundPath(ctx, cam, [{ x: a.x, y: a.y }, { x: b.x, y: b.y }], "rgba(110,170,255,0.8)", 2, [6, 6], 0.9);
+  } else if (deep.length === 1) {
+    // One-high: the middle of the field is closed.
+    const d = deep[0];
+    groundPath(ctx, cam, [{ x: d.x, y: d.y }, { x: d.x, y: state.los + 4 }], "rgba(110,170,255,0.7)", 2, [4, 6], 0.8);
+  }
+  if (level !== "full") return;
+  for (const d of state.defense) {
+    if (d.pos === "CB") {
+      const c = cornerRead(state, d);
+      if (!c || c.lev === "head-up") continue;
+      // An arrow on the receiver's feet pointing where the corner takes away.
+      const side = c.lev === "inside" ? -c.out : c.out;
+      const y = c.r.y + 1.2;
+      const proj = groundPath(ctx, cam, [{ x: c.r.x, y }, { x: c.r.x + side * 2.2, y }], "rgba(255,207,61,0.95)", 3, null, 0.95);
+      if (proj && proj.length >= 2) arrowHead(ctx, proj[0], proj[1], "rgba(255,207,61,0.95)", 8);
+    } else if (walkedUp(state, d)) groundEllipse(ctx, cam, d.x, d.y, 1.15, 1.15, "rgba(255,90,79,0.22)", "rgba(255,90,79,0.95)", 2);
+  }
+}
+
+function tag(ctx, x, y, text, color) {
+  ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(6,10,20,0.85)";
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+}
+
+function labelDefenseRead(ctx, cam, state, level) {
+  for (const d of deepDefenders(state)) {
+    const p = P(cam, d.x, d.y, 2.5);
+    if (p) tag(ctx, p.x, p.y, `${Math.round(d.y - state.los)} yd`, "#9cc4ff");
+  }
+  if (level !== "full") return;
+  for (const d of state.defense) {
+    const p = P(cam, d.x, d.y, 2.5);
+    if (!p) continue;
+    if (d.pos === "CB") {
+      const c = cornerRead(state, d);
+      if (!c) continue;
+      tag(ctx, p.x, p.y, `${c.depth < 2 ? "press" : `${Math.round(c.depth)} off`}${c.lev === "head-up" ? "" : ` · ${c.lev}`}`, "#ffd76a");
+    } else if (walkedUp(state, d)) tag(ctx, p.x, p.y, "walked up", "#ff8a80");
+  }
+}
+
 // A defender drawn where the QB last saw him.
 function ghostFigure(ctx, cam, p, m, alpha, now, figScale) {
   const save = [p.x, p.y, p.facing, p.vx, p.vy];
@@ -555,6 +638,9 @@ export function render(ctx, cam, state, view, W, H, now) {
     groundEllipse(ctx, cam, b.target.x, b.target.y, 0.8, 0.8, null, "rgba(255,255,255,0.5)", 1.5);
   }
 
+  const readLevel = presnap && !view.huddle ? view.defenseRead : null;
+  if (readLevel) drawDefenseRead(ctx, cam, state, readLevel);
+
   // Players and ball, far to near.
   const all = [...state.defense, ...state.offense].map((p) => ({ p, d: P(cam, p.x, p.y) }));
   all.sort((a, b) => (b.d ? b.d.depth : 0) - (a.d ? a.d.depth : 0));
@@ -620,7 +706,7 @@ export function render(ctx, cam, state, view, W, H, now) {
     pill(ctx, h.head.x, h.head.y - 4, `${p.label}${presnap && focus && view.routeNames ? " " + view.routeNames[p.id] : ""}${hot}`, bg, "#fff", badge, null, placed);
     ctx.globalAlpha = 1;
   }
-  if (view.defLabels) {
+  if (view.defLabels && !readLevel) {
     for (const d of state.defense) {
       const h = heads.get(d.id);
       if (!h || ((d.pos === "DL" || d.pos === "EDGE") && state.phase !== "dead")) continue;
@@ -631,6 +717,8 @@ export function render(ctx, cam, state, view, W, H, now) {
       ctx.fillText(shortRole(d.role), h.head.x, h.head.y - 6);
     }
   }
+
+  if (readLevel) labelDefenseRead(ctx, cam, state, readLevel);
 
   // Play-action: the QB has his back to the defense.
   if (state.blind) {

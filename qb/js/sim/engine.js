@@ -101,11 +101,29 @@ export function createSnap(setup) {
   state.silent = knobs.crowdNoise >= 0.7 && rng.chance(0.5);
   state.snapCount = state.silent ? 1 : rng.chance(0.6) ? 1 : 2;
   state.huts = 0;
+  if (setup.slide === undefined) state.slide = autoSlide(state);
   chooseMotion(state);
   state.audibles = audibleOptions(state);
   rebuildCall(state);
   predictProtection(state);
   return state;
+}
+
+// The center sets the slide toward the heavier side of the box, the way a
+// line declares its own protection.
+function autoSlide(state) {
+  let left = 0;
+  let right = 0;
+  for (const d of state.defense) {
+    const depth = d.y - state.los;
+    const dx = d.x - state.ballX;
+    if (depth > 5.5 || Math.abs(dx) > 9) continue;
+    const w = d.pos === "DL" || d.pos === "EDGE" ? 1 : 1.2;
+    if (dx < 0) left += w;
+    else right += w;
+  }
+  if (Math.abs(left - right) < 0.5) return -state.dir;
+  return left > right ? -1 : 1;
 }
 
 function rebuildCall(state) {

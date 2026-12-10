@@ -1565,3 +1565,8 @@ details.card[open] > summary {
     padding: var(--s3) var(--s3) var(--s5);
   }
 }
+
+.scorebug .shell-chip {
+  color: #9cc4ff;
+  font-weight: 700;
+}
