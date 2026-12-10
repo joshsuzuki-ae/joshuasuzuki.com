@@ -1,4 +1,4 @@
-import { DT, command, step, leadPoint, boxCount } from "./sim/engine.js";
+import { DT, command, step, leadPoint } from "./sim/engine.js";
 import { DIFFICULTIES } from "./sim/difficulty.js";
 import { createGame, nextScenario, startSnap, snapSetup, recordSnap, todayKey, dailyNumber, startClock, tickClock, isClockMode, punt, spike, timeout, fieldGoal } from "./sim/game.js";
 import { CONCEPTS, PACKAGES, FORMATIONS, TERMINOLOGIES } from "./sim/offense.js";
@@ -111,6 +111,17 @@ function resize() {
   app.dpr = dpr;
 }
 window.addEventListener("resize", resize);
+// The stage changes size when the helper panel slides away; the canvas
+// stretches during the slide and re-renders at full sharpness once it settles.
+let resizeTimer = null;
+new ResizeObserver(() => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    const r = stage.getBoundingClientRect();
+    if (Math.round(r.width) !== Math.round(app.W) || Math.round(r.height) !== Math.round(app.H)) resize();
+  }, 120);
+}).observe(stage);
+const gameEl = $("main.game");
 
 const dateKey = todayKey();
 const oracle = createOracle();
@@ -355,6 +366,16 @@ function flushUI() {
   refreshActions(changed);
   refreshStrip();
   refreshHud();
+  refreshLayout();
+}
+
+// Broadcast mode: once the huddle breaks, the helper panel goes away and the
+// field takes the room. A QB at the line has the call he heard, the defense,
+// the score bug and the play clock. The panel comes back after the play.
+function refreshLayout() {
+  const s = app.state;
+  const live = s && (s.phase === "presnap" ? !app.huddle : s.phase !== "dead");
+  gameEl.classList.toggle("broadcast", !!live);
 }
 
 function phaseKey() {
@@ -540,12 +561,10 @@ function refreshStrip() {
     else if (app.huddle && f.stage === "recall") text = app.recall ? "Relay the call to the huddle: tap the words in order." : `Find ${app.wristband.num} on your wristband.`;
     else if (app.huddle) text = "Ready, break! Heading to the line.";
     else if (f && f.stage === "call" && !app.plan.huddle) text = touch ? "No huddle: the call comes in at the line. Snap whenever you're ready." : "No huddle: the call comes in at the line. Space snaps whenever you're ready.";
-    else if (s.predictedFree && s.predictedFree.length && !s.headsetCut) text = "A red ring is a rusher you can't block. He's yours: throw hot.";
-    else text = app.aids.coverageHint ? `Count the safeties: they're showing ${s.shownShell === "2" ? "two high" : s.shownShell === "1" ? "one high" : "nobody deep"}. Snap when you're ready.` : "Count the safeties, find the pressure, then snap.";
+    else text = "Count the safeties, find the pressure, then snap.";
   } else if (s.phase === "live") {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, pull it (move). He sits, give it.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
-    else if (s.hotFree && s.t < 1.4) text = "Free rusher. Throw hot, now.";
     else if (s.outsidePocket) text = "Outside the tackle box: a throwaway is legal.";
     else text = CONCEPTS[s.concept].keyNote;
   } else if (s.phase === "dead" && app.lastEntry) {
@@ -572,22 +591,12 @@ function refreshKeyline() {
     if (app.flow.stage === "call") k(["Space"], "skip to the line");
     if (app.flow.stage !== "break") k(["R"], "hear the call again");
   } else if (s.phase === "presnap") {
-    k(["1", "–", String(s.reads.length || 5)], "eyes on a read");
-    k(["←", "→"], "scan");
-    k(["F"], "hot route");
-    if (!s.headsetCut) k(["K"], "kill");
-    k(["A"], "audible");
-    if (s.motionMan) k(["M"], "motion");
-    if (canShift(s)) k(["S"], "shift");
-    if (!s.silent) k(["H"], "hard count");
     k(["Space"], s.snapCount === 2 && !s.huts ? "hut" : "snap");
+    k(["R"], "hear the call again");
+    k(["?"], "all keys");
   } else if (s.phase === "live") {
-    if (s.reads.length) k(["1", "–", String(s.reads.length)], "hold to look, release to throw");
-    k(["C"], "check down");
+    if (s.reads.length) k(["1", "–", String(s.reads.length)], "hold, release to throw");
     k(["W", "A", "S", "D"], "move");
-    k(["Shift"], "escape");
-    k(["Space"], s.qbRunner ? "slide" : "hitch");
-    if (!s.noPass) k(["T"], "throw away");
   } else if (s.phase === "dead" && app.lastEntry) {
     k(["Space"], app.game.over ? "results" : "next snap");
     k(["R"], "teach tape");
@@ -607,13 +616,6 @@ function refreshHud() {
   if (isClockMode(app.game)) parts.push(h("span", { class: "qtr", "data-gameclock": "", text: fmtClock(app.game.drive.clock) }));
   parts.push(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
   if (s.weather && s.weather.kind !== "clear") parts.push(h("span", { class: "soft", text: weatherLabel(s.weather) }));
-  if (s.phase === "presnap" && !app.huddle && app.aids.readNums) {
-    const box = boxCount(s);
-    parts.push(h("span", { class: "soft", text: `${box.inBox} in box` }));
-  }
-  if (s.phase === "presnap" && !app.huddle && app.aids.defenseRead) {
-    parts.push(h("span", { class: "shell-chip", text: `Shows ${shellLabel(s.shownShell).toLowerCase()}` }));
-  }
   clear(hudTl).append(...parts);
   const right = [];
   if (s.phase === "presnap") right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "" }));
@@ -1702,7 +1704,7 @@ function showMenu() {
 
 function diffBlurb(k) {
   return {
-    rookie: "Read numbers, key-defender rings, ghost routes, honest shells and a slow rush.",
+    rookie: "Read numbers, ghost routes, honest shells and a slow rush.",
     pro: "Some disguise, real tells, read numbers only. The standard.",
     allpro: "Late rotations, fewer aids, eyes take time to move, ball-hawks.",
     legend: "Disguise on most snaps, fake tells, a fast rush and no aids.",
@@ -1721,7 +1723,7 @@ function showHelp() {
         "The call comes in over the radio. Tap a word for what it means; the tip under it is real scouting.",
         "Count the safeties: one deep usually means Cover 1 or 3, two deep means Cover 2, 4 or 6, none means a blitz.",
         "The 40-second play clock starts when you break the huddle. Inside 20 seconds, disguised defenders start drifting toward their real spots. Waiting shows more; zero is delay of game.",
-        "A red ring is a rusher your protection can't block. Throw hot before he gets there.",
+        "Count who could come against how many your protection blocks. One more than you can block is yours: throw hot before he gets there.",
         "Motion tells man from zone. Kill and Audible change the play. More has the hard count, dummy call and max protect.",
         "The call ends with the snap count. Each Space is a hut; on two, the ball comes on the second.",
       ].map((t) => h("li", { text: t }))),
@@ -1904,20 +1906,6 @@ function showPlaybookPick(then) {
   );
 }
 
-function keyDefender(state) {
-  const c = CONCEPTS[state.concept];
-  const key = c.key;
-  const dir = state.dir * (c.bootSide || 1);
-  const D = state.defense;
-  if (key.includes("post safety")) return [...D].sort((a, b) => b.y - a.y)[0]?.id;
-  if (key === "cornerback") return (dir > 0 ? state.byId.d_RCB : state.byId.d_LCB)?.id;
-  if (key.includes("hook")) return state.byId.d_MIKE?.id;
-  const f2 = state.byRole.f2 || state.byRole.f1;
-  const under = D.filter((d) => d.pos !== "DL" && d.pos !== "EDGE" && d.y - state.los < 8 && Math.sign(d.x - state.ballX) === dir);
-  under.sort((a, b) => Math.abs(a.x - f2.x) - Math.abs(b.x - f2.x));
-  return (under[0] || D[0]).id;
-}
-
 function routesForView(state) {
   if (app.routeCache && app.routeCache.key === routeKey(state)) return app.routeCache.list;
   const list = [];
@@ -2026,14 +2014,16 @@ function frame(now) {
       routes: presnap && s === app.state ? routesForView(s) : null,
       routeNames: presnap && app.routeCache ? app.routeCache.names : null,
       hoverId: app.hoverId,
-      keyDefender: s !== app.state ? null : s.conflictId && s.phase === "live" ? s.conflictId : presnap && aids.keyRing ? keyDefender(s) : null,
-      showFree: s === app.state && !app.huddle && !s.headsetCut,
+      // No defensive markers before the snap: the defense reads from how it
+      // lines up. Live, the RPO or option conflict defender stays ringed.
+      keyDefender: s === app.state && s.conflictId && s.phase === "live" ? s.conflictId : null,
       huddle: huddleK < 1,
       vision: visionView(s, now / 1000),
       focusId: s !== app.state ? null : presnap ? app.hoverId || app.focusId || (s.qbEyes && s.qbEyes.id) || null : s.qbEyes && s.qbEyes.id,
       knownRoutes: s === app.state && app.routeCache ? app.routeCache.list : null,
-      defLabels: app.cam.mode === "all22" || aids.coverageHint,
-      defenseRead: s === app.state && !app.quiz ? aids.defenseRead : null,
+      // Defenders' roles only on the film after the play: before it, you
+      // read them from where they line up.
+      defLabels: s.phase === "dead",
       reveal: s.phase === "dead" || !!(app.quiz && app.quiz.answer),
       tele: app.replay ? app.replay.tele : null,
       quality,

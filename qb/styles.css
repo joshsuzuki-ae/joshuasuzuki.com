@@ -211,6 +211,21 @@ kbd {
   grid-template-columns: minmax(0, 1fr) 360px;
   gap: var(--s5);
   align-items: start;
+  transition: grid-template-columns 0.38s var(--ease), gap 0.38s var(--ease);
+}
+
+/* Broadcast mode: at the line and during the play the panel slides away and
+   the field takes its room. */
+.game.broadcast {
+  grid-template-columns: minmax(0, 1fr) 0px;
+  gap: 0;
+}
+
+.game.broadcast .side {
+  opacity: 0;
+  visibility: hidden;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .stage-col {
@@ -223,7 +238,7 @@ kbd {
 .stage {
   position: relative;
   aspect-ratio: 16 / 10;
-  max-height: calc(100vh - 220px);
+  max-height: calc(100vh - 290px);
   min-height: 320px;
   border-radius: var(--r-lg);
   overflow: hidden;
@@ -910,6 +925,7 @@ kbd {
   flex-direction: column;
   gap: var(--s3);
   min-width: 0;
+  transition: opacity 0.2s linear;
 }
 
 .side.enter > * {
@@ -1483,8 +1499,12 @@ details.card[open] > summary {
 
 /* ------------------------------------------------------------ narrow */
 @media (max-width: 1080px) {
-  .game {
+  .game,
+  .game.broadcast {
     grid-template-columns: 1fr;
+  }
+  .game.broadcast .side {
+    display: none;
   }
   .stage {
     max-height: none;
@@ -1602,11 +1622,6 @@ details.card[open] > summary {
   .foot {
     padding: var(--s3) var(--s3) var(--s5);
   }
-}
-
-.scorebug .shell-chip {
-  color: #9cc4ff;
-  font-weight: 700;
 }
 
 /* ------------------------------------------------------------ playbooks */
