@@ -65,6 +65,32 @@ export function gradeSnap(state) {
     notes.push("Your Mike call set the protection: nobody came free.");
   }
 
+  if (state.drop.rpo) {
+    const conflict = state.conflictId ? state.byId[state.conflictId] : null;
+    const who = conflict ? `the ${conflict.label}` : "the conflict defender";
+    const threw = !!ti && !ti.throwaway;
+    if (state.rpoBite && threw) {
+      parts.presnap += 15;
+      notes.push(`Right read on the RPO: ${who} stepped up for the run, so you threw behind him.`);
+    } else if (!state.rpoBite && state.rpoGave) {
+      parts.presnap += 15;
+      notes.push(`Right read on the RPO: ${who} dropped, so you gave it.`);
+    } else if (state.rpoBite && state.rpoGave) notes.push(`${who.charAt(0).toUpperCase() + who.slice(1)} triggered on the run. The glance was open behind him.`);
+    else if (!state.rpoBite && threw) notes.push(`${who.charAt(0).toUpperCase() + who.slice(1)} dropped into the throw. Give the ball when he sits.`);
+  }
+  if (r.kind === "run") {
+    parts.outcome = clamp(Math.round(20 + r.yards * 4 + (r.yards >= state.togo ? 25 : 0)), -10, 100);
+    parts.decision = state.rpoBite ? 10 : 50;
+    parts.timing = 30;
+    notes.unshift(r.note);
+    const box = state.box;
+    if (box) notes.push(`${box.inBox} in the box against ${box.blockers} blockers.`);
+    return finish(parts.outcome + parts.decision + parts.timing + parts.presnap, r.td ? "Touchdown" : "Handoff", notes, parts, best, state);
+  }
+  if (r.kind === "ineligible") {
+    notes.unshift(r.note);
+    return finish(-15, "Flag", notes, { ...parts, outcome: -15 }, best, state);
+  }
   if (r.kind === "delay" || r.kind === "falseStart") {
     return finish(-10, "Flag", [r.note], parts, best, state);
   }

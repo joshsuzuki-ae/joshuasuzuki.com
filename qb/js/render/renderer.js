@@ -392,7 +392,7 @@ export function render(ctx, cam, state, view, W, H, now) {
   }
 
   // Key defender and predicted free rusher markers.
-  if (presnap && view.keyDefender && aids.keyRing) {
+  if (view.keyDefender && (aids.keyRing || state.conflictId === view.keyDefender)) {
     const d = state.byId[view.keyDefender];
     if (d) groundEllipse(ctx, cam, d.x, d.y, 1.4, 1.4, null, "rgba(255,214,0,0.9)", 2);
   }

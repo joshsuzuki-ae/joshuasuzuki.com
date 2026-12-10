@@ -141,6 +141,7 @@ export function keysCard(app) {
       row(["W", "A", "S", "D"], "Climb, slide, drift. Shift to escape and scramble", phase !== "presnap"),
       row(["T"], "Throw it away (legal outside the tackle box)", phase !== "presnap"),
       row(["C"], "Check it down", phase !== "presnap"),
+      row(["G"], "RPO: give it to the back now", phase !== "presnap"),
       row(["V"], "Broadcast / all-22 camera", true),
       row(["R"], "Teach tape (after the play)", phase === "dead")
     )

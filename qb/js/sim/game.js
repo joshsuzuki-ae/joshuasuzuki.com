@@ -188,7 +188,7 @@ export function recordSnap(game, scenario, state) {
   const r = state.result;
   const s = game.stats;
   const attempt = state.throwInfo && !state.throwInfo.throwaway && r.kind !== "grounding";
-  if (attempt || (state.throwInfo && state.throwInfo.throwaway)) s.att += 1;
+  if ((attempt || (state.throwInfo && state.throwInfo.throwaway)) && r.kind !== "ineligible") s.att += 1;
   if (r.kind === "complete") {
     s.comp += 1;
     s.yds += r.yards;
@@ -222,6 +222,7 @@ function advanceDrive(game, state, entry) {
   switch (r.kind) {
     case "complete":
     case "scramble":
+    case "run":
       gained = r.yards;
       clockStops = !!r.oob;
       break;
@@ -240,6 +241,7 @@ function advanceDrive(game, state, entry) {
       break;
     case "delay":
     case "falseStart":
+    case "ineligible":
       gained = -5;
       free = true;
       clockStops = true;

@@ -100,6 +100,7 @@ export const DROPS = {
   uc3: { name: "3-step", setDepth: 5.0, setTime: 1.0, hitches: 0, beat: 0.42 },
   uc5: { name: "5-step", setDepth: 7.0, setTime: 1.45, hitches: 1, beat: 0.45 },
   uc7: { name: "7-step", setDepth: 8.6, setTime: 1.9, hitches: 1, beat: 0.45 },
+  rpo: { name: "RPO mesh", setDepth: 5.4, setTime: 0.5, hitches: 0, beat: 0.4, rpo: true, mesh: 0.65 },
   paBoot: { name: "PA boot", setDepth: 6.0, setTime: 2.0, hitches: 0, beat: 0.45, boot: true, fake: 0.75 },
   paShot: { name: "PA 7-step", setDepth: 8.5, setTime: 2.15, hitches: 1, beat: 0.45, fake: 0.75 },
 };
@@ -231,6 +232,18 @@ export const CONCEPTS = {
     hot: "f2",
     beats: "Single-high",
   },
+  rpo: {
+    name: "Zone Glance RPO",
+    family: "rpo",
+    routes: { f1: "glance", f2: "bubble", f3: "bubble", b1: "hitch", b2: "hitch", rb: "mesh" },
+    reads: ["f1", "f2", "b1"],
+    key: "conflict defender",
+    keyNote: "Read the conflict defender during the mesh: if he steps downhill for the run, throw the glance behind him; if he drops, give the ball. Decide before the line gets downfield.",
+    best: { C0: ["f2", "f1"], C1: ["f1", "f2"], C2: ["f1", "f2"], C3: ["f1", "f2"], C4: ["f1", "f2"], C6: ["f1", "f2"], FZ: ["f1", "f2"] },
+    drop: { gun: "rpo", center: "rpo" },
+    hot: "f2",
+    beats: "Linebackers who fit the run and light boxes",
+  },
   paBoot: {
     name: "Boot",
     family: "playaction",
@@ -272,6 +285,8 @@ export const PACKAGES = [
   { formation: "aceTwins", p1: "paShot", p2: "curlFlat" },
   { formation: "iPro", p1: "paBoot", p2: "smash" },
   { formation: "gunDoubles", p1: "verts", p2: "drive" },
+  { formation: "gunDoubles", p1: "rpo", p2: "slantFlat" },
+  { formation: "gunTrey", p1: "rpo", p2: "stick" },
 ];
 
 export const ROLE_ORDER = ["f1", "f2", "f3", "b1", "b2", "rb"];
@@ -361,7 +376,7 @@ export function dropFor(conceptKey, formKey) {
 
 // Protection words: "Ram"/"Lion" slide right/left; 50/60/70 = 5/6/7-man.
 export function protectionFor(routeMap) {
-  const blockers = 5 + Object.values(routeMap).filter((r) => r === "block").length;
+  const blockers = 5 + Object.values(routeMap).filter((r) => r === "block" || r === "mesh").length;
   const checkRelease = Object.values(routeMap).includes("checkdown");
   return { count: blockers + (checkRelease ? 1 : 0), checkRelease };
 }

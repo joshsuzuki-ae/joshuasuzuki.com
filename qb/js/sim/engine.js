@@ -155,7 +155,7 @@ function applyConcept(state, conceptKey) {
   state.byRole = byRole;
   for (const role of c.reads) {
     const p = byRole[role];
-    if (p && routeMap[role] !== "block") state.reads.push({ id: p.id, n: state.reads.length + 1, role });
+    if (p && routeMap[role] !== "block" && routeMap[role] !== "mesh") state.reads.push({ id: p.id, n: state.reads.length + 1, role });
   }
   for (const p of Object.values(byRole)) {
     const key = state.hotRoutes[p.id] || routeMap[p.role] || "checkdown";
@@ -476,9 +476,45 @@ function snap(state) {
   state.platform = "dropping";
   state.qb.faceTarget = null;
   if (!state.qbEyes) setEyes(state, { id: state.reads[0]?.id });
+  state.box = boxCount(state);
+  if (drop.rpo) setupRpo(state);
   log(state, "snap", "Hut!");
   state.hotFree = state.protection.free.length > 0;
   state.coverageName = call.name;
+}
+
+// Defenders in the box (between the tight ends, inside 7 yards) versus the
+// men who can block them on a run.
+export function boxCount(state) {
+  const inBox = state.defense.filter((d) => Math.abs(d.x - state.ballX) <= 5.8 && d.y - state.los < 7).length;
+  const blockers = state.offense.filter((p) => p.pos === "OL" || ((p.pos === "TE" || p.pos === "FB") && Math.abs(p.x - state.ballX) < 5)).length;
+  return { inBox, blockers };
+}
+
+// RPO: one defender is in conflict between the run and the throw behind him.
+function setupRpo(state) {
+  const f = state.byRole.f2 || state.byRole.f1;
+  const apex = (state.ballX + f.x) / 2;
+  const cands = state.defense.filter((d) => (d.pos === "LB" || d.role === "NB" || d.role === "SS") && d.y - state.los < 9);
+  cands.sort((a, b) => Math.abs(a.x - apex) - Math.abs(b.x - apex));
+  const c = cands[0];
+  if (!c) return;
+  state.conflictId = c.id;
+  const zone = c.ai.assign.t !== "man";
+  c.ai.rpoBite = zone && state.rng.chance(0.35 + 0.4 * state.knobs.runCredibility) ? 1 : 0;
+  state.rpoBite = !!c.ai.rpoBite;
+}
+
+function handOff(state) {
+  if (state.ball.state !== "held") return;
+  const box = state.box || boxCount(state);
+  const conflictOut = !state.rpoBite;
+  const advantage = box.blockers - box.inBox + (conflictOut ? 1 : -0.5);
+  let yards = state.rng.gauss(3.6 + 1.5 * advantage, 2.6);
+  if (state.rng.chance(0.05 + 0.03 * Math.max(0, advantage))) yards += state.rng.range(10, 30);
+  yards = clamp(Math.round(yards), -4, Math.max(1, GOAL_OPP - state.los)) || 0;
+  state.rpoGave = true;
+  endPlay(state, { kind: "run", yards, td: state.los + yards >= GOAL_OPP, note: `Handed off: ${yards >= 0 ? `+${yards}` : yards}.` });
 }
 
 function liveCommand(state, cmd) {
@@ -494,6 +530,12 @@ function liveCommand(state, cmd) {
       return throwTo(state, cmd);
     case "throwAway":
       return throwAway(state);
+    case "give":
+      if (state.drop.rpo && state.t < state.drop.mesh + 0.1) {
+        handOff(state);
+        return true;
+      }
+      return false;
     case "slide":
       if (state.scramble && state.qb.y > state.los) {
         endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "Slid to give himself up." });
@@ -551,6 +593,7 @@ function throwTo(state, cmd) {
     const fut = predictRoute(r, flightT, state);
     return Math.hypot(fut.x - aim.x, fut.y - aim.y) < 5 || Math.hypot(r.x - aim.x, r.y - aim.y) < 5;
   });
+  if (state.drop.rpo && state.t > state.drop.mesh + 0.35) state.ineligible = true;
   state.throwInfo = {
     t: state.t,
     targetId,
@@ -732,6 +775,11 @@ export function step(state, dt = DT) {
     if (state.phase === "live") {
       state.pressure = pressureRead(state);
       checkSack(state);
+      if (state.drop.rpo && state.ball.state === "held" && state.t >= state.drop.mesh && !state.qbPulled) {
+        // No throw during the mesh: the ball rides to the back.
+        if (state.pullRequested) state.qbPulled = true;
+        else handOff(state);
+      }
     }
   }
   if (state.phase === "air") airStep(state, dt);
@@ -976,6 +1024,11 @@ function defenderStep(state, d, dt) {
     rushStep(state, d, dt);
     return;
   }
+  if (d.ai.rpoBite && state.t < state.drop.mesh + 0.35) {
+    d.faceTarget = { x: state.qb.x, y: state.qb.y };
+    steer(d, d.x + (state.ballX - d.x) * 0.15, state.los + 1.4, dt, { speedFrac: 0.8 });
+    return;
+  }
   // Play-action: linebackers step up on the fake before they drop.
   if (d.ai.paBite && state.t < state.drop.fake + 0.15) {
     steer(d, d.x, state.los + 2.2 - d.ai.paBite, dt, { speedFrac: 0.5 * d.ai.paBite });
@@ -1195,6 +1248,9 @@ function tackleRunner(state, c, by, isQb) {
 
 function endPlay(state, result) {
   if (state.phase === "dead") return;
+  if (state.ineligible && result.kind !== "int") {
+    result = { kind: "ineligible", yards: -5, note: "Flag: ineligible man downfield. The line was run blocking; an RPO throw has to come out during the mesh." };
+  }
   state.phase = "dead";
   state.result = { ...result, t: state.t, timeToThrow: state.throwInfo ? state.throwInfo.t : null };
   if (result.kind === "complete" || result.kind === "scramble") state.result.yards = Math.round((result.yards ?? 0) * 10) / 10;

@@ -1,4 +1,4 @@
-import { DT, command, step, leadPoint } from "./sim/engine.js";
+import { DT, command, step, leadPoint, boxCount } from "./sim/engine.js";
 import { DIFFICULTIES } from "./sim/difficulty.js";
 import { createGame, nextScenario, startSnap, recordSnap, todayKey, dailyNumber, applyRunoff, spike, timeout, fieldGoal } from "./sim/game.js";
 import { CONCEPTS, PACKAGES, FORMATIONS } from "./sim/offense.js";
@@ -310,7 +310,7 @@ function refreshStrip() {
       sub = app.knobs.readAids.coverageHint ? `Hint: they're showing ${s.shownShell === "2" ? "two high" : s.shownShell === "1" ? "one high" : "zero high"}. Watch for late movement as the clock runs down.` : "Tag the shell (1, 2 or 0) for a diagnosis bonus. Motion tells man from zone. K kills to Play 2.";
     }
   } else if (s.phase === "live") {
-    main = s.hotFree && s.t < 1.4 ? "Free rusher! He's yours: throw hot." : s.outsidePocket ? "Outside the tackle box: a throwaway is legal now (T)." : "Click a receiver or press his number. Throw on the beat.";
+    main = s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh ? "Mesh: watch the ringed defender. He steps up, throw it. He drops, let it ride (G gives now)." : s.hotFree && s.t < 1.4 ? "Free rusher! He's yours: throw hot." : s.outsidePocket ? "Outside the tackle box: a throwaway is legal now (T)." : "Click a receiver or press his number. Throw on the beat.";
     sub = `${CONCEPTS[s.concept].keyNote}`;
   } else if (s.phase === "air") {
     main = "Ball's out.";
@@ -333,6 +333,10 @@ function refreshHud() {
   if (sit.extra) hudTl.append(h("span", { text: sit.extra }));
   if (app.game.mode === "twoMinute") hudTl.append(h("span", { "data-gameclock": "", text: fmtClock(app.game.drive.clock) }));
   hudTl.append(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
+  if (s.phase === "presnap" && !app.huddle && app.knobs.readAids.readNums) {
+    const box = boxCount(s);
+    hudTl.append(h("span", { text: `${box.inBox} in the box vs ${box.blockers}` }));
+  }
   clear(hudTr);
   if (s.phase === "presnap") hudTr.append(h("span", { text: app.huddle ? "Huddle" : "At the line" }), h("span", { class: "playclock", "data-playclock": "" }));
   else if (s.phase === "dead") hudTr.append(h("span", { text: app.lastEntry ? app.lastEntry.grade.coverage : "" }));
@@ -913,6 +917,7 @@ window.addEventListener("keydown", (ev) => {
       if (r) throwTo(r.id);
     } else if (code === "KeyQ" || code === "KeyE") moveEyes(code === "KeyE" ? 1 : -1);
     else if (code === "Space" && s.qbRunner) act({ type: "slide" });
+    else if (code === "KeyG") act({ type: "give" });
     return;
   }
   if (s.phase === "dead") {
@@ -1200,7 +1205,7 @@ function frame(now) {
       routes: presnap ? routesForView(s) : null,
       routeNames: presnap && app.routeCache ? app.routeCache.names : null,
       hoverId: app.hoverId,
-      keyDefender: presnap && aids.keyRing ? keyDefender(s) : null,
+      keyDefender: s.conflictId && s.phase === "live" ? s.conflictId : presnap && aids.keyRing ? keyDefender(s) : null,
       showFree: !app.huddle && !s.headsetCut,
       defLabels: app.cam.mode === "all22" || aids.coverageHint,
       reveal: s.phase === "dead" || !!(app.quiz && app.quiz.answer),
