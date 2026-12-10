@@ -17,10 +17,10 @@ Each sprite starts with a 15 ms 1 kHz burst at MARKER seconds. Some MP3 decoders
 encoder delay and some don't; the runtime finds the click and shifts every
 offset by the difference.
 """
+import argparse
 import json
 import os
 import subprocess
-import sys
 
 import numpy as np
 import soundfile as sf
@@ -173,10 +173,10 @@ def coach_radio(x, sr_in, sr):
     return norm_rms(x, -15)
 
 
-def qb_shout(x, sr_in, sr):
+def qb_shout(x, sr_in, sr, speedup=1.06):
     """Line calls: sped up ~6% (pitch rises with it, like a raised voice),
     presence boost, compression, and the open-stadium slap off the stands."""
-    x = stretch_rate(x, 1.06)
+    x = stretch_rate(x, speedup)
     x = resample(x, sr_in, sr)
     x = bp(x, sr, lo=140, order=2)
     x = peak_eq(x, sr, 3000, 6, q=0.7)
@@ -521,7 +521,12 @@ WORKDIR = None
 
 def main():
     global WORKDIR
-    WORKDIR = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/qbtts")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("work", nargs="?", default=os.path.expanduser("~/qbtts"))
+    ap.add_argument("--voices", default="raw", help="raw (Kokoro, tts.py) or raw-grok (grok_tts.py)")
+    args = ap.parse_args()
+    WORKDIR = args.work
+    grok = args.voices == "raw-grok"
     phrases = json.load(open(os.path.join(WORKDIR, "phrases.json")))
     os.makedirs(OUT, exist_ok=True)
     manifest = {"version": 1, "sprites": {}, "clips": {}}
@@ -537,11 +542,12 @@ def main():
     add("sfx", build_sfx(WORKDIR, 22050), 22050, 6)
     coach, qb = {}, {}
     for p in phrases:
-        x, sr_in = sf.read(os.path.join(WORKDIR, "raw", p["id"] + ".wav"))
+        x, sr_in = sf.read(os.path.join(WORKDIR, args.voices, p["id"] + ".wav"))
         if p["voice"] == "coach":
             coach[p["id"]] = coach_radio(x, sr_in, 16000)
         else:
-            qb[p["id"]] = qb_shout(x, sr_in, 16000)
+            # Grok lines already carry the urgency in their speech tags.
+            qb[p["id"]] = qb_shout(x, sr_in, 16000, speedup=1.0 if grok else 1.06)
     add("coach", coach, 16000, "16k")
     add("qb", qb, 16000, "24k")
     add("crowd", build_crowd(WORKDIR, 22050), 22050, 7)

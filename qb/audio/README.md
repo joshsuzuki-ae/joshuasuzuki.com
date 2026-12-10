@@ -97,5 +97,24 @@ node scripts/qb-audio/phrases.mjs > ~/qbtts/phrases.json   # fails if any call w
 ~/qbtts/venv/bin/python scripts/qb-audio/build.py ~/qbtts    # writes qb/audio/*.mp3 and manifest.json
 ```
 
+### Grok voices (optional, billed)
+
+`scripts/qb-audio/grok_tts.py` renders the same clips with the Grok
+text-to-speech API (stock voices: coach `atlas`, QB `helix`; alternates in the
+script). Coach words are read as comma-separated lists and cut by the API's
+character timestamps. QB lines are wrapped in `<loud>`, `<emphasis>`,
+`<higher-pitch>` and `<build-intensity>`, with an `[inhale]` lead-in. Without
+`--live` it only prints the requests, characters and cost. A full render is
+about 12,000 characters (about $0.18 at $15 per 1M).
+
+```sh
+python3 scripts/qb-audio/grok_tts.py ~/qbtts                        # dry run
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --audition   # candidate voices
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live
+python3 scripts/qb-audio/build.py ~/qbtts --voices raw-grok
+```
+
+Update SOURCES.md if the shipped voices change.
+
 New play-call terms go in the vocabulary lists in `phrases.mjs`; new example
 calls go in `scripts/qb-audio/playbooks.mjs`, which the test checks.
