@@ -3,7 +3,7 @@ import { EV } from "./game-events.js";
 // Connects game events to the audio engine (qb/js/audio/engine.js, through
 // the createAudio wrapper): the coordinator's radio call, the QB at the line,
 // the crowd and the field.
-const PHASE = { call: "huddle", recall: "huddle", break: "huddle", line: "line", live: "live", air: "live", yac: "live", dead: "dead" };
+const PHASE = { call: "huddle", recall: "huddle", relay: "huddle", break: "huddle", line: "line", live: "live", air: "live", yac: "live", dead: "dead" };
 const REACT = { int: "int", sack: "sack", incomplete: "incomplete", delay: "penaltyOffense" };
 
 export function wireSound(events, audio) {
@@ -44,8 +44,25 @@ export function wireSound(events, audio) {
   });
   on(EV.RADIO_CUT, () => audio.cutRadio());
 
-  // The QB at the line: he still IDs the Mike and sets the slide himself.
+  // The QB relays the call to the huddle in his own voice (no radio). Until
+  // the engine has his call vocabulary, the relay is caption-only.
+  if (typeof audio.qb.relayCall === "function") {
+    events.setRelayVoice({
+      speakRelay({ tokens, count, down, togo }) {
+        const r = audio.qb.relayCall(tokens, { count, down, togo });
+        return {
+          duration: r && r.duration,
+          stop() {
+            if (r && r.stop) r.stop();
+          },
+        };
+      },
+    });
+  }
+
+  // The count and "Ready, break!" close out his relay.
   on(EV.HUDDLE_BREAK, (d) => audio.qb.breakHuddle(d.count));
+  // The QB at the line: he still IDs the Mike and sets the slide himself.
   on(EV.AT_LINE, (d) => {
     clearTimeout(qbLine);
     qbLine = setTimeout(() => {

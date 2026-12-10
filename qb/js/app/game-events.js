@@ -8,7 +8,11 @@
 //   down:start     { down, togo, los, lateClose, offenseHome, noise }
 //   call:start     { tokens: [{ kind, text, speak }], speech, seconds, replay, atLine, plan, playClock }
 //   call:end       { cut }            call:skip {}           call:radio-cut { playClock }
-//   huddle:break   { count: 1 | 2 | "silent", text }
+//   relay:start    { tokens: [{ kind, text, speak, start, end }], speech, seconds, count, voiced }
+//                  (the QB gives the call to the huddle; the last two tokens
+//                  are the count and "Ready, break!")
+//   relay:end      { skipped }
+//   huddle:break   { count: 1 | 2 | "silent", text }   (the count and "Ready, break!")
 //   line:set       { playClock }      (the QB is at the line; tells start)
 //   motion / shift / kill / audible / dummy / hard-count / mike / reveal   { text }
 //   hut            { text, n, playClock }     snap { text }          hitch {}       beat { index }
@@ -17,18 +21,24 @@
 //                  { kind, yards, note, grade, label }
 //   result         { kind, yards, note, grade, label, td, firstDown, turnover }
 //   first-down     { los }            penalty { kind, yards, note }
-//   phase          { from, to }       (engine phases and the pre-snap stages: call, recall, break, line)
+//   phase          { from, to }       (engine phases and the pre-snap stages: call, recall, relay, break, line)
 //   whistle {}
 //
 // The call voice decides how long the call phase lasts. A voice is
 //   { speakCall({ tokens, speech, short }) → { duration: number | Promise<number>, stop() } }
-// Without one, the call is paced by an estimate from the words.
+// Without one, the call is paced by an estimate from the words. The relay
+// voice is the same shape for the QB's relay of the call words (not the count
+// and break, which huddle:break voices):
+//   { speakRelay({ tokens, speech, count, down, togo }) → { duration, stop() } }
+// Without one, the relay is caption-only.
 export const EV = Object.freeze({
   DOWN_START: "down:start",
   CALL_START: "call:start",
   CALL_END: "call:end",
   CALL_SKIP: "call:skip",
   RADIO_CUT: "call:radio-cut",
+  RELAY_START: "relay:start",
+  RELAY_END: "relay:end",
   HUDDLE_BREAK: "huddle:break",
   AT_LINE: "line:set",
   MOTION: "motion",
@@ -62,6 +72,7 @@ export const EV = Object.freeze({
 export function createGameEvents() {
   const subs = new Map();
   let voice = null;
+  let relayVoice = null;
   const log = [];
   return {
     on(name, fn) {
@@ -80,6 +91,12 @@ export function createGameEvents() {
     },
     get callVoice() {
       return voice;
+    },
+    setRelayVoice(v) {
+      relayVoice = v;
+    },
+    get relayVoice() {
+      return relayVoice;
     },
     // Recent events, newest last (debugging and tests).
     get log() {

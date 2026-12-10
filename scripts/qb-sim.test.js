@@ -366,6 +366,68 @@ test("the radio cuts at 15 if the call runs that late", async () => {
   assert.ok(flow.script.lines.length < CALL.length, "only what got through can be replayed");
 });
 
+test("the coach radios the call to the QB; the QB relays it, gives the count and breaks the huddle", async () => {
+  const cf = await app("call-flow.js");
+  const flow = cf.createFlow(cf.CLOCK_PLANS.standard, cf.callScript(cf.callTokens(CALL)), { count: 2 });
+  const s = { playClock: 40, huddleFrozen: false };
+  const stages = [];
+  const outs = [];
+  for (let t = 0; t < 60 && flow.stage !== "line"; t += 1 / 60) {
+    if (stages.at(-1) !== flow.stage) stages.push(flow.stage);
+    for (const o of cf.advanceFlow(flow, s, 1 / 60)) outs.push(o);
+    if (!s.huddleFrozen) s.playClock -= 1 / 60;
+  }
+  assert.deepEqual(stages, ["call", "relay", "break"]);
+  assert.deepEqual(outs, ["callEnd", "relayStart", "huddleBreak", "relayEnd", "atLine"]);
+  assert.ok(Math.abs(s.playClock - 20) < 0.05, `at the line with ${s.playClock}`);
+  const said = flow.relay.lines.map((l) => l.text);
+  assert.ok(!said.includes("11"), "personnel isn't repeated in the huddle");
+  assert.deepEqual(said.slice(-2), ["On two, on two", "Ready, break!"]);
+  assert.ok(said.includes("Mesh") && said.includes("Gun Doubles"));
+  assert.ok(flow.relay.seconds < flow.script.seconds, "the relay is quicker than the coach's read");
+  assert.equal(flow.relay.words, said.length - 2);
+});
+
+test("Space skips the call and the relay straight to the break; R replays the call, then the relay starts over", async () => {
+  const cf = await app("call-flow.js");
+  const s = { playClock: 40, huddleFrozen: false };
+  let flow = cf.createFlow(cf.CLOCK_PLANS.standard, cf.callScript(cf.callTokens(CALL)));
+  for (let i = 0; i < 30; i++) cf.advanceFlow(flow, s, 1 / 60);
+  assert.deepEqual(cf.skipCall(flow, s), ["callSkip", "callEnd", "huddleBreak"]);
+  assert.equal(flow.stage, "break");
+  runFlow(cf, flow, s, "line");
+  assert.ok(Math.abs(s.playClock - 20) < 0.05);
+
+  flow = cf.createFlow(cf.CLOCK_PLANS.standard, cf.callScript(cf.callTokens(CALL)));
+  s.playClock = 40;
+  runFlow(cf, flow, s, "relay");
+  cf.advanceFlow(flow, s, 0.5);
+  assert.ok(cf.replayCall(flow));
+  assert.equal(flow.stage, "call");
+  const held = s.playClock;
+  const outs = runFlow(cf, flow, s, "relay");
+  assert.equal(s.playClock, held, "a replay holds the clock");
+  assert.ok(outs.at(-1).startsWith("relayStart") && flow.relayT === 0, outs.join(" "));
+  assert.deepEqual(cf.skipCall(flow, s), ["relaySkip", "huddleBreak"]);
+  assert.equal(flow.stage, "break");
+});
+
+test("the relay voice paces the relay; the count and break follow it", async () => {
+  const cf = await app("call-flow.js");
+  const r = cf.relayScript(cf.relayTokens(cf.callTokens(CALL), "silent"));
+  const tail = r.seconds - r.tailAt;
+  const slow = cf.scaleRelay(r, 6);
+  assert.ok(Math.abs(slow.seconds - slow.tailAt - tail) < 1e-9, "the tail keeps its length");
+  assert.ok(Math.abs(slow.lines[slow.words - 1].end - (0.25 + 6)) < 1e-9, "the words end with the voice");
+  assert.equal(slow.lines[slow.words].text, "Silent count");
+  assert.ok(slow.lines.every((l, i) => i === 0 || l.start >= slow.lines[i - 1].start));
+  // A wristband call: the radio says only the number, the QB relays the play.
+  const band = cf.createFlow(cf.CLOCK_PLANS.standard, cf.callScript(cf.callTokens(CALL, { wristband: 47 })), { relayCall: cf.callTokens(CALL) });
+  const s = { playClock: 40, huddleFrozen: false };
+  runFlow(cf, band, s, "relay");
+  assert.ok(band.relay.lines.some((l) => l.text === "Mesh") && !band.relay.lines.some((l) => l.kind === "wristband"));
+});
+
 test("the call is spoken the way a coordinator says it", async () => {
   const cf = await app("call-flow.js");
   assert.equal(cf.speakable("11", "personnel"), "eleven personnel");

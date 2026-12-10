@@ -450,6 +450,19 @@ kbd {
   border-color: rgba(255, 90, 79, 0.6);
 }
 
+/* The QB relaying it to the huddle: his voice, not the radio. */
+.radio.relay {
+  border-color: rgba(238, 242, 248, 0.28);
+}
+
+.radio.relay .radio-src {
+  color: var(--text);
+}
+
+.radio.relay .radio-dot {
+  display: none;
+}
+
 @keyframes radio-in {
   from {
     transform: translate(-50%, 10px);

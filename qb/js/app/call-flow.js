@@ -1,7 +1,8 @@
 // The play-call flow on the real NFL clock. The 40-second clock starts at the
-// spot; the coordinator's call plays over the radio during the first part
-// (the radio shuts off at 15); the QB breaks the huddle and reaches the line
-// with about 20 left. The call and any recall step never eat into those 20.
+// spot; the coordinator radios the call to the QB during the first part (the
+// radio shuts off at 15); the QB relays it to the huddle in his own voice,
+// gives the count, breaks it, and reaches the line with about 20 left. The
+// call, the relay and any recall step never eat into those 20.
 
 export const PLAY_CLOCK = 40;
 export const AT_LINE = 20;
@@ -65,21 +66,68 @@ export function callScript(tokens) {
   return { lines, seconds: lines.length ? t - GAP + 0.35 : 0, speech: tokens.map((tk) => tk.speak).join(", ") };
 }
 
+// The QB's relay in the huddle: what he heard (or, off a wristband, the whole
+// play), then the count and "Ready, break!". Personnel isn't repeated: the
+// right eleven are already in. He says it quicker than the radio read.
+const RELAY_OPEN = 0.25;
+const RELAY_SYLLABLE = 0.15;
+const RELAY_GAP = 0.16;
+const COUNT_TEXT = { silent: "Silent count", 1: "On one", 2: "On two, on two" };
+export function relayTokens(lines, count) {
+  const words = lines.filter((l) => !["personnel", "wristband", "count"].includes(l.kind)).map((l) => ({ kind: l.kind, text: l.text, speak: l.speak || speakable(l.text, l.kind) }));
+  const countText = COUNT_TEXT[count] || COUNT_TEXT[1];
+  return [...words, { kind: "count", text: countText, speak: countText.replace(/,/g, "") }, { kind: "break", text: "Ready, break!", speak: "Ready break" }];
+}
+
+// Timed like callScript. `speech` and `words` are the call itself (what the
+// relay voice reads); the count and the break start at `tailAt`.
+export function relayScript(tokens) {
+  let t = RELAY_OPEN;
+  let tailAt = null;
+  const lines = tokens.map((tk) => {
+    if (tailAt == null && (tk.kind === "count" || tk.kind === "break")) tailAt = t;
+    const words = tk.speak.split(/\s+/).filter(Boolean);
+    const dur = words.reduce((a, w) => a + syllables(w) * RELAY_SYLLABLE + 0.03, 0);
+    const line = { ...tk, start: t, end: t + dur };
+    t += dur + RELAY_GAP;
+    return line;
+  });
+  const words = lines.filter((l) => l.kind !== "count" && l.kind !== "break");
+  return { lines, seconds: t - RELAY_GAP + 0.2, tailAt: tailAt ?? t, words: words.length, speech: words.map((l) => l.speak).join(", ") };
+}
+
+// The relay voice's length for the call words; the count and break follow.
+export function scaleRelay(script, seconds) {
+  if (!(seconds > 0) || !script.words) return script;
+  const wordsEnd = script.tailAt - RELAY_GAP;
+  const k = seconds / (wordsEnd - RELAY_OPEN);
+  const shift = RELAY_OPEN + seconds - wordsEnd;
+  const at = (x) => (x <= wordsEnd ? RELAY_OPEN + (x - RELAY_OPEN) * k : x + shift);
+  return { ...script, tailAt: script.tailAt + shift, seconds: script.seconds + shift, lines: script.lines.map((l) => ({ ...l, start: at(l.start), end: at(l.end) })) };
+}
+
 export function scaleScript(script, seconds) {
   if (!script.seconds || !(seconds > 0)) return script;
   const k = seconds / script.seconds;
   return { ...script, seconds, lines: script.lines.map((l) => ({ ...l, start: l.start * k, end: l.end * k })) };
 }
 
-// The pre-snap stage machine. Stages: call → (recall) → break → line. Drive it
-// with advance() every frame; it sets the play clock and returns what
-// happened so the game can emit events.
-export function createFlow(plan, script, { recall = false } = {}) {
+// The pre-snap stage machine. Stages: call → (recall) → relay → break → line.
+// Drive it with advanceFlow() every frame; it sets the play clock and returns
+// what happened so the game can emit events.
+//   count: the snap count the QB gives ("silent", 1 or 2)
+//   relayCall: what he relays when it isn't what he heard (a wristband call)
+export function createFlow(plan, script, { recall = false, count = 1, relayCall = null } = {}) {
   const hasCall = script.lines.length > 0;
   return {
     plan,
     script,
     recall,
+    count,
+    relayCall,
+    relay: null,
+    relayT: 0,
+    broke: false,
     stage: hasCall ? "call" : plan.huddle ? "break" : "line",
     t: 0,
     replaying: false,
@@ -87,6 +135,13 @@ export function createFlow(plan, script, { recall = false } = {}) {
     breakT: 0,
     breakFrom: null,
   };
+}
+
+// How far into the relay the QB is, in lines.
+export function relaySaid(flow) {
+  if (!flow.relay) return 0;
+  if (flow.stage !== "relay") return flow.relay.lines.length;
+  return flow.relay.lines.filter((l) => l.start <= flow.relayT).length;
 }
 
 // How many words of the call have gone out over the radio.
@@ -114,6 +169,17 @@ export function advanceFlow(flow, state, dt) {
     } else if (flow.t >= flow.script.seconds) endCall(flow, state, out);
   } else if (flow.stage === "recall") {
     state.huddleFrozen = true;
+  } else if (flow.stage === "relay") {
+    flow.relayT += dt;
+    state.huddleFrozen = p.holdAt != null && state.playClock <= p.holdAt;
+    if (!flow.broke && flow.relayT >= flow.relay.tailAt) {
+      flow.broke = true;
+      out.push("huddleBreak");
+    }
+    if (flow.relayT >= flow.relay.seconds) {
+      out.push("relayEnd");
+      toBreak(flow, out);
+    }
   } else if (flow.stage === "break") {
     if (flow.breakFrom == null) flow.breakFrom = state.playClock;
     flow.breakT += dt;
@@ -131,7 +197,7 @@ export function advanceFlow(flow, state, dt) {
   return out;
 }
 
-function endCall(flow, state, out) {
+function endCall(flow, state, out, skip = false) {
   const wasReplay = flow.replaying;
   flow.replaying = false;
   if (flow.lineReplay) {
@@ -141,15 +207,26 @@ function endCall(flow, state, out) {
     return;
   }
   out.push("callEnd");
-  if (wasReplay && flow.afterReplay) {
-    flow.stage = flow.afterReplay;
-    flow.afterReplay = null;
-    return;
-  }
-  if (flow.recall) {
+  const after = wasReplay ? flow.afterReplay : null;
+  flow.afterReplay = null;
+  if (after === "recall" || (!after && flow.recall)) {
     flow.stage = "recall";
     state.huddleFrozen = true;
-  } else toBreak(flow, out);
+  } else if (skip) toBreak(flow, out);
+  else toRelay(flow, out);
+}
+
+function toRelay(flow, out) {
+  if (!flow.plan.huddle) {
+    flow.stage = "line";
+    out.push("atLine");
+    return;
+  }
+  flow.stage = "relay";
+  flow.relayT = 0;
+  flow.broke = false;
+  flow.relay = relayScript(relayTokens(flow.relayCall || flow.script.lines, flow.count));
+  out.push("relayStart");
 }
 
 function toBreak(flow, out) {
@@ -157,20 +234,28 @@ function toBreak(flow, out) {
     flow.stage = "break";
     flow.breakT = 0;
     flow.breakFrom = null;
-    out.push("huddleBreak");
+    if (!flow.broke) {
+      flow.broke = true;
+      out.push("huddleBreak");
+    }
   } else {
     flow.stage = "line";
     out.push("atLine");
   }
 }
 
-// Space in the huddle: skip the rest of the call.
+// Space in the huddle: skip the rest of the call and the relay, straight to
+// the break (a pending recall or wristband step still comes first).
 export function skipCall(flow, state) {
   const out = [];
-  if (flow.stage !== "call") return out;
-  flow.t = flow.script.seconds;
-  out.push("callSkip");
-  endCall(flow, state, out);
+  if (flow.stage === "call") {
+    flow.t = flow.script.seconds;
+    out.push("callSkip");
+    endCall(flow, state, out, true);
+  } else if (flow.stage === "relay") {
+    out.push("relaySkip");
+    toBreak(flow, out);
+  }
   return out;
 }
 
@@ -178,18 +263,19 @@ export function finishRecall(flow) {
   const out = [];
   if (flow.stage !== "recall") return out;
   flow.recall = false;
-  toBreak(flow, out);
+  toRelay(flow, out);
   return out;
 }
 
 // Hear it again. In the huddle (or while relaying it) the clock holds; at the
-// line the clock keeps running: it's your time.
+// line the clock keeps running: it's your time. A replay during the relay
+// starts the relay over when it ends.
 export function replayCall(flow) {
   if (!flow.script.lines.length || flow.stage === "break") return false;
   if (flow.stage === "line") flow.lineReplay = true;
   else {
     flow.replaying = true;
-    flow.afterReplay = flow.stage === "recall" ? "recall" : null;
+    flow.afterReplay = flow.stage === "recall" ? "recall" : flow.stage === "relay" ? "relay" : flow.afterReplay;
   }
   flow.stage = "call";
   flow.t = 0;

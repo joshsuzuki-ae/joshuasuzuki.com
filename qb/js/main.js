@@ -17,7 +17,7 @@ import { createOracle } from "./app/oracle-client.js";
 import { createAudio } from "./ui/audio.js";
 import { createGameEvents, EV } from "./app/game-events.js";
 import { wireSound } from "./app/sound-wiring.js";
-import { clockPlanFor, callTokens, callScript, scaleScript, createFlow, advanceFlow, skipCall, finishRecall, replayCall, lineProgress, wordsSaid, AT_LINE } from "./app/call-flow.js";
+import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFlow, advanceFlow, skipCall, finishRecall, replayCall, lineProgress, wordsSaid, relaySaid, AT_LINE } from "./app/call-flow.js";
 import { BRAND } from "./brand.js";
 import { FAMILY_NAMES, shellLabel } from "./sim/defense.js";
 import { visionFor, updateMemory, rememberAll } from "./sim/vision.js";
@@ -417,7 +417,7 @@ function refreshActions(changed) {
   if (s.phase === "presnap" && app.huddle) {
     const f = app.flow;
     if (f.stage === "recall") out.push(app.recall ? recallBlock(app) : wristBlock(app));
-    if (f.stage === "call") out.push(btn(f.afterReplay === "recall" ? "Back to relaying it" : "Skip to the line", ["Space"], () => skipAhead(), "primary"));
+    if (f.stage === "call" || f.stage === "relay") out.push(btn(f.afterReplay === "recall" ? "Back to relaying it" : "Skip to the line", ["Space"], () => skipAhead(), "primary"));
     else if (f.stage === "break") out.push(btn("Ready, break!", null, null, "primary", true));
     if (f.stage !== "break") out.push(h("div", { class: "tools" }, btn(f.replaying ? "Replaying…" : "Hear the call again", ["R"], () => replayTheCall(), "ghost", f.replaying)));
   } else if (s.phase === "presnap") {
@@ -492,6 +492,7 @@ function refreshStrip() {
     const f = app.flow;
     const touch = matchMedia("(hover: none)").matches;
     if (app.huddle && f.stage === "call") text = f.replaying ? "Hearing it again. The play clock holds." : touch ? "The call is coming in. Tap Skip once you have it." : "The call is coming in. Space skips to the line; R plays it again.";
+    else if (app.huddle && f.stage === "relay") text = touch ? "Your QB gives it to the huddle. Tap Skip to break it now." : "Your QB gives it to the huddle. Space breaks it now; R plays the call again.";
     else if (app.huddle && f.stage === "recall") text = app.recall ? "Relay the call to the huddle: tap the words in order." : `Find ${app.wristband.num} on your wristband.`;
     else if (app.huddle) text = "Ready, break! Heading to the line.";
     else if (f && f.stage === "call" && !app.plan.huddle) text = touch ? "No huddle: the call comes in at the line. Snap whenever you're ready." : "No huddle: the call comes in at the line. Space snaps whenever you're ready.";
@@ -514,7 +515,7 @@ function refreshKeyline() {
   const items = [];
   const k = (keys, label) => items.push(h("span", {}, kbd(...keys), label));
   if (s.phase === "presnap" && app.huddle) {
-    if (app.flow.stage === "call") k(["Space"], "skip to the line");
+    if (app.flow.stage === "call" || app.flow.stage === "relay") k(["Space"], "skip to the line");
     if (app.flow.stage !== "break") k(["R"], "hear the call again");
   } else if (s.phase === "presnap") {
     k(["Space"], s.snapCount === 2 && !s.huts ? "hut" : "snap");
@@ -670,7 +671,8 @@ function startCall(replay) {
   stopVoice();
   if (!replay) {
     const tokens = callTokens(s.call, { headsetCut: s.headsetCut, wristband: app.wristband && app.wristband.num });
-    app.flow = createFlow(app.plan, callScript(tokens), { recall: !!(app.recall || app.wristband) });
+    const count = s.silent ? "silent" : s.snapCount;
+    app.flow = createFlow(app.plan, callScript(tokens), { recall: !!(app.recall || app.wristband), count, relayCall: app.wristband ? callTokens(s.call) : null });
   } else if (!replayCall(app.flow)) return;
   const flow = app.flow;
   if (flow.stage !== "call") {
@@ -696,6 +698,24 @@ function stopVoice() {
   app.voice = null;
 }
 
+// The QB relays the call to the huddle in his own voice. The relay voice's
+// length for the call words paces it; without one it's caption-only.
+function startRelay() {
+  const s = app.state;
+  const flow = app.flow;
+  stopVoice();
+  const v = events.relayVoice;
+  const handle = v && flow.relay.words ? v.speakRelay({ tokens: flow.relay.lines.slice(0, flow.relay.words), speech: flow.relay.speech, count: flow.count, down: s.down, togo: s.togo }) : null;
+  app.voice = handle;
+  if (handle && handle.duration) {
+    Promise.resolve(handle.duration).then((sec) => {
+      if (app.flow === flow && app.voice === handle && flow.stage === "relay" && sec > 0) flow.relay = scaleRelay(flow.relay, sec);
+    });
+  }
+  events.emit(EV.RELAY_START, { tokens: flow.relay.lines, speech: flow.relay.speech, seconds: flow.relay.seconds, count: flow.count, voiced: !!handle, phase: "presnap" });
+  buildRelay();
+}
+
 // Reacts to what the pre-snap flow reports.
 function onFlow(outs) {
   const s = app.state;
@@ -713,11 +733,18 @@ function onFlow(outs) {
       app.voice = null;
       if (flow.stage === "recall" && app.recall) app.recall.hidden = true;
       events.emit(EV.CALL_END, { cut: flow.cut, phase: "presnap" });
-      clearTimeout(app.radioTimer);
-      app.radioTimer = setTimeout(() => app.flow === flow && flow.stage !== "call" && (radio.hidden = true), flow.stage === "line" || flow.stage === "break" ? 900 : 0);
+      hideCaptionSoon(flow);
+    } else if (o === "relayStart") {
+      startRelay();
+    } else if (o === "relayEnd" || o === "relaySkip") {
+      if (o === "relaySkip") stopVoice();
+      else app.voice = null;
+      events.emit(EV.RELAY_END, { skipped: o === "relaySkip", phase: "presnap" });
+      hideCaptionSoon(flow);
     } else if (o === "huddleBreak") {
       const text = s.silent ? "Silent count. Ready, break!" : s.snapCount === 2 ? "On two, on two. Ready, break!" : "On one. Ready, break!";
-      showBark(text);
+      // The relay caption already shows it, unless the relay was skipped.
+      if (flow.stage !== "relay") showBark(text);
       events.emit(EV.HUDDLE_BREAK, { count: s.silent ? "silent" : s.snapCount, text, phase: "presnap" });
     } else if (o === "atLine") {
       app.huddle = false;
@@ -743,13 +770,31 @@ function notePreStage() {
   app.preStage = to;
 }
 
-// The radio caption: the call word by word as it's spoken.
+function hideCaptionSoon(flow) {
+  clearTimeout(app.radioTimer);
+  const live = () => flow.stage === "call" || flow.stage === "relay";
+  app.radioTimer = setTimeout(() => app.flow === flow && !live() && (radio.hidden = true), flow.stage === "line" || flow.stage === "break" ? 900 : 0);
+}
+
+// The caption: the coordinator's call on the radio, then the QB's relay in
+// the huddle, word by word as it's spoken.
 function buildRadio() {
   const flow = app.flow;
   clearTimeout(app.radioTimer);
   clear(radioText).append(...flow.script.lines.map((l) => h("span", { class: `rw rw-${l.kind}`, text: l.text })));
   radioMeta.textContent = flow.lineReplay ? "Replay" : flow.replaying ? "Replay · clock held" : "Coordinator";
+  radio.classList.remove("cut", "relay");
+  radio.hidden = false;
+  app.radioSaid = -1;
+}
+
+function buildRelay() {
+  const flow = app.flow;
+  clearTimeout(app.radioTimer);
+  clear(radioText).append(...flow.relay.lines.map((l) => h("span", { class: `rw rw-${l.kind}`, text: l.text })));
+  radioMeta.textContent = "QB · huddle";
   radio.classList.remove("cut");
+  radio.classList.add("relay");
   radio.hidden = false;
   app.radioSaid = -1;
 }
@@ -757,12 +802,12 @@ function buildRadio() {
 function tickRadio() {
   const flow = app.flow;
   if (!flow || radio.hidden) return;
-  const said = wordsSaid(flow);
+  const said = radio.classList.contains("relay") ? relaySaid(flow) : wordsSaid(flow);
   if (said === app.radioSaid) return;
   app.radioSaid = said;
   const kids = radioText.children;
   for (let i = 0; i < kids.length; i++) kids[i].classList.toggle("said", i < said);
-  if (flow.cut && !radio.classList.contains("cut")) {
+  if (flow.cut && !radio.classList.contains("cut") && !radio.classList.contains("relay")) {
     radio.classList.add("cut");
     radioText.append(h("span", { class: "rw rw-cut", text: "radio off at 15" }));
   }
@@ -821,7 +866,7 @@ function wristPick(row) {
 // Space in the huddle skips the rest of the call.
 function skipAhead() {
   const f = app.flow;
-  if (f && f.stage === "call") onFlow(skipCall(f, app.state));
+  if (f && (f.stage === "call" || f.stage === "relay")) onFlow(skipCall(f, app.state));
 }
 
 function replayTheCall() {
