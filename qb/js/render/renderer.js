@@ -322,7 +322,7 @@ function paintBackground(ctx, cam, state, view, theme, A, detail, now, W, H, mov
   if (A) {
     drawSky(ctx, cam, A.stadium, now, wind ? wind.x : 0, !(moving && detail));
     drawStands(ctx, cam, A.stadium, now, cheer.level || 0, detail, moving);
-    drawTurf(ctx, cam, A.turf, moving && detail ? 6 : STRIP[detail] || 2);
+    drawTurf(ctx, cam, A.turf, moving && detail ? 8 : STRIP[detail] || 2);
   } else {
     // First frames, before anything is painted: flat sky and grass.
     ctx.fillStyle = LIGHT[theme.time].sky[1];
@@ -350,7 +350,12 @@ function drawBackground(ctx, cam, state, view, theme, A, detail, now, W, H) {
     ctx.drawImage(bg.canvas, 0, 0, W, H);
     return;
   }
-  const settled = bg.cam && bg.key === key && CAM_KEYS.every((k) => Math.abs(cam[k] - bg.last[k]) < (k === "fov" ? 0.004 : 0.003));
+  // Settled means still for several frames: a slow drift (replays run at
+  // half speed) would otherwise repaint the full-resolution cache every few
+  // frames.
+  const calm = bg.cam && bg.key === key && CAM_KEYS.every((k) => Math.abs(cam[k] - bg.last[k]) < (k === "fov" ? 0.004 : 0.003));
+  bg.calm = calm ? (bg.calm || 0) + 1 : 0;
+  const settled = bg.calm >= (detail ? 6 : 1);
   bg.last = Object.fromEntries(CAM_KEYS.map((k) => [k, cam[k]]));
   if (!settled) {
     if (bg.key !== key || !bg.cam) {

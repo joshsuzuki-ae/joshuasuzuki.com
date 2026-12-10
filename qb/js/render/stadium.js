@@ -340,7 +340,7 @@ export function drawStands(ctx, cam, A, t, cheer, detail, moving = false) {
   drawEndStands(ctx, cam, A, cheer > 0.25 && Math.floor(t * 7) % 2 ? 1 : 0, moving && detail ? 4 : 2);
   // Side stands, far to near, in bands sized by distance.
   const yNear = Math.max(END_LINE_OWN - 14, cam.y + 3);
-  const bandK = detail >= 2 ? 0.22 : detail ? 0.14 : 0.08;
+  const bandK = moving && detail ? 0.4 : detail >= 2 ? 0.22 : detail ? 0.14 : 0.08;
   for (const side of [-1, 1]) {
     const edgeX = side < 0 ? -EDGE : FIELD_WIDTH + EDGE;
     let y1 = END_Y + 36;
