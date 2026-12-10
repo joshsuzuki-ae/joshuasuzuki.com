@@ -317,3 +317,126 @@ test("the play clock holds in the huddle and runs 40 real seconds at the line", 
   for (let i = 0; i < 60 * 11 && s.phase === "presnap"; i++) m.engine.step(s);
   assert.equal(s.result.kind, "delay");
 });
+
+const app = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "app", file)).href);
+
+// Drive the pre-snap flow the way the game loop does: flow first, then the
+// engine's real-time clock unless it's held.
+function runFlow(cf, flow, s, untilStage, maxSeconds = 60) {
+  const outs = [];
+  for (let t = 0; t < maxSeconds && flow.stage !== untilStage; t += 1 / 60) {
+    for (const o of cf.advanceFlow(flow, s, 1 / 60)) outs.push(`${o}@${s.playClock.toFixed(1)}`);
+    if (!s.huddleFrozen) s.playClock -= 1 / 60;
+  }
+  return outs;
+}
+
+const CALL = [
+  { kind: "personnel", text: "11" },
+  { kind: "formation", text: "Gun Doubles" },
+  { kind: "strength", text: "Right" },
+  { kind: "motion", text: "H-Orbit" },
+  { kind: "protection", text: "50 Lion" },
+  { kind: "concept", text: "Mesh" },
+  { kind: "kill", text: "Kill Curl-Flat" },
+  { kind: "count", text: "On one" },
+];
+
+test("the 40-second clock starts at the spot and the QB reaches the line with 20, whatever the call's length", async () => {
+  const cf = await app("call-flow.js");
+  for (const seconds of [4, 9, 30]) {
+    const script = cf.scaleScript(cf.callScript(cf.callTokens(CALL)), seconds);
+    const flow = cf.createFlow(cf.CLOCK_PLANS.standard, script);
+    const s = { playClock: cf.CLOCK_PLANS.standard.start, huddleFrozen: false };
+    assert.equal(s.playClock, 40);
+    const outs = runFlow(cf, flow, s, "line");
+    assert.ok(outs.some((o) => o.startsWith("huddleBreak")), outs.join(" "));
+    assert.ok(Math.abs(s.playClock - 20) < 0.05, `${seconds}s call: at the line with ${s.playClock}`);
+    assert.ok(!flow.cut, "the radio never cuts on the standard clock");
+  }
+});
+
+test("replaying the call and the recall step hold the clock; at the line it runs", async () => {
+  const cf = await app("call-flow.js");
+  const flow = cf.createFlow(cf.CLOCK_PLANS.standard, cf.callScript(cf.callTokens(CALL)), { recall: true });
+  const s = { playClock: 40, huddleFrozen: false };
+  runFlow(cf, flow, s, "recall");
+  const atRecall = s.playClock;
+  cf.replayCall(flow);
+  runFlow(cf, flow, s, "recall");
+  for (let i = 0; i < 600; i++) cf.advanceFlow(flow, s, 1 / 60);
+  assert.equal(s.playClock, atRecall, "replay and 10 s of relaying cost nothing");
+  cf.finishRecall(flow);
+  runFlow(cf, flow, s, "line");
+  assert.ok(Math.abs(s.playClock - 20) < 0.05);
+  cf.replayCall(flow);
+  runFlow(cf, flow, s, "line");
+  assert.ok(s.playClock < 20 - 3, "a replay at the line uses your time");
+});
+
+test("faster clocks: hurry-up and the harder setting start at 25, and the radio cuts at 15", async () => {
+  const cf = await app("call-flow.js");
+  assert.equal(cf.clockPlanFor({ huddle: false }).kind, "hurry");
+  assert.equal(cf.clockPlanFor({ huddle: true, harder: true }).kind, "harder");
+  assert.equal(cf.clockPlanFor({ huddle: true }).kind, "standard");
+  assert.equal(cf.clockPlanFor({ huddle: true, quiz: true }).start, 20);
+  const short = cf.callTokens(CALL, { style: "short" });
+  assert.ok(!short.some((t) => t.kind === "personnel" || t.kind === "motion"));
+  const long = cf.scaleScript(cf.callScript(cf.callTokens(CALL)), 12);
+  const flow = cf.createFlow(cf.CLOCK_PLANS.harder, long);
+  const s = { playClock: 25, huddleFrozen: false };
+  const outs = runFlow(cf, flow, s, "line");
+  assert.ok(flow.cut && outs[0].startsWith("radioCut@15"), outs.join(" "));
+  assert.ok(flow.script.lines.length < CALL.length, "only what got through can be replayed");
+});
+
+test("the call is spoken the way a coordinator says it", async () => {
+  const cf = await app("call-flow.js");
+  assert.equal(cf.speakable("11", "personnel"), "eleven personnel");
+  assert.equal(cf.speakable("50 Lion", "protection"), "fifty Lion");
+  assert.equal(cf.speakable("Wristband 47", "wristband"), "Wristband forty seven");
+  assert.equal(cf.speakable("966", "concept"), "nine six six");
+});
+
+test("QB vision: sharp where he looks, a periphery, nothing behind; easier levels see more", async () => {
+  const m = await load();
+  const vision = await sim("vision.js");
+  const s = m.engine.createSnap(setup(m));
+  s.qbEyes = { angle: Math.PI / 2 };
+  const D = m.difficulty.DIFFICULTIES;
+  const pro = vision.visionFor(s, D.pro);
+  const q = s.qb;
+  assert.equal(vision.seen(pro, q.x, q.y + 20), 1);
+  assert.equal(vision.seen(pro, q.x + 20, q.y + 1), 0, "flat to the side is outside a Pro's periphery");
+  assert.equal(vision.seen(pro, q.x + 2, q.y - 2), 1, "he feels a rusher on top of him");
+  const wide = (k) => {
+    const v = vision.visionFor(s, D[k]);
+    let n = 0;
+    for (let a = 0; a < Math.PI; a += 0.05) n += vision.seen(v, q.x + Math.cos(a) * 20, q.y + Math.sin(a) * 20);
+    return n;
+  };
+  assert.ok(wide("rookie") > wide("pro") && wide("pro") > wide("allpro") && wide("allpro") > wide("legend"));
+  const mem = new Map();
+  vision.rememberAll(mem, s, 0);
+  const d = s.defense[0];
+  const spot = { x: d.x, y: d.y };
+  s.qbEyes.angle = -Math.PI / 2;
+  d.x += 5;
+  vision.updateMemory(mem, s, vision.visionFor(s, D.pro), 0.5);
+  const m0 = mem.get(d.id);
+  if (vision.seen(vision.visionFor(s, D.pro), d.x, d.y) < 0.2) assert.deepEqual({ x: m0.x, y: m0.y }, spot, "an unseen defender stays where he was last seen");
+  assert.ok(vision.memoryFade(pro, m0, 0.5) > vision.memoryFade(pro, m0, 1.5));
+});
+
+test("game events: every hook has its own name and reaches subscribers", async () => {
+  const ev = await app("game-events.js");
+  const names = Object.values(ev.EV);
+  assert.equal(new Set(names).size, names.length);
+  for (const need of ["CALL_START", "CALL_END", "HUDDLE_BREAK", "AT_LINE", "MOTION", "KILL", "AUDIBLE", "HARD_COUNT", "SNAP", "THROW", "CATCH", "INCOMPLETE", "INTERCEPTION", "SACK", "TOUCHDOWN", "FIRST_DOWN", "PENALTY", "PHASE"]) assert.ok(ev.EV[need], need);
+  const bus = ev.createGameEvents();
+  const got = [];
+  bus.on(ev.EV.SNAP, (d) => got.push(d.text));
+  bus.on("*", (name) => got.push(name));
+  bus.emit(ev.EV.SNAP, { text: "Hut!" });
+  assert.deepEqual(got, ["Hut!", "snap"]);
+});

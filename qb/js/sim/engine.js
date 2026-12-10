@@ -11,11 +11,9 @@ import { launch, ballStep, inFlightContest, resolveCatch } from "./ball.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
-// The play clock runs in real time: 40 seconds from the moment the huddle
-// breaks (25 in hurry-up, the two-minute drill's no-huddle snaps, or the
-// optional fast clock).
+// The play clock runs in real time while it isn't held (huddleFrozen). The
+// pre-snap flow (app/call-flow.js) decides where it starts and when it holds.
 export const LINE_CLOCK = 40;
-export const FAST_CLOCK = 25;
 
 export function createSnap(setup) {
   const rng = createRng(setup.seed ?? 1);
@@ -228,7 +226,7 @@ function presnapCommand(state, cmd) {
         snap(state);
         return true;
       }
-      log(state, "bark", "Hut!");
+      log(state, "hut", "Hut!");
       state.playClock -= 0.5;
       if (state.rng.chance(state.knobs.crowdNoise * 0.03 + (state.down === 3 ? 0.01 : 0))) {
         state.result = { kind: "falseStart", yards: -5, note: "False start on the first hut. The line has to trust the count." };
@@ -279,7 +277,7 @@ function presnapCommand(state, cmd) {
       if (late && rng.chance(0.45 * state.knobs.bustRate)) bustRandom(state, "the audible came too late");
       rebuildCall(state);
       predictProtection(state);
-      log(state, "kill", `Check! Check! ${CONCEPTS[cmd.concept].name}!`);
+      log(state, "audible", `Check! Check! ${CONCEPTS[cmd.concept].name}!`);
       return true;
     }
     case "dummy": {
@@ -288,7 +286,7 @@ function presnapCommand(state, cmd) {
       state.dummies = (state.dummies || 0) + 1;
       state.playClock -= 1;
       const fresh = state.dummies === 1 ? 1 : 0.3;
-      log(state, "bark", rng.pick(["Omaha! Omaha!", "Alert, alert! Black 80!", "Kill, kill... dummy!", "Easy, easy! Blue 42!"]));
+      log(state, "dummy", rng.pick(["Omaha! Omaha!", "Alert, alert! Black 80!", "Kill, kill... dummy!", "Easy, easy! Blue 42!"]));
       if (rng.chance(state.knobs.crowdNoise * 0.06)) bustRandom(state, "he heard the dummy as a real check");
       else if (rng.chance(0.45 * fresh)) {
         state.revealUntil = state.t + 1.6;
@@ -385,7 +383,7 @@ function hardCount(state) {
   const fresh = state.hardCounts === 1 ? 1 : 0;
   const third = state.down === 3 ? 1.4 : 1;
   const aggressive = COVERAGES[state.coverageKey].pressure ? 1.3 : 1;
-  log(state, "bark", rng.pick(["Blue 80! Blue 80! HUT!", "Green 19! Green 19... HUT-HUT!", "Black 42... SET-HUT!"]));
+  log(state, "hardCount", rng.pick(["Blue 80! Blue 80! HUT!", "Green 19! Green 19... HUT-HUT!", "Black 42... SET-HUT!"]));
   if (rng.chance(0.01 + state.knobs.crowdNoise * 0.04 + (state.hardCounts - 1) * 0.06)) {
     state.result = { kind: "falseStart", yards: -5, note: "False start: your own lineman jumped on the hard count." };
     state.phase = "dead";
@@ -1015,6 +1013,7 @@ function presnapStep(state, dt) {
   // The clock holds in the huddle; it starts when the huddle breaks.
   if (!state.huddleFrozen) state.playClock -= dt;
   state.t += dt;
+  updateEyes(state, dt);
   if (state.playClock <= 0) {
     state.result = { kind: "delay", yards: -5, note: "Delay of game. The play clock hit zero." };
     state.phase = "dead";

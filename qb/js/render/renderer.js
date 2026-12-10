@@ -2,10 +2,12 @@ import { FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, GOAL_OPP, END_LINE_OPP, END_LINE_OW
 import { project, updateBasis } from "./camera.js";
 import { predictRoute } from "../sim/engine.js";
 import { createRng } from "../sim/rng.js";
+import { seen, memoryFade } from "../sim/vision.js";
 import { BRAND } from "../brand.js";
 
 export const READ_COLORS = ["#ef5b3a", "#3b82f6", "#16a36f", "#a855f7", "#e0458f", "#d4a017"];
 const OFF = { jersey: "#f3f2ee", trim: "#f54e00", helmet: "#f6f5f0", stripe: "#f54e00", pants: "#d9d6cc", skin: "#7a5a43" };
+const GHOST = { jersey: "#8a97b0", trim: "#8a97b0", helmet: "#8a97b0", stripe: "#8a97b0", pants: "#8a97b0", skin: "#8a97b0" };
 const DEF = { jersey: "#1c2c4c", trim: "#c9a227", helmet: "#1c2c4c", stripe: "#c9a227", pants: "#c9c2a8", skin: "#6b4b36" };
 
 const crowdRng = createRng(7);
@@ -127,7 +129,7 @@ function groundText(ctx, cam, text, x, y, sizeYards, rot, color) {
   if (!o || !bx || !ux) return;
   ctx.save();
   const k = sizeYards / 20;
-  ctx.setTransform((bx.x - o.x) * k, (bx.y - o.y) * k, -(ux.x - o.x) * k, -(ux.y - o.y) * k, o.x, o.y);
+  ctx.transform((bx.x - o.x) * k, (bx.y - o.y) * k, -(ux.x - o.x) * k, -(ux.y - o.y) * k, o.x, o.y);
   ctx.fillStyle = color;
   ctx.font = "700 20px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
@@ -167,6 +169,7 @@ function drawStadium(ctx, cam, W, H, t, crowdCount) {
       ctx.fill();
     }
   }
+  drawLights(ctx, cam, W);
   let hue = null;
   for (let i = 0; i < crowdCount; i++) {
     const c = CROWD[i];
@@ -186,6 +189,83 @@ function drawStadium(ctx, cam, W, H, t, crowdCount) {
 }
 
 export const cheer = { level: 0 };
+
+// Outside the QB's eyes the field fogs over: heavy outside his periphery,
+// light inside it, clear where he's looking.
+function wedge(ctx, cam, v, half) {
+  const L = 90;
+  const n = 18;
+  const minY = cam.y + 1.5;
+  const pts = [[v.x, v.y]];
+  for (let i = 0; i <= n; i++) {
+    const a = v.angle - half + (2 * half * i) / n;
+    pts.push([v.x + Math.cos(a) * L, v.y + Math.sin(a) * L]);
+  }
+  let first = true;
+  for (const [x, y] of pts) {
+    const p = P(cam, x, Math.max(y, minY));
+    if (!p) continue;
+    if (first) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+    first = false;
+  }
+  ctx.closePath();
+}
+
+function drawFog(ctx, cam, v, W, H) {
+  ctx.beginPath();
+  ctx.rect(-20, -20, W + 40, H + 40);
+  wedge(ctx, cam, v, v.periph);
+  ctx.fillStyle = "rgba(6,10,20,0.5)";
+  ctx.fill("evenodd");
+  ctx.beginPath();
+  wedge(ctx, cam, v, v.periph);
+  wedge(ctx, cam, v, v.sharp);
+  ctx.fillStyle = "rgba(6,10,20,0.22)";
+  ctx.fill("evenodd");
+}
+
+// A defender drawn where the QB last saw him.
+function ghostFigure(ctx, cam, p, m, alpha, now, figScale) {
+  const save = [p.x, p.y, p.facing, p.vx, p.vy];
+  p.x = m.x;
+  p.y = m.y;
+  p.facing = m.facing;
+  p.vx = 0;
+  p.vy = 0;
+  ctx.globalAlpha = alpha;
+  figure(ctx, cam, p, GHOST, now, { figScale });
+  ctx.globalAlpha = 1;
+  [p.x, p.y, p.facing, p.vx, p.vy] = save;
+}
+
+// Light towers above both stands, with a soft bloom.
+const TOWERS = [];
+for (const y of [-5, 30, 70, 105]) for (const side of [-1, 1]) TOWERS.push({ x: side < 0 ? -32 : FIELD_WIDTH + 32, y });
+function drawLights(ctx, cam, W) {
+  for (const t of TOWERS) {
+    if (t.y < cam.y + 4) continue;
+    const top = P(cam, t.x, t.y, 34);
+    const base = P(cam, t.x, t.y, 16);
+    if (!top || !base || top.x < -80 || top.x > W + 80) continue;
+    const s = Math.max(2, top.scale);
+    ctx.strokeStyle = "#141c2c";
+    ctx.lineWidth = Math.max(1, s * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(base.x, base.y);
+    ctx.lineTo(top.x, top.y);
+    ctx.stroke();
+    const r = s * 7;
+    const g = ctx.createRadialGradient(top.x, top.y, 0, top.x, top.y, r);
+    g.addColorStop(0, "rgba(255,248,225,0.55)");
+    g.addColorStop(0.25, "rgba(255,240,200,0.16)");
+    g.addColorStop(1, "rgba(255,240,200,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(top.x - r, top.y - r, r * 2, r * 2);
+    ctx.fillStyle = "#fff8e6";
+    ctx.fillRect(top.x - s * 1.6, top.y - s * 0.7, s * 3.2, s * 1.2);
+  }
+}
 
 function drawField(ctx, cam, state) {
   const minY = Math.max(END_LINE_OWN - 2, cam.y + 1.5);
@@ -393,34 +473,52 @@ export function render(ctx, cam, state, view, W, H, now) {
   // Coverage reveal (after the play).
   if (state.phase === "dead" && view.reveal) drawReveal(ctx, cam, state);
 
-  // Route art before the snap; ghost routes after.
-  if (presnap && view.routes) {
+  const vis = view.vision;
+  if (vis) drawFog(ctx, cam, vis.v, W, H);
+
+  // Route art at the line: the man you're looking at (or pointing to) in full,
+  // the other reads faint; Rookie shows every read. Nothing in the huddle.
+  if (presnap && view.routes && !view.huddle) {
     for (const rt of view.routes) {
-      const color = rt.readNum ? readColor(rt.readNum) : "rgba(255,255,255,0.55)";
-      const pts = [{ x: rt.x, y: rt.y }, ...rt.pts.slice(0, 4)];
       if (rt.block) continue;
-      const proj = groundPath(ctx, cam, pts, color, 3, rt.check ? [6, 5] : null, 0.85);
-      if (proj && proj.length >= 2) arrowHead(ctx, proj[proj.length - 2], proj[proj.length - 1], color, 9);
+      const focus = view.focusId === rt.id;
+      if (!rt.readNum && !focus) continue;
+      const strong = focus || aids.keyRing;
+      const color = rt.readNum ? readColor(rt.readNum) : "rgba(255,255,255,0.7)";
+      const pts = [{ x: rt.x, y: rt.y }, ...rt.pts.slice(0, 4)];
+      const proj = groundPath(ctx, cam, pts, color, strong ? 3 : 2, rt.check ? [6, 5] : strong ? null : [2, 6], strong ? 0.9 : 0.4);
+      if (strong && proj && proj.length >= 2) arrowHead(ctx, proj[proj.length - 2], proj[proj.length - 1], color, 9);
+    }
+  }
+  // After the snap he still knows where his routes go: faint paths for the
+  // reads outside his eyes, live ghosts (an aid) for the ones he can see.
+  if ((state.phase === "live" || state.phase === "air") && view.knownRoutes) {
+    for (const rt of view.knownRoutes) {
+      if (rt.block || !rt.readNum) continue;
+      const r = state.byId[rt.id];
+      if (!r || r.status === "blocking" || (vis && seen(vis.v, r.x, r.y) >= 1)) continue;
+      groundPath(ctx, cam, [{ x: rt.x, y: rt.y }, ...rt.pts], readColor(rt.readNum), 1.5, [2, 6], 0.28);
     }
   }
   if (state.phase === "live" && aids.ghost > 0) {
     for (const r of state.receivers) {
       if (r.status === "blocking" || !r.readNum) continue;
+      if (vis && seen(vis.v, r.x, r.y) < 1) continue;
       const pts = [];
       for (let k = 0; k <= 6; k++) pts.push(predictRoute(r, (k / 6) * aids.ghost, state));
       groundPath(ctx, cam, pts, readColor(r.readNum), 2, [3, 5], 0.55);
     }
   }
 
-  // QB eye cone and the pocket clock ring.
-  if (state.qbEyes && state.phase !== "dead" && !state.blind) {
+  // QB eye cone (the vision fog replaces it when vision is on) and the pocket clock ring.
+  if (state.qbEyes && state.phase !== "dead" && !state.blind && !view.huddle && !vis) {
     const q = state.qb;
     const a = state.qbEyes.angle;
     const len = 16;
     const spread = 0.16;
     groundPoly(ctx, cam, [[q.x, q.y], [q.x + Math.cos(a - spread) * len, q.y + Math.sin(a - spread) * len], [q.x + Math.cos(a + spread) * len, q.y + Math.sin(a + spread) * len]], `rgba(255,255,255,${0.08 + Math.min(state.qbEyes.stare, 1.2) * 0.1})`);
   }
-  if ((state.phase === "live" || presnap) && state.ball.state === "held") {
+  if ((state.phase === "live" || presnap) && state.ball.state === "held" && !view.huddle) {
     const q = state.qb;
     const ttc = presnap ? 3 : state.pressure.ttc;
     const frac = Math.max(0, Math.min(1, ttc / 2.6));
@@ -436,7 +534,7 @@ export function render(ctx, cam, state, view, W, H, now) {
   }
 
   // Key defender and predicted free rusher markers.
-  if (view.keyDefender && (aids.keyRing || state.conflictId === view.keyDefender)) {
+  if (view.keyDefender && !view.huddle && (aids.keyRing || state.conflictId === view.keyDefender)) {
     const d = state.byId[view.keyDefender];
     if (d) groundEllipse(ctx, cam, d.x, d.y, 1.4, 1.4, null, "rgba(255,214,0,0.9)", 2);
   }
@@ -461,11 +559,27 @@ export function render(ctx, cam, state, view, W, H, now) {
   const all = [...state.defense, ...state.offense].map((p) => ({ p, d: P(cam, p.x, p.y) }));
   all.sort((a, b) => (b.d ? b.d.depth : 0) - (a.d ? a.d.depth : 0));
   const heads = new Map();
+  const sight = new Map();
   for (const { p, d } of all) {
     if (!d) continue;
     let hl = view.hoverId === p.id ? "rgba(255,255,255,0.9)" : null;
     if (aids.readNums && p.side === "D" && state.phase === "live" && p.hipFlipAt && state.t - p.hipFlipAt < 0.45) hl = "rgba(255,150,40,0.95)";
+    let alpha = 1;
+    if (vis && p.pos !== "OL" && p.pos !== "QB") {
+      const sv = seen(vis.v, p.x, p.y);
+      sight.set(p.id, sv);
+      if (p.side === "D" && sv < 0.2) {
+        // Out of sight: where he last saw him, fading.
+        const m = vis.mem.get(p.id);
+        const f = m ? memoryFade(vis.v, m, vis.now) : 0;
+        if (f > 0.02) ghostFigure(ctx, cam, p, m, f * 0.45, now, view.figScale);
+        continue;
+      }
+      alpha = sv >= 1 ? 1 : p.side === "O" ? Math.max(0.55, sv) : 0.3 + sv;
+    }
+    if (alpha < 1) ctx.globalAlpha = alpha;
     const res = figure(ctx, cam, p, p.side === "O" ? OFF : DEF, now, { highlight: hl, figScale: view.figScale });
+    if (alpha < 1) ctx.globalAlpha = 1;
     if (res) heads.set(p.id, res);
   }
   drawBall(ctx, cam, state);
@@ -481,7 +595,7 @@ export function render(ctx, cam, state, view, W, H, now) {
       ctx.arc(q.x, q.y - 8, pulse, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
-      pill(ctx, q.x, q.y + pulse + 18, "Drag your QB to move", "rgba(20,24,32,0.85)");
+      pill(ctx, q.x, q.y - pulse - 22, "Drag your QB to move", "rgba(20,24,32,0.85)");
     }
   }
 
@@ -490,19 +604,27 @@ export function render(ctx, cam, state, view, W, H, now) {
   const labeled = state.offense.filter((p) => heads.has(p.id)).sort((a, b) => heads.get(b.id).foot.y - heads.get(a.id).foot.y);
   for (const p of labeled) {
     const h = heads.get(p.id);
-    if (!h || p.pos === "OL") continue;
+    if (!h || p.pos === "OL" || view.huddle) continue;
     if (p.pos === "QB") continue;
     if (p.routeKey === "block" && !presnap) continue;
-    const isRead = p.readNum && (aids.readNums || presnap);
-    const bg = isRead ? readColor(p.readNum) : "rgba(20,24,32,0.75)";
-    const badge = p.readNum && (aids.readNums || presnap) ? String(p.readNum) : null;
+    // Only the reads get a label; the route name only for the man in focus.
+    if (!p.readNum && view.focusId !== p.id) continue;
+    if (!presnap && !aids.readNums && view.focusId !== p.id) continue;
+    if (state.phase !== "presnap" && state.phase !== "live") continue;
+    const focus = view.focusId === p.id;
+    const bg = p.readNum ? readColor(p.readNum) : "rgba(20,24,32,0.75)";
+    const badge = p.readNum ? String(p.readNum) : null;
     const hot = state.hotId === p.id && presnap ? " \u{1F525}" : "";
-    pill(ctx, h.head.x, h.head.y - 4, `${p.label}${presnap && view.routeNames ? " " + view.routeNames[p.id] : ""}${hot}`, bg, "#fff", badge, null, placed);
+    const sv = sight.has(p.id) ? sight.get(p.id) : 1;
+    if (sv < 1 && !focus) ctx.globalAlpha = 0.6;
+    pill(ctx, h.head.x, h.head.y - 4, `${p.label}${presnap && focus && view.routeNames ? " " + view.routeNames[p.id] : ""}${hot}`, bg, "#fff", badge, null, placed);
+    ctx.globalAlpha = 1;
   }
   if (view.defLabels) {
     for (const d of state.defense) {
       const h = heads.get(d.id);
       if (!h || ((d.pos === "DL" || d.pos === "EDGE") && state.phase !== "dead")) continue;
+      if (sight.has(d.id) && sight.get(d.id) < 0.2) continue;
       ctx.fillStyle = "rgba(255,255,255,0.85)";
       ctx.font = "600 10px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
