@@ -284,7 +284,7 @@ export function horizonRow(cam) {
   return cam.H / 2 + (f[2] / u[2]) * focal;
 }
 
-export function drawSky(ctx, cam, A, t, wind) {
+export function drawSky(ctx, cam, A, t, wind, clouds = true) {
   const W = cam.W;
   const H = cam.H;
   const hz = horizonRow(cam);
@@ -297,7 +297,7 @@ export function drawSky(ctx, cam, A, t, wind) {
   ctx.fillRect(0, 0, W, Math.max(0, Math.min(H, hz + 2)));
   ctx.fillStyle = A.light.structure;
   if (hz < H) ctx.fillRect(0, Math.max(0, hz), W, H - Math.max(0, hz));
-  if (hz > 0) {
+  if (hz > 0 && clouds) {
     const drift = (t * (2 + Math.abs(wind) * 3)) % 512;
     const ch = Math.min(hz * 0.9, 140);
     const cw = (512 * ch) / 96;

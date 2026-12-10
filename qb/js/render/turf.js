@@ -383,10 +383,12 @@ function groundText(ctx, cam, text, x, y, sizeYards, rot, scaleX = 1) {
 
 // Yard lines, hashes, sideline marks, numbers with direction arrows, the
 // try line, and goal and end lines: NFL dimensions. One path for the lines.
-export function drawMarkings(ctx, cam, alpha = 0.92) {
+// `light` drops the sideline ticks and far hashes, for a moving camera on
+// weak devices.
+export function drawMarkings(ctx, cam, alpha = 0.92, light = false) {
   const y0 = Math.max(END_LINE_OWN, cam.y + 1.5);
   const far = cam.y + 130;
-  const hashFar = cam.y + 75;
+  const hashFar = cam.y + (light ? 50 : 75);
   ctx.beginPath();
   const lw = 0.111; // 4 inches
   // The 6-foot white border outside the sidelines and end lines.
@@ -408,6 +410,7 @@ export function drawMarkings(ctx, cam, alpha = 0.92) {
     const b = y + lw / 2;
     quad(ctx, cam, HASH_LEFT - 0.667, a, HASH_LEFT, b);
     quad(ctx, cam, HASH_RIGHT, a, HASH_RIGHT + 0.667, b);
+    if (light) continue;
     quad(ctx, cam, 0.13, a, 0.8, b);
     quad(ctx, cam, FIELD_WIDTH - 0.8, a, FIELD_WIDTH - 0.13, b);
   }

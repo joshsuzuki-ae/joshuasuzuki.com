@@ -320,7 +320,7 @@ const STRIP = [2, 2, 2, 3];
 function paintBackground(ctx, cam, state, view, theme, A, detail, now, W, H, moving = false) {
   const wind = state.weather && state.weather.wind ? state.weather.wind : null;
   if (A) {
-    drawSky(ctx, cam, A.stadium, now, wind ? wind.x : 0);
+    drawSky(ctx, cam, A.stadium, now, wind ? wind.x : 0, !(moving && detail));
     drawStands(ctx, cam, A.stadium, now, cheer.level || 0, detail, moving);
     drawTurf(ctx, cam, A.turf, moving && detail ? 6 : STRIP[detail] || 2);
   } else {
@@ -329,12 +329,8 @@ function paintBackground(ctx, cam, state, view, theme, A, detail, now, W, H, mov
     ctx.fillRect(0, 0, W, H);
     groundPoly(ctx, cam, [[TEX_X0, TEX_Y0], [TEX_X1, TEX_Y0], [TEX_X1, TEX_Y1], [TEX_X0, TEX_Y1]], "#3d7f37");
   }
-  drawMarkings(ctx, cam, theme.weather === "snow" ? 0.8 : 0.92);
+  drawMarkings(ctx, cam, theme.weather === "snow" ? 0.8 : 0.92, moving && detail >= 2);
   drawVirtualLines(ctx, cam, state.los, state.los + state.togo);
-  if (state.phase === "presnap" && !view.replay) {
-    const dd = state.los + state.togo >= GOAL_OPP ? "Goal" : Math.max(1, Math.round(state.togo));
-    drawDownBox(ctx, cam, `${downLabel(state.down)} & ${dd}`, state.ballX > FIELD_WIDTH / 2 ? 8.5 : FIELD_WIDTH - 8.5, state.los - 2.2);
-  }
   drawStandShadow(ctx, cam, theme);
   if (A) {
     drawSidelines(ctx, cam, A.stadium, A.sprites, state, theme);
@@ -348,7 +344,7 @@ const bg = { canvas: null, cam: null, key: "" };
 const CAM_KEYS = ["x", "y", "z", "ly", "lz", "fov"];
 function drawBackground(ctx, cam, state, view, theme, A, detail, now, W, H) {
   const cheering = (cheer.level || 0) > 0.25 ? Math.floor(now * 7) % 2 : -1;
-  const key = `${theme.key}|${!!A}|${A ? A.turf.levels[0].width : 0}|${W}|${H}|${ctx.canvas.width}|${detail}|${state.los}|${state.togo}|${state.down}|${state.ballX}|${state.phase === "presnap" && !view.replay}|${cheering}`;
+  const key = `${theme.key}|${!!A}|${A ? A.turf.levels[0].width : 0}|${W}|${H}|${ctx.canvas.width}|${detail}|${state.los}|${state.togo}|${state.down}|${state.ballX}|${cheering}`;
   const still = bg.cam && bg.key === key && CAM_KEYS.every((k) => Math.abs(cam[k] - bg.cam[k]) < (k === "fov" ? 0.02 : 0.012));
   if (still && bg.canvas && bg.valid) {
     ctx.drawImage(bg.canvas, 0, 0, W, H);
@@ -406,6 +402,10 @@ export function render(ctx, cam, state, view, W, H, now) {
   const wind = state.weather && state.weather.wind ? state.weather.wind : null;
   drawBackground(ctx, cam, state, view, theme, A, detail, now, W, H);
   if (A) drawWindBlown(ctx, cam, theme, now, wind);
+  if (state.phase === "presnap" && !view.replay) {
+    const dd = state.los + state.togo >= GOAL_OPP ? "Goal" : Math.max(1, Math.round(state.togo));
+    drawDownBox(ctx, cam, `${downLabel(state.down)} & ${dd}`, state.ballX > FIELD_WIDTH / 2 ? 8.5 : FIELD_WIDTH - 8.5, state.los - 2.2);
+  }
   const presnap = state.phase === "presnap";
   const aids = view.aids;
   const sc = sceneFor(state, now, view.replay);
@@ -501,7 +501,7 @@ export function render(ctx, cam, state, view, W, H, now) {
 
   // Players, officials and ball, far to near.
   // The deep sideline officials sit out on the lowest quality.
-  const bodies = [...state.defense, ...state.offense, ...(detail >= 3 ? sc.officials.slice(0, 3) : sc.officials)];
+  const bodies = [...state.defense, ...state.offense, ...(detail >= 3 ? sc.officials.slice(0, 1) : sc.officials)];
   drawShadows(ctx, cam, vis ? bodies.filter((p) => p.side !== "D" || seen(vis.v, p.x, p.y) >= 0.2) : bodies, shadowsFor(theme), view.figScale);
   const all = bodies.map((p) => ({ p, d: P(cam, p.x, p.y) }));
   all.sort((a, b) => (b.d ? b.d.depth : 0) - (a.d ? a.d.depth : 0));
