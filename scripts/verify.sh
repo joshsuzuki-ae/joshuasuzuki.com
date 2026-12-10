@@ -51,6 +51,7 @@ node --test scripts/fantasy-football-trade.test.js
 node scripts/sunset-score-engine.test.js
 node scripts/site-security.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-audio.test.js
 
 echo "==> ESPN connector"
 npm run check --prefix extensions/rosterlab-espn

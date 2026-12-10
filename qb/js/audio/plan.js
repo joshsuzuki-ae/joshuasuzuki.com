@@ -1,0 +1,99 @@
+// Pure planning for the game audio: call timing, crowd levels and crowd
+// reactions. No Web Audio here, so it runs (and is tested) in Node.
+import { callClipGroups, callParts, callWords } from "./lexicon.js";
+
+// Helmet radio timing, in seconds.
+export const RADIO = {
+  openLead: 0.2, // squelch opens, then the coach keys in
+  wordGap: 0.025, // between words inside one part of the call
+  partGap: 0.11, // between parts ("Gun Trips Right," "Sixty Ram,")
+  partJitter: 0.05, // a coach doesn't read like a metronome
+  closeLag: 0.1, // after the last word, before the squelch closes
+  closeDur: 0.22,
+};
+
+// The coach's call as a timed schedule. `has(id)` and `dur(id)` come from the
+// manifest; `rand` makes the jitter repeatable. The returned duration runs
+// from the squelch opening to it closing: pace the call phase by it.
+export function planCall(call, { has, dur }, opts = {}, rand = Math.random) {
+  const { groups, missing } = callClipGroups(call, has, opts);
+  const segments = [];
+  let t = RADIO.openLead;
+  groups.forEach((g, gi) => {
+    g.forEach((id, wi) => {
+      segments.push({ id, at: round(t), dur: dur(id) });
+      t += dur(id);
+      const downTogo = id.startsWith("c.down.");
+      if (wi < g.length - 1) t += downTogo ? 0 : RADIO.wordGap;
+    });
+    if (gi < groups.length - 1) t += RADIO.partGap + rand() * RADIO.partJitter;
+  });
+  const closeAt = round(t + RADIO.closeLag);
+  return { segments, closeAt, duration: round(closeAt + RADIO.closeDur), missing };
+}
+
+// Before the manifest has loaded: a fair guess from the word count.
+export function estimateCallDuration(call, opts = {}) {
+  const words = callParts(call).reduce((n, p) => n + callWords(p).length, 0) + (opts.down ? 3 : 0);
+  return round(RADIO.openLead + words * 0.42 + RADIO.closeLag + RADIO.closeDur);
+}
+
+const round = (x) => Math.round(x * 1000) / 1000;
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+// Crowd levels for the situation. Most of the building roots for the home
+// team: loud when the defense is home and it's a big down, quiet while the
+// home offense is at the line.
+//   phase: "huddle" (call is coming in), "line", "live", "dead"
+//   noise: the difficulty's crowd-noise knob, 0..1 (scales the road crowd)
+export function crowdTarget(s = {}) {
+  const { down = 1, togo = 10, offenseHome = false, phase = "huddle", redZone = false, lateClose = false, noise = 1 } = s;
+  const big = (down >= 3 ? (down === 4 ? 0.5 : 0.35) : down === 2 && togo >= 8 ? 0.08 : 0) + (redZone ? 0.1 : 0) + (lateClose ? 0.12 : 0);
+  let roar;
+  let chant = 0;
+  if (offenseHome) {
+    roar = { huddle: 0.12 + big * 0.5, line: 0.02, live: 0.45, dead: 0.15 }[phase] ?? 0.12;
+  } else {
+    const n = 0.35 + 0.65 * clamp01(noise);
+    roar = ({ huddle: 0.25 + big, line: 0.45 + big * 1.2, live: 0.6 + big * 0.5, dead: 0.25 }[phase] ?? 0.25) * n;
+    if (phase === "huddle" && down >= 3) chant = clamp01(0.45 + big) * n;
+  }
+  return {
+    murmur: offenseHome && phase === "line" ? 0.35 : 0.6,
+    roar: clamp01(roar),
+    chant: clamp01(chant),
+  };
+}
+
+// What the crowd does after a play. `kind`: td, bigPlay, firstDown, complete,
+// incomplete, sack, int, fumble, penaltyOffense, penaltyDefense.
+// Returns one-shots ({ clip, gain, delay }) and a level the roar bed should
+// swell to before it settles back.
+export function crowdReaction(kind, s = {}) {
+  const home = !!s.offenseHome;
+  const big3 = (s.down || 1) >= 3;
+  const cheer = (clip, gain = 1, delay = 0) => ({ clip, gain, delay });
+  switch (kind) {
+    case "td":
+      return home ? { shots: [cheer("react.td", 1)], swell: 1 } : { shots: [cheer("react.groan", 0.9), cheer("react.boo", 0.35, 1.6)], swell: 0.1 };
+    case "bigPlay":
+      return home ? { shots: [cheer("react.big", 0.9)], swell: 0.8 } : { shots: [cheer("react.ooh", 0.7)], swell: 0.15 };
+    case "firstDown":
+      return home ? { shots: [cheer("react.applause", 0.7)], swell: 0.5 } : { shots: [], swell: 0.2 };
+    case "complete":
+      return home ? { shots: [cheer("react.applause", 0.4)], swell: 0.35 } : { shots: [], swell: 0.2 };
+    case "incomplete":
+      return home ? { shots: [cheer("react.ooh", 0.5)], swell: 0.2 } : { shots: [cheer(big3 ? "react.big" : "react.applause", big3 ? 0.8 : 0.5)], swell: big3 ? 0.7 : 0.4 };
+    case "sack":
+      return home ? { shots: [cheer("react.groan", 0.8)], swell: 0.15 } : { shots: [cheer("react.big", 1)], swell: 0.9 };
+    case "int":
+    case "fumble":
+      return home ? { shots: [cheer("react.groan", 1), cheer("react.boo", 0.6, 1.2)], swell: 0.2 } : { shots: [cheer("react.td", 0.9)], swell: 1 };
+    case "penaltyOffense":
+      return home ? { shots: [cheer("react.boo", 0.5)], swell: 0.2 } : { shots: [cheer("react.applause", 0.7)], swell: 0.5 };
+    case "penaltyDefense":
+      return home ? { shots: [cheer("react.applause", 0.6)], swell: 0.4 } : { shots: [cheer("react.boo", 0.7)], swell: 0.3 };
+    default:
+      return { shots: [], swell: 0 };
+  }
+}
