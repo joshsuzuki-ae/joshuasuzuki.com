@@ -1626,6 +1626,11 @@ function showMenu() {
     { "aria-label": "Play clock", onchange: (e) => ((prefs.fastClock = e.target.value === "fast"), savePrefs()) },
     [["real", "Play clock: 40 s"], ["fast", "Play clock: 25 s (harder)"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.fastClock ? "fast" : "real") === v }))
   );
+  const visionSel = h(
+    "select",
+    { "aria-label": "QB vision", onchange: (e) => ((prefs.vision = e.target.value === "on"), savePrefs()) },
+    [["on", "Vision: the QB's eyes"], ["off", "Vision: whole field"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.vision === false ? "off" : "on") === v }))
+  );
   const termSel = h(
     "select",
     { "aria-label": "Play-call language", onchange: (e) => ((prefs.terminology = e.target.value), savePrefs()) },
@@ -1658,7 +1663,7 @@ function showMenu() {
         "details",
         { class: "fold" },
         h("summary", { text: "Settings: huddle style and play-call language" }),
-        h("div", { class: "row" }, huddleSel, termSel, clockSel),
+        h("div", { class: "row" }, huddleSel, termSel, clockSel, visionSel),
         h("p", { class: "sub", text: "Recall makes you relay the call word by word; mistakes bust an assignment. Calls can be West Coast sentences, Coryell route numbers or Air Raid one-word concepts." })
       ),
       app.game ? h("div", { class: "cta" }, btn("Back to the game", ["Esc"], () => closeOverlay(), "ghost")) : null
