@@ -127,7 +127,11 @@ export function createGame(mode, knobs, options = {}) {
     over: false,
     options,
   };
-  if (mode === "daily") {
+  if (mode === "daily" && options.prebuilt) {
+    game.total = 5;
+    game.scenarios = options.prebuilt.scenarios;
+    game.weather = options.prebuilt.weather;
+  } else if (mode === "daily") {
     game.total = 5;
     game.scenarios = [];
     const quarters = ["Q1", "Q2", "Q3", "Q4"];
@@ -174,7 +178,7 @@ export function nextScenario(game) {
   const opts = {};
   if (game.mode === "practice" && game.options.practice) Object.assign(opts, game.options.practice);
   const sc = buildScenario(game.rng, sit, game.knobs, opts);
-  if (game.options.analyze !== false) sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 4 });
+  if (game.options.analyze !== false && !game.options.asyncAnalyze) sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 4 });
   return sc;
 }
 

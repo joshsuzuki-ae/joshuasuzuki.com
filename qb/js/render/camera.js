@@ -69,7 +69,7 @@ export function cameraGoal(cam, state, aspect) {
   let back = need * Math.cos(elev) * reach;
   let height = need * Math.sin(elev) * reach;
   let fx = CENTER_X + (state.ballX - CENTER_X) * 0.25;
-  let look = los + (narrow ? 9 : 13);
+  let look = los + (narrow ? 12 : 13);
   if (state.phase === "air" && state.ball && state.ball.target) {
     const deep = state.ball.target.y - los;
     if (deep > 18) {

@@ -9,7 +9,7 @@ const OFF = { jersey: "#f3f2ee", trim: "#f54e00", helmet: "#f6f5f0", stripe: "#f
 const DEF = { jersey: "#1c2c4c", trim: "#c9a227", helmet: "#1c2c4c", stripe: "#c9a227", pants: "#c9c2a8", skin: "#6b4b36" };
 
 const crowdRng = createRng(7);
-const CROWD = Array.from({ length: 900 }, () => ({ side: crowdRng.chance(0.5) ? -1 : 1, d: crowdRng.range(0, 1), y: crowdRng.range(-40, 150), hue: crowdRng.pick(["#d8d3c6", "#3b4a6b", "#f54e00", "#9aa3b5", "#1c2c4c", "#e8e2cf", "#5b6b8c"]), ph: crowdRng.range(0, 6.28) }));
+const CROWD_RAW = Array.from({ length: 900 }, () => ({ side: crowdRng.chance(0.5) ? -1 : 1, d: crowdRng.range(0, 1), y: crowdRng.range(-40, 150), hue: crowdRng.pick(["#d8d3c6", "#3b4a6b", "#f54e00", "#9aa3b5", "#1c2c4c", "#e8e2cf", "#5b6b8c"]), ph: crowdRng.range(0, 6.28) }));
 
 function P(cam, x, y, z = 0) {
   return project(cam, x, y, z);
@@ -38,7 +38,8 @@ function groundPoly(ctx, cam, pts, fill, stroke, lw) {
 }
 
 // A painted line as a quad on the turf, so its width foreshortens correctly.
-function groundLine(ctx, cam, x1, y1, x2, y2, color, widthYards) {
+// With `batch`, the quad is added to the current path for one fill later.
+function groundLine(ctx, cam, x1, y1, x2, y2, color, widthYards, batch = false) {
   const minY = cam.y + 1.5;
   if (y1 < minY && y2 < minY) return;
   if (y1 < minY) {
@@ -54,6 +55,14 @@ function groundLine(ctx, cam, x1, y1, x2, y2, color, widthYards) {
   const ny = ((x2 - x1) / l) * widthYards * 0.5;
   const pts = [P(cam, x1 + nx, y1 + ny), P(cam, x2 + nx, y2 + ny), P(cam, x2 - nx, y2 - ny), P(cam, x1 - nx, y1 - ny)];
   if (pts.some((p) => !p)) return;
+  if (batch) {
+    ctx.moveTo(pts[0].x, pts[0].y);
+    ctx.lineTo(pts[1].x, pts[1].y);
+    ctx.lineTo(pts[2].x, pts[2].y);
+    ctx.lineTo(pts[3].x, pts[3].y);
+    ctx.closePath();
+    return;
+  }
   ctx.fillStyle = color;
   ctx.beginPath();
   pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
@@ -120,19 +129,23 @@ function groundText(ctx, cam, text, x, y, sizeYards, rot, color) {
   const k = sizeYards / 20;
   ctx.setTransform((bx.x - o.x) * k, (bx.y - o.y) * k, -(ux.x - o.x) * k, -(ux.y - o.y) * k, o.x, o.y);
   ctx.fillStyle = color;
-  ctx.font = "700 20px Geist, system-ui, sans-serif";
+  ctx.font = "700 20px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
   ctx.fillText(text, 0, 0);
   ctx.restore();
 }
 
-function drawStadium(ctx, cam, W, H, t) {
-  const g = ctx.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, "#0b1220");
-  g.addColorStop(0.45, "#16213a");
-  g.addColorStop(1, "#0d1526");
-  ctx.fillStyle = g;
+let skyCache = { H: 0, g: null };
+function drawStadium(ctx, cam, W, H, t, crowdCount) {
+  if (skyCache.H !== H || skyCache.ctx !== ctx) {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, "#0b1220");
+    g.addColorStop(0.45, "#16213a");
+    g.addColorStop(1, "#0d1526");
+    skyCache = { H, g, ctx };
+  }
+  ctx.fillStyle = skyCache.g;
   ctx.fillRect(0, 0, W, H);
   // Stands rise away from both sidelines.
   const y0 = cam.y + 2;
@@ -154,14 +167,19 @@ function drawStadium(ctx, cam, W, H, t) {
       ctx.fill();
     }
   }
-  for (const c of CROWD) {
+  let hue = null;
+  for (let i = 0; i < crowdCount; i++) {
+    const c = CROWD[i];
     const y = c.y;
     if (y < cam.y + 3 || y > cam.y + 140) continue;
     const x = c.side < 0 ? -6 - c.d * 22 : FIELD_WIDTH + 6 + c.d * 22;
     const z = c.d * 14 + 0.6 + Math.max(0, Math.sin(t * 6 + c.ph)) * 0.12 * (cheer.level || 0);
     const p = P(cam, x, y, z);
     if (!p || p.x < -10 || p.x > W + 10) continue;
-    ctx.fillStyle = c.hue;
+    if (c.hue !== hue) {
+      hue = c.hue;
+      ctx.fillStyle = hue;
+    }
     const s = Math.max(1, p.scale * 0.45);
     ctx.fillRect(p.x - s / 2, p.y - s, s, s * 1.2);
   }
@@ -190,25 +208,33 @@ function drawField(ctx, cam, state) {
     groundPoly(ctx, cam, [[0, Math.max(a, minY)], [FIELD_WIDTH, Math.max(a, minY)], [FIELD_WIDTH, b], [0, b]], "#1d3f6e");
     if (label === BRAND.endZone) groundText(ctx, cam, label, FIELD_WIDTH / 2, GOAL_OPP + 3.2, 5.5, 0, "rgba(255,255,255,0.85)");
   }
-  const white = "rgba(255,255,255,0.92)";
-  groundLine(ctx, cam, 0, minY, 0, END_LINE_OPP, white, 0.22);
-  groundLine(ctx, cam, FIELD_WIDTH, minY, FIELD_WIDTH, END_LINE_OPP, white, 0.22);
+  // Every white line in one path and one fill. Hash marks fade out of sight
+  // past ~70 yards, so they're culled there.
+  const lineMax = Math.min(maxY, cam.y + 115);
+  const hashMax = Math.min(maxY, cam.y + 70);
+  ctx.beginPath();
+  groundLine(ctx, cam, 0, minY, 0, Math.min(END_LINE_OPP, lineMax), null, 0.22, true);
+  groundLine(ctx, cam, FIELD_WIDTH, minY, FIELD_WIDTH, Math.min(END_LINE_OPP, lineMax), null, 0.22, true);
   for (let y = 0; y <= 100; y += 5) {
-    if (y < minY || y > maxY) continue;
-    groundLine(ctx, cam, 0, y, FIELD_WIDTH, y, white, y % 50 === 0 ? 0.2 : 0.12);
-    if (y % 10 === 0 && y > 0 && y < 100) {
-      const n = String(y <= 50 ? y : 100 - y);
-      groundText(ctx, cam, n, 12 - 0.6, y, 2.1, -Math.PI / 2, "rgba(255,255,255,0.88)");
-      groundText(ctx, cam, n, FIELD_WIDTH - 12 + 0.6, y, 2.1, Math.PI / 2, "rgba(255,255,255,0.88)");
-    }
+    if (y < minY || y > lineMax) continue;
+    groundLine(ctx, cam, 0, y, FIELD_WIDTH, y, null, y % 50 === 0 ? 0.2 : 0.12, true);
   }
-  for (let y = 1; y < 100; y++) {
-    if (y % 5 === 0 || y < minY || y > maxY) continue;
-    for (const hx of [HASH_LEFT, HASH_RIGHT]) groundLine(ctx, cam, hx - 0.33, y, hx + 0.33, y, "rgba(255,255,255,0.75)", 0.1);
-    groundLine(ctx, cam, 0.2, y, 0.9, y, "rgba(255,255,255,0.6)", 0.1);
-    groundLine(ctx, cam, FIELD_WIDTH - 0.9, y, FIELD_WIDTH - 0.2, y, "rgba(255,255,255,0.6)", 0.1);
+  for (let y = Math.max(1, Math.ceil(minY)); y < Math.min(100, hashMax); y++) {
+    if (y % 5 === 0) continue;
+    groundLine(ctx, cam, HASH_LEFT - 0.33, y, HASH_LEFT + 0.33, y, null, 0.1, true);
+    groundLine(ctx, cam, HASH_RIGHT - 0.33, y, HASH_RIGHT + 0.33, y, null, 0.1, true);
+    groundLine(ctx, cam, 0.2, y, 0.9, y, null, 0.1, true);
+    groundLine(ctx, cam, FIELD_WIDTH - 0.9, y, FIELD_WIDTH - 0.2, y, null, 0.1, true);
   }
-  groundLine(ctx, cam, 0, END_LINE_OPP, FIELD_WIDTH, END_LINE_OPP, white, 0.2);
+  if (END_LINE_OPP <= lineMax) groundLine(ctx, cam, 0, END_LINE_OPP, FIELD_WIDTH, END_LINE_OPP, null, 0.2, true);
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  ctx.fill();
+  for (let y = 10; y < 100; y += 10) {
+    if (y < minY || y > lineMax) continue;
+    const n = String(y <= 50 ? y : 100 - y);
+    groundText(ctx, cam, n, 12 - 0.6, y, 2.1, -Math.PI / 2, "rgba(255,255,255,0.88)");
+    groundText(ctx, cam, n, FIELD_WIDTH - 12 + 0.6, y, 2.1, Math.PI / 2, "rgba(255,255,255,0.88)");
+  }
   // Line of scrimmage and line to gain.
   const los = state.los;
   groundLine(ctx, cam, 0, los, FIELD_WIDTH, los, "rgba(80,150,255,0.95)", 0.22);
@@ -274,7 +300,7 @@ function figure(ctx, cam, p, colors, t, opts) {
   // Number on the back when facing away
   if (s > 9 && p.num && Math.cos(rel) > 0.3) {
     ctx.fillStyle = colors.trim;
-    ctx.font = `700 ${Math.round(s * 0.34)}px Geist, system-ui, sans-serif`;
+    ctx.font = `700 ${Math.round(s * 0.34)}px system-ui, -apple-system, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(String(p.num), foot.x, (shoulder + hip) / 2 + s * 0.04);
@@ -311,12 +337,25 @@ function figure(ctx, cam, p, colors, t, opts) {
   return { head: { x: head.x, y: head.y - hr * 0.4 }, foot, s };
 }
 
-function pill(ctx, x, y, text, bg, fg = "#fff", badge, badgeBg) {
-  ctx.font = "600 12px Geist, system-ui, sans-serif";
+// Label pills; `placed` collects drawn boxes so overlapping labels stack.
+function pill(ctx, x, y, text, bg, fg = "#fff", badge, badgeBg, placed) {
+  ctx.font = "700 12px system-ui, -apple-system, sans-serif";
   const tw = ctx.measureText(text).width;
   const bw = badge ? 16 : 0;
   const w = tw + 14 + bw;
-  const h = 19;
+  const h = 20;
+  if (placed) {
+    for (let tries = 0; tries < 4; tries++) {
+      const hit = placed.find((b) => x - w / 2 < b.x2 && x + w / 2 > b.x1 && y - h < b.y2 && y > b.y1);
+      if (!hit) break;
+      y = hit.y1 - 2;
+    }
+    placed.push({ x1: x - w / 2, x2: x + w / 2, y1: y - h, y2: y });
+  }
+  ctx.fillStyle = "rgba(0,0,0,0.35)";
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - h + 1.5, w, h, 10);
+  ctx.fill();
   ctx.fillStyle = bg;
   ctx.beginPath();
   ctx.roundRect(x - w / 2, y - h, w, h, 9);
@@ -327,13 +366,13 @@ function pill(ctx, x, y, text, bg, fg = "#fff", badge, badgeBg) {
     ctx.arc(x - w / 2 + 10, y - h / 2, 7, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = fg;
-    ctx.font = "700 10px Geist, system-ui, sans-serif";
+    ctx.font = "800 10px system-ui, -apple-system, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(badge, x - w / 2 + 10, y - h / 2 + 0.5);
   }
   ctx.fillStyle = fg;
-  ctx.font = "600 12px Geist, system-ui, sans-serif";
+  ctx.font = "700 12px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, x + bw / 2, y - h / 2 + 0.5);
@@ -345,7 +384,7 @@ export function readColor(n) {
 
 export function render(ctx, cam, state, view, W, H, now) {
   updateBasis(cam, W, H);
-  drawStadium(ctx, cam, W, H, now);
+  drawStadium(ctx, cam, W, H, now, view.crowd ?? 900);
   drawField(ctx, cam, state);
   const presnap = state.phase === "presnap";
   const aids = view.aids;
@@ -430,8 +469,10 @@ export function render(ctx, cam, state, view, W, H, now) {
   }
   drawBall(ctx, cam, state);
 
-  // Labels above heads.
-  for (const p of state.offense) {
+  // Labels above heads, nearest first so the closest players keep their spot.
+  const placed = [];
+  const labeled = state.offense.filter((p) => heads.has(p.id)).sort((a, b) => heads.get(b.id).foot.y - heads.get(a.id).foot.y);
+  for (const p of labeled) {
     const h = heads.get(p.id);
     if (!h || p.pos === "OL") continue;
     if (p.pos === "QB") continue;
@@ -440,14 +481,14 @@ export function render(ctx, cam, state, view, W, H, now) {
     const bg = isRead ? readColor(p.readNum) : "rgba(20,24,32,0.75)";
     const badge = p.readNum && (aids.readNums || presnap) ? String(p.readNum) : null;
     const hot = state.hotId === p.id && presnap ? " \u{1F525}" : "";
-    pill(ctx, h.head.x, h.head.y - 4, `${p.label}${presnap && view.routeNames ? " " + view.routeNames[p.id] : ""}${hot}`, bg, "#fff", badge);
+    pill(ctx, h.head.x, h.head.y - 4, `${p.label}${presnap && view.routeNames ? " " + view.routeNames[p.id] : ""}${hot}`, bg, "#fff", badge, null, placed);
   }
   if (view.defLabels) {
     for (const d of state.defense) {
       const h = heads.get(d.id);
-      if (!h) continue;
+      if (!h || ((d.pos === "DL" || d.pos === "EDGE") && state.phase !== "dead")) continue;
       ctx.fillStyle = "rgba(255,255,255,0.85)";
-      ctx.font = "600 10px Geist, system-ui, sans-serif";
+      ctx.font = "600 10px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText(shortRole(d.role), h.head.x, h.head.y - 6);
     }
@@ -458,7 +499,7 @@ export function render(ctx, cam, state, view, W, H, now) {
     ctx.fillStyle = "rgba(5,10,20,0.55)";
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = "rgba(255,255,255,0.8)";
-    ctx.font = "600 15px Geist, system-ui, sans-serif";
+    ctx.font = "600 15px system-ui, -apple-system, sans-serif";
     ctx.textAlign = "center";
     ctx.fillText("Back to the defense: selling the fake", W / 2, H * 0.3);
   }
@@ -468,6 +509,10 @@ export function render(ctx, cam, state, view, W, H, now) {
 }
 
 const FLAKES = Array.from({ length: 220 }, (_, i) => ({ a: (i * 0.618034) % 1, b: (i * 0.41421356) % 1, s: 0.6 + ((i * 7) % 10) / 10 }));
+
+// Grouped by color in chunks so a shorter prefix is still an even spread.
+const CROWD = [];
+for (let i = 0; i < CROWD_RAW.length; i += 150) CROWD.push(...CROWD_RAW.slice(i, i + 150).sort((a, b) => (a.hue < b.hue ? -1 : 1)));
 
 // Rain streaks or snowflakes in screen space; the wind leans them.
 function drawWeather(ctx, w, W, H, t) {
@@ -507,7 +552,7 @@ function drawTele(ctx, cam, marks) {
     if (!m.label) continue;
     const p = P(cam, m.x, m.y, 2.6);
     if (!p) continue;
-    ctx.font = "700 13px Geist, system-ui, sans-serif";
+    ctx.font = "700 13px system-ui, -apple-system, sans-serif";
     const w = ctx.measureText(m.label).width + 14;
     ctx.fillStyle = m.color;
     ctx.beginPath();
