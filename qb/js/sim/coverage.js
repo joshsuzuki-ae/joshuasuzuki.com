@@ -97,6 +97,7 @@ function zoneCover(state, d, dt, z) {
     if (!inZone(z, los, pr.x, pr.y, z.kind === "deep" ? 2 : 1.5) && !inZone(z, los, r.x, r.y, 0.5)) continue;
     let sc = threatScore(z, los, r, d) + d.ai.bias * (r.id.charCodeAt(r.id.length - 1) % 3);
     if (z.flat && r.y - los < 6) sc += 8;
+    if (z.seamFlat && r.y - los > 5 && r.vy > 3 && Math.abs(r.x - z.lx) < 6) sc += 12;
     if (z.flatCurl) {
       const inFlat = r.y - los < 5 && Math.abs(r.x - state.ballX) > 8;
       sc += inFlat ? 4 + d.ai.expand * 8 : 6;
@@ -113,7 +114,18 @@ function zoneCover(state, d, dt, z) {
     d.faceTarget = { x: qb.x, y: qb.y };
     if (z.quarter === "inside") best = quarterInsideRead(state, d, z) || best;
     if (z.quarter === "outside") {
-      const one = outsideMost(state, d.x < state.ballX ? -1 : 1);
+      const side = d.x < state.ballX ? -1 : 1;
+      const one = outsideMost(state, side);
+      if (z.palms) {
+        // Two-read corner: #2 out to the flat fast means drive on him.
+        const two = secondFrom(state, side);
+        if (two && two.y - los < 6 && Math.abs(two.vx) > 3 && Math.sign(two.vx) === side && state.t < 1.8) {
+          d.faceTarget = { x: qb.x, y: qb.y };
+          const pr = project(two, 0.3);
+          steer(d, pr.x, pr.y, dt, { arrive: false });
+          return;
+        }
+      }
       if (one && one.y - los > 7 && one.vy > 2) best = one;
     }
     if (best) {
@@ -136,6 +148,10 @@ function zoneCover(state, d, dt, z) {
         // Cover 2 corner: squat, then sink under a vertical #1 to the hole.
         tx = pr.x;
         ty = Math.min(pr.y - 1.2, los + 12);
+      } else if (z.seamFlat && best.vy > 3 && best.y - los > 5 && best.y - los < 16) {
+        // Match: carry the vertical, staying on his inside hip.
+        tx = pr.x + (pr.x < state.ballX ? 0.9 : -0.9);
+        ty = pr.y - 0.4;
       } else if (z.robber) {
         tx = pr.x;
         ty = clamp(pr.y, los + 7, los + 13);
@@ -162,6 +178,11 @@ function zoneCover(state, d, dt, z) {
   }
   const far = Math.hypot(tx - d.x, ty - d.y) > 4;
   steer(d, tx, ty, dt, { speedFrac: far ? 1 : 0.85 });
+}
+
+function secondFrom(state, side) {
+  const mine = state.receivers.filter((r) => (r.x < state.ballX ? -1 : 1) === side && r.status !== "blocking").sort((a, b) => Math.abs(b.x - state.ballX) - Math.abs(a.x - state.ballX));
+  return mine[1] || null;
 }
 
 function outsideMost(state, side) {

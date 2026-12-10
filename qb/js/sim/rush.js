@@ -94,6 +94,33 @@ export function initRush(state, rng) {
     r.rush = { blockerId: bid, engaged: false, engagedT: 0, winT, phase: b ? "approach" : "free", edge: r.x < lo - 0.5 || r.x > hi + 0.5, side: r.x < state.ballX ? -1 : 1, freeAt: b ? null : 0 };
     if (b) b.block = { rusherId: r.id, engaged: false };
   }
+  // T-E twist: the tackle crashes out, the end loops inside behind him. The
+  // line passes it off most of the time; when it doesn't, the looper is free.
+  if (state.stunt) {
+    const side = state.stunt.side;
+    const end = rushers.find((r) => r.pos === "EDGE" && Math.sign(r.x - state.ballX) === side);
+    const tackle = rushers.find((r) => r.pos === "DL" && Math.sign(r.x - state.ballX) === side);
+    if (end && tackle) {
+      tackle.rush.crash = { x: end.x - side * 0.4, until: 0.55 };
+      end.rush.loop = { x: state.ballX + side * 0.8, delay: 0.5 };
+      const passed = rng.chance(state.knobs.stuntPickup ?? 0.65);
+      state.stunt.passed = passed;
+      const eb = end.rush.blockerId;
+      const tb = tackle.rush.blockerId;
+      if (passed) {
+        end.rush.blockerId = tb;
+        tackle.rush.blockerId = eb;
+        if (tb) state.byId[tb].block.rusherId = end.id;
+        if (eb) state.byId[eb].block.rusherId = tackle.id;
+      } else {
+        end.rush.blockerId = null;
+        end.rush.phase = "free";
+        if (eb) state.byId[eb].block.rusherId = tackle.id;
+        if (tb) state.byId[tb].block = { rusherId: null, help: true };
+        tackle.rush.blockerId = eb;
+      }
+    }
+  }
   for (const id of prot.spare) {
     const b = state.byId[id];
     b.block = { rusherId: null, help: true };
@@ -127,6 +154,19 @@ function rushAim(state, r) {
 export function rushStep(state, r, dt) {
   const rs = r.rush;
   const qb = state.qb;
+  if (rs.crash && state.t < rs.crash.until) {
+    steer(r, rs.crash.x, state.los - 0.6, dt, { arrive: false });
+    return;
+  }
+  if (rs.loop && state.t < rs.loop.delay) {
+    // Loop: two steps upfield, then underneath and inside.
+    steer(r, r.x, state.los + 0.2, dt, { speedFrac: 0.6 });
+    return;
+  }
+  if (rs.loop && state.t < rs.loop.delay + 0.5) {
+    steer(r, rs.loop.x, state.los - 1.2, dt, { arrive: false });
+    if (rs.phase !== "free") return;
+  }
   const b = rs.blockerId ? state.byId[rs.blockerId] : null;
   const collapse = state.pocketCollapse;
   if (rs.phase === "free" || !b) {

@@ -9,6 +9,10 @@ import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis }
 import { render, cheer } from "./render/renderer.js";
 import { h, kbd, clear } from "./ui/dom.js";
 import { callCard, readsCard, keysCard, resultCard, receiverButtons, situationLine, fmtClock, routeName } from "./ui/panels.js";
+import { createAudio } from "./ui/audio.js";
+import { FAMILY_NAMES, shellLabel } from "./sim/defense.js";
+
+const audio = createAudio();
 
 const $ = (sel) => document.querySelector(sel);
 const canvas = $("[data-canvas]");
@@ -26,6 +30,7 @@ const rhythm = $("[data-rhythm]");
 const rhythmTrack = $("[data-rhythm-track]");
 const rhythmNow = $("[data-rhythm-now]");
 const dots = $("[data-dots]");
+const tapeCaption = $("[data-tape]");
 
 const STORE = "qb-dimes:v1";
 const prefs = loadPrefs();
@@ -115,6 +120,9 @@ function nextSnap({ huddle = true } = {}) {
   app.lastEntry = null;
   app.routeCache = null;
   hudCenter.hidden = true;
+  tapeCaption.hidden = true;
+  app.beatIdx = 0;
+  audio.situation(app.scenario.down, app.game.mode === "twoMinute" && app.game.drive.clock < 40);
   easeCamera(app.cam, cameraGoal(app.cam, app.state, app.W / app.H), 0, true);
   refreshAll();
 }
@@ -123,6 +131,12 @@ function finishSnap() {
   const entry = recordSnap(app.game, app.scenario, app.state);
   app.lastEntry = entry;
   const g = entry.grade;
+  const rk = app.state.result.kind;
+  audio.whistle();
+  if (app.state.result.td) audio.roar(1);
+  else if (rk === "int" || (rk === "sack" && app.state.result.turnover)) audio.groan();
+  else if (rk === "sack") audio.hit();
+  else if (rk === "complete" && entry.result.yards >= 15) audio.roar(0.5);
   cheer.level = app.state.result.td ? 1 : entry.result.kind === "complete" && entry.result.yards > 15 ? 0.6 : 0.1;
   const big = app.state.result.td ? "Touchdown" : g.label === "Dime" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : null;
   if (big) {
@@ -211,6 +225,7 @@ function refreshActions() {
     actions.append(btn("Motion", ["M"], () => act({ type: "motion" }), s.motion ? "on" : "", !s.motionMan || !!s.motion));
     actions.append(btn(`Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
     actions.append(btn("Hard count", ["H"], () => act({ type: "hardCount" })));
+    actions.append(btn("Max protect", ["P"], () => act({ type: "maxProtect" }), s.maxProtect ? "on" : ""));
     for (const [v, label] of [["1", "1-high"], ["2", "2-high"], ["0", "0"]]) actions.append(btn(label, [v], () => act({ type: "shell", value: v }), s.shellTag === v ? "on" : ""));
     if (app.game.mode === "twoMinute") actions.append(btn("Spike", ["X"], () => doSpike(), "", app.game.drive.down >= 4));
     return;
@@ -317,12 +332,25 @@ function tickHud() {
       rhythm.dataset.span = String(span);
     }
     const t = s.throwInfo ? s.throwInfo.t : s.t;
+    if (s.phase === "live" && app.beatIdx < s.beats.length && s.t >= s.beats[app.beatIdx]) {
+      app.beatIdx++;
+      audio.tick();
+    }
     rhythmNow.style.left = `${Math.min(100, (t / Number(rhythm.dataset.span)) * 100)}%`;
   } else rhythm.hidden = true;
   // Barks and events
   while (app.eventsSeen < s.events.length) {
     const ev = s.events[app.eventsSeen++];
     if (["bark", "kill", "mike", "reveal", "motion", "scramble", "escape", "miss", "outside"].includes(ev.kind)) showBark(ev.text);
+    if (ev.kind === "bark") audio.say(ev.text.replace(/!/g, ","), { rate: 1.35 });
+    else if (ev.kind === "kill") audio.say("Kill! Kill!", { rate: 1.4 });
+    else if (ev.kind === "mike") audio.say(ev.text.split("!")[0], { rate: 1.4 });
+    else if (ev.kind === "snap") {
+      audio.snap();
+      audio.hush();
+    } else if (ev.kind === "throw") audio.pop();
+    else if (ev.kind === "catch") audio.catchThud();
+    else if (ev.kind === "miss" || ev.kind === "escape") audio.hit();
   }
   if (app.huddle && s.phase === "presnap" && !app.barked && s.playClock < 22) {
     app.barked = true;
@@ -363,6 +391,7 @@ function doSnap() {
   const s = app.state;
   if (s.phase !== "presnap") return;
   if (app.huddle) return breakHuddle();
+  audio.say(s.hardCounts ? "Hut!" : s.rng.pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]), { rate: 1.5 });
   command(s, { type: "snap" });
   if (!s.qbEyes || !s.qbEyes.id) command(s, { type: "look", id: s.reads[0] && s.reads[0].id });
   refreshAll();
@@ -445,10 +474,92 @@ function applyFrame(f) {
   s._replayBallAir = f[o + 3] === 1;
 }
 
+// Teach tape: replay at half speed and stop on the moments that decided the
+// play, with telestration on the field.
 function startReplay() {
   if (!app.frames.length || app.state.phase !== "dead") return;
-  app.replay = { i: 0, speed: 0.5, final: app.frames[app.frames.length - 1], ballState: app.state.ball.state };
+  app.replay = { i: 0, speed: 0.5, final: app.frames[app.frames.length - 1], ballState: app.state.ball.state, beats: tapeBeats(), holdUntil: 0, tele: null };
   showBark("Teach tape: half speed");
+}
+
+function tapeBeats() {
+  const s = app.state;
+  const g = app.lastEntry ? app.lastEntry.grade : null;
+  const beats = [];
+  const deep = s.defense.filter((d) => d.ai.assign.t === "zone" && s.zones[d.ai.assign.zone] && s.zones[d.ai.assign.zone].kind === "deep");
+  beats.push({
+    t: 0.02,
+    title: "Pre-snap",
+    text: `They showed ${shellLabel(s.shownShell).toLowerCase()}${s.disguised ? ", but it was a disguise" : ""}. ${s.protection && s.protection.free.length ? "Your protection left a rusher free: the hot throw was there." : "Count the safeties first."}`,
+    tele: () => [...deep.map((d) => ({ x: d.x, y: d.y, color: "#4f9bff", label: "deep" })), ...(s.protection ? s.protection.free.map((id) => ({ x: s.byId[id].x, y: s.byId[id].y, color: "#ff5a4f", label: "free" })) : [])],
+  });
+  beats.push({
+    t: Math.max(0.3, s.confirmT || 0.4),
+    title: "Confirm",
+    text: `${s.coverageName}${s.disguised ? " after the rotation" : ""}. ${FAMILY_NAMES[COVERAGES[s.coverageKey].family]} rules: ${COVERAGES[s.coverageKey].blurb.split(". ")[0]}.`,
+    tele: () => deep.map((d) => ({ x: d.x, y: d.y, color: "#4f9bff", label: s.zones[d.ai.assign.zone] ? "deep" : "" })),
+  });
+  if (s.throwInfo) {
+    const ti = s.throwInfo;
+    const best = g && g.best ? s.byId[g.best.id] : null;
+    const tgt = ti.targetId ? s.byId[ti.targetId] : null;
+    beats.push({
+      t: ti.t,
+      title: "Release",
+      text: `Ball out at ${ti.t.toFixed(2)} s${tgt ? ` to ${tgt.label}` : ""}.${best && tgt && best.id !== tgt.id ? ` The answer was ${best.label}${g.best.t ? ` at ${g.best.t.toFixed(2)} s` : ""}.` : best && tgt ? " Right read." : ""}`,
+      tele: () => {
+        const out = [];
+        if (tgt) {
+          out.push({ x: tgt.x, y: tgt.y, color: "#ffffff", label: "your throw" });
+          let near = null;
+          let nd = 99;
+          for (const d of s.defense) {
+            const dd = Math.hypot(d.x - tgt.x, d.y - tgt.y);
+            if (!d.rush && dd < nd) {
+              nd = dd;
+              near = d;
+            }
+          }
+          if (near) out.push({ x: near.x, y: near.y, color: "#ff5a4f", label: `${nd.toFixed(1)} yd` });
+        }
+        if (best && (!tgt || best.id !== tgt.id)) out.push({ x: best.x, y: best.y, color: "#3ddc84", label: "the read" });
+        return out;
+      },
+    });
+    if (s.ball.T) beats.push({ t: ti.t + s.ball.T, title: "Catch point", text: (g && g.notes[0]) || "", tele: () => [{ x: s.ball.target.x, y: s.ball.target.y, color: "#ffd23f", label: "ball" }] });
+  }
+  return beats;
+}
+
+function replayStep(dtReal) {
+  const rp = app.replay;
+  const now = performance.now();
+  if (now < rp.holdUntil) return;
+  if (rp.holdUntil) {
+    rp.holdUntil = 0;
+    tapeCaption.hidden = true;
+    rp.tele = null;
+  }
+  rp.i += dtReal * 60 * rp.speed;
+  const i = Math.floor(rp.i);
+  const t = (i + 1) * DT;
+  const next = rp.beats[0];
+  if (next && t >= next.t) {
+    rp.beats.shift();
+    applyFrame(app.frames[Math.min(i, app.frames.length - 1)]);
+    rp.tele = next.tele();
+    clear(tapeCaption).append(h("b", { text: next.title }), next.text);
+    tapeCaption.hidden = false;
+    rp.holdUntil = now + 2600;
+    return;
+  }
+  if (i >= app.frames.length) {
+    applyFrame(rp.final);
+    app.replay = null;
+    tapeCaption.hidden = true;
+    return;
+  }
+  applyFrame(app.frames[i]);
 }
 
 // ---------------------------------------------------------------- input
@@ -608,6 +719,7 @@ window.addEventListener("keydown", (ev) => {
     if (code === "KeyK") act({ type: "kill" });
     else if (code === "KeyM") act({ type: "motion" });
     else if (code === "KeyH") act({ type: "hardCount" });
+    else if (code === "KeyP") act({ type: "maxProtect" });
     else if (code === "Digit1") act({ type: "shell", value: "1" });
     else if (code === "Digit2") act({ type: "shell", value: "2" });
     else if (code === "Digit0") act({ type: "shell", value: "0" });
@@ -667,6 +779,19 @@ function toggleView() {
   $("[data-view-toggle]").textContent = app.cam.mode === "all22" ? "Broadcast" : "All-22";
 }
 $("[data-view-toggle]").addEventListener("click", toggleView);
+const soundBtn = $("[data-sound]");
+function syncSound() {
+  soundBtn.textContent = audio.enabled ? "Sound on" : "Sound off";
+}
+if (prefs.sound === false) audio.setEnabled(false);
+syncSound();
+soundBtn.addEventListener("click", () => {
+  audio.setEnabled(!audio.enabled);
+  prefs.sound = audio.enabled;
+  savePrefs();
+  syncSound();
+});
+for (const evName of ["pointerdown", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { once: false, passive: true });
 $("[data-help]").addEventListener("click", () => showHelp());
 
 // ---------------------------------------------------------------- overlays
@@ -851,12 +976,7 @@ function frame(now) {
   const s = app.state;
   if (s && !app.paused) {
     if (app.replay) {
-      app.replay.i += dtReal * 60 * app.replay.speed;
-      const i = Math.floor(app.replay.i);
-      if (i >= app.frames.length) {
-        applyFrame(app.replay.final);
-        app.replay = null;
-      } else applyFrame(app.frames[i]);
+      replayStep(dtReal);
     } else if (s.phase !== "dead") {
       acc += dtReal;
       if (s.phase === "live") command(s, { type: "move", ...moveVector() });
@@ -894,6 +1014,7 @@ function frame(now) {
       showFree: !app.huddle,
       defLabels: app.cam.mode === "all22" || aids.coverageHint,
       reveal: s.phase === "dead",
+      tele: app.replay ? app.replay.tele : null,
     };
     if (app.replay) s.ball.state = s._replayBallAir ? "air" : "carried";
     ctx.save();

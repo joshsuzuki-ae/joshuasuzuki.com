@@ -910,3 +910,23 @@ details summary {
   background: rgba(255, 90, 79, 0.2);
   color: var(--bad);
 }
+
+.tape-caption {
+  position: absolute;
+  left: 50%;
+  top: 56px;
+  transform: translateX(-50%);
+  max-width: min(560px, 86%);
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(8, 12, 20, 0.86);
+  border: 1px solid rgba(255, 214, 0, 0.5);
+  font-size: 14px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.tape-caption b {
+  color: var(--warn);
+  margin-right: 6px;
+}

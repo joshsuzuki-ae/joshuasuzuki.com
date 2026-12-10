@@ -39,8 +39,11 @@ export function analyzeSnap(setup, opts = {}) {
       sackT = scan.t;
       break;
     }
-    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - 0.45)) {
+    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - 0.2)) {
       for (const s of readSnapshot(scan)) {
+        const r = scan.byId[s.id];
+        const quick = r.route && (r.route.depth === "short" || r.route.check);
+        if (!quick && r.route && r.route.idx < 1 && r.status !== "settled") continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
         curves.get(s.id).push({ t: scan.t, open: s.open, depth: s.depth });
       }

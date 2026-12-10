@@ -80,7 +80,7 @@ export function buildRoutePath(routeKey, side, alignX, los) {
   const pts = def.pts.map((pt) => {
     let x = pt.x ? resolveLandmark(pt.x, side, alignX) : alignX + side * pt.o;
     x = clamp(x, 1.2, FIELD_WIDTH - 1.2);
-    return { x, y: los + pt.d, stop: !!pt.stop, settleVsZone: !!(pt.settleVsZone || (def.settleVsZone && pt === def.pts[def.pts.length - 1])) };
+    return { x, y: Math.min(los + pt.d, 108.2), stop: !!pt.stop, settleVsZone: !!(pt.settleVsZone || (def.settleVsZone && pt === def.pts[def.pts.length - 1])) };
   });
   return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth: def.depth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check };
 }

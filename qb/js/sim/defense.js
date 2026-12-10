@@ -70,6 +70,28 @@ export const COVERAGES = {
     roles: { LCB: { t: "zone", zone: "flatW_C" }, RCB: { t: "zone", zone: "quarterS_C" }, FS: { t: "zone", zone: "halfW" }, SS: { t: "zone", zone: "quarterSI" }, NB: { t: "zone", zone: "curlFlatS" }, MIKE: { t: "zone", zone: "hookMid" }, WILL: { t: "zone", zone: "curlW" }, SAM: { t: "zone", zone: "curlFlatS" } },
     blurb: "Quarters to the strength, Cover 2 to the weak side. Read it side by side.",
   },
+  cover3Match: {
+    name: "Cover 3 Match",
+    family: "C3",
+    shell: "1",
+    roles: { LCB: { t: "zone", zone: "thirdL" }, RCB: { t: "zone", zone: "thirdR" }, FS: { t: "zone", zone: "thirdM" }, NB: { t: "zone", zone: "seamFlatS" }, SS: { t: "zone", zone: "hookS" }, MIKE: { t: "zone", zone: "hookW" }, WILL: { t: "zone", zone: "seamFlatW" }, SAM: { t: "zone", zone: "seamFlatS" } },
+    blurb: "Cover 3 that plays like man: the curl-flat defenders carry #2 vertical, so the seams close. The flat and the dig under the hooks open up.",
+  },
+  palms: {
+    name: "Palms (Cover 9)",
+    family: "C4",
+    shell: "2",
+    roles: { LCB: { t: "zone", zone: "palmsL" }, RCB: { t: "zone", zone: "palmsR" }, FS: { t: "zone", zone: "quarterWI" }, SS: { t: "zone", zone: "quarterSI" }, NB: { t: "zone", zone: "curlS" }, MIKE: { t: "zone", zone: "hookMid" }, WILL: { t: "zone", zone: "curlW" }, SAM: { t: "zone", zone: "curlS" } },
+    blurb: "Two-read: if #2 goes out to the flat fast, the corner drives on him and the safety takes #1 deep. A quick out by the slot is a trap; #1 on a curl or dig is open behind.",
+  },
+  cover1Dog: {
+    name: "Cover 1 Dog",
+    family: "C1",
+    shell: "1",
+    pressure: true,
+    roles: { LCB: { t: "man", target: "L1" }, RCB: { t: "man", target: "R1" }, NB: { t: "man", target: "S2" }, SS: { t: "man", target: "W2" }, FS: { t: "zone", zone: "deepMiddle" }, MIKE: { t: "rush", gap: "A" }, WILL: { t: "rush", gap: "A" }, SAM: { t: "man", target: "S3" } },
+    blurb: "Double A-gap pressure: both linebackers come, man everywhere with one safety deep. Six rushers; the back can't block both. Hot throw now.",
+  },
   fireZone: {
     name: "Fire Zone",
     family: "FZ",
@@ -157,6 +179,8 @@ export function buildZones(ballX, strong) {
     seamFlatR: { kind: "under", x0: ballX + 2, x1: W, d0: 0, d1: 14, lx: ballX + 8, ld: 7, seamFlat: true },
     quarterL: { kind: "deep", x0: 0, x1: 15, d0: 6, d1: 60, lx: 9, ld: 11, quarter: "outside" },
     quarterR: { kind: "deep", x0: W - 15, x1: W, d0: 6, d1: 60, lx: W - 9, ld: 11, quarter: "outside" },
+    palmsL: { kind: "deep", x0: 0, x1: 15, d0: 4, d1: 60, lx: 9, ld: 8, quarter: "outside", palms: true },
+    palmsR: { kind: "deep", x0: W - 15, x1: W, d0: 4, d1: 60, lx: W - 9, ld: 8, quarter: "outside", palms: true },
     quarterLI: { kind: "deep", x0: 10, x1: CENTER_X + 2, d0: 7, d1: 60, lx: HASH_LEFT - 1, ld: 11, quarter: "inside" },
     quarterRI: { kind: "deep", x0: CENTER_X - 2, x1: W - 10, d0: 7, d1: 60, lx: HASH_RIGHT + 1, ld: 11, quarter: "inside" },
   };

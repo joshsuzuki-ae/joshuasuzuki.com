@@ -98,6 +98,7 @@ export function keysCard(app) {
       row(["M"], "Motion (man or zone tell)", phase === "presnap"),
       row(["K"], "Kill to Play 2", phase === "presnap"),
       row(["H"], "Hard count", phase === "presnap"),
+      row(["P"], "Max protect: backs and tight ends stay in", phase === "presnap"),
       row(["Click"], "A defender: he's the Mike (slide to him). A receiver: hot route", phase === "presnap"),
       row(["Mouse"], "Your eyes. Defenders read them", phase !== "presnap"),
       row(["1", "–", "5"], "Throw to that read. Shift for touch, L then number for a lob", phase !== "presnap"),

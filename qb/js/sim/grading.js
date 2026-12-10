@@ -44,6 +44,21 @@ export function gradeSnap(state) {
     }
   }
 
+  if (state.maxProtect) {
+    const call = COVERAGES[state.coverageKey];
+    if (call.pressure) {
+      parts.presnap += 10;
+      notes.push("Max protect against a real blitz: everyone picked up.");
+    } else if (call.fake) {
+      parts.presnap -= 10;
+      notes.push("Max protect against a sim pressure: they dropped out and you had two fewer receivers.");
+    }
+  }
+  if (state.mikeId && COVERAGES[state.coverageKey].pressure && !state.protection?.free.length) {
+    parts.presnap += 5;
+    notes.push("Your Mike call set the protection: nobody came free.");
+  }
+
   if (r.kind === "delay" || r.kind === "falseStart") {
     return finish(-10, "Flag", [r.note], parts, best, state);
   }
@@ -113,7 +128,7 @@ export function gradeSnap(state) {
     parts.decision = Math.round(dec);
     if (tgt && top.id !== tgt.id && top.open - tOpen > 0.35) notes.push(`${state.byId[top.id].label} was the open man at release.`);
     if (ti.stare > 0.8 && ["C2", "C3", "C4", "C6", "FZ"].includes(family)) notes.push("You stared him down. Zone defenders read your eyes and drifted to the throw.");
-    if (ti.lookedOff) notes.push("Eyes held the safety. That's how you open a seam.");
+    if (ti.lookedOff && r.kind === "complete") notes.push("You looked one way and threw the other. That's how you move a safety.");
   } else if (ti && ti.throwaway) {
     parts.decision = state.pressure.level === "clean" ? 15 : 35;
   }
@@ -201,6 +216,7 @@ function intNote(state) {
 function sackNote(state) {
   const r = state.result;
   const t = r.t;
+  if (state.stunt && !state.stunt.passed && r.by && state.byId[r.by].rush?.loop) return `Sacked at ${t.toFixed(2)} s. The end looped inside on a twist and the line didn't pass it off.`;
   if (r.blind) return `Sacked from the blind side at ${t.toFixed(2)} s.${r.fumble ? " The ball came out." : ""}`;
   if (t > state.lastBeat + 0.6) return `Sacked at ${t.toFixed(2)} s. You got to the last hitch and held it: that's when the pocket closes.`;
   return `Sacked at ${t.toFixed(2)} s.`;

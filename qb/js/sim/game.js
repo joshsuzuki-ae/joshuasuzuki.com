@@ -13,10 +13,11 @@ export function tendencies(sit, knobs) {
   const w = {
     cover3: 22, cover1: 15, cover2: 9, tampa2: 5, twoMan: 4, cover4: 14, cover6: 8,
     cover0: 2, cover1Blitz: 6, fireZone: 6, simPressure: 4,
+    cover3Match: 8, palms: 5, cover1Dog: 3,
   };
   const { down, togo, los, twoMinute } = sit;
-  if (down === 3 && togo >= 7) Object.assign(w, { twoMan: 11, cover0: 5, fireZone: 10, simPressure: 9, cover1Blitz: 9, cover3: 14, cover4: 12, cover1: 9 });
-  if (down >= 3 && togo <= 3) Object.assign(w, { cover0: 9, cover1: 22, cover1Blitz: 13, fireZone: 6, cover4: 8, cover2: 5 });
+  if (down === 3 && togo >= 7) Object.assign(w, { cover1Dog: 6, cover3Match: 10, twoMan: 11, cover0: 5, fireZone: 10, simPressure: 9, cover1Blitz: 9, cover3: 14, cover4: 12, cover1: 9 });
+  if (down >= 3 && togo <= 3) Object.assign(w, { cover0: 9, cover1: 22, cover1Blitz: 13, fireZone: 6, cover4: 8, cover2: 5, cover1Dog: 8, palms: 3 });
   if (down === 1) Object.assign(w, { cover3: 28, cover1: 18 });
   if (los >= 80) Object.assign(w, { cover0: 7, cover1: 22, cover1Blitz: 10, twoMan: 9, cover3: 12, cover4: 12 });
   if (twoMinute) Object.assign(w, { cover2: 15, tampa2: 8, cover4: 16, cover6: 12, cover0: 1, cover1Blitz: 3, fireZone: 4 });

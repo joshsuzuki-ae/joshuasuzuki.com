@@ -1,6 +1,6 @@
 import { createRng } from "./rng.js";
 import { clamp, lerp, angleDiff } from "./geom.js";
-import { FIELD_WIDTH, GOAL_OPP, OL_SPACING } from "./field.js";
+import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf } from "./players.js";
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
 import { FORMATIONS, CONCEPTS, DROPS, alignFormation, conceptRoutes, dropFor, buildCall } from "./offense.js";
@@ -84,6 +84,8 @@ export function createSnap(setup) {
     state.byId[p.id] = p;
   }
   state.shownShell = setup.shownShell ?? chooseShownShell(setup.coverage, rng, knobs.disguiseRate);
+  const callDef = COVERAGES[setup.coverage];
+  if (!callDef.pressure && rng.chance(0.22)) state.stunt = { side: rng.chance(0.5) ? -1 : 1 };
   state.press = rng.chance(COVERAGES[setup.coverage].family === "C0" ? 0.7 : COVERAGES[setup.coverage].family === "C2" ? 0.35 : 0.25);
   setupDefense(state);
   applyConcept(state, setup.concept);
@@ -251,6 +253,21 @@ function presnapCommand(state, cmd) {
       p.routeKey = keep ? "block" : state.routeMap[p.role] || "checkdown";
       state.reads = state.reads.filter((r) => r.id !== p.id || !keep);
       predictProtection(state);
+      return true;
+    }
+    case "maxProtect": {
+      // Keep every back and tight end in: two more blockers, two fewer receivers.
+      const backs = state.offense.filter((p) => p.pos === "RB" || p.pos === "TE" || p.pos === "FB");
+      if (!backs.length) return false;
+      const on = !state.maxProtect;
+      state.maxProtect = on;
+      for (const p of backs) {
+        p.routeKey = on ? "block" : state.hotRoutes[p.id] || state.routeMap[p.role] || "checkdown";
+      }
+      const ids = new Set(backs.map((p) => p.id));
+      state.reads = on ? state.reads.filter((r) => !ids.has(r.id)) : (applyConcept(state, state.concept), state.reads);
+      predictProtection(state);
+      log(state, "mike", on ? "Max protect: backs and tight ends stay in." : "Back to the called protection.");
       return true;
     }
     case "look":
@@ -509,7 +526,7 @@ function throwTo(state, cmd) {
     pressure,
     hit,
     eyesOn: state.qbEyes?.id === targetId,
-    lookedOff: !!(state.lastLook && state.lastLook.id !== targetId && state.t - state.lastLook.t < 0.9),
+    lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
     beatDelta: beatDelta(state, state.t),
     readSnapshot: readSnapshot(state),
@@ -528,6 +545,16 @@ function throwTo(state, cmd) {
 // The QB has to catch the snap (gun) or open from the center before he can throw.
 export function earliestRelease(state) {
   return FORMATIONS[state.formation].qb === "gun" ? 0.42 : 0.6;
+}
+
+// A look-off: eyes held on a receiver at least 8 yards away from the target,
+// then snapped back to throw.
+function lookedOff(state, targetId) {
+  const ll = state.lastLook;
+  if (!ll || !targetId || ll.id === targetId || state.t - ll.t > 0.9) return false;
+  const a = state.byId[ll.id];
+  const b = state.byId[targetId];
+  return !!(a && b && Math.abs(a.x - b.x) >= 8);
 }
 
 function underDuress(state) {
@@ -866,8 +893,14 @@ function receiverStep(state, r, dt) {
     const dy = b.y - a.y;
     const l = Math.hypot(dx, dy) || 1;
     let ux = dx / l;
-    const uy = dy / l;
+    let uy = dy / l;
     if ((r.x < 2 && ux < 0) || (r.x > FIELD_WIDTH - 2 && ux > 0)) ux = 0;
+    if (r.y > END_LINE_OPP - 1.8 && uy > 0) {
+      // Out of room at the back of the end zone: settle and work for the ball.
+      r.status = "settled";
+      r.settleX = r.x;
+      return brake(r, dt);
+    }
     moveDir(r, ux, uy || (ux === 0 ? 1 : 0), 1, dt);
     return;
   }

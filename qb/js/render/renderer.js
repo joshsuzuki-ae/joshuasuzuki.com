@@ -457,7 +457,28 @@ export function render(ctx, cam, state, view, W, H, now) {
     ctx.textAlign = "center";
     ctx.fillText("Back to the defense: selling the fake", W / 2, H * 0.3);
   }
+  if (view.tele) drawTele(ctx, cam, view.tele);
   drawPressure(ctx, cam, state, W, H);
+}
+
+// Teach-tape telestration: rings on the turf with a label.
+function drawTele(ctx, cam, marks) {
+  for (const m of marks) {
+    groundEllipse(ctx, cam, m.x, m.y, m.r || 1.6, m.r || 1.6, m.fill || null, m.color, 3);
+    if (!m.label) continue;
+    const p = P(cam, m.x, m.y, 2.6);
+    if (!p) continue;
+    ctx.font = "700 13px Geist, system-ui, sans-serif";
+    const w = ctx.measureText(m.label).width + 14;
+    ctx.fillStyle = m.color;
+    ctx.beginPath();
+    ctx.roundRect(p.x - w / 2, p.y - 26, w, 20, 6);
+    ctx.fill();
+    ctx.fillStyle = "#111";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(m.label, p.x, p.y - 16);
+  }
 }
 
 function shortRole(r) {
