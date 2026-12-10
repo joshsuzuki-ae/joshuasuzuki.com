@@ -195,7 +195,11 @@ function nextSnap({ huddle = true, clockAlreadyRun = false } = {}) {
   hudCenter.hidden = true;
   tapeCaption.hidden = true;
   app.beatIdx = 0;
-  audio.situation(app.scenario.down, isClockMode(app.game) && app.game.drive.clock < 40);
+  audio.situation(app.scenario.down, isClockMode(app.game) && app.game.drive.clock < 40, {
+    redZone: app.scenario.los >= 80,
+    twoMinute: app.game.mode === "twoMinute",
+    hurryUp: !huddle,
+  });
   easeCamera(app.cam, cameraGoal(app.cam, app.state, app.W / app.H), 0, true);
   refreshAll();
 }
@@ -694,6 +698,7 @@ function doSnap() {
   const s = app.state;
   if (s.phase !== "presnap") return;
   if (app.huddle) return breakHuddle();
+  audio.setSituation({ playClock: s.playClock });
   if (s.silent) audio.snap();
   else audio.say(s.huts === 0 && s.snapCount === 1 ? s.rng.pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]) : "Hut!", { rate: 1.5 });
   command(s, { type: "hut" });

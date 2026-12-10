@@ -10,7 +10,7 @@
 // it are skipped (callDuration still answers, from the manifest or an
 // estimate).
 import { BARK_CLIPS, DUMMY_IDS, FIRST_HUT_IDS, HARD_COUNT_IDS, callParts, qbIds } from "./lexicon.js";
-import { crowdReaction, crowdTarget, estimateCallDuration, planCall, RADIO } from "./plan.js";
+import { crowdReaction, crowdTarget, estimateCallDuration, intensityTier, planCall, RADIO, TIER, tierClip } from "./plan.js";
 
 const SPRITE_ORDER = ["sfx", "coach", "qb", "crowd"];
 const BED_LAYERS = ["murmur", "roar", "chant"];
@@ -240,22 +240,26 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     };
   }
 
+  // The situation (setSituation) plus the call's own opts pick the tier
+  // unless opts.tier is given.
+  const withTier = (opts) => ({ ...opts, tier: opts.tier ?? intensityTier({ ...situation, ...opts }) });
+
   function callDuration(c, opts = {}) {
     if (!manifest) return estimateCallDuration(c, opts);
-    return planCall(c, { has: hasClip, dur: clipDur }, opts, jitterFor(c, opts)).duration;
+    return planCall(c, { has: hasClip, dur: clipDur }, withTier(opts), jitterFor(c, opts)).duration;
   }
 
   // Reads the call over the helmet radio. Returns { duration, missing, ended,
   // cut() } right away; `ended` resolves "done", "cut" or "stopped".
-  //   opts: { down, togo, goal, cutoffAfter } (cutoffAfter: seconds into the
-  //   call when the radio cuts out, e.g. when the play clock hits 15)
+  //   opts: { down, togo, goal, cutoffAfter, tier } (cutoffAfter: seconds into
+  //   the call when the radio cuts out, e.g. when the play clock hits 15)
   function playCall(c, opts = {}) {
     stopCall("stopped");
     if (!manifest) {
       const duration = estimateCallDuration(c, opts);
       return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {} };
     }
-    const plan = planCall(c, { has: hasClip, dur: clipDur }, opts, jitterFor(c, opts));
+    const plan = planCall(c, { has: hasClip, dur: clipDur }, withTier(opts), jitterFor(c, opts));
     const playing = enabled && ctx && buffers.coach && buffers.sfx;
     let resolve;
     const ended = new Promise((r) => (resolve = r));
@@ -328,7 +332,10 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
 
   // ---------- QB at the line ----------
 
-  function say(id, when) {
+  // QB lines take the situation's tier (down, redZone, twoMinute, hurryUp,
+  // lastSecond, playClock from setSituation); `min` raises it (the hard count).
+  function say(base, when, min = TIER.normal) {
+    const id = tierClip(base, Math.max(min, intensityTier(situation)), hasClip);
     if (!ready(id)) return 0;
     play(id, { when: when ?? ctx.currentTime, dest: bus.voice });
     return clipDur(id);
@@ -356,7 +363,7 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     check: (name) => sayChain(qbIds.check(name).filter(hasClip)),
     maxProtect: (on) => say(qbIds.maxProtect(on)),
     dummy: (text) => say((text && BARKS.get(norm(text))) || pick(DUMMY_IDS)),
-    hardCount: (text) => say((text && BARKS.get(norm(text))) || pick(HARD_COUNT_IDS)),
+    hardCount: (text) => say((text && BARKS.get(norm(text))) || pick(HARD_COUNT_IDS), undefined, TIER.max),
     // Each hut. The first one on the count gets the full cadence.
     hut: ({ first = false } = {}) => say(first ? pick(FIRST_HUT_IDS) : pick(["q.hut", "q.hut.2", "q.hut.3"])),
     set: () => say("q.set"),
@@ -369,7 +376,7 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     // Any engine bark string; returns 0 when it isn't something he says.
     bark: (text) => {
       const id = BARKS.get(norm(text));
-      if (id) return say(id);
+      if (id) return say(id, undefined, HARD_COUNT_IDS.includes(id) ? TIER.max : TIER.normal);
       const m = /(\d+)\s*(?:is|'s) the mike/i.exec(String(text));
       return m ? qb.mike(+m[1]) : 0;
     },
@@ -455,6 +462,10 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
       return !!call;
     },
     RADIO,
+    // The delivery tier the current situation gets (0 normal, 1 hot, 2 max).
+    get tier() {
+      return intensityTier(situation);
+    },
     // QB
     qb,
     // Crowd

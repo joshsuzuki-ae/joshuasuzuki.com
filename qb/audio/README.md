@@ -72,6 +72,14 @@ audio.sfx(name);    // whistle, whistleShort, snap, throw, catch, hit, sack,
                     // lineClash, bounce, teamClap, tick
 ```
 
+Voices come in intensity tiers, picked from the situation for each call and
+line: 0 normal (first and second down), 1 hot (third and fourth down, red
+zone, goal to go, two-minute, hurry-up, late and close) and 2 max (hard counts,
+and any snap with the play clock at 3 or less). `setSituation` takes
+`redZone`, `twoMinute`, `hurryUp`, `lastSecond` and `playClock` for this;
+`playCall(call, { tier })` overrides it, and `audio.tier` reads it. A tier with
+no take of a clip falls back to the next lower one (the coach has no tier 2).
+
 While the coach is talking, the crowd is ducked and muffled (it's outside the
 helmet). Road third and fourth downs bring the DE-FENSE chant during the call
 phase and a roar at the line; the home offense gets a quiet building at the
@@ -100,19 +108,25 @@ node scripts/qb-audio/phrases.mjs > ~/qbtts/phrases.json   # fails if any call w
 ### Grok voices (optional, billed)
 
 `scripts/qb-audio/grok_tts.py` renders the same clips with the Grok
-text-to-speech API (stock voices: coach `atlas`, QB `helix`; alternates in the
-script). Coach words are read as comma-separated lists and cut by the API's
-character timestamps. QB lines are wrapped in `<loud>`, `<emphasis>`,
-`<higher-pitch>` and `<build-intensity>`, with an `[inhale]` lead-in. Without
-`--live` it only prints the requests, characters and cost. A full render is
-about 12,000 characters (about $0.18 at $15 per 1M).
+text-to-speech API (stock voices: coach `atlas`, QB `castor`; alternates in
+the script). Coach words are read as lists and cut by the API's character
+timestamps: `<loud>` at 1.25x for tier 0, exclaimed and `<loud><fast>` at
+1.35x for tier 1. QB lines are shouted phrase by phrase in `<loud>` with a
+`[breath]` between, adding `<higher-pitch>` for tier 1 and `<build-intensity>`,
+`<fast>` and a capitalized last word ("HUT!") for tier 2. Without `--live` it
+only prints the requests, characters and cost: tier 0 alone is about 15,000
+characters (about $0.22 at $15 per 1M), all tiers about 38,000 (about $0.57).
+All tiers roughly double the voice sprites, past the 1.7 MB the test allows.
 
 ```sh
 python3 scripts/qb-audio/grok_tts.py ~/qbtts                        # dry run
-XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --audition   # candidate voices
-XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --audition   # candidate voices, every tier
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --tiers 0,1,2
 python3 scripts/qb-audio/build.py ~/qbtts --voices raw-grok
 ```
+
+Some voices read a tag aloud when three are nested with `<build-intensity>`
+("Build in six"); transcribe an audition before trusting new markup.
 
 Update SOURCES.md if the shipped voices change.
 

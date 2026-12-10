@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FORMATIONS, CONCEPTS, buildCall } from "../qb/js/sim/offense.js";
 import { callClipGroups, callWords, qbIds, BARK_CLIPS, DUMMY_IDS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
-import { planCall, crowdTarget, crowdReaction, estimateCallDuration, RADIO } from "../qb/js/audio/plan.js";
+import { planCall, crowdTarget, crowdReaction, estimateCallDuration, intensityTier, tierClip, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -99,6 +99,42 @@ test("call plan: duration covers every word, pauses and the squelch", () => {
   assert.ok(Math.abs(est - plan.duration) / plan.duration < 0.5, `estimate ${est} vs ${plan.duration}`);
   const same = planCall(call, { has, dur }, { down: 3, togo: 6 }, () => 0);
   assert.equal(same.duration, plan.duration);
+});
+
+test("intensity tier by situation: early downs normal, big downs hot, the snap max", () => {
+  assert.equal(intensityTier({ down: 1 }), TIER.normal);
+  assert.equal(intensityTier({ down: 2, togo: 8 }), TIER.normal);
+  for (const s of [{ down: 3 }, { down: 4 }, { down: 1, redZone: true }, { down: 1, goal: true }, { down: 2, twoMinute: true }, { down: 1, hurryUp: true }, { down: 1, lateClose: true }]) {
+    assert.equal(intensityTier(s), TIER.hot, JSON.stringify(s));
+  }
+  for (const s of [{ down: 1, hardCount: true }, { down: 2, lastSecond: true }, { down: 3, playClock: 2 }]) assert.equal(intensityTier(s), TIER.max, JSON.stringify(s));
+  assert.equal(intensityTier({ down: 1, playClock: 12 }), TIER.normal);
+  assert.equal(intensityTier({ down: 1, playClock: null }), TIER.normal);
+});
+
+test("tier takes fall back to the next lower tier that was rendered", () => {
+  const ids = new Set(["c.stick", "c.stick@1", "q.hut", "q.hut@2"]);
+  const h = (id) => ids.has(id);
+  assert.equal(tierClip("c.stick", 0, h), "c.stick");
+  assert.equal(tierClip("c.stick", 1, h), "c.stick@1");
+  assert.equal(tierClip("c.stick", 2, h), "c.stick@1");
+  assert.equal(tierClip("q.hut", 1, h), "q.hut");
+  assert.equal(tierClip("q.hut", 2, h), "q.hut@2");
+  assert.equal(tierClip("c.gun", 2, h), "c.gun");
+});
+
+test("call plan: a hotter tier plays the tier's takes and times the call by them", () => {
+  const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
+  const base = planCall(call, { has, dur }, { down: 3, togo: 6 }, () => 0);
+  // A hot take of every clip, 20% shorter.
+  const hotHas = (id) => has(id) || (id.endsWith("@1") && has(id.slice(0, -2)));
+  const hotDur = (id) => (id.endsWith("@1") ? dur(id.slice(0, -2)) * 0.8 : dur(id));
+  const hot = planCall(call, { has: hotHas, dur: hotDur }, { down: 3, togo: 6, tier: TIER.hot }, () => 0);
+  assert.deepEqual(hot.missing, []);
+  assert.ok(hot.segments.every((s) => s.id.endsWith("@1")));
+  assert.deepEqual(hot.segments.map((s) => s.id.slice(0, -2)), base.segments.map((s) => s.id));
+  assert.ok(hot.duration < base.duration);
+  assert.deepEqual(planCall(call, { has: hotHas, dur: hotDur }, { down: 3, togo: 6 }, () => 0).segments, base.segments);
 });
 
 test("crowd: road third down roars and chants, the home offense gets quiet at the line", () => {

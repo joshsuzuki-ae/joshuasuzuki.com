@@ -542,12 +542,17 @@ def main():
     add("sfx", build_sfx(WORKDIR, 22050), 22050, 6)
     coach, qb = {}, {}
     for p in phrases:
-        x, sr_in = sf.read(os.path.join(WORKDIR, args.voices, p["id"] + ".wav"))
-        if p["voice"] == "coach":
-            coach[p["id"]] = coach_radio(x, sr_in, 16000)
-        else:
-            # Grok lines already carry the urgency in their speech tags.
-            qb[p["id"]] = qb_shout(x, sr_in, 16000, speedup=1.0 if grok else 1.06)
+        # Intensity tiers (grok_tts.py --tiers) are extra takes "<id>@1", "<id>@2".
+        for cid in [p["id"], f"{p['id']}@1", f"{p['id']}@2"]:
+            path = os.path.join(WORKDIR, args.voices, cid + ".wav")
+            if cid != p["id"] and not os.path.exists(path):
+                continue
+            x, sr_in = sf.read(path)
+            if p["voice"] == "coach":
+                coach[cid] = coach_radio(x, sr_in, 16000)
+            else:
+                # Grok lines already carry the urgency in their speech tags.
+                qb[cid] = qb_shout(x, sr_in, 16000, speedup=1.0 if grok else 1.06)
     add("coach", coach, 16000, "16k")
     add("qb", qb, 16000, "24k")
     add("crowd", build_crowd(WORKDIR, 22050), 22050, 7)

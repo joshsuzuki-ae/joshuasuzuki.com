@@ -14,8 +14,9 @@ export function createAudio(opts) {
       unlockContext();
       a.load();
     },
-    situation(down, bigMoment) {
-      a.setSituation({ down, phase: "huddle", lateClose: !!bigMoment });
+    // extra: { redZone, twoMinute, hurryUp } for the voices' intensity tier.
+    situation(down, bigMoment, extra = {}) {
+      a.setSituation({ down, phase: "huddle", lateClose: !!bigMoment, redZone: false, twoMinute: false, hurryUp: false, playClock: null, ...extra });
     },
     hush() {
       a.setSituation({ phase: "live" });

@@ -4,21 +4,29 @@ Kokoro. Writes the same files tts.py does, so build.py runs unchanged:
 
     node scripts/qb-audio/phrases.mjs > WORK/phrases.json
     python3 scripts/qb-audio/grok_tts.py WORK            # dry run: requests, characters, cost
-    XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py WORK --live
+    XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py WORK --live --tiers 0,1,2
     python3 scripts/qb-audio/build.py WORK --voices raw-grok
 
 API: POST https://api.x.ai/v1/tts (docs.grok.com, "Text to speech"). Billed per
 input character ($15 per 1M at the time of writing); the dry run counts every
 character sent, tags included, and makes no network calls.
 
+Intensity tiers (qb/js/audio/plan.js picks one per snap): 0 normal (early
+downs), 1 hot (third and fourth down, red zone, two-minute, hurry-up), 2 max
+(hard count, last-second snap; QB only). Tier 0 is the plain clip id; tiers 1
+and 2 are written as "<id>@1" and "<id>@2", and the engine falls back to the
+next lower tier when one is missing.
+
 How clips are made:
-- Coach words are read in batches as one comma-separated list ("Gun trips
-  right, Stick, Sixty ram, ..."), so each word gets mid-call prosody, and cut
-  out by the per-character timestamps (with_timestamps). Lines that end a call
-  ("On two, on two.") are read on their own.
-- QB lines are one request each, wrapped in <loud>/<emphasis>/<higher-pitch>
-  for the shout and urgency the line needs, with an [inhale] lead-in so the
-  first word starts clean; the cut starts at the first spoken character.
+- Coach words are read in batches as one list ("Gun trips right, Stick, Sixty
+  ram, ..."), so each word gets mid-call prosody, and cut out by the
+  per-character timestamps (with_timestamps). Lines that end a call ("On two,
+  on two.") are read on their own. Hotter tiers read faster, louder and with
+  exclamations: urgent and clipped on the headset.
+- QB lines are one request each, shouted over a loud stadium: every phrase in
+  <loud>, a [breath] between phrases, then <higher-pitch>, <build-intensity>
+  and <fast> as the tier rises. An [inhale] lead-in keeps the first word clean;
+  the cut starts at the first spoken character.
 Stock voices only: no custom or cloned voices.
 """
 import argparse
@@ -37,38 +45,72 @@ import soundfile as sf
 API = "https://api.x.ai/v1/tts"
 PRICE_PER_CHAR = 15 / 1_000_000
 SR = 24000
-# Cast from the published voice descriptions; audition before a full render
-# (--audition renders a few lines per candidate).
+# Cast from two auditions (media/qb-game/grok-voice-audition*.mp4 in the
+# Project store); --audition renders the tiers for every candidate.
 VOICES = {
-    "coach": {"voice": "atlas", "speed": 1.12, "alternates": ["perseus", "orion", "zagan"]},
-    "qb": {"voice": "helix", "speed": 1.08, "alternates": ["zenith", "rex", "castor"]},
+    "coach": {"voice": "atlas", "alternates": ["perseus", "zagan"]},
+    "qb": {"voice": "castor", "alternates": ["zenith", "helix"]},
 }
+# Speed per tier (the API allows 0.7 to 1.5). The coach has no tier 2: the
+# hard count and the last-second snap are the QB's.
+SPEED = {"coach": {0: 1.25, 1: 1.35}, "qb": {0: 1.15, 1: 1.22, 2: 1.3}}
+# Tier 2 is only ever played on the snap: hard counts, the cadence and huts.
+MAX_LINES = re.compile(r"q\.(hard\.|cadence\.|hut|set)")
 BATCH = 24  # coach words per request
 TAG = re.compile(r"<[^>]+>|\[[^\]]+\]")
+SENTENCE = re.compile(r"(?<=[!?.])\s+")
 
 
-def qb_markup(p):
-    """Speech tags for a QB line, by what kind of line it is."""
-    text = p["pre"] + p["say"] + p["post"] if p.get("say") else p["text"]
-    i = p["id"]
-    if i.startswith("q.break."):
-        head, _, tail = text.partition("Ready")
-        return f"[inhale] <emphasis>{head.strip()}</emphasis> <loud>Ready{tail}</loud>"
-    if i.startswith("q.hard."):
-        return f"[inhale] <loud><build-intensity>{text}</build-intensity></loud>"
-    if i in ("q.hut", "q.hut.2", "q.hut.3", "q.set", "q.sethut") or i.startswith("q.cadence."):
-        return f"[inhale] <loud><emphasis>{text}</emphasis></loud>"
-    if i.startswith("q.mike."):
-        first, _, second = text.partition("! ")
-        return f"[inhale] <loud><higher-pitch>{first}!</higher-pitch></loud> [breath] <loud><emphasis>{second}</emphasis></loud>"
-    if i.startswith("q.dummy."):
-        return f"[inhale] <loud><fast>{text}</fast></loud>"
-    return f"[inhale] <loud><higher-pitch>{text}</higher-pitch></loud>"
+def tier_id(cid, tier):
+    return cid if tier == 0 else f"{cid}@{tier}"
 
 
-def plan_requests(phrases):
+def wrap(text, *tags):
+    for t in reversed(tags):
+        text = f"<{t}>{text}</{t}>"
+    return text
+
+
+def exclaim(text):
+    """"On two, on two." -> "On two! On two!": short, clipped phrases."""
+    text = re.sub(r",\s+", "! ", text.strip())
+    text = re.sub(r"(?<!\.)\.(?!\.)", "!", text)
+    text = re.sub(r"! (\w)", lambda m: "! " + m.group(1).upper(), text)
+    return text if text[-1] in "!?." else text + "!"
+
+
+def coach_markup(parts, tier):
+    """A list of call parts read as one coach transmission. Three nested tags
+    with <build-intensity> get read aloud by some voices ("Build in six")."""
+    text = ", ".join(parts) + "."
+    return wrap(text, "loud") if tier == 0 else wrap(exclaim(text), "loud", "fast")
+
+
+def coach_line(text, tier):
+    """A line that ends a call ("On two, on two."), read on its own."""
+    return wrap(text, "loud", "emphasis") if tier == 0 else wrap(exclaim(text), "loud", "emphasis")
+
+
+def qb_markup(p, tier=0):
+    """Speech tags for a QB line: a shout over the crowd, hotter by tier. Lines
+    cut out of a carrier sentence (`say`) keep their text as written."""
+    if p.get("say"):
+        return f"[inhale] {wrap(p['pre'] + p['say'] + p['post'], 'loud', 'emphasis')}"
+    text = p["text"]
+    if tier >= 1:
+        text = exclaim(text)
+    if tier == 2:
+        # The last word is the snap: "HUT!", "BREAK!".
+        text = re.sub(r"(?<![\w-])(\w+)([!.?]*)$", lambda m: m.group(1).upper() + (m.group(2) or "!"), text)
+    tags = {0: ("loud", "emphasis"), 1: ("loud", "higher-pitch", "emphasis"), 2: ("loud", "build-intensity", "higher-pitch", "fast")}[tier]
+    phrases = [s for s in SENTENCE.split(text) if s]
+    return "[inhale] " + " [breath] ".join(wrap(s, *tags) for s in phrases)
+
+
+def plan_requests(phrases, tiers=(0,), voices=None):
     """-> list of {voice, speed, text, items:[{id, say}]}. `say` is the plain
     text to cut out; None means keep the whole line."""
+    voices = voices or {r: VOICES[r]["voice"] for r in VOICES}
     reqs = []
     coach_words, coach_lines = [], []
     for p in phrases:
@@ -77,28 +119,50 @@ def plan_requests(phrases):
                 coach_words.append(p)
             else:
                 coach_lines.append(p)
-    v = VOICES["coach"]
-    for k in range(0, len(coach_words), BATCH):
-        chunk = coach_words[k:k + BATCH]
-        text = ", ".join(p["say"] for p in chunk) + "."
-        reqs.append({"voice": v["voice"], "speed": v["speed"], "text": text, "items": [{"id": p["id"], "say": p["say"]} for p in chunk]})
     downs = [p for p in coach_lines if p["id"].startswith("c.down.")]
     togos = [p for p in coach_lines if p["id"].startswith("c.togo.")]
-    if downs:
-        text = ", ".join(f"{p['say']} ten" for p in downs) + "."
-        reqs.append({"voice": v["voice"], "speed": v["speed"], "text": text, "items": [{"id": p["id"], "say": p["say"]} for p in downs]})
-    if togos:
-        text = ", ".join(f"Third and {p['say']}" for p in togos) + "."
-        reqs.append({"voice": v["voice"], "speed": v["speed"], "text": text, "items": [{"id": p["id"], "say": p["say"], "after": "Third and "} for p in togos]})
-    for p in coach_lines:
-        if p in downs or p in togos:
-            continue
-        reqs.append({"voice": v["voice"], "speed": v["speed"], "text": f"<emphasis>{p['text']}</emphasis>", "items": [{"id": p["id"], "say": None}]})
-    q = VOICES["qb"]
-    for p in phrases:
-        if p["voice"] == "qb":
-            say = p["say"] if p.get("say") else None
-            reqs.append({"voice": q["voice"], "speed": q["speed"], "text": qb_markup(p), "items": [{"id": p["id"], "say": say}]})
+    for tier in [t for t in tiers if t in SPEED["coach"]]:
+        c = {"voice": voices["coach"], "speed": SPEED["coach"][tier], "tier": tier}
+        for k in range(0, len(coach_words), BATCH):
+            chunk = coach_words[k:k + BATCH]
+            reqs.append({**c, "text": coach_markup([p["say"] for p in chunk], tier), "items": [{"id": tier_id(p["id"], tier), "say": p["say"]} for p in chunk]})
+        if downs:
+            reqs.append({**c, "text": coach_markup([f"{p['say']} ten" for p in downs], tier), "items": [{"id": tier_id(p["id"], tier), "say": p["say"]} for p in downs]})
+        if togos:
+            reqs.append({**c, "text": coach_markup([f"Third and {p['say']}" for p in togos], tier), "items": [{"id": tier_id(p["id"], tier), "say": p["say"], "after": "Third and "} for p in togos]})
+        for p in coach_lines:
+            if p in downs or p in togos:
+                continue
+            reqs.append({**c, "text": coach_line(p["text"], tier), "items": [{"id": tier_id(p["id"], tier), "say": None}]})
+    for tier in [t for t in tiers if t in SPEED["qb"]]:
+        for p in phrases:
+            if p["voice"] == "qb" and (tier < 2 or MAX_LINES.match(p["id"])):
+                say = p["say"] if p.get("say") else None
+                reqs.append({"voice": voices["qb"], "speed": SPEED["qb"][tier], "tier": tier, "text": qb_markup(p, tier), "items": [{"id": tier_id(p["id"], tier), "say": say}]})
+    return reqs
+
+
+# A third-down call, read whole (not cut from batches) so the audition hears
+# the tier's delivery over a real call.
+AUDITION_CALL = ["Third and six", "Gun trips right", "Z jet", "Sixty ram", "Stick", "On two, on two"]
+AUDITION_QB = {"q.mike.54": (0, 1), "q.break.two": (0, 1), "q.hard.blue80": (2,), "q.sethut": (2,)}
+
+
+def audition_requests(phrases):
+    """Each candidate voice reads the coach call at tiers 0 and 1 and the QB
+    lines at the tiers they're used in; the script's first coach batch is read
+    at tier 0 too, against the earlier audition's untiered read of it."""
+    by_id = {p["id"]: p for p in phrases}
+    first_batch = plan_requests(phrases, (0,))[0]
+    reqs = []
+    for v in [VOICES["coach"]["voice"], *VOICES["coach"]["alternates"]]:
+        for tier in (0, 1):
+            reqs.append({"voice": v, "speed": SPEED["coach"][tier], "tier": tier, "text": coach_markup(AUDITION_CALL, tier), "label": f"coach.call@{tier}"})
+        reqs.append({**first_batch, "voice": v, "label": "coach.batch1@0"})
+    for v in [VOICES["qb"]["voice"], *VOICES["qb"]["alternates"]]:
+        for cid, tiers in AUDITION_QB.items():
+            for tier in tiers:
+                reqs.append({"voice": v, "speed": SPEED["qb"][tier], "tier": tier, "text": qb_markup(by_id[cid], tier), "label": f"{cid}@{tier}"})
     return reqs
 
 
@@ -195,24 +259,21 @@ def main():
     ap.add_argument("work", nargs="?", default=os.path.expanduser("~/qbtts"))
     ap.add_argument("--live", action="store_true", help="call the API (billed); needs XAI_API_KEY")
     ap.add_argument("--only", help="regex of clip ids to render")
-    ap.add_argument("--audition", action="store_true", help="render a few lines with each candidate voice")
+    ap.add_argument("--audition", action="store_true", help="render the tiers with each candidate voice")
+    ap.add_argument("--tiers", default="0", help="intensity tiers to render, e.g. 0,1,2 (coach stops at 1)")
     args = ap.parse_args()
     phrases = json.load(open(os.path.join(args.work, "phrases.json")))
-    if args.only:
-        phrases = [p for p in phrases if re.search(args.only, p["id"])]
-    reqs = plan_requests(phrases)
     if args.audition:
-        sample = [r for r in reqs if r["voice"] == VOICES["coach"]["voice"]][:1] + [r for r in reqs if r["items"][0]["id"] in ("q.mike.54", "q.hard.blue80", "q.break.two")]
-        reqs = []
-        for r in sample:
-            role = "coach" if r["voice"] == VOICES["coach"]["voice"] else "qb"
-            for v in [VOICES[role]["voice"], *VOICES[role]["alternates"]]:
-                reqs.append({**r, "voice": v, "audition": True})
+        reqs = audition_requests(phrases)
+    else:
+        if args.only:
+            phrases = [p for p in phrases if re.search(args.only, p["id"])]
+        reqs = plan_requests(phrases, tuple(int(t) for t in args.tiers.split(",")))
     chars = sum(len(r["text"]) for r in reqs)
     by_voice = {}
     for r in reqs:
         by_voice[r["voice"]] = by_voice.get(r["voice"], 0) + len(r["text"])
-    print(f"{len(reqs)} requests, {sum(len(r['items']) for r in reqs)} clips, {chars:,} characters, ${chars * PRICE_PER_CHAR:.2f}")
+    print(f"{len(reqs)} requests, {sum(len(r.get('items', [1])) for r in reqs)} clips, {chars:,} characters, ${chars * PRICE_PER_CHAR:.2f}")
     for v, c in sorted(by_voice.items()):
         print(f"  {v:8} {c:7,} chars  ${c * PRICE_PER_CHAR:.3f}")
     if not args.live:
@@ -221,17 +282,20 @@ def main():
     key = os.environ.get("XAI_API_KEY")
     if not key:
         raise SystemExit("XAI_API_KEY is not set")
-    out_dir = os.path.join(args.work, "audition-grok" if args.audition else "raw-grok")
+    out_dir = os.path.join(args.work, "audition-grok-tiers" if args.audition else "raw-grok")
     os.makedirs(out_dir, exist_ok=True)
     for n, r in enumerate(reqs, 1):
         payload = call_api(r, key)
         audio = decode_wav(payload["audio"])
-        if r.get("audition"):
-            sf.write(os.path.join(out_dir, f"{r['voice']}.{r['items'][0]['id']}.wav"), audio, SR)
+        if args.audition:
+            sf.write(os.path.join(out_dir, f"{r['voice']}.{r['label']}.wav"), audio, SR)
         else:
             for cid, clip in cut(audio, payload, r).items():
                 sf.write(os.path.join(out_dir, cid + ".wav"), clip, SR)
-        print(f"[{n}/{len(reqs)}] {r['voice']} {r['items'][0]['id']}", file=sys.stderr)
+        print(f"[{n}/{len(reqs)}] {r['voice']} {r.get('label') or r['items'][0]['id']}", file=sys.stderr)
+    if args.audition:
+        with open(os.path.join(out_dir, "audition.json"), "w") as f:
+            json.dump([{k: r[k] for k in ("voice", "label", "tier", "speed", "text")} for r in reqs], f, indent=1)
 
 
 if __name__ == "__main__":
