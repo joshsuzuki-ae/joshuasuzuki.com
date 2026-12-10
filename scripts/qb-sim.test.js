@@ -159,15 +159,16 @@ test("a perfect passer rating is 158.3", async () => {
   assert.ok(Math.abs(r - 158.33) < 0.01);
 });
 
-test("the two-minute clock stops on incompletions and a timeout cancels the runoff", async () => {
+test("a two-minute timeout stops the running clock", async () => {
   const m = await load();
-  const g = m.game.createGame("twoMinute", m.difficulty.DIFFICULTIES.pro, { seed: 3 });
-  g.drive.runoff = 24;
-  const before = g.drive.clock;
+  const g = m.game.createGame("twoMinute", m.difficulty.DIFFICULTIES.pro, { seed: 3, analyze: false });
+  g.drive.clockRunning = true;
   assert.ok(m.game.timeout(g));
-  m.game.applyRunoff(g, false);
+  const before = g.drive.clock;
+  m.game.startClock(g, 25);
   assert.equal(g.drive.clock, before);
   assert.equal(g.drive.timeouts, 2);
+  assert.equal(m.game.timeout(g), false, "no timeout when the clock is already stopped");
 });
 
 test("terminology systems speak the same play differently", async () => {
@@ -210,4 +211,18 @@ test("an audible changes the play and a late one can bust", async () => {
   assert.ok(m.engine.command(s, { type: "audible", concept: pick }));
   assert.equal(s.concept, pick);
   assert.equal(m.engine.command(s, { type: "audible", concept: s.audibles[1] }), false);
+});
+
+test("the four-minute clock runs between plays and a defensive timeout stops it", async () => {
+  const m = await load();
+  const g = m.game.createGame("fourMinute", m.difficulty.DIFFICULTIES.pro, { seed: 5, analyze: false });
+  g.drive.clockRunning = true;
+  const before = g.drive.clock;
+  assert.ok(m.game.startClock(g, 25));
+  assert.equal(g.drive.clock, before - 15);
+  m.game.tickClock(g, 10);
+  assert.equal(g.drive.clock, before - 25);
+  g.drive.clock = 3;
+  assert.equal(m.game.tickClock(g, 5), false);
+  assert.ok(g.over && g.drive.won);
 });

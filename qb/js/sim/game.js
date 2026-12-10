@@ -141,7 +141,10 @@ export function createGame(mode, knobs, options = {}) {
       game.scenarios.push(designedSnap(game, rng, sit, game.scenarios));
     }
   } else if (mode === "twoMinute") {
-    game.drive = { los: 25, down: 1, togo: 10, ballX: CENTER_X, clock: options.clock ?? 120, timeouts: 3, need: options.need || "TD", points: 0, runCred: 0.35 };
+    game.drive = { los: 25, down: 1, togo: 10, ballX: CENTER_X, clock: options.clock ?? 120, timeouts: 3, defTimeouts: 0, need: options.need || "TD", points: 0, runCred: 0.35, clockRunning: false };
+  } else if (mode === "fourMinute") {
+    // Protect a four-point lead: keep the ball, keep it in bounds, bleed the clock.
+    game.drive = { los: 30, down: 1, togo: 10, ballX: CENTER_X, clock: options.clock ?? 240, timeouts: 3, defTimeouts: 3, lead: 4, points: 0, runCred: 0.55, clockRunning: false };
   } else {
     game.drive = { los: 25 + rng.int(0, 40), down: 1, togo: 10, ballX: CENTER_X, runCred: 0.5 };
   }
@@ -167,7 +170,7 @@ function designedSnap(game, rng, sit, existing) {
 export function nextScenario(game) {
   if (game.mode === "daily") return game.scenarios[game.index];
   const d = game.drive;
-  const sit = { down: d.down, togo: d.togo, los: d.los, ballX: d.ballX, twoMinute: game.mode === "twoMinute", runCredibility: d.runCred, weather: game.weather };
+  const sit = { down: d.down, togo: d.togo, los: d.los, ballX: d.ballX, twoMinute: game.mode === "twoMinute", fourMinute: game.mode === "fourMinute", runCredibility: d.runCred, weather: game.weather };
   const opts = {};
   if (game.mode === "practice" && game.options.practice) Object.assign(opts, game.options.practice);
   const sc = buildScenario(game.rng, sit, game.knobs, opts);
@@ -274,11 +277,16 @@ function advanceDrive(game, state, entry) {
     default:
       clockStops = true; // incomplete
   }
-  if (game.mode === "twoMinute") {
+  if (isClockMode(game)) {
     d.clock = Math.max(0, d.clock - playDuration(state));
-    // The clock keeps running while you get to the line, unless it stopped.
-    d.runoff = clockStops ? 0 : 24;
+    d.clockRunning = !clockStops;
     entry.clockStops = clockStops;
+    // Trailing defenses burn their timeouts to get the ball back.
+    if (game.mode === "fourMinute" && d.clockRunning && d.defTimeouts > 0 && d.clock < 200) {
+      d.defTimeouts -= 1;
+      d.clockRunning = false;
+      entry.defTimeout = true;
+    }
   }
   // Run credibility: a run game that's working makes play-action and RPO fakes
   // bite harder; a drive of pure dropbacks lets linebackers sit.
@@ -290,8 +298,9 @@ function advanceDrive(game, state, entry) {
   }
   if (r.td || d.los + gained >= GOAL_OPP) {
     d.points = 7;
-    entry.drive = "TD";
+    entry.drive = game.mode === "fourMinute" ? "Touchdown: that ices it" : "TD";
     game.over = true;
+    if (game.mode === "fourMinute") d.won = true;
     return;
   }
   if (turnover) {
@@ -317,33 +326,60 @@ function advanceDrive(game, state, entry) {
     game.over = true;
     return;
   }
-  if (game.mode === "twoMinute" && d.clock <= 0) {
-    entry.drive = "Time expired";
-    game.over = true;
-  }
+  if (isClockMode(game) && d.clock <= 0) clockOut(game, entry);
 }
 
-// Two-minute drill: the time it takes to get the next snap off.
-export function applyRunoff(game, hurry) {
+const CLOCK_MODES = new Set(["twoMinute", "fourMinute"]);
+export function isClockMode(game) {
+  return CLOCK_MODES.has(game.mode);
+}
+
+function clockOut(game, entry) {
   const d = game.drive;
-  if (!d || game.mode !== "twoMinute") return true;
-  const run = d.runoff ? (hurry ? 13 : d.runoff) : 0;
-  d.clock = Math.max(0, d.clock - run);
-  d.runoff = 0;
+  d.clock = 0;
+  game.over = true;
+  game.endReason = game.mode === "fourMinute" ? "Victory formation: you ran out the clock" : "Time expired";
+  if (entry) entry.drive = game.endReason;
+  if (game.mode === "fourMinute") d.won = true;
+}
+
+// The game clock between plays runs in step with the play clock: walking back
+// to the huddle (40 minus the play clock you start at the line with), then
+// every tick at the line. Returns false if time ran out.
+export function startClock(game, startPlayClock) {
+  const d = game.drive;
+  if (!d || !isClockMode(game) || !d.clockRunning) return true;
+  d.clock -= 40 - startPlayClock;
   if (d.clock <= 0) {
-    game.over = true;
-    game.endReason = "Time expired";
+    clockOut(game);
     return false;
   }
   return true;
 }
 
+export function tickClock(game, playClockSeconds) {
+  const d = game.drive;
+  if (!d || !isClockMode(game) || !d.clockRunning || game.over) return true;
+  d.clock -= playClockSeconds;
+  if (d.clock <= 0) {
+    clockOut(game);
+    return false;
+  }
+  return true;
+}
+
+export function punt(game) {
+  const d = game.drive;
+  game.over = true;
+  game.endReason = `Punted with ${Math.floor(d.clock / 60)}:${String(Math.round(d.clock % 60)).padStart(2, "0")} left`;
+  return game.endReason;
+}
+
 export function spike(game) {
   const d = game.drive;
-  if (!d || game.mode !== "twoMinute" || d.down >= 4) return false;
-  // Hurry to the line and spike: about 8 seconds if it was running, then it stops.
-  d.clock = Math.max(0, d.clock - (d.runoff ? 8 : 0) - 1);
-  d.runoff = 0;
+  if (!d || !isClockMode(game) || d.down >= 4) return false;
+  d.clock = Math.max(0, d.clock - 1);
+  d.clockRunning = false;
   d.down += 1;
   if (d.clock <= 0) game.over = true;
   return true;
@@ -351,9 +387,9 @@ export function spike(game) {
 
 export function timeout(game) {
   const d = game.drive;
-  if (!d || d.timeouts <= 0) return false;
+  if (!d || d.timeouts <= 0 || !d.clockRunning) return false;
   d.timeouts -= 1;
-  d.runoff = 0;
+  d.clockRunning = false;
   return true;
 }
 

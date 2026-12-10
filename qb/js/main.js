@@ -1,6 +1,6 @@
-import { DT, command, step, leadPoint, boxCount } from "./sim/engine.js";
+import { DT, PLAY_CLOCK_SCALE, command, step, leadPoint, boxCount } from "./sim/engine.js";
 import { DIFFICULTIES } from "./sim/difficulty.js";
-import { createGame, nextScenario, startSnap, recordSnap, todayKey, dailyNumber, applyRunoff, spike, timeout, fieldGoal } from "./sim/game.js";
+import { createGame, nextScenario, startSnap, recordSnap, todayKey, dailyNumber, startClock, tickClock, isClockMode, punt, spike, timeout, fieldGoal } from "./sim/game.js";
 import { CONCEPTS, PACKAGES, FORMATIONS, TERMINOLOGIES } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
@@ -110,12 +110,14 @@ function newGame(mode, opts = {}) {
   nextSnap({ huddle: true });
 }
 
-function nextSnap({ huddle = true } = {}) {
+function nextSnap({ huddle = true, clockAlreadyRun = false } = {}) {
   const game = app.game;
   if (game.over) return showSummary();
+  const startPlayClock = huddle ? 25 : 34;
+  if (!clockAlreadyRun && !startClock(game, startPlayClock)) return showSummary();
   app.scenario = nextScenario(game);
   app.state = startSnap(game, app.scenario);
-  app.state.playClock = huddle ? 25 : 18;
+  app.state.playClock = startPlayClock;
   app.huddle = huddle;
   app.callTyped = false;
   app.frames = [];
@@ -132,7 +134,7 @@ function nextSnap({ huddle = true } = {}) {
   hudCenter.hidden = true;
   tapeCaption.hidden = true;
   app.beatIdx = 0;
-  audio.situation(app.scenario.down, app.game.mode === "twoMinute" && app.game.drive.clock < 40);
+  audio.situation(app.scenario.down, isClockMode(app.game) && app.game.drive.clock < 40);
   easeCamera(app.cam, cameraGoal(app.cam, app.state, app.W / app.H), 0, true);
   refreshAll();
 }
@@ -216,8 +218,8 @@ function driveCard() {
   return h(
     "div",
     { class: "card" },
-    h("h3", { text: g.mode === "twoMinute" ? "Two-minute drill" : "Drive" }),
-    g.mode === "twoMinute" ? h("p", {}, h("b", { text: fmtClock(d.clock) }), ` left · ${d.timeouts} timeout${d.timeouts === 1 ? "" : "s"} · clock ${app.lastEntry && app.lastEntry.clockStops ? "stopped" : "running"}`) : null,
+    h("h3", { text: g.mode === "twoMinute" ? "Two-minute drill" : g.mode === "fourMinute" ? "Four-minute offense: up 4" : "Drive" }),
+    isClockMode(g) ? h("p", {}, h("b", { text: fmtClock(d.clock) }), ` left · ${d.timeouts} timeout${d.timeouts === 1 ? "" : "s"}${g.mode === "fourMinute" ? ` · they have ${d.defTimeouts}` : ""} · clock ${d.clockRunning ? "running" : "stopped"}${app.lastEntry && app.lastEntry.defTimeout ? " (they called timeout)" : ""}`) : null,
     h("p", { class: "muted", text: `${s.comp}/${s.att}, ${Math.round(s.yds)} yds, ${s.td} TD, ${s.ints} INT, ${s.sacks} sacks · rating ${passerRating(s).toFixed(1)}` })
   );
 }
@@ -241,6 +243,7 @@ function refreshActions() {
     actions.append(btn("Max protect", ["P"], () => act({ type: "maxProtect" }), s.maxProtect ? "on" : ""));
     for (const [v, label] of [["1", "1-high"], ["2", "2-high"], ["0", "0"]]) actions.append(btn(label, [v], () => act({ type: "shell", value: v }), s.shellTag === v ? "on" : ""));
     if (app.game.mode === "twoMinute") actions.append(btn("Spike", ["X"], () => doSpike(), "", app.game.drive.down >= 4));
+    if (isClockMode(app.game)) actions.append(btn(`Timeout (${app.game.drive.timeouts})`, ["O"], () => doTimeout(), "", app.game.drive.timeouts <= 0 || !app.game.drive.clockRunning));
     return;
   }
   if (app.quiz) {
@@ -262,8 +265,15 @@ function refreshActions() {
       actions.append(btn("Hurry-up", ["Space"], () => hurry(true), "primary"));
       actions.append(btn("Huddle", ["U"], () => hurry(false)));
       actions.append(btn("Spike", ["X"], () => doSpike(), "", g.drive.down >= 4));
-      actions.append(btn(`Timeout (${g.drive.timeouts})`, ["O"], () => doTimeout(), "", g.drive.timeouts <= 0 || !g.drive.runoff));
+      actions.append(btn(`Timeout (${g.drive.timeouts})`, ["O"], () => doTimeout(), "", g.drive.timeouts <= 0 || !g.drive.clockRunning));
       if (g.drive.los >= 55) actions.append(btn(`Field goal (${100 - Math.round(g.drive.los) + 17} yd)`, ["F"], () => doFieldGoal()));
+    } else if (g.mode === "fourMinute") {
+      actions.append(btn("Huddle up", ["Space"], () => hurry(false), "primary"));
+      actions.append(btn(`Timeout (${g.drive.timeouts})`, ["O"], () => doTimeout(), "", g.drive.timeouts <= 0 || !g.drive.clockRunning));
+      if (g.drive.down === 4) {
+        actions.append(btn("Punt", ["P"], () => doPunt()));
+        if (g.drive.los >= 55) actions.append(btn(`Field goal (${100 - Math.round(g.drive.los) + 17} yd)`, ["F"], () => doFieldGoal()));
+      }
     } else {
       actions.append(btn("Next snap", ["Space"], () => nextSnap({ huddle: true }), "primary"));
     }
@@ -324,7 +334,8 @@ function refreshStrip() {
   } else if (s.phase === "dead" && app.lastEntry) {
     main = app.lastEntry.grade.notes[0] || "";
     const g = app.game;
-    if (g.mode === "twoMinute" && !g.over) sub = `${fmtClock(g.drive.clock)} left. Clock ${app.lastEntry.clockStops ? "stopped" : "running: hurry up, spike it or burn a timeout"}.`;
+    if (g.mode === "twoMinute" && !g.over) sub = `${fmtClock(g.drive.clock)} left. Clock ${g.drive.clockRunning ? "running: hurry up, spike it or burn a timeout" : "stopped"}.`;
+    if (g.mode === "fourMinute" && !g.over) sub = `${fmtClock(g.drive.clock)} left, up 4. ${g.drive.clockRunning ? "Clock running: huddle up and snap it with the play clock near 1." : app.lastEntry.defTimeout ? "They called timeout to stop it." : "Clock stopped: stay in bounds and keep it on the ground."}`;
     if (g.over && app.lastEntry.drive) sub = app.lastEntry.drive;
   }
   strip.append(h("div", { text: main }));
@@ -338,7 +349,8 @@ function refreshHud() {
   clear(hudTl);
   if (app.game.mode === "daily") hudTl.append(h("span", { text: `${app.game.index + (s.phase === "dead" ? 0 : 1)}/${app.game.total}` }));
   if (sit.extra) hudTl.append(h("span", { text: sit.extra }));
-  if (app.game.mode === "twoMinute") hudTl.append(h("span", { "data-gameclock": "", text: fmtClock(app.game.drive.clock) }));
+  if (isClockMode(app.game)) hudTl.append(h("span", { "data-gameclock": "", text: fmtClock(app.game.drive.clock) }));
+  if (app.game.mode === "fourMinute") hudTl.append(h("span", { text: "Up 4" }));
   hudTl.append(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
   if (s.phase === "presnap" && !app.huddle && app.knobs.readAids.readNums) {
     const box = boxCount(s);
@@ -558,18 +570,25 @@ function throwTo(id, offset) {
 }
 
 function hurry(fast) {
-  if (!applyRunoff(app.game, fast)) return showSummary();
   nextSnap({ huddle: !fast });
 }
 
+// Spike: hurry to the line (from the whistle) or from the line, clock it.
 function doSpike() {
   const g = app.game;
   if (g.mode !== "twoMinute") return;
+  if (app.state.phase === "dead" && !startClock(g, 34)) return showSummary();
   if (spike(g)) {
     showBark("Clock it! Spike.");
+    audio.snap();
     if (g.over) return showSummary();
-    nextSnap({ huddle: false });
+    nextSnap({ huddle: false, clockAlreadyRun: true });
   }
+}
+
+function doPunt() {
+  punt(app.game);
+  showSummary();
 }
 
 function doTimeout() {
@@ -944,6 +963,7 @@ window.addEventListener("keydown", (ev) => {
     else if (code === "Digit2") act({ type: "shell", value: "2" });
     else if (code === "Digit0") act({ type: "shell", value: "0" });
     else if (code === "KeyX") doSpike();
+    else if (code === "KeyO" && isClockMode(app.game)) doTimeout();
     return;
   }
   if (s.phase === "live") {
@@ -972,6 +992,7 @@ window.addEventListener("keydown", (ev) => {
     if (code === "Space") {
       if (g.over) return showSummary();
       if (g.mode === "twoMinute") return hurry(true);
+      if (g.mode === "fourMinute") return hurry(false);
       return nextSnap({ huddle: true });
     }
     if (g.mode === "twoMinute" && !g.over) {
@@ -979,6 +1000,11 @@ window.addEventListener("keydown", (ev) => {
       else if (code === "KeyX") doSpike();
       else if (code === "KeyO") doTimeout();
       else if (code === "KeyF" && g.drive.los >= 55) doFieldGoal();
+    }
+    if (g.mode === "fourMinute" && !g.over) {
+      if (code === "KeyO") doTimeout();
+      else if (code === "KeyP" && g.drive.down === 4) doPunt();
+      else if (code === "KeyF" && g.drive.down === 4 && g.drive.los >= 55) doFieldGoal();
     }
   }
 });
@@ -1053,6 +1079,7 @@ function showMenu() {
     { class: "choices" },
     h("button", { class: "choice", type: "button", onclick: () => newGame("daily", { diff }) }, h("strong", { text: `Daily Five · No. ${dailyNumber(dateKey)}` }), h("small", { text: today ? `Played: ${today.score} pts, rating ${today.rating.toFixed(1)}. Replays don't count.` : "Five snaps, same for everyone today. Graded out of 200 each." })),
     h("button", { class: "choice", type: "button", onclick: () => newGame("twoMinute", { diff, need: "TD" }) }, h("strong", { text: "Two-Minute Drill" }), h("small", { text: "Own 25, 2:00, three timeouts, down 4. Spike, hurry, get out of bounds." })),
+    h("button", { class: "choice", type: "button", onclick: () => newGame("fourMinute", { diff }) }, h("strong", { text: "Four-Minute Offense" }), h("small", { text: "Up 4, 4:00 left, they have 3 timeouts. Stay in bounds, bleed the play clock, move the chains." })),
     h("button", { class: "choice", type: "button", onclick: () => newGame("quick", { diff }) }, h("strong", { text: "Quick Reps" }), h("small", { text: "Endless drive. Real downs and distance, situational defenses." })),
     h("button", { class: "choice", type: "button", onclick: () => newGame("quiz", { diff }) }, h("strong", { text: "Coverage ID drill" }), h("small", { text: "Snap, watch the rotation, freeze, and name the coverage. Keys 0-6." }))
   );
@@ -1161,7 +1188,8 @@ function showSummary() {
   const rating = passerRating(s);
   const d = g.drive;
   let headline = `${s.score} points`;
-  if (g.mode === "twoMinute") headline = d.points === 7 ? "Touchdown drive" : d.points === 3 ? "Field goal" : g.snaps.at(-1)?.drive || g.endReason || "Drive over";
+  if (g.mode === "twoMinute") headline = d.points === 7 ? "Touchdown drive" : d.points === 3 ? "Field goal" : g.endReason || g.snaps.at(-1)?.drive || "Drive over";
+  if (g.mode === "fourMinute") headline = d.won ? (d.points === 7 ? "Iced it with a touchdown" : d.points === 3 ? "Field goal: up 7" : "Closed it out") : g.endReason || g.snaps.at(-1)?.drive || "They got the ball back";
   const marks = g.snaps.map((x) => ({ dime: "\u{1F7E2}", ok: "\u{1F535}", meh: "\u{1F7E1}", bad: "\u{1F534}" })[mark(x.grade.total)]).join("");
   const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)} · ${app.knobs.name}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: `${x.grade.total}` }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
@@ -1232,6 +1260,10 @@ function frame(now) {
     } else if (s.phase === "dead" && !app.recorded) {
       finishSnap();
     } else if (s.phase !== "dead") {
+      if (s.phase === "presnap" && isClockMode(app.game) && !tickClock(app.game, dtReal * PLAY_CLOCK_SCALE)) {
+        app.paused = true;
+        showSummary();
+      }
       acc += dtReal;
       if (s.phase === "live") command(s, { type: "move", ...moveVector(), ...touchMove() });
       if (app.game.options.quiz && !app.quiz && s.phase === "live" && s.t >= (s.confirmT || 0.4) + 0.35) {

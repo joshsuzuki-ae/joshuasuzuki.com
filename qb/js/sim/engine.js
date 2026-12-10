@@ -11,7 +11,7 @@ import { launch, ballStep, inFlightContest, resolveCatch } from "./ball.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
-const PLAY_CLOCK_SCALE = 2.6; // play-clock seconds per real second at the line
+export const PLAY_CLOCK_SCALE = 2.6; // play-clock seconds per real second at the line
 const LINE_CLOCK = 17; // play clock when the QB gets to the line
 
 export function createSnap(setup) {
