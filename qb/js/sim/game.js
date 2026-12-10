@@ -110,7 +110,7 @@ export function todayKey(date = new Date()) {
 export function dailyNumber(key) {
   const start = Date.UTC(2026, 11, 8);
   const [y, m, d] = key.split("-").map(Number);
-  return Math.max(1, Math.round((Date.UTC(y, m - 1, d) - start) / 86400000) + 1);
+  return Math.round((Date.UTC(y, m - 1, d) - start) / 86400000) + 1;
 }
 
 export function createGame(mode, knobs, options = {}) {

@@ -121,6 +121,20 @@ export function initRush(state, rng) {
       }
     }
   }
+  // Naked boot: the end on the boot side is left alone. He either stays home
+  // and contains, or chases the fake and has to recover.
+  if (state.drop.boot && state.bootSide) {
+    const end = rushers.find((r) => r.pos === "EDGE" && Math.sign(r.x - state.ballX) === state.bootSide);
+    if (end) {
+      const bid = end.rush.blockerId;
+      if (bid) state.byId[bid].block = { rusherId: null, help: true };
+      end.rush.blockerId = null;
+      end.rush.phase = "free";
+      end.rush.contain = rng.chance(0.4);
+      end.rush.chaseFake = !end.rush.contain;
+      state.containId = end.rush.contain ? end.id : null;
+    }
+  }
   for (const id of prot.spare) {
     const b = state.byId[id];
     b.block = { rusherId: null, help: true };
@@ -154,6 +168,20 @@ function rushAim(state, r) {
 export function rushStep(state, r, dt) {
   const rs = r.rush;
   const qb = state.qb;
+  if (rs.contain) {
+    const d = Math.hypot(qb.x - r.x, qb.y - r.y);
+    if (d > 4.5 && state.t < 2.6) {
+      // Stay home: squeeze to the spot the boot is headed for.
+      r.faceTarget = { x: qb.x, y: qb.y };
+      steer(r, state.dropTarget.x + state.bootSide * 1.5, state.los - 1.2, dt, { speedFrac: 0.7 });
+      return;
+    }
+    r.faceTarget = null;
+  }
+  if (rs.chaseFake && state.t < 0.9) {
+    steer(r, state.ballX - state.bootSide * 1.2, state.los - 3.6, dt, { arrive: false });
+    return;
+  }
   if (rs.crash && state.t < rs.crash.until) {
     steer(r, rs.crash.x, state.los - 0.6, dt, { arrive: false });
     return;

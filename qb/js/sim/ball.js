@@ -216,5 +216,5 @@ export function resolveCatch(state, rng) {
   if (b.type === "bullet" && b.T < 0.45 && dr > 0.5) p *= 0.85;
   p = clamp(p, 0.05, 0.97);
   if (rng.chance(p)) return { kind: "complete", ...info };
-  return { kind: "incomplete", why: "dropped", ...info };
+  return { kind: "incomplete", why: def && dd < 1.6 ? "contested" : "dropped", ...info };
 }

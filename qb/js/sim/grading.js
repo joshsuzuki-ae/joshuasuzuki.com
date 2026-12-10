@@ -44,6 +44,7 @@ export function gradeSnap(state) {
     }
   }
 
+  if (state.drop.boot && state.containId) notes.push("The end stayed home on the boot. When contain is waiting, set your feet early or throw the flat before he closes.");
   if (state.recallClean) {
     parts.presnap += 5;
     notes.push("Relayed the call word for word.");
@@ -192,6 +193,7 @@ export function gradeSnap(state) {
   if (ci && ti && !ti.throwaway) {
     if (r.kind === "complete") parts.placement = Math.round(20 * clamp((ci.sep + 0.5) / 2.8, 0.2, 1));
     else if (ci.kind === "incomplete" && ci.why === "dropped") parts.placement = 14;
+    else if (ci.kind === "incomplete" && ci.why === "contested") parts.placement = 6;
   }
 
   if (r.kind === "complete") {
@@ -228,7 +230,7 @@ export function gradeSnap(state) {
     notes.unshift(state.pressure.level === "clean" ? "Threw it away with time. Was there really nothing?" : "Smart throwaway. Live for the next down.");
   } else {
     parts.outcome = 0;
-    label = r.why === "broken up" ? "Into leverage" : r.why === "dropped" ? "Drop" : r.why === "tipped" || r.why === "batted at the line" ? "Tipped" : "Incomplete";
+    label = r.why === "broken up" ? "Into leverage" : r.why === "dropped" ? "Drop" : r.why === "contested" ? "Contested" : r.why === "tipped" || r.why === "batted at the line" ? "Tipped" : "Incomplete";
     notes.unshift(incNote(r));
   }
   return finish(parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap, label, notes, parts, best, state);
@@ -282,6 +284,8 @@ function incNote(r) {
       return "Broken up. The ball went to the defender's leverage; put it away from him.";
     case "dropped":
       return "Dropped. Catchable ball; nothing more you could do.";
+    case "contested":
+      return "Contested at the catch point and knocked loose. More separation, or put it where only he can get it.";
     case "tipped":
       return "Tipped in the lane by an underneath defender. Throw over him with touch or move him with your eyes.";
     case "batted at the line":

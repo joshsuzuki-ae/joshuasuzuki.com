@@ -102,7 +102,7 @@ function newGame(mode, opts = {}) {
   savePrefs();
   app.knobs = DIFFICULTIES[app.diffKey];
   const quiz = mode === "quiz";
-  app.game = createGame(quiz ? "practice" : mode, app.knobs, { dateKey, ...opts, quiz, analyze: !quiz, terminology: prefs.terminology || "westCoast" });
+  app.game = createGame(quiz ? "practice" : mode, app.knobs, { dateKey: opts.dateKey || dateKey, ...opts, quiz, analyze: !quiz, terminology: prefs.terminology || "westCoast" });
   app.quizTally = { right: 0, total: 0 };
   app.lastEntry = null;
   closeOverlay();
@@ -163,7 +163,7 @@ function finishSnap() {
 function saveDaily() {
   const g = app.game;
   prefs.daily = prefs.daily || {};
-  prefs.daily[dateKey] = { score: g.stats.score, rating: passerRating(g.stats), marks: g.snaps.map((s) => mark(s.grade.total)), done: g.over };
+  prefs.daily[g.options.dateKey || dateKey] = { score: g.stats.score, rating: passerRating(g.stats), marks: g.snaps.map((s) => mark(s.grade.total)), done: g.over };
   savePrefs();
 }
 
@@ -407,6 +407,7 @@ function tickHud() {
     } else if (ev.kind === "throw") audio.pop();
     else if (ev.kind === "catch") audio.catchThud();
     else if (ev.kind === "miss" || ev.kind === "escape") audio.hit();
+    else if (ev.kind === "hitch") audio.tick();
   }
   const rc = app.recall;
   if (app.huddle && rc && !rc.done) {
@@ -961,6 +962,7 @@ window.addEventListener("keydown", (ev) => {
       if (r) throwTo(r.id);
     } else if (code === "KeyQ" || code === "KeyE") moveEyes(code === "KeyE" ? 1 : -1);
     else if (code === "Space" && s.qbRunner) act({ type: "slide" });
+    else if (code === "Space") act({ type: "hitch" });
     else if (code === "KeyG") act({ type: "give" });
     return;
   }
@@ -1054,6 +1056,18 @@ function showMenu() {
     h("button", { class: "choice", type: "button", onclick: () => newGame("quick", { diff }) }, h("strong", { text: "Quick Reps" }), h("small", { text: "Endless drive. Real downs and distance, situational defenses." })),
     h("button", { class: "choice", type: "button", onclick: () => newGame("quiz", { diff }) }, h("strong", { text: "Coverage ID drill" }), h("small", { text: "Snap, watch the rotation, freeze, and name the coverage. Keys 0-6." }))
   );
+  const pastSel = h(
+    "select",
+    { onchange: (e) => e.target.value && newGame("daily", { diff, dateKey: e.target.value }) },
+    h("option", { value: "", text: "Replay a past daily…" }),
+    Array.from({ length: 21 }, (_, i) => {
+      const d = new Date();
+      d.setDate(d.getDate() - i - 1);
+      const key = todayKey(d);
+      const done = prefs.daily && prefs.daily[key];
+      return h("option", { value: key, text: `No. ${dailyNumber(key)} · ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}${done ? ` · ${done.score} pts` : ""}` });
+    }).filter((o) => dailyNumber(o.value) >= 1)
+  );
   const huddleSel = h(
     "select",
     { onchange: (e) => ((prefs.huddleStyle = e.target.value), savePrefs()) },
@@ -1083,7 +1097,7 @@ function showMenu() {
       h("p", { class: "muted", text: "Be the quarterback. Get the call, read the shell, set the protection, beat the blitz, and throw it on time to the right man in the right spot." }),
       h("h2", { text: "Difficulty" }),
       diffRow,
-      h("div", { class: "select-row" }, huddleSel, termSel),
+      h("div", { class: "select-row" }, huddleSel, termSel, pastSel),
       h("p", { class: "muted", text: "Recall: memorize the call, then relay it word by word; mistakes bust an assignment. Language changes how the call is spoken: West Coast sentences, Coryell route numbers, or Air Raid one-word concepts." }),
       h("h2", { text: "Mode" }),
       modes,
@@ -1149,7 +1163,7 @@ function showSummary() {
   let headline = `${s.score} points`;
   if (g.mode === "twoMinute") headline = d.points === 7 ? "Touchdown drive" : d.points === 3 ? "Field goal" : g.snaps.at(-1)?.drive || g.endReason || "Drive over";
   const marks = g.snaps.map((x) => ({ dime: "\u{1F7E2}", ok: "\u{1F535}", meh: "\u{1F7E1}", bad: "\u{1F534}" })[mark(x.grade.total)]).join("");
-  const share = `${BRAND.name} No. ${dailyNumber(dateKey)} · ${app.knobs.name}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
+  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)} · ${app.knobs.name}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: `${x.grade.total}` }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(

@@ -163,6 +163,7 @@ export function keysCard(app) {
       row(["Click"], "Throw to the spot. Tap = bullet, hold = touch, long hold = lob", phase !== "presnap"),
       row(["Q", "E"], "Move your eyes back / forward in the progression", phase !== "presnap"),
       row(["W", "A", "S", "D"], "Climb, slide, drift. Shift to escape and scramble", phase !== "presnap"),
+      row(["Space"], "Hitch up a step (keeps your feet set); slide when running", phase !== "presnap"),
       row(["T"], "Throw it away (legal outside the tackle box)", phase !== "presnap"),
       row(["C"], "Check it down", phase !== "presnap"),
       row(["G"], "RPO: give it to the back now", phase !== "presnap"),

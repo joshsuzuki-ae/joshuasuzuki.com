@@ -423,7 +423,8 @@ export function render(ctx, cam, state, view, W, H, now) {
   const heads = new Map();
   for (const { p, d } of all) {
     if (!d) continue;
-    const hl = view.hoverId === p.id ? "rgba(255,255,255,0.9)" : null;
+    let hl = view.hoverId === p.id ? "rgba(255,255,255,0.9)" : null;
+    if (aids.readNums && p.side === "D" && state.phase === "live" && p.hipFlipAt && state.t - p.hipFlipAt < 0.45) hl = "rgba(255,150,40,0.95)";
     const res = figure(ctx, cam, p, p.side === "O" ? OFF : DEF, now, { highlight: hl });
     if (res) heads.set(p.id, res);
   }

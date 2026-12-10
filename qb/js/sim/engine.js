@@ -591,6 +591,9 @@ function snap(state) {
   }
   state.blockers = protectionBlockers(state);
   for (const b of state.blockers) b.home = { x: b.x, y: b.y };
+  const bootSign = CONCEPTS[state.concept].bootSide ? CONCEPTS[state.concept].bootSide * state.dir : 0;
+  state.bootSide = bootSign;
+  if (state.drop.boot || state.drop.fake) state.stunt = null; // the line is selling run
   initRush(state, state.rng);
   // The back: check-release if nobody is his.
   for (const b of state.blockers) {
@@ -602,8 +605,7 @@ function snap(state) {
   // Drop and rhythm beats
   const drop = state.drop;
   state.qbStart = { x: state.qb.x, y: state.qb.y };
-  const bootSide = CONCEPTS[state.concept].bootSide ? CONCEPTS[state.concept].bootSide * state.dir : 0;
-  state.dropTarget = { x: state.ballX + bootSide * 7, y: state.los - drop.setDepth };
+  state.dropTarget = { x: state.ballX + state.bootSide * 7, y: state.los - drop.setDepth };
   state.beats = [drop.setTime];
   for (let i = 1; i <= drop.hitches; i++) state.beats.push(drop.setTime + i * drop.beat);
   state.lastBeat = state.beats[state.beats.length - 1];
@@ -714,6 +716,14 @@ function liveCommand(state, cmd) {
         return true;
       }
       return false;
+    case "hitch":
+      // Hitch up: one short step forward that keeps the platform set. Edge
+      // rushers aim behind you, so they run past.
+      if (!state.qbSet || state.qbRunner || state.scramble || state.t < (state.hitchCd || 0)) return false;
+      state.hitchUntil = state.t + 0.28;
+      state.hitchCd = state.t + 0.4;
+      log(state, "hitch", "Hitch.");
+      return true;
     case "slide":
       if (state.scramble && state.qb.y > state.los) {
         endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "Slid to give himself up." });
@@ -950,7 +960,13 @@ export function step(state, dt = DT) {
     updateEyes(state, dt);
     for (const r of state.receivers) receiverStep(state, r, dt);
     for (const b of state.blockers) if (b.pos === "OL" || b.status === "blocking") blockStep(state, b, dt);
-    for (const d of state.defense) defenderStep(state, d, dt);
+    for (const d of state.defense) {
+      defenderStep(state, d, dt);
+      // Hip flip: a zone defender who stops facing the QB has committed.
+      const faced = !!d.faceTarget;
+      if (d._faced && !faced && state.ball.state === "held" && !d.rush) d.hipFlipAt = state.t;
+      d._faced = faced;
+    }
     if (state.phase === "live") {
       if (state.qbRunner) escortBlocks(state, state.qb);
       state.pressure = pressureRead(state);
@@ -1049,7 +1065,19 @@ function updateQb(state, dt) {
     }
     return;
   }
+  if (state.hitchUntil && t < state.hitchUntil) {
+    moveDir(qb, 0, 1, 0.33, dt);
+    state.platform = "set";
+    if (state.setPoint) state.setPoint.y = Math.max(state.setPoint.y, qb.y);
+    return;
+  }
   let mv = state.moveInput || { x: 0, y: 0 };
+  // Boot: keep rolling "high and slow" unless the player sprints or plants.
+  if (state.drop.boot && !state.scramble && t < state.drop.setTime + 1.8) {
+    const plant = (mv.x && Math.sign(mv.x) !== state.bootSide) || mv.y < 0;
+    if (plant) mv = { x: 0, y: 0 };
+    else if (!mv.x && !mv.y) mv = { x: state.bootSide, y: 0.12, boot: true };
+  }
   // Pull and bounce: the first half-second of a keep goes for the vacated edge.
   if (state.optionKeep && t - state.scramble.t0 < 0.5) mv = { x: state.readSide * 0.75, y: 1, sprint: true };
   const moving = Math.abs(mv.x) + Math.abs(mv.y) > 0;
@@ -1060,11 +1088,11 @@ function updateQb(state, dt) {
   }
   if (moving) {
     const escaping = mv.sprint || state.outsidePocket || state.scramble;
-    if (escaping && !state.scramble && (mv.sprint || Math.abs(qb.x - state.ballX) > tackleBox + 1.2)) {
+    if (escaping && !state.scramble && !(state.drop.boot && !mv.y) && (mv.sprint || Math.abs(qb.x - state.ballX) > tackleBox + 1.2)) {
       state.scramble = { t0: t, dir: Math.sign(mv.x || qb.x - state.ballX) || 1 };
       log(state, "scramble", "Scramble drill!");
     }
-    const frac = state.scramble ? 1 : 0.42;
+    const frac = state.scramble ? 1 : mv.boot ? 0.4 : mv.sprint && state.drop.boot ? 0.9 : 0.42;
     moveDir(qb, mv.x, mv.y, frac, dt);
     state.platform = "moving";
     state.resetUntil = t + 0.22;
