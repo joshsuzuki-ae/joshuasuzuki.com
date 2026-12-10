@@ -347,7 +347,11 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
   // The QB relays the coach's call to the huddle in his own voice: close and
   // dry on the voice bus, with the crowd still around him (no radio duck).
   // Same vocabulary as the coach, as "r.*" clips in the relay sprite, which
-  // loads after the first load.
+  // loads after the first load. The huddle leans in while he talks: his voice
+  // up and the crowd down a little (no helmet muffle), so he stays clear over
+  // a road crowd at 0.8 noise.
+  const RELAY_GAIN = 1.4;
+  const RELAY_CROWD_DIP = 0.7;
   const relayLookup = { has: hasClip, hasTake, dur: clipDur, clipId: relayId };
   const relayRendered = () => !!(manifest && manifest.sprites.relay);
   // He doesn't repeat down and distance; the situation only picks the tier.
@@ -374,14 +378,23 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     let resolve;
     const ended = new Promise((r) => (resolve = r));
     const t0 = ctx.currentTime + 0.03;
-    const sources = plan.segments.map((seg) => play(seg.id, { when: t0 + seg.at, dest: bus.voice }));
+    const sources = plan.segments.map((seg) => play(seg.id, { when: t0 + seg.at, dest: bus.voice, gainValue: RELAY_GAIN }));
+    huddleDip(true, ctx.currentTime);
     relay = { sources, resolve, timer: setTimeout(() => finishRelay("done"), plan.duration * 1000 + 30) };
     return { duration: plan.duration, missing: plan.missing, played: true, ended, cut: () => cutRelay() };
+  }
+
+  function huddleDip(on, at) {
+    const g = bus.crowd.gain;
+    g.cancelScheduledValues(at);
+    g.setTargetAtTime(on ? LEVELS.crowd * RELAY_CROWD_DIP : LEVELS.crowd, at, on ? 0.08 : 0.25);
   }
 
   function finishRelay(how) {
     if (!relay) return;
     clearTimeout(relay.timer);
+    // A replay's radio duck takes over from here; otherwise the crowd comes back.
+    if (!call) huddleDip(false, ctx.currentTime);
     const r = relay.resolve;
     relay = null;
     r(how);

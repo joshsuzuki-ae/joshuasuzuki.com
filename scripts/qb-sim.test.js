@@ -418,7 +418,7 @@ test("the relay voice paces the relay; the count and break follow it", async () 
   const tail = r.seconds - r.tailAt;
   const slow = cf.scaleRelay(r, 6);
   assert.ok(Math.abs(slow.seconds - slow.tailAt - tail) < 1e-9, "the tail keeps its length");
-  assert.ok(Math.abs(slow.lines[slow.words - 1].end - (0.25 + 6)) < 1e-9, "the words end with the voice");
+  assert.ok(Math.abs(slow.lines[slow.words - 1].end - (0.05 + 6)) < 1e-9, "the words end with the voice");
   assert.equal(slow.lines[slow.words].text, "Silent count");
   assert.ok(slow.lines.every((l, i) => i === 0 || l.start >= slow.lines[i - 1].start));
   // A wristband call: the radio says only the number, the QB relays the play.

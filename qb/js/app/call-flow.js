@@ -69,7 +69,7 @@ export function callScript(tokens) {
 // The QB's relay in the huddle: what he heard (or, off a wristband, the whole
 // play), then the count and "Ready, break!". Personnel isn't repeated: the
 // right eleven are already in. He says it quicker than the radio read.
-const RELAY_OPEN = 0.25;
+const RELAY_OPEN = 0.05;
 const RELAY_SYLLABLE = 0.15;
 const RELAY_GAP = 0.16;
 const COUNT_TEXT = { silent: "Silent count", 1: "On one", 2: "On two, on two" };
