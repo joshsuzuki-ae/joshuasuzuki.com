@@ -15,6 +15,11 @@ function hashId(id) {
   return Math.abs(h);
 }
 
+function luminance(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+}
+
 // Convex hull of 2D points (monotone chain); small inputs only.
 function hull(pts) {
   pts.sort((a, b) => a.x - b.x || a.y - b.y);
@@ -347,13 +352,20 @@ function paintBody(ctx, S, s, o, uni, p) {
   limbs(legs, "knee", "ankle", W(0.12));
   ctx.fillStyle = uni.socks;
   ctx.fill();
-  // Torso and both arms in one jersey-colored shape.
+  // Torso and both arms in one jersey-colored shape, the torso outlined in
+  // a contrasting tone so dark and green jerseys stand off the turf.
+  const torso = hull(pts);
   ctx.beginPath();
-  addPoly(ctx, hull(pts));
+  addPoly(ctx, torso);
   limbs(arms, "sh", "elbow", W(0.13));
   limbs(arms, "elbow", "hand", W(0.11));
   ctx.fillStyle = uni.jersey;
   ctx.fill();
+  ctx.beginPath();
+  addPoly(ctx, torso);
+  ctx.strokeStyle = luminance(uni.jersey) < 0.45 ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.45)";
+  ctx.lineWidth = Math.max(1, s * 0.03);
+  ctx.stroke();
 
   // Helmet: shell with an outline and stripe, a dark facemask when the
   // face is toward the camera.
