@@ -6,10 +6,11 @@ import { createSnap, step, command, readSnapshot, earliestRelease } from "./engi
 // everything before the release stays identical. That gives honest odds for
 // the film room and a simulated "best read" for grading the decision.
 
-const SNAP_AT_CLOCK = 9; // a typical QB lets the play clock run to here
+const SNAP_AT_CLOCK = 12; // a typical QB lets the play clock run to here
 
 function freshSnap(setup, extra = {}) {
-  const s = createSnap({ ...setup, ...extra });
+  // Start just before the typical snap so the presnap tells match a real QB's.
+  const s = createSnap({ ...setup, ...extra, playClock: SNAP_AT_CLOCK + 2 });
   while (s.phase === "presnap" && s.playClock > SNAP_AT_CLOCK) step(s);
   if (s.phase === "presnap") command(s, { type: "snap" });
   return s;

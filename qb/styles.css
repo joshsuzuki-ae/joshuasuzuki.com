@@ -333,7 +333,7 @@ kbd {
 .toast {
   position: absolute;
   left: 50%;
-  bottom: 52px;
+  top: 52px;
   transform: translateX(-50%);
   max-width: 80%;
   padding: 8px 14px;
@@ -348,7 +348,7 @@ kbd {
 
 @keyframes rise {
   from {
-    transform: translate(-50%, 8px);
+    transform: translate(-50%, -8px);
     opacity: 0;
   }
   to {
@@ -360,7 +360,7 @@ kbd {
 .tape-caption {
   position: absolute;
   left: 50%;
-  top: 56px;
+  bottom: 16px;
   transform: translateX(-50%);
   max-width: min(560px, 88%);
   padding: 10px 14px;

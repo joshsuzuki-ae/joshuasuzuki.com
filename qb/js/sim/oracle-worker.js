@@ -6,7 +6,7 @@ import { createGame } from "./game.js";
 self.onmessage = (e) => {
   const msg = e.data;
   if (msg.type === "analyze") {
-    self.postMessage({ id: msg.id, analysis: analyzeSnap(msg.setup, { variants: 4 }) });
+    self.postMessage({ id: msg.id, analysis: analyzeSnap(msg.setup, { variants: 8 }) });
   } else if (msg.type === "daily") {
     const g = createGame("daily", msg.knobs, msg.options);
     self.postMessage({ id: msg.id, daily: { scenarios: g.scenarios, weather: g.weather } });

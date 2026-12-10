@@ -245,6 +245,7 @@ export function gradeSnap(state) {
     notes.unshift(state.pressure.level === "clean" ? "Threw it away with time. Was there really nothing?" : "Smart throwaway. Live for the next down.");
   } else {
     parts.outcome = 0;
+    if (ti && ti.keyboard && r.why === "broken up") notes.push("Click around the receiver to place the ball away from the defender.");
     label = r.why === "broken up" ? "Into leverage" : r.why === "dropped" ? "Drop" : r.why === "contested" ? "Contested" : r.why === "tipped" || r.why === "batted at the line" ? "Tipped" : "Incomplete";
     notes.unshift(incNote(r));
   }

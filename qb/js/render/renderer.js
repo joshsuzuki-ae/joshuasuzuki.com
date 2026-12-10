@@ -243,10 +243,11 @@ function drawField(ctx, cam, state) {
 }
 
 function figure(ctx, cam, p, colors, t, opts) {
+  const fs = (opts && opts.figScale) || 1;
   const foot = P(cam, p.x, p.y, 0);
-  const head = P(cam, p.x, p.y, 1.88);
+  const head = P(cam, p.x, p.y, 1.88 * fs);
   if (!foot || !head) return null;
-  const s = foot.scale;
+  const s = foot.scale * fs;
   // Shadow
   ctx.fillStyle = "rgba(0,0,0,0.28)";
   ctx.beginPath();
@@ -464,10 +465,25 @@ export function render(ctx, cam, state, view, W, H, now) {
     if (!d) continue;
     let hl = view.hoverId === p.id ? "rgba(255,255,255,0.9)" : null;
     if (aids.readNums && p.side === "D" && state.phase === "live" && p.hipFlipAt && state.t - p.hipFlipAt < 0.45) hl = "rgba(255,150,40,0.95)";
-    const res = figure(ctx, cam, p, p.side === "O" ? OFF : DEF, now, { highlight: hl });
+    const res = figure(ctx, cam, p, p.side === "O" ? OFF : DEF, now, { highlight: hl, figScale: view.figScale });
     if (res) heads.set(p.id, res);
   }
   drawBall(ctx, cam, state);
+  if (view.stickHint) {
+    // One-time touch hint: drag from your QB to move him.
+    const q = P(cam, state.qb.x, state.qb.y, 0);
+    if (q) {
+      const pulse = 22 + Math.sin(now * 5) * 4;
+      ctx.strokeStyle = "rgba(255,255,255,0.75)";
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(q.x, q.y - 8, pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      pill(ctx, q.x, q.y + pulse + 18, "Drag your QB to move", "rgba(20,24,32,0.85)");
+    }
+  }
 
   // Labels above heads, nearest first so the closest players keep their spot.
   const placed = [];

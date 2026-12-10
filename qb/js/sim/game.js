@@ -52,13 +52,22 @@ function pickPackage(rng, sit) {
   return rng.pick(pool);
 }
 
+// The kill tip names a coverage the kill beats and the called play doesn't.
+const BEAT_TERMS = ["Cover 0", "Cover 1", "Cover 2", "Cover 3", "Cover 4", "man", "zone", "blitz", "single-high"];
+function beatsTerms(c) {
+  const t = (c.beats || "").toLowerCase();
+  return BEAT_TERMS.filter((term) => t.includes(term.toLowerCase()));
+}
+
 function coachTip(rng, sit, tend, pkg) {
   const top = tend.families[0];
+  const base = beatsTerms(CONCEPTS[pkg.p1]);
+  const killOnly = beatsTerms(CONCEPTS[pkg.p2]).filter((t) => !base.includes(t));
   const tips = [
     `They love ${top[0]} here: ${Math.round(top[1] * 100)}% of the time.`,
     tend.blitz > 0.22 ? `Watch for pressure: they bring it ${Math.round(tend.blitz * 100)}% of the time in this spot.` : null,
     tend.sim > 0.06 ? "They like to show six and drop out. Count who's really coming." : null,
-    `Don't be afraid to kill to ${CONCEPTS[pkg.p2].name} if they're in ${CONCEPTS[pkg.p2].beats.split(" and ")[0]}.`,
+    killOnly.length ? `If it's ${killOnly[0]}, don't be afraid to kill to ${CONCEPTS[pkg.p2].name}.` : null,
     sit.down === 3 ? `It's 3rd and ${Math.round(sit.togo)}: get it past the sticks.` : null,
     sit.los >= 62 && sit.los < 75 ? `${Math.max(1, 65 - Math.round(sit.los))} yards to field-goal range. Don't take a sack.` : null,
   ].filter(Boolean);
@@ -162,8 +171,8 @@ function designedSnap(game, rng, sit, existing) {
   let fallback = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     const sc = buildScenario(rng, sit, game.knobs);
-    if (existing.some((e) => e.concept === sc.concept && e.coverage === sc.coverage)) continue;
-    sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 4 });
+    if (existing.some((e) => e.concept === sc.concept)) continue;
+    sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 8 });
     if (!sc.analysis) continue;
     if (sc.analysis.clear) return sc;
     if (!fallback || (sc.analysis.reads[0]?.value ?? -9) > (fallback.analysis.reads[0]?.value ?? -9)) fallback = sc;
@@ -300,6 +309,10 @@ function advanceDrive(game, state, entry) {
     else if (state.throwInfo) d.runCred = clamp(d.runCred - 0.04, 0.15, 1);
     entry.runCred = d.runCred;
   }
+  if (game.mode === "quick" && (r.td || d.los + gained >= GOAL_OPP || turnover)) {
+    entry.drive = r.td || d.los + gained >= GOAL_OPP ? "Touchdown. New drive." : "Turnover. New drive.";
+    return newDrive(game);
+  }
   if (r.td || d.los + gained >= GOAL_OPP) {
     d.points = 7;
     entry.drive = game.mode === "fourMinute" ? "Touchdown: that ices it" : "TD";
@@ -325,12 +338,21 @@ function advanceDrive(game, state, entry) {
     d.down += 1;
     d.togo = Math.max(1, d.togo - (lossOfDown ? 0 : gained));
   }
+  if (d.down > 4 && game.mode === "quick") {
+    entry.drive = "Turnover on downs. New drive.";
+    return newDrive(game);
+  }
   if (d.down > 4) {
     entry.drive = "Turnover on downs";
     game.over = true;
     return;
   }
   if (isClockMode(game) && d.clock <= 0) clockOut(game, entry);
+}
+
+function newDrive(game) {
+  const d = game.drive;
+  Object.assign(d, { los: 20 + game.rng.int(0, 45), down: 1, togo: 10, ballX: CENTER_X, runCred: 0.5 });
 }
 
 const CLOCK_MODES = new Set(["twoMinute", "fourMinute"]);
@@ -347,13 +369,13 @@ function clockOut(game, entry) {
   if (game.mode === "fourMinute") d.won = true;
 }
 
-// The game clock between plays runs in step with the play clock: walking back
-// to the huddle (40 minus the play clock you start at the line with), then
-// every tick at the line. Returns false if time ran out.
-export function startClock(game, startPlayClock) {
+// The game clock between plays: the walk back and the huddle (or the hurry
+// to the line) come off when the next snap is set up; after that it runs in
+// real time with the play clock. Returns false if time ran out.
+export function startClock(game, runoffSeconds) {
   const d = game.drive;
   if (!d || !isClockMode(game) || !d.clockRunning) return true;
-  d.clock -= 40 - startPlayClock;
+  d.clock -= runoffSeconds;
   if (d.clock <= 0) {
     clockOut(game);
     return false;

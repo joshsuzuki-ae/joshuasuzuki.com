@@ -1,4 +1,4 @@
-import { DT, PLAY_CLOCK_SCALE, command, step, leadPoint, boxCount } from "./sim/engine.js";
+import { DT, LINE_CLOCK, FAST_CLOCK, command, step, leadPoint, boxCount } from "./sim/engine.js";
 import { DIFFICULTIES } from "./sim/difficulty.js";
 import { createGame, nextScenario, startSnap, snapSetup, recordSnap, todayKey, dailyNumber, startClock, tickClock, isClockMode, punt, spike, timeout, fieldGoal } from "./sim/game.js";
 import { CONCEPTS, PACKAGES, FORMATIONS, TERMINOLOGIES } from "./sim/offense.js";
@@ -107,7 +107,11 @@ async function newGame(mode, opts = {}) {
   app.diffKey = opts.diff || app.diffKey;
   prefs.diff = app.diffKey;
   savePrefs();
-  app.knobs = DIFFICULTIES[app.diffKey];
+  // The Daily is the same game for everyone: Pro physics and defenses. Your
+  // level only decides which read aids you see.
+  app.knobs = DIFFICULTIES[mode === "daily" ? "pro" : app.diffKey];
+  app.aids = DIFFICULTIES[app.diffKey].readAids;
+  closeMenu();
   const quiz = mode === "quiz";
   const options = { dateKey: opts.dateKey || dateKey, ...opts, quiz, analyze: !quiz, asyncAnalyze: true, terminology: prefs.terminology || "westCoast" };
   app.quizTally = { right: 0, total: 0 };
@@ -115,25 +119,29 @@ async function newGame(mode, opts = {}) {
   if (mode === "daily") {
     // The daily is simulated off the main thread (and cached), so the page
     // never freezes while it's built.
-    const key = `${options.dateKey}:${app.diffKey}`;
-    let prebuilt = dailyCache.get(key);
+    let prebuilt = dailyCache.get(options.dateKey);
     if (!prebuilt) {
       showLoading("Building today's five…");
-      prebuilt = await buildDaily(options.dateKey, app.diffKey);
+      prebuilt = await buildDaily(options.dateKey);
     }
     options.prebuilt = prebuilt;
   }
   app.game = createGame(quiz ? "practice" : mode, app.knobs, options);
   closeOverlay();
   buildDots();
-  nextSnap({ huddle: true });
+  nextSnap({ huddle: !quiz });
+}
+
+function lineClockFor(game, huddle) {
+  if (!huddle && game.mode === "twoMinute") return FAST_CLOCK;
+  return prefs.fastClock ? FAST_CLOCK : LINE_CLOCK;
 }
 
 const dailyCache = new Map();
-function buildDaily(day, diffKey) {
-  const key = `${day}:${diffKey}`;
+function buildDaily(day) {
+  const key = day;
   if (!dailyCache.has(`p:${key}`)) {
-    const p = oracle.daily(DIFFICULTIES[diffKey], { dateKey: day }).then((d) => {
+    const p = oracle.daily(DIFFICULTIES.pro, { dateKey: day }).then((d) => {
       dailyCache.set(key, d);
       return d;
     });
@@ -149,13 +157,19 @@ function showLoading(text) {
 function nextSnap({ huddle = true, clockAlreadyRun = false } = {}) {
   const game = app.game;
   if (game.over) return showSummary();
-  const startPlayClock = huddle ? 25 : 34;
-  if (!clockAlreadyRun && !startClock(game, startPlayClock)) return showSummary();
+  closeMenu();
+  app.pendingThrow = null;
+  // The 40 seconds at the line stand in for the NFL's whole 40-second clock,
+  // huddle included; hurrying to the line takes about 6 seconds before the
+  // 25-second hurry-up clock starts.
+  if (!clockAlreadyRun && !startClock(game, huddle ? 0 : 6)) return showSummary();
   app.scenario = nextScenario(game);
   app.state = startSnap(game, app.scenario);
-  app.state.playClock = startPlayClock;
-  // Rookie and Pro: read the call at your own pace; the clock starts at the line.
-  app.state.huddleFrozen = huddle && !isClockMode(game) && (app.diffKey === "rookie" || app.diffKey === "pro");
+  app.state.lineClock = lineClockFor(game, huddle);
+  app.state.playClock = app.state.lineClock;
+  // The play clock starts when the huddle breaks, so the call never eats
+  // into the time for reads.
+  app.state.huddleFrozen = huddle;
   if (!app.scenario.analysis && game.options.analyze) {
     // Off-thread: the answer key is ready long before the play is over.
     const sc = app.scenario;
@@ -416,14 +430,16 @@ function openMoreTools(ev) {
   placeMenu(h("div", { class: "menu" }, items), ev);
 }
 
-function placeMenu(m, ev) {
+// Popovers sit inside the field, clamped by their real size so nothing clips.
+function placeMenu(m, ev, atPointer = false) {
   const r = stage.getBoundingClientRect();
   stage.append(m);
   const mw = m.offsetWidth;
   const mh = m.offsetHeight;
   const x = ev && ev.clientX ? ev.clientX - r.left : r.width / 2;
+  const y = atPointer && ev && ev.clientY ? ev.clientY - r.top + 8 : r.height - mh - 12;
   m.style.left = `${Math.max(8, Math.min(x - mw / 2, r.width - mw - 8))}px`;
-  m.style.top = `${Math.max(8, r.height - mh - 12)}px`;
+  m.style.top = `${Math.max(8, Math.min(y, r.height - mh - 8))}px`;
   app.menu = m;
 }
 
@@ -452,9 +468,9 @@ function refreshStrip() {
     text = !q.answer ? "Freeze. The rotation is done: what coverage is it?" : `${q.right ? "Right" : "Not quite"}: ${COVERAGES[s.coverageKey].name}. ${app.quizTally.right}/${app.quizTally.total} correct.`;
   } else if (s.phase === "presnap") {
     if (app.huddle && app.recall && app.recall.hidden) text = "Relay the call to the huddle, word by word.";
-    else if (app.huddle) text = "Read the call. The play clock is already running.";
+    else if (app.huddle) text = "Take your time with the call. The play clock starts when you break the huddle.";
     else if (s.predictedFree && s.predictedFree.length && !s.headsetCut) text = "A red ring is a rusher you can't block. He's yours: throw hot.";
-    else text = app.knobs.readAids.coverageHint ? `Count the safeties: they're showing ${s.shownShell === "2" ? "two high" : s.shownShell === "1" ? "one high" : "nobody deep"}. Snap when you're ready.` : "Count the safeties, find the pressure, then snap.";
+    else text = app.aids.coverageHint ? `Count the safeties: they're showing ${s.shownShell === "2" ? "two high" : s.shownShell === "1" ? "one high" : "nobody deep"}. Snap when you're ready.` : "Count the safeties, find the pressure, then snap.";
   } else if (s.phase === "live") {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, pull it (move). He sits, give it.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
@@ -481,7 +497,7 @@ function refreshHud() {
   if (isClockMode(app.game)) parts.push(h("span", { "data-gameclock": "", text: fmtClock(app.game.drive.clock) }));
   parts.push(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
   if (s.weather && s.weather.kind !== "clear") parts.push(h("span", { class: "soft", text: weatherLabel(s.weather) }));
-  if (s.phase === "presnap" && !app.huddle && app.knobs.readAids.readNums) {
+  if (s.phase === "presnap" && !app.huddle && app.aids.readNums) {
     const box = boxCount(s);
     parts.push(h("span", { class: "soft", text: `${box.inBox} in box` }));
   }
@@ -499,7 +515,7 @@ function tickHud() {
   const pc = hudTr.querySelector("[data-playclock]");
   if (pc && s.phase === "presnap") {
     pc.textContent = String(Math.max(0, Math.ceil(s.playClock)));
-    pc.classList.toggle("low", s.playClock < 5);
+    pc.classList.toggle("low", s.playClock < 5 && !s.huddleFrozen);
   }
   const sw = hudTr.querySelector("[data-stopwatch]");
   if (sw) sw.textContent = (s.throwInfo ? s.throwInfo.t : s.t).toFixed(1);
@@ -556,11 +572,6 @@ function tickHud() {
     if (!rc.hidden && performance.now() - rc.t0 > 3800) {
       rc.hidden = true;
       refreshAll();
-    }
-    if (s.playClock < 12) {
-      bustAssignment();
-      rc.done = true;
-      breakHuddle(true);
     }
   }
 }
@@ -627,7 +638,6 @@ function recallPick(entry) {
     }
   } else {
     rc.strikes += 1;
-    app.state.playClock -= 1.5;
     showBark("Wrong word: the huddle heard it wrong.");
     if (rc.strikes >= 2) {
       bustAssignment();
@@ -657,7 +667,6 @@ function wristPick(row) {
   if (!wb || wb.found) return;
   if (row.real) wb.found = true;
   else {
-    app.state.playClock -= 2;
     showBark(`That's ${row.num}. You need ${wb.num}.`);
   }
   refreshAll();
@@ -672,10 +681,8 @@ function breakHuddle(force) {
   }
   app.huddle = false;
   const st = app.state;
-  if (st.huddleFrozen) {
-    st.huddleFrozen = false;
-    st.playClock = 25;
-  }
+  st.huddleFrozen = false;
+  st.playClock = st.lineClock || LINE_CLOCK;
   showBark(st.silent ? "Silent count. Ready... break!" : st.snapCount === 2 ? "On two, on two. Ready... break!" : "On one. Ready... break!");
   refreshAll();
 }
@@ -694,13 +701,29 @@ function doSnap() {
   refreshAll();
 }
 
+// Keys and buttons turn the QB's head first and release once his eyes get
+// there, the way a progression works; how fast depends on the level.
 function throwTo(id, offset) {
   const s = app.state;
   if (!s || s.phase !== "live") return;
   const type = app.lobArmed ? "lob" : app.keys.has("Shift") ? "touch" : "bullet";
   app.lobArmed = false;
   command(s, { type: "look", id });
-  if (command(s, { type: "throw", id, throwType: type, offset })) refreshAll();
+  app.pendingThrow = { id, type, offset, t0: performance.now() };
+  releasePendingThrow();
+}
+
+function releasePendingThrow() {
+  const s = app.state;
+  const pt = app.pendingThrow;
+  if (!pt || !s || s.phase !== "live") return (app.pendingThrow = null);
+  const r = s.byId[pt.id];
+  const want = Math.atan2(r.y - s.qb.y, r.x - s.qb.x);
+  let diff = Math.abs(want - s.qbEyes.angle);
+  if (diff > Math.PI) diff = 2 * Math.PI - diff;
+  if (diff > 0.3 && performance.now() - pt.t0 < 350) return;
+  app.pendingThrow = null;
+  if (command(s, { type: "throw", id: pt.id, throwType: pt.type, offset: pt.offset, keyboard: true })) refreshAll();
 }
 
 function hurry(fast) {
@@ -711,7 +734,7 @@ function hurry(fast) {
 function doSpike() {
   const g = app.game;
   if (g.mode !== "twoMinute") return;
-  if (app.state.phase === "dead" && !startClock(g, 34)) return showSummary();
+  if (app.state.phase === "dead" && !startClock(g, 6)) return showSummary();
   if (spike(g)) {
     showBark("Clock it! Spike.");
     audio.snap();
@@ -926,6 +949,10 @@ canvas.addEventListener("pointerdown", (ev) => {
     const qp = project(app.cam, s.qb.x, s.qb.y, 1);
     if (qp && Math.hypot(ev.clientX - r.left - qp.x, ev.clientY - r.top - qp.y) < Math.max(48, qp.scale * 2)) {
       Object.assign(touchStick, { id: ev.pointerId, x0: ev.clientX, y0: ev.clientY, dx: 0, dy: 0 });
+      if (!prefs.stickHinted) {
+        prefs.stickHinted = true;
+        savePrefs();
+      }
       canvas.setPointerCapture(ev.pointerId);
       return;
     }
@@ -1002,11 +1029,8 @@ function openRouteMenu(p, ev) {
     items.push(h("button", { type: "button", text: `${routeName(key)}${key === called ? " (called)" : ""}${p.routeKey === key ? " ✓" : ""}`, onclick: () => (act({ type: "hotRoute", id: p.id, route: key }), closeMenu()) }));
   }
   if (p.pos === "RB" || p.pos === "TE" || p.pos === "FB") items.push(h("button", { type: "button", text: p.routeKey === "block" ? "Release into his route" : "Keep him in to block", onclick: () => (act({ type: "protect", id: p.id }), closeMenu()) }));
-  const m = h("div", { class: "menu" }, items);
-  m.style.left = `${Math.min(ev.clientX - r.left, r.width - 170)}px`;
-  m.style.top = `${Math.min(ev.clientY - r.top, r.height - 200)}px`;
-  stage.append(m);
-  app.menu = m;
+  app.menuKind = "route";
+  placeMenu(h("div", { class: "menu" }, items), ev, true);
 }
 
 // The audible wheel: four checks for this formation and situation.
@@ -1227,7 +1251,7 @@ function showIntro() {
 function showMenu() {
   const today = prefs.daily && prefs.daily[dateKey];
   let diff = app.diffKey;
-  buildDaily(dateKey, diff);
+  buildDaily(dateKey);
   const diffSeg = h(
     "div",
     { class: "seg", role: "group", "aria-label": "Difficulty" },
@@ -1237,7 +1261,7 @@ function showMenu() {
         diff = k;
         diffSeg.querySelectorAll("button").forEach((c) => c.classList.toggle("on", c === el));
         diffNote.textContent = diffBlurb(k);
-        buildDaily(dateKey, diff);
+        buildDaily(dateKey);
       });
       return el;
     })
@@ -1275,6 +1299,11 @@ function showMenu() {
     { "aria-label": "Huddle style", onchange: (e) => ((prefs.huddleStyle = e.target.value), savePrefs()) },
     [["standard", "Huddle: radio call"], ["recall", "Huddle: recall challenge"], ["wristband", "Huddle: wristband"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.huddleStyle || "standard") === v }))
   );
+  const clockSel = h(
+    "select",
+    { "aria-label": "Play clock", onchange: (e) => ((prefs.fastClock = e.target.value === "fast"), savePrefs()) },
+    [["real", "Play clock: 40 s"], ["fast", "Play clock: 25 s (harder)"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.fastClock ? "fast" : "real") === v }))
+  );
   const termSel = h(
     "select",
     { "aria-label": "Play-call language", onchange: (e) => ((prefs.terminology = e.target.value), savePrefs()) },
@@ -1307,7 +1336,7 @@ function showMenu() {
         "details",
         { class: "fold" },
         h("summary", { text: "Settings: huddle style and play-call language" }),
-        h("div", { class: "row" }, huddleSel, termSel),
+        h("div", { class: "row" }, huddleSel, termSel, clockSel),
         h("p", { class: "sub", text: "Recall makes you relay the call word by word; mistakes bust an assignment. Calls can be West Coast sentences, Coryell route numbers or Air Raid one-word concepts." })
       ),
       app.game ? h("div", { class: "cta" }, btn("Back to the game", ["Esc"], () => closeOverlay(), "ghost")) : null
@@ -1335,7 +1364,7 @@ function showHelp() {
       h("ul", {}, [
         "The call comes in over the radio. Tap a word for what it means; the tip under it is real scouting.",
         "Count the safeties: one deep usually means Cover 1 or 3, two deep means Cover 2, 4 or 6, none means a blitz. Tag it with 1, 2 or 0.",
-        "As the play clock runs down, disguised defenders drift toward their real spots. Waiting shows more; zero is delay of game.",
+        "The 40-second play clock starts when you break the huddle. Inside 20 seconds, disguised defenders start drifting toward their real spots. Waiting shows more; zero is delay of game.",
         "A red ring is a rusher your protection can't block. Throw hot before he gets there.",
         "Motion tells man from zone. Kill and Audible change the play. More has the hard count, dummy call and max protect.",
         "The call ends with the snap count. Each Space is a hut; on two, the ball comes on the second.",
@@ -1366,7 +1395,7 @@ function showSummary() {
   if (g.mode === "twoMinute") headline = d.points === 7 ? "Touchdown drive" : d.points === 3 ? "Field goal" : g.endReason || g.snaps.at(-1)?.drive || "Drive over";
   if (g.mode === "fourMinute") headline = d.won ? (d.points === 7 ? "Iced it with a touchdown" : d.points === 3 ? "Field goal: up 7" : "Closed it out") : g.endReason || g.snaps.at(-1)?.drive || "They got the ball back";
   const marks = g.snaps.map((x) => ({ dime: "\u{1F7E2}", ok: "\u{1F535}", meh: "\u{1F7E1}", bad: "\u{1F534}" })[mark(x.grade.total)]).join("");
-  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)} · ${app.knobs.name}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
+  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${app.diffKey === "pro" ? "" : ` · ${DIFFICULTIES[app.diffKey].name} aids`}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: `${x.grade.total}` }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(
@@ -1457,12 +1486,15 @@ function frame(now) {
     } else if (s.phase === "dead" && !app.recorded) {
       finishSnap();
     } else if (s.phase !== "dead") {
-      if (s.phase === "presnap" && isClockMode(app.game) && !tickClock(app.game, dtReal * PLAY_CLOCK_SCALE)) {
+      if (s.phase === "presnap" && isClockMode(app.game) && !tickClock(app.game, dtReal)) {
         app.paused = true;
         showSummary();
       }
       acc += dtReal;
-      if (s.phase === "live") command(s, { type: "move", ...moveVector(), ...touchMove() });
+      if (s.phase === "live") {
+        command(s, { type: "move", ...moveVector(), ...touchMove() });
+        if (app.pendingThrow) releasePendingThrow();
+      }
       if (app.game.options.quiz && !app.quiz && s.phase === "live" && s.t >= (s.confirmT || 0.4) + 0.35) {
         app.quiz = { asked: true };
         app.paused = true;
@@ -1493,7 +1525,7 @@ function frame(now) {
     // During the teach tape, frame the replayed moment, not the final whistle.
     const camState = app.replay ? { ...s, phase: s._replayBallAir ? "air" : "live", carrier: null, qbRunner: false } : s;
     easeCamera(app.cam, cameraGoal(app.cam, camState, app.W / app.H), dtReal);
-    const aids = (app.knobs || DIFFICULTIES.pro).readAids;
+    const aids = app.aids || DIFFICULTIES.pro.readAids;
     const presnap = s.phase === "presnap";
     const view = {
       aids,
@@ -1506,6 +1538,8 @@ function frame(now) {
       reveal: s.phase === "dead" || !!(app.quiz && app.quiz.answer),
       tele: app.replay ? app.replay.tele : null,
       crowd: [900, 600, 380, 240][quality] * (app.W < 600 ? 0.6 : 1),
+      figScale: app.W < 600 && app.cam.mode !== "all22" ? 1.35 : 1,
+      stickHint: s === app.state && s.phase === "live" && !prefs.stickHinted && matchMedia("(hover: none)").matches && !s.qbRunner,
     };
     if (app.replay) s.ball.state = s._replayBallAir ? "air" : "carried";
     ctx.save();
@@ -1542,7 +1576,7 @@ if (params.get("mode")) {
   app.preview = startSnap(previewGame, nextScenario(previewGame));
   easeCamera(app.cam, cameraGoal(app.cam, app.preview, app.W / app.H), 0, true);
   // Warm today's daily in the worker while the first screen is up.
-  buildDaily(dateKey, app.diffKey);
+  buildDaily(dateKey);
   if (!prefs.seenIntro) showIntro();
   else showMenu();
 }

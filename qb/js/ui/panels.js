@@ -154,7 +154,7 @@ function wristBlock(app) {
     {},
     h("p", {}, "Radio: ", h("b", { text: `“Wristband ${wb.num}.”` })),
     h("div", { class: "wristband" }, wb.rows.map((r) => h("button", { class: "btn tile", type: "button", onclick: () => app.wristPick(r) }, h("b", { text: String(r.num) }), ` ${r.name}`))),
-    h("div", { class: "gloss", text: "Find the number on your wristband. Wrong rows cost play clock." })
+    h("div", { class: "gloss", text: "Find the number on your wristband." })
   );
 }
 

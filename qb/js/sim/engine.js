@@ -11,8 +11,11 @@ import { launch, ballStep, inFlightContest, resolveCatch } from "./ball.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
-export const PLAY_CLOCK_SCALE = 2.6; // play-clock seconds per real second at the line
-const LINE_CLOCK = 17; // play clock when the QB gets to the line
+// The play clock runs in real time: 40 seconds from the moment the huddle
+// breaks (25 in hurry-up, the two-minute drill's no-huddle snaps, or the
+// optional fast clock).
+export const LINE_CLOCK = 40;
+export const FAST_CLOCK = 25;
 
 export function createSnap(setup) {
   const rng = createRng(setup.seed ?? 1);
@@ -452,7 +455,6 @@ function startMotion(state) {
   const type = state.motionType || "across";
   const path = motionPath(state, p, type);
   state.motion = { id: p.id, type, path, idx: 0, from: { x: p.x, y: p.y }, dir: p.x < state.ballX ? 1 : -1, t0: state.t, done: false };
-  state.playClock -= 1.8;
   p.status = "motion";
   // Lock: the man defender travels with him. Bump: they pass him off by the
   // numbers, which makes man look like zone. A shift resets everybody.
@@ -799,6 +801,7 @@ function throwTo(state, cmd) {
     pressure,
     hit,
     eyesOn: state.qbEyes?.id === targetId,
+    keyboard: !!cmd.keyboard,
     lookedOff: lookedOff(state, targetId),
     stare: state.qbEyes?.stare || 0,
     beatDelta: beatDelta(state, state.t),
@@ -992,6 +995,8 @@ export function step(state, dt = DT) {
         if (mv && (mv.x || mv.y) && state.t > 0.25) keepIt(state, mv.x || state.readSide);
         else if (state.t >= state.drop.mesh) handOff(state);
       }
+      // RPO: moving during the mesh pulls the ball; you keep it to throw or run.
+      if (state.drop.rpo && state.ball.state === "held" && state.t < state.drop.mesh && state.moveInput && (state.moveInput.x || state.moveInput.y)) state.pullRequested = true;
       if (state.drop.rpo && state.ball.state === "held" && state.t >= state.drop.mesh && !state.qbPulled) {
         // No throw during the mesh: the ball rides to the back.
         if (state.pullRequested) state.qbPulled = true;
@@ -1007,10 +1012,8 @@ export function step(state, dt = DT) {
 }
 
 function presnapStep(state, dt) {
-  // The clock holds in a frozen huddle (easier levels) and while called
-  // motion runs; motion is charged a flat cost when it starts.
-  const motionRunning = state.motion && !state.motion.done;
-  if (!state.huddleFrozen && !motionRunning) state.playClock -= dt * PLAY_CLOCK_SCALE;
+  // The clock holds in the huddle; it starts when the huddle breaks.
+  if (!state.huddleFrozen) state.playClock -= dt;
   state.t += dt;
   if (state.playClock <= 0) {
     state.result = { kind: "delay", yards: -5, note: "Delay of game. The play clock hit zero." };
@@ -1020,7 +1023,9 @@ function presnapStep(state, dt) {
   // Tells: as the clock runs down, defenders drift from the look they show to
   // where they really need to be. Hard counts make them flinch early.
   const call = COVERAGES[state.coverageKey];
-  const clockTell = clamp((12 - state.playClock) / 10, 0, 1);
+  // Disguised defenders start leaking their real spots with 20 seconds left
+  // and are fully there by 4.
+  const clockTell = clamp((20 - state.playClock) / 16, 0, 1);
   const flinch = state.revealUntil && state.t < state.revealUntil ? 0.85 : 0;
   const tell = clamp(Math.max(clockTell * state.knobs.tellAmount, state.revealed || 0, flinch), 0, 1);
   state.tell = tell;
@@ -1112,6 +1117,15 @@ function updateQb(state, dt) {
       log(state, "scramble", "Scramble drill!");
     }
     const frac = state.scramble ? 1 : mv.boot ? 0.4 : mv.sprint && state.drop.boot ? 0.9 : 0.42;
+    // First step: from a standstill the QB pushes off at once, so input reads
+    // on the next frame instead of after a quarter second of acceleration.
+    if (speedOf(qb) < 1 && !mv.boot) {
+      const l = Math.hypot(mv.x, mv.y) || 1;
+      const push = state.scramble || mv.sprint ? 3 : 2;
+      qb.vx = (mv.x / l) * push;
+      qb.vy = (mv.y / l) * push;
+      qb.facing = Math.atan2(mv.y, mv.x);
+    }
     moveDir(qb, mv.x, mv.y, frac, dt);
     state.platform = "moving";
     state.resetUntil = t + 0.22;

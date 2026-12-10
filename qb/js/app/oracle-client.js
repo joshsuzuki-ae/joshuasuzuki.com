@@ -31,7 +31,7 @@ export function createOracle() {
         worker.postMessage({ ...msg, id });
       } else {
         setTimeout(() => {
-          if (msg.type === "analyze") resolve({ analysis: analyzeSnap(msg.setup, { variants: 4 }) });
+          if (msg.type === "analyze") resolve({ analysis: analyzeSnap(msg.setup, { variants: 8 }) });
           else {
             const g = createGame("daily", msg.knobs, msg.options);
             resolve({ daily: { scenarios: g.scenarios, weather: g.weather } });

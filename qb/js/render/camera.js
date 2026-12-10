@@ -56,7 +56,8 @@ export function cameraGoal(cam, state, aspect) {
   const los = state.los;
   const narrow = aspect < 1.1;
   if (cam.mode === "all22") {
-    return { x: CENTER_X, y: los - (narrow ? 34 : 26), z: narrow ? 46 : 34, lx: CENTER_X, ly: los + (narrow ? 12 : 10), lz: 0, fov: narrow ? 58 : 46 };
+    // Film view: high above, looking nearly straight down at the whole play.
+    return { x: CENTER_X, y: los + 4, z: narrow ? 92 : 70, lx: CENTER_X, ly: los + 13, lz: 0, fov: narrow ? 52 : 48 };
   }
   // Back the camera off until both sidelines at the line are in frame (with a
   // little margin), so the corners are always readable.

@@ -8,10 +8,10 @@ const { pathToFileURL } = require("node:url");
 const sim = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "sim", file)).href);
 
 async function load() {
-  const [engine, difficulty, offense, defense, routes, ball, rush, game, grading] = await Promise.all(
-    ["engine.js", "difficulty.js", "offense.js", "defense.js", "routes.js", "ball.js", "rush.js", "game.js", "grading.js"].map(sim)
+  const [engine, difficulty, offense, defense, routes, ball, rush, game, grading, oracle] = await Promise.all(
+    ["engine.js", "difficulty.js", "offense.js", "defense.js", "routes.js", "ball.js", "rush.js", "game.js", "grading.js", "oracle.js"].map(sim)
   );
-  return { engine, difficulty, offense, defense, routes, ball, rush, game, grading };
+  return { engine, difficulty, offense, defense, routes, ball, rush, game, grading, oracle };
 }
 
 function setup(m, overrides = {}) {
@@ -218,10 +218,10 @@ test("the four-minute clock runs between plays and a defensive timeout stops it"
   const g = m.game.createGame("fourMinute", m.difficulty.DIFFICULTIES.pro, { seed: 5, analyze: false });
   g.drive.clockRunning = true;
   const before = g.drive.clock;
-  assert.ok(m.game.startClock(g, 25));
-  assert.equal(g.drive.clock, before - 15);
-  m.game.tickClock(g, 10);
-  assert.equal(g.drive.clock, before - 25);
+  assert.ok(m.game.startClock(g, 6));
+  assert.equal(g.drive.clock, before - 6);
+  m.game.tickClock(g, 30);
+  assert.equal(g.drive.clock, before - 36);
   g.drive.clock = 3;
   assert.equal(m.game.tickClock(g, 5), false);
   assert.ok(g.over && g.drive.won);
@@ -232,4 +232,88 @@ test("the page's static title and preview tags carry the brand name", async () =
   const html = require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "index.html"), "utf8");
   assert.ok(html.includes(`<title>${BRAND.name}:`), "index.html <title> must match BRAND.name");
   assert.ok(html.includes(`og:title" content="${BRAND.name}"`), "og:title must match BRAND.name");
+});
+
+test("the answer key is throwable on rhythm", async () => {
+  const m = await load();
+  const g = m.game.createGame("quick", m.difficulty.DIFFICULTIES.pro, { seed: 11, analyze: false });
+  let onBeat = 0;
+  let total = 0;
+  for (let i = 0; i < 20; i++) {
+    const sc = m.game.nextScenario(g);
+    const setup = m.game.snapSetup(g, sc);
+    const a = m.oracle.analyzeSnap(setup, { variants: 2 });
+    if (!a || !a.reads.length) continue;
+    total += 1;
+    const t = a.reads[0].idealT;
+    if (t <= a.lastBeat + setup.knobs.rhythmWidth + 0.05) onBeat += 1;
+  }
+  assert.ok(onBeat / total >= 0.8, `${onBeat}/${total} best releases inside the rhythm window`);
+});
+
+test("the boot rolls toward its flat and corner", async () => {
+  const m = await load();
+  for (const dir of [1, -1]) {
+    const s = m.engine.createSnap(setup(m, { formation: "iPro", concept: "paBoot", kill: "smash", dir }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 130; i++) m.engine.step(s);
+    const flat = s.offense.find((p) => p.routeKey === "flat");
+    assert.equal(Math.sign(s.qb.x - s.ballX), Math.sign(flat.x - s.ballX), `dir ${dir}`);
+  }
+});
+
+test("spamming the hard count costs more than it wins", async () => {
+  const m = await load();
+  let offside = 0;
+  let falseStart = 0;
+  for (let k = 0; k < 200; k++) {
+    const s = m.engine.createSnap(setup(m, { seed: 1000 + k, down: 3, coverage: "cover1Blitz" }));
+    for (let i = 0; i < 6 && s.phase === "presnap"; i++) m.engine.command(s, { type: "hardCount" });
+    if (s.result && s.result.kind === "offside") offside += 1;
+    if (s.result && s.result.kind === "falseStart") falseStart += 1;
+  }
+  assert.ok(offside < 20, `offside ${offside}/200`);
+  assert.ok(falseStart > offside, `false starts ${falseStart} vs offside ${offside}`);
+});
+
+test("press corners are never flagged as free rushers", async () => {
+  const m = await load();
+  for (let k = 0; k < 20; k++) {
+    const s = m.engine.createSnap(setup(m, { seed: 400 + k, coverage: "cover0" }));
+    for (const id of s.predictedFree) assert.ok(!/CB$/.test(id), `${id} flagged on seed ${400 + k}`);
+  }
+});
+
+test("max protect buys time against Cover 0", async () => {
+  const m = await load();
+  const sackTime = (prep) => {
+    const times = [];
+    for (let k = 0; k < 20; k++) {
+      const s = m.engine.createSnap(setup(m, { seed: 3000 + k, formation: "gunDoubles", concept: "smash", kill: "slantFlat", coverage: "cover0", down: 2 }));
+      prep(s);
+      m.engine.command(s, { type: "snap" });
+      for (let i = 0; i < 700 && s.phase !== "dead"; i++) m.engine.step(s);
+      times.push(s.result.kind === "sack" ? s.result.t : 9);
+    }
+    times.sort((a, b) => a - b);
+    return times[10];
+  };
+  const base = sackTime(() => {});
+  const max = sackTime((s) => m.engine.command(s, { type: "maxProtect" }));
+  assert.ok(max > base + 0.8, `max protect ${max} vs base ${base}`);
+});
+
+test("the play clock holds in the huddle and runs 40 real seconds at the line", async () => {
+  const m = await load();
+  const s = m.engine.createSnap(setup(m));
+  assert.equal(s.playClock, 40);
+  s.huddleFrozen = true;
+  for (let i = 0; i < 600; i++) m.engine.step(s);
+  assert.equal(s.playClock, 40);
+  s.huddleFrozen = false;
+  for (let i = 0; i < 60 * 30; i++) m.engine.step(s);
+  assert.ok(Math.abs(s.playClock - 10) < 0.05, `${s.playClock}`);
+  assert.equal(s.phase, "presnap");
+  for (let i = 0; i < 60 * 11 && s.phase === "presnap"; i++) m.engine.step(s);
+  assert.equal(s.result.kind, "delay");
 });
