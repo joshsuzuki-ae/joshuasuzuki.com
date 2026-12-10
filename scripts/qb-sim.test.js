@@ -554,3 +554,35 @@ test("playbook play-calling follows the situation and the daily stays the same f
   const names = new Set(pb.PLAYBOOKS.shanahan.plays.map((p) => p.name));
   assert.ok(a.scenarios.every((s) => names.has(s.play.name)));
 });
+
+test("a down replayed after a pre-snap flag is a new rep and can't draw a flag on its own", async () => {
+  const m = await load();
+  const knobs = m.difficulty.DIFFICULTIES.allpro;
+  // Find snaps whose first hut of an "on two" count draws a flag.
+  const flagged = [];
+  for (let k = 0; flagged.length < 6 && k < 4000; k++) {
+    const game = m.game.createGame("quick", knobs, { seed: k, analyze: false });
+    const sc = m.game.nextScenario(game);
+    const s = m.game.startSnap(game, sc);
+    s.snapCount = 2;
+    m.engine.command(s, { type: "hut" });
+    if (s.phase === "dead") flagged.push({ game, sc, kind: s.result.kind });
+  }
+  assert.ok(flagged.length >= 3, `found ${flagged.length} flagged snaps`);
+  for (const { game, sc, kind } of flagged) {
+    let cur = sc;
+    let result = { kind };
+    for (let rep = 1; rep <= 10; rep++) {
+      const next = m.game.replayScenario(cur, result);
+      assert.notEqual(next.seed, cur.seed, "a replay is a new rep");
+      assert.equal(next.replays, rep);
+      assert.equal(next.los, Math.min(99, Math.max(1, cur.los + (result.kind === "offside" ? 5 : -5))));
+      assert.ok(next.togo >= 1 && next.los + next.togo <= 100);
+      const s = m.game.startSnap(game, next);
+      s.snapCount = 2;
+      m.engine.command(s, { type: "hut" });
+      assert.equal(s.phase, "presnap", `replay ${rep} drew a ${s.result && s.result.kind} on its own`);
+      cur = next;
+    }
+  }
+});

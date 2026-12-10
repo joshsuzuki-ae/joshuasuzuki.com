@@ -1,6 +1,6 @@
 import { DT, command, step, leadPoint } from "./sim/engine.js";
 import { DIFFICULTIES } from "./sim/difficulty.js";
-import { createGame, nextScenario, startSnap, snapSetup, recordSnap, todayKey, dailyNumber, startClock, tickClock, isClockMode, punt, spike, timeout, fieldGoal } from "./sim/game.js";
+import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, todayKey, dailyNumber, startClock, tickClock, isClockMode, punt, spike, timeout, fieldGoal } from "./sim/game.js";
 import { CONCEPTS, PACKAGES, FORMATIONS, TERMINOLOGIES } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
@@ -282,9 +282,7 @@ function completeSnap() {
 
 function replayDown() {
   const r = app.state.result;
-  const shift = r.kind === "offside" ? 5 : -5;
-  const sc = { ...app.scenario, los: app.scenario.los + shift, togo: Math.max(1, app.scenario.togo - shift), analysis: null, analysisPromise: null };
-  app.game.scenarios[app.game.index] = sc;
+  app.game.scenarios[app.game.index] = replayScenario(app.scenario, r);
   events.emit(EV.WHISTLE, { phase: "dead" });
   events.emit(EV.PENALTY, { kind: r.kind, yards: r.yards, note: r.note, phase: "dead" });
   showBanner(r.kind === "offside" ? "Offside: +5" : r.kind === "delay" ? "Delay of game" : "False start", r.kind === "offside" ? "good" : "bad");

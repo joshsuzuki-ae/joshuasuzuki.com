@@ -215,9 +215,22 @@ export function snapSetup(game, scenario) {
     weather: scenario.weather || null,
     runCredibility: scenario.runCredibility,
     opponent: scenario.opponent || null,
+    replayed: !!scenario.replays,
     book: scenario.book ? bookSetup(scenario.book, scenario.play) : null,
     formationRepeat: !!scenario.formationRepeat,
   };
+}
+
+// A down replayed after a pre-snap flag (the Daily replays instead of using
+// up a snap): marched off from the new spot with a fresh seed, so it is a new
+// rep and not a rerun of the one that drew the flag.
+export function replayScenario(scenario, result) {
+  const shift = result.kind === "offside" ? 5 : -5;
+  const replays = (scenario.replays || 0) + 1;
+  const los = clamp(scenario.los + shift, 1, GOAL_OPP - 1);
+  const togo = clamp(Math.min(scenario.togo - shift, GOAL_OPP - los), 1, 99);
+  const seed = (Math.imul((scenario.seed >>> 0) ^ 0x9e3779b9, 2654435761) + replays * 7919) >>> 0 || 1;
+  return { ...scenario, los, togo, seed, replays, analysis: null, analysisPromise: null };
 }
 
 export function startSnap(game, scenario) {

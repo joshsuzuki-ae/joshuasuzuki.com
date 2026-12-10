@@ -273,6 +273,8 @@ function presnapCommand(state, cmd) {
       }
       log(state, "hut", "Hut!");
       state.playClock -= 0.5;
+      // A down replayed after a flag can't draw another one on its own.
+      if (state.setup.replayed) return true;
       if (state.rng.chance(state.knobs.crowdNoise * 0.03 + (state.down === 3 ? 0.01 : 0))) {
         state.result = { kind: "falseStart", yards: -5, note: "False start on the first hut. The line has to trust the count." };
         state.phase = "dead";
