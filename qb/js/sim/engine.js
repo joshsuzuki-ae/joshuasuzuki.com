@@ -84,6 +84,8 @@ export function createSnap(setup) {
     state.defense.push(p);
     state.byId[p.id] = p;
   }
+  state.weather = setup.weather || { kind: "clear", mph: 0, wind: { x: 0, y: 0 } };
+  applyWeather(state);
   state.shownShell = setup.shownShell ?? chooseShownShell(setup.coverage, rng, knobs.disguiseRate);
   const callDef = COVERAGES[setup.coverage];
   if (!callDef.pressure && rng.chance(0.22)) state.stunt = { side: rng.chance(0.5) ? -1 : 1 };
@@ -108,6 +110,19 @@ export function createSnap(setup) {
 function rebuildCall(state) {
   const mm = state.motionMan ? state.byId[state.motionMan] : null;
   state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed || !!state.audibled, system: state.setup.terminology || "westCoast" });
+}
+
+// Rain costs grip; snow costs footing on cuts and some grip.
+function applyWeather(state) {
+  const w = state.weather.kind;
+  for (const p of [...state.offense, ...state.defense]) {
+    if (w === "rain") p.attrs.hands -= 0.07;
+    if (w === "snow") {
+      p.attrs.hands -= 0.04;
+      p.attrs.decel *= 0.85;
+      p.attrs.accel *= 0.92;
+    }
+  }
 }
 
 function jitter(p, rng) {

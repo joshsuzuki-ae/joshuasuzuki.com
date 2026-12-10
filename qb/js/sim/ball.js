@@ -69,13 +69,30 @@ export function launch(state, aim, typeKey, opts, rng) {
     eyeLock: state.knobs.eyeLock,
     accuracyScale: state.knobs.accuracy,
   });
+  if (state.weather && state.weather.kind === "rain") {
+    err.sd += 0.12;
+    err.parts.push({ label: "wet ball", v: 0.12 });
+  }
   const along = opts.noError ? 0 : rng.gauss(0, err.sd * 0.9);
   const lateral = opts.noError ? 0 : rng.gauss(0, err.sd);
   const ux = Math.cos(throwAngle);
   const uy = Math.sin(throwAngle);
   const target = { x: aim.x + ux * along - uy * lateral, y: aim.y + uy * along + ux * lateral };
   const armScale = (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm;
-  const arc = solveArc(from, target, typeKey, armScale);
+  let arc = solveArc(from, target, typeKey, armScale);
+  // Wind pushes the ball in proportion to its hang time squared; the higher
+  // the arc, the more it rides. Throwaways sail too, but nobody's catching them.
+  const w = state.weather ? state.weather.wind : null;
+  let drift = 0;
+  if (w && (w.x || w.y)) {
+    const k = 0.032 * (typeKey === "lob" ? 1.25 : typeKey === "touch" ? 1 : 0.8);
+    const dx = w.x * arc.T * arc.T * k;
+    const dy = w.y * arc.T * arc.T * k;
+    target.x += dx;
+    target.y += dy;
+    drift = Math.hypot(dx, dy);
+    arc = solveArc(from, target, typeKey, armScale);
+  }
   state.ball = {
     state: "air",
     type: typeKey,
@@ -93,6 +110,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     targetId: opts.targetId || null,
     throwaway: !!opts.throwaway,
     error: err,
+    windDrift: drift,
     touched: [],
   };
   return state.ball;

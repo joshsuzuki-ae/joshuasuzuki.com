@@ -181,6 +181,9 @@ function drawField(ctx, cam, state) {
     const dark = Math.floor(y / 5) % 2 === 0;
     groundPoly(ctx, cam, [[0, ya], [FIELD_WIDTH, ya], [FIELD_WIDTH, yb], [0, yb]], dark ? "#2b7437" : "#318040");
   }
+  if (state.weather && state.weather.kind === "snow") {
+    groundPoly(ctx, cam, [[-5, minY], [FIELD_WIDTH + 5, minY], [FIELD_WIDTH + 5, maxY], [-5, maxY]], "rgba(235,240,248,0.32)");
+  }
   // End zones
   for (const [a, b, label] of [[END_LINE_OWN, 0, "QB"], [GOAL_OPP, END_LINE_OPP, BRAND.endZone]]) {
     if (b < minY || a > maxY) continue;
@@ -459,7 +462,41 @@ export function render(ctx, cam, state, view, W, H, now) {
     ctx.fillText("Back to the defense: selling the fake", W / 2, H * 0.3);
   }
   if (view.tele) drawTele(ctx, cam, view.tele);
+  drawWeather(ctx, state.weather, W, H, now);
   drawPressure(ctx, cam, state, W, H);
+}
+
+const FLAKES = Array.from({ length: 220 }, (_, i) => ({ a: (i * 0.618034) % 1, b: (i * 0.41421356) % 1, s: 0.6 + ((i * 7) % 10) / 10 }));
+
+// Rain streaks or snowflakes in screen space; the wind leans them.
+function drawWeather(ctx, w, W, H, t) {
+  if (!w || (w.kind !== "rain" && w.kind !== "snow")) return;
+  const lean = Math.max(-1, Math.min(1, (w.wind ? w.wind.x : 0) / 6));
+  ctx.save();
+  if (w.kind === "rain") {
+    ctx.strokeStyle = "rgba(200,215,235,0.35)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const f of FLAKES) {
+      const x = ((f.a * W + t * 60 * lean * f.s) % W + W) % W;
+      const y = ((f.b * H + t * 900 * f.s) % H + H) % H;
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + lean * 6, y + 16 * f.s);
+    }
+    ctx.stroke();
+    ctx.fillStyle = "rgba(20,30,50,0.12)";
+    ctx.fillRect(0, 0, W, H);
+  } else {
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    for (const f of FLAKES) {
+      const x = ((f.a * W + t * 40 * lean * f.s + Math.sin(t + f.b * 9) * 12) % W + W) % W;
+      const y = ((f.b * H + t * 60 * f.s) % H + H) % H;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.2 * f.s + 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }
 
 // Teach-tape telestration: rings on the turf with a label.

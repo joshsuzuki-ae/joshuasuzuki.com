@@ -186,6 +186,7 @@ export function gradeSnap(state) {
     parts.decision = state.pressure.level === "clean" ? 15 : 35;
   }
 
+  if (state.ball && state.ball.windDrift > 1.5 && !(ti && ti.throwaway)) notes.push(`The wind moved it ${state.ball.windDrift.toFixed(1)} yards. Aim into it, and use a lower ball.`);
   // Placement from the catch point.
   const ci = state.catchInfo;
   if (ci && ti && !ti.throwaway) {

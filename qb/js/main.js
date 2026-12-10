@@ -8,7 +8,7 @@ import { passerRating } from "./sim/grading.js";
 import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis } from "./render/camera.js";
 import { render, cheer } from "./render/renderer.js";
 import { h, kbd, clear } from "./ui/dom.js";
-import { callCard, readsCard, keysCard, resultCard, receiverButtons, situationLine, fmtClock, routeName } from "./ui/panels.js";
+import { callCard, readsCard, keysCard, resultCard, receiverButtons, situationLine, fmtClock, routeName, weatherLabel } from "./ui/panels.js";
 import { createAudio } from "./ui/audio.js";
 import { BRAND } from "./brand.js";
 import { FAMILY_NAMES, shellLabel } from "./sim/defense.js";
@@ -344,6 +344,8 @@ function refreshHud() {
     const box = boxCount(s);
     hudTl.append(h("span", { text: `${box.inBox} in the box vs ${box.blockers}` }));
   }
+  const wl = weatherLabel(s.weather);
+  if (s.weather && s.weather.kind !== "clear") hudTl.append(h("span", { text: wl }));
   clear(hudTr);
   if (s.phase === "presnap") hudTr.append(h("span", { text: app.huddle ? "Huddle" : "At the line" }), h("span", { class: "playclock", "data-playclock": "" }));
   else if (s.phase === "dead") hudTr.append(h("span", { text: app.lastEntry ? app.lastEntry.grade.coverage : "" }));
@@ -1278,7 +1280,9 @@ resize();
 const params = new URLSearchParams(location.search);
 if (params.has("debug")) window.qbApp = { app, project, updateBasis };
 if (params.get("mode")) {
-  newGame(params.get("mode"), { diff: params.get("diff") || app.diffKey });
+  const wx = params.get("weather");
+  const weather = wx ? { kind: wx, mph: 12, wind: { x: 4, y: -3.5 } } : undefined;
+  newGame(params.get("mode"), { diff: params.get("diff") || app.diffKey, weather });
 } else {
   newGame("practice", { diff: app.diffKey });
   app.paused = true;

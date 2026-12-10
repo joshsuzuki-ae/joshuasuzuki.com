@@ -65,6 +65,16 @@ function coachTip(rng, sit, tend, pkg) {
   return rng.pick(tips);
 }
 
+// Weather: wind in yd/s (x across, y downfield, + is toward their end zone),
+// rain and snow. December in the NFL means some of each.
+export function rollWeather(rng) {
+  const kind = rng.weighted([["clear", 52], ["wind", 22], ["rain", 15], ["snow", 11]]);
+  const mph = kind === "clear" ? rng.range(0, 6) : kind === "wind" ? rng.range(12, 24) : rng.range(4, 14);
+  const ang = rng.range(0, Math.PI * 2);
+  const speed = mph * 0.4889; // mph to yd/s
+  return { kind, mph: Math.round(mph), wind: { x: Math.cos(ang) * speed, y: Math.sin(ang) * speed } };
+}
+
 export function buildScenario(rng, sit, knobs, opts = {}) {
   const tend = tendencies(sit, knobs);
   const pkg = opts.package || pickPackage(rng, sit);
@@ -80,6 +90,7 @@ export function buildScenario(rng, sit, knobs, opts = {}) {
     tendencies: tend,
     tip: coachTip(rng, sit, tend, pkg),
     seed: rng.int(1, 2 ** 30),
+    weather: sit.weather || null,
   };
 }
 
@@ -120,11 +131,12 @@ export function createGame(mode, knobs, options = {}) {
     game.total = 5;
     game.scenarios = [];
     const quarters = ["Q1", "Q2", "Q3", "Q4"];
+    game.weather = rollWeather(rng);
     for (let i = 0; i < 5; i++) {
       const down = rng.weighted([[1, 3], [2, 3], [3, 4]]);
       const togo = down === 1 ? 10 : down === 2 ? rng.int(3, 10) : rng.weighted([[rng.int(1, 3), 3], [rng.int(4, 7), 3], [rng.int(8, 13), 3]]);
       const los = rng.int(18, 78);
-      const sit = { daily: true, down, togo, los, ballX: hashFor(rng), quarter: i >= 3 ? "Q4" : rng.pick(quarters), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) };
+      const sit = { daily: true, weather: game.weather, down, togo, los, ballX: hashFor(rng), quarter: i >= 3 ? "Q4" : rng.pick(quarters), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) };
       sit.runCredibility = rng.range(0.25, 0.95);
       game.scenarios.push(designedSnap(game, rng, sit, game.scenarios));
     }
@@ -133,6 +145,7 @@ export function createGame(mode, knobs, options = {}) {
   } else {
     game.drive = { los: 25 + rng.int(0, 40), down: 1, togo: 10, ballX: CENTER_X, runCred: 0.5 };
   }
+  if (!game.weather) game.weather = options.weather || rollWeather(rng);
   return game;
 }
 
@@ -154,7 +167,7 @@ function designedSnap(game, rng, sit, existing) {
 export function nextScenario(game) {
   if (game.mode === "daily") return game.scenarios[game.index];
   const d = game.drive;
-  const sit = { down: d.down, togo: d.togo, los: d.los, ballX: d.ballX, twoMinute: game.mode === "twoMinute", runCredibility: d.runCred };
+  const sit = { down: d.down, togo: d.togo, los: d.los, ballX: d.ballX, twoMinute: game.mode === "twoMinute", runCredibility: d.runCred, weather: game.weather };
   const opts = {};
   if (game.mode === "practice" && game.options.practice) Object.assign(opts, game.options.practice);
   const sc = buildScenario(game.rng, sit, game.knobs, opts);

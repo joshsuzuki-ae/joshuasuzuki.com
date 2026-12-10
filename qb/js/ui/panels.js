@@ -106,6 +106,19 @@ function scoreText(sc) {
   return `${s > 0 ? "Up" : "Down"} ${Math.abs(s)} with ${sc.clock} left in the ${q}`;
 }
 
+// "14 mph in your face", "9 mph, left to right"...
+export function weatherLabel(w) {
+  if (!w) return "";
+  const icon = { clear: "", wind: "\u{1F32C}\uFE0F", rain: "\u{1F327}\uFE0F", snow: "\u2744\uFE0F" }[w.kind] || "";
+  const name = { clear: "Clear", wind: "Windy", rain: "Rain", snow: "Snow" }[w.kind];
+  if (w.mph < 5) return `${icon} ${name}`.trim();
+  const { x, y } = w.wind;
+  let dir;
+  if (Math.abs(y) >= Math.abs(x)) dir = y > 0 ? "at your back" : "in your face";
+  else dir = x > 0 ? "left to right" : "right to left";
+  return `${icon} ${name}, ${w.mph} mph ${dir}`.trim();
+}
+
 export function fmtClock(sec) {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
