@@ -1570,3 +1570,108 @@ details.card[open] > summary {
   color: #9cc4ff;
   font-weight: 700;
 }
+
+/* ------------------------------------------------------------ playbooks */
+.pb-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: var(--s2);
+  margin: var(--s2) 0 var(--s3);
+}
+
+.pb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--s3);
+  border: 1px solid var(--line-2);
+  border-top: 4px solid var(--pb1);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition: transform 0.12s var(--ease), border-color 0.12s linear;
+}
+
+.pb-card:hover {
+  transform: translateY(-2px);
+}
+
+.pb-card.on {
+  border-color: var(--pb2);
+  box-shadow: 0 0 0 2px var(--pb2) inset;
+}
+
+.pb-card strong {
+  font-size: var(--t-md);
+}
+
+.pb-card small {
+  color: var(--muted);
+  font-size: var(--t-xs);
+  line-height: 1.35;
+}
+
+.pb-bar {
+  display: grid;
+  grid-template-columns: 80px 1fr 32px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.pb-bar i {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.pb-bar b {
+  display: block;
+  height: 100%;
+  background: var(--pb2);
+}
+
+.pb-bar em {
+  font-style: normal;
+  text-align: right;
+}
+
+.pb-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 2px;
+  font-size: var(--t-xs);
+}
+
+.pb-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--pb1);
+  color: #fff;
+  font-weight: 700;
+}
+
+.pb-pips {
+  color: var(--pb2);
+  letter-spacing: 2px;
+}
+
+@media (max-width: 680px) {
+  .pb-cards {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .pb-card {
+    padding: var(--s2) var(--s3);
+  }
+  .pb-bar {
+    display: none;
+  }
+}

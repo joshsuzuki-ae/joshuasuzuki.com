@@ -469,3 +469,88 @@ test("easier levels disguise less and rotate sooner", async () => {
   assert.ok(D.rookie.tellAmount > D.pro.tellAmount && D.pro.tellAmount > D.allpro.tellAmount);
   assert.equal(D.legend.disguiseRate, 0.6, "the hard levels stay honest");
 });
+
+test("five coach playbooks, eight plays each, labeled by style with no team names", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  assert.equal(pb.PLAYBOOK_ORDER.length, 5);
+  const teams = /49ers|Rams|Steelers|Packers|Cowboys|Chiefs|Bears|Lions|Seahawks/;
+  for (const id of pb.PLAYBOOK_ORDER) {
+    const b = pb.PLAYBOOKS[id];
+    assert.match(b.displayName, /-style$/);
+    assert.equal(b.plays.length, 8, id);
+    assert.ok(!teams.test(JSON.stringify(b)), `${id} names a team`);
+    for (const mech of b.mechanics) assert.ok(pb.mechanicBlurb(mech));
+    for (const p of b.plays) {
+      assert.ok(m.offense.CONCEPTS[p.concept], `${id}/${p.name}: ${p.concept}`);
+      for (const f of p.formations) assert.ok(m.offense.FORMATIONS[f], `${id}/${p.name}: ${f}`);
+    }
+  }
+  assert.throws(() => pb.mechanicBlurb("nope"));
+});
+
+test("every playbook play runs on the shared engine and speaks in its book's voice", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  for (const id of pb.PLAYBOOK_ORDER) {
+    for (const p of pb.PLAYBOOKS[id].plays) {
+      const s = m.engine.createSnap(setup(m, { formation: p.formations[0], concept: p.concept, kill: "slantFlat", coverage: "cover3", book: pb.bookSetup(id, p) }));
+      assert.ok(s.call.some((t) => t.text.includes(p.name)), `${id}/${p.name}: ${s.call.map((t) => t.text).join(" | ")}`);
+      m.engine.command(s, { type: "snap" });
+      let thrown = false;
+      for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
+        if (!thrown && s.phase === "live" && s.reads.length && s.t >= s.beats[0]) thrown = m.engine.command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
+        m.engine.step(s);
+      }
+      assert.equal(s.phase, "dead", `${id}/${p.name} never ended`);
+      assert.ok(m.grading.gradeSnap(s).total !== undefined);
+      if (p.type === "run") assert.equal(s.result.kind, "run", `${id}/${p.name} is a called run`);
+    }
+  }
+});
+
+test("playbook modifiers: timing windows, long fakes, shifts, condensed splits, personnel", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  const B = pb.PLAYBOOKS;
+  const mk = (id, name, extra = {}) => {
+    const p = B[id].plays.find((x) => x.name === name);
+    return m.engine.createSnap(setup(m, { formation: p.formations[0], concept: p.concept, kill: "slantFlat", book: pb.bookSetup(id, p), ...extra }));
+  };
+  const base = m.engine.createSnap(setup(m, { formation: "gunTrips", concept: "slantFlat" }));
+  assert.ok(mk("mccarthy", "Dragon").knobs.rhythmWidth < base.knobs.rhythmWidth);
+  assert.ok(mk("mcvay", "Mesh").knobs.eyeBite > base.knobs.eyeBite);
+  const johnsonBoot = mk("johnson", "Boot Flood");
+  const plainBoot = m.engine.createSnap(setup(m, { formation: "aceTwins", concept: "paBoot" }));
+  assert.ok(johnsonBoot.drop.fake > plainBoot.drop.fake, "long fake");
+  assert.equal(m.engine.command(base, { type: "shift" }), false, "no shifts outside the Johnson book");
+  const j = mk("johnson", "Stick");
+  assert.ok(m.engine.command(j, { type: "shift" }));
+  assert.equal(j.shifts, 1);
+  const condensed = mk("mcvay", "Dagger");
+  const spread = m.engine.createSnap(setup(m, { formation: "ucDoubles", concept: "dagger" }));
+  const wideOf = (s) => Math.max(...s.offense.filter((p) => p.pos === "WR").map((p) => Math.abs(p.x - s.ballX)));
+  assert.ok(wideOf(condensed) < wideOf(spread) - 2, "condensed splits");
+  assert.ok(mk("mcvay", "13 Leak Shot").defense.filter((d) => d.pos === "LB").length >= 3, "13 personnel pulls base defense");
+});
+
+test("playbook play-calling follows the situation and the daily stays the same for everyone", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  const { createRng } = await sim("rng.js");
+  const rng = createRng(9);
+  for (const id of pb.PLAYBOOK_ORDER) {
+    for (let i = 0; i < 40; i++) {
+      const daily = pb.pickBookPlay(rng, id, { daily: true, down: 2, togo: 7, los: 40 });
+      assert.ok(!["run", "trick"].includes(daily.play.type));
+      const two = pb.pickBookPlay(rng, id, { twoMinute: true, down: 1, togo: 10, los: 40 });
+      assert.ok(!["pa", "run", "trick"].includes(two.play.type));
+    }
+  }
+  const knobs = m.difficulty.DIFFICULTIES.pro;
+  const a = m.game.createGame("daily", knobs, { dateKey: "2026-12-10", playbook: "shanahan" });
+  const b = m.game.createGame("daily", knobs, { dateKey: "2026-12-10", playbook: "shanahan" });
+  assert.deepEqual(a.scenarios.map((s) => s.play.name), b.scenarios.map((s) => s.play.name));
+  const names = new Set(pb.PLAYBOOKS.shanahan.plays.map((p) => p.name));
+  assert.ok(a.scenarios.every((s) => names.has(s.play.name)));
+});

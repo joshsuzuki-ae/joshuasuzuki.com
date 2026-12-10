@@ -59,7 +59,7 @@ export function gradeSnap(state) {
     }
   }
 
-  if (state.drop.rpo) {
+  if (state.drop.rpo && !state.drop.run) {
     const conflict = state.conflictId ? state.byId[state.conflictId] : null;
     const who = conflict ? `the ${conflict.label}` : "the conflict defender";
     const threw = !!ti && !ti.throwaway;
@@ -95,7 +95,7 @@ export function gradeSnap(state) {
   }
   if (r.kind === "run") {
     parts.outcome = clamp(Math.round(20 + r.yards * 4 + (r.yards >= state.togo ? 25 : 0)), -10, 100);
-    if (!state.drop.option) parts.decision = state.rpoBite ? 10 : 50;
+    if (!state.drop.option) parts.decision = state.drop.run || !state.rpoBite ? 50 : 10;
     parts.timing = 30;
     notes.unshift(r.note);
     const box = state.box;
@@ -188,6 +188,19 @@ export function gradeSnap(state) {
     if (ti.lookedOff && r.kind === "complete") notes.push("You looked one way and threw the other. That's how you move a safety.");
   } else if (ti && ti.throwaway) {
     parts.decision = state.pressure.level === "clean" ? 15 : 35;
+  }
+
+  // Playbook signatures.
+  const bk = state.book;
+  if (bk && ti && !ti.throwaway) {
+    if (bk.mechanics.includes("timingPurity") && parts.timing >= 30 && Math.abs(ti.beatDelta ?? 9) <= state.knobs.rhythmWidth) {
+      parts.presnap += 10;
+      notes.push("Rhythm: on the beat, the way this offense is built.");
+    }
+    if (bk.mechanics.includes("betterAnswer") && state.concept === "daggerStick" && state.byRole.b1 && ti.targetId === state.byRole.b1.id && parts.decision >= 42 && r.kind === "complete") {
+      parts.presnap += 20;
+      notes.push("Better answer: you reset past the stick to the dagger behind it.");
+    }
   }
 
   if (state.ball && state.ball.windDrift > 1.5 && !(ti && ti.throwaway)) notes.push(`The wind moved it ${state.ball.windDrift.toFixed(1)} yards. Aim into it, and use a lower ball.`);

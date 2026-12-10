@@ -17,7 +17,8 @@ export const LINE_CLOCK = 40;
 
 export function createSnap(setup) {
   const rng = createRng(setup.seed ?? 1);
-  const knobs = setup.knobs;
+  const book = setup.book || null;
+  const knobs = book ? bookKnobs(setup.knobs, book, setup.formationRepeat) : setup.knobs;
   const los = setup.los;
   const ballX = setup.ballX;
   const dir = setup.dir ?? 1;
@@ -25,6 +26,7 @@ export function createSnap(setup) {
     rng,
     knobs,
     setup,
+    book,
     mode: setup.mode || "quick",
     los,
     ballX,
@@ -63,7 +65,7 @@ export function createSnap(setup) {
     runCred: setup.runCredibility ?? knobs.runCredibility,
   };
   // Offense
-  const align = alignFormation(setup.formation, dir, ballX, los);
+  const align = alignFormation(setup.formation, dir, ballX, los, { condensed: !!(book && book.condensed) });
   for (const a of align) {
     const pos = a.pos;
     const p = createPlayer({ id: `o_${a.label}`, side: "O", pos, role: a.role, label: a.label, x: a.x, y: a.y, num: JERSEYS[a.label] });
@@ -109,6 +111,26 @@ export function createSnap(setup) {
   return state;
 }
 
+// A playbook's modifiers on the difficulty's knobs.
+function bookKnobs(knobs, book, formationRepeat) {
+  const m = book.mods;
+  return {
+    ...knobs,
+    rhythmWidth: knobs.rhythmWidth * (m.rhythmScale || 1),
+    eyeBite: knobs.eyeBite * (m.eyePull || 1),
+    defReact: formationRepeat && m.formationRepeat ? knobs.defReact * (1 - m.formationRepeat) : knobs.defReact,
+  };
+}
+
+// Yards after the catch: crossers caught in stride keep their speed in a
+// book built on them.
+const CROSSERS = new Set(["deepCross", "shallow", "dig", "daggerDig", "meshHigh", "meshLow", "glance", "slant"]);
+function yacBoost(state, c) {
+  const m = state.book ? state.book.mods.yacMultiplier || 1 : 1;
+  if (m === 1 || !CROSSERS.has(c.routeKey)) return 1;
+  return Math.min(1.1, 1 + (m - 1) * 0.5);
+}
+
 // The center sets the slide toward the heavier side of the box, the way a
 // line declares its own protection.
 function autoSlide(state) {
@@ -128,7 +150,9 @@ function autoSlide(state) {
 
 function rebuildCall(state) {
   const mm = state.motionMan ? state.byId[state.motionMan] : null;
-  state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed || !!state.audibled, system: state.setup.terminology || "westCoast" });
+  const term = state.setup.terminology;
+  const book = state.book && (!term || term === "book") && !state.killed && !state.audibled ? state.book : null;
+  state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed || !!state.audibled, system: term && term !== "book" ? term : "westCoast", book });
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.
@@ -186,6 +210,9 @@ function applyConcept(state, conceptKey) {
   state.routeMap = routeMap;
   state.dropKey = dropFor(conceptKey, state.formation);
   state.drop = DROPS[state.dropKey];
+  // Long fakes: the play-action holds longer, and so does the QB's back to the defense.
+  const blind = state.book ? state.book.mods.paBlindSec || 0 : 0;
+  if (blind && state.drop.fake) state.drop = { ...state.drop, fake: state.drop.fake + blind, setTime: state.drop.setTime + blind };
   state.reads = [];
   const byRole = {};
   for (const p of state.offense) if (p.role && p.role !== "ol" && p.role !== "qb") byRole[p.role] = p;
@@ -298,6 +325,21 @@ function presnapCommand(state, cmd) {
       log(state, "audible", `Check! Check! ${CONCEPTS[cmd.concept].name}!`);
       return true;
     }
+    case "shift": {
+      // Shift system: the offense re-sets and the defense has to re-check.
+      // Their real look shows while they do; every extra shift risks a flag.
+      if (!state.book || !state.book.mechanics.includes("shiftSystem")) return false;
+      state.shifts = (state.shifts || 0) + 1;
+      state.playClock -= 1;
+      log(state, "shift", state.shifts === 1 ? "Shift! They have to re-check." : "Shift again!");
+      if (rng.chance((state.book.mods.shiftRisk || 0.03) * state.shifts * (1 + state.knobs.crowdNoise))) {
+        state.result = { kind: "falseStart", yards: -5, note: `Illegal shift: not set a full second after shift number ${state.shifts}.` };
+        state.phase = "dead";
+        return true;
+      }
+      state.revealUntil = state.t + (state.shifts === 1 ? 1.1 : 0.5);
+      return true;
+    }
     case "dummy": {
       // A dummy call: sometimes the defense flinches into its real look; in a
       // loud building your own guy might hear it as a change.
@@ -407,7 +449,8 @@ function hardCount(state) {
     state.phase = "dead";
     return;
   }
-  if (rng.chance(0.035 * fresh * third * aggressive)) {
+  const bonus = 1 + (state.book ? state.book.mods.hardCountBonus || 0 : 0);
+  if (rng.chance(0.035 * fresh * third * aggressive * bonus)) {
     state.result = { kind: "offside", yards: 5, note: "Neutral zone infraction! The hard count drew them offside: five free yards." };
     state.phase = "dead";
     return;
@@ -613,7 +656,7 @@ function snap(state) {
     if (a.t === "rush") state.rushers.push(d);
     const moved = Math.hypot(d.x - d.truePre.x, d.y - d.truePre.y);
     d.ai.rotateDelay = moved > 2.5 ? disguiseTime : 0;
-    d.ai.paBite = d.pos === "LB" && state.drop.fake ? state.runCred : 0;
+    d.ai.paBite = d.pos === "LB" && state.drop.fake ? Math.min(1, state.runCred * (state.book && state.book.mods.paBlindSec ? 1.3 : 1)) : 0;
   }
   state.blockers = protectionBlockers(state);
   for (const b of state.blockers) b.home = { x: b.x, y: b.y };
@@ -657,6 +700,11 @@ export function boxCount(state) {
 
 // RPO: one defender is in conflict between the run and the throw behind him.
 function setupRpo(state) {
+  if (state.drop.run) {
+    // A called run: the line run-blocks and nobody goes out for a pass.
+    state.runBlocking = true;
+    state.noPass = true;
+  }
   const f = state.byRole.f2 || state.byRole.f1;
   const apex = (state.ballX + f.x) / 2;
   const cands = state.defense.filter((d) => (d.pos === "LB" || d.role === "NB" || d.role === "SS") && d.y - state.los < 9);
@@ -1015,7 +1063,7 @@ export function step(state, dt = DT) {
       if (state.drop.rpo && state.ball.state === "held" && state.t < state.drop.mesh && state.moveInput && (state.moveInput.x || state.moveInput.y)) state.pullRequested = true;
       if (state.drop.rpo && state.ball.state === "held" && state.t >= state.drop.mesh && !state.qbPulled) {
         // No throw during the mesh: the ball rides to the back.
-        if (state.pullRequested) state.qbPulled = true;
+        if (state.pullRequested && !state.drop.run) state.qbPulled = true;
         else handOff(state);
       }
     }
@@ -1540,7 +1588,7 @@ function yacStep(state, dt) {
   if (state.stepOut) ux = c.x < 26 ? -1.5 : 1.5;
   if (c.x < 2.5) ux = Math.max(ux, state.stepOut ? -2 : 0.2);
   if (c.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, state.stepOut ? 2 : -0.2);
-  moveDir(c, ux, uy, 0.9, dt); // carrying the ball costs a step of speed
+  moveDir(c, ux, uy, 0.9 * yacBoost(state, c), dt); // carrying the ball costs a step of speed
   for (const d of chasers) {
     if (d.id === c.id) continue;
     if (d.down > 0) {

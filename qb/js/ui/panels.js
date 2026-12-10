@@ -52,7 +52,7 @@ export function situationCard(app) {
     { class: "card" },
     h("h2", { text: `${sit.dd} on ${sit.spot.toLowerCase()}` }),
     context ? h("div", { class: "sub", text: context }) : null,
-    h("div", { class: "sub" }, h("b", { text: c.name }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}`)
+    h("div", { class: "sub" }, h("b", { text: scenario.play && !state.killed && !state.audibled ? scenario.play.name : c.name }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}${state.book ? ` · ${state.book.name}` : ""}`)
   );
 }
 

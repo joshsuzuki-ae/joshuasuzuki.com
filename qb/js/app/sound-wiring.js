@@ -13,6 +13,7 @@ export function wireSound(events, audio) {
   for (const name of [EV.KILL, EV.AUDIBLE]) on(name, () => audio.say(name === EV.KILL ? "Kill! Kill!" : "Check! Check!", { rate: 1.4 }));
   for (const name of [EV.DUMMY, EV.HARD_COUNT]) on(name, (d) => audio.say(d.text.replace(/!/g, ","), { rate: 1.35 }));
   on(EV.MIKE, (d) => audio.say(d.text.split("!")[0], { rate: 1.4 }));
+  on(EV.SHIFT, () => audio.say("Shift! Shift!", { rate: 1.4 }));
   on(EV.HUDDLE_BREAK, (d) => audio.say(d.text, { rate: 1.3 }));
   on(EV.THROW, () => audio.pop());
   on(EV.CATCH, () => audio.catchThud());

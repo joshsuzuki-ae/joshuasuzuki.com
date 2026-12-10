@@ -207,7 +207,7 @@ export function buildZones(ballX, strong) {
 
 // Defensive personnel by offensive personnel and situation.
 export function choosePersonnel(offPersonnel, down, togo) {
-  if (offPersonnel === "21" || offPersonnel === "12") return "base";
+  if (offPersonnel === "21" || offPersonnel === "12" || offPersonnel === "13") return "base";
   if (down === 3 && togo >= 7) return "dime";
   return "nickel";
 }

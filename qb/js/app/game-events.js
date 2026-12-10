@@ -10,7 +10,7 @@
 //   call:end       { cut }            call:skip {}           call:radio-cut { playClock }
 //   huddle:break   { count: 1 | 2 | "silent", text }
 //   line:set       { playClock }      (the QB is at the line; tells start)
-//   motion / kill / audible / dummy / hard-count / mike / reveal   { text }
+//   motion / shift / kill / audible / dummy / hard-count / mike / reveal   { text }
 //   hut            { text, n }        snap { text }          hitch {}       beat { index }
 //   throw          { text, throwType } throwaway {}          scramble { text }   tackle:miss { text }
 //   result:catch / result:incomplete / result:interception / result:sack / result:touchdown
@@ -32,6 +32,7 @@ export const EV = Object.freeze({
   HUDDLE_BREAK: "huddle:break",
   AT_LINE: "line:set",
   MOTION: "motion",
+  SHIFT: "shift",
   KILL: "kill",
   AUDIBLE: "audible",
   DUMMY: "dummy",

@@ -17,6 +17,7 @@ import { clockPlanFor, callTokens, callScript, scaleScript, createFlow, advanceF
 import { BRAND } from "./brand.js";
 import { FAMILY_NAMES, shellLabel } from "./sim/defense.js";
 import { visionFor, updateMemory, rememberAll } from "./sim/vision.js";
+import { PLAYBOOKS, PLAYBOOK_ORDER, DEFAULT_PLAYBOOK, mechanicBlurb } from "./sim/playbooks.js";
 
 const audio = createAudio();
 const events = createGameEvents();
@@ -124,13 +125,13 @@ async function newGame(mode, opts = {}) {
   app.aids = DIFFICULTIES[app.diffKey].readAids;
   closeMenu();
   const quiz = mode === "quiz";
-  const options = { dateKey: opts.dateKey || dateKey, ...opts, quiz, analyze: !quiz, asyncAnalyze: true, terminology: prefs.terminology || "westCoast" };
+  const options = { dateKey: opts.dateKey || dateKey, ...opts, quiz, analyze: !quiz, asyncAnalyze: true, terminology: prefs.terminology || "book", playbook: currentBook() };
   app.quizTally = { right: 0, total: 0 };
   app.lastEntry = null;
   if (mode === "daily") {
     // The daily is simulated off the main thread (and cached), so the page
     // never freezes while it's built.
-    let prebuilt = dailyCache.get(options.dateKey);
+    let prebuilt = dailyCache.get(`${options.dateKey}:${options.playbook}`);
     if (!prebuilt) {
       showLoading("Building today's five…");
       prebuilt = await buildDaily(options.dateKey);
@@ -144,10 +145,16 @@ async function newGame(mode, opts = {}) {
 }
 
 const dailyCache = new Map();
-function buildDaily(day) {
-  const key = day;
+function currentBook() {
+  return PLAYBOOKS[prefs.playbook] ? prefs.playbook : DEFAULT_PLAYBOOK;
+}
+
+// Each playbook has its own daily (same five situations for everyone who
+// picked that book today).
+function buildDaily(day, book = currentBook()) {
+  const key = `${day}:${book}`;
   if (!dailyCache.has(`p:${key}`)) {
-    const p = oracle.daily(DIFFICULTIES.pro, { dateKey: day }).then((d) => {
+    const p = oracle.daily(DIFFICULTIES.pro, { dateKey: day, playbook: book }).then((d) => {
       dailyCache.set(key, d);
       return d;
     });
@@ -410,6 +417,7 @@ function refreshActions(changed) {
     if (!s.headsetCut) tools.push(btn(s.killed ? "Killed" : `Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
     tools.push(btn(s.audibled ? "Audibled" : "Audible", ["A"], (e) => openAudibles(e), s.audibled ? "on" : "", !!s.audibled));
     if (s.motionMan) tools.push(btn("Motion", ["M"], () => act({ type: "motion" }), s.motion ? "on" : "", !!s.motion));
+    if (canShift(s)) tools.push(btn(s.shifts ? `Shift (${s.shifts})` : "Shift", ["S"], () => act({ type: "shift" })));
     tools.push(btn("More", null, (e) => openMoreTools(e), "ghost"));
     out.push(h("div", { class: "tools" }, tools));
   } else if (s.phase === "live" || s.phase === "air" || s.phase === "yac") {
@@ -558,6 +566,7 @@ function refreshKeyline() {
     if (!s.headsetCut) k(["K"], "kill");
     k(["A"], "audible");
     if (s.motionMan) k(["M"], "motion");
+    if (canShift(s)) k(["S"], "shift");
     if (!s.silent) k(["H"], "hard count");
     k(["Space"], s.snapCount === 2 && !s.huts ? "hut" : "snap");
   } else if (s.phase === "live") {
@@ -652,9 +661,9 @@ function tickHud() {
   tickRadio();
 }
 
-const SHOWN = new Set(["bark", "kill", "audible", "dummy", "hardCount", "mike", "reveal", "motion", "scramble", "escape", "miss", "outside"]);
+const SHOWN = new Set(["bark", "shift", "kill", "audible", "dummy", "hardCount", "mike", "reveal", "motion", "scramble", "escape", "miss", "outside"]);
 // The engine's play log, as game events ("hut" is emitted by the snap control).
-const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, hardCount: EV.HARD_COUNT, mike: EV.MIKE, reveal: EV.REVEAL, motion: EV.MOTION, snap: EV.SNAP, throw: EV.THROW, hitch: EV.HITCH, scramble: EV.SCRAMBLE, miss: EV.TACKLE_MISS, escape: EV.TACKLE_MISS };
+const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, hardCount: EV.HARD_COUNT, mike: EV.MIKE, reveal: EV.REVEAL, motion: EV.MOTION, shift: EV.SHIFT, snap: EV.SNAP, throw: EV.THROW, hitch: EV.HITCH, scramble: EV.SCRAMBLE, miss: EV.TACKLE_MISS, escape: EV.TACKLE_MISS };
 
 let barkTimer = null;
 function showBark(text) {
@@ -1341,6 +1350,7 @@ window.addEventListener("keydown", (ev) => {
     else if (code === "KeyK" && !s.headsetCut) act({ type: "kill" });
     else if (code === "KeyM") act({ type: "motion" });
     else if (code === "KeyH") act({ type: "hardCount" });
+    else if (code === "KeyS" && canShift(s)) act({ type: "shift" });
     else if (code === "KeyP") act({ type: "maxProtect" });
     else if (code === "KeyF") openHotRoute();
     else if (code === "KeyX") doSpike();
@@ -1545,7 +1555,7 @@ function showIntro() {
       h(
         "div",
         { class: "cta" },
-        h("button", { class: "btn primary", type: "button", onclick: () => ((prefs.seenIntro = true), (prefs.coach = true), savePrefs(), newGame("daily", { diff: "rookie" })) }, "Play today's five on Rookie"),
+        h("button", { class: "btn primary", type: "button", onclick: () => ((prefs.seenIntro = true), (prefs.coach = true), savePrefs(), showPlaybookPick(() => newGame("daily", { diff: "rookie" }))) }, "Pick a playbook and play"),
         h("button", { class: "btn", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showMenu()) }, "Choose a mode")
       ),
       h("p", { class: "sub", text: "Rookie shows read numbers, ghost routes and the key defender. You can change difficulty anytime from the menu." })
@@ -1573,10 +1583,12 @@ function showMenu() {
   );
   const diffNote = h("p", { class: "sub", text: diffBlurb(diff) });
   const choice = (title, blurb, fn, featured) => h("button", { class: `choice${featured ? " featured" : ""}`, type: "button", onclick: fn }, h("strong", { text: title }), h("small", { text: blurb }));
+  const dailyBlurb = () => (today ? `Played: ${today.score} pts, rating ${today.rating.toFixed(1)}. Replays don't count.` : `Five ${PLAYBOOKS[currentBook()].displayName} snaps, same for everyone today, graded out of 200 each.`);
+  const dailyChoice = choice(`Daily Five · No. ${dailyNumber(dateKey)}`, dailyBlurb(), () => newGame("daily", { diff }), true);
   const modes = h(
     "div",
     { class: "choices" },
-    choice(`Daily Five · No. ${dailyNumber(dateKey)}`, today ? `Played: ${today.score} pts, rating ${today.rating.toFixed(1)}. Replays don't count.` : "Five snaps, same for everyone today, graded out of 200 each.", () => newGame("daily", { diff }), true),
+    dailyChoice,
     choice("Two-Minute Drill", "Own 25, 2:00 left, down 4. Hurry, spike, get out of bounds.", () => newGame("twoMinute", { diff, need: "TD" })),
     choice("Four-Minute Offense", "Up 4 with 4:00 left. Stay in bounds and bleed the clock.", () => newGame("fourMinute", { diff })),
     choice("Quick Reps", "An endless drive with real downs, distance and defenses.", () => newGame("quick", { diff })),
@@ -1617,7 +1629,7 @@ function showMenu() {
   const termSel = h(
     "select",
     { "aria-label": "Play-call language", onchange: (e) => ((prefs.terminology = e.target.value), savePrefs()) },
-    Object.entries(TERMINOLOGIES).map(([v, t]) => h("option", { value: v, text: `Calls: ${t.name}`, selected: (prefs.terminology || "westCoast") === v }))
+    [h("option", { value: "book", text: "Calls: the playbook's own", selected: (prefs.terminology || "book") === "book" }), ...Object.entries(TERMINOLOGIES).map(([v, t]) => h("option", { value: v, text: `Calls: ${t.name}`, selected: prefs.terminology === v }))]
   );
   openOverlay(
     h(
@@ -1625,6 +1637,11 @@ function showMenu() {
       { class: "modal" },
       h("h1", { text: BRAND.wordmark }),
       h("p", { class: "lede", text: "Pick a mode. Your difficulty and settings carry over." }),
+      h("h2", { text: "Playbook" }),
+      playbookCards(() => {
+        buildDaily(dateKey);
+        dailyChoice.querySelector("small").textContent = dailyBlurb();
+      }),
       h("h2", { text: "Difficulty" }),
       diffSeg,
       diffNote,
@@ -1705,7 +1722,8 @@ function showSummary() {
   if (g.mode === "twoMinute") headline = d.points === 7 ? "Touchdown drive" : d.points === 3 ? "Field goal" : g.endReason || g.snaps.at(-1)?.drive || "Drive over";
   if (g.mode === "fourMinute") headline = d.won ? (d.points === 7 ? "Iced it with a touchdown" : d.points === 3 ? "Field goal: up 7" : "Closed it out") : g.endReason || g.snaps.at(-1)?.drive || "They got the ball back";
   const marks = g.snaps.map((x) => ({ dime: "\u{1F7E2}", ok: "\u{1F535}", meh: "\u{1F7E1}", bad: "\u{1F534}" })[mark(x.grade.total)]).join("");
-  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${app.diffKey === "pro" ? "" : ` · ${DIFFICULTIES[app.diffKey].name} aids`}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
+  const bookName = PLAYBOOKS[g.options.playbook] ? ` · ${PLAYBOOKS[g.options.playbook].displayName}` : "";
+  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}${app.diffKey === "pro" ? "" : ` · ${DIFFICULTIES[app.diffKey].name} aids`}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: `${x.grade.total}` }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(
@@ -1807,6 +1825,54 @@ function visionView(s, now) {
   if (!v) return null;
   updateMemory(app.mem, s, v, now);
   return { v, mem: app.mem, now };
+}
+
+function canShift(s) {
+  return !!(s.book && s.book.mechanics.includes("shiftSystem"));
+}
+
+// The five playbooks as cards: pick one, and it carries over to every mode.
+function playbookCards(onPick) {
+  const wrap = h("div", { class: "pb-cards", role: "radiogroup", "aria-label": "Playbook" });
+  const bar = (label, v) => h("div", { class: "pb-bar" }, h("span", { text: label }), h("i", {}, h("b", { style: { width: `${Math.round(v * 100)}%` } })), h("em", { text: `${Math.round(v * 100)}%` }));
+  for (const id of PLAYBOOK_ORDER) {
+    const b = PLAYBOOKS[id];
+    const el = h(
+      "button",
+      { class: `pb-card${currentBook() === id ? " on" : ""}`, type: "button", role: "radio", "aria-checked": String(currentBook() === id), title: b.mechanics.map(mechanicBlurb).join(" "), vars: { "--pb1": b.colors.primary, "--pb2": b.colors.secondary } },
+      h("strong", { text: b.displayName }),
+      h("small", { text: b.identity }),
+      bar("Under center", b.tendencies.underCenter),
+      bar("Play-action", b.tendencies.playAction),
+      bar("Motion", b.tendencies.motion),
+      h("div", { class: "pb-meta" }, h("span", { class: "pb-tag", text: b.qbStyle }), h("span", { class: "pb-pips", "aria-label": `Difficulty ${b.difficulty} of 3`, text: "●".repeat(b.difficulty) + "○".repeat(3 - b.difficulty) }))
+    );
+    el.addEventListener("click", () => {
+      prefs.playbook = id;
+      savePrefs();
+      wrap.querySelectorAll(".pb-card").forEach((c) => {
+        c.classList.toggle("on", c === el);
+        c.setAttribute("aria-checked", String(c === el));
+      });
+      if (onPick) onPick(id);
+    });
+    wrap.append(el);
+  }
+  return wrap;
+}
+
+// First run: pick a book, then straight into today's five.
+function showPlaybookPick(then) {
+  openOverlay(
+    h(
+      "div",
+      { class: "modal" },
+      h("h1", { text: "Pick your playbook" }),
+      h("p", { class: "lede", text: "Each one plays differently: its own calls, formations, play-action and signature tricks. You can switch anytime from the menu." }),
+      playbookCards(),
+      h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: () => then() }, "Play today's five"))
+    )
+  );
 }
 
 function keyDefender(state) {
