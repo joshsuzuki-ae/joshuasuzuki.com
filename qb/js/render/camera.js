@@ -77,7 +77,7 @@ export function cameraGoal(cam, state, aspect, replay = false, opts = {}) {
   // Most shots hold still (huddle, line, the pocket): solve only when what
   // has to be in the shot, or the screen, changes.
   let key = `${aspect.toFixed(3)}|${fov}|${elev}|${opts.figScale}|${safe.bottom.toFixed(3)}`;
-  for (const [x, y] of pts) key += `|${Math.round(x * 4)},${Math.round(y * 4)}`;
+  for (const [x, y, z] of pts) key += `|${Math.round(x * 4)},${Math.round(y * 4)},${Math.round((z || 0) * 4)}`;
   if (key !== solved.key) {
     solved.key = key;
     solved.goal = fitShot(pts, aspect, fov, elev, (opts.figScale || 1) * 2.1, narrow ? 22 : 18, safe);
@@ -124,7 +124,8 @@ function framePoints(state, huddle) {
     // is around him.
     const t = b.target;
     const pts = at(near(all, t.x, t.y, 7)).concat([[t.x, t.y]]);
-    if (state.phase === "air" && b.x !== undefined) pts.push([b.x, b.y]);
+    // The ball keeps its height, so a lob's apex stays in the shot too.
+    if (state.phase === "air" && b.x !== undefined) pts.push([b.x, b.y, (b.z || 0) + 0.8]);
     return pts;
   }
   if (state.phase === "live" || state.phase === "air") {
@@ -138,11 +139,31 @@ function framePoints(state, huddle) {
         const q = predictRoute(r, 2.2, state);
         f.push([r.x, r.y], [q.x, q.y]);
       }
+      f.box = bounds(f);
       frames.set(state.byId, f);
+    }
+    // Grow the held shot when a defender or receiver leaves it (a corner
+    // carrying his man wide), led a little along his path; never shrink it.
+    const bx = f.box;
+    for (const p of state.receivers.length ? [...state.receivers, ...state.defense] : state.defense) {
+      if (p.x >= bx.x0 - 0.5 && p.x <= bx.x1 + 0.5 && p.y >= bx.y0 - 0.5 && p.y <= bx.y1 + 0.5) continue;
+      f.push([p.x + p.vx * 0.6 + Math.sign(p.x - (bx.x0 + bx.x1) / 2) * 1.5, p.y + p.vy * 0.6]);
+      f.box = bounds(f);
     }
     return f;
   }
   return at(all);
+}
+
+function bounds(pts) {
+  const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+  for (const [x, y] of pts) {
+    b.x0 = Math.min(b.x0, x);
+    b.x1 = Math.max(b.x1, x);
+    b.y0 = Math.min(b.y0, y);
+    b.y1 = Math.max(b.y1, y);
+  }
+  return b;
 }
 
 const shot = createCamera();
@@ -181,9 +202,9 @@ function fitShot(pts, aspect, fov, elev, headZ, minD, SAFE) {
     let b = -Infinity;
     let top = Infinity;
     let bottom = -Infinity;
-    for (const [x, y] of pts) {
+    for (const [x, y, z] of pts) {
       const g = project(shot, x, y, 0);
-      const t = project(shot, x, y, headZ);
+      const t = project(shot, x, y, Math.max(headZ, z || 0));
       if (!g || !t) return null;
       a = Math.min(a, g.x, t.x);
       b = Math.max(b, g.x, t.x);
