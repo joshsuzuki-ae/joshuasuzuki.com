@@ -110,6 +110,12 @@ test("call plan: duration covers every word, pauses and the squelch", () => {
   assert.equal(same.duration, plan.duration);
 });
 
+test("every coach clip has a hot-tier take", () => {
+  const coach = Object.keys(manifest.clips).filter((id) => id.startsWith("c.") && !id.includes("@"));
+  assert.ok(coach.length > 500);
+  for (const id of coach) assert.ok(has(`${id}@1`), `${id}@1`);
+});
+
 test("intensity tier by situation: early downs normal, big downs hot, the snap max", () => {
   assert.equal(intensityTier({ down: 1 }), TIER.normal);
   assert.equal(intensityTier({ down: 2, togo: 8 }), TIER.normal);
@@ -134,9 +140,10 @@ test("tier takes fall back to the next lower tier that was rendered", () => {
 
 test("call plan: a hotter tier plays the tier's takes and times the call by them", () => {
   const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
-  const base = planCall(call, { has, dur }, { down: 3, togo: 6 }, () => 0);
-  // A hot take of every clip, 20% shorter.
-  const hotHas = (id) => has(id) || (id.endsWith("@1") && has(id.slice(0, -2)));
+  // The manifest's normal takes only, plus a made-up hot take of every clip, 20% shorter.
+  const normal = (id) => has(id) && !id.includes("@");
+  const base = planCall(call, { has: normal, dur }, { down: 3, togo: 6 }, () => 0);
+  const hotHas = (id) => normal(id) || (id.endsWith("@1") && normal(id.slice(0, -2)));
   const hotDur = (id) => (id.endsWith("@1") ? dur(id.slice(0, -2)) * 0.8 : dur(id));
   const hot = planCall(call, { has: hotHas, dur: hotDur }, { down: 3, togo: 6, tier: TIER.hot }, () => 0);
   assert.deepEqual(hot.missing, []);
@@ -145,7 +152,7 @@ test("call plan: a hotter tier plays the tier's takes and times the call by them
   assert.ok(hot.duration < base.duration);
   assert.deepEqual(planCall(call, { has: hotHas, dur: hotDur }, { down: 3, togo: 6 }, () => 0).segments, base.segments);
   // Before the hot sprite decodes, the normal takes play and set the timing.
-  const notYet = planCall(call, { has: hotHas, hasTake: has, dur: hotDur }, { down: 3, togo: 6, tier: TIER.hot }, () => 0);
+  const notYet = planCall(call, { has: hotHas, hasTake: normal, dur: hotDur }, { down: 3, togo: 6, tier: TIER.hot }, () => 0);
   assert.deepEqual(notYet.segments, base.segments);
   assert.equal(notYet.duration, base.duration);
 });

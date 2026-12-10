@@ -6,11 +6,12 @@ person.
 
 | File | Size | What's in it | Source | License |
 |---|---|---|---|---|
-| `coach.mp3` | 637 KB | The coach's radio vocabulary (531 clips: every playbook's personnel, formations, motions and shifts, protections, concepts, tags, kill words and snap counts), plus down and distance | Synthesized with Kokoro-82M, a blend of the `am_michael` and `am_onyx` voices, then a radio chain (band-pass 320 Hz to 3.3 kHz, compression, saturation) | Kokoro-82M model and voices: Apache-2.0 |
+| `coach.mp3` | 717 KB | The coach's radio vocabulary (531 clips: every playbook's personnel, formations, motions and shifts, protections, concepts, tags, kill words and snap counts), plus down and distance, at the normal intensity tier | Synthesized with the xAI Grok text-to-speech API, stock voice Atlas (`scripts/qb-audio/grok_tts.py`), then a radio chain (band-pass 320 Hz to 3.3 kHz, compression, saturation) | Generated audio used under the xAI API terms; no cloned or custom voice |
+| `coach-hot.mp3` | 607 KB | The same 531 clips at the hot tier (third down, red zone, two-minute, hurry-up), loaded after the rest | As `coach.mp3`, read faster and louder | As `coach.mp3` |
 | `qb.mp3` | 509 KB | The QB at the line (84 clips): Mike IDs, Ram/Lion, kill and check calls, dummy calls, hard counts, cadence, huddle breaks, spike | Synthesized with Kokoro-82M voice `am_fenrir`, sped up 6% and shout-processed, with a stadium slap echo | Apache-2.0 |
 | `crowd.mp3` | 277 KB | Crowd beds (murmur, roar, DE-FENSE chant; loops) and reactions (touchdown, big play, groan, ooh, boo, applause) | Recordings below, layered with about 400 synthetic fans: Kokoro's 27 English voices yelling "Yeah!", "Woo!", "Let's go!", "Come on!", "Ohh!", "No!", "Boo!" and "Dee-fense!", pitch-varied and placed in a synthetic stadium reverb | CC0, public domain and Apache-2.0 (see below) |
 | `sfx.mp3` | 59 KB | Referee whistle (long, short), shoulder pads (3), sack, line clash, snap, throw, catch, ball bounce, team clap, helmet-radio squelch open/close/cutoff and static | Whistle from the recording below; everything else synthesized from noise and oscillators in `build.py` | CC0 (whistle); synthesized sounds are original to this repo |
-| `manifest.json` | 33 KB | Clip offsets and durations | Generated | Same as the repo |
+| `manifest.json` | 63 KB | Clip offsets and durations | Generated | Same as the repo |
 
 ## Recordings
 
@@ -31,5 +32,6 @@ that isn't CC0 or public domain.
 
 - [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) 0.9.4 and its G2P, misaki 0.9.4: Apache-2.0. Run on the CPU.
 - espeak-ng, misaki's fallback for out-of-vocabulary words: GPL-3.0. It's only run as a tool; nothing from it ships.
+- The xAI Grok text-to-speech API (billed per character) for the coach.
 - ffmpeg with libmp3lame (LGPL) to encode; numpy and scipy (BSD) for processing.
 - faster-whisper (MIT), only to check that rendered lines are intelligible.
