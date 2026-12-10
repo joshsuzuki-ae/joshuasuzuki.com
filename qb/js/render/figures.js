@@ -17,10 +17,15 @@ function hashId(id) {
 }
 
 // A jersey number baked once per color set, then mapped onto the torso.
+// New ones are limited per frame so a fresh roster doesn't stall a frame.
+let frameNow = 0;
+let spriteBudget = { t: -1, n: 0 };
 function numberSprite(num, uni) {
   const key = `${num}|${uni.number}|${uni.outline}`;
   let c = numberSprites.get(key);
   if (c) return c;
+  if (spriteBudget.t !== frameNow) spriteBudget = { t: frameNow, n: 0 };
+  if (spriteBudget.n++ >= 3) return null;
   c = document.createElement("canvas");
   c.width = 72;
   c.height = 60;
@@ -277,6 +282,7 @@ function makeS(ox, oy, o, ex, ey, ez, camF) {
 // Draws one figure. `uni` is a uniform from teams.js. Returns the head and
 // foot screen points for labels, or null when off camera.
 export function drawFigure(ctx, cam, p, uni, ctxInfo, now, opts = {}) {
+  frameNow = now;
   const fs = opts.figScale || 1;
   const P = opts.project || ((x, y, z) => project(cam, x, y, z));
   const foot = P(p.x, p.y, 0);
@@ -473,13 +479,14 @@ function paintBody(ctx, S, s, o, uni, p, camF) {
       const c = S(lean * 0.62 + off, 0, hz + (tz - hz) * 0.56);
       const r0 = S(lean * 0.62 + off, back ? 0.5 : -0.5, hz + (tz - hz) * 0.56);
       const sprite = numberSprite(p.num, uni);
-      const xa = [(r0.x - c.x) * 0.56, (r0.y - c.y) * 0.56];
-      const len = Math.hypot(up[0], up[1]) || 1;
-      const ya = [(-up[0] / len) * len * 0.62, (-up[1] / len) * len * 0.62];
-      ctx.save();
-      ctx.transform(xa[0] / 36, xa[1] / 36, ya[0] / 30, ya[1] / 30, c.x, c.y);
-      ctx.drawImage(sprite, -36, -30);
-      ctx.restore();
+      if (sprite) {
+        const xa = [(r0.x - c.x) * 0.56, (r0.y - c.y) * 0.56];
+        const ya = [-up[0] * 0.62, -up[1] * 0.62];
+        ctx.save();
+        ctx.transform(xa[0] / 36, xa[1] / 36, ya[0] / 30, ya[1] / 30, c.x, c.y);
+        ctx.drawImage(sprite, -36, -30);
+        ctx.restore();
+      }
     }
   }
 

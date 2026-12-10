@@ -42,7 +42,7 @@ export const TEAMS = {
   WAS: T("WAS", "Washington", { primary: "#5A1414", secondary: "#FFB612", accent: "#FFFFFF", helmet: "#5A1414", stripe: "#FFB612", mask: "#FFB612", homeJersey: "#5A1414", homeNumber: "#FFFFFF", homeOutline: "#FFB612", homePants: "#FFB612", awayNumber: "#5A1414", awayOutline: "#FFB612", awayPants: "#FFB612", socks: "#5A1414" }),
 };
 
-export const TEAM_KEYS = Object.keys(TEAMS).sort((a, b) => TEAMS[a].label.localeCompare(TEAMS[b].label));
+export const TEAM_KEYS = Object.keys(TEAMS).sort((a, b) => (TEAMS[a].label < TEAMS[b].label ? -1 : 1));
 
 // The team each playbook's coach runs (or ran) the system for.
 export const PLAYBOOK_TEAMS = { shanahan: "SF", mcvay: "LAR", mccarthy: "PIT", reid: "KC", johnson: "CHI", macdonald: "SEA" };

@@ -12,6 +12,8 @@ const END_Y = 126; // and behind the far end line
 const PERIOD = 32; // yards of crowd texture before it repeats
 const TPY = 16; // crowd texture pixels per yard along the stands
 const U = 160; // crowd texture height (top of the stands to the wall)
+const END_X0 = -EDGE - 36;
+const END_X1 = FIELD_WIDTH + EDGE + 36;
 
 
 function rand(seed) {
@@ -197,26 +199,37 @@ function paintClouds(theme) {
 
 // Sideline sprites: players and coaches in each team's colors, facing the
 // field from either side.
+// Painted on first use, a couple per frame, so a new theme never stalls one.
 function paintSideline(theme) {
-  const out = {};
   const S = 30; // pixels per yard in the sprite
-  const mk = (uni, pose, flip, seed) => {
-    const c = surface(S * 1.6, S * 2.3);
-    const g = c.getContext("2d");
-    if (flip) {
-      g.translate(c.width, 0);
-      g.scale(-1, 1);
-    }
-    drawSpriteFigure(g, c.width / 2, c.height - 2, S, uni, seed, pose);
-    return c;
-  };
+  const specs = {};
   for (const [key, team, home] of [["home", theme.home, true], ["away", theme.away, false]]) {
     const uni = uniform(team, home);
     const coach = { ...uni, coach: true, jersey: team.primary, sleeve: team.primary, pants: "#2a2a2c", helmet: team.secondary === "#FFFFFF" ? "#111111" : team.secondary, socks: "#2a2a2c", trim: "#c79d7a" };
-    const flip = key === "away";
-    out[key] = [mk(uni, "stand", flip, 1), mk(uni, "lean", flip, 2), mk(uni, "stand", flip, 3), mk(coach, "stand", flip, 4)];
+    specs[key] = [[uni, "stand", 1], [uni, "lean", 2], [uni, "stand", 3], [coach, "stand", 4]];
   }
-  return out;
+  const made = { home: [], away: [] };
+  let budget = 0;
+  return {
+    newFrame() {
+      budget = 2;
+    },
+    get(key, kind) {
+      let c = made[key][kind];
+      if (c || budget <= 0) return c || null;
+      budget--;
+      const [uni, pose, seed] = specs[key][kind];
+      c = surface(S * 1.6, S * 2.3);
+      const g = c.getContext("2d");
+      if (key === "away") {
+        g.translate(c.width, 0);
+        g.scale(-1, 1);
+      }
+      drawSpriteFigure(g, c.width / 2, c.height - 2, S, uni, seed, pose);
+      made[key][kind] = c;
+      return c;
+    },
+  };
 }
 
 let glowSprite = null;
@@ -235,12 +248,16 @@ export function buildStadium(theme) {
     }
   }
   people.sort((a, b) => b.y - a.y);
-  return {
-    light,
-    crowd: [paintCrowd(theme, light, false, 11), paintCrowd(theme, light, true, 11)],
-    clouds: paintClouds(theme),
-    people,
-  };
+  const crowd = [paintCrowd(theme, light, false, 11), paintCrowd(theme, light, true, 11)];
+  return { light, crowd, end: crowd.map(tileEnd), clouds: paintClouds(theme), people };
+}
+
+// The crowd texture tiled across the whole end-stand width.
+function tileEnd(src) {
+  const c = surface((END_X1 - END_X0) * TPY, U);
+  const g = c.getContext("2d");
+  for (let x = 0; x < c.width; x += src.width) g.drawImage(src, x, 0);
+  return c;
 }
 
 // Sideline sprites draw players with the figure code; cheap, main thread.
@@ -368,28 +385,10 @@ export function drawStands(ctx, cam, A, t, cheer, detail, moving = false) {
   drawRigs(ctx, cam, A);
 }
 
-// The crowd texture tiled across the whole end-stand width, once per theme.
-const END_X0 = -EDGE - 36;
-const END_X1 = FIELD_WIDTH + EDGE + 36;
-const endTiles = new WeakMap();
-function endTexture(A, i) {
-  let pair = endTiles.get(A.crowd);
-  if (!pair) {
-    pair = A.crowd.map((src) => {
-      const c = surface((END_X1 - END_X0) * TPY, U);
-      const g = c.getContext("2d");
-      for (let x = 0; x < c.width; x += src.width) g.drawImage(src, x, 0);
-      return c;
-    });
-    endTiles.set(A.crowd, pair);
-  }
-  return pair[i];
-}
-
 // End stands behind the far end zone. The camera never yaws, so each screen
 // row is one point on the stands' profile: draw them in strips like the turf.
 function drawEndStands(ctx, cam, A, frame, step) {
-  const img = endTexture(A, frame);
+  const img = A.end[frame];
   const { pos, f, u, focal } = cam.basis;
   const W = cam.W;
   const H = cam.H;
@@ -554,6 +553,7 @@ export function drawSidelines(ctx, cam, A, sprites, state, theme) {
     }
   }
   // People on the sidelines.
+  sprites.newFrame();
   for (const pp of A.people) {
     if (pp.y < cam.y + 3) continue;
     const p = P(cam, pp.x, pp.y, 0);
@@ -564,7 +564,8 @@ export function drawSidelines(ctx, cam, A, sprites, state, theme) {
       ctx.fillRect(p.x - 0.6, p.y - h, 1.2, h);
       continue;
     }
-    const spr = sprites[pp.side < 0 ? "home" : "away"][pp.kind];
+    const spr = sprites.get(pp.side < 0 ? "home" : "away", pp.kind);
+    if (!spr) continue;
     const w = (h * spr.width) / spr.height;
     ctx.drawImage(spr, p.x - w / 2, p.y - h, w, h);
   }

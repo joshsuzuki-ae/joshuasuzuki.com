@@ -600,44 +600,47 @@ export function render(ctx, cam, state, view, W, H, now) {
   drawReplayGraphics(ctx, W, H, now, !!view.replay, theme);
 }
 
-// TV replay: a team-color wipe in and out, and a REPLAY bug while it runs.
+// TV replay: a team-color stinger over the cut in and out of the replay,
+// and a REPLAY bug while it runs. The game cuts on the frame the replay
+// starts, so the stinger opens fully covering, holds, then sweeps off.
 const replayFx = { on: false, at: -9 };
 function drawReplayGraphics(ctx, W, H, now, on, theme) {
   if (on !== replayFx.on) {
     replayFx.on = on;
     replayFx.at = now;
   }
-  const k = (now - replayFx.at) / 0.6;
-  if (k >= 0 && k < 1) {
-    // A slanted band sweeps across, covering the cut at its midpoint.
-    const e = k * k * (3 - 2 * k);
-    const band = W * 0.9;
-    const x = -band - H * 0.4 + e * (W + band * 2 + H * 0.4);
+  const k = now - replayFx.at;
+  if (k >= 0 && k < 0.5) {
+    const u = Math.max(0, (k - 0.12) / 0.38);
+    const e = u * u * (3 - 2 * u);
+    const slant = H * 0.4;
+    const band = W + slant + 24;
+    const x = e * (W + slant + 30);
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x + band, 0);
-    ctx.lineTo(x + band - H * 0.4, H);
-    ctx.lineTo(x - H * 0.4, H);
+    ctx.lineTo(x + band - slant, H);
+    ctx.lineTo(x - slant, H);
     ctx.closePath();
     ctx.fillStyle = theme.home.primary;
     ctx.fill();
     ctx.fillStyle = theme.home.secondary;
     ctx.beginPath();
-    ctx.moveTo(x + band, 0);
-    ctx.lineTo(x + band + 14, 0);
-    ctx.lineTo(x + band + 14 - H * 0.4, H);
-    ctx.lineTo(x + band - H * 0.4, H);
+    ctx.moveTo(x - 16, 0);
+    ctx.lineTo(x, 0);
+    ctx.lineTo(x - slant, H);
+    ctx.lineTo(x - slant - 16, H);
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = "#ffffff";
     ctx.font = `900 italic ${Math.round(Math.min(64, H * 0.12))}px system-ui, -apple-system, 'Segoe UI', sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(on ? `${BRAND.wordmark} REPLAY` : theme.home.label.toUpperCase(), x + band / 2 - H * 0.2, H / 2);
+    ctx.fillText(on ? `${BRAND.wordmark} REPLAY` : theme.home.label.toUpperCase(), x + W / 2 - slant / 2, H / 2);
     ctx.restore();
   }
-  if (!on || k < 0.5) return;
+  if (!on || k < 0.3) return;
   // Bug, top right under the clock.
   const w = 118;
   const h = 26;
