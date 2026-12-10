@@ -192,9 +192,15 @@ add(qb, "q.hut.2", { text: "Hut!" });
 add(qb, "q.hut.3", { text: "Hut!" });
 add(qb, "q.set", { text: "Set!" });
 
+// The QB relays the coach's call in the huddle in his own voice: the same
+// vocabulary as "r.*" clips (relayId in qb/js/audio/plan.js), without down and
+// distance, which he doesn't repeat.
+const relay = [...coach].filter(([id]) => !/^c\.(down|togo)\./.test(id)).map(([id, e]) => [`r.${id.slice(2)}`, e]);
+
 const out = [
   ...[...coach].map(([id, e]) => ({ id, voice: "coach", ...e })),
+  ...relay.map(([id, e]) => ({ id, voice: "relay", ...e })),
   ...[...qb].map(([id, e]) => ({ id, voice: "qb", ...e })),
 ];
 process.stdout.write(JSON.stringify(out, null, 1) + "\n");
-process.stderr.write(`${coach.size} coach clips, ${qb.size} QB clips; every call covered\n`);
+process.stderr.write(`${coach.size} coach clips, ${relay.length} relay clips, ${qb.size} QB clips; every call covered\n`);

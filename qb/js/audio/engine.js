@@ -12,10 +12,10 @@
 // it are skipped (callDuration still answers, from the manifest or an
 // estimate).
 import { BARK_CLIPS, DUMMY_IDS, FIRST_HUT_IDS, HARD_COUNT_IDS, callParts, qbIds } from "./lexicon.js";
-import { crowdReaction, crowdTarget, estimateCallDuration, intensityTier, planCall, RADIO, TIER, tierClip } from "./plan.js";
+import { crowdReaction, crowdTarget, estimateCallDuration, estimateRelayDuration, HUDDLE, intensityTier, planCall, RADIO, relayId, TIER, tierClip } from "./plan.js";
 
 const SPRITE_ORDER = ["sfx", "coach", "qb", "crowd"];
-const LATE_SPRITES = ["coach-hot", "qb-hot"];
+const LATE_SPRITES = ["relay", "coach-hot", "qb-hot"];
 const BED_LAYERS = ["murmur", "roar", "chant"];
 const LEVELS = { master: 0.9, radio: 1.0, voice: 0.95, crowd: 0.72, sfx: 0.8 };
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -32,6 +32,7 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
   let situation = {};
   let swellTimer = 0;
   let call = null; // the radio call in progress
+  let relay = null; // the QB relaying it in the huddle
   let rng = Math.random;
 
   function ensureCtx() {
@@ -341,6 +342,60 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     return true;
   }
 
+  // ---------- QB in the huddle ----------
+
+  // The QB relays the coach's call to the huddle in his own voice: close and
+  // dry on the voice bus, with the crowd still around him (no radio duck).
+  // Same vocabulary as the coach, as "r.*" clips in the relay sprite, which
+  // loads after the first load.
+  const relayLookup = { has: hasClip, hasTake, dur: clipDur, clipId: relayId };
+  const relayRendered = () => !!(manifest && manifest.sprites.relay);
+
+  function relayDuration(c, opts = {}) {
+    if (!relayRendered()) return estimateRelayDuration(c);
+    return planCall(c, relayLookup, withTier(opts), jitterFor(c, {}), HUDDLE).duration;
+  }
+
+  // Returns { duration, missing, played, ended, cut() } right away; `ended`
+  // resolves "done", "cut", "stopped" or "skipped" (relay sprite not decoded
+  // yet: nothing plays, and duration is still the plan's).
+  function playRelay(c, opts = {}) {
+    stopRelay("stopped");
+    const duration = relayDuration(c, opts);
+    if (!relayRendered() || !enabled || !ctx || !buffers.relay) {
+      return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {} };
+    }
+    const plan = planCall(c, relayLookup, withTier(opts), jitterFor(c, {}), HUDDLE);
+    let resolve;
+    const ended = new Promise((r) => (resolve = r));
+    const t0 = ctx.currentTime + 0.03;
+    const sources = plan.segments.map((seg) => play(seg.id, { when: t0 + seg.at, dest: bus.voice }));
+    relay = { sources, resolve, timer: setTimeout(() => finishRelay("done"), plan.duration * 1000 + 30) };
+    return { duration: plan.duration, missing: plan.missing, played: true, ended, cut: () => cutRelay() };
+  }
+
+  function finishRelay(how) {
+    if (!relay) return;
+    clearTimeout(relay.timer);
+    const r = relay.resolve;
+    relay = null;
+    r(how);
+  }
+
+  function stopRelay(how) {
+    if (!relay) return;
+    const now = ctx.currentTime;
+    for (const s of relay.sources) if (s) try { s.stop(now + 0.005); } catch {}
+    finishRelay(how);
+  }
+
+  // Break the huddle early (a hurry, a timeout): he stops mid-word.
+  function cutRelay() {
+    if (!relay) return false;
+    stopRelay("cut");
+    return true;
+  }
+
   // ---------- QB at the line ----------
 
   // QB lines take the situation's tier (down, redZone, twoMinute, hurryUp,
@@ -455,6 +510,7 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
       if (!ctx) return;
       if (!enabled) {
         stopCall("stopped");
+        stopRelay("stopped");
         ctx.suspend();
       } else ctx.resume();
     },
@@ -469,6 +525,13 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     callDuration,
     playCall,
     cutRadio,
+    // QB relaying the call in the huddle
+    relayDuration,
+    playRelay,
+    cutRelay,
+    get relaying() {
+      return !!relay;
+    },
     get calling() {
       return !!call;
     },

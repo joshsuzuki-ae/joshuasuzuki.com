@@ -12,6 +12,8 @@ Sprites (all mono MP3, which Chrome, Safari and iOS decode):
   coach.mp3   the coach's radio calls, 16 kHz 16 kbps (the radio band ends at 3.4 kHz)
   qb.mp3      the QB at the line, 16 kHz 24 kbps
   crowd.mp3   crowd beds (loops), chant and reactions
+  relay.mp3   the QB relaying the call in the huddle ("r.*"), loaded first
+              of the sprites below
   coach-hot.mp3, qb-hot.mp3   the voices' hotter intensity tiers ("<id>@1",
               "<id>@2"), which the engine loads after the four above
 
@@ -233,6 +235,18 @@ def tighten(x, sr, max_gap=0.15, floor_db=-35):
         i = j
     keep.append(slice(n * hop, len(x)))
     return np.concatenate([x[s] for s in keep])
+
+
+def qb_huddle(x, sr_in, sr):
+    """The QB relaying the call in the huddle: close and dry (no radio, no
+    field mic), quick and even, a little quieter than his calls at the line."""
+    x = tighten(trim(resample(x, sr_in, sr), sr), sr, max_gap=0.1)
+    x = bp(x, sr, lo=110, order=2)
+    x = peak_eq(x, sr, 200, 1.5, q=0.9)
+    x = peak_eq(x, sr, 3200, 2, q=0.8)
+    x = norm_rms(x, -20, ceiling=1.0)
+    x = compress(x, sr, thresh_db=-24, ratio=3, attack=0.004, release=0.07)
+    return norm_rms(trim(x, sr), -16)
 
 
 def trim(x, sr, floor_db=-40):
@@ -590,7 +604,7 @@ def main():
         for name in only:
             manifest["sprites"].pop(name, None)
         manifest["clips"] = {k: v for k, v in manifest["clips"].items() if v["sprite"] not in only}
-        voices = {"coach" if s.startswith("coach") else "qb" for s in only if s.startswith(("coach", "qb"))}
+        voices = {s.split("-")[0] for s in only if s.startswith(("coach", "qb", "relay"))}
         phrases = [p for p in phrases if p["voice"] in voices]
 
     def add(name, items, sr, rate):
@@ -606,7 +620,7 @@ def main():
     if not only or "sfx" in only:
         add("sfx", build_sfx(WORKDIR, 22050), 22050, 6)
     # Tier takes go in their own sprites, which the engine loads after the rest.
-    coach, qb, coach_hot, qb_hot = {}, {}, {}, {}
+    coach, qb, coach_hot, qb_hot, relay = {}, {}, {}, {}, {}
     for p in phrases:
         # Intensity tiers (grok_tts.py --tiers) are extra takes "<id>@1", "<id>@2".
         for cid in [p["id"], f"{p['id']}@1", f"{p['id']}@2"]:
@@ -616,6 +630,8 @@ def main():
             x, sr_in = sf.read(path)
             if p["voice"] == "coach":
                 (coach_hot if "@" in cid else coach)[cid] = coach_radio(x, sr_in, 16000)
+            elif p["voice"] == "relay":
+                relay[cid] = qb_huddle(x, sr_in, 16000)
             elif grok:
                 # The hotter tiers sit a little louder on the same even level.
                 level = {"": -14, "1": -13.5, "2": -12.5}[cid.partition("@")[2]]
@@ -626,11 +642,13 @@ def main():
     add("qb", qb, 16000, "24k")
     if not only or "crowd" in only:
         add("crowd", build_crowd(WORKDIR, 22050), 22050, 7)
+    if relay:
+        add("relay", relay, 16000, "24k")
     if coach_hot:
         add("coach-hot", coach_hot, 16000, "16k")
     if qb_hot:
         add("qb-hot", qb_hot, 16000, "24k")
-    order = ["sfx", "coach", "qb", "crowd", "coach-hot", "qb-hot"]
+    order = ["sfx", "coach", "qb", "crowd", "relay", "coach-hot", "qb-hot"]
     manifest["sprites"] = dict(sorted(manifest["sprites"].items(), key=lambda kv: order.index(kv[0])))
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))

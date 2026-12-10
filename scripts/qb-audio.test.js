@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FORMATIONS, CONCEPTS, buildCall } from "../qb/js/sim/offense.js";
 import { callClipGroups, callWords, qbIds, BARK_CLIPS, DUMMY_IDS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
-import { planCall, crowdTarget, crowdReaction, estimateCallDuration, intensityTier, tierClip, RADIO, TIER } from "../qb/js/audio/plan.js";
+import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,24 +14,29 @@ const manifest = JSON.parse(fs.readFileSync(path.join(audioDir, "manifest.json")
 const has = (id) => id in manifest.clips;
 const dur = (id) => manifest.clips[id].d;
 
-// The first load (what load() waits for) and the hot-tier takes fetched after it.
+// The first load (what load() waits for), then fetched after it: the QB's
+// huddle relay and the hot-tier takes.
 const FIRST_LOAD = { sfx: 1, coach: 1, qb: 1, crowd: 1 };
+const RELAY = { relay: 1 };
 const LATE = { "coach-hot": 1, "qb-hot": 1 };
 const MB = 1024 * 1024;
 
 test("sprites exist, match the manifest and stay small", () => {
   let first = 0;
   let late = 0;
+  let relay = 0;
   for (const [name, meta] of Object.entries(manifest.sprites)) {
     const file = path.join(audioDir, meta.url);
     assert.ok(fs.existsSync(file), `${meta.url} missing`);
     assert.equal(fs.statSync(file).size, meta.bytes, `${meta.url} size differs from the manifest: rebuild`);
-    assert.ok(name in FIRST_LOAD || name in LATE, `unknown sprite ${name}`);
+    assert.ok(name in FIRST_LOAD || name in RELAY || name in LATE, `unknown sprite ${name}`);
     if (name in FIRST_LOAD) first += meta.bytes;
+    else if (name in RELAY) relay += meta.bytes;
     else late += meta.bytes;
   }
   assert.ok(first < 1.7 * MB, `first-load audio grew to ${(first / MB).toFixed(2)} MB`);
   assert.ok(late < 1.1 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
+  assert.ok(relay < 1.2 * MB, `huddle relay audio grew to ${(relay / MB).toFixed(2)} MB`);
   for (const [id, c] of Object.entries(manifest.clips)) {
     assert.ok(manifest.sprites[c.sprite], `${id}: unknown sprite`);
     assert.ok(c.d > 0 && c.s > 0, `${id}: bad offsets`);
@@ -108,6 +113,33 @@ test("call plan: duration covers every word, pauses and the squelch", () => {
   assert.ok(Math.abs(est - plan.duration) / plan.duration < 0.5, `estimate ${est} vs ${plan.duration}`);
   const same = planCall(call, { has, dur }, { down: 3, togo: 6 }, () => 0);
   assert.equal(same.duration, plan.duration);
+});
+
+test("the QB's huddle relay covers the coach's vocabulary, down and distance aside", () => {
+  if (!manifest.sprites.relay) return;
+  for (const [id, c] of Object.entries(manifest.clips)) {
+    if (!id.startsWith("c.") || id.includes("@") || /^c\.(down|togo)\./.test(id)) continue;
+    assert.ok(has(relayId(id)), relayId(id));
+    assert.equal(manifest.clips[relayId(id)].sprite, "relay");
+  }
+});
+
+test("relay plan: the coach's words in the QB's clips, read quickly with no squelch", () => {
+  const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
+  const coachWords = (id) => has(id) && id.startsWith("c.") && !id.includes("@");
+  // Made-up relay clips: the coach's, 10% shorter.
+  const rHas = (id) => id.startsWith("r.") && coachWords(`c.${id.slice(2)}`);
+  const rDur = (id) => dur(`c.${id.slice(2)}`) * 0.9;
+  const radio = planCall(call, { has: coachWords, dur }, {}, () => 0);
+  const huddle = planCall(call, { has: rHas, dur: rDur, clipId: relayId }, {}, () => 0, HUDDLE);
+  assert.deepEqual(huddle.missing, []);
+  assert.deepEqual(huddle.segments.map((s) => s.id), radio.segments.map((s) => relayId(s.id)));
+  assert.equal(huddle.segments[0].at, 0);
+  const words = huddle.segments.reduce((s, x) => s + x.dur, 0);
+  assert.ok(huddle.duration >= words && huddle.duration < radio.duration);
+  assert.ok(Math.abs(huddle.duration - words - (huddle.segments.length - 1) * HUDDLE.wordGap) < 1.5, "gaps stay short");
+  const est = estimateRelayDuration(call);
+  assert.ok(est > 0 && Math.abs(est - huddle.duration) / huddle.duration < 0.6, `estimate ${est} vs ${huddle.duration}`);
 });
 
 test("every voice clip has a hot-tier take, and the snap lines a max one", () => {
