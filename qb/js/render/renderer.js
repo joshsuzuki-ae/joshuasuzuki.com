@@ -323,13 +323,13 @@ export function render(ctx, cam, state, view, W, H, now) {
   if (vis) drawFog(ctx, cam, vis.v, W, H);
 
   // Route art at the line: the man you're looking at (or pointing to) in full,
-  // the other reads faint; Rookie shows every read. Nothing in the huddle.
+  // the other reads faint. Nothing in the huddle.
   if (presnap && view.routes && !view.huddle) {
     for (const rt of view.routes) {
       if (rt.block) continue;
       const focus = view.focusId === rt.id;
       if (!rt.readNum && !focus) continue;
-      const strong = focus || aids.keyRing;
+      const strong = focus;
       const color = rt.readNum ? readColor(rt.readNum) : "rgba(255,255,255,0.7)";
       const pts = [{ x: rt.x, y: rt.y }, ...rt.pts.slice(0, 4)];
       const proj = groundPath(ctx, cam, pts, color, strong ? 3 : 2, rt.check ? [6, 5] : strong ? null : [2, 6], strong ? 0.9 : 0.4);

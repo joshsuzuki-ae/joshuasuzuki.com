@@ -1,7 +1,7 @@
 import { DT, command, step, leadPoint, autoThrowType } from "./sim/engine.js";
 import { createRng } from "./sim/rng.js";
 import { CENTER_X } from "./sim/field.js";
-import { DIFFICULTIES } from "./sim/difficulty.js";
+import { KNOBS } from "./sim/knobs.js";
 import { createGame, nextScenario, replayScenario, startSnap, buildScenario, recordSnap, todayKey, dailyNumber, lateClose } from "./sim/game.js";
 import { CONCEPTS, PACKAGES, TERMINOLOGIES } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
@@ -56,13 +56,15 @@ const radioMeta = $("[data-radio-meta]");
 const lowerThird = $("[data-lower]");
 
 const STORE = "qb-game:v1";
+// Settings that no longer exist (difficulty levels, the 25-second clock)
+// are dropped from older saves.
+const RETIRED_PREFS = ["diff", "fastClock"];
 const prefs = loadPrefs();
 
 const app = {
   game: null,
   state: null,
   scenario: null,
-  diffKey: prefs.diff || "pro",
   knobs: null,
   cam: createCamera(),
   huddle: false,
@@ -79,11 +81,22 @@ const app = {
 // ---------------------------------------------------------------- setup
 
 function loadPrefs() {
+  let saved = {};
   try {
-    return JSON.parse(localStorage.getItem(STORE)) || {};
+    saved = JSON.parse(localStorage.getItem(STORE)) || {};
   } catch {
-    return {};
+    saved = {};
   }
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) saved = {};
+  if (RETIRED_PREFS.some((k) => k in saved)) {
+    for (const k of RETIRED_PREFS) delete saved[k];
+    try {
+      localStorage.setItem(STORE, JSON.stringify(saved));
+    } catch {
+      /* private mode */
+    }
+  }
+  return saved;
 }
 
 function savePrefs() {
@@ -127,15 +140,11 @@ const oracle = createOracle();
 
 // ---------------------------------------------------------------- game flow
 
-// The Daily Five: the same five situations for everyone who picked the same
-// playbook today. Pro physics and defenses for everyone; your level decides
-// the read aids and how wide your QB sees.
+// The Daily Five: the same five situations, physics and defenses for
+// everyone who picked the same playbook today.
 async function newGame(opts = {}) {
-  app.diffKey = opts.diff || app.diffKey;
-  prefs.diff = app.diffKey;
-  savePrefs();
-  app.knobs = DIFFICULTIES.pro;
-  app.aids = DIFFICULTIES[app.diffKey].readAids;
+  app.knobs = KNOBS;
+  app.aids = KNOBS.readAids;
   closeMenu();
   const options = { dateKey: opts.dateKey || dateKey, asyncAnalyze: true, terminology: prefs.terminology || "book", playbook: currentBook() };
   app.lastEntry = null;
@@ -157,7 +166,7 @@ async function newGame(opts = {}) {
 // Team colors and kickoff for the broadcast: the playbook coach's team
 // unless the player picked one.
 function themeFor(game) {
-  return resolveTheme({ team: prefs.team, playbook: currentBook(), seedKey: game.seedKey, kickoff: prefs.kickoff, weather: game.weather });
+  return resolveTheme({ team: prefs.team, playbook: currentBook(), seedKey: game.seedKey, kickoff: prefs.kickoff, weather: game.weather, road: !!game.road });
 }
 
 const dailyCache = new Map();
@@ -170,7 +179,7 @@ function currentBook() {
 function buildDaily(day, book = currentBook()) {
   const key = `${day}:${book}`;
   if (!dailyCache.has(`p:${key}`)) {
-    const p = oracle.daily(DIFFICULTIES.pro, { dateKey: day, playbook: book }).then((d) => {
+    const p = oracle.daily(KNOBS, { dateKey: day, playbook: book }).then((d) => {
       dailyCache.set(key, d);
       return d;
     });
@@ -189,7 +198,7 @@ function nextSnap() {
   closeMenu();
   app.scenario = nextScenario(game);
   app.state = startSnap(game, app.scenario);
-  app.plan = clockPlanFor({ harder: !!prefs.fastClock });
+  app.plan = clockPlanFor();
   app.state.playClock = app.plan.start;
   app.state.huddleFrozen = false;
   if (!app.scenario.analysis && game.options.analyze) {
@@ -217,9 +226,9 @@ function nextSnap() {
   app.beatIdx = 0;
   app.preStage = null;
   app.mem = new Map();
-  // Home or road: the loud, silent-count levels are road games.
-  const noise = app.knobs.crowdNoise ?? 0;
-  events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, lateClose: lateClose(app.scenario), offenseHome: noise < 0.7, noise, phase: "presnap" });
+  // Home or road comes with the day's Daily (see createGame).
+  const noise = game.knobs.crowdNoise ?? 0;
+  events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, lateClose: lateClose(app.scenario), offenseHome: !game.road, noise, phase: "presnap" });
   startCall(false);
   easeCamera(app.cam, camGoal(app.state), 0, true);
   refreshAll();
@@ -384,7 +393,7 @@ function refreshPanel(changed) {
       frag.push(callCard(app));
       if (!(app.huddle && app.recall && app.recall.hidden)) frag.push(progressionCard(app));
     } else frag.push(progressionCard(app));
-    const firstLook = !app.game.snaps.length || app.diffKey === "rookie";
+    const firstLook = !app.game.snaps.length;
     frag.push(readCard(app, firstLook && s.phase === "presnap"));
   }
   clear(panel).append(...frag);
@@ -632,13 +641,11 @@ function act(cmd) {
 }
 
 // Huddle styles: the standard radio call, a recall challenge (relay the call
-// word by word once the radio goes quiet), or a wristband number. Harder
-// levels can lose the end of the call to a bad radio.
+// word by word once the radio goes quiet), or a wristband number.
 function setupHuddle(huddle) {
   const s = app.state;
   const style = prefs.huddleStyle || "standard";
-  const cutChance = { allpro: 0.15, legend: 0.25 }[app.diffKey] || 0;
-  s.headsetCut = s.rng.chance(cutChance);
+  s.headsetCut = false;
   app.recall = null;
   app.wristband = null;
   if (!huddle) return;
@@ -848,7 +855,7 @@ function doSnap() {
 }
 
 // Keys and buttons turn the QB's head first and release once his eyes get
-// there, the way a progression works; how fast depends on the level.
+// there, the way a progression works.
 // One press per throw. The QB turns his head to the man and lets it go once
 // his eyes get there; the ball type comes from the route.
 function throwTo(id) {
@@ -1219,39 +1226,22 @@ function showIntro() {
       h(
         "div",
         { class: "cta" },
-        h("button", { class: "btn primary", type: "button", onclick: () => ((prefs.seenIntro = true), (prefs.coach = true), savePrefs(), showPlaybookPick(() => newGame({ diff: "rookie" }))) }, "Pick a playbook and play"),
-        h("button", { class: "btn", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showMenu()) }, "Difficulty and settings")
+        h("button", { class: "btn primary", type: "button", onclick: () => ((prefs.seenIntro = true), (prefs.coach = true), savePrefs(), showPlaybookPick(() => newGame())) }, "Pick a playbook and play"),
+        h("button", { class: "btn", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showMenu()) }, "Settings")
       ),
-      h("p", { class: "sub", text: "Rookie shows read numbers, ghost routes and the key defender. You can change difficulty anytime from the menu." })
     )
   );
 }
 
 function showMenu() {
   const today = prefs.daily && prefs.daily[dateKey];
-  let diff = app.diffKey;
   buildDaily(dateKey);
-  const diffSeg = h(
-    "div",
-    { class: "seg", role: "group", "aria-label": "Difficulty" },
-    Object.entries(DIFFICULTIES).map(([k, d]) => {
-      const el = h("button", { type: "button", class: k === diff ? "on" : "", text: d.name, title: diffBlurb(k) });
-      el.addEventListener("click", () => {
-        diff = k;
-        diffSeg.querySelectorAll("button").forEach((c) => c.classList.toggle("on", c === el));
-        diffNote.textContent = diffBlurb(k);
-        buildDaily(dateKey);
-      });
-      return el;
-    })
-  );
-  const diffNote = h("p", { class: "sub", text: diffBlurb(diff) });
   const choice = (title, blurb, fn, featured) => h("button", { class: `choice${featured ? " featured" : ""}`, type: "button", onclick: fn }, h("strong", { text: title }), h("small", { text: blurb }));
   const dailyBlurb = () => (today ? `Played: ${today.score} pts, rating ${today.rating.toFixed(1)}. Replays don't count.` : `Five ${PLAYBOOKS[currentBook()].displayName} snaps, same for everyone today, graded out of 200 each.`);
-  const dailyChoice = choice(`Play today's five · No. ${dailyNumber(dateKey)}`, dailyBlurb(), () => newGame({ diff }), true);
+  const dailyChoice = choice(`Play today's five · No. ${dailyNumber(dateKey)}`, dailyBlurb(), () => newGame(), true);
   const pastSel = h(
     "select",
-    { "aria-label": "Past dailies", onchange: (e) => e.target.value && newGame({ diff, dateKey: e.target.value }) },
+    { "aria-label": "Past dailies", onchange: (e) => e.target.value && newGame({ dateKey: e.target.value }) },
     h("option", { value: "", text: "Replay a past daily…" }),
     Array.from({ length: 21 }, (_, i) => {
       const d = new Date();
@@ -1268,11 +1258,6 @@ function showMenu() {
     "select",
     { "aria-label": "Huddle style", onchange: (e) => ((prefs.huddleStyle = e.target.value), savePrefs()) },
     [["standard", "Huddle: radio call"], ["recall", "Huddle: recall challenge"], ["wristband", "Huddle: wristband"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.huddleStyle || "standard") === v }))
-  );
-  const clockSel = h(
-    "select",
-    { "aria-label": "Play clock", onchange: (e) => ((prefs.fastClock = e.target.value === "fast"), savePrefs()) },
-    [["real", "Play clock: 40 s"], ["fast", "Play clock: 25 s (harder)"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.fastClock ? "fast" : "real") === v }))
   );
   const bookTeam = TEAMS[PLAYBOOK_TEAMS[currentBook()]];
   const teamSel = h(
@@ -1302,36 +1287,24 @@ function showMenu() {
       "div",
       { class: "modal" },
       h("h1", { text: BRAND.wordmark }),
-      h("p", { class: "lede", text: "Today's five snaps: pick your playbook and level, then play." }),
+      h("p", { class: "lede", text: "Today's five snaps, the same for everyone: pick your playbook, then play." }),
       h("h2", { text: "Playbook" }),
       playbookCards(() => {
         buildDaily(dateKey);
         dailyChoice.querySelector("small").textContent = dailyBlurb();
       }),
-      h("h2", { text: "Difficulty" }),
-      diffSeg,
-      diffNote,
       h("div", { class: "choices" }, dailyChoice),
       h("details", { class: "fold" }, h("summary", { text: "Replay a past daily" }), h("div", { class: "row" }, pastSel)),
       h(
         "details",
         { class: "fold" },
         h("summary", { text: "Settings: huddle style, play-call language, team colors" }),
-        h("div", { class: "row" }, huddleSel, termSel, clockSel, visionSel, teamSel, kickSel),
+        h("div", { class: "row" }, huddleSel, termSel, visionSel, teamSel, kickSel),
         h("p", { class: "sub", text: "Recall makes you relay the call word by word; mistakes bust an assignment. Calls can be West Coast sentences, Coryell route numbers or Air Raid one-word concepts." })
       ),
       app.game ? h("div", { class: "cta" }, btn("Back to the game", ["Esc"], () => closeOverlay(), "ghost")) : null
     )
   );
-}
-
-function diffBlurb(k) {
-  return {
-    rookie: "Read numbers, ghost routes, honest shells and a slow rush.",
-    pro: "Some disguise, real tells, read numbers only. The standard.",
-    allpro: "Late rotations, fewer aids, eyes take time to move, ball-hawks.",
-    legend: "Disguise on most snaps, fake tells, a fast rush and no aids.",
-  }[k];
 }
 
 function showHelp() {
@@ -1372,7 +1345,7 @@ function showSummary() {
   const headline = `${s.score} points`;
   const marks = g.snaps.map((x) => ({ dime: "\u{1F7E2}", ok: "\u{1F535}", meh: "\u{1F7E1}", bad: "\u{1F534}" })[mark(x.grade.total)]).join("");
   const bookName = PLAYBOOKS[g.options.playbook] ? ` · ${PLAYBOOKS[g.options.playbook].displayName}` : "";
-  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}${app.diffKey === "pro" ? "" : ` · ${DIFFICULTIES[app.diffKey].name} aids`}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
+  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: `${x.grade.total}` }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(
@@ -1386,7 +1359,7 @@ function showSummary() {
         "div",
         { class: "cta" },
         h("button", { class: "btn primary", type: "button", text: "Copy result", onclick: (e) => navigator.clipboard && navigator.clipboard.writeText(share).then(() => (e.target.textContent = "Copied")) }),
-        h("button", { class: "btn", type: "button", text: "Play it again", onclick: () => newGame({ diff: app.diffKey, dateKey: g.options.dateKey }) }),
+        h("button", { class: "btn", type: "button", text: "Play it again", onclick: () => newGame({ dateKey: g.options.dateKey }) }),
         h("button", { class: "btn", type: "button", text: "Menu", onclick: () => showMenu() })
       )
     )
@@ -1462,7 +1435,7 @@ function visionView(s, now) {
   if (s !== app.state || prefs.vision === false || app.replay || app.huddle) return null;
   // Before the snap he sees the whole defense; the cone matters once it's live.
   if (s.phase !== "live" && s.phase !== "air") return null;
-  const v = visionFor(s, DIFFICULTIES[app.diffKey]);
+  const v = visionFor(s, KNOBS);
   if (!v) return null;
   updateMemory(app.mem, s, v, now);
   return { v, mem: app.mem, now };
@@ -1482,7 +1455,7 @@ function playbookCards(onPick) {
       bar("Under center", b.tendencies.underCenter),
       bar("Play-action", b.tendencies.playAction),
       bar("Motion", b.tendencies.motion),
-      h("div", { class: "pb-meta" }, h("span", { class: "pb-tag", text: b.qbStyle }), h("span", { class: "pb-pips", "aria-label": `Difficulty ${b.difficulty} of 3`, text: "●".repeat(b.difficulty) + "○".repeat(3 - b.difficulty) }))
+      h("div", { class: "pb-meta" }, h("span", { class: "pb-tag", text: b.qbStyle }), h("span", { class: "pb-pips", "aria-label": `Complexity ${b.difficulty} of 3`, text: "●".repeat(b.difficulty) + "○".repeat(3 - b.difficulty) }))
     );
     el.addEventListener("click", () => {
       prefs.playbook = id;
@@ -1598,7 +1571,7 @@ function frame(now) {
     const camState = app.replay ? { ...s, phase: s._replayBallAir ? "air" : "live", carrier: null, qbRunner: false } : s;
     const huddleK = s === app.state && app.flow && s.phase === "presnap" ? lineProgress(app.flow) : 1;
     easeCamera(app.cam, camGoal(camState), dtReal);
-    const aids = app.aids || DIFFICULTIES.pro.readAids;
+    const aids = app.aids || KNOBS.readAids;
     const presnap = s.phase === "presnap";
     const view = {
       aids,
@@ -1655,8 +1628,8 @@ const params = new URLSearchParams(location.search);
 if (params.has("debug")) window.qbApp = { app, project, updateBasis, audio, events };
 {
   // A field to look at behind the first screen (no answer key needed).
-  const previewGame = createGame("daily", DIFFICULTIES.pro, { prebuilt: { scenarios: [], weather: null }, playbook: currentBook() });
-  const preview = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, DIFFICULTIES.pro, { book: currentBook() });
+  const previewGame = createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: currentBook() });
+  const preview = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: currentBook() });
   app.preview = startSnap(previewGame, preview);
   app.theme = themeFor(previewGame);
   easeCamera(app.cam, cameraGoal(app.cam, app.preview, app.W / app.H), 0, true);

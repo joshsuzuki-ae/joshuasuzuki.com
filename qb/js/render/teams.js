@@ -76,11 +76,15 @@ function hash(str) {
 
 // The player's team hosts; the visitor and kickoff slot come from the game's
 // seed, so the Daily looks the same for everyone.
-export function resolveTheme({ team, playbook, seedKey = "", kickoff, weather } = {}) {
-  const homeKey = TEAMS[team] ? team : PLAYBOOK_TEAMS[playbook] || "PIT";
-  const h = hash(`${seedKey}|${homeKey}`);
-  const others = TEAM_KEYS.filter((k) => k !== homeKey);
-  const awayKey = others[h % others.length];
+// `road`: the player's team visits, so the opponent's stadium, crowd and
+// colors are home and the offense wears away uniforms.
+export function resolveTheme({ team, playbook, seedKey = "", kickoff, weather, road = false } = {}) {
+  const ourKey = TEAMS[team] ? team : PLAYBOOK_TEAMS[playbook] || "PIT";
+  const h = hash(`${seedKey}|${ourKey}`);
+  const others = TEAM_KEYS.filter((k) => k !== ourKey);
+  const theirKey = others[h % others.length];
+  const homeKey = road ? theirKey : ourKey;
+  const awayKey = road ? ourKey : theirKey;
   const roll = (h >>> 8) % 100;
   const time = KICKOFFS[kickoff] ? kickoff : roll < 45 ? "day" : roll < 70 ? "dusk" : "night";
   const home = TEAMS[homeKey];
@@ -94,7 +98,8 @@ export function resolveTheme({ team, playbook, seedKey = "", kickoff, weather } 
     away,
     time,
     weather: wx,
-    offense: uniform(home, true),
-    defense: uniform(away, false),
+    offense: uniform(TEAMS[ourKey], !road),
+    defense: uniform(TEAMS[theirKey], road),
+    road,
   };
 }

@@ -113,7 +113,7 @@ export function createSnap(setup) {
   return state;
 }
 
-// A playbook's modifiers on the difficulty's knobs.
+// A playbook's modifiers on the base knobs.
 function bookKnobs(knobs, book, formationRepeat) {
   const m = book.mods;
   return {

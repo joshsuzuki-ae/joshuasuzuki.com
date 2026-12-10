@@ -8,16 +8,16 @@ const { pathToFileURL } = require("node:url");
 const sim = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "sim", file)).href);
 
 async function load() {
-  const [engine, difficulty, offense, defense, routes, ball, rush, game, grading, oracle] = await Promise.all(
-    ["engine.js", "difficulty.js", "offense.js", "defense.js", "routes.js", "ball.js", "rush.js", "game.js", "grading.js", "oracle.js"].map(sim)
+  const [engine, knobs, offense, defense, routes, ball, rush, game, grading, oracle] = await Promise.all(
+    ["engine.js", "knobs.js", "offense.js", "defense.js", "routes.js", "ball.js", "rush.js", "game.js", "grading.js", "oracle.js"].map(sim)
   );
-  return { engine, difficulty, offense, defense, routes, ball, rush, game, grading, oracle };
+  return { engine, knobs, offense, defense, routes, ball, rush, game, grading, oracle };
 }
 
 function setup(m, overrides = {}) {
   return {
     seed: 42,
-    knobs: m.difficulty.DIFFICULTIES.pro,
+    knobs: m.knobs.KNOBS,
     los: 30,
     ballX: 160 / 6,
     dir: 1,
@@ -34,7 +34,7 @@ function setup(m, overrides = {}) {
 // A set of Daily-style scenarios without running the answer key for each.
 async function scenarioSet(m, seed, count) {
   const { createRng } = await sim("rng.js");
-  const knobs = m.difficulty.DIFFICULTIES.pro;
+  const knobs = m.knobs.KNOBS;
   const g = m.game.createGame("daily", knobs, { prebuilt: { scenarios: [], weather: null } });
   const rng = createRng(seed);
   const scenarios = [];
@@ -138,7 +138,7 @@ test("a throwaway is just an incompletion, pressure or not", async () => {
 
 test("the daily is the same five snaps for everyone on a date", async () => {
   const m = await load();
-  const knobs = m.difficulty.DIFFICULTIES.pro;
+  const knobs = m.knobs.KNOBS;
   const a = m.game.createGame("daily", knobs, { dateKey: "2026-12-10" });
   const b = m.game.createGame("daily", knobs, { dateKey: "2026-12-10" });
   assert.equal(a.scenarios.length, 5);
@@ -150,7 +150,7 @@ test("the daily is the same five snaps for everyone on a date", async () => {
 
 test("a full daily plays through and every grade is in range", async () => {
   const m = await load();
-  const g = m.game.createGame("daily", m.difficulty.DIFFICULTIES.pro, { dateKey: "2026-12-10" });
+  const g = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-10" });
   while (!g.over) {
     const sc = m.game.nextScenario(g);
     const s = m.game.startSnap(g, sc);
@@ -353,12 +353,13 @@ test("replaying the call and the recall step hold the clock; at the line it runs
   assert.ok(s.playClock < 20 - 3, "a replay at the line uses your time");
 });
 
-test("the harder setting starts the clock at 25, and the radio cuts at 15", async () => {
+test("the radio cuts at 15 if the call runs that late", async () => {
   const cf = await app("call-flow.js");
-  assert.equal(cf.clockPlanFor({ harder: true }).kind, "harder");
-  assert.equal(cf.clockPlanFor({}).kind, "standard");
+  assert.equal(cf.clockPlanFor().start, 40);
+  // A late call on a running clock with nothing held.
+  const plan = { kind: "late", start: 25, huddle: true, holdAt: null, lineAt: null, jog: 1.6 };
   const long = cf.scaleScript(cf.callScript(cf.callTokens(CALL)), 12);
-  const flow = cf.createFlow(cf.CLOCK_PLANS.harder, long);
+  const flow = cf.createFlow(plan, long);
   const s = { playClock: 25, huddleFrozen: false };
   const outs = runFlow(cf, flow, s, "line");
   assert.ok(flow.cut && outs[0].startsWith("radioCut@15"), outs.join(" "));
@@ -373,34 +374,48 @@ test("the call is spoken the way a coordinator says it", async () => {
   assert.equal(cf.speakable("966", "concept"), "nine six six");
 });
 
-test("QB vision: sharp where he looks, a periphery, nothing behind; easier levels see more", async () => {
+test("QB vision: sharp where he looks, a periphery, nothing behind", async () => {
   const m = await load();
   const vision = await sim("vision.js");
   const s = m.engine.createSnap(setup(m));
   s.qbEyes = { angle: Math.PI / 2 };
-  const D = m.difficulty.DIFFICULTIES;
-  const pro = vision.visionFor(s, D.pro);
+  const v = vision.visionFor(s, m.knobs.KNOBS);
   const q = s.qb;
-  assert.equal(vision.seen(pro, q.x, q.y + 20), 1);
-  assert.equal(vision.seen(pro, q.x + 20, q.y + 1), 0, "flat to the side is outside a Pro's periphery");
-  assert.equal(vision.seen(pro, q.x + 2, q.y - 2), 1, "he feels a rusher on top of him");
-  const wide = (k) => {
-    const v = vision.visionFor(s, D[k]);
-    let n = 0;
-    for (let a = 0; a < Math.PI; a += 0.05) n += vision.seen(v, q.x + Math.cos(a) * 20, q.y + Math.sin(a) * 20);
-    return n;
-  };
-  assert.ok(wide("rookie") > wide("pro") && wide("pro") > wide("allpro") && wide("allpro") > wide("legend"));
+  assert.equal(vision.seen(v, q.x, q.y + 20), 1);
+  assert.equal(vision.seen(v, q.x + 20, q.y + 1), 0, "flat to the side is outside his periphery");
+  assert.equal(vision.seen(v, q.x + 2, q.y - 2), 1, "he feels a rusher on top of him");
+  const mid = vision.seen(v, q.x + Math.cos(Math.PI / 2 - 0.8) * 20, q.y + Math.sin(Math.PI / 2 - 0.8) * 20);
+  assert.ok(mid > 0 && mid < 1, "the periphery is blurry, not blind");
   const mem = new Map();
   vision.rememberAll(mem, s, 0);
   const d = s.defense[0];
   const spot = { x: d.x, y: d.y };
   s.qbEyes.angle = -Math.PI / 2;
   d.x += 5;
-  vision.updateMemory(mem, s, vision.visionFor(s, D.pro), 0.5);
+  vision.updateMemory(mem, s, vision.visionFor(s, m.knobs.KNOBS), 0.5);
   const m0 = mem.get(d.id);
-  if (vision.seen(vision.visionFor(s, D.pro), d.x, d.y) < 0.2) assert.deepEqual({ x: m0.x, y: m0.y }, spot, "an unseen defender stays where he was last seen");
-  assert.ok(vision.memoryFade(pro, m0, 0.5) > vision.memoryFade(pro, m0, 1.5));
+  if (vision.seen(vision.visionFor(s, m.knobs.KNOBS), d.x, d.y) < 0.2) assert.deepEqual({ x: m0.x, y: m0.y }, spot, "an unseen defender stays where he was last seen");
+  assert.ok(vision.memoryFade(v, m0, 0.5) > vision.memoryFade(v, m0, 1.5));
+});
+
+test("each day's Daily is a home or road game for everyone; road games are loud", async () => {
+  const m = await load();
+  const venues = [];
+  for (let d = 1; d <= 20; d++) {
+    const dateKey = `2026-11-${String(d).padStart(2, "0")}`;
+    const a = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, prebuilt: { scenarios: [], weather: null }, playbook: "shanahan" });
+    const b = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, prebuilt: { scenarios: [], weather: null }, playbook: "reid" });
+    assert.equal(a.road, b.road, "the same venue whatever the playbook");
+    assert.equal(a.knobs.crowdNoise, a.road ? m.knobs.ROAD_CROWD_NOISE : m.knobs.KNOBS.crowdNoise);
+    venues.push(a.road);
+  }
+  assert.ok(venues.includes(true) && venues.includes(false), "some home days and some road days");
+  const road = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-11-01", prebuilt: { scenarios: [], weather: null } });
+  const sc = m.game.buildScenario((await sim("rng.js")).createRng(1), { down: 1, togo: 10, los: 30, ballX: 160 / 6 }, road.knobs);
+  let silent = 0;
+  for (let k = 0; k < 40; k++) silent += m.game.startSnap(road, { ...sc, seed: 100 + k }).silent ? 1 : 0;
+  if (road.road) assert.ok(silent > 5, `road silent counts ${silent}/40`);
+  else assert.equal(silent, 0, "no silent counts at home");
 });
 
 test("game events: every hook has its own name and reaches subscribers", async () => {
@@ -434,15 +449,6 @@ test("the line sets its own slide toward the heavier side of the box", async () 
     if (s.slide === (left > right ? -1 : 1)) toward++;
   }
   assert.ok(n > 0 && toward / n >= 0.8, `${toward}/${n}`);
-});
-
-test("easier levels disguise less and rotate sooner", async () => {
-  const m = await load();
-  const D = m.difficulty.DIFFICULTIES;
-  assert.ok(D.rookie.disguiseRate < D.pro.disguiseRate && D.pro.disguiseRate < D.allpro.disguiseRate);
-  assert.ok(D.rookie.rotateTime < D.pro.rotateTime && D.pro.rotateTime < D.allpro.rotateTime);
-  assert.ok(D.rookie.tellAmount > D.pro.tellAmount && D.pro.tellAmount > D.allpro.tellAmount);
-  assert.equal(D.legend.disguiseRate, 0.6, "the hard levels stay honest");
 });
 
 test("five coach playbooks, eight plays each, labeled by style with no team names", async () => {
@@ -522,7 +528,7 @@ test("playbook play-calling follows the situation and the daily stays the same f
       assert.notEqual(used.play.type, "trick", "one trick play a day");
     }
   }
-  const knobs = m.difficulty.DIFFICULTIES.pro;
+  const knobs = m.knobs.KNOBS;
   const a = m.game.createGame("daily", knobs, { dateKey: "2026-12-10", playbook: "shanahan" });
   const b = m.game.createGame("daily", knobs, { dateKey: "2026-12-10", playbook: "shanahan" });
   assert.deepEqual(a.scenarios.map((s) => s.play.name), b.scenarios.map((s) => s.play.name));

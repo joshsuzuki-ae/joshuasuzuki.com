@@ -1,4 +1,5 @@
 import { createRng } from "./rng.js";
+import { ROAD_CROWD_NOISE } from "./knobs.js";
 import { clamp } from "./geom.js";
 import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP } from "./field.js";
 import { PACKAGES, CONCEPTS } from "./offense.js";
@@ -125,10 +126,16 @@ export function dailyNumber(key) {
 // QB1 has one mode: the Daily Five, the same five situations for everyone
 // who picked the same playbook that day.
 export function createGame(mode, knobs, options = {}) {
-  const rng = createRng(`daily:${options.dateKey || todayKey()}`);
+  const seedKey = `daily:${options.dateKey || todayKey()}`;
+  const rng = createRng(seedKey);
+  // Home or road: a coin flip seeded by the date alone, the same for every
+  // player and playbook that day. Road games are loud (silent counts).
+  const road = createRng(`${seedKey}:venue`).chance(0.5);
   const game = {
     mode: "daily",
-    knobs,
+    knobs: road ? { ...knobs, crowdNoise: ROAD_CROWD_NOISE } : knobs,
+    road,
+    seedKey,
     rng,
     snaps: [],
     stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0, score: 0 },

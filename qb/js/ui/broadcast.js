@@ -12,15 +12,17 @@ function margin(scenario) {
 }
 
 // TV score bug: visitor and home in team colors, with scores when the
-// situation has one. The player's team is home.
+// situation has one. The margin is the player's team's.
 export function scoreBugTeams(theme, scenario, game) {
-  const m = margin(scenario, game);
+  const m = margin(scenario);
   let home = null;
   let away = null;
   if (m !== null) {
     const base = 10 + (hash(game.seedKey || "") % 15);
-    home = base + Math.max(0, m);
-    away = base + Math.max(0, -m);
+    const ours = base + Math.max(0, m);
+    const theirs = base + Math.max(0, -m);
+    home = theme.road ? theirs : ours;
+    away = theme.road ? ours : theirs;
   }
   const chip = (team, score, cls) => h("span", { class: `team ${cls}`, vars: { "--tc": team.primary, "--ts": team.secondary } }, h("b", { text: team.abbr }), score !== null ? h("i", { text: String(score) }) : null);
   return [chip(theme.away, away, "away"), chip(theme.home, home, "home")];

@@ -4,22 +4,18 @@
 // with about 20 left. The call and any recall step never eat into those 20.
 
 export const PLAY_CLOCK = 40;
-export const FAST_CLOCK = 25;
 export const AT_LINE = 20;
 export const RADIO_CUT = 15;
 
-// standard: 40 from the spot. The clock runs during the call but holds at
-// `holdAt` if the call or recall runs long; the walk to the line brings it to
-// `lineAt` over `jog` real seconds.
-// harder (a setting): 25 from the spot and nothing held: a long call costs
-// you reads and the radio can cut out at 15.
+// 40 from the spot. The clock runs during the call but holds at `holdAt` if
+// the call or recall runs long; the walk to the line brings it to `lineAt`
+// over `jog` real seconds.
 export const CLOCK_PLANS = {
   standard: { kind: "standard", start: PLAY_CLOCK, huddle: true, holdAt: AT_LINE + 3, lineAt: AT_LINE, jog: 1.6 },
-  harder: { kind: "harder", start: FAST_CLOCK, huddle: true, holdAt: null, lineAt: null, jog: 1.6, jogClock: 3 },
 };
 
-export function clockPlanFor({ harder }) {
-  return harder ? CLOCK_PLANS.harder : CLOCK_PLANS.standard;
+export function clockPlanFor() {
+  return CLOCK_PLANS.standard;
 }
 
 const ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
@@ -125,9 +121,6 @@ export function advanceFlow(flow, state, dt) {
     if (p.lineAt != null) {
       state.huddleFrozen = true;
       state.playClock = Math.max(p.lineAt, flow.breakFrom + (Math.min(p.lineAt, flow.breakFrom) - flow.breakFrom) * k);
-    } else if (p.jogClock) {
-      state.huddleFrozen = true;
-      state.playClock = flow.breakFrom - p.jogClock * k;
     }
     if (k >= 1) {
       flow.stage = "line";
