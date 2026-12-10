@@ -61,6 +61,7 @@ export function callCard(app) {
     h("h3", { text: "Their pass rush here", style: { marginTop: "12px" } }),
     rushBar,
     rushLegend,
+    runCredLine(state),
     h("p", { class: "muted", style: { marginTop: "10px", fontSize: "13px" } }, `${f.name}: ${DROPS[state.dropKey].name} drop${DROPS[state.dropKey].hitches ? `, ${DROPS[state.dropKey].hitches} hitch${DROPS[state.dropKey].hitches > 1 ? "es" : ""}` : ""}. Beats ${c.beats}.`)
   );
 }
@@ -88,6 +89,14 @@ function wristBlock(app) {
     h("div", { class: "wristband" }, wb.rows.map((r) => h("button", { class: "btn tile", type: "button", onclick: () => app.wristPick(r) }, h("b", { text: String(r.num) }), ` ${r.name}`))),
     h("div", { class: "gloss", text: "Find the number on your wristband to get the full call. Wrong rows cost play clock." })
   );
+}
+
+function runCredLine(state) {
+  const fam = CONCEPTS[state.concept].family;
+  if (fam !== "playaction" && fam !== "rpo" && fam !== "run") return null;
+  const v = state.runCred;
+  const word = v > 0.7 ? "hot: linebackers will bite on the fake" : v > 0.45 ? "honest" : "cold: they'll sit on the pass";
+  return h("p", { style: { marginTop: "10px", fontSize: "13px" } }, h("b", { text: "Run game: " }), word);
 }
 
 function scoreText(sc) {

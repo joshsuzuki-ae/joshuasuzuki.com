@@ -44,6 +44,7 @@ export const ROUTES = {
   whip: { name: "Whip", pts: [{ o: -0.6, d: 4.5 }, { o: -2.6, d: 5 }, { o: 0.4, d: 5 }, { o: 10, d: 4.8 }], depth: "short" },
   glance: { name: "Glance", pts: [{ o: 0.2, d: 4 }, { o: -3.5, d: 11 }, { o: -8, d: 24 }], depth: "mid", quick: true },
   bubble: { name: "Bubble", pts: [{ o: 2, d: -1.2 }, { o: 5, d: -0.8 }, { o: 9, d: 0.5 }, { o: 12, d: 3 }], depth: "short", quick: true },
+  stalk: { name: "Stalk block", pts: [{ o: 0, d: 3.5, stop: true }], depth: "block", stalk: true },
   mesh: { name: "Zone mesh", pts: [], depth: "block", block: true, mesh: true },
   block: { name: "Pass pro", pts: [], depth: "block", block: true },
 };

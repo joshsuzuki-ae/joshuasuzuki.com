@@ -317,7 +317,7 @@ function refreshStrip() {
       sub = app.knobs.readAids.coverageHint ? `Hint: they're showing ${s.shownShell === "2" ? "two high" : s.shownShell === "1" ? "one high" : "zero high"}. Watch for late movement as the clock runs down.` : "Tag the shell (1, 2 or 0) for a diagnosis bonus. Motion tells man from zone. K kills to Play 2.";
     }
   } else if (s.phase === "live") {
-    main = s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh ? "Mesh: watch the ringed defender. He steps up, throw it. He drops, let it ride (G gives now)." : s.hotFree && s.t < 1.4 ? "Free rusher! He's yours: throw hot." : s.outsidePocket ? "Outside the tackle box: a throwaway is legal now (T)." : "Click a receiver or press his number. Throw on the beat.";
+    main = s.drop.option && s.ball.state === "held" && !s.qbPulled ? "Zone read: watch the ringed end. He crashes, pull it (hold a direction). He sits, give it (G, or let it ride)." : s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh ? "Mesh: watch the ringed defender. He steps up, throw it. He drops, let it ride (G gives now)." : s.hotFree && s.t < 1.4 ? "Free rusher! He's yours: throw hot." : s.outsidePocket ? "Outside the tackle box: a throwaway is legal now (T)." : "Click a receiver or press his number. Throw on the beat.";
     sub = `${CONCEPTS[s.concept].keyNote}`;
   } else if (s.phase === "air") {
     main = "Ball's out.";

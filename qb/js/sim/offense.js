@@ -100,6 +100,7 @@ export const DROPS = {
   uc3: { name: "3-step", setDepth: 5.0, setTime: 1.0, hitches: 0, beat: 0.42 },
   uc5: { name: "5-step", setDepth: 7.0, setTime: 1.45, hitches: 1, beat: 0.45 },
   uc7: { name: "7-step", setDepth: 8.6, setTime: 1.9, hitches: 1, beat: 0.45 },
+  zoneRead: { name: "Zone read mesh", setDepth: 5.2, setTime: 0.45, hitches: 0, beat: 0.4, option: true, mesh: 0.8 },
   rpo: { name: "RPO mesh", setDepth: 5.4, setTime: 0.5, hitches: 0, beat: 0.4, rpo: true, mesh: 0.65 },
   paBoot: { name: "PA boot", setDepth: 6.0, setTime: 2.0, hitches: 0, beat: 0.45, boot: true, fake: 0.75 },
   paShot: { name: "PA 7-step", setDepth: 8.5, setTime: 2.15, hitches: 1, beat: 0.45, fake: 0.75 },
@@ -244,6 +245,18 @@ export const CONCEPTS = {
     hot: "f2",
     beats: "Linebackers who fit the run and light boxes",
   },
+  zoneRead: {
+    name: "Zone Read",
+    family: "run",
+    routes: { f1: "stalk", f2: "stalk", f3: "stalk", b1: "stalk", b2: "stalk", rb: "mesh" },
+    reads: [],
+    key: "unblocked end",
+    keyNote: "The backside end is left unblocked on purpose. If he crashes down on the back, pull it and run where he left (hold a direction). If he sits, give it (G, or let the mesh ride).",
+    best: {},
+    drop: { gun: "zoneRead", center: "zoneRead" },
+    hot: null,
+    beats: "Light boxes and crashing ends",
+  },
   paBoot: {
     name: "Boot",
     family: "playaction",
@@ -287,6 +300,8 @@ export const PACKAGES = [
   { formation: "gunDoubles", p1: "verts", p2: "drive" },
   { formation: "gunDoubles", p1: "rpo", p2: "slantFlat" },
   { formation: "gunTrey", p1: "rpo", p2: "stick" },
+  { formation: "gunDoubles", p1: "zoneRead", p2: "slantFlat" },
+  { formation: "gunTrips", p1: "zoneRead", p2: "stick" },
 ];
 
 export const ROLE_ORDER = ["f1", "f2", "f3", "b1", "b2", "rb"];

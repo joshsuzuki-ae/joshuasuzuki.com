@@ -78,9 +78,30 @@ export function gradeSnap(state) {
     } else if (state.rpoBite && state.rpoGave) notes.push(`${who.charAt(0).toUpperCase() + who.slice(1)} triggered on the run. The glance was open behind him.`);
     else if (!state.rpoBite && threw) notes.push(`${who.charAt(0).toUpperCase() + who.slice(1)} dropped into the throw. Give the ball when he sits.`);
   }
+  if (state.drop.option) {
+    const end = state.conflictId ? state.byId[state.conflictId] : null;
+    const right = (state.endCrash && state.optionKeep) || (!state.endCrash && !state.optionKeep);
+    parts.decision = right ? 50 : 10;
+    if (right) parts.presnap += 15;
+    notes.push(
+      state.endCrash
+        ? state.optionKeep
+          ? `Right read: the ${end ? end.label : "end"} crashed, so you pulled it.${state.scrapeId ? " The scrape linebacker filled for him, though." : ""}`
+          : `The ${end ? end.label : "end"} crashed down on the back. Pull it when he does.`
+        : state.optionKeep
+          ? `The ${end ? end.label : "end"} sat wide waiting for you. Give it when he slow-plays.`
+          : `Right read: the ${end ? end.label : "end"} sat, so you gave it.`
+    );
+    if (r.kind === "scramble") {
+      parts.outcome = clamp(Math.round(20 + r.yards * 4 + (r.yards >= state.togo ? 25 : 0)), -10, 100);
+      parts.timing = 30;
+      notes.unshift(r.td ? "QB keep for a touchdown!" : `QB keep for ${Math.round(r.yards)}.`);
+      return finish(parts.outcome + parts.decision + parts.timing + parts.presnap, r.td ? "Touchdown" : "Keep", notes, parts, best, state);
+    }
+  }
   if (r.kind === "run") {
     parts.outcome = clamp(Math.round(20 + r.yards * 4 + (r.yards >= state.togo ? 25 : 0)), -10, 100);
-    parts.decision = state.rpoBite ? 10 : 50;
+    if (!state.drop.option) parts.decision = state.rpoBite ? 10 : 50;
     parts.timing = 30;
     notes.unshift(r.note);
     const box = state.box;

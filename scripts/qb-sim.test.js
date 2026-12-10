@@ -169,3 +169,45 @@ test("the two-minute clock stops on incompletions and a timeout cancels the runo
   assert.equal(g.drive.clock, before);
   assert.equal(g.drive.timeouts, 2);
 });
+
+test("terminology systems speak the same play differently", async () => {
+  const m = await load();
+  const base = { formation: "gunDoubles", dir: 1, concept: "smash", kill: "slantFlat", slide: -1, count: 1 };
+  const wc = m.offense.buildCall({ ...base, system: "westCoast" }).map((t) => t.text);
+  const cor = m.offense.buildCall({ ...base, system: "coryell" }).map((t) => t.text);
+  const air = m.offense.buildCall({ ...base, system: "airRaid" }).map((t) => t.text);
+  assert.ok(wc.includes("Smash") && wc.includes("11"));
+  assert.ok(cor.includes("070"), `Coryell digits for X, Y, Z on Smash: ${cor}`);
+  assert.ok(air.includes("Smash") && !air.includes("11"));
+});
+
+test("the zone read rewards reading the end", async () => {
+  const m = await load();
+  let right = 0;
+  let wrong = 0;
+  for (let k = 0; k < 8; k++) {
+    for (const keep of [true, false]) {
+      const s = m.engine.createSnap(setup(m, { seed: 300 + k, formation: "gunDoubles", concept: "zoneRead", kill: "slantFlat", coverage: "cover2" }));
+      m.engine.command(s, { type: "snap" });
+      for (let i = 0; i < 1200 && s.phase !== "dead"; i++) {
+        if (keep && s.t > 0.4) m.engine.command(s, { type: "move", x: 0.5 * s.readSide, y: 1, sprint: true });
+        m.engine.step(s);
+      }
+      const g = m.grading.gradeSnap(s);
+      if (keep === s.endCrash) right += g.total;
+      else wrong += g.total;
+    }
+  }
+  assert.ok(right > wrong, `right reads ${right} vs wrong reads ${wrong}`);
+});
+
+test("an audible changes the play and a late one can bust", async () => {
+  const m = await load();
+  const s = m.engine.createSnap(setup(m));
+  const pick = s.audibles[0];
+  assert.equal(s.audibles.length, 4);
+  assert.ok(!s.audibles.includes(s.concept));
+  assert.ok(m.engine.command(s, { type: "audible", concept: pick }));
+  assert.equal(s.concept, pick);
+  assert.equal(m.engine.command(s, { type: "audible", concept: s.audibles[1] }), false);
+});

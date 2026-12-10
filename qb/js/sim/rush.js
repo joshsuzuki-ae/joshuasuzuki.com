@@ -197,7 +197,7 @@ export function rushStep(state, r, dt) {
     // Locked up: the pair drifts toward the QB at a push rate; edge rushers
     // also bend the arc around the corner.
     const toQ = Math.atan2(qb.y - r.y, qb.x - r.x);
-    const push = (rs.edge ? 0.8 : 1.0) * (1 + collapse);
+    const push = (rs.edge ? 0.8 : 1.0) * (1 + collapse) * (state.runBlocking ? 0.15 : 1);
     let ux = Math.cos(toQ) * push;
     let uy = Math.sin(toQ) * push;
     if (rs.edge && r.y > qb.y) ux += rs.side * 0.9;

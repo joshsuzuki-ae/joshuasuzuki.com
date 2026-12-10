@@ -42,10 +42,12 @@ export function tendencies(sit, knobs) {
 function pickPackage(rng, sit) {
   const { down, togo, los, twoMinute } = sit;
   let pool = PACKAGES;
+  if (sit.daily) pool = PACKAGES.filter((p) => CONCEPTS[p.p1].family !== "run");
   if (down >= 3 && togo <= 4) pool = PACKAGES.filter((p) => ["stick", "slantFlat", "mesh", "smash"].includes(p.p1));
   else if (down >= 3 && togo >= 8) pool = PACKAGES.filter((p) => ["dagger", "yCross", "flood", "drive", "smash", "verts"].includes(p.p1));
   else if (los >= 82) pool = PACKAGES.filter((p) => ["slantFlat", "smash", "mesh", "flood", "stick"].includes(p.p1));
-  else if (twoMinute) pool = PACKAGES.filter((p) => !CONCEPTS[p.p1].family.includes("playaction"));
+  else if (twoMinute) pool = PACKAGES.filter((p) => !CONCEPTS[p.p1].family.includes("playaction") && CONCEPTS[p.p1].family !== "run");
+  else if (sit.fourMinute) pool = PACKAGES.filter((p) => ["zoneRead", "rpo", "slantFlat", "stick", "curlFlat", "paBoot"].includes(p.p1));
   if (!pool.length) pool = PACKAGES;
   return rng.pick(pool);
 }
@@ -122,13 +124,14 @@ export function createGame(mode, knobs, options = {}) {
       const down = rng.weighted([[1, 3], [2, 3], [3, 4]]);
       const togo = down === 1 ? 10 : down === 2 ? rng.int(3, 10) : rng.weighted([[rng.int(1, 3), 3], [rng.int(4, 7), 3], [rng.int(8, 13), 3]]);
       const los = rng.int(18, 78);
-      const sit = { down, togo, los, ballX: hashFor(rng), quarter: i >= 3 ? "Q4" : rng.pick(quarters), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) };
+      const sit = { daily: true, down, togo, los, ballX: hashFor(rng), quarter: i >= 3 ? "Q4" : rng.pick(quarters), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) };
+      sit.runCredibility = rng.range(0.25, 0.95);
       game.scenarios.push(designedSnap(game, rng, sit, game.scenarios));
     }
   } else if (mode === "twoMinute") {
-    game.drive = { los: 25, down: 1, togo: 10, ballX: CENTER_X, clock: options.clock ?? 120, timeouts: 3, need: options.need || "TD", points: 0 };
+    game.drive = { los: 25, down: 1, togo: 10, ballX: CENTER_X, clock: options.clock ?? 120, timeouts: 3, need: options.need || "TD", points: 0, runCred: 0.35 };
   } else {
-    game.drive = { los: 25 + rng.int(0, 40), down: 1, togo: 10, ballX: CENTER_X };
+    game.drive = { los: 25 + rng.int(0, 40), down: 1, togo: 10, ballX: CENTER_X, runCred: 0.5 };
   }
   return game;
 }
@@ -151,7 +154,7 @@ function designedSnap(game, rng, sit, existing) {
 export function nextScenario(game) {
   if (game.mode === "daily") return game.scenarios[game.index];
   const d = game.drive;
-  const sit = { down: d.down, togo: d.togo, los: d.los, ballX: d.ballX, twoMinute: game.mode === "twoMinute" };
+  const sit = { down: d.down, togo: d.togo, los: d.los, ballX: d.ballX, twoMinute: game.mode === "twoMinute", runCredibility: d.runCred };
   const opts = {};
   if (game.mode === "practice" && game.options.practice) Object.assign(opts, game.options.practice);
   const sc = buildScenario(game.rng, sit, game.knobs, opts);
@@ -263,6 +266,14 @@ function advanceDrive(game, state, entry) {
     // The clock keeps running while you get to the line, unless it stopped.
     d.runoff = clockStops ? 0 : 24;
     entry.clockStops = clockStops;
+  }
+  // Run credibility: a run game that's working makes play-action and RPO fakes
+  // bite harder; a drive of pure dropbacks lets linebackers sit.
+  if (d.runCred !== undefined) {
+    const ran = r.kind === "run" || (r.kind === "scramble" && state.drop.option);
+    if (ran) d.runCred = clamp(d.runCred + (gained >= 4 ? 0.14 : -0.05), 0.15, 1);
+    else if (state.throwInfo) d.runCred = clamp(d.runCred - 0.04, 0.15, 1);
+    entry.runCred = d.runCred;
   }
   if (r.td || d.los + gained >= GOAL_OPP) {
     d.points = 7;
