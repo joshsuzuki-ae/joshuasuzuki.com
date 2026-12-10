@@ -1,17 +1,18 @@
-import { FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, GOAL_OPP, END_LINE_OPP, END_LINE_OWN } from "../sim/field.js";
+import { FIELD_WIDTH, GOAL_OPP, downLabel } from "../sim/field.js";
 import { project, updateBasis } from "./camera.js";
 import { predictRoute } from "../sim/engine.js";
-import { createRng } from "../sim/rng.js";
 import { seen, memoryFade } from "../sim/vision.js";
 import { BRAND } from "../brand.js";
+import { resolveTheme } from "./teams.js";
+import { drawTurf, drawMarkings, drawVirtualLines, drawDownBox, TEX_X0, TEX_X1, TEX_Y0, TEX_Y1 } from "./turf.js";
+import { drawSky, drawStands, drawHaze, drawStandShadow, drawSidelines, drawWindBlown, drawWeather, LIGHT } from "./stadium.js";
+import { assetsFor, prepareTheme } from "./assets.js";
+import { drawFigure, drawShadows, holdPoint } from "./figures.js";
 
 export const READ_COLORS = ["#ef5b3a", "#3b82f6", "#16a36f", "#a855f7", "#e0458f", "#d4a017"];
-const OFF = { jersey: "#f3f2ee", trim: "#f54e00", helmet: "#f6f5f0", stripe: "#f54e00", pants: "#d9d6cc", skin: "#7a5a43" };
-const GHOST = { jersey: "#8a97b0", trim: "#8a97b0", helmet: "#8a97b0", stripe: "#8a97b0", pants: "#8a97b0", skin: "#8a97b0" };
-const DEF = { jersey: "#1c2c4c", trim: "#c9a227", helmet: "#1c2c4c", stripe: "#c9a227", pants: "#c9c2a8", skin: "#6b4b36" };
-
-const crowdRng = createRng(7);
-const CROWD_RAW = Array.from({ length: 900 }, () => ({ side: crowdRng.chance(0.5) ? -1 : 1, d: crowdRng.range(0, 1), y: crowdRng.range(-40, 150), hue: crowdRng.pick(["#d8d3c6", "#3b4a6b", "#f54e00", "#9aa3b5", "#1c2c4c", "#e8e2cf", "#5b6b8c"]), ph: crowdRng.range(0, 6.28) }));
+const GHOST = { jersey: "#8a97b0", sleeve: "#8a97b0", trim: "#8a97b0", helmet: "#8a97b0", stripe: "#8a97b0", mask: "#8a97b0", pants: "#8a97b0", socks: "#8a97b0", number: "#8a97b0", outline: "#8a97b0" };
+const OFFICIAL = { jersey: "#f4f4f2", sleeve: "#f4f4f2", trim: "#f4f4f2", helmet: "#f4f4f2", stripe: "#f4f4f2", mask: "#f4f4f2", pants: "#1d1d1f", socks: "#1d1d1f", number: "#111", outline: "#111", coach: true, stripes: true };
+const DEFAULT_THEME = resolveTheme({ playbook: "mccarthy", kickoff: "night" });
 
 function P(cam, x, y, z = 0) {
   return project(cam, x, y, z);
@@ -35,50 +36,6 @@ function groundPoly(ctx, cam, pts, fill, stroke, lw) {
   if (stroke) {
     ctx.strokeStyle = stroke;
     ctx.lineWidth = lw || 1;
-    ctx.stroke();
-  }
-}
-
-// A painted line as a quad on the turf, so its width foreshortens correctly.
-// With `batch`, the quad is added to the current path for one fill later.
-function groundLine(ctx, cam, x1, y1, x2, y2, color, widthYards, batch = false) {
-  const minY = cam.y + 1.5;
-  if (y1 < minY && y2 < minY) return;
-  if (y1 < minY) {
-    x1 = x1 + ((x2 - x1) * (minY - y1)) / (y2 - y1);
-    y1 = minY;
-  }
-  if (y2 < minY) {
-    x2 = x2 + ((x1 - x2) * (minY - y2)) / (y1 - y2);
-    y2 = minY;
-  }
-  const l = Math.hypot(x2 - x1, y2 - y1) || 1;
-  const nx = (-(y2 - y1) / l) * widthYards * 0.5;
-  const ny = ((x2 - x1) / l) * widthYards * 0.5;
-  const pts = [P(cam, x1 + nx, y1 + ny), P(cam, x2 + nx, y2 + ny), P(cam, x2 - nx, y2 - ny), P(cam, x1 - nx, y1 - ny)];
-  if (pts.some((p) => !p)) return;
-  if (batch) {
-    ctx.moveTo(pts[0].x, pts[0].y);
-    ctx.lineTo(pts[1].x, pts[1].y);
-    ctx.lineTo(pts[2].x, pts[2].y);
-    ctx.lineTo(pts[3].x, pts[3].y);
-    ctx.closePath();
-    return;
-  }
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-  ctx.closePath();
-  ctx.fill();
-  // Keep hairlines visible in the distance.
-  const a = pts[0];
-  const b = pts[1];
-  if (Math.abs(a.x - pts[3].x) + Math.abs(a.y - pts[3].y) < 1) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
     ctx.stroke();
   }
 }
@@ -118,74 +75,6 @@ function groundEllipse(ctx, cam, cx, cy, rx, ry, fill, stroke, lw = 1, segs = 28
     pts.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
   }
   groundPoly(ctx, cam, pts, fill, stroke, lw);
-}
-
-// Text painted on the turf: `rot` is the direction of the baseline in field coords.
-function groundText(ctx, cam, text, x, y, sizeYards, rot, color) {
-  const o = P(cam, x, y);
-  const bx = P(cam, x + Math.cos(rot), y + Math.sin(rot));
-  const up = rot + Math.PI / 2;
-  const ux = P(cam, x + Math.cos(up), y + Math.sin(up));
-  if (!o || !bx || !ux) return;
-  ctx.save();
-  const k = sizeYards / 20;
-  ctx.transform((bx.x - o.x) * k, (bx.y - o.y) * k, -(ux.x - o.x) * k, -(ux.y - o.y) * k, o.x, o.y);
-  ctx.fillStyle = color;
-  ctx.font = "700 20px system-ui, -apple-system, sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "alphabetic";
-  ctx.fillText(text, 0, 0);
-  ctx.restore();
-}
-
-let skyCache = { H: 0, g: null };
-function drawStadium(ctx, cam, W, H, t, crowdCount) {
-  if (skyCache.H !== H || skyCache.ctx !== ctx) {
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, "#0b1220");
-    g.addColorStop(0.45, "#16213a");
-    g.addColorStop(1, "#0d1526");
-    skyCache = { H, g, ctx };
-  }
-  ctx.fillStyle = skyCache.g;
-  ctx.fillRect(0, 0, W, H);
-  // Stands rise away from both sidelines.
-  const y0 = cam.y + 2;
-  const y1 = cam.y + 140;
-  for (const side of [-1, 1]) {
-    const edge = side < 0 ? -5 : FIELD_WIDTH + 5;
-    const far = side < 0 ? -30 : FIELD_WIDTH + 30;
-    const pts = [
-      [edge, y0, 0],
-      [edge, y1, 0],
-      [far, y1, 16],
-      [far, y0, 16],
-    ].map(([x, y, z]) => P(cam, x, y, z));
-    if (pts.every(Boolean)) {
-      ctx.fillStyle = "#1a2438";
-      ctx.beginPath();
-      pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-  drawLights(ctx, cam, W);
-  let hue = null;
-  for (let i = 0; i < crowdCount; i++) {
-    const c = CROWD[i];
-    const y = c.y;
-    if (y < cam.y + 3 || y > cam.y + 140) continue;
-    const x = c.side < 0 ? -6 - c.d * 22 : FIELD_WIDTH + 6 + c.d * 22;
-    const z = c.d * 14 + 0.6 + Math.max(0, Math.sin(t * 6 + c.ph)) * 0.12 * (cheer.level || 0);
-    const p = P(cam, x, y, z);
-    if (!p || p.x < -10 || p.x > W + 10) continue;
-    if (c.hue !== hue) {
-      hue = c.hue;
-      ctx.fillStyle = hue;
-    }
-    const s = Math.max(1, p.scale * 0.45);
-    ctx.fillRect(p.x - s / 2, p.y - s, s, s * 1.2);
-  }
 }
 
 export const cheer = { level: 0 };
@@ -309,196 +198,11 @@ function labelDefenseRead(ctx, cam, state, level) {
 }
 
 // A defender drawn where the QB last saw him.
-function ghostFigure(ctx, cam, p, m, alpha, now, figScale) {
-  const save = [p.x, p.y, p.facing, p.vx, p.vy];
-  p.x = m.x;
-  p.y = m.y;
-  p.facing = m.facing;
-  p.vx = 0;
-  p.vy = 0;
+function ghostFigure(ctx, cam, p, m, alpha, info, now, figScale) {
+  const ghost = { ...p, x: m.x, y: m.y, facing: m.facing, vx: 0, vy: 0, num: 0 };
   ctx.globalAlpha = alpha;
-  figure(ctx, cam, p, GHOST, now, { figScale });
+  drawFigure(ctx, cam, ghost, GHOST, info, now, { figScale });
   ctx.globalAlpha = 1;
-  [p.x, p.y, p.facing, p.vx, p.vy] = save;
-}
-
-// Light towers above both stands, with a soft bloom.
-const TOWERS = [];
-for (const y of [-5, 30, 70, 105]) for (const side of [-1, 1]) TOWERS.push({ x: side < 0 ? -32 : FIELD_WIDTH + 32, y });
-function drawLights(ctx, cam, W) {
-  for (const t of TOWERS) {
-    if (t.y < cam.y + 4) continue;
-    const top = P(cam, t.x, t.y, 34);
-    const base = P(cam, t.x, t.y, 16);
-    if (!top || !base || top.x < -80 || top.x > W + 80) continue;
-    const s = Math.max(2, top.scale);
-    ctx.strokeStyle = "#141c2c";
-    ctx.lineWidth = Math.max(1, s * 0.5);
-    ctx.beginPath();
-    ctx.moveTo(base.x, base.y);
-    ctx.lineTo(top.x, top.y);
-    ctx.stroke();
-    const r = s * 7;
-    const g = ctx.createRadialGradient(top.x, top.y, 0, top.x, top.y, r);
-    g.addColorStop(0, "rgba(255,248,225,0.55)");
-    g.addColorStop(0.25, "rgba(255,240,200,0.16)");
-    g.addColorStop(1, "rgba(255,240,200,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(top.x - r, top.y - r, r * 2, r * 2);
-    ctx.fillStyle = "#fff8e6";
-    ctx.fillRect(top.x - s * 1.6, top.y - s * 0.7, s * 3.2, s * 1.2);
-  }
-}
-
-function drawField(ctx, cam, state) {
-  const minY = Math.max(END_LINE_OWN - 2, cam.y + 1.5);
-  const maxY = Math.min(END_LINE_OPP + 4, cam.y + 150);
-  groundPoly(ctx, cam, [[-5, minY], [FIELD_WIDTH + 5, minY], [FIELD_WIDTH + 5, maxY], [-5, maxY]], "#1f5a2b");
-  // Mowed stripes every 5 yards.
-  for (let y = Math.floor(minY / 5) * 5; y < Math.min(maxY, END_LINE_OPP); y += 5) {
-    const ya = Math.max(y, minY);
-    const yb = Math.min(y + 5, END_LINE_OPP);
-    if (yb <= ya) continue;
-    const dark = Math.floor(y / 5) % 2 === 0;
-    groundPoly(ctx, cam, [[0, ya], [FIELD_WIDTH, ya], [FIELD_WIDTH, yb], [0, yb]], dark ? "#2b7437" : "#318040");
-  }
-  if (state.weather && state.weather.kind === "snow") {
-    groundPoly(ctx, cam, [[-5, minY], [FIELD_WIDTH + 5, minY], [FIELD_WIDTH + 5, maxY], [-5, maxY]], "rgba(235,240,248,0.32)");
-  }
-  // End zones
-  for (const [a, b, label] of [[END_LINE_OWN, 0, "QB"], [GOAL_OPP, END_LINE_OPP, BRAND.endZone]]) {
-    if (b < minY || a > maxY) continue;
-    groundPoly(ctx, cam, [[0, Math.max(a, minY)], [FIELD_WIDTH, Math.max(a, minY)], [FIELD_WIDTH, b], [0, b]], "#1d3f6e");
-    if (label === BRAND.endZone) groundText(ctx, cam, label, FIELD_WIDTH / 2, GOAL_OPP + 3.2, 5.5, 0, "rgba(255,255,255,0.85)");
-  }
-  // Every white line in one path and one fill. Hash marks fade out of sight
-  // past ~70 yards, so they're culled there.
-  const lineMax = Math.min(maxY, cam.y + 115);
-  const hashMax = Math.min(maxY, cam.y + 70);
-  ctx.beginPath();
-  groundLine(ctx, cam, 0, minY, 0, Math.min(END_LINE_OPP, lineMax), null, 0.22, true);
-  groundLine(ctx, cam, FIELD_WIDTH, minY, FIELD_WIDTH, Math.min(END_LINE_OPP, lineMax), null, 0.22, true);
-  for (let y = 0; y <= 100; y += 5) {
-    if (y < minY || y > lineMax) continue;
-    groundLine(ctx, cam, 0, y, FIELD_WIDTH, y, null, y % 50 === 0 ? 0.2 : 0.12, true);
-  }
-  for (let y = Math.max(1, Math.ceil(minY)); y < Math.min(100, hashMax); y++) {
-    if (y % 5 === 0) continue;
-    groundLine(ctx, cam, HASH_LEFT - 0.33, y, HASH_LEFT + 0.33, y, null, 0.1, true);
-    groundLine(ctx, cam, HASH_RIGHT - 0.33, y, HASH_RIGHT + 0.33, y, null, 0.1, true);
-    groundLine(ctx, cam, 0.2, y, 0.9, y, null, 0.1, true);
-    groundLine(ctx, cam, FIELD_WIDTH - 0.9, y, FIELD_WIDTH - 0.2, y, null, 0.1, true);
-  }
-  if (END_LINE_OPP <= lineMax) groundLine(ctx, cam, 0, END_LINE_OPP, FIELD_WIDTH, END_LINE_OPP, null, 0.2, true);
-  ctx.fillStyle = "rgba(255,255,255,0.88)";
-  ctx.fill();
-  for (let y = 10; y < 100; y += 10) {
-    if (y < minY || y > lineMax) continue;
-    const n = String(y <= 50 ? y : 100 - y);
-    groundText(ctx, cam, n, 12 - 0.6, y, 2.1, -Math.PI / 2, "rgba(255,255,255,0.88)");
-    groundText(ctx, cam, n, FIELD_WIDTH - 12 + 0.6, y, 2.1, Math.PI / 2, "rgba(255,255,255,0.88)");
-  }
-  // Line of scrimmage and line to gain.
-  const los = state.los;
-  groundLine(ctx, cam, 0, los, FIELD_WIDTH, los, "rgba(80,150,255,0.95)", 0.22);
-  const ltg = los + state.togo;
-  if (ltg < GOAL_OPP) groundLine(ctx, cam, 0, ltg, FIELD_WIDTH, ltg, "rgba(255,214,0,0.95)", 0.22);
-}
-
-function figure(ctx, cam, p, colors, t, opts) {
-  const fs = (opts && opts.figScale) || 1;
-  const foot = P(cam, p.x, p.y, 0);
-  const head = P(cam, p.x, p.y, 1.88 * fs);
-  if (!foot || !head) return null;
-  const s = foot.scale * fs;
-  // Shadow
-  ctx.fillStyle = "rgba(0,0,0,0.28)";
-  ctx.beginPath();
-  ctx.ellipse(foot.x + s * 0.12, foot.y, s * 0.42, s * 0.16, 0, 0, Math.PI * 2);
-  ctx.fill();
-  const camAng = Math.atan2(cam.basis.f[1], cam.basis.f[0]);
-  const rel = p.facing - camAng; // 0 = facing away from camera
-  const broad = 0.5 + 0.22 * Math.abs(Math.cos(rel));
-  const sp = Math.hypot(p.vx, p.vy);
-  const stride = Math.min(1, sp / 7) * Math.sin(t * 13 + p.x);
-  const h = foot.y - head.y;
-  const hip = foot.y - h * 0.47;
-  const shoulder = foot.y - h * 0.8;
-  const w = s * broad;
-  const down = p.down > 0;
-  if (down) {
-    // On the ground: a flattened body.
-    ctx.fillStyle = colors.jersey;
-    ctx.beginPath();
-    ctx.ellipse(foot.x, foot.y - s * 0.15, s * 0.8, s * 0.22, 0, 0, Math.PI * 2);
-    ctx.fill();
-    return { head, foot, s };
-  }
-  // Legs
-  ctx.strokeStyle = colors.pants;
-  ctx.lineCap = "round";
-  ctx.lineWidth = Math.max(1.5, s * 0.17);
-  ctx.beginPath();
-  ctx.moveTo(foot.x - w * 0.18, hip);
-  ctx.lineTo(foot.x - w * 0.2 + stride * s * 0.25, foot.y - s * 0.04);
-  ctx.moveTo(foot.x + w * 0.18, hip);
-  ctx.lineTo(foot.x + w * 0.2 - stride * s * 0.25, foot.y - s * 0.04);
-  ctx.stroke();
-  // Torso
-  ctx.fillStyle = colors.jersey;
-  ctx.beginPath();
-  ctx.roundRect(foot.x - w / 2, shoulder, w, hip - shoulder + s * 0.08, Math.max(1, s * 0.12));
-  ctx.fill();
-  ctx.fillStyle = colors.trim;
-  ctx.fillRect(foot.x - w / 2, shoulder + (hip - shoulder) * 0.18, w, Math.max(1, s * 0.06));
-  // Arms
-  ctx.strokeStyle = colors.jersey;
-  ctx.lineWidth = Math.max(1.2, s * 0.13);
-  ctx.beginPath();
-  const armSwing = stride * s * 0.2;
-  ctx.moveTo(foot.x - w / 2, shoulder + s * 0.08);
-  ctx.lineTo(foot.x - w / 2 - s * 0.06 + armSwing, hip - s * 0.05);
-  ctx.moveTo(foot.x + w / 2, shoulder + s * 0.08);
-  ctx.lineTo(foot.x + w / 2 + s * 0.06 - armSwing, hip - s * 0.05);
-  ctx.stroke();
-  // Number on the back when facing away
-  if (s > 9 && p.num && Math.cos(rel) > 0.3) {
-    ctx.fillStyle = colors.trim;
-    ctx.font = `700 ${Math.round(s * 0.34)}px system-ui, -apple-system, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(String(p.num), foot.x, (shoulder + hip) / 2 + s * 0.04);
-  }
-  // Helmet with a facemask on the side he's looking.
-  const hr = Math.max(2, s * 0.26);
-  const hy = head.y + hr * 0.6;
-  ctx.fillStyle = colors.helmet;
-  ctx.beginPath();
-  ctx.arc(head.x, hy, hr, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = colors.stripe;
-  ctx.lineWidth = Math.max(1, hr * 0.28);
-  ctx.beginPath();
-  ctx.arc(head.x, hy, hr * 0.98, -Math.PI * 0.95, -Math.PI * 0.05);
-  ctx.stroke();
-  const fx = Math.sin(rel);
-  const away = Math.cos(rel);
-  if (away < 0.6) {
-    ctx.strokeStyle = "rgba(40,40,40,0.85)";
-    ctx.lineWidth = Math.max(1, hr * 0.22);
-    ctx.beginPath();
-    const cx = head.x - fx * hr * 0.55;
-    ctx.arc(cx, hy + hr * 0.15, hr * 0.5, Math.PI * 0.1, Math.PI * 0.9);
-    ctx.stroke();
-  }
-  if (opts && opts.highlight) {
-    ctx.strokeStyle = opts.highlight;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(foot.x, foot.y, s * 0.75, s * 0.3, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  return { head: { x: head.x, y: head.y - hr * 0.4 }, foot, s };
 }
 
 // Label pills; `placed` collects drawn boxes so overlapping labels stack.
@@ -546,12 +250,171 @@ export function readColor(n) {
   return READ_COLORS[(n - 1) % READ_COLORS.length] || "#888";
 }
 
+export { prepareTheme };
+
+// Per-state bookkeeping the picture needs but the sim doesn't keep: when the
+// play went dead, who went to the ground, and where the officials stand.
+const scene = new WeakMap();
+function sceneFor(state, now, replay) {
+  let sc = scene.get(state);
+  if (!sc) {
+    sc = { deadAt: null, fallers: null, officials: null, los: null };
+    scene.set(state, sc);
+  }
+  if (state.phase === "dead" && !replay) {
+    if (sc.deadAt === null) {
+      sc.deadAt = now;
+      sc.fallers = whoFalls(state);
+    }
+  } else if (state.phase !== "dead") {
+    sc.deadAt = null;
+    sc.fallers = null;
+  }
+  if (sc.los !== state.los || !sc.officials) {
+    sc.los = state.los;
+    sc.officials = officials(state);
+  }
+  return sc;
+}
+
+function whoFalls(state) {
+  const r = state.result;
+  const out = new Set();
+  if (!r || r.oob || r.kind === "incomplete" || r.kind === "int" || (r.kind !== "sack" && r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run")) return out;
+  const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+  if (!c || c.y >= GOAL_OPP) return out;
+  out.add(c.id);
+  let best = null;
+  let bd = 1.6;
+  for (const d of c.side === "O" ? state.defense : state.offense) {
+    const dd = Math.hypot(d.x - c.x, d.y - c.y);
+    if (dd < bd) {
+      bd = dd;
+      best = d;
+    }
+  }
+  if (r.by && state.byId[r.by]) out.add(r.by);
+  else if (best) out.add(best.id);
+  return out;
+}
+
+// The referee behind the offense and four officials on the sidelines.
+function officials(state) {
+  const los = state.los;
+  const rx = state.ballX > FIELD_WIDTH / 2 ? state.ballX - 6 : state.ballX + 6;
+  const mk = (id, x, y, facing) => ({ id, x, y, facing, vx: 0, vy: 0, num: 0, down: 0, pos: "REF", side: "R", status: "set" });
+  return [mk("r_ref", rx, los - 11.5, Math.PI / 2), mk("r_lj", -1.1, los, 0), mk("r_hl", FIELD_WIDTH + 1.1, los, Math.PI), mk("r_sj", -1.1, los + 19, 0.2), mk("r_fj", FIELD_WIDTH + 1.1, los + 21, Math.PI - 0.2)];
+}
+
+// Light directions for player shadows: one sun, or two stadium banks at night.
+function shadowsFor(theme) {
+  if (theme.time === "night") return [{ x: 0.7, y: 0.55, color: "rgba(0,0,0,0.2)" }, { x: -0.7, y: 0.55, color: "rgba(0,0,0,0.2)" }];
+  if (theme.weather === "rain" || theme.weather === "snow") return [{ x: 0.15, y: 0.25, color: "rgba(0,0,0,0.22)" }];
+  return theme.time === "dusk" ? [{ x: 1.1, y: 0.75, color: "rgba(0,0,10,0.34)" }] : [{ x: -0.55, y: 0.45, color: "rgba(0,0,0,0.32)" }];
+}
+
+const STRIP = [2, 2, 2, 3];
+
+// Everything behind the players that only changes when the camera moves:
+// sky, stands, turf, markings, the lines, the sidelines and haze.
+function paintBackground(ctx, cam, state, view, theme, A, detail, now, W, H, moving = false) {
+  const wind = state.weather && state.weather.wind ? state.weather.wind : null;
+  if (A) {
+    drawSky(ctx, cam, A.stadium, now, wind ? wind.x : 0, !(moving && detail));
+    drawStands(ctx, cam, A.stadium, now, cheer.level || 0, detail, moving);
+    drawTurf(ctx, cam, A.turf, moving && detail ? 8 : STRIP[detail] || 2);
+  } else {
+    // First frames, before anything is painted: flat sky and grass.
+    ctx.fillStyle = LIGHT[theme.time].sky[1];
+    ctx.fillRect(0, 0, W, H);
+    groundPoly(ctx, cam, [[TEX_X0, TEX_Y0], [TEX_X1, TEX_Y0], [TEX_X1, TEX_Y1], [TEX_X0, TEX_Y1]], "#3d7f37");
+  }
+  drawMarkings(ctx, cam, theme.weather === "snow" ? 0.8 : 0.92, moving && detail >= 2);
+  drawVirtualLines(ctx, cam, state.los, state.los + state.togo);
+  drawStandShadow(ctx, cam, theme);
+  if (A) {
+    drawSidelines(ctx, cam, A.stadium, A.sprites, state, theme);
+    drawHaze(ctx, cam, A.stadium);
+  }
+}
+
+// The background is cached while the camera holds still (the huddle, the
+// line, the pocket) and blitted in one draw; a moving camera paints it live.
+const bg = { canvas: null, cam: null, key: "" };
+const CAM_KEYS = ["x", "y", "z", "ly", "lz", "fov"];
+function drawBackground(ctx, cam, state, view, theme, A, detail, now, W, H) {
+  const cheering = (cheer.level || 0) > 0.25 ? Math.floor(now * 7) % 2 : -1;
+  const key = `${theme.key}|${!!A}|${A ? A.turf.levels[0].width : 0}|${W}|${H}|${ctx.canvas.width}|${detail}|${state.los}|${state.togo}|${state.down}|${state.ballX}|${cheering}`;
+  const still = bg.cam && bg.key === key && CAM_KEYS.every((k) => Math.abs(cam[k] - bg.cam[k]) < (k === "fov" ? 0.02 : 0.012));
+  if (still && bg.canvas && bg.valid) {
+    ctx.drawImage(bg.canvas, 0, 0, W, H);
+    return;
+  }
+  // Settled means still for several frames: a slow drift (replays run at
+  // half speed) would otherwise repaint the full-resolution cache every few
+  // frames.
+  const calm = bg.cam && bg.key === key && CAM_KEYS.every((k) => Math.abs(cam[k] - bg.last[k]) < (k === "fov" ? 0.004 : 0.003));
+  bg.calm = calm ? (bg.calm || 0) + 1 : 0;
+  const settled = bg.calm >= (detail ? 6 : 1);
+  bg.last = Object.fromEntries(CAM_KEYS.map((k) => [k, cam[k]]));
+  if (!settled) {
+    if (bg.key !== key || !bg.cam) {
+      bg.key = key;
+      bg.cam = { ...bg.last };
+    }
+    bg.valid = false;
+    if (!detail) {
+      // Still moving: paint straight to the screen.
+      paintBackground(ctx, cam, state, view, theme, A, detail, now, W, H);
+      return;
+    }
+    // On weaker devices a moving camera paints it at half resolution;
+    // motion hides the softness.
+    if (!bg.low) bg.low = document.createElement("canvas");
+    const lo = bg.low;
+    const lw = Math.ceil(ctx.canvas.width / 2);
+    const lh = Math.ceil(ctx.canvas.height / 2);
+    if (lo.width !== lw || lo.height !== lh) {
+      lo.width = lw;
+      lo.height = lh;
+    }
+    const lg = lo.getContext("2d", { alpha: false });
+    lg.setTransform(lw / W, 0, 0, lh / H, 0, 0);
+    paintBackground(lg, cam, state, view, theme, A, detail, now, W, H, true);
+    ctx.drawImage(lo, 0, 0, W, H);
+    return;
+  }
+  if (!bg.canvas) bg.canvas = document.createElement("canvas");
+  const c = bg.canvas;
+  if (c.width !== ctx.canvas.width || c.height !== ctx.canvas.height) {
+    c.width = ctx.canvas.width;
+    c.height = ctx.canvas.height;
+  }
+  const g = c.getContext("2d", { alpha: false });
+  g.setTransform(c.width / W, 0, 0, c.height / H, 0, 0);
+  paintBackground(g, cam, state, view, theme, A, detail, now, W, H);
+  bg.cam = { ...bg.last };
+  bg.key = key;
+  bg.valid = true;
+  ctx.drawImage(c, 0, 0, W, H);
+}
+
 export function render(ctx, cam, state, view, W, H, now) {
   updateBasis(cam, W, H);
-  drawStadium(ctx, cam, W, H, now, view.crowd ?? 900);
-  drawField(ctx, cam, state);
+  const theme = view.theme || DEFAULT_THEME;
+  const detail = view.quality || 0;
+  const A = assetsFor(theme);
+  const wind = state.weather && state.weather.wind ? state.weather.wind : null;
+  drawBackground(ctx, cam, state, view, theme, A, detail, now, W, H);
+  if (A) drawWindBlown(ctx, cam, theme, now, wind);
+  if (state.phase === "presnap" && !view.replay) {
+    const dd = state.los + state.togo >= GOAL_OPP ? "Goal" : Math.max(1, Math.round(state.togo));
+    drawDownBox(ctx, cam, `${downLabel(state.down)} & ${dd}`, state.ballX > FIELD_WIDTH / 2 ? 8.5 : FIELD_WIDTH - 8.5, state.los - 2.2);
+  }
   const presnap = state.phase === "presnap";
   const aids = view.aids;
+  const sc = sceneFor(state, now, view.replay);
+  const info = { state, huddle: !!view.huddle, deadFor: sc.deadAt === null ? 0 : now - sc.deadAt, fallers: sc.fallers, replay: !!view.replay };
 
   // Coverage reveal (after the play).
   if (state.phase === "dead" && view.reveal) drawReveal(ctx, cam, state);
@@ -641,13 +504,20 @@ export function render(ctx, cam, state, view, W, H, now) {
   const readLevel = presnap && !view.huddle ? view.defenseRead : null;
   if (readLevel) drawDefenseRead(ctx, cam, state, readLevel);
 
-  // Players and ball, far to near.
-  const all = [...state.defense, ...state.offense].map((p) => ({ p, d: P(cam, p.x, p.y) }));
+  // Players, officials and ball, far to near.
+  // The deep sideline officials sit out on the lowest quality.
+  const bodies = [...state.defense, ...state.offense, ...(detail >= 3 ? sc.officials.slice(0, 1) : sc.officials)];
+  drawShadows(ctx, cam, vis ? bodies.filter((p) => p.side !== "D" || seen(vis.v, p.x, p.y) >= 0.2) : bodies, shadowsFor(theme), view.figScale);
+  const all = bodies.map((p) => ({ p, d: P(cam, p.x, p.y) }));
   all.sort((a, b) => (b.d ? b.d.depth : 0) - (a.d ? a.d.depth : 0));
   const heads = new Map();
   const sight = new Map();
   for (const { p, d } of all) {
     if (!d) continue;
+    if (p.side === "R") {
+      drawFigure(ctx, cam, p, OFFICIAL, info, now, { figScale: view.figScale });
+      continue;
+    }
     let hl = view.hoverId === p.id ? "rgba(255,255,255,0.9)" : null;
     if (aids.readNums && p.side === "D" && state.phase === "live" && p.hipFlipAt && state.t - p.hipFlipAt < 0.45) hl = "rgba(255,150,40,0.95)";
     let alpha = 1;
@@ -658,13 +528,13 @@ export function render(ctx, cam, state, view, W, H, now) {
         // Out of sight: where he last saw him, fading.
         const m = vis.mem.get(p.id);
         const f = m ? memoryFade(vis.v, m, vis.now) : 0;
-        if (f > 0.02) ghostFigure(ctx, cam, p, m, f * 0.45, now, view.figScale);
+        if (f > 0.02) ghostFigure(ctx, cam, p, m, f * 0.45, info, now, view.figScale);
         continue;
       }
       alpha = sv >= 1 ? 1 : p.side === "O" ? Math.max(0.55, sv) : 0.3 + sv;
     }
     if (alpha < 1) ctx.globalAlpha = alpha;
-    const res = figure(ctx, cam, p, p.side === "O" ? OFF : DEF, now, { highlight: hl, figScale: view.figScale });
+    const res = drawFigure(ctx, cam, p, p.side === "O" ? theme.offense : theme.defense, info, now, { highlight: hl, figScale: view.figScale });
     if (alpha < 1) ctx.globalAlpha = 1;
     if (res) heads.set(p.id, res);
   }
@@ -730,45 +600,76 @@ export function render(ctx, cam, state, view, W, H, now) {
     ctx.fillText("Back to the defense: selling the fake", W / 2, H * 0.3);
   }
   if (view.tele) drawTele(ctx, cam, view.tele);
-  drawWeather(ctx, state.weather, W, H, now);
+  drawWeather(ctx, state.weather, cam, now, detail, theme);
   drawPressure(ctx, cam, state, W, H);
+  drawReplayGraphics(ctx, W, H, now, !!view.replay, theme);
 }
 
-const FLAKES = Array.from({ length: 220 }, (_, i) => ({ a: (i * 0.618034) % 1, b: (i * 0.41421356) % 1, s: 0.6 + ((i * 7) % 10) / 10 }));
-
-// Grouped by color in chunks so a shorter prefix is still an even spread.
-const CROWD = [];
-for (let i = 0; i < CROWD_RAW.length; i += 150) CROWD.push(...CROWD_RAW.slice(i, i + 150).sort((a, b) => (a.hue < b.hue ? -1 : 1)));
-
-// Rain streaks or snowflakes in screen space; the wind leans them.
-function drawWeather(ctx, w, W, H, t) {
-  if (!w || (w.kind !== "rain" && w.kind !== "snow")) return;
-  const lean = Math.max(-1, Math.min(1, (w.wind ? w.wind.x : 0) / 6));
-  ctx.save();
-  if (w.kind === "rain") {
-    ctx.strokeStyle = "rgba(200,215,235,0.35)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (const f of FLAKES) {
-      const x = ((f.a * W + t * 60 * lean * f.s) % W + W) % W;
-      const y = ((f.b * H + t * 900 * f.s) % H + H) % H;
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + lean * 6, y + 16 * f.s);
-    }
-    ctx.stroke();
-    ctx.fillStyle = "rgba(20,30,50,0.12)";
-    ctx.fillRect(0, 0, W, H);
-  } else {
-    ctx.fillStyle = "rgba(255,255,255,0.85)";
-    for (const f of FLAKES) {
-      const x = ((f.a * W + t * 40 * lean * f.s + Math.sin(t + f.b * 9) * 12) % W + W) % W;
-      const y = ((f.b * H + t * 60 * f.s) % H + H) % H;
-      ctx.beginPath();
-      ctx.arc(x, y, 1.2 * f.s + 0.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
+// TV replay: a team-color stinger over the cut in and out of the replay,
+// and a REPLAY bug while it runs. The game cuts on the frame the replay
+// starts, so the stinger opens fully covering, holds, then sweeps off.
+const replayFx = { on: false, at: -9 };
+function drawReplayGraphics(ctx, W, H, now, on, theme) {
+  if (on !== replayFx.on) {
+    replayFx.on = on;
+    replayFx.at = now;
   }
-  ctx.restore();
+  const k = now - replayFx.at;
+  if (k >= 0 && k < 0.5) {
+    const u = Math.max(0, (k - 0.12) / 0.38);
+    const e = u * u * (3 - 2 * u);
+    const slant = H * 0.4;
+    const band = W + slant + 24;
+    const x = e * (W + slant + 30);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + band, 0);
+    ctx.lineTo(x + band - slant, H);
+    ctx.lineTo(x - slant, H);
+    ctx.closePath();
+    ctx.fillStyle = theme.home.primary;
+    ctx.fill();
+    ctx.fillStyle = theme.home.secondary;
+    ctx.beginPath();
+    ctx.moveTo(x - 16, 0);
+    ctx.lineTo(x, 0);
+    ctx.lineTo(x - slant, H);
+    ctx.lineTo(x - slant - 16, H);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `900 italic ${Math.round(Math.min(64, H * 0.12))}px system-ui, -apple-system, 'Segoe UI', sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(on ? `${BRAND.wordmark} REPLAY` : theme.home.label.toUpperCase(), x + W / 2 - slant / 2, H / 2);
+    ctx.restore();
+  }
+  if (!on || k < 0.3) return;
+  // Bug, top right under the clock.
+  const w = 118;
+  const h = 26;
+  const x0 = W - w - 12;
+  const y0 = 58;
+  ctx.fillStyle = "rgba(8,12,20,0.88)";
+  ctx.beginPath();
+  ctx.moveTo(x0 + 8, y0);
+  ctx.lineTo(x0 + w, y0);
+  ctx.lineTo(x0 + w - 8, y0 + h);
+  ctx.lineTo(x0, y0 + h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = theme.home.primary;
+  ctx.fillRect(x0 + 4, y0 + h - 3, w - 12, 3);
+  ctx.fillStyle = (now * 2) % 2 < 1.3 ? "#ff3b30" : "rgba(255,59,48,0.25)";
+  ctx.beginPath();
+  ctx.arc(x0 + 18, y0 + h / 2, 4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ffffff";
+  ctx.font = "800 italic 13px system-ui, -apple-system, 'Segoe UI', sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText("REPLAY", x0 + 30, y0 + h / 2 + 0.5);
 }
 
 // Teach-tape telestration: rings on the turf with a label.
@@ -807,36 +708,40 @@ function drawBall(ctx, cam, state) {
   } else {
     const holder = state.carrier ? state.byId[state.carrier] : state.qb;
     if (!holder) return;
-    x = holder.x + Math.cos(holder.facing) * 0.25;
-    y = holder.y + Math.sin(holder.facing) * 0.25;
-    z = 1.3;
+    ({ x, y, z } = holdPoint(holder, state));
   }
   if (b.state === "dead" && state.result && state.result.kind !== "incomplete") return;
   const g = P(cam, x, y, 0);
   const p = P(cam, x, y, Math.max(0.1, z));
   if (!g || !p) return;
   if (b.state === "air") {
-    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
     ctx.beginPath();
-    ctx.ellipse(g.x, g.y, Math.max(2, p.scale * 0.2), Math.max(1, p.scale * 0.08), 0, 0, Math.PI * 2);
+    ctx.ellipse(g.x, g.y, Math.max(2, p.scale * 0.18), Math.max(1, p.scale * 0.07), 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  const r = Math.max(2.5, p.scale * 0.16);
-  let ang = 0;
+  const r = Math.max(2.2, p.scale * 0.1);
+  let ang = -0.4;
   if (b.state === "air") {
     const ahead = P(cam, b.target.x, b.target.y, 1);
     if (ahead) ang = Math.atan2(ahead.y - p.y, ahead.x - p.x);
   }
-  ctx.fillStyle = "#7a3f17";
+  ctx.fillStyle = "#6e3514";
   ctx.beginPath();
-  ctx.ellipse(p.x, p.y, r * 1.6, r, ang, 0, Math.PI * 2);
+  ctx.ellipse(p.x, p.y, r * 1.7, r, ang, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.85)";
-  ctx.lineWidth = Math.max(0.8, r * 0.25);
+  ctx.fillStyle = "rgba(255,210,170,0.35)";
   ctx.beginPath();
-  ctx.moveTo(p.x - Math.cos(ang) * r * 0.6, p.y - Math.sin(ang) * r * 0.6);
-  ctx.lineTo(p.x + Math.cos(ang) * r * 0.6, p.y + Math.sin(ang) * r * 0.6);
-  ctx.stroke();
+  ctx.ellipse(p.x - Math.sin(ang) * r * 0.3, p.y - r * 0.35, r * 1.1, r * 0.4, ang, 0, Math.PI * 2);
+  ctx.fill();
+  if (r > 3) {
+    ctx.strokeStyle = "rgba(255,255,255,0.9)";
+    ctx.lineWidth = Math.max(0.8, r * 0.22);
+    ctx.beginPath();
+    ctx.moveTo(p.x - Math.cos(ang) * r * 0.55, p.y - Math.sin(ang) * r * 0.55 - r * 0.25);
+    ctx.lineTo(p.x + Math.cos(ang) * r * 0.55, p.y + Math.sin(ang) * r * 0.55 - r * 0.25);
+    ctx.stroke();
+  }
 }
 
 function drawPressure(ctx, cam, state, W, H) {

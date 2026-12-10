@@ -279,7 +279,45 @@ kbd {
 }
 
 .scorebug .dd {
-  color: var(--warn);
+  color: #ffd84a;
+  font-weight: 800;
+}
+
+/* Broadcast bug: team blocks in their colors, then the clock and down. */
+.scorebug,
+.clockbug {
+  background: linear-gradient(180deg, rgba(22, 27, 38, 0.94), rgba(6, 9, 15, 0.94));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  border-radius: 6px;
+}
+
+.scorebug .team {
+  gap: 8px;
+  padding: 0 10px 0 9px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tc) 88%, #fff 12%), var(--tc));
+  border-right: 0;
+  box-shadow: inset 0 -3px 0 var(--ts);
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.scorebug .team i {
+  font: 800 var(--t-md) / 1 var(--mono);
+  font-style: normal;
+  min-width: 1.4em;
+  text-align: right;
+}
+
+.scorebug .team.home {
+  box-shadow: inset 0 -3px 0 var(--ts), inset 1px 0 0 rgba(0, 0, 0, 0.35);
+}
+
+.scorebug .qtr {
+  font-family: var(--mono);
+  font-weight: 700;
 }
 
 .scorebug .soft {
