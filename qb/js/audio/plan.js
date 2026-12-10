@@ -12,15 +12,37 @@ export const RADIO = {
   closeDur: 0.22,
 };
 
+// Delivery intensity: 0 normal (early downs), 1 hot (third and fourth down,
+// red zone or goal to go, two-minute, hurry-up, late and close), 2 max (the
+// hard count and a snap with the play clock about to run out).
+export const TIER = { normal: 0, hot: 1, max: 2 };
+
+export function intensityTier(s = {}) {
+  const { down = 1, redZone, goal, twoMinute, hurryUp, lateClose, hardCount, lastSecond, playClock } = s;
+  if (hardCount || lastSecond || (playClock != null && playClock <= 3)) return TIER.max;
+  if (down >= 3 || redZone || goal || twoMinute || hurryUp || lateClose) return TIER.hot;
+  return TIER.normal;
+}
+
+// A tier's take of a clip is "<id>@<tier>"; fall back to the next lower tier
+// that was rendered (the coach has no tier 2, and tier 0 is the plain id).
+export function tierClip(id, tier, has) {
+  for (let t = tier; t > 0; t--) if (has(`${id}@${t}`)) return `${id}@${t}`;
+  return id;
+}
+
 // The coach's call as a timed schedule. `has(id)` and `dur(id)` come from the
 // manifest; `rand` makes the jitter repeatable. The returned duration runs
 // from the squelch opening to it closing: pace the call phase by it.
-export function planCall(call, { has, dur }, opts = {}, rand = Math.random) {
+// opts.tier picks each word's take (see intensityTier), among those
+// `hasTake(id)` allows (default: `has`).
+export function planCall(call, { has, hasTake = has, dur }, opts = {}, rand = Math.random) {
   const { groups, missing } = callClipGroups(call, has, opts);
   const segments = [];
   let t = RADIO.openLead;
   groups.forEach((g, gi) => {
-    g.forEach((id, wi) => {
+    g.forEach((word, wi) => {
+      const id = tierClip(word, opts.tier || 0, hasTake);
       segments.push({ id, at: round(t), dur: dur(id) });
       t += dur(id);
       const downTogo = id.startsWith("c.down.");

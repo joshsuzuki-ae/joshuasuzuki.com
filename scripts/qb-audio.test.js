@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FORMATIONS, CONCEPTS, buildCall } from "../qb/js/sim/offense.js";
 import { callClipGroups, callWords, qbIds, BARK_CLIPS, DUMMY_IDS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
-import { planCall, crowdTarget, crowdReaction, estimateCallDuration, RADIO } from "../qb/js/audio/plan.js";
+import { planCall, crowdTarget, crowdReaction, estimateCallDuration, intensityTier, tierClip, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,19 +14,28 @@ const manifest = JSON.parse(fs.readFileSync(path.join(audioDir, "manifest.json")
 const has = (id) => id in manifest.clips;
 const dur = (id) => manifest.clips[id].d;
 
+// The first load (what load() waits for) and the hot-tier takes fetched after it.
+const FIRST_LOAD = { sfx: 1, coach: 1, qb: 1, crowd: 1 };
+const LATE = { "coach-hot": 1, "qb-hot": 1 };
+const MB = 1024 * 1024;
+
 test("sprites exist, match the manifest and stay small", () => {
-  let total = 0;
+  let first = 0;
+  let late = 0;
   for (const [name, meta] of Object.entries(manifest.sprites)) {
     const file = path.join(audioDir, meta.url);
     assert.ok(fs.existsSync(file), `${meta.url} missing`);
     assert.equal(fs.statSync(file).size, meta.bytes, `${meta.url} size differs from the manifest: rebuild`);
-    total += meta.bytes;
-    assert.ok(name in { sfx: 1, coach: 1, qb: 1, crowd: 1 });
+    assert.ok(name in FIRST_LOAD || name in LATE, `unknown sprite ${name}`);
+    if (name in FIRST_LOAD) first += meta.bytes;
+    else late += meta.bytes;
   }
-  assert.ok(total < 1.7 * 1024 * 1024, `audio grew to ${(total / 1048576).toFixed(2)} MB`);
+  assert.ok(first < 1.7 * MB, `first-load audio grew to ${(first / MB).toFixed(2)} MB`);
+  assert.ok(late < 1.1 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
   for (const [id, c] of Object.entries(manifest.clips)) {
     assert.ok(manifest.sprites[c.sprite], `${id}: unknown sprite`);
     assert.ok(c.d > 0 && c.s > 0, `${id}: bad offsets`);
+    assert.equal(id.includes("@"), c.sprite in LATE, `${id}: tier takes belong in the hot sprites, and only they do`);
   }
 });
 
@@ -99,6 +108,54 @@ test("call plan: duration covers every word, pauses and the squelch", () => {
   assert.ok(Math.abs(est - plan.duration) / plan.duration < 0.5, `estimate ${est} vs ${plan.duration}`);
   const same = planCall(call, { has, dur }, { down: 3, togo: 6 }, () => 0);
   assert.equal(same.duration, plan.duration);
+});
+
+test("every voice clip has a hot-tier take, and the snap lines a max one", () => {
+  const base = Object.keys(manifest.clips).filter((id) => /^[cq]\./.test(id) && !id.includes("@"));
+  assert.ok(base.length > 600);
+  for (const id of base) assert.ok(has(`${id}@1`), `${id}@1`);
+  for (const id of [...HARD_COUNT_IDS, ...FIRST_HUT_IDS, "q.hut", "q.hut.2", "q.hut.3", "q.set"]) assert.ok(has(`${id}@2`), `${id}@2`);
+});
+
+test("intensity tier by situation: early downs normal, big downs hot, the snap max", () => {
+  assert.equal(intensityTier({ down: 1 }), TIER.normal);
+  assert.equal(intensityTier({ down: 2, togo: 8 }), TIER.normal);
+  for (const s of [{ down: 3 }, { down: 4 }, { down: 1, redZone: true }, { down: 1, goal: true }, { down: 2, twoMinute: true }, { down: 1, hurryUp: true }, { down: 1, lateClose: true }]) {
+    assert.equal(intensityTier(s), TIER.hot, JSON.stringify(s));
+  }
+  for (const s of [{ down: 1, hardCount: true }, { down: 2, lastSecond: true }, { down: 3, playClock: 2 }]) assert.equal(intensityTier(s), TIER.max, JSON.stringify(s));
+  assert.equal(intensityTier({ down: 1, playClock: 12 }), TIER.normal);
+  assert.equal(intensityTier({ down: 1, playClock: null }), TIER.normal);
+});
+
+test("tier takes fall back to the next lower tier that was rendered", () => {
+  const ids = new Set(["c.stick", "c.stick@1", "q.hut", "q.hut@2"]);
+  const h = (id) => ids.has(id);
+  assert.equal(tierClip("c.stick", 0, h), "c.stick");
+  assert.equal(tierClip("c.stick", 1, h), "c.stick@1");
+  assert.equal(tierClip("c.stick", 2, h), "c.stick@1");
+  assert.equal(tierClip("q.hut", 1, h), "q.hut");
+  assert.equal(tierClip("q.hut", 2, h), "q.hut@2");
+  assert.equal(tierClip("c.gun", 2, h), "c.gun");
+});
+
+test("call plan: a hotter tier plays the tier's takes and times the call by them", () => {
+  const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
+  // The manifest's normal takes only, plus a made-up hot take of every clip, 20% shorter.
+  const normal = (id) => has(id) && !id.includes("@");
+  const base = planCall(call, { has: normal, dur }, { down: 3, togo: 6 }, () => 0);
+  const hotHas = (id) => normal(id) || (id.endsWith("@1") && normal(id.slice(0, -2)));
+  const hotDur = (id) => (id.endsWith("@1") ? dur(id.slice(0, -2)) * 0.8 : dur(id));
+  const hot = planCall(call, { has: hotHas, dur: hotDur }, { down: 3, togo: 6, tier: TIER.hot }, () => 0);
+  assert.deepEqual(hot.missing, []);
+  assert.ok(hot.segments.every((s) => s.id.endsWith("@1")));
+  assert.deepEqual(hot.segments.map((s) => s.id.slice(0, -2)), base.segments.map((s) => s.id));
+  assert.ok(hot.duration < base.duration);
+  assert.deepEqual(planCall(call, { has: hotHas, dur: hotDur }, { down: 3, togo: 6 }, () => 0).segments, base.segments);
+  // Before the hot sprite decodes, the normal takes play and set the timing.
+  const notYet = planCall(call, { has: hotHas, hasTake: normal, dur: hotDur }, { down: 3, togo: 6, tier: TIER.hot }, () => 0);
+  assert.deepEqual(notYet.segments, base.segments);
+  assert.equal(notYet.duration, base.duration);
 });
 
 test("crowd: road third down roars and chants, the home offense gets quiet at the line", () => {

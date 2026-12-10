@@ -13,7 +13,19 @@ export function wireSound(events, audio) {
 
   on(EV.DOWN_START, (d) => {
     home = d.offenseHome;
-    audio.setSituation({ down: d.down, togo: d.togo, offenseHome: d.offenseHome, phase: "huddle", redZone: d.los >= 80, lateClose: !!d.bigMoment, noise: d.noise });
+    audio.setSituation({
+      down: d.down,
+      togo: d.togo,
+      offenseHome: d.offenseHome,
+      phase: "huddle",
+      redZone: d.los >= 80,
+      lateClose: !!d.bigMoment,
+      noise: d.noise,
+      // The voices' intensity tier (qb/js/audio/plan.js intensityTier).
+      twoMinute: d.mode === "twoMinute",
+      hurryUp: d.huddle === false,
+      playClock: null,
+    });
   });
   on(EV.PHASE, (d) => {
     const phase = PHASE[d.to];
@@ -46,6 +58,8 @@ export function wireSound(events, audio) {
   const quiet = () => clearTimeout(qbLine);
   on(EV.HUT, (d) => {
     quiet();
+    // A snap with the play clock nearly out gets the max tier.
+    audio.setSituation({ playClock: d.playClock ?? null });
     audio.qb.hut({ first: d.n === 1 });
   });
   on(EV.KILL, (d) => audio.qb.kill(d.concept));

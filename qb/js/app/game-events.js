@@ -5,13 +5,13 @@
 //   const off = events.on(EV.SNAP, (detail) => …);   // or events.on("*", (name, detail) => …)
 //
 // Payloads (all include `phase`, the engine phase when it fired):
-//   down:start     { down, togo, los, bigMoment, mode }
+//   down:start     { down, togo, los, bigMoment, mode, huddle }
 //   call:start     { tokens: [{ kind, text, speak }], speech, seconds, replay, atLine, plan, playClock }
 //   call:end       { cut }            call:skip {}           call:radio-cut { playClock }
 //   huddle:break   { count: 1 | 2 | "silent", text }
 //   line:set       { playClock }      (the QB is at the line; tells start)
 //   motion / shift / kill / audible / dummy / hard-count / mike / reveal   { text }
-//   hut            { text, n }        snap { text }          hitch {}       beat { index }
+//   hut            { text, n, playClock }     snap { text }          hitch {}       beat { index }
 //   throw          { text, throwType } throwaway {}          scramble { text }   tackle:miss { text }
 //   result:catch / result:incomplete / result:interception / result:sack / result:touchdown
 //                  { kind, yards, note, grade, label }

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Process the rendered voices, build the crowd and the effects, and pack
-everything into four MP3 sprites plus qb/audio/manifest.json.
+everything into MP3 sprites plus qb/audio/manifest.json.
 
     python3 scripts/qb-audio/build.py WORK
 
@@ -12,15 +12,17 @@ Sprites (all mono MP3, which Chrome, Safari and iOS decode):
   coach.mp3   the coach's radio calls, 16 kHz 16 kbps (the radio band ends at 3.4 kHz)
   qb.mp3      the QB at the line, 16 kHz 24 kbps
   crowd.mp3   crowd beds (loops), chant and reactions
+  coach-hot.mp3, qb-hot.mp3   the voices' hotter intensity tiers ("<id>@1",
+              "<id>@2"), which the engine loads after the four above
 
 Each sprite starts with a 15 ms 1 kHz burst at MARKER seconds. Some MP3 decoders trim the
 encoder delay and some don't; the runtime finds the click and shifts every
 offset by the difference.
 """
+import argparse
 import json
 import os
 import subprocess
-import sys
 
 import numpy as np
 import soundfile as sf
@@ -173,10 +175,10 @@ def coach_radio(x, sr_in, sr):
     return norm_rms(x, -15)
 
 
-def qb_shout(x, sr_in, sr):
+def qb_shout(x, sr_in, sr, speedup=1.06):
     """Line calls: sped up ~6% (pitch rises with it, like a raised voice),
     presence boost, compression, and the open-stadium slap off the stands."""
-    x = stretch_rate(x, 1.06)
+    x = stretch_rate(x, speedup)
     x = resample(x, sr_in, sr)
     x = bp(x, sr, lo=140, order=2)
     x = peak_eq(x, sr, 3000, 6, q=0.7)
@@ -190,6 +192,56 @@ def qb_shout(x, sr_in, sr):
     slap[int(0.11 * sr): int(0.11 * sr) + len(x)] += 0.12 * bp(x, sr, hi=2500)
     x = wet(slap, sr, 0.10, t60=1.4, damp=3000)
     return norm_rms(trim_tail(x, sr), -14)
+
+
+def qb_field(x, sr_in, sr, level=-14):
+    """Cadence calls on a sideline field mic: tight trims, an even level, a
+    little presence and air, no stadium slap."""
+    x = tighten(trim(resample(x, sr_in, sr), sr), sr)
+    x = bp(x, sr, lo=160, order=2)
+    x = bp(x, sr, hi=7000, order=4)
+    x = peak_eq(x, sr, 3500, 3, q=0.8)
+    x = peak_eq(x, sr, 300, -2, q=0.8)
+    x = norm_rms(x, -20, ceiling=1.0)
+    x = compress(x, sr, thresh_db=-24, ratio=4, attack=0.003, release=0.06)
+    x = wet(x, sr, 0.06, t60=0.5, damp=4000, early=False)
+    return norm_rms(trim(x, sr), level)
+
+
+def tighten(x, sr, max_gap=0.15, floor_db=-35):
+    """Shorten the pauses inside a call ("Kill! ... Kill!") to max_gap, so
+    the cadence stays tight and even."""
+    hop = int(0.01 * sr)
+    env = np.array([np.sqrt(np.mean(x[i:i + hop] ** 2)) for i in range(0, len(x) - hop + 1, hop)])
+    if not len(env):
+        return x
+    quiet = env < env.max() * 10 ** (floor_db / 20)
+    keep, i, n = [], 0, len(quiet)
+    while i < n:
+        j = i
+        while j < n and quiet[j] == quiet[i]:
+            j += 1
+        if quiet[i] and i > 0 and j < n and (j - i) * hop > max_gap * sr:
+            # Keep the edges of the pause and drop its middle, crossfaded.
+            half = int(max_gap * sr / 2)
+            a, b = i * hop + half, j * hop - half
+            keep.append(slice(i * hop, a))
+            i0 = b
+        else:
+            i0 = i * hop
+        keep.append(slice(i0, j * hop))
+        i = j
+    keep.append(slice(n * hop, len(x)))
+    return np.concatenate([x[s] for s in keep])
+
+
+def trim(x, sr, floor_db=-40):
+    """Cut the silence and breath before and after a call."""
+    thr = np.max(np.abs(x)) * 10 ** (floor_db / 20)
+    idx = np.nonzero(np.abs(x) > thr)[0]
+    if not len(idx):
+        return x
+    return fade(x[max(0, idx[0] - int(0.01 * sr)): idx[-1] + int(0.015 * sr)], sr, 0.003, 0.02)
 
 
 def trim_tail(x, sr, floor_db=-50):
@@ -521,12 +573,29 @@ WORKDIR = None
 
 def main():
     global WORKDIR
-    WORKDIR = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/qbtts")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("work", nargs="?", default=os.path.expanduser("~/qbtts"))
+    ap.add_argument("--voices", default="raw", help="raw (Kokoro, tts.py) or raw-grok (grok_tts.py)")
+    ap.add_argument("--sprites", help="rebuild only these sprites (e.g. coach,coach-hot) and keep the rest of the manifest")
+    args = ap.parse_args()
+    WORKDIR = args.work
+    grok = args.voices == "raw-grok"
     phrases = json.load(open(os.path.join(WORKDIR, "phrases.json")))
     os.makedirs(OUT, exist_ok=True)
+    only = set(args.sprites.split(",")) if args.sprites else None
     manifest = {"version": 1, "sprites": {}, "clips": {}}
+    if only:
+        with open(os.path.join(OUT, "manifest.json")) as f:
+            manifest = json.load(f)
+        for name in only:
+            manifest["sprites"].pop(name, None)
+        manifest["clips"] = {k: v for k, v in manifest["clips"].items() if v["sprite"] not in only}
+        voices = {"coach" if s.startswith("coach") else "qb" for s in only if s.startswith(("coach", "qb"))}
+        phrases = [p for p in phrases if p["voice"] in voices]
 
     def add(name, items, sr, rate):
+        if only and name not in only:
+            return
         meta, entries = pack(name, items, sr, rate)
         manifest["sprites"][name] = meta
         for cid, e in entries.items():
@@ -534,17 +603,35 @@ def main():
             manifest["clips"][cid] = e
         print(f"{name}.mp3  {meta['bytes'] / 1024:.0f} KB  {len(entries)} clips")
 
-    add("sfx", build_sfx(WORKDIR, 22050), 22050, 6)
-    coach, qb = {}, {}
+    if not only or "sfx" in only:
+        add("sfx", build_sfx(WORKDIR, 22050), 22050, 6)
+    # Tier takes go in their own sprites, which the engine loads after the rest.
+    coach, qb, coach_hot, qb_hot = {}, {}, {}, {}
     for p in phrases:
-        x, sr_in = sf.read(os.path.join(WORKDIR, "raw", p["id"] + ".wav"))
-        if p["voice"] == "coach":
-            coach[p["id"]] = coach_radio(x, sr_in, 16000)
-        else:
-            qb[p["id"]] = qb_shout(x, sr_in, 16000)
+        # Intensity tiers (grok_tts.py --tiers) are extra takes "<id>@1", "<id>@2".
+        for cid in [p["id"], f"{p['id']}@1", f"{p['id']}@2"]:
+            path = os.path.join(WORKDIR, args.voices, cid + ".wav")
+            if cid != p["id"] and not os.path.exists(path):
+                continue
+            x, sr_in = sf.read(path)
+            if p["voice"] == "coach":
+                (coach_hot if "@" in cid else coach)[cid] = coach_radio(x, sr_in, 16000)
+            elif grok:
+                # The hotter tiers sit a little louder on the same even level.
+                level = {"": -14, "1": -13.5, "2": -12.5}[cid.partition("@")[2]]
+                (qb_hot if "@" in cid else qb)[cid] = qb_field(x, sr_in, 16000, level)
+            else:
+                qb[cid] = qb_shout(x, sr_in, 16000)
     add("coach", coach, 16000, "16k")
     add("qb", qb, 16000, "24k")
-    add("crowd", build_crowd(WORKDIR, 22050), 22050, 7)
+    if not only or "crowd" in only:
+        add("crowd", build_crowd(WORKDIR, 22050), 22050, 7)
+    if coach_hot:
+        add("coach-hot", coach_hot, 16000, "16k")
+    if qb_hot:
+        add("qb-hot", qb_hot, 16000, "24k")
+    order = ["sfx", "coach", "qb", "crowd", "coach-hot", "qb-hot"]
+    manifest["sprites"] = dict(sorted(manifest["sprites"].items(), key=lambda kv: order.index(kv[0])))
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     print(f"manifest.json  {os.path.getsize(os.path.join(OUT, 'manifest.json')) / 1024:.1f} KB")

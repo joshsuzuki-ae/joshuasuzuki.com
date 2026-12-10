@@ -234,7 +234,7 @@ function nextSnap({ huddle = true, clockAlreadyRun = false } = {}) {
   app.mem = new Map();
   // Home or road: the loud, silent-count levels are road games.
   const noise = app.knobs.crowdNoise ?? 0;
-  events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, mode: game.mode, bigMoment: isClockMode(game) && game.drive.clock < 40, offenseHome: noise < 0.7, noise, phase: "presnap" });
+  events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, mode: game.mode, huddle: app.plan.huddle, bigMoment: isClockMode(game) && game.drive.clock < 40, offenseHome: noise < 0.7, noise, phase: "presnap" });
   startCall(false);
   easeCamera(app.cam, camGoal(app.state), 0, true);
   refreshAll();
@@ -911,7 +911,7 @@ function doSnap() {
   }
   if (!s.silent) {
     const text = s.huts === 0 && s.snapCount === 1 ? s.rng.pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]) : "Hut!";
-    events.emit(EV.HUT, { text, n: s.huts + 1, phase: "presnap" });
+    events.emit(EV.HUT, { text, n: s.huts + 1, playClock: s.playClock, phase: "presnap" });
   }
   command(s, { type: "hut" });
   if (s.phase === "live" && (!s.qbEyes || !s.qbEyes.id)) command(s, { type: "look", id: s.reads[0] && s.reads[0].id });

@@ -3,8 +3,11 @@
 Pre-rendered voices, crowd and effects for `/qb/`, played by
 `qb/js/audio/engine.js`. Sources and licenses: [SOURCES.md](./SOURCES.md).
 
-About 1.5 MB in four MP3 sprites (mono; Chrome, Safari and iOS all decode
-MP3). Nothing loads until `load()`: the compatibility wrapper in
+About 1.4 MB in four MP3 sprites (mono; Chrome, Safari and iOS all decode
+MP3), plus the voices' hotter intensity tiers (about 1 MB) in `coach-hot.mp3` and
+`qb-hot.mp3`. `load()` resolves once the four are
+decoded and then fetches the hot sprites in the background; until they
+arrive, every line plays its normal take. Nothing loads until `load()`: the compatibility wrapper in
 `qb/js/ui/audio.js` starts it on the first tap or key after the page is up.
 Decoding runs off the main thread, and playback is scheduled on the Web Audio
 clock.
@@ -72,6 +75,14 @@ audio.sfx(name);    // whistle, whistleShort, snap, throw, catch, hit, sack,
                     // lineClash, bounce, teamClap, tick
 ```
 
+Voices come in intensity tiers, picked from the situation for each call and
+line: 0 normal (first and second down), 1 hot (third and fourth down, red
+zone, goal to go, two-minute, hurry-up, late and close) and 2 max (hard counts,
+and any snap with the play clock at 3 or less). `setSituation` takes
+`redZone`, `twoMinute`, `hurryUp`, `lastSecond` and `playClock` for this;
+`playCall(call, { tier })` overrides it, and `audio.tier` reads it. A tier with
+no take of a clip falls back to the next lower one (the coach has no tier 2).
+
 While the coach is talking, the crowd is ducked and muffled (it's outside the
 helmet). Road third and fourth downs bring the DE-FENSE chant during the call
 phase and a roar at the line; the home offense gets a quiet building at the
@@ -96,6 +107,45 @@ node scripts/qb-audio/phrases.mjs > ~/qbtts/phrases.json   # fails if any call w
 ~/qbtts/venv/bin/python scripts/qb-audio/tts.py ~/qbtts      # about 3 min on 8 CPUs; reruns render only new lines
 ~/qbtts/venv/bin/python scripts/qb-audio/build.py ~/qbtts    # writes qb/audio/*.mp3 and manifest.json
 ```
+
+### Grok voices (billed)
+
+The coach ships with the Grok text-to-speech API's stock voice Atlas and the
+QB with Sirius, every tier (`tts.py` and Kokoro are the free fallback).
+`scripts/qb-audio/grok_tts.py` renders the clips. Coach words are read in
+batches of 24 with a `[pause]` between them (at speed a bare comma runs on,
+"Deuce, Stack", and leaves nothing to cut in), `<loud>` at 1.25x for tier 0,
+exclaimed and `<loud><fast>` at 1.35x for tier 1. Each word is cut in the
+middle of the silent gap nearest its pause in the API's character timestamps,
+then trimmed; the timestamps alone are too rough to cut by. Every read is kept
+in `<work>/<out>/_reads/`, so recutting costs nothing, and a rerun skips
+clips already on disk. QB lines are a short, firm cadence bark, read and cut the
+same way: clipped with periods under one `<emphasis>` at 1.05x for tier 0,
+exclaimed at 1.12x for tier 1, plus `<loud>` at 1.15x for tier 2 (hard counts,
+cadence, huts). `build.py` runs them through `qb_field`: tight trims, inner
+pauses shortened to 150 ms, an even level (a little louder per tier) and a
+light sideline field-mic tone. Without `--live` it only prints the requests,
+characters and cost: the coach, both tiers, is about 19,500 characters (about
+$0.29 at $15 per 1M), the QB, all tiers, about 6,000 (about $0.09).
+`build.py` packs the tier takes into `coach-hot.mp3` and `qb-hot.mp3`; the
+test caps the first load at 1.7 MB and the hot sprites separately.
+
+```sh
+python3 scripts/qb-audio/grok_tts.py ~/qbtts                        # dry run
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --audition   # candidate voices, every tier
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --cadence castor,rex   # QB cadence calls, raw and field-mic
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --tiers 0,1,2
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --redo c.togo.8,q.hut@2   # re-read clips one by one
+python3 scripts/qb-audio/build.py ~/qbtts --voices raw-grok
+```
+
+`--sprites` rebuilds only the named sprites and keeps the rest of the
+manifest, so one voice can change without the other's sources.
+
+Some voices read a tag aloud when three are nested with `<build-intensity>`
+("Build in six"); transcribe an audition before trusting new markup.
+
+Update SOURCES.md if the shipped voices change.
 
 New play-call terms go in the vocabulary lists in `phrases.mjs`; new example
 calls go in `scripts/qb-audio/playbooks.mjs`, which the test checks.
