@@ -1,17 +1,16 @@
-import { FIELD_WIDTH, GOAL_OPP, downLabel } from "../sim/field.js";
+import { GOAL_OPP } from "../sim/field.js";
 import { project, updateBasis } from "./camera.js";
 import { predictRoute } from "../sim/engine.js";
 import { seen, memoryFade } from "../sim/vision.js";
 import { BRAND } from "../brand.js";
 import { resolveTheme } from "./teams.js";
-import { drawTurf, drawMarkings, drawVirtualLines, drawDownBox, TEX_X0, TEX_X1, TEX_Y0, TEX_Y1 } from "./turf.js";
+import { drawTurf, drawMarkings, drawVirtualLines, TEX_X0, TEX_X1, TEX_Y0, TEX_Y1 } from "./turf.js";
 import { drawSky, drawStands, drawHaze, drawStandShadow, drawSidelines, drawWindBlown, drawWeather, LIGHT } from "./stadium.js";
 import { assetsFor, prepareTheme } from "./assets.js";
 import { drawFigure, drawShadows, holdPoint } from "./figures.js";
 
 export const READ_COLORS = ["#ef5b3a", "#3b82f6", "#16a36f", "#a855f7", "#e0458f", "#d4a017"];
 const GHOST = { jersey: "#8a97b0", sleeve: "#8a97b0", trim: "#8a97b0", helmet: "#8a97b0", stripe: "#8a97b0", mask: "#8a97b0", pants: "#8a97b0", socks: "#8a97b0", number: "#8a97b0", outline: "#8a97b0" };
-const OFFICIAL = { jersey: "#f4f4f2", sleeve: "#f4f4f2", trim: "#f4f4f2", helmet: "#f4f4f2", stripe: "#f4f4f2", mask: "#f4f4f2", pants: "#1d1d1f", socks: "#1d1d1f", number: "#111", outline: "#111", coach: true, stripes: true };
 const DEFAULT_THEME = resolveTheme({ playbook: "mccarthy", kickoff: "night" });
 
 function P(cam, x, y, z = 0) {
@@ -170,12 +169,12 @@ export function readColor(n) {
 export { prepareTheme };
 
 // Per-state bookkeeping the picture needs but the sim doesn't keep: when the
-// play went dead, who went to the ground, and where the officials stand.
+// play went dead and who went to the ground.
 const scene = new WeakMap();
 function sceneFor(state, now, replay) {
   let sc = scene.get(state);
   if (!sc) {
-    sc = { deadAt: null, fallers: null, officials: null, los: null };
+    sc = { deadAt: null, fallers: null };
     scene.set(state, sc);
   }
   if (state.phase === "dead" && !replay) {
@@ -186,10 +185,6 @@ function sceneFor(state, now, replay) {
   } else if (state.phase !== "dead") {
     sc.deadAt = null;
     sc.fallers = null;
-  }
-  if (sc.los !== state.los || !sc.officials) {
-    sc.los = state.los;
-    sc.officials = officials(state);
   }
   return sc;
 }
@@ -213,14 +208,6 @@ function whoFalls(state) {
   if (r.by && state.byId[r.by]) out.add(r.by);
   else if (best) out.add(best.id);
   return out;
-}
-
-// The referee behind the offense and four officials on the sidelines.
-function officials(state) {
-  const los = state.los;
-  const rx = state.ballX > FIELD_WIDTH / 2 ? state.ballX - 6 : state.ballX + 6;
-  const mk = (id, x, y, facing) => ({ id, x, y, facing, vx: 0, vy: 0, num: 0, down: 0, pos: "REF", side: "R", status: "set" });
-  return [mk("r_ref", rx, los - 11.5, Math.PI / 2), mk("r_lj", -1.1, los, 0), mk("r_hl", FIELD_WIDTH + 1.1, los, Math.PI), mk("r_sj", -1.1, los + 19, 0.2), mk("r_fj", FIELD_WIDTH + 1.1, los + 21, Math.PI - 0.2)];
 }
 
 // Light directions for player shadows: one sun, or two stadium banks at night.
@@ -324,10 +311,6 @@ export function render(ctx, cam, state, view, W, H, now) {
   const wind = state.weather && state.weather.wind ? state.weather.wind : null;
   drawBackground(ctx, cam, state, view, theme, A, detail, now, W, H);
   if (A) drawWindBlown(ctx, cam, theme, now, wind);
-  if (state.phase === "presnap" && !view.replay) {
-    const dd = state.los + state.togo >= GOAL_OPP ? "Goal" : Math.max(1, Math.round(state.togo));
-    drawDownBox(ctx, cam, `${downLabel(state.down)} & ${dd}`, state.ballX > FIELD_WIDTH / 2 ? 8.5 : FIELD_WIDTH - 8.5, state.los - 2.2);
-  }
   const presnap = state.phase === "presnap";
   const aids = view.aids;
   const sc = sceneFor(state, now, view.replay);
@@ -409,9 +392,8 @@ export function render(ctx, cam, state, view, W, H, now) {
   }
 
 
-  // Players, officials and ball, far to near.
-  // The deep sideline officials sit out on the lowest quality.
-  const bodies = [...state.defense, ...state.offense, ...(detail >= 3 ? sc.officials.slice(0, 1) : sc.officials)];
+  // Players and ball, far to near.
+  const bodies = [...state.defense, ...state.offense];
   drawShadows(ctx, cam, vis ? bodies.filter((p) => p.side !== "D" || seen(vis.v, p.x, p.y) >= 0.2) : bodies, shadowsFor(theme), view.figScale);
   const all = bodies.map((p) => ({ p, d: P(cam, p.x, p.y) }));
   all.sort((a, b) => (b.d ? b.d.depth : 0) - (a.d ? a.d.depth : 0));
@@ -419,10 +401,6 @@ export function render(ctx, cam, state, view, W, H, now) {
   const sight = new Map();
   for (const { p, d } of all) {
     if (!d) continue;
-    if (p.side === "R") {
-      drawFigure(ctx, cam, p, OFFICIAL, info, now, { figScale: view.figScale });
-      continue;
-    }
     let hl = view.hoverId === p.id ? "rgba(255,255,255,0.9)" : null;
     let alpha = 1;
     if (vis && p.pos !== "OL" && p.pos !== "QB") {

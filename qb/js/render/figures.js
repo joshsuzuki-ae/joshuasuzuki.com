@@ -7,44 +7,12 @@ import { project } from "./camera.js";
 
 const SKIN = ["#8d5a3b", "#6b432c", "#a8754f", "#c69472", "#5a3826", "#e0b48f"];
 const anim = new WeakMap();
-const numberSprites = new Map();
 
 function hashId(id) {
   let h = 0;
   const s = String(id);
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return Math.abs(h);
-}
-
-// A jersey number baked once per color set, then mapped onto the torso.
-// New ones are limited per frame so a fresh roster doesn't stall a frame.
-let frameNow = 0;
-let spriteBudget = { t: -1, n: 0 };
-function numberSprite(num, uni) {
-  const key = `${num}|${uni.number}|${uni.outline}`;
-  let c = numberSprites.get(key);
-  if (c) return c;
-  if (spriteBudget.t !== frameNow) spriteBudget = { t: frameNow, n: 0 };
-  if (spriteBudget.n++ >= 3) return null;
-  c = document.createElement("canvas");
-  c.width = 72;
-  c.height = 60;
-  const g = c.getContext("2d");
-  g.font = "800 52px 'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', Arial, sans-serif";
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  g.lineJoin = "round";
-  const text = String(num);
-  const w = g.measureText(text).width;
-  const sx = Math.min(1, 64 / w);
-  g.setTransform(sx, 0, 0, 1, 36, 32);
-  g.lineWidth = 7;
-  g.strokeStyle = uni.outline;
-  g.strokeText(text, 0, 0);
-  g.fillStyle = uni.number;
-  g.fillText(text, 0, 0);
-  numberSprites.set(key, c);
-  return c;
 }
 
 // Convex hull of 2D points (monotone chain); small inputs only.
@@ -98,15 +66,6 @@ function addLimb(ctx, a, b, w) {
   const bx = b.x + dx * e;
   const by = b.y + dy * e;
   addPoly(ctx, [{ x: ax + nx, y: ay + ny }, { x: bx + nx, y: by + ny }, { x: bx - nx, y: by - ny }, { x: ax - nx, y: ay - ny }]);
-}
-
-function fillPoly(ctx, pts, color) {
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-  ctx.closePath();
-  ctx.fill();
 }
 
 function limb(ctx, a, b, color, w) {
@@ -282,7 +241,6 @@ function makeS(ox, oy, o, ex, ey, ez, camF) {
 // Draws one figure. `uni` is a uniform from teams.js. Returns the head and
 // foot screen points for labels, or null when off camera.
 export function drawFigure(ctx, cam, p, uni, ctxInfo, now, opts = {}) {
-  frameNow = now;
   const fs = opts.figScale || 1;
   const P = opts.project || ((x, y, z) => project(cam, x, y, z));
   const foot = P(p.x, p.y, 0);
@@ -323,15 +281,13 @@ export function drawFigure(ctx, cam, p, uni, ctxInfo, now, opts = {}) {
     return { head: { x: hd.x, y: hd.y - s * 0.2 }, foot, s };
   }
 
-  const head = paintBody(ctx, makeS(foot.x, foot.y, o, ex, ey, ez, camF), s, o, uni, p, camF);
+  const head = paintBody(ctx, makeS(foot.x, foot.y, o, ex, ey, ez, camF), s, o, uni, p);
   return { head, foot, s };
 }
 
 // Paints the body with `S` mapping body space to the target's pixels.
 // Returns the top of the helmet, for labels.
-function paintBody(ctx, S, s, o, uni, p, camF) {
-  const F = o.F;
-  const skin = SKIN[hashId(p.id) % SKIN.length];
+function paintBody(ctx, S, s, o, uni, p) {
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   const amp = o.amp;
@@ -367,211 +323,87 @@ function paintBody(ctx, S, s, o, uni, p, camF) {
   }
 
   const W = (k) => Math.max(1, s * k);
-  // Small figures skip the fine detail (shading, stripe, highlight, face).
-  const fine = s > 13;
-  // Same-color pieces share one fill: limbs are quads added to a path.
   const limbs = (list, ka, kb, w) => {
     for (const L of list) addLimb(ctx, L[ka], L[kb], w);
   };
-  const forearms = (list) => {
-    if (!list.length) return;
-    ctx.beginPath();
-    limbs(list, "elbow", "hand", W(0.085));
-    ctx.fillStyle = skin;
-    ctx.fill();
-    ctx.fillStyle = uni.jersey === "#F3F2EE" ? "#e6e4de" : uni.trim;
-    ctx.beginPath();
-    const r = W(0.055);
-    for (const A of list) {
-      ctx.moveTo(A.hand.x + r, A.hand.y);
-      ctx.arc(A.hand.x, A.hand.y, r, 0, Math.PI * 2);
-    }
-    ctx.fill();
-  };
-
-  legs.sort((a, b) => b.d - a.d);
-
   const lean = o.lean;
   const tz = o.shZ;
   const hz = o.hipZ;
   const pts = [];
   for (const df of [-0.13, 0.12]) {
-    pts.push(S(lean + df, -0.3, tz - 0.02), S(lean + df, 0.3, tz - 0.02), S(lean + df * 0.8, -0.29, tz - 0.14), S(lean + df * 0.8, 0.29, tz - 0.14));
+    pts.push(S(lean + df, -0.29, tz - 0.03), S(lean + df, 0.29, tz - 0.03), S(lean + df * 0.8, -0.27, tz - 0.15), S(lean + df * 0.8, 0.27, tz - 0.15));
     pts.push(S(lean * 0.3 + df * 0.9, -0.17, hz + 0.16), S(lean * 0.3 + df * 0.9, 0.17, hz + 0.16));
   }
-  const torsoD = S(lean * 0.6, 0, (tz + hz) / 2).d;
   const hips = [];
   for (const df of [-0.12, 0.1]) hips.push(S(lean * 0.2 + df, -0.17, hz + 0.18), S(lean * 0.2 + df, 0.17, hz + 0.18), S(df, -0.15, hz - 0.12), S(df, 0.15, hz - 0.12));
 
-  const behind = arms.filter((a) => a.d > torsoD + 0.02);
-  const front = arms.filter((a) => a.d <= torsoD + 0.02);
-
-  // Legs: hips and thighs in the pants color, shins in socks, cleats.
+  // Legs: hips and thighs in the pants color, lower legs in the socks.
   ctx.beginPath();
   addPoly(ctx, hull(hips));
   limbs(legs, "hip", "knee", W(0.17));
   ctx.fillStyle = uni.pants;
   ctx.fill();
   ctx.beginPath();
-  limbs(legs, "knee", "ankle", W(0.11));
+  limbs(legs, "knee", "ankle", W(0.12));
   ctx.fillStyle = uni.socks;
   ctx.fill();
-  ctx.strokeStyle = "#141414";
-  ctx.lineWidth = W(0.09);
+  // Torso and both arms in one jersey-colored shape.
   ctx.beginPath();
-  for (const L of legs) {
-    ctx.moveTo(L.ankle.x, L.ankle.y);
-    ctx.lineTo(L.toe.x, L.toe.y);
-  }
-  ctx.stroke();
-  // Forearms behind the body, then jersey (torso and sleeves), then the
-  // forearms in front.
-  forearms(behind);
-  const torso = hull(pts);
-  ctx.beginPath();
-  addPoly(ctx, torso);
+  addPoly(ctx, hull(pts));
   limbs(arms, "sh", "elbow", W(0.13));
+  limbs(arms, "elbow", "hand", W(0.11));
   ctx.fillStyle = uni.jersey;
   ctx.fill();
-  if (uni.stripes) {
-    // Officials' vertical stripes.
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(torso[0].x, torso[0].y);
-    for (let i = 1; i < torso.length; i++) ctx.lineTo(torso[i].x, torso[i].y);
-    ctx.closePath();
-    ctx.clip();
-    ctx.strokeStyle = "#111";
-    ctx.lineWidth = W(0.06);
-    ctx.beginPath();
-    for (let r = -0.3; r <= 0.31; r += 0.12) {
-      for (const df of [-0.14, 0.13]) {
-        const a = S(lean + df, r, tz + 0.05);
-        const b = S(lean * 0.3 + df, r * 0.6, hz + 0.1);
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-      }
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-  if (fine) {
-    // Shading on the side away from the light.
-    ctx.globalAlpha *= 0.18;
-    fillPoly(ctx, [S(lean - 0.13, 0.3, tz - 0.02), S(lean * 0.3, 0.17, hz + 0.16), S(lean * 0.3 + 0.1, 0.17, hz + 0.16), S(lean + 0.12, 0.3, tz - 0.02)], "#000");
-    ctx.globalAlpha /= 0.18;
-  }
 
-  // Number on the back (or chest) when that side faces the camera.
-  if (p.num && s > 9) {
-    const shM = S(lean, 0, tz);
-    const hpM = S(lean * 0.3, 0, hz + 0.1);
-    const up = [shM.x - hpM.x, shM.y - hpM.y];
-    // Back normal in world: away from the facing, tipped up by the lean.
-    const pitch = Math.atan2(lean - lean * 0.3, tz - hz - 0.1);
-    const nF = -Math.cos(pitch);
-    const nZ = Math.sin(pitch);
-    const nWy = nF * F[1];
-    const facing = nWy * camF[1] + nZ * camF[2];
-    if (Math.abs(facing) > 0.32) {
-      const back = facing < 0;
-      const off = back ? -0.135 : 0.13;
-      const c = S(lean * 0.62 + off, 0, hz + (tz - hz) * 0.56);
-      const r0 = S(lean * 0.62 + off, back ? 0.5 : -0.5, hz + (tz - hz) * 0.56);
-      const sprite = numberSprite(p.num, uni);
-      if (sprite) {
-        const xa = [(r0.x - c.x) * 0.56, (r0.y - c.y) * 0.56];
-        const ya = [-up[0] * 0.62, -up[1] * 0.62];
-        ctx.save();
-        ctx.transform(xa[0] / 36, xa[1] / 36, ya[0] / 30, ya[1] / 30, c.x, c.y);
-        ctx.drawImage(sprite, -36, -30);
-        ctx.restore();
-      }
-    }
-  }
-
-  forearms(front);
-
-  // Helmet: shell, highlight, center stripe and facemask.
+  // Helmet: shell with an outline and stripe, a dark facemask when the
+  // face is toward the camera.
   const hcF = lean * 1.08 + o.headF;
   const hcZ = tz + 0.27;
   const hc = S(hcF, 0, hcZ);
-  const hr = W(0.145);
-  const face = S(hcF + 0.12, 0, hcZ - 0.03);
-  const faceShows = face.d < hc.d - 0.02;
-  const mask = () => {
-    const a = S(hcF + 0.15, -0.09, hcZ - 0.02);
-    const b = S(hcF + 0.15, 0.09, hcZ - 0.02);
-    const c = S(hcF + 0.14, -0.08, hcZ - 0.08);
-    const d = S(hcF + 0.14, 0.08, hcZ - 0.08);
-    ctx.strokeStyle = uni.mask;
-    ctx.lineWidth = W(0.03);
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.moveTo(c.x, c.y);
-    ctx.lineTo(d.x, d.y);
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(c.x, c.y);
-    ctx.moveTo(b.x, b.y);
-    ctx.lineTo(d.x, d.y);
-    ctx.stroke();
-  };
+  const hr = W(0.17);
   if (uni.coach) {
-    ctx.fillStyle = skin;
+    // Sideline coaches wear caps.
+    ctx.fillStyle = SKIN[hashId(p.id) % SKIN.length];
     ctx.beginPath();
-    ctx.arc(hc.x, hc.y, hr * 0.85, 0, Math.PI * 2);
+    ctx.arc(hc.x, hc.y, hr * 0.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = uni.helmet;
     ctx.beginPath();
-    ctx.arc(hc.x, hc.y - hr * 0.15, hr * 0.9, Math.PI, 0);
+    ctx.arc(hc.x, hc.y - hr * 0.15, hr * 0.85, Math.PI, 0);
     ctx.fill();
-    const bill = S(hcF + 0.17, 0, hcZ + 0.01);
-    limb(ctx, { x: hc.x, y: hc.y - hr * 0.15 }, bill, uni.helmet, W(0.05));
-    ctx.strokeStyle = "#1a1a1a";
-    ctx.lineWidth = W(0.025);
-    ctx.beginPath();
-    ctx.arc(hc.x, hc.y, hr * 1.02, Math.PI * 1.1, Math.PI * 1.9);
-    ctx.stroke();
     return { x: hc.x, y: hc.y - hr * 1.3 };
   }
-  if (!faceShows && fine) mask();
   ctx.fillStyle = uni.helmet;
   ctx.beginPath();
   ctx.arc(hc.x, hc.y, hr, 0, Math.PI * 2);
   ctx.fill();
-  if (faceShows) {
-    ctx.fillStyle = fine ? "#2a1d16" : skin;
-    ctx.beginPath();
-    ctx.ellipse(face.x, face.y + hr * 0.12, hr * 0.5, hr * 0.45, 0, 0, Math.PI * 2);
-    ctx.fill();
-    if (fine) {
-      ctx.fillStyle = skin;
-      ctx.beginPath();
-      ctx.ellipse(face.x, face.y + hr * 0.18, hr * 0.36, hr * 0.32, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  if (!fine) {
-    if (faceShows) mask();
-    return { x: hc.x, y: hc.y - hr * 1.3 };
-  }
-  ctx.strokeStyle = uni.stripe;
-  ctx.lineWidth = W(0.032);
-  ctx.beginPath();
-  for (let i = 0; i <= 6; i++) {
-    const a = 0.35 + (i / 6) * (Math.PI - 0.5);
-    const q = S(hcF + Math.cos(a) * 0.14, 0, hcZ + Math.sin(a) * 0.14);
-    if (i) ctx.lineTo(q.x, q.y);
-    else ctx.moveTo(q.x, q.y);
-  }
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.lineWidth = Math.max(1, s * 0.022);
   ctx.stroke();
-  ctx.fillStyle = "rgba(255,255,255,0.32)";
+  const face = S(hcF + 0.13, 0, hcZ - 0.04);
+  if (face.d < hc.d - 0.02) {
+    ctx.fillStyle = uni.mask;
+    ctx.beginPath();
+    ctx.ellipse(face.x, face.y + hr * 0.15, hr * 0.55, hr * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (s > 7) {
+    ctx.strokeStyle = uni.stripe;
+    ctx.lineWidth = Math.max(1.5, s * 0.07);
+    ctx.beginPath();
+    for (let i = 0; i <= 6; i++) {
+      const a = 0.35 + (i / 6) * (Math.PI - 0.5);
+      const q = S(hcF + Math.cos(a) * 0.15, 0, hcZ + Math.sin(a) * 0.15);
+      if (i) ctx.lineTo(q.x, q.y);
+      else ctx.moveTo(q.x, q.y);
+    }
+    ctx.stroke();
+  }
+  // A glossy highlight: what makes a shell read as a helmet, not a head.
+  ctx.fillStyle = "rgba(255,255,255,0.6)";
   ctx.beginPath();
-  ctx.arc(hc.x - hr * 0.3, hc.y - hr * 0.35, hr * 0.32, 0, Math.PI * 2);
+  ctx.ellipse(hc.x - hr * 0.38, hc.y - hr * 0.42, hr * 0.3, hr * 0.2, -0.6, 0, Math.PI * 2);
   ctx.fill();
-  if (faceShows) mask();
-
   return { x: hc.x, y: hc.y - hr * 1.3 };
 }
 

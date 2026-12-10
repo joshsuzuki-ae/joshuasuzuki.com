@@ -1774,17 +1774,9 @@ function showSummary() {
 
 // ---------------------------------------------------------------- loop
 
-// In the huddle the camera sits low behind it, looking through it at the
-// defense; as the offense breaks it rises into the broadcast angle.
+// The huddle plays out in the same wide broadcast angle as the snap.
 function camGoal(state) {
-  const aspect = app.W / app.H;
-  const f = app.flow;
-  if (state === app.state && f && app.plan.huddle && state.phase === "presnap" && (f.stage === "call" || f.stage === "recall") && !f.lineReplay && app.cam.mode !== "all22") {
-    const c = huddleCenter(state);
-    const narrow = aspect < 1.1;
-    return { x: c.x, y: c.y - (narrow ? 11 : 9), z: narrow ? 4.6 : 3.4, lx: c.x, ly: c.y + 18, lz: 1.4, fov: narrow ? 66 : 54 };
-  }
-  return cameraGoal(app.cam, state, aspect, !!app.replay);
+  return cameraGoal(app.cam, state, app.W / app.H, !!app.replay);
 }
 
 function huddleCenter(state) {

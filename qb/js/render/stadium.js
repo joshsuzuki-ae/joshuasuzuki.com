@@ -111,14 +111,13 @@ function paintCrowd(theme, light, cheer, seed) {
       }
     }
   }
-  // Aisles between sections, and the tunnel mouths in the lower bowl.
-  g.fillStyle = mix(light.structure, "#ffffff", 0.12);
-  for (let x = 46; x < w; x += 96) {
-    g.fillRect(x, ROWS.upper[0], 4, ROWS.upper[1] - ROWS.upper[0]);
-    g.fillRect(x + 48, ROWS.lower[0], 4, ROWS.lower[1] - ROWS.lower[0]);
-  }
-  g.fillStyle = "#0c0d10";
-  for (let x = 20; x < w; x += 192) g.fillRect(x, ROWS.lower[0] + 22, 14, 12);
+  // A wash over the seats so the crowd reads as a soft mass of team color
+  // rather than speckle.
+  g.fillStyle = mix(home.primary, light.structure, 0.55);
+  g.globalAlpha = 0.6;
+  g.fillRect(0, ROWS.upper[0], w, ROWS.upper[1] - ROWS.upper[0]);
+  g.fillRect(0, ROWS.lower[0], w, ROWS.lower[1] - ROWS.lower[0]);
+  g.globalAlpha = 1;
   // Ribbon board: LED band in team color with the city.
   const [rb0, rb1] = ROWS.ribbon;
   g.fillStyle = "#0b0d12";
@@ -240,8 +239,8 @@ export function buildStadium(theme) {
   const people = [];
   const r = rand(77);
   for (const side of [-1, 1]) {
-    for (let i = 0; i < 34; i++) {
-      const coach = i < 4;
+    for (let i = 0; i < 14; i++) {
+      const coach = i < 2;
       const y = coach ? 40 + r() * 20 : 33 + r() * 34;
       const off = coach ? 2.8 + r() * 0.6 : 3.6 + r() * 4.2;
       people.push({ side, y, x: side < 0 ? -off : FIELD_WIDTH + off, kind: coach ? 3 : (r() * 3) | 0 });

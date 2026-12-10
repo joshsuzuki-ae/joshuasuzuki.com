@@ -179,19 +179,6 @@ export function buildTurf(theme, ppy) {
     g.globalAlpha = 1;
   }
 
-  // Midfield: a team-color disc with the city.
-  g.save();
-  g.translate(FIELD_WIDTH / 2, 50);
-  g.fillStyle = shade(home.secondary, -0.05);
-  g.beginPath();
-  g.arc(0, 0, 4.9, 0, Math.PI * 2);
-  g.fill();
-  g.fillStyle = home.primary;
-  g.beginPath();
-  g.arc(0, 0, 4.4, 0, Math.PI * 2);
-  g.fill();
-  fitText(g, home.label.toUpperCase(), 0, 0, 7.6, 1.6, "#ffffff", null);
-  g.restore();
 
   // Team areas between the 32s: a dark apron and the yellow coaching line.
   for (const side of [-1, 1]) {
@@ -367,20 +354,6 @@ function groundDigit(ctx, cam, ch, x, y, sizeYards, rot) {
   ctx.restore();
 }
 
-// Text flat on the turf; `rot` is the baseline direction in field coords.
-function groundText(ctx, cam, text, x, y, sizeYards, rot, scaleX = 1) {
-  const o = P(cam, x, y);
-  const bx = P(cam, x + Math.cos(rot), y + Math.sin(rot));
-  const up = rot + Math.PI / 2;
-  const ux = P(cam, x + Math.cos(up), y + Math.sin(up));
-  if (!o || !bx || !ux) return;
-  const k = sizeYards / 20;
-  ctx.save();
-  ctx.transform((bx.x - o.x) * k * scaleX, (bx.y - o.y) * k * scaleX, -(ux.x - o.x) * k, -(ux.y - o.y) * k, o.x, o.y);
-  ctx.fillText(text, 0, 0);
-  ctx.restore();
-}
-
 // Yard lines, hashes, sideline marks, numbers with direction arrows, the
 // try line, and goal and end lines: NFL dimensions. One path for the lines.
 // `light` drops the sideline ticks and far hashes, for a moving camera on
@@ -473,39 +446,4 @@ export function drawVirtualLines(ctx, cam, los, ltg) {
     ctx.fillStyle = "rgba(255,226,20,0.96)";
     ctx.fill();
   }
-}
-
-// The broadcast's down-and-distance box painted on the turf at the line.
-export function drawDownBox(ctx, cam, text, x, y) {
-  const a = P(cam, x - 3.2, y - 0.9);
-  const b = P(cam, x + 3.2, y - 0.9);
-  const c = P(cam, x + 3.2, y + 0.9);
-  const d = P(cam, x - 3.2, y + 0.9);
-  if (!a || !b || !c || !d) return;
-  ctx.fillStyle = "rgba(10,16,30,0.62)";
-  ctx.beginPath();
-  ctx.moveTo(a.x, a.y);
-  ctx.lineTo(b.x, b.y);
-  ctx.lineTo(c.x, c.y);
-  ctx.lineTo(d.x, d.y);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = "rgba(255,221,0,0.95)";
-  ctx.beginPath();
-  const e = P(cam, x - 3.2, y + 0.9);
-  const f = P(cam, x - 2.9, y + 0.9);
-  const g = P(cam, x - 2.9, y - 0.9);
-  if (e && f && g) {
-    ctx.moveTo(e.x, e.y);
-    ctx.lineTo(f.x, f.y);
-    ctx.lineTo(g.x, g.y);
-    ctx.lineTo(a.x, a.y);
-    ctx.closePath();
-    ctx.fill();
-  }
-  ctx.font = "800 20px system-ui, -apple-system, 'Segoe UI', sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#ffffff";
-  groundText(ctx, cam, text, x + 0.15, y, 1.25, 0, 1);
 }
