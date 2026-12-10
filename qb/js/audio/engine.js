@@ -1,0 +1,478 @@
+// QB1 game audio: the coach on the helmet radio, the QB at the line, the
+// crowd and the field. Clips are pre-rendered (scripts/qb-audio/) into four
+// MP3 sprites described by qb/audio/manifest.json.
+//
+// Nothing here blocks the main thread during play: decoding happens off
+// thread in decodeAudioData, and everything after that is scheduled on the
+// Web Audio clock (crowd swells are gain automation, not timers).
+//
+// Call load() once the menu is up; until a sprite has decoded, the sounds in
+// it are skipped (callDuration still answers, from the manifest or an
+// estimate).
+import { BARK_CLIPS, DUMMY_IDS, FIRST_HUT_IDS, HARD_COUNT_IDS, callParts, qbIds } from "./lexicon.js";
+import { crowdReaction, crowdTarget, estimateCallDuration, planCall, RADIO } from "./plan.js";
+
+const SPRITE_ORDER = ["sfx", "coach", "qb", "crowd"];
+const BED_LAYERS = ["murmur", "roar", "chant"];
+const LEVELS = { master: 0.9, radio: 1.0, voice: 0.95, crowd: 0.72, sfx: 0.8 };
+const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
+const BARKS = new Map(Object.entries(BARK_CLIPS).map(([text, id]) => [norm(text), id]));
+
+export function createGameAudio({ base = "/qb/audio/" } = {}) {
+  let ctx = null;
+  let manifest = null;
+  let loading = null;
+  let enabled = true;
+  const buffers = {}; // sprite -> { buf, shift }
+  const bus = {};
+  const beds = {}; // layer -> gain node
+  let situation = {};
+  let swellTimer = 0;
+  let call = null; // the radio call in progress
+  let rng = Math.random;
+
+  function ensureCtx() {
+    if (ctx) return ctx;
+    const AC = typeof window !== "undefined" && (window.AudioContext || window.webkitAudioContext);
+    if (!AC) return null;
+    ctx = new AC();
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.15;
+    limiter.connect(ctx.destination);
+    bus.master = gain(LEVELS.master, limiter);
+    bus.radio = gain(LEVELS.radio, bus.master);
+    bus.voice = gain(LEVELS.voice, bus.master);
+    bus.sfx = gain(LEVELS.sfx, bus.master);
+    // The crowd runs through the "helmet": muffled and ducked while the coach
+    // is in the QB's ear.
+    bus.helmet = ctx.createBiquadFilter();
+    bus.helmet.type = "lowpass";
+    bus.helmet.frequency.value = 18000;
+    bus.helmet.connect(bus.master);
+    bus.crowd = gain(LEVELS.crowd, bus.helmet);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        if (!ctx || !enabled) return;
+        if (document.hidden) ctx.suspend();
+        else ctx.resume();
+      });
+    }
+    return ctx;
+  }
+
+  function gain(v, to) {
+    const g = ctx.createGain();
+    g.gain.value = v;
+    if (to) g.connect(to);
+    return g;
+  }
+
+  function decode(arrayBuffer) {
+    return new Promise((resolve, reject) => {
+      const p = ctx.decodeAudioData(arrayBuffer, resolve, reject);
+      if (p && p.then) p.then(resolve, reject);
+    });
+  }
+
+  // Some MP3 decoders trim the encoder delay and some don't: find the marker
+  // burst and shift every offset by the difference.
+  function markerShift(buf, marker) {
+    const d = buf.getChannelData(0);
+    const end = Math.min(d.length, Math.floor(buf.sampleRate * 0.6));
+    for (let i = 0; i < end; i++) if (Math.abs(d[i]) > 0.25) return i / buf.sampleRate - marker;
+    return 0;
+  }
+
+  function load() {
+    if (loading) return loading;
+    if (!ensureCtx()) return (loading = Promise.resolve(false));
+    loading = (async () => {
+      const res = await fetch(base + "manifest.json");
+      manifest = await res.json();
+      // Fetch in priority order; decodes overlap the next download.
+      const pending = [];
+      for (const name of SPRITE_ORDER) pending.push(await fetchAndDecode(name));
+      await Promise.all(pending);
+      return true;
+    })().catch((err) => {
+      console.warn("QB1 audio:", err);
+      return false;
+    });
+    return loading;
+  }
+
+  async function fetchAndDecode(name) {
+    try {
+      const meta = manifest.sprites[name];
+      const res = await fetch(base + meta.url);
+      if (!res.ok) throw new Error(`${meta.url}: ${res.status}`);
+      const ab = await res.arrayBuffer();
+      return decode(ab).then((buf) => {
+        buffers[name] = { buf, shift: markerShift(buf, meta.marker) };
+        if (name === "crowd") startBeds();
+      });
+    } catch (err) {
+      console.warn("QB1 audio:", err);
+      return null;
+    }
+  }
+
+  const clip = (id) => manifest && manifest.clips[id];
+  const hasClip = (id) => !!clip(id);
+  const clipDur = (id) => (clip(id) ? clip(id).d : 0);
+  const ready = (id) => {
+    const c = clip(id);
+    return !!(c && buffers[c.sprite] && ctx);
+  };
+
+  // Play one clip at `when` (ctx time) into `dest`. Returns the source node.
+  function play(id, { when = 0, dest = bus.sfx, gainValue = 1, rate = 1, pan = 0 } = {}) {
+    if (!enabled || !ready(id)) return null;
+    const c = clip(id);
+    const { buf, shift } = buffers[c.sprite];
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    let out = src;
+    if (gainValue !== 1) out = out.connect(gain(gainValue));
+    if (pan && ctx.createStereoPanner) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = pan;
+      out = out.connect(p);
+    }
+    out.connect(dest);
+    const t = Math.max(when, ctx.currentTime);
+    src.start(t, c.s + shift, c.d);
+    return src;
+  }
+
+  // ---------- crowd ----------
+
+  function startBeds() {
+    if (beds.murmur || !buffers.crowd) return;
+    const { buf, shift } = buffers.crowd;
+    for (const layer of BED_LAYERS) {
+      const c = clip(`bed.${layer}`);
+      const g = gain(0, bus.crowd);
+      beds[layer] = g;
+      // Two copies, offset in time and panned apart: a wide bowl from mono.
+      for (const [pan, frac] of [[-0.65, 0], [0.65, 0.5]]) {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.loopStart = c.s + shift;
+        src.loopEnd = c.s + shift + c.d;
+        let out = src;
+        if (ctx.createStereoPanner) {
+          const p = ctx.createStereoPanner();
+          p.pan.value = pan;
+          out = src.connect(p);
+        }
+        out.connect(g);
+        src.start(ctx.currentTime, c.s + shift + c.d * frac);
+      }
+    }
+    applyCrowd(2);
+  }
+
+  function rampLayer(layer, v, seconds) {
+    const g = beds[layer];
+    if (!g) return;
+    const now = ctx.currentTime;
+    g.gain.cancelScheduledValues(now);
+    g.gain.setValueAtTime(g.gain.value, now);
+    g.gain.setTargetAtTime(v, now, Math.max(0.02, seconds / 3));
+  }
+
+  function applyCrowd(seconds = 1.2, override) {
+    if (!ctx || !beds.murmur) return;
+    const t = override || crowdTarget(situation);
+    rampLayer("murmur", t.murmur, seconds);
+    rampLayer("roar", t.roar, seconds);
+    rampLayer("chant", t.chant, seconds);
+  }
+
+  function setSituation(s) {
+    situation = { ...situation, ...s };
+    applyCrowd(situation.phase === "line" ? 0.8 : 1.5);
+  }
+
+  function react(kind, extra = {}) {
+    if (!ctx) return;
+    const s = { ...situation, ...extra };
+    const r = crowdReaction(kind, s);
+    const now = ctx.currentTime;
+    for (const shot of r.shots) play(shot.clip, { when: now + shot.delay, dest: bus.crowd, gainValue: shot.gain });
+    if (r.swell) {
+      const base = crowdTarget({ ...s, phase: "dead" });
+      applyCrowd(0.25, { murmur: base.murmur, roar: Math.max(base.roar, r.swell), chant: 0 });
+      clearTimeout(swellTimer);
+      // Timer only schedules the settle-back ramp; no audio work runs in it.
+      swellTimer = setTimeout(() => applyCrowd(3), 1800 + r.swell * 1500);
+    }
+  }
+
+  // ---------- coach on the radio ----------
+
+  function radioDuck(on, at) {
+    if (!ctx) return;
+    const f = bus.helmet.frequency;
+    const g = bus.crowd.gain;
+    f.cancelScheduledValues(at);
+    g.cancelScheduledValues(at);
+    f.setTargetAtTime(on ? 900 : 18000, at, on ? 0.05 : 0.15);
+    g.setTargetAtTime(on ? LEVELS.crowd * 0.45 : LEVELS.crowd, at, on ? 0.05 : 0.2);
+  }
+
+  // The pause jitter is a hash of the call, so callDuration() and playCall()
+  // always agree for the same call and situation.
+  function jitterFor(c, opts) {
+    const key = `${callParts(c).join("|")}|${opts.down || ""}|${opts.togo || ""}`;
+    let h = 2166136261;
+    for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+    return () => {
+      h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0;
+      return h / 4294967296;
+    };
+  }
+
+  function callDuration(c, opts = {}) {
+    if (!manifest) return estimateCallDuration(c, opts);
+    return planCall(c, { has: hasClip, dur: clipDur }, opts, jitterFor(c, opts)).duration;
+  }
+
+  // Reads the call over the helmet radio. Returns { duration, missing, ended,
+  // cut() } right away; `ended` resolves "done", "cut" or "stopped".
+  //   opts: { down, togo, goal, cutoffAfter } (cutoffAfter: seconds into the
+  //   call when the radio cuts out, e.g. when the play clock hits 15)
+  function playCall(c, opts = {}) {
+    stopCall("stopped");
+    if (!manifest) {
+      const duration = estimateCallDuration(c, opts);
+      return { duration, missing: [], played: false, ended: Promise.resolve("skipped"), cut() {} };
+    }
+    const plan = planCall(c, { has: hasClip, dur: clipDur }, opts, jitterFor(c, opts));
+    const playing = enabled && ctx && buffers.coach && buffers.sfx;
+    let resolve;
+    const ended = new Promise((r) => (resolve = r));
+    const handle = { duration: plan.duration, missing: plan.missing, played: !!playing, ended, cut: () => cutRadio() };
+    if (!playing) {
+      resolve("skipped");
+      return handle;
+    }
+    const t0 = ctx.currentTime + 0.03;
+    const sources = [];
+    radioDuck(true, t0);
+    sources.push(play("radio.open", { when: t0, dest: bus.radio }));
+    const st = staticLoop(t0 + 0.05);
+    for (const seg of plan.segments) sources.push(play(seg.id, { when: t0 + seg.at, dest: bus.radio }));
+    sources.push(play("radio.close", { when: t0 + plan.closeAt, dest: bus.radio }));
+    if (st) st.src.stop(t0 + plan.closeAt + 0.04);
+    radioDuck(false, t0 + plan.duration);
+    call = { sources, st, t0, resolve, timer: null, cutTimer: null };
+    call.timer = setTimeout(() => finishCall("done"), plan.duration * 1000 + 30);
+    if (opts.cutoffAfter != null && opts.cutoffAfter < plan.duration) {
+      call.cutTimer = setTimeout(() => cutRadio(), Math.max(0, opts.cutoffAfter) * 1000);
+    }
+    return handle;
+  }
+
+  function staticLoop(when) {
+    const c = clip("radio.static");
+    if (!c || !buffers.sfx) return null;
+    const { buf, shift } = buffers.sfx;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.loopStart = c.s + shift;
+    src.loopEnd = c.s + shift + c.d;
+    const g = gain(0.55);
+    src.connect(g).connect(bus.radio);
+    src.start(when, c.s + shift + Math.random() * c.d);
+    return { src, g };
+  }
+
+  function finishCall(how) {
+    if (!call) return;
+    clearTimeout(call.timer);
+    clearTimeout(call.cutTimer);
+    const r = call.resolve;
+    call = null;
+    r(how);
+  }
+
+  function stopCall(how) {
+    if (!call) return;
+    const now = ctx.currentTime;
+    for (const s of call.sources) if (s) try { s.stop(now); } catch {}
+    if (call.st) try { call.st.src.stop(now); } catch {}
+    radioDuck(false, now);
+    finishCall(how);
+  }
+
+  // The 15-second cutoff: the coach drops out mid-word with a squelch.
+  function cutRadio() {
+    if (!call || !ctx) return false;
+    const now = ctx.currentTime;
+    for (const s of call.sources) if (s) try { s.stop(now + 0.005); } catch {}
+    if (call.st) try { call.st.src.stop(now + 0.32); } catch {}
+    play("radio.cut", { when: now, dest: bus.radio });
+    radioDuck(false, now + 0.3);
+    finishCall("cut");
+    return true;
+  }
+
+  // ---------- QB at the line ----------
+
+  function say(id, when) {
+    if (!ready(id)) return 0;
+    play(id, { when: when ?? ctx.currentTime, dest: bus.voice });
+    return clipDur(id);
+  }
+
+  function sayChain(ids) {
+    if (!ctx) return 0;
+    let t = ctx.currentTime;
+    let total = 0;
+    for (const id of ids) {
+      const d = say(id, t);
+      t += d + 0.06;
+      total += d + 0.06;
+    }
+    return total;
+  }
+
+  const pick = (list) => list[Math.floor(rng() * list.length)];
+
+  const qb = {
+    mike: (num) => say(hasClip(qbIds.mike(num)) ? qbIds.mike(num) : qbIds.mike(54)),
+    slide: (dir) => say(qbIds.slide(dir)),
+    // Kill or check to a concept by name ("Four Verts", "Dagger-Stick", ...).
+    kill: (name) => sayChain(qbIds.kill(name).filter(hasClip)),
+    check: (name) => sayChain(qbIds.check(name).filter(hasClip)),
+    maxProtect: (on) => say(qbIds.maxProtect(on)),
+    dummy: (text) => say((text && BARKS.get(norm(text))) || pick(DUMMY_IDS)),
+    hardCount: (text) => say((text && BARKS.get(norm(text))) || pick(HARD_COUNT_IDS)),
+    // Each hut. The first one on the count gets the full cadence.
+    hut: ({ first = false } = {}) => say(first ? pick(FIRST_HUT_IDS) : pick(["q.hut", "q.hut.2", "q.hut.3"])),
+    set: () => say("q.set"),
+    breakHuddle: (count) => {
+      const d = say(qbIds.breakHuddle(count));
+      if (d) play("sfx.teamclap", { when: ctx.currentTime + d - 0.05 });
+      return d;
+    },
+    spike: () => say("q.spike"),
+    // Any engine bark string; returns 0 when it isn't something he says.
+    bark: (text) => {
+      const id = BARKS.get(norm(text));
+      if (id) return say(id);
+      const m = /(\d+)\s*(?:is|'s) the mike/i.exec(String(text));
+      return m ? qb.mike(+m[1]) : 0;
+    },
+  };
+
+  // ---------- field ----------
+
+  const SFX = {
+    whistle: "sfx.whistle",
+    whistleShort: "sfx.whistle.short",
+    snap: "sfx.snap",
+    throw: "sfx.throw",
+    catch: "sfx.catch",
+    hit: () => pick(["sfx.pads.1", "sfx.pads.2", "sfx.pads.3"]),
+    sack: "sfx.sack",
+    lineClash: "sfx.lineclash",
+    bounce: "sfx.bounce",
+    teamClap: "sfx.teamclap",
+  };
+
+  function sfx(name, { gainValue = 1, delay = 0 } = {}) {
+    if (name === "tick") return tick();
+    const id = typeof SFX[name] === "function" ? SFX[name]() : SFX[name];
+    if (!id || !ctx) return 0;
+    play(id, { when: ctx.currentTime + delay, gainValue, rate: name === "hit" ? 0.92 + rng() * 0.16 : 1 });
+    return clipDur(id);
+  }
+
+  // The rhythm-bar beat: a UI cue, synthesized.
+  function tick() {
+    if (!enabled || !ctx) return 0;
+    const o = ctx.createOscillator();
+    o.type = "square";
+    o.frequency.value = 900;
+    const g = gain(0.0001, bus.sfx);
+    const t = ctx.currentTime;
+    g.gain.exponentialRampToValueAtTime(0.05, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    o.connect(g);
+    o.start(t);
+    o.stop(t + 0.07);
+    return 0.05;
+  }
+
+  return {
+    load,
+    get loaded() {
+      return SPRITE_ORDER.filter((n) => buffers[n]);
+    },
+    get enabled() {
+      return enabled;
+    },
+    unlock() {
+      if (!enabled || !ensureCtx() || ctx.state === "running") return;
+      ctx.resume();
+      // Older iOS only unlocks after a sound starts inside the gesture.
+      const b = ctx.createBuffer(1, 1, 22050);
+      const s = ctx.createBufferSource();
+      s.buffer = b;
+      s.connect(ctx.destination);
+      s.start(0);
+    },
+    setEnabled(on) {
+      enabled = !!on;
+      if (!ctx) return;
+      if (!enabled) {
+        stopCall("stopped");
+        ctx.suspend();
+      } else ctx.resume();
+    },
+    setVolume(levels) {
+      for (const [k, v] of Object.entries(levels)) {
+        if (!(k in LEVELS)) continue;
+        LEVELS[k] = v;
+        if (bus[k]) bus[k].gain.value = v;
+      }
+    },
+    // Coach
+    callDuration,
+    playCall,
+    cutRadio,
+    get calling() {
+      return !!call;
+    },
+    RADIO,
+    // QB
+    qb,
+    // Crowd
+    setSituation,
+    react,
+    // Field
+    sfx,
+    // For tests and the demo page.
+    _seed(fn) {
+      rng = fn;
+    },
+    get context() {
+      return ctx;
+    },
+    get bus() {
+      return bus;
+    },
+    hasClip,
+    clipDuration: clipDur,
+  };
+}
