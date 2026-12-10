@@ -23,10 +23,11 @@ How clips are made:
   per-character timestamps (with_timestamps). Lines that end a call ("On two,
   on two.") are read on their own. Hotter tiers read faster, louder and with
   exclamations: urgent and clipped on the headset.
-- QB lines are one request each, shouted over a loud stadium: every phrase in
-  <loud>, a [breath] between phrases, then <higher-pitch>, <build-intensity>
-  and <fast> as the tier rises. An [inhale] lead-in keeps the first word clean;
-  the cut starts at the first spoken character.
+- QB lines are a short, firm cadence bark (Sirius, picked from the third
+  audition), read in batches the same way and cut apart: clipped with periods
+  under one <emphasis> for tier 0, exclaimed and a little faster for tier 1,
+  plus <loud> for tier 2. build.py trims them tight and gives them a light
+  sideline field-mic tone.
 Stock voices only: no custom or cloned voices.
 """
 import argparse
@@ -52,11 +53,13 @@ SR = 24000
 # Project store); --audition renders the tiers for every candidate.
 VOICES = {
     "coach": {"voice": "atlas", "alternates": ["perseus", "zagan"]},
-    "qb": {"voice": "castor", "alternates": ["zenith", "helix"]},
+    "qb": {"voice": "sirius", "alternates": ["rex", "castor"]},
 }
 # Speed per tier (the API allows 0.7 to 1.5). The coach has no tier 2: the
 # hard count and the last-second snap are the QB's.
-SPEED = {"coach": {0: 1.25, 1: 1.35}, "qb": {0: 1.15, 1: 1.22, 2: 1.3}}
+SPEED = {"coach": {0: 1.25, 1: 1.35}, "qb": {0: 1.05, 1: 1.12, 2: 1.15}}
+QB_TAGS = {0: ("emphasis",), 1: ("emphasis",), 2: ("loud", "emphasis")}
+QB_BATCH = 12  # QB lines per request
 # Tier 2 is only ever played on the snap: hard counts, the cadence and huts.
 MAX_LINES = re.compile(r"q\.(hard\.|cadence\.|hut|set)")
 BATCH = 24  # coach words per request
@@ -99,20 +102,18 @@ def coach_line(text, tier):
     return wrap(text, "loud", "emphasis") if tier == 0 else wrap(exclaim(text), "loud", "emphasis")
 
 
+def qb_line(p, tier=0):
+    """A QB line as a cadence bark: clipped with periods for tier 0, exclaimed
+    for the hotter tiers. Tags are added by qb_markup or the batch."""
+    text = p["say"] if p.get("say") else p["text"]
+    text = re.sub(r"\b[A-Z]{2,}\b", lambda m: m.group().capitalize(), text)  # "HUT!" is still just "Hut!"
+    if tier == 0:
+        return re.sub(r"(?<!\.)!", ".", text)
+    return exclaim(text)
+
+
 def qb_markup(p, tier=0):
-    """Speech tags for a QB line: a shout over the crowd, hotter by tier. Lines
-    cut out of a carrier sentence (`say`) keep their text as written."""
-    if p.get("say"):
-        return f"[inhale] {wrap(p['pre'] + p['say'] + p['post'], 'loud', 'emphasis')}"
-    text = p["text"]
-    if tier >= 1:
-        text = exclaim(text)
-    if tier == 2:
-        # The last word is the snap: "HUT!", "BREAK!".
-        text = re.sub(r"(?<![\w-])(\w+)([!.?]*)$", lambda m: m.group(1).upper() + (m.group(2) or "!"), text)
-    tags = {0: ("loud", "emphasis"), 1: ("loud", "higher-pitch", "emphasis"), 2: ("loud", "build-intensity", "higher-pitch", "fast")}[tier]
-    phrases = [s for s in SENTENCE.split(text) if s]
-    return "[inhale] " + " [breath] ".join(wrap(s, *tags) for s in phrases)
+    return wrap(qb_line(p, tier), *QB_TAGS[tier])
 
 
 def plan_requests(phrases, tiers=(0,), voices=None):
@@ -143,10 +144,11 @@ def plan_requests(phrases, tiers=(0,), voices=None):
                 continue
             reqs.append({**c, "text": coach_line(p["text"], tier), "items": [{"id": tier_id(p["id"], tier), "say": None}]})
     for tier in [t for t in tiers if t in SPEED["qb"]]:
-        for p in phrases:
-            if p["voice"] == "qb" and (tier < 2 or MAX_LINES.match(p["id"])):
-                say = p["say"] if p.get("say") else None
-                reqs.append({"voice": voices["qb"], "speed": SPEED["qb"][tier], "tier": tier, "text": qb_markup(p, tier), "items": [{"id": tier_id(p["id"], tier), "say": say}]})
+        lines = [p for p in phrases if p["voice"] == "qb" and (tier < 2 or MAX_LINES.match(p["id"]))]
+        for k in range(0, len(lines), QB_BATCH):
+            chunk = lines[k:k + QB_BATCH]
+            says = [qb_line(p, tier) for p in chunk]
+            reqs.append({"voice": voices["qb"], "speed": SPEED["qb"][tier], "tier": tier, "text": wrap(" [pause] ".join(says), *QB_TAGS[tier]), "items": [{"id": tier_id(p["id"], tier), "say": s} for p, s in zip(chunk, says)]})
     return reqs
 
 

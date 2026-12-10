@@ -31,7 +31,7 @@ test("sprites exist, match the manifest and stay small", () => {
     else late += meta.bytes;
   }
   assert.ok(first < 1.7 * MB, `first-load audio grew to ${(first / MB).toFixed(2)} MB`);
-  assert.ok(late < 1.3 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
+  assert.ok(late < 1.1 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
   for (const [id, c] of Object.entries(manifest.clips)) {
     assert.ok(manifest.sprites[c.sprite], `${id}: unknown sprite`);
     assert.ok(c.d > 0 && c.s > 0, `${id}: bad offsets`);
@@ -110,10 +110,11 @@ test("call plan: duration covers every word, pauses and the squelch", () => {
   assert.equal(same.duration, plan.duration);
 });
 
-test("every coach clip has a hot-tier take", () => {
-  const coach = Object.keys(manifest.clips).filter((id) => id.startsWith("c.") && !id.includes("@"));
-  assert.ok(coach.length > 500);
-  for (const id of coach) assert.ok(has(`${id}@1`), `${id}@1`);
+test("every voice clip has a hot-tier take, and the snap lines a max one", () => {
+  const base = Object.keys(manifest.clips).filter((id) => /^[cq]\./.test(id) && !id.includes("@"));
+  assert.ok(base.length > 600);
+  for (const id of base) assert.ok(has(`${id}@1`), `${id}@1`);
+  for (const id of [...HARD_COUNT_IDS, ...FIRST_HUT_IDS, "q.hut", "q.hut.2", "q.hut.3", "q.set"]) assert.ok(has(`${id}@2`), `${id}@2`);
 });
 
 test("intensity tier by situation: early downs normal, big downs hot, the snap max", () => {

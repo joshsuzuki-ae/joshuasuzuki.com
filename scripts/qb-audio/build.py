@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Process the rendered voices, build the crowd and the effects, and pack
-everything into four MP3 sprites plus qb/audio/manifest.json.
+everything into MP3 sprites plus qb/audio/manifest.json.
 
     python3 scripts/qb-audio/build.py WORK
 
@@ -12,6 +12,8 @@ Sprites (all mono MP3, which Chrome, Safari and iOS decode):
   coach.mp3   the coach's radio calls, 16 kHz 16 kbps (the radio band ends at 3.4 kHz)
   qb.mp3      the QB at the line, 16 kHz 24 kbps
   crowd.mp3   crowd beds (loops), chant and reactions
+  coach-hot.mp3, qb-hot.mp3   the voices' hotter intensity tiers ("<id>@1",
+              "<id>@2"), which the engine loads after the four above
 
 Each sprite starts with a 15 ms 1 kHz burst at MARKER seconds. Some MP3 decoders trim the
 encoder delay and some don't; the runtime finds the click and shifts every
@@ -192,10 +194,10 @@ def qb_shout(x, sr_in, sr, speedup=1.06):
     return norm_rms(trim_tail(x, sr), -14)
 
 
-def qb_field(x, sr_in, sr):
+def qb_field(x, sr_in, sr, level=-14):
     """Cadence calls on a sideline field mic: tight trims, an even level, a
     little presence and air, no stadium slap."""
-    x = trim(resample(x, sr_in, sr), sr)
+    x = tighten(trim(resample(x, sr_in, sr), sr), sr)
     x = bp(x, sr, lo=160, order=2)
     x = bp(x, sr, hi=7000, order=4)
     x = peak_eq(x, sr, 3500, 3, q=0.8)
@@ -203,7 +205,34 @@ def qb_field(x, sr_in, sr):
     x = norm_rms(x, -20, ceiling=1.0)
     x = compress(x, sr, thresh_db=-24, ratio=4, attack=0.003, release=0.06)
     x = wet(x, sr, 0.06, t60=0.5, damp=4000, early=False)
-    return norm_rms(trim(x, sr), -14)
+    return norm_rms(trim(x, sr), level)
+
+
+def tighten(x, sr, max_gap=0.15, floor_db=-35):
+    """Shorten the pauses inside a call ("Kill! ... Kill!") to max_gap, so
+    the cadence stays tight and even."""
+    hop = int(0.01 * sr)
+    env = np.array([np.sqrt(np.mean(x[i:i + hop] ** 2)) for i in range(0, len(x) - hop + 1, hop)])
+    if not len(env):
+        return x
+    quiet = env < env.max() * 10 ** (floor_db / 20)
+    keep, i, n = [], 0, len(quiet)
+    while i < n:
+        j = i
+        while j < n and quiet[j] == quiet[i]:
+            j += 1
+        if quiet[i] and i > 0 and j < n and (j - i) * hop > max_gap * sr:
+            # Keep the edges of the pause and drop its middle, crossfaded.
+            half = int(max_gap * sr / 2)
+            a, b = i * hop + half, j * hop - half
+            keep.append(slice(i * hop, a))
+            i0 = b
+        else:
+            i0 = i * hop
+        keep.append(slice(i0, j * hop))
+        i = j
+    keep.append(slice(n * hop, len(x)))
+    return np.concatenate([x[s] for s in keep])
 
 
 def trim(x, sr, floor_db=-40):
@@ -587,9 +616,12 @@ def main():
             x, sr_in = sf.read(path)
             if p["voice"] == "coach":
                 (coach_hot if "@" in cid else coach)[cid] = coach_radio(x, sr_in, 16000)
+            elif grok:
+                # The hotter tiers sit a little louder on the same even level.
+                level = {"": -14, "1": -13.5, "2": -12.5}[cid.partition("@")[2]]
+                (qb_hot if "@" in cid else qb)[cid] = qb_field(x, sr_in, 16000, level)
             else:
-                # Grok lines already carry the urgency in their speech tags.
-                (qb_hot if "@" in cid else qb)[cid] = qb_shout(x, sr_in, 16000, speedup=1.0 if grok else 1.06)
+                qb[cid] = qb_shout(x, sr_in, 16000)
     add("coach", coach, 16000, "16k")
     add("qb", qb, 16000, "24k")
     if not only or "crowd" in only:
