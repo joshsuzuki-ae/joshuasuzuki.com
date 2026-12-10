@@ -93,9 +93,18 @@ export function createSnap(setup) {
     d.x = d.show.x;
     d.y = d.show.y;
   }
-  state.call = buildCall({ formation: setup.formation, dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: state.motionMan ? state.byId[state.motionMan].label : null });
+  // Cadence: the snap count is part of the call. Loud road games go silent.
+  state.silent = knobs.crowdNoise >= 0.7 && rng.chance(0.5);
+  state.snapCount = state.silent ? 1 : rng.chance(0.6) ? 1 : 2;
+  state.huts = 0;
+  rebuildCall(state);
   predictProtection(state);
   return state;
+}
+
+function rebuildCall(state) {
+  const mm = state.motionMan ? state.byId[state.motionMan] : null;
+  state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? mm.label : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed });
 }
 
 function jitter(p, rng) {
@@ -144,10 +153,10 @@ function applyConcept(state, conceptKey) {
   const byRole = {};
   for (const p of state.offense) if (p.role && p.role !== "ol" && p.role !== "qb") byRole[p.role] = p;
   state.byRole = byRole;
-  c.reads.forEach((role, i) => {
+  for (const role of c.reads) {
     const p = byRole[role];
-    if (p && routeMap[role] !== "block") state.reads.push({ id: p.id, n: i + 1, role });
-  });
+    if (p && routeMap[role] !== "block") state.reads.push({ id: p.id, n: state.reads.length + 1, role });
+  }
   for (const p of Object.values(byRole)) {
     const key = state.hotRoutes[p.id] || routeMap[p.role] || "checkdown";
     p.routeKey = key;
@@ -186,6 +195,27 @@ function presnapCommand(state, cmd) {
     case "snap":
       snap(state);
       return true;
+    case "hut": {
+      // Each Space is a "hut". The ball comes on the called count.
+      state.huts += 1;
+      if (state.huts >= state.snapCount) {
+        snap(state);
+        return true;
+      }
+      log(state, "bark", "Hut!");
+      state.playClock -= 0.5;
+      if (state.rng.chance(state.knobs.crowdNoise * 0.03 + (state.down === 3 ? 0.01 : 0))) {
+        state.result = { kind: "falseStart", yards: -5, note: "False start on the first hut. The line has to trust the count." };
+        state.phase = "dead";
+        return true;
+      }
+      if (state.rng.chance(0.05 * (COVERAGES[state.coverageKey].pressure ? 1.5 : 1))) {
+        state.result = { kind: "offside", yards: 5, note: "They jumped on the first hut. Snapping on two pays." };
+        state.phase = "dead";
+        return true;
+      }
+      return true;
+    }
     case "kill": {
       if (state.killed) return false;
       state.killed = true;
@@ -204,8 +234,7 @@ function presnapCommand(state, cmd) {
           }
         }
       }
-      state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide });
-      state.call.forEach((tk) => tk.kind === "concept" && (tk.killed = true));
+      rebuildCall(state);
       state.playClock -= 1.2;
       log(state, "kill", `Kill, kill! ${CONCEPTS[state.concept].name}.`);
       predictProtection(state);
@@ -224,7 +253,7 @@ function presnapCommand(state, cmd) {
     case "slide":
       state.slide = cmd.value;
       predictProtection(state);
-      state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide });
+      rebuildCall(state);
       return true;
     case "mike": {
       // Declaring the Mike slides the line toward him; the back takes the other side.
@@ -232,7 +261,7 @@ function presnapCommand(state, cmd) {
       if (!d) return false;
       state.mikeId = d.id;
       state.slide = d.x < state.ballX ? -1 : 1;
-      state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide });
+      rebuildCall(state);
       predictProtection(state);
       log(state, "mike", `"${d.num || d.role} is the Mike!" Slide ${state.slide < 0 ? "left" : "right"}.`);
       return true;
@@ -280,6 +309,10 @@ function presnapCommand(state, cmd) {
 
 function hardCount(state) {
   const rng = state.rng;
+  if (state.silent) {
+    log(state, "bark", "Silent count: no hard counts on the road.");
+    return;
+  }
   state.hardCounts += 1;
   state.playClock -= 1.5;
   const fresh = state.hardCounts === 1 ? 1 : 0.35;

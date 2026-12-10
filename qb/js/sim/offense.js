@@ -368,7 +368,7 @@ export function protectionFor(routeMap) {
 
 // Play-call grammar: [personnel] [formation] [strength] [motion?] [protection]
 // [concept] [tag?], kill [Play 2]. Each token carries its glossary entry.
-export function buildCall({ formation, dir, concept, kill, slide, motion, tag }) {
+export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed }) {
   const f = FORMATIONS[formation];
   const c = CONCEPTS[concept];
   const k = CONCEPTS[kill];
@@ -383,8 +383,10 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag })
   ];
   if (motion) tokens.push({ kind: "motion", text: `${motion}-Jet`, gloss: `${motion} motions across before the snap. A defender who follows him means man.` });
   tokens.push({ kind: "protection", text: `${protNum} ${slideWord}`, gloss: `${protNum}: ${protNum[0]}-man protection. ${slideWord}: the line slides ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` });
-  tokens.push({ kind: "concept", text: c.name, gloss: `${c.name}: ${c.keyNote}` });
+  tokens.push({ kind: "concept", text: killed ? `Kill → ${c.name}` : c.name, gloss: `${c.name}: ${c.keyNote}` });
   if (tag) tokens.push({ kind: "tag", text: tag, gloss: "A tag changes one route in the concept." });
-  tokens.push({ kind: "kill", text: `Kill ${k.name}`, gloss: `Kill call: press K at the line to flip to ${k.name}. Beats ${k.beats}.` });
+  if (!killed) tokens.push({ kind: "kill", text: `Kill ${k.name}`, gloss: `Kill call: press K at the line to flip to ${k.name}. Beats ${k.beats}.` });
+  if (count === "silent") tokens.push({ kind: "count", text: "Silent", gloss: "Silent count: too loud to hear. The center snaps on your leg lift: one Space, and no hard counts." });
+  else if (count) tokens.push({ kind: "count", text: count === 2 ? "On two" : "On one", gloss: `Snap count: the ball comes on ${count === 2 ? "the second" : "the first"} "hut". Each Space is a hut.` });
   return tokens;
 }

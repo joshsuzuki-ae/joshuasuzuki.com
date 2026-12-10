@@ -118,7 +118,9 @@ function nextSnap({ huddle = true } = {}) {
   app.throwArm = null;
   app.paused = false;
   app.lastEntry = null;
+  app.recorded = false;
   app.routeCache = null;
+  setupHuddle(huddle);
   hudCenter.hidden = true;
   tapeCaption.hidden = true;
   app.beatIdx = 0;
@@ -128,6 +130,7 @@ function nextSnap({ huddle = true } = {}) {
 }
 
 function finishSnap() {
+  app.recorded = true;
   const entry = recordSnap(app.game, app.scenario, app.state);
   app.lastEntry = entry;
   const g = entry.grade;
@@ -190,7 +193,7 @@ function refreshPanel() {
     panel.append(driveCard());
   } else {
     panel.append(callCard(app));
-    panel.append(readsCard(app));
+    if (!(app.huddle && app.recall && app.recall.hidden)) panel.append(readsCard(app));
   }
   panel.append(keysCard(app));
 }
@@ -221,9 +224,9 @@ function refreshActions() {
       actions.append(btn("Break the huddle", ["Space"], () => breakHuddle(), "primary"));
       return;
     }
-    actions.append(btn("Snap", ["Space"], () => doSnap(), "primary"));
+    actions.append(btn(s.silent ? "Snap (silent count)" : s.snapCount === 2 ? `Hut${s.huts ? " (snap)" : ""}: on two` : "Snap: on one", ["Space"], () => doSnap(), "primary"));
     actions.append(btn("Motion", ["M"], () => act({ type: "motion" }), s.motion ? "on" : "", !s.motionMan || !!s.motion));
-    actions.append(btn(`Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
+    if (!s.headsetCut) actions.append(btn(`Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
     actions.append(btn("Hard count", ["H"], () => act({ type: "hardCount" })));
     actions.append(btn("Max protect", ["P"], () => act({ type: "maxProtect" }), s.maxProtect ? "on" : ""));
     for (const [v, label] of [["1", "1-high"], ["2", "2-high"], ["0", "0"]]) actions.append(btn(label, [v], () => act({ type: "shell", value: v }), s.shellTag === v ? "on" : ""));
@@ -259,8 +262,11 @@ function refreshStrip() {
   let main = "";
   let sub = "";
   if (s.phase === "presnap") {
-    if (app.huddle) {
-      main = `Radio: “${s.call.map((t) => t.text).join(" ")}.”`;
+    if (app.huddle && app.recall && app.recall.hidden) {
+      main = "Relay the call to the huddle, word by word.";
+      sub = "Click the words in the order you heard them. The play clock is running.";
+    } else if (app.huddle) {
+      main = `Radio: “${s.call.filter((t) => !(s.headsetCut && ["protection", "kill", "count"].includes(t.kind))).map((t) => t.text).join(" ")}${s.headsetCut ? "… (radio cut)" : ""}.”`;
       sub = "Learn the call: the protection number tells you the hot rule, the concept tells you the reads. Space breaks the huddle; the play clock is running.";
     } else {
       main = "At the line. Read the shell, find the free rusher, then snap.";
@@ -352,8 +358,17 @@ function tickHud() {
     else if (ev.kind === "catch") audio.catchThud();
     else if (ev.kind === "miss" || ev.kind === "escape") audio.hit();
   }
-  if (app.huddle && s.phase === "presnap" && !app.barked && s.playClock < 22) {
-    app.barked = true;
+  const rc = app.recall;
+  if (app.huddle && rc && !rc.done) {
+    if (!rc.hidden && performance.now() - rc.t0 > 3800) {
+      rc.hidden = true;
+      refreshPanel();
+    }
+    if (s.playClock < 12) {
+      bustAssignment();
+      rc.done = true;
+      breakHuddle(true);
+    }
   }
 }
 
@@ -380,20 +395,105 @@ function act(cmd) {
   return ok;
 }
 
-function breakHuddle() {
-  if (!app.huddle) return;
-  app.huddle = false;
-  showBark(app.state.rng.pick(["Ready... break!", "On two, on two. Ready, break!", "Set it up. Break!"]));
-  refreshAll();
+// Huddle styles: the standard radio call, a recall challenge (rebuild the call
+// from shuffled words before you can break), or a wristband lookup. Harder
+// levels and hurry-up can lose the radio at 15 seconds.
+function setupHuddle(huddle) {
+  const s = app.state;
+  const style = prefs.huddleStyle || "standard";
+  const cutChance = ({ allpro: 0.15, legend: 0.25 }[app.diffKey] || 0) + (!huddle && app.game.mode === "twoMinute" ? 0.3 : 0);
+  s.headsetCut = s.rng.chance(cutChance);
+  app.recall = null;
+  app.wristband = null;
+  if (!huddle) return;
+  if (style === "recall") {
+    const words = s.call.filter((t) => !(s.headsetCut && ["protection", "kill", "count"].includes(t.kind))).map((t) => t.text);
+    const shuffled = words.map((w, i) => ({ w, i, k: s.rng.next() })).sort((a, b) => a.k - b.k);
+    app.recall = { words, shuffled, picked: 0, strikes: 0, hidden: false, t0: performance.now() };
+  } else if (style === "wristband") {
+    const num = s.rng.int(11, 89);
+    const others = PACKAGES.filter((p) => p.p1 !== s.concept).map((p) => CONCEPTS[p.p1].name);
+    const rows = [{ num, name: CONCEPTS[s.concept].name, real: true }];
+    while (rows.length < 6) rows.push({ num: s.rng.int(11, 89), name: s.rng.pick(others) });
+    rows.sort((a, b) => a.num - b.num);
+    app.wristband = { num, rows, found: false };
+  }
 }
 
+function recallPick(entry) {
+  const rc = app.recall;
+  if (!rc || rc.done) return;
+  if (rc.words[rc.picked] === entry.w) {
+    rc.picked += 1;
+    entry.used = true;
+    if (rc.picked >= rc.words.length) {
+      rc.done = true;
+      app.state.recallClean = rc.strikes === 0;
+      breakHuddle(true);
+      return;
+    }
+  } else {
+    rc.strikes += 1;
+    app.state.playClock -= 1.5;
+    showBark("Wrong word: the huddle heard it wrong.");
+    if (rc.strikes >= 2) {
+      bustAssignment();
+      rc.done = true;
+      breakHuddle(true);
+      return;
+    }
+  }
+  refreshPanel();
+}
+
+function bustAssignment() {
+  const s = app.state;
+  const victims = s.offense.filter((p) => p.readNum && p.pos !== "RB");
+  const v = s.rng.pick(victims);
+  if (!v) return;
+  const wrong = ["go", "hitch", "slant", "out"].filter((k) => k !== v.routeKey);
+  v.routeKey = s.rng.pick(wrong);
+  v.busted = true;
+  s.busted = v.id;
+  app.routeCache = null;
+  showBark(`Busted call: ${v.label} didn't get it.`);
+}
+
+function wristPick(row) {
+  const wb = app.wristband;
+  if (!wb || wb.found) return;
+  if (row.real) wb.found = true;
+  else {
+    app.state.playClock -= 2;
+    showBark(`That's ${row.num}. You need ${wb.num}.`);
+  }
+  refreshPanel();
+}
+
+function breakHuddle(force) {
+  if (!app.huddle) return;
+  if (app.recall && !app.recall.done && !force) {
+    app.recall.hidden = true;
+    refreshAll();
+    return;
+  }
+  app.huddle = false;
+  const st = app.state;
+  showBark(st.silent ? "Silent count. Ready... break!" : st.snapCount === 2 ? "On two, on two. Ready... break!" : "On one. Ready... break!");
+  refreshAll();
+}
+app.recallPick = recallPick;
+app.wristPick = wristPick;
+
+// Space is a "hut". The ball comes on the count from the huddle.
 function doSnap() {
   const s = app.state;
   if (s.phase !== "presnap") return;
   if (app.huddle) return breakHuddle();
-  audio.say(s.hardCounts ? "Hut!" : s.rng.pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]), { rate: 1.5 });
-  command(s, { type: "snap" });
-  if (!s.qbEyes || !s.qbEyes.id) command(s, { type: "look", id: s.reads[0] && s.reads[0].id });
+  if (s.silent) audio.snap();
+  else audio.say(s.huts === 0 && s.snapCount === 1 ? s.rng.pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]) : "Hut!", { rate: 1.5 });
+  command(s, { type: "hut" });
+  if (s.phase === "live" && (!s.qbEyes || !s.qbEyes.id)) command(s, { type: "look", id: s.reads[0] && s.reads[0].id });
   refreshAll();
 }
 
@@ -716,7 +816,7 @@ window.addEventListener("keydown", (ev) => {
   if (s.phase === "presnap") {
     if (code === "Space") return app.huddle ? breakHuddle() : doSnap();
     if (app.huddle) return;
-    if (code === "KeyK") act({ type: "kill" });
+    if (code === "KeyK" && !s.headsetCut) act({ type: "kill" });
     else if (code === "KeyM") act({ type: "motion" });
     else if (code === "KeyH") act({ type: "hardCount" });
     else if (code === "KeyP") act({ type: "maxProtect" });
@@ -833,6 +933,11 @@ function showMenu() {
     h("button", { class: "choice", type: "button", onclick: () => newGame("twoMinute", { diff, need: "TD" }) }, h("strong", { text: "Two-Minute Drill" }), h("small", { text: "Own 25, 2:00, three timeouts, down 4. Spike, hurry, get out of bounds." })),
     h("button", { class: "choice", type: "button", onclick: () => newGame("quick", { diff }) }, h("strong", { text: "Quick Reps" }), h("small", { text: "Endless drive. Real downs and distance, situational defenses." }))
   );
+  const huddleSel = h(
+    "select",
+    { onchange: (e) => ((prefs.huddleStyle = e.target.value), savePrefs()) },
+    [["standard", "Huddle: radio call"], ["recall", "Huddle: call-recall challenge"], ["wristband", "Huddle: wristband lookup"]].map(([v, t]) => h("option", { value: v, text: t, selected: (prefs.huddleStyle || "standard") === v }))
+  );
   const practice = h(
     "div",
     {},
@@ -852,6 +957,7 @@ function showMenu() {
       h("p", { class: "muted", text: "Be the quarterback. Get the call, read the shell, set the protection, beat the blitz, and throw it on time to the right man in the right spot." }),
       h("h2", { text: "Difficulty" }),
       diffRow,
+      h("div", { class: "select-row" }, huddleSel, h("span", { class: "muted", text: "Recall: memorize the call, then relay it word by word. Mistakes bust an assignment." })),
       h("h2", { text: "Mode" }),
       modes,
       practice,
@@ -977,6 +1083,8 @@ function frame(now) {
   if (s && !app.paused) {
     if (app.replay) {
       replayStep(dtReal);
+    } else if (s.phase === "dead" && !app.recorded) {
+      finishSnap();
     } else if (s.phase !== "dead") {
       acc += dtReal;
       if (s.phase === "live") command(s, { type: "move", ...moveVector() });
@@ -1011,7 +1119,7 @@ function frame(now) {
       routeNames: presnap && app.routeCache ? app.routeCache.names : null,
       hoverId: app.hoverId,
       keyDefender: presnap && aids.keyRing ? keyDefender(s) : null,
-      showFree: !app.huddle,
+      showFree: !app.huddle && !s.headsetCut,
       defLabels: app.cam.mode === "all22" || aids.coverageHint,
       reveal: s.phase === "dead",
       tele: app.replay ? app.replay.tele : null,

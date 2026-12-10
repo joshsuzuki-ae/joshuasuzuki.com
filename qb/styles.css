@@ -525,6 +525,7 @@ kbd {
 .tok-concept { --c: #3ddc84; }
 .tok-tag { --c: #ffd23f; }
 .tok-kill { --c: #f54e00; }
+.tok-count { --c: #e0458f; }
 
 .gloss {
   min-height: 40px;
@@ -929,4 +930,25 @@ details summary {
 .tape-caption b {
   color: var(--warn);
   margin-right: 6px;
+}
+
+.tok-cut {
+  --c: transparent;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.recall-tiles,
+.wristband {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.btn.tile {
+  min-height: 34px;
+  padding: 0 10px;
+  font-family: var(--mono);
+  font-size: 13px;
 }

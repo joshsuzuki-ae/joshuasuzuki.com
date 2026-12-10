@@ -44,6 +44,12 @@ export function gradeSnap(state) {
     }
   }
 
+  if (state.recallClean) {
+    parts.presnap += 5;
+    notes.push("Relayed the call word for word.");
+  }
+  if (state.busted) notes.push(`Busted assignment: ${state.byId[state.busted].label} ran the wrong route because the call didn't get through.`);
+  if (state.headsetCut) notes.push("The radio cut out at 15: no protection call, no kill.");
   if (state.maxProtect) {
     const call = COVERAGES[state.coverageKey];
     if (call.pressure) {

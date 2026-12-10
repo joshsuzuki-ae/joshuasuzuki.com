@@ -31,6 +31,16 @@ export function callCard(app) {
     })
   );
   app.callTyped = true;
+  let callBlock = [call, gloss];
+  if (state.headsetCut) {
+    const keep = new Set(["personnel", "formation", "strength", "motion", "concept"]);
+    callBlock = [
+      h("div", { class: "call" }, state.call.filter((tk) => keep.has(tk.kind)).map((tk) => h("span", { class: `tok tok-${tk.kind}`, text: tk.text })), h("span", { class: "tok tok-cut", text: "— radio cut at 15 —" })),
+      h("div", { class: "gloss", text: "The headset cut out at 15 seconds. You got the formation and concept, but not the protection, the kill call or the tip. No kill available, and the line will use its default slide." }),
+    ];
+  }
+  if (app.recall && app.huddle) callBlock = [recallBlock(app)];
+  else if (app.wristband && !app.wristband.found && app.huddle) callBlock = [wristBlock(app)];
   const scoreLine = game.mode === "daily" && scenario.score !== undefined ? scoreText(scenario) : game.mode === "twoMinute" ? `${fmtClock(game.drive.clock)} left · ${game.drive.timeouts} timeouts · need a ${game.drive.need}` : "";
   const tend = scenario.tendencies;
   const famBar = h("div", { class: "bar" }, tend.families.slice(0, 5).map(([, p], i) => h("i", { style: { width: `${p * 100}%`, background: FAMILY_COLORS[i] } })));
@@ -43,9 +53,8 @@ export function callCard(app) {
     h("h2", { text: `${sit.dd} on ${sit.spot.toLowerCase()}` }),
     scoreLine ? h("p", { class: "muted", text: scoreLine }) : null,
     h("h3", { text: "The call" }),
-    call,
-    gloss,
-    h("div", { class: "tip" }, h("span", { text: "\u{1F3A7}" }), h("span", { text: scenario.tip })),
+    callBlock,
+    state.headsetCut ? null : h("div", { class: "tip" }, h("span", { text: "\u{1F3A7}" }), h("span", { text: scenario.tip })),
     h("h3", { text: "Their coverage here", style: { marginTop: "14px" } }),
     famBar,
     famLegend,
@@ -53,6 +62,31 @@ export function callCard(app) {
     rushBar,
     rushLegend,
     h("p", { class: "muted", style: { marginTop: "10px", fontSize: "13px" } }, `${f.name}: ${DROPS[state.dropKey].name} drop${DROPS[state.dropKey].hitches ? `, ${DROPS[state.dropKey].hitches} hitch${DROPS[state.dropKey].hitches > 1 ? "es" : ""}` : ""}. Beats ${c.beats}.`)
+  );
+}
+
+function recallBlock(app) {
+  const rc = app.recall;
+  if (!rc.hidden) {
+    return h("div", {}, h("div", { class: "call" }, rc.words.map((w) => h("span", { class: "tok tok-concept", text: w }))), h("div", { class: "gloss", text: "Memorize the call. In a moment it disappears and you'll relay it to the huddle word by word (Space to start now)." }));
+  }
+  return h(
+    "div",
+    {},
+    h("div", { class: "call recall-built" }, rc.words.slice(0, rc.picked).map((w) => h("span", { class: "tok tok-formation", text: w })), h("span", { class: "tok tok-cut", text: rc.picked < rc.words.length ? "…" : "" })),
+    h("div", { class: "recall-tiles" }, rc.shuffled.filter((e) => !e.used).map((e) => h("button", { class: "btn tile", type: "button", text: e.w, onclick: () => app.recallPick(e) }))),
+    h("div", { class: "gloss", text: `Relay the call in order. ${rc.strikes ? `${rc.strikes} wrong word${rc.strikes > 1 ? "s" : ""}: one more and someone lines up wrong.` : "Two wrong words and an assignment busts."}` })
+  );
+}
+
+function wristBlock(app) {
+  const wb = app.wristband;
+  return h(
+    "div",
+    {},
+    h("p", {}, "Radio: ", h("b", { text: `“Wristband ${wb.num}.”` })),
+    h("div", { class: "wristband" }, wb.rows.map((r) => h("button", { class: "btn tile", type: "button", onclick: () => app.wristPick(r) }, h("b", { text: String(r.num) }), ` ${r.name}`))),
+    h("div", { class: "gloss", text: "Find the number on your wristband to get the full call. Wrong rows cost play clock." })
   );
 }
 
