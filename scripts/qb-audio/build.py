@@ -192,6 +192,29 @@ def qb_shout(x, sr_in, sr, speedup=1.06):
     return norm_rms(trim_tail(x, sr), -14)
 
 
+def qb_field(x, sr_in, sr):
+    """Cadence calls on a sideline field mic: tight trims, an even level, a
+    little presence and air, no stadium slap."""
+    x = trim(resample(x, sr_in, sr), sr)
+    x = bp(x, sr, lo=160, order=2)
+    x = bp(x, sr, hi=7000, order=4)
+    x = peak_eq(x, sr, 3500, 3, q=0.8)
+    x = peak_eq(x, sr, 300, -2, q=0.8)
+    x = norm_rms(x, -20, ceiling=1.0)
+    x = compress(x, sr, thresh_db=-24, ratio=4, attack=0.003, release=0.06)
+    x = wet(x, sr, 0.06, t60=0.5, damp=4000, early=False)
+    return norm_rms(trim(x, sr), -14)
+
+
+def trim(x, sr, floor_db=-40):
+    """Cut the silence and breath before and after a call."""
+    thr = np.max(np.abs(x)) * 10 ** (floor_db / 20)
+    idx = np.nonzero(np.abs(x) > thr)[0]
+    if not len(idx):
+        return x
+    return fade(x[max(0, idx[0] - int(0.01 * sr)): idx[-1] + int(0.015 * sr)], sr, 0.003, 0.02)
+
+
 def trim_tail(x, sr, floor_db=-50):
     thr = np.max(np.abs(x)) * 10 ** (floor_db / 20)
     idx = np.nonzero(np.abs(x) > thr)[0]
@@ -524,14 +547,26 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("work", nargs="?", default=os.path.expanduser("~/qbtts"))
     ap.add_argument("--voices", default="raw", help="raw (Kokoro, tts.py) or raw-grok (grok_tts.py)")
+    ap.add_argument("--sprites", help="rebuild only these sprites (e.g. coach,coach-hot) and keep the rest of the manifest")
     args = ap.parse_args()
     WORKDIR = args.work
     grok = args.voices == "raw-grok"
     phrases = json.load(open(os.path.join(WORKDIR, "phrases.json")))
     os.makedirs(OUT, exist_ok=True)
+    only = set(args.sprites.split(",")) if args.sprites else None
     manifest = {"version": 1, "sprites": {}, "clips": {}}
+    if only:
+        with open(os.path.join(OUT, "manifest.json")) as f:
+            manifest = json.load(f)
+        for name in only:
+            manifest["sprites"].pop(name, None)
+        manifest["clips"] = {k: v for k, v in manifest["clips"].items() if v["sprite"] not in only}
+        voices = {"coach" if s.startswith("coach") else "qb" for s in only if s.startswith(("coach", "qb"))}
+        phrases = [p for p in phrases if p["voice"] in voices]
 
     def add(name, items, sr, rate):
+        if only and name not in only:
+            return
         meta, entries = pack(name, items, sr, rate)
         manifest["sprites"][name] = meta
         for cid, e in entries.items():
@@ -539,7 +574,8 @@ def main():
             manifest["clips"][cid] = e
         print(f"{name}.mp3  {meta['bytes'] / 1024:.0f} KB  {len(entries)} clips")
 
-    add("sfx", build_sfx(WORKDIR, 22050), 22050, 6)
+    if not only or "sfx" in only:
+        add("sfx", build_sfx(WORKDIR, 22050), 22050, 6)
     # Tier takes go in their own sprites, which the engine loads after the rest.
     coach, qb, coach_hot, qb_hot = {}, {}, {}, {}
     for p in phrases:
@@ -556,11 +592,14 @@ def main():
                 (qb_hot if "@" in cid else qb)[cid] = qb_shout(x, sr_in, 16000, speedup=1.0 if grok else 1.06)
     add("coach", coach, 16000, "16k")
     add("qb", qb, 16000, "24k")
-    add("crowd", build_crowd(WORKDIR, 22050), 22050, 7)
+    if not only or "crowd" in only:
+        add("crowd", build_crowd(WORKDIR, 22050), 22050, 7)
     if coach_hot:
         add("coach-hot", coach_hot, 16000, "16k")
     if qb_hot:
         add("qb-hot", qb_hot, 16000, "24k")
+    order = ["sfx", "coach", "qb", "crowd", "coach-hot", "qb-hot"]
+    manifest["sprites"] = dict(sorted(manifest["sprites"].items(), key=lambda kv: order.index(kv[0])))
     with open(os.path.join(OUT, "manifest.json"), "w") as f:
         json.dump(manifest, f, separators=(",", ":"))
     print(f"manifest.json  {os.path.getsize(os.path.join(OUT, 'manifest.json')) / 1024:.1f} KB")

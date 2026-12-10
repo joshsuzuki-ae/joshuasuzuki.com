@@ -108,26 +108,35 @@ node scripts/qb-audio/phrases.mjs > ~/qbtts/phrases.json   # fails if any call w
 ~/qbtts/venv/bin/python scripts/qb-audio/build.py ~/qbtts    # writes qb/audio/*.mp3 and manifest.json
 ```
 
-### Grok voices (optional, billed)
+### Grok voices (billed)
 
-`scripts/qb-audio/grok_tts.py` renders the same clips with the Grok
-text-to-speech API (stock voices: coach `atlas`, QB `castor`; alternates in
-the script). Coach words are read as lists and cut by the API's character
-timestamps: `<loud>` at 1.25x for tier 0, exclaimed and `<loud><fast>` at
-1.35x for tier 1. QB lines are shouted phrase by phrase in `<loud>` with a
-`[breath]` between, adding `<higher-pitch>` for tier 1 and `<build-intensity>`,
-`<fast>` and a capitalized last word ("HUT!") for tier 2. Without `--live` it
-only prints the requests, characters and cost: tier 0 alone is about 15,000
-characters (about $0.22 at $15 per 1M), all tiers about 38,000 (about $0.57).
+The coach ships with the Grok text-to-speech API's stock voice Atlas, both
+tiers; the QB is still Kokoro until a Grok QB voice is picked.
+`scripts/qb-audio/grok_tts.py` renders the clips. Coach words are read in
+batches of 24 with a `[pause]` between them (at speed a bare comma runs on,
+"Deuce, Stack", and leaves nothing to cut in), `<loud>` at 1.25x for tier 0,
+exclaimed and `<loud><fast>` at 1.35x for tier 1. Each word is cut in the
+middle of the silent gap nearest its pause in the API's character timestamps,
+then trimmed; the timestamps alone are too rough to cut by. Every read is kept
+in `<work>/<out>/_reads/`, so recutting costs nothing, and a rerun skips
+clips already on disk. QB lines are shouted phrase by phrase in `<loud>` with
+a `[breath]` between, adding `<higher-pitch>` for tier 1 and
+`<build-intensity>`, `<fast>` and a capitalized last word ("HUT!") for tier 2.
+Without `--live` it only prints the requests, characters and cost: the coach,
+both tiers, is about 19,500 characters (about $0.29 at $15 per 1M).
 `build.py` packs the tier takes into `coach-hot.mp3` and `qb-hot.mp3`; the
 test caps the first load at 1.7 MB and the hot sprites separately.
 
 ```sh
 python3 scripts/qb-audio/grok_tts.py ~/qbtts                        # dry run
 XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --audition   # candidate voices, every tier
-XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --tiers 0,1,2
-python3 scripts/qb-audio/build.py ~/qbtts --voices raw-grok
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --cadence castor,rex   # QB cadence calls, raw and field-mic
+XAI_API_KEY=... python3 scripts/qb-audio/grok_tts.py ~/qbtts --live --tiers 0,1 --only '^c\.'
+python3 scripts/qb-audio/build.py ~/qbtts --voices raw-grok --sprites coach,coach-hot
 ```
+
+`--sprites` rebuilds only the named sprites and keeps the rest of the
+manifest, so one voice can change without the other's sources.
 
 Some voices read a tag aloud when three are nested with `<build-intensity>`
 ("Build in six"); transcribe an audition before trusting new markup.

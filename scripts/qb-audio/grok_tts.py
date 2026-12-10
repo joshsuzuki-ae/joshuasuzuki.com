@@ -32,6 +32,7 @@ Stock voices only: no custom or cloned voices.
 import argparse
 import base64
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -41,6 +42,8 @@ import urllib.request
 
 import numpy as np
 import soundfile as sf
+
+from build import qb_field
 
 API = "https://api.x.ai/v1/tts"
 PRICE_PER_CHAR = 15 / 1_000_000
@@ -79,11 +82,16 @@ def exclaim(text):
     return text if text[-1] in "!?." else text + "!"
 
 
-def coach_markup(parts, tier):
+def coach_markup(parts, tier, sep=", "):
     """A list of call parts read as one coach transmission. Three nested tags
     with <build-intensity> get read aloud by some voices ("Build in six")."""
-    text = ", ".join(parts) + "."
+    text = sep.join(parts) + "."
     return wrap(text, "loud") if tier == 0 else wrap(exclaim(text), "loud", "fast")
+
+
+# Between words read in a batch to be cut apart: at speed a bare comma often
+# runs on ("Deuce, Stack"), leaving no silence to cut in.
+BATCH_SEP = ", [pause] "
 
 
 def coach_line(text, tier):
@@ -125,11 +133,11 @@ def plan_requests(phrases, tiers=(0,), voices=None):
         c = {"voice": voices["coach"], "speed": SPEED["coach"][tier], "tier": tier}
         for k in range(0, len(coach_words), BATCH):
             chunk = coach_words[k:k + BATCH]
-            reqs.append({**c, "text": coach_markup([p["say"] for p in chunk], tier), "items": [{"id": tier_id(p["id"], tier), "say": p["say"]} for p in chunk]})
+            reqs.append({**c, "text": coach_markup([p["say"] for p in chunk], tier, BATCH_SEP), "items": [{"id": tier_id(p["id"], tier), "say": p["say"]} for p in chunk]})
         if downs:
-            reqs.append({**c, "text": coach_markup([f"{p['say']} ten" for p in downs], tier), "items": [{"id": tier_id(p["id"], tier), "say": p["say"]} for p in downs]})
+            reqs.append({**c, "text": coach_markup([f"{p['say']} ten" for p in downs], tier, BATCH_SEP), "items": [{"id": tier_id(p["id"], tier), "say": p["say"]} for p in downs]})
         if togos:
-            reqs.append({**c, "text": coach_markup([f"Third and {p['say']}" for p in togos], tier), "items": [{"id": tier_id(p["id"], tier), "say": p["say"], "after": "Third and "} for p in togos]})
+            reqs.append({**c, "text": coach_markup([f"Third and {p['say']}" for p in togos], tier, BATCH_SEP), "items": [{"id": tier_id(p["id"], tier), "say": p["say"], "after": "Third and "} for p in togos]})
         for p in coach_lines:
             if p in downs or p in togos:
                 continue
@@ -194,25 +202,17 @@ def decode_wav(b64):
     return a
 
 
-def char_times(payload, plain):
-    """Per-character (start, end) for `plain` (the request text without tags),
-    aligned to the API's graph_chars."""
+def char_times(payload, text):
+    """Per-character (start, end) for `text` (the request text, tags
+    included), aligned to the API's graph_chars, which mirror it."""
     ts = payload["audio_timestamps"]
     got = "".join(ts["graph_chars"])
-    times = [None] * len(plain)
-    sm = difflib.SequenceMatcher(None, plain, got, autojunk=False)
+    times = [None] * len(text)
+    sm = difflib.SequenceMatcher(None, text, got, autojunk=False)
     for blk in sm.get_matching_blocks():
         for j in range(blk.size):
             times[blk.a + j] = ts["graph_times"][blk.b + j]
     return times
-
-
-def span_time(times, a, b, first=True):
-    rng = range(a, b) if first else range(b - 1, a - 1, -1)
-    for i in rng:
-        if times[i] is not None and times[i][1] > times[i][0]:
-            return times[i][0] if first else times[i][1]
-    return None
 
 
 def fade(x, ms=6):
@@ -224,34 +224,147 @@ def fade(x, ms=6):
     return x
 
 
-def cut(audio, payload, req):
-    plain = TAG.sub("", req["text"])
-    plain = re.sub(r"\s+", " ", plain).strip()
-    times = char_times(payload, plain)
+def trim_silence(x, floor_db=-45, lead=0.02, tail=0.04):
+    hop = int(0.005 * SR)
+    if len(x) < 2 * hop:
+        return x
+    env = np.array([np.sqrt(np.mean(x[i:i + hop] ** 2)) for i in range(0, max(1, len(x) - hop), hop)])
+    if not len(env) or env.max() <= 0:
+        return x
+    on = np.nonzero(env > env.max() * 10 ** (floor_db / 20))[0]
+    return x[max(0, on[0] * hop - int(lead * SR)): min(len(x), (on[-1] + 1) * hop + int(tail * SR))]
+
+
+SEP = set(" ,.!?")
+
+
+class NoTimestamps(Exception):
+    pass
+
+
+def cut(audio, payload, req, lenient=False):
+    """Cut each item out of one read, in the middle of the silent gap between
+    words. The timestamps only say roughly where each pause is: a
+    multi-syllable word's time sits on its first letter, an opening tag soaks
+    up the first word's, and a single letter's sound runs on into the comma
+    after it. lenient: keep a clip that comes out implausibly short, with a
+    warning."""
+    text = req["text"]
+    masked = TAG.sub(lambda m: "\0" * len(m.group()), text)
+    times = char_times(payload, text)
+    n = len(audio)
+    hop = int(0.01 * SR)
+    env = np.array([np.sqrt(np.mean(audio[i:i + hop] ** 2)) for i in range(0, n, hop)])
+    db = 20 * np.log10(env / (env.max() + 1e-12) + 1e-9)
+    gaps, run = [], None  # silent runs of 20 ms or more, in seconds
+    for i, quiet in enumerate(db < -38):
+        if quiet and run is None:
+            run = i
+        elif not quiet and run is not None:
+            if i - run >= 2:
+                gaps.append((run * hop / SR, i * hop / SR))
+            run = None
+
+    def pause(i, step):
+        """The (start, end) seconds of the run of separators from i on."""
+        span = []
+        while 0 <= i < len(text) and (masked[i] in SEP or masked[i] == "\0"):
+            if masked[i] in SEP and times[i] is not None:
+                span += times[i]
+            i += step
+        return (min(span), max(span)) if span else None
+
+    def boundary(p):
+        near = [g for g in gaps if g[1] > p[0] - 0.12 and g[0] < p[1] + 0.12]
+        if near:
+            mid = (p[0] + p[1]) / 2
+            g = min(near, key=lambda g: abs((g[0] + g[1]) / 2 - mid))
+            return int((g[0] + g[1]) / 2 * SR)
+        lo, hi = int(max(0, p[0] - 0.03) * SR), int(min(n / SR, p[1] + 0.03) * SR)
+        return lo + int(np.argmin(np.abs(audio[lo:hi]))) if hi > lo else lo
+
     out = {}
     pos = 0
-    spans = []
     for it in req["items"]:
         if it["say"] is None:
-            a, b = 0, len(plain)
+            a, b = 0, len(text)
         else:
-            a = plain.index(it["say"], pos + len(it.get("after", "")) if it.get("after") else pos)
+            a = masked.index(it["say"], pos + len(it.get("after", "")) if it.get("after") else pos)
             b = a + len(it["say"])
         pos = b
-        spans.append((a, b))
-    bounds = [(span_time(times, a, b, True), span_time(times, a, b, False)) for a, b in spans]
-    for k, it in enumerate(req["items"]):
-        s, e = bounds[k]
-        if s is None or e is None:
-            raise SystemExit(f"{it['id']}: no timestamps for {it['say']!r}")
-        s -= 0.03
-        e += 0.06
-        if k > 0 and bounds[k - 1][1] is not None:
-            s = max(s, bounds[k - 1][1] + 0.01)
-        if k + 1 < len(bounds) and bounds[k + 1][0] is not None:
-            e = min(e, bounds[k + 1][0] - 0.01)
-        out[it["id"]] = fade(audio[max(0, int(s * SR)):int(e * SR)])
+        before, after = pause(a - 1, -1), pause(b, 1)
+        s = boundary(before) if before and it["say"] is not None and a > 0 else 0
+        e = boundary(after) if after and it["say"] is not None and b < len(text) else n
+        if e <= s:
+            s, e = int(before[0] * SR) if before else 0, int(after[1] * SR) if after else n
+        clip = trim_silence(audio[s:e])
+        if it["say"] is not None and len(clip) / SR < 0.06 + 0.015 * len(it["say"]):
+            if not lenient:
+                raise NoTimestamps(f"{it['id']}: {len(clip) / SR:.2f}s is too short for {it['say']!r}")
+            print(f"warning: {it['id']} is only {len(clip) / SR:.2f}s; listen to it", file=sys.stderr)
+        out[it["id"]] = fade(clip)
     return out
+
+
+# Third audition: the QB as a firm, even cadence bark with few or no tags.
+# Each voice reads all the calls in one request, so the voice and level stay
+# even, and they're cut apart by the timestamps.
+CADENCE = [("set", "Set"), ("hut", "Hut"), ("blue80", "Blue eighty"), ("mike54", "Mike is fifty-four"), ("kill", "Kill, kill"), ("break", "Ready, break")]
+CADENCE_STYLES = {
+    "plain": (1.1, lambda calls: " [pause] ".join(f"{c}!" for c in calls)),
+    "clipped": (1.05, lambda calls: wrap(" [pause] ".join(f"{c}." for c in calls), "emphasis")),
+}
+
+
+def redo_requests(phrases, ids):
+    """Each listed clip read on its own and kept whole: for the few words a
+    batch cut mangles (a number cut out of "Third and eighteen", a word that
+    bled into its neighbor)."""
+    by_id = {p["id"]: p for p in phrases}
+    reqs = []
+    for cid in ids:
+        base, _, t = cid.partition("@")
+        tier, p = int(t or 0), by_id[base]
+        role = p["voice"]
+        if role == "coach":
+            text = coach_markup([p["say"]], tier) if p.get("say") else coach_line(p["text"], tier)
+        else:
+            text = qb_markup(p, tier)
+        reqs.append({"voice": VOICES[role]["voice"], "speed": SPEED[role][tier], "tier": tier, "text": text, "items": [{"id": cid, "say": None}]})
+    return reqs
+
+
+def cadence_requests(voices):
+    reqs = []
+    for v in voices:
+        for style, (speed, text) in CADENCE_STYLES.items():
+            items = [{"id": f"{v}.{style}.{cid}", "say": say} for cid, say in CADENCE]
+            reqs.append({"voice": v, "speed": speed, "text": text([say for _, say in CADENCE]), "label": f"cadence.{style}", "items": items})
+    return reqs
+
+
+def read(r, key, cache, fresh=False):
+    """One API read, kept in `cache` (audio and timestamps) so cuts can be
+    redone without paying again. fresh: read again and replace the kept one."""
+    h = hashlib.sha1(json.dumps([r["voice"], r["speed"], r["text"]]).encode()).hexdigest()[:16]
+    path = os.path.join(cache, h + ".json")
+    if os.path.exists(path) and not fresh:
+        with open(path) as f:
+            return json.load(f)
+    payload = call_api(r, key)
+    with open(path, "w") as f:
+        json.dump(payload, f)
+    return payload
+
+
+def render(r, key, cache, lenient_after=2):
+    """-> clips. Rereads a request whose cut fails, then keeps the last take."""
+    for attempt in range(lenient_after + 1):
+        payload = read(r, key, cache, fresh=attempt > 0)
+        try:
+            return cut(decode_wav(payload["audio"]), payload, r, lenient=attempt == lenient_after)
+        except NoTimestamps as e:
+            print(f"retrying: {e}", file=sys.stderr)
 
 
 def main():
@@ -261,9 +374,15 @@ def main():
     ap.add_argument("--only", help="regex of clip ids to render")
     ap.add_argument("--audition", action="store_true", help="render the tiers with each candidate voice")
     ap.add_argument("--tiers", default="0", help="intensity tiers to render, e.g. 0,1,2 (coach stops at 1)")
+    ap.add_argument("--cadence", help="QB cadence audition with these voices, e.g. castor,rex")
+    ap.add_argument("--redo", help="clip ids to read again one by one, e.g. c.togo.18,c.60@1 (replaces them)")
     args = ap.parse_args()
     phrases = json.load(open(os.path.join(args.work, "phrases.json")))
-    if args.audition:
+    if args.cadence:
+        reqs = cadence_requests(args.cadence.split(","))
+    elif args.redo:
+        reqs = redo_requests(phrases, args.redo.split(","))
+    elif args.audition:
         reqs = audition_requests(phrases)
     else:
         if args.only:
@@ -282,16 +401,21 @@ def main():
     key = os.environ.get("XAI_API_KEY")
     if not key:
         raise SystemExit("XAI_API_KEY is not set")
-    out_dir = os.path.join(args.work, "audition-grok-tiers" if args.audition else "raw-grok")
-    os.makedirs(out_dir, exist_ok=True)
+    out_dir = os.path.join(args.work, "audition-grok-cadence" if args.cadence else "audition-grok-tiers" if args.audition else "raw-grok")
+    cache = os.path.join(out_dir, "_reads")
+    os.makedirs(cache, exist_ok=True)
     for n, r in enumerate(reqs, 1):
-        payload = call_api(r, key)
-        audio = decode_wav(payload["audio"])
         if args.audition:
-            sf.write(os.path.join(out_dir, f"{r['voice']}.{r['label']}.wav"), audio, SR)
+            payload = call_api(r, key)
+            sf.write(os.path.join(out_dir, f"{r['voice']}.{r['label']}.wav"), decode_wav(payload["audio"]), SR)
+        elif not args.redo and all(os.path.exists(os.path.join(out_dir, it["id"] + ".wav")) for it in r["items"]):
+            continue  # rendered by an earlier run
         else:
-            for cid, clip in cut(audio, payload, r).items():
+            clips = render(r, key, cache)
+            for cid, clip in clips.items():
                 sf.write(os.path.join(out_dir, cid + ".wav"), clip, SR)
+                if args.cadence:
+                    sf.write(os.path.join(out_dir, cid + ".field.wav"), qb_field(clip, SR, 16000).astype(np.float32), 16000)
         print(f"[{n}/{len(reqs)}] {r['voice']} {r.get('label') or r['items'][0]['id']}", file=sys.stderr)
     if args.audition:
         with open(os.path.join(out_dir, "audition.json"), "w") as f:
