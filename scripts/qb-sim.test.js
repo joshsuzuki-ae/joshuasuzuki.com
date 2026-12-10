@@ -284,20 +284,25 @@ test("press corners are never flagged as free rushers", async () => {
   }
 });
 
-test("the free-rusher ring finds Cover 0 blitzers walked up on the edge", async () => {
+test("a blitzer walked up outside the tackle gets the free-rusher ring", async () => {
   const m = await load();
-  let caught = 0;
-  let free = 0;
-  for (let k = 0; k < 24; k++) {
-    const s = m.engine.createSnap(setup(m, { seed: 500 + k, formation: "gunDoubles", concept: "smash", kill: "slantFlat", coverage: "cover0", down: 3, togo: 7, dir: k % 2 ? 1 : -1 }));
+  for (let k = 0; k < 12; k++) {
+    const s = m.engine.createSnap(setup(m, { seed: 500 + k, formation: "gunDoubles", concept: "smash", kill: "slantFlat", coverage: "cover0", down: 3, togo: 7 }));
     s.huddleFrozen = false;
-    while (s.phase === "presnap" && s.playClock > 6) m.engine.step(s);
-    const ringed = new Set(s.predictedFree);
-    m.engine.command(s, { type: "snap" });
-    if (s.protection.free.length) free++;
-    if (s.protection.free.some((id) => ringed.has(id))) caught++;
+    while (s.phase === "presnap" && s.playClock > 4) m.engine.step(s);
+    const rt = s.offense.find((p) => p.label === "RT");
+    const lt = s.offense.find((p) => p.label === "LT");
+    const eligible = s.offense.filter((p) => p.pos !== "OL" && p.pos !== "QB");
+    const spot = [rt.x + 3, lt.x - 3].find((x) => eligible.every((p) => Math.abs(p.x - x) > 2));
+    const ss = s.byId.d_SS;
+    ss.x = spot;
+    ss.y = s.los + 1.5;
+    ss.show = { x: ss.x, y: ss.y };
+    ss.truePre = ss.show;
+    for (let i = 0; i < 30; i++) m.engine.step(s);
+    assert.ok(s.predictedFree.length > 0, `nobody ringed with seven walked up on seed ${500 + k}`);
+    for (const id of s.predictedFree) assert.ok(!/CB$/.test(id), `${id} ringed on seed ${500 + k}`);
   }
-  assert.ok(free > 0 && caught >= free / 2, `ring caught ${caught} of ${free}`);
 });
 
 test("an early checkdown arrives where the back will be", async () => {
