@@ -4,10 +4,10 @@ Pre-rendered voices, crowd and effects for `/qb/`, played by
 `qb/js/audio/engine.js`. Sources and licenses: [SOURCES.md](./SOURCES.md).
 
 About 1.4 MB in four MP3 sprites (mono; Chrome, Safari and iOS all decode
-MP3), plus the voices' hotter intensity tiers (about 1 MB) in `coach-hot.mp3` and
-`qb-hot.mp3`. `load()` resolves once the four are
-decoded and then fetches the hot sprites in the background; until they
-arrive, every line plays its normal take. Nothing loads until `load()`: the compatibility wrapper in
+MP3). `load()` resolves once the four are decoded and then fetches, in the
+background, the QB's huddle relay in `relay.mp3` (about 0.9 MB) and the
+voices' hotter intensity tiers in `coach-hot.mp3` and `qb-hot.mp3` (about
+1 MB); until the hot ones arrive, every line plays its normal take. Nothing loads until `load()`: the compatibility wrapper in
 `qb/js/ui/audio.js` starts it on the first tap or key after the page is up.
 Decoding runs off the main thread, and playback is scheduled on the Web Audio
 clock.
@@ -45,6 +45,21 @@ c.missing;    // words with no clip (skipped); empty for every playbook term
 await c.ended;  // "done" | "cut" | "stopped" | "skipped" (audio not loaded)
 audio.cutRadio();  // the 15-second cutoff: the coach drops out mid-word
 // cutoffAfter: seconds into the call when the radio cuts by itself.
+
+// QB in the huddle: he relays the coach's call in his own voice (Sirius),
+// close and dry with the crowd still around him, before breakHuddle().
+// Same `call` as playCall, same vocabulary.
+audio.relayDuration(call);     // seconds, synchronous; equals playRelay's duration
+                               // (before the manifest loads: an estimate)
+const r = audio.playRelay(call);
+r.duration; r.missing;         // as playCall; r.played is false until relay.mp3 decodes
+await r.ended;                 // "done" | "cut" | "stopped" | "skipped"
+r.cut(); audio.cutRelay();     // break the huddle early: he stops mid-word
+audio.relaying;                // true while he's talking
+audio.qb.relayCall(tokens, { count, down, togo });  // the hook sound-wiring.js registers:
+                               // relayTokens' call words only (count and "Ready, break!"
+                               // stay qb.breakHuddle's), no down and distance;
+                               // -> { duration, stop } (duration 0 if nothing plays)
 
 // QB at the line. Each returns the clip's length in seconds (0 if not loaded).
 audio.qb.mike(54);           // "Fifty-four's the Mike! Fifty-four!"
@@ -126,7 +141,9 @@ cadence, huts). `build.py` runs them through `qb_field`: tight trims, inner
 pauses shortened to 150 ms, an even level (a little louder per tier) and a
 light sideline field-mic tone. Without `--live` it only prints the requests,
 characters and cost: the coach, both tiers, is about 19,500 characters (about
-$0.29 at $15 per 1M), the QB, all tiers, about 6,000 (about $0.09).
+$0.29 at $15 per 1M), the QB, all tiers, about 6,000 (about $0.09), and the
+QB's huddle relay (the coach's vocabulary as "r.*" clips in Sirius, no tags at
+1.15x, kept close and dry by `qb_huddle`) about 8,500 (about $0.13).
 `build.py` packs the tier takes into `coach-hot.mp3` and `qb-hot.mp3`; the
 test caps the first load at 1.7 MB and the hot sprites separately.
 

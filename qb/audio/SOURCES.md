@@ -10,9 +10,10 @@ person.
 | `coach-hot.mp3` | 607 KB | The same 531 clips at the hot tier (third down, red zone, two-minute, hurry-up), loaded after the rest | As `coach.mp3`, read faster and louder | As `coach.mp3` |
 | `qb.mp3` | 424 KB | The QB at the line (84 clips): Mike IDs, Ram/Lion, kill and check calls, dummy calls, hard counts, cadence, huddle breaks, spike, at the normal intensity tier | Synthesized with the xAI Grok text-to-speech API, stock voice Sirius, as a short clipped cadence bark (`scripts/qb-audio/grok_tts.py`), then trimmed tight, leveled and given a light sideline field-mic tone (`build.py` `qb_field`) | Generated audio used under the xAI API terms; no cloned or custom voice |
 | `qb-hot.mp3` | 424 KB | The same 84 lines at the hot tier, plus the hard counts, cadence and huts at the max tier (10 clips), loaded after the rest | As `qb.mp3`, exclaimed and a little faster; the max tier adds `<loud>` | As `qb.mp3` |
+| `relay.mp3` | 905 KB | The QB relaying the coach's call in the huddle (510 clips: the coach's whole vocabulary for all five playbooks, without down and distance), loaded after the first load | Synthesized with the xAI Grok text-to-speech API, stock voice Sirius, quick and firm with no tags, then kept close and dry (`build.py` `qb_huddle`) | Generated audio used under the xAI API terms; no cloned or custom voice |
 | `crowd.mp3` | 277 KB | Crowd beds (murmur, roar, DE-FENSE chant; loops) and reactions (touchdown, big play, groan, ooh, boo, applause) | Recordings below, layered with about 400 synthetic fans: Kokoro's 27 English voices yelling "Yeah!", "Woo!", "Let's go!", "Come on!", "Ohh!", "No!", "Boo!" and "Dee-fense!", pitch-varied and placed in a synthetic stadium reverb | CC0, public domain and Apache-2.0 (see below) |
 | `sfx.mp3` | 59 KB | Referee whistle (long, short), shoulder pads (3), sack, line clash, snap, throw, catch, ball bounce, team clap, helmet-radio squelch open/close/cutoff and static | Whistle from the recording below; everything else synthesized from noise and oscillators in `build.py` | CC0 (whistle); synthesized sounds are original to this repo |
-| `manifest.json` | 69 KB | Clip offsets and durations | Generated | Same as the repo |
+| `manifest.json` | 95 KB | Clip offsets and durations | Generated | Same as the repo |
 
 ## Recordings
 

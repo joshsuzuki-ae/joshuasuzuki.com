@@ -31,33 +31,53 @@ export function tierClip(id, tier, has) {
   return id;
 }
 
-// The coach's call as a timed schedule. `has(id)` and `dur(id)` come from the
-// manifest; `rand` makes the jitter repeatable. The returned duration runs
-// from the squelch opening to it closing: pace the call phase by it.
+// The QB relaying the call in the huddle: no squelch, a quick, even read.
+export const HUDDLE = {
+  openLead: 0,
+  wordGap: 0.02,
+  partGap: 0.09,
+  partJitter: 0.04,
+  closeLag: 0,
+  closeDur: 0,
+};
+
+// The QB's take of a coach vocabulary clip: "c.gun-trips-right" -> "r.gun-trips-right".
+export const relayId = (coachId) => `r.${coachId.slice(2)}`;
+
+// A call as a timed schedule. `has(id)` and `dur(id)` come from the
+// manifest; `rand` makes the jitter repeatable. For the coach the duration
+// runs from the squelch opening to it closing: pace the call phase by it.
 // opts.tier picks each word's take (see intensityTier), among those
-// `hasTake(id)` allows (default: `has`).
-export function planCall(call, { has, hasTake = has, dur }, opts = {}, rand = Math.random) {
-  const { groups, missing } = callClipGroups(call, has, opts);
+// `hasTake(id)` allows (default: `has`). `clipId` maps the coach vocabulary
+// to another speaker's clips (relayId), and `timing` sets the gaps (RADIO or
+// HUDDLE).
+export function planCall(call, { has, hasTake = has, dur, clipId = (id) => id }, opts = {}, rand = Math.random, timing = RADIO) {
+  const { groups, missing } = callClipGroups(call, (w) => has(clipId(w)), opts);
   const segments = [];
-  let t = RADIO.openLead;
+  let t = timing.openLead;
   groups.forEach((g, gi) => {
     g.forEach((word, wi) => {
-      const id = tierClip(word, opts.tier || 0, hasTake);
+      const id = tierClip(clipId(word), opts.tier || 0, hasTake);
       segments.push({ id, at: round(t), dur: dur(id) });
       t += dur(id);
-      const downTogo = id.startsWith("c.down.");
-      if (wi < g.length - 1) t += downTogo ? 0 : RADIO.wordGap;
+      const downTogo = word.startsWith("c.down.");
+      if (wi < g.length - 1) t += downTogo ? 0 : timing.wordGap;
     });
-    if (gi < groups.length - 1) t += RADIO.partGap + rand() * RADIO.partJitter;
+    if (gi < groups.length - 1) t += timing.partGap + rand() * timing.partJitter;
   });
-  const closeAt = round(t + RADIO.closeLag);
-  return { segments, closeAt, duration: round(closeAt + RADIO.closeDur), missing };
+  const closeAt = round(t + timing.closeLag);
+  return { segments, closeAt, duration: round(closeAt + timing.closeDur), missing };
 }
 
 // Before the manifest has loaded: a fair guess from the word count.
 export function estimateCallDuration(call, opts = {}) {
   const words = callParts(call).reduce((n, p) => n + callWords(p).length, 0) + (opts.down ? 3 : 0);
   return round(RADIO.openLead + words * 0.42 + RADIO.closeLag + RADIO.closeDur);
+}
+
+export function estimateRelayDuration(call) {
+  const words = callParts(call).reduce((n, p) => n + callWords(p).length, 0);
+  return round(words * 0.34);
 }
 
 const round = (x) => Math.round(x * 1000) / 1000;

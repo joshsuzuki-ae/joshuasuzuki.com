@@ -21,6 +21,7 @@ SR = 24000
 VOICES = {
     "coach": ("am_michael,am_onyx", 1.12),
     "qb": ("am_fenrir", 1.08),
+    "relay": ("am_fenrir", 1.12),
 }
 CROWD_VOICES = [
     "am_michael", "am_fenrir", "am_puck", "am_onyx", "am_adam", "am_echo", "am_eric", "am_liam", "am_santa",

@@ -23,6 +23,9 @@ How clips are made:
   per-character timestamps (with_timestamps). Lines that end a call ("On two,
   on two.") are read on their own. Hotter tiers read faster, louder and with
   exclamations: urgent and clipped on the headset.
+- The QB relays the coach's call in the huddle in his own voice: the coach's
+  vocabulary as "r.*" clips, read and cut like the coach's but with no tags
+  at 1.15x (quick, firm and close); build.py keeps them dry (qb_huddle).
 - QB lines are a short, firm cadence bark (Sirius, picked from the third
   audition), read in batches the same way and cut apart: clipped with periods
   under one <emphasis> for tier 0, exclaimed and a little faster for tier 1,
@@ -54,10 +57,13 @@ SR = 24000
 VOICES = {
     "coach": {"voice": "atlas", "alternates": ["perseus", "zagan"]},
     "qb": {"voice": "sirius", "alternates": ["rex", "castor"]},
+    # The QB relaying the coach's call in the huddle: the QB's voice, quick,
+    # firm and close (no tags), the coach's vocabulary as "r.*" clips.
+    "relay": {"voice": "sirius", "alternates": []},
 }
 # Speed per tier (the API allows 0.7 to 1.5). The coach has no tier 2: the
 # hard count and the last-second snap are the QB's.
-SPEED = {"coach": {0: 1.25, 1: 1.35}, "qb": {0: 1.05, 1: 1.12, 2: 1.15}}
+SPEED = {"coach": {0: 1.25, 1: 1.35}, "qb": {0: 1.05, 1: 1.12, 2: 1.15}, "relay": {0: 1.15}}
 QB_TAGS = {0: ("emphasis",), 1: ("emphasis",), 2: ("loud", "emphasis")}
 QB_BATCH = 12  # QB lines per request
 # Tier 2 is only ever played on the snap: hard counts, the cadence and huts.
@@ -116,6 +122,10 @@ def qb_markup(p, tier=0):
     return wrap(qb_line(p, tier), *QB_TAGS[tier])
 
 
+def relay_markup(parts, sep=", "):
+    return sep.join(parts) + "."
+
+
 def plan_requests(phrases, tiers=(0,), voices=None):
     """-> list of {voice, speed, text, items:[{id, say}]}. `say` is the plain
     text to cut out; None means keep the whole line."""
@@ -143,6 +153,15 @@ def plan_requests(phrases, tiers=(0,), voices=None):
             if p in downs or p in togos:
                 continue
             reqs.append({**c, "text": coach_line(p["text"], tier), "items": [{"id": tier_id(p["id"], tier), "say": None}]})
+    if 0 in tiers:
+        words = [p for p in phrases if p["voice"] == "relay" and p.get("say")]
+        r = {"voice": voices["relay"], "speed": SPEED["relay"][0], "tier": 0}
+        for k in range(0, len(words), BATCH):
+            chunk = words[k:k + BATCH]
+            reqs.append({**r, "text": relay_markup([p["say"] for p in chunk], BATCH_SEP), "items": [{"id": p["id"], "say": p["say"]} for p in chunk]})
+        for p in phrases:
+            if p["voice"] == "relay" and not p.get("say"):
+                reqs.append({**r, "text": p["text"], "items": [{"id": p["id"], "say": None}]})
     for tier in [t for t in tiers if t in SPEED["qb"]]:
         lines = [p for p in phrases if p["voice"] == "qb" and (tier < 2 or MAX_LINES.match(p["id"]))]
         for k in range(0, len(lines), QB_BATCH):
@@ -330,6 +349,8 @@ def redo_requests(phrases, ids):
         role = p["voice"]
         if role == "coach":
             text = coach_markup([p["say"]], tier) if p.get("say") else coach_line(p["text"], tier)
+        elif role == "relay":
+            text = relay_markup([p["say"]]) if p.get("say") else p["text"]
         else:
             text = qb_markup(p, tier)
         reqs.append({"voice": VOICES[role]["voice"], "speed": SPEED[role][tier], "tier": tier, "text": text, "items": [{"id": cid, "say": None}]})
