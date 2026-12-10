@@ -154,6 +154,8 @@ function nextSnap({ huddle = true, clockAlreadyRun = false } = {}) {
   app.scenario = nextScenario(game);
   app.state = startSnap(game, app.scenario);
   app.state.playClock = startPlayClock;
+  // Rookie and Pro: read the call at your own pace; the clock starts at the line.
+  app.state.huddleFrozen = huddle && !isClockMode(game) && (app.diffKey === "rookie" || app.diffKey === "pro");
   if (!app.scenario.analysis && game.options.analyze) {
     // Off-thread: the answer key is ready long before the play is over.
     const sc = app.scenario;
@@ -195,7 +197,12 @@ function finishSnap() {
   completeSnap();
 }
 
+const PRESNAP_FLAGS = new Set(["delay", "falseStart", "offside"]);
+
 function completeSnap() {
+  // A pre-snap flag in the Daily replays the down from the new spot instead
+  // of using up one of the five snaps.
+  if (app.game.mode === "daily" && PRESNAP_FLAGS.has(app.state.result.kind)) return replayDown();
   const entry = recordSnap(app.game, app.scenario, app.state);
   app.lastEntry = entry;
   const g = entry.grade;
@@ -211,6 +218,17 @@ function completeSnap() {
   if (app.game.mode === "daily") saveDaily();
   buildDots();
   refreshAll();
+}
+
+function replayDown() {
+  const r = app.state.result;
+  const shift = r.kind === "offside" ? 5 : -5;
+  const sc = { ...app.scenario, los: app.scenario.los + shift, togo: Math.max(1, app.scenario.togo - shift), analysis: null, analysisPromise: null };
+  app.game.scenarios[app.game.index] = sc;
+  audio.whistle();
+  showBanner(r.kind === "offside" ? "Offside: +5" : r.kind === "delay" ? "Delay of game" : "False start", r.kind === "offside" ? "good" : "bad");
+  showBark(`${r.note} Replay the down.`);
+  setTimeout(() => nextSnap({ huddle: false }), 1200);
 }
 
 function showBanner(text, tone) {
@@ -338,6 +356,8 @@ function refreshActions(changed) {
   } else if (s.phase === "live" || s.phase === "air" || s.phase === "yac") {
     if (s.reads.length) out.push(receiverButtons(app, (id) => throwTo(id)));
     const extra = [];
+    const back = checkdownBack(s);
+    if (back && !s.reads.some((r) => r.id === back.id) && !s.noPass) extra.push(btn(`Check down: ${back.label}`, ["C"], () => throwTo(back.id)));
     if ((s.drop.rpo || s.drop.option) && !s.qbPulled) extra.push(btn("Give", ["G"], () => act({ type: "give" })));
     if (!s.noPass) extra.push(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
     if (s.qbRunner) extra.push(btn("Slide", ["Space"], () => act({ type: "slide" })));
@@ -374,10 +394,17 @@ function refreshActions(changed) {
   animateIn(actions, changed);
 }
 
+// The checkdown is the back, whether or not he's a numbered read.
+function checkdownBack(s) {
+  return s.offense.find((p) => (p.pos === "RB" || p.pos === "FB") && p.route && !p.route.block && p.status !== "blocking") || null;
+}
+
 // Rarely-needed line tools live behind "More".
 function openMoreTools(ev) {
   const s = app.state;
+  if (app.menu && app.menuKind === "more") return closeMenu();
   closeMenu();
+  app.menuKind = "more";
   const items = [h("b", { text: "At the line" })];
   const add = (label, sub, fn, key) => items.push(h("button", { type: "button", onclick: () => (closeMenu(), fn()) }, key ? kbd(key) : null, label, sub ? h("small", { text: sub }) : null));
   add("Hard count", s.silent ? "not on a silent count" : "can draw them offside", () => act({ type: "hardCount" }), "H");
@@ -645,6 +672,10 @@ function breakHuddle(force) {
   }
   app.huddle = false;
   const st = app.state;
+  if (st.huddleFrozen) {
+    st.huddleFrozen = false;
+    st.playClock = 25;
+  }
   showBark(st.silent ? "Silent count. Ready... break!" : st.snapCount === 2 ? "On two, on two. Ready... break!" : "On one. Ready... break!");
   refreshAll();
 }
@@ -983,7 +1014,9 @@ function openRouteMenu(p, ev) {
 function openAudibles(ev) {
   const s = app.state;
   if (!s || s.phase !== "presnap" || app.huddle || s.audibled) return;
+  if (app.menu && app.menuKind === "audible") return closeMenu();
   closeMenu();
+  app.menuKind = "audible";
   const items = [h("b", { text: "Audible (costs 2 s of play clock)" })];
   s.audibles.forEach((k, i) => {
     const c = CONCEPTS[k];
@@ -999,6 +1032,15 @@ function pickAudible(i) {
   closeMenu();
   if (k) act({ type: "audible", concept: k });
 }
+
+// Popovers close on any press outside them.
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (app.menu && !app.menu.contains(e.target) && !e.target.closest(".dock")) closeMenu();
+  },
+  true
+);
 
 function closeMenu() {
   app.audibleOpen = false;
@@ -1041,7 +1083,7 @@ window.addEventListener("keydown", (ev) => {
   }
   if (code === "KeyV") return toggleView();
   if (code === "Slash" || ev.key === "?") return showHelp();
-  if (code === "Escape") return app.audibleOpen ? closeMenu() : showMenu();
+  if (code === "Escape") return app.menu ? closeMenu() : showMenu();
   if (ev.repeat) return;
   if (s.phase === "presnap") {
     if (code === "Space") return app.huddle ? breakHuddle() : doSnap();
@@ -1077,8 +1119,8 @@ window.addEventListener("keydown", (ev) => {
       showBark("Lob armed: press a number");
     } else if (code === "KeyT") act({ type: "throwAway" });
     else if (code === "KeyC") {
-      const r = s.reads.find((x) => s.byId[x.id].pos === "RB") || s.reads[s.reads.length - 1];
-      if (r) throwTo(r.id);
+      const back = checkdownBack(s);
+      if (back) throwTo(back.id);
     } else if (code === "KeyQ" || code === "KeyE") moveEyes(code === "KeyE" ? 1 : -1);
     else if (code === "Space" && s.qbRunner) act({ type: "slide" });
     else if (code === "Space") act({ type: "hitch" });

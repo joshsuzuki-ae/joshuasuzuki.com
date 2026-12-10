@@ -56,7 +56,11 @@ export function analyzeSnap(setup, opts = {}) {
     for (const c of curve) {
       if (c.t > sackT - 0.25) break;
       // Favor on-rhythm releases: open late is worth less than open on time.
-      const score = c.open - 0.25 * Math.max(0, c.t - scan.lastBeat - 0.15);
+      // The answer has to be throwable on rhythm: past the last hitch's
+      // window it costs a lot, and landing on a beat earns a little.
+      const w = setup.knobs.rhythmWidth;
+      const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
+      const score = c.open - 1.4 * Math.max(0, c.t - scan.lastBeat - w) + (onBeat ? 0.08 : 0);
       if (!best || score > best.score + 0.02) best = { ...c, score };
     }
     if (!best) continue;

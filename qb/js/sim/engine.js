@@ -190,7 +190,12 @@ function applyConcept(state, conceptKey) {
 function predictProtection(state) {
   // Pre-snap: who looks like a rusher right now, and would he be blocked?
   const blockers = protectionBlockers(state);
-  const looks = state.defense.filter((d) => d.pos === "DL" || d.pos === "EDGE" || d.y - state.los < 2.6);
+  // Potential rushers: the line, plus anyone walked up inside the box. Press
+  // corners and slot defenders out wide are covering, not coming.
+  const tackles = state.offense.filter((p) => p.label === "LT" || p.label === "RT");
+  const lo = Math.min(...tackles.map((p) => p.x)) - 1.5;
+  const hi = Math.max(...tackles.map((p) => p.x)) + 1.5;
+  const looks = state.defense.filter((d) => d.pos === "DL" || d.pos === "EDGE" || (d.y - state.los < 2.6 && d.x > lo && d.x < hi));
   const prot = assignProtection(blockers, looks, state.slide, state.ballX);
   state.predictedFree = prot.free;
 }
@@ -227,7 +232,7 @@ function presnapCommand(state, cmd) {
         state.phase = "dead";
         return true;
       }
-      if (state.rng.chance(0.05 * (COVERAGES[state.coverageKey].pressure ? 1.5 : 1))) {
+      if (state.rng.chance(0.02 * (COVERAGES[state.coverageKey].pressure ? 1.5 : 1))) {
         state.result = { kind: "offside", yards: 5, note: "They jumped on the first hut. Snapping on two pays." };
         state.phase = "dead";
         return true;
@@ -372,16 +377,18 @@ function hardCount(state) {
   }
   state.hardCounts += 1;
   state.playClock -= 1.5;
-  const fresh = state.hardCounts === 1 ? 1 : 0.35;
-  const third = state.down === 3 ? 1.6 : 1;
-  const aggressive = COVERAGES[state.coverageKey].pressure ? 1.4 : 1;
+  // Only the first hard count can fool them; after that they're waiting for
+  // it, and every extra one is a chance for your own line to jump.
+  const fresh = state.hardCounts === 1 ? 1 : 0;
+  const third = state.down === 3 ? 1.4 : 1;
+  const aggressive = COVERAGES[state.coverageKey].pressure ? 1.3 : 1;
   log(state, "bark", rng.pick(["Blue 80! Blue 80! HUT!", "Green 19! Green 19... HUT-HUT!", "Black 42... SET-HUT!"]));
-  if (rng.chance(state.knobs.crowdNoise * 0.05)) {
+  if (rng.chance(0.01 + state.knobs.crowdNoise * 0.04 + (state.hardCounts - 1) * 0.06)) {
     state.result = { kind: "falseStart", yards: -5, note: "False start: your own lineman jumped on the hard count." };
     state.phase = "dead";
     return;
   }
-  if (rng.chance(0.09 * fresh * third * aggressive)) {
+  if (rng.chance(0.035 * fresh * third * aggressive)) {
     state.result = { kind: "offside", yards: 5, note: "Neutral zone infraction! The hard count drew them offside: five free yards." };
     state.phase = "dead";
     return;
@@ -445,7 +452,7 @@ function startMotion(state) {
   const type = state.motionType || "across";
   const path = motionPath(state, p, type);
   state.motion = { id: p.id, type, path, idx: 0, from: { x: p.x, y: p.y }, dir: p.x < state.ballX ? 1 : -1, t0: state.t, done: false };
-  state.playClock -= type === "jet" ? 0.3 : 0.6;
+  state.playClock -= 1.8;
   p.status = "motion";
   // Lock: the man defender travels with him. Bump: they pass him off by the
   // numbers, which makes man look like zone. A shift resets everybody.
@@ -462,7 +469,7 @@ function updateMotion(state, dt) {
   const p = state.byId[m.id];
   const wp = m.path[m.idx];
   const last = m.idx === m.path.length - 1;
-  steer(p, wp.x, wp.y, dt, { speedFrac: m.type === "jet" ? 1 : 0.82, arrive: last });
+  steer(p, wp.x, wp.y, dt, { speedFrac: 1, arrive: last });
   if (m.followerId) {
     const f = state.byId[m.followerId];
     // Trail over the top of motion in the backfield; otherwise run with him.
@@ -550,7 +557,8 @@ function snap(state) {
   }
   for (const p of state.offense) {
     if (p.pos === "OL" || p.pos === "QB") continue;
-    let side = p.x < state.ballX ? -1 : 1;
+    // Backs lined up behind the ball take their side from the formation.
+    let side = Math.abs(p.x - state.ballX) < 0.6 && p.alignSide ? Math.sign(p.alignSide) : p.x < state.ballX ? -1 : 1;
     let key = p.routeKey || "checkdown";
     if (jet && p.id === jet.id) {
       key = "flat";
@@ -861,9 +869,17 @@ export function leadPoint(state, r, typeKey) {
 
 // Predict a route runner's position `T` seconds ahead along his path.
 export function predictRoute(r, T, state) {
+  // A back still in his check-release is headed for his settle spot.
+  if (r.route && r.route.check && (r.status === "check" || state.t < r.route.delay + 0.3)) {
+    const spot = r.route.pts[r.route.pts.length - 1];
+    if (spot) return { x: spot.x, y: spot.y };
+  }
   if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: r.y + r.vy * T * 0.3 };
-  const sp = Math.max(speedOf(r), r.attrs.speed * 0.8);
-  let budget = sp * T;
+  // Distance he'll cover in T, accelerating from his current speed.
+  const v0 = speedOf(r);
+  const vmax = r.attrs.speed;
+  const tAcc = Math.max(0, (vmax - v0) / r.attrs.accel);
+  let budget = T <= tAcc ? v0 * T + 0.5 * r.attrs.accel * T * T : v0 * tAcc + 0.5 * r.attrs.accel * tAcc * tAcc + vmax * (T - tAcc);
   let x = r.x;
   let y = r.y;
   const pts = r.route.pts;
@@ -991,7 +1007,10 @@ export function step(state, dt = DT) {
 }
 
 function presnapStep(state, dt) {
-  state.playClock -= dt * PLAY_CLOCK_SCALE;
+  // The clock holds in a frozen huddle (easier levels) and while called
+  // motion runs; motion is charged a flat cost when it starts.
+  const motionRunning = state.motion && !state.motion.done;
+  if (!state.huddleFrozen && !motionRunning) state.playClock -= dt * PLAY_CLOCK_SCALE;
   state.t += dt;
   if (state.playClock <= 0) {
     state.result = { kind: "delay", yards: -5, note: "Delay of game. The play clock hit zero." };
@@ -1001,7 +1020,7 @@ function presnapStep(state, dt) {
   // Tells: as the clock runs down, defenders drift from the look they show to
   // where they really need to be. Hard counts make them flinch early.
   const call = COVERAGES[state.coverageKey];
-  const clockTell = clamp((8 - state.playClock) / 7, 0, 1);
+  const clockTell = clamp((12 - state.playClock) / 10, 0, 1);
   const flinch = state.revealUntil && state.t < state.revealUntil ? 0.85 : 0;
   const tell = clamp(Math.max(clockTell * state.knobs.tellAmount, state.revealed || 0, flinch), 0, 1);
   state.tell = tell;
@@ -1137,6 +1156,7 @@ function updateEyes(state, dt) {
 
 function receiverStep(state, r, dt) {
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
+    if (r.status === "check") r.status = "route";
     if (state.t - state.ball.releaseT > 0.12) {
       // Adjust to the ball: get to the catch point when it gets there.
       const b = state.ball;
@@ -1265,8 +1285,16 @@ function defenderStep(state, d, dt) {
     return;
   }
   if (d.ai.rushConvert && !d.rush) {
-    d.rush = { blockerId: null, phase: "free", edge: false, side: d.x < state.ballX ? -1 : 1, engagedT: 0, winT: 0 };
+    // His man stayed in to block, so he comes. A spare blocker picks him up
+    // if there is one; otherwise he's a late rusher nobody has.
+    const spare = state.blockers.find((b) => b.block && b.block.help && !b.block.rusherId);
+    d.rush = { blockerId: spare ? spare.id : null, phase: spare ? "approach" : "free", edge: false, side: d.x < state.ballX ? -1 : 1, engagedT: 0, winT: spare ? Math.max(0.9, 1.9 * state.knobs.rushTime) : 0 };
     state.rushers.push(d);
+    if (spare) spare.block = { rusherId: d.id, engaged: false };
+    else {
+      if (state.protection && !state.protection.free.includes(d.id)) state.protection.free.push(d.id);
+      state.hotFree = true;
+    }
   }
   if (d.rush) {
     if (state.phase === "air") {

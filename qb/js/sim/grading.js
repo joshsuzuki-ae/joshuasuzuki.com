@@ -21,6 +21,11 @@ export function gradeSnap(state) {
     const b = an.reads[0];
     const p = state.byId[b.id];
     best = { id: b.id, label: p.label, route: p.route ? p.route.name : p.routeKey, type: b.type, t: b.idealT, simulated: true };
+  } else if (ti && ti.readSnapshot && ti.readSnapshot.length && !ti.throwaway) {
+    // No answer key for a changed play: the read is the man who was most open.
+    const top = ti.readSnapshot.filter((x) => x.readNum).reduce((m, x) => (x.open > m.open ? x : m), { open: -1 });
+    const p = top.id ? state.byId[top.id] : null;
+    best = p ? { id: p.id, label: p.label, route: p.route ? p.route.name : p.routeKey, openest: true } : null;
   } else {
     const bestRoles = concept.best[family] || [];
     const bestPlayer = bestRoles.map((role) => state.byRole[role]).find((p) => p && p.routeKey !== "block");
@@ -36,7 +41,7 @@ export function gradeSnap(state) {
       notes.push(`Good diagnosis: ${shellName(trueShell)} post-snap.`);
     } else notes.push(`You called ${shellName(state.shellTag)}; it rotated to ${shellName(trueShell)}.`);
   }
-  if (state.killed || state.audibled) {
+  if ((state.killed || state.audibled) && r.kind !== "int" && r.kind !== "sack") {
     const fits = (c) => (c.beats || "").toLowerCase().includes(FAMILY_NAMES[family].toLowerCase()) || ((c.beats || "").toLowerCase().includes("man") && (family === "C0" || family === "C1"));
     if (fits(concept)) {
       parts.presnap += 10;
@@ -137,7 +142,9 @@ export function gradeSnap(state) {
   }
 
   // Timing: on the beat, or early (anticipation), is full marks.
-  if (ti && oracleRead) {
+  if (ti && ti.throwaway) {
+    parts.timing = 20;
+  } else if (ti && oracleRead) {
     const w = state.knobs.rhythmWidth;
     const d = ti.t - oracleRead.idealT;
     if (d >= -0.4 && d <= w) {
@@ -145,10 +152,10 @@ export function gradeSnap(state) {
       if (d < -0.12) notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
     } else if (d < -0.4) {
       parts.timing = Math.round(clamp(30 - (-0.4 - d) * 40, 8, 30));
-      notes.push(`Early: he wasn't into his break yet. His window opened at ${oracleRead.idealT.toFixed(2)} s.`);
+      notes.push(`Early: the window opened at ${oracleRead.idealT.toFixed(2)} s.`);
     } else {
       parts.timing = Math.round(clamp(30 - (d - w) * 45, 0, 30));
-      notes.push(`Late: his window was at ${oracleRead.idealT.toFixed(2)} s and the ball came out at ${ti.t.toFixed(2)} s.`);
+      notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and the ball came out at ${ti.t.toFixed(2)} s.`);
     }
   } else if (ti) {
     const w = state.knobs.rhythmWidth;
@@ -179,8 +186,16 @@ export function gradeSnap(state) {
       dec = { B: 50, A: 30 + 20 * ratio, C: 25 * ratio * ratio, T: 0 }[oracleRead.grade];
       if (oracleRead.grade === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");
     }
+    // Against pressure, the designated hot throw is always a sound decision.
+    const hotVsPressure = ti.targetId === state.hotId && (COVERAGES[state.coverageKey].pressure || (state.protection && state.protection.free.length));
+    if (hotVsPressure) {
+      dec = Math.max(dec, 38);
+      notes.push("Hot throw against pressure: that's the answer when they bring one more than you can block.");
+    }
     parts.decision = Math.round(dec);
-    if (tgt && top.id !== tgt.id && top.open - tOpen > 0.35) notes.push(`${state.byId[top.id].label} was the open man at release.`);
+    // One verdict: only point at another man if your throw wasn't a good one.
+    const goodChoice = oracleRead ? oracleRead.grade === "B" || oracleRead.grade === "A" : dec >= 35;
+    if (!goodChoice && tgt && top.id !== tgt.id && top.open - tOpen > 0.35 && !(an && an.reads.length)) notes.push(`${state.byId[top.id].label} was the open man at release.`);
     if (ti.stare > 0.8 && r.kind !== "complete" && ["C2", "C3", "C4", "C6", "FZ"].includes(family)) notes.push("You stared him down. Zone defenders read your eyes and drifted to the throw.");
     if (ti.lookedOff && r.kind === "complete") notes.push("You looked one way and threw the other. That's how you move a safety.");
   } else if (ti && ti.throwaway) {

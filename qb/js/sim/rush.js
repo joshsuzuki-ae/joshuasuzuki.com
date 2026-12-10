@@ -7,23 +7,36 @@ import { steer, speedOf } from "./players.js";
 export function assignProtection(blockers, rushers, slide, ballX) {
   const lanes = blockers.map((b) => {
     let lane = b.x;
-    if (b.pos === "OL") lane = b.x + slide * 0.65;
+    // Half-slide: the center and the slide-side linemen step to their slide
+    // gap; the man-side guard and tackle block whoever is over them.
+    const sliding = b.pos === "OL" && (b.x - ballX) * slide >= -0.2;
+    if (b.pos === "OL") lane = sliding ? b.x + slide * 0.65 : b.x;
     else if (b.pos === "RB" || b.pos === "FB") lane = ballX - slide * 2.8;
-    const priority = b.pos === "OL" ? 0 : 0.9; // backs and TEs fill in last
-    return { b, lane, priority };
+    const priority = b.pos === "OL" ? 0 : 1.8; // backs and TEs pick up only what's left
+    return { b, lane, priority, sliding };
   });
   // Order-preserving match across the field (nobody crosses another blocker's
   // face). Leaving a rusher free is expensive, more so on the slide side, so
   // surplus rushers end up free on the man side, away from the slide.
   const B = [...lanes].sort((a, b) => a.lane - b.lane);
-  const R = [...rushers].sort((a, b) => a.x - b.x);
+  // Protection is about gaps at the pocket: a rusher aligned wide still
+  // enters at the edge of the box.
+  const entry = (r) => clamp(r.x, ballX - 5.5, ballX + 5.5);
+  const R = [...rushers].sort((a, b) => entry(a) - entry(b));
   const n = B.length;
   const m = R.length;
   const FREE = 10;
   const freeCost = (r) => FREE + (slide * (r.x - ballX) > 0 ? 2 : 0) + (r.y - (B[0]?.b.y ?? 0) > 3 ? -0.5 : 0);
+  // A lineman can only reach so far from his gap; a back can scan wider.
   const matchCost = (L, r) => {
-    const dx = Math.abs(r.x - L.lane);
-    return dx > 6.5 ? Infinity : dx + L.priority + (r.y - L.b.y > 3 ? 0.6 : 0);
+    const dx = Math.abs(entry(r) - L.lane);
+    const tackle = L.b.label === "LT" || L.b.label === "RT";
+    const reach = L.b.pos === "OL" ? (tackle ? 3.4 : 2.6) : 3.8;
+    if (dx > reach) return Infinity;
+    // Sliding linemen own the gap toward the slide; working back against it
+    // is a stretch they rarely make.
+    const against = L.sliding && (entry(r) - L.lane) * slide < -1.0 ? 1.4 : 0;
+    return dx + L.priority + against + (r.y - L.b.y > 3 ? 0.6 : 0);
   };
   const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity));
   const how = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
