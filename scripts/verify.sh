@@ -16,8 +16,8 @@ fi
 # minute of its ten-minute limit:
 #   QB_SUITES=skip          everything but QB1's heavy suites: the syntax
 #                           check, the site's and RosterLab's tests, QB1's
-#                           small suites (state dice, audio), the ESPN
-#                           connector
+#                           small suites (state dice, audio, first person),
+#                           the ESPN connector
 #   QB_SUITES=sim           only the simulation suite, in its four shards,
 #                           and the concept keys' test (QB_SIM_SHARDS takes
 #                           some of the shards: CI runs each in a job of its
@@ -139,6 +139,7 @@ fi
 
 if wants rest; then
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-audio.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-fp.test.js
 fi
 
 if wants flow; then
