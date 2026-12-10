@@ -350,7 +350,7 @@ function presnapCommand(state, cmd) {
       if (rng.chance(state.knobs.crowdNoise * 0.06)) bustRandom(state, "he heard the dummy as a real check");
       else if (rng.chance(0.45 * fresh)) {
         state.revealUntil = state.t + 1.6;
-        log(state, "reveal", "They reset: for a moment you saw the real look.");
+        log(state, "reveal", "They reset.");
       }
       return true;
     }
@@ -457,7 +457,7 @@ function hardCount(state) {
   }
   if (rng.chance(0.55 * fresh * aggressive)) {
     state.revealed = Math.max(state.revealed || 0, 0.8);
-    log(state, "reveal", "They flinched: the defense showed its hand.");
+    log(state, "reveal", "They flinched.");
   }
 }
 
@@ -560,15 +560,9 @@ function finishMotion(state) {
   }
   applyConcept(state, state.concept);
   predictProtection(state);
-  const text =
-    m.type === "shift"
-      ? "Shift: the strength flipped and the defense had to re-declare."
-      : m.read === "man"
-        ? "A defender ran with him: man coverage."
-        : m.bump
-          ? "They bumped him over: could be zone, could be man by the numbers."
-          : "Nobody traveled; the defense bumped over: zone.";
-  log(state, "motion", text);
+  // The bark names the motion, not the answer: who travels with him is for
+  // the player to see.
+  log(state, "motion", m.type === "shift" ? "Shift!" : `${p.label} in motion.`);
 }
 
 function setEyes(state, cmd) {

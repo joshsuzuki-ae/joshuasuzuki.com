@@ -566,7 +566,6 @@ function refreshStrip() {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, pull it (move). He sits, give it.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
     else if (s.outsidePocket) text = "Outside the tackle box: a throwaway is legal.";
-    else text = CONCEPTS[s.concept].keyNote;
   } else if (s.phase === "dead" && app.lastEntry) {
     const g = app.game;
     if (g.over && app.lastEntry.drive) text = app.lastEntry.drive;

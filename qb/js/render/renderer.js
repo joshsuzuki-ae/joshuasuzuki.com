@@ -424,7 +424,6 @@ export function render(ctx, cam, state, view, W, H, now) {
       continue;
     }
     let hl = view.hoverId === p.id ? "rgba(255,255,255,0.9)" : null;
-    if (aids.readNums && p.side === "D" && state.phase === "live" && p.hipFlipAt && state.t - p.hipFlipAt < 0.45) hl = "rgba(255,150,40,0.95)";
     let alpha = 1;
     if (vis && p.pos !== "OL" && p.pos !== "QB") {
       const sv = seen(vis.v, p.x, p.y);
