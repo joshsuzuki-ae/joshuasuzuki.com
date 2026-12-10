@@ -863,3 +863,50 @@ details summary {
     padding: 6px 8px;
   }
 }
+
+.every {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.every th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 4px 4px;
+}
+
+.every td {
+  padding: 5px 4px;
+  border-top: 1px solid var(--line);
+}
+
+.every small {
+  color: var(--muted);
+}
+
+.grade {
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.grade.g-B {
+  background: rgba(61, 220, 132, 0.2);
+  color: var(--good);
+}
+
+.grade.g-A {
+  background: rgba(79, 155, 255, 0.2);
+  color: var(--blue);
+}
+
+.grade.g-T {
+  background: rgba(255, 90, 79, 0.2);
+  color: var(--bad);
+}

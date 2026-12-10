@@ -119,7 +119,16 @@ export function resultCard(app, entry) {
   const parts = g.parts;
   const ti = state.throwInfo;
   const film = ti && ti.readSnapshot ? filmRoom(state, ti) : null;
-  const best = g.best ? h("div", { class: "callout" }, h("b", { text: "The read: " }), `${g.best.label} on the ${g.best.route.toLowerCase()} vs ${g.coverage}. `, g.keyNote) : null;
+  const best = g.best
+    ? h(
+        "div",
+        { class: "callout" },
+        h("b", { text: g.best.simulated ? "The perfect 200: " : "The read: " }),
+        g.best.simulated ? `${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s. ` : `${g.best.label} on the ${g.best.route.toLowerCase()} vs ${g.coverage}. `,
+        g.keyNote
+      )
+    : null;
+  const every = g.everyThrow ? everyThrowTable(g, state) : null;
   return h(
     "div",
     { class: "card" },
@@ -142,7 +151,41 @@ export function resultCard(app, entry) {
     ),
     h("div", { class: "callout" }, h("b", { text: `${g.coverage}. ` }), g.disguised ? `They showed ${shellLabel(g.shown).toLowerCase()} and rotated. ` : "", g.coverageBlurb),
     best,
-    film ? h("details", { open: true }, h("summary", { text: "Film room: how open each man was at release" }), film) : null
+    every ? h("details", { open: true }, h("summary", { text: `Every throw on ${downLabelShort(state)}` }), every) : null,
+    film ? h("details", {}, h("summary", { text: "Film room: how open each man was at release" }), film) : null
+  );
+}
+
+function downLabelShort(state) {
+  return `${["", "1st", "2nd", "3rd", "4th"][state.down]} & ${Math.max(1, Math.round(state.togo))}`;
+}
+
+const GRADE_TEXT = { B: "best", A: "fine", C: "covered", T: "trap" };
+
+function everyThrowTable(g, state) {
+  const ti = state.throwInfo;
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  return h(
+    "table",
+    { class: "every" },
+    h("thead", {}, h("tr", {}, ["", "Catch", "1st down", "20+", "Pick", "When", ""].map((t) => h("th", { text: t })))),
+    h(
+      "tbody",
+      {},
+      g.everyThrow.map((r) =>
+        h(
+          "tr",
+          { class: `g-${r.grade}` },
+          h("td", {}, h("b", { text: r.label }), " ", h("small", { text: r.route })),
+          h("td", { text: pct(r.comp) }),
+          h("td", { text: pct(r.conv) }),
+          h("td", { text: pct(r.big) }),
+          h("td", { text: pct(r.int) }),
+          h("td", { text: `${r.idealT.toFixed(1)} s` }),
+          h("td", {}, h("span", { class: `grade g-${r.grade}`, text: GRADE_TEXT[r.grade] }), ti && ti.targetId === r.id ? " \u{1F3C8}" : "")
+        )
+      )
+    )
   );
 }
 

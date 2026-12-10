@@ -14,9 +14,19 @@ export function gradeSnap(state) {
   const notes = [];
   const parts = { outcome: 0, decision: 0, timing: 0, placement: 0, presnap: 0 };
   let label = "";
-  const bestRoles = concept.best[family] || [];
-  const bestPlayer = bestRoles.map((role) => state.byRole[role]).find((p) => p && p.routeKey !== "block");
-  const best = bestPlayer ? { id: bestPlayer.id, label: bestPlayer.label, route: bestPlayer.route ? bestPlayer.route.name : bestPlayer.routeKey } : null;
+  // The simulated answer applies only if the play wasn't changed at the line.
+  const an = state.analysis && !state.killed && !Object.keys(state.hotRoutes).length && !state.offense.some((p) => p.hotRouted) ? state.analysis : null;
+  let best = null;
+  if (an && an.reads.length) {
+    const b = an.reads[0];
+    const p = state.byId[b.id];
+    best = { id: b.id, label: p.label, route: p.route ? p.route.name : p.routeKey, type: b.type, t: b.idealT, simulated: true };
+  } else {
+    const bestRoles = concept.best[family] || [];
+    const bestPlayer = bestRoles.map((role) => state.byRole[role]).find((p) => p && p.routeKey !== "block");
+    best = bestPlayer ? { id: bestPlayer.id, label: bestPlayer.label, route: bestPlayer.route ? bestPlayer.route.name : bestPlayer.routeKey } : null;
+  }
+  const oracleRead = an && ti ? an.reads.find((r) => r.id === ti.targetId) : null;
 
   // Pre-snap: did they diagnose the shell, and did they get to the right play?
   const trueShell = SHELL_OF_FAMILY[family];
@@ -58,7 +68,20 @@ export function gradeSnap(state) {
   }
 
   // Timing: on the beat, or early (anticipation), is full marks.
-  if (ti) {
+  if (ti && oracleRead) {
+    const w = state.knobs.rhythmWidth;
+    const d = ti.t - oracleRead.idealT;
+    if (d >= -0.4 && d <= w) {
+      parts.timing = 30;
+      if (d < -0.12) notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
+    } else if (d < -0.4) {
+      parts.timing = Math.round(clamp(30 - (-0.4 - d) * 40, 8, 30));
+      notes.push(`Early: he wasn't into his break yet. His window opened at ${oracleRead.idealT.toFixed(2)} s.`);
+    } else {
+      parts.timing = Math.round(clamp(30 - (d - w) * 45, 0, 30));
+      notes.push(`Late: his window was at ${oracleRead.idealT.toFixed(2)} s and the ball came out at ${ti.t.toFixed(2)} s.`);
+    }
+  } else if (ti) {
     const w = state.knobs.rhythmWidth;
     const d = ti.beatDelta;
     const lateBy = ti.t - state.lastBeat;
@@ -81,6 +104,12 @@ export function gradeSnap(state) {
     const tOpen = tgt ? tgt.open : 0;
     let dec = 50 * clamp(tOpen / Math.max(0.45, top.open), 0, 1);
     if (best && ti.targetId === best.id) dec = Math.max(dec, 42);
+    if (oracleRead) {
+      const bv = Math.max(0.05, an.reads[0].value);
+      const ratio = clamp(oracleRead.value / bv, 0, 1);
+      dec = { B: 50, A: 30 + 20 * ratio, C: 25 * ratio * ratio, T: 0 }[oracleRead.grade];
+      if (oracleRead.grade === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");
+    }
     parts.decision = Math.round(dec);
     if (tgt && top.id !== tgt.id && top.open - tOpen > 0.35) notes.push(`${state.byId[top.id].label} was the open man at release.`);
     if (ti.stare > 0.8 && ["C2", "C3", "C4", "C6", "FZ"].includes(family)) notes.push("You stared him down. Zone defenders read your eyes and drifted to the throw.");
@@ -152,6 +181,7 @@ function finish(total, label, notes, parts, best, state) {
     shown: state.shownShell,
     keyNote: c.keyNote,
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
+    everyThrow: state.analysis && !state.killed ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
 }
 

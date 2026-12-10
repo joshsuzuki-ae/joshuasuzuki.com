@@ -5,6 +5,7 @@ import { PACKAGES, CONCEPTS } from "./offense.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { createSnap } from "./engine.js";
 import { gradeSnap, passerRating } from "./grading.js";
+import { analyzeSnap } from "./oracle.js";
 
 // Defensive tendencies by situation. These are the honest odds the HUD shows
 // (the "their coverage here" bars) and the distribution the defense draws from.
@@ -120,7 +121,8 @@ export function createGame(mode, knobs, options = {}) {
       const down = rng.weighted([[1, 3], [2, 3], [3, 4]]);
       const togo = down === 1 ? 10 : down === 2 ? rng.int(3, 10) : rng.weighted([[rng.int(1, 3), 3], [rng.int(4, 7), 3], [rng.int(8, 13), 3]]);
       const los = rng.int(18, 78);
-      game.scenarios.push(buildScenario(rng, { down, togo, los, ballX: hashFor(rng), quarter: rng.pick(quarters), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) }, knobs));
+      const sit = { down, togo, los, ballX: hashFor(rng), quarter: i >= 3 ? "Q4" : rng.pick(quarters), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) };
+      game.scenarios.push(designedSnap(game, rng, sit, game.scenarios));
     }
   } else if (mode === "twoMinute") {
     game.drive = { los: 25, down: 1, togo: 10, ballX: CENTER_X, clock: options.clock ?? 120, timeouts: 3, need: options.need || "TD", points: 0 };
@@ -130,17 +132,34 @@ export function createGame(mode, knobs, options = {}) {
   return game;
 }
 
+// Daily snaps are rerolled until the simulation agrees there is one clearly
+// best read, and the five snaps don't repeat a concept-coverage pair.
+function designedSnap(game, rng, sit, existing) {
+  let fallback = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const sc = buildScenario(rng, sit, game.knobs);
+    if (existing.some((e) => e.concept === sc.concept && e.coverage === sc.coverage)) continue;
+    sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 4 });
+    if (!sc.analysis) continue;
+    if (sc.analysis.clear) return sc;
+    if (!fallback || (sc.analysis.reads[0]?.value ?? -9) > (fallback.analysis.reads[0]?.value ?? -9)) fallback = sc;
+  }
+  return fallback || buildScenario(rng, sit, game.knobs);
+}
+
 export function nextScenario(game) {
   if (game.mode === "daily") return game.scenarios[game.index];
   const d = game.drive;
   const sit = { down: d.down, togo: d.togo, los: d.los, ballX: d.ballX, twoMinute: game.mode === "twoMinute" };
   const opts = {};
   if (game.mode === "practice" && game.options.practice) Object.assign(opts, game.options.practice);
-  return buildScenario(game.rng, sit, game.knobs, opts);
+  const sc = buildScenario(game.rng, sit, game.knobs, opts);
+  if (game.options.analyze !== false) sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 4 });
+  return sc;
 }
 
-export function startSnap(game, scenario) {
-  return createSnap({
+export function snapSetup(game, scenario) {
+  return {
     seed: scenario.seed,
     knobs: game.knobs,
     los: scenario.los,
@@ -153,7 +172,13 @@ export function startSnap(game, scenario) {
     kill: scenario.kill,
     coverage: scenario.coverage,
     mode: game.mode,
-  });
+  };
+}
+
+export function startSnap(game, scenario) {
+  const s = createSnap(snapSetup(game, scenario));
+  s.analysis = scenario.analysis || null;
+  return s;
 }
 
 // Record a finished snap: stats, grade, and the next down and distance.

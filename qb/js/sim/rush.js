@@ -69,7 +69,7 @@ export function assignProtection(blockers, rushers, slide, ballX) {
   return { byRusher: out, free, spare };
 }
 
-const WIN_MEAN = { EDGE_OL: 2.9, DL_OL: 3.3, LB_OL: 2.5, DB_OL: 2.6, EDGE_TE: 2.2, DL_TE: 2.4, LB_RB: 1.8, DB_RB: 1.9, EDGE_RB: 1.4, DL_RB: 1.5 };
+const WIN_MEAN = { EDGE_OL: 2.45, DL_OL: 2.8, LB_OL: 2.1, DB_OL: 2.2, EDGE_TE: 1.9, DL_TE: 2.1, LB_RB: 1.5, DB_RB: 1.6, EDGE_RB: 1.2, DL_RB: 1.3 };
 
 function matchupKey(r, b) {
   const rk = r.pos === "EDGE" ? "EDGE" : r.pos === "DL" ? "DL" : r.pos === "LB" ? "LB" : "DB";
@@ -89,7 +89,7 @@ export function initRush(state, rng) {
     const b = bid ? state.byId[bid] : null;
     const mean = b ? WIN_MEAN[matchupKey(r, b)] ?? 3 : 0;
     // Some reps the blocker simply wins the whole way.
-    const holds = b && rng.chance(b.pos === "OL" ? 0.22 : 0.05);
+    const holds = b && rng.chance(b.pos === "OL" ? 0.15 : 0.04);
     const winT = holds ? Infinity : Math.max(0.9, mean * state.knobs.rushTime * Math.exp(rng.gauss(0, 0.22)));
     r.rush = { blockerId: bid, engaged: false, engagedT: 0, winT, phase: b ? "approach" : "free", edge: r.x < lo - 0.5 || r.x > hi + 0.5, side: r.x < state.ballX ? -1 : 1, freeAt: b ? null : 0 };
     if (b) b.block = { rusherId: r.id, engaged: false };
@@ -157,7 +157,7 @@ export function rushStep(state, r, dt) {
     // Locked up: the pair drifts toward the QB at a push rate; edge rushers
     // also bend the arc around the corner.
     const toQ = Math.atan2(qb.y - r.y, qb.x - r.x);
-    const push = (rs.edge ? 0.45 : 0.6) * (1 + collapse);
+    const push = (rs.edge ? 0.8 : 1.0) * (1 + collapse);
     let ux = Math.cos(toQ) * push;
     let uy = Math.sin(toQ) * push;
     if (rs.edge && r.y > qb.y) ux += rs.side * 0.9;
@@ -226,7 +226,8 @@ export function pressureRead(state) {
   for (const r of state.rushers) {
     const d = Math.hypot(r.x - qb.x, r.y - qb.y);
     let ttc = d / Math.max(4, r.attrs.speed * 0.9);
-    if (r.rush.phase === "engaged") ttc += Math.max(0, r.rush.winT - r.rush.engagedT) * 0.6 + 0.4;
+    if (r.rush.phase === "engaged") ttc += Math.min(3, Math.max(0, r.rush.winT - r.rush.engagedT)) * 0.7 + 0.35;
+    else if (r.rush.phase === "approach") ttc += Math.min(3, r.rush.winT) * 0.7 + 0.35;
     if (ttc < best) {
       best = ttc;
       from = r;

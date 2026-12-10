@@ -457,9 +457,17 @@ function liveCommand(state, cmd) {
 
 // ---------------------------------------------------------------- throws
 
+// Fresh dice for the throw and the catch, so the oracle can replay a release
+// with everything before it identical.
+function reseedForThrow(state) {
+  if (state.setup.throwSeed !== undefined) state.rng = createRng(`${state.setup.seed}:throw:${state.setup.throwSeed}`);
+}
+
 function throwTo(state, cmd) {
   const qb = state.qb;
   if (qb.y > state.los + 0.3) return false; // past the line: no forward pass
+  if (state.t < earliestRelease(state)) return false;
+  reseedForThrow(state);
   let aim;
   let targetId = cmd.id || null;
   if (cmd.id) {
@@ -517,6 +525,11 @@ function throwTo(state, cmd) {
   return true;
 }
 
+// The QB has to catch the snap (gun) or open from the center before he can throw.
+export function earliestRelease(state) {
+  return FORMATIONS[state.formation].qb === "gun" ? 0.42 : 0.6;
+}
+
 function underDuress(state) {
   return state.pressure.level !== "clean" || state.rushers.some((r) => Math.hypot(r.x - state.qb.x, r.y - state.qb.y) < 3.5);
 }
@@ -524,6 +537,7 @@ function underDuress(state) {
 function throwAway(state) {
   const qb = state.qb;
   if (qb.y > state.los + 0.3) return false;
+  reseedForThrow(state);
   const side = qb.x < state.ballX ? -1 : qb.x > state.ballX ? 1 : state.rng.chance(0.5) ? -1 : 1;
   const aim = { x: side < 0 ? -2.5 : FIELD_WIDTH + 2.5, y: Math.max(state.los + 4, qb.y + 12) };
   const nearRec = state.receivers.some((r) => r.status !== "blocking" && Math.hypot(r.x - aim.x, r.y - aim.y) < 6);
@@ -910,11 +924,41 @@ function defenderStep(state, d, dt) {
   coverageStep(state, d, dt);
 }
 
+// Take a pursuit angle: run to where the carrier will be, not where he is.
 function pursue(state, d, carrier, dt) {
-  const dist = Math.hypot(carrier.x - d.x, carrier.y - d.y);
-  const lead = clamp(dist / Math.max(d.attrs.speed, 1), 0, 1.2) * 0.7;
+  const rx = carrier.x - d.x;
+  const ry = carrier.y - d.y;
+  const vx = carrier.vx;
+  const vy = carrier.vy;
+  const s = d.attrs.speed * 0.97;
+  const a = vx * vx + vy * vy - s * s;
+  const b = 2 * (rx * vx + ry * vy);
+  const c = rx * rx + ry * ry;
+  let t = 0;
+  if (Math.abs(a) < 1e-6) t = b < 0 ? -c / b : 0;
+  else {
+    const disc = b * b - 4 * a * c;
+    if (disc >= 0) {
+      const t1 = (-b - Math.sqrt(disc)) / (2 * a);
+      const t2 = (-b + Math.sqrt(disc)) / (2 * a);
+      t = Math.min(...[t1, t2].filter((x) => x > 0), 2.5);
+      if (!Number.isFinite(t)) t = 1;
+    } else t = 1.2;
+  }
+  t = clamp(t, 0, 2.5);
   d.faceTarget = null;
-  steer(d, carrier.x + carrier.vx * lead, carrier.y + carrier.vy * lead, dt, { arrive: false });
+  steer(d, carrier.x + vx * t, carrier.y + vy * t, dt, { arrive: false });
+}
+
+// One tackle attempt per contact: most land, elusive runners make some miss.
+function tackleAttempt(state, carrier, d) {
+  if (d.tackleCd && state.t < d.tackleCd) return false;
+  d.tackleCd = state.t + 0.7;
+  const make = clamp(0.88 - carrier.attrs.agility * 0.08 - (speedOf(carrier) > 7 && speedOf(d) < 3 ? 0.08 : 0), 0.6, 0.95);
+  if (state.rng.chance(make)) return true;
+  d.down = 0.55;
+  log(state, "miss", "Broken tackle!");
+  return false;
 }
 
 function checkSack(state) {
@@ -922,13 +966,8 @@ function checkSack(state) {
   const qb = state.qb;
   if (state.qbRunner) {
     for (const d of state.defense) {
-      if (d.down > 0 || Math.hypot(d.x - qb.x, d.y - qb.y) > 0.85) continue;
-      if (state.rng.chance(1 - Math.exp(-DT * 7))) {
-        if (state.rng.chance(0.12)) {
-          d.down = 0.6;
-          log(state, "miss", "Made him miss!");
-        } else return tackleRunner(state, qb, d, true);
-      }
+      if (d.down > 0 || Math.hypot(d.x - qb.x, d.y - qb.y) > 0.9) continue;
+      if (tackleAttempt(state, qb, d)) return tackleRunner(state, qb, d, true);
     }
     return;
   }
@@ -1042,7 +1081,7 @@ function yacStep(state, dt) {
   if (state.stepOut) ux = c.x < 26 ? -1.5 : 1.5;
   if (c.x < 2.5) ux = Math.max(ux, state.stepOut ? -2 : 0.2);
   if (c.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, state.stepOut ? 2 : -0.2);
-  moveDir(c, ux, uy, 1, dt);
+  moveDir(c, ux, uy, 0.93, dt); // carrying the ball costs a step of speed
   for (const d of chasers) {
     if (d.id === c.id) continue;
     if (d.down > 0) {
@@ -1051,16 +1090,7 @@ function yacStep(state, dt) {
     }
     pursue(state, d, c, dt);
     const dist = Math.hypot(d.x - c.x, d.y - c.y);
-    if (dist < 0.9) {
-      const p = 1 - Math.exp(-dt * 7 * (d.side === "D" ? 1 : 0.6));
-      if (state.rng.chance(p)) {
-        const miss = state.rng.chance(0.16 * c.attrs.agility);
-        if (miss) {
-          d.down = 0.6;
-          log(state, "miss", "Broken tackle!");
-        } else return tackleRunner(state, c, d, false);
-      }
-    }
+    if (dist < 0.95 && tackleAttempt(state, c, d)) return tackleRunner(state, c, d, false);
   }
   for (const p of offenseBall ? state.offense : state.defense) {
     if (p.id === c.id || p.pos === "OL") {
