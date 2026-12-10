@@ -284,6 +284,45 @@ test("press corners are never flagged as free rushers", async () => {
   }
 });
 
+test("the free-rusher ring finds Cover 0 blitzers walked up on the edge", async () => {
+  const m = await load();
+  let caught = 0;
+  let free = 0;
+  for (let k = 0; k < 24; k++) {
+    const s = m.engine.createSnap(setup(m, { seed: 500 + k, formation: "gunDoubles", concept: "smash", kill: "slantFlat", coverage: "cover0", down: 3, togo: 7, dir: k % 2 ? 1 : -1 }));
+    s.huddleFrozen = false;
+    while (s.phase === "presnap" && s.playClock > 6) m.engine.step(s);
+    const ringed = new Set(s.predictedFree);
+    m.engine.command(s, { type: "snap" });
+    if (s.protection.free.length) free++;
+    if (s.protection.free.some((id) => ringed.has(id))) caught++;
+  }
+  assert.ok(free > 0 && caught >= free / 2, `ring caught ${caught} of ${free}`);
+});
+
+test("an early checkdown arrives where the back will be", async () => {
+  const m = await load();
+  let misses = 0;
+  let n = 0;
+  for (const pkg of m.offense.PACKAGES) {
+    for (let k = 0; k < 3; k++) {
+      const s = m.engine.createSnap(setup(m, { seed: 700 + k, formation: pkg.formation, concept: pkg.p1, kill: pkg.p2 }));
+      const rb = s.reads.find((r) => s.byId[r.id].pos === "RB");
+      if (!rb) continue;
+      m.engine.command(s, { type: "snap" });
+      while (s.phase === "live" && s.t < s.beats[0] + 0.05) m.engine.step(s);
+      if (s.phase !== "live") continue;
+      const r = s.byId[rb.id];
+      const aim = m.engine.leadPoint(s, r, "bullet");
+      const T = Math.hypot(aim.x - s.qb.x, aim.y - s.qb.y) / 23;
+      for (let i = 0; i < Math.round(T * 60) && s.phase === "live"; i++) m.engine.step(s);
+      n++;
+      if (Math.hypot(r.x - aim.x, r.y - aim.y) > 1.6) misses++;
+    }
+  }
+  assert.ok(n > 10 && misses <= n * 0.1, `${misses} of ${n} early checkdowns missed the back`);
+});
+
 test("max protect buys time against Cover 0", async () => {
   const m = await load();
   const sackTime = (prep) => {
