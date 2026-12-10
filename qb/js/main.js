@@ -1197,7 +1197,9 @@ function frame(now) {
     }
   }
   if (s) {
-    easeCamera(app.cam, cameraGoal(app.cam, s, app.W / app.H), dtReal);
+    // During the teach tape, frame the replayed moment, not the final whistle.
+    const camState = app.replay ? { ...s, phase: s._replayBallAir ? "air" : "live", carrier: null, qbRunner: false } : s;
+    easeCamera(app.cam, cameraGoal(app.cam, camState, app.W / app.H), dtReal);
     const aids = app.knobs.readAids;
     const presnap = s.phase === "presnap";
     const view = {
@@ -1226,6 +1228,7 @@ function frame(now) {
 
 resize();
 const params = new URLSearchParams(location.search);
+if (params.has("debug")) window.qbApp = { app, project, updateBasis };
 if (params.get("mode")) {
   newGame(params.get("mode"), { diff: params.get("diff") || app.diffKey });
 } else {

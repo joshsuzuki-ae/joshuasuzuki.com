@@ -63,11 +63,13 @@ export function cameraGoal(cam, state, aspect) {
   const fov = narrow ? 62 : 46;
   const tanH = Math.tan((fov * Math.PI) / 360) * aspect;
   const need = (FIELD_HALF + 2) / tanH;
-  const elev = 0.62; // camera pitch ~32 degrees
-  let back = need * Math.cos(elev) * 0.92;
-  let height = need * Math.sin(elev) * 0.92;
+  // Portrait screens can't fit the width from behind, so go higher and steeper.
+  const elev = narrow ? 0.95 : 0.62;
+  const reach = narrow ? 0.78 : 0.92;
+  let back = need * Math.cos(elev) * reach;
+  let height = need * Math.sin(elev) * reach;
   let fx = CENTER_X + (state.ballX - CENTER_X) * 0.25;
-  let look = los + (narrow ? 15 : 13);
+  let look = los + (narrow ? 9 : 13);
   if (state.phase === "air" && state.ball && state.ball.target) {
     const deep = state.ball.target.y - los;
     if (deep > 18) {

@@ -15,7 +15,7 @@ export function gradeSnap(state) {
   const parts = { outcome: 0, decision: 0, timing: 0, placement: 0, presnap: 0 };
   let label = "";
   // The simulated answer applies only if the play wasn't changed at the line.
-  const an = state.analysis && !state.killed && !Object.keys(state.hotRoutes).length && !state.offense.some((p) => p.hotRouted) ? state.analysis : null;
+  const an = state.analysis && !state.killed && !state.motion && !state.maxProtect && !state.busted && !Object.keys(state.hotRoutes).length ? state.analysis : null;
   let best = null;
   if (an && an.reads.length) {
     const b = an.reads[0];
@@ -228,7 +228,7 @@ function finish(total, label, notes, parts, best, state) {
     shown: state.shownShell,
     keyNote: c.keyNote,
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
-    everyThrow: state.analysis && !state.killed ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
+    everyThrow: state.analysis && !state.killed && !state.motion && !state.maxProtect ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
 }
 

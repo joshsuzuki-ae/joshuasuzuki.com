@@ -338,7 +338,7 @@ function hardCount(state) {
 function startMotion(state) {
   const p = state.byId[state.motionMan];
   const side = p.x < state.ballX ? -1 : 1;
-  const tx = state.ballX - side * 6.5;
+  const tx = state.ballX - side * 6.2;
   state.motion = { id: p.id, from: { x: p.x, y: p.y }, to: { x: tx, y: state.los - 1.4 }, t0: state.t, done: false };
   state.playClock -= 0.6;
   p.status = "motion";
@@ -353,10 +353,10 @@ function updateMotion(state, dt) {
   const m = state.motion;
   if (!m || m.done) return;
   const p = state.byId[m.id];
-  steer(p, m.to.x, m.to.y, dt, { speedFrac: 0.62 });
+  steer(p, m.to.x, m.to.y, dt, { speedFrac: 0.8 });
   if (m.followerId) {
     const f = state.byId[m.followerId];
-    steer(f, p.x + (p.x < state.ballX ? 0.8 : -0.8), f.y, dt, { speedFrac: 0.7 });
+    steer(f, p.x + (p.x < state.ballX ? 0.8 : -0.8), f.y, dt, { speedFrac: 0.85 });
   }
   if (Math.hypot(p.x - m.to.x, p.y - m.to.y) < 0.25 && speedOf(p) < 0.5) {
     m.done = true;

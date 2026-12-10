@@ -855,9 +855,34 @@ details summary {
   .brand-text small {
     display: none;
   }
+  .top {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .snap-dots {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+  }
+  .icon-btn {
+    height: 32px;
+    min-width: 32px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  .rating b {
+    font-size: 17px;
+  }
+  .hud-tl {
+    flex-wrap: wrap;
+    max-width: calc(100% - 118px);
+  }
   .hud-tl,
   .hud-tr {
     font-size: 11px;
+  }
+  .rhythm {
+    width: 80%;
   }
   .hud-tl span,
   .hud-tr span {
