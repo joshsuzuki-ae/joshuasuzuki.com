@@ -112,7 +112,7 @@ test("a throwaway from inside the pocket under pressure is grounding; from outsi
   const m = await load();
   const inside = m.engine.createSnap(setup(m, { coverage: "cover0" }));
   m.engine.command(inside, { type: "snap" });
-  for (let i = 0; i < 90; i++) m.engine.step(inside);
+  for (let i = 0; i < 60; i++) m.engine.step(inside);
   inside.pressure.level = "hurried";
   m.engine.command(inside, { type: "throwAway" });
   for (let i = 0; i < 600 && inside.phase !== "dead"; i++) m.engine.step(inside);
@@ -120,7 +120,7 @@ test("a throwaway from inside the pocket under pressure is grounding; from outsi
 
   const outside = m.engine.createSnap(setup(m, { coverage: "cover0" }));
   m.engine.command(outside, { type: "snap" });
-  for (let i = 0; i < 90; i++) m.engine.step(outside);
+  for (let i = 0; i < 60; i++) m.engine.step(outside);
   outside.outsidePocket = true;
   outside.pressure.level = "hurried";
   m.engine.command(outside, { type: "throwAway" });
@@ -478,4 +478,33 @@ test("game events: every hook has its own name and reaches subscribers", async (
   bus.on("*", (name) => got.push(name));
   bus.emit(ev.EV.SNAP, { text: "Hut!" });
   assert.deepEqual(got, ["Hut!", "snap"]);
+});
+
+test("the line sets its own slide toward the heavier side of the box", async () => {
+  const m = await load();
+  let toward = 0;
+  let n = 0;
+  for (let k = 0; k < 30; k++) {
+    const s = m.engine.createSnap(setup(m, { seed: 500 + k, coverage: "cover1Rat" in m.defense.COVERAGES ? "cover1Rat" : "cover1" }));
+    let left = 0;
+    let right = 0;
+    for (const d of s.defense) {
+      if (d.y - s.los > 5.5 || Math.abs(d.x - s.ballX) > 9) continue;
+      if (d.x < s.ballX) left++;
+      else right++;
+    }
+    if (left === right) continue;
+    n++;
+    if (s.slide === (left > right ? -1 : 1)) toward++;
+  }
+  assert.ok(n > 0 && toward / n >= 0.8, `${toward}/${n}`);
+});
+
+test("easier levels disguise less and rotate sooner", async () => {
+  const m = await load();
+  const D = m.difficulty.DIFFICULTIES;
+  assert.ok(D.rookie.disguiseRate < D.pro.disguiseRate && D.pro.disguiseRate < D.allpro.disguiseRate);
+  assert.ok(D.rookie.rotateTime < D.pro.rotateTime && D.pro.rotateTime < D.allpro.rotateTime);
+  assert.ok(D.rookie.tellAmount > D.pro.tellAmount && D.pro.tellAmount > D.allpro.tellAmount);
+  assert.equal(D.legend.disguiseRate, 0.6, "the hard levels stay honest");
 });

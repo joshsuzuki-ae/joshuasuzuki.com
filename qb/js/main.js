@@ -406,8 +406,7 @@ function refreshActions(changed) {
   } else if (s.phase === "presnap") {
     const snapLabel = s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts ? "Hut: snap it" : "Hut (on two)") : "Snap";
     out.push(btn(snapLabel, ["Space"], () => doSnap(), "primary"));
-    const shell = h("div", { class: "seg", role: "group", "aria-label": "Tag the shell" }, h("span", {}, "Shell ", kbd("Z")), [["1", "1-high"], ["2", "2-high"], ["0", "0"]].map(([v, t]) => h("button", { type: "button", class: s.shellTag === v ? "on" : "", onclick: () => act({ type: "shell", value: v }), text: t })));
-    const tools = [shell];
+    const tools = [];
     if (!s.headsetCut) tools.push(btn(s.killed ? "Killed" : `Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
     tools.push(btn(s.audibled ? "Audibled" : "Audible", ["A"], (e) => openAudibles(e), s.audibled ? "on" : "", !!s.audibled));
     if (s.motionMan) tools.push(btn("Motion", ["M"], () => act({ type: "motion" }), s.motion ? "on" : "", !!s.motion));
@@ -471,11 +470,10 @@ function openMoreTools(ev) {
   add("Dummy call", "can make them show the real look", () => act({ type: "dummy" }), "D");
   add("Hear the call again", "the play clock keeps running", () => replayTheCall(), "R");
   add("Hot route", "for the man you're looking at", () => openHotRoute(), "F");
-  add("Point out the Mike", "sets the protection", () => cycleMike(), "I");
   add(s.maxProtect ? "Back to the called protection" : "Max protect", "backs and tight ends stay in", () => act({ type: "maxProtect" }), "P");
   if (app.game.mode === "twoMinute") add("Spike it", "costs a down, stops the clock", () => doSpike(), "X");
   if (isClockMode(app.game)) add(`Timeout (${app.game.drive.timeouts})`, app.game.drive.clockRunning ? "stops the clock" : "clock is already stopped", () => doTimeout(), "O");
-  items.push(h("b", { text: "Click a defender to make him the Mike; click a receiver for a hot route." }));
+  items.push(h("b", { text: "Click a receiver for a hot route." }));
   placeMenu(h("div", { class: "menu" }, items), ev);
 }
 
@@ -556,8 +554,6 @@ function refreshKeyline() {
   } else if (s.phase === "presnap") {
     k(["1", "–", String(s.reads.length || 5)], "eyes on a read");
     k(["←", "→"], "scan");
-    k(["Z"], "shell");
-    k(["I"], "Mike");
     k(["F"], "hot route");
     if (!s.headsetCut) k(["K"], "kill");
     k(["A"], "audible");
@@ -590,6 +586,9 @@ function refreshHud() {
   if (s.phase === "presnap" && !app.huddle && app.aids.readNums) {
     const box = boxCount(s);
     parts.push(h("span", { class: "soft", text: `${box.inBox} in box` }));
+  }
+  if (s.phase === "presnap" && !app.huddle && app.aids.defenseRead) {
+    parts.push(h("span", { class: "shell-chip", text: `Shows ${shellLabel(s.shownShell).toLowerCase()}` }));
   }
   clear(hudTl).append(...parts);
   const right = [];
@@ -1168,8 +1167,10 @@ canvas.addEventListener("pointerdown", (ev) => {
       app.focusId = s.qbEyes ? s.qbEyes.id : null;
       return;
     }
-    if (p.side === "D") act({ type: "mike", id: p.id });
-    else openRouteMenu(p, ev);
+    if (p.side === "D") {
+      command(s, { type: "look", x: p.x, y: p.y });
+      app.focusId = null;
+    } else openRouteMenu(p, ev);
   }
 });
 
@@ -1341,8 +1342,6 @@ window.addEventListener("keydown", (ev) => {
     else if (code === "KeyM") act({ type: "motion" });
     else if (code === "KeyH") act({ type: "hardCount" });
     else if (code === "KeyP") act({ type: "maxProtect" });
-    else if (code === "KeyZ") cycleShell();
-    else if (code === "KeyI") cycleMike();
     else if (code === "KeyF") openHotRoute();
     else if (code === "KeyX") doSpike();
     else if (code === "KeyO" && isClockMode(app.game)) doTimeout();
@@ -1475,22 +1474,6 @@ function scanEyes(dir) {
   const clamped = Math.max(0.15, Math.min(Math.PI - 0.15, a));
   command(s, { type: "look", x: s.qb.x + Math.cos(clamped) * 15, y: s.qb.y + Math.sin(clamped) * 15 });
   app.focusId = s.qbEyes.id || null;
-}
-
-const SHELLS = ["1", "2", "0", null];
-function cycleShell() {
-  const s = app.state;
-  const next = SHELLS[(SHELLS.indexOf(s.shellTag ?? null) + 1) % SHELLS.length];
-  act({ type: "shell", value: next });
-}
-
-// I: point out the Mike, cycling through the off-ball linebackers.
-function cycleMike() {
-  const s = app.state;
-  const lbs = s.defense.filter((d) => ["MIKE", "WILL", "SAM", "NB"].includes(d.role) && d.y - s.los < 8 && d.y - s.los > 1.5).sort((a, b) => a.x - b.x);
-  if (!lbs.length) return;
-  const i = lbs.findIndex((d) => d.id === s.mikeId);
-  act({ type: "mike", id: lbs[(i + 1) % lbs.length].id });
 }
 
 // F: hot route for the receiver your eyes are on (or read 1).
@@ -1690,7 +1673,7 @@ function showHelp() {
       h("h2", { text: "Before the snap" }),
       h("ul", {}, [
         "The call comes in over the radio. Tap a word for what it means; the tip under it is real scouting.",
-        "Count the safeties: one deep usually means Cover 1 or 3, two deep means Cover 2, 4 or 6, none means a blitz. Tag it with 1, 2 or 0.",
+        "Count the safeties: one deep usually means Cover 1 or 3, two deep means Cover 2, 4 or 6, none means a blitz.",
         "The 40-second play clock starts when you break the huddle. Inside 20 seconds, disguised defenders start drifting toward their real spots. Waiting shows more; zero is delay of game.",
         "A red ring is a rusher your protection can't block. Throw hot before he gets there.",
         "Motion tells man from zone. Kill and Audible change the play. More has the hard count, dummy call and max protect.",
@@ -1818,7 +1801,8 @@ function restorePlayers(saved) {
 // the teach tape and in the coverage drill (or when turned off in settings).
 function visionView(s, now) {
   if (s !== app.state || prefs.vision === false || app.game.options.quiz || app.replay || app.huddle) return null;
-  if (s.phase !== "presnap" && s.phase !== "live" && s.phase !== "air") return null;
+  // Before the snap he sees the whole defense; the cone matters once it's live.
+  if (s.phase !== "live" && s.phase !== "air") return null;
   const v = visionFor(s, DIFFICULTIES[app.diffKey]);
   if (!v) return null;
   updateMemory(app.mem, s, v, now);
@@ -1924,6 +1908,7 @@ function frame(now) {
       }
     }
     if (s.phase !== app.lastPhase) {
+      if (s.phase === "live" && app.mem) rememberAll(app.mem, s, now / 1000);
       app.lastPhase = s.phase;
       if (s.phase !== "dead") refreshAll();
     }
@@ -1952,6 +1937,7 @@ function frame(now) {
       focusId: s !== app.state ? null : presnap ? app.hoverId || app.focusId || (s.qbEyes && s.qbEyes.id) || null : s.qbEyes && s.qbEyes.id,
       knownRoutes: s === app.state && app.routeCache ? app.routeCache.list : null,
       defLabels: app.cam.mode === "all22" || aids.coverageHint,
+      defenseRead: s === app.state && !app.quiz ? aids.defenseRead : null,
       reveal: s.phase === "dead" || !!(app.quiz && app.quiz.answer),
       tele: app.replay ? app.replay.tele : null,
       crowd: [900, 600, 380, 240][quality] * (app.W < 600 ? 0.6 : 1),

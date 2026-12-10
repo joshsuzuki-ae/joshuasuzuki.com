@@ -2,7 +2,6 @@ import { CONCEPTS } from "./offense.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { clamp } from "./geom.js";
 
-const SHELL_OF_FAMILY = { C0: "0", C1: "1", C2: "2", C3: "1", C4: "2", C6: "2", FZ: "1" };
 
 // Grade a finished snap out of 200: outcome 100, decision 50, timing 30,
 // placement 20. A pick is -40 and nothing else counts.
@@ -33,14 +32,7 @@ export function gradeSnap(state) {
   }
   const oracleRead = an && ti ? an.reads.find((r) => r.id === ti.targetId) : null;
 
-  // Pre-snap: did they diagnose the shell, and did they get to the right play?
-  const trueShell = SHELL_OF_FAMILY[family];
-  if (state.shellTag !== null && state.shellTag !== undefined) {
-    if (state.shellTag === trueShell) {
-      parts.presnap += 10;
-      notes.push(`Good diagnosis: ${shellName(trueShell)} post-snap.`);
-    } else notes.push(`You called ${shellName(state.shellTag)}; it rotated to ${shellName(trueShell)}.`);
-  }
+  // Pre-snap: did they get to the right play?
   if ((state.killed || state.audibled) && r.kind !== "int" && r.kind !== "sack") {
     const fits = (c) => (c.beats || "").toLowerCase().includes(FAMILY_NAMES[family].toLowerCase()) || ((c.beats || "").toLowerCase().includes("man") && (family === "C0" || family === "C1"));
     if (fits(concept)) {
@@ -65,10 +57,6 @@ export function gradeSnap(state) {
       parts.presnap -= 10;
       notes.push("Max protect against a sim pressure: they dropped out and you had two fewer receivers.");
     }
-  }
-  if (state.mikeId && COVERAGES[state.coverageKey].pressure && !state.protection?.free.length) {
-    parts.presnap += 5;
-    notes.push("Your Mike call set the protection: nobody came free.");
   }
 
   if (state.drop.rpo) {
@@ -270,10 +258,6 @@ function finish(total, label, notes, parts, best, state) {
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
     everyThrow: state.analysis && !state.killed && !state.audibled && !state.motion && !state.maxProtect ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
-}
-
-function shellName(s) {
-  return s === "2" ? "two-high" : s === "1" ? "one-high" : "zero-high";
 }
 
 function intNote(state) {
