@@ -102,7 +102,7 @@ export const FORMATIONS = {
     ],
   },
   iPro: {
-    name: "I-Right",
+    name: "I",
     personnel: "21",
     qb: "center",
     skill: [
@@ -682,7 +682,7 @@ export function protectionFor(routeMap) {
 
 // Route-tree digits in the Air Coryell numbering: odd numbers break outside,
 // even break inside, and 9 is the go.
-const DIGITS = {
+export const DIGITS = {
   hitch: 0, flat: 1, arrow: 1, quickOut: 1, speedOut: 1, swing: 1, bubble: 1,
   slant: 2, glance: 2, comeback: 3, curl: 4, stick: 4, stickOut: 4, snag: 4, checkdown: 4,
   out: 5, sail: 5, whip: 5, dig: 6, daggerDig: 6, basic: 6, shallow: 6, meshHigh: 6, meshLow: 6, deepCross: 6, angle: 6,
@@ -701,7 +701,7 @@ const MOTION_GLOSS = {
   orbit: "loops behind the backfield to the other side.",
   shift: "the tight end shifts to the other side, changing the strength.",
 };
-const MOTION_WORD = { jet: "Jet", across: "Zip", return: "Yo-yo", orbit: "Orbit", shift: "Shift" };
+export const MOTION_WORD = { jet: "Jet", across: "Zip", return: "Yo-yo", orbit: "Orbit", shift: "Shift" };
 
 // Play-call grammar, in one of three terminology systems. Each token carries
 // its glossary entry and a kind for color coding.
@@ -720,10 +720,13 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
   const killTok = killed ? null : { kind: "kill", text: system === "airRaid" ? `Check ${k.name}` : `Kill ${k.name}`, gloss: `Kill call: press K at the line to flip to ${k.name}. Beats ${k.beats}.` };
   if (book) {
     // A playbook's own voice: its formation words and play names.
-    const fname = (book.formations && book.formations[formation]) || f.name;
+    // A formation word with its own side in it ("Gun Right Slot") flips with the call.
+    const named = (book.formations && book.formations[formation]) || f.name;
+    const sided = /\b(Right|Left)\b/.test(named);
+    const fname = sided ? named.replace(/\b(Right|Left)\b/, side) : named;
     const play = book.playName || c.name;
     const pers = { kind: "personnel", text: book.style === "numbered" ? `${f.personnel} Personnel` : f.personnel, gloss: `${f.personnel} personnel: ${f.personnel[0]} back, ${f.personnel[1]} tight end${f.personnel[1] === "1" ? "" : "s"}.` };
-    const form = { kind: "formation", text: `${fname} ${side}`, gloss: `${fname} (${f.name}): ${f.qb === "gun" ? "QB in the gun" : "QB under center"}, strength ${side.toLowerCase()}.` };
+    const form = { kind: "formation", text: sided ? fname : `${fname} ${side}`, gloss: `${fname} (${f.name}): ${f.qb === "gun" ? "QB in the gun" : "QB under center"}, strength ${side.toLowerCase()}.` };
     const prot = book.style === "numbered"
       ? { kind: "protection", text: slide > 0 ? "18" : "19", gloss: `Protection ${slide > 0 ? "18: slide right" : "19: slide left"}, ${protNum[0]}-man. Any rusher past the count is yours: throw hot.` }
       : { kind: "protection", text: `${protNum} ${slide > 0 ? "Ram" : "Lion"}`, gloss: `${protNum[0]}-man protection sliding ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` };
@@ -750,7 +753,7 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
     tokens.push({ kind: "concept", text: killed ? `Kill → ${dg}` : dg, gloss: `${order.map((l) => `${labelOf(roleFor[l]) || l}: ${DIGITS[routes[roleFor[l]]] ?? "–"} (${routes[roleFor[l]] || "none"})`).join(", ")}. Route tree: 0 hitch, 1 flat, 2 slant, 3 comeback, 4 curl, 5 out, 6 dig, 7 corner, 8 post, 9 go. This is ${c.name}.` });
     for (const role of ["f3", "b2", "rb"]) {
       const rk = routes[role];
-      if (!rk || rk === "block" || rk === "checkdown" || rk === "mesh") continue;
+      if (!rk || rk === "block" || rk === "checkdown" || rk === "mesh" || rk === "stalk") continue;
       tokens.push({ kind: "tag", text: `${labelOf(role)}-${ROUTE_TAG[rk] || rk}`, gloss: `A tag: ${labelOf(role)} runs ${ROUTE_TAG[rk] || rk}.` });
     }
   } else {
@@ -768,4 +771,4 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
   return tokens;
 }
 
-const ROUTE_TAG = { shallow: "Drag", meshHigh: "Mesh", meshLow: "Mesh", flat: "Flat", arrow: "Arrow", swing: "Swing", wheel: "Wheel", seam: "Seam", bendSeam: "Seam", snag: "Snag", stick: "Stick", deepCross: "Over", dig: "Dig", post: "Post", corner: "Corner", go: "Go", hitch: "Hitch", slant: "Slant", out: "Out", sail: "Sail", curl: "Curl", bubble: "Bubble", glance: "Glance", daggerDig: "Dig", angle: "Angle" };
+export const ROUTE_TAG = { shallow: "Drag", meshHigh: "Mesh", meshLow: "Mesh", flat: "Flat", arrow: "Arrow", swing: "Swing", wheel: "Wheel", seam: "Seam", bendSeam: "Seam", snag: "Snag", stick: "Stick", deepCross: "Over", dig: "Dig", post: "Post", corner: "Corner", go: "Go", hitch: "Hitch", slant: "Slant", out: "Out", sail: "Sail", curl: "Curl", bubble: "Bubble", glance: "Glance", daggerDig: "Dig", angle: "Angle" };

@@ -4,7 +4,7 @@ import { EV } from "./game-events.js";
 // the createAudio wrapper): the coordinator's radio call, the QB at the line,
 // the crowd and the field.
 const PHASE = { call: "huddle", recall: "huddle", break: "huddle", line: "line", live: "live", air: "live", yac: "live", dead: "dead" };
-const REACT = { int: "int", sack: "sack", incomplete: "incomplete", offside: "penaltyDefense", falseStart: "penaltyOffense", delay: "penaltyOffense", grounding: "penaltyOffense", ineligible: "penaltyOffense" };
+const REACT = { int: "int", sack: "sack", incomplete: "incomplete", delay: "penaltyOffense" };
 
 export function wireSound(events, audio) {
   const on = (name, fn) => events.on(name, fn);
@@ -19,11 +19,9 @@ export function wireSound(events, audio) {
       offenseHome: d.offenseHome,
       phase: "huddle",
       redZone: d.los >= 80,
-      lateClose: !!d.bigMoment,
+      lateClose: !!d.lateClose,
       noise: d.noise,
       // The voices' intensity tier (qb/js/audio/plan.js intensityTier).
-      twoMinute: d.mode === "twoMinute",
-      hurryUp: d.huddle === false,
       playClock: null,
     });
   });
@@ -71,7 +69,6 @@ export function wireSound(events, audio) {
     else if (/^Back to the called/.test(d.text)) audio.qb.maxProtect(false);
   });
   on(EV.SHIFT, (d) => audio.qb.bark(d.text));
-  on(EV.SPIKE, () => audio.qb.spike());
 
   // The field.
   on(EV.SNAP, () => {
@@ -85,7 +82,6 @@ export function wireSound(events, audio) {
   on(EV.SACK, () => audio.sfx("sack"));
   for (const name of [EV.HITCH, EV.BEAT]) on(name, () => audio.sfx("tick"));
   on(EV.WHISTLE, () => audio.sfx("whistle"));
-  on(EV.TIMEOUT, () => audio.sfx("whistleShort"));
 
   // The crowd.
   on(EV.RESULT, (d) => {
@@ -93,5 +89,4 @@ export function wireSound(events, audio) {
     const kind = d.td ? "td" : gain ? (d.yards >= 20 ? "bigPlay" : d.firstDown ? "firstDown" : d.yards > 0 ? "complete" : "incomplete") : REACT[d.kind];
     if (kind) audio.react(kind, { offenseHome: home });
   });
-  on(EV.QUIZ_ANSWER, (d) => audio.react(d.right ? "complete" : "incomplete", { offenseHome: true }));
 }

@@ -56,4 +56,4 @@ protection.
 - `/fantasy/`: RosterLab fantasy baseball trade analysis
 - `/fantasy/football/`: Redraft football trade calculator
 - `/sunset/`: Afterglow sunset quality forecast
-- `/qb/`: QB1, a quarterback passing game (read the defense, set protection, throw on rhythm)
+- `/qb/`: QB1, a daily quarterback game (hear the call, read the defense, throw on time)

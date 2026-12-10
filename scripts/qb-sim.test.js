@@ -31,6 +31,20 @@ function setup(m, overrides = {}) {
   };
 }
 
+// A set of Daily-style scenarios without running the answer key for each.
+async function scenarioSet(m, seed, count) {
+  const { createRng } = await sim("rng.js");
+  const knobs = m.difficulty.DIFFICULTIES.pro;
+  const g = m.game.createGame("daily", knobs, { prebuilt: { scenarios: [], weather: null } });
+  const rng = createRng(seed);
+  const scenarios = [];
+  for (let i = 0; i < count; i++) {
+    const down = rng.int(1, 3);
+    scenarios.push(m.game.buildScenario(rng, { daily: true, down, togo: down === 1 ? 10 : rng.int(2, 10), los: rng.int(18, 78), ballX: 160 / 6 }, knobs));
+  }
+  return { g, scenarios };
+}
+
 function runToEnd(m, state, throwAt, pick) {
   m.engine.command(state, { type: "snap" });
   let thrown = false;
@@ -108,24 +122,18 @@ test("a lob arcs higher and hangs longer than a bullet", async () => {
   assert.ok(Math.abs(m.ball.ballHeightAt(fakeBall, bullet.T) - bullet.catchZ) < 1e-6);
 });
 
-test("a throwaway from inside the pocket under pressure is grounding; from outside it is legal", async () => {
+test("a throwaway is just an incompletion, pressure or not", async () => {
   const m = await load();
-  const inside = m.engine.createSnap(setup(m, { coverage: "cover0" }));
-  m.engine.command(inside, { type: "snap" });
-  for (let i = 0; i < 60; i++) m.engine.step(inside);
-  inside.pressure.level = "hurried";
-  m.engine.command(inside, { type: "throwAway" });
-  for (let i = 0; i < 600 && inside.phase !== "dead"; i++) m.engine.step(inside);
-  assert.equal(inside.result.kind, "grounding");
-
-  const outside = m.engine.createSnap(setup(m, { coverage: "cover0" }));
-  m.engine.command(outside, { type: "snap" });
-  for (let i = 0; i < 60; i++) m.engine.step(outside);
-  outside.outsidePocket = true;
-  outside.pressure.level = "hurried";
-  m.engine.command(outside, { type: "throwAway" });
-  for (let i = 0; i < 600 && outside.phase !== "dead"; i++) m.engine.step(outside);
-  assert.equal(outside.result.kind, "incomplete");
+  for (const blockers of [false, true]) {
+    const s = m.engine.createSnap(setup(m, { coverage: "cover0" }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 60; i++) m.engine.step(s);
+    if (blockers) for (const r of s.receivers) r.status = "blocking";
+    s.pressure.level = "hurried";
+    m.engine.command(s, { type: "throwAway" });
+    for (let i = 0; i < 600 && s.phase !== "dead"; i++) m.engine.step(s);
+    assert.equal(s.result.kind, "incomplete");
+  }
 });
 
 test("the daily is the same five snaps for everyone on a date", async () => {
@@ -159,18 +167,6 @@ test("a perfect passer rating is 158.3", async () => {
   assert.ok(Math.abs(r - 158.33) < 0.01);
 });
 
-test("a two-minute timeout stops the running clock", async () => {
-  const m = await load();
-  const g = m.game.createGame("twoMinute", m.difficulty.DIFFICULTIES.pro, { seed: 3, analyze: false });
-  g.drive.clockRunning = true;
-  assert.ok(m.game.timeout(g));
-  const before = g.drive.clock;
-  m.game.startClock(g, 25);
-  assert.equal(g.drive.clock, before);
-  assert.equal(g.drive.timeouts, 2);
-  assert.equal(m.game.timeout(g), false, "no timeout when the clock is already stopped");
-});
-
 test("terminology systems speak the same play differently", async () => {
   const m = await load();
   const base = { formation: "gunDoubles", dir: 1, concept: "smash", kill: "slantFlat", slide: -1, count: 1 };
@@ -188,10 +184,10 @@ test("the zone read rewards reading the end", async () => {
   let wrong = 0;
   for (let k = 0; k < 8; k++) {
     for (const keep of [true, false]) {
-      const s = m.engine.createSnap(setup(m, { seed: 300 + k, formation: "gunDoubles", concept: "zoneRead", kill: "slantFlat", coverage: "cover2" }));
+      const s = m.engine.createSnap(setup(m, { seed: 300 + k, formation: "gunDoubles", concept: "zoneRead", kill: "slantFlat", coverage: "cover2", auto: true }));
       m.engine.command(s, { type: "snap" });
       for (let i = 0; i < 1200 && s.phase !== "dead"; i++) {
-        if (keep && s.t > 0.4) m.engine.command(s, { type: "move", x: 0.5 * s.readSide, y: 1, sprint: true });
+        if (keep && s.t > 0.4 && !s.qbPulled) m.engine.command(s, { type: "keep" });
         m.engine.step(s);
       }
       const g = m.grading.gradeSnap(s);
@@ -213,20 +209,6 @@ test("an audible changes the play and a late one can bust", async () => {
   assert.equal(m.engine.command(s, { type: "audible", concept: s.audibles[1] }), false);
 });
 
-test("the four-minute clock runs between plays and a defensive timeout stops it", async () => {
-  const m = await load();
-  const g = m.game.createGame("fourMinute", m.difficulty.DIFFICULTIES.pro, { seed: 5, analyze: false });
-  g.drive.clockRunning = true;
-  const before = g.drive.clock;
-  assert.ok(m.game.startClock(g, 6));
-  assert.equal(g.drive.clock, before - 6);
-  m.game.tickClock(g, 30);
-  assert.equal(g.drive.clock, before - 36);
-  g.drive.clock = 3;
-  assert.equal(m.game.tickClock(g, 5), false);
-  assert.ok(g.over && g.drive.won);
-});
-
 test("the page's static title and preview tags carry the brand name", async () => {
   const { BRAND } = await import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "brand.js")).href);
   const html = require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "index.html"), "utf8");
@@ -236,11 +218,10 @@ test("the page's static title and preview tags carry the brand name", async () =
 
 test("the answer key is throwable on rhythm", async () => {
   const m = await load();
-  const g = m.game.createGame("quick", m.difficulty.DIFFICULTIES.pro, { seed: 11, analyze: false });
+  const { g, scenarios } = await scenarioSet(m, 11, 20);
   let onBeat = 0;
   let total = 0;
-  for (let i = 0; i < 20; i++) {
-    const sc = m.game.nextScenario(g);
+  for (const sc of scenarios) {
     const setup = m.game.snapSetup(g, sc);
     const a = m.oracle.analyzeSnap(setup, { variants: 2 });
     if (!a || !a.reads.length) continue;
@@ -262,18 +243,16 @@ test("the boot rolls toward its flat and corner", async () => {
   }
 });
 
-test("spamming the hard count costs more than it wins", async () => {
+test("the hard count never draws a flag, but the first one can make them flinch", async () => {
   const m = await load();
-  let offside = 0;
-  let falseStart = 0;
+  let flinched = 0;
   for (let k = 0; k < 200; k++) {
-    const s = m.engine.createSnap(setup(m, { seed: 1000 + k, down: 3, coverage: "cover1Blitz" }));
+    const s = m.engine.createSnap(setup(m, { seed: 900 + k, coverage: k % 2 ? "cover1Blitz" : "cover3", down: 3 }));
     for (let i = 0; i < 6 && s.phase === "presnap"; i++) m.engine.command(s, { type: "hardCount" });
-    if (s.result && s.result.kind === "offside") offside += 1;
-    if (s.result && s.result.kind === "falseStart") falseStart += 1;
+    assert.equal(s.phase, "presnap", `hard count drew a ${s.result && s.result.kind}`);
+    if (s.revealed) flinched += 1;
   }
-  assert.ok(offside < 20, `offside ${offside}/200`);
-  assert.ok(falseStart > offside, `false starts ${falseStart} vs offside ${offside}`);
+  assert.ok(flinched > 40 && flinched < 200, `flinched ${flinched}/200`);
 });
 
 test("press corners are never flagged as free rushers", async () => {
@@ -374,14 +353,10 @@ test("replaying the call and the recall step hold the clock; at the line it runs
   assert.ok(s.playClock < 20 - 3, "a replay at the line uses your time");
 });
 
-test("faster clocks: hurry-up and the harder setting start at 25, and the radio cuts at 15", async () => {
+test("the harder setting starts the clock at 25, and the radio cuts at 15", async () => {
   const cf = await app("call-flow.js");
-  assert.equal(cf.clockPlanFor({ huddle: false }).kind, "hurry");
-  assert.equal(cf.clockPlanFor({ huddle: true, harder: true }).kind, "harder");
-  assert.equal(cf.clockPlanFor({ huddle: true }).kind, "standard");
-  assert.equal(cf.clockPlanFor({ huddle: true, quiz: true }).start, 20);
-  const short = cf.callTokens(CALL, { style: "short" });
-  assert.ok(!short.some((t) => t.kind === "personnel" || t.kind === "motion"));
+  assert.equal(cf.clockPlanFor({ harder: true }).kind, "harder");
+  assert.equal(cf.clockPlanFor({}).kind, "standard");
   const long = cf.scaleScript(cf.callScript(cf.callTokens(CALL)), 12);
   const flow = cf.createFlow(cf.CLOCK_PLANS.harder, long);
   const s = { playClock: 25, huddleFrozen: false };
@@ -542,9 +517,9 @@ test("playbook play-calling follows the situation and the daily stays the same f
   for (const id of pb.PLAYBOOK_ORDER) {
     for (let i = 0; i < 40; i++) {
       const daily = pb.pickBookPlay(rng, id, { daily: true, down: 2, togo: 7, los: 40 });
-      assert.ok(!["run", "trick"].includes(daily.play.type));
-      const two = pb.pickBookPlay(rng, id, { twoMinute: true, down: 1, togo: 10, los: 40 });
-      assert.ok(!["pa", "run", "trick"].includes(two.play.type));
+      assert.notEqual(daily.play.type, "run", "the Daily is about the throw: no called runs");
+      const used = pb.pickBookPlay(rng, id, { daily: true, down: 2, togo: 7, los: 40 }, { trick: true });
+      assert.notEqual(used.play.type, "trick", "one trick play a day");
     }
   }
   const knobs = m.difficulty.DIFFICULTIES.pro;
@@ -555,34 +530,183 @@ test("playbook play-calling follows the situation and the daily stays the same f
   assert.ok(a.scenarios.every((s) => names.has(s.play.name)));
 });
 
-test("a down replayed after a pre-snap flag is a new rep and can't draw a flag on its own", async () => {
+test("a delay of game replays the down five yards back as a fresh rep", async () => {
   const m = await load();
-  const knobs = m.difficulty.DIFFICULTIES.allpro;
-  // Find snaps whose first hut of an "on two" count draws a flag.
-  const flagged = [];
-  for (let k = 0; flagged.length < 6 && k < 4000; k++) {
-    const game = m.game.createGame("quick", knobs, { seed: k, analyze: false });
-    const sc = m.game.nextScenario(game);
-    const s = m.game.startSnap(game, sc);
-    s.snapCount = 2;
-    m.engine.command(s, { type: "hut" });
-    if (s.phase === "dead") flagged.push({ game, sc, kind: s.result.kind });
+  const { g, scenarios } = await scenarioSet(m, 21, 4);
+  for (const sc of scenarios) {
+    const s = m.game.startSnap(g, sc);
+    s.playClock = 1;
+    for (let i = 0; i < 120 && s.phase === "presnap"; i++) m.engine.step(s);
+    assert.equal(s.result.kind, "delay");
+    const next = m.game.replayScenario(sc);
+    assert.notEqual(next.seed, sc.seed);
+    assert.equal(next.los, Math.max(1, sc.los - 5));
+    assert.equal(next.togo, Math.min(sc.togo + 5, 100 - next.los));
   }
-  assert.ok(flagged.length >= 3, `found ${flagged.length} flagged snaps`);
-  for (const { game, sc, kind } of flagged) {
-    let cur = sc;
-    let result = { kind };
-    for (let rep = 1; rep <= 10; rep++) {
-      const next = m.game.replayScenario(cur, result);
-      assert.notEqual(next.seed, cur.seed, "a replay is a new rep");
-      assert.equal(next.replays, rep);
-      assert.equal(next.los, Math.min(99, Math.max(1, cur.los + (result.kind === "offside" ? 5 : -5))));
-      assert.ok(next.togo >= 1 && next.los + next.togo <= 100);
-      const s = m.game.startSnap(game, next);
-      s.snapCount = 2;
-      m.engine.command(s, { type: "hut" });
-      assert.equal(s.phase, "presnap", `replay ${rep} drew a ${s.result && s.result.kind} on its own`);
-      cur = next;
+});
+
+test("no flags but delay of game, and no result or grade is ever NaN", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  const allowed = new Set(["complete", "incomplete", "int", "sack", "run", "scramble"]);
+  const finite = (v) => typeof v === "number" && Number.isFinite(v);
+  let n = 0;
+  for (const id of pb.PLAYBOOK_ORDER) {
+    for (const p of pb.PLAYBOOKS[id].plays) {
+      for (const coverage of ["cover1Blitz", "cover0", "cover3", "cover2"]) {
+        for (const choice of ["Z", "read1", "check", "away", "hard", "none"]) {
+          const s = m.engine.createSnap(setup(m, { seed: 40 + n % 7, formation: p.formations[0], concept: p.concept, kill: "slantFlat", coverage, book: pb.bookSetup(id, p), auto: true, down: 1 + (n % 3) }));
+          m.engine.command(s, { type: "set" });
+          if (choice === "hard") for (let i = 0; i < 4; i++) m.engine.command(s, { type: "hardCount" });
+          for (let i = 0; i < 400 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s);
+          for (let h = 0; h < s.snapCount; h++) m.engine.command(s, { type: "hut" });
+          for (let i = 0; i < 300 && s.phase === "presnap"; i++) m.engine.step(s);
+          const target = choice === "Z" ? s.offense.find((q) => q.label === "Z" && q.routeKey !== "block" && q.routeKey !== "stalk") : choice === "read1" ? s.reads[0] && s.byId[s.reads[0].id] : choice === "check" ? s.offense.find((q) => q.pos === "RB" && q.route && !q.route.block) : null;
+          let done = false;
+          for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+            if (!done && s.phase === "live" && s.t > 1.1) {
+              if (target) done = m.engine.command(s, { type: "throw", id: target.id, throwType: m.engine.autoThrowType(s, target) });
+              else if (choice === "away") done = m.engine.command(s, { type: "throwAway" });
+            }
+            m.engine.step(s);
+          }
+          n++;
+          const label = `${id}/${p.name}/${coverage}/${choice}`;
+          assert.equal(s.phase, "dead", `${label} never ended`);
+          assert.ok(allowed.has(s.result.kind), `${label}: ${s.result.kind}`);
+          assert.ok(finite(s.result.yards), `${label}: yards ${s.result.yards}`);
+          const g = m.grading.gradeSnap(s);
+          assert.ok(finite(g.total), `${label}: grade ${g.total}`);
+          for (const [k, v] of Object.entries(g.parts)) assert.ok(finite(v), `${label}: ${k} ${v}`);
+        }
+      }
     }
+  }
+  assert.ok(n > 900);
+});
+
+// What each word of a call does on the field. Every token kind must be
+// accounted for: an unknown kind fails the test.
+function checkCallOnField(m, s, label) {
+  const off = m.offense;
+  const side = s.dir > 0 ? "Right" : "Left";
+  const problems = [];
+  const sideOf = (p) => Math.sign(p.x - s.ballX);
+  for (const tk of s.call) {
+    switch (tk.kind) {
+      case "personnel": {
+        const digits = tk.text.match(/\d\d/)[0];
+        const backs = s.offense.filter((p) => p.pos === "RB" || p.pos === "FB").length;
+        const tes = s.offense.filter((p) => p.pos === "TE").length;
+        if (`${backs}${tes}` !== digits) problems.push(`${tk.text}: ${backs} backs, ${tes} TEs`);
+        break;
+      }
+      case "formation":
+      case "strength": {
+        const word = /\b(Right|Rt)\b/.test(tk.text) ? 1 : /\b(Left|Lt)\b/.test(tk.text) ? -1 : 0;
+        const f1 = s.byRole.f1;
+        if (word && word !== s.dir) problems.push(`${tk.text}: call side ${side}`);
+        if (word && f1 && sideOf(f1) !== s.dir) problems.push(`${tk.text}: ${f1.label} lined up on the other side`);
+        break;
+      }
+      case "motion":
+        if (tk.text === "Shift") {
+          if (!s.shifts) problems.push("called shift didn't run");
+        } else {
+          const [lab, word] = tk.text.split(/-(.+)/);
+          const mm = s.motion;
+          if (!mm) problems.push(`${tk.text}: no motion ran`);
+          else {
+            if (s.byId[mm.id].label !== lab) problems.push(`${tk.text}: ${s.byId[mm.id].label} went in motion`);
+            if (off.MOTION_WORD[mm.type] !== word) problems.push(`${tk.text}: ran ${mm.type}`);
+          }
+        }
+        break;
+      case "protection": {
+        const right = /Ram|^\d2$|18/.test(tk.text);
+        const left = /Lion|^\d3$|19/.test(tk.text);
+        if ((right && s.slide !== 1) || (left && s.slide !== -1) || (!right && !left)) problems.push(`${tk.text}: slide ${s.slide}`);
+        const count = off.protectionFor(s.routeMap).count;
+        const said = /^(\d)0 /.test(tk.text) ? Number(tk.text[0]) : /^\d[23]$/.test(tk.text) ? Number(tk.text[0]) : null;
+        if (said && said !== Math.min(7, Math.max(5, count))) problems.push(`${tk.text}: ${count}-man`);
+        break;
+      }
+      case "concept": {
+        const routes = off.conceptRoutes(s.concept, s.formation);
+        for (const [role, key] of Object.entries(routes)) {
+          const p = s.byRole[role];
+          if (p && p.routeKey !== key && !s.hotRoutes[p.id]) problems.push(`${tk.text}: ${p.label} runs ${p.routeKey}, not ${key}`);
+        }
+        if (/^\d+$/.test(tk.text)) {
+          const roles = ["b1", "f2", "f1"].filter((r) => routes[r] !== undefined);
+          const want = roles.map((r) => String(off.DIGITS[routes[r]] ?? 9)).join("");
+          if (tk.text !== want) problems.push(`digits ${tk.text} vs routes ${want}`);
+        }
+        break;
+      }
+      case "tag": {
+        const [lab, tag] = tk.text.split(/-(.+)/);
+        const p = s.offense.find((q) => q.label === lab);
+        if (!p || off.ROUTE_TAG[p.routeKey] !== tag) problems.push(`${tk.text}: ${p ? p.routeKey : "nobody"}`);
+        break;
+      }
+      case "kill": {
+        const name = tk.text.replace(/^(Kill|Check) /, "");
+        if (off.CONCEPTS[s.killConcept].name !== name) problems.push(`${tk.text}: kill is ${off.CONCEPTS[s.killConcept].name}`);
+        break;
+      }
+      case "count": {
+        const want = tk.text === "Silent" ? "silent" : tk.text === "On two" ? 2 : 1;
+        if ((want === "silent" && !s.silent) || (want !== "silent" && s.snapCount !== want)) problems.push(`${tk.text}: count ${s.silent ? "silent" : s.snapCount}`);
+        break;
+      }
+      default:
+        problems.push(`unmapped word kind ${tk.kind} (${tk.text})`);
+    }
+  }
+  return problems.map((p) => `${label}: ${p}`);
+}
+
+test("every word of every call happens on the field: formation, shifts and motions, protection, routes, kill and count", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  const runLine = (s) => {
+    m.engine.command(s, { type: "set" });
+    for (let i = 0; i < 60 * 5 && s.phase === "presnap"; i++) m.engine.step(s);
+  };
+  const problems = [];
+  let calls = 0;
+  for (const id of pb.PLAYBOOK_ORDER) {
+    for (const p of pb.PLAYBOOKS[id].plays) {
+      for (const formation of p.formations) {
+        for (const dir of [1, -1]) {
+          for (const seed of [5, 6, 7]) {
+            const s = m.engine.createSnap(setup(m, { seed, dir, formation, concept: p.concept, kill: "slantFlat", coverage: "cover3", book: pb.bookSetup(id, p), auto: true }));
+            runLine(s);
+            problems.push(...checkCallOnField(m, s, `${id}/${p.name}/${formation}/${dir}/${seed}`));
+            calls++;
+          }
+        }
+      }
+    }
+  }
+  for (const system of Object.keys(m.offense.TERMINOLOGIES)) {
+    for (const pkg of m.offense.PACKAGES) {
+      for (const dir of [1, -1]) {
+        const s = m.engine.createSnap(setup(m, { seed: 9, dir, formation: pkg.formation, concept: pkg.p1, kill: pkg.p2, coverage: "cover1", terminology: system, auto: true }));
+        runLine(s);
+        problems.push(...checkCallOnField(m, s, `${system}/${pkg.p1}/${pkg.formation}/${dir}`));
+        calls++;
+      }
+    }
+  }
+  assert.deepEqual(problems.slice(0, 12), [], `${problems.length} mismatches in ${calls} calls`);
+  // And the called motion runs before the snap: pressing the snap early waits for it.
+  const s = m.engine.createSnap(setup(m, { seed: 5, formation: "gunTrips", concept: "stick", coverage: "cover3", auto: true }));
+  if (s.motionMan) {
+    m.engine.command(s, { type: "hut" });
+    assert.equal(s.phase, "presnap", "an early snap waits for the called motion");
+    for (let i = 0; i < 60 * 6 && s.phase === "presnap"; i++) m.engine.step(s);
+    assert.ok(s.motion, "the motion ran");
   }
 });

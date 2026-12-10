@@ -687,21 +687,9 @@ kbd {
   }
 }
 
-.rcv[data-charge] {
+.rcv.eyes {
   outline: 2px solid var(--c);
   outline-offset: 2px;
-}
-
-.rcv[data-charge="eyes"] {
-  outline-style: dashed;
-}
-
-.rcv[data-charge="touch"] {
-  outline-color: var(--blue);
-}
-
-.rcv[data-charge="lob"] {
-  outline-color: var(--warn);
 }
 
 .hint b {

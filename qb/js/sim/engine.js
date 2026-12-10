@@ -27,7 +27,9 @@ export function createSnap(setup) {
     knobs,
     setup,
     book,
-    mode: setup.mode || "quick",
+    // The game's snaps run the QB's eyes, drop and called motions for him;
+    // the player only makes decisions. Bare engine setups stay manual.
+    auto: !!setup.auto,
     los,
     ballX,
     dir,
@@ -148,6 +150,47 @@ function autoSlide(state) {
   return left > right ? -1 : 1;
 }
 
+// The call's own pre-snap movement: a shift (shift-system books) first, then
+// the called motion.
+const SHIFT_AT = 0.3;
+const MOTION_AT = 0.6;
+// One press, one throw: the ball type comes from the route and the moment.
+export function autoThrowType(state, r) {
+  const depth = r.route ? Math.max(...r.route.pts.map((p) => p.y - state.los)) : 5;
+  const key = r.route ? r.route.key : "";
+  if (["go", "fade", "wheel"].includes(key)) return "lob";
+  if (["corner", "post", "bendSeam", "seam"].includes(key) && depth > 15 && state.t > 1.2) return "touch";
+  return "bullet";
+}
+
+export function readyToSnap(state) {
+  return callReady(state);
+}
+
+function callReady(state) {
+  if (state.book && state.book.mechanics.includes("shiftSystem") && !state.shifts) return false;
+  if (state.shiftT !== undefined && state.t - state.shiftT < 0.9) return false;
+  if (!state.motionMan) return true;
+  const m = state.motion;
+  if (!m) return false;
+  if (m.done) return true;
+  // Jet motion is snapped with him on the move, as he crosses the ball.
+  const p = state.byId[m.id];
+  return m.type === "jet" && Math.abs(p.x - state.ballX) < 3;
+}
+
+function runCalledMovement(state) {
+  if (!state.auto || !state.atLine) return;
+  const since = state.t - state.atLineT;
+  if (state.book && state.book.mechanics.includes("shiftSystem") && !state.shifts && since >= SHIFT_AT) presnapCommand(state, { type: "shift" });
+  const shiftDone = state.shiftT === undefined || state.t - state.shiftT >= 0.9;
+  if (state.motionMan && !state.motion && shiftDone && since >= MOTION_AT) startMotion(state);
+  if (state.queuedHuts && callReady(state)) {
+    state.queuedHuts -= 1;
+    presnapCommand(state, { type: "hut" });
+  }
+}
+
 function rebuildCall(state) {
   const mm = state.motionMan ? state.byId[state.motionMan] : null;
   const term = state.setup.terminology;
@@ -264,7 +307,21 @@ function presnapCommand(state, cmd) {
     case "snap":
       snap(state);
       return true;
+    case "set":
+      // The QB is at the line: called shifts and motions start from here.
+      if (!state.atLine) {
+        state.atLine = true;
+        state.atLineT = state.t;
+      }
+      return true;
     case "hut": {
+      // A called shift or motion runs before the ball is snapped; huts
+      // pressed early wait for it.
+      if (state.auto && !callReady(state)) {
+        if (!state.atLine) presnapCommand(state, { type: "set" });
+        state.queuedHuts = (state.queuedHuts || 0) + 1;
+        return true;
+      }
       // Each Space is a "hut". The ball comes on the called count.
       state.huts += 1;
       if (state.huts >= state.snapCount) {
@@ -273,18 +330,6 @@ function presnapCommand(state, cmd) {
       }
       log(state, "hut", "Hut!");
       state.playClock -= 0.5;
-      // A down replayed after a flag can't draw another one on its own.
-      if (state.setup.replayed) return true;
-      if (state.rng.chance(state.knobs.crowdNoise * 0.03 + (state.down === 3 ? 0.01 : 0))) {
-        state.result = { kind: "falseStart", yards: -5, note: "False start on the first hut. The line has to trust the count." };
-        state.phase = "dead";
-        return true;
-      }
-      if (state.rng.chance(0.02 * (COVERAGES[state.coverageKey].pressure ? 1.5 : 1))) {
-        state.result = { kind: "offside", yards: 5, note: "They jumped on the first hut. Snapping on two pays." };
-        state.phase = "dead";
-        return true;
-      }
       return true;
     }
     case "kill": {
@@ -330,16 +375,11 @@ function presnapCommand(state, cmd) {
     case "shift": {
       // Shift system: the offense re-sets and the defense has to re-check.
       // Their real look shows while they do; every extra shift risks a flag.
-      if (!state.book || !state.book.mechanics.includes("shiftSystem")) return false;
-      state.shifts = (state.shifts || 0) + 1;
-      state.playClock -= 1;
-      log(state, "shift", state.shifts === 1 ? "Shift! They have to re-check." : "Shift again!");
-      if (rng.chance((state.book.mods.shiftRisk || 0.03) * state.shifts * (1 + state.knobs.crowdNoise))) {
-        state.result = { kind: "falseStart", yards: -5, note: `Illegal shift: not set a full second after shift number ${state.shifts}.` };
-        state.phase = "dead";
-        return true;
-      }
-      state.revealUntil = state.t + (state.shifts === 1 ? 1.1 : 0.5);
+      if (!state.book || !state.book.mechanics.includes("shiftSystem") || state.shifts) return false;
+      state.shifts = 1;
+      state.shiftT = state.t;
+      log(state, "shift", "Shift!");
+      state.revealUntil = state.t + 1.1;
       return true;
     }
     case "dummy": {
@@ -440,24 +480,13 @@ function hardCount(state) {
   }
   state.hardCounts += 1;
   state.playClock -= 1.5;
-  // Only the first hard count can fool them; after that they're waiting for
-  // it, and every extra one is a chance for your own line to jump.
+  // Only the first hard count can fool them into showing their hand; after
+  // that they're waiting for it. It never draws a flag.
   const fresh = state.hardCounts === 1 ? 1 : 0;
-  const third = state.down === 3 ? 1.4 : 1;
   const aggressive = COVERAGES[state.coverageKey].pressure ? 1.3 : 1;
-  log(state, "hardCount", rng.pick(["Blue 80! Blue 80! HUT!", "Green 19! Green 19... HUT-HUT!", "Black 42... SET-HUT!"]));
-  if (rng.chance(0.01 + state.knobs.crowdNoise * 0.04 + (state.hardCounts - 1) * 0.06)) {
-    state.result = { kind: "falseStart", yards: -5, note: "False start: your own lineman jumped on the hard count." };
-    state.phase = "dead";
-    return;
-  }
   const bonus = 1 + (state.book ? state.book.mods.hardCountBonus || 0 : 0);
-  if (rng.chance(0.035 * fresh * third * aggressive * bonus)) {
-    state.result = { kind: "offside", yards: 5, note: "Neutral zone infraction! The hard count drew them offside: five free yards." };
-    state.phase = "dead";
-    return;
-  }
-  if (rng.chance(0.55 * fresh * aggressive)) {
+  log(state, "hardCount", rng.pick(["Blue 80! Blue 80! HUT!", "Green 19! Green 19... HUT-HUT!", "Black 42... SET-HUT!"]));
+  if (rng.chance(Math.min(0.95, 0.55 * fresh * aggressive * bonus))) {
     state.revealed = Math.max(state.revealed || 0, 0.8);
     log(state, "reveal", "They flinched.");
   }
@@ -485,11 +514,21 @@ function audibleOptions(state) {
 // Motion types. The called one runs when you press M.
 function chooseMotion(state) {
   const rng = state.rng;
+  // Whether the call has motion at all: the book's motion rate, or about half.
+  const rate = state.book && state.book.motionRate != null ? state.book.motionRate : 0.5;
   const te = state.offense.find((p) => p.pos === "TE" && (p.role === "f2" || p.role === "f3" || p.role === "b2"));
   const gun = FORMATIONS[state.formation].qb === "gun";
-  const options = [["across", 3], ["jet", 3], ["return", 2]];
-  if (gun) options.push(["orbit", 1.5]);
-  if (te) options.push(["shift", 1.5]);
+  const options = [];
+  if (state.motionMan) {
+    options.push(["across", 3], ["jet", 3], ["return", 2]);
+    if (gun) options.push(["orbit", 1.5]);
+  }
+  if (te) options.push(["shift", state.motionMan ? 1.5 : 4]);
+  if (!options.length || !rng.chance(rate)) {
+    state.motionMan = null;
+    state.motionType = null;
+    return;
+  }
   state.motionType = rng.weighted(options);
   if (state.motionType === "shift") state.motionMan = te.id;
 }
@@ -777,7 +816,12 @@ function liveCommand(state, cmd) {
       state.moveInput = { x: cmd.x, y: cmd.y, sprint: !!cmd.sprint };
       return true;
     case "throw":
+      if (state.auto && cmd.id) return queueThrow(state, cmd);
       return throwTo(state, cmd);
+    case "keep":
+      if (!state.drop.option || state.qbPulled || state.t < 0.25 || state.t > state.drop.mesh) return false;
+      keepIt(state, state.readSide);
+      return true;
     case "throwAway":
       return throwAway(state);
     case "give":
@@ -845,16 +889,10 @@ function throwTo(state, cmd) {
   const pressure = state.pressure.level;
   if (pressure === "hurried" && typeKey !== "bullet") typeKey = "bullet";
   const hit = state.rushers.some((r) => Math.hypot(r.x - qb.x, r.y - qb.y) < 1.25);
-  // Throws that go nowhere near a receiver from inside the pocket are grounding.
-  const flightT = Math.hypot(aim.x - qb.x, aim.y - qb.y) / 20;
-  const nearRec = state.receivers.some((r) => {
-    if (r.status === "blocking") return false;
-    const fut = predictRoute(r, flightT, state);
-    return Math.hypot(fut.x - aim.x, fut.y - aim.y) < 5 || Math.hypot(r.x - aim.x, r.y - aim.y) < 5;
-  });
-  if (state.drop.rpo && state.t > state.drop.mesh + 0.35) state.ineligible = true;
   state.throwInfo = {
     t: state.t,
+    // When the player pressed throw (the release waits for his eyes).
+    commandT: cmd.commandT ?? state.t,
     targetId,
     type: typeKey,
     platform: state.platform,
@@ -869,9 +907,6 @@ function throwTo(state, cmd) {
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
   };
-  if (!nearRec && underDuress(state) && !state.outsidePocket) {
-    state.throwInfo.grounding = true;
-  }
   launch(state, aim, typeKey, { targetId, pressure, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2 }, state.rng);
   state.phase = "air";
   log(state, "throw", `${typeKey === "bullet" ? "Fires" : typeKey === "touch" ? "Lays it up" : "Lofts it"}${targetId ? ` for ${state.byId[targetId].label}` : ""}.`);
@@ -893,19 +928,15 @@ function lookedOff(state, targetId) {
   return !!(a && b && Math.abs(a.x - b.x) >= 8);
 }
 
-function underDuress(state) {
-  return state.pressure.level !== "clean" || state.rushers.some((r) => Math.hypot(r.x - state.qb.x, r.y - state.qb.y) < 3.5);
-}
-
 function throwAway(state) {
   const qb = state.qb;
   if (qb.y > state.los + 0.3) return false;
   reseedForThrow(state);
-  const side = qb.x < state.ballX ? -1 : qb.x > state.ballX ? 1 : state.rng.chance(0.5) ? -1 : 1;
-  const aim = { x: side < 0 ? -2.5 : FIELD_WIDTH + 2.5, y: Math.max(state.los + 4, qb.y + 12) };
-  const nearRec = state.receivers.some((r) => r.status !== "blocking" && Math.hypot(r.x - aim.x, r.y - aim.y) < 6);
-  const legal = state.outsidePocket || nearRec || !underDuress(state);
-  state.throwInfo = { t: state.t, targetId: null, type: "lob", platform: state.platform, pressure: state.pressure.level, throwaway: true, grounding: !legal, beatDelta: beatDelta(state, state.t), readSnapshot: readSnapshot(state), qb: { x: qb.x, y: qb.y } };
+  // Out of bounds past the receiver nearest a sideline, so it lands in his area.
+  const out = state.receivers.filter((r) => r.status !== "blocking" && r.y > state.los - 1).sort((a, b) => Math.min(a.x, FIELD_WIDTH - a.x) - Math.min(b.x, FIELD_WIDTH - b.x))[0];
+  const side = out ? (out.x < FIELD_WIDTH / 2 ? -1 : 1) : qb.x < state.ballX ? -1 : 1;
+  const aim = { x: side < 0 ? -2.5 : FIELD_WIDTH + 2.5, y: Math.max(state.los + 4, out ? out.y + 2 : qb.y + 12) };
+  state.throwInfo = { t: state.t, targetId: null, type: "lob", platform: state.platform, pressure: state.pressure.level, throwaway: true, beatDelta: beatDelta(state, state.t), readSnapshot: readSnapshot(state), qb: { x: qb.x, y: qb.y } };
   launch(state, aim, "lob", { throwaway: true, pressure: "clean", platform: "set", eyeAngle: Math.atan2(aim.y - qb.y, aim.x - qb.x), noError: true }, state.rng);
   state.phase = "air";
   log(state, "throw", "Throws it away.");
@@ -1037,6 +1068,7 @@ export function step(state, dt = DT) {
   if (state.phase === "live" || state.phase === "air") {
     updateQb(state, dt);
     updateEyes(state, dt);
+    releaseQueuedThrow(state);
     for (const r of state.receivers) receiverStep(state, r, dt);
     for (const b of state.blockers) if (b.pos === "OL" || b.status === "blocking") blockStep(state, b, dt);
     for (const d of state.defense) {
@@ -1076,6 +1108,8 @@ function presnapStep(state, dt) {
   if (!state.huddleFrozen) state.playClock -= dt;
   state.t += dt;
   updateEyes(state, dt);
+  runCalledMovement(state);
+  if (state.phase !== "presnap") return;
   if (state.playClock <= 0) {
     state.result = { kind: "delay", yards: -5, note: "Delay of game. The play clock hit zero." };
     state.phase = "dead";
@@ -1156,6 +1190,8 @@ function updateQb(state, dt) {
     if (state.setPoint) state.setPoint.y = Math.max(state.setPoint.y, qb.y);
     return;
   }
+  // A kept ball runs itself: downhill, through the edge the end vacated.
+  if (state.auto && state.qbRunner) state.moveInput = { x: (state.readSide || 1) * 0.3, y: 1, sprint: true };
   let mv = state.moveInput || { x: 0, y: 0 };
   // Boot: keep rolling "high and slow" unless the player sprints or plants.
   if (state.drop.boot && !state.scramble && t < state.drop.setTime + 1.8) {
@@ -1169,7 +1205,6 @@ function updateQb(state, dt) {
   const tackleBox = 2 * OL_SPACING + 0.9;
   if (!state.outsidePocket && Math.abs(qb.x - state.ballX) > tackleBox + 0.4) {
     state.outsidePocket = true;
-    log(state, "outside", "Outside the tackle box: he can throw it away.");
   }
   if (moving) {
     const escaping = mv.sprint || state.outsidePocket || state.scramble;
@@ -1209,8 +1244,43 @@ function updateQb(state, dt) {
   }
 }
 
+// The QB's eyes on their own: the first read through the drop, the next read
+// on each beat after it, the checkdown after the last.
+const EYE_STEP = 0.5;
+function progressionTarget(state) {
+  const reads = state.reads;
+  if (!reads.length) return null;
+  const t0 = state.beats[0] - 0.15;
+  const i = state.t < t0 ? 0 : Math.min(reads.length - 1, 1 + Math.floor((state.t - t0) / EYE_STEP));
+  return reads[i].id;
+}
+
+// A throw goes where the eyes go: he turns his head to the man, then lets it
+// go once he's on him (or gives up waiting).
+function queueThrow(state, cmd) {
+  if (state.throwQueue) return false;
+  setEyes(state, { id: cmd.id });
+  state.throwQueue = { ...cmd, t0: state.t };
+  return true;
+}
+
+function releaseQueuedThrow(state) {
+  const q = state.throwQueue;
+  if (!q) return;
+  if (state.phase !== "live" || state.ball.state !== "held") return (state.throwQueue = null);
+  const r = state.byId[q.id];
+  const want = Math.atan2(r.y - state.qb.y, r.x - state.qb.x);
+  if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - q.t0 < 0.6) return;
+  state.throwQueue = null;
+  throwTo(state, { ...q, commandT: q.t0 });
+}
+
 function updateEyes(state, dt) {
   const qb = state.qb;
+  if (state.auto && state.phase === "live" && !state.throwQueue && !state.qbRunner) {
+    const id = progressionTarget(state);
+    if (id && (!state.qbEyes || state.qbEyes.id !== id)) setEyes(state, { id });
+  }
   const eyes = state.qbEyes;
   if (!eyes) return;
   if (eyes.id && eyes.follow) {
@@ -1521,10 +1591,6 @@ function airStep(state, dt) {
     return;
   }
   if (ballStep(state, dt) !== "arrived") return;
-  if (state.throwInfo.grounding) {
-    endPlay(state, { kind: "grounding", note: "Intentional grounding: thrown from the pocket, under pressure, nowhere near a receiver." });
-    return;
-  }
   const res = resolveCatch(state, state.rng);
   state.catchInfo = res;
   if (res.kind === "complete") {
@@ -1558,8 +1624,6 @@ function startYac(state, carrier, res) {
   state.catchKind = res.kind;
   state.ball.state = "carried";
   state.yacStart = state.t;
-  const stepOut = state.mode === "twoMinute" && res.kind === "complete" && (carrier.x < 4 || carrier.x > FIELD_WIDTH - 4);
-  state.stepOut = stepOut;
   for (const d of state.defense) d.faceTarget = null;
   log(state, res.kind === "int" ? "int" : "catch", res.kind === "int" ? "Intercepted!" : `Caught by ${carrier.label}.`);
 }
@@ -1581,9 +1645,8 @@ function yacStep(state, dt) {
     ux += (dx / dist) * w;
     uy += (dy / dist) * w * 0.35;
   }
-  if (state.stepOut) ux = c.x < 26 ? -1.5 : 1.5;
-  if (c.x < 2.5) ux = Math.max(ux, state.stepOut ? -2 : 0.2);
-  if (c.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, state.stepOut ? 2 : -0.2);
+  if (c.x < 2.5) ux = Math.max(ux, 0.2);
+  if (c.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, -0.2);
   moveDir(c, ux, uy, 0.9 * yacBoost(state, c), dt); // carrying the ball costs a step of speed
   for (const d of chasers) {
     if (d.id === c.id) continue;
@@ -1632,12 +1695,10 @@ function tackleRunner(state, c, by, isQb) {
 
 function endPlay(state, result) {
   if (state.phase === "dead") return;
-  if (state.ineligible && result.kind !== "int") {
-    result = { kind: "ineligible", yards: -5, note: "Flag: ineligible man downfield. The line was run blocking; an RPO throw has to come out during the mesh." };
-  }
   state.phase = "dead";
-  state.result = { ...result, t: state.t, timeToThrow: state.throwInfo ? state.throwInfo.t : null };
-  if (result.kind === "complete" || result.kind === "scramble") state.result.yards = Math.round((result.yards ?? 0) * 10) / 10;
+  // Every result carries a real number of yards.
+  const yards = Number.isFinite(result.yards) ? result.yards : 0;
+  state.result = { ...result, yards: Math.round(yards * 10) / 10, t: state.t, timeToThrow: state.throwInfo ? state.throwInfo.t : null };
   if (state.ball.state === "air") state.ball.state = "dead";
 }
 

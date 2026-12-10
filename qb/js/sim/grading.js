@@ -14,7 +14,8 @@ export function gradeSnap(state) {
   const parts = { outcome: 0, decision: 0, timing: 0, placement: 0, presnap: 0 };
   let label = "";
   // The simulated answer applies only if the play wasn't changed at the line.
-  const an = state.analysis && !state.killed && !state.audibled && !state.motion && !state.maxProtect && !state.busted && !Object.keys(state.hotRoutes).length ? state.analysis : null;
+  // Called motions and shifts are part of the play; the answer key ran them too.
+  const an = state.analysis && !state.killed && !state.audibled && !state.maxProtect && !state.busted && !Object.keys(state.hotRoutes).length ? state.analysis : null;
   let best = null;
   if (an && an.reads.length) {
     const b = an.reads[0];
@@ -102,15 +103,9 @@ export function gradeSnap(state) {
     if (box) notes.push(`${box.inBox} in the box against ${box.blockers} blockers.`);
     return finish(parts.outcome + parts.decision + parts.timing + parts.presnap, r.td ? "Touchdown" : "Handoff", notes, parts, best, state);
   }
-  if (r.kind === "ineligible") {
-    notes.unshift(r.note);
-    return finish(-15, "Flag", notes, { ...parts, outcome: -15 }, best, state);
-  }
-  if (r.kind === "delay" || r.kind === "falseStart") {
+  // The only flag in the game: the QB let the play clock run out.
+  if (r.kind === "delay") {
     return finish(-10, "Flag", [r.note], parts, best, state);
-  }
-  if (r.kind === "offside") {
-    return finish(60, "Free yards", [r.note, "The hard count works best on 3rd down and against aggressive fronts."], parts, best, state);
   }
   if (r.kind === "int") {
     notes.unshift(intNote(state));
@@ -124,17 +119,13 @@ export function gradeSnap(state) {
     if (state.down === 3) notes.push("Live for the next down: on 3rd down a throwaway keeps field-goal range; a sack can lose it.");
     return finish(parts.outcome + parts.presnap, label, notes, parts, best, state);
   }
-  if (r.kind === "grounding") {
-    notes.unshift("Intentional grounding: still inside the tackle box, under pressure, no receiver in the area. Slide outside the tackles first, then throw it past the line.");
-    return finish(-25, "Grounding", notes, { ...parts, outcome: -25 }, best, state);
-  }
 
   // Timing: on the beat, or early (anticipation), is full marks.
   if (ti && ti.throwaway) {
     parts.timing = 20;
   } else if (ti && oracleRead) {
     const w = state.knobs.rhythmWidth;
-    const d = ti.t - oracleRead.idealT;
+    const d = (ti.commandT ?? ti.t) - oracleRead.idealT;
     if (d >= -0.4 && d <= w) {
       parts.timing = 30;
       if (d < -0.12) notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
@@ -143,7 +134,7 @@ export function gradeSnap(state) {
       notes.push(`Early: the window opened at ${oracleRead.idealT.toFixed(2)} s.`);
     } else {
       parts.timing = Math.round(clamp(30 - (d - w) * 45, 0, 30));
-      notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and the ball came out at ${ti.t.toFixed(2)} s.`);
+      notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and you let it go at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
     }
   } else if (ti) {
     const w = state.knobs.rhythmWidth;
@@ -184,8 +175,6 @@ export function gradeSnap(state) {
     // One verdict: only point at another man if your throw wasn't a good one.
     const goodChoice = oracleRead ? oracleRead.grade === "B" || oracleRead.grade === "A" : dec >= 35;
     if (!goodChoice && tgt && top.id !== tgt.id && top.open - tOpen > 0.35 && !(an && an.reads.length)) notes.push(`${state.byId[top.id].label} was the open man at release.`);
-    if (ti.stare > 0.8 && r.kind !== "complete" && ["C2", "C3", "C4", "C6", "FZ"].includes(family)) notes.push("You stared him down. Zone defenders read your eyes and drifted to the throw.");
-    if (ti.lookedOff && r.kind === "complete") notes.push("You looked one way and threw the other. That's how you move a safety.");
   } else if (ti && ti.throwaway) {
     parts.decision = state.pressure.level === "clean" ? 15 : 35;
   }
@@ -246,7 +235,6 @@ export function gradeSnap(state) {
     notes.unshift(state.pressure.level === "clean" ? "Threw it away with time. Was there really nothing?" : "Smart throwaway. Live for the next down.");
   } else {
     parts.outcome = 0;
-    if (ti && ti.keyboard && r.why === "broken up") notes.push("Click around the receiver to place the ball away from the defender.");
     label = r.why === "broken up" ? "Into leverage" : r.why === "dropped" ? "Drop" : r.why === "contested" ? "Contested" : r.why === "tipped" || r.why === "batted at the line" ? "Tipped" : "Incomplete";
     notes.unshift(incNote(r));
   }

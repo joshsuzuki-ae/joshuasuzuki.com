@@ -5,7 +5,7 @@
 //   const off = events.on(EV.SNAP, (detail) => …);   // or events.on("*", (name, detail) => …)
 //
 // Payloads (all include `phase`, the engine phase when it fired):
-//   down:start     { down, togo, los, bigMoment, mode, huddle }
+//   down:start     { down, togo, los, lateClose, offenseHome, noise }
 //   call:start     { tokens: [{ kind, text, speak }], speech, seconds, replay, atLine, plan, playClock }
 //   call:end       { cut }            call:skip {}           call:radio-cut { playClock }
 //   huddle:break   { count: 1 | 2 | "silent", text }
@@ -18,7 +18,7 @@
 //   result         { kind, yards, note, grade, label, td, firstDown, turnover }
 //   first-down     { los }            penalty { kind, yards, note }
 //   phase          { from, to }       (engine phases and the pre-snap stages: call, recall, break, line)
-//   whistle {}     spike {}           timeout {}             quiz:answer { right }
+//   whistle {}
 //
 // The call voice decides how long the call phase lasts. A voice is
 //   { speakCall({ tokens, speech, short }) → { duration: number | Promise<number>, stop() } }
@@ -57,9 +57,6 @@ export const EV = Object.freeze({
   PENALTY: "penalty",
   PHASE: "phase",
   WHISTLE: "whistle",
-  SPIKE: "spike",
-  TIMEOUT: "timeout",
-  QUIZ_ANSWER: "quiz:answer",
 });
 
 export function createGameEvents() {

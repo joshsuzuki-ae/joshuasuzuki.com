@@ -11,21 +11,14 @@ export const RADIO_CUT = 15;
 // standard: 40 from the spot. The clock runs during the call but holds at
 // `holdAt` if the call or recall runs long; the walk to the line brings it to
 // `lineAt` over `jog` real seconds.
-// harder: 25 from the spot and nothing held: a long call costs you reads and
-// the radio can cut out at 15.
-// hurry: no huddle. The offense is already at the line, the call is the short
-// version, and the 25-second clock runs from the start.
-// drill: straight to the line with 20 (coverage drill, no call).
+// harder (a setting): 25 from the spot and nothing held: a long call costs
+// you reads and the radio can cut out at 15.
 export const CLOCK_PLANS = {
-  standard: { kind: "standard", start: PLAY_CLOCK, huddle: true, holdAt: AT_LINE + 3, lineAt: AT_LINE, jog: 1.6, call: "full" },
-  harder: { kind: "harder", start: FAST_CLOCK, huddle: true, holdAt: null, lineAt: null, jog: 1.6, jogClock: 3, call: "full" },
-  hurry: { kind: "hurry", start: FAST_CLOCK, huddle: false, holdAt: null, lineAt: null, jog: 0, call: "short" },
-  drill: { kind: "drill", start: AT_LINE, huddle: false, holdAt: null, lineAt: null, jog: 0, call: "none" },
+  standard: { kind: "standard", start: PLAY_CLOCK, huddle: true, holdAt: AT_LINE + 3, lineAt: AT_LINE, jog: 1.6 },
+  harder: { kind: "harder", start: FAST_CLOCK, huddle: true, holdAt: null, lineAt: null, jog: 1.6, jogClock: 3 },
 };
 
-export function clockPlanFor({ huddle, quiz, harder }) {
-  if (quiz) return CLOCK_PLANS.drill;
-  if (!huddle) return CLOCK_PLANS.hurry;
+export function clockPlanFor({ harder }) {
   return harder ? CLOCK_PLANS.harder : CLOCK_PLANS.standard;
 }
 
@@ -51,13 +44,10 @@ function syllables(word) {
   return Math.max(1, groups ? groups.length : 1);
 }
 
-// Which words of the call go over the radio. The short (hurry-up) call skips
-// personnel and motion: the offense is already lined up.
-export function callTokens(call, { style = "full", headsetCut = false, wristband = null } = {}) {
-  if (style === "none") return [];
+// Which words of the call go over the radio.
+export function callTokens(call, { headsetCut = false, wristband = null } = {}) {
   let tokens = call;
   if (wristband) tokens = [{ kind: "wristband", text: `Wristband ${wristband}`, gloss: "Find the number on your wristband." }, ...call.filter((t) => t.kind === "count")];
-  if (style === "short") tokens = tokens.filter((t) => t.kind !== "personnel" && t.kind !== "motion");
   if (headsetCut) tokens = tokens.filter((t) => !["protection", "kill", "count", "tag"].includes(t.kind));
   return tokens.map((t) => ({ kind: t.kind, text: t.text, speak: speakable(t.text, t.kind) }));
 }

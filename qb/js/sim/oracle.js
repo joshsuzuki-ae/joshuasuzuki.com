@@ -1,4 +1,4 @@
-import { createSnap, step, command, readSnapshot, earliestRelease } from "./engine.js";
+import { createSnap, step, command, readSnapshot, earliestRelease, readyToSnap, autoThrowType } from "./engine.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -11,17 +11,12 @@ const SNAP_AT_CLOCK = 12; // a typical QB lets the play clock run to here
 function freshSnap(setup, extra = {}) {
   // Start just before the typical snap so the presnap tells match a real QB's.
   const s = createSnap({ ...setup, ...extra, playClock: SNAP_AT_CLOCK + 2 });
+  command(s, { type: "set" });
   while (s.phase === "presnap" && s.playClock > SNAP_AT_CLOCK) step(s);
+  // Called shifts and motions finish (or a jet crosses) before the snap.
+  for (let i = 0; i < 600 && s.phase === "presnap" && !readyToSnap(s); i++) step(s);
   if (s.phase === "presnap") command(s, { type: "snap" });
   return s;
-}
-
-function throwTypeFor(state, r, t) {
-  const depth = r.route ? Math.max(...r.route.pts.map((p) => p.y - state.los)) : 5;
-  const key = r.route ? r.route.key : "";
-  if (["go", "fade", "wheel"].includes(key)) return "lob";
-  if (["corner", "post", "bendSeam", "seam"].includes(key) && depth > 15 && t > 1.2) return "touch";
-  return "bullet";
 }
 
 export function analyzeSnap(setup, opts = {}) {
@@ -29,7 +24,7 @@ export function analyzeSnap(setup, opts = {}) {
   // 1. Scan: no throw, eyes on read 1, record openness over time.
   const scan = freshSnap(setup);
   if (scan.phase === "dead") return null;
-  if (scan.reads[0]) command(scan, { type: "look", id: scan.reads[0].id });
+  if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
   const horizon = scan.lastBeat + 0.9;
   let sackT = Infinity;
@@ -77,13 +72,13 @@ export function analyzeSnap(setup, opts = {}) {
     let type = "bullet";
     for (let v = 0; v < variants; v++) {
       const s = freshSnap(setup, { throwSeed: v + 1 });
-      if (s.reads[0]) command(s, { type: "look", id: s.reads[0].id });
+      if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
       let thrown = false;
       for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
-        if (!thrown && s.t >= rd.idealT - 0.45 && s.t < rd.idealT) command(s, { type: "look", id: rd.id });
+        if (!setup.auto && !thrown && s.t >= rd.idealT - 0.45 && s.t < rd.idealT) command(s, { type: "look", id: rd.id });
         if (!thrown && s.phase === "live" && s.t >= rd.idealT) {
           const r = s.byId[rd.id];
-          type = throwTypeFor(s, r, s.t);
+          type = autoThrowType(s, r);
           command(s, { type: "throw", id: rd.id, throwType: type });
           thrown = true;
         }

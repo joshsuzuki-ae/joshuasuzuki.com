@@ -12,11 +12,6 @@ export function situationLine(sc, game) {
   return { dd, spot: spot.charAt(0).toUpperCase() + spot.slice(1), extra: game.mode === "daily" ? `${sc.quarter} ${sc.clock}` : null };
 }
 
-export function fmtClock(sec) {
-  const s = Math.max(0, Math.round(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
 // "14 mph in your face", "9 mph, left to right"...
 export function weatherLabel(w) {
   if (!w) return "";
@@ -45,8 +40,6 @@ export function situationCard(app) {
   const f = FORMATIONS[state.formation];
   let context = "";
   if (game.mode === "daily" && scenario.score !== undefined) context = scoreText(scenario);
-  else if (game.mode === "twoMinute") context = `${fmtClock(game.drive.clock)} left · need a ${game.drive.need} · ${game.drive.timeouts} timeouts`;
-  else if (game.mode === "fourMinute") context = `Up 4 · ${fmtClock(game.drive.clock)} left · they have ${game.drive.defTimeouts} timeouts`;
   return h(
     "div",
     { class: "card" },
@@ -246,21 +239,14 @@ export function keysTable() {
   return h(
     "div",
     { class: "keys" },
-    row(["Space"], "Skip the rest of the call; each press at the line is a hut; hitch up in the pocket; next snap"),
-    row(["R"], "Before the snap: hear the call again (free in the huddle; at the line the clock runs)"),
-    row(["1", "–", "5"], "At the line: eyes on that read (his route comes up). After the snap: hold to look, release to throw; keep holding once you're on him for touch, longer for a lob"),
-    row(["←", "→"], "At the line: scan the defense (Q and E too). You only see what your eyes are on"),
-    row(["F"], "Hot route for the man you're looking at (then a number)"),
-    row(["K", "A"], "Kill to Play 2; audible wheel (then 1–4)"),
-    row(["M", "D", "H", "P"], "Motion; dummy call; hard count; max protect"),
-    row(["Click"], "At the line: a receiver gets a hot route; anywhere else turns your eyes"),
-    row(["Mouse"], "Your eyes. Zone defenders read them"),
-    row(["Click"], "Throw to the spot: tap for a bullet, hold for touch, hold longer for a lob"),
-    row(["Q", "E"], "Move your eyes through the progression"),
-    row(["W", "A", "S", "D"], "Climb, slide, drift. Shift to escape"),
-    row(["T", "C", "G"], "Throw it away; check it down (hold and release like a read); give on an RPO or read"),
-    row(["X", "O", "U"], "Clock modes: spike; timeout; huddle instead of hurry-up"),
-    row(["R", "V", "Esc"], "After the play: teach tape; camera; menu")
+    row(["Space"], "Skip the rest of the call; snap (each press is a hut); next snap; keep it on a zone read"),
+    row(["R"], "Before the snap: hear the call again. After the play: teach tape"),
+    row(["K", "A"], "Kill to the second play; audible (then 1–4)"),
+    row(["F", "H", "D", "P"], "Hot route (pick a receiver, then a route); hard count; dummy call; max protect"),
+    row(["1", "–", "5"], "Throw to that read"),
+    row(["C", "T", "G"], "Check down; throw it away; give on an RPO or zone read"),
+    row(["V", "Esc", "?"], "Camera; menu; this help"),
+    row(["Click"], "A receiver: hot route at the line, throw after the snap")
   );
 }
 

@@ -113,7 +113,7 @@ export const PLAYBOOKS = {
     tendencies: { underCenter: 0.55, playAction: 0.35, motion: 0.65 },
     personnelWeights: { 11: 0.5, 12: 0.35, 13: 0.15 },
     verbiage: { style: "shiftHeavy", formations: { gunTrips: "Gun Trips", aceTwins: "Tight", iPro: "Far", ucDoubles: "Doubles" } },
-    modifiers: { rhythmScale: 1, yacMultiplier: 1, eyePull: 1, hardCountBonus: 0.2, paBlindSec: 0.25, runCredGain: 1, shiftRisk: 0.03 },
+    modifiers: { rhythmScale: 1, yacMultiplier: 1, eyePull: 1, hardCountBonus: 0.2, paBlindSec: 0.25, runCredGain: 1 },
     mechanics: ["shiftSystem", "longFake", "trickPlay"],
     plays: [
       { name: "Shift Slant-Flat", concept: "slantFlat", formations: ["gunTrips"], type: "quick" },
@@ -150,7 +150,7 @@ export function mechanicBlurb(m) {
     case "windowDressing":
       return "Window dressing: the same concepts from different formations; repeat one and they catch on.";
     case "shiftSystem":
-      return "Shifts (S at the line): the defense has to re-check, but every shift risks a flag.";
+      return "Shifts before the snap: the called shift makes the defense re-check.";
     case "longFake":
       return "Long fakes: the play-action holds linebackers longer, and the rush gets longer too.";
     case "trickPlay":
@@ -182,9 +182,7 @@ export function pickBookPlay(rng, bookId, sit, used = {}) {
   const passCount = (counts.quick || 0) + (counts.dropback || 0);
   const weightOf = (p) => {
     let w = p.type === "quick" || p.type === "dropback" ? passShare / passCount : share[p.type] / counts[p.type];
-    if (sit.daily && (p.type === "run" || p.type === "trick")) return 0;
-    if (sit.twoMinute && (p.type === "pa" || p.type === "run" || p.type === "trick")) return 0;
-    if (sit.fourMinute && (p.type === "run" || p.type === "rpo" || p.type === "screen")) w *= 3;
+    if (sit.daily && p.type === "run") return 0;
     if (sit.down >= 3 && sit.togo <= 4) w *= SHORT.has(p.type) || p.type === "run" ? 3 : 0.4;
     if (sit.down >= 3 && sit.togo >= 8) w *= p.type === "dropback" || p.type === "pa" ? 3 : p.type === "run" ? 0.1 : 0.5;
     if (sit.los >= 82 && (p.type === "pa" || p.type === "trick")) w *= 0.3;
@@ -203,5 +201,5 @@ export function pickBookPlay(rng, bookId, sit, used = {}) {
 export function bookSetup(bookId, play) {
   const book = PLAYBOOKS[bookId];
   if (!book) return null;
-  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, playName: play ? play.name : null, condensed: !!(play && play.condensed), mods: book.modifiers, mechanics: book.mechanics };
+  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, playName: play ? play.name : null, condensed: !!(play && play.condensed), mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
 }

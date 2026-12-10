@@ -6,13 +6,9 @@ function hash(str) {
   return n;
 }
 
-// The game margin behind the score bug: the Daily's situation, or the drive
-// modes' fixed deficit and lead. Null when the mode has no score.
-function margin(scenario, game) {
-  if (game.mode === "daily" && scenario.score !== undefined) return scenario.score;
-  if (game.mode === "twoMinute") return -4;
-  if (game.mode === "fourMinute") return 4;
-  return null;
+// The game margin behind the score bug: the Daily's situation.
+function margin(scenario) {
+  return scenario.score !== undefined ? scenario.score : null;
 }
 
 // TV score bug: visitor and home in team colors, with scores when the
