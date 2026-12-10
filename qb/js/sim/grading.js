@@ -2,7 +2,6 @@ import { CONCEPTS } from "./offense.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { clamp } from "./geom.js";
 
-const SHELL_OF_FAMILY = { C0: "0", C1: "1", C2: "2", C3: "1", C4: "2", C6: "2", FZ: "1" };
 
 // Grade a finished snap out of 200: outcome 100, decision 50, timing 30,
 // placement 20. A pick is -40 and nothing else counts.
@@ -33,14 +32,7 @@ export function gradeSnap(state) {
   }
   const oracleRead = an && ti ? an.reads.find((r) => r.id === ti.targetId) : null;
 
-  // Pre-snap: did they diagnose the shell, and did they get to the right play?
-  const trueShell = SHELL_OF_FAMILY[family];
-  if (state.shellTag !== null && state.shellTag !== undefined) {
-    if (state.shellTag === trueShell) {
-      parts.presnap += 10;
-      notes.push(`Good diagnosis: ${shellName(trueShell)} post-snap.`);
-    } else notes.push(`You called ${shellName(state.shellTag)}; it rotated to ${shellName(trueShell)}.`);
-  }
+  // Pre-snap: did they get to the right play?
   if ((state.killed || state.audibled) && r.kind !== "int" && r.kind !== "sack") {
     const fits = (c) => (c.beats || "").toLowerCase().includes(FAMILY_NAMES[family].toLowerCase()) || ((c.beats || "").toLowerCase().includes("man") && (family === "C0" || family === "C1"));
     if (fits(concept)) {
@@ -66,12 +58,8 @@ export function gradeSnap(state) {
       notes.push("Max protect against a sim pressure: they dropped out and you had two fewer receivers.");
     }
   }
-  if (state.mikeId && COVERAGES[state.coverageKey].pressure && !state.protection?.free.length) {
-    parts.presnap += 5;
-    notes.push("Your Mike call set the protection: nobody came free.");
-  }
 
-  if (state.drop.rpo) {
+  if (state.drop.rpo && !state.drop.run) {
     const conflict = state.conflictId ? state.byId[state.conflictId] : null;
     const who = conflict ? `the ${conflict.label}` : "the conflict defender";
     const threw = !!ti && !ti.throwaway;
@@ -107,7 +95,7 @@ export function gradeSnap(state) {
   }
   if (r.kind === "run") {
     parts.outcome = clamp(Math.round(20 + r.yards * 4 + (r.yards >= state.togo ? 25 : 0)), -10, 100);
-    if (!state.drop.option) parts.decision = state.rpoBite ? 10 : 50;
+    if (!state.drop.option) parts.decision = state.drop.run || !state.rpoBite ? 50 : 10;
     parts.timing = 30;
     notes.unshift(r.note);
     const box = state.box;
@@ -202,6 +190,19 @@ export function gradeSnap(state) {
     parts.decision = state.pressure.level === "clean" ? 15 : 35;
   }
 
+  // Playbook signatures.
+  const bk = state.book;
+  if (bk && ti && !ti.throwaway) {
+    if (bk.mechanics.includes("timingPurity") && parts.timing >= 30 && Math.abs(ti.beatDelta ?? 9) <= state.knobs.rhythmWidth) {
+      parts.presnap += 10;
+      notes.push("Rhythm: on the beat, the way this offense is built.");
+    }
+    if (bk.mechanics.includes("betterAnswer") && state.concept === "daggerStick" && state.byRole.b1 && ti.targetId === state.byRole.b1.id && parts.decision >= 42 && r.kind === "complete") {
+      parts.presnap += 20;
+      notes.push("Better answer: you reset past the stick to the dagger behind it.");
+    }
+  }
+
   if (state.ball && state.ball.windDrift > 1.5 && !(ti && ti.throwaway)) notes.push(`The wind moved it ${state.ball.windDrift.toFixed(1)} yards. Aim into it, and use a lower ball.`);
   // Placement from the catch point.
   const ci = state.catchInfo;
@@ -270,10 +271,6 @@ function finish(total, label, notes, parts, best, state) {
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
     everyThrow: state.analysis && !state.killed && !state.audibled && !state.motion && !state.maxProtect ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
-}
-
-function shellName(s) {
-  return s === "2" ? "two-high" : s === "1" ? "one-high" : "zero-high";
 }
 
 function intNote(state) {

@@ -77,6 +77,30 @@ export const FORMATIONS = {
       { label: "RB", pos: "RB", role: "rb", align: "singleBack" },
     ],
   },
+  ucDoubles: {
+    name: "Doubles",
+    personnel: "11",
+    qb: "center",
+    skill: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "H", pos: "WR", role: "b2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "RB", pos: "RB", role: "rb", align: "singleBack" },
+    ],
+  },
+  tight13: {
+    name: "Tight",
+    personnel: "13",
+    qb: "center",
+    skill: [
+      { label: "F", pos: "TE", role: "b2", align: "inline", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "H", pos: "TE", role: "f3", align: "detached" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "RB", pos: "RB", role: "rb", align: "singleBack" },
+    ],
+  },
   iPro: {
     name: "I-Right",
     personnel: "21",
@@ -104,6 +128,9 @@ export const DROPS = {
   rpo: { name: "RPO mesh", setDepth: 5.4, setTime: 0.5, hitches: 0, beat: 0.4, rpo: true, mesh: 0.65 },
   paBoot: { name: "PA boot", setDepth: 6.0, setTime: 2.0, hitches: 0, beat: 0.45, boot: true, fake: 0.75 },
   paShot: { name: "PA 7-step", setDepth: 8.5, setTime: 2.15, hitches: 1, beat: 0.45, fake: 0.75 },
+  paQuick: { name: "PA quick", setDepth: 6.2, setTime: 1.35, hitches: 0, beat: 0.42, fake: 0.45 },
+  paLong: { name: "PA long fake", setDepth: 8.5, setTime: 2.4, hitches: 1, beat: 0.45, fake: 1.0 },
+  handoff: { name: "Handoff", setDepth: 4.2, setTime: 0.45, hitches: 0, beat: 0.4, rpo: true, run: true, mesh: 0.6 },
 };
 
 // Concepts. `reads` is the progression; `key` names the defender the read
@@ -282,6 +309,262 @@ export const CONCEPTS = {
     hot: "f1",
     beats: "Single-high and safeties that trigger on play-action",
   },
+
+  // ---- Playbook concepts (see playbooks.js). Same engine, new route combinations.
+  drift: {
+    name: "Drift",
+    family: "playaction",
+    routes: { f1: "go", f2: "glance", f3: "flat", b1: "post", b2: "block", rb: "block" },
+    reads: ["f2", "f3", "f1"],
+    key: "hook defenders",
+    keyNote: "The fake pulls the linebackers up; the drift settles in behind them at 8 to 10 yards.",
+    best: { C0: ["f2", "f1"], C1: ["f2", "f3"], C2: ["f2", "f3"], C3: ["f2", "f3"], C4: ["f3", "f2"], C6: ["f2", "f3"], FZ: ["f2", "f3"] },
+    drop: { gun: "paQuick", center: "paQuick" },
+    hot: "f3",
+    beats: "Cover 3 and linebackers who bite on the run",
+  },
+  yankee: {
+    name: "Yankee",
+    family: "playaction",
+    routes: { f1: "deepCross", f2: "block", f3: "block", b1: "post", b2: "block", rb: "block" },
+    reads: ["b1", "f1"],
+    key: "post safety",
+    keyNote: "Max protect and two routes: the deep over and the post. If the post safety jumps the over, throw the post behind him.",
+    best: { C0: ["b1", "f1"], C1: ["b1", "f1"], C2: ["f1", "b1"], C3: ["f1", "b1"], C4: ["f1", "b1"], C6: ["f1", "b1"], FZ: ["f1", "b1"] },
+    drop: { gun: "paShot", center: "paShot" },
+    hot: "f1",
+    beats: "Single-high and safeties that jump the over",
+  },
+  burnerPost: {
+    name: "Burner Post",
+    family: "playaction",
+    routes: { f1: "post", f2: "dig", f3: "flat", b1: "go", b2: "block", rb: "block" },
+    reads: ["f1", "f2", "f3"],
+    key: "middle-field safety",
+    keyNote: "The post splits Cover 3 deep; if the safety stays on top, the dig is under him.",
+    best: { C0: ["f1", "f3"], C1: ["f2", "f1"], C2: ["f2", "f1"], C3: ["f1", "f2"], C4: ["f2", "f3"], C6: ["f2", "f1"], FZ: ["f2", "f1"] },
+    drop: { gun: "paShot", center: "paShot" },
+    hot: "f3",
+    beats: "Cover 3",
+  },
+  daggerStick: {
+    name: "Dagger-Stick",
+    family: "dropback",
+    routes: { f1: "go", f2: "stick", f3: "flat", b1: "daggerDig", b2: "seam", rb: "checkdown" },
+    twoByTwo: { f1: "flat", f2: "stick", b1: "daggerDig", b2: "seam", rb: "checkdown" },
+    reads: ["f2", "f3", "b1", "rb"],
+    key: "flat defender, then the backside",
+    keyNote: "Stick and flat first; if the flat defender sits on them, reset your feet to the backside dagger. The better answer beats the first one.",
+    best: { C0: ["f3", "f2"], C1: ["b1", "f2"], C2: ["f2", "f3"], C3: ["f2", "f3"], C4: ["f3", "f2"], C6: ["f2", "b1"], FZ: ["f2", "f3"] },
+    drop: { gun: "gun5", center: "uc5" },
+    hot: "f3",
+    beats: "Cover 3, Cover 4 and man (the dagger)",
+  },
+  rbScreen: {
+    name: "Screen (RB)",
+    family: "screen",
+    routes: { f1: "stalk", f2: "stalk", f3: "stalk", b1: "stalk", b2: "stalk", rb: "swing" },
+    reads: ["rb"],
+    key: "the edge",
+    keyNote: "Let the rush come, then dump it to the back with blockers in front of him.",
+    best: { C0: ["rb"], C1: ["rb"], C2: ["rb"], C3: ["rb"], C4: ["rb"], C6: ["rb"], FZ: ["rb"] },
+    drop: { gun: "gun3", center: "uc3" },
+    hot: "rb",
+    beats: "Blitzes and upfield rushers",
+  },
+  bubbleScreen: {
+    name: "Jet Sweep Bubble",
+    family: "screen",
+    routes: { f1: "stalk", f2: "bubble", f3: "stalk", b1: "stalk", b2: "stalk", rb: "block" },
+    reads: ["f2"],
+    key: "the apex defender",
+    keyNote: "Catch and throw: if the box is loaded and the slot defender is inside, get it to the bubble now.",
+    best: { C0: ["f2"], C1: ["f2"], C2: ["f2"], C3: ["f2"], C4: ["f2"], C6: ["f2"], FZ: ["f2"] },
+    drop: { gun: "gun1", center: "uc3" },
+    hot: "f2",
+    beats: "Loaded boxes and soft corners",
+  },
+  zoneRun: {
+    name: "Inside Zone",
+    family: "run",
+    routes: { f1: "stalk", f2: "stalk", f3: "stalk", b1: "stalk", b2: "stalk", rb: "mesh" },
+    reads: [],
+    key: "the box count",
+    keyNote: "A called run: hand it off (or let the mesh ride). Good runs build credibility, and the play-action shots bite harder.",
+    best: {},
+    drop: { gun: "handoff", center: "handoff" },
+    hot: null,
+    beats: "Light boxes",
+  },
+  leakShot: {
+    name: "13 Leak Shot",
+    family: "playaction",
+    routes: { f1: "deepCross", f2: "seam", f3: "flat", b1: "go", b2: "flat", rb: "block" },
+    reads: ["f2", "b2", "f1"],
+    key: "the linebacker on the tight end",
+    keyNote: "13 personnel brings out their base defense: a linebacker on your tight end. If he's on him, throw the seam; if not, the leak to the flat.",
+    best: { C0: ["f2", "b2"], C1: ["f2", "f1"], C2: ["f1", "b2"], C3: ["f2", "b2"], C4: ["b2", "f1"], C6: ["f1", "b2"], FZ: ["b2", "f2"] },
+    drop: { gun: "paShot", center: "paShot" },
+    hot: "b2",
+    beats: "Base defense and linebackers in man",
+  },
+  overWheel: {
+    name: "Over-Wheel",
+    family: "playaction",
+    routes: { f1: "deepCross", f2: "block", f3: "flat", b1: "go", b2: "dig", rb: "wheel" },
+    reads: ["f1", "rb", "f3"],
+    key: "the linebacker on the back",
+    keyNote: "The deep over first; if a linebacker has the back in man, the wheel beats him up the sideline.",
+    best: { C0: ["rb", "f1"], C1: ["rb", "f1"], C2: ["f1", "rb"], C3: ["f1", "rb"], C4: ["rb", "f3"], C6: ["f1", "rb"], FZ: ["rb", "f1"] },
+    drop: { gun: "paShot", center: "paShot" },
+    hot: "f3",
+    beats: "Man and Cover 3",
+  },
+  lion: {
+    name: "Lion",
+    family: "quick",
+    routes: { f1: "slant", f2: "slant", f3: "flat", b1: "slant", b2: "flat", rb: "checkdown" },
+    reads: ["f2", "f1", "b1", "rb"],
+    key: "the inside linebacker",
+    keyNote: "Double slants, inside to outside: if the inside slant is walled, the outside one is the throw.",
+    best: { C0: ["f2", "f1"], C1: ["f1", "f2"], C2: ["f2", "f1"], C3: ["f2", "f1"], C4: ["f1", "f2"], C6: ["f2", "f1"], FZ: ["f1", "f2"] },
+    drop: { gun: "gun1", center: "uc3" },
+    hot: "f2",
+    beats: "Man, Cover 3 and the blitz",
+  },
+  texas: {
+    name: "Texas",
+    family: "quick",
+    routes: { f1: "curl", f2: "go", f3: "go", b1: "curl", b2: "seam", rb: "angle" },
+    reads: ["rb", "f1", "b1"],
+    key: "the linebacker over the back",
+    keyNote: "The back's angle route against a linebacker: he releases outside, then breaks back in. If the linebacker widens, throw it on the break.",
+    best: { C0: ["rb", "f1"], C1: ["rb", "f1"], C2: ["rb", "f1"], C3: ["f1", "rb"], C4: ["rb", "f1"], C6: ["rb", "f1"], FZ: ["f1", "rb"] },
+    drop: { gun: "gun3", center: "uc5" },
+    hot: "rb",
+    beats: "Linebackers in man and two-high zone",
+  },
+  spacing: {
+    name: "Spacing",
+    family: "quick",
+    routes: { f1: "hitch", f2: "hitch", f3: "flat", b1: "hitch", b2: "snag", rb: "flat" },
+    reads: ["f2", "f3", "b2", "f1"],
+    key: "underneath zone defenders",
+    keyNote: "Five receivers spread across the field: find the window between the zone defenders and throw on the plant.",
+    best: { C0: ["f1", "f3"], C1: ["f3", "b2"], C2: ["f2", "b2"], C3: ["f2", "f3"], C4: ["f3", "f2"], C6: ["f2", "f3"], FZ: ["f2", "b2"] },
+    drop: { gun: "gun3", center: "uc3" },
+    hot: "f3",
+    beats: "Zone",
+  },
+  allGoSpecial: {
+    name: "All-Go Special",
+    family: "shot",
+    routes: { f1: "go", f2: "bendSeam", f3: "bendSeam", b1: "go", b2: "shallow", rb: "checkdown" },
+    reads: ["f2", "f3", "b2", "rb"],
+    key: "post safety",
+    keyNote: "Four verticals and a shallow underneath: hold the post safety, then the seam away from him. If they all bail, the shallow.",
+    best: { C0: ["f1", "b2"], C1: ["f2", "b2"], C2: ["f2", "f3"], C3: ["f2", "f3"], C4: ["b2", "rb"], C6: ["f3", "b2"], FZ: ["f2", "b2"] },
+    drop: { gun: "gun5", center: "uc7" },
+    hot: "b2",
+    beats: "Cover 3 and Cover 1",
+  },
+  rpoSlants: {
+    name: "OZ Double-Slant RPO",
+    family: "rpo",
+    routes: { f1: "slant", f2: "slant", f3: "slant", b1: "stalk", b2: "stalk", rb: "mesh" },
+    reads: ["f2", "f1"],
+    key: "box linebacker",
+    keyNote: "Read the box linebacker during the mesh: he fills for the run, throw the slants behind him; he drops, hand off.",
+    best: { C0: ["f2", "f1"], C1: ["f2", "f1"], C2: ["f2", "f1"], C3: ["f2", "f1"], C4: ["f2", "f1"], C6: ["f2", "f1"], FZ: ["f2", "f1"] },
+    drop: { gun: "rpo", center: "rpo" },
+    hot: "f2",
+    beats: "Linebackers who fit the run",
+  },
+  rpoStick: {
+    name: "IZ Stick RPO",
+    family: "rpo",
+    routes: { f1: "stalk", f2: "stick", f3: "flat", b1: "stalk", b2: "stalk", rb: "mesh" },
+    reads: ["f2", "f3"],
+    key: "apex defender",
+    keyNote: "Read the apex defender: he fits the run, throw the stick; two defenders expand to it, give.",
+    best: { C0: ["f2", "f3"], C1: ["f2", "f3"], C2: ["f2", "f3"], C3: ["f2", "f3"], C4: ["f3", "f2"], C6: ["f2", "f3"], FZ: ["f2", "f3"] },
+    drop: { gun: "rpo", center: "rpo" },
+    hot: "f2",
+    beats: "Apex defenders who fit the run",
+  },
+  shovel: {
+    name: "Shovel Option",
+    family: "rpo",
+    routes: { f1: "stalk", f2: "stalk", f3: "angle", b1: "stalk", b2: "stalk", rb: "mesh" },
+    reads: ["f3"],
+    key: "the end",
+    keyNote: "Jet action holds the edge; read the end. He chases the back, flip it to the tight end underneath; he sits, hand off.",
+    best: { C0: ["f3"], C1: ["f3"], C2: ["f3"], C3: ["f3"], C4: ["f3"], C6: ["f3"], FZ: ["f3"] },
+    drop: { gun: "rpo", center: "rpo" },
+    hot: "f3",
+    beats: "Ends who crash",
+  },
+  zIn: {
+    name: "Z-In",
+    family: "dropback",
+    routes: { f1: "dig", f2: "post", f3: "flat", b1: "go", b2: "shallow", rb: "checkdown" },
+    reads: ["f1", "f2", "b2", "rb"],
+    key: "the hook-curl defender",
+    keyNote: "The post clears the middle; the Z's dig comes open under it against Cover 3.",
+    best: { C0: ["b2", "f1"], C1: ["f1", "b2"], C2: ["f1", "f2"], C3: ["f1", "f2"], C4: ["b2", "f1"], C6: ["f1", "b2"], FZ: ["f1", "b2"] },
+    drop: { gun: "gun5", center: "uc5" },
+    hot: "b2",
+    beats: "Cover 3",
+  },
+  longDig: {
+    name: "Long-Fake Dig",
+    family: "playaction",
+    routes: { f1: "dig", f2: "block", f3: "flat", b1: "post", b2: "block", rb: "block" },
+    reads: ["f1", "b1", "f3"],
+    key: "hook-curl defender",
+    keyNote: "The long fake holds the second level; the deep dig opens behind the linebackers. Survive the extra half-second of rush.",
+    best: { C0: ["f3", "f1"], C1: ["f1", "b1"], C2: ["f1", "b1"], C3: ["f1", "f3"], C4: ["f1", "f3"], C6: ["f1", "b1"], FZ: ["f1", "f3"] },
+    drop: { gun: "paLong", center: "paLong" },
+    hot: "f3",
+    beats: "Linebackers who step up on the run",
+  },
+  paCrossers: {
+    name: "Play-Action Crossers",
+    family: "playaction",
+    routes: { f1: "go", f2: "deepCross", f3: "shallow", b1: "post", b2: "block", rb: "block" },
+    reads: ["f2", "f3", "b1"],
+    key: "hook defender",
+    keyNote: "High-low the hook defender with two crossers: deep over first, then the shallow under him.",
+    best: { C0: ["f3", "f2"], C1: ["f2", "f3"], C2: ["f2", "f3"], C3: ["f2", "f3"], C4: ["f3", "f2"], C6: ["f2", "f3"], FZ: ["f2", "f3"] },
+    drop: { gun: "paShot", center: "paShot" },
+    hot: "f3",
+    beats: "Man and Cover 3",
+  },
+  teScreen: {
+    name: "TE Screen",
+    family: "screen",
+    routes: { f1: "stalk", f2: "bubble", f3: "stalk", b1: "stalk", b2: "stalk", rb: "block" },
+    reads: ["f2"],
+    key: "the edge",
+    keyNote: "Off a run look: the tight end slips out behind the line. Get it to him before the end recovers.",
+    best: { C0: ["f2"], C1: ["f2"], C2: ["f2"], C3: ["f2"], C4: ["f2"], C6: ["f2"], FZ: ["f2"] },
+    drop: { gun: "gun1", center: "uc3" },
+    hot: "f2",
+    beats: "Aggressive fronts",
+  },
+  fleaFlicker: {
+    name: "Flea Flicker",
+    family: "playaction",
+    routes: { f1: "go", f2: "block", f3: "block", b1: "post", b2: "block", rb: "block" },
+    reads: ["b1", "f1"],
+    key: "the safeties",
+    keyNote: "Handoff, pitch back, deep shot. Huge if the safeties bit on the run; a long time to hold it if they didn't.",
+    best: { C0: ["b1", "f1"], C1: ["b1", "f1"], C2: ["f1", "b1"], C3: ["b1", "f1"], C4: ["f1", "b1"], C6: ["b1", "f1"], FZ: ["b1", "f1"] },
+    drop: { gun: "paLong", center: "paLong" },
+    hot: "f1",
+    beats: "Safeties who trigger on the run",
+    trick: true,
+  },
 };
 
 // Play packages: what gets called together with its kill call (Play 2).
@@ -313,7 +596,8 @@ function wideX(sideSign, ballX) {
 
 // Absolute alignment for every offensive player. `dir` = +1 for a Right call,
 // -1 for Left (mirror).
-export function alignFormation(formKey, dir, ballX, los) {
+// `condensed` pulls the receivers inside the numbers (tighter splits).
+export function alignFormation(formKey, dir, ballX, los, opts = {}) {
   const f = FORMATIONS[formKey];
   const out = [];
   const olNames = ["LT", "LG", "C", "RG", "RT"];
@@ -330,10 +614,10 @@ export function alignFormation(formKey, dir, ballX, los) {
     let y = los - (s.onBall ? 0.7 : 1.4);
     switch (s.align) {
       case "wide":
-        x = wx;
+        x = opts.condensed ? ballX + side * 9.5 : wx;
         break;
       case "slot":
-        x = ballX + side * Math.max(6.5, (Math.abs(wx - ballX) + 3.9) / 2);
+        x = opts.condensed ? ballX + side * 5.6 : ballX + side * Math.max(6.5, (Math.abs(wx - ballX) + 3.9) / 2);
         break;
       case "detached":
         x = ballX + side * 5.2;
@@ -421,7 +705,7 @@ const MOTION_WORD = { jet: "Jet", across: "Zip", return: "Yo-yo", orbit: "Orbit"
 
 // Play-call grammar, in one of three terminology systems. Each token carries
 // its glossary entry and a kind for color coding.
-export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, system = "westCoast" }) {
+export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, system = "westCoast", book = null }) {
   const f = FORMATIONS[formation];
   const c = CONCEPTS[concept];
   const k = CONCEPTS[kill];
@@ -434,7 +718,23 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
   const motionTok = motion ? { kind: "motion", text: `${motion.label}-${MOTION_WORD[motion.type] || "Jet"}`, gloss: `${motion.label} ${MOTION_GLOSS[motion.type] || MOTION_GLOSS.jet} A defender who travels with him means man.` } : null;
   const countTok = count === "silent" ? { kind: "count", text: "Silent", gloss: "Silent count: too loud to hear. The center snaps on your leg lift: one Space, and no hard counts." } : count ? { kind: "count", text: count === 2 ? "On two" : "On one", gloss: `Snap count: the ball comes on ${count === 2 ? "the second" : "the first"} "hut". Each Space is a hut.` } : null;
   const killTok = killed ? null : { kind: "kill", text: system === "airRaid" ? `Check ${k.name}` : `Kill ${k.name}`, gloss: `Kill call: press K at the line to flip to ${k.name}. Beats ${k.beats}.` };
-  if (system === "airRaid") {
+  if (book) {
+    // A playbook's own voice: its formation words and play names.
+    const fname = (book.formations && book.formations[formation]) || f.name;
+    const play = book.playName || c.name;
+    const pers = { kind: "personnel", text: book.style === "numbered" ? `${f.personnel} Personnel` : f.personnel, gloss: `${f.personnel} personnel: ${f.personnel[0]} back, ${f.personnel[1]} tight end${f.personnel[1] === "1" ? "" : "s"}.` };
+    const form = { kind: "formation", text: `${fname} ${side}`, gloss: `${fname} (${f.name}): ${f.qb === "gun" ? "QB in the gun" : "QB under center"}, strength ${side.toLowerCase()}.` };
+    const prot = book.style === "numbered"
+      ? { kind: "protection", text: slide > 0 ? "18" : "19", gloss: `Protection ${slide > 0 ? "18: slide right" : "19: slide left"}, ${protNum[0]}-man. Any rusher past the count is yours: throw hot.` }
+      : { kind: "protection", text: `${protNum} ${slide > 0 ? "Ram" : "Lion"}`, gloss: `${protNum[0]}-man protection sliding ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` };
+    const conceptTok = { kind: "concept", text: killed ? `Kill → ${play}` : play, gloss: `${play} (${c.name}): ${c.keyNote}` };
+    if (book.style !== "spreadNamed") tokens.push(pers);
+    tokens.push(form);
+    if (book.style === "shiftHeavy") tokens.push({ kind: "motion", text: "Shift", gloss: "This book shifts before the snap (S at the line): every shift makes the defense re-check, and every extra one risks a flag." });
+    if (motionTok) tokens.push(motionTok);
+    if (book.style === "numbered" || book.style === "westCoast") tokens.push(prot);
+    tokens.push(conceptTok);
+  } else if (system === "airRaid") {
     tokens.push({ kind: "formation", text: f.name.replace("Gun ", ""), gloss: `${f.name}: the Air Raid lives in the gun; personnel is implied by the formation.` });
     tokens.push({ kind: "strength", text: dir > 0 ? "Rt" : "Lt", gloss: "Direction: frontside receivers line up this way." });
     if (motionTok) tokens.push(motionTok);

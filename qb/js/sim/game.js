@@ -2,6 +2,7 @@ import { createRng } from "./rng.js";
 import { clamp } from "./geom.js";
 import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP } from "./field.js";
 import { PACKAGES, CONCEPTS } from "./offense.js";
+import { pickBookPlay, bookSetup } from "./playbooks.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { createSnap } from "./engine.js";
 import { gradeSnap, passerRating } from "./grading.js";
@@ -86,7 +87,7 @@ export function rollWeather(rng) {
 
 export function buildScenario(rng, sit, knobs, opts = {}) {
   const tend = tendencies(sit, knobs);
-  const pkg = opts.package || pickPackage(rng, sit);
+  const pkg = opts.package || (opts.book ? pickBookPlay(rng, opts.book, sit, opts.used) : pickPackage(rng, sit));
   const coverage = opts.coverage || rng.weighted(tend.calls);
   const dir = opts.dir || (rng.chance(0.5) ? 1 : -1);
   return {
@@ -98,6 +99,8 @@ export function buildScenario(rng, sit, knobs, opts = {}) {
     dir,
     tendencies: tend,
     tip: coachTip(rng, sit, tend, pkg),
+    book: pkg.book || null,
+    play: pkg.play || null,
     seed: rng.int(1, 2 ** 30),
     weather: sit.weather || null,
   };
@@ -170,23 +173,26 @@ export function createGame(mode, knobs, options = {}) {
 function designedSnap(game, rng, sit, existing) {
   let fallback = null;
   for (let attempt = 0; attempt < 6; attempt++) {
-    const sc = buildScenario(rng, sit, game.knobs);
+    const sc = buildScenario(rng, sit, game.knobs, { book: game.options.playbook });
     if (existing.some((e) => e.concept === sc.concept)) continue;
     sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 8 });
     if (!sc.analysis) continue;
     if (sc.analysis.clear) return sc;
     if (!fallback || (sc.analysis.reads[0]?.value ?? -9) > (fallback.analysis.reads[0]?.value ?? -9)) fallback = sc;
   }
-  return fallback || buildScenario(rng, sit, game.knobs);
+  return fallback || buildScenario(rng, sit, game.knobs, { book: game.options.playbook });
 }
 
 export function nextScenario(game) {
   if (game.mode === "daily") return game.scenarios[game.index];
   const d = game.drive;
   const sit = { down: d.down, togo: d.togo, los: d.los, ballX: d.ballX, twoMinute: game.mode === "twoMinute", fourMinute: game.mode === "fourMinute", runCredibility: d.runCred, weather: game.weather };
-  const opts = {};
+  const opts = { book: game.options.playbook, used: { trick: d.trickUsed } };
   if (game.mode === "practice" && game.options.practice) Object.assign(opts, game.options.practice);
   const sc = buildScenario(game.rng, sit, game.knobs, opts);
+  // A formation they've already seen this drive is easier for them to read.
+  d.formations = d.formations || [];
+  sc.formationRepeat = d.formations.includes(sc.formation);
   if (game.options.analyze !== false && !game.options.asyncAnalyze) sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 4 });
   return sc;
 }
@@ -209,6 +215,8 @@ export function snapSetup(game, scenario) {
     weather: scenario.weather || null,
     runCredibility: scenario.runCredibility,
     opponent: scenario.opponent || null,
+    book: scenario.book ? bookSetup(scenario.book, scenario.play) : null,
+    formationRepeat: !!scenario.formationRepeat,
   };
 }
 
@@ -248,6 +256,9 @@ function playDuration(state) {
 }
 
 function advanceDrive(game, state, entry) {
+  const sc = entry.scenario;
+  if (sc.play && sc.play.type === "trick") game.drive.trickUsed = true;
+  if (sc.formation) (game.drive.formations = game.drive.formations || []).push(sc.formation);
   const d = game.drive;
   const r = state.result;
   let gained = 0;
@@ -305,7 +316,8 @@ function advanceDrive(game, state, entry) {
   // bite harder; a drive of pure dropbacks lets linebackers sit.
   if (d.runCred !== undefined) {
     const ran = r.kind === "run" || (r.kind === "scramble" && state.drop.option);
-    if (ran) d.runCred = clamp(d.runCred + (gained >= 4 ? 0.14 : -0.05), 0.15, 1);
+    const gain = state.book ? state.book.mods.runCredGain || 1 : 1;
+    if (ran) d.runCred = clamp(d.runCred + (gained >= 4 ? 0.14 * gain : -0.05), 0.15, 1);
     else if (state.throwInfo) d.runCred = clamp(d.runCred - 0.04, 0.15, 1);
     entry.runCred = d.runCred;
   }
@@ -352,7 +364,7 @@ function advanceDrive(game, state, entry) {
 
 function newDrive(game) {
   const d = game.drive;
-  Object.assign(d, { los: 20 + game.rng.int(0, 45), down: 1, togo: 10, ballX: CENTER_X, runCred: 0.5 });
+  Object.assign(d, { los: 20 + game.rng.int(0, 45), down: 1, togo: 10, ballX: CENTER_X, runCred: 0.5, formations: [], trickUsed: false });
 }
 
 const CLOCK_MODES = new Set(["twoMinute", "fourMinute"]);

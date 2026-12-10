@@ -112,7 +112,7 @@ test("a throwaway from inside the pocket under pressure is grounding; from outsi
   const m = await load();
   const inside = m.engine.createSnap(setup(m, { coverage: "cover0" }));
   m.engine.command(inside, { type: "snap" });
-  for (let i = 0; i < 90; i++) m.engine.step(inside);
+  for (let i = 0; i < 60; i++) m.engine.step(inside);
   inside.pressure.level = "hurried";
   m.engine.command(inside, { type: "throwAway" });
   for (let i = 0; i < 600 && inside.phase !== "dead"; i++) m.engine.step(inside);
@@ -120,7 +120,7 @@ test("a throwaway from inside the pocket under pressure is grounding; from outsi
 
   const outside = m.engine.createSnap(setup(m, { coverage: "cover0" }));
   m.engine.command(outside, { type: "snap" });
-  for (let i = 0; i < 90; i++) m.engine.step(outside);
+  for (let i = 0; i < 60; i++) m.engine.step(outside);
   outside.outsidePocket = true;
   outside.pressure.level = "hurried";
   m.engine.command(outside, { type: "throwAway" });
@@ -316,4 +316,241 @@ test("the play clock holds in the huddle and runs 40 real seconds at the line", 
   assert.equal(s.phase, "presnap");
   for (let i = 0; i < 60 * 11 && s.phase === "presnap"; i++) m.engine.step(s);
   assert.equal(s.result.kind, "delay");
+});
+
+const app = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "app", file)).href);
+
+// Drive the pre-snap flow the way the game loop does: flow first, then the
+// engine's real-time clock unless it's held.
+function runFlow(cf, flow, s, untilStage, maxSeconds = 60) {
+  const outs = [];
+  for (let t = 0; t < maxSeconds && flow.stage !== untilStage; t += 1 / 60) {
+    for (const o of cf.advanceFlow(flow, s, 1 / 60)) outs.push(`${o}@${s.playClock.toFixed(1)}`);
+    if (!s.huddleFrozen) s.playClock -= 1 / 60;
+  }
+  return outs;
+}
+
+const CALL = [
+  { kind: "personnel", text: "11" },
+  { kind: "formation", text: "Gun Doubles" },
+  { kind: "strength", text: "Right" },
+  { kind: "motion", text: "H-Orbit" },
+  { kind: "protection", text: "50 Lion" },
+  { kind: "concept", text: "Mesh" },
+  { kind: "kill", text: "Kill Curl-Flat" },
+  { kind: "count", text: "On one" },
+];
+
+test("the 40-second clock starts at the spot and the QB reaches the line with 20, whatever the call's length", async () => {
+  const cf = await app("call-flow.js");
+  for (const seconds of [4, 9, 30]) {
+    const script = cf.scaleScript(cf.callScript(cf.callTokens(CALL)), seconds);
+    const flow = cf.createFlow(cf.CLOCK_PLANS.standard, script);
+    const s = { playClock: cf.CLOCK_PLANS.standard.start, huddleFrozen: false };
+    assert.equal(s.playClock, 40);
+    const outs = runFlow(cf, flow, s, "line");
+    assert.ok(outs.some((o) => o.startsWith("huddleBreak")), outs.join(" "));
+    assert.ok(Math.abs(s.playClock - 20) < 0.05, `${seconds}s call: at the line with ${s.playClock}`);
+    assert.ok(!flow.cut, "the radio never cuts on the standard clock");
+  }
+});
+
+test("replaying the call and the recall step hold the clock; at the line it runs", async () => {
+  const cf = await app("call-flow.js");
+  const flow = cf.createFlow(cf.CLOCK_PLANS.standard, cf.callScript(cf.callTokens(CALL)), { recall: true });
+  const s = { playClock: 40, huddleFrozen: false };
+  runFlow(cf, flow, s, "recall");
+  const atRecall = s.playClock;
+  cf.replayCall(flow);
+  runFlow(cf, flow, s, "recall");
+  for (let i = 0; i < 600; i++) cf.advanceFlow(flow, s, 1 / 60);
+  assert.equal(s.playClock, atRecall, "replay and 10 s of relaying cost nothing");
+  cf.finishRecall(flow);
+  runFlow(cf, flow, s, "line");
+  assert.ok(Math.abs(s.playClock - 20) < 0.05);
+  cf.replayCall(flow);
+  runFlow(cf, flow, s, "line");
+  assert.ok(s.playClock < 20 - 3, "a replay at the line uses your time");
+});
+
+test("faster clocks: hurry-up and the harder setting start at 25, and the radio cuts at 15", async () => {
+  const cf = await app("call-flow.js");
+  assert.equal(cf.clockPlanFor({ huddle: false }).kind, "hurry");
+  assert.equal(cf.clockPlanFor({ huddle: true, harder: true }).kind, "harder");
+  assert.equal(cf.clockPlanFor({ huddle: true }).kind, "standard");
+  assert.equal(cf.clockPlanFor({ huddle: true, quiz: true }).start, 20);
+  const short = cf.callTokens(CALL, { style: "short" });
+  assert.ok(!short.some((t) => t.kind === "personnel" || t.kind === "motion"));
+  const long = cf.scaleScript(cf.callScript(cf.callTokens(CALL)), 12);
+  const flow = cf.createFlow(cf.CLOCK_PLANS.harder, long);
+  const s = { playClock: 25, huddleFrozen: false };
+  const outs = runFlow(cf, flow, s, "line");
+  assert.ok(flow.cut && outs[0].startsWith("radioCut@15"), outs.join(" "));
+  assert.ok(flow.script.lines.length < CALL.length, "only what got through can be replayed");
+});
+
+test("the call is spoken the way a coordinator says it", async () => {
+  const cf = await app("call-flow.js");
+  assert.equal(cf.speakable("11", "personnel"), "eleven personnel");
+  assert.equal(cf.speakable("50 Lion", "protection"), "fifty Lion");
+  assert.equal(cf.speakable("Wristband 47", "wristband"), "Wristband forty seven");
+  assert.equal(cf.speakable("966", "concept"), "nine six six");
+});
+
+test("QB vision: sharp where he looks, a periphery, nothing behind; easier levels see more", async () => {
+  const m = await load();
+  const vision = await sim("vision.js");
+  const s = m.engine.createSnap(setup(m));
+  s.qbEyes = { angle: Math.PI / 2 };
+  const D = m.difficulty.DIFFICULTIES;
+  const pro = vision.visionFor(s, D.pro);
+  const q = s.qb;
+  assert.equal(vision.seen(pro, q.x, q.y + 20), 1);
+  assert.equal(vision.seen(pro, q.x + 20, q.y + 1), 0, "flat to the side is outside a Pro's periphery");
+  assert.equal(vision.seen(pro, q.x + 2, q.y - 2), 1, "he feels a rusher on top of him");
+  const wide = (k) => {
+    const v = vision.visionFor(s, D[k]);
+    let n = 0;
+    for (let a = 0; a < Math.PI; a += 0.05) n += vision.seen(v, q.x + Math.cos(a) * 20, q.y + Math.sin(a) * 20);
+    return n;
+  };
+  assert.ok(wide("rookie") > wide("pro") && wide("pro") > wide("allpro") && wide("allpro") > wide("legend"));
+  const mem = new Map();
+  vision.rememberAll(mem, s, 0);
+  const d = s.defense[0];
+  const spot = { x: d.x, y: d.y };
+  s.qbEyes.angle = -Math.PI / 2;
+  d.x += 5;
+  vision.updateMemory(mem, s, vision.visionFor(s, D.pro), 0.5);
+  const m0 = mem.get(d.id);
+  if (vision.seen(vision.visionFor(s, D.pro), d.x, d.y) < 0.2) assert.deepEqual({ x: m0.x, y: m0.y }, spot, "an unseen defender stays where he was last seen");
+  assert.ok(vision.memoryFade(pro, m0, 0.5) > vision.memoryFade(pro, m0, 1.5));
+});
+
+test("game events: every hook has its own name and reaches subscribers", async () => {
+  const ev = await app("game-events.js");
+  const names = Object.values(ev.EV);
+  assert.equal(new Set(names).size, names.length);
+  for (const need of ["CALL_START", "CALL_END", "HUDDLE_BREAK", "AT_LINE", "MOTION", "KILL", "AUDIBLE", "HARD_COUNT", "SNAP", "THROW", "CATCH", "INCOMPLETE", "INTERCEPTION", "SACK", "TOUCHDOWN", "FIRST_DOWN", "PENALTY", "PHASE"]) assert.ok(ev.EV[need], need);
+  const bus = ev.createGameEvents();
+  const got = [];
+  bus.on(ev.EV.SNAP, (d) => got.push(d.text));
+  bus.on("*", (name) => got.push(name));
+  bus.emit(ev.EV.SNAP, { text: "Hut!" });
+  assert.deepEqual(got, ["Hut!", "snap"]);
+});
+
+test("the line sets its own slide toward the heavier side of the box", async () => {
+  const m = await load();
+  let toward = 0;
+  let n = 0;
+  for (let k = 0; k < 30; k++) {
+    const s = m.engine.createSnap(setup(m, { seed: 500 + k, coverage: "cover1Rat" in m.defense.COVERAGES ? "cover1Rat" : "cover1" }));
+    let left = 0;
+    let right = 0;
+    for (const d of s.defense) {
+      if (d.y - s.los > 5.5 || Math.abs(d.x - s.ballX) > 9) continue;
+      if (d.x < s.ballX) left++;
+      else right++;
+    }
+    if (left === right) continue;
+    n++;
+    if (s.slide === (left > right ? -1 : 1)) toward++;
+  }
+  assert.ok(n > 0 && toward / n >= 0.8, `${toward}/${n}`);
+});
+
+test("easier levels disguise less and rotate sooner", async () => {
+  const m = await load();
+  const D = m.difficulty.DIFFICULTIES;
+  assert.ok(D.rookie.disguiseRate < D.pro.disguiseRate && D.pro.disguiseRate < D.allpro.disguiseRate);
+  assert.ok(D.rookie.rotateTime < D.pro.rotateTime && D.pro.rotateTime < D.allpro.rotateTime);
+  assert.ok(D.rookie.tellAmount > D.pro.tellAmount && D.pro.tellAmount > D.allpro.tellAmount);
+  assert.equal(D.legend.disguiseRate, 0.6, "the hard levels stay honest");
+});
+
+test("five coach playbooks, eight plays each, labeled by style with no team names", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  assert.equal(pb.PLAYBOOK_ORDER.length, 5);
+  const teams = /49ers|Rams|Steelers|Packers|Cowboys|Chiefs|Bears|Lions|Seahawks/;
+  for (const id of pb.PLAYBOOK_ORDER) {
+    const b = pb.PLAYBOOKS[id];
+    assert.match(b.displayName, /-style$/);
+    assert.equal(b.plays.length, 8, id);
+    assert.ok(!teams.test(JSON.stringify(b)), `${id} names a team`);
+    for (const mech of b.mechanics) assert.ok(pb.mechanicBlurb(mech));
+    for (const p of b.plays) {
+      assert.ok(m.offense.CONCEPTS[p.concept], `${id}/${p.name}: ${p.concept}`);
+      for (const f of p.formations) assert.ok(m.offense.FORMATIONS[f], `${id}/${p.name}: ${f}`);
+    }
+  }
+  assert.throws(() => pb.mechanicBlurb("nope"));
+});
+
+test("every playbook play runs on the shared engine and speaks in its book's voice", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  for (const id of pb.PLAYBOOK_ORDER) {
+    for (const p of pb.PLAYBOOKS[id].plays) {
+      const s = m.engine.createSnap(setup(m, { formation: p.formations[0], concept: p.concept, kill: "slantFlat", coverage: "cover3", book: pb.bookSetup(id, p) }));
+      assert.ok(s.call.some((t) => t.text.includes(p.name)), `${id}/${p.name}: ${s.call.map((t) => t.text).join(" | ")}`);
+      m.engine.command(s, { type: "snap" });
+      let thrown = false;
+      for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
+        if (!thrown && s.phase === "live" && s.reads.length && s.t >= s.beats[0]) thrown = m.engine.command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
+        m.engine.step(s);
+      }
+      assert.equal(s.phase, "dead", `${id}/${p.name} never ended`);
+      assert.ok(m.grading.gradeSnap(s).total !== undefined);
+      if (p.type === "run") assert.equal(s.result.kind, "run", `${id}/${p.name} is a called run`);
+    }
+  }
+});
+
+test("playbook modifiers: timing windows, long fakes, shifts, condensed splits, personnel", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  const B = pb.PLAYBOOKS;
+  const mk = (id, name, extra = {}) => {
+    const p = B[id].plays.find((x) => x.name === name);
+    return m.engine.createSnap(setup(m, { formation: p.formations[0], concept: p.concept, kill: "slantFlat", book: pb.bookSetup(id, p), ...extra }));
+  };
+  const base = m.engine.createSnap(setup(m, { formation: "gunTrips", concept: "slantFlat" }));
+  assert.ok(mk("mccarthy", "Dragon").knobs.rhythmWidth < base.knobs.rhythmWidth);
+  assert.ok(mk("mcvay", "Mesh").knobs.eyeBite > base.knobs.eyeBite);
+  const johnsonBoot = mk("johnson", "Boot Flood");
+  const plainBoot = m.engine.createSnap(setup(m, { formation: "aceTwins", concept: "paBoot" }));
+  assert.ok(johnsonBoot.drop.fake > plainBoot.drop.fake, "long fake");
+  assert.equal(m.engine.command(base, { type: "shift" }), false, "no shifts outside the Johnson book");
+  const j = mk("johnson", "Stick");
+  assert.ok(m.engine.command(j, { type: "shift" }));
+  assert.equal(j.shifts, 1);
+  const condensed = mk("mcvay", "Dagger");
+  const spread = m.engine.createSnap(setup(m, { formation: "ucDoubles", concept: "dagger" }));
+  const wideOf = (s) => Math.max(...s.offense.filter((p) => p.pos === "WR").map((p) => Math.abs(p.x - s.ballX)));
+  assert.ok(wideOf(condensed) < wideOf(spread) - 2, "condensed splits");
+  assert.ok(mk("mcvay", "13 Leak Shot").defense.filter((d) => d.pos === "LB").length >= 3, "13 personnel pulls base defense");
+});
+
+test("playbook play-calling follows the situation and the daily stays the same for everyone", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  const { createRng } = await sim("rng.js");
+  const rng = createRng(9);
+  for (const id of pb.PLAYBOOK_ORDER) {
+    for (let i = 0; i < 40; i++) {
+      const daily = pb.pickBookPlay(rng, id, { daily: true, down: 2, togo: 7, los: 40 });
+      assert.ok(!["run", "trick"].includes(daily.play.type));
+      const two = pb.pickBookPlay(rng, id, { twoMinute: true, down: 1, togo: 10, los: 40 });
+      assert.ok(!["pa", "run", "trick"].includes(two.play.type));
+    }
+  }
+  const knobs = m.difficulty.DIFFICULTIES.pro;
+  const a = m.game.createGame("daily", knobs, { dateKey: "2026-12-10", playbook: "shanahan" });
+  const b = m.game.createGame("daily", knobs, { dateKey: "2026-12-10", playbook: "shanahan" });
+  assert.deepEqual(a.scenarios.map((s) => s.play.name), b.scenarios.map((s) => s.play.name));
+  const names = new Set(pb.PLAYBOOKS.shanahan.plays.map((p) => p.name));
+  assert.ok(a.scenarios.every((s) => names.has(s.play.name)));
 });

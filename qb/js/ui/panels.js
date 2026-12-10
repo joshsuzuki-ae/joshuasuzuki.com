@@ -52,7 +52,7 @@ export function situationCard(app) {
     { class: "card" },
     h("h2", { text: `${sit.dd} on ${sit.spot.toLowerCase()}` }),
     context ? h("div", { class: "sub", text: context }) : null,
-    h("div", { class: "sub" }, h("b", { text: c.name }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}`)
+    h("div", { class: "sub" }, h("b", { text: scenario.play && !state.killed && !state.audibled ? scenario.play.name : c.name }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}${state.book ? ` · ${state.book.name}` : ""}`)
   );
 }
 
@@ -82,8 +82,8 @@ export function callCard(app) {
       h("div", { class: "gloss", text: "The headset cut out. You have the formation and concept, but no protection call, no kill and no tip." }),
     ];
   }
-  if (app.recall && app.huddle) body = [recallBlock(app)];
-  else if (app.wristband && !app.wristband.found && app.huddle) body = [wristBlock(app)];
+  if (app.recall && app.huddle && app.recall.hidden) body = [h("div", { class: "gloss", text: "The radio's quiet. Relay the call from memory with the words under the field." })];
+  else if (app.wristband && !app.wristband.found && app.huddle) body = [h("p", {}, "Radio: ", h("b", { text: `“Wristband ${app.wristband.num}.”` })), h("div", { class: "gloss", text: "Find it on your wristband under the field." })];
   return h("div", { class: "card" }, h("h3", { text: "The call" }), body, state.headsetCut || !scenario.tip ? null : h("div", { class: "tip" }, h("span", { text: "\u{1F3A7}" }), h("span", { text: scenario.tip })));
 }
 
@@ -133,25 +133,23 @@ export function routeName(key) {
   return map[key] || key;
 }
 
-function recallBlock(app) {
+// Relaying the call to the huddle, in the dock under the field.
+export function recallBlock(app) {
   const rc = app.recall;
-  if (!rc.hidden) {
-    return h("div", {}, h("div", { class: "call" }, rc.words.map((w) => h("span", { class: "tok tok-concept", text: w }))), h("div", { class: "gloss", text: "Memorize it. In a moment it disappears and you relay it to the huddle word by word." }));
-  }
   return h(
     "div",
-    {},
+    { class: "relay" },
     h("div", { class: "call" }, rc.words.slice(0, rc.picked).map((w) => h("span", { class: "tok tok-formation", text: w })), rc.picked < rc.words.length ? h("span", { class: "tok tok-cut", text: "…" }) : null),
     h("div", { class: "recall-tiles" }, rc.shuffled.filter((e) => !e.used).map((e) => h("button", { class: "btn tile", type: "button", text: e.w, onclick: () => app.recallPick(e) }))),
     h("div", { class: "gloss", text: rc.strikes ? `${rc.strikes} wrong word${rc.strikes > 1 ? "s" : ""}. One more and someone lines up wrong.` : "Relay the call in order. Two wrong words bust an assignment." })
   );
 }
 
-function wristBlock(app) {
+export function wristBlock(app) {
   const wb = app.wristband;
   return h(
     "div",
-    {},
+    { class: "relay" },
     h("p", {}, "Radio: ", h("b", { text: `“Wristband ${wb.num}.”` })),
     h("div", { class: "wristband" }, wb.rows.map((r) => h("button", { class: "btn tile", type: "button", onclick: () => app.wristPick(r) }, h("b", { text: String(r.num) }), ` ${r.name}`))),
     h("div", { class: "gloss", text: "Find the number on your wristband." })
@@ -238,7 +236,7 @@ export function receiverButtons(app, onThrow) {
     { class: "receivers" },
     state.reads.map((r) => {
       const p = state.byId[r.id];
-      return h("button", { class: `rcv${p.status === "blocking" ? " dim" : ""}`, vars: { "--c": readColor(r.n) }, type: "button", onclick: () => onThrow(p.id) }, h("strong", {}, p.label, kbd(String(r.n))), h("small", { text: p.route ? p.route.name : routeName(p.routeKey) }));
+      return h("button", { class: `rcv${p.status === "blocking" ? " dim" : ""}`, vars: { "--c": readColor(r.n) }, type: "button", "data-rcv": p.id, onclick: () => onThrow(p.id) }, h("strong", {}, p.label, kbd(String(r.n))), h("small", { text: p.route ? p.route.name : routeName(p.routeKey) }));
     })
   );
 }
@@ -248,19 +246,21 @@ export function keysTable() {
   return h(
     "div",
     { class: "keys" },
-    row(["Space"], "Break the huddle; each press at the line is a hut; hitch up in the pocket; next snap"),
-    row(["1", "2", "0"], "At the line: tag the shell (one-high, two-high, zero)"),
-    row(["K", "A"], "Kill to Play 2; audible wheel"),
+    row(["Space"], "Skip the rest of the call; each press at the line is a hut; hitch up in the pocket; next snap"),
+    row(["R"], "Before the snap: hear the call again (free in the huddle; at the line the clock runs)"),
+    row(["1", "–", "5"], "At the line: eyes on that read (his route comes up). After the snap: hold to look, release to throw; keep holding once you're on him for touch, longer for a lob"),
+    row(["←", "→"], "At the line: scan the defense (Q and E too). You only see what your eyes are on"),
+    row(["F"], "Hot route for the man you're looking at (then a number)"),
+    row(["K", "A"], "Kill to Play 2; audible wheel (then 1–4)"),
     row(["M", "D", "H", "P"], "Motion; dummy call; hard count; max protect"),
-    row(["Click"], "At the line: a defender is the Mike; a receiver gets a hot route"),
+    row(["Click"], "At the line: a receiver gets a hot route; anywhere else turns your eyes"),
     row(["Mouse"], "Your eyes. Zone defenders read them"),
-    row(["1", "–", "5"], "Throw to a read. Shift for touch; L then a number for a lob"),
     row(["Click"], "Throw to the spot: tap for a bullet, hold for touch, hold longer for a lob"),
     row(["Q", "E"], "Move your eyes through the progression"),
     row(["W", "A", "S", "D"], "Climb, slide, drift. Shift to escape"),
-    row(["T", "C", "G"], "Throw it away; check it down; give on an RPO or read"),
+    row(["T", "C", "G"], "Throw it away; check it down (hold and release like a read); give on an RPO or read"),
     row(["X", "O", "U"], "Clock modes: spike; timeout; huddle instead of hurry-up"),
-    row(["R", "V", "Esc"], "Teach tape; camera; menu")
+    row(["R", "V", "Esc"], "After the play: teach tape; camera; menu")
   );
 }
 

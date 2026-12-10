@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'"
     />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>QB1: read the defense, throw the dime</title>
@@ -58,12 +58,18 @@
             <div class="banner" data-hud-center hidden></div>
             <div class="toast" data-bark hidden></div>
             <div class="tape-caption" data-tape hidden></div>
+            <div class="radio" data-radio hidden aria-live="polite">
+              <span class="radio-src"><span class="radio-dot" aria-hidden="true"></span><span data-radio-meta>Coordinator</span></span>
+              <p class="radio-text" data-radio-text></p>
+            </div>
+            <div class="lower-third" data-lower hidden></div>
             <div class="rhythm" data-rhythm hidden>
               <div class="rhythm-track" data-rhythm-track></div>
               <div class="rhythm-now" data-rhythm-now></div>
             </div>
           </div>
           <p class="hint" data-strip aria-live="polite"></p>
+          <p class="keyline" data-keyline></p>
           <div class="dock" data-actions></div>
         </section>
         <aside class="side" data-panel></aside>
