@@ -348,6 +348,77 @@ test("the angle route can be thrown through its break back inside", async () => 
   assert.ok(comp / n >= 0.45, `thrown on the break: ${comp}/${n} complete`);
 });
 
+test("the lead knows he brakes into sharp cuts and stops", async () => {
+  const m = await load();
+  const errs = [];
+  for (const [concept, formation] of [["texas", "gunTrey"], ["curlFlat", "gunDoubles"], ["drive", "ucDoubles"], ["smash", "gunDoubles"]]) {
+    for (const coverage of ["cover3", "cover1"]) {
+      for (const t0 of [0.8, 1.1, 1.4, 1.7]) {
+        const s = m.engine.createSnap(setup(m, { formation, concept, kill: "stick", coverage, auto: true }));
+        m.engine.command(s, { type: "snap" });
+        while (s.phase === "live" && s.t < t0) m.engine.step(s);
+        const preds = s.receivers.filter((r) => r.route && !r.route.block && r.status === "route").map((r) => ({ r, idx: r.route.idx, p: m.engine.predictRoute(r, 0.6, s) }));
+        const t1 = s.t + 0.6;
+        while (s.phase === "live" && s.t < t1) m.engine.step(s);
+        if (s.phase !== "live") continue;
+        for (const { r, idx, p } of preds) if (r.route.idx !== idx) errs.push(Math.hypot(p.x - r.x, p.y - r.y));
+      }
+    }
+  }
+  errs.sort((a, b) => a - b);
+  assert.ok(errs.length >= 20, `${errs.length} cuts`);
+  assert.ok(errs[Math.floor(errs.length / 2)] < 0.5, `median lead error through a cut ${errs[Math.floor(errs.length / 2)].toFixed(2)} yd`);
+});
+
+test("an RB screen from under center is caught as often as from the gun", async () => {
+  const m = await load();
+  for (const formation of ["ucDoubles", "gunTrey"]) {
+    let n = 0;
+    let comp = 0;
+    for (const coverage of ["cover3", "cover1"]) {
+      for (let seed = 1; seed <= 10; seed++) {
+        const base = setup(m, { seed, formation, concept: "rbScreen", kill: "stick", coverage, auto: true });
+        const rd = m.oracle.analyzeSnap(base, { variants: 1 }).reads[0];
+        const s = m.engine.createSnap({ ...base, throwSeed: seed });
+        m.engine.command(s, { type: "snap" });
+        let thrown = false;
+        for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+          if (!thrown && s.phase === "live" && s.t >= rd.idealT) {
+            m.engine.command(s, { type: "throw", id: rd.id, throwType: m.engine.autoThrowType(s, s.byId[rd.id]) });
+            thrown = true;
+          }
+          m.engine.step(s);
+        }
+        n++;
+        if (s.result.kind === "complete") comp++;
+      }
+    }
+    assert.ok(comp / n >= 0.78, `${formation}: ${comp}/${n} complete`);
+  }
+});
+
+test("jet motion and screens: the named jet sweep screen goes away from the jet; other screens don't draw a jet", async () => {
+  const m = await load();
+  const books = await sim("playbooks.js");
+  const play = books.PLAYBOOKS.shanahan.plays.find((p) => p.concept === "rbScreen" && p.formations.includes("gunTrey"));
+  assert.equal(play.motion, "jet");
+  assert.ok(!Object.values(books.PLAYBOOKS).some((b) => b.plays.some((p) => /jet/i.test(p.name) && p.motion !== "jet")), "a play named for the jet has the jet");
+  let checked = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const s = m.engine.createSnap(setup(m, { seed, formation: "gunTrey", concept: "rbScreen", kill: "stick", coverage: "cover3", auto: true, book: books.bookSetup("shanahan", play) }));
+    assert.equal(s.motionType, "jet", "the call names the jet, so he goes");
+    m.engine.command(s, { type: "set" });
+    for (let i = 0; i < 900 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s);
+    if (s.phase === "presnap") m.engine.command(s, { type: "snap" });
+    if (!s.screen) continue;
+    assert.equal(s.screen.side, -s.motion.dir, "the screen goes back against the jet");
+    checked++;
+    const plain = m.engine.createSnap(setup(m, { seed, formation: "ucDoubles", concept: "rbScreen", kill: "stick", coverage: "cover3", auto: true, book: books.bookSetup("shanahan", { name: "RB Screen" }) }));
+    assert.notEqual(plain.motionType, "jet");
+  }
+  assert.ok(checked >= 8);
+});
+
 test("a throwaway is just an incompletion, pressure or not", async () => {
   const m = await load();
   for (const blockers of [false, true]) {

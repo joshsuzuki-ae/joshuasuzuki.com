@@ -1573,6 +1573,10 @@ function routesForView(state) {
     const lead = m && m.id === p.id ? m.path.slice(m.idx) : !state.motion && state.motionMan === p.id ? motionPath(state, p, type) : [];
     const x = lead.length ? lead[lead.length - 1].x : p.x;
     let side = Math.abs(x - state.ballX) < 0.6 && p.alignSide ? Math.sign(p.alignSide) : x < state.ballX ? -1 : 1;
+    if (key === "screen" && type === "jet" && state.motionMan) {
+      const mm = state.byId[state.motionMan];
+      side = -(m ? m.dir : mm.x < state.ballX ? 1 : -1);
+    }
     if (lead.length && type === "jet" && key !== "block") {
       key = "flat";
       side = (m ? m.from.x : p.x) < state.ballX ? 1 : -1;

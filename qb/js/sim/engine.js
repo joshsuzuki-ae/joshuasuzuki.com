@@ -521,11 +521,20 @@ function chooseMotion(state) {
   const te = state.offense.find((p) => p.pos === "TE" && (p.role === "f2" || p.role === "f3" || p.role === "b2"));
   const gun = FORMATIONS[state.formation].qb === "gun";
   const options = [];
+  // Jet motion drags a defender to a screen; a screen only gets it when the
+  // call names it.
+  const screen = CONCEPTS[state.concept] && CONCEPTS[state.concept].family === "screen";
   if (state.motionMan) {
-    options.push(["across", 3], ["jet", 3], ["return", 2]);
+    options.push(["across", 3], ["return", 2]);
+    if (!screen) options.push(["jet", 3]);
     if (gun) options.push(["orbit", 1.5]);
   }
   if (te) options.push(["shift", state.motionMan ? 1.5 : 4]);
+  // The call names its motion ("Jet Sweep RB Screen"): he always goes.
+  if (state.book && state.book.motion && state.motionMan) {
+    state.motionType = state.book.motion;
+    return;
+  }
   if (!options.length || !rng.chance(rate)) {
     state.motionMan = null;
     state.motionType = null;
@@ -665,6 +674,9 @@ function snap(state) {
       p.jetSnap = true;
     }
     if (key === "stick" && strongMan.has(p.id) && state.rng.chance(0.8)) key = ROUTES.stick.vsMan;
+    // Jet sweep action one way, the screen back the other, behind the
+    // defenders who ran with the jet.
+    if (key === "screen" && state.motionType === "jet" && state.motion) side = -state.motion.dir;
     p.route = buildRoutePath(key, side, p.x, state.los);
     p.route.idx = 0;
     p.route.side = side;
@@ -982,44 +994,65 @@ export function predictRoute(r, T, state) {
     if (T <= wait) return { x: r.x, y: r.y };
     T -= wait;
   } else if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: r.y + r.vy * T * 0.3 };
-  // Distance he'll cover in T, accelerating from his current speed.
-  const v0 = speedOf(r);
+  else {
+    // A delayed release (a screen selling the block, an angle's pause).
+    const wait = Math.max(0, (r.route.delay || 0) + (r.releaseDelay || 0) - state.t);
+    if (T <= wait) return { x: r.x, y: r.y };
+    T -= wait;
+  }
+  // March along his path in small steps the way the route step runs it:
+  // accelerate to top speed, brake into a stop (planned on 0.75 of his decel)
+  // and down to cutting speed for a sharp cut, lose some speed in a gentler
+  // break, and keep going along the last leg past the end of the route.
   const vmax = r.attrs.speed * (r.route.pace || 1);
-  const tAcc = Math.max(0, (vmax - v0) / r.attrs.accel);
-  let budget = T <= tAcc ? v0 * T + 0.5 * r.attrs.accel * T * T : v0 * tAcc + 0.5 * r.attrs.accel * tAcc * tAcc + vmax * (T - tAcc);
-  let x = r.x;
-  let y = r.y;
+  const decel = r.attrs.decel;
+  const vCut = Math.sqrt(2 * decel * 0.75);
   const pts = r.route.pts;
   let i = r.route.idx;
-  let guard = 0;
-  while (budget > 0 && guard++ < 12) {
+  let x = r.x;
+  let y = r.y;
+  let v = speedOf(r);
+  const dt = 1 / 60;
+  const turnAt = (k) => {
+    const prev = k > 0 ? pts[k - 1] : r.home;
+    const next = pts[k + 1];
+    if (!next || !prev) return 0;
+    return Math.abs(angleDiff(Math.atan2(pts[k].y - prev.y, pts[k].x - prev.x), Math.atan2(next.y - pts[k].y, next.x - pts[k].x)));
+  };
+  for (let t = 0; t < T - 1e-9; t += dt) {
+    const h = Math.min(dt, T - t);
     let tx;
     let ty;
+    let vEnd = vmax;
+    let aBrake = decel;
     if (i < pts.length) {
       tx = pts[i].x;
       ty = pts[i].y;
+      const next = pts[i + 1];
+      if (pts[i].stop) {
+        vEnd = 0;
+        aBrake = decel * 0.75;
+      } else if (next && ((next.stop && next.y < ty) || turnAt(i) > Math.PI / 4)) vEnd = vCut;
     } else {
-      const a = pts[pts.length - 2] || { x: r.x, y: r.y - 1 };
-      const b = pts[pts.length - 1] || { x: r.x, y: r.y };
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const l = Math.hypot(dx, dy) || 1;
-      tx = x + (dx / l) * budget;
-      ty = y + (dy / l) * budget;
+      const a = pts[pts.length - 2] || { x: r.home.x, y: r.home.y };
+      const b = pts[pts.length - 1] || { x: x, y: y + 1 };
+      const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      tx = x + ((b.x - a.x) / l) * 50;
+      ty = y + ((b.y - a.y) / l) * 50;
     }
-    const seg = Math.hypot(tx - x, ty - y);
-    if (seg <= budget) {
-      budget -= seg;
+    const rem = Math.hypot(tx - x, ty - y);
+    const allowed = Math.min(vmax, Math.sqrt(vEnd * vEnd + 2 * aBrake * Math.max(0, rem - 0.05)));
+    v = v < allowed ? Math.min(allowed, v + r.attrs.accel * h) : Math.max(allowed, v - decel * h);
+    const step = v * h;
+    if (i < pts.length && step >= rem) {
       x = tx;
       y = ty;
-      if (i < pts.length && pts[i].stop) break;
-      if (i >= pts.length) break;
+      if (pts[i].stop) break;
+      if (vEnd === vmax) v *= 0.82; // speed lost in a gentler break
       i++;
-      budget *= 0.82; // speed lost in the break
-    } else {
-      x += ((tx - x) / seg) * budget;
-      y += ((ty - y) / seg) * budget;
-      budget = 0;
+    } else if (rem > 1e-6) {
+      x += ((tx - x) / rem) * step;
+      y += ((ty - y) / rem) * step;
     }
   }
   return { x: clamp(x, 0.5, FIELD_WIDTH - 0.5), y };
@@ -1328,7 +1361,7 @@ function receiverStep(state, r, dt) {
       const need = Math.hypot(dx, dy) / remain;
       r.faceTarget = null;
       if (need > r.attrs.speed * 1.05) steer(r, b.target.x, b.target.y, dt, { arrive: false });
-      else steer(r, b.target.x, b.target.y, dt, { arrive: true });
+      else steer(r, b.target.x, b.target.y, dt, { arrive: true, brakeScale: 0.75 });
       return;
     }
   }
@@ -1398,7 +1431,8 @@ function receiverStep(state, r, dt) {
   const turn = next && prev ? Math.abs(angleDiff(Math.atan2(wp.y - prev.y, wp.x - prev.x), Math.atan2(next.y - wp.y, next.x - wp.x))) : 0;
   const sink = !!(next && ((next.stop && next.y < wp.y) || turn > Math.PI / 4));
   // Crossers throttle through the zones rather than running flat out.
-  steer(r, wp.x, wp.y, dt, { arrive: wp.stop || sink || (wp.settleVsZone && zoneCoverage), speedFrac: route.pace || 1 });
+  // Into his stop he plans to stop on the spot, not slide a yard past it.
+  steer(r, wp.x, wp.y, dt, { arrive: wp.stop || sink || (wp.settleVsZone && zoneCoverage), speedFrac: route.pace || 1, brakeScale: wp.stop ? 0.75 : 1 });
   const dist = Math.hypot(wp.x - r.x, wp.y - r.y);
   // Ran past his landmark on a sharp cut: he makes the cut there instead of
   // circling back to it.

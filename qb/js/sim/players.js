@@ -71,9 +71,11 @@ export function steer(p, tx, ty, dt, opts = {}) {
   const top = p.attrs.speed * (opts.speedFrac ?? 1) * (p.fatigue ?? 1);
   let want = top;
   if (opts.arrive !== false) {
-    // Brake distance at this player's decel: v^2 / (2a)
-    const brakeDist = (speedOf(p) ** 2) / (2 * p.attrs.decel) + 0.15;
-    if (d < brakeDist + 0.3) want = Math.min(top, Math.sqrt(2 * p.attrs.decel * Math.max(0, d - 0.05)));
+    // Brake distance at this player's decel: v^2 / (2a). brakeScale < 1 plans
+    // the stop on a softer decel, so he brakes earlier and stops on the spot.
+    const decel = p.attrs.decel * (opts.brakeScale ?? 1);
+    const brakeDist = (speedOf(p) ** 2) / (2 * decel) + 0.15;
+    if (d < brakeDist + 0.3) want = Math.min(top, Math.sqrt(2 * decel * Math.max(0, d - 0.05)));
   }
   if (d < 0.05) want = 0;
   const dirAngle = Math.atan2(dy, dx);

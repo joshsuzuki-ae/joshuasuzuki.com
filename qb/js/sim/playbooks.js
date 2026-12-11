@@ -30,7 +30,7 @@ export const PLAYBOOKS = {
       { name: "Drift", concept: "drift", formations: ["iPro"], type: "pa" },
       { name: "Dagger-Stick", concept: "daggerStick", formations: ["ucDoubles"], type: "dropback" },
       { name: "Shallow", concept: "drive", formations: ["ucDoubles"], type: "dropback" },
-      { name: "Jet Sweep RB Screen", concept: "rbScreen", formations: ["gunTrey"], type: "screen" },
+      { name: "Jet Sweep RB Screen", concept: "rbScreen", formations: ["gunTrey"], type: "screen", motion: "jet" },
       { name: "Wide Zone", concept: "zoneRun", formations: ["iPro"], type: "run" },
     ],
   },
@@ -99,7 +99,7 @@ export const PLAYBOOKS = {
       { name: "Bunch Mesh", concept: "mesh", formations: ["gunBunch"], type: "dropback" },
       { name: "Texas", concept: "texas", formations: ["gunDoubles", "gunTrey"], type: "quick" },
       { name: "Shovel Option", concept: "shovel", formations: ["gunTrey"], type: "rpo" },
-      { name: "Jet Bubble", concept: "bubbleScreen", formations: ["gunTrips", "gunDoubles"], type: "screen" },
+      { name: "Bubble Screen", concept: "bubbleScreen", formations: ["gunTrips", "gunDoubles"], type: "screen" },
       { name: "Z-In", concept: "zIn", formations: ["gunDoubles", "gunTrey", "gunTrips"], type: "dropback" },
     ],
   },
@@ -193,7 +193,7 @@ export function pickBookPlay(rng, bookId, sit, used = {}) {
   const weighted = book.plays.map((p) => [p, weightOf(p)]).filter(([, w]) => w > 0);
   const play = rng.weighted(weighted.length ? weighted : book.plays.map((p) => [p, 1]));
   const formation = book.mechanics.includes("windowDressing") ? rng.pick(play.formations) : play.formations[0];
-  return { formation, p1: play.concept, p2: killFor(book, play), play: { name: play.name, type: play.type, condensed: !!play.condensed }, book: book.id };
+  return { formation, p1: play.concept, p2: killFor(book, play), play: { name: play.name, type: play.type, condensed: !!play.condensed, motion: play.motion || null }, book: book.id };
 }
 
 // The bits of a book the simulation needs for one snap (plain data, so it
@@ -201,5 +201,5 @@ export function pickBookPlay(rng, bookId, sit, used = {}) {
 export function bookSetup(bookId, play) {
   const book = PLAYBOOKS[bookId];
   if (!book) return null;
-  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, playName: play ? play.name : null, condensed: !!(play && play.condensed), mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
+  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, playName: play ? play.name : null, condensed: !!(play && play.condensed), motion: (play && play.motion) || null, mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
 }
