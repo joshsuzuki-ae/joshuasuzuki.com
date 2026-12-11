@@ -15,7 +15,9 @@ const READ_RGB = READ_COLORS.map(hexColor);
 // sidelines, and the 22 players, ball and chain markers.
 export const CAPACITY = { statics: [224, 48, 176, 304], dyn: [144, 32, 112, 208] };
 const NEAR = 0.12;
-const CLOSE = 0.85; // the nearest a body is drawn to the helmet camera (yards)
+const CLOSE = 1.0; // the nearest a body is drawn to the helmet camera (yards)
+const CLEAR = [1.0, 2.3]; // once the ball is gone, bodies dissolve between these distances
+const BALL_SCALE = 1.7; // the ball in flight, drawn big enough to follow
 const FAR = 600;
 
 // What the browser will draw with, read from a throwaway context so the
@@ -66,6 +68,10 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
   let L = null;
   let kits = null;
   let mean = [0.4, 0.4, 0.4];
+  let colors = null; // the theme's colors as rgb triples
+  let lamps = [];
+  const eyeVec = [0, 0, 0];
+  const READ_NONE = [0.95, 0.95, 0.95];
   let cssW = 1;
   let cssH = 1;
 
@@ -108,6 +114,8 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
       timer,
       query: null,
     };
+    // Draw order: the stadium's four batches, then the players'.
+    R.solids = [...Object.values(R.statics), ...Object.values(R.dyn)];
     if (theme) applyTheme();
   }
 
@@ -115,6 +123,8 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
     L = lightingFor(theme);
     kits = { O: kitFor(theme.offense), D: kitFor(theme.defense) };
     mean = crowdMean(theme);
+    colors = { home: hexColor(theme.home.primary), home2: hexColor(theme.home.secondary), away: hexColor(theme.away.primary) };
+    lamps = L.lamps ? lightBanks() : [];
     R.stands.update(buildStands(theme));
     for (const b of Object.values(R.statics)) b.reset();
     buildStatics(R.statics, theme);
@@ -137,12 +147,18 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
     const aspect = canvas.width / canvas.height;
     const tan = Math.tan((view.fov * Math.PI) / 360);
     perspective(proj, (view.fov * Math.PI) / 180, aspect, NEAR, FAR);
-    viewMatrix(viewM, [eye.x, eye.y, eye.z], basis);
+    eyeVec[0] = eye.x;
+    eyeVec[1] = eye.y;
+    eyeVec[2] = eye.z;
+    viewMatrix(viewM, eyeVec, basis);
     multiply(vp, proj, viewM);
 
     // ---- gather this frame's instances
     const dyn = R.dyn;
-    for (const b of Object.values(dyn)) b.reset();
+    dyn.box.reset();
+    dyn.taper.reset();
+    dyn.sphere.reset();
+    dyn.cyl.reset();
     R.shadows.reset();
     R.marks.reset();
     const lead = frame.lead || 0;
@@ -150,6 +166,7 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
     const spin = Math.atan2(L.sun[1], L.sun[0]);
     const shadowA = L.night ? 0.2 : 0.34;
     const players = frame.players;
+    const thrown = state.phase === "air" || state.phase === "yac" || (state.phase === "dead" && state.result && state.result.kind !== "sack");
     tops.clear();
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
@@ -158,8 +175,10 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
       if (helmetCam) {
         if (p === state.qb) continue;
         // A man on top of him stays in front of his face, not around it.
+        // (Once the ball is gone, bodies this close dissolve instead: see
+        // uFade.)
         const d = Math.hypot(x - eye.x, y - eye.y);
-        if (d < CLOSE && d > 1e-3) {
+        if (!thrown && d < CLOSE && d > 1e-3) {
           x = eye.x + ((x - eye.x) / d) * CLOSE;
           y = eye.y + ((y - eye.y) / d) * CLOSE;
         }
@@ -179,7 +198,13 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
       const vx = (ball.target.x - ball.from.x) / ball.T;
       const vy = (ball.target.y - ball.from.y) / ball.T;
       const vz = ball.vz0 - GRAVITY * s;
-      emitBall(dyn.sphere, ball.x + vx * lead, ball.y + vy * lead, ball.z + vz * lead, vx, vy, vz);
+      const bx = ball.x + vx * lead;
+      const by = ball.y + vy * lead;
+      const bz = ball.z + vz * lead;
+      emitBall(dyn.sphere, bx, by, bz, vx, vy, vz, BALL_SCALE);
+      // A faint halo, so it reads against the crowd.
+      const halo = Math.max(0.3, Math.hypot(bx - eye.x, by - eye.y) * 0.016);
+      R.marks.add(bx, by, bz, halo, halo, 1, 0.96, 0.85, 0.4, 0);
     } else if (state.carrier && state.byId[state.carrier]) {
       const c = state.byId[state.carrier];
       const h = holdPoint(c, state, c.x + c.vx * lead, c.y + c.vy * lead);
@@ -202,7 +227,7 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
         const dist = Math.hypot(x - eye.x, y - eye.y);
         // The same size on screen at any distance.
         const size = Math.min(0.8, Math.max(0.04, dist * 0.0135)) * (m.focus ? 1.25 : 1);
-        const c = m.n ? READ_RGB[(m.n - 1) % READ_RGB.length] : [0.95, 0.95, 0.95];
+        const c = m.n ? READ_RGB[(m.n - 1) % READ_RGB.length] : READ_NONE;
         const z = tops.get(m.id) + size + 0.12;
         if (m.ring) R.marks.add(x, y, 1.0, 0.95, 1.25, 1, 0.82, 0.24, 0.9, 1);
         else if (m.n) R.marks.add(x, y, z, size, size, c[0], c[1], c[2], m.focus ? 1 : 0.8, 3, m.n);
@@ -210,7 +235,7 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
         if (m.focus) R.marks.add(x, y, z, size * 1.45, size * 1.45, 1, 1, 1, 0.95, 1);
       }
     }
-    if (L.lamps) for (const [x, y] of lightBanks()) R.marks.add(x, y, RIM.z + 3.2, 9, 5, 1, 0.98, 0.9, L.night ? 0.5 : 0.3, 0);
+    for (const lamp of lamps) R.marks.add(lamp[0], lamp[1], RIM.z + 3.2, 9, 5, 1, 0.98, 0.9, L.night ? 0.5 : 0.3, 0);
 
     // ---- draw
     let calls = 0;
@@ -251,7 +276,7 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
     gl.uniform3f(P.field.u("uTurfA"), 0.2, 0.44, 0.2);
     gl.uniform3f(P.field.u("uTurfB"), 0.17, 0.39, 0.18);
     gl.uniform3f(P.field.u("uApron"), 0.13, 0.27, 0.15);
-    gl.uniform3fv(P.field.u("uEndZone"), hexColor(theme.home.primary));
+    gl.uniform3fv(P.field.u("uEndZone"), colors.home);
     gl.uniform3f(P.field.u("uPaint"), 0.93, 0.94, 0.93);
     gl.uniform4fv(P.field.u("uShade"), L.shadeEdge);
     gl.uniform1f(P.field.u("uSnow"), L.snow);
@@ -278,9 +303,9 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
     gl.useProgram(P.crowd.prog);
     gl.uniformMatrix4fv(P.crowd.u("uVP"), false, vp);
     fogUniforms(P.crowd);
-    gl.uniform3fv(P.crowd.u("uHome"), hexColor(theme.home.primary));
-    gl.uniform3fv(P.crowd.u("uHome2"), hexColor(theme.home.secondary));
-    gl.uniform3fv(P.crowd.u("uAway"), hexColor(theme.away.primary));
+    gl.uniform3fv(P.crowd.u("uHome"), colors.home);
+    gl.uniform3fv(P.crowd.u("uHome2"), colors.home2);
+    gl.uniform3fv(P.crowd.u("uAway"), colors.away);
     gl.uniform3fv(P.crowd.u("uMean"), mean);
     gl.uniform3fv(P.crowd.u("uLight"), L.crowd);
     gl.uniform3fv(P.crowd.u("uSun"), L.sun);
@@ -300,14 +325,14 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
     gl.uniform3fv(P.lit.u("uSkyAmb"), L.skyAmb);
     gl.uniform3fv(P.lit.u("uGndAmb"), L.gndAmb);
     gl.uniform4fv(P.lit.u("uShade"), L.shadeEdge);
+    gl.uniform2f(P.lit.u("uFade"), CLEAR[0], helmetCam && thrown ? CLEAR[1] : 0);
     let instances = 0;
-    for (const set of [R.statics, dyn]) {
-      for (const b of Object.values(set)) {
-        if (set === dyn) b.upload();
-        calls += b.draw();
-        tris += b.n * b.tris;
-        instances += b.n;
-      }
+    for (let i = 0; i < R.solids.length; i++) {
+      const b = R.solids[i];
+      if (i >= 4) b.upload();
+      calls += b.draw();
+      tris += b.n * b.tris;
+      instances += b.n;
     }
     gl.disable(gl.CULL_FACE);
 
