@@ -1,4 +1,5 @@
 import { command, leadPoint, earliestRelease, autoThrowType } from "../../qb/js/sim/engine.js";
+import { throwSpeed } from "../../qb/js/sim/ball.js";
 import { CONCEPTS } from "../../qb/js/sim/offense.js";
 import { clamp } from "../../qb/js/sim/geom.js";
 
@@ -12,12 +13,14 @@ export const QB_PROFILE = {
   poise: 0.72, // getting rid of the ball instead of taking the sack
   aggression: 0.5, // how tight a window he will throw into
   anticipation: 0.55, // how far before the break he will let it go
+  deepBall: 0.3, // how well he places a ball that travels 20 yards and more
 };
 
 // Routes that are open (or not) from the first step; the rest wait for the break.
 const FROM_THE_SNAP = new Set(["slant", "flat", "arrow", "glance", "shallow", "meshHigh", "meshLow"]);
 const THINK = 0.1; // seconds between looks at the picture
 const OPEN_ENOUGH = 0.55;
+const DEEP_BAR = 0.7; // a deep ball has to look clearly open
 const LOOK_TIME = 0.4; // seconds a read gets before he comes off it
 
 export function createQb(rng, profile = QB_PROFILE) {
@@ -34,8 +37,7 @@ export function windowFor(state, r, type) {
   const qb = state.qb;
   const P = leadPoint(state, r, type);
   const dist = Math.hypot(P.x - qb.x, P.y - qb.y);
-  const vh = type === "bullet" ? 23 * clamp(1.05 - dist / 220, 0.82, 1.05) : type === "touch" ? 17 : 13;
-  const T = Math.max(0.18, dist / vh);
+  const T = Math.max(0.18, dist / throwSpeed(type, dist, state.knobs.arm));
   let margin = 9;
   let lane = 9;
   for (const d of state.defense) {
@@ -117,7 +119,7 @@ function look(ai, state, r, { glance = false } = {}) {
   const pressure = state.pressure.level;
   const jitter = ai.rng.gauss(0, (pressure === "clean" ? 0.04 : 0.12) + (glance ? 0.12 : 0));
   const seen = b.blind ? clamp(w.margin / 2.4, -1, 1.5) : w.open;
-  const view = { id: r.id, type, open: seen + b.err + jitter, real: w.open, depth: w.depth, t: state.t };
+  const view = { id: r.id, type, open: seen + b.err + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t };
   ai.seen.set(r.id, view);
   return view;
 }
@@ -125,7 +127,7 @@ function look(ai, state, r, { glance = false } = {}) {
 // The bar a window has to clear for him to throw it.
 function bar(ai, state, view, { last, alert }) {
   let b = OPEN_ENOUGH + (0.5 - ai.profile.aggression) * 0.3;
-  if (view.depth > 18) b += 0.1;
+  if (view.depth > 16) b += DEEP_BAR;
   if (alert) b += 0.08;
   if (last) b -= 0.22;
   const pressure = state.pressure.level;
@@ -146,8 +148,12 @@ function throwIt(ai, state, view, why) {
       return false;
     }
   }
-  if (!command(state, { type: "throw", id: view.id, throwType: view.type })) return false;
-  ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level };
+  // The long ball is the hardest one to place: the farther it travels, the
+  // more it drifts off the spot.
+  const sd = Math.max(0, (view.dist || 0) - 14) * (0.13 - 0.07 * ai.profile.deepBall);
+  const offset = sd > 0 ? { x: ai.rng.gauss(0, sd), y: ai.rng.gauss(0, sd * 1.2) } : null;
+  if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
+  ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
   note(ai, state, "throw", { id: view.id, why });
   return true;
 }
