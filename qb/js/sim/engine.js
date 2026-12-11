@@ -881,12 +881,33 @@ export function boxCount(state) {
 }
 
 // RPO: one defender is in conflict between the run and the throw behind him.
+// The shovel option reads the end on the side the tight end crosses to. He
+// is left unblocked: he chases the back (flip it) or sits (give it).
+function setupShovelRead(state) {
+  // It's a run up front: the line fires out, and the tackles are fought at the line.
+  state.runBlocking = true;
+  const te = state.byRole.f3;
+  const to = te ? -Math.sign(te.x - state.ballX) || 1 : 1;
+  const end = state.defense.find((d) => (d.pos === "EDGE" || d.role === "LE" || d.role === "RE") && Math.sign(d.x - state.ballX) === to);
+  if (!end) return;
+  state.conflictId = end.id;
+  end.ai.rpoBite = state.rng.chance(0.25 + 0.55 * state.runCred) ? 1 : 0;
+  state.rpoBite = !!end.ai.rpoBite;
+  if (end.rush && end.rush.blockerId) {
+    const b = state.byId[end.rush.blockerId];
+    if (b) b.block = { rusherId: null, help: true };
+    end.rush.blockerId = null;
+    end.rush.phase = "free";
+  }
+}
+
 function setupRpo(state) {
   if (state.drop.run) {
     // A called run: the line run-blocks and nobody goes out for a pass.
     state.runBlocking = true;
     state.noPass = true;
   }
+  if (state.drop.shovel) return setupShovelRead(state);
   const f = state.byRole.f2 || state.byRole.f1;
   const apex = (state.ballX + f.x) / 2;
   const cands = state.defense.filter((d) => (d.pos === "LB" || d.role === "NB" || d.role === "SS") && d.y - state.los < 9);
@@ -1611,6 +1632,8 @@ function releaseQueuedThrow(state) {
   if (state.phase !== "live" || state.ball.state !== "held") return (state.throwQueue = null);
   // Pressed before he can let it go: hold the press and throw the first moment he can.
   if (state.t < earliestRelease(state)) return;
+  // The shovel option: he rides the mesh and flips it when the end has committed.
+  if (state.drop.shovel && state.t < state.drop.shovel) return;
   const r = state.byId[q.id];
   const want = Math.atan2(r.y - state.qb.y, r.x - state.qb.x);
   if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - q.t0 < 0.6) return;
@@ -2010,6 +2033,15 @@ function defenderStep(state, d, dt) {
       if (state.protection && !state.protection.free.includes(d.id)) state.protection.free.push(d.id);
       state.hotFree = true;
     }
+  }
+  // The shovel option's read end: he chases the back, or sits and squeezes
+  // waiting for the quarterback and the shovel.
+  if (state.drop.shovel && d.id === state.conflictId && state.phase === "live" && state.ball.state === "held" && state.t < state.drop.shovel + 0.2) {
+    const rb = state.byRole.rb;
+    if (d.ai.rpoBite && rb) steer(d, rb.x, rb.y, dt, { arrive: false });
+    else steer(d, d.x - Math.sign(d.x - state.ballX) * 0.4, state.los - 0.8, dt, { speedFrac: 0.6 });
+    d.faceTarget = { x: state.qb.x, y: state.qb.y };
+    return;
   }
   if (d.rush) {
     if (state.phase === "air") {

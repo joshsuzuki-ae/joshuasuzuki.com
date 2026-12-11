@@ -97,10 +97,14 @@ export function analyzeSnap(setup, opts = {}) {
   for (const rd of scan.reads) {
     const curve = curves.get(rd.id) || [];
     let best = null;
-    // On an RPO he throws before the mesh or the ball rides to the back.
-    const before = scan.drop.rpo && !scan.drop.run ? scan.drop.mesh : Infinity;
+    // On an RPO he throws before the mesh or the ball rides to the back. On
+    // the shovel option he presses during the ride and the flip comes at
+    // `shovel`: the throw is studied there.
+    const flip = scan.drop.shovel;
+    const before = scan.drop.rpo && !scan.drop.run && !flip ? scan.drop.mesh : Infinity;
     for (const c of curve) {
       if (c.t > sackT - 0.25 || c.t >= before) break;
+      if (flip && (c.t < flip - 0.02 || c.t > flip + 0.3)) continue;
       // Favor on-rhythm releases: open late is worth less than open on time.
       // The answer has to be throwable on rhythm: past the last hitch's
       // window it costs a lot, and landing on a beat earns a little.
@@ -110,7 +114,8 @@ export function analyzeSnap(setup, opts = {}) {
       if (!best || score > best.score + 0.02) best = { ...c, score };
     }
     if (!best) continue;
-    reads.push({ id: rd.id, n: rd.n, idealT: best.t, openAtIdeal: best.open });
+    // The shovel's moment is the press during the ride; the engine flips it later.
+    reads.push({ id: rd.id, n: rd.n, idealT: flip ? scan.drop.mesh - 0.15 : best.t, openAtIdeal: best.open });
   }
   // 2. Throw to each read at his ideal time, several times.
   for (const rd of reads) {

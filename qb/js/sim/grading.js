@@ -68,14 +68,17 @@ export function gradeSnap(state) {
     const conflict = state.conflictId ? state.byId[state.conflictId] : null;
     const who = conflict ? `the ${conflict.label}` : "the conflict defender";
     const threw = !!ti && !ti.throwaway;
+    const Who = who.charAt(0).toUpperCase() + who.slice(1);
+    // The shovel option reads the end: chasing the back, or sitting.
+    const shovel = !!state.drop.shovel;
     if (state.rpoBite && threw) {
       parts.presnap += 15;
-      notes.push(`Right read on the RPO: ${who} stepped up for the run, so you threw behind him.`);
+      notes.push(shovel ? `Right read on the shovel: ${who} chased the back, so you flipped it inside him.` : `Right read on the RPO: ${who} stepped up for the run, so you threw behind him.`);
     } else if (!state.rpoBite && state.rpoGave) {
       parts.presnap += 15;
-      notes.push(`Right read on the RPO: ${who} dropped, so you gave it.`);
-    } else if (state.rpoBite && state.rpoGave) notes.push(`${who.charAt(0).toUpperCase() + who.slice(1)} triggered on the run. The glance was open behind him.`);
-    else if (!state.rpoBite && threw) notes.push(`${who.charAt(0).toUpperCase() + who.slice(1)} dropped into the throw. Give the ball when he sits.`);
+      notes.push(shovel ? `Right read on the shovel: ${who} sat, so you gave it.` : `Right read on the RPO: ${who} dropped, so you gave it.`);
+    } else if (state.rpoBite && state.rpoGave) notes.push(shovel ? `${Who} chased the back. The shovel was open inside him.` : `${Who} triggered on the run. The glance was open behind him.`);
+    else if (!state.rpoBite && threw) notes.push(shovel ? `${Who} sat waiting for the shovel. Give it when he does.` : `${Who} dropped into the throw. Give the ball when he sits.`);
   }
   if (state.drop.option) {
     const end = state.conflictId ? state.byId[state.conflictId] : null;

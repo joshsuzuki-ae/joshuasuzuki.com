@@ -458,6 +458,7 @@ function refreshStrip() {
     else text = "Count the safeties, find the pressure, then snap.";
   } else if (s.phase === "live") {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
+    else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh && !s.drop.run) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
   } else if (s.phase === "dead" && app.lastEntry) {
     if (app.game.over) text = "That's your five. See your day.";

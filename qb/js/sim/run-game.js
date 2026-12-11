@@ -100,6 +100,8 @@ export function runOutlook(state, opts = {}) {
   // dropped is out of the fit, and one who triggered is in it; a zone read's
   // end who crashed has the back.
   if (state.drop.option) push(state.endCrash ? "endCrashed" : "endSat", state.endCrash ? -3.75 : 1.5);
+  // The shovel option's end: chasing the back, he's in on the give.
+  else if (state.drop.shovel && state.conflictId) push(state.rpoBite ? "endCrashed" : "endSat", state.rpoBite ? -3.75 : 1.5);
   else if (state.drop.rpo && !state.drop.run && state.conflictId) push(state.rpoBite ? "conflictFit" : "conflictOut", state.rpoBite ? -0.75 : 1.5);
   const cov = COVERAGES[state.coverageKey];
   let sd = type.sd;

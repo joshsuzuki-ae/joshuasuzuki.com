@@ -2568,3 +2568,40 @@ test("screens: a bubble is best thrown on time; held, it is rallied to (and so i
   const teHeld = yardsAt("johnson", "TE Screen", "cover2", 1.82, 60);
   assert.ok(te >= teHeld, `TE screen vs cover2: ${te.toFixed(1)} on time, ${teHeld.toFixed(1)} held`);
 });
+
+test("the shovel option: ride the mesh, read the end, flip it under him at 1 s or give it", async () => {
+  const m = await load();
+  const playbooks = await sim("playbooks.js");
+  const play = playbooks.PLAYBOOKS.reid.plays.find((p) => p.concept === "shovel");
+  const out = { bite: { shovel: [], give: [] }, sat: { shovel: [], give: [] } };
+  let flips = 0;
+  for (let seed = 1; seed <= 80; seed++) {
+    for (const how of ["shovel", "give"]) {
+      const s = m.engine.createSnap(setup(m, { seed: seed * 131, formation: "gunTrey", concept: "shovel", kill: "stick", coverage: ["cover3", "cover1", "cover2", "cover4"][seed % 4], down: 2, togo: 6, runCredibility: 0.3 + ((seed * 37) % 60) / 100, auto: true, book: playbooks.bookSetup("reid", play) }));
+      m.engine.command(s, { type: "snap" });
+      const te = s.byRole.f3;
+      const end = s.byId[s.conflictId];
+      assert.ok(end && end.pos === "EDGE", "the read is the end");
+      let pressed = false;
+      for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
+        // Pressed during the ride: he keeps it and flips it at the shovel's moment.
+        if (how === "shovel" && !pressed && s.phase === "live" && s.t >= 0.7) pressed = m.engine.command(s, { type: "throw", id: te.id, throwType: "bullet" });
+        m.engine.step(s);
+        if (how === "shovel" && s.ball.state !== "held" && s.ball.releaseT != null && !s.flipChecked) {
+          s.flipChecked = true;
+          flips++;
+          assert.ok(s.ball.releaseT >= s.drop.shovel - 1e-9 && s.ball.releaseT < s.drop.shovel + 0.2, `flipped at ${s.ball.releaseT.toFixed(2)} s`);
+          assert.ok(te.y - s.los < 1.5, "he takes it at or behind the line");
+        }
+      }
+      const r = s.result;
+      out[s.rpoBite ? "bite" : "sat"][how].push(r.kind === "complete" || r.kind === "run" ? r.yards : 0);
+    }
+  }
+  const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  assert.ok(flips > 40);
+  for (const k of ["bite", "sat"]) assert.ok(out[k].shovel.length >= 15, `${out[k].shovel.length} snaps with the end ${k === "bite" ? "chasing" : "sitting"}`);
+  // The read decides it: chasing the back, the shovel; sitting, the give.
+  assert.ok(avg(out.bite.shovel) > avg(out.bite.give) + 1, `end chases: shovel ${avg(out.bite.shovel).toFixed(1)}, give ${avg(out.bite.give).toFixed(1)}`);
+  assert.ok(avg(out.sat.give) > avg(out.sat.shovel) + 1, `end sits: give ${avg(out.sat.give).toFixed(1)}, shovel ${avg(out.sat.shovel).toFixed(1)}`);
+});

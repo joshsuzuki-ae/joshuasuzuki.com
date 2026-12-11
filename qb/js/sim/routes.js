@@ -37,6 +37,8 @@ export const ROUTES = {
   // He leaks out through the line, inside the edge rush, and keeps drifting
   // across the middle so he catches it on the move.
   checkdown: { name: "Checkdown", delay: 0.9, pts: [{ o: -0.5, d: 0.5 }, { o: -1.5, d: 4 }, { o: -6, d: 5 }], depth: "short", check: true, pace: 0.6 },
+  // Shovel: across the formation just behind the line, under the mesh, and up past the ball.
+  shovel: { name: "Shovel", delay: 0.1, pts: [{ o: -3, d: -0.5 }, { o: -6, d: 0.3 }, { o: -9, d: 2.5 }, { o: -11, d: 6 }], depth: "short", quick: true },
   angle: { name: "Angle", delay: 0.2, pts: [{ o: 3, d: 1.5 }, { o: 1, d: 4.5 }, { o: -10, d: 6 }], depth: "short" },
   deepCross: { name: "Deep cross", pts: [{ o: -1.5, d: 7 }, { x: "oppHash", d: 16 }, { x: "oppNumbers", d: 19 }, { x: "oppSideline", d: 21 }], depth: "mid" },
   basic: { name: "Basic", pts: [{ o: -0.5, d: 11 }, { o: -3, d: 12.5 }, { o: -30, d: 13.5 }], depth: "mid", settleVsZone: true },

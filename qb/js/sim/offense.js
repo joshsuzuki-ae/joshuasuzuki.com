@@ -194,6 +194,9 @@ export const DROPS = {
   uc7: { name: "7-step", setDepth: 8.6, setTime: 1.9, hitches: 2, beat: 0.45 },
   zoneRead: { name: "Zone read mesh", setDepth: 5.2, setTime: 0.45, hitches: 0, beat: 0.4, option: true, mesh: 0.8 },
   rpo: { name: "RPO mesh", setDepth: 5.4, setTime: 0.5, hitches: 0, beat: 0.4, rpo: true, mesh: 0.65 },
+  // The shovel option: he rides the mesh while the end commits, then gives
+  // or flips it to the tight end crossing under him at `shovel` seconds.
+  shovel: { name: "Shovel ride", setDepth: 5.4, setTime: 0.5, hitches: 0, beat: 0.4, rpo: true, mesh: 0.85, shovel: 1.0 },
   // Drift deep to pull the rush past the screen.
   screenDrift: { name: "Screen drift", setDepth: 8.5, setTime: 1.2, hitches: 0, beat: 0.42 },
   paBoot: { name: "PA boot", setDepth: 6.0, setTime: 2.0, hitches: 0, beat: 0.45, boot: true, fake: 0.75 },
@@ -565,12 +568,12 @@ export const CONCEPTS = {
   shovel: {
     name: "Shovel Option",
     family: "rpo",
-    routes: { f1: "stalk", f2: "stalk", f3: "angle", b1: "stalk", b2: "stalk", rb: "mesh" },
+    routes: { f1: "stalk", f2: "stalk", f3: "shovel", b1: "stalk", b2: "stalk", rb: "mesh" },
     reads: ["f3"],
     key: "the end",
     keyNote: "Jet action holds the edge; read the end. He chases the back, flip it to the tight end underneath; he sits, hand off.",
     best: { C0: ["f3"], C1: ["f3"], C2: ["f3"], C3: ["f3"], C4: ["f3"], C6: ["f3"], FZ: ["f3"] },
-    drop: { gun: "rpo", center: "rpo" },
+    drop: { gun: "shovel", center: "shovel" },
     hot: "f3",
     beats: "Ends who crash",
   },
