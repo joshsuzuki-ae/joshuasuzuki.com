@@ -493,6 +493,10 @@ function refreshActions() {
     const kw = killWord(s.book && s.book.id);
     if (!s.headsetCut && !s.killed) out.push(btn(`“${kw}, ${kw.toLowerCase()}!”`, ["K"], () => act({ type: "kill" })));
     if (!s.audibled) out.push(btn("Audible", ["A"], () => openAudibles()));
+    // The rest of what he can say at the line, so the mouse has it too.
+    out.push(btn(s.maxProtect ? "Called protection" : "Max protect", ["P"], () => act({ type: "maxProtect" })));
+    if (!s.silent) out.push(btn("Hard count", ["H"], () => act({ type: "hardCount" })));
+    out.push(btn("Dummy call", ["D"], () => act({ type: "dummy" })));
   } else if (s.phase === "live") {
     const can = pocketMoves(s);
     if (s.drop.option && !s.qbPulled) out.push(btn("Keep it", ["Space"], () => act({ type: "keep" }), "primary"));
@@ -549,7 +553,9 @@ function refreshStrip() {
       text = "Get what you can, then get down.";
       k(mouse ? ["Click"] : ["↓"], "slide");
     } else if (canPass(s)) {
-      if (s.drop.rpo && s.t < s.drop.mesh) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
+      // The main game's words for the two reads at the mesh.
+      if (s.drop.shovel && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
+      else if (s.drop.rpo && s.t < s.drop.mesh) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
       // His feet are his own only once he has the ball to himself (not while he's catching the snap or riding the mesh).
       const feet = can.climb || can.escape || can.run;
       if (mouse) {
