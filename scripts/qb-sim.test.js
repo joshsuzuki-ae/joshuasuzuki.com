@@ -448,6 +448,32 @@ test("a throw pressed before he can release is held and thrown the first moment 
   }
 });
 
+test("a route is ready to be thrown once it is a quick one, or the receiver is past his first break", async () => {
+  const m = await load();
+  const { routeReady } = m.engine;
+  assert.ok(routeReady({ route: null }), "no route: nothing to wait for");
+  assert.ok(routeReady({ status: "settled", route: { key: "dig", depth: "mid", idx: 0 } }), "settled in his spot");
+  assert.ok(routeReady({ route: { key: "slant", depth: "short", idx: 0 } }), "a short route from the snap");
+  assert.ok(routeReady({ route: { key: "checkdown", depth: "mid", check: true, idx: 0 } }), "a checkdown from the snap");
+  assert.ok(!routeReady({ route: { key: "dig", depth: "mid", idx: 0 } }) && routeReady({ route: { key: "dig", depth: "mid", idx: 1 } }), "the rest at the break");
+  assert.ok(!routeReady({ route: { key: "screen", depth: "short", idx: 0 } }) && routeReady({ route: { key: "screen", depth: "short", idx: 1 } }), "a screen once he has slipped out");
+  // The answer keys never throw a route before it is ready.
+  let n = 0;
+  for (const [formation, concept, coverage] of [["gunTrips", "smash", "cover2"], ["ucDoubles", "yankee", "cover3"], ["gunTrey", "rbScreen", "cover1"], ["gunDoubles", "dagger", "cover4"]]) {
+    const setup0 = setup(m, { seed: 7, formation, concept, kill: concept, coverage, auto: true });
+    const an = m.oracle.analyzeSnap(setup0, { variants: 1 });
+    for (const rd of an.reads) {
+      const s = m.engine.createSnap(setup0);
+      m.engine.command(s, { type: "snap" });
+      while (s.phase === "live" && s.t < rd.idealT) m.engine.step(s);
+      if (s.phase !== "live") continue;
+      assert.ok(routeReady(s.byId[rd.id]), `${concept}: read ${rd.n} keyed at ${rd.idealT.toFixed(2)} before his route was ready`);
+      n++;
+    }
+  }
+  assert.ok(n >= 8);
+});
+
 test("a screen sets up a convoy: the line releases to the second level and the blocks hold", async () => {
   const m = await load();
   let n = 0;
