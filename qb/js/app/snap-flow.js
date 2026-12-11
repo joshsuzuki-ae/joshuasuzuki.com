@@ -62,6 +62,12 @@ export function mark(play) {
   return tierOf(play);
 }
 
+// Huts pressed while a called shift or motion runs wait for it (engine.js
+// "hut"): armed once they're enough to snap the ball on the count.
+export function snapArmed(s) {
+  return !!s.queuedHuts && s.queuedHuts >= s.snapCount - s.huts;
+}
+
 // The checkdown is the back, whether or not he's a numbered read.
 export function checkdownBack(s) {
   return s.offense.find((p) => (p.pos === "RB" || p.pos === "FB") && p.route && !p.route.block && p.status !== "blocking") || null;
@@ -535,7 +541,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   // Space is a "hut". The ball comes on the count from the huddle.
   function doSnap() {
     const s = app.state;
-    if (s.phase !== "presnap") return;
+    if (s.phase !== "presnap" || snapArmed(s)) return;
     const f = app.flow;
     if (app.huddle) return skipAhead();
     if (f && f.stage === "call") {

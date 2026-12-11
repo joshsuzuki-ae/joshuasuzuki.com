@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSnapFlow, mark, checkdownBack } from "../qb/js/app/snap-flow.js";
+import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createGame, addDailySnap, snapSetup } from "../qb/js/sim/game.js";
 import { DT, createSnap } from "../qb/js/sim/engine.js";
@@ -158,6 +158,14 @@ test("snap flow: the snap press skips the call in the huddle and huts at the lin
   flow.tick(DT, now.t);
   flow.pumpEvents();
   assert.ok(events.log.some((e) => e.name === EV.SNAP), "the engine's snap became a game event");
+});
+
+test("snap flow: a snap pressed during a called motion is armed until the huts it needs are queued", () => {
+  assert.equal(snapArmed({ queuedHuts: 0, snapCount: 1, huts: 0 }), false);
+  assert.equal(snapArmed({ queuedHuts: 1, snapCount: 1, huts: 0 }), true, "one count: the first press arms it");
+  assert.equal(snapArmed({ queuedHuts: 1, snapCount: 2, huts: 0 }), false, "on two: one hut is still to come");
+  assert.equal(snapArmed({ queuedHuts: 2, snapCount: 2, huts: 0 }), true);
+  assert.equal(snapArmed({ queuedHuts: 1, snapCount: 2, huts: 1 }), true);
 });
 
 test("snap flow: marks and the checkdown back", () => {

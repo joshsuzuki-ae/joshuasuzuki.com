@@ -17,7 +17,7 @@ import { createAudio } from "./ui/audio.js";
 import { createGameEvents } from "./app/game-events.js";
 import { wireSound } from "./app/sound-wiring.js";
 import { lineProgress } from "./app/call-flow.js";
-import { createSnapFlow, mark, checkdownBack } from "./app/snap-flow.js";
+import { createSnapFlow, mark, checkdownBack, snapArmed } from "./app/snap-flow.js";
 import { BRAND } from "./brand.js";
 import { visionFor, updateMemory } from "./sim/vision.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, mechanicBlurb } from "./sim/playbooks.js";
@@ -365,8 +365,10 @@ function refreshActions(changed) {
     else if (f.stage === "break") out.push(btn("Ready, break!", null, null, "primary", true));
     if (f.stage !== "break") out.push(h("div", { class: "tools" }, btn(f.replaying ? "Replaying…" : "Hear the call again", ["R"], () => replayTheCall(), "ghost", f.replaying)));
   } else if (s.phase === "presnap") {
-    const snapLabel = s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts ? "Hut: snap it" : "Hut (on two)") : "Snap";
-    out.push(btn(snapLabel, ["Space"], () => doSnap(), "primary"));
+    // Pressed while a called shift or motion runs, the huts wait for it (engine.js "hut").
+    const armed = snapArmed(s);
+    const snapLabel = armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
+    out.push(btn(snapLabel, ["Space"], () => doSnap(), armed ? "primary on" : "primary", armed));
     const tools = [];
     if (!s.headsetCut) tools.push(btn(s.killed ? "Killed" : `Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
     tools.push(btn(s.audibled ? "Audibled" : "Audible", ["A"], (e) => openAudibles(e), s.audibled ? "on" : "", !!s.audibled));
