@@ -170,12 +170,6 @@ add(qb, qbIds.slide(-1), { text: "Lion! Lion!" });
 add(qb, qbIds.slide(1), { text: "Ram! Ram!" });
 add(qb, "q.kill", { text: "Kill! Kill!" });
 add(qb, "q.check", { text: "Check! Check!" });
-const qbConcepts = new Set([...Object.values(CONCEPTS).map((c) => c.name), ...Object.values(PLAYBOOK_PLAYS).flat()]);
-for (const name of qbConcepts) {
-  const clean = name.replace(/[()]/g, "").replace(/\s*\/\s*/g, " ");
-  const said = name === "Screen (RB)" ? "R B screen" : sayWords(callWords(clean.replace(/^\d+\s+/, "")));
-  add(qb, `q.concept.${slug(clean)}`, { text: `${said}! ${said}!` });
-}
 add(qb, qbIds.maxProtect(true), { text: "Max! Max! Everybody stay in!" });
 add(qb, qbIds.maxProtect(false), { text: "Base! Base!" });
 add(qb, qbIds.breakHuddle(1), { text: "On one, on one. Ready... break!" });
@@ -183,9 +177,6 @@ add(qb, qbIds.breakHuddle(2), { text: "On two, on two. Ready... break!" });
 add(qb, qbIds.breakHuddle(3), { text: "On three, on three. Ready... break!" });
 add(qb, qbIds.breakHuddle("silent"), { text: "Silent count, silent. Ready... break!" });
 const BARK_SAY = {
-  "q.dummy.kill": "Kill, kill! Alamo! Alamo!",
-  "q.dummy.alert": "Alert, alert! Black eighty!",
-  "q.dummy.easy": "Easy, easy! Blue forty-two!",
   "q.hard.blue80": "Blue eighty! Blue eighty! HUT!",
   "q.hard.green19": "Green nineteen! Green nineteen... HUT! HUT!",
   "q.hard.black42": "Black forty-two... SET! HUT!",
@@ -194,13 +185,12 @@ const BARK_SAY = {
   "q.spike": "Clock it, clock it!",
 };
 for (const [text, id] of Object.entries(BARK_CLIPS)) add(qb, id, { text: BARK_SAY[id] || text });
-// Kokoro swallows the opening vowel of a line that starts with "O"; read it
-// after a lead-in word and keep only the call.
-qb.set("q.dummy.omaha", { say: "Omaha! Omaha!", pre: "Go ", post: "" });
 // Audibles at the line, in each playbook's code (qb/js/sim/audible-codes.js):
 // the kill word twice ("Can, can!") and a code twice ("Denver! Denver!"),
 // every candidate, so the clean ones can be picked. Words already recorded
 // alias the existing clip.
+// He never names the coming play at the line: no play-name lines, and dummy
+// calls are the spare codes.
 const ALREADY = { kill: "q.kill", check: "q.check" };
 const spoken = (w) => w.replace(/\d+/g, (n) => num(+n));
 for (const book of Object.values(CODE_BOOKS)) {

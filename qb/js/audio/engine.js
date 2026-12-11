@@ -11,7 +11,7 @@
 // Call load() once the menu is up; until a sprite has decoded, the sounds in
 // it are skipped (callDuration still answers, from the manifest or an
 // estimate).
-import { BARK_CLIPS, DUMMY_IDS, FIRST_HUT_IDS, HARD_COUNT_IDS, callParts, qbIds } from "./lexicon.js";
+import { BARK_CLIPS, FIRST_HUT_IDS, HARD_COUNT_IDS, callParts, qbIds } from "./lexicon.js";
 import { crowdReaction, crowdTarget, estimateCallDuration, estimateRelayDuration, HUDDLE, intensityTier, planCall, RADIO, relayId, TIER, tierClip } from "./plan.js";
 
 const SPRITE_ORDER = ["sfx", "coach", "qb", "crowd"];
@@ -442,11 +442,7 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
   const qb = {
     mike: (num) => say(hasClip(qbIds.mike(num)) ? qbIds.mike(num) : qbIds.mike(54)),
     slide: (dir) => say(qbIds.slide(dir)),
-    // Kill or check to a concept by name ("Four Verts", "Dagger-Stick", ...).
-    kill: (name) => sayChain(qbIds.kill(name).filter(hasClip)),
-    check: (name) => sayChain(qbIds.check(name).filter(hasClip)),
     maxProtect: (on) => say(qbIds.maxProtect(on)),
-    dummy: (text) => say((text && BARKS.get(norm(text))) || pick(DUMMY_IDS)),
     // The hook qb/js/app/sound-wiring.js registers: relays the call words of
     // relayTokens (count and break left to breakHuddle). duration is 0 when
     // nothing plays (relay sprite not decoded yet), so the captions keep their

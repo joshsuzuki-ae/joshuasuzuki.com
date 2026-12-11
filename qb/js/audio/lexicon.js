@@ -95,8 +95,6 @@ const slug = (s) =>
 export const qbIds = {
   mike: (num) => `q.mike.${num}`,
   slide: (dir) => `q.slide.${dir < 0 ? "lion" : "ram"}`,
-  kill: (conceptName) => ["q.kill", `q.concept.${slug(conceptName)}`],
-  check: (conceptName) => ["q.check", `q.concept.${slug(conceptName)}`],
   maxProtect: (on) => (on ? "q.max" : "q.base"),
   // Audibles in the playbook's code (qb/js/sim/audible-codes.js).
   killWord: (word) => `q.killword.${slug(word)}`,
@@ -107,10 +105,6 @@ export const qbIds = {
 // The engine's bark strings, mapped to what the QB actually yells. Barks not
 // listed here are on-screen notes, not words he says.
 export const BARK_CLIPS = {
-  "Omaha! Omaha!": "q.dummy.omaha",
-  "Alert, alert! Black 80!": "q.dummy.alert",
-  "Kill, kill... dummy!": "q.dummy.kill",
-  "Easy, easy! Blue 42!": "q.dummy.easy",
   "Blue 80! Blue 80! HUT!": "q.hard.blue80",
   "Green 19! Green 19... HUT-HUT!": "q.hard.green19",
   "Black 42... SET-HUT!": "q.hard.black42",
@@ -122,7 +116,6 @@ export const BARK_CLIPS = {
   "Kill! Kill!": "q.kill",
 };
 
-export const DUMMY_IDS = ["q.dummy.omaha", "q.dummy.alert", "q.dummy.kill", "q.dummy.easy"];
 export const HARD_COUNT_IDS = ["q.hard.blue80", "q.hard.green19", "q.hard.black42"];
 export const FIRST_HUT_IDS = ["q.sethut", "q.cadence.green19", "q.cadence.blue80"];
 

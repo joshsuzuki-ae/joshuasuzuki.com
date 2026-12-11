@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FORMATIONS, CONCEPTS, buildCall } from "../qb/js/sim/offense.js";
-import { callClipGroups, callWords, qbIds, BARK_CLIPS, DUMMY_IDS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
+import { callClipGroups, callWords, qbIds, BARK_CLIPS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
@@ -103,11 +103,9 @@ test("call words: Coryell digits, hyphens and abbreviations", () => {
   assert.deepEqual(g, [["c.gun-trey-right"], ["c.z", "c.jet"], ["c.all-go-special"]]);
 });
 
-test("QB lines exist for every bark, kill, count and Mike", () => {
-  for (const id of [...Object.values(BARK_CLIPS), ...DUMMY_IDS, ...HARD_COUNT_IDS, ...FIRST_HUT_IDS]) assert.ok(has(id), id);
+test("QB lines exist for every bark, count and Mike", () => {
+  for (const id of [...Object.values(BARK_CLIPS), ...HARD_COUNT_IDS, ...FIRST_HUT_IDS]) assert.ok(has(id), id);
   for (const n of [91, 97, 93, 99, 24, 21, 32, 43, 54, 50, 56, 26, 38]) assert.ok(has(qbIds.mike(n)), `mike ${n}`);
-  for (const c of Object.values(CONCEPTS)) for (const id of qbIds.kill(c.name)) assert.ok(has(id), id);
-  for (const plays of Object.values(PLAYBOOK_PLAYS)) for (const p of plays) assert.ok(has(qbIds.kill(p.replace(/[()]/g, "").replace(/\s*\/\s*/g, " "))[1]), p);
   for (const count of [1, 2, 3, "silent"]) assert.ok(has(qbIds.breakHuddle(count)));
   for (const id of ["q.max", "q.base", "q.slide.ram", "q.slide.lion", "q.set", "q.spike"]) assert.ok(has(id), id);
 });
