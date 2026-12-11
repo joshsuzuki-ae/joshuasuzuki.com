@@ -2616,7 +2616,7 @@ test("answer keys with protectionCalls: a snap the center's calls can't answer i
   const m = await load();
   const options = { protectionCalls: true, scramble: true, fullCall: true };
   // First person's lost keys (Dec 2026): plain keys, none under the center's calls.
-  const cases = [["mcvay", "2026-12-11", "dagger"], ["mcvay", "2026-12-13", "overWheel"], ["johnson", "2026-12-04", "paBoot"], ["johnson", "2026-12-17", "paBoot"]];
+  const cases = [["mcvay", "2026-12-11", "dagger"], ["mcvay", "2026-12-17", "overWheel"], ["johnson", "2026-12-09", "paBoot"], ["johnson", "2026-12-17", "paBoot"]];
   for (const [book, dateKey, concept] of cases) {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
     const sc = game.scenarios.find((s) => s.concept === concept);
@@ -2682,7 +2682,7 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
   assert.equal(not.g.best.calls, made.g.best.calls, "the card shows the calls either way");
 
   // Max protect: the key holds with max protect on, because it was worked out that way.
-  ({ setup, an } = keyOf("mcvay", "2026-12-13", "overWheel"));
+  ({ setup, an } = keyOf("mccarthy", "2026-12-29", "texas"));
   assert.equal(an.calls.protection, "max");
   made = play(setup, an, true);
   assert.ok(made.s.maxProtect && made.g.best.simulated, "max protect on, and still graded against the key");
@@ -2712,8 +2712,8 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
 test("max protect called before a shift finishes still stands when it does", async () => {
   const m = await load();
   const { command, step, readyToSnap } = m.engine;
-  // McVay's 13 Dec 2026 Over-Wheel shifts the fullback once the offense is set.
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay", terminology: "book" });
+  // McVay's 10 Dec 2026 Over-Wheel shifts the fullback once the offense is set.
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-10", playbook: "mcvay", terminology: "book" });
   const s = m.engine.createSnap(m.game.snapSetup(game, game.scenarios.find((sc) => sc.concept === "overWheel")));
   const backs = s.offense.filter((p) => p.pos === "RB" || p.pos === "TE" || p.pos === "FB");
   command(s, { type: "set" });
@@ -2763,8 +2763,8 @@ test("first person's Daily: every snap has a key under its options, a replacemen
   const m = await load();
   const playbooks = await sim("playbooks.js");
   const options = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
-  // Johnson 14 and 15 Dec 2026 have a snap no call answers under first person's protection.
-  const cases = [["johnson", "2026-12-14"], ["johnson", "2026-12-15"]];
+  // Johnson 11 and 20 Dec 2026 have snaps no call answers under first person's protection.
+  const cases = [["johnson", "2026-12-11"], ["johnson", "2026-12-20"]];
   for (const day of ["2026-10-04", "2026-11-19"]) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([book, day]);
   let replaced = 0;
   for (const [book, dateKey] of cases) {
