@@ -2780,8 +2780,8 @@ test("first person's Daily: every snap has a key under its options, a replacemen
   const m = await load();
   const playbooks = await sim("playbooks.js");
   const options = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
-  // Johnson 11 and 20 Dec 2026 have snaps no call answers under first person's protection.
-  const cases = [["johnson", "2026-12-11"], ["johnson", "2026-12-20"]];
+  // Johnson 4 and 15 Dec 2026 have snaps no call answers under first person's protection.
+  const cases = [["johnson", "2026-12-04"], ["johnson", "2026-12-15"]];
   for (const day of ["2026-10-04", "2026-11-19"]) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([book, day]);
   let replaced = 0;
   for (const [book, dateKey] of cases) {
@@ -3099,4 +3099,24 @@ test("a tight end kept in sets out to the end he has, not in to the ball: max pr
     assert.ok(early.max <= early.own, `${coverage}: sacked before 2.2 s ${early.max} times with max protect, ${early.own} with the play's own`);
     assert.equal(early.max, 0, `${coverage}: the end gets home untouched`);
   }
+});
+
+test("a twist up front: the man taking the crasher (and the looper, when the line passes it) gets a hand on him; only a looper the line didn't pass comes free", async () => {
+  const m = await load();
+  let twists = 0;
+  for (const formation of ["ucDoubles", "gunDoubles", "gunTrey"]) for (const coverage of ["cover3", "cover2", "cover4", "tampa2"]) for (let k = 0; k < 10; k++) {
+    const s = m.engine.createSnap(setup(m, { seed: 700 + k, dir: k % 2 ? 1 : -1, formation, concept: "dagger", kill: "dagger", coverage }));
+    m.engine.command(s, { type: "snap" });
+    const engaged = new Set();
+    for (let i = 0; i < 132 && s.phase !== "dead"; i++) {
+      m.engine.step(s);
+      for (const r of s.rushers) {
+        if (r.rush.phase === "engaged") engaged.add(r.id);
+        if (!s.stunt || engaged.has(r.id) || Math.hypot(r.x - s.qb.x, r.y - s.qb.y) > 1.5) continue;
+        assert.ok(r.rush.loop && !s.stunt.passed, `${formation} vs ${coverage}: the ${r.rush.crash ? "crasher" : "looper"} of a twist the line ${s.stunt.passed ? "passed" : "didn't pass"} got home untouched`);
+      }
+    }
+    if (s.stunt) twists++;
+  }
+  assert.ok(twists > 10, `${twists} twists seen`);
 });

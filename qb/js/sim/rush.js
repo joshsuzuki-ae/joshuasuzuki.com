@@ -255,6 +255,8 @@ function rushAim(state, r) {
   return { x: ax, y: ay };
 }
 
+const STUNT_REACH = 1.8; // yards: a blocker passed a twist engages the man coming to him from here
+
 export function rushStep(state, r, dt) {
   const rs = r.rush;
   const qb = state.qb;
@@ -308,7 +310,11 @@ export function rushStep(state, r, dt) {
   if (rs.phase === "approach") {
     const aim = rushAim(state, r);
     steer(r, aim.x, aim.y, dt, { arrive: false, speedFrac: 0.92 });
-    if (Math.hypot(b.x - r.x, b.y - r.y) < 1.15) {
+    // A twist: the man taking the crasher (and the looper, if the line passed
+    // it) is waiting for him and gets a hand on him as he comes across. A
+    // looper the line didn't pass is free: the twist won.
+    const reach = state.stunt && (rs.crash || (rs.loop && state.stunt.passed)) ? STUNT_REACH : 1.15;
+    if (Math.hypot(b.x - r.x, b.y - r.y) < reach) {
       rs.phase = "engaged";
       rs.engagedT = 0;
       b.block.engaged = true;
