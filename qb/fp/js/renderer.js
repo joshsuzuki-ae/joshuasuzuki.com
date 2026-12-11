@@ -4,7 +4,7 @@
 import { GRAVITY } from "../../js/sim/field.js";
 import { createProgram, boxMesh, sphereMesh, cylinderMesh, uploadMesh, createBatch, createGeometry, createSprites } from "./gl.js";
 import * as SH from "./shaders.js";
-import { mat4, perspective, multiply, headBasis, newBasis, viewMatrix, hexColor, projectPoint } from "./mat.js";
+import { mat4, perspective, multiply, headBasis, newBasis, viewMatrix, hexColor } from "./mat.js";
 import { emitFigure, emitBall, holdPoint } from "./figures.js";
 import { buildStands, buildStatics, buildHelmet, crowdMean, kitFor, lightingFor, emitSticks, lightBanks, RIM, STAND_LAYOUT } from "./world.js";
 import { eyeOf } from "./view.js";
@@ -72,8 +72,6 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
   let lamps = [];
   const eyeVec = [0, 0, 0];
   const READ_NONE = [0.95, 0.95, 0.95];
-  let cssW = 1;
-  let cssH = 1;
 
   function build() {
     const P = {
@@ -383,8 +381,6 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
     },
     // Size the drawing buffer: CSS pixels times the render scale.
     resize(w, h, scale) {
-      cssW = w;
-      cssH = h;
       const bw = Math.max(2, Math.round(w * scale));
       const bh = Math.max(2, Math.round(h * scale));
       if (canvas.width !== bw || canvas.height !== bh) {
@@ -393,10 +389,6 @@ export function createRenderer(canvas, { antialias = true, timing = false } = {}
       }
       stats.width = bw;
       stats.height = bh;
-    },
-    // A world point in CSS pixels on the canvas (for picking and tests).
-    project(x, y, z) {
-      return projectPoint(vp, x, y, z, cssW, cssH);
     },
   };
 }
