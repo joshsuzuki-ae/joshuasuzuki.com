@@ -660,15 +660,15 @@ test("a near-perfect day: four of five lands just below the top, said as four of
   assert.ok([...habit.reasons, ...habit.habits].some((x) => x.key === "tempo" && x.side === "more"), habit.why);
   assert.ok(/held the ball/.test(habit.why) && !/fast/.test(habit.why), habit.why);
   assert.equal(habit.efficiency.decides, false);
-  // A play changed at the line has no answer key. With the snap's grade, full decision and timing credit is the right read on time...
+  // A play changed at the line has no answer key. With the snap's grade, the right decision on time is the right read on time...
   const kill = snapState({ killed: true, throwInfo: throwTo("o_X", { t: 2.2, commandT: 2.15 }) });
   kill.throwInfo.readSnapshot.find((x) => x.id === "o_X").open = 0.3;
-  const full = observe.observeSnap(kill, { parts: { decision: 50, timing: 30 } });
+  const full = observe.observeSnap(kill, { checks: { decision: "right", timing: "on" } });
   assert.deepEqual([full.right, full.risk, full.expect.risk, full.depth - full.expect.depth, full.tempo - full.expect.tempo, full.expect.away], [1, 0, 0, 0, 0, 0]);
   const fullDay = profile.tallySnaps([...rightAnswers(observe, 0).slice(0, 4), full]);
   assert.match(match.compareProfile(fullDay).why, /^You were on time to the right man on all 5 dropbacks, like /);
   // ...anything less isn't, and counts as any other throw would...
-  const part = observe.observeSnap(kill, { parts: { decision: 44, timing: 30 } });
+  const part = observe.observeSnap(kill, { checks: { decision: "sound", timing: "on" } });
   assert.deepEqual([part.right, part.risk], [0, 1]);
   assert.ok(part.depth > part.expect.depth && part.expect.risk > 0);
   // ...and without the grade it isn't counted right or wrong.
@@ -1070,13 +1070,12 @@ test("real Dailies: a right answer by the game's own grade is never called a hab
       const where = `${style} ${d.dateKey} ${d.playbook}: ${today.why}`;
       for (const snap of g.snaps) {
         const t = snap.tendency;
-        const full = snap.grade.parts.decision === 50 && snap.grade.parts.timing === 30;
-        // "Right" is the grade's own full decision and timing credit, with or without an answer key.
+        const full = snap.grade.checks.decision === "right" && snap.grade.checks.timing === "on";
+        // "Right" is the grade's own right decision on time, with or without an answer key.
         if (t.kind !== "other" && full) assert.equal(t.right, 1, `${where}: full credit, but not right`);
         if (t.right === 1) {
           rights += 1;
-          // (A playbook that grades timing more tightly can dock a few timing points inside the standard window.)
-          assert.ok((snap.grade.parts.decision === 50 && snap.grade.parts.timing >= 25) || snap.result.kind === "int", `${where}: right, but graded ${JSON.stringify(snap.grade.parts)}`);
+          assert.ok((snap.grade.checks.decision === "right" && snap.grade.checks.timing === "on") || snap.result.kind === "int", `${where}: right, but graded ${JSON.stringify(snap.grade.checks)}`);
           assert.deepEqual([t.risk, t.expect.risk, t.away, t.expect.away], [0, 0, 0, 0], where);
           assert.equal(t.tempo, t.expect.tempo, where);
           for (const k of ["depth", "checkdown", "hot", "sack"]) if (t[k] !== null) assert.equal(t[k], t.expect[k], `${k}: ${where}`);

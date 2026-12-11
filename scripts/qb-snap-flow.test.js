@@ -161,7 +161,7 @@ test("snap flow: the snap press skips the call in the huddle and huts at the lin
 });
 
 test("snap flow: marks and the checkdown back", () => {
-  assert.deepEqual([200, 150, 149, 90, 89, 30, 29, -20].map(mark), ["dime", "dime", "ok", "ok", "meh", "meh", "bad", "bad"]);
+  assert.deepEqual([2, 1, 0.5, 0, -0.5, -1, -2, null].map(mark), ["dime", "dime", "plus", "even", "minus", "danger", "danger", "none"]);
   const rb = { pos: "RB", route: { block: false }, status: "route" };
   assert.equal(checkdownBack({ offense: [{ pos: "WR", route: {} }, rb] }), rb);
   assert.equal(checkdownBack({ offense: [{ ...rb, status: "blocking" }] }), null);

@@ -72,12 +72,9 @@ const POCKET_CLOSES = 0.6;
 // One very early or very late snap can't swing the tempo on its own.
 const TEMPO_MIN = -0.5;
 const TEMPO_MAX = 1.6;
-// The grade gives full timing credit from this long before a man's best
-// moment until the rhythm window after it, and these are its full marks for
-// the decision and the timing (sim/grading.js).
+// The grade calls a throw on time from this long before a man's best moment
+// until the rhythm window after it (sim/grading.js).
 const ON_TIME_EARLY = 0.4;
-const FULL_DECISION = 50;
-const FULL_TIMING = 30;
 // Judgments about players, which no snap can supply. People press a little
 // after a man's best moment, give or take (seconds): that sets how likely a
 // throw is to beat a blitz's deadline, and how much one snap's timing can
@@ -92,7 +89,7 @@ const AWAY_RUSHED = 0.12;
 const MAX_AIR_YARDS = 55;
 
 // `grade` is the snap's grade, when the caller has it: on a snap with no
-// answer key (a play changed at the line), full decision and timing credit
+// answer key (a play changed at the line), the grade's right decision on time
 // stands in for "the answer's read on time".
 export function observeSnap(state, grade = null) {
   const r = state.result;
@@ -116,8 +113,8 @@ export function observeSnap(state, grade = null) {
   const best = key ? key.reads[0] : null;
   const men = offered(state, ti, key);
   const targetId = targeted ? ti.targetId : midThrow ? midThrow.id : null;
-  const marks = grade && typeof grade === "object" && grade.parts ? grade.parts : null;
-  const credited = !key && targeted && !!marks && marks.decision >= FULL_DECISION && marks.timing >= FULL_TIMING;
+  const marks = grade && typeof grade === "object" && grade.checks ? grade.checks : null;
+  const credited = !key && targeted && !!marks && marks.decision === "right" && marks.timing === "on";
   // What a quarterback with no leanings does with this throw (see the top).
   const onAnswer = (!!best && targetId === best.id) || credited;
   const others = best ? men.filter((o) => o.id !== best.id) : men;

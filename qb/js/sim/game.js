@@ -6,7 +6,7 @@ import { PACKAGES, CONCEPTS, checkReleaser } from "./offense.js";
 import { pickBookPlay, bookSetup, bookPackages } from "./playbooks.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { createSnap, command, step, autoThrowType } from "./engine.js";
-import { gradeSnap, passerRating } from "./grading.js";
+import { gradeSnap, passerRating, dayGrade } from "./grading.js";
 import { analyzeSnap } from "./oracle.js";
 
 // Defensive tendencies by situation. These are the honest odds the HUD shows
@@ -138,7 +138,7 @@ export function createGame(mode, knobs, options = {}) {
     seedKey,
     rng,
     snaps: [],
-    stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0, score: 0 },
+    stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0 },
     index: 0,
     over: false,
     options,
@@ -354,6 +354,11 @@ export function startSnap(game, scenario) {
   return s;
 }
 
+// The day's 0-100 grade so far, from its snaps' play grades (null before any).
+export function gameGrade(game) {
+  return dayGrade(game.snaps.map((s) => s.grade.play));
+}
+
 // Record a finished snap: stats, grade, and the next down and distance.
 export function recordSnap(game, scenario, state) {
   const grade = gradeSnap(state);
@@ -367,7 +372,6 @@ export function recordSnap(game, scenario, state) {
   }
   if (r.kind === "int") s.ints += 1;
   if (r.kind === "sack") s.sacks += 1;
-  s.score += grade.total;
   const entry = { scenario, result: r, grade, coverage: grade.coverage, concept: CONCEPTS[state.concept].name };
   const gained = ["complete", "run", "scramble"].includes(r.kind) ? r.yards : 0;
   entry.firstDown = !r.td && gained >= scenario.togo;

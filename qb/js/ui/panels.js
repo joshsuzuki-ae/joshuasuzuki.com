@@ -4,6 +4,7 @@ import { CONCEPTS, DROPS, FORMATIONS } from "../sim/offense.js";
 import { FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { downLabel, describeSpot } from "../sim/field.js";
 import { killWord, codeFor } from "../sim/audible-codes.js";
+import { tierOf, playText, TIER_COLOR } from "../sim/grading.js";
 
 const FAMILY_COLORS = ["#2f8f5b", "#4fb37c", "#8fd3a8", "#c9e9d4", "#e4f4ea"];
 
@@ -169,15 +170,13 @@ const GRADE_TEXT = { B: "best", A: "fine", C: "covered", T: "trap" };
 export function resultCard(app, entry) {
   const g = entry.grade;
   const state = app.state;
-  const color = g.total >= 150 ? "#22a862" : g.total >= 90 ? "#3b82f6" : g.total >= 30 ? "#c99a12" : "#d8443a";
-  const p = g.parts;
+  const color = TIER_COLOR[tierOf(g.play)];
   const ti = state.throwInfo;
-  const part = (label, v) => h("div", { class: "part" }, h("b", { text: String(v) }), h("small", { text: label }));
   const best = g.best
     ? h(
         "div",
         { class: "callout good" },
-        h("b", { text: g.best.simulated ? "The perfect 200: " : "The read: " }),
+        h("b", { text: g.best.simulated ? `The answer${g.answerWorth !== null && g.answerWorth !== undefined ? ` (${playText(g.answerWorth)})` : ""}: ` : "The read: " }),
         // A key worked out under protection calls leads with them (grading.js callsText).
         g.best.simulated ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s.` : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
       )
@@ -186,10 +185,9 @@ export function resultCard(app, entry) {
     "div",
     { class: "card" },
     h("span", { class: "tag", vars: { "--c": color }, text: g.label || "Result" }),
-    h("div", { class: "result-score" }, h("b", { text: String(g.total) }), h("span", { class: "muted", text: "/ 200" })),
-    h("p", { text: g.notes[0] || "" }),
-    h("div", { class: "parts" }, part("Outcome", p.outcome), part("Decision", p.decision), part("Timing", p.timing), part("Placement", p.placement)),
-    p.presnap ? h("p", { class: "sub", text: `Pre-snap ${p.presnap > 0 ? "+" : ""}${p.presnap}` }) : null,
+    h("div", { class: "result-score" }, h("b", { text: playText(g.play) }), h("span", { class: "muted", text: g.play === null ? "not graded" : "play grade, \u22122 to +2" })),
+    h("p", { text: g.why }),
+    h("p", { class: "sub", text: g.notes[0] || "" }),
     g.timeToThrow ? h("p", { class: "sub" }, "Time to throw ", h("b", { text: `${g.timeToThrow.toFixed(2)} s`, style: { color: g.timeToThrow < 2.5 ? "var(--good)" : g.timeToThrow < 3 ? "var(--warn)" : "var(--bad)" } })) : null,
     g.notes.length > 1 ? h("ul", { class: "notes" }, g.notes.slice(1, 5).map((n) => h("li", { text: n }))) : null,
     h("div", { class: "callout" }, h("b", { text: `${g.coverage}. ` }), g.disguised ? `They showed ${shellLabel(g.shown).toLowerCase()} and rotated. ` : "", g.coverageBlurb),

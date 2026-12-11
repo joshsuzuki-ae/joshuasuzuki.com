@@ -158,15 +158,20 @@ kbd {
   background: var(--good);
   border-color: var(--good);
 }
-.progress .g-ok {
+.progress .g-plus {
   background: var(--blue);
   border-color: var(--blue);
 }
-.progress .g-meh {
+.progress .g-even,
+.progress .g-none {
+  background: var(--faint);
+  border-color: var(--faint);
+}
+.progress .g-minus {
   background: var(--warn);
   border-color: var(--warn);
 }
-.progress .g-bad {
+.progress .g-danger {
   background: var(--bad);
   border-color: var(--bad);
 }
@@ -584,13 +589,13 @@ kbd {
 .lt-grade.g-dime {
   background: #22a862;
 }
-.lt-grade.g-ok {
+.lt-grade.g-plus {
   background: #3b82f6;
 }
-.lt-grade.g-meh {
+.lt-grade.g-minus {
   background: #b88a0c;
 }
-.lt-grade.g-bad {
+.lt-grade.g-danger {
   background: #d8443a;
 }
 
@@ -1176,31 +1181,6 @@ details.card[open] > summary {
   font: 700 var(--t-xs) / 1 var(--font);
 }
 
-.parts {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--s2);
-  margin: var(--s3) 0;
-}
-
-.part {
-  padding: var(--s2);
-  border-radius: var(--r-sm);
-  background: var(--surface-2);
-  text-align: center;
-}
-
-.part b {
-  display: block;
-  font: 800 var(--t-lg) / 1.1 var(--font);
-  font-variant-numeric: tabular-nums;
-}
-
-.part small {
-  color: var(--muted);
-  font-size: 11px;
-}
-
 .notes {
   margin: var(--s2) 0 0;
   padding-left: 18px;
@@ -1641,9 +1621,6 @@ details.card[open] > summary {
   }
   .rcv {
     min-height: 72px;
-  }
-  .parts {
-    grid-template-columns: repeat(2, 1fr);
   }
   .steps {
     grid-template-columns: 1fr;

@@ -1446,6 +1446,13 @@ function beatDelta(state, t) {
 }
 
 // Openness of every read at this instant, for grading and the film room.
+// Yards from `at` to the nearest defender in coverage (a rusher who dropped counts).
+export function windowAround(state, at) {
+  let dd = Infinity;
+  for (const d of state.defense) if (!d.rush || d.rush.phase === "dropped") dd = Math.min(dd, Math.hypot(d.x - at.x, d.y - at.y));
+  return dd;
+}
+
 export function readSnapshot(state) {
   const out = [];
   const qb = state.qb;

@@ -2,11 +2,11 @@ import { leadPoint, motionPath } from "./sim/engine.js";
 import { createRng } from "./sim/rng.js";
 import { CENTER_X } from "./sim/field.js";
 import { KNOBS } from "./sim/knobs.js";
-import { createGame, startSnap, buildScenario, todayKey, dailyNumber } from "./sim/game.js";
+import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade } from "./sim/game.js";
 import { CONCEPTS, TERMINOLOGIES } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
-import { passerRating } from "./sim/grading.js";
+import { passerRating, bandOf, playText } from "./sim/grading.js";
 import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis } from "./render/camera.js";
 import { render, cheer, prepareTheme } from "./render/renderer.js";
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS } from "./render/teams.js";
@@ -234,7 +234,7 @@ function showLowerThird(entry) {
   const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${r.yards >= 0 ? "+" : ""}${Math.round(r.yards)}`;
   const g = entry.grade;
   clear(lowerThird).append(
-    h("span", { class: `lt-grade g-${mark(g.total)}`, text: String(g.total) }),
+    h("span", { class: `lt-grade g-${mark(g.play)}`, text: playText(g.play) }),
     h("span", { class: "lt-main" }, h("b", { text: what }), tgt && r.kind !== "sack" ? ` · ${tgt.label}` : "", yards ? h("span", { class: "lt-yds", text: ` ${yards}` }) : ""),
     entry.firstDown && !s.result.td ? h("span", { class: "lt-tag", text: "1st down" }) : g.gradedAsRead && r.kind !== "complete" ? h("span", { class: "lt-tag soft", text: "Right read" }) : g.label ? h("span", { class: "lt-tag soft", text: g.label }) : null
   );
@@ -271,7 +271,7 @@ function buildDots() {
   if (!g || g.mode !== "daily") return;
   for (let i = 0; i < g.total; i++) {
     const s = g.snaps[i];
-    dots.append(h("span", { class: s ? `g-${mark(s.grade.total)}` : i === g.index ? "current" : "" }));
+    dots.append(h("span", { class: s ? `g-${mark(s.grade.play)}` : i === g.index ? "current" : "" }));
   }
   const r = $("[data-rating]");
   r.hidden = !g.snaps.length;
@@ -347,7 +347,8 @@ function driveCard() {
   const g = app.game;
   const s = g.stats;
   const line = `${s.comp}/${s.att}, ${Math.round(s.yds)} yds, ${s.td} TD, ${s.ints} INT · rating ${passerRating(s).toFixed(1)}`;
-  return h("div", { class: "card" }, h("h3", { text: `Today · snap ${g.index} of ${g.total}` }), h("p", {}, h("b", { text: `${s.score}` }), " points"), h("p", { class: "sub", text: line }));
+  const grade = gameGrade(g);
+  return h("div", { class: "card" }, h("h3", { text: `Today · snap ${g.index} of ${g.total}` }), grade !== null ? h("p", {}, "Grade ", h("b", { text: grade.toFixed(1) }), ` · ${bandOf(grade)}`) : null, h("p", { class: "sub", text: line }));
 }
 
 const btn = (label, keys, fn, cls = "", disabled = false) => h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
@@ -827,7 +828,7 @@ function showMenu() {
   const today = prefs.daily && prefs.daily[dateKey];
   buildDaily(dateKey);
   const choice = (title, blurb, fn, featured) => h("button", { class: `choice${featured ? " featured" : ""}`, type: "button", onclick: fn }, h("strong", { text: title }), h("small", { text: blurb }));
-  const dailyBlurb = () => (today ? `Played: ${today.score} pts, rating ${today.rating.toFixed(1)}. Replays don't count.` : `Five ${PLAYBOOKS[currentBook()].displayName} snaps, same for everyone today, graded out of 200 each.`);
+  const dailyBlurb = () => (today ? `Played: ${today.grade != null ? `grade ${today.grade.toFixed(1)}, ` : ""}rating ${today.rating.toFixed(1)}. Replays don't count.` : `Five ${PLAYBOOKS[currentBook()].displayName} snaps, same for everyone today, graded 0 to 100.`);
   const dailyChoice = choice(`Play today's five · No. ${dailyNumber(dateKey)}`, dailyBlurb(), () => newGame(), true);
   const pastSel = h(
     "select",
@@ -841,7 +842,7 @@ function showMenu() {
       .filter(({ key }) => dailyNumber(key) >= 1)
       .map(({ d, key }) => {
         const done = prefs.daily && prefs.daily[key];
-        return h("option", { value: key, text: `No. ${dailyNumber(key)} · ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}${done ? ` · ${done.score} pts` : ""}` });
+        return h("option", { value: key, text: `No. ${dailyNumber(key)} · ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}${done && done.grade != null ? ` · ${done.grade.toFixed(1)}` : ""}` });
       })
   );
   const huddleSel = h(
@@ -920,7 +921,7 @@ function showHelp() {
         "T throws it away out of bounds. On a zone read, keep it (Space) or give it (G); on an RPO, throw or let it ride.",
       ].map((t) => h("li", { text: t }))),
       h("h2", { text: "Scoring" }),
-      h("p", { text: "Each snap is out of 200: outcome, decision, timing and placement, plus pre-snap bonuses. A pick is −40. After every snap, the grade card shows the perfect throw and the odds for every receiver, found by simulating each one." }),
+      h("p", { text: "Each snap gets a play grade from −2 to +2 in half points, for what you did, not what happened after the ball left: 0 is the expected play, +0.5 moves the chains through the air or fits a tight window, +1 and up is a dime downfield, and −1 and below is a danger play, a ball a defender can take. A drop doesn't cost you; a dropped pick still counts. The day gets a grade from 0 to 100: a day of nothing but expected plays is about 70, the 90s take dimes, and a danger play keeps you out of them. After every snap, the grade card shows the answer and the odds for every receiver, found by simulating each one." }),
       h("h2", { text: "Keys" }),
       keysTable(),
       h("div", { class: "cta" }, btn(app.game ? "Back to the game" : "Play today's five", null, () => (app.game ? closeOverlay() : showMenu()), "primary"))
@@ -928,16 +929,21 @@ function showHelp() {
   );
 }
 
+// The share text's marks: a dime, a plus play, expected, a minus play, a
+// danger play, and a snap with nothing to grade (a called run).
+const SHARE_MARKS = { dime: "\u{1F7E2}", plus: "\u{1F535}", even: "\u26AA", minus: "\u{1F7E1}", danger: "\u{1F534}", none: "\u2796" };
+
 function showSummary() {
   const g = app.game;
   const s = g.stats;
   const rating = passerRating(s);
-  const headline = `${s.score} points`;
-  const marks = g.snaps.map((x) => ({ dime: "\u{1F7E2}", ok: "\u{1F535}", meh: "\u{1F7E1}", bad: "\u{1F534}" })[mark(x.grade.total)]).join("");
+  const grade = gameGrade(g);
+  const headline = grade !== null ? `${grade.toFixed(1)} · ${bandOf(grade)}` : "Not graded";
+  const marks = g.snaps.map((x) => SHARE_MARKS[mark(x.grade.play)]).join("");
   const bookName = PLAYBOOKS[g.options.playbook] ? ` · ${PLAYBOOKS[g.options.playbook].displayName}` : "";
   const comp = tendencies.report(g);
-  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating${comp.share ? `\n${comp.share}` : ""}`;
-  const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: `${x.grade.total}` }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
+  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}\n${marks}\n${grade !== null ? `Grade ${grade.toFixed(1)} · ` : ""}${rating.toFixed(1)} rating${comp.share ? `\n${comp.share}` : ""}`;
+  const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(
       "div",

@@ -1,5 +1,5 @@
 import { successYards } from "./field.js";
-import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook } from "./engine.js";
+import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -158,7 +158,14 @@ export function analyzeSnap(setup, opts = {}) {
           command(s, { type: "throw", id: rd.id, throwType: type });
           thrown = true;
         }
+        const inAir = s.phase === "air";
         step(s);
+        // Where the ball was put and how tight it was there when it came
+        // down: the same on every variant (the dice only move the ball).
+        if (v === 0 && inAir && s.phase !== "air" && s.ball && s.ball.aim) {
+          rd.air = s.ball.aim.y - s.los;
+          rd.window = windowAround(s, s.ball.aim);
+        }
       }
       const res = s.result || { kind: "none" };
       if (res.kind === "complete") {

@@ -2,23 +2,25 @@ import { CONCEPTS } from "./offense.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { clamp } from "./geom.js";
 import { successYards, GOAL_OPP } from "./field.js";
-import { rollRun } from "./run-game.js";
-import { createRng } from "./rng.js";
+import { windowAround } from "./engine.js";
 
 
-// Grade a finished snap out of 200: outcome 100, decision 50, timing 30,
-// placement 20. A pick is -40 and nothing else counts.
+// Grade a finished snap the way a film grader does: one grade for the
+// quarterback's own play, from -2 to +2 in half points, with 0 the play
+// expected of him. The throw is graded, not what happened after it: a
+// dropped ball keeps its grade and a dropped pick is still a danger play.
+// `play` is null on a called handoff (nothing of his to grade).
 export function gradeSnap(state) {
   const r = state.result;
   const family = COVERAGES[state.coverageKey].family;
   const concept = CONCEPTS[state.concept];
   const ti = state.throwInfo;
   const notes = [];
-  const parts = { outcome: 0, decision: 0, timing: 0, placement: 0, presnap: 0 };
-  let label = "";
-  // Set when the right read on time is graded as the read, not the dice
-  // (gradeAsRead): { result: the real { kind, why, yards }, yards: the yards
-  // it was graded as }.
+  // What the grade is built from (see playGrade). presnap: +1 when a call at
+  // the line beat the look, -1 when he missed one he needed.
+  const checks = { decision: null, timing: null, lateBy: 0, accuracy: null, presnap: 0 };
+  // Set when the right read on time is graded as the read, not the dice:
+  // { result: the real { kind, why, yards } }.
   let gradedAsRead = null;
   // The simulated answer applies only if the play wasn't changed at the line.
   // Called motions and shifts are part of the play; the answer key ran them too.
@@ -44,6 +46,7 @@ export function gradeSnap(state) {
     best = bestPlayer ? { id: bestPlayer.id, label: bestPlayer.label, route: bestPlayer.route ? bestPlayer.route.name : bestPlayer.routeKey } : null;
   }
   const oracleRead = an && ti ? an.reads.find((r) => r.id === ti.targetId) : null;
+  const done = (label, extra = {}) => finish(playGrade(state, checks, { an, oracleRead, ...extra }), label, notes, checks, best, state, gradedAsRead, an && an.reads.length ? readWorth(state, an.reads[0]).value : null);
 
   // Pre-snap: did they get to the right play?
   // The tape says what the code meant; at the line he only said the word.
@@ -51,31 +54,28 @@ export function gradeSnap(state) {
   if ((state.killed || state.audibled) && r.kind !== "int" && r.kind !== "sack") {
     const fits = (c) => (c.beats || "").toLowerCase().includes(FAMILY_NAMES[family].toLowerCase()) || ((c.beats || "").toLowerCase().includes("man") && (family === "C0" || family === "C1"));
     if (fits(concept)) {
-      parts.presnap += 10;
+      checks.presnap = 1;
       notes.push(`${state.audibled ? "Audible" : "Kill call"} paid off: ${concept.name} beats ${FAMILY_NAMES[family]}.`);
     }
   }
 
-  if (state.protectionReview) parts.presnap += kc && an ? keyCallPoints(state, kc, best, protectionNotes(state, notes), notes) : protectionNotes(state, notes);
+  if (state.protectionReview) {
+    const call = kc && an ? keyCallPoints(state, kc, best, protectionNotes(state, notes), notes) : protectionNotes(state, notes);
+    if (call) checks.presnap = call;
+  }
 
   if (state.drop.boot && state.containId) notes.push("The end stayed home on the boot. When contain is waiting, set your feet early or throw the flat before he closes.");
-  if (state.recallClean) {
-    parts.presnap += 5;
-    notes.push("Relayed the call word for word.");
-  }
+  if (state.recallClean) notes.push("Relayed the call word for word.");
   if (state.busted) notes.push(`Busted assignment: ${state.byId[state.busted].label} ran the wrong route (${state.bustWhy || "the call didn't get through"}).`);
   if (state.headsetCut) notes.push("The radio cut out at 15: no protection call, no kill.");
   if (state.maxProtect) {
     const call = COVERAGES[state.coverageKey];
-    if (call.pressure) {
-      parts.presnap += 10;
-      notes.push("Max protect against a real blitz: everyone picked up.");
-    } else if (call.fake && !(kc && kc.protection === "max")) {
-      parts.presnap -= 10;
-      notes.push("Max protect against a sim pressure: they dropped out and you had two fewer receivers.");
-    }
+    if (call.pressure) notes.push("Max protect against a real blitz: everyone picked up.");
+    else if (call.fake && !(kc && kc.protection === "max")) notes.push("Max protect against a sim pressure: they dropped out and you had two fewer receivers.");
   }
 
+  // The read at the mesh or the meshless option: right or wrong.
+  let optionRead = null;
   if (state.drop.rpo && !state.drop.run) {
     const conflict = state.conflictId ? state.byId[state.conflictId] : null;
     const who = conflict ? `the ${conflict.label}` : "the conflict defender";
@@ -84,19 +84,22 @@ export function gradeSnap(state) {
     // The shovel option reads the end: chasing the back, or sitting.
     const shovel = !!state.drop.shovel;
     if (state.rpoBite && threw) {
-      parts.presnap += 15;
+      optionRead = "right";
       notes.push(shovel ? `Right read on the shovel: ${who} chased the back, so you flipped it inside him.` : `Right read on the RPO: ${who} stepped up for the run, so you threw behind him.`);
     } else if (!state.rpoBite && state.rpoGave) {
-      parts.presnap += 15;
+      optionRead = "right";
       notes.push(shovel ? `Right read on the shovel: ${who} sat, so you gave it.` : `Right read on the RPO: ${who} dropped, so you gave it.`);
-    } else if (state.rpoBite && state.rpoGave) notes.push(shovel ? `${Who} chased the back. The shovel was open inside him.` : `${Who} triggered on the run. The glance was open behind him.`);
-    else if (!state.rpoBite && threw) notes.push(shovel ? `${Who} sat waiting for the shovel. Give it when he does.` : `${Who} dropped into the throw. Give the ball when he sits.`);
+    } else if (state.rpoBite && state.rpoGave) {
+      optionRead = "wrong";
+      notes.push(shovel ? `${Who} chased the back. The shovel was open inside him.` : `${Who} triggered on the run. The glance was open behind him.`);
+    } else if (!state.rpoBite && threw) {
+      optionRead = "wrong";
+      notes.push(shovel ? `${Who} sat waiting for the shovel. Give it when he does.` : `${Who} dropped into the throw. Give the ball when he sits.`);
+    }
   }
   if (state.drop.option) {
     const end = state.conflictId ? state.byId[state.conflictId] : null;
-    const right = (state.endCrash && state.optionKeep) || (!state.endCrash && !state.optionKeep);
-    parts.decision = right ? 50 : 10;
-    if (right) parts.presnap += 15;
+    optionRead = (state.endCrash && state.optionKeep) || (!state.endCrash && !state.optionKeep) ? "right" : "wrong";
     notes.push(
       state.endCrash
         ? state.optionKeep
@@ -107,69 +110,62 @@ export function gradeSnap(state) {
           : `Right read: the ${end ? end.label : "end"} sat, so you gave it.`
     );
     if (r.kind === "scramble") {
-      parts.outcome = clamp(Math.round(20 + r.yards * 4 + (r.yards >= state.togo ? 25 : 0)), -10, 100);
-      parts.timing = 30;
       notes.unshift(r.td ? "QB keep for a touchdown!" : `QB keep for ${Math.round(r.yards)}.`);
-      return finish(parts.outcome + parts.decision + parts.timing + parts.presnap, r.td ? "Touchdown" : "Keep", notes, parts, best, state);
+      return done(r.td ? "Touchdown" : "Keep", { kind: "keep", optionRead });
     }
   }
   if (r.kind === "run") {
-    const runOutcome = (y) => clamp(Math.round(20 + y * 4 + (y >= state.togo ? 25 : 0)), -10, 100);
-    parts.outcome = runOutcome(r.yards);
-    if (!state.drop.option) parts.decision = state.drop.run || !state.rpoBite ? 50 : 10;
-    parts.timing = 30;
     notes.unshift(r.note);
     // A give that is the right read: the run's roll can't cost the grade.
-    const rightGive = state.drop.rpo && !state.drop.run && !state.rpoBite && state.rpoGave && state.run;
-    if (rightGive) {
-      const expected = runOutcome(expectedRunYards(state));
-      if (expected > parts.outcome) {
-        parts.outcome = expected;
-        notes.splice(1, 0, "Right read. Graded as the read, not the roll.");
-        gradedAsRead = { result: { kind: r.kind, why: null, yards: r.yards }, yards: Math.round(expectedRunYards(state) * 10) / 10 };
-      }
+    if (optionRead === "right" && state.run) {
+      notes.splice(1, 0, "Right read. Graded as the read, not the roll.");
+      gradedAsRead = { result: { kind: r.kind, why: null, yards: r.yards } };
     }
     const box = state.box;
     if (box) notes.push(`${box.inBox} in the box against ${box.blockers} blockers.`);
-    return finish(parts.outcome + parts.decision + parts.timing + parts.presnap, r.td ? "Touchdown" : "Handoff", notes, parts, best, state, gradedAsRead);
+    return done(r.td ? "Touchdown" : "Handoff", { kind: optionRead ? "give" : "handoff", optionRead });
   }
   // The only flag in the game: the QB let the play clock run out.
   if (r.kind === "delay") {
-    return finish(-10, "Flag", [r.note], parts, best, state);
-  }
-  if (r.kind === "int") {
-    notes.unshift(intNote(state));
-    return finish(-40, "Pick", notes, { outcome: -40, decision: 0, timing: 0, placement: 0, presnap: 0 }, best, state);
+    notes.unshift(r.note);
+    return done("Flag", { kind: "delay" });
   }
   if (r.kind === "sack") {
-    label = r.fumble ? "Strip sack" : "Sack";
-    parts.outcome = r.turnover ? -40 : -20;
     notes.unshift(sackNote(state));
     if (state.setup.scramble) notes.push(pocketNote(state));
     if (state.hotFree && !ti) notes.push("A rusher came free: that one is yours. Throw hot to the flame route.");
     if (state.down === 3) notes.push("Live for the next down: on 3rd down a throwaway keeps field-goal range; a sack can lose it.");
-    return finish(parts.outcome + parts.presnap, label, notes, parts, best, state);
+    return done(r.fumble ? "Strip sack" : "Sack", { kind: "sack" });
   }
 
-  // Timing: on the beat, or early (anticipation), is full marks.
   const offSchedule = state.setup.scramble && state.scramble && !state.optionKeep;
-  if (offSchedule && ti && !ti.throwaway) {
+  if (r.kind === "scramble") {
+    notes.unshift(r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
+    if (offSchedule) notes.push(scrambleNote(state));
+    return done("Scramble", { kind: "scramble", offSchedule });
+  }
+  if (ti && ti.throwaway) {
+    notes.unshift(state.pressure.level === "clean" ? "Threw it away with time. Was there really nothing?" : "Smart throwaway. Live for the next down.");
+    return done("Throwaway", { kind: "away" });
+  }
+
+  // A throw. Timing: on the beat, or early (anticipation), is on time.
+  if (offSchedule && ti) {
     // Out of the pocket there is no beat to be on: the play is off schedule.
-    parts.timing = 20;
+    checks.timing = "on";
     notes.push(scrambleNote(state));
-  } else if (ti && ti.throwaway) {
-    parts.timing = 20;
   } else if (ti && oracleRead) {
     const w = state.knobs.rhythmWidth;
     const d = (ti.commandT ?? ti.t) - oracleRead.idealT;
     if (d >= -0.4 && d <= w) {
-      parts.timing = 30;
+      checks.timing = "on";
       if (d < -0.12) notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
     } else if (d < -0.4) {
-      parts.timing = Math.round(clamp(30 - (-0.4 - d) * 40, 8, 30));
+      checks.timing = "early";
       notes.push(`Early: the window opened at ${oracleRead.idealT.toFixed(2)} s.`);
     } else {
-      parts.timing = Math.round(clamp(30 - (d - w) * 45, 0, 30));
+      checks.timing = "late";
+      checks.lateBy = d - w;
       notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and you let it go at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
     }
   } else if (ti) {
@@ -177,146 +173,278 @@ export function gradeSnap(state) {
     const d = ti.beatDelta;
     const lateBy = ti.t - state.lastBeat;
     if (d < -w && ti.t < state.beats[0] - w) {
-      parts.timing = 18;
+      checks.timing = "early";
       notes.push("Threw before the top of the drop. Fast is good; off-platform costs accuracy.");
-    } else if (Math.abs(d) <= w || (d < 0 && ti.t <= state.lastBeat)) {
-      parts.timing = 30;
-    } else if (lateBy > 0) {
-      parts.timing = Math.round(clamp(30 - (lateBy - w) * 45, 0, 30));
-      if (parts.timing < 20) notes.push(`Late on the beat: released at ${ti.t.toFixed(2)} s, ${lateBy.toFixed(2)} s after the last hitch. Let your feet tell you when.`);
-    } else parts.timing = 26;
+    } else if (Math.abs(d) <= w || (d < 0 && ti.t <= state.lastBeat) || lateBy <= w) checks.timing = "on";
+    else {
+      checks.timing = "late";
+      checks.lateBy = lateBy - w;
+      if (checks.lateBy > LATE) notes.push(`Late on the beat: released at ${ti.t.toFixed(2)} s, ${lateBy.toFixed(2)} s after the last hitch. Let your feet tell you when.`);
+    }
   }
 
-  // Decision: how open was the man you chose compared to the best you had?
-  if (ti && ti.readSnapshot && !ti.throwaway) {
+  // Decision: the read he chose against the key's answer.
+  if (ti && ti.readSnapshot) {
     const snap = ti.readSnapshot;
     const tgt = snap.find((s) => s.id === ti.targetId);
     const top = snap.reduce((m, s) => (s.open > m.open ? s : m), { open: 0 });
     const tOpen = tgt ? tgt.open : 0;
-    let dec = 50 * clamp(tOpen / Math.max(0.45, top.open), 0, 1);
-    if (best && ti.targetId === best.id) dec = Math.max(dec, 42);
     if (oracleRead) {
-      const bv = Math.max(0.05, an.reads[0].value);
-      const ratio = clamp(oracleRead.value / bv, 0, 1);
-      dec = { B: 50, A: 30 + 20 * ratio, C: 25 * ratio * ratio, T: 0 }[oracleRead.grade];
+      checks.decision = { B: "right", A: "sound", C: "worse", T: "trap" }[oracleRead.grade];
       if (oracleRead.grade === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");
-    }
+    } else if ((best && ti.targetId === best.id) || (tOpen >= top.open && tOpen >= 0.45)) checks.decision = "right";
+    else checks.decision = tOpen >= Math.min(0.45, top.open) || top.open - tOpen <= 0.35 ? "sound" : "worse";
     // Against pressure, the designated hot throw is always a sound decision.
     const hotVsPressure = ti.targetId === state.hotId && (COVERAGES[state.coverageKey].pressure || (state.protection && state.protection.free.length));
     if (hotVsPressure) {
-      dec = Math.max(dec, 38);
+      if (checks.decision === "worse" || checks.decision === "trap") checks.decision = "sound";
       notes.push("Hot throw against pressure: that's the answer when they bring one more than you can block.");
     }
-    parts.decision = Math.round(dec);
-    // One verdict: only point at another man if your throw wasn't a good one.
-    const goodChoice = oracleRead ? oracleRead.grade === "B" || oracleRead.grade === "A" : dec >= 35;
-    if (!goodChoice && tgt && top.id !== tgt.id && top.open - tOpen > 0.35 && !(an && an.reads.length)) notes.push(`${state.byId[top.id].label} was the open man at release.`);
-  } else if (ti && ti.throwaway) {
-    parts.decision = state.pressure.level === "clean" ? 15 : 35;
+    if (checks.decision === "worse" && tgt && top.id !== tgt.id && top.open - tOpen > 0.35 && !(an && an.reads.length)) notes.push(`${state.byId[top.id].label} was the open man at release.`);
   }
+  // With a key, its answer decides; the mesh read only grades an unkeyed throw.
+  if (optionRead === "wrong" && !oracleRead) checks.decision = checks.decision === "trap" ? "trap" : "worse";
 
   // Playbook signatures.
   const bk = state.book;
-  if (bk && ti && !ti.throwaway) {
-    if (bk.mechanics.includes("timingPurity") && parts.timing >= 30 && Math.abs(ti.beatDelta ?? 9) <= state.knobs.rhythmWidth) {
-      parts.presnap += 10;
-      notes.push("Rhythm: on the beat, the way this offense is built.");
-    }
-    if (bk.mechanics.includes("betterAnswer") && state.concept === "daggerStick" && state.byRole.b1 && ti.targetId === state.byRole.b1.id && parts.decision >= 42 && r.kind === "complete") {
-      parts.presnap += 20;
+  if (bk && ti) {
+    if (bk.mechanics.includes("timingPurity") && checks.timing === "on" && Math.abs(ti.beatDelta ?? 9) <= state.knobs.rhythmWidth) notes.push("Rhythm: on the beat, the way this offense is built.");
+    if (bk.mechanics.includes("betterAnswer") && state.concept === "daggerStick" && state.byRole.b1 && ti.targetId === state.byRole.b1.id && (checks.decision === "right" || checks.decision === "sound")) {
+      checks.presnap = Math.max(checks.presnap, 1);
       notes.push("Better answer: you reset past the stick to the dagger behind it.");
     }
   }
 
-  if (state.ball && state.ball.windDrift > 1.5 && !(ti && ti.throwaway)) notes.push(`The wind moved it ${state.ball.windDrift.toFixed(1)} yards. Aim into it, and use a lower ball.`);
-  // Placement from the catch point.
-  const ci = state.catchInfo;
-  if (ci && ti && !ti.throwaway) {
-    if (r.kind === "complete") parts.placement = Math.round(20 * clamp((ci.sep + 0.5) / 2.8, 0.2, 1));
-    else if (ci.kind === "incomplete" && ci.why === "dropped") parts.placement = 14;
-    else if (ci.kind === "incomplete" && ci.why === "contested") parts.placement = 6;
-    else if (ci.kind === "incomplete" && ci.why === "off target") parts.placement = 4;
+  if (state.ball && state.ball.windDrift > 1.5) notes.push(`The wind moved it ${state.ball.windDrift.toFixed(1)} yards. Aim into it, and use a lower ball.`);
+
+  // Accuracy: a miss is his only when his own error (pressure he could have
+  // fixed, feet, eyes) moved it. Keyed throws ignore it (throwGrade).
+  const onTime = onTimeAnswer(state, an, ti);
+  const own = ownError(state);
+  const missed = (r.kind === "incomplete" && MISSES.has(r.why)) || (r.kind === "int" && state.catchInfo && state.catchInfo.kind === "int" && own);
+  checks.accuracy = missed && own ? "miss" : "on";
+
+  if (r.kind === "int") {
+    notes.unshift(intNote(state));
+    return done("Pick", { kind: "throw", onTime, optionRead, offSchedule });
   }
-
-  // The right read thrown on time: graded as the read (Josh's rule). Not
-  // completed, it scores what it earns completed, from the key's average
-  // catch; completed, it never scores less than that.
-  const onTime = r.kind === "complete" || r.kind === "incomplete" ? onTimeAnswer(state, an, ti) : null;
-  const asRead = onTime ? readGrade(state, onTime, ti, parts) : null;
-
   if (r.kind === "complete") {
     const y = r.yards;
-    const c = completionOutcome(state, y, !!r.td);
-    if (c.shortOnLateDown) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down. Throw it past the line to gain.`);
-    parts.outcome = c.outcome;
-    const air = state.catchPoint ? state.catchPoint.y - state.los : 0;
-    label = completionLabel(parts, c, air);
+    if (!r.td && y < state.togo && state.down >= 3 && !onTime) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down. Throw it past the line to gain.`);
     if (r.td) notes.unshift("Touchdown!");
-    else if (c.conv) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
-    else if (c.onSchedule) notes.unshift(`On schedule: +${y.toFixed(0)} on ${state.down === 1 ? "1st" : "2nd"} and ${Math.round(state.togo)}.`);
+    else if (y >= state.togo) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
+    else if (state.down <= 2 && y >= successYards(state)) notes.unshift(`On schedule: +${y.toFixed(0)} on ${state.down === 1 ? "1st" : "2nd"} and ${Math.round(state.togo)}.`);
     else notes.unshift(`Gain of ${y.toFixed(0)}.`);
-    if (asRead && asRead.outcome + asRead.placement > parts.outcome + parts.placement) {
-      parts.outcome = asRead.outcome;
-      parts.placement = asRead.placement;
-      label = asRead.label;
-      notes.splice(1, 0, "Right read, on time. Graded as the read.");
-      gradedAsRead = { result: { kind: r.kind, why: null, yards: r.yards }, yards: asRead.yards };
-    }
-    const total = parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap;
-    return finish(total, label, notes, parts, best, state, gradedAsRead);
+    return done(null, { kind: "throw", onTime, optionRead, offSchedule });
   }
-  if (asRead) {
-    // Not completed, for any reason: the play shows it, the grade is the read's.
-    parts.outcome = asRead.outcome;
-    parts.placement = asRead.placement;
+  // Not completed. The right read on time keeps its grade; the card says so.
+  if (onTime) {
     notes.unshift(`Right read, on time. ${READ_RESULT[r.why] || "Incomplete"}. Graded as the read.`);
-    gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards }, yards: asRead.yards };
-    return finish(parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap, asRead.label, notes, parts, best, state, gradedAsRead);
-  }
-  if (r.kind === "scramble") {
-    parts.outcome = clamp(Math.round(20 + r.yards * 3 + (r.yards >= state.togo ? 25 : 0)), -10, 90);
-    notes.unshift(r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
-    if (offSchedule) {
-      // Was leaving the pocket the right call?
-      parts.decision = leftUnderPressure(state) ? 40 : 10;
-      notes.push(scrambleNote(state));
-      return finish(parts.outcome + parts.presnap + parts.decision, "Scramble", notes, parts, best, state);
+    gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };
+  } else notes.unshift(incNote(r));
+  return done(null, { kind: "throw", onTime, optionRead, offSchedule });
+}
+
+// Released this long past the window's end, the throw is late enough to
+// grade down. Inside it, a hair late is still the expected play.
+const LATE = 0.3;
+const LATE_DANGER = 0.8;
+
+// Incompletions that are the thrower's miss, not the receiver's or the defender's.
+const MISSES = new Set(["off target", "overthrown", "uncatchable", "out of bounds"]);
+
+// Air yards that make a throw a big-time throw, and a bigger one.
+const DEEP = 18;
+// A deep ball needs this much room to count: closer, it's thrown into the defender.
+const OPEN_DEEP = 0.6;
+const VERY_DEEP = 30;
+
+// A window this tight (yards from the nearest defender to where the ball was
+// put, but not closer than OPEN_DEEP, which is thrown into him), or a throw
+// made under pressure (unkeyed throws only), earns half a point more when it's
+// thrown on time and accurately at least this far downfield.
+const TIGHT = 1.3;
+const TIGHT_AIR = 8;
+
+// The play grade, from -2 to +2 in half points, with the reason for it.
+// Returns { value, why, kind } (value null on a called handoff).
+function playGrade(state, checks, ctx) {
+  const r = state.result;
+  const ti = state.throwInfo;
+  const out = (value, why) => ({ value: value === null ? null : clamp(Math.round(value * 2) / 2, -2, 2), why, kind: ctx.kind });
+  const presnapPlus = checks.presnap > 0 ? 0.5 : 0;
+  const lift = (v, why) => (presnapPlus && v >= 0 && v < 2 ? out(v + presnapPlus, `${why} And the call at the line beat the look.`) : out(v, why));
+  switch (ctx.kind) {
+    case "handoff":
+      return out(null, "A called run: nothing of the quarterback's to grade.");
+    case "delay":
+      return out(-0.5, "Delay of game: the clock is his.");
+    case "give":
+    case "keep": {
+      if (ctx.optionRead === "wrong") return out(-0.5, "The wrong read at the mesh.");
+      if (ctx.kind === "keep" && r.yards >= state.togo) return lift(0.5, "The right read, and he kept it for the first down.");
+      return lift(0, "The right read at the mesh: the expected play.");
     }
-    return finish(parts.outcome + parts.presnap + parts.decision * 0.3, "Scramble", notes, parts, best, state);
+    case "sack":
+      return sackGrade(state, checks, ctx);
+    case "scramble": {
+      if (ctx.offSchedule && !leftUnderPressure(state)) return out(-0.5, "Left a clean pocket with the play still on.");
+      if (r.td && r.yards >= 10) return out(1, "Made a play with his legs: a touchdown run.");
+      if (r.yards >= state.togo) return out(0.5, "Made a play with his legs: the first down.");
+      return out(0, "A scramble: the expected play.");
+    }
+    case "away": {
+      const answer = ctx.an && ctx.an.reads[0];
+      if (ti.pressure === "clean" && answer && answer.value >= 0.25) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
+      return out(0, "Threw it away under pressure: the expected play.");
+    }
+    default:
+      return throwGrade(state, checks, ctx, out, lift);
   }
-  // Incomplete
-  if (ti && ti.throwaway) {
-    parts.outcome = 15;
-    label = "Throwaway";
-    notes.unshift(state.pressure.level === "clean" ? "Threw it away with time. Was there really nothing?" : "Smart throwaway. Live for the next down.");
-  } else {
-    parts.outcome = 0;
-    label = r.savedPick ? "Right read" : r.why === "broken up" ? "Into leverage" : r.why === "dropped" ? "Drop" : r.why === "off target" ? "Off target" : r.why === "contested" ? "Contested" : r.why === "tipped" || r.why === "batted at the line" ? "Tipped" : "Incomplete";
-    notes.unshift(incNote(r));
-  }
-  return finish(parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap, label, notes, parts, best, state);
 }
 
-// A completion's outcome points for a gain of `y`.
-function completionOutcome(state, y, td) {
-  let o = clamp(30 + y * 3, 5, 90);
-  const conv = y >= state.togo;
-  // Short of the sticks on first or second down, a gain that keeps the
-  // offense on schedule is a good play too.
-  const onSchedule = !conv && state.down <= 2 && y >= successYards(state);
-  if (conv) o = clamp(o + 25, 0, 100);
-  else if (onSchedule) o = clamp(o + 15, 0, 100);
-  if (td) o = 100;
-  const shortOnLateDown = !conv && !td && state.down >= 3;
-  if (shortOnLateDown) o = Math.min(o, 25);
-  return { outcome: Math.round(o), conv, onSchedule, td, shortOnLateDown };
+function throwGrade(state, checks, ctx, out, lift) {
+  const rd = ctx.oracleRead;
+  if (!rd || ctx.offSchedule) return unkeyedThrow(state, checks, ctx, out, lift);
+  // A keyed read is graded from what the key knows about it at its moment,
+  // never from the dice: the answer is worth what its throw is worth, and no
+  // other read is worth more. He controls the decision and the timing, not
+  // the ball, so where it lands never moves the grade: only a late release
+  // or a missed call at the line does.
+  const answer = ctx.an.reads[0];
+  const top = readWorth(state, answer);
+  const isAnswer = rd.id === answer.id;
+  let g;
+  let why;
+  if (isAnswer) [g, why] = [top.value, top.why];
+  else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
+  else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
+  else if (rd.grade === "C") [g, why] = [-0.5, `${state.byId[answer.id].label} was the better read.`];
+  else {
+    const own = readWorth(state, rd);
+    [g, why] = own.value > top.value ? [top.value, `A sound read, worth no more than the answer's ${signed(top.value)}.`] : [own.value, `A sound read. ${own.why}`];
+  }
+  const wrong = [];
+  if (checks.timing === "late" && checks.lateBy > LATE) wrong.push(["late", checks.lateBy > LATE_DANGER ? 1 : 0.5]);
+  // A call the key needs is part of the answer, missed even if the pocket held.
+  if (checks.presnap < 0 && (ctx.an.calls || state.pressure.level !== "clean" || state.throwInfo.hit)) wrong.push(["missed the call at the line", 0.5]);
+  if (wrong.length) {
+    const v = Math.min(g, 0) - wrong.reduce((s, [, d]) => s + d, 0);
+    const list = wrong.map(([w]) => w).join(", ");
+    return out(v, `${list.charAt(0).toUpperCase()}${list.slice(1)}.${v <= -1 ? " A danger play." : ""}${g < 0 ? ` ${why}` : ""}`);
+  }
+  // The key's calls at the line are part of its answer: made, they earn
+  // nothing extra (missed, they cost above).
+  return out(g, why);
 }
 
-function completionLabel(parts, c, air) {
-  const sharp = parts.placement >= 16 && parts.timing >= 26 && parts.decision >= 40;
-  if (sharp && (c.conv || c.td) && air >= 10) return "Dime";
-  if (sharp && (c.conv || c.td || c.onSchedule)) return "Laser";
-  return parts.placement >= 11 ? "Catchable" : "Contested";
+// What a keyed read is worth thrown at its moment, from the key's own throw:
+// how far it goes in the air and how tight the window was where it came down.
+export function readWorth(state, rd) {
+  const air = Math.max(0, rd.air ?? 0);
+  const room = rd.window ?? 9;
+  const goal = state.los + air >= GOAL_OPP;
+  const y = Math.round(air);
+  let value = 0;
+  let why = air >= 5 ? `${y} yards in the air, short of the sticks: the expected play.` : "Underneath: the expected play.";
+  if (air >= VERY_DEEP && room >= OPEN_DEEP) [value, why] = [1.5, `A dime: ${y} yards in the air.`];
+  else if (air >= DEEP && room >= OPEN_DEEP) [value, why] = [1, `A dime: ${y} yards in the air.`];
+  else if ((air >= state.togo || goal) && air >= 5) [value, why] = [0.5, `Through the sticks in the air: ${y} yards.`];
+  if (air >= TIGHT_AIR && room <= TIGHT && room >= OPEN_DEEP) {
+    value += 0.5;
+    why = `${why.replace(/[:,] (short of the sticks: )?the expected play\.$/, ".")} Into a ${room.toFixed(1)}-yard window.`;
+  }
+  return { value: Math.min(2, value), why };
+}
+
+const pct = (v) => `${Math.round(v * 100)}%`;
+const signed = (v) => (v > 0 ? `+${v.toFixed(1)}` : v.toFixed(1));
+
+// A throw with no key (the play was changed at the line, or he left the
+// pocket): graded from the field at release and where he put it.
+function unkeyedThrow(state, checks, ctx, out, lift) {
+  const r = state.result;
+  const ti = state.throwInfo;
+  const late = checks.timing === "late" && checks.lateBy > LATE;
+  const wrong = [];
+  let g = 0;
+  if (checks.decision === "trap") {
+    g -= 1;
+    wrong.push("threw into the trap");
+  } else if (checks.decision === "worse") {
+    g -= 0.5;
+    wrong.push(ctx.optionRead === "wrong" ? "the wrong read" : "a better read was there");
+  }
+  if (late) {
+    g -= 0.5;
+    wrong.push("late");
+  }
+  if (checks.accuracy === "miss") {
+    g -= 0.5;
+    wrong.push("off the mark");
+  }
+  if (checks.presnap < 0 && (state.pressure.level !== "clean" || ti.hit)) {
+    g -= 0.5;
+    wrong.push("missed the call at the line");
+  }
+  const list = (xs) => xs.join(", ").replace(/^./, (c) => c.toUpperCase());
+  // A ball put where a defender can take it is a danger play however it ends.
+  const ci = state.catchInfo;
+  const intoDefender = r.kind === "int" || (!ctx.onTime && r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped") && (g < 0 || late));
+  if (intoDefender && !ctx.onTime) {
+    const v = Math.min(g - 0.5, -1);
+    return out(v, `${list(wrong.length ? wrong : ["into a defender"])}: ${r.kind === "int" ? "picked" : "a defender got to it"}. A danger play.`);
+  }
+  if (g < 0) return out(g, `${list(wrong)}.`);
+  if (checks.decision !== "right" && checks.decision !== "sound") return out(0, "The expected play.");
+
+  // On time, the right read, on the money: how much more than expected?
+  const b = state.ball;
+  const at = b && b.aim ? b.aim : state.catchPoint;
+  const air = at ? Math.max(0, at.y - state.los) : 0;
+  const goal = at ? at.y >= GOAL_OPP : false;
+  const room = windowAt(state, ci);
+  const pressured = ti.pressure !== "clean" || !!ti.hit;
+  let v = 0;
+  let why = air >= 5 ? `${Math.round(air)} yards in the air, on time.` : "On time and on the money.";
+  if (air >= VERY_DEEP && room >= OPEN_DEEP) [v, why] = [1.5, `A dime: ${Math.round(air)} yards in the air, on time and on the money.`];
+  else if (air >= DEEP && room >= OPEN_DEEP) [v, why] = [1, `A dime: ${Math.round(air)} yards in the air, on time and on the money.`];
+  else if ((air >= state.togo || goal) && air >= 5) [v, why] = [0.5, `Through the sticks in the air: ${Math.round(air)} yards, on time and on the money.`];
+  else why = air >= 5 ? `${Math.round(air)} yards in the air, on time: the expected play.` : "Underneath, on time: the expected play.";
+  if (air >= TIGHT_AIR && ((room <= TIGHT && room >= OPEN_DEEP) || pressured)) {
+    v += 0.5;
+    why = `${why.replace(/:? the expected play\.$/, ".")} ${room <= TIGHT && room >= OPEN_DEEP ? `Into a ${room.toFixed(1)}-yard window.` : "With the rush on him."}`;
+  }
+  return lift(v, why);
+}
+
+// The yards between the ball and the nearest coverage defender where he put
+// it (where it landed, when his own error moved it).
+function windowAt(state, ci) {
+  const b = state.ball;
+  if (ownError(state) && ci && ci.sep !== undefined) return ci.sep;
+  if (b && b.aim) return windowAround(state, b.aim);
+  return ci && ci.sep !== undefined ? ci.sep : 9;
+}
+
+// A sack is his when he held the ball past the answer, left a free rusher
+// unanswered, or missed the call that would have blocked him. A strip of a
+// ball he held too long is a danger play; the rest are 0.
+function sackGrade(state, checks, ctx) {
+  const r = state.result;
+  const out = (value, why) => ({ value, why, kind: "sack" });
+  const answer = ctx.an && ctx.an.reads[0];
+  const queued = !!state.throwQueue;
+  const heldPast = answer && answer.value >= 0.25 && r.t > answer.idealT + state.knobs.rhythmWidth + 0.5 && !queued;
+  const heldLong = !answer && r.t > state.lastBeat + 0.6 && !queued;
+  if (heldPast || heldLong) {
+    const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the answer at ${answer.idealT.toFixed(2)} s.` : "Held it past the last hitch.";
+    if (r.fumble) return out(-1.5, `${why} And the ball came out. A danger play.`);
+    return out(heldPast ? -1 : -0.5, why);
+  }
+  if (state.hotFree && !state.throwInfo && !queued) return out(-0.5, "A rusher came free and the hot throw was there.");
+  if (checks.presnap < 0) return out(-0.5, "The call at the line would have picked him up.");
+  return out(0, "Not his: the ball was coming out on time.");
 }
 
 // The key's answer, released inside its on-time window: the window that
@@ -330,54 +458,70 @@ function onTimeAnswer(state, an, ti) {
 }
 
 // What a throw's error owes to the player: he could have called protection,
-// set his feet, stayed in the pocket or looked at him. Placement keeps that
-// part; the rest of the error is the dice.
+// set his feet, stayed in the pocket or looked at him. The rest is the dice.
 const PLAYER_ERROR = new Set(["pressure", "hit as he threw", "feet not set", "resetting feet", "throwing across his body", "throwing on the run", "eyes not on the target"]);
 
-// The read's grade: the throw completed for the key's average catch, placed
-// where he aimed it (or where it landed, when his own error moved it).
-function readGrade(state, rd, ti, parts) {
-  const yards = Math.max(0, rd.comp > 0 ? rd.ypa / rd.comp : rd.ypa);
-  const td = state.los + yards >= GOAL_OPP;
-  const c = completionOutcome(state, td ? GOAL_OPP - state.los : yards, td);
+function ownError(state) {
   const b = state.ball;
-  const own = !!(b && b.error && b.error.parts.some((p) => PLAYER_ERROR.has(p.label)));
-  const ci = state.catchInfo;
-  let sep;
-  if (own && ci) sep = ci.sep;
-  else if (b && b.aim) {
-    let dd = Infinity;
-    for (const d of state.defense) if (!d.rush || d.rush.phase === "dropped") dd = Math.min(dd, Math.hypot(d.x - b.aim.x, d.y - b.aim.y));
-    sep = dd;
-  } else {
-    const snap = ti.readSnapshot && ti.readSnapshot.find((x) => x.id === ti.targetId);
-    sep = snap ? snap.sep : 1;
-  }
-  const placement = Math.round(20 * clamp((sep + 0.5) / 2.8, 0.2, 1));
-  const air = b && b.aim ? b.aim.y - state.los : 0;
-  return { outcome: c.outcome, placement, label: completionLabel({ ...parts, placement }, c, air), yards: Math.round(yards * 10) / 10 };
+  return !!(b && b.error && b.error.parts.some((p) => PLAYER_ERROR.has(p.label)));
 }
 
 // How the right read's incompletion is named on the card.
 const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tipped", "batted at the line": "Batted at the line", contested: "Contested", "off target": "Off target", overthrown: "Overthrown", uncatchable: "Uncatchable", "out of bounds": "Out of bounds" };
 
-// A run's yards on average, from the run model's own dice (a fixed set of
-// draws, the same every time for the snap).
-function expectedRunYards(state) {
-  const rng = createRng(`${state.setup.seed}:expected-run`);
-  let sum = 0;
-  for (let i = 0; i < 200; i++) sum += rollRun(rng, state.run.outlook, state.los).yards;
-  return sum / 200;
+// Our names for the play grades. +1 and up is a dime; -1 and down is a
+// danger play (the ball is a turnover about half the time).
+export function tierOf(play) {
+  if (play === null || play === undefined) return "none";
+  return play >= 1 ? "dime" : play >= 0.5 ? "plus" : play >= 0 ? "even" : play > -1 ? "minus" : "danger";
+}
+// A play grade as it's shown: "+0.5", "0.0", "\u22121.0", or a dash when not graded.
+export function playText(play) {
+  return play === null || play === undefined ? "\u2013" : `${play > 0 ? "+" : play < 0 ? "\u2212" : ""}${Math.abs(play).toFixed(1)}`;
+}
+export const TIER_COLOR = { dime: "#22a862", plus: "#3b82f6", even: "#8a94a6", minus: "#c99a12", danger: "#d8443a", none: "#8a94a6" };
+export const TIER_LABEL = { dime: "Dime", plus: "Plus play", even: "Expected", minus: "Minus play", danger: "Danger play", none: "Not graded" };
+
+// The day's grade, 0-100, from the play grades: 70 for a day of nothing but
+// expected plays, 30 points for each half point the average moves, so 90+
+// (elite) takes plays above the expected on two of every three snaps. A
+// danger play keeps a day out of the 90s. Returns null with nothing graded.
+export const DAY_BASE = 70;
+export const DAY_SCALE = 30;
+export const DAY_CAP_WITH_DANGER = 89.9;
+export function dayGrade(plays) {
+  const graded = plays.filter((p) => p !== null && p !== undefined);
+  if (!graded.length) return null;
+  const mean = graded.reduce((s, p) => s + p, 0) / graded.length;
+  let v = clamp(DAY_BASE + DAY_SCALE * mean, 0, 100);
+  if (graded.some((p) => p <= -1)) v = Math.min(v, DAY_CAP_WITH_DANGER);
+  return Math.round(v * 10) / 10;
+}
+export const BANDS = [
+  [90, "Elite"],
+  [80, "High quality"],
+  [70, "Above average"],
+  [60, "Average"],
+  [50, "Below average"],
+  [0, "Poor"],
+];
+export function bandOf(grade) {
+  return grade === null ? "" : BANDS.find(([lo]) => grade >= lo)[1];
 }
 
-function finish(total, label, notes, parts, best, state, gradedAsRead = null) {
+function finish(play, label, notes, checks, best, state, gradedAsRead = null, answerWorth = null) {
   const c = CONCEPTS[state.concept];
   const call = COVERAGES[state.coverageKey];
+  const tier = tierOf(play.value);
   return {
-    total: Math.round(clamp(total, -40, 200)),
-    label,
+    play: play.value,
+    why: play.why,
+    // What the key's answer thrown in its window grades (the most any read can).
+    answerWorth,
+    tier,
+    label: label || TIER_LABEL[tier],
     notes,
-    parts,
+    checks,
     best,
     coverage: call.name,
     coverageBlurb: call.blurb,
@@ -419,10 +563,9 @@ function madeKeyCalls(state, calls) {
 }
 
 // A key that carries protection calls: the fix before the snap is part of
-// the answer. Made, they count as the protection notes say. Not made, the
-// throw still gets its read and its timing, but the pre-snap is a miss
-// whether or not the pocket happened to hold, and the grade says what the
-// calls were (unless the note about the free rusher just did).
+// the answer. Made, they count as the protection notes say. Not made, they
+// are a miss (-1), which costs the grade when the rush got to him, and the
+// notes say what the calls were (unless the note about the free rusher just did).
 function keyCallPoints(state, calls, best, points, notes) {
   if (madeKeyCalls(state, calls)) {
     // Against a real blitz the max-protect note above has already said so.
@@ -435,11 +578,12 @@ function keyCallPoints(state, calls, best, points, notes) {
     const who = best ? `${best.label} on the ${String(best.route).toLowerCase()}` : "the throw";
     notes.push(`The answer started before the snap: ${callsText(calls, state.centerCalls)}, then ${who}. Without ${calls.protection === "max" ? "it" : "that call"} the rush can get home before he comes open.`);
   }
-  return Math.min(points, -10);
+  return -1;
 }
 
 // The protectionCalls option: what the Mike and the slide did, and what
-// would have been better. Returns the pre-snap points.
+// would have been better. Returns 1 when his call picked up a rusher, -1
+// when it let one free, else 0.
 function protectionNotes(state, notes) {
   const rv = state.protectionReview;
   const name = (id) => {
@@ -454,7 +598,7 @@ function protectionNotes(state, notes) {
   if (!rv.free.length) {
     if (rv.changed && rv.centerFree.length) {
       notes.push(`Your protection call picked it up: with the center's ${calls(state.centerCalls)}, ${list(rv.centerFree)} comes free.`);
-      return 15;
+      return 1;
     }
     if (rv.blitzers.length) notes.push(`Protection held: ${rv.rushers} rushed and all ${rv.rushers} were blocked.`);
     return 0;
@@ -462,7 +606,7 @@ function protectionNotes(state, notes) {
   if (rv.best.free.length < rv.free.length) {
     const fix = rv.best.mikeId !== rv.mikeId ? `Point ${calls(rv.best)}` : `Flip the slide to ${word(rv.best.slide)}, which puts the back on his side,`;
     notes.push(`${list(rv.free)} came free. ${count}; nobody had ${many ? "them" : "him"}. ${fix} and ${rv.best.free.length ? `only ${list(rv.best.free)} comes` : "everyone is blocked"}.`);
-    return rv.changed && rv.free.length > rv.centerFree.length ? -10 : 0;
+    return rv.changed && rv.free.length > rv.centerFree.length ? -1 : 0;
   }
   notes.push(`${list(rv.free)} came free: ${rv.rushers} rushed against ${rv.blockers} blockers, and no call picks ${many ? "all of them" : "him"} up. ${many ? "Those are" : "That one is"} yours: the ball has to be out hot.`);
   return 0;

@@ -786,7 +786,7 @@ test("the daily is the same five snaps for everyone on a date", async () => {
   );
 });
 
-test("a full daily plays through and every grade is in range", async () => {
+test("a full daily plays through, every play grade is a half point from -2 to +2, and the day is 0 to 100", async () => {
   const m = await load();
   const g = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-10" });
   while (!g.over) {
@@ -794,9 +794,13 @@ test("a full daily plays through and every grade is in range", async () => {
     const s = m.game.startSnap(g, sc);
     runToEnd(m, s, 1.3);
     const entry = m.game.recordSnap(g, sc, s);
-    assert.ok(entry.grade.total >= -40 && entry.grade.total <= 200, `${entry.grade.total}`);
+    const p = entry.grade.play;
+    assert.ok(p === null || (p >= -2 && p <= 2 && Number.isInteger(p * 2)), `${p}`);
+    assert.ok(typeof entry.grade.why === "string" && entry.grade.why.length, "every grade says why");
   }
   assert.equal(g.snaps.length, 5);
+  const day = m.game.gameGrade(g);
+  assert.ok(day >= 0 && day <= 100, `${day}`);
 });
 
 test("a perfect passer rating is 158.3", async () => {
@@ -829,8 +833,8 @@ test("the zone read rewards reading the end", async () => {
         m.engine.step(s);
       }
       const g = m.grading.gradeSnap(s);
-      if (keep === s.endCrash) right += g.total;
-      else wrong += g.total;
+      if (keep === s.endCrash) right += g.play;
+      else wrong += g.play;
     }
   }
   assert.ok(right > wrong, `right reads ${right} vs wrong reads ${wrong}`);
@@ -1817,8 +1821,11 @@ test("every playbook play runs on the shared engine and speaks in its book's voi
         m.engine.step(s);
       }
       assert.equal(s.phase, "dead", `${id}/${p.name} never ended`);
-      assert.ok(m.grading.gradeSnap(s).total !== undefined);
-      if (p.type === "run") assert.equal(s.result.kind, "run", `${id}/${p.name} is a called run`);
+      const g = m.grading.gradeSnap(s);
+      if (p.type === "run") {
+        assert.equal(s.result.kind, "run", `${id}/${p.name} is a called run`);
+        if (s.drop.run && !s.drop.rpo && !s.drop.option) assert.equal(g.play, null, `${id}/${p.name}: a handoff has nothing of his to grade`);
+      } else assert.ok(g.play !== undefined && g.play !== null);
     }
   }
 });
@@ -1915,8 +1922,7 @@ test("no flags but delay of game, and no result or grade is ever NaN", async () 
           assert.ok(allowed.has(s.result.kind), `${label}: ${s.result.kind}`);
           assert.ok(finite(s.result.yards), `${label}: yards ${s.result.yards}`);
           const g = m.grading.gradeSnap(s);
-          assert.ok(finite(g.total), `${label}: grade ${g.total}`);
-          for (const [k, v] of Object.entries(g.parts)) assert.ok(finite(v), `${label}: ${k} ${v}`);
+          assert.ok(g.play === null || finite(g.play), `${label}: grade ${g.play}`);
         }
       }
     }
@@ -2137,7 +2143,7 @@ test("protectionCalls: the line has the four down and the Mike; the right call p
     const hit = m.grading.gradeSnap(right);
     if (!right.protectionReview.free.length) {
       assert.ok(hit.notes.some((n) => /Your protection call picked it up/.test(n)), hit.notes.join(" | "));
-      assert.equal(hit.parts.presnap - (right.result.kind === "sack" ? 0 : 0) >= 15, true);
+      assert.equal(hit.checks.presnap, 1, "and the call counts for him");
     }
   }
   assert.ok(tried >= 6, `only ${tried} of 12 fire zones were fixable`);
@@ -2160,7 +2166,7 @@ test("protectionCalls: pointing a man who doesn't come wastes the count, and a l
   const wrong = playOut(m, m.engine.createSnap(base), { atLine: (st) => assert.ok(m.engine.command(st, { type: "mike", id: corner.id })) });
   assert.ok(wrong.protectionReview.free.length > center.protectionReview.free.length, `${wrong.protectionReview.free} vs ${center.protectionReview.free}`);
   const g = m.grading.gradeSnap(wrong);
-  assert.ok(g.parts.presnap <= 0 && g.notes.some((n) => /came free/.test(n)), g.notes.join(" | "));
+  assert.ok(g.checks.presnap <= 0 && g.notes.some((n) => /came free/.test(n)), g.notes.join(" | "));
 });
 
 test("scramble: step up, get out, set his feet and throw", async () => {
@@ -2193,7 +2199,7 @@ test("scramble: step up, get out, set his feet and throw", async () => {
     const g = m.grading.gradeSnap(s);
     // (A pick is graded as a pick, with no timing to speak of.)
     if (s.result.kind !== "int") {
-      assert.equal(g.parts.timing, 20, "off schedule: no beat to be late on");
+      assert.equal(g.checks.timing, "on", "off schedule: no beat to be late on");
       assert.ok(g.notes.some((n) => /left a clean pocket|Right time to leave/.test(n)), g.notes.join(" | "));
     }
   }
@@ -2224,7 +2230,10 @@ test("scramble: tuck it and run, and slide", async () => {
     assert.ok(s.qb.x > 0 && s.qb.x < 160 / 3, "he stayed in bounds");
     const g = m.grading.gradeSnap(s);
     assert.equal(g.label, "Scramble");
-    assert.ok([10, 40].includes(g.parts.decision), "graded on whether he had to leave");
+    // Graded on whether he had to leave: a clean pocket left is a minus play.
+    assert.equal(/Left a clean pocket/.test(g.why), g.notes.some((n) => /You left a clean pocket/.test(n)), g.why);
+    if (/Left a clean pocket/.test(g.why)) assert.equal(g.play, -0.5);
+    else assert.ok(g.play >= 0, g.why);
   }
   assert.ok(runs >= 5, `${runs} of 8 runs got past the line`);
   assert.ok(gained / runs > 2 && gained / runs < 12, `a scramble averaged ${(gained / runs).toFixed(1)} yards`);
@@ -2712,11 +2721,12 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
   let made = play(setup, an, true);
   assert.ok(made.s.throwInfo, "with the calls made the answer gets out");
   assert.ok(made.g.best.simulated && /^point the /.test(made.g.best.calls), "the answer leads with the calls: " + made.g.best.calls);
-  assert.equal(made.g.parts.presnap, 15, "and the calls earn the pre-snap credit");
+  assert.equal(made.g.checks.presnap, 1, "and the calls count for him");
+  assert.equal(made.g.play, made.g.answerWorth, "made, the calls are the answer: nothing extra");
   assert.ok(!made.g.notes.some((n) => /started before the snap/.test(n)));
   let not = play(setup, an, false);
   assert.equal(not.s.result.kind, "sack", "without them the free rusher gets home");
-  assert.equal(not.g.parts.presnap, -10, "which is a pre-snap miss");
+  assert.equal(not.g.checks.presnap, -1, "which is a pre-snap miss");
   assert.ok(not.g.notes.some((n) => /came free/.test(n) && /Point No\. /.test(n)), "and the note about him names the fix");
   assert.equal(not.g.best.calls, made.g.best.calls, "the card shows the calls either way");
 
@@ -2728,9 +2738,9 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
   assert.equal(made.g.best.calls, "max protect", "the Mike and the slide are the center's, so only max protect is named");
   not = play(setup, an, false);
   assert.ok(not.s.throwInfo && not.g.best.simulated, "thrown without it, the throw still gets its read and timing");
-  assert.equal(not.g.parts.presnap, -10, "but the pre-snap is a miss even though the pocket held");
+  assert.equal(not.g.checks.presnap, -1, "but the pre-snap is a miss even though the pocket held");
   assert.ok(not.g.notes.some((n) => /The answer started before the snap: max protect, then /.test(n)), not.g.notes.join(" | "));
-  assert.ok(not.g.total <= 190, "so it isn't the perfect grade");
+  assert.ok(not.g.play < not.g.answerWorth, `so it grades below the answer: ${not.g.play} vs ${not.g.answerWorth}`);
 
   // QB1 (no protectionCalls): max protect still sets the key aside, as before.
   const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay", terminology: "book" });
@@ -3161,9 +3171,10 @@ test("grade the read: the right read thrown on time scores as the read whether o
         assert.ok(g.gradedAsRead, `${sc.concept}: ${why} on the right read on time is graded as the read`);
         assert.deepEqual(g.gradedAsRead.result, { kind: "incomplete", why, yards: 0 }, "and says what really happened");
         assert.ok(/^Right read, on time\. .*\. Graded as the read\.$/.test(g.notes[0]), g.notes[0]);
-        assert.ok(g.parts.outcome > 0 && g.total <= caught.total, `${sc.concept} ${why}: ${g.total}, caught ${caught.total}`);
-        assert.equal(g.parts.decision, caught.parts.decision);
-        assert.equal(g.parts.timing, caught.parts.timing);
+        // The decision and the timing are graded, not where the ball went.
+        assert.equal(g.play, caught.play, `${sc.concept} ${why}`);
+        assert.equal(g.checks.decision, caught.checks.decision);
+        assert.equal(g.checks.timing, caught.checks.timing);
       }
       // Released outside the window, or a different man: graded as before.
       s.result = { kind: "incomplete", why: "dropped", yards: 0, t: real.t };
@@ -3178,6 +3189,43 @@ test("grade the read: the right read thrown on time scores as the read whether o
     }
   }
   assert.ok(checked >= 5, `${checked} snaps checked`);
+});
+
+test("play grades: no read out-grades the key's answer thrown in its window, and the answer never grades below 0 on its own", async () => {
+  const m = await load();
+  let reads = 0;
+  for (const [book, dateKey] of [["mcvay", "2026-12-11"], ["reid", "2026-12-12"], ["shanahan", "2026-12-13"]]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      const answer = playAnswer(m, m.game.snapSetup(game, sc), an.reads[0], null, an);
+      const top = m.grading.gradeSnap(answer);
+      assert.ok(top.play >= 0, `${book} ${dateKey} ${sc.concept}: the answer on time grades ${top.play}: ${top.why}`);
+      assert.equal(top.play, top.answerWorth, `${sc.concept}: the answer grades what the key says it's worth`);
+      for (const rd of an.reads.slice(1)) {
+        const s = playAnswer(m, m.game.snapSetup(game, sc), rd, null, an);
+        if (!s.throwInfo || s.throwInfo.targetId !== rd.id) continue;
+        reads++;
+        const g = m.grading.gradeSnap(s);
+        assert.ok(g.play <= top.play, `${book} ${dateKey} ${sc.concept}: ${rd.id} grades ${g.play} over the answer's ${top.play}: ${g.why}`);
+        if (rd.int >= 0.4) assert.ok(g.play <= -1, `${rd.id}: picked ${rd.int} of the time, so a danger play`);
+        if (rd.grade === "C" && rd.int < 0.4) assert.ok(g.play <= -0.5, `${rd.id}: clearly worse by the key's value`);
+      }
+    }
+  }
+  assert.ok(reads >= 20, `${reads} other reads thrown`);
+});
+
+test("the day's grade: 70 for a day of expected plays, 90s only with plays above it, and a danger play keeps it out of the 90s", async () => {
+  const m = await load();
+  const { dayGrade, bandOf } = m.grading;
+  assert.equal(dayGrade([0, 0, 0, 0, 0]), 70);
+  assert.equal(bandOf(dayGrade([0, 0, 0, 0, 0])), "Above average");
+  assert.ok(dayGrade([1, 1, 0.5, 0.5, 1]) >= 90);
+  assert.ok(dayGrade([2, 2, 2, 2, -1]) < 90, "one danger play keeps a day out of the 90s");
+  assert.equal(dayGrade([null, 0.5]), dayGrade([0.5]), "a called handoff isn't graded");
+  assert.equal(dayGrade([null]), null);
+  assert.ok(dayGrade([-0.5, -0.5, -0.5, -0.5, -0.5]) < 60);
 });
 
 test("play-action with both backs in and nobody underneath is called with the back checking and releasing; first person's long call says so", async () => {

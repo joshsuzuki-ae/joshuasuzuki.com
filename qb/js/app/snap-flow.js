@@ -1,8 +1,8 @@
 import { DT, command, step, autoThrowType } from "../sim/engine.js";
-import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose } from "../sim/game.js";
+import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
 import { CONCEPTS, PACKAGES } from "../sim/offense.js";
 import { COVERAGES, FAMILY_NAMES, shellLabel } from "../sim/defense.js";
-import { passerRating } from "../sim/grading.js";
+import { passerRating, tierOf } from "../sim/grading.js";
 import { KNOBS } from "../sim/knobs.js";
 import { rememberAll } from "../sim/vision.js";
 import { createRunFilm } from "../sim/run-film.js";
@@ -57,9 +57,9 @@ const SHOWN = new Set(["bark", "shift", "kill", "audible", "dummy", "hardCount",
 // The engine's play log, as game events ("hut" is emitted by the snap control).
 const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, hardCount: EV.HARD_COUNT, mike: EV.MIKE, reveal: EV.REVEAL, motion: EV.MOTION, shift: EV.SHIFT, snap: EV.SNAP, throw: EV.THROW, hitch: EV.HITCH, scramble: EV.SCRAMBLE, miss: EV.TACKLE_MISS, escape: EV.TACKLE_MISS };
 
-// A snap's grade as one of four marks: the dots, the share text, the lower third.
-export function mark(total) {
-  return total >= 150 ? "dime" : total >= 90 ? "ok" : total >= 30 ? "meh" : "bad";
+// A snap's play grade as a mark: the dots, the share text, the lower third.
+export function mark(play) {
+  return tierOf(play);
 }
 
 // The checkdown is the back, whether or not he's a numbered read.
@@ -246,7 +246,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const g = entry.grade;
     const res = app.state.result;
     const rk = res.kind;
-    const detail = { kind: rk, yards: entry.result.yards, note: res.note, grade: g.total, label: g.label, td: !!res.td, firstDown: !!entry.firstDown, turnover: !!res.turnover, phase: "dead" };
+    const detail = { kind: rk, yards: entry.result.yards, note: res.note, grade: g.play, label: g.label, td: !!res.td, firstDown: !!entry.firstDown, turnover: !!res.turnover, phase: "dead" };
     events.emit(EV.WHISTLE, { phase: "dead" });
     const specific = res.td ? EV.TOUCHDOWN : { complete: EV.CATCH, int: EV.INTERCEPTION, sack: EV.SACK, incomplete: EV.INCOMPLETE }[rk];
     if (specific) events.emit(specific, detail);
@@ -284,7 +284,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function saveDaily() {
     const g = app.game;
     prefs.daily = prefs.daily || {};
-    prefs.daily[g.options.dateKey || dateKey] = { score: g.stats.score, rating: passerRating(g.stats), marks: g.snaps.map((s) => mark(s.grade.total)), done: g.over };
+    prefs.daily[g.options.dateKey || dateKey] = { grade: gameGrade(g), rating: passerRating(g.stats), marks: g.snaps.map((s) => mark(s.grade.play)), done: g.over };
     savePrefs();
   }
 
