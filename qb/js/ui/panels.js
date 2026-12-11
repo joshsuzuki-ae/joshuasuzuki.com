@@ -178,7 +178,8 @@ export function resultCard(app, entry) {
         "div",
         { class: "callout good" },
         h("b", { text: g.best.simulated ? "The perfect 200: " : "The read: " }),
-        g.best.simulated ? `${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s.` : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
+        // A key worked out under protection calls leads with them (grading.js callsText).
+        g.best.simulated ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s.` : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
       )
     : null;
   return h(

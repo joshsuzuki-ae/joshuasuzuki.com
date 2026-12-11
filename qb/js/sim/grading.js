@@ -15,12 +15,17 @@ export function gradeSnap(state) {
   let label = "";
   // The simulated answer applies only if the play wasn't changed at the line.
   // Called motions and shifts are part of the play; the answer key ran them too.
-  const an = state.analysis && !state.killed && !state.audibled && !state.maxProtect && !state.busted && !Object.keys(state.hotRoutes).length ? state.analysis : null;
+  // A key worked out under protection calls (oracle.js analysis.calls) holds
+  // with max protect on when max protect is one of those calls.
+  const kc = (state.analysis && state.protectionReview && state.analysis.calls) || null;
+  const an = state.analysis && !state.killed && !state.audibled && !changedProtection(state) && !state.busted && !Object.keys(state.hotRoutes).length ? state.analysis : null;
   let best = null;
   if (an && an.reads.length) {
     const b = an.reads[0];
     const p = state.byId[b.id];
     best = { id: b.id, label: p.label, route: p.route ? p.route.name : p.routeKey, type: b.type, t: b.idealT, simulated: true };
+    // The calls before the snap are part of the answer.
+    if (kc) best.calls = callsText(kc, state.centerCalls);
   } else if (ti && ti.readSnapshot && ti.readSnapshot.length && !ti.throwaway) {
     // No answer key for a changed play: the read is the man who was most open.
     const top = ti.readSnapshot.filter((x) => x.readNum).reduce((m, x) => (x.open > m.open ? x : m), { open: -1 });
@@ -44,7 +49,7 @@ export function gradeSnap(state) {
     }
   }
 
-  if (state.protectionReview) parts.presnap += protectionNotes(state, notes);
+  if (state.protectionReview) parts.presnap += kc && an ? keyCallPoints(state, kc, best, protectionNotes(state, notes), notes) : protectionNotes(state, notes);
 
   if (state.drop.boot && state.containId) notes.push("The end stayed home on the boot. When contain is waiting, set your feet early or throw the flat before he closes.");
   if (state.recallClean) {
@@ -58,7 +63,7 @@ export function gradeSnap(state) {
     if (call.pressure) {
       parts.presnap += 10;
       notes.push("Max protect against a real blitz: everyone picked up.");
-    } else if (call.fake) {
+    } else if (call.fake && !(kc && kc.protection === "max")) {
       parts.presnap -= 10;
       notes.push("Max protect against a sim pressure: they dropped out and you had two fewer receivers.");
     }
@@ -277,8 +282,55 @@ function finish(total, label, notes, parts, best, state) {
     shown: state.shownShell,
     keyNote: c.keyNote,
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
-    everyThrow: state.analysis && !state.killed && !state.audibled && !state.motion && !state.maxProtect ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
+    everyThrow: state.analysis && !state.killed && !state.audibled && !state.motion && !changedProtection(state) ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
+}
+
+// Max protect changes the play, so the key no longer describes it, unless
+// the key itself was worked out with max protect (analysis.calls).
+function changedProtection(state) {
+  const calls = state.analysis && state.analysis.calls;
+  return !!state.maxProtect && !(calls && calls.protection === "max");
+}
+
+// The calls a key was worked out under, as he would make them at the line:
+// "point the WILL, No. 50, Ram", or just "flip the slide to Lion" when the
+// Mike is the one the center already has, with "max protect" when the key
+// needs it. `center` is the center's own calls ({ mikeId, slide }).
+export function callsText(calls, center) {
+  const word = calls.slide < 0 ? "Lion" : "Ram";
+  const sameMike = !!center && center.mikeId === calls.mikeId;
+  const who = calls.mikeLabel && calls.mikeNum ? `the ${calls.mikeLabel}, No. ${calls.mikeNum}` : calls.mikeNum ? `No. ${calls.mikeNum}` : `the ${calls.mikeLabel || "Mike"}`;
+  const line = !sameMike ? `point ${who}, ${word}` : center.slide !== calls.slide ? `flip the slide to ${word}` : "";
+  return [line, calls.protection === "max" ? "max protect" : ""].filter(Boolean).join(", ") || `point ${who}, ${word}`;
+}
+
+// Did he make the calls the key needs? The same Mike and slide, or calls of
+// his own that leave nobody free; and max protect when the key has it.
+function madeKeyCalls(state, calls) {
+  const rv = state.protectionReview;
+  const line = (state.mikeId === calls.mikeId && state.slide === calls.slide) || !rv.free.length;
+  return line && (calls.protection !== "max" || !!state.maxProtect);
+}
+
+// A key that carries protection calls: the fix before the snap is part of
+// the answer. Made, they count as the protection notes say. Not made, the
+// throw still gets its read and its timing, but the pre-snap is a miss
+// whether or not the pocket happened to hold, and the grade says what the
+// calls were (unless the note about the free rusher just did).
+function keyCallPoints(state, calls, best, points, notes) {
+  if (madeKeyCalls(state, calls)) {
+    // Against a real blitz the max-protect note above has already said so.
+    if (calls.protection === "max" && !COVERAGES[state.coverageKey].pressure) notes.push("Max protect was part of the answer here: it bought the time the throw needed.");
+    return points;
+  }
+  const rv = state.protectionReview;
+  const named = rv.free.length && rv.best.free.length < rv.free.length && calls.protection !== "max";
+  if (!named) {
+    const who = best ? `${best.label} on the ${String(best.route).toLowerCase()}` : "the throw";
+    notes.push(`The answer started before the snap: ${callsText(calls, state.centerCalls)}, then ${who}. Without ${calls.protection === "max" ? "it" : "that call"} the rush can get home before he comes open.`);
+  }
+  return Math.min(points, -10);
 }
 
 // The protectionCalls option: what the Mike and the slide did, and what

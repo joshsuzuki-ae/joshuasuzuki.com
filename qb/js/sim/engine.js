@@ -338,6 +338,15 @@ function applyConcept(state, conceptKey) {
   if (state.motionMan === undefined) state.motionMan = mm ? mm.id : null;
 }
 
+// Max protect: every back and tight end stays in to block, and comes out of
+// the progression.
+function keepBacksIn(state) {
+  const backs = state.offense.filter((p) => p.pos === "RB" || p.pos === "TE" || p.pos === "FB");
+  for (const p of backs) p.routeKey = "block";
+  const ids = new Set(backs.map((p) => p.id));
+  state.reads = state.reads.filter((r) => !ids.has(r.id));
+}
+
 function predictProtection(state) {
   // Pre-snap: who looks like a rusher right now, and would he be blocked?
   const blockers = protectionBlockers(state);
@@ -534,11 +543,8 @@ function presnapCommand(state, cmd) {
       if (!backs.length) return false;
       const on = !state.maxProtect;
       state.maxProtect = on;
-      for (const p of backs) {
-        p.routeKey = on ? "block" : state.hotRoutes[p.id] || state.routeMap[p.role] || "checkdown";
-      }
-      const ids = new Set(backs.map((p) => p.id));
-      state.reads = on ? state.reads.filter((r) => !ids.has(r.id)) : (applyConcept(state, state.concept), state.reads);
+      if (on) keepBacksIn(state);
+      else applyConcept(state, state.concept);
       predictProtection(state);
       log(state, "mike", on ? "Max protect: backs and tight ends stay in." : "Back to the called protection.");
       return true;
@@ -722,6 +728,9 @@ function finishMotion(state) {
     }
   }
   applyConcept(state, state.concept);
+  // The routes were just dealt again for the new alignment: a max protect
+  // called before the motion finished still stands.
+  if (state.maxProtect) keepBacksIn(state);
   predictProtection(state);
   // The bark names the motion, not the answer: who travels with him is for
   // the player to see.

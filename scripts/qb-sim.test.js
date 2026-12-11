@@ -2633,6 +2633,101 @@ test("answer keys with protectionCalls: a snap the center's calls can't answer i
   }
 });
 
+test("answer keys with protectionCalls: the grade and the card carry the key's calls, and say so when he didn't make them", async () => {
+  const m = await load();
+  const options = { protectionCalls: true, scramble: true, fullCall: true };
+  const { command, step, readyToSnap, autoThrowType } = m.engine;
+  // The player's own commands at the line, then the key's answer on time.
+  const play = (setup, an, calls) => {
+    const s = m.engine.createSnap(setup);
+    s.analysis = an;
+    command(s, { type: "set" });
+    let called = !calls;
+    for (let i = 0; i < 2000 && s.phase === "presnap"; i++) {
+      if (!called && s.playClock < 18.5 && readyToSnap(s)) {
+        called = true;
+        if (s.mikeId !== an.calls.mikeId) command(s, { type: "mike", id: an.calls.mikeId });
+        if (s.slide !== an.calls.slide) command(s, { type: "slide", value: an.calls.slide });
+        if (an.calls.protection === "max") command(s, { type: "maxProtect" });
+      }
+      if (s.playClock < 18 && readyToSnap(s)) command(s, { type: "hut" });
+      step(s);
+    }
+    let thrown = false;
+    for (let i = 0; i < 2400 && s.phase !== "dead"; i++) {
+      if (!thrown && s.phase === "live" && s.t >= an.reads[0].idealT) thrown = !!command(s, { type: "throw", id: an.bestId, throwType: autoThrowType(s, s.byId[an.bestId]) });
+      step(s);
+    }
+    return { s, g: m.grading.gradeSnap(s) };
+  };
+  const keyOf = (book, dateKey, concept) => {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
+    const fp = { ...game, options: { ...game.options, snapOptions: options } };
+    const setup = m.game.snapSetup(fp, game.scenarios.find((sc) => sc.concept === concept));
+    return { setup, an: m.oracle.analyzeSnap(setup, { variants: 8 }) };
+  };
+
+  // A different Mike: the fire zone the center's calls can't block.
+  let { setup, an } = keyOf("mcvay", "2026-12-11", "dagger");
+  assert.equal(m.grading.callsText(an.calls, { mikeId: "d_MIKE", slide: -1 }), `point the ${an.calls.mikeLabel}, No. ${an.calls.mikeNum}, Ram`);
+  let made = play(setup, an, true);
+  assert.ok(made.s.throwInfo, "with the calls made the answer gets out");
+  assert.ok(made.g.best.simulated && /^point the /.test(made.g.best.calls), "the answer leads with the calls: " + made.g.best.calls);
+  assert.equal(made.g.parts.presnap, 15, "and the calls earn the pre-snap credit");
+  assert.ok(!made.g.notes.some((n) => /started before the snap/.test(n)));
+  let not = play(setup, an, false);
+  assert.equal(not.s.result.kind, "sack", "without them the free rusher gets home");
+  assert.equal(not.g.parts.presnap, -10, "which is a pre-snap miss");
+  assert.ok(not.g.notes.some((n) => /came free/.test(n) && /Point No\. /.test(n)), "and the note about him names the fix");
+  assert.equal(not.g.best.calls, made.g.best.calls, "the card shows the calls either way");
+
+  // Max protect: the key holds with max protect on, because it was worked out that way.
+  ({ setup, an } = keyOf("mcvay", "2026-12-13", "overWheel"));
+  assert.equal(an.calls.protection, "max");
+  made = play(setup, an, true);
+  assert.ok(made.s.maxProtect && made.g.best.simulated, "max protect on, and still graded against the key");
+  assert.equal(made.g.best.calls, "max protect", "the Mike and the slide are the center's, so only max protect is named");
+  not = play(setup, an, false);
+  assert.ok(not.s.throwInfo && not.g.best.simulated, "thrown without it, the throw still gets its read and timing");
+  assert.equal(not.g.parts.presnap, -10, "but the pre-snap is a miss even though the pocket held");
+  assert.ok(not.g.notes.some((n) => /The answer started before the snap: max protect, then /.test(n)), not.g.notes.join(" | "));
+  assert.ok(not.g.total <= 190, "so it isn't the perfect grade");
+
+  // QB1 (no protectionCalls): max protect still sets the key aside, as before.
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay", terminology: "book" });
+  const plain = m.engine.createSnap(m.game.snapSetup(game, game.scenarios[0]));
+  plain.analysis = game.scenarios[0].analysis;
+  command(plain, { type: "set" });
+  for (let i = 0; i < 2000 && plain.phase === "presnap"; i++) {
+    if (i === 60) command(plain, { type: "maxProtect" });
+    if (plain.playClock < 18 && readyToSnap(plain)) command(plain, { type: "hut" });
+    step(plain);
+  }
+  for (let i = 0; i < 2400 && plain.phase !== "dead"; i++) step(plain);
+  const pg = m.grading.gradeSnap(plain);
+  assert.ok(!pg.best || !pg.best.simulated, "QB1's key doesn't apply once he changes the protection");
+  assert.equal(pg.everyThrow, null);
+});
+
+test("max protect called before a shift finishes still stands when it does", async () => {
+  const m = await load();
+  const { command, step, readyToSnap } = m.engine;
+  // McVay's 13 Dec 2026 Over-Wheel shifts the fullback once the offense is set.
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay", terminology: "book" });
+  const s = m.engine.createSnap(m.game.snapSetup(game, game.scenarios.find((sc) => sc.concept === "overWheel")));
+  const backs = s.offense.filter((p) => p.pos === "RB" || p.pos === "TE" || p.pos === "FB");
+  command(s, { type: "set" });
+  step(s);
+  assert.ok(command(s, { type: "maxProtect" }), "called as soon as he is at the line");
+  assert.ok(!s.motion || !s.motion.done, "before the shift has finished");
+  for (let i = 0; i < 1200 && !(s.motion && s.motion.done && readyToSnap(s)); i++) step(s);
+  assert.ok(s.motion && s.motion.done, "the shift finishes");
+  assert.ok(s.maxProtect && backs.every((p) => p.routeKey === "block"), "and every back and tight end is still in to block");
+  assert.ok(!s.reads.some((r) => backs.some((p) => p.id === r.id)), "and out of the progression");
+  command(s, { type: "maxProtect" });
+  assert.ok(!s.maxProtect && backs.some((p) => p.routeKey !== "block") && s.reads.some((r) => backs.some((p) => p.id === r.id)), "calling it off puts the play back");
+});
+
 test("first person's Daily: every snap has a key under its options, a replacement where QB1's has none", async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");
