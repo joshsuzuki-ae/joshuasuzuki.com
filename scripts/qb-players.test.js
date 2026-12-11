@@ -225,6 +225,26 @@ test("the quality ladder: pixels go first, then shadows, then the modeled player
   assert.deepEqual({ ...last, players: 0 }, { ...above, players: 0 });
 });
 
+test("credit where it is asked for: Carnegie Mellon's two sentences are in the game, and the licences are beside the files", async () => {
+  const m = await load();
+  const { CREDITS } = await js("gameday/credits.js");
+  const asked = "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.";
+  assert.ok(CREDITS.some((line) => line.includes(asked)));
+  assert.ok(CREDITS.some((line) => /Quaternius/.test(line) && /CC0/.test(line)));
+  // The game's How to play screen shows every line.
+  const main = fs.readFileSync(path.join(root, "js", "main.js"), "utf8");
+  assert.match(main, /import \{[^}]*\bCREDITS\b[^}]*\} from "\.\/look\.js"/);
+  assert.match(main, /CREDITS\.map\(/);
+  // The note beside the files names both sources, both licences and the
+  // sentences (it wraps them, so compare without the line breaks).
+  const note = fs.readFileSync(path.join(root, "js", "gameday", "assets", "CREDITS.md"), "utf8").replace(/\n> ?|\s+/g, " ");
+  assert.ok(note.includes(asked));
+  for (const word of ["Quaternius", "CC0 1.0 Universal", "creativecommons.org/publicdomain/zero/1.0", "mocap.cs.cmu.edu", "may not resell"]) assert.ok(note.includes(word), `the note doesn't say "${word}"`);
+  // And each file says where it is from.
+  assert.match(m.skinned.parseModel(bytes("player.bin")).head.source, /Quaternius.*CC0/);
+  assert.match(m.captured.parseClips(bytes("mocap.bin")).source, /mocap\.cs\.cmu\.edu.*NSF EIA-0196217/);
+});
+
 test("the packed motion: every clip is there and the strides close into loops", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));

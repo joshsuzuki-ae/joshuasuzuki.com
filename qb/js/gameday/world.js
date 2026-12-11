@@ -17,9 +17,14 @@ import * as THREE from "./vendor/three.module.min.js";
 import { createScene, RUNGS } from "./scene.js";
 
 export { THREE };
+// The credit lines the players' model and motion ask for: a game that
+// mounts the world shows them somewhere (QB1's are on its How to play
+// screen).
+export { CREDITS } from "./credits.js";
 
 // Quality rungs, best first (see scene.js): 0 is full resolution with soft
-// shadows, 3 is half resolution without shadow maps.
+// shadows, 3 is half resolution without shadow maps, and the last, 4, is 3
+// with the players drawn in code instead of the modeled character.
 export const QUALITY = RUNGS.length;
 
 const v = new THREE.Vector3();

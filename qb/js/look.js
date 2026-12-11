@@ -4,13 +4,20 @@
 // when Gameday can't be used: the browser has no WebGL 2 or only draws it in
 // software, the frame times measured in the page say 3D can't hold a smooth
 // rate even at its lowest quality, or the player chose 2D in the settings.
+// On the way down Gameday gives up pixels, then shadows, then the modeled
+// players for the ones drawn in code (the rungs in ./gameday/scene.js), and
+// only then the 3D picture.
 //
 // Any game that draws with QB1's 2D renderer (HC1 does) can take the same
 // door: import these names instead of the renderer's and call initLook()
 // once. A game with its own camera mounts ./gameday/world.js instead.
 import * as cam2d from "./render/camera.js";
 import * as r2d from "./render/renderer.js";
-import { LOOKS, chooseLook, createWatch, summarize, isSoftwareRenderer, screenPace } from "./gameday/policy.js";
+import { LOOKS, BOTTOM, chooseLook, createWatch, summarize, isSoftwareRenderer, screenPace } from "./gameday/policy.js";
+
+// The credit lines the players' model and motion ask for: show them
+// somewhere in the game (QB1's are on its How to play screen).
+export { CREDITS } from "./gameday/credits.js";
 
 export const cheer = r2d.cheer;
 export const createCamera = cam2d.createCamera;
