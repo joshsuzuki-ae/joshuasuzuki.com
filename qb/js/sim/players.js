@@ -5,8 +5,8 @@ import { angleDiff, clamp, rotateToward } from "./geom.js";
 // how much speed a player keeps through a cut.
 const PROFILES = {
   QB: { speed: 7.6, accel: 8.6, decel: 13, agility: 0.6, hands: 0.8, reach: 2.9 },
-  RB: { speed: 9.1, accel: 9, decel: 16, agility: 0.85, hands: 0.72, reach: 2.8 },
-  FB: { speed: 7.9, accel: 7.5, decel: 12, agility: 0.5, hands: 0.65, reach: 2.8 },
+  RB: { speed: 9.1, accel: 9, decel: 16, agility: 0.85, hands: 0.82, reach: 2.8 },
+  FB: { speed: 7.9, accel: 7.5, decel: 12, agility: 0.5, hands: 0.75, reach: 2.8 },
   WR: { speed: 9.6, accel: 9, decel: 16, agility: 0.85, hands: 0.82, reach: 3.0 },
   TE: { speed: 8.5, accel: 7.8, decel: 13, agility: 0.62, hands: 0.8, reach: 3.1 },
   OL: { speed: 6.2, accel: 6, decel: 10, agility: 0.3, hands: 0.3, reach: 2.9 },

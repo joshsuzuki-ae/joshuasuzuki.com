@@ -50,7 +50,8 @@ export function throwError(ctx) {
   if (ctx.pressure === "muddy") sd += add("pressure", 0.32);
   if (ctx.pressure === "hurried") sd += add("pressure", 0.75);
   if (ctx.hit) sd += add("hit as he threw", 1.5);
-  if (ctx.platform === "dropping") sd += add("feet not set", 0.4);
+  // Screens and dump-offs come off the drop; a deep throw needs his feet.
+  if (ctx.platform === "dropping") sd += add("feet not set", 0.4 * clamp(ctx.dist / 12, 0.35, 1));
   if (ctx.platform === "resetting") sd += add("resetting feet", 0.22);
   if (ctx.moving > 1.2) {
     const across = Math.abs(angleDiff(ctx.moveAngle, ctx.throwAngle)) > Math.PI / 2 ? 1 : 0.35;
@@ -66,14 +67,18 @@ export function launch(state, aim, typeKey, opts, rng) {
   const from = { x: qb.x, y: qb.y };
   const dist = Math.hypot(aim.x - from.x, aim.y - from.y);
   const throwAngle = Math.atan2(aim.y - from.y, aim.x - from.x);
+  // Backpedaling in the drop isn't throwing on the run; drifting sideways or
+  // up the pocket is.
+  const mvx = qb.vx;
+  const mvy = Math.max(0, qb.vy);
   const err = throwError({
     dist,
     type: typeKey,
     pressure: opts.pressure,
     hit: opts.hit,
     platform: opts.platform,
-    moving: Math.hypot(qb.vx, qb.vy),
-    moveAngle: Math.atan2(qb.vy, qb.vx),
+    moving: Math.hypot(mvx, mvy),
+    moveAngle: Math.atan2(mvy, mvx),
     throwAngle,
     eyeAngle: opts.eyeAngle,
     eyeLock: state.knobs.eyeLock,
