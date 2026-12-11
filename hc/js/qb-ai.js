@@ -21,7 +21,7 @@ const OPEN_ENOUGH = 0.55;
 const LOOK_TIME = 0.4; // seconds a read gets before he comes off it
 
 export function createQb(rng, profile = QB_PROFILE) {
-  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), hot: null, rpo: null, bail: null, threw: null, log: [] };
+  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), hot: null, rpo: null, bail: null, threw: null, log: [] };
 }
 
 function note(ai, state, kind, extra = {}) {
@@ -206,34 +206,29 @@ export function qbStep(ai, state) {
   // rush to come upfield.
   if (pressure !== "hurried" && (!state.qbSet || (CONCEPTS[state.concept].family === "screen" && state.t < state.beats[0] + 0.15))) return;
 
-  // Work the progression: each read gets its look once his route is on time.
-  // The first one that looks open gets the ball. The last read (usually the
-  // checkdown) waits until the others have had their chance.
+  // Work the progression in order. He stays on a read until its route has
+  // had its moment (he waits for the break, then gives it a beat), throws it
+  // if it looks open, and only then comes off to the next. The last read
+  // (usually the checkdown) is where he ends up.
   const eyeId = state.qbEyes && state.qbEyes.id;
   const lastIdx = reads.length - 1;
-  let spent = 0;
-  let waiting = 0;
-  for (let i = 0; i < reads.length; i++) {
-    const r = byId[reads[i].id];
-    if (!r || r.status === "blocking") {
-      spent += 1;
-      continue;
-    }
-    const last = i === lastIdx && reads.length > 1;
-    if (!onTime(ai, state, r)) {
-      waiting += 1;
-      continue;
-    }
-    if (!ai.since.has(r.id)) ai.since.set(r.id, state.t);
-    const done = state.t - ai.since.get(r.id) >= LOOK_TIME;
-    if (last && pressure === "clean" && spent < lastIdx && state.t < state.lastBeat + 0.2) continue;
-    const view = look(ai, state, r, { glance: r.id !== eyeId });
-    const alert = state.hcAlert === r.id;
-    if (view.open >= bar(ai, state, view, { last, alert })) {
-      const why = alert ? "alert" : last ? "checkdown" : i === 0 ? "first" : "progression";
-      return void throwIt(ai, state, view, why);
-    }
-    if (done) spent += 1;
+  let idx = reads.findIndex((rd) => byId[rd.id] && byId[rd.id].status !== "blocking" && !ai.spent.has(rd.id));
+  if (idx < 0) idx = lastIdx;
+  const cur = idx >= 0 ? byId[reads[idx].id] : null;
+  const last = idx === lastIdx && reads.length > 1;
+  let waiting = false;
+  if (cur && cur.status !== "blocking") {
+    if (onTime(ai, state, cur)) {
+      if (!ai.since.has(cur.id)) ai.since.set(cur.id, state.t);
+      const view = look(ai, state, cur, { glance: cur.id !== eyeId });
+      const alert = state.hcAlert === cur.id;
+      if (view.open >= bar(ai, state, view, { last, alert })) {
+        const why = alert ? "alert" : last ? "checkdown" : idx === 0 ? "first" : "progression";
+        return void throwIt(ai, state, view, why);
+      }
+      if (!last && state.t - ai.since.get(cur.id) >= LOOK_TIME) ai.spent.add(cur.id);
+    } else if (!last && state.t > state.lastBeat) ai.spent.add(cur.id);
+    else waiting = !last;
   }
 
   // Out of time or the rush is home: anyone at all, then the ball in the
@@ -243,8 +238,10 @@ export function qbStep(ai, state) {
     if (!ai.bail) ai.bail = { away: ai.rng.chance(0.1 + 0.45 * p.poise), force: ai.rng.chance(0.2 + 0.4 * p.aggression) };
     let best = null;
     for (const rd of reads) {
-      const view = ai.seen.get(rd.id);
-      if (view && state.t - view.t < 0.05 && (!best || view.open > best.open)) best = view;
+      const r = byId[rd.id];
+      if (!r || r.status === "blocking" || !onTime(ai, state, r)) continue;
+      const view = look(ai, state, r, { glance: r.id !== eyeId });
+      if (!best || view.open > best.open) best = view;
     }
     // The longer he holds it, the tighter the window he'll try.
     const held = clamp((state.t - state.lastBeat - 0.5) / 1.2, 0, 1);
