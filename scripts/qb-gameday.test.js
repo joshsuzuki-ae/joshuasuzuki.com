@@ -1280,7 +1280,13 @@ test("the camera: every player stays inside the clear part of the screen", async
 
 test("the camera: it never ends up inside the stands or outside the stadium", async () => {
   const m = await load();
-  const { cameraGoal } = m.rigs;
+  const { cameraGoal, inStadium, framePoints } = m.rigs;
+  const { createCamera, updateBasis, project } = m.camera;
+  // Where it may be: on the field side of the wall behind the end zone, or
+  // over the stands with the seats below it; not in them, and not behind
+  // the rim.
+  assert.ok(inStadium(-20, 6) && inStadium(-30, 9) && inStadium(-60, 40));
+  assert.ok(!inStadium(-30, 3) && !inStadium(-60, 25) && !inStadium(-148, 48) && !inStadium(-90, 60));
   // Backed up on the goal line, at midfield and at the far end; on a laptop
   // and on a phone turned sideways with a panel over the right half.
   const screens = [
@@ -1296,9 +1302,37 @@ test("the camera: it never ends up inside the stands or outside the stadium", as
           for (const huddle of [true, false]) {
             const g = cameraGoal(mode, state, { ...screen, huddle, replay: false, routes: null });
             const where = `${mode} los ${los} ${formation} aspect ${screen.aspect.toFixed(2)}${huddle ? " huddle" : ""}: camera at y ${g.y.toFixed(1)}, z ${g.z.toFixed(1)}`;
-            assert.ok(g.y >= -32.5 || g.z >= 47.5, where);
+            assert.ok(inStadium(g.y, g.z), where);
             assert.ok(g.z > 3 && g.z < 175 && g.y < g.ly, where);
           }
+        }
+      }
+    }
+  }
+
+  // A phone on its side, the ball live: the receivers' buttons stand three
+  // rows high along the bottom, so the graphics leave a band a quarter of
+  // the screen tall. The camera used to answer that from 150 yards behind
+  // the stadium. It stays on the field side of the stands, close enough to
+  // play from, and every player is still on the screen.
+  for (const [los, formation, concept] of [[29, "gunDoubles", "texas"], [45, "gunTrips", "verts"], [8, "gunTrips", "stick"], [80, "gunTrey", "mesh"]]) {
+    const state = m.engine.createSnap(snapSetup(m, { los, formation, concept, kill: concept === "stick" ? "verts" : "stick" }));
+    m.engine.command(state, { type: "snap" });
+    for (let i = 0; i < 90; i++) {
+      m.engine.step(state);
+      if (i % 30 !== 29) continue;
+      const shot = { aspect: 844 / 390, safe: { left: 0.04, right: 0.96, top: 0.22, bottom: 0.55 }, figScale: 1.3, huddle: false, replay: false, routes: null };
+      const g = cameraGoal("broadcast", state, shot);
+      const where = `los ${los} ${concept} at ${state.t.toFixed(1)} s: camera at y ${g.y.toFixed(1)}, z ${g.z.toFixed(1)}`;
+      assert.ok(g.ok, `${where}: no shot`);
+      assert.ok(g.y >= -24 && g.z < 30, where);
+      assert.ok(Math.hypot(g.ly - g.y, g.z) < 75, `${where}: ${Math.hypot(g.ly - g.y, g.z).toFixed(0)} yards from what it looks at`);
+      const cam = Object.assign(createCamera(), g);
+      updateBasis(cam, shot.aspect, 1);
+      for (const [x, y] of framePoints(state, { ...shot, narrow: false })) {
+        for (const z of [0, 2.2 * shot.figScale]) {
+          const q = project(cam, x, y, z);
+          assert.ok(q && q.x >= 0 && q.x <= shot.aspect && q.y >= 0.1 && q.y <= 0.86, `${where}: (${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}) is off the picture`);
         }
       }
     }

@@ -74,17 +74,27 @@ export function framePoints(state, shot) {
 
 const probe = createCamera();
 
-// How far behind the near goal line the camera may back up: over the first
-// rows of the stands, where it is still above the seats. Past that it would
-// be inside them, so the only other place for it is above the rim.
-const BACK = 32;
-const RIM = 48;
+// Where a camera behind the near goal line may be: on the field side of the
+// wall, or over the stands with the seats well below it, and never behind
+// the rim (from out there the bowl itself is in the way). The stands are
+// stadium.js's: a wall 25 yards behind the goal line, a lower bowl rising
+// 28 yards back to 15 up, an upper one from there to the rim 52 back and 38
+// up.
+const WALL = -25;
+const RIM_BACK = 52;
+const CLEAR = 3;
+const seatsAt = (d) => (d <= 28 ? 1.7 + (Math.max(0, d - 0.4) * 13.3) / 27.6 : Math.max(18.2, 18.2 + ((d - 26.5) * 19.8) / 25.5));
+export function inStadium(y, z) {
+  const d = WALL - y;
+  if (d <= 0) return z > 2;
+  return d <= RIM_BACK && z >= seatsAt(d) + CLEAR;
+}
 
 // The closest camera at pitch `elev` (radians above the turf) and vertical
 // `fov` that keeps every point, feet on the turf and helmet `headZ` above,
 // inside `safe` (fractions of the screen left clear of the graphics).
 // `ok` is false when nothing inside the stadium does; the pose is then the
-// farthest one allowed.
+// nearest one to it that is.
 export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD = 170, safe }) {
   let x0 = Infinity;
   let x1 = -Infinity;
@@ -131,19 +141,16 @@ export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD =
     const e = extent();
     return e && e.a >= safe.left * aspect && e.b <= safe.right * aspect && e.top >= safe.top && e.bottom <= safe.bottom;
   };
+  // The camera `D` back is somewhere it may be.
+  const allowed = (D) => inStadium(ly - D * cosE, D * sinE);
   let D = maxD;
   let ok = false;
   for (let pass = 0; pass < 4; pass++) {
-    // On the field side of the stands; failing that, up above the rim.
+    // The nearest distance that fits everything, wherever that puts it.
     let lo = minD;
-    let hi = Math.min(maxD, Math.max(minD, (ly + BACK) / cosE));
-    ok = fits(hi);
-    if (!ok && RIM / sinE < maxD && fits(maxD)) {
-      lo = Math.max(hi, RIM / sinE);
-      hi = maxD;
-      ok = true;
-    }
-    if (ok) {
+    let hi = maxD;
+    const fit = fits(hi);
+    if (fit) {
       if (fits(lo)) hi = lo;
       else
         for (let i = 0; i < 16; i++) {
@@ -152,7 +159,21 @@ export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD =
           else lo = mid;
         }
     }
+    // From there, the nearest place the camera may be: farther back if
+    // there is one (it still fits), else as far back as it may go.
     D = hi;
+    ok = fit && allowed(D);
+    if (!ok) {
+      let far = -1;
+      if (fit) for (let d = D; d <= maxD && far < 0; d += 1) if (allowed(d)) far = d;
+      if (far >= 0) {
+        D = far;
+        ok = true;
+      } else {
+        while (D > minD && !allowed(D)) D -= 1;
+        D = Math.max(minD, D);
+      }
+    }
     place(D);
     const e = extent();
     if (!e) break;
@@ -169,12 +190,18 @@ export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD =
   return { x: probe.x, y: probe.y, z: probe.z, lx: probe.lx, ly: probe.ly, lz: 0, fov, ok };
 }
 
-// The shot as asked; when it can't be had (a short, wide screen with panels
-// open, a formation backed up on its own goal line), a steeper one, and then
-// one that lets the play run under the side panels rather than shrink it.
+// The shot as asked. When it can't be had from anywhere in the stadium (a
+// short, wide screen with panels open, a formation backed up on its own
+// goal line), in this order: a steeper one; one that lets the play run
+// under the side panels rather than shrink it; one that uses the top of the
+// picture the stadium was left (o.top is how far down the graphics really
+// come); and one that lets the play run under the graphics along the bottom.
 function fitWithin(pts, o) {
+  const wide = { ...o.safe, left: 0.03, right: 0.97 };
+  const tall = { ...wide, top: Math.min(o.safe.top, o.top ?? o.safe.top) };
+  const full = { ...tall, bottom: Math.max(tall.bottom, 0.84) };
   let best = null;
-  for (const safe of [o.safe, { ...o.safe, left: 0.03, right: 0.97 }]) {
+  for (const safe of [o.safe, wide, tall, full]) {
     for (const k of [1, 1.35, 1.8, 2.4]) {
       const g = fitShot(pts, { ...o, safe, elev: Math.min(1.1, o.elev * k) });
       if (g.ok) return g;
@@ -192,7 +219,13 @@ function broadcast(state, shot) {
   // Leave the top of the picture to the stadium. A tall screen looks down
   // more steeply: the formation's width sets how close the camera can come,
   // so the height goes to seeing the routes downfield.
+  const top = safe.top;
   safe.top = Math.max(safe.top, narrow ? 0.27 : 0.3);
+  // On a short screen with tall graphics along the bottom that leaves a
+  // thin band, and a thin band is a far camera: the play gets the top of
+  // the picture back, as far as it takes.
+  const ROOM = 0.36;
+  if (safe.bottom - safe.top < ROOM) safe.top = Math.max(top, safe.bottom - ROOM);
   let elev = narrow ? (shot.huddle ? 0.5 : 0.62) : shot.huddle ? 0.28 : air ? 0.34 : 0.31;
   let fov = narrow ? 40 : 42;
   let minD = narrow ? 22 : air ? 16 : 13;
@@ -202,7 +235,7 @@ function broadcast(state, shot) {
     fov -= 4;
     minD = Math.max(11, minD - 3);
   }
-  return fitWithin(framePoints(state, { ...shot, narrow }), { aspect: shot.aspect, fov, elev, headZ: 2.2 * shot.figScale, minD, safe });
+  return fitWithin(framePoints(state, { ...shot, narrow }), { aspect: shot.aspect, fov, elev, headZ: 2.2 * shot.figScale, minD, safe, top });
 }
 
 // Film view: high in the end zone, the whole play in the frame.

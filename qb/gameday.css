@@ -874,6 +874,65 @@ html[data-look="gameday"] .overlay .modal {
   }
 }
 
+/* ---- where the bug has no room for one long row (a narrow window, a
+   phone either way up): two rows. The teams and the down and distance keep
+   the main row; the quarter and clock, the snap count and the field position
+   sit in a thin row on top of it, each over the block it goes with. */
+@media (max-width: 1099px), (max-height: 520px) {
+  html[data-look="gameday"] .scorebug {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-rows: 22px 46px;
+    height: auto;
+    background: none;
+    box-shadow: none;
+  }
+
+  html[data-look="gameday"] .scorebug .team,
+  html[data-look="gameday"] .scorebug .dd {
+    grid-row: 2;
+  }
+
+  html[data-look="gameday"] .scorebug .dd {
+    background: var(--accent);
+  }
+
+  /* The quarter and clock, the snap count (the span with no name before the
+     down and distance), the field position (the one after it). */
+  html[data-look="gameday"] .scorebug .qtr,
+  html[data-look="gameday"] .scorebug > span:not([class]) {
+    grid-row: 1;
+    justify-content: center;
+    min-width: 0;
+    padding: 0 8px;
+    border-right: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(11, 13, 17, 0.86);
+    color: #d5dae2;
+    font: 600 13px / 1 var(--display);
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+  }
+
+  html[data-look="gameday"] .scorebug .qtr {
+    grid-column: 1;
+  }
+
+  html[data-look="gameday"] .scorebug > span:not([class]) {
+    grid-column: 2;
+  }
+
+  html[data-look="gameday"] .scorebug .dd + span {
+    grid-column: 3;
+    border-right: 0;
+    color: #fff;
+  }
+
+  /* The weather's tab rides on top of both rows. */
+  html[data-look="gameday"] .scorebug .soft {
+    height: 20px;
+  }
+}
+
 /* ---- small laptop windows, tablets and phones on their side: the bug moves
    to the left corner so the controls have the right one, and the tip goes to
    the top. */
@@ -884,19 +943,8 @@ html[data-look="gameday"] .overlay .modal {
     width: 372px;
   }
 
-  html[data-look="gameday"] .scorebug span {
-    flex: 0 1 auto;
-  }
-
   html[data-look="gameday"] .scorebug .team {
     min-width: 0;
-    flex: 1 1 0;
-  }
-
-  html[data-look="gameday"] .scorebug .qtr,
-  html[data-look="gameday"] .scorebug .qtr + span,
-  html[data-look="gameday"] .scorebug .dd + span {
-    display: none;
   }
 
   html[data-look="gameday"] .clockbug {
@@ -925,9 +973,11 @@ html[data-look="gameday"] .overlay .modal {
     max-width: calc(100% - 500px);
   }
 
+  /* (Both a row higher than on a wide screen: the bug has two.) */
   html[data-look="gameday"] .rhythm {
     left: 14px;
     right: auto;
+    bottom: 118px;
     width: 372px;
     transform: none;
   }
@@ -936,6 +986,7 @@ html[data-look="gameday"] .overlay .modal {
   html[data-look="gameday"] .lower-third,
   html[data-look="gameday"] .tape-caption {
     left: 14px;
+    bottom: 148px;
     max-width: min(560px, 58%);
   }
 
@@ -955,6 +1006,42 @@ html[data-look="gameday"] .overlay .modal {
   html[data-look="gameday"] .hint {
     top: 46px;
     font-size: 15px;
+  }
+
+  /* No height to spare: the bug's two rows fit in about the height of its
+     one, so the bar and the captions over it stay where they were. */
+  html[data-look="gameday"] .scorebug {
+    grid-template-rows: 16px 34px;
+  }
+
+  html[data-look="gameday"] .scorebug .team {
+    font-size: 19px;
+  }
+
+  html[data-look="gameday"] .scorebug .team i {
+    font-size: 24px;
+  }
+
+  html[data-look="gameday"] .scorebug .dd {
+    font-size: 17px;
+  }
+
+  html[data-look="gameday"] .scorebug .qtr,
+  html[data-look="gameday"] .scorebug > span:not([class]) {
+    font-size: 11px;
+  }
+
+  html[data-look="gameday"] .scorebug .soft {
+    height: 18px;
+    font-size: 12px;
+  }
+
+  html[data-look="gameday"] .clockbug {
+    height: 34px;
+  }
+
+  html[data-look="gameday"] .rhythm {
+    bottom: 96px;
   }
 
   html[data-look="gameday"] .radio,
@@ -1037,14 +1124,17 @@ html[data-look="gameday"] .overlay .modal {
     right: 66px;
   }
 
+  html[data-look="gameday"] .scorebug {
+    grid-template-rows: 20px 38px;
+    height: auto;
+  }
+
   html[data-look="gameday"] .scorebug span {
     padding: 0 8px;
-    flex: 0 1 auto;
   }
 
   html[data-look="gameday"] .scorebug .team {
     min-width: 0;
-    flex: 1 1 0;
     gap: 6px;
     padding: 0 8px;
     font-size: 17px;
@@ -1052,12 +1142,6 @@ html[data-look="gameday"] .overlay .modal {
 
   html[data-look="gameday"] .scorebug .team i {
     font-size: 22px;
-  }
-
-  html[data-look="gameday"] .scorebug .qtr,
-  html[data-look="gameday"] .scorebug .qtr + span,
-  html[data-look="gameday"] .scorebug .dd + span {
-    display: none;
   }
 
   html[data-look="gameday"] .clockbug {
@@ -1087,7 +1171,7 @@ html[data-look="gameday"] .overlay .modal {
   html[data-look="gameday"] .tape-caption {
     left: 8px;
     right: 8px;
-    bottom: 76px;
+    bottom: 96px;
     max-width: none;
   }
 
@@ -1114,7 +1198,7 @@ html[data-look="gameday"] .overlay .modal {
 
   /* Above the weather tab, which rides on the bug. */
   html[data-look="gameday"] .rhythm {
-    bottom: 80px;
+    bottom: 100px;
   }
 
   html[data-look="gameday"] .hint {
