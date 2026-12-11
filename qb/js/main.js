@@ -236,7 +236,7 @@ function showLowerThird(entry) {
   clear(lowerThird).append(
     h("span", { class: `lt-grade g-${mark(g.total)}`, text: String(g.total) }),
     h("span", { class: "lt-main" }, h("b", { text: what }), tgt && r.kind !== "sack" ? ` · ${tgt.label}` : "", yards ? h("span", { class: "lt-yds", text: ` ${yards}` }) : ""),
-    entry.firstDown && !s.result.td ? h("span", { class: "lt-tag", text: "1st down" }) : g.label ? h("span", { class: "lt-tag soft", text: g.label }) : null
+    entry.firstDown && !s.result.td ? h("span", { class: "lt-tag", text: "1st down" }) : g.gradedAsRead && r.kind !== "complete" ? h("span", { class: "lt-tag soft", text: "Right read" }) : g.label ? h("span", { class: "lt-tag soft", text: g.label }) : null
   );
   lowerThird.hidden = false;
   animateIn(lowerThird, true);

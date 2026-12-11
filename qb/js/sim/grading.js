@@ -1,7 +1,9 @@
 import { CONCEPTS } from "./offense.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { clamp } from "./geom.js";
-import { successYards } from "./field.js";
+import { successYards, GOAL_OPP } from "./field.js";
+import { rollRun } from "./run-game.js";
+import { createRng } from "./rng.js";
 
 
 // Grade a finished snap out of 200: outcome 100, decision 50, timing 30,
@@ -14,6 +16,10 @@ export function gradeSnap(state) {
   const notes = [];
   const parts = { outcome: 0, decision: 0, timing: 0, placement: 0, presnap: 0 };
   let label = "";
+  // Set when the right read on time is graded as the read, not the dice
+  // (gradeAsRead): { result: the real { kind, why, yards }, yards: the yards
+  // it was graded as }.
+  let gradedAsRead = null;
   // The simulated answer applies only if the play wasn't changed at the line.
   // Called motions and shifts are part of the play; the answer key ran them too.
   // A key worked out under protection calls (oracle.js analysis.calls) holds
@@ -108,13 +114,24 @@ export function gradeSnap(state) {
     }
   }
   if (r.kind === "run") {
-    parts.outcome = clamp(Math.round(20 + r.yards * 4 + (r.yards >= state.togo ? 25 : 0)), -10, 100);
+    const runOutcome = (y) => clamp(Math.round(20 + y * 4 + (y >= state.togo ? 25 : 0)), -10, 100);
+    parts.outcome = runOutcome(r.yards);
     if (!state.drop.option) parts.decision = state.drop.run || !state.rpoBite ? 50 : 10;
     parts.timing = 30;
     notes.unshift(r.note);
+    // A give that is the right read: the run's roll can't cost the grade.
+    const rightGive = state.drop.rpo && !state.drop.run && !state.rpoBite && state.rpoGave && state.run;
+    if (rightGive) {
+      const expected = runOutcome(expectedRunYards(state));
+      if (expected > parts.outcome) {
+        parts.outcome = expected;
+        notes.splice(1, 0, "Right read. Graded as the read, not the roll.");
+        gradedAsRead = { result: { kind: r.kind, why: null, yards: r.yards }, yards: Math.round(expectedRunYards(state) * 10) / 10 };
+      }
+    }
     const box = state.box;
     if (box) notes.push(`${box.inBox} in the box against ${box.blockers} blockers.`);
-    return finish(parts.outcome + parts.decision + parts.timing + parts.presnap, r.td ? "Touchdown" : "Handoff", notes, parts, best, state);
+    return finish(parts.outcome + parts.decision + parts.timing + parts.presnap, r.td ? "Touchdown" : "Handoff", notes, parts, best, state, gradedAsRead);
   }
   // The only flag in the game: the QB let the play clock run out.
   if (r.kind === "delay") {
@@ -221,32 +238,40 @@ export function gradeSnap(state) {
     else if (ci.kind === "incomplete" && ci.why === "off target") parts.placement = 4;
   }
 
+  // The right read thrown on time: graded as the read (Josh's rule). Not
+  // completed, it scores what it earns completed, from the key's average
+  // catch; completed, it never scores less than that.
+  const onTime = r.kind === "complete" || r.kind === "incomplete" ? onTimeAnswer(state, an, ti) : null;
+  const asRead = onTime ? readGrade(state, onTime, ti, parts) : null;
+
   if (r.kind === "complete") {
     const y = r.yards;
-    let o = clamp(30 + y * 3, 5, 90);
-    const conv = y >= state.togo;
-    // Short of the sticks on first or second down, a gain that keeps the
-    // offense on schedule is a good play too.
-    const onSchedule = !conv && state.down <= 2 && y >= successYards(state);
-    if (conv) o = clamp(o + 25, 0, 100);
-    else if (onSchedule) o = clamp(o + 15, 0, 100);
-    if (r.td) o = 100;
-    if (!conv && state.down >= 3) {
-      o = Math.min(o, 25);
-      notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down. Throw it past the line to gain.`);
-    }
-    parts.outcome = Math.round(o);
-    const total = parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap;
+    const c = completionOutcome(state, y, !!r.td);
+    if (c.shortOnLateDown) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down. Throw it past the line to gain.`);
+    parts.outcome = c.outcome;
     const air = state.catchPoint ? state.catchPoint.y - state.los : 0;
-    if (parts.placement >= 16 && parts.timing >= 26 && parts.decision >= 40 && (conv || r.td) && air >= 10) label = "Dime";
-    else if (parts.placement >= 16 && parts.timing >= 26 && parts.decision >= 40 && (conv || r.td || onSchedule)) label = "Laser";
-    else if (parts.placement >= 11) label = "Catchable";
-    else label = "Contested";
+    label = completionLabel(parts, c, air);
     if (r.td) notes.unshift("Touchdown!");
-    else if (conv) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
-    else if (onSchedule) notes.unshift(`On schedule: +${y.toFixed(0)} on ${state.down === 1 ? "1st" : "2nd"} and ${Math.round(state.togo)}.`);
+    else if (c.conv) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
+    else if (c.onSchedule) notes.unshift(`On schedule: +${y.toFixed(0)} on ${state.down === 1 ? "1st" : "2nd"} and ${Math.round(state.togo)}.`);
     else notes.unshift(`Gain of ${y.toFixed(0)}.`);
-    return finish(total, label, notes, parts, best, state);
+    if (asRead && asRead.outcome + asRead.placement > parts.outcome + parts.placement) {
+      parts.outcome = asRead.outcome;
+      parts.placement = asRead.placement;
+      label = asRead.label;
+      notes.splice(1, 0, "Right read, on time. Graded as the read.");
+      gradedAsRead = { result: { kind: r.kind, why: null, yards: r.yards }, yards: asRead.yards };
+    }
+    const total = parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap;
+    return finish(total, label, notes, parts, best, state, gradedAsRead);
+  }
+  if (asRead) {
+    // Not completed, for any reason: the play shows it, the grade is the read's.
+    parts.outcome = asRead.outcome;
+    parts.placement = asRead.placement;
+    notes.unshift(`Right read, on time. ${READ_RESULT[r.why] || "Incomplete"}. Graded as the read.`);
+    gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards }, yards: asRead.yards };
+    return finish(parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap, asRead.label, notes, parts, best, state, gradedAsRead);
   }
   if (r.kind === "scramble") {
     parts.outcome = clamp(Math.round(20 + r.yards * 3 + (r.yards >= state.togo ? 25 : 0)), -10, 90);
@@ -272,7 +297,80 @@ export function gradeSnap(state) {
   return finish(parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap, label, notes, parts, best, state);
 }
 
-function finish(total, label, notes, parts, best, state) {
+// A completion's outcome points for a gain of `y`.
+function completionOutcome(state, y, td) {
+  let o = clamp(30 + y * 3, 5, 90);
+  const conv = y >= state.togo;
+  // Short of the sticks on first or second down, a gain that keeps the
+  // offense on schedule is a good play too.
+  const onSchedule = !conv && state.down <= 2 && y >= successYards(state);
+  if (conv) o = clamp(o + 25, 0, 100);
+  else if (onSchedule) o = clamp(o + 15, 0, 100);
+  if (td) o = 100;
+  const shortOnLateDown = !conv && !td && state.down >= 3;
+  if (shortOnLateDown) o = Math.min(o, 25);
+  return { outcome: Math.round(o), conv, onSchedule, td, shortOnLateDown };
+}
+
+function completionLabel(parts, c, air) {
+  const sharp = parts.placement >= 16 && parts.timing >= 26 && parts.decision >= 40;
+  if (sharp && (c.conv || c.td) && air >= 10) return "Dime";
+  if (sharp && (c.conv || c.td || c.onSchedule)) return "Laser";
+  return parts.placement >= 11 ? "Catchable" : "Contested";
+}
+
+// The key's answer, released inside its on-time window: the window that
+// protects it from picks (engine.js rightReadOnTime). Returns the key's read.
+function onTimeAnswer(state, an, ti) {
+  if (!an || !an.bestId || !ti || ti.throwaway || ti.targetId !== an.bestId) return null;
+  const rd = an.reads.find((x) => x.id === an.bestId);
+  if (!rd) return null;
+  const d = (ti.commandT ?? ti.t) - rd.idealT;
+  return d >= -0.4 && d <= (state.setup.knobs || state.knobs).rhythmWidth ? rd : null;
+}
+
+// What a throw's error owes to the player: he could have called protection,
+// set his feet, stayed in the pocket or looked at him. Placement keeps that
+// part; the rest of the error is the dice.
+const PLAYER_ERROR = new Set(["pressure", "hit as he threw", "feet not set", "resetting feet", "throwing across his body", "throwing on the run", "eyes not on the target"]);
+
+// The read's grade: the throw completed for the key's average catch, placed
+// where he aimed it (or where it landed, when his own error moved it).
+function readGrade(state, rd, ti, parts) {
+  const yards = Math.max(0, rd.comp > 0 ? rd.ypa / rd.comp : rd.ypa);
+  const td = state.los + yards >= GOAL_OPP;
+  const c = completionOutcome(state, td ? GOAL_OPP - state.los : yards, td);
+  const b = state.ball;
+  const own = !!(b && b.error && b.error.parts.some((p) => PLAYER_ERROR.has(p.label)));
+  const ci = state.catchInfo;
+  let sep;
+  if (own && ci) sep = ci.sep;
+  else if (b && b.aim) {
+    let dd = Infinity;
+    for (const d of state.defense) if (!d.rush || d.rush.phase === "dropped") dd = Math.min(dd, Math.hypot(d.x - b.aim.x, d.y - b.aim.y));
+    sep = dd;
+  } else {
+    const snap = ti.readSnapshot && ti.readSnapshot.find((x) => x.id === ti.targetId);
+    sep = snap ? snap.sep : 1;
+  }
+  const placement = Math.round(20 * clamp((sep + 0.5) / 2.8, 0.2, 1));
+  const air = b && b.aim ? b.aim.y - state.los : 0;
+  return { outcome: c.outcome, placement, label: completionLabel({ ...parts, placement }, c, air), yards: Math.round(yards * 10) / 10 };
+}
+
+// How the right read's incompletion is named on the card.
+const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tipped", "batted at the line": "Batted at the line", contested: "Contested", "off target": "Off target", overthrown: "Overthrown", uncatchable: "Uncatchable", "out of bounds": "Out of bounds" };
+
+// A run's yards on average, from the run model's own dice (a fixed set of
+// draws, the same every time for the snap).
+function expectedRunYards(state) {
+  const rng = createRng(`${state.setup.seed}:expected-run`);
+  let sum = 0;
+  for (let i = 0; i < 200; i++) sum += rollRun(rng, state.run.outlook, state.los).yards;
+  return sum / 200;
+}
+
+function finish(total, label, notes, parts, best, state, gradedAsRead = null) {
   const c = CONCEPTS[state.concept];
   const call = COVERAGES[state.coverageKey];
   return {
@@ -288,6 +386,7 @@ function finish(total, label, notes, parts, best, state) {
     shown: state.shownShell,
     keyNote: c.keyNote,
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
+    gradedAsRead,
     everyThrow: state.analysis && !state.killed && !state.audibled && !state.motion && !changedProtection(state) ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
 }

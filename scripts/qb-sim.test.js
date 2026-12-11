@@ -3140,3 +3140,40 @@ test("a twist up front: the man taking the crasher (and the looper, when the lin
   }
   assert.ok(twists > 10, `${twists} twists seen`);
 });
+
+test("grade the read: the right read thrown on time scores as the read whether or not it's caught; the play keeps the real result", async () => {
+  const m = await load();
+  let checked = 0;
+  for (const dateKey of ["2026-12-11", "2026-12-12", "2026-12-13"]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "mcvay" });
+    for (const sc of game.scenarios) {
+      const rd = sc.analysis.reads[0];
+      const s = playAnswer(m, m.game.snapSetup(game, sc), rd, null, sc.analysis);
+      if (!s.throwInfo || s.throwInfo.targetId !== rd.id || s.result.kind !== "complete" || !s.catchInfo) continue;
+      checked++;
+      const caught = m.grading.gradeSnap(s);
+      const real = { ...s.result };
+      for (const why of ["dropped", "broken up", "off target"]) {
+        s.result = { kind: "incomplete", why, yards: 0, t: real.t };
+        const g = m.grading.gradeSnap(s);
+        assert.ok(g.gradedAsRead, `${sc.concept}: ${why} on the right read on time is graded as the read`);
+        assert.deepEqual(g.gradedAsRead.result, { kind: "incomplete", why, yards: 0 }, "and says what really happened");
+        assert.ok(/^Right read, on time\. .*\. Graded as the read\.$/.test(g.notes[0]), g.notes[0]);
+        assert.ok(g.parts.outcome > 0 && g.total <= caught.total, `${sc.concept} ${why}: ${g.total}, caught ${caught.total}`);
+        assert.equal(g.parts.decision, caught.parts.decision);
+        assert.equal(g.parts.timing, caught.parts.timing);
+      }
+      // Released outside the window, or a different man: graded as before.
+      s.result = { kind: "incomplete", why: "dropped", yards: 0, t: real.t };
+      const ti = s.throwInfo;
+      const late = { ...ti, commandT: rd.idealT + 1 };
+      s.throwInfo = late;
+      assert.equal(m.grading.gradeSnap(s).gradedAsRead, null, "late: not graded as the read");
+      s.throwInfo = { ...ti, targetId: sc.analysis.reads.find((x) => x.id !== rd.id)?.id || "nobody" };
+      assert.equal(m.grading.gradeSnap(s).gradedAsRead, null, "a wrong read: not graded as the read");
+      s.throwInfo = ti;
+      s.result = real;
+    }
+  }
+  assert.ok(checked >= 5, `${checked} snaps checked`);
+});
