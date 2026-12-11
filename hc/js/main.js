@@ -401,7 +401,7 @@ function fieldSounds() {
   }
 }
 
-// The whistle: a handoff or a screen is filmed out by HC1's own model.
+// The whistle: a handoff is filmed out by HC1's own run model.
 function whistle() {
   app.cadence = null;
   if (app.radio) endRadio();
@@ -411,9 +411,6 @@ function whistle() {
   if (play.run) {
     s.result = r;
     app.film = createRunFilm(s, { runType: play.run.runType, side: play.run.side, yards: r.yards });
-  } else if (play.screen) {
-    s.result = r;
-    app.film = createRunFilm(s, { runType: "screen", side: 0, yards: r.yards, carrierId: r.catcher });
   }
   if (app.film) app.phase = "film";
   else showResult();
