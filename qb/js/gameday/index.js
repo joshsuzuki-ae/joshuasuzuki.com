@@ -177,7 +177,9 @@ export function createGameday(stage, opts = {}) {
       camera.updateMatrixWorld(true);
 
       const scale = cam.mode === "all22" ? 1 : figScale(w / h, w);
-      const { info } = scene.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut });
+      // view.lead: seconds since the simulation's last step, so the players
+      // and the ball move on frames that fall between steps.
+      const { info } = scene.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut, lead: view.lead || 0 });
       scene.render(camera);
 
       g.setTransform(dpr, 0, 0, dpr, 0, 0);

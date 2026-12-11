@@ -372,6 +372,13 @@ function target(p, ctx, r, now) {
   return o;
 }
 
+// Where a player is drawn between simulation steps: carried on along his
+// velocity for the `lead` seconds since the last one. The simulation steps
+// 60 times a second; a screen that draws at any other moment would show him
+// standing still for a frame, or skipping one.
+export const aheadX = (p, lead) => p.x + (p.vx || 0) * lead;
+export const aheadY = (p, lead) => p.y + (p.vy || 0) * lead;
+
 // The simulation lets two players stand on the same spot (a blocker and his
 // rusher are points to it). Drawn, they are bodies: anyone closer than two
 // bodies can be is eased apart along the line between them, just in the

@@ -19,6 +19,7 @@ const ctx = canvas.getContext("2d");
 const rows = $("[data-rows]");
 const status = $("[data-status]");
 const results = [];
+const LEAD = new URLSearchParams(location.search).get("lead") !== "0";
 
 const game = createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: DEFAULT_PLAYBOOK });
 const scenario = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: DEFAULT_PLAYBOOK });
@@ -33,6 +34,11 @@ function createPlay() {
   return {
     get state() {
       return state;
+    },
+    // Seconds since the last simulation step, as the game hands it to the
+    // look (snap-flow's flow.lead).
+    get lead() {
+      return state.phase === "presnap" || state.phase === "dead" ? 0 : acc;
     },
     advance(dt) {
       phaseT += dt;
@@ -81,6 +87,7 @@ async function measure({ look, light, rung, seconds }) {
     r2d.prepareTheme(theme);
   }
   const samples = [];
+  const script = [];
   let last = await frame();
   const t0 = last;
   let first = true;
@@ -91,9 +98,12 @@ async function measure({ look, light, rung, seconds }) {
     const now = await frame();
     const dt = now - last;
     last = now;
+    const s0 = performance.now();
     play.advance(Math.min(dt, 100) / 1000);
     const state = play.state;
     const view = viewFor(theme, rung);
+    // ?lead=0 draws on simulation steps only, to compare.
+    if (LEAD) view.lead = play.lead;
     if (gameday) {
       gameday.ease(cam, gameday.cameraGoal(cam, state, W / H, false, {}), dt / 1000, first);
       gameday.render(cam, state, view, W, H, now / 1000);
@@ -106,6 +116,9 @@ async function measure({ look, light, rung, seconds }) {
     }
     first = false;
     drawn++;
+    // The page's own work for this frame: the simulation and handing the
+    // picture over, not the graphics card's share.
+    if (warmAt) script.push(performance.now() - s0);
     if (warmAt) samples.push(dt);
     else if (drawn >= 20 && now - t0 > 1000) warmAt = now;
   }
@@ -119,6 +132,7 @@ async function measure({ look, light, rung, seconds }) {
     fps: s.fps.toFixed(1),
     median: `${s.p50.toFixed(1)} ms`,
     p95: `${s.p95.toFixed(1)} ms`,
+    script: `${summarize(script).p50.toFixed(2)} ms`,
     calls: gameday ? stats.calls : "",
     triangles: gameday ? `${Math.round(stats.triangles / 1000)}k` : "",
     gpu: gameday ? stats.gpu : "",
@@ -128,7 +142,7 @@ async function measure({ look, light, rung, seconds }) {
 function addRow(r) {
   results.push(r);
   const tr = document.createElement("tr");
-  for (const key of ["look", "light", "quality", "pixels", "fps", "median", "p95", "calls", "triangles"]) {
+  for (const key of ["look", "light", "quality", "pixels", "fps", "median", "p95", "script", "calls", "triangles"]) {
     const td = document.createElement("td");
     td.textContent = String(r[key]);
     tr.append(td);
@@ -167,7 +181,7 @@ async function run(seconds) {
 $("[data-run]").addEventListener("click", () => run(5));
 $("[data-quick]").addEventListener("click", () => run(2));
 $("[data-copy]").addEventListener("click", () => {
-  const text = [deviceLine(results.find((r) => r.gpu)?.gpu), "", ["look", "light", "quality", "pixels", "fps", "median", "p95", "calls", "triangles"].join("\t"), ...results.map((r) => [r.look, r.light, r.quality, r.pixels, r.fps, r.median, r.p95, r.calls, r.triangles].join("\t"))].join("\n");
+  const text = [deviceLine(results.find((r) => r.gpu)?.gpu), "", ["look", "light", "quality", "pixels", "fps", "median", "p95", "script", "calls", "triangles"].join("\t"), ...results.map((r) => [r.look, r.light, r.quality, r.pixels, r.fps, r.median, r.p95, r.script, r.calls, r.triangles].join("\t"))].join("\n");
   navigator.clipboard.writeText(text).then(() => (status.textContent = "Copied."), () => (status.textContent = "Copy failed; select the table instead."));
 });
 $("[data-device]").textContent = deviceLine("");

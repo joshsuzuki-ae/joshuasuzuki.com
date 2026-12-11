@@ -5,7 +5,7 @@ import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
-import { createMotion, separate } from "./motion.js";
+import { createMotion, separate, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -353,7 +353,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   // hands are, and the ball.
   function update(frame) {
     const { state: s, view, now, figScale, camera } = frame;
-    const lead = frame.lead || 0;
+    const lead = Math.min(Math.max(frame.lead || 0, 0), 0.05);
     const hide = frame.hide || null;
     const theme = view.theme;
     setTheme(theme);
@@ -398,7 +398,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const list = [];
     const ghostList = [];
     const item = (p, uni) => {
-      const it = { p, uni, pose: motion.pose(p, ctx, now), x: p.x + (p.vx || 0) * lead, y: p.y + (p.vy || 0) * lead };
+      const it = { p, uni, pose: motion.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead) };
       if (p.id === frame.eyes) it.headless = true;
       return it;
     };
@@ -430,7 +430,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
 
     // Art on the turf.
     art.begin();
-    if (!rung.shadow) for (const it of list) art.disc(it.p.x + 0.1, it.p.y + 0.12, 0.5 * figScale, "#000000", 0.26, 14, 0.42 * figScale);
+    if (!rung.shadow) for (const it of list) art.disc(it.x + 0.1, it.y + 0.12, 0.5 * figScale, "#000000", 0.26, 14, 0.42 * figScale);
     if (presnap && view.routes && !view.huddle) {
       // Every route of the called play: the reads in their badge colors, the
       // rest in white and a little thinner; the one in focus stands out.
@@ -469,16 +469,16 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     if (s.phase === "live" && s.ball.state === "held" && !view.huddle && s.pressure) {
       const frac = Math.max(0, Math.min(1, s.pressure.ttc / 2.6));
       const col = frac > 0.55 ? "#3ddc84" : frac > 0.3 ? "#ffd23f" : "#ff4d4d";
-      art.ring(s.qb.x, s.qb.y, 1.35, 0.1, "#ffffff", 0.2);
-      art.ring(s.qb.x, s.qb.y, 1.35, 0.17, col, 0.95, 40, 1.35, frac);
+      art.ring(aheadX(s.qb, lead), aheadY(s.qb, lead), 1.35, 0.1, "#ffffff", 0.2);
+      art.ring(aheadX(s.qb, lead), aheadY(s.qb, lead), 1.35, 0.17, col, 0.95, 40, 1.35, frac);
     }
     if (view.keyDefender && s.byId[view.keyDefender]) {
       const d = s.byId[view.keyDefender];
-      art.ring(d.x, d.y, 1.4, 0.12, "#ffd600", 0.9);
+      art.ring(aheadX(d, lead), aheadY(d, lead), 1.4, 0.12, "#ffd600", 0.9);
     }
     if (view.hoverId && s.byId[view.hoverId]) {
       const h = s.byId[view.hoverId];
-      art.ring(h.x, h.y, 0.95 * figScale, 0.1, "#ffffff", 0.9);
+      art.ring(aheadX(h, lead), aheadY(h, lead), 0.95 * figScale, 0.1, "#ffffff", 0.9);
     }
     if (s.phase === "air" && !s.ball.throwaway && s.ball.target) art.ring(s.ball.target.x, s.ball.target.y, 0.85, 0.14, "#ffffff", 0.75);
     if (view.reveal && s.phase === "dead") {

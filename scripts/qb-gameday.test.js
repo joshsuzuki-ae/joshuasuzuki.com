@@ -194,6 +194,52 @@ test("bodies: through whole plays every limb keeps its length and nobody sinks i
   for (const kind of ["huddle", "huddleQb", "three", "qbGun", "wr", "db", "run", "backpedal", "block", "rush", "load", "throw", "catch", "down"]) assert.ok(kinds.has(kind), `no "${kind}" pose in three plays (${[...kinds].join(", ")})`);
 });
 
+test("bodies: drawn between simulation steps, a player is led toward where the next step puts him", async () => {
+  const m = await load();
+  const { aheadX, aheadY } = m.motion;
+  const DT = m.engine.DT;
+  const p0 = { x: 10, y: 20, vx: 3, vy: -6 };
+  assert.deepEqual([aheadX(p0, 0), aheadY(p0, 0)], [10, 20]);
+  assert.deepEqual([aheadX(p0, 0.01), aheadY(p0, 0.01)], [10.03, 19.94]);
+  assert.deepEqual([aheadX({ x: 1, y: 2 }, 0.01), aheadY({ x: 1, y: 2 }, 0.01)], [1, 2]);
+  // Through whole plays: led a full step on, he is where the next step has
+  // him, give or take a finger's width, and closer than if he had been left
+  // where he was. (A blocker the simulation relocates in one step is the
+  // rare exception.)
+  let moving = 0;
+  let closer = 0;
+  let near = 0;
+  let sum = 0;
+  for (const setup of [snapSetup(m), snapSetup(m, { seed: 7, formation: "gunDoubles", concept: "texas", coverage: "cover1Dog", auto: true })]) {
+    const state = m.engine.createSnap(setup);
+    m.engine.command(state, { type: "snap" });
+    let thrown = false;
+    for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= 1.5) {
+        m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+        thrown = true;
+      }
+      const all = [...state.offense, ...state.defense];
+      const before = all.map((p) => [p.x, p.y, aheadX(p, DT), aheadY(p, DT)]);
+      m.engine.step(state);
+      all.forEach((p, k) => {
+        const [x, y, lx, ly] = before[k];
+        const stayed = Math.hypot(x - p.x, y - p.y);
+        if (stayed < 0.01) return;
+        const led = Math.hypot(lx - p.x, ly - p.y);
+        moving++;
+        sum += led;
+        if (led < stayed) closer++;
+        if (led < 0.05) near++;
+      });
+    }
+  }
+  assert.ok(moving > 3000, "players moved");
+  assert.ok(sum / moving < 0.01, `led players were ${(sum / moving).toFixed(4)} yd off on average`);
+  assert.ok(closer / moving > 0.97, `leading helped only ${((closer / moving) * 100).toFixed(1)}% of the time`);
+  assert.ok(near / moving > 0.99, `only ${((near / moving) * 100).toFixed(1)}% of led players were within 0.05 yd`);
+});
+
 test("bodies: poses ease from one to the next instead of snapping", async () => {
   const m = await load();
   const last = new Map();
