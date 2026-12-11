@@ -308,6 +308,50 @@ test("press corners are never flagged as free rushers", async () => {
   }
 });
 
+test("a blitzer walked up outside the tackle gets the free-rusher ring", async () => {
+  const m = await load();
+  for (let k = 0; k < 12; k++) {
+    const s = m.engine.createSnap(setup(m, { seed: 500 + k, formation: "gunDoubles", concept: "smash", kill: "slantFlat", coverage: "cover0", down: 3, togo: 7 }));
+    s.huddleFrozen = false;
+    while (s.phase === "presnap" && s.playClock > 4) m.engine.step(s);
+    const rt = s.offense.find((p) => p.label === "RT");
+    const lt = s.offense.find((p) => p.label === "LT");
+    const eligible = s.offense.filter((p) => p.pos !== "OL" && p.pos !== "QB");
+    const spot = [rt.x + 3, lt.x - 3].find((x) => eligible.every((p) => Math.abs(p.x - x) > 2));
+    const ss = s.byId.d_SS;
+    ss.x = spot;
+    ss.y = s.los + 1.5;
+    ss.show = { x: ss.x, y: ss.y };
+    ss.truePre = ss.show;
+    for (let i = 0; i < 30; i++) m.engine.step(s);
+    assert.ok(s.predictedFree.length > 0, `nobody ringed with seven walked up on seed ${500 + k}`);
+    for (const id of s.predictedFree) assert.ok(!/CB$/.test(id), `${id} ringed on seed ${500 + k}`);
+  }
+});
+
+test("an early checkdown arrives where the back will be", async () => {
+  const m = await load();
+  let misses = 0;
+  let n = 0;
+  for (const pkg of m.offense.PACKAGES) {
+    for (let k = 0; k < 3; k++) {
+      const s = m.engine.createSnap(setup(m, { seed: 700 + k, formation: pkg.formation, concept: pkg.p1, kill: pkg.p2 }));
+      const rb = s.reads.find((r) => s.byId[r.id].pos === "RB");
+      if (!rb) continue;
+      m.engine.command(s, { type: "snap" });
+      while (s.phase === "live" && s.t < s.beats[0] + 0.05) m.engine.step(s);
+      if (s.phase !== "live") continue;
+      const r = s.byId[rb.id];
+      const aim = m.engine.leadPoint(s, r, "bullet");
+      const T = Math.hypot(aim.x - s.qb.x, aim.y - s.qb.y) / 23;
+      for (let i = 0; i < Math.round(T * 60) && s.phase === "live"; i++) m.engine.step(s);
+      n++;
+      if (Math.hypot(r.x - aim.x, r.y - aim.y) > 1.6) misses++;
+    }
+  }
+  assert.ok(n > 10 && misses <= n * 0.1, `${misses} of ${n} early checkdowns missed the back`);
+});
+
 test("max protect buys time against Cover 0", async () => {
   const m = await load();
   const sackTime = (prep) => {

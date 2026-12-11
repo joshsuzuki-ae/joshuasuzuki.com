@@ -279,14 +279,22 @@ function applyConcept(state, conceptKey) {
 function predictProtection(state) {
   // Pre-snap: who looks like a rusher right now, and would he be blocked?
   const blockers = protectionBlockers(state);
-  // Potential rushers: the line, plus anyone walked up inside the box. Press
-  // corners and slot defenders out wide are covering, not coming.
+  // Potential rushers: the line plus anyone walked up in the box or on the
+  // edge just outside the tackles. A defender lined up on a receiver (press
+  // corners, a nickel over the slot) is covering, not coming.
   const tackles = state.offense.filter((p) => p.label === "LT" || p.label === "RT");
   const lo = Math.min(...tackles.map((p) => p.x)) - 1.5;
   const hi = Math.max(...tackles.map((p) => p.x)) + 1.5;
-  const looks = state.defense.filter((d) => d.pos === "DL" || d.pos === "EDGE" || (d.y - state.los < 2.6 && d.x > lo && d.x < hi));
-  const prot = assignProtection(blockers, looks, state.slide, state.ballX);
-  state.predictedFree = prot.free;
+  const eligible = state.offense.filter((p) => p.pos !== "OL" && p.pos !== "QB" && p.y > state.los - 2);
+  const onReceiver = (d) => eligible.some((p) => Math.abs(p.x - d.x) < 1.6 && (p.x < lo || p.x > hi || d.y - state.los > 1.5));
+  const looks = state.defense.filter((d) => {
+    if (d.pos === "DL" || d.pos === "EDGE") return true;
+    if (onReceiver(d)) return false;
+    const depth = d.y - state.los;
+    if (d.x > lo && d.x < hi) return depth < 2.6;
+    return depth < 3 && d.x > lo - 4 && d.x < hi + 4;
+  });
+  state.predictedFree = assignProtection(blockers, looks, state.slide, state.ballX).free;
 }
 
 function protectionBlockers(state) {
@@ -970,14 +978,13 @@ export function leadPoint(state, r, typeKey) {
 
 // Predict a route runner's position `T` seconds ahead along his path.
 export function predictRoute(r, T, state) {
-  // A back still in his check-release is headed for his settle spot.
-  if (r.route && r.route.check && (r.status === "check" || state.t < r.route.delay + 0.3)) {
-    const spot = r.route.pts[r.route.pts.length - 1];
-    if (spot) return { x: spot.x, y: spot.y };
-  }
   if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: r.y + r.vy * T * 0.3 };
+  // A back still in his check-release leaks out from a standstill once his
+  // delay runs out; a short ball must not land at his settle spot ahead of him.
+  const checking = r.route.check && r.status === "check";
+  if (checking) T = Math.max(0, T - Math.max(0, r.route.delay + (r.releaseDelay || 0) - state.t));
   // Distance he'll cover in T, accelerating from his current speed.
-  const v0 = speedOf(r);
+  const v0 = checking ? 0 : speedOf(r);
   const vmax = r.attrs.speed;
   const tAcc = Math.max(0, (vmax - v0) / r.attrs.accel);
   let budget = T <= tAcc ? v0 * T + 0.5 * r.attrs.accel * T * T : v0 * tAcc + 0.5 * r.attrs.accel * tAcc * tAcc + vmax * (T - tAcc);
