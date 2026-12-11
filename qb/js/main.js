@@ -22,6 +22,8 @@ import { BRAND } from "./brand.js";
 import { FAMILY_NAMES, shellLabel } from "./sim/defense.js";
 import { visionFor, updateMemory, rememberAll } from "./sim/vision.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, DEFAULT_PLAYBOOK, mechanicBlurb } from "./sim/playbooks.js";
+import { createTendencies } from "./app/tendencies.js";
+import { comparisonSection } from "./ui/comparison.js";
 
 const audio = createAudio();
 const events = createGameEvents();
@@ -60,6 +62,7 @@ const STORE = "qb-game:v1";
 // are dropped from older saves.
 const RETIRED_PREFS = ["diff", "fastClock"];
 const prefs = loadPrefs();
+const tendencies = createTendencies();
 
 const app = {
   game: null,
@@ -250,6 +253,8 @@ function completeSnap() {
   // of the five snaps.
   if (app.state.result.kind === "delay") return replayDown();
   const entry = recordSnap(app.game, app.scenario, app.state);
+  tendencies.observe(entry, app.state);
+  if (app.game.over) tendencies.finishDaily(app.game);
   app.lastEntry = entry;
   const g = entry.grade;
   const res = app.state.result;
@@ -1390,16 +1395,18 @@ function showSummary() {
   const headline = `${s.score} points`;
   const marks = g.snaps.map((x) => ({ dime: "\u{1F7E2}", ok: "\u{1F535}", meh: "\u{1F7E1}", bad: "\u{1F534}" })[mark(x.grade.total)]).join("");
   const bookName = PLAYBOOKS[g.options.playbook] ? ` · ${PLAYBOOKS[g.options.playbook].displayName}` : "";
-  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating`;
+  const comp = tendencies.report(g);
+  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}\n${marks}\n${s.score} pts · ${rating.toFixed(1)} rating${comp.share ? `\n${comp.share}` : ""}`;
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: `${x.grade.total}` }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(
       "div",
-      { class: "modal" },
+      { class: "modal summary" },
       h("h1", { text: headline }),
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
       h("p", { class: "marks", text: marks }),
       list,
+      comparisonSection(comp),
       h(
         "div",
         { class: "cta" },
