@@ -18,6 +18,10 @@
 // players and about how much each trait should count; they don't depend on
 // the simulation.
 //
+// `noise` marks the two measured traits (depth and time to throw; the rest
+// are counts of yes or no): how much one chance can differ by luck when the
+// snap didn't record it (tallies saved before it was kept).
+//
 // NFL side: each quarterback's `stat` is expressed in standard deviations
 // from the average of the quarterbacks in nfl-qbs.js.
 //
@@ -32,6 +36,7 @@ export const TRAITS = [
     mean: 0.44,
     spread: 0.1,
     prior: 1.5,
+    noise: 0.09,
     weight: 1,
     more: "pushed the ball downfield",
     less: "kept the ball short",
@@ -41,8 +46,9 @@ export const TRAITS = [
     label: "Time to throw",
     stat: "timeToThrow",
     mean: 0.42,
-    spread: 0.19,
+    spread: 0.1,
     prior: 1.5,
+    noise: 0.09,
     weight: 1,
     more: "held the ball",
     less: "got the ball out fast",

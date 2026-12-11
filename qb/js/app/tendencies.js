@@ -14,7 +14,7 @@ export function createTendencies(storage = browserStorage()) {
   return {
     // Call once per recorded snap, while its final state is still at hand.
     observe(entry, state) {
-      entry.tendency = observeSnap(state);
+      entry.tendency = observeSnap(state, entry.grade);
       return entry.tendency;
     },
 
