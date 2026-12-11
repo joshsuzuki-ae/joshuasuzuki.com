@@ -1,0 +1,245 @@
+import { COVERAGES } from "../../qb/js/sim/defense.js";
+import { PROTECTIONS, tagOf } from "./call.js";
+import { isRun, isDropback } from "./install.js";
+import { personnelName, bucketOf } from "./defense-ai.js";
+import { isSuccess, gainOf } from "./snap.js";
+import { conceptFits, beatsText } from "./matchups.js";
+
+// After the whistle: what the defense was in, and up to four reasons the
+// call worked or didn't. The call and the execution are judged apart: the
+// call by its odds against that defense, the play by what happened.
+
+const pct = (v) => `${Math.round(v * 100)}%`;
+
+// How often a call "wins" from this down and distance, for grading on a curve.
+const PAR = { "1st": 0.46, "2S": 0.6, "2M": 0.46, "2L": 0.3, "3S": 0.58, "3M": 0.42, "3L": 0.24, "4S": 0.56, "4L": 0.22 };
+
+export function gradeLetter(grade, sit) {
+  const par = PAR[bucketOf(sit.down, sit.togo)];
+  const d = grade.success - par;
+  return d >= 0.14 ? "A" : d >= 0.02 ? "B" : d >= -0.12 ? "C" : "D";
+}
+
+const RUN_REASONS = {
+  numbers: (o) => ["good", `You had the numbers: ${o.box.blk.count} blockers for ${o.box.hats.count} in the box.`],
+  outnumbered: (o) => ["bad", `Outnumbered up front: ${o.box.hats.count} in the box against ${o.box.blk.count} blockers.`],
+  keyed: (o) => ["bad", `He was playing run (${pct(o.pRun)}): the linebackers fit it downhill.`],
+  unexpected: (o) => ["good", `He was playing pass (${pct(1 - o.pRun)}): the run fits were light and late.`],
+  drawVsPass: () => ["good", "The draw caught them rushing upfield and dropping into coverage."],
+  drawVsRun: () => ["bad", "They were sitting on the run; a draw needs them thinking pass."],
+  flowed: (o, v) => (v > 0 ? ["good", "They flowed hard to the run and the counter cut back against them."] : null),
+  blitzVacated: () => ["good", "They brought pressure and the run hit the gap it left."],
+  blitzHit: () => ["bad", "Their pressure ran straight into the play."],
+  noLead: () => ["bad", "Power without a lead blocker: nobody for the extra man at the point of attack."],
+  back: (o, v) => (v > 0 ? ["good", "The feature back found the crease."] : ["bad", "This back isn't your best runner."]),
+  tiredBack: () => ["bad", "The back is gassed: sub him out."],
+  powerBack: () => ["good", "The power back fell forward for the tough yard."],
+  shortYardage: () => ["bad", "Short yardage: they sold out against the run."],
+};
+
+const SCREEN_REASONS = {
+  screenVsBlitz: () => ["good", "The blitzers ran past the screen: blockers out in front and nobody home."],
+  screenVsDroppers: () => ["bad", "They showed pressure and dropped out: defenders were sitting where the screen went."],
+  screenVsMan: () => ["good", "Man coverage: the defenders had their backs to the screen."],
+  screenVsZone: () => ["bad", "Zone eyes saw the screen develop and rallied to it."],
+  rushUpfield: () => ["good", "He was playing pass, so the rush came hard upfield and out of the play."],
+  rushStayedHome: () => ["bad", "He was playing run: the front stayed home and the screen had no room."],
+  screenSeen: () => ["bad", "They had seen this screen from this look and were waiting on it."],
+  tiredBack: () => ["bad", "The man with the ball is gassed: sub him out."],
+};
+
+function runReasons(play) {
+  const o = play.run.outlook;
+  return [...o.factors]
+    .sort((a, b) => Math.abs(b.v) - Math.abs(a.v))
+    .map((f) => (RUN_REASONS[f.label] ? RUN_REASONS[f.label](o, f.v) : null))
+    .filter(Boolean);
+}
+
+function label(state, id) {
+  const p = state.byId[id];
+  return p ? p.label : "the receiver";
+}
+
+function routeName(state, id) {
+  const p = state.byId[id];
+  return p && p.route ? p.route.name.toLowerCase() : "route";
+}
+
+// What the quarterback did with it.
+function qbReason(play, result) {
+  const s = play.state;
+  const ai = play.ai;
+  const th = ai.threw;
+  const ti = s.throwInfo;
+  if (!th) {
+    if (result.kind === "sack") {
+      if (s.hotFree && ai.hot && !ai.hot.saw) return ["bad", "A rusher came free and the quarterback never saw him: no hot throw."];
+      if (s.hotFree) return ["bad", "A rusher came free and the hot route wasn't open in time."];
+      return ["bad", `The quarterback held it ${result.t.toFixed(1)} seconds and nothing came open.`];
+    }
+    return null;
+  }
+  if (!th.id) return ["info", th.why === "pressure" ? "Under pressure with nobody open, he threw it away." : "Nothing came open, so he threw it away."];
+  const who = label(s, th.id);
+  const route = routeName(s, th.id);
+  const n = (s.reads.find((r) => r.id === th.id) || {}).n;
+  // Was somebody clearly more open when he let it go?
+  let missed = null;
+  if (ti && ti.readSnapshot) {
+    const mine = ti.readSnapshot.find((x) => x.id === th.id);
+    const top = ti.readSnapshot.filter((x) => x.readNum && x.id !== th.id).reduce((m, x) => (x.open > m.open ? x : m), { open: 0 });
+    if (top.id && mine && top.open - mine.open > 0.4 && top.open > 0.7) missed = top;
+  }
+  const done = result.kind === "complete";
+  if (result.kind === "int") {
+    if (th.real < 0.35) return ["bad", `The quarterback forced it to ${who} into coverage${missed ? `; ${missed.label} was open` : ""}.`];
+    return ["bad", `He threw the ${route} to ${who} and a defender jumped it.`];
+  }
+  switch (th.why) {
+    case "hot":
+      return [done ? "good" : "info", `The quarterback saw the free rusher and threw hot to ${who}.`];
+    case "hotLate":
+      return ["bad", `He didn't see the free rusher until it was on him, and got it out late to ${who}.`];
+    case "alert":
+      return [done ? "good" : "info", `He took your tag: the ${route} to ${who}.`];
+    case "rpo":
+      return [ai.rpo && ai.rpo.right ? "good" : "bad", ai.rpo && ai.rpo.right ? `The read defender stepped up for the run, so he pulled it and threw to ${who}.` : `He misread the RPO: the defender had dropped under the throw to ${who}.`];
+    case "checkdown":
+      return [missed ? "bad" : "info", missed ? `He checked down to ${who} and missed ${missed.label} coming open.` : `Nothing downfield came open in time, so he checked it down to ${who}.`];
+    case "underPressure":
+      return ["info", `With the rush on him he got it out to ${who}.`];
+    case "late":
+      return ["info", `Late in the down he came back to ${who}.`];
+    default:
+      if (missed) return ["bad", `He threw the ${route} to ${who}, read ${n}; ${missed.label} was more open.`];
+      if (!done && th.real >= 0.6) return ["info", `The ${route} to ${who} was there; ${result.why === "dropped" ? "he dropped it" : result.why === "overthrown" ? "the throw sailed" : "the throw missed"}.`];
+      return [done ? "good" : "info", `The quarterback hit read ${n || 1}, the ${route} to ${who}, ${ti ? `${ti.t.toFixed(1)} seconds after the snap` : "on time"}.`];
+  }
+}
+
+function protectionReason(play, result) {
+  const s = play.state;
+  const call = s.hc.call;
+  const cov = COVERAGES[s.coverageKey];
+  if (!s.protection) return null;
+  const rushers = s.rushers.length;
+  const blockers = s.blockers.length;
+  const free = s.protection.free.length;
+  const name = PROTECTIONS[call.protection].name.toLowerCase();
+  if (free > 0) return ["bad", `They sent ${rushers} and you had ${blockers} blocking${call.protection === "scat" ? " in scat" : ""}: one came free.`];
+  if (cov.pressure) return ["good", `They sent ${rushers}; ${blockers} blockers picked it up${call.protection === "max" ? " in max protect" : ""}.`];
+  if (cov.fake && call.protection === "max") return ["bad", "They showed pressure and dropped out: max protect left two routes against seven in coverage."];
+  if (call.protection === "max" && rushers <= 4 && result.kind !== "complete") return ["bad", `Max protect against a ${rushers}-man rush: too few routes for the coverage behind it.`];
+  if (result.kind === "sack" && rushers <= blockers) return ["info", `${rushers} rushed ${blockers} blockers (${name}); the line lost a one-on-one.`];
+  return null;
+}
+
+function personnelReason(play, result) {
+  const s = play.state;
+  const { call, defense } = s.hc;
+  const heavy = call.personnel === "12" || call.personnel === "13" || call.personnel === "21";
+  const run = result.kind === "run";
+  if (run && heavy && defense.personnel !== "base") return ["good", `They matched ${call.personnel} personnel with ${defense.personnel}: a defensive back in the run fit.`];
+  if (run && defense.personnel === "dime") return ["good", "Dime on the field: one linebacker in the box."];
+  if (run && call.personnel === "11" && defense.personnel === "nickel" && gainOf(result) >= 5) return ["info", "11 personnel kept them in nickel: six in the box."];
+  if (!run && heavy && defense.personnel === "base") {
+    const ti = s.throwInfo;
+    const snap = ti && ti.readSnapshot ? ti.readSnapshot.find((x) => x.id === ti.targetId) : null;
+    const near = snap && snap.near ? s.byId[snap.near] : null;
+    const tgt = ti && ti.targetId ? s.byId[ti.targetId] : null;
+    if (tgt && near && near.pos === "LB" && (tgt.pos === "TE" || tgt.pos === "RB")) return [result.kind === "complete" ? "good" : "info", `${call.personnel} personnel got their base defense: your ${tgt.pos === "TE" ? "tight end" : "back"} on a linebacker.`];
+    return ["info", `${call.personnel} personnel got their base defense and its short coverage menu.`];
+  }
+  return null;
+}
+
+function tendencyReason(play, result) {
+  const s = play.state;
+  const { defense } = s.hc;
+  const hcPlay = s.hc.play;
+  if (result.kind === "run") return null;
+  const good = result.kind === "complete";
+  if ((hcPlay.type === "pa" || hcPlay.type === "trick") && defense.pRun >= 0.55) return [good ? "good" : "info", `He was playing run (${pct(defense.pRun)}): the fake pulled the linebackers up.`];
+  if ((hcPlay.type === "pa" || hcPlay.type === "trick") && defense.pRun <= 0.3) return ["bad", `He was playing pass (${pct(1 - defense.pRun)}): nobody bit on the fake.`];
+  if (defense.pRun <= 0.2 && !good) return ["bad", `He knew it was a pass (${pct(1 - defense.pRun)}): the rush teed off.`];
+  if (defense.pRun >= 0.62 && good) return ["good", `He was playing run (${pct(defense.pRun)}) and you threw it.`];
+  return null;
+}
+
+function headline(play, result, entry) {
+  const s = play.state;
+  const y = Math.abs(entry.gained);
+  if (entry.td) return { text: "Touchdown!", tone: "good" };
+  switch (result.kind) {
+    case "complete":
+      return { text: `Complete to ${label(s, result.catcher)} for ${entry.gained}${entry.firstDown ? ": first down" : ""}`, tone: entry.firstDown || entry.gained >= 5 ? "good" : "info" };
+    case "run":
+      return { text: `${s.hc.play.type === "rpo" ? "Handoff" : s.hc.play.name} for ${entry.gained}${entry.firstDown ? ": first down" : ""}`, tone: entry.firstDown || entry.gained >= 4 ? "good" : entry.gained <= 0 ? "bad" : "info" };
+    case "sack":
+      return { text: result.turnover ? "Strip sack: fumble lost" : `Sacked for a loss of ${y}`, tone: "bad" };
+    case "int":
+      return { text: "Intercepted", tone: "bad" };
+    case "scramble":
+      return { text: `Quarterback keeps it for ${entry.gained}`, tone: "info" };
+    default:
+      return { text: s.throwInfo && s.throwInfo.throwaway ? "Thrown away" : `Incomplete${result.why ? `: ${result.why}` : ""}`, tone: "info" };
+  }
+}
+
+// play: the finished play from snap.js; entry: its line in the drive;
+// grade: the call's odds from gradeCall (or the run model).
+export function explain(play, entry, grade) {
+  const s = play.state;
+  const { call, defense, sit } = s.hc;
+  const hcPlay = s.hc.play;
+  const result = play.result;
+  const cov = COVERAGES[s.coverageKey];
+  const reasons = [];
+  const add = (r) => {
+    if (r && reasons.length < 4 && !reasons.some((x) => x[1] === r[1])) reasons.push(r);
+  };
+  const won = isSuccess(result, sit);
+  if (result.kind === "run") {
+    for (const r of runReasons(play)) add(r);
+    add(personnelReason(play, result));
+    if (play.run.roll.broke) add(["good", "And the back broke it into the secondary."]);
+    if (hcPlay.type === "rpo") add(play.ai.rpo && play.ai.rpo.right ? ["good", "The read defender sat back, so the quarterback handed it off."] : ["bad", "The quarterback gave it into a defender who had stepped up; the throw was there."]);
+  } else {
+    if (hcPlay.type !== "screen") {
+      const fits = conceptFits(hcPlay.concept, s.coverageKey);
+      add(fits ? ["good", `The look you wanted: ${hcPlay.name} beats ${beatsText(hcPlay.concept)}, and they were in ${cov.name}.`] : ["bad", `Not the look for it: they were in ${cov.name}. ${hcPlay.name} is built for ${beatsText(hcPlay.concept)}.`]);
+    }
+    add(protectionReason(play, result));
+    add(qbReason(play, result));
+    add(tendencyReason(play, result));
+    add(personnelReason(play, result));
+  }
+  for (const w of defense.why) if (/seen/.test(w)) add(["bad", w]);
+  if (play.screen) for (const f of [...play.screen.outlook.factors].sort((a, b) => Math.abs(b.v) - Math.abs(a.v))) add(SCREEN_REASONS[f.label] ? SCREEN_REASONS[f.label](f.v) : null);
+  const tired = Object.values(s.offense).find((p) => p.hc && p.hc.energy < 55 && (p.id === result.catcher || (s.throwInfo && p.id === s.throwInfo.targetId)));
+  if (tired && !won) add(["bad", `${tired.label} is gassed (${Math.round(tired.hc.energy)}% energy): sub him.`]);
+  const letter = gradeLetter(grade, sit);
+  const goodCall = letter === "A" || letter === "B";
+  const verdict = goodCall ? (won ? "Good call, and it worked." : "Good call. It didn't come off this time.") : letter === "C" ? (won ? "A fair call that came through." : "A fair call that came up short.") : won ? "It worked, against the odds." : "Wrong call for that look.";
+  const tag = isDropback(hcPlay) ? tagOf(call) : null;
+  return {
+    headline: headline(play, result, entry),
+    won,
+    verdict,
+    letter,
+    grade,
+    defense: {
+      personnel: personnelName(defense.personnel),
+      coverage: cov.name,
+      blurb: cov.blurb,
+      rushers: s.rushers.length || null,
+      expected: defense.pRun,
+      why: defense.why.filter((w) => !/seen/.test(w)),
+      disguised: !!s.disguised,
+    },
+    reasons: reasons.map(([tone, text]) => ({ tone, text })),
+    run: isRun(hcPlay) || result.kind === "run",
+    tagged: tag && tag.route ? tag.text : null,
+  };
+}
