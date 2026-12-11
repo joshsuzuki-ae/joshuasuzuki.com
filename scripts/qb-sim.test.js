@@ -145,6 +145,115 @@ test("the two-tight-end, two-back and four-receiver formations run every concept
   }
 });
 
+test("a series keeps down, distance, field position and the clock", async () => {
+  const S = await sim("series.js");
+  const rng = (await sim("rng.js")).createRng(2);
+  const series = S.newSeries({ quarter: 4, clock: 200, los: 25, timeouts: 2, us: 10, them: 14 });
+  assert.equal(S.downText(series), "1st & 10");
+  assert.equal(S.spotText(series.los), "OWN 25");
+  assert.equal(S.spotText(50), "50");
+  assert.equal(S.spotText(88), "OPP 12");
+  assert.equal(S.clockText(125), "2:05");
+  assert.deepEqual(S.situationOf(series), { down: 1, togo: 10, los: 25, ballX: series.ballX, quarter: 4, clock: 200, margin: -4, timeouts: 2 });
+  assert.ok(!series.running, "the clock starts stopped");
+  assert.equal(S.runoff(series, "normal"), null);
+  assert.equal(series.clock, 200);
+  let e = S.applyPlay(series, { kind: "run", yards: 4, t: 4 });
+  assert.deepEqual([series.down, series.togo, series.los, e.gained], [2, 6, 29, 4]);
+  assert.equal(series.clock, 194, "the play took its time off the clock");
+  assert.ok(series.running, "a run in bounds keeps it running");
+  // Between plays the clock runs by tempo; an incompletion, going out of bounds or a timeout stops it.
+  const c0 = series.clock;
+  S.runoff(series, "hurry");
+  assert.equal(c0 - series.clock, S.TEMPO_CLOCK.hurry.runoff);
+  assert.ok(S.TEMPO_CLOCK.hurry.runoff < S.TEMPO_CLOCK.normal.runoff && S.TEMPO_CLOCK.normal.runoff < S.TEMPO_CLOCK.milk.runoff);
+  S.applyPlay(series, { kind: "incomplete", yards: 0, t: 3 });
+  assert.ok(!series.running);
+  assert.equal(series.down, 3);
+  const c1 = series.clock;
+  S.runoff(series, "milk");
+  assert.equal(series.clock, c1, "a stopped clock doesn't run off");
+  e = S.applyPlay(series, { kind: "complete", yards: 9.2, t: 4 }, { endX: 2 });
+  assert.ok(e.firstDown);
+  assert.deepEqual([series.down, series.togo, series.los], [1, 10, 38]);
+  assert.ok(series.ballX > 20, "spotted on the hash, not at the sideline");
+  assert.ok(S.callTimeout(series));
+  assert.equal(series.timeouts, 1);
+  assert.ok(!series.running);
+  assert.ok(!S.callTimeout(series), "no timeout on a stopped clock");
+  S.applyPlay(series, { kind: "complete", yards: 3, oob: true, t: 4 });
+  assert.ok(!series.running, "out of bounds stops it");
+  S.applyPlay(series, { kind: "scramble", yards: 2, t: 5 });
+  const c2 = series.clock;
+  assert.equal(S.runoff(series, 7), null);
+  assert.equal(c2 - series.clock, 7, "a runoff in seconds");
+  // The two-minute warning stops it once, in the second and fourth quarters.
+  const warn = S.newSeries({ quarter: 2, clock: 150, los: 40 });
+  assert.equal(warn.timeouts, 3);
+  S.applyPlay(warn, { kind: "run", yards: 3, t: 5 });
+  assert.equal(S.runoff(warn, "normal"), "twoMinute");
+  assert.equal(warn.clock, 120);
+  assert.ok(!warn.running);
+  S.applyPlay(warn, { kind: "run", yards: 3, t: 5 });
+  assert.equal(S.runoff(warn, "normal"), null, "only once");
+  // The first and third quarters roll over; the second and fourth run out.
+  const roll = S.newSeries({ quarter: 1, clock: 20, los: 40 });
+  S.applyPlay(roll, { kind: "run", yards: 2, t: 4 });
+  assert.equal(S.runoff(roll, "normal"), "quarter");
+  assert.deepEqual([roll.quarter, roll.clock, roll.over], [2, S.QUARTER - 16, null]);
+  const out = S.newSeries({ quarter: 4, clock: 30, los: 40 });
+  S.applyPlay(out, { kind: "run", yards: 2, t: 4 });
+  assert.equal(S.runoff(out, "normal"), "expired");
+  assert.equal(out.over.kind, "clock");
+  const half = S.newSeries({ quarter: 2, clock: 5, los: 40 });
+  S.applyPlay(half, { kind: "complete", yards: 6, t: 4 });
+  assert.deepEqual([half.over.kind, half.over.note], ["clock", "The half ran out."]);
+  // A sack moves it back; a fourth down that fails is a turnover on downs.
+  const stall = S.newSeries({ quarter: 1, clock: 900, los: 50 });
+  S.applyPlay(stall, { kind: "sack", yards: -7, t: 3 });
+  assert.deepEqual([stall.togo, stall.los], [17, 43]);
+  for (let i = 0; i < 3; i++) S.applyPlay(stall, { kind: "incomplete", yards: 0, t: 3 });
+  assert.equal(stall.over.kind, "downs");
+  // Scores and turnovers end it.
+  const score = S.newSeries({ quarter: 1, clock: 900, los: 92 });
+  assert.equal(score.togo, 8);
+  assert.equal(S.downText(score), "1st & Goal");
+  S.applyPlay(score, { kind: "complete", yards: 8, td: true, t: 4 });
+  assert.deepEqual([score.over.kind, score.points, score.us, score.los], ["td", 7, 7, 100]);
+  const pick = S.newSeries({ quarter: 1, clock: 900, los: 30, them: 3 });
+  S.applyPlay(pick, { kind: "int", yards: 0, pick6: true, t: 4 });
+  assert.deepEqual([pick.over.kind, pick.points, pick.them], ["int", -7, 10]);
+  const fumble = S.newSeries({ quarter: 1, clock: 900, los: 30 });
+  S.applyPlay(fumble, { kind: "run", yards: 3, turnover: true, t: 4 });
+  assert.equal(fumble.over.kind, "fumble");
+  const safety = S.newSeries({ quarter: 1, clock: 900, los: 3 });
+  S.applyPlay(safety, { kind: "sack", yards: -5, t: 3 });
+  assert.deepEqual([safety.over.kind, safety.points, safety.them], ["safety", -2, 2]);
+  // Kicks: the distance is the spot plus 17, shorter is surer; a punt never reaches the end zone.
+  const kick = S.newSeries({ quarter: 1, clock: 900, los: 80 });
+  assert.equal(S.fieldGoal(kick).dist, 37);
+  let last = 1;
+  for (let los = 95; los >= 30; los -= 5) {
+    const p = S.fieldGoal({ los }).p;
+    assert.ok(p <= last && p > 0, `from the ${los}`);
+    last = p;
+  }
+  assert.ok(S.fieldGoal(kick).p > 0.9 && S.fieldGoal({ los: 45 }).p < 0.1);
+  let made = 0;
+  for (let i = 0; i < 300; i++) {
+    const k = S.newSeries({ quarter: 1, clock: 900, los: 67 });
+    if (S.kickFieldGoal(k, rng)) made++;
+    assert.deepEqual([k.over.kind, k.points], k.over.kind === "fg" ? ["fg", 3] : ["fgMiss", 0]);
+  }
+  assert.ok(made > 195 && made < 245, `${made} of 300 from 50 yards`);
+  for (const los of [20, 55, 80, 97]) {
+    const away = S.newSeries({ quarter: 1, clock: 900, los });
+    const net = S.punt(away, rng);
+    assert.equal(away.over.kind, "punt");
+    assert.ok(los + net < 100 && net >= 1, `a ${net}-yard punt from the ${los}`);
+  }
+});
+
 test("a slant breaks inside and a quick out breaks outside", async () => {
   const m = await load();
   const right = m.routes.buildRoutePath("slant", 1, 45, 30);
