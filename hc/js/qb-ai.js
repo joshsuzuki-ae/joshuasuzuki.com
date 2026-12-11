@@ -34,14 +34,15 @@ const AWAY = 0.02; // base chance he throws it away instead of taking the sack
 const BLIND = 0.35; // how often he misses the defender sitting in the lane
 const ERR = 0.4; // how far off his picture of a window can be, at no processing at all
 const PLACEMENT_SHORT = 0.25; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
-const PLACEMENT = 0.95; // the same at 16 yards and beyond
+const PLACEMENT = 0.8; // the same at 16 yards and beyond
 const FAR = 18; // yards in the air where his placement starts to go
-const BOOT_CLOCK = 2.7; // seconds he has on the boot before the end runs him down
+const BOOT_RUN = 0.45; // seconds: an unblocked rusher this close on the boot and he runs for it
+const BOOT_HURRIED = 0.3; // seconds: this close and he has to get rid of it
 const SCREEN_BAR = -0.5; // a screen is thrown unless the window looks this bad (a defender sitting on it)
 const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 
 export function createQb(rng, profile = QB_PROFILE) {
-  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), sharp: new Map(), hot: null, rpo: null, bail: null, threw: null, log: [] };
+  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), sharp: new Map(), back: new Map(), hot: null, rpo: null, bail: null, threw: null, log: [] };
 }
 
 function note(ai, state, kind, extra = {}) {
@@ -142,9 +143,9 @@ function onTime(ai, state, r) {
   // A screen is thrown once the man has turned and has room to catch it.
   if (CONCEPTS[state.concept].family === "screen") {
     // The back's screen goes once he has slipped out past the rush; a bubble
-    // or a tight end screen once the man has turned with room to catch it.
+    // or a tight end screen as soon as the man has turned for it.
     if (route.key === "screen") return r.status !== "check" && route.idx >= 1;
-    return route.idx >= 1 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 7;
+    return route.idx >= 1;
   }
   if (state.t < route.delay + (r.releaseDelay || 0) + 0.25) return false;
   // On the boot the flat is thrown once he has turned upfield on the last leg of it, with the quarterback rolled out to him.
@@ -156,12 +157,25 @@ function onTime(ai, state, r) {
   }
   if (route.check || route.pts.length < 2) return true;
   if (FROM_THE_SNAP.has(route.key)) return route.idx >= 1 && state.t >= QUICK_T;
+  // A route that doubles back (the back's angle) is thrown on the break back in.
+  if (doublesBack(ai, r, route)) return route.idx >= route.pts.length - 2;
   if (route.idx >= 1) return true;
   // A square cut costs the receiver his speed: that one he waits to see.
   if (sharpBreak(ai, r, route)) return false;
   if (route.depth === "short" && route.pts.length < 3) return true;
   const wp = route.pts[0];
   return Math.hypot(wp.x - r.x, wp.y - r.y) < 1.2 + 3.2 * ai.profile.anticipation;
+}
+
+// Out one way and back the other, judged the first time he looks.
+function doublesBack(ai, r, route) {
+  if (!ai.back.has(r.id)) {
+    const n = route.pts.length;
+    const out = route.pts[0].x - r.x;
+    const back = n >= 3 ? route.pts[n - 1].x - route.pts[n - 2].x : 0;
+    ai.back.set(r.id, Math.abs(out) > 1.5 && Math.abs(back) > 1.5 && out * back < 0);
+  }
+  return ai.back.get(r.id);
 }
 
 // Judged the first time he looks, while the receiver is still in his stem.
@@ -226,6 +240,25 @@ function bar(ai, state, view, { last, alert }) {
   return b;
 }
 
+// Seconds until the nearest rusher nobody is blocking gets to the
+// quarterback. On the boot that is the man who matters: the engine's
+// pressure meter also counts a blocked lineman he rolls past.
+function freeRusher(state) {
+  let best = 9;
+  for (const r of state.rushers) {
+    if (!r.rush || r.rush.blockerId || r.rush.phase === "engaged" || r.rush.phase === "dropped") continue;
+    best = Math.min(best, Math.hypot(r.x - state.qb.x, r.y - state.qb.y) / Math.max(4, r.attrs.speed * 0.9));
+  }
+  return best;
+}
+
+// The back's screen (the slow one, behind a releasing line), as opposed to a
+// bubble or a tight end screen, which go out at once.
+function backScreen(state) {
+  const man = state.reads.length ? state.byId[state.reads[0].id] : null;
+  return CONCEPTS[state.concept].family === "screen" && !!man && !!man.route && man.route.key === "screen";
+}
+
 function isTrick(state) {
   return !!state.hc && state.hc.play.type === "trick";
 }
@@ -271,7 +304,8 @@ export function qbStep(ai, state) {
   const p = ai.profile;
   // On the boot the end he left unblocked is right behind him by design: he
   // only feels him once he's about to be hit, or once he has held it too long.
-  const booting = state.drop.boot && state.t < BOOT_CLOCK && state.pressure.ttc > (state.t < state.drop.fake + 0.6 ? 0.18 : 0.3);
+  const threat = state.drop.boot ? freeRusher(state) : 9;
+  const booting = state.drop.boot && threat > BOOT_HURRIED && state.pressure.ttc > 0.15;
   const pressure = booting && state.pressure.level === "hurried" ? "muddy" : state.pressure.level;
 
   // RPO: read the conflict defender during the mesh, then throw or give.
@@ -306,14 +340,21 @@ export function qbStep(ai, state) {
 
   // The boot: out of the fake he rolls high and slow, and runs from the end
   // if the end didn't bite.
-  if (state.drop.boot && !state.scramble && !ai.plant && state.t > state.drop.fake + 0.1) command(state, { type: "move", x: state.bootSide, y: 0, sprint: state.pressure.ttc < 0.5 });
+  // The boot: the engine rolls him out behind the fake. Just before that
+  // drop ends he keeps the roll going himself, flat and unhurried, so the
+  // routes stay on (the engine's own roll turns into a scramble drill), and
+  // he runs for it earlier if the end didn't bite.
+  if (state.drop.boot && !state.scramble && !ai.plant && state.t > state.drop.fake + 0.1) {
+    const run = threat < BOOT_RUN;
+    if (state.qbSet || run || state.t >= state.drop.setTime - 0.2) command(state, { type: "move", x: state.bootSide, y: 0, sprint: run });
+  }
 
   if (state.drop.boot && state.t < state.drop.fake + 0.5 && state.pressure.ttc > 0.25) return;
 
   // With time, he gets to the top of his drop first; a screen waits for the
   // rush to come upfield.
   // On a trick play he lets it go as soon as he has the ball back.
-  const ready = state.qbSet || (isTrick(state) && state.t >= state.drop.fake + 0.3);
+  const ready = state.qbSet || (isTrick(state) && state.t >= state.drop.fake + 0.3) || (!!state.drop.boot && state.t >= state.drop.fake + 0.5);
   // A rhythm throw can come out on his last step, before his feet are set.
   const first = reads.length ? byId[reads[0].id] : null;
   const lastStep = !ready && state.drop.fake && !state.drop.boot && state.t >= state.beats[0] - 0.3 && first && first.route && FROM_THE_SNAP.has(first.route.key) && !ai.spent.size;
@@ -324,7 +365,7 @@ export function qbStep(ai, state) {
     }
     return;
   }
-  if (pressure !== "hurried" && (!ready || (CONCEPTS[state.concept].family === "screen" && state.t < state.beats[0] + 0.15))) return;
+  if (pressure !== "hurried" && (!ready || (backScreen(state) && state.t < state.beats[0] + 0.15))) return;
 
   // Work the progression in order. He stays on a read until its route has
   // had its moment (he waits for the break, then gives it a beat), throws it
@@ -347,7 +388,7 @@ export function qbStep(ai, state) {
         return void throwIt(ai, state, view, why);
       }
       if (!last && state.t - ai.since.get(cur.id) >= LOOK_TIME) ai.spent.add(cur.id);
-    } else if (!last && state.t > Math.max(state.lastBeat + 0.2, QUICK_T + 0.15)) ai.spent.add(cur.id);
+    } else if (!last && state.t > Math.max(state.lastBeat + (state.drop.boot ? 0.6 : 0.2), QUICK_T + 0.15) + (ai.back.get(cur.id) ? 0.6 : 0)) ai.spent.add(cur.id);
     else waiting = !last;
   }
 

@@ -59,6 +59,16 @@ function screenReasons(play, result, cov) {
   return out;
 }
 
+// Third or fourth and short: an underneath defender took the crosser man to man.
+function cutReason(play, won) {
+  const s = play.state;
+  const id = s.throwInfo && s.throwInfo.targetId;
+  const cut = id && s.hc.cut ? s.hc.cut.get(id) : null;
+  if (!cut || !cut.jammed || won) return null;
+  const { down, togo } = s.hc.sit;
+  return ["bad", `${down === 3 ? "Third" : "Fourth"} and ${Math.round(togo)}: an underneath defender cut ${s.byId[id].label}'s crossing route, got his hands on him and ran with him.`];
+}
+
 function runReasons(play) {
   const o = play.run.outlook;
   return [...o.factors]
@@ -228,6 +238,7 @@ export function explain(play, entry, grade) {
       else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays. ${built}`]);
       else add(["bad", `${cov.name} takes ${hcPlay.name} away: it won ${odds} of the replays. ${built}`]);
     }
+    add(cutReason(play, won));
     add(protectionReason(play, result));
     add(qbReason(play, result));
     add(tendencyReason(play, result));
