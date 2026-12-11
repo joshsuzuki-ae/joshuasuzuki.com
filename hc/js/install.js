@@ -1,103 +1,9 @@
-import { FORMATIONS, CONCEPTS } from "../../qb/js/sim/offense.js";
+import { FORMATIONS, CONCEPTS, PERSONNEL } from "../../qb/js/sim/offense.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../qb/js/sim/playbooks.js";
 
-// HC1's install on top of QB1's playbooks: every book's eight plays, a run
-// package, and more formations per personnel group. Nothing in /qb changes:
-// the extra formations are added to the engine's formation table at runtime,
-// on this page only.
-
-// Written like QB1's formations (call side to the QB's right).
-const EXTRA_FORMATIONS = {
-  gunSpread10: {
-    name: "Gun Spread",
-    personnel: "10",
-    qb: "gun",
-    skill: [
-      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
-      { label: "H", pos: "WR", role: "b2", align: "slot" },
-      { label: "W", pos: "WR", role: "f2", align: "slot", onBall: true },
-      { label: "Z", pos: "WR", role: "f1", align: "wide" },
-      { label: "RB", pos: "RB", role: "rb", align: "gunBack", side: -1 },
-    ],
-  },
-  gunFlex12: {
-    name: "Gun Flex",
-    personnel: "12",
-    qb: "gun",
-    skill: [
-      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
-      { label: "F", pos: "TE", role: "b2", align: "slot" },
-      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
-      { label: "Z", pos: "WR", role: "f1", align: "wide" },
-      { label: "RB", pos: "RB", role: "rb", align: "gunBack", side: -1 },
-    ],
-  },
-  wing12: {
-    name: "Wing",
-    personnel: "12",
-    qb: "center",
-    skill: [
-      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
-      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
-      { label: "F", pos: "TE", role: "f3", align: "detached" },
-      { label: "Z", pos: "WR", role: "f1", align: "wide" },
-      { label: "RB", pos: "RB", role: "rb", align: "singleBack" },
-    ],
-  },
-  gunSplit21: {
-    name: "Gun Split",
-    personnel: "21",
-    qb: "gun",
-    skill: [
-      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
-      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
-      { label: "Z", pos: "WR", role: "f1", align: "wide" },
-      { label: "F", pos: "FB", role: "b2", align: "gunBack", side: -1 },
-      { label: "RB", pos: "RB", role: "rb", align: "gunBack", side: 1 },
-    ],
-  },
-};
-
-for (const [key, f] of Object.entries(EXTRA_FORMATIONS)) if (!FORMATIONS[key]) FORMATIONS[key] = f;
-
-export const PERSONNEL = {
-  11: { name: "11", blurb: "1 back, 1 tight end, 3 receivers" },
-  12: { name: "12", blurb: "1 back, 2 tight ends, 2 receivers" },
-  13: { name: "13", blurb: "1 back, 3 tight ends, 1 receiver" },
-  21: { name: "21", blurb: "2 backs, 1 tight end, 2 receivers" },
-  10: { name: "10", blurb: "1 back, no tight end, 4 receivers" },
-};
-
-const FORMATIONS_BY_PERSONNEL = {
-  11: ["gunDoubles", "gunTrips", "gunTrey", "gunBunch", "gunEmpty", "ucDoubles"],
-  12: ["aceTwins", "wing12", "gunFlex12"],
-  13: ["tight13"],
-  21: ["iPro", "gunSplit21"],
-  10: ["gunSpread10"],
-};
-
-// Formation words when the book has none of its own. Every word is in the
-// coach voice's vocabulary.
-const FORMATION_WORDS = {
-  gunDoubles: "Gun Doubles",
-  gunTrips: "Gun Trips",
-  gunTrey: "Gun Trey",
-  gunBunch: "Gun Bunch",
-  gunEmpty: "Gun Empty",
-  ucDoubles: "Doubles",
-  aceTwins: "Ace",
-  wing12: "Wing",
-  gunFlex12: "Gun Flex",
-  tight13: "Tight",
-  iPro: "I",
-  gunSplit21: "Gun Split",
-  gunSpread10: "Gun Spread",
-};
-// Where a book already uses the default word for another formation.
-const FORMATION_WORD_FIXES = {
-  johnson: { tight13: "Heavy" },
-  mccarthy: { gunSplit21: "Gun King" },
-};
+// HC1's install on top of QB1's playbooks: every book's eight plays and a run
+// package. Formations, personnel groups and each book's formation words are
+// the engine's (qb/js/sim/offense.js, playbooks.js).
 
 // Runs. The engine runs the mesh; run-game.js decides what the run gains.
 //   base: yards against an even box; box: yards per extra blocker;
@@ -139,8 +45,7 @@ function buildInstall(bookId) {
   }
   const weights = book.personnelWeights;
   const groups = Object.keys(PERSONNEL).sort((a, b) => (weights[b] || 0) - (weights[a] || 0) || Number(a) - Number(b));
-  const words = { ...FORMATION_WORDS, ...book.verbiage.formations, ...(FORMATION_WORD_FIXES[bookId] || {}) };
-  return { id: bookId, book, plays, playById: Object.fromEntries(plays.map((p) => [p.id, p])), groups, words };
+  return { id: bookId, book, plays, playById: Object.fromEntries(plays.map((p) => [p.id, p])), groups };
 }
 
 const installs = {};
@@ -148,14 +53,6 @@ export function installFor(bookId) {
   const id = PLAYBOOKS[bookId] ? bookId : PLAYBOOK_ORDER[0];
   if (!installs[id]) installs[id] = buildInstall(id);
   return installs[id];
-}
-
-export function formationsFor(personnel) {
-  return FORMATIONS_BY_PERSONNEL[personnel] || [];
-}
-
-export function formationWord(install, formation) {
-  return install.words[formation] || FORMATIONS[formation].name;
 }
 
 export function isRun(play) {
