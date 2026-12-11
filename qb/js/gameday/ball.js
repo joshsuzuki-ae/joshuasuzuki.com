@@ -8,7 +8,19 @@ import { isFlip, deadBall } from "./motion.js";
 // off the quarterback's hand that settles as it goes.
 
 const LENGTH = 0.31;
-const SPIN = 9.5; // turns a second
+
+// How each kind of throw reads in the air, as in the 2D look: a bullet is a
+// tight, fast spiral with a long white streak; a touch throw turns slower;
+// a lob hangs, turns slowest, never quite stops wobbling and leaves a
+// shorter, warmer streak. spin: turns a second; wobble: how far the nose is
+// off line out of the hand (radians); hang: the wobble that stays; streak:
+// its length for the ball's speed; tint and alpha: its color.
+const FLIGHT = {
+  bullet: { spin: 11, wobble: 0.1, hang: 0, streak: 0.095, tint: 0xffffff, alpha: 0.44 },
+  touch: { spin: 8.5, wobble: 0.17, hang: 0.02, streak: 0.085, tint: 0xfff0c8, alpha: 0.38 },
+  lob: { spin: 6, wobble: 0.26, hang: 0.06, streak: 0.07, tint: 0xffd696, alpha: 0.32 },
+};
+const SPIN = FLIGHT.touch.spin; // a flip, and a ball coming down after a miss
 
 function geometry() {
   const pts = [];
@@ -146,6 +158,7 @@ export function createBall(material) {
         mesh.quaternion.copy(q);
         mesh.rotateY(el * Math.PI * 2 * SPIN * 0.3);
       } else if (flying) {
+        const f = FLIGHT[b.type] || FLIGHT.bullet;
         const el = Math.min(state.t - b.releaseT, b.T);
         v.set((b.target.x - b.from.x) / b.T, (b.target.y - b.from.y) / b.T, b.vz0 - GRAVITY * el);
         const speed = v.length();
@@ -153,15 +166,17 @@ export function createBall(material) {
         q.setFromUnitVectors(up, v);
         mesh.quaternion.copy(q);
         // A little wobble out of the hand that the spin settles.
-        const wobble = 0.16 * Math.exp(-el * 3.2);
-        mesh.rotateX(wobble * Math.sin(el * Math.PI * 2 * SPIN * 0.5));
-        mesh.rotateZ(wobble * Math.cos(el * Math.PI * 2 * SPIN * 0.5));
-        mesh.rotateY(el * Math.PI * 2 * SPIN);
+        const wobble = f.wobble * Math.exp(-el * 3.2) + f.hang;
+        mesh.rotateX(wobble * Math.sin(el * Math.PI * 2 * f.spin * 0.5));
+        mesh.rotateZ(wobble * Math.cos(el * Math.PI * 2 * f.spin * 0.5));
+        mesh.rotateY(el * Math.PI * 2 * f.spin);
         // Motion blur behind it, laid along the flight and turned to the camera.
         toCam.subVectors(camera.position, mesh.position);
         side.crossVectors(v, toCam).normalize();
         nrm.crossVectors(v, side);
-        const len = Math.min(3.2, speed * 0.085);
+        const len = Math.min(3.2, speed * f.streak);
+        streak.material.color.setHex(f.tint);
+        streak.material.opacity = f.alpha;
         m.makeBasis(v.clone().multiplyScalar(len), side.multiplyScalar(1.1 * s), nrm);
         m.setPosition(x, y, z);
         streak.matrix.copy(m);

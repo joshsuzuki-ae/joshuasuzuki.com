@@ -727,8 +727,42 @@ html[data-look="gameday"] .row select {
   border-radius: 0;
 }
 
+/* The page's footer (where the simulation comes from, the link home) has no
+   place over the picture. It shows along the bottom of the start screen, the
+   menu and the summary, which is when there is time to read it. */
 html[data-look="gameday"] .foot {
   display: none;
+}
+
+html[data-look="gameday"] .overlay:not([hidden]) ~ .foot {
+  display: block;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 21;
+  max-width: none;
+  margin: 0;
+  padding: 7px 16px calc(7px + env(safe-area-inset-bottom));
+  background: rgba(6, 8, 12, 0.82);
+  color: rgba(255, 255, 255, 0.6);
+  font: 500 11px / 1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+  text-align: center;
+}
+
+html[data-look="gameday"] .overlay:not([hidden]) ~ .foot a {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* The menus stop short of it. */
+html[data-look="gameday"] .overlay {
+  --foot: 30px;
+  padding-bottom: calc(var(--foot) + 14px);
+}
+
+html[data-look="gameday"] .overlay .modal {
+  max-height: calc(100vh - 30px - var(--foot));
+  max-height: calc(100dvh - 30px - var(--foot));
 }
 
 /* ---- laptop: the field is the screen */
@@ -962,6 +996,11 @@ html[data-look="gameday"] .foot {
 
 /* ---- phone: picture on top, thumb controls under it */
 @media (max-width: 680px) {
+  /* The footer runs to three lines here. */
+  html[data-look="gameday"] .overlay {
+    --foot: calc(60px + env(safe-area-inset-bottom));
+  }
+
   html[data-look="gameday"] .app {
     padding: 0;
   }

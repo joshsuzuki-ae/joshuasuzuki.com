@@ -122,12 +122,14 @@ export function createTurfArt(maxVerts = 9000) {
         const v = vert(x + ca * (r - w / 2), y + sa * (ry - w / 2), alpha);
         vert(x + ca * (r + w / 2), y + sa * (ry + w / 2), alpha);
         if (i) {
+          // Wound to face up (the ring runs clockwise): art that faces the
+          // turf isn't drawn.
           idx[ni++] = v - 2;
-          idx[ni++] = v - 1;
           idx[ni++] = v;
           idx[ni++] = v - 1;
+          idx[ni++] = v - 1;
+          idx[ni++] = v;
           idx[ni++] = v + 1;
-          idx[ni++] = v;
         }
       }
     },

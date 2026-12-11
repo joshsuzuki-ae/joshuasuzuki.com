@@ -81,6 +81,8 @@ export function createWorld(canvas, opts = {}) {
     //            posed as they were at that moment (blocks, the throw, the
     //            catch) and drawn between its recorded steps. Leave it out
     //            and a replay is drawn running and standing only.
+    //   cheer    how loud the crowd is, 0 to 1: above 0.25 it is on its
+    //            feet (default 0)
     //   cut      true on a frame where the picture jumps (a new play, a
     //            camera cut): poses snap instead of easing
     //   scale    players beyond true size (default 1); ballScale likewise
@@ -122,6 +124,7 @@ export function createWorld(canvas, opts = {}) {
         camera,
         cut: !!frame.cut,
         lead: frame.lead || 0,
+        cheer: frame.cheer || 0,
         eyes: frame.eyes,
         hide: frame.hide,
         fallers: frame.fallers,

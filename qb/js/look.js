@@ -1,15 +1,16 @@
 // The game's picture, behind one door. main.js imports its camera and draw
-// functions from here; they go to Gameday (the 3D broadcast look, in
-// ./gameday/) when it is in use and to the 2D renderer (./render/) when it
-// is not: by the player's setting, when the device has no hardware 3D, or
-// when 3D can't hold a smooth frame rate even at its lowest quality.
+// functions from here. They go to Gameday (the 3D broadcast look, in
+// ./gameday/), which is the game's look, and to the 2D renderer (./render/)
+// when Gameday can't be used: the browser has no WebGL 2 or only draws it in
+// software, the frame times measured in the page say 3D can't hold a smooth
+// rate even at its lowest quality, or the player chose 2D in the settings.
 //
 // Any game that draws with QB1's 2D renderer (HC1 does) can take the same
 // door: import these names instead of the renderer's and call initLook()
 // once. A game with its own camera mounts ./gameday/world.js instead.
 import * as cam2d from "./render/camera.js";
 import * as r2d from "./render/renderer.js";
-import { LOOKS, chooseLook, createWatch, summarize, isSoftwareRenderer } from "./gameday/policy.js";
+import { LOOKS, chooseLook, createWatch, summarize, isSoftwareRenderer, screenPace } from "./gameday/policy.js";
 
 export const cheer = r2d.cheer;
 export const createCamera = cam2d.createCamera;
@@ -34,6 +35,13 @@ const L = {
   overlay: null,
   // After an automatic fall back: the frame time 3D had, and what 2D gets.
   fell: null,
+  // Gameday was brought back once this visit after such a fall.
+  returned: false,
+  // Frame intervals on the start screen, for the screen's own pace (ms a
+  // frame; 0 until it is known).
+  idle: [],
+  waited: 0,
+  pace: 0,
   frames: [],
   lastNow: 0,
   select: null,
@@ -148,6 +156,17 @@ export function initLook({ stage, prefs, savePrefs, overlay, hud }) {
   const q = params.get("look");
   L.setting = LOOKS[q] ? q : LOOKS[prefs.look] ? prefs.look : "auto";
   apply();
+  // The screen's own frame interval, timed over the first frames, before
+  // the game's picture is drawn (see render): frame times in play are
+  // judged against it.
+  let before = 0;
+  const idle = (t) => {
+    if (L.idle === null) return;
+    if (before && !document.hidden) L.idle.push(t - before);
+    before = document.hidden ? 0 : t;
+    if (L.idle.length < 60) requestAnimationFrame(idle);
+  };
+  requestAnimationFrame(idle);
   if (params.has("perf")) togglePerf();
   window.addEventListener("keydown", (ev) => {
     if (ev.code === "Backquote" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) togglePerf();
@@ -214,6 +233,15 @@ export function render(ctx, cam, state, view, W, H, now) {
     L.frames.push(dt);
     if (L.frames.length > 240) L.frames.shift();
   }
+  if (L.idle) {
+    // The page draws a field behind its start screen from the first frame.
+    // When the look is the game's to choose, the first half second of
+    // frames is left undrawn, so what is timed there is the screen itself.
+    if (L.setting === "auto" && (L.pending || on3d()) && L.idle.length < 30 && ++L.waited < 120) return;
+    L.pace = screenPace(L.idle);
+    L.watch.setPace(L.pace);
+    L.idle = null;
+  }
   if (L.pending) return;
   // Frames under a menu or a summary say little about how the game plays.
   const playing = !document.hidden && (!L.overlay || L.overlay.hidden);
@@ -225,18 +253,29 @@ export function render(ctx, cam, state, view, W, H, now) {
       // it against this device next time.
       L.fell.frames.push(dt);
       if (L.fell.frames.length >= 150) {
-        if (summarize(L.fell.frames).p50 > L.fell.p50 * 0.8) {
+        const p50 = summarize(L.fell.frames).p50;
+        const same = p50 > L.fell.p50 * 0.8;
+        L.fell = null;
+        if (same) {
           delete L.prefs.lookFell;
           L.savePrefs();
+          if (!L.returned && L.setting === "auto") {
+            // Once a visit, 3D comes back, judged from here on against the
+            // pace 2D just showed this screen has.
+            L.returned = true;
+            L.pace = p50;
+            L.watch.setPace(p50);
+            toGameday(true);
+            note("Back to the 3D picture: the screen, not the picture, was holding the frame rate down.");
+          }
         }
-        L.fell = null;
       }
     }
     return;
   }
   const base = view.quality || 0;
   const rung = L.pin >= 0 ? L.pin : Math.min(3, base + L.boost);
-  L.gameday.render(cam, state, rung === base ? view : { ...view, quality: rung }, W, H, now);
+  L.gameday.render(cam, state, rung === base ? view : { ...view, quality: rung }, W, H, now, cheer.level || 0);
   if (!playing || L.pin >= 0) return;
   const verdict = L.watch.push(dt, rung);
   if (verdict === "lower") L.boost = Math.min(3, L.boost + 1);
@@ -267,7 +306,7 @@ function togglePerf() {
   document.body.append(perf);
   const paint = () => {
     const s = summarize(L.frames.slice(-120));
-    const lines = [`${L.name === "gameday" ? "Gameday 3D" : "Classic 2D"} (${L.setting}${L.reason && L.reason !== L.setting ? `: ${L.reason}` : ""})`, `${s.fps.toFixed(0)} fps   frame ${s.p50.toFixed(1)} ms, 95% ${s.p95.toFixed(1)} ms`];
+    const lines = [`${L.name === "gameday" ? "Gameday 3D" : "Classic 2D"} (${L.setting}${L.reason && L.reason !== L.setting ? `: ${L.reason}` : ""})`, `${s.fps.toFixed(0)} fps   frame ${s.p50.toFixed(1)} ms, 95% ${s.p95.toFixed(1)} ms${L.pace ? `   screen ${Math.round(1000 / L.pace)} Hz` : ""}`];
     if (on3d()) {
       const st = L.gameday.stats();
       lines.push(`quality ${4 - st.rung}/4   ${st.width}x${st.height}   shadows ${st.shadow || "off"}`, `${st.calls} draw calls   ${Math.round(st.triangles / 1000)}k triangles`, st.gpu || "GPU: unknown");
@@ -280,5 +319,5 @@ function togglePerf() {
 
 // For the bench page and tests.
 export function lookState() {
-  return { name: L.name, setting: L.setting, reason: L.reason, pending: L.pending, frames: L.frames, stats: on3d() ? L.gameday.stats() : null };
+  return { name: L.name, setting: L.setting, reason: L.reason, pending: L.pending, frames: L.frames, pace: L.pace, stats: on3d() ? L.gameday.stats() : null };
 }

@@ -107,6 +107,35 @@ test("the frame watch: smooth holds, slow steps the quality down, slow at the bo
   for (let i = 0; i < 600; i++) out.add(w.push(i % 20 === 0 ? 60 : 16.7, 3));
   assert.deepEqual([...out], ["hold"]);
 
+  // A screen that draws 30 frames a second (a phone saving power) is not a
+  // slow device: at its own pace it holds, at every rung. Well off even
+  // that pace, it steps down and falls back like any other.
+  const { screenPace, PACE_60 } = (await load()).policy;
+  const half = () => {
+    const h = createWatch();
+    h.setPace(screenPace(new Array(60).fill(33.3)));
+    return h;
+  };
+  assert.deepEqual([...run(half(), 33.3, 0, 600)], ["hold"]);
+  assert.deepEqual([...run(half(), 33.3, 3, 600)], ["hold"]);
+  assert.ok(run(half(), 100, 1, 200).has("lower"));
+  assert.ok(run(half(), 70, 3, 200).has("fall"));
+  // A fast screen is held to the 60-a-second limits, not its own.
+  const fast = createWatch();
+  fast.setPace(1000 / 120);
+  assert.deepEqual([...run(fast, 16.7, 3, 600)], ["hold"]);
+  assert.ok(run(fast, 33, 3, 200).has("fall"));
+  // Pace unknown: the 60-a-second limits.
+  const unknown = createWatch();
+  unknown.setPace(0);
+  assert.ok(run(unknown, 33, 3, 200).has("fall"));
+  // The screen's pace is the middle of what was timed on the start screen,
+  // whatever stalls there were while the page loaded; too few frames say
+  // nothing.
+  assert.ok(Math.abs(screenPace([16.6, 16.8, 240, 16.7, 90, ...new Array(30).fill(16.7)]) - PACE_60) < 0.1);
+  assert.equal(screenPace(new Array(10).fill(16.7)), 0);
+  assert.equal(screenPace([]), 0);
+
   const { isSoftwareRenderer } = (await load()).policy;
   assert.ok(isSoftwareRenderer("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"));
   assert.ok(isSoftwareRenderer("llvmpipe (LLVM 15.0.7, 256 bits)"));
@@ -219,6 +248,42 @@ test("bodies: through whole plays every limb keeps its length and nobody sinks i
   // The play shows up in the bodies: stances, strides, the throw, the catch,
   // the line, and someone on the ground at the whistle.
   for (const kind of ["huddle", "huddleQb", "three", "qbGun", "wr", "db", "run", "backpedal", "block", "rush", "load", "throw", "catch", "down"]) assert.ok(kinds.has(kind), `no "${kind}" pose in three plays (${[...kinds].join(", ")})`);
+});
+
+test("art on the turf faces up: rings, discs, lines and the eye wedge are all drawn from above", async () => {
+  const { createTurfArt } = await js("gameday/turf-art.js");
+  const art = createTurfArt();
+  // Triangles facing up and down in what was just drawn.
+  const faces = (draw) => {
+    art.begin();
+    draw();
+    art.end();
+    const g = art.mesh.geometry;
+    const pos = g.getAttribute("position").array;
+    const idx = g.getIndex().array;
+    let up = 0;
+    let down = 0;
+    for (let i = 0; i < g.drawRange.count; i += 3) {
+      const [a, b, c] = [idx[i] * 3, idx[i + 1] * 3, idx[i + 2] * 3];
+      const cross = (pos[b] - pos[a]) * (pos[c + 1] - pos[a + 1]) - (pos[b + 1] - pos[a + 1]) * (pos[c] - pos[a]);
+      if (cross > 1e-9) up++;
+      else if (cross < -1e-9) down++;
+    }
+    return { up, down };
+  };
+  for (const [name, draw, least] of [
+    ["a ring (the key defender, a hovered receiver, where the ball lands, a note on the tape)", () => art.ring(10, 20, 1.4, 0.12, "#ffd600", 0.9), 60],
+    ["part of a ring (the pocket clock)", () => art.ring(10, 20, 1.35, 0.17, "#3ddc84", 0.95, 40, 1.35, 0.4), 28],
+    ["an oval ring (a zone after the play)", () => art.ring(10, 20, 6, 0.12, "#5aa0ff", 0.75, 40, 4), 70],
+    ["a disc", () => art.disc(10, 20, 2, "#ffffff", 1), 20],
+    ["a route", () => art.line([{ x: 0, y: 0 }, { x: 3, y: 4 }, { x: -2, y: 8 }], "#ffffff", 0.3, 1, null, 1), 5],
+    ["a dashed route running back toward the line", () => art.line([{ x: 0, y: 0 }, { x: -3, y: -4 }], "#ffffff", 0.3, 1, [0.5, 0.5]), 6],
+    ["the eye wedge", () => art.wedge(10, 20, 1.2, 0.16, 16, "#ffffff", 0.2), 1],
+  ]) {
+    const f = faces(draw);
+    assert.equal(f.down, 0, `${name}: ${f.down} of its triangles face the turf and would not be drawn`);
+    assert.ok(f.up >= least, `${name}: ${f.up} triangles`);
+  }
 });
 
 test("bodies: drawn between simulation steps, a player is led toward where the next step puts him", async () => {

@@ -63,8 +63,9 @@ function band(path, d0, h0, d1, h1, tile, vRep = 1) {
 }
 
 // Seats full of people in the home colors, a little out of focus, the way a
-// long lens leaves the crowd behind the play.
-function paintCrowd(canvas, home, away) {
+// long lens leaves the crowd behind the play. up: on their feet with their
+// arms in the air (the picture shown on alternate beats while they cheer).
+function paintCrowd(canvas, home, away, up = false) {
   const g = canvas.getContext("2d");
   const S = canvas.width;
   g.filter = "none";
@@ -86,10 +87,20 @@ function paintCrowd(canvas, home, away) {
   for (let r = 0; r < rows; r++) {
     for (let k = 0; k < cols; k++) {
       if (k % 16 === 0 || rnd() < 0.06) continue;
-      sg.fillStyle = colors[Math.floor(rnd() * colors.length)];
-      sg.fillRect(k * cw + 1, r * rh + rh * 0.34, cw - 2, rh * 0.62);
-      sg.fillStyle = rnd() < 0.5 ? "#b98f73" : "#6f4a35";
-      sg.fillRect(k * cw + cw * 0.3, r * rh + 1, cw * 0.4, rh * 0.36);
+      const shirt = colors[Math.floor(rnd() * colors.length)];
+      const skin = rnd() < 0.5 ? "#b98f73" : "#6f4a35";
+      // (Drawn after the same draws either way, so the same people stand.)
+      const standing = up && rnd() < 0.6;
+      const lift = standing ? rh * 0.3 : 0;
+      sg.fillStyle = shirt;
+      sg.fillRect(k * cw + 1, r * rh + rh * 0.34 - lift, cw - 2, rh * 0.62 + lift);
+      sg.fillStyle = skin;
+      sg.fillRect(k * cw + cw * 0.3, r * rh + 1 - lift, cw * 0.4, rh * 0.36);
+      if (standing) {
+        // Both arms up.
+        sg.fillRect(k * cw + 1, r * rh - lift - rh * 0.3, cw * 0.18, rh * 0.62);
+        sg.fillRect(k * cw + cw - 1 - cw * 0.18, r * rh - lift - rh * 0.3, cw * 0.18, rh * 0.62);
+      }
     }
   }
   g.filter = "blur(1.6px)";
@@ -159,6 +170,10 @@ export function createStadium({ scene, renderer, small }) {
   crowdTex.wrapT = THREE.RepeatWrapping;
   crowdTex.anisotropy = 8;
   const crowdMat = new THREE.MeshLambertMaterial({ map: crowdTex, side: THREE.DoubleSide });
+  // The same crowd on its feet, painted the first time it cheers.
+  let upTex = null;
+  let upFor = "";
+  let teams = null;
   const dark = new THREE.MeshLambertMaterial({ color: 0x1b1e25, side: THREE.DoubleSide });
   const trim = new THREE.MeshLambertMaterial({ color: 0x333333, side: THREE.DoubleSide });
   const ribbon = new THREE.MeshBasicMaterial({ color: 0x888888, side: THREE.DoubleSide, toneMapped: false });
@@ -249,6 +264,7 @@ export function createStadium({ scene, renderer, small }) {
       const tk = `${theme.homeKey}|${theme.awayKey}|${theme.road}`;
       if (tk !== teamKey) {
         teamKey = tk;
+        teams = theme;
         paintCrowd(crowdCanvas, theme.home, theme.away);
         crowdTex.needsUpdate = true;
         trim.color.set(theme.home.primary);
@@ -300,9 +316,27 @@ export function createStadium({ scene, renderer, small }) {
       }
     },
     // From behind an end zone the near uprights would stand in the shot.
-    update(camY) {
+    // cheer: how loud the crowd is, 0 to 1 (a touchdown, a big play); now:
+    // seconds. Cheering, the crowd is on its feet on alternate beats.
+    update(camY, cheer = 0, now = 0) {
       nearPost.visible = camY > -6;
       farPost.visible = camY < 106;
+      const up = cheer > 0.25 && Math.floor(now * 7) % 2 === 1 && !!teams;
+      if (up && upFor !== teamKey) {
+        const c = document.createElement("canvas");
+        c.width = crowdCanvas.width;
+        c.height = crowdCanvas.height;
+        paintCrowd(c, teams.home, teams.away, true);
+        if (upTex) upTex.dispose();
+        upTex = new THREE.CanvasTexture(c);
+        upTex.colorSpace = THREE.SRGBColorSpace;
+        upTex.wrapS = THREE.RepeatWrapping;
+        upTex.wrapT = THREE.RepeatWrapping;
+        upTex.anisotropy = crowdTex.anisotropy;
+        upFor = teamKey;
+      }
+      const map = up ? upTex : crowdTex;
+      if (crowdMat.map !== map) crowdMat.map = map;
     },
     setDetail(level) {
       if (bench) bench.group.visible = level < 2;

@@ -1,7 +1,10 @@
 // When Gameday is used, and when it gives way to the 2D look. Plain logic,
 // no DOM, so it can be tested on its own.
 
-export const LOOKS = { auto: "Auto: 3D when it runs smoothly", gameday: "Gameday 3D", classic: "Classic 2D" };
+// The looks a player can choose. Auto is the game's own choice and the
+// default: Gameday, with the 2D look taking over when this device can't run
+// it smoothly.
+export const LOOKS = { auto: "Gameday 3D (2D if it can't keep up)", gameday: "Gameday 3D, always", classic: "Classic 2D" };
 
 // After an automatic fall back, Auto stays on 2D for this long before it
 // tries 3D on this device again.
@@ -33,9 +36,17 @@ const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length 
 // which is when Auto goes back to 2D. A verdict needs a second and a half of
 // frames (four seconds for "fall"), so a device at 3 frames a second is
 // judged as quickly as one at 30.
+//
+// The limits are for a screen that draws 60 or more frames a second. One
+// that draws fewer (a phone saving power draws 30) can't show a frame in
+// under its own interval, whatever the picture costs: setPace() gives that
+// interval, and the limits stretch with it, so a slow screen isn't taken
+// for a slow device.
+export const PACE_60 = 1000 / 60;
 export function createWatch({ bottom = 3, late = 28, slow = 40, hopeless = 110 } = {}) {
   let log = [];
   let cool = 0;
+  let stretch = 1;
   // The newest frames covering at least `ms`, or the newest `max` of them.
   const recent = (ms, max, min) => {
     let sum = 0;
@@ -47,6 +58,11 @@ export function createWatch({ bottom = 3, late = 28, slow = 40, hopeless = 110 }
     reset() {
       log = [];
       cool = 0;
+    },
+    // ms: the screen's frame interval with nothing heavy drawn, or 0 when
+    // it isn't known.
+    setPace(ms) {
+      stretch = ms > 0 ? Math.min(3, Math.max(1, ms / PACE_60)) : 1;
     },
     // dtMs: time since the last frame; rung: the quality rung in effect.
     push(dtMs, rung) {
@@ -61,21 +77,29 @@ export function createWatch({ bottom = 3, late = 28, slow = 40, hopeless = 110 }
       if (rung < bottom) {
         const w = recent(1500, 30, 5);
         const m = w ? median(w) : 0;
-        if (m > slow) {
+        if (m > slow * stretch) {
           log = [];
           cool = 800;
-          return m > hopeless ? "floor" : "lower";
+          return m > hopeless * stretch ? "floor" : "lower";
         }
         return "hold";
       }
       const w = recent(4000, 90, 10);
-      if (w && w.filter((d) => d > late).length > w.length * 0.35) {
+      if (w && w.filter((d) => d > late * stretch).length > w.length * 0.35) {
         log = [];
         return "fall";
       }
       return "hold";
     },
   };
+}
+
+// The screen's frame interval, from the intervals between frames while
+// nothing heavy was being drawn (the start screen): their median, or 0 when
+// there are too few to say.
+export function screenPace(intervals) {
+  const ok = intervals.filter((d) => d > 2 && d < 250);
+  return ok.length >= 20 ? median(ok) : 0;
 }
 
 // Frame-rate summary for the readout: frames a second and the median and

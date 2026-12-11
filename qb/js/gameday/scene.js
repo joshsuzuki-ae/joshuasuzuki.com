@@ -478,12 +478,13 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         art.line(pts, read ? readColor(rt.readNum) : "#f4f6fa", w, (read ? 0.95 : 0.82) * a, dash, read ? 1.1 : 0.85);
       }
     }
-    if ((s.phase === "live" || s.phase === "air") && view.knownRoutes && vis) {
-      // He still knows where his routes go when he isn't looking at them.
+    if ((s.phase === "live" || s.phase === "air") && view.knownRoutes) {
+      // He still knows where his routes go when he isn't looking at them
+      // (all of them, faintly, when the vision fog is off).
       for (const rt of view.knownRoutes) {
         if (rt.block || !rt.readNum) continue;
         const r = s.byId[rt.id];
-        if (!r || r.status === "blocking" || seen(vis.v, r.x, r.y) >= 1) continue;
+        if (!r || r.status === "blocking" || (vis && seen(vis.v, r.x, r.y) >= 1)) continue;
         art.line([{ x: rt.x, y: rt.y }, ...rt.pts], readColor(rt.readNum), 0.2, 0.42, [0.5, 0.5]);
       }
     }
@@ -496,10 +497,11 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       }
     }
     // His eyes, when the fog is off.
-    if (s.qbEyes && s.phase !== "dead" && !s.blind && !view.huddle && !vis && !presnap) art.wedge(s.qb.x, s.qb.y, s.qbEyes.angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
-    // The pocket clock under the quarterback: how long until he is hit.
-    if (s.phase === "live" && s.ball.state === "held" && !view.huddle && s.pressure) {
-      const frac = Math.max(0, Math.min(1, s.pressure.ttc / 2.6));
+    if (s.qbEyes && s.phase !== "dead" && !s.blind && !view.huddle && !vis) art.wedge(s.qb.x, s.qb.y, s.qbEyes.angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
+    // The pocket clock under the quarterback: how long until he is hit
+    // (full at the line, before anyone is coming).
+    if ((s.phase === "live" || presnap) && s.ball.state === "held" && !view.huddle && (presnap || s.pressure)) {
+      const frac = presnap ? 1 : Math.max(0, Math.min(1, s.pressure.ttc / 2.6));
       const col = frac > 0.55 ? "#3ddc84" : frac > 0.3 ? "#ffd23f" : "#ff4d4d";
       art.ring(aheadX(s.qb, lead), aheadY(s.qb, lead), 1.35, 0.1, "#ffffff", 0.2);
       art.ring(aheadX(s.qb, lead), aheadY(s.qb, lead), 1.35, 0.17, col, 0.95, 40, 1.35, frac);
@@ -553,7 +555,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     }
     if (atm.pool) U.uPool.value.set(CENTER_X + (fx - CENTER_X) * 0.6, fy + 2, atm.pool.radius, atm.pool.amount);
     else U.uPool.value.w = 0;
-    stadium.update(camera.position.y);
+    stadium.update(camera.position.y, frame.cheer || 0, now);
     return { info, ballAt };
   }
 

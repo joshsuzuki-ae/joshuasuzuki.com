@@ -158,7 +158,8 @@ export function createGameday(stage, opts = {}) {
       const t = -camera.position.z / dz;
       return { x: camera.position.x + dx * t, y: camera.position.y + dy * t };
     },
-    render(cam, state, view, w, h, now) {
+    // cheer: how loud the crowd is, 0 to 1.
+    render(cam, state, view, w, h, now, cheer = 0) {
       const r = Math.min(window.devicePixelRatio || 1, 2);
       if (w !== W || h !== H || r !== dpr) resize(w, h, r);
       const q = Math.max(0, Math.min(RUNGS.length - 1, view.quality || 0));
@@ -185,7 +186,7 @@ export function createGameday(stage, opts = {}) {
       const scale = cam.mode === "all22" ? 1 : figScale(w / h, w);
       // view.lead: seconds since the simulation's last step, so the players
       // and the ball move on frames that fall between steps.
-      const { info } = scene.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut, lead: view.lead || 0 });
+      const { info } = scene.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut, lead: view.lead || 0, cheer });
       scene.render(camera);
 
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
