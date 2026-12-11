@@ -182,7 +182,16 @@ test("a series keeps down, distance, field position and the clock", async () => 
   assert.ok(!series.running);
   assert.ok(!S.callTimeout(series), "no timeout on a stopped clock");
   S.applyPlay(series, { kind: "complete", yards: 3, oob: true, t: 4 });
-  assert.ok(!series.running, "out of bounds stops it");
+  assert.ok(!series.running, "out of bounds stops it in the last five minutes");
+  // Out of bounds stops the clock only late: the last 2:00 of the half and the last 5:00 of the game.
+  const oob = (quarter, clock) => {
+    const x = S.newSeries({ quarter, clock, los: 30 });
+    S.applyPlay(x, { kind: "complete", yards: 4, oob: true, t: 4 });
+    return x.running;
+  };
+  assert.ok(oob(1, 600) && oob(2, 400) && oob(3, 100) && oob(4, 500), "before then the clock restarts on the spot");
+  assert.ok(!oob(2, 110) && !oob(4, 250) && !oob(4, 60));
+  assert.ok(S.outOfBoundsStops({ quarter: 4, clock: 300 }) && !S.outOfBoundsStops({ quarter: 4, clock: 301 }) && !S.outOfBoundsStops({ quarter: 2, clock: 121 }));
   S.applyPlay(series, { kind: "scramble", yards: 2, t: 5 });
   const c2 = series.clock;
   assert.equal(S.runoff(series, 7), null);
@@ -246,12 +255,34 @@ test("a series keeps down, distance, field position and the clock", async () => 
     assert.deepEqual([k.over.kind, k.points], k.over.kind === "fg" ? ["fg", 3] : ["fgMiss", 0]);
   }
   assert.ok(made > 195 && made < 245, `${made} of 300 from 50 yards`);
-  for (const los of [20, 55, 80, 97]) {
-    const away = S.newSeries({ quarter: 1, clock: 900, los });
-    const net = S.punt(away, rng);
-    assert.equal(away.over.kind, "punt");
-    assert.ok(los + net < 100 && net >= 1, `a ${net}-yard punt from the ${los}`);
-  }
+  // Long kicks are makeable: about 72% from 52 to 55, 60% from 56 to 59, 40% from 60 to 63.
+  assert.deepEqual([S.fieldGoal({ los: 64 }).p, S.fieldGoal({ los: 60 }).p, S.fieldGoal({ los: 56 }).p], [0.72, 0.6, 0.4]);
+  // A punt from your own end nets about 42; one that would reach the end zone is a touchback at the 20 unless it is downed inside the 10.
+  const punts = (los, n = 400) => {
+    const out = { nets: [], touchbacks: 0, pinned: 0 };
+    for (let i = 0; i < n; i++) {
+      const away = S.newSeries({ quarter: 1, clock: 900, los });
+      const net = S.punt(away, rng);
+      assert.equal(away.over.kind, "punt");
+      const spot = los + net;
+      assert.ok(spot < 100, `a ${net}-yard punt from the ${los}`);
+      if (away.over.touchback) {
+        out.touchbacks++;
+        assert.equal(spot, 80);
+        assert.match(away.over.note, /touchback/);
+      } else if (spot >= 90) out.pinned++;
+      out.nets.push(net);
+    }
+    out.mean = out.nets.reduce((a, b) => a + b, 0) / n;
+    return out;
+  };
+  const deep = punts(20);
+  assert.ok(deep.touchbacks === 0 && deep.mean > 40 && deep.mean < 44 && Math.min(...deep.nets) >= 28);
+  const short = punts(60);
+  assert.ok(short.touchbacks > 95 && short.touchbacks < 175 && short.pinned > 210, `from their 40: ${short.touchbacks} touchbacks, ${short.pinned} downed inside the 10`);
+  assert.ok(short.nets.every((n) => n === 20 || (n >= 28 && n <= 39)), "a touchback from their 40 nets 20");
+  const mid = punts(45);
+  assert.ok(mid.touchbacks > 0 && mid.touchbacks < 150 && mid.mean > 33);
 });
 
 test("a slant breaks inside and a quick out breaks outside", async () => {

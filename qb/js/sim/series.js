@@ -131,6 +131,12 @@ export function callTimeout(series) {
   return true;
 }
 
+// Does going out of bounds stop the clock now? Only in the last two minutes
+// of the first half and the last five minutes of the game.
+export function outOfBoundsStops(series) {
+  return (series.quarter === 2 && series.clock <= 120) || (series.quarter === 4 && series.clock <= 300);
+}
+
 // Apply a finished snap's result ({ kind, yards, td, turnover, pick6, oob,
 // t: seconds the play took }). `info` is kept on the entry; info.endX spots
 // the ball between the hashes. Returns the entry added to series.plays.
@@ -140,10 +146,12 @@ export function applyPlay(series, result, info = {}) {
   const gained = Math.round(gainOf(result));
   const entry = { ...info, before, result, gained, firstDown: false, td: false, turnover: false, clockEvent: ev };
   series.plays.push(entry);
-  // The clock keeps running after a play that ends in bounds: a catch, a
-  // run, a scramble or a sack. An incompletion or going out of bounds stops it.
+  // The clock keeps running after a catch, a run, a scramble or a sack. An
+  // incompletion stops it. Going out of bounds stops it only late: in the
+  // last two minutes of the first half and the last five of the game.
+  // Before that it restarts when the ball is spotted.
   const moving = result.kind === "complete" || result.kind === "run" || result.kind === "scramble" || result.kind === "sack";
-  series.running = ev !== "twoMinute" && moving && !result.oob;
+  series.running = ev !== "twoMinute" && moving && !(result.oob && outOfBoundsStops(series));
   if (result.kind === "int" || result.turnover) {
     entry.turnover = true;
     endSeries(series, result.kind === "int" ? "int" : "fumble", result.pick6 ? -7 : 0, result.kind === "int" ? "Intercepted." : "Fumble lost.");
@@ -181,7 +189,7 @@ export function applyPlay(series, result, info = {}) {
 // and how often it is good from that far.
 export function fieldGoal(series) {
   const dist = Math.round(GOAL_OPP - series.los + 17);
-  const p = dist <= 32 ? 0.98 : dist <= 37 ? 0.95 : dist <= 42 ? 0.9 : dist <= 47 ? 0.83 : dist <= 51 ? 0.74 : dist <= 55 ? 0.6 : dist <= 59 ? 0.4 : dist <= 63 ? 0.2 : 0.04;
+  const p = dist <= 32 ? 0.98 : dist <= 37 ? 0.95 : dist <= 42 ? 0.9 : dist <= 47 ? 0.83 : dist <= 51 ? 0.74 : dist <= 55 ? 0.72 : dist <= 59 ? 0.6 : dist <= 63 ? 0.4 : 0.08;
   return { dist, p };
 }
 
@@ -193,10 +201,23 @@ export function kickFieldGoal(series, rng) {
   return good;
 }
 
-// A punt: about 42 net, never into the end zone.
+// A punt: about 42 net. One that would reach the end zone is a touchback,
+// out to the 20, unless the coverage downs it inside the 10. Returns the
+// net yards; series.over.touchback says when it was one.
+const PUNT_PINNED = 0.5; // how often a punt headed for the end zone is downed inside the 10
 export function punt(series, rng) {
-  const net = Math.round(clamp(rng.gauss(42, 5), 28, GOAL_OPP - series.los - 1));
+  let net = Math.round(clamp(rng.gauss(42, 5), 28, 70));
+  let touchback = false;
+  if (series.los + net >= GOAL_OPP) {
+    const spot = GOAL_OPP - rng.int(2, 9);
+    if (rng.chance(PUNT_PINNED) && spot > series.los) net = spot - series.los;
+    else {
+      touchback = true;
+      net = GOAL_OPP - 20 - series.los;
+    }
+  }
   tick(series, 8);
-  endSeries(series, "punt", 0, `Punted ${net} yards.`);
+  endSeries(series, "punt", 0, touchback ? "Punted into the end zone: a touchback." : `Punted ${net} yards.`);
+  series.over.touchback = touchback;
   return net;
 }
