@@ -2914,3 +2914,15 @@ test("man coverage against max protect: two add-ons at most, picked up by the ba
     assert.ok(early.max <= early.base + 1, `${coverage}: sacked by 2.5 s ${early.max} times with max protect, ${early.base} without`);
   }
 });
+
+test("a called run is handed off where the back takes the ball, beside the quarterback, under center and in the gun", async () => {
+  const m = await load();
+  for (const formation of ["iPro", "aceTwins", "ucDoubles", "gunDoubles"]) {
+    const s = m.engine.createSnap(setup(m, { formation, concept: "zoneRun", kill: "zoneRun", runType: "insideZone", runSide: 1 }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 300 && s.phase !== "dead"; i++) m.engine.step(s);
+    assert.equal(s.result.kind, "run");
+    const d = Math.hypot(s.byRole.rb.x - s.qb.x, s.byRole.rb.y - s.qb.y);
+    assert.ok(d < 1.5, `${formation}: the back ${d.toFixed(2)} yd from the quarterback at the handoff`);
+  }
+});

@@ -9,7 +9,7 @@ import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, 
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
-import { runOutlook, rollRun } from "./run-game.js";
+import { runOutlook, rollRun, runCall } from "./run-game.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -990,6 +990,25 @@ function keepIt(state, dirX) {
   log(state, "scramble", "Pulled it! QB keep.");
 }
 
+// A called run: the back comes downhill to the quarterback and takes the ball
+// at the mesh, beside him on the run's side, not where he stood at the snap.
+const MESH_REACH = 0.9; // yards from the mesh point when he takes it
+const MESH_WAIT = 0.8; // seconds past the drop's mesh the handoff waits for him at most
+function takingHandoff(state, p) {
+  return !!(state.drop.run && p.routeKey === "mesh" && state.phase === "live" && state.ball.state === "held");
+}
+function meshPoint(state) {
+  const side = runCall(state).side || 1;
+  return { x: state.qb.x + side * 0.7, y: state.qb.y - 0.2 };
+}
+// Still on his way: the handoff waits for him.
+function backToMesh(state) {
+  const rb = state.byRole.rb;
+  if (!state.drop.run || !rb || !takingHandoff(state, rb) || state.t >= state.drop.mesh + MESH_WAIT) return false;
+  const m = meshPoint(state);
+  return Math.hypot(rb.x - m.x, rb.y - m.y) > MESH_REACH;
+}
+
 function handOff(state) {
   if (state.ball.state !== "held") return;
   // What the run gains is the run game's (run-game.js): the box by side,
@@ -1464,7 +1483,13 @@ export function step(state, dt = DT) {
     updateEyes(state, dt);
     releaseQueuedThrow(state);
     for (const r of state.receivers) receiverStep(state, r, dt);
-    for (const b of state.blockers) if ((b.pos === "OL" || b.status === "blocking") && !(b.screenBlock && b.screenBlock.released && b.pos === "OL")) blockStep(state, b, dt);
+    for (const b of state.blockers) if ((b.pos === "OL" || b.status === "blocking") && !(b.screenBlock && b.screenBlock.released && b.pos === "OL") && !takingHandoff(state, b)) blockStep(state, b, dt);
+    const back = state.byRole.rb;
+    if (back && takingHandoff(state, back)) {
+      const m = meshPoint(state);
+      back.faceTarget = null;
+      steer(back, m.x, m.y, dt, { arrive: false, speedFrac: 0.8 });
+    }
     if (state.screen) screenStep(state, null, dt);
     for (const d of state.defense) {
       defenderStep(state, d, dt);
@@ -1488,7 +1513,7 @@ export function step(state, dt = DT) {
         // No throw during the mesh: the ball rides to the back, unless he
         // pulled it or has already pressed to throw (he keeps it to throw).
         if ((state.pullRequested || state.throwQueue) && !state.drop.run) state.qbPulled = true;
-        else handOff(state);
+        else if (!backToMesh(state)) handOff(state);
       }
     }
   }
