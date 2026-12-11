@@ -23,9 +23,9 @@ const SHOW = {
     qbLong: (v) => `${v.toFixed(1)} air yards per attempt`,
   },
   tempo: {
-    // Against the drop, the way the trait is measured: the snaps' drops differ.
-    you: (t, p) => (avg(p.facts.late) === null ? "no dropbacks yet" : `${signed(avg(p.facts.late))} s`),
-    youLong: (t, p) => (avg(p.facts.late) === null ? "no dropbacks yet" : `the ball came out ${Math.abs(avg(p.facts.late)).toFixed(2)} seconds ${avg(p.facts.late) < 0 ? "before" : "after"} the top of your drop, ${avg(p.facts.time).toFixed(2)} seconds after the snap`),
+    // Against the man's own best moment, the way the trait is measured.
+    you: (t, p) => (avg(p.facts.off) === null ? "no dropbacks yet" : `${signed(avg(p.facts.off))} s`),
+    youLong: (t, p) => (avg(p.facts.off) === null ? "no dropbacks yet" : `the ball came out ${Math.abs(avg(p.facts.off)).toFixed(2)} seconds ${avg(p.facts.off) < 0 ? "before" : "after"} your man's best moment on average, ${avg(p.facts.time).toFixed(2)} seconds after the snap`),
     qb: (v) => `${v.toFixed(2)} s`,
     qbLong: (v) => `${v.toFixed(2)} seconds to throw`,
   },
@@ -125,7 +125,7 @@ export function comparisonSection(report) {
       { class: "fold comp-how" },
       h("summary", { text: "How the comp works" }),
       h("p", {
-        text: "Each snap is scored on the choices it offered: how deep you threw against the routes you had, when the ball came out against the drop, sacks only when the rush got there, checkdowns only when the back was out, hot throws only against a blitz or a free rusher. Your time to throw is counted from the top of the drop (+ is later), because the drops differ from call to call. Each choice is set against what that same snap asked for: the read it was built for leans nowhere, however deep or late it is, and any other throw is compared with the rest of the men you could have thrown to. So a playbook whose answers run deep or late doesn't tilt the match. Your leanings are then matched with the same tendencies among NFL quarterbacks. Five snaps is a small sample, so one day only leans; your profile adds every Daily you finish once and gets steadier.",
+        text: "Each snap is scored on the choices it offered: how deep you threw against the routes you had, when the ball came out against the drop, sacks only when the rush got there, checkdowns only when the back was out, hot throws only against a blitz or a free rusher. Your time to throw is counted from your man's best moment (+ is later), and only what falls outside the window the grade calls on time counts as quick or slow. Each choice is set against what that same snap asked for: the read it was built for, thrown on time, leans nowhere and is never a risky throw, however deep or late it is, and any other throw is compared with the rest of the men you could have thrown to. The line under the name only names a habit when it is clearly more than luck for the chances you had. So a playbook whose answers run deep or late doesn't tilt the match. Your leanings are then matched with the same tendencies among NFL quarterbacks. Five snaps is a small sample, so one day only leans; your profile adds every Daily you finish once and gets steadier.",
       }),
       h("p", { text: `Quarterbacks: the ${NFL_QBS.length} with ${NFL_MIN_DROPBACKS} or more dropbacks in the ${NFL_SEASON} regular season, by name and public on-field statistics only. Kills and audibles aren't charted publicly, so they're shown for you alone.` })
     ),
