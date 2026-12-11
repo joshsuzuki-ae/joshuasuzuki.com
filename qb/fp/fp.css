@@ -310,6 +310,10 @@ a.btn {
   pointer-events: none;
 }
 
+.fp-helmet.off {
+  display: none;
+}
+
 .fp-shell {
   fill: #050608;
 }
