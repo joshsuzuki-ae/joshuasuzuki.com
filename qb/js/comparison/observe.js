@@ -2,13 +2,28 @@ import { COVERAGES } from "../sim/defense.js";
 import { ROUTES } from "../sim/routes.js";
 
 // What one finished snap says about how the player plays quarterback. Every
-// tendency is measured against what that snap offered, in two ways. A value
-// only counts when the chance was there (null otherwise), so five snaps
-// aren't judged on throws they never had. And where the snap itself shapes
-// the answer, `expect` holds what a typical player would have done with it,
-// so a call whose answer is the deep route, a late read or a tight window
-// doesn't mark everyone who runs it (and a playbook full of such calls
-// doesn't tilt the match).
+// tendency is measured against what that snap offered, in two ways.
+//
+// A value only counts when the chance was there (null otherwise), so five
+// snaps aren't judged on throws they never had.
+//
+// And every choice is set against `expect`: what that same snap asks of a
+// quarterback with no leanings at all. He is on the answer key's read, on its
+// time, as often as he is good; the rest of the time he takes any of the
+// other men on offer, each at his own time (give or take what anyone's
+// timing gives or takes). So the expectation depends on which kind of throw
+// it was:
+//
+//   the answer key's read   what that read is: its depth, its time, how safe
+//                           it is. Throwing the read the snap was built for
+//                           leans nowhere, however deep or late that read is.
+//   any other man           the average of the other men on offer.
+//   a play changed at the   the average of every man on offer (there is no
+//   line                    answer key for it).
+//
+// Nothing in that is fitted to the simulation: it comes from the snap's own
+// options and answer key, so a playbook (or a new build of the sim) whose
+// answers run deep, late or tight moves the expectation along with it.
 //
 //   depth      0..1: where his target sat between the shallowest and the
 //              deepest route he could have thrown
@@ -23,8 +38,8 @@ import { ROUTES } from "../sim/routes.js";
 //   cadence    a count he could vary: 1 if he used a hard count or a dummy call
 //   checks     a snap at the line: 1 if he killed or audibled the call
 //
-// `expect` covers depth, tempo, checkdown, away, risk and hot; the rest are
-// measured against one middle value each (traits.js).
+// `expect` covers depth, tempo, checkdown, risk, hot and away; sacks, hard
+// counts and kills are measured against one middle value each (traits.js).
 //
 // `air` (air yards), `time` (seconds from the snap to the release or the sack)
 // and `late` (seconds after the top of the drop) are the plain numbers behind
@@ -32,6 +47,9 @@ import { ROUTES } from "../sim/routes.js";
 
 // A window tighter than this at the release is a risky throw.
 const TIGHT_WINDOW = 0.4;
+// A window measured at a man's best moment is a little tighter or looser when
+// the ball actually leaves: this much either way, in the same openness units.
+const WINDOW_BLUR = 0.2;
 // The deepest and shallowest routes must differ by this much for a throw's
 // depth to be a choice.
 const MIN_DEPTH_SPREAD = 5;
@@ -42,23 +60,13 @@ const POCKET_CLOSES = 0.6;
 // One very early or very late snap can't swing the tempo on its own.
 const TEMPO_MIN = -0.5;
 const TEMPO_MAX = 1.6;
-// The typical player the snap is measured against (see `blend`).
-const ON_THE_ANSWER = 0.5;
-const TYPICAL_TEMPO = 0.42;
-// How often a dropback is thrown away with a clean pocket, and with the rush on him.
+// Judgments about players, which no snap can supply. People press a little
+// after a man's best moment, give or take (seconds); and they throw the ball
+// away rarely from a clean pocket, more often with the rush on them.
+const TYPICAL_LATE = 0.1;
+const TIMING_SCATTER = 0.25;
 const AWAY_CLEAN = 0.015;
 const AWAY_RUSHED = 0.12;
-// The checkdown's draw against the other men on offer (1 = an even share).
-const CHECKDOWN_LEAN = 0.75;
-// How far apart players' release times are, in tempo units.
-const TEMPO_SPREAD = 0.35;
-// The share of throws that turn out risky, by how open the answer key found
-// the target at his best moment ([openness, share], measured over scripted
-// play); for a man outside the progression; and for a play changed at the
-// line, which has no answer key.
-const DANGER_BY_OPENNESS = [[0, 1], [0.3, 0.7], [0.5, 0.35], [0.7, 0.2], [0.9, 0.13], [1.1, 0.06], [1.3, 0.03]];
-const DANGER_OUTSIDE = 0.05;
-const DANGER_UNKNOWN = 0.2;
 // The longest throw the display will credit: a lob led far past a go route
 // can be aimed well beyond what anyone throws.
 const MAX_AIR_YARDS = 55;
@@ -79,82 +87,88 @@ export function observeSnap(state) {
   // Sacked with the throw already called (he was turning to his man): he
   // made his decision in time, so it says when he decides but not that he
   // holds the ball.
-  const midThrow = sacked && state.throwQueue ? state.throwQueue.t0 : null;
+  const midThrow = sacked && state.throwQueue ? state.throwQueue : null;
 
   const key = answerKey(state);
   const best = key && key.reads.length ? key.reads[0] : null;
-  const width = state.knobs.rhythmWidth;
-  const decisionT = midThrow ?? (sacked ? r.t : (ti.commandT ?? ti.t));
+  const men = offered(state, ti, key);
+  const targetId = targeted ? ti.targetId : midThrow ? midThrow.id : null;
+  // What a quarterback with no leanings does with this throw (see the top).
+  const onAnswer = !!best && targetId === best.id;
+  const others = best ? men.filter((o) => o.id !== best.id) : men;
+  const expected = (value, ofBest) => {
+    if (onAnswer) return ofBest;
+    return others.length ? others.reduce((sum, o) => sum + value(o), 0) / others.length : null;
+  };
+
+  const decisionT = midThrow ? midThrow.t0 : sacked ? r.t : (ti.commandT ?? ti.t);
   obs.time = round(sacked ? r.t : ti.t, 2);
-  let tempoOf = null;
-  if (state.beats && state.beats.length) {
-    const window = state.lastBeat - state.beats[0] + POCKET_CLOSES;
-    tempoOf = (t) => clamp((t - state.beats[0]) / window, TEMPO_MIN, TEMPO_MAX);
-    obs.late = round(decisionT - state.beats[0], 2);
+  const beats = state.beats && state.beats.length ? state.beats : null;
+  const window = beats ? state.lastBeat - beats[0] + POCKET_CLOSES : 1;
+  const tempoOf = (t) => clamp((t - beats[0]) / window, TEMPO_MIN, TEMPO_MAX);
+  if (beats) {
+    obs.late = round(decisionT - beats[0], 2);
     obs.tempo = round(tempoOf(decisionT), 3);
-    obs.expect.tempo = round(best ? blend(tempoOf(best.idealT), TYPICAL_TEMPO) : TYPICAL_TEMPO, 3);
+    // With no man picked (a sack, a throwaway) the answer's time is the mark;
+    // with no answer key either, the middle of the drop's own beats.
+    const usual = (t) => tempoOf(t + TYPICAL_LATE);
+    const onTheBeats = beats.reduce((sum, b) => sum + usual(b), 0) / beats.length;
+    const mark = best ? usual(best.idealT) : onTheBeats;
+    obs.expect.tempo = round((targetId && key ? expected((o) => usual(o.time ?? state.lastBeat), mark) : null) ?? mark, 3);
   }
 
   const rushed = sacked || (ti && (ti.pressure !== "clean" || ti.hit));
   obs.away = obs.kind === "away" ? 1 : 0;
   obs.expect.away = rushed ? AWAY_RUSHED : AWAY_CLEAN;
-  if (rushed && midThrow === null) obs.sack = sacked ? 1 : 0;
+  if (rushed && !midThrow) obs.sack = sacked ? 1 : 0;
 
-  // Against a blitz or a free rusher, the ball has to be out by the answer's
-  // time (or the top of the drop, if that's later). How likely that is for a
-  // typical player depends on how early that deadline falls in the drop.
+  // Against a blitz or a free rusher the ball has to be out by the answer's
+  // time (or the top of the drop, if that's later). How likely that is
+  // depends on the man: the answer nearly always makes it, a man whose own
+  // time comes later doesn't. With nobody picked (a sack, a throwaway) the
+  // answer is the mark; with no answer key, a throw on any of the beats.
   const call = COVERAGES[state.coverageKey];
-  if (tempoOf && midThrow === null && ((call && call.pressure) || state.hotFree)) {
-    const deadline = Math.max(state.beats[0], best ? best.idealT : 0) + width;
+  if (beats && !midThrow && ((call && call.pressure) || state.hotFree)) {
+    const deadline = Math.max(beats[0], best ? best.idealT : 0) + state.knobs.rhythmWidth;
     obs.hot = targeted && decisionT <= deadline ? 1 : 0;
-    obs.expect.hot = round(clamp(chanceBelow((tempoOf(deadline) - obs.expect.tempo) / TEMPO_SPREAD), 0.1, 0.9), 3);
+    const inTime = (t) => chanceBelow((deadline - t - TYPICAL_LATE) / TIMING_SCATTER);
+    const mark = best ? inTime(best.idealT) : beats.reduce((sum, b) => sum + inTime(b), 0) / beats.length;
+    obs.expect.hot = round((targeted && key ? expected((o) => inTime(o.time ?? state.lastBeat), mark) : null) ?? mark, 3);
   }
   if (!targeted) return obs;
 
-  const options = offered(state, ti, key);
-  const target = options.find((o) => o.id === ti.targetId);
-  const bestOption = best ? options.find((o) => o.id === best.id) : null;
-  const typical = (value) => {
-    const all = options.reduce((a, o) => a + value(o), 0) / options.length;
-    return bestOption ? blend(value(bestOption), all) : all;
-  };
+  const target = men.find((o) => o.id === ti.targetId);
   if (ti.aim) obs.air = round(Math.min(ti.aim.y - state.los, MAX_AIR_YARDS), 1);
-  if (target && options.length > 1) {
-    const depths = options.map((o) => o.depth);
+  if (target && men.length > 1) {
+    const depths = men.map((o) => o.depth);
     const lo = Math.min(...depths);
     const hi = Math.max(...depths);
     if (hi - lo >= MIN_DEPTH_SPREAD) {
       const place = (o) => (o.depth - lo) / (hi - lo);
       obs.depth = round(place(target), 3);
-      obs.expect.depth = round(typical(place), 3);
+      obs.expect.depth = round(expected(place, place(target)), 3);
     }
   }
-  const back = options.find((o) => o.checkdown);
-  if (back && options.length > 1) {
+  const back = men.find((o) => o.checkdown);
+  if (back && men.length > 1) {
     obs.checkdown = back.id === ti.targetId ? 1 : 0;
-    // Off the answer, the back is one of the other men on offer, and he
-    // draws fewer throws than an even share.
-    const others = (CHECKDOWN_LEAN * (1 - ON_THE_ANSWER)) / (options.length - 1);
-    obs.expect.checkdown = round(bestOption === back ? ON_THE_ANSWER : others, 3);
+    obs.expect.checkdown = round(expected((o) => (o === back ? 1 : 0), obs.checkdown), 3);
   }
 
   const read = key ? key.reads.find((x) => x.id === ti.targetId) : null;
   const tight = target && target.open !== null && target.open < TIGHT_WINDOW;
   obs.risk = r.kind === "int" || (read && read.grade === "T") || tight ? 1 : 0;
-  obs.expect.risk = key && options.length ? round(typical((o) => o.danger), 3) : DANGER_UNKNOWN;
+  const bestMan = best ? men.find((o) => o.id === best.id) : null;
+  obs.expect.risk = round(expected((o) => o.danger, bestMan ? bestMan.danger : obs.risk) ?? obs.risk, 3);
   return obs;
 }
 
-// What a typical player does with a snap: about half the time he is on the
-// answer key's read, otherwise on any of the routes on offer.
-function blend(best, all) {
-  return ON_THE_ANSWER * best + (1 - ON_THE_ANSWER) * all;
-}
-
-// The receivers he could have thrown to at the release: numbered reads and
-// the checkdown back, with the depth their routes work at.
+// The men he could have thrown to at the release: numbered reads and the
+// checkdown back. Each carries the depth his route works at, when the answer
+// key had him at his best (a man outside the progression has no such time),
+// and how likely a throw to him is to be a risky one.
 function offered(state, ti, key) {
-  const snap = ti.readSnapshot || [];
+  const snap = (ti && ti.readSnapshot) || [];
   const out = [];
   for (const s of snap) {
     const p = state.byId[s.id];
@@ -162,25 +176,24 @@ function offered(state, ti, key) {
     const back = p.pos === "RB" || p.pos === "FB";
     const checkdown = back && (!p.readNum || !!(p.route && p.route.check));
     if (!p.readNum && !checkdown && s.id !== ti.targetId) continue;
-    out.push({ id: s.id, depth: routeDepth(p, state.los), checkdown, open: typeof s.open === "number" ? s.open : null, danger: dangerOf(key && key.reads.find((x) => x.id === s.id)) });
+    const read = key ? key.reads.find((x) => x.id === s.id) : null;
+    const open = typeof s.open === "number" ? s.open : null;
+    out.push({ id: s.id, depth: routeDepth(p, state.los), checkdown, open, time: read ? read.idealT : null, danger: dangerOf(read, open) });
   }
   return out;
 }
 
-// How often a throw to this man turns out risky, from how open the answer
-// key found him at his best moment (the trap always is).
-function dangerOf(read) {
-  if (!read) return DANGER_OUTSIDE;
-  if (read.grade === "T") return 1;
-  const open = read.openAtIdeal;
-  const curve = DANGER_BY_OPENNESS;
-  if (open <= curve[0][0]) return curve[0][1];
-  for (let i = 1; i < curve.length; i++) {
-    const [x0, y0] = curve[i - 1];
-    const [x1, y1] = curve[i];
-    if (open <= x1) return y0 + ((y1 - y0) * (open - x0)) / (x1 - x0);
-  }
-  return curve[curve.length - 1][1];
+// How likely a throw to this man is to be a risky one. The trap always is.
+// Otherwise it goes by how open he was: at his best moment if the answer key
+// has him, at the release if it doesn't. A window near the tight mark can
+// fall either side of it by the time the ball leaves; one the key saw picked
+// off is at least that risky.
+function dangerOf(read, openAtRelease) {
+  if (read && read.grade === "T") return 1;
+  const open = read ? read.openAtIdeal : openAtRelease;
+  if (typeof open !== "number") return 0;
+  const tight = 1 / (1 + Math.exp((open - TIGHT_WINDOW) / WINDOW_BLUR));
+  return Math.max(tight, read ? clamp(read.int || 0, 0, 1) : 0);
 }
 
 // Roughly the share of a bell curve below z.

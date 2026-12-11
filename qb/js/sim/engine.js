@@ -159,6 +159,8 @@ export function autoThrowType(state, r) {
   const depth = r.route ? Math.max(...r.route.pts.map((p) => p.y - state.los)) : 5;
   const key = r.route ? r.route.key : "";
   if (["go", "fade", "wheel"].includes(key)) return "lob";
+  // Screens are floated over the rush, not drilled.
+  if (["swing", "bubble", "tunnel", "screen"].includes(key)) return "touch";
   if (["corner", "post", "bendSeam", "seam"].includes(key) && depth > 15 && state.t > 1.2) return "touch";
   return "bullet";
 }
@@ -978,7 +980,7 @@ export function predictRoute(r, T, state) {
   if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: r.y + r.vy * T * 0.3 };
   // Distance he'll cover in T, accelerating from his current speed.
   const v0 = speedOf(r);
-  const vmax = r.attrs.speed;
+  const vmax = r.attrs.speed * (r.route.pace || 1);
   const tAcc = Math.max(0, (vmax - v0) / r.attrs.accel);
   let budget = T <= tAcc ? v0 * T + 0.5 * r.attrs.accel * T * T : v0 * tAcc + 0.5 * r.attrs.accel * tAcc * tAcc + vmax * (T - tAcc);
   let x = r.x;
@@ -1376,12 +1378,17 @@ function receiverStep(state, r, dt) {
       r.settleX = r.x;
       return brake(r, dt);
     }
-    moveDir(r, ux, uy || (ux === 0 ? 1 : 0), 1, dt);
+    moveDir(r, ux, uy || (ux === 0 ? 1 : 0), route.pace || 1, dt);
     return;
   }
   const wp = pts[route.idx];
   const zoneCoverage = !COVERAGES[state.coverageKey].family.match(/C0|C1/) && !state.defense.some((d) => d.ai.assign.targetId === r.id);
-  steer(r, wp.x, wp.y, dt, { arrive: wp.stop || (wp.settleVsZone && zoneCoverage) });
+  // Into a break that comes back (hitch, curl, comeback) he sinks his hips
+  // and slows at the top of the stem instead of running through it.
+  const next = pts[route.idx + 1];
+  const sink = !!(next && next.stop && next.y < wp.y);
+  // Crossers throttle through the zones rather than running flat out.
+  steer(r, wp.x, wp.y, dt, { arrive: wp.stop || sink || (wp.settleVsZone && zoneCoverage), speedFrac: route.pace || 1 });
   const dist = Math.hypot(wp.x - r.x, wp.y - r.y);
   if (dist < (wp.stop ? 0.35 : 0.8)) {
     if (wp.stop || (wp.settleVsZone && zoneCoverage && windowHere(state, r))) {
@@ -1417,7 +1424,7 @@ function escortBlocks(state, carrier) {
       }
     }
     if (!near) continue;
-    if (b.pos !== "OL") steer(b, near.x + (carrier.x - near.x) * 0.25, near.y + (carrier.y - near.y) * 0.25, DT, { arrive: false, speedFrac: 0.95 });
+    if (b.pos !== "OL" || state.catchKind === "complete") steer(b, near.x + (carrier.x - near.x) * 0.25, near.y + (carrier.y - near.y) * 0.25, DT, { arrive: false, speedFrac: 0.95 });
     const ahead = b.y > carrier.y - 1.5;
     if (ahead && nd < 1.0 && !(near.blockedUntil > state.t) && !(near.shedAt > state.t - 0.8)) {
       if (state.rng.chance(b.pos === "WR" ? 0.3 : 0.45)) near.blockedUntil = state.t + 0.45;
@@ -1452,7 +1459,9 @@ function defenderStep(state, d, dt) {
   }
   if (d.rush) {
     if (state.phase === "air") {
-      // Rushers pull up and turn to chase once the ball is gone.
+      // Rushers pull up and turn to chase once the ball is gone; one still
+      // locked up with a blocker has to shed him first.
+      if (stillBlocked(state, d)) return brake(d, dt);
       steer(d, state.ball.target.x, state.ball.target.y, dt, { speedFrac: 0.6 });
       return;
     }
@@ -1611,6 +1620,11 @@ function airStep(state, dt) {
     if (leadDot < -0.4) {
       r.vx *= 0.35;
       r.vy *= 0.35;
+    } else if (Math.abs(r.vx) > 1.5 * Math.abs(r.vy)) {
+      // Caught running across the field: he secures it and gathers to turn
+      // upfield, and the pursuit closes.
+      r.vx *= 0.6;
+      r.vy *= 0.6;
     }
     if (res.toeTap || b.target.x < 0.2 || b.target.x > FIELD_WIDTH - 0.2) {
       endPlay(state, { kind: "complete", catcher: r.id, yards: r.y - state.los, oob: true, note: "Toe-tap on the sideline." });
@@ -1631,6 +1645,8 @@ function startYac(state, carrier, res) {
   state.carrier = carrier.id;
   state.catchPoint = { x: carrier.x, y: carrier.y };
   state.catchKind = res.kind;
+  // On a screen the line releases and leads the way.
+  if (res.kind === "complete" && CONCEPTS[state.concept] && CONCEPTS[state.concept].family === "screen") state.runBlocking = true;
   state.ball.state = "carried";
   state.yacStart = state.t;
   for (const d of state.defense) d.faceTarget = null;
@@ -1663,6 +1679,10 @@ function yacStep(state, dt) {
       d.down -= dt;
       continue;
     }
+    if (offenseBall && stillBlocked(state, d)) {
+      brake(d, dt);
+      continue;
+    }
     pursue(state, d, c, dt);
     const dist = Math.hypot(d.x - c.x, d.y - c.y);
     if (dist < 0.95 && tackleAttempt(state, c, d)) return tackleRunner(state, c, d, false);
@@ -1691,6 +1711,13 @@ function yacStep(state, dt) {
     return endPlay(state, { kind: "int", by: c.id, turnover: true, returnTo: c.y });
   }
   if (state.t - state.yacStart > 12) tackleRunner(state, c, null, false);
+}
+
+// A rusher engaged with a blocker when the ball comes out takes a moment to
+// get off the block.
+const SHED_AFTER_THROW = 0.7;
+function stillBlocked(state, d) {
+  return !!(d.rush && d.rush.phase === "engaged" && state.ball.releaseT != null && state.t < state.ball.releaseT + SHED_AFTER_THROW);
 }
 
 function tackleRunner(state, c, by, isQb) {

@@ -22,9 +22,9 @@ export const ROUTES = {
   comeback: { name: "Comeback", pts: [{ o: -0.3, d: 15 }, { o: 3.2, d: 12.5, stop: true }], depth: "mid" },
   dig: { name: "Dig", pts: [{ o: 0, d: 12 }, { o: -2.5, d: 12.4 }, { o: -30, d: 13 }], depth: "mid", settleVsZone: true },
   daggerDig: { name: "Dig", pts: [{ o: 0, d: 16 }, { o: -2.5, d: 16.4 }, { o: -30, d: 17 }], depth: "mid" },
-  shallow: { name: "Shallow", pts: [{ o: -1.5, d: 2.5 }, { x: "oppHash", d: 5, settleVsZone: true }, { x: "oppNumbers", d: 5.5 }], depth: "short" },
-  meshHigh: { name: "Mesh", pts: [{ o: -1.5, d: 3.5 }, { x: "middle", d: 6.5, settleVsZone: true }, { x: "oppNumbers", d: 6.5 }], depth: "short" },
-  meshLow: { name: "Mesh", pts: [{ o: -1.5, d: 3 }, { x: "middle", d: 5.5, settleVsZone: true }, { x: "oppNumbers", d: 5.5 }], depth: "short" },
+  shallow: { name: "Shallow", pts: [{ o: -1.5, d: 2.5 }, { x: "oppHash", d: 5, settleVsZone: true }, { x: "oppNumbers", d: 5.5 }], depth: "short", pace: 0.85 },
+  meshHigh: { name: "Mesh", pts: [{ o: -1.5, d: 3.5 }, { x: "middle", d: 6.5, settleVsZone: true }, { x: "oppNumbers", d: 6.5 }], depth: "short", pace: 0.85 },
+  meshLow: { name: "Mesh", pts: [{ o: -1.5, d: 3 }, { x: "middle", d: 5.5, settleVsZone: true }, { x: "oppNumbers", d: 5.5 }], depth: "short", pace: 0.85 },
   post: { name: "Post", pts: [{ o: 0, d: 12 }, { o: -1, d: 13.5 }, { o: -9, d: 22 }, { o: -16, d: 45 }], depth: "deep" },
   corner: { name: "Corner", pts: [{ o: -0.5, d: 11 }, { o: 0.5, d: 12.5 }, { o: 9, d: 21 }, { x: "sideline", d: 27 }], depth: "deep" },
   flat: { name: "Flat", pts: [{ o: 1.5, d: 0.8 }, { o: 6, d: 2.2 }, { o: 16, d: 3 }], depth: "short", quick: true },
@@ -86,7 +86,7 @@ export function buildRoutePath(routeKey, side, alignX, los) {
     x = clamp(x, 1.2, FIELD_WIDTH - 1.2);
     return { x, y: Math.min(los + pt.d, 108.2), stop: !!pt.stop, settleVsZone: !!(pt.settleVsZone || (def.settleVsZone && pt === def.pts[def.pts.length - 1])) };
   });
-  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth: def.depth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check };
+  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth: def.depth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check, pace: def.pace || 1 };
 }
 
 // Scramble-drill conversion, per common coaching rules: short routes turn up,

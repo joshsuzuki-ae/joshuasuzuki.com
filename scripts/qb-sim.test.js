@@ -150,6 +150,82 @@ test("a late lob to a go route is led where he'll be, within the QB's arm", asyn
   assert.ok(checked >= 6, `checked ${checked}`);
 });
 
+test("on a boot, an end who bites crashes down the line; one who stays home is the threat", async () => {
+  const m = await load();
+  let chased = 0;
+  let contained = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const s = m.engine.createSnap(setup(m, { seed, formation: "iPro", concept: "paBoot", kill: "stick", coverage: "cover3", auto: true }));
+    m.engine.command(s, { type: "snap" });
+    const end = s.defense.find((d) => d.rush && (d.rush.chaseFake || d.rush.contain));
+    if (!end) continue;
+    let reached = null;
+    for (let i = 0; i < 60 * 3.4 && s.phase === "live"; i++) {
+      m.engine.step(s);
+      if (reached === null && Math.hypot(end.x - s.qb.x, end.y - s.qb.y) < 1.2) reached = s.t;
+    }
+    if (end.rush.chaseFake) {
+      chased++;
+      assert.ok(reached === null || reached > 2.5, `seed ${seed}: a biting end got to him at ${reached}`);
+    } else {
+      contained++;
+      assert.ok(reached !== null && reached < 3.4, `seed ${seed}: the contain end never threatened him`);
+    }
+  }
+  assert.ok(chased > 5 && contained > 5, `${chased} chased, ${contained} contained`);
+});
+
+test("a curl receiver sinks into his break instead of running through it", async () => {
+  const m = await load();
+  const s = m.engine.createSnap(setup(m, { formation: "gunTrey", concept: "texas", coverage: "cover3", auto: true }));
+  m.engine.command(s, { type: "snap" });
+  const r = s.receivers.find((x) => x.route && x.route.key === "curl");
+  assert.ok(r, "a curl in the play");
+  const stem = Math.max(...r.route.pts.map((p) => p.y));
+  let deepest = -Infinity;
+  let settledAt = null;
+  for (let i = 0; i < 60 * 3.5 && s.phase === "live"; i++) {
+    m.engine.step(s);
+    deepest = Math.max(deepest, r.y);
+    if (settledAt === null && r.status === "settled") settledAt = s.t;
+  }
+  assert.ok(deepest - stem < 0.6, `ran ${(deepest - stem).toFixed(1)} yards past the top of his stem`);
+  assert.ok(settledAt !== null && settledAt < 2.9, `settled at ${settledAt}`);
+});
+
+test("backpedaling in the drop isn't throwing on the run; short throws off the drop stay accurate", async () => {
+  const m = await load();
+  const ball = await sim("ball.js");
+  const base = { dist: 5, type: "touch", pressure: "clean", platform: "dropping", moving: 0, moveAngle: 0, throwAngle: Math.PI / 2, eyeAngle: Math.PI / 2, eyeLock: 0.7, accuracyScale: 1 };
+  const short = ball.throwError(base);
+  const deep = ball.throwError({ ...base, dist: 25 });
+  assert.ok(short.sd < deep.sd);
+  assert.ok(short.parts.find((p) => p.label === "feet not set").v < 0.2);
+  const s = m.engine.createSnap(setup(m, { concept: "slantFlat", coverage: "cover3", auto: true }));
+  m.engine.command(s, { type: "snap" });
+  while (s.phase === "live" && !(s.qb.vy < -2)) m.engine.step(s);
+  const target = s.receivers.find((r) => r.readNum);
+  m.engine.command(s, { type: "throw", id: target.id, throwType: "touch" });
+  for (let i = 0; i < 120 && s.ball.state === "held"; i++) m.engine.step(s);
+  if (s.ball.error) assert.ok(!s.ball.error.parts.some((p) => /across his body|on the run/.test(p.label)), JSON.stringify(s.ball.error.parts));
+});
+
+test("a shallow crosser throttles through the zones, and the pass rush has to shed blocks after the throw", async () => {
+  const m = await load();
+  const routes = await sim("routes.js");
+  assert.ok(routes.ROUTES.shallow.pace < 1 && routes.ROUTES.meshLow.pace < 1);
+  const s = m.engine.createSnap(setup(m, { concept: "slantFlat", coverage: "cover3", auto: true }));
+  m.engine.command(s, { type: "snap" });
+  while (s.phase === "live" && s.t < 1.3) m.engine.step(s);
+  const engaged = s.defense.filter((d) => d.rush && d.rush.phase === "engaged").map((d) => ({ d, x: d.x, y: d.y }));
+  const target = s.receivers.find((r) => r.readNum);
+  m.engine.command(s, { type: "throw", id: target.id });
+  const t0 = s.t;
+  while (s.phase !== "dead" && s.t < t0 + 0.5) m.engine.step(s);
+  for (const e of engaged) if (e.d.rush.phase === "engaged") assert.ok(Math.hypot(e.d.x - e.x, e.d.y - e.y) < 1.5, `${e.d.role} left his block at once`);
+  assert.equal(m.engine.autoThrowType(s, { route: { key: "swing", pts: [{ y: s.los }] } }), "touch", "screens are floated");
+});
+
 test("a throw pressed before he can release is held and thrown the first moment he can", async () => {
   const m = await load();
   for (const formation of ["gunTrips", "ucDoubles"]) {
@@ -165,7 +241,6 @@ test("a throw pressed before he can release is held and thrown the first moment 
     assert.ok(s.throwInfo.commandT < earliest, "graded from when he pressed");
   }
 });
-
 
 test("a throwaway is just an incompletion, pressure or not", async () => {
   const m = await load();

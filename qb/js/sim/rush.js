@@ -183,16 +183,19 @@ export function rushStep(state, r, dt) {
   const qb = state.qb;
   if (rs.contain) {
     const d = Math.hypot(qb.x - r.x, qb.y - r.y);
-    if (d > 4.5 && state.t < 2.6) {
-      // Stay home: squeeze to the spot the boot is headed for.
+    if (d > 4.5 && !state.qbSet && state.t < 2.3) {
+      // Stay home: squeeze to the spot the boot is headed for; attack once
+      // he pulls up to throw.
       r.faceTarget = { x: qb.x, y: qb.y };
       steer(r, state.dropTarget.x + state.bootSide * 1.5, state.los - 1.2, dt, { speedFrac: 0.7 });
       return;
     }
     r.faceTarget = null;
   }
+  // Biting on the fake: he crashes down the line after the back, not into the
+  // QB's mesh spot, and the boot gets out behind him.
   if (rs.chaseFake && state.t < 0.9) {
-    steer(r, state.ballX - state.bootSide * 1.2, state.los - 3.6, dt, { arrive: false });
+    steer(r, state.ballX - state.bootSide * 2.5, state.los - 0.8, dt, { arrive: false });
     return;
   }
   if (rs.crash && state.t < rs.crash.until) {

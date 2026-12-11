@@ -50,18 +50,21 @@ All from regular-season plays; two-point tries are left out.
 
 ## How the game's tendencies line up with them
 
-Each choice is also set against what a typical player does with that same
-snap (about half the time the answer key's read, otherwise any man on offer),
-so a playbook whose answers run deep, late or risky doesn't tilt the match.
+Each choice is also set against what that same snap asks of a quarterback
+with no leanings: the answer key's read leans nowhere, however deep or late it
+is, and any other throw is compared with the rest of the men on offer. That
+comes from each snap's own options and answer key, so a playbook (or a new
+build of the simulation) whose answers run deep, late or tight doesn't tilt
+the match.
 
 | QB1 tendency (per chance the snap offered) | NFL statistic |
 |---|---|
-| Throw depth: where the target sat between the shallowest and deepest route available, against the typical target on that snap | `airYards` |
-| Time to throw: when the ball came out against the drop's rhythm and the answer's time (a sack counts as holding it, unless the throw was already called) | `timeToThrow` |
+| Throw depth: where the target sat between the shallowest and deepest route available, against the other men on offer | `airYards` |
+| Time to throw: when the ball came out against the drop's rhythm, against the target's own time (a sack counts as holding it, unless the throw was already called) | `timeToThrow` |
 | Sacks taken: sacks on dropbacks with the rush on him (not counted if the throw was already called) | `pressureSackPct` |
-| Checkdowns: throws to the checkdown back when he and someone else were out, against his usual share of that many men | `checkdownPct` |
+| Checkdowns: throws to the checkdown back when he and someone else were out, against an even share of the other men | `checkdownPct` |
 | Throwaways: per dropback, expected more with the rush on him | `throwawayPct` |
-| Risky throws: picked, thrown to the trap, or into a tight window, against how covered the men on offer were | `riskPct` |
+| Risky throws: picked, thrown to the trap, or into a tight window, against how open the men on offer were | `riskPct` |
 | Hot throws: against a blitz or a free rusher, the ball out by the answer's time (or the top of the drop if later) | `blitzQuickPct` |
 | Hard counts: hard counts and dummy calls when the count could be varied | `offsidesPer100` |
 | Kills and audibles | None: not charted publicly, so shown for the player only |
