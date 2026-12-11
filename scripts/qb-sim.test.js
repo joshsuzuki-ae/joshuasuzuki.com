@@ -3201,7 +3201,9 @@ test("play grades: no read out-grades the key's answer thrown in its window, and
       const answer = playAnswer(m, m.game.snapSetup(game, sc), an.reads[0], null, an);
       const top = m.grading.gradeSnap(answer);
       assert.ok(top.play >= 0, `${book} ${dateKey} ${sc.concept}: the answer on time grades ${top.play}: ${top.why}`);
-      assert.equal(top.play, top.answerWorth, `${sc.concept}: the answer grades what the key says it's worth`);
+      // (Unless the moment he snapped changed the answer's route: then it's worth what it was.)
+      const same = !an.reads[0].route || answer.byId[an.reads[0].id].route.key === an.reads[0].route;
+      if (same) assert.equal(top.play, top.answerWorth, `${sc.concept}: the answer grades what the key says it's worth`);
       for (const rd of an.reads.slice(1)) {
         const s = playAnswer(m, m.game.snapSetup(game, sc), rd, null, an);
         if (!s.throwInfo || s.throwInfo.targetId !== rd.id) continue;
@@ -3216,6 +3218,22 @@ test("play grades: no read out-grades the key's answer thrown in its window, and
   assert.ok(reads >= 20, `${reads} other reads thrown`);
 });
 
+test("play grades: a snap moment that changes the answer's route grades the throw he made (Reid, 16 Dec 2026, All-Go Special: snapped in the jet motion, the seam is a flat)", async () => {
+  const m = await load();
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-16", playbook: "reid" });
+  const i = game.scenarios.findIndex((sc) => sc.concept === "allGoSpecial");
+  const sc = game.scenarios[i];
+  game.index = i;
+  const rd = sc.analysis.reads[0];
+  assert.equal(rd.route, "bendSeam", "the key threw the seam");
+  assert.ok(rd.air > 18);
+  const s = playAnswer(m, m.game.snapSetup(game, sc), rd, null, sc.analysis);
+  assert.equal(s.byId[rd.id].route.key, "flat", "snapped at once, he runs the jet's flat");
+  const g = m.grading.gradeSnap(s);
+  assert.ok(s.ball.aim.y - s.los < 8 && g.play === 0, `a short flat is the expected play, not the seam's dime: ${g.play} ${g.why}`);
+  assert.ok(g.ceiling >= 1, "and the day's ceiling still holds the seam he could have snapped for");
+});
+
 test("the day's grade: 70 for a day of expected plays, 90s only with plays above it, and a danger play keeps it out of the 90s", async () => {
   const m = await load();
   const { dayGrade, bandOf } = m.grading;
@@ -3225,7 +3243,14 @@ test("the day's grade: 70 for a day of expected plays, 90s only with plays above
   assert.ok(dayGrade([2, 2, 2, 2, -1]) < 90, "one danger play keeps a day out of the 90s");
   assert.equal(dayGrade([null, 0.5]), dayGrade([0.5]), "a called handoff isn't graded");
   assert.equal(dayGrade([null]), null);
-  assert.ok(dayGrade([-0.5, -0.5, -0.5, -0.5, -0.5]) < 60);
+  assert.equal(dayGrade([-0.5, -0.5, -0.5, -0.5, -0.5]), 45, "a minus weighs more than a plus: five of them are poor");
+  assert.equal(dayGrade([0.5, -0.5]), 65);
+  const { dayCeiling } = m.grading;
+  const perfect = dayCeiling([{ play: 0.5, ceiling: 0.5 }, { play: 0, ceiling: 0 }, { play: null, ceiling: null }]);
+  assert.deepEqual(perfect, { grade: 77.5, best: 77.5, perfect: true });
+  const short = dayCeiling([{ play: 0, ceiling: 1 }, { play: 0.5, ceiling: 0.5 }]);
+  assert.deepEqual(short, { grade: 77.5, best: 92.5, perfect: false });
+  assert.equal(dayCeiling([{ play: 1, ceiling: 0 }]).best, 100, "a change at the line that beats the key raises the ceiling with it");
 });
 
 test("play-action with both backs in and nobody underneath is called with the back checking and releasing; first person's long call says so", async () => {

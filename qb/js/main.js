@@ -6,7 +6,7 @@ import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade 
 import { CONCEPTS, TERMINOLOGIES } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
-import { passerRating, bandOf, playText } from "./sim/grading.js";
+import { passerRating, bandOf, playText, dayCeiling } from "./sim/grading.js";
 import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookSetting } from "./look.js";
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
@@ -921,7 +921,7 @@ function showHelp() {
         "T throws it away out of bounds. On a zone read, keep it (Space) or give it (G); on an RPO, throw or let it ride.",
       ].map((t) => h("li", { text: t }))),
       h("h2", { text: "Scoring" }),
-      h("p", { text: "Each snap gets a play grade from −2 to +2 in half points, for what you did, not what happened after the ball left: 0 is the expected play, +0.5 moves the chains through the air or fits a tight window, +1 and up is a dime downfield, and −1 and below is a danger play, a ball a defender can take. A drop doesn't cost you; a dropped pick still counts. The day gets a grade from 0 to 100: a day of nothing but expected plays is about 70, the 90s take dimes, and a danger play keeps you out of them. After every snap, the grade card shows the answer and the odds for every receiver, found by simulating each one." }),
+      h("p", { text: "Each snap gets a play grade from −2 to +2 in half points, for what you did, not what happened after the ball left: 0 is the expected play, +0.5 moves the chains through the air or fits a tight window, +1 and up is a dime downfield, and −1 and below is a danger play, a ball a defender can take. A drop doesn't cost you; a dropped pick still counts. The day gets a grade from 0 to 100: a day of nothing but expected plays is 70, the 90s take dimes, a minus play costs more than a plus play earns, and a danger play keeps you out of the 90s. The end screen shows the best grade the day's answers allowed. After every snap, the grade card shows the answer and the odds for every receiver, found by simulating each one." }),
       h("h2", { text: "Keys" }),
       keysTable(),
       h("div", { class: "cta" }, btn(app.game ? "Back to the game" : "Play today's five", null, () => (app.game ? closeOverlay() : showMenu()), "primary"))
@@ -938,17 +938,23 @@ function showSummary() {
   const s = g.stats;
   const rating = passerRating(s);
   const grade = gameGrade(g);
+  const day = dayCeiling(g.snaps.map((x) => x.grade));
   const headline = grade !== null ? `${grade.toFixed(1)} · ${bandOf(grade)}` : "Not graded";
+  // A perfect day can land anywhere from the 70s to the 90s (it depends on
+  // how hard the day's answers were), so the ceiling is said beside the grade.
+  const ceiling = grade === null || day.best === null ? null : day.perfect ? "Every play earned the answer's worth: that's the best possible grade today." : `Best possible today: ${day.best.toFixed(1)}.`;
+  const shareGrade = grade === null ? "" : day.perfect ? `Grade ${grade.toFixed(1)}, the best possible · ` : `Grade ${grade.toFixed(1)} of ${day.best.toFixed(1)} possible · `;
   const marks = g.snaps.map((x) => SHARE_MARKS[mark(x.grade.play)]).join("");
   const bookName = PLAYBOOKS[g.options.playbook] ? ` · ${PLAYBOOKS[g.options.playbook].displayName}` : "";
   const comp = tendencies.report(g);
-  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}\n${marks}\n${grade !== null ? `Grade ${grade.toFixed(1)} · ` : ""}${rating.toFixed(1)} rating${comp.share ? `\n${comp.share}` : ""}`;
+  const share = `${BRAND.name} No. ${dailyNumber(g.options.dateKey || dateKey)}${bookName}\n${marks}\n${shareGrade}${rating.toFixed(1)} rating${comp.share ? `\n${comp.share}` : ""}`;
   const list = h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`)));
   openOverlay(
     h(
       "div",
       { class: "modal summary" },
       h("h1", { text: headline }),
+      ceiling ? h("p", { class: "sub", text: ceiling }) : null,
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
       h("p", { class: "marks", text: marks }),
       list,

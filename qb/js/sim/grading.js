@@ -312,8 +312,8 @@ function throwGrade(state, checks, ctx, out, lift) {
   // the ball, so where it lands never moves the grade: only a late release
   // or a missed call at the line does.
   const answer = ctx.an.reads[0];
-  const top = readWorth(state, answer);
   const isAnswer = rd.id === answer.id;
+  const top = isAnswer ? thrownWorth(state, rd) : readWorth(state, answer);
   let g;
   let why;
   if (isAnswer) [g, why] = [top.value, top.why];
@@ -321,7 +321,7 @@ function throwGrade(state, checks, ctx, out, lift) {
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.grade === "C") [g, why] = [-0.5, `${state.byId[answer.id].label} was the better read.`];
   else {
-    const own = readWorth(state, rd);
+    const own = thrownWorth(state, rd);
     [g, why] = own.value > top.value ? [top.value, `A sound read, worth no more than the answer's ${signed(top.value)}.`] : [own.value, `A sound read. ${own.why}`];
   }
   const wrong = [];
@@ -355,6 +355,18 @@ export function readWorth(state, rd) {
     why = `${why.replace(/[:,] (short of the sticks: )?the expected play\.$/, ".")} Into a ${room.toFixed(1)}-yard window.`;
   }
   return { value: Math.min(2, value), why };
+}
+
+// A keyed read's worth, unless the snap he chose changed the route the key
+// threw to (snapped during a jet motion, the seam becomes a flat): then the
+// throw is worth what it was, from where he put it.
+function thrownWorth(state, rd) {
+  const r = state.byId[rd.id];
+  if (!rd.route || !r || !r.route || r.route.key === rd.route) return readWorth(state, rd);
+  const b = state.ball;
+  const at = b && b.aim ? b.aim : null;
+  if (!at) return readWorth(state, rd);
+  return readWorth(state, { air: at.y - state.los, window: windowAt(state, state.catchInfo) });
 }
 
 const pct = (v) => `${Math.round(v * 100)}%`;
@@ -483,20 +495,31 @@ export const TIER_COLOR = { dime: "#22a862", plus: "#3b82f6", even: "#8a94a6", m
 export const TIER_LABEL = { dime: "Dime", plus: "Plus play", even: "Expected", minus: "Minus play", danger: "Danger play", none: "Not graded" };
 
 // The day's grade, 0-100, from the play grades: 70 for a day of nothing but
-// expected plays, 30 points for each half point the average moves, so 90+
-// (elite) takes plays above the expected on two of every three snaps. A
-// danger play keeps a day out of the 90s. Returns null with nothing graded.
+// expected plays and 15 points for each half point above it on average, so
+// the 90s (elite) take an average of +0.67. A minus weighs MINUS_WEIGHT times
+// a plus: five minus plays are a 45 (poor). A danger play keeps a day out of
+// the 90s. Returns null with nothing graded.
 export const DAY_BASE = 70;
 export const DAY_SCALE = 30;
+export const MINUS_WEIGHT = 5 / 3;
 export const DAY_CAP_WITH_DANGER = 89.9;
 export function dayGrade(plays) {
   const graded = plays.filter((p) => p !== null && p !== undefined);
   if (!graded.length) return null;
-  const mean = graded.reduce((s, p) => s + p, 0) / graded.length;
+  const mean = graded.reduce((s, p) => s + (p < 0 ? MINUS_WEIGHT * p : p), 0) / graded.length;
   let v = clamp(DAY_BASE + DAY_SCALE * mean, 0, 100);
   if (graded.some((p) => p <= -1)) v = Math.min(v, DAY_CAP_WITH_DANGER);
   return Math.round(v * 10) / 10;
 }
+// The day's best possible grade: every snap at its ceiling (never below the
+// grade he got: a change at the line can beat the key). `perfect` when every
+// graded snap reached its ceiling.
+export function dayCeiling(grades) {
+  const got = dayGrade(grades.map((g) => g.play));
+  const best = dayGrade(grades.map((g) => (g.play === null ? null : Math.max(g.ceiling ?? g.play, g.play))));
+  return { grade: got, best: best === null ? null : Math.max(best, got), perfect: grades.every((g) => g.play === null || g.ceiling === null || g.play >= g.ceiling) };
+}
+
 export const BANDS = [
   [90, "Elite"],
   [80, "High quality"],
@@ -518,6 +541,9 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     why: play.why,
     // What the key's answer thrown in its window grades (the most any read can).
     answerWorth,
+    // The most this snap could grade: the Daily's answer worth (it stands
+    // whatever was changed at the line), null on a called handoff.
+    ceiling: play.value === null ? null : state.analysis && state.analysis.reads.length ? readWorth(state, state.analysis.reads[0]).value : null,
     tier,
     label: label || TIER_LABEL[tier],
     notes,

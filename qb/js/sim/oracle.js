@@ -165,6 +165,7 @@ export function analyzeSnap(setup, opts = {}) {
         if (v === 0 && inAir && s.phase !== "air" && s.ball && s.ball.aim) {
           rd.air = s.ball.aim.y - s.los;
           rd.window = windowAround(s, s.ball.aim);
+          rd.route = s.byId[rd.id].route ? s.byId[rd.id].route.key : null;
         }
       }
       const res = s.result || { kind: "none" };
