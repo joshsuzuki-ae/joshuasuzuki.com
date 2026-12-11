@@ -5,7 +5,7 @@ import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, t
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, alignFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
-import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, matchPersonnel, fakeRead } from "./defense.js";
+import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
@@ -1772,7 +1772,14 @@ function setupScreen(state) {
   const ol = target.routeKey === "bubble" && c.olRelease !== true ? [] : state.offense.filter((p) => p.pos === "OL").sort((a, b) => (b.x - a.x) * side).slice(0, 3);
   const stalk = state.offense.filter((p) => p.route && p.route.stalk);
   for (const p of [...ol, ...stalk]) p.screenBlock = { engaged: null, released: p.pos !== "OL" };
-  state.screen = { side, targetId: target.id, ol: ol.map((p) => p.id), stalk: stalk.map((p) => p.id) };
+  // The defense plays a screen by how much run it expects: who reads it, and
+  // how soon the second level breaks on it.
+  const read = screenRead(state.runCred);
+  for (const d of state.defense) {
+    d.ai.react *= read.react;
+    d.ai.ballReact *= read.react;
+  }
+  state.screen = { side, targetId: target.id, ol: ol.map((p) => p.id), stalk: stalk.map((p) => p.id), rushersRead: read.rushersRead };
 }
 
 function screenStep(state, carrier, dt) {
@@ -1787,9 +1794,10 @@ function screenStep(state, carrier, dt) {
     b.screenBlock.released = true;
     if (sc.releasedAt == null) {
       // Linemen running downfield are the screen's tell: about half the rushers
-      // see it and retrace to the back.
+      // see it and retrace to the back, more of a front playing run and fewer
+      // of one playing pass (defense.js `screenRead`).
       sc.releasedAt = state.t;
-      for (const r of state.rushers) if (r.rush && r.rush.phase !== "engaged") r.rush.readsScreen = state.rng.chance(0.5);
+      for (const r of state.rushers) if (r.rush && r.rush.phase !== "engaged") r.rush.readsScreen = state.rng.chance(sc.rushersRead);
     }
     const rid = b.block && b.block.rusherId;
     if (rid) {

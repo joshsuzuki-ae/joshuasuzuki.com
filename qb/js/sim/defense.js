@@ -347,6 +347,23 @@ export function fakeRead(runRead) {
   };
 }
 
+// A screen needs the rush coming upfield and the second level dropping. What
+// a screen runs into against a defense that expects run this much (`runRead`,
+// 0 to 1). At the engine's own run read (0.6) it is as it always was.
+export function screenRead(runRead) {
+  const read = clamp(runRead ?? FAKE_NEUTRAL, 0, 1);
+  return {
+    // A front playing run is still at the line reading its keys when the
+    // linemen release, so more of its rushers see the screen and retrace to
+    // the back. A front playing pass is upfield and past it.
+    rushersRead: clamp(0.5 + (read - FAKE_NEUTRAL), 0.15, 0.85),
+    // Linebackers and safeties playing run are coming downhill and break on
+    // the screen sooner; playing pass they are in their drops and get there
+    // later. A multiplier on how long a defender takes to react.
+    react: clamp(1 - 1.4 * (read - FAKE_NEUTRAL), 0.5, 1.5),
+  };
+}
+
 // What the defense shows pre-snap. A disguise shows a different shell than the
 // call's honest one. Returns the shown shell key.
 export function chooseShownShell(callKey, rng, disguiseRate) {
@@ -515,10 +532,9 @@ export function recognition(seen) {
 //   seen     times it has seen this call from this formation (see
 //            `recognition`; a run is fit faster, not covered faster)
 //   runRead  0 to 1. A front sure of pass comes off the ball (rush x 0.93);
-//            one sure of run is slower to the passer (x 1.07). On a screen,
-//            a front playing run is still at the line reading it and gets to
-//            the screen sooner (reaction x 1.05 down to x 0.6).
-//   kind     "pass" (default), "run" or "screen"
+//            one sure of run is slower to the passer (x 1.07). (How a screen
+//            fares against the run read is the engine's own: `screenRead`.)
+//   kind     "pass" (default) or "run"
 // With no opts the knobs come back unchanged.
 export function defenseKnobs(knobs, opts = {}) {
   const kind = opts.kind || "pass";
@@ -533,7 +549,6 @@ export function defenseKnobs(knobs, opts = {}) {
   if (opts.runRead != null) {
     if (opts.runRead <= 0.2) rushTime = 0.93;
     else if (opts.runRead >= 0.62) rushTime = 1.07;
-    if (kind === "screen") defReact *= clamp(1.15 - opts.runRead, 0.6, 1.05);
   }
   if (defReact === 1 && ballHawk === 1 && rushTime === 1) return knobs;
   return { ...knobs, defReact: knobs.defReact * defReact, ballHawk: knobs.ballHawk * ballHawk, rushTime: knobs.rushTime * rushTime };
