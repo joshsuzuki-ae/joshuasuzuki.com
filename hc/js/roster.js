@@ -91,6 +91,12 @@ export function fatigueOf(energy) {
   return energy >= 65 ? 1 : clamp(1 - ((65 - energy) / 45) * 0.08, 0.9, 1);
 }
 
+// QB1's receivers drop about one open ball in ten, which a player throwing
+// every pass can live with. Over a whole game of someone else's throws it
+// reads as a team that can't catch: these bring drops down to about one in
+// twenty.
+const SURE_HANDS = { WR: 0.03, TE: 0.04, RB: 0.03, FB: 0.06 };
+
 // Put the lineup's traits on the engine's players for this snap.
 export function applyLineup(state, team, lineup) {
   for (const p of state.offense) {
@@ -102,7 +108,7 @@ export function applyLineup(state, team, lineup) {
       p.attrs.accel *= pl.quick;
       p.attrs.decel *= pl.quick;
     }
-    p.attrs.hands = clamp(p.attrs.hands + pl.hands - (e < TIRED ? 0.03 : 0), 0.2, 0.97);
+    p.attrs.hands = clamp(p.attrs.hands + (SURE_HANDS[p.pos] || 0) + pl.hands - (e < TIRED ? 0.03 : 0), 0.2, 0.97);
     p.fatigue = fatigueOf(e);
     p.num = pl.num;
     p.hc = { id: pl.id, tag: pl.tag, name: pl.name, block: pl.block, run: pl.run || 1, power: !!pl.power, energy: e };
