@@ -1,4 +1,4 @@
-import { GRAVITY } from "../sim/field.js";
+import { GRAVITY, FIELD_WIDTH } from "../sim/field.js";
 import { DT } from "../sim/engine.js";
 import { DIM, hashId, basePose } from "./rig.js";
 
@@ -233,6 +233,29 @@ export function isFlip(state) {
   const ti = state.throwInfo;
   const r = ti && state.byId[ti.targetId];
   return !!(r && r.routeKey === "shovel");
+}
+
+// Run out of bounds. The simulation blows the whistle with the ball carrier
+// still a step inside the sideline and the man who ran him out beside him
+// (result.oob, result.by). Drawn, he goes on over the line and the defender
+// pulls up at it. deadFor: seconds since the whistle. Returns null, or whom
+// to move and by how much: [{ id, dx, dy }, ...].
+const shoved = [{ id: "", dx: 0, dy: 0 }, { id: "", dx: 0, dy: 0 }];
+export function shoveEase(state, deadFor) {
+  const r = state.result;
+  const c = state.carrier ? state.byId[state.carrier] : null;
+  if (state.phase !== "dead" || !r || !r.oob || !c) return null;
+  const edge = c.x < FIELD_WIDTH / 2 ? -1 : 1;
+  const line = edge < 0 ? 0 : FIELD_WIDTH;
+  const k = smooth(clamp(deadFor / 0.5, 0, 1));
+  shoved[0].id = c.id;
+  shoved[0].dx = (line + edge * 0.9 - c.x) * k;
+  shoved[0].dy = (c.vy || 0) * 0.22 * k;
+  const d = r.by ? state.byId[r.by] : null;
+  shoved[1].id = d ? d.id : "";
+  shoved[1].dx = d ? Math.max(0, (line - edge * 0.5 - d.x) * edge) * edge * k : 0;
+  shoved[1].dy = d ? (d.vy || 0) * 0.15 * k : 0;
+  return shoved;
 }
 
 // An incompletion. The simulation ends the play with the ball where it was

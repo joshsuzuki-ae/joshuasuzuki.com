@@ -5,7 +5,7 @@ import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
-import { createMotion, createCatchEase, createMeshEase, tackleEase, momentOf, ballHolder, separate, aheadX, aheadY } from "./motion.js";
+import { createMotion, createCatchEase, createMeshEase, tackleEase, shoveEase, momentOf, ballHolder, separate, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -423,9 +423,12 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const meshed = meshEase.update(play, now);
     // And the man making the tackle, closing the last step.
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
+    // Or the man run out of bounds going over the sideline.
+    const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
+    const moved = [eased, meshed, lunged, ...out];
     const item = (p, uni) => {
       const it = { p, uni, pose: motion.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead) };
-      for (const e of [eased, meshed, lunged]) {
+      for (const e of moved) {
         if (!e || p.id !== e.id) continue;
         it.x += e.dx;
         it.y += e.dy;

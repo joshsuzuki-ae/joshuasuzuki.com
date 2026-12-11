@@ -10,9 +10,10 @@
 // behind his eyes>, up=<yards above them>, note=0.
 //
 // To look at one call instead of the stock snap: concept=<its key> with
-// formation, coverage, kill, seed, runType, throw=<seconds> (throw=-1 never
-// throws, so an RPO or the shovel option is handed off), to=<receiver id>,
-// type=bullet|touch|lob (the game's own choice for the route if left out).
+// formation, coverage, kill, seed, runType, protect=max (the backs and tight
+// ends stay in), throw=<seconds> (throw=-1 never throws, so an RPO or the
+// shovel option is handed off), to=<receiver id>, type=bullet|touch|lob (the
+// game's own choice for the route if left out).
 // See sim/offense.js and sim/defense.js for the keys. A handoff's run is
 // played out after the whistle with sim/run-film.js, as the game does.
 // tape: when the play is over it runs again at half speed from what was
@@ -53,7 +54,11 @@ const newSnap = () =>
   concept
     ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", runType: q.get("runType") || undefined, auto: true })
     : startSnap(game, scenario);
-let state = newSnap();
+const lineCalls = (s) => {
+  if (q.get("protect") === "max") command(s, { type: "maxProtect" });
+  return s;
+};
+let state = lineCalls(newSnap());
 const cam = q.get("cam") === "broadcast" ? "broadcast" : q.has("follow") ? "follow" : "eyes";
 const rig = {};
 const spot = { x: 0, y: 0 };
@@ -213,7 +218,7 @@ window.addEventListener("keydown", (ev) => {
   } else if (k === "Space") {
     if (state.phase === "presnap") command(state, { type: "snap" });
     else {
-      state = newSnap();
+      state = lineCalls(newSnap());
       thrown = false;
       cut = true;
       eye = null;

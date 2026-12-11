@@ -625,6 +625,24 @@ html[data-look="gameday"] .part small {
   text-transform: uppercase;
 }
 
+/* Every throw: seven columns in the result card. Closer together, so the
+   table stays inside the card under its longest heading. */
+html[data-look="gameday"] .every th,
+html[data-look="gameday"] .every td {
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+html[data-look="gameday"] .every th:first-child,
+html[data-look="gameday"] .every td:first-child {
+  padding-left: 0;
+}
+
+html[data-look="gameday"] .every th:last-child,
+html[data-look="gameday"] .every td:last-child {
+  padding-right: 0;
+}
+
 /* ---- menus, the playbook picker, the Daily summary */
 html[data-look="gameday"] .overlay {
   background: rgba(4, 6, 9, 0.5);

@@ -595,6 +595,50 @@ test("an incompletion: the ball comes down to the turf, bounces and lies still, 
   assert.ok(far["off target"] > far.dropped + 1 && far.overthrown > far.dropped + 1, JSON.stringify(far));
 });
 
+test("run out of bounds: he is drawn going over the sideline, and the man who ran him out stops at it", async () => {
+  const m = await load();
+  const { shoveEase } = m.motion;
+  const W = 160 / 3;
+  let state = null;
+  for (const coverage of ["cover1", "cover2", "cover3"]) {
+    for (let seed = 1; !state && seed <= 60; seed++) {
+      const s = m.engine.createSnap(snapSetup(m, { seed, los: 35, formation: "gunTrips", concept: "bubbleScreen", kill: "stick", coverage, auto: true }));
+      m.engine.command(s, { type: "snap" });
+      let thrown = false;
+      for (let i = 0; i < 1200 && s.phase !== "dead"; i++) {
+        if (!thrown && s.phase === "live" && s.t >= 0.6) thrown = m.engine.command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
+        m.engine.step(s);
+      }
+      if (s.result.oob) state = s;
+    }
+  }
+  assert.ok(state, "a snap where the ball carrier is run out of bounds");
+  const c = state.byId[state.carrier];
+  const d = state.byId[state.result.by];
+  const edge = c.x < W / 2 ? -1 : 1;
+  const line = edge < 0 ? 0 : W;
+  assert.ok(Math.abs(c.x - line) < 1.6 && (c.x - line) * edge < 0, "the simulation leaves him just inside the line");
+  const at = (who, since) => {
+    const e = shoveEase(state, since).find((o) => o.id === who.id);
+    return [who.x + e.dx, who.y + e.dy];
+  };
+  assert.deepEqual(at(c, 0), [c.x, c.y]);
+  let prev = at(c, 0);
+  for (let k = 1; k <= 60; k++) {
+    const now = at(c, k / 60);
+    assert.ok(Math.hypot(now[0] - prev[0], now[1] - prev[1]) < 0.25, "he doesn't jump");
+    prev = now;
+  }
+  assert.ok((prev[0] - line) * edge > 0.7, `he ends ${((prev[0] - line) * edge).toFixed(2)} yd over the line`);
+  assert.ok(prev[1] >= c.y, "and not behind where he went out");
+  const stop = at(d, 1);
+  assert.ok((stop[0] - line) * edge < 0, "the defender stays in bounds");
+  assert.ok(Math.abs(stop[0] - prev[0]) < 3, "next to him");
+  // Nothing of the kind on any other play.
+  const other = m.engine.createSnap(snapSetup(m, { seed: 2 }));
+  assert.equal(shoveEase(other, 1), null);
+});
+
 test("a handoff's run, played out: the back takes it and runs, the line drives its men, and nobody rides a ball that is gone", async () => {
   const m = await load();
   const { createRunFilm } = await js("sim/run-film.js");
