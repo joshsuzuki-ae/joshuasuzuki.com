@@ -780,6 +780,89 @@ test("a linebacker who bit on the fake has to find the ball before he adds on", 
   assert.ok(checked >= 4, `${checked} snaps with a linebacker adding on`);
 });
 
+test("third and short: an underneath zone defender cuts the crosser, then carries him", async () => {
+  const m = await load();
+  let cuts = 0;
+  let slowed = 0;
+  let carried = 0;
+  let checked = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const at = (down, togo) => {
+      const s = m.engine.createSnap(setup(m, { seed, formation: "gunDoubles", concept: "drive", kill: "stick", coverage: seed % 2 ? "cover3" : "tampa2", down, togo, auto: true }));
+      m.engine.command(s, { type: "snap" });
+      const r = s.offense.find((p) => p.routeKey === "shallow");
+      assert.ok(r.crosser, "the shallow is a crosser");
+      assert.ok(!s.offense.some((p) => p.crosser && (p.routeKey === "flat" || p.routeKey === "checkdown" || p.pos === "RB")), "a flat or a back's route is not a crosser");
+      const log = { r, held: 0, deepestHeld: 0, cutter: null, cutAt: null, freeAt: null, crossedAt: null, gapAfter: [], predictErr: 0 };
+      let pending = null;
+      for (let i = 0; i < 200 && s.phase === "live"; i++) {
+        m.engine.step(s);
+        const d = s.defense.find((x) => x.ai.cut && x.ai.cut.targetId === r.id);
+        if (d && !log.cutter) {
+          log.cutter = d;
+          log.cutAt = s.t;
+        }
+        if (r.held < 1) {
+          log.held += 1 / 60;
+          log.deepestHeld = Math.max(log.deepestHeld, r.y - s.los);
+          assert.equal(r.held, 0.45);
+          // The quarterback's lead knows he's being held up.
+          if (!pending && r.contact && r.contact.until - s.t > 0.3) pending = { at: s.t + 0.5, spot: m.engine.predictRoute(r, 0.5, s) };
+        } else if (log.held > 0 && log.freeAt === null) log.freeAt = s.t;
+        if (pending && s.t >= pending.at - 1e-6) {
+          log.predictErr = Math.hypot(pending.spot.x - r.x, pending.spot.y - r.y);
+          pending = { at: Infinity };
+        }
+        if (log.freeAt !== null && s.t > log.freeAt + 0.3 && s.t < log.freeAt + 1.0 && r.status === "route") log.gapAfter.push(Math.hypot(log.cutter.x - r.x, log.cutter.y - r.y));
+        if (log.crossedAt === null && Math.sign(r.x - s.ballX) !== Math.sign(r.home.x - s.ballX)) log.crossedAt = s.t;
+      }
+      return log;
+    };
+    const first = at(1, 10);
+    const third = at(3, 3);
+    // First and ten: nobody cuts anybody, and nobody is ever held up.
+    assert.equal(first.cutter, null, `seed ${seed}: cut on first and ten`);
+    assert.equal(first.held, 0);
+    if (!third.cutter) continue;
+    cuts++;
+    const zone = third.cutter.ai.assign;
+    assert.equal(zone.t, "zone", "the cutter is a zone defender, and stays one on the call sheet");
+    if (third.held > 0) {
+      slowed++;
+      assert.ok(third.held <= 0.62, `seed ${seed}: held ${third.held.toFixed(2)} s`);
+      assert.ok(third.deepestHeld <= 6.05, `seed ${seed}: held ${third.deepestHeld.toFixed(1)} yards downfield`);
+      assert.ok(third.predictErr < 1.2, `seed ${seed}: the lead was ${third.predictErr.toFixed(1)} yards off a held receiver`);
+      if (first.crossedAt !== null && third.crossedAt !== null) {
+        checked++;
+        assert.ok(third.crossedAt > first.crossedAt + 0.12, `seed ${seed}: crossed the ball at ${first.crossedAt.toFixed(2)} uncut, ${third.crossedAt.toFixed(2)} cut`);
+      }
+      if (third.gapAfter.length) {
+        carried++;
+        const mean = third.gapAfter.reduce((a, b) => a + b, 0) / third.gapAfter.length;
+        // A linebacker on a slot receiver: on his hip, a step or two behind.
+        assert.ok(mean < 4.5, `seed ${seed}: he let the crosser ${mean.toFixed(1)} yards away after the collision`);
+      }
+    }
+  }
+  assert.ok(cuts >= 20, `${cuts} of 40 shallows were cut`);
+  assert.ok(slowed >= 12 && checked >= 8 && carried >= 8, `${slowed} collisions, ${checked} timed, ${carried} carries`);
+});
+
+test("third and short: man coverage and other downs play as before", async () => {
+  const m = await load();
+  for (let seed = 1; seed <= 12; seed++) {
+    for (const [coverage, down, togo] of [["cover0", 3, 3], ["cover3", 2, 3], ["cover3", 3, 5], ["cover2", 1, 10]]) {
+      const s = m.engine.createSnap(setup(m, { seed, formation: "gunDoubles", concept: "drive", kill: "stick", coverage, down, togo, auto: true }));
+      m.engine.command(s, { type: "snap" });
+      for (let i = 0; i < 200 && s.phase === "live"; i++) {
+        m.engine.step(s);
+        assert.ok(!s.defense.some((d) => d.ai.cut), `${coverage} on ${down} and ${togo}`);
+        assert.ok(s.receivers.every((r) => r.held === 1 && !r.contact));
+      }
+    }
+  }
+});
+
 test("the boot rolls toward its flat and corner", async () => {
   const m = await load();
   for (const dir of [1, -1]) {
