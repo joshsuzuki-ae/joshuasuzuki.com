@@ -16,7 +16,7 @@ import { createOracle } from "../../js/app/oracle-client.js";
 import { createAudio } from "../../js/ui/audio.js";
 import { createGameEvents, EV } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
-import { clockPlanFor, callTokens, callScript, scaleScript, createFlow, advanceFlow, skipCall, replayCall, lineProgress, wordsSaid } from "../../js/app/call-flow.js";
+import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFlow, advanceFlow, skipCall, replayCall, lineProgress, wordsSaid, relaySaid } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createRenderer, probeGraphics } from "./renderer.js";
 import { situationLine, weatherLabel, huddleCards, resultCard, readColor } from "./cards.js";
@@ -320,7 +320,7 @@ function startCall(replay) {
   stopVoice();
   if (!replay) {
     const tokens = callTokens(s.call, { headsetCut: s.headsetCut });
-    app.flow = createFlow(app.plan, callScript(tokens), { recall: false });
+    app.flow = createFlow(app.plan, callScript(tokens), { recall: false, count: s.silent ? "silent" : s.snapCount });
   } else if (!replayCall(app.flow)) return;
   const flow = app.flow;
   if (flow.stage !== "call") {
@@ -346,6 +346,24 @@ function stopVoice() {
   app.voice = null;
 }
 
+// The QB relays the call to the huddle in his own voice. The relay voice's
+// length for the call words paces it; without one it's caption-only.
+function startRelay() {
+  const s = app.state;
+  const flow = app.flow;
+  stopVoice();
+  const v = events.relayVoice;
+  const handle = v && flow.relay.words ? v.speakRelay({ tokens: flow.relay.lines.slice(0, flow.relay.words), speech: flow.relay.speech, count: flow.count, down: s.down, togo: s.togo }) : null;
+  app.voice = handle;
+  if (handle && handle.duration) {
+    Promise.resolve(handle.duration).then((sec) => {
+      if (app.flow === flow && app.voice === handle && flow.stage === "relay" && sec > 0) flow.relay = scaleRelay(flow.relay, sec);
+    });
+  }
+  events.emit(EV.RELAY_START, { tokens: flow.relay.lines, speech: flow.relay.speech, seconds: flow.relay.seconds, count: flow.count, voiced: !!(handle && handle.duration), phase: "presnap" });
+  buildCaption(flow.relay.lines, "QB · huddle", true);
+}
+
 function onFlow(outs) {
   const s = app.state;
   const flow = app.flow;
@@ -361,11 +379,18 @@ function onFlow(outs) {
     } else if (o === "callEnd") {
       app.voice = null;
       events.emit(EV.CALL_END, { cut: flow.cut, phase: "presnap" });
-      cancel(app.radioTimer);
-      app.radioTimer = later(() => app.flow === flow && flow.stage !== "call" && (radio.hidden = true), flow.stage === "line" || flow.stage === "break" ? 900 : 0);
+      hideCaptionSoon(flow);
+    } else if (o === "relayStart") {
+      startRelay();
+    } else if (o === "relayEnd" || o === "relaySkip") {
+      if (o === "relaySkip") stopVoice();
+      else app.voice = null;
+      events.emit(EV.RELAY_END, { skipped: o === "relaySkip", phase: "presnap" });
+      hideCaptionSoon(flow);
     } else if (o === "huddleBreak") {
       const text = s.silent ? "Silent count. Ready, break!" : s.snapCount === 2 ? "On two, on two. Ready, break!" : "On one. Ready, break!";
-      showBark(text);
+      // The relay caption already shows it, unless the relay was skipped.
+      if (flow.stage !== "relay") showBark(text);
       events.emit(EV.HUDDLE_BREAK, { count: s.silent ? "silent" : s.snapCount, text, phase: "presnap" });
     } else if (o === "atLine") {
       app.huddle = false;
@@ -389,25 +414,39 @@ function notePreStage() {
   app.preStage = to;
 }
 
-function buildRadio() {
-  const flow = app.flow;
+function hideCaptionSoon(flow) {
   cancel(app.radioTimer);
-  clear(radioText).append(...flow.script.lines.map((l) => h("span", { class: `rw rw-${l.kind}`, text: l.text })));
-  radioMeta.textContent = flow.lineReplay ? "Replay" : flow.replaying ? "Replay · clock held" : "Coordinator";
+  const speaking = () => flow.stage === "call" || flow.stage === "relay";
+  app.radioTimer = later(() => app.flow === flow && !speaking() && (radio.hidden = true), flow.stage === "line" || flow.stage === "break" ? 900 : 0);
+}
+
+// The caption: the coordinator's call on the radio, then the QB's relay in
+// the huddle, word by word as it's spoken.
+function buildCaption(lines, who, relay) {
+  cancel(app.radioTimer);
+  clear(radioText).append(...lines.map((l) => h("span", { class: `rw rw-${l.kind}`, text: l.text })));
+  radioMeta.textContent = who;
   radio.classList.remove("cut");
+  radio.classList.toggle("relay", relay);
   radio.hidden = false;
   app.radioSaid = -1;
+}
+
+function buildRadio() {
+  const flow = app.flow;
+  buildCaption(flow.script.lines, flow.lineReplay ? "Replay" : flow.replaying ? "Replay · clock held" : "Coordinator", false);
 }
 
 function tickRadio() {
   const flow = app.flow;
   if (!flow || radio.hidden) return;
-  const said = wordsSaid(flow);
+  const relay = radio.classList.contains("relay");
+  const said = relay ? relaySaid(flow) : wordsSaid(flow);
   if (said === app.radioSaid) return;
   app.radioSaid = said;
   const kids = radioText.children;
   for (let i = 0; i < kids.length; i++) kids[i].classList.toggle("said", i < said);
-  if (flow.cut && !radio.classList.contains("cut")) {
+  if (flow.cut && !relay && !radio.classList.contains("cut")) {
     radio.classList.add("cut");
     radioText.append(h("span", { class: "rw rw-cut", text: "radio off at 15" }));
   }
@@ -415,7 +454,7 @@ function tickRadio() {
 
 function skipAhead() {
   const f = app.flow;
-  if (f && f.stage === "call") onFlow(skipCall(f, app.state));
+  if (f && (f.stage === "call" || f.stage === "relay")) onFlow(skipCall(f, app.state));
 }
 
 function replayTheCall() {
@@ -636,7 +675,7 @@ function refreshActions() {
   if (!s) return;
   const out = [];
   if (s.phase === "presnap" && app.huddle) {
-    if (app.flow.stage === "call") out.push(btn("Skip to the line", ["Space"], () => skipAhead(), "primary"));
+    if (app.flow.stage === "call" || app.flow.stage === "relay") out.push(btn("Skip to the line", ["Space"], () => skipAhead(), "primary"));
   } else if (s.phase === "presnap") {
     out.push(btn(s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts ? "Hut: snap it" : "Hut (on two)") : "Snap", ["Space"], () => doSnap(), "primary"));
     if (!s.headsetCut && !s.killed) out.push(btn(`Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" })));
@@ -660,8 +699,9 @@ function refreshStrip() {
   const items = [];
   const k = (keys, label) => items.push(h("span", {}, kbd(...keys), label));
   if (s.phase === "presnap" && app.huddle) {
-    text = app.flow.stage === "call" ? "The call is coming in." : "Ready, break! Heading to the line.";
-    if (app.flow.stage === "call") k(mouse ? ["Click"] : ["Space"], "skip to the line");
+    const stage = app.flow.stage;
+    text = stage === "call" ? "The call is coming in." : stage === "relay" ? "You give it to the huddle." : "Ready, break! Heading to the line.";
+    if (stage === "call" || stage === "relay") k(mouse ? ["Click"] : ["Space"], "skip to the line");
     if (app.flow.stage !== "break") k(["R"], "hear the call again");
   } else if (s.phase === "presnap") {
     text = "Look over the line: count the safeties, find the pressure, then snap.";
@@ -1083,7 +1123,7 @@ function autopilot(dt) {
   bench.wait -= dt;
   if (s.phase === "presnap") {
     if (app.huddle) {
-      if (app.flow.stage === "call" && app.flow.t > 1.2) skipAhead();
+      if ((app.flow.stage === "call" && app.flow.t > 1.2) || app.flow.stage === "relay") skipAhead();
     } else if (s.playClock < 18.5 && bench.wait <= 0) {
       doSnap();
       bench.wait = 0.4;
@@ -1119,7 +1159,8 @@ function placeHuddle(s, k) {
   s.offense.forEach((p, i) => {
     savedSpots.push(p.x, p.y, p.facing, p.vx, p.vy);
     const hs = huddleSpot(s, p);
-    const delay = p.pos === "OL" || p.pos === "QB" ? 0 : 0.08 + (i % 5) * 0.04;
+    // The line goes first and the QB last, so nobody jogs through his view.
+    const delay = p.pos === "OL" ? 0 : p.pos === "QB" ? 0.28 : 0.08 + (i % 5) * 0.04;
     const kk = Math.max(0, Math.min(1, (k - delay) / (1 - 0.28)));
     const e = smooth(kk);
     const dx = p.x - hs.x;

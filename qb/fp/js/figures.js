@@ -15,7 +15,7 @@ const SKIN = [
   [0.36, 0.25, 0.19],
 ];
 const SHOE = [0.1, 0.1, 0.12];
-const BALL = [0.43, 0.23, 0.12];
+const BALL = [0.56, 0.31, 0.16];
 
 function hashId(id) {
   let n = 0;
@@ -366,9 +366,9 @@ export function holdPoint(p, state, x = p.x, y = p.y) {
 }
 
 // The football, nose along (dx, dy, dz).
-export function emitBall(batch, x, y, z, dx, dy, dz) {
+export function emitBall(batch, x, y, z, dx, dy, dz, scale = 1) {
   aim(0, 0, 0, dx, dy, dz, 0, 0, 1);
-  put(batch, x, y, z, 0.19, 0.19, 0.31, BALL, -0.25);
+  put(batch, x, y, z, 0.19 * scale, 0.19 * scale, 0.31 * scale, BALL, -0.25);
 }
 
 // Who goes to the ground when the whistle blows (the broadcast view's rule).

@@ -8,7 +8,7 @@ import { angleDiff, clamp } from "./mat.js";
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
 // Eye heights in yards: standing, crouched under center, set in the gun.
-const EYE = { huddle: 1.8, center: 1.6, gun: 1.74, live: 1.82 };
+const EYE = { huddle: 1.82, center: 1.62, gun: 1.8, live: 1.84 };
 const FOV = { line: 64, live: 66, air: 52, yac: 56 };
 
 export function createView() {
@@ -186,12 +186,12 @@ export function eligible(s, p) {
 // The huddle before the call is done: the QB a few yards behind the ball,
 // facing the defense, and his teammates in two rows facing him.
 export function huddleCenter(s) {
-  return { x: s.ballX, y: s.los - 9 };
+  return { x: s.ballX, y: s.los - 8 };
 }
 
 export function huddleSpot(s, p) {
   const c = huddleCenter(s);
-  if (p.pos === "QB") return { x: c.x, y: c.y - 4.2, facing: DOWNFIELD };
+  if (p.pos === "QB") return { x: c.x, y: c.y - 3.6, facing: DOWNFIELD };
   const line = p.pos === "OL";
   const row = s.offense.filter((q) => (q.pos === "OL") === line && q.pos !== "QB");
   const x = (row.indexOf(p) - (row.length - 1) / 2) * (line ? 1.25 : 1.1);

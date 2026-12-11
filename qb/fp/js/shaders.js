@@ -60,9 +60,16 @@ uniform vec3 uSunCol;
 uniform vec3 uSkyAmb;
 uniform vec3 uGndAmb;
 uniform vec4 uShade;
+uniform vec2 uFade;
 ${FOG}
 out vec4 o;
 void main() {
+  // Bodies right on top of the camera dissolve (a dither, so no blending)
+  // between uFade.x and uFade.y yards, when uFade.y is set.
+  if (uFade.y > 0.0) {
+    float keep = smoothstep(uFade.x, uFade.y, distance(vW.xy, uEye.xy));
+    if (keep < fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+  }
   vec3 n = normalize(vN);
   // Out of the sun inside the stadium's shadow.
   float sun = 1.0 - uShade.w * 2.2 * clamp((dot(vW.xy, uShade.xy) - uShade.z) * 0.35, 0.0, 1.0);
