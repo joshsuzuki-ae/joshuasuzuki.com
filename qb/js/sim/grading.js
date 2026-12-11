@@ -44,6 +44,8 @@ export function gradeSnap(state) {
     }
   }
 
+  if (state.protectionReview) parts.presnap += protectionNotes(state, notes);
+
   if (state.drop.boot && state.containId) notes.push("The end stayed home on the boot. When contain is waiting, set your feet early or throw the flat before he closes.");
   if (state.recallClean) {
     parts.presnap += 5;
@@ -117,13 +119,19 @@ export function gradeSnap(state) {
     label = r.fumble ? "Strip sack" : "Sack";
     parts.outcome = r.turnover ? -40 : -20;
     notes.unshift(sackNote(state));
+    if (state.setup.scramble) notes.push(pocketNote(state));
     if (state.hotFree && !ti) notes.push("A rusher came free: that one is yours. Throw hot to the flame route.");
     if (state.down === 3) notes.push("Live for the next down: on 3rd down a throwaway keeps field-goal range; a sack can lose it.");
     return finish(parts.outcome + parts.presnap, label, notes, parts, best, state);
   }
 
   // Timing: on the beat, or early (anticipation), is full marks.
-  if (ti && ti.throwaway) {
+  const offSchedule = state.setup.scramble && state.scramble && !state.optionKeep;
+  if (offSchedule && ti && !ti.throwaway) {
+    // Out of the pocket there is no beat to be on: the play is off schedule.
+    parts.timing = 20;
+    notes.push(scrambleNote(state));
+  } else if (ti && ti.throwaway) {
     parts.timing = 20;
   } else if (ti && oracleRead) {
     const w = state.knobs.rhythmWidth;
@@ -228,6 +236,12 @@ export function gradeSnap(state) {
   if (r.kind === "scramble") {
     parts.outcome = clamp(Math.round(20 + r.yards * 3 + (r.yards >= state.togo ? 25 : 0)), -10, 90);
     notes.unshift(r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
+    if (offSchedule) {
+      // Was leaving the pocket the right call?
+      parts.decision = leftUnderPressure(state) ? 40 : 10;
+      notes.push(scrambleNote(state));
+      return finish(parts.outcome + parts.presnap + parts.decision, "Scramble", notes, parts, best, state);
+    }
     return finish(parts.outcome + parts.presnap + parts.decision * 0.3, "Scramble", notes, parts, best, state);
   }
   // Incomplete
@@ -261,6 +275,59 @@ function finish(total, label, notes, parts, best, state) {
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
     everyThrow: state.analysis && !state.killed && !state.audibled && !state.motion && !state.maxProtect ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
+}
+
+// The protectionCalls option: what the Mike and the slide did, and what
+// would have been better. Returns the pre-snap points.
+function protectionNotes(state, notes) {
+  const rv = state.protectionReview;
+  const name = (id) => {
+    const d = state.byId[id];
+    return d.num ? `No. ${d.num}` : d.label;
+  };
+  const many = rv.free.length > 1;
+  const list = (ids) => ids.map(name).join(" and ");
+  const word = (slide) => (slide < 0 ? "Lion" : "Ram");
+  const calls = (c) => `${name(c.mikeId)} as the Mike and ${word(c.slide)}`;
+  const count = `The line had the four down linemen and ${name(rv.mikeId)}`;
+  if (!rv.free.length) {
+    if (rv.changed && rv.centerFree.length) {
+      notes.push(`Your protection call picked it up: with the center's ${calls(state.centerCalls)}, ${list(rv.centerFree)} comes free.`);
+      return 15;
+    }
+    if (rv.blitzers.length) notes.push(`Protection held: ${rv.rushers} rushed and all ${rv.rushers} were blocked.`);
+    return 0;
+  }
+  if (rv.best.free.length < rv.free.length) {
+    const fix = rv.best.mikeId !== rv.mikeId ? `Point ${calls(rv.best)}` : `Flip the slide to ${word(rv.best.slide)}, which puts the back on his side,`;
+    notes.push(`${list(rv.free)} came free. ${count}; nobody had ${many ? "them" : "him"}. ${fix} and ${rv.best.free.length ? `only ${list(rv.best.free)} comes` : "everyone is blocked"}.`);
+    return rv.changed && rv.free.length > rv.centerFree.length ? -10 : 0;
+  }
+  notes.push(`${list(rv.free)} came free: ${rv.rushers} rushed against ${rv.blockers} blockers, and no call picks up ${many ? "all of them" : "him"}. ${many ? "Those are" : "That one is"} yours: the ball has to be out hot.`);
+  return 0;
+}
+
+// The scramble option: did he leave the pocket because he had to?
+function leftUnderPressure(state) {
+  const sc = state.scramble;
+  return sc.pressure !== "clean" || sc.ttc < 1.4;
+}
+
+function scrambleNote(state) {
+  const sc = state.scramble;
+  const from = sc.rusherId ? state.byId[sc.rusherId] : null;
+  if (leftUnderPressure(state)) return `Right time to leave: ${from ? `${from.num ? `No. ${from.num}` : from.label} was` : "the rush was"} ${sc.ttc.toFixed(1)} s from you at ${sc.t0.toFixed(2)} s.`;
+  return `You left a clean pocket at ${sc.t0.toFixed(2)} s: the nearest rusher was ${Math.min(sc.ttc, 9).toFixed(1)} s away. Stay in and finish the progression.`;
+}
+
+// Sacked with the scramble available: which move was the answer.
+function pocketNote(state) {
+  const by = state.result.by ? state.byId[state.result.by] : null;
+  if (state.scramble) return "He ran you down outside the pocket. Out there, throw it away before he gets to you.";
+  if (!by || !by.rush) return "Feel the rush: step up or get out before it gets home.";
+  const side = by.rush.side < 0 ? "left" : "right";
+  if (by.rush.edge) return `The rush came off the ${side} edge. Step up inside it: an edge rusher's arc carries him past a quarterback who climbs.`;
+  return `The rush came up the middle${state.climbs ? " and you stepped up into it" : ""}. Get out to the side away from it.`;
 }
 
 function intNote(state) {

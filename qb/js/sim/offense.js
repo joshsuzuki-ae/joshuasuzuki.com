@@ -775,7 +775,12 @@ export const MOTION_WORD = { jet: "Jet", across: "Zip", return: "Yo-yo", orbit: 
 
 // Play-call grammar, in one of three terminology systems. Each token carries
 // its glossary entry and a kind for color coding.
-export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, system = "westCoast", book = null }) {
+//
+// `full` (the fullCall option, off by default) adds everything else on the
+// field to the call: where the back lines up, condensed splits, the
+// protection's count and type, a tag for each route the concept's name
+// doesn't cover, and the hot receiver.
+export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, system = "westCoast", book = null, full = false }) {
   const f = FORMATIONS[formation];
   const c = CONCEPTS[concept];
   const k = CONCEPTS[kill];
@@ -836,9 +841,63 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
     tokens.push({ kind: "concept", text: killed ? `Kill → ${c.name}` : c.name, gloss: `${c.name}: ${c.keyNote}` });
   }
   if (tag) tokens.push({ kind: "tag", text: tag, gloss: "A tag changes one route in the concept." });
+  if (full) fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed: !!(book && book.condensed) });
   if (killTok) tokens.push(killTok);
   if (countTok) tokens.push(countTok);
   return tokens;
+}
+
+// The fullCall option: the rest of what's on the field, in the coach's words.
+const FULL_TAG = { fade: "Fade", quickOut: "Quick Out", comeback: "Comeback", basic: "Dig", outUp: "Out and Up", sluggo: "Sluggo", speedOut: "Speed Out", whip: "Whip", stickOut: "Stick", screen: "Screen" };
+// Routes the call doesn't name: blockers, the back's check-release (the
+// protection covers him) and receivers blocking for a screen.
+const SILENT_ROUTES = new Set(["block", "mesh", "checkdown", "stalk"]);
+
+function fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed }) {
+  const at = (kinds) => tokens.reduce((last, t, i) => (kinds.includes(t.kind) ? i : last), -1);
+  const insert = (i, ...toks) => tokens.splice(i + 1, 0, ...toks);
+  const skill = (role) => f.skill.find((sk) => sk.role === role);
+  const slideWord = slide > 0 ? "Ram" : "Lion";
+
+  // The formation's details: condensed splits, and which side the back sets to.
+  const detail = [];
+  if (condensed) detail.push({ kind: "formation", text: "Close", gloss: "Close: condensed splits. The receivers line up tight to the formation, so routes can break either way." });
+  const back = f.skill.find((sk) => sk.align === "gunBack");
+  if (back) {
+    const strong = (back.side ?? 1) > 0;
+    detail.push({ kind: "formation", text: strong ? "Back Strong" : "Back Weak", gloss: `The back sets ${strong ? "to the call side" : "away from the call side"}, next to you.` });
+  }
+  insert(at(["formation", "strength"]), ...detail);
+
+  // The protection: how many stay in, what kind, and which way the line slides.
+  const kind = prot.count >= 7 ? "Max" : prot.count <= 5 ? "Scat" : "";
+  const who = prot.count <= 5 ? "the five linemen and nobody else: every back and tight end is out in the route" : prot.count >= 7 ? "the five linemen plus a back and a tight end" : prot.checkRelease ? "the five linemen and the back, who blocks first and releases if nobody comes" : "the five linemen and one more";
+  const gloss = `${prot.count >= 7 ? "Seven" : prot.count <= 5 ? "Five" : "Six"}-man protection: ${who}. ${slideWord}: the line slides ${slide > 0 ? "right" : "left"}, and a back in the protection picks up away from the slide. Any rusher they can't block is yours: throw hot.`;
+  const pi = at(["protection"]);
+  if (pi >= 0) {
+    const t = tokens[pi];
+    // "50 Lion" becomes "50 Scat Lion"; a numbered protection ("18") gets the word after it.
+    const text = !kind ? t.text : / (Ram|Lion)$/.test(t.text) ? t.text.replace(/ (Ram|Lion)$/, ` ${kind} $1`) : `${t.text} ${kind}`;
+    tokens[pi] = { ...t, text, gloss };
+  } else {
+    insert(at(["concept"]) - 1, { kind: "protection", text: `${protNum}${kind ? ` ${kind}` : ""} ${slideWord}`, gloss });
+  }
+
+  // A tag for every route the concept's name doesn't cover. The name is the
+  // combination the first two reads run; everyone else who's out is tagged.
+  const core = new Set(c.reads.filter((role) => routes[role] && !SILENT_ROUTES.has(routes[role])).slice(0, 2));
+  const tags = [];
+  for (const role of [...c.reads, ...ROLE_ORDER.filter((r) => !c.reads.includes(r))]) {
+    const rk = routes[role];
+    const sk = skill(role);
+    if (!sk || !rk || core.has(role) || SILENT_ROUTES.has(rk)) continue;
+    const n = c.reads.filter((x) => routes[x] && !SILENT_ROUTES.has(routes[x])).indexOf(role);
+    const name = FULL_TAG[rk] || ROUTE_TAG[rk] || rk;
+    tags.push({ kind: "tag", text: `${sk.label} ${name}`, gloss: `${sk.label} runs the ${name.toLowerCase()}${n >= 0 ? `: read ${n + 1}` : ": not in the progression, but he moves a defender"}.` });
+  }
+  const hot = skill(c.hot);
+  if (hot && c.family !== "screen" && routes[c.hot] && !SILENT_ROUTES.has(routes[c.hot])) tags.push({ kind: "tag", text: `Hot ${hot.label}`, gloss: `${hot.label} is hot: if a rusher comes free, he's the quick throw.` });
+  insert(at(["concept", "tag"]), ...tags);
 }
 
 export const ROUTE_TAG = { shallow: "Drag", meshHigh: "Mesh", meshLow: "Mesh", flat: "Flat", arrow: "Arrow", swing: "Swing", wheel: "Wheel", seam: "Seam", bendSeam: "Seam", snag: "Snag", stick: "Stick", deepCross: "Over", dig: "Dig", post: "Post", corner: "Corner", go: "Go", hitch: "Hitch", slant: "Slant", out: "Out", sail: "Sail", curl: "Curl", bubble: "Bubble", glance: "Glance", daggerDig: "Dig", angle: "Angle" };

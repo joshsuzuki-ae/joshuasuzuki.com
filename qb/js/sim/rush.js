@@ -4,7 +4,13 @@ import { steer, speedOf } from "./players.js";
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
 // back (when in protection) picks up the man side. Rushers no blocker can reach
 // are free: they are the QB's to beat with a hot throw.
-export function assignProtection(blockers, rushers, slide, ballX) {
+//
+// `count` (the protectionCalls option) is the set of defenders the five
+// linemen are responsible for: the down linemen and the Mike the QB pointed
+// out. A lineman blocks only a man in the count; a back or tight end in the
+// protection takes whoever is left on his side.
+export function assignProtection(blockers, rushers, slide, ballX, count = null) {
+  if (count) return countProtection(blockers, rushers, slide, ballX, count);
   const lanes = blockers.map((b) => {
     let lane = b.x;
     // Half-slide: the center and the slide-side linemen step to their slide
@@ -82,6 +88,35 @@ export function assignProtection(blockers, rushers, slide, ballX) {
   return { byRusher: out, free, spare };
 }
 
+// The protectionCalls option. The linemen sort out the men in their count
+// among themselves; then each back or tight end who stayed in takes the most
+// dangerous man left on his side, inside first. A back's side is away from
+// the slide (and the gap next to the center); a second back takes what's left.
+function countProtection(blockers, rushers, slide, ballX, count) {
+  const line = blockers.filter((b) => b.pos === "OL");
+  const extras = blockers.filter((b) => b.pos !== "OL");
+  const mine = rushers.filter((r) => count.has(r.id));
+  const first = assignProtection(line, mine, slide, ballX);
+  const byRusher = first.byRusher;
+  const left = rushers.filter((r) => !byRusher.has(r.id));
+  const entry = (r) => clamp(r.x, ballX - 5.5, ballX + 5.5);
+  const inside = (a, b) => Math.abs(entry(a) - ballX) - Math.abs(entry(b) - ballX);
+  const spare = [...first.spare];
+  let backs = 0;
+  for (const b of [...extras].sort((x, y) => (x.pos === "TE") - (y.pos === "TE"))) {
+    const back = b.pos === "RB" || b.pos === "FB";
+    const can = left.filter((r) => (back ? backs > 0 || (entry(r) - ballX) * slide <= 1 : Math.abs(entry(r) - b.x) <= 3.8)).sort(inside);
+    if (back) backs += 1;
+    if (!can.length) {
+      spare.push(b.id);
+      continue;
+    }
+    byRusher.set(can[0].id, b.id);
+    left.splice(left.indexOf(can[0]), 1);
+  }
+  return { byRusher, free: left.map((r) => r.id), spare };
+}
+
 const WIN_MEAN = { EDGE_OL: 2.45, DL_OL: 2.8, LB_OL: 2.1, DB_OL: 2.2, EDGE_TE: 1.9, DL_TE: 2.1, LB_RB: 1.5, DB_RB: 1.6, EDGE_RB: 1.2, DL_RB: 1.3 };
 
 function matchupKey(r, b) {
@@ -92,7 +127,7 @@ function matchupKey(r, b) {
 
 export function initRush(state, rng) {
   const { rushers, blockers } = state;
-  const prot = assignProtection(blockers, rushers, state.slide, state.ballX);
+  const prot = assignProtection(blockers, rushers, state.slide, state.ballX, state.counted || null);
   state.protection = prot;
   const tacklesX = blockers.filter((b) => b.label === "LT" || b.label === "RT").map((b) => b.x);
   const lo = Math.min(...tacklesX);
@@ -150,8 +185,36 @@ export function initRush(state, rng) {
   }
   for (const id of prot.spare) {
     const b = state.byId[id];
-    b.block = { rusherId: null, help: true };
+    // With the QB's count, a spare lineman helps only on a man in the count.
+    b.block = { rusherId: null, help: true, only: b.pos === "OL" ? state.counted || null : null };
   }
+}
+
+// The protectionCalls review: what the QB's Mike and slide left unblocked,
+// what the center's own calls would have left, and the calls that pick up
+// the most (changing as little as possible: the slide before the Mike).
+export function reviewProtection({ blockers, rushers, down, ballX, mikeId, slide, center }) {
+  const plan = (mike, sl) => assignProtection(blockers, rushers, sl, ballX, new Set([...down, mike]));
+  const made = plan(mikeId, slide);
+  let best = { mikeId, slide, free: made.free };
+  const blitzers = rushers.filter((r) => !down.includes(r.id)).map((r) => r.id);
+  for (const m of [mikeId, ...blitzers.filter((id) => id !== mikeId)]) {
+    for (const sl of [slide, -slide]) {
+      const p = plan(m, sl);
+      if (p.free.length < best.free.length) best = { mikeId: m, slide: sl, free: p.free };
+    }
+  }
+  return {
+    mikeId,
+    slide,
+    free: made.free,
+    centerFree: plan(center.mikeId, center.slide).free,
+    changed: mikeId !== center.mikeId || slide !== center.slide,
+    best,
+    blitzers,
+    rushers: rushers.length,
+    blockers: blockers.length,
+  };
 }
 
 function setPoint(state, b) {
@@ -292,6 +355,7 @@ export function blockStep(state, b, dt) {
     let near = null;
     let nd = 4;
     for (const rr of state.rushers) {
+      if (blk.only && !blk.only.has(rr.id)) continue;
       const d = Math.hypot(rr.x - b.x, rr.y - b.y);
       if (d < nd && rr.rush.phase !== "engaged") {
         nd = d;
