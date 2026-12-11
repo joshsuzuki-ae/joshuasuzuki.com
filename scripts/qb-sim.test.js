@@ -2564,7 +2564,9 @@ test("answer keys: an RPO's answer is thrown, not handed off, whenever the playe
   // Reid, 12 Oct and 25 Sep 2026: RPO keys at 0.62 s and 0.47 s that rode to
   // the back at the mesh (-4, and +13 on a late snap).
   let rpos = 0;
-  for (const dateKey of ["2026-10-12", "2026-09-25", "2026-09-02", "2026-12-05"]) {
+  // Reid Dailies with an RPO in them (they move as the sim does), until there are four.
+  for (let d = 0; d < 40 && rpos < 4; d++) {
+    const dateKey = new Date(Date.UTC(2026, 8, 1) + d * 86400000).toISOString().slice(0, 10);
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "reid" });
     for (const sc of game.scenarios) {
       const su = m.game.snapSetup(game, sc);

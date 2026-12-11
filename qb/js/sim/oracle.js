@@ -31,6 +31,7 @@ function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false) {
     // motion and the ball comes the moment it's ready (engine.js "hut").
     for (let h = 0; h < s.snapCount; h++) command(s, { type: "hut" });
     for (let i = 0; i < 900 && s.phase === "presnap"; i++) step(s);
+    if (keep && s.drop && s.drop.rpo && !s.drop.run) command(s, { type: "pull" });
     return s;
   }
   if (snapAt !== null) while (s.phase === "presnap" && s.playClock > snapAt) step(s);
