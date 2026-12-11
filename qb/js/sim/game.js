@@ -182,7 +182,8 @@ function designedSnap(game, rng, sit, existing) {
     // A formation they've already seen today is easier for them to read.
     sc.formationRepeat = existing.some((e) => e.formation === sc.formation);
     sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 8 });
-    if (!sc.analysis) continue;
+    // No answer the player can get out before the rush, whenever he snaps: not a Daily snap.
+    if (!sc.analysis || !sc.analysis.bestId) continue;
     if (sc.analysis.clear) return sc;
     if (!fallback || (sc.analysis.reads[0]?.value ?? -9) > (fallback.analysis.reads[0]?.value ?? -9)) fallback = sc;
   }

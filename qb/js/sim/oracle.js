@@ -6,17 +6,41 @@ import { createSnap, step, command, readSnapshot, earliestRelease, readyToSnap, 
 // everything before the release stays identical. That gives honest odds for
 // the film room and a simulated "best read" for grading the decision.
 
+const AT_LINE_CLOCK = 20; // the game's huddle breaks and the offense is set with this left
 const SNAP_AT_CLOCK = 12; // a typical QB lets the play clock run to here
+// The player may snap any time from when the call is ready until the clock
+// is nearly out, and the defense keeps moving until he does: its tells, and
+// its answer to a shift or motion. The answer has to be there whenever he
+// snaps, so the rush is timed at the first chance, early, at the typical
+// snap and late.
+const SNAP_CHOICES = [null, 16, SNAP_AT_CLOCK, 4];
+// Between huts, as fast as a player calls them.
+const HUT_STEPS = 9;
 
-function freshSnap(setup, extra = {}) {
-  // Start just before the typical snap so the presnap tells match a real QB's.
-  const s = createSnap({ ...setup, ...extra, playClock: SNAP_AT_CLOCK + 2 });
+function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK) {
+  // The offense sets at the line when the game's does, so shifts, motion and
+  // the defense's answer to them run on the player's clock.
+  const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK });
   command(s, { type: "set" });
-  while (s.phase === "presnap" && s.playClock > SNAP_AT_CLOCK) step(s);
+  if (snapAt !== null) while (s.phase === "presnap" && s.playClock > snapAt) step(s);
   // Called shifts and motions finish (or a jet crosses) before the snap.
   for (let i = 0; i < 600 && s.phase === "presnap" && !readyToSnap(s); i++) step(s);
+  // The ball comes on the count, as it does for the player: each hut before
+  // it takes its time off the clock, and the defense's tells go on moving.
+  for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
+    command(s, { type: "hut" });
+    for (let i = 0; i < HUT_STEPS && s.phase === "presnap"; i++) step(s);
+  }
   if (s.phase === "presnap") command(s, { type: "snap" });
   return s;
+}
+
+// When the rush gets home if nobody throws, snapping at `snapAt`.
+function sackTime(setup, snapAt, horizon) {
+  const s = freshSnap(setup, {}, snapAt);
+  if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
+  while (s.phase !== "dead" && s.t < horizon) step(s);
+  return s.phase === "dead" ? s.t : Infinity;
 }
 
 export function analyzeSnap(setup, opts = {}) {
@@ -47,6 +71,7 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
+  for (const snapAt of SNAP_CHOICES) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
   const reads = [];
   for (const rd of scan.reads) {
     const curve = curves.get(rd.id) || [];

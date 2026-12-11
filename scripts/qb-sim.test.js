@@ -1592,3 +1592,64 @@ test("playerEyes: the player's look stands; without it the engine works the prog
   for (let i = 0; i < 60 && mine.s.phase === "live"; i++) m.engine.step(mine.s);
   assert.equal(mine.s.throwInfo.targetId, mine.s.reads[0].id);
 });
+
+// Plays a snap the way a player does: set at the line with 20 on the clock,
+// snap on the count at `snapAt` (null: as soon as the call allows), then
+// press the answer at its moment. Returns the finished state.
+function playAnswer(m, su, rd, snapAt) {
+  const s = m.engine.createSnap({ ...su, playClock: 20 });
+  m.engine.command(s, { type: "set" });
+  if (snapAt !== null) while (s.phase === "presnap" && s.playClock > snapAt) m.engine.step(s);
+  for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
+    m.engine.command(s, { type: "hut" });
+    for (let i = 0; i < 9; i++) m.engine.step(s);
+  }
+  for (let i = 0; i < 900 && s.phase === "presnap"; i++) m.engine.step(s);
+  let thrown = false;
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+    if (!thrown && s.phase === "live" && s.t >= rd.idealT) thrown = m.engine.command(s, { type: "throw", id: rd.id, throwType: m.engine.autoThrowType(s, s.byId[rd.id]) });
+    m.engine.step(s);
+  }
+  return s;
+}
+
+test("answer keys: the answer can be thrown whenever the player snaps (Johnson, 24 Nov 2026, PA Crossers)", async () => {
+  const m = await load();
+  const playbooks = await sim("playbooks.js");
+  // This snap was a clear key (Y at 2.22 s) while a player who snapped as
+  // soon as the shift allowed was sacked at 0.88 s, in the middle of the fake:
+  // the key had studied a later look of the defense than the one he could get.
+  const su = {
+    seed: 155807793, los: 36, ballX: 23.583, dir: -1, down: 3, togo: 1, formation: "iPro", concept: "paCrossers", kill: "slantFlat", coverage: "cover0",
+    terminology: "westCoast", weather: { kind: "clear", mph: 1, wind: { x: 0.13051869153856901, y: -0.27207783604834906 } }, runCredibility: 0.5083617847645655,
+    opponent: null, auto: true, formationRepeat: false,
+    knobs: { ...m.knobs.KNOBS, crowdNoise: m.knobs.ROAD_CROWD_NOISE },
+    book: playbooks.bookSetup("johnson", playbooks.PLAYBOOKS.johnson.plays.find((p) => p.name === "PA Crossers")),
+  };
+  const an = m.oracle.analyzeSnap(su, { variants: 2 });
+  assert.ok(an.sackT < 1, `the key knows the rush gets home before the fake is over (sackT ${an.sackT})`);
+  for (const rd of an.reads) {
+    for (const snapAt of [null, 16, 12, 4]) {
+      const s = playAnswer(m, su, rd, snapAt);
+      assert.ok(s.result.kind !== "sack" || s.throwInfo, `${rd.id} at ${rd.idealT.toFixed(2)} s, snapping at ${snapAt ?? "the first chance"}: sacked before the throw`);
+    }
+  }
+  assert.equal(an.bestId, null, "no answer the player can reach: the Daily won't use this snap");
+});
+
+test("answer keys: a Daily's answers aren't sacked before the throw, early, typical or late snap", async () => {
+  const m = await load();
+  const playbooks = await sim("playbooks.js");
+  for (const book of playbooks.PLAYBOOK_ORDER) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-11-24", playbook: book });
+    for (const sc of game.scenarios) {
+      const rd = sc.analysis && sc.analysis.reads[0];
+      assert.ok(rd, `${book} ${sc.concept}: every Daily snap has an answer`);
+      const su = m.game.snapSetup(game, sc);
+      for (const snapAt of [null, 12, 4]) {
+        const s = playAnswer(m, su, rd, snapAt);
+        assert.ok(s.result.kind !== "sack" || s.throwInfo, `${book} ${sc.concept}: sacked before the answer at ${rd.idealT.toFixed(2)} s (snap at ${snapAt ?? "the first chance"})`);
+      }
+    }
+  }
+});
