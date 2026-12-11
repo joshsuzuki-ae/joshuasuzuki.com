@@ -34,10 +34,6 @@ export function createTeam() {
   return { energy: Object.fromEntries(ROSTER.map((p) => [p.id, 100])), pins: {} };
 }
 
-export function playerById(id) {
-  return BY_ID[id];
-}
-
 // Slots a formation fields, in the order they are listed on the sheet.
 export function slotsOf(formation) {
   return FORMATIONS[formation].skill.map((s) => ({ label: s.label, group: s.pos === "FB" ? "FB" : s.pos, role: s.role }));

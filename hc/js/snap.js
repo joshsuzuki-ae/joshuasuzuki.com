@@ -2,7 +2,6 @@ import { createSnap, command, step, readyToSnap, DT } from "../../qb/js/sim/engi
 import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createRng } from "../../qb/js/sim/rng.js";
-import { conceptRoutes } from "../../qb/js/sim/offense.js";
 import { clamp } from "../../qb/js/sim/geom.js";
 import { GOAL_OPP } from "../../qb/js/sim/field.js";
 import { playOf, slideOf, maxBlockers, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
@@ -232,6 +231,3 @@ export function gradeCall(spec, n = 12) {
   return createGrader(spec, n).result();
 }
 
-export function routesFor(call) {
-  return conceptRoutes(playOf(call).concept, call.formation);
-}

@@ -210,7 +210,7 @@ export function driveEndCard(game, drive, answer, onGo) {
     { class: "modal hc" },
     h("p", { class: "hc-kicker", text: drive.name }),
     h("h1", { text: ENDS[drive.over.kind] || "Drive over" }),
-    h("p", { class: "lede", text: `${drive.over.note} ${drive.plays.length} plays, ${yards} yards${used > 0 ? `, ${clockText(used)} off the clock` : ""}.` }),
+    h("p", { class: "lede", text: `${drive.over.note} ${drive.plays.length} ${drive.plays.length === 1 ? "play" : "plays"}, ${yards} yards${used > 0 ? `, ${clockText(used)} off the clock` : ""}.` }),
     h("div", { class: "hc-score" }, String(game.us), h("small", { text: "you" }), String(game.them), h("small", { text: "them" })),
     answer.theirs ? h("p", { class: "hc-note", text: answer.final ? `They drove for ${answer.theirs === 3 ? "a field goal" : "a touchdown"} with the time you left them.` : `They answered with ${answer.theirs === 3 ? "a field goal" : "a touchdown"}.` }) : answer.final ? null : h("p", { class: "hc-note", text: "Your defense got the ball back." }),
     h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: onGo }, game.over ? "Final" : "Next drive", kbd("Enter")))
