@@ -170,5 +170,23 @@ export function analyzeSnap(setup, opts = {}) {
     else rd.grade = "C";
   }
   const clear = !!best && best.value > 0.25 && (!second || (best.value - second.value >= 0.1 && second.value <= 0.8 * best.value));
+  // setup.protectionCalls: when the center's calls leave no answer the
+  // quarterback can get out, the snap is keyed under the calls that pick up
+  // the most (rush.js reviewProtection), and the key carries them: the
+  // pre-snap fix is part of the answer ("point No. 50, Ram, then Z").
+  // If those calls can't do it either, max protection with them (a back and
+  // a tight end stay in), when the play has anyone to keep in.
+  const rv = scan.protectionReview;
+  if (!best && setup.protectionCalls && !opts.underCalls && rv && rv.best) {
+    const mike = scan.byId[rv.best.mikeId];
+    const calls = { mikeId: rv.best.mikeId, mikeNum: mike ? mike.num : null, mikeLabel: mike ? mike.label : null, slide: rv.best.slide };
+    const tries = [];
+    if (rv.best.mikeId !== rv.mikeId || rv.best.slide !== rv.slide) tries.push({ ...calls, protection: null });
+    if (!setup.protection) tries.push({ ...calls, protection: "max" });
+    for (const t of tries) {
+      const fixed = analyzeSnap({ ...setup, mikeId: t.mikeId, slide: t.slide, ...(t.protection ? { protection: t.protection } : null) }, { ...opts, underCalls: true });
+      if (fixed && fixed.bestId) return { ...fixed, calls: t };
+    }
+  }
   return { reads, bestId: best ? best.id : null, clear, sackT, lastBeat: scan.lastBeat };
 }

@@ -2605,3 +2605,24 @@ test("the shovel option: ride the mesh, read the end, flip it under him at 1 s o
   assert.ok(avg(out.bite.shovel) > avg(out.bite.give) + 1, `end chases: shovel ${avg(out.bite.shovel).toFixed(1)}, give ${avg(out.bite.give).toFixed(1)}`);
   assert.ok(avg(out.sat.give) > avg(out.sat.shovel) + 1, `end sits: give ${avg(out.sat.give).toFixed(1)}, shovel ${avg(out.sat.shovel).toFixed(1)}`);
 });
+
+test("answer keys with protectionCalls: a snap the center's calls can't answer is keyed under the calls that can, and says so", async () => {
+  const m = await load();
+  const options = { protectionCalls: true, scramble: true, fullCall: true };
+  // First person's lost keys (Dec 2026): plain keys, none under the center's calls.
+  const cases = [["mcvay", "2026-12-11", "dagger"], ["mcvay", "2026-12-13", "overWheel"], ["johnson", "2026-12-09", "paBoot"], ["johnson", "2026-12-13", "teScreen"]];
+  for (const [book, dateKey, concept] of cases) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
+    const sc = game.scenarios.find((s) => s.concept === concept);
+    const plain = m.oracle.analyzeSnap(m.game.snapSetup(game, sc), { variants: 8 });
+    assert.deepEqual({ id: plain.bestId, t: plain.reads[0].idealT }, { id: sc.analysis.bestId, t: sc.analysis.reads[0].idealT }, `${book} ${dateKey}: QB1's key unchanged`);
+    assert.equal(plain.calls, undefined, "QB1's keys carry no calls");
+    const fp = { ...game, options: { ...game.options, snapOptions: options } };
+    const an = m.oracle.analyzeSnap(m.game.snapSetup(fp, sc), { variants: 8 });
+    assert.ok(an && an.bestId, `${book} ${dateKey} ${concept}: keyed with the options on`);
+    assert.ok(an.calls && an.calls.mikeId && an.calls.mikeNum && (an.calls.slide === 1 || an.calls.slide === -1), "the key carries the calls that make it");
+    // Made with those calls, the answer is there.
+    const s = m.engine.createSnap({ ...m.game.snapSetup(fp, sc), mikeId: an.calls.mikeId, slide: an.calls.slide, ...(an.calls.protection ? { protection: an.calls.protection } : null) });
+    assert.ok(s.reads.some((r) => r.id === an.bestId), "the answer is a read under those calls");
+  }
+});
