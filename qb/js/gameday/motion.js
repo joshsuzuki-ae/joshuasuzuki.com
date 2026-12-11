@@ -30,21 +30,57 @@ function toBody(p, x, y, face = p.facing) {
   return [dx * c + dy * s, dx * s - dy * c];
 }
 
+// On a screen the line lets its rushers go and runs out in front of the
+// ball, and the receivers block for it. Such a blocker is a runner like
+// anyone else until he has a man.
+const leading = (p) => !!(p.screenBlock && p.screenBlock.released);
+
+// The man a blocker has: his rusher in protection, or the defender he has
+// picked up out in front of a screen, once he has reached him.
+function blockMan(p, state) {
+  if (!leading(p)) return (p.block && p.block.rusherId && state.byId[p.block.rusherId]) || null;
+  const d = p.screenBlock.engaged && state.byId[p.screenBlock.engaged];
+  return d && Math.hypot(d.x - p.x, d.y - p.y) < 2.2 ? d : null;
+}
+
+// Out in front of a screen a blocker stands between his man and the ball,
+// often chest to chest, where the line from him to the man swings about. He
+// squares up along the line from the ball to the man instead.
+function squareTo(p, d, state) {
+  const b = (state.carrier && state.byId[state.carrier]) || state.ball;
+  const dx = d.x - (b && Number.isFinite(b.x) ? b.x : p.x);
+  const dy = d.y - (b && Number.isFinite(b.y) ? b.y : p.y);
+  return Math.hypot(dx, dy) > 1 ? Math.atan2(dy, dx) : Math.atan2(d.y - p.y, d.x - p.x);
+}
+
 // The way a player is drawn facing. The simulation turns a player toward
 // the way he moves, which is right for everyone but a pass blocker: he gives
 // ground with his chest to the rusher. He faces his man when he has one
 // close, and downfield when he doesn't. Once the ball is caught he turns to
 // watch it go, and at the whistle he stays as he was (`was`), instead of
-// spinning round to the way he was last pushed.
+// spinning round to the way he was last pushed. A blocker out in front of a
+// screen faces the way he runs once he is running (for a moment after he
+// lets his rusher go he is still drifting back, and doesn't turn his back
+// on the play for it), then the man he picks up.
 function wantFace(p, state, was) {
   const phase = state.phase;
-  if (phase === "presnap" || p.side !== "O" || (p.status !== "blocking" && p.pos !== "OL")) return p.facing;
+  if (phase === "presnap" || p.side !== "O") return p.facing;
+  if (leading(p)) {
+    if (phase === "dead") return was;
+    const d = blockMan(p, state);
+    if (d) return squareTo(p, d, state);
+    const sp = Math.hypot(p.vx || 0, p.vy || 0);
+    const sc = state.screen;
+    const drifting = sc && sc.releasedAt != null && state.t - sc.releasedAt < 0.6 && (p.vy || 0) < -0.3 * sp;
+    return sp > 1.5 && !drifting ? p.facing : was;
+  }
+  if (p.status !== "blocking" && p.pos !== "OL") return p.facing;
   if (phase === "dead") return was;
   if (phase === "yac") {
     const c = state.carrier ? state.byId[state.carrier] : null;
     return c && c.y > p.y ? Math.atan2(c.y - p.y, c.x - p.x) : Math.PI / 2;
   }
-  const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
+  const man = blockMan(p, state);
   if (man) {
     const d = Math.hypot(man.x - p.x, man.y - p.y);
     if (d < 7 && man.y > p.y - 1.5) return Math.atan2(man.y - p.y, man.x - p.x);
@@ -338,7 +374,10 @@ function target(p, ctx, r, now) {
 
   const playOn = phase === "live" || phase === "air";
   if (o.kind === "run" || o.kind === "stand" || o.kind === "backpedal" || o.kind === "shuffle") {
-    if (playOn && (p.status === "blocking" || p.pos === "OL")) {
+    // In protection he is set to block all play long; out in front of a
+    // screen, only once he has a man, and on through the run after the catch.
+    const blocks = leading(p) ? phase !== "dead" && !!blockMan(p, state) : playOn && (p.status === "blocking" || p.pos === "OL");
+    if (blocks) {
       // Pass set: wide base, hips down, hands inside on the man he has.
       o.kind = "block";
       o.pelvisF = -0.1;
@@ -347,7 +386,7 @@ function target(p, ctx, r, now) {
       o.headPitch = -0.2;
       o.twist = 0;
       if (n < 0.1) o.feet = [[0.12, -0.24, A], [-0.16, 0.24, A]];
-      const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
+      const man = blockMan(p, state);
       const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
       if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
         const drive = 0.03 * Math.sin(now * 7 + (seed % 5));

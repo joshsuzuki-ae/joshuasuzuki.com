@@ -204,8 +204,8 @@ test("bodies: drawn between simulation steps, a player is led toward where the n
   assert.deepEqual([aheadX({ x: 1, y: 2 }, 0.01), aheadY({ x: 1, y: 2 }, 0.01)], [1, 2]);
   // Through whole plays: led a full step on, he is where the next step has
   // him, give or take a finger's width, and closer than if he had been left
-  // where he was. (A blocker the simulation relocates in one step is the
-  // rare exception.)
+  // where he was. (The rare exceptions are the step a rusher runs into his
+  // blocker, and the ball carrier at the catch and the tackle.)
   let moving = 0;
   let closer = 0;
   let near = 0;
@@ -238,6 +238,67 @@ test("bodies: drawn between simulation steps, a player is led toward where the n
   assert.ok(sum / moving < 0.01, `led players were ${(sum / moving).toFixed(4)} yd off on average`);
   assert.ok(closer / moving > 0.97, `leading helped only ${((closer / moving) * 100).toFixed(1)}% of the time`);
   assert.ok(near / moving > 0.99, `only ${((near / moving) * 100).toFixed(1)}% of led players were within 0.05 yd`);
+});
+
+test("bodies: on a screen the linemen hold their blocks, let go and run, and block again out in front", async () => {
+  const m = await load();
+  const state = m.engine.createSnap(snapSetup(m, { seed: 12, los: 35, formation: "gunTrey", concept: "rbScreen", kill: "stick", coverage: "cover3", auto: true }));
+  const motion = m.motion.createMotion();
+  const poses = new Map();
+  let now = 0;
+  const each = (ctx) => {
+    for (const p of [...state.offense, ...state.defense]) poses.set(p.id, motion.pose(p, ctx, now));
+    now += 1 / 60;
+  };
+  const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  for (let i = 0; i < 20; i++) each({ state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: i === 0 });
+  m.engine.command(state, { type: "snap" });
+  const back = state.offense.find((p) => p.routeKey === "screen");
+  assert.ok(back, "someone runs the screen");
+  let thrown = false;
+  const seen = { held: 0, ran: 0, blocked: 0 };
+  let turned = 0;
+  let astray = 0;
+  for (let i = 0; i < 1200 && state.phase !== "dead"; i++) {
+    if (!thrown && state.phase === "live" && state.t >= 1.4) {
+      m.engine.command(state, { type: "throw", id: back.id, throwType: "touch" });
+      thrown = true;
+    }
+    m.engine.step(state);
+    each({ state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: false });
+    for (const p of state.offense) {
+      const sb = p.screenBlock;
+      if (p.pos !== "OL" || !sb) continue;
+      const o = poses.get(p.id);
+      const who = `${p.id} at ${state.t.toFixed(2)} s`;
+      if (!sb.released) {
+        // Selling the pass: set to block like the rest of the line.
+        if (state.t > 0.5) {
+          assert.equal(o.kind, "block", who);
+          seen.held++;
+        }
+        continue;
+      }
+      const since = state.t - state.screen.releasedAt;
+      const man = sb.engaged ? state.byId[sb.engaged] : null;
+      const speed = Math.hypot(p.vx, p.vy);
+      // As he lets his rusher go he is still drifting back; he doesn't turn
+      // his back on the play for it.
+      if (since < 0.6) turned = Math.max(turned, apart(o.face, Math.PI / 2));
+      // On his way to the wall he is a runner, facing the way he goes.
+      if (!man && speed > 3 && since > 0.8) {
+        assert.equal(o.kind, "run", who);
+        astray = Math.max(astray, apart(o.face, Math.atan2(p.vy, p.vx)));
+        seen.ran++;
+      }
+      // With a man in front of him he is a blocker again.
+      if (man && Math.hypot(man.x - p.x, man.y - p.y) < 1.5 && o.kind === "block") seen.blocked++;
+    }
+  }
+  assert.equal(state.result.kind, "complete");
+  assert.ok(seen.held > 60 && seen.ran > 100 && seen.blocked > 20, `the line held, ran and blocked (${JSON.stringify(seen)})`);
+  assert.ok(turned < 1.2, `a lineman just let go was drawn turned ${turned.toFixed(2)} rad from downfield`);
+  assert.ok(astray < 0.5, `a lineman running to the wall was drawn ${astray.toFixed(2)} rad off the way he ran`);
 });
 
 test("bodies: poses ease from one to the next instead of snapping", async () => {
