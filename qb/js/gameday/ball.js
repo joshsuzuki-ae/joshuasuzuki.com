@@ -84,8 +84,9 @@ export function createBall(material) {
   return {
     group,
     // state: the sim state; held: [x, y, z] of the ball in a carrier's hands
-    // (or null); scale: how far beyond true size it is drawn.
-    update(state, held, scale, camera, facing) {
+    // (or null); scale: how far beyond true size it is drawn; lead: seconds
+    // past the simulation's last tick to draw it at.
+    update(state, held, scale, camera, facing, lead = 0) {
       const b = state.ball;
       streak.visible = false;
       let x;
@@ -97,6 +98,13 @@ export function createBall(material) {
         y = b.y;
         z = Math.max(0.12, b.z || 0);
         flying = b.state === "air" && !!b.T;
+        if (flying && lead) {
+          const el = Math.min(state.t - b.releaseT, b.T);
+          const more = Math.min(lead, b.T - el);
+          x += ((b.target.x - b.from.x) / b.T) * more;
+          y += ((b.target.y - b.from.y) / b.T) * more;
+          z = Math.max(0.12, z + (b.vz0 - GRAVITY * el) * more);
+        }
       } else if (held) [x, y, z] = held;
       const hide = x === undefined || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
       group.visible = !hide;

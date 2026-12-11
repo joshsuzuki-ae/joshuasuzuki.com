@@ -290,9 +290,18 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   }
 
   // frame: { state, view, now, figScale, focus: [x, y] the camera's ground
-  // target, camera }. Returns where each drawn player's head and hands are.
+  // target, camera }, and optionally: ballScale (the ball beyond true size,
+  // so it reads from a far camera), lead (seconds past the simulation's
+  // last tick to draw the players and ball at), eyes (the id of the player
+  // the camera sits in: drawn without his helmet), hide (ids not drawn),
+  // fallers and deadFor (who goes down at the whistle and how long ago it
+  // blew, when the caller keeps those itself), lines (false: no scrimmage
+  // and first-down lines). Returns where each drawn player's head, eyes and
+  // hands are, and the ball.
   function update(frame) {
     const { state: s, view, now, figScale, camera } = frame;
+    const lead = frame.lead || 0;
+    const hide = frame.hide || null;
     const theme = view.theme;
     setTheme(theme);
     const vis = view.vision;
@@ -304,7 +313,8 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     losLine.position.set(FIELD_WIDTH / 2, s.los, 0.012);
     gainLine.scale.set(FIELD_WIDTH, 0.22, 1);
     gainLine.position.set(FIELD_WIDTH / 2, s.los + s.togo, 0.014);
-    gainLine.visible = s.los + s.togo < 100;
+    gainLine.visible = frame.lines !== false && s.los + s.togo < 100;
+    losLine.visible = frame.lines !== false;
 
     if (vis) {
       U.uVis.value.set(vis.v.x, vis.v.y, vis.v.angle, 1);
@@ -327,11 +337,25 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       fl.set = null;
     }
     const ctx = { state: s, huddle: !!view.huddle, fallers: fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut };
+    if (frame.fallers !== undefined) {
+      ctx.fallers = frame.fallers;
+      ctx.deadFor = frame.deadFor || 0;
+    }
 
     const list = [];
     const ghostList = [];
-    for (const p of s.offense) list.push({ p, uni: theme.offense, pose: motion.pose(p, ctx, now) });
+    const item = (p, uni) => {
+      const it = { p, uni, pose: motion.pose(p, ctx, now) };
+      if (lead) {
+        it.x = p.x + (p.vx || 0) * lead;
+        it.y = p.y + (p.vy || 0) * lead;
+      }
+      if (p.id === frame.eyes) it.headless = true;
+      return it;
+    };
+    for (const p of s.offense) if (!hide || !hide.has(p.id)) list.push(item(p, theme.offense));
     for (const p of s.defense) {
+      if (hide && hide.has(p.id)) continue;
       if (vis) {
         const sv = seen(vis.v, p.x, p.y);
         if (sv < 0.2) {
@@ -344,7 +368,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
           continue;
         }
       }
-      list.push({ p, uni: theme.defense, pose: motion.pose(p, ctx, now) });
+      list.push(item(p, theme.defense));
     }
     const info = bodies.update(list, figScale);
     ghosts.update(ghostList, figScale);
@@ -352,7 +376,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // The ball.
     const holder = s.carrier ? s.byId[s.carrier] : s.qb;
     const hi = holder && info.get(holder.id);
-    const ballAt = ball.update(s, hi ? hi.ball : null, 1.7 * figScale, camera, holder ? holder.facing : undefined);
+    const ballAt = ball.update(s, hi ? hi.ball : null, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead);
 
     // Art on the turf.
     art.begin();

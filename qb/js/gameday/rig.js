@@ -104,8 +104,10 @@ function ik(out, a, b, l1, l2, hx, hy, hz, floor = 0) {
 }
 
 // Solves a pose into world-space joints. `scale` oversizes the figure about
-// its feet (small screens draw players a little beyond true size).
-export function solve(o, p, build, scale = 1) {
+// its feet (small screens draw players a little beyond true size). `ox, oy`
+// place him somewhere other than where the simulation last put him (between
+// two of its ticks, say).
+export function solve(o, p, build, scale = 1, ox = p.x, oy = p.y) {
   const k = scale * build.h;
   const cf = Math.cos(p.facing);
   const sf = Math.sin(p.facing);
@@ -119,7 +121,7 @@ export function solve(o, p, build, scale = 1) {
       z = Math.max(0.06, -f * fallS + z * fallC);
       f = ff;
     }
-    return [p.x + (f * cf + r * sf) * k, p.y + (f * sf - r * cf) * k, z * k];
+    return [ox + (f * cf + r * sf) * k, oy + (f * sf - r * cf) * k, z * k];
   };
   const dir = (f, r, z) => {
     if (o.fall) {

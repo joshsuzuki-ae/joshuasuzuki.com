@@ -174,7 +174,7 @@ export function createGameday(stage, opts = {}) {
       camera.updateMatrixWorld(true);
 
       const scale = cam.mode === "all22" ? 1 : figScale(w / h, w);
-      const { info } = scene.update({ state, view, now, figScale: scale, focus: [cam.lx, cam.ly], camera, cut });
+      const { info } = scene.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut });
       scene.render(camera);
 
       g.setTransform(dpr, 0, 0, dpr, 0, 0);

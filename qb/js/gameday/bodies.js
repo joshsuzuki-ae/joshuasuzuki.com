@@ -340,6 +340,16 @@ export function createBodies(opts) {
     group.add(numbers);
   }
 
+  // Seen only by the lights: the head of the player the camera sits in.
+  let headShadow = null;
+  if (opts.shadows && !opts.ghost) {
+    headShadow = new THREE.Mesh(new THREE.SphereGeometry(1.05, 12, 8), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    headShadow.castShadow = true;
+    headShadow.visible = false;
+    headShadow.frustumCulled = false;
+    group.add(headShadow);
+  }
+
   let colorKey = "";
   const info = new Map();
 
@@ -463,7 +473,8 @@ export function createBodies(opts) {
     return o;
   }
 
-  // list: [{ p, uni, pose, build?, alpha? }]; `scale` oversizes the figures.
+  // list: [{ p, uni, pose, build?, alpha?, x?, y?, headless? }]; `scale`
+  // oversizes the figures; x and y draw a player away from p.x, p.y.
   function update(list, scale = 1) {
     const key = list.map((it) => `${it.p.id}:${it.uni.jersey}:${it.uni.pants}:${it.alpha ?? 1}:${it.p.num}`).join("|");
     for (const it of list) if (!it.build) it.build = buildOf(it.p);
@@ -475,11 +486,12 @@ export function createBodies(opts) {
     let o = 0;
     let si = 0;
     let hi = 0;
+    let sawHeadless = false;
     list.forEach((it, n) => {
       const p = it.p;
       const b = it.build;
       const spec = it.pose;
-      const J = solve(spec, p, b, scale);
+      const J = solve(spec, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
       o = n * VERTS * 3;
       for (let s = 0; s < 2; s++) {
@@ -538,14 +550,23 @@ export function createBodies(opts) {
       const fw = norm(J.headFwd);
       const rt = norm(cross(fw, up));
       const u2 = cross(rt, fw);
-      basis(M, rt, u2, fw, hr, hr, hr, J.head[0], J.head[1], J.head[2]);
+      // The player the camera sits in has no helmet or face to look through;
+      // a stand-in still throws his head's shadow.
+      const hs = it.headless ? 0 : hr;
+      if (it.headless && headShadow) {
+        headShadow.visible = true;
+        headShadow.position.set(J.head[0], J.head[1], J.head[2]);
+        headShadow.scale.setScalar(hr);
+        sawHeadless = true;
+      }
+      basis(M, rt, u2, fw, hs, hs, hs, J.head[0], J.head[1], J.head[2]);
       shell.setMatrixAt(n, M);
       shell.setColorAt(n, tmpC.set(it.uni.helmet));
       if (face) {
-        basis(M, rt, u2, fw, hr, hr, hr, J.head[0] + fw[0] * hr * 0.12 - u2[0] * hr * 0.14, J.head[1] + fw[1] * hr * 0.12 - u2[1] * hr * 0.14, J.head[2] + fw[2] * hr * 0.12 - u2[2] * hr * 0.14);
+        basis(M, rt, u2, fw, hs, hs, hs, J.head[0] + fw[0] * hr * 0.12 - u2[0] * hr * 0.14, J.head[1] + fw[1] * hr * 0.12 - u2[1] * hr * 0.14, J.head[2] + fw[2] * hr * 0.12 - u2[2] * hr * 0.14);
         face.setMatrixAt(n, M);
         face.setColorAt(n, tmpC.set(it.uni.skin || SKIN[b.skin]).multiplyScalar(0.55));
-        basis(M, rt, u2, fw, hr, hr, hr, J.head[0], J.head[1], J.head[2]);
+        basis(M, rt, u2, fw, hs, hs, hs, J.head[0], J.head[1], J.head[2]);
         mask.setMatrixAt(n, M);
         mask.setColorAt(n, tmpC.set(it.uni.mask));
         stripe.setMatrixAt(n, M);
@@ -570,8 +591,17 @@ export function createBodies(opts) {
         hand.setMatrixAt(hi, M);
         hand.setColorAt(hi++, tmpC.set(it.uni.glove || it.uni.skin || SKIN[b.skin]));
       }
-      info.set(p.id, { head: [J.head[0], J.head[1], J.head[2] + hr * 1.25], ball: ballInHands(J, spec), kind: spec.kind, J });
+      info.set(p.id, {
+        head: [J.head[0], J.head[1], J.head[2] + hr * 1.25],
+        eye: [J.head[0] + fw[0] * hr * 0.55, J.head[1] + fw[1] * hr * 0.55, J.head[2] + fw[2] * hr * 0.55 + hr * 0.1],
+        look: fw,
+        chest: J.chest,
+        hands: [J.arms[0].hand, J.arms[1].hand],
+        ball: ballInHands(J, spec),
+        kind: spec.kind,
+      });
     });
+    if (headShadow && !sawHeadless) headShadow.visible = false;
     const n = list.length;
     geo.setDrawRange(0, n * tris * 3);
     aPos.needsUpdate = true;
