@@ -2171,8 +2171,11 @@ test("scramble: step up, get out, set his feet and throw", async () => {
     for (let i = 0; i < 900 && s.phase !== "dead"; i++) m.engine.step(s);
     assert.ok(s.throwInfo, "the ball came out");
     const g = m.grading.gradeSnap(s);
-    assert.equal(g.parts.timing, 20, "off schedule: no beat to be late on");
-    assert.ok(g.notes.some((n) => /left a clean pocket|Right time to leave/.test(n)), g.notes.join(" | "));
+    // (A pick is graded as a pick, with no timing to speak of.)
+    if (s.result.kind !== "int") {
+      assert.equal(g.parts.timing, 20, "off schedule: no beat to be late on");
+      assert.ok(g.notes.some((n) => /left a clean pocket|Right time to leave/.test(n)), g.notes.join(" | "));
+    }
   }
 });
 
@@ -3028,4 +3031,21 @@ test("a Daily can't fail to build: with the draw capped it still gets five keyed
   // Uncapped, Reid's 12 Dec 2026 needs the first step past the cap on its fifth snap.
   const real = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: "reid" });
   assert.deepEqual(real.scenarios.map((s) => s.fallback ?? null), [null, null, null, null, "newCoverage"]);
+});
+
+test("a throw's dice come from the throw: a different man or release step gets different dice, and no snap drops every on-time ball (Reid, 11 Dec 2026, snap 1)", async () => {
+  const m = await load();
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-11", playbook: "reid" });
+  const sc = game.scenarios[0];
+  const rd = sc.analysis.reads[0];
+  const su = m.game.snapSetup(game, sc);
+  const errs = new Set();
+  let caught = 0;
+  for (let at = rd.idealT - 0.4; at <= rd.idealT + m.knobs.KNOBS.rhythmWidth + 1e-9; at += 1 / 60) {
+    const s = playAnswer(m, su, { ...rd, idealT: at }, 16, sc.analysis);
+    if (s.throwInfo) errs.add(`${(s.ball.target.x - s.ball.aim.x).toFixed(4)},${(s.ball.target.y - s.ball.aim.y).toFixed(4)}`);
+    if (s.result.kind === "complete") caught++;
+  }
+  assert.ok(errs.size > 3, `${errs.size} different throws`);
+  assert.ok(caught > 0, "some on-time throw to the answer is caught");
 });

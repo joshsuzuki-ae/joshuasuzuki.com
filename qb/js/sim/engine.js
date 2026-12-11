@@ -1198,8 +1198,14 @@ function runLane(state) {
 
 // Fresh dice for the throw and the catch, so the oracle can replay a release
 // with everything before it identical.
-function reseedForThrow(state) {
-  if (state.setup.throwSeed !== undefined) state.rng = createRng(`${state.setup.seed}:throw:${state.setup.throwSeed}`);
+// The throw's dice (its error, the catch, what happens after) come from the
+// snap's seed and the throw itself: the man thrown to and the step it left
+// on, so a different throw gets different dice and one bad draw can't drop
+// every ball on a snap. setup.throwSeed (the answer keys' replays) names the
+// dice instead.
+function reseedForThrow(state, targetId) {
+  const which = state.setup.throwSeed !== undefined ? state.setup.throwSeed : `${targetId || "away"}:${Math.round(state.t / DT)}`;
+  state.rng = createRng(`${state.setup.seed}:throw:${which}`);
 }
 
 function throwTo(state, cmd) {
@@ -1207,7 +1213,7 @@ function throwTo(state, cmd) {
   if (qb.y > state.los + 0.3) return false; // past the line: no forward pass
   if (state.t < earliestRelease(state)) return false;
   if (state.noPass) return false;
-  reseedForThrow(state);
+  reseedForThrow(state, cmd.id);
   let aim;
   let targetId = cmd.id || null;
   if (cmd.id) {
