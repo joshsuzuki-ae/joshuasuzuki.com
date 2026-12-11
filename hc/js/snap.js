@@ -118,6 +118,7 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
     } else qbStep(ai, s);
     step(s, DT);
     if (s.phase === "yac" && s.hc.play.type === "screen" && s.catchKind === "complete") return finish(play, runRng);
+    if (s.phase === "yac" && !play.rallied) afterCatch(play);
     if (s.phase === "dead") return finish(play, runRng);
     return false;
   };
@@ -138,15 +139,30 @@ function afterSnap(state) {
     if (end && end.rush) {
       const home = state.rng.chance(clamp(0.85 - 0.75 * (state.hc.defense.pRun ?? 0.5), 0.15, 0.8));
       end.rush.contain = home;
-      end.rush.chaseFake = false;
-      end.rush.crash = home ? null : { x: state.ballX - state.bootSide * 3, until: 1.15 };
+      end.rush.chaseFake = !home;
       state.containId = home ? end.id : null;
     }
   }
+  // A linebacker who stepped up for the run fake doesn't add on to the rush
+  // when his back stays in; he has to find the ball first.
+  if (state.drop.fake) for (const d of state.defense) if (d.ai.paBite >= 0.4 && d.ai.assign.hug) d.ai.assign = { ...d.ai.assign, hug: false };
   if (state.hc.play.type === "trick") {
-    const bite = clamp(((state.hc.defense.pRun ?? 0.5) - 0.3) * 1.7, 0, 1);
+    const bite = clamp(((state.hc.defense.pRun ?? 0.5) - 0.3) * 1.7, 0, 1) * 1.6;
     for (const d of state.defense) if (d.pos === "S" && !d.rush && d.ai.assign.t === "zone") d.ai.paBite = bite;
   }
+}
+
+// The catch: the defense rallies to the ball. A receiver hit in stride
+// downfield still runs a long way against QB1's pursuit, and a simulated
+// quarterback who hits every crosser in stride would live on it.
+const RALLY = 1.08;
+function afterCatch(play) {
+  const s = play.state;
+  play.rallied = true;
+  const c = s.byId[s.carrier];
+  if (!c || c.side !== "O") return;
+  for (const d of s.defense) d.attrs.speed *= RALLY;
+  c.attrs.agility *= 0.5;
 }
 
 // The whistle. A handoff (a called run or an RPO give) is settled by HC1's
