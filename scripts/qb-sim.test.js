@@ -3083,3 +3083,20 @@ test("a Daily snap whose answer is one throw whatever he does (the shovel's flip
     }
   }
 });
+
+test("a tight end kept in sets out to the end he has, not in to the ball: max protect never gets home sooner than the play's own protection", async () => {
+  const m = await load();
+  for (const coverage of ["fireZone", "cover1Blitz", "cover1Dog"]) {
+    const early = { own: 0, max: 0 };
+    for (const protection of [undefined, "max"]) {
+      for (let i = 0; i < 12; i++) {
+        const s = m.engine.createSnap(setup(m, { seed: 500 + i, formation: "ucDoubles", concept: "dagger", kill: "dagger", coverage, protection, slide: -1 }));
+        m.engine.command(s, { type: "snap" });
+        for (let k = 0; k < 700 && s.phase !== "dead"; k++) m.engine.step(s);
+        if (s.result.kind === "sack" && s.result.t < 2.2) early[protection ? "max" : "own"]++;
+      }
+    }
+    assert.ok(early.max <= early.own, `${coverage}: sacked before 2.2 s ${early.max} times with max protect, ${early.own} with the play's own`);
+    assert.equal(early.max, 0, `${coverage}: the end gets home untouched`);
+  }
+});
