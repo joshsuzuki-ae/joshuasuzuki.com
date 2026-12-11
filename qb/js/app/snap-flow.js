@@ -582,9 +582,13 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function tick(dtReal, now) {
     const s = app.state;
     if (app.runFilm && !app.replay) {
-      if (app.runFilm.step(dtReal)) app.runFilm = null;
+      const done = app.runFilm.step(dtReal);
       recordFrame();
       app.lastPhase = s.phase;
+      if (done) {
+        app.runFilm = null;
+        ui.refresh();
+      }
       return acc;
     }
     if (app.replay) {

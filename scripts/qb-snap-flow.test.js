@@ -14,7 +14,7 @@ async function wholeDaily(knobs, options) {
 // The snap flow runs a whole Daily with no DOM: the page's part is the ui
 // hooks, stubbed here to record what they were asked to show.
 function harness(prefs = {}, daily = null) {
-  const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0, loaded: 0 };
+  const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0, loaded: 0, refreshed: [] };
   const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
   const events = createGameEvents();
   const oracle = {
@@ -32,7 +32,7 @@ function harness(prefs = {}, daily = null) {
     tendencies,
     dateKey: "2026-12-10",
     ui: {
-      refresh() {},
+      refresh: () => seen.refreshed.push(app.state && app.state.phase),
       closeMenu() {},
       loading: () => seen.loading++,
       loaded: () => seen.loaded++,
@@ -303,6 +303,7 @@ test("snap flow: a give's run plays out from its settled result, and the tape sh
   assert.ok(s.drop.rpo, "this snap is the RPO");
   assert.equal(s.result.kind, "run", "left to ride, it's handed off");
   assert.equal(app.runFilm, null, "the run finished");
+  assert.equal(h.seen.refreshed.at(-1), "dead", "and the page was redrawn for the dead ball (its Next)");
   assert.ok(Math.hypot(s.byRole.rb.x - rbAtWhistle.x, s.byRole.rb.y - rbAtWhistle.y) > 1, "the back carried it after the result was in");
   assert.ok(Math.abs(s.byRole.rb.y - (s.los + s.result.yards)) < 1.5, "to about where the run's yards put him");
   assert.deepEqual(app.lastEntry.result, recorded, "the film changed nothing recorded");
