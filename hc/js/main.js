@@ -1,4 +1,5 @@
 import { DT } from "../../qb/js/sim/engine.js";
+import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createRng } from "../../qb/js/sim/rng.js";
 import { CENTER_X } from "../../qb/js/sim/field.js";
 import { FORMATIONS, PERSONNEL, formationsFor, motionAllowed, MOTION_WORD } from "../../qb/js/sim/offense.js";
@@ -7,21 +8,24 @@ import { createCamera, cameraGoal, easeCamera } from "../../qb/js/render/camera.
 import { render, cheer, prepareTheme } from "../../qb/js/render/renderer.js";
 import { resolveTheme } from "../../qb/js/render/teams.js";
 import { createAudio } from "../../qb/js/ui/audio.js";
+import { createGameEvents, EV } from "../../qb/js/app/game-events.js";
+import { wireSound } from "../../qb/js/app/sound-wiring.js";
 import { clear } from "../../qb/js/ui/dom.js";
 import { installFor, isRun, isDropback } from "./install.js";
 import { normalizeCall, callTokens, glossary, playOf, playAllowed, motionWho, protectionAllowed, protectionCount, tagOptions, MOTIONS, MOTION_ORDER, PROTECTIONS, PROTECTION_ORDER, TEMPOS, TEMPO_ORDER } from "./call.js";
-import { createPlay, buildSnap, createGrader, HC_KNOBS, isSuccess, gainOf } from "./snap.js";
+import { createPlay, buildSnap, createGrader, isSuccess, gainOf } from "./snap.js";
 import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, selfScout } from "./defense-ai.js";
 import { createRunFilm } from "../../qb/js/sim/run-film.js";
 import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from "./roster.js";
 import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
 import { SECTIONS, sectionFor, quickCalls } from "./sheet.js";
 import { explain } from "./feedback.js";
+import { createPreSnap } from "./presnap.js";
 import { drawDiagram, routeList } from "./diagram.js";
 import { renderBug, renderSheet, renderScout, renderResult, pickCard, helpCard, driveCard, driveEndCard, gameEndCard, menuCard, OPTION_KEYS } from "./panels.js";
 
 const $ = (sel) => document.querySelector(sel);
-const els = { stage: $("[data-stage]"), canvas: $("[data-canvas]"), bug: $("[data-bug]"), radio: $("[data-radio]"), radioText: $("[data-radio-text]"), toast: $("[data-toast]"), skip: $("[data-skip]"), scout: $("[data-scout]"), sheet: $("[data-sheet]"), result: $("[data-result]"), overlay: $("[data-overlay]"), where: $("[data-where]"), sound: $("[data-sound]"), view: $("[data-view]") };
+const els = { stage: $("[data-stage]"), canvas: $("[data-canvas]"), bug: $("[data-bug]"), radio: $("[data-radio]"), radioSrc: $("[data-radio-src]"), radioText: $("[data-radio-text]"), toast: $("[data-toast]"), skip: $("[data-skip]"), scout: $("[data-scout]"), sheet: $("[data-sheet]"), result: $("[data-result]"), overlay: $("[data-overlay]"), where: $("[data-where]"), sound: $("[data-sound]"), view: $("[data-view]") };
 const ctx = els.canvas.getContext("2d", { alpha: false, desynchronized: true });
 
 const STORE = "hc1:v1";
@@ -47,6 +51,9 @@ function savePrefs() {
 }
 
 const audio = createAudio();
+// What is heard comes from the game's events, as in QB1.
+const events = createGameEvents();
+wireSound(events, audio);
 const app = {
   phase: "boot", // boot | sheet | radio | play | film | result | overlay
   cam: createCamera(),
@@ -67,7 +74,7 @@ const app = {
   play: null,
   grader: null,
   film: null,
-  radio: null,
+  pre: null,
   fb: null,
   seen: [],
   stats: { plays: 0, runs: 0, wins: 0, grades: [] },
@@ -174,7 +181,7 @@ function openSheet(first = false) {
   app.play = null;
   app.film = null;
   els.result.hidden = true;
-  endRadio();
+  radioCaption.hide();
   els.skip.hidden = true;
   els.stage.classList.remove("live");
   refreshSheet();
@@ -341,7 +348,7 @@ function send() {
   if (ev === "expired") return endDrive();
   if (ev === "twoMinute") toast("Two-minute warning.");
   const s = sit();
-  const defense = callDefense(app.dc, s, call, HC_KNOBS, { hurry: call.tempo === "hurry" && !!app.lastCall });
+  const defense = callDefense(app.dc, s, call, KNOBS, { hurry: call.tempo === "hurry" && !!app.lastCall });
   const lu = lineup();
   app.seed += 1;
   const spec = { call, defense, sit: s, seed: `${app.game.seedKey}:${app.game.index}:${app.seed}`, team: app.team, lineup: lu };
@@ -356,35 +363,56 @@ function send() {
   els.skip.hidden = false;
   els.skip.replaceChildren("Skip ahead ", Object.assign(document.createElement("kbd"), { textContent: "Enter" }));
   renderBug(els.bug, app.theme, d, true);
-  // The radio: the call, word by word.
-  const tokens = callTokens(call);
-  audio.setSituation({ down: s.down, togo: s.togo, offenseHome: true, phase: "huddle", redZone: s.los >= 80, lateClose: s.quarter === 4 && s.clock <= 300 && Math.abs(s.margin) <= 8, twoMinute: s.clock <= 120 && s.quarter % 2 === 0, hurryUp: call.tempo === "hurry", noise: 0.4 });
-  const voice = audio.playCall(tokens);
-  const duration = voice.played ? voice.duration : 1.1;
-  app.radio = { t: 0, duration, words: [] };
-  clear(els.radioText);
-  for (const tk of tokens) {
-    for (const w of tk.text.split(/\s+/)) {
-      const span = document.createElement("span");
-      span.className = `rw rw-${tk.kind}`;
-      span.textContent = w;
-      els.radioText.append(span);
-      app.radio.words.push(span);
-    }
-  }
-  els.radio.hidden = false;
+  // Before the snap: the call over the radio, the huddle, the walk to the line (presnap.js).
+  const mike = app.play.state.defense.find((p) => p.role === "MIKE");
+  app.pre = createPreSnap(events, {
+    tokens: callTokens(call),
+    sit: { down: s.down, togo: s.togo, los: s.los, lateClose: s.quarter === 4 && s.clock <= 300 && Math.abs(s.margin) <= 8, noise: 0.4 },
+    noHuddle: call.tempo === "hurry",
+    mikeNum: mike ? mike.num : null,
+    slide: app.play.state.slide,
+    // With the sound off there is nothing to wait for at the line.
+    lineTime: prefs.sound === false ? 0.4 : undefined,
+    ui: radioCaption,
+  });
+  audio.setSituation({ twoMinute: s.clock <= 120 && s.quarter % 2 === 0, hurryUp: call.tempo === "hurry" });
 }
 
-// The offense is at the line as the call's last words come in.
+// The caption: your call on the headset, then your quarterback's in the huddle, lit a part at a time as it is said.
+const radioCaption = {
+  parts: [],
+  show(src, lines) {
+    els.radioSrc.textContent = src;
+    clear(els.radioText);
+    this.parts = lines.map((line) =>
+      line.text.split(/\s+/).map((w) => {
+        const span = document.createElement("span");
+        span.className = `rw rw-${line.kind}`;
+        span.textContent = w;
+        els.radioText.append(span);
+        return span;
+      })
+    );
+    els.radio.hidden = false;
+  },
+  call(lines) {
+    this.show("You, on the headset", lines);
+  },
+  relay(lines) {
+    this.show("Your quarterback, in the huddle", lines);
+  },
+  said(n) {
+    this.parts.forEach((part, i) => part.forEach((span) => span.classList.toggle("said", i < n)));
+  },
+  hide() {
+    els.radio.hidden = true;
+  },
+};
+
+// The offense is set at the line: he starts the count and the play runs.
 function toLine() {
   app.phase = "play";
-  audio.setSituation({ phase: "line" });
-  app.cadence = app.radio ? Math.max(0.25, app.radio.duration - app.radio.t + 0.1) : 0.25;
-}
-
-function endRadio() {
-  app.radio = null;
-  els.radio.hidden = true;
+  app.cadence = 0.25;
 }
 
 // Sounds for what just happened on the field.
@@ -393,20 +421,19 @@ function fieldSounds() {
   for (; app.evIdx < s.events.length; app.evIdx++) {
     const e = s.events[app.evIdx];
     if (e.kind === "snap") {
-      audio.sfx("snap");
+      events.emit(EV.SNAP, { phase: "live" });
       audio.sfx("lineClash", { delay: 0.12 });
-      audio.setSituation({ phase: "live" });
-    } else if (e.kind === "throw") audio.sfx("throw");
-    else if (e.kind === "catch") audio.sfx("catch");
-    else if (e.kind === "miss") audio.sfx("hit");
-    else if (e.kind === "int") audio.sfx("catch");
+      events.emit(EV.PHASE, { from: "line", to: "live", phase: "live" });
+    } else if (e.kind === "throw") events.emit(EV.THROW, { phase: s.phase });
+    else if (e.kind === "catch" || e.kind === "int") events.emit(EV.CATCH, { phase: s.phase });
+    else if (e.kind === "miss") events.emit(EV.TACKLE_MISS, { phase: s.phase });
   }
 }
 
 // The whistle: a handoff is filmed out by HC1's own run model.
 function whistle() {
   app.cadence = null;
-  if (app.radio) endRadio();
+  radioCaption.hide();
   const play = app.play;
   const r = play.result;
   const s = play.state;
@@ -443,10 +470,10 @@ function showResult() {
   app.seen.push({ vs: `${call.personnel} · ${formationWord(app.install.id, call.formation)}:`, text: `${fb.defense.personnel.split(" ")[0]}, ${fb.defense.coverage}${fb.defense.rushers ? `, ${fb.defense.rushers} rushed` : ""}` });
   app.phase = "result";
   els.skip.hidden = true;
-  audio.sfx(r.kind === "sack" ? "sack" : "whistle");
-  audio.setSituation({ phase: "dead" });
-  const react = entry.td ? "td" : r.kind === "int" || entry.turnover ? "int" : r.kind === "sack" ? "sack" : r.kind === "incomplete" ? "incomplete" : entry.gained >= 20 ? "bigPlay" : entry.firstDown ? "firstDown" : entry.gained > 0 ? "complete" : null;
-  if (react) audio.react(react, { offenseHome: true });
+  events.emit(r.kind === "sack" ? EV.SACK : EV.WHISTLE, { phase: "dead" });
+  events.emit(EV.PHASE, { from: "live", to: "dead", phase: "dead" });
+  // The crowd answers the play (sound-wiring.js); giving the ball away is booed like an interception.
+  events.emit(EV.RESULT, { kind: entry.turnover && !entry.td ? "int" : r.kind, yards: entry.gained, td: !!entry.td, firstDown: !!entry.firstDown, turnover: !!entry.turnover, phase: "dead" });
   if (entry.td || entry.gained >= 20) cheer.level = 1;
   const next = d.over ? d.over.note : `${downText(d)} at ${spotText(d.los)}`;
   const note = entry.clockEvent === "twoMinute" ? "Two-minute warning. " : entry.clockEvent === "quarter" ? `End of the quarter. ` : "";
@@ -601,12 +628,9 @@ function moveOption(step) {
 
 function skipAhead() {
   if (app.phase === "radio") {
-    if (audio.calling) audio.cutRadio();
-    endRadio();
+    app.pre.skip();
     toLine();
   } else if (app.phase === "play") {
-    if (audio.calling) audio.cutRadio();
-    endRadio();
     for (let i = 0; i < 4000 && !app.play.tick(); i++);
     fieldSounds();
     whistle();
@@ -741,19 +765,13 @@ function frame(now) {
   const dtReal = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (!document.hidden) adaptQuality(dtReal * 1000);
-  if (app.radio) {
-    const r = app.radio;
-    r.t += dtReal;
-    const said = Math.ceil((r.t / r.duration) * r.words.length);
-    for (let i = 0; i < r.words.length; i++) r.words[i].classList.toggle("said", i < said);
-    if (app.phase === "radio" && r.t >= r.duration - 0.9) toLine();
-    if (r.t >= r.duration + 0.2) endRadio();
-  }
-  if (app.phase === "radio") app.grader.step();
-  else if (app.phase === "play") {
+  if (app.phase === "radio") {
+    if (app.pre.step(dtReal)) toLine();
+    app.grader.step();
+  } else if (app.phase === "play") {
     if (app.cadence !== null && (app.cadence -= dtReal) <= 0) {
       app.cadence = null;
-      audio.qb.hut({ first: true });
+      events.emit(EV.HUT, { text: "Hut!", n: 1, playClock: null, phase: "presnap" });
     }
     app.grader.step();
     acc += dtReal;
