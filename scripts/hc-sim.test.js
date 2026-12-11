@@ -225,7 +225,8 @@ test("play-action is only as good as the fake: a defense playing pass rushes thr
   const run = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, play: "wide-zone" });
   const told = (plays) => (dc) => {
     for (const [call, result] of plays) D.recordPlay(dc, SIT, call, { personnel: "base", coverage: "cover3" }, result);
-    return D.callDefense(dc, SIT, yankee, m.snap.HC_KNOBS, { coverage: "cover3" });
+    // His own call: a coordinator who has seen the fake also plays coverage for it.
+    return D.callDefense(dc, SIT, yankee, m.snap.HC_KNOBS);
   };
   const ran = { kind: "run", yards: 5, success: true };
   const threw = { kind: "complete", yards: 14, success: true };
@@ -234,7 +235,11 @@ test("play-action is only as good as the fake: a defense playing pass rushes thr
   const a = setUp(D.createCoordinator(m.rng.createRng(1)));
   const b = worn(D.createCoordinator(m.rng.createRng(1)));
   assert.ok(a.paBite > b.paBite + 0.3, `bite ${a.paBite.toFixed(2)} vs ${b.paBite.toFixed(2)}`);
-  assert.ok(a.mods.rushTime > b.mods.rushTime + 0.15, `rush ${a.mods.rushTime.toFixed(2)} vs ${b.mods.rushTime.toFixed(2)}`);
+  // The bite is the run read the engine plays the fake by: its rush comes
+  // slower against a bought fake.
+  const { fakeRead } = await load("qb/js/sim/defense.js");
+  const rush = (d) => d.mods.rushTime * fakeRead(d.paBite).rushTime;
+  assert.ok(rush(a) > rush(b) + 0.15, `rush ${rush(a).toFixed(2)} vs ${rush(b).toFixed(2)}`);
   assert.ok(b.why.some((w) => /fake/.test(w)), b.why.join(" "));
   const good = trial(m, yankee, { force: setUp });
   const bad = trial(m, yankee, { force: worn });
