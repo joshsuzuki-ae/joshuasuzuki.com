@@ -73,8 +73,11 @@ export function runOutlook(state, { runType, side, defense, sit }) {
   const short = sit.togo <= 2 || sit.los >= 97;
   if (short) {
     push(back && back.hc && back.hc.power ? "powerBack" : "shortYardage", back && back.hc && back.hc.power ? 0.4 : -0.5);
-    sd *= 0.8;
+    if (sit.down < 3) sd *= 0.8;
   }
+  // Third or fourth and a few: whatever he called, his front is playing
+  // the line to gain.
+  if (sit.down >= 3 && sit.togo <= 4) push("sticks", sit.togo <= 2 ? -0.3 : -1.3);
   const bust = clamp(type.bust + 0.025 * Math.max(0, box.edge) + (pRun < 0.3 ? 0.02 : 0) - (back && back.hc && back.hc.energy < 55 ? 0.02 : 0), 0.01, 0.2);
   return { mean, sd, bust, box, factors, pRun };
 }
