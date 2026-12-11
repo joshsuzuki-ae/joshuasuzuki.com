@@ -89,6 +89,23 @@ function traitRow(t, profile, last) {
   );
 }
 
+// How well he played, above the habits: right reads on time against the
+// quarterback's expected points added per dropback.
+function efficiencyRow(e, last) {
+  const mine = e.n ? `${e.sum} of ${e.n}` : "no dropbacks yet";
+  const spoken = `${e.label}. You: ${e.n ? `${e.sum} of ${e.n} dropbacks` : "no dropbacks to judge yet"}. ${last}: ${signed(e.stat)} expected points added per dropback in ${NFL_SEASON}${e.top ? ", among the most efficient in the league" : ""}.`;
+  // Both on a 0-to-1 scale: his share of right reads, the quarterback's place in the efficiency ranking.
+  const share = (v) => `${(3 + 94 * v).toFixed(1)}%`;
+  const you = h("i", { class: `comp-dot you${e.n ? "" : " none"}`, style: { left: share(e.you ?? 0.5) } });
+  return h(
+    "li",
+    { class: "comp-row lead", title: spoken },
+    h("span", { class: "comp-label", text: e.label }),
+    h("span", { class: "comp-track", role: "img", "aria-label": spoken }, h("i", { class: "comp-dot qb", style: { left: share(e.qb) } }), you),
+    h("span", { class: "comp-facts" }, h("b", { text: mine }), ` · ${signed(e.stat)} EPA`)
+  );
+}
+
 function card(title, sub, result, profile, note) {
   if (!result) {
     return h("article", { class: "comp-card" }, h("p", { class: "comp-when", text: title }), h("p", { class: "comp-why", text: "No dropbacks to judge: nothing to compare yet." }));
@@ -101,7 +118,7 @@ function card(title, sub, result, profile, note) {
     h("p", { class: "comp-name", text: result.name }),
     h("p", { class: "comp-why", text: result.why }),
     h("p", { class: "comp-key" }, h("span", {}, h("i", { class: "comp-dot you" }), "you"), h("span", {}, h("i", { class: "comp-dot qb" }), `${last}, ${NFL_SEASON}`), h("span", { class: "comp-scale", text: "less ← → more" })),
-    h("ul", { class: "comp-rows" }, result.traits.map((t) => traitRow(t, profile, last))),
+    h("ul", { class: "comp-rows" }, efficiencyRow(result.efficiency, last), result.traits.map((t) => traitRow(t, profile, last))),
     h("p", { class: "comp-next", text: `Also close: ${result.next.join(", ")}.` }),
     note ? h("p", { class: "comp-note", text: note }) : null
   );
@@ -125,7 +142,13 @@ export function comparisonSection(report) {
       { class: "fold comp-how" },
       h("summary", { text: "How the comp works" }),
       h("p", {
-        text: "Each snap is scored on the choices it offered: how deep you threw against the routes you had, when the ball came out against the drop, sacks only when the rush got there, checkdowns only when the back was out, hot throws only against a blitz or a free rusher. Your time to throw is counted from your man's best moment (+ is later), and only what falls outside the window the grade calls on time counts as quick or slow. Each choice is set against what that same snap asked for: the read it was built for, thrown on time, leans nowhere and is never a risky throw, however deep or late it is, and any other throw is compared with the rest of the men you could have thrown to. The line under the name only names a habit when it is clearly more than luck for the chances you had. So a playbook whose answers run deep or late doesn't tilt the match. Your leanings are then matched with the same tendencies among NFL quarterbacks. Five snaps is a small sample, so one day only leans; your profile adds every Daily you finish once and gets steadier.",
+        text: "Two things are compared: how well you played and how you play. How well is how often you threw the right read on time, set against where each quarterback ranks by efficiency (expected points added per dropback, EPA): every read right is the top of the league, none the bottom.",
+      }),
+      h("p", {
+        text: "How you play is your habits, each scored on the choices the snap offered: how deep you threw against the routes you had, sacks only when the rush got there, checkdowns only when the back was out, hot throws only against a blitz or a free rusher. Time to throw is counted from your man's best moment (+ is later), and only what falls outside the window the grade calls on time counts as quick or slow. The read the snap was built for, thrown on time, leans nowhere and is never a risky throw, however deep or late it is; any other throw is compared with the rest of the men you could have thrown to. So a playbook whose answers run deep or late doesn't tilt the match.",
+      }),
+      h("p", {
+        text: "A habit is only named, and only leads the match, when it is clearly more than luck for the chances you had. Until then how well you played decides it: the cleaner the day, the more efficient the quarterback. Five snaps is a small sample; your profile adds every Daily you finish once and gets steadier.",
       }),
       h("p", { text: `Quarterbacks: the ${NFL_QBS.length} with ${NFL_MIN_DROPBACKS} or more dropbacks in the ${NFL_SEASON} regular season, by name and public on-field statistics only. Kills and audibles aren't charted publicly, so they're shown for you alone.` })
     ),

@@ -37,7 +37,7 @@ const SOURCES = [
     license: "CC BY 4.0",
     licenseUrl: "https://creativecommons.org/licenses/by/4.0/",
     attribution: "nflverse",
-    fields: ["dropbacks", "attempts", "airYards", "deepPct", "sackPct", "intPct", "offsidesPer100"],
+    fields: ["dropbacks", "attempts", "epaPerDropback", "airYards", "deepPct", "sackPct", "intPct", "offsidesPer100"],
   },
   {
     id: "ftn",
@@ -168,7 +168,7 @@ async function main() {
   const qbs = new Map();
   const qb = (id) => {
     if (!qbs.has(id)) {
-      qbs.set(id, { id, dropbacks: 0, attempts: 0, sacks: 0, ints: 0, airSum: 0, airN: 0, deep: 0, tttSum: 0, tttN: 0, pressured: 0, pressureSacks: 0, charted: 0, checkdowns: 0, throwaways: 0, risky: 0, blitzed: 0, blitzQuick: 0, snaps: 0, freePlays: 0 });
+      qbs.set(id, { id, dropbacks: 0, attempts: 0, sacks: 0, ints: 0, epaSum: 0, epaN: 0, airSum: 0, airN: 0, deep: 0, tttSum: 0, tttN: 0, pressured: 0, pressureSacks: 0, charted: 0, checkdowns: 0, throwaways: 0, risky: 0, blitzed: 0, blitzQuick: 0, snaps: 0, freePlays: 0 });
     }
     return qbs.get(id);
   };
@@ -181,7 +181,7 @@ async function main() {
     return teamGames.get(key);
   };
 
-  const cols = ["game_id", "play_id", "season_type", "posteam", "defteam", "play_type", "play_type_nfl", "special", "qb_dropback", "two_point_attempt", "id", "sack", "complete_pass", "incomplete_pass", "interception", "air_yards", "penalty", "penalty_type", "penalty_team"];
+  const cols = ["game_id", "play_id", "season_type", "posteam", "defteam", "play_type", "play_type_nfl", "special", "qb_dropback", "two_point_attempt", "id", "sack", "complete_pass", "incomplete_pass", "interception", "air_yards", "qb_epa", "penalty", "penalty_type", "penalty_team"];
   for await (const r of rows(paths.pbp, cols)) {
     if (r.season_type !== "REG" || yes(r.two_point_attempt)) continue;
     const scrimmage = (r.play_type === "pass" || r.play_type === "run") && !yes(r.special);
@@ -199,6 +199,11 @@ async function main() {
     const sack = yes(r.sack);
     const attempt = yes(r.complete_pass) || yes(r.incomplete_pass) || yes(r.interception);
     q.dropbacks += 1;
+    const epa = num(r.qb_epa);
+    if (epa !== null) {
+      q.epaSum += epa;
+      q.epaN += 1;
+    }
     tg.dropbacks.set(r.id, (tg.dropbacks.get(r.id) || 0) + 1);
     if (sack) q.sacks += 1;
     if (pp && pp.pressure) {
@@ -248,6 +253,7 @@ async function main() {
       name: names.get(q.id),
       dropbacks: q.dropbacks,
       attempts: q.attempts,
+      epaPerDropback: round(q.epaSum / q.epaN, 3),
       airYards: round(q.airSum / q.airN, 2),
       deepPct: pct(q.deep, q.airN),
       timeToThrow: round(q.tttSum / q.tttN, 2),

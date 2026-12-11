@@ -14,7 +14,7 @@ for a season is published after its playoffs end.
 
 | Source | What it gives | License | Credit |
 |---|---|---|---|
-| [nflverse play-by-play](https://github.com/nflverse/nflverse-data/releases/tag/pbp) (`play_by_play_2025.csv.gz`) | Dropbacks, attempts, sacks, interceptions, air yards, penalties | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | nflverse |
+| [nflverse play-by-play](https://github.com/nflverse/nflverse-data/releases/tag/pbp) (`play_by_play_2025.csv.gz`) | Dropbacks, attempts, sacks, interceptions, air yards, expected points added, penalties | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | nflverse |
 | [FTN charting](https://github.com/nflverse/nflverse-data/releases/tag/ftn_charting) (`ftn_charting_2025.csv`) | Checkdowns, throwaways, interception-worthy throws, blitzes | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | FTN Data via nflverse |
 | [nflverse participation](https://github.com/nflverse/nflverse-data/releases/tag/pbp_participation) (`pbp_participation_2025.csv`; from 2023 on it comes from FTN) | Time to throw, pressure | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | FTN Data via nflverse |
 | [nflverse players](https://github.com/nflverse/nflverse-data/releases/tag/players) (`players.csv`) | Display names only | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | nflverse |
@@ -36,6 +36,7 @@ All from regular-season plays; two-point tries are left out.
 | `name` | Display name | players |
 | `dropbacks` | Pass plays where he dropped back: attempts, sacks and scrambles | play-by-play |
 | `attempts` | Completions, incompletions and interceptions | play-by-play |
+| `epaPerDropback` | Expected points added per dropback: the average of nflverse's `qb_epa` (its expected-points model's value of each play, credited to the quarterback) over the dropbacks above, sacks and interceptions included | play-by-play |
 | `airYards` | Average air yards per attempt | play-by-play |
 | `deepPct` | Share of attempts thrown 20 or more air yards (kept for reference; not part of the match) | play-by-play |
 | `timeToThrow` | Average seconds from snap to throw, on attempts | participation |
@@ -47,6 +48,26 @@ All from regular-season plays; two-point tries are left out.
 | `intPct` | Interceptions per attempt (kept for reference; not part of the match) | play-by-play |
 | `blitzQuickPct` | Share of blitzed dropbacks (attempts and sacks with one or more charted blitzers) that ended with the ball thrown within 2.5 seconds | FTN charting, participation |
 | `offsidesPer100` | Defensive offsides, neutral-zone infractions and encroachments drawn per 100 offensive snaps, in games where he had his team's most dropbacks | play-by-play |
+
+## Efficiency
+
+Beside his habits, the comparison looks at how well the player played: the
+share of his dropbacks on which he threw the right read on time (the answer
+key's read inside the grade's standard on-time window; on a play changed at
+the line, full decision and timing credit). That share is read against where
+each quarterback ranks in the table by `epaPerDropback`: none right is the
+bottom of the ranking, all right the top.
+
+EPA per dropback is used because it is the standard public measure of a
+passer's efficiency, it counts sacks and interceptions against him as the
+right-read-on-time share does, and unlike completion percentage it doesn't
+reward a short passing game. It is nflverse's own model output, published
+with the play-by-play under the same license.
+
+When no habit is clearly more than luck, efficiency decides the match: it
+picks the quarterbacks ranked within about an eighth of the table of the
+player's mark, and the habits only choose among those. When a habit is
+clear, the habits lead and efficiency shares in the distance.
 
 ## How the game's tendencies line up with them
 
