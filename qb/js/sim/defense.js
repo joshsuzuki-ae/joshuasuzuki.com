@@ -269,6 +269,8 @@ export function assignCoverage(callKey, roster, numbering) {
 
 // Pre-snap alignment for a defender given a shell look. `assign` is the true
 // assignment; `shell` is what they show ("0", "1", "2").
+const WALK_OUT = 4.5; // yards from the ball: a man split wider than this is out of the box
+
 export function alignDefender(role, pos, shell, assign, numbering, ballX, los, press) {
   const s = numbering.strong;
   const m = numbering.map;
@@ -293,12 +295,16 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
   }
   const rec = (key) => m[key];
   const showPressure = shell === "0";
-  // A man picked up off the call: over him, inside, at linebacker depth.
-  if (assign.pickup) {
+  // A safety or linebacker in man on a receiver split out of the box walks
+  // out over him with inside leverage (corners and nickels already align on
+  // their men): a man defense against a spread set shows where its men are.
+  // A man picked up off the call does too.
+  const walksOut = assign.t === "man" && (assign.pickup || role === "FS" || role === "SS" || role === "MIKE" || role === "WILL" || role === "SAM");
+  if (walksOut) {
     const p = [...numbering.L, ...numbering.R, ...numbering.backs].find((q) => q.id === assign.targetId);
-    if (p && Math.abs(p.x - ballX) > 3) {
+    if (p && Math.abs(p.x - ballX) > (assign.pickup ? 3 : WALK_OUT)) {
       const side = p.x < ballX ? -1 : 1;
-      return { x: p.x - side * 1, y: los + (showPressure ? 2 : 4.5) };
+      return { x: p.x - side * 1, y: los + (showPressure ? 2 : pos === "LB" ? 4.5 : 5) };
     }
   }
   if (role === "LCB" || role === "RCB") {

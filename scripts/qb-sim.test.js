@@ -2991,3 +2991,17 @@ test("a receiver never leaves the field, a man out of bounds is never open, and 
   const res = m.ball.resolveCatch(s, createRng("oob"));
   assert.equal(res.why, "out of bounds");
 });
+
+test("a man defense against a spread set lines its safeties and linebackers up over their men", async () => {
+  const m = await load();
+  for (const formation of ["gunEmpty", "ucDoubles", "gunTrips", "gunDoubles", "gunTrey"]) for (const coverage of ["cover1", "cover1Blitz", "cover0", "twoMan"]) for (const dir of [1, -1]) {
+    const s = m.engine.createSnap(setup(m, { seed: 4, formation, coverage, dir, concept: "verts", kill: "verts" }));
+    for (const d of s.defense) {
+      const a = d.ai.assign;
+      if (a.t !== "man" || !a.targetId) continue;
+      const r = s.byId[a.targetId];
+      if (Math.abs(r.x - s.ballX) < 6) continue;
+      assert.ok(Math.abs(d.x - r.x) <= 4, `${formation} vs ${coverage}: the ${d.role} lines up ${Math.abs(d.x - r.x).toFixed(1)} yd from ${r.label}, his man`);
+    }
+  }
+});
