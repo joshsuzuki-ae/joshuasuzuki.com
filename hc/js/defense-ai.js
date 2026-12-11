@@ -88,7 +88,8 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   const seen = seenBefore(dc, call);
   const run = isRun(play);
   // How a defense plays a call it has seen, and the front by what it expects.
-  const kind = run ? "run" : play.type === "screen" ? "screen" : "pass";
+  // (A screen against what he expects is the engine's own: it reads the snap's run read.)
+  const kind = run ? "run" : "pass";
   const one = { defReact: 1, ballHawk: 1, rushTime: 1 };
   const played = defenseKnobs(one, { seen, runRead: pRun, kind });
   const mods = { defReact: played.defReact, rushTime: played.rushTime, ballHawk: played.ballHawk, runKey: run ? recognition(seen).runKey : 0 };
