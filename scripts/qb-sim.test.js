@@ -1331,6 +1331,52 @@ test("what each concept is drawn up to beat, and a coordinator who has seen it l
   assert.ok(share(thrice, beaten) < share(once, beaten) - 0.08, "seen three times: fewer still");
 });
 
+test("a screen runs into what the defense expects: a front playing run reads it, one playing pass is past it", async () => {
+  const m = await load();
+  const { screenRead, FAKE_NEUTRAL } = m.defense;
+  // The engine's own run read leaves a screen as it was.
+  assert.deepEqual(screenRead(FAKE_NEUTRAL), { rushersRead: 0.5, react: 1 });
+  assert.deepEqual(screenRead(undefined), screenRead(FAKE_NEUTRAL));
+  let prev = screenRead(0);
+  for (let read = 0.05; read <= 1.001; read += 0.05) {
+    const s = screenRead(read);
+    assert.ok(s.rushersRead >= prev.rushersRead && s.react <= prev.react, `run read ${read.toFixed(2)}`);
+    assert.ok(s.rushersRead >= 0.15 && s.rushersRead <= 0.85 && s.react >= 0.5 && s.react <= 1.5);
+    prev = s;
+  }
+  const snap = (over) => {
+    const s = m.engine.createSnap(setup(m, { formation: "gunTrips", concept: "rbScreen", kill: "stick", coverage: "cover3", ...over }));
+    m.engine.command(s, { type: "snap" });
+    return s;
+  };
+  // Defenders break on a screen sooner when they expect run; a dropback's defenders don't change.
+  const react = (s) => s.defense.reduce((a, d) => a + d.ai.react + d.ai.ballReact, 0);
+  const even = snap({ runCredibility: 0.6 });
+  assert.ok(react(snap({ runCredibility: 0.9 })) < react(even) * 0.7);
+  assert.ok(react(snap({ runCredibility: 0.3 })) > react(even) * 1.3);
+  assert.equal(react(snap({ concept: "stick", runCredibility: 0.9 })), react(snap({ concept: "stick", runCredibility: 0.3 })));
+  assert.equal(snap({ concept: "stick" }).screen, null);
+  // More of a front playing run sees the linemen release and retraces to the back.
+  const readers = (runCredibility) => {
+    let n = 0;
+    let of = 0;
+    for (let seed = 1; seed <= 240; seed++) {
+      const s = snap({ seed: 300 + seed * 7919, runCredibility, auto: true });
+      for (let i = 0; i < 110 && s.phase === "live"; i++) m.engine.step(s);
+      if (s.screen.releasedAt == null) continue;
+      for (const r of s.rushers) {
+        if (r.rush.readsScreen === undefined) continue;
+        of++;
+        if (r.rush.readsScreen) n++;
+      }
+    }
+    return n / of;
+  };
+  const vsRun = readers(0.9);
+  const vsPass = readers(0.3);
+  assert.ok(vsRun > 0.65 && vsPass < 0.35, `${(100 * vsRun).toFixed(0)}% of rushers read it playing run, ${(100 * vsPass).toFixed(0)}% playing pass`);
+});
+
 test("the hard count never draws a flag, but the first one can make them flinch", async () => {
   const m = await load();
   let flinched = 0;
@@ -2333,10 +2379,8 @@ test("the defense's call: leaning the coverage menu, and a defense that has seen
   assert.equal(defenseKnobs(K, { seen: 2, kind: "run" }), K, "a run it has seen is fit faster, not covered faster");
   assert.ok(Math.abs(defenseKnobs(K, { runRead: 0.1 }).rushTime - K.rushTime * 0.93) < 1e-12);
   assert.ok(Math.abs(defenseKnobs(K, { runRead: 0.7 }).rushTime - K.rushTime * 1.07) < 1e-12);
-  const screenVsRun = defenseKnobs(K, { runRead: 0.7, kind: "screen" });
-  const screenVsPass = defenseKnobs(K, { runRead: 0.15, kind: "screen" });
-  assert.ok(screenVsRun.defReact < screenVsPass.defReact, "a front playing run gets to the screen sooner");
-  assert.ok(Math.abs(screenVsRun.defReact - K.defReact * 0.6) < 1e-12 && Math.abs(screenVsPass.defReact - K.defReact * 1.0) < 1e-12);
+  // A screen's reaction by the run read is the engine's own now (screenRead), not a knob.
+  assert.equal(defenseKnobs(K, { runRead: 0.5, kind: "screen" }), K);
   // And the snap plays it: defenders who have seen the call break on the ball sooner.
   const quick = m.engine.createSnap(setup(m, { knobs: defenseKnobs(K, { seen: 3 }) }));
   const fresh = m.engine.createSnap(setup(m, {}));
