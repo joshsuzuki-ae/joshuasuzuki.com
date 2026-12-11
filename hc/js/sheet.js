@@ -1,7 +1,7 @@
 import { CENTER_X, GOAL_OPP } from "../../qb/js/sim/field.js";
 import { FORMATIONS } from "../../qb/js/sim/offense.js";
+import { formationWord } from "../../qb/js/sim/playbooks.js";
 import { normalizeCall, playAllowed, motionAllowed, tagOptions } from "./call.js";
-import { formationWord } from "./install.js";
 
 // The play sheet's situational sections, the way a call sheet is laid out,
 // and the ready-made calls in each: one key fills every column.
@@ -116,7 +116,7 @@ export function quickCalls(install, section, sit) {
       const tag = tagOptions(call).find((t) => t.route === "slant");
       if (tag) call.tag = tag.id;
     }
-    out.push({ key: KEYS[out.length], call, title: play.name, sub: `${call.personnel} · ${formationWord(install, formation)}`, kind: play.type === "run" ? "run" : SHOT.has(play.concept) ? "shot" : play.type });
+    out.push({ key: KEYS[out.length], call, title: play.name, sub: `${call.personnel} · ${formationWord(install.id, formation)}`, kind: play.type === "run" ? "run" : SHOT.has(play.concept) ? "shot" : play.type });
   }
   return out;
 }

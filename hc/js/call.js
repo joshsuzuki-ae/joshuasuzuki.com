@@ -1,5 +1,6 @@
-import { FORMATIONS, CONCEPTS, conceptRoutes, MOTION_WORD } from "../../qb/js/sim/offense.js";
-import { installFor, formationsFor, formationWord, isRun, isDropback, PERSONNEL, RUN_TYPES } from "./install.js";
+import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, MOTION_WORD } from "../../qb/js/sim/offense.js";
+import { formationWord } from "../../qb/js/sim/playbooks.js";
+import { installFor, isRun, isDropback, RUN_TYPES } from "./install.js";
 
 // A call is the coach's six picks, in the order they are spoken:
 //   personnel, formation (and its side), motion, protection, play, tag.
@@ -210,7 +211,7 @@ export function callTokens(call) {
   const side = call.dir > 0 ? "Right" : "Left";
   const tokens = [];
   tokens.push({ kind: "personnel", text: style === "numbered" ? `${call.personnel} Personnel` : call.personnel });
-  const word = formationWord(inst, call.formation);
+  const word = formationWord(inst.id, call.formation);
   const sided = /\b(Right|Left)\b/.test(word);
   tokens.push({ kind: "formation", text: sided ? word.replace(/\b(Right|Left)\b/, side) : `${word} ${side}` });
   const who = motionWho(call);

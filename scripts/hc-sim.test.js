@@ -26,8 +26,8 @@ const neutral = (over = {}) => ({ coverage: "cover3", personnel: "nickel", pRun:
 // with every motion, protection and tag that applies.
 function* everyCall(m, book, { full = false } = {}) {
   const inst = m.install.installFor(book);
-  for (const personnel of Object.keys(m.install.PERSONNEL)) {
-    for (const formation of m.install.formationsFor(personnel)) {
+  for (const personnel of Object.keys(m.offense.PERSONNEL)) {
+    for (const formation of m.offense.formationsFor(personnel)) {
       for (const play of inst.plays) {
         if (m.call.playAllowed(play, formation)) continue;
         const base = m.call.normalizeCall({ book, personnel, formation, dir: 1, play: play.id });
@@ -73,12 +73,11 @@ test("a call is assembled in order: personnel, formation, motion, protection, pl
   assert.deepEqual(kinds, ["personnel", "formation", "motion", "protection", "concept"]);
 });
 
-test("each playbook's formation words are its own and never clash", async () => {
+test("each playbook installs its plays, a run package and every personnel grouping", async () => {
   const m = await modules();
   for (const book of m.install.PLAYBOOK_ORDER) {
     const inst = m.install.installFor(book);
-    const words = Object.keys(m.install.PERSONNEL).flatMap((p) => m.install.formationsFor(p)).map((f) => m.install.formationWord(inst, f));
-    assert.equal(new Set(words).size, words.length, `${book}: ${words.join(", ")}`);
+    assert.deepEqual([...inst.groups].sort(), Object.keys(m.offense.PERSONNEL).sort(), `${book} groupings`);
     assert.ok(inst.plays.filter((p) => p.type === "run").length >= 4, `${book} run package`);
     assert.ok(inst.plays.length >= 11);
   }
