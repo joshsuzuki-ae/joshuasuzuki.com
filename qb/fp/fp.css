@@ -245,8 +245,8 @@ body.fp {
 /* ------------------------------------------------------------ menu */
 .fp-opts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: var(--s2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
 }
 
 .fp-opts label {
@@ -258,6 +258,8 @@ body.fp {
 }
 
 .fp-opts select {
+  width: 100%;
+  min-width: 0;
   height: 40px;
   padding: 0 var(--s3);
   border-radius: var(--r-sm);
@@ -270,7 +272,15 @@ body.fp {
   font-size: var(--t-sm);
 }
 
+a.btn {
+  text-decoration: none;
+}
+
 @media (max-width: 760px) {
+  .fp-opts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .fp-tag,
   .fp-top .rating {
     display: none;
