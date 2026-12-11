@@ -1,12 +1,33 @@
 import { DIM, solve, buildOf, hashId } from "./rig.js";
 
-// Players moved by recorded human motion instead of poses eased together. Clips come from the Carnegie Mellon motion-capture database
+// Players moved by recorded human motion instead of poses eased together.
+// Clips come from the Carnegie Mellon motion-capture database
 // (see scripts/qb-mocap/); each frame is 22 points of the body in the
 // player's own space. For every player this picks what to play from what the
-// simulation says he is doing (a stride from the ground he covers, the throw
-// on its release, the catch on the ball's arrival), mixes it with the poses
-// motion.js already makes for everything that wasn't recorded (stances,
-// blocks, going down), and hands back joints the bodies are drawn from.
+// simulation says he is doing, mixes it with the pose motion.js makes for
+// him, and hands back joints the bodies are drawn from.
+//
+// What is recorded, and where it is used:
+//   run, jog           anyone going forward, by how fast
+//   back               the offense going backward (the quarterback's drop)
+//   backLow            the defense going backward (a backpedal in a crouch),
+//                      and a lineman giving ground in his pass set
+//   side, sideOther    a shuffle
+//   push               the legs of a man driving a block or a bull rush
+//   idle               a man standing between plays
+//   ready              a defender set before the snap, shifting his weight
+//   throw, catch       on the release, and on the ball's arrival
+//   dive               the tackler leaving his feet at the whistle
+//   fallFront          the man tackled and his tackler coming down on their
+//                      fronts, and lying there
+//   fallBack           the quarterback sacked, onto his back
+//
+// What nobody has recorded for free, and so stays the eased pose alone: the
+// stances with a hand on the ground, the snap, the handoff and the mesh, a
+// man knocked down and back up within the play, and everything a blocker's
+// or a rusher's arms do (they are aimed at the man in front of him, which
+// no recording could know). A take played faster than it was walked is
+// given a longer step instead of quicker feet (see gait).
 
 const N = 22;
 const [PELVIS, CHEST, NECK, HEAD, HEAD_TOP, HEAD_FRONT, L_HIP, , , , R_HIP, , , , L_SH, , , , R_SH] = Array.from({ length: N }, (_, i) => i);
@@ -82,6 +103,29 @@ function wear(low, up, twist, k) {
     low[i * 3 + 2] += (tz - low[i * 3 + 2]) * k;
   }
   return low;
+}
+
+// The points of a leg below the hip, and that hip.
+const LEGS = [[L_HIP, 7, 8, 9], [R_HIP, 11, 12, 13]];
+
+// How a looped take is stepped through when the man covers ground faster
+// than it was recorded: no leg turns over more than CADENCE times a second,
+// so each stride has to cover more ground than the take's. `stride` is that
+// ground, in yards a cycle, and `reach` how much longer than the take's own
+// it is (legs are drawn reaching that much farther, up to REACH).
+export const CADENCE = 2.4;
+const REACH = 1.7;
+export function gait(clip, speed) {
+  const own = clip.speed * clip.seconds;
+  const stride = Math.max(own, speed / CADENCE);
+  return { stride, reach: Math.min(REACH, stride / own) };
+}
+
+// Legs swinging `k` times as far from under the hips, fore and aft.
+function reachOut(P, k) {
+  if (k <= 1.001) return P;
+  for (const [hip, ...rest] of LEGS) for (const i of rest) P[i * 3] = P[hip * 3] + (P[i * 3] - P[hip * 3]) * k;
+  return P;
 }
 
 const ORIGIN = { x: 0, y: 0, facing: 0 };
@@ -181,8 +225,34 @@ export function place(P, x, y, face, k, build) {
 const STILL = { stand: 1, wait: 1 };
 // Poses whose arms and lean are the point: they keep their own upper body
 // on the recorded legs.
-const HELD = { carry: 1, pocket: 1, rush: 1 };
-const FIXED = { down: 1, block: 1, load: 1, ride: 1, mesh: 1, flip: 1, three: 1, huddle: 1, huddleQb: 1, qbUnder: 1, qbGun: 1, rb: 1, wr: 1, lb: 1, db: 1 };
+const HELD = { carry: 1, pocket: 1, rush: 1, block: 1 };
+// Men with a man on them, who move a step at a time: their legs are
+// recorded from slower than anyone else's.
+const CLOSE = { rush: 1, block: 1 };
+// Set before the snap on two feet, and free to move: they shift their weight.
+const SHIFTS = { lb: 1, db: 1 };
+// How much of the recorded stance's shifting they are given.
+const SHIFT = 0.6;
+const FIXED = { down: 1, load: 1, ride: 1, mesh: 1, flip: 1, three: 1, huddle: 1, huddleQb: 1, qbUnder: 1, qbGun: 1, rb: 1, wr: 1, lb: 1, db: 1 };
+// How long the tackler's dive lasts, and how long a man takes to go from
+// his feet to the turf: a little over half a second, picking up speed.
+const DIVE = 0.3;
+const FALL = 0.56;
+
+// The points pitched forward by `angle` about the line across his ankles,
+// on the turf: a man going over his own feet.
+function topple(P, angle) {
+  const ax = (P[8 * 3] + P[12 * 3]) / 2;
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  for (let i = 0; i < N; i++) {
+    const x = P[i * 3] - ax;
+    const z = P[i * 3 + 2];
+    P[i * 3] = ax + x * c + z * s;
+    P[i * 3 + 2] = Math.max(0, z * c - x * s);
+  }
+  return P;
+}
 
 export function createCaptured(lib) {
   const { clips, sample } = lib;
@@ -191,6 +261,21 @@ export function createCaptured(lib) {
   const B = new Float32Array(N * 3);
   const C = new Float32Array(N * 3);
   const strideOf = (c) => c.speed * c.seconds;
+  // The ready stance's own middle: what a man set in it shifts about.
+  const settle = new Float32Array(N * 3);
+  {
+    const n = clips.ready.frames;
+    for (let f = 0; f < n; f++) {
+      sample("ready", f / 30, B);
+      for (let i = 0; i < N * 3; i++) settle[i] += B[i] / n;
+    }
+  }
+  // One stride of a looped take, stepped by the ground he covers.
+  function step(r, name, moved, scale, jump, out) {
+    const g = gait(clips[name], r.sp);
+    if (!jump) r.ph += moved / scale / g.stride;
+    return reachOut(sample(name, r.ph * clips[name].seconds, out), g.reach);
+  }
 
   // it: { p, pose, x, y, build } from the scene; ctx: { state }. Returns the
   // joints to draw him from.
@@ -200,7 +285,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, key: "", from: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, key: "", from: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -225,12 +310,51 @@ export function createCaptured(lib) {
     let key = "base";
 
     const ti = state.throwInfo;
+    const going = kind === "down" && pose.role !== "floored" && ctx.fallers && ctx.fallers.has(p.id);
+    if (!going) r.stood = null;
     if (kind === "throw" || kind === "load") {
       // The throw, with its release on the simulation's.
       const c = clips.throw;
       const since = kind === "throw" && ti ? state.t - ti.t : -0.14;
       sample("throw", c.mark + since, P);
       key = "throw";
+    } else if (going) {
+      // Going to the ground at the whistle, timed from it.
+      const u = Math.max(0, ctx.deadFor || 0);
+      if (!r.stood) r.stood = new Float32Array(r.has ? r.out : P);
+      if (pose.role === "sacked") {
+        // The quarterback sacked sits down where he stands and goes onto
+        // his back.
+        sample("fallBack", u, P);
+        key = "fallBack";
+      } else {
+        // The man tackled is toppled forward off his feet from however he
+        // stood, and the man who tackled him from a dive at him. Both come
+        // down the way the recorded fall's man does, and lie as he lay.
+        // (Only the end of a forward fall is recorded: its man jumped.)
+        const tackler = pose.role === "tackler";
+        if (tackler) {
+          sample("dive", (Math.min(u, DIVE) / DIVE) * clips.dive.seconds, P);
+          // The dive was run at full speed and carries its man a yard and
+          // more. He is on his man already: he keeps little of it.
+          const dx = P[PELVIS * 3] * 0.85;
+          const dy = P[PELVIS * 3 + 1] * 0.85;
+          for (let i = 0; i < N; i++) {
+            P[i * 3] -= dx;
+            P[i * 3 + 1] -= dy;
+          }
+        } else P.set(r.stood);
+        topple(P, (tackler ? 0.9 : 1.46) * Math.pow(clamp(u / FALL, 0, 1), 1.6));
+        const w = smooth(FALL - 0.26, FALL - 0.02, u);
+        if (w > 0) mix(P, sample("fallFront", Math.max(0, u - (FALL - 0.2)), B), w);
+        key = "fall";
+      }
+    } else if (SHIFTS[kind] && state.phase === "presnap") {
+      // Set, and alive: the recorded stance's shifting laid over his own.
+      r.idle += dt;
+      sample("ready", r.idle, B);
+      for (let i = 0; i < N * 3; i++) P[i] += (B[i] - settle[i]) * SHIFT;
+      key = "ready";
     } else if (!FIXED[kind] && live) {
       // A standing man breathes and shifts his weight.
       if (STILL[kind]) {
@@ -239,28 +363,25 @@ export function createCaptured(lib) {
       }
       // Strides: the clip for the way he is moving, advanced by the ground
       // he covers, so a slowed or frozen play slows or freezes his legs.
-      const w = smooth(0.5, 1.5, r.sp);
+      const close = !!CLOSE[kind];
+      const w = close ? smooth(0.25, 0.9, r.sp) : smooth(0.5, 1.5, r.sp);
       if (w > 0) {
-        let stride;
         let L;
-        if (Math.abs(dR) > 0.72 && dF > -0.5) {
-          const name = dR > 0 === clips.side.dirR > 0 ? "side" : "sideOther";
-          stride = strideOf(clips[name]);
-          if (!jump) r.ph += moved / scale / stride;
-          L = sample(name, r.ph * clips[name].seconds, B);
-        } else if (dF < -0.35) {
-          stride = strideOf(clips.back);
-          if (!jump) r.ph += moved / scale / stride;
-          L = sample("back", r.ph * clips.back.seconds, B);
-        } else {
+        if (Math.abs(dR) > 0.72 && dF > -0.5) L = step(r, dR > 0 === clips.side.dirR > 0 ? "side" : "sideOther", moved, scale, jump, B);
+        else if (dF < -0.35) L = step(r, p.side === "D" || kind === "block" ? "backLow" : "back", moved, scale, jump, B);
+        else {
           const fast = smooth(3.4, 6.6, r.sp);
-          stride = strideOf(clips.jog) + (strideOf(clips.run) - strideOf(clips.jog)) * fast;
-          if (!jump) r.ph += moved / scale / stride;
+          const stride = strideOf(clips.jog) + (strideOf(clips.run) - strideOf(clips.jog)) * fast;
+          // A man driving another goes on the legs of a man pushing; once
+          // he is free and running, on a runner's.
+          const drive = close ? 1 - smooth(1.8, 3.2, r.sp) : 0;
+          if (!jump) r.ph += moved / scale / (drive > 0.5 ? gait(clips.push, r.sp).stride : stride);
           L = sample("jog", r.ph * clips.jog.seconds, B);
           if (fast > 0) mix(L, sample("run", r.ph * clips.run.seconds, C), fast);
+          if (drive > 0) mix(L, reachOut(sample("push", r.ph * clips.push.seconds, C), gait(clips.push, r.sp).reach), drive);
         }
-        // The ball stays where he carries it: his own upper body on the
-        // recorded legs.
+        // The ball stays where he carries it, and his hands on the man he
+        // has: his own upper body on the recorded legs.
         if (HELD[kind]) wear(L, P, 0, 1);
         mix(P, L, w);
       }

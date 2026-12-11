@@ -25,7 +25,8 @@
 // recorded each step, the way the game's teach tape does, and the world is
 // told what the tape is showing (tape=loop keeps running it). Two more
 // cameras for checking a play from outside: cam=broadcast (the game's own),
-// and follow=<player id> with side=<radians round him> and dist=<yards>.
+// and follow=<player id, or carrier> with side=<radians round him>,
+// dist=<yards> and look=<yards up to aim at>.
 // manual: frames advance only when window.eyeStep(ms) is called, for
 // recording.
 import { DT, command, step, createSnap, autoThrowType } from "../js/sim/engine.js";
@@ -192,14 +193,16 @@ function frame(now) {
     camera.lookAt(rig.lx, rig.ly, rig.lz);
     camera.updateProjectionMatrix();
   } else if (cam === "follow") {
-    const who = state.byId[q.get("follow")] || qb;
+    // (follow=carrier is whoever has the ball once someone has; look=<yards
+    // up> aims lower or higher than his chest.)
+    const who = (q.get("follow") === "carrier" ? state.byId[state.carrier] : state.byId[q.get("follow")]) || qb;
     const k = cut ? 1 : 1 - Math.exp(-dt * 18);
     spot.x += (who.x - spot.x) * k;
     spot.y += (who.y - spot.y) * k;
     const a = num("side", 0.9);
     const d = num("dist", 5);
     camera.position.set(spot.x + Math.cos(a) * d, spot.y + Math.sin(a) * d, 1.25 + num("up", 0));
-    camera.lookAt(spot.x, spot.y, 1.02);
+    camera.lookAt(spot.x, spot.y, num("look", 1.02));
   } else {
     camera.position.set(ex - dir[0] * look.back, ey - dir[1] * look.back, ez + look.up);
     camera.lookAt(camera.position.x + dir[0], camera.position.y + dir[1], camera.position.z + dir[2]);

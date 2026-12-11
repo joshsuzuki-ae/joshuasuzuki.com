@@ -620,6 +620,8 @@ function target(p, ctx, r, now) {
     const sacked = going && isQb && state.result && state.result.kind === "sack";
     const hitter = going && p.side !== (state.carrier ? state.byId[state.carrier].side : "O") && !sacked;
     o.kind = "down";
+    // Why he is on the ground, for the recorded falls (captured.js).
+    o.role = floored ? "floored" : sacked ? "sacked" : hitter ? "tackler" : "tackled";
     o.fall = (sacked ? -1 : 1) * 1.47 * k;
     o.pelvisZ = 0.97;
     o.pitch = sacked ? -0.1 : 0.2 + 0.25 * k;
@@ -1029,6 +1031,7 @@ export function createMotion() {
         }
       c.kind = T.kind;
       c.grip = T.grip;
+      c.role = T.role;
       c.face = T.face;
       return c;
     },

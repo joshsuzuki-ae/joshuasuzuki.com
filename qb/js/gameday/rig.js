@@ -61,6 +61,9 @@ export function basePose() {
     hands: [[0.06, -0.3, 0.98], [0.06, 0.3, 0.98]],
     fall: 0,
     kind: "stand",
+    // For a man going to the ground ("down"): floored, sacked, tackler or
+    // tackled.
+    role: "",
   };
 }
 

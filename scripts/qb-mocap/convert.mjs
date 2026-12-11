@@ -18,7 +18,22 @@ if (!dir || !out) {
   process.exit(1);
 }
 
-const load = (name) => track(parseBvh(path.join(dir, `${name}.bvh`)));
+// A take, stood on the floor: the captures don't agree on where the floor
+// is (some subjects' feet ride a hand above it), so each is lowered until
+// the lower ankle's resting height is the rig's.
+const ANKLE = 0.085;
+const taken = new Map();
+function load(name) {
+  if (taken.has(name)) return taken.get(name);
+  const tr = track(parseBvh(path.join(dir, `${name}.bvh`)));
+  // (The first frame is a T pose added by the conversion, not the capture.)
+  const lows = tr.frames.slice(1).map((f) => Math.min(f.pts[POINTS.indexOf("lAnkle")][2], f.pts[POINTS.indexOf("rAnkle")][2])).sort((a, b) => a - b);
+  const lift = lows[Math.floor(lows.length * 0.1)] - ANKLE;
+  for (const f of tr.frames) for (const p of f.pts) p[2] -= lift;
+  tr.lift = lift;
+  taken.set(name, tr);
+  return tr;
+}
 const lerp3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 
 // The capture at time t (seconds), between its frames.
@@ -94,7 +109,7 @@ function loop(name, src, t0, minT, maxT) {
   const c = Math.cos(face);
   const s = Math.sin(face);
   const clip = { name, src, loop: true, frames, speed: Math.hypot(vx, vy), dirF: (vx * c + vy * s) / Math.hypot(vx, vy), dirR: (vx * s - vy * c) / Math.hypot(vx, vy) };
-  console.log(`${name}: ${src} from ${t0.toFixed(2)} s, stride ${T.toFixed(2)} s, ${clip.speed.toFixed(1)} yd/s, heading forward ${clip.dirF.toFixed(2)} right ${clip.dirR.toFixed(2)}, closing error ${Math.sqrt(bd / POINTS.length).toFixed(3)} yd a point`);
+  console.log(`${name}: ${src} (floor ${tr.lift >= 0 ? "-" : "+"}${Math.abs(tr.lift).toFixed(3)}) from ${t0.toFixed(2)} s, stride ${T.toFixed(2)} s, ${clip.speed.toFixed(1)} yd/s, heading forward ${clip.dirF.toFixed(2)} right ${clip.dirR.toFixed(2)}, closing error ${Math.sqrt(bd / POINTS.length).toFixed(3)} yd a point`);
   return clip;
 }
 
@@ -111,6 +126,22 @@ function shot(name, src, t0, t1, key, ang, flip = false) {
   const clip = { name, src, loop: false, frames: flip ? frames.map(mirror) : frames, mark: key - t0 };
   console.log(`${name}: ${src} ${t0.toFixed(2)} to ${t1.toFixed(2)} s, key moment at ${clip.mark.toFixed(2)} s${flip ? ", mirrored" : ""}`);
   return clip;
+}
+
+// The end of a fall onto his front, from t0 (coming down, hands first) to
+// t1 (lying still), set down so that he lies along the way the player
+// faces with his feet where the player stood. The take itself is no use for
+// that: its man jumps, turns half round in the air and lands on the spot.
+function lying(name, src, t0, t1) {
+  const tr = load(src);
+  const end = at(tr, t1).pts;
+  const [head, lAnkle, rAnkle] = ["head", "lAnkle", "rAnkle"].map((n) => end[POINTS.indexOf(n)]);
+  const ang = Math.atan2(head[1] - end[0][1], head[0] - end[0][0]);
+  const frames = [];
+  const n = Math.round((t1 - t0) * FPS);
+  for (let i = 0; i <= n; i++) frames.push(local(at(tr, t0 + i / FPS).pts, (lAnkle[0] + rAnkle[0]) / 2, (lAnkle[1] + rAnkle[1]) / 2, ang));
+  console.log(`${name}: ${src} ${t0.toFixed(2)} to ${t1.toFixed(2)} s, laid along the way he faces from his feet`);
+  return { name, src, loop: false, frames, mark: 0 };
 }
 
 // Left for right.
@@ -130,10 +161,22 @@ const clips = [
   loop("back", "141_31", 1.2, 0.7, 1.5),
   loop("side", "141_33", 3.0, 0.7, 1.6),
   loop("idle", "140_06", 6.0, 2.6, 4.0),
+  // Backward in a deep crouch: a defensive back's backpedal, a lineman's
+  // pass set.
+  loop("backLow", "136_11", 3.0, 1.2, 1.8),
+  // Leaning into something heavy and driving it: a block, a bull rush.
+  loop("push", "81_06", 5.0, 2.2, 4.2),
+  // Set and waiting on the balls of his feet, weight shifting.
+  loop("ready", "77_03", 2.2, 3.0, 5.2),
   // An overhand throw, right-handed, facing where the ball goes.
   shot("throw", "79_91", 1.15, 2.85, 2.06, (tr) => handHeading(POINTS.indexOf("rWrist"))(tr, null, 2.04)),
   // A catch at head height with both hands, facing the ball.
   shot("catch", "143_22", 3.85, 4.95, 4.5, (_tr, k) => k.facing),
+  // Coming down on his front and lying there; going down backward onto his
+  // back, from standing; and leaving his feet to dive at a man.
+  lying("fallFront", "90_16", 3.66, 4.1),
+  shot("fallBack", "90_18", 0.56, 1.5, 0.56, (_tr, k) => k.facing),
+  shot("dive", "127_23", 0.22, 0.58, 0.22, (_tr, k) => k.facing),
 ];
 // The sidestep the other way.
 const side = clips.find((c) => c.name === "side");
