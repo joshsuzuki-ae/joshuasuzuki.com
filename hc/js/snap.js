@@ -4,7 +4,7 @@ import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createRng } from "../../qb/js/sim/rng.js";
 import { clamp } from "../../qb/js/sim/geom.js";
 import { gainOf } from "../../qb/js/sim/series.js";
-import { playOf, slideOf, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
+import { playOf, slideOf, engineProtection, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
 import { isRun, isDropback, installFor } from "./install.js";
 import { lineupTraits, noteLineup } from "./roster.js";
 import { createQb, qbStep } from "./qb-ai.js";
@@ -56,7 +56,7 @@ export function buildSnap(spec) {
     playClock: tempo.snapAt + 2.5,
     // The call's own motion, protection and tag, and the men on the field.
     motion: who ? { type: call.motion, role: who.role } : null,
-    protection: dropback && (call.protection === "max" || call.protection === "scat") ? call.protection : undefined,
+    protection: dropback ? engineProtection(call) : undefined,
     tag: tag && tag.route ? { role: tag.role, route: tag.route } : undefined,
     lineup: spec.lineup && spec.team ? lineupTraits(spec.team, spec.lineup, call.formation) : undefined,
   });
