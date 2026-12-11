@@ -303,7 +303,7 @@ function protectionNotes(state, notes) {
     notes.push(`${list(rv.free)} came free. ${count}; nobody had ${many ? "them" : "him"}. ${fix} and ${rv.best.free.length ? `only ${list(rv.best.free)} comes` : "everyone is blocked"}.`);
     return rv.changed && rv.free.length > rv.centerFree.length ? -10 : 0;
   }
-  notes.push(`${list(rv.free)} came free: ${rv.rushers} rushed against ${rv.blockers} blockers, and no call picks up ${many ? "all of them" : "him"}. ${many ? "Those are" : "That one is"} yours: the ball has to be out hot.`);
+  notes.push(`${list(rv.free)} came free: ${rv.rushers} rushed against ${rv.blockers} blockers, and no call picks ${many ? "all of them" : "him"} up. ${many ? "Those are" : "That one is"} yours: the ball has to be out hot.`);
   return 0;
 }
 

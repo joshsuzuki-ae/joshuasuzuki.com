@@ -2040,3 +2040,17 @@ test("the defense's call: leaning the coverage menu, and a defense that has seen
   const mean = (s) => s.defense.reduce((a, d) => a + d.ai.react, 0) / s.defense.length;
   assert.ok(mean(quick) < mean(fresh) * 0.75, `${mean(quick).toFixed(3)} against ${mean(fresh).toFixed(3)}`);
 });
+
+test("protectionCalls: when no call can pick a rusher up, the note says so in plain English", async () => {
+  const m = await load();
+  let found = null;
+  for (let seed = 1; seed <= 200 && !found; seed++) {
+    const s = m.engine.createSnap(setup(m, { seed, coverage: "cover0", formation: "gunEmpty", concept: "verts", protectionCalls: true, auto: true }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 900 && s.phase !== "dead"; i++) m.engine.step(s);
+    const note = m.grading.gradeSnap(s).notes.find((n) => /no call picks/.test(n));
+    if (note) found = note;
+  }
+  assert.ok(found, "a blitz no call can pick up");
+  assert.match(found, /no call picks (him|all of them) up\./);
+});

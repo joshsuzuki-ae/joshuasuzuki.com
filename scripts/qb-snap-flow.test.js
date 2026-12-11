@@ -193,3 +193,52 @@ test("a Daily built one snap at a time is the same five as one built at once", (
   assert.deepEqual(sig(parts), sig(whole));
   assert.deepEqual(parts.weather, whole.weather);
 });
+
+test("snap flow: a game's own options key every snap under them; its own clock runs the timers; tick returns the time since the last step", async () => {
+  const asked = [];
+  const timers = [];
+  const clock = { t: 0, now: () => clock.t, later: (fn, ms) => (timers.push({ at: clock.t + ms, fn }), timers.length), cancel: (i) => i && timers[i - 1] && (timers[i - 1].fn = null) };
+  const h = harness({ playbook: "shanahan" });
+  const { app, flow } = h;
+  const cached = await flow.buildDaily("2026-12-10", "shanahan");
+  // Rebuild the flow around a recording oracle and the game's clock.
+  const events = h.events;
+  const seen = { barks: [] };
+  const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? { call() {}, relay() {}, said() {}, cut() {}, hide() {} } : k === "bark" ? (t) => seen.barks.push(t) : () => {}) });
+  const own = createSnapFlow({
+    app,
+    events,
+    oracle: { daily: async () => cached, analyze: async (setup) => (asked.push(setup), { reads: [], bestId: null, clear: false, sackT: Infinity }) },
+    prefs: { playbook: "shanahan" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey: "2026-12-10",
+    ui,
+    clock,
+  });
+  await own.newGame({ gameOptions: { snapOptions: { protectionCalls: true, scramble: true } } });
+  assert.equal(asked.length, 1, "the first snap was keyed again");
+  assert.equal(asked[0].protectionCalls, true, "under the game's options");
+  assert.equal(asked[0].scramble, true);
+  assert.equal(asked[0].playerEyes, false, "with the engine working the eyes");
+  assert.ok(cached.scenarios[0].analysis && cached.scenarios[0].analysis.bestId, "the cached Daily keeps the plain keys");
+  // The pre-snap caption's timers run on the game's clock, not setTimeout.
+  const s = app.state;
+  let lead = 0;
+  for (let i = 0; i < 60 * 30 && s.phase === "presnap"; i++) {
+    clock.t += 1000 / 60;
+    for (const t of timers) if (t.fn && t.at <= clock.t) (t.fn(), (t.fn = null));
+    lead = own.tick(1 / 60 + 0.004, clock.t);
+    if (app.flow && app.flow.stage === "line") own.doSnap();
+    else if (app.huddle) own.skipAhead();
+  }
+  assert.ok(timers.length > 0, "timers went through the game's clock");
+  assert.ok(lead >= 0 && lead < 1 / 60, `tick returns the time since the last step (${lead})`);
+  assert.equal(own.lead, lead);
+});
+
+test("snap flow: the slide and tuck calls are barked", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../qb/js/app/snap-flow.js", import.meta.url), "utf8");
+  const shown = src.match(/const SHOWN = new Set\(\[([^\]]*)\]\)/)[1];
+  for (const kind of ["slide", "tuck"]) assert.ok(shown.includes(`"${kind}"`), kind);
+});

@@ -38,9 +38,14 @@ import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFl
 //   radio.said(n)        the first n words have been said
 //   radio.cut()          the headset went quiet at 15
 //   radio.hide()
+//
+// A game with its own player options passes them to newGame as
+// gameOptions: { snapOptions }. Every snap is then keyed under them (the
+// Daily's prebuilt keys are the plain game's). `clock` replaces the real
+// clock and timers for a game that steps frames itself.
 
 // Play-log kinds shown as a bark.
-const SHOWN = new Set(["bark", "shift", "kill", "audible", "dummy", "hardCount", "mike", "reveal", "motion", "scramble", "escape", "miss"]);
+const SHOWN = new Set(["bark", "shift", "kill", "audible", "dummy", "hardCount", "mike", "slide", "reveal", "motion", "scramble", "tuck", "escape", "miss"]);
 // The engine's play log, as game events ("hut" is emitted by the snap control).
 const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, hardCount: EV.HARD_COUNT, mike: EV.MIKE, reveal: EV.REVEAL, motion: EV.MOTION, shift: EV.SHIFT, snap: EV.SNAP, throw: EV.THROW, hitch: EV.HITCH, scramble: EV.SCRAMBLE, miss: EV.TACKLE_MISS, escape: EV.TACKLE_MISS };
 
@@ -54,7 +59,11 @@ export function checkdownBack(s) {
   return s.offense.find((p) => (p.pos === "RB" || p.pos === "FB") && p.route && !p.route.block && p.status !== "blocking") || null;
 }
 
-export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui }) {
+// The real clock and timers. A game that steps frames itself (a capture)
+// passes its own: { now() in ms, later(fn, ms) -> handle, cancel(handle) }.
+const REAL_CLOCK = { now: () => performance.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (handle) => clearTimeout(handle) };
+
+export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK }) {
   const dailyCache = new Map();
   // Dailies still being built: their first snap, and the whole five.
   const building = new Map();
@@ -83,6 +92,13 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     return building.get(key).full;
   }
 
+  // A game playing with its own options (gameOptions.snapOptions) keys each
+  // snap under them: the Daily's prebuilt keys are the plain game's, so they
+  // are set aside (on copies; the cache keeps them).
+  function ownKeys(d) {
+    return { ...d, scenarios: d.scenarios.map((sc) => ({ ...sc, analysis: null, analysisPromise: null })) };
+  }
+
   // What a game can start on: the whole Daily if it's built, else its first
   // snap, with the rest to come.
   async function startable(day, book) {
@@ -106,6 +122,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       ui.loading("Building today's five…");
       prebuilt = await startable(options.dateKey, options.playbook);
     }
+    if (options.snapOptions) prebuilt = ownKeys(prebuilt);
     options.prebuilt = prebuilt;
     app.game = createGame("daily", app.knobs, options);
     ui.gameReady(app.game);
@@ -120,6 +137,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       // He got here before the rest of the Daily was built.
       ui.loading("Building the next snap…");
       rest.then((d) => {
+        if (game.options.snapOptions) d = ownKeys(d);
         for (let i = 0; i < d.scenarios.length; i++) game.scenarios[i] = game.scenarios[i] || d.scenarios[i];
         ui.loaded();
         if (app.game === game) nextSnap();
@@ -132,10 +150,11 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.plan = clockPlanFor();
     app.state.playClock = app.plan.start;
     app.state.huddleFrozen = false;
-    if (!app.scenario.analysis && game.options.analyze) {
+    if (!app.scenario.analysis && (game.options.analyze || game.options.snapOptions)) {
       // Off-thread: the answer key is ready long before the play is over.
+      // The oracle works the eyes itself (the key is the engine's read).
       const sc = app.scenario;
-      sc.analysisPromise = oracle.analyze(snapSetup(game, sc)).then((a) => {
+      sc.analysisPromise = oracle.analyze({ ...snapSetup(game, sc), playerEyes: false }).then((a) => {
         sc.analysis = a;
         if (app.scenario === sc) app.state.analysis = a;
         return a;
@@ -208,7 +227,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     events.emit(EV.PENALTY, { kind: r.kind, yards: r.yards, note: r.note, phase: "dead" });
     ui.banner("Delay of game", "bad");
     ui.bark(`${r.note} Replay the down.`);
-    setTimeout(() => nextSnap(), 1200);
+    clock.later(() => nextSnap(), 1200);
   }
 
   function saveDaily() {
@@ -328,7 +347,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       } else if (o === "atLine") {
         app.huddle = false;
         // Walking up, he saw everyone; his eyes start downfield.
-        rememberAll(app.mem, s, performance.now() / 1000);
+        rememberAll(app.mem, s, clock.now() / 1000);
         if (!s.qbEyes) command(s, { type: "look", x: s.ballX, y: s.los + 14 });
         // Called shifts and motions run from here.
         command(s, { type: "set" });
@@ -352,7 +371,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   // The caption: the coordinator's call on the radio, then the QB's relay in
   // the huddle, word by word as it's spoken.
   function showRadio(kind) {
-    clearTimeout(app.radioTimer);
+    clock.cancel(app.radioTimer);
     app.radioShown = kind;
     app.radioCut = false;
     app.radioSaid = -1;
@@ -366,9 +385,9 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   }
 
   function hideCaptionSoon(flow) {
-    clearTimeout(app.radioTimer);
+    clock.cancel(app.radioTimer);
     const live = () => flow.stage === "call" || flow.stage === "relay";
-    app.radioTimer = setTimeout(() => app.flow === flow && !live() && hideRadio(), flow.stage === "line" || flow.stage === "break" ? 900 : 0);
+    app.radioTimer = clock.later(() => app.flow === flow && !live() && hideRadio(), flow.stage === "line" || flow.stage === "break" ? 900 : 0);
   }
 
   function tickRadio() {
@@ -517,7 +536,9 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   // ------------------------------------------------------------ the clock
 
   // One display frame of the live snap: the teach tape, or the pre-snap flow
-  // and fixed 60 Hz sim steps, recording each step after the snap.
+  // and fixed 60 Hz sim steps, recording each step after the snap. Returns
+  // the time since the last sim step (seconds, under DT), for a picture that
+  // draws between steps.
   function tick(dtReal, now) {
     const s = app.state;
     if (app.replay) {
@@ -544,6 +565,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       app.lastPhase = s.phase;
       if (s.phase !== "dead") ui.refresh();
     }
+    return acc;
   }
 
   // ------------------------------------------------------------ the tape
@@ -645,7 +667,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
 
   function replayStep(dtReal) {
     const rp = app.replay;
-    const now = performance.now();
+    const now = clock.now();
     if (now < rp.holdUntil) return;
     if (rp.holdUntil) {
       rp.holdUntil = 0;
@@ -673,5 +695,25 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     applyFrame(app.frames[i]);
   }
 
-  return { currentBook, buildDaily, newGame, nextSnap, act, startCall, replayTheCall, skipAhead, recallPick, wristPick, doSnap, throwTo, pumpEvents, tick, startReplay };
+  return {
+    currentBook,
+    buildDaily,
+    newGame,
+    nextSnap,
+    act,
+    startCall,
+    replayTheCall,
+    skipAhead,
+    recallPick,
+    wristPick,
+    doSnap,
+    throwTo,
+    pumpEvents,
+    tick,
+    startReplay,
+    // Time since the last sim step, as tick returned it.
+    get lead() {
+      return acc;
+    },
+  };
 }
