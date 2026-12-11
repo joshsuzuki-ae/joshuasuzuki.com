@@ -261,6 +261,15 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.ok(!src["main.js"].includes("_replayBallAir"), "the tape's phase comes from the flow");
   assert.match(src["main.js"], /if \(app\.runFilm\) return flow\.skipFilm\(\);/, "while a give's run plays, the main press skips it");
   assert.match(src["main.js"], /"Skip the run"/);
+  // The grade is the engine's: the play grade on the dots and the lower third, the day grade and its ceiling on the end screen, and no score of first person's own.
+  assert.match(src["main.js"], /mark\(sn\.grade\.play\)/);
+  assert.match(src["main.js"], /playText\(g\.play\)/);
+  assert.match(src["main.js"], /gameGrade\(g\)/);
+  assert.match(src["main.js"], /dayCeiling\(/);
+  assert.ok(!/grade\.total|\.score\b|grade\.parts/.test(src["main.js"]), "nothing left of the 200-point score");
+  // A snap pressed during a called motion is armed, as in the main game.
+  assert.match(src["main.js"], /snapArmed\(s\)/);
+  assert.match(src["main.js"], /"Snap armed: after the motion"/);
   // The facemask is an SVG, which has no `hidden` property: it goes by class.
   assert.ok(!/helmetEl\.hidden/.test(src["main.js"]) && /\.fp-helmet\.off/.test(fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8")), "the film camera drops the facemask");
 });
