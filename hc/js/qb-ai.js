@@ -24,17 +24,17 @@ const THINK = 0.1; // seconds between looks at the picture
 const OPEN_ENOUGH = 0.55; // how open a read has to look for him to throw it on time
 const LAYER = 9; // yards downfield where a touch throw over the underneath coverage is an option
 const DEEP = 20; // yards downfield where a throw counts as a deep ball
-const DEEP_BAR = 0.3; // a deep ball has to look clearly open
+const DEEP_BAR = 0.45; // a deep ball has to look clearly open
 const LOOK_TIME = 0.4; // seconds a read gets before he comes off it
 const QUICK_T = 0.85; // the earliest a quick route is thrown, in seconds after the snap
 const LATE_FLOOR = 0.35; // the window he'll take once the progression is done
-const LATE_DEEP = 0.3; // how much more open a late deep ball has to look
+const LATE_DEEP = 0.6; // how much more open a late deep ball has to look
 const GIVE_UP = 1.8; // seconds past his last hitch before he throws it away
 const AWAY = 0.02; // base chance he throws it away instead of taking the sack
 const BLIND = 0.35; // how often he misses the defender sitting in the lane
 const ERR = 0.4; // how far off his picture of a window can be, at no processing at all
 const PLACEMENT_SHORT = 0.25; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
-const PLACEMENT = 0.8; // the same at 16 yards and beyond
+const PLACEMENT = 1.0; // the same at 16 yards and beyond
 const FAR = 18; // yards in the air where his placement starts to go
 const BOOT_RUN = 0.45; // seconds: an unblocked rusher this close on the boot and he runs for it
 const BOOT_HURRIED = 0.3; // seconds: this close and he has to get rid of it
@@ -153,7 +153,7 @@ function onTime(ai, state, r) {
     const n = route.pts.length;
     const corner = n >= 2 ? route.pts[n - 2] : null;
     const past = corner ? Math.hypot(r.x - corner.x, r.y - corner.y) : 9;
-    return route.idx >= n - 1 && past >= 2 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 4;
+    return route.idx >= n - 1 && past >= 1 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 4;
   }
   if (route.check || route.pts.length < 2) return true;
   if (FROM_THE_SNAP.has(route.key)) return route.idx >= 1 && state.t >= QUICK_T;
@@ -241,8 +241,8 @@ function bar(ai, state, view, { last, alert }) {
 }
 
 // Seconds until the nearest rusher nobody is blocking gets to the
-// quarterback. On the boot that is the man who matters: the engine's
-// pressure meter also counts a blocked lineman he rolls past.
+// quarterback, at the rusher's own speed. On the boot that is the read he
+// plays by: he is rolling away from everyone else.
 function freeRusher(state) {
   let best = 9;
   for (const r of state.rushers) {
@@ -278,7 +278,7 @@ function throwIt(ai, state, view, why) {
   // more the farther it goes (a screen is a toss). The long ball is the
   // hardest one to place.
   const far = view.dist || 0;
-  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.24 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.012;
+  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.19 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.008;
   const offset = sd > 0 ? { x: ai.rng.gauss(0, sd), y: ai.rng.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
@@ -302,8 +302,8 @@ export function qbStep(ai, state) {
   const reads = state.reads;
   const byId = state.byId;
   const p = ai.profile;
-  // On the boot the end he left unblocked is right behind him by design: he
-  // only feels him once he's about to be hit, or once he has held it too long.
+  // On the boot the end he left unblocked trails him by design. He feels
+  // him only when an unblocked rusher is about to get there.
   const threat = state.drop.boot ? freeRusher(state) : 9;
   const booting = state.drop.boot && threat > BOOT_HURRIED && state.pressure.ttc > 0.15;
   const pressure = booting && state.pressure.level === "hurried" ? "muddy" : state.pressure.level;
@@ -340,13 +340,11 @@ export function qbStep(ai, state) {
 
   // The boot: out of the fake he rolls high and slow, and runs from the end
   // if the end didn't bite.
-  // The boot: the engine rolls him out behind the fake. Just before that
-  // drop ends he keeps the roll going himself, flat and unhurried, so the
-  // routes stay on (the engine's own roll turns into a scramble drill), and
-  // he runs for it earlier if the end didn't bite.
+  // The boot: the engine rolls him out behind the fake, high and slow. He
+  // only takes over to run for it when the end didn't bite.
   if (state.drop.boot && !state.scramble && !ai.plant && state.t > state.drop.fake + 0.1) {
-    const run = threat < BOOT_RUN;
-    if (state.qbSet || run || state.t >= state.drop.setTime - 0.2) command(state, { type: "move", x: state.bootSide, y: 0, sprint: run });
+    if (threat < BOOT_RUN) command(state, { type: "move", x: state.bootSide, y: 0, sprint: true });
+    else if (state.moveInput && (state.moveInput.x || state.moveInput.y)) command(state, { type: "move", x: 0, y: 0 });
   }
 
   if (state.drop.boot && state.t < state.drop.fake + 0.5 && state.pressure.ttc > 0.25) return;

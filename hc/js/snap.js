@@ -212,20 +212,14 @@ function cutCrossers(state) {
 // quarterback who hits every crosser in stride would live on it.
 const RALLY = 1.08;
 const DEEP_RALLY = 1.16; // a catch 12 yards and more downfield: the deep defenders have the angle
-// A screen is caught standing still with the whole defense turning to it:
-// they close faster still, and the man with the ball takes a beat to get going.
-const SCREEN_RALLY = 1.2;
-const SCREEN_GATHER = 0.85;
 function afterCatch(play) {
   const s = play.state;
   play.rallied = true;
   const c = s.byId[s.carrier];
   if (!c || c.side !== "O") return;
-  const screen = !!s.screen;
   const deep = c.y - s.los >= 12;
-  for (const d of s.defense) d.attrs.speed *= screen ? SCREEN_RALLY : deep ? DEEP_RALLY : RALLY;
+  for (const d of s.defense) d.attrs.speed *= deep ? DEEP_RALLY : RALLY;
   c.attrs.agility *= 0.5;
-  if (screen) c.attrs.speed *= SCREEN_GATHER;
 }
 
 // The whistle. A handoff (a called run or an RPO give) is settled by HC1's
