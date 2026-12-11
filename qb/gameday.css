@@ -501,6 +501,12 @@ html[data-look="gameday"] .btn.primary.on kbd {
   display: none;
 }
 
+/* It can't be pressed, but it is telling him something: not dimmed like the
+   other buttons that are switched off. */
+html[data-look="gameday"] .btn.primary.on[disabled] {
+  opacity: 1;
+}
+
 html[data-look="gameday"] .tools {
   width: auto;
   gap: 6px;
