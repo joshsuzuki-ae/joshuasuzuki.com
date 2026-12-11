@@ -25,22 +25,22 @@ const OPEN_ENOUGH = 0.7; // how open a read has to look for him to throw it on t
 const LAYER = 9; // yards downfield where, on the boot, he puts touch on the ball
 const DEEP = 20; // yards downfield where a throw counts as a deep ball
 const INTERMEDIATE = 13; // yards downfield past which a window has to look more open the deeper it is
-const DEEP_BAR = 0.55; // how much more open a deep ball has to look
+const DEEP_BAR = 0.43; // how much more open a deep ball has to look
 const LOOK_TIME = 0.4; // seconds a read gets before he comes off it
 const LATE_FLOOR = 0.55; // the window he'll take once the progression is done
-const LATE_DEEP = 0.5; // how much more open a late deep ball has to look
+const LATE_DEEP = 0.65; // how much more open a late deep ball has to look
 const GIVE_UP = 1.8; // seconds past his last hitch before he throws it away
 const UNDER = 0.4; // how much more open a man looks on a throw of 4 yards or less when only his separation is tight (none by 8 yards)
-const SHOT_SHARE = 0.5; // on a max-protect shot, the share of the deep-ball premium a window still has to clear
-const ON_TIME = 0.2; // seconds past his last hitch from which, on a call with men kept in or everyone out, he gets rid of it when he feels the pocket going
-const CLOCK_TTC = 0.55; // seconds from a free rusher reaching him at which, on such a call, he calls the pocket gone
-const CLOCK_AWAY = 0.5; // on such a call, how often he throws it away when the rush gets home after his last hitch
+const SHOT_SHARE = 0.6; // on a call with men kept in to protect, the share of the deep-ball premium a window still has to clear
+const ON_TIME = 0.2; // seconds past his last hitch from which, on a call with men kept in or everyone out, he gets rid of it once a loose rusher is closing
 const HOLD = 4.3; // seconds after the snap he won't hold it past, whatever the drop (a long fake leaves less time after it)
-const AWAY = 0.02; // base chance he throws it away instead of taking the sack
+const FEEL = 1.2; // seconds from a loose, closing rusher inside which he may not get the ball out
+const HOME = 0.6; // seconds from that rusher at which a starter never does
+const HELD_MARGIN = 0.3; // seconds past that rusher's arrival before he can try again, if the rusher was slowed
 const BLIND = 0.8; // how often he misses the defender sitting in the lane
 const ERR = 0.8; // how far off his picture of a window can be, at no processing at all
-const PLACEMENT_SHORT = 0.25; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
-const PLACEMENT = 0.55; // the same at 16 yards and beyond
+const PLACEMENT_SHORT = 0.4; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
+const PLACEMENT = 0.95; // the same at 16 yards and beyond
 const FAR = 18; // yards in the air where his placement starts to go
 const BOOT_RUN = 0.45; // seconds: an unblocked rusher this close on the boot and he runs for it
 const BOOT_HURRIED = 0.3; // seconds: this close and he has to get rid of it
@@ -52,12 +52,12 @@ const HOT_BAR = 0.4; // the hot throw against a free rusher goes unless his man 
 const RPO_BAR = 0.5; // the RPO's throw behind the conflict defender
 const HURRIED_BAR = 0.5; // with the rush on him he takes less
 const FORCE_BAR = 0.2; // and, some snaps, almost anything
-const TRICK_BAR = 0.5; // a trick play is called to take the shot
-const SCREEN_BAR = 0.1; // a screen is thrown unless the window looks this bad (a defender sitting on it)
+const TRICK_BAR = 0.6; // a trick play is called to take the shot
+const SCREEN_BAR = 0; // a screen is thrown unless the window looks this bad (a defender sitting on it)
 const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 
 export function createQb(rng, profile = QB_PROFILE) {
-  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), ready: new Map(), spent: new Set(), hot: null, rpo: null, bail: null, threw: null, log: [] };
+  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), hot: null, rpo: null, force: null, nerve: null, heldUntil: null, threw: null, log: [] };
 }
 
 function note(ai, state, kind, extra = {}) {
@@ -149,17 +149,16 @@ function look(ai, state, r, { glance = false } = {}) {
   return view;
 }
 
-// The coach kept the back in to throw it downfield (max protect on a dropback): there is no checkdown to
-// come back to, so the shot is what he is there to take.
-function shotCall(state) {
-  return state.setup.protection === "max";
+// The call keeps a back, a tight end or a receiver in to block (max protect, or a play-action protection):
+// fewer men are out, and the ones who are out are what he is there to throw.
+function keptIn(state) {
+  return state.offense.some((p) => p.routeKey === "block" && p.pos !== "OL");
 }
 
-// A call that leaves him no time to wait: the coach kept a back or a tight end in to block (max protect, or
-// a play-action protection), so fewer men are out and nobody is coming open late; or sent all five out
+// A call that leaves him no time to wait: men kept in, so nobody is coming open late; or all five out
 // (scat), so nobody picks up a sixth rusher.
 function thinCall(state) {
-  return state.setup.protection === "scat" || state.offense.some((p) => p.routeKey === "block" && p.pos !== "OL");
+  return state.setup.protection === "scat" || keptIn(state);
 }
 
 // The bar a window has to clear for him to throw it.
@@ -171,7 +170,7 @@ function bar(ai, state, view, { last, alert }) {
   if (CONCEPTS[state.concept].family === "screen") return SCREEN_BAR;
   let b = OPEN_ENOUGH + (0.5 - ai.profile.aggression) * 0.3;
   // The farther downfield, the more open it has to look.
-  b += DEEP_BAR * (shotCall(state) ? SHOT_SHARE : 1) * clamp((view.depth - INTERMEDIATE) / (DEEP - INTERMEDIATE), 0, 1);
+  b += DEEP_BAR * (keptIn(state) ? SHOT_SHARE : 1) * clamp((view.depth - INTERMEDIATE) / (DEEP - INTERMEDIATE), 0, 1);
   if (alert) b += 0.08;
   // The checkdown is where the ball goes when nothing else was there.
   if (last && view.depth < 8) b -= 0.22;
@@ -206,7 +205,43 @@ function isTrick(state) {
   return !!state.hc && state.hc.play.type === "trick";
 }
 
+// Seconds until the nearest rusher who is loose (never blocked, or off his block) gets to him at the speed
+// he is closing right now. A loose rusher a spare blocker is chipping isn't closing, so he doesn't count
+// until he is: that is the time max protect buys.
+function rushClock(state) {
+  const qb = state.qb;
+  let best = 9;
+  for (const r of state.rushers) {
+    if (!r.rush || r.rush.phase !== "free") continue;
+    const dx = qb.x - r.x;
+    const dy = qb.y - r.y;
+    const d = Math.hypot(dx, dy) || 1e-6;
+    const closing = ((r.vx - qb.vx) * dx + (r.vy - qb.vy) * dy) / d;
+    if (closing > 1) best = Math.min(best, d / closing);
+  }
+  return best;
+}
+
+// With a rusher bearing down he doesn't always get it out. When he goes to throw (or to throw it away)
+// with a loose rusher closing inside FEEL seconds, some snaps he holds it for as long as that rusher needs
+// to get there. If the rusher does, it is a sack; if a blocker slows him, the ball comes out late. The
+// chance rises in a straight line from nothing at FEEL to certain at HOME for a starter (less with more
+// poise). One roll a snap, the same rule on every dropback, so sacks follow the pressure a call's
+// protection lets through. (A screen and a boot leave a rusher free on purpose: they are thrown over him or
+// run from him.)
+function heldUp(ai, state) {
+  if (ai.heldUntil != null || CONCEPTS[state.concept].family === "screen" || state.drop.boot) return false;
+  const clock = rushClock(state);
+  if (clock >= FEEL) return false;
+  if (ai.nerve == null) ai.nerve = ai.rng.next();
+  if (ai.nerve >= clamp((FEEL - clock) / (FEEL - HOME), 0, 1) * (1.72 - ai.profile.poise)) return false;
+  ai.heldUntil = state.t + clock + HELD_MARGIN;
+  note(ai, state, "heldUp", { clock });
+  return true;
+}
+
 function throwIt(ai, state, view, why) {
+  if (heldUp(ai, state)) return false;
   // On the boot he plants his feet for a throw downfield, unless the end is
   // on him; the flat he throws on the move.
   if (state.drop.boot && !state.scramble && state.pressure.level !== "hurried" && state.platform !== "set") {
@@ -221,7 +256,7 @@ function throwIt(ai, state, view, why) {
   // more the farther it goes (a screen is a toss). The long ball is the
   // hardest one to place.
   const far = view.dist || 0;
-  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.19 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.008;
+  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.155 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.008;
   const offset = sd > 0 ? { x: ai.rng.gauss(0, sd), y: ai.rng.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
@@ -230,6 +265,7 @@ function throwIt(ai, state, view, why) {
 }
 
 function throwAway(ai, state, why) {
+  if (heldUp(ai, state)) return false;
   if (!command(state, { type: "throwAway" })) return false;
   ai.threw = { id: null, why, t: state.t, pressure: state.pressure.level };
   note(ai, state, "throwAway", { why });
@@ -239,6 +275,7 @@ function throwAway(ai, state, why) {
 // Called once per engine tick while the play is live.
 export function qbStep(ai, state) {
   if (state.phase !== "live" || state.ball.state !== "held" || state.throwQueue || state.qbDown) return;
+  if (ai.heldUntil != null && state.t < ai.heldUntil) return;
   if (state.t < ai.nextThink) return;
   ai.nextThink = state.t + THINK;
   if (state.t < earliestRelease(state) || state.blind || state.noPass) return;
@@ -357,47 +394,34 @@ export function qbStep(ai, state) {
       if (view.open >= SCREEN_BAR) return void throwIt(ai, state, view, "underPressure");
     }
   }
-  if (pressure === "hurried" || out) {
-    if (!ai.bail) ai.bail = { away: ai.rng.chance(AWAY + 0.35 * p.poise), force: ai.rng.chance(0.2 + 0.4 * p.aggression), clock: ai.rng.chance(CLOCK_AWAY) };
+  // On a call that leaves him no time to wait (men kept in, or everyone out), once he is past his last
+  // hitch he doesn't stand there with a loose rusher closing: he takes what is there or gets rid of it.
+  // (While the pocket holds, on a fake the defense bought, he keeps looking.)
+  const onTheClock = !screen && thinCall(state) && pressure !== "hurried" && state.t > state.lastBeat + ON_TIME && rushClock(state) < FEEL;
+  if (pressure === "hurried" || out || onTheClock) {
+    if (ai.force == null) ai.force = ai.rng.chance(0.2 + 0.4 * p.aggression);
     let best = null;
     let dump = null;
-    // Whether every man out has had his look.
-    let looked = true;
     for (const rd of reads) {
       const r = byId[rd.id];
-      if (!r || r.status === "blocking") continue;
-      if (!onTime(state, r)) {
-        looked = false;
-        continue;
-      }
-      // (When each man first came on time out here: his own clock, apart from the progression's.)
-      if (!ai.ready.has(r.id)) ai.ready.set(r.id, state.t);
+      if (!r || r.status === "blocking" || !onTime(state, r)) continue;
       const view = look(ai, state, r, { glance: r.id !== eyeId });
       // A late heave downfield has to be wide open; underneath he'll take less.
-      const worth = isTrick(state) ? view.open : view.open - LATE_DEEP * (shotCall(state) ? SHOT_SHARE : 1) * clamp((view.depth - 10) / (DEEP - 10), 0, 1);
+      const worth = isTrick(state) ? view.open : view.open - LATE_DEEP * (keptIn(state) ? SHOT_SHARE : 1) * clamp((view.depth - 10) / (DEEP - 10), 0, 1);
       // With time, the checkdown waits its turn: it is always the most open man, and the last one he wants.
       if (pressure !== "hurried" && r.route && r.route.check) dump = { ...view, worth };
       else if (!best || worth > best.worth) best = { ...view, worth };
-      if (state.t - Math.min(ai.ready.get(r.id), ai.since.get(r.id) ?? Infinity) < LOOK_TIME) looked = false;
     }
     // The longer he holds it, the tighter the window he'll try.
     const held = clamp((state.t - state.lastBeat - 0.5) / 1.2, 0, 1);
-    // On a call with men kept in, or everyone out, nobody is coming open late: once his reads have had
-    // their look, he plays the pocket starting to go as the rush being on him. (While it holds, on a fake
-    // the defense bought, he keeps looking.)
-    const onTheClock = thinCall(state) && !isTrick(state) && looked && state.t > state.lastBeat + ON_TIME && pressure !== "hurried" && state.pressure.ttc < CLOCK_TTC;
     const rushed = pressure === "hurried" || onTheClock;
-    const floor = screen ? SCREEN_BAR : rushed ? (ai.bail.force ? FORCE_BAR : HURRIED_BAR) : LATE_FLOOR - 0.2 * held * (0.5 + p.aggression);
+    const floor = screen ? SCREEN_BAR : rushed ? (ai.force ? FORCE_BAR : HURRIED_BAR) : LATE_FLOOR - 0.2 * held * (0.5 + p.aggression);
     if (!best || best.worth < floor) best = dump;
     if (best && best.worth >= floor) return void throwIt(ai, state, best, rushed ? "underPressure" : "late");
     // A screen that's covered goes in the dirt: he was never going to hold it.
     if (screen && (pressure === "hurried" || state.t > state.beats[0] + 1.2)) return void throwAway(ai, state, "screenCovered");
-    // On the clock with nobody to take, underneath or downfield: he throws it away.
-    if (onTheClock) return void throwAway(ai, state, "nothingThere");
-    // Nothing there: with the rush on him he gets rid of it if he has the
-    // poise; with time he gives it a little longer first.
-    // (On such a call, a trick play included, with the rush on him past his last hitch he knows nobody else
-    // is coming open: half the time he gets rid of it whatever his poise.)
-    if (pressure === "hurried" ? ai.bail.away || (ai.bail.clock && thinCall(state) && state.t > state.lastBeat) : state.t > Math.min(state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP), Math.max(HOLD, state.lastBeat + 0.6))) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
+    // Nothing there. With the rush on him, or on the clock, he goes to throw it away (whether he gets it
+    // out is the rush's say: heldUp); with time he gives it a little longer first.
+    if (rushed || state.t > Math.min(state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP), Math.max(HOLD, state.lastBeat + 0.6))) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
   }
 }
