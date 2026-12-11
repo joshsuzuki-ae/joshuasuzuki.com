@@ -33,10 +33,6 @@ export function bucketOf(down, togo) {
   return togo <= 2 ? "4S" : "4L";
 }
 
-export function bucketLabel(key) {
-  return BUCKETS[key].label;
-}
-
 export function createCoordinator(rng) {
   return { rng, log: [], heat: { deep: 0, blitz: 0, cool: 0 }, lastPersonnel: null };
 }

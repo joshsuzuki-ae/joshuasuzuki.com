@@ -1,5 +1,5 @@
 import { CENTER_X, GOAL_OPP } from "../../qb/js/sim/field.js";
-import { FORMATIONS, CONCEPTS } from "../../qb/js/sim/offense.js";
+import { FORMATIONS } from "../../qb/js/sim/offense.js";
 import { normalizeCall, playAllowed, motionAllowed, tagOptions } from "./call.js";
 import { formationWord } from "./install.js";
 
@@ -120,7 +120,3 @@ export function quickCalls(install, section, sit) {
   return out;
 }
 
-export function playNote(play) {
-  const c = CONCEPTS[play.concept];
-  return play.type === "run" ? "" : `Beats ${c.beats}.`;
-}

@@ -191,10 +191,6 @@ export function normalizeCall(call) {
   return c;
 }
 
-export function defaultCall(bookId) {
-  return normalizeCall({ book: bookId });
-}
-
 const PROTECTION_WORDS = {
   numbered: { r: "18", l: "19" },
   westCoast: { r: "Ram", l: "Lion", counted: true },

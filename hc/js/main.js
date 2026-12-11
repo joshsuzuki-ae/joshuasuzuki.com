@@ -174,7 +174,7 @@ function openSheet(first = false) {
   app.play = null;
   app.film = null;
   els.result.hidden = true;
-  els.radio.hidden = true;
+  endRadio();
   els.skip.hidden = true;
   els.stage.classList.remove("live");
   refreshSheet();
@@ -373,12 +373,16 @@ function send() {
   els.radio.hidden = false;
 }
 
+// The offense is at the line as the call's last words come in.
 function toLine() {
   app.phase = "play";
+  audio.setSituation({ phase: "line" });
+  app.cadence = app.radio ? Math.max(0.25, app.radio.duration - app.radio.t + 0.1) : 0.25;
+}
+
+function endRadio() {
   app.radio = null;
   els.radio.hidden = true;
-  audio.setSituation({ phase: "line" });
-  app.cadence = 0.25;
 }
 
 // Sounds for what just happened on the field.
@@ -400,6 +404,7 @@ function fieldSounds() {
 // The whistle: a handoff or a screen is filmed out by HC1's own model.
 function whistle() {
   app.cadence = null;
+  if (app.radio) endRadio();
   const play = app.play;
   const r = play.result;
   const s = play.state;
@@ -574,10 +579,13 @@ function syncSound() {
 
 // ---------------------------------------------------------------- input
 
+// The next column over that has a choice to make; stops at the ends.
 function moveFocus(step) {
-  for (let i = 0; i < COLS.length; i++) {
-    app.focus = (app.focus + step + COLS.length) % COLS.length;
-    if (columnOptions(COLS[app.focus]).some((o) => !o.disabled)) break;
+  for (let i = app.focus + step; i >= 0 && i < COLS.length; i += step) {
+    if (columnOptions(COLS[i]).some((o) => !o.disabled)) {
+      app.focus = i;
+      break;
+    }
   }
   refreshSheet();
 }
@@ -595,8 +603,11 @@ function moveOption(step) {
 function skipAhead() {
   if (app.phase === "radio") {
     if (audio.calling) audio.cutRadio();
+    endRadio();
     toLine();
   } else if (app.phase === "play") {
+    if (audio.calling) audio.cutRadio();
+    endRadio();
     for (let i = 0; i < 4000 && !app.play.tick(); i++);
     fieldSounds();
     whistle();
@@ -717,18 +728,21 @@ function sheetGoal(state) {
 let last = performance.now();
 let acc = 0;
 let snapCam = true;
+let overlayFrames = 0;
 function frame(now) {
   const dtReal = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (!document.hidden) adaptQuality(dtReal * 1000);
-  if (app.phase === "radio" && app.radio) {
+  if (app.radio) {
     const r = app.radio;
     r.t += dtReal;
     const said = Math.ceil((r.t / r.duration) * r.words.length);
     for (let i = 0; i < r.words.length; i++) r.words[i].classList.toggle("said", i < said);
-    app.grader.step();
-    if (r.t >= r.duration + 0.15) toLine();
-  } else if (app.phase === "play") {
+    if (app.phase === "radio" && r.t >= r.duration - 0.9) toLine();
+    if (r.t >= r.duration + 0.2) endRadio();
+  }
+  if (app.phase === "radio") app.grader.step();
+  else if (app.phase === "play") {
     if (app.cadence !== null && (app.cadence -= dtReal) <= 0) {
       app.cadence = null;
       audio.qb.hut({ first: true });
@@ -760,6 +774,9 @@ function frame(now) {
   }
   const live = app.play && app.phase !== "sheet";
   const state = live ? app.play.state : app.preview;
+  // Behind an overlay the picture holds still: paint it a few times, then rest.
+  overlayFrames = els.overlay.hidden ? 0 : overlayFrames + 1;
+  if (overlayFrames > 20) return void requestAnimationFrame(frame);
   if (state && app.theme) {
     const goal = live ? cameraGoal(app.cam, state, app.W / app.H) : sheetGoal(state);
     easeCamera(app.cam, goal, dtReal, snapCam);

@@ -88,16 +88,6 @@ export function rollRun(rng, outlook, los) {
 }
 
 // The run's expected yards and how often it "succeeds" for the situation.
-export function runOdds(rng, outlook, sit, need, n = 200) {
-  let sum = 0;
-  let ok = 0;
-  for (let i = 0; i < n; i++) {
-    const r = rollRun(rng, outlook, sit.los);
-    sum += r.yards;
-    if (r.yards >= need || r.td) ok += 1;
-  }
-  return { yards: sum / n, success: ok / n };
-}
 
 // Screens: the engine runs the throw and the catch; what the back or
 // receiver gets behind his blockers is decided here, like a run.

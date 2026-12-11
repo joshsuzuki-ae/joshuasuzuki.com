@@ -167,8 +167,4 @@ export function isDropback(play) {
   return play.type === "quick" || play.type === "dropback" || play.type === "pa" || play.type === "trick";
 }
 
-export function conceptOf(play) {
-  return CONCEPTS[play.concept];
-}
-
 export { FORMATIONS, CONCEPTS, PLAYBOOKS, PLAYBOOK_ORDER };
