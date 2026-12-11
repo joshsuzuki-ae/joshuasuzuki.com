@@ -1,7 +1,7 @@
 import { CENTER_X, GOAL_OPP } from "../../qb/js/sim/field.js";
-import { FORMATIONS } from "../../qb/js/sim/offense.js";
+import { FORMATIONS, motionAllowed } from "../../qb/js/sim/offense.js";
 import { formationWord } from "../../qb/js/sim/playbooks.js";
-import { normalizeCall, playAllowed, motionAllowed, tagOptions } from "./call.js";
+import { normalizeCall, playAllowed, tagOptions } from "./call.js";
 
 // The play sheet's situational sections, the way a call sheet is laid out,
 // and the ready-made calls in each: one key fills every column.

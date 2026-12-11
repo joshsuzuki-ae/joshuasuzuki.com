@@ -86,32 +86,30 @@ export function cycleSlot(team, formation, label, step = 1) {
   else team.pins[key] = next.id;
 }
 
-// Tired legs: full speed down to 65 energy, then up to 8% slower.
-export function fatigueOf(energy) {
-  return energy >= 65 ? 1 : clamp(1 - ((65 - energy) / 45) * 0.08, 0.9, 1);
-}
-
 // QB1's receivers drop about one open ball in ten, which a player throwing
 // every pass can live with. Over a whole game of someone else's throws it
 // reads as a team that can't catch: these bring drops down to about one in
 // twenty.
 const SURE_HANDS = { WR: 0.03, TE: 0.04, RB: 0.03, FB: 0.06 };
 
-// Put the lineup's traits on the engine's players for this snap.
-export function applyLineup(state, team, lineup) {
+// The lineup as the engine takes it (setup.lineup): each man's traits and
+// how fresh he is, by formation letter.
+export function lineupTraits(team, lineup, formation) {
+  const out = {};
+  for (const slot of FORMATIONS[formation].skill) {
+    const pl = lineup[slot.label];
+    if (!pl) continue;
+    out[slot.label] = { speed: pl.speed, quick: pl.quick || 1, hands: (SURE_HANDS[slot.pos] || 0) + pl.hands, block: pl.block, energy: team.energy[pl.id], num: pl.num };
+  }
+  return out;
+}
+
+// HC1's own notes on the engine's players: who he is, for the run model and the card.
+export function noteLineup(state, team, lineup) {
   for (const p of state.offense) {
     const pl = lineup[p.label];
     if (!pl || p.pos === "OL" || p.pos === "QB") continue;
-    const e = team.energy[pl.id];
-    p.attrs.speed *= pl.speed;
-    if (pl.quick) {
-      p.attrs.accel *= pl.quick;
-      p.attrs.decel *= pl.quick;
-    }
-    p.attrs.hands = clamp(p.attrs.hands + (SURE_HANDS[p.pos] || 0) + pl.hands - (e < TIRED ? 0.03 : 0), 0.2, 0.97);
-    p.fatigue = fatigueOf(e);
-    p.num = pl.num;
-    p.hc = { id: pl.id, tag: pl.tag, name: pl.name, block: pl.block, run: pl.run || 1, power: !!pl.power, energy: e };
+    p.hc = { id: pl.id, tag: pl.tag, name: pl.name, block: pl.block, run: pl.run || 1, power: !!pl.power, energy: team.energy[pl.id] };
   }
 }
 
