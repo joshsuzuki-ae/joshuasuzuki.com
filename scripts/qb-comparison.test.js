@@ -1181,8 +1181,10 @@ test("the game's hooks: each snap is noted, the Daily is added once, replays don
 
 test("the summary screen is wired to the comparison", () => {
   const main = fs.readFileSync(path.join(QB, "js", "main.js"), "utf8");
-  assert.match(main, /tendencies\.observe\(entry, app\.state\)/, "each recorded snap is observed");
-  assert.match(main, /tendencies\.finishDaily\(app\.game\)/, "a finished Daily joins the profile");
+  const flow = fs.readFileSync(path.join(QB, "js", "app", "snap-flow.js"), "utf8");
+  assert.match(main, /createSnapFlow\(\{[^}]*tendencies/, "the game's snap flow gets the tendencies");
+  assert.match(flow, /tendencies\.observe\(entry, app\.state\)/, "each recorded snap is observed");
+  assert.match(flow, /tendencies\.finishDaily\(app\.game\)/, "a finished Daily joins the profile");
   assert.match(main, /comparisonSection\(comp\)/, "the summary shows the comparison");
   assert.match(main, /comp\.share/, "the share text carries the comparison");
   const ui = fs.readFileSync(path.join(QB, "js", "ui", "comparison.js"), "utf8");

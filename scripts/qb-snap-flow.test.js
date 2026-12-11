@@ -1,0 +1,153 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createSnapFlow, mark, checkdownBack } from "../qb/js/app/snap-flow.js";
+import { createGameEvents, EV } from "../qb/js/app/game-events.js";
+import { createGame } from "../qb/js/sim/game.js";
+import { DT } from "../qb/js/sim/engine.js";
+
+// The snap flow runs a whole Daily with no DOM: the page's part is the ui
+// hooks, stubbed here to record what they were asked to show.
+function harness(prefs = {}) {
+  const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0 };
+  const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  const events = createGameEvents();
+  const oracle = {
+    daily: async (knobs, options) => {
+      const g = createGame("daily", knobs, options);
+      return { scenarios: g.scenarios, weather: g.weather };
+    },
+    analyze: async () => null,
+  };
+  const tendencies = { observe() {}, finishDaily() {} };
+  let saves = 0;
+  const flow = createSnapFlow({
+    app,
+    events,
+    oracle,
+    prefs,
+    savePrefs: () => saves++,
+    tendencies,
+    dateKey: "2026-12-10",
+    ui: {
+      refresh() {},
+      closeMenu() {},
+      loading: () => seen.loading++,
+      gameReady: () => seen.gameReady++,
+      summary: () => seen.summary++,
+      snapStarting() {},
+      snapStarted() {},
+      bark: (t) => seen.barks.push(t),
+      banner: (t) => seen.banners.push(t),
+      shake() {},
+      cheer() {},
+      lowerThird: () => seen.lowerThirds++,
+      dots: () => seen.dots++,
+      replayStarted() {},
+      tape: (beat) => seen.tape.push(beat && beat.title),
+      radio: {
+        call: (f) => seen.radio.push(["call", f.script.lines.length]),
+        relay: (f) => seen.radio.push(["relay", f.relay.lines.length]),
+        said: (n) => (seen.said = Math.max(seen.said, n)),
+        cut: () => seen.cut++,
+        hide: () => seen.radio.push(["hide"]),
+      },
+    },
+  });
+  return { app, events, flow, seen, saves: () => saves };
+}
+
+// Plays the current snap to the whistle: snap at the line, throw to the
+// first read once the ball can come out.
+function playSnap({ app, flow }, now) {
+  for (let i = 0; i < 60 * 60; i++) {
+    const s = app.state;
+    now.t += 1000 / 60;
+    flow.tick(1 / 60, now.t);
+    flow.pumpEvents();
+    if (s.phase === "presnap" && app.flow && app.flow.stage === "line") flow.doSnap();
+    else if (app.huddle) flow.skipAhead();
+    if (s.phase === "live" && s.ball.state === "held" && s.t > 1) flow.throwTo(s.reads[0].id);
+    if (app.recorded && s.phase === "dead") return s;
+  }
+  throw new Error("the snap never ended");
+}
+
+test("snap flow: a whole Daily with no DOM, from the call to the summary", async () => {
+  const h = harness({ playbook: "shanahan" });
+  const { app, flow, events, seen } = h;
+  await flow.newGame();
+  assert.equal(seen.gameReady, 1);
+  assert.equal(seen.loading, 1, "the first Daily of a day is built, then cached");
+  const now = { t: 0 };
+  let snaps = 0;
+  for (let guard = 0; guard < 12 && !app.game.over; guard++) {
+    const s = playSnap(h, now);
+    if (s.result.kind === "delay") {
+      await new Promise((r) => setTimeout(r, 1300));
+      continue;
+    }
+    snaps++;
+    assert.ok(app.lastEntry, "each snap is recorded");
+    if (!app.game.over) flow.nextSnap();
+  }
+  assert.equal(snaps, 5);
+  flow.nextSnap();
+  assert.equal(seen.summary, 1, "after the fifth snap, the next one is the summary");
+  assert.equal(h.saves(), 5, "the Daily is saved after every snap");
+  assert.equal(h.app.game.snaps.length, 5);
+  assert.ok(seen.radio.some(([k]) => k === "call"), "the call was shown");
+  assert.ok(seen.said > 0, "words of the call were marked as said");
+  assert.equal(seen.lowerThirds, 5);
+  const names = new Set(events.log.map((e) => e.name));
+  for (const ev of [EV.DOWN_START, EV.CALL_START, EV.AT_LINE, EV.SNAP, EV.THROW, EV.WHISTLE, EV.RESULT]) assert.ok(names.has(ev), `emitted ${ev}`);
+});
+
+test("snap flow: a cached Daily starts without building, and the teach tape replays the frames", async () => {
+  const h = harness({ playbook: "mcvay" });
+  const { app, flow, seen } = h;
+  await flow.buildDaily("2026-12-10", "mcvay");
+  await flow.newGame();
+  assert.equal(seen.loading, 0);
+  const s = playSnap(h, { t: 0 });
+  assert.ok(app.frames.length > 30, "frames were recorded after the snap");
+  const final = { x: s.qb.x, y: s.qb.y };
+  flow.startReplay();
+  assert.ok(app.replay, "the tape started");
+  assert.equal(seen.barks.at(-1), "Teach tape: half speed");
+  for (let i = 0; i < 60 * 120 && app.replay; i++) {
+    flow.tick(1 / 60, 0);
+    if (app.replay && app.replay.holdUntil) app.replay.holdUntil = 1;
+  }
+  assert.equal(app.replay, null, "the tape ran to the end");
+  assert.equal(seen.tape[0], "Pre-snap");
+  assert.equal(seen.tape.at(-1), null, "its caption is hidden at the end");
+  assert.ok(Math.abs(s.qb.x - final.x) < 1e-3 && Math.abs(s.qb.y - final.y) < 1e-3, "the field is left on the final frame");
+});
+
+test("snap flow: the snap press skips the call in the huddle and huts at the line", async () => {
+  const h = harness({ playbook: "reid" });
+  const { app, flow, events } = h;
+  await flow.newGame();
+  const s = app.state;
+  const now = { t: 0 };
+  while (app.flow.stage !== "line") {
+    if (app.huddle) flow.doSnap();
+    now.t += 1000 / 60;
+    flow.tick(1 / 60, now.t);
+  }
+  assert.equal(app.huddle, false);
+  assert.equal(s.phase, "presnap");
+  for (let i = 0; i < 3 && s.phase === "presnap"; i++) flow.doSnap();
+  assert.equal(s.phase, "live", "the ball comes on the count");
+  assert.ok(events.log.some((e) => e.name === EV.HUT), "a hut was called");
+  flow.tick(DT, now.t);
+  flow.pumpEvents();
+  assert.ok(events.log.some((e) => e.name === EV.SNAP), "the engine's snap became a game event");
+});
+
+test("snap flow: marks and the checkdown back", () => {
+  assert.deepEqual([200, 150, 149, 90, 89, 30, 29, -20].map(mark), ["dime", "dime", "ok", "ok", "meh", "meh", "bad", "bad"]);
+  const rb = { pos: "RB", route: { block: false }, status: "route" };
+  assert.equal(checkdownBack({ offense: [{ pos: "WR", route: {} }, rb] }), rb);
+  assert.equal(checkdownBack({ offense: [{ ...rb, status: "blocking" }] }), null);
+});

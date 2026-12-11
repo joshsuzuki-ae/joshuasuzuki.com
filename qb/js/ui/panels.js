@@ -1,5 +1,5 @@
 import { h, kbd } from "./dom.js";
-import { readColor } from "../render/renderer.js";
+import { readColor } from "../render/read-colors.js";
 import { CONCEPTS, DROPS, FORMATIONS } from "../sim/offense.js";
 import { FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { downLabel, describeSpot } from "../sim/field.js";

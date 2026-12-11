@@ -10,8 +10,9 @@ import { drawSky, drawStands, drawHaze, drawStandShadow, drawSidelines, drawWind
 import { assetsFor, prepareTheme } from "./assets.js";
 import { drawFigure, drawShadows, holdPoint } from "./figures.js";
 import { drawPresnapRoutes } from "./route-art.js";
+import { READ_COLORS, readColor } from "./read-colors.js";
 
-export const READ_COLORS = ["#ef5b3a", "#3b82f6", "#16a36f", "#a855f7", "#e0458f", "#d4a017"];
+export { READ_COLORS, readColor };
 const GHOST = { jersey: "#8a97b0", sleeve: "#8a97b0", trim: "#8a97b0", helmet: "#8a97b0", stripe: "#8a97b0", mask: "#8a97b0", pants: "#8a97b0", socks: "#8a97b0", number: "#8a97b0", outline: "#8a97b0" };
 const DEFAULT_THEME = resolveTheme({ playbook: "mccarthy", kickoff: "night" });
 
@@ -153,10 +154,6 @@ function pill(ctx, x, y, text, bg, fg = "#fff", badge, badgeBg, placed) {
   ctx.fillText(text, x + bw / 2, y - h / 2 + 0.5);
 }
 
-export function readColor(n) {
-  return READ_COLORS[(n - 1) % READ_COLORS.length] || "#888";
-}
-
 export { prepareTheme };
 
 // Per-state bookkeeping the picture needs but the sim doesn't keep: when the
@@ -180,7 +177,9 @@ function sceneFor(state, now, replay) {
   return sc;
 }
 
-function whoFalls(state) {
+// Who goes to the ground when the play ends: the ball carrier (or the sacked
+// QB) and the man who brought him down.
+export function whoFalls(state) {
   const r = state.result;
   const out = new Set();
   if (!r || r.oob || r.kind === "incomplete" || r.kind === "int" || (r.kind !== "sack" && r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run")) return out;
