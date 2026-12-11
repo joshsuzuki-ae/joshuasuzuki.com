@@ -6,14 +6,14 @@ person.
 
 | File | Size | What's in it | Source | License |
 |---|---|---|---|---|
-| `coach.mp3` | 717 KB | The coach's radio vocabulary (531 clips: every playbook's personnel, formations, motions and shifts, protections, concepts, tags, kill words and snap counts), plus down and distance, at the normal intensity tier | Synthesized with the xAI Grok text-to-speech API, stock voice Atlas (`scripts/qb-audio/grok_tts.py`), then a radio chain (band-pass 320 Hz to 3.3 kHz, compression, saturation) | Generated audio used under the xAI API terms; no cloned or custom voice |
-| `coach-hot.mp3` | 607 KB | The same 531 clips at the hot tier (third down, red zone, two-minute, hurry-up), loaded after the rest | As `coach.mp3`, read faster and louder | As `coach.mp3` |
-| `qb.mp3` | 424 KB | The QB at the line (84 clips): Mike IDs, Ram/Lion, kill and check calls, dummy calls, hard counts, cadence, huddle breaks, spike, at the normal intensity tier | Synthesized with the xAI Grok text-to-speech API, stock voice Sirius, as a short clipped cadence bark (`scripts/qb-audio/grok_tts.py`), then trimmed tight, leveled and given a light sideline field-mic tone (`build.py` `qb_field`) | Generated audio used under the xAI API terms; no cloned or custom voice |
-| `qb-hot.mp3` | 424 KB | The same 84 lines at the hot tier, plus the hard counts, cadence and huts at the max tier (10 clips), loaded after the rest | As `qb.mp3`, exclaimed and a little faster; the max tier adds `<loud>` | As `qb.mp3` |
-| `relay.mp3` | 905 KB | The QB relaying the coach's call in the huddle (510 clips: the coach's whole vocabulary for all five playbooks, without down and distance), loaded after the first load | Synthesized with the xAI Grok text-to-speech API, stock voice Sirius, quick and firm with no tags, then kept close and dry (`build.py` `qb_huddle`) | Generated audio used under the xAI API terms; no cloned or custom voice |
+| `coach.mp3` | 554 KB | The coach's radio vocabulary (542 clips: every playbook's personnel, formations, motions and shifts, protections, concepts, play names, tags, kill words and snap counts), plus down and distance, at the normal intensity tier | Synthesized with the xAI Grok text-to-speech API, stock voice Atlas (`scripts/qb-audio/grok_tts.py`), then squeezed about 10% with the pitch kept and put on a digital helmet radio (band-pass 320 Hz to 3.3 kHz, compression, light saturation) | Generated audio used under the xAI API terms; no cloned or custom voice |
+| `coach-hot.mp3` | 555 KB | The same 542 clips at the hot tier (third down, red zone, two-minute, hurry-up), loaded after the rest | As `coach.mp3`, read louder with exclamations | As `coach.mp3` |
+| `qb.mp3` | 624 KB | The QB at the line (161 clips): Mike IDs, Ram/Lion, kill words and every playbook's audible codes, hard counts, cadence, huddle breaks, spike, at the normal intensity tier | Synthesized with the xAI Grok text-to-speech API, stock voice Sirius, raised over the crowd (`scripts/qb-audio/grok_tts.py`), then trimmed tight, leveled and put on a close, dry body mic (`build.py` `qb_field`) | Generated audio used under the xAI API terms; no cloned or custom voice |
+| `qb-hot.mp3` | 634 KB | The same lines at the hot tier, plus the hard counts, cadence and huts at the max tier (10 clips), loaded after the rest | As `qb.mp3`, shouted; the max tier adds `<emphasis>` | As `qb.mp3` |
+| `relay.mp3` | 744 KB | The QB relaying the coach's call in the huddle (516 clips: the coach's whole vocabulary for all five playbooks, without down and distance), loaded after the first load | Synthesized with the xAI Grok text-to-speech API, stock voice Sirius, quick and conversational with no tags, then kept close and dry (`build.py` `qb_huddle`) | Generated audio used under the xAI API terms; no cloned or custom voice |
 | `crowd.mp3` | 277 KB | Crowd beds (murmur, roar, DE-FENSE chant; loops) and reactions (touchdown, big play, groan, ooh, boo, applause) | Recordings below, layered with about 400 synthetic fans: Kokoro's 27 English voices yelling "Yeah!", "Woo!", "Let's go!", "Come on!", "Ohh!", "No!", "Boo!" and "Dee-fense!", pitch-varied and placed in a synthetic stadium reverb | CC0, public domain and Apache-2.0 (see below) |
 | `sfx.mp3` | 59 KB | Referee whistle (long, short), shoulder pads (3), sack, line clash, snap, throw, catch, ball bounce, team clap, helmet-radio squelch open/close/cutoff and static | Whistle from the recording below; everything else synthesized from noise and oscillators in `build.py` | CC0 (whistle); synthesized sounds are original to this repo |
-| `manifest.json` | 95 KB | Clip offsets and durations | Generated | Same as the repo |
+| `manifest.json` | 107 KB | Clip offsets and durations | Generated | Same as the repo |
 
 ## Recordings
 
@@ -37,3 +37,5 @@ that isn't CC0 or public domain.
 - The xAI Grok text-to-speech API (billed per character) for the coach and the QB.
 - ffmpeg with libmp3lame (LGPL) to encode; numpy and scipy (BSD) for processing.
 - faster-whisper (MIT), only to check that rendered lines are intelligible.
+
+The voices' delivery was tuned against written descriptions of how a coordinator's radio call, a huddle call and a quarterback at the line sound, and against published speech research (speech in noise). No game, broadcast or mic'd-up audio was downloaded, sampled or used as a voice source.
