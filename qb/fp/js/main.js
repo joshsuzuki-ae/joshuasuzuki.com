@@ -507,6 +507,9 @@ function throwTo(id) {
   if (!s || app.paused || s.phase !== "live" || s.ball.state !== "held" || s.noPass) return false;
   const r = s.byId[id];
   if (!r) return false;
+  // Every throw goes through the sim's queue, mouse look included, so a
+  // press before he can release is held, not dropped.
+  s.auto = !!s.setup.auto;
   const ok = command(s, { type: "throw", id, throwType: autoThrowType(s, r) });
   if (ok) refreshAll();
   return ok;
