@@ -2891,3 +2891,26 @@ test("runs: the shape of the yards (NFL 2024: 10+ on 10.7% of carries, 20+ on 2.
   assert.ok(twenty / n > 0.015 && twenty / n < 0.04, `20+ on ${((100 * twenty) / n).toFixed(1)}%`);
   assert.ok(yards / n > 3.6 && yards / n < 4.8, `${(yards / n).toFixed(2)} a carry`);
 });
+
+test("man coverage against max protect: two add-ons at most, picked up by the backs they had; keeping them in doesn't make the rush worse", async () => {
+  const m = await load();
+  const looks = [["ucDoubles", "drive"], ["gunTrey", "smash"], ["aceTwins", "stick"], ["iPro", "paCrossers"]];
+  for (const coverage of ["cover1", "cover1Blitz", "twoMan"]) {
+    const early = { base: 0, max: 0 };
+    for (const max of [false, true]) {
+      for (const [formation, concept] of looks) {
+        for (let k = 0; k < 8; k++) {
+          const s = m.engine.createSnap(setup(m, { seed: 5000 + k, formation, concept, kill: concept, coverage }));
+          if (max) m.engine.command(s, { type: "maxProtect" });
+          m.engine.command(s, { type: "snap" });
+          for (let i = 0; i < 700 && s.phase !== "dead"; i++) m.engine.step(s);
+          const addOns = s.defense.filter((d) => d.ai.rushConvert);
+          assert.ok(addOns.length <= 2, `${coverage} ${formation}: ${addOns.length} add-ons`);
+          assert.ok(addOns.every((d) => d.pos === "LB"), "only linebackers add on");
+          if (s.result.kind === "sack" && s.result.t <= 2.5) early[max ? "max" : "base"]++;
+        }
+      }
+    }
+    assert.ok(early.max <= early.base + 1, `${coverage}: sacked by 2.5 s ${early.max} times with max protect, ${early.base} without`);
+  }
+});

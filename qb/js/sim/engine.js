@@ -2067,8 +2067,13 @@ function defenderStep(state, d, dt) {
   if (d.ai.rushConvert && !d.rush) {
     // His man stayed in to block, so he comes. A spare blocker picks him up
     // if there is one; otherwise he's a late rusher nobody has.
-    const spare = state.blockers.find((b) => b.block && b.block.help && !b.block.rusherId);
-    d.rush = { blockerId: spare ? spare.id : null, phase: spare ? "approach" : "free", edge: false, side: d.x < state.ballX ? -1 : 1, engagedT: 0, winT: spare ? Math.max(0.9, 1.9 * state.knobs.rushTime) * blockSkill(state, spare.id) : 0 };
+    // The man he was covering is looking for him; otherwise the nearest spare.
+    const spares = state.blockers.filter((b) => b.block && b.block.help && !b.block.rusherId);
+    const mine = spares.find((b) => b.id === d.ai.assign.targetId);
+    const spare = mine || spares.reduce((m, b) => (!m || Math.hypot(b.x - d.x, b.y - d.y) < Math.hypot(m.x - d.x, m.y - d.y) ? b : m), null);
+    // He comes from depth into a blocker set and waiting for him, so the
+    // pickup holds longer than a lineman's block.
+    d.rush = { blockerId: spare ? spare.id : null, phase: spare ? "approach" : "free", edge: false, side: d.x < state.ballX ? -1 : 1, engagedT: 0, winT: spare ? Math.max(0.9, 1.9 * state.knobs.rushTime) * ADD_ON_HOLD * blockSkill(state, spare.id) : 0 };
     state.rushers.push(d);
     if (spare) spare.block = { rusherId: d.id, engaged: false };
     else {
@@ -2412,6 +2417,10 @@ function sidelineShove(state, c) {
   }
   return false;
 }
+
+// How much longer a back or lineman set for an add-on holds him than a
+// lineman holds his man (the add-on comes from depth, late).
+const ADD_ON_HOLD = 1.6;
 
 // A rusher engaged with a blocker when the ball comes out takes a moment to
 // get off the block.

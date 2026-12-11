@@ -19,6 +19,8 @@ function eyePull(state, d) {
   return { x: eyes.x, y: eyes.y, k: clamp(k * d.ai.eyeTrust, 0, 0.85) };
 }
 
+const MAX_ADD_ONS = 2; // defenders a snap who rush because their man stayed in
+
 function manCover(state, d, dt, a = d.ai.assign) {
   const r = state.byId[a.targetId];
   if (!r) return zoneCover(state, d, dt, state.zones.hookMid);
@@ -31,9 +33,17 @@ function manCover(state, d, dt, a = d.ai.assign) {
     steer(d, qb.x, qb.y, dt, { arrive: false });
     return;
   }
-  // His back stayed in, so he adds on to the rush. If he stepped up for a run
-  // fake he is stuck in his run fit until he finds the ball.
-  if (r.status === "blocking" && a.hug) {
+  // His man stayed in to block. A linebacker on him adds on to the rush, at
+  // most two of them a snap; anyone else (a safety or corner on a tight end,
+  // a third linebacker) drops to help underneath and picks his man back up if
+  // he releases. If he stepped up for a run fake he is stuck in his run fit
+  // until he finds the ball.
+  if (r.status === "blocking") {
+    if (a.addOn === undefined) {
+      a.addOn = !!a.hug && d.pos === "LB" && (state.addOns || 0) < MAX_ADD_ONS;
+      if (a.addOn) state.addOns = (state.addOns || 0) + 1;
+    }
+    if (!a.addOn) return zoneCover(state, d, dt, state.zones.hookMid);
     if (d.ai.paBite && state.t < d.ai.addOnAt) {
       d.faceTarget = { x: qb.x, y: qb.y };
       steer(d, d.x, d.ai.biteY, dt, { speedFrac: 0.5 });
