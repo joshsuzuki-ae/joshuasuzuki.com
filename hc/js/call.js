@@ -81,12 +81,17 @@ export function outletOf(call) {
   return role ? skillOf(call.formation, role) : null;
 }
 
+// Where max protect is not offered on a play whose only extra blocker would be the outlet. Yankee with
+// everyone kept in is two routes against seven in coverage, and in the engine both come open: 18 yards a
+// call on first and 10 against a band of 15. (Offer it again when the engine brackets them.)
+const NO_MAX_PROTECT = new Set(["yankee"]);
+
 export function protectionAllowed(call, protection) {
   const play = playOf(call);
   if (!isDropback(play)) return false;
   const routes = conceptRoutes(play.concept, call.formation);
   if (protection === "scat") return routes.rb === "checkdown";
-  if (protection === "max") return maxBlockers(call).length > 0 || !!outletOf({ ...call, protection: "weak" });
+  if (protection === "max") return maxBlockers(call).length > 0 || (!NO_MAX_PROTECT.has(play.concept) && !!outletOf({ ...call, protection: "weak" }));
   return true;
 }
 
