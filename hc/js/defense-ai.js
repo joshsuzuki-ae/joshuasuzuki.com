@@ -178,6 +178,12 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   // Every play-action pass he has seen from this grouping makes them bite less.
   const fakes = dc.log.filter((e) => e.personnel === call.personnel && (e.type === "pa" || e.type === "trick")).length;
   const paBite = clamp((0.12 + 0.95 * pRun + 0.3 * working) / (1 + 0.3 * fakes), 0.1, 1);
+  // A fake nobody buys doesn't slow the rush: it comes off the ball playing
+  // pass, and the long fake gives it a head start.
+  if (play.type === "pa" || play.type === "trick") {
+    mods.rushTime *= 0.55 + 0.5 * paBite;
+    if (paBite < 0.35) why.push("Nobody bought the fake, so the rush came off the ball playing pass.");
+  }
   return { personnel, coverage, pRun, seen, mods, why, paBite };
 }
 

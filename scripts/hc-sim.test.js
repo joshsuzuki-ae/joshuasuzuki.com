@@ -167,12 +167,102 @@ test("the simulated quarterback plays like a believable starter", async () => {
   const comp = t.comp / t.att;
   const ypa = t.yds / t.att;
   const sack = t.sack / (t.att + t.sack);
-  assert.ok(comp > 0.52 && comp < 0.74, `completion rate ${comp.toFixed(3)}`);
-  assert.ok(ypa > 5.2 && ypa < 9.5, `yards per attempt ${ypa.toFixed(2)}`);
-  assert.ok(sack > 0.01 && sack < 0.12, `sack rate ${sack.toFixed(3)}`);
-  assert.ok(t.int / t.att < 0.06, `interception rate ${(t.int / t.att).toFixed(3)}`);
-  assert.ok(t.away / t.att < 0.12, `throwaway rate ${(t.away / t.att).toFixed(3)}`);
-  assert.ok(t.runYds / t.runs > 3 && t.runYds / t.runs < 6, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`);
+  assert.ok(comp > 0.56 && comp < 0.72, `completion rate ${comp.toFixed(3)}`);
+  assert.ok(ypa > 5.6 && ypa < 8.4, `yards per attempt ${ypa.toFixed(2)}`);
+  assert.ok(sack > 0.02 && sack < 0.1, `sack rate ${sack.toFixed(3)}`);
+  assert.ok(t.int / t.att < 0.045, `interception rate ${(t.int / t.att).toFixed(3)}`);
+  assert.ok(t.away / t.att < 0.09, `throwaway rate ${(t.away / t.att).toFixed(3)}`);
+  assert.ok(t.runYds / t.runs > 3.3 && t.runYds / t.runs < 5.6, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`);
+});
+
+// One call, a fresh coordinator every snap, on first and ten: yards per call
+// and what went wrong when it went wrong.
+function trial(m, call, { reps = 80, sit = SIT, force = null } = {}) {
+  const t = { yards: 0, sacks: 0, away: 0, ints: 0, convert: 0 };
+  for (let i = 0; i < reps; i++) {
+    const dc = m.defenseAi.createCoordinator(m.rng.createRng(`trial${i}`));
+    const defense = force ? force(dc, i) : m.defenseAi.callDefense(dc, sit, call, m.snap.HC_KNOBS);
+    const team = m.roster.createTeam();
+    const play = m.snap.createPlay({ call, defense, sit, seed: 500 + i, team, lineup: m.roster.lineupFor(team, call.formation) });
+    const r = m.snap.runToEnd(play);
+    const gain = r.kind === "int" ? 0 : m.snap.gainOf(r);
+    t.yards += gain;
+    if (gain >= sit.togo) t.convert += 1;
+    if (r.kind === "sack") t.sacks += 1;
+    if (r.kind === "int") t.ints += 1;
+    if (play.state.throwInfo && play.state.throwInfo.throwaway) t.away += 1;
+  }
+  return { yards: t.yards / reps, sacks: t.sacks / reps, away: t.away / reps, ints: t.ints / reps, convert: t.convert / reps };
+}
+
+test("no call is a cheat code and none is a wasted call", async () => {
+  const m = await modules();
+  const seen = {};
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    const inst = m.install.installFor(book);
+    for (const play of inst.plays) {
+      if (play.type === "run" || !play.book) continue;
+      const formation = play.formations[0];
+      const motion = play.id.startsWith("jet-sweep") ? "jet" : "none";
+      const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: play.id, motion });
+      const r = trial(m, call);
+      seen[`${book}:${play.id}`] = r.yards;
+      const shot = play.type === "pa" || play.type === "trick";
+      assert.ok(r.yards >= 3 && r.yards <= (shot ? 15 : 11.5), `${book} ${play.name}: ${r.yards.toFixed(1)} yards a call`);
+    }
+  }
+  // The calls the first build got wrong.
+  for (const key of ["shanahan:yankee", "johnson:long-fake-dig"]) assert.ok(seen[key] < 14.5, `${key} ${seen[key].toFixed(1)}`);
+  for (const key of ["shanahan:boot-keeper", "johnson:flea-flicker"]) assert.ok(seen[key] > 5, `${key} ${seen[key].toFixed(1)}`);
+  assert.ok(seen["reid:texas"] > 3.8, `texas ${seen["reid:texas"].toFixed(1)}`);
+});
+
+test("play-action is only as good as the fake: a defense playing pass rushes through it", async () => {
+  const m = await modules();
+  const D = m.defenseAi;
+  const yankee = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, play: "yankee" });
+  const run = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, play: "wide-zone" });
+  const told = (plays) => (dc) => {
+    for (const [call, result] of plays) D.recordPlay(dc, SIT, call, { personnel: "base", coverage: "cover3" }, result);
+    return D.callDefense(dc, SIT, yankee, m.snap.HC_KNOBS, { coverage: "cover3" });
+  };
+  const ran = { kind: "run", yards: 5, success: true };
+  const threw = { kind: "complete", yards: 14, success: true };
+  const setUp = told(Array.from({ length: 6 }, () => [run, ran]));
+  const worn = told(Array.from({ length: 6 }, () => [yankee, threw]));
+  const a = setUp(D.createCoordinator(m.rng.createRng(1)));
+  const b = worn(D.createCoordinator(m.rng.createRng(1)));
+  assert.ok(a.paBite > b.paBite + 0.3, `bite ${a.paBite.toFixed(2)} vs ${b.paBite.toFixed(2)}`);
+  assert.ok(a.mods.rushTime > b.mods.rushTime + 0.15, `rush ${a.mods.rushTime.toFixed(2)} vs ${b.mods.rushTime.toFixed(2)}`);
+  assert.ok(b.why.some((w) => /fake/.test(w)), b.why.join(" "));
+  const good = trial(m, yankee, { force: setUp });
+  const bad = trial(m, yankee, { force: worn });
+  assert.ok(good.yards > bad.yards + 2, `${good.yards.toFixed(1)} vs ${bad.yards.toFixed(1)} yards a call`);
+  assert.ok(bad.sacks + bad.away > good.sacks + good.away + 0.08, `sacks and throwaways ${(bad.sacks + bad.away).toFixed(2)} vs ${(good.sacks + good.away).toFixed(2)}`);
+});
+
+test("short yardage converts about as often as it does on Sundays", async () => {
+  const m = await modules();
+  const rate = (down, togo) => {
+    let n = 0;
+    let made = 0;
+    for (const book of m.install.PLAYBOOK_ORDER) {
+      const inst = m.install.installFor(book);
+      const formation = (inst.book.plays.find((p) => p.type === "run") || { formations: ["gunTrey"] }).formations[0];
+      for (const play of inst.plays.filter((p) => p.type === "run")) {
+        const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: play.id });
+        const r = trial(m, call, { reps: 100, sit: { ...SIT, down, togo } });
+        n += 1;
+        made += r.convert;
+      }
+    }
+    return made / n;
+  };
+  const one = rate(3, 1);
+  const three = rate(3, 3);
+  assert.ok(one > 0.6 && one < 0.8, `third and one ${one.toFixed(2)}`);
+  assert.ok(three > 0.46 && three < 0.68, `third and three ${three.toFixed(2)}`);
+  assert.ok(one > three + 0.05);
 });
 
 test("the coordinator matches personnel and keeps a book on your tendencies", async () => {
