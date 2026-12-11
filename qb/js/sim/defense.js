@@ -1,6 +1,7 @@
 import { CENTER_X, FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, NUMBERS_LEFT, NUMBERS_RIGHT } from "./field.js";
 import { clamp } from "./geom.js";
 import { FORMATIONS, CONCEPTS } from "./offense.js";
+import { CONCEPT_VALUE } from "./concept-beats.js";
 
 // Coverage calls. `family` is the post-snap truth the grader and the reads key
 // on. `shell` is the honest pre-snap look; the defense may show another one
@@ -453,21 +454,16 @@ export function isMan(coverageKey) {
   return cov.family === "C0" || cov.family === "C1" || coverageKey === "twoMan";
 }
 
-const ZONE_FAMILIES = new Set(["C2", "C3", "C4", "C6", "FZ"]);
-
-// Is this coverage one the concept is drawn up to beat? It reads the
-// concept's own `beats` line: a coverage named there, man or zone, pressure,
-// or a single-high safety.
+// Is this coverage one the concept beats? Measured, not read off the
+// concept's notes: concept-beats.js holds the value of the answer read on
+// the engine's own answer keys for every pass concept against every
+// coverage, and a concept beats the coverages it is worth more against than
+// its own average. A run, or a concept the table doesn't have, beats none.
 export function conceptBeats(conceptKey, coverageKey) {
-  const cov = COVERAGES[coverageKey];
-  const beats = (CONCEPTS[conceptKey].beats || "").toLowerCase();
-  const man = isMan(coverageKey);
-  if (beats.includes(FAMILY_NAMES[cov.family].toLowerCase()) && coverageKey !== "twoMan") return true;
-  if (man && /\bman\b/.test(beats)) return true;
-  if (!man && ZONE_FAMILIES.has(cov.family) && /\bzone\b/.test(beats)) return true;
-  if (cov.pressure && /blitz|pressure|upfield|aggressive/.test(beats)) return true;
-  if (String(cov.shell) === "1" && /single-high/.test(beats)) return true;
-  return false;
+  const row = CONCEPT_VALUE[conceptKey];
+  if (!row || row[coverageKey] === undefined) return false;
+  const values = Object.values(row);
+  return row[coverageKey] >= values.reduce((a, b) => a + b, 0) / values.length;
 }
 
 // The concept's `beats` line, ready to finish a sentence ("It is drawn up for ...").
