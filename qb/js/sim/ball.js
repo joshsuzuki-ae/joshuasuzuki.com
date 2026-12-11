@@ -8,6 +8,8 @@ export const THROW_TYPES = {
 };
 
 const RELEASE_Z = 2.05;
+// A shovel flip, underhand from about belt height.
+const FLIP_Z = 1.0;
 // The farthest he throws it in the air, in yards, at full arm.
 export const MAX_AIR = 62;
 
@@ -22,18 +24,18 @@ export function throwSpeed(typeKey, dist, armScale = 1) {
 
 // Solve the arc for a throw from `from` to `to` at a throw type, returning
 // flight time, initial vertical speed and apex height.
-export function solveArc(from, to, typeKey, armScale = 1) {
+export function solveArc(from, to, typeKey, armScale = 1, releaseZ = RELEASE_Z) {
   const type = THROW_TYPES[typeKey] || THROW_TYPES.bullet;
   const dist = Math.hypot(to.x - from.x, to.y - from.y);
   const vh = throwSpeed(typeKey, dist, armScale);
   const T = Math.max(0.18, dist / vh);
-  const vz0 = (type.catchZ - RELEASE_Z + 0.5 * GRAVITY * T * T) / T;
-  const apex = vz0 > 0 ? RELEASE_Z + (vz0 * vz0) / (2 * GRAVITY) : RELEASE_Z;
+  const vz0 = (type.catchZ - releaseZ + 0.5 * GRAVITY * T * T) / T;
+  const apex = vz0 > 0 ? releaseZ + (vz0 * vz0) / (2 * GRAVITY) : releaseZ;
   return { dist, vh, T, vz0, apex, catchZ: type.catchZ };
 }
 
 export function ballHeightAt(ball, s) {
-  return RELEASE_Z + ball.vz0 * s - 0.5 * GRAVITY * s * s;
+  return (ball.releaseZ ?? RELEASE_Z) + ball.vz0 * s - 0.5 * GRAVITY * s * s;
 }
 
 // Accuracy: the standard deviation (yards) of where the ball ends up relative
@@ -94,7 +96,9 @@ export function launch(state, aim, typeKey, opts, rng) {
   const uy = Math.sin(throwAngle);
   const target = { x: aim.x + ux * along - uy * lateral, y: aim.y + uy * along + ux * lateral };
   const armScale = (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm;
-  let arc = solveArc(from, target, typeKey, armScale);
+  // A flip (the shovel) leaves from the hip, not over the shoulder.
+  const releaseZ = opts.flip ? FLIP_Z : RELEASE_Z;
+  let arc = solveArc(from, target, typeKey, armScale, releaseZ);
   // Wind pushes the ball in proportion to its hang time squared; the higher
   // the arc, the more it rides. Throwaways sail too, but nobody's catching them.
   const w = state.weather ? state.weather.wind : null;
@@ -106,7 +110,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     target.x += dx;
     target.y += dy;
     drift = Math.hypot(dx, dy);
-    arc = solveArc(from, target, typeKey, armScale);
+    arc = solveArc(from, target, typeKey, armScale, releaseZ);
   }
   state.ball = {
     state: "air",
@@ -121,7 +125,8 @@ export function launch(state, aim, typeKey, opts, rng) {
     releaseT: state.t,
     x: from.x,
     y: from.y,
-    z: RELEASE_Z,
+    z: releaseZ,
+    releaseZ,
     targetId: opts.targetId || null,
     throwaway: !!opts.throwaway,
     error: err,

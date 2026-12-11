@@ -5,6 +5,7 @@ import { COVERAGES, FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { passerRating } from "../sim/grading.js";
 import { KNOBS } from "../sim/knobs.js";
 import { rememberAll } from "../sim/vision.js";
+import { createRunFilm } from "../sim/run-film.js";
 import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
 import { killWord } from "../sim/audible-codes.js";
 import { EV } from "./game-events.js";
@@ -43,6 +44,9 @@ import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFl
 // gameOptions: { snapOptions }. Every snap is then keyed under them (the
 // Daily's prebuilt keys are the plain game's). `clock` replaces the real
 // clock and timers for a game that steps frames itself.
+
+// The phases a recorded step can be in (the tape starts at the snap).
+const TAPE_PHASES = ["live", "air", "yac", "dead"];
 
 // Play-log kinds shown as a bark.
 const SHOWN = new Set(["bark", "shift", "kill", "audible", "dummy", "hardCount", "mike", "slide", "reveal", "motion", "scramble", "tuck", "escape", "miss"]);
@@ -174,6 +178,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.callTyped = false;
     app.frames = [];
     app.replay = null;
+    app.runFilm = null;
     app.eventsSeen = 0;
     app.paused = false;
     app.lastEntry = null;
@@ -248,6 +253,9 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
     ui.lowerThird(entry);
     if (app.game.mode === "daily") saveDaily();
+    // A handoff's run is played out from its settled result (run-film.js),
+    // for the picture and the tape; it changes nothing that was recorded.
+    if (rk === "run" && app.state.run) app.runFilm = createRunFilm(app.state);
     ui.dots();
     ui.refresh();
   }
@@ -573,6 +581,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   // draws between steps.
   function tick(dtReal, now) {
     const s = app.state;
+    if (app.runFilm && !app.replay) {
+      if (app.runFilm.step(dtReal)) app.runFilm = null;
+      recordFrame();
+      app.lastPhase = s.phase;
+      return acc;
+    }
     if (app.replay) {
       replayStep(dtReal);
     } else if (s.phase === "dead" && !app.recorded) {
@@ -605,7 +619,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function recordFrame() {
     const s = app.state;
     const players = [...s.offense, ...s.defense];
-    const f = new Float32Array(players.length * 5 + 4);
+    const f = new Float32Array(players.length * 5 + 5);
     players.forEach((p, i) => {
       f[i * 5] = p.x;
       f[i * 5 + 1] = p.y;
@@ -619,6 +633,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     f[o + 1] = b.y ?? 0;
     f[o + 2] = b.z ?? 0;
     f[o + 3] = b.state === "air" ? 1 : 0;
+    f[o + 4] = TAPE_PHASES.indexOf(s.phase);
     app.frames.push(f);
   }
 
@@ -746,6 +761,19 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // Time since the last sim step, as tick returned it.
     get lead() {
       return acc;
+    },
+    // What the teach tape is showing, or null when it isn't running: the
+    // replayed moment's sim time after the snap (t), the recorded step and how
+    // far toward the next one (step, fraction, for drawing between steps at
+    // half speed), its phase ("live", "air" for the ball in the air, "yac"
+    // after the catch, "dead"), and whether it's holding on a caption.
+    get tape() {
+      const rp = app.replay;
+      if (!rp || !app.frames.length) return null;
+      const step = Math.min(Math.floor(rp.i), app.frames.length - 1);
+      const fraction = step < app.frames.length - 1 ? rp.i - Math.floor(rp.i) : 0;
+      const f = app.frames[step];
+      return { t: (step + 1 + fraction) * DT, step, fraction, phase: TAPE_PHASES[f[f.length - 1]] ?? "live", holding: !!rp.holdUntil };
     },
   };
 }

@@ -62,15 +62,16 @@ function harness(prefs = {}, daily = null) {
 
 // Plays the current snap to the whistle: snap at the line, throw to the
 // first read once the ball can come out.
-function playSnap({ app, flow }, now) {
+function playSnap({ app, flow }, now, { ride = false, watch = null } = {}) {
   for (let i = 0; i < 60 * 60; i++) {
     const s = app.state;
+    if (watch) watch(s);
     now.t += 1000 / 60;
     flow.tick(1 / 60, now.t);
     flow.pumpEvents();
     if (s.phase === "presnap" && app.flow && app.flow.stage === "line") flow.doSnap();
     else if (app.huddle) flow.skipAhead();
-    if (s.phase === "live" && s.ball.state === "held" && s.t > 1) flow.throwTo(s.reads[0].id);
+    if (!ride && s.phase === "live" && s.ball.state === "held" && s.t > 1) flow.throwTo(s.reads[0].id);
     if (app.recorded && s.phase === "dead") return s;
   }
   throw new Error("the snap never ended");
@@ -118,13 +119,21 @@ test("snap flow: a cached Daily starts without building, and the teach tape repl
   flow.startReplay();
   assert.ok(app.replay, "the tape started");
   assert.equal(seen.barks.at(-1), "Teach tape: half speed");
+  const shown = [];
   for (let i = 0; i < 60 * 120 && app.replay; i++) {
     flow.tick(1 / 60, 0);
+    if (flow.tape) shown.push(flow.tape);
     if (app.replay && app.replay.holdUntil) app.replay.holdUntil = 1;
   }
   assert.equal(app.replay, null, "the tape ran to the end");
+  assert.equal(flow.tape, null, "nothing on tape once it ends");
   assert.equal(seen.tape[0], "Pre-snap");
   assert.equal(seen.tape.at(-1), null, "its caption is hidden at the end");
+  assert.equal(shown[0].phase, "live");
+  assert.ok(shown.some((m) => m.phase === "air"), "the tape shows the ball in the air");
+  assert.ok(shown.some((m) => m.fraction > 0.2 && m.fraction < 0.8), "between recorded steps at half speed");
+  for (let i = 1; i < shown.length; i++) assert.ok(shown[i].t >= shown[i - 1].t - 1e-9, "tape time runs forward");
+  assert.ok(Math.abs(shown.at(-1).t - app.frames.length * DT) < 0.1, "and ends at the last recorded step");
   assert.ok(Math.abs(s.qb.x - final.x) < 1e-3 && Math.abs(s.qb.y - final.y) < 1e-3, "the field is left on the final frame");
 });
 
@@ -255,4 +264,43 @@ test("snap flow: the slide and tuck calls are barked", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("../qb/js/app/snap-flow.js", import.meta.url), "utf8");
   const shown = src.match(/const SHOWN = new Set\(\[([^\]]*)\]\)/)[1];
   for (const kind of ["slide", "tuck"]) assert.ok(shown.includes(`"${kind}"`), kind);
+});
+
+test("snap flow: a give's run plays out from its settled result, and the tape shows it", async () => {
+  const h = harness({ playbook: "reid" });
+  const { app, flow } = h;
+  await flow.buildDaily("2026-12-10", "reid");
+  await flow.newGame();
+  const now = { t: 0 };
+  for (let n = 0; n < 3; n++) {
+    const s = playSnap(h, now);
+    if (s.result.kind !== "delay") flow.nextSnap();
+    else await new Promise((r) => setTimeout(r, 1300));
+  }
+  assert.equal(app.game.snaps.length, 3);
+  let rbAtWhistle = null;
+  let recorded = null;
+  const s = playSnap(h, now, {
+    ride: true,
+    watch: (st) => {
+      if (app.recorded && !recorded) {
+        recorded = { ...app.lastEntry.result };
+        rbAtWhistle = { x: st.byRole.rb.x, y: st.byRole.rb.y };
+      }
+    },
+  });
+  assert.ok(s.drop.rpo, "the fourth snap is the RPO");
+  assert.equal(s.result.kind, "run", "left to ride, it's handed off");
+  assert.equal(app.runFilm, null, "the run finished");
+  assert.ok(Math.hypot(s.byRole.rb.x - rbAtWhistle.x, s.byRole.rb.y - rbAtWhistle.y) > 1, "the back carried it after the result was in");
+  assert.ok(Math.abs(s.byRole.rb.y - (s.los + s.result.yards)) < 1.5, "to about where the run's yards put him");
+  assert.deepEqual(app.lastEntry.result, recorded, "the film changed nothing recorded");
+  flow.startReplay();
+  const phases = new Set();
+  for (let i = 0; i < 60 * 200 && app.replay; i++) {
+    flow.tick(1 / 60, 0);
+    if (app.replay && app.replay.holdUntil) app.replay.holdUntil = 1;
+    if (flow.tape) phases.add(flow.tape.phase);
+  }
+  assert.ok(phases.has("yac"), "the tape includes the run");
 });

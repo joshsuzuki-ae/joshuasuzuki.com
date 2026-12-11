@@ -1201,7 +1201,8 @@ function throwTo(state, cmd) {
   // The screen invites the rush: a lob over it to the screen man isn't rattled
   // by bodies coming, only by getting hit or hurried.
   const feel = state.screen && targetId === state.screen.targetId && pressure === "muddy" ? "clean" : pressure;
-  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2 }, state.rng);
+  const flip = !!state.drop.shovel && !!targetId && state.byId[targetId].routeKey === "shovel";
+  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2, flip }, state.rng);
   state.phase = "air";
   log(state, "throw", `${typeKey === "bullet" ? "Fires" : typeKey === "touch" ? "Lays it up" : "Lofts it"}${targetId ? ` for ${state.byId[targetId].label}` : ""}.`);
   return true;

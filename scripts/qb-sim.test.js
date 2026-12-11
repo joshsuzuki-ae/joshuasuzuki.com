@@ -2592,7 +2592,9 @@ test("the shovel option: ride the mesh, read the end, flip it under him at 1 s o
           flips++;
           assert.ok(s.ball.releaseT >= s.drop.shovel - 1e-9 && s.ball.releaseT < s.drop.shovel + 0.2, `flipped at ${s.ball.releaseT.toFixed(2)} s`);
           assert.ok(te.y - s.los < 1.5, "he takes it at or behind the line");
+          assert.ok(s.ball.releaseZ < 1.2, `flipped from the hip (${s.ball.releaseZ})`);
         }
+        if (how === "shovel" && s.ball.state === "air") assert.ok(s.ball.z < 1.6, `a flip stays low (${s.ball.z.toFixed(2)})`);
       }
       const r = s.result;
       out[s.rpoBite ? "bite" : "sat"][how].push(r.kind === "complete" || r.kind === "run" ? r.yards : 0);
