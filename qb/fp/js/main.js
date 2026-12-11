@@ -7,11 +7,11 @@
 import { DT, command } from "../../js/sim/engine.js";
 import { killWord, codeFor } from "../../js/sim/audible-codes.js";
 import { KNOBS } from "../../js/sim/knobs.js";
-import { createGame, startSnap, buildScenario, todayKey, dailyNumber } from "../../js/sim/game.js";
+import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade } from "../../js/sim/game.js";
 import { createRng } from "../../js/sim/rng.js";
 import { CENTER_X } from "../../js/sim/field.js";
 import { CONCEPTS } from "../../js/sim/offense.js";
-import { passerRating } from "../../js/sim/grading.js";
+import { passerRating, bandOf, playText } from "../../js/sim/grading.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../js/sim/playbooks.js";
 import { resolveTheme } from "../../js/render/teams.js";
 import { readColor } from "../../js/render/read-colors.js";
@@ -286,7 +286,7 @@ function buildDots() {
   if (!g) return;
   for (let i = 0; i < g.total; i++) {
     const sn = g.snaps[i];
-    dots.append(h("span", { class: sn ? `g-${mark(sn.grade.total)}` : i === g.index ? "current" : "" }));
+    dots.append(h("span", { class: sn ? `g-${mark(sn.grade.play)}` : i === g.index ? "current" : "" }));
   }
   $("[data-rating]").hidden = !g.snaps.length;
   $("[data-rating-val]").textContent = passerRating(g.stats).toFixed(1);
@@ -740,9 +740,9 @@ function showLowerThird(entry) {
   const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${r.yards >= 0 ? "+" : ""}${Math.round(r.yards)}`;
   const g = entry.grade;
   clear(lowerThird).append(
-    h("span", { class: `lt-grade g-${mark(g.total)}`, text: String(g.total) }),
+    h("span", { class: `lt-grade g-${mark(g.play)}`, text: playText(g.play) }),
     h("span", { class: "lt-main" }, h("b", { text: what }), tgt && r.kind !== "sack" ? ` · ${tgt.label}` : "", yards ? h("span", { class: "lt-yds", text: ` ${yards}` }) : ""),
-    entry.firstDown && !s.result.td ? h("span", { class: "lt-tag", text: "1st down" }) : g.label ? h("span", { class: "lt-tag soft", text: g.label }) : null
+    entry.firstDown && !s.result.td ? h("span", { class: "lt-tag", text: "1st down" }) : g.gradedAsRead && r.kind !== "complete" ? h("span", { class: "lt-tag soft", text: "Right read" }) : g.label ? h("span", { class: "lt-tag soft", text: g.label }) : null
   );
   lowerThird.hidden = false;
   lowerThird.classList.remove("enter");
@@ -990,7 +990,7 @@ function showMenu() {
           savePrefs();
         })
       ),
-      h("p", { class: "fp-note", text: today ? `Played in first person today: ${today.score} points. Scores here don't touch your main-game Daily.` : `Daily No. ${dailyNumber(dateKey)}. Scores here don't touch your main-game Daily.` }),
+      h("p", { class: "fp-note", text: today ? `Played in first person today${today.grade != null ? `: grade ${today.grade.toFixed(1)}` : ""}. Grades here don't touch your main-game Daily.` : `Daily No. ${dailyNumber(dateKey)}. Grades here don't touch your main-game Daily.` }),
       h(
         "div",
         { class: "cta" },
@@ -1003,20 +1003,26 @@ function showMenu() {
   );
 }
 
+// The share marks, as the main game has them: a dime, a plus play, expected,
+// a minus play, a danger play, and a snap with nothing to grade (a called run).
+const SHARE_MARKS = { dime: "\u{1F7E2}", plus: "\u{1F535}", even: "\u26AA", minus: "\u{1F7E1}", danger: "\u{1F534}", none: "\u2796" };
+
+// The day: its grade out of 100 and what that is called, then each snap's play grade.
 function showSummary() {
   const g = app.game;
   const s = g.stats;
   const rating = passerRating(s);
-  const marks = g.snaps.map((x) => ({ dime: "\u{1F7E2}", ok: "\u{1F535}", meh: "\u{1F7E1}", bad: "\u{1F534}" })[mark(x.grade.total)]).join("");
+  const grade = gameGrade(g);
+  const marks = g.snaps.map((x) => SHARE_MARKS[mark(x.grade.play)]).join("");
   const again = () => newGame();
   openOverlay(
     h(
       "div",
       { class: "modal" },
-      h("h1", { text: `${s.score} points` }),
+      h("h1", { text: grade !== null ? `${grade.toFixed(1)} · ${bandOf(grade)}` : "Not graded" }),
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
       h("p", { class: "marks", text: marks }),
-      h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: `${x.grade.total}` }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`))),
+      h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`))),
       h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: again }, "Play it again", kbd("Space")), h("button", { class: "btn", type: "button", onclick: () => showMenu() }, "Menu"), h("a", { class: "btn", href: "/qb/" }, "Main game"))
     ),
     again
