@@ -113,7 +113,74 @@ export const FORMATIONS = {
       { label: "RB", pos: "RB", role: "rb", align: "tailback" },
     ],
   },
+  // Two tight ends with one off the ball as a wing, under center.
+  wing12: {
+    name: "Wing",
+    personnel: "12",
+    qb: "center",
+    skill: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "F", pos: "TE", role: "f3", align: "detached" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "RB", pos: "RB", role: "rb", align: "singleBack" },
+    ],
+  },
+  // Two tight ends from the gun, one flexed into the slot.
+  gunFlex12: {
+    name: "Gun Flex",
+    personnel: "12",
+    qb: "gun",
+    skill: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "F", pos: "TE", role: "b2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "RB", pos: "RB", role: "rb", align: "gunBack", side: -1 },
+    ],
+  },
+  // Two backs beside the quarterback in the gun.
+  gunSplit21: {
+    name: "Gun Split",
+    personnel: "21",
+    qb: "gun",
+    skill: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "F", pos: "FB", role: "b2", align: "gunBack", side: -1 },
+      { label: "RB", pos: "RB", role: "rb", align: "gunBack", side: 1 },
+    ],
+  },
+  // Four receivers, no tight end.
+  gunSpread10: {
+    name: "Gun Spread",
+    personnel: "10",
+    qb: "gun",
+    skill: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "H", pos: "WR", role: "b2", align: "slot" },
+      { label: "W", pos: "WR", role: "f2", align: "slot", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "RB", pos: "RB", role: "rb", align: "gunBack", side: -1 },
+    ],
+  },
 };
+
+// Personnel groupings, named backs then tight ends; the rest of the five
+// skill players are receivers.
+export const PERSONNEL = {
+  11: { name: "11", blurb: "1 back, 1 tight end, 3 receivers" },
+  12: { name: "12", blurb: "1 back, 2 tight ends, 2 receivers" },
+  13: { name: "13", blurb: "1 back, 3 tight ends, 1 receiver" },
+  21: { name: "21", blurb: "2 backs, 1 tight end, 2 receivers" },
+  10: { name: "10", blurb: "1 back, no tight end, 4 receivers" },
+};
+
+// The formations a grouping can line up in, in the table's order.
+export function formationsFor(personnel) {
+  return Object.keys(FORMATIONS).filter((key) => FORMATIONS[key].personnel === String(personnel));
+}
 
 // Drops: depth of the launch point behind the LOS, the time the QB hits it after
 // the snap, and the hitch beats after the plant. Coaching conventions, tuned in play.
