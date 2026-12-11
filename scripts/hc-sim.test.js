@@ -302,13 +302,19 @@ test("a pass with nobody underneath comes with an outlet: the back checks and re
   assert.equal(s.reads[s.reads.length - 1].role, "rb", "he is the last look");
   assert.equal(s.byRole.b2.routeKey, "block", "the fullback still blocks");
   // Max protect is the coach keeping him in: the play as drawn.
-  const kept = callOf("shanahan", "yankee", { protection: "max" });
+  const dig = callOf("johnson", "long-fake-dig");
+  const kept = callOf("johnson", "long-fake-dig", { protection: "max" });
+  assert.equal(m.call.outletOf(dig).pos, "RB");
   assert.equal(kept.protection, "max", "max protect can be called on it");
   assert.equal(m.call.outletOf(kept), null);
   assert.equal(m.call.engineProtection(kept), undefined);
   assert.equal(m.snap.buildSnap({ call: kept, defense: neutral(), sit: SIT, seed: 1 }).byRole.rb.routeKey, "block");
   // The call is spoken the same either way: a checking back still counts in the protection.
-  assert.equal(m.call.protectionCount(yankee), m.call.protectionCount(kept));
+  assert.equal(m.call.protectionCount(dig), m.call.protectionCount(kept));
+  // Not on Yankee: with everyone kept in its two routes both come open against seven in coverage (18 yards
+  // a call on first and 10), so the sheet doesn't offer it.
+  assert.equal(m.call.protectionAllowed(yankee, "max"), false);
+  assert.equal(callOf("shanahan", "yankee", { protection: "max" }).protection, "weak");
   // A play that already has a man underneath, or no back to release, runs as drawn.
   for (const [book, id] of [["mcvay", "13-leak-shot"], ["johnson", "boot-flood"], ["mccarthy", "all-go"], ["mcvay", "over-wheel"], ["reid", "bubble-screen"]]) {
     assert.equal(m.call.outletOf(callOf(book, id)), null, `${book}:${id}`);
@@ -337,10 +343,6 @@ test("sacks come from pressure: against a blitz the protection decides it, and i
     assert.ok(max.sacks < Math.min(weak.sacks, strong.sacks) - 0.03, line);
     assert.ok(max.away > Math.max(weak.away, strong.away), line);
   }
-  // Yankee with everyone kept in against a pressure: the post and the deep cross are one on one, and he
-  // takes one before he throws it away (thrown away on 18% of these, where it was 26%).
-  const yankee = trial(m, callOf("shanahan", "yankee", "max"), { reps: 150, against: "pressure" });
-  assert.ok(yankee.sacks < 0.04 && yankee.away < 0.24, `yankee with max protect against pressure: sacked ${yankee.sacks.toFixed(2)}, thrown away ${yankee.away.toFixed(2)}`);
   // A screen is thrown over the rush and a boot runs from it: neither is a sack because a rusher is close.
   for (const [book, id] of [["mcvay", "rb-screen"], ["johnson", "boot-flood"]]) {
     const r = trial(m, callOf(book, id, "weak"), { reps: 100, against: "pressure" });
