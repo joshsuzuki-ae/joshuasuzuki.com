@@ -9,6 +9,7 @@ import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, 
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
+import { runOutlook, rollRun } from "./run-game.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -127,7 +128,9 @@ export function createSnap(setup) {
 }
 
 // setup.lineup (off by default): who is on the field, by formation letter
-// ("X", "Z", "RB"...). Each man: { speed, quick, hands, block, energy, num }.
+// ("X", "Z", "RB"...). Each man: { speed, quick, hands, block, run, power,
+// energy, num }. `run` scales what a back gains on a handoff (his vision) and
+// `power` marks a short-yardage back.
 // `speed` and `quick` scale his top speed and his acceleration and braking;
 // `hands` adds to his catching; `block` scales how long he holds a rusher;
 // `energy` (0 to 100) is how fresh he is: under 65 his legs go, under 55 he
@@ -144,6 +147,8 @@ function applyLineup(state, lineup) {
     p.attrs.hands = clamp(p.attrs.hands + (man.hands ?? 0) - (energy < TIRED_HANDS ? 0.03 : 0), 0.2, 0.97);
     p.fatigue = tiredLegs(energy);
     p.blockSkill = man.block ?? 1;
+    p.runSkill = man.run ?? 1;
+    p.power = !!man.power;
     p.energy = energy;
     if (man.num != null) p.num = man.num;
   }
@@ -933,17 +938,18 @@ function keepIt(state, dirX) {
 
 function handOff(state) {
   if (state.ball.state !== "held") return;
-  const box = state.box || boxCount(state);
-  // RPO: a conflict defender who dropped is out of the run fit. Zone read: an
-  // end who crashed makes the tackle on the give.
-  const conflictOut = state.drop.option ? !state.endCrash : !state.rpoBite;
-  let advantage = box.blockers - box.inBox + (conflictOut ? 1 : -0.5);
-  if (state.drop.option && state.endCrash) advantage -= 2;
-  let yards = state.rng.gauss(3.6 + 1.5 * advantage, 2.6);
-  if (state.rng.chance(0.05 + 0.03 * Math.max(0, advantage))) yards += state.rng.range(10, 30);
-  yards = clamp(Math.round(yards), -4, Math.max(1, GOAL_OPP - state.los)) || 0;
+  // What the run gains is the run game's (run-game.js): the box by side,
+  // the run, the defense's run read and call, the back, down and distance.
+  // setup.runType and setup.runSide name the run; setup.runKey (0 by
+  // default) is what a defense that has seen it takes back.
+  const outlook = runOutlook(state, { runKey: state.setup.runKey });
+  // A snap replayed with another throwSeed rolls the run again.
+  if (state.setup.throwSeed !== undefined) state.rng = createRng(`${state.setup.seed}:run:${state.setup.throwSeed}`);
+  const roll = rollRun(state.rng, outlook, state.los);
+  const yards = roll.yards;
+  state.run = { runType: outlook.runType, side: outlook.side, outlook, roll, yards };
   state.rpoGave = true;
-  endPlay(state, { kind: "run", yards, td: state.los + yards >= GOAL_OPP, note: `Handed off: ${yards >= 0 ? `+${yards}` : yards}.` });
+  endPlay(state, { kind: "run", yards, td: roll.td, broke: roll.broke, note: `Handed off: ${yards >= 0 ? `+${yards}` : yards}.` });
 }
 
 function liveCommand(state, cmd) {
