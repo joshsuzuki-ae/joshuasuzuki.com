@@ -205,6 +205,10 @@ export function callText(call) {
   return callTokens(call).map((t) => t.text).join(", ");
 }
 
+// Shots with nobody underneath and no back to release, or two flats that man coverage sits on: when the
+// deep route isn't there, nothing is.
+const BOOM_OR_BUST = new Set(["leakShot", "overWheel"]);
+
 // What each part of the call means, for the sheet's hint line.
 export function glossary(call) {
   const play = playOf(call);
@@ -215,7 +219,7 @@ export function glossary(call) {
     formation: `${f.qb === "gun" ? "Shotgun" : "Under center"}, strength ${call.dir > 0 ? "right" : "left"}.`,
     motion: MOTIONS[call.motion].blurb,
     protection: isDropback(play) ? PROTECTIONS[call.protection].blurb : isRun(play) ? "Run blocking." : "Built into the play.",
-    play: isRun(play) ? RUN_TYPES[play.runType].blurb : `${c.keyNote} Beats ${c.beats}.`,
+    play: isRun(play) ? RUN_TYPES[play.runType].blurb : `${c.keyNote} Beats ${c.beats}.${BOOM_OR_BUST.has(play.concept) ? " Hits big or comes up empty: on about one call in three nothing is open and he throws it away." : ""}`,
     tag: tagOf(call).blurb,
   };
 }
