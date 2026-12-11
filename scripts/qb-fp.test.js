@@ -208,6 +208,14 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /createSnapFlow\(/);
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/ui\/panels\.js"/);
   for (const own of ["recordSnap", "advanceFlow", "createFlow", "gradeSnap", "step("]) assert.ok(!src["main.js"].includes(own), `main.js runs its own ${own}`);
+  // The flow keys the snaps under first person's options, on the clock it is given, and says how far past the last step the picture is.
+  assert.match(src["main.js"], /oracle: createOracle\(\),/, "the oracle goes to the flow as it is");
+  assert.match(src["main.js"], /gameOptions: \{ snapOptions \}/);
+  assert.match(src["main.js"], /\n  clock,\n/, "the flow runs on first person's clock");
+  assert.match(src["main.js"], /flow\.lead/);
+  for (const own of [".analyze(", "analysis: null", "Lion! Lion!"]) assert.ok(!src["main.js"].includes(own), `main.js keeps its own ${own}`);
+  // The facemask is an SVG, which has no `hidden` property: it goes by class.
+  assert.ok(!/helmetEl\.hidden/.test(src["main.js"]) && /\.fp-helmet\.off/.test(fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8")), "the film camera drops the facemask");
 });
 
 test("the page keeps the site's strict policy and loads nothing from elsewhere", () => {

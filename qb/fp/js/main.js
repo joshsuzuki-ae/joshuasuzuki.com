@@ -1143,7 +1143,8 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, labels = true
   const me = out.players.get(s.qb.id);
   app.eye = me ? me.eye : null;
   placeMarks(labels ? s : null, out.players);
-  helmetEl.hidden = !helmet || prefs.helmet === false || params.get("helmet") === "0";
+  // An SVG element has no `hidden` property, so the facemask goes by class.
+  helmetEl.classList.toggle("off", !helmet || prefs.helmet === false || params.get("helmet") === "0");
 }
 
 // Labels over the picture: the read numbers after the snap, the Mike at the
