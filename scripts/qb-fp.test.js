@@ -68,6 +68,48 @@ test("the camera sits at his eyes and looks where the engine's eyes go", async (
   assert.ok(v.huddleSpot(state, state.qb).y < state.los - 8, "the huddle is behind the ball");
 });
 
+test("on a deeper throw the view rises to see the catch over the line, and comes back down", async () => {
+  const v = await fp("view.js");
+  const { RISE, deepBallRise } = v;
+  const thrown = (yards, extra = {}) => ({ phase: "air", t: 2 + RISE.up, throwInfo: { t: 2, aim: { x: 20, y: 30 + yards }, qb: { x: 20, y: 30 } }, ...extra });
+  assert.equal(RISE.on, true, "on unless someone turns it off");
+  assert.equal(deepBallRise(thrown(45)), RISE.height, "a deep ball: all the way up once it has been in the air a moment");
+  assert.equal(deepBallRise(thrown(RISE.full)), RISE.height);
+  assert.equal(deepBallRise(thrown(12)), 0, "not for a slant");
+  assert.equal(deepBallRise(thrown(-2)), 0, "not for a screen");
+  const mid = deepBallRise(thrown((RISE.from + RISE.full) / 2));
+  assert.ok(mid > 0.2 * RISE.height && mid < 0.8 * RISE.height, "in between, part of the way");
+  assert.equal(deepBallRise(thrown(45, { t: 2 })), 0, "it starts from his own eye height at the release");
+  const half = deepBallRise(thrown(45, { t: 2 + RISE.up / 2 }));
+  assert.ok(half > 0 && half < RISE.height, "and eases up");
+  assert.equal(deepBallRise(thrown(45, { phase: "live" })), 0, "never in the pocket or on a scramble");
+  assert.equal(deepBallRise({ ...thrown(45), throwInfo: { t: 2, throwaway: true, aim: { x: 20, y: 75 }, qb: { x: 20, y: 30 } } }), 0, "not for a throwaway");
+  assert.equal(deepBallRise({ phase: "dead", t: 3, throwInfo: null }), 0, "not for a sack or a run");
+  assert.equal(deepBallRise(thrown(45, { phase: "yac", t: 4 })), RISE.height, "it holds through the catch");
+  assert.equal(deepBallRise(thrown(45, { phase: "dead", t: 5 }), RISE.hold), RISE.height, "and the result");
+  assert.equal(deepBallRise(thrown(45, { phase: "dead", t: 5 }), RISE.hold + RISE.down), 0, "then comes back down before the next snap");
+
+  // The camera itself: up in the helmet, untouched from the film camera, and off with the switch.
+  const state = { ...thrown(45), qb: { x: 20, y: 30, vx: 0, vy: 0, facing: Math.PI / 2 }, ball: { target: { x: 20, y: 75 } }, byId: {}, los: 36, ballX: 20 };
+  const ctx = { eye: [20, 30, 1.8], qbX: 20, qbY: 30, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [20, 50, 4], deadFor: 0, calm: true };
+  const view = v.createView();
+  for (let i = 0; i < 60; i++) v.updateView(view, state, ctx, 1 / 60);
+  assert.ok(Math.abs(view.z - (1.8 + RISE.height)) < 0.01, `the helmet view is up: ${view.z}`);
+  assert.ok(Math.abs(v.angleDiff(view.yaw, Math.PI / 2)) < 0.01 && view.pitch < 0, "still looking at the catch");
+  const film = v.createView();
+  film.mode = "sky";
+  for (let i = 0; i < 240; i++) v.updateView(film, state, ctx, 1 / 60);
+  assert.ok(Math.abs(film.z - 15) < 0.05, "the film camera stays where it is");
+  RISE.on = false;
+  try {
+    assert.equal(deepBallRise(thrown(45)), 0, "the strict view: one switch");
+    for (let i = 0; i < 60; i++) v.updateView(view, state, ctx, 1 / 60);
+    assert.ok(Math.abs(view.z - 1.8) < 0.01);
+  } finally {
+    RISE.on = true;
+  }
+});
+
 test("the pressure cue knows which side of his view the rush is on", async () => {
   const { sideOf } = await fp("view.js");
   const view = { yaw: Math.PI / 2 };
