@@ -21,8 +21,8 @@ export function gradeLetter(grade, sit) {
 }
 
 const RUN_REASONS = {
-  numbers: (o) => ["good", `You had the numbers: ${o.box.blk.count} blockers for ${o.box.hats.count} in the box.`],
-  outnumbered: (o) => ["bad", `Outnumbered up front: ${o.box.hats.count} in the box against ${o.box.blk.count} blockers.`],
+  numbers: (o) => ["good", o.box.blk.count >= o.box.hats.count ? `You had the numbers: ${o.box.blk.count} blockers for ${o.box.hats.count} in the box.` : "You had a blocker for every man at the point of attack."],
+  outnumbered: (o) => ["bad", o.box.hats.count > o.box.blk.count ? `Outnumbered up front: ${o.box.hats.count} in the box against ${o.box.blk.count} blockers.` : "They had an extra man to the side you ran."],
   keyed: (o) => ["bad", `He was playing run (${pct(o.pRun)}): the linebackers fit it downhill.`],
   unexpected: (o) => ["good", `He was playing pass (${pct(1 - o.pRun)}): the run fits were light and late.`],
   drawVsPass: () => ["good", "The draw caught them rushing upfield and dropping into coverage."],
@@ -88,8 +88,9 @@ function qbReason(play, result) {
   let missed = null;
   if (ti && ti.readSnapshot) {
     const mine = ti.readSnapshot.find((x) => x.id === th.id);
-    const top = ti.readSnapshot.filter((x) => x.readNum && x.id !== th.id).reduce((m, x) => (x.open > m.open ? x : m), { open: 0 });
-    if (top.id && mine && top.open - mine.open > 0.4 && top.open > 0.7) missed = top;
+    const top = ti.readSnapshot.filter((x) => x.readNum && x.id !== th.id && (!mine || x.depth >= mine.depth - 1)).reduce((m, x) => (x.open > m.open ? x : m), { open: 0 });
+    // Someone at least as far downfield, not just the checkdown.
+    if (top.id && mine && top.open - mine.open > 0.4 && top.open > 0.7 && top.depth >= mine.depth - 1) missed = top;
   }
   const done = result.kind === "complete";
   if (result.kind === "int") {
@@ -200,6 +201,7 @@ export function explain(play, entry, grade) {
     if (r && reasons.length < 4 && !reasons.some((x) => x[1] === r[1])) reasons.push(r);
   };
   const won = isSuccess(result, sit);
+  const letter = gradeLetter(grade, sit);
   if (result.kind === "run") {
     for (const r of runReasons(play)) add(r);
     add(personnelReason(play, result));
@@ -207,8 +209,12 @@ export function explain(play, entry, grade) {
     if (hcPlay.type === "rpo") add(play.ai.rpo && play.ai.rpo.right ? ["good", "The read defender sat back, so the quarterback handed it off."] : ["bad", "The quarterback gave it into a defender who had stepped up; the throw was there."]);
   } else {
     if (hcPlay.type !== "screen") {
-      const fits = conceptFits(hcPlay.concept, s.coverageKey);
-      add(fits ? ["good", `The look you wanted: ${hcPlay.name} beats ${beatsText(hcPlay.concept)}, and they were in ${cov.name}.`] : ["bad", `Not the look for it: they were in ${cov.name}. ${hcPlay.name} is built for ${beatsText(hcPlay.concept)}.`]);
+      // What the replays say about this call against this coverage, next to what it is drawn up for.
+      const odds = pct(grade.success);
+      const built = `It is drawn up for ${beatsText(hcPlay.concept)}.`;
+      if (letter === "A" || letter === "B") add(["good", `${cov.name} is a look ${hcPlay.name} beats: it won ${odds} of the replays.${conceptFits(hcPlay.concept, s.coverageKey) ? "" : ` ${built}`}`]);
+      else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays. ${built}`]);
+      else add(["bad", `${cov.name} takes ${hcPlay.name} away: it won ${odds} of the replays. ${built}`]);
     }
     add(protectionReason(play, result));
     add(qbReason(play, result));
@@ -216,10 +222,10 @@ export function explain(play, entry, grade) {
     add(personnelReason(play, result));
   }
   for (const w of defense.why) if (/seen/.test(w)) add(["bad", w]);
+  if (hcPlay.type === "screen" && !play.screen && result.kind !== "sack") add(["info", "The screen never got going: the throw didn't get there."]);
   if (play.screen) for (const f of [...play.screen.outlook.factors].sort((a, b) => Math.abs(b.v) - Math.abs(a.v))) add(SCREEN_REASONS[f.label] ? SCREEN_REASONS[f.label](f.v) : null);
   const tired = Object.values(s.offense).find((p) => p.hc && p.hc.energy < 55 && (p.id === result.catcher || (s.throwInfo && p.id === s.throwInfo.targetId)));
   if (tired && !won) add(["bad", `${tired.label} is gassed (${Math.round(tired.hc.energy)}% energy): sub him.`]);
-  const letter = gradeLetter(grade, sit);
   const goodCall = letter === "A" || letter === "B";
   const verdict = goodCall ? (won ? "Good call, and it worked." : "Good call. It didn't come off this time.") : letter === "C" ? (won ? "A fair call that came through." : "A fair call that came up short.") : won ? "It worked, against the odds." : "Wrong call for that look.";
   const tag = isDropback(hcPlay) ? tagOf(call) : null;

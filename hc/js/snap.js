@@ -15,9 +15,10 @@ import { runOutlook, rollRun, screenOutlook } from "./run-game.js";
 // with the simulated quarterback. Everything goes through the engine's own
 // setup fields, commands and state; nothing in /qb changes.
 
-// QB1's knobs, with defenders who finish more of the plays they get to: the
-// simulated quarterback throws into windows a careful player wouldn't.
-export const HC_KNOBS = { ...KNOBS, ballHawk: KNOBS.ballHawk * 1.6 };
+// QB1's knobs, with defenders who finish more of the plays they get to (the
+// simulated quarterback throws into windows a careful player wouldn't) and a
+// rush that gets home a little sooner.
+export const HC_KNOBS = { ...KNOBS, ballHawk: KNOBS.ballHawk * 1.6, rushTime: KNOBS.rushTime * 0.9 };
 
 const LINE_TIME = 1.1; // seconds at the line before the snap, at least
 

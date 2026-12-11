@@ -23,7 +23,7 @@ export function runBox(state, side) {
     if (Math.abs(dx) <= (back ? 4.6 : 6.5) && depth <= 6.5) w = HAT[d.pos] ?? 0.6;
     else if (Math.abs(dx) <= (back ? 6 : 7.5) && depth <= 9.5) w = d.pos === "S" ? 0.45 : d.pos === "LB" ? 0.6 : 0;
     if (!w) continue;
-    hats.count += 1;
+    if (w >= 0.55) hats.count += 1;
     if (dx * side > -0.6) hats.play += w;
     else hats.back += w;
   }
