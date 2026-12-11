@@ -3005,3 +3005,27 @@ test("a man defense against a spread set lines its safeties and linebackers up o
     }
   }
 });
+
+test("a Daily can't fail to build: with the draw capped it still gets five keyed snaps worth throwing, fair at every snap moment, and says how", async () => {
+  const m = await load();
+  for (const [book, cap] of [["reid", 0], ["johnson", 0], ["mcvay", 1]]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: book, drawCap: cap });
+    assert.equal(game.scenarios.length, 5);
+    for (const sc of game.scenarios) {
+      assert.ok(sc.analysis && sc.analysis.bestId, `${book} cap ${cap}: ${sc.concept} is keyed`);
+      assert.ok(sc.analysis.reads[0].value >= 0.25, `${book} cap ${cap}: ${sc.concept}'s answer is worth throwing`);
+      if (cap === 0) assert.equal(sc.fallback, "knownGood");
+      const su = m.game.snapSetup(game, sc);
+      for (const snapAt of [null, 12, 4]) {
+        const s = playAnswer(m, su, sc.analysis.reads[0], snapAt, sc.analysis);
+        assert.ok(s.result.kind !== "sack" || s.throwInfo, `${book} ${sc.concept}: sacked before the answer (snap at ${snapAt ?? "first"})`);
+        assert.ok(s.result.kind !== "run" && s.result.kind !== "int", `${book} ${sc.concept}: ${s.result.kind} on the answer`);
+      }
+    }
+    const again = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: book, drawCap: cap });
+    assert.deepEqual(again.scenarios.map((s) => s.seed), game.scenarios.map((s) => s.seed), "the same five every time");
+  }
+  // Uncapped, Reid's 12 Dec 2026 needs the first step past the cap on its fifth snap.
+  const real = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-12", playbook: "reid" });
+  assert.deepEqual(real.scenarios.map((s) => s.fallback ?? null), [null, null, null, null, "newCoverage"]);
+});

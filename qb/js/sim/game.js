@@ -3,7 +3,7 @@ import { ROAD_CROWD_NOISE } from "./knobs.js";
 import { clamp } from "./geom.js";
 import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP } from "./field.js";
 import { PACKAGES, CONCEPTS } from "./offense.js";
-import { pickBookPlay, bookSetup } from "./playbooks.js";
+import { pickBookPlay, bookSetup, bookPackages } from "./playbooks.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { createSnap } from "./engine.js";
 import { gradeSnap, passerRating } from "./grading.js";
@@ -199,36 +199,83 @@ export function lateClose(scenario) {
 }
 
 // Daily snaps are rerolled until the simulation agrees there is one clearly
-// best read, and the five snaps don't repeat a concept-coverage pair.
-// Six designs to find a clear key; after that the best answerable one so far,
-// or more draws until there is one. Every Daily snap has an answer the
-// player can reach, and one worth throwing: at least what a clear key needs
-// (oracle.js), so a right read isn't a shovel for no gain on third and one.
-// The cap is far past anything the draw needs.
+// best read, and the five snaps don't repeat a concept. Six designs to find
+// a clear key; after that the best answerable one so far, or more draws until
+// there is one. Every Daily snap has an answer the player can reach, and one
+// worth throwing: at least what a clear key needs (oracle.js), so a right
+// read isn't a shovel for no gain on third and one.
+//
+// A Daily can't fail to build. A book can run out of concepts worth throwing
+// in a situation (third and long, with the ones that work already used), so
+// past the cap the draw relaxes in a fixed order and the snap records which
+// step it took (`scenario.fallback`):
+//   "newCoverage"  a concept may come back, against a coverage it hasn't seen that day
+//   "anyCoverage"  a concept may come back against any coverage
+//   "knownGood"    the book's plays in a fixed order (quick game first) against
+//                  the situation's coverages, until one is keyed and worth it
+//   "bestKeyed"    the best keyed snap seen, worth it or not (never expected)
+//   "unkeyed"      nothing keyed at all (never expected; logged)
+// Every step is deterministic from the Daily's seed.
 const CLEAR_TRIES = 6;
 const MAX_TRIES = 200;
 const ANSWER_WORTH = 0.25;
+const KNOWN_GOOD_SEEDS = 4;
 
 function designedSnap(game, rng, sit, existing) {
+  const cap = game.options.drawCap ?? MAX_TRIES;
   let fallback = null;
-  for (let attempt = 0; attempt < 2 * MAX_TRIES; attempt++) {
-    if (attempt >= CLEAR_TRIES && fallback) return fallback;
-    const used = { trick: existing.some((e) => e.play && e.play.type === "trick") };
-    const sc = buildScenario(rng, sit, game.knobs, { book: game.options.playbook, used });
-    // A book can run out of concepts worth throwing in a situation (third and
-    // long, with the ones that work already in the Daily): past the cap a
-    // concept may come back, against a coverage it hasn't seen today.
-    const repeats = attempt >= MAX_TRIES ? existing.some((e) => e.concept === sc.concept && e.coverage === sc.coverage) : existing.some((e) => e.concept === sc.concept);
-    if (repeats) continue;
+  let bestKeyed = null;
+  let last = null;
+  const keyed = (sc) => sc.analysis && sc.analysis.bestId;
+  const worth = (sc) => keyed(sc) && sc.analysis.reads[0].value >= ANSWER_WORTH;
+  const keep = (sc) => {
+    last = sc;
+    if (keyed(sc) && (!bestKeyed || sc.analysis.reads[0].value > bestKeyed.analysis.reads[0].value)) bestKeyed = sc;
+  };
+  const analyze = (sc) => {
     // A formation they've already seen today is easier for them to read.
     sc.formationRepeat = existing.some((e) => e.formation === sc.formation);
     sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 8 });
-    // No answer the player can get out before the rush, whenever he snaps: not a Daily snap.
-    if (!sc.analysis || !sc.analysis.bestId || !(sc.analysis.reads[0].value >= ANSWER_WORTH)) continue;
-    if (sc.analysis.clear) return sc;
-    if (!fallback || (sc.analysis.reads[0]?.value ?? -9) > (fallback.analysis.reads[0]?.value ?? -9)) fallback = sc;
+    keep(sc);
+    return sc;
+  };
+  const steps = [
+    [null, (sc) => existing.some((e) => e.concept === sc.concept)],
+    ["newCoverage", (sc) => existing.some((e) => e.concept === sc.concept && e.coverage === sc.coverage)],
+    ["anyCoverage", () => false],
+  ];
+  for (const [name, repeats] of steps) {
+    for (let attempt = 0; attempt < cap; attempt++) {
+      if (!name && attempt >= CLEAR_TRIES && fallback) return fallback;
+      const used = { trick: existing.some((e) => e.play && e.play.type === "trick") };
+      const sc = buildScenario(rng, sit, game.knobs, { book: game.options.playbook, used });
+      if (repeats(sc)) continue;
+      analyze(sc);
+      // No answer the player can get out before the rush, whenever he snaps: not a Daily snap.
+      if (!worth(sc)) continue;
+      sc.fallback = name;
+      if (!name && !sc.analysis.clear) {
+        if (!fallback || sc.analysis.reads[0].value > fallback.analysis.reads[0].value) fallback = sc;
+        continue;
+      }
+      return sc;
+    }
+    if (fallback) return fallback;
   }
-  throw new Error(`No answerable design in ${2 * MAX_TRIES} draws (${game.seedKey}, ${game.options.playbook}, snap ${existing.length + 1})`);
+  // The book's own plays, in a fixed order, against what this situation calls.
+  const tend = tendencies(sit, game.knobs);
+  const coverages = [...tend.calls].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+  for (let k = 0; k < KNOWN_GOOD_SEEDS; k++) {
+    for (const pkg of bookPackages(game.options.playbook)) {
+      for (const coverage of coverages) {
+        const sc = analyze(buildScenario(createRng(`${game.seedKey}:${game.options.playbook}:${existing.length}:known:${k}`), sit, game.knobs, { package: pkg, coverage }));
+        if (worth(sc)) return Object.assign(sc, { fallback: "knownGood" });
+      }
+    }
+  }
+  if (bestKeyed) return Object.assign(bestKeyed, { fallback: "bestKeyed" });
+  console.error(`Daily: no keyed design (${game.seedKey}, ${game.options.playbook}, snap ${existing.length + 1})`);
+  return Object.assign(last, { fallback: "unkeyed" });
 }
 
 export function nextScenario(game) {

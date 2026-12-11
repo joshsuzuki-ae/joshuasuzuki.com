@@ -169,6 +169,18 @@ function killFor(book, play) {
   return other ? other.concept : "slantFlat";
 }
 
+// Every pass play in a book as a package, quick game first, then the
+// dropbacks, then the rest (game.js falls back to these, in this order, when
+// a Daily slot can't be drawn the usual way).
+const PACKAGE_ORDER = ["quick", "dropback", "screen", "rpo", "pa", "trick"];
+export function bookPackages(bookId) {
+  const book = PLAYBOOKS[bookId] || PLAYBOOKS[DEFAULT_PLAYBOOK];
+  return book.plays
+    .filter((p) => p.type !== "run")
+    .sort((a, b) => PACKAGE_ORDER.indexOf(a.type) - PACKAGE_ORDER.indexOf(b.type))
+    .flatMap((play) => play.formations.map((formation) => ({ formation, p1: play.concept, p2: killFor(book, play), play: { name: play.name, type: play.type, condensed: !!play.condensed, motion: play.motion || null, runType: play.runType || null }, book: book.id })));
+}
+
 const SHORT = new Set(["quick", "screen", "rpo"]);
 
 // Choose a play for the situation, weighted by the book's tendencies.
