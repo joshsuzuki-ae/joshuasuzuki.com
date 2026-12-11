@@ -3049,3 +3049,21 @@ test("a throw's dice come from the throw: a different man or release step gets d
   assert.ok(errs.size > 3, `${errs.size} different throws`);
   assert.ok(caught > 0, "some on-time throw to the answer is caught");
 });
+
+test("Texas against zone: the back works to the open side of the hook defender on his spot and sits there, from gun doubles and gun trey", async () => {
+  const m = await load();
+  for (const formation of ["gunDoubles", "gunTrey"]) for (const coverage of ["cover2", "tampa2", "cover3", "cover4", "cover6", "palms"]) {
+    let sat = 0;
+    for (let i = 0; i < 4; i++) {
+      const s = m.engine.createSnap(setup(m, { seed: 1000 + i * 7919, formation, concept: "texas", kill: "texas", coverage }));
+      const rb = s.byRole.rb;
+      m.engine.command(s, { type: "snap" });
+      for (let k = 0; k < 220 && s.phase !== "dead" && rb.status !== "settled"; k++) m.engine.step(s);
+      if (rb.status !== "settled") continue;
+      sat++;
+      const hook = Math.min(...s.defense.filter((d) => !d.rush).map((d) => Math.hypot(d.x - rb.x, d.y - rb.y)));
+      assert.ok(hook > 1, `${formation} vs ${coverage}: sat with a defender ${hook.toFixed(1)} yd away`);
+    }
+    assert.equal(sat, 4, `${formation} vs ${coverage}: he sat on ${sat} of 4`);
+  }
+});

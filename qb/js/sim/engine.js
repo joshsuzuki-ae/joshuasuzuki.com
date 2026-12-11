@@ -1850,8 +1850,9 @@ function receiverStep(state, r, dt) {
     moveDir(r, ux, uy || (ux === 0 ? 1 : 0), route.pace || 1, dt);
     return;
   }
-  const wp = pts[route.idx];
+  let wp = pts[route.idx];
   const zoneCoverage = zoneFor(state, r);
+  if (wp.window && zoneCoverage && !route.windowPicked && Math.hypot(wp.x - r.x, wp.y - r.y) < WINDOW_LOOK) wp = pts[route.idx] = findWindow(state, r, wp, route);
   // Into a break that comes back (hitch, curl, comeback) he sinks his hips
   // and slows at the top of the stem instead of running through it.
   // A sharp cut (a turn of more than 45 degrees, or a break back to a stop)
@@ -1870,11 +1871,31 @@ function receiverStep(state, r, dt) {
   route.wpIdx = route.idx;
   route.wpDist = dist;
   if (dist < (wp.stop ? 0.35 : 0.8) || passed) {
-    if (wp.stop || (wp.settleVsZone && zoneCoverage && windowHere(state, r))) {
+    if (wp.stop || (wp.settleVsZone && zoneCoverage && (windowHere(state, r) || route.windowPicked))) {
       r.status = "settled";
       r.settleX = r.x;
     } else route.idx += 1;
   }
+}
+
+// A back's angle against zone: coming to his spot, he reads the underneath
+// defenders and works to the widest window near it (where they'll be, not
+// where they are), and sits there.
+const WINDOW_LOOK = 3.5; // yards from his spot when he reads it
+const WINDOW_RANGE = 6; // yards either side of his spot he'll work to
+function findWindow(state, r, wp, route) {
+  route.windowPicked = true;
+  const under = state.defense.filter((d) => (!d.rush || d.rush.phase === "dropped") && d.y - state.los < 12);
+  const ahead = under.map((d) => ({ x: d.x + d.vx * 0.5, y: d.y + d.vy * 0.5 }));
+  const gap = (x, y) => Math.min(99, ...ahead.map((d) => Math.hypot(d.x - x, d.y - y)));
+  if (gap(wp.x, wp.y) >= 3) return wp;
+  let best = { x: wp.x, y: wp.y, g: gap(wp.x, wp.y) };
+  for (let dx = -WINDOW_RANGE; dx <= WINDOW_RANGE; dx += 0.5) {
+    const x = clamp(wp.x + dx, state.ballX - 9, state.ballX + 9);
+    const g = gap(x, wp.y) - Math.abs(dx) * 0.05;
+    if (g > best.g + 0.1) best = { x, y: wp.y, g };
+  }
+  return { ...wp, x: best.x, y: best.y };
 }
 
 // Whether he's running his route against zone: no man on him in a zone call.
