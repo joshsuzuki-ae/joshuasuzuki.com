@@ -496,10 +496,31 @@ function placeMenu(m, ev, atPointer = false) {
   stage.append(m);
   const mw = m.offsetWidth;
   const mh = m.offsetHeight;
+  const touch = !!ev && (ev.pointerType === "touch" || ev.pointerType === "pen");
   const x = ev && ev.clientX ? ev.clientX - r.left : r.width / 2;
-  const y = atPointer && ev && ev.clientY ? ev.clientY - r.top + 8 : r.height - mh - 12;
+  let y = r.height - mh - 12;
+  if (atPointer && ev && ev.clientY) {
+    const py = ev.clientY - r.top;
+    // A finger covers what's under it, and the click sent when it lifts would
+    // land on the menu: open above the touch, or well clear below it.
+    y = touch ? (py - mh - 24 >= 8 ? py - mh - 24 : py + 40) : py + 8;
+  }
   m.style.left = `${Math.max(8, Math.min(x - mw / 2, r.width - mw - 8))}px`;
   m.style.top = `${Math.max(8, Math.min(y, r.height - mh - 8))}px`;
+  if (touch) {
+    // The lift that opened the menu must not also pick from it.
+    const opened = performance.now();
+    m.addEventListener(
+      "click",
+      (e) => {
+        if (performance.now() - opened < 400) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      },
+      true
+    );
+  }
   app.menu = m;
 }
 
