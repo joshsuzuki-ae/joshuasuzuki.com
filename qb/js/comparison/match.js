@@ -254,8 +254,9 @@ export function lastName(name) {
 }
 
 // One or two sentences on why. It never claims a habit the snaps didn't
-// show. A clean record leads: he was on time and on target, like the
-// quarterback, and any clear habit follows. Otherwise a clear habit is
+// show, and no result either: the right read on time isn't always caught,
+// so it says he was on time to the right man, not that he was on target.
+// A clean record leads, like the quarterback's, and any clear habit follows. Otherwise a clear habit is
 // named; with none, it says how often he threw the right read on time,
 // which is then what the match rests on.
 function whyLine(name, shared, own, facts, efficiency) {
@@ -272,7 +273,7 @@ function whyLine(name, shared, own, facts, efficiency) {
   const count = sum === n ? `all ${n} ${dropbacks}` : sum ? `${sum} of ${n} ${dropbacks}` : `none of ${n} ${dropbacks}`;
   if (efficiency.score >= NEARLY_ALL) {
     const elite = efficiency.top ? `, one of the most efficient quarterbacks of ${NFL_SEASON}` : "";
-    const clean = `You threw the right read on time on ${count}: on time and on target${sum === n ? "" : " nearly every time"}, like ${last}${elite}.`;
+    const clean = `You were on time to the right man on ${count}, like ${last}${elite}.`;
     if (shared.length) return `${clean} Like him, you also ${said(shared)}.`;
     return own.length ? `${clean} You also ${said(own)}.` : clean;
   }

@@ -559,7 +559,7 @@ test("the sentence matches what he did: shared habits, his own, or none", async 
 });
 
 // Five snaps, each built for a different read, thrown `shift` seconds off the read's best moment.
-function rightAnswers(observe, shift, change = {}) {
+function rightAnswers(observe, shift, change = {}, results = {}) {
   const day = [
     { answer: "o_X", key: answerKey(["o_X", 2.1], ["o_Z", 1.65], ["o_Y", 1.2]) },
     // The stick against a blitz.
@@ -575,7 +575,7 @@ function rightAnswers(observe, shift, change = {}) {
     const { target = snap.answer, by = shift } = change[i] || {};
     const read = snap.key.reads.find((x) => x.id === target);
     const moment = (read ? read.idealT : 2.1) + by; // a back outside the progression goes after the last hitch
-    const st = snapState({ analysis: snap.key, throwInfo: throwTo(target, { t: moment + 0.2, commandT: moment, pressure: snap.pressure || "clean" }), ...(snap.coverageKey ? { coverageKey: snap.coverageKey } : {}), ...(snap.result ? { result: snap.result } : {}) });
+    const st = snapState({ analysis: snap.key, throwInfo: throwTo(target, { t: moment + 0.2, commandT: moment, pressure: snap.pressure || "clean" }), ...(snap.coverageKey ? { coverageKey: snap.coverageKey } : {}), ...(results[i] || snap.result ? { result: results[i] || snap.result } : {}) });
     if (snap.open) st.throwInfo.readSnapshot.find((x) => x.id === snap.answer).open = snap.open;
     return observe.observeSnap(st);
   });
@@ -595,7 +595,7 @@ test("a perfect day: five right answers on time land on one of the league's most
     const day = profile.tallySnaps(rightAnswers(observe, shift));
     const r = match.compareProfile(day);
     assert.ok(topFive(nfl).includes(r.name), `${r.name} is one of the five most efficient`);
-    assert.equal(r.why, `You threw the right read on time on all 5 dropbacks: on time and on target, like ${match.lastName(r.name)}, one of the most efficient quarterbacks of ${nfl.NFL_SEASON}.`);
+    assert.equal(r.why, `You were on time to the right man on all 5 dropbacks, like ${match.lastName(r.name)}, one of the most efficient quarterbacks of ${nfl.NFL_SEASON}.`);
     assert.deepEqual([r.reasons, r.habits], [[], []]);
     assert.deepEqual([r.efficiency.n, r.efficiency.sum, r.efficiency.you, r.efficiency.decides, r.efficiency.top], [5, 5, 1, true, true]);
     assert.equal(r.efficiency.stat, nfl.NFL_QBS.find((q) => q.name === r.name).epaPerDropback);
@@ -606,7 +606,16 @@ test("a perfect day: five right answers on time land on one of the league's most
     assert.deepEqual(day.facts.right, { n: 5, sum: 5 });
     assert.ok(Math.abs(day.facts.off.sum / day.facts.off.n - shift) < 1e-9, "and the time shown is the time measured");
     assert.ok(!/fast|held|tight|deep|short|checkdown|threw it away/.test(r.why), r.why);
+    // It says what was measured, the read and the timing, and nothing about how the throws came out.
+    assert.ok(!/on target|accura|complet|caught|catch/i.test(r.why), r.why);
   }
+  // The right read on time isn't always caught: the same five decisions with three of them falling
+  // incomplete (one picked) read exactly the same, because the sentence never claimed a completion.
+  const caught = match.compareProfile(profile.tallySnaps(rightAnswers(observe, 0)));
+  const dropped = rightAnswers(observe, 0, {}, { 0: { kind: "incomplete", why: "dropped", t: 3 }, 2: { kind: "incomplete", why: "overthrown", t: 3 } });
+  const incomplete = match.compareProfile(profile.tallySnaps(dropped));
+  assert.deepEqual([incomplete.name, incomplete.why], [caught.name, caught.why]);
+  assert.equal(incomplete.why, `You were on time to the right man on all 5 dropbacks, like ${match.lastName(incomplete.name)}, one of the most efficient quarterbacks of ${nfl.NFL_SEASON}.`);
   // Day after day of it stays at the top. By then never using a hard count is a habit of its own,
   // and it follows the clean record instead of replacing it.
   const weeks = profile.emptyProfile();
@@ -615,7 +624,7 @@ test("a perfect day: five right answers on time land on one of the league's most
   assert.ok(topFive(nfl).includes(long.name), long.name);
   assert.deepEqual([...long.reasons, ...long.habits].map((x) => [x.key, x.side]), [["cadence", "less"]]);
   const also = long.reasons.length ? "Like him, you also kept the cadence plain." : "You also kept the cadence plain.";
-  assert.equal(long.why, `You threw the right read on time on all 60 dropbacks: on time and on target, like ${match.lastName(long.name)}, one of the most efficient quarterbacks of ${nfl.NFL_SEASON}. ${also}`);
+  assert.equal(long.why, `You were on time to the right man on all 60 dropbacks, like ${match.lastName(long.name)}, one of the most efficient quarterbacks of ${nfl.NFL_SEASON}. ${also}`);
 });
 
 test("a near-perfect day: four of five lands just below the top, said as four of five, not as a habit", async () => {
@@ -636,7 +645,7 @@ test("a near-perfect day: four of five lands just below the top, said as four of
     assert.deepEqual(day.facts.right, { n: 5, sum: 4 }, what);
     assert.ok(nearMark(m, r, 0.8), `${what}: ${r.name} ranks ${rankOf(m, r).toFixed(2)}`);
     const elite = topFive(nfl).includes(r.name) ? `, one of the most efficient quarterbacks of ${nfl.NFL_SEASON}` : "";
-    assert.equal(r.why, `You threw the right read on time on 4 of 5 dropbacks: on time and on target nearly every time, like ${match.lastName(r.name)}${elite}.`, what);
+    assert.equal(r.why, `You were on time to the right man on 4 of 5 dropbacks, like ${match.lastName(r.name)}${elite}.`, what);
     assert.deepEqual([r.reasons, r.habits], [[], []], what);
   }
   // The miss still registers where it belongs: it just isn't a habit yet.
@@ -657,7 +666,7 @@ test("a near-perfect day: four of five lands just below the top, said as four of
   const full = observe.observeSnap(kill, { parts: { decision: 50, timing: 30 } });
   assert.deepEqual([full.right, full.risk, full.expect.risk, full.depth - full.expect.depth, full.tempo - full.expect.tempo, full.expect.away], [1, 0, 0, 0, 0, 0]);
   const fullDay = profile.tallySnaps([...rightAnswers(observe, 0).slice(0, 4), full]);
-  assert.match(match.compareProfile(fullDay).why, /^You threw the right read on time on all 5 dropbacks: on time and on target, like /);
+  assert.match(match.compareProfile(fullDay).why, /^You were on time to the right man on all 5 dropbacks, like /);
   // ...anything less isn't, and counts as any other throw would...
   const part = observe.observeSnap(kill, { parts: { decision: 44, timing: 30 } });
   assert.deepEqual([part.right, part.risk], [0, 1]);
@@ -665,7 +674,7 @@ test("a near-perfect day: four of five lands just below the top, said as four of
   // ...and without the grade it isn't counted right or wrong.
   const killed = profile.tallySnaps([...rightAnswers(observe, 0).slice(0, 4), observe.observeSnap(kill)]);
   assert.deepEqual(killed.facts.right, { n: 4, sum: 4 });
-  assert.match(match.compareProfile(killed).why, /^You threw the right read on time on all 4 dropbacks with an answer key: on time and on target, like /);
+  assert.match(match.compareProfile(killed).why, /^You were on time to the right man on all 4 dropbacks with an answer key, like /);
 });
 
 // Misses of every kind, so that none of them is a habit: one man too shallow, one too deep, one late, one early...
@@ -723,7 +732,7 @@ test("the cleaner he played, the more efficient the quarterback; a clear habit s
   }
   // The habit is named either way; a clean record is named first.
   assert.ok(loose.why.startsWith(`Like ${match.lastName(loose.name)}, you `), loose.why);
-  assert.ok(sharp.why.startsWith(`You threw the right read on time on 54 of 60 dropbacks: on time and on target nearly every time, like ${match.lastName(sharp.name)}`) && / Like him, you also /.test(sharp.why), sharp.why);
+  assert.ok(sharp.why.startsWith(`You were on time to the right man on 54 of 60 dropbacks, like ${match.lastName(sharp.name)}`) && / Like him, you also /.test(sharp.why), sharp.why);
   assert.ok(rankOf(m, sharp) > rankOf(m, loose) + 0.3, `${sharp.name} ${rankOf(m, sharp).toFixed(2)} vs ${loose.name} ${rankOf(m, loose).toFixed(2)}`);
   // With no dropbacks judged (a profile saved before this was kept), habits alone decide, as before.
   const legacy = match.compareProfile(slots(traits, { tempo: { n: 60, sum: 40, exp: 18, var: 5.4 }, sack: { n: 20, sum: 9 } }));
@@ -1077,16 +1086,17 @@ test("real Dailies: a right answer by the game's own grade is never called a hab
       // and lands where its right reads put it in the efficiency ranking.
       assert.deepEqual([today.reasons, today.habits], [[], []], where);
       assert.ok(!/fast|tight windows|held the ball|downfield|kept the ball short/.test(today.why), where);
+      assert.ok(!/on target|accura|complet|caught/i.test(today.why), where);
       const right = report.todayProfile.facts.right;
       assert.equal(right.n, 5, where);
       assert.ok(nearMark(m, today, right.sum / 5), `${today.name} ranks ${rankOf(m, today).toFixed(2)}; ${where}`);
       if (right.sum === 5) {
         perfectDays += style === "perfect" ? 1 : 0;
         assert.ok(topFive(m.nfl).includes(today.name), where);
-        assert.equal(today.why, `You threw the right read on time on all 5 dropbacks: on time and on target, like ${m.match.lastName(today.name)}, one of the most efficient quarterbacks of ${m.nfl.NFL_SEASON}.`, where);
+        assert.equal(today.why, `You were on time to the right man on all 5 dropbacks, like ${m.match.lastName(today.name)}, one of the most efficient quarterbacks of ${m.nfl.NFL_SEASON}.`, where);
       } else if (right.sum === 4) {
         nearDays += 1;
-        assert.match(today.why, /^You threw the right read on time on 4 of 5 dropbacks: on time and on target nearly every time, like /, where);
+        assert.match(today.why, /^You were on time to the right man on 4 of 5 dropbacks, like /, where);
       } else {
         assert.match(today.why, /^You threw the right read on time on 3 of 5 dropbacks, and no habit stood out either way\. By efficiency, /, where);
       }
