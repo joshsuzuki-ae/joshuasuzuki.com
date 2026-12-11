@@ -37,6 +37,14 @@ export function sectionFor(drive, playsCalled) {
 }
 
 const SHOT = new Set(["verts", "allGoSpecial", "yankee", "burnerPost", "leakShot", "fleaFlicker"]);
+// The protection each ready-made shot comes with (the coach can change it). Max protect only where the
+// extra blocker earns more than the route it takes away:
+//   All-Go, All-Go Special: slide strong, to the trips. Max protect keeps the back in, and four verticals
+//     with no checkdown is thrown away more than half the time; sliding weak leaves the nickel off the
+//     trips free.
+//   13 Leak Shot: max protect. The third tight end stays in and the flat and the deep cross have time.
+//   Yankee, Flea Flicker: the play's own protection, which already keeps men in for the fake.
+const SHOT_PROTECTION = { verts: "strong", allGoSpecial: "strong", leakShot: "max" };
 const isShort = (p) => p.type === "quick" || p.type === "screen" || p.type === "rpo" || p.concept === "drift";
 
 // What each line of a section asks for, most wanted first.
@@ -100,7 +108,7 @@ export function quickCalls(install, section, sit) {
     const formation = formationFor(install, play, section, play.type === "run" ? runs : 0);
     if (play.type === "run") runs += 1;
     let call = { book: install.id, personnel: FORMATIONS[formation].personnel, formation, dir: sit.ballX <= CENTER_X ? 1 : -1, play: play.id, motion: "none", protection: "weak", tag: play.type === "run" ? "strong" : "none", tempo: section === "twoMinute" ? "hurry" : section === "fourMinute" ? "milk" : "normal" };
-    // This book's habits: how much it moves before the snap, and a shot gets protected.
+    // This book's habits: how much it moves before the snap, and a shot gets the protection it needs.
     const i = out.length;
     const moves = install.book.tendencies.motion >= 0.5;
     // (A screen wants the motion man's defender pulled across, away from the convoy.)
@@ -109,7 +117,7 @@ export function quickCalls(install, section, sit) {
       if (install.id === "johnson" && i % 2 === 0 && motionAllowed(formation, "shift")) call.motion = "shift";
       else if ((moves ? i % 2 === 1 : i === 3) && motionAllowed(formation, motion)) call.motion = motion;
     }
-    if (SHOT.has(play.concept)) call.protection = "max";
+    if (SHOT_PROTECTION[play.concept]) call.protection = SHOT_PROTECTION[play.concept];
     if (play.type === "run" && runs === 2 && section !== "goalLine") call.tag = "weak";
     call = normalizeCall(call);
     if (section === "redZone" && play.type === "dropback") {
