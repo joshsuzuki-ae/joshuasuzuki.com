@@ -223,6 +223,8 @@ export function resolveCatch(state, rng) {
     if (r < pInt) return { kind: "int", ...info };
     if (r < pInt + 0.55) return { kind: "pbu", ...info };
   }
+  // He went out of bounds before the ball got there.
+  if (rec && dr <= 1.75 && (rec.x < 0 || rec.x > FIELD_WIDTH || rec.y > END_LINE_OPP)) return { kind: "incomplete", why: "out of bounds", ...info };
   if (!rec || dr > 1.75) {
     return { kind: "incomplete", why: dr > 1.75 && b.target.y > (rec ? rec.y : 0) ? "overthrown" : "uncatchable", ...info };
   }

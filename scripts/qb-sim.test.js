@@ -2940,3 +2940,36 @@ test("a called run is handed off where the back takes the ball, beside the quart
     assert.ok(d < 1.5, `${formation}: the back ${d.toFixed(2)} yd from the quarterback at the handoff`);
   }
 });
+
+test("a receiver never leaves the field, a man out of bounds is never open, and a ball he catches out of bounds is incomplete", async () => {
+  const m = await load();
+  const playbooks = await sim("playbooks.js");
+  const W = 160 / 3;
+  const knobs = { ...m.knobs.KNOBS, rushTime: 50 };
+  const done = new Set();
+  for (const [bookId, book] of Object.entries(playbooks.PLAYBOOKS)) for (const play of book.plays) {
+    if (m.offense.CONCEPTS[play.concept].family === "run") continue;
+    for (const formation of play.formations) for (const dir of [1, -1]) for (const hash of [-1, 1]) for (const los of [40, 85]) {
+      const key = `${play.concept} ${formation} ${dir} ${hash} ${los}`;
+      if (done.has(key)) continue;
+      done.add(key);
+      const s = m.engine.createSnap(setup(m, { knobs, seed: 11, los, ballX: W / 2 + hash * 3.08, dir, formation, concept: play.concept, kill: play.concept, coverage: "cover3", book: playbooks.bookSetup(bookId, play) }));
+      m.engine.command(s, { type: "snap" });
+      for (let i = 0; i < 300 && s.phase !== "dead"; i++) {
+        m.engine.step(s);
+        for (const r of s.receivers) if (r.status !== "blocking") assert.ok(!m.engine.outOfBounds(r), `${key}: ${r.label} on the ${r.routeKey} out of bounds at ${s.t.toFixed(2)} s`);
+      }
+    }
+  }
+  // Put one out of bounds by hand: he reads as covered, and can't catch it there.
+  const s = m.engine.createSnap(setup(m));
+  m.engine.command(s, { type: "snap" });
+  for (let i = 0; i < 60; i++) m.engine.step(s);
+  const r = s.receivers[0];
+  r.x = -0.8;
+  assert.equal(m.engine.readSnapshot(s).find((x) => x.id === r.id).open, 0);
+  s.ball = { ...s.ball, target: { x: 0.3, y: r.y }, from: { x: s.qb.x, y: s.qb.y }, type: "bullet", T: 0.6, throwaway: false };
+  const { createRng } = await sim("rng.js");
+  const res = m.ball.resolveCatch(s, createRng("oob"));
+  assert.equal(res.why, "out of bounds");
+});

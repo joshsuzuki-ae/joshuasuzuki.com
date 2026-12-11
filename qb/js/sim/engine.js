@@ -1462,7 +1462,8 @@ export function readSnapshot(state) {
       lane = Math.min(lane, Math.hypot(d.x - cx, d.y - cy));
     }
     const depth = r.y - state.los;
-    const open = clamp(Math.min(dd / 3.2, lane / 2.4 + 0.25), 0, 1.4);
+    // A man out of bounds can't make a catch: never open.
+    const open = outOfBounds(r) ? 0 : clamp(Math.min(dd / 3.2, lane / 2.4 + 0.25), 0, 1.4);
     out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, lane, depth, open, near: near ? near.id : null });
   }
   return out;
@@ -1729,6 +1730,31 @@ function updateEyes(state, dt) {
   qb.faceTarget = state.qbRunner ? null : { x: eyes.x, y: eyes.y };
 }
 
+// A receiver never runs out of the field: heading at a sideline faster than
+// he can stop inside it, he turns up the field inside it; heading at the end
+// line, he settles in front of it.
+const INSIDE = 0.6; // yards inside a line he keeps
+export function outOfBounds(p) {
+  return p.x < 0 || p.x > FIELD_WIDTH || p.y > END_LINE_OPP;
+}
+function keepInside(r, dt) {
+  // Turning, he sheds speed across the field at about his acceleration.
+  const room = (v) => (v * v) / (2 * r.attrs.accel) + INSIDE;
+  if (r.vy > 0.5 && END_LINE_OPP - r.y < (r.vy * r.vy) / (2 * r.attrs.decel) + INSIDE) {
+    r.status = "settled";
+    r.settleX = r.x;
+    brake(r, dt);
+    return true;
+  }
+  const edge = r.vx < -0.5 ? r.x : r.vx > 0.5 ? FIELD_WIDTH - r.x : Infinity;
+  if (edge < room(Math.abs(r.vx))) {
+    r.faceTarget = null;
+    steer(r, clamp(r.x, INSIDE + 0.6, FIELD_WIDTH - INSIDE - 0.6), Math.min(r.y + 6, END_LINE_OPP - 2), dt, { arrive: false });
+    return true;
+  }
+  return false;
+}
+
 function receiverStep(state, r, dt) {
   contactStep(state, r);
   if (r.screenBlock && state.t >= 0.3) return; // blocking for the screen
@@ -1748,6 +1774,7 @@ function receiverStep(state, r, dt) {
     }
   }
   if (r.status === "blocking") return;
+  if (keepInside(r, dt)) return;
   const route = r.route;
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && !route.block) {
     const tgt = scrambleTarget(r, state.qb, state.los, state.scramble.dir);
