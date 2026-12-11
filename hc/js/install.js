@@ -106,12 +106,12 @@ const FORMATION_WORD_FIXES = {
 //   run); blitz: against a pressure call;
 //   bust: chance of a long one.
 export const RUN_TYPES = {
-  insideZone: { name: "Inside Zone", base: 4.5, box: 1.25, sd: 2.6, key: 0.3, blitz: 0, bust: 0.045, blurb: "Double teams and a cutback: steady against a light box." },
-  wideZone: { name: "Wide Zone", base: 4.6, box: 1.1, sd: 3.3, key: 0.34, blitz: 0.6, bust: 0.07, blurb: "Stretch the front and cut: big when the edge is light; sets up boot and play-action." },
-  duo: { name: "Duo", base: 4.1, box: 0.7, sd: 1.8, key: 0.2, blitz: -0.3, bust: 0.03, blurb: "Two double teams downhill: dependable yards even into a loaded box." },
-  power: { name: "Power", base: 4.2, box: 0.9, sd: 2.0, key: 0.22, blitz: -0.6, bust: 0.035, lead: true, blurb: "A pulling guard at the point of attack: short-yardage muscle." },
-  counter: { name: "Counter", base: 4.4, box: 1.0, sd: 3.4, key: -0.1, blitz: -1.4, bust: 0.075, blurb: "Misdirection: punishes linebackers who flow fast to the run; dies against penetration." },
-  draw: { name: "Draw", base: 3.9, box: 1.0, sd: 3.0, key: 0.55, blitz: 1.0, bust: 0.06, blurb: "Looks like pass: gashes a defense that is rushing upfield and dropping deep." },
+  insideZone: { name: "Inside Zone", base: 3.8, box: 1.25, sd: 2.6, key: 0.3, blitz: 0, bust: 0.045, blurb: "Double teams and a cutback: steady against a light box." },
+  wideZone: { name: "Wide Zone", base: 3.9, box: 1.1, sd: 3.3, key: 0.34, blitz: 0.6, bust: 0.07, blurb: "Stretch the front and cut: big when the edge is light; sets up boot and play-action." },
+  duo: { name: "Duo", base: 3.5, box: 0.7, sd: 1.8, key: 0.2, blitz: -0.3, bust: 0.03, blurb: "Two double teams downhill: dependable yards even into a loaded box." },
+  power: { name: "Power", base: 3.6, box: 0.9, sd: 2.0, key: 0.22, blitz: -0.6, bust: 0.035, lead: true, blurb: "A pulling guard at the point of attack: short-yardage muscle." },
+  counter: { name: "Counter", base: 3.7, box: 1.0, sd: 3.4, key: -0.1, blitz: -1.4, bust: 0.075, blurb: "Misdirection: punishes linebackers who flow fast to the run; dies against penetration." },
+  draw: { name: "Draw", base: 3.3, box: 1.0, sd: 3.0, key: 0.55, blitz: 1.0, bust: 0.06, blurb: "Looks like pass: gashes a defense that is rushing upfield and dropping deep." },
 };
 
 const RUN_PACKAGES = {
