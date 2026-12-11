@@ -155,8 +155,8 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   if (seen >= 1) {
     if (run) mods.runKey = Math.min(0.18, 0.07 * seen);
     else {
-      mods.defReact = seen >= 2 ? 0.8 : 0.9;
-      mods.ballHawk = seen >= 2 ? 1.2 : 1.1;
+      mods.defReact = seen >= 3 ? 0.7 : seen === 2 ? 0.8 : 0.9;
+      mods.ballHawk = seen >= 3 ? 1.4 : seen === 2 ? 1.25 : 1.1;
     }
     const answered = !run && play.type !== "screen" && !conceptFits(play.concept, coverage);
     why.push(`He has seen ${play.name} from this formation ${seen === 1 ? "once" : `${seen} times`} already: ${answered ? "he called a coverage to take it away, and they" : "they"} ${run ? "fit it faster" : "broke on it faster"}.`);
