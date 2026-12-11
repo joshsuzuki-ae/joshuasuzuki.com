@@ -2121,16 +2121,30 @@ function checkSack(state) {
   }
 }
 
+// setup.noPickOnRightRead (off by default; the Daily games turn it on): the
+// answer key's read, pressed inside the standard on-time window, is never
+// intercepted. Picks come from wrong reads and late throws.
+function rightReadOnTime(state) {
+  if (!state.setup.noPickOnRightRead) return false;
+  const an = state.analysis;
+  const best = an && an.bestId ? an.reads.find((r) => r.id === an.bestId) : null;
+  const ti = state.throwInfo;
+  if (!best || !ti || ti.throwaway || ti.targetId !== best.id) return false;
+  const d = (ti.commandT ?? ti.t) - best.idealT;
+  return d >= -0.4 && d <= (state.setup.knobs || state.knobs).rhythmWidth;
+}
+
 function airStep(state, dt) {
   const contest = inFlightContest(state, state.rng);
   if (contest) {
-    if (contest.kind === "int") {
+    if (contest.kind === "int" && !rightReadOnTime(state)) {
       const d = state.byId[contest.by];
       startYac(state, d, { kind: "int", by: d.id, sep: 0 });
       log(state, "int", "Picked off in the lane!");
       return;
     }
-    endPlay(state, { kind: "incomplete", why: contest.kind === "batted" ? "batted at the line" : "tipped", by: contest.by });
+    // A pick on the right read thrown on time (noPickOnRightRead) is a tip instead.
+    endPlay(state, { kind: "incomplete", why: contest.kind === "batted" ? "batted at the line" : "tipped", by: contest.by, savedPick: contest.kind === "int" });
     return;
   }
   if (ballStep(state, dt) !== "arrived") return;
@@ -2158,8 +2172,12 @@ function airStep(state, dt) {
     startYac(state, r, res);
     return;
   }
-  if (res.kind === "int") {
+  if (res.kind === "int" && !rightReadOnTime(state)) {
     startYac(state, res.def, res);
+    return;
+  }
+  if (res.kind === "int") {
+    endPlay(state, { kind: "incomplete", why: "broken up", by: res.def ? res.def.id : null, savedPick: true });
     return;
   }
   endPlay(state, { kind: res.kind === "pbu" ? "incomplete" : res.kind, why: res.kind === "pbu" ? "broken up" : res.why, by: res.def ? res.def.id : null });

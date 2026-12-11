@@ -251,7 +251,7 @@ export function gradeSnap(state) {
     notes.unshift(state.pressure.level === "clean" ? "Threw it away with time. Was there really nothing?" : "Smart throwaway. Live for the next down.");
   } else {
     parts.outcome = 0;
-    label = r.why === "broken up" ? "Into leverage" : r.why === "dropped" ? "Drop" : r.why === "contested" ? "Contested" : r.why === "tipped" || r.why === "batted at the line" ? "Tipped" : "Incomplete";
+    label = r.savedPick ? "Right read" : r.why === "broken up" ? "Into leverage" : r.why === "dropped" ? "Drop" : r.why === "contested" ? "Contested" : r.why === "tipped" || r.why === "batted at the line" ? "Tipped" : "Incomplete";
     notes.unshift(incNote(r));
   }
   return finish(parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap, label, notes, parts, best, state);
@@ -349,6 +349,8 @@ function sackNote(state) {
 }
 
 function incNote(r) {
+  // The right read on time, with a defender's hand on it (noPickOnRightRead).
+  if (r.savedPick) return "Right read, on time: the defender got a hand on it. Nothing to change; that one's his.";
   switch (r.why) {
     case "broken up":
       return "Broken up. The ball went to the defender's leverage; put it away from him.";

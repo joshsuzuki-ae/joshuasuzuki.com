@@ -232,6 +232,8 @@ export function snapSetup(game, scenario) {
     auto: true,
     book: scenario.book ? bookSetup(scenario.book, scenario.play) : null,
     formationRepeat: !!scenario.formationRepeat,
+    // The Daily: the right read thrown on time is never picked (engine.js).
+    noPickOnRightRead: true,
     // Player-decision options a deeper game turns on (engine.js createSnap:
     // protectionCalls, scramble, fullCall). QB1's main game sets none.
     ...(game.options.snapOptions || null),

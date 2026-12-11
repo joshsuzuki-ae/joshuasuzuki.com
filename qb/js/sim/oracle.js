@@ -155,7 +155,11 @@ export function analyzeSnap(setup, opts = {}) {
     rd.value = rd.conv + 0.3 * rd.big + 0.02 * rd.ypa - 2.5 * rd.int;
   }
   reads.sort((a, b) => b.value - a.value);
-  const best = reads[0];
+  // setup.noPickOnRightRead: the answer is never a read that was picked in
+  // any of its sampled throws (the game won't let the right read be picked,
+  // so it mustn't be one that would be). The answer leads the list.
+  const best = setup.noPickOnRightRead ? reads.find((rd) => rd.int === 0) : reads[0];
+  if (best) reads.unshift(...reads.splice(reads.indexOf(best), 1));
   const second = reads[1];
   for (const rd of reads) {
     if (rd === best) rd.grade = "B";
