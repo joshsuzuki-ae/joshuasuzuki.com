@@ -1181,3 +1181,244 @@ test("every word of every call happens on the field: formation, shifts and motio
     assert.ok(s.motion, "the motion ran");
   }
 });
+
+// ---------------------------------------------------------------- player-decision options
+// protectionCalls, scramble and fullCall are off by default. QB1's main game
+// sets none of them, and a snap with them off must not change.
+
+// Reach the snap at the line (the called motion runs), holding the ball
+// through the play unless `during` acts.
+function playOut(m, state, { atLine, during } = {}) {
+  m.engine.command(state, { type: "set" });
+  for (let i = 0; i < 900 && state.phase === "presnap"; i++) {
+    if (i === 200 && atLine) atLine(state);
+    if (i > 200 && m.engine.readyToSnap(state)) m.engine.command(state, { type: "hut" });
+    m.engine.step(state);
+  }
+  for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+    if (during) during(state);
+    m.engine.step(state);
+  }
+  return state;
+}
+
+const fingerprint = (s) => JSON.stringify({ r: s.result, call: s.call.map((t) => t.text), free: s.protection.free, pos: [...s.offense, ...s.defense].map((p) => [p.x.toFixed(4), p.y.toFixed(4)]) });
+
+test("options off: no review, no pocket moves, the same call and the same snap", async () => {
+  const m = await load();
+  const base = setup(m, { coverage: "fireZone", auto: true });
+  const plain = playOut(m, m.engine.createSnap(base));
+  assert.equal(plain.protectionReview, undefined);
+  assert.equal(plain.counted, null);
+  const live = m.engine.createSnap(base);
+  m.engine.command(live, { type: "snap" });
+  for (let i = 0; i < 80; i++) m.engine.step(live);
+  for (const type of ["climb", "escape", "run", "plant"]) assert.equal(m.engine.command(live, { type, dir: 1 }), false, `${type} is refused`);
+  // The scramble and the full call change nothing until they're used.
+  const unused = playOut(m, m.engine.createSnap({ ...base, scramble: true }));
+  assert.equal(fingerprint(unused), fingerprint(plain));
+  const worded = playOut(m, m.engine.createSnap({ ...base, fullCall: true }));
+  assert.equal(JSON.stringify({ ...JSON.parse(fingerprint(worded)), call: 0 }), JSON.stringify({ ...JSON.parse(fingerprint(plain)), call: 0 }));
+  // With the options off, declaring the Mike still just slides the line toward him.
+  const s = m.engine.createSnap(base);
+  const will = s.defense.find((d) => d.role === "WILL");
+  assert.ok(m.engine.command(s, { type: "mike", id: will.id }));
+  assert.equal(s.slide, will.x < s.ballX ? -1 : 1);
+});
+
+test("protectionCalls: a four-man rush is blocked exactly as before", async () => {
+  const m = await load();
+  for (const coverage of ["cover3", "cover2", "cover1"]) {
+    const base = setup(m, { coverage, auto: true });
+    const a = playOut(m, m.engine.createSnap(base));
+    const b = playOut(m, m.engine.createSnap({ ...base, protectionCalls: true }));
+    assert.equal(fingerprint(b), fingerprint(a), coverage);
+    assert.deepEqual(b.protectionReview.free, []);
+    assert.equal(b.protectionReview.changed, false);
+  }
+});
+
+test("protectionCalls: the line has the four down and the Mike; the right call picks up the blitz", async () => {
+  const m = await load();
+  let fixed = 0;
+  let tried = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const base = setup(m, { seed, coverage: "fireZone", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true, protectionCalls: true });
+    const center = playOut(m, m.engine.createSnap(base));
+    const rv = center.protectionReview;
+    assert.equal(rv.mikeId, "d_MIKE", "the center points the middle linebacker");
+    // Nobody on the line blocks a man outside the count.
+    for (const [rusher, blocker] of center.protection.byRusher) {
+      if (center.byId[blocker].pos === "OL") assert.ok(center.counted.has(rusher), `${blocker} blocked ${rusher}, who wasn't in the count`);
+    }
+    if (rv.best.free.length >= rv.free.length) continue;
+    tried++;
+    const right = playOut(m, m.engine.createSnap(base), {
+      atLine(s) {
+        if (rv.best.mikeId !== s.mikeId) assert.ok(m.engine.command(s, { type: "mike", id: rv.best.mikeId }));
+        if (rv.best.slide !== s.slide) assert.ok(m.engine.command(s, { type: "slide", value: rv.best.slide }));
+      },
+    });
+    assert.ok(right.protectionReview.free.length < rv.free.length, `seed ${seed}: the better call leaves fewer free`);
+    assert.ok(right.protectionReview.changed);
+    const sackT = (s) => (s.result.kind === "sack" ? s.result.t : 99);
+    if (sackT(right) > sackT(center) + 0.3) fixed++;
+    // The film room names the miss and the fix, and credits the right call.
+    const miss = m.grading.gradeSnap(center);
+    assert.ok(miss.notes.some((n) => /came free/.test(n) && /(Point No\. \d+ as the Mike|Flip the slide)/.test(n)), miss.notes.join(" | "));
+    const hit = m.grading.gradeSnap(right);
+    if (!right.protectionReview.free.length) {
+      assert.ok(hit.notes.some((n) => /Your protection call picked it up/.test(n)), hit.notes.join(" | "));
+      assert.equal(hit.parts.presnap - (right.result.kind === "sack" ? 0 : 0) >= 15, true);
+    }
+  }
+  assert.ok(tried >= 6, `only ${tried} of 12 fire zones were fixable`);
+  assert.ok(fixed >= tried * 0.6, `the right call bought time on ${fixed} of ${tried}`);
+});
+
+test("protectionCalls: pointing a man who doesn't come wastes the count, and a lineman can't be the Mike", async () => {
+  const m = await load();
+  const base = setup(m, { seed: 3, coverage: "cover1Dog", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true, protectionCalls: true });
+  const s = m.engine.createSnap(base);
+  const end = s.defense.find((d) => d.pos === "EDGE");
+  assert.equal(m.engine.command(s, { type: "mike", id: end.id }), false);
+  assert.equal(m.engine.command(s, { type: "mike", id: "o_X" }), false);
+  const who = m.engine.mikeCandidates(s);
+  assert.ok(who.length >= 2 && who.every((d) => d.pos !== "DL" && d.pos !== "EDGE"));
+  assert.deepEqual(who.map((d) => d.x), [...who.map((d) => d.x)].sort((a, b) => a - b), "left to right");
+  // Both linebackers come: point a corner instead and one more is free.
+  const center = playOut(m, m.engine.createSnap(base));
+  const corner = center.defense.find((d) => d.role === "LCB");
+  const wrong = playOut(m, m.engine.createSnap(base), { atLine: (st) => assert.ok(m.engine.command(st, { type: "mike", id: corner.id })) });
+  assert.ok(wrong.protectionReview.free.length > center.protectionReview.free.length, `${wrong.protectionReview.free} vs ${center.protectionReview.free}`);
+  const g = m.grading.gradeSnap(wrong);
+  assert.ok(g.parts.presnap <= 0 && g.notes.some((n) => /came free/.test(n)), g.notes.join(" | "));
+});
+
+test("scramble: step up, get out, set his feet and throw", async () => {
+  const m = await load();
+  const base = setup(m, { coverage: "cover3", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true, scramble: true });
+  const s = m.engine.createSnap(base);
+  m.engine.command(s, { type: "snap" });
+  assert.equal(m.engine.command(s, { type: "climb" }), false, "not while he's catching the snap");
+  while (!s.qbSet) m.engine.step(s);
+  const y0 = s.qb.y;
+  assert.ok(m.engine.command(s, { type: "climb" }));
+  for (let i = 0; i < 60; i++) m.engine.step(s);
+  assert.ok(s.qb.y - y0 > 0.8 && s.qb.y - y0 < 2.5, `climbed ${(s.qb.y - y0).toFixed(2)} yards`);
+  assert.equal(s.platform, "set", "and his feet are set again");
+  assert.equal(s.scramble, null, "a step up is not a scramble");
+  assert.ok(m.engine.command(s, { type: "escape", dir: 1 }));
+  for (let i = 0; i < 70; i++) m.engine.step(s);
+  assert.ok(s.scramble && s.scramble.dir === 1 && "ttc" in s.scramble, "out the right side");
+  assert.ok(s.outsidePocket && s.qb.x > s.ballX + 3.5, `outside the tackle at x ${(s.qb.x - s.ballX).toFixed(1)}`);
+  assert.ok(s.qb.y < s.los, "still behind the line");
+  assert.equal(s.platform, "moving");
+  assert.ok(m.engine.command(s, { type: "plant" }));
+  for (let i = 0; i < 40 && s.phase === "live"; i++) m.engine.step(s);
+  if (s.phase === "live") {
+    assert.equal(s.platform, "set", "planted");
+    const r = s.reads[0];
+    assert.ok(m.engine.command(s, { type: "throw", id: r.id, throwType: "bullet" }));
+    for (let i = 0; i < 900 && s.phase !== "dead"; i++) m.engine.step(s);
+    assert.ok(s.throwInfo, "the ball came out");
+    const g = m.grading.gradeSnap(s);
+    assert.equal(g.parts.timing, 20, "off schedule: no beat to be late on");
+    assert.ok(g.notes.some((n) => /left a clean pocket|Right time to leave/.test(n)), g.notes.join(" | "));
+  }
+});
+
+test("scramble: tuck it and run, and slide", async () => {
+  const m = await load();
+  const base = setup(m, { coverage: "cover1", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true });
+  let gained = 0;
+  let runs = 0;
+  for (let seed = 1; seed <= 8; seed++) {
+    const s = m.engine.createSnap({ ...base, seed });
+    m.engine.command(s, { type: "snap" });
+    while (!s.qbSet) m.engine.step(s);
+    for (let i = 0; i < 30; i++) m.engine.step(s);
+    if (s.phase !== "live") continue;
+    assert.ok(m.engine.command(s, { type: "run" }));
+    assert.equal(m.engine.command(s, { type: "run" }), false, "already running");
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+      // Give himself up five yards downfield.
+      if (s.qbRunner && s.qb.y > s.los + 5) m.engine.command(s, { type: "slide" });
+      m.engine.step(s);
+    }
+    assert.ok(["scramble", "sack"].includes(s.result.kind), s.result.kind);
+    if (s.result.kind !== "scramble") continue;
+    runs++;
+    gained += s.result.yards;
+    assert.ok(s.qb.x > 0 && s.qb.x < 160 / 3, "he stayed in bounds");
+    const g = m.grading.gradeSnap(s);
+    assert.equal(g.label, "Scramble");
+    assert.ok([10, 40].includes(g.parts.decision), "graded on whether he had to leave");
+  }
+  assert.ok(runs >= 5, `${runs} of 8 runs got past the line`);
+  assert.ok(gained / runs > 2 && gained / runs < 12, `a scramble averaged ${(gained / runs).toFixed(1)} yards`);
+});
+
+test("scramble: sacked in the pocket, the film room names the move he didn't make", async () => {
+  const m = await load();
+  const s = playOut(m, m.engine.createSnap(setup(m, { coverage: "cover0", formation: "gunDoubles", concept: "verts", kill: "smash", auto: true, scramble: true })));
+  assert.equal(s.result.kind, "sack");
+  const g = m.grading.gradeSnap(s);
+  assert.ok(g.notes.some((n) => /Step up inside it|Get out to the side away/.test(n)), g.notes.join(" | "));
+});
+
+test("fullCall: the call names the back, the protection, every other route and the hot man, and all of it is on the field", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  let calls = 0;
+  for (const id of pb.PLAYBOOK_ORDER) {
+    for (const p of pb.PLAYBOOKS[id].plays) {
+      for (const formation of p.formations) {
+        for (const dir of [1, -1]) {
+          const base = setup(m, { seed: 5, dir, formation, concept: p.concept, kill: "slantFlat", coverage: "cover3", book: pb.bookSetup(id, p), terminology: "book", auto: true });
+          const short = m.engine.createSnap(base).call;
+          const s = m.engine.createSnap({ ...base, fullCall: true });
+          const where = `${id}/${p.name}/${formation}/${dir}`;
+          calls++;
+          // Nothing is lost: the short call's words are all there, in order.
+          const text = s.call.map((t) => t.text);
+          let at = -1;
+          for (const t of short) {
+            const i = text.findIndex((x, k) => k > at && (x === t.text || (t.kind === "protection" && x.startsWith(t.text.split(" ")[0]))));
+            assert.ok(i > at, `${where}: "${t.text}" kept in order (${text.join(" · ")})`);
+            at = i;
+          }
+          assert.equal(s.call.filter((t) => t.kind === "protection").length, 1, `${where}: one protection call`);
+          const f = m.offense.FORMATIONS[formation];
+          const routes = m.offense.conceptRoutes(p.concept, formation);
+          // The back's side.
+          const gun = f.skill.find((sk) => sk.align === "gunBack");
+          const backTok = s.call.find((t) => /^Back (Strong|Weak)$/.test(t.text));
+          assert.equal(!!backTok, !!gun, `${where}: back alignment`);
+          if (gun) {
+            const rb = s.offense.find((o) => o.label === gun.label);
+            assert.equal(backTok.text === "Back Strong", (rb.x - s.ballX) * dir > 0, `${where}: the back is where the call says`);
+          }
+          // Every tag is the route that man runs, and every man out in the route is named or covered by the play's name.
+          const tagged = new Map();
+          for (const t of s.call.filter((x) => x.kind === "tag" && !x.text.startsWith("Hot "))) {
+            const [label, ...name] = t.text.split(" ");
+            const sk = f.skill.find((x) => x.label === label);
+            assert.ok(sk, `${where}: ${t.text} names a player in the formation`);
+            const rk = routes[sk.role];
+            assert.equal(name.join(" "), { fade: "Fade", quickOut: "Quick Out", comeback: "Comeback", basic: "Dig", outUp: "Out and Up", sluggo: "Sluggo", speedOut: "Speed Out", whip: "Whip", stickOut: "Stick", screen: "Screen" }[rk] || m.offense.ROUTE_TAG[rk], `${where}: ${t.text} is his route (${rk})`);
+            tagged.set(sk.role, true);
+          }
+          const out = f.skill.filter((sk) => routes[sk.role] && !["block", "mesh", "checkdown", "stalk"].includes(routes[sk.role]));
+          assert.ok(out.length - tagged.size <= 2, `${where}: at most the two-man combination goes unnamed (${text.join(" · ")})`);
+          const hot = s.call.find((t) => t.text.startsWith("Hot "));
+          if (hot) assert.equal(hot.text.slice(4), s.byId[s.hotId].label, `${where}: the hot man`);
+        }
+      }
+    }
+  }
+  assert.ok(calls > 60);
+  // The count in the call matches who stays in.
+  const scat = m.engine.createSnap(setup(m, { formation: "gunEmpty", concept: "spacing", kill: "stick", fullCall: true }));
+  assert.ok(scat.call.some((t) => t.kind === "protection" && /^50 Scat (Ram|Lion)$/.test(t.text)), scat.call.map((t) => t.text).join(" · "));
+});

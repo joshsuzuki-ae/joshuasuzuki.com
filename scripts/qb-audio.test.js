@@ -8,6 +8,7 @@ import { callClipGroups, callWords, qbIds, BARK_CLIPS, DUMMY_IDS, HARD_COUNT_IDS
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
+import { PLAYBOOKS, bookSetup } from "../qb/js/sim/playbooks.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const audioDir = path.join(root, "qb", "audio");
@@ -70,6 +71,27 @@ test("the coach can read every call the game builds", () => {
       }
     }
   }
+});
+
+test("the full call (the fullCall option) uses only words both voices have", () => {
+  const relayHas = (id) => has(relayId(id));
+  let calls = 0;
+  for (const fk of Object.keys(FORMATIONS)) {
+    for (const concept of Object.keys(CONCEPTS)) {
+      for (const slide of [1, -1]) {
+        const books = [null, ...Object.keys(PLAYBOOKS).flatMap((id) => [bookSetup(id, null), bookSetup(id, { name: null, condensed: true })])];
+        for (const book of books) {
+          for (const system of book ? ["westCoast"] : ["westCoast", "coryell", "airRaid"]) {
+            const call = buildCall({ formation: fk, dir: slide, concept, kill: "stick", slide, count: 1, system, book, full: true });
+            calls++;
+            assert.deepEqual(callClipGroups(call, has, { down: 1, togo: 10 }).missing, [], `coach: ${fk} ${concept} ${book ? book.id : system}`);
+            assert.deepEqual(callClipGroups(call, relayHas).missing, [], `QB relay: ${fk} ${concept} ${book ? book.id : system}`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(calls > 5000);
 });
 
 test("the coach can read every playbook's example calls and play names", () => {

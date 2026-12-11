@@ -1,5 +1,5 @@
 import { createRng } from "./rng.js";
-import { clamp, lerp, angleDiff } from "./geom.js";
+import { clamp, lerp, angleDiff, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf } from "./players.js";
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
@@ -7,7 +7,7 @@ import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, alignFormation, conceptRoutes, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, choosePersonnel } from "./defense.js";
 import { coverageStep } from "./coverage.js";
-import { initRush, rushStep, blockStep, pressureRead, assignProtection } from "./rush.js";
+import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
 
 export const DT = 1 / 60;
@@ -107,6 +107,15 @@ export function createSnap(setup) {
   state.snapCount = state.silent ? 1 : rng.chance(0.6) ? 1 : 2;
   state.huts = 0;
   if (setup.slide === undefined) state.slide = autoSlide(state);
+  // setup.protectionCalls (off by default): the QB points out the Mike and
+  // sets the slide. The line blocks the four down linemen and the Mike; the
+  // back takes the first rusher past that away from the slide. Until the QB
+  // says otherwise the center's calls stand: the middle linebacker, and the
+  // slide above.
+  if (setup.protectionCalls) {
+    state.mikeId = setup.mikeId || state.byId.d_MIKE.id;
+    state.centerCalls = { mikeId: state.mikeId, slide: state.slide };
+  }
   chooseMotion(state);
   state.audibles = audibleOptions(state);
   rebuildCall(state);
@@ -198,7 +207,7 @@ function rebuildCall(state) {
   const mm = state.motionMan ? state.byId[state.motionMan] : null;
   const term = state.setup.terminology;
   const book = state.book && (!term || term === "book") && !state.killed && !state.audibled ? state.book : null;
-  state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed || !!state.audibled, system: term && term !== "book" ? term : "westCoast", book });
+  state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed || !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.
@@ -288,8 +297,22 @@ function predictProtection(state) {
   const lo = Math.min(...tackles.map((p) => p.x)) - 1.5;
   const hi = Math.max(...tackles.map((p) => p.x)) + 1.5;
   const looks = state.defense.filter((d) => d.pos === "DL" || d.pos === "EDGE" || (d.y - state.los < 2.6 && d.x > lo && d.x < hi));
-  const prot = assignProtection(blockers, looks, state.slide, state.ballX);
+  const prot = assignProtection(blockers, looks, state.slide, state.ballX, countedDefenders(state));
   state.predictedFree = prot.free;
+}
+
+const onTheLine = (d) => d.pos === "DL" || d.pos === "EDGE";
+
+// The protectionCalls option: the men the five linemen count as theirs.
+function countedDefenders(state) {
+  if (!state.setup.protectionCalls) return null;
+  return new Set([...state.defense.filter(onTheLine).map((d) => d.id), state.mikeId]);
+}
+
+// Who the QB can point out as the Mike: every linebacker, and any defensive
+// back walked up near the box. Left to right.
+export function mikeCandidates(state) {
+  return state.defense.filter((d) => !onTheLine(d) && (d.pos === "LB" || (d.y - state.los < 7 && Math.abs(d.x - state.ballX) < 12))).sort((a, b) => a.x - b.x);
 }
 
 function protectionBlockers(state) {
@@ -416,11 +439,12 @@ function presnapCommand(state, cmd) {
       state.slide = cmd.value;
       predictProtection(state);
       rebuildCall(state);
+      if (state.setup.protectionCalls) log(state, "slide", state.slide < 0 ? "Lion! Lion!" : "Ram! Ram!");
       return true;
     case "mike": {
       // Declaring the Mike slides the line toward him; the back takes the other side.
       const d = state.byId[cmd.id];
-      if (!d) return false;
+      if (!d || (state.setup.protectionCalls && (d.side !== "D" || onTheLine(d)))) return false;
       state.mikeId = d.id;
       state.slide = d.x < state.ballX ? -1 : 1;
       rebuildCall(state);
@@ -725,7 +749,11 @@ function snap(state) {
   const bootSign = CONCEPTS[state.concept].bootSide ? CONCEPTS[state.concept].bootSide * state.dir : 0;
   state.bootSide = bootSign;
   if (state.drop.boot || state.drop.fake) state.stunt = null; // the line is selling run
+  state.counted = countedDefenders(state);
   initRush(state, state.rng);
+  if (state.counted) {
+    state.protectionReview = reviewProtection({ blockers: state.blockers, rushers: state.rushers, down: state.defense.filter(onTheLine).map((d) => d.id), ballX: state.ballX, mikeId: state.mikeId, slide: state.slide, center: state.centerCalls });
+  }
   // The back: check-release if nobody is his.
   for (const b of state.blockers) {
     if (b.pos === "OL") continue;
@@ -866,6 +894,12 @@ function liveCommand(state, cmd) {
       state.hitchCd = state.t + 0.4;
       log(state, "hitch", "Hitch.");
       return true;
+    case "climb":
+    case "escape":
+    case "run":
+    case "plant":
+      // setup.scramble (off by default): the QB moves in and out of the pocket.
+      return state.setup.scramble ? pocketCommand(state, cmd) : false;
     case "slide":
       if (state.scramble && state.qb.y > state.los) {
         endPlay(state, { kind: "scramble", yards: state.qb.y - state.los, note: "Slid to give himself up." });
@@ -875,6 +909,117 @@ function liveCommand(state, cmd) {
     default:
       return false;
   }
+}
+
+// The scramble option's four moves. Climb: a step and a half up into the
+// pocket, under an edge rush. Escape: out one side, flat past the tackle and
+// then upfield toward the line, eyes still downfield. Run: tuck it and go.
+// Plant: stop and set his feet to throw.
+function pocketCommand(state, cmd) {
+  const t = state.t;
+  // Not while he's catching the snap, riding a fake or meshing with the back.
+  if (t < state.drop.setTime * 0.6 || state.blind || state.drop.option || state.drop.run || (state.drop.rpo && t < state.drop.mesh)) return false;
+  const booting = state.drop.boot && !state.scramble && t < state.drop.setTime + 1.8;
+  switch (cmd.type) {
+    case "climb":
+      if (state.scramble || state.qbRunner || booting || state.qb.y > state.los - 2.5) return false;
+      state.moveInput = { x: 0, y: 1 };
+      state.moveUntil = t + 0.45;
+      state.escapeDir = 0;
+      state.climbs = (state.climbs || 0) + 1;
+      log(state, "climb", "Steps up.");
+      return true;
+    case "escape":
+      if (state.qbRunner || booting) return false;
+      state.escapeDir = cmd.dir < 0 ? -1 : 1;
+      state.moveUntil = 0;
+      state.moveInput = { x: state.escapeDir, y: 0, sprint: true };
+      return true;
+    case "run":
+      if (state.tucked) return false;
+      state.tucked = state.t;
+      state.moveUntil = 0;
+      state.moveInput = runLane(state);
+      log(state, "tuck", "Tucks it and runs.");
+      return true;
+    case "plant":
+      if (state.qbRunner || state.tucked || !(state.escapeDir || state.moveUntil)) return false;
+      state.escapeDir = 0;
+      state.moveUntil = 0;
+      state.moveInput = null;
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Each tick of the scramble option: where the move in progress takes him.
+function pocketSteer(state) {
+  const qb = state.qb;
+  if (state.moveUntil && (state.t >= state.moveUntil || qb.y > state.los - 2)) {
+    state.moveUntil = 0;
+    state.moveInput = null;
+  }
+  if (state.tucked || state.qbRunner) {
+    state.moveInput = runLane(state);
+    return;
+  }
+  if (!state.escapeDir) return;
+  // Running out of field: turn it up.
+  if (qb.x < 3 || qb.x > FIELD_WIDTH - 3) {
+    state.tucked = state.t;
+    state.moveInput = runLane(state);
+    return;
+  }
+  state.moveInput = { x: state.escapeDir, y: state.outsidePocket && qb.y < state.los - 2 ? 0.3 : 0, sprint: true };
+}
+
+// A running QB. Behind the line he picks the widest lane through the rush
+// and the blocks and stays with it; past it he heads upfield and bends away
+// from the nearest pursuit, the way a ball carrier does after the catch.
+function runLane(state) {
+  const qb = state.qb;
+  // A designed boot keeps rolling its way until he's turned the corner.
+  if (state.drop.boot && !state.scramble) return { x: state.bootSide * 0.4, y: 1, sprint: true };
+  if (qb.y < state.los) {
+    const ahead = Math.max(3, state.los + 1.5 - qb.y);
+    const lane = (dx) => {
+      const to = { x: qb.x + dx, y: qb.y + ahead };
+      let room = Math.min(to.x, FIELD_WIDTH - to.x) + 1;
+      for (const d of state.defense) {
+        if (d.down > 0 || d.y < qb.y - 1) continue;
+        room = Math.min(room, pointSegment(d, qb, to).d);
+      }
+      // A straighter lane wins a tie; so does the one he's already in.
+      return Math.min(room, 3) - Math.abs(dx) * 0.04 + (Math.abs(dx - (state.runLaneDx ?? 99)) < 0.6 ? 0.35 : 0);
+    };
+    let best = 0;
+    let score = -Infinity;
+    for (let dx = -9; dx <= 9; dx += 1) {
+      const v = lane(dx);
+      if (v > score) {
+        score = v;
+        best = dx;
+      }
+    }
+    state.runLaneDx = best;
+    return { x: best, y: ahead, sprint: true };
+  }
+  let ux = 0;
+  let uy = 1;
+  for (const d of state.defense) {
+    if (d.down > 0) continue;
+    const dx = qb.x - d.x;
+    const dy = qb.y - d.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 7 || dist < 0.01) continue;
+    const w = 1.6 / (dist * dist);
+    ux += (dx / dist) * w;
+    uy += (dy / dist) * w * 0.35;
+  }
+  if (qb.x < 2.5) ux = Math.max(ux, 0.2);
+  if (qb.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, -0.2);
+  return { x: clamp(ux, -1.2, 1.2), y: Math.max(uy, 0.3), sprint: true };
 }
 
 // ---------------------------------------------------------------- throws
@@ -1000,6 +1145,27 @@ export function leadPoint(state, r, typeKey) {
 
 // Predict a route runner's position `T` seconds ahead along his path.
 export function predictRoute(r, T, state) {
+  // Scramble drill: he has left his route and is working to a spot in the
+  // QB's vision (see receiverStep), so that's where the ball has to go.
+  if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.status !== "blocking") {
+    const tgt = scrambleTarget(r, state.qb, state.los, state.scramble.dir);
+    const vmax = r.attrs.speed * 0.9;
+    let x = r.x;
+    let y = r.y;
+    let v = Math.min(speedOf(r), vmax);
+    const dt = 1 / 60;
+    for (let t = 0; t < T - 1e-9; t += dt) {
+      const h = Math.min(dt, T - t);
+      const rem = Math.hypot(tgt.x - x, tgt.y - y);
+      if (rem < 0.05) break;
+      const allowed = Math.min(vmax, Math.sqrt(2 * r.attrs.decel * rem));
+      v = v < allowed ? Math.min(allowed, v + r.attrs.accel * h) : Math.max(allowed, v - r.attrs.decel * h);
+      const step = Math.min(rem, v * h);
+      x += ((tgt.x - x) / rem) * step;
+      y += ((tgt.y - y) / rem) * step;
+    }
+    return { x: clamp(x, 0.5, FIELD_WIDTH - 0.5), y };
+  }
   // A back still in his check-release waits it out, then leaks out along his path.
   if (r.route && r.route.check && r.status === "check") {
     const wait = Math.max(0, r.route.delay + (r.releaseDelay || 0) - state.t);
@@ -1251,6 +1417,7 @@ function updateQb(state, dt) {
   }
   // A kept ball runs itself: downhill, through the edge the end vacated.
   if (state.auto && state.qbRunner) state.moveInput = { x: (state.readSide || 1) * 0.3, y: 1, sprint: true };
+  if (state.setup.scramble && !state.optionKeep) pocketSteer(state);
   let mv = state.moveInput || { x: 0, y: 0 };
   // Boot: keep rolling "high and slow" unless the player sprints or plants.
   if (state.drop.boot && !state.scramble && t < state.drop.setTime + 1.8) {
@@ -1269,7 +1436,8 @@ function updateQb(state, dt) {
     const escaping = mv.sprint || state.outsidePocket || state.scramble;
     // The designed boot roll is not a scramble: his receivers stay on their routes.
     if (escaping && !state.scramble && !mv.boot && !(state.drop.boot && !mv.y) && (mv.sprint || Math.abs(qb.x - state.ballX) > tackleBox + 1.2)) {
-      state.scramble = { t0: t, dir: Math.sign(mv.x || qb.x - state.ballX) || 1 };
+      // What the rush looked like when he left (for the film room).
+      state.scramble = { t0: t, dir: Math.sign(mv.x || qb.x - state.ballX) || 1, pressure: state.pressure.level, ttc: state.pressure.ttc, rusherId: state.pressure.rusherId || null };
       log(state, "scramble", "Scramble drill!");
     }
     const frac = state.scramble ? 1 : mv.boot ? 0.4 : mv.sprint && state.drop.boot ? 0.9 : 0.42;
@@ -1744,6 +1912,13 @@ function defenderStep(state, d, dt) {
   // Once the QB runs, defenders come for him after a beat of recognition.
   const flowing = state.drop.option && d.pos === "LB" && !d.ai.scrape;
   if (state.qbRunner && state.phase === "live" && state.t - (state.scramble ? state.scramble.t0 : 0) > (flowing ? 0.75 : 0.3)) {
+    pursue(state, d, state.qb, dt);
+    return;
+  }
+  // The scramble option: once he tucks it they don't wait for him to cross
+  // the line. Defenders facing him come up after a beat; a man defender with
+  // his back turned needs to be told.
+  if (state.tucked && state.phase === "live" && state.t - state.tucked > (d.faceTarget ? 0.5 : 1.2)) {
     pursue(state, d, state.qb, dt);
     return;
   }
