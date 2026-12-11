@@ -1,4 +1,4 @@
-import { createSnap, step, command, readSnapshot, earliestRelease, readyToSnap, autoThrowType, protectionLook } from "./engine.js";
+import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook } from "./engine.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -85,11 +85,8 @@ export function analyzeSnap(setup, opts = {}) {
     }
     if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - 0.2)) {
       for (const s of readSnapshot(scan)) {
-        const r = scan.byId[s.id];
-        const quick = r.route && (r.route.depth === "short" || r.route.check);
-        if (!quick && r.route && r.route.idx < 1 && r.status !== "settled") continue;
-        // A screen is thrown once the back has slipped out, not while he's selling the block.
-        if (r.route && r.route.key === "screen" && r.route.idx < 1 && r.status !== "settled") continue;
+        // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
+        if (!routeReady(scan.byId[s.id])) continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
         curves.get(s.id).push({ t: scan.t, open: s.open, depth: s.depth });
       }

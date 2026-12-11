@@ -1189,6 +1189,17 @@ export function earliestRelease(state) {
   return FORMATIONS[state.formation].qb === "gun" ? 0.42 : 0.6;
 }
 
+// Whether a route is far enough along to be thrown: a quick one (short, or a
+// checkdown) from the snap, the rest once the receiver is past his first
+// break or has settled. A screen waits for the man to slip out. The answer
+// keys only weigh a throw from here on (oracle.js), and a simulated
+// quarterback waits for it.
+export function routeReady(r) {
+  if (!r.route || r.status === "settled") return true;
+  if (r.route.key === "screen") return r.route.idx >= 1;
+  return r.route.depth === "short" || !!r.route.check || r.route.idx >= 1;
+}
+
 // A look-off: eyes held on a receiver at least 8 yards away from the target,
 // then snapped back to throw.
 function lookedOff(state, targetId) {
