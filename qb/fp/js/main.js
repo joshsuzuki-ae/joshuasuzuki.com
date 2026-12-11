@@ -305,12 +305,6 @@ function showCaption(lines, who, relay) {
 // ---------------------------------------------------------------- presses
 
 const live = (s) => !!s && !app.paused && !app.replay && s.phase === "live";
-// The teach tape takes the card and the buttons down while it plays.
-function startTape() {
-  flow.startReplay();
-  refreshAll();
-}
-
 const canPass = (s) => s.phase === "live" && s.ball.state === "held" && !s.noPass && !s.qbRunner;
 
 function act(cmd) {
@@ -523,7 +517,7 @@ function refreshActions() {
     if (canPass(s)) out.push(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
   } else if (s.phase === "dead" && app.lastEntry && !app.replay) {
     out.push(btn(app.game.over ? "See your day" : "Next snap", ["Space"], () => primary(), "primary"));
-    out.push(btn("Teach tape", ["R"], () => startTape()));
+    out.push(btn("Teach tape", ["R"], () => flow.startReplay()));
   }
   clear(actions).append(...out);
 }
@@ -844,7 +838,7 @@ window.addEventListener("keydown", (ev) => {
     else if (code === "KeyR") pocketMove("run");
     return;
   }
-  if (s.phase === "dead" && code === "KeyR" && app.lastEntry && !app.replay) startTape();
+  if (s.phase === "dead" && code === "KeyR" && app.lastEntry && !app.replay) flow.startReplay();
 });
 
 window.addEventListener("keyup", (ev) => {
@@ -1096,6 +1090,7 @@ function autopilot(dt) {
 
 let last = performance.now();
 let shownPhase = null;
+let shownTape = false;
 let hudTimer = 0;
 let perfTimer = 0;
 const viewCtx = { eye: null, qbX: 0, qbY: 0, look: app.look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
@@ -1234,6 +1229,12 @@ function frame(now, paint = true) {
     }
     const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
     flow.tick(dt, now);
+    // The teach tape takes the card and the buttons down while it plays, and
+    // they come back when it ends.
+    if (!!app.replay !== shownTape) {
+      shownTape = !!app.replay;
+      refreshAll();
+    }
     if (s.phase !== shownPhase) {
       shownPhase = s.phase;
       if (s.phase === "dead") app.deadAt = now;
