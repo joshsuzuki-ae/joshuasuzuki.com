@@ -17,7 +17,7 @@ import { runOutlook, rollRun, screenOutlook } from "./run-game.js";
 // QB1's knobs, with defenders who finish more of the plays they get to (the
 // simulated quarterback throws into windows a careful player wouldn't) and a
 // rush that gets home a little sooner.
-export const HC_KNOBS = { ...KNOBS, ballHawk: KNOBS.ballHawk * 1.6, rushTime: KNOBS.rushTime * 0.9 };
+export const HC_KNOBS = { ...KNOBS, ballHawk: KNOBS.ballHawk * 1.3, rushTime: KNOBS.rushTime * 0.9 };
 
 const LINE_TIME = 1.1; // seconds at the line before the snap, at least
 
