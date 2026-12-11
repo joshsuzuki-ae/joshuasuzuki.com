@@ -1,5 +1,6 @@
-import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMen, motionAllowed, maxProtectors, sheetCall, protectionCount as engineCount } from "../../qb/js/sim/offense.js";
+import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMen, motionAllowed, maxProtectors, checkReleaser, sheetCall, protectionCount as engineCount } from "../../qb/js/sim/offense.js";
 import { bookSetup } from "../../qb/js/sim/playbooks.js";
+import { ROUTES } from "../../qb/js/sim/routes.js";
 import { TEMPO_CLOCK } from "../../qb/js/sim/series.js";
 import { installFor, isRun, isDropback, RUN_TYPES } from "./install.js";
 
@@ -67,13 +68,34 @@ export function maxBlockers(call) {
   return maxProtectors(playOf(call).concept, call.formation).map((role) => skillOf(call.formation, role));
 }
 
+// The outlet a call with nobody underneath gets: under a slide protection the back (else the fullback or
+// an inline tight end) the play keeps in checks his man and then leaks out as the last read. Max protect
+// keeps him in. Null when the play already has a man underneath, or nobody to release.
+export function outletOf(call) {
+  const play = playOf(call);
+  if (!isDropback(play) || call.protection === "max" || call.protection === "scat") return null;
+  const routes = conceptRoutes(play.concept, call.formation);
+  const underneath = (key) => !!ROUTES[key] && (!!ROUTES[key].check || ROUTES[key].depth === "short");
+  if (FORMATIONS[call.formation].skill.some((s) => underneath(routes[s.role]))) return null;
+  const role = checkReleaser(play.concept, call.formation);
+  return role ? skillOf(call.formation, role) : null;
+}
+
 export function protectionAllowed(call, protection) {
   const play = playOf(call);
   if (!isDropback(play)) return false;
   const routes = conceptRoutes(play.concept, call.formation);
   if (protection === "scat") return routes.rb === "checkdown";
-  if (protection === "max") return maxBlockers(call).length > 0;
+  if (protection === "max") return maxBlockers(call).length > 0 || !!outletOf({ ...call, protection: "weak" });
   return true;
+}
+
+// The call's protection as the engine takes it: max protect (when it keeps anyone else in), scat, or the
+// outlet's check-release.
+export function engineProtection(call) {
+  if (call.protection === "max") return maxBlockers(call).length ? "max" : undefined;
+  if (call.protection === "scat") return "scat";
+  return outletOf(call) ? "check" : undefined;
 }
 
 // How many block on this call (the engine's count).
