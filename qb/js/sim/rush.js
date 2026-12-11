@@ -335,20 +335,28 @@ export function rushStep(state, r, dt) {
   }
 }
 
+// How fast a blocker locked on a rusher can shuffle to stay square (yards a second).
+const ENGAGED_SHUFFLE = 6;
+
 export function blockStep(state, b, dt) {
   const blk = b.block;
   if (!blk) return;
   const r = blk.rusherId ? state.byId[blk.rusherId] : null;
   if (r && r.rush.phase === "engaged") {
-    // Stay square between the rusher and the QB.
+    // Stay square between the rusher and the QB: work to that spot, a step at
+    // a time (it swings when the block locks up and as the QB moves).
     const qb = state.qb;
     const dx = qb.x - r.x;
     const dy = qb.y - r.y;
     const l = Math.hypot(dx, dy) || 1;
-    b.x = r.x + (dx / l) * 0.95;
-    b.y = r.y + (dy / l) * 0.95;
-    b.vx = r.vx;
-    b.vy = r.vy;
+    const tx = r.x + (dx / l) * 0.95 - b.x;
+    const ty = r.y + (dy / l) * 0.95 - b.y;
+    const gap = Math.hypot(tx, ty);
+    const k = gap > ENGAGED_SHUFFLE * dt ? (ENGAGED_SHUFFLE * dt) / gap : 1;
+    b.x += tx * k;
+    b.y += ty * k;
+    b.vx = (tx * k) / dt;
+    b.vy = (ty * k) / dt;
     return;
   }
   if (r && r.rush.phase === "approach") {
