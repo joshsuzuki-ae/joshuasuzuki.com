@@ -184,6 +184,9 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
     mods.rushTime *= 0.55 + 0.5 * paBite;
     if (paBite < 0.35) why.push("Nobody bought the fake, so the rush came off the ball playing pass.");
   }
+  // A screen needs the rush coming upfield. A front playing run is still at
+  // the line reading it, and gets to the screen sooner.
+  if (play.type === "screen") mods.defReact *= clamp(1.15 - pRun, 0.6, 1.05);
   return { personnel, coverage, pRun, seen, mods, why, paBite };
 }
 
