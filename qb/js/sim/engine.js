@@ -1721,6 +1721,17 @@ function updateEyes(state, dt) {
       eyes.y = p.y;
     }
   }
+  if (eyes.fallback || !Number.isFinite(eyes.x) || !Number.isFinite(eyes.y)) {
+    eyes.fallback = true;
+    // Nobody to read (a called run): to the mesh until the handoff, then the
+    // ball carrier, else downfield.
+    const rb = state.byRole.rb;
+    const to = rb && takingHandoff(state, rb) ? meshPoint(state) : state.run && rb ? rb : { x: qb.x, y: qb.y + 10 };
+    eyes.x = to.x;
+    eyes.y = to.y;
+    eyes.follow = false;
+  }
+  if (!Number.isFinite(eyes.angle)) eyes.angle = Math.PI / 2;
   const want = Math.atan2(eyes.y - qb.y, eyes.x - qb.x);
   const d = angleDiff(eyes.angle, want);
   const maxStep = state.knobs.eyeSpeed * dt;

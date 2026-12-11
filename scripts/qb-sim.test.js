@@ -2941,6 +2941,24 @@ test("a called run is handed off where the back takes the ball, beside the quart
   }
 });
 
+test("no player's position, velocity or facing is ever NaN: every book's plays, and called runs from every look", async () => {
+  const m = await load();
+  const playbooks = await sim("playbooks.js");
+  const bad = (p) => ["x", "y", "vx", "vy", "facing"].find((k) => !Number.isFinite(p[k]));
+  const snaps = [];
+  for (const [bookId, book] of Object.entries(playbooks.PLAYBOOKS)) for (const play of book.plays) for (const formation of play.formations) snaps.push({ formation, concept: play.concept, kill: play.concept, book: playbooks.bookSetup(bookId, play) });
+  for (const formation of ["iPro", "aceTwins", "ucDoubles", "tight13", "gunDoubles", "gunTrey"]) for (const runType of ["insideZone", "power", "counter"]) snaps.push({ formation, concept: "zoneRun", kill: "zoneRun", runType, runSide: -1 });
+  for (const extra of snaps) {
+    const s = m.engine.createSnap(setup(m, { coverage: "cover1", ...extra }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 600 && s.phase !== "dead"; i++) {
+      m.engine.step(s);
+      const p = [s.qb, ...s.offense, ...s.defense].find(bad);
+      assert.ok(!p, `${extra.concept} from ${extra.formation}: ${p && (p.label || p.role)} ${p && bad(p)} at ${s.t.toFixed(2)} s`);
+    }
+  }
+});
+
 test("a receiver never leaves the field, a man out of bounds is never open, and a ball he catches out of bounds is incomplete", async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");
