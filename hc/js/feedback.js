@@ -97,6 +97,7 @@ function qbReason(play, result) {
   if (!th) {
     if (result.kind === "sack") {
       if (s.hotFree && ai.hot && !ai.hot.saw) return ["bad", "A rusher came free and the quarterback never saw him: no hot throw."];
+      if (ai.heldUntil != null) return ["bad", "A rusher was closing on him as he went to throw, and he couldn't get it out."];
       if (s.hotFree) return ["bad", "A rusher came free and the hot route wasn't open in time."];
       return ["bad", `The quarterback held it ${result.t.toFixed(1)} seconds and nothing came open.`];
     }
