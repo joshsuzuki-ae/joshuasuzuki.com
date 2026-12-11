@@ -526,8 +526,9 @@ function refreshStrip() {
     text = "Find the pressure. The line has the four down linemen and the Mike: point him out, then snap.";
     if (mouse) {
       k(["Mouse"], "look");
-      k(["Click"], "a linebacker: he's the Mike · anywhere else: snap");
+      k(["Right-click"], "a linebacker: he's the Mike");
       k(["Scroll"], "flip the slide");
+      k(["Click"], s.snapCount === 2 && !s.huts ? "hut" : "snap");
     } else {
       k(["←", "→"], "look");
       k(["M"], "point the Mike");
@@ -633,7 +634,7 @@ function tickHud() {
     app.focusShown = focusId;
     const p = focusId ? s.byId[focusId] : null;
     focusChip.hidden = !p;
-    if (p && p.side === "D") clear(focusChip).append(h("span", { class: "n", text: String(p.num) }), h("span", { text: `No. ${p.num}` }), h("small", { text: "click: he's the Mike" }));
+    if (p && p.side === "D") clear(focusChip).append(h("span", { class: "n", text: String(p.num) }), h("span", { text: `No. ${p.num}` }), h("small", { text: "right-click: he's the Mike" }));
     else if (p) {
       clear(focusChip).append(
         h("span", { class: "n", vars: { "--c": p.readNum ? readColor(p.readNum) : "#6b7890" }, text: p.readNum ? String(p.readNum) : "C" }),
@@ -834,16 +835,18 @@ canvas.addEventListener("pointermove", (ev) => {
   app.mouse.ny = ((ev.clientY - r.top) / r.height) * 2 - 1;
 });
 
-// Mouse look. A click is the main press: at the line on a linebacker it
-// points him out as the Mike, anywhere else it snaps; after the snap it
-// throws (or slides, once he's running). Right-click throws it away.
+// Mouse look. A click is the main press: it snaps, then throws (or slides,
+// once he's running). Right-click is the other one: at the line it points
+// out the Mike (the linebacker he's looking at, or the next one along);
+// after the snap it throws the ball away.
 canvas.addEventListener("pointerdown", (ev) => {
   const s = app.state;
   if (!s || app.paused || !mouseScheme() || s.phase === "dead" || app.pocket.mode === "choose") return;
   closeMenu();
-  if (ev.button === 2) act({ type: "throwAway" });
-  else if (ev.button !== 0) return;
-  else if (s.phase === "presnap" && app.aimMikeId) pointMike(app.aimMikeId);
+  if (ev.button === 2) {
+    if (s.phase === "presnap") pointMike(app.aimMikeId);
+    else act({ type: "throwAway" });
+  } else if (ev.button !== 0) return;
   else if (s.phase === "live" && pocketMoves(s).slide) pocketMove("slide");
   else primary();
 });
