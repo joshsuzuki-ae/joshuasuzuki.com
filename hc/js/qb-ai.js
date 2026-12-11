@@ -359,7 +359,7 @@ export function qbStep(ai, state) {
   if (pressure !== "hurried" && lastStep) {
     if (first.status !== "blocking" && onTime(ai, state, first)) {
       const view = look(ai, state, first);
-      if (view.open >= bar(ai, state, view, { last: false, alert: state.hcAlert === first.id }) + 0.1) throwIt(ai, state, view, "first");
+      if (view.open >= bar(ai, state, view, { last: false, alert: state.tagId === first.id }) + 0.1) throwIt(ai, state, view, "first");
     }
     return;
   }
@@ -380,7 +380,7 @@ export function qbStep(ai, state) {
     if (onTime(ai, state, cur)) {
       if (!ai.since.has(cur.id)) ai.since.set(cur.id, state.t);
       const view = look(ai, state, cur, { glance: cur.id !== eyeId });
-      const alert = state.hcAlert === cur.id;
+      const alert = state.tagId === cur.id;
       if (view.open >= bar(ai, state, view, { last, alert })) {
         const why = alert ? "alert" : last ? "checkdown" : idx === 0 ? "first" : "progression";
         return void throwIt(ai, state, view, why);
