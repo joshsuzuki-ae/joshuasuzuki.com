@@ -114,7 +114,10 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
         play.snapped = true;
         afterSnap(s);
       }
-    } else qbStep(ai, s);
+    } else {
+      qbStep(ai, s);
+      cutCrossers(s);
+    }
     step(s, DT);
     if (s.phase === "yac" && !play.rallied) afterCatch(play);
     if (s.phase === "dead") return finish(play, runRng);
@@ -150,17 +153,79 @@ function afterSnap(state) {
   }
 }
 
+// Third or fourth and a few: his underneath zone defenders don't just wall a
+// crosser, they cut him. The first one he runs at takes him man to man, gets
+// hands on him inside five yards and rides his hip across the field. What it
+// costs is the zone that man left.
+const CUT_REACH = 4; // yards: how close a crosser comes before the defender takes him
+const JAM_REACH = 1.8; // yards: close enough to get hands on him
+const JAM_SLOW = 0.45; // the crosser's speed through the jam, as a share of his own
+const JAM_TIME = 0.6; // seconds it costs him
+function cutCrossers(state) {
+  const { down, togo } = state.hc.sit;
+  if (down < 3 || togo > 4) return;
+  const cut = (state.hc.cut ||= new Map());
+  for (const [id, c] of cut) {
+    if (c.until && state.t >= c.until) {
+      state.byId[id].attrs.speed = c.speed;
+      c.until = 0;
+    }
+  }
+  if (state.phase !== "live" || state.ball.state !== "held") return;
+  for (const r of state.receivers) {
+    if (r.status === "blocking" || !r.route) continue;
+    const depth = r.y - state.los;
+    const c = cut.get(r.id);
+    if (c) {
+      const d = state.byId[c.by];
+      if (!c.jammed && depth <= 5 && Math.hypot(d.x - r.x, d.y - r.y) < JAM_REACH) {
+        c.jammed = true;
+        c.speed = r.attrs.speed;
+        c.until = state.t + JAM_TIME;
+        r.attrs.speed *= JAM_SLOW;
+      }
+      continue;
+    }
+    if (depth < 0.5 || depth > togo + 3 || Math.abs(r.vx) < 4 || Math.abs(r.vx) < 1.5 * Math.abs(r.vy)) continue;
+    let best = null;
+    let bestD = CUT_REACH;
+    for (const d of state.defense) {
+      const a = d.ai.assign;
+      const z = a.t === "zone" ? state.zones[a.zone] : null;
+      if (!z || z.kind !== "under" || (d.rush && d.rush.phase !== "dropped")) continue;
+      // He has to be in front of where the crosser is going, not chasing from behind.
+      const ahead = (d.x - r.x) * Math.sign(r.vx);
+      const dist = Math.hypot(d.x - r.x, d.y - r.y);
+      if (ahead > -1 && dist < bestD) {
+        bestD = dist;
+        best = d;
+      }
+    }
+    if (!best) continue;
+    best.ai.assign = { t: "man", targetId: r.id, trail: true };
+    cut.set(r.id, { by: best.id, jammed: false, until: 0, speed: 0 });
+  }
+}
+
 // The catch: the defense rallies to the ball. A receiver hit in stride
 // downfield still runs a long way against QB1's pursuit, and a simulated
 // quarterback who hits every crosser in stride would live on it.
 const RALLY = 1.08;
+const DEEP_RALLY = 1.16; // a catch 12 yards and more downfield: the deep defenders have the angle
+// A screen is caught standing still with the whole defense turning to it:
+// they close faster still, and the man with the ball takes a beat to get going.
+const SCREEN_RALLY = 1.2;
+const SCREEN_GATHER = 0.85;
 function afterCatch(play) {
   const s = play.state;
   play.rallied = true;
   const c = s.byId[s.carrier];
   if (!c || c.side !== "O") return;
-  for (const d of s.defense) d.attrs.speed *= RALLY;
+  const screen = !!s.screen;
+  const deep = c.y - s.los >= 12;
+  for (const d of s.defense) d.attrs.speed *= screen ? SCREEN_RALLY : deep ? DEEP_RALLY : RALLY;
   c.attrs.agility *= 0.5;
+  if (screen) c.attrs.speed *= SCREEN_GATHER;
 }
 
 // The whistle. A handoff (a called run or an RPO give) is settled by HC1's
