@@ -107,8 +107,9 @@ function savePrefs() {
   }
 }
 
-// Render scale drops a step when frames run long (phones, throttled CPUs) and
-// climbs back when there's headroom.
+// Render scale drops a step when frames keep running long (phones, throttled
+// CPUs) and climbs back when there's headroom; full scale is the screen's
+// device pixels, up to 2x.
 const QUALITY = [1, 0.8, 0.66, 0.5];
 // High-density phones start a step down: the extra pixels aren't visible at arm's length.
 let quality = (window.devicePixelRatio || 1) >= 2 && Math.min(screen.width, screen.height) < 700 ? 1 : 0;
@@ -1594,30 +1595,39 @@ function routeKey(state) {
 let last = performance.now();
 let acc = 0;
 let hudTimer = 0;
-let frameEma = 16.7;
-let slowFor = 0;
-let fastFor = 0;
-function adaptQuality(dtMs) {
-  if (dtMs > 200) return; // tab switches and breakpoints aren't frames
-  frameEma = frameEma * 0.92 + dtMs * 0.08;
-  slowFor = frameEma > 19 ? slowFor + dtMs : 0;
-  fastFor = frameEma < 15.5 ? fastFor + dtMs : 0;
-  if (slowFor > 400 && quality < QUALITY.length - 1) {
-    quality++;
-    slowFor = 0;
-    frameEma = 16.7;
-    resize();
-  } else if (fastFor > 12000 && quality > 0) {
-    quality--;
-    fastFor = 0;
-    resize();
+// Frame intervals over the last few seconds. A step down needs a quarter of
+// recent frames to miss (a few long frames at load or a snap don't); a step
+// back up needs three seconds of clean frames, which a 60 Hz display meets
+// at 16.7 ms. A level that fails right after a step up isn't retried.
+const frameLog = [];
+let settleUntil = 0;
+let raisedAt = -1e9;
+let bestQuality = 0;
+function adaptQuality(dtMs, now) {
+  if (dtMs > 250 || now < settleUntil) return;
+  frameLog.push(dtMs);
+  if (frameLog.length > 180) frameLog.shift();
+  const recent = frameLog.slice(-45);
+  const missed = (list) => list.filter((d) => d > 21).length;
+  let next = quality;
+  if (recent.length === 45 && missed(recent) > 11 && quality < QUALITY.length - 1) {
+    next = quality + 1;
+    if (now - raisedAt < 5000) bestQuality = next;
+  } else if (frameLog.length === 180 && missed(frameLog) <= 4 && quality > bestQuality) {
+    next = quality - 1;
+    raisedAt = now;
   }
+  if (next === quality) return;
+  quality = next;
+  frameLog.length = 0;
+  settleUntil = now + 1000;
+  resize();
 }
 
 function frame(now) {
   const dtReal = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (!document.hidden) adaptQuality(dtReal * 1000);
+  if (!document.hidden) adaptQuality(dtReal * 1000, now);
   const t0 = app.perfLog ? performance.now() : 0;
   const s = app.state || app.preview;
   if (s && s === app.state && !app.paused) {

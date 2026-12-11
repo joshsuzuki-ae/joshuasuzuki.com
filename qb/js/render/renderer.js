@@ -1,6 +1,7 @@
-import { GOAL_OPP } from "../sim/field.js";
+import { GOAL_OPP, GRAVITY } from "../sim/field.js";
 import { project, updateBasis } from "./camera.js";
 import { predictRoute } from "../sim/engine.js";
+import { ballHeightAt } from "../sim/ball.js";
 import { seen, memoryFade } from "../sim/vision.js";
 import { BRAND } from "../brand.js";
 import { resolveTheme } from "./teams.js";
@@ -540,11 +541,27 @@ function shortRole(r) {
   return { LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", LCB: "CB", RCB: "CB", NB: "NB", FS: "FS", SS: "SS", MIKE: "M", WILL: "W", SAM: "S", DIME: "DB" }[r] || r;
 }
 
-// The ball's recent flight, for the trail.
-const trail = { key: null, pts: [] };
+// How each throw type reads in flight: spin rate (turns a second), how long
+// a trail it leaves (seconds), the trail corkscrew's radius and pitch (yards
+// per turn, tighter than life so it reads), and how much the nose wobbles
+// (radians). Bullets are a tight white streak on a flat line; lobs hang,
+// wobble a touch and leave a looser, warmer coil.
+const FLIGHT = {
+  bullet: { spin: 11, trail: 0.2, coil: 0.08, pitch: 0.55, wobble: 0, color: "255,255,255" },
+  touch: { spin: 8.5, trail: 0.26, coil: 0.11, pitch: 0.75, wobble: 0.05, color: "255,240,200" },
+  lob: { spin: 6, trail: 0.32, coil: 0.15, pitch: 1.0, wobble: 0.14, color: "255,214,150" },
+};
 
-// The ball drawn larger than life with a white outline, a ground shadow and
-// a flight trail, so it can be followed at a glance.
+// A point on the throw's arc `s` seconds after release.
+function arcAt(b, s) {
+  const k = Math.max(0, Math.min(1, s / b.T));
+  return { x: b.from.x + (b.target.x - b.from.x) * k, y: b.from.y + (b.target.y - b.from.y) * k, z: ballHeightAt(b, s) };
+}
+
+// The ball drawn larger than life with a white outline and a ground shadow.
+// In flight it's a spiral: the nose follows the arc (up on the way up, down
+// on the way down), the laces turn around the long axis, and the trail is a
+// tight corkscrew; bullets, touch throws and lobs each read differently.
 function drawBall(ctx, cam, state, figScale = 1) {
   const b = state.ball;
   let x;
@@ -559,55 +576,128 @@ function drawBall(ctx, cam, state, figScale = 1) {
     if (!holder) return;
     ({ x, y, z } = holdPoint(holder, state));
   }
-  if (trail.key !== state.byId || b.state !== "air") {
-    trail.key = state.byId;
-    trail.pts = [];
-  }
   if (b.state === "dead" && state.result && state.result.kind !== "incomplete") return;
   const g = P(cam, x, y, 0);
   const p = P(cam, x, y, Math.max(0.1, z));
   if (!g || !p) return;
   const r = Math.max(3.2, p.scale * 0.14 * figScale);
-  if (b.state === "air") {
-    const last = trail.pts[trail.pts.length - 1];
-    if (!last || Math.hypot(last.x - x, last.y - y) > 0.3) trail.pts.push({ x, y, z });
-    if (trail.pts.length > 16) trail.pts.shift();
-    const proj = trail.pts.map((q) => P(cam, q.x, q.y, Math.max(0.1, q.z))).filter(Boolean);
-    if (proj.length > 1) {
-      ctx.save();
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = "rgba(255,255,255,0.5)";
-      ctx.lineWidth = r * 0.9;
-      ctx.beginPath();
-      proj.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
-      ctx.lineTo(p.x, p.y);
-      ctx.stroke();
-      ctx.restore();
-    }
-    ctx.fillStyle = "rgba(0,0,0,0.45)";
-    ctx.beginPath();
-    ctx.ellipse(g.x, g.y, r * 1.5, r * 0.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  let ang = -0.4;
-  if (b.state === "air") {
-    const ahead = P(cam, b.target.x, b.target.y, 1);
-    if (ahead) ang = Math.atan2(ahead.y - p.y, ahead.x - p.x);
+  if (b.state === "air" && b.from && b.T) {
+    drawSpiral(ctx, cam, b, x, y, g, p, r);
+    return;
   }
   ctx.fillStyle = "#7a3b16";
   ctx.strokeStyle = "#ffffff";
   ctx.lineWidth = Math.max(1.5, r * 0.3);
   ctx.beginPath();
-  ctx.ellipse(p.x, p.y, r * 1.7, r, ang, 0, Math.PI * 2);
+  ctx.ellipse(p.x, p.y, r * 1.7, r, -0.4, 0, Math.PI * 2);
   ctx.stroke();
   ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.9)";
-  ctx.lineWidth = Math.max(1, r * 0.22);
+}
+
+function drawSpiral(ctx, cam, b, x, y, g, p, r) {
+  const f = FLIGHT[b.type] || FLIGHT.bullet;
+  // Time since release, from how far along the line the ball is (the replay
+  // only records positions).
+  const total = Math.hypot(b.target.x - b.from.x, b.target.y - b.from.y) || 1;
+  const s = (Math.hypot(x - b.from.x, y - b.from.y) / total) * b.T;
+  const turn = (t) => Math.PI * 2 * f.spin * t;
+  // Heading in 3D, and a sideways axis for the corkscrew.
+  const vh = total / b.T;
+  const ux = (b.target.x - b.from.x) / total;
+  const uy = (b.target.y - b.from.y) / total;
+  const vz = b.vz0 - GRAVITY * s;
+
+  // Trail: a tight corkscrew around a faint core line along the arc behind
+  // the ball, fading to the tail.
+  const n = 40;
+  const core = [];
+  const coil = [];
+  for (let i = 0; i <= n; i++) {
+    const t = Math.max(0, s - f.trail * (1 - i / n));
+    const a = arcAt(b, t);
+    const ph = (Math.PI * 2 * vh * t) / f.pitch;
+    const c = P(cam, a.x, a.y, a.z);
+    const q = P(cam, a.x - uy * Math.cos(ph) * f.coil, a.y + ux * Math.cos(ph) * f.coil, a.z + Math.sin(ph) * f.coil);
+    if (c) core.push(c);
+    if (q) coil.push(q);
+  }
+  if (coil.length > 2 && core.length > 2) {
+    const tail = core[0];
+    const head = core[core.length - 1];
+    const fade = (a) => {
+      const grad = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
+      grad.addColorStop(0, `rgba(${f.color},0)`);
+      grad.addColorStop(1, `rgba(${f.color},${a})`);
+      return grad;
+    };
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = fade(0.3);
+    ctx.lineWidth = Math.max(2, r * 0.9);
+    ctx.beginPath();
+    core.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+    ctx.stroke();
+    ctx.strokeStyle = fade(0.95);
+    ctx.lineWidth = Math.max(1, r * 0.22);
+    ctx.beginPath();
+    coil.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Ground shadow: farther from the ball the higher it flies.
+  ctx.fillStyle = "rgba(0,0,0,0.45)";
   ctx.beginPath();
-  ctx.moveTo(p.x - Math.cos(ang) * r * 0.55, p.y - Math.sin(ang) * r * 0.55);
-  ctx.lineTo(p.x + Math.cos(ang) * r * 0.55, p.y + Math.sin(ang) * r * 0.55);
+  ctx.ellipse(g.x, g.y, r * 1.5, r * 0.6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // The nose along the velocity on screen; a ball flying away from the
+  // camera foreshortens toward its tip.
+  const L = 0.25;
+  const wob = f.wobble * Math.sin(turn(s) * 0.17);
+  const sp = Math.hypot(vh, vz) || 1;
+  const nx = (ux * vh) / sp;
+  const ny = (uy * vh) / sp;
+  const nz = vz / sp;
+  const tip = P(cam, x + (nx - ny * wob) * L, y + (ny + nx * wob) * L, Math.max(0.1, b.z) + nz * L);
+  let ang = 0;
+  let len = 1;
+  if (tip) {
+    ang = Math.atan2(tip.y - p.y, tip.x - p.x);
+    len = Math.max(0.62, Math.min(1, Math.hypot(tip.x - p.x, tip.y - p.y) / (L * p.scale)));
+  }
+  const rx = r * 1.7 * len;
+  const ry = r;
+  const ca = Math.cos(ang);
+  const sa = Math.sin(ang);
+  ctx.fillStyle = "#7a3b16";
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = Math.max(1.5, r * 0.3);
+  ctx.beginPath();
+  ctx.ellipse(p.x, p.y, rx, ry, ang, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.fill();
+  // Laces turning around the long axis: they cross the visible face, then
+  // go around the back.
+  const ph = turn(s);
+  const side = Math.sin(ph);
+  if (Math.cos(ph) > -0.2) {
+    const off = side * ry * 0.6;
+    const cx = p.x - sa * off;
+    const cy = p.y + ca * off;
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.lineWidth = Math.max(1, r * 0.26);
+    ctx.beginPath();
+    ctx.moveTo(cx - ca * rx * 0.45, cy - sa * rx * 0.45);
+    ctx.lineTo(cx + ca * rx * 0.45, cy + sa * rx * 0.45);
+    ctx.stroke();
+  }
+  // The shaded half turns with the spin.
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.beginPath();
+  ctx.ellipse(p.x + sa * side * ry * 0.35, p.y - ca * side * ry * 0.35, rx * 0.9, ry * 0.45, ang, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawPressure(ctx, cam, state, W, H) {

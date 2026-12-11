@@ -15,6 +15,26 @@ function hashId(id) {
   return Math.abs(h);
 }
 
+function shadeHex(hex, k) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = (v) => Math.round(Math.max(0, Math.min(255, k > 0 ? v + (255 - v) * k : v * (1 + k))));
+  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
+
+// A closed curve through the midpoints of a polygon's edges, its corners as
+// control points: smooth, with no boxy corners.
+function smoothPath(ctx, pts) {
+  const n = pts.length;
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const m0 = mid(pts[n - 1], pts[0]);
+  ctx.moveTo(m0.x, m0.y);
+  for (let i = 0; i < n; i++) {
+    const m = mid(pts[i], pts[(i + 1) % n]);
+    ctx.quadraticCurveTo(pts[i].x, pts[i].y, m.x, m.y);
+  }
+  ctx.closePath();
+}
+
 function luminance(hex) {
   const n = parseInt(hex.slice(1), 16);
   return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
@@ -38,39 +58,6 @@ function hull(pts) {
   upper.pop();
   lower.pop();
   return lower.concat(upper);
-}
-
-// Polygons go in counterclockwise so overlapping pieces of one fill union
-// under the nonzero rule.
-function addPoly(ctx, pts) {
-  let a = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p = pts[i];
-    const q = pts[(i + 1) % pts.length];
-    a += p.x * q.y - q.x * p.y;
-  }
-  const n = pts.length;
-  const at = a < 0 ? (i) => pts[i] : (i) => pts[n - 1 - i];
-  ctx.moveTo(at(0).x, at(0).y);
-  for (let i = 1; i < n; i++) ctx.lineTo(at(i).x, at(i).y);
-  ctx.closePath();
-}
-
-// A limb as a quad of width `w` from a to b, ends extended a little.
-function addLimb(ctx, a, b, w) {
-  let dx = b.x - a.x;
-  let dy = b.y - a.y;
-  const l = Math.hypot(dx, dy) || 1;
-  dx /= l;
-  dy /= l;
-  const e = w * 0.3;
-  const nx = -dy * w * 0.5;
-  const ny = dx * w * 0.5;
-  const ax = a.x - dx * e;
-  const ay = a.y - dy * e;
-  const bx = b.x + dx * e;
-  const by = b.y + dy * e;
-  addPoly(ctx, [{ x: ax + nx, y: ay + ny }, { x: bx + nx, y: by + ny }, { x: bx - nx, y: by - ny }, { x: ax - nx, y: ay - ny }]);
 }
 
 function limb(ctx, a, b, color, w) {
@@ -328,44 +315,79 @@ function paintBody(ctx, S, s, o, uni, p) {
   }
 
   const W = (k) => Math.max(1, s * k);
-  const limbs = (list, ka, kb, w) => {
-    for (const L of list) addLimb(ctx, L[ka], L[kb], w);
-  };
   const lean = o.lean;
   const tz = o.shZ;
   const hz = o.hipZ;
+  // Torso: shoulder pads rounding over the top, tapering to the waist.
   const pts = [];
   for (const df of [-0.13, 0.12]) {
-    pts.push(S(lean + df, -0.29, tz - 0.03), S(lean + df, 0.29, tz - 0.03), S(lean + df * 0.8, -0.27, tz - 0.15), S(lean + df * 0.8, 0.27, tz - 0.15));
-    pts.push(S(lean * 0.3 + df * 0.9, -0.17, hz + 0.16), S(lean * 0.3 + df * 0.9, 0.17, hz + 0.16));
+    pts.push(S(lean + df * 0.8, -0.2, tz + 0.05), S(lean + df * 0.8, 0.2, tz + 0.05));
+    pts.push(S(lean + df, -0.3, tz - 0.04), S(lean + df, 0.3, tz - 0.04));
+    pts.push(S(lean * 0.75 + df * 0.85, -0.25, tz - 0.22), S(lean * 0.75 + df * 0.85, 0.25, tz - 0.22));
+    pts.push(S(lean * 0.3 + df * 0.85, -0.16, hz + 0.14), S(lean * 0.3 + df * 0.85, 0.16, hz + 0.14));
   }
-  const hips = [];
-  for (const df of [-0.12, 0.1]) hips.push(S(lean * 0.2 + df, -0.17, hz + 0.18), S(lean * 0.2 + df, 0.17, hz + 0.18), S(df, -0.15, hz - 0.12), S(df, 0.15, hz - 0.12));
-
-  // Legs: hips and thighs in the pants color, lower legs in the socks.
-  ctx.beginPath();
-  addPoly(ctx, hull(hips));
-  limbs(legs, "hip", "knee", W(0.17));
-  ctx.fillStyle = uni.pants;
-  ctx.fill();
-  ctx.beginPath();
-  limbs(legs, "knee", "ankle", W(0.12));
-  ctx.fillStyle = uni.socks;
-  ctx.fill();
-  // Torso and both arms in one jersey-colored shape, the torso outlined in
-  // a contrasting tone so dark and green jerseys stand off the turf.
   const torso = hull(pts);
+  const outline = luminance(uni.jersey) < 0.45 ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.45)";
+  const edge = Math.max(1, s * 0.03);
+  const stroke = (segs, color, w) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    for (const [a, b] of segs) {
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+  };
+  // An arm: upper arm and forearm with a bend at the elbow, a glove.
+  const armSegs = (list) => list.flatMap((A) => [[A.sh, A.elbow], [A.elbow, A.hand]]);
+  const drawArms = (list, outlined) => {
+    if (!list.length) return;
+    if (outlined) stroke(armSegs(list), outline, W(0.125) + edge * 2);
+    stroke(list.map((A) => [A.sh, A.elbow]), uni.jersey, W(0.125));
+    stroke(list.map((A) => [A.elbow, A.hand]), uni.sleeve === uni.jersey ? shadeHex(uni.jersey, -0.18) : uni.sleeve, W(0.095));
+    ctx.fillStyle = uni.jersey === "#F3F2EE" ? "#e6e4de" : uni.trim;
+    ctx.beginPath();
+    const r = W(0.055);
+    for (const A of list) {
+      ctx.moveTo(A.hand.x + r, A.hand.y);
+      ctx.arc(A.hand.x, A.hand.y, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  };
+
+  // Legs: thighs and lower legs that bend at the knee, shoes, a rounded seat.
+  stroke(legs.map((L) => [L.knee, L.ankle]), uni.socks, W(0.1));
+  ctx.fillStyle = "#16171a";
   ctx.beginPath();
-  addPoly(ctx, torso);
-  limbs(arms, "sh", "elbow", W(0.13));
-  limbs(arms, "elbow", "hand", W(0.11));
+  for (const L of legs) {
+    const ang = Math.atan2(L.toe.y - L.ankle.y, L.toe.x - L.ankle.x);
+    const mx = (L.ankle.x + L.toe.x) / 2;
+    const my = (L.ankle.y + L.toe.y) / 2;
+    const rx = Math.max(W(0.06), Math.hypot(L.toe.x - L.ankle.x, L.toe.y - L.ankle.y) * 0.75);
+    ctx.moveTo(mx + Math.cos(ang) * rx, my + Math.sin(ang) * rx);
+    ctx.ellipse(mx, my, rx, W(0.05), ang, 0, Math.PI * 2);
+  }
+  ctx.fill();
+  stroke(legs.map((L) => [L.hip, L.knee]), uni.pants, W(0.16));
+  const hipL = S(lean * 0.2, -0.09, hz);
+  const hipR = S(lean * 0.2, 0.09, hz);
+  stroke([[hipL, hipR]], uni.pants, W(0.24));
+
+  const torsoD = S(lean * 0.6, 0, (tz + hz) / 2).d;
+  const behind = arms.filter((A) => A.d > torsoD + 0.02);
+  const front = arms.filter((A) => A.d <= torsoD + 0.02);
+  drawArms(behind, false);
+  // The torso as a smooth curve through its outline, edged so dark and
+  // green jerseys stand off the turf.
+  ctx.beginPath();
+  smoothPath(ctx, torso);
   ctx.fillStyle = uni.jersey;
   ctx.fill();
-  ctx.beginPath();
-  addPoly(ctx, torso);
-  ctx.strokeStyle = luminance(uni.jersey) < 0.45 ? "rgba(255,255,255,0.7)" : "rgba(0,0,0,0.45)";
-  ctx.lineWidth = Math.max(1, s * 0.03);
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = edge;
   ctx.stroke();
+  drawArms(front, true);
 
   // Helmet: shell with an outline and stripe, a dark facemask when the
   // face is toward the camera.
@@ -387,7 +409,7 @@ function paintBody(ctx, S, s, o, uni, p) {
   }
   ctx.fillStyle = uni.helmet;
   ctx.beginPath();
-  ctx.arc(hc.x, hc.y, hr, 0, Math.PI * 2);
+  ctx.ellipse(hc.x, hc.y, hr * 0.96, hr * 1.06, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = "rgba(0,0,0,0.55)";
   ctx.lineWidth = Math.max(1, s * 0.022);
