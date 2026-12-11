@@ -431,6 +431,161 @@ test("the catch: the receiver is drawn easing onto the ball instead of jumping t
   assert.equal(ease.update(tape, { now: 1.02 + 1 / 3 + 0.01, replay: true }), null);
 });
 
+// A snap of one call, run the way the game runs its own, with every player
+// posed each step. `press` is when and to whom the ball is called for.
+function playCall(m, setup, press, visit) {
+  const state = m.engine.createSnap(snapSetup(m, { los: 35, kill: "stick", coverage: "cover3", auto: true, ...setup }));
+  const motion = m.motion.createMotion();
+  const poses = new Map();
+  let now = 0;
+  const each = (ctx) => {
+    for (const p of [...state.offense, ...state.defense]) poses.set(p.id, motion.pose(p, ctx, now));
+    now += 1 / 60;
+  };
+  for (let i = 0; i < 20; i++) each({ state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: i === 0 });
+  m.engine.command(state, { type: "snap" });
+  const to = press ? state.offense.find((p) => p.routeKey === press.route) : null;
+  if (press) assert.ok(to, `someone runs the ${press.route}`);
+  let pressed = false;
+  for (let i = 0; i < 1200 && state.phase !== "dead"; i++) {
+    if (press && !pressed && state.phase === "live" && state.t >= press.at) {
+      m.engine.command(state, { type: "throw", id: to.id, throwType: press.type });
+      pressed = true;
+    }
+    m.engine.step(state);
+    each({ state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: false });
+    visit(state, poses, now);
+  }
+  // One more look at the whistle.
+  each({ state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: false });
+  visit(state, poses, now);
+  return state;
+}
+
+test("the shovel option: he rides the mesh, the back steps in to it, and the flip is drawn as a flip", async () => {
+  const m = await load();
+  const { isFlip, flightHeight, ballHolder, createMeshEase } = m.motion;
+  const seen = { ride: 0, mesh: 0, flip: 0, low: 0, reach: 0 };
+  let highest = 0;
+  let closest = Infinity;
+  let stepped = 0;
+  const ease = createMeshEase();
+  const flipped = playCall(m, { seed: 4, formation: "gunTrey", concept: "shovel", coverage: "cover1" }, { at: 0.5, route: "shovel", type: "touch" }, (state, poses, now) => {
+    const qb = poses.get(state.qb.id);
+    const back = state.offense.find((p) => p.routeKey === "mesh");
+    const te = state.offense.find((p) => p.routeKey === "shovel");
+    const e = ease.update(state, now);
+    if (state.phase === "live" && state.ball.state === "held" && state.t > 0.2) {
+      // Riding, right up to the flip, whenever the flip was called for.
+      assert.equal(qb.kind, "ride", `the quarterback at ${state.t.toFixed(2)} s`);
+      assert.equal(poses.get(back.id).kind, "mesh", `the back at ${state.t.toFixed(2)} s`);
+      seen.ride++;
+      seen.mesh++;
+      assert.ok(e && e.id === back.id, "the back is drawn stepping in");
+      const gap = Math.hypot(state.qb.x - back.x - e.dx, state.qb.y - back.y - e.dy);
+      closest = Math.min(closest, gap);
+      stepped = Math.max(stepped, Math.hypot(e.dx, e.dy));
+    }
+    if (state.ball.state === "air") {
+      assert.ok(isFlip(state));
+      // Pushed from the belt, never up at a thrower's release point.
+      highest = Math.max(highest, flightHeight(state));
+      assert.ok(state.ball.z > 1.6, "the simulation flies it from a thrower's release point");
+      seen.low++;
+      assert.notEqual(qb.kind, "throw");
+      assert.notEqual(qb.kind, "load");
+      if (state.t - state.throwInfo.t < 0.45) {
+        assert.equal(qb.kind, "flip");
+        seen.flip++;
+      }
+      if (poses.get(te.id).kind === "catch") seen.reach++;
+    }
+  });
+  assert.equal(flipped.result.kind, "complete");
+  assert.ok(seen.ride > 40 && seen.flip > 10 && seen.low > 10 && seen.reach > 5, JSON.stringify(seen));
+  assert.ok(highest < 1.35, `the flip was drawn ${highest.toFixed(2)} yd up`);
+  assert.ok(stepped > 0.3 && closest > 0.9, `the back stepped in ${stepped.toFixed(2)} yd, to ${closest.toFixed(2)} yd from the quarterback`);
+
+  // No press: the ball rides to the back, and at the whistle he has it.
+  const given = playCall(m, { seed: 4, formation: "gunTrey", concept: "shovel", coverage: "cover1" }, null, (state, poses) => {
+    if (state.phase !== "dead") return;
+    const back = state.offense.find((p) => p.routeKey === "mesh");
+    assert.equal(ballHolder(state), back);
+    assert.equal(poses.get(back.id).kind, "mesh");
+    assert.equal(poses.get(back.id).grip, "both");
+  });
+  assert.equal(given.result.kind, "run");
+
+  // An ordinary pass is thrown: where the simulation has it.
+  const pass = m.engine.createSnap(snapSetup(m, { seed: 11, los: 35, formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover3", auto: true }));
+  m.engine.command(pass, { type: "snap" });
+  for (let i = 0; i < 400 && pass.ball.state !== "air"; i++) {
+    if (pass.t >= 1.6 && !pass.throwQueue) m.engine.command(pass, { type: "throw", id: pass.reads[0].id, throwType: "bullet" });
+    m.engine.step(pass);
+  }
+  assert.equal(pass.ball.state, "air");
+  assert.equal(isFlip(pass), false);
+  assert.equal(flightHeight(pass), Math.max(0.12, pass.ball.z));
+});
+
+test("screens: the man it goes to sells a block first, a back runs to his block, and blockers face their men", async () => {
+  const m = await load();
+  const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  // The TE screen: set as a blocker while his route holds him, then out.
+  const seen = { sold: 0, slipped: 0, ran: 0 };
+  playCall(m, { seed: 4, formation: "aceTwins", concept: "teScreen" }, { at: 1.5, route: "screen", type: "touch" }, (state, poses) => {
+    const te = state.offense.find((p) => p.routeKey === "screen");
+    const o = poses.get(te.id);
+    const held = state.t < (te.route.delay || 0) + (te.releaseDelay || 0);
+    if (state.phase === "live" && held && state.t > 0.15) {
+      assert.equal(o.kind, "block", `the tight end at ${state.t.toFixed(2)} s`);
+      seen.sold++;
+    } else if (state.phase === "live" && !held && Math.hypot(te.vx, te.vy) > 3) {
+      assert.equal(o.kind, "run", `the tight end at ${state.t.toFixed(2)} s`);
+      seen.slipped++;
+    }
+    // A back sprinting to where he will block is drawn running that way.
+    for (const p of state.offense) {
+      if (p.pos === "OL" || p.status !== "blocking" || state.phase !== "live") continue;
+      const speed = Math.hypot(p.vx, p.vy);
+      const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
+      if (speed > 5.5 && !man && p.vy > 0) {
+        const b = poses.get(p.id);
+        assert.notEqual(b.kind, "block", `${p.id} at ${state.t.toFixed(2)} s, ${speed.toFixed(1)} yd/s`);
+        assert.ok(apart(b.face, Math.atan2(p.vy, p.vx)) < 0.6, `${p.id} runs the way he faces`);
+        seen.ran++;
+      }
+    }
+  });
+  assert.ok(seen.sold > 20 && seen.slipped > 20 && seen.ran > 10, JSON.stringify(seen));
+
+  // Out in front of screens: a blocker with his man in reach is not drawn
+  // with his back to him.
+  let engaged = 0;
+  let backTo = 0;
+  for (const [setup, press] of [
+    [{ formation: "gunTrey", concept: "rbScreen" }, { at: 1.4, route: "screen", type: "touch" }],
+    [{ formation: "gunTrips", concept: "bubbleScreen" }, { at: 0.45, route: "bubble", type: "bullet" }],
+    [{ formation: "aceTwins", concept: "teScreen" }, { at: 1.5, route: "screen", type: "touch" }],
+  ]) {
+    for (let seed = 1; seed <= 8; seed++) {
+      playCall(m, { ...setup, seed, coverage: ["cover3", "cover1", "cover2"][seed % 3] }, press, (state, poses) => {
+        if (state.phase === "dead") return;
+        for (const p of state.offense) {
+          const sb = p.screenBlock;
+          const d = sb && sb.released && sb.engaged ? state.byId[sb.engaged] : null;
+          const gap = d ? Math.hypot(d.x - p.x, d.y - p.y) : 9;
+          if (gap < 0.5 || gap > 2.2) continue;
+          engaged++;
+          if (apart(poses.get(p.id).face, Math.atan2(d.y - p.y, d.x - p.x)) > 2) backTo++;
+        }
+      });
+    }
+  }
+  assert.ok(engaged > 1500, `${engaged} blocker-steps`);
+  assert.ok(backTo / engaged < 0.04, `a screen blocker was drawn with his back to his man on ${((backTo / engaged) * 100).toFixed(1)}% of steps`);
+});
+
 test("bodies: poses ease from one to the next instead of snapping", async () => {
   const m = await load();
   const last = new Map();

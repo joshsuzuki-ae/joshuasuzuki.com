@@ -5,7 +5,7 @@ import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
-import { createMotion, createCatchEase, separate, aheadX, aheadY } from "./motion.js";
+import { createMotion, createCatchEase, createMeshEase, ballHolder, separate, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -232,6 +232,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   scene.add(ghosts.group);
   const motion = createMotion();
   const catchEase = createCatchEase();
+  const meshEase = createMeshEase();
 
   const ball = createBall(std);
   scene.add(ball.group);
@@ -390,7 +391,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       fl.deadAt = null;
       fl.set = null;
     }
-    const ctx = { state: s, huddle: !!view.huddle, fallers: fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut };
+    // On the teach tape the play is running again: nobody is on the ground
+    // for the whistle that ended it.
+    const ctx = { state: s, huddle: !!view.huddle, fallers: view.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut };
     if (frame.fallers !== undefined) {
       ctx.fallers = frame.fallers;
       ctx.deadFor = frame.deadFor || 0;
@@ -401,11 +404,17 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // A receiver the simulation has just put on the ball is drawn easing
     // onto it.
     const eased = catchEase.update(s, { now, lead, replay: ctx.replay, deadFor: ctx.deadFor });
+    // And a back in the mesh is drawn stepping in to the ball.
+    const meshed = meshEase.update(s, now);
     const item = (p, uni) => {
       const it = { p, uni, pose: motion.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead) };
       if (eased && p.id === eased.id) {
         it.x += eased.dx;
         it.y += eased.dy;
+      }
+      if (meshed && p.id === meshed.id) {
+        it.x += meshed.dx;
+        it.y += meshed.dy;
       }
       if (p.id === frame.eyes) it.headless = true;
       return it;
@@ -432,7 +441,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     ghosts.update(ghostList, figScale);
 
     // The ball.
-    const holder = s.carrier ? s.byId[s.carrier] : s.qb;
+    const holder = ballHolder(s);
     const hi = holder && info.get(holder.id);
     // While he is still easing onto it, the ball stays where it was caught
     // and his hands come to it.

@@ -1,5 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { GRAVITY } from "../sim/field.js";
+import { isFlip, flightHeight } from "./motion.js";
 
 // The football: a pointed prolate spheroid, 11 inches long, with laces and a
 // white stripe on the two panels beside them. In the air it flies nose first
@@ -93,6 +94,9 @@ export function createBall(material) {
       let y;
       let z;
       let flying = false;
+      // A flip (the shovel) is pushed from the belt, not thrown: it floats
+      // low, with no streak behind it.
+      const flip = b.state === "air" && isFlip(state);
       if (b.state === "air" || b.state === "dead") {
         x = b.x;
         y = b.y;
@@ -105,6 +109,7 @@ export function createBall(material) {
           y += ((b.target.y - b.from.y) / b.T) * more;
           z = Math.max(0.12, z + (b.vz0 - GRAVITY * el) * more);
         }
+        if (flip) z = flightHeight(state, lead);
       } else if (held) [x, y, z] = held;
       const hide = x === undefined || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
       group.visible = !hide;
@@ -112,7 +117,15 @@ export function createBall(material) {
       const s = LENGTH * scale * (flying ? 1 : 0.72);
       mesh.scale.setScalar(s);
       mesh.position.set(x, y, z);
-      if (flying) {
+      if (flying && flip) {
+        // Nose a little up along the way it goes, turning over slowly.
+        const el = Math.min(state.t - b.releaseT, b.T);
+        v.set(b.target.x - b.from.x, b.target.y - b.from.y, 0).normalize();
+        v.z = 0.25;
+        q.setFromUnitVectors(up, v.normalize());
+        mesh.quaternion.copy(q);
+        mesh.rotateY(el * Math.PI * 2 * SPIN * 0.3);
+      } else if (flying) {
         const el = Math.min(state.t - b.releaseT, b.T);
         v.set((b.target.x - b.from.x) / b.T, (b.target.y - b.from.y) / b.T, b.vz0 - GRAVITY * el);
         const speed = v.length();

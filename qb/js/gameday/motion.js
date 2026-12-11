@@ -43,14 +43,111 @@ function blockMan(p, state) {
   return d && Math.hypot(d.x - p.x, d.y - p.y) < 2.2 ? d : null;
 }
 
-// Out in front of a screen a blocker stands between his man and the ball,
+// Out in front of a screen a blocker works to the ball side of his man,
 // often chest to chest, where the line from him to the man swings about. He
-// squares up along the line from the ball to the man instead.
+// squares up along the line from the ball to the man instead. While he is
+// still on the wrong side of him (his man between him and the ball) he
+// faces the man.
 function squareTo(p, d, state) {
   const b = (state.carrier && state.byId[state.carrier]) || state.ball;
-  const dx = d.x - (b && Number.isFinite(b.x) ? b.x : p.x);
-  const dy = d.y - (b && Number.isFinite(b.y) ? b.y : p.y);
-  return Math.hypot(dx, dy) > 1 ? Math.atan2(dy, dx) : Math.atan2(d.y - p.y, d.x - p.x);
+  const mx = d.x - p.x;
+  const my = d.y - p.y;
+  const ml = Math.hypot(mx, my);
+  const ax = d.x - (b && Number.isFinite(b.x) ? b.x : NaN);
+  const ay = d.y - (b && Number.isFinite(b.y) ? b.y : NaN);
+  const al = Math.hypot(ax, ay);
+  if (!(al > 1) || ml < 1e-3) return Math.atan2(my, mx);
+  // 1 when he is between the ball and his man, -1 when his man is between.
+  const side = (ax * mx + ay * my) / (al * ml);
+  // How much the ball's line counts: all of it once he is on the ball side
+  // or right on top of his man, none when his man is plainly in the way.
+  const w = 1 - (1 - clamp(side * 2, 0, 1)) * clamp(ml / 0.5, 0, 1);
+  return Math.atan2((ay / al) * w + (my / ml) * (1 - w), (ax / al) * w + (mx / ml) * (1 - w));
+}
+
+// The mesh: on an option, an RPO or the shovel option the quarterback holds
+// the ball in the back's belly and rides it while he reads his man. On the
+// shovel option he rides on even after the flip is called for; otherwise a
+// press to throw, or pulling it, takes the ball out.
+function riding(state) {
+  const d = state.drop;
+  if (!d || !d.mesh || !(d.rpo || d.option) || state.phase !== "live" || state.ball.state !== "held" || state.carrier || state.qbRunner) return false;
+  return d.shovel ? state.t < d.shovel : !state.qbPulled && state.t < d.mesh && !state.throwQueue;
+}
+const meshBack = (state) => state.offense.find((p) => p.routeKey === "mesh") || null;
+// The ball was given: the play ends at the mesh with the back holding it.
+const gave = (state) => state.phase === "dead" && !!state.rpoGave;
+
+// Who is drawn holding the ball when nobody is carrying it: the quarterback,
+// or the back he has just handed it to.
+export function ballHolder(state) {
+  if (state.carrier) return state.byId[state.carrier] || state.qb;
+  return (gave(state) && meshBack(state)) || state.qb;
+}
+
+// The simulation leaves the back standing a step and a half from the
+// quarterback through the mesh. Drawn, he steps in to the ball for the ride
+// and back out after it. One of these for each picture; call update once a
+// frame. Returns null, or whom to move and by how much: { id, dx, dy }.
+export function createMeshEase() {
+  let k = 0;
+  let last = null;
+  const out = { id: "", dx: 0, dy: 0 };
+  return {
+    update(state, now = 0) {
+      const dt = last === null ? 0 : clamp(now - last, 0, 0.1);
+      last = now;
+      const b = meshBack(state);
+      if (!b || state.phase === "presnap") {
+        k = 0;
+        return null;
+      }
+      k += ((riding(state) || gave(state) ? 1 : 0) - k) * (1 - Math.exp(-dt * 10));
+      if (k < 0.01) return null;
+      const dx = state.qb.x - b.x;
+      const dy = state.qb.y - b.y;
+      const l = Math.hypot(dx, dy) || 1;
+      // No closer than two men standing side by side.
+      const step = Math.min(0.45, Math.max(0, l - 0.95)) * k;
+      out.id = b.id;
+      out.dx = (dx / l) * step;
+      out.dy = (dy / l) * step;
+      return out;
+    },
+  };
+}
+
+// A flip: the shovel, pushed underhand to a man crossing in front of him,
+// not thrown.
+export function isFlip(state) {
+  const ti = state.throwInfo;
+  const r = ti && state.byId[ti.targetId];
+  return !!(r && r.routeKey === "shovel");
+}
+
+// How high the ball in the air is drawn, `lead` seconds past the last
+// simulation step. A thrown ball is where the simulation has it. A flip
+// leaves his hands at his belt and floats to the other man's hands (the
+// simulation flies every ball from a thrower's release point).
+const FLIP = { from: 1.04, to: 1.16, rise: 0.12 };
+export function flightHeight(state, lead = 0) {
+  const b = state.ball;
+  if (!isFlip(state) || b.state !== "air" || !b.T) return Math.max(0.12, b.z || 0);
+  const u = clamp((state.t - b.releaseT + lead) / b.T, 0, 1);
+  return FLIP.from + (FLIP.to - FLIP.from) * u + FLIP.rise * 4 * u * (1 - u);
+}
+
+// Selling the block: the man a screen goes to sets up as a pass blocker at
+// the snap and holds it until his route lets him go.
+function selling(p, state) {
+  return state.phase === "live" && p.routeKey === "screen" && !!p.route && state.t < (p.route.delay || 0) + (p.releaseDelay || 0);
+}
+
+// A blocker (a back, most often) on the run to where he will block, with
+// nobody near him yet: he is drawn running, not sliding along in his set.
+function onTheWay(p, man) {
+  const sp = Math.hypot(p.vx || 0, p.vy || 0);
+  return p.pos !== "OL" && sp > 4.5 && !(man && Math.hypot(man.x - p.x, man.y - p.y) < 2.5);
 }
 
 // In pass protection: all through the drop, and after the throw only for as
@@ -85,6 +182,7 @@ function wantFace(p, state, was) {
     const drifting = sc && sc.releasedAt != null && state.t - sc.releasedAt < 0.6 && (p.vy || 0) < -0.3 * sp;
     return sp > 1.5 && !drifting ? p.facing : was;
   }
+  if (selling(p, state)) return Math.PI / 2;
   if (p.status !== "blocking" && p.pos !== "OL") return p.facing;
   if (phase === "dead") return was;
   if (phase === "yac") {
@@ -98,6 +196,7 @@ function wantFace(p, state, was) {
     return sp > 1 && (p.vy || 0) > -0.3 * sp ? Math.atan2(p.vy, p.vx) : was;
   }
   const man = blockMan(p, state);
+  if (onTheWay(p, man)) return (p.vy || 0) > -0.3 * Math.hypot(p.vx, p.vy) ? Math.atan2(p.vy, p.vx) : was;
   if (man) {
     const d = Math.hypot(man.x - p.x, man.y - p.y);
     if (d < 7 && man.y > p.y - 1.5) return Math.atan2(man.y - p.y, man.x - p.x);
@@ -281,8 +380,11 @@ function target(p, ctx, r, now) {
 
   // On the ground: cut blocks, broken tackles, and the end of the play.
   const going = ctx.fallers && ctx.fallers.has(p.id);
-  if (p.down > 0 || going) {
-    const k = p.down > 0 ? 1 : smooth(clamp((ctx.deadFor - 0.02) * 2.9, 0, 1));
+  // (On the teach tape the play is running again; who ended it on the
+  // ground is up and playing.)
+  const floored = p.down > 0 && !ctx.replay;
+  if (floored || going) {
+    const k = floored ? 1 : smooth(clamp((ctx.deadFor - 0.02) * 2.9, 0, 1));
     const sacked = going && isQb && state.result && state.result.kind === "sack";
     const hitter = going && p.side !== (state.carrier ? state.byId[state.carrier].side : "O") && !sacked;
     o.kind = "down";
@@ -318,7 +420,72 @@ function target(p, ctx, r, now) {
   const holding = isQb && !state.carrier && ball.state === "held";
   const carrying = state.carrier === p.id || holding;
 
-  if (isQb && since >= 0 && since < 0.5 && (ball.state === "air" || ball.state === "dead")) {
+  const ride = riding(state) || gave(state);
+  const back = ride ? meshBack(state) : null;
+  if (back && p === back) {
+    // The mesh, his side of it: square to the line, a pocket of arms over
+    // the ball, ready to take it or to carry out the fake.
+    const [qf, qr] = toBody(p, state.qb.x, state.qb.y, face);
+    const side = qr < 0 ? -1 : 1;
+    o.kind = "mesh";
+    o.pelvisZ = 0.9;
+    o.pitch = 0.3;
+    o.twist = 0;
+    o.roll = 0;
+    o.feet = [[0.14, -0.16, A], [-0.14, 0.16, A]];
+    // The arm nearer the quarterback over the ball, the other under it.
+    const over = [clamp(qf * 0.2, -0.05, 0.1) + 0.2, side * 0.2, 1.24];
+    const under = [0.22, side * 0.04, 1.02];
+    o.hands = side < 0 ? [over, under] : [under, over];
+    o.grip = "both";
+    o.headPitch = -0.1;
+    o.rate = 14;
+    o.limbRate = 16;
+    return o;
+  }
+  if (isQb && ride && back) {
+    // The ride: the ball out in the back's belly at his belt, both hands on
+    // it, weight toward him, eyes on the man he is reading.
+    const [bf, br] = toBody(p, back.x, back.y, face);
+    const key = state.conflictId ? state.byId[state.conflictId] : null;
+    o.kind = "ride";
+    o.pelvisZ = 0.93;
+    o.pitch = 0.2;
+    o.roll = 0;
+    o.feet = [[0.12, -0.2, A], [-0.1, 0.2, A]];
+    const to = state.qbPulled && state.throwQueue ? state.byId[state.throwQueue.id] : null;
+    if (to) {
+      // Pulled, and about to flip it: the ball at his own belt, turning to
+      // the man coming across.
+      const [tf, tr] = toBody(p, to.x, to.y, face);
+      o.twist = clamp(Math.atan2(tr, Math.max(0.2, tf)) * 0.4, -0.5, 0.5);
+      reachFor(o, Math.max(0.2, tf), tr, 1.04, 0.3, 0.05);
+    } else {
+      o.twist = clamp(Math.atan2(br, Math.max(0.2, bf)) * 0.55, -0.7, 0.7);
+      reachFor(o, bf, br, 1.06, 0.6, 0.05);
+    }
+    o.grip = "both";
+    if (key) o.headYaw = clamp(-angleDiff(Math.atan2(key.y - p.y, key.x - p.x), face), -1.1, 1.1);
+    o.rate = 14;
+    o.limbRate = 18;
+  } else if (isQb && since >= 0 && since < 0.5 && (ball.state === "air" || ball.state === "dead") && isFlip(state)) {
+    // The flip: no wind-up. Both hands push the ball out from his belt to
+    // the man crossing in front of him and follow it, palms up.
+    const r = state.byId[ti.targetId];
+    const [tf, tr] = toBody(p, ball.target ? ball.target.x : r.x, ball.target ? ball.target.y : r.y, face);
+    const k = smooth(clamp(since / 0.1, 0, 1));
+    const f = smooth(clamp((since - 0.1) / 0.3, 0, 1));
+    o.kind = "flip";
+    o.pelvisZ = 0.93;
+    o.pitch = 0.2 + 0.12 * k - 0.1 * f;
+    o.roll = 0;
+    o.twist = clamp(Math.atan2(tr, Math.max(0.2, tf)) * 0.5, -0.6, 0.6);
+    o.feet = [[0.2, -0.17, A], [-0.14, 0.18, A]];
+    reachFor(o, tf, tr, 1.06 + 0.16 * k - 0.1 * f, 0.34 + 0.34 * k - 0.2 * f, 0.07);
+    o.headYaw = clamp(Math.atan2(tr, Math.max(0.15, tf)), -1.1, 1.1) * (1 - f);
+    o.rate = 40;
+    o.limbRate = 50;
+  } else if (isQb && since >= 0 && since < 0.5 && (ball.state === "air" || ball.state === "dead")) {
     // The throw: the arm comes through, the chest finishes at the target,
     // the hand finishes across the body and the back foot follows.
     const k = clamp(since / 0.09, 0, 1);
@@ -367,7 +534,7 @@ function target(p, ctx, r, now) {
     if (ti.targetId === p.id && tta < 0.5 && bd < 9) {
       // The catch: eyes to the ball, hands to it, off the ground for a high one.
       const k = smooth(clamp(1 - (tta - 0.04) / 0.42, 0, 1));
-      const bz = clamp(ball.z || 1.5, 0.5, 2.9);
+      const bz = clamp(isFlip(state) ? FLIP.to : ball.z || 1.5, 0.5, 2.9);
       const jump = clamp(bz - 2.05, 0, 0.4) * k;
       const run = o.hands;
       o.kind = "catch";
@@ -394,7 +561,7 @@ function target(p, ctx, r, now) {
     // In protection he is set to block until the ball is out and his rusher
     // has shed him; out in front of a screen, only once he has a man, and on
     // through the run after the catch.
-    const blocks = leading(p) ? phase !== "dead" && !!blockMan(p, state) : (p.status === "blocking" || p.pos === "OL") && protecting(p, state);
+    const blocks = leading(p) ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || ((p.status === "blocking" || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
     if (blocks) {
       // Pass set: wide base, hips down, hands inside on the man he has.
       o.kind = "block";
