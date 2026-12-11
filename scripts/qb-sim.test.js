@@ -2668,3 +2668,28 @@ test("man coverage counts every eligible: empty against nickel Cover 1, and Zero
     for (const p of s.offense) if (["WR", "TE", "RB", "FB"].includes(p.pos)) assert.ok(manned.has(p.id), `${formation} vs ${coverage}: ${p.label} has a man`);
   }
 });
+
+test("the catch: a ball on him is dropped about 6 times in 100; one a yard off him that isn't caught is off target", async () => {
+  const m = await load();
+  const { createRng } = await sim("rng.js");
+  const rng = createRng("catch-roll");
+  const roll = (off) => {
+    const state = {
+      ball: { target: { x: 20 + off, y: 50 }, from: { x: 26, y: 35 }, type: "touch", T: 1, throwaway: false },
+      receivers: [{ id: "r", x: 20, y: 50, status: "route", attrs: { hands: 0.82 } }],
+      defense: [{ id: "d", x: 40, y: 60, facing: 0, attrs: { hands: 0.6 } }],
+      knobs: { ballHawk: 1 },
+    };
+    return m.ball.resolveCatch(state, rng);
+  };
+  const n = 4000;
+  let dropped = 0;
+  for (let i = 0; i < n; i++) if (roll(0.2).kind !== "complete") dropped++;
+  assert.ok(dropped / n > 0.04 && dropped / n < 0.08, `on his body: ${((100 * dropped) / n).toFixed(1)}% dropped`);
+  const whys = new Set();
+  for (let i = 0; i < 400; i++) {
+    const r = roll(1.2);
+    if (r.kind !== "complete") whys.add(r.why);
+  }
+  assert.deepEqual([...whys], ["off target"]);
+});

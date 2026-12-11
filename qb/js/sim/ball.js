@@ -226,15 +226,20 @@ export function resolveCatch(state, rng) {
   if (!rec || dr > 1.75) {
     return { kind: "incomplete", why: dr > 1.75 && b.target.y > (rec ? rec.y : 0) ? "overthrown" : "uncatchable", ...info };
   }
-  let p = rec.attrs.hands + 0.1;
+  // A ball on his body, uncontested, is caught about 94 times in 100 by a
+  // receiver or a back (hands 0.82): the NFL drops about 4% of catchable balls,
+  // and a few more of the ones thrown hard from close.
+  let p = rec.attrs.hands + 0.12;
   p *= dr < 0.65 ? 1 : clamp(1 - (dr - 0.65) * 0.55, 0.3, 1);
   if (def && dd < 1.6) {
     p *= 0.45 + 0.55 * clamp(dd / 1.6, 0, 1);
     if (dd < dr && rng.chance(0.2 * hawk * (1.6 - dd))) return { kind: "int", ...info };
     if (rng.chance(0.35 * (1.6 - dd))) return { kind: "pbu", ...info };
   }
-  if (b.type === "bullet" && b.T < 0.45 && dr > 0.5) p *= 0.85;
+  if (b.type === "bullet" && b.T < 0.45 && dr > 0.5) p *= 0.93;
   p = clamp(p, 0.05, 0.97);
   if (rng.chance(p)) return { kind: "complete", ...info };
-  return { kind: "incomplete", why: def && dd < 1.6 ? "contested" : "dropped", ...info };
+  // Uncontested, it's a drop only if the ball was on him; a ball that came
+  // down a yard off him is the throw's.
+  return { kind: "incomplete", why: def && dd < 1.6 ? "contested" : dr < 0.65 ? "dropped" : "off target", ...info };
 }
