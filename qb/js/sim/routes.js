@@ -45,7 +45,9 @@ export const ROUTES = {
   speedOut: { name: "Speed out", pts: [{ o: 0, d: 6 }, { o: 2, d: 6 }, { o: 12, d: 6 }], depth: "short", quick: true },
   whip: { name: "Whip", pts: [{ o: -0.6, d: 4.5 }, { o: -2.6, d: 5 }, { o: 0.4, d: 5 }, { o: 10, d: 4.8 }], depth: "short" },
   glance: { name: "Glance", pts: [{ o: 0.2, d: 4 }, { o: -3.5, d: 11 }, { o: -8, d: 24 }], depth: "mid", quick: true },
-  bubble: { name: "Bubble", pts: [{ o: 2, d: -1.2 }, { o: 5, d: -0.8 }, { o: 9, d: 0.5 }, { o: 12, d: 3 }], depth: "short", quick: true },
+  // Bubble: two or three steps back and out, then straight upfield behind the stalk blocks.
+  // Without the ball he gets no farther than just past the line.
+  bubble: { name: "Bubble", pts: [{ o: 1.5, d: -1.2 }, { o: 3, d: -1 }, { o: 4.5, d: 0.5 }, { o: 5.2, d: 2.5, stop: true }], depth: "short", quick: true },
   // RB screen: he sells the pass block, lets the rush go by, and slips out
   // behind the releasing line.
   screen: { name: "Screen", delay: 0.6, pts: [{ o: 2.5, d: -1.8 }, { o: 6, d: -1.0, stop: true }], depth: "short", quick: true },

@@ -2538,3 +2538,33 @@ test("answer keys: an RPO's answer is thrown, not handed off, whenever the playe
   }
   assert.ok(rpos >= 3, `${rpos} RPO snaps in these Dailies`);
 });
+
+test("screens: a bubble is best thrown on time; held, it is rallied to (and so is a TE screen)", async () => {
+  const m = await load();
+  const playbooks = await sim("playbooks.js");
+  const yardsAt = (bookId, name, coverage, at, n) => {
+    const play = playbooks.PLAYBOOKS[bookId].plays.find((p) => p.name === name);
+    let y = 0;
+    for (let i = 0; i < n; i++) {
+      const s = m.engine.createSnap(setup(m, { seed: 1000 + i * 7919, los: 35, formation: play.formations[0], concept: play.concept, kill: play.concept, coverage, personnel: "nickel", runCredibility: 0.6, auto: true, book: playbooks.bookSetup(bookId, play), motion: null }));
+      m.engine.command(s, { type: "snap" });
+      const r = s.byId[s.reads[0].id];
+      let thrown = false;
+      for (let k = 0; k < 1500 && s.phase !== "dead"; k++) {
+        if (!thrown && s.phase === "live" && s.t >= at) thrown = m.engine.command(s, { type: "throw", id: r.id, throwType: m.engine.autoThrowType(s, r) });
+        m.engine.step(s);
+      }
+      if (s.result.kind === "complete") y += s.result.yards;
+    }
+    return y / n;
+  };
+  // Reid's Bubble Screen, 1st and 10 at the 35 (HC1's case: held to 0.7 s it was worth twice as much).
+  for (const coverage of ["cover3", "cover2", "cover1", "cover4"]) {
+    const onTime = yardsAt("reid", "Bubble Screen", coverage, 0.47, 60);
+    const held = yardsAt("reid", "Bubble Screen", coverage, 0.97, 60);
+    assert.ok(onTime > held, `bubble vs ${coverage}: ${onTime.toFixed(1)} yd on time, ${held.toFixed(1)} held half a second`);
+  }
+  const te = yardsAt("johnson", "TE Screen", "cover2", 1.32, 60);
+  const teHeld = yardsAt("johnson", "TE Screen", "cover2", 1.82, 60);
+  assert.ok(te >= teHeld, `TE screen vs cover2: ${te.toFixed(1)} on time, ${teHeld.toFixed(1)} held`);
+});

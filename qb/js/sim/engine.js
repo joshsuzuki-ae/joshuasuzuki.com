@@ -200,8 +200,10 @@ export function autoThrowType(state, r) {
   const depth = r.route ? Math.max(...r.route.pts.map((p) => p.y - state.los)) : 5;
   const key = r.route ? r.route.key : "";
   if (["go", "fade", "wheel"].includes(key)) return "lob";
-  // Screens are floated over the rush, not drilled.
-  if (["swing", "bubble", "tunnel", "screen"].includes(key)) return "touch";
+  // A bubble is snapped out to the flat before the defense can get there;
+  // screens behind the rush are floated over it.
+  if (key === "bubble") return "bullet";
+  if (["swing", "tunnel", "screen"].includes(key)) return "touch";
   if (["corner", "post", "bendSeam", "seam"].includes(key) && depth > 15 && state.t > 1.2) return "touch";
   return "bullet";
 }
@@ -1766,10 +1768,33 @@ const SCREEN_WIN = { OL: 0.8, TE: 0.72, RB: 0.7, FB: 0.72, WR: 0.62 };
 // How far an engaged screen blocker stands from his man (as in pass pro).
 const SCREEN_CONTACT = 0.9;
 
+// A screen block made before the throw holds this share as long.
+const EARLY_BLOCK = 0.5;
+// When the defense around a bubble reads it, at the engine's run read (s).
+const BUBBLE_READ = 0.5;
+// Who comes for it: defenders off the line this close to the receiver and the line (yd).
+const BUBBLE_RALLY = { side: 12, depth: 9 };
+
+// The bubble's defenders come for the receiver once they have read it.
+function rallyToBubble(state, d, dt) {
+  const sc = state.screen;
+  if (!sc || sc.bubbleReadAt == null || state.ball.state !== "held" || state.phase !== "live" || state.t < sc.bubbleReadAt) return false;
+  if (d.rush || d.blockedUntil > state.t) return false;
+  const r = state.byId[sc.targetId];
+  if (!r || Math.abs(d.x - r.x) > BUBBLE_RALLY.side || d.y - state.los > BUBBLE_RALLY.depth) return false;
+  // Downhill to meet him: where he'll be in a moment, at the line or just behind it.
+  steer(d, r.x + r.vx * 0.35, Math.max(r.y + r.vy * 0.35, state.los - 0.5), dt, { arrive: false });
+  d.faceTarget = { x: r.x, y: r.y };
+  return true;
+}
+
 function screenEngage(state, b, d) {
   const manDb = b.pos === "WR" && d.ai && d.ai.assign && d.ai.assign.t === "man";
   if (!state.rng.chance(manDb ? 0.45 : SCREEN_WIN[b.pos] ?? 0.6)) return false;
-  d.blockedUntil = state.t + (manDb ? 1.1 : SCREEN_HOLD[b.pos] ?? 1.1) * state.rng.range(0.75, 1.25);
+  // A block made before the ball is out can't be sustained while the
+  // quarterback holds it: it's timed to the catch.
+  const early = state.ball.state === "held" ? EARLY_BLOCK : 1;
+  d.blockedUntil = state.t + (manDb ? 1.1 : SCREEN_HOLD[b.pos] ?? 1.1) * state.rng.range(0.75, 1.25) * early;
   b.screenBlock.engaged = d.id;
   return true;
 }
@@ -1794,6 +1819,10 @@ function setupScreen(state) {
     d.ai.ballReact *= read.react;
   }
   state.screen = { side, targetId: target.id, ol: ol.map((p) => p.id), stalk: stalk.map((p) => p.id), rushersRead: read.rushersRead };
+  // A bubble shows itself as the receiver bubbles back: the defenders around
+  // it read it and come downhill before the throw, sooner the more run they
+  // expect (screenRead).
+  if (target.routeKey === "bubble") state.screen.bubbleReadAt = BUBBLE_READ * read.react;
 }
 
 function screenStep(state, carrier, dt) {
@@ -2036,6 +2065,7 @@ function defenderStep(state, d, dt) {
     steer(d, d.x + (state.ballX - d.x) * 0.15, state.los + 1.4, dt, { speedFrac: 0.8 });
     return;
   }
+  if (rallyToBubble(state, d, dt)) return;
   // Play-action: linebackers step up on the fake before they drop.
   if (d.ai.paBite && state.t < state.drop.fake + 0.15) {
     steer(d, d.x, d.ai.biteY, dt, { speedFrac: 0.5 * d.ai.paBite });

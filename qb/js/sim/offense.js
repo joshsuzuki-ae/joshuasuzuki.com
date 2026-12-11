@@ -614,7 +614,7 @@ export const CONCEPTS = {
     name: "TE Screen",
     family: "screen",
     olRelease: true,
-    routes: { f1: "stalk", f2: "bubble", f3: "stalk", b1: "stalk", b2: "stalk", rb: "block" },
+    routes: { f1: "stalk", f2: "screen", f3: "stalk", b1: "stalk", b2: "stalk", rb: "block" },
     reads: ["f2"],
     key: "the edge",
     keyNote: "Off a run look: the tight end slips out behind the line. Get it to him before the end recovers.",
