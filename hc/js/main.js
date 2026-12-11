@@ -1,14 +1,14 @@
 import { DT } from "../../qb/js/sim/engine.js";
 import { createRng } from "../../qb/js/sim/rng.js";
 import { CENTER_X } from "../../qb/js/sim/field.js";
-import { FORMATIONS, MOTION_WORD } from "../../qb/js/sim/offense.js";
-import { PLAYBOOKS } from "../../qb/js/sim/playbooks.js";
+import { FORMATIONS, PERSONNEL, formationsFor, MOTION_WORD } from "../../qb/js/sim/offense.js";
+import { PLAYBOOKS, formationWord } from "../../qb/js/sim/playbooks.js";
 import { createCamera, cameraGoal, easeCamera } from "../../qb/js/render/camera.js";
 import { render, cheer, prepareTheme } from "../../qb/js/render/renderer.js";
 import { resolveTheme } from "../../qb/js/render/teams.js";
 import { createAudio } from "../../qb/js/ui/audio.js";
 import { clear } from "../../qb/js/ui/dom.js";
-import { installFor, formationsFor, formationWord, isRun, isDropback, PERSONNEL } from "./install.js";
+import { installFor, isRun, isDropback } from "./install.js";
 import { normalizeCall, callTokens, glossary, playOf, playAllowed, motionAllowed, motionWho, protectionAllowed, protectionCount, tagOptions, MOTIONS, MOTION_ORDER, PROTECTIONS, PROTECTION_ORDER, TEMPOS, TEMPO_ORDER } from "./call.js";
 import { createPlay, buildSnap, createGrader, HC_KNOBS, isSuccess, gainOf } from "./snap.js";
 import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, selfScout } from "./defense-ai.js";
@@ -224,7 +224,7 @@ function columnOptions(col) {
       return inst.groups.map((g) => ({ id: g, text: `${g} personnel`, x: matchPersonnel(app.dc, s, g, { hurry: !!lock }), blurb: PERSONNEL[g].blurb, on: call.personnel === g, disabled: !!lock && g !== lock }));
     }
     case "formation":
-      return formationsFor(call.personnel).map((f) => ({ id: f, text: formationWord(inst, f), x: FORMATIONS[f].qb === "gun" ? "gun" : "under", on: call.formation === f }));
+      return formationsFor(call.personnel).map((f) => ({ id: f, text: formationWord(inst.id, f), x: FORMATIONS[f].qb === "gun" ? "gun" : "under", on: call.formation === f }));
     case "motion":
       return MOTION_ORDER.filter((mo) => motionAllowed(call.formation, mo)).map((mo) => {
         const who = motionWho({ ...call, motion: mo });
@@ -440,7 +440,7 @@ function showResult() {
   if (r.kind === "run") app.stats.runs += 1;
   if (won) app.stats.wins += 1;
   app.stats.grades.push(fb.letter);
-  app.seen.push({ vs: `${call.personnel} · ${formationWord(app.install, call.formation)}:`, text: `${fb.defense.personnel.split(" ")[0]}, ${fb.defense.coverage}${fb.defense.rushers ? `, ${fb.defense.rushers} rushed` : ""}` });
+  app.seen.push({ vs: `${call.personnel} · ${formationWord(app.install.id, call.formation)}:`, text: `${fb.defense.personnel.split(" ")[0]}, ${fb.defense.coverage}${fb.defense.rushers ? `, ${fb.defense.rushers} rushed` : ""}` });
   app.phase = "result";
   els.skip.hidden = true;
   audio.sfx(r.kind === "sack" ? "sack" : "whistle");
