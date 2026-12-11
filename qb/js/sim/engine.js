@@ -1021,6 +1021,7 @@ function handOff(state) {
   const roll = rollRun(state.rng, outlook, state.los);
   const yards = roll.yards;
   state.run = { runType: outlook.runType, side: outlook.side, outlook, roll, yards };
+  state.handoffT = state.t;
   state.rpoGave = true;
   endPlay(state, { kind: "run", yards, td: roll.td, broke: roll.broke, note: `Handed off: ${yards >= 0 ? `+${yards}` : yards}.` });
 }

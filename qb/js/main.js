@@ -499,6 +499,12 @@ function refreshKeyline() {
   clear(keyline).append(...items);
 }
 
+// The score bug's clock times the pocket: it stops when the ball leaves his
+// hands (the throw or the handoff).
+function pocketTime(s) {
+  return s.throwInfo ? s.throwInfo.t : s.handoffT ?? s.t;
+}
+
 function refreshHud() {
   const s = app.state;
   if (!s) return;
@@ -514,7 +520,7 @@ function refreshHud() {
   const right = [];
   if (s.phase === "presnap") right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "" }));
   else if (s.phase === "dead") right.push(h("span", { text: app.lastEntry ? app.lastEntry.grade.coverage : "" }));
-  else right.push(h("span", { class: "playclock", "data-stopwatch": "", text: s.t.toFixed(1) }));
+  else right.push(h("span", { class: "playclock", "data-stopwatch": "", text: pocketTime(s).toFixed(1) }));
   clear(hudTr).append(...right);
   hudTr.hidden = !right.length;
 }
@@ -534,7 +540,7 @@ function tickHud() {
     for (const el of actions.querySelectorAll("[data-rcv]")) el.classList.toggle("eyes", el.dataset.rcv === eyesId);
   }
   const sw = hudTr.querySelector("[data-stopwatch]");
-  if (sw) sw.textContent = (s.throwInfo ? s.throwInfo.t : s.t).toFixed(1);
+  if (sw) sw.textContent = pocketTime(s).toFixed(1);
   // Rhythm bar
   if (s.phase === "live" || (s.phase === "air" && s.beats)) {
     rhythm.hidden = false;
