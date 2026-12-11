@@ -338,12 +338,21 @@ export function rushStep(state, r, dt) {
 // How fast a blocker locked on a rusher can shuffle to stay square, and his
 // top speed while locked up (yards a second).
 const ENGAGED_SHUFFLE = 6;
+// A lineman's jog toward the ball once it's thrown (a share of his top speed).
+const AFTER_THROW_JOG = 0.45;
 const ENGAGED_TOP = 7;
 
 export function blockStep(state, b, dt) {
   const blk = b.block;
   if (!blk) return;
   const r = blk.rusherId ? state.byId[blk.rusherId] : null;
+  // The ball is out and his man has shed him (or he had none): he jogs
+  // toward where it's going, as a lineman does after a pass.
+  if (state.phase === "air" && !(r && r.rush.phase === "engaged")) {
+    const tgt = state.ball.target;
+    if (tgt) steer(b, tgt.x, Math.max(b.y, Math.min(tgt.y, b.y + 6)), dt, { speedFrac: AFTER_THROW_JOG, arrive: true });
+    return;
+  }
   if (r && r.rush.phase === "engaged") {
     // Stay square between the rusher and the QB: work to that spot, a step at
     // a time (it swings when the block locks up and as the QB moves).

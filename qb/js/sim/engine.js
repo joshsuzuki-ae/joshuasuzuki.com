@@ -1752,6 +1752,9 @@ const SCREEN_RELEASE = 1.0;
 const SCREEN_HOLD = { OL: 2.2, TE: 1.8, RB: 1.8, FB: 1.8, WR: 1.6 };
 const SCREEN_WIN = { OL: 0.8, TE: 0.72, RB: 0.7, FB: 0.72, WR: 0.62 };
 // A receiver stalking a corner who is pressing him in man has the harder job.
+// How far an engaged screen blocker stands from his man (as in pass pro).
+const SCREEN_CONTACT = 0.9;
+
 function screenEngage(state, b, d) {
   const manDb = b.pos === "WR" && d.ai && d.ai.assign && d.ai.assign.t === "man";
   if (!state.rng.chance(manDb ? 0.45 : SCREEN_WIN[b.pos] ?? 0.6)) return false;
@@ -1818,7 +1821,9 @@ function screenStep(state, carrier, dt) {
     const d = sb.engaged && state.byId[sb.engaged];
     if (d && d.blockedUntil > state.t) {
       taken.add(d.id);
-      steer(b, d.x + (focus.x - d.x) * 0.12, d.y + (focus.y - d.y) * 0.12, dt, { arrive: true });
+      // On him: a body's width from his man, between him and the ball.
+      const l = Math.hypot(focus.x - d.x, focus.y - d.y) || 1;
+      steer(b, d.x + ((focus.x - d.x) / l) * SCREEN_CONTACT, d.y + ((focus.y - d.y) / l) * SCREEN_CONTACT, dt, { arrive: true });
       continue;
     }
     if (d) sb.last = d.id;
@@ -1969,8 +1974,14 @@ function defenderStep(state, d, dt) {
   if (d.rush) {
     if (state.phase === "air") {
       // Rushers pull up and turn to chase once the ball is gone; one still
-      // locked up with a blocker has to shed him first.
+      // locked up with a blocker has to shed him first, and then the block
+      // is over.
       if (stillBlocked(state, d)) return brake(d, dt);
+      if (d.rush.phase === "engaged") {
+        d.rush.phase = "free";
+        const blocker = d.rush.blockerId ? state.byId[d.rush.blockerId] : null;
+        if (blocker && blocker.block) blocker.block.engaged = false;
+      }
       // A screen thrown right beside a free blitzer: he turns and chases it.
       const b = state.ball;
       const r = b.targetId ? state.byId[b.targetId] : null;
@@ -2154,6 +2165,10 @@ function airStep(state, dt) {
     const r = res.rec;
     const b = state.ball;
     const leadDot = ((b.target.x - r.x) * r.vx + (b.target.y - r.y) * r.vy) / (speedOf(r) + 0.01);
+    // The catch is made at the ball (it was within his reach), and the run
+    // after it starts there. Where his body was a step before is kept for a
+    // picture that eases him onto the ball instead of jumping.
+    state.catchFrom = { id: r.id, x: r.x, y: r.y, t: state.t };
     r.x = b.target.x;
     r.y = b.target.y;
     if (leadDot < -0.4) {
