@@ -185,6 +185,9 @@ function autoSlide(state) {
     const depth = d.y - state.los;
     const dx = d.x - state.ballX;
     if (depth > 5.5 || Math.abs(dx) > 9) continue;
+    // Walked out over a man split out of the box: not a box defender.
+    const a = d.ai.assign;
+    if (a.t === "man" && (a.pickup || d.pos === "S" || d.pos === "LB") && state.byId[a.targetId] && Math.abs(state.byId[a.targetId].x - state.ballX) > 4.5) continue;
     const w = d.pos === "DL" || d.pos === "EDGE" ? 1 : 1.2;
     if (dx < 0) left += w;
     else right += w;
