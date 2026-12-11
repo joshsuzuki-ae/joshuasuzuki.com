@@ -12,7 +12,7 @@ import { installFor, isRun, isDropback } from "./install.js";
 import { normalizeCall, callTokens, glossary, playOf, playAllowed, motionWho, protectionAllowed, protectionCount, tagOptions, MOTIONS, MOTION_ORDER, PROTECTIONS, PROTECTION_ORDER, TEMPOS, TEMPO_ORDER } from "./call.js";
 import { createPlay, buildSnap, createGrader, HC_KNOBS, isSuccess, gainOf } from "./snap.js";
 import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, selfScout } from "./defense-ai.js";
-import { createRunFilm } from "./run-game.js";
+import { createRunFilm } from "../../qb/js/sim/run-film.js";
 import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from "./roster.js";
 import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
 import { SECTIONS, sectionFor, quickCalls } from "./sheet.js";
@@ -412,7 +412,7 @@ function whistle() {
   const s = play.state;
   if (play.run) {
     s.result = r;
-    app.film = createRunFilm(s, { runType: play.run.runType, side: play.run.side, yards: r.yards });
+    app.film = createRunFilm(s, play.run);
   }
   if (app.film) app.phase = "film";
   else showResult();
