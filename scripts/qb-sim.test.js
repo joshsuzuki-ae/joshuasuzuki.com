@@ -1344,12 +1344,31 @@ test("what each concept is drawn up to beat, and a coordinator who has seen it l
     assert.ok(/^Cover /.test(c.beats) ? beatsText(concept) === c.beats : beatsText(concept)[0] === c.beats[0].toLowerCase(), concept);
     for (const key of Object.keys(COVERAGES)) assert.equal(typeof conceptBeats(concept, key), "boolean");
   }
-  // The engine's own notes: stick beats Cover 3; a concept whose line says "man" beats man.
-  assert.ok(/Cover 3/.test(m.offense.CONCEPTS.stick.beats) && conceptBeats("stick", "cover3"));
-  const vsMan = Object.keys(m.offense.CONCEPTS).find((k) => /\bman\b/i.test(m.offense.CONCEPTS[k].beats || ""));
-  assert.ok(vsMan && conceptBeats(vsMan, "cover1") && conceptBeats(vsMan, "twoMan"));
-  const vsBlitz = Object.keys(m.offense.CONCEPTS).find((k) => /blitz|pressure/i.test(m.offense.CONCEPTS[k].beats || ""));
-  assert.ok(vsBlitz && conceptBeats(vsBlitz, "cover1Blitz"));
+  // What a concept beats is measured on the answer keys (concept-beats.js), for every concept that throws against every coverage.
+  const { CONCEPT_VALUE } = await sim("concept-beats.js");
+  const passing = Object.keys(m.offense.CONCEPTS).filter((k) => m.offense.CONCEPTS[k].family !== "run");
+  assert.deepEqual(Object.keys(CONCEPT_VALUE).sort(), [...passing].sort());
+  for (const concept of passing) {
+    assert.deepEqual(Object.keys(CONCEPT_VALUE[concept]).sort(), Object.keys(COVERAGES).sort(), concept);
+    for (const v of Object.values(CONCEPT_VALUE[concept])) assert.ok(Number.isFinite(v) && v >= 0 && v < 4);
+    const beaten = Object.keys(COVERAGES).filter((k) => conceptBeats(concept, k)).length;
+    assert.ok(beaten >= 2 && beaten <= 12, `${concept} beats ${beaten} of 14 coverages`);
+  }
+  assert.ok(!conceptBeats("zoneRun", "cover3") && !conceptBeats("stick", "nonsense"), "a run, or a coverage the table doesn't have, beats nothing");
+  // And the table still agrees with the keys: the coverage each concept is worth most against, measured afresh,
+  // is worth more than the one it is worth least against. (If this fails after a sim change, rebuild the table.)
+  const { measure } = await import(pathToFileURL(path.join(__dirname, "qb-sim", "build-concept-beats.mjs")).href);
+  let best = 0;
+  let worst = 0;
+  let n = 0;
+  for (const concept of ["stick", "smash", "mesh", "yankee", "paCrossers", "drift", "spacing", "texas"]) {
+    const row = Object.entries(CONCEPT_VALUE[concept]).sort((x, y) => y[1] - x[1]);
+    assert.ok(conceptBeats(concept, row[0][0]) && !conceptBeats(concept, row[row.length - 1][0]), concept);
+    best += measure(concept, row[0][0], 2);
+    worst += measure(concept, row[row.length - 1][0], 2);
+    n++;
+  }
+  assert.ok(best / n > worst / n + 0.4, `the answer is worth ${(best / n).toFixed(2)} against what a concept beats most and ${(worst / n).toFixed(2)} against what stops it`);
   // Thrown at him from this formation: he leans to what stops it. Nothing thrown: the menu as it was.
   const calls = m.game.tendencies({ down: 1, togo: 10, los: 30 }, m.knobs.KNOBS).calls;
   assert.deepEqual(leanCoverage(calls, { thrown: [] }), calls);
@@ -1358,8 +1377,9 @@ test("what each concept is drawn up to beat, and a coordinator who has seen it l
   const beaten = (k) => conceptBeats("stick", k);
   const once = leanCoverage(calls, { thrown: [["stick", 1]] });
   const thrice = leanCoverage(calls, { thrown: new Map([["stick", 3]]) });
-  assert.ok(share(once, beaten) < share(calls, beaten) - 0.08, "seen once: fewer of the coverages it beats");
-  assert.ok(share(thrice, beaten) < share(once, beaten) - 0.08, "seen three times: fewer still");
+  assert.ok(share(calls, beaten) > 0.1);
+  assert.ok(share(once, beaten) < share(calls, beaten) * 0.7, "seen once: fewer of the coverages it beats");
+  assert.ok(share(thrice, beaten) < share(once, beaten) * 0.6, "seen three times: fewer still");
 });
 
 test("a screen runs into what the defense expects: a front playing run reads it, one playing pass is past it", async () => {
