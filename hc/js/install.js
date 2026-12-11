@@ -132,7 +132,7 @@ function buildInstall(bookId) {
   const plays = [];
   for (const p of book.plays) {
     if (p.type === "run") continue; // the run package below carries the book's run
-    plays.push({ id: slug(p.name), name: p.name, concept: p.concept, type: p.type, formations: p.formations, condensed: !!p.condensed, runType: RPO_RUNS[p.concept] || null, book: true });
+    plays.push({ id: slug(p.name), name: p.name, concept: p.concept, type: p.type, formations: p.formations, condensed: !!p.condensed, runType: RPO_RUNS[p.concept] || null, motion: p.motion || null, book: true });
   }
   for (const [runType, name] of RUN_PACKAGES[bookId]) {
     plays.push({ id: slug(name), name, concept: "zoneRun", type: "run", runType, formations: [], condensed: false, book: book.plays.some((p) => p.type === "run" && p.name === name) });
