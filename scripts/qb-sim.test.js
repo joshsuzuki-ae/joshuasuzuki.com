@@ -242,6 +242,78 @@ test("a throw pressed before he can release is held and thrown the first moment 
   }
 });
 
+test("a screen sets up a convoy: the line releases to the second level and the blocks hold", async () => {
+  const m = await load();
+  let n = 0;
+  let comp = 0;
+  let yac = 0;
+  let olBlocks = 0;
+  let dlTargets = 0;
+  for (const formation of ["gunTrey", "ucDoubles"]) {
+    for (const coverage of ["cover1", "cover3", "cover2", "cover4"]) {
+      for (let seed = 1; seed <= 4; seed++) {
+        const setup0 = setup(m, { seed, formation, concept: "rbScreen", kill: "stick", coverage, auto: true });
+        const an = m.oracle.analyzeSnap(setup0, { variants: 1 });
+        const rd = an.reads[0];
+        const s = m.engine.createSnap({ ...setup0, throwSeed: seed });
+        m.engine.command(s, { type: "snap" });
+        assert.equal(s.screen.ol.length, 3, "three linemen release on an RB screen");
+        let thrown = false;
+        for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+          if (!thrown && s.phase === "live" && s.t >= rd.idealT) {
+            m.engine.command(s, { type: "throw", id: rd.id, throwType: m.engine.autoThrowType(s, s.byId[rd.id]) });
+            thrown = true;
+          }
+          m.engine.step(s);
+          for (const id of s.screen.ol) {
+            const e = s.byId[id].screenBlock.engaged;
+            if (e) {
+              olBlocks++;
+              if (["DL", "EDGE"].includes(s.byId[e].pos)) dlTargets++;
+            }
+          }
+        }
+        n++;
+        if (s.result.kind === "complete") {
+          comp++;
+          yac += s.result.yards - (s.catchPoint.y - s.los);
+        }
+      }
+    }
+  }
+  assert.ok(comp / n >= 0.75, `${comp}/${n} complete`);
+  assert.ok(yac / comp >= 5, `${(yac / comp).toFixed(1)} yards after the catch`);
+  assert.ok(olBlocks > 0 && dlTargets === 0, "linemen block the second level and let the down linemen run by");
+});
+
+test("a checkdown leaks out inside the rush and catches it on the move", async () => {
+  const m = await load();
+  let n = 0;
+  let comp = 0;
+  let yards = 0;
+  for (const coverage of ["cover1", "cover3", "cover2", "cover4"]) {
+    for (let seed = 1; seed <= 8; seed++) {
+      const s = m.engine.createSnap(setup(m, { seed, formation: "gunDoubles", concept: "smash", kill: "stick", coverage, auto: true, throwSeed: seed }));
+      m.engine.command(s, { type: "snap" });
+      const back = s.receivers.find((r) => r.route && r.route.key === "checkdown");
+      if (!back) continue;
+      while (s.phase === "live" && (s.t < s.lastBeat + 0.2 || back.status === "check")) m.engine.step(s);
+      if (s.phase !== "live" || back.status === "blocking") continue;
+      // The lead waits out a check-release instead of aiming at the settle spot.
+      m.engine.command(s, { type: "throw", id: back.id, throwType: m.engine.autoThrowType(s, back) });
+      for (let i = 0; i < 1500 && s.phase !== "dead"; i++) m.engine.step(s);
+      n++;
+      if (s.result.kind === "complete") {
+        comp++;
+        yards += s.result.yards;
+      }
+    }
+  }
+  assert.ok(n >= 12, `${n} checkdowns`);
+  assert.ok(comp / n >= 0.65, `${comp}/${n} complete`);
+  assert.ok(yards / n >= 3, `${(yards / n).toFixed(1)} yards a throw`);
+});
+
 test("a throwaway is just an incompletion, pressure or not", async () => {
   const m = await load();
   for (const blockers of [false, true]) {

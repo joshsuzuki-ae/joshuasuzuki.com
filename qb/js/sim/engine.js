@@ -709,6 +709,7 @@ function snap(state) {
     else b.status = "blocking";
   }
   state.blockers = state.blockers.filter((b) => b.pos === "OL" || b.block);
+  setupScreen(state);
   // Drop and rhythm beats
   const drop = state.drop;
   state.qbStart = { x: state.qb.x, y: state.qb.y };
@@ -910,7 +911,10 @@ function throwTo(state, cmd) {
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
   };
-  launch(state, aim, typeKey, { targetId, pressure, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2 }, state.rng);
+  // The screen invites the rush: a lob over it to the screen man isn't rattled
+  // by bodies coming, only by getting hit or hurried.
+  const feel = state.screen && targetId === state.screen.targetId && pressure === "muddy" ? "clean" : pressure;
+  launch(state, aim, typeKey, { targetId, pressure: feel, hit, platform: state.platform, eyeAngle: state.qbEyes ? state.qbEyes.angle : Math.PI / 2 }, state.rng);
   state.phase = "air";
   log(state, "throw", `${typeKey === "bullet" ? "Fires" : typeKey === "touch" ? "Lays it up" : "Lofts it"}${targetId ? ` for ${state.byId[targetId].label}` : ""}.`);
   return true;
@@ -972,12 +976,12 @@ export function leadPoint(state, r, typeKey) {
 
 // Predict a route runner's position `T` seconds ahead along his path.
 export function predictRoute(r, T, state) {
-  // A back still in his check-release is headed for his settle spot.
-  if (r.route && r.route.check && (r.status === "check" || state.t < r.route.delay + 0.3)) {
-    const spot = r.route.pts[r.route.pts.length - 1];
-    if (spot) return { x: spot.x, y: spot.y };
-  }
-  if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: r.y + r.vy * T * 0.3 };
+  // A back still in his check-release waits it out, then leaks out along his path.
+  if (r.route && r.route.check && r.status === "check") {
+    const wait = Math.max(0, r.route.delay + (r.releaseDelay || 0) - state.t);
+    if (T <= wait) return { x: r.x, y: r.y };
+    T -= wait;
+  } else if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: r.y + r.vy * T * 0.3 };
   // Distance he'll cover in T, accelerating from his current speed.
   const v0 = speedOf(r);
   const vmax = r.attrs.speed * (r.route.pace || 1);
@@ -1079,7 +1083,8 @@ export function step(state, dt = DT) {
     updateEyes(state, dt);
     releaseQueuedThrow(state);
     for (const r of state.receivers) receiverStep(state, r, dt);
-    for (const b of state.blockers) if (b.pos === "OL" || b.status === "blocking") blockStep(state, b, dt);
+    for (const b of state.blockers) if ((b.pos === "OL" || b.status === "blocking") && !(b.screenBlock && b.screenBlock.released && b.pos === "OL")) blockStep(state, b, dt);
+    if (state.screen) screenStep(state, null, dt);
     for (const d of state.defense) {
       defenderStep(state, d, dt);
       // Hip flip: a zone defender who stops facing the QB has committed.
@@ -1311,6 +1316,7 @@ function updateEyes(state, dt) {
 }
 
 function receiverStep(state, r, dt) {
+  if (r.screenBlock && state.t >= 0.3) return; // blocking for the screen
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
     if (r.status === "check") r.status = "route";
     if (state.t - state.ball.releaseT > 0.12) {
@@ -1408,8 +1414,168 @@ function windowHere(state, r) {
 
 // Run blocking for any ball carrier: a teammate who gets within a yard of a
 // pursuing defender ties him up for a moment.
+// ---------- screens ----------
+
+// A screen sets up a convoy: the three linemen on the screen side sell pass
+// protection, let their rushers go, and release to a wall in front of the
+// catch; the receivers on stalk routes block the men over them. After the
+// catch every screen blocker takes a different defender, the most dangerous
+// one to the carrier, closes on him and engages.
+const SCREEN_RELEASE = 1.0;
+const SCREEN_HOLD = { OL: 2.2, TE: 1.8, RB: 1.8, FB: 1.8, WR: 1.6 };
+const SCREEN_WIN = { OL: 0.8, TE: 0.72, RB: 0.7, FB: 0.72, WR: 0.62 };
+
+function setupScreen(state) {
+  const c = CONCEPTS[state.concept];
+  state.screen = null;
+  if (!c || c.family !== "screen" || !state.reads.length) return;
+  const target = state.byId[state.reads[0].id];
+  if (!target || !target.route) return;
+  const end = target.route.pts[target.route.pts.length - 1];
+  const side = Math.sign((end ? end.x : target.x) - state.ballX) || Math.sign(target.x - state.ballX) || 1;
+  // A perimeter screen (bubble) is thrown before a lineman could get there.
+  const ol = target.routeKey === "bubble" && c.olRelease !== true ? [] : state.offense.filter((p) => p.pos === "OL").sort((a, b) => (b.x - a.x) * side).slice(0, 3);
+  const stalk = state.offense.filter((p) => p.route && p.route.stalk);
+  for (const p of [...ol, ...stalk]) p.screenBlock = { engaged: null, released: p.pos !== "OL" };
+  state.screen = { side, targetId: target.id, ol: ol.map((p) => p.id), stalk: stalk.map((p) => p.id) };
+}
+
+function screenStep(state, carrier, dt) {
+  const sc = state.screen;
+  const focus = carrier || state.byId[sc.targetId];
+  const thrown = state.ball.state !== "held";
+  const blockers = [...sc.ol, ...sc.stalk].map((id) => state.byId[id]).filter((b) => b && b.id !== focus.id);
+  // The line releases when the ball goes, or when it's time to set the wall.
+  for (const b of blockers) {
+    if (b.screenBlock.released || b.pos !== "OL") continue;
+    if (!thrown && state.t < SCREEN_RELEASE) continue;
+    b.screenBlock.released = true;
+    const rid = b.block && b.block.rusherId;
+    if (rid) {
+      const r = state.byId[rid];
+      if (r && r.rush && r.rush.blockerId === b.id) {
+        r.rush.blockerId = null;
+        r.rush.phase = "free";
+      }
+    }
+    b.block = null;
+  }
+  // Engaged blockers stay on their man, between him and the ball.
+  const free = [];
+  const taken = new Set();
+  for (const b of blockers) {
+    const sb = b.screenBlock;
+    if (!sb.released || (b.pos !== "OL" && state.t < 0.3)) continue;
+    const d = sb.engaged && state.byId[sb.engaged];
+    if (d && d.blockedUntil > state.t) {
+      taken.add(d.id);
+      steer(b, d.x + (focus.x - d.x) * 0.12, d.y + (focus.y - d.y) * 0.12, dt, { arrive: true });
+      continue;
+    }
+    if (d) sb.last = d.id;
+    sb.engaged = null;
+    free.push(b);
+  }
+  // Rushers chasing the QB in the backfield are left to run by too.
+  const threats = state.defense
+    .filter((d) => !taken.has(d.id) && !(d.blockedUntil > state.t))
+    // The line lets the down linemen run by and blocks the second level.
+    .filter((d) => d.pos !== "DL" && d.pos !== "EDGE" && (!d.rush || d.rush.phase === "dropped" || d.y >= focus.y - 1.5))
+    .map((d) => ({ d, toBall: Math.hypot(d.x - focus.x, d.y - focus.y) }))
+    .filter((t) => t.toBall < 16)
+    .sort((a, b) => a.toBall + (a.d.y < focus.y - 2 ? 3 : 0) - (b.toBall + (b.d.y < focus.y - 2 ? 3 : 0)));
+  const plan = new Map();
+  // A blocker whose block ran out stays on his man while he's still close.
+  for (const b of free) {
+    const d = b.screenBlock.last && state.byId[b.screenBlock.last];
+    if (d && !taken.has(d.id) && !(d.blockedUntil > state.t) && Math.hypot(d.x - b.x, d.y - b.y) < 2.5) {
+      taken.add(d.id);
+      plan.set(b.id, d);
+    }
+  }
+  if (!thrown) {
+    // Before the throw a stalk blocker takes the man over him.
+    for (const b of free) {
+      if (b.pos === "OL" || plan.has(b.id)) continue;
+      let best = null;
+      let bd = 9;
+      for (const t of threats) {
+        if (taken.has(t.d.id)) continue;
+        const dd = Math.hypot(t.d.x - b.x, t.d.y - b.y);
+        if (dd < bd) {
+          bd = dd;
+          best = t.d;
+        }
+      }
+      if (best) {
+        taken.add(best.id);
+        plan.set(b.id, best);
+      }
+    }
+  }
+  // Then the most dangerous men, each to the free blocker who can get
+  // between him and the ball soonest.
+  for (const t of threats) {
+    if (taken.has(t.d.id)) continue;
+    const fit = { x: t.d.x + (focus.x - t.d.x) * 0.3, y: t.d.y + (focus.y - t.d.y) * 0.3 };
+    let best = null;
+    let bd = Infinity;
+    for (const b of free) {
+      if (plan.has(b.id) || (b.pos === "OL" && !b.screenBlock.released)) continue;
+      const dd = Math.hypot(fit.x - b.x, fit.y - b.y);
+      if (dd < bd) {
+        bd = dd;
+        best = b;
+      }
+    }
+    if (best && bd < 12) {
+      taken.add(t.d.id);
+      plan.set(best.id, t.d);
+    }
+  }
+  // Convoy: a pursuer who gets to the ball runs into whoever is escorting it.
+  if (carrier) {
+    for (const t of threats) {
+      if (t.toBall > 3 || taken.has(t.d.id)) continue;
+      for (const b of free) {
+        if (b.screenBlock.engaged || b.screenBlock.missedAt > state.t - 0.6) continue;
+        if (Math.hypot(t.d.x - b.x, t.d.y - b.y) > 2.2) continue;
+        if (state.rng.chance(SCREEN_WIN[b.pos] ?? 0.6)) {
+          t.d.blockedUntil = state.t + (SCREEN_HOLD[b.pos] ?? 1.1) * state.rng.range(0.75, 1.25);
+          b.screenBlock.engaged = t.d.id;
+          taken.add(t.d.id);
+        } else b.screenBlock.missedAt = state.t;
+        break;
+      }
+    }
+  }
+  const nearest = threats.find((t) => !taken.has(t.d.id));
+  for (const b of free) {
+    if (b.screenBlock.engaged) continue;
+    const d = plan.get(b.id);
+    if (!d) {
+      if (carrier && nearest) {
+        // Escort: run with the ball on the side the next man comes from.
+        const dx = nearest.d.x - carrier.x;
+        const dy = nearest.d.y - carrier.y;
+        const l = Math.hypot(dx, dy) || 1;
+        steer(b, carrier.x + (dx / l) * 1.8, carrier.y + (dy / l) * 1.8, dt, { arrive: false });
+      } else steer(b, focus.x + sc.side * 1.5, Math.max(state.los + 1, focus.y + 2), dt, { arrive: true, speedFrac: 0.9 });
+      continue;
+    }
+    steer(b, d.x + (focus.x - d.x) * 0.3, d.y + (focus.y - d.y) * 0.3, dt, { arrive: false, speedFrac: 0.95 });
+    // A blocker in his path gets a body and arms on him.
+    if (Math.hypot(d.x - b.x, d.y - b.y) < (b.pos === "OL" ? 1.6 : 1.3) && !(b.screenBlock.missedAt > state.t - 0.6)) {
+      if (state.rng.chance(SCREEN_WIN[b.pos] ?? 0.6)) {
+        d.blockedUntil = state.t + (SCREEN_HOLD[b.pos] ?? 1.1) * state.rng.range(0.75, 1.25);
+        b.screenBlock.engaged = d.id;
+      } else b.screenBlock.missedAt = state.t;
+    }
+  }
+}
+
 function escortBlocks(state, carrier) {
-  const blockers = state.offense.filter((p) => p.id !== carrier.id && p.pos !== "QB" && (p.pos !== "OL" || state.runBlocking));
+  const blockers = state.offense.filter((p) => p.id !== carrier.id && p.pos !== "QB" && !p.screenBlock && (p.pos !== "OL" || state.runBlocking));
   for (const b of blockers) {
     let near = null;
     let nd = 9;
@@ -1666,7 +1832,8 @@ function yacStep(state, dt) {
     const dy = c.y - d.y;
     const dist = Math.hypot(dx, dy);
     if (dist > 7 || dist < 0.01) continue;
-    const w = 1.6 / (dist * dist);
+    // A defender locked up with a blocker is something to run off, not away from.
+    const w = (d.blockedUntil > state.t ? 0.3 : 1.6) / (dist * dist);
     ux += (dx / dist) * w;
     uy += (dy / dist) * w * 0.35;
   }
@@ -1683,12 +1850,19 @@ function yacStep(state, dt) {
       brake(d, dt);
       continue;
     }
+    if (d.blockedUntil > state.t) {
+      // Engaged with a blocker: fighting to get off, barely moving.
+      d.vx *= 0.85;
+      d.vy *= 0.85;
+      continue;
+    }
     pursue(state, d, c, dt);
     const dist = Math.hypot(d.x - c.x, d.y - c.y);
     if (dist < 0.95 && tackleAttempt(state, c, d)) return tackleRunner(state, c, d, false);
     const closing = (c.x - d.x) * (c.vx - d.vx) + (c.y - d.y) * (c.vy - d.vy) < -0.5;
     if (!closing && dist >= 0.95 && dist < 1.4 && speedOf(d) > 5 && tackleAttempt(state, c, d, true)) return tackleRunner(state, c, d, false);
   }
+  if (offenseBall && state.screen) screenStep(state, c, dt);
   if (offenseBall) escortBlocks(state, c);
   for (const p of offenseBall ? [] : state.defense) {
     if (p.id === c.id) continue;

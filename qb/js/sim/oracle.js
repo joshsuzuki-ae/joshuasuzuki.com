@@ -40,6 +40,8 @@ export function analyzeSnap(setup, opts = {}) {
         const r = scan.byId[s.id];
         const quick = r.route && (r.route.depth === "short" || r.route.check);
         if (!quick && r.route && r.route.idx < 1 && r.status !== "settled") continue;
+        // A screen is thrown once the back has slipped out, not while he's selling the block.
+        if (r.route && r.route.key === "screen" && r.route.idx < 1 && r.status !== "settled") continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
         curves.get(s.id).push({ t: scan.t, open: s.open, depth: s.depth });
       }

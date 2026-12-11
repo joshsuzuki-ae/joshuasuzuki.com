@@ -126,6 +126,8 @@ export const DROPS = {
   uc7: { name: "7-step", setDepth: 8.6, setTime: 1.9, hitches: 2, beat: 0.45 },
   zoneRead: { name: "Zone read mesh", setDepth: 5.2, setTime: 0.45, hitches: 0, beat: 0.4, option: true, mesh: 0.8 },
   rpo: { name: "RPO mesh", setDepth: 5.4, setTime: 0.5, hitches: 0, beat: 0.4, rpo: true, mesh: 0.65 },
+  // Drift deep to pull the rush past the screen.
+  screenDrift: { name: "Screen drift", setDepth: 8.5, setTime: 1.2, hitches: 0, beat: 0.42 },
   paBoot: { name: "PA boot", setDepth: 6.0, setTime: 2.0, hitches: 0, beat: 0.45, boot: true, fake: 0.75 },
   paShot: { name: "PA 7-step", setDepth: 8.5, setTime: 2.15, hitches: 1, beat: 0.45, fake: 0.75 },
   paQuick: { name: "PA quick", setDepth: 6.2, setTime: 1.35, hitches: 0, beat: 0.42, fake: 0.45 },
@@ -363,12 +365,12 @@ export const CONCEPTS = {
   rbScreen: {
     name: "Screen (RB)",
     family: "screen",
-    routes: { f1: "stalk", f2: "stalk", f3: "stalk", b1: "stalk", b2: "stalk", rb: "swing" },
+    routes: { f1: "stalk", f2: "stalk", f3: "stalk", b1: "stalk", b2: "stalk", rb: "screen" },
     reads: ["rb"],
     key: "the edge",
     keyNote: "Let the rush come, then dump it to the back with blockers in front of him.",
     best: { C0: ["rb"], C1: ["rb"], C2: ["rb"], C3: ["rb"], C4: ["rb"], C6: ["rb"], FZ: ["rb"] },
-    drop: { gun: "gun3", center: "uc3" },
+    drop: { gun: "screenDrift", center: "screenDrift" },
     hot: "rb",
     beats: "Blitzes and upfield rushers",
   },
@@ -543,6 +545,7 @@ export const CONCEPTS = {
   teScreen: {
     name: "TE Screen",
     family: "screen",
+    olRelease: true,
     routes: { f1: "stalk", f2: "bubble", f3: "stalk", b1: "stalk", b2: "stalk", rb: "block" },
     reads: ["f2"],
     key: "the edge",

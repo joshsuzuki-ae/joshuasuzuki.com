@@ -34,7 +34,9 @@ export const ROUTES = {
   snag: { name: "Snag", pts: [{ o: -1, d: 5 }, { o: -2.2, d: 6, stop: true }], depth: "short" },
   wheel: { name: "Wheel", pts: [{ o: 4, d: 0.5 }, { o: 8, d: 3 }, { o: 9, d: 10 }, { o: 9.5, d: 60 }], depth: "deep" },
   swing: { name: "Swing", pts: [{ o: 2.5, d: -1.6 }, { o: 7, d: -0.8 }, { o: 13, d: 1 }], depth: "short", quick: true },
-  checkdown: { name: "Checkdown", delay: 0.9, pts: [{ o: 1.5, d: 0 }, { o: 1.5, d: 3.5, stop: true }], depth: "short", check: true },
+  // He leaks out through the line, inside the edge rush, and keeps drifting
+  // across the middle so he catches it on the move.
+  checkdown: { name: "Checkdown", delay: 0.9, pts: [{ o: -0.5, d: 0.5 }, { o: -1.5, d: 4 }, { o: -6, d: 5 }], depth: "short", check: true, pace: 0.6 },
   angle: { name: "Angle", delay: 0.2, pts: [{ o: 3, d: 1.5 }, { o: 1, d: 4.5 }, { o: -10, d: 6 }], depth: "short" },
   deepCross: { name: "Deep cross", pts: [{ o: -1.5, d: 7 }, { x: "oppHash", d: 16 }, { x: "oppNumbers", d: 19 }, { x: "oppSideline", d: 21 }], depth: "mid" },
   basic: { name: "Basic", pts: [{ o: -0.5, d: 11 }, { o: -3, d: 12.5 }, { o: -30, d: 13.5 }], depth: "mid", settleVsZone: true },
@@ -44,6 +46,9 @@ export const ROUTES = {
   whip: { name: "Whip", pts: [{ o: -0.6, d: 4.5 }, { o: -2.6, d: 5 }, { o: 0.4, d: 5 }, { o: 10, d: 4.8 }], depth: "short" },
   glance: { name: "Glance", pts: [{ o: 0.2, d: 4 }, { o: -3.5, d: 11 }, { o: -8, d: 24 }], depth: "mid", quick: true },
   bubble: { name: "Bubble", pts: [{ o: 2, d: -1.2 }, { o: 5, d: -0.8 }, { o: 9, d: 0.5 }, { o: 12, d: 3 }], depth: "short", quick: true },
+  // RB screen: he sells the pass block, lets the rush go by, and slips out
+  // behind the releasing line.
+  screen: { name: "Screen", delay: 0.6, pts: [{ o: 2.5, d: -1.8 }, { o: 6, d: -1.0, stop: true }], depth: "short", quick: true },
   stalk: { name: "Stalk block", pts: [{ o: 0, d: 3.5, stop: true }], depth: "block", stalk: true },
   mesh: { name: "Zone mesh", pts: [], depth: "block", block: true, mesh: true },
   block: { name: "Pass pro", pts: [], depth: "block", block: true },
@@ -86,7 +91,7 @@ export function buildRoutePath(routeKey, side, alignX, los) {
     x = clamp(x, 1.2, FIELD_WIDTH - 1.2);
     return { x, y: Math.min(los + pt.d, 108.2), stop: !!pt.stop, settleVsZone: !!(pt.settleVsZone || (def.settleVsZone && pt === def.pts[def.pts.length - 1])) };
   });
-  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth: def.depth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check, pace: def.pace || 1 };
+  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth: def.depth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check, stalk: !!def.stalk, pace: def.pace || 1 };
 }
 
 // Scramble-drill conversion, per common coaching rules: short routes turn up,
