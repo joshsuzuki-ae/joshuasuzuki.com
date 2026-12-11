@@ -2720,3 +2720,29 @@ test("Texas: the angle is thrown from his break, and against zone the ball is le
     assert.ok(!sitPt || Math.hypot(p.x - sitPt.x, p.y - sitPt.y) < 1.5 || r2.route.idx > r2.route.pts.indexOf(sitPt), "led to his sit, not past it");
   }
 });
+
+test("the sideline: a carrier along it with a pursuer inside him and on him goes out of bounds", async () => {
+  const m = await load();
+  const s = m.engine.createSnap(setup(m, { concept: "stick", kill: "stick", coverage: "cover3" }));
+  m.engine.command(s, { type: "snap" });
+  for (let i = 0; i < 40 && s.phase === "live"; i++) m.engine.step(s);
+  const c = s.byRole.f1;
+  for (const d of s.defense) {
+    d.x = 40;
+    d.y = s.los + 40;
+    d.vx = 0;
+    d.vy = 0;
+  }
+  const d = s.defense.find((p) => p.pos === "CB");
+  Object.assign(c, { x: 1, y: s.los + 12, vx: 0, vy: 8 });
+  Object.assign(d, { x: 2.6, y: s.los + 11.5, vx: 0, vy: 4 });
+  s.ball.state = "carried";
+  s.phase = "yac";
+  s.carrier = c.id;
+  s.yacStart = s.t;
+  m.engine.step(s);
+  assert.equal(s.phase, "dead");
+  assert.equal(s.result.kind, "complete");
+  assert.ok(s.result.oob, "run out of bounds");
+  assert.ok(Math.abs(s.result.yards - 12) < 0.6);
+});

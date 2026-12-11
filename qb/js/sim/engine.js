@@ -2340,6 +2340,7 @@ function yacStep(state, dt) {
     // A chaser who can't close dives at the legs from up to about two yards.
     if (!closing && dist >= 0.95 && dist < 1.9 && speedOf(d) > 5 && tackleAttempt(state, c, d, dist)) return tackleRunner(state, c, d, false);
   }
+  if (offenseBall && sidelineShove(state, c)) return endPlay(state, { kind: "complete", catcher: c.id, yards: c.y - state.los, oob: true, by: c.shovedBy });
   if (offenseBall && state.screen) screenStep(state, c, dt);
   if (offenseBall) escortBlocks(state, c);
   for (const p of offenseBall ? [] : state.defense) {
@@ -2363,6 +2364,22 @@ function yacStep(state, dt) {
     return endPlay(state, { kind: "int", by: c.id, turnover: true, returnTo: c.y });
   }
   if (state.t - state.yacStart > 12) tackleRunner(state, c, null, false);
+}
+
+// The sideline is a defender: a carrier along it with a pursuer inside him
+// and on him is run out of bounds where he is.
+const SIDELINE_SQUEEZE = 1.5; // yards from the sideline
+const SIDELINE_REACH = 2; // yards from the pursuer
+function sidelineShove(state, c) {
+  const edge = c.x < SIDELINE_SQUEEZE ? -1 : c.x > FIELD_WIDTH - SIDELINE_SQUEEZE ? 1 : 0;
+  if (!edge) return false;
+  for (const d of state.defense) {
+    if (d.down > 0 || d.blockedUntil > state.t || stillBlocked(state, d)) continue;
+    if ((c.x - d.x) * edge <= 0 || Math.hypot(d.x - c.x, d.y - c.y) > SIDELINE_REACH) continue;
+    c.shovedBy = d.id;
+    return true;
+  }
+  return false;
 }
 
 // A rusher engaged with a blocker when the ball comes out takes a moment to
