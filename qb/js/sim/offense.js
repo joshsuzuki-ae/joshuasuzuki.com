@@ -385,6 +385,9 @@ export const CONCEPTS = {
 
   // ---- Playbook concepts (see playbooks.js). Same engine, new route combinations.
   drift: {
+    // Both backs stay in and nobody runs underneath: called, the back checks
+    // his man and releases on the checkdown (game.js snapSetup).
+    checkRelease: true,
     name: "Drift",
     family: "playaction",
     routes: { f1: "go", f2: "glance", f3: "flat", b1: "post", b2: "block", rb: "block" },
@@ -590,6 +593,9 @@ export const CONCEPTS = {
     beats: "Cover 3",
   },
   longDig: {
+    // Both backs stay in and nobody runs underneath: called, the back checks
+    // his man and releases on the checkdown (game.js snapSetup).
+    checkRelease: true,
     name: "Long-Fake Dig",
     family: "playaction",
     routes: { f1: "dig", f2: "block", f3: "flat", b1: "post", b2: "block", rb: "block" },
@@ -602,6 +608,9 @@ export const CONCEPTS = {
     beats: "Linebackers who step up on the run",
   },
   paCrossers: {
+    // Both backs stay in and nobody runs underneath: called, the back checks
+    // his man and releases on the checkdown (game.js snapSetup).
+    checkRelease: true,
     name: "Play-Action Crossers",
     family: "playaction",
     routes: { f1: "go", f2: "deepCross", f3: "shallow", b1: "post", b2: "block", rb: "block" },
@@ -914,7 +923,7 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
     tokens.push({ kind: "concept", text: killed ? `Kill → ${c.name}` : c.name, gloss: `${c.name}: ${c.keyNote}` });
   }
   if (tag) tokens.push({ kind: "tag", text: tag, gloss: "A tag changes one route in the concept." });
-  if (full) fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed: !!(book && book.condensed) });
+  if (full) fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed: !!(book && book.condensed), own: conceptRoutes(concept, formation) });
   if (killTok) tokens.push(killTok);
   if (countTok) tokens.push(countTok);
   return tokens;
@@ -987,7 +996,7 @@ const FULL_TAG = { fade: "Fade", quickOut: "Quick Out", comeback: "Comeback", ba
 // protection covers him) and receivers blocking for a screen.
 const SILENT_ROUTES = new Set(["block", "mesh", "checkdown", "stalk"]);
 
-function fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed }) {
+function fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed, own }) {
   const at = (kinds) => tokens.reduce((last, t, i) => (kinds.includes(t.kind) ? i : last), -1);
   const insert = (i, ...toks) => tokens.splice(i + 1, 0, ...toks);
   const skill = (role) => f.skill.find((sk) => sk.role === role);
@@ -1004,8 +1013,9 @@ function fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed }) {
   insert(at(["formation", "strength"]), ...detail);
 
   // The protection: how many stay in, what kind, and which way the line slides.
-  const kind = prot.count >= 7 ? "Max" : prot.count <= 5 ? "Scat" : "";
-  const who = prot.count <= 5 ? "the five linemen and nobody else: every back and tight end is out in the route" : prot.count >= 7 ? "the five linemen plus a back and a tight end" : prot.checkRelease ? "the five linemen and the back, who blocks first and releases if nobody comes" : "the five linemen and one more";
+  // A back who checks and releases isn't max protection, whatever the count.
+  const kind = prot.count >= 7 && !prot.checkRelease ? "Max" : prot.count <= 5 ? "Scat" : "";
+  const who = prot.count <= 5 ? "the five linemen and nobody else: every back and tight end is out in the route" : prot.checkRelease ? `the five linemen${prot.count >= 7 ? ", one more" : ""} and the back, who blocks first and releases if nobody comes` : prot.count >= 7 ? "the five linemen plus a back and a tight end" : "the five linemen and one more";
   const gloss = `${prot.count >= 7 ? "Seven" : prot.count <= 5 ? "Five" : "Six"}-man protection: ${who}. ${slideWord}: the line slides ${slide > 0 ? "right" : "left"}, and a back in the protection picks up away from the slide. Any rusher they can't block is yours: throw hot.`;
   const pi = at(["protection"]);
   if (pi >= 0) {
@@ -1028,6 +1038,10 @@ function fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed }) {
     const n = c.reads.filter((x) => routes[x] && !SILENT_ROUTES.has(routes[x])).indexOf(role);
     const name = FULL_TAG[rk] || ROUTE_TAG[rk] || rk;
     tags.push({ kind: "tag", text: `${sk.label} ${name}`, gloss: `${sk.label} runs the ${name.toLowerCase()}${n >= 0 ? `: read ${n + 1}` : ": not in the progression, but he moves a defender"}.` });
+  }
+  // A back the call releases (the concept alone keeps him in): "F Check".
+  for (const sk of f.skill) {
+    if (routes[sk.role] === "checkdown" && own && own[sk.role] === "block") tags.push({ kind: "tag", text: `${sk.label} Check`, gloss: `${sk.label} checks his man in the protection, then releases underneath if nobody comes: your last look.` });
   }
   const hot = skill(c.hot);
   if (hot && c.family !== "screen" && routes[c.hot] && !SILENT_ROUTES.has(routes[c.hot])) tags.push({ kind: "tag", text: `Hot ${hot.label}`, gloss: `${hot.label} is hot: if a rusher comes free, he's the quick throw.` });

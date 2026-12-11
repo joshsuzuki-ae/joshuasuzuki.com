@@ -3177,3 +3177,25 @@ test("grade the read: the right read thrown on time scores as the read whether o
   }
   assert.ok(checked >= 5, `${checked} snaps checked`);
 });
+
+test("play-action with both backs in and nobody underneath is called with the back checking and releasing; first person's long call says so", async () => {
+  const m = await load();
+  const playbooks = await sim("playbooks.js");
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-15", playbook: "johnson" });
+  for (const [book, name, formation] of [["johnson", "PA Crossers", "iPro"], ["shanahan", "Drift", "iPro"], ["johnson", "Long-Fake Dig", "aceTwins"]]) {
+    const play = playbooks.PLAYBOOKS[book].plays.find((p) => p.name === name);
+    const sc = { ...game.scenarios[0], concept: play.concept, kill: "slantFlat", formation, book, play: { name: play.name, type: play.type } };
+    const su = m.game.snapSetup(game, sc);
+    assert.equal(su.protection, "check", name);
+    const s = m.engine.createSnap(su);
+    const back = s.byRole.rb;
+    assert.equal(back.routeKey, "checkdown", `${name}: the back checks and releases`);
+    assert.equal(s.reads.at(-1).id, back.id, "the last look");
+    assert.ok(!s.call.some((t) => /Check/.test(t.text)), "QB1's call doesn't spell it out");
+    const full = m.engine.createSnap(m.game.snapSetup({ ...game, options: { ...game.options, snapOptions: { fullCall: true } } }, sc));
+    assert.ok(full.call.some((t) => t.text === `${back.label} Check`), `${name}: the long call tags "${back.label} Check"`);
+  }
+  // A shot that keeps its backs in on purpose is called as drawn.
+  const yankee = playbooks.PLAYBOOKS.shanahan.plays.find((p) => p.name === "Yankee");
+  assert.equal(m.game.snapSetup(game, { ...game.scenarios[0], concept: yankee.concept, formation: "iPro", book: "shanahan", play: { name: yankee.name, type: yankee.type } }).protection, undefined);
+});

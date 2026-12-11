@@ -2,7 +2,7 @@ import { createRng } from "./rng.js";
 import { ROAD_CROWD_NOISE } from "./knobs.js";
 import { clamp } from "./geom.js";
 import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP } from "./field.js";
-import { PACKAGES, CONCEPTS } from "./offense.js";
+import { PACKAGES, CONCEPTS, checkReleaser } from "./offense.js";
 import { pickBookPlay, bookSetup, bookPackages } from "./playbooks.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { createSnap, command, step, autoThrowType } from "./engine.js";
@@ -325,6 +325,10 @@ export function snapSetup(game, scenario) {
     auto: true,
     book: scenario.book ? bookSetup(scenario.book, scenario.play) : null,
     formationRepeat: !!scenario.formationRepeat,
+    // A play-action concept that keeps both backs in with nobody underneath
+    // (CONCEPTS[...].checkRelease) is called with the back checking and
+    // releasing on the checkdown (offense.js calledRoutes, "check").
+    ...(CONCEPTS[scenario.concept] && CONCEPTS[scenario.concept].checkRelease && checkReleaser(scenario.concept, scenario.formation) ? { protection: "check" } : null),
     // The Daily: the right read thrown on time is never picked (engine.js).
     noPickOnRightRead: true,
     // Player-decision options a deeper game turns on (engine.js createSnap:
