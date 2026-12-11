@@ -383,6 +383,19 @@ function wantFace(p, state, was) {
     const b = meshBack(state);
     if (b) return Math.atan2(b.y - p.y, b.x - p.x);
   }
+  // The man the ball is thrown to, working to it over a step or two (sitting
+  // in a zone window, at the top of a curl): he keeps his chest to where it
+  // is coming from. The simulation turns him the way he steps, which is as
+  // often away from the ball as toward it. At a run he faces the way he
+  // runs and looks back for it. At the whistle he stays as he was.
+  const ti = state.throwInfo;
+  if (ti && ti.targetId === p.id && !ti.throwaway && (phase === "air" || phase === "dead") && state.ball.T && state.ball.from) {
+    const w = clamp((5.5 - Math.hypot(p.vx || 0, p.vy || 0)) / 2, 0, 1);
+    if (w > 0) {
+      const to = phase === "air" ? Math.atan2(state.ball.from.y - p.y, state.ball.from.x - p.x) : was;
+      return p.facing + angleDiff(to, p.facing) * w;
+    }
+  }
   if (runPlaying(state)) {
     // A run: the line faces the men it is driving, or the way it is going;
     // everyone else is a runner.
@@ -974,7 +987,11 @@ export function createMotion() {
       const jump = moved > 1.5;
       const e = (rate) => 1 - Math.exp(-dt * rate);
       const want = sane(wantFace(p, ctx.state, r.face), r.face);
-      r.face = jump || ctx.snap ? want : r.face + angleDiff(want, r.face) * e(want === p.facing ? 30 : 9);
+      // (A man who has just caught it facing the ball takes a moment to
+      // turn upfield; he doesn't spin on the spot.)
+      const st = ctx.state;
+      const turning = st.phase === "yac" && st.carrier === p.id && st.t - (st.yacStart ?? -9) < 0.35;
+      r.face = jump || ctx.snap ? want : r.face + angleDiff(want, r.face) * e(want === p.facing && !turning ? 30 : 9);
       r.sp += (sp - r.sp) * (jump ? 1 : e(14));
       if (sp > 0.3) {
         const c = Math.cos(r.face);

@@ -595,6 +595,90 @@ test("an incompletion: the ball comes down to the turf, bounces and lies still, 
   assert.ok(far["off target"] > far.dropped + 1 && far.overthrown > far.dropped + 1, JSON.stringify(far));
 });
 
+test("the man the ball is thrown to keeps his chest to it while he works to it, and faces the way he runs at a run", async () => {
+  const m = await load();
+  const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  // Plays a throw and follows the target: how far his drawn chest and the
+  // simulation's facing are from the ball over its last 0.3 s, how fast he
+  // is going, and how far he is drawn turning at the whistle.
+  const follow = (setup, at, pick) => {
+    const state = m.engine.createSnap(snapSetup(m, { los: 35, auto: true, ...setup }));
+    const motion = m.motion.createMotion();
+    const to = typeof pick === "string" ? state.offense.find((p) => p.routeKey === pick) : state.byId[state.reads[pick].id];
+    let now = 0;
+    const pose = () => {
+      const ctx = { state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: now === 0 };
+      let mine = null;
+      for (const p of [...state.offense, ...state.defense]) {
+        const o = motion.pose(p, ctx, now);
+        if (p === to) mine = o;
+      }
+      now += 1 / 60;
+      return mine;
+    };
+    for (let i = 0; i < 20; i++) pose();
+    m.engine.command(state, { type: "snap" });
+    const out = { state, to, drawn: 0, sim: 0, speed: 0, kinds: new Set(), frames: 0, statusAtThrow: "", atWhistle: 0 };
+    let thrown = false;
+    let last = null;
+    for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= at) {
+        thrown = m.engine.command(state, { type: "throw", id: to.id, throwType: m.engine.autoThrowType(state, to) });
+        if (thrown) out.statusAtThrow = to.status;
+      }
+      m.engine.step(state);
+      const o = pose();
+      const b = state.ball;
+      if (state.phase === "air" && b.T - (state.t - b.releaseT) < 0.3) {
+        const from = Math.atan2(b.from.y - to.y, b.from.x - to.x);
+        out.drawn = Math.max(out.drawn, apart(o.face, from));
+        out.sim = Math.max(out.sim, apart(to.facing, from));
+        out.speed = Math.max(out.speed, Math.hypot(to.vx, to.vy));
+        out.kinds.add(o.kind);
+        out.frames++;
+        last = o.face;
+      }
+    }
+    if (state.phase === "dead" && last !== null) for (let k = 0; k < 12; k++) out.atWhistle = Math.max(out.atWhistle, apart(pose().face, last));
+    return out;
+  };
+
+  // Texas against Cover 2: the back sits in the window on his angle route,
+  // and the ball is thrown to him there.
+  const sat = follow({ seed: 1, formation: "gunTrips", concept: "texas", kill: "stick", coverage: "cover2" }, 3.2, "angle");
+  assert.equal(sat.statusAtThrow, "settled", "he was sitting when it was thrown");
+  assert.ok(sat.frames > 10 && sat.speed < 3.5);
+  assert.ok(sat.sim > 2, `the simulation turns him ${(sat.sim * 57.3).toFixed(0)} degrees from the ball as he steps to it`);
+  assert.ok(sat.drawn < 0.5, `he is drawn ${(sat.drawn * 57.3).toFixed(0)} degrees off the ball`);
+  assert.ok(sat.kinds.has("catch"));
+  if (sat.state.result.kind !== "complete") assert.ok(sat.atWhistle < 0.4, `and turns ${(sat.atWhistle * 57.3).toFixed(0)} degrees at the whistle`);
+
+  // The same for anyone settled when the ball is thrown: never his back to it.
+  let settled = 0;
+  for (const [setup, at] of [
+    [{ formation: "gunDoubles", concept: "curlFlat", kill: "stick" }, 1.9],
+    [{ formation: "gunTrips", concept: "stick", kill: "verts" }, 1.7],
+  ]) {
+    for (const coverage of ["cover3", "cover2", "cover4"]) {
+      for (let seed = 1; seed <= 6; seed++) {
+        for (let pick = 0; pick < 2; pick++) {
+          const f = follow({ ...setup, seed, coverage }, at, pick);
+          if (f.statusAtThrow !== "settled" || !f.frames || f.speed > 3.5) continue;
+          settled++;
+          assert.ok(f.drawn < 0.9, `${setup.concept} ${coverage} seed ${seed}, ${f.to.id} (${f.to.routeKey}): drawn ${(f.drawn * 57.3).toFixed(0)} degrees off the ball`);
+        }
+      }
+    }
+  }
+  assert.ok(settled >= 8, `${settled} throws to a settled man`);
+
+  // A man at a run is left as the simulation has him: he runs away from the
+  // ball and looks back for it.
+  const deep = follow({ seed: 7, formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover3" }, 2.2, "go");
+  assert.ok(deep.frames > 10 && deep.speed > 6, `${deep.frames} frames at up to ${deep.speed.toFixed(1)} yd/s`);
+  assert.ok(deep.drawn > 2 && Math.abs(deep.drawn - deep.sim) < 0.15, `running, his back is to the passer (drawn ${(deep.drawn * 57.3).toFixed(0)}, simulation ${(deep.sim * 57.3).toFixed(0)} degrees off)`);
+});
+
 test("run out of bounds: he is drawn going over the sideline, and the man who ran him out stops at it", async () => {
   const m = await load();
   const { shoveEase } = m.motion;
