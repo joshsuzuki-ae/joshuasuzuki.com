@@ -186,9 +186,12 @@ export function lateClose(scenario) {
 // best read, and the five snaps don't repeat a concept-coverage pair.
 // Six designs to find a clear key; after that the best answerable one so far,
 // or more draws until there is one. Every Daily snap has an answer the
-// player can reach. The cap is far past anything the draw needs.
+// player can reach, and one worth throwing: at least what a clear key needs
+// (oracle.js), so a right read isn't a shovel for no gain on third and one.
+// The cap is far past anything the draw needs.
 const CLEAR_TRIES = 6;
 const MAX_TRIES = 200;
+const ANSWER_WORTH = 0.25;
 
 function designedSnap(game, rng, sit, existing) {
   let fallback = null;
@@ -201,7 +204,7 @@ function designedSnap(game, rng, sit, existing) {
     sc.formationRepeat = existing.some((e) => e.formation === sc.formation);
     sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 8 });
     // No answer the player can get out before the rush, whenever he snaps: not a Daily snap.
-    if (!sc.analysis || !sc.analysis.bestId) continue;
+    if (!sc.analysis || !sc.analysis.bestId || !(sc.analysis.reads[0].value >= ANSWER_WORTH)) continue;
     if (sc.analysis.clear) return sc;
     if (!fallback || (sc.analysis.reads[0]?.value ?? -9) > (fallback.analysis.reads[0]?.value ?? -9)) fallback = sc;
   }

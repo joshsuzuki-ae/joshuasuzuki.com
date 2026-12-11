@@ -2313,6 +2313,7 @@ test("Dailies: every snap has a key with an answer the player can reach and that
       assert.equal(an.reads[0].id, an.bestId, "the answer leads the reads");
       assert.ok(an.reads[0].idealT <= an.sackT - 0.25, `${book} ${dateKey} snap ${i + 1}: the answer comes after the rush`);
       assert.equal(an.reads[0].int, 0, `${book} ${dateKey} snap ${i + 1}: the answer was picked in a sampled throw`);
+      assert.ok(an.reads[0].value >= 0.25, `${book} ${dateKey} snap ${i + 1} (${sc.concept}): the answer is worth ${an.reads[0].value.toFixed(2)}`);
       // The right read thrown on time is never picked, whenever he snaps.
       const su = m.game.snapSetup(game, sc);
       for (const snapAt of [null, 12, 6, 4.5]) {
