@@ -86,12 +86,6 @@ export function cycleSlot(team, formation, label, step = 1) {
   else team.pins[key] = next.id;
 }
 
-// QB1's receivers drop about one open ball in ten, which a player throwing
-// every pass can live with. Over a whole game of someone else's throws it
-// reads as a team that can't catch: these bring drops down to about one in
-// twenty.
-const SURE_HANDS = { WR: 0.03, TE: 0.04, RB: 0.03, FB: 0.06 };
-
 // The lineup as the engine takes it (setup.lineup): each man's traits and
 // how fresh he is, by formation letter.
 export function lineupTraits(team, lineup, formation) {
@@ -99,7 +93,7 @@ export function lineupTraits(team, lineup, formation) {
   for (const slot of FORMATIONS[formation].skill) {
     const pl = lineup[slot.label];
     if (!pl) continue;
-    out[slot.label] = { speed: pl.speed, quick: pl.quick || 1, hands: (SURE_HANDS[slot.pos] || 0) + pl.hands, block: pl.block, run: pl.run || 1, power: !!pl.power, energy: team.energy[pl.id], num: pl.num };
+    out[slot.label] = { speed: pl.speed, quick: pl.quick || 1, hands: pl.hands, block: pl.block, run: pl.run || 1, power: !!pl.power, energy: team.energy[pl.id], num: pl.num };
   }
   return out;
 }
