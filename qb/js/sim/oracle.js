@@ -17,7 +17,7 @@ const SNAP_CHOICES = [null, 16, SNAP_AT_CLOCK, 4];
 // Between huts, as fast as a player calls them.
 const HUT_STEPS = 9;
 
-function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK) {
+function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false) {
   // The offense sets at the line when the game's does, so shifts, motion and
   // the defense's answer to them run on the player's clock.
   const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK });
@@ -32,6 +32,11 @@ function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK) {
     for (let i = 0; i < HUT_STEPS && s.phase === "presnap"; i++) step(s);
   }
   if (s.phase === "presnap") command(s, { type: "snap" });
+  // `keep`: an RPO's scans keep the ball, so they see the play and not the
+  // handoff. Its throws are played as the player plays them: one that isn't
+  // out before the mesh is a handoff. A give is judged by the RPO's own rule
+  // (grading.js).
+  if (keep && s.drop && s.drop.rpo && !s.drop.run) command(s, { type: "pull" });
   return s;
 }
 
@@ -56,7 +61,7 @@ function protectionMoments(setup) {
 
 // When the rush gets home if nobody throws, snapping at `snapAt`.
 function sackTime(setup, snapAt, horizon) {
-  const s = freshSnap(setup, {}, snapAt);
+  const s = freshSnap(setup, {}, snapAt, true);
   if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
   while (s.phase !== "dead" && s.t < horizon) step(s);
   return s.phase === "dead" ? s.t : Infinity;
@@ -65,7 +70,7 @@ function sackTime(setup, snapAt, horizon) {
 export function analyzeSnap(setup, opts = {}) {
   const variants = opts.variants ?? 5;
   // 1. Scan: no throw, eyes on read 1, record openness over time.
-  const scan = freshSnap(setup);
+  const scan = freshSnap(setup, {}, SNAP_AT_CLOCK, true);
   if (scan.phase === "dead") return null;
   if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
@@ -95,8 +100,10 @@ export function analyzeSnap(setup, opts = {}) {
   for (const rd of scan.reads) {
     const curve = curves.get(rd.id) || [];
     let best = null;
+    // On an RPO he throws before the mesh or the ball rides to the back.
+    const before = scan.drop.rpo && !scan.drop.run ? scan.drop.mesh : Infinity;
     for (const c of curve) {
-      if (c.t > sackT - 0.25) break;
+      if (c.t > sackT - 0.25 || c.t >= before) break;
       // Favor on-rhythm releases: open late is worth less than open on time.
       // The answer has to be throwable on rhythm: past the last hitch's
       // window it costs a lot, and landing on a beat earns a little.

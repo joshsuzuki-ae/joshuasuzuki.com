@@ -970,6 +970,11 @@ function liveCommand(state, cmd) {
       return true;
     case "throwAway":
       return throwAway(state);
+    case "pull":
+      // RPO: keep the ball at the mesh (as moving during it does).
+      if (!state.drop.rpo || state.drop.run || state.ball.state !== "held" || state.t >= state.drop.mesh) return false;
+      state.pullRequested = true;
+      return true;
     case "give":
       if ((state.drop.rpo || state.drop.option) && !state.qbPulled && state.t < state.drop.mesh + 0.1) {
         handOff(state);
@@ -1409,8 +1414,9 @@ export function step(state, dt = DT) {
       // RPO: moving during the mesh pulls the ball; you keep it to throw or run.
       if (state.drop.rpo && state.ball.state === "held" && state.t < state.drop.mesh && state.moveInput && (state.moveInput.x || state.moveInput.y)) state.pullRequested = true;
       if (state.drop.rpo && state.ball.state === "held" && state.t >= state.drop.mesh && !state.qbPulled) {
-        // No throw during the mesh: the ball rides to the back.
-        if (state.pullRequested && !state.drop.run) state.qbPulled = true;
+        // No throw during the mesh: the ball rides to the back, unless he
+        // pulled it or has already pressed to throw (he keeps it to throw).
+        if ((state.pullRequested || state.throwQueue) && !state.drop.run) state.qbPulled = true;
         else handOff(state);
       }
     }

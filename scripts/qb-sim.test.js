@@ -2182,3 +2182,24 @@ test("protectionCalls: when no call can pick a rusher up, the note says so in pl
   assert.ok(found, "a blitz no call can pick up");
   assert.match(found, /no call picks (him|all of them) up\./);
 });
+
+test("answer keys: an RPO's answer is thrown, not handed off, whenever the player snaps", async () => {
+  const m = await load();
+  // Reid, 12 Oct and 25 Sep 2026: RPO keys at 0.62 s and 0.47 s that rode to
+  // the back at the mesh (-4, and +13 on a late snap).
+  let rpos = 0;
+  for (const dateKey of ["2026-10-12", "2026-09-25", "2026-09-02", "2026-12-05"]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "reid" });
+    for (const sc of game.scenarios) {
+      const su = m.game.snapSetup(game, sc);
+      if (!/^rpo/.test(sc.concept)) continue;
+      rpos++;
+      const rd = sc.analysis.reads[0];
+      for (const snapAt of [null, 12, 6, 4.5]) {
+        const s = playAnswer(m, su, rd, snapAt);
+        assert.ok(s.throwInfo && s.result.kind !== "run", `${dateKey} ${sc.concept}: the answer at ${rd.idealT.toFixed(2)} s became a handoff (snap at ${snapAt ?? "the first chance"})`);
+      }
+    }
+  }
+  assert.ok(rpos >= 3, `${rpos} RPO snaps in these Dailies`);
+});
