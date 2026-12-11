@@ -144,9 +144,19 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       });
       return;
     }
+    if (game.options.snapOptions && !(game.keyed && game.keyed[game.index])) {
+      // Keyed under his options before it's played (and replaced if there's no answer under them).
+      ui.loading("Reading the defense…");
+      keySlot(game, game.index).then(() => {
+        ui.loaded();
+        if (app.game === game) nextSnap();
+      });
+      return;
+    }
     ui.closeMenu();
     app.scenario = nextScenario(game);
     app.state = startSnap(game, app.scenario);
+    if (game.options.snapOptions && game.scenarios[game.index + 1]) keySlot(game, game.index + 1);
     app.plan = clockPlanFor();
     app.state.playClock = app.plan.start;
     app.state.huddleFrozen = false;
@@ -180,6 +190,28 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     startCall(false);
     ui.snapStarted();
     ui.refresh();
+  }
+
+  // A game with its own options keys each snap under them, with the engine
+  // working the eyes, and replaces one that has no answer under them with
+  // the same replacement every such player gets (game.js replaceSnap).
+  function keySlot(game, i) {
+    game.keying = game.keying || [];
+    if (!game.keying[i]) {
+      const options = { ...game.options.snapOptions, playerEyes: false };
+      const sc = game.scenarios[i];
+      game.keying[i] = oracle
+        .analyze({ ...snapSetup(game, sc), playerEyes: false })
+        .then((a) => {
+          if (a && a.bestId) sc.analysis = a;
+          else return oracle.replace(game, i, options).then((rep) => (game.scenarios[i] = { ...rep, replaced: true }));
+        })
+        .then(() => {
+          game.keyed = game.keyed || [];
+          game.keyed[i] = true;
+        });
+    }
+    return game.keying[i];
   }
 
   function finishSnap() {

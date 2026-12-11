@@ -196,6 +196,7 @@ test("a Daily built one snap at a time is the same five as one built at once", (
 
 test("snap flow: a game's own options key every snap under them; its own clock runs the timers; tick returns the time since the last step", async () => {
   const asked = [];
+  const replaced = [];
   const timers = [];
   const clock = { t: 0, now: () => clock.t, later: (fn, ms) => (timers.push({ at: clock.t + ms, fn }), timers.length), cancel: (i) => i && timers[i - 1] && (timers[i - 1].fn = null) };
   const h = harness({ playbook: "shanahan" });
@@ -208,7 +209,12 @@ test("snap flow: a game's own options key every snap under them; its own clock r
   const own = createSnapFlow({
     app,
     events,
-    oracle: { daily: async () => cached, analyze: async (setup) => (asked.push(setup), { reads: [], bestId: null, clear: false, sackT: Infinity }) },
+    oracle: {
+      daily: async () => cached,
+      // The first snap has no answer under the options; the rest do.
+      analyze: async (setup) => (asked.push(setup), asked.length === 1 ? { reads: [], bestId: null, clear: false, sackT: Infinity } : { reads: [{ id: "o_X", idealT: 1 }], bestId: "o_X", clear: true, sackT: Infinity }),
+      replace: async (game, index, snapOptions) => (replaced.push({ index, snapOptions }), { ...game.scenarios[(index + 1) % game.scenarios.length], marker: "replacement", analysis: { reads: [{ id: "o_Z", idealT: 1 }], bestId: "o_Z", clear: true, sackT: Infinity } }),
+    },
     prefs: { playbook: "shanahan" },
     savePrefs() {},
     tendencies: { observe() {}, finishDaily() {} },
@@ -217,7 +223,15 @@ test("snap flow: a game's own options key every snap under them; its own clock r
     clock,
   });
   await own.newGame({ gameOptions: { snapOptions: { protectionCalls: true, scramble: true } } });
-  assert.equal(asked.length, 1, "the first snap was keyed again");
+  // It is keyed (and here replaced) before it's played.
+  for (let i = 0; i < 20 && !app.state; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(replaced.length, 1, "a snap with no answer under the options is replaced");
+  assert.equal(replaced[0].index, 0);
+  assert.equal(replaced[0].snapOptions.playerEyes, false, "drawn with the engine working the eyes");
+  assert.equal(app.scenario.marker, "replacement", "and the replacement is what's played");
+  assert.ok(app.scenario.replaced);
+  assert.equal(app.state.analysis.bestId, "o_Z");
+  assert.ok(asked.length >= 1, "the first snap was keyed again");
   assert.equal(asked[0].protectionCalls, true, "under the game's options");
   assert.equal(asked[0].scramble, true);
   assert.equal(asked[0].playerEyes, false, "with the engine working the eyes");

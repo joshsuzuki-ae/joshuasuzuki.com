@@ -174,6 +174,22 @@ export function addDailySnap(game) {
   return game.scenarios[i];
 }
 
+// A game playing with its own player options (gameOptions.snapOptions, as
+// first person does) replaces a Daily snap that has no answer under them.
+// The replacement is drawn the way the Daily draws, in the same situation,
+// from the date, the book and the slot (so every such player gets the same
+// one), and never repeats a concept already in that Daily. QB1's Daily never
+// calls this.
+export function replaceSnap(game, index, snapOptions) {
+  const sc = game.scenarios[index];
+  const { daily, weather, down, togo, los, ballX, quarter, clock, score, runCredibility } = sc;
+  const sit = { daily, weather, down, togo, los, ballX, quarter, clock, score, runCredibility };
+  const rng = createRng(`${game.seedKey}:${game.options.playbook}:${index}:options`);
+  const others = game.scenarios.filter((_, i) => i !== index);
+  const withOptions = { ...game, options: { ...game.options, snapOptions } };
+  return designedSnap(withOptions, rng, sit, others);
+}
+
 // Fourth quarter, under five minutes, within one score: the voices and the
 // crowd turn it up.
 export function lateClose(scenario) {

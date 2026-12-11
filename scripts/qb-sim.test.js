@@ -2626,3 +2626,30 @@ test("answer keys with protectionCalls: a snap the center's calls can't answer i
     assert.ok(s.reads.some((r) => r.id === an.bestId), "the answer is a read under those calls");
   }
 });
+
+test("first person's Daily: every snap has a key under its options, a replacement where QB1's has none", async () => {
+  const m = await load();
+  const playbooks = await sim("playbooks.js");
+  const options = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+  // Johnson 14 and 15 Dec 2026 have a snap no call answers under first person's protection.
+  const cases = [["johnson", "2026-12-14"], ["johnson", "2026-12-15"]];
+  for (const day of ["2026-10-04", "2026-11-19"]) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([book, day]);
+  let replaced = 0;
+  for (const [book, dateKey] of cases) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
+    const fp = { ...game, options: { ...game.options, snapOptions: options } };
+    game.scenarios.forEach((sc, i) => {
+      const an = m.oracle.analyzeSnap(m.game.snapSetup(fp, sc), { variants: 8 });
+      if (an && an.bestId) return;
+      replaced++;
+      const rep = m.game.replaceSnap(game, i, options);
+      assert.ok(rep.analysis && rep.analysis.bestId, `${book} ${dateKey} snap ${i + 1}: the replacement has a key under the options`);
+      assert.ok(!game.scenarios.some((o, k) => k !== i && o.concept === rep.concept), `${book} ${dateKey} snap ${i + 1}: ${rep.concept} repeats a concept in that Daily`);
+      assert.deepEqual([rep.down, rep.togo, rep.los], [sc.down, sc.togo, sc.los], "in the same situation");
+      const again = m.game.replaceSnap(m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" }), i, options);
+      assert.equal(again.seed, rep.seed, "the same replacement for every player that day");
+      assert.equal(again.concept, rep.concept);
+    });
+  }
+  assert.ok(replaced >= 2, `${replaced} snaps replaced`);
+});
