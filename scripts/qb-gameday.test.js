@@ -644,17 +644,17 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
   const { createRunFilm } = await js("sim/run-film.js");
   const { ballHolder, createMeshEase, tackleEase } = m.motion;
   const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
-  const seen = { took: 0, carried: 0, drove: 0, fought: 0, ridden: 0, apart: 0, lunged: 0 };
+  const seen = { took: 0, carried: 0, drove: 0, fought: 0, ridden: 0, apart: 0, downhill: 0, tackles: 0 };
   let longest = 0;
-  // The Daily's handoffs are gives from the gun (an RPO, the shovel option).
-  // A called run from under center is in the playbooks too: there the
-  // simulation has the back yards behind the quarterback at the handoff, and
-  // the mesh isn't drawn.
+  // The Daily's handoffs are gives from the gun (an RPO, the shovel option),
+  // with the back set beside the quarterback. On a called run from under
+  // center he comes downhill for the ball from yards behind him.
   for (const [setup, seeds] of [
     [{ formation: "gunTrey", concept: "rpoStick" }, [1, 2, 3, 6, 8, 10]],
     [{ formation: "gunTrips", concept: "rpoSlants" }, [1, 2, 5]],
     [{ formation: "gunTrey", concept: "shovel", coverage: "cover1" }, [4]],
-    [{ formation: "aceTwins", concept: "zoneRun", runType: "insideZone", far: true }, [6, 7]],
+    [{ formation: "aceTwins", concept: "zoneRun", runType: "insideZone", called: true }, [6, 7]],
+    [{ formation: "iPro", concept: "zoneRun", runType: "wideZone", called: true }, [2]],
   ]) {
     for (const seed of seeds) {
       const state = m.engine.createSnap(snapSetup(m, { los: 35, kill: "stick", coverage: "cover3", auto: true, ...setup, seed }));
@@ -664,7 +664,13 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
       let now = 0;
       const each = () => {
         const ctx = { state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: now === 0 };
-        for (const p of [...state.offense, ...state.defense]) poses.set(p.id, motion.pose(p, ctx, now));
+        for (const p of [...state.offense, ...state.defense]) {
+          const o = motion.pose(p, ctx, now);
+          // Everyone can be drawn: nothing in a pose is not a number. (On a
+          // called run the simulation has no facing for the quarterback.)
+          for (const v of [o.face, o.pelvisZ, o.pitch, o.twist, o.roll, ...o.feet.flat(), ...o.hands.flat()]) assert.ok(Number.isFinite(v), `${setup.concept} seed ${seed}: ${p.id} at ${state.t.toFixed(2)} s (${o.kind})`);
+          poses.set(p.id, o);
+        }
         now += 1 / 60;
         return ease.update(state, now);
       };
@@ -675,12 +681,24 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
         m.engine.step(state);
         each();
         if (state.phase === "live" && state.t > 0.2) {
-          if (setup.far) {
-            assert.notEqual(poses.get(state.qb.id).kind, "ride", "he doesn't ride a back who is yards away");
-            seen.apart++;
-          } else {
+          const rb = state.offense.find((p) => p.routeKey === "mesh");
+          const gap = Math.hypot(state.qb.x - rb.x, state.qb.y - rb.y);
+          if (!setup.called) {
             assert.equal(poses.get(state.qb.id).kind, "ride", `${setup.concept} seed ${seed}: the quarterback at ${state.t.toFixed(2)} s`);
             seen.ridden++;
+          } else if (gap > 3.3) {
+            assert.notEqual(poses.get(state.qb.id).kind, "ride", "he doesn't reach for a back who is still yards away");
+            assert.equal(poses.get(rb.id).kind, "run");
+            seen.apart++;
+          } else if (gap < 3.1) {
+            // The back is on him: the ball is out, and the back takes it on
+            // the run, arms over it.
+            assert.equal(poses.get(state.qb.id).kind, "ride", `the quarterback with the back ${gap.toFixed(1)} yd off`);
+            if (gap < 1.6) assert.ok(apart(poses.get(state.qb.id).face, Math.atan2(rb.y - state.qb.y, rb.x - state.qb.x)) < 0.6, "turned to him");
+            assert.equal(poses.get(rb.id).kind, "mesh");
+            assert.equal(poses.get(rb.id).grip, "both");
+            assert.ok(Math.hypot(rb.vx, rb.vy) > 4, "and he is running");
+            seen.downhill++;
           }
         }
       }
@@ -739,10 +757,10 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
       assert.ok(steps < 600, `${setup.concept} seed ${seed}: the film ran ${(steps / 60).toFixed(1)} s`);
       longest = Math.max(longest, steps / 60);
       assert.equal(state.phase, "dead");
-      // The tackle: the nearest man can be a step or two off at the whistle;
-      // he is drawn closing it as they go down.
+      // The film ends in a tackle: a defender is on him at the whistle.
+      if (state.result.td) continue;
       let tackler = null;
-      let gap = 2.6;
+      let gap = 1.6;
       for (const d of state.defense) {
         const dd = Math.hypot(d.x - back.x, d.y - back.y);
         if (dd < gap) {
@@ -750,21 +768,24 @@ test("a handoff's run, played out: the back takes it and runs, the line drives i
           tackler = d;
         }
       }
-      if (!tackler) continue;
+      assert.ok(tackler, `${setup.concept} seed ${seed}: a defender within reach of the back at the whistle`);
+      seen.tackles++;
+      // A tackle made from a step off (a dive) is drawn closing that step.
       const going = new Set([back.id, tackler.id]);
-      if (gap < 0.9) assert.equal(tackleEase(state, going, 0.3), null);
-      else {
-        const start = tackleEase(state, going, 0);
-        assert.ok(start && Math.hypot(start.dx, start.dy) < 1e-9, "he starts where the simulation has him");
-        const e = tackleEase(state, going, 0.3);
-        assert.equal(e.id, tackler.id);
-        assert.ok(Math.abs(Math.hypot(back.x - tackler.x - e.dx, back.y - tackler.y - e.dy) - 0.8) < 1e-6, "and ends on the back");
-        seen.lunged++;
-      }
+      const [tx, ty] = [tackler.x, tackler.y];
+      tackler.x = back.x + ((tx - back.x) / gap) * 1.5;
+      tackler.y = back.y + ((ty - back.y) / gap) * 1.5;
+      const start = tackleEase(state, going, 0);
+      assert.ok(start && Math.hypot(start.dx, start.dy) < 1e-9, "he starts where the simulation has him");
+      const e = tackleEase(state, going, 0.3);
+      assert.equal(e.id, tackler.id);
+      assert.ok(Math.abs(Math.hypot(back.x - tackler.x - e.dx, back.y - tackler.y - e.dy) - 0.8) < 1e-6, "and ends on the back");
       assert.equal(tackleEase(state, new Set([back.id]), 0.3), null);
+      [tackler.x, tackler.y] = [tx, ty];
+      if (gap < 0.9) assert.equal(tackleEase(state, going, 0.3), null, "nothing to close when he is already on him");
     }
   }
-  assert.ok(seen.ridden > 150 && seen.apart > 30 && seen.took > 60 && seen.carried > 300 && seen.drove > 300 && seen.fought > 100 && seen.lunged >= 1, JSON.stringify(seen));
+  assert.ok(seen.ridden > 150 && seen.apart > 30 && seen.downhill > 20 && seen.took > 60 && seen.carried > 300 && seen.drove > 300 && seen.fought > 100 && seen.tackles >= 10, JSON.stringify(seen));
   assert.ok(longest > 2, "a long run was among them");
 });
 

@@ -168,7 +168,7 @@ export function createBall(material) {
         streak.matrixWorldNeedsUpdate = true;
         streak.visible = true;
       } else {
-        const f = facing ?? Math.PI / 2;
+        const f = Number.isFinite(facing) ? facing : Math.PI / 2;
         v.set(Math.cos(f) * 0.5, Math.sin(f) * 0.5, 0.8).normalize();
         q.setFromUnitVectors(up, v);
         mesh.quaternion.copy(q);

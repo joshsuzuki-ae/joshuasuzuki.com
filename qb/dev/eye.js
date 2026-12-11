@@ -78,18 +78,26 @@ let filmed = null;
 let drawn = null;
 
 // The tape, kept the way snap-flow keeps it: after every step, where
-// everyone and the ball were, how they were moving, and the phase.
+// everyone and the ball were, how they were moving, who was on the ground,
+// the man each screen blocker had, and the phase.
 const PHASES = ["live", "air", "yac", "dead"];
+const SLOTS = 7;
 let frames = [];
 let tape = null;
 function record() {
   const f = [];
-  for (const p of [...state.offense, ...state.defense]) f.push(p.x, p.y, p.facing, p.vx, p.vy);
+  for (const p of [...state.offense, ...state.defense]) {
+    const man = p.screenBlock && p.screenBlock.engaged ? state.byId[p.screenBlock.engaged] : null;
+    f.push(p.x, p.y, p.facing, p.vx, p.vy, p.down > 0 ? p.down : 0, man && man.blockedUntil > state.t ? man.id : null);
+  }
   f.push(state.ball.x ?? 0, state.ball.y ?? 0, state.ball.z ?? 0, PHASES.indexOf(state.phase));
   frames.push(f);
 }
 function show(f) {
-  [...state.offense, ...state.defense].forEach((p, i) => ([p.x, p.y, p.facing, p.vx, p.vy] = f.slice(i * 5, i * 5 + 5)));
+  [...state.offense, ...state.defense].forEach((p, i) => {
+    [p.x, p.y, p.facing, p.vx, p.vy, p.down] = f.slice(i * SLOTS, i * SLOTS + 6);
+    if (p.screenBlock) p.screenBlock.engaged = f[i * SLOTS + 6];
+  });
   [state.ball.x, state.ball.y, state.ball.z] = f.slice(-4, -1);
 }
 // One display frame of the tape, at half speed. False once it has run out.
@@ -245,6 +253,6 @@ if (q.has("manual")) {
   window.eyeState = () => state;
   window.eyeFilm = () => !!film;
   // What was drawn last: the step recorded or shown, and each man's pose.
-  window.eyeDrawn = () => ({ step: tape ? tape.step : frames.length - 1, tape: tape && { ...tape }, taped: frames.length, phase: tape ? tape.phase : state.phase, ball: drawn && drawn.ball, kinds: drawn ? Object.fromEntries([...drawn.players].map(([id, v]) => [id, v.kind])) : {} });
+  window.eyeDrawn = () => ({ step: tape ? tape.step : frames.length - 1, tape: tape && { ...tape }, taped: frames.length, phase: tape ? tape.phase : state.phase, ball: drawn && drawn.ball, kinds: drawn ? Object.fromEntries([...drawn.players].map(([id, v]) => [id, v.kind])) : {}, chests: drawn ? Object.fromEntries([...drawn.players].map(([id, v]) => [id, v.chest])) : {} });
   last = 0;
 } else requestAnimationFrame(frame);

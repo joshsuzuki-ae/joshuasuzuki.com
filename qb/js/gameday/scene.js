@@ -152,13 +152,8 @@ function whoFalls(state) {
   const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
   if (!c || c.y >= 100) return out;
   out.add(c.id);
-  // A handed-off run is played out from its result and whistled where the
-  // back was stopped, which can be a step or two before anyone has him: the
-  // nearest man from farther off makes that tackle (and is drawn closing
-  // on him, see tackleEase). With nobody near at all he is stood up, not
-  // dropped on his own.
   let best = null;
-  let bd = r.kind === "run" ? 2.6 : 1.6;
+  let bd = 1.6;
   for (const d of c.side === "O" ? state.defense : state.offense) {
     const dd = Math.hypot(d.x - c.x, d.y - c.y);
     if (dd < bd) {
@@ -168,7 +163,6 @@ function whoFalls(state) {
   }
   if (r.by && state.byId[r.by]) out.add(r.by);
   else if (best) out.add(best.id);
-  else if (r.kind === "run") out.clear();
   return out;
 }
 
@@ -405,7 +399,8 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       fl.set = null;
     }
     // On the teach tape the play is running again: nobody is on the ground
-    // for the whistle that ended it.
+    // for the whistle that ended it (a man knocked down during the play is,
+    // when the tape says so).
     const ctx = { state: play, lead, huddle: !!view.huddle, fallers: view.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut };
     if (frame.fallers !== undefined) {
       ctx.fallers = frame.fallers;
@@ -421,7 +416,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const eased = catchEase.update(play, { now, lead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor });
     // And a back in the mesh is drawn stepping in to the ball.
     const meshed = meshEase.update(play, now);
-    // And the man making the tackle, closing the last step.
+    // And a man who made the tackle from a step off, diving the rest.
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
