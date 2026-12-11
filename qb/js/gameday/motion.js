@@ -763,6 +763,14 @@ function target(p, ctx, r, now) {
     o.twist = -0.4;
     o.hands = [[0.18, -0.03, 1.36], [0.14, 0.1, 1.42]];
     o.grip = "both";
+    if (ctx.eyes === p.id) {
+      // Seen from his own helmet, the ball at his chest is under the bottom
+      // of the picture. For the man the camera sits in it is carried a
+      // little higher and farther out, squarer to the line, so the top of
+      // the ball and both hands ride along the bottom of what he sees.
+      o.twist = -0.16;
+      o.hands = [[0.54, -0.09, 1.41], [0.52, 0.09, 1.44]];
+    }
     if (n < 0.08) {
       o.feet = [[0.16, -0.15, A], [-0.14, 0.17, A]];
       o.pelvisZ = 0.95 + 0.012 * Math.sin(beat * 9);

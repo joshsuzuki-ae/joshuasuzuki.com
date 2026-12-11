@@ -231,34 +231,35 @@ export function paintField(canvas, opts) {
 }
 
 // A 10x10 sheet of jersey numbers 0-99, for one uniform.
+// One jersey number in the square cell whose top left corner is (cx, cy).
+export function paintNumber(ctx, n, cx, cy, cell, fill, outline) {
+  const digits = n < 10 ? [n] : [Math.floor(n / 10), n % 10];
+  const h = cell * 0.74;
+  const w = h * 0.56;
+  const gap = w * 0.16;
+  const total = digits.length * w + (digits.length - 1) * gap;
+  let x = cx + (cell - total) / 2;
+  for (const d of digits) {
+    ctx.save();
+    // Canvas y runs down; the digit painter draws y up.
+    ctx.translate(x, cy + (cell + h) / 2);
+    ctx.scale(1, -1);
+    if (outline) {
+      ctx.fillStyle = outline;
+      const o = w * 0.07;
+      blockDigit(ctx, d, -o, -o, w + o * 2, h + o * 2, 0.3);
+    }
+    ctx.fillStyle = fill;
+    blockDigit(ctx, d, 0, 0, w, h, 0.26);
+    ctx.restore();
+    x += w + gap;
+  }
+}
+
 export function paintNumberSheet(canvas, fill, outline) {
   const ctx = canvas.getContext("2d");
   const cell = canvas.width / 10;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  for (let n = 0; n < 100; n++) {
-    const cx = (n % 10) * cell;
-    const cy = Math.floor(n / 10) * cell;
-    const digits = n < 10 ? [n] : [Math.floor(n / 10), n % 10];
-    const h = cell * 0.74;
-    const w = h * 0.56;
-    const gap = w * 0.16;
-    const total = digits.length * w + (digits.length - 1) * gap;
-    let x = cx + (cell - total) / 2;
-    for (const d of digits) {
-      ctx.save();
-      // Canvas y runs down; the digit painter draws y up.
-      ctx.translate(x, cy + (cell + h) / 2);
-      ctx.scale(1, -1);
-      if (outline) {
-        ctx.fillStyle = outline;
-        const o = w * 0.07;
-        blockDigit(ctx, d, -o, -o, w + o * 2, h + o * 2, 0.3);
-      }
-      ctx.fillStyle = fill;
-      blockDigit(ctx, d, 0, 0, w, h, 0.26);
-      ctx.restore();
-      x += w + gap;
-    }
-  }
+  for (let n = 0; n < 100; n++) paintNumber(ctx, n, (n % 10) * cell, Math.floor(n / 10) * cell, cell, fill, outline);
   return canvas;
 }

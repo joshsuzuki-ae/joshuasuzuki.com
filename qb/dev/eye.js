@@ -261,6 +261,8 @@ if (q.has("manual")) {
   let clock = 0;
   window.eyeStep = (ms) => frame((clock += ms));
   window.eyeState = () => state;
+  // Where the world drew the quarterback: his eye, hands, chest and ball.
+  window.eyeInfo = () => (drawn ? drawn.players.get(state.qb.id) : null);
   window.eyeFilm = () => !!film;
   // What was drawn last: the step recorded or shown, and each man's pose.
   window.eyeDrawn = () => ({ step: tape ? tape.step : frames.length - 1, tape: tape && { ...tape }, taped: frames.length, phase: tape ? tape.phase : state.phase, ball: drawn && drawn.ball, kinds: drawn ? Object.fromEntries([...drawn.players].map(([id, v]) => [id, v.kind])) : {}, chests: drawn ? Object.fromEntries([...drawn.players].map(([id, v]) => [id, v.chest])) : {} });

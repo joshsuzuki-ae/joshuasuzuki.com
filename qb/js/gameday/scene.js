@@ -3,7 +3,7 @@ import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
 import { DT, predictRoute } from "../sim/engine.js";
 import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
-import { TEX, PALETTES, paintField, paintNumberSheet } from "./field-paint.js";
+import { TEX, PALETTES, paintField, paintNumberSheet, paintNumber } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured } from "./captured.js";
@@ -231,6 +231,44 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   numTex.anisotropy = 4;
   let numKey = "";
   const numberMat = std({ map: numTex, transparent: true, alphaTest: 0.35, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
+  // The modeled players' numbers. From arm's length a number fills a few
+  // hundred pixels, and the sheet above gives each 64. So only the numbers
+  // on the field are painted, twice that size: each takes the next free cell
+  // the first time it is asked for, and all are painted again when the
+  // colors change.
+  const PLATE = { cell: 128, across: 8, down: 4 };
+  const plateCanvas = document.createElement("canvas");
+  plateCanvas.width = PLATE.cell * PLATE.across;
+  plateCanvas.height = PLATE.cell * PLATE.down;
+  const plateTex = new THREE.CanvasTexture(plateCanvas);
+  plateTex.colorSpace = THREE.SRGBColorSpace;
+  plateTex.anisotropy = 4;
+  const plateMat = std({ map: plateTex, transparent: true, alphaTest: 0.35, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
+  const plateFill = { O: "#ffffff", D: "#ffffff" };
+  const plates = {
+    material: plateMat,
+    // Changes when every number has to be asked for again.
+    version: 0,
+    taken: new Map(),
+    // Where a number is on the sheet: [u, v, width, height] of its cell.
+    cell(side, num) {
+      const key = `${side}${num}`;
+      let at = this.taken.get(key);
+      if (at === undefined) {
+        // (More numbers than cells can't happen with 22 on the field; if
+        // it did, the last cell would be shared.)
+        at = Math.min(this.taken.size, PLATE.across * PLATE.down - 1);
+        this.taken.set(key, at);
+        const g = plateCanvas.getContext("2d");
+        const x = (at % PLATE.across) * PLATE.cell;
+        const y = Math.floor(at / PLATE.across) * PLATE.cell;
+        g.clearRect(x, y, PLATE.cell, PLATE.cell);
+        paintNumber(g, num, x, y, PLATE.cell, plateFill[side] || plateFill.O, null);
+        plateTex.needsUpdate = true;
+      }
+      return [(at % PLATE.across) / PLATE.across, 1 - (Math.floor(at / PLATE.across) + 1) / PLATE.down, 1 / PLATE.across, 1 / PLATE.down];
+    },
+  };
   const bodies = createBodies({
     capacity: 22,
     numbers: true,
@@ -281,8 +319,8 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
               helmet: std({ roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide, envMapIntensity: 1.3 }),
               stripe: std({ roughness: 0.3, metalness: 0 }),
               mask: std({ roughness: 0.45, metalness: 0.3 }),
-              number: numberMat,
             },
+            numbers: plates,
           });
           scene.add(skinned.group);
           loading.bytes += model.bytes;
@@ -409,6 +447,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       paintNumberSheet(sheet, theme.defense.number, null);
       g.drawImage(sheet, 640, 0);
       numTex.needsUpdate = true;
+      plateFill.O = theme.offense.number;
+      plateFill.D = theme.defense.number;
+      plates.taken.clear();
+      plates.version++;
     }
   }
 
@@ -475,7 +517,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // On the teach tape the play is running again: nobody is on the ground
     // for the whistle that ended it (a man knocked down during the play is,
     // when the tape says so).
-    const ctx = { state: play, lead, huddle: !!view.huddle, fallers: view.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut };
+    // (eyes: the player the camera sits in, who carries the ball where he
+    // can see it.)
+    const ctx = { state: play, lead, huddle: !!view.huddle, fallers: view.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut, eyes: frame.eyes };
     if (frame.fallers !== undefined) {
       ctx.fallers = frame.fallers;
       ctx.deadFor = frame.deadFor || 0;

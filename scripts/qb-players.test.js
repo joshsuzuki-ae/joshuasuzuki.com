@@ -72,12 +72,18 @@ test("the packed character: counts, weights and corners are sound, and the numbe
   for (const i of model.index) assert.ok(i < H.verts);
   // He stands on the turf, about a player's height, facing +x.
   assert.ok(Math.abs(H.min[2]) < 0.03 && H.max[2] > 1.8 && H.max[2] < 2.1);
+  // His wrists are taped, and every corner says how much light reaches it:
+  // most are fully lit, the hollows less, none black.
+  assert.ok(H.zones.includes("tape") && model.zone.includes(H.zones.indexOf("tape")));
+  assert.equal(model.shade.length, H.verts);
+  const lit = [...model.shade].sort((a, b) => a - b);
+  assert.ok(lit[0] >= 255 * 0.5 && lit[Math.floor(H.verts / 2)] > 235 && lit[Math.floor(H.verts * 0.05)] < 235, `shade runs from ${lit[0]} with a middle of ${lit[Math.floor(H.verts / 2)]}`);
   // Every corner of a triangle wears one part of the uniform or its
   // neighbor: a hem is an edge, not a smear across a triangle.
   const zones = new Set();
   for (let t = 0; t < model.index.length; t += 3) zones.add([model.zone[model.index[t]], model.zone[model.index[t + 1]], model.zone[model.index[t + 2]]].sort().join(""));
-  const [pants, sock, jersey] = ["pants", "sock", "jersey"].map((z) => H.zones.indexOf(z));
-  for (const mixed of [[pants, jersey], [pants, sock]]) for (const key of zones) assert.ok(!(key.includes(String(mixed[0])) && key.includes(String(mixed[1]))), `a triangle spans zones ${key}`);
+  const [pants, sock, jersey, skin, tape] = ["pants", "sock", "jersey", "skin", "tape"].map((z) => H.zones.indexOf(z));
+  for (const mixed of [[pants, jersey], [pants, sock], [skin, tape]]) for (const key of zones) assert.ok(!(key.includes(String(mixed[0])) && key.includes(String(mixed[1]))), `a triangle spans zones ${key}`);
   // The plates: the chest's is on his front and the back's on his back
   // (a point stored outside the file's box would land on the far side).
   const n = H.plate.u * H.plate.v;
@@ -105,7 +111,8 @@ test("the far copy: a quarter of the triangles, the same man, the same uniform a
   for (const i of far.index) assert.ok(i < far.verts);
   // Every part of the uniform is on it but the eyes, which are left out.
   const zones = new Set(far.zone);
-  for (const z of ["pants", "sock", "jersey", "skin", "shoe", "glove"]) assert.ok(zones.has(H.zones.indexOf(z)), `the far copy has no ${z}`);
+  for (const z of ["pants", "sock", "jersey", "skin", "shoe", "glove", "tape"]) assert.ok(zones.has(H.zones.indexOf(z)), `the far copy has no ${z}`);
+  assert.equal(far.shade.length, far.verts);
   assert.ok(!zones.has(H.zones.indexOf("eye")));
   // Its hems are edges too.
   const [pants, sock, jersey] = ["pants", "sock", "jersey"].map((z) => H.zones.indexOf(z));
@@ -484,13 +491,68 @@ test("before the snap a set defender shifts his weight and a lineman in his stan
   assert.ok(mean < 0.86, `backing up, a defender's hips ride ${mean.toFixed(2)} of a standing man's`);
 });
 
+test("from his own helmet the quarterback carries the ball where he can see it, and his fingers close on it", async () => {
+  const m = await load();
+  const THREE = m.three;
+  const state = m.engine.createSnap(snapSetup(m));
+  m.engine.command(state, { type: "snap" });
+  for (let i = 0; i < 70; i++) m.engine.step(state);
+  const qb = state.qb;
+  // The same moment drawn from outside and from his own eyes.
+  const poseOf = (eyes) => {
+    const motion = m.motion.createMotion();
+    let pose;
+    for (let i = 0; i < 40; i++) pose = motion.pose(qb, { state, snap: i === 0, eyes }, i / 60);
+    return pose;
+  };
+  const [out, own] = [poseOf(undefined), poseOf(qb.id)];
+  assert.equal(out.kind, "pocket");
+  assert.equal(own.kind, "pocket");
+  for (const h of [0, 1]) {
+    assert.ok(own.hands[h][0] > out.hands[h][0] + 0.25, "the ball isn't carried farther out");
+    assert.ok(own.hands[h][2] > out.hands[h][2] && own.hands[h][2] < 1.5, "the ball isn't carried higher, or is in front of his face");
+  }
+  // Nobody else carries it that way.
+  const other = m.motion.createMotion().pose(qb, { state, snap: true, eyes: "o_C" }, 0);
+  assert.deepEqual(other.hands, m.motion.createMotion().pose(qb, { state, snap: true }, 0).hands);
+
+  // From his eye, looking the way he faces, the top of the ball is in the
+  // picture (a 62 degree lens tipped 3 degrees down sees 34 below level)
+  // and under the middle of it.
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
+  const me = skinned.update([{ p: qb, pose: own, uni, near: true, headless: true }], 1).get(qb.id);
+  const ahead = (me.ball[0] - me.eye[0]) * Math.cos(own.face) + (me.ball[1] - me.eye[1]) * Math.sin(own.face);
+  const below = Math.atan2(me.eye[2] - (me.ball[2] + 0.15), ahead);
+  assert.ok(ahead > 0.25 && below > 0.2 && below < 0.56, `the top of the ball is ${ahead.toFixed(2)} yd ahead of his eye and ${((below * 180) / Math.PI).toFixed(0)} degrees below it`);
+
+  // His fingers: closed round the ball, more than a hand hanging open.
+  skinned.group.updateMatrixWorld(true);
+  const tip = (name) => new THREE.Vector3().setFromMatrixPosition(skinned.group.getObjectByName(name).matrixWorld);
+  const spread = (s) => tip(`middle_04_leaf_${s}`).distanceTo(tip(`hand_${s}`));
+  const closed = [spread("l"), spread("r")];
+  skinned.update([{ p: qb, pose: { ...own, kind: "stand", grip: undefined }, uni, near: true }], 1);
+  skinned.group.updateMatrixWorld(true);
+  const open = [spread("l"), spread("r")];
+  for (const h of [0, 1]) assert.ok(closed[h] < open[h] - 0.01, `hand ${h}: fingertip ${closed[h].toFixed(3)} yd from the wrist on the ball, ${open[h].toFixed(3)} open`);
+  // And an open hand is not flat either: the fingertip sits inside the
+  // hand's full length.
+  const flat = model.head.bones.find((b) => b.name === "middle_04_leaf_l").p.map((v, i) => v - model.head.bones.find((b) => b.name === "hand_l").p[i]);
+  assert.ok(open[0] < Math.hypot(...flat) - 0.004);
+});
+
 test("the skinned player: his bones follow the joints he is given", async () => {
   const m = await load();
   const THREE = m.three;
   const model = m.skinned.parseModel(bytes("player.bin"));
   const lib = m.captured.parseClips(bytes("mocap.bin"));
   const mat = () => new THREE.MeshBasicMaterial();
-  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat(), number: mat() } });
+  // The sheet of numbers: each number asked for gets a cell of its own.
+  const asked = [];
+  const numbers = { material: mat(), version: 0, cell: (side, num) => (asked.push(`${side}${num}`), [0.25, 0.5, 0.125, 0.25]) };
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers });
   const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
   // The last frame of a play: some standing, some running, one on the ground.
   const last = new Map();
@@ -502,6 +564,18 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   const info = skinned.update(list, 1);
   assert.equal(info.size, 22);
   assert.deepEqual(skinned.drawn, { near: 3, far: 19 });
+  // Every player's number was asked for once, and his plates are mapped
+  // onto the cell he was given.
+  assert.deepEqual([...asked].sort(), list.map((it) => `${it.p.side}${it.p.num}`).sort());
+  const plate = skinned.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.uv);
+  const uv = plate.geometry.attributes.uv.array;
+  for (let i = 0; i < uv.length; i += 2) assert.ok(uv[i] >= 0.25 - 1e-6 && uv[i] <= 0.375 + 1e-6 && uv[i + 1] >= 0.5 - 1e-6 && uv[i + 1] <= 0.75 + 1e-6);
+  // Asked again only when the sheet says it was painted again.
+  skinned.update(list, 1);
+  assert.equal(asked.length, 22);
+  numbers.version++;
+  skinned.update(list, 1);
+  assert.equal(asked.length, 44);
   skinned.group.updateMatrixWorld(true);
   // Each of the three is drawn from his whole body, and his far copy is
   // left on the shadow layer alone. Everyone else is his far copy, in the
@@ -532,6 +606,7 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   const at = (holder, name) => v.setFromMatrixPosition(holder.getObjectByName(name).matrixWorld).toArray();
   const holders = skinned.group.children.filter((c) => c.getObjectByName && c.getObjectByName("pelvis") && !c.isMesh);
   assert.equal(holders.length, 22);
+  const gaps = [];
   list.forEach((it, n) => {
     const J = it.J;
     const who = `${it.p.id} ${it.pose.kind}`;
@@ -548,8 +623,18 @@ test("the skinned player: his bones follow the joints he is given", async () => 
       const cos = (want[0] * got[0] + want[1] * got[1] + want[2] * got[2]) / (Math.hypot(...want) * Math.hypot(...got));
       assert.ok(cos > 0.995, `thigh of ${who} is ${Math.acos(Math.min(1, cos)).toFixed(2)} rad off`);
     }
+    // The middle of each palm is where the joints have the hand (his arm
+    // is solved to it), short only when it is out of his reach.
+    for (const side of [0, 1]) {
+      const off = dist(me.hands[side], J.arms[side].hand);
+      gaps.push(off / J.k);
+      const sh = at(holders[n], `upperarm_${side ? "r" : "l"}`);
+      if (dist(sh, J.arms[side].hand) < 0.6 * J.k) assert.ok(off < 0.03 * J.k, `${side ? "right" : "left"} hand of ${who} is ${off.toFixed(3)} yd from where it is aimed`);
+    }
     const low = Math.min(at(holders[n], "foot_l")[2], at(holders[n], "foot_r")[2]);
     assert.ok(Math.abs(low - Math.min(J.legs[0].ankle[2], J.legs[1].ankle[2])) < 0.02, `feet of ${who}`);
     assert.ok(dist(me.head, J.head) < 0.45 * J.k, `head of ${who}`);
   });
+  gaps.sort((a, b) => a - b);
+  assert.ok(gaps[Math.floor(gaps.length * 0.9)] < 0.03, `one hand in ten is ${gaps[Math.floor(gaps.length * 0.9)].toFixed(3)} yd or more off`);
 });

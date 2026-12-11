@@ -32,36 +32,35 @@ export async function loadModel(url) {
 export function parseModel(buf) {
   const len = new DataView(buf).getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, len)));
-  const V = head.verts;
   let o = 4 + len;
-  const qPos = new Int16Array(buf, o, V * 3);
-  o += V * 6;
-  const qNor = new Int8Array(buf, o, V * 3);
-  o += V * 3;
-  const zone = new Uint8Array(buf, o, V);
-  o += V;
-  const sj = new Uint8Array(buf, o, V * 4);
-  o += V * 4;
-  const sw = new Uint8Array(buf, o, V * 4);
-  o += V * 4;
-  const index = new Uint16Array(buf, o, head.tris * 3);
-  o += head.tris * 6;
+  const cut = (bytes) => buf.slice(o, (o += bytes));
   const unpack = (q, n) => {
     const out = new Float32Array(n * 3);
     for (let i = 0; i < n * 3; i++) out[i] = head.min[i % 3] + ((q[i] + 32768) / 65535) * (head.max[i % 3] - head.min[i % 3]);
     return out;
   };
+  // A body: where each corner is, the way it faces, the part of the uniform
+  // it wears, how much of the light reaches it, the bones it follows and by
+  // how much, then the triangles.
+  const body = (verts, tris) => ({ verts, tris, pos: unpack(new Int16Array(cut(verts * 6)), verts), nor: new Int8Array(cut(verts * 3)), zone: new Uint8Array(cut(verts)), shade: new Uint8Array(cut(verts)), sj: new Uint16Array(new Uint8Array(cut(verts * 4))), sw: new Uint8Array(cut(verts * 4)), index: new Uint16Array(cut(tris * 6)) });
+  const whole = body(head.verts, head.tris);
   // The number plates: a grid on the chest, then one on the back.
   const P = head.plate.u * head.plate.v * 2;
-  const plate = { pos: unpack(new Int16Array(buf, o, P * 3), P), nor: new Int8Array(buf.slice(o + P * 6, o + P * 9)), sj: new Uint16Array(new Uint8Array(buf, o + P * 9, P * 4)), sw: new Uint8Array(buf.slice(o + P * 13, o + P * 17)) };
-  o += P * 17;
+  const plate = { pos: unpack(new Int16Array(cut(P * 6)), P), nor: new Int8Array(cut(P * 3)), sj: new Uint16Array(new Uint8Array(cut(P * 4))), sw: new Uint8Array(cut(P * 4)) };
   // The far copy, laid out like the body.
-  const F = head.far.verts;
-  const cut = (bytes) => buf.slice(o, (o += bytes));
-  const far = { verts: F, tris: head.far.tris, pos: unpack(new Int16Array(cut(F * 6)), F), nor: new Int8Array(cut(F * 3)), zone: new Uint8Array(cut(F)), sj: new Uint16Array(new Uint8Array(cut(F * 4))), sw: new Uint8Array(cut(F * 4)), index: new Uint16Array(cut(head.far.tris * 6)) };
+  const far = body(head.far.verts, head.far.tris);
   if (o !== buf.byteLength) throw new Error(`player model: ${buf.byteLength - o} bytes left over`);
-  return { head, verts: V, tris: head.tris, pos: unpack(qPos, V), nor: new Int8Array(qNor), zone: new Uint8Array(zone), sj: new Uint16Array(sj), sw: new Uint8Array(sw), index: new Uint16Array(index), plate, far, bytes: buf.byteLength, ms: 0 };
+  return { head, ...whole, plate, far, bytes: buf.byteLength, ms: 0 };
 }
+
+// How far along the hand, from the wrist to the first knuckle of the middle
+// finger, the palm's middle is.
+const PALM = 0.8;
+// How far each knuckle bends, from the palm out, in radians: a hand hanging
+// open, and one closed round a football.
+const CURL = { open: [0.28, 0.42, 0.3], ball: [0.62, 0.8, 0.55], thumbOpen: [0.1, 0.15, 0.15], thumbBall: [0.38, 0.3, 0.25] };
+// The poses in which he has the ball in his hands.
+const HOLDS = { carry: 1, pocket: 1, load: 1, ride: 1 };
 
 const V3 = () => new THREE.Vector3();
 const a3 = (v) => new THREE.Vector3(v[0], v[1], v[2]);
@@ -76,7 +75,10 @@ function frame(m, d, pole, e2, e3) {
   return m.makeBasis(d, e2, e3);
 }
 
-// opts: { model, capacity, shadows, materials: { body, helmet, stripe, mask, number } }
+// opts: { model, capacity, shadows, materials: { body, helmet, stripe, mask },
+// numbers: { material, version, cell(side, num) } }. numbers.cell says where
+// a player's number is on the material's sheet, as [u, v, width, height],
+// and numbers.version changes when the sheet has been painted again.
 export function createSkinned(opts) {
   const { model } = opts;
   const cap = opts.capacity || 22;
@@ -140,7 +142,32 @@ export function createSkinned(opts) {
     aim(`thigh_${s}`, dirB(`thigh_${s}`, `calf_${s}`), legH, `leg${side}a`);
     aim(`calf_${s}`, dirB(`calf_${s}`, `foot_${s}`), legH, `leg${side}b`);
     aim(`foot_${s}`, dirB(`foot_${s}`, `ball_${s}`), legH, `leg${side}c`);
-    limb[side] = { legH, armH, thigh: dirB(`thigh_${s}`, `calf_${s}`), upper: dirB(`upperarm_${s}`, `lowerarm_${s}`), iThigh: B(`thigh_${s}`), iCalf: B(`calf_${s}`), iFoot: B(`foot_${s}`), iHand: B(`hand_${s}`), iPalm: B(`middle_01_${s}`) };
+    // His arm from the shoulder to the elbow, and from there to the middle
+    // of his palm, which is the point the joints call his hand.
+    const span = (a, b) => bp[B(a)].distanceTo(bp[B(b)]);
+    limb[side] = { legH, armH, thigh: dirB(`thigh_${s}`, `calf_${s}`), upper: dirB(`upperarm_${s}`, `lowerarm_${s}`), iThigh: B(`thigh_${s}`), iCalf: B(`calf_${s}`), iFoot: B(`foot_${s}`), iHand: B(`hand_${s}`), iPalm: B(`middle_01_${s}`), thighLen: span(`thigh_${s}`, `calf_${s}`), shinLen: span(`calf_${s}`, `foot_${s}`), upperLen: span(`upperarm_${s}`, `lowerarm_${s}`), foreLen: span(`lowerarm_${s}`, `hand_${s}`) + span(`hand_${s}`, `middle_01_${s}`) * PALM };
+  }
+
+  // Fingers. Each knuckle bends about the line across the finger, toward the
+  // palm; the thumb's bend toward the palm's middle. finger[i], for a finger
+  // bone: which hand, which knuckle (0 is the one at the palm), whether it is
+  // the thumb, and that line in the bone's own space.
+  const finger = new Array(nb).fill(null);
+  for (const s of ["l", "r"]) {
+    const side = s === "l" ? 0 : 1;
+    const hand = bp[B(`hand_${s}`)];
+    const across = V3().crossVectors(V3().subVectors(bp[B(`index_01_${s}`)], hand), V3().subVectors(bp[B(`pinky_01_${s}`)], hand)).normalize();
+    // Out of the palm is the side the thumb hangs on.
+    const palmOut = across.dot(V3().subVectors(bp[B(`thumb_03_${s}`)], hand)) > 0 ? across : across.negate();
+    const middle = V3().addVectors(bp[B(`middle_01_${s}`)], hand).multiplyScalar(0.5).addScaledVector(palmOut, 0.04);
+    for (const name of ["index", "middle", "ring", "pinky", "thumb"])
+      for (let j = 0; j < 3; j++) {
+        const i = B(`${name}_0${j + 1}_${s}`);
+        const along = V3().subVectors(bp[B(`${name}_0${j + 2}${j === 2 ? "_leaf" : ""}_${s}`)], bp[i]).normalize();
+        const toward = name === "thumb" ? V3().subVectors(middle, bp[i]).normalize() : palmOut;
+        const axis = V3().crossVectors(along, toward).normalize().applyQuaternion(bq[i].clone().invert());
+        finger[i] = { side, joint: j, thumb: name === "thumb", axis };
+      }
   }
   const byBone = new Array(nb).fill(null);
   for (const a of aimed) byBone[a.i] = a;
@@ -314,7 +341,7 @@ export function createSkinned(opts) {
     pg.setIndex(plates.index);
     const uv = new THREE.BufferAttribute(new Float32Array(PU * PV * 4), 2);
     pg.setAttribute("uv", uv);
-    const number = new THREE.SkinnedMesh(pg, opts.materials.number);
+    const number = new THREE.SkinnedMesh(pg, opts.numbers.material);
     number.frustumCulled = false;
     number.bind(skeleton, new THREE.Matrix4());
     group.add(number);
@@ -327,16 +354,18 @@ export function createSkinned(opts) {
     const u = it.uni;
     part.mesh.geometry.setAttribute("position", position);
     const skin = u.skin || SKIN[it.build.skin];
-    const pal = [u.pants, u.socks, u.jersey, skin, u.shoe || "#16181c", u.glove || skin, "#1c120c"].map((c) => {
+    // (The last two are his eyes and the tape on his wrists.)
+    const pal = [u.pants, u.socks, u.jersey, skin, u.shoe || "#16181c", u.glove || skin, "#1c120c", "#e6e3da"].map((c) => {
       tmpC.set(c);
       return [tmpC.r, tmpC.g, tmpC.b];
     });
     const arr = part.color.array;
     for (let n = 0; n < m.verts; n++) {
       const c = pal[m.zone[n]];
-      arr[n * 3] = c[0];
-      arr[n * 3 + 1] = c[1];
-      arr[n * 3 + 2] = c[2];
+      const lit = m.shade[n] / 255;
+      arr[n * 3] = c[0] * lit;
+      arr[n * 3 + 1] = c[1] * lit;
+      arr[n * 3 + 2] = c[2] * lit;
     }
     part.color.needsUpdate = true;
   }
@@ -345,16 +374,14 @@ export function createSkinned(opts) {
     wear(pl.far, it, model.far, sh.far);
     if (pl.near) wear(pl.near, it, model, sh.body);
     pl.number.geometry.setAttribute("position", sh.plate);
-    // His number's cell on the sheet (see bodies.js), on both plates.
-    const num = Math.max(0, Math.min(99, it.p.num || 0));
-    const cu = (num % 10) / 20 + (it.p.side === "D" ? 0.5 : 0);
-    const cv = 1 - (Math.floor(num / 10) + 1) / 10;
+    // His number's cell on the sheet, on both plates.
+    const [cu, cv, cw, ch] = opts.numbers.cell(it.p.side, Math.max(0, Math.min(99, it.p.num || 0)));
     let q = 0;
     for (let f = 0; f < 2; f++)
       for (let y = 0; y < PV; y++)
         for (let x = 0; x < PU; x++) {
-          pl.uv.array[q++] = cu + (x / (PU - 1)) * 0.05;
-          pl.uv.array[q++] = cv + (y / (PV - 1)) * 0.1;
+          pl.uv.array[q++] = cu + (x / (PU - 1)) * cw;
+          pl.uv.array[q++] = cv + (y / (PV - 1)) * ch;
         }
     pl.uv.needsUpdate = true;
   }
@@ -362,6 +389,12 @@ export function createSkinned(opts) {
   const qw = Array.from({ length: nb }, () => new THREE.Quaternion());
   const pw = Array.from({ length: nb }, () => V3());
   const qa = new THREE.Quaternion();
+  const qf = new THREE.Quaternion();
+  const grip = [0, 0];
+  const S = V3();
+  const T = V3();
+  const u = V3();
+  const E = V3();
   const qPelvis = new THREE.Quaternion();
   const qChest = new THREE.Quaternion();
   const qs = new THREE.Quaternion();
@@ -399,7 +432,7 @@ export function createSkinned(opts) {
       const J = it.J || solve(it.pose, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
       const pl = player(n);
-      const key = `${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${b.w}:${b.d}:${b.limb}`;
+      const key = `${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${b.w}:${b.d}:${b.limb}:${opts.numbers.version}`;
       if (key !== pl.key) {
         pl.key = key;
         paint(pl, it);
@@ -433,9 +466,19 @@ export function createSkinned(opts) {
       set("neck", mix(V3(), J.spine, J.headUp, 0.5), mix(V3(), J.right, [headR.x, headR.y, headR.z], 0.5));
       set("head", up, headR);
 
+      // Hands: closed round the ball when he has it (the right, and the left
+      // too when both are on it), hanging open otherwise.
+      const has = HOLDS[it.pose.kind] ? 1 : 0;
+      grip[0] = has && it.pose.grip === "both" ? 1 : 0;
+      grip[1] = has;
+
       for (let i = 0; i < nb; i++) {
         const a = byBone[i];
         const par = parent[i];
+        // Where the bone sits follows from the bones above it.
+        if (par < 0) pw[i].copy(bp[i]);
+        else if (i === iPelvis) pw[i].set(J.pelvis[0] / k, J.pelvis[1] / k, J.pelvis[2] / k);
+        else pw[i].copy(lp[i]).applyQuaternion(qw[par]).add(pw[par]);
         if (a) {
           if (a.key.startsWith("leg") || a.key.startsWith("arm")) {
             // Limbs are worked out once the body they hang from is known.
@@ -451,9 +494,29 @@ export function createSkinned(opts) {
                 want[`leg${side}b`] = [d2.clone(), pole.clone()];
                 want[`leg${side}c`] = [dirOf(V3(), leg.ankle, leg.toe), pole.clone()];
               } else {
+                // His arm is not the joints' arm: the bones are other
+                // lengths and his shoulder sits where his own frame puts it.
+                // So it is solved again, from his shoulder, to put the middle
+                // of his palm where the joints have the hand, with the elbow
+                // on the side theirs is.
                 const arm = J.arms[side];
-                dirOf(d, arm.sh, arm.elbow);
-                dirOf(d2, arm.elbow, arm.hand);
+                S.copy(pw[i]).multiplyScalar(k);
+                T.set(arm.hand[0], arm.hand[1], arm.hand[2]);
+                const la = L.upperLen * k;
+                const lb = L.foreLen * k;
+                u.subVectors(T, S);
+                const far = u.length();
+                const reach = Math.max(Math.abs(la - lb) + 1e-3, Math.min(la + lb - 1e-3, far));
+                if (far > 1e-6) u.multiplyScalar(1 / far);
+                else u.set(arm.elbow[0] - arm.sh[0], arm.elbow[1] - arm.sh[1], arm.elbow[2] - arm.sh[2]).normalize();
+                const along = (la * la - lb * lb + reach * reach) / (2 * reach);
+                const out = Math.sqrt(Math.max(0, la * la - along * along));
+                E.set(arm.elbow[0], arm.elbow[1], arm.elbow[2]).sub(S);
+                E.addScaledVector(u, -E.dot(u));
+                if (E.lengthSq() < 1e-8) E.set(0, 0, -1).addScaledVector(u, u.z);
+                E.normalize().multiplyScalar(out).addScaledVector(u, along);
+                d.copy(E).normalize();
+                d2.copy(u).multiplyScalar(reach).sub(E).normalize();
                 bend(pole, d, d2, L.upper, L.armH, qChest);
                 want[`arm${side}a`] = [d.clone(), pole.clone()];
                 want[`arm${side}b`] = [d2.clone(), pole.clone()];
@@ -464,23 +527,36 @@ export function createSkinned(opts) {
           frame(tm, aimTo, poleTo, e2, e3).multiply(a.inv);
           qa.setFromRotationMatrix(tm);
           qw[i].copy(qa).multiply(bq[i]);
-          if (a.key === "pelvis") qPelvis.copy(qa);
-          else if (a.key === "chest") qChest.copy(qa);
+          if (a.key === "pelvis") {
+            qPelvis.copy(qa);
+            // His lower foot goes where the joints have theirs: his legs
+            // are not quite the joints' lengths, so his hips ride that
+            // much higher or lower, and everything above them with them.
+            let low = Infinity;
+            for (let side = 0; side < 2; side++) {
+              const L = limb[side];
+              const leg = J.legs[side];
+              const z = pw[i].z + t1.copy(lp[L.iThigh]).applyQuaternion(qw[i]).z + dirOf(d, leg.hip, leg.knee).z * L.thighLen + dirOf(d2, leg.knee, leg.ankle).z * L.shinLen;
+              low = Math.min(low, z);
+            }
+            pw[i].z += Math.min(J.legs[0].ankle[2], J.legs[1].ankle[2]) / k - low;
+          } else if (a.key === "chest") qChest.copy(qa);
         } else if (par < 0) qw[i].copy(bq[i]);
-        else qw[i].copy(qw[par]).multiply(lq[i]);
-        const bone = pl.bones[i];
-        if (par < 0) {
-          bone.quaternion.copy(qw[i]);
-          pw[i].copy(bp[i]);
-        } else {
-          bone.quaternion.copy(qw[par]).invert().multiply(qw[i]);
-          if (i === iPelvis) pw[i].set(J.pelvis[0] / k, J.pelvis[1] / k, J.pelvis[2] / k);
-          else pw[i].copy(lp[i]).applyQuaternion(qw[par]).add(pw[par]);
+        else {
+          qw[i].copy(qw[par]).multiply(lq[i]);
+          // (Fingers are too small to see on the far copy: left straight.)
+          const f = near ? finger[i] : null;
+          if (f) {
+            const g = grip[f.side];
+            const open = (f.thumb ? CURL.thumbOpen : CURL.open)[f.joint];
+            const ball = (f.thumb ? CURL.thumbBall : CURL.ball)[f.joint];
+            qw[i].multiply(qf.setFromAxisAngle(f.axis, open + (ball - open) * g));
+          }
         }
+        const bone = pl.bones[i];
+        if (par < 0) bone.quaternion.copy(qw[i]);
+        else bone.quaternion.copy(qw[par]).invert().multiply(qw[i]);
       }
-      // His lower foot goes where the joints have theirs.
-      const dz = Math.min(J.legs[0].ankle[2], J.legs[1].ankle[2]) / k - Math.min(pw[limb[0].iFoot].z, pw[limb[1].iFoot].z);
-      for (let i = iPelvis; i < nb; i++) pw[i].z += dz;
       const pp = parent[iPelvis];
       pl.bones[iPelvis].position.copy(pw[iPelvis]).sub(pw[pp]).applyQuaternion(qa.copy(qw[pp]).invert());
 
@@ -502,7 +578,7 @@ export function createSkinned(opts) {
       const palm = (s) => {
         const w = pw[limb[s].iHand];
         const m = pw[limb[s].iPalm];
-        return [(w.x + (m.x - w.x) * 0.8) * k, (w.y + (m.y - w.y) * 0.8) * k, (w.z + (m.z - w.z) * 0.8) * k];
+        return [(w.x + (m.x - w.x) * PALM) * k, (w.y + (m.y - w.y) * PALM) * k, (w.z + (m.z - w.z) * PALM) * k];
       };
       const hands = [palm(0), palm(1)];
       info.set(p.id, {

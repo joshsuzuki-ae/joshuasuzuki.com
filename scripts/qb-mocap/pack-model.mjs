@@ -122,7 +122,9 @@ const bones = joints.map((j, k) => {
 });
 
 // Uniform zones.
-const ZONE = { pants: 0, sock: 1, jersey: 2, skin: 3, shoe: 4, glove: 5, eye: 6 };
+const ZONE = { pants: 0, sock: 1, jersey: 2, skin: 3, shoe: 4, glove: 5, eye: 6, tape: 7 };
+// How far down the forearm the tape on his wrist starts.
+const TAPE_FROM = 0.74;
 const boneAt = (name) => bones[J(name)].p;
 const belt = boneAt("pelvis")[2] + 0.1;
 const shoulderZ = (boneAt("upperarm_l")[2] + boneAt("upperarm_r")[2]) / 2;
@@ -360,9 +362,52 @@ function dress(body) {
   for (const side of ["l", "r"]) {
     hem((v) => lead[v] === `upperarm_${side}`, (p) => 0.5 - along(p, boneAt(`upperarm_${side}`), boneAt(`lowerarm_${side}`)), ZONE.jersey, ZONE.skin);
     hem((v) => lead[v] === `calf_${side}`, (p) => 0.16 - along(p, boneAt(`calf_${side}`), boneAt(`foot_${side}`)), ZONE.pants, ZONE.sock);
+    hem((v) => lead[v] === `lowerarm_${side}`, (p) => TAPE_FROM - along(p, boneAt(`lowerarm_${side}`), boneAt(`hand_${side}`)), ZONE.skin, ZONE.tape);
+    // And the tape ends in a line at the wrist, where the hand begins.
+    hem((v) => (lead[v] === `lowerarm_${side}` && zone[v] === ZONE.tape) || lead[v] === `hand_${side}`, (p) => 1.03 - along(p, boneAt(`lowerarm_${side}`), boneAt(`hand_${side}`)), ZONE.tape, ZONE.glove);
   }
   if (pos.length / 3 > 65535) throw new Error("too many vertices for 16-bit indices");
-  return { pos, nor, zone, sj, sw, idx };
+
+  // Shade. A corner that sits in a hollow of the surface (under the pads,
+  // between muscles, where a limb meets the trunk) is painted a little
+  // darker, as less of the sky reaches it. It is worked out once, here, from
+  // how far his neighbors stand above the plane he faces, and smoothed.
+  const count = zone.length;
+  const same = new Map();
+  const group = [];
+  for (let v = 0; v < count; v++) {
+    const key = `${Math.round(pos[v * 3] * 1e5)},${Math.round(pos[v * 3 + 1] * 1e5)},${Math.round(pos[v * 3 + 2] * 1e5)}`;
+    if (!same.has(key)) same.set(key, same.size);
+    group[v] = same.get(key);
+  }
+  const near = Array.from({ length: same.size }, () => new Set());
+  for (let t = 0; t < idx.length; t += 3)
+    for (let k = 0; k < 3; k++) {
+      const a = group[idx[t + k]];
+      const b = group[idx[t + ((k + 1) % 3)]];
+      if (a !== b) {
+        near[a].add(b);
+        near[b].add(a);
+      }
+    }
+  const at = [];
+  const facing = Array.from({ length: same.size }, () => [0, 0, 0]);
+  for (let v = 0; v < count; v++) {
+    at[group[v]] = [pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]];
+    for (let c = 0; c < 3; c++) facing[group[v]][c] += nor[v * 3 + c];
+  }
+  let dark = at.map((p, g) => {
+    const n = unit(facing[g].some((c) => c) ? facing[g] : [0, 0, 1]);
+    let hollow = 0;
+    for (const o of near[g]) {
+      const d = [at[o][0] - p[0], at[o][1] - p[1], at[o][2] - p[2]];
+      hollow += (d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / (Math.hypot(...d) || 1);
+    }
+    return Math.max(0, Math.min(0.45, (hollow / (near[g].size || 1)) * 1.5));
+  });
+  for (let pass = 0; pass < 2; pass++) dark = dark.map((d, g) => (near[g].size ? d * 0.5 + ([...near[g]].reduce((sum, o) => sum + dark[o], 0) / near[g].size) * 0.5 : d));
+  const shade = group.map((g) => Math.round(255 * (1 - dark[g])));
+  return { pos, nor, zone, shade, sj, sw, idx };
 }
 
 const near = dress(raw);
@@ -439,7 +484,7 @@ const packPos = (list) => {
 };
 const packNor = (list) => Buffer.from(Int8Array.from(list.map((v) => Math.round(v * 127))).buffer);
 const bytes = (list) => Buffer.from(Uint8Array.from(list).buffer);
-const packBody = (m) => [packPos(m.pos), packNor(m.nor), bytes(m.zone), bytes(m.sj), bytes(m.sw), Buffer.from(Uint16Array.from(m.idx).buffer)];
+const packBody = (m) => [packPos(m.pos), packNor(m.nor), bytes(m.zone), bytes(m.shade), bytes(m.sj), bytes(m.sw), Buffer.from(Uint16Array.from(m.idx).buffer)];
 const header = Buffer.from(
   JSON.stringify({
     verts,
@@ -453,9 +498,10 @@ const header = Buffer.from(
     source: "Universal Base Characters by Quaternius (quaternius.com), CC0 1.0; repainted and padded for the game",
   })
 );
-// The body, the number plates, then the far copy laid out like the body.
-// Every block but the last is an even number of bytes or is followed by one
-// that is read byte by byte, so the 16-bit blocks sit on even offsets.
+// The body (where each corner is, the way it faces, its zone, its shade,
+// its bones and their weights, then the triangles), the number plates, then
+// the far copy laid out like the body. The reader copies each block out, so
+// none has to sit on an even offset.
 const parts = [...packBody(near), packPos(plate.pos), packNor(plate.nor), bytes(plate.sj), bytes(plate.sw), ...packBody(far)];
 const pad = (4 - ((4 + header.length) % 4)) % 4;
 const size4 = Buffer.alloc(4);
