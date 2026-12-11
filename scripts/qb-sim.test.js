@@ -1113,6 +1113,26 @@ test("a called protection and tag are part of the play: who blocks, who runs wha
   const scat = m.engine.createSnap(setup(m, { formation: "gunTrips", concept: "stick", kill: "verts", protection: "scat" }));
   assert.equal(m.engine.createSnap(setup(m, {})).byRole.rb.routeKey, "checkdown");
   assert.equal(scat.byRole.rb.routeKey, "swing");
+  // Check-release: the back the concept keeps in checks his man, then leaks out as the last look.
+  const { checkReleaser } = m.offense;
+  assert.equal(checkReleaser("yankee", "iPro"), "rb", "the tailback before the fullback");
+  assert.equal(checkReleaser("stick", "gunTrips"), null, "the back is already out");
+  assert.equal(checkReleaser("stick", "gunEmpty"), null, "no back");
+  const drawn = m.engine.createSnap(setup(m, { formation: "iPro", concept: "yankee", kill: "yankee" }));
+  const check = m.engine.createSnap(setup(m, { formation: "iPro", concept: "yankee", kill: "yankee", protection: "check" }));
+  assert.equal(drawn.byRole.rb.routeKey, "block");
+  assert.equal(check.byRole.rb.routeKey, "checkdown");
+  assert.equal(check.byRole.b2.routeKey, "block", "the fullback still blocks");
+  assert.deepEqual(check.reads.map((r) => r.role), [...drawn.reads.map((r) => r.role), "rb"]);
+  assert.equal(num(check), num(drawn), "a checking back still counts in the protection");
+  assert.deepEqual(m.engine.createSnap(setup(m, { protection: "check" })).reads.map((r) => r.role), m.engine.createSnap(setup(m, {})).reads.map((r) => r.role), "nobody to release: the concept as drawn");
+  // He helps first and is out underneath by the time the quarterback is at the top of his drop.
+  m.engine.command(check, { type: "snap" });
+  m.engine.step(check);
+  assert.equal(check.byRole.rb.status, "check");
+  for (let i = 0; i < 4000 && check.phase !== "dead" && check.t < check.drop.setTime + 0.5; i++) m.engine.step(check);
+  assert.equal(check.byRole.rb.status, "route");
+  assert.ok(check.byRole.rb.y > check.los, `the back is ${(check.byRole.rb.y - check.los).toFixed(1)} yards past the line at ${check.t.toFixed(1)} s`);
   // A tag: his route changes and he is the first look; the rest follow in order.
   const plain = m.engine.createSnap(setup(m, {}));
   const tagged = m.engine.createSnap(setup(m, { tag: { role: "b1", route: "go" } }));

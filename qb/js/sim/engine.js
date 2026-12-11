@@ -308,8 +308,8 @@ function applyConcept(state, conceptKey) {
   state.concept = conceptKey;
   const c = CONCEPTS[conceptKey];
   // setup.protection and setup.tag (off by default): the call's protection
-  // ("max" or "scat") and tag ({ role, route }) change the play that was
-  // called, not the one it is killed to.
+  // ("max", "scat" or "check") and tag ({ role, route }) change the play
+  // that was called, not the one it is killed to.
   const su = state.setup;
   const asCalled = conceptKey === su.concept && (su.protection || su.tag) ? calledRoutes(conceptKey, state.formation, { protection: su.protection, tag: su.tag }) : null;
   const routeMap = asCalled ? asCalled.routes : conceptRoutes(conceptKey, state.formation);
@@ -331,6 +331,9 @@ function applyConcept(state, conceptKey) {
     const p = byRole[role];
     if (p && routeMap[role] !== "block" && routeMap[role] !== "mesh") state.reads.push({ id: p.id, n: state.reads.length + 1, role });
   }
+  // A back on a called check-release is the last look.
+  const outlet = asCalled ? asCalled.outlet : null;
+  if (outlet && byRole[outlet] && !state.reads.some((r) => r.role === outlet)) state.reads.push({ id: byRole[outlet].id, n: state.reads.length + 1, role: outlet });
   for (const p of Object.values(byRole)) {
     const key = state.hotRoutes[p.id] || routeMap[p.role] || "checkdown";
     p.routeKey = key;

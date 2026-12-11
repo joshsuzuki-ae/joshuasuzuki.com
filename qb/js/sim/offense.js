@@ -779,21 +779,34 @@ export function maxProtectors(conceptKey, formKey) {
 
 const NOT_A_ROUTE = new Set(["block", "mesh", "stalk"]);
 
+// Check-release: the back the concept keeps in to block (the tailback, else
+// the fullback), who can be called to check his man and then leak out
+// underneath. Null when the concept already sends its backs out.
+export function checkReleaser(conceptKey, formKey) {
+  const routes = conceptRoutes(conceptKey, formKey);
+  const kept = (pos) => FORMATIONS[formKey].skill.find((s) => s.pos === pos && routes[s.role] === "block");
+  const man = kept("RB") || kept("FB");
+  return man ? man.role : null;
+}
+
 // The routes a call puts on the field: the concept's, changed by the called
 // protection ("max" keeps the back and a tight end in; "scat" sends the
-// checking back out on a swing at the snap) and by a tag ({ role, route }:
+// checking back out on a swing at the snap; "check" has the back the concept
+// keeps in check and release on the checkdown) and by a tag ({ role, route }:
 // one man's route changed, and he becomes the first look). `first` is the
-// tagged role, or null.
+// tagged role, or null; `outlet` the role on a called check-release, or null.
 export function calledRoutes(conceptKey, formKey, { protection = null, tag = null } = {}) {
   const routes = conceptRoutes(conceptKey, formKey);
   if (protection === "max") for (const role of maxProtectors(conceptKey, formKey)) routes[role] = "block";
   if (protection === "scat" && routes.rb === "checkdown") routes.rb = "swing";
+  const outlet = protection === "check" ? checkReleaser(conceptKey, formKey) : null;
+  if (outlet) routes[outlet] = "checkdown";
   let first = null;
   if (tag && routes[tag.role] && !NOT_A_ROUTE.has(routes[tag.role]) && ROUTES[tag.route]) {
     routes[tag.role] = tag.route;
     first = tag.role;
   }
-  return { routes, first };
+  return { routes, first, outlet };
 }
 
 export function dropFor(conceptKey, formKey) {
