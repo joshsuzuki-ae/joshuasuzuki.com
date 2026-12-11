@@ -15,6 +15,9 @@ const SNAP_AT_CLOCK = 12; // a typical QB lets the play clock run to here
 // snaps, so the rush is timed at the first chance, early, at the typical
 // snap and late.
 const SNAP_CHOICES = [null, 16, SNAP_AT_CLOCK, 4];
+// The count pressed before the offense is ready: queued, it snaps the ball
+// the moment a shift or motion allows.
+const EARLY = "early";
 // Between huts, as fast as a player calls them.
 const HUT_STEPS = 9;
 
@@ -23,6 +26,13 @@ function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false) {
   // the defense's answer to them run on the player's clock.
   const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK });
   command(s, { type: "set" });
+  if (snapAt === EARLY) {
+    // He pressed the count as soon as he set: the huts wait for the shift or
+    // motion and the ball comes the moment it's ready (engine.js "hut").
+    for (let h = 0; h < s.snapCount; h++) command(s, { type: "hut" });
+    for (let i = 0; i < 900 && s.phase === "presnap"; i++) step(s);
+    return s;
+  }
   if (snapAt !== null) while (s.phase === "presnap" && s.playClock > snapAt) step(s);
   // Called shifts and motions finish (or a jet crosses) before the snap.
   for (let i = 0; i < 600 && s.phase === "presnap" && !readyToSnap(s); i++) step(s);
@@ -101,7 +111,7 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
-  for (const snapAt of [...SNAP_CHOICES, ...protectionMoments(setup)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
+  for (const snapAt of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
   const reads = [];
   for (const rd of scan.reads) {
     const curve = curves.get(rd.id) || [];
