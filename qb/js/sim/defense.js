@@ -206,13 +206,6 @@ export function buildZones(ballX, strong) {
   return { ...z, ...aliases };
 }
 
-// Defensive personnel by offensive personnel and situation.
-export function choosePersonnel(offPersonnel, down, togo) {
-  if (offPersonnel === "21" || offPersonnel === "12" || offPersonnel === "13") return "base";
-  if (down === 3 && togo >= 7) return "dime";
-  return "nickel";
-}
-
 const ROLE_POS = { LE: "EDGE", RE: "EDGE", LDT: "DL", RDT: "DL", WILL: "LB", MIKE: "LB", SAM: "LB", NB: "CB", DIME: "S", LCB: "CB", RCB: "CB", FS: "S", SS: "S" };
 
 export function defenseRoster(personnel) {

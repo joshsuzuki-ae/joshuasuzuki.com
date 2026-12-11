@@ -5,7 +5,7 @@ import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, t
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, alignFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
-import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, choosePersonnel, fakeRead } from "./defense.js";
+import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, matchPersonnel, fakeRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
@@ -81,7 +81,9 @@ export function createSnap(setup) {
   state.qb = state.byId.o_QB;
   state.qb.attrs.speed = setup.qbSpeed ?? 8.0;
   // Defense
-  const personnel = setup.personnel || choosePersonnel(FORMATIONS[setup.formation].personnel, setup.down, setup.togo);
+  // His grouping against theirs, on the down and distance and how much run he
+  // expects (the snap's run read, the same one play-action is judged by).
+  const personnel = setup.personnel || matchPersonnel(FORMATIONS[setup.formation].personnel, { down: setup.down, togo: setup.togo }, { runRead: setup.runCredibility });
   state.defPersonnel = personnel;
   const roster = defenseRoster(personnel);
   for (const r of roster) {

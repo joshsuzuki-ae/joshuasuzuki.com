@@ -140,7 +140,7 @@ export function mechanicBlurb(m) {
     case "betterAnswer":
       return "Better answer: reset past an open first read to a bigger throw and score extra.";
     case "personnelForcing":
-      return "13 personnel pulls their base defense on the field: tight ends on linebackers.";
+      return "13 personnel usually pulls their base defense on the field: tight ends on linebackers.";
     case "condensedSplits":
       return "Condensed splits: receivers inside the numbers, crossers with rubs, room outside.";
     case "timingPurity":

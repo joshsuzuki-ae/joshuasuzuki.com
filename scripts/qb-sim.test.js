@@ -1937,7 +1937,7 @@ test("third and short: no contact once the ball is thrown (that would be pass in
 
 test("the defense's call: the run read a situation gives, and who he sends on", async () => {
   const m = await load();
-  const { runRead, downBucket, DOWN_BUCKETS, matchPersonnel, personnelName, choosePersonnel } = m.defense;
+  const { runRead, downBucket, DOWN_BUCKETS, matchPersonnel, personnelName } = m.defense;
   assert.equal(downBucket(1, 10), "1st");
   assert.equal(downBucket(2, 3), "2S");
   assert.equal(downBucket(2, 8), "2L");
@@ -1980,9 +1980,14 @@ test("the defense's call: the run read a situation gives, and who he sends on", 
   assert.equal(matchPersonnel("10", first, { hurry: true, last: "base" }), "base");
   assert.equal(matchPersonnel("10", first, { hurry: true }), "dime");
   assert.equal(personnelName("nickel"), "Nickel 4-2-5");
-  // The engine's own choice for a snap is untouched.
-  assert.equal(choosePersonnel("12", 3, 9), "base");
-  assert.equal(choosePersonnel("11", 3, 9), "dime");
+  // The engine's own choice for a snap: his grouping against theirs, on the snap's run read.
+  const defense = (formation, down, togo, runCredibility) => m.engine.createSnap(setup(m, { formation, down, togo, runCredibility })).defPersonnel;
+  assert.equal(defense("aceTwins", 3, 6, 0.6), "nickel", "two tight ends on third and 6: nickel");
+  assert.equal(defense("aceTwins", 1, 10, 0.7), "base");
+  assert.equal(defense("aceTwins", 1, 10, 0.3), "nickel", "two tight ends expecting pass");
+  assert.equal(defense("iPro", 2, 5, 0.6), "base");
+  assert.equal(defense("gunTrips", 3, 9, 0.5), "dime");
+  assert.equal(m.engine.createSnap(setup(m, { formation: "aceTwins", down: 3, togo: 6, personnel: "base" })).defPersonnel, "base", "a named personnel stands");
 });
 
 test("the defense's call: leaning the coverage menu, and a defense that has seen the call", async () => {
