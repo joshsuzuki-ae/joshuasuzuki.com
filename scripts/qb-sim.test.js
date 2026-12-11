@@ -1352,7 +1352,9 @@ test("a screen runs into what the defense expects: a front playing run reads it,
   // Defenders break on a screen sooner when they expect run; a dropback's defenders don't change.
   const react = (s) => s.defense.reduce((a, d) => a + d.ai.react + d.ai.ballReact, 0);
   const even = snap({ runCredibility: 0.6 });
-  assert.ok(react(snap({ runCredibility: 0.9 })) < react(even) * 0.7);
+  // A little sooner playing run (at most 15%): enough to show, not enough to stuff the right screen.
+  assert.ok(react(snap({ runCredibility: 0.9 })) < react(even) * 0.9);
+  assert.ok(react(snap({ runCredibility: 0.95 })) >= react(even) * 0.85 - 1e-9);
   assert.ok(react(snap({ runCredibility: 0.3 })) > react(even) * 1.3);
   assert.equal(react(snap({ concept: "stick", runCredibility: 0.9 })), react(snap({ concept: "stick", runCredibility: 0.3 })));
   assert.equal(snap({ concept: "stick" }).screen, null);

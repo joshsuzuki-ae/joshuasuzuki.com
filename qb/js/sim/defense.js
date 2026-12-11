@@ -357,10 +357,11 @@ export function screenRead(runRead) {
     // linemen release, so more of its rushers see the screen and retrace to
     // the back. A front playing pass is upfield and past it.
     rushersRead: clamp(0.5 + (read - FAKE_NEUTRAL), 0.15, 0.85),
-    // Linebackers and safeties playing run are coming downhill and break on
-    // the screen sooner; playing pass they are in their drops and get there
-    // later. A multiplier on how long a defender takes to react.
-    react: clamp(1 - 1.4 * (read - FAKE_NEUTRAL), 0.5, 1.5),
+    // Linebackers and safeties playing pass are in their drops and get there
+    // later; playing run they are coming downhill and break on it a little
+    // sooner, but not so much sooner that the right screen is stuffed. A
+    // multiplier on how long a defender takes to react.
+    react: clamp(1 - 1.4 * (read - FAKE_NEUTRAL), 0.85, 1.5),
   };
 }
 
