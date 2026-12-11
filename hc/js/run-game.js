@@ -90,31 +90,6 @@ export function rollRun(rng, outlook, los) {
   return { yards, broke, td: los + yards >= GOAL_OPP };
 }
 
-// The run's expected yards and how often it "succeeds" for the situation.
-
-// Screens: the engine runs the throw and the catch; what the back or
-// receiver gets behind his blockers is decided here, like a run.
-export function screenOutlook(state, { defense }) {
-  const cov = COVERAGES[defense.coverage];
-  const factors = [];
-  const back = state.concept === "rbScreen";
-  let mean = back ? 4.6 : 3.8;
-  const push = (label, v) => {
-    mean += v;
-    if (Math.abs(v) >= 0.35) factors.push({ label, v });
-  };
-  if (cov.pressure) push("screenVsBlitz", 4.2);
-  else if (cov.fake) push("screenVsDroppers", -1.2);
-  const man = cov.family === "C0" || cov.family === "C1" || defense.coverage === "twoMan";
-  if (!cov.pressure) push(man ? "screenVsMan" : "screenVsZone", man ? 1.4 : -0.6);
-  const pRun = defense.pRun ?? 0.5;
-  push(pRun < 0.5 ? "rushUpfield" : "rushStayedHome", (0.5 - pRun) * 4.5);
-  if (defense.mods && defense.mods.defReact < 1) push("screenSeen", -2.2);
-  const catcher = state.carrier ? state.byId[state.carrier] : null;
-  if (catcher && catcher.hc && catcher.hc.energy < 55) push("tiredBack", -0.6);
-  return { mean, sd: 4.4, bust: clamp(0.07 + (cov.pressure ? 0.07 : 0), 0.02, 0.2), factors, pRun, screen: true };
-}
-
 // ---------------------------------------------------------------- the picture
 
 const GAP = { insideZone: 1.5, duo: 1.1, power: 2.7, wideZone: 6.2, counter: 2.8, draw: 0.6 };
@@ -122,25 +97,16 @@ const GAP = { insideZone: 1.5, duo: 1.1, power: 2.7, wideZone: 6.2, counter: 2.8
 // Plays the run out on the field after the engine's mesh: the back follows
 // his path to the spot the model gave him, the line moves with the run, the
 // defense rallies and one man makes the tackle. Picture only.
-export function createRunFilm(state, { runType, side, yards, carrierId = null }) {
-  const rb = carrierId ? state.byId[carrierId] : state.byRole.rb;
+export function createRunFilm(state, { runType, side, yards }) {
+  const rb = state.byRole.rb;
   if (!rb) return null;
   const los = state.los;
   const endY = los + yards;
-  let path;
-  let endX;
-  if (carrierId) {
-    // After a screen catch: upfield from where he caught it, bending inside.
-    const inward = Math.sign(state.ballX - rb.x) || 1;
-    endX = clamp(rb.x + inward * clamp(yards / 5, 0, 3), 2, FIELD_WIDTH - 2);
-    path = [{ x: endX, y: endY }];
-  } else {
-    const gapX = state.ballX + side * (GAP[runType] ?? 1.5);
-    const drift = runType === "wideZone" ? 4 : 1.5;
-    endX = clamp(gapX + side * drift * clamp(yards / 6, 0, 2.5), 2, FIELD_WIDTH - 2);
-    path = yards > 0 ? [{ x: gapX, y: los - 0.3 }, { x: endX, y: endY }] : [{ x: gapX, y: Math.min(los - 0.5, endY) }];
-    if (runType === "counter") path.unshift({ x: rb.x - side * 1.2, y: rb.y + 0.6 });
-  }
+  const gapX = state.ballX + side * (GAP[runType] ?? 1.5);
+  const drift = runType === "wideZone" ? 4 : 1.5;
+  const endX = clamp(gapX + side * drift * clamp(yards / 6, 0, 2.5), 2, FIELD_WIDTH - 2);
+  const path = yards > 0 ? [{ x: gapX, y: los - 0.3 }, { x: endX, y: endY }] : [{ x: gapX, y: Math.min(los - 0.5, endY) }];
+  if (runType === "counter") path.unshift({ x: rb.x - side * 1.2, y: rb.y + 0.6 });
   state.phase = "yac";
   state.carrier = rb.id;
   state.ball = { ...state.ball, state: "carried" };
@@ -167,7 +133,7 @@ export function createRunFilm(state, { runType, side, yards, carrierId = null })
     state.t += dt;
     const wp = path[film.idx];
     const lastPt = film.idx === path.length - 1;
-    steer(rb, wp.x, wp.y, dt, { arrive: lastPt && !td, speedFrac: film.idx === 0 && !carrierId ? 0.8 : 0.95 });
+    steer(rb, wp.x, wp.y, dt, { arrive: lastPt && !td, speedFrac: film.idx === 0 ? 0.8 : 0.95 });
     if (!lastPt && Math.hypot(wp.x - rb.x, wp.y - rb.y) < 0.9) film.idx += 1;
     for (const b of line) {
       if (b.id === rb.id) continue;
