@@ -1,0 +1,231 @@
+// The game's picture, behind one door. main.js imports its camera and draw
+// functions from here; they go to Gameday (the 3D broadcast look, in
+// ./gameday/) when it is in use and to the 2D renderer (./render/) when it
+// is not: by the player's setting, when the device has no hardware 3D, or
+// when 3D can't hold a smooth frame rate even at its lowest quality.
+import * as cam2d from "./render/camera.js";
+import * as r2d from "./render/renderer.js";
+import { LOOKS, chooseLook, createWatch, summarize } from "./gameday/policy.js";
+
+export const cheer = r2d.cheer;
+export const createCamera = cam2d.createCamera;
+
+const params = new URLSearchParams(location.search);
+const L = {
+  name: "classic",
+  setting: "auto",
+  reason: "",
+  gameday: null,
+  pending: false,
+  stage: null,
+  prefs: null,
+  savePrefs: () => {},
+  theme: null,
+  snap: false,
+  boost: 0,
+  watch: createWatch(),
+  frames: [],
+  lastNow: 0,
+  select: null,
+};
+const on3d = () => L.gameday !== null;
+
+function probe() {
+  const flags = (o) => {
+    try {
+      const c = document.createElement("canvas");
+      const gl = c.getContext("webgl2", o);
+      if (!gl) return false;
+      const lose = gl.getExtension("WEBGL_lose_context");
+      if (lose) lose.loseContext();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const webgl = flags({});
+  return { webgl, hardware3d: webgl && flags({ failIfMajorPerformanceCaveat: true }) };
+}
+
+let skin = null;
+function skinOn(on) {
+  if (on && !skin) {
+    skin = document.createElement("link");
+    skin.rel = "stylesheet";
+    skin.href = new URL("../gameday.css", import.meta.url).href;
+    document.head.append(skin);
+  }
+  if (on) document.documentElement.dataset.look = "gameday";
+  else delete document.documentElement.dataset.look;
+}
+
+function note(text) {
+  const el = document.createElement("div");
+  el.textContent = text;
+  el.setAttribute("role", "status");
+  Object.assign(el.style, { position: "fixed", left: "50%", top: "14px", transform: "translateX(-50%)", zIndex: "70", maxWidth: "min(560px, 92vw)", padding: "10px 14px", borderRadius: "8px", background: "rgba(10,14,22,0.94)", color: "#fff", font: "600 14px/1.35 system-ui, sans-serif", boxShadow: "0 10px 30px rgba(0,0,0,0.5)" });
+  document.body.append(el);
+  setTimeout(() => el.remove(), 7000);
+}
+
+function toClassic(reason) {
+  if (L.gameday) L.gameday.dispose();
+  L.gameday = null;
+  L.pending = false;
+  L.name = "classic";
+  L.reason = reason;
+  L.snap = true;
+  skinOn(false);
+  if (L.theme) r2d.prepareTheme(L.theme);
+}
+
+async function toGameday(strict) {
+  if (L.gameday || L.pending) return;
+  L.pending = true;
+  skinOn(true);
+  try {
+    const mod = await import("./gameday/index.js");
+    if (!L.pending) return;
+    L.gameday = mod.createGameday(L.stage, { strict });
+    L.name = "gameday";
+    L.reason = strict ? "auto" : "setting";
+    L.boost = 0;
+    L.watch.reset();
+    L.snap = true;
+  } catch (e) {
+    console.warn("Gameday could not start; using the 2D look.", e);
+    toClassic("3D could not start in this browser.");
+  }
+  L.pending = false;
+}
+
+function apply() {
+  const want = chooseLook({ setting: L.setting, ...probe(), fellAt: (L.prefs && L.prefs.lookFell) || 0 });
+  if (want.look === "gameday") toGameday(want.strict);
+  else toClassic(want.reason);
+  if (L.select) L.select.value = L.setting;
+}
+
+// Called once by main.js. prefs.look is the saved setting; ?look= overrides
+// it for one visit (gameday, classic or auto).
+export function initLook({ stage, prefs, savePrefs }) {
+  L.stage = stage;
+  L.prefs = prefs;
+  L.savePrefs = savePrefs;
+  const q = params.get("look");
+  L.setting = LOOKS[q] ? q : LOOKS[prefs.look] ? prefs.look : "auto";
+  apply();
+  if (params.has("perf")) togglePerf();
+  window.addEventListener("keydown", (ev) => {
+    if (ev.code === "Backquote" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) togglePerf();
+  });
+}
+
+// The Look control for the settings row.
+export function lookSetting() {
+  const sel = document.createElement("select");
+  sel.setAttribute("aria-label", "Look");
+  for (const [v, t] of Object.entries(LOOKS)) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = `Look: ${t}`;
+    sel.append(o);
+  }
+  sel.value = L.setting;
+  sel.addEventListener("change", () => {
+    L.setting = sel.value;
+    L.prefs.look = sel.value;
+    // Choosing 3D by hand clears an earlier automatic fall back.
+    if (sel.value !== "classic") delete L.prefs.lookFell;
+    L.savePrefs();
+    apply();
+  });
+  L.select = sel;
+  return sel;
+}
+
+export function prepareTheme(theme) {
+  L.theme = theme;
+  if (!on3d() && !L.pending) r2d.prepareTheme(theme);
+}
+
+export function cameraGoal(cam, state, aspect, replay, opts) {
+  return on3d() ? L.gameday.cameraGoal(cam, state, aspect, replay, opts) : cam2d.cameraGoal(cam, state, aspect, replay, opts);
+}
+
+export function easeCamera(cam, goal, dt, snap) {
+  const jump = snap || L.snap;
+  L.snap = false;
+  return on3d() ? L.gameday.ease(cam, goal, dt, jump) : cam2d.easeCamera(cam, goal, dt, jump);
+}
+
+export function updateBasis(cam, W, H) {
+  if (on3d()) {
+    cam.W = W;
+    cam.H = H;
+  } else cam2d.updateBasis(cam, W, H);
+}
+
+export function project(cam, x, y, z = 0) {
+  return on3d() ? L.gameday.project(x, y, z) : cam2d.project(cam, x, y, z);
+}
+
+export function unproject(cam, sx, sy) {
+  return on3d() ? L.gameday.unproject(sx, sy) : cam2d.unproject(cam, sx, sy);
+}
+
+export function render(ctx, cam, state, view, W, H, now) {
+  const dt = (now - L.lastNow) * 1000;
+  L.lastNow = now;
+  if (dt > 0 && dt < 250 && !document.hidden) {
+    L.frames.push(dt);
+    if (L.frames.length > 240) L.frames.shift();
+  }
+  if (L.pending) return;
+  if (!on3d()) return r2d.render(ctx, cam, state, view, W, H, now);
+  const base = view.quality || 0;
+  const rung = Math.min(3, base + L.boost);
+  L.gameday.render(cam, state, rung === base ? view : { ...view, quality: rung }, W, H, now);
+  if (document.hidden) return;
+  const verdict = L.watch.push(dt, rung);
+  if (verdict === "lower") L.boost = Math.min(3, L.boost + 1);
+  else if (verdict === "fall" && L.setting === "auto") {
+    // The lowest quality still can't keep up: no laggy game, go back to 2D.
+    L.prefs.lookFell = Date.now();
+    L.savePrefs();
+    toClassic("3D did not run smoothly on this device.");
+    note("Switched to the lighter 2D picture to keep the game smooth. You can change this under Menu, Settings, Look.");
+  }
+}
+
+// ---------------------------------------------------------------- readout
+
+let perf = null;
+let perfTimer = 0;
+function togglePerf() {
+  if (perf) {
+    clearInterval(perfTimer);
+    perf.remove();
+    perf = null;
+    return;
+  }
+  perf = document.createElement("pre");
+  Object.assign(perf.style, { position: "fixed", left: "8px", top: "8px", zIndex: "80", margin: "0", padding: "6px 9px", borderRadius: "6px", background: "rgba(0,0,0,0.78)", color: "#d7f7df", font: "11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", pointerEvents: "none", whiteSpace: "pre" });
+  document.body.append(perf);
+  const paint = () => {
+    const s = summarize(L.frames.slice(-120));
+    const lines = [`${L.name === "gameday" ? "Gameday 3D" : "Classic 2D"} (${L.setting}${L.reason && L.reason !== L.setting ? `: ${L.reason}` : ""})`, `${s.fps.toFixed(0)} fps   frame ${s.p50.toFixed(1)} ms, 95% ${s.p95.toFixed(1)} ms`];
+    if (on3d()) {
+      const st = L.gameday.stats();
+      lines.push(`quality ${4 - st.rung}/4   ${st.width}x${st.height}   shadows ${st.shadow || "off"}`, `${st.calls} draw calls   ${Math.round(st.triangles / 1000)}k triangles`, st.gpu || "GPU: unknown");
+    }
+    perf.textContent = lines.join("\n");
+  };
+  paint();
+  perfTimer = setInterval(paint, 500);
+}
+
+// For the bench page and tests.
+export function lookState() {
+  return { name: L.name, setting: L.setting, reason: L.reason, pending: L.pending, frames: L.frames, stats: on3d() ? L.gameday.stats() : null };
+}

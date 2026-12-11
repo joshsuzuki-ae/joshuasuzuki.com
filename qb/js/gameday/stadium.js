@@ -1,0 +1,311 @@
+import * as THREE from "./vendor/three.module.min.js";
+import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
+import { createBodies } from "./bodies.js";
+import { basePose } from "./rig.js";
+import { softDisc } from "./ball.js";
+
+// Everything around the field: the sky, the bowl with its crowd in the home
+// colors, the light banks, goalposts, pylons and the two benches. Built once;
+// recolored when the teams or the light change.
+
+// Points around a rounded rectangle centered on the field, evenly spaced,
+// with outward normals and the distance along the path.
+function bowlPath(hw, hl, rad, n) {
+  const sx = hw - rad;
+  const sy = hl - rad;
+  const arc = (Math.PI * rad) / 2;
+  const legs = [2 * sy, arc, 2 * sx, arc, 2 * sy, arc, 2 * sx, arc];
+  const per = legs.reduce((a, b) => a + b, 0);
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    let d = ((i % n) / n) * per;
+    let k = 0;
+    while (d > legs[k]) {
+      d -= legs[k];
+      k++;
+    }
+    const a = d / rad;
+    let x;
+    let y;
+    let nx;
+    let ny;
+    if (k === 0) [x, y, nx, ny] = [hw, -sy + d, 1, 0];
+    else if (k === 1) [x, y, nx, ny] = [sx + Math.cos(a) * rad, sy + Math.sin(a) * rad, Math.cos(a), Math.sin(a)];
+    else if (k === 2) [x, y, nx, ny] = [sx - d, hl, 0, 1];
+    else if (k === 3) [x, y, nx, ny] = [-sx - Math.sin(a) * rad, sy + Math.cos(a) * rad, -Math.sin(a), Math.cos(a)];
+    else if (k === 4) [x, y, nx, ny] = [-hw, sy - d, -1, 0];
+    else if (k === 5) [x, y, nx, ny] = [-sx - Math.cos(a) * rad, -sy - Math.sin(a) * rad, -Math.cos(a), -Math.sin(a)];
+    else if (k === 6) [x, y, nx, ny] = [-sx + d, -hl, 0, -1];
+    else [x, y, nx, ny] = [sx + Math.sin(a) * rad, -sy - Math.cos(a) * rad, Math.sin(a), -Math.cos(a)];
+    out.push({ x: CENTER_X + x, y: 50 + y, nx, ny, u: (i / n) * per });
+  }
+  return out;
+}
+
+function band(path, d0, h0, d1, h1, tile, vRep = 1) {
+  const pos = [];
+  const uv = [];
+  const idx = [];
+  path.forEach((p, i) => {
+    pos.push(p.x + p.nx * d0, p.y + p.ny * d0, h0, p.x + p.nx * d1, p.y + p.ny * d1, h1);
+    uv.push(p.u / tile, 0, p.u / tile, vRep);
+    if (i < path.length - 1) {
+      const b = i * 2;
+      idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Seats full of people in the home colors, a little out of focus, the way a
+// long lens leaves the crowd behind the play.
+function paintCrowd(canvas, home, away) {
+  const g = canvas.getContext("2d");
+  const S = canvas.width;
+  g.filter = "none";
+  g.fillStyle = "#23262d";
+  g.fillRect(0, 0, S, S);
+  let seed = 4242;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
+  const colors = [home.primary, home.primary, home.primary, home.secondary, home.secondary, "#f1f1ee", "#f1f1ee", "#2b2f38", "#8b6a52", "#c9a184", "#3a4252", away.primary];
+  const rows = 40;
+  const cols = 64;
+  const rh = S / rows;
+  const cw = S / cols;
+  const sharp = document.createElement("canvas");
+  sharp.width = S;
+  sharp.height = S;
+  const sg = sharp.getContext("2d");
+  sg.fillStyle = "#23262d";
+  sg.fillRect(0, 0, S, S);
+  for (let r = 0; r < rows; r++) {
+    for (let k = 0; k < cols; k++) {
+      if (k % 16 === 0 || rnd() < 0.06) continue;
+      sg.fillStyle = colors[Math.floor(rnd() * colors.length)];
+      sg.fillRect(k * cw + 1, r * rh + rh * 0.34, cw - 2, rh * 0.62);
+      sg.fillStyle = rnd() < 0.5 ? "#b98f73" : "#6f4a35";
+      sg.fillRect(k * cw + cw * 0.3, r * rh + 1, cw * 0.4, rh * 0.36);
+    }
+  }
+  g.filter = "blur(1.6px)";
+  g.drawImage(sharp, 0, 0);
+  g.filter = "none";
+}
+
+function goalpost(mat, far) {
+  const g = new THREE.Group();
+  const cyl = (r, len) => {
+    const c = new THREE.CylinderGeometry(r, r, len, 10);
+    c.rotateX(Math.PI / 2);
+    return c;
+  };
+  const add = (geo, x, y, z, rx = 0, ry = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, 0);
+    m.castShadow = true;
+    g.add(m);
+  };
+  const back = far ? 1 : -1;
+  const y = far ? 110 : -10;
+  add(cyl(0.11, 3.2), CENTER_X, y + back * 1.6, 1.6);
+  add(cyl(0.1, 1.7), CENTER_X, y + back * 0.8, 3.26, Math.PI / 2);
+  add(cyl(0.09, 6.17), CENTER_X, y, 3.33, 0, Math.PI / 2);
+  for (const s of [-1, 1]) add(cyl(0.07, 11.6), CENTER_X + s * 3.085, y, 3.33 + 5.8);
+  return g;
+}
+
+const SKY_FRAG = `varying vec3 vDir; uniform vec3 sun; uniform vec3 zenith; uniform vec3 mid; uniform vec3 horizon; uniform vec3 glow; uniform float glowAmt;
+  void main(){
+    vec3 d = normalize(vDir);
+    float h = clamp(d.z, 0.0, 1.0);
+    vec3 c = mix(horizon, mid, smoothstep(0.0, 0.22, h));
+    c = mix(c, zenith, smoothstep(0.18, 0.85, h));
+    float s = max(dot(d, sun), 0.0);
+    c += glow * glowAmt * (pow(s, 18.0) + pow(s, 400.0) * 8.0);
+    if (d.z < 0.0) c = mix(horizon * 0.8, horizon * 0.25, smoothstep(0.0, -0.2, d.z));
+    gl_FragColor = vec4(c, 1.0);
+  }`;
+
+export function createStadium({ scene, renderer, small }) {
+  const skyU = { sun: { value: new THREE.Vector3(0, 0, 1) }, zenith: { value: new THREE.Vector3() }, mid: { value: new THREE.Vector3() }, horizon: { value: new THREE.Vector3() }, glow: { value: new THREE.Vector3() }, glowAmt: { value: 0 } };
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: skyU,
+    vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
+    fragmentShader: SKY_FRAG,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(1300, 32, 20), skyMat);
+  sky.renderOrder = -10;
+  sky.position.set(CENTER_X, 50, 0);
+  sky.frustumCulled = false;
+  scene.add(sky);
+
+  // The bowl.
+  const path = bowlPath(FIELD_WIDTH / 2 + 12, 60 + 15, 20, 120);
+  const crowdCanvas = document.createElement("canvas");
+  crowdCanvas.width = 512;
+  crowdCanvas.height = 512;
+  const crowdTex = new THREE.CanvasTexture(crowdCanvas);
+  crowdTex.colorSpace = THREE.SRGBColorSpace;
+  crowdTex.wrapS = THREE.RepeatWrapping;
+  crowdTex.wrapT = THREE.RepeatWrapping;
+  crowdTex.anisotropy = 8;
+  const crowdMat = new THREE.MeshLambertMaterial({ map: crowdTex, side: THREE.DoubleSide });
+  const dark = new THREE.MeshLambertMaterial({ color: 0x1b1e25, side: THREE.DoubleSide });
+  const trim = new THREE.MeshLambertMaterial({ color: 0x333333, side: THREE.DoubleSide });
+  const ribbon = new THREE.MeshBasicMaterial({ color: 0x888888, side: THREE.DoubleSide, toneMapped: false });
+  const bowl = new THREE.Group();
+  const add = (geo, mat) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.frustumCulled = false;
+    bowl.add(m);
+  };
+  add(band(path, 0, 0, 0, 1.25, 20), dark);
+  add(band(path, 0, 1.25, 0, 1.7, 20), trim);
+  add(band(path, 0.4, 1.7, 28, 15, 14, 1.6), crowdMat);
+  add(band(path, 28, 15, 28, 16.2, 20), dark);
+  add(band(path, 28, 16.2, 28, 17, 20), ribbon);
+  add(band(path, 28, 17, 28, 18.2, 20), dark);
+  add(band(path, 26.5, 18.2, 52, 38, 14, 1.5), crowdMat);
+  add(band(path, 52, 38, 52, 41, 20), dark);
+  add(band(path, 52, 41, 45, 43, 20), dark);
+  scene.add(bowl);
+
+  // Light banks on the rim, lit for late and night games.
+  const banks = new THREE.Group();
+  const glowTex = softDisc(128, 0);
+  const coreTex = softDisc(64, 0.5);
+  const bankMats = [];
+  for (const [x, y] of [[-44, -8], [FIELD_WIDTH + 44, -8], [-44, 108], [FIELD_WIDTH + 44, 108]]) {
+    const hm = new THREE.SpriteMaterial({ map: glowTex, color: 0xcfe0ff, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    const halo = new THREE.Sprite(hm);
+    halo.position.set(x, y, 50);
+    halo.scale.set(64, 42, 1);
+    banks.add(halo);
+    bankMats.push([hm, 0.5]);
+    const cm = new THREE.SpriteMaterial({ map: coreTex, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    bankMats.push([cm, 1]);
+    // Three rows of lamps, square to the middle of the field.
+    const dl = Math.hypot(CENTER_X - x, 50 - y);
+    const tx = -(50 - y) / dl;
+    const ty = (CENTER_X - x) / dl;
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 7; c++) {
+        const s = new THREE.Sprite(cm);
+        const along = (c - 3) * 2.4;
+        s.position.set(x + tx * along, y + ty * along, 46 + r * 2.8);
+        s.scale.set(3, 3, 1);
+        banks.add(s);
+      }
+  }
+  scene.add(banks);
+
+  const postMat = new THREE.MeshStandardMaterial({ color: 0xf2c200, roughness: 0.4, metalness: 0.2 });
+  const farPost = goalpost(postMat, true);
+  const nearPost = goalpost(postMat, false);
+  scene.add(farPost, nearPost);
+  const pylonGeo = new THREE.BoxGeometry(0.14, 0.14, 0.5);
+  const pylonMat = new THREE.MeshStandardMaterial({ color: 0xff6a13, roughness: 0.6 });
+  for (const y of [0, 100, -10, 110])
+    for (const x of [0, FIELD_WIDTH]) {
+      const m = new THREE.Mesh(pylonGeo, pylonMat);
+      m.position.set(x + (x ? 0.07 : -0.07), y, 0.25);
+      m.castShadow = true;
+      scene.add(m);
+    }
+
+  // The benches: both teams standing along their sidelines.
+  const part = (o) => new THREE.MeshStandardMaterial(o);
+  const bench = small
+    ? null
+    : createBodies({ capacity: 28, numbers: false, shadows: true, materials: { body: part({ vertexColors: true, roughness: 0.8 }), helmet: part({ roughness: 0.25, side: THREE.DoubleSide }), stripe: part({ roughness: 0.3 }), mask: part({ roughness: 0.5, metalness: 0.3 }), skin: part({ roughness: 0.6 }), shoe: part({ roughness: 0.5 }) } });
+  if (bench) scene.add(bench.group);
+
+  let teamKey = "";
+  let atmKey = "";
+  const envScene = new THREE.Scene();
+  const envSky = new THREE.Mesh(sky.geometry, skyMat);
+  envScene.add(envSky);
+  const envLamps = new THREE.Group();
+  for (const [x, y, z] of [[-60, -40, 50], [110, -40, 50], [-60, 140, 50], [110, 140, 50]]) {
+    const l = new THREE.Mesh(new THREE.SphereGeometry(16, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    l.position.set(x, y, z);
+    envLamps.add(l);
+  }
+  envScene.add(envLamps);
+  let envTex = null;
+
+  return {
+    // theme: the game's theme (teams, home or road); atm: from atmosphere.js.
+    setTheme(theme, atm) {
+      const tk = `${theme.homeKey}|${theme.awayKey}|${theme.road}`;
+      if (tk !== teamKey) {
+        teamKey = tk;
+        paintCrowd(crowdCanvas, theme.home, theme.away);
+        crowdTex.needsUpdate = true;
+        trim.color.set(theme.home.primary);
+        ribbon.color.set(theme.home.secondary).multiplyScalar(0.9);
+        if (bench) {
+          const list = [];
+          let seed = 77;
+          const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
+          const homeUni = theme.road ? theme.defense : theme.offense;
+          const awayUni = theme.road ? theme.offense : theme.defense;
+          for (const side of [-1, 1]) {
+            for (let i = 0; i < 14; i++) {
+              const x = side < 0 ? -5.2 - rnd() * 3.2 : FIELD_WIDTH + 5.2 + rnd() * 3.2;
+              const y = 28 + i * 3.4 + rnd() * 1.6;
+              const facing = (side < 0 ? 0 : Math.PI) + (rnd() - 0.5) * 0.9;
+              const pos = ["WR", "OL", "LB", "CB", "QB", "DL", "RB"][Math.floor(rnd() * 7)];
+              const pose = basePose();
+              pose.pitch = 0.04;
+              pose.headYaw = (rnd() - 0.5) * 0.8;
+              pose.feet = [[0.02, -0.15, 0.085], [-0.02, 0.15, 0.085]];
+              if (rnd() < 0.5) pose.hands = [[0.05, -0.2, 1.06], [0.05, 0.2, 1.06]];
+              list.push({ p: { id: `bench${side}${i}`, side: side < 0 ? "O" : "D", pos, x, y, vx: 0, vy: 0, facing, num: 0, down: 0 }, uni: side < 0 ? homeUni : awayUni, pose });
+            }
+          }
+          bench.update(list, 1);
+        }
+      }
+      if (atm.key !== atmKey) {
+        atmKey = atm.key;
+        skyU.sun.value.set(...atm.sun.dir).normalize();
+        skyU.zenith.value.set(...atm.sky.zenith);
+        skyU.mid.value.set(...atm.sky.mid);
+        skyU.horizon.value.set(...atm.sky.horizon);
+        skyU.glow.value.set(...atm.sky.glow);
+        skyU.glowAmt.value = atm.sky.glowAmt;
+        crowdMat.color.setScalar(atm.crowd);
+        for (const [m, o] of bankMats) m.opacity = o * atm.banks;
+        banks.visible = atm.banks > 0.02;
+        // The same sky lights the scene softly and shows in the helmets; at
+        // night the banks do.
+        envLamps.visible = atm.banks > 0.8;
+        const pm = new THREE.PMREMGenerator(renderer);
+        const next = pm.fromScene(envScene, 0.03).texture;
+        pm.dispose();
+        if (envTex) envTex.dispose();
+        envTex = next;
+        scene.environment = envTex;
+        scene.environmentIntensity = atm.env;
+      }
+    },
+    // From behind an end zone the near uprights would stand in the shot.
+    update(camY) {
+      nearPost.visible = camY > -6;
+      farPost.visible = camY < 106;
+    },
+    setDetail(level) {
+      if (bench) bench.group.visible = level < 2;
+    },
+  };
+}

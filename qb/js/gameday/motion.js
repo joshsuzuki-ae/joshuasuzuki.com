@@ -1,0 +1,406 @@
+import { DIM, hashId, basePose } from "./rig.js";
+
+// How the players move. Each frame every player gets a target pose from what
+// the simulation says he is doing (his stance, his stride, a throw, a catch,
+// a block, a tackle), and the pose he is actually drawn in eases toward it,
+// so a stance flows into a start and a stride into a cut instead of snapping.
+//
+// Strides are driven by distance covered, so a paused or slowed replay
+// freezes or slows mid-stride and nobody skates.
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const smooth = (t) => t * t * (3 - 2 * t);
+const NUM = ["pelvisF", "pelvisZ", "pitch", "roll", "twist", "headPitch", "headYaw", "fall"];
+const A = DIM.ankleZ;
+
+function angleDiff(a, b) {
+  let d = (a - b) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+// A point in the world as [forward, right] in a player's body space.
+function toBody(p, x, y) {
+  const dx = x - p.x;
+  const dy = y - p.y;
+  const c = Math.cos(p.facing);
+  const s = Math.sin(p.facing);
+  return [dx * c + dy * s, dx * s - dy * c];
+}
+
+// Both hands reaching toward a point (body space), no farther than `reach`
+// from the chest.
+function reachFor(o, f, r, z, reach, spread = 0.09) {
+  const cz = o.pelvisZ + Math.cos(o.pitch) * DIM.torso;
+  const cf = o.pelvisF + Math.sin(o.pitch) * DIM.torso;
+  let df = f - cf;
+  let dr = r;
+  let dz = z - cz;
+  const d = Math.hypot(df, dr, dz) || 1;
+  const k = Math.min(1, reach / d);
+  df *= k;
+  dr *= k;
+  dz *= k;
+  o.hands = [[cf + df, dr - spread, cz + dz], [cf + df, dr + spread, cz + dz]];
+}
+
+function stance(o, p, state, huddle, isQb, seed) {
+  if (huddle && p.side === "O") {
+    if (isQb) {
+      // Facing his huddle, leaning in to give them the call.
+      o.kind = "huddleQb";
+      o.pelvisZ = 0.95;
+      o.pitch = 0.34;
+      o.feet = [[0.02, -0.17, A], [-0.02, 0.17, A]];
+      o.hands = [[0.3, -0.12, 0.98], [0.3, 0.12, 0.98]];
+      o.grip = "both";
+    } else {
+      // Bent at the waist, hands on the knees.
+      o.kind = "huddle";
+      o.pelvisF = -0.14;
+      o.pelvisZ = 0.9;
+      o.pitch = 0.78;
+      o.headPitch = -0.5;
+      o.feet = [[0, -0.2, A], [0, 0.2, A]];
+      o.hands = [[0.16, -0.2, 0.58], [0.16, 0.2, 0.58]];
+    }
+    return;
+  }
+  if (huddle) {
+    // The defense waits on the call: standing tall, hands on hips.
+    o.kind = "wait";
+    o.pitch = 0.05;
+    o.feet = [[0.02, -0.16, A], [-0.02, 0.16, A]];
+    o.hands = [[0.05, -0.2, 1.06], [0.05, 0.2, 1.06]];
+    return;
+  }
+  const uc = isQb && p.y > state.los - 2.2;
+  const onLine = p.pos === "OL" || p.pos === "DL" || (p.pos === "EDGE" && Math.abs(p.y - state.los) < 1.6);
+  if (onLine) {
+    // Three-point stance: flat back, one hand down, eyes up.
+    o.kind = "three";
+    o.pelvisF = -0.3;
+    o.pelvisZ = 0.72;
+    o.pitch = 1.22;
+    o.headPitch = -0.95;
+    const s = seed % 2 ? 1 : -1;
+    o.feet = [[-0.34 - (s < 0 ? 0.12 : 0), -0.24, A], [-0.34 - (s > 0 ? 0.12 : 0), 0.24, A]];
+    const down = [0.36, s * 0.14, 0.05];
+    const rest = [-0.02, -s * 0.27, 0.56];
+    o.hands = s > 0 ? [rest, down] : [down, rest];
+    if (p.label === "C") o.hands = [[0.4, -0.05, 0.1], [0.4, 0.05, 0.1]];
+  } else if (isQb && uc) {
+    o.kind = "qbUnder";
+    o.pelvisF = -0.12;
+    o.pelvisZ = 0.86;
+    o.pitch = 0.52;
+    o.headPitch = -0.4;
+    o.feet = [[0, -0.2, A], [0, 0.2, A]];
+    o.hands = [[0.42, -0.03, 0.74], [0.42, 0.04, 0.72]];
+    o.grip = "both";
+  } else if (isQb) {
+    o.kind = "qbGun";
+    o.pelvisZ = 0.93;
+    o.pitch = 0.2;
+    o.feet = [[0.04, -0.2, A], [-0.04, 0.2, A]];
+    o.hands = [[0.34, -0.09, 1.08], [0.34, 0.09, 1.08]];
+    o.grip = "both";
+  } else if (p.pos === "RB" || p.pos === "FB") {
+    o.kind = "rb";
+    o.pelvisF = -0.1;
+    o.pelvisZ = 0.86;
+    o.pitch = 0.55;
+    o.headPitch = -0.4;
+    o.feet = [[0, -0.2, A], [0, 0.2, A]];
+    o.hands = [[0.18, -0.19, 0.62], [0.18, 0.19, 0.62]];
+  } else if (p.side === "O") {
+    // Receiver's two-point stance: staggered feet, weight forward.
+    o.kind = "wr";
+    const s = p.x < state.ballX ? 1 : -1;
+    o.pelvisF = -0.02;
+    o.pelvisZ = 0.92;
+    o.pitch = 0.42;
+    o.headPitch = -0.3;
+    o.feet = [[s > 0 ? -0.26 : 0.22, -0.12, A], [s > 0 ? 0.22 : -0.26, 0.12, A]];
+    o.hands = [[0.2, -0.2, 0.86], [0.2, 0.2, 0.86]];
+  } else if (p.pos === "LB" || p.pos === "EDGE") {
+    o.kind = "lb";
+    o.pelvisF = -0.08;
+    o.pelvisZ = 0.88;
+    o.pitch = 0.46;
+    o.headPitch = -0.35;
+    o.feet = [[0, -0.22, A], [0, 0.22, A]];
+    o.hands = [[0.26, -0.2, 0.9], [0.26, 0.2, 0.9]];
+  } else {
+    // Defensive back: knees bent, arms loose in front.
+    o.kind = "db";
+    const s = seed % 2 ? 1 : -1;
+    o.pelvisF = -0.05;
+    o.pelvisZ = 0.9;
+    o.pitch = 0.38;
+    o.headPitch = -0.28;
+    o.feet = [[s * 0.1, -0.17, A], [-s * 0.1, 0.17, A]];
+    o.hands = [[0.2, -0.2, 0.9], [0.2, 0.2, 0.9]];
+  }
+}
+
+// Legs and arms for a player on the move: a run going forward, short low
+// steps going backward, a shuffle going sideways.
+function stride(o, r, speed) {
+  const sF = r.sF;
+  const sR = r.sR;
+  const amp = speed > 0.25 ? clamp(0.08 + speed * 0.042, 0, 0.5) : 0;
+  const n = amp / 0.5;
+  const back = sF < -0.35;
+  const side = !back && Math.abs(sR) > 0.8;
+  const low = back || side;
+  const ph = r.ph;
+  o.kind = amp > 0.03 ? (back ? "backpedal" : side ? "shuffle" : "run") : "stand";
+  o.pelvisF = -0.03;
+  o.pelvisZ = 0.99 - 0.13 * n - (low ? 0.07 : 0) + 0.022 * n * Math.cos(ph * 2);
+  o.pitch = back ? 0.26 : side ? 0.24 : 0.09 + 0.3 * n * Math.max(0.3, sF);
+  // Bank into the turn, shoulders working against the hips.
+  o.roll = clamp(r.turn * speed * 0.011, -0.3, 0.3);
+  o.twist = low ? 0 : 0.2 * n * Math.sin(ph);
+  for (let i = 0; i < 2; i++) {
+    const s = i ? 1 : -1;
+    const phs = ph + (i ? Math.PI : 0);
+    const swing = Math.sin(phs);
+    const up = Math.max(0, Math.cos(phs));
+    // The recovering foot lifts and the knee drives through; backward and
+    // sideways the feet stay close to the turf.
+    const lift = low ? up * 0.07 * Math.min(1, n * 3) : Math.pow(up, 0.8) * (0.06 + 0.42 * n) * Math.min(1, n * 3);
+    const f = sF * swing * amp * (back ? 0.75 : 1.15) - (!low ? lift * 0.22 : 0);
+    const w = side ? 0.2 : 0.12 - 0.03 * n;
+    const rr = s * w + sR * swing * amp * (side ? 0.55 : 1.0);
+    o.feet[i] = [f, side ? s * Math.max(0.07, Math.abs(rr)) : rr, A + lift];
+    const u = -swing * Math.min(1, 0.25 + n);
+    if (back) o.hands[i] = [0.16 + 0.07 * u, s * 0.24, 1.1 + 0.05 * u];
+    else if (side) o.hands[i] = [0.24, s * 0.3, 1.02];
+    // Elbows near ninety degrees, hands pumping cheek to hip.
+    else o.hands[i] = [0.1 + 0.3 * u, s * (0.27 - 0.07 * Math.max(0, u)), 1.02 + 0.2 * Math.min(1, n * 1.6) + 0.24 * u * Math.min(1, n * 1.6)];
+  }
+  if (amp < 0.04) {
+    // Standing between plays, or set and waiting.
+    o.pelvisZ = 0.96;
+    o.pitch = 0.16;
+    o.feet = [[0.05, -0.17, A], [-0.05, 0.17, A]];
+    o.hands = [[0.12, -0.24, 0.96], [0.12, 0.24, 0.96]];
+  }
+  return n;
+}
+
+function target(p, ctx, r, now) {
+  const { state, huddle } = ctx;
+  const phase = state.phase;
+  const presnap = phase === "presnap";
+  const isQb = p === state.qb;
+  const seed = hashId(p.id);
+  const ball = state.ball;
+  const o = basePose();
+  o.rate = 10;
+  o.limbRate = 14;
+
+  // On the ground: cut blocks, broken tackles, and the end of the play.
+  const going = ctx.fallers && ctx.fallers.has(p.id);
+  if (p.down > 0 || going) {
+    const k = p.down > 0 ? 1 : smooth(clamp((ctx.deadFor - 0.02) * 2.9, 0, 1));
+    const sacked = going && isQb && state.result && state.result.kind === "sack";
+    const hitter = going && p.side !== (state.carrier ? state.byId[state.carrier].side : "O") && !sacked;
+    o.kind = "down";
+    o.fall = (sacked ? -1 : 1) * 1.47 * k;
+    o.pelvisZ = 0.97;
+    o.pitch = sacked ? -0.1 : 0.2 + 0.25 * k;
+    o.feet = [[-0.08, -0.15, A], [-0.14, 0.15, A]];
+    // The tackler wraps him up; the man going down gets his hands out.
+    o.hands = hitter ? [[0.5, -0.1, 1.02], [0.5, 0.1, 1.02]] : sacked ? [[0.2, -0.34, 1.3], [0.2, 0.34, 1.3]] : [[0.42, -0.2, 1.38 - 0.5 * k], [0.36, 0.14, 1.2]];
+    o.rate = 30;
+    o.limbRate = 24;
+    return o;
+  }
+
+  if (presnap && r.sp < 0.6) {
+    stance(o, p, state, huddle, isQb, seed);
+    // Alive at the line: breathing, and the quarterback's helmet follows his eyes.
+    o.pelvisZ += 0.006 * Math.sin(now * 1.4 + (seed % 9));
+    if (isQb && state.qbEyes && !huddle) o.headYaw = clamp(-angleDiff(state.qbEyes.angle, p.facing), -1.1, 1.1);
+    o.rate = 7;
+    o.limbRate = 8;
+    return o;
+  }
+
+  const speed = phase === "dead" && !ctx.replay ? r.sp * Math.max(0, 1 - (ctx.deadFor || 0) * 2.2) : r.sp;
+  const n = stride(o, r, speed);
+  o.rate = 12;
+  o.limbRate = n > 0.06 ? 34 : 12;
+  if (presnap) return o;
+
+  const ti = state.throwInfo;
+  const since = ti && isQb ? state.t - ti.t : 99;
+  const holding = isQb && !state.carrier && ball.state === "held";
+  const carrying = state.carrier === p.id || holding;
+
+  if (isQb && since >= 0 && since < 0.5 && (ball.state === "air" || ball.state === "dead")) {
+    // The throw: the arm comes through, the chest finishes at the target,
+    // the hand finishes across the body and the back foot follows.
+    const k = clamp(since / 0.09, 0, 1);
+    const f = smooth(clamp((since - 0.09) / 0.36, 0, 1));
+    o.kind = "throw";
+    o.pelvisZ = 0.97;
+    o.pitch = 0.08 + 0.14 * k + 0.2 * f;
+    o.twist = -0.75 + 1.35 * k + 0.3 * f;
+    o.roll = 0;
+    o.feet = [[0.34, -0.13, A], [-0.3 + 0.36 * f, 0.15, A + 0.09 * Math.sin(Math.PI * f)]];
+    const hand = since < 0.09 ? [-0.12 + k * 0.62, 0.26 - k * 0.04, 1.74 + k * 0.26] : [0.5 - f * 0.08, 0.22 - f * 0.52, 2.0 - f * 1.05];
+    o.hands = [[0.18, -0.2, 1.15], hand];
+    o.rate = 45;
+    o.limbRate = 60;
+  } else if (holding && state.throwQueue && !state.qbRunner) {
+    // Loaded: ball back by the ear, front shoulder to the target.
+    o.kind = "load";
+    o.pelvisZ = 0.96;
+    o.pitch = 0.08;
+    o.twist = -0.75;
+    o.roll = 0;
+    o.feet = [[0.22, -0.14, A], [-0.2, 0.16, A]];
+    o.hands = [[0.28, -0.1, 1.3], [-0.12, 0.26, 1.74]];
+    o.rate = 24;
+    o.limbRate = 26;
+  } else if (holding && !state.qbRunner && speed < 4.5) {
+    // In the pocket: ball high in both hands, shoulders turned to throw,
+    // feet alive under him.
+    o.kind = "pocket";
+    o.pitch = Math.max(0.1, o.pitch * 0.6);
+    o.twist = -0.4;
+    o.hands = [[0.18, -0.03, 1.36], [0.14, 0.1, 1.42]];
+    o.grip = "both";
+    if (n < 0.08) {
+      o.feet = [[0.16, -0.15, A], [-0.14, 0.17, A]];
+      o.pelvisZ = 0.95 + 0.012 * Math.sin(now * 9);
+    }
+  } else if (carrying) {
+    // Ball tucked high and tight; the other arm keeps pumping.
+    o.kind = "carry";
+    o.hands[1] = [0.16, 0.19, 1.16];
+  } else if (ball.state === "air" && ti && !ti.throwaway && ball.T) {
+    const tta = ball.T - (state.t - ball.releaseT);
+    const [bf, br] = toBody(p, ball.x, ball.y);
+    const bd = Math.hypot(bf, br);
+    if (ti.targetId === p.id && tta < 0.5 && bd < 9) {
+      // The catch: eyes to the ball, hands to it, off the ground for a high one.
+      const k = smooth(clamp(1 - (tta - 0.04) / 0.42, 0, 1));
+      const bz = clamp(ball.z || 1.5, 0.5, 2.9);
+      const jump = clamp(bz - 2.05, 0, 0.4) * k;
+      const run = o.hands;
+      o.kind = "catch";
+      o.pelvisZ += jump;
+      o.feet[0][2] += jump;
+      o.feet[1][2] += jump;
+      o.pitch *= 1 - 0.5 * k;
+      reachFor(o, Math.max(0.08, bf), br, bz + 0.02, 0.6);
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 3; j++) o.hands[i][j] = run[i][j] + (o.hands[i][j] - run[i][j]) * k;
+      o.headYaw = clamp(Math.atan2(br, Math.max(0.15, bf)), -1.2, 1.2) * k;
+      o.headPitch = -0.25 * k;
+      o.limbRate = 40;
+    } else if (p.side === "D" && tta < 0.3 && bd < 1.9 && !p.rush) {
+      // A defender at the catch point gets a hand up.
+      const k = smooth(clamp(1 - tta / 0.3, 0, 1));
+      const bz = clamp(ball.z || 1.5, 0.8, 2.6);
+      o.hands[1] = [o.hands[1][0] + (Math.max(0.1, bf) * 0.55 - o.hands[1][0]) * k, o.hands[1][1] + (br * 0.5 + 0.1 - o.hands[1][1]) * k, o.hands[1][2] + (bz - o.hands[1][2]) * k];
+      o.headPitch = -0.2 * k;
+    }
+  }
+
+  const playOn = phase === "live" || phase === "air";
+  if (o.kind === "run" || o.kind === "stand" || o.kind === "backpedal" || o.kind === "shuffle") {
+    if (playOn && (p.status === "blocking" || p.pos === "OL")) {
+      // Pass set: wide base, hips down, hands inside on the man he has.
+      o.kind = "block";
+      o.pelvisF = -0.1;
+      o.pelvisZ = Math.min(o.pelvisZ, 0.85);
+      o.pitch = 0.34;
+      o.headPitch = -0.2;
+      o.twist = 0;
+      if (n < 0.1) o.feet = [[0.12, -0.24, A], [-0.16, 0.24, A]];
+      const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
+      const [mf, mr] = man ? toBody(p, man.x, man.y) : [9, 0];
+      if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
+        const drive = 0.03 * Math.sin(now * 7 + (seed % 5));
+        o.pitch = 0.42 + drive;
+        reachFor(o, mf, mr, 1.26, 0.5 + drive, 0.13);
+      } else o.hands = [[0.42, -0.14, 1.18], [0.42, 0.14, 1.18]];
+    } else if (playOn && p.rush) {
+      // The rush: low and forward, hands on the blocker, then reaching for
+      // the quarterback.
+      o.kind = "rush";
+      o.pelvisZ = Math.min(o.pelvisZ, 0.88);
+      o.pitch = Math.max(o.pitch, 0.5);
+      o.headPitch = -0.3;
+      const man = p.rush.blockerId ? state.byId[p.rush.blockerId] : null;
+      const [mf, mr] = man ? toBody(p, man.x, man.y) : [9, 0];
+      const [qf, qr] = toBody(p, state.qb.x, state.qb.y);
+      if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) reachFor(o, mf, mr, 1.24, 0.5, 0.13);
+      else if (Math.hypot(qf, qr) < 3 && qf > 0) reachFor(o, qf, qr, 1.5, 0.58, 0.2);
+      else o.hands = [[0.46, -0.16, 1.2], [0.44, 0.18, 1.3]];
+    }
+  }
+  return o;
+}
+
+export function createMotion() {
+  const recs = new WeakMap();
+  return {
+    // The pose to draw this frame. ctx: { state, huddle, fallers, deadFor,
+    // replay, snap }. `snap` skips the easing (a cut to a new shot).
+    pose(p, ctx, now) {
+      let r = recs.get(p);
+      const sp = Math.hypot(p.vx || 0, p.vy || 0);
+      if (!r) {
+        r = { t: now, x: p.x, y: p.y, facing: p.facing, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null };
+        recs.set(p, r);
+      }
+      const dt = clamp(now - r.t, 0, 0.1);
+      const moved = Math.hypot(p.x - r.x, p.y - r.y);
+      const jump = moved > 1.5;
+      const e = (rate) => 1 - Math.exp(-dt * rate);
+      r.sp += (sp - r.sp) * (jump ? 1 : e(14));
+      if (sp > 0.3) {
+        const c = Math.cos(p.facing);
+        const s = Math.sin(p.facing);
+        const f = (p.vx * c + p.vy * s) / sp;
+        const rt = (p.vx * s - p.vy * c) / sp;
+        r.sF += (f - r.sF) * (jump ? 1 : e(12));
+        r.sR += (rt - r.sR) * (jump ? 1 : e(12));
+      }
+      if (dt > 0) {
+        const w = clamp(angleDiff(p.facing, r.facing) / dt, -8, 8);
+        r.turn += (-w - r.turn) * e(8);
+      }
+      // One full cycle (two steps) covers more ground the faster he goes.
+      if (!jump) r.ph += (moved / ((r.sF < -0.35 ? 0.72 : 1) * (1.0 + 0.38 * r.sp))) * Math.PI * 2;
+      r.t = now;
+      r.x = p.x;
+      r.y = p.y;
+      r.facing = p.facing;
+
+      const T = target(p, ctx, r, now);
+      const c = r.cur;
+      if (!c || ctx.snap || jump) {
+        r.cur = T;
+        return T;
+      }
+      const a = e(T.rate);
+      const b = e(T.limbRate);
+      for (const k of NUM) c[k] += (T[k] - c[k]) * a;
+      for (let i = 0; i < 2; i++)
+        for (let j = 0; j < 3; j++) {
+          c.feet[i][j] += (T.feet[i][j] - c.feet[i][j]) * b;
+          c.hands[i][j] += (T.hands[i][j] - c.hands[i][j]) * b;
+        }
+      c.kind = T.kind;
+      c.grip = T.grip;
+      return c;
+    },
+  };
+}

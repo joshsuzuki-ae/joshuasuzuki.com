@@ -1,0 +1,491 @@
+import * as THREE from "./vendor/three.module.min.js";
+import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
+import { predictRoute } from "../sim/engine.js";
+import { seen, memoryFade } from "../sim/vision.js";
+import { READ_COLORS } from "../render/renderer.js";
+import { TEX, PALETTES, paintField, paintNumberSheet } from "./field-paint.js";
+import { createBodies } from "./bodies.js";
+import { createMotion } from "./motion.js";
+import { createBall } from "./ball.js";
+import { createTurfArt, clipDepth } from "./turf-art.js";
+import { createStadium } from "./stadium.js";
+import { atmosphereFor } from "./atmosphere.js";
+
+// The Gameday scene: the field, the stadium, the 22, the ball and the art on
+// the turf, lit for the kickoff and the weather. It knows nothing about where
+// the camera is; rigs.js aims a camera and index.js draws the scene through
+// it. A first-person camera would be one more rig.
+
+THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+
+const GHOST_UNI = { jersey: "#9fb0c8", pants: "#9fb0c8", socks: "#9fb0c8", helmet: "#9fb0c8", stripe: "#9fb0c8", mask: "#9fb0c8", skin: "#9fb0c8", shoe: "#9fb0c8", glove: "#9fb0c8" };
+export const readColor = (n) => READ_COLORS[(n - 1) % READ_COLORS.length] || "#888";
+
+// Quality rungs, best first: share of the device's pixels each way, shadow
+// map size (0 = flat discs under the players instead), the second shadow at
+// night, the benches.
+export const RUNGS = [
+  { scale: 1, shadow: 2048, second: true, benches: true },
+  { scale: 0.8, shadow: 2048, second: true, benches: true },
+  { scale: 0.66, shadow: 1024, second: false, benches: false },
+  { scale: 0.5, shadow: 0, second: false, benches: false },
+];
+
+// Outside the quarterback's eyes everything loses its color and light. The
+// same term goes into every material that fogs (turf, players, ball), along
+// with the pool of light a night game is played in.
+function visionUniforms() {
+  return {
+    uVis: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uVisCone: { value: new THREE.Vector2(0.3, 0.8) },
+    uVisTint: { value: new THREE.Color(0.02, 0.03, 0.05) },
+    uVisAmt: { value: new THREE.Vector2(0.5, 0.9) },
+    uPool: { value: new THREE.Vector4(0, 0, 60, 0) },
+  };
+}
+
+function patchVision(material, U) {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, U);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vQbW;")
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+        vec4 qbW = vec4( transformed, 1.0 );
+        #ifdef USE_INSTANCING
+          qbW = instanceMatrix * qbW;
+        #endif
+        vQbW = ( modelMatrix * qbW ).xyz;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vQbW;
+        uniform vec4 uVis;
+        uniform vec2 uVisCone;
+        uniform vec3 uVisTint;
+        uniform vec2 uVisAmt;
+        uniform vec4 uPool;`
+      )
+      .replace(
+        "#include <tonemapping_fragment>",
+        `{
+          float pool = 1.0 - uPool.w * smoothstep( uPool.z * 0.5, uPool.z, length( ( vQbW.xy - uPool.xy ) * vec2( 1.0, vQbW.y > uPool.y ? 0.95 : 0.7 ) ) );
+          gl_FragColor.rgb *= pool;
+          if ( uVis.w > 0.5 ) {
+            vec2 d = vQbW.xy - uVis.xy;
+            float feel = 1.0 - smoothstep( 4.5, 6.5, length( d ) );
+            float a = abs( atan( d.y, d.x ) - uVis.z );
+            a = min( a, 6.2831853 - a );
+            float s = max( feel, 1.0 - smoothstep( uVisCone.x, uVisCone.y, a ) );
+            float g = dot( gl_FragColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
+            vec3 fogged = mix( mix( gl_FragColor.rgb, vec3( g ), uVisAmt.y ), uVisTint, uVisAmt.x );
+            gl_FragColor.rgb = mix( fogged, gl_FragColor.rgb, s );
+          }
+        }
+        #include <tonemapping_fragment>`
+      );
+  };
+  material.customProgramCacheKey = () => "qbvis";
+  return material;
+}
+
+function whoFalls(state) {
+  const r = state.result;
+  const out = new Set();
+  if (!r || r.oob || (r.kind !== "sack" && r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run")) return out;
+  const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+  if (!c || c.y >= 100) return out;
+  out.add(c.id);
+  let best = null;
+  let bd = 1.6;
+  for (const d of c.side === "O" ? state.defense : state.offense) {
+    const dd = Math.hypot(d.x - c.x, d.y - c.y);
+    if (dd < bd) {
+      bd = dd;
+      best = d;
+    }
+  }
+  if (r.by && state.byId[r.by]) out.add(r.by);
+  else if (best) out.add(best.id);
+  return out;
+}
+
+// opts: { canvas, antialias, small }
+export function createScene({ canvas, antialias = true, small = false, strict = false }) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: strict });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  const scene = new THREE.Scene();
+  const U = visionUniforms();
+  const std = (o) => patchVision(new THREE.MeshStandardMaterial(o), U);
+
+  // The field.
+  const fieldCanvas = document.createElement("canvas");
+  const texH = small ? 3072 : 4096;
+  fieldCanvas.height = texH;
+  fieldCanvas.width = Math.round((texH * (TEX.x1 - TEX.x0)) / (TEX.y1 - TEX.y0) / 64) * 64;
+  const fieldTex = new THREE.CanvasTexture(fieldCanvas);
+  fieldTex.colorSpace = THREE.SRGBColorSpace;
+  fieldTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const fieldMat = std({ map: fieldTex, roughness: 0.94, metalness: 0 });
+  const field = new THREE.Mesh(new THREE.PlaneGeometry(TEX.x1 - TEX.x0, TEX.y1 - TEX.y0), fieldMat);
+  field.position.set((TEX.x0 + TEX.x1) / 2, (TEX.y0 + TEX.y1) / 2, 0);
+  field.receiveShadow = true;
+  scene.add(field);
+  let fieldKey = "";
+
+  // Scrimmage and the line to gain, laid on the turf like the TV lines.
+  const lineGeo = new THREE.PlaneGeometry(1, 1);
+  const mkLine = (color, opacity) => {
+    const m = new THREE.Mesh(lineGeo, patchVision(new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, toneMapped: false, fog: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), U));
+    m.renderOrder = 2;
+    scene.add(m);
+    return m;
+  };
+  const losLine = mkLine("#2f6fe0", 0.8);
+  const gainLine = mkLine("#ffd400", 0.85);
+
+  // The players.
+  const numCanvas = document.createElement("canvas");
+  numCanvas.width = 1280;
+  numCanvas.height = 640;
+  const numTex = new THREE.CanvasTexture(numCanvas);
+  numTex.colorSpace = THREE.SRGBColorSpace;
+  numTex.anisotropy = 4;
+  let numKey = "";
+  const bodies = createBodies({
+    capacity: 22,
+    numbers: true,
+    shadows: true,
+    materials: {
+      body: std({ vertexColors: true, roughness: 0.78, metalness: 0 }),
+      helmet: std({ roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide, envMapIntensity: 1.3 }),
+      stripe: std({ roughness: 0.3, metalness: 0 }),
+      mask: std({ roughness: 0.45, metalness: 0.3 }),
+      skin: std({ roughness: 0.6, metalness: 0 }),
+      shoe: std({ roughness: 0.5, metalness: 0 }),
+      number: std({ map: numTex, transparent: true, alphaTest: 0.35, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 }),
+    },
+  });
+  scene.add(bodies.group);
+  const ghostHelmet = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.3, side: THREE.DoubleSide });
+  const ghosts = createBodies({ capacity: 11, ghost: true, shadows: false, materials: { body: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: true }), helmet: ghostHelmet, skin: ghostHelmet, shoe: ghostHelmet } });
+  ghosts.group.renderOrder = 4;
+  scene.add(ghosts.group);
+  const motion = createMotion();
+
+  const ball = createBall(std);
+  scene.add(ball.group);
+  const art = createTurfArt();
+  scene.add(art.mesh);
+
+  // Light: the sun or the first bank (with shadows), a second bank and a rim
+  // for night games, and the sky.
+  const mkLight = () => {
+    const l = new THREE.DirectionalLight(0xffffff, 0);
+    l.shadow.camera.near = 10;
+    l.shadow.camera.far = 260;
+    Object.assign(l.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34 });
+    l.shadow.bias = -0.0006;
+    l.shadow.normalBias = 0.03;
+    l.shadow.radius = 3;
+    scene.add(l, l.target);
+    return l;
+  };
+  const key = mkLight();
+  const second = mkLight();
+  const rim = mkLight();
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x446644, 1);
+  scene.add(hemi);
+  const dirs = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)];
+  scene.fog = new THREE.Fog(0xffffff, 170, 900);
+
+  const stadium = createStadium({ scene, renderer, small });
+  let atm = null;
+  let rung = RUNGS[0];
+  let rungIndex = -1;
+  let W = 1;
+  let H = 1;
+  let dpr = 1;
+  const falls = new WeakMap();
+
+  function applyLights() {
+    if (!atm) return;
+    const shadows = rung.shadow > 0;
+    if (renderer.shadowMap.enabled !== shadows) {
+      renderer.shadowMap.enabled = shadows;
+      scene.traverse((o) => {
+        if (o.material) o.material.needsUpdate = true;
+      });
+    }
+    const set = (l, cfg, cast) => {
+      l.visible = !!cfg;
+      if (!cfg) return;
+      l.color.set(cfg.color);
+      l.intensity = cfg.intensity;
+      if (l.castShadow !== cast) l.castShadow = cast;
+      if (cast && l.shadow.mapSize.x !== rung.shadow) {
+        l.shadow.mapSize.set(rung.shadow, rung.shadow);
+        if (l.shadow.map) {
+          l.shadow.map.dispose();
+          l.shadow.map = null;
+        }
+      }
+    };
+    set(key, atm.sun, shadows);
+    set(second, atm.second, shadows && rung.second && !!atm.second);
+    set(rim, atm.rim, false);
+    dirs[0].set(...atm.sun.dir).normalize();
+    if (atm.second) dirs[1].set(...atm.second.dir).normalize();
+    if (atm.rim) dirs[2].set(...atm.rim.dir).normalize();
+  }
+
+  function setTheme(theme) {
+    const next = atmosphereFor(theme);
+    if (!atm || next.key !== atm.key) {
+      atm = next;
+      hemi.color.set(atm.hemi.sky);
+      hemi.groundColor.set(atm.hemi.ground);
+      hemi.intensity = atm.hemi.intensity;
+      scene.fog.color.set(atm.fog.color);
+      scene.fog.near = atm.fog.near;
+      scene.fog.far = atm.fog.far;
+      renderer.toneMappingExposure = atm.exposure;
+      fieldMat.roughness = atm.turfRoughness;
+      U.uVisTint.value.set(atm.time === "night" ? "#020308" : "#141a26");
+      U.uVisAmt.value.set(atm.time === "night" ? 0.66 : 0.5, 0.9);
+      applyLights();
+    }
+    stadium.setTheme(theme, atm);
+    const fk = `${theme.home.abbr}|${atm.palette}|${atm.snow}`;
+    if (fk !== fieldKey) {
+      fieldKey = fk;
+      paintField(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow });
+      fieldTex.needsUpdate = true;
+    }
+    const nk = `${theme.offense.number}|${theme.offense.outline}|${theme.defense.number}|${theme.defense.outline}`;
+    if (nk !== numKey) {
+      numKey = nk;
+      const sheet = document.createElement("canvas");
+      sheet.width = 640;
+      sheet.height = 640;
+      const g = numCanvas.getContext("2d");
+      g.clearRect(0, 0, 1280, 640);
+      paintNumberSheet(sheet, theme.offense.number, null);
+      g.drawImage(sheet, 0, 0);
+      paintNumberSheet(sheet, theme.defense.number, null);
+      g.drawImage(sheet, 640, 0);
+      numTex.needsUpdate = true;
+    }
+  }
+
+  function applySize() {
+    renderer.setPixelRatio(dpr * rung.scale);
+    renderer.setSize(W, H, false);
+  }
+
+  // frame: { state, view, now, figScale, focus: [x, y] the camera's ground
+  // target, camera }. Returns where each drawn player's head and hands are.
+  function update(frame) {
+    const { state: s, view, now, figScale, camera } = frame;
+    const theme = view.theme;
+    setTheme(theme);
+    const vis = view.vision;
+    const presnap = s.phase === "presnap";
+    const aids = view.aids || {};
+
+    // Lines.
+    losLine.scale.set(FIELD_WIDTH, 0.22, 1);
+    losLine.position.set(FIELD_WIDTH / 2, s.los, 0.012);
+    gainLine.scale.set(FIELD_WIDTH, 0.22, 1);
+    gainLine.position.set(FIELD_WIDTH / 2, s.los + s.togo, 0.014);
+    gainLine.visible = s.los + s.togo < 100;
+
+    if (vis) {
+      U.uVis.value.set(vis.v.x, vis.v.y, vis.v.angle, 1);
+      U.uVisCone.value.set(vis.v.sharp, vis.v.periph);
+    } else U.uVis.value.w = 0;
+
+    // Who goes to the ground at the whistle.
+    let fl = falls.get(s);
+    if (!fl) {
+      fl = { deadAt: null, set: null };
+      falls.set(s, fl);
+    }
+    if (s.phase === "dead" && !view.replay) {
+      if (fl.deadAt === null) {
+        fl.deadAt = now;
+        fl.set = whoFalls(s);
+      }
+    } else if (s.phase !== "dead") {
+      fl.deadAt = null;
+      fl.set = null;
+    }
+    const ctx = { state: s, huddle: !!view.huddle, fallers: fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut };
+
+    const list = [];
+    const ghostList = [];
+    for (const p of s.offense) list.push({ p, uni: theme.offense, pose: motion.pose(p, ctx, now) });
+    for (const p of s.defense) {
+      if (vis) {
+        const sv = seen(vis.v, p.x, p.y);
+        if (sv < 0.2) {
+          const m = vis.mem.get(p.id);
+          const f = m ? memoryFade(vis.v, m, vis.now) : 0;
+          if (f > 0.02) {
+            const g = { ...p, x: m.x, y: m.y, facing: m.facing, vx: 0, vy: 0 };
+            ghostList.push({ p: g, uni: GHOST_UNI, alpha: f * 0.42, pose: motion.pose(g, ctx, now) });
+          }
+          continue;
+        }
+      }
+      list.push({ p, uni: theme.defense, pose: motion.pose(p, ctx, now) });
+    }
+    const info = bodies.update(list, figScale);
+    ghosts.update(ghostList, figScale);
+
+    // The ball.
+    const holder = s.carrier ? s.byId[s.carrier] : s.qb;
+    const hi = holder && info.get(holder.id);
+    const ballAt = ball.update(s, hi ? hi.ball : null, 1.7 * figScale, camera, holder ? holder.facing : undefined);
+
+    // Art on the turf.
+    art.begin();
+    if (!rung.shadow) for (const it of list) art.disc(it.p.x + 0.1, it.p.y + 0.12, 0.5 * figScale, "#000000", 0.26, 14, 0.42 * figScale);
+    if (presnap && view.routes && !view.huddle) {
+      // Every route of the called play: the reads in their badge colors, the
+      // rest in white and a little thinner; the one in focus stands out.
+      for (const rt of view.routes) {
+        if (rt.block) continue;
+        const pts = clipDepth([{ x: rt.x, y: rt.y + 0.4 }, ...rt.pts], s.los + 21);
+        const read = !!rt.readNum;
+        const focus = view.focusId === rt.id;
+        const w = (read ? 0.36 : 0.25) * (focus ? 1.3 : 1);
+        const a = view.focusId && !focus ? 0.6 : 1;
+        const dash = rt.check ? [0.7, 0.5] : null;
+        art.line(pts, "#101418", w + 0.16, 0.36 * a, dash, read ? 1.25 : 1.0);
+        art.line(pts, read ? readColor(rt.readNum) : "#f4f6fa", w, (read ? 0.95 : 0.82) * a, dash, read ? 1.1 : 0.85);
+      }
+    }
+    if ((s.phase === "live" || s.phase === "air") && view.knownRoutes && vis) {
+      // He still knows where his routes go when he isn't looking at them.
+      for (const rt of view.knownRoutes) {
+        if (rt.block || !rt.readNum) continue;
+        const r = s.byId[rt.id];
+        if (!r || r.status === "blocking" || seen(vis.v, r.x, r.y) >= 1) continue;
+        art.line([{ x: rt.x, y: rt.y }, ...rt.pts], readColor(rt.readNum), 0.2, 0.42, [0.5, 0.5]);
+      }
+    }
+    if (s.phase === "live" && aids.ghost > 0) {
+      for (const r of s.receivers) {
+        if (r.status === "blocking" || !r.readNum || (vis && seen(vis.v, r.x, r.y) < 1)) continue;
+        const pts = [];
+        for (let k = 0; k <= 6; k++) pts.push(predictRoute(r, (k / 6) * aids.ghost, s));
+        art.line(pts, readColor(r.readNum), 0.22, 0.6, [0.4, 0.35]);
+      }
+    }
+    // His eyes, when the fog is off.
+    if (s.qbEyes && s.phase !== "dead" && !s.blind && !view.huddle && !vis && !presnap) art.wedge(s.qb.x, s.qb.y, s.qbEyes.angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
+    // The pocket clock under the quarterback: how long until he is hit.
+    if (s.phase === "live" && s.ball.state === "held" && !view.huddle && s.pressure) {
+      const frac = Math.max(0, Math.min(1, s.pressure.ttc / 2.6));
+      const col = frac > 0.55 ? "#3ddc84" : frac > 0.3 ? "#ffd23f" : "#ff4d4d";
+      art.ring(s.qb.x, s.qb.y, 1.35, 0.1, "#ffffff", 0.2);
+      art.ring(s.qb.x, s.qb.y, 1.35, 0.17, col, 0.95, 40, 1.35, frac);
+    }
+    if (view.keyDefender && s.byId[view.keyDefender]) {
+      const d = s.byId[view.keyDefender];
+      art.ring(d.x, d.y, 1.4, 0.12, "#ffd600", 0.9);
+    }
+    if (view.hoverId && s.byId[view.hoverId]) {
+      const h = s.byId[view.hoverId];
+      art.ring(h.x, h.y, 0.95 * figScale, 0.1, "#ffffff", 0.9);
+    }
+    if (s.phase === "air" && !s.ball.throwaway && s.ball.target) art.ring(s.ball.target.x, s.ball.target.y, 0.85, 0.14, "#ffffff", 0.75);
+    if (view.reveal && s.phase === "dead") {
+      for (const d of s.defense) {
+        const a = d.ai && d.ai.assign;
+        if (!a) continue;
+        if (a.t === "zone") {
+          const z = s.zones && s.zones[a.zone];
+          if (!z) continue;
+          const deep = z.kind === "deep";
+          const col = deep ? "#5aa0ff" : "#ffbe3c";
+          art.disc(z.lx, s.los + z.ld, deep ? 6 : 3.6, col, 0.13, 28, deep ? 4 : 2.6);
+          art.ring(z.lx, s.los + z.ld, deep ? 6 : 3.6, 0.12, col, 0.75, 40, deep ? 4 : 2.6);
+        } else if (a.t === "man" && a.targetId) {
+          const r = s.byId[a.targetId];
+          if (r) art.line([{ x: d.x, y: d.y }, { x: r.x, y: r.y }], "#ff5a5a", 0.14, 0.85, [0.6, 0.45]);
+        } else if (d.rush) art.disc(d.x, d.y, 0.9, "#ff3c3c", 0.35);
+      }
+    }
+    if (view.tele) for (const m of view.tele) {
+      if (m.fill) art.disc(m.x, m.y, m.r || 1.6, m.color || "#ffd84a", 0.18);
+      art.ring(m.x, m.y, m.r || 1.6, 0.16, m.color || "#ffd84a", 0.95);
+    }
+    art.end();
+
+    // Keep the shadow maps and the night's pool of light on the play, moving
+    // in whole texels so shadow edges don't crawl.
+    const fx = frame.focus[0];
+    const fy = frame.focus[1];
+    const lights = [key, second, rim];
+    for (let i = 0; i < 3; i++) {
+      const l = lights[i];
+      if (!l.visible) continue;
+      const step = l.castShadow ? 68 / l.shadow.mapSize.x : 0.01;
+      const tx = Math.round(fx / step) * step;
+      const ty = Math.round((fy + 3) / step) * step;
+      l.target.position.set(tx, ty, 0);
+      l.position.set(tx + dirs[i].x * 120, ty + dirs[i].y * 120, dirs[i].z * 120);
+      l.target.updateMatrixWorld();
+    }
+    if (atm.pool) U.uPool.value.set(CENTER_X + (fx - CENTER_X) * 0.6, fy + 2, atm.pool.radius, atm.pool.amount);
+    else U.uPool.value.w = 0;
+    stadium.update(camera.position.y);
+    return { info, ballAt };
+  }
+
+  return {
+    update,
+    render(camera) {
+      renderer.render(scene, camera);
+    },
+    resize(w, h, r) {
+      W = w;
+      H = h;
+      dpr = r;
+      applySize();
+    },
+    setQuality(i) {
+      const k = Math.max(0, Math.min(RUNGS.length - 1, i | 0));
+      if (k === rungIndex) return;
+      rungIndex = k;
+      rung = RUNGS[k];
+      applySize();
+      applyLights();
+      stadium.setDetail(k);
+    },
+    get atmosphere() {
+      return atm;
+    },
+    stats() {
+      const i = renderer.info;
+      return { calls: i.render.calls, triangles: i.render.triangles, rung: rungIndex, scale: rung.scale, shadow: rung.shadow };
+    },
+    gpu() {
+      const gl = renderer.getContext();
+      const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "";
+    },
+    dispose() {
+      renderer.dispose();
+      renderer.forceContextLoss();
+    },
+  };
+}

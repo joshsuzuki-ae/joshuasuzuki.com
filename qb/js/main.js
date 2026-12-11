@@ -7,8 +7,7 @@ import { CONCEPTS, TERMINOLOGIES } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating, bandOf, playText } from "./sim/grading.js";
-import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis } from "./render/camera.js";
-import { render, cheer, prepareTheme } from "./render/renderer.js";
+import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, render, cheer, prepareTheme, initLook, lookSetting } from "./look.js";
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
@@ -63,6 +62,7 @@ const STORE = "qb-game:v1";
 // are dropped from older saves.
 const RETIRED_PREFS = ["diff", "fastClock"];
 const prefs = loadPrefs();
+initLook({ stage, canvas, prefs, savePrefs });
 const tendencies = createTendencies();
 
 const app = {
@@ -890,7 +890,7 @@ function showMenu() {
         "details",
         { class: "fold" },
         h("summary", { text: "Settings: huddle style, play-call language, team colors" }),
-        h("div", { class: "row" }, huddleSel, termSel, visionSel, teamSel, kickSel),
+        h("div", { class: "row" }, huddleSel, termSel, visionSel, teamSel, kickSel, lookSetting()),
         h("p", { class: "sub", text: "Recall makes you relay the call word by word; mistakes bust an assignment. Calls can be West Coast sentences, Coryell route numbers or Air Raid one-word concepts." })
       ),
       app.game ? h("div", { class: "cta" }, btn("Back to the game", ["Esc"], () => closeOverlay(), "ghost")) : null
@@ -1209,6 +1209,7 @@ function frame(now) {
       theme: app.theme,
       replay: !!app.replay,
       figScale: figScale(),
+      shake: app.shake,
     };
     if (app.replay) s.ball.state = s._replayBallAir ? "air" : "carried";
     const saved = huddleK < 1 ? placeHuddle(s, huddleK) : null;

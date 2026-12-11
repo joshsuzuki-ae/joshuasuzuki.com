@@ -1,0 +1,600 @@
+import * as THREE from "./vendor/three.module.min.js";
+import { DIM, solve, buildOf, ballInHands } from "./rig.js";
+
+// Players as continuous swept surfaces: each leg, each arm and the torso is
+// one tube that bends smoothly through its joint, with an anatomical radius
+// profile (glute, thigh, knee, calf, ankle; deltoid, biceps, forearm; hips,
+// waist, chest, shoulder pads, neck). No visible segments and no blocks.
+// All 22 bodies share one mesh that is rebuilt on the CPU each frame (about
+// 16k vertices), so the whole roster is one draw call plus one in the shadow
+// pass. Helmets, facemasks, hands and shoes are rigid instanced parts.
+
+const Z_PANTS = 0;
+const Z_SOCK = 1;
+const Z_JERSEY = 2;
+const Z_SKIN = 3;
+const Z_TRIM = 4;
+
+// [fraction along the limb, radius, offset toward the front, color zone]
+const LEG = [
+  [0.0, 0.098, 0, Z_PANTS],
+  [0.06, 0.117, -0.004, Z_PANTS],
+  [0.14, 0.121, 0.004, Z_PANTS],
+  [0.24, 0.113, 0.008, Z_PANTS],
+  [0.34, 0.1, 0.006, Z_PANTS],
+  [0.43, 0.085, 0.002, Z_PANTS],
+  [0.5, 0.076, 0.006, Z_PANTS],
+  [0.555, 0.07, 0, Z_PANTS],
+  [0.575, 0.071, -0.004, Z_PANTS],
+  [0.58, 0.071, -0.004, Z_SOCK],
+  [0.64, 0.08, -0.014, Z_SOCK],
+  [0.71, 0.082, -0.017, Z_SOCK],
+  [0.79, 0.07, -0.01, Z_SOCK],
+  [0.87, 0.056, -0.004, Z_SOCK],
+  [0.94, 0.047, 0, Z_SOCK],
+  [1.0, 0.044, 0, Z_SOCK],
+];
+const ARM = [
+  [0.0, 0.072, 0, Z_JERSEY],
+  [0.08, 0.084, 0, Z_JERSEY],
+  [0.18, 0.08, 0, Z_JERSEY],
+  [0.255, 0.076, 0, Z_JERSEY],
+  [0.26, 0.071, 0, Z_SKIN],
+  [0.36, 0.069, 0, Z_SKIN],
+  [0.44, 0.058, 0, Z_SKIN],
+  [0.51, 0.051, 0, Z_SKIN],
+  [0.58, 0.055, 0, Z_SKIN],
+  [0.68, 0.057, 0, Z_SKIN],
+  [0.8, 0.049, 0, Z_SKIN],
+  [0.92, 0.04, 0, Z_SKIN],
+  [1.0, 0.036, 0, Z_SKIN],
+];
+// [yards up the spine from the pelvis, half width, half depth, front offset, zone]
+const TORSO = [
+  [-0.13, 0.02, 0.02, 0, Z_PANTS],
+  [-0.105, 0.1, 0.085, -0.008, Z_PANTS],
+  [-0.05, 0.158, 0.124, -0.02, Z_PANTS],
+  [0.02, 0.16, 0.12, -0.014, Z_PANTS],
+  [0.068, 0.152, 0.11, -0.006, Z_PANTS],
+  [0.072, 0.154, 0.112, -0.006, Z_JERSEY],
+  [0.14, 0.15, 0.106, 0, Z_JERSEY],
+  [0.24, 0.166, 0.114, 0.006, Z_JERSEY],
+  [0.34, 0.192, 0.128, 0.012, Z_JERSEY],
+  [0.42, 0.218, 0.14, 0.016, Z_JERSEY],
+  [0.48, 0.252, 0.148, 0.014, Z_JERSEY],
+  [0.53, 0.286, 0.152, 0.01, Z_JERSEY],
+  [0.565, 0.298, 0.148, 0.006, Z_JERSEY],
+  [0.6, 0.272, 0.134, 0.002, Z_JERSEY],
+  [0.622, 0.19, 0.108, 0, Z_JERSEY],
+  [0.634, 0.105, 0.085, 0, Z_TRIM],
+  [0.64, 0.078, 0.074, 0, Z_SKIN],
+  [0.72, 0.066, 0.066, 0, Z_SKIN],
+];
+const SEG_LEG = 10;
+const SEG_ARM = 8;
+const SEG_TORSO = 16;
+const VERTS = 2 * LEG.length * SEG_LEG + 2 * ARM.length * SEG_ARM + TORSO.length * SEG_TORSO;
+const NUM_U = 7;
+const NUM_V = 5;
+
+const trig = (n) => {
+  const c = new Float32Array(n);
+  const s = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    c[i] = Math.cos((i / n) * Math.PI * 2);
+    s[i] = Math.sin((i / n) * Math.PI * 2);
+  }
+  return { c, s };
+};
+const TRIG = { [SEG_LEG]: trig(SEG_LEG), [SEG_ARM]: trig(SEG_ARM), [SEG_TORSO]: trig(SEG_TORSO) };
+
+function torsoAt(t) {
+  for (let i = 1; i < TORSO.length; i++) {
+    if (t <= TORSO[i][0]) {
+      const a = TORSO[i - 1];
+      const b = TORSO[i];
+      const k = (t - a[0]) / (b[0] - a[0] || 1);
+      return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k];
+    }
+  }
+  const l = TORSO[TORSO.length - 1];
+  return [l[1], l[2], l[3]];
+}
+
+function tubeIndex(idx, o, base, rings, seg, flip) {
+  for (let i = 0; i < rings - 1; i++) {
+    for (let j = 0; j < seg; j++) {
+      const a = base + i * seg + j;
+      const b = base + i * seg + ((j + 1) % seg);
+      const c = a + seg;
+      const d = b + seg;
+      if (flip) {
+        idx[o++] = a;
+        idx[o++] = b;
+        idx[o++] = c;
+        idx[o++] = b;
+        idx[o++] = d;
+        idx[o++] = c;
+      } else {
+        idx[o++] = a;
+        idx[o++] = c;
+        idx[o++] = b;
+        idx[o++] = b;
+        idx[o++] = c;
+        idx[o++] = d;
+      }
+    }
+  }
+  return o;
+}
+
+function mergeGeoms(list) {
+  let nv = 0;
+  let ni = 0;
+  for (const g of list) {
+    nv += g.attributes.position.count;
+    ni += g.index.count;
+  }
+  const pos = new Float32Array(nv * 3);
+  const nor = new Float32Array(nv * 3);
+  const idx = new Uint16Array(ni);
+  let vo = 0;
+  let io = 0;
+  for (const g of list) {
+    pos.set(g.attributes.position.array, vo * 3);
+    nor.set(g.attributes.normal.array, vo * 3);
+    for (let i = 0; i < g.index.count; i++) idx[io++] = g.index.array[i] + vo;
+    vo += g.attributes.position.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  out.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
+// Helmet parts in head space: x right, y up, z forward, unit radius.
+function helmetShell() {
+  const g = new THREE.SphereGeometry(1, 20, 14);
+  const pos = g.attributes.position;
+  const src = g.index.array;
+  const keep = [];
+  for (let i = 0; i < src.length; i += 3) {
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    for (let k = 0; k < 3; k++) {
+      x += pos.getX(src[i + k]) / 3;
+      y += pos.getY(src[i + k]) / 3;
+      z += pos.getZ(src[i + k]) / 3;
+    }
+    const face = z > 0.36 && y < 0.2 && y > -1 && Math.abs(x) < 0.66;
+    const neck = y < -0.74;
+    if (!face && !neck) keep.push(src[i], src[i + 1], src[i + 2]);
+  }
+  g.setIndex(keep);
+  g.scale(0.97, 1.0, 1.1);
+  return g;
+}
+
+function arcTube(points, r) {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+  return new THREE.TubeGeometry(curve, Math.max(4, points.length), r, 4, false);
+}
+
+function helmetMask() {
+  const bars = [];
+  const R = 1.1;
+  for (const [y, half, push] of [[-0.02, 1.05, 0], [-0.34, 0.95, 0.06], [-0.64, 0.8, 0.1]]) {
+    const pts = [];
+    for (let i = 0; i <= 8; i++) {
+      const a = -half + (2 * half * i) / 8;
+      pts.push([Math.sin(a) * R * 0.92, y, Math.cos(a) * R * 1.02 + push]);
+    }
+    bars.push(arcTube(pts, 0.05));
+  }
+  for (const x of [-0.3, 0.3]) bars.push(arcTube([[x, -0.02, 1.07], [x * 1.02, -0.34, 1.13], [x, -0.64, 1.13]], 0.045));
+  return mergeGeoms(bars);
+}
+
+function helmetStripe() {
+  const n = 14;
+  const pos = [];
+  const nor = [];
+  const idx = [];
+  for (let i = 0; i <= n; i++) {
+    const a = 0.3 + (i / n) * (Math.PI - 0.5);
+    for (const side of [-1, 1]) {
+      const x = side * 0.105;
+      const y = Math.sin(a) * 1.012;
+      const z = Math.cos(a) * 1.012 * 1.1;
+      pos.push(x, y, z);
+      nor.push(0, Math.sin(a), Math.cos(a));
+    }
+    if (i < n) {
+      const b = i * 2;
+      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+const SKIN = ["#8d5a3b", "#6b432c", "#a8754f", "#c69472", "#5a3826", "#e0b48f"];
+const tmpC = new THREE.Color();
+const M = new THREE.Matrix4();
+
+function basis(m, r, u, f, sx, sy, sz, px, py, pz) {
+  const e = m.elements;
+  e[0] = r[0] * sx;
+  e[1] = r[1] * sx;
+  e[2] = r[2] * sx;
+  e[3] = 0;
+  e[4] = u[0] * sy;
+  e[5] = u[1] * sy;
+  e[6] = u[2] * sy;
+  e[7] = 0;
+  e[8] = f[0] * sz;
+  e[9] = f[1] * sz;
+  e[10] = f[2] * sz;
+  e[11] = 0;
+  e[12] = px;
+  e[13] = py;
+  e[14] = pz;
+  e[15] = 1;
+  return m;
+}
+
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+};
+
+// opts: { capacity, numbers, ghost, shadows, materials: { body, helmet, stripe, mask, skin, shoe, number } }
+export function createBodies(opts) {
+  const cap = opts.capacity || 22;
+  const group = new THREE.Group();
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(cap * VERTS * 3);
+  const nor = new Float32Array(cap * VERTS * 3);
+  const col = new Float32Array(cap * VERTS * (opts.ghost ? 4 : 3));
+  const tris = 2 * (LEG.length - 1) * SEG_LEG * 2 + 2 * (ARM.length - 1) * SEG_ARM * 2 + (TORSO.length - 1) * SEG_TORSO * 2;
+  const idx = new Uint32Array(cap * tris * 3);
+  let io = 0;
+  for (let n = 0; n < cap; n++) {
+    let base = n * VERTS;
+    for (let k = 0; k < 2; k++) {
+      io = tubeIndex(idx, io, base, LEG.length, SEG_LEG, false);
+      base += LEG.length * SEG_LEG;
+    }
+    for (let k = 0; k < 2; k++) {
+      io = tubeIndex(idx, io, base, ARM.length, SEG_ARM, false);
+      base += ARM.length * SEG_ARM;
+    }
+    io = tubeIndex(idx, io, base, TORSO.length, SEG_TORSO, true);
+  }
+  const aPos = new THREE.BufferAttribute(pos, 3);
+  const aNor = new THREE.BufferAttribute(nor, 3);
+  const aCol = new THREE.BufferAttribute(col, opts.ghost ? 4 : 3);
+  aPos.setUsage(THREE.DynamicDrawUsage);
+  aNor.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute("position", aPos);
+  geo.setAttribute("normal", aNor);
+  geo.setAttribute("color", aCol);
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  const bodies = new THREE.Mesh(geo, opts.materials.body);
+  bodies.frustumCulled = false;
+  bodies.castShadow = !!opts.shadows;
+  bodies.receiveShadow = !!opts.shadows;
+  group.add(bodies);
+
+  const inst = (g, mat, n, shadow) => {
+    const m = new THREE.InstancedMesh(g, mat, n);
+    m.frustumCulled = false;
+    m.castShadow = !!shadow;
+    m.count = 0;
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    group.add(m);
+    return m;
+  };
+  const shell = inst(helmetShell(), opts.materials.helmet, cap, opts.shadows);
+  const face = opts.ghost ? null : inst(new THREE.SphereGeometry(0.76, 10, 8), opts.materials.skin, cap, false);
+  const mask = opts.ghost ? null : inst(helmetMask(), opts.materials.mask, cap, false);
+  const stripe = opts.ghost ? null : inst(helmetStripe(), opts.materials.stripe || opts.materials.helmet, cap, false);
+  const shoe = inst(new THREE.SphereGeometry(1, 10, 6), opts.materials.shoe, cap * 2, opts.shadows);
+  const hand = inst(new THREE.SphereGeometry(1, 8, 6), opts.materials.skin, cap * 2, false);
+
+  let numbers = null;
+  let numPos = null;
+  let numNor = null;
+  let numUv = null;
+  if (opts.numbers) {
+    const g = new THREE.BufferGeometry();
+    const nv = cap * 2 * NUM_U * NUM_V;
+    numPos = new Float32Array(nv * 3);
+    numNor = new Float32Array(nv * 3);
+    numUv = new Float32Array(nv * 2);
+    const ni = [];
+    for (let n = 0; n < cap * 2; n++) {
+      const b = n * NUM_U * NUM_V;
+      for (let v = 0; v < NUM_V - 1; v++)
+        for (let u = 0; u < NUM_U - 1; u++) {
+          const a = b + v * NUM_U + u;
+          ni.push(a, a + 1, a + NUM_U, a + 1, a + NUM_U + 1, a + NUM_U);
+        }
+    }
+    const ap = new THREE.BufferAttribute(numPos, 3);
+    ap.setUsage(THREE.DynamicDrawUsage);
+    const an = new THREE.BufferAttribute(numNor, 3);
+    an.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute("position", ap);
+    g.setAttribute("normal", an);
+    g.setAttribute("uv", new THREE.BufferAttribute(numUv, 2));
+    g.setIndex(ni);
+    numbers = new THREE.Mesh(g, opts.materials.number);
+    numbers.frustumCulled = false;
+    group.add(numbers);
+  }
+
+  let colorKey = "";
+  const info = new Map();
+
+  function paintColors(list) {
+    const stride = opts.ghost ? 4 : 3;
+    const put = (o, c, a) => {
+      col[o] = c.r;
+      col[o + 1] = c.g;
+      col[o + 2] = c.b;
+      if (stride === 4) col[o + 3] = a;
+    };
+    const zc = [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()];
+    list.forEach((it, n) => {
+      const u = it.uni;
+      const b = it.build;
+      zc[Z_PANTS].set(u.pants);
+      zc[Z_SOCK].set(u.socks);
+      zc[Z_JERSEY].set(u.jersey);
+      zc[Z_SKIN].set(u.skin || SKIN[b.skin]);
+      zc[Z_TRIM].set(u.trim || u.jersey);
+      let o = n * VERTS * stride;
+      const a = it.alpha ?? 1;
+      for (let k = 0; k < 2; k++) for (const r of LEG) for (let j = 0; j < SEG_LEG; j++, o += stride) put(o, zc[r[3]], a);
+      for (let k = 0; k < 2; k++) for (const r of ARM) for (let j = 0; j < SEG_ARM; j++, o += stride) put(o, zc[r[3]], a);
+      for (const r of TORSO) for (let j = 0; j < SEG_TORSO; j++, o += stride) put(o, zc[r[4]], a);
+      if (numbers) {
+        const num = Math.max(0, Math.min(99, it.p.num || 0));
+        const cu = (num % 10) / 20 + (it.p.side === "D" ? 0.5 : 0);
+        const cv = 1 - (Math.floor(num / 10) + 1) / 10;
+        for (let f = 0; f < 2; f++) {
+          let q = (n * 2 + f) * NUM_U * NUM_V * 2;
+          for (let v = 0; v < NUM_V; v++)
+            for (let uu = 0; uu < NUM_U; uu++) {
+              numUv[q++] = cu + (uu / (NUM_U - 1)) * 0.05;
+              numUv[q++] = cv + (v / (NUM_V - 1)) * 0.1;
+            }
+        }
+      }
+    });
+    aCol.needsUpdate = true;
+    if (numbers) numbers.geometry.attributes.uv.needsUpdate = true;
+  }
+
+  // Writes one ring of a tube.
+  function ring(o, cx, cy, cz, X, Zv, rx, rz, oz, seg) {
+    const t = TRIG[seg];
+    for (let j = 0; j < seg; j++) {
+      const c = t.c[j];
+      const s = t.s[j];
+      const a = c * rx;
+      const b = s * rz + oz;
+      pos[o] = cx + X[0] * a + Zv[0] * b;
+      pos[o + 1] = cy + X[1] * a + Zv[1] * b;
+      pos[o + 2] = cz + X[2] * a + Zv[2] * b;
+      const na = c * rz;
+      const nb = s * rx;
+      const nx = X[0] * na + Zv[0] * nb;
+      const ny = X[1] * na + Zv[1] * nb;
+      const nz = X[2] * na + Zv[2] * nb;
+      const l = Math.hypot(nx, ny, nz) || 1;
+      nor[o] = nx / l;
+      nor[o + 1] = ny / l;
+      nor[o + 2] = nz / l;
+      o += 3;
+    }
+    return o;
+  }
+
+  // A two-bone limb as one tube: straight along each bone, rounding the
+  // joint over `soft` yards so the surface bends instead of creasing.
+  function limb(o, A, B, C, table, seg, ref, rs, k) {
+    const u1 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+    const u2 = [C[0] - B[0], C[1] - B[1], C[2] - B[2]];
+    const L1 = Math.hypot(u1[0], u1[1], u1[2]) || 1e-6;
+    const L2 = Math.hypot(u2[0], u2[1], u2[2]) || 1e-6;
+    for (let i = 0; i < 3; i++) {
+      u1[i] /= L1;
+      u2[i] /= L2;
+    }
+    let X = cross(u1, u2);
+    const xl = Math.hypot(X[0], X[1], X[2]);
+    if (xl < 0.05) {
+      const d = ref[0] * u1[0] + ref[1] * u1[1] + ref[2] * u1[2];
+      X = norm([ref[0] - u1[0] * d, ref[1] - u1[1] * d, ref[2] - u1[2] * d]);
+    } else {
+      X = [X[0] / xl, X[1] / xl, X[2] / xl];
+      if (X[0] * ref[0] + X[1] * ref[1] + X[2] * ref[2] < 0) X = [-X[0], -X[1], -X[2]];
+    }
+    const L = L1 + L2;
+    const soft = Math.min(L1, L2) * 0.3;
+    for (const r of table) {
+      const d = r[0] * L;
+      let px;
+      let py;
+      let pz;
+      let T;
+      if (d < L1 - soft) {
+        px = A[0] + u1[0] * d;
+        py = A[1] + u1[1] * d;
+        pz = A[2] + u1[2] * d;
+        T = u1;
+      } else if (d > L1 + soft) {
+        const e = d - L1;
+        px = B[0] + u2[0] * e;
+        py = B[1] + u2[1] * e;
+        pz = B[2] + u2[2] * e;
+        T = u2;
+      } else {
+        const u = (d - (L1 - soft)) / (2 * soft);
+        const a = (1 - u) * (1 - u);
+        const c = u * u;
+        const b = 2 * u * (1 - u);
+        px = a * (B[0] - u1[0] * soft) + b * B[0] + c * (B[0] + u2[0] * soft);
+        py = a * (B[1] - u1[1] * soft) + b * B[1] + c * (B[1] + u2[1] * soft);
+        pz = a * (B[2] - u1[2] * soft) + b * B[2] + c * (B[2] + u2[2] * soft);
+        T = norm([(1 - u) * u1[0] + u * u2[0], (1 - u) * u1[1] + u * u2[1], (1 - u) * u1[2] + u * u2[2]]);
+      }
+      const Zv = cross(X, T);
+      o = ring(o, px, py, pz, X, Zv, r[1] * rs * k, r[1] * rs * k, r[2] * k, seg);
+    }
+    return o;
+  }
+
+  // list: [{ p, uni, pose, build?, alpha? }]; `scale` oversizes the figures.
+  function update(list, scale = 1) {
+    const key = list.map((it) => `${it.p.id}:${it.uni.jersey}:${it.uni.pants}:${it.alpha ?? 1}:${it.p.num}`).join("|");
+    for (const it of list) if (!it.build) it.build = buildOf(it.p);
+    if (key !== colorKey) {
+      colorKey = key;
+      paintColors(list);
+    }
+    info.clear();
+    let o = 0;
+    let si = 0;
+    let hi = 0;
+    list.forEach((it, n) => {
+      const p = it.p;
+      const b = it.build;
+      const spec = it.pose;
+      const J = solve(spec, p, b, scale);
+      const k = J.k;
+      o = n * VERTS * 3;
+      for (let s = 0; s < 2; s++) {
+        const L = J.legs[s];
+        o = limb(o, L.hip, L.knee, L.ankle, LEG, SEG_LEG, J.hipRight, b.limb, k);
+      }
+      for (let s = 0; s < 2; s++) {
+        const A = J.arms[s];
+        o = limb(o, A.sh, A.elbow, A.hand, ARM, SEG_ARM, J.spine, b.limb, k);
+      }
+      // Torso: rings up the spine, turning from the hips to the shoulders.
+      const T = J.spine;
+      for (const r of TORSO) {
+        const t = r[0];
+        const u = Math.max(0, Math.min(1, t / DIM.torso));
+        const e = u * u * (3 - 2 * u);
+        let X = [J.hipRight[0] + (J.right[0] - J.hipRight[0]) * e, J.hipRight[1] + (J.right[1] - J.hipRight[1]) * e, J.hipRight[2] + (J.right[2] - J.hipRight[2]) * e];
+        const d = X[0] * T[0] + X[1] * T[1] + X[2] * T[2];
+        X = norm([X[0] - T[0] * d, X[1] - T[1] * d, X[2] - T[2] * d]);
+        const Zv = cross(T, X);
+        o = ring(o, J.pelvis[0] + T[0] * t * k, J.pelvis[1] + T[1] * t * k, J.pelvis[2] + T[2] * t * k, X, Zv, r[1] * b.w * k, r[2] * b.d * k, r[3] * k, SEG_TORSO);
+      }
+      if (numbers) {
+        const X = norm([J.right[0], J.right[1], J.right[2]]);
+        const Zv = cross(T, X);
+        for (let f = 0; f < 2; f++) {
+          let q = (n * 2 + f) * NUM_U * NUM_V * 3;
+          const mid = f === 0 ? Math.PI * 1.5 : Math.PI * 0.5;
+          for (let v = 0; v < NUM_V; v++) {
+            const t = 0.19 + (v / (NUM_V - 1)) * 0.27;
+            const [w, d, oz] = torsoAt(t);
+            for (let uu = 0; uu < NUM_U; uu++) {
+              const a = mid - 0.86 + (uu / (NUM_U - 1)) * 1.72;
+              const c = Math.cos(a);
+              const s = Math.sin(a);
+              const pa = c * w * b.w * k * 1.012;
+              const pb = (s * d * b.d + oz) * k * 1.012 + (f === 0 ? -0.004 : 0.004);
+              numPos[q] = J.pelvis[0] + T[0] * t * k + X[0] * pa + Zv[0] * pb;
+              numPos[q + 1] = J.pelvis[1] + T[1] * t * k + X[1] * pa + Zv[1] * pb;
+              numPos[q + 2] = J.pelvis[2] + T[2] * t * k + X[2] * pa + Zv[2] * pb;
+              const nx = X[0] * c * d + Zv[0] * s * w;
+              const ny = X[1] * c * d + Zv[1] * s * w;
+              const nz = X[2] * c * d + Zv[2] * s * w;
+              const l = Math.hypot(nx, ny, nz) || 1;
+              numNor[q] = nx / l;
+              numNor[q + 1] = ny / l;
+              numNor[q + 2] = nz / l;
+              q += 3;
+            }
+          }
+        }
+      }
+      // Helmet.
+      const hr = 0.15 * k * (0.97 + b.w * 0.03);
+      const up = J.headUp;
+      const fw = norm(J.headFwd);
+      const rt = norm(cross(fw, up));
+      const u2 = cross(rt, fw);
+      basis(M, rt, u2, fw, hr, hr, hr, J.head[0], J.head[1], J.head[2]);
+      shell.setMatrixAt(n, M);
+      shell.setColorAt(n, tmpC.set(it.uni.helmet));
+      if (face) {
+        basis(M, rt, u2, fw, hr, hr, hr, J.head[0] + fw[0] * hr * 0.12 - u2[0] * hr * 0.14, J.head[1] + fw[1] * hr * 0.12 - u2[1] * hr * 0.14, J.head[2] + fw[2] * hr * 0.12 - u2[2] * hr * 0.14);
+        face.setMatrixAt(n, M);
+        face.setColorAt(n, tmpC.set(it.uni.skin || SKIN[b.skin]).multiplyScalar(0.55));
+        basis(M, rt, u2, fw, hr, hr, hr, J.head[0], J.head[1], J.head[2]);
+        mask.setMatrixAt(n, M);
+        mask.setColorAt(n, tmpC.set(it.uni.mask));
+        stripe.setMatrixAt(n, M);
+        stripe.setColorAt(n, tmpC.set(it.uni.stripe));
+      }
+      for (let s = 0; s < 2; s++) {
+        const L = J.legs[s];
+        const f = norm([L.toe[0] - L.ankle[0], L.toe[1] - L.ankle[1], L.toe[2] - L.ankle[2]]);
+        const r = norm(cross(f, [0, 0, 1]));
+        const u = cross(r, f);
+        const cz = Math.max(0.05 * k, (L.ankle[2] + L.toe[2]) / 2 - 0.02 * k);
+        basis(M, r, u, f, 0.056 * k * b.limb, 0.05 * k, 0.135 * k, (L.ankle[0] + L.toe[0]) / 2, (L.ankle[1] + L.toe[1]) / 2, cz);
+        shoe.setMatrixAt(si, M);
+        shoe.setColorAt(si++, tmpC.set(it.uni.shoe || "#16181c"));
+        const A = J.arms[s];
+        const hf = norm([A.hand[0] - A.elbow[0], A.hand[1] - A.elbow[1], A.hand[2] - A.elbow[2]]);
+        let hrr = cross(hf, [0, 0, 1]);
+        if (Math.hypot(hrr[0], hrr[1], hrr[2]) < 0.1) hrr = cross(hf, [1, 0, 0]);
+        hrr = norm(hrr);
+        const hu = cross(hrr, hf);
+        basis(M, hrr, hu, hf, 0.03 * k, 0.047 * k, 0.062 * k, A.hand[0] + hf[0] * 0.04 * k, A.hand[1] + hf[1] * 0.04 * k, A.hand[2] + hf[2] * 0.04 * k);
+        hand.setMatrixAt(hi, M);
+        hand.setColorAt(hi++, tmpC.set(it.uni.glove || it.uni.skin || SKIN[b.skin]));
+      }
+      info.set(p.id, { head: [J.head[0], J.head[1], J.head[2] + hr * 1.25], ball: ballInHands(J, spec), kind: spec.kind, J });
+    });
+    const n = list.length;
+    geo.setDrawRange(0, n * tris * 3);
+    aPos.needsUpdate = true;
+    aNor.needsUpdate = true;
+    for (const m of [shell, face, mask, stripe]) {
+      if (!m) continue;
+      m.count = n;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+    for (const m of [shoe, hand]) {
+      m.count = n * 2;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+    if (numbers) {
+      numbers.geometry.setDrawRange(0, n * 2 * (NUM_U - 1) * (NUM_V - 1) * 6);
+      numbers.geometry.attributes.position.needsUpdate = true;
+      numbers.geometry.attributes.normal.needsUpdate = true;
+    }
+    group.visible = n > 0;
+    return info;
+  }
+
+  return { group, update, info };
+}
