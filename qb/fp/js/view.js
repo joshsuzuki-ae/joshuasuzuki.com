@@ -9,7 +9,32 @@ export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (ra
 const STANDING = 1.85; // eye height in yards before the world has drawn him
 const FOV = { line: 64, live: 66, air: 52, yac: 56 };
 
+// Seeing the catch over the line. After a deeper throw the linemen and the
+// rush turn and jog after the ball, upright, between him and the catch. So
+// while that ball is in the air his view rises: `height` yards for a throw of
+// `full` yards or longer, nothing for one shorter than `from` (a slant, a
+// screen). It goes up in `up` seconds from the release, holds through the
+// catch and the result, and comes back down `hold` seconds after the whistle.
+// Set `on` false for the strict view from his own eye height.
+export const RISE = { on: true, height: 0.7, from: 18, full: 26, up: 0.3, hold: 2.5, down: 0.7 };
+
 export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const smooth = (k) => {
+  const c = clamp(k, 0, 1);
+  return c * c * (3 - 2 * c);
+};
+
+// How far the view is lifted right now (yards). `deadFor` is the time since
+// the whistle. Only a thrown ball lifts it: never the pocket, a scramble, a
+// handoff or a throwaway.
+export function deepBallRise(s, deadFor = 0) {
+  const ti = s.throwInfo;
+  if (!RISE.on || !ti || ti.throwaway || !ti.aim || !ti.qb || s.phase === "presnap" || s.phase === "live") return 0;
+  const far = Math.hypot(ti.aim.x - ti.qb.x, ti.aim.y - ti.qb.y);
+  const amount = smooth((far - RISE.from) / (RISE.full - RISE.from));
+  if (!amount) return 0;
+  return RISE.height * amount * smooth((s.t - ti.t) / RISE.up) * (1 - smooth((deadFor - RISE.hold) / RISE.down));
+}
 
 export function angleDiff(a, b) {
   let d = (b - a) % (Math.PI * 2);
@@ -46,6 +71,7 @@ function goal(view, s, ctx, out) {
   if (s.phase === "presnap") return out;
 
   out.fov = FOV.live;
+  out.z += deepBallRise(s, ctx.deadFor);
   let tx = null;
   let ty = 0;
   let tz = 1.2;
