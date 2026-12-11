@@ -3,6 +3,10 @@
 // ./gameday/) when it is in use and to the 2D renderer (./render/) when it
 // is not: by the player's setting, when the device has no hardware 3D, or
 // when 3D can't hold a smooth frame rate even at its lowest quality.
+//
+// Any game that draws with QB1's 2D renderer (HC1 does) can take the same
+// door: import these names instead of the renderer's and call initLook()
+// once. A game with its own camera mounts ./gameday/world.js instead.
 import * as cam2d from "./render/camera.js";
 import * as r2d from "./render/renderer.js";
 import { LOOKS, chooseLook, createWatch, summarize, isSoftwareRenderer } from "./gameday/policy.js";
@@ -18,6 +22,7 @@ const L = {
   gameday: null,
   pending: false,
   stage: null,
+  hud: null,
   prefs: null,
   savePrefs: () => {},
   theme: null,
@@ -107,7 +112,7 @@ async function toGameday(strict) {
     if (!L.pending) return;
     // The browser can take the 3D context away (a driver reset, a phone
     // under memory pressure): carry on in 2D for this visit.
-    L.gameday = mod.createGameday(L.stage, { strict, onLost: () => toClassic("The browser stopped 3D on this page.") });
+    L.gameday = mod.createGameday(L.stage, { strict, hud: L.hud, onLost: () => toClassic("The browser stopped 3D on this page.") });
     L.name = "gameday";
     L.reason = strict ? "auto" : "setting";
     L.boost = 0;
@@ -127,11 +132,17 @@ function apply() {
   if (L.select) L.select.value = L.setting;
 }
 
-// Called once by main.js. prefs.look is the saved setting; ?look= overrides
-// it for one visit (gameday, classic or auto).
-export function initLook({ stage, prefs, savePrefs }) {
+// Called once by the game. stage: the element holding the game's canvas
+// ([data-canvas]). prefs and savePrefs: the game's saved settings; prefs.look
+// is the saved choice, and ?look= overrides it for one visit (gameday,
+// classic or auto). Optional, for a page that isn't laid out like QB1's:
+// overlay (the element shown over the game for menus and summaries; frames
+// under it don't count toward the frame rate) and hud (CSS selectors of the
+// graphics laid over the stage, which the camera keeps the play clear of).
+export function initLook({ stage, prefs, savePrefs, overlay, hud }) {
   L.stage = stage;
-  L.overlay = document.querySelector("[data-overlay]");
+  L.hud = hud;
+  L.overlay = overlay || document.querySelector("[data-overlay]");
   L.prefs = prefs;
   L.savePrefs = savePrefs;
   const q = params.get("look");

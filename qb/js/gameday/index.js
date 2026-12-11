@@ -8,9 +8,12 @@ import { drawOverlay } from "./overlay.js";
 // pointer underneath). look.js decides when it is used and feeds it the same
 // camera, state and view the 2D renderer gets.
 
+// QB1's graphics over the stage. The camera keeps the play clear of them.
 const HUD = [".topbar", ".scorebug", ".clockbug", ".radio", ".lower-third", ".tape-caption", ".hint", ".keyline", ".dock", ".side", ".rhythm"];
 
 // opts.strict: refuse a software-only WebGL (used when the look is automatic).
+// opts.hud: another page's selectors for the graphics over its stage.
+// opts.onLost: called if the browser takes the WebGL context away.
 export function createGameday(stage, opts = {}) {
   const host = document.createElement("div");
   host.className = "gameday-view";
@@ -48,7 +51,7 @@ export function createGameday(stage, opts = {}) {
     insetsAt = now;
     const rect = stage.getBoundingClientRect();
     const out = { top: 0, bottom: 0, left: 0, right: 0 };
-    for (const sel of HUD) {
+    for (const sel of opts.hud || HUD) {
       const el = document.querySelector(sel);
       if (!el || el.hidden) continue;
       const r = el.getBoundingClientRect();
