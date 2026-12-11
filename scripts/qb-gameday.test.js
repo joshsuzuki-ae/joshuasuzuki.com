@@ -301,6 +301,136 @@ test("bodies: on a screen the linemen hold their blocks, let go and run, and blo
   assert.ok(astray < 0.5, `a lineman running to the wall was drawn ${astray.toFixed(2)} rad off the way he ran`);
 });
 
+test("bodies: once the ball is out and his rusher has shed him, a lineman stops blocking and jogs after it", async () => {
+  const m = await load();
+  const state = m.engine.createSnap(snapSetup(m, { seed: 11, los: 35, formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover3", auto: true }));
+  const motion = m.motion.createMotion();
+  const poses = new Map();
+  let now = 0;
+  const each = (ctx) => {
+    for (const p of [...state.offense, ...state.defense]) poses.set(p.id, motion.pose(p, ctx, now));
+    now += 1 / 60;
+  };
+  const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  for (let i = 0; i < 20; i++) each({ state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: i === 0 });
+  m.engine.command(state, { type: "snap" });
+  let thrown = false;
+  const seen = { locked: 0, jogging: 0 };
+  let astray = 0;
+  for (let i = 0; i < 1200 && state.phase !== "dead"; i++) {
+    if (!thrown && state.phase === "live" && state.t >= 2.6) {
+      m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+      thrown = true;
+    }
+    m.engine.step(state);
+    each({ state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: false });
+    if (state.phase !== "air") continue;
+    for (const p of state.offense) {
+      if (p.pos !== "OL") continue;
+      const o = poses.get(p.id);
+      const who = `${p.id} at ${state.t.toFixed(2)} s`;
+      const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
+      const locked = !!(man && man.rush && man.rush.phase === "engaged" && man.rush.blockerId === p.id);
+      if (locked) {
+        // Still locked up after the throw: still a blocker.
+        assert.equal(o.kind, "block", who);
+        seen.locked++;
+        continue;
+      }
+      // Let go: not set to block any more, and jogging the way he goes.
+      assert.notEqual(o.kind, "block", who);
+      const speed = Math.hypot(p.vx, p.vy);
+      if (speed > 2 && state.t - state.ball.releaseT > 1.2) {
+        assert.equal(o.kind, "run", who);
+        astray = Math.max(astray, apart(o.face, Math.atan2(p.vy, p.vx)));
+        seen.jogging++;
+      }
+    }
+  }
+  assert.equal(state.result.kind, "complete");
+  assert.ok(seen.locked > 50 && seen.jogging > 200, `linemen were locked up, then jogged (${JSON.stringify(seen)})`);
+  assert.ok(astray < 0.35, `a jogging lineman was drawn ${astray.toFixed(2)} rad off the way he went`);
+});
+
+test("the catch: the receiver is drawn easing onto the ball instead of jumping to it", async () => {
+  const m = await load();
+  const { createCatchEase } = m.motion;
+  const DT = m.engine.DT;
+  let reaches = 0;
+  let onTheWhistle = 0;
+  for (const [concept, formation] of [["verts", "gunTrips"], ["stick", "gunTrips"], ["smash", "gunTrips"]]) {
+    for (let seed = 1; seed <= 20; seed++) {
+      const state = m.engine.createSnap(snapSetup(m, { seed, los: 35, formation, concept, kill: concept === "stick" ? "verts" : "stick", coverage: ["cover3", "cover1", "cover2"][seed % 3], auto: true }));
+      m.engine.command(state, { type: "snap" });
+      const ease = createCatchEase();
+      const drawnAt = new Map();
+      let thrown = false;
+      let now = 0;
+      let deadFor = 0;
+      let hop = 0;
+      let worst = 0;
+      let onTheCatch = 0;
+      let caughtAt = -1;
+      // The picture's frames: one a step while the play runs, then on for
+      // a third of a second after the whistle.
+      for (let i = 0; i < 1300; i++) {
+        if (state.phase === "dead") {
+          deadFor += DT;
+          if (deadFor > 0.5) break;
+        } else {
+          if (!thrown && state.phase === "live" && state.t >= 1.6 && state.reads.length) {
+            m.engine.command(state, { type: "throw", id: state.reads[seed % state.reads.length].id, throwType: "bullet" });
+            thrown = true;
+          }
+          m.engine.step(state);
+        }
+        now += DT;
+        const e = ease.update(state, { now, lead: 0, replay: false, deadFor });
+        const cf = state.catchFrom;
+        const justCaught = cf && caughtAt < 0;
+        if (justCaught) {
+          caughtAt = now;
+          hop = Math.hypot(state.catchPoint.x - cf.x, state.catchPoint.y - cf.y);
+          if (state.phase === "dead") onTheWhistle++;
+        }
+        for (const p of state.offense) {
+          const at = [p.x + (e && e.id === p.id ? e.dx : 0), p.y + (e && e.id === p.id ? e.dy : 0)];
+          const was = drawnAt.get(p.id);
+          if (cf && p.id === cf.id && was) {
+            const moved = Math.hypot(at[0] - was[0], at[1] - was[1]);
+            worst = Math.max(worst, moved);
+            if (justCaught) onTheCatch = moved;
+          }
+          drawnAt.set(p.id, at);
+        }
+        // Well after the catch he is drawn where the simulation has him.
+        if (caughtAt >= 0 && now - caughtAt > 0.35) assert.equal(e, null, `${concept} seed ${seed}`);
+      }
+      if (hop < 0.3) continue;
+      reaches++;
+      // The simulation moved him `hop` in one step. Drawn, the frame of
+      // the catch moves him no more than a stride, and no frame after it
+      // more than a stride plus an ease of 9 yd/s.
+      assert.ok(onTheCatch < 0.2, `${concept} seed ${seed}: a ${hop.toFixed(2)} yd reach was drawn as a ${onTheCatch.toFixed(2)} yd step on the catch`);
+      assert.ok(worst < 0.33, `${concept} seed ${seed}: a ${hop.toFixed(2)} yd reach was drawn with a ${worst.toFixed(2)} yd step`);
+    }
+  }
+  assert.ok(reaches >= 8, `only ${reaches} reaches of 0.3 yd or more in sixty snaps`);
+  assert.ok(onTheWhistle >= 2, `only ${onTheWhistle} catches ended the play on the same step`);
+
+  // On the teach tape the simulation's clock stands still: the ease runs
+  // from the frame the ball is first shown caught, at the tape's half speed.
+  const tape = { catchFrom: { id: "o_X", x: 10, y: 40, t: 2 }, catchPoint: { x: 11, y: 40 }, ball: { state: "air" }, t: 9, phase: "dead" };
+  const ease = createCatchEase();
+  assert.equal(ease.update(tape, { now: 1, replay: true }), null);
+  tape.ball.state = "carried";
+  const first = ease.update(tape, { now: 1.02, replay: true });
+  assert.ok(first && first.id === "o_X" && first.dx < -0.95 && first.dx >= -1, "on the frame of the catch he is still where his body was");
+  const mid = ease.update(tape, { now: 1.02 + 1 / 6, replay: true });
+  assert.ok(mid && Math.abs(mid.dx + 0.5) < 0.02, "half way through he is half way there");
+  assert.equal(ease.update(tape, { now: 1.02 + 1 / 3 + 0.01, replay: true }), null);
+});
+
 test("bodies: poses ease from one to the next instead of snapping", async () => {
   const m = await load();
   const last = new Map();

@@ -5,7 +5,7 @@ import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
-import { createMotion, separate, aheadX, aheadY } from "./motion.js";
+import { createMotion, createCatchEase, separate, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -231,6 +231,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   ghosts.group.renderOrder = 4;
   scene.add(ghosts.group);
   const motion = createMotion();
+  const catchEase = createCatchEase();
 
   const ball = createBall(std);
   scene.add(ball.group);
@@ -397,8 +398,15 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
 
     const list = [];
     const ghostList = [];
+    // A receiver the simulation has just put on the ball is drawn easing
+    // onto it.
+    const eased = catchEase.update(s, { now, lead, replay: ctx.replay, deadFor: ctx.deadFor });
     const item = (p, uni) => {
       const it = { p, uni, pose: motion.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead) };
+      if (eased && p.id === eased.id) {
+        it.x += eased.dx;
+        it.y += eased.dy;
+      }
       if (p.id === frame.eyes) it.headless = true;
       return it;
     };
@@ -426,7 +434,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // The ball.
     const holder = s.carrier ? s.byId[s.carrier] : s.qb;
     const hi = holder && info.get(holder.id);
-    const ballAt = ball.update(s, hi ? hi.ball : null, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead);
+    // While he is still easing onto it, the ball stays where it was caught
+    // and his hands come to it.
+    const held = hi && eased && holder.id === eased.id ? [hi.ball[0] - eased.dx, hi.ball[1] - eased.dy, hi.ball[2]] : hi ? hi.ball : null;
+    const ballAt = ball.update(s, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead);
 
     // Art on the turf.
     art.begin();

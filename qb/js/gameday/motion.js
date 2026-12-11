@@ -53,10 +53,21 @@ function squareTo(p, d, state) {
   return Math.hypot(dx, dy) > 1 ? Math.atan2(dy, dx) : Math.atan2(d.y - p.y, d.x - p.x);
 }
 
+// In pass protection: all through the drop, and after the throw only for as
+// long as his rusher is still locked up with him. Once the ball is out and
+// the rusher has shed him, the block is over and he jogs after the ball.
+function protecting(p, state) {
+  if (state.phase === "live") return true;
+  if (state.phase !== "air") return false;
+  const d = blockMan(p, state);
+  return !!(d && d.rush && d.rush.phase === "engaged" && d.rush.blockerId === p.id);
+}
+
 // The way a player is drawn facing. The simulation turns a player toward
 // the way he moves, which is right for everyone but a pass blocker: he gives
 // ground with his chest to the rusher. He faces his man when he has one
-// close, and downfield when he doesn't. Once the ball is caught he turns to
+// close, and downfield when he doesn't. When the ball is out and his block
+// is over he faces the way he jogs. Once the ball is caught he turns to
 // watch it go, and at the whistle he stays as he was (`was`), instead of
 // spinning round to the way he was last pushed. A blocker out in front of a
 // screen faces the way he runs once he is running (for a moment after he
@@ -79,6 +90,12 @@ function wantFace(p, state, was) {
   if (phase === "yac") {
     const c = state.carrier ? state.byId[state.carrier] : null;
     return c && c.y > p.y ? Math.atan2(c.y - p.y, c.x - p.x) : Math.PI / 2;
+  }
+  if (!protecting(p, state)) {
+    // He faces the way he jogs, once he is going that way: as the ball
+    // leaves he may still be giving ground, and doesn't turn round for it.
+    const sp = Math.hypot(p.vx || 0, p.vy || 0);
+    return sp > 1 && (p.vy || 0) > -0.3 * sp ? Math.atan2(p.vy, p.vx) : was;
   }
   const man = blockMan(p, state);
   if (man) {
@@ -374,9 +391,10 @@ function target(p, ctx, r, now) {
 
   const playOn = phase === "live" || phase === "air";
   if (o.kind === "run" || o.kind === "stand" || o.kind === "backpedal" || o.kind === "shuffle") {
-    // In protection he is set to block all play long; out in front of a
-    // screen, only once he has a man, and on through the run after the catch.
-    const blocks = leading(p) ? phase !== "dead" && !!blockMan(p, state) : playOn && (p.status === "blocking" || p.pos === "OL");
+    // In protection he is set to block until the ball is out and his rusher
+    // has shed him; out in front of a screen, only once he has a man, and on
+    // through the run after the catch.
+    const blocks = leading(p) ? phase !== "dead" && !!blockMan(p, state) : (p.status === "blocking" || p.pos === "OL") && protecting(p, state);
     if (blocks) {
       // Pass set: wide base, hips down, hands inside on the man he has.
       o.kind = "block";
@@ -417,6 +435,69 @@ function target(p, ctx, r, now) {
 // standing still for a frame, or skipping one.
 export const aheadX = (p, lead) => p.x + (p.vx || 0) * lead;
 export const aheadY = (p, lead) => p.y + (p.vy || 0) * lead;
+
+// The catch. The simulation makes it at the ball: in one step the receiver
+// is put on it, up to a couple of yards from where his body was, and
+// state.catchFrom says where that was. hopOf is how far he was moved.
+const hopOf = (state) => (state.catchFrom && state.catchPoint ? Math.hypot(state.catchPoint.x - state.catchFrom.x, state.catchPoint.y - state.catchFrom.y) : 0);
+
+// For one player's pose: the length of that hop on the frame it shows (he
+// was by where his body stood on the last frame and is by the ball on this
+// one), and nothing on any other frame. `was` is where he was last drawn
+// from.
+function catchHop(state, p, was) {
+  const cf = state.catchFrom;
+  const hop = hopOf(state);
+  if (hop < 0.2 || cf.id !== p.id) return 0;
+  const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) < 0.6;
+  return near(was, cf) && near(p, state.catchPoint) ? hop : 0;
+}
+
+// Drawn, the receiver is eased onto the ball instead of jumping to it: for
+// a tenth of a second after the catch (longer for a long reach, so the ease
+// never moves him faster than 9 yd/s) he is drawn part of the way back
+// toward where his body was. One of these for each picture; call update once a
+// frame.
+export function createCatchEase() {
+  let wasAir = false;
+  let shownAt = null;
+  const out = { id: "", dx: 0, dy: 0 };
+  return {
+    // opts: now (the picture's clock, seconds), lead (seconds past the last
+    // simulation step), replay (the teach tape is playing: it runs at half
+    // speed and the simulation's clock stands still, so the ease is timed
+    // from the frame the ball is first shown caught), deadFor (seconds since
+    // the whistle, for a catch that ends the play on the same step).
+    // Returns null, or whom to move and by how much: { id, dx, dy }.
+    update(state, { now = 0, lead = 0, replay = false, deadFor = 0 } = {}) {
+      const cf = state.catchFrom;
+      const hop = hopOf(state);
+      const air = state.ball.state === "air";
+      let since = Infinity;
+      let span = Math.max(0.1, hop / 6);
+      if (hop >= 0.05) {
+        if (replay) {
+          if (air) shownAt = null;
+          else if (wasAir) shownAt = now;
+          if (shownAt !== null) {
+            since = now - shownAt;
+            span *= 2;
+          }
+        } else {
+          shownAt = null;
+          since = state.t - cf.t + lead + (state.phase === "dead" ? deadFor : 0);
+        }
+      }
+      wasAir = air;
+      if (!(since >= 0 && since < span)) return null;
+      const k = smooth(since / span);
+      out.id = cf.id;
+      out.dx = (cf.x - state.catchPoint.x) * (1 - k);
+      out.dy = (cf.y - state.catchPoint.y) * (1 - k);
+      return out;
+    },
+  };
+}
 
 // The simulation lets two players stand on the same spot (a blocker and his
 // rusher are points to it). Drawn, they are bodies: anyone closer than two
@@ -464,7 +545,9 @@ export function createMotion() {
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
-      const moved = Math.hypot(p.x - r.x, p.y - r.y);
+      // The step the simulation puts a receiver on the ball is not ground
+      // he ran: it doesn't count as a stride, or as a cut to a new shot.
+      const moved = Math.max(0, Math.hypot(p.x - r.x, p.y - r.y) - catchHop(ctx.state, p, r));
       const jump = moved > 1.5;
       const e = (rate) => 1 - Math.exp(-dt * rate);
       const want = wantFace(p, ctx.state, r.face);
