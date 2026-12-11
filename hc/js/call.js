@@ -1,4 +1,4 @@
-import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMen, motionAllowed, maxProtectors, checkReleaser, sheetCall, protectionCount as engineCount } from "../../qb/js/sim/offense.js";
+import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMen, motionAllowed, maxProtectors, checkReleaser, calledRoutes, sheetCall, protectionCount as engineCount } from "../../qb/js/sim/offense.js";
 import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { ROUTES } from "../../qb/js/sim/routes.js";
 import { TEMPO_CLOCK } from "../../qb/js/sim/series.js";
@@ -216,6 +216,19 @@ export function callText(call) {
 // deep route isn't there, nothing is.
 const BOOM_OR_BUST = new Set(["leakShot", "overWheel"]);
 
+// How many men run a route on this call, as the engine puts it on the field.
+export function routesOut(call) {
+  const { routes } = calledRoutes(playOf(call).concept, call.formation, { protection: engineProtection(call) });
+  return Object.values(routes).filter((r) => !NOT_A_ROUTE.has(r)).length;
+}
+
+// Max protect that takes men out of their routes and leaves two: time against a blitz, and against seven in
+// coverage two routes are usually covered.
+function thinMax(call) {
+  return isDropback(playOf(call)) && call.protection === "max" && maxBlockers(call).length > 0 && routesOut(call) <= 2;
+}
+const THIN_MAX = " Here it leaves two routes out: built for a blitz, and against coverage there is often nobody open.";
+
 // What each part of the call means, for the sheet's hint line.
 export function glossary(call) {
   const play = playOf(call);
@@ -225,7 +238,7 @@ export function glossary(call) {
     personnel: PERSONNEL[call.personnel].blurb,
     formation: `${f.qb === "gun" ? "Shotgun" : "Under center"}, strength ${call.dir > 0 ? "right" : "left"}.`,
     motion: MOTIONS[call.motion].blurb,
-    protection: isDropback(play) ? PROTECTIONS[call.protection].blurb : isRun(play) ? "Run blocking." : "Built into the play.",
+    protection: isDropback(play) ? `${PROTECTIONS[call.protection].blurb}${thinMax(call) ? THIN_MAX : ""}` : isRun(play) ? "Run blocking." : "Built into the play.",
     play: isRun(play) ? RUN_TYPES[play.runType].blurb : `${c.keyNote} Beats ${c.beats}.${BOOM_OR_BUST.has(play.concept) ? " Hits big or comes up empty: on about one call in three nothing is open and he throws it away." : ""}`,
     tag: tagOf(call).blurb,
   };
