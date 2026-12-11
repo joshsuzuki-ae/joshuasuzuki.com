@@ -48,8 +48,8 @@ export function buildSnap(spec) {
     personnel: defense.personnel,
     slide: slideOf(call),
     // On a pass the defense plays the fake by how hard it bites; a handoff
-    // runs into what it expects.
-    runCredibility: run ? defense.pRun ?? 0.5 : defense.paBite ?? 0.5,
+    // and a screen run into what it expects.
+    runCredibility: run || play.type === "screen" ? defense.pRun ?? 0.5 : defense.paBite ?? 0.5,
     runType: play.runType || undefined,
     runSide: run ? runSide(call) : call.dir,
     runKey: (defense.mods && defense.mods.runKey) || 0,
