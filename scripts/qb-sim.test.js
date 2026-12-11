@@ -150,6 +150,23 @@ test("a late lob to a go route is led where he'll be, within the QB's arm", asyn
   assert.ok(checked >= 6, `checked ${checked}`);
 });
 
+test("a throw pressed before he can release is held and thrown the first moment he can", async () => {
+  const m = await load();
+  for (const formation of ["gunTrips", "ucDoubles"]) {
+    const s = m.engine.createSnap(setup(m, { formation, concept: "slantFlat", coverage: "cover3", auto: true }));
+    m.engine.command(s, { type: "snap" });
+    m.engine.step(s);
+    const target = s.receivers.find((r) => r.readNum);
+    assert.ok(m.engine.command(s, { type: "throw", id: target.id }), "the press is taken");
+    const earliest = m.engine.earliestRelease(s);
+    for (let i = 0; i < 120 && s.ball.state === "held" && s.phase === "live"; i++) m.engine.step(s);
+    assert.ok(s.throwInfo && s.throwInfo.targetId === target.id, `${formation}: the early press was dropped`);
+    assert.ok(s.throwInfo.t >= earliest && s.throwInfo.t < earliest + 0.65, `${formation}: thrown at ${s.throwInfo.t.toFixed(2)} (earliest ${earliest})`);
+    assert.ok(s.throwInfo.commandT < earliest, "graded from when he pressed");
+  }
+});
+
+
 test("a throwaway is just an incompletion, pressure or not", async () => {
   const m = await load();
   for (const blockers of [false, true]) {

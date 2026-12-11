@@ -1275,6 +1275,8 @@ function releaseQueuedThrow(state) {
   const q = state.throwQueue;
   if (!q) return;
   if (state.phase !== "live" || state.ball.state !== "held") return (state.throwQueue = null);
+  // Pressed before he can let it go: hold the press and throw the first moment he can.
+  if (state.t < earliestRelease(state)) return;
   const r = state.byId[q.id];
   const want = Math.atan2(r.y - state.qb.y, r.x - state.qb.x);
   if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - q.t0 < 0.6) return;
