@@ -211,11 +211,15 @@ const ANSWER_WORTH = 0.25;
 
 function designedSnap(game, rng, sit, existing) {
   let fallback = null;
-  for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
+  for (let attempt = 0; attempt < 2 * MAX_TRIES; attempt++) {
     if (attempt >= CLEAR_TRIES && fallback) return fallback;
     const used = { trick: existing.some((e) => e.play && e.play.type === "trick") };
     const sc = buildScenario(rng, sit, game.knobs, { book: game.options.playbook, used });
-    if (existing.some((e) => e.concept === sc.concept)) continue;
+    // A book can run out of concepts worth throwing in a situation (third and
+    // long, with the ones that work already in the Daily): past the cap a
+    // concept may come back, against a coverage it hasn't seen today.
+    const repeats = attempt >= MAX_TRIES ? existing.some((e) => e.concept === sc.concept && e.coverage === sc.coverage) : existing.some((e) => e.concept === sc.concept);
+    if (repeats) continue;
     // A formation they've already seen today is easier for them to read.
     sc.formationRepeat = existing.some((e) => e.formation === sc.formation);
     sc.analysis = analyzeSnap(snapSetup(game, sc), { variants: 8 });
@@ -224,7 +228,7 @@ function designedSnap(game, rng, sit, existing) {
     if (sc.analysis.clear) return sc;
     if (!fallback || (sc.analysis.reads[0]?.value ?? -9) > (fallback.analysis.reads[0]?.value ?? -9)) fallback = sc;
   }
-  throw new Error(`No answerable design in ${MAX_TRIES} draws (${game.seedKey}, ${game.options.playbook}, snap ${existing.length + 1})`);
+  throw new Error(`No answerable design in ${2 * MAX_TRIES} draws (${game.seedKey}, ${game.options.playbook}, snap ${existing.length + 1})`);
 }
 
 export function nextScenario(game) {
