@@ -1,7 +1,8 @@
-import { TRAIT_KEYS } from "./traits.js";
+import { TRAITS, TRAIT_KEYS } from "./traits.js";
 
 // A tendency profile is a set of running tallies: for each trait, how many
-// chances the snaps offered (n) and what he did with them (sum). Today's
+// chances the snaps offered (n), what he did with them (sum) and what a
+// typical player would have done with the same chances (exp). Today's
 // profile is the tally of today's five; the running profile adds every Daily
 // he has finished, once each, and is kept in localStorage.
 
@@ -13,7 +14,7 @@ const FACTS = ["air", "time", "late"];
 
 export function emptyProfile() {
   const p = { v: PROFILE_VERSION, dailies: 0, snaps: 0, traits: {}, facts: {}, days: {} };
-  for (const k of TRAIT_KEYS) p.traits[k] = { n: 0, sum: 0 };
+  for (const k of TRAIT_KEYS) p.traits[k] = { n: 0, sum: 0, exp: 0 };
   for (const k of FACTS) p.facts[k] = { n: 0, sum: 0 };
   return p;
 }
@@ -21,15 +22,19 @@ export function emptyProfile() {
 export function addObservation(profile, obs) {
   if (!obs) return profile;
   profile.snaps += 1;
-  for (const k of TRAIT_KEYS) tally(profile.traits[k], obs[k]);
+  for (const t of TRAITS) {
+    const expected = obs.expect && Number.isFinite(obs.expect[t.key]) ? obs.expect[t.key] : t.mean;
+    if (tally(profile.traits[t.key], obs[t.key])) profile.traits[t.key].exp += expected;
+  }
   for (const k of FACTS) tally(profile.facts[k], obs[k]);
   return profile;
 }
 
 function tally(slot, value) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return;
+  if (typeof value !== "number" || !Number.isFinite(value)) return false;
   slot.n += 1;
   slot.sum += value;
+  return true;
 }
 
 // One Daily's snaps as a profile.
@@ -79,14 +84,16 @@ function reviveProfile(saved) {
   const p = emptyProfile();
   if (!saved || typeof saved !== "object" || saved.v !== PROFILE_VERSION) return p;
   const count = (v) => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
-  const slot = (into, from) => {
+  const slot = (into, from, mean) => {
     if (!from || typeof from !== "object") return;
     const n = count(from.n);
     if (!n || !Number.isFinite(from.sum)) return;
     into.n = n;
     into.sum = from.sum;
+    // Saves from before expectations were kept per snap fall back to the trait's mean.
+    if (mean !== undefined) into.exp = Number.isFinite(from.exp) ? from.exp : n * mean;
   };
-  for (const k of TRAIT_KEYS) slot(p.traits[k], saved.traits && saved.traits[k]);
+  for (const t of TRAITS) slot(p.traits[t.key], saved.traits && saved.traits[t.key], t.mean);
   for (const k of FACTS) slot(p.facts[k], saved.facts && saved.facts[k]);
   if (saved.days && typeof saved.days === "object" && !Array.isArray(saved.days)) for (const k of Object.keys(saved.days)) p.days[k] = 1;
   p.dailies = Math.max(count(saved.dailies), Object.keys(p.days).length);
