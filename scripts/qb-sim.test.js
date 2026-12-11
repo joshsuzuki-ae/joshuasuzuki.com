@@ -1671,3 +1671,109 @@ test("Dailies: every snap has a key with an answer the player can reach, over ma
     });
   }
 });
+
+test("the defense's call: the run read a situation gives, and who he sends on", async () => {
+  const m = await load();
+  const { runRead, downBucket, DOWN_BUCKETS, matchPersonnel, personnelName, choosePersonnel } = m.defense;
+  assert.equal(downBucket(1, 10), "1st");
+  assert.equal(downBucket(2, 3), "2S");
+  assert.equal(downBucket(2, 8), "2L");
+  assert.equal(downBucket(3, 2), "3S");
+  assert.equal(downBucket(3, 7), "3L");
+  assert.equal(downBucket(4, 1), "4S");
+  for (const b of Object.values(DOWN_BUCKETS)) assert.ok(b.label && b.run > 0 && b.run < 1);
+  const first = { down: 1, togo: 10, los: 30 };
+  // Heavier groupings, under center and short yardage say run; four wide, the gun and long yardage say pass.
+  assert.ok(runRead(first, { personnel: "13" }) > runRead(first, { personnel: "12" }));
+  assert.ok(runRead(first, { personnel: "12" }) > runRead(first, { personnel: "11" }));
+  assert.ok(runRead(first, { personnel: "11" }) > runRead(first, { personnel: "10" }));
+  assert.ok(runRead(first, { personnel: "21", formation: "iPro" }) > runRead(first, { personnel: "21", formation: "gunSplit21" }) + 0.15);
+  assert.equal(runRead(first, { personnel: "11", formation: "gunEmpty" }), 0.03);
+  assert.ok(runRead({ down: 3, togo: 9, los: 30 }, { personnel: "11" }) < 0.1);
+  assert.ok(runRead({ down: 2, togo: 2, los: 30 }, { personnel: "12" }) > 0.65);
+  // Late and behind they throw; late and ahead they run; two minutes before the half they throw.
+  const late = (margin) => runRead({ ...first, quarter: 4, clock: 200, margin }, { personnel: "11" });
+  assert.ok(late(-7) < late(0) && late(0) < late(7));
+  assert.ok(runRead({ ...first, quarter: 2, clock: 90, margin: 0 }, { personnel: "11" }) < runRead(first, { personnel: "11" }) - 0.2);
+  assert.ok(runRead({ ...first, los: 97 }, { personnel: "12" }) > runRead(first, { personnel: "12" }));
+  for (let down = 1; down <= 4; down++) for (let togo = 1; togo <= 15; togo++) for (const personnel of ["10", "11", "12", "13", "21"]) {
+    const p = runRead({ down, togo, los: 50 }, { personnel });
+    assert.ok(p >= 0.04 && p <= 0.92);
+    assert.ok(["base", "nickel", "dime"].includes(matchPersonnel(personnel, { down, togo, los: 50 })));
+  }
+  // Base against two backs or two tight ends, nickel against three receivers, dime against four and on passing downs.
+  assert.equal(matchPersonnel("21", first), "base");
+  assert.equal(matchPersonnel("13", first), "base");
+  assert.equal(matchPersonnel("12", first), "base");
+  assert.equal(matchPersonnel("11", first), "nickel");
+  assert.equal(matchPersonnel("10", first), "dime");
+  assert.equal(matchPersonnel("10", first, { runRead: 0.6 }), "nickel", "four wide but he expects run");
+  assert.equal(matchPersonnel("12", first, { runRead: 0.3 }), "nickel", "two tight ends but he expects pass");
+  assert.equal(matchPersonnel("11", { down: 3, togo: 8, los: 30 }), "dime");
+  assert.equal(matchPersonnel("12", { down: 3, togo: 6, los: 30 }), "nickel");
+  assert.equal(matchPersonnel("21", { down: 3, togo: 9, los: 30 }), "nickel");
+  assert.equal(matchPersonnel("11", { down: 2, togo: 9, los: 30, quarter: 4, clock: 100 }), "dime", "two-minute drill");
+  // Nobody substitutes against the hurry-up.
+  assert.equal(matchPersonnel("10", first, { hurry: true, last: "base" }), "base");
+  assert.equal(matchPersonnel("10", first, { hurry: true }), "dime");
+  assert.equal(personnelName("nickel"), "Nickel 4-2-5");
+  // The engine's own choice for a snap is untouched.
+  assert.equal(choosePersonnel("12", 3, 9), "base");
+  assert.equal(choosePersonnel("11", 3, 9), "dime");
+});
+
+test("the defense's call: leaning the coverage menu, and a defense that has seen the call", async () => {
+  const m = await load();
+  const { leanCoverage, recognition, defenseKnobs, COVERAGES } = m.defense;
+  const calls = m.game.tendencies({ down: 1, togo: 10, los: 30 }, m.knobs.KNOBS).calls;
+  // Nothing expected, nothing happened: the menu as it was.
+  assert.deepEqual(leanCoverage(calls), calls);
+  assert.deepEqual(leanCoverage(calls, { runRead: 0.5 }), calls);
+  const share = (list, pred) => {
+    const total = list.reduce((a, [, v]) => a + v, 0);
+    return list.filter(([k]) => pred(k, COVERAGES[k])).reduce((a, [, v]) => a + v, 0) / total;
+  };
+  const twoHigh = (k, c) => String(c.shell) === "2";
+  const pressure = (k, c) => !!c.pressure;
+  const plain = share(calls, twoHigh);
+  assert.ok(share(leanCoverage(calls, { runRead: 0.8 }), twoHigh) < plain - 0.1, "expecting run: fewer two-high calls");
+  assert.ok(share(leanCoverage(calls, { runRead: 0.2 }), twoHigh) > plain + 0.05, "expecting pass: more two-high calls");
+  assert.ok(share(leanCoverage(calls, { runRead: 0.8 }), pressure) > share(calls, pressure) + 0.03, "expecting run: more pressure");
+  assert.ok(share(leanCoverage(calls, { personnel: "base" }), twoHigh) < plain * 0.7, "base keeps it single-high");
+  assert.ok(share(leanCoverage(calls, { personnel: "base" }), (k) => k === "palms" || k === "simPressure") < share(calls, (k) => k === "palms" || k === "simPressure") * 0.6);
+  assert.ok(share(leanCoverage(calls, { personnel: "dime" }), pressure) > share(calls, pressure));
+  assert.ok(share(leanCoverage(calls, { hitDeep: true }), twoHigh) > plain + 0.1, "hit deep: the safeties back off");
+  assert.ok(share(leanCoverage(calls, { hitDeep: true }), pressure) < share(calls, pressure));
+  assert.ok(share(leanCoverage(calls, { pressureWon: true }), pressure) > share(calls, pressure) + 0.03);
+  assert.ok(share(leanCoverage(calls, { pressureBeaten: true }), pressure) < share(calls, pressure) * 0.7);
+  for (const [k, v] of leanCoverage(calls, { runRead: 1, personnel: "base", hitDeep: true, pressureBeaten: true })) assert.ok(v > 0 && COVERAGES[k]);
+  // Seen once, twice, three times: quicker to react, more plays finished on the ball.
+  assert.deepEqual(recognition(0), { defReact: 1, ballHawk: 1, runKey: 0 });
+  assert.deepEqual(recognition(undefined), recognition(0));
+  for (let n = 1; n <= 5; n++) {
+    const a = recognition(n - 1);
+    const b = recognition(n);
+    assert.ok(b.defReact <= a.defReact && b.ballHawk >= a.ballHawk && b.runKey >= a.runKey);
+  }
+  assert.equal(recognition(1).defReact, 0.9);
+  assert.equal(recognition(3).defReact, 0.7);
+  assert.equal(recognition(9).runKey, 0.18);
+  // The knobs for a snap: untouched with nothing to go on.
+  const K = m.knobs.KNOBS;
+  assert.equal(defenseKnobs(K), K);
+  assert.equal(defenseKnobs(K, { seen: 0, runRead: 0.5 }), K);
+  const seen2 = defenseKnobs(K, { seen: 2 });
+  assert.ok(Math.abs(seen2.defReact - K.defReact * 0.8) < 1e-12 && Math.abs(seen2.ballHawk - K.ballHawk * 1.25) < 1e-12 && seen2.rushTime === K.rushTime);
+  assert.equal(defenseKnobs(K, { seen: 2, kind: "run" }), K, "a run it has seen is fit faster, not covered faster");
+  assert.ok(Math.abs(defenseKnobs(K, { runRead: 0.1 }).rushTime - K.rushTime * 0.93) < 1e-12);
+  assert.ok(Math.abs(defenseKnobs(K, { runRead: 0.7 }).rushTime - K.rushTime * 1.07) < 1e-12);
+  const screenVsRun = defenseKnobs(K, { runRead: 0.7, kind: "screen" });
+  const screenVsPass = defenseKnobs(K, { runRead: 0.15, kind: "screen" });
+  assert.ok(screenVsRun.defReact < screenVsPass.defReact, "a front playing run gets to the screen sooner");
+  assert.ok(Math.abs(screenVsRun.defReact - K.defReact * 0.6) < 1e-12 && Math.abs(screenVsPass.defReact - K.defReact * 1.0) < 1e-12);
+  // And the snap plays it: defenders who have seen the call break on the ball sooner.
+  const quick = m.engine.createSnap(setup(m, { knobs: defenseKnobs(K, { seen: 3 }) }));
+  const fresh = m.engine.createSnap(setup(m, {}));
+  const mean = (s) => s.defense.reduce((a, d) => a + d.ai.react, 0) / s.defense.length;
+  assert.ok(mean(quick) < mean(fresh) * 0.75, `${mean(quick).toFixed(3)} against ${mean(fresh).toFixed(3)}`);
+});
