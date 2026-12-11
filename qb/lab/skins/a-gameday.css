@@ -1,0 +1,957 @@
+/* Direction A, "Gameday": the whole screen is the broadcast. The field runs
+   edge to edge; everything else is a TV graphics package laid over it: a
+   score bug with the play clock at the bottom, the coach's call as a lower
+   third, button prompts in the corner, panels that slide over the picture. */
+html[data-look="a"] {
+  --bg: #07090c;
+  --ink: #0b0d11;
+  --slab: rgba(11, 13, 17, 0.9);
+  --surface: rgba(11, 13, 17, 0.88);
+  --surface-2: rgba(255, 255, 255, 0.07);
+  --surface-3: rgba(255, 255, 255, 0.14);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-2: rgba(255, 255, 255, 0.22);
+  --text: #f5f6f7;
+  --muted: #a9b0bb;
+  --accent: #ffd400;
+  --accent-2: #ffe045;
+  --display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --r-sm: 2px;
+  --r-md: 2px;
+  --r-lg: 3px;
+}
+
+html[data-look="a"] body {
+  background: var(--bg);
+}
+
+html[data-look="a"] kbd {
+  border-radius: 2px;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.1);
+  font: 700 12px / 1 var(--display);
+  color: #fff;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .stage {
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+  background: #0b0d11;
+}
+
+/* Scrims so the graphics read over any picture. */
+html[data-look="a"] .stage::before,
+html[data-look="a"] .stage::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+html[data-look="a"] .stage::before {
+  top: 0;
+  height: 96px;
+  background: linear-gradient(to bottom, rgba(4, 6, 9, 0.62), rgba(4, 6, 9, 0));
+}
+
+html[data-look="a"] .stage::after {
+  bottom: 0;
+  height: 170px;
+  background: linear-gradient(to top, rgba(4, 6, 9, 0.78), rgba(4, 6, 9, 0));
+}
+
+html[data-look="a"] .scorebug,
+html[data-look="a"] .clockbug,
+html[data-look="a"] .radio,
+html[data-look="a"] .lower-third,
+html[data-look="a"] .toast,
+html[data-look="a"] .banner,
+html[data-look="a"] .tape-caption,
+html[data-look="a"] .rhythm,
+html[data-look="a"] .menu {
+  z-index: 3;
+}
+
+/* ---- brand and top bar */
+html[data-look="a"] .brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 0;
+  background: var(--accent);
+  color: var(--ink);
+  font: 800 22px / 1 var(--display);
+  transform: skewX(-10deg);
+}
+
+html[data-look="a"] .brand-name {
+  font: 800 italic 28px / 1 var(--display);
+  letter-spacing: 0.01em;
+}
+
+html[data-look="a"] .progress {
+  gap: 5px;
+}
+
+html[data-look="a"] .progress span {
+  width: 26px;
+  height: 7px;
+  border-radius: 0;
+  border: 0;
+  background: rgba(255, 255, 255, 0.22);
+  transform: skewX(-18deg);
+}
+
+html[data-look="a"] .progress span.current {
+  background: #fff;
+  transform: skewX(-18deg);
+}
+
+html[data-look="a"] .icon-btn {
+  height: 30px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font: 700 16px / 1 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+html[data-look="a"] .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+html[data-look="a"] .rating {
+  font: 600 14px / 1 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .rating b {
+  font: 800 22px / 1 var(--display);
+}
+
+/* ---- score bug: team blocks, clock, down and distance, play clock */
+html[data-look="a"] .scorebug,
+html[data-look="a"] .clockbug {
+  top: auto;
+  height: 46px;
+  border: 0;
+  border-radius: 0;
+  background: var(--ink);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  font: 700 19px / 1 var(--display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow: visible;
+}
+
+html[data-look="a"] .scorebug {
+  flex-wrap: nowrap;
+  max-width: none;
+}
+
+html[data-look="a"] .scorebug span,
+html[data-look="a"] .clockbug span {
+  padding: 0 14px;
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+html[data-look="a"] .scorebug .team {
+  min-width: 112px;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 12px 0 14px;
+  background: var(--tc);
+  box-shadow: inset 0 -4px 0 var(--ts);
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+html[data-look="a"] .scorebug .team i {
+  font: 800 30px / 1 var(--display);
+  min-width: 0;
+}
+
+html[data-look="a"] .scorebug .qtr {
+  font: 700 19px / 1 var(--display);
+}
+
+html[data-look="a"] .scorebug .dd {
+  order: 5;
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 800;
+  border-right: 0;
+}
+
+html[data-look="a"] .scorebug .dd + span {
+  order: 6;
+  color: #fff;
+}
+
+/* The weather rides on top of the bug as its own small tab. */
+html[data-look="a"] .scorebug .soft {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  background: rgba(11, 13, 17, 0.82);
+  color: #d5dae2;
+  font: 600 13px / 1 var(--display);
+  letter-spacing: 0.06em;
+}
+
+html[data-look="a"] .clockbug {
+  background: #15181e;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+html[data-look="a"] .clockbug .soft {
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 8px 0 12px;
+  border-right: 0;
+  color: var(--muted);
+  font: 700 11px / 1 var(--display);
+  letter-spacing: 0.12em;
+}
+
+html[data-look="a"] .playclock {
+  min-width: 52px;
+  padding: 0 14px 0 6px;
+  font: 800 30px / 1 var(--display);
+  color: var(--accent);
+}
+
+html[data-look="a"] .playclock.low {
+  color: #ff4d3d;
+}
+
+/* ---- captions: the coach on the radio, the QB in the huddle */
+html[data-look="a"] .radio {
+  transform: none;
+  width: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  animation: a-in 0.24s var(--ease) both;
+}
+
+@keyframes a-in {
+  from {
+    transform: translateX(-18px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+html[data-look="a"] .radio-src {
+  display: inline-flex;
+  padding: 5px 10px 4px;
+  background: var(--accent);
+  color: var(--ink);
+  font: 800 13px / 1 var(--display);
+  letter-spacing: 0.14em;
+}
+
+html[data-look="a"] .radio.relay .radio-src {
+  background: #fff;
+  color: var(--ink);
+}
+
+html[data-look="a"] .radio.cut .radio-src {
+  background: #ff4d3d;
+  color: #fff;
+}
+
+html[data-look="a"] .radio-text {
+  margin: 0;
+  padding: 10px 18px 12px 16px;
+  background: var(--slab);
+  border-left: 6px solid var(--accent);
+  font: 800 italic 34px / 1.08 var(--display);
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .radio.relay .radio-text {
+  border-left-color: #fff;
+}
+
+html[data-look="a"] .rw {
+  color: rgba(255, 255, 255, 0.26);
+}
+
+html[data-look="a"] .rw.said {
+  color: #fff;
+}
+
+html[data-look="a"] .rw-kill.said {
+  color: var(--accent);
+}
+
+html[data-look="a"] .lower-third {
+  height: 48px;
+  padding: 0 16px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--slab);
+  font: 700 23px / 1 var(--display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+
+html[data-look="a"] .lt-grade {
+  height: 48px;
+  min-width: 68px;
+  border-radius: 0;
+  font: 800 30px / 1 var(--display);
+}
+
+html[data-look="a"] .lt-tag {
+  border-radius: 0;
+  padding: 5px 8px 4px;
+  font: 800 14px / 1 var(--display);
+  letter-spacing: 0.08em;
+}
+
+html[data-look="a"] .toast {
+  border-radius: 0;
+  background: #fff;
+  font: 800 17px / 1.1 var(--display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .banner .big {
+  font: 800 italic clamp(56px, 10vw, 120px) / 0.9 var(--display);
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .tape-caption {
+  border-radius: 0;
+  border: 0;
+  border-left: 5px solid var(--accent);
+  background: var(--slab);
+  font: 600 17px / 1.25 var(--display);
+  letter-spacing: 0.02em;
+}
+
+html[data-look="a"] .rhythm {
+  border-radius: 0;
+  height: 14px;
+}
+
+html[data-look="a"] .rhythm-track i {
+  border-radius: 0;
+}
+
+/* ---- prompts */
+html[data-look="a"] .hint {
+  font: 600 18px / 1.2 var(--display);
+  letter-spacing: 0.02em;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+
+html[data-look="a"] .keyline {
+  font: 600 13px / 1 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #c9ced6;
+}
+
+html[data-look="a"] .btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: var(--slab);
+  box-shadow: inset 0 -3px 0 rgba(255, 255, 255, 0.16);
+  font: 700 18px / 1 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .btn:hover {
+  background: #1c2028;
+}
+
+html[data-look="a"] .btn.primary {
+  flex: 0 0 auto;
+  padding: 0 20px;
+  background: var(--accent);
+  color: var(--ink);
+  box-shadow: none;
+  font: 800 22px / 1 var(--display);
+}
+
+html[data-look="a"] .btn.primary:hover {
+  background: var(--accent-2);
+}
+
+html[data-look="a"] .btn.primary kbd {
+  color: var(--ink);
+  border-color: rgba(11, 13, 17, 0.55);
+  background: rgba(11, 13, 17, 0.1);
+}
+
+html[data-look="a"] .btn.ghost {
+  background: rgba(11, 13, 17, 0.6);
+}
+
+html[data-look="a"] .btn.on {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+html[data-look="a"] .tools {
+  width: auto;
+  gap: 6px;
+}
+
+html[data-look="a"] .receivers {
+  display: flex;
+  gap: 6px;
+  width: auto;
+}
+
+html[data-look="a"] .rcv {
+  flex-direction: row;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px 0 12px;
+  border: 0;
+  border-left: 6px solid var(--c);
+  border-radius: 0;
+  background: var(--slab);
+  box-shadow: inset 0 -3px 0 rgba(255, 255, 255, 0.14);
+  font-family: var(--display);
+}
+
+html[data-look="a"] .rcv strong {
+  font: 800 24px / 1 var(--display);
+}
+
+html[data-look="a"] .rcv small {
+  font: 600 15px / 1 var(--display);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #c9ced6;
+}
+
+html[data-look="a"] .rcv.eyes {
+  outline: 0;
+  background: #fff;
+  color: var(--ink);
+}
+
+html[data-look="a"] .rcv.eyes small,
+html[data-look="a"] .rcv.eyes kbd {
+  color: var(--ink);
+  border-color: rgba(11, 13, 17, 0.5);
+}
+
+html[data-look="a"] .menu {
+  border-radius: 0;
+  border: 0;
+  border-top: 3px solid var(--accent);
+  background: rgba(11, 13, 17, 0.96);
+}
+
+html[data-look="a"] .menu button {
+  border-radius: 0;
+  font: 600 17px / 1.1 var(--display);
+  letter-spacing: 0.03em;
+}
+
+/* ---- panels: the huddle sheet and the result */
+html[data-look="a"] .card {
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 0;
+  background: var(--slab);
+  backdrop-filter: blur(8px);
+}
+
+html[data-look="a"] .side > .card:first-child {
+  border-top: 4px solid var(--accent);
+}
+
+html[data-look="a"] .card h2 {
+  font: 800 italic 34px / 0.98 var(--display);
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .card h3 {
+  color: var(--accent);
+  font: 700 14px / 1.1 var(--display);
+  letter-spacing: 0.16em;
+}
+
+html[data-look="a"] .tok {
+  padding: 6px 9px 5px;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.08);
+  font: 700 17px / 1 var(--display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .call {
+  font: inherit;
+}
+
+html[data-look="a"] .tip,
+html[data-look="a"] .callout {
+  border-radius: 0;
+}
+
+html[data-look="a"] .reads .n {
+  border-radius: 0;
+  font: 800 15px / 1 var(--display);
+}
+
+html[data-look="a"] .reads li {
+  font: 600 18px / 1.1 var(--display);
+  letter-spacing: 0.03em;
+}
+
+html[data-look="a"] .tag {
+  border-radius: 0;
+  padding: 5px 9px 4px;
+  font: 800 14px / 1 var(--display);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .result-score b {
+  font: 800 italic 104px / 0.82 var(--display);
+  letter-spacing: -0.01em;
+}
+
+html[data-look="a"] .result-score .muted {
+  font: 700 20px / 1 var(--display);
+}
+
+html[data-look="a"] .part {
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.07);
+  border-bottom: 3px solid rgba(255, 255, 255, 0.2);
+}
+
+html[data-look="a"] .part b {
+  font: 800 28px / 1 var(--display);
+}
+
+html[data-look="a"] .part small {
+  font: 600 12px / 1 var(--display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* ---- menus, the playbook picker, the Daily summary */
+html[data-look="a"] .overlay {
+  background: rgba(4, 6, 9, 0.5);
+  backdrop-filter: blur(2px);
+}
+
+html[data-look="a"] .modal {
+  border: 0;
+  border-top: 5px solid var(--accent);
+  border-radius: 0;
+  background: rgba(11, 13, 17, 0.95);
+}
+
+html[data-look="a"] .modal h1 {
+  font: 800 italic 72px / 0.9 var(--display);
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .modal h2 {
+  color: var(--accent);
+  font: 700 15px / 1.1 var(--display);
+  letter-spacing: 0.16em;
+}
+
+html[data-look="a"] .lede {
+  font-size: 17px;
+  color: #c9ced6;
+}
+
+html[data-look="a"] .pb-card {
+  border-radius: 0;
+  border: 0;
+  border-top: 5px solid var(--pb1);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-look="a"] .pb-card.on {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 2px #fff;
+}
+
+html[data-look="a"] .pb-card strong {
+  font: 800 24px / 1 var(--display);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .pb-tag {
+  border-radius: 0;
+  font: 700 13px / 1.4 var(--display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .choice {
+  border-radius: 0;
+  border: 0;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+html[data-look="a"] .choice strong {
+  font: 800 24px / 1 var(--display);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+html[data-look="a"] .choice.featured {
+  background: var(--accent);
+  color: var(--ink);
+}
+
+html[data-look="a"] .choice.featured small {
+  color: rgba(11, 13, 17, 0.75);
+}
+
+html[data-look="a"] .steps li {
+  border-radius: 0;
+}
+
+html[data-look="a"] .row select {
+  border-radius: 0;
+}
+
+html[data-look="a"] .foot {
+  display: none;
+}
+
+/* ---- laptop: the field is the screen */
+@media (min-width: 681px) {
+  html[data-look="a"] body {
+    overflow: hidden;
+  }
+
+  html[data-look="a"] .app {
+    max-width: none;
+    padding: 0;
+  }
+
+  html[data-look="a"] .stage {
+    position: fixed;
+    inset: 0;
+    aspect-ratio: auto;
+    max-height: none;
+    min-height: 0;
+    z-index: 0;
+  }
+
+  html[data-look="a"] .topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    height: 54px;
+    padding: 0 20px;
+  }
+
+  html[data-look="a"] .scorebug {
+    left: auto;
+    right: calc(50% - 232px);
+    bottom: 14px;
+  }
+
+  html[data-look="a"] .clockbug {
+    right: auto;
+    left: calc(50% + 232px);
+    bottom: 14px;
+  }
+
+  html[data-look="a"] .radio,
+  html[data-look="a"] .lower-third,
+  html[data-look="a"] .tape-caption {
+    left: 24px;
+    bottom: 128px;
+    max-width: min(780px, 60%);
+  }
+
+  html[data-look="a"] .tape-caption {
+    transform: none;
+  }
+
+  html[data-look="a"] .rhythm {
+    bottom: 96px;
+  }
+
+  html[data-look="a"] .hint {
+    position: fixed;
+    left: 22px;
+    bottom: 38px;
+    z-index: 10;
+    max-width: 300px;
+    min-height: 0;
+    padding: 0;
+  }
+
+  html[data-look="a"] .hint.coach {
+    padding: 8px 10px;
+    border-radius: 0;
+    background: rgba(11, 13, 17, 0.85);
+    border: 0;
+    border-left: 4px solid var(--accent);
+  }
+
+  html[data-look="a"] .keyline {
+    position: fixed;
+    left: 22px;
+    bottom: 14px;
+    z-index: 10;
+    margin: 0;
+    padding: 0;
+    max-width: 320px;
+  }
+
+  html[data-look="a"] .dock {
+    position: fixed;
+    right: 20px;
+    bottom: 14px;
+    z-index: 10;
+    flex-wrap: wrap-reverse;
+    justify-content: flex-end;
+    gap: 6px;
+    max-width: calc(50% - 232px - 110px);
+    min-height: 0;
+  }
+
+  html[data-look="a"] .dock .tools,
+  html[data-look="a"] .dock .receivers {
+    justify-content: flex-end;
+    flex-wrap: wrap-reverse;
+  }
+
+  html[data-look="a"] .side {
+    position: fixed;
+    right: 20px;
+    top: 62px;
+    bottom: 126px;
+    width: 348px;
+    z-index: 9;
+    gap: 8px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  html[data-look="a"] .game.broadcast .side {
+    transform: translateX(30px);
+  }
+
+  html[data-look="a"] .side {
+    transition: opacity 0.2s linear, transform 0.3s var(--ease);
+  }
+}
+
+/* ---- phone: picture on top, thumb controls under it */
+@media (max-width: 680px) {
+  html[data-look="a"] .app {
+    padding: 0;
+  }
+
+  html[data-look="a"] .topbar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 6;
+    height: 46px;
+    padding: 0 10px;
+  }
+
+  html[data-look="a"] .brand-name {
+    font-size: 24px;
+  }
+
+  html[data-look="a"] .progress span {
+    width: 16px;
+    height: 6px;
+  }
+
+  html[data-look="a"] .icon-btn {
+    padding: 0 7px;
+    font-size: 15px;
+  }
+
+  html[data-look="a"] .stage {
+    aspect-ratio: auto;
+    height: 66svh;
+    max-height: none;
+    min-height: 0;
+  }
+
+  html[data-look="a"] .stage::after {
+    height: 120px;
+  }
+
+  html[data-look="a"] .scorebug,
+  html[data-look="a"] .clockbug {
+    height: 38px;
+    bottom: 8px;
+    font-size: 15px;
+  }
+
+  html[data-look="a"] .scorebug {
+    left: 8px;
+    right: 66px;
+  }
+
+  html[data-look="a"] .scorebug span {
+    padding: 0 8px;
+    flex: 0 1 auto;
+  }
+
+  html[data-look="a"] .scorebug .team {
+    min-width: 0;
+    flex: 1 1 0;
+    gap: 6px;
+    padding: 0 8px;
+    font-size: 17px;
+  }
+
+  html[data-look="a"] .scorebug .team i {
+    font-size: 22px;
+  }
+
+  html[data-look="a"] .scorebug .qtr,
+  html[data-look="a"] .scorebug .qtr + span,
+  html[data-look="a"] .scorebug .dd + span {
+    display: none;
+  }
+
+  html[data-look="a"] .clockbug {
+    right: 8px;
+    left: auto;
+    border-left: 0;
+  }
+
+  html[data-look="a"] .clockbug .soft {
+    display: none;
+  }
+
+  html[data-look="a"] .playclock {
+    min-width: 50px;
+    padding: 0 6px;
+    font-size: 24px;
+  }
+
+  html[data-look="a"] .radio,
+  html[data-look="a"] .lower-third,
+  html[data-look="a"] .tape-caption {
+    left: 8px;
+    right: 8px;
+    bottom: 76px;
+    max-width: none;
+  }
+
+  html[data-look="a"] .lower-third {
+    right: auto;
+    height: 40px;
+    font-size: 18px;
+  }
+
+  html[data-look="a"] .lt-grade {
+    height: 40px;
+    min-width: 54px;
+    font-size: 24px;
+  }
+
+  html[data-look="a"] .radio-text {
+    padding: 8px 12px 9px;
+    font-size: 24px;
+  }
+
+  html[data-look="a"] .rhythm {
+    bottom: 54px;
+  }
+
+  html[data-look="a"] .hint {
+    padding: 10px 12px 0;
+    font-size: 17px;
+    text-shadow: none;
+  }
+
+  html[data-look="a"] .dock {
+    margin: 0;
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+    gap: 6px;
+    background: linear-gradient(to top, var(--bg) 75%, rgba(7, 9, 12, 0));
+  }
+
+  html[data-look="a"] .btn.primary {
+    flex: 1 1 100%;
+    min-height: 52px;
+    font-size: 24px;
+  }
+
+  html[data-look="a"] .tools,
+  html[data-look="a"] .receivers {
+    width: 100%;
+  }
+
+  html[data-look="a"] .rcv {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 3px;
+    min-height: 62px;
+    padding: 0 6px;
+    border-left: 0;
+    border-top: 5px solid var(--c);
+  }
+
+  html[data-look="a"] .side {
+    padding: 4px 10px 16px;
+    gap: 8px;
+  }
+
+  html[data-look="a"] .modal h1 {
+    font-size: 54px;
+  }
+
+  html[data-look="a"] .result-score b {
+    font-size: 84px;
+  }
+}
+
+html[data-look="a"] .modal.summary .cta {
+  background: #0d0f13;
+}
