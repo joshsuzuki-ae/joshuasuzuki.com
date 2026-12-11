@@ -33,8 +33,11 @@ const GIVE_UP = 1.8; // seconds past his last hitch before he throws it away
 const AWAY = 0.02; // base chance he throws it away instead of taking the sack
 const BLIND = 0.35; // how often he misses the defender sitting in the lane
 const ERR = 0.4; // how far off his picture of a window can be, at no processing at all
+const PLACEMENT_SHORT = 0.25; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
+const PLACEMENT = 0.95; // the same at 16 yards and beyond
 const FAR = 18; // yards in the air where his placement starts to go
 const BOOT_CLOCK = 2.7; // seconds he has on the boot before the end runs him down
+const SCREEN_BAR = -0.5; // a screen is thrown unless the window looks this bad (a defender sitting on it)
 const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 
 export function createQb(rng, profile = QB_PROFILE) {
@@ -81,9 +84,30 @@ export function windowFor(state, r, type) {
   // curl) can't get back to it before the ball does.
   const ready = reachTime(r, P) <= T + 0.1;
   if (!ready) open = Math.min(open, -0.5);
+  // The ball would get there after a sharp cut he hasn't made yet: he'll
+  // come out of it slower than the lead allows.
+  if (cutAhead(r, P)) open = Math.min(open, -0.5);
   // No room left: the catch point is on the sideline.
   if (P.x < SIDELINE || P.x > FIELD_WIDTH - SIDELINE) open = Math.min(open, -0.5);
   return { P, T, dist, depth: P.y - state.los, margin, lane, open, ready };
+}
+
+// Whether the lead point lies past a cut of more than 45 degrees that the
+// receiver still has in front of him.
+function cutAhead(r, P) {
+  const route = r.route;
+  if (!route || r.status === "settled") return false;
+  const a = route.pts[route.idx];
+  const b = route.pts[route.idx + 1];
+  if (!a || !b) return false;
+  const ux = a.x - r.x;
+  const uy = a.y - r.y;
+  const vx = b.x - a.x;
+  const vy = b.y - a.y;
+  const du = Math.hypot(ux, uy);
+  const dv = Math.hypot(vx, vy);
+  if (du < 0.3 || dv < 0.3 || (ux * vx + uy * vy) / (du * dv) > 0.707) return false;
+  return Math.hypot(P.x - r.x, P.y - r.y) > du + 0.5;
 }
 
 // Seconds for a receiver to get to a point, from his speed toward or away from it.
@@ -116,10 +140,20 @@ function onTime(ai, state, r) {
   const route = r.route;
   if (!route || r.status === "settled") return true;
   // A screen is thrown once the man has turned and has room to catch it.
-  if (CONCEPTS[state.concept].family === "screen") return route.idx >= 1 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 7;
+  if (CONCEPTS[state.concept].family === "screen") {
+    // The back's screen goes once he has slipped out past the rush; a bubble
+    // or a tight end screen once the man has turned with room to catch it.
+    if (route.key === "screen") return r.status !== "check" && route.idx >= 1;
+    return route.idx >= 1 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 7;
+  }
   if (state.t < route.delay + (r.releaseDelay || 0) + 0.25) return false;
   // On the boot the flat is thrown once he has turned upfield on the last leg of it, with the quarterback rolled out to him.
-  if (state.drop.boot && FROM_THE_SNAP.has(route.key)) return route.idx >= route.pts.length - 1 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 4;
+  if (state.drop.boot && FROM_THE_SNAP.has(route.key)) {
+    const n = route.pts.length;
+    const corner = n >= 2 ? route.pts[n - 2] : null;
+    const past = corner ? Math.hypot(r.x - corner.x, r.y - corner.y) : 9;
+    return route.idx >= n - 1 && past >= 2 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 4;
+  }
   if (route.check || route.pts.length < 2) return true;
   if (FROM_THE_SNAP.has(route.key)) return route.idx >= 1 && state.t >= QUICK_T;
   if (route.idx >= 1) return true;
@@ -151,9 +185,11 @@ function look(ai, state, r, { glance = false } = {}) {
   let type = CONCEPTS[state.concept].family === "screen" ? "touch" : autoThrowType(state, r);
   let w = windowFor(state, r, type);
   // Past the linebackers he can take something off it and layer the ball over them.
-  if (type === "bullet" && w.depth >= LAYER && w.open < OPEN_ENOUGH) {
+  // On the boot he throws downfield with touch, over whoever is trailing the play.
+  const boot = !!state.drop.boot;
+  if (type === "bullet" && w.depth >= LAYER && (w.open < OPEN_ENOUGH || boot)) {
     const over = windowFor(state, r, "touch");
-    if (over.open > w.open) {
+    if (over.open > w.open || (boot && over.open >= w.open - 0.3)) {
       type = "touch";
       w = over;
     }
@@ -173,6 +209,9 @@ function look(ai, state, r, { glance = false } = {}) {
 function bar(ai, state, view, { last, alert }) {
   // A trick play is called to take the shot: he lets it go unless his man is blanketed.
   if (isTrick(state)) return -0.3;
+  // A screen is thrown unless a defender has jumped it: the blockers out in
+  // front are there for the men near the catch.
+  if (CONCEPTS[state.concept].family === "screen") return SCREEN_BAR;
   let b = OPEN_ENOUGH + (0.5 - ai.profile.aggression) * 0.3;
   // The farther downfield, the more open it has to look.
   b += DEEP_BAR * clamp((view.depth - 10) / (DEEP - 10), 0, 1);
@@ -194,18 +233,19 @@ function isTrick(state) {
 function throwIt(ai, state, view, why) {
   // On the boot he plants his feet for a throw downfield, unless the end is
   // on him; the flat he throws on the move.
-  if (state.drop.boot && !state.scramble && view.depth > 8 && state.pressure.level !== "hurried" && state.platform !== "set") {
+  if (state.drop.boot && !state.scramble && state.pressure.level !== "hurried" && state.platform !== "set") {
     if (!ai.plant) ai.plant = state.t;
-    if (state.t - ai.plant < 0.45) {
+    if (state.t - ai.plant < (view.depth > 8 ? 0.45 : 0.25)) {
       command(state, { type: "move", x: -state.bootSide, y: 0 });
       ai.nextThink = state.t + 0.05;
       return false;
     }
   }
-  // The long ball is the hardest one to place: the farther it travels, the
-  // more it drifts off the spot.
+  // He is a starter, not a surgeon: every throw is a little off the spot,
+  // more the farther it goes (a screen is a toss). The long ball is the
+  // hardest one to place.
   const far = view.dist || 0;
-  const sd = Math.max(0, far - FAR) * (0.24 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.012;
+  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.24 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.012;
   const offset = sd > 0 ? { x: ai.rng.gauss(0, sd), y: ai.rng.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
@@ -249,7 +289,9 @@ export function qbStep(ai, state) {
   }
 
   // A rusher nobody has: throw hot if he saw it, or once he feels it.
-  if (state.hotFree && state.hotId && !state.drop.boot) {
+  // (Not on the boot, where the end is left free by design, or on a screen,
+  // which is the answer to the rush already.)
+  if (state.hotFree && state.hotId && !state.drop.boot && CONCEPTS[state.concept].family !== "screen") {
     if (!ai.hot) {
       const saw = ai.rng.chance(clamp(0.45 + 0.5 * p.processing + (state.predictedFree && state.predictedFree.length ? 0.1 : 0), 0, 0.97));
       ai.hot = { saw, at: saw ? 0 : 9 };
@@ -264,7 +306,7 @@ export function qbStep(ai, state) {
 
   // The boot: out of the fake he rolls high and slow, and runs from the end
   // if the end didn't bite.
-  if (state.drop.boot && !state.scramble && !ai.plant && state.t > state.drop.fake + 0.1) command(state, { type: "move", x: state.bootSide, y: 0, sprint: state.pressure.ttc < 0.9 });
+  if (state.drop.boot && !state.scramble && !ai.plant && state.t > state.drop.fake + 0.1) command(state, { type: "move", x: state.bootSide, y: 0, sprint: state.pressure.ttc < 0.5 });
 
   if (state.drop.boot && state.t < state.drop.fake + 0.5 && state.pressure.ttc > 0.25) return;
 
@@ -305,7 +347,7 @@ export function qbStep(ai, state) {
         return void throwIt(ai, state, view, why);
       }
       if (!last && state.t - ai.since.get(cur.id) >= LOOK_TIME) ai.spent.add(cur.id);
-    } else if (!last && state.t > Math.max(state.lastBeat + (state.drop.boot ? 0.6 : 0.2), QUICK_T + 0.15)) ai.spent.add(cur.id);
+    } else if (!last && state.t > Math.max(state.lastBeat + 0.2, QUICK_T + 0.15)) ai.spent.add(cur.id);
     else waiting = !last;
   }
 
@@ -313,6 +355,19 @@ export function qbStep(ai, state) {
   // stands or the sack.
   const screen = CONCEPTS[state.concept].family === "screen";
   const out = state.t > (screen ? state.beats[0] : state.lastBeat) + 0.5 && !waiting;
+  // A screen invites the rush: with a rusher on him before the screen man is
+  // out, he gives ground, and only at the last moment dumps it or eats it.
+  if (screen && pressure === "hurried" && cur && cur.status !== "blocking" && !onTime(ai, state, cur)) {
+    if (state.pressure.ttc > 0.22) {
+      command(state, { type: "move", x: 0, y: -1 });
+      ai.nextThink = state.t + 0.05;
+      return;
+    }
+    if (cur.status !== "check" && cur.route && state.t > cur.route.delay + 0.3) {
+      const view = look(ai, state, cur);
+      if (view.open >= SCREEN_BAR) return void throwIt(ai, state, view, "underPressure");
+    }
+  }
   if (pressure === "hurried" || out) {
     if (!ai.bail) ai.bail = { away: ai.rng.chance(AWAY + 0.35 * p.poise), force: ai.rng.chance(0.2 + 0.4 * p.aggression) };
     let best = null;
@@ -326,7 +381,7 @@ export function qbStep(ai, state) {
     }
     // The longer he holds it, the tighter the window he'll try.
     const held = clamp((state.t - state.lastBeat - 0.5) / 1.2, 0, 1);
-    const floor = pressure === "hurried" ? (ai.bail.force ? 0.05 : 0.22) : screen ? 0.2 : LATE_FLOOR - 0.2 * held * (0.5 + p.aggression);
+    const floor = screen ? SCREEN_BAR : pressure === "hurried" ? (ai.bail.force ? 0.05 : 0.22) : LATE_FLOOR - 0.2 * held * (0.5 + p.aggression);
     if (best && best.worth >= floor) return void throwIt(ai, state, best, pressure === "hurried" ? "underPressure" : "late");
     // A screen that's covered goes in the dirt: he was never going to hold it.
     if (screen && (pressure === "hurried" || state.t > state.beats[0] + 1.2)) return void throwAway(ai, state, "screenCovered");

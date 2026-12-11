@@ -38,16 +38,26 @@ const RUN_REASONS = {
   sticks: () => ["bad", "A few yards to go on the money down: his front was playing the line to gain."],
 };
 
-const SCREEN_REASONS = {
-  screenVsBlitz: () => ["good", "The blitzers ran past the screen: blockers out in front and nobody home."],
-  screenVsDroppers: () => ["bad", "They showed pressure and dropped out: defenders were sitting where the screen went."],
-  screenVsMan: () => ["good", "Man coverage: the defenders had their backs to the screen."],
-  screenVsZone: () => ["bad", "Zone eyes saw the screen develop and rallied to it."],
-  rushUpfield: () => ["good", "He was playing pass, so the rush came hard upfield and out of the play."],
-  rushStayedHome: () => ["bad", "He was playing run: the front stayed home and the screen had no room."],
-  screenSeen: () => ["bad", "They had seen this screen from this look and were waiting on it."],
-  tiredBack: () => ["bad", "The man with the ball is gassed: sub him out."],
-};
+// Why a screen went the way it did, from what the defense was in and what
+// the convoy got: QB1's engine plays the screen out, blockers and all.
+function screenReasons(play, result, cov) {
+  const out = [];
+  if (play.ai.threw && play.ai.threw.why === "screenCovered") return [["bad", "The screen man was covered before he could slip out, so the quarterback put it in the dirt."]];
+  if (result.kind !== "complete") {
+    if (result.kind !== "sack" && result.why !== "dropped") out.push(["info", "The screen never got going: the throw didn't get there."]);
+    return out;
+  }
+  const worked = result.yards >= 5;
+  const man = cov.family === "C0" || cov.family === "C1" || play.state.coverageKey === "twoMan";
+  if (cov.pressure) out.push(worked ? ["good", "The blitzers ran past the screen: blockers out in front and nobody home."] : ["bad", "They brought pressure, but the man assigned to the screen man stayed with him."]);
+  else if (cov.fake) out.push(worked ? ["good", "They showed pressure and dropped out, and the convoy still got to them."] : ["bad", "They showed pressure and dropped out: defenders were sitting where the screen went."]);
+  else if (man) out.push(worked ? ["good", "Man coverage: the defenders had their backs to the screen."] : ["bad", "Man coverage: his defender ran with the screen man and beat the block."]);
+  else out.push(worked ? ["good", "The convoy got to the zone defenders before they could rally."] : ["bad", "Zone eyes saw the screen develop and rallied to it."]);
+  const pRun = play.state.hc.defense.pRun ?? 0.5;
+  if (worked && pRun <= 0.35) out.push(["good", "He was playing pass, so the rush came hard upfield and out of the play."]);
+  if (!worked && pRun >= 0.6) out.push(["bad", "He was playing run: the front stayed home and the screen had no room."]);
+  return out;
+}
 
 function runReasons(play) {
   const o = play.run.outlook;
@@ -224,8 +234,7 @@ export function explain(play, entry, grade) {
     add(personnelReason(play, result));
   }
   for (const w of defense.why) if (/seen/.test(w)) add(["bad", w]);
-  if (hcPlay.type === "screen" && !play.screen && result.kind !== "sack" && result.why !== "dropped") add(["info", "The screen never got going: the throw didn't get there."]);
-  if (play.screen) for (const f of [...play.screen.outlook.factors].sort((a, b) => Math.abs(b.v) - Math.abs(a.v))) add(SCREEN_REASONS[f.label] ? SCREEN_REASONS[f.label](f.v) : null);
+  if (hcPlay.type === "screen") for (const r of screenReasons(play, result, cov)) add(r);
   const tired = Object.values(s.offense).find((p) => p.hc && p.hc.energy < 55 && (p.id === result.catcher || (s.throwInfo && p.id === s.throwInfo.targetId)));
   if (tired && !won) add(["bad", `${tired.label} is gassed (${Math.round(tired.hc.energy)}% energy): sub him.`]);
   const goodCall = letter === "A" || letter === "B";

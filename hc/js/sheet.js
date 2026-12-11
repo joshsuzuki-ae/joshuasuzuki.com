@@ -103,7 +103,8 @@ export function quickCalls(install, section, sit) {
     // This book's habits: how much it moves before the snap, and a shot gets protected.
     const i = out.length;
     const moves = install.book.tendencies.motion >= 0.5;
-    const motion = play.type === "screen" || play.type === "rpo" ? "jet" : play.type === "pa" ? "across" : "return";
+    // (A screen wants the motion man's defender pulled across, away from the convoy.)
+    const motion = play.type === "rpo" ? "jet" : play.type === "pa" || play.type === "screen" ? "across" : "return";
     if (section !== "twoMinute") {
       if (install.id === "johnson" && i % 2 === 0 && motionAllowed(formation, "shift")) call.motion = "shift";
       else if ((moves ? i % 2 === 1 : i === 3) && motionAllowed(formation, motion)) call.motion = motion;

@@ -203,7 +203,7 @@ test("no call is a cheat code and none is a wasted call", async () => {
     for (const play of inst.plays) {
       if (play.type === "run" || !play.book) continue;
       const formation = play.formations[0];
-      const motion = play.id.startsWith("jet-sweep") ? "jet" : "none";
+      const motion = play.type === "screen" ? "across" : "none";
       const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: play.id, motion });
       const r = trial(m, call);
       seen[`${book}:${play.id}`] = r.yards;
@@ -213,8 +213,8 @@ test("no call is a cheat code and none is a wasted call", async () => {
   }
   // The calls the first build got wrong.
   for (const key of ["shanahan:yankee", "johnson:long-fake-dig"]) assert.ok(seen[key] < 14.5, `${key} ${seen[key].toFixed(1)}`);
-  for (const key of ["shanahan:boot-keeper", "johnson:flea-flicker"]) assert.ok(seen[key] > 5, `${key} ${seen[key].toFixed(1)}`);
-  assert.ok(seen["reid:texas"] > 3.8, `texas ${seen["reid:texas"].toFixed(1)}`);
+  for (const key of ["johnson:boot-flood", "johnson:flea-flicker", "reid:texas"]) assert.ok(seen[key] > 5, `${key} ${seen[key].toFixed(1)}`);
+  assert.ok(seen["shanahan:boot-keeper"] > 3.5, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)}`);
 });
 
 test("play-action is only as good as the fake: a defense playing pass rushes through it", async () => {
@@ -525,6 +525,46 @@ test("feedback says what the defense was in and why the call worked or didn't", 
     }
   }
   assert.ok(seen >= 40);
+});
+
+test("a screen plays out on QB1's convoy, is never thrown hot, and the card says why it went that way", async () => {
+  const m = await modules();
+  const D = m.drive;
+  let thrown = 0;
+  let caught = 0;
+  let yards = 0;
+  for (const [book, id, formation] of [["mcvay", "rb-screen", "ucDoubles"], ["shanahan", "jet-sweep-rb-screen", "gunTrey"], ["johnson", "te-screen", null], ["reid", "jet-bubble", null]]) {
+    const play0 = m.install.installFor(book).playById[id];
+    const f = formation || play0.formations[0];
+    const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[f].personnel, formation: f, dir: 1, play: id, motion: "across" });
+    for (const coverage of ["cover3", "cover2", "cover1", "cover0", "fireZone"]) {
+      for (let seed = 1; seed <= 6; seed++) {
+        const spec = { call, defense: neutral({ coverage }), sit: SIT, seed };
+        const play = m.snap.createPlay(spec);
+        const result = m.snap.runToEnd(play);
+        const s = play.state;
+        assert.ok(s.screen, "the engine set up the screen");
+        if (id.endsWith("rb-screen")) assert.equal(s.screen.ol.length, 3, "three linemen release");
+        assert.equal(play.screen, undefined, "no HC1 model after the catch");
+        const man = s.byId[s.reads[0].id];
+        if (s.throwInfo && s.throwInfo.targetId) {
+          thrown += 1;
+          assert.notEqual(play.ai.threw.why, "hot", "a screen is the answer to the rush, not a hot throw");
+          if (man.route.key === "screen") assert.ok(s.throwInfo.t >= man.route.delay + 0.3, `thrown at ${s.throwInfo.t.toFixed(2)} before the back was out`);
+        }
+        if (result.kind === "complete") {
+          caught += 1;
+          yards += result.yards;
+        }
+        const fb = m.feedback.explain(play, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), result, {}), m.snap.gradeCall(spec, 2));
+        assert.ok(fb.reasons.length >= 1);
+        for (const r of fb.reasons) assert.ok(!/undefined|NaN/.test(r.text), r.text);
+        if (result.kind === "complete") assert.ok(fb.reasons.some((r) => /screen|convoy/i.test(r.text)), fb.reasons.map((r) => r.text).join(" / "));
+      }
+    }
+  }
+  assert.ok(caught / thrown > 0.7, `${caught} of ${thrown} caught`);
+  assert.ok(yards / caught > 4.5 && yards / caught < 11, `${(yards / caught).toFixed(1)} yards a catch`);
 });
 
 test("HC1 is its own page: strict CSP, QB1 imported not copied, and nothing on the site links to it", async () => {

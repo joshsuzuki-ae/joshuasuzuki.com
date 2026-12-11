@@ -3,12 +3,11 @@ import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createRng } from "../../qb/js/sim/rng.js";
 import { clamp } from "../../qb/js/sim/geom.js";
-import { GOAL_OPP } from "../../qb/js/sim/field.js";
 import { playOf, slideOf, maxBlockers, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
 import { isRun, isDropback, installFor } from "./install.js";
 import { applyLineup } from "./roster.js";
 import { createQb, qbStep } from "./qb-ai.js";
-import { runOutlook, rollRun, screenOutlook } from "./run-game.js";
+import { runOutlook, rollRun } from "./run-game.js";
 
 // Turns a call and the defense's answer into a QB1 engine snap, and plays it
 // with the simulated quarterback. Everything goes through the engine's own
@@ -117,7 +116,6 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
       }
     } else qbStep(ai, s);
     step(s, DT);
-    if (s.phase === "yac" && s.hc.play.type === "screen" && s.catchKind === "complete") return finish(play, runRng);
     if (s.phase === "yac" && !play.rallied) afterCatch(play);
     if (s.phase === "dead") return finish(play, runRng);
     return false;
@@ -171,15 +169,7 @@ function finish(play, runRng) {
   if (play.result) return true;
   const s = play.state;
   let r = s.result;
-  if (!r) {
-    // A screen caught: the run after the catch is HC1's.
-    const outlook = screenOutlook(s, s.hc);
-    const roll = rollRun(runRng, outlook, s.los);
-    const catcher = s.byId[s.carrier];
-    const yards = Math.max(roll.yards, Math.round(catcher.y - s.los) - 2);
-    r = { kind: "complete", catcher: s.carrier, yards, td: s.los + yards >= GOAL_OPP, broke: roll.broke, t: s.t, timeToThrow: s.throwInfo ? s.throwInfo.t : null };
-    play.screen = { outlook, roll: { ...roll, yards }, catchY: catcher.y - s.los };
-  } else if (r.kind === "run") {
+  if (r.kind === "run") {
     const { call, defense, sit } = s.hc;
     const hcPlay = s.hc.play;
     const runType = hcPlay.runType || "insideZone";
