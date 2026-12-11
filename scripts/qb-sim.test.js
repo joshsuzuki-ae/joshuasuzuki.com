@@ -3234,6 +3234,30 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   assert.ok(g.ceiling >= 1, "and the day's ceiling still holds the seam he could have snapped for");
 });
 
+test("max protect: with everyone in and two routes out, the coverage helps on them, so against plain coverage it doesn't beat the same call with the back released (HC1 case 7, Yankee)", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  const yankee = pb.PLAYBOOKS.shanahan.plays.find((p) => p.name === "Yankee");
+  const yards = { kept: 0, released: 0 };
+  let open = 0;
+  let n = 0;
+  for (const coverage of ["cover1", "cover3", "cover4", "tampa2"]) {
+    for (let i = 0; i < 3; i++) {
+      for (const [k, protection] of [["kept", undefined], ["released", "check"]]) {
+        const su = setup(m, { seed: 9100 + i * 31, formation: "iPro", concept: "yankee", kill: "yankee", coverage, auto: true, book: pb.bookSetup("shanahan", yankee), ...(protection ? { protection } : {}) });
+        const an = m.oracle.analyzeSnap(su, { variants: 4 });
+        yards[k] += an && an.reads[0] ? an.reads[0].ypa : 0;
+        if (k === "kept" && an && an.reads[0]) {
+          open += an.reads[0].openAtIdeal;
+          n++;
+        }
+      }
+    }
+  }
+  assert.ok(yards.kept < yards.released, `kept in ${(yards.kept / 12).toFixed(1)} a call, released ${(yards.released / 12).toFixed(1)}`);
+  assert.ok(open / n < 0.9, `two routes against seven aren't both wide open: ${(open / n).toFixed(2)}`);
+});
+
 test("the day's grade: 70 for a day of expected plays, 90s only with plays above it, and a danger play keeps it out of the 90s", async () => {
   const m = await load();
   const { dayGrade, bandOf } = m.grading;

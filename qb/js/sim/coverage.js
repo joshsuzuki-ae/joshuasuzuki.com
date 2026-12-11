@@ -169,6 +169,47 @@ function threatScore(z, los, r, d) {
   return 20 - Math.hypot(r.x - d.x, r.y - d.y) + (depth > 2 ? 2 : 0);
 }
 
+// With everybody kept in to block, the coverage outnumbers the routes by
+// this many or more (seven in coverage on two routes), and a dropper with
+// nobody in his zone finds work: an underneath man walls the nearest route,
+// a deep man gets on top of the nearest vertical (with the safety who has
+// it, a bracket on the post). A man defender whose man stays in and doesn't
+// add on drops to the middle hook and does the same: he robs the nearest
+// route. With a third route out (a back checking and releasing) they don't.
+const HELP_EXCESS = 5;
+const HELP_REACH_UNDER = 14; // yards from him to a route he'll help on underneath
+const HELP_DEEP_MIN = 10; // a route this far downfield is a vertical for a deep man
+
+function helping(state) {
+  if (state.helpCount === undefined || state.helpCountT !== state.t) {
+    let routes = 0;
+    let cover = 0;
+    for (const r of state.receivers) if (r.route && !r.route.block) routes++;
+    for (const d of state.defense) if (!d.rush || d.rush.phase === "dropped") cover++;
+    state.helpCount = cover - routes;
+    state.helpCountT = state.t;
+  }
+  return state.helpCount >= HELP_EXCESS;
+}
+
+function helpTarget(state, d, z) {
+  const los = state.los;
+  let best = null;
+  let bestD = Infinity;
+  for (const r of state.receivers) {
+    if (r.status === "blocking" || !r.route || r.route.block) continue;
+    const pr = project(r, 0.5);
+    const depth = pr.y - los;
+    const dist = Math.hypot(pr.x - d.x, pr.y - d.y);
+    if (z.kind === "deep" ? depth < HELP_DEEP_MIN : dist > HELP_REACH_UNDER) continue;
+    if (dist < bestD) {
+      bestD = dist;
+      best = r;
+    }
+  }
+  return best;
+}
+
 function zoneCover(state, d, dt, z) {
   const los = state.los;
   const qb = state.qb;
@@ -204,6 +245,26 @@ function zoneCover(state, d, dt, z) {
   let tx = land.x;
   let ty = land.y;
   const pull = eyePull(state, d);
+  // Nobody in his zone, and nobody much to cover anywhere: he helps.
+  const help = !best && helping(state) ? helpTarget(state, d, z) : null;
+  if (help) {
+    d.faceTarget = { x: qb.x, y: qb.y };
+    const pr = project(help, 0.35);
+    if (z.kind === "deep") {
+      // On top of him: the throw has to go over two.
+      tx = pr.x;
+      ty = Math.max(land.y - 2, pr.y + 2.2);
+    } else {
+      // Under him, in the lane from the quarterback.
+      const lx = pr.x - qb.x;
+      const ly = pr.y - qb.y;
+      const l = Math.hypot(lx, ly) || 1;
+      tx = pr.x - (lx / l) * 2.4;
+      ty = Math.max(pr.y - (ly / l) * 2.4, los + 2.5);
+    }
+    steer(d, tx, ty, dt, { speedFrac: 1 });
+    return;
+  }
   if (z.kind === "deep") {
     d.faceTarget = { x: qb.x, y: qb.y };
     if (z.quarter === "inside") best = quarterInsideRead(state, d, z) || best;
