@@ -1312,6 +1312,20 @@ test("the run game: a handoff's yards come from the model, the same for every ga
   assert.equal(shown.phase, "dead");
   const rb = shown.byRole.rb;
   assert.ok(Math.abs(rb.y - (shown.los + shown.result.yards)) < 1.6, `the back finished ${(rb.y - shown.los).toFixed(1)} yards downfield on a ${shown.result.yards}-yard run`);
+  // Whatever the gain, the picture ends in a tackle, not on the clock: a run stuffed for nothing used to
+  // stop half a yard from the spot it was waiting for and play for the full nine seconds.
+  for (const yards of [-3, -1, 0, 1, 4, 12]) {
+    for (const seed of [11, 12, 13]) {
+      const s = ride({ seed });
+      const g = film.createRunFilm(s, { ...s.run, yards });
+      let steps = 0;
+      while (!g.step(1 / 60) && steps < 1000) steps++;
+      const back = s.byRole.rb;
+      const near = Math.min(...s.defense.map((d) => Math.hypot(d.x - back.x, d.y - back.y)));
+      assert.ok(g.done && steps / 60 < 6, `a run for ${yards} played for ${(steps / 60).toFixed(1)} s`);
+      assert.ok(g.arrivedT !== null && near < 1.05, `a run for ${yards} ended with the nearest defender ${near.toFixed(1)} yards away`);
+    }
+  }
 });
 
 test("the boot rolls toward its flat and corner", async () => {

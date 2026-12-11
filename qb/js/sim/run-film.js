@@ -95,7 +95,9 @@ export function createRunFilm(state, run = state.run) {
       integrate(r, dt);
     }
     integrate(rb, dt);
-    const there = td ? rb.y >= GOAL_OPP + 0.5 : Math.hypot(rb.x - endX, rb.y - endY) < 0.45 || (yards > 0 && rb.y >= endY);
+    // (A run for no gain or a loss stops where its path ends, just behind the line.)
+    const spot = yards > 0 ? { x: endX, y: endY } : path[path.length - 1];
+    const there = td ? rb.y >= GOAL_OPP + 0.5 : Math.hypot(rb.x - spot.x, rb.y - spot.y) < 0.45 || (yards > 0 && rb.y >= endY);
     // Short of the end zone the run ends in a tackle: at his spot he's held
     // up until the nearest man is on him.
     if (there && !td && film.arrivedT === null) {
