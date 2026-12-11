@@ -454,13 +454,24 @@ export function isMan(coverageKey) {
   return cov.family === "C0" || cov.family === "C1" || coverageKey === "twoMan";
 }
 
-// Is this coverage one the concept beats? Measured, not read off the
-// concept's notes: concept-beats.js holds the value of the answer read on
-// the engine's own answer keys for every pass concept against every
-// coverage, and a concept beats the coverages it is worth more against than
-// its own average. A run, or a concept the table doesn't have, beats none.
-export function conceptBeats(conceptKey, coverageKey) {
-  const row = CONCEPT_VALUE[conceptKey];
+// The measured situation a down and distance is nearest (concept-beats.js
+// has three: first and 10, third and 3, third and 8). First and second down
+// read as first and 10; third and fourth as third and 3 with up to 5 to go
+// and as third and 8 beyond. No situation: first and 10.
+export function beatsSituation(sit) {
+  if (!sit || !(sit.down >= 3)) return "first10";
+  return sit.togo <= 5 ? "third3" : "third8";
+}
+
+// Is this coverage one the concept beats in this situation (`sit`: { down,
+// togo })? Measured, not read off the concept's notes: concept-beats.js holds
+// the value of the answer read on the engine's own answer keys for every pass
+// concept against every coverage, and a concept beats the coverages it is
+// worth more against than its own average there. Value is the measure, not
+// how often the key is clear. A run, or a concept the table doesn't have,
+// beats none.
+export function conceptBeats(conceptKey, coverageKey, sit) {
+  const row = CONCEPT_VALUE[beatsSituation(sit)][conceptKey];
   if (!row || row[coverageKey] === undefined) return false;
   const values = Object.values(row);
   return row[coverageKey] >= values.reduce((a, b) => a + b, 0) / values.length;
@@ -488,6 +499,8 @@ const SUB_PACKAGE_CALLS = new Set(["palms", "cover6", "twoMan", "simPressure", "
 //   thrown      what has been thrown at him from this formation, as
 //               [concept, times] pairs: he leans to the coverages that stop
 //               it and away from the ones it is drawn up to beat.
+//   sit         { down, togo }: the situation `thrown` is read in (first
+//               and 10 without one; see beatsSituation).
 export function leanCoverage(calls, opts = {}) {
   const lean = (opts.runRead ?? 0.5) - 0.5;
   const thrown = opts.thrown ? [...opts.thrown] : [];
@@ -508,7 +521,7 @@ export function leanCoverage(calls, opts = {}) {
     if (opts.pressureWon && cov.pressure) v *= 1.5;
     if (opts.pressureBeaten && (cov.pressure || cov.fake)) v *= 0.5;
     v = Math.max(0.0001, v);
-    for (const [concept, n] of thrown) v *= conceptBeats(concept, key) ? 1 / (1 + 0.7 * n) : 1 + 0.3 * n;
+    for (const [concept, n] of thrown) v *= conceptBeats(concept, key, opts.sit) ? 1 / (1 + 0.7 * n) : 1 + 0.3 * n;
     return [key, v];
   });
 }
