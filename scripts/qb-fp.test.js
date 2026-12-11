@@ -1,8 +1,9 @@
 "use strict";
 
-// The first-person prototype (qb/fp): the camera math, the helmet view, the
-// low-poly figures and the quality scaler. The WebGL drawing itself needs a
-// browser; everything it is fed is checked here.
+// The first-person game (qb/fp): what is first person's own. The camera, the
+// inputs at the line and in the pocket, the slow-motion choice, the quality
+// scaler and the page. The football it plays is the shared engine's, tested
+// in qb-sim.test.js; the picture is the shared Gameday world's.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -14,153 +15,160 @@ const load = (file) => import(pathToFileURL(path.join(ROOT, "qb", file)).href);
 const fp = (file) => load(`fp/js/${file}`);
 const sim = (file) => load(`js/sim/${file}`);
 
-async function daily() {
+const OPTIONS = { protectionCalls: true, scramble: true, fullCall: true };
+
+async function daily(snapOptions = OPTIONS) {
   const [{ createGame, startSnap, nextScenario }, { KNOBS }] = await Promise.all([sim("game.js"), sim("knobs.js")]);
-  const game = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "mccarthy" });
+  const game = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "mccarthy", snapOptions });
   return { game, state: startSnap(game, nextScenario(game)) };
 }
 
-function batches(sizes) {
-  const make = (capacity) => ({ data: new Float32Array(capacity * 20), n: 0, capacity });
-  return { box: make(sizes[0]), taper: make(sizes[1]), sphere: make(sizes[2]), cyl: make(sizes[3]) };
-}
-
-const finite = (arr, n) => {
-  for (let i = 0; i < n; i++) if (!Number.isFinite(arr[i])) return false;
-  return true;
-};
-
-test("the camera puts what is ahead in the middle and what is right on the right", async () => {
-  const m = await fp("mat.js");
-  const basis = m.headBasis(m.newBasis(), Math.PI / 2, 0, 0);
-  const vp = m.multiply(m.mat4(), m.perspective(m.mat4(), 1.1, 1.6, 0.1, 500), m.viewMatrix(m.mat4(), [20, 10, 1.7], basis));
-  const ahead = m.projectPoint(vp, 20, 40, 1.7, 1600, 1000);
-  assert.ok(Math.abs(ahead.x - 800) < 0.01 && Math.abs(ahead.y - 500) < 0.01, `straight ahead is the middle of the screen (${ahead.x}, ${ahead.y})`);
-  assert.ok(m.projectPoint(vp, 30, 40, 1.7, 1600, 1000).x > 800, "the offense's right is screen right");
-  assert.ok(m.projectPoint(vp, 20, 40, 5, 1600, 1000).y < 500, "up is up");
-  assert.equal(m.projectPoint(vp, 20, -5, 1.7, 1600, 1000), null, "behind him is not drawn");
-  const turned = m.headBasis(m.newBasis(), 1.1, -0.2, 0.3);
-  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  for (const [a, b] of [[turned.r, turned.u], [turned.r, turned.f], [turned.u, turned.f]]) assert.ok(Math.abs(dot(a, b)) < 1e-9);
-  for (const a of [turned.r, turned.u, turned.f]) assert.ok(Math.abs(dot(a, a) - 1) < 1e-9);
-});
-
-test("the helmet view stands where the QB stands and looks where his eyes go", async () => {
-  const v = await fp("view.js");
+async function snapIt(state) {
   const { command, step } = await sim("engine.js");
-  const { state } = await daily();
-  const view = v.createView();
-  const ctx = { qbX: state.qb.x, qbY: state.qb.y, atLine: 1, look: { yaw: 0.4, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
-  v.updateView(view, state, ctx, 1 / 60);
-  assert.ok(Math.abs(view.x - state.qb.x) < 1e-9 && Math.abs(view.y - state.qb.y) < 1e-9, "a new snap cuts to his spot");
-  assert.ok(Math.abs(view.yaw - (Math.PI / 2 + 0.4)) < 1e-9, "before the snap the arrow keys turn his head");
-  assert.ok(view.z > 1.5 && view.z < 1.9, "eye height is a standing man's");
-
   command(state, { type: "set" });
-  for (let i = 0; i < 600 && state.phase === "presnap"; i++) {
+  for (let i = 0; i < 900 && state.phase === "presnap"; i++) {
     command(state, { type: "hut" });
     step(state);
   }
   assert.equal(state.phase, "live");
-  // Through the drop, until his eyes have settled on a man.
+  return { command, step };
+}
+
+test("the camera sits at his eyes and looks where the engine's eyes go", async () => {
+  const v = await fp("view.js");
+  const { state } = await daily();
+  const view = v.createView();
+  const ctx = { eye: [state.qb.x, state.qb.y, 1.71], qbX: 0, qbY: 0, look: { yaw: 0.4, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
+  v.updateView(view, state, ctx, 1 / 60);
+  assert.deepEqual([view.x, view.y, view.z], [state.qb.x, state.qb.y, 1.71], "a new snap cuts to the eye point the world gave");
+  assert.ok(Math.abs(view.yaw - (Math.PI / 2 + 0.4)) < 1e-9, "before the snap the player turns his head");
+  ctx.eye = null;
+  ctx.qbX = 20;
+  ctx.qbY = 30;
+  view.snapped = true;
+  v.updateView(view, state, ctx, 1 / 60);
+  assert.ok(view.x === 20 && view.y === 30 && view.z > 1.6, "before the world has drawn him, a standing man's eye height");
+
+  const { step } = await snapIt(state);
   for (let i = 0; i < 50 || state.qbEyes.stare < 0.2; i++) {
     assert.ok(i < 400, "his eyes settle");
     step(state);
-    ctx.qbX = state.qb.x;
-    ctx.qbY = state.qb.y;
+    ctx.eye = [state.qb.x, state.qb.y, 1.8];
     v.updateView(view, state, ctx, 1 / 60);
   }
-  const off = Math.abs(Math.atan2(Math.sin(view.yaw - state.qbEyes.angle), Math.cos(view.yaw - state.qbEyes.angle)));
-  assert.ok(off < 0.12, `after the snap the view follows the sim's eyes (off by ${off.toFixed(3)})`);
-  assert.ok(Math.hypot(view.x - state.qb.x, view.y - state.qb.y) < 0.3, "and drops back with him");
+  assert.ok(Math.abs(v.angleDiff(view.yaw, state.qbEyes.angle)) < 0.12, "after the snap the view follows the engine's eyes");
+  assert.ok(Math.hypot(view.x - state.qb.x, view.y - state.qb.y) < 1e-9, "and drops back with him");
+  const out = v.cameraOf(view, 3, {});
+  assert.ok(Math.abs(out.z - view.z) < 1e-9 && out.fov === view.fov, "no bob or shake when motion is reduced");
 
   const first = state.byId[state.reads[0].id];
   const bearing = Math.atan2(first.y - state.qb.y, first.x - state.qb.x);
   assert.equal(v.aimedReceiver(state, bearing, state.qb.x, state.qb.y), first, "mouse look picks the man he's looking at");
-  assert.equal(v.aimedReceiver(state, bearing + Math.PI, state.qb.x, state.qb.y), null, "and nobody when he looks away");
+  assert.equal(v.aimedReceiver(state, bearing + Math.PI, state.qb.x, state.qb.y), null);
   assert.ok(v.huddleSpot(state, state.qb).y < state.los - 8, "the huddle is behind the ball");
 });
 
-test("every player is drawn with a fixed number of parts through a whole snap", async () => {
-  const f = await fp("figures.js");
-  const w = await fp("world.js");
-  const { CAPACITY } = await fp("renderer.js");
-  const { command, step, autoThrowType } = await sim("engine.js");
-  const { resolveTheme } = await load("js/render/teams.js");
-  const { state, game } = await daily();
-  const theme = resolveTheme({ playbook: "mccarthy", seedKey: game.seedKey });
-  const kits = { O: w.kitFor(theme.offense), D: w.kitFor(theme.defense) };
-  const players = [...state.offense, ...state.defense];
-  assert.equal(players.length, 22);
-  const b = batches(CAPACITY.dyn);
-  const draw = (deadFor = 0, fallers = null) => {
-    for (const k of Object.values(b)) k.n = 0;
-    for (const p of players) {
-      const top = f.emitFigure(b, p, p.x, p.y, kits[p.side], { state, huddle: false, deadFor, fallers });
-      assert.ok(top > 0.2 && top < 2.4, `helmet height ${top}`);
-    }
-    for (const [name, k] of Object.entries(b)) {
-      assert.equal(k.n, 22 * f.PARTS_PER_FIGURE[name], `${name} instances`);
-      assert.ok(finite(k.data, k.n * 20), `${name} matrices are finite`);
-    }
-    w.emitSticks(b, state.los, state.los + state.togo);
-    f.emitBall(b.sphere, 10, 10, 2, 1, 2, 0.5);
-    for (const [name, k] of Object.entries(b)) assert.ok(k.n <= k.capacity, `${name} fits its buffer`);
-  };
-  draw();
-  command(state, { type: "set" });
-  for (let i = 0; i < 600 && state.phase === "presnap"; i++) {
-    command(state, { type: "hut" });
-    step(state);
-  }
-  let thrown = false;
-  for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
-    step(state);
-    if (!thrown && state.t > state.beats[0] + 0.2) {
-      const r = state.byId[state.reads[0].id];
-      thrown = command(state, { type: "throw", id: r.id, throwType: autoThrowType(state, r) });
-    }
-    if (i % 5 === 0) draw();
-  }
-  assert.equal(state.phase, "dead");
-  draw(0.6, f.whoFalls(state));
+test("the pressure cue knows which side of his view the rush is on", async () => {
+  const { sideOf } = await fp("view.js");
+  const view = { yaw: Math.PI / 2 };
+  assert.equal(sideOf(view, Math.PI / 2 + 0.6), -1, "a rusher to the left of where he's looking");
+  assert.equal(sideOf(view, Math.PI / 2 - 0.6), 1, "to the right");
+  assert.equal(sideOf(view, -Math.PI / 2), 0, "behind him");
+  view.yaw = Math.PI;
+  assert.equal(sideOf(view, Math.PI / 2), 1, "it follows his head: looking left, a man downfield is on his right");
 });
 
-test("the stadium fits its buffers in every light", async () => {
-  const w = await fp("world.js");
-  const { CAPACITY } = await fp("renderer.js");
-  const { resolveTheme } = await load("js/render/teams.js");
-  for (const kickoff of ["day", "dusk", "night"]) {
-    for (const kind of ["clear", "wind", "rain", "snow"]) {
-      const theme = resolveTheme({ playbook: "reid", seedKey: "t", kickoff, weather: { kind }, road: kind === "rain" });
-      const L = w.lightingFor(theme);
-      for (const key of ["sun", "sunCol", "skyAmb", "gndAmb", "zenith", "horizon", "fogCol", "ground", "crowd", "shadeEdge"]) assert.ok(L[key].every(Number.isFinite), `${kickoff}/${kind} ${key}`);
-      assert.ok(Math.abs(Math.hypot(...L.sun) - 1) < 1e-9);
-      const stands = w.buildStands(theme);
-      const stride = w.STAND_LAYOUT.reduce((a, c) => a + c, 0);
-      assert.equal(stands.length % (stride * 3), 0);
-      assert.ok(finite(stands, stands.length));
-      const b = batches(CAPACITY.statics);
-      w.buildStatics(b, theme);
-      for (const [name, k] of Object.entries(b)) {
-        assert.ok(k.n > 0 && k.n < k.capacity, `${name}: ${k.n} of ${k.capacity}`);
-        assert.ok(finite(k.data, k.n * 20));
-      }
-      assert.ok(w.crowdMean(theme).every((c) => c >= 0 && c <= 1));
-    }
+test("at the line: the key walks the Mike along the candidates, and the calls read back", async () => {
+  const line = await fp("line.js");
+  const { command, mikeCandidates } = await sim("engine.js");
+  const { state } = await daily();
+  const who = mikeCandidates(state);
+  assert.ok(who.length >= 2);
+  const calls = line.protectionCalls(state);
+  assert.equal(calls.by, "center");
+  assert.equal(calls.mike, String(state.byId[state.mikeId].num));
+  assert.equal(calls.word, state.slide < 0 ? "Lion" : "Ram");
+  // Every candidate comes up once before the first comes round again.
+  const seen = [];
+  for (let i = 0; i < who.length; i++) {
+    const d = line.nextMike(state);
+    assert.ok(command(state, { type: "mike", id: d.id }));
+    seen.push(d.id);
   }
-  const helmet = w.buildHelmet([0.1, 0.1, 0.1]);
-  assert.equal(helmet.length % 18, 0);
-  assert.ok(finite(helmet, helmet.length));
+  assert.equal(new Set(seen).size, who.length);
+  assert.equal(seen[seen.length - 1], "d_MIKE", "all the way round is back to the center's man");
+  command(state, { type: "slide", value: -state.centerCalls.slide });
+  assert.equal(line.protectionCalls(state).by, "you");
+  // With the mouse: the candidate he's looking at, and nobody when he looks at the sky.
+  const d = who[0];
+  const bearing = Math.atan2(d.y - state.qb.y, d.x - state.qb.x);
+  assert.equal(line.aimedMike(state, bearing, state.qb.x, state.qb.y), d);
+  assert.equal(line.aimedMike(state, bearing + 1.5, state.qb.x, state.qb.y), null);
+});
+
+test("the scramble choice: slow motion the first time, and it closes by itself", async () => {
+  const p = await fp("pocket.js");
+  const pocket = p.createPocket();
+  assert.equal(pocket.scale, 1);
+  assert.ok(p.openChoice(pocket));
+  assert.equal(p.openChoice(pocket), false, "already open");
+  for (let i = 0; i < 30; i++) p.tickPocket(pocket, 1 / 60);
+  assert.equal(pocket.scale, p.SLOW, "the game slows down while he picks");
+  p.closeChoice(pocket);
+  for (let i = 0; i < 30; i++) p.tickPocket(pocket, 1 / 60);
+  assert.equal(pocket.scale, 1, "and comes back to speed");
+  assert.ok(p.openChoice(pocket));
+  for (let i = 0; i < 30; i++) p.tickPocket(pocket, 1 / 60);
+  assert.equal(pocket.scale, 1, "the second choice of a snap is at full speed");
+  let closed = false;
+  for (let i = 0; i < 60 * 4 && !closed; i++) closed = p.tickPocket(pocket, 1 / 60);
+  assert.ok(closed && pocket.mode === "play", "a choice nobody makes closes");
+});
+
+test("what his feet can do follows the play: pocket, out of it, running", async () => {
+  const { pocketMoves } = await fp("pocket.js");
+  const { state } = await daily();
+  assert.deepEqual(Object.values(pocketMoves(state)), [false, false, false, false, false], "nothing before the snap");
+  const { command, step } = await snapIt(state);
+  assert.equal(pocketMoves(state).escape, false, "not while he's catching the snap");
+  while (!state.qbSet) step(state);
+  let can = pocketMoves(state);
+  assert.ok(can.climb && can.escape && can.run && !can.plant && !can.slide);
+  assert.ok(command(state, { type: "escape", dir: -1 }));
+  for (let i = 0; i < 30; i++) step(state);
+  can = pocketMoves(state);
+  assert.ok(!can.climb && !can.escape && can.run && can.plant, "outside: run or set his feet");
+  assert.ok(command(state, { type: "run" }));
+  for (let i = 0; i < 600 && state.phase === "live" && !(state.qbRunner && state.qb.y > state.los); i++) step(state);
+  if (state.phase === "live") assert.deepEqual(pocketMoves(state), { climb: false, escape: false, run: false, plant: false, slide: true }, "past the line: slide");
+  // A game that hasn't turned the scramble on offers none of it.
+  const plain = (await daily({})).state;
+  const e = await snapIt(plain);
+  while (!plain.qbSet) e.step(plain);
+  assert.deepEqual(Object.values(pocketMoves(plain)), [false, false, false, false, false]);
+});
+
+test("after the play, the protection line says what the calls did", async () => {
+  const line = await fp("line.js");
+  const { createSnap, command, step, readyToSnap } = await sim("engine.js");
+  const { KNOBS } = await sim("knobs.js");
+  const s = createSnap({ seed: 2, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "curlFlat", kill: "smash", coverage: "fireZone", auto: true, protectionCalls: true });
+  assert.equal(line.protectionLine(s), "", "nothing to say before the snap");
+  command(s, { type: "set" });
+  for (let i = 0; i < 900 && s.phase === "presnap"; i++) {
+    if (readyToSnap(s)) command(s, { type: "hut" });
+    step(s);
+  }
+  const text = line.protectionLine(s);
+  assert.match(text, /^Mike No\. 54, slide (Lion|Ram) \(the center's\): /);
+  assert.equal(/came free/.test(text), s.protectionReview.free.length > 0);
 });
 
 test("the quality scaler steps down when frames run long and climbs back when they don't", async () => {
-  const { createGovernor, createMeter, SCALES } = await fp("perf.js");
-  const g = createGovernor();
+  const { createGovernor, createMeter } = await fp("perf.js");
+  const g = createGovernor({ levels: 7 });
   const run = (ms, gap) => {
-    let changes = 0;
-    for (let t = 0; t < ms; t += gap) if (g.tick(gap)) changes += 1;
-    return changes;
+    for (let t = 0; t < ms; t += gap) g.tick(gap);
   };
   run(3000, 16.7);
   assert.equal(g.level, 0, "a steady 60 stays at full quality");
@@ -171,18 +179,35 @@ test("the quality scaler steps down when frames run long and climbs back when th
   run(30000, 16.7);
   assert.ok(g.level < low, "a calm stretch steps back up");
   run(60000, 40);
-  assert.equal(g.level, SCALES.length - 1, "and it stops at the last step");
-  const fixed = createGovernor({ start: 2, enabled: false });
+  assert.equal(g.level, 6, "and it stops at the last level");
+  const fixed = createGovernor({ start: 2, enabled: false, levels: 7 });
   for (let i = 0; i < 400; i++) fixed.tick(50);
   assert.equal(fixed.level, 2, "a fixed quality stays put");
-
   const m = createMeter(100);
   for (let i = 0; i < 99; i++) m.add(16.7, 0.5);
   m.add(50, 2);
-  const s = m.summary();
-  assert.equal(s.frames, 100);
-  assert.equal(s.hitches, 1);
-  assert.ok(Math.abs(s.median - 16.7) < 0.01 && Math.abs(s.max - 50) < 0.01);
+  assert.equal(m.summary().hitches, 1);
+});
+
+test("first person draws with the shared world and keeps no football of its own", () => {
+  const dir = path.join(ROOT, "qb", "fp", "js");
+  const files = fs.readdirSync(dir);
+  assert.deepEqual(files.sort(), ["line.js", "main.js", "perf.js", "picture.js", "pocket.js", "view.js"], "no renderer, game flow or cards of its own");
+  const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
+  assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
+  for (const [name, text] of Object.entries(src)) {
+    // The engine's state is read, never written: the football changes only through command().
+    assert.ok(!/\b(s|state)\.(auto|slide|mikeId|moveInput|escapeDir|tucked|scramble|qbEyes|throwQueue|counted)\s*=[^=]/.test(text), `${name} writes engine state`);
+    assert.ok(!/getContext\(/.test(text), `${name}: the world owns the canvas`);
+  }
+  // The voices, the call language and the code words are the shared ones.
+  assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/sim\/audible-codes\.js"/);
+  assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/app\/sound-wiring\.js"/);
+  assert.match(src["main.js"], /snapOptions = \{ protectionCalls: true, scramble: true, fullCall: true/);
+  // The game flow and the cards are the main game's.
+  assert.match(src["main.js"], /createSnapFlow\(/);
+  assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/ui\/panels\.js"/);
+  for (const own of ["recordSnap", "advanceFlow", "createFlow", "gradeSnap", "step("]) assert.ok(!src["main.js"].includes(own), `main.js runs its own ${own}`);
 });
 
 test("the page keeps the site's strict policy and loads nothing from elsewhere", () => {
@@ -191,18 +216,9 @@ test("the page keeps the site's strict policy and loads nothing from elsewhere",
   const main = fs.readFileSync(path.join(ROOT, "qb", "index.html"), "utf8");
   const policy = (text) => text.match(/Content-Security-Policy"\s+content="([^"]+)"/)[1];
   assert.equal(policy(html), policy(main), "same policy as the main game");
-  assert.ok(html.includes('name="robots" content="noindex"'), "the prototype stays out of search");
+  assert.ok(html.includes('name="robots" content="noindex"'), "first person stays out of search");
   const files = [html, fs.readFileSync(path.join(dir, "fp.css"), "utf8"), ...fs.readdirSync(path.join(dir, "js")).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
   for (const text of files) assert.ok(!/https?:\/\//.test(text), "no absolute URLs: everything is served from this site");
-  for (const [, src] of html.matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(src.startsWith("/"), `${src} is a same-site path`);
-});
-
-test("every shader is GLSL ES 3.00", async () => {
-  const sh = await fp("shaders.js");
-  const names = Object.keys(sh);
-  assert.ok(names.length >= 12);
-  for (const name of names) {
-    assert.ok(sh[name].startsWith("#version 300 es\n"), name);
-    if (name.endsWith("_FS")) assert.ok(/precision (highp|mediump) float;/.test(sh[name]), `${name} sets a precision`);
-  }
+  for (const [, src] of html.matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(src.startsWith("/") || src.startsWith("#"), `${src} is a same-site path`);
+  for (const [, href] of html.matchAll(/(?:modulepreload|stylesheet)" href="([^"?]+)/g)) assert.ok(fs.existsSync(path.join(ROOT, href)), `${href} exists`);
 });
