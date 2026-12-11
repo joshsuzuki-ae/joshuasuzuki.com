@@ -34,6 +34,8 @@ const UNDER = 0.4; // how much more open a man looks on a throw of 4 yards or le
 const SHOT_SHARE = 0.6; // on a call with men kept in to protect, the share of the deep-ball premium a window still has to clear
 const ON_TIME = 0.2; // seconds past his last hitch from which, on a call with men kept in or everyone out, he gets rid of it once a loose rusher is closing
 const HOLD = 4.3; // seconds after the snap he won't hold it past, whatever the drop (a long fake leaves less time after it)
+const CLOCK = 1.7; // seconds from a loose, closing rusher at which, on such a call, he stops waiting
+const ONE_ON_ONE = 0.4; // how open the best man has to look for him to take a one-on-one with a rusher loose
 const FEEL = 1.2; // seconds from a loose, closing rusher inside which he may not get the ball out
 const HOME = 0.6; // seconds from that rusher at which a starter never does
 const HELD_MARGIN = 0.3; // seconds past that rusher's arrival before he can try again, if the rusher was slowed
@@ -153,6 +155,11 @@ function look(ai, state, r, { glance = false } = {}) {
 // fewer men are out, and the ones who are out are what he is there to throw.
 function keptIn(state) {
   return state.offense.some((p) => p.routeKey === "block" && p.pos !== "OL");
+}
+
+// They brought five or more.
+function blitzed(state) {
+  return state.rushers.filter((r) => r.rush && r.rush.phase !== "dropped").length >= 5;
 }
 
 // A call that leaves him no time to wait: men kept in, so nobody is coming open late; or all five out
@@ -397,11 +404,12 @@ export function qbStep(ai, state) {
   // On a call that leaves him no time to wait (men kept in, or everyone out), once he is past his last
   // hitch he doesn't stand there with a loose rusher closing: he takes what is there or gets rid of it.
   // (While the pocket holds, on a fake the defense bought, he keeps looking.)
-  const onTheClock = !screen && thinCall(state) && pressure !== "hurried" && state.t > state.lastBeat + ON_TIME && rushClock(state) < FEEL;
+  const onTheClock = !screen && thinCall(state) && pressure !== "hurried" && state.t > state.lastBeat + ON_TIME && rushClock(state) < CLOCK;
   if (pressure === "hurried" || out || onTheClock) {
     if (ai.force == null) ai.force = ai.rng.chance(0.2 + 0.4 * p.aggression);
     let best = null;
     let dump = null;
+    let single = null;
     for (const rd of reads) {
       const r = byId[rd.id];
       if (!r || r.status === "blocking" || !onTime(state, r)) continue;
@@ -411,6 +419,8 @@ export function qbStep(ai, state) {
       // With time, the checkdown waits its turn: it is always the most open man, and the last one he wants.
       if (pressure !== "hurried" && r.route && r.route.check) dump = { ...view, worth };
       else if (!best || worth > best.worth) best = { ...view, worth };
+      // The most open man downfield, as he looks, whatever the depth.
+      if (!(r.route && r.route.check) && (!single || view.open > single.open)) single = view;
     }
     // The longer he holds it, the tighter the window he'll try.
     const held = clamp((state.t - state.lastBeat - 0.5) / 1.2, 0, 1);
@@ -420,6 +430,9 @@ export function qbStep(ai, state) {
     if (best && best.worth >= floor) return void throwIt(ai, state, best, rushed ? "underPressure" : "late");
     // A screen that's covered goes in the dirt: he was never going to hold it.
     if (screen && (pressure === "hurried" || state.t > state.beats[0] + 1.2)) return void throwAway(ai, state, "screenCovered");
+    // Men kept in against a pressure (five or more coming): the routes that are out are one on one with no
+    // help behind them. He takes the best of them on time before he throws it away.
+    if (rushed && !screen && keptIn(state) && blitzed(state) && single && single.open >= ONE_ON_ONE) return void throwIt(ai, state, single, "oneOnOne");
     // Nothing there. With the rush on him, or on the clock, he goes to throw it away (whether he gets it
     // out is the rush's say: heldUp); with time he gives it a little longer first.
     if (rushed || state.t > Math.min(state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP), Math.max(HOLD, state.lastBeat + 0.6))) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
