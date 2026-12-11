@@ -120,7 +120,8 @@ function cutCrosser(state, d, dt) {
     cut = d.ai.cut = { targetId: best.id, trail: true, collided: false };
   }
   const r = state.byId[cut.targetId];
-  if (!cut.collided && r.y - state.los <= CONTACT_DEPTH) {
+  // Contact is legal only until the ball is thrown.
+  if (!cut.collided && r.y - state.los <= CONTACT_DEPTH && state.ball.state === "held") {
     if (Math.hypot(d.x - r.x, d.y - r.y) < CONTACT_REACH) {
       // The collision: the crosser has to fight through him.
       cut.collided = true;
@@ -139,12 +140,13 @@ function cutCrosser(state, d, dt) {
 }
 
 // A receiver in a defender's hands gets free when the time is up, when he is
-// past the five yards, or when the defender has fallen off him.
+// past the five yards, when the defender has fallen off him, or when the ball
+// is thrown (holding on after that is pass interference).
 export function contactStep(state, r) {
   const c = r.contact;
   if (!c) return;
   const d = state.byId[c.by];
-  if (state.t >= c.until || r.y - state.los > CONTACT_DEPTH + 1 || !d || Math.hypot(d.x - r.x, d.y - r.y) > CONTACT_REACH + 1) {
+  if (state.t >= c.until || state.ball.state !== "held" || r.y - state.los > CONTACT_DEPTH + 1 || !d || Math.hypot(d.x - r.x, d.y - r.y) > CONTACT_REACH + 1) {
     r.contact = null;
     r.held = 1;
   }

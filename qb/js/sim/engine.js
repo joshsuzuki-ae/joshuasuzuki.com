@@ -1153,7 +1153,8 @@ export function leadPoint(state, r, typeKey) {
   for (let i = 0; i < 4; i++) {
     const d = Math.hypot(px - qb.x, py - qb.y);
     const T = d / throwSpeed(typeKey, d, state.knobs.arm);
-    const fut = predictRoute(r, T, state);
+    // The throw itself frees a held receiver (see contactStep).
+    const fut = predictRoute(r, T, state, { thrown: true });
     px = fut.x;
     py = fut.y;
     if (settled) break;
@@ -1169,7 +1170,7 @@ export function leadPoint(state, r, typeKey) {
 }
 
 // Predict a route runner's position `T` seconds ahead along his path.
-export function predictRoute(r, T, state) {
+export function predictRoute(r, T, state, { thrown = false } = {}) {
   // Scramble drill: he has left his route and is working to a spot in the
   // QB's vision (see receiverStep), so that's where the ball has to go.
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.status !== "blocking") {
@@ -1208,8 +1209,9 @@ export function predictRoute(r, T, state) {
   // and down to cutting speed for a sharp cut, lose some speed in a gentler
   // break, and keep going along the last leg past the end of the route.
   const vmax = r.attrs.speed * (r.route.pace || 1);
-  // In a defender's hands (third and short): slowed until he is let go.
-  const heldFor = r.contact ? r.contact.until - state.t : 0;
+  // In a defender's hands (third and short): slowed until he is let go, or
+  // until the ball is thrown.
+  const heldFor = r.contact && !thrown ? r.contact.until - state.t : 0;
   const decel = r.attrs.decel;
   const vCut = Math.sqrt(2 * decel * 0.75);
   const pts = r.route.pts;

@@ -1754,3 +1754,24 @@ test("Dailies: every snap has a key with an answer the player can reach, over ma
     });
   }
 });
+
+test("third and short: no contact once the ball is thrown (that would be pass interference)", async () => {
+  const m = await load();
+  let freed = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const s = m.engine.createSnap(setup(m, { seed, formation: "gunDoubles", concept: "drive", kill: "stick", coverage: seed % 2 ? "cover3" : "tampa2", down: 3, togo: 3, auto: true }));
+    m.engine.command(s, { type: "snap" });
+    const r = s.offense.find((p) => p.routeKey === "shallow");
+    let thrown = false;
+    for (let i = 0; i < 300 && s.phase !== "dead"; i++) {
+      // Throw to him while a defender has his hands on him.
+      if (!thrown && r.contact && s.phase === "live") {
+        thrown = m.engine.command(s, { type: "throw", id: r.id, throwType: "bullet" });
+        if (thrown) freed++;
+      }
+      m.engine.step(s);
+      if (s.ball.state !== "held") for (const p of s.receivers) assert.ok(!p.contact && p.held === 1, `seed ${seed}: ${p.label} held at ${s.t.toFixed(2)} s with the ball out`);
+    }
+  }
+  assert.ok(freed >= 5, `thrown into a held receiver on ${freed} of 40 seeds`);
+});
