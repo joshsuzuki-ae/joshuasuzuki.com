@@ -35,6 +35,7 @@ const RUN_REASONS = {
   tiredBack: () => ["bad", "The back is gassed: sub him out."],
   powerBack: () => ["good", "The power back fell forward for the tough yard."],
   shortYardage: () => ["bad", "Short yardage: they sold out against the run."],
+  sticks: () => ["bad", "A few yards to go on the money down: his front was playing the line to gain."],
 };
 
 const SCREEN_REASONS = {

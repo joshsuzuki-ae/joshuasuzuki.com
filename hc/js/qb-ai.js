@@ -2,6 +2,7 @@ import { command, leadPoint, earliestRelease, autoThrowType } from "../../qb/js/
 import { throwSpeed } from "../../qb/js/sim/ball.js";
 import { CONCEPTS } from "../../qb/js/sim/offense.js";
 import { clamp } from "../../qb/js/sim/geom.js";
+import { FIELD_WIDTH } from "../../qb/js/sim/field.js";
 
 // The simulated quarterback. He works the progression in order: as each
 // route comes on time he judges the window he sees, with some error, and
@@ -14,17 +15,30 @@ export const QB_PROFILE = {
   aggression: 0.5, // how tight a window he will throw into
   anticipation: 0.55, // how far before the break he will let it go
   deepBall: 0.3, // how well he places a ball that travels 20 yards and more
+  arm: 56, // the farthest he will try to throw it, in yards from where he stands
 };
 
-// Routes that are open (or not) from the first step; the rest wait for the break.
+// Quick routes with no break to wait for; the rest wait for the break.
 const FROM_THE_SNAP = new Set(["slant", "flat", "arrow", "glance", "shallow", "meshHigh", "meshLow"]);
 const THINK = 0.1; // seconds between looks at the picture
-const OPEN_ENOUGH = 0.55;
-const DEEP_BAR = 0.7; // a deep ball has to look clearly open
+const OPEN_ENOUGH = 0.55; // how open a read has to look for him to throw it on time
+const LAYER = 9; // yards downfield where a touch throw over the underneath coverage is an option
+const DEEP = 20; // yards downfield where a throw counts as a deep ball
+const DEEP_BAR = 0.3; // a deep ball has to look clearly open
 const LOOK_TIME = 0.4; // seconds a read gets before he comes off it
+const QUICK_T = 0.85; // the earliest a quick route is thrown, in seconds after the snap
+const LATE_FLOOR = 0.35; // the window he'll take once the progression is done
+const LATE_DEEP = 0.3; // how much more open a late deep ball has to look
+const GIVE_UP = 1.8; // seconds past his last hitch before he throws it away
+const AWAY = 0.02; // base chance he throws it away instead of taking the sack
+const BLIND = 0.35; // how often he misses the defender sitting in the lane
+const ERR = 0.4; // how far off his picture of a window can be, at no processing at all
+const FAR = 18; // yards in the air where his placement starts to go
+const BOOT_CLOCK = 2.7; // seconds he has on the boot before the end runs him down
+const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 
 export function createQb(rng, profile = QB_PROFILE) {
-  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), hot: null, rpo: null, bail: null, threw: null, log: [] };
+  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), sharp: new Map(), hot: null, rpo: null, bail: null, threw: null, log: [] };
 }
 
 function note(ai, state, kind, extra = {}) {
@@ -67,6 +81,8 @@ export function windowFor(state, r, type) {
   // curl) can't get back to it before the ball does.
   const ready = reachTime(r, P) <= T + 0.1;
   if (!ready) open = Math.min(open, -0.5);
+  // No room left: the catch point is on the sideline.
+  if (P.x < SIDELINE || P.x > FIELD_WIDTH - SIDELINE) open = Math.min(open, -0.5);
   return { P, T, dist, depth: P.y - state.los, margin, lane, open, ready };
 }
 
@@ -93,43 +109,76 @@ function reachTime(r, P) {
   return t + (dist <= dAcc ? (-v + Math.sqrt(v * v + 2 * a * dist)) / a : tAcc + (dist - dAcc) / vmax);
 }
 
-// Whether the route is far enough along to throw: quick routes at once,
-// the rest near the break (how near is his anticipation).
+// Whether the route is far enough along to throw: quick routes once the
+// receiver is into them, the rest near the break (how near is his
+// anticipation).
 function onTime(ai, state, r) {
   const route = r.route;
   if (!route || r.status === "settled") return true;
   // A screen is thrown once the man has turned and has room to catch it.
   if (CONCEPTS[state.concept].family === "screen") return route.idx >= 1 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 7;
   if (state.t < route.delay + (r.releaseDelay || 0) + 0.25) return false;
-  if (route.check || route.pts.length < 2 || FROM_THE_SNAP.has(route.key)) return true;
+  // On the boot the flat is thrown once he has turned upfield on the last leg of it, with the quarterback rolled out to him.
+  if (state.drop.boot && FROM_THE_SNAP.has(route.key)) return route.idx >= route.pts.length - 1 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 4;
+  if (route.check || route.pts.length < 2) return true;
+  if (FROM_THE_SNAP.has(route.key)) return route.idx >= 1 && state.t >= QUICK_T;
   if (route.idx >= 1) return true;
+  // A square cut costs the receiver his speed: that one he waits to see.
+  if (sharpBreak(ai, r, route)) return false;
   if (route.depth === "short" && route.pts.length < 3) return true;
   const wp = route.pts[0];
   return Math.hypot(wp.x - r.x, wp.y - r.y) < 1.2 + 3.2 * ai.profile.anticipation;
 }
 
+// Judged the first time he looks, while the receiver is still in his stem.
+function sharpBreak(ai, r, route) {
+  if (!ai.sharp.has(r.id)) {
+    const a = route.pts[0];
+    const b = route.pts[1];
+    const ux = a.x - r.x;
+    const uy = a.y - r.y;
+    const vx = b.x - a.x;
+    const vy = b.y - a.y;
+    const n = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+    ai.sharp.set(r.id, n > 0.01 && (ux * vx + uy * vy) / n < 0.45);
+  }
+  return ai.sharp.get(r.id);
+}
+
 // One look at a receiver: the real window plus his error. Now and then he
 // doesn't see the defender sitting in the lane, which is how picks happen.
 function look(ai, state, r, { glance = false } = {}) {
-  const type = CONCEPTS[state.concept].family === "screen" ? "touch" : autoThrowType(state, r);
-  const w = windowFor(state, r, type);
+  let type = CONCEPTS[state.concept].family === "screen" ? "touch" : autoThrowType(state, r);
+  let w = windowFor(state, r, type);
+  // Past the linebackers he can take something off it and layer the ball over them.
+  if (type === "bullet" && w.depth >= LAYER && w.open < OPEN_ENOUGH) {
+    const over = windowFor(state, r, "touch");
+    if (over.open > w.open) {
+      type = "touch";
+      w = over;
+    }
+  }
   const p = ai.profile;
-  if (!ai.bias.has(r.id)) ai.bias.set(r.id, { err: ai.rng.gauss(0, 0.12 + 0.6 * (1 - p.processing)), blind: ai.rng.chance(0.7 * (1 - p.processing)) });
+  if (!ai.bias.has(r.id)) ai.bias.set(r.id, { err: ai.rng.gauss(0, 0.08 + ERR * (1 - p.processing)), blind: ai.rng.chance(BLIND * (1 - p.processing)) });
   const b = ai.bias.get(r.id);
   const pressure = state.pressure.level;
   const jitter = ai.rng.gauss(0, (pressure === "clean" ? 0.04 : 0.12) + (glance ? 0.12 : 0));
   const seen = b.blind ? clamp(w.margin / 2.4, -1, 1.5) : w.open;
-  const view = { id: r.id, type, open: seen + b.err + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t };
+  const view = { id: r.id, type, open: w.dist > p.arm ? -1 : seen + b.err + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t };
   ai.seen.set(r.id, view);
   return view;
 }
 
 // The bar a window has to clear for him to throw it.
 function bar(ai, state, view, { last, alert }) {
+  // A trick play is called to take the shot: he lets it go unless his man is blanketed.
+  if (isTrick(state)) return -0.3;
   let b = OPEN_ENOUGH + (0.5 - ai.profile.aggression) * 0.3;
-  if (view.depth > 16) b += DEEP_BAR;
+  // The farther downfield, the more open it has to look.
+  b += DEEP_BAR * clamp((view.depth - 10) / (DEEP - 10), 0, 1);
   if (alert) b += 0.08;
-  if (last) b -= 0.22;
+  // The checkdown is where the ball goes when nothing else was there.
+  if (last && view.depth < 8) b -= 0.22;
   const pressure = state.pressure.level;
   if (pressure === "muddy") b -= 0.1;
   if (pressure === "hurried") b -= 0.28;
@@ -138,9 +187,14 @@ function bar(ai, state, view, { last, alert }) {
   return b;
 }
 
+function isTrick(state) {
+  return !!state.hc && state.hc.play.type === "trick";
+}
+
 function throwIt(ai, state, view, why) {
-  // On the boot he plants his feet first, unless the end is on him.
-  if (state.drop.boot && !state.scramble && state.pressure.level !== "hurried" && state.platform !== "set") {
+  // On the boot he plants his feet for a throw downfield, unless the end is
+  // on him; the flat he throws on the move.
+  if (state.drop.boot && !state.scramble && view.depth > 8 && state.pressure.level !== "hurried" && state.platform !== "set") {
     if (!ai.plant) ai.plant = state.t;
     if (state.t - ai.plant < 0.45) {
       command(state, { type: "move", x: -state.bootSide, y: 0 });
@@ -150,7 +204,8 @@ function throwIt(ai, state, view, why) {
   }
   // The long ball is the hardest one to place: the farther it travels, the
   // more it drifts off the spot.
-  const sd = Math.max(0, (view.dist || 0) - 14) * (0.13 - 0.07 * ai.profile.deepBall);
+  const far = view.dist || 0;
+  const sd = Math.max(0, far - FAR) * (0.24 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.012;
   const offset = sd > 0 ? { x: ai.rng.gauss(0, sd), y: ai.rng.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
@@ -173,8 +228,11 @@ export function qbStep(ai, state) {
   if (state.t < earliestRelease(state) || state.blind || state.noPass) return;
   const reads = state.reads;
   const byId = state.byId;
-  const pressure = state.pressure.level;
   const p = ai.profile;
+  // On the boot the end he left unblocked is right behind him by design: he
+  // only feels him once he's about to be hit, or once he has held it too long.
+  const booting = state.drop.boot && state.t < BOOT_CLOCK && state.pressure.ttc > (state.t < state.drop.fake + 0.6 ? 0.18 : 0.3);
+  const pressure = booting && state.pressure.level === "hurried" ? "muddy" : state.pressure.level;
 
   // RPO: read the conflict defender during the mesh, then throw or give.
   if (state.drop.rpo && !state.drop.run) {
@@ -191,7 +249,7 @@ export function qbStep(ai, state) {
   }
 
   // A rusher nobody has: throw hot if he saw it, or once he feels it.
-  if (state.hotFree && state.hotId) {
+  if (state.hotFree && state.hotId && !state.drop.boot) {
     if (!ai.hot) {
       const saw = ai.rng.chance(clamp(0.45 + 0.5 * p.processing + (state.predictedFree && state.predictedFree.length ? 0.1 : 0), 0, 0.97));
       ai.hot = { saw, at: saw ? 0 : 9 };
@@ -208,9 +266,23 @@ export function qbStep(ai, state) {
   // if the end didn't bite.
   if (state.drop.boot && !state.scramble && !ai.plant && state.t > state.drop.fake + 0.1) command(state, { type: "move", x: state.bootSide, y: 0, sprint: state.pressure.ttc < 0.9 });
 
+  if (state.drop.boot && state.t < state.drop.fake + 0.5 && state.pressure.ttc > 0.25) return;
+
   // With time, he gets to the top of his drop first; a screen waits for the
   // rush to come upfield.
-  if (pressure !== "hurried" && (!state.qbSet || (CONCEPTS[state.concept].family === "screen" && state.t < state.beats[0] + 0.15))) return;
+  // On a trick play he lets it go as soon as he has the ball back.
+  const ready = state.qbSet || (isTrick(state) && state.t >= state.drop.fake + 0.3);
+  // A rhythm throw can come out on his last step, before his feet are set.
+  const first = reads.length ? byId[reads[0].id] : null;
+  const lastStep = !ready && state.drop.fake && !state.drop.boot && state.t >= state.beats[0] - 0.3 && first && first.route && FROM_THE_SNAP.has(first.route.key) && !ai.spent.size;
+  if (pressure !== "hurried" && lastStep) {
+    if (first.status !== "blocking" && onTime(ai, state, first)) {
+      const view = look(ai, state, first);
+      if (view.open >= bar(ai, state, view, { last: false, alert: state.hcAlert === first.id }) + 0.1) throwIt(ai, state, view, "first");
+    }
+    return;
+  }
+  if (pressure !== "hurried" && (!ready || (CONCEPTS[state.concept].family === "screen" && state.t < state.beats[0] + 0.15))) return;
 
   // Work the progression in order. He stays on a read until its route has
   // had its moment (he waits for the break, then gives it a beat), throws it
@@ -233,26 +305,33 @@ export function qbStep(ai, state) {
         return void throwIt(ai, state, view, why);
       }
       if (!last && state.t - ai.since.get(cur.id) >= LOOK_TIME) ai.spent.add(cur.id);
-    } else if (!last && state.t > state.lastBeat) ai.spent.add(cur.id);
+    } else if (!last && state.t > Math.max(state.lastBeat + (state.drop.boot ? 0.6 : 0.2), QUICK_T + 0.15)) ai.spent.add(cur.id);
     else waiting = !last;
   }
 
   // Out of time or the rush is home: anyone at all, then the ball in the
   // stands or the sack.
-  const out = state.t > state.lastBeat + 0.5 && !waiting;
+  const screen = CONCEPTS[state.concept].family === "screen";
+  const out = state.t > (screen ? state.beats[0] : state.lastBeat) + 0.5 && !waiting;
   if (pressure === "hurried" || out) {
-    if (!ai.bail) ai.bail = { away: ai.rng.chance(0.1 + 0.45 * p.poise), force: ai.rng.chance(0.2 + 0.4 * p.aggression) };
+    if (!ai.bail) ai.bail = { away: ai.rng.chance(AWAY + 0.35 * p.poise), force: ai.rng.chance(0.2 + 0.4 * p.aggression) };
     let best = null;
     for (const rd of reads) {
       const r = byId[rd.id];
       if (!r || r.status === "blocking" || !onTime(ai, state, r)) continue;
       const view = look(ai, state, r, { glance: r.id !== eyeId });
-      if (!best || view.open > best.open) best = view;
+      // A late heave downfield has to be wide open; underneath he'll take less.
+      const worth = isTrick(state) ? view.open : view.open - LATE_DEEP * clamp((view.depth - 10) / (DEEP - 10), 0, 1);
+      if (!best || worth > best.worth) best = { ...view, worth };
     }
     // The longer he holds it, the tighter the window he'll try.
     const held = clamp((state.t - state.lastBeat - 0.5) / 1.2, 0, 1);
-    const floor = pressure === "hurried" ? (ai.bail.force ? 0.08 : 0.26) : 0.42 - 0.24 * held * (0.5 + p.aggression);
-    if (best && best.open >= floor) return void throwIt(ai, state, best, pressure === "hurried" ? "underPressure" : "late");
-    if (pressure === "hurried" ? ai.bail.away : state.t > state.lastBeat + 1.7) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
+    const floor = pressure === "hurried" ? (ai.bail.force ? 0.05 : 0.22) : screen ? 0.2 : LATE_FLOOR - 0.2 * held * (0.5 + p.aggression);
+    if (best && best.worth >= floor) return void throwIt(ai, state, best, pressure === "hurried" ? "underPressure" : "late");
+    // A screen that's covered goes in the dirt: he was never going to hold it.
+    if (screen && (pressure === "hurried" || state.t > state.beats[0] + 1.2)) return void throwAway(ai, state, "screenCovered");
+    // Nothing there: with the rush on him he gets rid of it if he has the
+    // poise; with time he gives it a little longer first.
+    if (pressure === "hurried" ? ai.bail.away : state.t > state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP)) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
   }
 }
