@@ -134,6 +134,12 @@ export const TRAITS = [
   },
 ];
 
+// Beside the habits, how well he played: how often he threw the right read on
+// time, set against how efficient each quarterback was (expected points added
+// per dropback). It isn't a habit, so it has no "more" or "less" to name; it
+// decides the match when no habit is clear and shares in it when one is.
+export const EFFICIENCY = { key: "efficiency", label: "Right read on time", stat: "epaPerDropback" };
+
 export const TRAIT_KEYS = TRAITS.map((t) => t.key);
 export const MATCH_TRAITS = TRAITS.filter((t) => t.stat);
 

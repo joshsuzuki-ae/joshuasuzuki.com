@@ -10,9 +10,9 @@ const QB = path.join(__dirname, "..", "qb");
 const mod = (file) => import(pathToFileURL(path.join(QB, "js", file)).href);
 
 async function load() {
-  const names = ["comparison/observe.js", "comparison/profile.js", "comparison/match.js", "comparison/traits.js", "comparison/nfl-qbs.js", "app/tendencies.js", "sim/engine.js", "sim/game.js", "sim/knobs.js"];
-  const [observe, profile, match, traits, nfl, tendencies, engine, game, knobs] = await Promise.all(names.map(mod));
-  return { observe, profile, match, traits, nfl, tendencies, engine, game, knobs };
+  const names = ["comparison/observe.js", "comparison/profile.js", "comparison/match.js", "comparison/traits.js", "comparison/nfl-qbs.js", "app/tendencies.js", "sim/engine.js", "sim/game.js", "sim/knobs.js", "sim/rng.js"];
+  const [observe, profile, match, traits, nfl, tendencies, engine, game, knobs, rng] = await Promise.all(names.map(mod));
+  return { observe, profile, match, traits, nfl, tendencies, engine, game, knobs, rng };
 }
 
 function memoryStorage(initial = {}) {
@@ -106,6 +106,11 @@ test("tempo is the release against the man's own moment: on time is neither quic
   assert.deepEqual([changed.tempo, changed.expect.tempo, changed.off, changed.right], [0.6, 0.6, 0.05, null]);
   // How much one snap's timing can differ by luck is recorded with it.
   assert.ok(onIt.vary.tempo > 0.01 && onIt.vary.tempo < 0.1, `${onIt.vary.tempo}`);
+  // A playbook that grades timing more tightly is still judged by the game's standard window:
+  // the same throw is on time, and right, whichever book it was thrown in.
+  const tightBook = (commandT) => observe.observeSnap({ ...snapState({ ...dig, throwInfo: throwTo("o_Z", { t: commandT + 0.05, commandT }) }), knobs: { rhythmWidth: 0.15 }, setup: { knobs: { rhythmWidth: 0.25 } } });
+  assert.deepEqual([tightBook(1.85).right, tightBook(1.85).tempo - tightBook(1.85).expect.tempo, at(1.85).right], [1, 0, 1]);
+  assert.equal(tightBook(1.95).right, 0);
 });
 
 test("sacks, checkdowns and hot throws only count when the snap offered them", async () => {
@@ -290,18 +295,23 @@ test("risk, hot throws and throwaways are expected by what the snap offered too"
   const hotOn = observe.observeSnap(snapState({ ...blitz, throwInfo: throwTo("o_Y", { t: 1.25, commandT: 1.2 }) }));
   const hotOff = observe.observeSnap(snapState({ ...blitz, throwInfo: throwTo("o_X", { t: 2.15, commandT: 2.1 }) }));
   const hotSack = observe.observeSnap(snapState({ ...blitz, throwInfo: null, result: { kind: "sack", yards: -8, t: 2.1 } }));
-  assert.ok(hotOn.expect.hot > 0.6 && hotOn.expect.hot < 1, `${hotOn.expect.hot}`);
+  assert.equal(hotOn.expect.hot, 1, "the answer on time is what the snap asked for: no knack for beating the blitz");
   assert.ok(hotOff.expect.hot < 0.2, `${hotOff.expect.hot}`);
-  assert.equal(hotSack.expect.hot, hotOn.expect.hot, "with nobody picked, the answer is the mark");
+  assert.ok(hotSack.expect.hot > 0.6 && hotSack.expect.hot < 1, "with nobody picked, the answer's usual chance is the mark");
   assert.deepEqual([hotOn.hot, hotOff.hot, hotSack.hot], [1, 0, 0]);
+  // The same for the rush: the right read on time with the rush on him isn't a knack for escaping it.
+  const rushedRight = observe.observeSnap(snapState({ analysis: blitz.analysis, throwInfo: throwTo("o_Y", { t: 1.25, commandT: 1.2, pressure: "hurried" }) }));
+  const rushedOther = observe.observeSnap(snapState({ analysis: blitz.analysis, throwInfo: throwTo("o_Z", { t: 1.7, commandT: 1.65, pressure: "hurried" }) }));
+  assert.deepEqual([rushedRight.sack, rushedRight.expect.sack, rushedOther.sack, rushedOther.expect.sack], [0, 0, 0, undefined]);
   // A sack is set against the answer's time as well.
   assert.equal(hotSack.expect.tempo, hotOn.expect.tempo);
+  delete rushedRight.expect.sack;
 
   // Throwaways are expected with the rush on him, not from a clean pocket.
   const clean = observe.observeSnap(snapState());
   const rushed = observe.observeSnap(snapState({ throwInfo: throwTo("o_Z", { pressure: "hurried" }) }));
   assert.ok(rushed.expect.away > 5 * clean.expect.away);
-  for (const o of [on, offOpen, hotOn, hotOff, hotSack, clean, rushed]) for (const [k, v] of Object.entries(o.expect)) assert.ok(v >= -0.5 && v <= 1.6 && o[k] !== null, `${k} ${v}`);
+  for (const o of [on, offOpen, hotOn, hotOff, hotSack, clean, rushed, rushedRight]) for (const [k, v] of Object.entries(o.expect)) assert.ok(v >= -0.5 && v <= 1.6 && o[k] !== null, `${k} ${v}`);
 });
 
 test("throwaways, risky throws and interceptions", async () => {
@@ -413,14 +423,16 @@ test("a missing, damaged or blocked save starts a clean profile instead of break
 
 test("the NFL table holds names and public on-field statistics only, with sources and licenses beside it", async () => {
   const { nfl, traits } = await load();
-  const allowed = ["name", "dropbacks", "attempts", "airYards", "deepPct", "timeToThrow", "sackPct", "pressureSackPct", "checkdownPct", "throwawayPct", "riskPct", "intPct", "blitzQuickPct", "offsidesPer100"];
+  const allowed = ["name", "dropbacks", "attempts", "epaPerDropback", "airYards", "deepPct", "timeToThrow", "sackPct", "pressureSackPct", "checkdownPct", "throwawayPct", "riskPct", "intPct", "blitzQuickPct", "offsidesPer100"];
   assert.ok(nfl.NFL_QBS.length >= 25, `${nfl.NFL_QBS.length} quarterbacks`);
   assert.equal(new Set(nfl.NFL_QBS.map((q) => q.name)).size, nfl.NFL_QBS.length);
   for (const q of nfl.NFL_QBS) {
     assert.deepEqual(Object.keys(q), allowed, q.name);
     assert.match(q.name, /^[A-Z][A-Za-z.'-]+( [A-Z][A-Za-z.'-]+)+$/);
     assert.ok(q.dropbacks >= nfl.NFL_MIN_DROPBACKS);
-    for (const k of allowed.slice(1)) assert.ok(typeof q[k] === "number" && Number.isFinite(q[k]) && q[k] >= 0, `${q.name} ${k}`);
+    // Every column is a count or a rate, except efficiency, which can be below zero.
+    for (const k of allowed.slice(1)) assert.ok(typeof q[k] === "number" && Number.isFinite(q[k]) && (q[k] >= 0 || k === "epaPerDropback"), `${q.name} ${k}`);
+    assert.ok(q.epaPerDropback > -0.5 && q.epaPerDropback < 0.5, `${q.name} ${q.epaPerDropback}`);
     assert.ok(q.airYards > 3 && q.airYards < 14 && q.timeToThrow > 2 && q.timeToThrow < 3.6, q.name);
   }
   for (const t of traits.MATCH_TRAITS) assert.ok(allowed.includes(t.stat), t.stat);
@@ -569,15 +581,24 @@ function rightAnswers(observe, shift, change = {}) {
   });
 }
 
-test("a perfect day: five right answers on time name no habit, early or a touch late", async () => {
-  const { observe, profile, match } = await load();
-  // The two days the summary got wrong: every read thrown 0.12 s early, and every read 0.06 s late.
+// Where the matched quarterback ranks by efficiency: 0 the least efficient in the table, 1 the most.
+const rankOf = (m, r) => m.match.quarterbackEfficiency(m.nfl.NFL_QBS.find((q) => q.name === r.name));
+// "About as efficient": the band around the player's own mark, and one place in the ranking of slack.
+const nearMark = (m, r, mark) => Math.abs(rankOf(m, r) - mark) <= 0.13 + 1 / (m.nfl.NFL_QBS.length - 1) + 1e-9;
+const topFive = (nfl) => [...nfl.NFL_QBS].sort((a, b) => b.epaPerDropback - a.epaPerDropback).slice(0, 5).map((q) => q.name);
+
+test("a perfect day: five right answers on time land on one of the league's most efficient quarterbacks, and name no habit", async () => {
+  const m = await load();
+  const { observe, profile, match, nfl } = m;
+  // Every read thrown 0.12 s early, 0.06 s late and dead on time: all three are on time.
   for (const shift of [-0.12, 0.06, 0]) {
     const day = profile.tallySnaps(rightAnswers(observe, shift));
     const r = match.compareProfile(day);
-    const last = match.lastName(r.name);
-    assert.equal(r.why, `You threw the right read on time on all 5 dropbacks. Nothing leaned, so the match comes from the little that separated you: ${last} is the closest.`);
+    assert.ok(topFive(nfl).includes(r.name), `${r.name} is one of the five most efficient`);
+    assert.equal(r.why, `You threw the right read on time on all 5 dropbacks: on time and on target, like ${match.lastName(r.name)}, one of the most efficient quarterbacks of ${nfl.NFL_SEASON}.`);
     assert.deepEqual([r.reasons, r.habits], [[], []]);
+    assert.deepEqual([r.efficiency.n, r.efficiency.sum, r.efficiency.you, r.efficiency.decides, r.efficiency.top], [5, 5, 1, true, true]);
+    assert.equal(r.efficiency.stat, nfl.NFL_QBS.find((q) => q.name === r.name).epaPerDropback);
     const row = Object.fromEntries(r.traits.map((t) => [t.key, t]));
     // A right answer is not deep or short, quick or slow, a checkdown habit, a risk or a throwaway passed up.
     for (const k of ["depth", "tempo", "checkdown", "risk", "away"]) assert.equal(row[k].you, 0, `${k} at ${shift}`);
@@ -586,10 +607,20 @@ test("a perfect day: five right answers on time name no habit, early or a touch 
     assert.ok(Math.abs(day.facts.off.sum / day.facts.off.n - shift) < 1e-9, "and the time shown is the time measured");
     assert.ok(!/fast|held|tight|deep|short|checkdown|threw it away/.test(r.why), r.why);
   }
+  // Day after day of it stays at the top. By then never using a hard count is a habit of its own,
+  // and it follows the clean record instead of replacing it.
+  const weeks = profile.emptyProfile();
+  for (let d = 0; d < 12; d++) profile.addDaily(weeks, `day${d}`, rightAnswers(observe, 0.06));
+  const long = match.compareProfile(weeks);
+  assert.ok(topFive(nfl).includes(long.name), long.name);
+  assert.deepEqual([...long.reasons, ...long.habits].map((x) => [x.key, x.side]), [["cadence", "less"]]);
+  const also = long.reasons.length ? "Like him, you also kept the cadence plain." : "You also kept the cadence plain.";
+  assert.equal(long.why, `You threw the right read on time on all 60 dropbacks: on time and on target, like ${match.lastName(long.name)}, one of the most efficient quarterbacks of ${nfl.NFL_SEASON}. ${also}`);
 });
 
-test("a near-perfect day: one miss in five is said as four of five, not as a habit", async () => {
-  const { observe, profile, match } = await load();
+test("a near-perfect day: four of five lands just below the top, said as four of five, not as a habit", async () => {
+  const m = await load();
+  const { observe, profile, match, nfl } = m;
   const said = (change, shift = 0.06) => {
     const day = profile.tallySnaps(rightAnswers(observe, shift, change));
     return { day, r: match.compareProfile(day) };
@@ -603,7 +634,9 @@ test("a near-perfect day: one miss in five is said as four of five, not as a hab
   for (const [what, change] of Object.entries(cases)) {
     const { day, r } = said(change);
     assert.deepEqual(day.facts.right, { n: 5, sum: 4 }, what);
-    assert.equal(r.why, `You threw the right read on time on 4 of 5 dropbacks. Nothing else leaned far enough to call a habit, so the match comes from the little that separated you: ${match.lastName(r.name)} is the closest.`, what);
+    assert.ok(nearMark(m, r, 0.8), `${what}: ${r.name} ranks ${rankOf(m, r).toFixed(2)}`);
+    const elite = topFive(nfl).includes(r.name) ? `, one of the most efficient quarterbacks of ${nfl.NFL_SEASON}` : "";
+    assert.equal(r.why, `You threw the right read on time on 4 of 5 dropbacks: on time and on target nearly every time, like ${match.lastName(r.name)}${elite}.`, what);
     assert.deepEqual([r.reasons, r.habits], [[], []], what);
   }
   // The miss still registers where it belongs: it just isn't a habit yet.
@@ -611,23 +644,20 @@ test("a near-perfect day: one miss in five is said as four of five, not as a hab
   const row = Object.fromEntries(late.r.traits.map((t) => [t.key, t]));
   assert.ok(row.tempo.you > 0, "late is late");
   assert.deepEqual([row.risk.n, row.risk.sum], [5, 1], "and a pick thrown late is his risk");
-  // The same misses day after day do become one, and it's named in the direction it leans.
+  // The same misses day after day do become a habit: it is named in the direction it leans, and then it leads.
   const weeks = profile.emptyProfile();
   for (let d = 0; d < 12; d++) profile.addDaily(weeks, `day${d}`, rightAnswers(observe, 0.06, { 4: { by: 0.8 }, 0: { by: 0.9 } }));
   const habit = match.compareProfile(weeks);
   assert.ok([...habit.reasons, ...habit.habits].some((x) => x.key === "tempo" && x.side === "more"), habit.why);
   assert.ok(/held the ball/.test(habit.why) && !/fast/.test(habit.why), habit.why);
-  // Three right and two wrong is no longer "nearly all": it says only that nothing stood out.
-  const mixed = said({ 0: { target: "o_RB" }, 2: { target: "o_X" } });
-  assert.deepEqual(mixed.day.facts.right, { n: 5, sum: 3 });
-  assert.match(mixed.r.why, /^No habit stood out in these snaps, so the match comes from the little that separated you: /);
+  assert.equal(habit.efficiency.decides, false);
   // A play changed at the line has no answer key. With the snap's grade, full decision and timing credit is the right read on time...
   const kill = snapState({ killed: true, throwInfo: throwTo("o_X", { t: 2.2, commandT: 2.15 }) });
   kill.throwInfo.readSnapshot.find((x) => x.id === "o_X").open = 0.3;
   const full = observe.observeSnap(kill, { parts: { decision: 50, timing: 30 } });
   assert.deepEqual([full.right, full.risk, full.expect.risk, full.depth - full.expect.depth, full.tempo - full.expect.tempo, full.expect.away], [1, 0, 0, 0, 0, 0]);
   const fullDay = profile.tallySnaps([...rightAnswers(observe, 0).slice(0, 4), full]);
-  assert.match(match.compareProfile(fullDay).why, /^You threw the right read on time on all 5 dropbacks\. Nothing leaned, /);
+  assert.match(match.compareProfile(fullDay).why, /^You threw the right read on time on all 5 dropbacks: on time and on target, like /);
   // ...anything less isn't, and counts as any other throw would...
   const part = observe.observeSnap(kill, { parts: { decision: 44, timing: 30 } });
   assert.deepEqual([part.right, part.risk], [0, 1]);
@@ -635,7 +665,70 @@ test("a near-perfect day: one miss in five is said as four of five, not as a hab
   // ...and without the grade it isn't counted right or wrong.
   const killed = profile.tallySnaps([...rightAnswers(observe, 0).slice(0, 4), observe.observeSnap(kill)]);
   assert.deepEqual(killed.facts.right, { n: 4, sum: 4 });
-  assert.match(match.compareProfile(killed).why, /^You threw the right read on time on all 4 dropbacks with an answer key\. Nothing leaned, /);
+  assert.match(match.compareProfile(killed).why, /^You threw the right read on time on all 4 dropbacks with an answer key: on time and on target, like /);
+});
+
+// Misses of every kind, so that none of them is a habit: one man too shallow, one too deep, one late, one early...
+const MISSES = [{ target: "o_Z" }, { by: 0.5 }, { target: "o_X" }, { target: "o_Y" }, { by: -0.7 }];
+const missing = (count) => Object.fromEntries(MISSES.slice(0, count).map((miss, i) => [i, miss]));
+
+test("a poor day with no habit behind it lands on a less efficient quarterback, and says so kindly", async () => {
+  const m = await load();
+  const { observe, profile, match, nfl } = m;
+  const none = profile.tallySnaps(rightAnswers(observe, 0.06, missing(5)));
+  const r = match.compareProfile(none);
+  assert.deepEqual(none.facts.right, { n: 5, sum: 0 });
+  assert.deepEqual([r.reasons, r.habits], [[], []], "five different misses are not a habit");
+  assert.ok(nearMark(m, r, 0), `${r.name} ranks ${rankOf(m, r).toFixed(2)}`);
+  assert.deepEqual([r.efficiency.sum, r.efficiency.you, r.efficiency.decides, r.efficiency.top], [0, 0, true, false]);
+  assert.equal(r.why, `Tough going more than a bad habit: the right read came out on time on none of 5 dropbacks, and nothing else leaned. By efficiency, that's closest to ${match.lastName(r.name)}'s ${nfl.NFL_SEASON}.`);
+  assert.ok(!/worst|bad day|poor|sloppy|careless|least/.test(r.why), r.why);
+
+  const one = match.compareProfile(profile.tallySnaps(rightAnswers(observe, 0.06, missing(4))));
+  assert.ok(nearMark(m, one, 0.2), `${one.name} ranks ${rankOf(m, one).toFixed(2)}`);
+  assert.equal(one.why, `Tough going more than a bad habit: the right read came out on time on 1 of 5 dropbacks, and nothing else leaned. By efficiency, that's closest to ${match.lastName(one.name)}'s ${nfl.NFL_SEASON}.`);
+
+  // A middling day says neither.
+  const three = match.compareProfile(profile.tallySnaps(rightAnswers(observe, 0.06, missing(2))));
+  assert.ok(nearMark(m, three, 0.6), `${three.name} ranks ${rankOf(m, three).toFixed(2)}`);
+  assert.equal(three.why, `You threw the right read on time on 3 of 5 dropbacks, and no habit stood out either way. By efficiency, that's closest to ${match.lastName(three.name)}'s ${nfl.NFL_SEASON}.`);
+});
+
+test("the cleaner he played, the more efficient the quarterback; a clear habit still leads", async () => {
+  const m = await load();
+  const { observe, profile, match, traits } = m;
+  // No habit: each right read more moves the match up the efficiency ranking.
+  const ranks = [0, 1, 2, 3, 4, 5].map((right) => {
+    const r = match.compareProfile(profile.tallySnaps(rightAnswers(observe, 0.06, missing(5 - right))));
+    assert.ok(nearMark(m, r, right / 5), `${right} of 5: ${r.name} ranks ${rankOf(m, r).toFixed(2)}`);
+    assert.equal(r.efficiency.decides, true);
+    return rankOf(m, r);
+  });
+  for (let k = 0; k + 2 < ranks.length; k++) assert.ok(ranks[k + 2] > ranks[k], `ranks by right reads: ${ranks.map((v) => v.toFixed(2))}`);
+  assert.ok(ranks[5] > 0.85 && ranks[0] < 0.15, `${ranks.map((v) => v.toFixed(2))}`);
+  // The same over a long profile, where the match is steadier still.
+  const long = [0.1, 0.5, 0.9].map((rate) => rankOf(m, match.compareProfile({ ...slots(traits, { depth: { n: 150, sum: 75, exp: 75, var: 12 }, tempo: { n: 200, sum: 60, exp: 60, var: 12 } }), facts: { right: { n: 200, sum: 200 * rate } } })));
+  assert.ok(long[0] < 0.3 && long[1] > 0.3 && long[1] < 0.7 && long[2] > 0.7, `${long.map((v) => v.toFixed(2))}`);
+
+  // A clear habit leads: a quarterback who holds the ball and takes sacks is matched with one who does,
+  // whether he was right often or seldom; efficiency only shifts which.
+  const holder = (rate) => match.compareProfile({ ...slots(traits, { tempo: { n: 60, sum: 40, exp: 18, var: 5.4 }, sack: { n: 20, sum: 9 }, depth: { n: 40, sum: 20, exp: 20, var: 3 } }), facts: { right: { n: 60, sum: 60 * rate } } });
+  const sharp = holder(0.9);
+  const loose = holder(0.1);
+  for (const r of [sharp, loose]) {
+    const z = match.quarterbackScores(m.nfl.NFL_QBS.find((q) => q.name === r.name));
+    assert.deepEqual([r.efficiency.judged, r.efficiency.decides], [true, false]);
+    assert.ok(z.tempo > 0 && z.sack > 0, `${r.name} holds it and takes sacks too`);
+    assert.ok(/held the ball/.test(r.why) && /took sacks/.test(r.why), r.why);
+  }
+  // The habit is named either way; a clean record is named first.
+  assert.ok(loose.why.startsWith(`Like ${match.lastName(loose.name)}, you `), loose.why);
+  assert.ok(sharp.why.startsWith(`You threw the right read on time on 54 of 60 dropbacks: on time and on target nearly every time, like ${match.lastName(sharp.name)}`) && / Like him, you also /.test(sharp.why), sharp.why);
+  assert.ok(rankOf(m, sharp) > rankOf(m, loose) + 0.3, `${sharp.name} ${rankOf(m, sharp).toFixed(2)} vs ${loose.name} ${rankOf(m, loose).toFixed(2)}`);
+  // With no dropbacks judged (a profile saved before this was kept), habits alone decide, as before.
+  const legacy = match.compareProfile(slots(traits, { tempo: { n: 60, sum: 40, exp: 18, var: 5.4 }, sack: { n: 20, sum: 9 } }));
+  assert.deepEqual([legacy.efficiency.n, legacy.efficiency.you, legacy.efficiency.judged, legacy.efficiency.decides], [0, null, false, false]);
+  assert.ok(legacy.why.startsWith(`Like ${match.lastName(legacy.name)}, you `), legacy.why);
 });
 
 // A profile that mirrors a quarterback: each trait at his place on the scale.
@@ -812,10 +905,10 @@ test("scripted quarterbacks playing real Dailies land where their style says", a
   const note = JSON.stringify(out, null, 1);
   // The observer reads the engine's own state: every kind of chance shows up in real snaps.
   for (const k of ["depth", "sack", "checkdown", "hot", "tempo"]) assert.ok(out.onSchedule.seen[k] > 0 || out.checker.seen[k] > 0, `no ${k} chances seen\n${note}`);
-  // Playing the answer key on time is the middle of the scale on depth, time and risk, and beats the blitz.
-  for (const k of ["depth", "tempo", "risk"]) assert.ok(Math.abs(out.onSchedule.score[k]) < 1.3, `onSchedule ${k}\n${note}`);
-  assert.ok(out.onSchedule.score.hot > 0, `onSchedule hot\n${note}`);
-  assert.ok(out.bomber.score.depth > 1.5 && out.bomber.qb.depth > 0, `bomber\n${note}`);
+  // Playing the answer key on time leans nowhere: not on depth, time or risk, and not on the rush or the blitz either.
+  for (const k of ["depth", "tempo", "risk", "hot", "sack", "checkdown", "away"]) assert.ok(Math.abs(out.onSchedule.score[k]) < 0.5, `onSchedule ${k}\n${note}`);
+  // (Against each other: where the answers themselves run deep, always throwing deep is less of a lean.)
+  assert.ok(out.bomber.score.depth > out.checker.score.depth + 2 && out.bomber.score.depth > 0.5 && out.bomber.qb.depth > out.checker.qb.depth, `bomber\n${note}`);
   assert.ok(out.checker.score.checkdown > 1.5 && out.checker.score.depth < -1 && out.checker.qb.checkdown > 0.4, `checker\n${note}`);
   assert.ok(out.statue.score.sack > 1.5 && out.statue.score.tempo > 1.5 && out.statue.qb.sack > 0.4, `statue\n${note}`);
   // The deep thrower and the one who never throws can both end up on a quarterback who does both.
@@ -834,6 +927,7 @@ function everyMan(m, dailies) {
       const probe = m.game.startSnap(g, sc);
       const back = checkdownBack(probe);
       const men = [...new Set([...probe.reads.map((r) => r.id), ...(back ? [back.id] : [])])];
+      const thrown = [];
       for (const id of men) {
         const s = m.game.startSnap(g, sc);
         snapIt(m, s);
@@ -843,8 +937,10 @@ function everyMan(m, dailies) {
           if (s.phase === "live" && s.ball.state === "held" && !s.throwQueue && s.t >= when) m.engine.command(s, { type: "throw", id, throwType: m.engine.autoThrowType(s, s.byId[id]) });
           m.engine.step(s);
         }
-        if (s.result.kind !== "delay") m.profile.addObservation(p, m.observe.observeSnap(s));
+        if (s.throwInfo && s.throwInfo.targetId === id) thrown.push(m.observe.observeSnap(s));
       }
+      // Only snaps on which every man got his throw: a sack before one man's time would leave the rest lopsided.
+      if (thrown.length === men.length) for (const obs of thrown) m.profile.addObservation(p, obs);
     }
   }
   return p;
@@ -869,12 +965,25 @@ test("the playbook doesn't decide the match: no leanings reads as none in all fi
     for (const book of BOOKS) {
       const storage = memoryStorage();
       let last = null;
+      const keyed = m.profile.emptyProfile();
       for (const d of dailies.filter((x) => x.playbook === book)) {
         last = playDaily(m, d, SCRIPTS[style], storage);
         todays.push({ day: `${d.dateKey}:${book}`, name: last.report.today.name });
+        // The snaps that had an answer key to throw (on the rest "the answer" is only the first read).
+        for (const snap of last.g.snaps) if (snap.scenario.analysis && snap.scenario.analysis.reads.length) m.profile.addObservation(keyed, snap.tendency);
       }
-      run[style][book] = { name: last.report.running.name, score: scoresOf(last.report.runningProfile) };
+      run[style][book] = { name: last.report.running.name, score: scoresOf(last.report.runningProfile), keyed: scoresOf(keyed) };
+      run[style][book].right = last.report.runningProfile.facts.right;
+      run[style][book].rank = rankOf(m, last.report.running);
     }
+  }
+  // Efficiency doesn't depend on the book either: the answer on time is right in every one of them
+  // (timing-first books included), and lands near the top of the efficiency ranking in each.
+  for (const book of BOOKS) {
+    const { right, rank, name } = run.onSchedule[book];
+    assert.ok(right.n >= 14 && right.sum >= 0.85 * right.n, `onSchedule in ${book}: right on ${right.sum} of ${right.n}`);
+    assert.ok(rank >= 0.7, `onSchedule in ${book}: ${name} ranks ${rank.toFixed(2)}`);
+    assert.ok(run.statue[book].right.sum === 0 && run.statue[book].rank <= 0.3, `statue in ${book}: ${run.statue[book].name} ranks ${run.statue[book].rank.toFixed(2)}`);
   }
   const even = Object.fromEntries(BOOKS.map((book) => [book, scoresOf(everyMan(m, dailies.filter((x) => x.playbook === book)))]));
   const show = (score) => keys.map((k) => score[k].toFixed(1)).join(" ");
@@ -885,15 +994,14 @@ test("the playbook doesn't decide the match: no leanings reads as none in all fi
   // slow, and not fond of the checkdown, whichever book's snaps they were.
   // This holds by how each snap is measured, not by tuning, so it should
   // survive changes to the playbooks and the simulation.
-  // (A snap without an answer key sets the answer thrower against every man, so he gets a little more room.)
   for (const book of BOOKS) {
-    for (const [who, score, room] of [["onSchedule", run.onSchedule[book].score, 0.7], ["everyMan", even[book], 0.4]]) {
-      for (const k of ["depth", "checkdown"]) assert.ok(Math.abs(score[k]) < room, `${who} ${k} in ${book}: ${score[k].toFixed(2)}\n${note}`);
+    for (const [who, score] of [["onSchedule", run.onSchedule[book].keyed], ["everyMan", even[book]]]) {
+      for (const k of ["depth", "checkdown"]) assert.ok(Math.abs(score[k]) < 0.4, `${who} ${k} in ${book}: ${score[k].toFixed(2)}\n${note}`);
       assert.ok(Math.abs(score.tempo) < 0.9, `${who} tempo in ${book}: ${score.tempo.toFixed(2)}\n${note}`);
     }
   }
   for (const who of ["onSchedule", "everyMan"]) {
-    const tempos = BOOKS.map((b) => (who === "everyMan" ? even[b] : run[who][b].score).tempo);
+    const tempos = BOOKS.map((b) => (who === "everyMan" ? even[b] : run[who][b].keyed).tempo);
     assert.ok(Math.max(...tempos) - Math.min(...tempos) < 0.6, `${who} tempo by book ${tempos.map((v) => v.toFixed(2))}\n${note}`);
   }
 
@@ -958,30 +1066,87 @@ test("real Dailies: a right answer by the game's own grade is never called a hab
         if (t.kind !== "other" && full) assert.equal(t.right, 1, `${where}: full credit, but not right`);
         if (t.right === 1) {
           rights += 1;
-          assert.ok(full || snap.result.kind === "int", `${where}: right, but graded ${JSON.stringify(snap.grade.parts)}`);
+          // (A playbook that grades timing more tightly can dock a few timing points inside the standard window.)
+          assert.ok((snap.grade.parts.decision === 50 && snap.grade.parts.timing >= 25) || snap.result.kind === "int", `${where}: right, but graded ${JSON.stringify(snap.grade.parts)}`);
           assert.deepEqual([t.risk, t.expect.risk, t.away, t.expect.away], [0, 0, 0, 0], where);
           assert.equal(t.tempo, t.expect.tempo, where);
-          if (t.depth !== null) assert.equal(t.depth, t.expect.depth, where);
-          if (t.checkdown !== null) assert.equal(t.checkdown, t.expect.checkdown, where);
+          for (const k of ["depth", "checkdown", "hot", "sack"]) if (t[k] !== null) assert.equal(t[k], t.expect[k], `${k}: ${where}`);
         }
       }
-      // Whatever the day, one Daily of mostly right answers names no habit at all.
+      // Whatever the day, one Daily of mostly right answers names no habit at all,
+      // and lands where its right reads put it in the efficiency ranking.
       assert.deepEqual([today.reasons, today.habits], [[], []], where);
       assert.ok(!/fast|tight windows|held the ball|downfield|kept the ball short/.test(today.why), where);
       const right = report.todayProfile.facts.right;
-      if (right.n >= 3 && right.sum === right.n) {
+      assert.equal(right.n, 5, where);
+      assert.ok(nearMark(m, today, right.sum / 5), `${today.name} ranks ${rankOf(m, today).toFixed(2)}; ${where}`);
+      if (right.sum === 5) {
         perfectDays += style === "perfect" ? 1 : 0;
-        assert.match(today.why, /^You threw the right read on time on all \d dropbacks\. Nothing leaned, so the match comes from the little that separated you: /, where);
-      } else if (right.n >= 3 && right.sum >= 0.8 * right.n) {
+        assert.ok(topFive(m.nfl).includes(today.name), where);
+        assert.equal(today.why, `You threw the right read on time on all 5 dropbacks: on time and on target, like ${m.match.lastName(today.name)}, one of the most efficient quarterbacks of ${m.nfl.NFL_SEASON}.`, where);
+      } else if (right.sum === 4) {
         nearDays += 1;
-        assert.match(today.why, /^You threw the right read on time on \d of \d dropbacks\. Nothing else leaned far enough to call a habit, /, where);
+        assert.match(today.why, /^You threw the right read on time on 4 of 5 dropbacks: on time and on target nearly every time, like /, where);
       } else {
-        assert.match(today.why, /^No habit stood out in these snaps, /, where);
+        assert.match(today.why, /^You threw the right read on time on 3 of 5 dropbacks, and no habit stood out either way\. By efficiency, /, where);
       }
     }
   }
   assert.ok(rights >= 100, `${rights} right answers seen`);
   assert.ok(perfectDays >= 8 && nearDays >= 5, `${perfectDays} perfect days, ${nearDays} near-perfect`);
+});
+
+// A crowd on one Daily: twenty deciders who are on the answer anywhere from a fifth of the time to
+// always, a touch early to clearly late, and otherwise take another read at its own time.
+function crowd(m, size = 20) {
+  return Array.from({ length: size }, (_, i) => {
+    const onAnswer = 0.2 + (0.8 * (i % 10)) / 9;
+    const late = [-0.05, 0.1, 0.32][i % 3];
+    const picks = new Map();
+    return (s) => {
+      const reads = s.analysis ? s.analysis.reads : [];
+      if (!reads.length) return s.t >= s.beats[0] && s.reads[0] ? s.reads[0].id : null;
+      if (!picks.has(s.setup.seed)) {
+        const dice = m.rng.createRng(`crowd:${i}:${s.setup.seed}`);
+        picks.set(s.setup.seed, dice.chance(onAnswer) || reads.length === 1 ? reads[0] : reads[1 + dice.int(0, reads.length - 2)]);
+      }
+      const pick = picks.get(s.setup.seed);
+      return s.t >= pick.idealT + late ? pick.id : null;
+    };
+  });
+}
+
+test("one Daily, many players: the matches spread out, and follow how cleanly each played", async () => {
+  const m = await load();
+  const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  const dailies = realDailies(m).filter((d) => d.dateKey === "2026-12-10");
+  assert.equal(dailies.length, BOOKS.length);
+  const spread = [];
+  for (const d of dailies) {
+    const players = crowd(m).map((script) => {
+      const { report } = playDaily(m, d, script, null);
+      const right = report.todayProfile.facts.right;
+      return { name: report.today.name, rank: rankOf(m, report.today), rate: right.sum / right.n, right: right.sum, named: report.today.reasons.length + report.today.habits.length, today: report.today };
+    });
+    const counts = players.reduce((c, p) => ((c[p.name] = (c[p.name] || 0) + 1), c), {});
+    const top = Math.max(...Object.values(counts));
+    const note = `${d.playbook}: ${players.map((p) => `${p.right} ${m.match.lastName(p.name)}`).join(", ")}`;
+    spread.push({ book: d.playbook, top, distinct: Object.keys(counts).length });
+    // No quarterback collects most of them, on any one Daily.
+    assert.ok(top < players.length / 2, `largest share ${top} of ${players.length}; ${note}`);
+    assert.ok(Object.keys(counts).length >= 4, `${Object.keys(counts).length} quarterbacks; ${note}`);
+    // With no habit named, efficiency decides: each lands about where his right reads put him.
+    for (const p of players.filter((x) => !x.named)) assert.ok(nearMark(m, p.today, p.rate), `${p.right} of 5 landed on ${p.name} (${p.rank.toFixed(2)}); ${note}`);
+    // And across the crowd, the cleaner days land on the more efficient quarterbacks.
+    const clean = players.filter((p) => p.rate >= 0.8);
+    const rough = players.filter((p) => p.rate <= 0.4);
+    assert.ok(clean.length >= 2 && rough.length >= 2, note);
+    assert.ok(mean(clean.map((p) => p.rank)) > mean(rough.map((p) => p.rank)) + 0.35, `clean ${mean(clean.map((p) => p.rank)).toFixed(2)} vs rough ${mean(rough.map((p) => p.rank)).toFixed(2)}; ${note}`);
+    for (const p of players.filter((x) => x.right === 5)) assert.ok(topFive(m.nfl).includes(p.name), `a perfect day landed on ${p.name}; ${note}`);
+  }
+  // On a typical Daily the largest share is about a quarter, across about half the players' worth of quarterbacks.
+  assert.ok(mean(spread.map((x) => x.top)) <= 20 * 0.35 && mean(spread.map((x) => x.distinct)) >= 8, JSON.stringify(spread));
+  if (process.env.QB_COMPARISON_NOTE) console.log(`one Daily, 20 players: ${spread.map((x) => `${x.book} largest share ${x.top}, ${x.distinct} quarterbacks`).join("; ")}`);
 });
 
 test("the game's hooks: each snap is noted, the Daily is added once, replays don't count, and it survives a reload", async () => {

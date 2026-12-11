@@ -16,15 +16,18 @@ import { ROUTES } from "../sim/routes.js";
 //
 //   the answer key's read   what that read is: its depth, its time, whether
 //                           it's the checkdown. Throwing the read the snap
-//                           was built for, on time, leans nowhere: it is
-//                           never deep, quick, a checkdown habit or a risk.
+//                           was built for, on time, leans nowhere on any
+//                           habit: it is never deep, quick, a checkdown
+//                           habit, a risk, or a knack for beating the rush.
+//                           It counts in his efficiency instead.
 //   any other man           the average of the other men on offer.
 //   a play changed at the   the average of every man on offer (there is no
 //   line                    answer key for it).
 //
 // "On time" is the window the grade gives full timing credit for, around the
-// man's own best moment. Inside it the ball is neither early nor late; only
-// the part outside it counts.
+// man's own best moment (the standard one: a playbook that grades timing
+// more tightly is still judged by it here). Inside it the ball is neither
+// early nor late; only the part outside it counts.
 //
 // Nothing in that is fitted to the simulation: it comes from the snap's own
 // options and answer key, so a playbook (or a new build of the sim) whose
@@ -45,8 +48,9 @@ import { ROUTES } from "../sim/routes.js";
 //   cadence    a count he could vary: 1 if he used a hard count or a dummy call
 //   checks     a snap at the line: 1 if he killed or audibled the call
 //
-// `expect` covers depth, tempo, checkdown, risk, hot and away; sacks, hard
-// counts and kills are measured against one middle value each (traits.js).
+// `expect` covers depth, tempo, checkdown, risk, hot and away (and sacks on a
+// right read); otherwise sacks, hard counts and kills are measured against
+// one middle value each (traits.js).
 //
 // `vary` is how much each of depth and tempo could have differed on this snap
 // by luck alone (a variance), which is what lets a profile tell a habit from
@@ -127,7 +131,7 @@ export function observeSnap(state, grade = null) {
     return others.reduce((sum, o) => sum + (value(o) - mean) ** 2, 0) / others.length;
   };
 
-  const width = state.knobs.rhythmWidth;
+  const width = onTimeWindow(state);
   const decisionT = midThrow ? midThrow.t0 : sacked ? r.t : (ti.commandT ?? ti.t);
   obs.time = round(sacked ? r.t : ti.t, 2);
   const beats = state.beats && state.beats.length ? state.beats : null;
@@ -162,7 +166,11 @@ export function observeSnap(state, grade = null) {
   obs.expect.away = right ? 0 : rushed ? AWAY_RUSHED : AWAY_CLEAN;
   // A sack that got home before the answer's window closed wasn't his to avoid.
   const beaten = sacked && best && r.t <= best.idealT + width;
-  if (rushed && !midThrow && !beaten) obs.sack = sacked ? 1 : 0;
+  if (rushed && !midThrow && !beaten) {
+    obs.sack = sacked ? 1 : 0;
+    // The right read on time with the rush on him is what the snap asked for, not a knack for escaping.
+    if (right) obs.expect.sack = 0;
+  }
 
   // Against a blitz or a free rusher the ball has to be out by the answer's
   // time (or the top of the drop, if that's later). How likely that is
@@ -175,7 +183,7 @@ export function observeSnap(state, grade = null) {
     obs.hot = targeted && decisionT <= deadline ? 1 : 0;
     const inTime = (t) => chanceBelow((deadline - t - TYPICAL_LATE) / TIMING_SCATTER);
     const mark = best ? inTime(best.idealT) : beats.reduce((sum, b) => sum + inTime(b), 0) / beats.length;
-    obs.expect.hot = round((targeted && key ? expected((o) => inTime(o.time ?? state.lastBeat), mark) : null) ?? mark, 3);
+    obs.expect.hot = right ? 1 : round((targeted && key ? expected((o) => inTime(o.time ?? state.lastBeat), mark) : null) ?? mark, 3);
   }
   if (!targeted) return obs;
 
@@ -248,6 +256,15 @@ function routeDepth(p, los) {
   if (route && route.pts && route.pts.length) last = route.pts[route.pts.length - 1].y - los;
   else if (def && def.pts.length) last = def.pts[def.pts.length - 1].d;
   return last === null ? cap : Math.max(0, Math.min(last, cap));
+}
+
+// How long after a man's best moment the ball is still on time: the game's
+// standard rhythm window. A playbook that grades timing more tightly doesn't
+// make its players look slower or less efficient than the same throws would
+// in another.
+function onTimeWindow(state) {
+  const standard = state.setup && state.setup.knobs ? state.setup.knobs.rhythmWidth : null;
+  return Number.isFinite(standard) ? standard : state.knobs.rhythmWidth;
 }
 
 // The simulated answer applies only to the play as called (the same rule the
