@@ -14,7 +14,7 @@ export const QB_PROFILE = {
   processing: 0.72, // how true his picture of a window is, and how fast he sees a free rusher
   poise: 0.72, // getting rid of the ball instead of taking the sack
   aggression: 0.5, // how tight a window he will throw into
-  deepBall: 0.85, // how well he places a ball that travels 20 yards and more (0 to 1)
+  deepBall: 0.9, // how well he places a ball that travels 20 yards and more (0 to 1)
   arm: 56, // the farthest he will try to throw it, in yards from where he stands
 };
 
@@ -28,15 +28,17 @@ const INTERMEDIATE = 13; // yards downfield past which a window has to look more
 const DEEP_BAR = 0.55; // how much more open a deep ball has to look
 const LOOK_TIME = 0.4; // seconds a read gets before he comes off it
 const LATE_FLOOR = 0.55; // the window he'll take once the progression is done
-const LATE_DEEP = 0.45; // how much more open a late deep ball has to look
+const LATE_DEEP = 0.5; // how much more open a late deep ball has to look
 const GIVE_UP = 1.8; // seconds past his last hitch before he throws it away
 const UNDER = 0.4; // how much more open a man looks on a throw of 4 yards or less when only his separation is tight (none by 8 yards)
+const SHOT_SHARE = 0.5; // on a max-protect shot, the share of the deep-ball premium a window still has to clear
+const SHOT_HOLD = 0.8; // seconds past his last hitch he holds a max-protect shot before throwing it away: nobody is coming open late, and the protection won't last
 const HOLD = 4.3; // seconds after the snap he won't hold it past, whatever the drop (a long fake leaves less time after it)
 const AWAY = 0.02; // base chance he throws it away instead of taking the sack
 const BLIND = 0.8; // how often he misses the defender sitting in the lane
 const ERR = 0.8; // how far off his picture of a window can be, at no processing at all
 const PLACEMENT_SHORT = 0.25; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
-const PLACEMENT = 0.6; // the same at 16 yards and beyond
+const PLACEMENT = 0.55; // the same at 16 yards and beyond
 const FAR = 18; // yards in the air where his placement starts to go
 const BOOT_RUN = 0.45; // seconds: an unblocked rusher this close on the boot and he runs for it
 const BOOT_HURRIED = 0.3; // seconds: this close and he has to get rid of it
@@ -145,6 +147,12 @@ function look(ai, state, r, { glance = false } = {}) {
   return view;
 }
 
+// The coach kept the back in to throw it downfield (max protect on a dropback): there is no checkdown to
+// come back to, so the shot is what he is there to take.
+function shotCall(state) {
+  return state.setup.protection === "max";
+}
+
 // The bar a window has to clear for him to throw it.
 function bar(ai, state, view, { last, alert }) {
   // A trick play is called to take the shot: he lets it go unless his man is blanketed.
@@ -154,7 +162,7 @@ function bar(ai, state, view, { last, alert }) {
   if (CONCEPTS[state.concept].family === "screen") return SCREEN_BAR;
   let b = OPEN_ENOUGH + (0.5 - ai.profile.aggression) * 0.3;
   // The farther downfield, the more open it has to look.
-  b += DEEP_BAR * clamp((view.depth - INTERMEDIATE) / (DEEP - INTERMEDIATE), 0, 1);
+  b += DEEP_BAR * (shotCall(state) ? SHOT_SHARE : 1) * clamp((view.depth - INTERMEDIATE) / (DEEP - INTERMEDIATE), 0, 1);
   if (alert) b += 0.08;
   // The checkdown is where the ball goes when nothing else was there.
   if (last && view.depth < 8) b -= 0.22;
@@ -349,7 +357,7 @@ export function qbStep(ai, state) {
       if (!r || r.status === "blocking" || !onTime(state, r)) continue;
       const view = look(ai, state, r, { glance: r.id !== eyeId });
       // A late heave downfield has to be wide open; underneath he'll take less.
-      const worth = isTrick(state) ? view.open : view.open - LATE_DEEP * clamp((view.depth - 10) / (DEEP - 10), 0, 1);
+      const worth = isTrick(state) ? view.open : view.open - LATE_DEEP * (shotCall(state) ? SHOT_SHARE : 1) * clamp((view.depth - 10) / (DEEP - 10), 0, 1);
       // With time, the checkdown waits its turn: it is always the most open man, and the last one he wants.
       if (pressure !== "hurried" && r.route && r.route.check) dump = { ...view, worth };
       else if (!best || worth > best.worth) best = { ...view, worth };
@@ -363,6 +371,6 @@ export function qbStep(ai, state) {
     if (screen && (pressure === "hurried" || state.t > state.beats[0] + 1.2)) return void throwAway(ai, state, "screenCovered");
     // Nothing there: with the rush on him he gets rid of it if he has the
     // poise; with time he gives it a little longer first.
-    if (pressure === "hurried" ? ai.bail.away : state.t > Math.min(state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP), Math.max(HOLD, state.lastBeat + 0.6))) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
+    if (pressure === "hurried" ? ai.bail.away : state.t > (shotCall(state) ? state.lastBeat + SHOT_HOLD : Math.min(state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP), Math.max(HOLD, state.lastBeat + 0.6)))) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
   }
 }
