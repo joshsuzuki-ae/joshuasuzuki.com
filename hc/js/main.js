@@ -17,7 +17,7 @@ import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from 
 import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
 import { SECTIONS, sectionFor, quickCalls } from "./sheet.js";
 import { explain } from "./feedback.js";
-import { drawDiagram } from "./diagram.js";
+import { drawDiagram, routeList } from "./diagram.js";
 import { renderBug, renderSheet, renderScout, renderResult, pickCard, helpCard, driveCard, driveEndCard, gameEndCard, menuCard, OPTION_KEYS } from "./panels.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -725,6 +725,15 @@ function sheetGoal(state) {
   return { x, y: lookY - back, z, lx: x, ly: lookY, lz: 0, fov };
 }
 
+// Where the score bug and the scouting panel sit on the canvas, so route art stays clear of them.
+function hudRects(live) {
+  const base = els.stage.getBoundingClientRect();
+  return [els.bug, live ? null : els.scout].filter(Boolean).map((el) => {
+    const r = el.getBoundingClientRect();
+    return { x0: r.left - base.left, x1: r.right - base.left, y1: r.bottom - base.top };
+  });
+}
+
 let last = performance.now();
 let acc = 0;
 let snapCam = true;
@@ -778,13 +787,18 @@ function frame(now) {
   overlayFrames = els.overlay.hidden ? 0 : overlayFrames + 1;
   if (overlayFrames > 20) return void requestAnimationFrame(frame);
   if (state && app.theme) {
-    const goal = live ? cameraGoal(app.cam, state, app.W / app.H) : sheetGoal(state);
+    // QB1's broadcast look: figures a little larger than life, the camera as close as the play allows.
+    const figScale = app.cam.mode === "all22" ? 1 : 1.25;
+    const goal = live ? cameraGoal(app.cam, state, app.W / app.H, false, { figScale }) : sheetGoal(state);
     easeCamera(app.cam, goal, dtReal, snapCam);
     snapCam = false;
     const dead = state.phase === "dead" && app.phase === "result";
-    const view = { aids: { readNums: false, ghost: 0 }, routes: null, routeNames: null, hoverId: null, keyDefender: null, huddle: false, vision: null, focusId: null, knownRoutes: null, defLabels: dead, reveal: dead, tele: null, quality, theme: app.theme, replay: false, figScale: 1 };
+    const hud = hudRects(live);
+    // At the line the offense's routes show, as in QB1; the defense is read from how it lines up.
+    const routes = live && state.phase === "presnap" && !isRun(state.hc.play) ? routeList(state) : null;
+    const view = { aids: { readNums: false, ghost: 0 }, routes, routeNames: null, hud, hoverId: null, keyDefender: null, huddle: false, vision: null, focusId: null, knownRoutes: null, defLabels: dead, reveal: dead, tele: null, quality, theme: app.theme, replay: false, figScale };
     render(ctx, app.cam, state, view, app.W, app.H, now / 1000);
-    if (!live) drawDiagram(ctx, app.cam, state, app.call);
+    if (!live) drawDiagram(ctx, app.cam, state, app.call, hud);
   } else {
     ctx.fillStyle = "#0d1526";
     ctx.fillRect(0, 0, app.W, app.H);
