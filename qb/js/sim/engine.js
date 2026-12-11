@@ -1391,12 +1391,21 @@ function receiverStep(state, r, dt) {
   const zoneCoverage = !COVERAGES[state.coverageKey].family.match(/C0|C1/) && !state.defense.some((d) => d.ai.assign.targetId === r.id);
   // Into a break that comes back (hitch, curl, comeback) he sinks his hips
   // and slows at the top of the stem instead of running through it.
+  // A sharp cut (a turn of more than 45 degrees, or a break back to a stop)
+  // he plants for: he slows into it instead of drifting wide at full speed.
   const next = pts[route.idx + 1];
-  const sink = !!(next && next.stop && next.y < wp.y);
+  const prev = route.idx > 0 ? pts[route.idx - 1] : r.home;
+  const turn = next && prev ? Math.abs(angleDiff(Math.atan2(wp.y - prev.y, wp.x - prev.x), Math.atan2(next.y - wp.y, next.x - wp.x))) : 0;
+  const sink = !!(next && ((next.stop && next.y < wp.y) || turn > Math.PI / 4));
   // Crossers throttle through the zones rather than running flat out.
   steer(r, wp.x, wp.y, dt, { arrive: wp.stop || sink || (wp.settleVsZone && zoneCoverage), speedFrac: route.pace || 1 });
   const dist = Math.hypot(wp.x - r.x, wp.y - r.y);
-  if (dist < (wp.stop ? 0.35 : 0.8)) {
+  // Ran past his landmark on a sharp cut: he makes the cut there instead of
+  // circling back to it.
+  const passed = !wp.stop && dist < 1.8 && route.wpIdx === route.idx && dist > route.wpDist + 1e-4;
+  route.wpIdx = route.idx;
+  route.wpDist = dist;
+  if (dist < (wp.stop ? 0.35 : 0.8) || passed) {
     if (wp.stop || (wp.settleVsZone && zoneCoverage && windowHere(state, r))) {
       r.status = "settled";
       r.settleX = r.x;

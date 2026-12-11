@@ -314,6 +314,40 @@ test("a checkdown leaks out inside the rush and catches it on the move", async (
   assert.ok(yards / n >= 3, `${(yards / n).toFixed(1)} yards a throw`);
 });
 
+test("the angle route can be thrown through its break back inside", async () => {
+  const m = await load();
+  let n = 0;
+  let comp = 0;
+  let cutBy = [];
+  for (const coverage of ["cover3", "cover2", "cover1", "cover4"]) {
+    for (let seed = 1; seed <= 4; seed++) {
+      const base = setup(m, { seed, formation: "gunTrey", concept: "texas", kill: "stick", coverage, down: 3, togo: 4, auto: true });
+      const probe = m.engine.createSnap(base);
+      m.engine.command(probe, { type: "snap" });
+      const a = probe.receivers.find((r) => r.route && r.route.key === "angle");
+      for (let i = 0; i < 300 && probe.phase === "live" && a.route.idx < 2; i++) m.engine.step(probe);
+      cutBy.push(probe.t);
+      for (const at of [1.3, 1.6]) {
+        const s = m.engine.createSnap({ ...base, throwSeed: seed });
+        m.engine.command(s, { type: "snap" });
+        const r = s.byId[a.id];
+        let thrown = false;
+        for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+          if (!thrown && s.phase === "live" && s.t >= at) {
+            m.engine.command(s, { type: "throw", id: r.id, throwType: m.engine.autoThrowType(s, r) });
+            thrown = true;
+          }
+          m.engine.step(s);
+        }
+        n++;
+        if (s.result.kind === "complete") comp++;
+      }
+    }
+  }
+  assert.ok(Math.max(...cutBy) < 2.5, `he makes his inside cut by ${Math.max(...cutBy).toFixed(2)} s (he used to circle his landmark)`);
+  assert.ok(comp / n >= 0.45, `thrown on the break: ${comp}/${n} complete`);
+});
+
 test("a throwaway is just an incompletion, pressure or not", async () => {
   const m = await load();
   for (const blockers of [false, true]) {
