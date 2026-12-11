@@ -419,6 +419,56 @@ test("jet motion and screens: the named jet sweep screen goes away from the jet;
   assert.ok(checked >= 8);
 });
 
+test("a designed boot keeps its routes, and a rusher trailing the rollout doesn't read as a hurry", async () => {
+  const m = await load();
+  let frames = 0;
+  let hurried = 0;
+  let boots = 0;
+  for (const coverage of ["cover3", "cover1", "cover2", "cover4"]) {
+    for (let seed = 1; seed <= 8; seed++) {
+      const s = m.engine.createSnap(setup(m, { seed, formation: "iPro", concept: "paBoot", kill: "stick", coverage, auto: true }));
+      m.engine.command(s, { type: "snap" });
+      for (let i = 0; i < 60 * 3.4 && s.phase === "live"; i++) {
+        m.engine.step(s);
+        if (s.t > 1 && s.t < 2.6) {
+          frames++;
+          if (s.pressure.level === "hurried") hurried++;
+        }
+      }
+      boots++;
+      assert.ok(!s.scramble, `seed ${seed} ${coverage}: the boot roll started the scramble drill`);
+    }
+  }
+  assert.ok(boots >= 30);
+  assert.ok(hurried / frames < 0.18, `hurried on ${((100 * hurried) / frames).toFixed(0)}% of rollout frames`);
+});
+
+test("a screen against man coverage is a good call, not a long gain every time", async () => {
+  const m = await load();
+  for (const [concept, formation, max] of [["bubbleScreen", "gunTrips", 14], ["rbScreen", "ucDoubles", 12.5]]) {
+    let n = 0;
+    let yards = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const base = setup(m, { seed, formation, concept, kill: "stick", coverage: "cover1", auto: true });
+      const rd = m.oracle.analyzeSnap(base, { variants: 1 }).reads[0];
+      const s = m.engine.createSnap({ ...base, throwSeed: seed });
+      m.engine.command(s, { type: "snap" });
+      let thrown = false;
+      for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+        if (!thrown && s.phase === "live" && s.t >= rd.idealT) {
+          m.engine.command(s, { type: "throw", id: rd.id, throwType: m.engine.autoThrowType(s, s.byId[rd.id]) });
+          thrown = true;
+        }
+        m.engine.step(s);
+      }
+      n++;
+      if (s.result.kind === "complete" || s.result.kind === "sack") yards += s.result.yards;
+    }
+    const ypa = yards / n;
+    assert.ok(ypa > 4 && ypa < max, `${concept} from ${formation} vs Cover 1: ${ypa.toFixed(1)} yd a throw`);
+  }
+});
+
 test("a throwaway is just an incompletion, pressure or not", async () => {
   const m = await load();
   for (const blockers of [false, true]) {

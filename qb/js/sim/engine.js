@@ -1255,7 +1255,8 @@ function updateQb(state, dt) {
   }
   if (moving) {
     const escaping = mv.sprint || state.outsidePocket || state.scramble;
-    if (escaping && !state.scramble && !(state.drop.boot && !mv.y) && (mv.sprint || Math.abs(qb.x - state.ballX) > tackleBox + 1.2)) {
+    // The designed boot roll is not a scramble: his receivers stay on their routes.
+    if (escaping && !state.scramble && !mv.boot && !(state.drop.boot && !mv.y) && (mv.sprint || Math.abs(qb.x - state.ballX) > tackleBox + 1.2)) {
       state.scramble = { t0: t, dir: Math.sign(mv.x || qb.x - state.ballX) || 1 };
       log(state, "scramble", "Scramble drill!");
     }
@@ -1467,6 +1468,14 @@ function windowHere(state, r) {
 const SCREEN_RELEASE = 1.0;
 const SCREEN_HOLD = { OL: 2.2, TE: 1.8, RB: 1.8, FB: 1.8, WR: 1.6 };
 const SCREEN_WIN = { OL: 0.8, TE: 0.72, RB: 0.7, FB: 0.72, WR: 0.62 };
+// A receiver stalking a corner who is pressing him in man has the harder job.
+function screenEngage(state, b, d) {
+  const manDb = b.pos === "WR" && d.ai && d.ai.assign && d.ai.assign.t === "man";
+  if (!state.rng.chance(manDb ? 0.45 : SCREEN_WIN[b.pos] ?? 0.6)) return false;
+  d.blockedUntil = state.t + (manDb ? 1.1 : SCREEN_HOLD[b.pos] ?? 1.1) * state.rng.range(0.75, 1.25);
+  b.screenBlock.engaged = d.id;
+  return true;
+}
 
 function setupScreen(state) {
   const c = CONCEPTS[state.concept];
@@ -1493,6 +1502,12 @@ function screenStep(state, carrier, dt) {
     if (b.screenBlock.released || b.pos !== "OL") continue;
     if (!thrown && state.t < SCREEN_RELEASE) continue;
     b.screenBlock.released = true;
+    if (sc.releasedAt == null) {
+      // Linemen running downfield are the screen's tell: about half the rushers
+      // see it and retrace to the back.
+      sc.releasedAt = state.t;
+      for (const r of state.rushers) if (r.rush && r.rush.phase !== "engaged") r.rush.readsScreen = state.rng.chance(0.5);
+    }
     const rid = b.block && b.block.rusherId;
     if (rid) {
       const r = state.byId[rid];
@@ -1583,11 +1598,8 @@ function screenStep(state, carrier, dt) {
       for (const b of free) {
         if (b.screenBlock.engaged || b.screenBlock.missedAt > state.t - 0.6) continue;
         if (Math.hypot(t.d.x - b.x, t.d.y - b.y) > 2.2) continue;
-        if (state.rng.chance(SCREEN_WIN[b.pos] ?? 0.6)) {
-          t.d.blockedUntil = state.t + (SCREEN_HOLD[b.pos] ?? 1.1) * state.rng.range(0.75, 1.25);
-          b.screenBlock.engaged = t.d.id;
-          taken.add(t.d.id);
-        } else b.screenBlock.missedAt = state.t;
+        if (screenEngage(state, b, t.d)) taken.add(t.d.id);
+        else b.screenBlock.missedAt = state.t;
         break;
       }
     }
@@ -1609,10 +1621,7 @@ function screenStep(state, carrier, dt) {
     steer(b, d.x + (focus.x - d.x) * 0.3, d.y + (focus.y - d.y) * 0.3, dt, { arrive: false, speedFrac: 0.95 });
     // A blocker in his path gets a body and arms on him.
     if (Math.hypot(d.x - b.x, d.y - b.y) < (b.pos === "OL" ? 1.6 : 1.3) && !(b.screenBlock.missedAt > state.t - 0.6)) {
-      if (state.rng.chance(SCREEN_WIN[b.pos] ?? 0.6)) {
-        d.blockedUntil = state.t + (SCREEN_HOLD[b.pos] ?? 1.1) * state.rng.range(0.75, 1.25);
-        b.screenBlock.engaged = d.id;
-      } else b.screenBlock.missedAt = state.t;
+      if (!screenEngage(state, b, d)) b.screenBlock.missedAt = state.t;
     }
   }
 }
@@ -1671,7 +1680,14 @@ function defenderStep(state, d, dt) {
       // Rushers pull up and turn to chase once the ball is gone; one still
       // locked up with a blocker has to shed him first.
       if (stillBlocked(state, d)) return brake(d, dt);
-      steer(d, state.ball.target.x, state.ball.target.y, dt, { speedFrac: 0.6 });
+      // A screen thrown right beside a free blitzer: he turns and chases it.
+      const b = state.ball;
+      const r = b.targetId ? state.byId[b.targetId] : null;
+      if (r && b.target.y < state.los + 2 && d.rush.phase !== "engaged" && Math.hypot(b.target.x - d.x, b.target.y - d.y) < 10) {
+        steer(d, b.target.x + r.vx * 0.4, b.target.y + r.vy * 0.4, dt, { arrive: false });
+        return;
+      }
+      steer(d, b.target.x, b.target.y, dt, { speedFrac: 0.6 });
       return;
     }
     rushStep(state, d, dt);
@@ -1752,8 +1768,10 @@ function pursue(state, d, carrier, dt) {
 function tackleAttempt(state, carrier, d, dive = false) {
   if (d.tackleCd && state.t < d.tackleCd) return false;
   d.tackleCd = state.t + 0.7;
-  // A dive from a yard-plus away is an arm tackle: it lands less often.
-  const base = dive ? 0.5 : 0.93;
+  // A dive from a yard-plus away is an arm tackle: it lands less often, and
+  // less still from farther out (`dive` is the distance, or true).
+  const reach = typeof dive === "number" ? dive : 1.2;
+  const base = dive ? clamp(0.5 - Math.max(0, reach - 1.2) * 0.3, 0.3, 0.5) : 0.93;
   const make = clamp(base - carrier.attrs.agility * 0.05 - (speedOf(carrier) > 7 && speedOf(d) < 3 ? 0.08 : 0), 0.3, 0.96);
   if (state.rng.chance(make)) return true;
   d.down = 0.55;
@@ -1894,16 +1912,18 @@ function yacStep(state, dt) {
       continue;
     }
     if (d.blockedUntil > state.t) {
-      // Engaged with a blocker: fighting to get off, barely moving.
-      d.vx *= 0.85;
-      d.vy *= 0.85;
+      // Engaged with a blocker: he fights toward the ball at a crawl, and
+      // gets an arm on a carrier who runs right past him.
+      steer(d, c.x, c.y, dt, { arrive: false, speedFrac: 0.3 });
+      if (offenseBall && Math.hypot(d.x - c.x, d.y - c.y) < 0.7 && tackleAttempt(state, c, d, 1.2)) return tackleRunner(state, c, d, false);
       continue;
     }
     pursue(state, d, c, dt);
     const dist = Math.hypot(d.x - c.x, d.y - c.y);
     if (dist < 0.95 && tackleAttempt(state, c, d)) return tackleRunner(state, c, d, false);
     const closing = (c.x - d.x) * (c.vx - d.vx) + (c.y - d.y) * (c.vy - d.vy) < -0.5;
-    if (!closing && dist >= 0.95 && dist < 1.4 && speedOf(d) > 5 && tackleAttempt(state, c, d, true)) return tackleRunner(state, c, d, false);
+    // A chaser who can't close dives at the legs from up to about two yards.
+    if (!closing && dist >= 0.95 && dist < 1.9 && speedOf(d) > 5 && tackleAttempt(state, c, d, dist)) return tackleRunner(state, c, d, false);
   }
   if (offenseBall && state.screen) screenStep(state, c, dt);
   if (offenseBall) escortBlocks(state, c);

@@ -181,6 +181,16 @@ function rushAim(state, r) {
 export function rushStep(state, r, dt) {
   const rs = r.rush;
   const qb = state.qb;
+  // He read the screen: off the QB and after the back.
+  const sc = state.screen;
+  if (rs.readsScreen && sc && sc.releasedAt != null && state.t > sc.releasedAt + 0.3 && rs.phase !== "engaged") {
+    const t = state.byId[sc.targetId];
+    if (t) {
+      r.faceTarget = null;
+      steer(r, t.x + t.vx * 0.4, t.y + t.vy * 0.4, dt, { arrive: false });
+      return;
+    }
+  }
   if (rs.contain) {
     const d = Math.hypot(qb.x - r.x, qb.y - r.y);
     if (d > 4.5 && !state.qbSet && state.t < 2.3) {
@@ -309,7 +319,10 @@ export function pressureRead(state) {
   let from = null;
   for (const r of state.rushers) {
     const d = Math.hypot(r.x - qb.x, r.y - qb.y);
-    let ttc = d / Math.max(4, r.attrs.speed * 0.9);
+    // Closing speed: a QB rolling away from a trailing rusher buys time; one
+    // standing in the pocket reads as before.
+    const away = d > 1e-6 ? (qb.vx * (qb.x - r.x) + qb.vy * (qb.y - r.y)) / d : 0;
+    let ttc = d / Math.max(1, Math.max(4, r.attrs.speed * 0.9) - Math.max(0, away));
     if (r.rush.phase === "engaged") ttc += Math.min(3, Math.max(0, r.rush.winT - r.rush.engagedT)) * 0.7 + 0.35;
     else if (r.rush.phase === "approach") ttc += Math.min(3, r.rush.winT) * 0.7 + 0.35;
     if (ttc < best) {

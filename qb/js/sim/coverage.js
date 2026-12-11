@@ -36,7 +36,9 @@ function manCover(state, d, dt) {
     return;
   }
   const a = d.ai.assign;
-  if (a.cushion0 === undefined) a.cushion0 = Math.max(0, d.y - r.y);
+  // Cushion is measured from the line for a man who starts behind it (a back),
+  // or the defender drops to stay eight yards on top of a back in the backfield.
+  if (a.cushion0 === undefined) a.cushion0 = Math.max(0, d.y - Math.max(r.y, los));
   const seen = delayedState(r, state.t, d.ai.react);
   const insideSign = r.x < state.ballX ? 1 : -1;
   const lead = 0.25;
@@ -223,6 +225,15 @@ export function reactToBall(state, d, dt) {
     return true;
   }
   d.faceTarget = null;
+  // A throw at the line (a screen, a swing): he can't beat the ball there, so
+  // he drives at full speed to where the receiver will be just after the
+  // catch instead of pulling up on the spot.
+  const r = ball.targetId ? state.byId[ball.targetId] : null;
+  if (r && ball.target.y < state.los + 2 && dist > d.attrs.speed * remain) {
+    const lead = Math.min(0.8, (dist - d.attrs.speed * remain) / d.attrs.speed);
+    steer(d, ball.target.x + r.vx * lead, ball.target.y + r.vy * lead, dt, { arrive: false });
+    return true;
+  }
   steer(d, ball.target.x, ball.target.y, dt, { arrive: true });
   return true;
 }
