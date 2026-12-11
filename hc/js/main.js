@@ -430,7 +430,9 @@ function fieldSounds() {
   }
 }
 
-// The whistle: a handoff is filmed out by HC1's own run model.
+// The whistle. A handoff's run is then played out by the engine's run film, stepped at the sim's DT on
+// the same accumulator as the play (so it runs at one speed on any display), and the result card waits
+// for the film to end or be skipped.
 function whistle() {
   app.cadence = null;
   radioCaption.hide();
