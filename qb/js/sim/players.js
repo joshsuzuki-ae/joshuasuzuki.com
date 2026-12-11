@@ -68,7 +68,7 @@ export function steer(p, tx, ty, dt, opts = {}) {
   const dx = tx - p.x;
   const dy = ty - p.y;
   const d = Math.hypot(dx, dy);
-  const top = p.attrs.speed * (opts.speedFrac ?? 1) * (p.fatigue ?? 1);
+  const top = p.attrs.speed * (opts.speedFrac ?? 1) * (p.fatigue ?? 1) * (p.held ?? 1);
   let want = top;
   if (opts.arrive !== false) {
     // Brake distance at this player's decel: v^2 / (2a). brakeScale < 1 plans
@@ -86,7 +86,7 @@ export function steer(p, tx, ty, dt, opts = {}) {
 }
 
 export function moveDir(p, ux, uy, speedFrac, dt) {
-  const want = p.attrs.speed * speedFrac * (p.fatigue ?? 1);
+  const want = p.attrs.speed * speedFrac * (p.fatigue ?? 1) * (p.held ?? 1);
   const l = Math.hypot(ux, uy);
   if (l < 1e-6) return brake(p, dt);
   const cap = orientationCap(p, Math.atan2(uy, ux));

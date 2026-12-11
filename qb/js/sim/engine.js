@@ -6,7 +6,7 @@ import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, alignFormation, conceptRoutes, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, choosePersonnel, fakeRead } from "./defense.js";
-import { coverageStep } from "./coverage.js";
+import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
 
@@ -726,6 +726,13 @@ function snap(state) {
     p.route.side = side;
     p.status = p.route.block ? "blocking" : "route";
     p.releaseDelay = 0;
+    // A crosser lines up outside the box and runs to the other side of the
+    // ball. (A jet man's flat and a back's route are not crossers.)
+    const end = p.route.pts[p.route.pts.length - 1];
+    p.crosser = !p.jetSnap && !!end && Math.abs(p.x - state.ballX) >= 3 && Math.sign(end.x - state.ballX) === -Math.sign(p.x - state.ballX);
+    p.contact = null;
+    p.held = 1;
+    p.cutBy = null;
     if (p.route.check) p.status = "check";
     state.receivers.push(p);
   }
@@ -755,6 +762,7 @@ function snap(state) {
     d.ai.rotateDelay = moved > 2.5 ? disguiseTime : 0;
     d.ai.paBite = 0;
     d.ai.addOnAt = 0;
+    d.ai.cut = null;
     if (!fake || d.pos !== "LB") continue;
     // Linebackers step up into their run fits, as far as they buy the fake.
     d.ai.paBite = Math.min(1, fake.linebacker * (state.book && state.book.mods.paBlindSec ? 1.3 : 1));
@@ -1200,6 +1208,8 @@ export function predictRoute(r, T, state) {
   // and down to cutting speed for a sharp cut, lose some speed in a gentler
   // break, and keep going along the last leg past the end of the route.
   const vmax = r.attrs.speed * (r.route.pace || 1);
+  // In a defender's hands (third and short): slowed until he is let go.
+  const heldFor = r.contact ? r.contact.until - state.t : 0;
   const decel = r.attrs.decel;
   const vCut = Math.sqrt(2 * decel * 0.75);
   const pts = r.route.pts;
@@ -1236,7 +1246,7 @@ export function predictRoute(r, T, state) {
       ty = y + ((b.y - a.y) / l) * 50;
     }
     const rem = Math.hypot(tx - x, ty - y);
-    const allowed = Math.min(vmax, Math.sqrt(vEnd * vEnd + 2 * aBrake * Math.max(0, rem - 0.05)));
+    const allowed = Math.min(t < heldFor ? vmax * r.held : vmax, Math.sqrt(vEnd * vEnd + 2 * aBrake * Math.max(0, rem - 0.05)));
     v = v < allowed ? Math.min(allowed, v + r.attrs.accel * h) : Math.max(allowed, v - decel * h);
     const step = v * h;
     if (i < pts.length && step >= rem) {
@@ -1549,6 +1559,7 @@ function updateEyes(state, dt) {
 }
 
 function receiverStep(state, r, dt) {
+  contactStep(state, r);
   if (r.screenBlock && state.t >= 0.3) return; // blocking for the screen
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
     if (r.status === "check") r.status = "route";

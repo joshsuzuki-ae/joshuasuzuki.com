@@ -19,8 +19,8 @@ function eyePull(state, d) {
   return { x: eyes.x, y: eyes.y, k: clamp(k * d.ai.eyeTrust, 0, 0.85) };
 }
 
-function manCover(state, d, dt) {
-  const r = state.byId[d.ai.assign.targetId];
+function manCover(state, d, dt, a = d.ai.assign) {
+  const r = state.byId[a.targetId];
   if (!r) return zoneCover(state, d, dt, state.zones.hookMid);
   const los = state.los;
   const qb = state.qb;
@@ -33,7 +33,7 @@ function manCover(state, d, dt) {
   }
   // His back stayed in, so he adds on to the rush. If he stepped up for a run
   // fake he is stuck in his run fit until he finds the ball.
-  if (r.status === "blocking" && d.ai.assign.hug) {
+  if (r.status === "blocking" && a.hug) {
     if (d.ai.paBite && state.t < d.ai.addOnAt) {
       d.faceTarget = { x: qb.x, y: qb.y };
       steer(d, d.x, d.ai.biteY, dt, { speedFrac: 0.5 });
@@ -42,7 +42,6 @@ function manCover(state, d, dt) {
     d.ai.rushConvert = true;
     return;
   }
-  const a = d.ai.assign;
   // Cushion is measured from the line for a man who starts behind it (a back),
   // or the defender drops to stay eight yards on top of a back in the backfield.
   if (a.cushion0 === undefined) a.cushion0 = Math.max(0, d.y - Math.max(r.y, los));
@@ -78,6 +77,79 @@ function manCover(state, d, dt) {
   steer(d, tx, ty, dt, { arrive: false });
 }
 
+// Third or fourth and a few: an underneath zone defender doesn't just wall a
+// crosser in front of the sticks, he cuts him. The first defender the crosser
+// runs at takes him: he steps into his path, gets his hands on him inside the
+// five yards where that's legal, and carries him across the field. What it
+// costs the defense is the zone that man left.
+const CUT_REACH = 4; // yards: how close a crosser comes before the defender takes him
+const CONTACT_REACH = 1.8; // yards: close enough to get hands on him
+const CONTACT_DEPTH = 5; // yards past the line where contact is legal
+const CONTACT_SPEED = 0.45; // the share of his speed a receiver keeps while he fights through it
+const CONTACT_TIME = 0.6; // seconds a defender can hold him up
+
+export function shortYardage(state) {
+  return state.down >= 3 && state.togo <= 4;
+}
+
+// A crosser in front of the sticks, running flat across the field.
+function crossing(state, r) {
+  if (!r.crosser || r.status === "blocking") return false;
+  const depth = r.y - state.los;
+  return depth >= 0.5 && depth <= state.togo + 3 && Math.abs(r.vx) >= 4 && Math.abs(r.vx) >= 1.5 * Math.abs(r.vy);
+}
+
+function cutCrosser(state, d, dt) {
+  let cut = d.ai.cut;
+  if (!cut) {
+    if (state.ball.state !== "held") return false;
+    let best = null;
+    let bestD = CUT_REACH;
+    for (const r of state.receivers) {
+      if (r.cutBy || !crossing(state, r)) continue;
+      // He has to be in front of where the crosser is going, not chasing him.
+      const ahead = (d.x - r.x) * Math.sign(r.vx);
+      const dist = Math.hypot(d.x - r.x, d.y - r.y);
+      if (ahead > -1 && dist < bestD) {
+        bestD = dist;
+        best = r;
+      }
+    }
+    if (!best) return false;
+    best.cutBy = d.id;
+    cut = d.ai.cut = { targetId: best.id, trail: true, collided: false };
+  }
+  const r = state.byId[cut.targetId];
+  if (!cut.collided && r.y - state.los <= CONTACT_DEPTH) {
+    if (Math.hypot(d.x - r.x, d.y - r.y) < CONTACT_REACH) {
+      // The collision: the crosser has to fight through him.
+      cut.collided = true;
+      r.contact = { by: d.id, until: state.t + CONTACT_TIME };
+      r.held = CONTACT_SPEED;
+    } else if ((d.x - r.x) * Math.sign(r.vx) > 0) {
+      // Leverage: into the crosser's path, square to him.
+      d.faceTarget = { x: r.x, y: r.y };
+      steer(d, r.x + r.vx * 0.25, r.y + r.vy * 0.25, dt, { arrive: false });
+      return true;
+    }
+  }
+  // The carry: on his hip across the field.
+  manCover(state, d, dt, cut);
+  return true;
+}
+
+// A receiver in a defender's hands gets free when the time is up, when he is
+// past the five yards, or when the defender has fallen off him.
+export function contactStep(state, r) {
+  const c = r.contact;
+  if (!c) return;
+  const d = state.byId[c.by];
+  if (state.t >= c.until || r.y - state.los > CONTACT_DEPTH + 1 || !d || Math.hypot(d.x - r.x, d.y - r.y) > CONTACT_REACH + 1) {
+    r.contact = null;
+    r.held = 1;
+  }
+}
+
 function threatScore(z, los, r, d) {
   const depth = r.y - los;
   if (z.kind === "deep") return depth + (r.vy > 3 ? 6 : 0);
@@ -97,6 +169,7 @@ function zoneCover(state, d, dt, z) {
     steer(d, land.x, land.y, dt, { speedFrac: 1 });
     return;
   }
+  if (z.kind === "under" && shortYardage(state) && cutCrosser(state, d, dt)) return;
   const look = z.kind === "deep" ? 0.8 : 0.45;
   let best = null;
   let bestScore = -Infinity;
