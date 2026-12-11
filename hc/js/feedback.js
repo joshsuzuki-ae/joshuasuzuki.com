@@ -137,7 +137,7 @@ function qbReason(play, result) {
     default:
       if (missed) return ["bad", `He threw the ${route} to ${who}, read ${n}; ${missed.label} was more open.`];
       if (!done && th.deep && th.real >= 0.6) return ["info", `The deep ${route} to ${who} was open and the throw missed him: the long ball is his hardest throw.`];
-      if (!done && th.real >= 0.6) return ["info", `The ${route} to ${who} was there; ${result.why === "dropped" ? "he dropped it" : result.why === "overthrown" ? "the throw sailed" : "the throw missed"}.`];
+      if (!done && th.real >= 0.6) return ["info", `The ${route} to ${who} was there; ${result.why === "dropped" ? "he dropped it" : result.why === "overthrown" ? "the throw sailed" : result.why === "off target" ? "the throw came down a yard off him" : "the throw missed"}.`];
       return [done ? "good" : "info", `The quarterback hit read ${n || 1}, the ${route} to ${who}, ${ti ? `${ti.t.toFixed(1)} seconds after the snap` : "on time"}.`];
   }
 }
