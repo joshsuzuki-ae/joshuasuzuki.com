@@ -14,7 +14,7 @@ export const QB_PROFILE = {
   processing: 0.72, // how true his picture of a window is, and how fast he sees a free rusher
   poise: 0.72, // getting rid of the ball instead of taking the sack
   aggression: 0.5, // how tight a window he will throw into
-  deepBall: 0.9, // how well he places a ball that travels 20 yards and more (0 to 1)
+  deepBall: 0.85, // how well he places a ball that travels 20 yards and more (0 to 1)
   arm: 56, // the farthest he will try to throw it, in yards from where he stands
 };
 
@@ -36,7 +36,7 @@ const AWAY = 0.02; // base chance he throws it away instead of taking the sack
 const BLIND = 0.8; // how often he misses the defender sitting in the lane
 const ERR = 0.8; // how far off his picture of a window can be, at no processing at all
 const PLACEMENT_SHORT = 0.25; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
-const PLACEMENT = 0.55; // the same at 16 yards and beyond
+const PLACEMENT = 0.6; // the same at 16 yards and beyond
 const FAR = 18; // yards in the air where his placement starts to go
 const BOOT_RUN = 0.45; // seconds: an unblocked rusher this close on the boot and he runs for it
 const BOOT_HURRIED = 0.3; // seconds: this close and he has to get rid of it

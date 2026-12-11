@@ -13,7 +13,7 @@ export const ROSTER = [
   { id: "te1", group: "TE", tag: "TE1", name: "Complete tight end", num: 87, speed: 1.0, hands: 0.03, block: 1.05 },
   { id: "te2", group: "TE", tag: "TE2", name: "Move tight end", num: 85, speed: 1.05, hands: 0.05, block: 0.8 },
   { id: "te3", group: "TE", tag: "TE3", name: "Blocking tight end", num: 89, speed: 0.93, hands: -0.1, block: 1.3 },
-  { id: "rb1", group: "RB", tag: "RB1", name: "Feature back", num: 28, speed: 1.0, hands: 0, block: 1, run: 1.04 },
+  { id: "rb1", group: "RB", tag: "RB1", name: "Feature back", num: 28, speed: 1.0, hands: 0, block: 1, run: 1.02 },
   { id: "rb2", group: "RB", tag: "RB2", name: "Third-down back", num: 25, speed: 1.0, hands: 0.1, block: 1.2, run: 0.95 },
   { id: "rb3", group: "RB", tag: "RB3", name: "Power back", num: 34, speed: 0.96, hands: -0.1, block: 0.95, run: 1.02, power: true },
   { id: "fb1", group: "FB", tag: "FB", name: "Fullback", num: 44, speed: 1.0, hands: 0, block: 1.2 },
