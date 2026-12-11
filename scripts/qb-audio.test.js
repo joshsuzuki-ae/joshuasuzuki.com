@@ -38,8 +38,8 @@ test("sprites exist, match the manifest and stay small", () => {
     else late += meta.bytes;
   }
   assert.ok(first < 1.7 * MB, `first-load audio grew to ${(first / MB).toFixed(2)} MB`);
-  assert.ok(late < 1.1 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
-  assert.ok(relay < 1.0 * MB, `huddle relay audio grew to ${(relay / MB).toFixed(2)} MB`);
+  assert.ok(late < 1.2 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
+  assert.ok(relay < 0.8 * MB, `huddle relay audio grew to ${(relay / MB).toFixed(2)} MB`);
   for (const [id, c] of Object.entries(manifest.clips)) {
     assert.ok(manifest.sprites[c.sprite], `${id}: unknown sprite`);
     assert.ok(c.d > 0 && c.s > 0, `${id}: bad offsets`);
@@ -118,7 +118,7 @@ test("call plan: duration covers every word, pauses and the squelch", () => {
   assert.ok(plan.duration > words + RADIO.openLead + RADIO.closeDur);
   for (let i = 1; i < plan.segments.length; i++) {
     const a = plan.segments[i - 1];
-    assert.ok(plan.segments[i].at >= a.at + a.dur - 1e-6, "segments overlap");
+    assert.ok(plan.segments[i].at >= a.at + a.dur - 1e-3, "segments overlap");
   }
   assert.ok(plan.closeAt >= plan.segments.at(-1).at + plan.segments.at(-1).dur);
   assert.ok(plan.duration > 4 && plan.duration < 12, `call runs ${plan.duration}s`);

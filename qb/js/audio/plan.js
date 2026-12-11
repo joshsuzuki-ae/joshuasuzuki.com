@@ -5,9 +5,9 @@ import { callClipGroups, callParts, callWords } from "./lexicon.js";
 // Helmet radio timing, in seconds.
 export const RADIO = {
   openLead: 0.2, // squelch opens, then the coach keys in
-  wordGap: 0.025, // between words inside one part of the call
-  partGap: 0.11, // between parts ("Gun Trips Right," "Sixty Ram,")
-  partJitter: 0.05, // a coach doesn't read like a metronome
+  wordGap: 0.015, // between words inside one part of the call
+  partGap: 0.07, // between parts ("Gun Trips Right," "Sixty Ram,"): a call takes 3-5 s
+  partJitter: 0.04, // a coach doesn't read like a metronome
   closeLag: 0.1, // after the last word, before the squelch closes
   closeDur: 0.22,
 };
@@ -34,9 +34,9 @@ export function tierClip(id, tier, has) {
 // The QB relaying the call in the huddle: no squelch, a quick, even read.
 export const HUDDLE = {
   openLead: 0,
-  wordGap: 0.02,
-  partGap: 0.09,
-  partJitter: 0.04,
+  wordGap: 0.01,
+  partGap: 0.05,
+  partJitter: 0.03,
   closeLag: 0,
   closeDur: 0,
 };

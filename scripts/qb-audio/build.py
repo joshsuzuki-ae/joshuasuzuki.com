@@ -163,16 +163,27 @@ def place(dst, src, at, gain=1.0):
 
 # ---------- voices ----------
 
-def coach_radio(x, sr_in, sr):
-    """Helmet radio: band-limited, hard-compressed, a little crunchy."""
-    x = resample(x, sr_in, sr)
+def tempo(x, sr, rate):
+    """Faster by `rate` with the pitch kept (ffmpeg atempo)."""
+    out = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "-", "-af", f"atempo={rate}", "-f", "f32le", "-"],
+        input=np.asarray(x, dtype=np.float32).tobytes(), capture_output=True, check=True,
+    ).stdout
+    return np.frombuffer(out, dtype=np.float32).astype(np.float64)
+
+
+def coach_radio(x, sr_in, sr, rate=1.1):
+    """Helmet radio: the NFL's is digital, so band-limited and compressed
+    through a small speaker rather than crackly. A coordinator gets the call
+    out in 3-5 s, so the words are squeezed a little more, pitch kept."""
+    x = tighten(trim(tempo(resample(x, sr_in, sr), sr, rate), sr), sr, max_gap=0.06)
     x = bp(x, sr, lo=320, order=4)
     x = bp(x, sr, hi=3300, order=6)
     x = peak_eq(x, sr, 1700, 5, q=0.8)
     x = norm_rms(x, -20, ceiling=1.0)
     x = compress(x, sr, thresh_db=-28, ratio=8, attack=0.002, release=0.05)
     x = norm_rms(x, -14, ceiling=10)
-    x = np.tanh(1.8 * x) / np.tanh(1.8)
+    x = np.tanh(1.2 * x) / np.tanh(1.2)
     x = bp(x, sr, hi=3500, order=4)
     return norm_rms(x, -15)
 
@@ -197,16 +208,18 @@ def qb_shout(x, sr_in, sr, speedup=1.06):
 
 
 def qb_field(x, sr_in, sr, level=-14):
-    """Cadence calls on a sideline field mic: tight trims, an even level, a
-    little presence and air, no stadium slap."""
+    """Calls at the line on a mic'd-up body mic: close and dry (no room), tight
+    trims, an even level, the 1-4 kHz push of a voice raised over a crowd and a
+    touch of drive when he shouts into it."""
     x = tighten(trim(resample(x, sr_in, sr), sr), sr)
-    x = bp(x, sr, lo=160, order=2)
-    x = bp(x, sr, hi=7000, order=4)
-    x = peak_eq(x, sr, 3500, 3, q=0.8)
+    x = bp(x, sr, lo=150, order=2)
+    x = bp(x, sr, hi=7500, order=4)
+    x = peak_eq(x, sr, 2500, 3, q=0.7)
     x = peak_eq(x, sr, 300, -2, q=0.8)
     x = norm_rms(x, -20, ceiling=1.0)
     x = compress(x, sr, thresh_db=-24, ratio=4, attack=0.003, release=0.06)
-    x = wet(x, sr, 0.06, t60=0.5, damp=4000, early=False)
+    x = norm_rms(x, -16, ceiling=10)
+    x = np.tanh(1.2 * x) / np.tanh(1.2)
     return norm_rms(trim(x, sr), level)
 
 

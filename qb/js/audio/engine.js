@@ -57,7 +57,10 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     bus.helmet.type = "lowpass";
     bus.helmet.frequency.value = 18000;
     bus.helmet.connect(bus.master);
-    bus.crowd = gain(LEVELS.crowd, bus.helmet);
+    // The crowd sits under the QB's voice the way a mic'd-up mix does: a
+    // short duck while he talks (separate from the radio's helmet duck).
+    bus.duck = gain(1, bus.helmet);
+    bus.crowd = gain(LEVELS.crowd, bus.duck);
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", () => {
         if (!ctx || !enabled) return;
@@ -306,7 +309,8 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     src.loop = true;
     src.loopStart = c.s + shift;
     src.loopEnd = c.s + shift + c.d;
-    const g = gain(0.55);
+    // The NFL's radio is digital: a trace of hiss, not analog crackle.
+    const g = gain(0.18);
     src.connect(g).connect(bus.radio);
     src.start(when, c.s + shift + Math.random() * c.d);
     return { src, g };
@@ -418,10 +422,19 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
 
   // QB lines take the situation's tier (down, redZone, twoMinute, hurryUp,
   // lastSecond, playClock from setSituation); `min` raises it (the hard count).
+  function duckCrowd(at, seconds, db) {
+    const g = bus.duck.gain;
+    g.cancelScheduledValues(at);
+    g.setTargetAtTime(10 ** (-db / 20), at, 0.03);
+    g.setTargetAtTime(1, at + seconds, 0.15);
+  }
+
   function say(base, when, min = TIER.normal) {
     const id = tierClip(base, Math.max(min, intensityTier(situation)), hasTake);
     if (!ready(id)) return 0;
-    play(id, { when: when ?? ctx.currentTime, dest: bus.voice });
+    const at = when ?? ctx.currentTime;
+    play(id, { when: at, dest: bus.voice });
+    duckCrowd(at, clipDur(id), 3);
     return clipDur(id);
   }
 

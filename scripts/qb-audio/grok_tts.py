@@ -18,19 +18,17 @@ and 2 are written as "<id>@1" and "<id>@2", and the engine falls back to the
 next lower tier when one is missing.
 
 How clips are made:
-- Coach words are read in batches as one list ("Gun trips right, Stick, Sixty
-  ram, ..."), so each word gets mid-call prosody, and cut out by the
-  per-character timestamps (with_timestamps). Lines that end a call ("On two,
-  on two.") are read on their own. Hotter tiers read faster, louder and with
-  exclamations: urgent and clipped on the headset.
+- Coach words are read in batches as one list with a [pause] between them,
+  cut at the silences. Normal tier: <emphasis> at 1.5x, a coordinator's
+  rhythmic, inflected read; hot tier: exclaimed under <loud>. build.py
+  squeezes them a little more (pitch kept) and puts them on a digital radio.
 - The QB relays the coach's call in the huddle in his own voice: the coach's
-  vocabulary as "r.*" clips, read and cut like the coach's but with no tags
-  at 1.15x (quick, firm and close); build.py keeps them dry (qb_huddle).
-- QB lines are a short, firm cadence bark (Sirius, picked from the third
-  audition), read in batches the same way and cut apart: clipped with periods
-  under one <emphasis> for tier 0, exclaimed and a little faster for tier 1,
-  plus <loud> for tier 2. build.py trims them tight and gives them a light
-  sideline field-mic tone.
+  vocabulary as "r.*" clips, no tags at 1.5x (quick, conversational, close);
+  build.py keeps them dry (qb_huddle).
+- QB lines at the line (Sirius): spoken over the crowd, so louder and higher
+  than his huddle voice. Normal tier: clipped with periods under <loud>; hot
+  tier: exclaimed, a real shout; max tier (hard counts, cadence, huts) adds
+  <emphasis>. build.py trims them tight and puts them on a close body mic.
 Stock voices only: no custom or cloned voices.
 """
 import argparse
@@ -63,8 +61,13 @@ VOICES = {
 }
 # Speed per tier (the API allows 0.7 to 1.5). The coach has no tier 2: the
 # hard count and the last-second snap are the QB's.
-SPEED = {"coach": {0: 1.25, 1: 1.35}, "qb": {0: 1.05, 1: 1.12, 2: 1.15}, "relay": {0: 1.15}}
-QB_TAGS = {0: ("emphasis",), 1: ("emphasis",), 2: ("loud", "emphasis")}
+# Tuned against how the real thing sounds (written references and speech
+# research; no game or broadcast audio): a coordinator reads the call in
+# 3-5 s, rhythmic and inflected, not shouted; the QB rattles it off in the
+# huddle at a conversational pitch; at the line he speaks over the crowd,
+# louder and higher (Lombard effect), and shouts on the hot downs.
+SPEED = {"coach": {0: 1.5, 1: 1.5}, "qb": {0: 1.15, 1: 1.15, 2: 1.2}, "relay": {0: 1.5}}
+QB_TAGS = {0: ("loud",), 1: ("loud",), 2: ("loud", "emphasis")}
 QB_BATCH = 12  # QB lines per request
 # Tier 2 is only ever played on the snap: hard counts, the cadence and huts.
 MAX_LINES = re.compile(r"q\.(hard\.|cadence\.|hut|set)")
@@ -95,7 +98,7 @@ def coach_markup(parts, tier, sep=", "):
     """A list of call parts read as one coach transmission. Three nested tags
     with <build-intensity> get read aloud by some voices ("Build in six")."""
     text = sep.join(parts) + "."
-    return wrap(text, "loud") if tier == 0 else wrap(exclaim(text), "loud", "fast")
+    return wrap(text, "emphasis") if tier == 0 else wrap(exclaim(text), "loud")
 
 
 # Between words read in a batch to be cut apart: at speed a bare comma often
@@ -105,7 +108,7 @@ BATCH_SEP = ", [pause] "
 
 def coach_line(text, tier):
     """A line that ends a call ("On two, on two."), read on its own."""
-    return wrap(text, "loud", "emphasis") if tier == 0 else wrap(exclaim(text), "loud", "emphasis")
+    return wrap(text, "emphasis") if tier == 0 else wrap(exclaim(text), "loud")
 
 
 def qb_line(p, tier=0):

@@ -52,9 +52,10 @@ def main():
     ap.add_argument("--voices", default="raw-grok")
     ap.add_argument("--only", help="regex of clip ids to check")
     ap.add_argument("--model", default="small.en")
+    ap.add_argument("--out", help="report path (default WORK/check-<voices>.json); for parallel runs")
     args = ap.parse_args()
     phrases = {p["id"]: p for p in json.load(open(os.path.join(args.work, "phrases.json")))}
-    model = WhisperModel(args.model, device="cpu", compute_type="int8")
+    model = WhisperModel(args.model, device="cpu", compute_type="int8", cpu_threads=2)
     report, clean = {}, {}
     for path in sorted(glob.glob(os.path.join(args.work, args.voices, "*.wav"))):
         cid = os.path.basename(path)[:-4]
@@ -74,7 +75,7 @@ def main():
         clean[base] = clean.get(base, True) and ok
         if not ok:
             print(f"{cid:34} {len(a) / sr:5.2f}s  {expected!r} heard {heard!r}")
-    out = os.path.join(args.work, f"check-{args.voices}.json")
+    out = args.out or os.path.join(args.work, f"check-{args.voices}.json")
     with open(out, "w") as f:
         json.dump({"clips": report, "clean": clean}, f, indent=1)
     bad = sum(1 for r in report.values() if not r["ok"])
