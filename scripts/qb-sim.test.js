@@ -2318,7 +2318,11 @@ test("answer keys: the answer can be thrown whenever the player snaps (Johnson, 
     book: playbooks.bookSetup("johnson", playbooks.PLAYBOOKS.johnson.plays.find((p) => p.name === "PA Crossers")),
   };
   const an = m.oracle.analyzeSnap(su, { variants: 2 });
-  assert.ok(an.sackT < 1, `the key knows the rush gets home before the fake is over (sackT ${an.sackT})`);
+  // Zero accounts for the fullback too (his man adds on when he blocks), so
+  // the rush gets home at 1.2 s rather than 0.9.
+  const probe = m.engine.createSnap(su);
+  assert.ok(probe.defense.some((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === probe.offense.find((p) => p.pos === "FB").id), "the fullback has a man");
+  assert.ok(an.sackT < 1.3, `the key knows the rush gets home before the fake is over (sackT ${an.sackT})`);
   for (const rd of an.reads) {
     for (const snapAt of [null, 16, 12, 4]) {
       const s = playAnswer(m, su, rd, snapAt);
@@ -2654,4 +2658,13 @@ test("first person's Daily: every snap has a key under its options, a replacemen
     });
   }
   assert.ok(replaced >= 2, `${replaced} snaps replaced`);
+});
+
+test("man coverage counts every eligible: empty against nickel Cover 1, and Zero against two backs", async () => {
+  const m = await load();
+  for (const [formation, coverage] of [["gunEmpty", "cover1"], ["gunEmpty", "cover1Blitz"], ["gunEmpty", "cover0"], ["iPro", "cover0"], ["gunTrips", "cover1"]]) {
+    const s = m.engine.createSnap(setup(m, { formation, coverage, personnel: "nickel", concept: "spacing", kill: "spacing" }));
+    const manned = new Set(s.defense.filter((d) => d.ai.assign.t === "man").map((d) => d.ai.assign.targetId));
+    for (const p of s.offense) if (["WR", "TE", "RB", "FB"].includes(p.pos)) assert.ok(manned.has(p.id), `${formation} vs ${coverage}: ${p.label} has a man`);
+  }
 });

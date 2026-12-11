@@ -233,9 +233,12 @@ export function assignCoverage(callKey, roster, numbering) {
   // Man targets that do not exist in this formation (no #3, no back) become
   // either a rush ("hug") or a robber.
   const used = new Set();
+  const freed = [];
+  let manned = 0;
   for (const role of Object.keys(out)) {
     const a = out[role];
     if (a.t !== "man") continue;
+    manned++;
     let tgt = numbering.map[a.target];
     if (!tgt && a.target === "W2") tgt = numbering.map.S3;
     if (!tgt && a.target === "S3") tgt = numbering.map.W2 && !used.has(numbering.map.W2.id) ? numbering.map.W2 : null;
@@ -245,6 +248,20 @@ export function assignCoverage(callKey, roster, numbering) {
       used.add(tgt.id);
     } else {
       out[role] = call.pressure ? { t: "rush", gap: "B" } : { t: "zone", zone: "robber" };
+      freed.push(role);
+    }
+  }
+  // A man defense counts every eligible. A man the call has no name for (a
+  // third receiver to a side with no Sam on the field, a back split out of an
+  // empty set) is taken by a defender whose own man isn't there, or else by
+  // the robber.
+  if (manned >= 4) {
+    const open = [...numbering.L, ...numbering.R, ...numbering.backs].filter((p) => !used.has(p.id));
+    const robbers = Object.keys(out).filter((r) => out[r].t === "zone" && out[r].zone === "robber" && !freed.includes(r));
+    for (const p of open) {
+      const role = freed.shift() || robbers.shift();
+      if (!role) break;
+      out[role] = { t: "man", targetId: p.id, hug: true, pickup: true };
     }
   }
   return out;
@@ -276,6 +293,14 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
   }
   const rec = (key) => m[key];
   const showPressure = shell === "0";
+  // A man picked up off the call: over him, inside, at linebacker depth.
+  if (assign.pickup) {
+    const p = [...numbering.L, ...numbering.R, ...numbering.backs].find((q) => q.id === assign.targetId);
+    if (p && Math.abs(p.x - ballX) > 3) {
+      const side = p.x < ballX ? -1 : 1;
+      return { x: p.x - side * 1, y: los + (showPressure ? 2 : 4.5) };
+    }
+  }
   if (role === "LCB" || role === "RCB") {
     const side = role === "LCB" ? -1 : 1;
     const r1 = rec(side < 0 ? "L1" : "R1");
