@@ -231,10 +231,11 @@ export function reviewProtection({ blockers, rushers, down, ballX, mikeId, slide
 function setPoint(state, b) {
   const qb = state.qb;
   const los = state.los;
-  // A tight end or back with an edge rusher sets like a tackle: out and
-  // deep to meet the end's arc, not in toward the ball where he runs past.
+  // A tight end or back with a down lineman on the edge sets like a tackle:
+  // out and deep to meet the end's arc, not in toward the ball where he runs
+  // past. (A blitzer from off the ball isn't on that arc.)
   const r = b.block && b.block.rusherId ? state.byId[b.block.rusherId] : null;
-  const isTackle = b.label === "LT" || b.label === "RT" || (b.pos !== "OL" && !!(r && r.rush && r.rush.edge));
+  const isTackle = b.label === "LT" || b.label === "RT" || (b.pos !== "OL" && !!(r && r.rush && r.rush.edge && (r.pos === "EDGE" || r.pos === "DL")));
   const out = b.x < state.ballX ? -1 : 1;
   const depth = isTackle ? 2.6 : b.pos === "OL" ? 1.6 : 2.2;
   const wide = isTackle ? 0.9 : 0;
