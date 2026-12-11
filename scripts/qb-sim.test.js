@@ -1265,6 +1265,69 @@ test("the boot rolls toward its flat and corner", async () => {
   }
 });
 
+test("the sheet call: personnel, formation, motion, protection, play, tag, in each book's words", async () => {
+  const m = await load();
+  const books = await sim("playbooks.js");
+  const { sheetCall, protectionCount } = m.offense;
+  const text = (id, over) => sheetCall({ book: books.bookSetup(id, null), formation: "iPro", dir: 1, play: "Yankee", ...over }).map((t) => t.text).join(", ");
+  const kinds = (id, over) => sheetCall({ book: books.bookSetup(id, null), formation: "iPro", dir: 1, play: "Yankee", ...over }).map((t) => t.kind);
+  // Shanahan numbers the protection and says "Personnel"; seven blocking is "Max".
+  assert.equal(text("shanahan", { motion: { label: "Z", type: "across" }, protection: { slide: -1, count: 7 }, tag: "X Go" }), "21 Personnel, Brown Right, Z Zip, 19 Max, Yankee, X Go");
+  assert.deepEqual(kinds("shanahan", { motion: { label: "Z", type: "across" }, protection: { slide: -1, count: 7 }, tag: "X Go" }), ["personnel", "formation", "motion", "protection", "concept", "tag"]);
+  assert.equal(text("shanahan", { protection: { slide: 1, count: 6 } }), "21 Personnel, Brown Right, 18, Yankee");
+  assert.equal(text("shanahan", { protection: { slide: 1, count: 5, scat: true } }), "21 Personnel, Brown Right, 18 Scat, Yankee");
+  // The West Coast book speaks the count; the others name the slide.
+  assert.equal(text("mccarthy", { formation: "gunTrips", dir: -1, play: "Dragon", protection: { slide: 1, count: 6 } }), "11, Gun Left Slot, 60 Ram, Dragon");
+  assert.equal(text("mccarthy", { formation: "gunTrips", play: "Dragon", protection: { slide: -1, count: 9 } }), "11, Gun Right Slot, 70 Lion, Dragon");
+  assert.equal(text("mcvay", { formation: "tight13", play: "13 Leak Shot", protection: { slide: -1, count: 6 } }), "13, Tight Right, 3 Jet, 13 Leak Shot");
+  assert.equal(text("reid", { formation: "gunTrey", play: "Mesh", protection: { slide: 1, count: 5 } }).split(", ")[2], "22");
+  // A run names its side and speaks no protection; a play with its own protection speaks none either.
+  assert.equal(text("shanahan", { play: "Wide Zone", run: { side: 1 }, protection: { slide: 1, count: 6 } }), "21 Personnel, Brown Right, 18 Wide Zone");
+  assert.equal(text("shanahan", { dir: -1, play: "Wide Zone", run: { side: 1 } }), "21 Personnel, Brown Left, 18 Wide Zone");
+  assert.equal(text("johnson", { play: "Duo", run: { side: -1 } }), "21, Far Right, Duo Left");
+  assert.equal(text("reid", { formation: "gunTrips", play: "Bubble Screen" }), "11, Gun Trips Right, Bubble Screen");
+  assert.equal(text("johnson", { formation: "aceTwins", motion: { label: "Y", type: "shift" }, play: "Stick" }), "12, Tight Right, Y Shift, Stick");
+  assert.equal(text("shanahan", { motion: { label: "Z", type: "moonwalk" } }), "21 Personnel, Brown Right, Yankee");
+  // The count: five linemen, the concept's own blockers, max protectors, and each man who checks first.
+  const routes = m.offense.conceptRoutes("stick", "gunTrips");
+  const checks = Object.values(routes).filter((r) => r === "checkdown").length;
+  const blocks = Object.values(routes).filter((r) => r === "block").length;
+  assert.equal(protectionCount("stick", "gunTrips"), 5 + blocks + checks);
+  assert.equal(protectionCount("stick", "gunTrips", "scat"), 5 + blocks);
+  assert.equal(protectionCount("stick", "aceTwins", "max"), 7);
+  assert.ok(protectionCount("stick", "aceTwins", "max") > protectionCount("stick", "aceTwins", "scat"));
+});
+
+test("what each concept is drawn up to beat, and a coordinator who has seen it leans away from it", async () => {
+  const m = await load();
+  const { conceptBeats, beatsText, isMan, leanCoverage, COVERAGES } = m.defense;
+  assert.ok(isMan("cover0") && isMan("cover1") && isMan("cover1Blitz") && isMan("twoMan"));
+  assert.ok(!isMan("cover3") && !isMan("cover2") && !isMan("fireZone"));
+  for (const concept of Object.keys(m.offense.CONCEPTS)) {
+    const c = m.offense.CONCEPTS[concept];
+    if (!c.beats) continue;
+    assert.ok(beatsText(concept).length > 3);
+    assert.ok(/^Cover /.test(c.beats) ? beatsText(concept) === c.beats : beatsText(concept)[0] === c.beats[0].toLowerCase(), concept);
+    for (const key of Object.keys(COVERAGES)) assert.equal(typeof conceptBeats(concept, key), "boolean");
+  }
+  // The engine's own notes: stick beats Cover 3; a concept whose line says "man" beats man.
+  assert.ok(/Cover 3/.test(m.offense.CONCEPTS.stick.beats) && conceptBeats("stick", "cover3"));
+  const vsMan = Object.keys(m.offense.CONCEPTS).find((k) => /\bman\b/i.test(m.offense.CONCEPTS[k].beats || ""));
+  assert.ok(vsMan && conceptBeats(vsMan, "cover1") && conceptBeats(vsMan, "twoMan"));
+  const vsBlitz = Object.keys(m.offense.CONCEPTS).find((k) => /blitz|pressure/i.test(m.offense.CONCEPTS[k].beats || ""));
+  assert.ok(vsBlitz && conceptBeats(vsBlitz, "cover1Blitz"));
+  // Thrown at him from this formation: he leans to what stops it. Nothing thrown: the menu as it was.
+  const calls = m.game.tendencies({ down: 1, togo: 10, los: 30 }, m.knobs.KNOBS).calls;
+  assert.deepEqual(leanCoverage(calls, { thrown: [] }), calls);
+  assert.deepEqual(leanCoverage(calls, { thrown: new Map() }), calls);
+  const share = (list, pred) => list.filter(([k]) => pred(k)).reduce((a, [, v]) => a + v, 0) / list.reduce((a, [, v]) => a + v, 0);
+  const beaten = (k) => conceptBeats("stick", k);
+  const once = leanCoverage(calls, { thrown: [["stick", 1]] });
+  const thrice = leanCoverage(calls, { thrown: new Map([["stick", 3]]) });
+  assert.ok(share(once, beaten) < share(calls, beaten) - 0.08, "seen once: fewer of the coverages it beats");
+  assert.ok(share(thrice, beaten) < share(once, beaten) - 0.08, "seen three times: fewer still");
+});
+
 test("the hard count never draws a flag, but the first one can make them flinch", async () => {
   const m = await load();
   let flinched = 0;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FORMATIONS, CONCEPTS, buildCall } from "../qb/js/sim/offense.js";
+import { FORMATIONS, CONCEPTS, MOTION_WORD, buildCall, sheetCall, motionMen, motionAllowed } from "../qb/js/sim/offense.js";
 import { callClipGroups, callWords, qbIds, BARK_CLIPS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
@@ -112,6 +112,52 @@ test("the coach can say every playbook's word for every formation, to either sid
       }
     }
   }
+});
+
+test("the sheet call (a coach's call from his play sheet) uses only words both voices have", () => {
+  const relayHas = (id) => has(relayId(id));
+  // Runs by every name a book uses, tags by every route word a sheet offers.
+  const RUN_NAMES = ["Inside Zone", "Wide Zone", "Outside Zone", "Stretch", "Duo", "Power", "Counter", "Draw"];
+  const TAG_WORDS = ["Go", "Post", "Slant", "Seam", "Out", "Wheel", "Swing"];
+  const missing = new Set();
+  let calls = 0;
+  const check = (tokens, label) => {
+    calls++;
+    for (const [voice, ok] of [["coach", has], ["relay", relayHas]]) {
+      for (const w of callClipGroups(tokens, ok, { down: 1, togo: 10 }).missing) missing.add(`${voice}: "${w}" (${label})`);
+    }
+  };
+  for (const id of PLAYBOOK_ORDER) {
+    const book = bookSetup(id, null);
+    for (const formation of Object.keys(FORMATIONS)) {
+      const men = motionMen(formation);
+      const motions = [null];
+      for (const type of Object.keys(MOTION_WORD)) {
+        if (!motionAllowed(formation, type)) continue;
+        motions.push({ label: (type === "shift" ? men.shift : men.motion).label, type });
+      }
+      const labels = FORMATIONS[formation].skill.map((sk) => sk.label);
+      for (const dir of [1, -1]) {
+        for (const motion of motions) {
+          const base = { book, formation, dir, motion };
+          for (const name of RUN_NAMES) for (const side of [1, -1]) check(sheetCall({ ...base, play: name, run: { side } }), `${id} ${formation} ${name}`);
+          for (const p of PLAYBOOKS[id].plays) {
+            if (p.type === "run") continue;
+            check(sheetCall({ ...base, play: p.name }), `${id} ${formation} ${p.name}`);
+            for (const slide of [1, -1]) {
+              for (const count of [5, 6, 7, 8]) check(sheetCall({ ...base, play: p.name, protection: { slide, count } }), `${id} ${formation} ${p.name} ${count}-man`);
+              check(sheetCall({ ...base, play: p.name, protection: { slide, count: 5, scat: true } }), `${id} ${formation} ${p.name} scat`);
+            }
+          }
+        }
+        // Tags: any man on the field, any route word.
+        const pass = PLAYBOOKS[id].plays.find((p) => p.type === "dropback" || p.type === "quick");
+        for (const label of labels) for (const word of TAG_WORDS) check(sheetCall({ book, formation, dir, play: pass.name, protection: { slide: dir, count: 6 }, tag: `${label} ${word}` }), `${id} ${formation} tag ${label} ${word}`);
+      }
+    }
+  }
+  assert.ok(calls > 20000, `${calls} calls`);
+  assert.deepEqual([...missing].slice(0, 12), [], `${missing.size} words without a clip`);
 });
 
 test("call words: Coryell digits, hyphens and abbreviations", () => {
