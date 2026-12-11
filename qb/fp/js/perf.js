@@ -72,7 +72,8 @@ export function createGovernor({ start = 0, floor = 0, enabled = true } = {}) {
       g.prev = gapMs;
       if (pair > 4 && pair < g.refresh) g.refresh = pair;
       else if (g.seen % 240 === 0) g.refresh = Math.min(16.7, g.refresh * 1.06);
-      if (!g.enabled) return false;
+      // The first frames compile shaders and warm the JIT: not a verdict.
+      if (!g.enabled || g.seen < 45) return false;
       // Hold the display's rate at the sharper settings; below them, 60 fps
       // is the target.
       const budget = g.level < 2 ? Math.min(g.refresh, 16.7) : 16.7;
