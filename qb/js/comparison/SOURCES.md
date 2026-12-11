@@ -50,14 +50,18 @@ All from regular-season plays; two-point tries are left out.
 
 ## How the game's tendencies line up with them
 
+Each choice is also set against what a typical player does with that same
+snap (about half the time the answer key's read, otherwise any man on offer),
+so a playbook whose answers run deep, late or risky doesn't tilt the match.
+
 | QB1 tendency (per chance the snap offered) | NFL statistic |
 |---|---|
-| Throw depth: where the target sat between the shallowest and deepest route available | `airYards` |
-| Time to throw: when the ball came out against the drop's rhythm (a sack counts as holding it) | `timeToThrow` |
-| Sacks taken: sacks on dropbacks with the rush on him | `pressureSackPct` |
-| Checkdowns: throws to the checkdown back when he was out | `checkdownPct` |
-| Throwaways: per dropback | `throwawayPct` |
-| Risky throws: picked, thrown to the trap, or into a tight window | `riskPct` |
-| Hot throws: the ball out hot against a blitz or a free rusher | `blitzQuickPct` |
+| Throw depth: where the target sat between the shallowest and deepest route available, against the typical target on that snap | `airYards` |
+| Time to throw: when the ball came out against the drop's rhythm and the answer's time (a sack counts as holding it, unless the throw was already called) | `timeToThrow` |
+| Sacks taken: sacks on dropbacks with the rush on him (not counted if the throw was already called) | `pressureSackPct` |
+| Checkdowns: throws to the checkdown back when he and someone else were out, against his usual share of that many men | `checkdownPct` |
+| Throwaways: per dropback, expected more with the rush on him | `throwawayPct` |
+| Risky throws: picked, thrown to the trap, or into a tight window, against how covered the men on offer were | `riskPct` |
+| Hot throws: against a blitz or a free rusher, the ball out by the answer's time (or the top of the drop if later) | `blitzQuickPct` |
 | Hard counts: hard counts and dummy calls when the count could be varied | `offsidesPer100` |
 | Kills and audibles | None: not charted publicly, so shown for the player only |

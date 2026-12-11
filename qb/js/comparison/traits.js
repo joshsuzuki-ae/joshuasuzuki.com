@@ -2,20 +2,25 @@
 // compared with.
 //
 // Player side: every snap gives each trait a value only when the snap offered
-// the chance (see observe.js). A trait's rate over n chances is pulled toward
-// `mean` by `prior` phantom chances, then expressed in units of `spread`: the
+// the chance, and with it what a typical player would have done with that
+// same snap (see observe.js; `mean` stands in where the snap has nothing more
+// specific to say). A trait's lean is what he did minus what was expected,
+// over his chances plus `prior` phantom chances, in units of `spread`: the
 // spread expected between players. So one sack on one pressured dropback
-// reads as "leans toward taking sacks", not "always takes sacks", and the
-// estimate sharpens as chances pile up.
+// reads as "leans toward taking sacks", not "always takes sacks", the
+// estimate sharpens as chances pile up, and a playbook whose answers are
+// deep, late or risky doesn't make everyone who runs it look that way.
 //
 // NFL side: each quarterback's `stat` is expressed in standard deviations
 // from the average of the quarterbacks in nfl-qbs.js.
 //
-// `mean` and `spread` were set from headless playthroughs of the Daily by
-// scripted quarterbacks (the answer key on time, first read only, deepest
-// route, checkdown first, most open man late, and so on):
-// scripts/qb-comparison.test.js keeps a neutral quarterback near the middle
-// and the stylized ones on the right side of each trait.
+// `mean`, `spread` and the expectations in observe.js were set from headless
+// playthroughs of 200 Dailies (40 days of each playbook) by scripted
+// quarterbacks: fixed styles (the answer key on time, first read only,
+// deepest route, checkdown first, most open man late, and so on) and mixed
+// ones with their own leanings. scripts/qb-comparison.test.js keeps a neutral
+// quarterback near the middle in every playbook and the stylized ones on the
+// right side of each trait.
 export const TRAITS = [
   {
     key: "depth",

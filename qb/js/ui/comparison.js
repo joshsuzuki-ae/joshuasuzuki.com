@@ -55,7 +55,7 @@ const SHOW = {
   },
   hot: {
     you: (t) => count(t),
-    youLong: (t) => (t.n ? `the ball came out hot on ${fmt(t.sum)} of ${t.n} blitzes or free rushers` : "no blitz or free rusher yet"),
+    youLong: (t) => (t.n ? `the ball was out in time on ${fmt(t.sum)} of ${t.n} blitzes or free rushers` : "no blitz or free rusher yet"),
     qb: (v) => `${v.toFixed(0)}%`,
     qbLong: (v) => `${v.toFixed(1)}% of blitzed dropbacks ended with the ball out within 2.5 seconds`,
   },
@@ -125,7 +125,7 @@ export function comparisonSection(report) {
       { class: "fold comp-how" },
       h("summary", { text: "How the comp works" }),
       h("p", {
-        text: "Each snap is scored on the choices it offered: how deep you threw against the routes you had, when the ball came out against the drop, sacks only when the rush got there, checkdowns only when the back was out, hot throws only against a blitz or a free rusher. Your time to throw is counted from the top of the drop (+ is later), because the drops differ from call to call. Each tendency is set against other players and matched with the same tendency among NFL quarterbacks. Five snaps is a small sample, so one day only leans; your profile adds every Daily you finish once and gets steadier.",
+        text: "Each snap is scored on the choices it offered: how deep you threw against the routes you had, when the ball came out against the drop, sacks only when the rush got there, checkdowns only when the back was out, hot throws only against a blitz or a free rusher. Your time to throw is counted from the top of the drop (+ is later), because the drops differ from call to call. Each choice is set against what a typical player does with that same snap, so a playbook whose answers run deep or late doesn't tilt the match, and then matched with the same tendency among NFL quarterbacks. Five snaps is a small sample, so one day only leans; your profile adds every Daily you finish once and gets steadier.",
       }),
       h("p", { text: `Quarterbacks: the ${NFL_QBS.length} with ${NFL_MIN_DROPBACKS} or more dropbacks in the ${NFL_SEASON} regular season, by name and public on-field statistics only. Kills and audibles aren't charted publicly, so they're shown for you alone.` })
     ),

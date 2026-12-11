@@ -51,13 +51,15 @@ export function traitScores(profile) {
   return TRAITS.map((t) => {
     const slot = (profile.traits && profile.traits[t.key]) || { n: 0, sum: 0 };
     const n = slot.n;
-    const estimate = (slot.sum + t.prior * t.mean) / (n + t.prior);
+    // What a typical player would have done with the same chances.
+    const expected = Number.isFinite(slot.exp) ? slot.exp : n * t.mean;
+    const lean = (slot.sum - expected) / (n + t.prior);
     return {
       key: t.key,
       n,
       sum: slot.sum,
       rate: n ? slot.sum / n : null,
-      score: clamp((estimate - t.mean) / t.spread, -Z_LIMIT, Z_LIMIT),
+      score: clamp(lean / t.spread, -Z_LIMIT, Z_LIMIT),
       confidence: BASE_CONFIDENCE + (1 - BASE_CONFIDENCE) * (n / (n + t.prior)),
     };
   });
