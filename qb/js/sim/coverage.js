@@ -31,7 +31,14 @@ function manCover(state, d, dt) {
     steer(d, qb.x, qb.y, dt, { arrive: false });
     return;
   }
+  // His back stayed in, so he adds on to the rush. If he stepped up for a run
+  // fake he is stuck in his run fit until he finds the ball.
   if (r.status === "blocking" && d.ai.assign.hug) {
+    if (d.ai.paBite && state.t < d.ai.addOnAt) {
+      d.faceTarget = { x: qb.x, y: qb.y };
+      steer(d, d.x, d.ai.biteY, dt, { speedFrac: 0.5 });
+      return;
+    }
     d.ai.rushConvert = true;
     return;
   }

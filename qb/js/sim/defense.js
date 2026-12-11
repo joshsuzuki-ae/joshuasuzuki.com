@@ -331,6 +331,28 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
   return { x, y };
 }
 
+// Play-action is only as good as the fake. What a run fake does to a defense
+// that expects run this much (`runRead`, 0 to 1). At the engine's own run
+// read (0.6) the rush and the boot end play as they always have.
+export const FAKE_NEUTRAL = 0.6;
+export function fakeRead(runRead) {
+  const read = clamp(runRead ?? FAKE_NEUTRAL, 0, 1);
+  return {
+    // Rushers playing run read their blocks before they rush, so the fake
+    // buys time. Rushers playing pass come off the ball past linemen who are
+    // firing out to sell the run, and get home sooner than on a dropback.
+    rushTime: clamp(1 + 0.5 * (read - FAKE_NEUTRAL), 0.75, 1.2),
+    // The end the boot leaves unblocked: how often he stays home to contain.
+    // The rest of the time he chases the fake down the line.
+    contain: clamp(0.4 - 0.75 * (read - FAKE_NEUTRAL), 0.15, 0.8),
+    // How far a linebacker steps up on the fake.
+    linebacker: read,
+    // A linebacker who stepped up has to find the ball before he adds on to
+    // the rush when his back stays in: seconds after the fake.
+    addOnDelay: 1.5 * read,
+  };
+}
+
 // What the defense shows pre-snap. A disguise shows a different shell than the
 // call's honest one. Returns the shown shell key.
 export function chooseShownShell(callKey, rng, disguiseRate) {

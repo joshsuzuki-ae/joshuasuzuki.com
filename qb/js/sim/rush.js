@@ -132,13 +132,15 @@ export function initRush(state, rng) {
   const tacklesX = blockers.filter((b) => b.label === "LT" || b.label === "RT").map((b) => b.x);
   const lo = Math.min(...tacklesX);
   const hi = Math.max(...tacklesX);
+  // On play-action the rush is as slow as the fake was good.
+  const fakeTime = state.fake ? state.fake.rushTime : 1;
   for (const r of rushers) {
     const bid = prot.byRusher.get(r.id) || null;
     const b = bid ? state.byId[bid] : null;
     const mean = b ? WIN_MEAN[matchupKey(r, b)] ?? 3 : 0;
     // Some reps the blocker simply wins the whole way.
     const holds = b && rng.chance(b.pos === "OL" ? 0.15 : 0.04);
-    const winT = holds ? Infinity : Math.max(0.9, mean * state.knobs.rushTime * Math.exp(rng.gauss(0, 0.22)));
+    const winT = holds ? Infinity : Math.max(0.9, mean * state.knobs.rushTime * fakeTime * Math.exp(rng.gauss(0, 0.22)));
     r.rush = { blockerId: bid, engaged: false, engagedT: 0, winT, phase: b ? "approach" : "free", edge: r.x < lo - 0.5 || r.x > hi + 0.5, side: r.x < state.ballX ? -1 : 1, freeAt: b ? null : 0 };
     if (b) b.block = { rusherId: r.id, engaged: false };
   }
@@ -178,7 +180,7 @@ export function initRush(state, rng) {
       if (bid) state.byId[bid].block = { rusherId: null, help: true };
       end.rush.blockerId = null;
       end.rush.phase = "free";
-      end.rush.contain = rng.chance(0.4);
+      end.rush.contain = rng.chance(state.fake ? state.fake.contain : 0.4);
       end.rush.chaseFake = !end.rush.contain;
       state.containId = end.rush.contain ? end.id : null;
     }
