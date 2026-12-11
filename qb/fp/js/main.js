@@ -102,25 +102,31 @@ wireSound(events, audio);
 const dateKey = params.get("date") || todayKey();
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
-// Timers run on the game's clock, so a frame-by-frame capture (see the
-// debug hook at the bottom) keeps barks and banners on screen as long as a
-// real session does.
-const clock = { now: performance.now(), manual: false, timers: [] };
-function later(fn, ms) {
-  const t = { at: clock.now + ms, fn };
-  if (clock.manual) clock.timers.push(t);
-  else t.id = setTimeout(fn, ms);
-  return t;
-}
-function cancel(t) {
-  if (!t) return;
-  clearTimeout(t.id);
-  t.fn = null;
-}
+// The game's clock and timers, which the shared flow runs on too. A
+// frame-by-frame capture (see the debug hook at the bottom) steps it by
+// hand, so barks and banners stay on screen as long as a real session's.
+const clock = {
+  at: performance.now(),
+  manual: false,
+  timers: [],
+  now: () => (clock.manual ? clock.at : performance.now()),
+  later(fn, ms) {
+    const t = { at: clock.now() + ms, fn };
+    if (clock.manual) clock.timers.push(t);
+    else t.id = setTimeout(fn, ms);
+    return t;
+  },
+  cancel(t) {
+    if (!t) return;
+    clearTimeout(t.id);
+    t.fn = null;
+  },
+};
+const { later, cancel } = clock;
 function runTimers() {
   if (!clock.timers.length) return;
-  const due = clock.timers.filter((t) => t.at <= clock.now);
-  clock.timers = clock.timers.filter((t) => t.at > clock.now);
+  const due = clock.timers.filter((t) => t.at <= clock.at);
+  clock.timers = clock.timers.filter((t) => t.at > clock.at);
   for (const t of due) if (t.fn) t.fn();
 }
 
@@ -187,14 +193,8 @@ function setQuality(q) {
 // The depth first person turns on in the shared engine.
 const snapOptions = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: scheme() === "mouse" };
 
-// The same five snaps as the main game's Daily. First person plays them with
-// its options on, so each snap gets its own answer key: the prebuilt keys are
-// set aside, and a key is always worked out with the engine moving his eyes.
-const worker = createOracle();
-const oracle = {
-  daily: (knobs, options) => worker.daily(knobs, options).then((d) => ({ weather: d.weather, scenarios: d.scenarios.map((sc) => ({ ...sc, analysis: null, analysisPromise: null })) })),
-  analyze: (setup) => worker.analyze({ ...setup, playerEyes: false }),
-};
+// The same five snaps as the main game's Daily. Passed to the flow with the
+// game, the options above get each snap its own answer key.
 
 function themeFor(game) {
   return resolveTheme({ team: shared.team, playbook: flow.currentBook(), seedKey: game.seedKey, kickoff: params.get("kickoff") || shared.kickoff, weather: game.weather, road: !!game.road });
@@ -203,16 +203,18 @@ function themeFor(game) {
 const flow = createSnapFlow({
   app,
   events,
-  oracle,
+  oracle: createOracle(),
   prefs,
   savePrefs,
   // First person's snaps stay out of the main game's quarterback comparison.
   tendencies: createTendencies(null),
   dateKey,
+  clock,
   ui: {
     refresh: () => refreshAll(),
     closeMenu: () => closeMenu(),
     loading: (text) => openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text))),
+    loaded: () => closeOverlay(),
     gameReady(game) {
       app.theme = themeFor(game);
       closeOverlay();
@@ -270,7 +272,7 @@ const flow = createSnapFlow({
 
 function newGame() {
   snapOptions.playerEyes = scheme() === "mouse";
-  return flow.newGame({ gameOptions: { analyze: true, snapOptions } });
+  return flow.newGame({ gameOptions: { snapOptions } });
 }
 
 function nextSnap() {
@@ -376,7 +378,6 @@ function setSlide(value) {
   const s = app.state;
   if (!atTheLine(s) || s.slide === value) return;
   if (!act({ type: "slide", value })) return;
-  showBark(value < 0 ? "Lion! Lion!" : "Ram! Ram!");
   if (audio.enabled) audio.qb.slide(value);
 }
 
@@ -860,8 +861,8 @@ canvas.addEventListener(
   (ev) => {
     ev.preventDefault();
     const s = app.state;
-    if (!s || app.paused || !mouseScheme() || clock.now - wheelAt < 350) return;
-    wheelAt = clock.now;
+    if (!s || app.paused || !mouseScheme() || clock.now() - wheelAt < 350) return;
+    wheelAt = clock.now();
     if (atTheLine(s)) return setSlide(-s.slide);
     if (s.phase !== "live") return;
     const can = pocketMoves(s);
@@ -1059,7 +1060,7 @@ function autopilot(dt) {
       if (s.drop.option && !s.qbPulled) act({ type: "give" });
       else if (s.reads[0]) throwTo(s.reads[0].id);
     }
-  } else if (s.phase === "dead" && app.lastEntry && app.deadAt !== null && clock.now - app.deadAt > 1500) {
+  } else if (s.phase === "dead" && app.lastEntry && app.deadAt !== null && clock.now() - app.deadAt > 1500) {
     bench.wait = 0;
     if (app.game.over) newGame();
     else nextSnap();
@@ -1069,9 +1070,6 @@ function autopilot(dt) {
 // ---------------------------------------------------------------- loop
 
 let last = performance.now();
-// Time since the engine's last step, to draw between steps. The shared flow
-// keeps its own; this follows it tick for tick.
-let lead = 0;
 let shownPhase = null;
 let hudTimer = 0;
 let perfTimer = 0;
@@ -1190,7 +1188,7 @@ function frame(now, paint = true) {
   if (!clock.manual) requestAnimationFrame(frame);
   const gap = now - last;
   last = now;
-  clock.now = now;
+  clock.at = now;
   runTimers();
   const dtReal = Math.min(0.1, gap / 1000);
   const t0 = performance.now();
@@ -1208,13 +1206,7 @@ function frame(now, paint = true) {
       refreshAll();
     }
     const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
-    const stepping = !app.replay && s.phase !== "dead";
     flow.tick(dt, now);
-    if (stepping) {
-      lead += dt;
-      while (lead >= DT) lead -= DT;
-      if (s.phase === "dead") lead = 0;
-    }
     if (s.phase !== shownPhase) {
       shownPhase = s.phase;
       if (s.phase === "dead") app.deadAt = now;
@@ -1242,7 +1234,7 @@ function frame(now, paint = true) {
   }
   if (s && picture) {
     const moving = s.phase !== "presnap" && s.phase !== "dead" && !app.paused && !app.replay;
-    const ahead = moving ? lead : 0;
+    const ahead = moving ? flow.lead : 0;
     const k = app.flow && s.phase === "presnap" ? lineProgress(app.flow) : 1;
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
