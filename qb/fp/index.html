@@ -4,25 +4,26 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'; font-src 'self'"
     />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="robots" content="noindex" />
-    <title>QB1: first person (prototype)</title>
+    <title>QB1: first person</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0a0f1a" />
     <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
     <link rel="stylesheet" href="/qb/styles.css?v=2" />
-    <link rel="stylesheet" href="/qb/fp/fp.css?v=1" />
-    <link rel="modulepreload" href="/qb/fp/js/main.js?v=1" />
-    <link rel="modulepreload" href="/qb/fp/js/renderer.js" />
-    <link rel="modulepreload" href="/qb/fp/js/shaders.js" />
-    <link rel="modulepreload" href="/qb/fp/js/figures.js" />
-    <link rel="modulepreload" href="/qb/fp/js/world.js" />
+    <link rel="stylesheet" href="/qb/fp/fp.css?v=2" />
+    <link rel="modulepreload" href="/qb/fp/js/main.js?v=2" />
+    <link rel="modulepreload" href="/qb/fp/js/picture.js" />
     <link rel="modulepreload" href="/qb/fp/js/view.js" />
-    <link rel="modulepreload" href="/qb/fp/js/gl.js" />
-    <link rel="modulepreload" href="/qb/fp/js/mat.js" />
+    <link rel="modulepreload" href="/qb/fp/js/line.js" />
+    <link rel="modulepreload" href="/qb/fp/js/pocket.js" />
+    <link rel="modulepreload" href="/qb/js/app/snap-flow.js" />
     <link rel="modulepreload" href="/qb/fp/js/perf.js" />
+    <link rel="modulepreload" href="/qb/js/gameday/world.js" />
+    <link rel="modulepreload" href="/qb/js/gameday/scene.js" />
+    <link rel="modulepreload" href="/qb/js/gameday/vendor/three.module.min.js" />
     <link rel="modulepreload" href="/qb/js/sim/engine.js" />
     <link rel="modulepreload" href="/qb/js/sim/game.js" />
     <link rel="modulepreload" href="/qb/js/sim/offense.js" />
@@ -39,12 +40,37 @@
     <div class="fp-stage" data-stage>
       <canvas data-canvas aria-label="The field from the quarterback's eyes"></canvas>
 
+      <!-- The rush at the edge of his vision. -->
+      <div class="fp-edge left" data-edge-left aria-hidden="true"></div>
+      <div class="fp-edge right" data-edge-right aria-hidden="true"></div>
+      <div class="fp-edge back" data-edge-back aria-hidden="true"></div>
+
+      <!-- Labels over players' helmets. -->
+      <div class="fp-marks" data-marks aria-hidden="true"></div>
+
+      <!-- The inside of his helmet: the brow, the ear pads and two facemask bars. -->
+      <svg class="fp-helmet" data-helmet viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <filter id="fp-soft" x="-10%" y="-40%" width="120%" height="180%"><feGaussianBlur stdDeviation="0.35 0.7" /></filter>
+          <filter id="fp-softer" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="0.6 1.1" /></filter>
+        </defs>
+        <g filter="url(#fp-softer)" class="fp-shell">
+          <path d="M-5,-5 H105 V11 Q50,-1 -5,11 Z" />
+          <path d="M-5,-5 H3.2 Q0.6,50 3.2,105 H-5 Z" />
+          <path d="M105,-5 H96.8 Q99.4,50 96.8,105 H105 Z" />
+        </g>
+        <g filter="url(#fp-soft)" class="fp-bars">
+          <path d="M-2,71.5 Q50,82 102,71.5 V75 Q50,85.5 -2,75 Z" />
+          <path d="M-2,84 Q50,97 102,84 V88.5 Q50,101.5 -2,88.5 Z" />
+        </g>
+      </svg>
+
       <header class="fp-top">
         <a class="brand" href="/qb/" data-brand-link>
           <span class="brand-mark" aria-hidden="true" data-brand-mark>1</span>
           <span class="brand-name" data-brand-name>QB1</span>
         </a>
-        <span class="fp-tag">First person · prototype</span>
+        <span class="fp-tag">First person</span>
         <div class="progress" data-dots aria-label="Snaps"></div>
         <div class="top-actions">
           <span class="rating" data-rating hidden><b data-rating-val>0.0</b> rating</span>
@@ -60,10 +86,18 @@
       <div class="toast" data-bark hidden></div>
       <div class="fp-reticle" data-reticle hidden aria-hidden="true"></div>
       <div class="fp-focus" data-focus hidden aria-live="off"></div>
+      <div class="fp-line" data-line hidden></div>
+      <div class="fp-choice" data-choice hidden>
+        <button class="up" type="button" data-move="climb">Step up <kbd>↑</kbd></button>
+        <button class="left" type="button" data-move="left"><kbd>←</kbd> Get out left</button>
+        <button class="right" type="button" data-move="right">Get out right <kbd>→</kbd></button>
+        <button class="down" type="button" data-move="run">Tuck it and run <kbd>R</kbd></button>
+      </div>
       <div class="radio" data-radio hidden aria-live="polite">
         <span class="radio-src"><span class="radio-dot" aria-hidden="true"></span><span data-radio-meta>Coordinator</span></span>
         <p class="radio-text" data-radio-text></p>
       </div>
+      <div class="tape-caption" data-tape hidden></div>
       <div class="lower-third" data-lower hidden></div>
       <div class="rhythm" data-rhythm hidden>
         <div class="rhythm-track" data-rhythm-track></div>
@@ -80,6 +114,6 @@
 
     <div class="overlay" data-overlay hidden></div>
 
-    <script type="module" src="/qb/fp/js/main.js?v=1"></script>
+    <script type="module" src="/qb/fp/js/main.js?v=2"></script>
   </body>
 </html>

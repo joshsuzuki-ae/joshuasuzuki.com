@@ -1,10 +1,5 @@
 // Frame-time bookkeeping and the quality scaler. No DOM here.
 
-// Render scale steps (a multiple of the device pixel ratio, capped at 2).
-// Past step 3 the crowd and sky also drop their fine detail.
-export const SCALES = [1, 0.85, 0.7, 0.58, 0.46, 0.36];
-export const DETAIL_UNTIL = 3;
-
 // The last few seconds of frames: the time between them and the CPU time
 // each one took.
 export function createMeter(size = 600) {
@@ -48,9 +43,10 @@ export function createMeter(size = 600) {
   };
 }
 
-// Steps the render scale down when frames run long and tries a step back up
-// after a calm stretch, waiting longer each time a step up doesn't hold.
-export function createGovernor({ start = 0, floor = 0, enabled = true } = {}) {
+// Steps the quality down a level when frames run long and tries a level back
+// up after a calm stretch, waiting longer each time a step up doesn't hold.
+// `levels` is how many there are (0 is the best).
+export function createGovernor({ start = 0, floor = 0, enabled = true, levels = 6 } = {}) {
   const g = {
     level: start,
     enabled,
@@ -81,7 +77,7 @@ export function createGovernor({ start = 0, floor = 0, enabled = true } = {}) {
       g.sinceRaise += gapMs;
       g.slowFor = g.ema > budget * 1.2 ? g.slowFor + gapMs : 0;
       g.calmFor = g.ema < budget * 1.08 ? g.calmFor + gapMs : 0;
-      if (g.slowFor > 500 && g.level < SCALES.length - 1) {
+      if (g.slowFor > 500 && g.level < levels - 1) {
         if (g.sinceRaise < 4000) g.wait = Math.min(g.wait * 2, 120000);
         g.level += 1;
         g.slowFor = 0;
