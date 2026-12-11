@@ -1,0 +1,263 @@
+"use strict";
+
+// Gameday (the 3D look): the parts that are plain logic and run without a
+// browser. When the look is used, how bodies are posed and move, where the
+// camera goes, and the light for each kickoff and weather.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const js = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", file)).href);
+
+async function load() {
+  const [policy, rig, motion, rigs, atmosphere, engine, knobs, camera, teams] = await Promise.all(
+    ["gameday/policy.js", "gameday/rig.js", "gameday/motion.js", "gameday/rigs.js", "gameday/atmosphere.js", "sim/engine.js", "sim/knobs.js", "render/camera.js", "render/teams.js"].map(js)
+  );
+  return { policy, rig, motion, rigs, atmosphere, engine, knobs, camera, teams };
+}
+
+function snapSetup(m, overrides = {}) {
+  return { seed: 42, knobs: m.knobs.KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3", ...overrides };
+}
+
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+test("the look: the setting, the hardware and an earlier fall back decide it", async () => {
+  const { chooseLook, RETRY_MS, LOOKS } = (await load()).policy;
+  assert.deepEqual(Object.keys(LOOKS), ["auto", "gameday", "classic"]);
+  const gpu = { webgl: true, hardware3d: true };
+  assert.equal(chooseLook({ setting: "auto", ...gpu }).look, "gameday");
+  assert.equal(chooseLook({ setting: "auto", ...gpu }).strict, true);
+  assert.equal(chooseLook({ setting: "classic", ...gpu }).look, "classic");
+  // No WebGL: 2D whatever the setting.
+  assert.equal(chooseLook({ setting: "gameday", webgl: false }).look, "classic");
+  assert.equal(chooseLook({ setting: "auto", webgl: false }).look, "classic");
+  // Software-only WebGL: Auto stays on 2D; choosing 3D by hand is honored.
+  assert.equal(chooseLook({ setting: "auto", webgl: true, hardware3d: false }).look, "classic");
+  assert.equal(chooseLook({ setting: "gameday", webgl: true, hardware3d: false }).look, "gameday");
+  // Auto remembers a device that couldn't keep up, for a while.
+  const now = 1e12;
+  assert.equal(chooseLook({ setting: "auto", ...gpu, fellAt: now - 1000, now }).look, "classic");
+  assert.equal(chooseLook({ setting: "auto", ...gpu, fellAt: now - RETRY_MS - 1, now }).look, "gameday");
+  assert.equal(chooseLook({ setting: "gameday", ...gpu, fellAt: now - 1000, now }).look, "gameday");
+});
+
+test("the frame watch: smooth holds, slow steps the quality down, slow at the bottom falls back", async () => {
+  const { createWatch, summarize } = (await load()).policy;
+  const run = (w, ms, rung, n) => {
+    const seen = new Set();
+    for (let i = 0; i < n; i++) seen.add(w.push(ms, rung));
+    return seen;
+  };
+  assert.deepEqual([...run(createWatch(), 16.7, 0, 600)], ["hold"]);
+  assert.deepEqual([...run(createWatch(), 16.7, 3, 600)], ["hold"]);
+  // Far off the pace above the bottom rung: lower, never fall.
+  const slow = run(createWatch(), 55, 1, 200);
+  assert.ok(slow.has("lower"));
+  assert.ok(!slow.has("fall"));
+  // Still missing at the bottom rung: fall back to 2D.
+  assert.ok(run(createWatch(), 33, 3, 200).has("fall"));
+  // A steady 50 fps at the bottom rung is fine.
+  assert.ok(!run(createWatch(), 20, 3, 600).has("fall"));
+  // A hidden tab or a long hitch is not a slow device.
+  assert.deepEqual([...run(createWatch(), 900, 3, 300)], ["hold"]);
+  // A few long frames among smooth ones (a snap, a shader compile) don't count.
+  const w = createWatch();
+  const out = new Set();
+  for (let i = 0; i < 600; i++) out.add(w.push(i % 20 === 0 ? 60 : 16.7, 3));
+  assert.deepEqual([...out], ["hold"]);
+
+  const s = summarize([10, 10, 10, 10, 10, 10, 10, 10, 10, 110]);
+  assert.equal(Math.round(s.fps), 50);
+  assert.equal(s.p50, 10);
+  assert.equal(s.p95, 110);
+  assert.deepEqual(summarize([]), { fps: 0, p50: 0, p95: 0 });
+});
+
+test("the light: every kickoff and weather has its own, and night plays under the banks", async () => {
+  const { atmosphereFor } = (await load()).atmosphere;
+  const keys = new Set();
+  for (const time of ["day", "dusk", "night"])
+    for (const weather of ["clear", "wind", "rain", "snow"]) {
+      const a = atmosphereFor({ time, weather });
+      keys.add(a.key);
+      assert.ok(a.sun.intensity > 0 && a.hemi.intensity > 0 && a.fog.far > a.fog.near, a.key);
+      assert.equal(a.snow > 0, weather === "snow", a.key);
+      assert.equal(a.turfRoughness < 0.9, weather === "rain", a.key);
+    }
+  assert.equal(keys.size, 12);
+  const night = atmosphereFor({ time: "night", weather: "clear" });
+  assert.ok(night.second && night.rim && night.pool && night.banks === 1);
+  assert.equal(atmosphereFor({ time: "day", weather: "clear" }).second, null);
+  // Overcast: the sun gives way to the sky.
+  const clear = atmosphereFor({ time: "day", weather: "clear" });
+  const rain = atmosphereFor({ time: "day", weather: "rain" });
+  assert.ok(rain.sun.intensity < clear.sun.intensity * 0.6 && rain.hemi.intensity > clear.hemi.intensity);
+  // Changing the weather must not change the day's own table.
+  assert.equal(atmosphereFor({ time: "day", weather: "clear" }).sun.intensity, clear.sun.intensity);
+  // An unknown kickoff still lights the game.
+  assert.equal(atmosphereFor({ time: "noon" }).time, "dusk");
+});
+
+// Plays a snap and poses every player every tick, the way the scene does.
+function playAndPose(m, setup, throwAt, visit) {
+  const state = m.engine.createSnap(setup);
+  const motion = m.motion.createMotion();
+  let now = 0;
+  const each = (ctx) => {
+    for (const p of [...state.offense, ...state.defense]) {
+      const pose = motion.pose(p, ctx, now);
+      visit(p, pose, state, now);
+    }
+    now += 1 / 60;
+  };
+  for (let i = 0; i < 30; i++) each({ state, huddle: i < 10, fallers: null, deadFor: 0, replay: false, snap: i === 10 });
+  m.engine.command(state, { type: "snap" });
+  let thrown = false;
+  for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
+    if (!thrown && state.phase === "live" && state.t >= throwAt) {
+      m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+      thrown = true;
+    }
+    m.engine.step(state);
+    each({ state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: false });
+  }
+  const carrier = state.carrier ? [state.carrier] : [];
+  for (let i = 0; i < 40; i++) each({ state, huddle: false, fallers: new Set(carrier), deadFor: i / 60, replay: false, snap: false });
+  return state;
+}
+
+test("bodies: through whole plays every limb keeps its length and nobody sinks into the turf", async () => {
+  const m = await load();
+  const { DIM, solve, buildOf, ballInHands } = m.rig;
+  const kinds = new Set();
+  let poses = 0;
+  const visit = (p, pose) => {
+    kinds.add(pose.kind);
+    for (const scale of [1, 1.75]) {
+      const build = buildOf(p);
+      const J = solve(pose, p, build, scale);
+      const k = J.k;
+      const where = `${p.id} ${pose.kind}`;
+      for (const leg of J.legs) {
+        assert.ok(Math.abs(dist(leg.hip, leg.knee) - DIM.thigh * k) < 0.012 * k, `thigh ${where}`);
+        assert.ok(Math.abs(dist(leg.knee, leg.ankle) - DIM.shin * k) < 0.012 * k, `shin ${where}`);
+        assert.ok(leg.ankle[2] > 0 && leg.toe[2] > 0, `foot above the turf ${where}`);
+      }
+      for (const arm of J.arms) {
+        assert.ok(Math.abs(dist(arm.sh, arm.elbow) - DIM.upperArm * k) < 0.012 * k, `upper arm ${where}`);
+        assert.ok(Math.abs(dist(arm.elbow, arm.hand) - DIM.foreArm * k) < 0.012 * k, `forearm ${where}`);
+      }
+      for (const pt of [J.pelvis, J.chest, J.neck, J.head, ...J.arms.map((a) => a.hand), ...J.arms.map((a) => a.elbow), ...J.legs.map((l) => l.knee)]) {
+        assert.ok(pt.every(Number.isFinite), `finite ${where}`);
+        assert.ok(pt[2] > 0, `above the turf ${where}`);
+      }
+      // Upright players keep their heads over their hips.
+      if (Math.abs(pose.fall) < 0.2) assert.ok(J.head[2] > J.pelvis[2], `head over hips ${where}`);
+      assert.ok(ballInHands(J, pose).every(Number.isFinite));
+    }
+    poses++;
+  };
+  // The game's own snaps (auto: the quarterback drops and reads on his own)
+  // queue a throw until his eyes are on the man; the third is called for
+  // during the drop, so he loads and waits.
+  const plays = [
+    [snapSetup(m), 1.5],
+    [snapSetup(m, { seed: 7, formation: "gunDoubles", concept: "texas", coverage: "cover1", auto: true }), 1.5],
+    [snapSetup(m, { seed: 11, concept: "verts", coverage: "cover2", los: 62, auto: true }), 0.3],
+  ];
+  for (const [setup, throwAt] of plays) playAndPose(m, setup, throwAt, visit);
+  assert.ok(poses > 22 * 300);
+  // The play shows up in the bodies: stances, strides, the throw, the catch,
+  // the line, and someone on the ground at the whistle.
+  for (const kind of ["huddle", "huddleQb", "three", "qbGun", "wr", "db", "run", "backpedal", "block", "rush", "load", "throw", "catch", "down"]) assert.ok(kinds.has(kind), `no "${kind}" pose in three plays (${[...kinds].join(", ")})`);
+});
+
+test("bodies: poses ease from one to the next instead of snapping", async () => {
+  const m = await load();
+  const last = new Map();
+  let worst = 0;
+  playAndPose(m, snapSetup(m), 1.5, (p, pose, state, now) => {
+    const prev = last.get(p.id);
+    // The hips of a player who isn't going down never jump between frames.
+    if (prev && Math.abs(pose.fall) < 0.01 && Math.abs(prev.fall) < 0.01 && now - prev.now < 0.02 && !prev.cut) worst = Math.max(worst, Math.abs(pose.pelvisZ - prev.z));
+    last.set(p.id, { z: pose.pelvisZ, fall: pose.fall, now, cut: now < 11 / 60 });
+  });
+  assert.ok(worst < 0.05, `hips moved ${worst.toFixed(3)} yd in one frame`);
+});
+
+test("bodies: a stride follows the ground covered, so a frozen replay frame holds still", async () => {
+  const m = await load();
+  const state = m.engine.createSnap(snapSetup(m));
+  m.engine.command(state, { type: "snap" });
+  const motion = m.motion.createMotion();
+  const ctx = { state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: false };
+  const wr = state.receivers[0];
+  let now = 0;
+  for (let i = 0; i < 40; i++) {
+    m.engine.step(state);
+    motion.pose(wr, ctx, (now += 1 / 60));
+  }
+  const settle = () => {
+    let pose;
+    for (let i = 0; i < 90; i++) pose = motion.pose(wr, ctx, (now += 1 / 60));
+    return JSON.stringify([pose.feet, pose.hands], (_, v) => (typeof v === "number" ? Number(v.toFixed(6)) : v));
+  };
+  // Time passes, the sim doesn't: the legs come to rest in mid-stride.
+  const a = settle();
+  assert.equal(settle(), a);
+});
+
+test("the camera: every player stays inside the clear part of the screen", async () => {
+  const m = await load();
+  const { cameraGoal, framePoints } = m.rigs;
+  const { createCamera, updateBasis, project } = m.camera;
+  const shots = [
+    { name: "laptop", aspect: 16 / 9, safe: { left: 0.03, right: 0.97, top: 0.1, bottom: 0.8 }, figScale: 1.14 },
+    { name: "phone", aspect: 390 / 640, safe: { left: 0.06, right: 0.94, top: 0.1, bottom: 0.86 }, figScale: 1.75 },
+    { name: "landscape phone", aspect: 844 / 390, safe: { left: 0.04, right: 0.78, top: 0.14, bottom: 0.8 }, figScale: 1.3 },
+  ];
+  for (const mode of ["broadcast", "all22"]) {
+    for (const shot of shots) {
+      const state = m.engine.createSnap(snapSetup(m, { seed: 3, formation: "gunDoubles", concept: "texas", coverage: "cover1" }));
+      const check = (label, opts = {}) => {
+        const s = { ...shot, huddle: !!opts.huddle, replay: false, routes: null };
+        const g = cameraGoal(mode, state, s);
+        for (const v of Object.values(g)) assert.ok(Number.isFinite(v), `${mode} ${shot.name} ${label}`);
+        assert.ok(g.z > 2, "camera above the turf");
+        const cam = Object.assign(createCamera(), g);
+        updateBasis(cam, shot.aspect, 1);
+        const pts = mode === "all22" ? [...state.offense, ...state.defense].map((p) => [p.x, p.y]) : framePoints(state, { ...s, narrow: shot.aspect < 1 });
+        for (const [x, y] of pts) {
+          for (const z of [0, 2.2 * shot.figScale]) {
+            const q = project(cam, x, y, z);
+            assert.ok(q, `${mode} ${shot.name} ${label}: point behind the camera`);
+            const e = 0.012;
+            assert.ok(q.x >= (shot.safe.left - e) * shot.aspect && q.x <= (shot.safe.right + e) * shot.aspect && q.y >= shot.safe.top - e && q.y <= shot.safe.bottom + e, `${mode} ${shot.name} ${label}: (${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}) lands at ${(q.x / shot.aspect).toFixed(3)}, ${q.y.toFixed(3)}`);
+          }
+        }
+      };
+      check("huddle", { huddle: true });
+      check("at the line");
+      m.engine.command(state, { type: "snap" });
+      for (let i = 0; i < 80; i++) m.engine.step(state);
+      check("live");
+    }
+  }
+});
+
+test("the camera: easing reaches the goal and a cut jumps to it", async () => {
+  const { easePose } = (await load()).rigs;
+  const goal = { x: 26, y: 5, z: 12, lx: 26, ly: 34, lz: 0, fov: 42 };
+  const cam = { x: 0, y: 0, z: 30, lx: 0, ly: 0, lz: 0, fov: 30 };
+  easePose(cam, goal, 1 / 60, false);
+  assert.ok(cam.x > 0 && cam.x < 3, "one frame is a small step");
+  for (let i = 0; i < 400; i++) easePose(cam, goal, 1 / 60, false);
+  for (const k of Object.keys(goal)) assert.ok(Math.abs(cam[k] - goal[k]) < 0.01, k);
+  const cut = easePose({ x: 0, y: 0, z: 30, lx: 0, ly: 0, lz: 0, fov: 30 }, goal, 1 / 60, true);
+  assert.deepEqual({ ...cut }, goal);
+  // A camera that has never been placed starts at the goal.
+  assert.equal(easePose({}, goal, 1 / 60, false).z, 12);
+});

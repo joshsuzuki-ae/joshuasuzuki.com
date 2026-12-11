@@ -868,9 +868,10 @@ html[data-look="gameday"] .foot {
     font-size: 15px;
   }
 
+  /* The picture takes everything the thumb controls don't need. */
   html[data-look="gameday"] .stage {
     aspect-ratio: auto;
-    height: 66svh;
+    height: max(56svh, calc(100svh - 200px));
     max-height: none;
     min-height: 0;
   }
@@ -956,8 +957,9 @@ html[data-look="gameday"] .foot {
     font-size: 24px;
   }
 
+  /* Above the weather tab, which rides on the bug. */
   html[data-look="gameday"] .rhythm {
-    bottom: 54px;
+    bottom: 80px;
   }
 
   html[data-look="gameday"] .hint {

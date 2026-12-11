@@ -141,7 +141,9 @@ export function paintField(canvas, opts) {
     ctx.fillStyle = pal.b;
     ctx.globalAlpha = 0.8;
     for (let y = 0; y <= 100; y += 5) ctx.fillRect(0, y - 0.5, FIELD_WIDTH, 1);
-    for (const hx of [HASH_LEFT, HASH_RIGHT]) ctx.fillRect(hx - 0.6, 0, 1.2, 100);
+    ctx.globalAlpha = 0.45;
+    for (const hx of [HASH_LEFT, HASH_RIGHT]) ctx.fillRect(hx - 0.45, 0, 0.9, 100);
+    ctx.globalAlpha = 0.8;
     ctx.fillRect(-0.5, -10, 1.2, 120);
     ctx.fillRect(FIELD_WIDTH - 0.7, -10, 1.2, 120);
     for (let y = 10; y <= 90; y += 10) {

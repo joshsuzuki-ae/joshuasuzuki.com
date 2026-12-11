@@ -23,6 +23,8 @@ const L = {
   theme: null,
   snap: false,
   boost: 0,
+  // ?quality=1..4 holds one quality (4 is the best) for benchmarks and captures.
+  pin: params.has("quality") ? 4 - Math.max(1, Math.min(4, Number(params.get("quality")) || 4)) : -1,
   watch: createWatch(),
   frames: [],
   lastNow: 0,
@@ -184,9 +186,9 @@ export function render(ctx, cam, state, view, W, H, now) {
   if (L.pending) return;
   if (!on3d()) return r2d.render(ctx, cam, state, view, W, H, now);
   const base = view.quality || 0;
-  const rung = Math.min(3, base + L.boost);
+  const rung = L.pin >= 0 ? L.pin : Math.min(3, base + L.boost);
   L.gameday.render(cam, state, rung === base ? view : { ...view, quality: rung }, W, H, now);
-  if (document.hidden) return;
+  if (document.hidden || L.pin >= 0) return;
   const verdict = L.watch.push(dt, rung);
   if (verdict === "lower") L.boost = Math.min(3, L.boost + 1);
   else if (verdict === "fall" && L.setting === "auto") {

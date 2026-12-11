@@ -64,7 +64,10 @@ export function basePose() {
   };
 }
 
-function ik(out, a, b, l1, l2, hx, hy, hz) {
+// Two-bone IK: the middle joint (knee, elbow) between `a` and `b`, bent
+// toward the hint. A joint that would end up under the turf (a man on the
+// ground) bends upward instead.
+function ik(out, a, b, l1, l2, hx, hy, hz, floor = 0) {
   let dx = b[0] - a[0];
   let dy = b[1] - a[1];
   let dz = b[2] - a[2];
@@ -97,6 +100,7 @@ function ik(out, a, b, l1, l2, hx, hy, hz) {
   out[0] = a[0] + ux * along + px * h;
   out[1] = a[1] + uy * along + py * h;
   out[2] = a[2] + uz * along + pz * h;
+  if (out[2] < floor && (hx !== 0 || hy !== 0 || hz !== 1)) ik(out, a, b, l1, l2, 0, 0, 1, floor);
 }
 
 // Solves a pose into world-space joints. `scale` oversizes the figure about
@@ -182,7 +186,7 @@ export function solve(o, p, build, scale = 1) {
     const ankle = W(ft[0], ft[1] * (0.9 + build.w * 0.1), ft[2]);
     const knee = [0, 0, 0];
     const hint = dir(1, side * 0.22, 0.25);
-    ik(knee, hip, ankle, DIM.thigh * k, DIM.shin * k, hint[0], hint[1], hint[2]);
+    ik(knee, hip, ankle, DIM.thigh * k, DIM.shin * k, hint[0], hint[1], hint[2], 0.05 * k);
     // Toes point forward and drop when the foot is off the ground.
     const lift = Math.max(0, ft[2] - DIM.ankleZ);
     const toe = W(ft[0] + 0.15 - lift * 0.1, ft[1] * (0.9 + build.w * 0.1) + side * 0.02, Math.max(0.035, ft[2] - 0.05 - lift * 0.35));
@@ -193,7 +197,7 @@ export function solve(o, p, build, scale = 1) {
     const hand = W(hd[0], hd[1] * (0.85 + build.w * 0.15), hd[2]);
     const elbow = [0, 0, 0];
     const eh = dir(-0.75, side * 0.55, -0.5);
-    ik(elbow, sh, hand, DIM.upperArm * k, DIM.foreArm * k, eh[0], eh[1], eh[2]);
+    ik(elbow, sh, hand, DIM.upperArm * k, DIM.foreArm * k, eh[0], eh[1], eh[2], 0.05 * k);
     J.arms.push({ sh, elbow, hand });
   }
   J.k = k;

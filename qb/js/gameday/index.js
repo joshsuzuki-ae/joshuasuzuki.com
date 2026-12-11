@@ -66,6 +66,26 @@ export function createGameday(stage, opts = {}) {
     insets = out;
   }
 
+  // The game places its popovers (audible, hot routes, More) against the
+  // bottom of the stage, where this look has its graphics. Lift each one
+  // clear of them as it opens.
+  const menus = new MutationObserver((records) => {
+    for (const rec of records)
+      for (const el of rec.addedNodes) {
+        if (!(el instanceof HTMLElement) || !el.classList.contains("menu")) continue;
+        insetsAt = -1;
+        measure(0);
+        const sh = stage.clientHeight;
+        const floor = sh - insets.bottom - 10;
+        const ceil = insets.top + 8;
+        el.style.maxHeight = `${Math.max(120, floor - ceil)}px`;
+        el.style.overflowY = "auto";
+        const top = parseFloat(el.style.top) || 0;
+        el.style.top = `${Math.max(ceil, Math.min(top, floor - el.offsetHeight))}px`;
+      }
+  });
+  menus.observe(stage, { childList: true });
+
   // Players are drawn a little beyond true size so they read at a glance;
   // more on a narrow screen, where the formation's width sets the scale.
   const figScale = (aspect, w) => (aspect < 1 ? 1.75 : w < 900 ? 1.3 : 1.14);
@@ -151,6 +171,7 @@ export function createGameday(stage, opts = {}) {
       return { ...scene.stats(), width: Math.round(W * dpr * RUNGS[rung].scale), height: Math.round(H * dpr * RUNGS[rung].scale), gpu: scene.gpu() };
     },
     dispose() {
+      menus.disconnect();
       scene.dispose();
       host.remove();
     },

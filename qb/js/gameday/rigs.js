@@ -156,9 +156,11 @@ function broadcast(state, shot) {
   const narrow = shot.aspect < 1;
   const air = state.phase === "air" || (state.phase === "dead" && !state.carrier);
   const safe = { ...shot.safe };
-  // Leave the top of the picture to the stadium.
-  safe.top = Math.max(safe.top, narrow ? 0.4 : 0.3);
-  let elev = narrow ? (shot.huddle ? 0.4 : 0.44) : shot.huddle ? 0.28 : air ? 0.34 : 0.31;
+  // Leave the top of the picture to the stadium. A tall screen looks down
+  // more steeply: the formation's width sets how close the camera can come,
+  // so the height goes to seeing the routes downfield.
+  safe.top = Math.max(safe.top, narrow ? 0.27 : 0.3);
+  let elev = narrow ? (shot.huddle ? 0.5 : 0.62) : shot.huddle ? 0.28 : air ? 0.34 : 0.31;
   let fov = narrow ? 40 : 42;
   let minD = narrow ? 22 : air ? 16 : 13;
   if (shot.replay) {
