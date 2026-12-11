@@ -798,6 +798,12 @@ kbd {
   cursor: default;
 }
 
+/* The armed snap can't be pressed, but it is telling him something: not
+   dimmed like the buttons that are switched off. */
+.btn.primary.on[disabled] {
+  opacity: 1;
+}
+
 .tools {
   display: flex;
   flex-wrap: wrap;
