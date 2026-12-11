@@ -33,10 +33,17 @@ function toBody(p, x, y, face = p.facing) {
 // The way a player is drawn facing. The simulation turns a player toward
 // the way he moves, which is right for everyone but a pass blocker: he gives
 // ground with his chest to the rusher. He faces his man when he has one
-// close, and downfield when he doesn't.
-function wantFace(p, state) {
-  const playOn = state.phase === "live" || state.phase === "air";
-  if (!playOn || p.side !== "O" || (p.status !== "blocking" && p.pos !== "OL")) return p.facing;
+// close, and downfield when he doesn't. Once the ball is caught he turns to
+// watch it go, and at the whistle he stays as he was (`was`), instead of
+// spinning round to the way he was last pushed.
+function wantFace(p, state, was) {
+  const phase = state.phase;
+  if (phase === "presnap" || p.side !== "O" || (p.status !== "blocking" && p.pos !== "OL")) return p.facing;
+  if (phase === "dead") return was;
+  if (phase === "yac") {
+    const c = state.carrier ? state.byId[state.carrier] : null;
+    return c && c.y > p.y ? Math.atan2(c.y - p.y, c.x - p.x) : Math.PI / 2;
+  }
   const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
   if (man) {
     const d = Math.hypot(man.x - p.x, man.y - p.y);
@@ -414,7 +421,7 @@ export function createMotion() {
       const moved = Math.hypot(p.x - r.x, p.y - r.y);
       const jump = moved > 1.5;
       const e = (rate) => 1 - Math.exp(-dt * rate);
-      const want = wantFace(p, ctx.state);
+      const want = wantFace(p, ctx.state, r.face);
       r.face = jump || ctx.snap ? want : r.face + angleDiff(want, r.face) * e(want === p.facing ? 30 : 9);
       r.sp += (sp - r.sp) * (jump ? 1 : e(14));
       if (sp > 0.3) {

@@ -212,15 +212,21 @@ test("bodies: pass blockers keep their chests to the rush, and nobody stands ins
   const { separate } = m.motion;
   let sets = 0;
   let worst = 0;
-  const state = playAndPose(m, snapSetup(m, { seed: 7, formation: "gunDoubles", concept: "texas", coverage: "cover1Dog", auto: true }), 1.9, (p, pose, st) => {
-    if (p.pos !== "OL" || (st.phase !== "live" && st.phase !== "air") || st.t < 0.5) return;
+  const phases = new Set();
+  const visit = (p, pose, st) => {
+    if (p.pos !== "OL" || st.phase === "presnap" || st.t < 0.5) return;
     // The simulation turns a retreating lineman toward the quarterback;
-    // drawn, he never shows the rush his back.
+    // drawn, he never shows the rush his back: not while he blocks, not
+    // once the ball is caught, and not at the whistle.
     const off = Math.abs(Math.atan2(Math.sin(pose.face - Math.PI / 2), Math.cos(pose.face - Math.PI / 2)));
     worst = Math.max(worst, off);
+    phases.add(st.phase);
     sets++;
-  });
+  };
+  const state = playAndPose(m, snapSetup(m, { seed: 7, formation: "gunDoubles", concept: "texas", coverage: "cover1Dog", auto: true }), 1.9, visit);
+  playAndPose(m, snapSetup(m), 1.5, visit);
   assert.ok(sets > 200, "linemen were posed during the play");
+  for (const phase of ["live", "air", "yac", "dead"]) assert.ok(phases.has(phase), `no lineman was posed in the "${phase}" phase (${[...phases].join(", ")})`);
   assert.ok(worst < 1.75, `a pass blocker was drawn turned ${worst.toFixed(2)} rad from downfield`);
 
   // Bodies eased apart: after it, no two standing players overlap.
