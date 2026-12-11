@@ -609,22 +609,6 @@ html[data-look="gameday"] .result-score .muted {
   font: 700 20px / 1 var(--display);
 }
 
-html[data-look="gameday"] .part {
-  border-radius: 0;
-  background: rgba(255, 255, 255, 0.07);
-  border-bottom: 3px solid rgba(255, 255, 255, 0.2);
-}
-
-html[data-look="gameday"] .part b {
-  font: 800 28px / 1 var(--display);
-}
-
-html[data-look="gameday"] .part small {
-  font: 600 12px / 1 var(--display);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
 /* Every throw: seven columns in the result card. Closer together, so the
    table stays inside the card under its longest heading. */
 html[data-look="gameday"] .every th,
