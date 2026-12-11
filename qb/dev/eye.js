@@ -8,7 +8,8 @@
 // Query: kick=day|dusk|night, wx=rain|snow, quality=1..4, t=<seconds into the
 // play to hold at>, yaw=<radians left of downfield>, pitch, fov, back=<yards
 // behind his eyes>, up=<yards above them>, cheer=<0 to 1, how loud the crowd
-// is>, note=0.
+// is>, wind=<x>,<y> (yards a second across and down the field, for the flags
+// and the streamers on the uprights), note=0.
 //
 // To look at one call instead of the stock snap: concept=<its key> with
 // formation, coverage, kill, seed, runType, protect=max (the backs and tight
@@ -55,8 +56,10 @@ const newSnap = () =>
   concept
     ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", runType: q.get("runType") || undefined, auto: true })
     : startSnap(game, scenario);
+const blow = (q.get("wind") || "").split(",").map(Number);
 const lineCalls = (s) => {
   if (q.get("protect") === "max") command(s, { type: "maxProtect" });
+  if (blow.length === 2 && blow.every(Number.isFinite)) s.weather = { kind: wx || "wind", mph: Math.round(Math.hypot(...blow) / 0.4889), wind: { x: blow[0], y: blow[1] } };
   return s;
 };
 let state = lineCalls(newSnap());

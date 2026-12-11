@@ -2,11 +2,13 @@ import * as THREE from "./vendor/three.module.min.js";
 import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
 import { createBodies } from "./bodies.js";
 import { basePose } from "./rig.js";
+import { clothAt } from "./atmosphere.js";
 import { softDisc } from "./ball.js";
 
 // Everything around the field: the sky, the bowl with its crowd in the home
-// colors, the light banks, goalposts, pylons and the two benches. Built once;
-// recolored when the teams or the light change.
+// colors, the light banks, goalposts, pylons, the two benches, and what the
+// wind moves (flags behind the far end zone, a streamer on each upright).
+// Built once; recolored when the teams or the light change.
 
 // Points around a rounded rectangle centered on the field, evenly spaced,
 // with outward normals and the distance along the path.
@@ -131,6 +133,58 @@ function goalpost(mat, far) {
   return g;
 }
 
+// Strips of cloth, each tied at its top corner and drawn out to its free
+// end in a few steps: one mesh, its corners moved every frame by clothAt.
+// spots: [{ x, y, z, len, tall, phase, quick }]; z is where the top is tied.
+const CLOTH_STEPS = 5;
+function createCloth(spots, material) {
+  const n = spots.length;
+  const pos = new Float32Array(n * CLOTH_STEPS * 2 * 3);
+  const col = new Float32Array(n * CLOTH_STEPS * 2 * 3).fill(1);
+  const idx = [];
+  for (let i = 0; i < n; i++)
+    for (let k = 0; k < CLOTH_STEPS - 1; k++) {
+      const a = (i * CLOTH_STEPS + k) * 2;
+      idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  const geo = new THREE.BufferGeometry();
+  const aPos = new THREE.BufferAttribute(pos, 3);
+  aPos.setUsage(THREE.DynamicDrawUsage);
+  const aCol = new THREE.BufferAttribute(col, 3);
+  geo.setAttribute("position", aPos);
+  geo.setAttribute("color", aCol);
+  geo.setIndex(idx);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.frustumCulled = false;
+  const c = new THREE.Color();
+  const at = [0, 0, 0];
+  return {
+    mesh,
+    // Each strip's color (a list as long as `spots`).
+    paint(colors) {
+      for (let i = 0; i < n; i++) {
+        c.set(colors[i % colors.length]);
+        for (let k = 0; k < CLOTH_STEPS * 2; k++) col.set([c.r, c.g, c.b], (i * CLOTH_STEPS * 2 + k) * 3);
+      }
+      aCol.needsUpdate = true;
+    },
+    update(wind, t) {
+      for (let i = 0; i < n; i++) {
+        const s = spots[i];
+        for (let k = 0; k < CLOTH_STEPS; k++) {
+          clothAt(at, k / (CLOTH_STEPS - 1), s.len, wind, t, s.phase, s.quick);
+          const o = (i * CLOTH_STEPS + k) * 6;
+          pos[o] = pos[o + 3] = s.x + at[0];
+          pos[o + 1] = pos[o + 4] = s.y + at[1];
+          pos[o + 2] = s.z + at[2];
+          pos[o + 5] = s.z + at[2] - s.tall;
+        }
+      }
+      aPos.needsUpdate = true;
+    },
+  };
+}
+
 const SKY_FRAG = `varying vec3 vDir; uniform vec3 sun; uniform vec3 zenith; uniform vec3 mid; uniform vec3 horizon; uniform vec3 glow; uniform float glowAmt;
   void main(){
     vec3 d = normalize(vDir);
@@ -227,6 +281,42 @@ export function createStadium({ scene, renderer, small }) {
   const farPost = goalpost(postMat, true);
   const nearPost = goalpost(postMat, false);
   scene.add(farPost, nearPost);
+
+  // What the wind moves. Cloth isn't lit: its color is turned down with the
+  // light, like the crowd's.
+  const clothMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  // A red streamer on top of each upright, which goes with its post.
+  const UPRIGHT_TOP = 3.33 + 11.6;
+  const streamers = [farPost, nearPost].map((post, n) => {
+    const y = n === 0 ? 110 : -10;
+    const cloth = createCloth(
+      [-1, 1].map((side) => ({ x: CENTER_X + side * 3.085, y, z: UPRIGHT_TOP, len: 2.2, tall: 0.26, phase: side + n * 2, quick: 2 })),
+      clothMat
+    );
+    cloth.paint(["#e3262b"]);
+    post.add(cloth.mesh);
+    return cloth;
+  });
+  // Flags in the home colors behind the far end zone, on poles along the
+  // top of the wall (which bends round with the corners), where the low
+  // broadcast camera has them in the picture in front of the crowd.
+  const FLAGS = 7;
+  const FLAG_Z = 1.7;
+  const POLE = 6.2;
+  const straight = FIELD_WIDTH / 2 + 12 - 20;
+  const flagSpots = [];
+  for (let i = 0; i < FLAGS; i++) {
+    const x = CENTER_X - 31 + (i * 62) / (FLAGS - 1);
+    const dx = Math.abs(x - CENTER_X);
+    const y = dx <= straight ? 125 : 105 + Math.sqrt(20 * 20 - (dx - straight) ** 2);
+    flagSpots.push({ x, y: y + 0.4, z: FLAG_Z + POLE, len: 3.6, tall: 2, phase: i * 1.7, quick: 1 });
+  }
+  const flags = createCloth(flagSpots, clothMat);
+  const poles = new THREE.InstancedMesh(new THREE.BoxGeometry(0.16, 0.16, POLE), new THREE.MeshLambertMaterial({ color: 0x2a2d33 }), FLAGS);
+  const pm = new THREE.Matrix4();
+  flagSpots.forEach((f, i) => poles.setMatrixAt(i, pm.makeTranslation(f.x, f.y, FLAG_Z + POLE / 2)));
+  poles.frustumCulled = false;
+  scene.add(flags.mesh, poles);
   const pylonGeo = new THREE.BoxGeometry(0.14, 0.14, 0.5);
   const pylonMat = new THREE.MeshStandardMaterial({ color: 0xff6a13, roughness: 0.6 });
   for (const y of [0, 100, -10, 110])
@@ -269,6 +359,7 @@ export function createStadium({ scene, renderer, small }) {
         crowdTex.needsUpdate = true;
         trim.color.set(theme.home.primary);
         ribbon.color.set(theme.home.secondary).multiplyScalar(0.9);
+        flags.paint([theme.home.primary, theme.home.secondary]);
         if (bench) {
           const list = [];
           let seed = 77;
@@ -301,6 +392,7 @@ export function createStadium({ scene, renderer, small }) {
         skyU.glow.value.set(...atm.sky.glow);
         skyU.glowAmt.value = atm.sky.glowAmt;
         crowdMat.color.setScalar(atm.crowd);
+        clothMat.color.setScalar(Math.min(1, atm.crowd * 1.15));
         for (const [m, o] of bankMats) m.opacity = o * atm.banks;
         banks.visible = atm.banks > 0.02;
         // The same sky lights the scene softly and shows in the helmets; at
@@ -318,9 +410,13 @@ export function createStadium({ scene, renderer, small }) {
     // From behind an end zone the near uprights would stand in the shot.
     // cheer: how loud the crowd is, 0 to 1 (a touchdown, a big play); now:
     // seconds. Cheering, the crowd is on its feet on alternate beats.
-    update(camY, cheer = 0, now = 0) {
+    // wind: { x, y } in yards a second, or nothing: the flags and the
+    // streamers on the uprights stream with it, and hang in still air.
+    update(camY, cheer = 0, now = 0, wind = null) {
       nearPost.visible = camY > -6;
       farPost.visible = camY < 106;
+      flags.update(wind, now);
+      for (const s of streamers) s.update(wind, now);
       const up = cheer > 0.25 && Math.floor(now * 7) % 2 === 1 && !!teams;
       if (up && upFor !== teamKey) {
         const c = document.createElement("canvas");

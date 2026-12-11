@@ -555,7 +555,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     }
     if (atm.pool) U.uPool.value.set(CENTER_X + (fx - CENTER_X) * 0.6, fy + 2, atm.pool.radius, atm.pool.amount);
     else U.uPool.value.w = 0;
-    stadium.update(camera.position.y, frame.cheer || 0, now);
+    stadium.update(camera.position.y, frame.cheer || 0, now, s.weather ? s.weather.wind : null);
     return { info, ballAt };
   }
 

@@ -85,3 +85,25 @@ export function atmosphereFor(theme) {
   if (wx === "snow") a.snow = 0.62;
   return a;
 }
+
+// Cloth in the wind: a flag on its pole, a streamer on top of an upright.
+// Where it is `along` (0 at the pole, 1 at its free end) of its length
+// `len`, as [dx, dy, dz] from where it is tied, into `out`. wind: { x, y }
+// in yards a second as the simulation has it, or nothing for still air. In
+// still air it hangs; from about 8 mph it stands straight out downwind, and
+// it waves faster the harder it blows. t: seconds; phase: sets one cloth
+// apart from the next; quick: how lively it is (a streamer more than a flag).
+export function clothAt(out, along, len, wind, t = 0, phase = 0, quick = 1) {
+  const wx = wind ? wind.x || 0 : 0;
+  const wy = wind ? wind.y || 0 : 0;
+  const sp = Math.hypot(wx, wy);
+  const lift = Math.min(1, sp / 4);
+  const ux = sp > 0.2 ? wx / sp : 1;
+  const uy = sp > 0.2 ? wy / sp : 0;
+  const d = along * len;
+  const wave = Math.sin(t * (3 + sp * 0.8) * quick - along * 5.2 + phase) * 0.1 * len * (0.3 + lift) * along;
+  out[0] = ux * d * lift - uy * wave;
+  out[1] = uy * d * lift + ux * wave;
+  out[2] = -(1 - lift) * d * 0.9;
+  return out;
+}

@@ -250,6 +250,51 @@ test("bodies: through whole plays every limb keeps its length and nobody sinks i
   for (const kind of ["huddle", "huddleQb", "three", "qbGun", "wr", "db", "run", "backpedal", "block", "rush", "load", "throw", "catch", "down"]) assert.ok(kinds.has(kind), `no "${kind}" pose in three plays (${[...kinds].join(", ")})`);
 });
 
+test("the wind: a flag hangs in still air, stands out downwind when it blows, and waves", async () => {
+  const { clothAt } = (await load()).atmosphere;
+  const end = (wind, t = 0, phase = 0) => clothAt([0, 0, 0], 1, 4, wind, t, phase);
+  // Tied at the pole whatever the wind.
+  for (const wind of [null, { x: 0, y: 0 }, { x: -9, y: 3 }]) assert.deepEqual(clothAt([9, 9, 9], 0, 4, wind, 1.3, 2).map((v) => Math.abs(v)), [0, 0, 0]);
+  // Still air, and no weather at all: it hangs down beside the pole.
+  for (const wind of [null, undefined, { x: 0, y: 0 }, { x: 0.1, y: 0 }]) {
+    const e = end(wind, 0.7);
+    assert.ok(e[2] < -3 && Math.hypot(e[0], e[1]) < 0.6, `in still air its end is at ${e.map((v) => v.toFixed(2))}`);
+  }
+  // A breeze lifts it part of the way.
+  const breeze = end({ x: 2, y: 0 });
+  assert.ok(breeze[0] > 1 && breeze[0] < 3 && breeze[2] < -1 && breeze[2] > -3, `in a breeze: ${breeze.map((v) => v.toFixed(2))}`);
+  // From about 8 mph (4 yards a second) it stands straight out, downwind,
+  // whichever way that is.
+  for (const [wx, wy] of [[-7, 0], [7, 0], [0, 9], [5, -5], [-4, -3]]) {
+    const sp = Math.hypot(wx, wy);
+    let reach = 0;
+    let side = 0;
+    for (let k = 0; k < 40; k++) {
+      const e = end({ x: wx, y: wy }, k * 0.11, 1);
+      assert.ok(Math.abs(e[2]) < 1e-9, "level");
+      // How far out along the wind, and how far to the side of it.
+      reach += (e[0] * wx + e[1] * wy) / sp / 40;
+      side = Math.max(side, Math.abs((e[0] * wy - e[1] * wx) / sp));
+    }
+    assert.ok(Math.abs(reach - 4) < 0.05, `wind (${wx}, ${wy}): it reaches ${reach.toFixed(2)} of its 4 yards downwind`);
+    assert.ok(side > 0.25 && side < 0.8, `and waves ${side.toFixed(2)} yards either side`);
+  }
+  // Two flags side by side aren't in step.
+  assert.ok(Math.abs(end({ x: 6, y: 0 }, 1, 0)[1] - end({ x: 6, y: 0 }, 1, 1.7)[1]) > 0.1);
+  // The harder it blows the faster it waves: more turns in the same time.
+  const turns = (wind) => {
+    let n = 0;
+    let was = 0;
+    for (let k = 0; k < 600; k++) {
+      const v = end(wind, k / 60)[1];
+      if (k && Math.sign(v) !== Math.sign(was)) n++;
+      was = v;
+    }
+    return n;
+  };
+  assert.ok(turns({ x: 11, y: 0 }) > turns({ x: 5, y: 0 }) * 1.4);
+});
+
 test("art on the turf faces up: rings, discs, lines and the eye wedge are all drawn from above", async () => {
   const { createTurfArt } = await js("gameday/turf-art.js");
   const art = createTurfArt();
