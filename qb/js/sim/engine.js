@@ -5,7 +5,7 @@ import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf } 
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, alignFormation, conceptRoutes, dropFor, buildCall } from "./offense.js";
-import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, choosePersonnel } from "./defense.js";
+import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, choosePersonnel, fakeRead } from "./defense.js";
 import { coverageStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
@@ -736,13 +736,22 @@ function snap(state) {
   const disguiseTime = clamp(state.knobs.rotateTime + state.rng.gauss(0, 0.06), 0.2, 0.7);
   state.confirmT = state.disguised ? disguiseTime + 0.1 : 0.25;
   state.rushers = [];
+  // Play-action: how much of the fake this defense buys (defense.js `fakeRead`).
+  const fake = state.drop.fake ? fakeRead(state.runCred) : null;
+  state.fake = fake;
   for (const d of state.defense) {
     d.facing = -Math.PI / 2;
     const a = d.ai.assign;
     if (a.t === "rush") state.rushers.push(d);
     const moved = Math.hypot(d.x - d.truePre.x, d.y - d.truePre.y);
     d.ai.rotateDelay = moved > 2.5 ? disguiseTime : 0;
-    d.ai.paBite = d.pos === "LB" && state.drop.fake ? Math.min(1, state.runCred * (state.book && state.book.mods.paBlindSec ? 1.3 : 1)) : 0;
+    d.ai.paBite = 0;
+    d.ai.addOnAt = 0;
+    if (!fake || d.pos !== "LB") continue;
+    // Linebackers step up into their run fits, as far as they buy the fake.
+    d.ai.paBite = Math.min(1, fake.linebacker * (state.book && state.book.mods.paBlindSec ? 1.3 : 1));
+    d.ai.biteY = state.los + 2.2 - d.ai.paBite;
+    d.ai.addOnAt = state.drop.fake + 0.15 + fake.addOnDelay;
   }
   state.blockers = protectionBlockers(state);
   for (const b of state.blockers) b.home = { x: b.x, y: b.y };
@@ -1907,7 +1916,7 @@ function defenderStep(state, d, dt) {
   }
   // Play-action: linebackers step up on the fake before they drop.
   if (d.ai.paBite && state.t < state.drop.fake + 0.15) {
-    steer(d, d.x, state.los + 2.2 - d.ai.paBite, dt, { speedFrac: 0.5 * d.ai.paBite });
+    steer(d, d.x, d.ai.biteY, dt, { speedFrac: 0.5 * d.ai.paBite });
     d.faceTarget = { x: state.qb.x, y: state.qb.y };
     return;
   }

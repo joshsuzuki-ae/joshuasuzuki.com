@@ -701,6 +701,85 @@ test("the answer key is throwable on rhythm", async () => {
   assert.ok(onBeat / total >= 0.8, `${onBeat}/${total} best releases inside the rhythm window`);
 });
 
+test("play-action is only as good as the fake: the rush and the boot end play the run read", async () => {
+  const m = await load();
+  const { fakeRead, FAKE_NEUTRAL } = m.defense;
+  // The engine's own run read leaves the rush and the boot end as they were.
+  assert.equal(FAKE_NEUTRAL, m.knobs.KNOBS.runCredibility);
+  assert.equal(fakeRead(FAKE_NEUTRAL).rushTime, 1);
+  assert.equal(fakeRead(FAKE_NEUTRAL).contain, 0.4);
+  assert.deepEqual(fakeRead(undefined), fakeRead(FAKE_NEUTRAL));
+  let prev = fakeRead(0);
+  for (let read = 0.05; read <= 1.001; read += 0.05) {
+    const f = fakeRead(read);
+    assert.ok(f.rushTime >= prev.rushTime && f.contain <= prev.contain && f.addOnDelay >= prev.addOnDelay, `run read ${read.toFixed(2)}`);
+    assert.ok(f.rushTime >= 0.75 && f.rushTime <= 1.2 && f.contain >= 0.15 && f.contain <= 0.8);
+    prev = f;
+  }
+  // The same snap against a defense playing pass and one playing run: every
+  // blocked rusher takes longer to win when the fake was bought.
+  let slower = 0;
+  let stayed = { pass: 0, run: 0 };
+  for (let seed = 1; seed <= 60; seed++) {
+    const snapAt = (runCredibility, concept, formation) => {
+      const s = m.engine.createSnap(setup(m, { seed, formation, concept, kill: "stick", coverage: "cover3", runCredibility }));
+      m.engine.command(s, { type: "snap" });
+      return s;
+    };
+    const pass = snapAt(0.25, "yankee", "iPro");
+    const run = snapAt(0.95, "yankee", "iPro");
+    assert.equal(pass.rushers.length, run.rushers.length);
+    for (let i = 0; i < pass.rushers.length; i++) {
+      const a = pass.rushers[i].rush.winT;
+      const b = run.rushers[i].rush.winT;
+      if (!Number.isFinite(a)) continue;
+      assert.ok(b >= a, `seed ${seed}: ${pass.rushers[i].role} wins in ${a.toFixed(2)} playing pass, ${b.toFixed(2)} playing run`);
+      if (b > a * 1.2) slower++;
+    }
+    // A dropback has no fake: the run read doesn't touch its rush.
+    const d1 = snapAt(0.25, "stick", "gunTrips");
+    const d2 = snapAt(0.95, "stick", "gunTrips");
+    assert.equal(d1.fake, null);
+    assert.deepEqual(d1.rushers.map((r) => r.rush.winT), d2.rushers.map((r) => r.rush.winT));
+    // The boot's unblocked end.
+    for (const [key, cred] of [["pass", 0.25], ["run", 0.95]]) if (snapAt(cred, "paBoot", "iPro").containId) stayed[key]++;
+  }
+  assert.ok(slower > 60, `${slower} rushers were clearly slower against a bought fake`);
+  assert.ok(stayed.pass >= 30 && stayed.run <= 16, `the boot end stayed home on ${stayed.pass} of 60 playing pass and ${stayed.run} of 60 playing run`);
+});
+
+test("a linebacker who bit on the fake has to find the ball before he adds on", async () => {
+  const m = await load();
+  let checked = 0;
+  for (let seed = 1; seed <= 40 && checked < 6; seed++) {
+    const at = (runCredibility) => {
+      const s = m.engine.createSnap(setup(m, { seed, formation: "ucDoubles", concept: "drift", kill: "stick", coverage: "twoMan", runCredibility }));
+      m.engine.command(s, { type: "snap" });
+      const lb = s.defense.find((d) => d.ai.assign.hug && s.byId[d.ai.assign.targetId] && s.byId[d.ai.assign.targetId].status === "blocking");
+      if (!lb) return null;
+      let addedAt = null;
+      let deepest = Infinity;
+      for (let i = 0; i < 400 && s.phase !== "dead"; i++) {
+        m.engine.step(s);
+        if (!lb.rush) deepest = Math.min(deepest, lb.y - s.los);
+        else if (addedAt === null) addedAt = s.t;
+      }
+      return { addedAt, deepest, due: lb.ai.addOnAt, fake: s.drop.fake };
+    };
+    const pass = at(0.25);
+    const run = at(0.9);
+    if (!pass || !run || pass.addedAt === null || run.addedAt === null) continue;
+    checked++;
+    // He comes when he has found the ball, later the harder he bit, and he
+    // waits in his run fit, not in the backfield.
+    assert.ok(run.addedAt >= run.due - 0.02 && run.addedAt < run.due + 0.3, `seed ${seed}: added on at ${run.addedAt.toFixed(2)}, due ${run.due.toFixed(2)}`);
+    assert.ok(run.addedAt > pass.addedAt + 0.6, `seed ${seed}: ${pass.addedAt.toFixed(2)} playing pass, ${run.addedAt.toFixed(2)} playing run`);
+    assert.ok(run.deepest > 0.5, `seed ${seed}: he waited ${run.deepest.toFixed(1)} yards past the line`);
+    assert.ok(run.due > run.fake + 1);
+  }
+  assert.ok(checked >= 4, `${checked} snaps with a linebacker adding on`);
+});
+
 test("the boot rolls toward its flat and corner", async () => {
   const m = await load();
   for (const dir of [1, -1]) {
