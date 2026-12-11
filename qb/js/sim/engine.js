@@ -315,6 +315,14 @@ export function mikeCandidates(state) {
   return state.defense.filter((d) => !onTheLine(d) && (d.pos === "LB" || (d.y - state.los < 7 && Math.abs(d.x - state.ballX) < 12))).sort((a, b) => a.x - b.x);
 }
 
+// Who would block whom if the ball were snapped now (a key: equal keys are
+// the same protection).
+export function protectionLook(state) {
+  const rushers = state.defense.filter((d) => d.ai.assign.t === "rush");
+  const prot = assignProtection(protectionBlockers(state), rushers, state.slide, state.ballX, countedDefenders(state));
+  return `${[...prot.byRusher].map(([r, b]) => `${r}:${b}`).sort().join(" ")}|${[...prot.free].sort().join(",")}`;
+}
+
 function protectionBlockers(state) {
   return state.offense.filter((p) => p.pos === "OL" || p.routeKey === "block" || p.routeKey === "checkdown");
 }

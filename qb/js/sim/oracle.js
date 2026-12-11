@@ -1,4 +1,4 @@
-import { createSnap, step, command, readSnapshot, earliestRelease, readyToSnap, autoThrowType } from "./engine.js";
+import { createSnap, step, command, readSnapshot, earliestRelease, readyToSnap, autoThrowType, protectionLook } from "./engine.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -33,6 +33,25 @@ function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK) {
   }
   if (s.phase === "presnap") command(s, { type: "snap" });
   return s;
+}
+
+// The protection the line would set changes as the defense moves before the
+// snap. One snap moment inside each stretch of the play clock with its own
+// protection, aimed so the ball (which comes on the count) is snapped mid-stretch.
+function protectionMoments(setup) {
+  const s = createSnap({ ...setup, playClock: AT_LINE_CLOCK });
+  command(s, { type: "set" });
+  const stretches = [];
+  let cur = null;
+  for (let i = 0; s.phase === "presnap" && s.playClock > 1; i++) {
+    step(s);
+    if (i % 3 || !readyToSnap(s)) continue;
+    const look = protectionLook(s);
+    if (cur && cur.look === look) cur.lo = s.playClock;
+    else stretches.push((cur = { look, hi: s.playClock, lo: s.playClock }));
+  }
+  const countLag = (s.snapCount - 1) * (0.5 + HUT_STEPS / 60);
+  return stretches.map((st) => Math.min(AT_LINE_CLOCK, (st.hi + st.lo) / 2 + countLag));
 }
 
 // When the rush gets home if nobody throws, snapping at `snapAt`.
@@ -71,7 +90,7 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
-  for (const snapAt of SNAP_CHOICES) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
+  for (const snapAt of [...SNAP_CHOICES, ...protectionMoments(setup)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
   const reads = [];
   for (const rd of scan.reads) {
     const curve = curves.get(rd.id) || [];

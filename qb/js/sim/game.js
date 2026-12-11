@@ -150,17 +150,28 @@ export function createGame(mode, knobs, options = {}) {
     return game;
   }
   game.scenarios = [];
-  const quarters = ["Q1", "Q2", "Q3", "Q4"];
   game.weather = rollWeather(rng);
-  for (let i = 0; i < 5; i++) {
-    const down = rng.weighted([[1, 3], [2, 3], [3, 4]]);
-    const togo = down === 1 ? 10 : down === 2 ? rng.int(3, 10) : rng.weighted([[rng.int(1, 3), 3], [rng.int(4, 7), 3], [rng.int(8, 13), 3]]);
-    const los = rng.int(18, 78);
-    const sit = { daily: true, weather: game.weather, down, togo, los, ballX: hashFor(rng), quarter: i >= 3 ? "Q4" : rng.pick(quarters), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) };
-    sit.runCredibility = rng.range(0.25, 0.95);
-    game.scenarios.push(designedSnap(game, rng, sit, game.scenarios));
-  }
+  // `firstOnly` builds the first snap alone, so play can start while
+  // addDailySnap builds the rest from the same draw.
+  const upTo = options.firstOnly ? 1 : game.total;
+  while (game.scenarios.length < upTo) addDailySnap(game);
   return game;
+}
+
+const QUARTERS = ["Q1", "Q2", "Q3", "Q4"];
+
+// The Daily's next snap, drawn after the ones already built: building them
+// one at a time gives the same five as building them together.
+export function addDailySnap(game) {
+  const rng = game.rng;
+  const i = game.scenarios.length;
+  const down = rng.weighted([[1, 3], [2, 3], [3, 4]]);
+  const togo = down === 1 ? 10 : down === 2 ? rng.int(3, 10) : rng.weighted([[rng.int(1, 3), 3], [rng.int(4, 7), 3], [rng.int(8, 13), 3]]);
+  const los = rng.int(18, 78);
+  const sit = { daily: true, weather: game.weather, down, togo, los, ballX: hashFor(rng), quarter: i >= 3 ? "Q4" : rng.pick(QUARTERS), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) };
+  sit.runCredibility = rng.range(0.25, 0.95);
+  game.scenarios.push(designedSnap(game, rng, sit, game.scenarios));
+  return game.scenarios[i];
 }
 
 // Fourth quarter, under five minutes, within one score: the voices and the
@@ -173,9 +184,16 @@ export function lateClose(scenario) {
 
 // Daily snaps are rerolled until the simulation agrees there is one clearly
 // best read, and the five snaps don't repeat a concept-coverage pair.
+// Six designs to find a clear key; after that the best answerable one so far,
+// or more draws until there is one. Every Daily snap has an answer the
+// player can reach. The cap is far past anything the draw needs.
+const CLEAR_TRIES = 6;
+const MAX_TRIES = 200;
+
 function designedSnap(game, rng, sit, existing) {
   let fallback = null;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
+    if (attempt >= CLEAR_TRIES && fallback) return fallback;
     const used = { trick: existing.some((e) => e.play && e.play.type === "trick") };
     const sc = buildScenario(rng, sit, game.knobs, { book: game.options.playbook, used });
     if (existing.some((e) => e.concept === sc.concept)) continue;
@@ -187,7 +205,7 @@ function designedSnap(game, rng, sit, existing) {
     if (sc.analysis.clear) return sc;
     if (!fallback || (sc.analysis.reads[0]?.value ?? -9) > (fallback.analysis.reads[0]?.value ?? -9)) fallback = sc;
   }
-  return fallback || buildScenario(rng, sit, game.knobs, { book: game.options.playbook });
+  throw new Error(`No answerable design in ${MAX_TRIES} draws (${game.seedKey}, ${game.options.playbook}, snap ${existing.length + 1})`);
 }
 
 export function nextScenario(game) {

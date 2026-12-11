@@ -170,6 +170,7 @@ const flow = createSnapFlow({
     refresh: () => refreshAll(),
     closeMenu: () => closeMenu(),
     loading: (text) => showLoading(text),
+    loaded: () => closeOverlay(),
     gameReady: (game) => {
       app.theme = themeFor(game);
       prepareTheme(app.theme);

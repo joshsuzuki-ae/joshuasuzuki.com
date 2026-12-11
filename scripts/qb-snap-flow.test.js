@@ -2,20 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
-import { createGame } from "../qb/js/sim/game.js";
+import { createGame, addDailySnap } from "../qb/js/sim/game.js";
 import { DT } from "../qb/js/sim/engine.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+
+async function wholeDaily(knobs, options) {
+  const g = createGame("daily", knobs, options);
+  return { scenarios: g.scenarios, weather: g.weather };
+}
 
 // The snap flow runs a whole Daily with no DOM: the page's part is the ui
 // hooks, stubbed here to record what they were asked to show.
-function harness(prefs = {}) {
-  const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0 };
+function harness(prefs = {}, daily = null) {
+  const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0, loaded: 0 };
   const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
   const events = createGameEvents();
   const oracle = {
-    daily: async (knobs, options) => {
-      const g = createGame("daily", knobs, options);
-      return { scenarios: g.scenarios, weather: g.weather };
-    },
+    daily: daily || wholeDaily,
     analyze: async () => null,
   };
   const tendencies = { observe() {}, finishDaily() {} };
@@ -32,6 +35,7 @@ function harness(prefs = {}) {
       refresh() {},
       closeMenu() {},
       loading: () => seen.loading++,
+      loaded: () => seen.loaded++,
       gameReady: () => seen.gameReady++,
       summary: () => seen.summary++,
       snapStarting() {},
@@ -150,4 +154,42 @@ test("snap flow: marks and the checkdown back", () => {
   const rb = { pos: "RB", route: { block: false }, status: "route" };
   assert.equal(checkdownBack({ offense: [{ pos: "WR", route: {} }, rb] }), rb);
   assert.equal(checkdownBack({ offense: [{ ...rb, status: "blocking" }] }), null);
+});
+
+test("snap flow: play starts on the Daily's first snap while the other four are built", async () => {
+  let finish;
+  const rest = new Promise((r) => (finish = r));
+  const daily = (knobs, options, { onFirst } = {}) => {
+    const g = createGame("daily", knobs, { ...options, firstOnly: true });
+    onFirst({ scenarios: g.scenarios.slice(), weather: g.weather });
+    return rest.then(() => {
+      while (g.scenarios.length < g.total) addDailySnap(g);
+      return { scenarios: g.scenarios, weather: g.weather };
+    });
+  };
+  const h = harness({ playbook: "johnson" }, daily);
+  const { app, flow, seen } = h;
+  await flow.newGame();
+  assert.equal(app.game.scenarios.length, 1, "the game started on the first snap alone");
+  assert.ok(app.state, "the first snap is under way");
+  playSnap(h, { t: 0 });
+  flow.nextSnap();
+  assert.equal(seen.loading, 2, "the second snap waits behind the loading screen");
+  finish();
+  await rest;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(seen.loaded, 1);
+  assert.equal(app.game.index, 1);
+  assert.equal(app.scenario, app.game.scenarios[1], "then it carries on with the second snap");
+  assert.equal(app.game.scenarios.length, 5);
+});
+
+test("a Daily built one snap at a time is the same five as one built at once", () => {
+  const whole = createGame("daily", KNOBS, { dateKey: "2026-11-24", playbook: "reid" });
+  const parts = createGame("daily", KNOBS, { dateKey: "2026-11-24", playbook: "reid", firstOnly: true });
+  assert.equal(parts.scenarios.length, 1);
+  while (parts.scenarios.length < parts.total) addDailySnap(parts);
+  const sig = (g) => g.scenarios.map((s) => [s.seed, s.concept, s.formation, s.coverage, s.analysis.bestId, s.analysis.reads[0].idealT].join(" "));
+  assert.deepEqual(sig(parts), sig(whole));
+  assert.deepEqual(parts.weather, whole.weather);
 });

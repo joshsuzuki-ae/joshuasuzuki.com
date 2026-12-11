@@ -1653,3 +1653,21 @@ test("answer keys: a Daily's answers aren't sacked before the throw, early, typi
     }
   }
 });
+
+test("Dailies: every snap has a key with an answer the player can reach, over many dates and every book", async () => {
+  const m = await load();
+  const playbooks = await sim("playbooks.js");
+  // Reid on 3 and 25 Nov 2026 were handed a snap with no key at all once
+  // six designs had failed.
+  const cases = [["2026-11-03", "reid"], ["2026-11-25", "reid"]];
+  for (const day of ["2026-09-26", "2026-10-07", "2026-11-14", "2026-12-02", "2027-01-09", "2027-02-20"]) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([day, book]);
+  for (const [dateKey, book] of cases) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
+    assert.equal(game.scenarios.length, 5);
+    game.scenarios.forEach((sc, i) => {
+      const an = sc.analysis;
+      assert.ok(an && an.bestId && an.reads[0], `${book} ${dateKey} snap ${i + 1} (${sc.concept}): no answer key`);
+      assert.ok(an.reads[0].idealT <= an.sackT - 0.25, `${book} ${dateKey} snap ${i + 1}: the answer comes after the rush`);
+    });
+  }
+});

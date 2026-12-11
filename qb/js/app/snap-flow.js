@@ -20,6 +20,7 @@ import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFl
 //   refresh()            panels need rebuilding
 //   closeMenu()          a long-press or route menu is open
 //   loading(text)        the Daily is still being built
+//   loaded()             it's built: take the loading screen down
 //   gameReady(game)      a game was created, before its first snap
 //   summary()            the game is over
 //   snapStarting()       a new down: clear the banner, tape and lower third
@@ -55,6 +56,8 @@ export function checkdownBack(s) {
 
 export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui }) {
   const dailyCache = new Map();
+  // Dailies still being built: their first snap, and the whole five.
+  const building = new Map();
   let acc = 0;
 
   // ------------------------------------------------------------ the Daily
@@ -67,14 +70,26 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   // picked that book today), built off the main thread and cached.
   function buildDaily(day, book = currentBook()) {
     const key = `${day}:${book}`;
-    if (!dailyCache.has(`p:${key}`)) {
-      const p = oracle.daily(KNOBS, { dateKey: day, playbook: book }).then((d) => {
+    if (!building.has(key)) {
+      let firstSnap;
+      const first = new Promise((resolve) => (firstSnap = resolve));
+      const full = oracle.daily(KNOBS, { dateKey: day, playbook: book }, { onFirst: firstSnap }).then((d) => {
         dailyCache.set(key, d);
+        firstSnap(d);
         return d;
       });
-      dailyCache.set(`p:${key}`, p);
+      building.set(key, { first, full });
     }
-    return dailyCache.get(`p:${key}`);
+    return building.get(key).full;
+  }
+
+  // What a game can start on: the whole Daily if it's built, else its first
+  // snap, with the rest to come.
+  async function startable(day, book) {
+    buildDaily(day, book);
+    const { first, full } = building.get(`${day}:${book}`);
+    const d = await first;
+    return dailyCache.get(`${day}:${book}`) || { weather: d.weather, scenarios: d.scenarios.slice(), rest: full };
   }
 
   // The Daily Five: the same five situations, physics and defenses for
@@ -89,7 +104,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     let prebuilt = dailyCache.get(`${options.dateKey}:${options.playbook}`);
     if (!prebuilt) {
       ui.loading("Building today's five…");
-      prebuilt = await buildDaily(options.dateKey);
+      prebuilt = await startable(options.dateKey, options.playbook);
     }
     options.prebuilt = prebuilt;
     app.game = createGame("daily", app.knobs, options);
@@ -100,6 +115,17 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function nextSnap() {
     const game = app.game;
     if (game.over) return ui.summary();
+    const rest = game.options.prebuilt && game.options.prebuilt.rest;
+    if (!game.scenarios[game.index] && rest) {
+      // He got here before the rest of the Daily was built.
+      ui.loading("Building the next snap…");
+      rest.then((d) => {
+        for (let i = 0; i < d.scenarios.length; i++) game.scenarios[i] = game.scenarios[i] || d.scenarios[i];
+        ui.loaded();
+        if (app.game === game) nextSnap();
+      });
+      return;
+    }
     ui.closeMenu();
     app.scenario = nextScenario(game);
     app.state = startSnap(game, app.scenario);
