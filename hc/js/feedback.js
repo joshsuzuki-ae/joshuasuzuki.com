@@ -131,6 +131,8 @@ function qbReason(play, result) {
       return [ai.rpo && ai.rpo.right ? "good" : "bad", ai.rpo && ai.rpo.right ? `The read defender stepped up for the run, so he pulled it and threw to ${who}.` : `He misread the RPO: the defender had dropped under the throw to ${who}.`];
     case "checkdown":
       return [missed ? "bad" : "info", missed ? `He checked down to ${who} and missed ${missed.label} coming open.` : `Nothing downfield came open in time, so he checked it down to ${who}.`];
+    case "oneOnOne":
+      return ["info", `They brought pressure with men kept in to block, so he took the one-on-one to ${who}.`];
     case "underPressure":
       return ["info", `With the rush on him he got it out to ${who}.`];
     case "late":
