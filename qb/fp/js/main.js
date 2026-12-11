@@ -4,7 +4,9 @@
 // ../../js/main.js and uses the same modules, and changes none of them.
 import { DT, command, step, autoThrowType } from "../../js/sim/engine.js";
 import { KNOBS } from "../../js/sim/knobs.js";
-import { createGame, nextScenario, replayScenario, startSnap, recordSnap, snapSetup, todayKey, dailyNumber, lateClose } from "../../js/sim/game.js";
+import { createGame, nextScenario, replayScenario, startSnap, buildScenario, recordSnap, snapSetup, todayKey, dailyNumber, lateClose } from "../../js/sim/game.js";
+import { createRng } from "../../js/sim/rng.js";
+import { CENTER_X } from "../../js/sim/field.js";
 import { CONCEPTS } from "../../js/sim/offense.js";
 import { buildRoutePath } from "../../js/sim/routes.js";
 import { passerRating } from "../../js/sim/grading.js";
@@ -1037,6 +1039,7 @@ function showMenu() {
           prefs.playbook = v;
           savePrefs();
           buildDaily(dateKey);
+          if (!app.state) showPreview();
         }),
         select("Picture quality", quality(), [["auto", "Auto: adjusts to hold a smooth frame rate"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], setQuality),
         select("Helmet", prefs.helmet === false ? "off" : "on", [["on", "Show the facemask"], ["off", "Clear view"]], (v) => {
@@ -1187,6 +1190,37 @@ function restorePlayers(s) {
   });
 }
 
+// Behind the first screen: a formation at the line, seen from the helmet.
+function showPreview() {
+  const game = createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: currentBook() });
+  const scenario = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: currentBook() });
+  app.preview = startSnap(game, scenario);
+  app.previewPlayers = [...app.preview.offense, ...app.preview.defense];
+  renderer.setTheme(themeFor(game));
+}
+
+function drawPreview(now) {
+  const s = app.preview;
+  viewCtx.qbX = s.qb.x;
+  viewCtx.qbY = s.qb.y;
+  viewCtx.atLine = 1;
+  viewCtx.mouseLook = false;
+  viewCtx.deadFor = 0;
+  updateView(view, s, viewCtx, 0);
+  frameInfo.state = s;
+  frameInfo.time = now / 1000;
+  frameInfo.lead = 0;
+  frameInfo.players = app.previewPlayers;
+  frameInfo.huddle = false;
+  frameInfo.deadFor = 0;
+  frameInfo.fallers = null;
+  frameInfo.marks.length = 0;
+  frameInfo.helmet = prefs.helmet !== false && params.get("helmet") !== "0";
+  frameInfo.detail = governor.level <= DETAIL_UNTIL;
+  frameInfo.cheer = 0;
+  renderer.draw(frameInfo);
+}
+
 function buildMarks(s) {
   const marks = frameInfo.marks;
   marks.length = 0;
@@ -1249,6 +1283,7 @@ function frame(now) {
       tickHud();
     }
   }
+  if (!s && app.preview && renderer) drawPreview(now);
   if (s && renderer) {
     const moving = s.phase !== "presnap" && s.phase !== "dead" && !app.paused && !app.replay;
     const lead = moving ? acc : 0;
@@ -1343,6 +1378,9 @@ if (!renderer) showUnsupported();
 else {
   buildDaily(dateKey);
   if (bench || params.has("autostart")) newGame();
-  else showMenu();
+  else {
+    showPreview();
+    showMenu();
+  }
   requestAnimationFrame(frame);
 }
