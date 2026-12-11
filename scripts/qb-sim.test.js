@@ -2746,3 +2746,22 @@ test("the sideline: a carrier along it with a pursuer inside him and on him goes
   assert.ok(s.result.oob, "run out of bounds");
   assert.ok(Math.abs(s.result.yards - 12) < 0.6);
 });
+
+test("runs: the shape of the yards (NFL 2024: 10+ on 10.7% of carries, 20+ on 2.5%)", async () => {
+  const { rollRun } = await sim("run-game.js");
+  const { createRng } = await sim("rng.js");
+  const rng = createRng("run-shape");
+  const n = 20000;
+  let yards = 0;
+  let ten = 0;
+  let twenty = 0;
+  for (let i = 0; i < n; i++) {
+    const r = rollRun(rng, { mean: 2.9, sd: 2.6, bust: 0.05 }, 30);
+    yards += r.yards;
+    if (r.yards >= 10) ten++;
+    if (r.yards >= 20) twenty++;
+  }
+  assert.ok(ten / n > 0.08 && ten / n < 0.14, `10+ on ${((100 * ten) / n).toFixed(1)}%`);
+  assert.ok(twenty / n > 0.015 && twenty / n < 0.04, `20+ on ${((100 * twenty) / n).toFixed(1)}%`);
+  assert.ok(yards / n > 3.6 && yards / n < 4.8, `${(yards / n).toFixed(2)} a carry`);
+});

@@ -128,10 +128,19 @@ export function runOutlook(state, opts = {}) {
 }
 
 // The yards: a roll around the outlook's mean, and now and then a long one.
+// A run that gets through the line to the second level gains a few more
+// before the safeties fit it (this is most of the NFL's 10-to-19-yard
+// runs); a bust is the one that gets past them too.
+const SECOND_LEVEL = 3; // yards: through the line
+const SECOND_LEVEL_CHANCE = 0.32;
+const SECOND_LEVEL_YARDS = 5; // mean of the extra, exponential
+const BUST_SCALE = 0.55;
+
 export function rollRun(rng, outlook, los) {
   let yards = rng.gauss(outlook.mean, outlook.sd);
-  const broke = rng.chance(outlook.bust);
+  const broke = rng.chance(outlook.bust * BUST_SCALE);
   if (broke) yards = Math.max(yards, 4) + rng.range(8, 30);
+  else if (yards >= SECOND_LEVEL && rng.chance(SECOND_LEVEL_CHANCE)) yards += -SECOND_LEVEL_YARDS * Math.log(Math.max(1e-9, 1 - rng.next()));
   yards = clamp(Math.round(yards), -4, GOAL_OPP - los) || 0;
   return { yards, broke, td: los + yards >= GOAL_OPP };
 }
