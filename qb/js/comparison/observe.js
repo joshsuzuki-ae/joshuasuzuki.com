@@ -22,8 +22,6 @@ import { ROUTES } from "../sim/routes.js";
 // and `late` (seconds after the top of the drop) are the plain numbers behind
 // depth and tempo, kept for display.
 
-export const OBSERVATION_VERSION = 1;
-
 // A window tighter than this at the release is a risky throw.
 const TIGHT_WINDOW = 0.4;
 // The deepest and shallowest routes must differ by this much for a throw's
