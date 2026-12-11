@@ -2728,6 +2728,37 @@ test("max protect called before a shift finishes still stands when it does", asy
   assert.ok(!s.maxProtect && backs.some((p) => p.routeKey !== "block") && s.reads.some((r) => backs.some((p) => p.id === r.id)), "calling it off puts the play back");
 });
 
+test("the protection set at the line stands through a kill and an audible; the new play's routes replace the hot routes", async () => {
+  const m = await load();
+  const { command, step } = m.engine;
+  const backsOf = (s) => s.offense.filter((p) => p.pos === "RB" || p.pos === "TE" || p.pos === "FB");
+  const inToBlock = (s, ps) => ps.every((p) => p.routeKey === "block" && p.readNum === null && !s.reads.some((r) => r.id === p.id));
+  for (const change of [{ type: "kill" }, { type: "audible", concept: "slantFlat" }]) {
+    const s = m.engine.createSnap(setup(m, { formation: "aceTwins", concept: "stick", kill: "verts", playClock: 25 }));
+    command(s, { type: "set" });
+    step(s);
+    assert.ok(command(s, { type: "maxProtect" }));
+    const x = s.offense.find((p) => p.pos === "WR");
+    assert.ok(command(s, { type: "hotRoute", id: x.id, route: "fade" }));
+    assert.ok(command(s, change), change.type);
+    assert.ok(s.maxProtect && inToBlock(s, backsOf(s)), `max protect stands through the ${change.type}`);
+    assert.ok(!s.hotRoutes[x.id] && x.routeKey !== "fade", `the ${change.type}'s routes replace the hot route`);
+    // Off again, the new play's routes come back for the backs.
+    command(s, { type: "maxProtect" });
+    assert.ok(!s.maxProtect && backsOf(s).some((p) => p.routeKey !== "block"));
+  }
+  // One back kept in stands through a kill too, and releasing him puts him back in the progression.
+  const s = m.engine.createSnap(setup(m, { formation: "aceTwins", concept: "stick", kill: "verts", playClock: 25 }));
+  command(s, { type: "set" });
+  step(s);
+  const rb = s.byRole.rb;
+  assert.ok(command(s, { type: "protect", id: rb.id }));
+  assert.ok(command(s, { type: "kill" }));
+  assert.ok(inToBlock(s, [rb]), "kept in through the kill");
+  command(s, { type: "protect", id: rb.id });
+  assert.ok(rb.routeKey !== "block" && (s.reads.some((r) => r.id === rb.id) || !m.offense.CONCEPTS[s.concept].reads.includes("rb")), "released into the new play's route");
+});
+
 test("first person's Daily: every snap has a key under its options, a replacement where QB1's has none", async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");

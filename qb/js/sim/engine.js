@@ -66,6 +66,8 @@ export function createSnap(setup) {
     pressure: { level: "clean", ttc: 9, angle: 0 },
     platform: "set",
     hotRoutes: {},
+    keptIn: {},
+    bustRoutes: {},
     runCred: setup.runCredibility ?? knobs.runCredibility,
   };
   // Offense
@@ -338,13 +340,31 @@ function applyConcept(state, conceptKey) {
   if (state.motionMan === undefined) state.motionMan = mm ? mm.id : null;
 }
 
-// Max protect: every back and tight end stays in to block, and comes out of
-// the progression.
-function keepBacksIn(state) {
-  const backs = state.offense.filter((p) => p.pos === "RB" || p.pos === "TE" || p.pos === "FB");
-  for (const p of backs) p.routeKey = "block";
-  const ids = new Set(backs.map((p) => p.id));
+// The protection the quarterback set at the line (max protect, a back or
+// tight end kept in) belongs to the protection, not the routes: it stands
+// when the routes are dealt again, after a shift or motion, a kill or an
+// audible, the way the line's own calls do. The men kept in block and come
+// out of the progression.
+function keepLineCalls(state) {
+  const kept = state.offense.filter((p) => (state.maxProtect && (p.pos === "RB" || p.pos === "TE" || p.pos === "FB")) || (state.keptIn || {})[p.id]);
+  for (const p of kept) {
+    p.routeKey = "block";
+    p.readNum = null;
+  }
+  const ids = new Set(kept.map((p) => p.id));
   state.reads = state.reads.filter((r) => !ids.has(r.id));
+  // A man who missed a late call keeps running what he thought it was.
+  for (const [id, route] of Object.entries(state.bustRoutes || {})) if (!ids.has(id)) state.byId[id].routeKey = route;
+}
+
+// The play changed at the line (a kill, an audible): the new play's routes
+// replace the old one's, hot routes included. The protection stands.
+function dealNewPlay(state) {
+  state.hotRoutes = {};
+  state.bustRoutes = {};
+  for (const p of state.offense) p.hotRouted = false;
+  applyConcept(state, state.concept);
+  keepLineCalls(state);
 }
 
 function predictProtection(state) {
@@ -430,7 +450,7 @@ function presnapCommand(state, cmd) {
       state.killed = true;
       const late = state.playClock < 3;
       [state.concept, state.killConcept] = [state.killConcept, state.concept];
-      applyConcept(state, state.concept);
+      dealNewPlay(state);
       if (late && rng.chance(0.35 * state.knobs.bustRate)) {
         const victims = state.reads.filter((r) => r.role !== "rb");
         const v = rng.pick(victims);
@@ -440,6 +460,7 @@ function presnapCommand(state, cmd) {
           if (old) {
             p.routeKey = old;
             p.busted = true;
+            state.bustRoutes = { ...state.bustRoutes, [p.id]: old };
           }
         }
       }
@@ -459,7 +480,7 @@ function presnapCommand(state, cmd) {
       const late = state.playClock < 3;
       state.audibled = cmd.concept;
       state.concept = cmd.concept;
-      applyConcept(state, state.concept);
+      dealNewPlay(state);
       state.playClock -= 2;
       if (late && rng.chance(0.45 * state.knobs.bustRate)) bustRandom(state, "the audible came too late");
       rebuildCall(state);
@@ -532,8 +553,10 @@ function presnapCommand(state, cmd) {
       const p = state.byId[cmd.id];
       if (!p || !(p.pos === "RB" || p.pos === "TE" || p.pos === "FB")) return false;
       const keep = p.routeKey !== "block";
-      p.routeKey = keep ? "block" : state.routeMap[p.role] || "checkdown";
-      state.reads = state.reads.filter((r) => r.id !== p.id || !keep);
+      state.keptIn = { ...state.keptIn, [p.id]: keep };
+      if (!keep) delete state.keptIn[p.id];
+      applyConcept(state, state.concept);
+      keepLineCalls(state);
       predictProtection(state);
       return true;
     }
@@ -543,8 +566,8 @@ function presnapCommand(state, cmd) {
       if (!backs.length) return false;
       const on = !state.maxProtect;
       state.maxProtect = on;
-      if (on) keepBacksIn(state);
-      else applyConcept(state, state.concept);
+      applyConcept(state, state.concept);
+      keepLineCalls(state);
       predictProtection(state);
       log(state, "mike", on ? "Max protect: backs and tight ends stay in." : "Back to the called protection.");
       return true;
@@ -564,6 +587,7 @@ function bustRandom(state, why) {
   const wrong = ["go", "hitch", "slant", "out"].filter((k) => k !== v.routeKey);
   v.routeKey = state.rng.pick(wrong);
   v.busted = true;
+  state.bustRoutes = { ...state.bustRoutes, [v.id]: v.routeKey };
   state.busted = v.id;
   state.bustWhy = why;
   log(state, "reveal", `${v.label} didn't get it: ${why}.`);
@@ -728,9 +752,7 @@ function finishMotion(state) {
     }
   }
   applyConcept(state, state.concept);
-  // The routes were just dealt again for the new alignment: a max protect
-  // called before the motion finished still stands.
-  if (state.maxProtect) keepBacksIn(state);
+  keepLineCalls(state);
   predictProtection(state);
   // The bark names the motion, not the answer: who travels with him is for
   // the player to see.
