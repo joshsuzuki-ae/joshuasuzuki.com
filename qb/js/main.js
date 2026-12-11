@@ -1,4 +1,4 @@
-import { DT, command, step, leadPoint, autoThrowType } from "./sim/engine.js";
+import { DT, command, step, leadPoint, autoThrowType, motionPath } from "./sim/engine.js";
 import { createRng } from "./sim/rng.js";
 import { CENTER_X } from "./sim/field.js";
 import { KNOBS } from "./sim/knobs.js";
@@ -123,6 +123,19 @@ function resize() {
   app.dpr = dpr;
 }
 window.addEventListener("resize", resize);
+
+// The score and clock bugs, in canvas pixels: pre-snap routes stop short of them.
+const hudBugs = [$("[data-hud-tl]"), $("[data-hud-tr]")];
+function measureHud() {
+  const st = stage.getBoundingClientRect();
+  app.hud = hudBugs
+    .map((el) => el.getBoundingClientRect())
+    .filter((r) => r.width && r.height)
+    .map((r) => ({ x0: r.left - st.left, x1: r.right - st.left, y1: r.bottom - st.top }));
+}
+const hudObserver = new ResizeObserver(measureHud);
+for (const el of hudBugs) hudObserver.observe(el);
+hudObserver.observe(stage);
 // The stage changes size when the helper panel slides away; the canvas
 // stretches during the slide and re-renders at full sharpness once it settles.
 let resizeTimer = null;
@@ -1542,19 +1555,40 @@ function routesForView(state) {
   if (app.routeCache && app.routeCache.key === routeKey(state)) return app.routeCache.list;
   const list = [];
   const names = {};
+  // The motion man's route runs from where the called motion takes him; a
+  // jet runs to the flat the way he's going (as the engine builds it).
+  const m = state.motion && !state.motion.done ? state.motion : null;
   for (const p of state.offense) {
     if (p.pos === "OL" || p.pos === "QB") continue;
-    const side = p.x < state.ballX ? -1 : 1;
-    const rp = buildRoutePath(p.routeKey || "checkdown", side, p.x, state.los);
+    let key = p.routeKey || "checkdown";
+    const type = m ? m.type : state.motionType || "across";
+    const lead = m && m.id === p.id ? m.path.slice(m.idx) : !state.motion && state.motionMan === p.id ? motionPath(state, p, type) : [];
+    const x = lead.length ? lead[lead.length - 1].x : p.x;
+    let side = Math.abs(x - state.ballX) < 0.6 && p.alignSide ? Math.sign(p.alignSide) : x < state.ballX ? -1 : 1;
+    if (lead.length && type === "jet" && key !== "block") {
+      key = "flat";
+      side = (m ? m.from.x : p.x) < state.ballX ? 1 : -1;
+    }
+    const rp = buildRoutePath(key, side, x, state.los);
     names[p.id] = rp.name;
-    list.push({ id: p.id, x: p.x, y: p.y, pts: rp.pts, readNum: p.readNum, block: rp.block, check: rp.check });
+    list.push({ id: p.id, x: p.x, y: p.y, pts: rp.block ? rp.pts : [...lead, ...rp.pts], readNum: p.readNum, block: rp.block, check: rp.check });
   }
   app.routeCache = { key: routeKey(state), list, names };
   return list;
 }
 
+// After the snap: the routes the engine built, from where each man was when
+// the ball was snapped (the first frame after it).
+function knownRoutesFor(state) {
+  if (app.known && app.known.state === state) return app.known.list;
+  const list = (state.receivers || []).filter((r) => r.route).map((r) => ({ id: r.id, x: r.x, y: r.y, pts: r.route.pts, readNum: r.readNum, block: r.route.block }));
+  app.known = { state, list };
+  return list;
+}
+
 function routeKey(state) {
-  return state.offense.map((p) => `${p.routeKey}:${p.x.toFixed(1)}`).join("|") + state.concept;
+  const m = state.motion;
+  return state.offense.map((p) => `${p.routeKey}:${p.x.toFixed(1)}`).join("|") + state.concept + (m ? `${m.idx}${m.done ? "d" : ""}` : "-");
 }
 
 let last = performance.now();
@@ -1629,6 +1663,7 @@ function frame(now) {
     const view = {
       aids,
       routes: presnap && s === app.state ? routesForView(s) : null,
+      hud: app.hud || [],
       routeNames: presnap && app.routeCache ? app.routeCache.names : null,
       hoverId: app.hoverId,
       // No defensive markers before the snap: the defense reads from how it
@@ -1637,7 +1672,7 @@ function frame(now) {
       huddle: huddleK < 1,
       vision: visionView(s, now / 1000),
       focusId: s !== app.state ? null : presnap ? app.hoverId : s.qbEyes && s.qbEyes.id,
-      knownRoutes: s === app.state && app.routeCache ? app.routeCache.list : null,
+      knownRoutes: s === app.state && !presnap ? knownRoutesFor(s) : null,
       // Defenders' roles only on the film after the play: before it, you
       // read them from where they line up.
       defLabels: s.phase === "dead",

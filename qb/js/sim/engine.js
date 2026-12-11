@@ -533,7 +533,8 @@ function chooseMotion(state) {
   if (state.motionType === "shift") state.motionMan = te.id;
 }
 
-function motionPath(state, p, type) {
+// Where called motion takes him (also drawn with his route at the line).
+export function motionPath(state, p, type) {
   const side = p.x < state.ballX ? -1 : 1;
   const los = state.los;
   switch (type) {

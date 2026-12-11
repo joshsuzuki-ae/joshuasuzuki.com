@@ -8,6 +8,7 @@ import { drawTurf, drawMarkings, drawVirtualLines, TEX_X0, TEX_X1, TEX_Y0, TEX_Y
 import { drawSky, drawStands, drawHaze, drawStandShadow, drawSidelines, drawWindBlown, drawWeather, LIGHT } from "./stadium.js";
 import { assetsFor, prepareTheme } from "./assets.js";
 import { drawFigure, drawShadows, holdPoint } from "./figures.js";
+import { drawPresnapRoutes } from "./route-art.js";
 
 export const READ_COLORS = ["#ef5b3a", "#3b82f6", "#16a36f", "#a855f7", "#e0458f", "#d4a017"];
 const GHOST = { jersey: "#8a97b0", sleeve: "#8a97b0", trim: "#8a97b0", helmet: "#8a97b0", stripe: "#8a97b0", mask: "#8a97b0", pants: "#8a97b0", socks: "#8a97b0", number: "#8a97b0", outline: "#8a97b0" };
@@ -54,17 +55,6 @@ function groundPath(ctx, cam, pts, color, width, dash, alpha = 1) {
   ctx.stroke();
   ctx.restore();
   return proj;
-}
-
-function arrowHead(ctx, a, b, color, size) {
-  const ang = Math.atan2(b.y - a.y, b.x - a.x);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(b.x, b.y);
-  ctx.lineTo(b.x - Math.cos(ang - 0.45) * size, b.y - Math.sin(ang - 0.45) * size);
-  ctx.lineTo(b.x - Math.cos(ang + 0.45) * size, b.y - Math.sin(ang + 0.45) * size);
-  ctx.closePath();
-  ctx.fill();
 }
 
 function groundEllipse(ctx, cam, cx, cy, rx, ry, fill, stroke, lw = 1, segs = 28) {
@@ -322,20 +312,8 @@ export function render(ctx, cam, state, view, W, H, now) {
   const vis = view.vision;
   if (vis) drawFog(ctx, cam, vis.v, W, H);
 
-  // Route art at the line: the man you're looking at (or pointing to) in full,
-  // the other reads faint. Nothing in the huddle.
-  if (presnap && view.routes && !view.huddle) {
-    for (const rt of view.routes) {
-      if (rt.block) continue;
-      const focus = view.focusId === rt.id;
-      if (!rt.readNum && !focus) continue;
-      const strong = focus;
-      const color = rt.readNum ? readColor(rt.readNum) : "rgba(255,255,255,0.7)";
-      const pts = [{ x: rt.x, y: rt.y }, ...rt.pts.slice(0, 4)];
-      const proj = groundPath(ctx, cam, pts, color, strong ? 3 : 2, rt.check ? [6, 5] : strong ? null : [2, 6], strong ? 0.9 : 0.4);
-      if (strong && proj && proj.length >= 2) arrowHead(ctx, proj[proj.length - 2], proj[proj.length - 1], color, 9);
-    }
-  }
+  // Every route of the called play at the line; nothing in the huddle.
+  if (presnap && view.routes && !view.huddle) drawPresnapRoutes(ctx, cam, view.routes, { colorOf: readColor, focusId: view.focusId, hud: view.hud, scale: Math.min(1.3, view.figScale || 1) });
   // After the snap he still knows where his routes go: faint paths for the
   // reads outside his eyes, live ghosts (an aid) for the ones he can see.
   if ((state.phase === "live" || state.phase === "air") && view.knownRoutes) {
