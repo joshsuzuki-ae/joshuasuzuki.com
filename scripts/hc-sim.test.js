@@ -10,12 +10,14 @@ const ROOT = path.join(__dirname, "..");
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
 async function modules() {
-  const names = ["install", "call", "snap", "qb-ai", "defense-ai", "run-game", "roster", "drive", "sheet", "feedback", "matchups"];
+  const names = ["install", "call", "snap", "qb-ai", "defense-ai", "roster", "drive", "sheet", "feedback"];
   const mods = await Promise.all(names.map((n) => load(`hc/js/${n}.js`)));
   const m = Object.fromEntries(names.map((n, i) => [n.replace(/-(.)/g, (_, c) => c.toUpperCase()), mods[i]]));
   m.rng = await load("qb/js/sim/rng.js");
   m.lexicon = await load("qb/js/audio/lexicon.js");
   m.offense = await load("qb/js/sim/offense.js");
+  m.runGame = await load("qb/js/sim/run-game.js");
+  m.defense = await load("qb/js/sim/defense.js");
   m.players = await load("qb/js/sim/players.js");
   return m;
 }
@@ -350,7 +352,7 @@ test("a concept repeated from the same formation gets recognized; a new look get
   const dagger = m.call.normalizeCall({ book: "mcvay", personnel: "11", formation: "ucDoubles", dir: 1, play: "dagger" });
   const fitShare = (call) => {
     let n = 0;
-    for (let i = 0; i < 400; i++) if (m.matchups.conceptFits("dagger", D.callDefense(dc, SIT, call, m.snap.HC_KNOBS).coverage)) n += 1;
+    for (let i = 0; i < 400; i++) if (m.defense.conceptBeats("dagger", D.callDefense(dc, SIT, call, m.snap.HC_KNOBS).coverage)) n += 1;
     return n / 400;
   };
   const first = fitShare(dagger);
@@ -370,8 +372,9 @@ test("runs answer the box, the side, and what the defense expects", async () => 
   const R = m.runGame;
   const mean = (book, personnel, formation, play, defense, tag = "strong") => {
     const call = m.call.normalizeCall({ book, personnel, formation, dir: 1, play, tag });
+    // The engine's run game, on the snap HC1 builds for the call.
     const s = m.snap.buildSnap({ call, defense, sit: SIT, seed: 11 });
-    return R.runOutlook(s, { runType: m.call.playOf(call).runType, side: m.call.runSide(call), defense, sit: SIT });
+    return R.runOutlook(s);
   };
   // Two tight ends against nickel is a lighter box than against base.
   const base = mean("mcvay", "12", "aceTwins", "duo", neutral({ personnel: "base" }));

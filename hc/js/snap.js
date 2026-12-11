@@ -3,11 +3,11 @@ import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createRng } from "../../qb/js/sim/rng.js";
 import { clamp } from "../../qb/js/sim/geom.js";
+import { gainOf } from "../../qb/js/sim/series.js";
 import { playOf, slideOf, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
 import { isRun, isDropback, installFor } from "./install.js";
 import { lineupTraits, noteLineup } from "./roster.js";
 import { createQb, qbStep } from "./qb-ai.js";
-import { runOutlook, rollRun } from "./run-game.js";
 
 // Turns a call and the defense's answer into a QB1 engine snap, and plays it
 // with the simulated quarterback. Everything goes through the engine's own
@@ -31,6 +31,7 @@ export function buildSnap(spec) {
   const tempo = TEMPOS[call.tempo] || TEMPOS.normal;
   const who = motionWho(call);
   const dropback = isDropback(play);
+  const run = isRun(play);
   const tag = dropback ? tagOf(call) : null;
   const state = createSnap({
     seed: spec.seed,
@@ -46,7 +47,12 @@ export function buildSnap(spec) {
     coverage: defense.coverage,
     personnel: defense.personnel,
     slide: slideOf(call),
-    runCredibility: defense.paBite ?? 0.5,
+    // On a pass the defense plays the fake by how hard it bites; a handoff
+    // runs into what it expects.
+    runCredibility: run ? defense.pRun ?? 0.5 : defense.paBite ?? 0.5,
+    runType: play.runType || undefined,
+    runSide: run ? runSide(call) : call.dir,
+    runKey: (defense.mods && defense.mods.runKey) || 0,
     weather: spec.weather || null,
     auto: true,
     book,
@@ -75,12 +81,11 @@ export function applyCall(state) {
 export function createPlay(spec, { qbSeed = 1, profile } = {}) {
   const state = buildSnap(spec);
   const ai = createQb(createRng(`${spec.seed}:qb:${qbSeed}`), profile);
-  const runRng = createRng(`${spec.seed}:run:${qbSeed}`);
   const play = { state, ai, spec, result: null, run: null, snapped: false };
   play.tick = () => {
     const s = state;
     if (play.result) return true;
-    if (s.phase === "dead") return finish(play, runRng);
+    if (s.phase === "dead") return finish(play);
     if (s.phase === "presnap") {
       if (!s.atLine) command(s, { type: "set" });
       if (readyToSnap(s) && s.t - s.atLineT >= LINE_TIME) {
@@ -94,7 +99,7 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
     }
     step(s, DT);
     if (s.phase === "yac" && !play.rallied) afterCatch(play);
-    if (s.phase === "dead") return finish(play, runRng);
+    if (s.phase === "dead") return finish(play);
     return false;
   };
   return play;
@@ -131,24 +136,17 @@ function afterCatch(play) {
   c.attrs.agility *= 0.5;
 }
 
-// The whistle. A handoff (a called run or an RPO give) is settled by HC1's
-// run model instead of the engine's one formula.
-function finish(play, runRng) {
+// The whistle. A handoff (a called run or an RPO give) is settled by the
+// engine's run game (state.run).
+function finish(play) {
   if (play.result) return true;
   const s = play.state;
   let r = s.result;
-  if (r.kind === "run") {
-    const { call, defense, sit } = s.hc;
-    const hcPlay = s.hc.play;
-    const runType = hcPlay.runType || "insideZone";
-    const side = isRun(hcPlay) ? runSide(call) : call.dir;
-    const outlook = runOutlook(s, { runType, side, defense, sit });
-    const roll = rollRun(runRng, outlook, s.los);
-    r = { ...r, kind: "run", yards: roll.yards, td: roll.td, broke: roll.broke, note: null };
-    play.run = { runType, side, outlook, roll };
+  if (r.kind === "run" && s.run) {
+    r = { ...r, note: null };
+    play.run = s.run;
   }
   play.result = r;
-  // The engine's own result stays in state.result; the page films the rest.
   return true;
 }
 
@@ -161,10 +159,6 @@ export function runToEnd(play, maxTicks = 3000) {
 // second, all of it on third and fourth.
 export function needFor(sit) {
   return sit.down === 1 ? 0.4 * sit.togo : sit.down === 2 ? 0.6 * sit.togo : sit.togo;
-}
-
-export function gainOf(result) {
-  return result.kind === "complete" || result.kind === "run" || result.kind === "scramble" ? result.yards : result.kind === "sack" ? result.yards : 0;
 }
 
 export function isSuccess(result, sit) {
@@ -205,3 +199,4 @@ export function gradeCall(spec, n = 12) {
   return createGrader(spec, n).result();
 }
 
+export { gainOf };

@@ -1,4 +1,5 @@
 import { project } from "../../qb/js/render/camera.js";
+import { RUN_TYPES } from "../../qb/js/sim/run-game.js";
 import { readColor } from "../../qb/js/render/renderer.js";
 import { drawPresnapRoutes } from "../../qb/js/render/route-art.js";
 import { motionPath } from "../../qb/js/sim/engine.js";
@@ -98,7 +99,7 @@ export function drawDiagram(ctx, cam, state, call, hud = []) {
   if (isRun(play)) {
     const side = runSide(call);
     const rb = state.byRole.rb;
-    const gap = { insideZone: 1.5, duo: 1.1, power: 2.7, wideZone: 6.2, counter: 2.8, draw: 0.6 }[play.runType] ?? 1.5;
+    const gap = RUN_TYPES[play.runType]?.gap ?? 1.5;
     if (rb) {
       const pts = [{ x: rb.x, y: rb.y }];
       if (play.runType === "counter") pts.push({ x: rb.x - side * 1.4, y: rb.y + 0.8 });
