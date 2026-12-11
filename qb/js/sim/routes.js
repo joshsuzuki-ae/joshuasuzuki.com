@@ -7,6 +7,8 @@ import { clamp } from "./geom.js";
 //   x: a field landmark instead of o (numbers, hash, oppHash, oppNumbers, middle, sideline)
 //   stop: settle there facing the QB (hitch, curl, sit)
 //   settleVsZone: sit down in the window if the coverage is zone, keep running vs man
+// readyAt: a short route with a real break is thrown from that point on (the
+// index of the point he is running to), not from the snap
 // A route keeps running in its last direction unless it stops.
 export const ROUTES = {
   go: { name: "Go", pts: [{ o: 0.8, d: 6 }, { o: 1.2, d: 70 }], depth: "deep" },
@@ -39,7 +41,10 @@ export const ROUTES = {
   checkdown: { name: "Checkdown", delay: 0.9, pts: [{ o: -0.5, d: 0.5 }, { o: -1.5, d: 4 }, { o: -6, d: 5 }], depth: "short", check: true, pace: 0.6 },
   // Shovel: across the formation just behind the line, under the mesh, and up past the ball.
   shovel: { name: "Shovel", delay: 0.1, pts: [{ o: -3, d: -0.5 }, { o: -6, d: 0.3 }, { o: -9, d: 2.5 }, { o: -11, d: 6 }], depth: "short", quick: true },
-  angle: { name: "Angle", delay: 0.2, pts: [{ o: 3, d: 1.5 }, { o: 1, d: 4.5 }, { o: -10, d: 6 }], depth: "short" },
+  // Angle: out, up the stem, and back inside under the linebacker. Against
+  // zone he sits in the window he breaks into; against man he keeps going away.
+  // It's thrown as he turns in, not on his way out.
+  angle: { name: "Angle", delay: 0.2, pts: [{ o: 3, d: 1.5 }, { o: 1, d: 4.5 }, { o: -3, d: 5.5, settleVsZone: true }, { o: -10, d: 6 }], depth: "short", readyAt: 2 },
   deepCross: { name: "Deep cross", pts: [{ o: -1.5, d: 7 }, { x: "oppHash", d: 16 }, { x: "oppNumbers", d: 19 }, { x: "oppSideline", d: 21 }], depth: "mid" },
   basic: { name: "Basic", pts: [{ o: -0.5, d: 11 }, { o: -3, d: 12.5 }, { o: -30, d: 13.5 }], depth: "mid", settleVsZone: true },
   outUp: { name: "Out & up", pts: [{ o: 0, d: 5 }, { o: 2.2, d: 4.7 }, { o: 2.6, d: 7 }, { o: 2.8, d: 70 }], depth: "deep" },
@@ -95,7 +100,7 @@ export function buildRoutePath(routeKey, side, alignX, los) {
     x = clamp(x, 1.2, FIELD_WIDTH - 1.2);
     return { x, y: Math.min(los + pt.d, 108.2), stop: !!pt.stop, settleVsZone: !!(pt.settleVsZone || (def.settleVsZone && pt === def.pts[def.pts.length - 1])) };
   });
-  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth: def.depth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check, stalk: !!def.stalk, pace: def.pace || 1 };
+  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth: def.depth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check, stalk: !!def.stalk, pace: def.pace || 1, readyAt: def.readyAt || 0 };
 }
 
 // Scramble-drill conversion, per common coaching rules: short routes turn up,

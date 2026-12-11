@@ -2693,3 +2693,30 @@ test("the catch: a ball on him is dropped about 6 times in 100; one a yard off h
   }
   assert.deepEqual([...whys], ["off target"]);
 });
+
+test("Texas: the angle is thrown from his break, and against zone the ball is led to where he sits", async () => {
+  const m = await load();
+  const s = m.engine.createSnap(setup(m, { formation: "gunDoubles", concept: "texas", kill: "texas", coverage: "cover3" }));
+  const rb = s.byRole.rb;
+  m.engine.command(s, { type: "snap" });
+  let readyAt = null;
+  for (let i = 0; i < 200 && s.phase === "live"; i++) {
+    m.engine.step(s);
+    if (readyAt === null && m.engine.routeReady(rb)) readyAt = s.t;
+  }
+  assert.ok(readyAt > 1.4, `not before he turns in (${readyAt && readyAt.toFixed(2)} s)`);
+  assert.ok(rb.route.idx >= 2);
+  // Late in the play against zone, the lead is where he sat down.
+  const s2 = m.engine.createSnap(setup(m, { formation: "gunDoubles", concept: "texas", kill: "texas", coverage: "cover3" }));
+  m.engine.command(s2, { type: "snap" });
+  for (let i = 0; i < 60 * 2.4 && s2.phase === "live"; i++) m.engine.step(s2);
+  const r2 = s2.byRole.rb;
+  if (r2.status === "settled") {
+    const p = m.engine.predictRoute(r2, 0.5, s2);
+    assert.ok(Math.hypot(p.x - r2.x, p.y - r2.y) < 1.2, "sitting, he's led to where he is");
+  } else {
+    const p = m.engine.predictRoute(r2, 0.6, s2);
+    const sitPt = r2.route.pts.find((q) => q.settleVsZone);
+    assert.ok(!sitPt || Math.hypot(p.x - sitPt.x, p.y - sitPt.y) < 1.5 || r2.route.idx > r2.route.pts.indexOf(sitPt), "led to his sit, not past it");
+  }
+});

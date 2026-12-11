@@ -1221,6 +1221,7 @@ export function earliestRelease(state) {
 export function routeReady(r) {
   if (!r.route || r.status === "settled") return true;
   if (r.route.key === "screen") return r.route.idx >= 1;
+  if (r.route.readyAt) return r.route.idx >= r.route.readyAt;
   return r.route.depth === "short" || !!r.route.check || r.route.idx >= 1;
 }
 
@@ -1320,6 +1321,9 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
   const decel = r.attrs.decel;
   const vCut = Math.sqrt(2 * decel * 0.75);
   const pts = r.route.pts;
+  // Against zone he sits down in his window (routeStep), so that's where
+  // the ball is led to.
+  const sits = (p) => p.stop || (p.settleVsZone && zoneFor(state, r));
   let i = r.route.idx;
   let x = r.x;
   let y = r.y;
@@ -1344,7 +1348,8 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
       if (pts[i].stop) {
         vEnd = 0;
         aBrake = decel * 0.75;
-      } else if (next && ((next.stop && next.y < ty) || turnAt(i) > Math.PI / 4)) vEnd = vCut;
+      } else if (sits(pts[i])) vEnd = 0;
+      else if (next && ((next.stop && next.y < ty) || turnAt(i) > Math.PI / 4)) vEnd = vCut;
     } else {
       const a = pts[pts.length - 2] || { x: r.home.x, y: r.home.y };
       const b = pts[pts.length - 1] || { x: x, y: y + 1 };
@@ -1359,7 +1364,7 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
     if (i < pts.length && step >= rem) {
       x = tx;
       y = ty;
-      if (pts[i].stop) break;
+      if (sits(pts[i])) break;
       if (vEnd === vmax) v *= 0.82; // speed lost in a gentler break
       i++;
     } else if (rem > 1e-6) {
@@ -1742,7 +1747,7 @@ function receiverStep(state, r, dt) {
     return;
   }
   const wp = pts[route.idx];
-  const zoneCoverage = !COVERAGES[state.coverageKey].family.match(/C0|C1/) && !state.defense.some((d) => d.ai.assign.targetId === r.id);
+  const zoneCoverage = zoneFor(state, r);
   // Into a break that comes back (hitch, curl, comeback) he sinks his hips
   // and slows at the top of the stem instead of running through it.
   // A sharp cut (a turn of more than 45 degrees, or a break back to a stop)
@@ -1766,6 +1771,11 @@ function receiverStep(state, r, dt) {
       r.settleX = r.x;
     } else route.idx += 1;
   }
+}
+
+// Whether he's running his route against zone: no man on him in a zone call.
+function zoneFor(state, r) {
+  return !COVERAGES[state.coverageKey].family.match(/C0|C1/) && !state.defense.some((d) => d.ai.assign.targetId === r.id);
 }
 
 function windowHere(state, r) {
