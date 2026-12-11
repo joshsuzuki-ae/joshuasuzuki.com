@@ -1029,6 +1029,12 @@ html[data-look="gameday"] .foot {
     display: none;
   }
 
+  /* After the play the right bug names the coverage, which the result card
+     under the picture already does; there is no room for it here. */
+  html[data-look="gameday"] .clockbug:not(:has(.playclock)) {
+    display: none;
+  }
+
   html[data-look="gameday"] .playclock {
     min-width: 50px;
     padding: 0 6px;
@@ -1042,6 +1048,10 @@ html[data-look="gameday"] .foot {
     right: 8px;
     bottom: 76px;
     max-width: none;
+  }
+
+  html[data-look="gameday"] .tape-caption {
+    transform: none;
   }
 
   html[data-look="gameday"] .lower-third {
