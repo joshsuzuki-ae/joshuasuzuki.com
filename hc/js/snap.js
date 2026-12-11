@@ -3,9 +3,9 @@ import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createRng } from "../../qb/js/sim/rng.js";
 import { clamp } from "../../qb/js/sim/geom.js";
-import { playOf, slideOf, maxBlockers, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
+import { playOf, slideOf, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
 import { isRun, isDropback, installFor } from "./install.js";
-import { applyLineup } from "./roster.js";
+import { lineupTraits, noteLineup } from "./roster.js";
 import { createQb, qbStep } from "./qb-ai.js";
 import { runOutlook, rollRun } from "./run-game.js";
 
@@ -26,11 +26,12 @@ export function buildSnap(spec) {
   const inst = installFor(call.book);
   const play = playOf(call);
   const book = bookSetup(inst.id, { name: play.name, condensed: play.condensed });
-  // The engine's shift mechanic runs only when the coach called a shift.
-  book.mechanics = book.mechanics.filter((m) => m !== "shiftSystem" || call.motion === "shift");
   const mods = defense.mods || {};
   const knobs = { ...HC_KNOBS, defReact: HC_KNOBS.defReact * (mods.defReact || 1), rushTime: HC_KNOBS.rushTime * (mods.rushTime || 1), ballHawk: HC_KNOBS.ballHawk * (mods.ballHawk || 1) };
   const tempo = TEMPOS[call.tempo] || TEMPOS.normal;
+  const who = motionWho(call);
+  const dropback = isDropback(play);
+  const tag = dropback ? tagOf(call) : null;
   const state = createSnap({
     seed: spec.seed,
     knobs,
@@ -51,47 +52,21 @@ export function buildSnap(spec) {
     book,
     throwSeed: spec.throwSeed,
     playClock: tempo.snapAt + 2.5,
+    // The call's own motion, protection and tag, and the men on the field.
+    motion: who ? { type: call.motion, role: who.role } : null,
+    protection: dropback && (call.protection === "max" || call.protection === "scat") ? call.protection : undefined,
+    tag: tag && tag.route ? { role: tag.role, route: tag.route } : undefined,
+    lineup: spec.lineup && spec.team ? lineupTraits(spec.team, spec.lineup, call.formation) : undefined,
   });
   state.hc = { call, play, defense, sit };
-  if (spec.lineup && spec.team) applyLineup(state, spec.team, spec.lineup);
-  // The called motion, not the engine's pick.
-  const who = motionWho(call);
-  const mover = who ? state.offense.find((p) => p.label === who.label) : null;
-  state.motionMan = mover ? mover.id : null;
-  state.motionType = mover ? call.motion : null;
+  if (spec.lineup && spec.team) noteLineup(state, spec.team, spec.lineup);
   applyCall(state);
   return state;
 }
 
-// Protection and tag on the engine's players. Safe to call again: a motion
-// that resets the formation re-deals the routes, so it runs again before the snap.
+// What each man ran, for the energy bill. Called again before the snap: a
+// motion that resets the formation re-deals the routes.
 export function applyCall(state) {
-  const { call, play } = state.hc;
-  const byLabel = (label) => state.offense.find((p) => p.label === label);
-  if (isDropback(play)) {
-    if (call.protection === "max") {
-      for (const s of maxBlockers(call)) {
-        const p = byLabel(s.label);
-        if (p && p.routeKey !== "block") command(state, { type: "protect", id: p.id });
-      }
-    }
-    if (call.protection === "scat") {
-      const rb = state.byRole.rb;
-      if (rb && rb.routeKey === "checkdown") command(state, { type: "hotRoute", id: rb.id, route: "swing" });
-    }
-    const tag = tagOf(call);
-    if (tag.route) {
-      const p = byLabel(tag.label);
-      if (p) {
-        command(state, { type: "hotRoute", id: p.id, route: tag.route });
-        // The tagged man is the first look; the concept follows.
-        const rest = state.reads.filter((r) => r.id !== p.id);
-        state.reads = [{ id: p.id, role: p.role }, ...rest].map((r, i) => ({ ...r, n: i + 1 }));
-        for (const o of state.offense) o.readNum = state.reads.find((r) => r.id === o.id)?.n ?? null;
-        state.hcAlert = p.id;
-      }
-    }
-  }
   state.hc.routes = Object.fromEntries(state.offense.filter((p) => p.routeKey).map((p) => [p.label, p.routeKey]));
 }
 
@@ -116,7 +91,6 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
       }
     } else {
       qbStep(ai, s);
-      cutCrossers(s);
     }
     step(s, DT);
     if (s.phase === "yac" && !play.rallied) afterCatch(play);
@@ -129,10 +103,6 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
 // Right after the snap: a back or tight end who blocks well holds his man
 // longer, and a trick play's long fake pulls up safeties who are playing run.
 function afterSnap(state) {
-  for (const r of state.rushers) {
-    const b = r.rush && r.rush.blockerId ? state.byId[r.rush.blockerId] : null;
-    if (b && b.pos !== "OL" && b.hc && Number.isFinite(r.rush.winT)) r.rush.winT *= b.hc.block;
-  }
   // The rush on a fake, the boot's unblocked end and a linebacker who bit are
   // the engine's (fakeRead, by the run read HC1 passes as runCredibility).
   // Still HC1's own: zone safeties come downhill on a trick play's long fake.
@@ -143,60 +113,6 @@ function afterSnap(state) {
       d.ai.paBite = bite;
       d.ai.biteY = state.los + 2.2 - bite;
     }
-  }
-}
-
-// Third or fourth and a few: his underneath zone defenders don't just wall a
-// crosser, they cut him. The first one he runs at takes him man to man, gets
-// hands on him inside five yards and rides his hip across the field. What it
-// costs is the zone that man left.
-const CUT_REACH = 4; // yards: how close a crosser comes before the defender takes him
-const JAM_REACH = 1.8; // yards: close enough to get hands on him
-const JAM_SLOW = 0.45; // the crosser's speed through the jam, as a share of his own
-const JAM_TIME = 0.6; // seconds it costs him
-function cutCrossers(state) {
-  const { down, togo } = state.hc.sit;
-  if (down < 3 || togo > 4) return;
-  const cut = (state.hc.cut ||= new Map());
-  for (const [id, c] of cut) {
-    if (c.until && state.t >= c.until) {
-      state.byId[id].attrs.speed = c.speed;
-      c.until = 0;
-    }
-  }
-  if (state.phase !== "live" || state.ball.state !== "held") return;
-  for (const r of state.receivers) {
-    if (r.status === "blocking" || !r.route) continue;
-    const depth = r.y - state.los;
-    const c = cut.get(r.id);
-    if (c) {
-      const d = state.byId[c.by];
-      if (!c.jammed && depth <= 5 && Math.hypot(d.x - r.x, d.y - r.y) < JAM_REACH) {
-        c.jammed = true;
-        c.speed = r.attrs.speed;
-        c.until = state.t + JAM_TIME;
-        r.attrs.speed *= JAM_SLOW;
-      }
-      continue;
-    }
-    if (depth < 0.5 || depth > togo + 3 || Math.abs(r.vx) < 4 || Math.abs(r.vx) < 1.5 * Math.abs(r.vy)) continue;
-    let best = null;
-    let bestD = CUT_REACH;
-    for (const d of state.defense) {
-      const a = d.ai.assign;
-      const z = a.t === "zone" ? state.zones[a.zone] : null;
-      if (!z || z.kind !== "under" || (d.rush && d.rush.phase !== "dropped")) continue;
-      // He has to be in front of where the crosser is going, not chasing from behind.
-      const ahead = (d.x - r.x) * Math.sign(r.vx);
-      const dist = Math.hypot(d.x - r.x, d.y - r.y);
-      if (ahead > -1 && dist < bestD) {
-        bestD = dist;
-        best = d;
-      }
-    }
-    if (!best) continue;
-    best.ai.assign = { t: "man", targetId: r.id, trail: true };
-    cut.set(r.id, { by: best.id, jammed: false, until: 0, speed: 0 });
   }
 }
 

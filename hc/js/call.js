@@ -1,4 +1,4 @@
-import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, MOTION_WORD } from "../../qb/js/sim/offense.js";
+import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMen, motionAllowed, maxProtectors, MOTION_WORD } from "../../qb/js/sim/offense.js";
 import { formationWord } from "../../qb/js/sim/playbooks.js";
 import { installFor, isRun, isDropback, RUN_TYPES } from "./install.js";
 
@@ -46,32 +46,11 @@ function hasBackfieldBack(formation) {
   return FORMATIONS[formation].skill.some((s) => s.role === "rb");
 }
 
-// Who goes in motion: the inside receiver away from the call side if there is
-// one, else the inside receiver to it, else the flanker.
-export function motionMan(formation) {
-  const b2 = skillOf(formation, "b2");
-  if (b2 && (b2.pos === "WR" || b2.pos === "RB")) return b2;
-  const f2 = skillOf(formation, "f2");
-  if (f2 && f2.pos === "WR") return f2;
-  const f1 = skillOf(formation, "f1");
-  return f1 && !f1.onBall ? f1 : null;
-}
-
-export function shiftMan(formation) {
-  return FORMATIONS[formation].skill.find((s) => s.pos === "TE" && s.align === "inline" && (s.role === "f2" || s.role === "b2")) || null;
-}
-
+// Who goes in motion or shifts on this call (the engine's motion men).
 export function motionWho(call) {
   if (!call.motion || call.motion === "none") return null;
-  return call.motion === "shift" ? shiftMan(call.formation) : motionMan(call.formation);
-}
-
-export function motionAllowed(formation, motion) {
-  if (motion === "none") return true;
-  if (motion === "shift") return !!shiftMan(formation);
-  if (!motionMan(formation)) return false;
-  if (motion === "orbit") return FORMATIONS[formation].qb === "gun";
-  return true;
+  const men = motionMen(call.formation);
+  return call.motion === "shift" ? men.shift : men.motion;
 }
 
 // Whether the play can be run from the formation, and why not.
@@ -83,14 +62,7 @@ export function playAllowed(play, formation) {
 
 // Who stays in on max protect: the back, and the in-line tight end.
 export function maxBlockers(call) {
-  const play = playOf(call);
-  const routes = conceptRoutes(play.concept, call.formation);
-  const out = [];
-  const rb = skillOf(call.formation, "rb");
-  if (rb && routes.rb && routes.rb !== "block") out.push(rb);
-  const te = ["f2", "b2", "f3"].map((r) => skillOf(call.formation, r)).find((s) => s && s.pos === "TE" && s.align === "inline" && routes[s.role] !== "block");
-  if (te) out.push(te);
-  return out;
+  return maxProtectors(playOf(call).concept, call.formation).map((role) => skillOf(call.formation, role));
 }
 
 export function protectionAllowed(call, protection) {
