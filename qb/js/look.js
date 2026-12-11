@@ -63,6 +63,14 @@ function skinOn(on) {
     skin = document.createElement("link");
     skin.rel = "stylesheet";
     skin.href = new URL("../gameday.css", import.meta.url).href;
+    // Nothing is shown until the skin is in, so the page doesn't flash the
+    // 2D look's styling first.
+    const root = document.documentElement;
+    const show = () => (root.style.opacity = "");
+    root.style.opacity = "0";
+    skin.addEventListener("load", show);
+    skin.addEventListener("error", show);
+    setTimeout(show, 1500);
     document.head.append(skin);
   }
   if (on) document.documentElement.dataset.look = "gameday";
@@ -90,13 +98,16 @@ function toClassic(reason) {
 }
 
 async function toGameday(strict) {
+  if (L.gameday) L.reason = strict ? "auto" : "setting";
   if (L.gameday || L.pending) return;
   L.pending = true;
   skinOn(true);
   try {
     const mod = await import("./gameday/index.js");
     if (!L.pending) return;
-    L.gameday = mod.createGameday(L.stage, { strict });
+    // The browser can take the 3D context away (a driver reset, a phone
+    // under memory pressure): carry on in 2D for this visit.
+    L.gameday = mod.createGameday(L.stage, { strict, onLost: () => toClassic("The browser stopped 3D on this page.") });
     L.name = "gameday";
     L.reason = strict ? "auto" : "setting";
     L.boost = 0;

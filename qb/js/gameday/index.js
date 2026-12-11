@@ -21,6 +21,11 @@ export function createGameday(stage, opts = {}) {
   // Multisampling where pixels are large; dense screens don't need it.
   const scene = createScene({ canvas, antialias: (window.devicePixelRatio || 1) < 2, small, strict: !!opts.strict });
   stage.querySelector("[data-canvas]").after(host);
+  let disposed = false;
+  canvas.addEventListener("webglcontextlost", (ev) => {
+    ev.preventDefault();
+    if (!disposed && opts.onLost) opts.onLost();
+  });
 
   const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.5, 1700);
   camera.up.set(0, 0, 1);
@@ -180,6 +185,7 @@ export function createGameday(stage, opts = {}) {
       return { ...scene.stats(), width: Math.round(W * dpr * RUNGS[rung].scale), height: Math.round(H * dpr * RUNGS[rung].scale), gpu: scene.gpu() };
     },
     dispose() {
+      disposed = true;
       menus.disconnect();
       stage.removeEventListener("pointerdown", onPointer, true);
       scene.dispose();
