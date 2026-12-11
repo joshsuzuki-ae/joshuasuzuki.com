@@ -13,11 +13,6 @@ import { createQb, qbStep } from "./qb-ai.js";
 // with the simulated quarterback. Everything goes through the engine's own
 // setup fields, commands and state; nothing in /qb changes.
 
-// QB1's knobs, with defenders who finish more of the plays they get to (the
-// simulated quarterback throws into windows a careful player wouldn't) and a
-// rush that gets home a little sooner.
-export const HC_KNOBS = { ...KNOBS, ballHawk: KNOBS.ballHawk * 1.3, rushTime: KNOBS.rushTime * 0.9 };
-
 const LINE_TIME = 1.1; // seconds at the line before the snap, at least
 
 // spec: { call, defense, sit: { down, togo, los, ballX }, seed, team, lineup, weather, throwSeed }
@@ -27,7 +22,8 @@ export function buildSnap(spec) {
   const play = playOf(call);
   const book = bookSetup(inst.id, { name: play.name, condensed: play.condensed });
   const mods = defense.mods || {};
-  const knobs = { ...HC_KNOBS, defReact: HC_KNOBS.defReact * (mods.defReact || 1), rushTime: HC_KNOBS.rushTime * (mods.rushTime || 1), ballHawk: HC_KNOBS.ballHawk * (mods.ballHawk || 1) };
+  // The engine's own knobs, as this defense plays the snap (what it has seen, what it expects).
+  const knobs = { ...KNOBS, defReact: KNOBS.defReact * (mods.defReact || 1), rushTime: KNOBS.rushTime * (mods.rushTime || 1), ballHawk: KNOBS.ballHawk * (mods.ballHawk || 1) };
   const tempo = TEMPOS[call.tempo] || TEMPOS.normal;
   const who = motionWho(call);
   const dropback = isDropback(play);
@@ -98,7 +94,6 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
       qbStep(ai, s);
     }
     step(s, DT);
-    if (s.phase === "yac" && !play.rallied) afterCatch(play);
     if (s.phase === "dead") return finish(play);
     return false;
   };
@@ -119,21 +114,6 @@ function afterSnap(state) {
       d.ai.biteY = state.los + 2.2 - bite;
     }
   }
-}
-
-// The catch: the defense rallies to the ball. A receiver hit in stride
-// downfield still runs a long way against QB1's pursuit, and a simulated
-// quarterback who hits every crosser in stride would live on it.
-const RALLY = 1.08;
-const DEEP_RALLY = 1.16; // a catch 12 yards and more downfield: the deep defenders have the angle
-function afterCatch(play) {
-  const s = play.state;
-  play.rallied = true;
-  const c = s.byId[s.carrier];
-  if (!c || c.side !== "O") return;
-  const deep = c.y - s.los >= 12;
-  for (const d of s.defense) d.attrs.speed *= deep ? DEEP_RALLY : RALLY;
-  c.attrs.agility *= 0.5;
 }
 
 // The whistle. A handoff (a called run or an RPO give) is settled by the
