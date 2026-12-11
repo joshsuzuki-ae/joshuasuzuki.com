@@ -1,5 +1,5 @@
 import { tendencies } from "../../qb/js/sim/game.js";
-import { COVERAGES } from "../../qb/js/sim/defense.js";
+import { COVERAGES, DOWN_BUCKETS, downBucket, runRead, matchPersonnel as enginePersonnel, personnelName, leanCoverage, recognition, defenseKnobs } from "../../qb/js/sim/defense.js";
 import { FORMATIONS } from "../../qb/js/sim/offense.js";
 import { clamp } from "../../qb/js/sim/geom.js";
 import { playOf, runSide } from "./call.js";
@@ -10,28 +10,10 @@ import { conceptFits } from "./matchups.js";
 // pass by down and distance, by personnel, and under center or in the gun),
 // matches personnel, and leans his coverage and pressure on what he expects.
 
-const BUCKETS = {
-  "1st": { label: "1st down", prior: 0.5 },
-  "2S": { label: "2nd & short", prior: 0.62 },
-  "2M": { label: "2nd & medium", prior: 0.46 },
-  "2L": { label: "2nd & long", prior: 0.27 },
-  "3S": { label: "3rd & short", prior: 0.55 },
-  "3M": { label: "3rd & medium", prior: 0.16 },
-  "3L": { label: "3rd & long", prior: 0.07 },
-  "4S": { label: "4th & short", prior: 0.5 },
-  "4L": { label: "4th & long", prior: 0.06 },
-};
-const PERSONNEL_LEAN = { 10: -0.2, 11: -0.07, 12: 0.1, 13: 0.17, 21: 0.15 };
-const SINGLE_HIGH = new Set(["cover3", "cover1", "cover3Match", "cover1Blitz", "cover1Dog", "fireZone", "cover0"]);
+const BUCKETS = DOWN_BUCKETS;
 const TWO_HIGH = new Set(["cover2", "tampa2", "twoMan", "cover4", "cover6", "palms"]);
-const EXOTIC = new Set(["palms", "cover6", "twoMan", "simPressure", "tampa2"]);
 
-export function bucketOf(down, togo) {
-  if (down <= 1) return "1st";
-  if (down === 2) return togo <= 3 ? "2S" : togo <= 7 ? "2M" : "2L";
-  if (down === 3) return togo <= 2 ? "3S" : togo <= 6 ? "3M" : "3L";
-  return togo <= 2 ? "4S" : "4L";
-}
+export const bucketOf = downBucket;
 
 export function createCoordinator(rng) {
   return { rng, log: [], heat: { deep: 0, blitz: 0, cool: 0 }, lastPersonnel: null };
@@ -52,24 +34,14 @@ function tally(log, pred) {
   return { n, runs };
 }
 
-// Late and behind you throw; late and ahead you run.
-function clockLean(sit) {
-  if (sit.quarter === 2 && sit.clock <= 120) return -0.22;
-  if (sit.quarter === 4 && sit.clock <= 300) return sit.margin < 0 ? -0.25 : sit.margin > 0 ? 0.2 : -0.05;
-  return 0;
-}
-
 // His guess that this snap is a run, from 0 to 1. `look` is what he can see
-// when he makes it: the personnel, and the formation once they line up.
+// when he makes it: the personnel, and the formation once they line up. It
+// starts from the engine's read of the situation.
 export function expectRun(dc, sit, look) {
-  const bucket = bucketOf(sit.down, sit.togo);
-  let p0 = BUCKETS[bucket].prior + (PERSONNEL_LEAN[look.personnel] || 0) + clockLean(sit);
-  const align = look.formation ? alignmentOf(look.formation) : null;
-  if (align) p0 += align === "center" ? 0.1 : -0.08;
   if (look.formation === "gunEmpty") return 0.03;
-  if (sit.los <= 8) p0 += 0.08;
-  if (sit.los >= 96) p0 += 0.1;
-  p0 = clamp(p0, 0.04, 0.92);
+  const bucket = bucketOf(sit.down, sit.togo);
+  const p0 = runRead(sit, look);
+  const align = look.formation ? alignmentOf(look.formation) : null;
   // What you've actually done in this spot pulls the guess toward it.
   const dims = [
     [(e) => e.bucket === bucket, 0.55],
@@ -89,24 +61,10 @@ export function expectRun(dc, sit, look) {
 
 // Who he sends on when he sees the offense's grouping.
 export function matchPersonnel(dc, sit, personnel, { hurry = false } = {}) {
-  if (hurry && dc.lastPersonnel) return dc.lastPersonnel;
-  const long = sit.down >= 3 && sit.togo >= 7;
-  const p = expectRun(dc, sit, { personnel });
-  switch (personnel) {
-    case "10":
-      return p >= 0.5 ? "nickel" : "dime";
-    case "11":
-      return long || (sit.quarter !== 1 && sit.clock <= 120 && sit.togo >= 8) ? "dime" : "nickel";
-    case "12":
-      return (sit.down >= 3 && sit.togo >= 5) || p < 0.45 ? "nickel" : "base";
-    default:
-      return sit.down >= 3 && sit.togo >= 8 ? "nickel" : "base";
-  }
+  return enginePersonnel(personnel, sit, { runRead: expectRun(dc, sit, { personnel }), hurry, last: dc.lastPersonnel });
 }
 
-export function personnelName(p) {
-  return p === "base" ? "Base 4-3" : p === "nickel" ? "Nickel 4-2-5" : "Dime 4-1-6";
-}
+export { personnelName };
 
 // How many times he has seen this play from this formation.
 function seenBefore(dc, call) {
@@ -122,23 +80,7 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   const lean = pRun - 0.5;
   const base = tendencies({ down: sit.down, togo: sit.togo, los: sit.los }, knobs).calls;
   const why = [];
-  const w = {};
-  for (const [key, p] of base) {
-    let v = p;
-    const cov = COVERAGES[key];
-    if (SINGLE_HIGH.has(key)) v *= lean > 0 ? 1 + 1.7 * lean : 1 + 0.7 * lean;
-    if (TWO_HIGH.has(key)) v *= lean > 0 ? 1 - 1.4 * lean : 1 - 1.3 * lean;
-    if (cov.pressure && lean > 0.1) v *= 1 + lean;
-    if (personnel === "base") {
-      if (TWO_HIGH.has(key)) v *= 0.45;
-      if (EXOTIC.has(key)) v *= 0.3;
-    }
-    if (personnel === "dime" && (cov.pressure || cov.fake || key === "twoMan")) v *= 1.25;
-    if (dc.heat.deep > 0) v *= TWO_HIGH.has(key) ? 1.7 : cov.pressure ? 0.6 : 1;
-    if (dc.heat.blitz > 0 && cov.pressure) v *= 1.5;
-    if (dc.heat.cool > 0 && (cov.pressure || cov.fake)) v *= 0.5;
-    w[key] = Math.max(0.0001, v);
-  }
+  const w = Object.fromEntries(leanCoverage(base, { runRead: pRun, personnel, hitDeep: dc.heat.deep > 0, pressureWon: dc.heat.blitz > 0, pressureBeaten: dc.heat.cool > 0 }));
   // What you've thrown from this formation: he leans to the coverages that
   // stop it. The same concept from a new look gets a fresh answer.
   const thrown = new Map();
@@ -147,18 +89,15 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   const coverage = opts.coverage || rng.weighted(Object.entries(w));
   const seen = seenBefore(dc, call);
   const run = isRun(play);
-  const mods = { defReact: 1, rushTime: 1, ballHawk: 1, runKey: 0 };
+  // How a defense plays a call it has seen, and the front by what it expects.
+  const kind = run ? "run" : play.type === "screen" ? "screen" : "pass";
+  const one = { defReact: 1, ballHawk: 1, rushTime: 1 };
+  const played = defenseKnobs(one, { seen, runRead: pRun, kind });
+  const mods = { defReact: played.defReact, rushTime: played.rushTime, ballHawk: played.ballHawk, runKey: run ? recognition(seen).runKey : 0 };
   if (seen >= 1) {
-    if (run) mods.runKey = Math.min(0.18, 0.07 * seen);
-    else {
-      mods.defReact = seen >= 3 ? 0.7 : seen === 2 ? 0.8 : 0.9;
-      mods.ballHawk = seen >= 3 ? 1.4 : seen === 2 ? 1.25 : 1.1;
-    }
     const answered = !run && play.type !== "screen" && !conceptFits(play.concept, coverage);
     why.push(`He has seen ${play.name} from this formation ${seen === 1 ? "once" : `${seen} times`} already: ${answered ? "he called a coverage to take it away, and they" : "they"} ${run ? "fit it faster" : "broke on it faster"}.`);
   }
-  if (pRun <= 0.2) mods.rushTime = 0.93;
-  else if (pRun >= 0.62) mods.rushTime = 1.07;
   const bucket = bucketOf(sit.down, sit.togo);
   const t = tally(dc.log, (e) => e.bucket === bucket);
   const tp = tally(dc.log, (e) => e.personnel === call.personnel);
@@ -181,9 +120,6 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   // A fake nobody buys doesn't slow the rush: the engine brings it off the
   // ball playing pass (fakeRead, by this bite).
   if ((play.type === "pa" || play.type === "trick") && paBite < 0.35) why.push("Nobody bought the fake, so the rush came off the ball playing pass.");
-  // A screen needs the rush coming upfield. A front playing run is still at
-  // the line reading it, and gets to the screen sooner.
-  if (play.type === "screen") mods.defReact *= clamp(1.15 - pRun, 0.6, 1.05);
   return { personnel, coverage, pRun, seen, mods, why, paBite };
 }
 
