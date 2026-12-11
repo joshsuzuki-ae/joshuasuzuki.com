@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; media-src 'self'"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>HC1: call the plays</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0f1a" />
+    <meta name="description" content="Be the head coach: build the call from your play sheet and see why it worked." />
+    <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
+    <link rel="stylesheet" href="/qb/styles.css?v=2" />
+    <link rel="stylesheet" href="/hc/styles.css?v=1" />
+    <link rel="modulepreload" href="/hc/js/main.js?v=1" />
+    <link rel="modulepreload" href="/qb/js/sim/engine.js" />
+    <link rel="modulepreload" href="/qb/js/render/renderer.js" />
+  </head>
+  <body>
+    <div class="app hc">
+      <header class="topbar">
+        <a class="brand" href="/hc/">
+          <span class="brand-mark" aria-hidden="true">HC</span>
+          <span class="brand-name">HC1</span>
+        </a>
+        <div class="hc-where" data-where></div>
+        <div class="top-actions">
+          <button class="icon-btn" type="button" data-sound aria-label="Sound">Sound</button>
+          <button class="icon-btn" type="button" data-view title="Broadcast or all-22 camera (V)">All-22</button>
+          <button class="icon-btn" type="button" data-help aria-label="How to play">?</button>
+          <button class="icon-btn" type="button" data-menu>Menu</button>
+        </div>
+      </header>
+
+      <main class="stage hc-stage" data-stage>
+        <canvas data-canvas aria-label="Football field"></canvas>
+        <div class="scorebug" data-bug></div>
+        <div class="radio" data-radio hidden aria-live="polite">
+          <span class="radio-src"><span class="radio-dot" aria-hidden="true"></span><span>You, on the headset</span></span>
+          <p class="radio-text" data-radio-text></p>
+        </div>
+        <div class="toast" data-toast hidden></div>
+        <p class="hc-skip" data-skip hidden></p>
+        <aside class="hc-scout" data-scout aria-label="The defense and your tendencies"></aside>
+        <section class="hc-sheet" data-sheet aria-label="Play sheet"></section>
+        <section class="hc-result" data-result hidden aria-live="polite"></section>
+      </main>
+    </div>
+
+    <div class="overlay" data-overlay hidden></div>
+
+    <script type="module" src="/hc/js/main.js?v=1"></script>
+  </body>
+</html>
