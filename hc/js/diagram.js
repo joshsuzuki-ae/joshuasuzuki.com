@@ -1,12 +1,14 @@
 import { project } from "../../qb/js/render/camera.js";
 import { readColor } from "../../qb/js/render/renderer.js";
+import { drawPresnapRoutes } from "../../qb/js/render/route-art.js";
+import { motionPath } from "../../qb/js/sim/engine.js";
 import { buildRoutePath } from "../../qb/js/sim/routes.js";
-import { FIELD_WIDTH, OL_SPACING } from "../../qb/js/sim/field.js";
+import { FIELD_WIDTH } from "../../qb/js/sim/field.js";
 import { motionWho, slideOf, runSide, playOf } from "./call.js";
 import { isRun, isDropback } from "./install.js";
 
-// The call drawn on the field while the coach builds it: routes in read
-// order, who stays in to block, the motion, the slide, or the run's path.
+// The call drawn on the field while the coach builds it: QB1's route art for
+// the routes, plus who stays in to block, the slide, and the run's path.
 
 const MOTION_COLOR = "#ffd84a";
 
@@ -61,29 +63,34 @@ function tag(ctx, cam, p, text, bg, fg = "#fff") {
   ctx.fillText(text, s.x, s.y - 7.5);
 }
 
-// Where the motion man ends up, as a path on the turf.
-function motionPath(state, call, p) {
-  const side = p.x < state.ballX ? -1 : 1;
-  const los = state.los;
-  const bx = state.ballX;
-  switch (call.motion) {
-    case "jet":
-      return [{ x: p.x, y: p.y }, { x: bx - side * 9, y: los - 1.1 }];
-    case "return":
-      return [{ x: p.x, y: p.y }, { x: bx + side * 3.2, y: p.y - 0.7 }, { x: p.x - side * 0.6, y: p.y - 1.2 }];
-    case "orbit":
-      return [{ x: p.x, y: p.y }, { x: bx + side * 2.5, y: los - 3.2 }, { x: bx, y: los - 7.3 }, { x: bx - side * 3, y: los - 5.5 }, { x: bx - side * 6.2, y: los - 1.4 }];
-    case "shift":
-      return [{ x: p.x, y: p.y }, { x: bx + side * 1.5, y: los - 2.2 }, { x: bx - side * (2 * OL_SPACING + 1.25), y: los - 0.7 }];
-    default:
-      return [{ x: p.x, y: p.y }, { x: bx - side * 6.2, y: los - 1.4 }];
+// The offense's routes for QB1's route art: every receiver's route for the
+// call, the motion man's from where the motion takes him (a jet runs to the
+// flat the way he is going, as the engine builds it).
+export function routeList(state) {
+  const list = [];
+  for (const p of state.offense) {
+    if (p.pos === "OL" || p.pos === "QB") continue;
+    let key = p.routeKey || "checkdown";
+    const moving = state.motion && !state.motion.done && state.motion.id === p.id ? state.motion : null;
+    const type = moving ? moving.type : state.motionType;
+    const lead = moving ? moving.path.slice(moving.idx) : !state.motion && state.motionMan === p.id ? motionPath(state, p, type) : [];
+    const x = lead.length ? lead[lead.length - 1].x : p.x;
+    let side = Math.abs(x - state.ballX) < 0.6 && p.alignSide ? Math.sign(p.alignSide) : x < state.ballX ? -1 : 1;
+    if (lead.length && type === "jet" && key !== "block") {
+      key = "flat";
+      side = (moving ? moving.from.x : p.x) < state.ballX ? 1 : -1;
+    }
+    if (key === "mesh" || key === "stalk") continue;
+    const rp = buildRoutePath(key, side, x, state.los);
+    list.push({ id: p.id, x: p.x, y: p.y, pts: rp.block ? rp.pts : [...lead, ...rp.pts], readNum: p.readNum, block: rp.block, check: rp.check });
   }
+  return list;
 }
 
-export function drawDiagram(ctx, cam, state, call) {
+// `hud`: canvas rectangles the routes stay out of (the score bug, the panels).
+export function drawDiagram(ctx, cam, state, call, hud = []) {
   const play = playOf(call);
   const los = state.los;
-  const far = los + 17.5;
   const skill = state.offense.filter((p) => p.pos !== "OL" && p.pos !== "QB");
   const who = motionWho(call);
   const mover = who ? skill.find((p) => p.label === who.label) : null;
@@ -105,29 +112,10 @@ export function drawDiagram(ctx, cam, state, call) {
       arrow(ctx, line(ctx, cam, [{ x: p.x, y: p.y + 0.4 }, { x: p.x + side * reach, y: Math.max(p.y, los) + 1.4 }], "rgba(255,255,255,0.75)", 2), "rgba(255,255,255,0.75)", 6);
     }
   } else {
+    drawPresnapRoutes(ctx, cam, routeList(state), { colorOf: readColor, hud });
     for (const p of skill) {
-      const key = p.routeKey || "checkdown";
-      if (key === "block") {
-        tag(ctx, cam, p, `${p.label} stays in`, "rgba(20,26,36,0.85)");
-        continue;
-      }
-      if (key === "mesh" || key === "stalk") continue;
-      const sideOf = p.x < state.ballX ? -1 : 1;
-      const rp = buildRoutePath(key, sideOf, p.x, los);
-      const pts = [{ x: p.x, y: p.y }];
-      for (const pt of rp.pts) {
-        const last = pts[pts.length - 1];
-        if (pt.y > far && pt.y > last.y) {
-          const k = (far - last.y) / (pt.y - last.y);
-          pts.push({ x: last.x + (pt.x - last.x) * k, y: far });
-          break;
-        }
-        pts.push({ x: pt.x, y: pt.y });
-      }
-      const color = p.readNum ? readColor(p.readNum) : "rgba(255,255,255,0.8)";
-      const drawn = line(ctx, cam, pts, color, p.readNum ? 3.5 : 2, rp.check ? [7, 6] : null, p.readNum ? 0.95 : 0.6);
-      arrow(ctx, drawn, color, p.readNum ? 10 : 7);
-      if (!p.readNum) tag(ctx, cam, p, p.label, "rgba(20,26,36,0.7)");
+      if (p.routeKey === "block") tag(ctx, cam, p, `${p.label} stays in`, "rgba(20,26,36,0.85)");
+      else if (!p.readNum && p.routeKey !== "mesh" && p.routeKey !== "stalk") tag(ctx, cam, p, p.label, "rgba(20,26,36,0.7)");
     }
     if (isDropback(play)) {
       // The slide: the line steps this way, the back checks the other side.
@@ -136,6 +124,6 @@ export function drawDiagram(ctx, cam, state, call) {
       if (c) arrow(ctx, line(ctx, cam, [{ x: c.x - slide * 2.4, y: c.y - 1.9 }, { x: c.x + slide * 2.4, y: c.y - 1.9 }], "#ff8a80", 3), "#ff8a80", 9);
     }
   }
-  if (mover) arrow(ctx, line(ctx, cam, motionPath(state, call, mover), MOTION_COLOR, 2.5, [6, 5]), MOTION_COLOR, 9);
+  if (mover && (isRun(play) || mover.routeKey === "block")) arrow(ctx, line(ctx, cam, [{ x: mover.x, y: mover.y }, ...motionPath(state, mover, call.motion)], MOTION_COLOR, 2.5, [6, 5]), MOTION_COLOR, 9);
   if (isRun(play)) for (const p of skill) tag(ctx, cam, p, p.label, "rgba(20,26,36,0.7)");
 }
