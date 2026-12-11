@@ -256,6 +256,10 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /\n  clock,\n/, "the flow runs on first person's clock");
   assert.match(src["main.js"], /flow\.lead/);
   for (const own of [".analyze(", "analysis: null", "Lion! Lion!"]) assert.ok(!src["main.js"].includes(own), `main.js keeps its own ${own}`);
+  // The teach tape is drawn from what the flow says it is showing, and a give's result waits for the run the flow plays.
+  assert.match(src["main.js"], /tape: flow\.tape/, "the world poses the tape from flow.tape");
+  assert.ok(!src["main.js"].includes("_replayBallAir"), "the tape's phase comes from the flow");
+  assert.match(src["main.js"], /app\.waiting\.length && !app\.runFilm/, "the lower third and the banner wait for a give's run");
   // The facemask is an SVG, which has no `hidden` property: it goes by class.
   assert.ok(!/helmetEl\.hidden/.test(src["main.js"]) && /\.fp-helmet\.off/.test(fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8")), "the film camera drops the facemask");
 });

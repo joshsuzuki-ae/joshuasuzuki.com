@@ -146,6 +146,8 @@ const app = {
   deadAt: null,
   look: { yaw: 0, pitch: 0 },
   held: { left: false, right: false, up: false, down: false },
+  // The banner and the lower third of a give, kept until its run has played.
+  waiting: [],
   mouse: { nx: 0, ny: 0 },
   aimId: null,
   aimMikeId: null,
@@ -226,6 +228,7 @@ const flow = createSnapFlow({
       lowerThird.hidden = true;
       tapeCaption.hidden = true;
       app.deadAt = null;
+      app.waiting.length = 0;
       app.aimId = null;
       app.aimMikeId = null;
       app.pocket = createPocket();
@@ -239,12 +242,14 @@ const flow = createSnapFlow({
     },
     snapStarted() {},
     bark: (text) => showBark(text),
-    banner: (text, tone) => showBanner(text, tone),
+    // After a give the flow plays the back's run (app.runFilm): the result
+    // waits until he has seen it.
+    banner: (text, tone) => (runToCome() ? app.waiting.push(() => showBanner(text, tone)) : showBanner(text, tone)),
     shake(amount) {
       if (!reduceMotion.matches) view.shake = amount;
     },
     cheer() {},
-    lowerThird: (entry) => showLowerThird(entry),
+    lowerThird: (entry) => (runToCome() ? app.waiting.push(() => showLowerThird(entry)) : showLowerThird(entry)),
     dots: () => buildDots(),
     replayStarted() {
       lowerThird.hidden = true;
@@ -305,6 +310,18 @@ function showCaption(lines, who, relay) {
 // ---------------------------------------------------------------- presses
 
 const live = (s) => !!s && !app.paused && !app.replay && s.phase === "live";
+// The teach tape takes the card and the buttons down while it plays.
+function startTape() {
+  flow.startReplay();
+  refreshAll();
+}
+
+// A handoff's result is in at the mesh; the flow then plays the run it gave.
+const runToCome = () => !!app.state && !!app.state.result && app.state.result.kind === "run" && !!app.state.run;
+function showWaiting() {
+  for (const show of app.waiting.splice(0)) show();
+}
+
 const canPass = (s) => s.phase === "live" && s.ball.state === "held" && !s.noPass && !s.qbRunner;
 
 function act(cmd) {
@@ -438,11 +455,14 @@ function pocketMove(move) {
 
 // The state as the picture needs it during the teach tape: live again, with
 // the ball where it was at that moment.
+// The snap as the teach tape is showing it: the flow has put the players and
+// the ball back where they were, and says which moment that is (flow.tape).
 function replayState(s) {
-  const air = !!s._replayBallAir;
-  const t = (Math.floor(app.replay.i) + 1) * DT;
-  const caught = !!s.throwInfo && t >= s.throwInfo.t && !air;
-  return { ...s, phase: air ? "air" : caught ? "yac" : "live", t, result: null, carrier: caught ? s.carrier : null, qbRunner: false, ball: { ...s.ball, state: air ? "air" : caught ? (s.carrier ? "carried" : "dead") : "held" } };
+  const tape = flow.tape;
+  const phase = tape ? tape.phase : "live";
+  const after = phase === "yac" || phase === "dead";
+  const ball = phase === "air" ? "air" : phase === "live" ? "held" : s.carrier ? "carried" : "dead";
+  return { ...s, phase, t: tape ? tape.t : s.t, result: null, carrier: after ? s.carrier : null, qbRunner: false, ball: { ...s.ball, state: ball } };
 }
 
 // ---------------------------------------------------------------- HUD
@@ -510,7 +530,7 @@ function refreshActions() {
     if (canPass(s)) out.push(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
   } else if (s.phase === "dead" && app.lastEntry && !app.replay) {
     out.push(btn(app.game.over ? "See your day" : "Next snap", ["Space"], () => primary(), "primary"));
-    out.push(btn("Teach tape", ["R"], () => flow.startReplay()));
+    out.push(btn("Teach tape", ["R"], () => startTape()));
   }
   clear(actions).append(...out);
 }
@@ -829,7 +849,7 @@ window.addEventListener("keydown", (ev) => {
     else if (code === "KeyR") pocketMove("run");
     return;
   }
-  if (s.phase === "dead" && code === "KeyR" && app.lastEntry && !app.replay) flow.startReplay();
+  if (s.phase === "dead" && code === "KeyR" && app.lastEntry && !app.replay) startTape();
 });
 
 window.addEventListener("keyup", (ev) => {
@@ -1137,18 +1157,19 @@ function showPreview() {
 
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
-function draw(s, now, { ahead = 0, huddle = false, replay = false, labels = true } = {}) {
+function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true } = {}) {
   const helmet = view.mode === "helmet";
   viewCtx.eye = helmet ? app.eye : null;
   cameraOf(view, now / 1000, cam);
   picture.aim(cam);
-  // Once the ball is gone, a body right on top of him would hide the catch.
+  // Once the ball is gone, a body right on top of him would hide the catch
+  // (never the man with the ball: a back taking the handoff starts there).
   hidden.clear();
   if (helmet && (s.phase === "air" || s.phase === "yac")) {
-    for (const p of s.offense) if (p !== s.qb && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
+    for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
-  const out = picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, cut: app.cut, eyes: helmet ? s.qb.id : undefined, hide: hidden.size ? hidden : undefined, ballScale: s.ball.state === "air" ? 1.5 : 1 });
+  const out = picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, hide: hidden.size ? hidden : undefined, ballScale: s.ball.state === "air" ? 1.5 : 1 });
   app.cut = false;
   const me = out.players.get(s.qb.id);
   app.eye = me ? me.eye : null;
@@ -1218,6 +1239,7 @@ function frame(now, paint = true) {
     }
     const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
     flow.tick(dt, now);
+    if (app.waiting.length && !app.runFilm) showWaiting();
     if (s.phase !== shownPhase) {
       shownPhase = s.phase;
       if (s.phase === "dead") app.deadAt = now;
@@ -1261,7 +1283,7 @@ function frame(now, paint = true) {
     viewCtx.calm = reduceMotion.matches;
     if (!paint) viewCtx.eye = null;
     updateView(view, ds, viewCtx, app.paused ? 0 : dtReal);
-    if (paint) draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay });
+    if (paint) draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape });
     if (k < 1) restorePlayers(s);
   }
   meter.add(gap, performance.now() - t0);
