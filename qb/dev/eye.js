@@ -7,7 +7,8 @@
 //
 // Query: kick=day|dusk|night, wx=rain|snow, quality=1..4, t=<seconds into the
 // play to hold at>, yaw=<radians left of downfield>, pitch, fov, back=<yards
-// behind his eyes>, up=<yards above them>, note=0.
+// behind his eyes>, up=<yards above them>, cheer=<0 to 1, how loud the crowd
+// is>, note=0.
 //
 // To look at one call instead of the stock snap: concept=<its key> with
 // formation, coverage, kill, seed, runType, protect=max (the backs and tight
@@ -198,7 +199,7 @@ function frame(now) {
     camera.lookAt(camera.position.x + dir[0], camera.position.y + dir[1], camera.position.z + dir[2]);
   }
   world.resize(window.innerWidth, window.innerHeight, Math.min(window.devicePixelRatio || 1, 2));
-  const out = world.draw({ state, theme, now: now / 1000, lead, huddle, cut, scale, ballScale: scale > 1 ? 1.94 : 1, replay: !!tape, tape, eyes: cam !== "eyes" || look.back > 0.5 || look.up > 0.5 ? undefined : qb.id }, camera);
+  const out = world.draw({ state, theme, now: now / 1000, lead, huddle, cut, scale, ballScale: scale > 1 ? 1.94 : 1, replay: !!tape, tape, cheer: num("cheer", 0), eyes: cam !== "eyes" || look.back > 0.5 || look.up > 0.5 ? undefined : qb.id }, camera);
   drawn = out;
   cut = false;
   const me = out.players.get(qb.id);
