@@ -174,18 +174,20 @@ test("the simulated quarterback plays like a believable starter", async () => {
       }
     }
   }
+  // Each band sits two or three points either side of what these 720 snaps measure (noted beside it), so a
+  // drift in the quarterback or the engine under him fails here. Reset them when he is retuned.
   const comp = t.comp / t.att;
   const ypa = t.yds / t.att;
   const sack = t.sack / (t.att + t.sack);
-  assert.ok(comp > 0.56 && comp < 0.72, `completion rate ${comp.toFixed(3)}`);
-  assert.ok(ypa > 5.6 && ypa < 8.4, `yards per attempt ${ypa.toFixed(2)}`);
-  assert.ok(sack > 0.02 && sack < 0.1, `sack rate ${sack.toFixed(3)}`);
-  assert.ok(t.int / t.att < 0.045, `interception rate ${(t.int / t.att).toFixed(3)}`);
-  assert.ok(t.away / t.att < 0.09, `throwaway rate ${(t.away / t.att).toFixed(3)}`);
-  assert.ok(t.runYds / t.runs > 3.3 && t.runYds / t.runs < 5.6, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`);
+  assert.ok(comp > 0.61 && comp < 0.665, `completion rate ${comp.toFixed(3)}`); // 0.636
+  assert.ok(ypa > 7.3 && ypa < 8.4, `yards per attempt ${ypa.toFixed(2)}`); // 7.84
+  assert.ok(sack > 0.06 && sack < 0.11, `sack rate ${sack.toFixed(3)}`); // 0.086 (a third of these snaps are third downs)
+  assert.ok(t.int / t.att > 0.008 && t.int / t.att < 0.035, `interception rate ${(t.int / t.att).toFixed(3)}`); // 0.018
+  assert.ok(t.away / t.att > 0.035 && t.away / t.att < 0.085, `throwaway rate ${(t.away / t.att).toFixed(3)}`); // 0.058
+  assert.ok(t.runYds / t.runs > 4.2 && t.runYds / t.runs < 5.1, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`); // 4.63
   // The caller: with a third of these snaps on third down he runs on about a third of them, and the draw is a change-up.
-  assert.ok(t.runCalls / t.plays > 0.25 && t.runCalls / t.plays < 0.45, `runs called on ${(t.runCalls / t.plays).toFixed(2)} of plays`);
-  assert.ok(t.draws / t.runCalls < 0.25, `draws are ${(t.draws / t.runCalls).toFixed(2)} of the runs called`);
+  assert.ok(t.runCalls / t.plays > 0.28 && t.runCalls / t.plays < 0.34, `runs called on ${(t.runCalls / t.plays).toFixed(2)} of plays`);
+  assert.ok(t.draws / t.runCalls < 0.18, `draws are ${(t.draws / t.runCalls).toFixed(2)} of the runs called`);
 });
 
 // One call, a fresh coordinator every snap, on first and ten: yards per call
@@ -228,10 +230,12 @@ test("no call is a cheat code and none is a wasted call", async () => {
   }
   // The calls the first build got wrong.
   for (const key of ["shanahan:yankee", "johnson:long-fake-dig"]) assert.ok(seen[key] < 14.5, `${key} ${seen[key].toFixed(1)}`);
-  for (const key of ["johnson:boot-flood", "johnson:flea-flicker"]) assert.ok(seen[key] > 5, `${key} ${seen[key].toFixed(1)}`);
-  assert.ok(seen["reid:texas"] > 4, `reid:texas ${seen["reid:texas"].toFixed(1)}`);
+  // Floors a few tenths under what each measures (7.5, 13.9, 5.8, 3.9).
+  assert.ok(seen["johnson:boot-flood"] > 7, `johnson:boot-flood ${seen["johnson:boot-flood"].toFixed(1)}`);
+  assert.ok(seen["johnson:flea-flicker"] > 13, `johnson:flea-flicker ${seen["johnson:flea-flicker"].toFixed(1)}`);
+  assert.ok(seen["reid:texas"] > 5.4, `reid:texas ${seen["reid:texas"].toFixed(1)}`);
   // (Its flat is the fullback's. Man coverage covers him now, so it is worth less than when he ran free.)
-  assert.ok(seen["shanahan:boot-keeper"] > 3.5, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)}`);
+  assert.ok(seen["shanahan:boot-keeper"] > 3.6, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)}`);
   // Boot Keeper is the riskier of the two boots, not the better one for free.
   assert.ok(seen["shanahan:boot-keeper"] < seen["johnson:boot-flood"] + 1, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)} vs boot flood ${seen["johnson:boot-flood"].toFixed(1)}`);
 });
@@ -261,22 +265,25 @@ test("play-action is only as good as the fake: a defense playing pass rushes thr
   assert.ok(b.why.some((w) => /fake/.test(w)), b.why.join(" "));
   const good = trial(m, yankee, { force: setUp });
   const bad = trial(m, yankee, { force: worn });
-  assert.ok(good.yards > bad.yards + 2, `${good.yards.toFixed(1)} vs ${bad.yards.toFixed(1)} yards a call`);
+  // (It measures 14.8 against 10.6 yards a call, and first downs on 36% against 29%.)
+  assert.ok(good.yards > bad.yards + 3.5, `${good.yards.toFixed(1)} vs ${bad.yards.toFixed(1)} yards a call`);
   // And it moves the chains less often. (Sacks no longer tell the two apart: against man coverage every
   // defender whose man stays in to block comes after him, bought fake or not.)
-  assert.ok(good.convert > bad.convert + 0.03, `first downs ${good.convert.toFixed(2)} vs ${bad.convert.toFixed(2)}`);
+  assert.ok(good.convert > bad.convert + 0.05, `first downs ${good.convert.toFixed(2)} vs ${bad.convert.toFixed(2)}`);
 });
 
 test("third and short: an underneath defender cuts the crosser, and the card says so", async () => {
   const m = await modules();
   const D = m.drive;
-  for (const [book, id] of [["shanahan", "shallow"], ["mccarthy", "drive"]]) {
+  // What each converts today (Shallow 71%, Drive 81%), three points either side. Sundays are about 50%:
+  // when the engine's third and 3 comes down, these bands come down with it.
+  for (const [book, id, low, high] of [["shanahan", "shallow", 0.68, 0.74], ["mccarthy", "drive", 0.78, 0.84]]) {
     const play = m.install.installFor(book).playById[id];
     const formation = play.formations[0];
     const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: id });
     // The engine's technique (qb/js/sim/coverage.js) is tested there; here the crossers stay in a sane range on the money down.
     const money = trial(m, call, { reps: 150, sit: { ...SIT, down: 3, togo: 3 } });
-    assert.ok(money.convert > 0.5 && money.convert < 0.85, `${play.name} on third and 3: ${money.convert.toFixed(2)}`);
+    assert.ok(money.convert > low && money.convert < high, `${play.name} on third and 3: ${money.convert.toFixed(2)}`);
   }
   // The rule is the money down's: nobody is cut on first down, somebody is on third and 3.
   const call = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "shallow" });
@@ -321,9 +328,10 @@ test("short yardage converts about as often as it does on Sundays", async () => 
   const one = rate(3, 1, "rb3");
   const feature = rate(3, 1);
   const three = rate(3, 3);
-  assert.ok(one > 0.6 && one < 0.8, `third and one with the power back ${one.toFixed(2)}`);
-  assert.ok(feature > 0.5 && feature < one - 0.04, `third and one with the feature back ${feature.toFixed(2)}, the power back ${one.toFixed(2)}`);
-  assert.ok(three > 0.4 && three < 0.68, `third and three ${three.toFixed(2)}`);
+  // It measures 65% with the power back, 55% with the feature back and 44% on third and three.
+  assert.ok(one > 0.62 && one < 0.68, `third and one with the power back ${one.toFixed(2)}`);
+  assert.ok(feature > 0.52 && feature < one - 0.07, `third and one with the feature back ${feature.toFixed(2)}, the power back ${one.toFixed(2)}`);
+  assert.ok(three > 0.42 && three < 0.47, `third and three ${three.toFixed(2)}`);
   assert.ok(feature > three + 0.05);
 });
 
@@ -448,11 +456,11 @@ test("the Shovel Option: he flips it under an end who chases and lets it ride wh
   }
   assert.ok(t.chased >= 30 && t.sat >= 30, `the end chased ${t.chased} and sat ${t.sat}`);
   // He reads it right about nine times in ten.
-  assert.ok(t.flipChased / t.chased > 0.7, `end chasing: flipped ${t.flipChased} of ${t.chased}`);
-  assert.ok(t.flipSat / t.sat < 0.25, `end sitting: flipped ${t.flipSat} of ${t.sat}`);
+  assert.ok(t.flipChased / t.chased > 0.88, `end chasing: flipped ${t.flipChased} of ${t.chased}`);
+  assert.ok(t.flipSat / t.sat < 0.2, `end sitting: flipped ${t.flipSat} of ${t.sat}`);
   // The engine flips it at the end of the ride.
   assert.ok(Math.abs(t.flipAt / t.flips - 1) < 0.08, `flipped at ${(t.flipAt / t.flips).toFixed(2)} s`);
-  assert.ok(t.yards / t.n > 3.2 && t.yards / t.n < 7, `${(t.yards / t.n).toFixed(1)} yards a call`);
+  assert.ok(t.yards / t.n > 3.6 && t.yards / t.n < 4.4, `${(t.yards / t.n).toFixed(1)} yards a call`);
 });
 
 test("substitutions: traits reach the engine, legs tire and the bench recovers", async () => {
@@ -715,8 +723,8 @@ test("a screen plays out on QB1's convoy, is never thrown hot, and the card says
       }
     }
   }
-  assert.ok(caught / thrown > 0.7, `${caught} of ${thrown} caught`);
-  assert.ok(yards / caught > 4.5 && yards / caught < 11, `${(yards / caught).toFixed(1)} yards a catch`);
+  assert.ok(caught / thrown > 0.74, `${caught} of ${thrown} caught`);
+  assert.ok(yards / caught > 9.8 && yards / caught < 11.2, `${(yards / caught).toFixed(1)} yards a catch`);
 });
 
 test("HC1 is its own page: strict CSP, QB1 imported not copied, and nothing on the site links to it", async () => {
