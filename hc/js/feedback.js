@@ -223,7 +223,7 @@ export function explain(play, entry, grade) {
     add(personnelReason(play, result));
   }
   for (const w of defense.why) if (/seen/.test(w)) add(["bad", w]);
-  if (hcPlay.type === "screen" && !play.screen && result.kind !== "sack") add(["info", "The screen never got going: the throw didn't get there."]);
+  if (hcPlay.type === "screen" && !play.screen && result.kind !== "sack" && result.why !== "dropped") add(["info", "The screen never got going: the throw didn't get there."]);
   if (play.screen) for (const f of [...play.screen.outlook.factors].sort((a, b) => Math.abs(b.v) - Math.abs(a.v))) add(SCREEN_REASONS[f.label] ? SCREEN_REASONS[f.label](f.v) : null);
   const tired = Object.values(s.offense).find((p) => p.hc && p.hc.energy < 55 && (p.id === result.catcher || (s.throwInfo && p.id === s.throwInfo.targetId)));
   if (tired && !won) add(["bad", `${tired.label} is gassed (${Math.round(tired.hc.energy)}% energy): sub him.`]);
