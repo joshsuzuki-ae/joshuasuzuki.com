@@ -1,7 +1,7 @@
 import { DT } from "../../qb/js/sim/engine.js";
 import { createRng } from "../../qb/js/sim/rng.js";
 import { CENTER_X } from "../../qb/js/sim/field.js";
-import { FORMATIONS, PERSONNEL, formationsFor, MOTION_WORD } from "../../qb/js/sim/offense.js";
+import { FORMATIONS, PERSONNEL, formationsFor, motionAllowed, MOTION_WORD } from "../../qb/js/sim/offense.js";
 import { PLAYBOOKS, formationWord } from "../../qb/js/sim/playbooks.js";
 import { createCamera, cameraGoal, easeCamera } from "../../qb/js/render/camera.js";
 import { render, cheer, prepareTheme } from "../../qb/js/render/renderer.js";
@@ -9,7 +9,7 @@ import { resolveTheme } from "../../qb/js/render/teams.js";
 import { createAudio } from "../../qb/js/ui/audio.js";
 import { clear } from "../../qb/js/ui/dom.js";
 import { installFor, isRun, isDropback } from "./install.js";
-import { normalizeCall, callTokens, glossary, playOf, playAllowed, motionAllowed, motionWho, protectionAllowed, protectionCount, tagOptions, MOTIONS, MOTION_ORDER, PROTECTIONS, PROTECTION_ORDER, TEMPOS, TEMPO_ORDER } from "./call.js";
+import { normalizeCall, callTokens, glossary, playOf, playAllowed, motionWho, protectionAllowed, protectionCount, tagOptions, MOTIONS, MOTION_ORDER, PROTECTIONS, PROTECTION_ORDER, TEMPOS, TEMPO_ORDER } from "./call.js";
 import { createPlay, buildSnap, createGrader, HC_KNOBS, isSuccess, gainOf } from "./snap.js";
 import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, selfScout } from "./defense-ai.js";
 import { createRunFilm } from "./run-game.js";
