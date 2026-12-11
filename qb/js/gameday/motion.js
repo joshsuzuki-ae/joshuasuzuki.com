@@ -1,3 +1,5 @@
+import { GRAVITY } from "../sim/field.js";
+import { DT } from "../sim/engine.js";
 import { DIM, hashId, basePose } from "./rig.js";
 
 // How the players move. Each frame every player gets a target pose from what
@@ -30,17 +32,86 @@ function toBody(p, x, y, face = p.facing) {
   return [dx * c + dy * s, dx * s - dy * c];
 }
 
+// The teach tape hands the picture the finished play with every player put
+// back where he was at one recorded step. What the play was doing at that
+// step comes from the tape (snap-flow's flow.tape, or anything shaped like
+// it: { step, fraction, phase }): its phase, and the simulation's clock at
+// that step. This is the state as the poses and the camera should read it
+// then. What can't be put back (who was blocking whom, when a rusher shed
+// his man) is read off who is standing next to whom; the functions below
+// ask `state.tape` for that.
+export function momentOf(state, tape) {
+  const ti = state.throwInfo;
+  const phase = tape.phase;
+  const t = (tape.step + 1) * DT;
+  const m = Object.create(state);
+  m.tape = true;
+  m.t = t;
+  m.phase = phase;
+  m.ball = Object.create(state.ball);
+  m.ball.state = phase === "live" ? "held" : phase === "air" ? "air" : phase === "yac" ? "carried" : state.result && state.result.kind === "incomplete" ? "dead" : "carried";
+  m.carrier = phase === "yac" || phase === "dead" ? state.carrier : null;
+  // Called for and not yet thrown.
+  m.throwQueue = phase === "live" && ti && ti.targetId && t >= (ti.commandT ?? ti.t) && t < ti.t ? { id: ti.targetId, t0: ti.commandT ?? ti.t } : null;
+  // He took off at some point the tape doesn't mark: he is a runner from
+  // when he is running, or past the line. A ball he pulled from the mesh
+  // came out when the mesh ended.
+  const qb = state.qb;
+  m.qbRunner = !!state.qbRunner && (phase !== "live" || qb.y > state.los || Math.hypot(qb.vx || 0, qb.vy || 0) > 4.5);
+  m.qbPulled = phase === "live" && !!state.qbPulled && !!state.drop && t >= (state.drop.mesh || 0);
+  return m;
+}
+
+// The nearest standing man on the other side within `reach` yards, or null.
+// `only`: the positions that count. `ahead`: leave out anyone more than a
+// step behind him (toward his own goal line).
+function nearestFoe(p, state, reach, only = null, ahead = false) {
+  let best = null;
+  let bd = reach;
+  for (const d of p.side === "O" ? state.defense : state.offense) {
+    if (d.down > 0 || (only && !only[d.pos]) || (ahead && d.y < p.y - 0.4)) continue;
+    const dd = Math.hypot(d.x - p.x, d.y - p.y);
+    if (dd < bd) {
+      bd = dd;
+      best = d;
+    }
+  }
+  return best;
+}
+const LINE = { OL: 1, TE: 1, FB: 1 };
+
+// A handed-off run being played out after the whistle (sim/run-film.js):
+// the back has the ball, the line is run blocking and the defense rallies.
+const runPlaying = (state) => !!state.run && state.phase === "yac";
+
 // On a screen the line lets its rushers go and runs out in front of the
 // ball, and the receivers block for it. Such a blocker is a runner like
-// anyone else until he has a man.
-const leading = (p) => !!(p.screenBlock && p.screenBlock.released);
+// anyone else until he has a man. (On the tape the line is holding again
+// until the moment it let go.)
+function leading(p, state) {
+  const sb = p.screenBlock;
+  if (!sb || !sb.released) return false;
+  if (!state.tape || p.pos !== "OL") return true;
+  const sc = state.screen;
+  return !!sc && sc.releasedAt != null && state.t >= sc.releasedAt;
+}
 
-// The man a blocker has: his rusher in protection, or the defender he has
-// picked up out in front of a screen, once he has reached him.
+// The man a blocker has: his rusher in protection, the defender he has
+// picked up out in front of a screen once he has reached him, or on a run
+// the defender in front of him (one he has got past is somebody else's: he
+// doesn't turn round for him).
 function blockMan(p, state) {
-  if (!leading(p)) return (p.block && p.block.rusherId && state.byId[p.block.rusherId]) || null;
-  const d = p.screenBlock.engaged && state.byId[p.screenBlock.engaged];
-  return d && Math.hypot(d.x - p.x, d.y - p.y) < 2.2 ? d : null;
+  if (runPlaying(state)) return LINE[p.pos] && p.id !== state.carrier ? nearestFoe(p, state, 1.7, null, true) : null;
+  if (leading(p, state)) {
+    // (On the tape this is the man he finished on; whom he had before him
+    // isn't kept.)
+    const d = p.screenBlock.engaged && state.byId[p.screenBlock.engaged];
+    return d && Math.hypot(d.x - p.x, d.y - p.y) < 2.2 ? d : null;
+  }
+  const d = (p.block && p.block.rusherId && state.byId[p.block.rusherId]) || null;
+  // A lineman who let his rusher go for a screen keeps no record of him: on
+  // the tape, before he let go, it is the man on him.
+  return !d && state.tape && !p.block && p.pos === "OL" ? nearestFoe(p, state, 1.7) : d;
 }
 
 // Out in front of a screen a blocker works to the ball side of his man,
@@ -75,14 +146,53 @@ function riding(state) {
   return d.shovel ? state.t < d.shovel : !state.qbPulled && state.t < d.mesh && !state.throwQueue;
 }
 const meshBack = (state) => state.offense.find((p) => p.routeKey === "mesh") || null;
-// The ball was given: the play ends at the mesh with the back holding it.
-const gave = (state) => state.phase === "dead" && !!state.rpoGave;
+// The ball was given and the play ended at the mesh, with the back holding
+// it. (A game that plays the run out has him carrying it from there.)
+const gave = (state) => state.phase === "dead" && !!state.rpoGave && !state.carrier;
+
+// The back meshing with him, while the ball is being ridden or has just
+// been given, when the two are close enough to be drawn at it. (A called
+// run from under center leaves the back standing yards behind him at the
+// handoff; that mesh isn't drawn.)
+const MESH_REACH = 2.2;
+function meshWith(state) {
+  const b = riding(state) || gave(state) ? meshBack(state) : null;
+  return b && Math.hypot(state.qb.x - b.x, state.qb.y - b.y) < MESH_REACH ? b : null;
+}
 
 // Who is drawn holding the ball when nobody is carrying it: the quarterback,
 // or the back he has just handed it to.
 export function ballHolder(state) {
   if (state.carrier) return state.byId[state.carrier] || state.qb;
   return (gave(state) && meshBack(state)) || state.qb;
+}
+
+// The tackle. The men going down at the whistle are the ball carrier and
+// the man who got him, and that man can be a step or two off when it blows
+// (a run played out from its result is whistled where the back was stopped).
+// He is drawn closing that step as they go down. fallers: the ids going
+// down; deadFor: seconds since the whistle. Returns null, or whom to move
+// and by how much: { id, dx, dy }.
+const lunge = { id: "", dx: 0, dy: 0 };
+export function tackleEase(state, fallers, deadFor) {
+  const r = state.result;
+  if (!fallers || fallers.size < 2 || state.phase !== "dead" || !r) return null;
+  const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+  if (!c || !fallers.has(c.id)) return null;
+  for (const id of fallers) {
+    const d = state.byId[id];
+    if (!d || d === c || d.side === c.side) continue;
+    const dx = c.x - d.x;
+    const dy = c.y - d.y;
+    const gap = Math.hypot(dx, dy);
+    if (gap < 0.9 || gap > 3) return null;
+    const step = (gap - 0.8) * smooth(clamp(deadFor / 0.22, 0, 1));
+    lunge.id = id;
+    lunge.dx = (dx / gap) * step;
+    lunge.dy = (dy / gap) * step;
+    return lunge;
+  }
+  return null;
 }
 
 // The simulation leaves the back standing a step and a half from the
@@ -102,7 +212,7 @@ export function createMeshEase() {
         k = 0;
         return null;
       }
-      k += ((riding(state) || gave(state) ? 1 : 0) - k) * (1 - Math.exp(-dt * 10));
+      k += ((meshWith(state) ? 1 : 0) - k) * (1 - Math.exp(-dt * 10));
       if (k < 0.01) return null;
       const dx = state.qb.x - b.x;
       const dy = state.qb.y - b.y;
@@ -125,16 +235,74 @@ export function isFlip(state) {
   return !!(r && r.routeKey === "shovel");
 }
 
-// How high the ball in the air is drawn, `lead` seconds past the last
-// simulation step. A thrown ball is where the simulation has it. A flip
-// leaves his hands at his belt and floats to the other man's hands (the
-// simulation flies every ball from a thrower's release point).
-const FLIP = { from: 1.04, to: 1.16, rise: 0.12 };
-export function flightHeight(state, lead = 0) {
+// An incompletion. The simulation ends the play with the ball where it was
+// missed, still up in the air. Drawn, it carries on: down to the turf, a
+// bounce or two, and still. Off a hand it has lost most of its pace; one
+// nobody touched (overthrown, off target, thrown away) keeps going.
+// since: seconds since the whistle. Returns { x, y, z, dir, tumble, loose }:
+// where it is, the way it is travelling, how far it has turned end over end
+// (radians), and whether it has come off its flight yet.
+const REST = 0.12;
+const OFF_A_HAND = { dropped: 1, "broken up": 1, contested: 1, tipped: 1, "batted at the line": 1 };
+const fallen = { x: 0, y: 0, z: 0, dir: Math.PI / 2, tumble: 0, loose: false };
+export function deadBall(state, since = 0) {
   const b = state.ball;
-  if (!isFlip(state) || b.state !== "air" || !b.T) return Math.max(0.12, b.z || 0);
-  const u = clamp((state.t - b.releaseT + lead) / b.T, 0, 1);
-  return FLIP.from + (FLIP.to - FLIP.from) * u + FLIP.rise * 4 * u * (1 - u);
+  const o = fallen;
+  o.x = b.x;
+  o.y = b.y;
+  o.z = Math.max(REST, b.z || 0);
+  o.tumble = 0;
+  o.loose = false;
+  if (!b.T || !b.from || !b.target) return o;
+  const touched = !!(state.result && OFF_A_HAND[state.result.why]);
+  const keep = touched ? 0.1 : 0.7;
+  let vx = ((b.target.x - b.from.x) / b.T) * keep;
+  let vy = ((b.target.y - b.from.y) / b.T) * keep;
+  let vz = touched ? 0.9 : b.vz0 - GRAVITY * Math.min(state.t - b.releaseT, b.T);
+  o.dir = Math.atan2(vy, vx);
+  o.loose = touched;
+  if (!(since > 0)) return o;
+  // Each fall to the turf, then what is left after the bounce.
+  let t = since;
+  let turning = touched ? since : 0;
+  for (let n = 0; n < 3; n++) {
+    const fall = (vz + Math.sqrt(vz * vz + 2 * GRAVITY * (o.z - REST))) / GRAVITY;
+    if (t < fall) {
+      o.x += vx * t;
+      o.y += vy * t;
+      o.z += vz * t - 0.5 * GRAVITY * t * t;
+      o.tumble = turning * 9;
+      return o;
+    }
+    o.x += vx * fall;
+    o.y += vy * fall;
+    o.z = REST;
+    t -= fall;
+    if (!touched && n === 0) turning = t;
+    o.loose = true;
+    vz = (GRAVITY * fall - vz) * 0.36;
+    vx *= 0.45;
+    vy *= 0.45;
+    if (vz < 0.7) break;
+  }
+  // It skids to a stop and settles flat.
+  const k = 1 - Math.exp(-t * 5);
+  o.x += (vx / 5) * k;
+  o.y += (vy / 5) * k;
+  const turned = (turning - t) * 9;
+  o.tumble = turned + (Math.ceil(turned / Math.PI) * Math.PI - turned) * k;
+  return o;
+}
+
+const LINE_OR_BACK = { OL: 1, TE: 1, FB: 1, RB: 1 };
+
+// On a run, the blocker a defender is tied up with: one within a step of
+// him, unless the ball carrier is close enough that he is in on the tackle.
+function fighting(p, state) {
+  const c = state.byId[state.carrier];
+  if (c && Math.hypot(c.x - p.x, c.y - p.y) < 2.2) return null;
+  const b = nearestFoe(p, state, 1.25, LINE);
+  return b && b.id !== state.carrier ? b : null;
 }
 
 // Selling the block: the man a screen goes to sets up as a pass blocker at
@@ -156,6 +324,16 @@ function onTheWay(p, man) {
 function protecting(p, state) {
   if (state.phase === "live") return true;
   if (state.phase !== "air") return false;
+  if (state.tape) {
+    // The tape doesn't keep when his rusher shed him: he is blocking while
+    // the man he was given is still on him and he hasn't set off after the
+    // ball (a pair still locked up is pulling to a stop).
+    const man = (p.block && p.block.rusherId && state.byId[p.block.rusherId]) || null;
+    if (!man || Math.hypot(man.x - p.x, man.y - p.y) > 1.4) return false;
+    const to = state.ball.target || state.ball;
+    const l = Math.hypot(to.x - p.x, to.y - p.y) || 1;
+    return ((p.vx || 0) * (to.x - p.x) + (p.vy || 0) * (to.y - p.y)) / l < 0.45;
+  }
   const d = blockMan(p, state);
   return !!(d && d.rush && d.rush.phase === "engaged" && d.rush.blockerId === p.id);
 }
@@ -173,7 +351,15 @@ function protecting(p, state) {
 function wantFace(p, state, was) {
   const phase = state.phase;
   if (phase === "presnap" || p.side !== "O") return p.facing;
-  if (leading(p)) {
+  if (runPlaying(state)) {
+    // A run: the line faces the men it is driving, or the way it is going;
+    // everyone else is a runner.
+    if (!LINE[p.pos] || p.id === state.carrier) return p.facing;
+    const d = blockMan(p, state);
+    if (d) return Math.atan2(d.y - p.y, d.x - p.x);
+    return Math.hypot(p.vx || 0, p.vy || 0) > 1 ? Math.atan2(p.vy, p.vx) : was;
+  }
+  if (leading(p, state)) {
     if (phase === "dead") return was;
     const d = blockMan(p, state);
     if (d) return squareTo(p, d, state);
@@ -415,13 +601,17 @@ function target(p, ctx, r, now) {
   o.limbRate = n > 0.06 ? 34 : 12;
   if (presnap) return o;
 
+  // What keeps a set man alive (feet in the pocket, the drive of a block)
+  // runs on the play's clock on the tape: half speed, and still when the
+  // tape holds on a caption.
+  const beat = state.tape ? state.t + (ctx.lead || 0) : now;
   const ti = state.throwInfo;
   const since = ti && isQb ? state.t - ti.t : 99;
   const holding = isQb && !state.carrier && ball.state === "held";
   const carrying = state.carrier === p.id || holding;
 
-  const ride = riding(state) || gave(state);
-  const back = ride ? meshBack(state) : null;
+  const back = meshWith(state);
+  const ride = !!back;
   if (back && p === back) {
     // The mesh, his side of it: square to the line, a pocket of arms over
     // the ball, ready to take it or to carry out the fake.
@@ -521,12 +711,18 @@ function target(p, ctx, r, now) {
     o.grip = "both";
     if (n < 0.08) {
       o.feet = [[0.16, -0.15, A], [-0.14, 0.17, A]];
-      o.pelvisZ = 0.95 + 0.012 * Math.sin(now * 9);
+      o.pelvisZ = 0.95 + 0.012 * Math.sin(beat * 9);
     }
   } else if (carrying) {
     // Ball tucked high and tight; the other arm keeps pumping.
     o.kind = "carry";
     o.hands[1] = [0.16, 0.19, 1.16];
+    if (!isQb && runPlaying(state) && state.t - (state.yacStart ?? -9) < 0.3) {
+      // Just handed it: both arms closed over the ball for his first steps.
+      o.hands = [[0.2, -0.06, 1.1], [0.2, 0.08, 1.04]];
+      o.grip = "both";
+      o.pitch = Math.max(o.pitch, 0.28);
+    }
   } else if (ball.state === "air" && ti && !ti.throwaway && ball.T) {
     const tta = ball.T - (state.t - ball.releaseT);
     const [bf, br] = toBody(p, ball.x, ball.y, face);
@@ -534,7 +730,7 @@ function target(p, ctx, r, now) {
     if (ti.targetId === p.id && tta < 0.5 && bd < 9) {
       // The catch: eyes to the ball, hands to it, off the ground for a high one.
       const k = smooth(clamp(1 - (tta - 0.04) / 0.42, 0, 1));
-      const bz = clamp(isFlip(state) ? FLIP.to : ball.z || 1.5, 0.5, 2.9);
+      const bz = clamp(ball.z || 1.5, 0.5, 2.9);
       const jump = clamp(bz - 2.05, 0, 0.4) * k;
       const run = o.hands;
       o.kind = "catch";
@@ -561,23 +757,39 @@ function target(p, ctx, r, now) {
     // In protection he is set to block until the ball is out and his rusher
     // has shed him; out in front of a screen, only once he has a man, and on
     // through the run after the catch.
-    const blocks = leading(p) ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || ((p.status === "blocking" || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
+    // On a run the line drives the men in front of it, and a defender with
+    // a blocker on him fights him off (unless he is in on the tackle).
+    const running = runPlaying(state);
+    const drives = running && p.side === "O" && !!blockMan(p, state);
+    const fights = running && p.side === "D" ? fighting(p, state) : null;
+    const blocks = running ? drives : leading(p, state) ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || ((p.status === "blocking" || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
     if (blocks) {
-      // Pass set: wide base, hips down, hands inside on the man he has.
+      // Pass set: wide base, hips down, hands inside on the man he has. A
+      // run block comes forward instead of sitting back.
       o.kind = "block";
-      o.pelvisF = -0.1;
+      o.pelvisF = drives ? 0.02 : -0.1;
       o.pelvisZ = Math.min(o.pelvisZ, 0.85);
-      o.pitch = 0.34;
+      o.pitch = drives ? 0.46 : 0.34;
       o.headPitch = -0.2;
       o.twist = 0;
       if (n < 0.1) o.feet = [[0.12, -0.24, A], [-0.16, 0.24, A]];
       const man = blockMan(p, state);
       const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
       if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
-        const drive = 0.03 * Math.sin(now * 7 + (seed % 5));
-        o.pitch = 0.42 + drive;
+        const drive = 0.03 * Math.sin(beat * 7 + (seed % 5));
+        o.pitch = (drives ? 0.5 : 0.42) + drive;
         reachFor(o, mf, mr, 1.26, 0.5 + drive, 0.13);
       } else o.hands = [[0.42, -0.14, 1.18], [0.42, 0.14, 1.18]];
+    } else if (fights) {
+      // Taking on a run block: low, hands on the blocker, eyes for the ball.
+      const [mf, mr] = toBody(p, fights.x, fights.y, face);
+      const c = state.byId[state.carrier];
+      o.kind = "rush";
+      o.pelvisZ = Math.min(o.pelvisZ, 0.88);
+      o.pitch = Math.max(o.pitch, 0.42);
+      o.headPitch = -0.25;
+      if (mf > -0.3) reachFor(o, mf, mr, 1.24, 0.5, 0.13);
+      if (c) o.headYaw = clamp(-angleDiff(Math.atan2(c.y - p.y, c.x - p.x), face), -1, 1);
     } else if (playOn && p.rush) {
       // The rush: low and forward, hands on the blocker, then reaching for
       // the quarterback.
@@ -585,7 +797,8 @@ function target(p, ctx, r, now) {
       o.pelvisZ = Math.min(o.pelvisZ, 0.88);
       o.pitch = Math.max(o.pitch, 0.5);
       o.headPitch = -0.3;
-      const man = p.rush.blockerId ? state.byId[p.rush.blockerId] : null;
+      // (The tape doesn't keep who had him: it is the blocker on him.)
+      const man = p.rush.blockerId ? state.byId[p.rush.blockerId] : state.tape ? nearestFoe(p, state, 1.5, LINE_OR_BACK) : null;
       const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
       const [qf, qr] = toBody(p, state.qb.x, state.qb.y, face);
       if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) reachFor(o, mf, mr, 1.24, 0.5, 0.13);

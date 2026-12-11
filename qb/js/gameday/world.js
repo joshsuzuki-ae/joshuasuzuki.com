@@ -76,6 +76,11 @@ export function createWorld(canvas, opts = {}) {
     //            and ball between ticks (default 0)
     //   huddle   true while the offense is in the huddle
     //   replay   true on a replay (nobody falls at its end)
+    //   tape     on the teach tape, what it is showing (snap-flow's
+    //            flow.tape: { t, step, fraction, phase }); the players are
+    //            posed as they were at that moment (blocks, the throw, the
+    //            catch) and drawn between its recorded steps. Leave it out
+    //            and a replay is drawn running and standing only.
     //   cut      true on a frame where the picture jumps (a new play, a
     //            camera cut): poses snap instead of easing
     //   scale    players beyond true size (default 1); ballScale likewise
@@ -100,6 +105,7 @@ export function createWorld(canvas, opts = {}) {
       view.theme = frame.theme;
       view.huddle = !!frame.huddle;
       view.replay = !!frame.replay;
+      view.tape = frame.tape || null;
       view.vision = frame.vision || null;
       if (camera.aspect !== W / H) {
         camera.aspect = W / H;

@@ -1,6 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { createScene, RUNGS } from "./scene.js";
 import { cameraGoal as rigGoal, easePose } from "./rigs.js";
+import { momentOf } from "./motion.js";
 import { drawOverlay } from "./overlay.js";
 
 // Gameday: the 3D look. One instance owns a WebGL canvas and a flat canvas
@@ -138,7 +139,12 @@ export function createGameday(stage, opts = {}) {
         bottom: 1 - (insets.bottom + pad.bottom) / h,
       };
       const routes = lastView && state.phase === "presnap" && !o.huddle ? lastView.routes : null;
-      return rigGoal(cam.mode === "all22" ? "all22" : "broadcast", state, { aspect, huddle: !!o.huddle, replay: !!replay, routes, safe, figScale: figScale(aspect, w) });
+      // On the teach tape the game asks for the pocket, or the ball in the
+      // air. The tape says what it is showing (as of the last frame), so the
+      // run after a catch and a handoff's run are followed there too.
+      const tape = replay && lastView ? lastView.tape : null;
+      const shown = tape && lastState && lastState.byId === state.byId ? momentOf(lastState, tape) : state;
+      return rigGoal(cam.mode === "all22" ? "all22" : "broadcast", shown, { aspect, huddle: !!o.huddle, replay: !!replay, routes, safe, figScale: figScale(aspect, w) });
     },
     ease: easePose,
     project,

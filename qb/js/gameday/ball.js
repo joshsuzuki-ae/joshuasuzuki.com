@@ -1,6 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { GRAVITY } from "../sim/field.js";
-import { isFlip, flightHeight } from "./motion.js";
+import { isFlip, deadBall } from "./motion.js";
 
 // The football: a pointed prolate spheroid, 11 inches long, with laces and a
 // white stripe on the two panels beside them. In the air it flies nose first
@@ -86,22 +86,29 @@ export function createBall(material) {
     group,
     // state: the sim state; held: [x, y, z] of the ball in a carrier's hands
     // (or null); scale: how far beyond true size it is drawn; lead: seconds
-    // past the simulation's last tick to draw it at.
-    update(state, held, scale, camera, facing, lead = 0) {
+    // past the simulation's last tick to draw it at; deadFor: seconds since
+    // the whistle, for a ball that fell incomplete.
+    update(state, held, scale, camera, facing, lead = 0, deadFor = 0) {
       const b = state.ball;
       streak.visible = false;
       let x;
       let y;
       let z;
       let flying = false;
-      // A flip (the shovel) is pushed from the belt, not thrown: it floats
-      // low, with no streak behind it.
+      let down = null;
+      // A flip (the shovel) is pushed from the hip, not thrown: no spiral
+      // and no streak behind it.
       const flip = b.state === "air" && isFlip(state);
-      if (b.state === "air" || b.state === "dead") {
+      if (b.state === "dead") {
+        down = deadBall(state, deadFor);
+        x = down.x;
+        y = down.y;
+        z = down.z;
+      } else if (b.state === "air") {
         x = b.x;
         y = b.y;
         z = Math.max(0.12, b.z || 0);
-        flying = b.state === "air" && !!b.T;
+        flying = !!b.T;
         if (flying && lead) {
           const el = Math.min(state.t - b.releaseT, b.T);
           const more = Math.min(lead, b.T - el);
@@ -109,15 +116,28 @@ export function createBall(material) {
           y += ((b.target.y - b.from.y) / b.T) * more;
           z = Math.max(0.12, z + (b.vz0 - GRAVITY * el) * more);
         }
-        if (flip) z = flightHeight(state, lead);
       } else if (held) [x, y, z] = held;
       const hide = x === undefined || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
       group.visible = !hide;
       if (hide) return null;
-      const s = LENGTH * scale * (flying ? 1 : 0.72);
+      const s = LENGTH * scale * (flying || down ? 1 : 0.72);
       mesh.scale.setScalar(s);
       mesh.position.set(x, y, z);
-      if (flying && flip) {
+      if (down && down.loose) {
+        // Loose: lying along the way it went, turning end over end until it
+        // settles.
+        v.set(Math.cos(down.dir), Math.sin(down.dir), 0);
+        q.setFromUnitVectors(up, v);
+        mesh.quaternion.copy(q);
+        mesh.rotateX(down.tumble);
+      } else if (down && b.T) {
+        // Missed and still on its way down: nose first, as it flew.
+        const el = Math.min(state.t - b.releaseT, b.T) + deadFor;
+        v.set((b.target.x - b.from.x) / b.T, (b.target.y - b.from.y) / b.T, b.vz0 - GRAVITY * el).normalize();
+        q.setFromUnitVectors(up, v);
+        mesh.quaternion.copy(q);
+        mesh.rotateY(el * Math.PI * 2 * SPIN);
+      } else if (flying && flip) {
         // Nose a little up along the way it goes, turning over slowly.
         const el = Math.min(state.t - b.releaseT, b.T);
         v.set(b.target.x - b.from.x, b.target.y - b.from.y, 0).normalize();

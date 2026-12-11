@@ -1211,8 +1211,10 @@ function frame(now) {
       figScale: figScale(),
       shake: app.shake,
       // Seconds since the last simulation step; the Gameday look draws
-      // the players and the ball that far on.
+      // the players and the ball that far on. On the teach tape, what the
+      // tape is showing, so it poses the players as they were then.
       lead: s === app.state && !app.replay ? flow.lead : 0,
+      tape: s === app.state ? flow.tape : null,
     };
     if (app.replay) s.ball.state = s._replayBallAir ? "air" : "carried";
     const saved = huddleK < 1 ? placeHuddle(s, huddleK) : null;

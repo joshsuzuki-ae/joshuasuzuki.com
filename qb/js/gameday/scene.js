@@ -1,11 +1,11 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
-import { predictRoute } from "../sim/engine.js";
+import { DT, predictRoute } from "../sim/engine.js";
 import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
-import { createMotion, createCatchEase, createMeshEase, ballHolder, separate, aheadX, aheadY } from "./motion.js";
+import { createMotion, createCatchEase, createMeshEase, tackleEase, momentOf, ballHolder, separate, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -152,8 +152,13 @@ function whoFalls(state) {
   const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
   if (!c || c.y >= 100) return out;
   out.add(c.id);
+  // A handed-off run is played out from its result and whistled where the
+  // back was stopped, which can be a step or two before anyone has him: the
+  // nearest man from farther off makes that tackle (and is drawn closing
+  // on him, see tackleEase). With nobody near at all he is stood up, not
+  // dropped on his own.
   let best = null;
-  let bd = 1.6;
+  let bd = r.kind === "run" ? 2.6 : 1.6;
   for (const d of c.side === "O" ? state.defense : state.offense) {
     const dd = Math.hypot(d.x - c.x, d.y - c.y);
     if (dd < bd) {
@@ -163,6 +168,7 @@ function whoFalls(state) {
   }
   if (r.by && state.byId[r.by]) out.add(r.by);
   else if (best) out.add(best.id);
+  else if (r.kind === "run") out.clear();
   return out;
 }
 
@@ -355,7 +361,14 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   // hands are, and the ball.
   function update(frame) {
     const { state: s, view, now, figScale, camera } = frame;
-    const lead = Math.min(Math.max(frame.lead || 0, 0), 0.05);
+    // The teach tape: `s` is the finished play with the players put back
+    // where they were at one recorded step. `play` is that moment as the
+    // poses should read it, and the tape's place between two steps is the
+    // lead. The art on the turf and the labels still read `s`, as they do in
+    // the 2D look.
+    const tape = view.tape || null;
+    const play = tape ? momentOf(s, tape) : s;
+    const lead = Math.min(Math.max(tape ? tape.fraction * DT : frame.lead || 0, 0), 0.05);
     const hide = frame.hide || null;
     const theme = view.theme;
     setTheme(theme);
@@ -393,7 +406,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     }
     // On the teach tape the play is running again: nobody is on the ground
     // for the whistle that ended it.
-    const ctx = { state: s, huddle: !!view.huddle, fallers: view.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut };
+    const ctx = { state: play, lead, huddle: !!view.huddle, fallers: view.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut };
     if (frame.fallers !== undefined) {
       ctx.fallers = frame.fallers;
       ctx.deadFor = frame.deadFor || 0;
@@ -403,18 +416,19 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const ghostList = [];
     // A receiver the simulation has just put on the ball is drawn easing
     // onto it.
-    const eased = catchEase.update(s, { now, lead, replay: ctx.replay, deadFor: ctx.deadFor });
+    // (A tape that doesn't say what it is showing is timed from the frame the
+    // ball is first drawn caught.)
+    const eased = catchEase.update(play, { now, lead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor });
     // And a back in the mesh is drawn stepping in to the ball.
-    const meshed = meshEase.update(s, now);
+    const meshed = meshEase.update(play, now);
+    // And the man making the tackle, closing the last step.
+    const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     const item = (p, uni) => {
       const it = { p, uni, pose: motion.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead) };
-      if (eased && p.id === eased.id) {
-        it.x += eased.dx;
-        it.y += eased.dy;
-      }
-      if (meshed && p.id === meshed.id) {
-        it.x += meshed.dx;
-        it.y += meshed.dy;
+      for (const e of [eased, meshed, lunged]) {
+        if (!e || p.id !== e.id) continue;
+        it.x += e.dx;
+        it.y += e.dy;
       }
       if (p.id === frame.eyes) it.headless = true;
       return it;
@@ -441,12 +455,12 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     ghosts.update(ghostList, figScale);
 
     // The ball.
-    const holder = ballHolder(s);
+    const holder = ballHolder(play);
     const hi = holder && info.get(holder.id);
     // While he is still easing onto it, the ball stays where it was caught
     // and his hands come to it.
     const held = hi && eased && holder.id === eased.id ? [hi.ball[0] - eased.dx, hi.ball[1] - eased.dy, hi.ball[2]] : hi ? hi.ball : null;
-    const ballAt = ball.update(s, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead);
+    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor);
 
     // Art on the turf.
     art.begin();

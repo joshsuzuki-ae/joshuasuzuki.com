@@ -464,13 +464,13 @@ function playCall(m, setup, press, visit) {
 
 test("the shovel option: he rides the mesh, the back steps in to it, and the flip is drawn as a flip", async () => {
   const m = await load();
-  const { isFlip, flightHeight, ballHolder, createMeshEase } = m.motion;
+  const { isFlip, ballHolder, createMeshEase } = m.motion;
   const seen = { ride: 0, mesh: 0, flip: 0, low: 0, reach: 0 };
   let highest = 0;
   let closest = Infinity;
   let stepped = 0;
   const ease = createMeshEase();
-  const flipped = playCall(m, { seed: 4, formation: "gunTrey", concept: "shovel", coverage: "cover1" }, { at: 0.5, route: "shovel", type: "touch" }, (state, poses, now) => {
+  const flipped = playCall(m, { seed: 4, formation: "gunTrey", concept: "shovel", coverage: "cover1" }, { at: 0.5, route: "shovel", type: "bullet" }, (state, poses, now) => {
     const qb = poses.get(state.qb.id);
     const back = state.offense.find((p) => p.routeKey === "mesh");
     const te = state.offense.find((p) => p.routeKey === "shovel");
@@ -488,9 +488,10 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
     }
     if (state.ball.state === "air") {
       assert.ok(isFlip(state));
-      // Pushed from the belt, never up at a thrower's release point.
-      highest = Math.max(highest, flightHeight(state));
-      assert.ok(state.ball.z > 1.6, "the simulation flies it from a thrower's release point");
+      // Flipped from the hip: the simulation keeps it low, and it is drawn
+      // where the simulation has it.
+      assert.ok(state.ball.releaseZ <= 1.05, `released at ${state.ball.releaseZ} yd`);
+      highest = Math.max(highest, state.ball.z);
       seen.low++;
       assert.notEqual(qb.kind, "throw");
       assert.notEqual(qb.kind, "load");
@@ -503,7 +504,7 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
   });
   assert.equal(flipped.result.kind, "complete");
   assert.ok(seen.ride > 40 && seen.flip > 10 && seen.low > 10 && seen.reach > 5, JSON.stringify(seen));
-  assert.ok(highest < 1.35, `the flip was drawn ${highest.toFixed(2)} yd up`);
+  assert.ok(highest < 1.5, `the flip rose to ${highest.toFixed(2)} yd`);
   assert.ok(stepped > 0.3 && closest > 0.9, `the back stepped in ${stepped.toFixed(2)} yd, to ${closest.toFixed(2)} yd from the quarterback`);
 
   // No press: the ball rides to the back, and at the whistle he has it.
@@ -525,7 +526,320 @@ test("the shovel option: he rides the mesh, the back steps in to it, and the fli
   }
   assert.equal(pass.ball.state, "air");
   assert.equal(isFlip(pass), false);
-  assert.equal(flightHeight(pass), Math.max(0.12, pass.ball.z));
+  assert.ok(pass.ball.releaseZ > 2);
+});
+
+test("an incompletion: the ball comes down to the turf, bounces and lies still, instead of hanging where it was missed", async () => {
+  const m = await load();
+  const { deadBall } = m.motion;
+  const end = (setup, at) => {
+    const state = m.engine.createSnap(snapSetup(m, { los: 35, auto: true, ...setup }));
+    m.engine.command(state, { type: "snap" });
+    let thrown = false;
+    for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= at) {
+        const to = state.byId[state.reads[0].id];
+        thrown = m.engine.command(state, { type: "throw", id: to.id, throwType: m.engine.autoThrowType(state, to) });
+      }
+      m.engine.step(state);
+    }
+    return state;
+  };
+  const far = {};
+  for (const [why, setup] of [
+    ["off target", { seed: 4, formation: "gunDoubles", concept: "smash", kill: "stick", coverage: "cover1" }],
+    ["overthrown", { seed: 37, formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover3" }],
+    ["broken up", { seed: 35, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover1" }],
+    ["dropped", null],
+  ]) {
+    let state = setup ? end(setup, 1.7) : null;
+    for (let seed = 1; !state && seed <= 60; seed++) {
+      const s = end({ seed, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" }, 1.7);
+      if (s.result.kind === "incomplete" && s.result.why === why) state = s;
+    }
+    assert.ok(state, `a snap that ends ${why}`);
+    assert.equal(state.result.why, why);
+    assert.equal(state.ball.state, "dead");
+    const b = state.ball;
+    assert.ok(b.z > 0.8, "the simulation leaves it up where it was missed");
+    // At the whistle it is where the simulation has it.
+    const at0 = { ...deadBall(state, 0) };
+    assert.deepEqual([at0.x, at0.y, at0.z], [b.x, b.y, b.z]);
+    let prev = at0;
+    let landed = null;
+    let top = at0.z;
+    for (let k = 1; k <= 300; k++) {
+      const since = k / 60;
+      const d = { ...deadBall(state, since) };
+      assert.ok(d.z >= 0.12 - 1e-9, "never under the turf");
+      // No jump from one picture to the next.
+      assert.ok(Math.hypot(d.x - prev.x, d.y - prev.y, d.z - prev.z) < 0.5, `${why}: it moved ${Math.hypot(d.x - prev.x, d.y - prev.y, d.z - prev.z).toFixed(2)} yd in a frame at ${since.toFixed(2)} s`);
+      assert.ok(Math.abs(d.tumble - prev.tumble) < 0.4, "nor in how it has turned");
+      if (landed === null && d.z <= 0.13) landed = since;
+      top = Math.max(top, d.z);
+      prev = d;
+    }
+    assert.ok(landed !== null && landed < 1.2, `${why}: down in ${landed} s`);
+    assert.ok(top < b.z + 0.25, "it doesn't climb");
+    // Still, and lying flat.
+    const rest = { ...deadBall(state, 5) };
+    const later = { ...deadBall(state, 9) };
+    assert.ok(Math.abs(rest.z - 0.12) < 1e-6);
+    assert.ok(Math.hypot(rest.x - later.x, rest.y - later.y) < 1e-3);
+    assert.ok(Math.abs(Math.sin(rest.tumble)) < 1e-3, "it settles flat");
+    far[why] = Math.hypot(rest.x - b.x, rest.y - b.y);
+    assert.ok(far[why] < 12, `${why}: it came to rest ${far[why].toFixed(1)} yd on`);
+  }
+  // Off a hand it drops near him; one nobody touched keeps going.
+  assert.ok(far.dropped < 2.5 && far["broken up"] < 2.5, JSON.stringify(far));
+  assert.ok(far["off target"] > far.dropped + 1 && far.overthrown > far.dropped + 1, JSON.stringify(far));
+});
+
+test("a handoff's run, played out: the back takes it and runs, the line drives its men, and nobody rides a ball that is gone", async () => {
+  const m = await load();
+  const { createRunFilm } = await js("sim/run-film.js");
+  const { ballHolder, createMeshEase, tackleEase } = m.motion;
+  const apart = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  const seen = { took: 0, carried: 0, drove: 0, fought: 0, ridden: 0, apart: 0, lunged: 0 };
+  let longest = 0;
+  // The Daily's handoffs are gives from the gun (an RPO, the shovel option).
+  // A called run from under center is in the playbooks too: there the
+  // simulation has the back yards behind the quarterback at the handoff, and
+  // the mesh isn't drawn.
+  for (const [setup, seeds] of [
+    [{ formation: "gunTrey", concept: "rpoStick" }, [1, 2, 3, 6, 8, 10]],
+    [{ formation: "gunTrips", concept: "rpoSlants" }, [1, 2, 5]],
+    [{ formation: "gunTrey", concept: "shovel", coverage: "cover1" }, [4]],
+    [{ formation: "aceTwins", concept: "zoneRun", runType: "insideZone", far: true }, [6, 7]],
+  ]) {
+    for (const seed of seeds) {
+      const state = m.engine.createSnap(snapSetup(m, { los: 35, kill: "stick", coverage: "cover3", auto: true, ...setup, seed }));
+      const motion = m.motion.createMotion();
+      const ease = createMeshEase();
+      const poses = new Map();
+      let now = 0;
+      const each = () => {
+        const ctx = { state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: now === 0 };
+        for (const p of [...state.offense, ...state.defense]) poses.set(p.id, motion.pose(p, ctx, now));
+        now += 1 / 60;
+        return ease.update(state, now);
+      };
+      for (let i = 0; i < 20; i++) each();
+      m.engine.command(state, { type: "snap" });
+      // No press: the ball rides to the back.
+      for (let i = 0; i < 600 && state.phase !== "dead"; i++) {
+        m.engine.step(state);
+        each();
+        if (state.phase === "live" && state.t > 0.2) {
+          if (setup.far) {
+            assert.notEqual(poses.get(state.qb.id).kind, "ride", "he doesn't ride a back who is yards away");
+            seen.apart++;
+          } else {
+            assert.equal(poses.get(state.qb.id).kind, "ride", `${setup.concept} seed ${seed}: the quarterback at ${state.t.toFixed(2)} s`);
+            seen.ridden++;
+          }
+        }
+      }
+      assert.equal(state.result.kind, "run", `${setup.concept} seed ${seed}`);
+      // The run's film, as snap-flow plays it after the whistle.
+      const film = createRunFilm(state);
+      const back = state.byId[state.carrier];
+      assert.ok(back, "the film gives the back the ball");
+      const handedAt = state.t;
+      const his = new Map();
+      let steps = 0;
+      for (; steps < 900; steps++) {
+        const done = film.step(1 / 60);
+        const meshed = each();
+        const qb = poses.get(state.qb.id);
+        const b = poses.get(back.id);
+        // The ball is his from the first frame, and the quarterback has
+        // let go of it.
+        assert.equal(ballHolder(state), back);
+        assert.notEqual(qb.kind, "ride");
+        assert.notEqual(b.kind, "mesh");
+        if (done) break;
+        assert.equal(b.kind, "carry", `the back ${(state.t - handedAt).toFixed(2)} s after the handoff`);
+        if (state.t - handedAt < 0.25) {
+          assert.equal(b.grip, "both", "both arms over the ball as he takes it");
+          seen.took++;
+        } else seen.carried++;
+        // He steps back out of the mesh as he goes.
+        if (state.t - handedAt > 0.6) assert.equal(meshed, null);
+        for (const p of state.offense) {
+          if (p === back || p === state.qb || !(p.pos === "OL" || p.pos === "TE" || p.pos === "FB")) continue;
+          let man = null;
+          let bd = 1.7;
+          for (const d of state.defense) {
+            // (Not a man on the ground, and not one he has already got
+            // past.)
+            const dd = d.down > 0 || d.y < p.y - 0.4 ? 9 : Math.hypot(d.x - p.x, d.y - p.y);
+            if (dd < bd) {
+              bd = dd;
+              man = d;
+            }
+          }
+          const o = poses.get(p.id);
+          const had = his.get(p.id);
+          if (!man || !had || had.id !== man.id) his.set(p.id, man ? { id: man.id, since: state.t } : null);
+          if (man && bd > 0.4 && state.t - handedAt > 0.3) {
+            // A defender in reach and in front of him: he is driving him,
+            // and once he has had him a moment, chest to him.
+            assert.equal(o.kind, "block", `${p.id} with ${man.id} ${bd.toFixed(2)} yd off`);
+            if (had && had.id === man.id && state.t - had.since > 0.3 && bd > 0.75) assert.ok(apart(o.face, Math.atan2(man.y - p.y, man.x - p.x)) < 1.2, `${setup.concept} seed ${seed} at ${(state.t - handedAt).toFixed(2)} s: ${p.id} drawn facing ${(o.face * 57.3).toFixed(0)}, ${man.id} is ${bd.toFixed(2)} yd off toward ${(Math.atan2(man.y - p.y, man.x - p.x) * 57.3).toFixed(0)}`);
+            seen.drove++;
+          } else if (!man) assert.notEqual(o.kind, "block", `${p.id} with nobody in reach`);
+        }
+        for (const d of state.defense) if (poses.get(d.id).kind === "rush") seen.fought++;
+      }
+      assert.ok(steps < 600, `${setup.concept} seed ${seed}: the film ran ${(steps / 60).toFixed(1)} s`);
+      longest = Math.max(longest, steps / 60);
+      assert.equal(state.phase, "dead");
+      // The tackle: the nearest man can be a step or two off at the whistle;
+      // he is drawn closing it as they go down.
+      let tackler = null;
+      let gap = 2.6;
+      for (const d of state.defense) {
+        const dd = Math.hypot(d.x - back.x, d.y - back.y);
+        if (dd < gap) {
+          gap = dd;
+          tackler = d;
+        }
+      }
+      if (!tackler) continue;
+      const going = new Set([back.id, tackler.id]);
+      if (gap < 0.9) assert.equal(tackleEase(state, going, 0.3), null);
+      else {
+        const start = tackleEase(state, going, 0);
+        assert.ok(start && Math.hypot(start.dx, start.dy) < 1e-9, "he starts where the simulation has him");
+        const e = tackleEase(state, going, 0.3);
+        assert.equal(e.id, tackler.id);
+        assert.ok(Math.abs(Math.hypot(back.x - tackler.x - e.dx, back.y - tackler.y - e.dy) - 0.8) < 1e-6, "and ends on the back");
+        seen.lunged++;
+      }
+      assert.equal(tackleEase(state, new Set([back.id]), 0.3), null);
+    }
+  }
+  assert.ok(seen.ridden > 150 && seen.apart > 30 && seen.took > 60 && seen.carried > 300 && seen.drove > 300 && seen.fought > 100 && seen.lunged >= 1, JSON.stringify(seen));
+  assert.ok(longest > 2, "a long run was among them");
+});
+
+test("the teach tape: posed from what it is showing, the line blocks, he throws, and the ball is caught again", async () => {
+  const m = await load();
+  const { momentOf, ballHolder, createCatchEase } = m.motion;
+  const DT = m.engine.DT;
+  // A play, recorded the way snap-flow records it: where everyone was after
+  // each step, and the phase.
+  const state = m.engine.createSnap(snapSetup(m, { seed: 2, los: 35, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover2", auto: true }));
+  m.engine.command(state, { type: "snap" });
+  const everyone = [...state.offense, ...state.defense];
+  const frames = [];
+  let pressed = false;
+  for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
+    if (!pressed && state.phase === "live" && state.t >= 1.6) {
+      m.engine.command(state, { type: "throw", id: state.reads[2 % state.reads.length].id, throwType: "bullet" });
+      pressed = true;
+    }
+    m.engine.step(state);
+    frames.push({ phase: state.phase, t: state.t, ball: [state.ball.x, state.ball.y, state.ball.z], at: everyone.map((p) => [p.x, p.y, p.facing, p.vx, p.vy]) });
+  }
+  assert.equal(state.result.kind, "complete");
+  const ti = state.throwInfo;
+  const cf = state.catchFrom;
+  const hop = Math.hypot(state.catchPoint.x - cf.x, state.catchPoint.y - cf.y);
+  assert.ok(hop > 0.8, "a reaching catch");
+  // The finished play, wound back to one step.
+  const show = (i) => {
+    const f = frames[i];
+    everyone.forEach((p, k) => ([p.x, p.y, p.facing, p.vx, p.vy] = f.at[k]));
+    [state.ball.x, state.ball.y, state.ball.z] = f.ball;
+    const play = momentOf(state, { phase: f.phase, step: i, fraction: 0, t: (i + 1) * DT });
+    assert.ok(Math.abs(play.t - f.t) < 1e-9, "the tape's clock is the simulation's");
+    return play;
+  };
+  const motion = m.motion.createMotion();
+  const ease = createCatchEase();
+  const seen = { blocks: 0, rushes: 0, load: 0, throw: 0, catch: 0, carry: 0, eased: 0, pocket: 0 };
+  let now = 0;
+  let worst = 0;
+  let drawnAt = null;
+  for (let i = 0; i < frames.length; i++) {
+    // Half speed: two pictures a step.
+    for (let half = 0; half < 2; half++) {
+      const play = show(i);
+      const lead = half * 0.5 * DT;
+      const ctx = { state: play, huddle: false, fallers: null, deadFor: 0, replay: true, snap: i === 0 && half === 0 };
+      const poses = new Map();
+      for (const p of everyone) poses.set(p.id, motion.pose(p, ctx, now));
+      now += 1 / 60;
+      const e = ease.update(play, { now, lead, replay: false, deadFor: 0 });
+      const phase = frames[i].phase;
+      const qb = poses.get(state.qb.id);
+      const rcv = poses.get(ti.targetId);
+      // The finished play says "dead" and has a ball carrier all along; the
+      // moment doesn't.
+      assert.equal(play.phase, phase);
+      if (phase === "live") {
+        assert.equal(ballHolder(play), state.qb);
+        for (const p of state.offense) if (p.pos === "OL" && play.t > 0.5) (assert.equal(poses.get(p.id).kind, "block", `${p.id} at ${play.t.toFixed(2)} s`), seen.blocks++);
+        for (const d of state.defense) if (d.rush && poses.get(d.id).kind === "rush") seen.rushes++;
+        if (play.t >= ti.commandT && play.t < ti.t) (assert.equal(qb.kind, "load"), seen.load++);
+        else if (play.t > 1 && play.t < ti.commandT) (assert.equal(qb.kind, "pocket"), seen.pocket++);
+      }
+      if (phase === "air") {
+        if (play.t - ti.t < 0.45) (assert.equal(qb.kind, "throw", `the quarterback ${(play.t - ti.t).toFixed(2)} s after the release`), seen.throw++);
+        if (rcv.kind === "catch") seen.catch++;
+      }
+      if (phase === "yac") {
+        assert.equal(ballHolder(play).id, ti.targetId);
+        assert.equal(rcv.kind, "carry");
+        seen.carry++;
+        // The camera goes with him after the catch on the tape too (the
+        // game asks only for the pocket or the ball in the air there).
+        const asked = { ...state, phase: "live", carrier: null, qbRunner: false };
+        const r = state.byId[ti.targetId];
+        const shot = { aspect: 16 / 9, huddle: false, replay: true, routes: null, safe: { left: 0.05, right: 0.95, top: 0.12, bottom: 0.86 }, figScale: 1.14 };
+        const ahead = (pts) => pts.some(([x, y]) => Math.abs(x - r.x) < 1e-6 && Math.abs(y - (r.y + 5)) < 1e-6);
+        assert.ok(ahead(m.rigs.framePoints(play, shot)), "the shot leads the man with the ball");
+        assert.ok(!ahead(m.rigs.framePoints(asked, shot)));
+        const goal = m.rigs.cameraGoal("broadcast", play, shot);
+        assert.ok(Math.abs(goal.lx - r.x) < 9 && goal.ly > r.y - 9 && goal.ly < r.y + 12, `the camera looks at (${goal.lx.toFixed(1)}, ${goal.ly.toFixed(1)}) with him at (${r.x.toFixed(1)}, ${r.y.toFixed(1)})`);
+      }
+      // The catch is eased on the tape as it is live, and between steps he
+      // is led on, so no picture moves him a whole reach.
+      const r = state.byId[ti.targetId];
+      const at = [r.x + r.vx * lead + (e && e.id === r.id ? e.dx : 0), r.y + r.vy * lead + (e && e.id === r.id ? e.dy : 0)];
+      if (e) seen.eased++;
+      if (drawnAt) worst = Math.max(worst, Math.hypot(at[0] - drawnAt[0], at[1] - drawnAt[1]));
+      drawnAt = at;
+    }
+  }
+  assert.ok(seen.blocks > 300 && seen.rushes > 100 && seen.pocket > 20 && seen.load >= 2 && seen.throw > 20 && seen.catch > 10 && seen.carry > 10 && seen.eased > 10, JSON.stringify(seen));
+  assert.ok(worst < 0.2, `a ${hop.toFixed(2)} yd reach was drawn on the tape as a ${worst.toFixed(2)} yd step`);
+
+  // A screen on the tape: the line is holding again until the moment it let go.
+  const screen = m.engine.createSnap(snapSetup(m, { seed: 12, los: 35, formation: "gunTrey", concept: "rbScreen", kill: "stick", coverage: "cover3", auto: true }));
+  m.engine.command(screen, { type: "snap" });
+  const back = screen.offense.find((p) => p.routeKey === "screen");
+  const early = [];
+  for (let i = 0; i < 1200 && screen.phase !== "dead"; i++) {
+    if (screen.phase === "live" && screen.t >= 1.4 && !screen.throwInfo && !screen.throwQueue) m.engine.command(screen, { type: "throw", id: back.id, throwType: "touch" });
+    m.engine.step(screen);
+    if (Math.abs(screen.t - 0.7) < 1e-6) for (const p of [...screen.offense, ...screen.defense]) early.push([p, p.x, p.y, p.facing, p.vx, p.vy]);
+  }
+  assert.equal(screen.result.kind, "complete");
+  assert.ok(screen.screen.releasedAt > 0.8);
+  for (const [p, x, y, facing, vx, vy] of early) Object.assign(p, { x, y, facing, vx, vy });
+  const then = momentOf(screen, { phase: "live", step: 41, fraction: 0, t: 0.7 });
+  const tapeMotion = m.motion.createMotion();
+  let held = 0;
+  for (const p of screen.offense) {
+    if (p.pos !== "OL" || !p.screenBlock) continue;
+    assert.ok(p.screenBlock.released, "by the end of the play he had let go");
+    assert.equal(tapeMotion.pose(p, { state: then, huddle: false, fallers: null, deadFor: 0, replay: true, snap: true }, 0).kind, "block", `${p.id} at 0.7 s on the tape`);
+    held++;
+  }
+  assert.ok(held >= 2);
 });
 
 test("screens: the man it goes to sells a block first, a back runs to his block, and blockers face their men", async () => {

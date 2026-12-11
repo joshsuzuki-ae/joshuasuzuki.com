@@ -10,12 +10,20 @@
 // behind his eyes>, up=<yards above them>, note=0.
 //
 // To look at one call instead of the stock snap: concept=<its key> with
-// formation, coverage, kill, seed, throw=<seconds>, to=<receiver id>,
-// type=bullet|touch|lob (see sim/offense.js and sim/defense.js for the keys). Two more cameras for checking a play from
-// outside: cam=broadcast (the game's own), and follow=<player id> with
-// side=<radians round him> and dist=<yards>. manual: frames advance only
-// when window.eyeStep(ms) is called, for recording.
-import { DT, command, step, createSnap } from "../js/sim/engine.js";
+// formation, coverage, kill, seed, runType, throw=<seconds> (throw=-1 never
+// throws, so an RPO or the shovel option is handed off), to=<receiver id>,
+// type=bullet|touch|lob (the game's own choice for the route if left out).
+// See sim/offense.js and sim/defense.js for the keys. A handoff's run is
+// played out after the whistle with sim/run-film.js, as the game does.
+// tape: when the play is over it runs again at half speed from what was
+// recorded each step, the way the game's teach tape does, and the world is
+// told what the tape is showing (tape=loop keeps running it). Two more
+// cameras for checking a play from outside: cam=broadcast (the game's own),
+// and follow=<player id> with side=<radians round him> and dist=<yards>.
+// manual: frames advance only when window.eyeStep(ms) is called, for
+// recording.
+import { DT, command, step, createSnap, autoThrowType } from "../js/sim/engine.js";
+import { createRunFilm } from "../js/sim/run-film.js";
 import { createRng } from "../js/sim/rng.js";
 import { CENTER_X } from "../js/sim/field.js";
 import { KNOBS } from "../js/sim/knobs.js";
@@ -43,7 +51,7 @@ const theme = resolveTheme({ team: q.get("team") || undefined, playbook: DEFAULT
 const concept = q.get("concept");
 const newSnap = () =>
   concept
-    ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", auto: true })
+    ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", runType: q.get("runType") || undefined, auto: true })
     : startSnap(game, scenario);
 let state = newSnap();
 const cam = q.get("cam") === "broadcast" ? "broadcast" : q.has("follow") ? "follow" : "eyes";
@@ -60,8 +68,68 @@ let last = performance.now();
 let eye = null;
 if (holdAt >= 0) command(state, { type: "snap" });
 
+let film = null;
+let filmed = null;
+let drawn = null;
+
+// The tape, kept the way snap-flow keeps it: after every step, where
+// everyone and the ball were, how they were moving, and the phase.
+const PHASES = ["live", "air", "yac", "dead"];
+let frames = [];
+let tape = null;
+function record() {
+  const f = [];
+  for (const p of [...state.offense, ...state.defense]) f.push(p.x, p.y, p.facing, p.vx, p.vy);
+  f.push(state.ball.x ?? 0, state.ball.y ?? 0, state.ball.z ?? 0, PHASES.indexOf(state.phase));
+  frames.push(f);
+}
+function show(f) {
+  [...state.offense, ...state.defense].forEach((p, i) => ([p.x, p.y, p.facing, p.vx, p.vy] = f.slice(i * 5, i * 5 + 5)));
+  [state.ball.x, state.ball.y, state.ball.z] = f.slice(-4, -1);
+}
+// One display frame of the tape, at half speed. False once it has run out.
+function runTape(dt) {
+  if (!tape) tape = { i: 0, step: 0, fraction: 0, phase: "live", t: 0 };
+  else tape.i += dt * 60 * 0.5;
+  if (Math.floor(tape.i) >= frames.length) {
+    if (q.get("tape") !== "loop") {
+      show(frames[frames.length - 1]);
+      tape = null;
+      frames = [];
+      return false;
+    }
+    tape.i = 0;
+    cut = true;
+  }
+  tape.step = Math.floor(tape.i);
+  tape.fraction = tape.step < frames.length - 1 ? tape.i - tape.step : 0;
+  const f = frames[tape.step];
+  tape.phase = PHASES[f[f.length - 1]] ?? "live";
+  tape.t = (tape.step + 1 + tape.fraction) * DT;
+  show(f);
+  return true;
+}
+
 function advance(dt) {
-  if (paused || state.phase === "presnap" || state.phase === "dead") return;
+  if (paused || state.phase === "presnap") return;
+  // A handoff's run, played out from its result once the play is dead.
+  if (state.phase === "dead" && filmed !== state && state.result && state.result.kind === "run" && state.run) {
+    filmed = state;
+    film = createRunFilm(state);
+  }
+  if (film) {
+    acc = Math.min(acc + dt, 0.1);
+    while (film && acc >= DT) {
+      acc -= DT;
+      if (film.step(DT)) film = null;
+      record();
+    }
+    return;
+  }
+  if (state.phase === "dead") {
+    if (q.has("tape") && frames.length) runTape(dt);
+    return;
+  }
   acc = Math.min(acc + dt, 0.1);
   while (acc >= DT) {
     if (holdAt >= 0 && state.t >= holdAt) {
@@ -69,8 +137,12 @@ function advance(dt) {
       return;
     }
     acc -= DT;
-    if (!thrown && state.phase === "live" && state.t >= num("throw", 1.7) && state.reads.length) thrown = command(state, { type: "throw", id: q.get("to") || state.reads[0].id, throwType: q.get("type") || "bullet" }) || state.t > num("throw", 1.7) + 0.7;
+    if (!thrown && num("throw", 1.7) >= 0 && state.phase === "live" && state.t >= num("throw", 1.7) && state.reads.length) {
+      const to = state.byId[q.get("to")] || state.byId[state.reads[0].id];
+      thrown = command(state, { type: "throw", id: to.id, throwType: q.get("type") || autoThrowType(state, to) }) || state.t > num("throw", 1.7) + 0.7;
+    }
     step(state);
+    record();
   }
 }
 
@@ -79,8 +151,8 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   advance(dt);
-  const moving = !paused && state.phase !== "presnap" && state.phase !== "dead" && !(holdAt >= 0 && state.t >= holdAt);
-  const lead = moving ? acc : 0;
+  const moving = !paused && state.phase !== "presnap" && (state.phase !== "dead" || !!film) && !(holdAt >= 0 && state.t >= holdAt);
+  const lead = moving && !tape ? acc : 0;
   const qb = state.qb;
   // The camera goes where his eyes were on the last frame (the world says
   // where that is), turned by the look angles; before the first frame, a
@@ -113,7 +185,8 @@ function frame(now) {
     camera.lookAt(camera.position.x + dir[0], camera.position.y + dir[1], camera.position.z + dir[2]);
   }
   world.resize(window.innerWidth, window.innerHeight, Math.min(window.devicePixelRatio || 1, 2));
-  const out = world.draw({ state, theme, now: now / 1000, lead, huddle, cut, scale, ballScale: scale > 1 ? 1.94 : 1, eyes: cam !== "eyes" || look.back > 0.5 || look.up > 0.5 ? undefined : qb.id }, camera);
+  const out = world.draw({ state, theme, now: now / 1000, lead, huddle, cut, scale, ballScale: scale > 1 ? 1.94 : 1, replay: !!tape, tape, eyes: cam !== "eyes" || look.back > 0.5 || look.up > 0.5 ? undefined : qb.id }, camera);
+  drawn = out;
   cut = false;
   const me = out.players.get(qb.id);
   if (me) eye = me.eye;
@@ -144,6 +217,8 @@ window.addEventListener("keydown", (ev) => {
       thrown = false;
       cut = true;
       eye = null;
+      frames = [];
+      tape = null;
     }
   } else return;
   ev.preventDefault();
@@ -163,5 +238,8 @@ if (q.has("manual")) {
   let clock = 0;
   window.eyeStep = (ms) => frame((clock += ms));
   window.eyeState = () => state;
+  window.eyeFilm = () => !!film;
+  // What was drawn last: the step recorded or shown, and each man's pose.
+  window.eyeDrawn = () => ({ step: tape ? tape.step : frames.length - 1, tape: tape && { ...tape }, taped: frames.length, phase: tape ? tape.phase : state.phase, ball: drawn && drawn.ball, kinds: drawn ? Object.fromEntries([...drawn.players].map(([id, v]) => [id, v.kind])) : {} });
   last = 0;
 } else requestAnimationFrame(frame);
