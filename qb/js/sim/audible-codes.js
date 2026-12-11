@@ -9,11 +9,12 @@
 // clean clip are the live ones; the rest are spares and dummy calls. No word
 // starts with "s" (the QB's voice slurs it), and none repeats a word the game
 // already says at the line (Max protect, the Mike, play and coverage names).
-// No live code or kill word repeats what his cadence, hard-count or
-// dummy-call clips already say (CLIP_WORDS): those stay dead.
+// No live code repeats a word from his cadence or hard counts (CADENCE_WORDS):
+// those stay dead. The old generic dummy-call clips are retired; a dummy call
+// is one of the playbook's spare codes, so it sounds like a live check.
 
-// Words already in his recorded cadence, hard counts and dummy calls.
-export const CLIP_WORDS = ["Blue 80", "Green 19", "Black 42", "Black 80", "Blue 42", "Omaha", "Alert", "Easy", "Kill", "Hut", "Set"];
+// Words in his cadence and hard counts ("Blue 80! Blue 80! Set! Hut!").
+export const CADENCE_WORDS = ["Blue 80", "Green 19", "Black 42", "Set", "Hut"];
 
 // The plays an audible can check to, in code order.
 export const AUDIBLE_PLAYS = ["slantFlat", "stick", "smash", "verts", "curlFlat", "mesh", "flood", "drive", "dagger", "yCross", "rpo"];
@@ -21,15 +22,14 @@ export const AUDIBLE_PLAYS = ["slantFlat", "stick", "smash", "verts", "curlFlat"
 export const CODE_BOOKS = {
   shanahan: {
     theme: "Colors and numbers",
-    kill: ["Opposite", "Dead"],
+    kill: ["Kill", "Dead"],
     // Blue 80, Green 19 and Black 42 are the cadence and hard-count words the
     // QB already says, so they stay dead (spares) and never mean a play.
     codes: ["Red 42", "Gold 14", "Green 32", "White 88", "Brown 41", "Orange 23", "Purple 50", "Navy 12", "Red 90", "Blue 21", "Black 44", "Blue 80", "Green 19", "Black 42", "Gold 82", "Green 18", "White 30", "Brown 89", "Orange 11", "Purple 48", "Navy 24", "Red 15", "Blue 33", "Black 25"],
   },
   mcvay: {
     theme: "Cities",
-    kill: ["Can", "Other"],
-    // Omaha is one of his recorded dummy calls, so it stays dead.
+    kill: ["Can", "Opposite"],
     codes: ["Denver", "Boston", "Dallas", "Miami", "Austin", "Reno", "Tulsa", "Fresno", "Akron", "Dayton", "Boise", "Omaha", "Toledo", "Waco", "Macon", "Peoria", "Yuma", "Kenosha", "Laredo", "Mobile", "Orlando", "Memphis", "Nashville", "Fargo"],
   },
   mccarthy: {
@@ -39,12 +39,12 @@ export const CODE_BOOKS = {
   },
   reid: {
     theme: "Animals",
-    kill: ["Flip", "Other"],
+    kill: ["Alert", "Flip"],
     codes: ["Tiger", "Bronco", "Cobra", "Eagle", "Viper", "Rhino", "Hornet", "Falcon", "Mako", "Jaguar", "Python", "Raven", "Bison", "Hawk", "Panther", "Gator", "Badger", "Coyote", "Mustang", "Wolf", "Lynx", "Pelican", "Buffalo", "Moose"],
   },
   johnson: {
     theme: "Phonetic alphabet",
-    kill: ["Mirror", "Flip"],
+    kill: ["Easy", "Mirror"],
     codes: ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet", "Kilo", "Lima", "November", "Oscar", "Papa", "Quebec", "Romeo", "Tango", "Uniform", "Victor", "Whiskey", "X-ray", "Zulu", "Omega"],
   },
 };
