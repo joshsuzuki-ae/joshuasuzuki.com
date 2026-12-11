@@ -146,8 +146,6 @@ const app = {
   deadAt: null,
   look: { yaw: 0, pitch: 0 },
   held: { left: false, right: false, up: false, down: false },
-  // The banner and the lower third of a give, kept until its run has played.
-  waiting: [],
   mouse: { nx: 0, ny: 0 },
   aimId: null,
   aimMikeId: null,
@@ -228,7 +226,6 @@ const flow = createSnapFlow({
       lowerThird.hidden = true;
       tapeCaption.hidden = true;
       app.deadAt = null;
-      app.waiting.length = 0;
       app.aimId = null;
       app.aimMikeId = null;
       app.pocket = createPocket();
@@ -242,14 +239,12 @@ const flow = createSnapFlow({
     },
     snapStarted() {},
     bark: (text) => showBark(text),
-    // After a give the flow plays the back's run (app.runFilm): the result
-    // waits until he has seen it.
-    banner: (text, tone) => (runToCome() ? app.waiting.push(() => showBanner(text, tone)) : showBanner(text, tone)),
+    banner: (text, tone) => showBanner(text, tone),
     shake(amount) {
       if (!reduceMotion.matches) view.shake = amount;
     },
     cheer() {},
-    lowerThird: (entry) => (runToCome() ? app.waiting.push(() => showLowerThird(entry)) : showLowerThird(entry)),
+    lowerThird: (entry) => showLowerThird(entry),
     dots: () => buildDots(),
     replayStarted() {
       lowerThird.hidden = true;
@@ -316,12 +311,6 @@ function startTape() {
   refreshAll();
 }
 
-// A handoff's result is in at the mesh; the flow then plays the run it gave.
-const runToCome = () => !!app.state && !!app.state.result && app.state.result.kind === "run" && !!app.state.run;
-function showWaiting() {
-  for (const show of app.waiting.splice(0)) show();
-}
-
 const canPass = (s) => s.phase === "live" && s.ball.state === "held" && !s.noPass && !s.qbRunner;
 
 function act(cmd) {
@@ -348,6 +337,8 @@ function throwToEyes() {
 function primary() {
   const s = app.state;
   if (!s || app.paused) return;
+  // After a give the flow plays the back's run; the result waits for it.
+  if (app.runFilm) return flow.skipFilm();
   if (s.phase === "presnap") return flow.doSnap();
   if (s.phase === "live") {
     if (s.drop.option && !s.qbPulled) return act({ type: "keep" });
@@ -517,6 +508,8 @@ function refreshActions() {
     out.push(btn(s.maxProtect ? "Called protection" : "Max protect", ["P"], () => act({ type: "maxProtect" })));
     if (!s.silent) out.push(btn("Hard count", ["H"], () => act({ type: "hardCount" })));
     out.push(btn("Dummy call", ["D"], () => act({ type: "dummy" })));
+  } else if (app.runFilm) {
+    out.push(btn("Skip the run", ["Space"], () => primary(), "primary"));
   } else if (s.phase === "live") {
     const can = pocketMoves(s);
     if (s.drop.option && !s.qbPulled) out.push(btn("Keep it", ["Space"], () => act({ type: "keep" }), "primary"));
@@ -595,6 +588,8 @@ function refreshStrip() {
         } else if (feet) k(["S"], "scramble");
       }
     }
+  } else if (app.runFilm) {
+    k(mouse ? ["Click"] : ["Space"], "skip the run");
   } else if (s.phase === "dead" && app.lastEntry) {
     text = app.replay ? "Teach tape: half speed." : app.game.over ? "That's your five." : "";
     if (!app.replay) {
@@ -1239,7 +1234,6 @@ function frame(now, paint = true) {
     }
     const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
     flow.tick(dt, now);
-    if (app.waiting.length && !app.runFilm) showWaiting();
     if (s.phase !== shownPhase) {
       shownPhase = s.phase;
       if (s.phase === "dead") app.deadAt = now;
