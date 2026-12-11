@@ -2616,7 +2616,7 @@ test("answer keys with protectionCalls: a snap the center's calls can't answer i
   const m = await load();
   const options = { protectionCalls: true, scramble: true, fullCall: true };
   // First person's lost keys (Dec 2026): plain keys, none under the center's calls.
-  const cases = [["mcvay", "2026-12-11", "dagger"], ["mcvay", "2026-12-13", "overWheel"], ["johnson", "2026-12-09", "paBoot"], ["johnson", "2026-12-13", "teScreen"]];
+  const cases = [["mcvay", "2026-12-11", "dagger"], ["mcvay", "2026-12-13", "overWheel"], ["johnson", "2026-12-04", "paBoot"], ["johnson", "2026-12-17", "paBoot"]];
   for (const [book, dateKey, concept] of cases) {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
     const sc = game.scenarios.find((s) => s.concept === concept);

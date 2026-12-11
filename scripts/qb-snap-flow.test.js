@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
-import { createGame, addDailySnap } from "../qb/js/sim/game.js";
-import { DT } from "../qb/js/sim/engine.js";
+import { createGame, addDailySnap, snapSetup } from "../qb/js/sim/game.js";
+import { DT, createSnap } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 
 async function wholeDaily(knobs, options) {
@@ -267,17 +267,28 @@ test("snap flow: the slide and tuck calls are barked", async () => {
 });
 
 test("snap flow: a give's run plays out from its settled result, and the tape shows it", async () => {
+  // A Reid Daily with an RPO in it.
+  let dateKey = null;
+  let rpoAt = -1;
+  for (let d = 10; d <= 30 && rpoAt < 0; d++) {
+    dateKey = `2026-12-${d}`;
+    const g = createGame("daily", KNOBS, { dateKey, playbook: "reid" });
+    rpoAt = g.scenarios.findIndex((sc) => {
+      const probe = createSnap(snapSetup(g, sc));
+      return probe.drop.rpo && !probe.drop.run && !probe.drop.shovel;
+    });
+  }
+  assert.ok(rpoAt >= 0, "a Reid Daily in December has an RPO");
   const h = harness({ playbook: "reid" });
   const { app, flow } = h;
-  await flow.buildDaily("2026-12-10", "reid");
+  await flow.buildDaily(dateKey, "reid");
   await flow.newGame();
   const now = { t: 0 };
-  for (let n = 0; n < 3; n++) {
+  while (app.game.snaps.length < rpoAt) {
     const s = playSnap(h, now);
     if (s.result.kind !== "delay") flow.nextSnap();
     else await new Promise((r) => setTimeout(r, 1300));
   }
-  assert.equal(app.game.snaps.length, 3);
   let rbAtWhistle = null;
   let recorded = null;
   const s = playSnap(h, now, {
@@ -289,7 +300,7 @@ test("snap flow: a give's run plays out from its settled result, and the tape sh
       }
     },
   });
-  assert.ok(s.drop.rpo, "the fourth snap is the RPO");
+  assert.ok(s.drop.rpo, "this snap is the RPO");
   assert.equal(s.result.kind, "run", "left to ride, it's handed off");
   assert.equal(app.runFilm, null, "the run finished");
   assert.ok(Math.hypot(s.byRole.rb.x - rbAtWhistle.x, s.byRole.rb.y - rbAtWhistle.y) > 1, "the back carried it after the result was in");
