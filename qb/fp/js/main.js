@@ -550,19 +550,23 @@ function refreshStrip() {
       k(mouse ? ["Click"] : ["↓"], "slide");
     } else if (canPass(s)) {
       if (s.drop.rpo && s.t < s.drop.mesh) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
+      // His feet are his own only once he has the ball to himself (not while he's catching the snap or riding the mesh).
+      const feet = can.climb || can.escape || can.run;
       if (mouse) {
         k(["Mouse"], "eyes");
         k(["Click"], "throw");
         k(["Right-click"], "throw it away");
-        k(["Scroll"], can.plant ? "tuck it and run" : "scramble");
+        if (can.plant) k(["Scroll"], "tuck it and run");
+        else if (feet) k(["Scroll"], "scramble");
       } else {
         k(["Space"], "throw where he's looking");
         if (s.reads.length) k(["1", "–", String(s.reads.length)], "throw to a read");
         k(["T"], "throw it away");
+        if (s.drop.rpo && !s.qbPulled && s.t < s.drop.mesh) k(["G"], "give");
         if (can.plant) {
           k(["↑"], "run");
           k(["↓"], "set your feet");
-        } else k(["S"], "scramble");
+        } else if (feet) k(["S"], "scramble");
       }
     }
   } else if (s.phase === "dead" && app.lastEntry) {
