@@ -335,8 +335,10 @@ export function rushStep(state, r, dt) {
   }
 }
 
-// How fast a blocker locked on a rusher can shuffle to stay square (yards a second).
+// How fast a blocker locked on a rusher can shuffle to stay square, and his
+// top speed while locked up (yards a second).
 const ENGAGED_SHUFFLE = 6;
+const ENGAGED_TOP = 7;
 
 export function blockStep(state, b, dt) {
   const blk = b.block;
@@ -353,10 +355,17 @@ export function blockStep(state, b, dt) {
     const ty = r.y + (dy / l) * 0.95 - b.y;
     const gap = Math.hypot(tx, ty);
     const k = gap > ENGAGED_SHUFFLE * dt ? (ENGAGED_SHUFFLE * dt) / gap : 1;
-    b.x += tx * k;
-    b.y += ty * k;
-    b.vx = (tx * k) / dt;
-    b.vy = (ty * k) / dt;
+    // He moves with his man, plus the shuffle (the step integrates it), no
+    // faster than a lineman can.
+    let vx = r.vx + (tx * k) / dt;
+    let vy = r.vy + (ty * k) / dt;
+    const v = Math.hypot(vx, vy);
+    if (v > ENGAGED_TOP) {
+      vx *= ENGAGED_TOP / v;
+      vy *= ENGAGED_TOP / v;
+    }
+    b.vx = vx;
+    b.vy = vy;
     return;
   }
   if (r && r.rush.phase === "approach") {

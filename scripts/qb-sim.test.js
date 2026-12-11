@@ -547,11 +547,12 @@ test("the lead knows he brakes into sharp cuts and stops", async () => {
 
 test("an RB screen from under center is caught as often as from the gun", async () => {
   const m = await load();
+  const rate = {};
   for (const formation of ["ucDoubles", "gunTrey"]) {
     let n = 0;
     let comp = 0;
-    for (const coverage of ["cover3", "cover1"]) {
-      for (let seed = 1; seed <= 10; seed++) {
+    for (const coverage of ["cover3", "cover1", "cover2", "cover4"]) {
+      for (let seed = 1; seed <= 25; seed++) {
         const base = setup(m, { seed, formation, concept: "rbScreen", kill: "stick", coverage, auto: true });
         const rd = m.oracle.analyzeSnap(base, { variants: 1 }).reads[0];
         const s = m.engine.createSnap({ ...base, throwSeed: seed });
@@ -569,7 +570,9 @@ test("an RB screen from under center is caught as often as from the gun", async 
       }
     }
     assert.ok(comp / n >= 0.78, `${formation}: ${comp}/${n} complete`);
+    rate[formation] = comp / n;
   }
+  assert.ok(Math.abs(rate.ucDoubles - rate.gunTrey) <= 0.08, `under center ${(100 * rate.ucDoubles).toFixed(0)}%, gun ${(100 * rate.gunTrey).toFixed(0)}%`);
 });
 
 test("jet motion and screens: the named jet sweep screen goes away from the jet; other screens don't draw a jet", async () => {
