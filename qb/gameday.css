@@ -479,6 +479,28 @@ html[data-look="gameday"] .btn.on {
   box-shadow: inset 0 -3px 0 var(--accent);
 }
 
+/* The snap is queued behind a called motion. The button has done its job and
+   is waiting, so it reads as latched (the slab, lit along the bottom, like
+   Killed and Audibled) and not as the live yellow one, and it shows no key:
+   pressing does nothing. Its label is long, so it is set smaller and goes to
+   two lines before it would leave the dock and cover the play clock. */
+html[data-look="gameday"] .btn.primary.on,
+html[data-look="gameday"] .btn.primary.on:hover {
+  max-width: 100%;
+  background: var(--slab);
+  color: var(--accent);
+  box-shadow: inset 0 -3px 0 var(--accent);
+  font-size: 18px;
+  line-height: 1.05;
+  white-space: normal;
+  text-align: center;
+  cursor: default;
+}
+
+html[data-look="gameday"] .btn.primary.on kbd {
+  display: none;
+}
+
 html[data-look="gameday"] .tools {
   width: auto;
   gap: 6px;
@@ -1218,6 +1240,10 @@ html[data-look="gameday"] .overlay .modal {
     flex: 1 1 100%;
     min-height: 52px;
     font-size: 24px;
+  }
+
+  html[data-look="gameday"] .btn.primary.on {
+    font-size: 21px;
   }
 
   html[data-look="gameday"] .tools,
