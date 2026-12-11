@@ -1,0 +1,115 @@
+import { createSnap, step, command, readSnapshot, earliestRelease, readyToSnap, autoThrowType } from "./engine.js";
+
+// The oracle plays a snap headlessly to find out what was really there: when
+// each receiver is most open, and what happens if you throw to him then. Each
+// throw is replayed with independent throw/catch dice (`throwSeed`) while
+// everything before the release stays identical. That gives honest odds for
+// the film room and a simulated "best read" for grading the decision.
+
+const SNAP_AT_CLOCK = 12; // a typical QB lets the play clock run to here
+
+function freshSnap(setup, extra = {}) {
+  // Start just before the typical snap so the presnap tells match a real QB's.
+  const s = createSnap({ ...setup, ...extra, playClock: SNAP_AT_CLOCK + 2 });
+  command(s, { type: "set" });
+  while (s.phase === "presnap" && s.playClock > SNAP_AT_CLOCK) step(s);
+  // Called shifts and motions finish (or a jet crosses) before the snap.
+  for (let i = 0; i < 600 && s.phase === "presnap" && !readyToSnap(s); i++) step(s);
+  if (s.phase === "presnap") command(s, { type: "snap" });
+  return s;
+}
+
+export function analyzeSnap(setup, opts = {}) {
+  const variants = opts.variants ?? 5;
+  // 1. Scan: no throw, eyes on read 1, record openness over time.
+  const scan = freshSnap(setup);
+  if (scan.phase === "dead") return null;
+  if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
+  const curves = new Map();
+  const horizon = scan.lastBeat + 0.9;
+  let sackT = Infinity;
+  let tick = 0;
+  while (scan.phase !== "dead" && scan.t < horizon) {
+    step(scan);
+    if (scan.phase === "dead") {
+      sackT = scan.t;
+      break;
+    }
+    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - 0.2)) {
+      for (const s of readSnapshot(scan)) {
+        const r = scan.byId[s.id];
+        const quick = r.route && (r.route.depth === "short" || r.route.check);
+        if (!quick && r.route && r.route.idx < 1 && r.status !== "settled") continue;
+        if (!curves.has(s.id)) curves.set(s.id, []);
+        curves.get(s.id).push({ t: scan.t, open: s.open, depth: s.depth });
+      }
+    }
+  }
+  const reads = [];
+  for (const rd of scan.reads) {
+    const curve = curves.get(rd.id) || [];
+    let best = null;
+    for (const c of curve) {
+      if (c.t > sackT - 0.25) break;
+      // Favor on-rhythm releases: open late is worth less than open on time.
+      // The answer has to be throwable on rhythm: past the last hitch's
+      // window it costs a lot, and landing on a beat earns a little.
+      const w = setup.knobs.rhythmWidth;
+      const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
+      const score = c.open - 1.4 * Math.max(0, c.t - scan.lastBeat - w) + (onBeat ? 0.08 : 0);
+      if (!best || score > best.score + 0.02) best = { ...c, score };
+    }
+    if (!best) continue;
+    reads.push({ id: rd.id, n: rd.n, idealT: best.t, openAtIdeal: best.open });
+  }
+  // 2. Throw to each read at his ideal time, several times.
+  for (const rd of reads) {
+    let comp = 0;
+    let conv = 0;
+    let big = 0;
+    let ints = 0;
+    let yards = 0;
+    let type = "bullet";
+    for (let v = 0; v < variants; v++) {
+      const s = freshSnap(setup, { throwSeed: v + 1 });
+      if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
+      let thrown = false;
+      for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+        if (!setup.auto && !thrown && s.t >= rd.idealT - 0.45 && s.t < rd.idealT) command(s, { type: "look", id: rd.id });
+        if (!thrown && s.phase === "live" && s.t >= rd.idealT) {
+          const r = s.byId[rd.id];
+          type = autoThrowType(s, r);
+          command(s, { type: "throw", id: rd.id, throwType: type });
+          thrown = true;
+        }
+        step(s);
+      }
+      const res = s.result || { kind: "none" };
+      if (res.kind === "complete") {
+        comp++;
+        yards += res.yards;
+        if (res.yards >= setup.togo || res.td) conv++;
+        if (res.yards >= 20) big++;
+      } else if (res.kind === "int") ints++;
+    }
+    const n = variants;
+    rd.type = type;
+    rd.comp = comp / n;
+    rd.conv = conv / n;
+    rd.big = big / n;
+    rd.int = ints / n;
+    rd.ypa = yards / n;
+    rd.value = rd.conv + 0.3 * rd.big + 0.02 * rd.ypa - 2.5 * rd.int;
+  }
+  reads.sort((a, b) => b.value - a.value);
+  const best = reads[0];
+  const second = reads[1];
+  for (const rd of reads) {
+    if (rd === best) rd.grade = "B";
+    else if (rd.int >= 0.4 && rd.openAtIdeal > 0.55) rd.grade = "T"; // looks open, gets picked: the trap
+    else if (best && rd.value >= 0.62 * best.value && rd.int < 0.3) rd.grade = "A";
+    else rd.grade = "C";
+  }
+  const clear = !!best && best.value > 0.25 && (!second || (best.value - second.value >= 0.1 && second.value <= 0.8 * best.value));
+  return { reads, bestId: best ? best.id : null, clear, sackT, lastBeat: scan.lastBeat };
+}

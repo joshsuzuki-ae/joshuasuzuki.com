@@ -12,8 +12,8 @@ files directly in a browser.
 python3 -m http.server 8000
 ```
 
-Then open `http://localhost:8000/`, `/fantasy/`, `/fantasy/football/`, or
-`/sunset/`.
+Then open `http://localhost:8000/`, `/fantasy/`, `/fantasy/football/`,
+`/sunset/`, or `/qb/`.
 
 **Gotcha:** the ESPN connector extension matches production RosterLab URLs
 only. It does not activate on localhost. See
@@ -56,3 +56,4 @@ protection.
 - `/fantasy/`: RosterLab fantasy baseball trade analysis
 - `/fantasy/football/`: Redraft football trade calculator
 - `/sunset/`: Afterglow sunset quality forecast
+- `/qb/`: QB1, a daily quarterback game (hear the call, read the defense, throw on time)

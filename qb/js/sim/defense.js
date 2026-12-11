@@ -1,0 +1,346 @@
+import { CENTER_X, FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, NUMBERS_LEFT, NUMBERS_RIGHT } from "./field.js";
+import { clamp } from "./geom.js";
+
+// Coverage calls. `family` is the post-snap truth the grader and the reads key
+// on. `shell` is the honest pre-snap look; the defense may show another one
+// (disguise). Assignments are by defender role; `S`/`W` mean strong/weak side.
+export const COVERAGES = {
+  cover0: {
+    name: "Cover 0",
+    family: "C0",
+    shell: "0",
+    pressure: true,
+    roles: { LCB: { t: "man", target: "L1" }, RCB: { t: "man", target: "R1" }, NB: { t: "man", target: "S2" }, SS: { t: "man", target: "W2" }, FS: { t: "man", target: "S3" }, MIKE: { t: "rush", gap: "A" }, WILL: { t: "man", target: "RB", hug: true }, SAM: { t: "rush", gap: "C" } },
+    blurb: "Zero help deep. Everyone is manned up and six or more come. The ball has to come out now.",
+  },
+  cover1: {
+    name: "Cover 1",
+    family: "C1",
+    shell: "1",
+    roles: { LCB: { t: "man", target: "L1" }, RCB: { t: "man", target: "R1" }, NB: { t: "man", target: "S2" }, SS: { t: "man", target: "W2" }, FS: { t: "zone", zone: "deepMiddle" }, MIKE: { t: "zone", zone: "robber" }, WILL: { t: "man", target: "RB", hug: true }, SAM: { t: "man", target: "S3" } },
+    blurb: "Man-free: man across the board, one safety in the post and a robber sitting in the middle at 10 to 12 yards.",
+  },
+  cover1Blitz: {
+    name: "Cover 1 Blitz",
+    family: "C1",
+    shell: "1",
+    pressure: true,
+    roles: { LCB: { t: "man", target: "L1" }, RCB: { t: "man", target: "R1" }, NB: { t: "man", target: "S2" }, SS: { t: "man", target: "W2" }, FS: { t: "zone", zone: "deepMiddle" }, MIKE: { t: "rush", gap: "A" }, WILL: { t: "man", target: "RB", hug: true }, SAM: { t: "man", target: "S3" } },
+    blurb: "Man-free with the Mike blitzing the A-gap: five come, one safety deep.",
+  },
+  cover2: {
+    name: "Cover 2",
+    family: "C2",
+    shell: "2",
+    roles: { LCB: { t: "zone", zone: "flatL" }, RCB: { t: "zone", zone: "flatR" }, FS: { t: "zone", zone: "halfW" }, SS: { t: "zone", zone: "halfS" }, NB: { t: "zone", zone: "curlS" }, MIKE: { t: "zone", zone: "hookMid" }, WILL: { t: "zone", zone: "curlW" }, SAM: { t: "zone", zone: "curlS" } },
+    blurb: "Two deep halves, the corners squat in the flats. The hole is the sideline between the corner and the safety.",
+  },
+  tampa2: {
+    name: "Tampa 2",
+    family: "C2",
+    shell: "2",
+    roles: { LCB: { t: "zone", zone: "flatL" }, RCB: { t: "zone", zone: "flatR" }, FS: { t: "zone", zone: "halfW" }, SS: { t: "zone", zone: "halfS" }, NB: { t: "zone", zone: "curlS" }, MIKE: { t: "zone", zone: "pole" }, WILL: { t: "zone", zone: "curlW" }, SAM: { t: "zone", zone: "curlS" } },
+    blurb: "Cover 2 with the Mike running the deep middle. Seams are tight; the dig in front of him is not.",
+  },
+  twoMan: {
+    name: "2-Man",
+    family: "C2",
+    shell: "2",
+    roles: { LCB: { t: "man", target: "L1", trail: true }, RCB: { t: "man", target: "R1", trail: true }, NB: { t: "man", target: "S2", trail: true }, FS: { t: "zone", zone: "halfW" }, SS: { t: "zone", zone: "halfS" }, MIKE: { t: "man", target: "W2" }, WILL: { t: "man", target: "RB", hug: true }, SAM: { t: "man", target: "S3" } },
+    blurb: "Man underneath with trail technique and two safeties over the top. Underneath breaks are covered; get the ball out wide or run them off.",
+  },
+  cover3: {
+    name: "Cover 3 Sky",
+    family: "C3",
+    shell: "1",
+    roles: { LCB: { t: "zone", zone: "thirdL" }, RCB: { t: "zone", zone: "thirdR" }, FS: { t: "zone", zone: "thirdM" }, NB: { t: "zone", zone: "curlFlatS" }, SS: { t: "zone", zone: "hookS" }, MIKE: { t: "zone", zone: "hookW" }, WILL: { t: "zone", zone: "curlFlatW" }, SAM: { t: "zone", zone: "curlFlatS" } },
+    blurb: "Three deep, four under. The seams and the curl-flat window are where it breaks.",
+  },
+  cover4: {
+    name: "Quarters",
+    family: "C4",
+    shell: "2",
+    roles: { LCB: { t: "zone", zone: "quarterL" }, RCB: { t: "zone", zone: "quarterR" }, FS: { t: "zone", zone: "quarterWI" }, SS: { t: "zone", zone: "quarterSI" }, NB: { t: "zone", zone: "curlFlatS" }, MIKE: { t: "zone", zone: "hookMid" }, WILL: { t: "zone", zone: "curlFlatW" }, SAM: { t: "zone", zone: "curlFlatS" } },
+    blurb: "Four deep, pattern-matching. Verticals get carried; the flats and the checkdown are open.",
+  },
+  cover6: {
+    name: "Cover 6",
+    family: "C6",
+    shell: "2",
+    roles: { LCB: { t: "zone", zone: "flatW_C" }, RCB: { t: "zone", zone: "quarterS_C" }, FS: { t: "zone", zone: "halfW" }, SS: { t: "zone", zone: "quarterSI" }, NB: { t: "zone", zone: "curlFlatS" }, MIKE: { t: "zone", zone: "hookMid" }, WILL: { t: "zone", zone: "curlW" }, SAM: { t: "zone", zone: "curlFlatS" } },
+    blurb: "Quarters to the strength, Cover 2 to the weak side. Read it side by side.",
+  },
+  cover3Match: {
+    name: "Cover 3 Match",
+    family: "C3",
+    shell: "1",
+    roles: { LCB: { t: "zone", zone: "thirdL" }, RCB: { t: "zone", zone: "thirdR" }, FS: { t: "zone", zone: "thirdM" }, NB: { t: "zone", zone: "seamFlatS" }, SS: { t: "zone", zone: "hookS" }, MIKE: { t: "zone", zone: "hookW" }, WILL: { t: "zone", zone: "seamFlatW" }, SAM: { t: "zone", zone: "seamFlatS" } },
+    blurb: "Cover 3 that plays like man: the curl-flat defenders carry #2 vertical, so the seams close. The flat and the dig under the hooks open up.",
+  },
+  palms: {
+    name: "Palms (Cover 9)",
+    family: "C4",
+    shell: "2",
+    roles: { LCB: { t: "zone", zone: "palmsL" }, RCB: { t: "zone", zone: "palmsR" }, FS: { t: "zone", zone: "quarterWI" }, SS: { t: "zone", zone: "quarterSI" }, NB: { t: "zone", zone: "curlS" }, MIKE: { t: "zone", zone: "hookMid" }, WILL: { t: "zone", zone: "curlW" }, SAM: { t: "zone", zone: "curlS" } },
+    blurb: "Two-read: if #2 goes out to the flat fast, the corner drives on him and the safety takes #1 deep. A quick out by the slot is a trap; #1 on a curl or dig is open behind.",
+  },
+  cover1Dog: {
+    name: "Cover 1 Dog",
+    family: "C1",
+    shell: "1",
+    pressure: true,
+    roles: { LCB: { t: "man", target: "L1" }, RCB: { t: "man", target: "R1" }, NB: { t: "man", target: "S2" }, SS: { t: "man", target: "W2" }, FS: { t: "zone", zone: "deepMiddle" }, MIKE: { t: "rush", gap: "A" }, WILL: { t: "rush", gap: "A" }, SAM: { t: "man", target: "S3" } },
+    blurb: "Double A-gap pressure: both linebackers come, man everywhere with one safety deep. Six rushers; the back can't block both. Hot throw now.",
+  },
+  fireZone: {
+    name: "Fire Zone",
+    family: "FZ",
+    shell: "1",
+    pressure: true,
+    roles: { LCB: { t: "zone", zone: "thirdL" }, RCB: { t: "zone", zone: "thirdR" }, FS: { t: "zone", zone: "thirdM" }, SS: { t: "zone", zone: "seamFlatW" }, NB: { t: "rush", gap: "edgeS" }, MIKE: { t: "zone", zone: "hookMid" }, WILL: { t: "rush", gap: "B" }, SAM: { t: "rush", gap: "edgeS" }, EDGE_W: { t: "zone", zone: "seamFlatS_drop" } },
+    blurb: "Five-man zone pressure: a lineman drops into the short zone, three deep, three under. The hot throw is behind the blitzer.",
+  },
+  simPressure: {
+    name: "Sim Pressure",
+    family: "C3",
+    shell: "0",
+    pressure: false,
+    fake: true,
+    roles: { LCB: { t: "zone", zone: "thirdL" }, RCB: { t: "zone", zone: "thirdR" }, FS: { t: "zone", zone: "thirdM" }, SS: { t: "zone", zone: "curlFlatW" }, NB: { t: "zone", zone: "curlFlatS" }, MIKE: { t: "rush", gap: "A" }, WILL: { t: "zone", zone: "hookS" }, SAM: { t: "zone", zone: "curlFlatS" }, EDGE_W: { t: "zone", zone: "hookW" } },
+    blurb: "Creeper: they showed six at the line but only four rushed, one of them a linebacker, and a lineman dropped. Cover 3 behind it.",
+  },
+};
+
+export const FAMILY_NAMES = { C0: "Cover 0", C1: "Cover 1", C2: "Cover 2", C3: "Cover 3", C4: "Cover 4", C6: "Cover 6", FZ: "Fire zone" };
+
+const ELIGIBLE = new Set(["WR", "TE", "RB", "FB"]);
+
+// Number receivers from the outside in on each side; backs in the backfield are "RB".
+export function numberReceivers(offense, ballX) {
+  const L = [];
+  const R = [];
+  const backs = [];
+  for (const p of offense) {
+    if (!ELIGIBLE.has(p.pos)) continue;
+    const inBackfield = (p.pos === "RB" || p.pos === "FB") && Math.abs(p.x - ballX) < 3;
+    if (inBackfield) backs.push(p);
+    else if (p.x < ballX) L.push(p);
+    else R.push(p);
+  }
+  L.sort((a, b) => a.x - b.x);
+  R.sort((a, b) => b.x - a.x);
+  const lenL = L.length;
+  const lenR = R.length;
+  let strong;
+  if (lenL !== lenR) strong = lenR > lenL ? 1 : -1;
+  else {
+    const teR = R.some((p) => p.pos === "TE" && Math.abs(p.x - ballX) < 4.5);
+    const teL = L.some((p) => p.pos === "TE" && Math.abs(p.x - ballX) < 4.5);
+    if (teR !== teL) strong = teR ? 1 : -1;
+    else strong = ballX <= CENTER_X ? 1 : -1; // to the field
+  }
+  const map = {};
+  L.forEach((p, i) => (map[`L${i + 1}`] = p));
+  R.forEach((p, i) => (map[`R${i + 1}`] = p));
+  const S = strong > 0 ? R : L;
+  const W = strong > 0 ? L : R;
+  S.forEach((p, i) => (map[`S${i + 1}`] = p));
+  W.forEach((p, i) => (map[`W${i + 1}`] = p));
+  if (backs.length) map.RB = backs[backs.length - 1];
+  if (backs.length > 1) map.FB = backs[0];
+  return { map, strong, L, R, backs };
+}
+
+// Zone landmarks for this snap. Depths are from the LOS. Each zone has a box the
+// defender guards and a drop landmark.
+export function buildZones(ballX, strong) {
+  const s = strong;
+  const W = FIELD_WIDTH;
+  const third = W / 3;
+  const z = {
+    thirdL: { kind: "deep", x0: 0, x1: third + 1, d0: 7, d1: 60, lx: 9.5, ld: 13 },
+    thirdM: { kind: "deep", x0: third - 2, x1: 2 * third + 2, d0: 9, d1: 60, lx: CENTER_X, ld: 14 },
+    thirdR: { kind: "deep", x0: 2 * third - 1, x1: W, d0: 7, d1: 60, lx: W - 9.5, ld: 13 },
+    deepMiddle: { kind: "deep", x0: HASH_LEFT - 7, x1: HASH_RIGHT + 7, d0: 10, d1: 60, lx: CENTER_X, ld: 14 },
+    pole: { kind: "deep", x0: HASH_LEFT - 2, x1: HASH_RIGHT + 2, d0: 10, d1: 30, lx: ballX, ld: 17 },
+    robber: { kind: "under", x0: HASH_LEFT - 5, x1: HASH_RIGHT + 5, d0: 6, d1: 15, lx: ballX, ld: 10.5, robber: true },
+    hookMid: { kind: "under", x0: ballX - 6, x1: ballX + 6, d0: 3, d1: 13, lx: ballX, ld: 8.5 },
+    halfL: { kind: "deep", x0: 0, x1: CENTER_X + 2, d0: 9, d1: 60, lx: HASH_LEFT - 2, ld: 14 },
+    halfR: { kind: "deep", x0: CENTER_X - 2, x1: W, d0: 9, d1: 60, lx: HASH_RIGHT + 2, ld: 14 },
+    flatL: { kind: "under", x0: 0, x1: NUMBERS_LEFT + 4, d0: 0, d1: 11, lx: 8, ld: 5, flat: true },
+    flatR: { kind: "under", x0: NUMBERS_RIGHT - 4, x1: W, d0: 0, d1: 11, lx: W - 8, ld: 5, flat: true },
+    curlL: { kind: "under", x0: 6, x1: ballX - 1, d0: 3, d1: 14, lx: Math.min(NUMBERS_LEFT + 4, ballX - 5), ld: 9 },
+    curlR: { kind: "under", x0: ballX + 1, x1: W - 6, d0: 3, d1: 14, lx: Math.max(NUMBERS_RIGHT - 4, ballX + 5), ld: 9 },
+    curlFlatL: { kind: "under", x0: 0, x1: ballX - 3, d0: 0, d1: 13, lx: NUMBERS_LEFT + 1, ld: 8, flatCurl: true },
+    curlFlatR: { kind: "under", x0: ballX + 3, x1: W, d0: 0, d1: 13, lx: NUMBERS_RIGHT - 1, ld: 8, flatCurl: true },
+    hookL: { kind: "under", x0: ballX - 11, x1: ballX + 1, d0: 3, d1: 13, lx: ballX - 4.5, ld: 8 },
+    hookR: { kind: "under", x0: ballX - 1, x1: ballX + 11, d0: 3, d1: 13, lx: ballX + 4.5, ld: 8 },
+    seamFlatL: { kind: "under", x0: 0, x1: ballX - 2, d0: 0, d1: 14, lx: ballX - 8, ld: 7, seamFlat: true },
+    seamFlatR: { kind: "under", x0: ballX + 2, x1: W, d0: 0, d1: 14, lx: ballX + 8, ld: 7, seamFlat: true },
+    quarterL: { kind: "deep", x0: 0, x1: 15, d0: 6, d1: 60, lx: 9, ld: 11, quarter: "outside" },
+    quarterR: { kind: "deep", x0: W - 15, x1: W, d0: 6, d1: 60, lx: W - 9, ld: 11, quarter: "outside" },
+    palmsL: { kind: "deep", x0: 0, x1: 15, d0: 4, d1: 60, lx: 9, ld: 8, quarter: "outside", palms: true },
+    palmsR: { kind: "deep", x0: W - 15, x1: W, d0: 4, d1: 60, lx: W - 9, ld: 8, quarter: "outside", palms: true },
+    quarterLI: { kind: "deep", x0: 10, x1: CENTER_X + 2, d0: 7, d1: 60, lx: HASH_LEFT - 1, ld: 11, quarter: "inside" },
+    quarterRI: { kind: "deep", x0: CENTER_X - 2, x1: W - 10, d0: 7, d1: 60, lx: HASH_RIGHT + 1, ld: 11, quarter: "inside" },
+  };
+  const pick = (base, side) => z[`${base}${side < 0 ? "L" : "R"}`];
+  const aliases = {
+    halfS: pick("half", s),
+    halfW: pick("half", -s),
+    curlS: pick("curl", s),
+    curlW: pick("curl", -s),
+    curlFlatS: pick("curlFlat", s),
+    curlFlatW: pick("curlFlat", -s),
+    hookS: pick("hook", s),
+    hookW: pick("hook", -s),
+    seamFlatS: pick("seamFlat", s),
+    seamFlatW: pick("seamFlat", -s),
+    seamFlatS_drop: pick("seamFlat", -s),
+    quarterSI: s < 0 ? z.quarterLI : z.quarterRI,
+    quarterWI: s < 0 ? z.quarterRI : z.quarterLI,
+    quarterS_C: s < 0 ? z.quarterL : z.quarterR,
+    flatW_C: s < 0 ? z.flatR : z.flatL,
+  };
+  return { ...z, ...aliases };
+}
+
+// Defensive personnel by offensive personnel and situation.
+export function choosePersonnel(offPersonnel, down, togo) {
+  if (offPersonnel === "21" || offPersonnel === "12" || offPersonnel === "13") return "base";
+  if (down === 3 && togo >= 7) return "dime";
+  return "nickel";
+}
+
+const ROLE_POS = { LE: "EDGE", RE: "EDGE", LDT: "DL", RDT: "DL", WILL: "LB", MIKE: "LB", SAM: "LB", NB: "CB", DIME: "S", LCB: "CB", RCB: "CB", FS: "S", SS: "S" };
+
+export function defenseRoster(personnel) {
+  const roles = ["LE", "LDT", "RDT", "RE", "LCB", "RCB", "FS", "SS", "MIKE"];
+  if (personnel === "base") roles.push("WILL", "SAM");
+  else if (personnel === "nickel") roles.push("WILL", "NB");
+  else roles.push("NB", "DIME");
+  return roles.map((r) => ({ role: r, pos: ROLE_POS[r] }));
+}
+
+// Resolve the call into concrete per-defender assignments for this formation.
+export function assignCoverage(callKey, roster, numbering) {
+  const call = COVERAGES[callKey];
+  const strong = numbering.strong;
+  const out = {};
+  const edgeW = strong > 0 ? "LE" : "RE";
+  for (const d of roster) {
+    let a = call.roles[d.role];
+    if (d.role === edgeW && call.roles.EDGE_W) a = call.roles.EDGE_W;
+    if (d.role === "DIME") a = call.roles.SAM || call.roles.NB;
+    if (!a) a = d.pos === "DL" || d.pos === "EDGE" ? { t: "rush", gap: "line" } : { t: "zone", zone: "hookMid" };
+    out[d.role] = { ...a };
+  }
+  // Man targets that do not exist in this formation (no #3, no back) become
+  // either a rush ("hug") or a robber.
+  const used = new Set();
+  for (const role of Object.keys(out)) {
+    const a = out[role];
+    if (a.t !== "man") continue;
+    let tgt = numbering.map[a.target];
+    if (!tgt && a.target === "W2") tgt = numbering.map.S3;
+    if (!tgt && a.target === "S3") tgt = numbering.map.W2 && !used.has(numbering.map.W2.id) ? numbering.map.W2 : null;
+    if (tgt && used.has(tgt.id)) tgt = null;
+    if (tgt) {
+      a.targetId = tgt.id;
+      used.add(tgt.id);
+    } else {
+      out[role] = call.pressure ? { t: "rush", gap: "B" } : { t: "zone", zone: "robber" };
+    }
+  }
+  return out;
+}
+
+// Pre-snap alignment for a defender given a shell look. `assign` is the true
+// assignment; `shell` is what they show ("0", "1", "2").
+export function alignDefender(role, pos, shell, assign, numbering, ballX, los, press) {
+  const s = numbering.strong;
+  const m = numbering.map;
+  const ol = (i) => ballX + (i - 2) * 1.3;
+  const teS = (s > 0 ? numbering.R : numbering.L).find((p) => p.pos === "TE" && Math.abs(p.x - ballX) < 4.5);
+  const teW = (s > 0 ? numbering.L : numbering.R).find((p) => p.pos === "TE" && Math.abs(p.x - ballX) < 4.5);
+  const edgeOut = (side) => {
+    const te = side === s ? teS : teW;
+    return te ? te.x + side * 1.4 : ol(side < 0 ? 0 : 4) + side * 1.9;
+  };
+  switch (role) {
+    case "LE":
+      return { x: edgeOut(-1), y: los + 1.1 };
+    case "RE":
+      return { x: edgeOut(1), y: los + 1.1 };
+    case "LDT":
+      return { x: ol(1) - 0.6, y: los + 0.95 };
+    case "RDT":
+      return { x: ol(3) + 0.1, y: los + 0.95 };
+    default:
+      break;
+  }
+  const rec = (key) => m[key];
+  const showPressure = shell === "0";
+  if (role === "LCB" || role === "RCB") {
+    const side = role === "LCB" ? -1 : 1;
+    const r1 = rec(side < 0 ? "L1" : "R1");
+    const rx = r1 ? r1.x : side < 0 ? NUMBERS_LEFT : NUMBERS_RIGHT;
+    if (shell === "2" && assign.t === "zone" && assign.zone.startsWith("flat")) return { x: rx - side * -1.0, y: los + 4.5 };
+    if (press || showPressure) return { x: rx - side * 0.7, y: los + 1.3 };
+    if (assign.t === "man") return { x: rx - side * 0.9, y: los + 5.5 };
+    return { x: rx + side * 0.6, y: los + 7 };
+  }
+  if (role === "NB" || role === "DIME") {
+    const key = role === "NB" ? (s > 0 ? "R2" : "L2") : s > 0 ? "L2" : "R2";
+    const r2 = rec(key) || rec(s > 0 ? "R1" : "L1");
+    const side = role === "NB" ? s : -s;
+    const base = r2 ? r2.x : ballX + side * 7;
+    if (assign.t === "rush" && showPressure) return { x: base - side * 2.5, y: los + 2.2 };
+    if (assign.t === "man") return { x: base - side * 0.8, y: los + (showPressure ? 1.6 : 3.5) };
+    return { x: base - side * 1.8, y: los + 5 };
+  }
+  if (role === "FS" || role === "SS") {
+    const strongSafety = role === "SS";
+    const side = strongSafety ? s : -s;
+    if (shell === "2") {
+      const hx = side < 0 ? HASH_LEFT - 1.5 : HASH_RIGHT + 1.5;
+      return { x: hx, y: los + 13 };
+    }
+    if (shell === "1") {
+      if (!strongSafety) return { x: clamp(ballX + s * 1.5, HASH_LEFT, HASH_RIGHT), y: los + 14.5 };
+      const r = rec(s > 0 ? "R2" : "L2") || teS;
+      const bx = r ? (r.x + ballX) / 2 : ballX + s * 5;
+      return { x: bx, y: los + 8 };
+    }
+    // Zero shell: both safeties walked down over the inside receivers.
+    const r = rec(side > 0 ? "R2" : "L2") || rec(side > 0 ? "R1" : "L1");
+    const bx = r ? r.x - side * 1 : ballX + side * 5;
+    return { x: bx, y: los + 6 };
+  }
+  // Linebackers.
+  const lbX = { MIKE: ballX + s * 0.6, WILL: ballX - s * 3.2, SAM: teS ? teS.x - s * 0.5 : ballX + s * 4 };
+  let x = lbX[role] ?? ballX;
+  let y = los + 4.6;
+  if (assign.t === "rush" && showPressure) {
+    x = role === "MIKE" ? ballX + s * 0.65 : ballX - s * 1.95;
+    y = los + 1.5;
+  } else if (showPressure) {
+    x = role === "MIKE" ? ballX + s * 0.65 : ballX - s * 1.95;
+    y = los + 1.7;
+  }
+  return { x, y };
+}
+
+// What the defense shows pre-snap. A disguise shows a different shell than the
+// call's honest one. Returns the shown shell key.
+export function chooseShownShell(callKey, rng, disguiseRate) {
+  const call = COVERAGES[callKey];
+  if (call.fake) return "0";
+  if (!rng.chance(disguiseRate)) return call.shell;
+  const options = { 0: ["1", "2"], 1: ["2", "0"], 2: ["1"] }[call.shell] || ["2"];
+  return rng.pick(options);
+}
+
+export function shellLabel(shell) {
+  return shell === "2" ? "Two-high" : shell === "1" ? "One-high" : "Zero-high";
+}

@@ -1,0 +1,322 @@
+import { clamp } from "./geom.js";
+import { steer, speedOf } from "./players.js";
+
+// Match blockers to rushers. Each lineman owns the gap toward the slide; the
+// back (when in protection) picks up the man side. Rushers no blocker can reach
+// are free: they are the QB's to beat with a hot throw.
+export function assignProtection(blockers, rushers, slide, ballX) {
+  const lanes = blockers.map((b) => {
+    let lane = b.x;
+    // Half-slide: the center and the slide-side linemen step to their slide
+    // gap; the man-side guard and tackle block whoever is over them.
+    const sliding = b.pos === "OL" && (b.x - ballX) * slide >= -0.2;
+    if (b.pos === "OL") lane = sliding ? b.x + slide * 0.65 : b.x;
+    else if (b.pos === "RB" || b.pos === "FB") lane = ballX - slide * 2.8;
+    const priority = b.pos === "OL" ? 0 : 1.8; // backs and TEs pick up only what's left
+    return { b, lane, priority, sliding };
+  });
+  // Order-preserving match across the field (nobody crosses another blocker's
+  // face). Leaving a rusher free is expensive, more so on the slide side, so
+  // surplus rushers end up free on the man side, away from the slide.
+  const B = [...lanes].sort((a, b) => a.lane - b.lane);
+  // Protection is about gaps at the pocket: a rusher aligned wide still
+  // enters at the edge of the box.
+  const entry = (r) => clamp(r.x, ballX - 5.5, ballX + 5.5);
+  const R = [...rushers].sort((a, b) => entry(a) - entry(b));
+  const n = B.length;
+  const m = R.length;
+  const FREE = 10;
+  const freeCost = (r) => FREE + (slide * (r.x - ballX) > 0 ? 2 : 0) + (r.y - (B[0]?.b.y ?? 0) > 3 ? -0.5 : 0);
+  // A lineman can only reach so far from his gap; a back can scan wider.
+  const matchCost = (L, r) => {
+    const dx = Math.abs(entry(r) - L.lane);
+    const tackle = L.b.label === "LT" || L.b.label === "RT";
+    const reach = L.b.pos === "OL" ? (tackle ? 3.4 : 2.6) : 3.8;
+    if (dx > reach) return Infinity;
+    // Sliding linemen own the gap toward the slide; working back against it
+    // is a stretch they rarely make.
+    const against = L.sliding && (entry(r) - L.lane) * slide < -1.0 ? 1.4 : 0;
+    return dx + L.priority + against + (r.y - L.b.y > 3 ? 0.6 : 0);
+  };
+  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(Infinity));
+  const how = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  dp[0][0] = 0;
+  for (let i = 0; i <= n; i++) {
+    for (let j = 0; j <= m; j++) {
+      const c = dp[i][j];
+      if (c === Infinity) continue;
+      if (i < n && c < dp[i + 1][j]) {
+        dp[i + 1][j] = c;
+        how[i + 1][j] = 1; // blocker unused
+      }
+      if (j < m && c + freeCost(R[j]) < dp[i][j + 1]) {
+        dp[i][j + 1] = c + freeCost(R[j]);
+        how[i][j + 1] = 2; // rusher free
+      }
+      if (i < n && j < m) {
+        const mc = c + matchCost(B[i], R[j]);
+        if (mc < dp[i + 1][j + 1]) {
+          dp[i + 1][j + 1] = mc;
+          how[i + 1][j + 1] = 3;
+        }
+      }
+    }
+  }
+  const usedB = new Set();
+  const usedR = new Set();
+  const out = new Map();
+  for (let i = n, j = m; i > 0 || j > 0; ) {
+    const k = how[i][j];
+    if (k === 1) i--;
+    else if (k === 2) j--;
+    else {
+      out.set(R[j - 1].id, B[i - 1].b.id);
+      usedB.add(B[i - 1].b.id);
+      usedR.add(R[j - 1].id);
+      i--;
+      j--;
+    }
+  }
+  const free = rushers.filter((r) => !usedR.has(r.id)).map((r) => r.id);
+  const spare = blockers.filter((b) => !usedB.has(b.id)).map((b) => b.id);
+  return { byRusher: out, free, spare };
+}
+
+const WIN_MEAN = { EDGE_OL: 2.45, DL_OL: 2.8, LB_OL: 2.1, DB_OL: 2.2, EDGE_TE: 1.9, DL_TE: 2.1, LB_RB: 1.5, DB_RB: 1.6, EDGE_RB: 1.2, DL_RB: 1.3 };
+
+function matchupKey(r, b) {
+  const rk = r.pos === "EDGE" ? "EDGE" : r.pos === "DL" ? "DL" : r.pos === "LB" ? "LB" : "DB";
+  const bk = b.pos === "OL" ? "OL" : b.pos === "TE" ? "TE" : "RB";
+  return `${rk}_${bk}`;
+}
+
+export function initRush(state, rng) {
+  const { rushers, blockers } = state;
+  const prot = assignProtection(blockers, rushers, state.slide, state.ballX);
+  state.protection = prot;
+  const tacklesX = blockers.filter((b) => b.label === "LT" || b.label === "RT").map((b) => b.x);
+  const lo = Math.min(...tacklesX);
+  const hi = Math.max(...tacklesX);
+  for (const r of rushers) {
+    const bid = prot.byRusher.get(r.id) || null;
+    const b = bid ? state.byId[bid] : null;
+    const mean = b ? WIN_MEAN[matchupKey(r, b)] ?? 3 : 0;
+    // Some reps the blocker simply wins the whole way.
+    const holds = b && rng.chance(b.pos === "OL" ? 0.15 : 0.04);
+    const winT = holds ? Infinity : Math.max(0.9, mean * state.knobs.rushTime * Math.exp(rng.gauss(0, 0.22)));
+    r.rush = { blockerId: bid, engaged: false, engagedT: 0, winT, phase: b ? "approach" : "free", edge: r.x < lo - 0.5 || r.x > hi + 0.5, side: r.x < state.ballX ? -1 : 1, freeAt: b ? null : 0 };
+    if (b) b.block = { rusherId: r.id, engaged: false };
+  }
+  // T-E twist: the tackle crashes out, the end loops inside behind him. The
+  // line passes it off most of the time; when it doesn't, the looper is free.
+  if (state.stunt) {
+    const side = state.stunt.side;
+    const end = rushers.find((r) => r.pos === "EDGE" && Math.sign(r.x - state.ballX) === side);
+    const tackle = rushers.find((r) => r.pos === "DL" && Math.sign(r.x - state.ballX) === side);
+    if (end && tackle) {
+      tackle.rush.crash = { x: end.x - side * 0.4, until: 0.55 };
+      end.rush.loop = { x: state.ballX + side * 0.8, delay: 0.5 };
+      const passed = rng.chance(state.knobs.stuntPickup ?? 0.65);
+      state.stunt.passed = passed;
+      const eb = end.rush.blockerId;
+      const tb = tackle.rush.blockerId;
+      if (passed) {
+        end.rush.blockerId = tb;
+        tackle.rush.blockerId = eb;
+        if (tb) state.byId[tb].block.rusherId = end.id;
+        if (eb) state.byId[eb].block.rusherId = tackle.id;
+      } else {
+        end.rush.blockerId = null;
+        end.rush.phase = "free";
+        if (eb) state.byId[eb].block.rusherId = tackle.id;
+        if (tb) state.byId[tb].block = { rusherId: null, help: true };
+        tackle.rush.blockerId = eb;
+      }
+    }
+  }
+  // Naked boot: the end on the boot side is left alone. He either stays home
+  // and contains, or chases the fake and has to recover.
+  if (state.drop.boot && state.bootSide) {
+    const end = rushers.find((r) => r.pos === "EDGE" && Math.sign(r.x - state.ballX) === state.bootSide);
+    if (end) {
+      const bid = end.rush.blockerId;
+      if (bid) state.byId[bid].block = { rusherId: null, help: true };
+      end.rush.blockerId = null;
+      end.rush.phase = "free";
+      end.rush.contain = rng.chance(0.4);
+      end.rush.chaseFake = !end.rush.contain;
+      state.containId = end.rush.contain ? end.id : null;
+    }
+  }
+  for (const id of prot.spare) {
+    const b = state.byId[id];
+    b.block = { rusherId: null, help: true };
+  }
+}
+
+function setPoint(state, b) {
+  const qb = state.qb;
+  const los = state.los;
+  const isTackle = b.label === "LT" || b.label === "RT";
+  const out = b.x < state.ballX ? -1 : 1;
+  const depth = isTackle ? 2.6 : b.pos === "OL" ? 1.6 : 2.2;
+  const wide = isTackle ? 0.9 : 0;
+  return { x: b.home.x + out * wide, y: Math.max(qb.y + 1.2, los - depth) };
+}
+
+// Aim point for a rusher. Edge rushers run to a spot just behind the QB's
+// current depth, so a QB who climbs makes them overshoot the arc.
+function rushAim(state, r) {
+  const qb = state.qb;
+  const lead = clamp(Math.hypot(qb.x - r.x, qb.y - r.y) / 9, 0, 0.35);
+  let ax = qb.x + qb.vx * lead;
+  let ay = qb.y + qb.vy * lead;
+  if (r.rush.edge && r.y > qb.y + 0.5) {
+    ax += r.rush.side * 0.6;
+    ay = qb.y - 1.1 - (state.qbDrift > 0 ? 0 : 0.2);
+  }
+  return { x: ax, y: ay };
+}
+
+export function rushStep(state, r, dt) {
+  const rs = r.rush;
+  const qb = state.qb;
+  if (rs.contain) {
+    const d = Math.hypot(qb.x - r.x, qb.y - r.y);
+    if (d > 4.5 && state.t < 2.6) {
+      // Stay home: squeeze to the spot the boot is headed for.
+      r.faceTarget = { x: qb.x, y: qb.y };
+      steer(r, state.dropTarget.x + state.bootSide * 1.5, state.los - 1.2, dt, { speedFrac: 0.7 });
+      return;
+    }
+    r.faceTarget = null;
+  }
+  if (rs.chaseFake && state.t < 0.9) {
+    steer(r, state.ballX - state.bootSide * 1.2, state.los - 3.6, dt, { arrive: false });
+    return;
+  }
+  if (rs.crash && state.t < rs.crash.until) {
+    steer(r, rs.crash.x, state.los - 0.6, dt, { arrive: false });
+    return;
+  }
+  if (rs.loop && state.t < rs.loop.delay) {
+    // Loop: two steps upfield, then underneath and inside.
+    steer(r, r.x, state.los + 0.2, dt, { speedFrac: 0.6 });
+    return;
+  }
+  if (rs.loop && state.t < rs.loop.delay + 0.5) {
+    steer(r, rs.loop.x, state.los - 1.2, dt, { arrive: false });
+    if (rs.phase !== "free") return;
+  }
+  const b = rs.blockerId ? state.byId[rs.blockerId] : null;
+  const collapse = state.pocketCollapse;
+  if (rs.phase === "free" || !b) {
+    const aim = rushAim(state, r);
+    steer(r, aim.x, aim.y, dt, { arrive: false });
+    return;
+  }
+  if (rs.phase === "approach") {
+    const aim = rushAim(state, r);
+    steer(r, aim.x, aim.y, dt, { arrive: false, speedFrac: 0.92 });
+    if (Math.hypot(b.x - r.x, b.y - r.y) < 1.15) {
+      rs.phase = "engaged";
+      rs.engagedT = 0;
+      b.block.engaged = true;
+    }
+    return;
+  }
+  if (rs.phase === "engaged") {
+    rs.engagedT += dt * (1 + collapse * 0.8 + state.qbDrift * 0.6 * (rs.edge ? 1 : 0.2));
+    if (rs.engagedT >= rs.winT) {
+      rs.phase = "free";
+      b.block.engaged = false;
+      b.down = 0.25;
+      r.vx *= 0.4;
+      r.vy *= 0.4;
+      return;
+    }
+    // Locked up: the pair drifts toward the QB at a push rate; edge rushers
+    // also bend the arc around the corner.
+    const toQ = Math.atan2(qb.y - r.y, qb.x - r.x);
+    const push = (rs.edge ? 0.8 : 1.0) * (1 + collapse) * (state.runBlocking ? 0.15 : 1);
+    let ux = Math.cos(toQ) * push;
+    let uy = Math.sin(toQ) * push;
+    if (rs.edge && r.y > qb.y) ux += rs.side * 0.9;
+    r.vx = ux;
+    r.vy = uy;
+    return;
+  }
+}
+
+export function blockStep(state, b, dt) {
+  const blk = b.block;
+  if (!blk) return;
+  const r = blk.rusherId ? state.byId[blk.rusherId] : null;
+  if (r && r.rush.phase === "engaged") {
+    // Stay square between the rusher and the QB.
+    const qb = state.qb;
+    const dx = qb.x - r.x;
+    const dy = qb.y - r.y;
+    const l = Math.hypot(dx, dy) || 1;
+    b.x = r.x + (dx / l) * 0.95;
+    b.y = r.y + (dy / l) * 0.95;
+    b.vx = r.vx;
+    b.vy = r.vy;
+    return;
+  }
+  if (r && r.rush.phase === "approach") {
+    const sp = setPoint(state, b);
+    const qb = state.qb;
+    // Mirror: slide along the set line to stay between rusher and QB.
+    const t = clamp((sp.y - r.y) / ((qb.y - r.y) || -1), 0, 1);
+    const mx = r.x + (qb.x - r.x) * t;
+    steer(b, clamp(mx, sp.x - 2.5, sp.x + 2.5), sp.y, dt);
+    return;
+  }
+  // Beaten, or nobody to block: help toward the nearest engaged rusher or hold the set.
+  const sp = setPoint(state, b);
+  if (blk.help) {
+    let near = null;
+    let nd = 4;
+    for (const rr of state.rushers) {
+      const d = Math.hypot(rr.x - b.x, rr.y - b.y);
+      if (d < nd && rr.rush.phase !== "engaged") {
+        nd = d;
+        near = rr;
+      }
+    }
+    if (near) {
+      steer(b, near.x, near.y - 0.8, dt);
+      if (nd < 1.1 && near.rush.phase === "free" && speedOf(near) > 2) {
+        // A free hand can chip a rusher, buying a beat.
+        near.vx *= 0.5;
+        near.vy *= 0.5;
+      }
+      return;
+    }
+  }
+  steer(b, sp.x, sp.y, dt);
+}
+
+// Pressure read for the HUD and accuracy model: time until the nearest rusher
+// gets home, and from which side.
+export function pressureRead(state) {
+  const qb = state.qb;
+  let best = Infinity;
+  let from = null;
+  for (const r of state.rushers) {
+    const d = Math.hypot(r.x - qb.x, r.y - qb.y);
+    let ttc = d / Math.max(4, r.attrs.speed * 0.9);
+    if (r.rush.phase === "engaged") ttc += Math.min(3, Math.max(0, r.rush.winT - r.rush.engagedT)) * 0.7 + 0.35;
+    else if (r.rush.phase === "approach") ttc += Math.min(3, r.rush.winT) * 0.7 + 0.35;
+    if (ttc < best) {
+      best = ttc;
+      from = r;
+    }
+  }
+  let level = "clean";
+  if (best < 0.45) level = "hurried";
+  else if (best < 1.0) level = "muddy";
+  const angle = from ? Math.atan2(from.y - qb.y, from.x - qb.x) : 0;
+  return { ttc: best, level, angle, rusherId: from ? from.id : null };
+}
