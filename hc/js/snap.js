@@ -133,23 +133,16 @@ function afterSnap(state) {
     const b = r.rush && r.rush.blockerId ? state.byId[r.rush.blockerId] : null;
     if (b && b.pos !== "OL" && b.hc && Number.isFinite(r.rush.winT)) r.rush.winT *= b.hc.block;
   }
-  // The boot leaves the end on that side unblocked. An end who is playing
-  // run chases the fake down the line; one who isn't stays home.
-  if (state.drop.boot && state.bootSide) {
-    const end = state.rushers.find((r) => r.pos === "EDGE" && Math.sign(r.x - state.ballX) === state.bootSide);
-    if (end && end.rush) {
-      const home = state.rng.chance(clamp(0.85 - 0.75 * (state.hc.defense.pRun ?? 0.5), 0.15, 0.8));
-      end.rush.contain = home;
-      end.rush.chaseFake = !home;
-      state.containId = home ? end.id : null;
-    }
-  }
-  // A linebacker who stepped up for the run fake doesn't add on to the rush
-  // when his back stays in; he has to find the ball first.
-  if (state.drop.fake) for (const d of state.defense) if (d.ai.paBite >= 0.4 && d.ai.assign.hug) d.ai.assign = { ...d.ai.assign, hug: false };
+  // The rush on a fake, the boot's unblocked end and a linebacker who bit are
+  // the engine's (fakeRead, by the run read HC1 passes as runCredibility).
+  // Still HC1's own: zone safeties come downhill on a trick play's long fake.
   if (state.hc.play.type === "trick") {
     const bite = clamp(((state.hc.defense.pRun ?? 0.5) - 0.3) * 1.7, 0, 1) * 1.6;
-    for (const d of state.defense) if (d.pos === "S" && !d.rush && d.ai.assign.t === "zone") d.ai.paBite = bite;
+    for (const d of state.defense) {
+      if (d.pos !== "S" || d.rush || d.ai.assign.t !== "zone") continue;
+      d.ai.paBite = bite;
+      d.ai.biteY = state.los + 2.2 - bite;
+    }
   }
 }
 
