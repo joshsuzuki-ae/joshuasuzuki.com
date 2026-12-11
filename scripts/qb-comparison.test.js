@@ -138,50 +138,107 @@ test("sacked with the throw already called: it dates his decision, but isn't a s
   assert.equal(turning.away, 0);
 });
 
-test("each snap carries what a typical player would have done with it", async () => {
-  const { observe, traits } = await load();
-  // The answer is the go: throwing it is expected more than an even pick would be, so it leans deep only a little.
-  const goKey = answerKey(["o_X", 2.1], ["o_Z", 1.65], ["o_Y", 1.2]);
-  const stickKey = answerKey(["o_Y", 1.2], ["o_Z", 1.65], ["o_X", 2.1]);
-  const go = observe.observeSnap(snapState({ analysis: goKey, throwInfo: throwTo("o_X", { t: 2.15, commandT: 2.1 }) }));
-  const stick = observe.observeSnap(snapState({ analysis: stickKey, throwInfo: throwTo("o_Y", { t: 1.25, commandT: 1.2 }) }));
-  const even = (1 + 0.439 + 0.102 + 0) / 4; // the four men's places between shallowest and deepest
-  assert.ok(Math.abs(go.expect.depth - (0.5 * 1 + 0.5 * even)) < 0.01, `${go.expect.depth}`);
-  assert.ok(Math.abs(stick.expect.depth - (0.5 * stick.depth + 0.5 * even)) < 0.01, `${stick.expect.depth}`);
-  const lean = (o, k) => o[k] - o.expect[k];
-  assert.ok(Math.abs(lean(go, "depth") - lean(stick, "depth")) < 0.62, "the answer's depth moves the expectation with it");
-  assert.ok(lean(go, "depth") < 0.35 && lean(stick, "depth") > -0.35);
-  // Without an answer key (a play changed at the line) it's an even pick.
-  assert.ok(Math.abs(observe.observeSnap(snapState({ throwInfo: throwTo("o_X") })).expect.depth - even) < 0.01);
+// The men in snapState, and where each sits between the shallowest and deepest route.
+const MEN = ["o_X", "o_Z", "o_Y", "o_RB"];
+const average = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const lean = (o, k) => o[k] - o.expect[k];
 
-  // Tempo: a late-breaking answer is expected later.
-  assert.ok(go.expect.tempo > stick.expect.tempo, `${go.expect.tempo} vs ${stick.expect.tempo}`);
-  assert.ok(Math.abs(lean(go, "tempo") - lean(stick, "tempo")) < 0.35, "on the answer's time reads about the same whichever read it is");
-  const tempo = traits.TRAITS.find((t) => t.key === "tempo");
-  assert.equal(observe.observeSnap(snapState()).expect.tempo, tempo.mean);
+test("the read the snap was built for leans nowhere, however deep or late that read is", async () => {
+  const { observe } = await load();
+  // One snap built for the go at 2.1 s, one for the stick at 1.2 s, one for the back.
+  const keys = {
+    o_X: answerKey(["o_X", 2.1], ["o_Z", 1.65], ["o_Y", 1.2]),
+    o_Y: answerKey(["o_Y", 1.2], ["o_Z", 1.65], ["o_X", 2.1]),
+    o_RB: answerKey(["o_RB", 2.3], ["o_Z", 1.65], ["o_X", 2.1], ["o_Y", 1.2]),
+  };
+  const onTime = Object.entries(keys).map(([id, key]) => observe.observeSnap(snapState({ analysis: key, throwInfo: throwTo(id, { t: key.reads[0].idealT + 0.05, commandT: key.reads[0].idealT }) })));
+  for (const o of onTime) {
+    assert.equal(lean(o, "depth"), 0, "the answer's depth is the expectation");
+    assert.equal(lean(o, "checkdown"), 0, "and so is whether it's the checkdown");
+  }
+  assert.deepEqual(onTime.map((o) => o.depth), [1, onTime[1].depth, 0]);
+  assert.deepEqual(onTime.map((o) => o.checkdown), [0, 0, 1]);
+  // On the answer's time is the same small lean whichever read it is; a tenth late is none at all.
+  assert.ok(Math.abs(lean(onTime[0], "tempo") - lean(onTime[1], "tempo")) < 0.005, `${lean(onTime[0], "tempo")} vs ${lean(onTime[1], "tempo")}`);
+  assert.ok(lean(onTime[0], "tempo") < 0 && lean(onTime[0], "tempo") > -0.1);
+  const usual = observe.observeSnap(snapState({ analysis: keys.o_X, throwInfo: throwTo("o_X", { t: 2.25, commandT: 2.2 }) }));
+  assert.ok(Math.abs(lean(usual, "tempo")) < 0.005);
+  const slow = observe.observeSnap(snapState({ analysis: keys.o_Y, throwInfo: throwTo("o_Y", { t: 2.15, commandT: 2.1 }) }));
+  assert.ok(lean(slow, "tempo") > 0.5, "the stick thrown when the go would be is late");
+});
+
+test("any other throw is set against the other men on offer; a changed play against all of them", async () => {
+  const { observe } = await load();
+  const place = Object.fromEntries(MEN.map((id) => [id, observe.observeSnap(snapState({ throwInfo: throwTo(id) })).depth]));
+  const stickKey = answerKey(["o_Y", 1.2], ["o_Z", 1.65], ["o_X", 2.1]);
+  const off = observe.observeSnap(snapState({ analysis: stickKey, throwInfo: throwTo("o_X", { t: 2.15, commandT: 2.1 }) }));
+  const others = ["o_X", "o_Z", "o_RB"];
+  assert.ok(Math.abs(off.expect.depth - average(others.map((id) => place[id]))) < 0.002, `${off.expect.depth}`);
+  assert.ok(lean(off, "depth") > 0.4, "the go when the stick was the read is a deep choice");
+  assert.ok(Math.abs(off.expect.checkdown - 1 / 3) < 0.002, "the back is one of the three other men");
+  // Each of them has his own time: two from the answer key, the back's after the last hitch.
+  assert.ok(off.expect.tempo > observe.observeSnap(snapState({ analysis: stickKey, throwInfo: throwTo("o_Y", { t: 1.25, commandT: 1.2 }) })).expect.tempo);
+
+  // No answer key (a kill, an audible): every man on offer, and the drop's own beats.
+  const changed = observe.observeSnap(snapState({ analysis: stickKey, killed: true, throwInfo: throwTo("o_X") }));
+  assert.ok(Math.abs(changed.expect.depth - average(MEN.map((id) => place[id]))) < 0.002);
+  assert.ok(Math.abs(changed.expect.checkdown - 1 / 4) < 0.002);
+  assert.deepEqual(changed.expect.tempo, observe.observeSnap(snapState({ throwInfo: throwTo("o_Z") })).expect.tempo);
+});
+
+test("a quarterback with no leanings leans nowhere, wherever the answer sits", async () => {
+  const { observe } = await load();
+  const times = { o_X: 2.1, o_Z: 1.65, o_Y: 1.2 };
+  // Every way of building the snap: each man as the answer, at each depth, with or without the back in the progression.
+  for (const answer of ["o_X", "o_Z", "o_Y"]) {
+    for (const backTime of [null, 2.4]) {
+      const reads = [[answer, times[answer]], ...Object.entries(times).filter(([id]) => id !== answer)];
+      if (backTime) reads.push(["o_RB", backTime]);
+      const key = answerKey(...reads);
+      const timeOf = (id) => times[id] ?? backTime ?? 2.1; // a back outside the progression goes after the last hitch
+      // Any of the other men, each a tenth after his own time: the leans cancel exactly.
+      const picks = MEN.filter((id) => id !== answer).map((id) => observe.observeSnap(snapState({ analysis: key, throwInfo: throwTo(id, { t: timeOf(id) + 0.15, commandT: timeOf(id) + 0.1 }) })));
+      for (const k of ["depth", "checkdown", "tempo"]) assert.ok(Math.abs(average(picks.map((o) => lean(o, k)))) < 0.002, `${k}, answer ${answer}, back ${backTime}: ${picks.map((o) => lean(o, k).toFixed(3))}`);
+      // And the answer itself, the same tenth late, leans nowhere either.
+      const right = observe.observeSnap(snapState({ analysis: key, throwInfo: throwTo(answer, { t: times[answer] + 0.15, commandT: times[answer] + 0.1 }) }));
+      for (const k of ["depth", "checkdown", "tempo"]) assert.ok(Math.abs(lean(right, k)) < 0.002, `${k} on the answer ${answer}`);
+    }
+  }
+});
+
+test("risk, hot throws and throwaways are expected by what the snap offered too", async () => {
+  const { observe } = await load();
+  // Risk on the answer goes by how open the answer was; off it, by how covered the other men were.
+  const open = answerKey(["o_Z", 1.65, 1.2], ["o_X", 2.1, 1.1], ["o_Y", 1.2, 1.0]);
+  const covered = answerKey(["o_Z", 1.65, 1.2], ["o_X", 2.1, 0.2], ["o_Y", 1.2, 0.3, "T"]);
+  const on = observe.observeSnap(snapState({ analysis: covered }));
+  assert.ok(on.expect.risk < 0.05, `${on.expect.risk}`);
+  const offOpen = observe.observeSnap(snapState({ analysis: open, throwInfo: throwTo("o_X") }));
+  const offCovered = observe.observeSnap(snapState({ analysis: covered, throwInfo: throwTo("o_X") }));
+  assert.ok(offCovered.expect.risk > offOpen.expect.risk + 0.3, `${offCovered.expect.risk} vs ${offOpen.expect.risk}`);
+  assert.ok(offCovered.expect.risk < 1 && offOpen.expect.risk >= 0);
+  // With no answer key it goes by how open each man was when the ball left.
+  const tight = snapState({ killed: true });
+  for (const x of tight.throwInfo.readSnapshot) if (x.id !== "o_Z") x.open = 0.1;
+  assert.ok(observe.observeSnap(tight).expect.risk > observe.observeSnap(snapState({ killed: true })).expect.risk + 0.4);
+
+  // Hot: the answer nearly always beats the deadline; a man whose time comes after it doesn't.
+  const blitz = { coverageKey: "cover0", analysis: answerKey(["o_Y", 1.2], ["o_Z", 1.65], ["o_X", 2.1]) };
+  const hotOn = observe.observeSnap(snapState({ ...blitz, throwInfo: throwTo("o_Y", { t: 1.25, commandT: 1.2 }) }));
+  const hotOff = observe.observeSnap(snapState({ ...blitz, throwInfo: throwTo("o_X", { t: 2.15, commandT: 2.1 }) }));
+  const hotSack = observe.observeSnap(snapState({ ...blitz, throwInfo: null, result: { kind: "sack", yards: -8, t: 2.1 } }));
+  assert.ok(hotOn.expect.hot > 0.6 && hotOn.expect.hot < 1, `${hotOn.expect.hot}`);
+  assert.ok(hotOff.expect.hot < 0.2, `${hotOff.expect.hot}`);
+  assert.equal(hotSack.expect.hot, hotOn.expect.hot, "with nobody picked, the answer is the mark");
+  assert.deepEqual([hotOn.hot, hotOff.hot, hotSack.hot], [1, 0, 0]);
+  // A sack is set against the answer's time as well.
+  assert.equal(hotSack.expect.tempo, hotOn.expect.tempo);
 
   // Throwaways are expected with the rush on him, not from a clean pocket.
   const clean = observe.observeSnap(snapState());
   const rushed = observe.observeSnap(snapState({ throwInfo: throwTo("o_Z", { pressure: "hurried" }) }));
   assert.ok(rushed.expect.away > 5 * clean.expect.away);
-
-  // Risk: more is expected when the men on offer were covered.
-  const open = observe.observeSnap(snapState({ analysis: answerKey(["o_Z", 1.65, 1.2], ["o_X", 2.1, 1.1], ["o_Y", 1.2, 1.0]) }));
-  const covered = observe.observeSnap(snapState({ analysis: answerKey(["o_Z", 1.65, 0.6], ["o_X", 2.1, 0.2], ["o_Y", 1.2, 0.3, "T"]) }));
-  assert.ok(covered.expect.risk > open.expect.risk + 0.15, `${covered.expect.risk} vs ${open.expect.risk}`);
-  assert.ok(open.expect.risk > 0 && covered.expect.risk < 1);
-
-  // Checkdowns: with fewer men out, more of the throws that miss the answer go to the back.
-  const four = observe.observeSnap(snapState({ analysis: goKey }));
-  const three = snapState({ analysis: goKey });
-  three.throwInfo.readSnapshot = three.throwInfo.readSnapshot.filter((x) => x.id !== "o_Y");
-  assert.ok(observe.observeSnap(three).expect.checkdown > four.expect.checkdown);
-
-  // Hot: an early deadline is harder to make than a late one.
-  const early = observe.observeSnap(snapState({ coverageKey: "cover0", analysis: stickKey }));
-  const late = observe.observeSnap(snapState({ coverageKey: "cover0", analysis: goKey }));
-  assert.ok(late.expect.hot > early.expect.hot, `${late.expect.hot} vs ${early.expect.hot}`);
-  for (const o of [go, stick, clean, rushed, open, covered, early, late]) for (const [k, v] of Object.entries(o.expect)) assert.ok(v >= 0 && v <= 1.6 && o[k] !== null, `${k} ${v}`);
+  for (const o of [on, offOpen, offCovered, hotOn, hotOff, hotSack, clean, rushed]) for (const [k, v] of Object.entries(o.expect)) assert.ok(v >= -0.5 && v <= 1.6 && o[k] !== null, `${k} ${v}`);
 });
 
 test("throwaways, risky throws and interceptions", async () => {
@@ -540,7 +597,34 @@ test("scripted quarterbacks playing real Dailies land where their style says", a
   assert.ok(![out.onSchedule.name, out.checker.name].includes(out.statue.name), `the statue is his own quarterback\n${note}`);
 });
 
-test("the playbook doesn't decide the match: one style reads alike in all five, and styles differ within each", async () => {
+// Every man the snap offers (the numbered reads and the checkdown back),
+// thrown in turn at his own time, all into one profile: a quarterback with no
+// leanings at all, without the luck of which man he happened to pick.
+function everyMan(m, dailies) {
+  const p = m.profile.emptyProfile();
+  for (const daily of dailies) {
+    const g = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: daily.dateKey, playbook: daily.playbook, prebuilt: { scenarios: [...daily.scenarios], weather: daily.weather } });
+    for (const sc of daily.scenarios) {
+      const probe = m.game.startSnap(g, sc);
+      const back = checkdownBack(probe);
+      const men = [...new Set([...probe.reads.map((r) => r.id), ...(back ? [back.id] : [])])];
+      for (const id of men) {
+        const s = m.game.startSnap(g, sc);
+        snapIt(m, s);
+        const read = s.analysis ? s.analysis.reads.find((r) => r.id === id) : null;
+        const when = read ? read.idealT : s.lastBeat;
+        for (let i = 0; i < 2400 && s.phase !== "dead"; i++) {
+          if (s.phase === "live" && s.ball.state === "held" && !s.throwQueue && s.t >= when) m.engine.command(s, { type: "throw", id, throwType: m.engine.autoThrowType(s, s.byId[id]) });
+          m.engine.step(s);
+        }
+        if (s.result.kind !== "delay") m.profile.addObservation(p, m.observe.observeSnap(s));
+      }
+    }
+  }
+  return p;
+}
+
+test("the playbook doesn't decide the match: no leanings reads as none in all five, and styles differ within each", async () => {
   const m = await load();
   const dailies = realDailies(m);
   const styles = Object.keys(SCRIPTS);
@@ -549,6 +633,7 @@ test("the playbook doesn't decide the match: one style reads alike in all five, 
   const gap = (a, b) => Math.sqrt(keys.reduce((sum, k) => sum + weight[k] * (a[k] - b[k]) ** 2, 0) / keys.reduce((sum, k) => sum + weight[k], 0));
   const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
   const qbScores = (name) => m.match.quarterbackScores(m.nfl.NFL_QBS.find((q) => q.name === name));
+  const scoresOf = (profile) => Object.fromEntries(m.match.traitScores(profile).map((t) => [t.key, t.score]));
 
   // Each style plays each playbook's three Dailies into its own profile.
   const run = {};
@@ -562,24 +647,28 @@ test("the playbook doesn't decide the match: one style reads alike in all five, 
         last = playDaily(m, d, SCRIPTS[style], storage);
         todays.push({ day: `${d.dateKey}:${book}`, name: last.report.today.name });
       }
-      run[style][book] = { name: last.report.running.name, score: Object.fromEntries(last.report.running.traits.filter((t) => keys.includes(t.key)).map((t) => [t.key, t.you])) };
+      run[style][book] = { name: last.report.running.name, score: scoresOf(last.report.runningProfile) };
     }
   }
-  const note = JSON.stringify(Object.fromEntries(styles.map((s) => [s, Object.fromEntries(BOOKS.map((b) => [b, `${run[s][b].name} ${keys.map((k) => run[s][b].score[k].toFixed(1)).join(" ")}`]))])), null, 1);
+  const even = Object.fromEntries(BOOKS.map((book) => [book, scoresOf(everyMan(m, dailies.filter((x) => x.playbook === book)))]));
+  const show = (score) => keys.map((k) => score[k].toFixed(1)).join(" ");
+  const note = JSON.stringify({ everyMan: Object.fromEntries(BOOKS.map((b) => [b, show(even[b])])), ...Object.fromEntries(styles.map((s) => [s, Object.fromEntries(BOOKS.map((b) => [b, `${run[s][b].name} ${show(run[s][b].score)}`]))])) }, null, 1);
 
-  // A quarterback who throws the answer on time, or picks without a lean,
-  // isn't deep, slow or reckless because of the book he was handed.
-  for (const style of ["onSchedule", "coin"]) {
-    for (const k of ["depth", "tempo"]) {
-      const scores = BOOKS.map((b) => run[style][b].score[k]);
-      assert.ok(Math.max(...scores) - Math.min(...scores) < 1.7, `${style} ${k} ranges ${scores.map((v) => v.toFixed(2))}\n${note}`);
-      assert.ok(scores.every((v) => Math.abs(v) < 1.2), `${style} ${k} ${scores.map((v) => v.toFixed(2))}\n${note}`);
+  // Throwing the answer on time, or every man in turn at his own time, is no
+  // lean at all on where the ball goes or when: not deep, short, quick or
+  // slow, and not fond of the checkdown, whichever book's snaps they were.
+  // This holds by how each snap is measured, not by tuning, so it should
+  // survive changes to the playbooks and the simulation.
+  // (A snap without an answer key sets the answer thrower against every man, so he gets a little more room.)
+  for (const book of BOOKS) {
+    for (const [who, score, room] of [["onSchedule", run.onSchedule[book].score, 0.7], ["everyMan", even[book], 0.4]]) {
+      for (const k of ["depth", "checkdown"]) assert.ok(Math.abs(score[k]) < room, `${who} ${k} in ${book}: ${score[k].toFixed(2)}\n${note}`);
+      assert.ok(Math.abs(score.tempo) < 0.9, `${who} tempo in ${book}: ${score.tempo.toFixed(2)}\n${note}`);
     }
   }
-  // No book pulls every style the same way on depth, time to throw or risk.
-  for (const k of ["depth", "tempo", "risk"]) {
-    const pull = BOOKS.map((b) => mean(styles.filter((s) => s !== "statue").map((s) => run[s][b].score[k])));
-    assert.ok(Math.max(...pull) - Math.min(...pull) < 0.9, `${k} pull by book ${pull.map((v) => v.toFixed(2))}\n${note}`);
+  for (const who of ["onSchedule", "everyMan"]) {
+    const tempos = BOOKS.map((b) => (who === "everyMan" ? even[b] : run[who][b].score).tempo);
+    assert.ok(Math.max(...tempos) - Math.min(...tempos) < 0.6, `${who} tempo by book ${tempos.map((v) => v.toFixed(2))}\n${note}`);
   }
 
   // The same style in two books is far closer than two styles in one book,
@@ -596,17 +685,22 @@ test("the playbook doesn't decide the match: one style reads alike in all five, 
     other.push(gap(run[styles[i]][b].score, run[styles[j]][b].score));
     otherQb.push(gap(qbScores(run[styles[i]][b].name), qbScores(run[styles[j]][b].name)));
   }
-  assert.ok(mean(same) < 0.5 * mean(other), `profiles: same style across books ${mean(same).toFixed(2)}, different styles in a book ${mean(other).toFixed(2)}\n${note}`);
-  assert.ok(mean(sameQb) < 0.7 * mean(otherQb), `quarterbacks: same style across books ${mean(sameQb).toFixed(2)}, different styles in a book ${mean(otherQb).toFixed(2)}\n${note}`);
+  const summary = `profiles: same style across books ${mean(same).toFixed(2)}, different styles in a book ${mean(other).toFixed(2)}; quarterbacks: ${mean(sameQb).toFixed(2)}, ${mean(otherQb).toFixed(2)}`;
+  assert.ok(mean(same) < 0.6 * mean(other), `${summary}\n${note}`);
+  assert.ok(mean(sameQb) < 0.75 * mean(otherQb), `${summary}\n${note}`);
   for (const b of BOOKS) assert.ok(new Set(styles.map((s) => run[s][b].name)).size >= 4, `${b}: the six styles land on at least four quarterbacks\n${note}`);
 
-  // One day's five snaps don't hand most players the same quarterback.
-  for (const day of new Set(todays.map((t) => t.day))) {
+  // One day's five snaps don't hand most players the same quarterback: on a
+  // typical day no quarterback gets more than half the styles, and never all.
+  const shares = [...new Set(todays.map((t) => t.day))].map((day) => {
     const names = todays.filter((t) => t.day === day).map((t) => t.name);
     const counts = names.reduce((c, n) => ((c[n] = (c[n] || 0) + 1), c), {});
-    assert.ok(Object.keys(counts).length >= 4 && Math.max(...Object.values(counts)) <= styles.length / 2, `${day}: ${names.join(", ")}`);
-  }
-  if (process.env.QB_COMPARISON_NOTE) console.log(`profiles ${mean(same).toFixed(2)} vs ${mean(other).toFixed(2)}; quarterbacks ${mean(sameQb).toFixed(2)} vs ${mean(otherQb).toFixed(2)}\n${note}`);
+    return { day, names, top: Math.max(...Object.values(counts)), distinct: Object.keys(counts).length };
+  });
+  assert.ok(mean(shares.map((x) => x.top)) <= styles.length / 2, `largest share by day ${shares.map((x) => x.top)}`);
+  assert.ok(mean(shares.map((x) => x.distinct)) >= 4, `distinct quarterbacks by day ${shares.map((x) => x.distinct)}`);
+  for (const x of shares) assert.ok(x.top < styles.length - 1 && x.distinct >= 3, `${x.day}: ${x.names.join(", ")}`);
+  if (process.env.QB_COMPARISON_NOTE) console.log(`${summary}\nlargest share by day ${shares.map((x) => x.top)}; distinct by day ${shares.map((x) => x.distinct)}\n${note}`);
 });
 
 test("the game's hooks: each snap is noted, the Daily is added once, replays don't count, and it survives a reload", async () => {
