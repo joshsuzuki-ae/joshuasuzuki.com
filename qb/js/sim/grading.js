@@ -1,6 +1,7 @@
 import { CONCEPTS } from "./offense.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { clamp } from "./geom.js";
+import { successYards } from "./field.js";
 
 
 // Grade a finished snap out of 200: outcome 100, decision 50, timing 30,
@@ -224,7 +225,11 @@ export function gradeSnap(state) {
     const y = r.yards;
     let o = clamp(30 + y * 3, 5, 90);
     const conv = y >= state.togo;
+    // Short of the sticks on first or second down, a gain that keeps the
+    // offense on schedule is a good play too.
+    const onSchedule = !conv && state.down <= 2 && y >= successYards(state);
     if (conv) o = clamp(o + 25, 0, 100);
+    else if (onSchedule) o = clamp(o + 15, 0, 100);
     if (r.td) o = 100;
     if (!conv && state.down >= 3) {
       o = Math.min(o, 25);
@@ -234,11 +239,12 @@ export function gradeSnap(state) {
     const total = parts.outcome + parts.decision + parts.timing + parts.placement + parts.presnap;
     const air = state.catchPoint ? state.catchPoint.y - state.los : 0;
     if (parts.placement >= 16 && parts.timing >= 26 && parts.decision >= 40 && (conv || r.td) && air >= 10) label = "Dime";
-    else if (parts.placement >= 16 && parts.timing >= 26 && parts.decision >= 40 && (conv || r.td)) label = "Laser";
+    else if (parts.placement >= 16 && parts.timing >= 26 && parts.decision >= 40 && (conv || r.td || onSchedule)) label = "Laser";
     else if (parts.placement >= 11) label = "Catchable";
     else label = "Contested";
     if (r.td) notes.unshift("Touchdown!");
     else if (conv) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
+    else if (onSchedule) notes.unshift(`On schedule: +${y.toFixed(0)} on ${state.down === 1 ? "1st" : "2nd"} and ${Math.round(state.togo)}.`);
     else notes.unshift(`Gain of ${y.toFixed(0)}.`);
     return finish(total, label, notes, parts, best, state);
   }

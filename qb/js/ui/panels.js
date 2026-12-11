@@ -205,7 +205,7 @@ function everyThrowTable(g, state) {
   return h(
     "table",
     { class: "every" },
-    h("thead", {}, h("tr", {}, ["", "Catch", "1st", "20+", "Pick", "When", ""].map((t) => h("th", { text: t })))),
+    h("thead", {}, h("tr", {}, ["", "Catch", "Success", "20+", "Pick", "When", ""].map((t) => h("th", { text: t })))),
     h(
       "tbody",
       {},
@@ -215,7 +215,8 @@ function everyThrowTable(g, state) {
           {},
           h("td", {}, h("b", { text: r.label }), " ", h("small", { text: r.route })),
           h("td", { text: pct(r.comp) }),
-          h("td", { text: pct(r.conv) }),
+          // Kept the offense on schedule (oracle.js): the first down itself on third and fourth.
+          h("td", { text: pct(r.succ ?? r.conv) }),
           h("td", { text: pct(r.big) }),
           h("td", { text: pct(r.int) }),
           h("td", { text: `${r.idealT.toFixed(1)}s` }),

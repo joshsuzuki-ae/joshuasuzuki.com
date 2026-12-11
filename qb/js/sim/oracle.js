@@ -1,3 +1,4 @@
+import { successYards } from "./field.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook } from "./engine.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
@@ -67,6 +68,14 @@ function sackTime(setup, snapAt, horizon) {
   return s.phase === "dead" ? s.t : Infinity;
 }
 
+// A read's value is what the throw does for the series. A successful play
+// (40% of the distance on first down, 60% on second, all of it on third and
+// fourth) is worth 0.7 of a conversion and the conversion the rest, so on
+// third and fourth down, where they're the same, the value is the
+// conversion rate as before; on early downs a throw that stays on schedule
+// counts even short of the sticks. Big plays, yards and picks count as before.
+const SUCCESS_WEIGHT = 0.7;
+
 export function analyzeSnap(setup, opts = {}) {
   const variants = opts.variants ?? 5;
   // 1. Scan: no throw, eyes on read 1, record openness over time.
@@ -121,6 +130,7 @@ export function analyzeSnap(setup, opts = {}) {
   for (const rd of reads) {
     let comp = 0;
     let conv = 0;
+    let succ = 0;
     let big = 0;
     let ints = 0;
     let yards = 0;
@@ -144,6 +154,7 @@ export function analyzeSnap(setup, opts = {}) {
         comp++;
         yards += res.yards;
         if (res.yards >= setup.togo || res.td) conv++;
+        if (res.yards >= successYards(setup) || res.td) succ++;
         if (res.yards >= 20) big++;
       } else if (res.kind === "int") ints++;
     }
@@ -151,10 +162,11 @@ export function analyzeSnap(setup, opts = {}) {
     rd.type = type;
     rd.comp = comp / n;
     rd.conv = conv / n;
+    rd.succ = succ / n;
     rd.big = big / n;
     rd.int = ints / n;
     rd.ypa = yards / n;
-    rd.value = rd.conv + 0.3 * rd.big + 0.02 * rd.ypa - 2.5 * rd.int;
+    rd.value = SUCCESS_WEIGHT * rd.succ + (1 - SUCCESS_WEIGHT) * rd.conv + 0.3 * rd.big + 0.02 * rd.ypa - 2.5 * rd.int;
   }
   reads.sort((a, b) => b.value - a.value);
   // setup.noPickOnRightRead: the answer is never a read that was picked in

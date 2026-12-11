@@ -42,3 +42,10 @@ export function distanceLabel(togo, los) {
   if (togo < 1) return "inches";
   return String(Math.round(togo));
 }
+
+// A successful play: 40% of the distance on first down, 60% on second, all
+// of it on third and fourth. It keeps the offense on schedule.
+const SUCCESS_SHARE = { 1: 0.4, 2: 0.6 };
+export function successYards({ down, togo }) {
+  return togo * (SUCCESS_SHARE[down] ?? 1);
+}
