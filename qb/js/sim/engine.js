@@ -7,7 +7,7 @@ import { FORMATIONS, CONCEPTS, DROPS, alignFormation, conceptRoutes, dropFor, bu
 import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, choosePersonnel } from "./defense.js";
 import { coverageStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection } from "./rush.js";
-import { launch, ballStep, inFlightContest, resolveCatch } from "./ball.js";
+import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -952,14 +952,20 @@ export function leadPoint(state, r, typeKey) {
   const settled = r.status === "settled";
   for (let i = 0; i < 4; i++) {
     const d = Math.hypot(px - qb.x, py - qb.y);
-    const vh = typeKey === "bullet" ? 23 * clamp(1.05 - d / 220, 0.82, 1.05) : typeKey === "touch" ? 17 : 13;
-    const T = d / vh;
+    const T = d / throwSpeed(typeKey, d, state.knobs.arm);
     const fut = predictRoute(r, T, state);
     px = fut.x;
     py = fut.y;
     if (settled) break;
   }
-  return { x: px, y: py };
+  // No farther than he can throw it, and in bounds at the back of the end zone.
+  const reach = MAX_AIR * state.knobs.arm;
+  const d = Math.hypot(px - qb.x, py - qb.y);
+  if (d > reach) {
+    px = qb.x + ((px - qb.x) * reach) / d;
+    py = qb.y + ((py - qb.y) * reach) / d;
+  }
+  return { x: px, y: Math.min(py, END_LINE_OPP - 1) };
 }
 
 // Predict a route runner's position `T` seconds ahead along his path.

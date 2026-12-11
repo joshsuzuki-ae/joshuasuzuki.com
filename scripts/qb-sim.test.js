@@ -122,6 +122,34 @@ test("a lob arcs higher and hangs longer than a bullet", async () => {
   assert.ok(Math.abs(m.ball.ballHeightAt(fakeBall, bullet.T) - bullet.catchZ) < 1e-6);
 });
 
+test("a late lob to a go route is led where he'll be, within the QB's arm", async () => {
+  const m = await load();
+  const ballMod = await sim("ball.js");
+  let checked = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const s = m.engine.createSnap(setup(m, { seed, concept: "verts", kill: "stick", auto: true }));
+    m.engine.command(s, { type: "hut" });
+    for (let i = 0; i < 400 && s.phase === "presnap"; i++) m.engine.step(s);
+    const go = s.receivers.find((r) => r.route && r.route.key === "go");
+    if (!go) continue;
+    for (const at of [1.5, 2.5, 3.5]) {
+      while (s.phase === "live" && s.t < at) m.engine.step(s);
+      if (s.phase !== "live") break;
+      const lead = m.engine.leadPoint(s, go, "lob");
+      const air = Math.hypot(lead.x - s.qb.x, lead.y - s.qb.y);
+      assert.ok(air <= ballMod.MAX_AIR + 1e-6, `seed ${seed} at ${at}s: ${air.toFixed(0)} yards in the air`);
+      assert.ok(lead.y - s.los < 56, `seed ${seed} at ${at}s: led ${(lead.y - s.los).toFixed(0)} yards downfield`);
+      assert.ok(lead.y < 110);
+      // The ball's flight and the lead agree: he's there when it comes down.
+      const T = ballMod.solveArc(s.qb, lead, "lob", s.knobs.arm).T;
+      const there = m.engine.predictRoute(go, T, s);
+      if (air < ballMod.MAX_AIR - 1) assert.ok(Math.hypot(there.x - lead.x, there.y - lead.y) < 2.5, `seed ${seed} at ${at}s: ${there.y.toFixed(1)} vs ${lead.y.toFixed(1)}`);
+      checked++;
+    }
+  }
+  assert.ok(checked >= 6, `checked ${checked}`);
+});
+
 test("a throwaway is just an incompletion, pressure or not", async () => {
   const m = await load();
   for (const blockers of [false, true]) {

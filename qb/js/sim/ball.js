@@ -8,14 +8,24 @@ export const THROW_TYPES = {
 };
 
 const RELEASE_Z = 2.05;
+// The farthest he throws it in the air, in yards, at full arm.
+export const MAX_AIR = 62;
+
+// Horizontal speed for a throw of `dist` yards. Long bullets lose some
+// flatness (nobody throws 50 yards on a line); deep lobs and touch throws go
+// out harder, or a lob over a go route could never catch the receiver.
+export function throwSpeed(typeKey, dist, armScale = 1) {
+  const type = THROW_TYPES[typeKey] || THROW_TYPES.bullet;
+  const k = typeKey === "bullet" ? clamp(1.05 - dist / 220, 0.82, 1.05) : typeKey === "lob" ? clamp(0.9 + dist / 150, 1, 1.25) : typeKey === "touch" ? clamp(0.9 + dist / 150, 1, 1.2) : 1;
+  return type.vh * armScale * k;
+}
 
 // Solve the arc for a throw from `from` to `to` at a throw type, returning
 // flight time, initial vertical speed and apex height.
 export function solveArc(from, to, typeKey, armScale = 1) {
   const type = THROW_TYPES[typeKey] || THROW_TYPES.bullet;
   const dist = Math.hypot(to.x - from.x, to.y - from.y);
-  // Long bullets lose some flatness; nobody throws 50 yards on a line.
-  const vh = type.vh * armScale * (typeKey === "bullet" ? clamp(1.05 - dist / 220, 0.82, 1.05) : 1);
+  const vh = throwSpeed(typeKey, dist, armScale);
   const T = Math.max(0.18, dist / vh);
   const vz0 = (type.catchZ - RELEASE_Z + 0.5 * GRAVITY * T * T) / T;
   const apex = vz0 > 0 ? RELEASE_Z + (vz0 * vz0) / (2 * GRAVITY) : RELEASE_Z;
