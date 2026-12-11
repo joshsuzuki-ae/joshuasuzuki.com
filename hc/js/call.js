@@ -183,6 +183,8 @@ export function normalizeCall(call) {
     play = inst.plays.find((p) => !playAllowed(p, c.formation));
     c.play = play.id;
   }
+  // A play named for its motion carries it: the motion is part of the play.
+  if (play.motion && motionAllowed(c.formation, play.motion)) c.motion = play.motion;
   if (!MOTIONS[c.motion] || !motionAllowed(c.formation, c.motion)) c.motion = "none";
   if (!PROTECTIONS[c.protection] || (isDropback(play) && !protectionAllowed(c, c.protection))) c.protection = "weak";
   const tags = tagOptions(c);

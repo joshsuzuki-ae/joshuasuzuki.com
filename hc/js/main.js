@@ -228,7 +228,9 @@ function columnOptions(col) {
     case "motion":
       return MOTION_ORDER.filter((mo) => motionAllowed(call.formation, mo)).map((mo) => {
         const who = motionWho({ ...call, motion: mo });
-        return { id: mo, text: who ? `${who.label} ${MOTION_WORD[mo]}` : "None", blurb: MOTIONS[mo].blurb, on: call.motion === mo };
+        // A play named for its motion comes with it.
+        const built = !!play.motion && call.motion === play.motion;
+        return { id: mo, text: who ? `${who.label} ${MOTION_WORD[mo]}` : "None", blurb: built && mo === play.motion ? `Built into ${play.name}. ${MOTIONS[mo].blurb}` : MOTIONS[mo].blurb, on: call.motion === mo, disabled: built && mo !== play.motion };
       });
     case "protection":
       if (!isDropback(play)) return [{ id: call.protection, text: isRun(play) ? "Run blocking" : "Built into the play", on: true, disabled: true }];
