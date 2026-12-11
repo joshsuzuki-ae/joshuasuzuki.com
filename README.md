@@ -59,3 +59,4 @@ protection.
 - `/fantasy/football/`: Redraft football trade calculator
 - `/sunset/`: Afterglow sunset quality forecast
 - `/qb/`: QB1, a daily quarterback game (hear the call, read the defense, throw on time)
+- `/hc/`: HC1, a head-coach play-calling prototype on QB1's simulation (call from a play sheet; not linked from the site)
