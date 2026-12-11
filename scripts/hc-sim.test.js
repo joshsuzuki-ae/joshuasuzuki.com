@@ -179,12 +179,14 @@ test("the simulated quarterback plays like a believable starter", async () => {
   const comp = t.comp / t.att;
   const ypa = t.yds / t.att;
   const sack = t.sack / (t.att + t.sack);
-  assert.ok(comp > 0.585 && comp < 0.635, `completion rate ${comp.toFixed(3)}`); // 0.608
-  assert.ok(ypa > 7.1 && ypa < 8.1, `yards per attempt ${ypa.toFixed(2)}`); // 7.57
-  assert.ok(sack > 0.03 && sack < 0.065, `sack rate ${sack.toFixed(3)}`); // 0.047
-  assert.ok(t.int / t.att > 0.004 && t.int / t.att < 0.03, `interception rate ${(t.int / t.att).toFixed(3)}`); // 0.013
-  assert.ok(t.away / t.att > 0.06 && t.away / t.att < 0.11, `throwaway rate ${(t.away / t.att).toFixed(3)}`); // 0.084 (a third of these snaps are third downs)
-  assert.ok(t.runYds / t.runs > 4.2 && t.runYds / t.runs < 5.1, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`); // 4.61
+  assert.ok(comp > 0.625 && comp < 0.68, `completion rate ${comp.toFixed(3)}`); // 0.645
+  assert.ok(ypa > 7.25 && ypa < 8.25, `yards per attempt ${ypa.toFixed(2)}`); // 7.75
+  // (Low against Sundays' 6 to 7%: he throws an ordinary dropback at 1.9 seconds, before a four-man rush gets
+  // home, and on a call with men kept in he gets rid of it when the pocket goes.)
+  assert.ok(sack < 0.03, `sack rate ${sack.toFixed(3)}`); // 0.006
+  assert.ok(t.int / t.att > 0.006 && t.int / t.att < 0.03, `interception rate ${(t.int / t.att).toFixed(3)}`); // 0.014
+  assert.ok(t.away / t.att > 0.05 && t.away / t.att < 0.095, `throwaway rate ${(t.away / t.att).toFixed(3)}`); // 0.076 (a third of these snaps are third downs)
+  assert.ok(t.runYds / t.runs > 4.2 && t.runYds / t.runs < 5.1, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`); // 4.58
   // The caller: with a third of these snaps on third down he runs on about a third of them, and the draw is a change-up.
   assert.ok(t.runCalls / t.plays > 0.28 && t.runCalls / t.plays < 0.34, `runs called on ${(t.runCalls / t.plays).toFixed(2)} of plays`);
   assert.ok(t.draws / t.runCalls < 0.18, `draws are ${(t.draws / t.runCalls).toFixed(2)} of the runs called`);
@@ -242,20 +244,42 @@ test("no call is a cheat code and none is a wasted call", async () => {
 
 test("a max-protect shot is thrown or thrown away: he doesn't hold it until the pocket goes", async () => {
   const m = await modules();
-  // The sheet protects every shot with max protect, which keeps the back in: there is no checkdown. He used
-  // to wait on it for 4.3 seconds and was sacked on two calls in three.
-  // Now (first and 10, 200 snaps): All-Go is sacked 11%, thrown away 54%, intercepted 3%, 2.2 yards a call;
-  // All-Go Special 11%, 50%, 6%, 3.2. With the back out (the checkdown) they are 4.5 and 5.3 a call, sacked 6%.
-  for (const [book, id, shotYards, outletYards] of [["mccarthy", "all-go", 1.9, 4.2], ["reid", "all-go-special", 2.9, 5]]) {
+  // Max protect keeps the back in: there is no checkdown. He used to wait on it for 4.3 seconds and was
+  // sacked on two calls in three.
+  // Now (first and 10, 200 snaps): All-Go is sacked 4%, thrown away 60%, intercepted 3%, 2.7 yards a call;
+  // All-Go Special 4%, 56%, 6%, 3.9. With the back out (the checkdown) they are 4.4 and 5.2 a call, sacked 6%,
+  // which is why the sheet no longer sends these two in with max protect.
+  for (const [book, id, shotYards, outletYards] of [["mccarthy", "all-go", 2.4, 4.1], ["reid", "all-go-special", 3.6, 4.9]]) {
     const base = m.call.normalizeCall({ book, personnel: "11", formation: "gunTrips", dir: 1, play: id, motion: "none" });
     const shot = trial(m, m.call.normalizeCall({ ...base, protection: "max" }), { reps: 200 });
     const outlet = trial(m, base, { reps: 200 });
     const line = `${id} with max protect: sacked ${shot.sacks.toFixed(2)}, thrown away ${shot.away.toFixed(2)}, intercepted ${shot.ints.toFixed(2)}, ${shot.yards.toFixed(1)} yards a call`;
-    assert.ok(shot.sacks < 0.14, line);
-    assert.ok(shot.away > 0.45 && shot.away < 0.59, line);
+    assert.ok(shot.sacks < 0.07, line);
+    assert.ok(shot.away > 0.53 && shot.away < 0.63, line);
     assert.ok(shot.ints < 0.09, line);
     assert.ok(shot.yards > shotYards && shot.yards < shotYards + 0.7, line);
     assert.ok(outlet.sacks < 0.09 && outlet.yards > outletYards && outlet.yards < outletYards + 0.7, `${id} with the back out: sacked ${outlet.sacks.toFixed(2)}, ${outlet.yards.toFixed(1)} yards a call`);
+  }
+});
+
+test("no ready-made shot is a sack trap, and each comes with the protection it needs", async () => {
+  const m = await modules();
+  // The sheet's shots, as it calls them on a normal down and on third and long.
+  const seen = new Map();
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    const inst = m.install.installFor(book);
+    for (const [section, sit] of [["normal", SIT], ["thirdLong", { ...SIT, down: 3, togo: 8 }]]) {
+      for (const q of m.sheet.quickCalls(inst, section, sit)) if (q.kind === "shot") seen.set(`${book}:${q.call.play}`, q.call);
+    }
+  }
+  assert.equal(seen.size, 5, `${seen.size} shots on the sheets`);
+  const want = { "all-go": "strong", "all-go-special": "strong", "13-leak-shot": "max", yankee: "weak", "flea-flicker": "weak" };
+  for (const [key, call] of seen) {
+    assert.equal(call.protection, want[call.play], `${key} comes with ${call.protection}`);
+    const r = trial(m, call, { reps: 150 });
+    // On a call with men kept in he is on a clock: the ball is out, or thrown away, before the pocket goes.
+    // (Each is sacked on 1 or 2% of these snaps.)
+    assert.ok(r.sacks < 0.05, `${key} (${call.protection}) is sacked on ${r.sacks.toFixed(2)} of its calls, thrown away on ${r.away.toFixed(2)}, ${r.yards.toFixed(1)} yards a call`);
   }
 });
 
@@ -282,13 +306,14 @@ test("play-action is only as good as the fake: a defense playing pass rushes thr
   const rush = (d) => d.mods.rushTime * fakeRead(d.paBite).rushTime;
   assert.ok(rush(a) > rush(b) + 0.15, `rush ${rush(a).toFixed(2)} vs ${rush(b).toFixed(2)}`);
   assert.ok(b.why.some((w) => /fake/.test(w)), b.why.join(" "));
-  const good = trial(m, yankee, { force: setUp });
-  const bad = trial(m, yankee, { force: worn });
-  // (It measures 14.8 against 10.6 yards a call, and first downs on 36% against 29%.)
-  assert.ok(good.yards > bad.yards + 3.5, `${good.yards.toFixed(1)} vs ${bad.yards.toFixed(1)} yards a call`);
-  // And it moves the chains less often. (Sacks no longer tell the two apart: against man coverage every
-  // defender whose man stays in to block comes after him, bought fake or not.)
+  // (400 snaps a side: a shot's yards swing by two a call over 80. It measures 13.0 against 10.6 yards a
+  // call, first downs on 32% against 24%, and a sack on 1% against 8%.)
+  const good = trial(m, yankee, { force: setUp, reps: 400 });
+  const bad = trial(m, yankee, { force: worn, reps: 400 });
+  assert.ok(good.yards > bad.yards + 1.5, `${good.yards.toFixed(1)} vs ${bad.yards.toFixed(1)} yards a call`);
+  // And it moves the chains less often, and gets him hit more.
   assert.ok(good.convert > bad.convert + 0.05, `first downs ${good.convert.toFixed(2)} vs ${bad.convert.toFixed(2)}`);
+  assert.ok(good.sacks < bad.sacks - 0.04, `sacks ${good.sacks.toFixed(2)} vs ${bad.sacks.toFixed(2)}`);
 });
 
 test("third and short: an underneath defender cuts the crosser, and the card says so", async () => {

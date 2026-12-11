@@ -32,7 +32,9 @@ const LATE_DEEP = 0.5; // how much more open a late deep ball has to look
 const GIVE_UP = 1.8; // seconds past his last hitch before he throws it away
 const UNDER = 0.4; // how much more open a man looks on a throw of 4 yards or less when only his separation is tight (none by 8 yards)
 const SHOT_SHARE = 0.5; // on a max-protect shot, the share of the deep-ball premium a window still has to clear
-const SHOT_HOLD = 0.8; // seconds past his last hitch he holds a max-protect shot before throwing it away: nobody is coming open late, and the protection won't last
+const ON_TIME = 0.2; // seconds past his last hitch from which, on a call with men kept in or everyone out, he gets rid of it when he feels the pocket going
+const CLOCK_TTC = 0.55; // seconds from a free rusher reaching him at which, on such a call, he calls the pocket gone
+const CLOCK_AWAY = 0.5; // on such a call, how often he throws it away when the rush gets home after his last hitch
 const HOLD = 4.3; // seconds after the snap he won't hold it past, whatever the drop (a long fake leaves less time after it)
 const AWAY = 0.02; // base chance he throws it away instead of taking the sack
 const BLIND = 0.8; // how often he misses the defender sitting in the lane
@@ -55,7 +57,7 @@ const SCREEN_BAR = 0.1; // a screen is thrown unless the window looks this bad (
 const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 
 export function createQb(rng, profile = QB_PROFILE) {
-  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), hot: null, rpo: null, bail: null, threw: null, log: [] };
+  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), ready: new Map(), spent: new Set(), hot: null, rpo: null, bail: null, threw: null, log: [] };
 }
 
 function note(ai, state, kind, extra = {}) {
@@ -151,6 +153,13 @@ function look(ai, state, r, { glance = false } = {}) {
 // come back to, so the shot is what he is there to take.
 function shotCall(state) {
   return state.setup.protection === "max";
+}
+
+// A call that leaves him no time to wait: the coach kept a back or a tight end in to block (max protect, or
+// a play-action protection), so fewer men are out and nobody is coming open late; or sent all five out
+// (scat), so nobody picks up a sixth rusher.
+function thinCall(state) {
+  return state.setup.protection === "scat" || state.offense.some((p) => p.routeKey === "block" && p.pos !== "OL");
 }
 
 // The bar a window has to clear for him to throw it.
@@ -349,28 +358,46 @@ export function qbStep(ai, state) {
     }
   }
   if (pressure === "hurried" || out) {
-    if (!ai.bail) ai.bail = { away: ai.rng.chance(AWAY + 0.35 * p.poise), force: ai.rng.chance(0.2 + 0.4 * p.aggression) };
+    if (!ai.bail) ai.bail = { away: ai.rng.chance(AWAY + 0.35 * p.poise), force: ai.rng.chance(0.2 + 0.4 * p.aggression), clock: ai.rng.chance(CLOCK_AWAY) };
     let best = null;
     let dump = null;
+    // Whether every man out has had his look.
+    let looked = true;
     for (const rd of reads) {
       const r = byId[rd.id];
-      if (!r || r.status === "blocking" || !onTime(state, r)) continue;
+      if (!r || r.status === "blocking") continue;
+      if (!onTime(state, r)) {
+        looked = false;
+        continue;
+      }
+      // (When each man first came on time out here: his own clock, apart from the progression's.)
+      if (!ai.ready.has(r.id)) ai.ready.set(r.id, state.t);
       const view = look(ai, state, r, { glance: r.id !== eyeId });
       // A late heave downfield has to be wide open; underneath he'll take less.
       const worth = isTrick(state) ? view.open : view.open - LATE_DEEP * (shotCall(state) ? SHOT_SHARE : 1) * clamp((view.depth - 10) / (DEEP - 10), 0, 1);
       // With time, the checkdown waits its turn: it is always the most open man, and the last one he wants.
       if (pressure !== "hurried" && r.route && r.route.check) dump = { ...view, worth };
       else if (!best || worth > best.worth) best = { ...view, worth };
+      if (state.t - Math.min(ai.ready.get(r.id), ai.since.get(r.id) ?? Infinity) < LOOK_TIME) looked = false;
     }
     // The longer he holds it, the tighter the window he'll try.
     const held = clamp((state.t - state.lastBeat - 0.5) / 1.2, 0, 1);
-    const floor = screen ? SCREEN_BAR : pressure === "hurried" ? (ai.bail.force ? FORCE_BAR : HURRIED_BAR) : LATE_FLOOR - 0.2 * held * (0.5 + p.aggression);
+    // On a call with men kept in, or everyone out, nobody is coming open late: once his reads have had
+    // their look, he plays the pocket starting to go as the rush being on him. (While it holds, on a fake
+    // the defense bought, he keeps looking.)
+    const onTheClock = thinCall(state) && !isTrick(state) && looked && state.t > state.lastBeat + ON_TIME && pressure !== "hurried" && state.pressure.ttc < CLOCK_TTC;
+    const rushed = pressure === "hurried" || onTheClock;
+    const floor = screen ? SCREEN_BAR : rushed ? (ai.bail.force ? FORCE_BAR : HURRIED_BAR) : LATE_FLOOR - 0.2 * held * (0.5 + p.aggression);
     if (!best || best.worth < floor) best = dump;
-    if (best && best.worth >= floor) return void throwIt(ai, state, best, pressure === "hurried" ? "underPressure" : "late");
+    if (best && best.worth >= floor) return void throwIt(ai, state, best, rushed ? "underPressure" : "late");
     // A screen that's covered goes in the dirt: he was never going to hold it.
     if (screen && (pressure === "hurried" || state.t > state.beats[0] + 1.2)) return void throwAway(ai, state, "screenCovered");
+    // On the clock with nobody to take, underneath or downfield: he throws it away.
+    if (onTheClock) return void throwAway(ai, state, "nothingThere");
     // Nothing there: with the rush on him he gets rid of it if he has the
     // poise; with time he gives it a little longer first.
-    if (pressure === "hurried" ? ai.bail.away : state.t > (shotCall(state) ? state.lastBeat + SHOT_HOLD : Math.min(state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP), Math.max(HOLD, state.lastBeat + 0.6)))) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
+    // (On such a call, a trick play included, with the rush on him past his last hitch he knows nobody else
+    // is coming open: half the time he gets rid of it whatever his poise.)
+    if (pressure === "hurried" ? ai.bail.away || (ai.bail.clock && thinCall(state) && state.t > state.lastBeat) : state.t > Math.min(state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP), Math.max(HOLD, state.lastBeat + 0.6))) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
   }
 }
