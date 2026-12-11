@@ -45,6 +45,10 @@ import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFl
 // Daily's prebuilt keys are the plain game's). `clock` replaces the real
 // clock and timers for a game that steps frames itself.
 
+// A tape frame per player: x, y, facing, vx, vy, how long he's still on the
+// ground (p.down), and the man a screen blocker is on (an index, or -1).
+const FRAME_SLOTS = 7;
+
 // The phases a recorded step can be in (the tape starts at the snap).
 const TAPE_PHASES = ["live", "air", "yac", "dead"];
 
@@ -179,6 +183,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.frames = [];
     app.replay = null;
     app.runFilm = null;
+    app.afterFilm = null;
     app.eventsSeen = 0;
     app.paused = false;
     app.lastEntry = null;
@@ -249,13 +254,19 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (entry.firstDown) events.emit(EV.FIRST_DOWN, { los: app.scenario.los, phase: "dead" });
     ui.cheer(res.td ? 1 : entry.result.kind === "complete" && entry.result.yards > 15 ? 0.6 : 0.1);
     const big = res.td ? "Touchdown" : g.label === "Dime" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
-    if (big) ui.banner(big, g.label === "Pick" || /Sack/.test(g.label) ? "bad" : "good");
-    if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
-    ui.lowerThird(entry);
+    const show = () => {
+      if (big) ui.banner(big, g.label === "Pick" || /Sack/.test(g.label) ? "bad" : "good");
+      if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
+      ui.lowerThird(entry);
+    };
     if (app.game.mode === "daily") saveDaily();
     // A handoff's run is played out from its settled result (run-film.js),
     // for the picture and the tape; it changes nothing that was recorded.
-    if (rk === "run" && app.state.run) app.runFilm = createRunFilm(app.state);
+    // Its result is shown when the run has been seen (or skipped).
+    if (rk === "run" && app.state.run) {
+      app.runFilm = createRunFilm(app.state);
+      app.afterFilm = show;
+    } else show();
     ui.dots();
     ui.refresh();
   }
@@ -582,12 +593,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function tick(dtReal, now) {
     const s = app.state;
     if (app.runFilm && !app.replay) {
-      const done = app.runFilm.step(dtReal);
-      recordFrame();
-      app.lastPhase = s.phase;
-      if (done) {
-        app.runFilm = null;
-        ui.refresh();
+      // Stepped like the sim, at DT on the same accumulator, so the tape
+      // records the same frames whatever the display's frame rate.
+      acc += dtReal;
+      while (app.runFilm && acc >= DT) {
+        acc -= DT;
+        filmStep();
       }
       return acc;
     }
@@ -620,19 +631,47 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
 
   // ------------------------------------------------------------ the tape
 
+  function filmStep() {
+    const done = app.runFilm.step(DT);
+    recordFrame();
+    app.lastPhase = app.state.phase;
+    if (done) endFilm();
+  }
+  function endFilm() {
+    app.runFilm = null;
+    acc = 0;
+    const show = app.afterFilm;
+    app.afterFilm = null;
+    if (show) show();
+    ui.refresh();
+  }
+  // The player skipped the run: it's played to its end at once (and taped).
+  function skipFilm() {
+    if (!app.runFilm || app.replay) return false;
+    for (let i = 0; i < 60 * 15 && app.runFilm; i++) filmStep();
+    if (app.runFilm) endFilm();
+    return true;
+  }
   function recordFrame() {
     const s = app.state;
     const players = [...s.offense, ...s.defense];
-    const f = new Float32Array(players.length * 5 + 5);
+    const f = new Float32Array(players.length * FRAME_SLOTS + 5);
+    const index = new Map(players.map((p, i) => [p.id, i]));
     players.forEach((p, i) => {
-      f[i * 5] = p.x;
-      f[i * 5 + 1] = p.y;
-      f[i * 5 + 2] = p.facing;
-      f[i * 5 + 3] = p.vx;
-      f[i * 5 + 4] = p.vy;
+      const k = i * FRAME_SLOTS;
+      f[k] = p.x;
+      f[k + 1] = p.y;
+      f[k + 2] = p.facing;
+      f[k + 3] = p.vx;
+      f[k + 4] = p.vy;
+      f[k + 5] = p.down > 0 ? p.down : 0;
+      // A screen blocker's man at this step (-1: none).
+      const sb = p.screenBlock;
+      const on = sb && sb.engaged && s.byId[sb.engaged] && s.byId[sb.engaged].blockedUntil > s.t ? index.get(sb.engaged) : -1;
+      f[k + 6] = on ?? -1;
     });
     const b = s.ball;
-    const o = players.length * 5;
+    const o = players.length * FRAME_SLOTS;
     f[o] = b.x ?? 0;
     f[o + 1] = b.y ?? 0;
     f[o + 2] = b.z ?? 0;
@@ -645,13 +684,16 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const s = app.state;
     const players = [...s.offense, ...s.defense];
     players.forEach((p, i) => {
-      p.x = f[i * 5];
-      p.y = f[i * 5 + 1];
-      p.facing = f[i * 5 + 2];
-      p.vx = f[i * 5 + 3];
-      p.vy = f[i * 5 + 4];
+      const k = i * FRAME_SLOTS;
+      p.x = f[k];
+      p.y = f[k + 1];
+      p.facing = f[k + 2];
+      p.vx = f[k + 3];
+      p.vy = f[k + 4];
+      p.down = f[k + 5];
+      if (p.screenBlock) p.screenBlock.engaged = f[k + 6] >= 0 ? players[f[k + 6]].id : null;
     });
-    const o = players.length * 5;
+    const o = players.length * FRAME_SLOTS;
     s.ball.x = f[o];
     s.ball.y = f[o + 1];
     s.ball.z = f[o + 2];
@@ -755,6 +797,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     startCall,
     replayTheCall,
     skipAhead,
+    skipFilm,
     recallPick,
     wristPick,
     doSnap,

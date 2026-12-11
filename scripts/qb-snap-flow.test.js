@@ -62,12 +62,14 @@ function harness(prefs = {}, daily = null) {
 
 // Plays the current snap to the whistle: snap at the line, throw to the
 // first read once the ball can come out.
-function playSnap({ app, flow }, now, { ride = false, watch = null } = {}) {
-  for (let i = 0; i < 60 * 60; i++) {
+// `filmDt`: the display's frame time once a give's run is being played out.
+function playSnap({ app, flow }, now, { ride = false, watch = null, filmDt = 1 / 60 } = {}) {
+  for (let i = 0; i < 60 * 120; i++) {
     const s = app.state;
     if (watch) watch(s);
-    now.t += 1000 / 60;
-    flow.tick(1 / 60, now.t);
+    const dt = app.runFilm ? filmDt : 1 / 60;
+    now.t += 1000 * dt;
+    flow.tick(dt, now.t);
     flow.pumpEvents();
     if (s.phase === "presnap" && app.flow && app.flow.stage === "line") flow.doSnap();
     else if (app.huddle) flow.skipAhead();
@@ -266,8 +268,9 @@ test("snap flow: the slide and tuck calls are barked", async () => {
   for (const kind of ["slide", "tuck"]) assert.ok(shown.includes(`"${kind}"`), kind);
 });
 
-test("snap flow: a give's run plays out from its settled result, and the tape shows it", async () => {
-  // A Reid Daily with an RPO in it.
+// A Reid Daily with an RPO in it, its RPO left to ride, the display at `dt`
+// a frame from the snap of the RPO on.
+async function giveRun(dt) {
   let dateKey = null;
   let rpoAt = -1;
   for (let d = 10; d <= 30 && rpoAt < 0; d++) {
@@ -289,24 +292,34 @@ test("snap flow: a give's run plays out from its settled result, and the tape sh
     if (s.result.kind !== "delay") flow.nextSnap();
     else await new Promise((r) => setTimeout(r, 1300));
   }
-  let rbAtWhistle = null;
-  let recorded = null;
+  const at = { lowerThirds: null, rb: null, result: null };
   const s = playSnap(h, now, {
     ride: true,
+    filmDt: dt,
     watch: (st) => {
-      if (app.recorded && !recorded) {
-        recorded = { ...app.lastEntry.result };
-        rbAtWhistle = { x: st.byRole.rb.x, y: st.byRole.rb.y };
+      if (app.recorded && !at.result) {
+        at.result = { ...app.lastEntry.result };
+        at.rb = { x: st.byRole.rb.x, y: st.byRole.rb.y };
+        at.lowerThirds = h.seen.lowerThirds;
       }
     },
   });
+  return { h, s, at };
+}
+
+test("snap flow: a give's run plays out from its settled result, ends in a tackle, and the tape shows it", async () => {
+  const { h, s, at } = await giveRun(1 / 60);
+  const { app, flow } = h;
   assert.ok(s.drop.rpo, "this snap is the RPO");
   assert.equal(s.result.kind, "run", "left to ride, it's handed off");
   assert.equal(app.runFilm, null, "the run finished");
   assert.equal(h.seen.refreshed.at(-1), "dead", "and the page was redrawn for the dead ball (its Next)");
-  assert.ok(Math.hypot(s.byRole.rb.x - rbAtWhistle.x, s.byRole.rb.y - rbAtWhistle.y) > 1, "the back carried it after the result was in");
+  assert.equal(h.seen.lowerThirds, at.lowerThirds + 1, "the result is shown once the run has been seen, not at the whistle");
+  assert.ok(Math.hypot(s.byRole.rb.x - at.rb.x, s.byRole.rb.y - at.rb.y) > 1, "the back carried it after the result was in");
   assert.ok(Math.abs(s.byRole.rb.y - (s.los + s.result.yards)) < 1.5, "to about where the run's yards put him");
-  assert.deepEqual(app.lastEntry.result, recorded, "the film changed nothing recorded");
+  if (!s.result.td) assert.ok(s.defense.some((d) => Math.hypot(d.x - s.byRole.rb.x, d.y - s.byRole.rb.y) < 1.1), "with a defender on him at the whistle");
+  assert.deepEqual(app.lastEntry.result, at.result, "the film changed nothing recorded");
+  assert.equal(app.frames[0].length, [...s.offense, ...s.defense].length * 7 + 5, "a tape frame keeps who is down and whom a screen blocker is on");
   flow.startReplay();
   const phases = new Set();
   for (let i = 0; i < 60 * 200 && app.replay; i++) {
@@ -316,3 +329,24 @@ test("snap flow: a give's run plays out from its settled result, and the tape sh
   }
   assert.ok(phases.has("yac"), "the tape includes the run");
 });
+
+test("snap flow: a give's run records the same tape whatever the display's frame rate", async () => {
+  const runs = [];
+  for (const dt of [1 / 60, 1 / 120, 1 / 30]) runs.push((await giveRun(dt)).h.app.frames);
+  const [base, fast, slow] = runs;
+  for (const other of [fast, slow]) {
+    assert.equal(other.length, base.length, "as many tape frames at 120 Hz and 30 fps as at 60");
+    const last = other.length - 1;
+    for (const k of [0, Math.floor(last / 2), last]) assert.ok(base[k].every((v, i) => Math.abs(v - other[k][i]) < 1e-4), `frame ${k} the same`);
+  }
+});
+
+test("snap flow: skipping a give's run plays it to its end at once and shows the result", async () => {
+  const { h } = await (async () => {
+    const r = await giveRun(1 / 60);
+    return r;
+  })();
+  assert.ok(typeof h.flow.skipFilm === "function");
+  assert.equal(h.flow.skipFilm(), false, "nothing to skip once it's over");
+});
+

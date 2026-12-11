@@ -210,7 +210,7 @@ const flow = createSnapFlow({
     },
   },
 });
-const { currentBook, buildDaily, newGame, nextSnap, act, replayTheCall, skipAhead, doSnap, throwTo, startReplay } = flow;
+const { currentBook, buildDaily, newGame, nextSnap, act, replayTheCall, skipAhead, skipFilm, doSnap, throwTo, startReplay } = flow;
 app.recallPick = flow.recallPick;
 app.wristPick = flow.wristPick;
 
@@ -371,6 +371,8 @@ function refreshActions(changed) {
     tools.push(btn(s.audibled ? "Audibled" : "Audible", ["A"], (e) => openAudibles(e), s.audibled ? "on" : "", !!s.audibled));
     tools.push(btn("More", null, (e) => openMoreTools(e), "ghost"));
     out.push(h("div", { class: "tools" }, tools));
+  } else if (app.runFilm) {
+    out.push(btn("Skip the run", ["Space"], () => skipFilm(), "primary"));
   } else if (s.phase === "live" || s.phase === "air" || s.phase === "yac") {
     if (s.reads.length) out.push(receiverButtons(app, (id) => throwTo(id)));
     const extra = [];
@@ -697,6 +699,7 @@ window.addEventListener("keydown", (ev) => {
   if (code === "Slash" || ev.key === "?") return showHelp();
   if (code === "Escape") return app.menu ? closeMenu() : showMenu();
   if (ev.repeat) return;
+  if (app.runFilm) return code === "Space" ? skipFilm() : undefined;
   // An open popover takes number keys: 1 picks its first choice.
   if (app.menu) {
     const m = code.match(/^Digit([1-9])$/);

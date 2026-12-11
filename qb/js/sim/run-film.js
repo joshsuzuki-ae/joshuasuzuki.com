@@ -9,6 +9,22 @@ import { RUN_TYPES } from "./run-game.js";
 // tackle. It decides nothing: the yards are already settled, and nothing
 // here feeds back into them. It writes players' positions straight into the
 // snap, so a game steps it only for something to show.
+const TACKLE_REACH = 1; // yards: a defender this close at the whistle
+const HOLD_UP = 2.5; // seconds he can be held up at his spot waiting for one
+
+function nearestDefender(state, rb) {
+  let best = null;
+  let bd = Infinity;
+  for (const d of state.defense) {
+    const dd = Math.hypot(d.x - rb.x, d.y - rb.y);
+    if (dd < bd) {
+      bd = dd;
+      best = d;
+    }
+  }
+  return best ? best.id : null;
+}
+
 export function createRunFilm(state, run = state.run) {
   const rb = state.byRole.rb;
   if (!rb || !run) return null;
@@ -40,14 +56,15 @@ export function createRunFilm(state, run = state.run) {
     }
   }
   const line = state.offense.filter((p) => p.pos === "OL" || p.pos === "TE" || p.pos === "FB");
-  const film = { t: 0, idx: 0, done: false, tackler: tackler ? tackler.id : null };
+  const film = { t: 0, idx: 0, done: false, tackler: tackler ? tackler.id : null, arrivedT: null };
   film.step = (dt) => {
     if (film.done) return true;
     film.t += dt;
     state.t += dt;
     const wp = path[film.idx];
     const lastPt = film.idx === path.length - 1;
-    steer(rb, wp.x, wp.y, dt, { arrive: lastPt && !td, speedFrac: film.idx === 0 ? 0.8 : 0.95 });
+    if (film.arrivedT === null) steer(rb, wp.x, wp.y, dt, { arrive: lastPt && !td, speedFrac: film.idx === 0 ? 0.8 : 0.95 });
+    else brake(rb, dt);
     if (!lastPt && Math.hypot(wp.x - rb.x, wp.y - rb.y) < 0.9) film.idx += 1;
     for (const b of line) {
       if (b.id === rb.id) continue;
@@ -61,10 +78,11 @@ export function createRunFilm(state, run = state.run) {
     for (const d of state.defense) {
       d.faceTarget = null;
       if (d.pos === "DL" || d.pos === "EDGE") {
-        if (d.id === film.tackler) steer(d, rb.x, rb.y, dt, { speedFrac: 0.8, arrive: false });
+        if (d.id === film.tackler) steer(d, rb.x, rb.y, dt, { speedFrac: film.arrivedT === null ? 0.8 : 1, arrive: false });
         else steer(d, d.x + side * 0.6, los + 0.2, dt, { speedFrac: 0.3 });
       } else if (d.id === film.tackler) {
-        steer(d, endX, endY + (td ? 0 : 0.4), dt, { speedFrac: 0.95 });
+        if (film.arrivedT === null) steer(d, endX, endY + (td ? 0 : 0.4), dt, { speedFrac: 0.95 });
+        else steer(d, rb.x, rb.y, dt, { arrive: false });
       } else if (film.t > 0.35) {
         const far = Math.abs(d.x - state.ballX) > 12 || d.y - los > 10;
         steer(d, rb.x + rb.vx * 0.4, rb.y + rb.vy * 0.4 + 1, dt, { speedFrac: far ? 0.6 : 0.78, arrive: false });
@@ -78,7 +96,14 @@ export function createRunFilm(state, run = state.run) {
     }
     integrate(rb, dt);
     const there = td ? rb.y >= GOAL_OPP + 0.5 : Math.hypot(rb.x - endX, rb.y - endY) < 0.45 || (yards > 0 && rb.y >= endY);
-    if (there || film.t > 9) {
+    // Short of the end zone the run ends in a tackle: at his spot he's held
+    // up until the nearest man is on him.
+    if (there && !td && film.arrivedT === null) {
+      film.arrivedT = film.t;
+      film.tackler = nearestDefender(state, rb);
+    }
+    const tackled = film.arrivedT !== null && (!film.tackler || Math.hypot(state.byId[film.tackler].x - rb.x, state.byId[film.tackler].y - rb.y) < TACKLE_REACH || film.t - film.arrivedT > HOLD_UP);
+    if ((td && there) || tackled || film.t > 9) {
       film.done = true;
       rb.vx *= 0.3;
       rb.vy *= 0.3;
