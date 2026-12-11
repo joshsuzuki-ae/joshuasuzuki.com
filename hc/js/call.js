@@ -1,5 +1,6 @@
-import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMen, motionAllowed, maxProtectors, MOTION_WORD } from "../../qb/js/sim/offense.js";
-import { formationWord } from "../../qb/js/sim/playbooks.js";
+import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMen, motionAllowed, maxProtectors, sheetCall, protectionCount as engineCount } from "../../qb/js/sim/offense.js";
+import { bookSetup } from "../../qb/js/sim/playbooks.js";
+import { TEMPO_CLOCK } from "../../qb/js/sim/series.js";
 import { installFor, isRun, isDropback, RUN_TYPES } from "./install.js";
 
 // A call is the coach's six picks, in the order they are spoken:
@@ -24,10 +25,11 @@ export const PROTECTIONS = {
 };
 export const PROTECTION_ORDER = ["weak", "strong", "max", "scat"];
 
+// The tempos the coach can call; what each costs on the clocks is the engine's.
 export const TEMPOS = {
-  normal: { name: "Huddle", snapAt: 12, runoff: 30, blurb: "Huddle, snap with about 12 on the play clock." },
-  hurry: { name: "Hurry-up", snapAt: 26, runoff: 13, blurb: "No huddle: same personnel for both sides, about 13 seconds off the clock." },
-  milk: { name: "Milk it", snapAt: 2, runoff: 39, blurb: "Snap with 2 on the play clock: the most clock, and the defense has shown its hand." },
+  normal: { name: "Huddle", ...TEMPO_CLOCK.normal, blurb: "Huddle, snap with about 12 on the play clock." },
+  hurry: { name: "Hurry-up", ...TEMPO_CLOCK.hurry, blurb: "No huddle: same personnel for both sides, about 13 seconds off the clock." },
+  milk: { name: "Milk it", ...TEMPO_CLOCK.milk, blurb: "Snap with 2 on the play clock: the most clock, and the defense has shown its hand." },
 };
 export const TEMPO_ORDER = ["normal", "hurry", "milk"];
 
@@ -74,17 +76,9 @@ export function protectionAllowed(call, protection) {
   return true;
 }
 
-// How many block: five linemen, anyone the concept keeps in, the checking back.
+// How many block on this call (the engine's count).
 export function protectionCount(call) {
-  const play = playOf(call);
-  const routes = conceptRoutes(play.concept, call.formation);
-  let n = 5;
-  const staying = new Set(call.protection === "max" ? maxBlockers(call).map((s) => s.role) : []);
-  for (const [role, r] of Object.entries(routes)) {
-    if (r === "block" || staying.has(role)) n += 1;
-    else if (r === "checkdown" && call.protection !== "scat") n += 1;
-  }
-  return n;
+  return engineCount(playOf(call).concept, call.formation, call.protection);
 }
 
 export function slideOf(call) {
@@ -166,47 +160,23 @@ export function normalizeCall(call) {
   return c;
 }
 
-const PROTECTION_WORDS = {
-  numbered: { r: "18", l: "19" },
-  westCoast: { r: "Ram", l: "Lion", counted: true },
-  personnelFirst: { r: "2 Jet", l: "3 Jet" },
-  shiftHeavy: { r: "2 Jet", l: "3 Jet" },
-  spreadNamed: { r: "22", l: "23" },
-};
-
-// The call as tokens ({ kind, text }), in the book's language. The audio
-// engine reads the same tokens over the radio.
+// The call as tokens ({ kind, text }), in the book's language (the engine's
+// sheet call). The audio engine reads the same tokens over the radio.
 export function callTokens(call) {
   const inst = installFor(call.book);
   const play = playOf(call);
-  const style = inst.book.verbiage.style;
-  const side = call.dir > 0 ? "Right" : "Left";
-  const tokens = [];
-  tokens.push({ kind: "personnel", text: style === "numbered" ? `${call.personnel} Personnel` : call.personnel });
-  const word = formationWord(inst.id, call.formation);
-  const sided = /\b(Right|Left)\b/.test(word);
-  tokens.push({ kind: "formation", text: sided ? word.replace(/\b(Right|Left)\b/, side) : `${word} ${side}` });
   const who = motionWho(call);
-  if (who) tokens.push({ kind: "motion", text: `${who.label} ${MOTION_WORD[call.motion]}` });
-  if (isRun(play)) {
-    const right = runSide(call) > 0;
-    tokens.push({ kind: "concept", text: style === "numbered" ? `${right ? "18" : "19"} ${play.name}` : `${play.name} ${right ? "Right" : "Left"}` });
-    return tokens;
-  }
-  if (isDropback(play)) {
-    const w = PROTECTION_WORDS[style] || PROTECTION_WORDS.personnelFirst;
-    const dirWord = slideOf(call) > 0 ? w.r : w.l;
-    let text;
-    // Seven or more blocking is "Max", whether the coach asked or the play is built that way.
-    const count = protectionCount(call);
-    if (w.counted) text = `${Math.min(7, Math.max(5, count))}0 ${dirWord}`;
-    else text = count >= 7 ? `${dirWord} Max` : call.protection === "scat" ? `${dirWord} Scat` : dirWord;
-    tokens.push({ kind: "protection", text });
-  }
-  tokens.push({ kind: "concept", text: play.name });
-  const tag = tagOf(call);
-  if (tag.route) tokens.push({ kind: "tag", text: tag.text });
-  return tokens;
+  const tag = isDropback(play) ? tagOf(call) : null;
+  return sheetCall({
+    book: bookSetup(inst.id, null),
+    formation: call.formation,
+    dir: call.dir,
+    motion: who ? { label: who.label, type: call.motion } : null,
+    play: play.name,
+    run: isRun(play) ? { side: runSide(call) } : null,
+    protection: isDropback(play) ? { slide: slideOf(call), count: protectionCount(call), scat: call.protection === "scat" } : null,
+    tag: tag && tag.route ? tag.text : null,
+  });
 }
 
 export function callText(call) {
