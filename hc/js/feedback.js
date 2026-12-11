@@ -63,8 +63,9 @@ function screenReasons(play, result, cov) {
 function cutReason(play, won) {
   const s = play.state;
   const id = s.throwInfo && s.throwInfo.targetId;
-  const cut = id && s.hc.cut ? s.hc.cut.get(id) : null;
-  if (!cut || !cut.jammed || won) return null;
+  // The engine's third-and-short technique: who took him, and whether he got his hands on him.
+  const by = id && s.byId[id].cutBy ? s.byId[s.byId[id].cutBy] : null;
+  if (!by || !by.ai.cut || !by.ai.cut.collided || won) return null;
   const { down, togo } = s.hc.sit;
   return ["bad", `${down === 3 ? "Third" : "Fourth"} and ${Math.round(togo)}: an underneath defender cut ${s.byId[id].label}'s crossing route, got his hands on him and ran with him.`];
 }
