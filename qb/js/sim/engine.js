@@ -1507,7 +1507,9 @@ function releaseQueuedThrow(state) {
 
 function updateEyes(state, dt) {
   const qb = state.qb;
-  if (state.auto && state.phase === "live" && !state.throwQueue && !state.qbRunner) {
+  // setup.playerEyes (off by default): the player moves his eyes after the
+  // snap with `look`; the engine doesn't work the progression for him.
+  if (state.auto && !state.setup.playerEyes && state.phase === "live" && !state.throwQueue && !state.qbRunner) {
     const id = progressionTarget(state);
     if (id && (!state.qbEyes || state.qbEyes.id !== id)) setEyes(state, { id });
   }

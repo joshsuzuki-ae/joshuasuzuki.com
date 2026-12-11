@@ -1422,3 +1422,28 @@ test("fullCall: the call names the back, the protection, every other route and t
   const scat = m.engine.createSnap(setup(m, { formation: "gunEmpty", concept: "spacing", kill: "stick", fullCall: true }));
   assert.ok(scat.call.some((t) => t.kind === "protection" && /^50 Scat (Ram|Lion)$/.test(t.text)), scat.call.map((t) => t.text).join(" · "));
 });
+
+test("playerEyes: the player's look stands; without it the engine works the progression", async () => {
+  const m = await load();
+  const base = setup(m, { coverage: "cover3", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true });
+  const run = (extra) => {
+    const s = m.engine.createSnap({ ...base, ...extra });
+    m.engine.command(s, { type: "snap" });
+    const last = s.reads[s.reads.length - 1].id;
+    m.engine.command(s, { type: "look", id: last });
+    const seen = new Set();
+    for (let i = 0; i < 150 && s.phase === "live"; i++) {
+      m.engine.step(s);
+      seen.add(s.qbEyes.id);
+    }
+    return { seen, last, s };
+  };
+  const mine = run({ playerEyes: true });
+  assert.deepEqual([...mine.seen], [mine.last], "his eyes stay on the man the player looked at");
+  const auto = run({});
+  assert.ok(auto.seen.size > 1 && auto.seen.has(auto.s.reads[0].id), "the engine moves them through the reads");
+  // A throw still turns his head to the target first.
+  assert.ok(m.engine.command(mine.s, { type: "throw", id: mine.s.reads[0].id, throwType: "bullet" }));
+  for (let i = 0; i < 60 && mine.s.phase === "live"; i++) m.engine.step(mine.s);
+  assert.equal(mine.s.throwInfo.targetId, mine.s.reads[0].id);
+});
