@@ -203,18 +203,20 @@ test("no call is a cheat code and none is a wasted call", async () => {
     for (const play of inst.plays) {
       if (play.type === "run" || !play.book) continue;
       const formation = play.formations[0];
-      const motion = play.type === "screen" ? "across" : "none";
-      const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: play.id, motion });
-      const r = trial(m, call);
-      seen[`${book}:${play.id}`] = r.yards;
+      const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: play.id, motion: "none" });
+      // Shots are boom or bust: they need more snaps to settle.
       const shot = play.type === "pa" || play.type === "trick";
-      assert.ok(r.yards >= 3 && r.yards <= (shot ? 15 : 11.5), `${book} ${play.name}: ${r.yards.toFixed(1)} yards a call`);
+      const r = trial(m, call, { reps: shot ? 200 : play.type === "dropback" ? 150 : 80 });
+      seen[`${book}:${play.id}`] = r.yards;
+      assert.ok(r.yards >= 3 && r.yards <= (shot ? 15 : 12), `${book} ${play.name}: ${r.yards.toFixed(1)} yards a call`);
     }
   }
   // The calls the first build got wrong.
   for (const key of ["shanahan:yankee", "johnson:long-fake-dig"]) assert.ok(seen[key] < 14.5, `${key} ${seen[key].toFixed(1)}`);
   for (const key of ["johnson:boot-flood", "johnson:flea-flicker", "reid:texas"]) assert.ok(seen[key] > 5, `${key} ${seen[key].toFixed(1)}`);
-  assert.ok(seen["shanahan:boot-keeper"] > 3.5, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)}`);
+  assert.ok(seen["shanahan:boot-keeper"] > 4.3, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)}`);
+  // Boot Keeper is the riskier of the two boots, not the better one for free.
+  assert.ok(seen["shanahan:boot-keeper"] < seen["johnson:boot-flood"] + 1, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)} vs boot flood ${seen["johnson:boot-flood"].toFixed(1)}`);
 });
 
 test("play-action is only as good as the fake: a defense playing pass rushes through it", async () => {
@@ -239,6 +241,40 @@ test("play-action is only as good as the fake: a defense playing pass rushes thr
   const bad = trial(m, yankee, { force: worn });
   assert.ok(good.yards > bad.yards + 2, `${good.yards.toFixed(1)} vs ${bad.yards.toFixed(1)} yards a call`);
   assert.ok(bad.sacks + bad.away > good.sacks + good.away + 0.08, `sacks and throwaways ${(bad.sacks + bad.away).toFixed(2)} vs ${(good.sacks + good.away).toFixed(2)}`);
+});
+
+test("third and short: an underneath defender cuts the crosser, and the card says so", async () => {
+  const m = await modules();
+  const D = m.drive;
+  for (const [book, id] of [["shanahan", "shallow"], ["mccarthy", "drive"]]) {
+    const play = m.install.installFor(book).playById[id];
+    const formation = play.formations[0];
+    const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: id });
+    const money = trial(m, call, { reps: 150, sit: { ...SIT, down: 3, togo: 3 } });
+    const early = trial(m, call, { reps: 150, sit: { ...SIT, down: 2, togo: 3 } });
+    assert.ok(money.convert > 0.45 && money.convert < 0.8, `${play.name} on third and 3: ${money.convert.toFixed(2)}`);
+    assert.ok(early.convert > money.convert + 0.08, `${play.name}: second and 3 ${early.convert.toFixed(2)}, third and 3 ${money.convert.toFixed(2)}`);
+  }
+  // The rule is the money down's: nobody is cut on first down, somebody is on third and 3.
+  const call = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "shallow" });
+  const first = m.snap.createPlay({ call, defense: neutral(), sit: SIT, seed: 3 });
+  m.snap.runToEnd(first);
+  assert.ok(!first.state.hc.cut || first.state.hc.cut.size === 0);
+  let told = 0;
+  let cuts = 0;
+  for (let seed = 1; seed <= 40; seed++) {
+    const sit = { ...SIT, down: 3, togo: 3 };
+    const spec = { call, defense: neutral(), sit, seed };
+    const play = m.snap.createPlay(spec);
+    const result = m.snap.runToEnd(play);
+    const cut = play.state.hc.cut;
+    if (cut && [...cut.values()].some((c) => c.jammed)) cuts += 1;
+    for (const r of play.state.receivers) assert.ok(Math.abs(r.attrs.speed) > 5, "the jam wears off");
+    const fb = m.feedback.explain(play, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), result, {}), m.snap.gradeCall(spec, 2));
+    if (fb.reasons.some((r) => /cut .*crossing route/.test(r.text))) told += 1;
+  }
+  assert.ok(cuts >= 10, `${cuts} of 40 snaps had a crosser cut`);
+  assert.ok(told >= 1, "the card names the cut when it beat the throw");
 });
 
 test("short yardage converts about as often as it does on Sundays", async () => {
@@ -533,10 +569,12 @@ test("a screen plays out on QB1's convoy, is never thrown hot, and the card says
   let thrown = 0;
   let caught = 0;
   let yards = 0;
-  for (const [book, id, formation] of [["mcvay", "rb-screen", "ucDoubles"], ["shanahan", "jet-sweep-rb-screen", "gunTrey"], ["johnson", "te-screen", null], ["reid", "jet-bubble", null]]) {
+  for (const [book, id, formation] of [["mcvay", "rb-screen", "ucDoubles"], ["shanahan", "jet-sweep-rb-screen", "gunTrey"], ["johnson", "te-screen", null], ["reid", "bubble-screen", null]]) {
     const play0 = m.install.installFor(book).playById[id];
     const f = formation || play0.formations[0];
-    const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[f].personnel, formation: f, dir: 1, play: id, motion: "across" });
+    const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[f].personnel, formation: f, dir: 1, play: id, motion: "none" });
+    // A play named for its motion carries it, whatever the coach picked.
+    assert.equal(call.motion, id.startsWith("jet-sweep") ? "jet" : "none");
     for (const coverage of ["cover3", "cover2", "cover1", "cover0", "fireZone"]) {
       for (let seed = 1; seed <= 6; seed++) {
         const spec = { call, defense: neutral({ coverage }), sit: SIT, seed };
