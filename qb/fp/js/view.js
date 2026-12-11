@@ -185,7 +185,7 @@ export function eligible(s, p) {
 
 // The huddle before the call is done: the QB a few yards behind the ball,
 // facing the defense, and his teammates in two rows facing him.
-export function huddleCenter(s) {
+function huddleCenter(s) {
   return { x: s.ballX, y: s.los - 8 };
 }
 
