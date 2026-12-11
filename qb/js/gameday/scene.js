@@ -172,7 +172,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   const scene = new THREE.Scene();
   const U = visionUniforms();
   const std = (o) => patchVision(new THREE.MeshStandardMaterial(o), U);
