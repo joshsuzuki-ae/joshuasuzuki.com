@@ -98,6 +98,9 @@ export const qbIds = {
   kill: (conceptName) => ["q.kill", `q.concept.${slug(conceptName)}`],
   check: (conceptName) => ["q.check", `q.concept.${slug(conceptName)}`],
   maxProtect: (on) => (on ? "q.max" : "q.base"),
+  // Audibles in the playbook's code (qb/js/sim/audible-codes.js).
+  killWord: (word) => `q.killword.${slug(word)}`,
+  code: (word) => `q.code.${slug(word)}`,
   breakHuddle: (count) => `q.break.${count === "silent" ? "silent" : count === 2 ? "two" : count === 3 ? "three" : "one"}`,
 };
 

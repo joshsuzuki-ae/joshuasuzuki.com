@@ -400,7 +400,8 @@ def main():
     ap.add_argument("--cadence", help="QB cadence audition with these voices, e.g. castor,rex")
     ap.add_argument("--redo", help="clip ids to read again one by one, e.g. c.togo.18,c.60@1 (replaces them)")
     args = ap.parse_args()
-    phrases = json.load(open(os.path.join(args.work, "phrases.json")))
+    # An alias reuses another clip (build.py points its manifest entry there).
+    phrases = [p for p in json.load(open(os.path.join(args.work, "phrases.json"))) if "alias" not in p]
     if args.cadence:
         reqs = cadence_requests(args.cadence.split(","))
     elif args.redo:

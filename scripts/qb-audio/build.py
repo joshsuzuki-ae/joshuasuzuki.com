@@ -595,6 +595,8 @@ def main():
     WORKDIR = args.work
     grok = args.voices == "raw-grok"
     phrases = json.load(open(os.path.join(WORKDIR, "phrases.json")))
+    aliases = {p["id"]: p["alias"] for p in phrases if "alias" in p}
+    phrases = [p for p in phrases if "alias" not in p]
     os.makedirs(OUT, exist_ok=True)
     only = set(args.sprites.split(",")) if args.sprites else None
     manifest = {"version": 1, "sprites": {}, "clips": {}}
@@ -648,6 +650,11 @@ def main():
         add("coach-hot", coach_hot, 16000, "16k")
     if qb_hot:
         add("qb-hot", qb_hot, 16000, "24k")
+    # An alias is another name for a clip already recorded, every tier.
+    for cid, target in aliases.items():
+        for tier in ("", "@1", "@2"):
+            if target + tier in manifest["clips"]:
+                manifest["clips"][cid + tier] = manifest["clips"][target + tier]
     order = ["sfx", "coach", "qb", "crowd", "relay", "coach-hot", "qb-hot"]
     manifest["sprites"] = dict(sorted(manifest["sprites"].items(), key=lambda kv: order.index(kv[0])))
     with open(os.path.join(OUT, "manifest.json"), "w") as f:

@@ -66,6 +66,8 @@ audio.qb.mike(54);           // "Fifty-four's the Mike! Fifty-four!"
 audio.qb.slide(-1);          // "Lion! Lion!" (1: "Ram! Ram!")
 audio.qb.kill("Four Verts"); // "Kill! Kill! Four verts! Four verts!" (any game or playbook concept)
 audio.qb.check("Smash");     // audible: "Check! Check! Smash! Smash!"
+audio.qb.killWord("Can");   // "Can, can!": the playbook's kill word (qb/js/sim/audible-codes.js)
+audio.qb.code("Denver");     // "Denver! Denver!": an audible in the playbook's code; 0 if not recorded
 audio.qb.maxProtect(true);   // "Max! Max! Everybody stay in!" / false: "Base! Base!"
 audio.qb.dummy(text?);       // the engine's dummy-call bark, or a random one
 audio.qb.hardCount(text?);   // "Blue eighty! Blue eighty! HUT!" ...
@@ -158,6 +160,12 @@ python3 scripts/qb-audio/build.py ~/qbtts --voices raw-grok
 
 `--sprites` rebuilds only the named sprites and keeps the rest of the
 manifest, so one voice can change without the other's sources.
+
+`scripts/qb-audio/check_takes.py WORK --only REGEX` transcribes the takes
+with Whisper (faster-whisper, build time only) and writes
+`WORK/check-raw-grok.json`: per take what was heard, and per line whether
+every tier came out clean. Use it to pick which audible code candidates stay
+in `audible-codes.js`.
 
 Some voices read a tag aloud when three are nested with `<build-intensity>`
 ("Build in six"); transcribe an audition before trusting new markup.

@@ -455,6 +455,11 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
       const r = playRelay(tokens, opts);
       return { duration: r.played ? r.duration : 0, stop: () => r.cut() };
     },
+    // Audibles in the playbook's code (qb/js/sim/audible-codes.js): the kill
+    // word twice ("Can, can!") and a code twice ("Denver! Denver!"). Each
+    // returns the clip's length, 0 when there's no clip (show the caption).
+    killWord: (word) => say(qbIds.killWord(word)),
+    code: (word) => say(qbIds.code(word)),
     hardCount: (text) => say((text && BARKS.get(norm(text))) || pick(HARD_COUNT_IDS), undefined, TIER.max),
     // Each hut. The first one on the count gets the full cadence.
     hut: ({ first = false } = {}) => say(first ? pick(FIRST_HUT_IDS) : pick(["q.hut", "q.hut.2", "q.hut.3"])),

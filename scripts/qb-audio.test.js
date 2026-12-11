@@ -9,6 +9,7 @@ import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRel
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
 import { PLAYBOOK_ORDER, formationWord } from "../qb/js/sim/playbooks.js";
+import { AUDIBLE_PLAYS, CODE_BOOKS, codeFor, killWord } from "../qb/js/sim/audible-codes.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const audioDir = path.join(root, "qb", "audio");
@@ -174,6 +175,20 @@ test("the huddle relay reads relayTokens' call words, at about the caption relay
   secs.sort((a, b) => a - b);
   const median = secs[secs.length >> 1];
   assert.ok(median > 2 && median < 4.5, `median relay ${median.toFixed(2)}s`);
+});
+
+test("audible clip ids: a slug of the code word", () => {
+  assert.equal(qbIds.code("Blue 80"), "q.code.blue-80");
+  assert.equal(qbIds.code("X-ray"), "q.code.x-ray");
+  assert.equal(qbIds.killWord("Can"), "q.killword.can");
+});
+
+test("once the codes are recorded, every playbook's kill word and live codes have clips, both tiers", () => {
+  if (!Object.keys(manifest.clips).some((id) => id.startsWith("q.code."))) return;
+  for (const book of Object.keys(CODE_BOOKS)) {
+    const ids = [qbIds.killWord(killWord(book)), ...AUDIBLE_PLAYS.map((p) => qbIds.code(codeFor(book, p)))];
+    for (const id of ids) for (const t of ["", "@1"]) assert.ok(has(id + t), `${book}: ${id + t}`);
+  }
 });
 
 test("every voice clip has a hot-tier take, and the snap lines a max one", () => {

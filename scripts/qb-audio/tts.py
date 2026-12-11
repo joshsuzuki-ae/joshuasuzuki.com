@@ -98,7 +98,7 @@ def fade(a, ms=6):
 
 def main():
     work = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/qbtts")
-    phrases = json.load(open(os.path.join(work, "phrases.json")))
+    phrases = [p for p in json.load(open(os.path.join(work, "phrases.json"))) if "alias" not in p]
     pipe = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M")
     raw = os.path.join(work, "raw")
     os.makedirs(raw, exist_ok=True)
