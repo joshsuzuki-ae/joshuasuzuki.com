@@ -72,22 +72,26 @@ test("the look: the setting, the hardware and an earlier fall back decide it", a
 });
 
 test("the frame watch: smooth holds, slow steps the quality down, slow at the bottom falls back", async () => {
-  const { createWatch, summarize } = (await load()).policy;
+  const { createWatch, summarize, BOTTOM } = (await load()).policy;
   const run = (w, ms, rung, n) => {
     const seen = new Set();
     for (let i = 0; i < n; i++) seen.add(w.push(ms, rung));
     return seen;
   };
   assert.deepEqual([...run(createWatch(), 16.7, 0, 600)], ["hold"]);
-  assert.deepEqual([...run(createWatch(), 16.7, 3, 600)], ["hold"]);
-  // Far off the pace above the bottom rung: lower, never fall.
-  const slow = run(createWatch(), 55, 1, 200);
-  assert.ok(slow.has("lower"));
-  assert.ok(!slow.has("fall"));
+  assert.deepEqual([...run(createWatch(), 16.7, BOTTOM, 600)], ["hold"]);
+  // Far off the pace above the bottom rung: lower, never fall. That holds
+  // on the last rung with the modeled players too: the players drawn in
+  // code are tried before the 2D look is.
+  for (const rung of [1, BOTTOM - 1]) {
+    const slow = run(createWatch(), 55, rung, 200);
+    assert.ok(slow.has("lower"));
+    assert.ok(!slow.has("fall"));
+  }
   // Still missing at the bottom rung: fall back to 2D.
-  assert.ok(run(createWatch(), 33, 3, 200).has("fall"));
+  assert.ok(run(createWatch(), 33, BOTTOM, 200).has("fall"));
   // A steady 50 fps at the bottom rung is fine.
-  assert.ok(!run(createWatch(), 20, 3, 600).has("fall"));
+  assert.ok(!run(createWatch(), 20, BOTTOM, 600).has("fall"));
   // Nowhere near: straight to the lowest quality, then out, within seconds.
   const crawl = createWatch();
   let ms = 0;
@@ -96,15 +100,15 @@ test("the frame watch: smooth holds, slow steps the quality down, slow at the bo
   assert.equal(verdict, "floor");
   assert.ok(ms <= 2400, `floor after ${ms} ms`);
   verdict = "hold";
-  while (verdict === "hold" && ms < 20000) verdict = crawl.push(300, 3, (ms += 300));
+  while (verdict === "hold" && ms < 20000) verdict = crawl.push(300, BOTTOM, (ms += 300));
   assert.equal(verdict, "fall");
   assert.ok(ms <= 8000, `fall after ${ms} ms`);
   // A tab coming back from the background is not a slow device.
-  assert.deepEqual([...run(createWatch(), 5000, 3, 300)], ["hold"]);
+  assert.deepEqual([...run(createWatch(), 5000, BOTTOM, 300)], ["hold"]);
   // A few long frames among smooth ones (a snap, a shader compile) don't count.
   const w = createWatch();
   const out = new Set();
-  for (let i = 0; i < 600; i++) out.add(w.push(i % 20 === 0 ? 60 : 16.7, 3));
+  for (let i = 0; i < 600; i++) out.add(w.push(i % 20 === 0 ? 60 : 16.7, BOTTOM));
   assert.deepEqual([...out], ["hold"]);
 
   // A screen that draws 30 frames a second (a phone saving power) is not a
@@ -117,18 +121,18 @@ test("the frame watch: smooth holds, slow steps the quality down, slow at the bo
     return h;
   };
   assert.deepEqual([...run(half(), 33.3, 0, 600)], ["hold"]);
-  assert.deepEqual([...run(half(), 33.3, 3, 600)], ["hold"]);
+  assert.deepEqual([...run(half(), 33.3, BOTTOM, 600)], ["hold"]);
   assert.ok(run(half(), 100, 1, 200).has("lower"));
-  assert.ok(run(half(), 70, 3, 200).has("fall"));
+  assert.ok(run(half(), 70, BOTTOM, 200).has("fall"));
   // A fast screen is held to the 60-a-second limits, not its own.
   const fast = createWatch();
   fast.setPace(1000 / 120);
-  assert.deepEqual([...run(fast, 16.7, 3, 600)], ["hold"]);
-  assert.ok(run(fast, 33, 3, 200).has("fall"));
+  assert.deepEqual([...run(fast, 16.7, BOTTOM, 600)], ["hold"]);
+  assert.ok(run(fast, 33, BOTTOM, 200).has("fall"));
   // Pace unknown: the 60-a-second limits.
   const unknown = createWatch();
   unknown.setPace(0);
-  assert.ok(run(unknown, 33, 3, 200).has("fall"));
+  assert.ok(run(unknown, 33, BOTTOM, 200).has("fall"));
   // The screen's pace is the middle of what was timed on the start screen,
   // whatever stalls there were while the page loaded; too few frames say
   // nothing.

@@ -1,5 +1,5 @@
-// Builds the motion clips for the skinned-player trial from Carnegie Mellon
-// motion-capture files (BVH, see fetch-sources.sh):
+// Builds the players' motion clips (qb/js/gameday/assets/mocap.bin) from
+// Carnegie Mellon motion-capture files (BVH, see fetch-sources.sh):
 //
 //   node scripts/qb-mocap/convert.mjs <dir of .bvh files> <out .bin>
 //

@@ -1,0 +1,344 @@
+"use strict";
+
+// The game's players: the packed character (his whole body and his far
+// copy) and the packed motion clips are what the loaders expect, players
+// moved by the recorded motion stay whole through a play, and each is drawn
+// from the body his size on the screen calls for.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const root = path.join(__dirname, "..", "qb");
+const js = (file) => import(pathToFileURL(path.join(root, "js", file)).href);
+const bytes = (file) => {
+  const b = fs.readFileSync(path.join(root, "js", "gameday", "assets", file));
+  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+};
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+async function load() {
+  const [skinned, captured, rig, motion, engine, knobs, three, scene, policy, simplify] = await Promise.all([
+    ...["gameday/skinned.js", "gameday/captured.js", "gameday/rig.js", "gameday/motion.js", "sim/engine.js", "sim/knobs.js", "gameday/vendor/three.module.min.js", "gameday/scene.js", "gameday/policy.js"].map(js),
+    import(pathToFileURL(path.join(__dirname, "qb-mocap", "simplify.mjs")).href),
+  ]);
+  return { skinned, captured, rig, motion, engine, knobs, three, scene, policy, simplify };
+}
+
+const snapSetup = (m) => ({ seed: 42, knobs: m.knobs.KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" });
+
+// Plays a snap; every tick, every player's pose and his joints from the
+// recorded motion go to `visit`.
+function play(m, lib, visit) {
+  const state = m.engine.createSnap(snapSetup(m));
+  const motion = m.motion.createMotion();
+  const captured = m.captured.createCaptured(lib);
+  let now = 0;
+  const each = (ctx) => {
+    for (const p of [...state.offense, ...state.defense]) {
+      const pose = motion.pose(p, ctx, now);
+      const it = { p, pose, x: p.x, y: p.y };
+      visit(p, pose, captured.joints(it, ctx, now, 1), state);
+    }
+    now += 1 / 60;
+  };
+  for (let i = 0; i < 20; i++) each({ state, snap: i === 0 });
+  m.engine.command(state, { type: "snap" });
+  let thrown = false;
+  for (let i = 0; i < 900 && state.phase !== "dead"; i++) {
+    if (!thrown && state.phase === "live" && state.t >= 1.5) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" }) || true;
+    m.engine.step(state);
+    each({ state, snap: false });
+  }
+  for (let i = 0; i < 30; i++) each({ state, fallers: new Set(state.carrier ? [state.carrier] : []), deadFor: i / 60, snap: false });
+  return state;
+}
+
+test("the packed character: counts, weights and corners are sound, and the number plates sit on him", async () => {
+  const m = await load();
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const H = model.head;
+  assert.ok(H.verts > 4000 && H.verts < 65536 && H.tris > 6000);
+  assert.equal(model.pos.length, H.verts * 3);
+  assert.equal(model.index.length, H.tris * 3);
+  for (const name of ["pelvis", "spine_03", "Head", "upperarm_l", "lowerarm_r", "hand_l", "thigh_r", "calf_l", "foot_r", "ball_l", "middle_01_r"]) assert.ok(H.bones.some((b) => b.name === name), `no bone named ${name}`);
+  for (let v = 0; v < H.verts; v++) {
+    assert.equal(model.sw[v * 4] + model.sw[v * 4 + 1] + model.sw[v * 4 + 2] + model.sw[v * 4 + 3], 255, `weights of vertex ${v}`);
+    for (let k = 0; k < 4; k++) assert.ok(model.sj[v * 4 + k] < H.bones.length);
+    assert.ok(model.zone[v] < H.zones.length);
+  }
+  for (const i of model.index) assert.ok(i < H.verts);
+  // He stands on the turf, about a player's height, facing +x.
+  assert.ok(Math.abs(H.min[2]) < 0.03 && H.max[2] > 1.8 && H.max[2] < 2.1);
+  // Every corner of a triangle wears one part of the uniform or its
+  // neighbor: a hem is an edge, not a smear across a triangle.
+  const zones = new Set();
+  for (let t = 0; t < model.index.length; t += 3) zones.add([model.zone[model.index[t]], model.zone[model.index[t + 1]], model.zone[model.index[t + 2]]].sort().join(""));
+  const [pants, sock, jersey] = ["pants", "sock", "jersey"].map((z) => H.zones.indexOf(z));
+  for (const mixed of [[pants, jersey], [pants, sock]]) for (const key of zones) assert.ok(!(key.includes(String(mixed[0])) && key.includes(String(mixed[1]))), `a triangle spans zones ${key}`);
+  // The plates: the chest's is on his front and the back's on his back
+  // (a point stored outside the file's box would land on the far side).
+  const n = H.plate.u * H.plate.v;
+  assert.equal(model.plate.pos.length, n * 2 * 3);
+  for (let i = 0; i < n; i++) {
+    assert.ok(model.plate.pos[i * 3] > 0.05, `chest plate point ${i} at x ${model.plate.pos[i * 3].toFixed(3)}`);
+    assert.ok(model.plate.pos[(n + i) * 3] < -0.03, `back plate point ${i} at x ${model.plate.pos[(n + i) * 3].toFixed(3)}`);
+  }
+});
+
+test("the far copy: a quarter of the triangles, the same man, the same uniform and the same bones", async () => {
+  const m = await load();
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const H = model.head;
+  const far = model.far;
+  assert.equal(far.verts, H.far.verts);
+  assert.equal(far.tris, H.far.tris);
+  assert.ok(far.tris > 2000 && far.tris < H.tris / 4, `${far.tris} triangles against the body's ${H.tris}`);
+  assert.equal(far.pos.length, far.verts * 3);
+  assert.equal(far.index.length, far.tris * 3);
+  for (let v = 0; v < far.verts; v++) {
+    assert.equal(far.sw[v * 4] + far.sw[v * 4 + 1] + far.sw[v * 4 + 2] + far.sw[v * 4 + 3], 255, `weights of far vertex ${v}`);
+    for (let k = 0; k < 4; k++) assert.ok(far.sj[v * 4 + k] < H.bones.length);
+  }
+  for (const i of far.index) assert.ok(i < far.verts);
+  // Every part of the uniform is on it but the eyes, which are left out.
+  const zones = new Set(far.zone);
+  for (const z of ["pants", "sock", "jersey", "skin", "shoe", "glove"]) assert.ok(zones.has(H.zones.indexOf(z)), `the far copy has no ${z}`);
+  assert.ok(!zones.has(H.zones.indexOf("eye")));
+  // Its hems are edges too.
+  const [pants, sock, jersey] = ["pants", "sock", "jersey"].map((z) => H.zones.indexOf(z));
+  for (let t = 0; t < far.index.length; t += 3) {
+    const z = [far.zone[far.index[t]], far.zone[far.index[t + 1]], far.zone[far.index[t + 2]]];
+    for (const [a, b] of [[pants, jersey], [pants, sock]]) assert.ok(!(z.includes(a) && z.includes(b)), `far triangle ${t / 3} spans zones ${z}`);
+  }
+  // The same outline: it stands in the same box, and every corner of it
+  // lies on the body (within the file's rounding, or a hem's cut).
+  const box = (pos) => {
+    const lo = [Infinity, Infinity, Infinity];
+    const hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < pos.length; i++) {
+      lo[i % 3] = Math.min(lo[i % 3], pos[i]);
+      hi[i % 3] = Math.max(hi[i % 3], pos[i]);
+    }
+    return [...lo, ...hi];
+  };
+  const [a, b] = [box(model.pos), box(far.pos)];
+  for (let i = 0; i < 6; i++) assert.ok(Math.abs(a[i] - b[i]) < 0.03, `box side ${i}: ${a[i].toFixed(3)} against ${b[i].toFixed(3)}`);
+  // Cells of 5 cm, to find the body's corners near a point.
+  const cells = new Map();
+  const cell = (x, y, z) => `${Math.floor(x / 0.05)},${Math.floor(y / 0.05)},${Math.floor(z / 0.05)}`;
+  for (let v = 0; v < H.verts; v++) {
+    const k = cell(model.pos[v * 3], model.pos[v * 3 + 1], model.pos[v * 3 + 2]);
+    if (!cells.has(k)) cells.set(k, []);
+    cells.get(k).push(v);
+  }
+  let worst = 0;
+  for (let v = 0; v < far.verts; v++) {
+    const [x, y, z] = [far.pos[v * 3], far.pos[v * 3 + 1], far.pos[v * 3 + 2]];
+    let best = Infinity;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dz = -1; dz <= 1; dz++)
+          for (const u of cells.get(cell(x + dx * 0.05, y + dy * 0.05, z + dz * 0.05)) || []) best = Math.min(best, Math.hypot(model.pos[u * 3] - x, model.pos[u * 3 + 1] - y, model.pos[u * 3 + 2] - z));
+    worst = Math.max(worst, best);
+  }
+  assert.ok(worst < 0.03, `a far corner is ${worst.toFixed(3)} yd off the body`);
+});
+
+test("thinning a mesh: down to the count asked for, still one closed surface facing out, flat places first", async () => {
+  const { simplify } = (await load()).simplify;
+  // A ball of 1,280 triangles: an icosahedron split three times.
+  const t = (1 + Math.sqrt(5)) / 2;
+  let P = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map((p) => p.map((c) => c / Math.hypot(1, t)));
+  let T = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1];
+  for (let pass = 0; pass < 3; pass++) {
+    const mid = new Map();
+    const half = (a, b) => {
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      if (!mid.has(key)) {
+        const p = [0, 1, 2].map((c) => P[a][c] + P[b][c]);
+        const l = Math.hypot(...p);
+        mid.set(key, P.push(p.map((c) => c / l)) - 1);
+      }
+      return mid.get(key);
+    };
+    const next = [];
+    for (let i = 0; i < T.length; i += 3) {
+      const [a, b, c] = [T[i], T[i + 1], T[i + 2]];
+      const [ab, bc, ca] = [half(a, b), half(b, c), half(c, a)];
+      next.push(a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca);
+    }
+    T = next;
+  }
+  assert.equal(T.length / 3, 1280);
+  const check = (tris, used) => {
+    const edges = new Map();
+    for (let i = 0; i < tris.length; i += 3) {
+      const f = [tris[i], tris[i + 1], tris[i + 2]];
+      for (const v of f) assert.ok(used.includes(v));
+      // Closed: every edge is walked once each way.
+      for (let k = 0; k < 3; k++) {
+        const key = `${f[k]}>${f[(k + 1) % 3]}`;
+        assert.ok(!edges.has(key), `edge ${key} twice`);
+        edges.set(key, true);
+      }
+      // Facing out: the ball's own middle is behind every face.
+      const [a, b, c] = f.map((v) => P[v]);
+      const n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])];
+      assert.ok(n[0] * a[0] + n[1] * a[1] + n[2] * a[2] > 0, `face ${i / 3} faces in`);
+    }
+    for (const key of edges.keys()) assert.ok(edges.has(key.split(">").reverse().join(">")), `edge ${key} is open`);
+  };
+  const { tris, used } = simplify(P, T, 200);
+  assert.ok(tris.length / 3 <= 200 && tris.length / 3 >= 190, `${tris.length / 3} triangles`);
+  // A closed surface of F triangles has F / 2 + 2 corners.
+  assert.equal(used.length, tris.length / 6 + 2);
+  check(tris, used);
+
+  // Detail goes where it is asked to: with the top half held dear, most of
+  // what is left is there.
+  const dear = simplify(P, T, 200, { weigh: (u) => (P[u][2] > 0 ? 20 : 1) });
+  check(dear.tris, dear.used);
+  const top = dear.used.filter((v) => P[v][2] > 0).length;
+  assert.ok(top > dear.used.length * 0.7, `${top} of ${dear.used.length} corners are on the half held dear`);
+});
+
+test("the quality ladder: pixels go first, then shadows, then the modeled players, and the watch knows its last rung", async () => {
+  const m = await load();
+  const { RUNGS } = m.scene;
+  assert.equal(m.policy.BOTTOM, RUNGS.length - 1);
+  for (let i = 1; i < RUNGS.length; i++) {
+    assert.ok(RUNGS[i].scale <= RUNGS[i - 1].scale, `rung ${i} draws more pixels than the one above`);
+    assert.ok(RUNGS[i].shadow <= RUNGS[i - 1].shadow, `rung ${i} has finer shadows than the one above`);
+  }
+  // The modeled character on every rung but the last, where the players are
+  // drawn in code and nothing else changes: what a device gives up last
+  // before the 2D look.
+  const order = ["skinned", "far", "drawn"];
+  for (let i = 1; i < RUNGS.length; i++) assert.ok(order.indexOf(RUNGS[i].players) >= order.indexOf(RUNGS[i - 1].players));
+  assert.equal(RUNGS[0].players, "skinned");
+  const [above, last] = RUNGS.slice(-2);
+  assert.equal(last.players, "drawn");
+  assert.notEqual(above.players, "drawn");
+  assert.deepEqual({ ...last, players: 0 }, { ...above, players: 0 });
+});
+
+test("the packed motion: every clip is there and the strides close into loops", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  for (const name of ["run", "jog", "back", "side", "sideOther", "idle", "throw", "catch"]) assert.ok(lib.clips[name], `no clip named ${name}`);
+  assert.ok(lib.clips.run.speed > lib.clips.jog.speed && lib.clips.jog.speed > lib.clips.back.speed);
+  assert.ok(lib.clips.throw.mark > 0 && lib.clips.throw.mark < lib.clips.throw.seconds);
+  const a = new Float32Array(66);
+  const b = new Float32Array(66);
+  const gap = (name, t0, t1) => {
+    lib.sample(name, t0, a);
+    lib.sample(name, t1, b);
+    let worst = 0;
+    for (let i = 0; i < 66; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+    return worst;
+  };
+  for (const name of ["run", "jog", "back", "side", "idle"]) {
+    const c = lib.clips[name];
+    // Across the seam a point moves no more than it does anywhere else.
+    let usual = 0;
+    for (let f = 0; f < c.frames - 1; f++) usual = Math.max(usual, gap(name, f / 30, (f + 1) / 30));
+    assert.ok(gap(name, (c.frames - 1) / 30, c.frames / 30) <= usual * 1.5 + 0.01, `${name} jumps where it repeats`);
+  }
+});
+
+test("recorded motion: through a whole play every limb keeps its length and nobody sinks into the turf", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { DIM } = m.rig;
+  let poses = 0;
+  play(m, lib, (p, pose, J) => {
+    const k = J.k;
+    const where = `${p.id} ${pose.kind}`;
+    for (const leg of J.legs) {
+      assert.ok(Math.abs(dist(leg.hip, leg.knee) - DIM.thigh * k) < 0.03 * k, `thigh ${where}`);
+      assert.ok(Math.abs(dist(leg.knee, leg.ankle) - DIM.shin * k) < 0.03 * k, `shin ${where}`);
+      assert.ok(leg.ankle[2] > 0 && leg.toe[2] > 0, `foot above the turf ${where}`);
+    }
+    for (const arm of J.arms) {
+      assert.ok(Math.abs(dist(arm.sh, arm.elbow) - DIM.upperArm * k) < 0.03 * k, `upper arm ${where}`);
+      assert.ok(Math.abs(dist(arm.elbow, arm.hand) - DIM.foreArm * k) < 0.03 * k, `forearm ${where}`);
+    }
+    for (const pt of [J.pelvis, J.chest, J.neck, J.head]) assert.ok(pt.every(Number.isFinite) && pt[2] > 0, `body ${where}`);
+    if (Math.abs(pose.fall) < 0.2) assert.ok(J.head[2] > J.pelvis[2], `head over hips ${where}`);
+    poses++;
+  });
+  assert.ok(poses > 22 * 150);
+});
+
+test("the skinned player: his bones follow the joints he is given", async () => {
+  const m = await load();
+  const THREE = m.three;
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat(), number: mat() } });
+  const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
+  // The last frame of a play: some standing, some running, one on the ground.
+  const last = new Map();
+  const state = play(m, lib, (p, pose, J) => last.set(p.id, { p, pose: { ...pose }, J, uni }));
+  const list = [...state.offense, ...state.defense].map((p) => last.get(p.id));
+  // Three of them are large on the screen.
+  const big = new Set(list.slice(0, 3).map((it) => it.p.id));
+  for (const it of list) it.near = big.has(it.p.id);
+  const info = skinned.update(list, 1);
+  assert.equal(info.size, 22);
+  assert.deepEqual(skinned.drawn, { near: 3, far: 19 });
+  skinned.group.updateMatrixWorld(true);
+  // Each of the three is drawn from his whole body, and his far copy is
+  // left on the shadow layer alone. Everyone else is his far copy, in the
+  // picture and in the shadows. Nobody has a whole body he never needed.
+  const { SHADOW_LAYER } = m.skinned;
+  const bodies = skinned.group.children.filter((c) => c.isSkinnedMesh && c.geometry.attributes.color);
+  const whole = bodies.filter((c) => c.geometry.index.count === model.tris * 3);
+  const copies = bodies.filter((c) => c.geometry.index.count === model.far.tris * 3);
+  assert.equal(whole.length, 3);
+  assert.equal(copies.length, 22);
+  assert.ok(whole.every((c) => c.visible && c.layers.mask === 1 && !c.castShadow));
+  assert.equal(copies.filter((c) => c.visible && c.layers.mask === 1 << SHADOW_LAYER).length, 3);
+  assert.equal(copies.filter((c) => c.visible && c.layers.mask === (1 | (1 << SHADOW_LAYER))).length, 19);
+  // When they are small again their whole bodies are put away, not thrown
+  // away, and the copies are back in the picture.
+  for (const it of list) it.near = false;
+  skinned.update(list, 1);
+  assert.deepEqual(skinned.drawn, { near: 0, far: 22 });
+  assert.ok(whole.every((c) => !c.visible));
+  assert.ok(copies.every((c) => c.visible && c.layers.mask === (1 | (1 << SHADOW_LAYER))));
+  // Nobody to draw (the players are being drawn in code): all hidden.
+  skinned.update([], 1);
+  assert.ok(bodies.every((c) => !c.visible));
+  for (const it of list) it.near = big.has(it.p.id);
+  skinned.update(list, 1);
+  skinned.group.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  const at = (holder, name) => v.setFromMatrixPosition(holder.getObjectByName(name).matrixWorld).toArray();
+  const holders = skinned.group.children.filter((c) => c.getObjectByName && c.getObjectByName("pelvis") && !c.isMesh);
+  assert.equal(holders.length, 22);
+  list.forEach((it, n) => {
+    const J = it.J;
+    const who = `${it.p.id} ${it.pose.kind}`;
+    const me = info.get(it.p.id);
+    for (const pt of [me.head, me.eye, me.chest, me.hands[0], me.hands[1], me.ball]) assert.ok(pt.every(Number.isFinite), `finite ${who}`);
+    // Each limb points the way the joints say, and the lower foot is where
+    // theirs is.
+    for (const [s, side] of [["l", 0], ["r", 1]]) {
+      const leg = J.legs[side];
+      const want = [leg.knee[0] - leg.hip[0], leg.knee[1] - leg.hip[1], leg.knee[2] - leg.hip[2]];
+      const a = at(holders[n], `thigh_${s}`);
+      const b = at(holders[n], `calf_${s}`);
+      const got = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const cos = (want[0] * got[0] + want[1] * got[1] + want[2] * got[2]) / (Math.hypot(...want) * Math.hypot(...got));
+      assert.ok(cos > 0.995, `thigh of ${who} is ${Math.acos(Math.min(1, cos)).toFixed(2)} rad off`);
+    }
+    const low = Math.min(at(holders[n], "foot_l")[2], at(holders[n], "foot_r")[2]);
+    assert.ok(Math.abs(low - Math.min(J.legs[0].ankle[2], J.legs[1].ankle[2])) < 0.02, `feet of ${who}`);
+    assert.ok(dist(me.head, J.head) < 0.45 * J.k, `head of ${who}`);
+  });
+});

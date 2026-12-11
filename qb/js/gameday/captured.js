@@ -1,15 +1,12 @@
 import { DIM, solve, buildOf, hashId } from "./rig.js";
 
-// Trial: players moved by recorded human motion instead of poses eased
-// together. Clips come from the Carnegie Mellon motion-capture database
+// Players moved by recorded human motion instead of poses eased together. Clips come from the Carnegie Mellon motion-capture database
 // (see scripts/qb-mocap/); each frame is 22 points of the body in the
 // player's own space. For every player this picks what to play from what the
 // simulation says he is doing (a stride from the ground he covers, the throw
 // on its release, the catch on the ball's arrival), mixes it with the poses
 // motion.js already makes for everything that wasn't recorded (stances,
 // blocks, going down), and hands back joints the bodies are drawn from.
-//
-// Off by default. Nothing here is loaded unless the world is asked for it.
 
 const N = 22;
 const [PELVIS, CHEST, NECK, HEAD, HEAD_TOP, HEAD_FRONT, L_HIP, , , , R_HIP, , , , L_SH, , , , R_SH] = Array.from({ length: N }, (_, i) => i);

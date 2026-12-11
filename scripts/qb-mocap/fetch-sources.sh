@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Fetches what the skinned-player trial is built from, then says how to
-# rebuild the two files the trial loads:
+# Fetches what the game's players are built from, then says how to rebuild
+# the two files the game loads (qb/js/gameday/assets/, see the README there):
 #
 #   scripts/qb-mocap/fetch-sources.sh [dir]     (default: a folder in $TMPDIR)
 #
@@ -39,7 +39,7 @@ fi
 cat <<EOF
 character: $model
 
-To rebuild the trial's files:
-  node scripts/qb-mocap/convert.mjs "$dir/bvh" qb/dev/skinned/mocap.bin
-  node scripts/qb-mocap/pack-model.mjs "$model" qb/dev/skinned/player.bin
+To rebuild the game's files (each comes out byte for byte as committed):
+  node scripts/qb-mocap/convert.mjs "$dir/bvh" qb/js/gameday/assets/mocap.bin
+  node scripts/qb-mocap/pack-model.mjs "$model" qb/js/gameday/assets/player.bin
 EOF

@@ -22,12 +22,11 @@ export function createGameday(stage, opts = {}) {
   const flat = document.createElement("canvas");
   host.append(canvas, flat);
   const small = Math.min(window.innerWidth, window.innerHeight) < 600;
-  // Multisampling where pixels are large; dense screens don't need it.
-  // The skinned-player trial: ?players=skinned and ?motion=captured, off
-  // unless asked for.
+  // ?players=drawn and ?motion=eased hold the players the game falls back
+  // to (drawn in code, moved by eased poses), to compare them with.
   const q = new URLSearchParams(location.search);
-  const trial = q.get("players") === "skinned" || q.get("motion") === "captured" ? { players: q.get("players"), motion: q.get("motion") } : null;
-  const scene = createScene({ canvas, antialias: (window.devicePixelRatio || 1) < 2, small, strict: !!opts.strict, trial });
+  // Multisampling where pixels are large; dense screens don't need it.
+  const scene = createScene({ canvas, antialias: (window.devicePixelRatio || 1) < 2, small, strict: !!opts.strict, players: q.get("players") === "drawn" ? "drawn" : "skinned", motion: q.get("motion") === "eased" ? "eased" : "captured" });
   stage.querySelector("[data-canvas]").after(host);
   let disposed = false;
   canvas.addEventListener("webglcontextlost", (ev) => {

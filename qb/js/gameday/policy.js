@@ -29,11 +29,18 @@ export function isSoftwareRenderer(name) {
 
 const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 
+// The lowest quality rung (scene.js lists them): half the pixels each way,
+// no shadow maps, and the players drawn in code instead of the modeled
+// character. The rung above it is the same picture with the modeled
+// character, so the last thing a struggling device gives up before the 2D
+// look is him.
+export const BOTTOM = 4;
+
 // Watches frame intervals while Gameday runs. The game's own scaler steps
 // the quality down one rung at a time; this hurries it when frames are far
 // off the pace: "lower" one rung, or "floor" straight to the lowest when the
-// device is nowhere near. At the lowest rung, "fall" says it still misses,
-// which is when Auto goes back to 2D. A verdict needs a second and a half of
+// device is nowhere near. At the lowest rung (the players drawn in code),
+// "fall" says it still misses, which is when Auto goes back to 2D. A verdict needs a second and a half of
 // frames (four seconds for "fall"), so a device at 3 frames a second is
 // judged as quickly as one at 30.
 //
@@ -43,7 +50,7 @@ const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length 
 // interval, and the limits stretch with it, so a slow screen isn't taken
 // for a slow device.
 export const PACE_60 = 1000 / 60;
-export function createWatch({ bottom = 3, late = 28, slow = 40, hopeless = 110 } = {}) {
+export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 110 } = {}) {
   let log = [];
   let cool = 0;
   let stretch = 1;

@@ -1,11 +1,13 @@
-// Developer page: the skinned-player trial beside today's players. One
-// play, simulated once, drawn twice: on the left as the game draws it today,
-// on the right with the trial switched on. Not loaded by the game.
+// Developer page: the game's players beside the ones it falls back to. One
+// play, simulated once, drawn twice: on the left the players drawn in code
+// and moved by eased poses (what a device that can't keep up gets), on the
+// right the modeled character and recorded motion (the game's players). Not
+// loaded by the game.
 //
 // Query: cam=helmet|broadcast|close (close follows one player from a few
 // yards: who=<his id, the first read by default>, side=<radians round him>,
 // dist=<yards>), players=skinned|drawn and motion=captured|eased (the right
-// side), seed, kick, team=<abbreviation>, road, quality=1..4, manual (frames advance only when
+// side), seed, kick, team=<abbreviation>, road, quality=0..4 (see eye.js), manual (frames advance only when
 // window.trialStep(ms) is called, for recording), hold=<seconds into the play
 // to stop at>.
 import { DT, command, step } from "../js/sim/engine.js";
@@ -21,18 +23,18 @@ import { cameraGoal, easePose } from "../js/gameday/rigs.js";
 const q = new URLSearchParams(location.search);
 const num = (k, d) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : d);
 const $ = (s) => document.querySelector(s);
-const trial = { players: q.get("players") || "skinned", motion: q.get("motion") || "captured" };
-$("[data-players]").value = trial.players;
-$("[data-motion]").value = trial.motion;
-$("[data-after-name]").textContent = `Trial · ${trial.players === "skinned" ? "skinned character" : "players drawn in code"}, ${trial.motion === "captured" ? "recorded motion" : "poses eased together"}`;
+const right = { players: q.get("players") === "drawn" ? "drawn" : "skinned", motion: q.get("motion") === "eased" ? "eased" : "captured" };
+$("[data-players]").value = right.players;
+$("[data-motion]").value = right.motion;
+$("[data-after-name]").textContent = `${right.players === "skinned" ? "The modeled character" : "Players drawn in code"}, ${right.motion === "captured" ? "recorded motion" : "poses eased together"}`;
 
 const sides = [
-  { canvas: $("[data-before]"), stat: $("[data-stat-before]"), opts: {} },
-  { canvas: $("[data-after]"), stat: $("[data-stat-after]"), opts: { trial } },
+  { canvas: $("[data-before]"), stat: $("[data-stat-before]"), opts: { players: "drawn", motion: "eased" } },
+  { canvas: $("[data-after]"), stat: $("[data-stat-after]"), opts: right },
 ];
 for (const s of sides) {
   s.world = createWorld(s.canvas, s.opts);
-  s.world.setQuality(4 - Math.max(1, Math.min(4, num("quality", 4))));
+  s.world.setQuality(4 - Math.max(0, Math.min(4, num("quality", 4))));
   s.camera = s.world.camera({ fov: 62, near: 0.06 });
   s.eye = null;
 }
@@ -135,8 +137,8 @@ function draw(dt) {
     const me = out.players.get(qb.id);
     if (me) s.eye = me.eye;
     const st = s.world.stats();
-    const t = st.trial;
-    s.stat.textContent = `this side's frame ${s.ms.toFixed(1)} ms on the page's thread, ${st.playersMs.toFixed(2)} ms of it posing players · ${st.calls} draw calls · ${Math.round(st.triangles / 1000)}k triangles${s.opts.trial ? `\n${t.ready ? (t.error ? `trial failed to load: ${t.error}` : `loaded ${(t.bytes / 1024).toFixed(0)} KB in ${t.loadMs.toFixed(0)} ms (${t.players}, ${t.motion})`) : "loading…"}` : ""}${s.measured ? `\nmeasured: ${s.measured.toFixed(1)} ms for a finished frame of this side alone (${(1000 / s.measured).toFixed(0)} a second)` : ""}`;
+    const t = st.players;
+    s.stat.textContent = `this side's frame ${s.ms.toFixed(1)} ms on the page's thread, ${st.playersMs.toFixed(2)} ms of it posing players · ${st.calls} draw calls · ${Math.round(st.triangles / 1000)}k triangles${s === sides[1] ? `\n${t.ready ? (t.error ? `failed to load: ${t.error}` : `loaded ${(t.bytes / 1024).toFixed(0)} KB in ${t.loadMs.toFixed(0)} ms · players ${t.as}${t.as === "skinned" ? `, ${t.near} from the whole body` : ""}, motion ${t.motion}`) : "loading…"}` : ""}${s.measured ? `\nmeasured: ${s.measured.toFixed(1)} ms for a finished frame of this side alone (${(1000 / s.measured).toFixed(0)} a second)` : ""}`;
   });
   cut = false;
   $("[data-clock]").textContent = `${q.has("manual") ? "" : `${fps.toFixed(0)} frames a second, both sides · `}${state.phase} ${state.t.toFixed(2)} s`;
@@ -198,7 +200,7 @@ $("[data-measure]").addEventListener("click", () => {
 window.trialMeasure = measure;
 
 // For recording and tests: who is ready, and a way to drive the frames.
-window.trialReady = () => sides.every((s) => s.world.stats().trial.ready);
+window.trialReady = () => sides.every((s) => s.world.stats().players.ready);
 window.trialStats = () => sides.map((s) => ({ ...s.world.stats(), frameMs: s.ms }));
 window.trialSet = (o) => {
   if (o.cam) {

@@ -5,6 +5,8 @@ import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
+import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
+import { loadClips, createCaptured } from "./captured.js";
 import { createMotion, createCatchEase, createMeshEase, tackleEase, shoveEase, momentOf, ballHolder, separate, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
@@ -23,13 +25,25 @@ export const readColor = (n) => READ_COLORS[(n - 1) % READ_COLORS.length] || "#8
 
 // Quality rungs, best first: share of the device's pixels each way, shadow
 // map size (0 = flat discs under the players instead), the second shadow at
-// night, the benches.
+// night, the benches, and how the players are drawn: "skinned" is the
+// modeled character, with his whole body for anyone large on the screen and
+// his far copy for the rest; "far" is his far copy for everyone; "drawn" is
+// the bodies swept in code, the cheapest. The last rung is the same picture
+// as the one above it with the players drawn in code: what is left to try
+// before a device that still can't keep up is given the 2D look.
 export const RUNGS = [
-  { scale: 1, shadow: 2048, second: true, benches: true },
-  { scale: 0.8, shadow: 2048, second: true, benches: true },
-  { scale: 0.66, shadow: 1024, second: false, benches: false },
-  { scale: 0.5, shadow: 0, second: false, benches: false },
+  { scale: 1, shadow: 2048, second: true, benches: true, players: "skinned" },
+  { scale: 0.8, shadow: 2048, second: true, benches: true, players: "skinned" },
+  { scale: 0.66, shadow: 1024, second: false, benches: false, players: "skinned" },
+  { scale: 0.5, shadow: 0, second: false, benches: false, players: "far" },
+  { scale: 0.5, shadow: 0, second: false, benches: false, players: "drawn" },
 ];
+
+// A player this many pixels tall on the screen gets his whole body; he goes
+// back to the far copy once he is a little smaller than that, so a player
+// near the line between the two doesn't flick from one to the other.
+const NEAR_PX = 300;
+const FAR_AGAIN = 0.85;
 
 // Outside the quarterback's eyes everything loses its color and light. The
 // same term goes into every material that fogs (turf, players, ball), along
@@ -166,10 +180,13 @@ function whoFalls(state) {
   return out;
 }
 
-// opts: { canvas, antialias, small, strict, trial }. trial is the
-// skinned-player trial, off unless asked for: { players: "skinned", motion:
-// "captured", model, clips } (the last two are the files' URLs).
-export function createScene({ canvas, antialias = true, small = false, strict = false, trial = null }) {
+// opts: { canvas, antialias, small, strict, players, motion }. players:
+// "skinned" (the modeled character, the default) or "drawn" (the bodies
+// swept in code, always). motion: "captured" (recorded strides, throw and
+// catch, the default) or "eased" (poses eased together, always). Both
+// defaults load a file each (assets/); until it arrives, and if it can't be
+// had, the players are drawn in code and move by eased poses.
+export function createScene({ canvas, antialias = true, small = false, strict = false, players = "skinned", motion: moves = "captured" }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: strict });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -237,28 +254,25 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const catchEase = createCatchEase();
   const meshEase = createMeshEase();
 
-  // The trial: a skinned character and recorded motion, each loaded only
-  // when asked for and used once it has arrived.
+  // The modeled character and the recorded motion, each used once its file
+  // has arrived.
   let skinned = null;
   let captured = null;
-  const trialInfo = { players: "drawn", motion: "eased", ready: !trial, bytes: 0, loadMs: 0, error: "" };
-  if (trial && (trial.players === "skinned" || trial.motion === "captured")) {
+  const loading = { ready: false, bytes: 0, loadMs: 0, error: "" };
+  {
     const t0 = performance.now();
     const jobs = [];
-    if (trial.motion === "captured")
+    if (moves === "captured")
       jobs.push(
-        import("./captured.js").then(async (m) => {
-          const lib = await m.loadClips(trial.clips || new URL("../../dev/skinned/mocap.bin", import.meta.url).href);
-          captured = m.createCaptured(lib);
-          trialInfo.motion = "captured";
-          trialInfo.bytes += lib.bytes;
+        loadClips(new URL("./assets/mocap.bin", import.meta.url).href).then((lib) => {
+          captured = createCaptured(lib);
+          loading.bytes += lib.bytes;
         })
       );
-    if (trial.players === "skinned")
+    if (players === "skinned")
       jobs.push(
-        import("./skinned.js").then(async (m) => {
-          const model = await m.loadModel(trial.model || new URL("../../dev/skinned/player.bin", import.meta.url).href);
-          skinned = m.createSkinned({
+        loadModel(new URL("./assets/player.bin", import.meta.url).href).then((model) => {
+          skinned = createSkinned({
             model,
             capacity: 22,
             shadows: true,
@@ -271,20 +285,23 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
             },
           });
           scene.add(skinned.group);
-          trialInfo.players = "skinned";
-          trialInfo.bytes += model.bytes;
+          loading.bytes += model.bytes;
         })
       );
     Promise.all(jobs)
       .catch((e) => {
-        trialInfo.error = String(e.message || e);
-        console.warn("The skinned-player trial could not load; drawing the players in code.", e);
+        loading.error = String(e.message || e);
+        console.warn("The players' model or motion could not load; drawing them in code.", e);
       })
       .finally(() => {
-        trialInfo.ready = true;
-        trialInfo.loadMs = performance.now() - t0;
+        loading.ready = true;
+        loading.loadMs = performance.now() - t0;
       });
   }
+  // Who was drawn from his whole body last frame, and how the players were
+  // drawn.
+  const wasNear = new Set();
+  let drawnAs = "drawn";
   let playersMs = 0;
 
   const ball = createBall(std);
@@ -302,6 +319,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     l.shadow.bias = -0.0006;
     l.shadow.normalBias = 0.03;
     l.shadow.radius = 3;
+    // Shadows are also cast by what sits on the shadow layer alone: the far
+    // copy of a player whose whole body is in the picture (skinned.js).
+    l.shadow.camera.layers.enable(SHADOW_LAYER);
     scene.add(l, l.target);
     return l;
   };
@@ -505,10 +525,23 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     if (!presnap) separate(list, figScale);
     if (captured) for (const it of list) it.J = captured.joints(it, ctx, now, figScale);
     let info;
-    if (skinned) {
+    drawnAs = skinned ? rung.players : "drawn";
+    if (drawnAs === "drawn") {
+      if (skinned) skinned.update([], figScale);
+      wasNear.clear();
+      info = bodies.update(list, figScale);
+    } else {
       bodies.update([], figScale);
+      // How tall a player stands on the screen, in the pixels drawn.
+      const perYard = (H * dpr * rung.scale) / (2 * Math.tan((camera.fov * Math.PI) / 360));
+      for (const it of list) {
+        const tall = (2 * figScale * perYard) / Math.max(0.5, Math.hypot(it.x - camera.position.x, it.y - camera.position.y, 1 - camera.position.z));
+        it.near = drawnAs === "skinned" && tall > (wasNear.has(it.p.id) ? NEAR_PX * FAR_AGAIN : NEAR_PX);
+      }
+      wasNear.clear();
+      for (const it of list) if (it.near) wasNear.add(it.p.id);
       info = skinned.update(list, figScale);
-    } else info = bodies.update(list, figScale);
+    }
     playersMs += (performance.now() - t0 - playersMs) * 0.1;
     ghosts.update(ghostList, figScale);
 
@@ -645,8 +678,18 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     stats() {
       const i = renderer.info;
       // playersMs: script time a frame to pose and build the players (a
-      // running average).
-      return { calls: i.render.calls, triangles: i.render.triangles, rung: rungIndex, scale: rung.scale, shadow: rung.shadow, playersMs, trial: trialInfo };
+      // running average). players: how they were drawn last frame ("skinned",
+      // "far" or "drawn"), how many from the whole body, how they move, and
+      // how the two files' loading went (ready is true once it is over).
+      return {
+        calls: i.render.calls,
+        triangles: i.render.triangles,
+        rung: rungIndex,
+        scale: rung.scale,
+        shadow: rung.shadow,
+        playersMs,
+        players: { as: drawnAs, near: drawnAs === "drawn" ? 0 : skinned.drawn.near, motion: captured ? "captured" : "eased", ...loading },
+      };
     },
     gpu() {
       const gl = renderer.getContext();

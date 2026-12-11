@@ -55,7 +55,7 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-audio.test
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-comparison.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-snap-flow.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gameday.test.js
-node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-skinned-trial.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-players.test.js
 
 echo "==> ESPN connector"
 npm run check --prefix extensions/rosterlab-espn

@@ -1,17 +1,18 @@
 // Packs a rigged character (glTF with a .bin beside it) into the compact
-// file the skinned-player trial loads:
+// file the game's players are drawn from (qb/js/gameday/assets/player.bin):
 //
 //   node scripts/qb-mocap/pack-model.mjs <character.gltf> <out .bin>
 //
-// The trial's character is Quaternius's CC0 "Universal Base Characters"
-// superhero male (see fetch-sources.sh). The packer puts him in the game's
-// space and size (x forward, y to his left, z up, yards, legs as long as the
-// rig's), marks each vertex with the part of the uniform it wears, and
-// pushes the jersey out over the shoulders and chest where pads would be.
-// The result is our own format, not a model file other tools open, which is
-// also what a licensed character would have to ship as.
+// The character is Quaternius's CC0 "Universal Base Characters" superhero
+// male (see fetch-sources.sh). The packer puts him in the game's space and
+// size (x forward, y to his left, z up, yards, legs as long as the rig's),
+// marks each vertex with the part of the uniform it wears, pushes the jersey
+// out over the shoulders and chest where pads would be, and makes the far
+// copy: the same man in about a fifth of the triangles. The result is our
+// own format, not a model file other tools open.
 import fs from "node:fs";
 import path from "node:path";
+import { simplify } from "./simplify.mjs";
 
 const [src, out] = process.argv.slice(2);
 if (!src || !out) {
@@ -158,14 +159,11 @@ function zoneOf(name, p) {
   return ZONE.shoe;
 }
 
-const pos = [];
-const nor = [];
-const zone = [];
-const sj = [];
-const sw = [];
-const idx = [];
-const lead = []; // the bone each vertex follows most
-for (const [meshName, forced] of [["Sphere.005_Retopology.004", null], ["Face.001", ZONE.eye]]) {
+// The character as he is in the file: every corner in the game's space and
+// size, with its normal, the bone it follows most and its bone weights.
+// `eyes` are the corners of the eyes' own mesh.
+const raw = { p: [], n: [], lead: [], joints: [], weights: [], eyes: [], idx: [] };
+for (const [meshName, eyes] of [["Sphere.005_Retopology.004", false], ["Face.001", true]]) {
   const mesh = g.meshes.find((m) => m.name === meshName);
   if (!mesh) throw new Error(`no mesh named ${meshName}`);
   for (const prim of mesh.primitives) {
@@ -174,7 +172,7 @@ for (const [meshName, forced] of [["Sphere.005_Retopology.004", null], ["Face.00
     const JJ = read(prim.attributes.JOINTS_0);
     const WW = read(prim.attributes.WEIGHTS_0);
     const I = read(prim.indices);
-    const base = pos.length / 3;
+    const base = raw.p.length;
     for (let v = 0; v < P.count; v++) {
       const p0 = [P.data[v * 3], P.data[v * 3 + 1], P.data[v * 3 + 2]];
       const n0 = [N.data[v * 3], N.data[v * 3 + 1], N.data[v * 3 + 2]];
@@ -199,93 +197,177 @@ for (const [meshName, forced] of [["Sphere.005_Retopology.004", null], ["Face.00
           top = j;
         }
       }
-      let pm = place(p);
-      const nm = unit(turn(n));
-      const z = forced ?? zoneOf(names[top], pm);
-      // Pads: the jersey stands off the shoulders and upper chest, and the
-      // sleeve off the top of the arm.
-      if (z === ZONE.jersey) {
-        const f = /^upperarm/.test(names[top]) ? 1 - smooth(0.1, 0.5, along(pm, boneAt(`upperarm_${names[top].slice(-1)}`), boneAt(`lowerarm_${names[top].slice(-1)}`))) : smooth(shoulderZ - 0.34, shoulderZ - 0.08, pm[2]);
-        pm = [pm[0] + nm[0] * 0.04 * f, pm[1] + nm[1] * 0.04 * f, pm[2] + nm[2] * 0.04 * f + 0.012 * f];
-      } else if (z === ZONE.pants) pm = [pm[0] + nm[0] * 0.008, pm[1] + nm[1] * 0.008, pm[2] + nm[2] * 0.008];
-      pos.push(...pm);
-      nor.push(...nm);
-      zone.push(z);
-      lead.push(forced === null ? names[top] : "");
+      raw.p.push(place(p));
+      raw.n.push(unit(turn(n)));
+      raw.lead.push(names[top]);
       const order = [0, 1, 2, 3].sort((a, b) => w4[b] - w4[a]);
       const bytes = order.map((k) => Math.round((w4[k] / sum) * 255));
       bytes[0] += 255 - bytes.reduce((a, b) => a + b, 0);
-      sj.push(...order.map((k) => JJ.data[v * 4 + k]));
-      sw.push(...bytes);
+      raw.joints.push(order.map((k) => JJ.data[v * 4 + k]));
+      raw.weights.push(bytes);
+      raw.eyes.push(eyes);
     }
-    for (let i = 0; i < I.count; i++) idx.push(base + I.data[i]);
+    for (let i = 0; i < I.count; i++) raw.idx.push(base + I.data[i]);
   }
 }
 
-// Hems. Where two parts of the uniform meet along a line (the belt, the ends
-// of the sleeves, the tops of the socks), the triangles that straddle the
-// line are cut along it and each side gets its own corners there, so the
-// line is straight and sharp instead of a saw's edge that fades.
-function hem(applies, field, above, below) {
-  const made = new Map();
-  const f = [];
-  for (let v = 0; v < zone.length; v++) f[v] = applies(v) ? field([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], v) : null;
-  for (let v = 0; v < f.length; v++) if (f[v] !== null) zone[v] = f[v] >= 0 ? above : below;
-  // The point where the edge a-b crosses the line, once for each side.
-  const split = (a, b) => {
-    const key = a < b ? `${a}:${b}` : `${b}:${a}`;
-    let m = made.get(key);
-    if (m) return m;
-    const t = f[a] / (f[a] - f[b]);
-    const at = (arr, w, c) => arr[a * w + c] + (arr[b * w + c] - arr[a * w + c]) * t;
-    const p = [0, 1, 2].map((c) => at(pos, 3, c));
-    const n = unit([0, 1, 2].map((c) => at(nor, 3, c)));
-    const w = new Map();
-    for (const [v, share] of [[a, 1 - t], [b, t]]) for (let i = 0; i < 4; i++) w.set(sj[v * 4 + i], (w.get(sj[v * 4 + i]) || 0) + (sw[v * 4 + i] / 255) * share);
-    const top4 = [...w].sort((x, y) => y[1] - x[1]).slice(0, 4);
-    while (top4.length < 4) top4.push([top4[0][0], 0]);
-    const total = top4.reduce((sum, e) => sum + e[1], 0);
-    const bytes = top4.map((e) => Math.round((e[1] / total) * 255));
-    bytes[0] += 255 - bytes.reduce((x, y) => x + y, 0);
-    m = {};
-    for (const [side, z] of [["up", above], ["down", below]]) {
-      m[side] = zone.length;
-      pos.push(...p);
-      nor.push(...n);
-      zone.push(z);
-      lead.push(lead[a]);
-      sj.push(...top4.map((e) => e[0]));
-      sw.push(...bytes);
-      f.push(null);
+// The far copy: the same body with about a fifth of the triangles, for
+// players too small on the screen to show the difference and for the pass
+// that draws shadows. The eyes are left out. Corners the file repeats (it
+// splits them where its textures meet) are joined first, so the surface is
+// whole when it is thinned. Detail goes first from the fingers and from the
+// head, which the helmet covers, and last from the joints, which need their
+// rings of corners to bend well.
+const FAR_TRIANGLES = 2700;
+function thin(goal) {
+  const at = new Map();
+  const first = [];
+  const to = raw.p.map((p, v) => {
+    if (raw.eyes[v]) return -1;
+    const key = p.map((c) => Math.round(c * 1e5)).join(",");
+    let i = at.get(key);
+    if (i === undefined) {
+      i = first.length;
+      at.set(key, i);
+      first.push(v);
     }
-    made.set(key, m);
+    return i;
+  });
+  // The joined corner's normal is the mean of the ones it replaces.
+  const mean = first.map(() => [0, 0, 0]);
+  to.forEach((i, v) => {
+    if (i >= 0) for (let c = 0; c < 3; c++) mean[i][c] += raw.n[v][c];
+  });
+  const tris = [];
+  for (let t = 0; t < raw.idx.length; t += 3) {
+    const f = [to[raw.idx[t]], to[raw.idx[t + 1]], to[raw.idx[t + 2]]];
+    if (f[0] >= 0 && f[1] >= 0 && f[2] >= 0) tris.push(...f);
+  }
+  const shareOf = (v) => {
+    const m = new Map();
+    raw.joints[v].forEach((j, k) => m.set(j, (m.get(j) || 0) + raw.weights[v][k] / 255));
     return m;
   };
-  const tris = idx.length;
-  for (let t = 0; t < tris; t += 3) {
-    const v = [idx[t], idx[t + 1], idx[t + 2]];
-    if (v.some((x) => f[x] === null)) continue;
-    const up = v.map((x) => f[x] >= 0);
-    if (up[0] === up[1] && up[1] === up[2]) continue;
-    // The corner alone on its side, then the other two in winding order.
-    const k = up[0] !== up[1] && up[0] !== up[2] ? 0 : up[1] !== up[0] && up[1] !== up[2] ? 1 : 2;
-    const [a, b, c] = [v[k], v[(k + 1) % 3], v[(k + 2) % 3]];
-    const ab = split(a, b);
-    const ac = split(a, c);
-    const mine = up[k] ? "up" : "down";
-    const theirs = up[k] ? "down" : "up";
-    idx[t] = a;
-    idx[t + 1] = ab[mine];
-    idx[t + 2] = ac[mine];
-    idx.push(ab[theirs], b, c, ab[theirs], c, ac[theirs]);
+  const shares = first.map(shareOf);
+  const worth = first.map((v) => (/^(index|middle|ring|pinky|thumb)/.test(raw.lead[v]) ? 0.12 : /^Head/.test(raw.lead[v]) ? 0.35 : 1));
+  const weigh = (u, v) => {
+    let apart = 0;
+    for (const [j, w] of shares[u]) apart += Math.abs(w - (shares[v].get(j) || 0));
+    for (const [j, w] of shares[v]) if (!shares[u].has(j)) apart += w;
+    return worth[u] * (1 + 3 * apart);
+  };
+  const { tris: left, used } = simplify(first.map((v) => raw.p[v]), tris, goal, { weigh });
+  const slot = new Map(used.map((i, k) => [i, k]));
+  return {
+    p: used.map((i) => raw.p[first[i]]),
+    n: used.map((i) => unit(mean[i])),
+    lead: used.map((i) => raw.lead[first[i]]),
+    joints: used.map((i) => raw.joints[first[i]]),
+    weights: used.map((i) => raw.weights[first[i]]),
+    eyes: used.map(() => false),
+    idx: left.map((i) => slot.get(i)),
+  };
+}
+
+// The uniform on a body: each corner's zone, the pads, and the hems.
+function dress(body) {
+  const pos = [];
+  const nor = [];
+  const zone = [];
+  const sj = [];
+  const sw = [];
+  const idx = body.idx.slice();
+  const lead = []; // the bone each vertex follows most
+  for (let v = 0; v < body.p.length; v++) {
+    let pm = body.p[v];
+    const nm = body.n[v];
+    const top = body.lead[v];
+    const z = body.eyes[v] ? ZONE.eye : zoneOf(top, pm);
+    // Pads: the jersey stands off the shoulders and upper chest, and the
+    // sleeve off the top of the arm.
+    if (z === ZONE.jersey) {
+      const f = /^upperarm/.test(top) ? 1 - smooth(0.1, 0.5, along(pm, boneAt(`upperarm_${top.slice(-1)}`), boneAt(`lowerarm_${top.slice(-1)}`))) : smooth(shoulderZ - 0.34, shoulderZ - 0.08, pm[2]);
+      pm = [pm[0] + nm[0] * 0.04 * f, pm[1] + nm[1] * 0.04 * f, pm[2] + nm[2] * 0.04 * f + 0.012 * f];
+    } else if (z === ZONE.pants) pm = [pm[0] + nm[0] * 0.008, pm[1] + nm[1] * 0.008, pm[2] + nm[2] * 0.008];
+    pos.push(...pm);
+    nor.push(...nm);
+    zone.push(z);
+    lead.push(body.eyes[v] ? "" : top);
+    sj.push(...body.joints[v]);
+    sw.push(...body.weights[v]);
   }
+
+  // Hems. Where two parts of the uniform meet along a line (the belt, the
+  // ends of the sleeves, the tops of the socks), the triangles that straddle
+  // the line are cut along it and each side gets its own corners there, so
+  // the line is straight and sharp instead of a saw's edge that fades.
+  function hem(applies, field, above, below) {
+    const made = new Map();
+    const f = [];
+    for (let v = 0; v < zone.length; v++) f[v] = applies(v) ? field([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], v) : null;
+    for (let v = 0; v < f.length; v++) if (f[v] !== null) zone[v] = f[v] >= 0 ? above : below;
+    // The point where the edge a-b crosses the line, once for each side.
+    const split = (a, b) => {
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`;
+      let m = made.get(key);
+      if (m) return m;
+      const t = f[a] / (f[a] - f[b]);
+      const at = (arr, w, c) => arr[a * w + c] + (arr[b * w + c] - arr[a * w + c]) * t;
+      const p = [0, 1, 2].map((c) => at(pos, 3, c));
+      const n = unit([0, 1, 2].map((c) => at(nor, 3, c)));
+      const w = new Map();
+      for (const [v, share] of [[a, 1 - t], [b, t]]) for (let i = 0; i < 4; i++) w.set(sj[v * 4 + i], (w.get(sj[v * 4 + i]) || 0) + (sw[v * 4 + i] / 255) * share);
+      const top4 = [...w].sort((x, y) => y[1] - x[1]).slice(0, 4);
+      while (top4.length < 4) top4.push([top4[0][0], 0]);
+      const total = top4.reduce((sum, e) => sum + e[1], 0);
+      const bytes = top4.map((e) => Math.round((e[1] / total) * 255));
+      bytes[0] += 255 - bytes.reduce((x, y) => x + y, 0);
+      m = {};
+      for (const [side, z] of [["up", above], ["down", below]]) {
+        m[side] = zone.length;
+        pos.push(...p);
+        nor.push(...n);
+        zone.push(z);
+        lead.push(lead[a]);
+        sj.push(...top4.map((e) => e[0]));
+        sw.push(...bytes);
+        f.push(null);
+      }
+      made.set(key, m);
+      return m;
+    };
+    const tris = idx.length;
+    for (let t = 0; t < tris; t += 3) {
+      const v = [idx[t], idx[t + 1], idx[t + 2]];
+      if (v.some((x) => f[x] === null)) continue;
+      const up = v.map((x) => f[x] >= 0);
+      if (up[0] === up[1] && up[1] === up[2]) continue;
+      // The corner alone on its side, then the other two in winding order.
+      const k = up[0] !== up[1] && up[0] !== up[2] ? 0 : up[1] !== up[0] && up[1] !== up[2] ? 1 : 2;
+      const [a, b, c] = [v[k], v[(k + 1) % 3], v[(k + 2) % 3]];
+      const ab = split(a, b);
+      const ac = split(a, c);
+      const mine = up[k] ? "up" : "down";
+      const theirs = up[k] ? "down" : "up";
+      idx[t] = a;
+      idx[t + 1] = ab[mine];
+      idx[t + 2] = ac[mine];
+      idx.push(ab[theirs], b, c, ab[theirs], c, ac[theirs]);
+    }
+  }
+  hem((v) => (zone[v] === ZONE.jersey || zone[v] === ZONE.pants) && /^(spine|pelvis|root|thigh)/.test(lead[v]), (p) => p[2] - belt, ZONE.jersey, ZONE.pants);
+  hem((v) => (zone[v] === ZONE.jersey || zone[v] === ZONE.skin) && /^(neck|clavicle|spine_03)/.test(lead[v]) && pos[v * 3 + 2] > neckAt[2] - 0.12, collar, ZONE.jersey, ZONE.skin);
+  for (const side of ["l", "r"]) {
+    hem((v) => lead[v] === `upperarm_${side}`, (p) => 0.5 - along(p, boneAt(`upperarm_${side}`), boneAt(`lowerarm_${side}`)), ZONE.jersey, ZONE.skin);
+    hem((v) => lead[v] === `calf_${side}`, (p) => 0.16 - along(p, boneAt(`calf_${side}`), boneAt(`foot_${side}`)), ZONE.pants, ZONE.sock);
+  }
+  if (pos.length / 3 > 65535) throw new Error("too many vertices for 16-bit indices");
+  return { pos, nor, zone, sj, sw, idx };
 }
-hem((v) => (zone[v] === ZONE.jersey || zone[v] === ZONE.pants) && /^(spine|pelvis|root|thigh)/.test(lead[v]), (p) => p[2] - belt, ZONE.jersey, ZONE.pants);
-hem((v) => (zone[v] === ZONE.jersey || zone[v] === ZONE.skin) && /^(neck|clavicle|spine_03)/.test(lead[v]) && pos[v * 3 + 2] > neckAt[2] - 0.12, collar, ZONE.jersey, ZONE.skin);
-for (const side of ["l", "r"]) {
-  hem((v) => lead[v] === `upperarm_${side}`, (p) => 0.5 - along(p, boneAt(`upperarm_${side}`), boneAt(`lowerarm_${side}`)), ZONE.jersey, ZONE.skin);
-  hem((v) => lead[v] === `calf_${side}`, (p) => 0.16 - along(p, boneAt(`calf_${side}`), boneAt(`foot_${side}`)), ZONE.pants, ZONE.sock);
-}
+
+const near = dress(raw);
+const far = dress(thin(FAR_TRIANGLES));
+const { pos, nor, zone, sj, sw, idx } = near;
 
 // Number plates: a small grid laid on the chest and another on the back, a
 // hair off the jersey, bent by the same bones as the cloth under it. The
@@ -341,24 +423,23 @@ const plate = { pos: [], nor: [], sj: [], sw: [] };
 }
 
 const verts = pos.length / 3;
-if (verts > 65535) throw new Error("too many vertices for 16-bit indices");
 const min = [Infinity, Infinity, Infinity];
 const max = [-Infinity, -Infinity, -Infinity];
-// The box every stored point is measured in: the body and the plates, which
-// stand a little proud of it.
-for (const list of [pos, plate.pos])
+// The box every stored point is measured in: the body, its far copy and the
+// plates, which stand a little proud of it.
+for (const list of [pos, plate.pos, far.pos])
   for (let i = 0; i < list.length; i++) {
     min[i % 3] = Math.min(min[i % 3], list[i]);
     max[i % 3] = Math.max(max[i % 3], list[i]);
   }
-const qPos = new Int16Array(verts * 3);
-for (let v = 0; v < verts; v++) for (let c = 0; c < 3; c++) qPos[v * 3 + c] = Math.round(((pos[v * 3 + c] - min[c]) / (max[c] - min[c])) * 65535 - 32768);
-const qNor = new Int8Array(verts * 3);
-for (let i = 0; i < qNor.length; i++) qNor[i] = Math.round(nor[i] * 127);
-const pv = plate.pos.length / 3;
-const pPos = new Int16Array(pv * 3);
-for (let v = 0; v < pv; v++) for (let c = 0; c < 3; c++) pPos[v * 3 + c] = Math.round(((plate.pos[v * 3 + c] - min[c]) / (max[c] - min[c])) * 65535 - 32768);
-const pNor = Int8Array.from(plate.nor.map((v) => Math.round(v * 127)));
+const packPos = (list) => {
+  const q = new Int16Array(list.length);
+  for (let i = 0; i < list.length; i++) q[i] = Math.round(((list[i] - min[i % 3]) / (max[i % 3] - min[i % 3])) * 65535 - 32768);
+  return Buffer.from(q.buffer);
+};
+const packNor = (list) => Buffer.from(Int8Array.from(list.map((v) => Math.round(v * 127))).buffer);
+const bytes = (list) => Buffer.from(Uint8Array.from(list).buffer);
+const packBody = (m) => [packPos(m.pos), packNor(m.nor), bytes(m.zone), bytes(m.sj), bytes(m.sw), Buffer.from(Uint16Array.from(m.idx).buffer)];
 const header = Buffer.from(
   JSON.stringify({
     verts,
@@ -367,11 +448,15 @@ const header = Buffer.from(
     max: max.map((v) => +v.toFixed(5)),
     zones: Object.keys(ZONE),
     plate: { u: PLATE.u, v: PLATE.v },
+    far: { verts: far.pos.length / 3, tris: far.idx.length / 3 },
     bones,
     source: "Universal Base Characters by Quaternius (quaternius.com), CC0 1.0; repainted and padded for the game",
   })
 );
-const parts = [Buffer.from(qPos.buffer), Buffer.from(qNor.buffer), Buffer.from(Uint8Array.from(zone).buffer), Buffer.from(Uint8Array.from(sj).buffer), Buffer.from(Uint8Array.from(sw).buffer), Buffer.from(Uint16Array.from(idx).buffer), Buffer.from(pPos.buffer), Buffer.from(pNor.buffer), Buffer.from(Uint8Array.from(plate.sj).buffer), Buffer.from(Uint8Array.from(plate.sw).buffer)];
+// The body, the number plates, then the far copy laid out like the body.
+// Every block but the last is an even number of bytes or is followed by one
+// that is read byte by byte, so the 16-bit blocks sit on even offsets.
+const parts = [...packBody(near), packPos(plate.pos), packNor(plate.nor), bytes(plate.sj), bytes(plate.sw), ...packBody(far)];
 const pad = (4 - ((4 + header.length) % 4)) % 4;
 const size4 = Buffer.alloc(4);
 size4.writeUInt32LE(header.length + pad, 0);
@@ -380,3 +465,4 @@ fs.writeFileSync(out, Buffer.concat([size4, header, Buffer.alloc(pad, 0x20), ...
 const size = fs.statSync(out).size;
 console.log(`${out}: ${verts} vertices, ${idx.length / 3} triangles, ${bones.length} bones, ${size} bytes; standing ${max[2].toFixed(2)} yd tall, facing ${front > 0 ? "+z" : "-z"} in the file, scaled by ${S.toFixed(4)}`);
 console.log("zones:", Object.keys(ZONE).map((k) => `${k} ${zone.filter((z) => z === ZONE[k]).length}`).join(", "));
+console.log(`far copy: ${far.pos.length / 3} vertices, ${far.idx.length / 3} triangles`);

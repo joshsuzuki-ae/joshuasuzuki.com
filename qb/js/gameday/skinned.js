@@ -2,14 +2,22 @@ import * as THREE from "./vendor/three.module.min.js";
 import { solve, buildOf, ballInHands } from "./rig.js";
 import { helmetShell, helmetMask, helmetStripe, SKIN, basis } from "./bodies.js";
 
-// Trial: the players as one skinned character each (a real modeled body
-// bent by a skeleton on the graphics card) instead of the bodies bodies.js
-// sweeps in code. The character comes packed by scripts/qb-mocap/
-// pack-model.mjs. He is posed from the same joints the code-drawn bodies
-// are: each bone is turned to point the way the matching part of the body
-// points, so he can do everything they do, from either kind of motion.
+// The players as one skinned character each: a real modeled body bent by a
+// skeleton on the graphics card, where bodies.js sweeps its bodies in code.
+// The character comes packed by scripts/qb-mocap/pack-model.mjs (see
+// assets/CREDITS.md for where he is from). He is posed from the same joints
+// the code-drawn bodies are: each bone is turned to point the way the
+// matching part of the body points, so he can do everything they do, from
+// either kind of motion.
 //
-// Off by default. Nothing here is loaded unless the world is asked for it.
+// He comes in two weights. The whole body (about 14,000 triangles) is drawn
+// for a player who is large on the screen. Everyone else, and every shadow,
+// is drawn from the far copy (about 3,000), which moves on the same bones.
+
+// The layer the far copy sits on while it is only there to cast its
+// player's shadow. The scene's shadow cameras see this layer; the picture's
+// camera doesn't.
+export const SHADOW_LAYER = 1;
 
 export async function loadModel(url) {
   const t0 = performance.now();
@@ -46,7 +54,13 @@ export function parseModel(buf) {
   // The number plates: a grid on the chest, then one on the back.
   const P = head.plate.u * head.plate.v * 2;
   const plate = { pos: unpack(new Int16Array(buf, o, P * 3), P), nor: new Int8Array(buf.slice(o + P * 6, o + P * 9)), sj: new Uint16Array(new Uint8Array(buf, o + P * 9, P * 4)), sw: new Uint8Array(buf.slice(o + P * 13, o + P * 17)) };
-  return { head, pos: unpack(qPos, V), nor: new Int8Array(qNor), zone: new Uint8Array(zone), sj: new Uint16Array(sj), sw: new Uint8Array(sw), index: new Uint16Array(index), plate, bytes: buf.byteLength, ms: 0 };
+  o += P * 17;
+  // The far copy, laid out like the body.
+  const F = head.far.verts;
+  const cut = (bytes) => buf.slice(o, (o += bytes));
+  const far = { verts: F, tris: head.far.tris, pos: unpack(new Int16Array(cut(F * 6)), F), nor: new Int8Array(cut(F * 3)), zone: new Uint8Array(cut(F)), sj: new Uint16Array(new Uint8Array(cut(F * 4))), sw: new Uint8Array(cut(F * 4)), index: new Uint16Array(cut(head.far.tris * 6)) };
+  if (o !== buf.byteLength) throw new Error(`player model: ${buf.byteLength - o} bytes left over`);
+  return { head, verts: V, tris: head.tris, pos: unpack(qPos, V), nor: new Int8Array(qNor), zone: new Uint8Array(zone), sj: new Uint16Array(sj), sw: new Uint8Array(sw), index: new Uint16Array(index), plate, far, bytes: buf.byteLength, ms: 0 };
 }
 
 const V3 = () => new THREE.Vector3();
@@ -151,11 +165,18 @@ export function createSkinned(opts) {
   const helmetR = Math.max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z) * 0.5 * 1.27;
 
   const group = new THREE.Group();
-  const base = new THREE.BufferGeometry();
-  base.setAttribute("normal", new THREE.BufferAttribute(model.nor, 3, true));
-  base.setAttribute("skinIndex", new THREE.BufferAttribute(model.sj, 4));
-  base.setAttribute("skinWeight", new THREE.BufferAttribute(model.sw, 4, true));
-  base.setIndex(new THREE.BufferAttribute(model.index, 1));
+  // What every player's copy of a body shares: all but where its corners are
+  // (his build) and what color they are (his uniform).
+  const shared = (m) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("normal", new THREE.BufferAttribute(m.nor, 3, true));
+    g.setAttribute("skinIndex", new THREE.BufferAttribute(m.sj, 4));
+    g.setAttribute("skinWeight", new THREE.BufferAttribute(m.sw, 4, true));
+    g.setIndex(new THREE.BufferAttribute(m.index, 1));
+    return g;
+  };
+  const base = shared(model);
+  const farBase = shared(model.far);
 
   // The number plates, as one more small skinned mesh a player.
   const PU = H.plate.u;
@@ -238,7 +259,7 @@ export function createSkinned(opts) {
       }
       return new THREE.BufferAttribute(out, 3);
     };
-    sh = { key, body: bend(model.pos, model.sj, model.sw, H.verts), plate: bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2) };
+    sh = { key, body: bend(model.pos, model.sj, model.sw, H.verts), far: bend(model.far.pos, model.far.sj, model.far.sw, model.far.verts), plate: bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2) };
     shapes.set(key, sh);
     return sh;
   }
@@ -268,18 +289,26 @@ export function createSkinned(opts) {
     });
     const holder = new THREE.Group();
     bones.forEach((b, i) => (parent[i] < 0 ? holder : bones[parent[i]]).add(b));
-    const geo = new THREE.BufferGeometry();
-    for (const name of ["normal", "skinIndex", "skinWeight"]) geo.setAttribute(name, base.attributes[name]);
-    geo.setIndex(base.index);
-    const color = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
-    geo.setAttribute("color", color);
-    const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
-    mesh.frustumCulled = false;
-    mesh.castShadow = !!opts.shadows;
-    mesh.receiveShadow = !!opts.shadows;
     const skeleton = new THREE.Skeleton(bones, inverses);
-    mesh.bind(skeleton, new THREE.Matrix4());
-    group.add(holder, mesh);
+    // One of the two bodies, on this player's bones.
+    const body = (from, verts) => {
+      const geo = new THREE.BufferGeometry();
+      for (const name of ["normal", "skinIndex", "skinWeight"]) geo.setAttribute(name, from.attributes[name]);
+      geo.setIndex(from.index);
+      const color = new THREE.BufferAttribute(new Float32Array(verts * 3), 3);
+      geo.setAttribute("color", color);
+      const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
+      mesh.frustumCulled = false;
+      mesh.receiveShadow = !!opts.shadows;
+      mesh.bind(skeleton, new THREE.Matrix4());
+      group.add(mesh);
+      return { mesh, color };
+    };
+    group.add(holder);
+    // The far copy casts the shadow whichever body is drawn. The whole body
+    // is made the first time he is large enough on the screen to need it.
+    const far = body(farBase, model.far.verts);
+    far.mesh.castShadow = !!opts.shadows;
     const pg = new THREE.BufferGeometry();
     for (const name of ["normal", "skinIndex", "skinWeight"]) pg.setAttribute(name, plates.attributes[name]);
     pg.setIndex(plates.index);
@@ -289,14 +318,32 @@ export function createSkinned(opts) {
     number.frustumCulled = false;
     number.bind(skeleton, new THREE.Matrix4());
     group.add(number);
-    return (pool[n] = { bones, holder, mesh, color, number, uv, key: "" });
+    return (pool[n] = { bones, holder, far, near: null, makeNear: () => body(base, H.verts), number, uv, key: "" });
   }
 
   const tmpC = new THREE.Color();
-  function paint(pl, it) {
+  // His build and his uniform on one of his bodies.
+  function wear(part, it, m, position) {
     const u = it.uni;
+    part.mesh.geometry.setAttribute("position", position);
+    const skin = u.skin || SKIN[it.build.skin];
+    const pal = [u.pants, u.socks, u.jersey, skin, u.shoe || "#16181c", u.glove || skin, "#1c120c"].map((c) => {
+      tmpC.set(c);
+      return [tmpC.r, tmpC.g, tmpC.b];
+    });
+    const arr = part.color.array;
+    for (let n = 0; n < m.verts; n++) {
+      const c = pal[m.zone[n]];
+      arr[n * 3] = c[0];
+      arr[n * 3 + 1] = c[1];
+      arr[n * 3 + 2] = c[2];
+    }
+    part.color.needsUpdate = true;
+  }
+  function paint(pl, it) {
     const sh = shapeOf(it.build);
-    pl.mesh.geometry.setAttribute("position", sh.body);
+    wear(pl.far, it, model.far, sh.far);
+    if (pl.near) wear(pl.near, it, model, sh.body);
     pl.number.geometry.setAttribute("position", sh.plate);
     // His number's cell on the sheet (see bodies.js), on both plates.
     const num = Math.max(0, Math.min(99, it.p.num || 0));
@@ -310,19 +357,6 @@ export function createSkinned(opts) {
           pl.uv.array[q++] = cv + (y / (PV - 1)) * 0.1;
         }
     pl.uv.needsUpdate = true;
-    const skin = u.skin || SKIN[it.build.skin];
-    const pal = [u.pants, u.socks, u.jersey, skin, u.shoe || "#16181c", u.glove || skin, "#1c120c"].map((c) => {
-      tmpC.set(c);
-      return [tmpC.r, tmpC.g, tmpC.b];
-    });
-    const arr = pl.color.array;
-    for (let n = 0; n < H.verts; n++) {
-      const c = pal[model.zone[n]];
-      arr[n * 3] = c[0];
-      arr[n * 3 + 1] = c[1];
-      arr[n * 3 + 2] = c[2];
-    }
-    pl.color.needsUpdate = true;
   }
 
   const qw = Array.from({ length: nb }, () => new THREE.Quaternion());
@@ -338,6 +372,7 @@ export function createSkinned(opts) {
   const t2 = V3();
   const M = new THREE.Matrix4();
   const info = new Map();
+  const drawn = { near: 0, far: 0 };
   const mix = (out, a, b, k) => out.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k).normalize();
   const dirOf = (out, a, b) => out.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
 
@@ -352,9 +387,12 @@ export function createSkinned(opts) {
     return out.addScaledVector(t2, 0.35).normalize();
   }
 
-  // list: as bodies.update takes it. Returns the same Map.
+  // list: as bodies.update takes it, and each item's `near` says he is large
+  // enough on the screen for the whole body. Returns the same Map.
   function update(list, scale = 1) {
     info.clear();
+    drawn.near = 0;
+    drawn.far = 0;
     list.forEach((it, n) => {
       const p = it.p;
       const b = it.build || (it.build = buildOf(p));
@@ -366,7 +404,16 @@ export function createSkinned(opts) {
         pl.key = key;
         paint(pl, it);
       }
-      pl.mesh.visible = true;
+      if (it.near && !pl.near) {
+        pl.near = pl.makeNear();
+        wear(pl.near, it, model, shapeOf(b).body);
+      }
+      // One body in the picture; the far copy alone in the shadow pass.
+      const near = !!it.near;
+      if (pl.near) pl.near.mesh.visible = near;
+      pl.far.mesh.visible = true;
+      pl.far.mesh.layers.mask = near ? 1 << SHADOW_LAYER : 1 | (1 << SHADOW_LAYER);
+      drawn[near ? "near" : "far"]++;
       pl.number.visible = true;
       pl.holder.scale.setScalar(k);
 
@@ -470,7 +517,8 @@ export function createSkinned(opts) {
     });
     for (let n = list.length; n < pool.length; n++)
       if (pool[n]) {
-        pool[n].mesh.visible = false;
+        pool[n].far.mesh.visible = false;
+        if (pool[n].near) pool[n].near.mesh.visible = false;
         pool[n].number.visible = false;
       }
     for (const m of [shell, mask, stripe]) {
@@ -482,5 +530,6 @@ export function createSkinned(opts) {
     return info;
   }
 
-  return { group, update, info, triangles: H.tris, bones: nb };
+  // drawn: how many players the last update drew from each body.
+  return { group, update, info, drawn, triangles: H.tris, farTriangles: model.far.tris, bones: nb };
 }

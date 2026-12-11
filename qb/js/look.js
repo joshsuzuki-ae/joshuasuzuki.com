@@ -29,8 +29,10 @@ const L = {
   theme: null,
   snap: false,
   boost: 0,
-  // ?quality=1..4 holds one quality (4 is the best) for benchmarks and captures.
-  pin: params.has("quality") ? 4 - Math.max(1, Math.min(4, Number(params.get("quality")) || 4)) : -1,
+  // ?quality=4..0 holds one quality rung for benchmarks and captures: 4 is
+  // the best, 1 is half size with everyone's far copy, 0 is that with the
+  // players drawn in code.
+  pin: params.has("quality") ? BOTTOM - Math.max(0, Math.min(BOTTOM, Number.isFinite(Number(params.get("quality"))) ? Math.round(Number(params.get("quality"))) : BOTTOM)) : -1,
   watch: createWatch(),
   overlay: null,
   // After an automatic fall back: the frame time 3D had, and what 2D gets.
@@ -274,12 +276,12 @@ export function render(ctx, cam, state, view, W, H, now) {
     return;
   }
   const base = view.quality || 0;
-  const rung = L.pin >= 0 ? L.pin : Math.min(3, base + L.boost);
+  const rung = L.pin >= 0 ? L.pin : Math.min(BOTTOM, base + L.boost);
   L.gameday.render(cam, state, rung === base ? view : { ...view, quality: rung }, W, H, now, cheer.level || 0);
   if (!playing || L.pin >= 0) return;
   const verdict = L.watch.push(dt, rung);
-  if (verdict === "lower") L.boost = Math.min(3, L.boost + 1);
-  else if (verdict === "floor") L.boost = 3;
+  if (verdict === "lower") L.boost = Math.min(BOTTOM, L.boost + 1);
+  else if (verdict === "floor") L.boost = BOTTOM;
   else if (verdict === "fall" && L.setting === "auto") {
     // The lowest quality still can't keep up: no laggy game, go back to 2D.
     L.fell = { p50: summarize(L.frames.slice(-90)).p50, frames: [] };
@@ -309,7 +311,9 @@ function togglePerf() {
     const lines = [`${L.name === "gameday" ? "Gameday 3D" : "Classic 2D"} (${L.setting}${L.reason && L.reason !== L.setting ? `: ${L.reason}` : ""})`, `${s.fps.toFixed(0)} fps   frame ${s.p50.toFixed(1)} ms, 95% ${s.p95.toFixed(1)} ms${L.pace ? `   screen ${Math.round(1000 / L.pace)} Hz` : ""}`];
     if (on3d()) {
       const st = L.gameday.stats();
-      lines.push(`quality ${4 - st.rung}/4   ${st.width}x${st.height}   shadows ${st.shadow || "off"}`, `${st.calls} draw calls   ${Math.round(st.triangles / 1000)}k triangles`, st.gpu || "GPU: unknown");
+      const pl = st.players;
+      const who = pl.as === "skinned" ? `modeled (${pl.near} from the whole body)` : pl.as === "far" ? "modeled, far copies" : pl.ready && !pl.error && st.rung < BOTTOM ? "drawn in code (asked for)" : pl.ready ? "drawn in code" : "drawn in code (model loading)";
+      lines.push(`quality ${BOTTOM - st.rung}/${BOTTOM}   ${st.width}x${st.height}   shadows ${st.shadow || "off"}`, `players ${who}   motion ${pl.motion}${pl.error ? `   (${pl.error})` : ""}`, `${st.calls} draw calls   ${Math.round(st.triangles / 1000)}k triangles`, st.gpu || "GPU: unknown");
     }
     perf.textContent = lines.join("\n");
   };
