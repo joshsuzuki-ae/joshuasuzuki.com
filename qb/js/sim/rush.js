@@ -228,6 +228,9 @@ export function reviewProtection({ blockers, rushers, down, ballX, mikeId, slide
   };
 }
 
+const BACK_SET_WIDE = 1.3; // yards off the quarterback toward his man
+const BACK_SET_DEPTH = 2.5; // yards in front of the quarterback
+
 function setPoint(state, b) {
   const qb = state.qb;
   const los = state.los;
@@ -235,6 +238,13 @@ function setPoint(state, b) {
   // out and deep to meet the end's arc, not in toward the ball where he runs
   // past. (A blitzer from off the ball isn't on that arc.)
   const r = b.block && b.block.rusherId ? state.byId[b.block.rusherId] : null;
+  // A back, or a tight end on a blitzer from off the ball, sets in front of
+  // the quarterback on his man's side, not out from his own spot: the man is
+  // coming to the quarterback, and from depth.
+  if (b.pos !== "OL" && r && (b.pos !== "TE" || !(r.pos === "EDGE" || r.pos === "DL"))) {
+    const side = r.x < qb.x ? -1 : 1;
+    return { x: qb.x + side * BACK_SET_WIDE, y: Math.min(qb.y + BACK_SET_DEPTH, los - 0.5), back: true };
+  }
   const isTackle = b.label === "LT" || b.label === "RT" || (b.pos !== "OL" && !!(r && r.rush && r.rush.edge && (r.pos === "EDGE" || r.pos === "DL")));
   const out = b.x < state.ballX ? -1 : 1;
   const depth = isTackle ? 2.6 : b.pos === "OL" ? 1.6 : 2.2;
@@ -394,7 +404,7 @@ export function blockStep(state, b, dt) {
     // Mirror: slide along the set line to stay between rusher and QB.
     const t = clamp((sp.y - r.y) / ((qb.y - r.y) || -1), 0, 1);
     const mx = r.x + (qb.x - r.x) * t;
-    steer(b, clamp(mx, sp.x - 2.5, sp.x + 2.5), sp.y, dt);
+    steer(b, sp.back ? clamp(mx, qb.x - 4.5, qb.x + 4.5) : clamp(mx, sp.x - 2.5, sp.x + 2.5), sp.y, dt);
     return;
   }
   // Beaten, or nobody to block: help toward the nearest engaged rusher or hold the set.

@@ -3199,3 +3199,21 @@ test("play-action with both backs in and nobody underneath is called with the ba
   const yankee = playbooks.PLAYBOOKS.shanahan.plays.find((p) => p.name === "Yankee");
   assert.equal(m.game.snapSetup(game, { ...game.scenarios[0], concept: yankee.concept, formation: "iPro", book: "shanahan", play: { name: yankee.name, type: yankee.type } }).protection, undefined);
 });
+
+test("a back or tight end kept in picks up a blitzer from depth: no rusher he has gets to the quarterback untouched", async () => {
+  const m = await load();
+  for (const formation of ["gunTrips", "gunBunch", "gunTrey", "gunDoubles"]) for (const coverage of ["cover1Dog", "fireZone", "cover0", "cover1Blitz"]) for (const slide of [-1, 1]) for (const dir of [-1, 1]) for (let k = 0; k < 2; k++) {
+    const s = m.engine.createSnap(setup(m, { seed: 600 + k, dir, slide, formation, concept: "allGoSpecial", kill: "allGoSpecial", coverage }));
+    m.engine.command(s, { type: "maxProtect" });
+    m.engine.command(s, { type: "snap" });
+    const engaged = new Set();
+    for (let i = 0; i < 150 && s.phase !== "dead"; i++) {
+      m.engine.step(s);
+      for (const r of s.rushers) {
+        if (r.rush.phase === "engaged") engaged.add(r.id);
+        const b = r.rush.blockerId && s.byId[r.rush.blockerId];
+        if (b && b.pos !== "OL" && !engaged.has(r.id)) assert.ok(Math.hypot(r.x - s.qb.x, r.y - s.qb.y) >= 1.5, `${formation} vs ${coverage}, slide ${slide}: the ${r.role} ran past ${b.label} untouched at ${s.t.toFixed(2)} s`);
+      }
+    }
+  }
+});
