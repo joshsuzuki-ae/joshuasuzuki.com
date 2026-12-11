@@ -1022,6 +1022,129 @@ test("a lineup puts each man's speed, hands, blocking and tired legs on the fiel
   assert.ok(checked >= 3, `${checked} snaps with the back on a rusher`);
 });
 
+test("the run game: the runs, each coach's package, and what moves a run", async () => {
+  const m = await load();
+  const run = await sim("run-game.js");
+  const books = await sim("playbooks.js");
+  const { RUN_TYPES, runOutlook, runBox, runCall, rollRun } = run;
+  for (const [key, t] of Object.entries(RUN_TYPES)) assert.ok(t.name && t.blurb && t.base > 2 && t.sd > 0 && t.bust > 0 && t.gap > 0, key);
+  for (const id of books.PLAYBOOK_ORDER) {
+    const pack = books.RUN_PACKAGES[id];
+    assert.equal(pack.length, 4, id);
+    for (const [type, name] of pack) assert.ok(RUN_TYPES[type] && name, `${id} ${type}`);
+    // The book's own run play is one of its package, under the same name.
+    for (const p of books.PLAYBOOKS[id].plays.filter((x) => x.type === "run")) assert.ok(pack.some(([type, name]) => type === p.runType && name === p.name), `${id} ${p.name}`);
+  }
+  const snap = (over = {}) => {
+    const s = m.engine.createSnap(setup(m, { formation: "aceTwins", concept: "zoneRun", kill: "zoneRun", coverage: "cover3", runCredibility: 0.5, ...over }));
+    m.engine.command(s, { type: "snap" });
+    return s;
+  };
+  const mean = (over, opts) => runOutlook(snap(over), opts).mean;
+  // Which run: the game's, else the playbook play's, else the concept's.
+  assert.deepEqual(runCall(snap()), { runType: "insideZone", side: 1 });
+  assert.deepEqual(runCall(snap({ runType: "counter", runSide: -1 })), { runType: "counter", side: -1 });
+  assert.equal(runCall(snap({ book: books.bookSetup("shanahan", books.PLAYBOOKS.shanahan.plays.find((p) => p.type === "run")) })).runType, "wideZone");
+  assert.equal(runCall(snap({ formation: "gunTrips", concept: "rpoSlants", kill: "rpoSlants" })).runType, "wideZone");
+  assert.equal(runCall(snap({ runType: "moonshot" })).runType, "insideZone");
+  assert.equal(runCall(snap({ dir: -1 })).side, -1);
+  // The box: a tight end on the play side is a blocker there, and the model reads it by side.
+  const s0 = snap({ formation: "iPro" });
+  const te = s0.offense.find((p) => p.pos === "TE" && Math.abs(p.x - s0.ballX) >= 1.5);
+  const teSide = Math.sign(te.x - s0.ballX);
+  assert.ok(runBox(s0, teSide).blk.play > runBox(s0, -teSide).blk.play);
+  assert.ok(runBox(s0, 1).hats.count >= 6 && runBox(s0, 1).hats.count <= 9);
+  // A defense expecting run takes yards off a zone run and the draw most of all; the counter likes it.
+  assert.ok(mean({ runCredibility: 0.8 }) < mean({ runCredibility: 0.2 }) - 1.5);
+  assert.ok(mean({ runCredibility: 0.8, runType: "draw" }) < mean({ runCredibility: 0.2, runType: "draw" }) - 3);
+  assert.ok(mean({ runCredibility: 0.8, runType: "counter" }) > mean({ runCredibility: 0.2, runType: "counter" }));
+  // Pressure: the draw runs past it, the counter runs into it.
+  assert.ok(mean({ coverage: "cover1Blitz", runType: "draw" }) > mean({ coverage: "cover1", runType: "draw" }) + 0.5);
+  assert.ok(runOutlook(snap({ coverage: "cover1Blitz", runType: "counter" })).factors.some((f) => f.label === "blitzHit"));
+  assert.ok(runOutlook(snap({ coverage: "cover1Blitz" })).sd > runOutlook(snap({ coverage: "cover1" })).sd);
+  // Short yardage and the sticks; a power back; a tired back; a defense that has seen it.
+  assert.ok(mean({ down: 3, togo: 1 }) < mean({ down: 1, togo: 10 }) - 0.6);
+  assert.ok(mean({ down: 3, togo: 4 }) < mean({ down: 2, togo: 4 }) - 1);
+  assert.ok(mean({ down: 3, togo: 1, lineup: { RB: { power: true } } }) > mean({ down: 3, togo: 1 }) + 0.8);
+  assert.ok(mean({ lineup: { RB: { run: 1.07 } } }) > mean({}) + 0.25);
+  assert.ok(mean({ lineup: { RB: { energy: 40 } } }) < mean({}) - 0.5);
+  assert.ok(Math.abs(mean({}, { runKey: 0.14 }) - (mean({}) - 0.84)) < 1e-9);
+  assert.ok(mean({ lineup: { Y: { block: 1.3 } } }) > mean({}), "a tight end who blocks well is worth yards");
+  // The dice: whole yards, never past the goal line, a long one now and then.
+  const rng = (await sim("rng.js")).createRng(7);
+  const look = runOutlook(snap());
+  let long = 0;
+  for (let i = 0; i < 2000; i++) {
+    const r = rollRun(rng, look, 95);
+    assert.ok(Number.isInteger(r.yards) && r.yards >= -4 && r.yards <= 5, `${r.yards}`);
+    assert.equal(r.td, r.yards === 5);
+    if (rollRun(rng, look, 30).broke) long++;
+  }
+  assert.ok(long > 40 && long < 220, `${long} long runs in 2000`);
+});
+
+test("the run game: a handoff's yards come from the model, the same for every game", async () => {
+  const m = await load();
+  const run = await sim("run-game.js");
+  const film = await sim("run-film.js");
+  const ride = (over = {}) => {
+    const s = m.engine.createSnap(setup(m, { formation: "aceTwins", concept: "zoneRun", kill: "zoneRun", coverage: "cover3", runCredibility: 0.5, auto: true, ...over }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 400 && s.phase !== "dead"; i++) m.engine.step(s);
+    return s;
+  };
+  const stats = (over, n = 300) => {
+    const ys = [];
+    for (let seed = 1; seed <= n; seed++) ys.push(ride({ seed: 500 + seed * 7919, ...over }).result.yards);
+    const mean = ys.reduce((a, b) => a + b, 0) / n;
+    return { mean, sd: Math.sqrt(ys.reduce((a, b) => a + (b - mean) ** 2, 0) / n) };
+  };
+  const s = ride({ seed: 4 });
+  assert.equal(s.result.kind, "run");
+  assert.equal(s.run.runType, "insideZone");
+  assert.equal(s.result.yards, s.run.roll.yards);
+  assert.equal(s.result.yards, s.run.yards);
+  assert.ok(Math.abs(s.run.outlook.mean - run.runOutlook(s).mean) < 1e-9, "the outlook on the snap is the model's");
+  assert.equal(ride({ seed: 4 }).result.yards, s.result.yards, "the same snap gains the same");
+  // Another throwSeed rolls the run again on the same snap.
+  const rolls = new Set();
+  for (let t = 1; t <= 12; t++) {
+    const r = ride({ seed: 4, throwSeed: t });
+    assert.ok(Math.abs(r.run.outlook.mean - s.run.outlook.mean) < 1e-9);
+    rolls.add(r.result.yards);
+  }
+  assert.ok(rolls.size >= 4, `${rolls.size} different gains in 12 replays`);
+  // An honest carry: four-ish a pop against an even look, steadier for duo than wide zone.
+  const zone = stats({});
+  assert.ok(zone.mean > 2.6 && zone.mean < 5.6, `inside zone ${zone.mean.toFixed(1)} a carry into a base front`);
+  const light = stats({ formation: "gunTrips", coverage: "cover4" });
+  assert.ok(light.mean > zone.mean + 0.8, `${light.mean.toFixed(1)} a carry against a light box`);
+  const duo = stats({ runType: "duo" });
+  const wide = stats({ runType: "wideZone" });
+  assert.ok(duo.sd < wide.sd - 1, `duo spread ${duo.sd.toFixed(1)}, wide zone ${wide.sd.toFixed(1)}`);
+  assert.ok(stats({ runCredibility: 0.9 }).mean < stats({ runCredibility: 0.2 }).mean - 1);
+  // The RPO give: better when the man the quarterback read dropped.
+  const give = { out: [], fit: [] };
+  for (let seed = 1; seed <= 400; seed++) {
+    const r = ride({ seed: 1000 + seed * 9973, formation: "gunTrips", concept: "rpoStick", kill: "rpoStick", runCredibility: 0.6 });
+    if (r.result.kind === "run") give[r.rpoBite ? "fit" : "out"].push(r.result.yards);
+  }
+  const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  assert.ok(give.out.length > 60 && give.fit.length > 60);
+  assert.ok(avg(give.out) > avg(give.fit) + 1.5, `${avg(give.out).toFixed(1)} when he dropped, ${avg(give.fit).toFixed(1)} when he played the run`);
+  // The picture: it plays the settled run out and decides nothing.
+  const shown = ride({ seed: 9 });
+  const before = JSON.stringify(shown.result);
+  const f = film.createRunFilm(shown);
+  assert.ok(f);
+  for (let i = 0; i < 700 && !f.step(1 / 60); i++);
+  assert.ok(f.done);
+  assert.equal(JSON.stringify(shown.result), before);
+  assert.equal(shown.phase, "dead");
+  const rb = shown.byRole.rb;
+  assert.ok(Math.abs(rb.y - (shown.los + shown.result.yards)) < 1.6, `the back finished ${(rb.y - shown.los).toFixed(1)} yards downfield on a ${shown.result.yards}-yard run`);
+});
+
 test("the boot rolls toward its flat and corner", async () => {
   const m = await load();
   for (const dir of [1, -1]) {

@@ -31,7 +31,7 @@ export const PLAYBOOKS = {
       { name: "Dagger-Stick", concept: "daggerStick", formations: ["ucDoubles"], type: "dropback" },
       { name: "Shallow", concept: "drive", formations: ["ucDoubles"], type: "dropback" },
       { name: "Jet Sweep RB Screen", concept: "rbScreen", formations: ["gunTrey"], type: "screen", motion: "jet" },
-      { name: "Wide Zone", concept: "zoneRun", formations: ["iPro"], type: "run" },
+      { name: "Wide Zone", concept: "zoneRun", formations: ["iPro"], type: "run", runType: "wideZone" },
     ],
   },
   mcvay: {
@@ -54,7 +54,7 @@ export const PLAYBOOKS = {
       { name: "Over-Wheel", concept: "overWheel", formations: ["aceTwins"], type: "pa" },
       { name: "Snap-Motion Slant-Flat", concept: "slantFlat", formations: ["gunTrips"], type: "quick", condensed: true },
       { name: "RB Screen", concept: "rbScreen", formations: ["ucDoubles"], type: "screen" },
-      { name: "Duo", concept: "zoneRun", formations: ["tight13"], type: "run" },
+      { name: "Duo", concept: "zoneRun", formations: ["tight13"], type: "run", runType: "duo" },
     ],
   },
   mccarthy: {
@@ -77,7 +77,7 @@ export const PLAYBOOKS = {
       { name: "Drive", concept: "drive", formations: ["gunDoubles"], type: "dropback" },
       { name: "Smash", concept: "smash", formations: ["gunDoubles"], type: "dropback" },
       { name: "All-Go", concept: "verts", formations: ["gunTrips"], type: "dropback" },
-      { name: "Inside Zone", concept: "zoneRun", formations: ["aceTwins"], type: "run" },
+      { name: "Inside Zone", concept: "zoneRun", formations: ["aceTwins"], type: "run", runType: "insideZone" },
     ],
   },
   reid: {
@@ -123,7 +123,7 @@ export const PLAYBOOKS = {
       { name: "Stick", concept: "stick", formations: ["gunTrips"], type: "quick" },
       { name: "TE Screen", concept: "teScreen", formations: ["aceTwins"], type: "screen" },
       { name: "Flea Flicker", concept: "fleaFlicker", formations: ["ucDoubles"], type: "trick" },
-      { name: "Duo", concept: "zoneRun", formations: ["aceTwins"], type: "run" },
+      { name: "Duo", concept: "zoneRun", formations: ["aceTwins"], type: "run", runType: "duo" },
     ],
   },
 };
@@ -193,8 +193,17 @@ export function pickBookPlay(rng, bookId, sit, used = {}) {
   const weighted = book.plays.map((p) => [p, weightOf(p)]).filter(([, w]) => w > 0);
   const play = rng.weighted(weighted.length ? weighted : book.plays.map((p) => [p, 1]));
   const formation = book.mechanics.includes("windowDressing") ? rng.pick(play.formations) : play.formations[0];
-  return { formation, p1: play.concept, p2: killFor(book, play), play: { name: play.name, type: play.type, condensed: !!play.condensed, motion: play.motion || null }, book: book.id };
+  return { formation, p1: play.concept, p2: killFor(book, play), play: { name: play.name, type: play.type, condensed: !!play.condensed, motion: play.motion || null, runType: play.runType || null }, book: book.id };
 }
+
+// Each coach's run package: four runs, in his words (run-game.js RUN_TYPES).
+export const RUN_PACKAGES = {
+  shanahan: [["wideZone", "Wide Zone"], ["insideZone", "Inside Zone"], ["duo", "Duo"], ["draw", "Draw"]],
+  mcvay: [["duo", "Duo"], ["wideZone", "Outside Zone"], ["power", "Power"], ["draw", "Draw"]],
+  mccarthy: [["insideZone", "Inside Zone"], ["power", "Power"], ["wideZone", "Stretch"], ["draw", "Draw"]],
+  reid: [["insideZone", "Inside Zone"], ["wideZone", "Outside Zone"], ["counter", "Counter"], ["draw", "Draw"]],
+  johnson: [["duo", "Duo"], ["insideZone", "Inside Zone"], ["counter", "Counter"], ["draw", "Draw"]],
+};
 
 // The word a playbook uses for a formation: its own where it has one, or the
 // formation's name. No two formations share a word inside a book.
@@ -208,5 +217,5 @@ export function formationWord(bookId, formation) {
 export function bookSetup(bookId, play) {
   const book = PLAYBOOKS[bookId];
   if (!book) return null;
-  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, playName: play ? play.name : null, condensed: !!(play && play.condensed), motion: (play && play.motion) || null, mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
+  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, playName: play ? play.name : null, condensed: !!(play && play.condensed), motion: (play && play.motion) || null, runType: (play && play.runType) || null, mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
 }
