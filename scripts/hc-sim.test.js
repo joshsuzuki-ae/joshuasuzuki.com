@@ -343,6 +343,17 @@ test("sacks come from pressure: against a blitz the protection decides it, and i
     assert.ok(max.sacks < Math.min(weak.sacks, strong.sacks) - 0.03, line);
     assert.ok(max.away > Math.max(weak.away, strong.away), line);
   }
+  // Where max protect leaves two routes out, the sheet's hint line says what the coach is buying.
+  const hint = (book, id, protection) => m.call.glossary(callOf(book, id, protection)).protection;
+  for (const [book, id] of [["shanahan", "burner-post"], ["johnson", "pa-crossers"], ["shanahan", "drift"], ["mcvay", "drift"], ["mcvay", "over-wheel"]]) {
+    assert.equal(m.call.routesOut(callOf(book, id, "max")), 2, `${book}:${id}`);
+    assert.match(hint(book, id, "max"), /leaves two routes out: built for a blitz, and against coverage there is often nobody open\.$/, `${book}:${id}`);
+    assert.doesNotMatch(hint(book, id, "weak"), /built for a blitz/, `${book}:${id}`);
+  }
+  // Not where it leaves three or more, nor where it only keeps the outlet in on a play drawn with two.
+  for (const [book, id] of [["mcvay", "dagger"], ["reid", "bunch-mesh"], ["mccarthy", "all-go"], ["johnson", "long-fake-dig"], ["johnson", "flea-flicker"]]) {
+    assert.doesNotMatch(hint(book, id, "max"), /built for a blitz/, `${book}:${id}`);
+  }
   // A screen is thrown over the rush and a boot runs from it: neither is a sack because a rusher is close.
   for (const [book, id] of [["mcvay", "rb-screen"], ["johnson", "boot-flood"]]) {
     const r = trial(m, callOf(book, id, "weak"), { reps: 100, against: "pressure" });
