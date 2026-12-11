@@ -99,7 +99,7 @@ export function lineupTraits(team, lineup, formation) {
   for (const slot of FORMATIONS[formation].skill) {
     const pl = lineup[slot.label];
     if (!pl) continue;
-    out[slot.label] = { speed: pl.speed, quick: pl.quick || 1, hands: (SURE_HANDS[slot.pos] || 0) + pl.hands, block: pl.block, energy: team.energy[pl.id], num: pl.num };
+    out[slot.label] = { speed: pl.speed, quick: pl.quick || 1, hands: (SURE_HANDS[slot.pos] || 0) + pl.hands, block: pl.block, run: pl.run || 1, power: !!pl.power, energy: team.energy[pl.id], num: pl.num };
   }
   return out;
 }
