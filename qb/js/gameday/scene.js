@@ -166,8 +166,10 @@ function whoFalls(state) {
   return out;
 }
 
-// opts: { canvas, antialias, small }
-export function createScene({ canvas, antialias = true, small = false, strict = false }) {
+// opts: { canvas, antialias, small, strict, trial }. trial is the
+// skinned-player trial, off unless asked for: { players: "skinned", motion:
+// "captured", model, clips } (the last two are the files' URLs).
+export function createScene({ canvas, antialias = true, small = false, strict = false, trial = null }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: strict });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -211,6 +213,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   numTex.colorSpace = THREE.SRGBColorSpace;
   numTex.anisotropy = 4;
   let numKey = "";
+  const numberMat = std({ map: numTex, transparent: true, alphaTest: 0.35, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
   const bodies = createBodies({
     capacity: 22,
     numbers: true,
@@ -222,7 +225,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       mask: std({ roughness: 0.45, metalness: 0.3 }),
       skin: std({ roughness: 0.6, metalness: 0 }),
       shoe: std({ roughness: 0.5, metalness: 0 }),
-      number: std({ map: numTex, transparent: true, alphaTest: 0.35, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 }),
+      number: numberMat,
     },
   });
   scene.add(bodies.group);
@@ -233,6 +236,56 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const motion = createMotion();
   const catchEase = createCatchEase();
   const meshEase = createMeshEase();
+
+  // The trial: a skinned character and recorded motion, each loaded only
+  // when asked for and used once it has arrived.
+  let skinned = null;
+  let captured = null;
+  const trialInfo = { players: "drawn", motion: "eased", ready: !trial, bytes: 0, loadMs: 0, error: "" };
+  if (trial && (trial.players === "skinned" || trial.motion === "captured")) {
+    const t0 = performance.now();
+    const jobs = [];
+    if (trial.motion === "captured")
+      jobs.push(
+        import("./captured.js").then(async (m) => {
+          const lib = await m.loadClips(trial.clips || new URL("../../dev/skinned/mocap.bin", import.meta.url).href);
+          captured = m.createCaptured(lib);
+          trialInfo.motion = "captured";
+          trialInfo.bytes += lib.bytes;
+        })
+      );
+    if (trial.players === "skinned")
+      jobs.push(
+        import("./skinned.js").then(async (m) => {
+          const model = await m.loadModel(trial.model || new URL("../../dev/skinned/player.bin", import.meta.url).href);
+          skinned = m.createSkinned({
+            model,
+            capacity: 22,
+            shadows: true,
+            materials: {
+              body: std({ vertexColors: true, roughness: 0.82, metalness: 0 }),
+              helmet: std({ roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide, envMapIntensity: 1.3 }),
+              stripe: std({ roughness: 0.3, metalness: 0 }),
+              mask: std({ roughness: 0.45, metalness: 0.3 }),
+              number: numberMat,
+            },
+          });
+          scene.add(skinned.group);
+          trialInfo.players = "skinned";
+          trialInfo.bytes += model.bytes;
+        })
+      );
+    Promise.all(jobs)
+      .catch((e) => {
+        trialInfo.error = String(e.message || e);
+        console.warn("The skinned-player trial could not load; drawing the players in code.", e);
+      })
+      .finally(() => {
+        trialInfo.ready = true;
+        trialInfo.loadMs = performance.now() - t0;
+      });
+  }
+  let playersMs = 0;
 
   const ball = createBall(std);
   scene.add(ball.group);
@@ -398,6 +451,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       fl.deadAt = null;
       fl.set = null;
     }
+    const t0 = performance.now();
     // On the teach tape the play is running again: nobody is on the ground
     // for the whistle that ended it (a man knocked down during the play is,
     // when the tape says so).
@@ -449,7 +503,13 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       list.push(item(p, theme.defense));
     }
     if (!presnap) separate(list, figScale);
-    const info = bodies.update(list, figScale);
+    if (captured) for (const it of list) it.J = captured.joints(it, ctx, now, figScale);
+    let info;
+    if (skinned) {
+      bodies.update([], figScale);
+      info = skinned.update(list, figScale);
+    } else info = bodies.update(list, figScale);
+    playersMs += (performance.now() - t0 - playersMs) * 0.1;
     ghosts.update(ghostList, figScale);
 
     // The ball.
@@ -584,7 +644,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     },
     stats() {
       const i = renderer.info;
-      return { calls: i.render.calls, triangles: i.render.triangles, rung: rungIndex, scale: rung.scale, shadow: rung.shadow };
+      // playersMs: script time a frame to pose and build the players (a
+      // running average).
+      return { calls: i.render.calls, triangles: i.render.triangles, rung: rungIndex, scale: rung.scale, shadow: rung.shadow, playersMs, trial: trialInfo };
     },
     gpu() {
       const gl = renderer.getContext();

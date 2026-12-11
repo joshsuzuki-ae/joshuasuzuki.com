@@ -154,7 +154,7 @@ function mergeGeoms(list) {
 }
 
 // Helmet parts in head space: x right, y up, z forward, unit radius.
-function helmetShell() {
+export function helmetShell() {
   const g = new THREE.SphereGeometry(1, 20, 14);
   const pos = g.attributes.position;
   const src = g.index.array;
@@ -182,7 +182,7 @@ function arcTube(points, r) {
   return new THREE.TubeGeometry(curve, Math.max(4, points.length), r, 4, false);
 }
 
-function helmetMask() {
+export function helmetMask() {
   const bars = [];
   const R = 1.1;
   for (const [y, half, push] of [[-0.02, 1.05, 0], [-0.34, 0.95, 0.06], [-0.64, 0.8, 0.1]]) {
@@ -197,7 +197,7 @@ function helmetMask() {
   return mergeGeoms(bars);
 }
 
-function helmetStripe() {
+export function helmetStripe() {
   const n = 14;
   const pos = [];
   const nor = [];
@@ -265,11 +265,11 @@ function shoeGeom() {
   ]);
 }
 
-const SKIN = ["#8d5a3b", "#6b432c", "#a8754f", "#c69472", "#5a3826", "#e0b48f"];
+export const SKIN = ["#8d5a3b", "#6b432c", "#a8754f", "#c69472", "#5a3826", "#e0b48f"];
 const tmpC = new THREE.Color();
 const M = new THREE.Matrix4();
 
-function basis(m, r, u, f, sx, sy, sz, px, py, pz) {
+export function basis(m, r, u, f, sx, sy, sz, px, py, pz) {
   const e = m.elements;
   e[0] = r[0] * sx;
   e[1] = r[1] * sx;
@@ -516,8 +516,9 @@ export function createBodies(opts) {
     return o;
   }
 
-  // list: [{ p, uni, pose, build?, alpha?, x?, y?, headless? }]; `scale`
-  // oversizes the figures; x and y draw a player away from p.x, p.y.
+  // list: [{ p, uni, pose, build?, alpha?, x?, y?, headless?, J? }]; `scale`
+  // oversizes the figures; x and y draw a player away from p.x, p.y; J is
+  // his joints already worked out (see captured.js), drawn instead of pose.
   function update(list, scale = 1) {
     const key = list.map((it) => `${it.p.id}:${it.uni.jersey}:${it.uni.pants}:${it.alpha ?? 1}:${it.p.num}`).join("|");
     for (const it of list) if (!it.build) it.build = buildOf(it.p);
@@ -533,7 +534,8 @@ export function createBodies(opts) {
       const p = it.p;
       const b = it.build;
       const spec = it.pose;
-      const J = solve(spec, p, b, scale, it.x ?? p.x, it.y ?? p.y);
+      // Joints handed in (captured motion) are drawn as they are.
+      const J = it.J || solve(spec, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
       o = n * VERTS * 3;
       for (let s = 0; s < 2; s++) {

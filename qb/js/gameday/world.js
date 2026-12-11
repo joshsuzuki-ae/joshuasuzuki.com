@@ -27,9 +27,10 @@ const v = new THREE.Vector3();
 // canvas: the canvas to draw on (the world owns its WebGL context).
 // opts: antialias (default true), small (true on small screens: a lighter
 // field texture and no benches), strict (refuse a software-only WebGL; throws
-// if the context can't be had).
+// if the context can't be had), trial (the skinned-player trial, see
+// scene.js; leave out for the players as they are).
 export function createWorld(canvas, opts = {}) {
-  const scene = createScene({ canvas, antialias: opts.antialias !== false, small: !!opts.small, strict: !!opts.strict });
+  const scene = createScene({ canvas, antialias: opts.antialias !== false, small: !!opts.small, strict: !!opts.strict, trial: opts.trial || null });
   let W = 1;
   let H = 1;
   let lost = null;

@@ -40,7 +40,9 @@ const q = new URLSearchParams(location.search);
 const num = (k, d) => (q.has(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : d);
 const canvas = document.querySelector("[data-canvas]");
 const note = document.querySelector("[data-note]");
-const world = createWorld(canvas);
+// players=skinned and motion=captured switch on the skinned-player trial.
+const trial = q.get("players") === "skinned" || q.get("motion") === "captured" ? { players: q.get("players"), motion: q.get("motion") } : null;
+const world = createWorld(canvas, { trial });
 const camera = world.camera({ fov: num("fov", 62), near: 0.06 });
 world.setQuality(4 - Math.max(1, Math.min(4, num("quality", 4))));
 
@@ -211,7 +213,7 @@ function frame(now) {
     const st = world.stats();
     note.textContent = `${state.phase} t=${state.t.toFixed(2)}  yaw ${look.yaw.toFixed(2)} pitch ${look.pitch.toFixed(2)}  ${st.calls} calls ${Math.round(st.triangles / 1000)}k tris  quality ${4 - st.rung}/4\ndrag or arrows: look   Space: snap / next   P: pause   H: huddle   B: step back`;
   }
-  window.eyeReady = true;
+  window.eyeReady = world.stats().trial.ready;
 }
 
 window.addEventListener("keydown", (ev) => {

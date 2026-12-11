@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'"
+    />
+    <meta name="robots" content="noindex" />
+    <title>QB1 skinned player trial (dev)</title>
+    <link rel="stylesheet" href="skinned.css" />
+  </head>
+  <body>
+    <header>
+      <b>Skinned player trial</b>
+      <button type="button" data-cam>Camera: helmet</button>
+      <button type="button" data-pause>Pause</button>
+      <button type="button" data-next>Next play</button>
+      <button type="button" data-measure title="Times a finished frame of each side on this device">Measure</button>
+      <label>Right side: <select data-players><option value="skinned">skinned character</option><option value="drawn">drawn in code</option></select></label>
+      <label><select data-motion><option value="captured">recorded motion</option><option value="eased">eased poses</option></select></label>
+      <span data-clock></span>
+    </header>
+    <main>
+      <figure>
+        <canvas data-before></canvas>
+        <figcaption><b>Today</b> · players drawn in code, poses eased together<span data-stat-before></span></figcaption>
+      </figure>
+      <figure>
+        <canvas data-after></canvas>
+        <figcaption><b data-after-name>Trial</b><span data-stat-after></span></figcaption>
+      </figure>
+    </main>
+    <script type="module" src="skinned-trial.js"></script>
+  </body>
+</html>

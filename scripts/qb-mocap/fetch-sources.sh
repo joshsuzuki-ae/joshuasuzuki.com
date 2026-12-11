@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Fetches what the skinned-player trial is built from, then says how to
+# rebuild the two files the trial loads:
+#
+#   scripts/qb-mocap/fetch-sources.sh [dir]     (default: a folder in $TMPDIR)
+#
+# Motion: seven takes from the Carnegie Mellon University motion capture
+# database (mocap.cs.cmu.edu; the database was created with funding from NSF
+# EIA-0196217), in B. Hahne's BVH conversion. CMU's terms: the data may be
+# copied, modified and redistributed, and included in commercial products;
+# it may not be resold as data.
+#
+# Character: Quaternius's "Universal Base Characters", standard (free)
+# version, CC0 1.0. itch.io hands the zip out through a download page, so
+# that one is fetched by hand.
+set -euo pipefail
+
+dir="${1:-${TMPDIR:-/tmp}/qb-mocap-src}"
+mkdir -p "$dir/bvh" "$dir/ubc"
+
+# run, jog, backpedal, sidestep, standing, an overhand throw, a catch
+for take in 143_01 16_35 141_31 141_33 140_06 79_91 143_22; do
+  subject=$(printf '%03d' "$((10#${take%%_*}))")
+  curl -fsSL --retry 3 -o "$dir/bvh/$take.bvh" "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/$subject/$take.bvh"
+done
+echo "motion: $(find "$dir/bvh" -name '*.bvh' | wc -l) takes in $dir/bvh"
+
+model=$(find -L "$dir/ubc" -name 'Superhero_Male_FullBody.gltf' -path '*Godot*' | head -n 1)
+if [ -z "$model" ]; then
+  cat <<EOF
+character: not here yet. In a browser, open
+  https://quaternius.itch.io/universal-base-characters
+choose "Download Now", then "No thanks, just take me to the downloads", take
+the Standard zip, and unzip it into $dir/ubc. Then run this again.
+EOF
+  exit 0
+fi
+
+cat <<EOF
+character: $model
+
+To rebuild the trial's files:
+  node scripts/qb-mocap/convert.mjs "$dir/bvh" qb/dev/skinned/mocap.bin
+  node scripts/qb-mocap/pack-model.mjs "$model" qb/dev/skinned/player.bin
+EOF
