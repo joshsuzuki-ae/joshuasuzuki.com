@@ -863,6 +863,165 @@ test("third and short: man coverage and other downs play as before", async () =>
   }
 });
 
+test("a called motion: the call names who moves and how, or that nobody does", async () => {
+  const m = await load();
+  const { motionMen, motionAllowed } = m.offense;
+  // Who can go: the inside receiver away from the call, else the one to it, else the flanker; an inline tight end shifts.
+  assert.equal(motionMen("gunDoubles").motion.role, "b2");
+  assert.equal(motionMen("iPro").motion.role, "f1");
+  assert.equal(motionMen("iPro").shift.pos, "TE");
+  assert.equal(motionMen("gunEmpty").shift, null);
+  assert.ok(motionAllowed("gunDoubles", "orbit") && !motionAllowed("ucDoubles", "orbit"), "the orbit needs the gun");
+  assert.ok(motionAllowed("gunDoubles", "none") && !motionAllowed("gunDoubles", "moonwalk") && !motionAllowed("gunEmpty", "shift"));
+  for (let seed = 1; seed <= 20; seed++) {
+    const at = (motion, over = {}) => m.engine.createSnap(setup(m, { seed, formation: "gunDoubles", concept: "stick", kill: "verts", motion, ...over }));
+    const none = at(null);
+    assert.equal(none.motionMan, null);
+    assert.equal(none.motionType, null);
+    for (const type of ["jet", "across", "return", "orbit"]) {
+      const s = at({ type });
+      assert.equal(s.byId[s.motionMan].role, "b2", type);
+      assert.equal(s.motionType, type);
+      assert.ok(s.call.some((t) => t.kind === "motion"), "the call says the motion");
+    }
+    assert.equal(at({ type: "jet", role: "f2" }).byId[at({ type: "jet", role: "f2" }).motionMan].role, "f2", "the call can name the man");
+    assert.equal(at({ type: "moonwalk" }).motionMan, null);
+    assert.equal(at({ type: "shift" }, { formation: "gunSpread10" }).motionMan, null, "no tight end to shift in Gun Spread");
+    const shift = at({ type: "shift" }, { formation: "aceTwins", concept: "stick" });
+    assert.equal(shift.byId[shift.motionMan].pos, "TE");
+  }
+  // The called motion runs before the snap, and no motion means the ball can come at once.
+  const run = (motion) => {
+    const s = m.engine.createSnap(setup(m, { seed: 3, formation: "gunDoubles", concept: "stick", kill: "verts", motion, auto: true, playClock: 20 }));
+    m.engine.command(s, { type: "set" });
+    let steps = 0;
+    while (s.phase === "presnap" && !m.engine.readyToSnap(s) && steps++ < 900) m.engine.step(s);
+    return { s, steps };
+  };
+  assert.ok(run(null).steps < 5, "no motion: ready as soon as they're set");
+  const moved = run({ type: "across" });
+  assert.ok(moved.steps > 30 && moved.s.motion && moved.s.motion.done, "the motion ran and finished");
+});
+
+test("a shift-system book shifts on every snap, but with a called motion only when the call is a shift", async () => {
+  const m = await load();
+  const books = await sim("playbooks.js");
+  const book = books.bookSetup("johnson", null);
+  assert.ok(book.mechanics.includes("shiftSystem"));
+  const run = (over) => {
+    const s = m.engine.createSnap(setup(m, { seed: 5, formation: "aceTwins", concept: "stick", kill: "verts", book, auto: true, playClock: 20, ...over }));
+    m.engine.command(s, { type: "set" });
+    for (let i = 0; i < 900 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s);
+    return s;
+  };
+  assert.equal(run({}).shifts, 1, "the engine's own call shifts");
+  assert.ok(!run({ motion: null }).shifts, "no motion called: no shift");
+  assert.ok(!run({ motion: { type: "across" } }).shifts, "a motion called: no shift");
+  assert.equal(run({ motion: { type: "shift" } }).shifts, 1, "a shift called: they shift");
+});
+
+test("a called protection and tag are part of the play: who blocks, who runs what, who is the first look", async () => {
+  const m = await load();
+  const { maxProtectors, calledRoutes, conceptRoutes } = m.offense;
+  assert.deepEqual(maxProtectors("stick", "aceTwins"), ["rb", "f2"]);
+  assert.deepEqual(maxProtectors("stick", "gunEmpty"), [], "nobody to keep in from empty");
+  assert.deepEqual(calledRoutes("stick", "gunTrips").routes, conceptRoutes("stick", "gunTrips"), "no protection or tag: the concept as drawn");
+  assert.equal(calledRoutes("stick", "gunTrips", { tag: { role: "b1", route: "nonsense" } }).first, null);
+  const base = m.engine.createSnap(setup(m, { formation: "aceTwins", concept: "stick", kill: "verts" }));
+  const max = m.engine.createSnap(setup(m, { formation: "aceTwins", concept: "stick", kill: "verts", protection: "max" }));
+  for (const role of ["rb", "f2"]) {
+    assert.equal(max.byRole[role].routeKey, "block", role);
+    assert.ok(!max.reads.some((r) => r.role === role), `${role} is not a read`);
+  }
+  assert.equal(max.reads.length, base.reads.filter((r) => r.role !== "rb" && r.role !== "f2").length);
+  const num = (s) => Number(s.call.find((t) => t.kind === "protection").text.split(" ")[0]);
+  assert.ok(num(max) > num(base), `the call counts the extra blockers: ${num(base)} to ${num(max)}`);
+  // It is the call, not a change at the line: the answer key still applies.
+  assert.ok(!max.maxProtect && !Object.keys(max.hotRoutes).length);
+  const an = m.oracle.analyzeSnap(setup(m, { formation: "aceTwins", concept: "stick", kill: "verts", protection: "max", auto: true }), { variants: 1 });
+  assert.ok(an && an.reads.length && an.reads.every((r) => !["rb", "f2"].includes(max.byId[r.id].role)), "the answer key runs the called protection");
+  // Scat: the checking back is out on a swing.
+  const scat = m.engine.createSnap(setup(m, { formation: "gunTrips", concept: "stick", kill: "verts", protection: "scat" }));
+  assert.equal(m.engine.createSnap(setup(m, {})).byRole.rb.routeKey, "checkdown");
+  assert.equal(scat.byRole.rb.routeKey, "swing");
+  // A tag: his route changes and he is the first look; the rest follow in order.
+  const plain = m.engine.createSnap(setup(m, {}));
+  const tagged = m.engine.createSnap(setup(m, { tag: { role: "b1", route: "go" } }));
+  assert.equal(tagged.byRole.b1.routeKey, "go");
+  assert.equal(tagged.reads[0].role, "b1");
+  assert.equal(tagged.byRole.b1.readNum, 1);
+  assert.equal(tagged.tagId, tagged.byRole.b1.id);
+  assert.deepEqual(tagged.reads.slice(1).map((r) => r.role), plain.reads.map((r) => r.role).filter((r) => r !== "b1"));
+  assert.equal(plain.tagId, null);
+  // The tag survives a motion that re-deals the routes, and stays behind when the play is killed.
+  const s = m.engine.createSnap(setup(m, { formation: "gunDoubles", tag: { role: "b1", route: "go" }, motion: { type: "across" }, auto: true, playClock: 20 }));
+  m.engine.command(s, { type: "set" });
+  for (let i = 0; i < 900 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s);
+  assert.ok(s.motion && s.motion.done);
+  assert.equal(s.byRole.b1.routeKey, "go");
+  assert.equal(s.reads[0].role, "b1");
+  m.engine.command(s, { type: "kill" });
+  assert.equal(s.concept, "verts");
+  assert.equal(s.tagId, null);
+  assert.equal(s.byRole.b1.routeKey, conceptRoutes("verts", "gunDoubles").b1);
+});
+
+test("a lineup puts each man's speed, hands, blocking and tired legs on the field", async () => {
+  const m = await load();
+  const { tiredLegs } = await sim("players.js");
+  assert.equal(tiredLegs(100), 1);
+  assert.equal(tiredLegs(65), 1);
+  assert.ok(Math.abs(tiredLegs(20) - 0.92) < 1e-9 && tiredLegs(0) >= 0.9);
+  const plain = m.engine.createSnap(setup(m, { formation: "aceTwins" }));
+  const lineup = { X: { speed: 1.05, hands: -0.03, num: 13 }, Z: { quick: 1.07, hands: 0.04 }, Y: { block: 1.3, energy: 40 }, RB: { block: 1.2, hands: 0.1, energy: 60 } };
+  const s = m.engine.createSnap(setup(m, { formation: "aceTwins", lineup }));
+  const pair = (label) => [plain.offense.find((p) => p.label === label), s.offense.find((p) => p.label === label)];
+  const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} vs ${b}`);
+  let [a, b] = pair("X");
+  near(b.attrs.speed, a.attrs.speed * 1.05, "X speed");
+  near(b.attrs.hands, a.attrs.hands - 0.03, "X hands");
+  assert.equal(b.num, 13);
+  assert.equal(b.fatigue, 1);
+  [a, b] = pair("Z");
+  near(b.attrs.accel, a.attrs.accel * 1.07, "Z accel");
+  near(b.attrs.decel, a.attrs.decel * 1.07, "Z decel");
+  near(b.attrs.speed, a.attrs.speed, "Z speed");
+  [a, b] = pair("Y");
+  near(b.fatigue, tiredLegs(40), "a tired tight end's legs");
+  near(b.attrs.hands, a.attrs.hands - 0.03, "and his hands");
+  assert.equal(b.blockSkill, 1.3);
+  [a, b] = pair("RB");
+  near(b.attrs.hands, a.attrs.hands + 0.1, "RB hands (60% energy: legs go first, hands at 55)");
+  assert.ok(b.fatigue < 1);
+  // A man the lineup doesn't name, and every lineman, is the engine's own.
+  for (const p of s.offense) {
+    if (lineup[p.label]) continue;
+    const q = plain.offense.find((o) => o.id === p.id);
+    assert.deepEqual(p.attrs, q.attrs, p.label);
+    assert.equal(p.blockSkill, undefined);
+  }
+  // A back who blocks well holds his rusher longer; one who doesn't, shorter.
+  let checked = 0;
+  for (let seed = 1; seed <= 60 && checked < 5; seed++) {
+    const snapWith = (block) => {
+      const st = m.engine.createSnap(setup(m, { seed, formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover0", protection: "max", lineup: block ? { RB: { block } } : undefined }));
+      m.engine.command(st, { type: "snap" });
+      return st;
+    };
+    const p0 = snapWith(null);
+    const r0 = p0.rushers.find((r) => r.rush.blockerId === "o_RB" && Number.isFinite(r.rush.winT));
+    if (!r0) continue;
+    checked++;
+    for (const block of [1.3, 0.8]) {
+      const r1 = snapWith(block).rushers.find((r) => r.id === r0.id);
+      near(r1.rush.winT, r0.rush.winT * block, `seed ${seed}: the back's rusher`);
+    }
+    const others = snapWith(1.3).rushers.filter((r) => r.rush.blockerId !== "o_RB");
+    for (const r of others) assert.equal(r.rush.winT, p0.rushers.find((x) => x.id === r.id).rush.winT, "linemen's rushers are untouched");
+  }
+  assert.ok(checked >= 3, `${checked} snaps with the back on a rusher`);
+});
+
 test("the boot rolls toward its flat and corner", async () => {
   const m = await load();
   for (const dir of [1, -1]) {

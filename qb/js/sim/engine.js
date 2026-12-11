@@ -1,13 +1,13 @@
 import { createRng } from "./rng.js";
 import { clamp, lerp, angleDiff, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
-import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf } from "./players.js";
+import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs } from "./players.js";
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
-import { FORMATIONS, CONCEPTS, DROPS, alignFormation, conceptRoutes, dropFor, buildCall } from "./offense.js";
+import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, alignFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, choosePersonnel, fakeRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
-import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection } from "./rush.js";
+import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
 
 export const DT = 1 / 60;
@@ -116,11 +116,35 @@ export function createSnap(setup) {
     state.mikeId = setup.mikeId || state.byId.d_MIKE.id;
     state.centerCalls = { mikeId: state.mikeId, slide: state.slide };
   }
+  if (setup.lineup) applyLineup(state, setup.lineup);
   chooseMotion(state);
   state.audibles = audibleOptions(state);
   rebuildCall(state);
   predictProtection(state);
   return state;
+}
+
+// setup.lineup (off by default): who is on the field, by formation letter
+// ("X", "Z", "RB"...). Each man: { speed, quick, hands, block, energy, num }.
+// `speed` and `quick` scale his top speed and his acceleration and braking;
+// `hands` adds to his catching; `block` scales how long he holds a rusher;
+// `energy` (0 to 100) is how fresh he is: under 65 his legs go, under 55 he
+// drops more. A man the lineup doesn't name plays as the engine's own.
+const TIRED_HANDS = 55;
+function applyLineup(state, lineup) {
+  for (const p of state.offense) {
+    const man = lineup[p.label];
+    if (!man || p.pos === "OL" || p.pos === "QB") continue;
+    const energy = man.energy ?? 100;
+    p.attrs.speed *= man.speed ?? 1;
+    p.attrs.accel *= man.quick ?? 1;
+    p.attrs.decel *= man.quick ?? 1;
+    p.attrs.hands = clamp(p.attrs.hands + (man.hands ?? 0) - (energy < TIRED_HANDS ? 0.03 : 0), 0.2, 0.97);
+    p.fatigue = tiredLegs(energy);
+    p.blockSkill = man.block ?? 1;
+    p.energy = energy;
+    if (man.num != null) p.num = man.num;
+  }
 }
 
 // A playbook's modifiers on the base knobs.
@@ -175,12 +199,20 @@ export function autoThrowType(state, r) {
   return "bullet";
 }
 
+// A shift-system book re-sets the offense before every snap. With a called
+// motion (setup.motion) it does only when the call is a shift.
+function shiftSystem(state) {
+  if (!state.book || !state.book.mechanics.includes("shiftSystem")) return false;
+  const called = state.setup.motion;
+  return called === undefined || (!!called && called.type === "shift");
+}
+
 export function readyToSnap(state) {
   return callReady(state);
 }
 
 function callReady(state) {
-  if (state.book && state.book.mechanics.includes("shiftSystem") && !state.shifts) return false;
+  if (shiftSystem(state) && !state.shifts) return false;
   if (state.shiftT !== undefined && state.t - state.shiftT < 0.9) return false;
   if (!state.motionMan) return true;
   const m = state.motion;
@@ -194,7 +226,7 @@ function callReady(state) {
 function runCalledMovement(state) {
   if (!state.auto || !state.atLine) return;
   const since = state.t - state.atLineT;
-  if (state.book && state.book.mechanics.includes("shiftSystem") && !state.shifts && since >= SHIFT_AT) presnapCommand(state, { type: "shift" });
+  if (shiftSystem(state) && !state.shifts && since >= SHIFT_AT) presnapCommand(state, { type: "shift" });
   const shiftDone = state.shiftT === undefined || state.t - state.shiftT >= 0.9;
   if (state.motionMan && !state.motion && shiftDone && since >= MOTION_AT) startMotion(state);
   if (state.queuedHuts && callReady(state)) {
@@ -207,7 +239,7 @@ function rebuildCall(state) {
   const mm = state.motionMan ? state.byId[state.motionMan] : null;
   const term = state.setup.terminology;
   const book = state.book && (!term || term === "book") && !state.killed && !state.audibled ? state.book : null;
-  state.call = buildCall({ formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed || !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
+  state.call = buildCall({ routes: state.calledRoutes ? state.routeMap : null, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed || !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.
@@ -261,8 +293,14 @@ function setupDefense(state) {
 function applyConcept(state, conceptKey) {
   state.concept = conceptKey;
   const c = CONCEPTS[conceptKey];
-  const routeMap = conceptRoutes(conceptKey, state.formation);
+  // setup.protection and setup.tag (off by default): the call's protection
+  // ("max" or "scat") and tag ({ role, route }) change the play that was
+  // called, not the one it is killed to.
+  const su = state.setup;
+  const asCalled = conceptKey === su.concept && (su.protection || su.tag) ? calledRoutes(conceptKey, state.formation, { protection: su.protection, tag: su.tag }) : null;
+  const routeMap = asCalled ? asCalled.routes : conceptRoutes(conceptKey, state.formation);
   state.routeMap = routeMap;
+  state.calledRoutes = !!asCalled;
   state.dropKey = dropFor(conceptKey, state.formation);
   state.drop = DROPS[state.dropKey];
   // Long fakes: the play-action holds longer, and so does the QB's back to the defense.
@@ -272,7 +310,10 @@ function applyConcept(state, conceptKey) {
   const byRole = {};
   for (const p of state.offense) if (p.role && p.role !== "ol" && p.role !== "qb") byRole[p.role] = p;
   state.byRole = byRole;
-  for (const role of c.reads) {
+  // A tagged man is the first look; the concept's progression follows.
+  const first = asCalled ? asCalled.first : null;
+  state.tagId = first && byRole[first] ? byRole[first].id : null;
+  for (const role of first ? [first, ...c.reads.filter((r) => r !== first)] : c.reads) {
     const p = byRole[role];
     if (p && routeMap[role] !== "block" && routeMap[role] !== "mesh") state.reads.push({ id: p.id, n: state.reads.length + 1, role });
   }
@@ -405,7 +446,7 @@ function presnapCommand(state, cmd) {
     case "shift": {
       // Shift system: the offense re-sets and the defense has to re-check.
       // Their real look shows while they do; every extra shift risks a flag.
-      if (!state.book || !state.book.mechanics.includes("shiftSystem") || state.shifts) return false;
+      if (!shiftSystem(state) || state.shifts) return false;
       state.shifts = 1;
       state.shiftT = state.t;
       log(state, "shift", "Shift!");
@@ -551,6 +592,22 @@ function dummyPick(state) {
 
 // Motion types. The called one runs when you press M.
 function chooseMotion(state) {
+  // setup.motion (off by default): the call names its motion, { type, role },
+  // or null for none. `role` is who goes; left out, it's the formation's
+  // motion man (or its shifting tight end).
+  const called = state.setup.motion;
+  if (called !== undefined) {
+    const type = called && MOTION_WORD[called.type] ? called.type : null;
+    let who = null;
+    if (type) {
+      const men = motionMen(state.formation);
+      const role = called.role || (type === "shift" ? men.shift : men.motion)?.role;
+      who = role ? state.byRole[role] || null : null;
+    }
+    state.motionMan = who ? who.id : null;
+    state.motionType = who ? type : null;
+    return;
+  }
   const rng = state.rng;
   // Whether the call has motion at all: the book's motion rate, or about half.
   const rate = state.book && state.book.motionRate != null ? state.book.motionRate : 0.5;
@@ -1869,7 +1926,7 @@ function defenderStep(state, d, dt) {
     // His man stayed in to block, so he comes. A spare blocker picks him up
     // if there is one; otherwise he's a late rusher nobody has.
     const spare = state.blockers.find((b) => b.block && b.block.help && !b.block.rusherId);
-    d.rush = { blockerId: spare ? spare.id : null, phase: spare ? "approach" : "free", edge: false, side: d.x < state.ballX ? -1 : 1, engagedT: 0, winT: spare ? Math.max(0.9, 1.9 * state.knobs.rushTime) : 0 };
+    d.rush = { blockerId: spare ? spare.id : null, phase: spare ? "approach" : "free", edge: false, side: d.x < state.ballX ? -1 : 1, engagedT: 0, winT: spare ? Math.max(0.9, 1.9 * state.knobs.rushTime) * blockSkill(state, spare.id) : 0 };
     state.rushers.push(d);
     if (spare) spare.block = { rusherId: d.id, engaged: false };
     else {

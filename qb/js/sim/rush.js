@@ -190,6 +190,15 @@ export function initRush(state, rng) {
     // With the QB's count, a spare lineman helps only on a man in the count.
     b.block = { rusherId: null, help: true, only: b.pos === "OL" ? state.counted || null : null };
   }
+  // A back or tight end who blocks well holds his man longer (setup.lineup).
+  for (const r of rushers) r.rush.winT *= blockSkill(state, r.rush.blockerId);
+}
+
+// How long a back or tight end holds a rusher, against the engine's own: 1
+// unless the lineup says how well he blocks. Linemen are the engine's.
+export function blockSkill(state, blockerId) {
+  const b = blockerId ? state.byId[blockerId] : null;
+  return b && b.pos !== "OL" && b.blockSkill ? b.blockSkill : 1;
 }
 
 // The protectionCalls review: what the QB's Mike and slide left unblocked,
