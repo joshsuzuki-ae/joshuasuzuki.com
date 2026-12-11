@@ -3,7 +3,7 @@ import { PROTECTIONS, tagOf } from "./call.js";
 import { isRun, isDropback } from "./install.js";
 import { personnelName, bucketOf } from "./defense-ai.js";
 import { isSuccess, gainOf } from "./snap.js";
-import { conceptFits, beatsText } from "./matchups.js";
+import { conceptBeats as conceptFits, beatsText } from "../../qb/js/sim/defense.js";
 
 // After the whistle: what the defense was in, and up to four reasons the
 // call worked or didn't. The call and the execution are judged apart: the
@@ -23,8 +23,8 @@ export function gradeLetter(grade, sit) {
 const RUN_REASONS = {
   numbers: (o) => ["good", o.box.blk.count >= o.box.hats.count ? `You had the numbers: ${o.box.blk.count} blockers for ${o.box.hats.count} in the box.` : "You had a blocker for every man at the point of attack."],
   outnumbered: (o) => ["bad", o.box.hats.count > o.box.blk.count ? `Outnumbered up front: ${o.box.hats.count} in the box against ${o.box.blk.count} blockers.` : "They had an extra man to the side you ran."],
-  keyed: (o) => ["bad", `He was playing run (${pct(o.pRun)}): the linebackers fit it downhill.`],
-  unexpected: (o) => ["good", `He was playing pass (${pct(1 - o.pRun)}): the run fits were light and late.`],
+  keyed: (o) => ["bad", `He was playing run (${pct(o.runRead)}): the linebackers fit it downhill.`],
+  unexpected: (o) => ["good", `He was playing pass (${pct(1 - o.runRead)}): the run fits were light and late.`],
   drawVsPass: () => ["good", "The draw caught them rushing upfield and dropping into coverage."],
   drawVsRun: () => ["bad", "They were sitting on the run; a draw needs them thinking pass."],
   flowed: (o, v) => (v > 0 ? ["good", "They flowed hard to the run and the counter cut back against them."] : null),
