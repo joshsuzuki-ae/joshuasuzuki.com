@@ -1334,7 +1334,7 @@ test("the sheet call: personnel, formation, motion, protection, play, tag, in ea
 
 test("what each concept is drawn up to beat, and a coordinator who has seen it leans away from it", async () => {
   const m = await load();
-  const { conceptBeats, beatsText, isMan, leanCoverage, COVERAGES } = m.defense;
+  const { conceptBeats, beatsSituation, beatsText, isMan, leanCoverage, COVERAGES } = m.defense;
   assert.ok(isMan("cover0") && isMan("cover1") && isMan("cover1Blitz") && isMan("twoMan"));
   assert.ok(!isMan("cover3") && !isMan("cover2") && !isMan("fireZone"));
   for (const concept of Object.keys(m.offense.CONCEPTS)) {
@@ -1344,31 +1344,49 @@ test("what each concept is drawn up to beat, and a coordinator who has seen it l
     assert.ok(/^Cover /.test(c.beats) ? beatsText(concept) === c.beats : beatsText(concept)[0] === c.beats[0].toLowerCase(), concept);
     for (const key of Object.keys(COVERAGES)) assert.equal(typeof conceptBeats(concept, key), "boolean");
   }
-  // What a concept beats is measured on the answer keys (concept-beats.js), for every concept that throws against every coverage.
+  // What a concept beats is measured on the answer keys (concept-beats.js), for every concept that throws
+  // against every coverage, in three situations: first and 10, third and 3, third and 8.
   const { CONCEPT_VALUE } = await sim("concept-beats.js");
+  const { measure, SITUATIONS } = await import(pathToFileURL(path.join(__dirname, "qb-sim", "build-concept-beats.mjs")).href);
   const passing = Object.keys(m.offense.CONCEPTS).filter((k) => m.offense.CONCEPTS[k].family !== "run");
-  assert.deepEqual(Object.keys(CONCEPT_VALUE).sort(), [...passing].sort());
-  for (const concept of passing) {
-    assert.deepEqual(Object.keys(CONCEPT_VALUE[concept]).sort(), Object.keys(COVERAGES).sort(), concept);
-    for (const v of Object.values(CONCEPT_VALUE[concept])) assert.ok(Number.isFinite(v) && v >= 0 && v < 4);
-    const beaten = Object.keys(COVERAGES).filter((k) => conceptBeats(concept, k)).length;
-    assert.ok(beaten >= 2 && beaten <= 12, `${concept} beats ${beaten} of 14 coverages`);
+  assert.deepEqual(Object.keys(CONCEPT_VALUE), ["first10", "third3", "third8"]);
+  assert.deepEqual(Object.keys(SITUATIONS), Object.keys(CONCEPT_VALUE));
+  // The row a down and distance picks: the measured situation it is nearest. No situation is first and 10.
+  for (const [key, sit] of Object.entries(SITUATIONS)) assert.equal(beatsSituation(sit), key);
+  assert.equal(beatsSituation(), "first10");
+  assert.equal(beatsSituation({ down: 2, togo: 12 }), "first10");
+  assert.equal(beatsSituation({ down: 3, togo: 1 }), "third3");
+  assert.equal(beatsSituation({ down: 3, togo: 5 }), "third3");
+  assert.equal(beatsSituation({ down: 3, togo: 6 }), "third8");
+  assert.equal(beatsSituation({ down: 4, togo: 2 }), "third3");
+  assert.equal(beatsSituation({ down: 4, togo: 15 }), "third8");
+  let moved = 0;
+  for (const [situation, table] of Object.entries(CONCEPT_VALUE)) {
+    const sit = SITUATIONS[situation];
+    assert.deepEqual(Object.keys(table).sort(), [...passing].sort(), situation);
+    for (const concept of passing) {
+      assert.deepEqual(Object.keys(table[concept]).sort(), Object.keys(COVERAGES).sort(), `${situation} ${concept}`);
+      for (const v of Object.values(table[concept])) assert.ok(Number.isFinite(v) && v >= 0 && v < 4);
+      const beaten = Object.keys(COVERAGES).filter((k) => conceptBeats(concept, k, sit));
+      assert.ok(beaten.length >= 2 && beaten.length <= 12, `${situation}: ${concept} beats ${beaten.length} of 14 coverages`);
+      moved += Object.keys(COVERAGES).filter((k) => conceptBeats(concept, k, sit) !== conceptBeats(concept, k)).length;
+    }
   }
+  assert.ok(moved > 30, `what a concept beats moves with the down and distance (${moved} concept and coverage pairs differ from first and 10)`);
   assert.ok(!conceptBeats("zoneRun", "cover3") && !conceptBeats("stick", "nonsense"), "a run, or a coverage the table doesn't have, beats nothing");
   // And the table still agrees with the keys: the coverage each concept is worth most against, measured afresh,
   // is worth more than the one it is worth least against. (If this fails after a sim change, rebuild the table.)
-  const { measure } = await import(pathToFileURL(path.join(__dirname, "qb-sim", "build-concept-beats.mjs")).href);
-  let best = 0;
-  let worst = 0;
-  let n = 0;
-  for (const concept of ["stick", "smash", "mesh", "yankee", "paCrossers", "drift", "spacing", "texas"]) {
-    const row = Object.entries(CONCEPT_VALUE[concept]).sort((x, y) => y[1] - x[1]);
-    assert.ok(conceptBeats(concept, row[0][0]) && !conceptBeats(concept, row[row.length - 1][0]), concept);
-    best += measure(concept, row[0][0], 2);
-    worst += measure(concept, row[row.length - 1][0], 2);
-    n++;
+  for (const [situation, concepts, gap] of [["first10", ["stick", "smash", "mesh", "drift"], 0.4], ["third3", ["stick", "mesh"], 0.25], ["third8", ["smash", "texas"], 0.4]]) {
+    let best = 0;
+    let worst = 0;
+    for (const concept of concepts) {
+      const row = Object.entries(CONCEPT_VALUE[situation][concept]).sort((x, y) => y[1] - x[1]);
+      assert.ok(conceptBeats(concept, row[0][0], SITUATIONS[situation]) && !conceptBeats(concept, row[row.length - 1][0], SITUATIONS[situation]), concept);
+      best += measure(concept, row[0][0], 2, situation) / concepts.length;
+      worst += measure(concept, row[row.length - 1][0], 2, situation) / concepts.length;
+    }
+    assert.ok(best > worst + gap, `${situation}: the answer is worth ${best.toFixed(2)} against what a concept beats most and ${worst.toFixed(2)} against what stops it`);
   }
-  assert.ok(best / n > worst / n + 0.4, `the answer is worth ${(best / n).toFixed(2)} against what a concept beats most and ${(worst / n).toFixed(2)} against what stops it`);
   // Thrown at him from this formation: he leans to what stops it. Nothing thrown: the menu as it was.
   const calls = m.game.tendencies({ down: 1, togo: 10, los: 30 }, m.knobs.KNOBS).calls;
   assert.deepEqual(leanCoverage(calls, { thrown: [] }), calls);
@@ -1380,6 +1398,12 @@ test("what each concept is drawn up to beat, and a coordinator who has seen it l
   assert.ok(share(calls, beaten) > 0.1);
   assert.ok(share(once, beaten) < share(calls, beaten) * 0.7, "seen once: fewer of the coverages it beats");
   assert.ok(share(thrice, beaten) < share(once, beaten) * 0.6, "seen three times: fewer still");
+  // The lean is read in the situation it is given.
+  const third = SITUATIONS.third8;
+  const beatenLate = (k) => conceptBeats("stick", k, third);
+  const late = leanCoverage(calls, { thrown: [["stick", 1]], sit: third });
+  assert.ok(share(late, beatenLate) < share(calls, beatenLate) * 0.7);
+  assert.deepEqual(leanCoverage(calls, { thrown: [["stick", 1]], sit: { down: 1, togo: 10 } }), once);
 });
 
 test("a screen runs into what the defense expects: a front playing run reads it, one playing pass is past it", async () => {
