@@ -1,5 +1,6 @@
 import { CENTER_X, FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, NUMBERS_LEFT, NUMBERS_RIGHT } from "./field.js";
 import { clamp } from "./geom.js";
+import { FORMATIONS } from "./offense.js";
 
 // Coverage calls. `family` is the post-snap truth the grader and the reads key
 // on. `shell` is the honest pre-snap look; the defense may show another one
@@ -365,4 +366,147 @@ export function chooseShownShell(callKey, rng, disguiseRate) {
 
 export function shellLabel(shell) {
   return shell === "2" ? "Two-high" : shell === "1" ? "One-high" : "Zero-high";
+}
+
+// ------------------------------------------------------------------------
+// The defense's call. What a coordinator does with what he expects: how much
+// run a situation says, who he sends on against a grouping, how he leans his
+// coverage and pressure, and how a defense plays a call it has seen before.
+// These take what a game knows (the situation, what the offense has shown,
+// what just happened); the engine itself calls none of them, so a game that
+// doesn't either plays exactly as before.
+
+// Down and distance, the way a coordinator files it, with how often an
+// offense runs there.
+export const DOWN_BUCKETS = {
+  "1st": { label: "1st down", run: 0.5 },
+  "2S": { label: "2nd & short", run: 0.62 },
+  "2M": { label: "2nd & medium", run: 0.46 },
+  "2L": { label: "2nd & long", run: 0.27 },
+  "3S": { label: "3rd & short", run: 0.55 },
+  "3M": { label: "3rd & medium", run: 0.16 },
+  "3L": { label: "3rd & long", run: 0.07 },
+  "4S": { label: "4th & short", run: 0.5 },
+  "4L": { label: "4th & long", run: 0.06 },
+};
+
+export function downBucket(down, togo) {
+  if (down <= 1) return "1st";
+  if (down === 2) return togo <= 3 ? "2S" : togo <= 7 ? "2M" : "2L";
+  if (down === 3) return togo <= 2 ? "3S" : togo <= 6 ? "3M" : "3L";
+  return togo <= 2 ? "4S" : "4L";
+}
+
+// How much heavier or lighter a grouping says run than three receivers.
+const PERSONNEL_RUN = { 10: -0.2, 11: -0.07, 12: 0.1, 13: 0.17, 21: 0.15 };
+
+// The run read a situation gives before the offense has shown anything of
+// its own, 0 to 1. `sit`: { down, togo, los, quarter, clock (seconds left in
+// the quarter), margin (the offense's lead) }; only down and togo are needed.
+// `look`: what the defense can see, { personnel, formation }.
+export function runRead(sit, look = {}) {
+  if (look.formation === "gunEmpty") return 0.03;
+  let p = DOWN_BUCKETS[downBucket(sit.down, sit.togo)].run + (PERSONNEL_RUN[look.personnel] || 0);
+  // Late and behind you throw; late and ahead you run.
+  if (sit.quarter === 2 && sit.clock <= 120) p -= 0.22;
+  else if (sit.quarter === 4 && sit.clock <= 300) p += sit.margin < 0 ? -0.25 : sit.margin > 0 ? 0.2 : -0.05;
+  if (look.formation) p += FORMATIONS[look.formation].qb === "gun" ? -0.08 : 0.1;
+  // Backed up, and at the goal line.
+  if (sit.los <= 8) p += 0.08;
+  if (sit.los >= 96) p += 0.1;
+  return clamp(p, 0.04, 0.92);
+}
+
+// Who the defense sends on against an offensive grouping: base against two
+// backs or two tight ends, nickel against three receivers, dime against four
+// and on passing downs. Nobody substitutes against the hurry-up.
+// opts: { runRead (his read for this snap; the situation's by default),
+//         hurry, last (who he had on the field) }.
+export function matchPersonnel(offPersonnel, sit, opts = {}) {
+  if (opts.hurry && opts.last) return opts.last;
+  const p = opts.runRead ?? runRead(sit, { personnel: offPersonnel });
+  const group = String(offPersonnel);
+  if (group === "10") return p >= 0.5 ? "nickel" : "dime";
+  if (group === "11") return (sit.down >= 3 && sit.togo >= 7) || (sit.quarter !== undefined && sit.quarter !== 1 && sit.clock <= 120 && sit.togo >= 8) ? "dime" : "nickel";
+  if (group === "12") return (sit.down >= 3 && sit.togo >= 5) || p < 0.45 ? "nickel" : "base";
+  return sit.down >= 3 && sit.togo >= 8 ? "nickel" : "base";
+}
+
+export function personnelName(personnel) {
+  return personnel === "base" ? "Base 4-3" : personnel === "nickel" ? "Nickel 4-2-5" : "Dime 4-1-6";
+}
+
+// Calls a base defense leaves on the shelf.
+const SUB_PACKAGE_CALLS = new Set(["palms", "cover6", "twoMan", "simPressure", "tampa2"]);
+
+// Lean a menu of calls (`calls`: [key, weight] pairs, such as game.js
+// `tendencies(sit, knobs).calls`) on what the coordinator expects and what
+// just happened. Returns [key, weight] pairs to draw from. opts:
+//   runRead     0 to 1 (0.5: no lean). Expecting run, he plays single-high
+//               and brings more; expecting pass, two-high.
+//   personnel   his grouping: base keeps the menu short and mostly
+//               single-high; dime adds pressure looks and two-man.
+//   hitDeep     he just gave up a deep ball: the safeties back off.
+//   pressureWon his pressure just got home: he sends it again.
+//   pressureBeaten  his pressure just got burned: he calls it off.
+export function leanCoverage(calls, opts = {}) {
+  const lean = (opts.runRead ?? 0.5) - 0.5;
+  return calls.map(([key, weight]) => {
+    const cov = COVERAGES[key];
+    const twoHigh = String(cov.shell) === "2";
+    const singleHigh = !twoHigh && !cov.fake;
+    let v = weight;
+    if (singleHigh) v *= lean > 0 ? 1 + 1.7 * lean : 1 + 0.7 * lean;
+    if (twoHigh) v *= lean > 0 ? 1 - 1.4 * lean : 1 - 1.3 * lean;
+    if (cov.pressure && lean > 0.1) v *= 1 + lean;
+    if (opts.personnel === "base") {
+      if (twoHigh) v *= 0.45;
+      if (SUB_PACKAGE_CALLS.has(key)) v *= 0.3;
+    }
+    if (opts.personnel === "dime" && (cov.pressure || cov.fake || key === "twoMan")) v *= 1.25;
+    if (opts.hitDeep) v *= twoHigh ? 1.7 : cov.pressure ? 0.6 : 1;
+    if (opts.pressureWon && cov.pressure) v *= 1.5;
+    if (opts.pressureBeaten && (cov.pressure || cov.fake)) v *= 0.5;
+    return [key, Math.max(0.0001, v)];
+  });
+}
+
+// A defense that has seen this call from this formation `seen` times: its
+// defenders react sooner and finish more plays on the ball, and it fits a
+// run it has seen faster (`runKey`: the share of a run's yards it takes back).
+export function recognition(seen) {
+  const n = Math.max(0, Math.floor(seen || 0));
+  return {
+    defReact: n >= 3 ? 0.7 : n === 2 ? 0.8 : n === 1 ? 0.9 : 1,
+    ballHawk: n >= 3 ? 1.4 : n === 2 ? 1.25 : n === 1 ? 1.1 : 1,
+    runKey: Math.min(0.18, 0.07 * n),
+  };
+}
+
+// The knobs for one snap, as this defense plays it. opts:
+//   seen     times it has seen this call from this formation (see
+//            `recognition`; a run is fit faster, not covered faster)
+//   runRead  0 to 1. A front sure of pass comes off the ball (rush x 0.93);
+//            one sure of run is slower to the passer (x 1.07). On a screen,
+//            a front playing run is still at the line reading it and gets to
+//            the screen sooner (reaction x 1.05 down to x 0.6).
+//   kind     "pass" (default), "run" or "screen"
+// With no opts the knobs come back unchanged.
+export function defenseKnobs(knobs, opts = {}) {
+  const kind = opts.kind || "pass";
+  const seen = recognition(opts.seen);
+  let defReact = 1;
+  let ballHawk = 1;
+  let rushTime = 1;
+  if (kind !== "run") {
+    defReact = seen.defReact;
+    ballHawk = seen.ballHawk;
+  }
+  if (opts.runRead != null) {
+    if (opts.runRead <= 0.2) rushTime = 0.93;
+    else if (opts.runRead >= 0.62) rushTime = 1.07;
+    if (kind === "screen") defReact *= clamp(1.15 - opts.runRead, 0.6, 1.05);
+  }
+  if (defReact === 1 && ballHawk === 1 && rushTime === 1) return knobs;
+  return { ...knobs, defReact: knobs.defReact * defReact, ballHawk: knobs.ballHawk * ballHawk, rushTime: knobs.rushTime * rushTime };
 }
