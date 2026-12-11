@@ -5,7 +5,7 @@ import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
-import { createMotion } from "./motion.js";
+import { createMotion, separate } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -44,9 +44,49 @@ function visionUniforms() {
   };
 }
 
-function patchVision(material, U) {
+// Blades of grass, for the turf within a few yards of the camera, where the
+// field's own painting (about an inch to a texel) runs out. Grey: it scales
+// the turf's color.
+function grassDetail() {
+  const S = 256;
+  const c = document.createElement("canvas");
+  c.width = S;
+  c.height = S;
+  const g = c.getContext("2d");
+  g.fillStyle = "#808080";
+  g.fillRect(0, 0, S, S);
+  let seed = 31;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
+  g.lineCap = "round";
+  for (let i = 0; i < 5200; i++) {
+    const x = rnd() * S;
+    const y = rnd() * S;
+    const a = rnd() * Math.PI * 2;
+    const len = 3 + rnd() * 6;
+    const v = Math.round(70 + rnd() * 130);
+    g.strokeStyle = `rgba(${v},${v},${v},0.55)`;
+    g.lineWidth = 0.8 + rnd() * 0.9;
+    for (const ox of [-S, 0, S])
+      for (const oy of [-S, 0, S]) {
+        if (x + ox < -12 || x + ox > S + 12 || y + oy < -12 || y + oy > S + 12) continue;
+        g.beginPath();
+        g.moveTo(x + ox, y + oy);
+        g.lineTo(x + ox + Math.cos(a) * len, y + oy + Math.sin(a) * len);
+        g.stroke();
+      }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+
+// detail: a tiling grey texture that textures the surface near the camera.
+function patchVision(material, U, detail = null) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, U);
+    if (detail) shader.uniforms.uDetail = { value: detail };
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vQbW;")
       .replace(
@@ -67,7 +107,20 @@ function patchVision(material, U) {
         uniform vec2 uVisCone;
         uniform vec3 uVisTint;
         uniform vec2 uVisAmt;
-        uniform vec4 uPool;`
+        uniform vec4 uPool;
+        ${detail ? "uniform sampler2D uDetail;" : ""}`
+      )
+      .replace(
+        "#include <map_fragment>",
+        detail
+          ? `#include <map_fragment>
+        {
+          // Two sizes of the same blades, so the pattern doesn't repeat in step.
+          float near = 1.0 - smoothstep( 5.0, 34.0, distance( cameraPosition, vQbW ) );
+          float d = texture2D( uDetail, vQbW.xy * 1.9 ).r * 0.6 + texture2D( uDetail, vQbW.yx * 0.47 + 0.31 ).r * 0.4;
+          diffuseColor.rgb *= mix( 1.0, 0.62 + d * 0.76, near );
+        }`
+          : "#include <map_fragment>"
       )
       .replace(
         "#include <tonemapping_fragment>",
@@ -88,7 +141,7 @@ function patchVision(material, U) {
         #include <tonemapping_fragment>`
       );
   };
-  material.customProgramCacheKey = () => "qbvis";
+  material.customProgramCacheKey = () => (detail ? "qbvis-detail" : "qbvis");
   return material;
 }
 
@@ -132,7 +185,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const fieldTex = new THREE.CanvasTexture(fieldCanvas);
   fieldTex.colorSpace = THREE.SRGBColorSpace;
   fieldTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  const fieldMat = std({ map: fieldTex, roughness: 0.94, metalness: 0 });
+  const fieldMat = patchVision(new THREE.MeshStandardMaterial({ map: fieldTex, roughness: 0.94, metalness: 0 }), U, grassDetail());
   const field = new THREE.Mesh(new THREE.PlaneGeometry(TEX.x1 - TEX.x0, TEX.y1 - TEX.y0), fieldMat);
   field.position.set((TEX.x0 + TEX.x1) / 2, (TEX.y0 + TEX.y1) / 2, 0);
   field.receiveShadow = true;
@@ -345,11 +398,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const list = [];
     const ghostList = [];
     const item = (p, uni) => {
-      const it = { p, uni, pose: motion.pose(p, ctx, now) };
-      if (lead) {
-        it.x = p.x + (p.vx || 0) * lead;
-        it.y = p.y + (p.vy || 0) * lead;
-      }
+      const it = { p, uni, pose: motion.pose(p, ctx, now), x: p.x + (p.vx || 0) * lead, y: p.y + (p.vy || 0) * lead };
       if (p.id === frame.eyes) it.headless = true;
       return it;
     };
@@ -370,6 +419,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       }
       list.push(item(p, theme.defense));
     }
+    if (!presnap) separate(list, figScale);
     const info = bodies.update(list, figScale);
     ghosts.update(ghostList, figScale);
 

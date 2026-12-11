@@ -20,13 +20,29 @@ function angleDiff(a, b) {
   return d;
 }
 
-// A point in the world as [forward, right] in a player's body space.
-function toBody(p, x, y) {
+// A point in the world as [forward, right] in a player's body space, for a
+// body facing `face`.
+function toBody(p, x, y, face = p.facing) {
   const dx = x - p.x;
   const dy = y - p.y;
-  const c = Math.cos(p.facing);
-  const s = Math.sin(p.facing);
+  const c = Math.cos(face);
+  const s = Math.sin(face);
   return [dx * c + dy * s, dx * s - dy * c];
+}
+
+// The way a player is drawn facing. The simulation turns a player toward
+// the way he moves, which is right for everyone but a pass blocker: he gives
+// ground with his chest to the rusher. He faces his man when he has one
+// close, and downfield when he doesn't.
+function wantFace(p, state) {
+  const playOn = state.phase === "live" || state.phase === "air";
+  if (!playOn || p.side !== "O" || (p.status !== "blocking" && p.pos !== "OL")) return p.facing;
+  const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
+  if (man) {
+    const d = Math.hypot(man.x - p.x, man.y - p.y);
+    if (d < 7 && man.y > p.y - 1.5) return Math.atan2(man.y - p.y, man.x - p.x);
+  }
+  return Math.PI / 2;
 }
 
 // Both hands reaching toward a point (body space), no farther than `reach`
@@ -193,6 +209,7 @@ function stride(o, r, speed) {
 
 function target(p, ctx, r, now) {
   const { state, huddle } = ctx;
+  const face = r.face;
   const phase = state.phase;
   const presnap = phase === "presnap";
   const isQb = p === state.qb;
@@ -224,7 +241,7 @@ function target(p, ctx, r, now) {
     stance(o, p, state, huddle, isQb, seed);
     // Alive at the line: breathing, and the quarterback's helmet follows his eyes.
     o.pelvisZ += 0.006 * Math.sin(now * 1.4 + (seed % 9));
-    if (isQb && state.qbEyes && !huddle) o.headYaw = clamp(-angleDiff(state.qbEyes.angle, p.facing), -1.1, 1.1);
+    if (isQb && state.qbEyes && !huddle) o.headYaw = clamp(-angleDiff(state.qbEyes.angle, face), -1.1, 1.1);
     o.rate = 7;
     o.limbRate = 8;
     return o;
@@ -285,7 +302,7 @@ function target(p, ctx, r, now) {
     o.hands[1] = [0.16, 0.19, 1.16];
   } else if (ball.state === "air" && ti && !ti.throwaway && ball.T) {
     const tta = ball.T - (state.t - ball.releaseT);
-    const [bf, br] = toBody(p, ball.x, ball.y);
+    const [bf, br] = toBody(p, ball.x, ball.y, face);
     const bd = Math.hypot(bf, br);
     if (ti.targetId === p.id && tta < 0.5 && bd < 9) {
       // The catch: eyes to the ball, hands to it, off the ground for a high one.
@@ -324,7 +341,7 @@ function target(p, ctx, r, now) {
       o.twist = 0;
       if (n < 0.1) o.feet = [[0.12, -0.24, A], [-0.16, 0.24, A]];
       const man = p.block && p.block.rusherId ? state.byId[p.block.rusherId] : null;
-      const [mf, mr] = man ? toBody(p, man.x, man.y) : [9, 0];
+      const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
       if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
         const drive = 0.03 * Math.sin(now * 7 + (seed % 5));
         o.pitch = 0.42 + drive;
@@ -338,14 +355,47 @@ function target(p, ctx, r, now) {
       o.pitch = Math.max(o.pitch, 0.5);
       o.headPitch = -0.3;
       const man = p.rush.blockerId ? state.byId[p.rush.blockerId] : null;
-      const [mf, mr] = man ? toBody(p, man.x, man.y) : [9, 0];
-      const [qf, qr] = toBody(p, state.qb.x, state.qb.y);
+      const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
+      const [qf, qr] = toBody(p, state.qb.x, state.qb.y, face);
       if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) reachFor(o, mf, mr, 1.24, 0.5, 0.13);
       else if (Math.hypot(qf, qr) < 3 && qf > 0) reachFor(o, qf, qr, 1.5, 0.58, 0.2);
       else o.hands = [[0.46, -0.16, 1.2], [0.44, 0.18, 1.3]];
     }
   }
   return o;
+}
+
+// The simulation lets two players stand on the same spot (a blocker and his
+// rusher are points to it). Drawn, they are bodies: anyone closer than two
+// bodies can be is eased apart along the line between them, just in the
+// picture. list: [{ p, x, y }]; x and y are moved.
+const LINEMAN = { OL: 1, DL: 1, EDGE: 1 };
+export function separate(list, scale = 1) {
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (a.p.down > 0) continue;
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        if (b.p.down > 0) continue;
+        const big = (LINEMAN[a.p.pos] ? 1 : 0) + (LINEMAN[b.p.pos] ? 1 : 0);
+        const min = (0.62 + 0.14 * big) * scale;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2);
+        // Two players on exactly the same spot part across the field.
+        const ux = d > 1e-3 ? dx / d : 1;
+        const uy = d > 1e-3 ? dy / d : 0;
+        const push = (min - d) * 0.5;
+        a.x -= ux * push;
+        a.y -= uy * push;
+        b.x += ux * push;
+        b.y += uy * push;
+      }
+    }
+  }
 }
 
 export function createMotion() {
@@ -357,24 +407,26 @@ export function createMotion() {
       let r = recs.get(p);
       const sp = Math.hypot(p.vx || 0, p.vy || 0);
       if (!r) {
-        r = { t: now, x: p.x, y: p.y, facing: p.facing, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null };
+        r = { t: now, x: p.x, y: p.y, facing: p.facing, face: p.facing, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null };
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
       const moved = Math.hypot(p.x - r.x, p.y - r.y);
       const jump = moved > 1.5;
       const e = (rate) => 1 - Math.exp(-dt * rate);
+      const want = wantFace(p, ctx.state);
+      r.face = jump || ctx.snap ? want : r.face + angleDiff(want, r.face) * e(want === p.facing ? 30 : 9);
       r.sp += (sp - r.sp) * (jump ? 1 : e(14));
       if (sp > 0.3) {
-        const c = Math.cos(p.facing);
-        const s = Math.sin(p.facing);
+        const c = Math.cos(r.face);
+        const s = Math.sin(r.face);
         const f = (p.vx * c + p.vy * s) / sp;
         const rt = (p.vx * s - p.vy * c) / sp;
         r.sF += (f - r.sF) * (jump ? 1 : e(12));
         r.sR += (rt - r.sR) * (jump ? 1 : e(12));
       }
       if (dt > 0) {
-        const w = clamp(angleDiff(p.facing, r.facing) / dt, -8, 8);
+        const w = clamp(angleDiff(r.face, r.facing) / dt, -8, 8);
         r.turn += (-w - r.turn) * e(8);
       }
       // One full cycle (two steps) covers more ground the faster he goes.
@@ -382,9 +434,10 @@ export function createMotion() {
       r.t = now;
       r.x = p.x;
       r.y = p.y;
-      r.facing = p.facing;
+      r.facing = r.face;
 
       const T = target(p, ctx, r, now);
+      T.face = r.face;
       const c = r.cur;
       if (!c || ctx.snap || jump) {
         r.cur = T;
@@ -400,6 +453,7 @@ export function createMotion() {
         }
       c.kind = T.kind;
       c.grip = T.grip;
+      c.face = T.face;
       return c;
     },
   };

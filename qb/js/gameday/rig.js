@@ -109,8 +109,11 @@ function ik(out, a, b, l1, l2, hx, hy, hz, floor = 0) {
 // two of its ticks, say).
 export function solve(o, p, build, scale = 1, ox = p.x, oy = p.y) {
   const k = scale * build.h;
-  const cf = Math.cos(p.facing);
-  const sf = Math.sin(p.facing);
+  // `face` is the way he is drawn facing when that isn't the way the
+  // simulation has him moving (a lineman backing up with his man in front).
+  const fa = o.face ?? p.facing;
+  const cf = Math.cos(fa);
+  const sf = Math.sin(fa);
   const fallC = Math.cos(o.fall);
   const fallS = Math.sin(o.fall);
   // Body [f, r, z] to world. A fall tips the whole body about its feet:

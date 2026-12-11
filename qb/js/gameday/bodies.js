@@ -223,6 +223,48 @@ function helmetStripe() {
   return g;
 }
 
+// A piece of a rigid part: a sphere stretched to `r` and moved to `at`.
+function blob(r, at, wide = 10, high = 8) {
+  const g = new THREE.SphereGeometry(1, wide, high);
+  g.scale(r[0], r[1], r[2]);
+  g.translate(at[0], at[1], at[2]);
+  return g;
+}
+
+// A hand in wrist space, in yards: x through the palm (`palm` is the side
+// the palm faces), y across it with the thumb up, z out along the fingers.
+// Fingers are loosely curled, the way a player carries his hands.
+function handGeom(palm) {
+  const parts = [blob([0.015, 0.044, 0.052], [0, 0, 0.05])];
+  const finger = (y, len, r, curl) => {
+    const g = new THREE.CapsuleGeometry(r, len, 2, 6);
+    g.rotateX(Math.PI / 2);
+    g.translate(0, 0, len / 2);
+    g.rotateY(palm * curl);
+    g.translate(palm * 0.004, y, 0.092);
+    return g;
+  };
+  parts.push(finger(0.031, 0.062, 0.0098, 0.3), finger(0.0105, 0.07, 0.0102, 0.36), finger(-0.0105, 0.064, 0.0098, 0.42), finger(-0.031, 0.05, 0.009, 0.5));
+  const thumb = new THREE.CapsuleGeometry(0.0115, 0.05, 2, 6);
+  thumb.rotateX(Math.PI / 2);
+  thumb.translate(0, 0, 0.025);
+  thumb.rotateX(-0.75);
+  thumb.rotateY(palm * 0.45);
+  thumb.translate(palm * 0.008, 0.036, 0.03);
+  parts.push(thumb);
+  return mergeGeoms(parts);
+}
+
+// A cleat in foot space, in yards: x across, y up, z toward the toe; the
+// sole sits at y = -0.052.
+function shoeGeom() {
+  return mergeGeoms([
+    blob([0.05, 0.016, 0.142], [0, -0.036, 0.004], 10, 6),
+    blob([0.047, 0.036, 0.092], [0, -0.008, 0.052], 10, 6),
+    blob([0.043, 0.05, 0.062], [0, 0.006, -0.066], 10, 6),
+  ]);
+}
+
 const SKIN = ["#8d5a3b", "#6b432c", "#a8754f", "#c69472", "#5a3826", "#e0b48f"];
 const tmpC = new THREE.Color();
 const M = new THREE.Matrix4();
@@ -305,8 +347,9 @@ export function createBodies(opts) {
   const face = opts.ghost ? null : inst(new THREE.SphereGeometry(0.76, 10, 8), opts.materials.skin, cap, false);
   const mask = opts.ghost ? null : inst(helmetMask(), opts.materials.mask, cap, false);
   const stripe = opts.ghost ? null : inst(helmetStripe(), opts.materials.stripe || opts.materials.helmet, cap, false);
-  const shoe = inst(new THREE.SphereGeometry(1, 10, 6), opts.materials.shoe, cap * 2, opts.shadows);
-  const hand = inst(new THREE.SphereGeometry(1, 8, 6), opts.materials.skin, cap * 2, false);
+  const shoe = inst(shoeGeom(), opts.materials.shoe, cap * 2, opts.shadows);
+  // Left hands and right hands: the palms face each other.
+  const hands = [inst(handGeom(1), opts.materials.skin, cap, opts.shadows), inst(handGeom(-1), opts.materials.skin, cap, opts.shadows)];
 
   let numbers = null;
   let numPos = null;
@@ -485,7 +528,6 @@ export function createBodies(opts) {
     info.clear();
     let o = 0;
     let si = 0;
-    let hi = 0;
     let sawHeadless = false;
     list.forEach((it, n) => {
       const p = it.p;
@@ -577,8 +619,8 @@ export function createBodies(opts) {
         const f = norm([L.toe[0] - L.ankle[0], L.toe[1] - L.ankle[1], L.toe[2] - L.ankle[2]]);
         const r = norm(cross(f, [0, 0, 1]));
         const u = cross(r, f);
-        const cz = Math.max(0.05 * k, (L.ankle[2] + L.toe[2]) / 2 - 0.02 * k);
-        basis(M, r, u, f, 0.056 * k * b.limb, 0.05 * k, 0.135 * k, (L.ankle[0] + L.toe[0]) / 2, (L.ankle[1] + L.toe[1]) / 2, cz);
+        const cz = Math.max(0.054 * k, (L.ankle[2] + L.toe[2]) / 2 - 0.02 * k);
+        basis(M, r, u, f, k * b.limb, k, k, (L.ankle[0] + L.toe[0]) / 2, (L.ankle[1] + L.toe[1]) / 2, cz);
         shoe.setMatrixAt(si, M);
         shoe.setColorAt(si++, tmpC.set(it.uni.shoe || "#16181c"));
         const A = J.arms[s];
@@ -587,9 +629,9 @@ export function createBodies(opts) {
         if (Math.hypot(hrr[0], hrr[1], hrr[2]) < 0.1) hrr = cross(hf, [1, 0, 0]);
         hrr = norm(hrr);
         const hu = cross(hrr, hf);
-        basis(M, hrr, hu, hf, 0.03 * k, 0.047 * k, 0.062 * k, A.hand[0] + hf[0] * 0.04 * k, A.hand[1] + hf[1] * 0.04 * k, A.hand[2] + hf[2] * 0.04 * k);
-        hand.setMatrixAt(hi, M);
-        hand.setColorAt(hi++, tmpC.set(it.uni.glove || it.uni.skin || SKIN[b.skin]));
+        basis(M, hrr, hu, hf, k, k, k, A.hand[0] - hf[0] * 0.012 * k, A.hand[1] - hf[1] * 0.012 * k, A.hand[2] - hf[2] * 0.012 * k);
+        hands[s].setMatrixAt(n, M);
+        hands[s].setColorAt(n, tmpC.set(it.uni.glove || it.uni.skin || SKIN[b.skin]));
       }
       info.set(p.id, {
         head: [J.head[0], J.head[1], J.head[2] + hr * 1.25],
@@ -612,8 +654,9 @@ export function createBodies(opts) {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
-    for (const m of [shoe, hand]) {
-      m.count = n * 2;
+    shoe.count = n * 2;
+    for (const m of [shoe, ...hands]) {
+      if (m !== shoe) m.count = n;
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }

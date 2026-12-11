@@ -207,6 +207,36 @@ test("bodies: poses ease from one to the next instead of snapping", async () => 
   assert.ok(worst < 0.05, `hips moved ${worst.toFixed(3)} yd in one frame`);
 });
 
+test("bodies: pass blockers keep their chests to the rush, and nobody stands inside anybody", async () => {
+  const m = await load();
+  const { separate } = m.motion;
+  let sets = 0;
+  let worst = 0;
+  const state = playAndPose(m, snapSetup(m, { seed: 7, formation: "gunDoubles", concept: "texas", coverage: "cover1Dog", auto: true }), 1.9, (p, pose, st) => {
+    if (p.pos !== "OL" || (st.phase !== "live" && st.phase !== "air") || st.t < 0.5) return;
+    // The simulation turns a retreating lineman toward the quarterback;
+    // drawn, he never shows the rush his back.
+    const off = Math.abs(Math.atan2(Math.sin(pose.face - Math.PI / 2), Math.cos(pose.face - Math.PI / 2)));
+    worst = Math.max(worst, off);
+    sets++;
+  });
+  assert.ok(sets > 200, "linemen were posed during the play");
+  assert.ok(worst < 1.75, `a pass blocker was drawn turned ${worst.toFixed(2)} rad from downfield`);
+
+  // Bodies eased apart: after it, no two standing players overlap.
+  const list = [...state.offense, ...state.defense].map((p) => ({ p: { ...p, down: 0 }, x: p.x, y: p.y }));
+  list[0].x = list[1].x;
+  list[0].y = list[1].y;
+  const before = list.map((it) => [it.x, it.y]);
+  for (let i = 0; i < 8; i++) separate(list, 1);
+  let closest = Infinity;
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) closest = Math.min(closest, Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y));
+  assert.ok(closest > 0.55, `two bodies ${closest.toFixed(2)} yd apart`);
+  // It is a nudge: nobody is drawn far from where the simulation has him.
+  const moved = Math.max(...list.map((it, i) => Math.hypot(it.x - before[i][0], it.y - before[i][1])));
+  assert.ok(moved < 1.2, `a player was moved ${moved.toFixed(2)} yd`);
+});
+
 test("bodies: a stride follows the ground covered, so a frozen replay frame holds still", async () => {
   const m = await load();
   const state = m.engine.createSnap(snapSetup(m));
