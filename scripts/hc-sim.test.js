@@ -138,7 +138,10 @@ test("the called motion, protection and tag are what the engine runs", async () 
 
 test("the simulated quarterback plays like a believable starter", async () => {
   const m = await modules();
-  const t = { att: 0, comp: 0, yds: 0, sack: 0, int: 0, away: 0, runs: 0, runYds: 0 };
+  // The calls come from the sheet's section for the spot, sent in by the simulated caller the balance is
+  // measured with (scripts/hc-sim/caller.mjs): he runs about as often as NFL callers do there.
+  const { pickCall } = await load("scripts/hc-sim/caller.mjs");
+  const t = { att: 0, comp: 0, yds: 0, sack: 0, int: 0, away: 0, runs: 0, runYds: 0, plays: 0, runCalls: 0, draws: 0 };
   for (let g = 0; g < 30; g++) {
     const book = m.install.PLAYBOOK_ORDER[g % 5];
     const inst = m.install.installFor(book);
@@ -146,8 +149,12 @@ test("the simulated quarterback plays like a believable starter", async () => {
     const pick = m.rng.createRng(`pick${g}`);
     for (let i = 0; i < 24; i++) {
       const sit = { ...SIT, down: pick.int(1, 3), togo: pick.int(2, 11), los: pick.int(15, 75) };
-      const calls = m.sheet.quickCalls(inst, pick.pick(["normal", "thirdMedium", "backOnTrack", "openers"]), sit);
-      const call = pick.pick(calls).call;
+      const section = m.sheet.sectionFor({ ...sit, us: 0, them: 0, section: "openers" }, i);
+      const call = pickCall(pick, m.sheet.quickCalls(inst, section, sit), section);
+      const play0 = m.call.playOf(call);
+      t.plays += 1;
+      if (play0.type === "run") t.runCalls += 1;
+      if (play0.runType === "draw") t.draws += 1;
       const defense = m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
       const play = m.snap.createPlay({ call, defense, sit, seed: g * 100 + i });
       const r = m.snap.runToEnd(play);
@@ -176,6 +183,9 @@ test("the simulated quarterback plays like a believable starter", async () => {
   assert.ok(t.int / t.att < 0.045, `interception rate ${(t.int / t.att).toFixed(3)}`);
   assert.ok(t.away / t.att < 0.09, `throwaway rate ${(t.away / t.att).toFixed(3)}`);
   assert.ok(t.runYds / t.runs > 3.3 && t.runYds / t.runs < 5.6, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`);
+  // The caller: with a third of these snaps on third down he runs on about a third of them, and the draw is a change-up.
+  assert.ok(t.runCalls / t.plays > 0.25 && t.runCalls / t.plays < 0.45, `runs called on ${(t.runCalls / t.plays).toFixed(2)} of plays`);
+  assert.ok(t.draws / t.runCalls < 0.25, `draws are ${(t.draws / t.runCalls).toFixed(2)} of the runs called`);
 });
 
 // One call, a fresh coordinator every snap, on first and ten: yards per call
