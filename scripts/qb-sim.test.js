@@ -79,6 +79,72 @@ test("formations put 11 on each side, in bounds", async () => {
   }
 });
 
+test("every personnel grouping lines up, and a formation's players match its grouping", async () => {
+  const m = await load();
+  const { FORMATIONS, PERSONNEL, formationsFor } = m.offense;
+  assert.deepEqual(Object.keys(PERSONNEL).sort(), ["10", "11", "12", "13", "21"]);
+  const seen = new Set();
+  for (const p of Object.keys(PERSONNEL)) {
+    const forms = formationsFor(p);
+    assert.ok(forms.length >= 1, `no formation for ${p} personnel`);
+    for (const key of forms) {
+      const skill = FORMATIONS[key].skill;
+      assert.equal(skill.length, 5, key);
+      const backs = skill.filter((s) => s.pos === "RB" || s.pos === "FB").length;
+      const ends = skill.filter((s) => s.pos === "TE").length;
+      assert.equal(`${backs}${ends}`, p, `${key} is listed as ${p} personnel`);
+      assert.equal(new Set(skill.map((s) => s.role)).size, 5, `${key}: every man has his own role`);
+      assert.equal(new Set(skill.map((s) => s.label)).size, 5, `${key}: every man has his own letter`);
+      seen.add(key);
+    }
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(FORMATIONS).sort(), "every formation belongs to a grouping");
+  assert.deepEqual(formationsFor("12"), ["aceTwins", "wing12", "gunFlex12"]);
+  assert.deepEqual(formationsFor(21), ["iPro", "gunSplit21"]);
+  assert.deepEqual(formationsFor("10"), ["gunSpread10"]);
+  assert.deepEqual(formationsFor("22"), []);
+});
+
+test("a playbook never uses one word for two formations", async () => {
+  const m = await load();
+  m.playbooks = await sim("playbooks.js");
+  for (const id of m.playbooks.PLAYBOOK_ORDER) {
+    const words = new Map();
+    for (const key of Object.keys(m.offense.FORMATIONS)) {
+      const word = m.playbooks.formationWord(id, key);
+      assert.ok(word, `${id}/${key}`);
+      assert.ok(!words.has(word), `${id}: "${word}" is both ${words.get(word)} and ${key}`);
+      words.set(word, key);
+    }
+    // The book's own word wins, and the call says it.
+    for (const [key, word] of Object.entries(m.playbooks.PLAYBOOKS[id].verbiage.formations)) assert.equal(m.playbooks.formationWord(id, key), word);
+  }
+  const call = m.offense.buildCall({ formation: "gunSplit21", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 1, system: "westCoast", book: m.playbooks.bookSetup("mccarthy", null) });
+  assert.ok(call.some((t) => t.kind === "formation" && /^Gun King/.test(t.text)), call.map((t) => t.text).join(", "));
+});
+
+test("the two-tight-end, two-back and four-receiver formations run every concept to a whistle", async () => {
+  const m = await load();
+  for (const formation of ["wing12", "gunFlex12", "gunSplit21", "gunSpread10"]) {
+    for (const concept of Object.keys(m.offense.CONCEPTS)) {
+      const s = m.engine.createSnap(setup(m, { formation, concept, kill: "stick", auto: true }));
+      assert.equal(s.offense.filter((p) => p.pos === "OL").length, 5, formation);
+      m.engine.command(s, { type: "snap" });
+      let thrown = false;
+      for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+        if (!thrown && s.phase === "live" && s.reads.length && s.t >= 1.6 && s.ball.state === "held") {
+          m.engine.command(s, { type: "throw", id: s.reads[0].id, throwType: m.engine.autoThrowType(s, s.byId[s.reads[0].id]) });
+          thrown = true;
+        }
+        m.engine.step(s);
+      }
+      assert.equal(s.phase, "dead", `${formation} ${concept} never ended`);
+      assert.ok(s.result && s.result.kind, `${formation} ${concept}`);
+      for (const p of [...s.offense, ...s.defense]) assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y), `${formation} ${concept} ${p.id}`);
+    }
+  }
+});
+
 test("a slant breaks inside and a quick out breaks outside", async () => {
   const m = await load();
   const right = m.routes.buildRoutePath("slant", 1, 45, 30);

@@ -1,4 +1,4 @@
-import { CONCEPTS } from "./offense.js";
+import { CONCEPTS, FORMATIONS } from "./offense.js";
 
 // Selectable offenses modeled on NFL play-callers' systems (docs: coach-playbooks.md).
 // Labeled "<Coach>-style"; no team names or marks. `colors` is the coach's
@@ -66,7 +66,7 @@ export const PLAYBOOKS = {
     difficulty: 1,
     tendencies: { underCenter: 0.35, playAction: 0.18, motion: 0.35 },
     personnelWeights: { 11: 0.6, 12: 0.3, 21: 0.1 },
-    verbiage: { style: "westCoast", formations: { gunTrips: "Gun Right Slot", gunDoubles: "Gun Split", gunEmpty: "Gun Empty", aceTwins: "Ace" } },
+    verbiage: { style: "westCoast", formations: { gunTrips: "Gun Right Slot", gunDoubles: "Gun Split", gunEmpty: "Gun Empty", aceTwins: "Ace", gunSplit21: "Gun King" } },
     modifiers: { rhythmScale: 0.6, yacMultiplier: 1, eyePull: 1, hardCountBonus: 0.25, paBlindSec: 0, runCredGain: 1 },
     mechanics: ["timingPurity"],
     plays: [
@@ -112,7 +112,7 @@ export const PLAYBOOKS = {
     difficulty: 3,
     tendencies: { underCenter: 0.55, playAction: 0.35, motion: 0.65 },
     personnelWeights: { 11: 0.5, 12: 0.35, 13: 0.15 },
-    verbiage: { style: "shiftHeavy", formations: { gunTrips: "Gun Trips", aceTwins: "Tight", iPro: "Far", ucDoubles: "Doubles" } },
+    verbiage: { style: "shiftHeavy", formations: { gunTrips: "Gun Trips", aceTwins: "Tight", iPro: "Far", ucDoubles: "Doubles", tight13: "Heavy" } },
     modifiers: { rhythmScale: 1, yacMultiplier: 1, eyePull: 1, hardCountBonus: 0.2, paBlindSec: 0.25, runCredGain: 1 },
     mechanics: ["shiftSystem", "longFake", "trickPlay"],
     plays: [
@@ -194,6 +194,13 @@ export function pickBookPlay(rng, bookId, sit, used = {}) {
   const play = rng.weighted(weighted.length ? weighted : book.plays.map((p) => [p, 1]));
   const formation = book.mechanics.includes("windowDressing") ? rng.pick(play.formations) : play.formations[0];
   return { formation, p1: play.concept, p2: killFor(book, play), play: { name: play.name, type: play.type, condensed: !!play.condensed, motion: play.motion || null }, book: book.id };
+}
+
+// The word a playbook uses for a formation: its own where it has one, or the
+// formation's name. No two formations share a word inside a book.
+export function formationWord(bookId, formation) {
+  const book = PLAYBOOKS[bookId];
+  return (book && book.verbiage.formations[formation]) || FORMATIONS[formation].name;
 }
 
 // The bits of a book the simulation needs for one snap (plain data, so it

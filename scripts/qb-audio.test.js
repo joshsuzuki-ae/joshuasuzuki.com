@@ -8,6 +8,7 @@ import { callClipGroups, callWords, qbIds, BARK_CLIPS, DUMMY_IDS, HARD_COUNT_IDS
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
+import { PLAYBOOK_ORDER, formationWord } from "../qb/js/sim/playbooks.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const audioDir = path.join(root, "qb", "audio");
@@ -76,6 +77,18 @@ test("the coach can read every playbook's example calls and play names", () => {
   for (const c of PLAYBOOK_CALLS) assert.deepEqual(callClipGroups(c, has).missing, [], c);
   for (const [book, plays] of Object.entries(PLAYBOOK_PLAYS)) {
     for (const p of plays) assert.deepEqual(callClipGroups(p.replace(/[()]/g, ""), has).missing, [], `${book}: ${p}`);
+  }
+});
+
+test("the coach can say every playbook's word for every formation, to either side", () => {
+  for (const book of PLAYBOOK_ORDER) {
+    for (const formation of Object.keys(FORMATIONS)) {
+      const word = formationWord(book, formation);
+      for (const side of ["Right", "Left"]) {
+        const text = /\b(Right|Left)\b/.test(word) ? word.replace(/\b(Right|Left)\b/, side) : `${word} ${side}`;
+        assert.deepEqual(callClipGroups(text, has).missing, [], `${book}: ${text}`);
+      }
+    }
   }
 });
 
