@@ -34,6 +34,8 @@ export function gradeSnap(state) {
   const oracleRead = an && ti ? an.reads.find((r) => r.id === ti.targetId) : null;
 
   // Pre-snap: did they get to the right play?
+  // The tape says what the code meant; at the line he only said the word.
+  if (state.audibled && state.audibleCode) notes.push(`"${state.audibleCode}" was the check to ${concept.name}.`);
   if ((state.killed || state.audibled) && r.kind !== "int" && r.kind !== "sack") {
     const fits = (c) => (c.beats || "").toLowerCase().includes(FAMILY_NAMES[family].toLowerCase()) || ((c.beats || "").toLowerCase().includes("man") && (family === "C0" || family === "C1"));
     if (fits(concept)) {

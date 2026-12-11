@@ -23,6 +23,7 @@ import { FAMILY_NAMES, shellLabel } from "./sim/defense.js";
 import { visionFor, updateMemory, rememberAll } from "./sim/vision.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, DEFAULT_PLAYBOOK, mechanicBlurb } from "./sim/playbooks.js";
 import { createTendencies } from "./app/tendencies.js";
+import { killWord, codeFor } from "./sim/audible-codes.js";
 import { comparisonSection } from "./ui/comparison.js";
 
 const audio = createAudio();
@@ -628,7 +629,9 @@ function tickHud() {
     const ev = s.events[app.eventsSeen++];
     if (SHOWN.has(ev.kind)) showBark(ev.text);
     const name = ev.kind === "throw" && /away/.test(ev.text) ? EV.THROWAWAY : ENGINE_EVENTS[ev.kind];
-    if (name) events.emit(name, { text: ev.text, phase: ev.phase, concept: CONCEPTS[s.concept].name, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined });
+    // What he says at the line is a code: the kill word, a check code, or a dead one.
+    const code = ev.kind === "kill" ? killWord(s.book && s.book.id) : ev.kind === "audible" ? s.audibleCode : ev.kind === "dummy" ? ev.text.split("!")[0] : undefined;
+    if (name) events.emit(name, { text: ev.text, code, phase: ev.phase, concept: CONCEPTS[s.concept].name, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined });
   }
   tickRadio();
 }
@@ -1138,7 +1141,8 @@ function openAudibles(ev) {
   const items = [h("b", { text: "Audible (costs 2 s of play clock)" })];
   s.audibles.forEach((k, i) => {
     const c = CONCEPTS[k];
-    items.push(h("button", { type: "button", onclick: () => pickAudible(i) }, kbd(String(i + 1)), c.name, h("small", { text: `beats ${c.beats.split(" and ")[0]}` })));
+    // His code for it (what he'll say), then what it means to him.
+    items.push(h("button", { type: "button", onclick: () => pickAudible(i) }, kbd(String(i + 1)), h("b", { text: codeFor(s.book && s.book.id, k) || c.name }), ` ${c.name}`, h("small", { text: `beats ${c.beats.split(" and ")[0]}` })));
   });
   placeMenu(h("div", { class: "menu" }, items), ev);
   app.audibleOpen = true;

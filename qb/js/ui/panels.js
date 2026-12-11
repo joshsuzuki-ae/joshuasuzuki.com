@@ -3,6 +3,7 @@ import { readColor } from "../render/renderer.js";
 import { CONCEPTS, DROPS, FORMATIONS } from "../sim/offense.js";
 import { FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { downLabel, describeSpot } from "../sim/field.js";
+import { killWord, codeFor } from "../sim/audible-codes.js";
 
 const FAMILY_COLORS = ["#2f8f5b", "#4fb37c", "#8fd3a8", "#c9e9d4", "#e4f4ea"];
 
@@ -75,12 +76,26 @@ export function callCard(app) {
       h("div", { class: "gloss", text: "The headset cut out. You have the formation and concept, but no protection call, no kill and no tip." }),
     ];
   }
+  if (!state.headsetCut) body.push(codesBlock(state));
   if (app.recall && app.huddle && app.recall.hidden) body = [h("div", { class: "gloss", text: "The radio's quiet. Relay the call from memory with the words under the field." })];
   else if (app.wristband && !app.wristband.found && app.huddle) body = [h("p", {}, "Radio: ", h("b", { text: `“Wristband ${app.wristband.num}.”` })), h("div", { class: "gloss", text: "Find it on your wristband under the field." })];
   return h("div", { class: "card" }, h("h3", { text: "The call" }), body, state.headsetCut || !scenario.tip ? null : h("div", { class: "tip" }, h("span", { text: "\u{1F3A7}" }), h("span", { text: scenario.tip })));
 }
 
 // What the defense likes here, folded away once you've seen a few snaps.
+// The line vocabulary the QB carries out of the huddle: what the kill word
+// does and what each check code means. At the line he only says the words.
+function codesBlock(state) {
+  const id = state.book && state.book.id;
+  const kw = killWord(id);
+  return h(
+    "div",
+    { class: "codes" },
+    h("div", { class: "codes-kill" }, h("b", { text: `“${kw}, ${kw.toLowerCase()}”` }), state.killConcept && !state.killed ? ` (K) flips to ${CONCEPTS[state.killConcept].name}` : " (K) flips to the second play"),
+    h("ul", { class: "codes-list", "aria-label": "Audible codes" }, (state.audibles || []).map((k, i) => h("li", {}, kbd(String(i + 1)), h("b", { text: codeFor(id, k) || "?" }), h("span", { text: CONCEPTS[k].name }))))
+  );
+}
+
 export function readCard(app, open) {
   const { state, scenario } = app;
   const tend = scenario.tendencies;

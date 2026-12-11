@@ -3,6 +3,7 @@ import { clamp, lerp, angleDiff } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf } from "./players.js";
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
+import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, alignFormation, conceptRoutes, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, choosePersonnel } from "./defense.js";
 import { coverageStep } from "./coverage.js";
@@ -354,7 +355,9 @@ function presnapCommand(state, cmd) {
       }
       rebuildCall(state);
       state.playClock -= 1.2;
-      log(state, "kill", `Kill, kill! ${CONCEPTS[state.concept].name}.`);
+      // Only the kill word: the play it flips to was called in the huddle.
+      const kw = killWord(state.book && state.book.id);
+      log(state, "kill", `${kw}, ${kw.toLowerCase()}!`);
       predictProtection(state);
       return true;
     }
@@ -371,7 +374,9 @@ function presnapCommand(state, cmd) {
       if (late && rng.chance(0.45 * state.knobs.bustRate)) bustRandom(state, "the audible came too late");
       rebuildCall(state);
       predictProtection(state);
-      log(state, "audible", `Check! Check! ${CONCEPTS[cmd.concept].name}!`);
+      // The code, never the play: the offense learned what it means.
+      state.audibleCode = codeFor(state.book && state.book.id, cmd.concept) || dummyPick(state);
+      log(state, "audible", `${state.audibleCode}! ${state.audibleCode}!`);
       return true;
     }
     case "shift": {
@@ -390,7 +395,9 @@ function presnapCommand(state, cmd) {
       state.dummies = (state.dummies || 0) + 1;
       state.playClock -= 1;
       const fresh = state.dummies === 1 ? 1 : 0.3;
-      log(state, "dummy", rng.pick(["Omaha! Omaha!", "Alert, alert! Black 80!", "Kill, kill... dummy!", "Easy, easy! Blue 42!"]));
+      // A spare code, said exactly like a live one.
+      const dc = dummyPick(state);
+      log(state, "dummy", `${dc}! ${dc}!`);
       if (rng.chance(state.knobs.crowdNoise * 0.06)) bustRandom(state, "he heard the dummy as a real check");
       else if (rng.chance(0.45 * fresh)) {
         state.revealUntil = state.t + 1.6;
@@ -511,6 +518,11 @@ function audibleOptions(state) {
     return v;
   };
   return pool.map((k) => [k, score(k)]).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k]) => k);
+}
+
+// A dead code from the playbook's list: it sounds like a live check.
+function dummyPick(state) {
+  return state.rng.pick(dummyCodes(state.book && state.book.id));
 }
 
 // Motion types. The called one runs when you press M.

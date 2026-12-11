@@ -469,6 +469,62 @@ test("a screen against man coverage is a good call, not a long gain every time",
   }
 });
 
+test("the line vocabulary: each playbook has its own codes, plenty of spares, nothing that sounds like a play", async () => {
+  const codes = await sim("audible-codes.js");
+  assert.equal(codes.killWord("shanahan"), "Kill", "Kill, kill! is the kill call players know");
+  const books = await sim("playbooks.js");
+  const { CONCEPTS } = await sim("offense.js");
+  const names = new Set(Object.values(CONCEPTS).map((c) => c.name.toLowerCase()));
+  for (const id of Object.keys(books.PLAYBOOKS)) {
+    const b = codes.CODE_BOOKS[id];
+    assert.ok(b, `${id} has a code book`);
+    assert.ok(b.codes.length >= 2 * codes.AUDIBLE_PLAYS.length, `${id}: ${b.codes.length} candidates`);
+    const words = [...b.kill, ...b.codes];
+    assert.ok(!words.some((w) => /^s/i.test(w)), `${id}: a word starts with s`);
+    assert.equal(new Set(words.map((w) => w.toLowerCase())).size, words.length, `${id}: duplicate words`);
+    assert.ok(!words.some((w) => names.has(w.toLowerCase())), `${id}: a code is a play name`);
+    for (const k of codes.AUDIBLE_PLAYS) assert.ok(codes.codeFor(id, k), `${id}: no code for ${k}`);
+    const live = new Set(codes.AUDIBLE_PLAYS.map((k) => codes.codeFor(id, k)));
+    const cadence = new Set(codes.CADENCE_WORDS.map((w) => w.toLowerCase()));
+    for (const w of live) assert.ok(!cadence.has(w.toLowerCase()), `${id}: "${w}" is in his cadence, so it can't be a live code`);
+    assert.ok(!cadence.has(codes.killWord(id).toLowerCase()), `${id}: the kill word is a cadence word`);
+    assert.ok(codes.dummyCodes(id).every((w) => !live.has(w)), `${id}: a dummy is a live code`);
+  }
+});
+
+test("at the line he never names the coming play: kill word, check codes, dead codes", async () => {
+  const m = await load();
+  const codes = await sim("audible-codes.js");
+  const books = await sim("playbooks.js");
+  const grading = await sim("grading.js");
+  const { CONCEPTS } = await sim("offense.js");
+  const nameIn = (text) => Object.values(CONCEPTS).some((c) => text.toLowerCase().includes(c.name.toLowerCase()));
+  for (const id of Object.keys(books.PLAYBOOKS)) {
+    const book = books.bookSetup(id, { name: "test" });
+    const s = m.engine.createSnap(setup(m, { concept: "stick", kill: "verts", coverage: "cover3", auto: true, book }));
+    m.engine.command(s, { type: "set" });
+    for (let i = 0; i < 60; i++) m.engine.step(s);
+    m.engine.command(s, { type: "dummy" });
+    m.engine.command(s, { type: "kill" });
+    const target = s.audibles.find((k) => codes.codeFor(id, k));
+    m.engine.command(s, { type: "audible", concept: target });
+    const said = s.events.filter((e) => ["kill", "audible", "dummy"].includes(e.kind));
+    assert.equal(said.length, 3, said.map((e) => e.kind).join(","));
+    for (const e of said) assert.ok(!nameIn(e.text), `${id} ${e.kind}: "${e.text}" names a play`);
+    const kw = codes.killWord(id);
+    assert.ok(said.find((e) => e.kind === "kill").text.startsWith(kw), `${id}: the kill is "${kw}"`);
+    assert.ok(said.find((e) => e.kind === "audible").text.includes(codes.codeFor(id, target)));
+    const dummy = said.find((e) => e.kind === "dummy").text.split("!")[0];
+    assert.ok(codes.dummyCodes(id).includes(dummy), `${id}: dummy "${dummy}" is a dead code`);
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 60 * 6 && s.phase !== "dead"; i++) m.engine.step(s);
+    if (s.result && s.result.kind !== "delay") {
+      const g = grading.gradeSnap(s);
+      assert.ok(g.notes.some((n) => n.includes(codes.codeFor(id, target)) && n.includes(CONCEPTS[target].name)), `${id}: the tape explains the code`);
+    }
+  }
+});
+
 test("a throwaway is just an incompletion, pressure or not", async () => {
   const m = await load();
   for (const blockers of [false, true]) {

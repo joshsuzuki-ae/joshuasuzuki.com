@@ -77,9 +77,14 @@ export function wireSound(events, audio) {
     audio.setSituation({ playClock: d.playClock ?? null });
     audio.qb.hut({ first: d.n === 1 });
   });
-  on(EV.KILL, (d) => audio.qb.kill(d.concept));
-  on(EV.AUDIBLE, (d) => audio.qb.check(d.concept));
-  on(EV.DUMMY, (d) => audio.qb.dummy(d.text));
+  // At the line he says codes, never the play: the kill word, a check code,
+  // or a dead code (one of the playbook's spares). Until those clips are
+  // recorded, "Kill! Kill!" uses the existing kill clip and the rest are
+  // caption-only; the old generic dummy-call clips are retired.
+  const sayCode = (code) => audio.qb.code && audio.qb.code(code);
+  on(EV.KILL, (d) => (audio.qb.killWord ? audio.qb.killWord(d.code) : d.code === "Kill" && audio.qb.kill("")));
+  on(EV.AUDIBLE, (d) => sayCode(d.code));
+  on(EV.DUMMY, (d) => sayCode(d.code));
   on(EV.HARD_COUNT, (d) => audio.qb.hardCount(d.text));
   on(EV.MIKE, (d) => {
     if (/^Max protect/.test(d.text)) audio.qb.maxProtect(true);
