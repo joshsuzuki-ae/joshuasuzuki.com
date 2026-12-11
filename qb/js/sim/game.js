@@ -5,7 +5,7 @@ import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP } from "./field.js";
 import { PACKAGES, CONCEPTS } from "./offense.js";
 import { pickBookPlay, bookSetup, bookPackages } from "./playbooks.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
-import { createSnap } from "./engine.js";
+import { createSnap, command, step, autoThrowType } from "./engine.js";
 import { gradeSnap, passerRating } from "./grading.js";
 import { analyzeSnap } from "./oracle.js";
 
@@ -221,13 +221,36 @@ const MAX_TRIES = 200;
 const ANSWER_WORTH = 0.25;
 const KNOWN_GOOD_SEEDS = 4;
 
+// When the answer is a single throw whatever the player does (the shovel's
+// flip, at a fixed step), the design check makes it, the way a player
+// would, and the snap is drawn again if it isn't caught: no Daily snap's
+// answer can't be completed.
+function onlyThrowCaught(game, sc) {
+  const s = createSnap({ ...snapSetup(game, sc), playClock: 20 });
+  const rd = sc.analysis.reads[0];
+  if (!s.drop.shovel || !s.byId[rd.id] || s.byId[rd.id].routeKey !== "shovel") return true;
+  s.analysis = sc.analysis;
+  command(s, { type: "set" });
+  for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
+    command(s, { type: "hut" });
+    for (let i = 0; i < 9; i++) step(s);
+  }
+  for (let i = 0; i < 900 && s.phase === "presnap"; i++) step(s);
+  let thrown = false;
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+    if (!thrown && s.phase === "live" && s.t >= rd.idealT) thrown = command(s, { type: "throw", id: rd.id, throwType: autoThrowType(s, s.byId[rd.id]) });
+    step(s);
+  }
+  return !!s.result && s.result.kind === "complete";
+}
+
 function designedSnap(game, rng, sit, existing) {
   const cap = game.options.drawCap ?? MAX_TRIES;
   let fallback = null;
   let bestKeyed = null;
   let last = null;
   const keyed = (sc) => sc.analysis && sc.analysis.bestId;
-  const worth = (sc) => keyed(sc) && sc.analysis.reads[0].value >= ANSWER_WORTH;
+  const worth = (sc) => keyed(sc) && sc.analysis.reads[0].value >= ANSWER_WORTH && onlyThrowCaught(game, sc);
   const keep = (sc) => {
     last = sc;
     if (keyed(sc) && (!bestKeyed || sc.analysis.reads[0].value > bestKeyed.analysis.reads[0].value)) bestKeyed = sc;

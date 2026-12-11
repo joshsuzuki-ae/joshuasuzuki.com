@@ -3067,3 +3067,19 @@ test("Texas against zone: the back works to the open side of the hook defender o
     assert.equal(sat, 4, `${formation} vs ${coverage}: he sat on ${sat} of 4`);
   }
 });
+
+test("a Daily snap whose answer is one throw whatever he does (the shovel's flip) is drawn again unless that throw is caught", async () => {
+  const m = await load();
+  // These had a shovel whose flip fell incomplete however he pressed.
+  for (const dateKey of ["2027-01-03", "2027-01-17", "2027-02-21"]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "reid" });
+    for (const sc of game.scenarios) {
+      const su = m.game.snapSetup(game, sc);
+      const probe = m.engine.createSnap(su);
+      const rd = sc.analysis.reads[0];
+      if (!probe.drop.shovel || probe.byId[rd.id].routeKey !== "shovel") continue;
+      const s = playAnswer(m, su, rd, null, sc.analysis);
+      assert.equal(s.result.kind, "complete", `${dateKey} ${sc.concept}: the flip is caught`);
+    }
+  }
+});
