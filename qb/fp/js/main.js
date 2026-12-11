@@ -1234,8 +1234,9 @@ function frame(now, paint = true) {
     draw(app.preview, now, { labels: false });
   }
   if (s && picture) {
-    const moving = s.phase !== "presnap" && s.phase !== "dead" && !app.paused && !app.replay;
-    const ahead = moving ? flow.lead : 0;
+    // Seconds since the last simulation step, as the main game passes it:
+    // the world draws the players and the ball that far on, and so does his eye.
+    const ahead = app.replay ? 0 : flow.lead;
     const k = app.flow && s.phase === "presnap" ? lineProgress(app.flow) : 1;
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
