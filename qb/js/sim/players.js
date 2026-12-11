@@ -59,6 +59,11 @@ function orientationCap(p, dirAngle) {
 
 // Steer toward (tx, ty) at up to `speedFrac` of top speed. `arrive` slows the
 // player into the spot instead of running through it.
+// Tired legs: full speed down to 65% energy, then up to 8% slower.
+export function tiredLegs(energy) {
+  return energy >= 65 ? 1 : clamp(1 - ((65 - energy) / 45) * 0.08, 0.9, 1);
+}
+
 export function steer(p, tx, ty, dt, opts = {}) {
   if (p.down > 0) {
     p.down = Math.max(0, p.down - dt);

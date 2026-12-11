@@ -1,5 +1,6 @@
 import { FIELD_WIDTH, NUMBERS_LEFT, NUMBERS_RIGHT, OL_SPACING } from "./field.js";
 import { clamp } from "./geom.js";
+import { ROUTES } from "./routes.js";
 
 // Formations are written in their "Right" orientation: the call side (front) is
 // to the QB's right. Roles: f1/f2/f3 = frontside receivers numbered outside-in,
@@ -737,6 +738,61 @@ export function conceptRoutes(conceptKey, formKey) {
   return map;
 }
 
+// Who a call can send in motion from a formation (the inside receiver away
+// from the call side if there is one, else the inside receiver to it, else
+// the flanker), and who can shift (an inline tight end trading sides).
+export function motionMen(formKey) {
+  const skill = FORMATIONS[formKey].skill;
+  const at = (role) => skill.find((s) => s.role === role) || null;
+  const b2 = at("b2");
+  const f2 = at("f2");
+  const f1 = at("f1");
+  const motion = b2 && (b2.pos === "WR" || b2.pos === "RB") ? b2 : f2 && f2.pos === "WR" ? f2 : f1 && !f1.onBall ? f1 : null;
+  const shift = skill.find((s) => s.pos === "TE" && s.align === "inline" && (s.role === "f2" || s.role === "b2")) || null;
+  return { motion, shift };
+}
+
+// Whether a call can carry this motion from this formation.
+export function motionAllowed(formKey, type) {
+  if (!type || type === "none") return true;
+  if (!MOTION_WORD[type]) return false;
+  const men = motionMen(formKey);
+  if (type === "shift") return !!men.shift;
+  if (!men.motion) return false;
+  return type !== "orbit" || FORMATIONS[formKey].qb === "gun";
+}
+
+// Max protection: the roles kept in to block on top of the concept's own
+// blockers. The back, if the concept releases him, and one inline tight end.
+export function maxProtectors(conceptKey, formKey) {
+  const routes = conceptRoutes(conceptKey, formKey);
+  const skill = FORMATIONS[formKey].skill;
+  const out = [];
+  if (skill.some((s) => s.role === "rb") && routes.rb && routes.rb !== "block") out.push("rb");
+  const te = ["f2", "b2", "f3"].map((role) => skill.find((s) => s.role === role)).find((s) => s && s.pos === "TE" && s.align === "inline" && routes[s.role] !== "block");
+  if (te) out.push(te.role);
+  return out;
+}
+
+const NOT_A_ROUTE = new Set(["block", "mesh", "stalk"]);
+
+// The routes a call puts on the field: the concept's, changed by the called
+// protection ("max" keeps the back and a tight end in; "scat" sends the
+// checking back out on a swing at the snap) and by a tag ({ role, route }:
+// one man's route changed, and he becomes the first look). `first` is the
+// tagged role, or null.
+export function calledRoutes(conceptKey, formKey, { protection = null, tag = null } = {}) {
+  const routes = conceptRoutes(conceptKey, formKey);
+  if (protection === "max") for (const role of maxProtectors(conceptKey, formKey)) routes[role] = "block";
+  if (protection === "scat" && routes.rb === "checkdown") routes.rb = "swing";
+  let first = null;
+  if (tag && routes[tag.role] && !NOT_A_ROUTE.has(routes[tag.role]) && ROUTES[tag.route]) {
+    routes[tag.role] = tag.route;
+    first = tag.role;
+  }
+  return { routes, first };
+}
+
 export function dropFor(conceptKey, formKey) {
   const c = CONCEPTS[conceptKey];
   const f = FORMATIONS[formKey];
@@ -780,11 +836,12 @@ export const MOTION_WORD = { jet: "Jet", across: "Zip", return: "Yo-yo", orbit: 
 // field to the call: where the back lines up, condensed splits, the
 // protection's count and type, a tag for each route the concept's name
 // doesn't cover, and the hot receiver.
-export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, system = "westCoast", book = null, full = false }) {
+export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, system = "westCoast", book = null, full = false, routes: called = null }) {
   const f = FORMATIONS[formation];
   const c = CONCEPTS[concept];
   const k = CONCEPTS[kill];
-  const routes = conceptRoutes(concept, formation);
+  // A call with a called protection or tag passes the routes it puts on the field.
+  const routes = called || conceptRoutes(concept, formation);
   const prot = protectionFor(routes);
   const protNum = prot.count >= 7 ? "70" : prot.count >= 6 ? "60" : "50";
   const side = dir > 0 ? "Right" : "Left";
