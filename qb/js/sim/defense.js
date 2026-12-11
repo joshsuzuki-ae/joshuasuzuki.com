@@ -1,6 +1,6 @@
 import { CENTER_X, FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, NUMBERS_LEFT, NUMBERS_RIGHT } from "./field.js";
 import { clamp } from "./geom.js";
-import { FORMATIONS } from "./offense.js";
+import { FORMATIONS, CONCEPTS } from "./offense.js";
 
 // Coverage calls. `family` is the post-snap truth the grader and the reads key
 // on. `shell` is the honest pre-snap look; the defense may show another one
@@ -429,6 +429,35 @@ export function personnelName(personnel) {
   return personnel === "base" ? "Base 4-3" : personnel === "nickel" ? "Nickel 4-2-5" : "Dime 4-1-6";
 }
 
+// Man coverage across the board: Cover 0, Cover 1 and two-man.
+export function isMan(coverageKey) {
+  const cov = COVERAGES[coverageKey];
+  return cov.family === "C0" || cov.family === "C1" || coverageKey === "twoMan";
+}
+
+const ZONE_FAMILIES = new Set(["C2", "C3", "C4", "C6", "FZ"]);
+
+// Is this coverage one the concept is drawn up to beat? It reads the
+// concept's own `beats` line: a coverage named there, man or zone, pressure,
+// or a single-high safety.
+export function conceptBeats(conceptKey, coverageKey) {
+  const cov = COVERAGES[coverageKey];
+  const beats = (CONCEPTS[conceptKey].beats || "").toLowerCase();
+  const man = isMan(coverageKey);
+  if (beats.includes(FAMILY_NAMES[cov.family].toLowerCase()) && coverageKey !== "twoMan") return true;
+  if (man && /\bman\b/.test(beats)) return true;
+  if (!man && ZONE_FAMILIES.has(cov.family) && /\bzone\b/.test(beats)) return true;
+  if (cov.pressure && /blitz|pressure|upfield|aggressive/.test(beats)) return true;
+  if (String(cov.shell) === "1" && /single-high/.test(beats)) return true;
+  return false;
+}
+
+// The concept's `beats` line, ready to finish a sentence ("It is drawn up for ...").
+export function beatsText(conceptKey) {
+  const beats = CONCEPTS[conceptKey].beats;
+  return /^Cover /.test(beats) ? beats : beats[0].toLowerCase() + beats.slice(1);
+}
+
 // Calls a base defense leaves on the shelf.
 const SUB_PACKAGE_CALLS = new Set(["palms", "cover6", "twoMan", "simPressure", "tampa2"]);
 
@@ -442,8 +471,12 @@ const SUB_PACKAGE_CALLS = new Set(["palms", "cover6", "twoMan", "simPressure", "
 //   hitDeep     he just gave up a deep ball: the safeties back off.
 //   pressureWon his pressure just got home: he sends it again.
 //   pressureBeaten  his pressure just got burned: he calls it off.
+//   thrown      what has been thrown at him from this formation, as
+//               [concept, times] pairs: he leans to the coverages that stop
+//               it and away from the ones it is drawn up to beat.
 export function leanCoverage(calls, opts = {}) {
   const lean = (opts.runRead ?? 0.5) - 0.5;
+  const thrown = opts.thrown ? [...opts.thrown] : [];
   return calls.map(([key, weight]) => {
     const cov = COVERAGES[key];
     const twoHigh = String(cov.shell) === "2";
@@ -460,7 +493,9 @@ export function leanCoverage(calls, opts = {}) {
     if (opts.hitDeep) v *= twoHigh ? 1.7 : cov.pressure ? 0.6 : 1;
     if (opts.pressureWon && cov.pressure) v *= 1.5;
     if (opts.pressureBeaten && (cov.pressure || cov.fake)) v *= 0.5;
-    return [key, Math.max(0.0001, v)];
+    v = Math.max(0.0001, v);
+    for (const [concept, n] of thrown) v *= conceptBeats(concept, key) ? 1 / (1 + 0.7 * n) : 1 + 0.3 * n;
+    return [key, v];
   });
 }
 

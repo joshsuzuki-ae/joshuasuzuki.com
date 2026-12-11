@@ -904,6 +904,67 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
   return tokens;
 }
 
+// How many block on a called pass: five linemen, anyone the concept or max
+// protection keeps in, and each man who checks before he releases (nobody
+// checks on scat).
+export function protectionCount(conceptKey, formKey, protection = null) {
+  const routes = conceptRoutes(conceptKey, formKey);
+  const staying = new Set(protection === "max" ? maxProtectors(conceptKey, formKey) : []);
+  let n = 5;
+  for (const [role, r] of Object.entries(routes)) {
+    if (r === "block" || staying.has(role)) n += 1;
+    else if (r === "checkdown" && protection !== "scat") n += 1;
+  }
+  return n;
+}
+
+// Each call style's words for the protection: the slide right and left, and
+// whether the count is spoken ("60 Ram") or seven and more is "Max".
+const PROTECTION_WORDS = {
+  numbered: { r: "18", l: "19" },
+  westCoast: { r: "Ram", l: "Lion", counted: true },
+  personnelFirst: { r: "2 Jet", l: "3 Jet" },
+  shiftHeavy: { r: "2 Jet", l: "3 Jet" },
+  spreadNamed: { r: "22", l: "23" },
+};
+
+// The call a coach sends in from his sheet, in his playbook's language and
+// in the order it is spoken: personnel, formation and its side, motion,
+// protection, play, tag. Tokens are { kind, text }, like `buildCall`'s.
+//   book        a playbook's setup (playbooks.js bookSetup): its style and formation words
+//   formation, dir
+//   motion      { label, type } or null
+//   play        the play's name in the book
+//   run         { side } for a called run (+1 right): no protection is spoken
+//   protection  { slide, count, scat } for a dropback pass, else null (a
+//               screen or an RPO carries its own)
+//   tag         the tag as spoken ("X Go"), or null
+export function sheetCall({ book, formation, dir, motion = null, play, run = null, protection = null, tag = null }) {
+  const f = FORMATIONS[formation];
+  const style = book.style;
+  const side = dir > 0 ? "Right" : "Left";
+  const tokens = [{ kind: "personnel", text: style === "numbered" ? `${f.personnel} Personnel` : f.personnel }];
+  const word = (book.formations && book.formations[formation]) || f.name;
+  const sided = /\b(Right|Left)\b/.test(word);
+  tokens.push({ kind: "formation", text: sided ? word.replace(/\b(Right|Left)\b/, side) : `${word} ${side}` });
+  if (motion && MOTION_WORD[motion.type]) tokens.push({ kind: "motion", text: `${motion.label} ${MOTION_WORD[motion.type]}` });
+  if (run) {
+    const right = run.side > 0;
+    tokens.push({ kind: "concept", text: style === "numbered" ? `${right ? "18" : "19"} ${play}` : `${play} ${right ? "Right" : "Left"}` });
+    return tokens;
+  }
+  if (protection) {
+    const w = PROTECTION_WORDS[style] || PROTECTION_WORDS.personnelFirst;
+    const slide = protection.slide > 0 ? w.r : w.l;
+    // Seven or more blocking is "Max", whether the coach asked or the play is built that way.
+    const text = w.counted ? `${Math.min(7, Math.max(5, protection.count))}0 ${slide}` : protection.count >= 7 ? `${slide} Max` : protection.scat ? `${slide} Scat` : slide;
+    tokens.push({ kind: "protection", text });
+  }
+  tokens.push({ kind: "concept", text: play });
+  if (tag) tokens.push({ kind: "tag", text: tag });
+  return tokens;
+}
+
 // The fullCall option: the rest of what's on the field, in the coach's words.
 const FULL_TAG = { fade: "Fade", quickOut: "Quick Out", comeback: "Comeback", basic: "Dig", outUp: "Out and Up", sluggo: "Sluggo", speedOut: "Speed Out", whip: "Whip", stickOut: "Stick", screen: "Screen" };
 // Routes the call doesn't name: blockers, the back's check-release (the
