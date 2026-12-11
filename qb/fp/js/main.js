@@ -11,7 +11,7 @@ import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade 
 import { createRng } from "../../js/sim/rng.js";
 import { CENTER_X } from "../../js/sim/field.js";
 import { CONCEPTS } from "../../js/sim/offense.js";
-import { passerRating, bandOf, playText } from "../../js/sim/grading.js";
+import { passerRating, bandOf, playText, dayCeiling } from "../../js/sim/grading.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../js/sim/playbooks.js";
 import { resolveTheme } from "../../js/render/teams.js";
 import { readColor } from "../../js/render/read-colors.js";
@@ -22,7 +22,7 @@ import { createOracle } from "../../js/app/oracle-client.js";
 import { createAudio } from "../../js/ui/audio.js";
 import { createGameEvents } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
-import { createSnapFlow, mark, checkdownBack } from "../../js/app/snap-flow.js";
+import { createSnapFlow, mark, checkdownBack, snapArmed } from "../../js/app/snap-flow.js";
 import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
@@ -482,7 +482,7 @@ function refreshPanel() {
   if (cards) panel.append(...cards.filter(Boolean));
 }
 
-const btn = (label, keys, fn, cls = "") => h("button", { class: `btn ${cls}`, type: "button", onclick: fn }, label, keys ? kbd(...keys) : null);
+const btn = (label, keys, fn, cls = "", disabled = false) => h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
 
 function refreshActions() {
   const s = app.state;
@@ -491,7 +491,10 @@ function refreshActions() {
   if (s.phase === "presnap" && app.huddle) {
     if (app.flow.stage === "call" || app.flow.stage === "relay") out.push(btn("Skip to the line", ["Space"], () => flow.skipAhead(), "primary"));
   } else if (s.phase === "presnap") {
-    out.push(btn(s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts ? "Hut: snap it" : "Hut (on two)") : "Snap", ["Space"], () => primary(), "primary"));
+    // Pressed while a called shift or motion runs, the huts wait for it: the snap is armed, as in the main game.
+    const armed = snapArmed(s);
+    const snapLabel = armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
+    out.push(btn(snapLabel, ["Space"], () => primary(), armed ? "primary on" : "primary", armed));
     out.push(btn("Mike", ["M"], () => pointMike()));
     out.push(btn(s.slide < 0 ? "Slide: Lion ◀" : "Slide: Ram ▶", [s.slide < 0 ? "E" : "Q"], () => setSlide(-s.slide)));
     // At the line he says only the kill word and the code words.
@@ -540,14 +543,14 @@ function refreshStrip() {
       k(["Mouse"], "look");
       k(["Right-click"], "a linebacker: he's the Mike");
       k(["Scroll"], "flip the slide");
-      k(["Click"], s.snapCount === 2 && !s.huts ? "hut" : "snap");
+      if (!snapArmed(s)) k(["Click"], s.snapCount === 2 && !s.huts && !s.queuedHuts ? "hut" : "snap");
     } else {
       k(["←", "→"], "look");
       k(["M"], "point the Mike");
       k(["Q", "E"], "slide Lion or Ram");
       k(["K"], "kill");
       k(["A"], "audible");
-      k(["Space"], s.snapCount === 2 && !s.huts ? "hut" : "snap");
+      if (!snapArmed(s)) k(["Space"], s.snapCount === 2 && !s.huts && !s.queuedHuts ? "hut" : "snap");
     }
   } else if (s.phase === "live") {
     const can = pocketMoves(s);
@@ -1014,12 +1017,16 @@ function showSummary() {
   const rating = passerRating(s);
   const grade = gameGrade(g);
   const marks = g.snaps.map((x) => SHARE_MARKS[mark(x.grade.play)]).join("");
+  // A perfect day can land anywhere from the 70s to the 90s, so the day's ceiling is said under the grade.
+  const day = dayCeiling(g.snaps.map((x) => x.grade));
+  const ceiling = grade === null || day.best === null ? null : day.perfect ? "Every play earned the answer's worth: that's the best possible grade today." : `Best possible today: ${day.best.toFixed(1)}.`;
   const again = () => newGame();
   openOverlay(
     h(
       "div",
       { class: "modal" },
       h("h1", { text: grade !== null ? `${grade.toFixed(1)} · ${bandOf(grade)}` : "Not graded" }),
+      ceiling ? h("p", { class: "sub", text: ceiling }) : null,
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
       h("p", { class: "marks", text: marks }),
       h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`))),
