@@ -235,7 +235,7 @@ export function explain(play, entry, grade) {
       // What the replays say about this call against this coverage, next to what it is drawn up for.
       const odds = pct(grade.success);
       const built = `It is drawn up for ${beatsText(hcPlay.concept)}.`;
-      if (letter === "A" || letter === "B") add(["good", `${cov.name} is a look ${hcPlay.name} beats: it won ${odds} of the replays.${conceptFits(hcPlay.concept, s.coverageKey) ? "" : ` ${built}`}`]);
+      if (letter === "A" || letter === "B") add(["good", `${cov.name} is a look ${hcPlay.name} beats: it won ${odds} of the replays.${conceptFits(hcPlay.concept, s.coverageKey, { down: s.down, togo: s.togo }) ? "" : ` ${built}`}`]);
       else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays. ${built}`]);
       else add(["bad", `${cov.name} takes ${hcPlay.name} away: it won ${odds} of the replays. ${built}`]);
     }
