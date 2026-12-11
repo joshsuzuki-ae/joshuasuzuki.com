@@ -64,10 +64,11 @@ audio.qb.relayCall(tokens, { count, down, togo });  // the hook sound-wiring.js 
 // QB at the line. Each returns the clip's length in seconds (0 if not loaded).
 audio.qb.mike(54);           // "Fifty-four's the Mike! Fifty-four!"
 audio.qb.slide(-1);          // "Lion! Lion!" (1: "Ram! Ram!")
-audio.qb.kill("Four Verts"); // "Kill! Kill! Four verts! Four verts!" (any game or playbook concept)
-audio.qb.check("Smash");     // audible: "Check! Check! Smash! Smash!"
+// He never names the coming play at the line: a kill is the kill word, an
+// audible or a dummy call is a code (dummies are the playbook's spare codes).
+audio.qb.killWord("Can");   // "Can, can!": the playbook's kill word (qb/js/sim/audible-codes.js)
+audio.qb.code("Denver");     // "Denver! Denver!": an audible in the playbook's code; 0 if not recorded
 audio.qb.maxProtect(true);   // "Max! Max! Everybody stay in!" / false: "Base! Base!"
-audio.qb.dummy(text?);       // the engine's dummy-call bark, or a random one
 audio.qb.hardCount(text?);   // "Blue eighty! Blue eighty! HUT!" ...
 audio.qb.hut({ first });     // first: "Set, hut!" / "Green nineteen, set hut!"; then "Hut!"
 audio.qb.set(); audio.qb.spike();
@@ -127,23 +128,26 @@ node scripts/qb-audio/phrases.mjs > ~/qbtts/phrases.json   # fails if any call w
 
 The coach ships with the Grok text-to-speech API's stock voice Atlas and the
 QB with Sirius, every tier (`tts.py` and Kokoro are the free fallback).
-`scripts/qb-audio/grok_tts.py` renders the clips. Coach words are read in
-batches of 24 with a `[pause]` between them (at speed a bare comma runs on,
-"Deuce, Stack", and leaves nothing to cut in), `<loud>` at 1.25x for tier 0,
-exclaimed and `<loud><fast>` at 1.35x for tier 1. Each word is cut in the
-middle of the silent gap nearest its pause in the API's character timestamps,
-then trimmed; the timestamps alone are too rough to cut by. Every read is kept
+`scripts/qb-audio/grok_tts.py` renders the clips, in a delivery tuned
+against how the real thing sounds (written references and speech research,
+no game audio): a coordinator gets a call out in 3-5 s, rhythmic and
+inflected, over a digital radio; the QB rattles it off in the huddle; at the
+line he talks over the crowd, louder and higher, and shouts on hot downs.
+Words are read in batches of 24 with a `[pause]` between them (at speed a
+bare comma runs on, "Deuce, Stack", and leaves nothing to cut in) and cut in
+the middle of the silent gap nearest each pause in the API's character
+timestamps; the timestamps alone are too rough to cut by. Every read is kept
 in `<work>/<out>/_reads/`, so recutting costs nothing, and a rerun skips
-clips already on disk. QB lines are a short, firm cadence bark, read and cut the
-same way: clipped with periods under one `<emphasis>` at 1.05x for tier 0,
-exclaimed at 1.12x for tier 1, plus `<loud>` at 1.15x for tier 2 (hard counts,
-cadence, huts). `build.py` runs them through `qb_field`: tight trims, inner
-pauses shortened to 150 ms, an even level (a little louder per tier) and a
-light sideline field-mic tone. Without `--live` it only prints the requests,
-characters and cost: the coach, both tiers, is about 19,500 characters (about
-$0.29 at $15 per 1M), the QB, all tiers, about 6,000 (about $0.09), and the
-QB's huddle relay (the coach's vocabulary as "r.*" clips in Sirius, no tags at
-1.15x, kept close and dry by `qb_huddle`) about 8,500 (about $0.13).
+clips already on disk.
+
+| Voice | Tier 0 | Tier 1 | Tier 2 | Processing (`build.py`) |
+|---|---|---|---|---|
+| Coach (Atlas) | `<emphasis>`, 1.5x | exclaimed, `<loud>`, 1.5x | none | `coach_radio`: 10% faster with the pitch kept, digital radio |
+| QB at the line (Sirius) | periods, `<loud>`, 1.15x | exclaimed, `<loud>`, 1.15x | snap lines, `<loud><emphasis>`, 1.2x | `qb_field`: close dry body mic, inner pauses 150 ms |
+| QB relay in the huddle (Sirius) | no tags, 1.5x | | | `qb_huddle`: close and dry, a little quieter |
+
+Without `--live` it only prints the requests, characters and cost: all of it,
+every tier, is about 37,600 characters (about $0.56 at $15 per 1M).
 `build.py` packs the tier takes into `coach-hot.mp3` and `qb-hot.mp3`; the
 test caps the first load at 1.7 MB and the hot sprites separately.
 
@@ -158,6 +162,12 @@ python3 scripts/qb-audio/build.py ~/qbtts --voices raw-grok
 
 `--sprites` rebuilds only the named sprites and keeps the rest of the
 manifest, so one voice can change without the other's sources.
+
+`scripts/qb-audio/check_takes.py WORK --only REGEX` transcribes the takes
+with Whisper (faster-whisper, build time only) and writes
+`WORK/check-raw-grok.json`: per take what was heard, and per line whether
+every tier came out clean. Use it to pick which audible code candidates stay
+in `audible-codes.js`.
 
 Some voices read a tag aloud when three are nested with `<build-intensity>`
 ("Build in six"); transcribe an audition before trusting new markup.

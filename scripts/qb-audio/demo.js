@@ -57,8 +57,8 @@ export async function runSnap() {
   await wait(audio.qb.mike(54) + 0.2);
   show("QB", "Slide right: Ram");
   await wait(audio.qb.slide(1) + 0.9);
-  show("QB", "Dummy call");
-  await wait(audio.qb.dummy("Omaha! Omaha!") + 0.8);
+  show("QB", "Dummy call: a spare code");
+  await wait(audio.qb.code("Peoria") + 0.8);
   show("QB", "Hard count");
   await wait(audio.qb.hardCount("Blue 80! Blue 80! HUT!") + 1.0);
   show("QB", "Cadence: set, hut... hut (on two)");

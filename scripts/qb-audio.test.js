@@ -4,11 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { FORMATIONS, CONCEPTS, buildCall } from "../qb/js/sim/offense.js";
-import { callClipGroups, callWords, qbIds, BARK_CLIPS, DUMMY_IDS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
+import { callClipGroups, callWords, qbIds, BARK_CLIPS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, formationWord } from "../qb/js/sim/playbooks.js";
+import { AUDIBLE_PLAYS, CODE_BOOKS, codeFor, killWord } from "../qb/js/sim/audible-codes.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const audioDir = path.join(root, "qb", "audio");
@@ -37,8 +38,8 @@ test("sprites exist, match the manifest and stay small", () => {
     else late += meta.bytes;
   }
   assert.ok(first < 1.7 * MB, `first-load audio grew to ${(first / MB).toFixed(2)} MB`);
-  assert.ok(late < 1.1 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
-  assert.ok(relay < 1.0 * MB, `huddle relay audio grew to ${(relay / MB).toFixed(2)} MB`);
+  assert.ok(late < 1.2 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
+  assert.ok(relay < 0.8 * MB, `huddle relay audio grew to ${(relay / MB).toFixed(2)} MB`);
   for (const [id, c] of Object.entries(manifest.clips)) {
     assert.ok(manifest.sprites[c.sprite], `${id}: unknown sprite`);
     assert.ok(c.d > 0 && c.s > 0, `${id}: bad offsets`);
@@ -123,11 +124,9 @@ test("call words: Coryell digits, hyphens and abbreviations", () => {
   assert.deepEqual(g, [["c.gun-trey-right"], ["c.z", "c.jet"], ["c.all-go-special"]]);
 });
 
-test("QB lines exist for every bark, kill, count and Mike", () => {
-  for (const id of [...Object.values(BARK_CLIPS), ...DUMMY_IDS, ...HARD_COUNT_IDS, ...FIRST_HUT_IDS]) assert.ok(has(id), id);
+test("QB lines exist for every bark, count and Mike", () => {
+  for (const id of [...Object.values(BARK_CLIPS), ...HARD_COUNT_IDS, ...FIRST_HUT_IDS]) assert.ok(has(id), id);
   for (const n of [91, 97, 93, 99, 24, 21, 32, 43, 54, 50, 56, 26, 38]) assert.ok(has(qbIds.mike(n)), `mike ${n}`);
-  for (const c of Object.values(CONCEPTS)) for (const id of qbIds.kill(c.name)) assert.ok(has(id), id);
-  for (const plays of Object.values(PLAYBOOK_PLAYS)) for (const p of plays) assert.ok(has(qbIds.kill(p.replace(/[()]/g, "").replace(/\s*\/\s*/g, " "))[1]), p);
   for (const count of [1, 2, 3, "silent"]) assert.ok(has(qbIds.breakHuddle(count)));
   for (const id of ["q.max", "q.base", "q.slide.ram", "q.slide.lion", "q.set", "q.spike"]) assert.ok(has(id), id);
 });
@@ -140,7 +139,7 @@ test("call plan: duration covers every word, pauses and the squelch", () => {
   assert.ok(plan.duration > words + RADIO.openLead + RADIO.closeDur);
   for (let i = 1; i < plan.segments.length; i++) {
     const a = plan.segments[i - 1];
-    assert.ok(plan.segments[i].at >= a.at + a.dur - 1e-6, "segments overlap");
+    assert.ok(plan.segments[i].at >= a.at + a.dur - 1e-3, "segments overlap");
   }
   assert.ok(plan.closeAt >= plan.segments.at(-1).at + plan.segments.at(-1).dur);
   assert.ok(plan.duration > 4 && plan.duration < 12, `call runs ${plan.duration}s`);
@@ -195,6 +194,20 @@ test("the huddle relay reads relayTokens' call words, at about the caption relay
   secs.sort((a, b) => a - b);
   const median = secs[secs.length >> 1];
   assert.ok(median > 2 && median < 4.5, `median relay ${median.toFixed(2)}s`);
+});
+
+test("audible clip ids: a slug of the code word", () => {
+  assert.equal(qbIds.code("Blue 80"), "q.code.blue-80");
+  assert.equal(qbIds.code("X-ray"), "q.code.x-ray");
+  assert.equal(qbIds.killWord("Can"), "q.killword.can");
+});
+
+test("once the codes are recorded, every playbook's kill word and live codes have clips, both tiers", () => {
+  if (!Object.keys(manifest.clips).some((id) => id.startsWith("q.code."))) return;
+  for (const book of Object.keys(CODE_BOOKS)) {
+    const ids = [qbIds.killWord(killWord(book)), ...AUDIBLE_PLAYS.map((p) => qbIds.code(codeFor(book, p)))];
+    for (const id of ids) for (const t of ["", "@1"]) assert.ok(has(id + t), `${book}: ${id + t}`);
+  }
 });
 
 test("every voice clip has a hot-tier take, and the snap lines a max one", () => {

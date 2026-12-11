@@ -14,6 +14,8 @@
 //   node scripts/qb-audio/phrases.mjs > WORK/phrases.json
 import { FORMATIONS, CONCEPTS, buildCall } from "../../qb/js/sim/offense.js";
 import { callParts, callWords, matchWords, phraseId, qbIds, BARK_CLIPS, slug } from "../../qb/js/audio/lexicon.js";
+import { PLAYBOOKS } from "../../qb/js/sim/playbooks.js";
+import { CODE_BOOKS } from "../../qb/js/sim/audible-codes.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./playbooks.mjs";
 
 const ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
@@ -116,6 +118,12 @@ for (const p of [...PERSONNEL, ...FORMATIONS_V, ...MOTIONS_V, ...PROTECTIONS_V, 
 for (let n = 0; n <= 99; n++) addPhrase(String(n));
 addPhrase("oh");
 for (const c of Object.values(CONCEPTS)) addPhrase(c.name);
+// The game's playbooks: calls carry the book's play name and formation words.
+const playName = (name) => name.replace(/[()]/g, "").replace(/\s*\/\s*/g, " ");
+for (const book of Object.values(PLAYBOOKS)) {
+  for (const p of book.plays) addPhrase(playName(p.name));
+  for (const f of Object.values(book.verbiage.formations || {})) addPhrase(f);
+}
 
 const DOWNS = ["First and", "Second and", "Third and", "Fourth and"];
 DOWNS.forEach((d, i) => add(coach, `c.down.${i + 1}`, { say: d, pre: "", post: " seven, okay." }));
@@ -149,6 +157,7 @@ for (const fk of Object.keys(FORMATIONS)) {
 
 for (const c of PLAYBOOK_CALLS) cover(c, "playbook example");
 for (const [book, plays] of Object.entries(PLAYBOOK_PLAYS)) for (const p of plays) cover(p.replace(/[()]/g, ""), `${book} play`);
+for (const book of Object.values(PLAYBOOKS)) for (const p of book.plays) cover(playName(p.name), `${book.id} play`);
 if (missing.size) {
   throw new Error(`no clip for: ${[...missing].map(([w, where]) => `${w} (${where})`).join(", ")}`);
 }
@@ -161,12 +170,6 @@ add(qb, qbIds.slide(-1), { text: "Lion! Lion!" });
 add(qb, qbIds.slide(1), { text: "Ram! Ram!" });
 add(qb, "q.kill", { text: "Kill! Kill!" });
 add(qb, "q.check", { text: "Check! Check!" });
-const qbConcepts = new Set([...Object.values(CONCEPTS).map((c) => c.name), ...Object.values(PLAYBOOK_PLAYS).flat()]);
-for (const name of qbConcepts) {
-  const clean = name.replace(/[()]/g, "").replace(/\s*\/\s*/g, " ");
-  const said = name === "Screen (RB)" ? "R B screen" : sayWords(callWords(clean.replace(/^\d+\s+/, "")));
-  add(qb, `q.concept.${slug(clean)}`, { text: `${said}! ${said}!` });
-}
 add(qb, qbIds.maxProtect(true), { text: "Max! Max! Everybody stay in!" });
 add(qb, qbIds.maxProtect(false), { text: "Base! Base!" });
 add(qb, qbIds.breakHuddle(1), { text: "On one, on one. Ready... break!" });
@@ -174,9 +177,6 @@ add(qb, qbIds.breakHuddle(2), { text: "On two, on two. Ready... break!" });
 add(qb, qbIds.breakHuddle(3), { text: "On three, on three. Ready... break!" });
 add(qb, qbIds.breakHuddle("silent"), { text: "Silent count, silent. Ready... break!" });
 const BARK_SAY = {
-  "q.dummy.kill": "Kill, kill! Alamo! Alamo!",
-  "q.dummy.alert": "Alert, alert! Black eighty!",
-  "q.dummy.easy": "Easy, easy! Blue forty-two!",
   "q.hard.blue80": "Blue eighty! Blue eighty! HUT!",
   "q.hard.green19": "Green nineteen! Green nineteen... HUT! HUT!",
   "q.hard.black42": "Black forty-two... SET! HUT!",
@@ -185,9 +185,22 @@ const BARK_SAY = {
   "q.spike": "Clock it, clock it!",
 };
 for (const [text, id] of Object.entries(BARK_CLIPS)) add(qb, id, { text: BARK_SAY[id] || text });
-// Kokoro swallows the opening vowel of a line that starts with "O"; read it
-// after a lead-in word and keep only the call.
-qb.set("q.dummy.omaha", { say: "Omaha! Omaha!", pre: "Go ", post: "" });
+// Audibles at the line, in each playbook's code (qb/js/sim/audible-codes.js):
+// the kill word twice ("Can, can!") and a code twice ("Denver! Denver!"),
+// every candidate, so the clean ones can be picked. Words already recorded
+// alias the existing clip.
+// He never names the coming play at the line: no play-name lines, and dummy
+// calls are the spare codes.
+const ALREADY = { kill: "q.kill", check: "q.check" };
+const spoken = (w) => w.replace(/\d+/g, (n) => num(+n));
+for (const book of Object.values(CODE_BOOKS)) {
+  for (const w of book.kill) {
+    const id = qbIds.killWord(w);
+    if (ALREADY[slug(w)]) add(qb, id, { alias: ALREADY[slug(w)] });
+    else add(qb, id, { text: `${cap(spoken(w))}, ${spoken(w).toLowerCase()}!` });
+  }
+  for (const w of book.codes) add(qb, qbIds.code(w), { text: `${cap(spoken(w))}! ${cap(spoken(w))}!` });
+}
 add(qb, "q.hut.2", { text: "Hut!" });
 add(qb, "q.hut.3", { text: "Hut!" });
 add(qb, "q.set", { text: "Set!" });

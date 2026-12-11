@@ -11,7 +11,7 @@
 // Call load() once the menu is up; until a sprite has decoded, the sounds in
 // it are skipped (callDuration still answers, from the manifest or an
 // estimate).
-import { BARK_CLIPS, DUMMY_IDS, FIRST_HUT_IDS, HARD_COUNT_IDS, callParts, qbIds } from "./lexicon.js";
+import { BARK_CLIPS, FIRST_HUT_IDS, HARD_COUNT_IDS, callParts, qbIds } from "./lexicon.js";
 import { crowdReaction, crowdTarget, estimateCallDuration, estimateRelayDuration, HUDDLE, intensityTier, planCall, RADIO, relayId, TIER, tierClip } from "./plan.js";
 
 const SPRITE_ORDER = ["sfx", "coach", "qb", "crowd"];
@@ -57,7 +57,10 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     bus.helmet.type = "lowpass";
     bus.helmet.frequency.value = 18000;
     bus.helmet.connect(bus.master);
-    bus.crowd = gain(LEVELS.crowd, bus.helmet);
+    // The crowd sits under the QB's voice the way a mic'd-up mix does: a
+    // short duck while he talks (separate from the radio's helmet duck).
+    bus.duck = gain(1, bus.helmet);
+    bus.crowd = gain(LEVELS.crowd, bus.duck);
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", () => {
         if (!ctx || !enabled) return;
@@ -306,7 +309,8 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
     src.loop = true;
     src.loopStart = c.s + shift;
     src.loopEnd = c.s + shift + c.d;
-    const g = gain(0.55);
+    // The NFL's radio is digital: a trace of hiss, not analog crackle.
+    const g = gain(0.18);
     src.connect(g).connect(bus.radio);
     src.start(when, c.s + shift + Math.random() * c.d);
     return { src, g };
@@ -418,10 +422,19 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
 
   // QB lines take the situation's tier (down, redZone, twoMinute, hurryUp,
   // lastSecond, playClock from setSituation); `min` raises it (the hard count).
+  function duckCrowd(at, seconds, db) {
+    const g = bus.duck.gain;
+    g.cancelScheduledValues(at);
+    g.setTargetAtTime(10 ** (-db / 20), at, 0.03);
+    g.setTargetAtTime(1, at + seconds, 0.15);
+  }
+
   function say(base, when, min = TIER.normal) {
     const id = tierClip(base, Math.max(min, intensityTier(situation)), hasTake);
     if (!ready(id)) return 0;
-    play(id, { when: when ?? ctx.currentTime, dest: bus.voice });
+    const at = when ?? ctx.currentTime;
+    play(id, { when: at, dest: bus.voice });
+    duckCrowd(at, clipDur(id), 3);
     return clipDur(id);
   }
 
@@ -442,11 +455,7 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
   const qb = {
     mike: (num) => say(hasClip(qbIds.mike(num)) ? qbIds.mike(num) : qbIds.mike(54)),
     slide: (dir) => say(qbIds.slide(dir)),
-    // Kill or check to a concept by name ("Four Verts", "Dagger-Stick", ...).
-    kill: (name) => sayChain(qbIds.kill(name).filter(hasClip)),
-    check: (name) => sayChain(qbIds.check(name).filter(hasClip)),
     maxProtect: (on) => say(qbIds.maxProtect(on)),
-    dummy: (text) => say((text && BARKS.get(norm(text))) || pick(DUMMY_IDS)),
     // The hook qb/js/app/sound-wiring.js registers: relays the call words of
     // relayTokens (count and break left to breakHuddle). duration is 0 when
     // nothing plays (relay sprite not decoded yet), so the captions keep their
@@ -455,6 +464,11 @@ export function createGameAudio({ base = "/qb/audio/" } = {}) {
       const r = playRelay(tokens, opts);
       return { duration: r.played ? r.duration : 0, stop: () => r.cut() };
     },
+    // Audibles in the playbook's code (qb/js/sim/audible-codes.js): the kill
+    // word twice ("Can, can!") and a code twice ("Denver! Denver!"). Each
+    // returns the clip's length, 0 when there's no clip (show the caption).
+    killWord: (word) => say(qbIds.killWord(word)),
+    code: (word) => say(qbIds.code(word)),
     hardCount: (text) => say((text && BARKS.get(norm(text))) || pick(HARD_COUNT_IDS), undefined, TIER.max),
     // Each hut. The first one on the count gets the full cadence.
     hut: ({ first = false } = {}) => say(first ? pick(FIRST_HUT_IDS) : pick(["q.hut", "q.hut.2", "q.hut.3"])),
