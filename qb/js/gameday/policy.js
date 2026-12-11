@@ -19,15 +19,30 @@ export function chooseLook({ setting = "auto", webgl = false, hardware3d = false
   return { look: "gameday", strict: true, reason: "auto" };
 }
 
+// A WebGL renderer name that means the CPU is drawing the picture.
+export function isSoftwareRenderer(name) {
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(String(name || ""));
+}
+
 const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 
 // Watches frame intervals while Gameday runs. The game's own scaler steps
 // the quality down one rung at a time; this hurries it when frames are far
-// off the pace ("lower"), and says when the bottom rung still misses
-// ("fall"), which is when Auto goes back to 2D.
-export function createWatch({ bottom = 3, late = 24, slow = 40 } = {}) {
+// off the pace: "lower" one rung, or "floor" straight to the lowest when the
+// device is nowhere near. At the lowest rung, "fall" says it still misses,
+// which is when Auto goes back to 2D. A verdict needs a second and a half of
+// frames (four seconds for "fall"), so a device at 3 frames a second is
+// judged as quickly as one at 30.
+export function createWatch({ bottom = 3, late = 28, slow = 40, hopeless = 110 } = {}) {
   let log = [];
   let cool = 0;
+  // The newest frames covering at least `ms`, or the newest `max` of them.
+  const recent = (ms, max, min) => {
+    let sum = 0;
+    let n = 0;
+    while (n < log.length && n < max && sum < ms) sum += log[log.length - 1 - n++];
+    return n >= max || (sum >= ms && n >= min) ? log.slice(-n) : null;
+  };
   return {
     reset() {
       log = [];
@@ -35,7 +50,8 @@ export function createWatch({ bottom = 3, late = 24, slow = 40 } = {}) {
     },
     // dtMs: time since the last frame; rung: the quality rung in effect.
     push(dtMs, rung) {
-      if (!(dtMs > 0) || dtMs > 250) return "hold";
+      // One very long gap is a tab coming back or a stall, not a frame rate.
+      if (!(dtMs > 0) || dtMs > 1500) return "hold";
       if (cool > 0) {
         cool -= dtMs;
         return "hold";
@@ -43,14 +59,17 @@ export function createWatch({ bottom = 3, late = 24, slow = 40 } = {}) {
       log.push(dtMs);
       if (log.length > 120) log.shift();
       if (rung < bottom) {
-        if (log.length >= 30 && median(log.slice(-30)) > slow) {
+        const w = recent(1500, 30, 5);
+        const m = w ? median(w) : 0;
+        if (m > slow) {
           log = [];
           cool = 800;
-          return "lower";
+          return m > hopeless ? "floor" : "lower";
         }
         return "hold";
       }
-      if (log.length >= 90 && log.filter((d) => d > late).length > log.length * 0.35) {
+      const w = recent(4000, 90, 10);
+      if (w && w.filter((d) => d > late).length > w.length * 0.35) {
         log = [];
         return "fall";
       }

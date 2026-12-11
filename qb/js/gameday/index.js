@@ -68,7 +68,12 @@ export function createGameday(stage, opts = {}) {
 
   // The game places its popovers (audible, hot routes, More) against the
   // bottom of the stage, where this look has its graphics. Lift each one
-  // clear of them as it opens.
+  // clear of them as it opens. A popover opened by a finger can land under
+  // that finger, and the click the browser sends when the finger lifts would
+  // pick whatever item is there: it takes no clicks for a moment.
+  let lastPointer = "mouse";
+  const onPointer = (ev) => (lastPointer = ev.pointerType || "mouse");
+  stage.addEventListener("pointerdown", onPointer, true);
   const menus = new MutationObserver((records) => {
     for (const rec of records)
       for (const el of rec.addedNodes) {
@@ -82,6 +87,10 @@ export function createGameday(stage, opts = {}) {
         el.style.overflowY = "auto";
         const top = parseFloat(el.style.top) || 0;
         el.style.top = `${Math.max(ceil, Math.min(top, floor - el.offsetHeight))}px`;
+        if (lastPointer !== "mouse") {
+          el.style.pointerEvents = "none";
+          setTimeout(() => (el.style.pointerEvents = ""), 350);
+        }
       }
   });
   menus.observe(stage, { childList: true });
@@ -172,6 +181,7 @@ export function createGameday(stage, opts = {}) {
     },
     dispose() {
       menus.disconnect();
+      stage.removeEventListener("pointerdown", onPointer, true);
       scene.dispose();
       host.remove();
     },

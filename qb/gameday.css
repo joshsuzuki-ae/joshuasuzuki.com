@@ -838,6 +838,110 @@ html[data-look="gameday"] .foot {
   }
 }
 
+/* ---- small laptop windows, tablets and phones on their side: the bug moves
+   to the left corner so the controls have the right one, and the tip goes to
+   the top. */
+@media (min-width: 681px) and (max-width: 1099px), (min-width: 681px) and (max-height: 520px) {
+  html[data-look="gameday"] .scorebug {
+    left: 14px;
+    right: auto;
+    width: 372px;
+  }
+
+  html[data-look="gameday"] .scorebug span {
+    flex: 0 1 auto;
+  }
+
+  html[data-look="gameday"] .scorebug .team {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+
+  html[data-look="gameday"] .scorebug .qtr,
+  html[data-look="gameday"] .scorebug .qtr + span,
+  html[data-look="gameday"] .scorebug .dd + span {
+    display: none;
+  }
+
+  html[data-look="gameday"] .clockbug {
+    left: 386px;
+    right: auto;
+  }
+
+  html[data-look="gameday"] .clockbug .soft {
+    display: none;
+  }
+
+  html[data-look="gameday"] .hint {
+    top: 58px;
+    bottom: auto;
+    left: 16px;
+    max-width: calc(100% - 400px);
+    font-size: 16px;
+  }
+
+  html[data-look="gameday"] .keyline {
+    display: none;
+  }
+
+  html[data-look="gameday"] .dock {
+    right: 14px;
+    max-width: calc(100% - 500px);
+  }
+
+  html[data-look="gameday"] .rhythm {
+    left: 14px;
+    right: auto;
+    width: 372px;
+    transform: none;
+  }
+
+  html[data-look="gameday"] .radio,
+  html[data-look="gameday"] .lower-third,
+  html[data-look="gameday"] .tape-caption {
+    left: 14px;
+    max-width: min(560px, 58%);
+  }
+
+  html[data-look="gameday"] .side {
+    right: 14px;
+    width: 300px;
+    bottom: 132px;
+  }
+}
+
+/* Short screens (a phone on its side): everything a little tighter. */
+@media (min-width: 681px) and (max-height: 520px) {
+  html[data-look="gameday"] .topbar {
+    height: 44px;
+  }
+
+  html[data-look="gameday"] .hint {
+    top: 46px;
+    font-size: 15px;
+  }
+
+  html[data-look="gameday"] .radio,
+  html[data-look="gameday"] .lower-third,
+  html[data-look="gameday"] .tape-caption {
+    bottom: 96px;
+  }
+
+  html[data-look="gameday"] .radio-text {
+    font-size: 26px;
+  }
+
+  html[data-look="gameday"] .side {
+    top: 50px;
+    bottom: 122px;
+  }
+
+  html[data-look="gameday"] .dock .btn,
+  html[data-look="gameday"] .dock .rcv {
+    min-height: 44px;
+  }
+}
+
 /* ---- phone: picture on top, thumb controls under it */
 @media (max-width: 680px) {
   html[data-look="gameday"] .app {

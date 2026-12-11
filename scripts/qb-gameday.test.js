@@ -61,13 +61,32 @@ test("the frame watch: smooth holds, slow steps the quality down, slow at the bo
   assert.ok(run(createWatch(), 33, 3, 200).has("fall"));
   // A steady 50 fps at the bottom rung is fine.
   assert.ok(!run(createWatch(), 20, 3, 600).has("fall"));
-  // A hidden tab or a long hitch is not a slow device.
-  assert.deepEqual([...run(createWatch(), 900, 3, 300)], ["hold"]);
+  // Nowhere near: straight to the lowest quality, then out, within seconds.
+  const crawl = createWatch();
+  let ms = 0;
+  let verdict = "hold";
+  while (verdict === "hold" && ms < 20000) verdict = crawl.push(300, 0, (ms += 300));
+  assert.equal(verdict, "floor");
+  assert.ok(ms <= 2400, `floor after ${ms} ms`);
+  verdict = "hold";
+  while (verdict === "hold" && ms < 20000) verdict = crawl.push(300, 3, (ms += 300));
+  assert.equal(verdict, "fall");
+  assert.ok(ms <= 8000, `fall after ${ms} ms`);
+  // A tab coming back from the background is not a slow device.
+  assert.deepEqual([...run(createWatch(), 5000, 3, 300)], ["hold"]);
   // A few long frames among smooth ones (a snap, a shader compile) don't count.
   const w = createWatch();
   const out = new Set();
   for (let i = 0; i < 600; i++) out.add(w.push(i % 20 === 0 ? 60 : 16.7, 3));
   assert.deepEqual([...out], ["hold"]);
+
+  const { isSoftwareRenderer } = (await load()).policy;
+  assert.ok(isSoftwareRenderer("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"));
+  assert.ok(isSoftwareRenderer("llvmpipe (LLVM 15.0.7, 256 bits)"));
+  assert.ok(isSoftwareRenderer("Microsoft Basic Render Driver"));
+  assert.ok(!isSoftwareRenderer("ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)"));
+  assert.ok(!isSoftwareRenderer("ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)"));
+  assert.ok(!isSoftwareRenderer(""));
 
   const s = summarize([10, 10, 10, 10, 10, 10, 10, 10, 10, 110]);
   assert.equal(Math.round(s.fps), 50);
@@ -225,7 +244,8 @@ test("the camera: every player stays inside the clear part of the screen", async
       const check = (label, opts = {}) => {
         const s = { ...shot, huddle: !!opts.huddle, replay: false, routes: null };
         const g = cameraGoal(mode, state, s);
-        for (const v of Object.values(g)) assert.ok(Number.isFinite(v), `${mode} ${shot.name} ${label}`);
+        for (const k of ["x", "y", "z", "lx", "ly", "lz", "fov"]) assert.ok(Number.isFinite(g[k]), `${mode} ${shot.name} ${label}`);
+        assert.ok(g.ok, `${mode} ${shot.name} ${label}: no shot fits`);
         assert.ok(g.z > 2, "camera above the turf");
         const cam = Object.assign(createCamera(), g);
         updateBasis(cam, shot.aspect, 1);
@@ -244,6 +264,33 @@ test("the camera: every player stays inside the clear part of the screen", async
       m.engine.command(state, { type: "snap" });
       for (let i = 0; i < 80; i++) m.engine.step(state);
       check("live");
+    }
+  }
+});
+
+test("the camera: it never ends up inside the stands or outside the stadium", async () => {
+  const m = await load();
+  const { cameraGoal } = m.rigs;
+  // Backed up on the goal line, at midfield and at the far end; on a laptop
+  // and on a phone turned sideways with a panel over the right half.
+  const screens = [
+    { aspect: 16 / 9, safe: { left: 0.03, right: 0.97, top: 0.1, bottom: 0.8 }, figScale: 1.14 },
+    { aspect: 844 / 390, safe: { left: 0.04, right: 0.56, top: 0.2, bottom: 0.72 }, figScale: 1.3 },
+    { aspect: 390 / 640, safe: { left: 0.06, right: 0.94, top: 0.1, bottom: 0.86 }, figScale: 1.75 },
+  ];
+  for (const los of [2, 50, 97]) {
+    for (const formation of ["gunTrips", "gunEmpty", "iPro"]) {
+      const state = m.engine.createSnap(snapSetup(m, { los, formation, concept: "verts" }));
+      for (const screen of screens) {
+        for (const mode of ["broadcast", "all22"]) {
+          for (const huddle of [true, false]) {
+            const g = cameraGoal(mode, state, { ...screen, huddle, replay: false, routes: null });
+            const where = `${mode} los ${los} ${formation} aspect ${screen.aspect.toFixed(2)}${huddle ? " huddle" : ""}: camera at y ${g.y.toFixed(1)}, z ${g.z.toFixed(1)}`;
+            assert.ok(g.y >= -32.5 || g.z >= 47.5, where);
+            assert.ok(g.z > 3 && g.z < 175 && g.y < g.ly, where);
+          }
+        }
+      }
     }
   }
 });

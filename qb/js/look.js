@@ -5,7 +5,7 @@
 // when 3D can't hold a smooth frame rate even at its lowest quality.
 import * as cam2d from "./render/camera.js";
 import * as r2d from "./render/renderer.js";
-import { LOOKS, chooseLook, createWatch, summarize } from "./gameday/policy.js";
+import { LOOKS, chooseLook, createWatch, summarize, isSoftwareRenderer } from "./gameday/policy.js";
 
 export const cheer = r2d.cheer;
 export const createCamera = cam2d.createCamera;
@@ -26,21 +26,29 @@ const L = {
   // ?quality=1..4 holds one quality (4 is the best) for benchmarks and captures.
   pin: params.has("quality") ? 4 - Math.max(1, Math.min(4, Number(params.get("quality")) || 4)) : -1,
   watch: createWatch(),
+  overlay: null,
+  // After an automatic fall back: the frame time 3D had, and what 2D gets.
+  fell: null,
   frames: [],
   lastNow: 0,
   select: null,
 };
 const on3d = () => L.gameday !== null;
 
+// What this browser can do: WebGL 2 at all, and WebGL 2 on real graphics
+// hardware (the browser doesn't flag it as slow, and the renderer isn't a
+// software one).
 function probe() {
   const flags = (o) => {
     try {
       const c = document.createElement("canvas");
       const gl = c.getContext("webgl2", o);
       if (!gl) return false;
+      const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      const software = isSoftwareRenderer(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "");
       const lose = gl.getExtension("WEBGL_lose_context");
       if (lose) lose.loseContext();
-      return true;
+      return !software || !o.failIfMajorPerformanceCaveat;
     } catch {
       return false;
     }
@@ -112,6 +120,7 @@ function apply() {
 // it for one visit (gameday, classic or auto).
 export function initLook({ stage, prefs, savePrefs }) {
   L.stage = stage;
+  L.overlay = document.querySelector("[data-overlay]");
   L.prefs = prefs;
   L.savePrefs = savePrefs;
   const q = params.get("look");
@@ -179,20 +188,40 @@ export function unproject(cam, sx, sy) {
 export function render(ctx, cam, state, view, W, H, now) {
   const dt = (now - L.lastNow) * 1000;
   L.lastNow = now;
-  if (dt > 0 && dt < 250 && !document.hidden) {
+  if (dt > 0 && dt < 1500 && !document.hidden) {
     L.frames.push(dt);
     if (L.frames.length > 240) L.frames.shift();
   }
   if (L.pending) return;
-  if (!on3d()) return r2d.render(ctx, cam, state, view, W, H, now);
+  // Frames under a menu or a summary say little about how the game plays.
+  const playing = !document.hidden && (!L.overlay || L.overlay.hidden);
+  if (!on3d()) {
+    r2d.render(ctx, cam, state, view, W, H, now);
+    if (L.fell && playing && dt > 0 && dt < 1500) {
+      // If 2D is no smoother than 3D was, the screen is holding the frame
+      // rate down (a low-power mode, say), not the 3D picture: don't hold
+      // it against this device next time.
+      L.fell.frames.push(dt);
+      if (L.fell.frames.length >= 150) {
+        if (summarize(L.fell.frames).p50 > L.fell.p50 * 0.8) {
+          delete L.prefs.lookFell;
+          L.savePrefs();
+        }
+        L.fell = null;
+      }
+    }
+    return;
+  }
   const base = view.quality || 0;
   const rung = L.pin >= 0 ? L.pin : Math.min(3, base + L.boost);
   L.gameday.render(cam, state, rung === base ? view : { ...view, quality: rung }, W, H, now);
-  if (document.hidden || L.pin >= 0) return;
+  if (!playing || L.pin >= 0) return;
   const verdict = L.watch.push(dt, rung);
   if (verdict === "lower") L.boost = Math.min(3, L.boost + 1);
+  else if (verdict === "floor") L.boost = 3;
   else if (verdict === "fall" && L.setting === "auto") {
     // The lowest quality still can't keep up: no laggy game, go back to 2D.
+    L.fell = { p50: summarize(L.frames.slice(-90)).p50, frames: [] };
     L.prefs.lookFell = Date.now();
     L.savePrefs();
     toClassic("3D did not run smoothly on this device.");

@@ -74,9 +74,17 @@ export function framePoints(state, shot) {
 
 const probe = createCamera();
 
+// How far behind the near goal line the camera may back up: over the first
+// rows of the stands, where it is still above the seats. Past that it would
+// be inside them, so the only other place for it is above the rim.
+const BACK = 32;
+const RIM = 48;
+
 // The closest camera at pitch `elev` (radians above the turf) and vertical
 // `fov` that keeps every point, feet on the turf and helmet `headZ` above,
 // inside `safe` (fractions of the screen left clear of the graphics).
+// `ok` is false when nothing inside the stadium does; the pose is then the
+// farthest one allowed.
 export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD = 170, safe }) {
   let x0 = Infinity;
   let x1 = -Infinity;
@@ -124,16 +132,26 @@ export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD =
     return e && e.a >= safe.left * aspect && e.b <= safe.right * aspect && e.top >= safe.top && e.bottom <= safe.bottom;
   };
   let D = maxD;
+  let ok = false;
   for (let pass = 0; pass < 4; pass++) {
+    // On the field side of the stands; failing that, up above the rim.
     let lo = minD;
-    let hi = maxD;
-    if (fits(lo)) hi = lo;
-    else
-      for (let i = 0; i < 16; i++) {
-        const mid = (lo + hi) / 2;
-        if (fits(mid)) hi = mid;
-        else lo = mid;
-      }
+    let hi = Math.min(maxD, Math.max(minD, (ly + BACK) / cosE));
+    ok = fits(hi);
+    if (!ok && RIM / sinE < maxD && fits(maxD)) {
+      lo = Math.max(hi, RIM / sinE);
+      hi = maxD;
+      ok = true;
+    }
+    if (ok) {
+      if (fits(lo)) hi = lo;
+      else
+        for (let i = 0; i < 16; i++) {
+          const mid = (lo + hi) / 2;
+          if (fits(mid)) hi = mid;
+          else lo = mid;
+        }
+    }
     D = hi;
     place(D);
     const e = extent();
@@ -148,7 +166,22 @@ export function fitShot(pts, { aspect, fov, elev, headZ = 2.2, minD = 14, maxD =
     cx = g.x;
   }
   place(D);
-  return { x: probe.x, y: probe.y, z: probe.z, lx: probe.lx, ly: probe.ly, lz: 0, fov };
+  return { x: probe.x, y: probe.y, z: probe.z, lx: probe.lx, ly: probe.ly, lz: 0, fov, ok };
+}
+
+// The shot as asked; when it can't be had (a short, wide screen with panels
+// open, a formation backed up on its own goal line), a steeper one, and then
+// one that lets the play run under the side panels rather than shrink it.
+function fitWithin(pts, o) {
+  let best = null;
+  for (const safe of [o.safe, { ...o.safe, left: 0.03, right: 0.97 }]) {
+    for (const k of [1, 1.35, 1.8, 2.4]) {
+      const g = fitShot(pts, { ...o, safe, elev: Math.min(1.1, o.elev * k) });
+      if (g.ok) return g;
+      best = best || g;
+    }
+  }
+  return best;
 }
 
 // shot: { aspect, huddle, replay, routes, safe, figScale }
@@ -169,7 +202,7 @@ function broadcast(state, shot) {
     fov -= 4;
     minD = Math.max(11, minD - 3);
   }
-  return fitShot(framePoints(state, { ...shot, narrow }), { aspect: shot.aspect, fov, elev, headZ: 2.2 * shot.figScale, minD, safe });
+  return fitWithin(framePoints(state, { ...shot, narrow }), { aspect: shot.aspect, fov, elev, headZ: 2.2 * shot.figScale, minD, safe });
 }
 
 // Film view: high in the end zone, the whole play in the frame.
@@ -177,10 +210,11 @@ function all22(state, shot) {
   const narrow = shot.aspect < 1;
   const pts = at([...state.offense, ...state.defense]).concat([[CENTER_X, state.los + 26], [1, state.los], [FIELD_WIDTH - 1, state.los]]);
   if (shot.huddle) pts.push([state.ballX, state.los - 11]);
-  return fitShot(pts, { aspect: shot.aspect, fov: narrow ? 34 : 26, elev: narrow ? 1.0 : 0.82, headZ: 2.2 * shot.figScale, minD: 30, safe: shot.safe });
+  return fitWithin(pts, { aspect: shot.aspect, fov: narrow ? 34 : 26, elev: narrow ? 1.0 : 0.82, headZ: 2.2 * shot.figScale, minD: 30, safe: shot.safe });
 }
 
 export const RIGS = { broadcast, all22 };
+const POSE = ["x", "y", "z", "lx", "ly", "lz", "fov"];
 
 export function cameraGoal(mode, state, shot) {
   return (RIGS[mode] || broadcast)(state, shot);
@@ -188,6 +222,6 @@ export function cameraGoal(mode, state, shot) {
 
 export function easePose(cam, goal, dt, snap) {
   const k = snap ? 1 : 1 - Math.exp(-dt * 3.4);
-  for (const key of ["x", "y", "z", "lx", "ly", "lz", "fov"]) cam[key] = cam[key] === undefined || Number.isNaN(cam[key]) ? goal[key] : cam[key] + (goal[key] - cam[key]) * k;
+  for (const key of POSE) cam[key] = cam[key] === undefined || Number.isNaN(cam[key]) ? goal[key] : cam[key] + (goal[key] - cam[key]) * k;
   return cam;
 }
