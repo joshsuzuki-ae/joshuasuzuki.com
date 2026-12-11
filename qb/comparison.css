@@ -58,6 +58,11 @@
   grid-template-columns: 1fr;
 }
 
+.comp-grid.single .comp-key,
+.comp-grid.single .comp-rows {
+  max-width: 560px;
+}
+
 .modal .comp-start {
   margin: var(--s2) 0 0;
   color: var(--muted);
@@ -83,6 +88,7 @@
 .comp-key .comp-dot {
   position: static;
   transform: none;
+  flex: none;
 }
 
 .comp-scale {
@@ -141,8 +147,8 @@
 .comp-dot {
   position: absolute;
   top: 50%;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   transform: translate(-50%, -50%);
 }
@@ -157,10 +163,11 @@
   border: 1px dashed var(--faint);
 }
 
+/* A ring, a little larger than the player's dot, so both show when they meet. */
 .comp-dot.qb {
-  width: 10px;
-  height: 10px;
-  background: var(--surface);
+  width: 13px;
+  height: 13px;
+  background: transparent;
   border: 2px solid var(--text);
 }
 
