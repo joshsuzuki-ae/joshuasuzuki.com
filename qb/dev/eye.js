@@ -21,6 +21,7 @@
 // game's own choice for the route if left out). run=<1 or -1>: he keeps the
 // ball, leaves the pocket that way at two seconds, tucks it at 2.4 and runs
 // until he is tackled; with slide=<yards>, he slides that far past the line.
+// watch: from his eyes, he follows the ball to the man it is thrown to.
 // See sim/offense.js and sim/defense.js for the keys. A handoff's run is
 // played out after the whistle with sim/run-film.js, as the game does.
 // tape: when the play is over it runs again at half speed from what was
@@ -190,6 +191,15 @@ function frame(now) {
   const ex = eye ? eye[0] : qb.x;
   const ey = eye ? eye[1] : qb.y;
   const ez = eye ? eye[2] : 1.9;
+  // (watch: once the ball is away his eyes go with it to the man it is
+  // for, and stay on whoever has it, as first person's do.)
+  const seen = q.has("watch") && cam === "eyes" && state.phase !== "presnap" ? (state.carrier && state.carrier !== qb.id ? state.byId[state.carrier] : state.ball.target) : null;
+  if (seen && Math.hypot(seen.x - ex, seen.y - ey) > 0.8) {
+    const k = cut ? 1 : 1 - Math.exp(-dt * 7);
+    const turn = Math.atan2(seen.y - ey, seen.x - ex) - Math.PI / 2 - look.yaw;
+    look.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * k;
+    look.pitch += (Math.atan2(1.2 - ez, Math.hypot(seen.x - ex, seen.y - ey)) - look.pitch) * k;
+  }
   const yaw = Math.PI / 2 + look.yaw;
   const cp = Math.cos(look.pitch);
   const dir = [Math.cos(yaw) * cp, Math.sin(yaw) * cp, Math.sin(look.pitch)];

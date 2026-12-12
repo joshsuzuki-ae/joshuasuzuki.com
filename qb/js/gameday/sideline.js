@@ -46,6 +46,19 @@ const STANCES = {
   stickRight: { hands: [[0.06, -0.3, 0.98], [0.38, 0.33, 1.18]] },
   stickLeft: { hands: [[0.38, -0.33, 1.18], [0.06, 0.3, 0.98]] },
 };
+// After its own team scores or takes the ball away, a sideline is on its
+// feet with its arms up: both, one fist, or clapping over its head. Each
+// man starts between `starts` seconds after the whistle (a man sitting, a
+// little later), takes `rises` seconds to get his arms there, and pumps
+// them `pumps` yards up and down between `beats` times a second. The men
+// bent over or on a knee stand up; the men on the benches stay sitting.
+// The chain crew are at work.
+const CHEERS = [
+  { pitch: -0.02, headPitch: -0.12, hands: [[0.1, -0.36, 2.0], [0.1, 0.36, 2.0]] },
+  { twist: 0.14, headPitch: -0.08, hands: [[0.2, -0.3, 1.96], [0.05, 0.22, 1.06]] },
+  { headPitch: -0.06, hands: [[0.26, -0.06, 1.86], [0.26, 0.06, 1.86]] },
+];
+export const CHEER = { starts: [0.15, 1.1], sits: 0.4, rises: 0.35, pumps: 0.09, beats: [1.7, 2.5] };
 const PLAYERS = ["easy", "hips", "crossed", "easy", "knees", "hips", "easy", "crossed"];
 const POSITIONS = ["WR", "OL", "LB", "CB", "QB", "DL", "RB", "TE", "S", "EDGE"];
 // The nearest two of them stand (yards).
@@ -63,6 +76,41 @@ function stance(name, yaw = 0) {
 function bright(hex) {
   const n = parseInt(String(hex).replace("#", ""), 16);
   return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) / 255;
+}
+
+const mixed = (a, b, k) => a + (b - a) * k;
+const ease = (k) => k * k * (3 - 2 * k);
+
+// The same people with one sideline reacting: `side` is -1 for the home
+// sideline (x = 0) or 1 for the visitors', `since` the seconds since the
+// whistle. Returns a list like sidelinePeople's (the people who are not
+// reacting are the same objects).
+export function cheering(people, side, since) {
+  const id = `side${side}`;
+  return people.map((it, n) => {
+    if (it.role === "chains" || !it.p.id.startsWith(id)) return it;
+    const seated = it.role === "seated";
+    // (His own start, beat and way of doing it, the same every time.)
+    const h = ((n * 2654435761) >>> 0) / 4294967296;
+    const g = ((n * 40503 + 977) % 251) / 251;
+    const t = since - mixed(CHEER.starts[0], CHEER.starts[1], h) - (seated ? CHEER.sits : 0);
+    if (t <= 0) return it;
+    const k = ease(Math.min(1, t / CHEER.rises));
+    const to = CHEERS[it.role === "coach" ? 1 + (n % 2) : n % 3];
+    const from = it.pose;
+    const pump = CHEER.pumps * k * Math.sin(t * Math.PI * 2 * mixed(CHEER.beats[0], CHEER.beats[1], g));
+    const pose = { ...from };
+    for (const key of ["pitch", "twist", "headPitch"]) pose[key] = mixed(from[key] || 0, to[key] ?? (from[key] || 0), k);
+    pose.hands = from.hands.map((p, i) => [mixed(p[0], to.hands[i][0], k), mixed(p[1], to.hands[i][1], k), mixed(p[2], to.hands[i][2], k) + (to.hands[i][2] > 1.5 ? pump : 0)]);
+    // (Up off his knee, or from over his knees.)
+    if (!seated && (from.stance === "kneel" || from.stance === "knees")) {
+      const up = stance("easy", from.headYaw);
+      for (const key of ["pelvisZ", "pelvisF"]) pose[key] = mixed(from[key], up[key], k);
+      pose.pitch = mixed(from.pitch, to.pitch ?? up.pitch, k);
+      pose.feet = from.feet.map((p, i) => p.map((v, j) => mixed(v, up.feet[i][j], k)));
+    }
+    return { ...it, pose };
+  });
 }
 
 // Where the sticks and the down marker stand for a snap: the marker at the

@@ -1,7 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
 import { createBodies } from "./bodies.js";
-import { sidelinePeople, chainSpots, BENCHES } from "./sideline.js";
+import { sidelinePeople, cheering, chainSpots, BENCHES } from "./sideline.js";
 import { clothAt } from "./atmosphere.js";
 import { softDisc } from "./ball.js";
 
@@ -432,6 +432,11 @@ export function createStadium({ scene, renderer, small }) {
 
   let teamKey = "";
   let snapKey = "";
+  // Who is on the sidelines for this snap, and whether one of them is
+  // reacting.
+  let people = null;
+  let reacting = false;
+  let reactedAt = 0;
   let atmKey = "";
   const envScene = new THREE.Scene();
   const envSky = new THREE.Mesh(sky.geometry, skyMat);
@@ -520,7 +525,8 @@ export function createStadium({ scene, renderer, small }) {
       const key = `${teamKey}|${snap.los}|${snap.togo}|${snap.down}`;
       if (key === snapKey) return;
       snapKey = key;
-      const people = sidelinePeople(teams, snap);
+      people = sidelinePeople(teams, snap);
+      reacting = false;
       bench.update(people, 1);
       bench.group.visible = shown;
       const m4 = new THREE.Matrix4();
@@ -533,6 +539,25 @@ export function createStadium({ scene, renderer, small }) {
       sticks.marker.position.set(at.boxX, at.box, 0);
       sticks.chain.position.set(at.x, (at.back + at.front) / 2, 0.02);
       sticks.downTex.offset.x = (at.down - 1) / 4;
+    },
+    // One sideline on its feet for its team's score or takeaway: side is
+    // -1 for the home sideline, 1 for the visitors', 0 for neither; since:
+    // seconds since the whistle. (Only while they are drawn, and only the
+    // frames it changes anything.)
+    react(side, since) {
+      if (!bench || !people || !shown) return;
+      if (!side) {
+        if (reacting) bench.update(people, 1);
+        reacting = false;
+        return;
+      }
+      // (Thirty times a second is plenty for arms going up and down, and
+      // forty people are two milliseconds to pose.)
+      if (reacting && Math.abs(since - reactedAt) < 1 / 31) return;
+      reacting = true;
+      reactedAt = since;
+      bench.update(cheering(people, side, since), 1);
+      bench.group.visible = shown;
     },
     // sidelines: whether the people and things on them are drawn (the
     // quality rung says).

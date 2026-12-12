@@ -32,6 +32,8 @@ export { FALL };
 //   upFront, upBack    a man who went down at the whistle getting up, from
 //                      his front and from his back
 //   walk               a man heading back to the huddle
+//   celebrate, clap,   after a touchdown or a takeaway: arms thrown up and
+//   dejected           pumped, clapping, and a hand to his head
 //
 // What nobody has recorded for free, and so is posed in code: every stance,
 // the snap, the handoff and the mesh, the shovel flip, the way the ball is
@@ -241,6 +243,14 @@ export function place(P, x, y, face, k, build) {
 }
 
 const STILL = { stand: 1, wait: 1 };
+// How far a man walking off hangs his head (radians).
+const BOW = 0.6;
+// How long a reaction takes to begin, to become the next, and to be let
+// go (seconds): arms flung wide to hands clapping, or a hand down from
+// his head, is a long way for a hand.
+const TURNS_TO = 0.45;
+// Reactions that are whole recorded takes (motion.js, SCORE).
+const REACTS = { celebrate: 1, clap: 1, dejected: 1 };
 // Poses whose arms and lean are the point: they keep their own upper body
 // on the recorded legs.
 const HELD = { carry: 1, pocket: 1, rush: 1, block: 1 };
@@ -486,6 +496,23 @@ export function createCaptured(lib) {
     return P;
   }
 
+  // His head hung `a` radians, and his shoulders a little with it.
+  function bow(P, a) {
+    for (const [about, list, k] of [[CHEST, UPPER, 0.25], [NECK, [HEAD, HEAD_TOP, HEAD_FRONT], 0.75]]) {
+      const c = Math.cos(a * k);
+      const s = Math.sin(a * k);
+      const [f0, z0] = [P[about * 3], P[about * 3 + 2]];
+      for (const i of list) {
+        if (i === about) continue;
+        const f = P[i * 3] - f0;
+        const z = P[i * 3 + 2] - z0;
+        P[i * 3] = f0 + f * c + z * s;
+        P[i * 3 + 2] = z0 - f * s + z * c;
+      }
+    }
+    return P;
+  }
+
   // A man `s` of the way from how he stood (`from`) to lying on his front.
   // `out` may be `from`.
   function goDown(out, from, s, role, build, lead = 1) {
@@ -512,7 +539,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, key: "", off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, over: BLEND, down: null, rose: null };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, key: "", off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, over: BLEND, down: null, rose: null, bow: 0 };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -646,6 +673,11 @@ export function createCaptured(lib) {
       goDown(P, r.stood, STUMBLE * smooth(0, 0.34, r.floored), "tackled", build, r.lead);
       r.rise = 0;
       key = "fall";
+    } else if (REACTS[kind]) {
+      // Reacting after a score or a takeaway: the acted take, from when he
+      // began (the clapping goes round; the others hold their last frame).
+      sample(kind, pose.since || 0, P);
+      key = kind;
     } else if (SHIFTS[kind] && state.phase === "presnap") {
       // Set, and alive: the recorded stance's shifting laid over his own.
       r.idle += dt;
@@ -744,6 +776,11 @@ export function createCaptured(lib) {
       if (r.rise >= 0) goDown(P, P, STUMBLE * (1 - smooth(0, UP, r.rise)), "tackled", build);
     }
 
+    // Walking off after the other side has scored, his head hangs (the
+    // takes were walked with it up).
+    r.bow += ((pose.low && !going && !floored ? BOW : 0) - r.bow) * (jump ? 1 : 1 - Math.exp(-dt * 5));
+    if (r.bow > 0.01) bow(P, r.bow);
+
     // A change of what he is made of is eased, never cut: the difference
     // between how he was drawn and what he is now is kept, and let go over a
     // fifth of a second. (What he is now goes on moving under it.)
@@ -752,7 +789,7 @@ export function createCaptured(lib) {
       if (r.has && !jump && key !== "fall") {
         for (let i = 0; i < N * 3; i++) r.off[i] = r.out[i] - P[i];
         r.fade = 0;
-        r.over = key === "throw" ? QUICK : BLEND;
+        r.over = key === "throw" ? QUICK : REACTS[key] || REACTS[r.key] ? TURNS_TO : BLEND;
       } else r.fade = 1;
       r.key = key;
     }

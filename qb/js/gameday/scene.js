@@ -7,7 +7,7 @@ import { TEX, PALETTES, paintField, paintNumberSheet, paintNumber } from "./fiel
 import { createBodies } from "./bodies.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
-import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
+import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -541,7 +541,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
-    after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes });
+    after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
     // (After the whistle the men keep off each other themselves.)
     const loose = play.phase === "dead" && !ctx.replay;
     const moved = [eased, meshed, lunged, ...out];
@@ -732,6 +732,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     if (atm.pool) U.uPool.value.set(CENTER_X + (fx - CENTER_X) * 0.6, fy + 2, atm.pool.radius, atm.pool.amount);
     else U.uPool.value.w = 0;
     stadium.setSnap(s);
+    // (The sideline of the side that has just scored, or taken the ball
+    // away, is on its feet: the home team's is at x = 0.)
+    const won = play.phase === "dead" && !ctx.replay ? wonBy(play) : null;
+    stadium.react(won ? ((won === "O") === !(theme && theme.road) ? -1 : 1) : 0, ctx.deadFor);
     stadium.update(camera.position.y, frame.cheer || 0, now, s.weather ? s.weather.wind : null);
     return { info, ballAt };
   }

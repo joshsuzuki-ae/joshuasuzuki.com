@@ -1602,3 +1602,52 @@ test("the sidelines: coaches and players in each team's area, some on the benche
   const moved = a.filter((it, i) => it.p.x !== c[i].p.x || it.p.y !== c[i].p.y).map((it) => it.role);
   assert.ok(moved.includes("chains") && moved.includes("coach") && !moved.includes("player") && !moved.includes("seated"), moved.join(", "));
 });
+
+test("a sideline is on its feet for its own team's score: arms up along that sideline and nowhere else, nobody moved, nothing jumping", async () => {
+  const m = await load();
+  const { sidelinePeople, cheering, CHEER } = await js("gameday/sideline.js");
+  const theme = m.teams.resolveTheme({ playbook: "mccarthy", seedKey: "sideline", kickoff: "day" });
+  const people = sidelinePeople(theme, { los: 70, togo: 10, down: 1 });
+  const high = (it) => Math.max(it.pose.hands[0][2], it.pose.hands[1][2]);
+  for (const side of [-1, 1]) {
+    const mine = (it) => it.p.id.startsWith(`side${side}`) && it.role !== "chains";
+    // At the whistle nobody has done anything yet: they are the same people.
+    assert.deepEqual(cheering(people, side, 0), people);
+    // Two seconds on, everyone along that sideline has a hand over his
+    // head, and the men
+    // who were bent over or on a knee are standing.
+    const up = cheering(people, side, 2);
+    assert.equal(up.length, people.length);
+    let cheered = 0;
+    up.forEach((it, i) => {
+      const was = people[i];
+      assert.equal(it.p, was.p);
+      if (!mine(was)) {
+        // The other sideline and the chain crew are as they were.
+        assert.equal(it, was);
+        return;
+      }
+      cheered++;
+      assert.ok(high(it) > 1.7, `${it.p.id} (${was.pose.stance}) has his hands ${high(it).toFixed(2)} yd up`);
+      if (was.role === "seated") assert.equal(it.pose.pelvisZ, was.pose.pelvisZ);
+      else assert.ok(it.pose.pelvisZ > 0.95, `${it.p.id} (${was.pose.stance}) has his hips ${it.pose.pelvisZ.toFixed(2)} yd up`);
+    });
+    assert.ok(cheered >= 15, `${cheered} people on that sideline`);
+    // They don't all go up at once: nine tenths of a second on, some are
+    // up and some have not started.
+    const early = cheering(people, side, 0.9);
+    const started = early.filter((it, i) => mine(people[i]) && high(it) > high(people[i]) + 0.3).length;
+    assert.ok(started >= 4 && started <= cheered - 4, `${started} of ${cheered} have their arms going up 0.9 s after the whistle`);
+    // And nothing jumps: from one frame to the next a hand goes no faster
+    // than an arm thrown up does (ten yards a second), all the way through.
+    let fastest = 0;
+    let prev = people;
+    for (let t = 1 / 60; t < 4; t += 1 / 60) {
+      const now = cheering(people, side, t);
+      now.forEach((it, i) => it.pose.hands.forEach((hnd, j) => (fastest = Math.max(fastest, Math.hypot(hnd[0] - prev[i].pose.hands[j][0], hnd[1] - prev[i].pose.hands[j][1], hnd[2] - prev[i].pose.hands[j][2])))));
+      prev = now;
+    }
+    assert.ok(fastest < 10 / 60, `a hand goes ${(fastest * 60).toFixed(1)} yd/s`);
+    assert.ok(CHEER.starts[1] + CHEER.sits + CHEER.rises < 2);
+  }
+});

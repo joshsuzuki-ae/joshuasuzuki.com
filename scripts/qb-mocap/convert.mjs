@@ -208,6 +208,15 @@ const clips = [
 // its fall leaves him lying.
 const lain = (name) => clips.find((c) => c.name === name);
 clips.push(rise("upFront", "139_16", 1.05, 3.75, lain("fallFront")), rise("upBack", "140_09", 0.5, 4.7, lain("fallBack")));
+// After a score or a takeaway, from three acted takes ("very happy",
+// "happy" and "sad"): arms flung wide, fists pumped, and flung wide again,
+// ending with his hands down; clapping; and a hand to his head, looking
+// down.
+clips.push(
+  shot("celebrate", "79_69", 0.95, 4.2, 0.95, (_tr, k) => k.facing),
+  loop("clap", "80_43", 2.0, 1.6, 2.8),
+  shot("dejected", "79_71", 0.85, 4.9, 0.85, (_tr, k) => k.facing)
+);
 // The sidestep the other way.
 const side = clips.find((c) => c.name === "side");
 clips.push({ ...side, name: "sideOther", frames: side.frames.map(mirror), dirR: -side.dirR });

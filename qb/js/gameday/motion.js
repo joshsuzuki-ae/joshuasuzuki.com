@@ -181,6 +181,17 @@ export function downedWith(state) {
   return state.carrier ? state.byId[state.carrier] || null : null;
 }
 
+// The side a play ends well for, with something to react to: the offense
+// ("O") after a touchdown, the defense ("D") after taking the ball away.
+// Nothing for any other play.
+export function wonBy(state) {
+  const r = state.result;
+  if (!r) return null;
+  const c = downedWith(state);
+  if (r.td && c && c.side === "O") return "O";
+  return r.kind === "int" || r.turnover ? "D" : null;
+}
+
 // A quarterback who slides: he ends his own run, in bounds and short of
 // the goal line, with nobody bringing him down.
 export function slides(state) {
@@ -402,6 +413,24 @@ const HASH = 3.1;
 const RING = { back: 9, wide: 2.8, deep: 2.0 };
 // How long after the whistle a man goes on with what he was doing (seconds).
 const LETS_GO = 0.35;
+// After a touchdown or a takeaway nobody walks back to a huddle. The man
+// who scored (or took the ball away) slows and reacts; his teammates
+// within `joins` yards run to him at `jog` (getting up to it at `hurries`
+// yards a second a second; a man already running his way keeps running)
+// and stand round him, a yard apart at least (`ring`: the least the
+// ring's radius is, and the room a man has on it); the rest of his side
+// turn to him and react where they are. The other side turns away: the
+// man nearest him, when he has pulled up, stands a moment with a hand to
+// his head, and so does the quarterback when the ball is taken away
+// (`sulks`: for how long each, seconds), and all of them walk off toward
+// their own sideline, heads down, starting between `leaves` seconds after
+// they have pulled up (the men within `round` yards of him as soon as they
+// have) and stopping `inside` yards short of it, between the `among` yard
+// lines. settles: how long a man who is reacting stands first. lasts: how
+// long the arms-up take runs before he goes on to clapping, or stands.
+// held: a man coming to him who is stopped within that many yards of his
+// place, for that many seconds, reacts from where he is.
+const SCORE = { joins: 22, jog: 6.8, hurries: 7, ring: [1.6, 1.05], settles: [0.1, 0.45], sulks: [1.7, 2.8], leaves: [0.8, 2.6], round: 8, inside: 2, among: [12, 88], lasts: 3.2, held: [2.2, 0.35] };
 // With nobody to say when a man who went down is up (the drawn players):
 // this long after the whistle.
 const DOWN_FOR = 5;
@@ -427,7 +456,7 @@ export function createAfter() {
   // The player the camera sits in, if there is one: he is not walked
   // anywhere (the picture never moves him), and everyone goes round him.
   let still = null;
-  const out = { dx: 0, dy: 0, vx: 0, vy: 0, keeps: false, easy: false };
+  const out = { dx: 0, dy: 0, vx: 0, vy: 0, keeps: false, easy: false, act: null, since: 0, low: false, toward: null };
   // Everyone on his feet this frame, and the men on the ground: x, y, how
   // far off he is gone round, who he is ("" for a man on the ground), and
   // half his width.
@@ -593,6 +622,59 @@ export function createAfter() {
     });
     return to;
   }
+  // After a touchdown or a takeaway (SCORE): what each man does instead of
+  // heading for the huddle, or nothing for an ordinary play. id to
+  // { next, act, then, wait, to, jog, runs, low, sulks, arrives, hero }.
+  // home: the side ("O" or "D") whose bench is on the x = 0 sideline.
+  function cast(state, home) {
+    const r = state.result;
+    const won = wonBy(state);
+    if (!won) return null;
+    const scorer = won === "O" ? downedWith(state) : null;
+    const taker = r.kind === "int" ? state.byId[r.by] || null : null;
+    const hero = scorer || taker;
+    const roles = new Map();
+    const winners = won === "O" ? state.offense : state.defense;
+    const losers = won === "O" ? state.defense : state.offense;
+    const frac = (p, n) => (hashId(p.id) % n) / (n - 1);
+    const settles = (p) => SCORE.settles[0] + frac(p, 7) * (SCORE.settles[1] - SCORE.settles[0]);
+    // Where the man they come to will have pulled up.
+    const sp = hero ? Math.hypot(hero.vx || 0, hero.vy || 0) : 0;
+    const at = hero ? [hero.x + ((hero.vx || 0) * sp) / (2 * EASE.slows), hero.y + ((hero.vy || 0) * sp) / (2 * EASE.slows)] : null;
+    // His teammates near by come to him: each to a place on an arc round
+    // him, on the side they come from (so nobody is sent out of the back
+    // of the end zone), in the order they stand round him, so no two cross.
+    const near = hero ? winners.filter((p) => p !== hero && Math.hypot(p.x - at[0], p.y - at[1]) < SCORE.joins) : [];
+    const bearing = (p) => Math.atan2(p.y - at[1], p.x - at[0]);
+    const from = Math.atan2(near.reduce((a, p) => a + Math.sin(bearing(p)), 0), near.reduce((a, p) => a + Math.cos(bearing(p)), 0));
+    near.sort((a, b) => angleDiff(bearing(a), from) - angleDiff(bearing(b), from) || (a.id < b.id ? -1 : 1));
+    const radius = Math.max(SCORE.ring[0], (near.length * SCORE.ring[1]) / (Math.PI * 1.8));
+    near.forEach((p, i) => {
+      const a = from + ((i - (near.length - 1) / 2) * SCORE.ring[1]) / radius;
+      // (Running, and not backing up: he runs on to him without stopping.)
+      const sp2 = Math.hypot(p.vx || 0, p.vy || 0);
+      const runs = sp2 > 2 && (p.vx * Math.cos(p.facing) + p.vy * Math.sin(p.facing)) / sp2 > 0.5;
+      roles.set(p.id, { next: "walk", to: [at[0] + Math.cos(a) * radius, at[1] + Math.sin(a) * radius], jog: true, runs, arrives: hashId(p.id) % 2 ? "clap" : "celebrate", then: "clap", hero: hero.id, wait: settles(p) });
+    });
+    for (const p of winners) {
+      if (roles.has(p.id)) continue;
+      const way = hashId(p.id) % 3;
+      roles.set(p.id, p === hero ? { next: "react", act: "celebrate", then: "clap", wait: SCORE.settles[0] } : { next: "react", act: way === 1 ? "clap" : "celebrate", then: way === 0 ? "clap" : null, hero: hero ? hero.id : null, wait: settles(p) });
+    }
+    // The other side: toward its own sideline, straight across.
+    const edge = (p) => (p.side === home ? SCORE.inside : FIELD_WIDTH - SCORE.inside);
+    let beaten = null;
+    if (hero) for (const p of losers) if (!beaten || Math.hypot(p.x - hero.x, p.y - hero.y) < Math.hypot(beaten.x - hero.x, beaten.y - hero.y)) beaten = p;
+    if (beaten && Math.hypot(beaten.x - hero.x, beaten.y - hero.y) > 7) beaten = null;
+    for (const p of losers) {
+      const to = [edge(p), clamp(p.y, SCORE.among[0], SCORE.among[1])];
+      const sulks = p === beaten ? SCORE.sulks[0] : won === "D" && p === state.qb ? SCORE.sulks[1] : 0;
+      // (The men round him are the first to turn away.)
+      const leaves = hero && Math.hypot(p.x - at[0], p.y - at[1]) < SCORE.round ? SCORE.settles : SCORE.leaves;
+      roles.set(p.id, sulks ? { next: "react", act: "dejected", sulks: sulks + frac(p, 5) * 0.6, to, low: true, wait: SCORE.settles[0] } : { next: "walk", to, low: true, wait: leaves[0] + frac(p, 9) * (leaves[1] - leaves[0]) });
+    }
+    return roles;
+  }
   return {
     // opts: { deadFor, dt, replay, fallers, down(id): he is on the ground
     // or getting up, bodies: where the men on the ground lie (x, y, x, y,
@@ -601,7 +683,8 @@ export function createAfter() {
     // (id to [dx, dy]), scale: the players' size, shoved: shoveEase's men,
     // huddle: the next snap is still in its huddle, eyes: the id of the
     // player the camera sits in, who is left where the simulation has
-    // him }.
+    // him, home: the side ("O", the default, or "D") whose bench is on the
+    // x = 0 sideline }.
     update(state, opts) {
       const { down } = opts;
       let dt = opts.dt;
@@ -616,6 +699,7 @@ export function createAfter() {
           recs.clear();
           still = opts.eyes === undefined || opts.eyes === null ? null : { id: opts.eyes, x: 0, y: 0, mode: "there", fixed: true };
           const to = gather(state);
+          const roles = cast(state, opts.home || "O");
           for (const p of [...state.offense, ...state.defense]) {
             if (still && p.id === still.id) continue;
             const fell = !!(opts.fallers && opts.fallers.has(p.id));
@@ -623,7 +707,11 @@ export function createAfter() {
             // (He starts where he was drawn: eased off the men he was
             // standing on.)
             const [ax, ay] = (opts.apart && opts.apart.get(p.id)) || [0, 0];
-            recs.set(p.id, { x: ax, y: ay, ax, ay, vx: fell ? 0 : p.vx || 0, vy: fell ? 0 : p.vy || 0, mode: fell ? "down" : "coast", wait: EASE.waits[0] + ((h % 9) / 8) * (EASE.waits[1] - EASE.waits[0]), to: to.get(p.id), pace: 0.9 + ((h % 5) / 4) * 0.2 });
+            const r = { x: ax, y: ay, ax, ay, vx: fell ? 0 : p.vx || 0, vy: fell ? 0 : p.vy || 0, mode: fell ? "down" : "coast", wait: EASE.waits[0] + ((h % 9) / 8) * (EASE.waits[1] - EASE.waits[0]), to: to.get(p.id), pace: 0.9 + ((h % 5) / 4) * 0.2, next: "walk", since: 0, sx: p.x, sy: p.y };
+            // (After a touchdown or a takeaway he has something else to do.)
+            if (roles && roles.has(p.id)) Object.assign(r, roles.get(p.id));
+            if (r.runs && !fell) [r.mode, r.s] = ["walk", Math.min(Math.hypot(r.vx, r.vy), SCORE.jog * r.pace)];
+            recs.set(p.id, r);
           }
         }
         // (On the tick of the whistle the simulation has still moved him:
@@ -678,23 +766,33 @@ export function createAfter() {
           } else if (r.mode === "wait") {
             [r.vx, r.vy] = [0, 0];
             r.wait -= dt;
-            if (r.wait <= 0) r.mode = "walk";
+            if (r.wait <= 0) [r.mode, r.since] = [r.next === "react" ? "react" : "walk", 0];
+          } else if (r.mode === "react") {
+            // Reacting where he stands: one take, then the next (or none),
+            // and a man who only stops a moment walks on.
+            r.since += dt;
+            if (r.sulks && r.since >= r.sulks) [r.mode, r.act] = ["walk", null];
+            else if (r.act === "celebrate" && r.since >= SCORE.lasts) [r.act, r.since] = [r.then || null, 0];
           } else if (r.mode === "walk") {
             const tx = r.to[0] - (p.x + r.x);
             const ty = r.to[1] - (p.y + r.y);
             const far = Math.hypot(tx, ty);
-            if (far < 0.25) [r.vx, r.vy, r.s, r.mode] = [0, 0, 0, "there"];
+            // (A man come to join another reacts when he gets there, or
+            // from where he is when a man standing in his place has held
+            // him up a step or two short of it.)
+            if (far < 0.25 || (r.held || 0) > SCORE.held[1]) [r.vx, r.vy, r.s, r.mode, r.act, r.since, r.held] = [0, 0, 0, r.arrives ? "react" : "there", r.arrives || null, 0, 0];
             else {
               // He walks, or jogs from a long way off, and slows into it,
               // round anyone between him and where he is going.
               const way = round(p, p.x + r.x, p.y + r.y, tx / far, ty / far, scale, Math.min(1, far / ROUND_HIM.near));
-              const want = Math.min((far > EASE.far ? EASE.jog : EASE.walk) * r.pace, Math.max(0.4, far * 2)) * (1 - ROUND_HIM.slows * way[2]);
+              const want = Math.min(r.jog ? SCORE.jog * r.pace : (far > EASE.far ? EASE.jog : EASE.walk) * r.pace, Math.max(0.4, far * 2)) * (1 - ROUND_HIM.slows * way[2]);
               const to = turned(r, sp, way, dt);
               const [hx, hy] = [Math.cos(to), Math.sin(to)];
               // (His pace is his own: held up by a man, he has it again
               // as soon as he is past.)
-              r.s = Math.min(want, (r.s || 0) + EASE.quickens * dt);
+              r.s = Math.min(want, (r.s || 0) + (r.jog ? SCORE.hurries : EASE.quickens) * dt);
               const now = r.s * (1 - into(p, r, hx, hy, scale));
+              r.held = r.arrives && far < SCORE.held[0] && now < 0.5 ? (r.held || 0) + dt : 0;
               r.vx = hx * now;
               r.vy = hy * now;
               r.x += r.vx * dt;
@@ -810,6 +908,14 @@ export function createAfter() {
       [out.dx, out.dy, out.vx, out.vy] = [r.x, r.y, r.vx, r.vy];
       out.keeps = r.mode === "coast";
       out.easy = r.mode !== "coast" && Math.hypot(r.vx, r.vy) < EASE.jog;
+      // (act: how he is reacting, if he is, and since: for how long;
+      // low: walking off with his head down; toward: [dx, dy] to the man
+      // he has come to, whom he faces.)
+      out.act = r.mode === "react" ? r.act : null;
+      out.since = r.since || 0;
+      out.low = !!r.low && r.mode === "walk";
+      const hero = r.hero && r.mode === "react" ? recs.get(r.hero) : null;
+      out.toward = hero ? [hero.sx + hero.x - r.sx - r.x, hero.sy + hero.y - r.sy - r.y] : null;
       return out;
     },
   };
@@ -1279,9 +1385,35 @@ function target(p, ctx, r, now) {
   // coverage) and is a man running out his steps, standing, or walking.
   // The man with the ball keeps it under his arm.
   const over = phase === "dead" && !ctx.replay && r.on && (ctx.deadFor || 0) > LETS_GO;
+  // After a touchdown or a takeaway he may be reacting: arms up, clapping,
+  // a hand to his head (the recorded takes, in captured.js). So may the
+  // man with the ball, who has it in his hand.
+  if (over && r.act) {
+    o.kind = r.act;
+    o.since = r.since;
+    o.rate = 8;
+    // (Posed, for when the takes can't be had: both arms up, his hands
+    // together in front of him, a hand to his head.)
+    o.limbRate = 7;
+    if (r.act === "celebrate") {
+      o.hands = [[0.1, -0.36, 2.0], [0.1, 0.36, 2.0]];
+      o.headPitch = -0.1;
+    } else if (r.act === "clap") o.hands = [[0.3, -0.05, 1.3], [0.3, 0.05, 1.3]];
+    else {
+      o.hands = [[0.12, -0.12, 1.72], [0.06, 0.3, 0.98]];
+      o.headPitch = 0.4;
+    }
+    return o;
+  }
   if (over && state.carrier !== p.id && !(isQb && !state.carrier && ball.state === "held")) {
     o.kind = n > 0.05 ? "run" : "stand";
     o.rate = 8;
+    // (Walking off after the other side has scored: his head is down.)
+    if (r.low) {
+      o.low = true;
+      o.headPitch = 0.45;
+      o.pitch += 0.08;
+    }
     return o;
   }
 
@@ -1811,7 +1943,9 @@ export function createMotion() {
       const jump = moved > 1.5;
       const e = (rate) => 1 - Math.exp(-dt * rate);
       r.on = !!on;
-      let want = on ? (sp > 1.5 && !on.keeps ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face), r.face);
+      // (How he is reacting after a score, and for how long: createAfter.)
+      [r.act, r.since, r.low] = on && on.act ? [on.act, on.since || 0, false] : [null, 0, !!(on && on.low)];
+      let want = on ? (on.toward ? Math.atan2(on.toward[1], on.toward[0]) : sp > 1.5 && !on.keeps ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face), r.face);
       // A defender on the move: his hips square to the way he goes.
       let looks = null;
       if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
@@ -1919,6 +2053,8 @@ export function createMotion() {
         toward(c.hands[i], T.hands[i], b, arm);
       }
       c.kind = T.kind;
+      c.since = T.since;
+      c.low = T.low;
       c.grip = T.grip;
       c.role = T.role;
       c.engaged = T.engaged;
