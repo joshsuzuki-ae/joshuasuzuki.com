@@ -1934,6 +1934,18 @@ export function overShoulder(look) {
   const twist = clamp(look * ROUND[0], -ROUND[1], ROUND[1]);
   return [twist, clamp(look - twist, -ROUND[2], ROUND[2])];
 }
+// How far round he looks was eased from where it was round his hips, a
+// tenth of a second behind. But his hips turn at up to 14 radians a second
+// and the simulation swings where he is looking at 7.5 (it turns him to the
+// quarterback, or to the way he runs, at that rate: it has already taken
+// the time a head takes), so behind either one his head was drawn as much
+// as 40 degrees off what he was watching for as long as the turn lasted: a
+// deep man looking back at the quarterback through a 30 to 60 degree turn
+// was drawn looking at neither him nor the way he ran until it was over.
+// Where he looks moves his head with it, no faster than a head turns
+// (LOOK_GOES radians a second: further than that in a tick is something
+// new to look at, and his head eases to it).
+const LOOK_GOES = 12;
 
 export function createMotion() {
   const recs = new WeakMap();
@@ -1960,7 +1972,7 @@ export function createMotion() {
         // [x, y, facing].)
         const was = ctx.from && ctx.from.get(p.id);
         const f = sane(was ? was[2] : p.facing, Math.PI / 2);
-        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, under: false, up: false };
+        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false };
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
@@ -2014,13 +2026,25 @@ export function createMotion() {
       // (The tackler has hold of him by then, and swings round from his
       // shoulders: his head stays where it is.)
       const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : TURN) * dt;
+      const faced = r.face;
       r.face = jump || ctx.snap ? want : r.face + clamp(swing * e(want === p.facing && !turning && !on ? 30 : 9), -most, most);
       // How far round from his hips he is looking (to his left).
       // (Going straight away from it he could look over either shoulder:
       // he keeps to the one he has.)
       let round = looks === null ? 0 : angleDiff(looks, r.face);
-      if (Math.abs(round) > 2.2 && round * r.look < 0) round = -round;
-      r.look = jump || ctx.snap ? round : r.look + (round - r.look) * e(10);
+      const other = Math.abs(round) > 2.2 && round * r.look < 0;
+      if (other) round = -round;
+      // His head is on what he is watching: it stays there while his hips
+      // turn under it, and goes with it as it moves (LOOK_GOES). What is
+      // eased is the rest: a look he takes up or lets go, and a change of
+      // shoulder.
+      let held = r.look;
+      if (looks !== null) {
+        const goes = r.watch === null ? 0 : clamp(angleDiff(looks, r.watch), -LOOK_GOES * dt, LOOK_GOES * dt);
+        held = clamp(r.look + (other ? -1 : 1) * (goes - angleDiff(r.face, faced)), -Math.PI, Math.PI);
+      }
+      r.watch = looks;
+      r.look = jump || ctx.snap ? round : held + (round - held) * e(10);
       r.sp += (sp - r.sp) * (jump ? 1 : e(14));
       if (sp > 0.3) {
         const c = Math.cos(r.face);
@@ -2047,13 +2071,12 @@ export function createMotion() {
       const T = target(p, ctx, r, now);
       T.face = r.face;
       // Looking round: shoulders and head turned from his hips. (On the
-      // ground he doesn't.)
-      T.look = T.kind === "down" ? 0 : r.look;
-      if (Math.abs(T.look) > 0.01) {
-        const [twist, yaw] = overShoulder(T.look);
-        T.twist += twist;
-        // (A pose's head is turned from his hips, not from his shoulders.)
-        T.headYaw = clamp(T.headYaw - twist - yaw, -1.75, 1.75);
+      // ground he doesn't: it goes out of him as he goes down, as fast as
+      // the rest of him does, and comes back as he gets up.)
+      r.lying = jump || ctx.snap || !r.cur ? (T.kind === "down" ? 1 : 0) : r.lying + ((T.kind === "down" ? 1 : 0) - r.lying) * e(T.rate);
+      T.look = r.look * (1 - r.lying);
+      const [twist, yaw] = overShoulder(T.look);
+      if (twist) {
         // His arms go round with his shoulders.
         const c = Math.cos(twist);
         const s = Math.sin(twist);
@@ -2063,14 +2086,27 @@ export function createMotion() {
           h[1] = -f * s + h[1] * c;
         }
       }
+      // (The look is on top of the pose's own twist and head, r.own, which
+      // are eased with the rest of it. The look is not eased again: it is
+      // where his head is already. A pose's head is turned from his hips,
+      // not from his shoulders.)
+      const looking = (o) => {
+        o.twist = r.own[0] + twist;
+        o.headYaw = clamp(r.own[1] - twist - yaw, -1.75, 1.75);
+        return o;
+      };
       const c = r.cur;
       if (!c || ctx.snap || jump) {
+        r.own = [T.twist, T.headYaw];
         r.cur = T;
-        return T;
+        return looking(T);
       }
       const a = e(T.rate);
       const b = e(T.limbRate);
-      for (const k of NUM) c[k] += (T[k] - c[k]) * a;
+      r.own[0] += (T.twist - r.own[0]) * a;
+      r.own[1] += (T.headYaw - r.own[1]) * a;
+      for (const k of NUM) if (k !== "twist" && k !== "headYaw") c[k] += (T[k] - c[k]) * a;
+      looking(c);
       // (However quickly a pose asks for them, a hand or a foot goes no
       // faster than a man's does: a defender's hand to a ball arriving was
       // up in one frame.)

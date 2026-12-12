@@ -1954,13 +1954,14 @@ test("a defender on the move has his hips square to the way he goes and his head
   const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   // Two routes out and everyone else kept in (Yankee from the I): seven in
   // coverage with nobody to cover, walling, bracketing and robbing while
-  // they watch the quarterback. Against zone and against man.
-  for (const coverage of ["cover3", "cover1"]) {
-    const state = m.engine.createSnap({ ...snapSetup(m), seed: 5, los: 35, formation: "iPro", concept: "yankee", coverage, auto: true });
+  // they watch the quarterback. One snap of it, every defender on the move
+  // every tick.
+  const watch = (coverage, seed, hips) => {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation: "iPro", concept: "yankee", coverage, auto: true });
     const motion = m.motion.createMotion();
     const captured = m.captured.createCaptured(lib);
     let now = 0;
-    const seen = { moving: 0, square: 0, turned: 0, looking: 0, away: 0 };
+    const seen = { moving: 0, square: 0, turned: 0, looking: 0, drawn: 0, small: 0, smallLooking: 0, smallDrawn: 0, away: 0 };
     const late = new Map();
     m.engine.command(state, { type: "snap" });
     for (let i = 0; i < 270 && state.phase !== "dead"; i++) {
@@ -1981,23 +1982,56 @@ test("a defender on the move has his hips square to the way he goes and his head
         // pedal no faster than it keeps its height), for longer than it
         // takes him to turn and run (a quarter of a second).
         late.set(p.id, (way > 0.8 && sp > 4.9) || (way > 2.4 && sp > 3.9) ? (late.get(p.id) || 0) + 1 : 0);
-        assert.ok(late.get(p.id) <= 15, `${coverage} at ${state.t.toFixed(2)} s: ${p.id} has gone ${sp.toFixed(1)} yd/s ${(way * 57.3).toFixed(0)} degrees off the way his hips face for ${late.get(p.id)} frames`);
+        if (hips) assert.ok(late.get(p.id) <= 15, `${coverage} at ${state.t.toFixed(2)} s: ${p.id} has gone ${sp.toFixed(1)} yd/s ${(way * 57.3).toFixed(0)} degrees off the way his hips face for ${late.get(p.id)} frames`);
         // Where the simulation has him looking is where his face is turned,
-        // as far round as a neck goes.
+        // as far round as a neck goes: the modeled player's, and the drawn
+        // player's (the pose itself). And on the small turns alone (under
+        // 60 degrees: a deep man looking back at the quarterback as he
+        // runs), where a head that is late shows most.
         const round = off(p.facing, pose.face);
         if (round > 0.6) {
           seen.turned++;
-          const face = Math.atan2(J.headFwd[1], J.headFwd[0]);
-          if (off(face, p.facing) < off(pose.face, p.facing) - 0.4) seen.looking++;
-          seen.away = Math.max(seen.away, off(face, p.facing));
+          if (round < 1.05) seen.small++;
+          const Jd = m.rig.solve(pose, p, m.rig.buildOf(p), 1);
+          for (const [head, all, small] of [[J.headFwd, "looking", "smallLooking"], [Jd.headFwd, "drawn", "smallDrawn"]]) {
+            const face = Math.atan2(head[1], head[0]);
+            if (off(face, p.facing) < round - 0.4) {
+              seen[all]++;
+              if (round < 1.05) seen[small]++;
+            }
+            seen.away = Math.max(seen.away, off(face, p.facing));
+          }
         }
       }
       now += 1 / 60;
     }
+    return seen;
+  };
+  // His hips, against zone and against man.
+  for (const coverage of ["cover3", "cover1"]) {
+    const seen = watch(coverage, 5, true);
     assert.ok(seen.moving > 800, `${coverage}: ${seen.moving} frames of defenders on the move`);
     assert.ok(seen.square > 0.9 * seen.moving, `${coverage}: hips square to the way he goes on ${seen.square} of ${seen.moving} frames`);
-    assert.ok(seen.turned > 150 && seen.looking > 0.9 * seen.turned, `${coverage}: head turned to what he watches on ${seen.looking} of ${seen.turned} frames`);
-    assert.ok(seen.away < 1.75, `${coverage}: his face is ${(seen.away * 57.3).toFixed(0)} degrees off what he watches`);
+  }
+  // His head, on every snap of eight against each of six coverages (three
+  // deep, man free, two deep, quarters, two-man and a zone pressure): one
+  // snap is as few as a hundred frames of men looking off their hips, and
+  // which men look back, and when, changes with every round of the
+  // defense's rules.
+  for (const coverage of ["cover3", "cover1", "cover2", "cover4", "twoMan", "fireZone"]) {
+    const sum = { turned: 0, small: 0, smallLooking: 0, smallDrawn: 0 };
+    for (let seed = 1; seed <= 8; seed++) {
+      const seen = watch(coverage, seed, false);
+      for (const k of Object.keys(sum)) sum[k] += seen[k];
+      assert.ok(seen.looking > 0.9 * seen.turned, `${coverage}, seed ${seed}: head turned to what he watches on ${seen.looking} of ${seen.turned} frames`);
+      assert.ok(seen.drawn > 0.9 * seen.turned, `${coverage}, seed ${seed}: the drawn player's head turned to what he watches on ${seen.drawn} of ${seen.turned} frames`);
+      assert.ok(seen.away < 1.75, `${coverage}, seed ${seed}: his face is ${(seen.away * 57.3).toFixed(0)} degrees off what he watches`);
+    }
+    // (Enough of them to judge by: a hundred frames a snap, and the small
+    // turns among them.)
+    assert.ok(sum.turned > 800 && sum.small > 200, `${coverage}: ${sum.turned} frames of men looking off their hips, ${sum.small} of them by under 60 degrees`);
+    assert.ok(sum.smallLooking > 0.9 * sum.small, `${coverage}: on turns under 60 degrees, head turned to what he watches on ${sum.smallLooking} of ${sum.small} frames`);
+    assert.ok(sum.smallDrawn > 0.9 * sum.small, `${coverage}: on turns under 60 degrees, the drawn player's head turned to what he watches on ${sum.smallDrawn} of ${sum.small} frames`);
   }
   // How far round a man looks: shoulders first, the head the rest, and no
   // further than a neck goes.
