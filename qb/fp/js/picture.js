@@ -51,12 +51,18 @@ export function createPicture(canvas, { antialias = true, players, motion } = {}
       world.resize(w, h, size.ratio);
     },
     // Point the camera: position, then yaw (the sim's angle: PI / 2 is
-    // downfield), pitch (up is positive) and roll.
+    // downfield), pitch (up is positive) and roll. The top of the picture
+    // is worked out from the same two angles, not taken as straight up, so
+    // a view tipped to the sky or past it (a man on his back) is still a
+    // steady one.
     aim(c) {
       const cp = Math.cos(c.pitch);
+      const sp = Math.sin(c.pitch);
+      const cy = Math.cos(c.yaw);
+      const sy = Math.sin(c.yaw);
       camera.position.set(c.x, c.y, c.z);
-      DOWN.set(c.x + Math.cos(c.yaw) * cp, c.y + Math.sin(c.yaw) * cp, c.z + Math.sin(c.pitch));
-      camera.up.set(0, 0, 1);
+      DOWN.set(c.x + cy * cp, c.y + sy * cp, c.z + sp);
+      camera.up.set(-cy * sp, -sy * sp, cp);
       camera.lookAt(DOWN);
       if (c.roll) camera.rotateZ(c.roll);
       if (camera.fov !== c.fov) {

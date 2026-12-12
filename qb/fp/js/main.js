@@ -151,8 +151,9 @@ const app = {
   aimMikeId: null,
   pocket: createPocket(),
   menu: null,
-  // Where the world drew the QB's eyes last frame.
+  // Where the world drew the QB's eyes last frame, and the way his head faced.
   eye: null,
+  head: null,
   cut: true,
 };
 
@@ -230,7 +231,7 @@ const flow = createSnapFlow({
       app.aimId = null;
       app.aimMikeId = null;
       app.pocket = createPocket();
-      app.eye = null;
+      app.eye = app.head = null;
       app.cut = true;
       app.look.yaw = 0;
       app.look.pitch = 0;
@@ -1111,7 +1112,7 @@ let shownPhase = null;
 let shownTape = false;
 let hudTimer = 0;
 let perfTimer = 0;
-const viewCtx = { eye: null, qbX: 0, qbY: 0, look: app.look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
+const viewCtx = { eye: null, head: null, qbX: 0, qbY: 0, look: app.look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
 const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 60 };
 const hidden = new Set();
 const smooth = (t) => t * t * (3 - 2 * t);
@@ -1159,7 +1160,7 @@ function showPreview() {
   const scenario = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: flow.currentBook() });
   app.preview = startSnap(game, scenario);
   app.theme = themeFor(game);
-  app.eye = null;
+  app.eye = app.head = null;
   app.cut = true;
 }
 
@@ -1168,6 +1169,7 @@ function showPreview() {
 function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true } = {}) {
   const helmet = view.mode === "helmet";
   viewCtx.eye = helmet ? app.eye : null;
+  viewCtx.head = helmet ? app.head : null;
   cameraOf(view, now / 1000, cam);
   picture.aim(cam);
   // Once the ball is gone, a body right on top of him would hide the catch
@@ -1181,6 +1183,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   app.cut = false;
   const me = out.players.get(s.qb.id);
   app.eye = me ? me.eye : null;
+  app.head = me ? me.look : null;
   placeMarks(labels ? s : null, out.players);
   // An SVG element has no `hidden` property, so the facemask goes by class.
   helmetEl.classList.toggle("off", !helmet || prefs.helmet === false || params.get("helmet") === "0");
@@ -1297,7 +1300,7 @@ function frame(now, paint = true) {
     viewCtx.ball[2] = s.ball.z ?? 1.5;
     viewCtx.deadFor = app.replay ? 0 : deadFor;
     viewCtx.calm = reduceMotion.matches;
-    if (!paint) viewCtx.eye = null;
+    if (!paint) viewCtx.eye = viewCtx.head = null;
     updateView(view, ds, viewCtx, app.paused ? 0 : dtReal);
     if (paint) draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape });
     if (k < 1) restorePlayers(s);
