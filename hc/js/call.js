@@ -218,6 +218,14 @@ function thinMax(call) {
 }
 const THIN_MAX = " Here it leaves two routes out: built for a blitz, and against coverage there is often nobody open.";
 
+// What HC1's own numbers add to the engine's note on a play, ahead of it on the hint line (two lines on the
+// sheet). The coordinator's words are the scout panel's (main.js): leaning run, isn't sure, leaning pass.
+const PLAY_NOTES = {
+  // Over 1,000 games with Johnson's book: 8.0 yards a call where his run read was over 0.35, 3.1 where it
+  // was under (internal/hc1/flea-flicker-setup.mjs in the Project store).
+  fleaFlicker: "A call for a run down: about 8 yards a call when he is leaning run or isn't sure, about 3 when he is leaning pass (third and long, the two-minute drill). ",
+};
+
 // What each part of the call means, for the sheet's hint line.
 export function glossary(call) {
   const play = playOf(call);
@@ -228,7 +236,7 @@ export function glossary(call) {
     formation: `${f.qb === "gun" ? "Shotgun" : "Under center"}, strength ${call.dir > 0 ? "right" : "left"}.`,
     motion: MOTIONS[call.motion].blurb,
     protection: isDropback(play) ? `${PROTECTIONS[call.protection].blurb}${thinMax(call) ? THIN_MAX : ""}` : isRun(play) ? "Run blocking." : "Built into the play.",
-    play: isRun(play) ? RUN_TYPES[play.runType].blurb : `${c.keyNote} Beats ${c.beats}.`,
+    play: isRun(play) ? RUN_TYPES[play.runType].blurb : `${PLAY_NOTES[play.concept] || ""}${c.keyNote} Beats ${c.beats}.`,
     tag: tagOf(call).blurb,
   };
 }
