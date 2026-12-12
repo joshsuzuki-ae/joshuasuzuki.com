@@ -8,6 +8,7 @@ import { rememberAll } from "../sim/vision.js";
 import { createRunFilm } from "../sim/run-film.js";
 import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
 import { killWord } from "../sim/audible-codes.js";
+import { createRng } from "../sim/rng.js";
 import { EV } from "./game-events.js";
 import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFlow, advanceFlow, skipCall, finishRecall, replayCall, wordsSaid, relaySaid } from "./call-flow.js";
 
@@ -76,6 +77,16 @@ export function checkdownBack(s) {
 // The real clock and timers. A game that steps frames itself (a capture)
 // passes its own: { now() in ms, later(fn, ms) -> handle, cancel(handle) }.
 const REAL_CLOCK = { now: () => performance.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (handle) => clearTimeout(handle) };
+
+// The flow's own dice (a cadence line, a recall shuffle, wristband numbers,
+// a busted route), one stream a snap seeded from the snap's seed: the same
+// for everyone on a Daily, and never the state's dice, which belong to the
+// simulation the answer key replays.
+const flowStreams = new WeakMap();
+export function flowDice(s) {
+  if (!flowStreams.has(s)) flowStreams.set(s, createRng(`flow:${s.setup.seed}`));
+  return flowStreams.get(s);
+}
 
 export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK }) {
   const dailyCache = new Map();
@@ -307,13 +318,13 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (!huddle) return;
     if (style === "recall") {
       const words = s.call.filter((t) => !(s.headsetCut && ["protection", "kill", "count", "tag"].includes(t.kind))).map((t) => t.text);
-      const shuffled = words.map((w, i) => ({ w, i, k: s.rng.next() })).sort((a, b) => a.k - b.k);
+      const shuffled = words.map((w, i) => ({ w, i, k: flowDice(s).next() })).sort((a, b) => a.k - b.k);
       app.recall = { words, shuffled, picked: 0, strikes: 0, hidden: false };
     } else if (style === "wristband") {
-      const num = s.rng.int(11, 89);
+      const num = flowDice(s).int(11, 89);
       const others = PACKAGES.filter((p) => p.p1 !== s.concept).map((p) => CONCEPTS[p.p1].name);
       const rows = [{ num, name: CONCEPTS[s.concept].name, real: true }];
-      while (rows.length < 6) rows.push({ num: s.rng.int(11, 89), name: s.rng.pick(others) });
+      while (rows.length < 6) rows.push({ num: flowDice(s).int(11, 89), name: flowDice(s).pick(others) });
       rows.sort((a, b) => a.num - b.num);
       app.wristband = { num, rows, found: false };
     }
@@ -488,10 +499,10 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function bustAssignment() {
     const s = app.state;
     const victims = s.offense.filter((p) => p.readNum && p.pos !== "RB");
-    const v = s.rng.pick(victims);
+    const v = flowDice(s).pick(victims);
     if (!v) return;
     const wrong = ["go", "hitch", "slant", "out"].filter((k) => k !== v.routeKey);
-    v.routeKey = s.rng.pick(wrong);
+    v.routeKey = flowDice(s).pick(wrong);
     v.busted = true;
     s.busted = v.id;
     app.routeCache = null;
@@ -552,7 +563,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       hideRadio();
     }
     if (!s.silent) {
-      const text = s.huts === 0 && s.snapCount === 1 ? s.rng.pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]) : "Hut!";
+      const text = s.huts === 0 && s.snapCount === 1 ? flowDice(s).pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]) : "Hut!";
       events.emit(EV.HUT, { text, n: s.huts + 1, playClock: s.playClock, phase: "presnap" });
     }
     command(s, { type: "hut" });

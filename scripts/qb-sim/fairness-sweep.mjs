@@ -5,6 +5,10 @@
 // handoff, an interception. Losses are completions behind the line (screens).
 // Also counts Dailies that fail to build, snaps without a key, and the snaps
 // that needed a step past the draw cap (game.js `scenario.fallback`).
+// Every snap is played the way the page plays it, through the snap flow
+// (flow-player.mjs: the huddle, the call, the count, the answer pressed at its
+// moment), so its counts describe the game as played; the parity test in
+// scripts/qb-snap-flow.test.js holds the flow to the key's own run.
 // Takes a while; not run by verify (scripts/qb-sim.test.js checks a sample).
 // Rerun it after any sim change and before any launch.
 //
@@ -18,11 +22,10 @@
 //   OPTIONS=firstPerson node scripts/qb-sim/fairness-sweep.mjs
 //   WINDOW=regression node scripts/qb-sim/fairness-sweep.mjs
 //   FROM=2026-12-11 DAYS=30 MODES=first,16,12,9,7,6,5,4.5 BOOKS=reid VERBOSE=1 node scripts/qb-sim/fairness-sweep.mjs
-import { command, step, createSnap, autoThrowType } from "../../qb/js/sim/engine.js";
-import { createGame, snapSetup, replaceSnap, todayKey } from "../../qb/js/sim/game.js";
-import { analyzeSnap } from "../../qb/js/sim/oracle.js";
+import { createGame, todayKey } from "../../qb/js/sim/game.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { PLAYBOOK_ORDER } from "../../qb/js/sim/playbooks.js";
+import { flowFor, playSnap } from "./flow-player.mjs";
 
 const regression = process.env.WINDOW === "regression";
 const days = Number(process.env.DAYS || (regression ? 60 : 120));
@@ -35,33 +38,6 @@ const dates = Array.from({ length: days }, (_, i) => new Date(Date.UTC(fy, fm - 
 const FIRST_PERSON = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
 const snapOptions = process.env.OPTIONS === "firstPerson" ? FIRST_PERSON : null;
 
-// Set at the line with 20 on the clock, snap on the count at `snapAt` (first:
-// as soon as the call allows), press the answer at its moment.
-function playAnswer(game, sc, rd, snapAt) {
-  const s = createSnap({ ...snapSetup(game, sc), playClock: 20 });
-  s.analysis = sc.analysis;
-  command(s, { type: "set" });
-  // A key made under protection calls carries them: he makes them at the line.
-  const calls = sc.analysis.calls;
-  if (calls) {
-    if (s.mikeId !== calls.mikeId) command(s, { type: "mike", id: calls.mikeId });
-    if (s.slide !== calls.slide) command(s, { type: "slide", value: calls.slide });
-    if (calls.protection === "max" && !s.maxProtect) command(s, { type: "maxProtect" });
-  }
-  if (snapAt !== "first") while (s.phase === "presnap" && s.playClock > Number(snapAt)) step(s);
-  for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
-    command(s, { type: "hut" });
-    for (let i = 0; i < 9; i++) step(s);
-  }
-  for (let i = 0; i < 900 && s.phase === "presnap"; i++) step(s);
-  let thrown = false;
-  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
-    if (!thrown && s.phase === "live" && s.t >= rd.idealT) thrown = command(s, { type: "throw", id: rd.id, throwType: autoThrowType(s, s.byId[rd.id]) });
-    step(s);
-  }
-  return s;
-}
-
 const total = { snaps: 0, keyed: 0, clear: 0, failed: 0, replaced: 0 };
 const fallbacks = {};
 const by = Object.fromEntries(modes.map((m) => [m, { n: 0, complete: 0, sack: 0, handoff: 0, int: 0, loss: 0, bad: [] }]));
@@ -69,35 +45,30 @@ for (const book of books) {
   for (const dateKey of dates) {
     let game;
     try {
-      game = createGame("daily", KNOBS, { dateKey, playbook: book });
+      game = createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book" });
     } catch (e) {
       total.failed++;
       console.log(`failed to build: ${book} ${dateKey}: ${e.message}`);
       continue;
     }
-    if (snapOptions) {
-      // First person's keys: every snap keyed under its options, replaced if it has none.
-      game.options = { ...game.options, snapOptions };
-      game.scenarios.forEach((sc, i) => {
-        const an = analyzeSnap(snapSetup(game, sc), { variants: 8 });
-        if (an && an.bestId) game.scenarios[i] = { ...sc, analysis: an };
-        else {
-          total.replaced++;
-          game.scenarios[i] = replaceSnap(game, i, snapOptions);
-        }
-      });
-    }
-    game.scenarios.forEach((sc, i) => {
+    // Played the way the page plays it: the flow keys each snap under the
+    // game's options (and replaces one with no answer under them).
+    const h = await flowFor({ daily: { scenarios: game.scenarios, weather: game.weather }, dateKey, book, gameOptions: snapOptions ? { snapOptions } : null });
+    for (let i = 0; i < game.scenarios.length; i++) {
       total.snaps++;
-      if (sc.fallback) fallbacks[sc.fallback] = (fallbacks[sc.fallback] || 0) + 1;
-      const an = sc.analysis;
-      const rd = an && an.reads[0];
-      if (!rd) return;
-      total.keyed++;
-      if (an.clear) total.clear++;
-      game.index = i;
+      let first = true;
       for (const m of modes) {
-        const r = playAnswer(game, sc, rd, m).result || {};
+        const { s, an, rd } = await playSnap(h, i, m);
+        const sc = h.app.scenario;
+        if (first) {
+          first = false;
+          if (sc.fallback) fallbacks[sc.fallback] = (fallbacks[sc.fallback] || 0) + 1;
+          if (sc.replaced) total.replaced++;
+          if (!rd) break;
+          total.keyed++;
+          if (an.clear) total.clear++;
+        }
+        const r = s.result || {};
         const o = by[m];
         o.n++;
         if (r.kind === "complete") o.complete++;
@@ -106,7 +77,7 @@ for (const book of books) {
         o[bad]++;
         if (bad !== "loss") o.bad.push(`${bad}: ${book} ${dateKey} snap ${i + 1} ${sc.concept}, ${rd.id} at ${rd.idealT.toFixed(2)} s`);
       }
-    });
+    }
   }
 }
 console.log(`${dates[0]} to ${dates.at(-1)}${snapOptions ? ", first person's options" : ""}: ${total.failed} Dailies failed to build; ${total.snaps} snaps, ${total.keyed} keyed, ${total.clear} clear${snapOptions ? `, ${total.replaced} replaced` : ""} (${days} days, ${books.length} books)`);

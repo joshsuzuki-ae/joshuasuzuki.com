@@ -358,3 +358,40 @@ test("snap flow: skipping a give's run plays it to its end at once and shows the
   assert.equal(h.flow.skipFilm(), false, "nothing to skip once it's over");
 });
 
+
+test("parity: a Daily snap played through the flow (huddle, call, count, the answer pressed at its moment) gives what the answer key's own run gives, on one, on two and silent, in every huddle style", async () => {
+  const { flowFor, playSnap, simAnswer } = await import("./qb-sim/flow-player.mjs");
+  // McCarthy's 8 and 9 Dec have a snap on one, one on two and a silent count (a road game); if a
+  // redraw loses one, the next days are searched.
+  const kinds = new Set();
+  let compared = 0;
+  const diffs = [];
+  for (let day = 8; day <= 20 && (day <= 9 || kinds.size < 3); day++) {
+    const dateKey = `2026-12-${String(day).padStart(2, "0")}`;
+    const game = createGame("daily", KNOBS, { dateKey, playbook: "mccarthy", terminology: "book" });
+    for (const huddleStyle of ["standard", "recall", "wristband"]) {
+      const h = await flowFor({ daily: { scenarios: game.scenarios, weather: game.weather }, dateKey, book: "mccarthy", prefs: { huddleStyle } });
+      for (let i = 0; i < game.scenarios.length; i++) {
+        const sc = game.scenarios[i];
+        const rd = sc.analysis && sc.analysis.reads[0];
+        if (!rd) continue;
+        game.index = i;
+        for (const at of huddleStyle === "standard" ? ["first", 12, 5] : [12]) {
+          const f = await playSnap(h, i, at);
+          const a = simAnswer(game, sc, rd, at);
+          kinds.add(f.s.silent ? "silent" : f.s.snapCount === 2 ? "two" : "one");
+          compared++;
+          const fr = f.s.result || {};
+          const ar = a.result || {};
+          // The same outcome, the ball out on the same frame. (Yards after a catch can differ by a
+          // frame of snap timing; the outcome can't.)
+          const rel = (s) => (s.throwInfo ? Math.round(s.throwInfo.t * 60) : null);
+          if (fr.kind !== ar.kind || rel(f.s) !== rel(a)) diffs.push(`${dateKey} snap ${i + 1} ${sc.concept} ${huddleStyle} at ${at}: flow ${fr.kind} ${fr.yards} out at ${rel(f.s)}, key's run ${ar.kind} ${ar.yards} out at ${rel(a)}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual([...kinds].sort(), ["one", "silent", "two"], "on one, on two and silent");
+  assert.ok(compared >= 30, `${compared} snaps compared`);
+  assert.deepEqual(diffs, [], "the page plays the snap the key studied");
+});
