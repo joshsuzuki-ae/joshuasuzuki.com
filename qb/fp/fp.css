@@ -272,6 +272,25 @@ body.fp {
   font-size: var(--t-sm);
 }
 
+.fp-credits {
+  color: var(--muted);
+  font-size: var(--t-sm);
+}
+
+/* The fold marker is the shared + and – (qb/styles.css). */
+.fp-credits summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  gap: 6px;
+  width: fit-content;
+}
+
+.fp-credits ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
 a.btn {
   text-decoration: none;
 }
