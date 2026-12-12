@@ -1056,6 +1056,16 @@ function eyesOf(o) {
 // `rise` times after the snap (seconds).
 const HELMET = { out: 0.46, down: 0.29, low: 0.12, rise: [0.12, 0.32] };
 
+// The fastest a posed hand, a throwing arm and a foot move (yards a second).
+const LIMB = { hand: 20, arm: 36, foot: 22 };
+// `at` moved `k` of the way to `to`, and no further than `most`.
+function toward(at, to, k, most) {
+  const d = [(to[0] - at[0]) * k, (to[1] - at[1]) * k, (to[2] - at[2]) * k];
+  const far = Math.hypot(d[0], d[1], d[2]);
+  const f = far > most ? most / far : 1;
+  for (let j = 0; j < 3; j++) at[j] += d[j] * f;
+}
+
 // The fastest a man is drawn turning (radians a second).
 const TURN = 14;
 
@@ -1214,11 +1224,14 @@ export function createMotion() {
       const a = e(T.rate);
       const b = e(T.limbRate);
       for (const k of NUM) c[k] += (T[k] - c[k]) * a;
-      for (let i = 0; i < 2; i++)
-        for (let j = 0; j < 3; j++) {
-          c.feet[i][j] += (T.feet[i][j] - c.feet[i][j]) * b;
-          c.hands[i][j] += (T.hands[i][j] - c.hands[i][j]) * b;
-        }
+      // (However quickly a pose asks for them, a hand or a foot goes no
+      // faster than a man's does: a defender's hand to a ball arriving was
+      // up in one frame.)
+      const arm = (T.kind === "throw" || T.kind === "load" ? LIMB.arm : LIMB.hand) * dt;
+      for (let i = 0; i < 2; i++) {
+        toward(c.feet[i], T.feet[i], b, LIMB.foot * dt);
+        toward(c.hands[i], T.hands[i], b, arm);
+      }
       c.kind = T.kind;
       c.grip = T.grip;
       c.role = T.role;

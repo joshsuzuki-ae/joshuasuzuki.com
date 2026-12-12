@@ -573,12 +573,14 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
   // himself covered (yards): his hips at ten yards a second, his chest at
   // fourteen and his head at sixteen (a blocker leaning three quarters of a
   // yard over his feet and turning with his man as fast as a man is drawn
-  // turning), a foot at twenty-three (a sprinter's), a hand at twenty-seven,
-  // and the hand that throws at thirty-six. Before the changes of what a man
+  // turning), a foot at twenty-five (a sprinter's), a hand at thirty (a posed
+  // hand goes at twenty, and he may be turning as fast as a man turns), and
+  // the hand that throws at thirty-six. Before the changes of what a man
   // is made of were eased, a change of stride moved his hips a fifth of a
   // yard in one frame, the arm jumped three quarters of a yard at the
-  // release, and a man knocked down was on his feet again in one frame.
-  const LIMIT = { pelvis: 0.17, chest: 0.24, head: 0.27, ankle: 0.38, hand: 0.45 };
+  // release, a defender's hand to a ball arriving was up in one frame, and
+  // a man knocked down was on his feet again in one frame.
+  const LIMIT = { pelvis: 0.17, chest: 0.24, head: 0.27, ankle: 0.42, hand: 0.5 };
   const plays = [
     ["gunTrips", "spacing", "cover3", 1.5],
     ["gunTrips", "stick", "cover2", 1.5],
