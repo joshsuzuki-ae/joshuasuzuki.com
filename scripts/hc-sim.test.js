@@ -767,10 +767,20 @@ test("the play sheet opens on the right section with ready-made calls for every 
       assert.ok(calls.length >= 4, `${book} ${section}`);
       assert.equal(new Set(calls.map((c) => c.call.play)).size, calls.length);
       for (const c of calls) assert.deepEqual(m.call.normalizeCall(c.call), c.call, `${book} ${section} ${c.title}`);
+      // A trick play is a run fake: it is offered on normal downs, where the line names it, and nowhere a
+      // line's own choices aren't in the book.
+      if (section !== "normal") assert.ok(!calls.some((c) => inst.playById[c.call.play].type === "trick"), `${book} ${section} offers a trick play`);
     }
     assert.ok(S.quickCalls(inst, "twoMinute", SIT).every((c) => c.call.tempo === "hurry"));
     assert.ok(S.quickCalls(inst, "fourMinute", SIT).every((c) => c.call.tempo === "milk"));
   }
+  // Johnson's book has no straight dropback: its third and long and two-minute lines are its play-action
+  // passes, and the Flea Flicker is on normal downs only.
+  const johnson = m.install.installFor("johnson");
+  const titles = (section) => S.quickCalls(johnson, section, SIT).map((c) => c.title);
+  assert.deepEqual(titles("thirdLong"), ["Long-Fake Dig", "PA Crossers", "TE Screen", "Draw"]);
+  assert.deepEqual(titles("twoMinute"), ["Shift Slant-Flat", "Long-Fake Dig", "PA Crossers", "TE Screen", "Draw"]);
+  assert.ok(titles("normal").includes("Flea Flicker"));
 });
 
 test("before the snap HC1 runs QB1's call flow with no play clock: radio, huddle, break, the line", async () => {
