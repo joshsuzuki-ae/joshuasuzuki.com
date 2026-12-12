@@ -64,6 +64,8 @@ export function basePose() {
     // For a man going to the ground ("down"): floored, sacked, tackler or
     // tackled.
     role: "",
+    // A blocker or a rusher with his hands on a man.
+    engaged: false,
   };
 }
 

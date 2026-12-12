@@ -330,5 +330,5 @@ function togglePerf() {
 
 // For the bench page and tests.
 export function lookState() {
-  return { name: L.name, setting: L.setting, reason: L.reason, pending: L.pending, frames: L.frames, pace: L.pace, stats: on3d() ? L.gameday.stats() : null };
+  return { name: L.name, setting: L.setting, reason: L.reason, pending: L.pending, frames: L.frames, pace: L.pace, stats: on3d() ? L.gameday.stats() : null, drawn: on3d() ? L.gameday.drawn() : null };
 }

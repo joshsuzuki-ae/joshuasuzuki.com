@@ -841,6 +841,7 @@ function target(p, ctx, r, now) {
         const drive = 0.03 * Math.sin(beat * 7 + (seed % 5));
         o.pitch = (drives ? 0.5 : 0.42) + drive;
         reachFor(o, mf, mr, 1.26, 0.5 + drive, 0.13);
+        o.engaged = true;
       } else o.hands = [[0.42, -0.14, 1.18], [0.42, 0.14, 1.18]];
     } else if (fights) {
       // Taking on a run block: low, hands on the blocker, eyes for the ball.
@@ -850,7 +851,10 @@ function target(p, ctx, r, now) {
       o.pelvisZ = Math.min(o.pelvisZ, 0.88);
       o.pitch = Math.max(o.pitch, 0.42);
       o.headPitch = -0.25;
-      if (mf > -0.3) reachFor(o, mf, mr, 1.24, 0.5, 0.13);
+      if (mf > -0.3) {
+        reachFor(o, mf, mr, 1.24, 0.5, 0.13);
+        o.engaged = true;
+      }
       if (c) o.headYaw = clamp(-angleDiff(Math.atan2(c.y - p.y, c.x - p.x), face), -1, 1);
     } else if (playOn && p.rush) {
       // The rush: low and forward, hands on the blocker, then reaching for
@@ -863,8 +867,10 @@ function target(p, ctx, r, now) {
       const man = p.rush.blockerId ? state.byId[p.rush.blockerId] : state.tape ? nearestFoe(p, state, 1.5, LINE_OR_BACK) : null;
       const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
       const [qf, qr] = toBody(p, state.qb.x, state.qb.y, face);
-      if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) reachFor(o, mf, mr, 1.24, 0.5, 0.13);
-      else if (Math.hypot(qf, qr) < 3 && qf > 0) reachFor(o, qf, qr, 1.5, 0.58, 0.2);
+      if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
+        reachFor(o, mf, mr, 1.24, 0.5, 0.13);
+        o.engaged = true;
+      } else if (Math.hypot(qf, qr) < 3 && qf > 0) reachFor(o, qf, qr, 1.5, 0.58, 0.2);
       else o.hands = [[0.46, -0.16, 1.2], [0.44, 0.18, 1.3]];
     }
   }
@@ -1040,6 +1046,7 @@ export function createMotion() {
       c.kind = T.kind;
       c.grip = T.grip;
       c.role = T.role;
+      c.engaged = T.engaged;
       c.face = T.face;
       return c;
     },

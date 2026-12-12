@@ -45,6 +45,7 @@ export function createGameday(stage, opts = {}) {
   let lastState = null;
   let lastReplay = false;
   let lastView = null;
+  let lastInfo = null;
   let insets = { top: 0, bottom: 0, left: 0, right: 0 };
   let insetsAt = -1;
 
@@ -190,11 +191,17 @@ export function createGameday(stage, opts = {}) {
       // view.lead: seconds since the simulation's last step, so the players
       // and the ball move on frames that fall between steps.
       const { info } = scene.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut, lead: view.lead || 0, cheer });
+      lastInfo = info;
       scene.render(camera);
 
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
       drawOverlay({ g, W: w, H: h, state, view, now, project, info, small: w < 600 });
+    },
+    // What each player was drawn doing on the last frame (the pose's kind),
+    // for tests and tools.
+    drawn() {
+      return lastInfo ? Object.fromEntries([...lastInfo].map(([id, v]) => [id, v.kind])) : {};
     },
     stats() {
       return { ...scene.stats(), width: Math.round(W * dpr * RUNGS[rung].scale), height: Math.round(H * dpr * RUNGS[rung].scale), gpu: scene.gpu() };

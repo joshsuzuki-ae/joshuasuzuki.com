@@ -285,7 +285,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, key: "", from: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, key: "", from: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -372,9 +372,10 @@ export function createCaptured(lib) {
         else {
           const fast = smooth(3.4, 6.6, r.sp);
           const stride = strideOf(clips.jog) + (strideOf(clips.run) - strideOf(clips.jog)) * fast;
-          // A man driving another goes on the legs of a man pushing; once
-          // he is free and running, on a runner's.
-          const drive = close ? 1 - smooth(1.8, 3.2, r.sp) : 0;
+          // A man with his hands on another, driving him, goes on the legs
+          // of a man pushing; free of him, or running, on a runner's.
+          r.drive += ((close && pose.engaged ? 1 : 0) - r.drive) * (jump ? 1 : 1 - Math.exp(-dt * 8));
+          const drive = r.drive * (1 - smooth(1.8, 3.2, r.sp));
           if (!jump) r.ph += moved / scale / (drive > 0.5 ? gait(clips.push, r.sp).stride : stride);
           L = sample("jog", r.ph * clips.jog.seconds, B);
           if (fast > 0) mix(L, sample("run", r.ph * clips.run.seconds, C), fast);
