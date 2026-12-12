@@ -1277,7 +1277,7 @@ function frame(now, paint = true) {
     }
     const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
     flow.tick(dt, now);
-    if (!app.replay) watchEyes(app.eyesWatch, app.state);
+    if (!app.replay) watchEyes(app.eyesWatch, app.state, dt);
     // The teach tape takes the card and the buttons down while it plays, and
     // they come back when it ends.
     if (!!app.replay !== shownTape) {
