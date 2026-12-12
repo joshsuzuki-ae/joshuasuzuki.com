@@ -7,7 +7,7 @@ import { TEX, PALETTES, paintField, paintNumberSheet, paintNumber } from "./fiel
 import { createBodies } from "./bodies.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
-import { createMotion, createCatchEase, createMeshEase, createApart, tackleEase, shoveEase, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
+import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, tackleEase, shoveEase, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -293,7 +293,12 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const meshEase = createMeshEase();
   const apart = createApart();
   const eyeGuard = createEyeGuard();
+  const after = createAfter();
+  const spots = new Map();
+  const lying = [];
   let drawnAt = null;
+  let wasDead = false;
+  let wasLoose = false;
 
   // The modeled character and the recorded motion, each used once its file
   // has arrived.
@@ -527,6 +532,21 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       ctx.fallers = frame.fallers;
       ctx.deadFor = frame.deadFor || 0;
     }
+    // After the whistle everyone eases out of the play and heads back
+    // toward the next snap, and when it is set near by each man comes in
+    // from where he was (motion.js, createAfter). That cut is not a cut for
+    // the players: they are carried over it. (A next snap far up or down
+    // the field is a cut for them too.)
+    if (frame.cut && wasDead && play.phase === "presnap" && !ctx.replay && spots.size && after.carry(play, spots, frame.eyes)) {
+      ctx.snap = false;
+      ctx.carry = true;
+      ctx.from = spots;
+    }
+    wasDead = play.phase === "dead" && !ctx.replay ? true : ctx.replay ? wasDead : false;
+    // Seconds since the players were last drawn.
+    const first = drawnAt === null;
+    const dt = first ? 0 : Math.min(0.1, Math.max(0, now - drawnAt));
+    drawnAt = now;
 
     const list = [];
     const ghostList = [];
@@ -541,14 +561,23 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
+    after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes });
+    // (After the whistle the men keep off each other themselves.)
+    const loose = play.phase === "dead" && !ctx.replay;
     const moved = [eased, meshed, lunged, ...out];
     const item = (p, uni) => {
       // (A man run out of bounds runs on in the picture: his legs, his
-      // facing and his speed are those of the man drawn.)
-      const on = out.find((e) => e.id === p.id) || null;
+      // facing and his speed are those of the man drawn. So does everyone
+      // after the whistle, and a man coming in to the next snap.)
+      const run = out.find((e) => e.id === p.id) || null;
+      const on = ctx.replay ? run : after.get(p.id) || run;
       const it = { p, uni, pose: motion.pose(p, ctx, now, on), x: aheadX(p, lead), y: aheadY(p, lead), v: on ? [on.vx, on.vy] : null };
+      if (on && on !== run) {
+        it.x += on.dx;
+        it.y += on.dy;
+      }
       for (const e of moved) {
-        if (!e || p.id !== e.id) continue;
+        if (!e || p.id !== e.id || (e !== on && out.includes(e))) continue;
         it.x += e.dx;
         it.y += e.dy;
       }
@@ -574,9 +603,24 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       }
       list.push(item(p, theme.defense));
     }
-    apart.update(list, figScale, drawnAt === null ? 0 : now - drawnAt, ctx.snap || drawnAt === null, !presnap);
-    drawnAt = now;
-    if (captured) for (const it of list) it.J = captured.joints(it, ctx, now, figScale);
+    // (After the whistle the men keep off each other themselves, each from
+    // where he was drawn eased to: createAfter.)
+    if (!loose) apart.update(list, figScale, dt, ctx.snap || first || wasLoose, !presnap);
+    wasLoose = loose;
+    lying.length = 0;
+    if (captured)
+      for (const it of list) {
+        const J = (it.J = captured.joints(it, ctx, now, figScale));
+        // (A man who has just got up stands a step from where he went
+        // down: he is kept there.)
+        if (J.release) after.place(it.p.id, J.release[0], J.release[1]);
+        // (Where a man on the ground lies, for the others to walk round.)
+        if (captured.down(it.p.id)) lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
+      }
+    // Where each man is drawn while the play is dead, for the next snap to
+    // bring him in from.
+    if (ctx.carry || (play.phase !== "dead" && !ctx.replay)) spots.clear();
+    if (play.phase === "dead" && !ctx.replay) for (const it of list) spots.set(it.p.id, [it.x, it.y, it.pose.face ?? it.p.facing, it.v ? it.v[0] : 0, it.v ? it.v[1] : 0]);
     let info;
     drawnAs = skinned ? rung.players : "drawn";
     if (drawnAs === "drawn") {

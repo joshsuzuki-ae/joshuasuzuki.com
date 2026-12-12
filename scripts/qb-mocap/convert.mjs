@@ -144,6 +144,28 @@ function lying(name, src, t0, t1) {
   return { name, src, loop: false, frames, mark: 0 };
 }
 
+// A man getting up, from t0 (lying) to t1 (on his feet), set down where
+// the fall before it left him (`onto`, a clip that ends lying): his hips
+// where its last frame has them, his body lying the same way.
+function rise(name, src, t0, t1, onto) {
+  const tr = load(src);
+  const H = POINTS.indexOf("head");
+  const a = at(tr, t0).pts;
+  const last = onto.frames[onto.frames.length - 1];
+  // The way he lies, hips to head: on the floor of the take, and as the
+  // fall has it by the way the player faces.
+  const ang = Math.atan2(a[H][1] - a[0][1], a[H][0] - a[0][0]);
+  const face = ang + Math.atan2(last[H][1] - last[0][1], last[H][0] - last[0][0]);
+  const [c, s] = [Math.cos(face), Math.sin(face)];
+  const ox = a[0][0] - (last[0][0] * c + last[0][1] * s);
+  const oy = a[0][1] - (last[0][0] * s - last[0][1] * c);
+  const frames = [];
+  const n = Math.round((t1 - t0) * FPS);
+  for (let i = 0; i <= n; i++) frames.push(local(at(tr, t0 + i / FPS).pts, ox, oy, face));
+  console.log(`${name}: ${src} ${t0.toFixed(2)} to ${t1.toFixed(2)} s, from where ${onto.name} leaves him lying`);
+  return { name, src, loop: false, frames, mark: 0 };
+}
+
 // Left for right.
 const SWAP = POINTS.map((p) => POINTS.indexOf(p[0] === "l" && p[1] === p[1].toUpperCase() ? `r${p.slice(1)}` : p[0] === "r" && p[1] === p[1].toUpperCase() ? `l${p.slice(1)}` : p));
 const mirror = (pts) => SWAP.map((j) => [pts[j][0], -pts[j][1], pts[j][2]]);
@@ -177,7 +199,15 @@ const clips = [
   lying("fallFront", "90_16", 3.66, 4.1),
   shot("fallBack", "90_18", 0.56, 1.5, 0.56, (_tr, k) => k.facing),
   shot("dive", "127_23", 0.22, 0.58, 0.22, (_tr, k) => k.facing),
+  // An easy walk: a man heading back to the huddle.
+  // (Started in step with the jog: under it, the two are mixed.)
+  loop("walk", "16_15", 1.63, 0.8, 1.4),
 ];
+// Getting up after the whistle: from his front (a push-up, a knee, his
+// feet) and from his back (sitting up, rolling to a knee), each from where
+// its fall leaves him lying.
+const lain = (name) => clips.find((c) => c.name === name);
+clips.push(rise("upFront", "139_16", 1.05, 3.75, lain("fallFront")), rise("upBack", "140_09", 0.5, 4.7, lain("fallBack")));
 // The sidestep the other way.
 const side = clips.find((c) => c.name === "side");
 clips.push({ ...side, name: "sideOther", frames: side.frames.map(mirror), dirR: -side.dirR });

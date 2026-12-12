@@ -245,6 +245,29 @@ export function tacklePlan(state, fallers) {
 // far round from the way he faces (radians).
 const BEHIND = 1.75;
 
+// Going down at the whistle, and getting up again. FALL: seconds from his
+// feet to the turf, onto his front; FALL_BACK: for a tackler whose man goes
+// onto his back, who takes longer. SETTLE: [onto his front, onto his back]
+// seconds from the whistle until he lies still. LIES: how long he lies
+// there, the tackler and the man he hit (the tackler is up first). GET_UP:
+// how long getting up takes on screen, from his front and from his back
+// (the takes are of a man in no hurry: they are played faster).
+export const FALL = 0.66;
+export const FALL_BACK = 0.85;
+const SETTLE = [0.96, 1.0];
+const LIES = [0.5, 1.0];
+export const GET_UP = { front: 2.1, back: 2.7 };
+// When a man who went down at the whistle starts to get up, and when he
+// is on his feet, in seconds after it. `pose` is his pose going down (its
+// role, back and wrap). stays: he doesn't get up (the player the camera
+// sits in).
+export function upTimes(pose, id, stays = false) {
+  const tackler = pose.role === "tackler";
+  const down = pose.back ? SETTLE[1] : SETTLE[0] + (tackler && pose.wrap && pose.wrap.back ? FALL_BACK - FALL : 0);
+  const rise = stays ? Infinity : down + LIES[tackler ? 0 : 1] + (hashId(id) % 5) * 0.07;
+  return { rise, up: rise + (pose.back ? GET_UP.back : GET_UP.front) };
+}
+
 // The simulation leaves the back standing a step and a half from the
 // quarterback through the mesh. Drawn, he steps in to the ball for the ride
 // and back out after it. One of these for each picture; call update once a
@@ -300,6 +323,414 @@ export function drawnFlight(ball, el) {
   const lag = releaseLag(ball);
   if (!ball.T || el <= lag) return 0;
   return Math.min(ball.T, ((el - lag) / (ball.T - lag)) * ball.T);
+}
+
+// How near two players' middles can be (yards): half of each man's width,
+// and linemen are wider.
+const LINEMAN = { OL: 1, DL: 1, EDGE: 1 };
+const girth = (p) => (LINEMAN[p.pos] ? 0.45 : 0.31);
+const bodiesApart = (a, b) => girth(a) + girth(b);
+
+// After the whistle. The simulation stops everyone dead where he is. Drawn,
+// a man runs on a few steps as he slows, stands a moment, and heads back
+// toward the next snap: the offense to where its huddle will be, behind
+// where the ball is dead, the defense to the far side of it. The men who
+// went down get up first (captured.js) and follow. When the next snap is
+// set each man walks in from where he was, however far he had got, so
+// nobody is somewhere one frame and in the huddle the next. All the way,
+// a man goes round whoever is in front of him, on his feet or on the
+// ground, and nobody is walked through.
+//
+// One of these for each picture. Each frame it gives, for every player,
+// how far from where the simulation has him he is drawn and how fast he is
+// going there: { dx, dy, vx, vy }, or nothing for a man it leaves alone.
+const EASE = { slows: 7, waits: [0.5, 1.3], walk: 1.9, jog: 3.6, far: 14, quickens: 3, comesIn: [1.7, 7.5], hurries: 6, late: [1, 10], turnsIn: 0.3, straight: [0.8, 2], patience: [4, 6], parts: 1.2, carries: 18 };
+const HASH = 3.1;
+// The offense's gathering: a ring this far behind the ball, this wide and
+// this deep (yards, to its middle and from it).
+const RING = { back: 9, wide: 2.8, deep: 2.0 };
+// How long after the whistle a man goes on with what he was doing (seconds).
+const LETS_GO = 0.35;
+// With nobody to say when a man who went down is up (the drawn players):
+// this long after the whistle.
+const DOWN_FOR = 5;
+// Walking back, he goes round whoever is in his way: a man on his feet from
+// `man` yards further off than two bodies can be, a man on the ground from
+// `body` yards further off than he can stand by his head, his hips or his
+// feet (`over`). He veers across his path (`veers`) more than he backs off
+// (`backs`), to the side the other man is not on (a man within `ahead` of
+// dead ahead, as the sine of the angle, he passes on the one hand), slows
+// by as much as `slows` in a crowd, and turns toward where he is going at
+// `turns[0]` a second of what is left, no faster than `turns[1]` (radians
+// a second). Still running on, he looks `sees` seconds ahead and pulls up
+// `brakes` times as hard for what is there. Within `near` yards of where
+// he is going he stops minding who is next to it. And he doesn't walk into
+// a man he is up against (within `touch` yards of as near as they can be):
+// as much of his way as is into him, that much of his speed he loses.
+const ROUND_HIM = { man: 0.5, body: 0.55, over: 0.6, veers: 1.5, backs: 0.6, ahead: [0.15, 0.15], slows: 0.5, turns: [5, 3.2], sees: 0.3, brakes: 2, near: 1.2, touch: 0.04 };
+export function createAfter() {
+  const recs = new Map();
+  let play = null;
+  // The player the camera sits in, if there is one: he is not walked
+  // anywhere (the picture never moves him), and everyone goes round him.
+  let still = null;
+  const out = { dx: 0, dy: 0, vx: 0, vy: 0, keeps: false, easy: false };
+  // Everyone on his feet this frame, and the men on the ground: x, y, how
+  // far off he is gone round, who he is ("" for a man on the ground), and
+  // half his width.
+  const inWay = [];
+  const EACH = 5;
+  // How near `p` and the man at `i` there can be.
+  const touchOf = (p, i, scale) => (inWay[i + 3] === "" ? ROUND_HIM.over : (girth(p) + inWay[i + 4]) * scale);
+  // The way he heads for (ux, uy), bent round whoever is in front of him:
+  // [x, y, how crowded he is (0 to 1)].
+  const bent = [0, 0, 0];
+  function round(p, x, y, ux, uy, scale, k = 1) {
+    let ax = ux;
+    let ay = uy;
+    let most = 0;
+    for (let i = 0; i < inWay.length; i += EACH) {
+      if (inWay[i + 3] === p.id) continue;
+      const dx = inWay[i] - x;
+      const dy = inWay[i + 1] - y;
+      const d = Math.hypot(dx, dy);
+      const touch = touchOf(p, i, scale);
+      const reach = touch + inWay[i + 2];
+      // (A man behind him is not in his way.)
+      if (d >= reach || d < 1e-3 || dx * ux + dy * uy < -0.25 * d) continue;
+      const w = Math.min(1, (reach - d) / (reach - 0.5 * touch)) * k;
+      // To the side the other man is not on; of a man dead ahead, the same
+      // hand for everyone, so two men walking at each other part.
+      const side = clamp(((ux * dy - uy * dx) / d - ROUND_HIM.ahead[0]) / ROUND_HIM.ahead[1], -1, 1);
+      ax += (uy * side * ROUND_HIM.veers - (dx / d) * ROUND_HIM.backs) * w;
+      ay += (-ux * side * ROUND_HIM.veers - (dy / d) * ROUND_HIM.backs) * w;
+      most = Math.max(most, w);
+    }
+    const n = Math.hypot(ax, ay);
+    [bent[0], bent[1], bent[2]] = n > 1e-3 ? [ax / n, ay / n, most] : [ux, uy, most];
+    return bent;
+  }
+  // How much of the way he is going (hx, hy) is into a man he is up
+  // against (0 to 1).
+  function into(p, r, hx, hy, scale) {
+    const x = p.x + r.x;
+    const y = p.y + r.y;
+    let most = 0;
+    for (let i = 0; i < inWay.length; i += EACH) {
+      if (inWay[i + 3] === p.id) continue;
+      const dx = inWay[i] - x;
+      const dy = inWay[i + 1] - y;
+      const d = Math.hypot(dx, dy);
+      if (d >= touchOf(p, i, scale) + ROUND_HIM.touch || d < 1e-3) continue;
+      most = Math.max(most, (hx * dx + hy * dy) / d);
+    }
+    return most;
+  }
+  // He turns toward `way` from the way he is going, as fast as a man does
+  // (`quick` times as fast).
+  function turned(r, sp, way, dt, quick = 1) {
+    const to = Math.atan2(way[1], way[0]);
+    if (sp <= 0.3) return to;
+    const was = Math.atan2(r.vy, r.vx);
+    const left = angleDiff(to, was);
+    return was + clamp(left * Math.min(1, ROUND_HIM.turns[0] * quick * dt), -ROUND_HIM.turns[1] * quick * dt, ROUND_HIM.turns[1] * quick * dt);
+  }
+  // And nobody is walked through, or stood up into: two men on their feet
+  // closer than two bodies can be part (as separate parts them in play),
+  // each no more than `most` yards this frame.
+  // (Not a man on the ground, or one knocked down in the play until he is
+  // up and walking.)
+  const lies = (p, r) => r.mode === "down" || (p.down > 0 && r.mode !== "walk" && r.mode !== "there");
+  function part(state, scale, most) {
+    const all = [...state.offense, ...state.defense];
+    // (The player the camera sits in stands where he is, and the other
+    // man gives all the room.)
+    const of = (p) => recs.get(p.id) || (still && p.id === still.id ? still : null);
+    for (const p of all) {
+      const r = of(p);
+      if (r) r.px = r.py = 0;
+    }
+    for (let i = 0; i < all.length; i++) {
+      const a = of(all[i]);
+      if (!a || lies(all[i], a)) continue;
+      for (let j = i + 1; j < all.length; j++) {
+        const b = of(all[j]);
+        if (!b || lies(all[j], b)) continue;
+        const min = bodiesApart(all[i], all[j]) * scale;
+        const dx = all[j].x + b.x - all[i].x - a.x;
+        const dy = all[j].y + b.y - all[i].y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d >= min) continue;
+        const ux = d > 1e-3 ? dx / d : 1;
+        const uy = d > 1e-3 ? dy / d : 0;
+        const back = a.fixed ? 0 : (min - d) * (b.fixed ? 1 : 0.5);
+        const on = b.fixed ? 0 : (min - d) * (a.fixed ? 1 : 0.5);
+        a.px -= ux * back;
+        a.py -= uy * back;
+        b.px += ux * on;
+        b.py += uy * on;
+      }
+    }
+    for (const p of all) {
+      const r = of(p);
+      if (!r || r.fixed || !(r.px || r.py)) continue;
+      const far = Math.hypot(r.px, r.py);
+      const k = far > most ? most / far : 1;
+      r.x += r.px * k;
+      r.y += r.py * k;
+    }
+  }
+  // Where each man heads for after this play: a place in his side's
+  // gathering (id to [x, y]). The offense's is a ring behind where the ball
+  // is dead, the defense's a loose line beyond it. Each side's men take
+  // their places in the order they stand in, the offense's round the ring
+  // and the defense's across the field, so no two have to cross.
+  function gather(state) {
+    const r = state.result;
+    const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+    const spot = c && ["complete", "run", "scramble", "sack"].includes(r.kind);
+    const ny = clamp(spot ? c.y : state.los, 2, 98);
+    const bx = clamp(spot ? c.x : state.ballX, FIELD_WIDTH / 2 - HASH, FIELD_WIDTH / 2 + HASH);
+    const to = new Map();
+    // (Round from straight behind the ring: the man furthest to one side
+    // goes to the back of it on that side, the man in the middle to the
+    // front.)
+    const cy = ny - RING.back;
+    const round = (p) => {
+      const a = Math.atan2(p.y - cy, p.x - bx) + Math.PI / 2;
+      return a < 0 ? a + Math.PI * 2 : a;
+    };
+    const o = [...state.offense].sort((a, b) => round(a) - round(b) || (a.id < b.id ? -1 : 1));
+    o.forEach((p, i) => {
+      const a = ((i + 0.5) / o.length) * Math.PI * 2 - Math.PI / 2;
+      to.set(p.id, [bx + Math.cos(a) * RING.wide, cy + Math.sin(a) * RING.deep]);
+    });
+    const d = [...state.defense].sort((a, b) => a.x - b.x || (a.id < b.id ? -1 : 1));
+    d.forEach((p, i) => {
+      const h = hashId(p.id);
+      to.set(p.id, [bx + (i - (d.length - 1) / 2) * 2.4 + ((h % 3) - 1) * 0.5, ny + 5 + (h % 4) * 0.9]);
+    });
+    return to;
+  }
+  return {
+    // opts: { deadFor, dt, replay, fallers, down(id): he is on the ground
+    // or getting up, bodies: where the men on the ground lie (x, y, x, y,
+    // ...: each one's head, hips and feet), apart: how far the picture
+    // had each man eased off the next (separate) on the play's last frame
+    // (id to [dx, dy]), scale: the players' size, shoved: shoveEase's men,
+    // huddle: the next snap is still in its huddle, eyes: the id of the
+    // player the camera sits in, who is left where the simulation has
+    // him }.
+    update(state, opts) {
+      const { down } = opts;
+      let dt = opts.dt;
+      const scale = opts.scale || 1;
+      // (A replay shows the play again: everyone is where the tape has him,
+      // and where he had got to is kept for after it.)
+      if (opts.replay) return;
+      if (state.phase === "dead" && state.result) {
+        const fresh = play !== state.result;
+        if (fresh) {
+          play = state.result;
+          recs.clear();
+          still = opts.eyes === undefined || opts.eyes === null ? null : { id: opts.eyes, x: 0, y: 0, mode: "there", fixed: true };
+          const to = gather(state);
+          for (const p of [...state.offense, ...state.defense]) {
+            if (still && p.id === still.id) continue;
+            const fell = !!(opts.fallers && opts.fallers.has(p.id));
+            const h = hashId(p.id);
+            // (He starts where he was drawn: eased off the men he was
+            // standing on.)
+            const [ax, ay] = (opts.apart && opts.apart.get(p.id)) || [0, 0];
+            recs.set(p.id, { x: ax, y: ay, ax, ay, vx: fell ? 0 : p.vx || 0, vy: fell ? 0 : p.vy || 0, mode: fell ? "down" : "coast", wait: EASE.waits[0] + ((h % 9) / 8) * (EASE.waits[1] - EASE.waits[0]), to: to.get(p.id), pace: 0.9 + ((h % 5) / 4) * 0.2 });
+          }
+        }
+        // (On the tick of the whistle the simulation has still moved him:
+        // he runs on from the next.)
+        if (fresh) dt = 0;
+        if (still) still.mode = down && down(still.id) ? "down" : "there";
+        inWay.length = 0;
+        for (const p of [...state.offense, ...state.defense]) {
+          const r = recs.get(p.id);
+          if (r ? !lies(p, r) : still && p.id === still.id && !(down && down(p.id))) inWay.push(p.x + (r ? r.x : 0), p.y + (r ? r.y : 0), ROUND_HIM.man, p.id, girth(p));
+        }
+        if (opts.bodies) for (let i = 0; i < opts.bodies.length; i += 2) inWay.push(opts.bodies[i], opts.bodies[i + 1], ROUND_HIM.body, "", 0);
+        for (const p of [...state.offense, ...state.defense]) {
+          const r = recs.get(p.id);
+          if (!r) continue;
+          // (A man run out of bounds is run out first, and walks back
+          // from where that leaves him.)
+          const sh = opts.shoved && opts.shoved.find((e) => e.id === p.id);
+          if (sh && opts.deadFor < 1.2) {
+            [r.x, r.y, r.vx, r.vy, r.mode] = [sh.dx + r.ax, sh.dy + r.ay, sh.vx, sh.vy, "wait"];
+            continue;
+          }
+          // (Told a frame late that he went down: he is down.)
+          if (r.mode === "coast" && !r.seen && opts.fallers && opts.fallers.has(p.id) && opts.deadFor < 0.2) [r.x, r.y, r.vx, r.vy, r.mode] = [r.ax, r.ay, 0, 0, "down"];
+          const sp = Math.hypot(r.vx, r.vy);
+          if (r.mode === "down") {
+            // (Down until he has been seen down and is up again; with
+            // nobody to say, for as long as getting up takes.)
+            if (down && down(p.id)) r.seen = true;
+            else if (r.seen || opts.deadFor > DOWN_FOR) [r.mode, r.wait] = ["wait", 0.3];
+          } else if (r.mode === "coast") {
+            // Slowing: he runs on the way he was going, round a man in
+            // front of him, and pulls up sooner for one.
+            let now = 0;
+            if (sp > 0.2) {
+              const [ux, uy] = [r.vx / sp, r.vy / sp];
+              const far = sp * ROUND_HIM.sees;
+              let way = round(p, p.x + r.x + ux * far, p.y + r.y + uy * far, ux, uy, scale);
+              const [bx, by, crowd] = way;
+              way = round(p, p.x + r.x, p.y + r.y, ux, uy, scale);
+              if (crowd > way[2]) [way[0], way[1], way[2]] = [bx, by, crowd];
+              now = Math.max(0, sp - EASE.slows * (1 + ROUND_HIM.brakes * way[2]) * dt);
+              const to = turned(r, sp, way, dt);
+              const [hx, hy] = [Math.cos(to), Math.sin(to)];
+              now *= 1 - into(p, r, hx, hy, scale);
+              [r.vx, r.vy] = [hx * now, hy * now];
+              r.x += r.vx * dt;
+              r.y += r.vy * dt;
+            }
+            if (now < 0.2) [r.vx, r.vy, r.mode] = [0, 0, "wait"];
+          } else if (r.mode === "wait") {
+            [r.vx, r.vy] = [0, 0];
+            r.wait -= dt;
+            if (r.wait <= 0) r.mode = "walk";
+          } else if (r.mode === "walk") {
+            const tx = r.to[0] - (p.x + r.x);
+            const ty = r.to[1] - (p.y + r.y);
+            const far = Math.hypot(tx, ty);
+            if (far < 0.25) [r.vx, r.vy, r.s, r.mode] = [0, 0, 0, "there"];
+            else {
+              // He walks, or jogs from a long way off, and slows into it,
+              // round anyone between him and where he is going.
+              const way = round(p, p.x + r.x, p.y + r.y, tx / far, ty / far, scale, Math.min(1, far / ROUND_HIM.near));
+              const want = Math.min((far > EASE.far ? EASE.jog : EASE.walk) * r.pace, Math.max(0.4, far * 2)) * (1 - ROUND_HIM.slows * way[2]);
+              const to = turned(r, sp, way, dt);
+              const [hx, hy] = [Math.cos(to), Math.sin(to)];
+              // (His pace is his own: held up by a man, he has it again
+              // as soon as he is past.)
+              r.s = Math.min(want, (r.s || 0) + EASE.quickens * dt);
+              const now = r.s * (1 - into(p, r, hx, hy, scale));
+              r.vx = hx * now;
+              r.vy = hy * now;
+              r.x += r.vx * dt;
+              r.y += r.vy * dt;
+            }
+          }
+        }
+        part(state, scale, EASE.parts * dt);
+      } else if (state.phase === "presnap" && play === "in") {
+        // The next snap is set: he comes in from where he was.
+        const all = [...state.offense, ...state.defense];
+        inWay.length = 0;
+        for (const p of all) {
+          const r = recs.get(p.id);
+          if (!(r && down && down(p.id))) inWay.push(p.x + (r ? r.x : 0), p.y + (r ? r.y : 0), ROUND_HIM.man, p.id, girth(p));
+        }
+        if (opts.bodies) for (let i = 0; i < opts.bodies.length; i += 2) inWay.push(opts.bodies[i], opts.bodies[i + 1], ROUND_HIM.body, "", 0);
+        for (const p of all) {
+          const r = recs.get(p.id);
+          if (!r) continue;
+          const far = Math.hypot(r.x, r.y);
+          if (far < 0.05) {
+            recs.delete(p.id);
+            continue;
+          }
+          if (down && down(p.id)) {
+            [r.vx, r.vy] = [0, 0];
+            continue;
+          }
+          // He walks in from near by and runs in from far off, picking up
+          // speed from what he had that way. Once they are at the line he
+          // is late: he is on his spot inside a second, however far that
+          // is. (From further than he can run in that second, which takes
+          // a play ended far downfield and the next one snapped at once,
+          // he is put as far off as he can run it from.)
+          const most = EASE.late[0] * EASE.late[1];
+          if (!opts.huddle && far > most) [r.x, r.y] = [(r.x / far) * most, (r.y / far) * most];
+          const left = Math.min(far, opts.huddle ? far : most);
+          const want = opts.huddle ? clamp(left * 1.2, EASE.comesIn[0], EASE.comesIn[1]) : clamp(left / EASE.late[0], EASE.comesIn[0], EASE.late[1]);
+          r.s = opts.huddle ? Math.min(want, r.s + EASE.hurries * dt) : Math.max(want, r.s);
+          const now = Math.hypot(r.x, r.y);
+          let [ux, uy] = [-r.x / now, -r.y / now];
+          let held = 0;
+          if (opts.huddle) {
+            // On his way he goes round whoever is in it. The last few
+            // steps he walks straight in, turning as sharply as it takes
+            // to end on his spot, and so does a man who has been kept
+            // waiting: everyone gets there.
+            r.t = (r.t || 0) + dt;
+            const k = clamp((left - EASE.straight[0]) / (EASE.straight[1] - EASE.straight[0]), 0, 1) * clamp((EASE.patience[1] - r.t) / (EASE.patience[1] - EASE.patience[0]), 0, 1);
+            const way = k > 0 ? round(p, p.x + r.x, p.y + r.y, ux, uy, scale, k) : [ux, uy];
+            const to = turned(r, Math.hypot(r.vx, r.vy), way, dt, Math.max(1, (EASE.straight[0] / left) ** 2));
+            [ux, uy] = [Math.cos(to), Math.sin(to)];
+            if (k > 0) held = into(p, r, ux, uy, scale) * k;
+          }
+          const v = Math.min(r.s * (1 - held), left / Math.max(dt, 1e-3));
+          r.vx = ux * v;
+          r.vy = uy * v;
+          r.x += r.vx * dt;
+          r.y += r.vy * dt;
+        }
+      } else if (recs.size || play) {
+        recs.clear();
+        play = null;
+        still = null;
+      }
+    },
+    // The next snap's players, who were drawn at `spots` when it was set
+    // (id to [x, y, the way he faced, and how fast he was going: x, y]):
+    // each starts from there, with as much of his speed as was this way.
+    // Not when the next snap is a long way up or down the field (they
+    // would have `carries` yards to come, taken together): that is another
+    // moment of the game, and nobody runs to it. Returns whether they are
+    // carried. (eyes: the player the camera sits in, who is in his place
+    // at once: a cut is a cut for the camera.)
+    carry(state, spots, eyes) {
+      recs.clear();
+      play = null;
+      still = null;
+      const all = [...state.offense, ...state.defense].filter((p) => p.id !== eyes);
+      let far = 0;
+      let n = 0;
+      for (const p of all) {
+        const at = spots.get(p.id);
+        if (!at) continue;
+        far += Math.hypot(at[0] - p.x, at[1] - p.y);
+        n++;
+      }
+      if (!n || far / n > EASE.carries) return false;
+      play = "in";
+      for (const p of all) {
+        const at = spots.get(p.id);
+        if (!at) continue;
+        const x = at[0] - p.x;
+        const y = at[1] - p.y;
+        const off = Math.hypot(x, y);
+        if (off > 0.05) recs.set(p.id, { x, y, vx: 0, vy: 0, s: Math.max(EASE.turnsIn, -((at[3] || 0) * x + (at[4] || 0) * y) / off) });
+      }
+      return true;
+    },
+    // A man who has got up stands where getting up left him: `dx, dy`
+    // further from where the simulation has him.
+    place(id, dx, dy) {
+      const r = recs.get(id);
+      if (r) [r.x, r.y] = [r.x + dx, r.y + dy];
+    },
+    // (keeps: still running on, he stays turned as he was, backing up or
+    // sideways if that is how he was going; easy: walking, he turns to the
+    // way he goes as a man walking does, not as one cutting.)
+    get(id) {
+      const r = recs.get(id);
+      if (!r) return null;
+      [out.dx, out.dy, out.vx, out.vy] = [r.x, r.y, r.vx, r.vy];
+      out.keeps = r.mode === "coast";
+      out.easy = r.mode !== "coast" && Math.hypot(r.vx, r.vy) < EASE.jog;
+      return out;
+    },
+  };
 }
 
 // Run out of bounds. The simulation blows the whistle with the ball carrier
@@ -697,11 +1128,14 @@ function target(p, ctx, r, now) {
   o.limbRate = 14;
 
   // On the ground: cut blocks, broken tackles, and the end of the play.
-  const going = ctx.fallers && ctx.fallers.has(p.id);
+  // (A man who went down at the whistle gets up again: see upTimes.)
+  const going = ctx.fallers && ctx.fallers.has(p.id) && !r.up;
   // (A replay that doesn't say what it is showing leaves the players as
   // the play ended; who ended it on the ground is up and playing there. The
   // teach tape puts back who was down at each step.)
-  const floored = p.down > 0 && (!ctx.replay || !!state.tape);
+  // (After the whistle a man knocked down in the play gets up: the
+  // simulation has stopped, and would leave him on his knees.)
+  const floored = p.down > 0 && (!ctx.replay || !!state.tape) && !(phase === "dead" && !ctx.replay && (ctx.deadFor || 0) > LETS_GO + (hashId(p.id) % 4) * 0.1);
   if (floored || going) {
     const k = floored ? 1 : smooth(clamp((ctx.deadFor - 0.02) * 2.9, 0, 1));
     const sacked = going && isQb && state.result && state.result.kind === "sack";
@@ -723,7 +1157,19 @@ function target(p, ctx, r, now) {
     o.hands = hitter ? [[0.5, -0.1, 1.02], [0.5, 0.1, 1.02]] : o.back ? [[0.2, -0.34, 1.3], [0.2, 0.34, 1.3]] : [[0.42, -0.2, 1.38 - 0.5 * k], [0.36, 0.14, 1.2]];
     o.rate = 30;
     o.limbRate = 24;
-    return o;
+    if (!going || floored) return o;
+    // Getting up: back the way he went down, over the time it takes.
+    // (The player the camera sits in stays down. From his own helmet,
+    // getting up carries the picture up through his linemen with the view
+    // still tipped at the sky.)
+    const t = upTimes(o, p.id, ctx.eyes === p.id);
+    const g = smooth(clamp((ctx.deadFor - t.rise) / (t.up - t.rise), 0, 1));
+    o.fall *= 1 - g;
+    o.pitch += (0.12 - o.pitch) * g;
+    if (ctx.deadFor < t.up) return o;
+    // On his feet again: he stands, and goes where the picture takes him.
+    r.up = true;
+    return target(p, ctx, r, now);
   }
 
   if (presnap && r.sp < 0.6) {
@@ -744,6 +1190,16 @@ function target(p, ctx, r, now) {
   o.rate = 12;
   o.limbRate = n > 0.06 ? 34 : 12;
   if (presnap) return o;
+  // After the whistle the play is over. A man the picture has slowing down
+  // and walking back lets go of what he was doing (his block, his rush, his
+  // coverage) and is a man running out his steps, standing, or walking.
+  // The man with the ball keeps it under his arm.
+  const over = phase === "dead" && !ctx.replay && r.on && (ctx.deadFor || 0) > LETS_GO;
+  if (over && state.carrier !== p.id && !(isQb && !state.carrier && ball.state === "held")) {
+    o.kind = n > 0.05 ? "run" : "stand";
+    o.rate = 8;
+    return o;
+  }
 
   // What keeps a set man alive (feet in the pocket, the drive of a block)
   // runs on the play's clock on the tape: half speed, and still when the
@@ -859,7 +1315,7 @@ function target(p, ctx, r, now) {
     o.hands = [[0.28, -0.1, 1.3], [-0.12, 0.26, 1.74]];
     o.rate = 24;
     o.limbRate = 26;
-  } else if (holding && !state.qbRunner) {
+  } else if (holding && !state.qbRunner && !over) {
     // Dropping, in the pocket or rolling out to throw: the ball in both
     // hands up by his throwing shoulder, shoulders turned to throw, feet
     // alive under him. (Up there it shows past his helmet from behind him,
@@ -1069,7 +1525,6 @@ export function createCatchEase() {
 // picture. list: [{ p, x, y }]; x and y are moved. A man marked `fixed`
 // (the player the camera sits in) stays where he is put, and the other man
 // gives all the room.
-const LINEMAN = { OL: 1, DL: 1, EDGE: 1 };
 export function separate(list, scale = 1) {
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < list.length; i++) {
@@ -1078,8 +1533,7 @@ export function separate(list, scale = 1) {
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
         if (b.p.down > 0) continue;
-        const big = (LINEMAN[a.p.pos] ? 1 : 0) + (LINEMAN[b.p.pos] ? 1 : 0);
-        const min = (0.62 + 0.14 * big) * scale;
+        const min = bodiesApart(a.p, b.p) * scale;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const d2 = dx * dx + dy * dy;
@@ -1141,6 +1595,9 @@ export function createApart() {
       }
       for (const id of off.keys()) if (!seen.has(id)) off.delete(id);
     },
+    // How far he was drawn eased off where he is put on the last frame
+    // ([dx, dy]), if he was drawn.
+    get: (id) => off.get(id),
   };
 }
 
@@ -1170,6 +1627,8 @@ function toward(at, to, k, most) {
 
 // The fastest a man is drawn turning on his feet (radians a second).
 const TURN = 14;
+// And a man walking back after the whistle.
+const TURN_EASY = 5;
 // Going to the ground: this fast at the whistle, falling to [1] over [2]
 // seconds; [3] for a tackler with his arms round his man.
 const TURN_DOWN = [9, 1.2, 0.3, 4];
@@ -1239,8 +1698,9 @@ export function createMotion() {
     // The pose to draw this frame. ctx: { state, huddle, fallers, deadFor,
     // replay, snap }. `snap` skips the easing (a cut to a new shot).
     // `on`: a man the picture runs on after the simulation has stopped him
-    // (shoveEase's { dx, dy, vx, vy }). He strides over the ground he is
-    // drawn covering, at the speed he is drawn going, facing the way he goes.
+    // (shoveEase's { dx, dy, vx, vy }, or createAfter's). He strides over
+    // the ground he is drawn covering, at the speed he is drawn going,
+    // facing the way he goes (unless it says he keeps as he was).
     pose(p, ctx, now, on = null) {
       let r = recs.get(p);
       const px = p.x + (on ? on.dx : 0);
@@ -1252,8 +1712,12 @@ export function createMotion() {
       // reaches the picture: he stays as he was.)
       const sane = (a, or) => (Number.isFinite(a) ? a : or);
       if (!r) {
-        const f = sane(p.facing, Math.PI / 2);
-        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, under: false };
+        // (A man carried over into the next snap starts facing the way he
+        // was drawn facing, and turns from there: ctx.from, id to
+        // [x, y, facing].)
+        const was = ctx.from && ctx.from.get(p.id);
+        const f = sane(was ? was[2] : p.facing, Math.PI / 2);
+        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, under: false, up: false };
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
@@ -1263,7 +1727,7 @@ export function createMotion() {
       const jump = moved > 1.5;
       const e = (rate) => 1 - Math.exp(-dt * rate);
       r.on = !!on;
-      let want = on ? (sp > 1.5 ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face), r.face);
+      let want = on ? (sp > 1.5 && !on.keeps ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face), r.face);
       // A defender on the move: his hips square to the way he goes.
       let looks = null;
       if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
@@ -1283,7 +1747,8 @@ export function createMotion() {
       // a second to turn right round.)
       // At the whistle the man hit turns the way he is going down, and the
       // man who hit him the way he came.
-      const plan = ctx.fallers && ctx.fallers.has(p.id) && !(p.down > 0) ? tacklePlan(ctx.state, ctx.fallers) : null;
+      if (ctx.state.phase !== "dead" || ctx.replay || !ctx.fallers || !ctx.fallers.has(p.id)) r.up = false;
+      const plan = ctx.fallers && ctx.fallers.has(p.id) && !(p.down > 0) && !r.up ? tacklePlan(ctx.state, ctx.fallers) : null;
       let wrapping = false;
       if (plan && (plan.carrier === p.id || plan.tackler === p.id)) {
         wrapping = plan.tackler === p.id;
@@ -1303,7 +1768,7 @@ export function createMotion() {
       // yard from his feet it would be whipped round.)
       // (The tackler has hold of him by then, and swings round from his
       // shoulders: his head stays where it is.)
-      const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : TURN) * dt;
+      const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : TURN) * dt;
       r.face = jump || ctx.snap ? want : r.face + clamp(swing * e(want === p.facing && !turning && !on ? 30 : 9), -most, most);
       // How far round from his hips he is looking (to his left).
       // (Going straight away from it he could look over either shoulder:

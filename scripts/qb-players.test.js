@@ -251,20 +251,20 @@ test("credit where it is asked for: Carnegie Mellon's two sentences are in the g
   assert.match(m.skinned.parseModel(bytes("player.bin")).head.source, /Quaternius.*CC0/);
   assert.match(m.captured.parseClips(bytes("mocap.bin")).source, /mocap\.cs\.cmu\.edu.*NSF EIA-0196217/);
   // The script that fetches the sources fetches every take the motion file
-  // is built from (it fetched seven of the thirteen once), so the file can
+  // is built from (it fetched seven of thirteen once), so the file can
   // be rebuilt from nothing but the repository.
   const mocap = path.join(__dirname, "qb-mocap");
   const used = new Set([...fs.readFileSync(path.join(mocap, "convert.mjs"), "utf8").matchAll(/"(\d+_\d+)"/g)].map((x) => x[1]));
   const list = /for take in ([\d_ ]+); do/.exec(fs.readFileSync(path.join(mocap, "fetch-sources.sh"), "utf8"));
   assert.ok(list, "the fetch script has no list of takes");
   assert.deepEqual([...new Set(list[1].trim().split(/\s+/))].sort(), [...used].sort());
-  assert.ok(used.size >= 13);
+  assert.ok(used.size >= 16);
 });
 
 test("the packed motion: every clip is there and the strides close into loops", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
-  for (const name of ["run", "jog", "back", "backLow", "side", "sideOther", "push", "idle", "ready", "throw", "catch", "dive", "fallFront", "fallBack"]) assert.ok(lib.clips[name], `no clip named ${name}`);
+  for (const name of ["run", "jog", "back", "backLow", "side", "sideOther", "push", "idle", "ready", "throw", "catch", "dive", "fallFront", "fallBack", "walk", "upFront", "upBack"]) assert.ok(lib.clips[name], `no clip named ${name}`);
   assert.ok(lib.clips.run.speed > lib.clips.jog.speed && lib.clips.jog.speed > lib.clips.back.speed);
   // The crouched backpedal and the push were walked, slowly.
   assert.ok(lib.clips.backLow.dirF < -0.9 && lib.clips.backLow.speed < lib.clips.back.speed);
@@ -619,6 +619,330 @@ test("the tackle is a wrap: the tackler's arms go round the hips of the man he h
   assert.ok(seen.tackles >= 14 && seen.back >= 4 && seen.front >= 4 && seen.sacks >= 3, JSON.stringify(seen));
 });
 
+test("after the whistle: the men who went down get up, everyone eases out of the play and heads back, and the next snap brings each man in from where he was", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createAfter, createApart, tackleEase, shoveEase, upTimes, GET_UP } = m.motion;
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const mat = () => new m.three.MeshBasicMaterial();
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
+  const P = new Float32Array(66);
+  const Q = new Float32Array(66);
+  const HEAD = 3;
+
+  // The recorded get-ups: each starts where its fall leaves him lying, the
+  // same way round, and ends with him on his feet.
+  for (const [fall, up] of [["fallFront", "upFront"], ["fallBack", "upBack"]]) {
+    lib.sample(fall, lib.clips[fall].seconds, P);
+    lib.sample(up, 0, Q);
+    assert.ok(Math.hypot(P[0] - Q[0], P[1] - Q[1]) < 0.12 && Q[2] < 0.3, `${up} starts ${Math.hypot(P[0] - Q[0], P[1] - Q[1]).toFixed(2)} yd from where ${fall} ends`);
+    const lies = (A) => Math.atan2(A[HEAD * 3 + 1] - A[1], A[HEAD * 3] - A[0]);
+    assert.ok(Math.abs(Math.atan2(Math.sin(lies(P) - lies(Q)), Math.cos(lies(P) - lies(Q)))) < 0.3, `${up} starts lying another way than ${fall} ends`);
+    lib.sample(up, lib.clips[up].seconds, Q);
+    assert.ok(Q[2] > 0.9 && Q[HEAD * 3 + 2] > 1.35, `${up} ends with his hips at ${Q[2].toFixed(2)}`);
+    // (Played faster than it was recorded, but not twice as fast.)
+    const rate = lib.clips[up].seconds / GET_UP[up === "upBack" ? "back" : "front"];
+    assert.ok(rate > 1 && rate < 1.7, `${up} is played at ${rate.toFixed(2)} times its speed`);
+  }
+  // The tackler is up before the man he hit starts; the player the camera
+  // sits in stays down.
+  const hit = upTimes({ role: "tackled", back: false }, "o_H");
+  const got = upTimes({ role: "tackler", back: false, wrap: { back: false } }, "d_SS");
+  assert.ok(got.rise < hit.rise && got.rise > 1.2 && hit.up < 5 && Math.abs(hit.up - hit.rise - GET_UP.front) < 1e-9);
+  assert.equal(upTimes({ role: "sacked", back: true }, "o_QB", true).rise, Infinity);
+
+  // Whole plays, wired as the scene wires them. (eyes: the player a camera
+  // sits in, on some of them.)
+  const plays = [
+    ["gunTrips", "spacing", "cover3", 1.5],
+    ["gunTrips", "stick", "cover2", 1.5],
+    ["gunTrips", "smash", "cover1", 1.8],
+    ["gunTrips", "bubbleScreen", "cover3", 0.6],
+    ["gunTrey", "flood", "cover3", 1.6],
+    ["gunTrips", "stick", "cover1", 99],
+  ];
+  const LIMIT = { pelvis: 0.17, chest: 0.24, head: 0.27, ankle: 0.42, hand: 0.5 };
+  const seen = { fell: 0, walked: 0, back: 0, turned: 0, kept: 0, stayed: 0 };
+  const wire = (state, n, eyes) => {
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const after = createAfter();
+    const apart = createApart();
+    const guard = m.captured.createEyeGuard();
+    let now = 0;
+    let prev = null;
+    let wasLoose = false;
+    const lying = [];
+    const frame = (ctx, st = state) => {
+      ctx.eyes = eyes;
+      const lunged = tackleEase(st, ctx.fallers || null, ctx.deadFor || 0);
+      const shoved = shoveEase(st, ctx.deadFor || 0) || [];
+      after.update(st, { deadFor: ctx.deadFor || 0, dt: 1 / 60, replay: false, fallers: ctx.fallers, down: captured.down, bodies: lying, apart, scale: 1, shoved, huddle: !!ctx.huddle, eyes });
+      const loose = st.phase === "dead";
+      const out = new Map();
+      const list = [];
+      for (const p of [...st.offense, ...st.defense]) {
+        const run = shoved.find((e) => e.id === p.id) || null;
+        const a = after.get(p.id) || run;
+        const on = a ? { ...a } : null;
+        const pose = motion.pose(p, ctx, now, on);
+        const [lx, ly] = lunged && lunged.id === p.id ? [lunged.dx, lunged.dy] : [0, 0];
+        list.push({ p, pose, on, x: p.x + (on ? on.dx : 0) + lx, y: p.y + (on ? on.dy : 0) + ly, v: on ? [on.vx, on.vy] : null, out: !!run && (ctx.deadFor || 0) < 1.2, fixed: p.id === eyes });
+      }
+      // In play the picture eases apart men the simulation has on one
+      // spot; after the whistle they keep off each other themselves, from
+      // where that left them.
+      if (!loose) apart.update(list, 1, 1 / 60, !!ctx.snap || wasLoose, st.phase !== "presnap");
+      wasLoose = loose;
+      lying.length = 0;
+      for (const it of list) {
+        const J = (it.J = captured.joints(it, ctx, now, 1));
+        if (J.release) after.place(it.p.id, J.release[0], J.release[1]);
+        it.feet = [(J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2];
+        if (captured.down(it.p.id)) lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], it.feet[0], it.feet[1]);
+        // (Where he is put, before anyone is kept off a lens.)
+        [it.rx, it.ry] = [it.x, it.y];
+      }
+      // From a camera in a player's eyes nobody else is on the lens, and
+      // the picture leaves him where the simulation has him.
+      const me = list.find((it) => it.fixed);
+      if (me) {
+        seen.kept += guard.clear(list, eyes, now, skinned.update([{ ...me, uni, near: true, headless: true }], 1).get(eyes).eye);
+        assert.ok(Math.hypot(me.x - me.p.x, me.y - me.p.y) < 1e-9, `play ${n}: ${eyes}, whose eyes the camera is in, is drawn ${Math.hypot(me.x - me.p.x, me.y - me.p.y).toFixed(2)} yd from where the simulation has him`);
+      }
+      for (const it of list) {
+        const { p, pose, on, J, feet } = it;
+        const [x, y] = [it.rx, it.ry];
+        const pts = { pelvis: [...J.pelvis], chest: [...J.chest], head: [...J.head], ankle0: [...J.legs[0].ankle], ankle1: [...J.legs[1].ankle], hand0: [...J.arms[0].hand], hand1: [...J.arms[1].hand] };
+        const rec = { x, y, k: J.k, kind: pose.kind, made: captured.made(p.id), down: captured.down(p.id), pts, feet, v: it.v, sp: on ? Math.hypot(on.vx, on.vy) : 0, out: it.out, face: pose.face ?? p.facing };
+        out.set(p.id, rec);
+        // Nothing of him jumps: over the ground, less what he is walking.
+        // (The frame he is up the ground under him is handed over; he
+        // doesn't move.)
+        const w = prev && prev.get(p.id);
+        if (w && !ctx.snap && (ctx.deadFor > 0 || st.phase === "presnap"))
+          for (const [name, v] of Object.entries(pts)) {
+            const d = Math.max(0, dist(v, w.pts[name]) - rec.sp / 60 - (ctx.deadFor < 1.3 ? Math.hypot(p.vx, p.vy) / 60 : 0));
+            assert.ok(d < LIMIT[name.replace(/\d$/, "")], `play ${n}, ${(ctx.deadFor || 0).toFixed(2)} s after the whistle: ${p.id}'s ${name} moves ${d.toFixed(2)} yd in a frame (${w.made} then ${rec.made}; ${w.kind} then ${rec.kind}; root ${Math.hypot(x - w.x, y - w.y).toFixed(2)}; walking ${rec.sp.toFixed(1)}; facing ${w.face.toFixed(2)} then ${rec.face.toFixed(2)}; hips ${dist(pts.pelvis, w.pts.pelvis).toFixed(2)})`);
+          }
+      }
+      prev = out;
+      now += 1 / 60;
+      return out;
+    };
+    return { frame, after, captured };
+  };
+  let carried = null;
+  for (let n = 0; n < plays.length; n++) {
+    const [formation, concept, coverage, at] = plays[n];
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3 + n, los: 35, formation, concept, kill: "stick", coverage, auto: true });
+    // (A completion and the sack from a camera in the quarterback's eyes.)
+    const eyes = n === 1 || n === 5 ? state.qb.id : undefined;
+    const { frame, after, captured } = wire(state, n, eyes);
+    frame({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    let thrown = false;
+    for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+      m.engine.step(state);
+      if (state.phase !== "dead") frame({ state, snap: false });
+    }
+    const r = state.result;
+    const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+    const fallers = new Set();
+    if (c && !r.oob && ["sack", "complete", "scramble", "run"].includes(r.kind) && c.y < 100) {
+      fallers.add(c.id);
+      if (r.by) fallers.add(r.by);
+    }
+    const all = [...state.offense, ...state.defense];
+    const spot = c && ["complete", "run", "scramble", "sack"].includes(r.kind) ? c.y : state.los;
+    let last = null;
+    const first = frame({ state, snap: false, fallers, deadFor: 0 });
+    const lay = new Map();
+    const clear = new Set();
+    for (let i = 1; i <= 9 * 60; i++) {
+      const t = i / 60;
+      const before = last || first;
+      last = frame({ state, snap: false, fallers, deadFor: t });
+      // Nobody is walked through or slid about. Two men on their feet
+      // stay as far apart as two bodies are (or as they were when the
+      // whistle went); a man is moved over the ground by his own walking;
+      // he turns no faster than a man walking does; and one who is clear
+      // of a man on the ground doesn't walk on to him.
+      for (let a = 0; a < all.length; a++) {
+        const v = last.get(all[a].id);
+        const w = before.get(all[a].id);
+        if (v.down || w.down || fallers.has(all[a].id) || v.out) continue;
+        const what = `play ${n}, ${t.toFixed(2)} s after the whistle: ${all[a].id}`;
+        const slid = Math.hypot((v.x - w.x) * 60 - (v.v ? v.v[0] : 0), (v.y - w.y) * 60 - (v.v ? v.v[1] : 0));
+        assert.ok(slid < 1.3, `${what} is slid at ${slid.toFixed(1)} yd/s`);
+        if (v.sp > 0.5 && w.sp > 0.5) {
+          const turns = Math.abs(Math.atan2(v.v[0] * w.v[1] - v.v[1] * w.v[0], v.v[0] * w.v[0] + v.v[1] * w.v[1])) * 60;
+          assert.ok(turns < 3.3, `${what} turns at ${turns.toFixed(1)} radians a second`);
+          if (turns > 0.5) seen.turned++;
+        }
+        for (const id of fallers) {
+          const b = last.get(id);
+          if (!b.down || b.pts.pelvis[2] > 0.5 * b.k) continue;
+          const d = Math.min(Math.hypot(v.x - b.pts.head[0], v.y - b.pts.head[1]), Math.hypot(v.x - b.pts.pelvis[0], v.y - b.pts.pelvis[1]), Math.hypot(v.x - b.feet[0], v.y - b.feet[1]));
+          if (d > 0.8) clear.add(all[a].id + id);
+          else if (clear.has(all[a].id + id)) assert.ok(d > 0.4, `${what} walks on to ${id}, ${d.toFixed(2)} yd from him on the ground`);
+        }
+        for (let b = a + 1; b < all.length; b++) {
+          const u = last.get(all[b].id);
+          if (u.down) continue;
+          const [fa, fb] = [first.get(all[a].id), first.get(all[b].id)];
+          const d = Math.hypot(v.x - u.x, v.y - u.y);
+          assert.ok(d > Math.min(Math.hypot(fa.x - fb.x, fa.y - fb.y), 0.62) - 0.05, `${what} and ${all[b].id} are ${d.toFixed(2)} yd apart`);
+        }
+      }
+      for (const p of all) {
+        const v = last.get(p.id);
+        const was = Math.hypot(p.vx, p.vy);
+        // Nobody runs on: he never goes faster than he was going, and
+        // from a second and a half on nobody is faster than a jog. (A man
+        // run out of bounds is run out: that has its own test.)
+        if (!v.out) assert.ok(v.sp < Math.max(was, 4.2) + 0.2 && (t < 1.5 || v.sp < 4.2), `play ${n}: ${p.id} is going ${v.sp.toFixed(1)} yd/s ${t.toFixed(2)} s after the whistle`);
+        if (!fallers.has(p.id)) continue;
+        // A man who went down stays where he lies until he is up.
+        if (v.down) {
+          if (!lay.has(p.id)) lay.set(p.id, [v.x, v.y]);
+          assert.ok(Math.hypot(v.x - lay.get(p.id)[0], v.y - lay.get(p.id)[1]) < 0.35 || t < 0.5, `play ${n}: ${p.id} slides ${Math.hypot(v.x - lay.get(p.id)[0], v.y - lay.get(p.id)[1]).toFixed(2)} yd while he is down`);
+        }
+        if (t > 1.2 && t < 1.4) assert.ok(v.pts.pelvis[2] < 0.5 * v.k, `play ${n}: ${p.id} isn't down ${t.toFixed(2)} s after the whistle`);
+      }
+      // A second into the next play's result the next snap can be set
+      // under them: keep one such moment for the carry below.
+      if (n === 0 && i === 75) carried = { state, spots: new Map([...last].map(([id, v]) => [id, [v.x, v.y]])), down: [...fallers] };
+    }
+    for (const id of fallers) {
+      // (The player the camera sits in doesn't get up: a camera in his
+      // eyes would rise through his own linemen looking at the sky.)
+      if (id === eyes) {
+        assert.ok(last.get(id).down && last.get(id).pts.pelvis[2] < 0.5 * last.get(id).k, `play ${n}: ${id}, whose eyes the camera is in, got up`);
+        seen.stayed++;
+        continue;
+      }
+      seen.fell++;
+      assert.ok(!last.get(id).down && last.get(id).pts.pelvis[2] > 0.85 * last.get(id).k, `play ${n}: ${id} is still down nine seconds after the whistle`);
+    }
+    // Everyone has headed back: the offense behind where the ball is dead,
+    // the defense beyond it, and nearly all of them have moved. (Not the
+    // player the camera sits in: the picture never walks him anywhere.)
+    for (const p of all) {
+      const v = last.get(p.id);
+      const went = Math.hypot(v.x - first.get(p.id).x, v.y - first.get(p.id).y);
+      if (p.id === eyes) {
+        assert.ok(went < 1e-9 && after.get(p.id) === null, `play ${n}: ${p.id}, whose eyes the camera is in, was walked ${went.toFixed(2)} yd`);
+        continue;
+      }
+      if (went > 1) seen.walked++;
+      if (p.side === "O" ? v.y < spot - 3 : v.y > spot + 2) seen.back++;
+      else assert.ok(v.sp > 1, `play ${n}: ${p.id} has stopped ${(v.y - spot).toFixed(1)} yd from where the ball is dead, on the wrong side of it`);
+    }
+    assert.equal(captured.down("nobody"), false);
+    assert.equal(after.get("nobody"), null);
+  }
+  // (And men did go round each other.)
+  assert.ok(seen.fell >= 5 && seen.stayed === 1 && seen.walked > 100 && seen.back > 100 && seen.turned > 1000 && seen.kept > 5, JSON.stringify(seen));
+
+  // The next snap set a second and a quarter after the whistle, with two
+  // men still on the ground: everyone comes in from where he was drawn.
+  {
+    const next = m.engine.createSnap({ ...snapSetup(m), seed: 11, los: 41 });
+    const motion = m.motion.createMotion();
+    const after = createAfter();
+    after.carry(next, carried.spots);
+    let most = 0;
+    let was = null;
+    for (let i = 0; i < 7 * 60; i++) {
+      // (In the huddle for five seconds, then at the line.)
+      after.update(next, { deadFor: 0, dt: 1 / 60, replay: false, fallers: null, down: null, shoved: [], huddle: i < 300 });
+      const at = new Map();
+      for (const p of [...next.offense, ...next.defense]) {
+        const a = after.get(p.id);
+        const [x, y] = [p.x + (a ? a.dx : 0), p.y + (a ? a.dy : 0)];
+        at.set(p.id, [x, y]);
+        if (i === 0 && carried.spots.has(p.id)) {
+          // He starts where he was, however far that is.
+          const from = carried.spots.get(p.id);
+          assert.ok(Math.hypot(x - from[0], y - from[1]) < 0.2, `${p.id} starts ${Math.hypot(x - from[0], y - from[1]).toFixed(2)} yd from where he was drawn`);
+        }
+        if (was) most = Math.max(most, Math.hypot(x - was.get(p.id)[0], y - was.get(p.id)[1]) * 60);
+        // He strides in: the pose is a man moving, not a man in a huddle.
+        if (a && Math.hypot(a.vx, a.vy) > 2) assert.notEqual(motion.pose(p, { state: next, huddle: true, carry: true }, i / 60, { dx: a.dx, dy: a.dy, vx: a.vx, vy: a.vy }).kind, "huddle");
+      }
+      was = at;
+    }
+    // Nobody pops: no faster than a man running in, and all of them home.
+    assert.ok(most < 7.7, `a man comes in at ${most.toFixed(1)} yd/s`);
+    for (const p of [...next.offense, ...next.defense]) assert.equal(after.get(p.id), null, `${p.id} isn't in after seven seconds`);
+    // And a man still far off when they come to the line is on his spot
+    // within a second of it.
+    const late = createAfter();
+    const near = new Map([...next.offense, ...next.defense].map((p) => [p.id, [p.x + 2, p.y + 1, 0]]));
+    assert.equal(late.carry(next, new Map([...near, [next.qb.id, [next.qb.x + 30, next.qb.y + 20, 0]]])), true);
+    assert.ok(Math.abs(late.get(next.qb.id).dx - 30) < 1e-6);
+    for (let i = 0; i < 66; i++) late.update(next, { deadFor: 0, dt: 1 / 60, replay: false, down: null, shoved: [], huddle: false });
+    assert.equal(late.get(next.qb.id), null);
+    // A next snap far up the field is another moment of the game: nobody
+    // runs forty yards to it. They are in its huddle, as on any cut.
+    const far = createAfter();
+    assert.equal(far.carry(next, new Map([...near].map(([id, at]) => [id, [at[0], at[1] + 40, 0]]))), false);
+    for (const p of [...next.offense, ...next.defense]) assert.equal(far.get(p.id), null);
+  }
+
+  // The same with the bodies themselves. The two men on the ground stay on
+  // the ground where they lie when the next snap is set under them, get up
+  // as they would have, and then come in.
+  {
+    const [formation, concept, coverage, at] = plays[0];
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, formation, concept, kill: "stick", coverage, auto: true });
+    const { frame, after, captured } = wire(state, "carried");
+    frame({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    let thrown = false;
+    for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+      m.engine.step(state);
+      if (state.phase !== "dead") frame({ state, snap: false });
+    }
+    const fallers = new Set(carried.down);
+    assert.equal(fallers.size, 2);
+    let last = null;
+    for (let i = 0; i <= 75; i++) last = frame({ state, snap: false, fallers, deadFor: i / 60 });
+    const lay = new Map([...fallers].map((id) => [id, [...last.get(id).pts.pelvis]]));
+    const next = m.engine.createSnap({ ...snapSetup(m), seed: 11, los: 41 });
+    const from = new Map([...last].map(([id, v]) => [id, [v.x, v.y, v.face, v.v ? v.v[0] : 0, v.v ? v.v[1] : 0]]));
+    after.carry(next, from);
+    let up = 0;
+    for (let i = 0; i < 9 * 60; i++) {
+      const f = frame({ state: next, snap: false, carry: i === 0, from: i === 0 ? from : null, huddle: true }, next);
+      if (i === 0) for (const [id, v] of f) assert.ok(Math.hypot(v.x - from.get(id)[0], v.y - from.get(id)[1]) < 0.2, `${id} pops when the next snap is set`);
+      // Coming in, nobody walks through anybody.
+      const ids = [...f.keys()];
+      for (let a = 0; a < ids.length; a++)
+        for (let b = a + 1; b < ids.length; b++) {
+          const [u, w] = [f.get(ids[a]), f.get(ids[b])];
+          if (u.down || w.down || (!after.get(ids[a]) && !after.get(ids[b]))) continue;
+          const d = Math.hypot(u.x - w.x, u.y - w.y);
+          assert.ok(d > 0.45, `${ids[a]} and ${ids[b]} are ${d.toFixed(2)} yd apart ${(i / 60).toFixed(2)} s after the next snap was set`);
+        }
+      for (const id of fallers) {
+        const v = f.get(id);
+        if (!v) continue;
+        // Down, he is where he lay; nobody drags him to the huddle.
+        if (v.down) assert.ok(dist(v.pts.pelvis, lay.get(id)) < 1.6 && (i > 30 || v.pts.pelvis[2] < 0.5 * v.k), `${id} is ${dist(v.pts.pelvis, lay.get(id)).toFixed(2)} yd from where he lay, ${(i / 60).toFixed(2)} s after the next snap was set`);
+        else if (i === 9 * 60 - 1) up++;
+      }
+      last = f;
+    }
+    assert.equal(up, [...fallers].filter((id) => last.has(id)).length);
+    for (const id of fallers) if (last.has(id)) assert.ok(last.get(id).pts.pelvis[2] > 0.8 * last.get(id).k && after.get(id) === null, `${id} isn't up and in nine seconds after the next snap was set`);
+  }
+});
+
 test("after the whistle nobody is left in mid-stride, and a man run out of bounds runs out on his own legs", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
@@ -710,7 +1034,7 @@ test("after the whistle nobody is left in mid-stride, and a man run out of bound
 test("nothing of a player jumps: through whole plays, the whistle and after it, every part of him moves at a body's speed", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
-  const { tackleEase, shoveEase, createApart } = m.motion;
+  const { tackleEase, shoveEase, createApart, createAfter } = m.motion;
   // The most a part may move in a sixtieth of a second, over the ground his
   // own legs covered (yards): his hips at ten yards a second, his chest at
   // thirteen and his head at fourteen (a blocker leaning three quarters of a
@@ -749,40 +1073,70 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
     const motion = m.motion.createMotion();
     const captured = m.captured.createCaptured(lib);
     const apart = createApart();
+    const after = createAfter();
     const guard = m.captured.createEyeGuard();
     // (Every other play from a camera in the quarterback's eyes: he is not
     // eased out of anyone's way, and nobody is let on to the lens.)
     const eyes = n % 2 ? state.qb.id : undefined;
     let now = 0;
     let prev = null;
+    let wasLoose = false;
+    const lying = [];
+    const eased = new Map();
+    const held = new Map();
     const frame = (ctx) => {
       ctx.eyes = eyes;
       const lunged = tackleEase(state, ctx.fallers || null, ctx.deadFor || 0);
       const on = shoveEase(state, ctx.deadFor || 0) || [];
+      const loose = state.phase === "dead";
+      // (How far each man was eased off the next when the whistle went: he
+      // starts from there, and it is not ground his legs covered.)
+      if (loose && !wasLoose) for (const p of [...state.offense, ...state.defense]) eased.set(p.id, [...(apart.get(p.id) || [0, 0])]);
+      after.update(state, { deadFor: ctx.deadFor || 0, dt: 1 / 60, replay: false, fallers: ctx.fallers, down: captured.down, bodies: lying, apart, scale: 1, shoved: on, eyes });
       const cur = new Map();
       // As the scene puts them: where the simulation has him, run on if he
-      // was run out of bounds, dived in if he made the tackle from a step
-      // off, eased off the men he stands on, his joints from the recorded
-      // motion, and kept off the lens.
+      // was run out of bounds, eased out of the play after the whistle,
+      // dived in if he made the tackle from a step off, eased off the men
+      // he stands on, his joints from the recorded motion, and kept off
+      // the lens.
       const list = [];
       for (const p of [...state.offense, ...state.defense]) {
-        const e = on.find((o) => o.id === p.id) || null;
+        const walked = after.get(p.id);
+        const a = walked || on.find((o) => o.id === p.id) || null;
+        const e = a ? { ...a } : null;
         const it = { p, pose: motion.pose(p, ctx, now, e), x: p.x + (e ? e.dx : 0), y: p.y + (e ? e.dy : 0), v: e ? [e.vx, e.vy] : null, fixed: p.id === eyes };
         // Where his own legs have taken him.
-        [it.gx, it.gy] = [it.x, it.y];
+        const off = walked ? eased.get(p.id) : null;
+        [it.gx, it.gy] = [it.x - (off ? off[0] : 0), it.y - (off ? off[1] : 0)];
         if (lunged && lunged.id === p.id) {
           it.x += lunged.dx;
           it.y += lunged.dy;
         }
         list.push(it);
       }
-      apart.update(list, 1, 1 / 60, !!ctx.snap, state.phase !== "presnap");
-      for (const it of list) it.J = captured.joints(it, ctx, now, 1);
+      if (!loose) apart.update(list, 1, 1 / 60, !!ctx.snap || wasLoose, state.phase !== "presnap");
+      wasLoose = loose;
+      lying.length = 0;
+      for (const it of list) {
+        const J = (it.J = captured.joints(it, ctx, now, 1));
+        if (J.release) after.place(it.p.id, J.release[0], J.release[1]);
+        if (captured.down(it.p.id)) lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
+      }
       const me = list.find((it) => it.fixed);
+      for (const it of list) [it.bx, it.by] = [it.x, it.y];
       seen.kept += guard.clear(list, eyes, now, me ? skinned.update([{ ...me, uni, near: true, headless: true }], 1).get(eyes).eye : null);
       for (const it of list) {
         const { p, pose, J } = it;
-        const [x, y] = [it.gx, it.gy];
+        // A man kept off the lens is moved, all of him, no faster than a
+        // man running by (twelve yards a second): that is counted here, and
+        // his parts are counted over the ground he was moved as well.
+        const off = [it.x - it.bx, it.y - it.by];
+        const before = held.get(p.id) || [0, 0];
+        held.set(p.id, off);
+        const push = Math.hypot(off[0] - before[0], off[1] - before[1]);
+        most.kept = Math.max(most.kept || 0, push);
+        assert.ok(push < 0.2, `play ${n} at ${state.t.toFixed(2)} s: ${p.id} is moved ${push.toFixed(2)} yd in a frame to keep him off the lens`);
+        const [x, y] = [it.gx + off[0], it.gy + off[1]];
         if (it.fixed) assert.ok(Math.hypot(it.x - p.x, it.y - p.y) < 1e-9, `${p.id}, whose eyes the camera is in, is drawn ${Math.hypot(it.x - p.x, it.y - p.y).toFixed(2)} yd from where the simulation has him`);
         const made = captured.made(p.id);
         seen.made.add(made.split(":")[0]);
@@ -828,7 +1182,7 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
   // All of it was there to be checked.
   assert.ok(seen.ticks > 4000, `${seen.ticks} frames`);
   for (const what of ["pose", "throw", "fall", "ready", "held", "free", "still"]) assert.ok(seen.made.has(what), `nobody was made of "${what}" (${[...seen.made].join(", ")})`);
-  assert.ok(seen.floored > 20 && seen.fell > 400 && seen.threw > 100 && seen.caught > 100 && seen.kept > 40, JSON.stringify({ ...seen, made: [...seen.made] }));
+  assert.ok(seen.floored > 20 && seen.fell > 400 && seen.threw > 100 && seen.caught > 100 && seen.kept > 10, JSON.stringify({ ...seen, made: [...seen.made] }));
   // And the limits are a body's, not loose ones: the fastest hips are well
   // under a sprinter's foot.
   assert.ok(most.pelvis < most.ankle && most.ankle < most.hand, JSON.stringify(most));
@@ -837,7 +1191,7 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
 test("from a camera in the quarterback's eyes a sack never puts the lens inside another man, and the picture never moves him", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
-  const { tackleEase, separate, createApart } = m.motion;
+  const { tackleEase, separate, createApart, createAfter } = m.motion;
   const model = m.skinned.parseModel(bytes("player.bin"));
   const mat = () => new m.three.MeshBasicMaterial();
   const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
@@ -875,27 +1229,43 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
       const motion = m.motion.createMotion();
       const captured = m.captured.createCaptured(lib);
       const apart = createApart();
+      const after = createAfter();
       const guard = m.captured.createEyeGuard();
       const eyes = state.qb.id;
       const cam = { z: null, yaw: Math.PI / 2, pitch: -0.07 };
       let now = 0;
       let last = null;
+      let wasLoose = false;
+      const lying = [];
       const rows = [];
       const frame = (ctx) => {
         ctx.eyes = eyes;
         const lunged = tackleEase(state, ctx.fallers || null, ctx.deadFor || 0);
+        const loose = kept && state.phase === "dead";
+        // (After the whistle the others ease out of the play and walk
+        // back, round him.)
+        if (kept) after.update(state, { deadFor: ctx.deadFor || 0, dt: 1 / 60, replay: false, fallers: ctx.fallers, down: captured.down, bodies: lying, apart, scale: 1, shoved: [], eyes });
         const list = [];
         for (const p of [...state.offense, ...state.defense]) {
-          const it = { p, uni, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, near: true, fixed: kept && p.id === eyes, headless: p.id === eyes };
+          const a = kept ? after.get(p.id) : null;
+          const on = a ? { ...a } : null;
+          const it = { p, uni, pose: motion.pose(p, ctx, now, on), x: p.x + (on ? on.dx : 0), y: p.y + (on ? on.dy : 0), v: on ? [on.vx, on.vy] : null, near: true, fixed: kept && p.id === eyes, headless: p.id === eyes };
           if (lunged && lunged.id === p.id) {
             it.x += lunged.dx;
             it.y += lunged.dy;
           }
           list.push(it);
         }
-        if (kept) apart.update(list, 1, 1 / 60, !!ctx.snap, state.phase !== "presnap");
-        else if (state.phase !== "presnap") separate(list, 1);
-        for (const it of list) it.J = captured.joints(it, ctx, now, 1);
+        if (!kept) {
+          if (state.phase !== "presnap") separate(list, 1);
+        } else if (!loose) apart.update(list, 1, 1 / 60, !!ctx.snap || wasLoose, state.phase !== "presnap");
+        wasLoose = loose;
+        lying.length = 0;
+        for (const it of list) {
+          const J = (it.J = captured.joints(it, ctx, now, 1));
+          if (kept && J.release) after.place(it.p.id, J.release[0], J.release[1]);
+          if (kept && captured.down(it.p.id)) lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
+        }
         now += 1 / 60;
         const me = list.find((it) => it.p.id === eyes);
         // (Only the men round him are worked out as the picture works them out.)
@@ -961,10 +1331,11 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
       const r = state.result;
       if (r.kind !== "sack") continue;
       // From a third of a second before the whistle to a second and a half
-      // after it.
+      // after it; as the scene draws them, on until his tackler is up and
+      // everyone has walked off round him (five and a half seconds).
       rows.splice(0, Math.max(0, rows.length - 20));
       const fallers = new Set([state.qb.id, r.by]);
-      for (let i = 0; i <= 90; i++) frame({ state, snap: false, fallers, deadFor: i / 60 });
+      for (let i = 0; i <= (kept ? 330 : 90); i++) frame({ state, snap: false, fallers, deadFor: i / 60 });
       seen.sacks++;
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];
