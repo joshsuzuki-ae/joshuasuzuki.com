@@ -60,8 +60,10 @@ const TRICK_BAR = 0.7; // a trick play is called to take the shot
 const SCREEN_BAR = 0; // a screen is thrown unless the window looks this bad (a defender sitting on it)
 const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 
-export function createQb(rng, profile = QB_PROFILE) {
-  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), reads: [], readsFrom: null, hot: null, rpo: null, force: null, nerve: null, heldUntil: null, threw: null, log: [] };
+// `dice` is his own stream (snap.js seeds it from the snap's seed), never the snap's: the engine's dice stay
+// the engine's (scripts/qb-state-dice.test.js).
+export function createQb(dice, profile = QB_PROFILE) {
+  return { dice, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), reads: [], readsFrom: null, hot: null, rpo: null, force: null, nerve: null, heldUntil: null, threw: null, log: [] };
 }
 
 function note(ai, state, kind, extra = {}) {
@@ -144,10 +146,10 @@ function look(ai, state, r, { glance = false } = {}) {
     w = windowFor(state, r, type, ai.snap);
   }
   const p = ai.profile;
-  if (!ai.bias.has(r.id)) ai.bias.set(r.id, { err: ai.rng.gauss(0, 0.08 + ERR * (1 - p.processing)), blind: ai.rng.chance(BLIND * (1 - p.processing)) });
+  if (!ai.bias.has(r.id)) ai.bias.set(r.id, { err: ai.dice.gauss(0, 0.08 + ERR * (1 - p.processing)), blind: ai.dice.chance(BLIND * (1 - p.processing)) });
   const b = ai.bias.get(r.id);
   const pressure = state.pressure.level;
-  const jitter = ai.rng.gauss(0, (pressure === "clean" ? 0.04 : 0.12) + (glance ? 0.12 : 0));
+  const jitter = ai.dice.gauss(0, (pressure === "clean" ? 0.04 : 0.12) + (glance ? 0.12 : 0));
   // Underneath, a defender a step off his man is still a completion: on a
   // short throw it is the lane that has to be clear, so the man looks more
   // open than his separation says.
@@ -248,7 +250,7 @@ function heldUp(ai, state) {
   if (ai.heldUntil != null || CONCEPTS[state.concept].family === "screen" || state.drop.boot) return false;
   const clock = rushClock(state);
   if (clock >= FEEL) return false;
-  if (ai.nerve == null) ai.nerve = ai.rng.next();
+  if (ai.nerve == null) ai.nerve = ai.dice.next();
   if (ai.nerve >= clamp((FEEL - clock) / (FEEL - HOME), 0, 1) * (1.72 - ai.profile.poise)) return false;
   ai.heldUntil = state.t + clock + HELD_MARGIN;
   note(ai, state, "heldUp", { clock });
@@ -272,7 +274,7 @@ function throwIt(ai, state, view, why) {
   // hardest one to place.
   const far = view.dist || 0;
   const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.008;
-  const offset = sd > 0 ? { x: ai.rng.gauss(0, sd), y: ai.rng.gauss(0, sd * 1.2) } : null;
+  const offset = sd > 0 ? { x: ai.dice.gauss(0, sd), y: ai.dice.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
   note(ai, state, "throw", { id: view.id, why });
@@ -330,7 +332,7 @@ export function qbStep(ai, state) {
   if (state.drop.rpo && !state.drop.run) {
     if (state.t >= state.drop.mesh) return;
     if (!ai.rpo) {
-      const right = ai.rng.chance(0.74 + 0.22 * p.processing);
+      const right = ai.dice.chance(0.74 + 0.22 * p.processing);
       ai.rpo = { throwIt: right ? !!state.rpoBite : !state.rpoBite, right };
       note(ai, state, "rpoRead", { bite: !!state.rpoBite, right });
     }
@@ -345,7 +347,7 @@ export function qbStep(ai, state) {
   // which is the answer to the rush already.)
   if (state.hotFree && state.hotId && !state.drop.boot && CONCEPTS[state.concept].family !== "screen") {
     if (!ai.hot) {
-      const saw = ai.rng.chance(clamp(0.45 + 0.5 * p.processing + (state.predictedFree && state.predictedFree.length ? 0.1 : 0), 0, 0.97));
+      const saw = ai.dice.chance(clamp(0.45 + 0.5 * p.processing + (state.predictedFree && state.predictedFree.length ? 0.1 : 0), 0, 0.97));
       ai.hot = { saw, at: saw ? 0 : 9 };
       note(ai, state, "hot", { saw });
     }
@@ -439,7 +441,7 @@ export function qbStep(ai, state) {
   // (While the pocket holds, on a fake the defense bought, he keeps looking.)
   const onTheClock = !screen && thinCall(state) && pressure !== "hurried" && state.t > state.lastBeat + ON_TIME && rushClock(state) < CLOCK;
   if (pressure === "hurried" || out || onTheClock) {
-    if (ai.force == null) ai.force = ai.rng.chance(0.2 + 0.4 * p.aggression);
+    if (ai.force == null) ai.force = ai.dice.chance(0.2 + 0.4 * p.aggression);
     let best = null;
     let dump = null;
     let single = null;
