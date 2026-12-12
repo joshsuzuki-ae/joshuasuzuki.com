@@ -188,7 +188,9 @@ export function tackleEase(state, fallers, deadFor) {
     const dy = c.y - d.y;
     const gap = Math.hypot(dx, dy);
     if (gap < 0.9 || gap > 3) return null;
-    const step = (gap - 0.8) * smooth(clamp(deadFor / 0.22, 0, 1));
+    // (In a fifth of a second, or longer from further off: he closes at no
+    // more than a sprinter's nine yards a second.)
+    const step = (gap - 0.8) * smooth(clamp(deadFor / Math.max(0.22, (gap - 0.8) / 6), 0, 1));
     lunge.id = id;
     lunge.dx = (dx / gap) * step;
     lunge.dy = (dy / gap) * step;
@@ -196,6 +198,52 @@ export function tackleEase(state, fallers, deadFor) {
   }
   return null;
 }
+
+// The tackle as it is drawn, worked out once at the whistle. The man hit
+// goes down the way he is hit: his own way on, bent by the man who hit him,
+// onto his front if that is ahead of him and onto his back if it is behind.
+// The tackler comes through his hips and wraps them, his head to one side.
+// Returns null, or { carrier, tackler, from, way, back, side }: their ids;
+// the way the tackler comes and the way the man hit goes down (the sim's
+// angles); whether he lands on his back; and which side of the carrier's
+// hips the tackler's head goes (1: the tackler's right).
+const plans = new WeakMap();
+export function tacklePlan(state, fallers) {
+  const r = state.result;
+  if (!fallers || fallers.size < 2 || state.phase !== "dead" || !r || r.oob) return null;
+  if (plans.has(r)) return plans.get(r);
+  let plan = null;
+  const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+  let d = null;
+  if (c && fallers.has(c.id)) for (const id of fallers) if (state.byId[id] && state.byId[id].side !== c.side) d = state.byId[id];
+  if (d) {
+    const gx = c.x - d.x;
+    const gy = c.y - d.y;
+    const sd = Math.hypot(d.vx || 0, d.vy || 0);
+    // He comes at the man; on top of him already, the way he was running.
+    const from = Math.hypot(gx, gy) > 0.3 ? Math.atan2(gy, gx) : sd > 1 ? Math.atan2(d.vy, d.vx) : d.facing;
+    // He goes the way he is hit, carried on by as much of his own way as
+    // isn't straight back into the man who hit him: a runner caught from
+    // behind goes down forward, one hit from the side goes forward and
+    // across, and one met head on is stopped and put on his back. (Never
+    // back through his tackler: they would pass through each other.)
+    const hit = 0.6 * Math.max(3, sd);
+    const into = Math.min(0, (c.vx || 0) * Math.cos(from) + (c.vy || 0) * Math.sin(from));
+    const way = Math.atan2(Math.sin(from) * (hit - into) + (c.vy || 0), Math.cos(from) * (hit - into) + (c.vx || 0));
+    const back = Math.abs(angleDiff(way, c.facing)) > BEHIND;
+    // He ends along the man's legs, on the side of them he came from, his
+    // head beside the man's hip; from straight behind or straight on,
+    // either side.
+    const lean = Math.sin(angleDiff(way, from));
+    const side = Math.abs(lean) > 0.1 ? (lean > 0 ? -1 : 1) : hashId(d.id) % 2 ? 1 : -1;
+    plan = { carrier: c.id, tackler: d.id, from, way, back, side };
+  }
+  plans.set(r, plan);
+  return plan;
+}
+// A man hit goes onto his back when the way he goes down is more than this
+// far round from the way he faces (radians).
+const BEHIND = 1.75;
 
 // The simulation leaves the back standing a step and a half from the
 // quarterback through the mesh. Drawn, he steps in to the ball for the ride
@@ -658,15 +706,21 @@ function target(p, ctx, r, now) {
     const k = floored ? 1 : smooth(clamp((ctx.deadFor - 0.02) * 2.9, 0, 1));
     const sacked = going && isQb && state.result && state.result.kind === "sack";
     const hitter = going && p.side !== (state.carrier ? state.byId[state.carrier].side : "O") && !sacked;
+    const plan = going && !floored ? tacklePlan(state, ctx.fallers) : null;
     o.kind = "down";
     // Why he is on the ground, for the recorded falls (captured.js).
     o.role = floored ? "floored" : sacked ? "sacked" : hitter ? "tackler" : "tackled";
-    o.fall = (sacked ? -1 : 1) * 1.47 * k;
+    // The man hit lands on his back when he is hit from in front (a sacked
+    // quarterback with nobody on him, always); the tackler has the tackle's
+    // plan, to wrap him by.
+    o.back = !floored && (plan && plan.carrier === p.id ? plan.back : sacked);
+    o.wrap = plan && plan.tackler === p.id ? plan : null;
+    o.fall = (o.back ? -1 : 1) * 1.47 * k;
     o.pelvisZ = 0.97;
-    o.pitch = sacked ? -0.1 : 0.2 + 0.25 * k;
+    o.pitch = o.back ? -0.1 : 0.2 + 0.25 * k;
     o.feet = [[-0.08, -0.15, A], [-0.14, 0.15, A]];
     // The tackler wraps him up; the man going down gets his hands out.
-    o.hands = hitter ? [[0.5, -0.1, 1.02], [0.5, 0.1, 1.02]] : sacked ? [[0.2, -0.34, 1.3], [0.2, 0.34, 1.3]] : [[0.42, -0.2, 1.38 - 0.5 * k], [0.36, 0.14, 1.2]];
+    o.hands = hitter ? [[0.5, -0.1, 1.02], [0.5, 0.1, 1.02]] : o.back ? [[0.2, -0.34, 1.3], [0.2, 0.34, 1.3]] : [[0.42, -0.2, 1.38 - 0.5 * k], [0.36, 0.14, 1.2]];
     o.rate = 30;
     o.limbRate = 24;
     return o;
@@ -1066,8 +1120,11 @@ function toward(at, to, k, most) {
   for (let j = 0; j < 3; j++) at[j] += d[j] * f;
 }
 
-// The fastest a man is drawn turning (radians a second).
+// The fastest a man is drawn turning on his feet (radians a second).
 const TURN = 14;
+// Going to the ground: this fast at the whistle, falling to [1] over [2]
+// seconds; [3] for a tackler with his arms round his man.
+const TURN_DOWN = [9, 1.2, 0.3, 4];
 
 // A defender in coverage looks where the simulation has him looking (the
 // quarterback, his man) while he goes somewhere else, at up to nine yards a
@@ -1079,12 +1136,23 @@ const TURN = 14;
 // speed (nobody backpedals or shuffles at a sprint: past BACKWARD and
 // SIDEWAYS yards a second he turns and runs). His shoulders and head turn
 // back to where he is looking (overShoulder).
-const BACKWARD = 4.6;
+//
+// BACKWARD is as fast as the recorded pedal keeps its height. It was walked
+// at 0.75 yards a second; stepped longer to go faster, its man sinks: a
+// tenth of a yard by 4, into a lunge by 4.6. Turning him sooner than that
+// (at 3, and sideways at 2, where the takes stop holding their feet when he
+// goes steadily) was tried and not kept: over 24 snaps a defender's planted
+// foot slid 1.70 yards a second before and 1.73 after. The slide is in his
+// changes of direction, not in his pedal.
+const BACKWARD = 3.2;
 const SIDEWAYS = 4.2;
 // He keeps the way he is going until he is this much faster than it allows
 // (yards a second), or another is this much nearer his look (radians).
-const KEEPS = [0.5, 0.35];
+const KEEPS = [0.3, 0.35];
 const WAYS = [0, Math.PI, Math.PI / 2, -Math.PI / 2];
+// Going sideways, his hips are no further than this round from what he is
+// watching (radians).
+const HALF_ROUND = 1.2;
 function hipsFor(r, look, travel, sp) {
   let hips = look;
   let way = null;
@@ -1093,7 +1161,12 @@ function hipsFor(r, look, travel, sp) {
     const same = r.way === a;
     const most = a === 0 ? Infinity : (a === Math.PI ? BACKWARD : SIDEWAYS) + (same ? KEEPS[0] : 0);
     if (sp > most) continue;
-    const cost = Math.abs(angleDiff(look, travel - a)) - (same ? KEEPS[1] : 0);
+    const round = Math.abs(angleDiff(look, travel - a));
+    // (Sideways is for a man going across what he watches. Going away from
+    // it faster than he can pedal, he turns and runs: he doesn't shuffle
+    // with his shoulder to it.)
+    if (Math.abs(a) === Math.PI / 2 && round > HALF_ROUND) continue;
+    const cost = round - (same ? KEEPS[1] : 0);
     if (cost < least) {
       least = cost;
       way = a;
@@ -1160,6 +1233,17 @@ export function createMotion() {
       const turning = st.phase === "yac" && st.carrier === p.id && st.t - (st.yacStart ?? -9) < 0.35;
       // (However fast the simulation turns him, a body takes a quarter of
       // a second to turn right round.)
+      // At the whistle the man hit turns the way he is going down, and the
+      // man who hit him the way he came.
+      const plan = ctx.fallers && ctx.fallers.has(p.id) && !(p.down > 0) ? tacklePlan(ctx.state, ctx.fallers) : null;
+      let wrapping = false;
+      if (plan && (plan.carrier === p.id || plan.tackler === p.id)) {
+        wrapping = plan.tackler === p.id;
+        // (The tackler comes the way he came, and is pulled round the way
+        // his man goes down: he ends along the man's legs.)
+        want = wrapping ? plan.from + angleDiff(plan.way, plan.from) * smooth(clamp(((ctx.deadFor || 0) - 0.1) / 0.4, 0, 1)) : plan.back ? plan.way + Math.PI : plan.way;
+        looks = null;
+      }
       let swing = angleDiff(want, r.face);
       if (looks !== null) {
         // He opens to what he is watching: if the short way round would
@@ -1167,7 +1251,12 @@ export function createMotion() {
         const behind = angleDiff(looks, r.face + Math.PI);
         if (behind * swing > 0 && Math.abs(behind) < Math.abs(swing)) swing -= Math.sign(swing) * Math.PI * 2;
       }
-      r.face = jump || ctx.snap ? want : r.face + clamp(swing * e(want === p.facing && !turning && !on ? 30 : 9), -TURN * dt, TURN * dt);
+      // (A man going down turns while he is still up: once his head is a
+      // yard from his feet it would be whipped round.)
+      // (The tackler has hold of him by then, and swings round from his
+      // shoulders: his head stays where it is.)
+      const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : TURN) * dt;
+      r.face = jump || ctx.snap ? want : r.face + clamp(swing * e(want === p.facing && !turning && !on ? 30 : 9), -most, most);
       // How far round from his hips he is looking (to his left).
       // (Going straight away from it he could look over either shoulder:
       // he keeps to the one he has.)
@@ -1238,6 +1327,8 @@ export function createMotion() {
       c.engaged = T.engaged;
       c.face = T.face;
       c.look = T.look;
+      c.back = T.back;
+      c.wrap = T.wrap;
       return c;
     },
   };

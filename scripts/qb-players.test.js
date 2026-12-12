@@ -477,6 +477,148 @@ test("at the whistle: the man tackled goes down forward without leaping, his tac
   }
 });
 
+test("the tackle is a wrap: the tackler's arms go round the hips of the man he hit, his head beside them, and the man goes down the way he is hit", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { tackleEase, tacklePlan } = m.motion;
+  const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+  // The plan, on three hits. A runner going north at 8 yd/s:
+  const hitBy = (dx, dy, vx, vy, runner = { vx: 0, vy: 8, facing: Math.PI / 2 }) => {
+    const c = { id: "o_H", side: "O", x: 20, y: 40, ...runner };
+    const d = { id: "d_SS", side: "D", x: 20 + dx, y: 40 + dy, vx, vy, facing: Math.atan2(vy, vx) };
+    const state = { phase: "dead", result: { kind: "complete", by: d.id }, carrier: c.id, byId: { [c.id]: c, [d.id]: d }, qb: { id: "o_QB" } };
+    return tacklePlan(state, new Set([c.id, d.id]));
+  };
+  // caught from behind: he goes down forward, onto his front;
+  const behind = hitBy(0, -0.8, 0, 9);
+  assert.ok(off(behind.way, Math.PI / 2) < 0.05 && !behind.back);
+  // met head on: he is stopped and put on his back, the way he was hit;
+  const head = hitBy(0, 0.8, 0, -7);
+  assert.ok(off(head.way, -Math.PI / 2) < 0.05 && head.back);
+  // hit from his left: forward and across, onto his front, and the tackler
+  // ends on the side of his legs he came from (his own left, turned the
+  // way the man fell).
+  const left = hitBy(-0.8, 0, 7, 0);
+  assert.ok(left.way > 0.3 && left.way < 1.3 && !left.back, `he goes down toward ${left.way.toFixed(2)}`);
+  assert.equal(left.side, -1);
+  assert.equal(hitBy(0.8, 0, -7, 0).side, 1);
+  // A man standing goes the way he is hit, whichever way that is.
+  for (const a of [0, 1, 2, 3, 4, 5]) {
+    const p = hitBy(-Math.cos(a) * 0.8, -Math.sin(a) * 0.8, Math.cos(a) * 6, Math.sin(a) * 6, { vx: 0, vy: 0, facing: Math.PI / 2 });
+    assert.ok(off(p.way, a) < 0.01 && off(p.from, a) < 0.01);
+    assert.equal(p.back, off(a, Math.PI / 2) > 1.75);
+  }
+  // Never back through the man who hit him, however he was running.
+  for (let a = 0; a < 6.3; a += 0.3) for (let b = 0; b < 6.3; b += 0.3) {
+    const p = hitBy(-Math.cos(a) * 0.8, -Math.sin(a) * 0.8, Math.cos(a) * 5, Math.sin(a) * 5, { vx: Math.cos(b) * 8, vy: Math.sin(b) * 8, facing: b });
+    assert.ok(off(p.way, p.from) < Math.PI / 2 + 1e-6, `hit from ${a.toFixed(1)}, running ${b.toFixed(1)}: down toward ${p.way.toFixed(2)}`);
+  }
+  // Nobody to wrap, no plan: out of bounds, or one man down alone.
+  const lone = { phase: "dead", result: { kind: "complete" }, carrier: "o_H", byId: { o_H: { id: "o_H", side: "O", x: 1, y: 1 } }, qb: {} };
+  assert.equal(tacklePlan(lone, new Set(["o_H"])), null);
+
+  // And drawn, through whole plays that end in a tackle or a sack.
+  const plays = [
+    ["gunTrips", "spacing", "cover3", 1.5],
+    ["gunTrips", "stick", "cover2", 1.5],
+    ["gunTrips", "bubbleScreen", "cover3", 0.6],
+    ["gunTrey", "flood", "cover3", 1.6],
+    ["gunTrey", "shovel", "cover1", 0.5],
+    ["gunTrips", "stick", "cover1", 99],
+    ["gunTrips", "smash", "cover1", 1.8],
+    ["iPro", "yankee", "cover3", 99],
+  ];
+  const near = (p, a, b) => {
+    const v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const w = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    const t = Math.max(0, Math.min(1, (v[0] * w[0] + v[1] * w[1] + v[2] * w[2]) / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] || 1)));
+    return Math.hypot(w[0] - v[0] * t, w[1] - v[1] * t, w[2] - v[2] * t);
+  };
+  const seen = { tackles: 0, back: 0, front: 0, sacks: 0 };
+  for (let n = 0; n < 32; n++) {
+    const [formation, concept, coverage, at] = plays[n % plays.length];
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 1 + n, los: 35, formation, concept, kill: "stick", coverage, auto: true });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    let now = 0;
+    const frame = (ctx) => {
+      const lunged = tackleEase(state, ctx.fallers || null, ctx.deadFor || 0);
+      const out = new Map();
+      for (const p of [...state.offense, ...state.defense]) {
+        const pose = motion.pose(p, ctx, now);
+        const [dx, dy] = lunged && lunged.id === p.id ? [lunged.dx, lunged.dy] : [0, 0];
+        out.set(p.id, { J: captured.joints({ p, pose, x: p.x + dx, y: p.y + dy }, ctx, now, 1), pose });
+      }
+      now += 1 / 60;
+      return out;
+    };
+    frame({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    let thrown = false;
+    for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+      m.engine.step(state);
+      frame({ state, snap: false });
+    }
+    const r = state.result;
+    const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+    if (!c || r.oob || !r.by || !["sack", "complete", "scramble", "run"].includes(r.kind) || c.y >= 100) continue;
+    const fallers = new Set([c.id, r.by]);
+    const plan = tacklePlan(state, fallers);
+    assert.ok(plan && plan.carrier === c.id && plan.tackler === r.by);
+    const d = state.byId[r.by];
+    const was = Math.hypot(d.vx, d.vy);
+    const what = `play ${n} (${concept}, ${r.kind})`;
+    let prev = null;
+    let first = null;
+    let last = null;
+    for (let i = 1; i <= 90; i++) {
+      const f = frame({ state, snap: false, fallers, deadFor: i / 60 });
+      const C = f.get(c.id).J;
+      const D = f.get(d.id).J;
+      first = first || { C, D };
+      last = { C, D, pose: f.get(c.id).pose };
+      if (prev) {
+        // Nothing snaps: the man hit at a falling man's speed, the tackler
+        // no more than eight yards a second faster than he was running.
+        for (const part of ["pelvis", "chest", "head"]) {
+          assert.ok(dist(prev.C[part], C[part]) < 0.16 * C.k, `${what}: the man hit's ${part} moves ${dist(prev.C[part], C[part]).toFixed(2)} yd in frame ${i}`);
+          assert.ok(dist(prev.D[part], D[part]) < ((was + 8) / 60) * D.k, `${what}: the tackler's ${part} moves ${dist(prev.D[part], D[part]).toFixed(2)} yd in frame ${i}, and he was going ${was.toFixed(1)} yd/s`);
+        }
+      }
+      // Neither man's hips rise on the way down.
+      assert.ok(C.pelvis[2] < first.C.pelvis[2] + 0.08 * C.k && D.pelvis[2] < first.D.pelvis[2] + 0.08 * D.k, `${what}: hips rise in frame ${i}`);
+      if (i > 24) {
+        // Wrapped: his hands are put a fifth of a yard from the middle of
+        // the man's hips, at the top of his thighs. Both are within an
+        // arm's bend of there, one of them on him; and his head is beside
+        // the man, not through his trunk or his thighs.
+        const top = Math.max(0.09 * C.k, C.pelvis[2] - 0.1 * C.k);
+        const hands = D.arms.map((A) => Math.hypot(A.hand[0] - C.pelvis[0], A.hand[1] - C.pelvis[1], A.hand[2] - top));
+        assert.ok(Math.max(...hands) < 0.62 * D.k && Math.min(...hands) < 0.42 * D.k, `${what}: in frame ${i} his hands are ${hands.map((h) => h.toFixed(2)).join(" and ")} yd from the man's hips`);
+        const clear = Math.min(near(D.head, C.pelvis, C.chest), ...C.legs.map((L) => near(D.head, L.hip, L.knee)));
+        assert.ok(clear > 0.08 * D.k, `${what}: in frame ${i} his head is ${clear.toFixed(2)} yd from the middle of the man`);
+      }
+      prev = { C, D };
+    }
+    // Both down, the tackler's chest at the man's hips.
+    assert.ok(last.C.pelvis[2] < 0.4 * last.C.k && last.D.pelvis[2] < 0.4 * last.D.k);
+    assert.ok(Math.hypot(last.D.chest[0] - last.C.pelvis[0], last.D.chest[1] - last.C.pelvis[1]) < 0.6, `${what}: his chest ends ${Math.hypot(last.D.chest[0] - last.C.pelvis[0], last.D.chest[1] - last.C.pelvis[1]).toFixed(2)} yd from the man's hips`);
+    // The man lies the way he went down, his head that way from his hips:
+    // on his back if that was behind him, on his front if it was ahead.
+    const lies = Math.atan2(last.C.head[1] - last.C.pelvis[1], last.C.head[0] - last.C.pelvis[0]);
+    assert.ok(off(lies, plan.way) < 0.4, `${what}: he lies ${off(lies, plan.way).toFixed(2)} rad off the way he went down`);
+    assert.ok(off(plan.way, plan.from) < Math.PI / 2 + 1e-6);
+    assert.equal(last.pose.back, plan.back);
+    assert.ok(plan.back ? last.C.headFwd[2] > 0.4 : last.C.headFwd[2] < 0.1, `${what}: ${plan.back ? "on his back" : "on his front"}, his face points ${last.C.headFwd[2].toFixed(2)} up`);
+    seen.tackles++;
+    seen[plan.back ? "back" : "front"]++;
+    if (r.kind === "sack") seen.sacks++;
+  }
+  assert.ok(seen.tackles >= 14 && seen.back >= 4 && seen.front >= 4 && seen.sacks >= 3, JSON.stringify(seen));
+});
+
 test("after the whistle nobody is left in mid-stride, and a man run out of bounds runs out on his own legs", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
@@ -693,9 +835,10 @@ test("a defender on the move has his hips square to the way he goes and his head
         const way = off(Math.atan2(p.vy, p.vx), pose.face);
         const slant = Math.min(way, Math.abs(way - Math.PI / 2), Math.PI - way);
         if (slant < 0.45) seen.square++;
-        // Never backward or sideways faster than legs go that way, for
-        // longer than it takes him to turn and run (a quarter of a second).
-        late.set(p.id, way > 0.8 && sp > 5.4 ? (late.get(p.id) || 0) + 1 : 0);
+        // Never sideways or backward faster than legs go that way (the
+        // pedal no faster than it keeps its height), for longer than it
+        // takes him to turn and run (a quarter of a second).
+        late.set(p.id, (way > 0.8 && sp > 4.9) || (way > 2.4 && sp > 3.9) ? (late.get(p.id) || 0) + 1 : 0);
         assert.ok(late.get(p.id) <= 15, `${coverage} at ${state.t.toFixed(2)} s: ${p.id} has gone ${sp.toFixed(1)} yd/s ${(way * 57.3).toFixed(0)} degrees off the way his hips face for ${late.get(p.id)} frames`);
         // Where the simulation has him looking is where his face is turned,
         // as far round as a neck goes.
@@ -832,18 +975,28 @@ test("before the snap a set defender shifts his weight and a lineman in his stan
   for (const id of kinds("three")) assert.ok(moved.get(id) < 0.02, `${id}, a hand on the ground, moves ${moved.get(id).toFixed(3)} yd`);
   for (const id of [...kinds("lb"), ...kinds("db")]) assert.ok(moved.get(id) > 0.02 && moved.get(id) < 0.3, `${id}, set on two feet, moves ${moved.get(id).toFixed(3)} yd`);
 
-  // Through a play: the defenders going backward at speed are in a crouch
-  // (hips well under standing height), on legs the right length.
+  // Through a play: the defenders backpedalling are in a crouch (hips well
+  // under standing height), on legs the right length, and never in a lunge
+  // (stepped longer to go faster than 3.5 yards a second the recorded pedal
+  // sank to 0.7 of standing height). Faster than that they have turned to
+  // run, and stand up into it.
   const hips = [];
+  const ran = [];
+  let lowest = 9;
   play(m, lib, (p, pose, J, st) => {
     if (p.side !== "D" || st.phase !== "live" || pose.kind === "down") return;
     const sp = Math.hypot(p.vx || 0, p.vy || 0);
     const f = pose.face ?? p.facing;
-    if (sp > 2.5 && (p.vx * Math.cos(f) + p.vy * Math.sin(f)) / sp < -0.6) hips.push(J.pelvis[2] / J.k);
+    const ahead = sp > 0.3 ? (p.vx * Math.cos(f) + p.vy * Math.sin(f)) / sp : 0;
+    if (sp > 1.2 && sp < 3.2 && ahead < -0.85) hips.push(J.pelvis[2] / J.k);
+    if (sp > 1.2 && ahead < -0.85) lowest = Math.min(lowest, J.pelvis[2] / J.k);
+    if (sp > 5 && ahead > 0.9) ran.push(J.pelvis[2] / J.k);
   });
-  assert.ok(hips.length > 30, `only ${hips.length} frames of a defender backing up`);
-  const mean = hips.reduce((a, b) => a + b, 0) / hips.length;
-  assert.ok(mean < 0.86, `backing up, a defender's hips ride ${mean.toFixed(2)} of a standing man's`);
+  assert.ok(hips.length > 20 && ran.length > 100, `${hips.length} frames of a defender backing up, ${ran.length} running`);
+  const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+  assert.ok(mean(hips) < 0.9, `backing up, a defender's hips ride ${mean(hips).toFixed(2)} of a standing man's`);
+  assert.ok(mean(ran) > mean(hips) + 0.08, `running, his hips ride ${mean(ran).toFixed(2)}, and ${mean(hips).toFixed(2)} backing up`);
+  assert.ok(lowest > 0.74, `backing up, a defender's hips sink to ${lowest.toFixed(2)} of a standing man's`);
 });
 
 test("from his own helmet the quarterback carries the ball where he can see it, and his fingers close on it", async () => {
