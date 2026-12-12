@@ -11,6 +11,11 @@ import { conceptBeats as conceptFits, beatsText } from "../../qb/js/sim/defense.
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 
+// The engine's picture of a throw (readSnapshot `open`): 0.7 when the first defender gets to the catch point
+// with the ball; under 0.4 he is there two tenths of a second ahead of it.
+const OPEN = 0.7;
+const COVERED = 0.4;
+
 // How often a call "wins" from this down and distance, for grading on a curve.
 const PAR = { "1st": 0.46, "2S": 0.6, "2M": 0.46, "2L": 0.3, "3S": 0.58, "3M": 0.42, "3L": 0.24, "4S": 0.56, "4L": 0.22 };
 
@@ -113,11 +118,11 @@ function qbReason(play, result) {
     const mine = ti.readSnapshot.find((x) => x.id === th.id);
     const top = ti.readSnapshot.filter((x) => x.readNum && x.id !== th.id && (!mine || x.depth >= mine.depth - 1)).reduce((m, x) => (x.open > m.open ? x : m), { open: 0 });
     // Someone at least as far downfield, not just the checkdown.
-    if (top.id && mine && top.open - mine.open > 0.4 && top.open > 0.7 && top.depth >= mine.depth - 1) missed = top;
+    if (top.id && mine && top.open - mine.open > 0.4 && top.open > OPEN && top.depth >= mine.depth - 1) missed = top;
   }
   const done = result.kind === "complete";
   if (result.kind === "int") {
-    if (th.real < 0.35) return ["bad", `The quarterback forced it to ${who} into coverage${missed ? `; ${missed.label} was open` : ""}.`];
+    if (th.real < COVERED) return ["bad", `The quarterback forced it to ${who} into coverage${missed ? `; ${missed.label} was open` : ""}.`];
     return ["bad", `He threw the ${route} to ${who} and a defender jumped it.`];
   }
   switch (th.why) {
@@ -139,8 +144,10 @@ function qbReason(play, result) {
       return ["info", `Late in the down he came back to ${who}.`];
     default:
       if (missed) return ["bad", `He threw the ${route} to ${who}, read ${n}; ${missed.label} was more open.`];
-      if (!done && th.deep && th.real >= 0.6) return ["info", `The deep ${route} to ${who} was open and the throw missed him: the long ball is his hardest throw.`];
-      if (!done && th.real >= 0.6) return ["info", `The ${route} to ${who} was there; ${result.why === "dropped" ? "he dropped it" : result.why === "overthrown" ? "the throw sailed" : result.why === "off target" ? "the throw came down a yard off him" : "the throw missed"}.`];
+      if (!done && th.deep && th.real >= OPEN) return ["info", `The deep ${route} to ${who} was open and the throw missed him: the long ball is his hardest throw.`];
+      if (!done && th.real >= OPEN) return ["info", `The ${route} to ${who} was there; ${result.why === "dropped" ? "he dropped it" : result.why === "overthrown" ? "the throw sailed" : result.why === "off target" ? "the throw came down a yard off him" : "the throw missed"}.`];
+      // (The slant as a read: he waited for the receiver to clear the man in its lane.)
+      if (done && ai.log.some((e) => e.kind === "beat" && e.id === th.id)) return ["good", `He waited a beat for ${who} to clear the defender inside him, then hit the ${route}, ${ti ? `${ti.t.toFixed(1)} seconds after the snap` : "on time"}.`];
       return [done ? "good" : "info", `The quarterback hit read ${n || 1}, the ${route} to ${who}, ${ti ? `${ti.t.toFixed(1)} seconds after the snap` : "on time"}.`];
   }
 }
