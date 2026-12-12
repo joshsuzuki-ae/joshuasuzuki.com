@@ -288,17 +288,26 @@ function playGrade(state, checks, ctx) {
     case "sack":
       return sackGrade(state, checks, ctx);
     case "scramble": {
-      if (ctx.offSchedule && !leftUnderPressure(state)) return out(-0.5, "Left a clean pocket with the play still on.");
-      if (r.td && r.yards >= 10) return out(1, "Made a play with his legs: a touchdown run.");
-      if (r.yards >= state.togo) return out(0.5, "Made a play with his legs: the first down.");
-      return out(0, "A scramble: the expected play.");
+      const left = ctx.offSchedule && !leftUnderPressure(state);
+      const gain = r.td && r.yards >= 10 ? 1 : r.yards >= state.togo ? 0.5 : 0;
+      const what = gain >= 1 ? "Made a play with his legs: a touchdown run." : gain ? "Made a play with his legs: the first down." : "A scramble: the expected play.";
+      if (passedUp(state, ctx.an)) return afterTheAnswer(state, ctx, out, gain, what);
+      if (left) return capped(state, ctx, out, gain - 0.5, `Left a clean pocket with the play still on.${gain ? ` ${what}` : ""}`);
+      return capped(state, ctx, out, gain, what);
     }
     case "away": {
       const answer = ctx.an && ctx.an.reads[0];
+      if (passedUp(state, ctx.an)) return afterTheAnswer(state, ctx, out, 0, "Then threw it away.");
       if (ti.pressure === "clean" && answer && answer.value >= 0.25) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
       return out(0, "Threw it away under pressure: the expected play.");
     }
     default:
+      if (ctx.offSchedule && ctx.an && ctx.an.reads.length) {
+        // On the move: what the throw is worth as an unkeyed throw, then the hold and the cap.
+        const t = unkeyedThrow(state, checks, ctx, out, out);
+        if (passedUp(state, ctx.an)) return afterTheAnswer(state, ctx, out, t.value, t.why);
+        return capped(state, ctx, out, t.value, t.why);
+      }
       return throwGrade(state, checks, ctx, out, lift);
   }
 }
@@ -418,11 +427,15 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
   const room = windowAt(state, ci);
   const pressured = ti.pressure !== "clean" || !!ti.hit;
   let v = 0;
-  let why = air >= 5 ? `${Math.round(air)} yards in the air, on time.` : "On time and on the money.";
-  if (air >= VERY_DEEP && room >= OPEN_DEEP) [v, why] = [1.5, `A dime: ${Math.round(air)} yards in the air, on time and on the money.`];
-  else if (air >= DEEP && room >= OPEN_DEEP) [v, why] = [1, `A dime: ${Math.round(air)} yards in the air, on time and on the money.`];
-  else if ((air >= state.togo || goal) && air >= 5) [v, why] = [0.5, `Through the sticks in the air: ${Math.round(air)} yards, on time and on the money.`];
-  else why = air >= 5 ? `${Math.round(air)} yards in the air, on time: the expected play.` : "Underneath, on time: the expected play.";
+  // Out of the pocket there's no beat to be on time to; "on the money" only
+  // for a ball he could catch.
+  const when = ctx.offSchedule ? "on the move" : "on time";
+  const how = r.kind === "complete" || r.why === "dropped" ? `${when} and on the money` : when;
+  let why = air >= 5 ? `${Math.round(air)} yards in the air, ${when}.` : `Underneath, ${how}.`;
+  if (air >= VERY_DEEP && room >= OPEN_DEEP) [v, why] = [1.5, `A dime: ${Math.round(air)} yards in the air, ${how}.`];
+  else if (air >= DEEP && room >= OPEN_DEEP) [v, why] = [1, `A dime: ${Math.round(air)} yards in the air, ${how}.`];
+  else if ((air >= state.togo || goal) && air >= 5) [v, why] = [0.5, `Through the sticks in the air: ${Math.round(air)} yards, ${how}.`];
+  else why = air >= 5 ? `${Math.round(air)} yards in the air, ${when}: the expected play.` : `Underneath, ${when}: the expected play.`;
   if (air >= TIGHT_AIR && ((room <= TIGHT && room >= OPEN_DEEP) || pressured)) {
     v += 0.5;
     why = `${why.replace(/:? the expected play\.$/, ".")} ${room <= TIGHT && room >= OPEN_DEEP ? `Into a ${room.toFixed(1)}-yard window.` : "With the rush on him."}`;
@@ -439,8 +452,39 @@ function windowAt(state, ci) {
   return ci && ci.sep !== undefined ? ci.sep : 9;
 }
 
-// A sack is his when he held the ball past the answer, left a free rusher
-// unanswered, or missed the call that would have blocked him. A strip of a
+// On a keyed snap nothing he does after passing up the answer out-grades it.
+// He passed it up when he left the pocket, threw it or threw it away more
+// than HELD_PAST past the answer's window, with the answer there.
+const HELD_PAST = 0.5;
+
+function passedUp(state, an) {
+  const a = an && an.reads[0];
+  if (!a || a.value < 0.25) return false;
+  const ti = state.throwInfo;
+  const t = state.scramble ? state.scramble.t0 : ti ? (ti.commandT ?? ti.t) : null;
+  return t !== null && t > a.idealT + state.knobs.rhythmWidth + HELD_PAST;
+}
+
+// Held past the answer: -0.5, and what he made of it after (gain: the play
+// grade it earns on its own) on top, capped at the answer's worth.
+function afterTheAnswer(state, ctx, out, gain, what) {
+  const a = ctx.an.reads[0];
+  const held = `Held it: ${state.byId[a.id].label} was the answer at ${a.idealT.toFixed(2)} s.`;
+  return capped(state, ctx, out, gain - 0.5, `${held} ${what}`);
+}
+
+// Off schedule on a keyed snap: never more than the answer was worth.
+function capped(state, ctx, out, v, why) {
+  const a = ctx.an && ctx.an.reads[0];
+  if (!a) return out(v, why);
+  const worth = readWorth(state, a).value;
+  if (v > worth) return out(worth, `${why.replace(/\.$/, "")}, but worth no more than the answer's ${signed(worth)}.`);
+  return out(v, why);
+}
+
+// A sack is his when he held the ball past the answer, missed the call that
+// would have blocked the rusher (said first: it's what the key asked for), or
+// left a free rusher unanswered. A strip of a
 // ball he held too long is a danger play; the rest are 0.
 function sackGrade(state, checks, ctx) {
   const r = state.result;
@@ -454,8 +498,9 @@ function sackGrade(state, checks, ctx) {
     if (r.fumble) return out(-1.5, `${why} And the ball came out. A danger play.`);
     return out(heldPast ? -1 : -0.5, why);
   }
-  if (state.hotFree && !state.throwInfo && !queued) return out(-0.5, "A rusher came free and the hot throw was there.");
-  if (checks.presnap < 0) return out(-0.5, "The call at the line would have picked him up.");
+  const hot = state.hotFree && !state.throwInfo && !queued;
+  if (checks.presnap < 0) return out(-0.5, `The call at the line would have picked him up.${hot ? " The hot throw was there too." : ""}`);
+  if (hot) return out(-0.5, "A rusher came free and the hot throw was there.");
   return out(0, "Not his: the ball was coming out on time.");
 }
 

@@ -2234,7 +2234,8 @@ test("scramble: tuck it and run, and slide", async () => {
     assert.equal(g.label, "Scramble");
     // Graded on whether he had to leave: a clean pocket left is a minus play.
     assert.equal(/Left a clean pocket/.test(g.why), g.notes.some((n) => /You left a clean pocket/.test(n)), g.why);
-    if (/Left a clean pocket/.test(g.why)) assert.equal(g.play, -0.5);
+    // (A first down with his legs can win it back, to 0.)
+    if (/Left a clean pocket/.test(g.why)) assert.ok(g.play === -0.5 || (g.play === 0 && /first down|touchdown/.test(g.why)), g.why);
     else assert.ok(g.play >= 0, g.why);
   }
   assert.ok(runs >= 5, `${runs} of 8 runs got past the line`);
@@ -3299,6 +3300,52 @@ test("max protect: with everyone in and two routes out, the coverage helps on th
     }
   }
   assert.ok(!caught || yac / caught < 12, `the deep cross at 3.4 s against Cover 3: ${(yac / Math.max(1, caught)).toFixed(1)} after the catch on ${caught} catches`);
+});
+
+test("play grades: holding past the answer and then running or throwing on the move is -0.5 plus what he makes of it, never more than the answer was worth", async () => {
+  const m = await load();
+  const { command, step, readyToSnap, readSnapshot, autoThrowType } = m.engine;
+  const OPT = { protectionCalls: true, scramble: true, fullCall: true };
+  let n = 0;
+  for (const [book, dateKey] of [["mcvay", "2026-12-08"], ["shanahan", "2026-12-09"], ["mccarthy", "2026-12-10"]]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book", snapOptions: OPT });
+    for (const sc of game.scenarios) {
+      const setup = m.game.snapSetup(game, sc);
+      const s0 = m.engine.createSnap(setup);
+      if (s0.drop.option || s0.drop.run || s0.drop.rpo || s0.drop.fake || s0.drop.boot) continue;
+      const an = m.oracle.analyzeSnap(setup, { variants: 6 });
+      if (!an || !an.bestId || an.calls || an.reads[0].value < 0.25) continue;
+      const past = an.reads[0].idealT + m.knobs.KNOBS.rhythmWidth + 0.5;
+      for (const then of ["run", "throw"]) {
+        const s = m.engine.createSnap(setup);
+        s.analysis = an;
+        command(s, { type: "set" });
+        for (let i = 0; i < 2000 && s.phase === "presnap"; i++) {
+          if (s.playClock < 18 && readyToSnap(s)) command(s, { type: "hut" });
+          step(s);
+        }
+        let left = 0;
+        let done = false;
+        for (let i = 0; i < 2400 && s.phase !== "dead"; i++) {
+          if (!left && s.phase === "live" && s.qbSet && s.t > past + 0.1 && command(s, { type: "escape", dir: 1 })) left = s.t;
+          if (left && !done && then === "run" && s.t > left + 0.6) done = !!command(s, { type: "run" });
+          if (left && !done && then === "throw" && s.t > left + 0.9 && s.phase === "live") {
+            const o = readSnapshot(s).sort((a, b) => b.open - a.open)[0];
+            done = !!(o && command(s, { type: "throw", id: o.id, throwType: autoThrowType(s, s.byId[o.id]) }));
+          }
+          if (s.qbRunner && s.qb.y > s.los + 6) command(s, { type: "slide" });
+          step(s);
+        }
+        if (!left || s.result.kind === "sack") continue;
+        n++;
+        const g = m.grading.gradeSnap(s);
+        assert.ok(/^Held it: /.test(g.why), `${book} ${sc.concept} ${then}: ${g.why}`);
+        assert.ok(g.play <= g.answerWorth, `${sc.concept} ${then}: ${g.play} over the answer's ${g.answerWorth}: ${g.why}`);
+        if (then === "run") assert.equal(g.play, Math.min(g.answerWorth, -0.5 + (s.result.td && s.result.yards >= 10 ? 1 : s.result.yards >= s.togo ? 0.5 : 0)), g.why);
+      }
+    }
+  }
+  assert.ok(n >= 6, `${n} held-past snaps played`);
 });
 
 test("the day's grade: 70 for a day of expected plays, 90s only with plays above it, and a danger play keeps it out of the 90s", async () => {
