@@ -3403,7 +3403,17 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       s.result = { kind: "incomplete", why: "dropped", yards: 0, t: s.result.t };
       const covered = m.grading.gradeSnap(s);
       assert.equal(covered.play, -0.5, `${where}: thrown early into coverage with a man open: ${covered.why}`);
-      assert.ok(covered.why.includes(`${s.byId[other.id].label} was the open man then`) && !/better read/i.test(covered.why), covered.why);
+      const openMan = `${s.byId[other.id].label} was the open man then`;
+      assert.ok(covered.why.endsWith(`. ${openMan}.`) && !/better read/i.test(covered.why), covered.why);
+      // His own miss on top of it is said of the throw, in a sentence of its own, not of the open man.
+      s.result = { kind: "int", yards: 0, t: s.result.t };
+      const one = m.grading.gradeSnap(s);
+      assert.ok(one.why.endsWith(`. ${openMan}: picked. A danger play.`), one.why);
+      s.ball.error = { ...(s.ball.error || {}), parts: [{ label: "feet not set" }] };
+      s.catchInfo = { ...(s.catchInfo || {}), kind: "int" };
+      const missed = m.grading.gradeSnap(s);
+      assert.equal(missed.checks.accuracy, "miss");
+      assert.ok(missed.why.endsWith(`. ${openMan}. The throw was off the mark: picked. A danger play.`), missed.why);
     }
 
     // An earlier beat the key found unsound: -0.5 within a beat of it, and never better before that; then the step; then the worth.
@@ -3416,6 +3426,8 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       assert.ok(before.test(g.why) && !/a beat early/i.test(g.why), `the card says before his window, not a beat early: ${g.why}`);
       assert.equal(Number(g.why.match(before)[1]), Number((a.idealT - w).toFixed(2)), "his window starts where the throw is sound");
       assert.equal(g.release, "Right man, before his window.");
+      assert.ok(!/wait the hitch/i.test(g.why), `this far ahead the card says where the throw is: ${g.why}`);
+      if (g.play === -0.5 && /first beat/.test(g.why)) assert.ok(g.why.endsWith(`Even his first beat was too early: the throw is on the hitch, at ${a.idealT.toFixed(2)} s.`), g.why);
       ladder.push(Math.max(g.play, -0.5));
     }
     {
@@ -3506,6 +3518,14 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       s.ball.windDrift = 2.3;
       const windy = m.grading.gradeSnap(s).notes.filter((n) => /wind/i.test(n));
       assert.deepEqual(windy, ["The wind moved it 2.3 yards."]);
+      // Nor does any note on how a ball came down tell him where to put it or what kind to throw.
+      for (const why of ["broken up", "dropped", "off target", "contested", "tipped", "batted at the line", "out of bounds", "overthrown", "uncatchable"]) {
+        s.result = { kind: "incomplete", why, yards: 0, t: at };
+        for (const n of m.grading.gradeSnap(s).notes) assert.ok(!/put it|lead him|with touch|throw over|lower ball|aim |more separation|away from (him|it)/i.test(n), `${why}: ${n}`);
+      }
+      s.result = { kind: "int", yards: 0, t: at };
+      s.catchInfo = { ...(s.catchInfo || {}), kind: "int", def: s.defense[0] };
+      for (const n of m.grading.gradeSnap(s).notes) assert.ok(!/put it|not away from|aim /i.test(n), n);
     }
 
     // One ladder for every studied read: a sound read at the same beats grades what the answer does there.
@@ -3514,18 +3534,20 @@ test("play grades: the ladder in press time. Before anything the key studied a t
     assert.equal(soundWorth.play, worth, `${where}: the sound read at its moment: ${soundWorth.why}`);
     assert.ok(/^A sound read/.test(soundWorth.why), soundWorth.why);
     for (const [gap, share, int, d, play, words] of [
-      [-0.42, 0.1, 0, -0.42, -0.5, /^Early: he hadn't cleared /],
-      [-0.42, 0.9, 0.45, -0.42, -1, /^Early: 45% of throws on that beat are picked/],
+      [-0.42, 0.1, 0, -0.42, -0.5, /^Early to \S+: he hadn't cleared /],
+      [-0.42, 0.9, 0.45, -0.42, -1, /^Early to \S+: 45% of throws on that beat are picked/],
       [-0.42, 0.1, 0, -0.38, 0, /^A sound read, between the beats/],
       [-0.42, 0.1, 0, -0.14, worth, /^A sound read/],
       [-0.42, 0.9, 0, -0.42, worth, /^A beat early, and it was there too\. A sound read/],
-      [0.42, 0.1, 0, 0.42, -0.5, /^Late: by then /],
-      [0.42, 0.9, 0.65, 0.42, -1.5, /^Late: 65% of throws on that beat are picked/],
+      [0.42, 0.1, 0, 0.42, -0.5, /^Late to \S+: by then /],
+      [0.42, 0.9, 0.65, 0.42, -1.5, /^Late to \S+: 65% of throws on that beat are picked/],
       [0.42, 0.9, 0, 0.42, worth, /^A hitch late, and it was there too\. A sound read/],
     ]) {
       const g = grade(keyWithSound(an, gap, share, int), b.idealT + d, b.id);
       assert.equal(g.play, play, `${where}: the sound read ${d} from its moment with a beat at ${gap} worth ${share}, picked ${int}: ${g.play} ${g.why}`);
       assert.ok(words.test(g.why), g.why);
+      // Beside a tape that names the answer, a minus on another man names him.
+      if (play < 0) assert.ok(g.why.includes(` to ${pressRead(m, game, sc, an, b.id, b.idealT).byId[b.id].label}: `), g.why);
       // The same throw doesn't grade better because another man was the answer.
       const asAnswer = grade(keyWith(an, gap, share, int), a.idealT + d);
       assert.equal(g.play, asAnswer.play, `${where}: the answer at the same beat grades ${asAnswer.play}`);
@@ -3533,7 +3555,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
     for (const [key, cap] of [[keyWithSound(an, null), 0], [keyWithSound(an, -0.42, 0.1), -0.5], [keyWithSound(an, -0.42, 0.9, 0.45), -1]]) {
       const g = grade(key, b.idealT - 1.3, b.id);
       assert.equal(g.checks.verdict, "early");
-      assert.ok(g.play <= cap && before.test(g.why) && !praise.test(g.why), `${where}: a sound read before anything the key studied is ${cap} at best: ${g.play} ${g.why}`);
+      assert.ok(g.play <= cap && /^Thrown to \S+ before his window, which starts at \d+\.\d\d s/.test(g.why) && !praise.test(g.why), `${where}: a sound read before anything the key studied is ${cap} at best: ${g.play} ${g.why}`);
     }
   }
 });

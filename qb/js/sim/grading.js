@@ -398,16 +398,18 @@ function playGrade(state, checks, ctx) {
 // not the catch: caught anyway, the grade stands and the note says he got
 // away with it.
 const ROLE_WORDS = { MIKE: "the Mike", WILL: "the Will", SAM: "the Sam", NB: "the nickel", DIME: "the dime", LCB: "the corner", RCB: "the corner", FS: "the safety", SS: "the safety" };
-function unsoundBeat(state, rd, way) {
+function unsoundBeat(state, rd, way, isAnswer) {
   const o = rd.other;
   const caught = state.result.kind === "complete";
   const g = beatMinus(o);
-  if (g <= -1) return [g, `${way === "early" ? "Early" : "Late"}: ${pct(o.int)} of throws on that beat are picked.${caught ? " He got away with it." : ""} A danger play.`];
+  // (Beside a tape that names the answer, a throw to another man names him.)
+  const head = `${way === "early" ? "Early" : "Late"}${isAnswer ? "" : ` to ${state.byId[rd.id].label}`}`;
+  if (g <= -1) return [g, `${head}: ${pct(o.int)} of throws on that beat are picked.${caught ? " He got away with it." : ""} A danger play.`];
   const snap = state.throwInfo && state.throwInfo.readSnapshot ? state.throwInfo.readSnapshot.find((x) => x.id === rd.id) : null;
   const d = snap && snap.contest ? state.defense.find((x) => x.id === snap.contest) : null;
   const who = d ? ROLE_WORDS[d.role] || "the defender" : "the coverage";
-  if (caught) return [g, way === "early" ? `Early: he hadn't cleared ${who} yet. He got away with it; wait the hitch.` : `Late: by then ${who} was closing on him. He got away with it; throw it on the beat.`];
-  return [g, way === "early" ? `Early: he hadn't cleared ${who}. Wait the hitch.` : `Late: by then ${who} had got to him. Throw it on the beat.`];
+  if (caught) return [g, way === "early" ? `${head}: he hadn't cleared ${who} yet. He got away with it; wait the hitch.` : `${head}: by then ${who} was closing on him. He got away with it; throw it on the beat.`];
+  return [g, way === "early" ? `${head}: he hadn't cleared ${who}. Wait the hitch.` : `${head}: by then ${who} had got to him. Throw it on the beat.`];
 }
 // At a sound other beat the read is worth what it is on its own.
 const beatWords = (v) => (v === "earlyBeatSound" ? "A beat early, and it was there too. " : v === "lateBeatSound" ? "A hitch late, and it was there too. " : "");
@@ -418,8 +420,8 @@ const beatWords = (v) => (v === "earlyBeatSound" ? "A beat early, and it was the
 // above 0, and never above what the key knows of that earliest beat: ahead
 // of an unsound beat it is that beat's minus at best, and a danger play when
 // it is picked or a defender got to it.
-function earlyThrow(state, checks, ctx, out, rd, need) {
-  const when = `Thrown before his window, which starts at ${windowStart(rd, state.knobs.rhythmWidth, need).toFixed(2)} s`;
+function earlyThrow(state, checks, ctx, out, rd, need, isAnswer) {
+  const when = `Thrown${isAnswer ? "" : ` to ${state.byId[rd.id].label}`} before his window, which starts at ${windowStart(rd, state.knobs.rhythmWidth, need).toFixed(2)} s`;
   // Who the field had open then, for a throw graded as a worse read.
   const snap = (state.throwInfo && state.throwInfo.readSnapshot) || [];
   const top = snap.reduce((m, x) => (x.open > m.open ? x : m), { open: 0 });
@@ -433,7 +435,8 @@ function earlyThrow(state, checks, ctx, out, rd, need) {
   const r = state.result;
   if (cap < 0 && r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped")) return out(Math.min(cap, -1), `${when}. Even his first beat was too early, and a defender got to it. A danger play.`);
   if (cap <= -1) return out(cap, `${when}. Even his first beat was too early: ${pct(before.int)} of throws there are picked. A danger play.`);
-  if (cap < 0) return out(cap, `${when}. Even his first beat was too early: wait the hitch.`);
+  // (This far ahead "wait the hitch" would land him on the unsound beat: say where the throw is.)
+  if (cap < 0) return out(cap, `${when}. Even his first beat was too early: the throw is on the hitch, at ${rd.idealT.toFixed(2)} s.`);
   return out(0, `${when}: the expected play.`);
 }
 
@@ -457,10 +460,10 @@ function throwGrade(state, checks, ctx, out, lift) {
   // was before anything the key studied, what the key knows at a beat it
   // found unsound, the step, then the read's worth.
   const credited = creditedRead(rd);
-  if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, SOUND_SHARE * answer.value);
+  if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, SOUND_SHARE * answer.value, isAnswer);
   let g;
   let why;
-  if (credited && (v === "earlyBeat" || v === "lateBeat")) [g, why] = unsoundBeat(state, rd, v === "earlyBeat" ? "early" : "late");
+  if (credited && (v === "earlyBeat" || v === "lateBeat")) [g, why] = unsoundBeat(state, rd, v === "earlyBeat" ? "early" : "late", isAnswer);
   else if (credited && v === "step") [g, why] = [0, isAnswer ? STEP_WHY : SOUND_STEP_WHY];
   else if (isAnswer) [g, why] = [top.value, `${beatWords(v)}${top.why}`];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
@@ -529,13 +532,17 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
   const ti = state.throwInfo;
   const late = checks.timing === "late" && checks.lateBy > LATE;
   const wrong = [];
+  // Who the field had open, when the card names him: a sentence of its own,
+  // so the faults listed after it are plainly the throw's.
+  let lead = "";
   let g = 0;
   if (checks.decision === "trap") {
     g -= 1;
     wrong.push("threw into the trap");
   } else if (checks.decision === "worse") {
     g -= 0.5;
-    wrong.push(ctx.optionRead === "wrong" ? "the wrong read" : ctx.openThen ? `${ctx.openThen} was the open man then` : "a better read was there");
+    if (ctx.optionRead !== "wrong" && ctx.openThen) lead = `${ctx.openThen} was the open man then`;
+    else wrong.push(ctx.optionRead === "wrong" ? "the wrong read" : "a better read was there");
   }
   if (late) {
     g -= 0.5;
@@ -549,13 +556,14 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
     g -= 0.5;
     wrong.push("missed the call at the line");
   }
-  const list = (xs) => xs.join(", ").replace(/^./, (c) => c.toUpperCase());
+  const said = (xs) => xs.join(", ").replace(/^./, (c) => c.toUpperCase());
+  const list = (xs) => (lead ? (wrong.length ? `${lead}. ${said(wrong.map((w) => (w === "off the mark" ? "the throw was off the mark" : w)))}` : lead) : said(xs));
   // A ball put where a defender can take it is a danger play however it ends.
   const ci = state.catchInfo;
   const intoDefender = r.kind === "int" || (!ctx.onTime && r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped") && (g < 0 || late));
   if (intoDefender && !ctx.onTime) {
     const v = Math.min(g - 0.5, -1);
-    return out(v, `${list(wrong.length ? wrong : ["into a defender"])}: ${r.kind === "int" ? "picked" : "a defender got to it"}. A danger play.`);
+    return out(v, `${list(wrong.length || lead ? wrong : ["into a defender"])}: ${r.kind === "int" ? "picked" : "a defender got to it"}. A danger play.`);
   }
   // Minor faults don't add up past -0.5 (the trap, or a throw more than
   // LATE_DANGER late, is a danger play).
@@ -928,7 +936,7 @@ function intNote(state) {
   const ti = state.throwInfo;
   if (ti && ti.stare > 0.8) return "Picked. You stared him down and the defender read your eyes all the way.";
   if (ti && ti.t - state.lastBeat > 0.5) return "Picked. Late throws give the defense time to close.";
-  if (ci && ci.def) return `Picked by the ${ci.def.label}. The ball went to his leverage, not away from it.`;
+  if (ci && ci.def) return `Picked by the ${ci.def.label}. The ball went to his leverage.`;
   return "Picked off in the throwing lane. Find the underneath defender before you let it go.";
 }
 
@@ -941,20 +949,23 @@ function sackNote(state) {
   return `Sacked at ${t.toFixed(2)} s.`;
 }
 
+// What happened to the ball, as a fact. He picks the man and the moment, not
+// where the ball is put or what kind of ball it is, so these give no advice
+// on placement, aim or touch (his eyes and his feet are his: those stay).
 function incNote(r) {
   // The right read on time, with a defender's hand on it (noPickOnRightRead).
   if (r.savedPick) return "Right read, on time: the defender got a hand on it. Nothing to change; that one's his.";
   switch (r.why) {
     case "broken up":
-      return "Broken up. The ball went to the defender's leverage; put it away from him.";
+      return "Broken up. The ball went to the defender's leverage.";
     case "dropped":
       return "Dropped. Catchable ball; nothing more you could do.";
     case "off target":
-      return "Off target: it came down a yard off him and he couldn't bring it in. Lead him to where he'll be, on time.";
+      return "Off target: it came down a yard off him and he couldn't bring it in.";
     case "contested":
-      return "Contested at the catch point and knocked loose. More separation, or put it where only he can get it.";
+      return "Contested at the catch point and knocked loose.";
     case "tipped":
-      return "Tipped in the lane by an underneath defender. Throw over him with touch or move him with your eyes.";
+      return "Tipped in the lane by an underneath defender. Move him with your eyes.";
     case "batted at the line":
       return "Batted at the line. Find a throwing lane: slide a step before you throw.";
     case "out of bounds":
