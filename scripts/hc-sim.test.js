@@ -217,6 +217,11 @@ function trial(m, call, { reps = 80, sit = SIT, force = null, back = null, again
   return { yards: t.yards / reps, sacks: t.sacks / reps, away: t.away / reps, ints: t.ints / reps, convert: t.convert / reps };
 }
 
+// The one call allowed over its band, and by how much. Dagger measures 13.3 against 12: its dig is thrown
+// at 2.8 s for 16 yards a throw, which is the engine's coverage late in the down, not the quarterback
+// (case 8 in the Project store's internal/hc1/engine-cases.md). Take it out when the late dig comes down.
+const OVER_BAND = { "mcvay:dagger": 2 };
+
 test("no call is a cheat code and none is a wasted call", async () => {
   const m = await modules();
   const seen = {};
@@ -230,9 +235,8 @@ test("no call is a cheat code and none is a wasted call", async () => {
       const shot = play.type === "pa" || play.type === "trick";
       const r = trial(m, call, { reps: shot ? 500 : play.type === "dropback" ? 150 : 80 });
       seen[`${book}:${play.id}`] = r.yards;
-      // The bands are 3 to 12 yards a call, 3 to 15 for a shot. A call may run up to 2 over its band: Dagger
-      // does (13.3), on a dig the engine leaves open at 17 yards late in the down.
-      assert.ok(r.yards >= 3 && r.yards <= (shot ? 15 : 12) + 2, `${book} ${play.name}: ${r.yards.toFixed(1)} yards a call`);
+      // The bands are 3 to 12 yards a call, 3 to 15 for a shot.
+      assert.ok(r.yards >= 3 && r.yards <= (shot ? 15 : 12) + (OVER_BAND[`${book}:${play.id}`] || 0), `${book} ${play.name}: ${r.yards.toFixed(1)} yards a call`);
     }
   }
   // The calls the first build got wrong.
@@ -415,6 +419,28 @@ test("play-action is only as good as the fake: a defense playing pass rushes thr
   // And it moves the chains less often, and gets him hit more.
   assert.ok(good.convert > bad.convert + 0.05, `first downs ${good.convert.toFixed(2)} vs ${bad.convert.toFixed(2)}`);
   assert.ok(good.sacks < bad.sacks - 0.04, `sacks ${good.sacks.toFixed(2)} vs ${bad.sacks.toFixed(2)}`);
+});
+
+test("the Flea Flicker is a run-down call, and the sheet's hint says so", async () => {
+  const m = await modules();
+  const D = m.defenseAi;
+  const flea = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "ucDoubles", dir: 1, play: "flea-flicker" });
+  assert.match(m.call.glossary(flea).play, /A call for a run down: about 8 yards a call when he is leaning run or isn't sure, about 3 when he is leaning pass/);
+  // The hint's two numbers are from whole games. Here, a coordinator fresh for each snap: on first and 10
+  // he isn't sure (a run read of 0.53), on third and 8 he is playing pass (0.10), and after three quick
+  // passes from this grouping he is too (0.24). It measures 9.5, 3.1 and 3.1 yards a call (a shot's yards swing by one or two over 300 snaps).
+  const cold = trial(m, flea, { reps: 300 });
+  const long = trial(m, flea, { reps: 300, sit: { ...SIT, down: 3, togo: 8 } });
+  const quick = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "gunTrips", dir: 1, play: "shift-slant-flat" });
+  const shown = (dc) => {
+    for (let i = 0; i < 3; i++) D.recordPlay(dc, SIT, quick, { personnel: "nickel", coverage: "cover3" }, { kind: "complete", yards: 6, success: true });
+    return D.callDefense(dc, SIT, flea, m.knobs.KNOBS);
+  };
+  const lean = shown(D.createCoordinator(m.rng.createRng(1)));
+  assert.ok(lean.pRun <= 0.35, `after three passes from this grouping he expects run ${lean.pRun.toFixed(2)}`);
+  const thrown = trial(m, flea, { reps: 300, force: shown });
+  assert.ok(cold.yards > long.yards + 3, `first and 10 ${cold.yards.toFixed(1)} vs third and 8 ${long.yards.toFixed(1)} yards a call`);
+  assert.ok(cold.yards > thrown.yards + 3, `first and 10 ${cold.yards.toFixed(1)} vs after three passes ${thrown.yards.toFixed(1)} yards a call`);
 });
 
 test("third and short: an underneath defender cuts the crosser, and the card says so", async () => {
