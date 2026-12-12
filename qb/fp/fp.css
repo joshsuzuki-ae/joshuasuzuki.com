@@ -73,12 +73,22 @@ body.fp {
   top: 58px;
 }
 
+/* The result is called in the stands, above the horizon: from his eyes the
+   men are always at the horizon, and what they do after the whistle is
+   under it. It starts below the bark. */
 .fp .banner {
   position: absolute;
   inset: 0;
   display: grid;
-  place-items: center;
+  place-items: start center;
+  padding-top: 148px;
   pointer-events: none;
+}
+
+/* (Held to the window's height too, so it ends above the horizon in a
+   short one.) */
+.fp .banner .big {
+  font-size: clamp(40px, min(8vw, 11vh), 88px);
 }
 
 /* With the card up, the banner is centred in the field the card leaves
@@ -89,6 +99,22 @@ body.fp {
 
 .fp .toast {
   top: 104px;
+}
+
+/* A window too short for both: the result goes under the score, smaller,
+   and the bark under it. */
+@media (max-height: 520px) {
+  .fp .banner {
+    padding-top: 92px;
+  }
+
+  .fp .banner .big {
+    font-size: clamp(26px, 9vh, 46px);
+  }
+
+  .fp .toast {
+    top: calc(92px + clamp(26px, 9vh, 46px) + 10px);
+  }
 }
 
 /* ------------------------------------------------------------ the eyes */
@@ -324,10 +350,9 @@ a.btn {
     max-height: 46vh;
   }
 
-  /* On a phone the card is across the bottom: the banner goes above it. */
+  /* On a phone the card is across the bottom: the banner is the full width. */
   .fp-stage:has(.fp-side:not([hidden])) .banner {
     right: 0;
-    bottom: 46vh;
   }
 }
 
