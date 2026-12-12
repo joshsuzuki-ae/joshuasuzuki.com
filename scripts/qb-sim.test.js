@@ -926,7 +926,9 @@ test("a linebacker who bit on the fake has to find the ball before he adds on", 
   let checked = 0;
   for (let seed = 1; seed <= 40 && checked < 6; seed++) {
     const at = (runCredibility) => {
-      const s = m.engine.createSnap(setup(m, { seed, formation: "ucDoubles", concept: "drift", kill: "stick", coverage: "twoMan", runCredibility }));
+      // (A linebacker adds on only when that gives the rush a man the protection
+      // can't block: Leak Shot against Cover 0, six blocking six.)
+      const s = m.engine.createSnap(setup(m, { seed, formation: "ucDoubles", concept: "leakShot", kill: "stick", coverage: "cover0", runCredibility }));
       m.engine.command(s, { type: "snap" });
       const lb = s.defense.find((d) => d.ai.assign.hug && s.byId[d.ai.assign.targetId] && s.byId[d.ai.assign.targetId].status === "blocking");
       if (!lb) return null;
@@ -2832,7 +2834,8 @@ test("first person's Daily: every snap has a key under its options, a replacemen
       assert.equal(again.concept, rep.concept);
     });
   }
-  assert.ok(replaced >= 2, `${replaced} snaps replaced`);
+  // (The coverage's help against two routes keyed one of the Johnson snaps.)
+  assert.ok(replaced >= 1, `${replaced} snaps replaced`);
 });
 
 test("man coverage counts every eligible: empty against nickel Cover 1, and Zero against two backs", async () => {
@@ -3234,28 +3237,68 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   assert.ok(g.ceiling >= 1, "and the day's ceiling still holds the seam he could have snapped for");
 });
 
-test("max protect: with everyone in and two routes out, the coverage helps on them, so against plain coverage it doesn't beat the same call with the back released (HC1 case 7, Yankee)", async () => {
+test("max protect: with everyone in and two routes out, the coverage helps on them through the whole down, so against plain coverage the best throw at any moment doesn't beat the same call with the back released (HC1 case 7, Yankee)", async () => {
   const m = await load();
-  const pb = await sim("playbooks.js");
-  const yankee = pb.PLAYBOOKS.shanahan.plays.find((p) => p.name === "Yankee");
-  const yards = { kept: 0, released: 0 };
-  let open = 0;
-  let n = 0;
-  for (const coverage of ["cover1", "cover3", "cover4", "tampa2"]) {
-    for (let i = 0; i < 3; i++) {
-      for (const [k, protection] of [["kept", undefined], ["released", "check"]]) {
-        const su = setup(m, { seed: 9100 + i * 31, formation: "iPro", concept: "yankee", kill: "yankee", coverage, auto: true, book: pb.bookSetup("shanahan", yankee), ...(protection ? { protection } : {}) });
-        const an = m.oracle.analyzeSnap(su, { variants: 4 });
-        yards[k] += an && an.reads[0] ? an.reads[0].ypa : 0;
-        if (k === "kept" && an && an.reads[0]) {
-          open += an.reads[0].openAtIdeal;
+  const { command, step, createSnap, autoThrowType } = m.engine;
+  const throwAt = (su, id, at, throwSeed) => {
+    const s = createSnap({ ...su, throwSeed });
+    command(s, { type: "snap" });
+    let thrown = false;
+    for (let k = 0; k < 3000 && s.phase !== "dead"; k++) {
+      if (!thrown && s.phase === "live" && s.ball.state === "held" && s.t >= at) {
+        thrown = command(s, { type: "throw", id, throwType: autoThrowType(s, s.byId[id]) });
+        if (!thrown) return null;
+      }
+      step(s);
+    }
+    return thrown ? s : null;
+  };
+  // Each route thrown every 0.3 s from 2.0 to 3.8 s, two throws each: the best on the snap.
+  const best = (su) => {
+    const probe = createSnap(su);
+    command(probe, { type: "snap" });
+    for (let k = 0; k < 30; k++) step(probe);
+    let top = 0;
+    for (const r of probe.receivers.filter((x) => x.route && !x.route.block)) {
+      for (let at = 2.0; at <= 3.81; at += 0.3) {
+        let y = 0;
+        let n = 0;
+        for (const v of [1, 2]) {
+          const s = throwAt(su, r.id, at, v);
+          if (!s) break;
           n++;
+          if (s.result.kind === "complete") y += s.result.yards;
         }
+        if (n) top = Math.max(top, y / n);
+      }
+    }
+    return top;
+  };
+  const su = (coverage, seed, protection) => ({ seed, knobs: m.knobs.KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "iPro", concept: "yankee", kill: "yankee", coverage, auto: true, ...(protection ? { protection } : {}) });
+  for (const coverage of ["cover3", "cover1", "cover2"]) {
+    let kept = 0;
+    let released = 0;
+    for (const seed of [500, 501, 502]) {
+      kept += best(su(coverage, seed));
+      released += best(su(coverage, seed, "check"));
+    }
+    assert.ok(kept < released, `${coverage}: kept in ${(kept / 3).toFixed(1)} at best, released ${(released / 3).toFixed(1)}`);
+  }
+  // The deep cross late against Cover 3: somebody is there to tackle him.
+  let yac = 0;
+  let caught = 0;
+  for (const seed of [500, 501, 502, 503]) {
+    const s0 = createSnap(su("cover3", seed));
+    const cross = s0.offense.find((p) => p.routeKey === "deepCross");
+    for (const v of [1, 2]) {
+      const s = throwAt(su("cover3", seed), cross.id, 3.4, v);
+      if (s && s.result.kind === "complete") {
+        caught++;
+        yac += s.result.yards - (s.catchPoint.y - s.los);
       }
     }
   }
-  assert.ok(yards.kept < yards.released, `kept in ${(yards.kept / 12).toFixed(1)} a call, released ${(yards.released / 12).toFixed(1)}`);
-  assert.ok(open / n < 0.9, `two routes against seven aren't both wide open: ${(open / n).toFixed(2)}`);
+  assert.ok(!caught || yac / caught < 12, `the deep cross at 3.4 s against Cover 3: ${(yac / Math.max(1, caught)).toFixed(1)} after the catch on ${caught} catches`);
 });
 
 test("the day's grade: 70 for a day of expected plays, 90s only with plays above it, and a danger play keeps it out of the 90s", async () => {

@@ -859,7 +859,7 @@ test("run out of bounds: he is drawn going over the sideline, and the man who ra
   const d = state.byId[state.result.by];
   const edge = c.x < W / 2 ? -1 : 1;
   const line = edge < 0 ? 0 : W;
-  assert.ok(Math.abs(c.x - line) < 1.6 && (c.x - line) * edge < 0, "the simulation leaves him just inside the line");
+  assert.ok(Math.abs(c.x - line) < 3.1 && (c.x - line) * edge < 0, "the simulation leaves him just inside the line");
   const at = (who, since) => {
     const e = shoveEase(state, since).find((o) => o.id === who.id);
     return [who.x + e.dx, who.y + e.dy];

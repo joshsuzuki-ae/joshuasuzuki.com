@@ -2508,8 +2508,8 @@ function yacStep(state, dt) {
 
 // The sideline is a defender: a carrier along it with a pursuer inside him
 // and on him is run out of bounds where he is.
-const SIDELINE_SQUEEZE = 1.5; // yards from the sideline
-const SIDELINE_REACH = 2; // yards from the pursuer
+const SIDELINE_SQUEEZE = 3; // yards from the sideline (a runner bends back inside at 2.5)
+const SIDELINE_REACH = 2.5; // yards from the pursuer
 function sidelineShove(state, c) {
   const edge = c.x < SIDELINE_SQUEEZE ? -1 : c.x > FIELD_WIDTH - SIDELINE_SQUEEZE ? 1 : 0;
   if (!edge) return false;
