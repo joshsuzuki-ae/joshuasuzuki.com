@@ -72,11 +72,24 @@ if [ "${sim_failed}" -ne 0 ]; then
   echo "ERROR: a simulation suite shard failed (see above)." >&2
   exit 1
 fi
+# The concept keys' test (all simulation) runs beside the tests below.
+keys_log="$(mktemp)"
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-concept-keys.test.js >"${keys_log}" 2>&1 &
+keys_pid="$!"
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-audio.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-comparison.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-snap-flow.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gameday.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-players.test.js
+keys_failed=0
+wait "${keys_pid}" || keys_failed=1
+echo "==> Concept keys"
+cat "${keys_log}"
+rm -f "${keys_log}"
+if [ "${keys_failed}" -ne 0 ]; then
+  echo "ERROR: the concept keys' test failed (see above)." >&2
+  exit 1
+fi
 
 echo "==> ESPN connector"
 npm run check --prefix extensions/rosterlab-espn
