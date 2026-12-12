@@ -27,7 +27,7 @@ export function createGame(dateKey, bookId) {
   const rng = createRng(seedKey);
   // What the other team scores between your drives.
   const theirs = [rng.pick([0, 3, 7]), rng.pick([3, 7, 7]), rng.pick([0, 3, 7])];
-  return { dateKey, bookId, seedKey, rng, theirs, us: 0, them: 0, index: 0, drives: [], total: 4, over: false, result: null, plan: { d2: rng.int(98, 118), d2los: rng.int(22, 32), d3: rng.int(480, 660), d3los: rng.pick([8, 20, 25, 25, 32]), d4: rng.int(150, 250), d4los: rng.int(20, 30), d4lead: rng.int(225, 255), hashes: [hash(rng), hash(rng), hash(rng), hash(rng)] } };
+  return { dateKey, bookId, seedKey, dice: rng, theirs, us: 0, them: 0, index: 0, drives: [], total: 4, over: false, result: null, plan: { d2: rng.int(98, 118), d2los: rng.int(22, 32), d3: rng.int(480, 660), d3los: rng.pick([8, 20, 25, 25, 32]), d4: rng.int(150, 250), d4los: rng.int(20, 30), d4lead: rng.int(225, 255), hashes: [hash(rng), hash(rng), hash(rng), hash(rng)] } };
 }
 
 // The next drive's situation, from the score so far.
@@ -61,7 +61,7 @@ export function finishDrive(game, drive) {
   const left = drive.clock;
   if (margin > 0 && left > 20 && drive.over.kind !== "clock") {
     const p = clamp(left / 170, 0, 0.75) * (margin <= 3 ? 1 : margin <= 8 ? 0.5 : 0.12);
-    if (game.rng.chance(p)) answer = margin <= 3 ? (game.rng.chance(0.5) ? 7 : 3) : 7 + (margin > 7 ? 1 : 0);
+    if (game.dice.chance(p)) answer = margin <= 3 ? (game.dice.chance(0.5) ? 7 : 3) : 7 + (margin > 7 ? 1 : 0);
     game.them += answer;
   }
   game.over = true;

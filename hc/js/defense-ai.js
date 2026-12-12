@@ -14,8 +14,9 @@ const TWO_HIGH = new Set(["cover2", "tampa2", "twoMan", "cover4", "cover6", "pal
 
 export const bucketOf = downBucket;
 
-export function createCoordinator(rng) {
-  return { rng, log: [], heat: { deep: 0, blitz: 0, cool: 0 }, lastPersonnel: null };
+// `dice` is the coordinator's own stream for the whole game.
+export function createCoordinator(dice) {
+  return { dice, log: [], heat: { deep: 0, blitz: 0, cool: 0 }, lastPersonnel: null };
 }
 
 function alignmentOf(formation) {
@@ -72,7 +73,7 @@ function seenBefore(dc, call) {
 
 // The defensive call for this snap, with his reasons.
 export function callDefense(dc, sit, call, knobs, opts = {}) {
-  const rng = dc.rng;
+  const rng = dc.dice;
   const play = playOf(call);
   const personnel = matchPersonnel(dc, sit, call.personnel, opts);
   const pRun = expectRun(dc, sit, { personnel: call.personnel, formation: call.formation });
