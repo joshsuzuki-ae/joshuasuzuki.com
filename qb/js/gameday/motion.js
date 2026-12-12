@@ -321,8 +321,8 @@ const LIES_SLID = 0.3;
 export const GET_UP = { front: 2.1, back: 2.7 };
 // When a man who went down at the whistle starts to get up, and when he
 // is on his feet, in seconds after it. `pose` is his pose going down (its
-// role, back and wrap). stays: he doesn't get up (the player the camera
-// sits in).
+// role, back and wrap). stays: he doesn't get up by the clock (the player
+// the camera sits in, who gets up when he is alone).
 export function upTimes(pose, id, stays = false) {
   const tackler = pose.role === "tackler";
   const down = pose.back ? SETTLE[1] : SETTLE[0] + (tackler && pose.wrap && pose.wrap.back ? FALL_BACK - FALL : 0);
@@ -461,7 +461,18 @@ export function createAfter() {
   // far off he is gone round, who he is ("" for a man on the ground), and
   // half his width.
   const inWay = [];
-  const EACH = 5;
+  const EACH = 7;
+  // The men on the ground, each as three places in the way (his head, his
+  // hips, his feet) that share his middle: a man walking at him goes round
+  // one end of him, not left of his head and right of his hips at once.
+  function bodiesInWay(bodies) {
+    if (!bodies) return;
+    for (let i = 0; i + 5 < bodies.length; i += 6) {
+      const cx = (bodies[i] + bodies[i + 2] + bodies[i + 4]) / 3;
+      const cy = (bodies[i + 1] + bodies[i + 3] + bodies[i + 5]) / 3;
+      for (let j = i; j < i + 6; j += 2) inWay.push(bodies[j], bodies[j + 1], ROUND_HIM.body, "", 0, cx, cy);
+    }
+  }
   // How near `p` and the man at `i` there can be.
   const touchOf = (p, i, scale) => (inWay[i + 3] === "" ? ROUND_HIM.over : (girth(p) + inWay[i + 4]) * scale);
   // The way he heads for (ux, uy), bent round whoever is in front of him:
@@ -482,8 +493,10 @@ export function createAfter() {
       if (d >= reach || d < 1e-3 || dx * ux + dy * uy < -0.25 * d) continue;
       const w = Math.min(1, (reach - d) / (reach - 0.5 * touch)) * k;
       // To the side the other man is not on; of a man dead ahead, the same
-      // hand for everyone, so two men walking at each other part.
-      const side = clamp(((ux * dy - uy * dx) / d - ROUND_HIM.ahead[0]) / ROUND_HIM.ahead[1], -1, 1);
+      // hand for everyone, so two men walking at each other part. (Of a
+      // man on the ground, the side his middle is not on.)
+      const [sx, sy] = inWay[i + 3] === "" ? [inWay[i + 5] - x, inWay[i + 6] - y] : [dx, dy];
+      const side = clamp(((ux * sy - uy * sx) / (Math.hypot(sx, sy) || 1) - ROUND_HIM.ahead[0]) / ROUND_HIM.ahead[1], -1, 1);
       ax += (uy * side * ROUND_HIM.veers - (dx / d) * ROUND_HIM.backs) * w;
       ay += (-ux * side * ROUND_HIM.veers - (dy / d) * ROUND_HIM.backs) * w;
       most = Math.max(most, w);
@@ -580,6 +593,19 @@ export function createAfter() {
             r.px += ux * (min - d);
             r.py += uy * (min - d);
           }
+        // (And out of reach of his head, his hips and his feet: a man left
+        // nearer one of them than he may walk can't go round it, since
+        // every way round is into it. A quarterback who slides ends up
+        // under the men who were chasing him.)
+        for (let j = 0; j + 1 < bodies.length; j += 2) {
+          const dx = x - bodies[j];
+          const dy = y - bodies[j + 1];
+          const d = Math.hypot(dx, dy);
+          const min = ROUND_HIM.over + 2 * ROUND_HIM.touch;
+          if (d >= min || d < 1e-3) continue;
+          r.px += (dx / d) * (min - d);
+          r.py += (dy / d) * (min - d);
+        }
       }
     for (const p of all) {
       const r = of(p);
@@ -721,9 +747,9 @@ export function createAfter() {
         inWay.length = 0;
         for (const p of [...state.offense, ...state.defense]) {
           const r = recs.get(p.id);
-          if (r ? !lies(p, r) : still && p.id === still.id && !(down && down(p.id))) inWay.push(p.x + (r ? r.x : 0), p.y + (r ? r.y : 0), ROUND_HIM.man, p.id, girth(p));
+          if (r ? !lies(p, r) : still && p.id === still.id && !(down && down(p.id))) inWay.push(p.x + (r ? r.x : 0), p.y + (r ? r.y : 0), ROUND_HIM.man, p.id, girth(p), 0, 0);
         }
-        if (opts.bodies) for (let i = 0; i < opts.bodies.length; i += 2) inWay.push(opts.bodies[i], opts.bodies[i + 1], ROUND_HIM.body, "", 0);
+        bodiesInWay(opts.bodies);
         for (const p of [...state.offense, ...state.defense]) {
           const r = recs.get(p.id);
           if (!r) continue;
@@ -807,9 +833,9 @@ export function createAfter() {
         inWay.length = 0;
         for (const p of all) {
           const r = recs.get(p.id);
-          if (!(r && down && down(p.id))) inWay.push(p.x + (r ? r.x : 0), p.y + (r ? r.y : 0), ROUND_HIM.man, p.id, girth(p));
+          if (!(r && down && down(p.id))) inWay.push(p.x + (r ? r.x : 0), p.y + (r ? r.y : 0), ROUND_HIM.man, p.id, girth(p), 0, 0);
         }
-        if (opts.bodies) for (let i = 0; i < opts.bodies.length; i += 2) inWay.push(opts.bodies[i], opts.bodies[i + 1], ROUND_HIM.body, "", 0);
+        bodiesInWay(opts.bodies);
         for (const p of all) {
           const r = recs.get(p.id);
           if (!r) continue;
@@ -1349,9 +1375,10 @@ function target(p, ctx, r, now) {
     o.limbRate = 24;
     if (!going || floored) return o;
     // Getting up: back the way he went down, over the time it takes.
-    // (The player the camera sits in stays down. From his own helmet,
-    // getting up carries the picture up through his linemen with the view
-    // still tipped at the sky.)
+    // (The player the camera sits in doesn't get up by the clock: from his
+    // own helmet that carries the picture up through the men standing over
+    // him. He gets up once they have gone, slowly: captured.js, SLOW_RISE.
+    // With the takes not to be had he stays down.)
     const t = upTimes(o, p.id, ctx.eyes === p.id);
     const g = smooth(clamp((ctx.deadFor - t.rise) / (t.up - t.rise), 0, 1));
     o.fall *= 1 - g;

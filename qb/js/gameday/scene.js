@@ -506,8 +506,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // for the whistle that ended it (a man knocked down during the play is,
     // when the tape says so).
     // (eyes: the player the camera sits in, who carries the ball where he
-    // can see it.)
-    const ctx = { state: play, lead, huddle: !!view.huddle, fallers: view.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut, eyes: frame.eyes };
+    // can see it. alone: nobody was near him on the last frame; down, he
+    // gets up then.)
+    const ctx = { state: play, lead, huddle: !!view.huddle, fallers: view.replay ? null : fl.set, deadFor: fl.deadAt === null ? 0 : now - fl.deadAt, replay: !!view.replay, snap: !!frame.cut, eyes: frame.eyes, alone: eyeGuard.alone() };
     if (frame.fallers !== undefined) {
       ctx.fallers = frame.fallers;
       ctx.deadFor = frame.deadFor || 0;

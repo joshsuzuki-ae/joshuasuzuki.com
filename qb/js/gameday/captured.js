@@ -1,5 +1,5 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
-import { releaseLag, overShoulder, POCKET_HIPS, FALL, FALL_BACK, GET_UP, upTimes } from "./motion.js";
+import { releaseLag, overShoulder, POCKET_HIPS, FALL, FALL_BACK, upTimes } from "./motion.js";
 
 export { FALL };
 
@@ -201,6 +201,51 @@ const square = (v, n) => {
 // bodies are drawn from: the directions are the recording's, the bone
 // lengths the rig's, and the lower foot is put back at the height the
 // recording had it.
+// The head of the player the camera sits in, as he gets up: from how it
+// was turned when he started, it comes level (over `SLOW_RISE.levels`
+// seconds) and then round to face downfield, the shorter way, at
+// `SLOW_RISE.turnsAt` radians a second (the offense goes toward higher y).
+// It is his to turn however his body is bent: nobody sees it but him.
+//
+// `aim` is kept between frames: { yaw, tip } where it started, and yaw goes
+// on from there. Its tip is measured over the top: flat on his back his
+// head is tipped a quarter turn up or past it, facing the way his body
+// does, and it comes forward through straight up. (Measured as a compass
+// bearing, a head past straight up faces the other way, and a view that
+// follows it would spin half a turn as it came through.) `since`: seconds
+// since he started.
+function aimHead(J, aim, since, dt, k) {
+  if (aim.yaw === undefined) {
+    const f = J.headFwd;
+    const flat = Math.hypot(f[0], f[1]);
+    if (flat > 0.3) [aim.yaw, aim.tip] = [Math.atan2(f[1], f[0]), Math.atan2(f[2], flat)];
+    else {
+      // (His face to the sky: the way his body faces, a quarter turn from
+      // the line of his shoulders and hips.)
+      const [rx, ry] = [J.right[0] + J.hipRight[0], J.right[1] + J.hipRight[1]];
+      aim.yaw = Math.atan2(rx, -ry);
+      aim.tip = Math.atan2(f[2], f[0] * Math.cos(aim.yaw) + f[1] * Math.sin(aim.yaw));
+    }
+    aim.from = [...f];
+    aim.up = [...J.headUp];
+  }
+  const tip = aim.tip * (1 - smooth(SLOW_RISE.levels[0], SLOW_RISE.levels[1], since));
+  // (It turns once it is nearly level: turning a head that is tipped
+  // right back or right down is rolling it.)
+  const rate = SLOW_RISE.turnsAt * (1 - smooth(0.35, 0.6, Math.abs(tip))) * dt;
+  aim.yaw += clamp(angleDiff(Math.PI / 2, aim.yaw), -rate, rate);
+  const [cy, sy, ct, st] = [Math.cos(aim.yaw), Math.sin(aim.yaw), Math.cos(tip), Math.sin(tip)];
+  // (Over the first tenth of a second, from exactly how it was.)
+  const was = 1 - smooth(0, 0.1, since);
+  const fwd = unit([cy * ct * (1 - was) + aim.from[0] * was, sy * ct * (1 - was) + aim.from[1] * was, st * (1 - was) + aim.from[2] * was]);
+  const up = unit([-st * cy * (1 - was) + aim.up[0] * was, -st * sy * (1 - was) + aim.up[1] * was, ct * (1 - was) + aim.up[2] * was]);
+  const d = up[0] * fwd[0] + up[1] * fwd[1] + up[2] * fwd[2];
+  J.headUp = unit([up[0] - fwd[0] * d, up[1] - fwd[1] * d, up[2] - fwd[2] * d]);
+  J.headFwd = fwd;
+  J.head = along(J.neck, J.headUp, DIM.head * k);
+  return J;
+}
+
 export function place(P, x, y, face, k, build) {
   const cf = Math.cos(face);
   const sf = Math.sin(face);
@@ -307,6 +352,20 @@ function slideFar(v, u) {
   const t = Math.min(Math.max(0, u), v / a);
   return v * t - 0.5 * a * t * t;
 }
+// The player the camera sits in gets up too, but only once he is alone:
+// no sooner than `after` seconds after the whistle, with nobody within
+// `room` yards of his eyes (the eye guard says), and slower than the take
+// was recorded (`slow` times its length). His head comes level first (over
+// `levels`, seconds from when he starts) and then turns to face downfield
+// (at `turnsAt` radians a second), so a camera in his eyes is looking
+// level down the field well before it is a yard off the ground.
+// From his back he sits up, draws his feet under him and stands, facing
+// the way he lay, over `sits` seconds (the recorded man rolls over and gets
+// up facing the other way). Getting to his feet he comes round to face
+// downfield himself (over `spins`, as shares of the way up), and from his
+// front he straightens up from the take's last stoop (`straightens`,
+// seconds).
+export const SLOW_RISE = { after: 3.5, room: 2.5, slow: 1.6, sits: 4, levels: [0.05, 0.7], turnsAt: 1.5, spins: [0.58, 0.96], straightens: 0.8 };
 const LAND = 5 / 30;
 const STUMBLE = 0.62;
 const UP = 0.45;
@@ -321,6 +380,14 @@ const KNEES = posed({ pelvisF: 0.66, pelvisZ: 0.4, pitch: 1.26, headPitch: -0.5,
 const LAID_OUT = posed({ pelvisF: 0.74, pelvisZ: 0.4, pitch: 1.36, headPitch: -0.55, feet: [[-0.22, -0.15, 0.1], [-0.52, 0.17, 0.18]], hands: [[1.5, -0.2, 0.34], [1.5, 0.2, 0.34]] });
 // When each of the two poses is passed, as a share of the fall.
 const PASSED = { tackled: [0.36, 0.7], tackler: [0.34, 0.68] };
+// Sitting up: on the turf with his knees up and his hands beside him, his
+// head level. Then over his feet in a crouch, hands coming off his knees.
+// Then standing where his feet were. (Each from where his hips lay.)
+const SAT = posed({ pelvisZ: 0.17, pitch: 0.12, headPitch: -0.12, feet: [[0.5, -0.2, 0.09], [0.58, 0.2, 0.09]], hands: [[0.08, -0.4, 0.1], [0.08, 0.4, 0.1]] });
+const CROUCHED = posed({ pelvisF: 0.42, pelvisZ: 0.56, pitch: 0.5, headPitch: -0.5, feet: [[0.5, -0.2, DIM.ankleZ], [0.58, 0.2, DIM.ankleZ]], hands: [[0.72, -0.26, 0.52], [0.72, 0.26, 0.52]] });
+const STOOD = posed({ pelvisF: 0.52, pitch: 0.06, feet: [[0.5, -0.16, DIM.ankleZ], [0.56, 0.16, DIM.ankleZ]], hands: [[0.58, -0.3, 0.98], [0.58, 0.3, 0.98]] });
+// When he is sitting and when he is crouched, as shares of the way up.
+const SIT_UP = [0.42, 0.74];
 
 // A pose passing through four others in turn: `K0` at 0, `K1` at `a`, `K2`
 // at `b` and `K3` at 1, without stopping at any of them. `lead` is how much
@@ -532,7 +599,8 @@ export function createCaptured(lib) {
   }
 
   // it: { p, pose, x, y, build, v } from the scene; ctx: { state, deadFor,
-  // replay, fallers, snap }. Returns the joints to draw him from.
+  // replay, fallers, snap, carry, eyes, alone }. Returns the joints to draw
+  // him from.
   function joints(it, ctx, now, scale) {
     const { p, pose } = it;
     const state = ctx.state;
@@ -582,12 +650,12 @@ export function createCaptured(lib) {
     if (r.down && !fell) {
       // (Still down when the next snap is set under him, he stays down
       // and gets up as he would have: ctx.carry.)
-      // (Not the player the camera sits in, who doesn't get up: he is in
-      // the huddle with everyone else.)
-      const keep = state.phase === "presnap" && !ctx.replay && (ctx.carry || r.down.kept) && Number.isFinite(r.down.t.up) && now - r.down.t0 < r.down.t.up;
+      // (Not the player the camera sits in, down or getting up: he is in
+      // the huddle with everyone else, at once.)
+      const keep = state.phase === "presnap" && !ctx.replay && ctx.eyes !== p.id && (ctx.carry || r.down.kept) && Number.isFinite(r.down.t.up) && now - r.down.t0 < r.down.t.up;
       if (keep) r.down.kept = true;
       else {
-        if (r.rose && r.has && !ctx.replay && !(ctx.snap && !ctx.carry)) {
+        if (r.rose && r.has && !ctx.replay && ctx.eyes !== p.id && !(ctx.snap && !ctx.carry)) {
           // On his feet: the get-up ends with him standing a step from
           // where he went down.
           const end = sample(r.rose, clips[r.rose].seconds, B);
@@ -608,7 +676,7 @@ export function createCaptured(lib) {
       // (A quarterback who slides: the way he was running, and how fast.)
       const sp = Math.hypot(p.vx || 0, p.vy || 0);
       const slide = pose.role !== "slid" ? null : was.slide || { ux: sp > 0.5 ? p.vx / sp : cf, uy: sp > 0.5 ? p.vy / sp : sf, v: sp };
-      r.down = { t0: now - Math.max(0, ctx.deadFor || 0), role: pose.role, back: !!pose.back, wrap: pose.wrap || null, slide, t: upTimes(pose, p.id, ctx.eyes === p.id), face, x: it.x, y: it.y, hx: was.hx, hy: was.hy, kept: false };
+      r.down = { t0: now - Math.max(0, ctx.deadFor || 0), role: pose.role, back: !!pose.back, wrap: pose.wrap || null, slide, t: was.rises || upTimes(pose, p.id, ctx.eyes === p.id), rises: was.rises || null, lay: was.lay || null, face, x: it.x, y: it.y, hx: was.hx, hy: was.hy, kept: false };
     }
     const d = r.down;
     const going = !!d;
@@ -641,11 +709,54 @@ export function createCaptured(lib) {
       // Going to the ground at the whistle, timed from it.
       const u = now - d.t0;
       const t = d.t;
-      if (u >= t.rise) {
+      // (The player the camera sits in: up once the men round him have
+      // gone, in the take's own time.)
+      if (ctx.eyes === p.id && !d.rises && ctx.alone && u > SLOW_RISE.after) {
+        d.rises = { rise: u, up: u + (d.back ? SLOW_RISE.sits : clips.upFront.seconds * SLOW_RISE.slow), aim: {}, spin: 0 };
+        // (How far round he has to come to end facing downfield: the take
+        // from his front ends turned from the way it began, by the line
+        // of its shoulders.)
+        let ends = 0;
+        if (!d.back) {
+          const end = sample("upFront", clips.upFront.seconds, B);
+          ends = Math.atan2(end[R_SH * 3] - end[L_SH * 3], end[R_SH * 3 + 1] - end[L_SH * 3 + 1]);
+        }
+        d.rises.spin = angleDiff(Math.PI / 2, d.face + ends);
+        d.t = d.rises;
+        // (How he lay when he started.)
+        d.lay = new Float32Array(r.out);
+      }
+      if (d.rises && d.back && u >= d.t.rise) {
+        // From his back: he sits up and stands, in poses, from how he lay.
+        const [f, rt] = [d.lay[PELVIS * 3], d.lay[PELVIS * 3 + 1]];
+        const from = (pose, out) => {
+          fromPose(pose, build, out);
+          for (let i = 0; i < N; i++) {
+            out[i * 3] += f;
+            out[i * 3 + 1] += rt;
+          }
+          return out;
+        };
+        // (Eased in and out: a man sitting up starts slowly.)
+        through(d.lay, from(SAT, B), from(CROUCHED, C), from(STOOD, D), SIT_UP[0], SIT_UP[1], smooth(0, 1, (u - d.t.rise) / (d.t.up - d.t.rise)), 1, P);
+        key = "sitUp";
+      } else if (u >= d.t.rise) {
         // Getting up: the recorded get-up for the way he lies, from where
         // his fall left him, played over the time motion.js gives it.
         const name = d.back ? "upBack" : "upFront";
-        sample(name, clamp((u - t.rise) / GET_UP[d.back ? "back" : "front"], 0, 1) * clips[name].seconds, P);
+        sample(name, clamp((u - d.t.rise) / (d.t.up - d.t.rise), 0, 1) * clips[name].seconds, P);
+        // (The take ends in a stoop that the walk back takes a man out of.
+        // The player the camera sits in walks nowhere: he straightens up
+        // where the take leaves his hips.)
+        if (d.rises && u > d.t.up) {
+          fromPose(STOOD, build, B);
+          const [f0, r0] = [P[PELVIS * 3] - B[PELVIS * 3], P[PELVIS * 3 + 1] - B[PELVIS * 3 + 1]];
+          for (let i = 0; i < N; i++) {
+            B[i * 3] += f0;
+            B[i * 3 + 1] += r0;
+          }
+          mix(P, B, smooth(0, SLOW_RISE.straightens, u - d.t.up));
+        }
         r.rose = name;
         key = "up";
       } else if (d.back) {
@@ -842,7 +953,11 @@ export function createCaptured(lib) {
       const x = d.x + d.hx;
       const y = d.y + d.hy;
       if (w <= 0) {
-        const J = place(r.out, x, y, d.face, k, build);
+        // (Getting up, the player the camera sits in comes round to face
+        // downfield as he gets to his feet.)
+        const rising = d.rises && u >= d.rises.rise ? (u - d.rises.rise) / (d.rises.up - d.rises.rise) : -1;
+        const J = place(r.out, x, y, d.face + (rising >= 0 ? d.rises.spin * smooth(SLOW_RISE.spins[0], SLOW_RISE.spins[1], rising) : 0), k, build);
+        if (rising >= 0) aimHead(J, d.rises.aim, u - d.rises.rise, dt, k);
         // Where the hips of a man going down are, for the man wrapping them.
         if (!d.wrap) {
           const h = hips.get(p.id) || {};
@@ -958,6 +1073,9 @@ export function createEyeGuard() {
   const parts = [];
   // How far each man was moved on the last frame.
   const was = new Map();
+  // How near the nearest other man's hips were to his eyes, over the
+  // ground, on the last frame.
+  let nearest = 0;
   // A man's parts as lines with a thickness: [from, to, how thick].
   function partsOf(it) {
     const J = it.J;
@@ -988,8 +1106,10 @@ export function createEyeGuard() {
       if (!me) {
         who = null;
         was.clear();
+        nearest = 0;
         return 0;
       }
+      nearest = Infinity;
       if (who !== eyes || at === null || Math.abs(now - at) > LENS.trails) {
         lately.length = 0;
         was.clear();
@@ -1016,6 +1136,7 @@ export function createEyeGuard() {
         // with no part of him moving.)
         const [dx, dy] = [it.J.pelvis[0] - eye[0], it.J.pelvis[1] - eye[1]];
         const far = Math.hypot(dx, dy);
+        nearest = Math.min(nearest, far);
         const before = was.get(it.p.id) || 0;
         if (far > LENS.reach && !before) continue;
         const [ax, ay] = far > 1e-3 ? [dx / far, dy / far] : [0, 1];
@@ -1063,5 +1184,9 @@ export function createEyeGuard() {
       }
       return moved;
     },
+    // Nobody is near the player the camera sits in: no other man's hips
+    // within SLOW_RISE.room yards of his eyes on the last frame. (He gets
+    // up then.)
+    alone: () => who !== null && nearest > SLOW_RISE.room,
   };
 }

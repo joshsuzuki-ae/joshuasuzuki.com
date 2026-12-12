@@ -1102,6 +1102,7 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
     const stoodAt = new Map();
     const frame = (ctx) => {
       ctx.eyes = eyes;
+      ctx.alone = guard.alone();
       const lunged = tackleEase(state, ctx.fallers || null, ctx.deadFor || 0);
       const on = shoveEase(state, ctx.deadFor || 0) || [];
       const loose = state.phase === "dead";
@@ -1225,8 +1226,8 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
 // first person's camera worked out each tick. tools: { lib, skinned, uni }.
 // Returns { frame, rows, seen }: frame(ctx) draws one tick; rows has, for
 // each, what of another man the lens is inside of ({ name, gap, id } or
-// null), how many degrees of it one of his own legs covers, his eyes, and
-// where the simulation has him; seen.moved counts the men kept off the
+// null), how many degrees of it one of his own legs covers, his eyes, the
+// way his head faces, and where the simulation has him; seen.moved counts the men kept off the
 // lens. visit(list, ctx, captured), if given, is shown every tick's
 // players as they are drawn.
 function watchFromHisEyes(m, tools, state, kept, visit = null) {
@@ -1262,6 +1263,9 @@ function watchFromHisEyes(m, tools, state, kept, visit = null) {
   const rows = [];
   const frame = (ctx) => {
     ctx.eyes = eyes;
+    // (Whether anyone was near him on the last frame: down, he gets up
+    // once nobody is.)
+    ctx.alone = kept && guard.alone();
     const lunged = tackleEase(state, ctx.fallers || null, ctx.deadFor || 0);
     const loose = kept && state.phase === "dead";
     // (After the whistle the others ease out of the play and walk
@@ -1344,7 +1348,7 @@ function watchFromHisEyes(m, tools, state, kept, visit = null) {
           const half = (Math.asin(Math.min(0.999, r / far)) * 180) / Math.PI;
           if ((Math.acos(Math.max(-1, Math.min(1, depth / far))) * 180) / Math.PI - half < 20) leg = Math.max(leg, half);
         }
-    rows.push({ inside, leg, eye: [...mine.eye], at: [state.qb.x, state.qb.y] });
+    rows.push({ inside, leg, eye: [...mine.eye], look: [...mine.look], at: [state.qb.x, state.qb.y] });
     if (visit) visit(list, ctx, captured);
   };
   return { frame, rows, seen };
@@ -1564,11 +1568,17 @@ test("a quarterback who runs with it goes down: tackled, the way he is hit, with
         assert.ok(step < Math.max(0.11, speed / 60 + 0.02), `run ${n}, tick ${i - 20} from the whistle: his eyes go ${step.toFixed(2)} yd in a tick (he was running ${speed.toFixed(1)} yd/s)`);
       }
     }
-    // He is on the ground inside a second, and there he stays (the man the
-    // camera is in doesn't get up): his eyes were a yard and three
+    // He is on the ground inside a second, and there he stays until the
+    // men round him have gone (the man the camera is in gets up only
+    // then, which has its own test): his eyes were a yard and three
     // quarters up.
     const stood = shots[0].head[2];
     assert.ok(stood > 1.4, `at the whistle his head is ${stood.toFixed(2)} yd up`);
+    const rises = shots.findIndex((shot) => shot.made === "up" || shot.made === "sitUp");
+    if (rises >= 0) {
+      assert.ok(shots[rises].t > 3.5, `run ${n}: he starts up ${shots[rises].t.toFixed(2)} s after the whistle`);
+      shots.length = rises;
+    }
     for (const shot of shots) if (shot.t >= 1) assert.ok(shot.head[2] < 0.65, `run ${n}: ${shot.t.toFixed(2)} s after the whistle his head is ${shot.head[2].toFixed(2)} yd up`);
     // Nobody is left standing on him: the men who were running at him
     // when he went down have stepped off him a second and a half later.
@@ -1752,6 +1762,134 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
     if (kind === "int") assert.ok(did(state.qb.id, ["dejected"], 0.2, 2), "the quarterback who threw it shows nothing");
   }
   assert.ok(seen.joined >= 4 && seen.stayed >= 12 && seen.left >= 25 && seen.sulked >= 3, JSON.stringify(seen));
+});
+
+test("the player the camera is in gets up once he is alone: slowly, his head level and downfield before his eyes are a yard up, and nothing on the lens", async () => {
+  const m = await load();
+  const tools = eyeTools(m);
+  const { whoFalls } = m.motion;
+  const { SLOW_RISE } = m.captured;
+  const seen = { sacks: 0, runs: 0, rose: 0, ticks: 0, step: 0, starts: [], level: 0, turns: 0 };
+  const smooth = (x) => {
+    const t = Math.max(0, Math.min(1, x));
+    return t * t * (3 - 2 * t);
+  };
+  const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  // Sacks (he holds the ball until they get him), a run that ends in a
+  // tackle and one that ends in a slide.
+  const cases = [];
+  for (let n = 0; n < 8; n++) cases.push({ n, formation: n % 2 ? "gunTrey" : "gunTrips", concept: ["stick", "verts", "flood", "smash"][n % 4], coverage: ["cover1", "cover3", "cover3", "cover1"][n % 4], run: false });
+  cases.push({ n: 0, formation: "gunTrips", concept: "verts", coverage: "cover2", run: true, slideAt: null }, { n: 2, formation: "gunTrips", concept: "stick", coverage: "cover1", run: true, slideAt: 4 });
+  for (const c of cases) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 1 + c.n, los: 35, formation: c.formation, concept: c.concept, kill: "stick", coverage: c.coverage, auto: !c.run, scramble: c.run });
+    // First person's view after the whistle, as its view.js has it (at
+    // f51145e): it stays where it was looking, and once his eyes are under
+    // 1.35 yd (fully by 0.9) it tips and turns with his head: tipped half a
+    // radian at most, and not turning while his head is tipped much
+    // further. A head more than a quarter turn round from the view is
+    // taken for one tipped past straight up. Returns [yaw, pitch].
+    const view = { yaw: Math.PI / 2, pitch: -0.07 };
+    const firstPerson = (eye, look) => {
+      const k = smooth((1.35 - eye[2]) / 0.45);
+      let [yaw, pitch] = [view.yaw, view.pitch];
+      if (k > 0) {
+        const flat = Math.hypot(look[0], look[1]);
+        const up = Math.atan2(look[2], flat);
+        let [hy, hp] = [view.yaw, up];
+        if (flat > 0.1) {
+          const at = Math.atan2(look[1], look[0]);
+          const over = Math.abs(turn(view.yaw, at)) > Math.PI / 2;
+          hy = view.yaw + (over ? turn(view.yaw, at + Math.PI) : turn(view.yaw, at));
+          hp = over ? Math.sign(up || 1) * Math.PI - up : up;
+        }
+        yaw += (hy - yaw) * k * (1 - smooth((Math.abs(hp) - 0.5) / 0.3));
+        pitch += (Math.max(-0.5, Math.min(0.5, hp)) - pitch) * k;
+      }
+      view.yaw += turn(view.yaw, yaw) * (1 - Math.exp(-8 / 60));
+      view.pitch += (pitch - view.pitch) * (1 - Math.exp(-8 / 60));
+      return [view.yaw, view.pitch];
+    };
+    // After the whistle, each tick: what he is made of, and how near the
+    // nearest other man's hips are to his eyes over the ground.
+    const shots = [];
+    const { frame, rows } = watchFromHisEyes(m, tools, state, true, (list, ctx, captured) => {
+      if (ctx.deadFor === undefined) return;
+      const q = list.find((it) => it.p === state.qb);
+      const eye = rows[rows.length - 1].eye;
+      let near = Infinity;
+      let who = "";
+      for (const it of list) if (it !== q && Math.hypot(it.J.pelvis[0] - eye[0], it.J.pelvis[1] - eye[1]) < near) [near, who] = [Math.hypot(it.J.pelvis[0] - eye[0], it.J.pelvis[1] - eye[1]), it.p.id];
+      // (Which way his body faces: a quarter turn from the line of his
+      // shoulders.)
+      shots.push({ t: ctx.deadFor, made: captured.made(state.qb.id), near, who, eye: [...eye], look: [...rows[rows.length - 1].look], body: Math.atan2(q.J.right[0], -q.J.right[1]), view: firstPerson(eye, rows[rows.length - 1].look) });
+    });
+    frame({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    if (c.run) runWithIt(m, state, c.n % 2 ? 1 : -1, c.slideAt, frame);
+    for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+      m.engine.step(state);
+      if (state.phase !== "dead") frame({ state, snap: false });
+    }
+    const r = state.result;
+    if (r.oob || r.td || (r.kind !== "sack" && r.kind !== "scramble")) continue;
+    seen[c.run ? "runs" : "sacks"]++;
+    const fallers = whoFalls(state);
+    const before = rows.length;
+    // Until he has been on his feet two seconds: twenty seconds at most,
+    // which is long enough for the men round him to have gone.
+    for (let i = 0, up = 0; i <= 1200 && up < 120; i++) {
+      frame({ state, snap: false, fallers, deadFor: i / 60 });
+      if (i > 60 && rows[rows.length - 1].eye[2] > 1.45) up++;
+    }
+    // Nothing is ever on the lens, down or on the way up, and his eyes
+    // never jump.
+    for (let i = before; i < rows.length; i++) {
+      seen.ticks++;
+      assert.ok(!rows[i].inside, `case ${c.n}${c.run ? " (run)" : ""}, ${((i - before) / 60).toFixed(2)} s after the whistle: the lens is in ${rows[i].inside && rows[i].inside.id}'s ${rows[i].inside && rows[i].inside.name}`);
+    }
+    const start = shots.findIndex((shot) => shot.made === "up" || shot.made === "sitUp");
+    assert.ok(start > 0, `case ${c.n}${c.run ? " (run)" : ""}: he never gets up (at the end ${shots[shots.length - 1].who} is ${shots[shots.length - 1].near.toFixed(1)} yd from his eyes)`);
+    seen.rose++;
+    seen.starts.push(+shots[start].t.toFixed(1));
+    // Not before the men round him have gone, and not straight away.
+    assert.ok(shots[start].t > SLOW_RISE.after, `he starts up ${shots[start].t.toFixed(2)} s after the whistle`);
+    assert.ok(shots[start - 1].near > SLOW_RISE.room - 0.1, `he starts up with a man ${shots[start - 1].near.toFixed(2)} yd from his eyes`);
+    // Until then he is on the ground.
+    for (const shot of shots.slice(60, start)) assert.ok(shot.eye[2] < 0.65, `${shot.t.toFixed(2)} s after the whistle, before he starts up, his eyes are ${shot.eye[2].toFixed(2)} yd up`);
+    // He takes his time: three seconds at least, with his eyes never
+    // faster than a yard and a half a second, and never jumping.
+    const stood = shots.findIndex((shot, i) => i > start && shot.eye[2] > 1.45);
+    assert.ok(stood > 0, `case ${c.n}: his eyes get to ${Math.max(...shots.slice(start).map((shot) => shot.eye[2])).toFixed(2)} yd`);
+    assert.ok(shots[stood].t - shots[start].t > 2.2, `he is up in ${(shots[stood].t - shots[start].t).toFixed(2)} s`);
+    for (let i = start + 1; i < shots.length; i++) {
+      const step = dist(shots[i].eye, shots[i - 1].eye);
+      seen.step = Math.max(seen.step, step);
+      assert.ok(step < 0.05, `case ${c.n}${c.run ? " (run)" : ""}, ${shots[i].t.toFixed(2)} s: his eyes go ${step.toFixed(3)} yd in a tick getting up`);
+      // From a yard up (0.9: where first person's view stops following
+      // his head) his head is level and faces downfield.
+      if (shots[i].eye[2] >= 0.9) {
+        const look = shots[i].look;
+        const tip = Math.abs(Math.atan2(look[2], Math.hypot(look[0], look[1])));
+        const off = Math.abs(Math.atan2(look[0], look[1]));
+        seen.level++;
+        assert.ok(tip < 0.1 && off < 0.1, `case ${c.n}${c.run ? " (run)" : ""}, ${shots[i].t.toFixed(2)} s, eyes ${shots[i].eye[2].toFixed(2)} yd up: his head is tipped ${tip.toFixed(2)} radians and ${off.toFixed(2)} off downfield`);
+      }
+      // And first person's view, which follows his head while he is down,
+      // never spins: it turns no faster than a head does, and ends level
+      // and downfield.
+      const turned = Math.abs(Math.atan2(Math.sin(shots[i].view[0] - shots[i - 1].view[0]), Math.cos(shots[i].view[0] - shots[i - 1].view[0])));
+      seen.turns = Math.max(seen.turns, turned);
+      assert.ok(turned < 2.4 / 60, `case ${c.n}${c.run ? " (run)" : ""}, ${shots[i].t.toFixed(2)} s: first person's view turns ${(turned * 60).toFixed(1)} radians a second`);
+    }
+    // And on his feet he stays, facing downfield, body and head.
+    for (const shot of shots.slice(stood)) assert.ok(shot.eye[2] > 1.4, `${shot.t.toFixed(2)} s: his eyes are back down at ${shot.eye[2].toFixed(2)} yd`);
+    const end = shots[shots.length - 1];
+    const faces = [Math.abs(Math.atan2(Math.cos(end.body), Math.sin(end.body))), Math.abs(Math.atan2(end.look[0], end.look[1]))];
+    assert.ok(faces[0] < 0.2 && faces[1] < 0.1, `case ${c.n}${c.run ? " (run)" : ""}: on his feet his body is ${faces[0].toFixed(2)} radians off downfield and his head ${faces[1].toFixed(2)}`);
+    const off = Math.abs(Math.atan2(Math.cos(end.view[0]), Math.sin(end.view[0])));
+    assert.ok(off < 0.1 && Math.abs(end.view[1]) < 0.1, `case ${c.n}${c.run ? " (run)" : ""}: first person's view ends ${off.toFixed(2)} radians off downfield and tipped ${end.view[1].toFixed(2)}`);
+  }
+  assert.ok(seen.sacks >= 5 && seen.runs === 2 && seen.rose === seen.sacks + seen.runs && seen.ticks > 5000, JSON.stringify(seen));
 });
 
 test("men standing on one spot are eased apart at a man's speed, and the man the camera is in is left where he is", async () => {
