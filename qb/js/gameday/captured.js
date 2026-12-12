@@ -288,6 +288,12 @@ export function place(P, x, y, face, k, build) {
 }
 
 const STILL = { stand: 1, wait: 1 };
+// The shuffle's stepping foot: how much higher it is carried (yards) at a
+// walk and at speed, between `from` yards a second; and how fast a foot
+// has to be going his way over the ground, as a share of his own speed, to
+// count as stepping (none of the lift at the first, all of it at the
+// second).
+const SHUFFLE = { lifts: [0.03, 0.1], from: [1.2, 3.2], steps: [0.9, 2.4] };
 // How far a man walking off hangs his head (radians).
 const BOW = 0.6;
 // How long a reaction takes to begin, to become the next, and to be let
@@ -543,7 +549,35 @@ export function createCaptured(lib) {
   function step(r, name, moved, scale, jump, out) {
     const g = gait(clips[name], r.sp);
     if (!jump) r.ph += moved / scale / g.stride;
-    return reachOut(sample(name, r.ph * clips[name].seconds, out), g.reach, name.startsWith("side") ? 1 : 0);
+    const at = r.ph * clips[name].seconds;
+    reachOut(sample(name, at, out), g.reach, name.startsWith("side") ? 1 : 0);
+    return name.startsWith("side") ? stepUp(out, name, at, r.sp) : out;
+  }
+
+  // The shuffle was recorded by a man who barely lifts the foot he steps
+  // with: it crosses a hand's breadth over the turf, and at a defender's
+  // pace that is a foot going nine yards a second along the ground. It
+  // reads as sliding. The foot that is stepping (going his way over the
+  // ground, in the take) is lifted, more the faster he shuffles; the foot
+  // he stands on is left where it is.
+  function stepUp(P, name, at, sp) {
+    const c = clips[name];
+    const high = SHUFFLE.lifts[0] + (SHUFFLE.lifts[1] - SHUFFLE.lifts[0]) * smooth(SHUFFLE.from[0], SHUFFLE.from[1], sp);
+    const d = 1 / 30;
+    sample(name, at - d, C);
+    sample(name, at + d, D);
+    for (const [hip, knee, ankle, toe] of LEGS) {
+      // How fast the foot goes his way over the ground in the take, as a
+      // share of how fast he does.
+      const goes = 1 + ((D[ankle * 3 + 1] - C[ankle * 3 + 1]) / (2 * d)) / (c.speed * c.dirR);
+      const up = high * smooth(SHUFFLE.steps[0], SHUFFLE.steps[1], goes);
+      if (up <= 0) continue;
+      P[ankle * 3 + 2] += up;
+      P[toe * 3 + 2] += up;
+      // (His knee bends to carry it: where his thigh and shin meet.)
+      bend(P, hip, knee, ankle, Math.min(1, up / 0.02));
+    }
+    return P;
   }
 
   // The recorded man looking round `look` radians to his left: his

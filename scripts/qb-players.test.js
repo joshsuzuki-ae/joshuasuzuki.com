@@ -2010,6 +2010,66 @@ test("a defender on the move has his hips square to the way he goes and his head
   }
 });
 
+test("a defender shuffling steadily picks up the foot he steps with, and the foot he stands on holds the turf", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  // One defender moved across the way he looks at a steady pace, both ways,
+  // from a walk to the fastest he shuffles.
+  for (const way of [1, -1])
+    for (const speed of [1.5, 2, 2.5, 3, 3.5]) {
+      const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, formation: "gunTrips", concept: "verts", coverage: "cover3", auto: true });
+      m.engine.command(state, { type: "snap" });
+      m.engine.step(state);
+      const p = state.byId.d_FS;
+      const motion = m.motion.createMotion();
+      const captured = m.captured.createCaptured(lib);
+      const look = -Math.PI / 2;
+      [p.x, p.y, p.facing, p.down] = [26, 60, look, 0];
+      let now = 0;
+      let prev = null;
+      // Each foot, each tick once he is going: how high its ankle is and
+      // how fast it goes over the ground.
+      const seen = { held: 0, slid: 0, stepped: 0, low: 9, high: 0, made: new Set() };
+      for (let i = 0; i < 300; i++) {
+        [p.vx, p.vy] = [way * speed, 0];
+        p.x += p.vx / 60;
+        const ctx = { state, snap: i === 0 };
+        const J = captured.joints({ p, pose: motion.pose(p, ctx, now), x: p.x, y: p.y }, ctx, now, 1);
+        now += 1 / 60;
+        const feet = J.legs.map((L) => [L.ankle[0], L.ankle[1], L.ankle[2] / J.k]);
+        if (i > 90 && prev) {
+          seen.made.add(captured.made(p.id));
+          for (let k = 0; k < 2; k++) {
+            const goes = Math.hypot(feet[k][0] - prev[k][0], feet[k][1] - prev[k][1]) * 60;
+            if (goes > 2 * speed) {
+              // Stepping: going twice as fast as he is. It is off the turf.
+              seen.stepped++;
+              seen.low = Math.min(seen.low, feet[k][2]);
+              seen.high = Math.max(seen.high, feet[k][2]);
+            } else if (feet[k][2] < 0.105 && prev[k][2] < 0.105) {
+              // Down: it stays where it is put.
+              seen.held++;
+              seen.slid += goes;
+            }
+          }
+        }
+        prev = feet;
+      }
+      const what = `shuffling to his ${way > 0 ? "left" : "right"} at ${speed} yd/s`;
+      assert.deepEqual([...seen.made], [way > 0 ? "free:sideOther" : "free:side"], what);
+      assert.ok(seen.stepped > 30 && seen.held > 30, `${what}: ${JSON.stringify(seen)}`);
+      // The foot on the ground goes under half a yard a second (the take's
+      // own give), whatever his pace.
+      assert.ok(seen.slid / seen.held < 0.5, `${what}: the foot he stands on slides ${(seen.slid / seen.held).toFixed(2)} yd/s`);
+      // The foot he steps with is never down at the turf while it goes
+      // (an ankle on the ground is 0.09 yd up; the take carried it at 0.10
+      // going nine yards a second), and at a defender's pace it comes a
+      // good hand's breadth higher than that.
+      assert.ok(seen.low > 0.125, `${what}: the foot he steps with is ${seen.low.toFixed(3)} yd up at its lowest`);
+      if (speed >= 3) assert.ok(seen.high > 0.24, `${what}: the foot he steps with gets ${seen.high.toFixed(2)} yd up`);
+    }
+});
+
 test("the throw: the ball stays in his hand while the arm comes through, and the arm never jumps", async () => {
   const m = await load();
   const { releaseLag, drawnFlight, RELEASE } = m.motion;
