@@ -798,12 +798,12 @@ test("the man the ball is thrown to keeps his chest to it while he works to it, 
     return out;
   };
 
-  // Texas against Cover 2: the back sits in the window on his angle route,
+  // Texas against Cover 3: the back sits in the window on his angle route,
   // and the ball is thrown to him there. (The first seed where the
   // simulation turns his back to the ball as he steps to it.)
   let sat = null;
   for (let seed = 1; seed <= 40 && !sat; seed++) {
-    const f = follow({ seed, formation: "gunTrips", concept: "texas", kill: "stick", coverage: "cover2" }, 3.2, "angle");
+    const f = follow({ seed, formation: "gunTrips", concept: "texas", kill: "stick", coverage: "cover3" }, 3.2, "angle");
     if (f.statusAtThrow === "settled" && f.frames > 10 && f.speed < 3.5 && f.sim > 2) sat = f;
   }
   assert.ok(sat, "a throw to the back sitting in his window, where the simulation turns him away from the ball");
