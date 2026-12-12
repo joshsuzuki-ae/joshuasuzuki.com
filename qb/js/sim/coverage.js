@@ -406,27 +406,38 @@ function deepMine(state, d, z) {
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
   if (!late && middle && !seamCarried(state)) {
     if (d.ai.expand < MOF_EYES_SHARE) {
-      // He commits once, to the route the quarterback is looking at as his
-      // drop or fake ends, and drives on it (deepOver): at the post's beat he
-      // has left or he hasn't.
-      if (!d.ai.jumped && state.phase === "live" && state.t >= Math.max(MOF_COMMIT, state.drop.fake || 0) && state.qbEyes && state.byId[state.qbEyes.id] && state.byId[state.qbEyes.id].route) d.ai.jumped = state.byId[state.qbEyes.id];
+      // He commits once, to the route under him the quarterback is looking at
+      // as his drop or fake ends, and drives on it (deepOver): at the post's
+      // beat he has left or he hasn't.
+      // (On a deep route under the eyes he goes with them in his zone.)
+      const eyed = state.qbEyes && state.byId[state.qbEyes.id];
+      if (!d.ai.jumped && state.phase === "live" && state.t >= Math.max(MOF_COMMIT, state.drop.fake || 0) && eyed && eyed.route && !DEEP_ROUTES.has(eyed.routeKey)) d.ai.jumped = eyed;
       return d.ai.jumped || null;
     }
     // Otherwise he is on top of the deepest route coming into the middle
     // third, not a crosser under him.
     if (mid) {
+      const qualifies = (r) => {
+        const pr = project(r, 1.5);
+        return r.vy > 2 && pr.y - state.los >= z.ld + 4 && pr.x > mid.x0 - 4 && pr.x < mid.x1 + 4 ? pr : null;
+      };
+      // He keeps the one he has while it still comes into his third.
+      if (d.ai.top && qualifies(d.ai.top)) return d.ai.top;
       let top = null;
       for (const r of routesOut(state)) {
-        const pr = project(r, 1.5);
-        if (r.vy > 2 && pr.y - state.los >= z.ld + 4 && pr.x > mid.x0 - 4 && pr.x < mid.x1 + 4 && (!top || pr.y > top.p.y)) top = { r, p: pr };
+        const pr = qualifies(r);
+        if (pr && (!top || pr.y > top.p.y)) top = { r, p: pr };
       }
+      d.ai.top = top ? top.r : null;
       if (top) return top.r;
     }
   }
   const mine = deepPlan(state).get(d.id) || null;
-  if (mine && !late && mid && !z.quarter && (z.x0 <= 5 || z.x1 >= FIELD_W - 5) && !seamCarried(state)) {
+  if (mine && !late && middleSafety(state) && !z.quarter && (z.x0 <= 5 || z.x1 >= FIELD_W - 5) && !seamCarried(state)) {
+    // Only a route breaking inside (a post), not one that starts there and
+    // breaks out (a corner route from the slot).
     const pr = project(mine, 1);
-    if (pr.x > mid.x0 && pr.x < mid.x1) return null;
+    if (pr.x > mid.x0 && pr.x < mid.x1 && Math.abs(pr.x - state.ballX) < Math.abs(mine.x - state.ballX) - 1) return null;
   }
   return mine;
 }
@@ -470,9 +481,8 @@ function deepOver(state, d, dt, z, r) {
   const pr = project(r, 0.8);
   const land = state.los + z.ld;
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
-  if (d.ai.jumped === r && !DEEP_ROUTES.has(r.routeKey)) {
-    // Jumping a route under him the eyes took him to: on it, not over it.
-    // (A deep route he stays on top of.)
+  if (d.ai.jumped === r) {
+    // Jumping the route under him the eyes took him to: on it, not over it.
     d.faceTarget = { x: qb.x, y: qb.y };
     steer(d, pr.x, pr.y + 1, dt, { arrive: false });
     return;
@@ -646,12 +656,17 @@ function zoneMatch(state) {
 const LONG_DOWN = 0.5;
 // A match coverage's seam-flat men carry the seams, so its middle safety
 // stays on top of them.
+// Whether the coverage has a man in the deep middle third.
+function middleSafety(state) {
+  if (state.middleSafety === undefined) state.middleSafety = !!state.zones.thirdM && state.defense.some((d) => d.ai.assign.t === "zone" && d.ai.assign.zone === "thirdM");
+  return state.middleSafety;
+}
 function seamCarried(state) {
   if (state.seamCarried === undefined) state.seamCarried = state.defense.some((d) => d.ai.assign.t === "zone" && state.zones[d.ai.assign.zone] && state.zones[d.ai.assign.zone].seamFlat);
   return state.seamCarried;
 }
 const MOF_EYES = 10;
-const MOF_EYES_SHARE = 0.5;
+const MOF_EYES_SHARE = 1 / 3;
 // The earliest a middle safety going with the eyes commits (or as the fake ends).
 const MOF_COMMIT = 0.6;
 function longDown(state) {
