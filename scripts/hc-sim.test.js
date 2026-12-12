@@ -179,14 +179,14 @@ test("the simulated quarterback plays like a believable starter", async () => {
   const comp = t.comp / t.att;
   const ypa = t.yds / t.att;
   const sack = t.sack / (t.att + t.sack);
-  assert.ok(comp > 0.6 && comp < 0.66, `completion rate ${comp.toFixed(3)}`); // 0.626
-  assert.ok(ypa > 6.05 && ypa < 7.05, `yards per attempt ${ypa.toFixed(2)}`); // 6.52
+  assert.ok(comp > 0.6 && comp < 0.66, `completion rate ${comp.toFixed(3)}`); // 0.617
+  assert.ok(ypa > 5.55 && ypa < 6.55, `yards per attempt ${ypa.toFixed(2)}`); // 6.04
   // Sacks come from pressure (qb-ai.js heldUp): with a loose rusher closing, some snaps he doesn't get it out.
-  assert.ok(sack > 0.02 && sack < 0.06, `sack rate ${sack.toFixed(3)}`); // 0.035
-  assert.ok(t.int / t.att > 0.006 && t.int / t.att < 0.035, `interception rate ${(t.int / t.att).toFixed(3)}`); // 0.021
+  assert.ok(sack > 0.02 && sack < 0.06, `sack rate ${sack.toFixed(3)}`); // 0.041
+  assert.ok(t.int / t.att > 0.006 && t.int / t.att < 0.035, `interception rate ${(t.int / t.att).toFixed(3)}`); // 0.024
   // (Low against Sundays' 5%: a pass with nobody underneath now comes with a back who checks and releases.)
   assert.ok(t.away / t.att > 0.01 && t.away / t.att < 0.05, `throwaway rate ${(t.away / t.att).toFixed(3)}`); // 0.030
-  assert.ok(t.runYds / t.runs > 3.95 && t.runYds / t.runs < 4.85, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`); // 4.39
+  assert.ok(t.runYds / t.runs > 3.95 && t.runYds / t.runs < 4.85, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`); // 4.42
   // The caller: with a third of these snaps on third down he runs on about a third of them, and the draw is a change-up.
   assert.ok(t.runCalls / t.plays > 0.28 && t.runCalls / t.plays < 0.34, `runs called on ${(t.runCalls / t.plays).toFixed(2)} of plays`);
   assert.ok(t.draws / t.runCalls < 0.18, `draws are ${(t.draws / t.runCalls).toFixed(2)} of the runs called`);
@@ -199,8 +199,8 @@ function trial(m, call, { reps = 80, sit = SIT, force = null, back = null, again
   for (let i = 0, n = 0; n < reps; i++) {
     const dc = m.defenseAi.createCoordinator(m.rng.createRng(`trial${i}`));
     const defense = force ? force(dc, i) : m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
-    // `against: "pressure"`: only the snaps the coordinator answered with a pressure.
-    if (against === "pressure" && !m.defense.COVERAGES[defense.coverage].pressure) continue;
+    // `against: "pressure"`: only the snaps the coordinator answered with a pressure; "coverage": the rest.
+    if (against && !!m.defense.COVERAGES[defense.coverage].pressure !== (against === "pressure")) continue;
     n += 1;
     const team = m.roster.createTeam();
     // A substitution: this man at running back.
@@ -235,10 +235,10 @@ test("no call is a cheat code and none is a wasted call", async () => {
   }
   // The calls the first build got wrong.
   for (const key of ["shanahan:yankee", "johnson:long-fake-dig"]) assert.ok(seen[key] < 14.5, `${key} ${seen[key].toFixed(1)}`);
-  // Floors a few tenths under what each measures (7.4, 13.0, 4.3, 5.0).
-  assert.ok(seen["johnson:boot-flood"] > 7, `johnson:boot-flood ${seen["johnson:boot-flood"].toFixed(1)}`);
-  assert.ok(seen["johnson:flea-flicker"] > 12.6, `johnson:flea-flicker ${seen["johnson:flea-flicker"].toFixed(1)}`);
-  assert.ok(seen["reid:texas"] > 4, `reid:texas ${seen["reid:texas"].toFixed(1)}`);
+  // Floors a few tenths under what each measures (7.1, 13.3, 5.0, 4.9).
+  assert.ok(seen["johnson:boot-flood"] > 6.7, `johnson:boot-flood ${seen["johnson:boot-flood"].toFixed(1)}`);
+  assert.ok(seen["johnson:flea-flicker"] > 12.9, `johnson:flea-flicker ${seen["johnson:flea-flicker"].toFixed(1)}`);
+  assert.ok(seen["reid:texas"] > 4.6, `reid:texas ${seen["reid:texas"].toFixed(1)}`);
   // (Its flat is the fullback's. Man coverage covers him now, so it is worth less than when he ran free.)
   assert.ok(seen["shanahan:boot-keeper"] > 4.6, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)}`);
   // Boot Keeper is the riskier of the two boots, not the better one for free.
@@ -248,10 +248,10 @@ test("no call is a cheat code and none is a wasted call", async () => {
 test("max protect on four verticals costs the checkdown: thrown away, not held until the pocket goes", async () => {
   const m = await modules();
   // Max protect keeps the back in: there is no checkdown. He used to wait on it for 4.3 seconds and was
-  // sacked on two calls in three. Now (first and 10, 200 snaps) All-Go is thrown away on 63%, sacked 3%,
-  // intercepted 4%, 2.3 yards a call; All-Go Special 56%, 3%, 6%, 3.4. With the back out (the checkdown)
-  // they are 4.5 and 5.0 a call, sacked 7%, which is why the sheet sends these two in sliding strong.
-  for (const [book, id, away, shotYards, outletYards] of [["mccarthy", "all-go", 0.63, 2.0, 4.2], ["reid", "all-go-special", 0.56, 3.1, 4.7]]) {
+  // sacked on two calls in three. Now (first and 10, 200 snaps) All-Go is thrown away on 60%, sacked 3%,
+  // intercepted 4%, 1.7 yards a call; All-Go Special 55%, 4%, 6%, 2.3. With the back out (the checkdown)
+  // they are 3.9 and 4.2 a call, sacked 7%, which is why the sheet sends these two in sliding strong.
+  for (const [book, id, away, shotYards, outletYards] of [["mccarthy", "all-go", 0.6, 1.4, 3.6], ["reid", "all-go-special", 0.55, 2.0, 3.9]]) {
     const base = m.call.normalizeCall({ book, personnel: "11", formation: "gunTrips", dir: 1, play: id, motion: "none" });
     const shot = trial(m, m.call.normalizeCall({ ...base, protection: "max" }), { reps: 200 });
     const outlet = trial(m, base, { reps: 200 });
@@ -302,19 +302,13 @@ test("a pass with nobody underneath comes with an outlet: the back checks and re
   assert.equal(s.reads[s.reads.length - 1].role, "rb", "he is the last look");
   assert.equal(s.byRole.b2.routeKey, "block", "the fullback still blocks");
   // Max protect is the coach keeping him in: the play as drawn.
-  const dig = callOf("johnson", "long-fake-dig");
-  const kept = callOf("johnson", "long-fake-dig", { protection: "max" });
-  assert.equal(m.call.outletOf(dig).pos, "RB");
+  const kept = callOf("shanahan", "yankee", { protection: "max" });
   assert.equal(kept.protection, "max", "max protect can be called on it");
   assert.equal(m.call.outletOf(kept), null);
   assert.equal(m.call.engineProtection(kept), undefined);
   assert.equal(m.snap.buildSnap({ call: kept, defense: neutral(), sit: SIT, seed: 1 }).byRole.rb.routeKey, "block");
   // The call is spoken the same either way: a checking back still counts in the protection.
-  assert.equal(m.call.protectionCount(dig), m.call.protectionCount(kept));
-  // Not on Yankee: with everyone kept in its two routes both come open against seven in coverage (18 yards
-  // a call on first and 10), so the sheet doesn't offer it.
-  assert.equal(m.call.protectionAllowed(yankee, "max"), false);
-  assert.equal(callOf("shanahan", "yankee", { protection: "max" }).protection, "weak");
+  assert.equal(m.call.protectionCount(yankee), m.call.protectionCount(kept));
   // A play that already has a man underneath, or no back to release, runs as drawn.
   for (const [book, id] of [["mcvay", "13-leak-shot"], ["johnson", "boot-flood"], ["mccarthy", "all-go"], ["mcvay", "over-wheel"], ["reid", "bubble-screen"]]) {
     assert.equal(m.call.outletOf(callOf(book, id)), null, `${book}:${id}`);
@@ -342,6 +336,26 @@ test("sacks come from pressure: against a blitz the protection decides it, and i
     const line = `${book}:${id} against pressure, sacked / thrown away: slide weak ${weak.sacks.toFixed(2)} / ${weak.away.toFixed(2)}, slide strong ${strong.sacks.toFixed(2)} / ${strong.away.toFixed(2)}, max protect ${max.sacks.toFixed(2)} / ${max.away.toFixed(2)}`;
     assert.ok(max.sacks < Math.min(weak.sacks, strong.sacks) - 0.03, line);
     assert.ok(max.away > Math.max(weak.away, strong.away), line);
+  }
+  // With two routes left he reads both: the route the concept runs to clear room is half of what he has.
+  // A go is a peek off his last step, before the concept's reads; anything else comes after them.
+  const readsOf = (book, id, protection) => {
+    const play = m.snap.createPlay({ call: callOf(book, id, protection), defense: neutral(), sit: SIT, seed: 7 });
+    m.snap.runToEnd(play);
+    return play.ai.reads.map((rd) => `${play.state.byId[rd.id].routeKey}${rd.peek ? " (peek)" : ""}`);
+  };
+  assert.deepEqual(readsOf("shanahan", "burner-post", "max"), ["go (peek)", "post"]);
+  assert.deepEqual(readsOf("johnson", "pa-crossers", "max"), ["go (peek)", "post"]);
+  assert.deepEqual(readsOf("mcvay", "over-wheel", "max"), ["go (peek)", "deepCross"]);
+  assert.deepEqual(readsOf("shanahan", "drift", "max"), ["go", "post"]);
+  // With three or more out he reads the concept as drawn.
+  assert.deepEqual(readsOf("shanahan", "burner-post", "weak"), ["post", "dig", "checkdown"]);
+  assert.equal(readsOf("mcvay", "dagger", "max").some((r) => /peek/.test(r)), false);
+  // Max protect against plain coverage is never better than the same call with its routes out.
+  for (const [book, id] of [["shanahan", "yankee"], ["shanahan", "burner-post"], ["johnson", "pa-crossers"], ["shanahan", "drift"], ["mcvay", "over-wheel"]]) {
+    const kept = trial(m, callOf(book, id, "max"), { reps: 300, against: "coverage" });
+    const released = trial(m, callOf(book, id, "weak"), { reps: 300, against: "coverage" });
+    assert.ok(kept.yards < released.yards - 1, `${book}:${id} against coverage: max protect ${kept.yards.toFixed(1)} yards a call, released ${released.yards.toFixed(1)}`);
   }
   // Where max protect leaves two routes out, the sheet's hint line says what the coach is buying.
   const hint = (book, id, protection) => m.call.glossary(callOf(book, id, protection)).protection;
@@ -384,22 +398,22 @@ test("play-action is only as good as the fake: a defense playing pass rushes thr
   const rush = (d) => d.mods.rushTime * fakeRead(d.paBite).rushTime;
   assert.ok(rush(a) > rush(b) + 0.15, `rush ${rush(a).toFixed(2)} vs ${rush(b).toFixed(2)}`);
   assert.ok(b.why.some((w) => /fake/.test(w)), b.why.join(" "));
-  // (400 snaps a side: a shot's yards swing by two a call over 80. It measures 13.0 against 10.6 yards a
-  // call, first downs on 32% against 24%, and a sack on 1% against 8%.)
+  // (400 snaps a side: a shot's yards swing by two a call over 80. It measures 13.1 against 11.1 yards a
+  // call, first downs on 33% against 29%, and a sack on 0% against 6%.)
   const good = trial(m, yankee, { force: setUp, reps: 400 });
   const bad = trial(m, yankee, { force: worn, reps: 400 });
   assert.ok(good.yards > bad.yards + 1.5, `${good.yards.toFixed(1)} vs ${bad.yards.toFixed(1)} yards a call`);
   // And it moves the chains less often, and gets him hit more.
-  assert.ok(good.convert > bad.convert + 0.05, `first downs ${good.convert.toFixed(2)} vs ${bad.convert.toFixed(2)}`);
-  assert.ok(good.sacks < bad.sacks - 0.04, `sacks ${good.sacks.toFixed(2)} vs ${bad.sacks.toFixed(2)}`);
+  assert.ok(good.convert > bad.convert + 0.02, `first downs ${good.convert.toFixed(2)} vs ${bad.convert.toFixed(2)}`);
+  assert.ok(good.sacks < bad.sacks - 0.03, `sacks ${good.sacks.toFixed(2)} vs ${bad.sacks.toFixed(2)}`);
 });
 
 test("third and short: an underneath defender cuts the crosser, and the card says so", async () => {
   const m = await modules();
   const D = m.drive;
-  // What each converts today (Shallow 58%, Drive 68%), three points either side. Sundays are about 50%:
+  // What each converts today (Shallow 61%, Drive 67%), three points either side. Sundays are about 50%:
   // when the engine's third and 3 comes down, these bands come down with it.
-  for (const [book, id, low, high] of [["shanahan", "shallow", 0.55, 0.61], ["mccarthy", "drive", 0.65, 0.71]]) {
+  for (const [book, id, low, high] of [["shanahan", "shallow", 0.58, 0.64], ["mccarthy", "drive", 0.64, 0.7]]) {
     const play = m.install.installFor(book).playById[id];
     const formation = play.formations[0];
     const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: id });

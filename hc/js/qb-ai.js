@@ -25,7 +25,7 @@ const OPEN_ENOUGH = 0.7; // how open a read has to look for him to throw it on t
 const LAYER = 9; // yards downfield where, on the boot, he puts touch on the ball
 const DEEP = 20; // yards downfield where a throw counts as a deep ball
 const INTERMEDIATE = 13; // yards downfield past which a window has to look more open the deeper it is
-const DEEP_BAR = 0.43; // how much more open a deep ball has to look
+const DEEP_BAR = 0.38; // how much more open a deep ball has to look
 const LOOK_TIME = 0.4; // seconds a read gets before he comes off it
 const LATE_FLOOR = 0.55; // the window he'll take once the progression is done
 const LATE_DEEP = 0.65; // how much more open a late deep ball has to look
@@ -36,13 +36,13 @@ const ON_TIME = 0.2; // seconds past his last hitch from which, on a call with m
 const HOLD = 4.3; // seconds after the snap he won't hold it past, whatever the drop (a long fake leaves less time after it)
 const CLOCK = 1.7; // seconds from a loose, closing rusher at which, on such a call, he stops waiting
 const ONE_ON_ONE = 0.4; // how open the best man has to look for him to take a one-on-one with a rusher loose
-const FEEL = 1.2; // seconds from a loose, closing rusher inside which he may not get the ball out
-const HOME = 0.6; // seconds from that rusher at which a starter never does
+const FEEL = 1.3; // seconds from a loose, closing rusher inside which he may not get the ball out
+const HOME = 0.7; // seconds from that rusher at which a starter never does
 const HELD_MARGIN = 0.3; // seconds past that rusher's arrival before he can try again, if the rusher was slowed
 const BLIND = 0.8; // how often he misses the defender sitting in the lane
 const ERR = 0.8; // how far off his picture of a window can be, at no processing at all
-const PLACEMENT_SHORT = 0.4; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
-const PLACEMENT = 0.95; // the same at 16 yards and beyond
+const PLACEMENT_SHORT = 0.43; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
+const PLACEMENT = 0.68; // the same at 16 yards and beyond
 const FAR = 18; // yards in the air where his placement starts to go
 const BOOT_RUN = 0.45; // seconds: an unblocked rusher this close on the boot and he runs for it
 const BOOT_HURRIED = 0.3; // seconds: this close and he has to get rid of it
@@ -59,7 +59,7 @@ const SCREEN_BAR = 0; // a screen is thrown unless the window looks this bad (a 
 const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 
 export function createQb(rng, profile = QB_PROFILE) {
-  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), hot: null, rpo: null, force: null, nerve: null, heldUntil: null, threw: null, log: [] };
+  return { rng, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), reads: [], readsFrom: null, hot: null, rpo: null, force: null, nerve: null, heldUntil: null, threw: null, log: [] };
 }
 
 function note(ai, state, kind, extra = {}) {
@@ -263,7 +263,7 @@ function throwIt(ai, state, view, why) {
   // more the farther it goes (a screen is a toss). The long ball is the
   // hardest one to place.
   const far = view.dist || 0;
-  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.155 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.008;
+  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.165 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.008;
   const offset = sd > 0 ? { x: ai.rng.gauss(0, sd), y: ai.rng.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
@@ -279,6 +279,26 @@ function throwAway(ai, state, why) {
   return true;
 }
 
+// His progression: the concept's reads, in the engine's order. A concept doesn't read the route it runs to
+// clear room (the go on Burner Post). When the call keeps men in and leaves two routes out or fewer, that
+// route is half of what he has, so he reads it too, after the concept's own.
+const NOT_A_ROUTE = new Set(["block", "mesh", "stalk"]);
+function progression(ai, state) {
+  if (ai.readsFrom === state.reads && ai.reads.length >= state.reads.length) return ai.reads;
+  ai.readsFrom = state.reads;
+  ai.reads = state.reads;
+  if (CONCEPTS[state.concept].family === "screen" || state.drop.rpo || !keptIn(state)) return ai.reads;
+  const out = state.receivers.filter((r) => r.route && !r.route.block && r.status !== "blocking" && !r.screenBlock && !NOT_A_ROUTE.has(r.routeKey));
+  const unread = out.filter((r) => !state.reads.some((rd) => rd.id === r.id));
+  if (out.length > 2 || !unread.length) return ai.reads;
+  // A go is only there early: by the time he came to it second it would be past his arm. He peeks at it
+  // first, off his last step (one look), and then works the concept's reads.
+  const early = unread.filter((r) => r.routeKey === "go");
+  const late = unread.filter((r) => !early.includes(r));
+  ai.reads = [...early, ...state.reads, ...late].map((r, i) => ({ id: r.id, n: i + 1, role: r.role, peek: early.includes(r) }));
+  return ai.reads;
+}
+
 // Called once per engine tick while the play is live.
 export function qbStep(ai, state) {
   if (state.phase !== "live" || state.ball.state !== "held" || state.throwQueue || state.qbDown) return;
@@ -286,7 +306,7 @@ export function qbStep(ai, state) {
   if (state.t < ai.nextThink) return;
   ai.nextThink = state.t + THINK;
   if (state.t < earliestRelease(state) || state.blind || state.noPass) return;
-  const reads = state.reads;
+  const reads = progression(ai, state);
   const byId = state.byId;
   const p = ai.profile;
   // On the boot the end he left unblocked trails him by design. He feels
@@ -377,10 +397,12 @@ export function qbStep(ai, state) {
       const view = look(ai, state, cur, { glance: cur.id !== eyeId });
       const alert = state.tagId === cur.id;
       if (view.open >= bar(ai, state, view, { last, alert })) {
-        const why = alert ? "alert" : last ? "checkdown" : idx === 0 ? "first" : "progression";
+        // (His last read is a checkdown only when it is a man underneath.)
+        const why = alert ? "alert" : last && view.depth < 8 ? "checkdown" : idx === 0 ? "first" : "progression";
         return void throwIt(ai, state, view, why);
       }
-      if (!last && state.t - ai.since.get(cur.id) >= LOOK_TIME) ai.spent.add(cur.id);
+      // (A peek is one look: it is there off his last step or he moves on.)
+      if (!last && (reads[idx].peek || state.t - ai.since.get(cur.id) >= LOOK_TIME)) ai.spent.add(cur.id);
     } else waiting = !last && !passedOver;
   }
 
