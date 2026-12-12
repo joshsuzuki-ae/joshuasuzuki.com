@@ -21,14 +21,14 @@ export const QB_PROFILE = {
 // Quick routes with no break to wait for.
 const FROM_THE_SNAP = new Set(["slant", "flat", "arrow", "glance", "shallow", "meshHigh", "meshLow"]);
 const THINK = 0.1; // seconds between looks at the picture
-const OPEN_ENOUGH = 0.7; // how open a read has to look for him to throw it on time
+const OPEN_ENOUGH = 0.85; // how open a read has to look for him to throw it on time
 const LAYER = 9; // yards downfield where, on the boot, he puts touch on the ball
 const DEEP = 20; // yards downfield where a throw counts as a deep ball
 const INTERMEDIATE = 13; // yards downfield past which a window has to look more open the deeper it is
-const DEEP_BAR = 0.38; // how much more open a deep ball has to look
+const DEEP_BAR = 0.1; // how much more open a deep ball has to look
 const LOOK_TIME = 0.4; // seconds a read gets before he comes off it
 const LATE_FLOOR = 0.55; // the window he'll take once the progression is done
-const LATE_DEEP = 0.65; // how much more open a late deep ball has to look
+const LATE_DEEP = 0.5; // how much more open a late deep ball has to look
 const GIVE_UP = 1.8; // seconds past his last hitch before he throws it away
 const UNDER = 0.4; // how much more open a man looks on a throw of 4 yards or less when only his separation is tight (none by 8 yards)
 const SHOT_SHARE = 0.6; // on a call with men kept in to protect, the share of the deep-ball premium a window still has to clear
@@ -41,11 +41,13 @@ const HOME = 0.7; // seconds from that rusher at which a starter never does
 const HELD_MARGIN = 0.3; // seconds past that rusher's arrival before he can try again, if the rusher was slowed
 const BLIND = 0.8; // how often he misses the defender sitting in the lane
 const ERR = 0.8; // how far off his picture of a window can be, at no processing at all
-const PLACEMENT_SHORT = 0.43; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
-const PLACEMENT = 0.68; // the same at 16 yards and beyond
+const PLACEMENT_SHORT = 0.6; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
+const PLACEMENT = 0.8; // the same at 16 yards and beyond
 const FAR = 18; // yards in the air where his placement starts to go
 const BOOT_RUN = 0.45; // seconds: an unblocked rusher this close on the boot and he runs for it
 const BOOT_HURRIED = 0.3; // seconds: this close and he has to get rid of it
+const CHECK_OUT = 1; // yards past the line the checking back has to be for the checkdown, with a clean pocket
+const TOP_DEEP = 12; // yards downfield from which the engine's picture judges the man over the top of a led ball itself
 const HANG = 0.6; // seconds in the air past which he has to judge who can close on the ball
 const CLOSE_REACT = 0.35; // seconds he gives a defender to see the throw and turn
 const CLOSE_SPEED = 0.7; // the share of his top speed a defender averages getting there
@@ -54,7 +56,7 @@ const HOT_BAR = 0.4; // the hot throw against a free rusher goes unless his man 
 const RPO_BAR = 0.5; // the RPO's throw behind the conflict defender
 const HURRIED_BAR = 0.5; // with the rush on him he takes less
 const FORCE_BAR = 0.2; // and, some snaps, almost anything
-const TRICK_BAR = 0.6; // a trick play is called to take the shot
+const TRICK_BAR = 0.7; // a trick play is called to take the shot
 const SCREEN_BAR = 0; // a screen is thrown unless the window looks this bad (a defender sitting on it)
 const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 
@@ -80,12 +82,15 @@ export function windowFor(state, r, type, snapshot = readSnapshot(state)) {
   // The same window without the man sitting under the throw (what he sees
   // when he misses that defender).
   let noLane = seen ? clamp(seen.sep / 3.2, 0, 1.4) : 0;
+  // (Missing the man in the lane doesn't hide a man over the top: where the engine's picture is under both
+  // its separation and its lane, it is the cap for a defender who gets to a ball led downfield.)
+  if (seen && seen.open < clamp(Math.min(seen.sep / 3.2, seen.lane / 2.4 + 0.25), 0, 1.4) - 1e-6) noLane = Math.min(noLane, seen.open);
   // No room left: the catch point is on the sideline.
   if (P.x < SIDELINE || P.x > FIELD_WIDTH - SIDELINE) open = noLane = 0;
   // A ball that hangs in the air gives the defense time: he judges who can
   // get to the catch point before it does, at a run, and how short of it
   // they would be. (His judgment of a closing defender, not a model of one.)
-  if (T > HANG) {
+  if (T > HANG && P.y - state.los < TOP_DEEP) {
     for (const d of state.defense) {
       if (d.rush && d.rush.phase !== "dropped") continue;
       const dx = P.x - d.x;
@@ -115,6 +120,9 @@ function onTime(state, r) {
     return route.idx >= n - 1 && past >= 1 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 4;
   }
   if (!routeReady(r)) return false;
+  // The back who checks and releases is a throw once he is out past the line. With time, he doesn't dump
+  // it to a man still in the backfield.
+  if (route && route.check && r.status !== "settled" && state.pressure.level === "clean" && r.y < state.los + CHECK_OUT) return false;
   // The engine lets a short route go from the snap. He lets one with a break
   // in it get to the break first: a slant thrown off the line goes nowhere.
   return !route || r.status === "settled" || !!route.check || route.pts.length < 2 || route.idx >= 1;
@@ -263,7 +271,7 @@ function throwIt(ai, state, view, why) {
   // more the farther it goes (a screen is a toss). The long ball is the
   // hardest one to place.
   const far = view.dist || 0;
-  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.165 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.008;
+  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.008;
   const offset = sd > 0 ? { x: ai.rng.gauss(0, sd), y: ai.rng.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
@@ -280,22 +288,25 @@ function throwAway(ai, state, why) {
 }
 
 // His progression: the concept's reads, in the engine's order. A concept doesn't read the route it runs to
-// clear room (the go on Burner Post). When the call keeps men in and leaves two routes out or fewer, that
-// route is half of what he has, so he reads it too, after the concept's own.
+// clear room (the go on Burner Post), and from some sets a route it does read isn't on the field. When the
+// call keeps men in and that leaves him fewer than three reads, he reads the routes the concept doesn't:
+// a go as one peek off his last step, before the concept's reads (by the time he came to it second it
+// would be past his arm), and the rest after them, ahead of a checking back.
 const NOT_A_ROUTE = new Set(["block", "mesh", "stalk"]);
 function progression(ai, state) {
   if (ai.readsFrom === state.reads && ai.reads.length >= state.reads.length) return ai.reads;
   ai.readsFrom = state.reads;
   ai.reads = state.reads;
-  if (CONCEPTS[state.concept].family === "screen" || state.drop.rpo || !keptIn(state)) return ai.reads;
+  if (CONCEPTS[state.concept].family === "screen" || state.drop.rpo || state.drop.boot || !keptIn(state) || state.reads.length >= 3) return ai.reads;
   const out = state.receivers.filter((r) => r.route && !r.route.block && r.status !== "blocking" && !r.screenBlock && !NOT_A_ROUTE.has(r.routeKey));
   const unread = out.filter((r) => !state.reads.some((rd) => rd.id === r.id));
-  if (out.length > 2 || !unread.length) return ai.reads;
-  // A go is only there early: by the time he came to it second it would be past his arm. He peeks at it
-  // first, off his last step (one look), and then works the concept's reads.
+  if (!unread.length) return ai.reads;
   const early = unread.filter((r) => r.routeKey === "go");
   const late = unread.filter((r) => !early.includes(r));
-  ai.reads = [...early, ...state.reads, ...late].map((r, i) => ({ id: r.id, n: i + 1, role: r.role, peek: early.includes(r) }));
+  const isCheck = (rd) => !!(state.byId[rd.id] && state.byId[rd.id].route && state.byId[rd.id].route.check);
+  const main = state.reads.filter((rd) => !isCheck(rd));
+  const tail = state.reads.filter(isCheck);
+  ai.reads = [...early, ...main, ...late, ...tail].map((r, i) => ({ id: r.id, n: i + 1, role: r.role, peek: early.includes(r) }));
   return ai.reads;
 }
 
