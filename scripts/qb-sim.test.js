@@ -2385,9 +2385,13 @@ function playAnswer(m, su, rd, snapAt, analysis = null) {
 test("answer keys: the answer can be thrown whenever the player snaps (Johnson, 24 Nov 2026, PA Crossers)", async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");
-  // This snap was a clear key (Y at 2.22 s) while a player who snapped as
-  // soon as the shift allowed was sacked at 0.88 s, in the middle of the fake:
-  // the key had studied a later look of the defense than the one he could get.
+  // This snap was once a clear key (Y at 2.22 s) while a player who snapped
+  // as soon as the shift allowed was sacked at 0.88 s, in the middle of the
+  // fake: the key had studied a later look of the defense than the one he
+  // could get. The defense now walks to its spots after a shift a step each
+  // half second of the clock (engine.js, the tell's lattice), so a snap as
+  // soon as the shift allows catches it still on its way; whatever the
+  // moment, the key's answer is thrown before any sack.
   const su = {
     seed: 155807793, los: 36, ballX: 23.583, dir: -1, down: 3, togo: 1, formation: "iPro", concept: "paCrossers", kill: "slantFlat", coverage: "cover0",
     terminology: "westCoast", weather: { kind: "clear", mph: 1, wind: { x: 0.13051869153856901, y: -0.27207783604834906 } }, runCredibility: 0.5083617847645655,
@@ -2396,18 +2400,16 @@ test("answer keys: the answer can be thrown whenever the player snaps (Johnson, 
     book: playbooks.bookSetup("johnson", playbooks.PLAYBOOKS.johnson.plays.find((p) => p.name === "PA Crossers")),
   };
   const an = m.oracle.analyzeSnap(su, { variants: 2 });
-  // Zero accounts for the fullback too (his man adds on when he blocks), so
-  // the rush gets home at 1.2 s rather than 0.9.
+  // Zero accounts for the fullback too (his man adds on when he blocks).
   const probe = m.engine.createSnap(su);
   assert.ok(probe.defense.some((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === probe.offense.find((p) => p.pos === "FB").id), "the fullback has a man");
-  assert.ok(an.sackT < 1.3, `the key knows the rush gets home before the fake is over (sackT ${an.sackT})`);
   for (const rd of an.reads) {
     for (const snapAt of [null, 16, 12, 4]) {
       const s = playAnswer(m, su, rd, snapAt);
       assert.ok(s.result.kind !== "sack" || s.throwInfo, `${rd.id} at ${rd.idealT.toFixed(2)} s, snapping at ${snapAt ?? "the first chance"}: sacked before the throw`);
     }
   }
-  assert.equal(an.bestId, null, "no answer the player can reach: the Daily won't use this snap");
+  assert.ok(an.bestId && an.reads[0].idealT < an.sackT - 0.25, `an answer he can reach before the rush (${an.bestId} at ${an.reads[0] && an.reads[0].idealT.toFixed(2)} s, sackT ${an.sackT.toFixed(2)})`);
 });
 
 test("answer keys: a Daily's answers aren't sacked before the throw, early, typical or late snap", async () => {
