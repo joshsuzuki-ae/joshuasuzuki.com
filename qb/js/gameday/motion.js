@@ -1066,7 +1066,9 @@ export function createCatchEase() {
 // The simulation lets two players stand on the same spot (a blocker and his
 // rusher are points to it). Drawn, they are bodies: anyone closer than two
 // bodies can be is eased apart along the line between them, just in the
-// picture. list: [{ p, x, y }]; x and y are moved.
+// picture. list: [{ p, x, y }]; x and y are moved. A man marked `fixed`
+// (the player the camera sits in) stays where he is put, and the other man
+// gives all the room.
 const LINEMAN = { OL: 1, DL: 1, EDGE: 1 };
 export function separate(list, scale = 1) {
   for (let pass = 0; pass < 2; pass++) {
@@ -1086,14 +1088,60 @@ export function separate(list, scale = 1) {
         // Two players on exactly the same spot part across the field.
         const ux = d > 1e-3 ? dx / d : 1;
         const uy = d > 1e-3 ? dy / d : 0;
-        const push = (min - d) * 0.5;
-        a.x -= ux * push;
-        a.y -= uy * push;
-        b.x += ux * push;
-        b.y += uy * push;
+        const gap = min - d;
+        const back = a.fixed ? 0 : b.fixed ? gap : gap * 0.5;
+        a.x -= ux * back;
+        a.y -= uy * back;
+        b.x += ux * (gap - back);
+        b.y += uy * (gap - back);
       }
     }
   }
+}
+
+// That easing apart, over time. Who is in whose way changes in one tick (a
+// rusher arrives, a man knocked down is on his feet again), and a man
+// eased that far in one tick is thrown a third of a yard: from a camera in
+// his eyes the picture lurches. So how far each man is eased changes no
+// faster than `EASES_APART` yards a second. One of these for each picture.
+const EASES_APART = 2;
+export function createApart() {
+  const off = new Map();
+  const seen = new Set();
+  return {
+    // list: [{ p, x, y, fixed }]; x and y are moved. dt: seconds since the
+    // last frame; cut: the picture jumps on this frame, so nothing is
+    // eased; apart: false while nobody is eased apart (before the snap),
+    // and whoever was comes back to where he is put.
+    update(list, scale, dt, cut, apart = true) {
+      for (const it of list) {
+        it.ox = it.x;
+        it.oy = it.y;
+      }
+      if (apart) separate(list, scale);
+      const most = EASES_APART * Math.max(0, dt);
+      seen.clear();
+      for (const it of list) {
+        seen.add(it.p.id);
+        let o = off.get(it.p.id);
+        const wx = it.x - it.ox;
+        const wy = it.y - it.oy;
+        // (A man first drawn on this frame starts where he should be.)
+        if (!o || cut) {
+          if (!o) off.set(it.p.id, (o = [0, 0]));
+          [o[0], o[1]] = [wx, wy];
+        } else {
+          const far = Math.hypot(wx - o[0], wy - o[1]);
+          const k = far > most ? most / far : 1;
+          o[0] += (wx - o[0]) * k;
+          o[1] += (wy - o[1]) * k;
+        }
+        it.x = it.ox + o[0];
+        it.y = it.oy + o[1];
+      }
+      for (const id of off.keys()) if (!seen.has(id)) off.delete(id);
+    },
+  };
 }
 
 // How high a quarterback's hips are when he stands in the pocket (yards).

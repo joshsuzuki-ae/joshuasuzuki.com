@@ -754,3 +754,184 @@ export function createCaptured(lib) {
   // ("held:backLow", "free:fwd:catch").
   return { joints, made: (id) => (recs.has(id) ? recs.get(id).key : "") };
 }
+
+// A camera in a player's eyes. Bodies are drawn where the simulation's
+// points are, and two men who meet are nearer than a face is to anything:
+// the man who sacks him arrives helmet first, and a tick later the picture
+// is the inside of that helmet, or of his own guard's leg as he goes down
+// at the guard's feet. So nobody else's body is let on to the lens: a man
+// whose helmet, trunk, arm or leg would be within `room` yards of it is
+// drawn further off, straight away from the camera's player, by as little
+// as takes all of him clear (the tackler is low, round the hips, a moment
+// later, and comes back in). He comes back no faster than `back` yards a
+// second.
+//
+// The lens is not quite where his eye is drawn: a game eases its camera's
+// height, so through a fall it trails above his eye. What is kept clear is
+// the whole of where his eye has been for the last `trails` seconds, at
+// where it is now over the ground.
+//
+// Where a modeled player's helmet is, from the joints he is given, in his
+// own height: [forward, up] of the middle of his head, and how far the
+// helmet reaches from its own middle (its mask stands a quarter of its
+// radius off the front of it). (The model's own neck puts it a little off
+// this: that is in the room.)
+const HELMET_AT = [0.038, 0.017];
+const HELMET_R = 0.149 * 1.25;
+// How thick each part of a man is, about the line through it (yards, for a
+// quarterback's build).
+const THICK = { trunk: 0.15, shoulders: 0.13, hips: 0.14, neck: 0.08, upperArm: 0.06, foreArm: 0.055, thigh: 0.095, shin: 0.065, foot: 0.05 };
+// reach: how near the camera's player a man has to be to be looked at;
+// step, most: how finely, and how far off, the least he has to go is
+// looked for (yards).
+const LENS = { room: 0.14, trails: 0.3, reach: 3, back: 4, step: 0.04, most: 1.6 };
+
+// The nearest a point `p` comes to the segment a-b, the segment moved by
+// (ox, oy) over the ground.
+function nearSeg(p, a, b, ox, oy) {
+  const ax = a[0] + ox;
+  const ay = a[1] + oy;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const dz = b[2] - a[2];
+  const len = dx * dx + dy * dy + dz * dz;
+  const t = len > 1e-9 ? clamp(((p[0] - ax) * dx + (p[1] - ay) * dy + (p[2] - a[2]) * dz) / len, 0, 1) : 0;
+  return Math.hypot(ax + dx * t - p[0], ay + dy * t - p[1], a[2] + dz * t - p[2]);
+}
+// And the nearest two segments come to each other: p1-q1, and p2-q2 moved
+// by (ox, oy) over the ground.
+function nearSegs(p1, q1, p2, q2, ox, oy) {
+  const d1 = sub(q1, p1);
+  const d2 = sub(q2, p2);
+  const r = [p1[0] - p2[0] - ox, p1[1] - p2[1] - oy, p1[2] - p2[2]];
+  const a = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2];
+  const e = d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2];
+  if (a < 1e-9) return nearSeg(p1, p2, q2, ox, oy);
+  const c = d1[0] * r[0] + d1[1] * r[1] + d1[2] * r[2];
+  let s = 0;
+  let t = 0;
+  if (e < 1e-9) s = clamp(-c / a, 0, 1);
+  else {
+    const f = d2[0] * r[0] + d2[1] * r[1] + d2[2] * r[2];
+    const b = d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2];
+    const den = a * e - b * b;
+    s = den > 1e-9 ? clamp((b * f - c * e) / den, 0, 1) : 0;
+    t = (b * s + f) / e;
+    if (t < 0) [t, s] = [0, clamp(-c / a, 0, 1)];
+    else if (t > 1) [t, s] = [1, clamp((b - c) / a, 0, 1)];
+  }
+  return Math.hypot(r[0] + d1[0] * s - d2[0] * t, r[1] + d1[1] * s - d2[1] * t, r[2] + d1[2] * s - d2[2] * t);
+}
+
+// One of these for each picture.
+export function createEyeGuard() {
+  // His eye's height lately: [when, how high].
+  const lately = [];
+  let who = null;
+  let at = null;
+  const lo = [0, 0, 0];
+  const hi = [0, 0, 0];
+  const parts = [];
+  // How far each man was moved on the last frame.
+  const was = new Map();
+  // A man's parts as lines with a thickness: [from, to, how thick].
+  function partsOf(it) {
+    const J = it.J;
+    const k = J.k;
+    const b = buildOf(it.p);
+    const mid = [0, 1, 2].map((i) => J.head[i] + (J.headFwd[i] * HELMET_AT[0] + J.headUp[i] * HELMET_AT[1]) * k);
+    parts.length = 0;
+    parts.push([mid, mid, HELMET_R * k], [J.pelvis, J.chest, THICK.trunk * b.d * k], [J.arms[0].sh, J.arms[1].sh, THICK.shoulders * b.d * k], [J.legs[0].hip, J.legs[1].hip, THICK.hips * b.d * k], [J.chest, J.head, THICK.neck * k]);
+    for (const A of J.arms) parts.push([A.sh, A.elbow, THICK.upperArm * b.limb * k], [A.elbow, A.hand, THICK.foreArm * b.limb * k]);
+    for (const L of J.legs) parts.push([L.hip, L.knee, THICK.thigh * b.limb * k], [L.knee, L.ankle, THICK.shin * b.limb * k], [L.ankle, L.toe, THICK.foot * b.limb * k]);
+    return parts;
+  }
+  // How far on to the lens he is, moved (ox, oy): over 0, some part of him
+  // is.
+  function on(body, ox, oy) {
+    let most = -Infinity;
+    for (const [from, to, thick] of body) most = Math.max(most, thick + LENS.room - nearSegs(lo, hi, from, to, ox, oy));
+    return most;
+  }
+  return {
+    // list: the frame's players with their joints ({ p, x, y, J }); eyes:
+    // the id of the player the camera sits in, and eye: where his eye is
+    // drawn ([x, y, z], as the picture reports it); now: seconds. The men
+    // in the way are moved: their joints, and x and y. Returns how many
+    // (they are to be drawn again).
+    clear(list, eyes, now, eye) {
+      const me = eyes === undefined || eyes === null || !eye ? null : list.find((it) => it.p.id === eyes);
+      if (!me) {
+        who = null;
+        was.clear();
+        return 0;
+      }
+      if (who !== eyes || at === null || Math.abs(now - at) > LENS.trails) {
+        lately.length = 0;
+        was.clear();
+      }
+      const dt = at === null ? 0 : Math.max(0, now - at);
+      who = eyes;
+      at = now;
+      lately.push([now, eye[2]]);
+      while (lately.length > 1 && now - lately[0][0] > LENS.trails) lately.shift();
+      [lo[0], lo[1], lo[2]] = eye;
+      [hi[0], hi[1], hi[2]] = eye;
+      for (const [, z] of lately) {
+        lo[2] = Math.min(lo[2], z);
+        hi[2] = Math.max(hi[2], z);
+      }
+      let moved = 0;
+      for (const it of list) {
+        if (it === me || !it.J) continue;
+        const far = Math.hypot(it.x - me.x, it.y - me.y);
+        const before = was.get(it.p.id) || 0;
+        if (far > LENS.reach && !before) continue;
+        // Straight away from the camera's player, over the ground.
+        const [ax, ay] = far > 1e-3 ? [(it.x - me.x) / far, (it.y - me.y) / far] : [0, 1];
+        const body = partsOf(it);
+        // The least he has to go that way to be clear of it. He comes
+        // back no sooner than a man steps, and never across the lens: the
+        // least is looked for from as far back as he may come this frame.
+        let s = Math.max(0, before - LENS.back * dt);
+        if (on(body, ax * s, ay * s) > 0) {
+          let a = s;
+          let b = s + LENS.step;
+          while (b < s + LENS.most && on(body, ax * b, ay * b) > 0) [a, b] = [b, b + LENS.step];
+          for (let i = 0; i < 6; i++) {
+            const mid = (a + b) / 2;
+            if (on(body, ax * mid, ay * mid) > 0) a = mid;
+            else b = mid;
+          }
+          s = b;
+        }
+        if (s <= 0) {
+          was.delete(it.p.id);
+          continue;
+        }
+        was.set(it.p.id, s);
+        moved++;
+        const ox = ax * s;
+        const oy = ay * s;
+        it.x += ox;
+        it.y += oy;
+        const Jo = it.J;
+        for (const pt of [Jo.pelvis, Jo.chest, Jo.neck, Jo.head]) {
+          pt[0] += ox;
+          pt[1] += oy;
+        }
+        for (const L of Jo.legs)
+          for (const pt of [L.hip, L.knee, L.ankle, L.toe]) {
+            pt[0] += ox;
+            pt[1] += oy;
+          }
+        for (const A of Jo.arms)
+          for (const pt of [A.sh, A.elbow, A.hand]) {
+            pt[0] += ox;
+            pt[1] += oy;
+          }
+      }
+      return moved;
+    },
+  };
+}

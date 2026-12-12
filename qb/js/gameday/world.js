@@ -116,7 +116,11 @@ export function createWorld(canvas, opts = {}) {
     //   eyes     id of the player the camera sits in: drawn without his
     //            head or helmet, still casting a whole shadow. A camera put
     //            where draw() last said his eyes were is moved over the
-    //            ground to where they are in this frame (see carried)
+    //            ground to where they are in this frame (see carried). He
+    //            is drawn where the simulation has him (other men are
+    //            eased out of his way, never he out of theirs), and nobody
+    //            else's helmet, trunk, arm or leg is drawn within 0.14 yd
+    //            of his eyes: keep the camera's near distance under that
     //   hide     Set of ids not drawn at all
     //   fallers, deadFor   who goes down at the whistle and seconds since it
     //            blew, if the game keeps those itself (default: the world

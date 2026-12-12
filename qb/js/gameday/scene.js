@@ -6,8 +6,8 @@ import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet, paintNumber } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
-import { loadClips, createCaptured } from "./captured.js";
-import { createMotion, createCatchEase, createMeshEase, tackleEase, shoveEase, momentOf, ballHolder, separate, aheadX, aheadY } from "./motion.js";
+import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
+import { createMotion, createCatchEase, createMeshEase, createApart, tackleEase, shoveEase, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -291,6 +291,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const motion = createMotion();
   const catchEase = createCatchEase();
   const meshEase = createMeshEase();
+  const apart = createApart();
+  const eyeGuard = createEyeGuard();
+  let drawnAt = null;
 
   // The modeled character and the recorded motion, each used once its file
   // has arrived.
@@ -549,7 +552,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         it.x += e.dx;
         it.y += e.dy;
       }
-      if (p.id === frame.eyes) it.headless = true;
+      // (The player the camera sits in is where the simulation has him:
+      // the picture never moves him out of another man's way.)
+      if (p.id === frame.eyes) it.headless = it.fixed = true;
       return it;
     };
     for (const p of s.offense) if (!hide || !hide.has(p.id)) list.push(item(p, theme.offense));
@@ -569,7 +574,8 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       }
       list.push(item(p, theme.defense));
     }
-    if (!presnap) separate(list, figScale);
+    apart.update(list, figScale, drawnAt === null ? 0 : now - drawnAt, ctx.snap || drawnAt === null, !presnap);
+    drawnAt = now;
     if (captured) for (const it of list) it.J = captured.joints(it, ctx, now, figScale);
     let info;
     drawnAs = skinned ? rung.players : "drawn";
@@ -589,6 +595,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       for (const it of list) if (it.near) wasNear.add(it.p.id);
       info = skinned.update(list, figScale);
     }
+    // From a camera in a player's eyes nobody else is on the lens: now his
+    // eye is known, whoever would be is moved off it and drawn again.
+    const me = captured && frame.eyes !== undefined ? info.get(frame.eyes) : null;
+    if (eyeGuard.clear(list, me ? frame.eyes : undefined, now, me ? me.eye : null)) info = drawnAs === "drawn" ? bodies.update(list, figScale) : skinned.update(list, figScale);
     playersMs += (performance.now() - t0 - playersMs) * 0.1;
     ghosts.update(ghostList, figScale);
 
