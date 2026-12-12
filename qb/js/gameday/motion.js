@@ -238,6 +238,22 @@ export function isFlip(state) {
   return !!(r && r.routeKey === "shovel");
 }
 
+// The release. The simulation lets the ball go on the instant it is thrown,
+// before any arm could come through. Drawn, the ball stays in his hand for
+// the first tenth of a second of its flight while the arm does, and from
+// there flies its arc a little faster, to be where the simulation has it
+// by the catch. (A quarter of the flight at most: a ball in the air for a
+// third of a second leaves sooner.)
+export const RELEASE = 0.1;
+export const releaseLag = (ball) => Math.min(RELEASE, 0.25 * (ball.T || 0));
+// `el` seconds after the simulation's release, how far along its flight the
+// ball is drawn (seconds of the simulation's arc); 0 while it is in his hand.
+export function drawnFlight(ball, el) {
+  const lag = releaseLag(ball);
+  if (!ball.T || el <= lag) return 0;
+  return Math.min(ball.T, ((el - lag) / (ball.T - lag)) * ball.T);
+}
+
 // Run out of bounds. The simulation blows the whistle with the ball carrier
 // still inside the sideline, by as much as three yards, and the man who ran
 // him out inside him (result.oob, result.by). Drawn, both run on. The
@@ -789,13 +805,15 @@ function target(p, ctx, r, now) {
     o.hands = [[0.28, -0.1, 1.3], [-0.12, 0.26, 1.74]];
     o.rate = 24;
     o.limbRate = 26;
-  } else if (holding && !state.qbRunner && speed < 4.5) {
-    // In the pocket: ball high in both hands, shoulders turned to throw,
-    // feet alive under him.
+  } else if (holding && !state.qbRunner) {
+    // Dropping, in the pocket or rolling out to throw: the ball in both
+    // hands up by his throwing shoulder, shoulders turned to throw, feet
+    // alive under him. (Up there it shows past his helmet from behind him,
+    // where the broadcast camera is; at his chest his own back hid it.)
     o.kind = "pocket";
     o.pitch = Math.max(0.1, o.pitch * 0.6);
     o.twist = -0.4;
-    o.hands = [[0.18, -0.03, 1.36], [0.14, 0.1, 1.42]];
+    o.hands = [[0.15, 0.13, 1.5], [0.03, 0.31, 1.55]];
     o.grip = "both";
     if (ctx.eyes === p.id) {
       // Seen from his own helmet, the ball at his chest is under the bottom
@@ -1014,6 +1032,9 @@ export function separate(list, scale = 1) {
   }
 }
 
+// The fastest a man is drawn turning (radians a second).
+const TURN = 14;
+
 export function createMotion() {
   const recs = new WeakMap();
   return {
@@ -1049,7 +1070,9 @@ export function createMotion() {
       // turn upfield; he doesn't spin on the spot.)
       const st = ctx.state;
       const turning = st.phase === "yac" && st.carrier === p.id && st.t - (st.yacStart ?? -9) < 0.35;
-      r.face = jump || ctx.snap ? want : r.face + angleDiff(want, r.face) * e(want === p.facing && !turning && !on ? 30 : 9);
+      // (However fast the simulation turns him, a body takes a quarter of
+      // a second to turn right round.)
+      r.face = jump || ctx.snap ? want : r.face + clamp(angleDiff(want, r.face) * e(want === p.facing && !turning && !on ? 30 : 9), -TURN * dt, TURN * dt);
       r.sp += (sp - r.sp) * (jump ? 1 : e(14));
       if (sp > 0.3) {
         const c = Math.cos(r.face);

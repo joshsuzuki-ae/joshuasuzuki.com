@@ -598,7 +598,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // While he is still easing onto it, the ball stays where it was caught
     // and his hands come to it.
     const held = hi && eased && holder.id === eased.id ? [hi.ball[0] - eased.dx, hi.ball[1] - eased.dy, hi.ball[2]] : hi ? hi.ball : null;
-    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor);
+    // Thrown, it leaves his hand a moment after the simulation lets it go.
+    const passer = play.ball.state === "air" && play.throwInfo ? info.get(play.qb.id) : null;
+    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null);
 
     // Art on the turf.
     art.begin();

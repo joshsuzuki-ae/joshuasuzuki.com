@@ -3,6 +3,7 @@ import { createScene, RUNGS } from "./scene.js";
 import { cameraGoal as rigGoal, easePose } from "./rigs.js";
 import { momentOf } from "./motion.js";
 import { drawOverlay } from "./overlay.js";
+import { bannerY } from "./banner.js";
 
 // Gameday: the 3D look. One instance owns a WebGL canvas and a flat canvas
 // for labels, stacked over the game's own canvas (which keeps taking the
@@ -46,6 +47,7 @@ export function createGameday(stage, opts = {}) {
   let lastReplay = false;
   let lastView = null;
   let lastInfo = null;
+  let lastNow = 0;
   let insets = { top: 0, bottom: 0, left: 0, right: 0 };
   let insetsAt = -1;
 
@@ -107,6 +109,44 @@ export function createGameday(stage, opts = {}) {
       }
   });
   menus.observe(stage, { childList: true });
+
+  // The game sets its big result lettering in the middle of the stage, which
+  // at the whistle is where the camera has put the ball carrier. Here it goes
+  // in the band of stadium above the play (banner.js), clear of him and of
+  // the man who got him, and follows if the camera brings them under it.
+  const banner = stage.querySelector(".banner");
+  let bannerAt = null;
+  function placeBanner(state, info, dt) {
+    const big = banner && !banner.hidden ? banner.querySelector(".big") : null;
+    if (!big) {
+      bannerAt = null;
+      return;
+    }
+    const size = big.offsetHeight;
+    const wide = big.offsetWidth;
+    const mid = banner.clientWidth / 2;
+    const r = state.result;
+    const ids = [r && r.kind === "sack" ? state.qb.id : state.carrier, r && r.by].filter(Boolean);
+    const keep = [];
+    for (const id of ids) {
+      const p = state.byId[id];
+      const at = info && info.get(id);
+      if (!p || !at) continue;
+      const pts = [project(at.head[0], at.head[1], at.head[2]), project(at.chest[0], at.chest[1], at.chest[2]), project(at.chest[0], at.chest[1], 0), project(p.x, p.y, 0)].filter(Boolean);
+      if (!pts.length) continue;
+      // His body, with half a yard round it; only if it is under the
+      // lettering's width.
+      const pad = 0.5 * Math.max(...pts.map((q) => q.scale));
+      const xs = pts.map((q) => q.x);
+      if (Math.max(...xs) + pad < mid - wide / 2 || Math.min(...xs) - pad > mid + wide / 2) continue;
+      const ys = pts.map((q) => q.y);
+      keep.push({ top: Math.min(...ys) - pad, bottom: Math.max(...ys) + pad });
+    }
+    const want = bannerY({ h: banner.clientHeight, top: insets.top, bottom: insets.bottom, size, keep });
+    bannerAt = bannerAt === null ? want : bannerAt + (want - bannerAt) * (1 - Math.exp(-dt * 10));
+    banner.style.placeItems = "start center";
+    big.style.marginTop = `${Math.round(bannerAt - size / 2)}px`;
+  }
 
   // Players are drawn a little beyond true size so they read at a glance;
   // more on a narrow screen, where the formation's width sets the scale.
@@ -171,6 +211,8 @@ export function createGameday(stage, opts = {}) {
       scene.setQuality(rung);
       measure(now);
       const cut = state !== lastState || !!view.replay !== lastReplay;
+      const dt = Math.max(0, Math.min(0.1, now - lastNow));
+      lastNow = now;
       lastState = state;
       lastReplay = !!view.replay;
       lastView = view;
@@ -193,6 +235,7 @@ export function createGameday(stage, opts = {}) {
       const { info } = scene.update({ state, view, now, figScale: scale, ballScale: 1.7 * scale, focus: [cam.lx, cam.ly], camera, cut, lead: view.lead || 0, cheer });
       lastInfo = info;
       scene.render(camera);
+      placeBanner(state, info, dt);
 
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
@@ -209,6 +252,7 @@ export function createGameday(stage, opts = {}) {
     dispose() {
       disposed = true;
       menus.disconnect();
+      if (banner) banner.style.placeItems = "";
       stage.removeEventListener("pointerdown", onPointer, true);
       scene.dispose();
       host.remove();

@@ -1,6 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { GRAVITY } from "../sim/field.js";
-import { isFlip, deadBall } from "./motion.js";
+import { ballHeightAt } from "../sim/ball.js";
+import { isFlip, deadBall, releaseLag, drawnFlight } from "./motion.js";
 
 // The football: a pointed prolate spheroid, 11 inches long, with laces and a
 // white stripe on the two panels beside them. In the air it flies nose first
@@ -8,6 +9,10 @@ import { isFlip, deadBall } from "./motion.js";
 // off the quarterback's hand that settles as it goes.
 
 const LENGTH = 0.31;
+// How long the ball takes to be clear of the hand that threw it (seconds).
+const LEAVES = 0.05;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const smooth = (t) => t * t * (3 - 2 * t);
 
 // How each kind of throw reads in the air, as in the 2D look: a bullet is a
 // tight, fast spiral with a long white streak; a touch throw turns slower;
@@ -99,8 +104,10 @@ export function createBall(material) {
     // state: the sim state; held: [x, y, z] of the ball in a carrier's hands
     // (or null); scale: how far beyond true size it is drawn; lead: seconds
     // past the simulation's last tick to draw it at; deadFor: seconds since
-    // the whistle, for a ball that fell incomplete.
-    update(state, held, scale, camera, facing, lead = 0, deadFor = 0) {
+    // the whistle, for a ball that fell incomplete; hand: [x, y, z] of the
+    // hand that threw it, while it is in the air (it leaves that hand a
+    // moment after the simulation releases it: see releaseLag).
+    update(state, held, scale, camera, facing, lead = 0, deadFor = 0, hand = null) {
       const b = state.ball;
       streak.visible = false;
       let x;
@@ -108,6 +115,10 @@ export function createBall(material) {
       let z;
       let flying = false;
       let down = null;
+      // How far along its flight it is drawn, and how much of the way from
+      // his hand to there it has come.
+      let el = 0;
+      let out = 1;
       // A flip (the shovel) is pushed from the hip, not thrown: no spiral
       // and no streak behind it.
       const flip = b.state === "air" && isFlip(state);
@@ -121,18 +132,31 @@ export function createBall(material) {
         y = b.y;
         z = Math.max(0.12, b.z || 0);
         flying = !!b.T;
-        if (flying && lead) {
-          const el = Math.min(state.t - b.releaseT, b.T);
-          const more = Math.min(lead, b.T - el);
-          x += ((b.target.x - b.from.x) / b.T) * more;
-          y += ((b.target.y - b.from.y) / b.T) * more;
-          z = Math.max(0.12, z + (b.vz0 - GRAVITY * el) * more);
+        if (flying) {
+          const since = Math.min(state.t - b.releaseT + lead, b.T);
+          el = since;
+          if (hand && !flip) {
+            // Out of his hand a moment late, then along the same arc.
+            el = drawnFlight(b, since);
+            out = smooth(clamp((since - releaseLag(b)) / LEAVES, 0, 1));
+          }
+          const k = el / b.T;
+          x = b.from.x + (b.target.x - b.from.x) * k;
+          y = b.from.y + (b.target.y - b.from.y) * k;
+          z = Math.max(0.12, ballHeightAt(b, el));
+          if (out < 1) {
+            x = hand[0] + (x - hand[0]) * out;
+            y = hand[1] + (y - hand[1]) * out;
+            z = hand[2] + (z - hand[2]) * out;
+          }
         }
       } else if (held) [x, y, z] = held;
       const hide = x === undefined || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
       group.visible = !hide;
       if (hide) return null;
-      const s = LENGTH * scale * (flying || down ? 1 : 0.72);
+      // (In a hand it is drawn smaller than in the air, and grows as it
+      // leaves.)
+      const s = LENGTH * scale * (down ? 1 : flying ? 0.72 + 0.28 * out : 0.72);
       mesh.scale.setScalar(s);
       mesh.position.set(x, y, z);
       if (down && down.loose) {
@@ -144,14 +168,13 @@ export function createBall(material) {
         mesh.rotateX(down.tumble);
       } else if (down && b.T) {
         // Missed and still on its way down: nose first, as it flew.
-        const el = Math.min(state.t - b.releaseT, b.T) + deadFor;
-        v.set((b.target.x - b.from.x) / b.T, (b.target.y - b.from.y) / b.T, b.vz0 - GRAVITY * el).normalize();
+        const fell = Math.min(state.t - b.releaseT, b.T) + deadFor;
+        v.set((b.target.x - b.from.x) / b.T, (b.target.y - b.from.y) / b.T, b.vz0 - GRAVITY * fell).normalize();
         q.setFromUnitVectors(up, v);
         mesh.quaternion.copy(q);
-        mesh.rotateY(el * Math.PI * 2 * SPIN);
+        mesh.rotateY(fell * Math.PI * 2 * SPIN);
       } else if (flying && flip) {
         // Nose a little up along the way it goes, turning over slowly.
-        const el = Math.min(state.t - b.releaseT, b.T);
         v.set(b.target.x - b.from.x, b.target.y - b.from.y, 0).normalize();
         v.z = 0.25;
         q.setFromUnitVectors(up, v.normalize());
@@ -159,7 +182,6 @@ export function createBall(material) {
         mesh.rotateY(el * Math.PI * 2 * SPIN * 0.3);
       } else if (flying) {
         const f = FLIGHT[b.type] || FLIGHT.bullet;
-        const el = Math.min(state.t - b.releaseT, b.T);
         v.set((b.target.x - b.from.x) / b.T, (b.target.y - b.from.y) / b.T, b.vz0 - GRAVITY * el);
         const speed = v.length();
         v.normalize();
@@ -174,14 +196,14 @@ export function createBall(material) {
         toCam.subVectors(camera.position, mesh.position);
         side.crossVectors(v, toCam).normalize();
         nrm.crossVectors(v, side);
-        const len = Math.min(3.2, speed * f.streak);
+        const len = Math.min(3.2, speed * f.streak) * out;
         streak.material.color.setHex(f.tint);
-        streak.material.opacity = f.alpha;
+        streak.material.opacity = f.alpha * out;
         m.makeBasis(v.clone().multiplyScalar(len), side.multiplyScalar(1.1 * s), nrm);
         m.setPosition(x, y, z);
         streak.matrix.copy(m);
         streak.matrixWorldNeedsUpdate = true;
-        streak.visible = true;
+        streak.visible = out > 0.05;
       } else {
         const f = Number.isFinite(facing) ? facing : Math.PI / 2;
         v.set(Math.cos(f) * 0.5, Math.sin(f) * 0.5, 0.8).normalize();

@@ -841,6 +841,55 @@ test("the man the ball is thrown to keeps his chest to it while he works to it, 
   assert.ok(deep.drawn > 2 && Math.abs(deep.drawn - deep.sim) < 0.15, `running, his back is to the passer (drawn ${(deep.drawn * 57.3).toFixed(0)}, simulation ${(deep.sim * 57.3).toFixed(0)} degrees off)`);
 });
 
+test("the big result lettering sits in the stadium's band, clear of the ball carrier", async () => {
+  const { bannerY, BAND } = await js("gameday/banner.js");
+  const over = (y, size, k, gap = 0) => y + size / 2 + gap > k.top && y - size / 2 - gap < k.bottom;
+  // A laptop: 720 high, the top bar 44 deep, the score strip 96, lettering
+  // 108 high. The camera has the ball carrier a little under the middle.
+  const desk = { h: 720, top: 44, bottom: 96, size: 108 };
+  const carrier = { top: 330, bottom: 470 };
+  // Where the game puts it (the middle of the stage) is on him.
+  assert.ok(over(desk.h / 2, desk.size, carrier));
+  const y = bannerY({ ...desk, keep: [carrier] });
+  assert.equal(y, desk.h * BAND);
+  assert.ok(!over(y, desk.size, carrier, 14));
+  // That band is the top of the picture the broadcast camera keeps the play
+  // out of (rigs.js: under 0.3 of the way down, 0.27 on a tall screen).
+  assert.ok(y + desk.size / 2 < desk.h * 0.27, `it comes down to ${(y + desk.size / 2).toFixed(0)} of ${desk.h}`);
+  assert.ok(y - desk.size / 2 >= desk.top, "it is under the top bar");
+  // Nobody to keep off: the same place.
+  assert.equal(bannerY({ ...desk }), y);
+
+  // A man up in that band (a deep ball caught far off): it goes under him,
+  // with the gap asked for, or over him if there is room there.
+  const far = { top: 100, bottom: 190 };
+  const under = bannerY({ ...desk, keep: [far] });
+  assert.equal(under, 190 + 14 + 54);
+  const low = { top: 180, bottom: 300 };
+  const high = bannerY({ ...desk, top: 0, keep: [low] });
+  assert.equal(high, 180 - 14 - 54);
+  // Two of them, one over the other: clear of both.
+  const pair = [{ top: 90, bottom: 200 }, { top: 150, bottom: 290 }];
+  const two = bannerY({ ...desk, keep: pair });
+  for (const k of pair) assert.ok(!over(two, desk.size, k, 14), `at ${two} it is on the man from ${k.top} to ${k.bottom}`);
+
+  // Wherever one man is, on a laptop or a phone held either way, it is off
+  // him whenever the stage has room for both, and always inside the stage.
+  for (const stage of [desk, { h: 640, top: 40, bottom: 150, size: 52 }, { h: 390, top: 36, bottom: 70, size: 76 }]) {
+    const lo = stage.top + 14 + stage.size / 2;
+    const hi = stage.h - stage.bottom - 14 - stage.size / 2;
+    for (let top = 0; top < stage.h; top += 7) {
+      for (const tall of [40, 90, 150]) {
+        const k = { top, bottom: top + tall };
+        const at = bannerY({ ...stage, keep: [k] });
+        assert.ok(at >= lo - 1e-9 && at <= hi + 1e-9, `${at} is outside ${lo} to ${hi}`);
+        const room = k.top - 14 - stage.size / 2 >= lo || k.bottom + 14 + stage.size / 2 <= hi;
+        if (room) assert.ok(!over(at, stage.size, k, 13.99), `a ${stage.h} stage, a man from ${k.top} to ${k.bottom}: the lettering is at ${at}`);
+      }
+    }
+  }
+});
+
 test("run out of bounds: he is drawn going over the sideline, and the man who ran him out stops at it", async () => {
   const m = await load();
   const { shoveEase } = m.motion;

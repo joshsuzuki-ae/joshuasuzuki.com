@@ -4,7 +4,7 @@
 #
 #   scripts/qb-mocap/fetch-sources.sh [dir]     (default: a folder in $TMPDIR)
 #
-# Motion: seven takes from the Carnegie Mellon University motion capture
+# Motion: thirteen takes from the Carnegie Mellon University motion capture
 # database (mocap.cs.cmu.edu; the database was created with funding from NSF
 # EIA-0196217), in B. Hahne's BVH conversion. CMU's terms: the data may be
 # copied, modified and redistributed, and included in commercial products;
@@ -18,8 +18,10 @@ set -euo pipefail
 dir="${1:-${TMPDIR:-/tmp}/qb-mocap-src}"
 mkdir -p "$dir/bvh" "$dir/ubc"
 
-# run, jog, backpedal, sidestep, standing, an overhand throw, a catch
-for take in 143_01 16_35 141_31 141_33 140_06 79_91 143_22; do
+# The takes convert.mjs reads, in its order: run, jog, backpedal, sidestep,
+# standing, a crouched backpedal, pushing, a ready stance, an overhand throw,
+# a catch, a fall forward, a fall backward, a dive.
+for take in 143_01 16_35 141_31 141_33 140_06 136_11 81_06 77_03 79_91 143_22 90_16 90_18 127_23; do
   subject=$(printf '%03d' "$((10#${take%%_*}))")
   curl -fsSL --retry 3 -o "$dir/bvh/$take.bvh" "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/$subject/$take.bvh"
 done
