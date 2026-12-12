@@ -211,7 +211,7 @@ export const DROPS = {
 // (the first role in the list is the preferred throw). `alert` is a man-beater
 // route that becomes read 1 if motion shows man.
 //
-// `read` is `key` and `keyNote` as data, on the concepts whose note is a
+// `keyRead` is `key` and `keyNote` as data, on the concepts whose note is a
 // two-way read on one defender: his job in the coverage, the route whose
 // break starts the read, and the throw each of his two moves points to
 // (concept-keys.js finds the man and his move on a snap). Nothing in the
@@ -225,7 +225,7 @@ export const CONCEPTS = {
     reads: ["f3", "f2", "b1", "rb"],
     key: "flat defender",
     keyNote: "Read the flat defender: if he sits, throw the arrow; if he widens, throw the stick.",
-    read: { key: "flat", after: "f2", moves: [{ name: "sits", on: "f2", to: "f3" }, { name: "widens", on: "f3", to: "f2" }] },
+    keyRead: { key: "flat", after: "f2", moves: [{ name: "sits", on: "f2", to: "f3" }, { name: "widens", on: "f3", to: "f2" }] },
     best: { C0: ["f2", "b1"], C1: ["b1", "f2"], C2: ["f2", "f3"], C3: ["f2", "f3"], C4: ["f3", "f2"], C6: ["f2", "f3"], FZ: ["f2", "b1"] },
     drop: { gun: "gun3", center: "uc3" },
     hot: "f2",
@@ -239,7 +239,7 @@ export const CONCEPTS = {
     reads: ["f1", "f2", "b1", "rb"],
     key: "flat defender",
     keyNote: "Read the flat defender: if he sinks under the slant, throw the flat; if he widens, throw the slant.",
-    read: { key: "flat", after: "f1", moves: [{ name: "sinks", on: "f1", to: "f2" }, { name: "widens", on: "f2", to: "f1" }] },
+    keyRead: { key: "flat", after: "f1", moves: [{ name: "sinks", on: "f1", to: "f2" }, { name: "widens", on: "f2", to: "f1" }] },
     best: { C0: ["f1", "b1"], C1: ["f1", "b1"], C2: ["f1", "b1"], C3: ["f2", "f1"], C4: ["f2", "f1"], C6: ["f1", "f2"], FZ: ["f2", "f1"] },
     drop: { gun: "gun1", center: "uc3" },
     hot: "f1",
@@ -252,7 +252,7 @@ export const CONCEPTS = {
     reads: ["f2", "f1", "b2", "rb"],
     key: "cornerback",
     keyNote: "High to low on the corner: if he squats on the hitch, throw the corner; if he bails, throw the hitch.",
-    read: { key: "corner", after: "f1", moves: [{ name: "squats", on: "f1", to: "f2" }, { name: "bails", on: "f2", to: "f1" }] },
+    keyRead: { key: "corner", after: "f1", moves: [{ name: "squats", on: "f1", to: "f2" }, { name: "bails", on: "f2", to: "f1" }] },
     best: { C0: ["f1", "b1"], C1: ["f1", "b1"], C2: ["f2", "b2"], C3: ["f1", "b1"], C4: ["f2", "f1"], C6: ["f2", "f1"], FZ: ["f1", "b1"] },
     drop: { gun: "gun3", center: "uc5" },
     hot: "f1",
@@ -277,7 +277,7 @@ export const CONCEPTS = {
     reads: ["f1", "f2", "b1", "rb"],
     key: "curl-flat defender",
     keyNote: "High-low the curl-flat defender: if he widens with the flat, throw the curl behind him.",
-    read: { key: "flat", after: "f1", moves: [{ name: "widens", on: "f2", to: "f1" }, { name: "sinks", on: "f1", to: "f2" }] },
+    keyRead: { key: "flat", after: "f1", moves: [{ name: "widens", on: "f2", to: "f1" }, { name: "sinks", on: "f1", to: "f2" }] },
     best: { C0: ["f2", "b2"], C1: ["f2", "f1"], C2: ["f1", "b1"], C3: ["f1", "f2"], C4: ["f2", "b2"], C6: ["f1", "f2"], FZ: ["f1", "f2"] },
     drop: { gun: "gun5", center: "uc5" },
     hot: "f2",
@@ -387,7 +387,7 @@ export const CONCEPTS = {
     reads: ["f2", "f1", "b1"],
     key: "post safety",
     keyNote: "Max protect: if the safety bites on the dig, the post is behind him.",
-    read: { key: "post", after: "f1", moves: [{ name: "bites", on: "f1", to: "f2" }, { name: "stays", on: "f2", to: "f1" }] },
+    keyRead: { key: "post", after: "f1", moves: [{ name: "bites", on: "f1", to: "f2" }, { name: "stays", on: "f2", to: "f1" }] },
     best: { C0: ["f2", "b1"], C1: ["f2", "f1"], C2: ["f2", "f1"], C3: ["f2", "f1"], C4: ["f1", "f2"], C6: ["f1", "f2"], FZ: ["f2", "f1"] },
     drop: { gun: "paShot", center: "paShot" },
     hot: "f1",
@@ -417,7 +417,7 @@ export const CONCEPTS = {
     reads: ["b1", "f1"],
     key: "post safety",
     keyNote: "Max protect and two routes: the deep over and the post. If the post safety jumps the over, throw the post behind him.",
-    read: { key: "post", after: "f1", moves: [{ name: "jumps", on: "f1", to: "b1" }, { name: "stays", on: "b1", to: "f1" }] },
+    keyRead: { key: "post", after: "f1", moves: [{ name: "jumps", on: "f1", to: "b1" }, { name: "stays", on: "b1", to: "f1" }] },
     best: { C0: ["b1", "f1"], C1: ["b1", "f1"], C2: ["f1", "b1"], C3: ["f1", "b1"], C4: ["f1", "b1"], C6: ["f1", "b1"], FZ: ["f1", "b1"] },
     drop: { gun: "paShot", center: "paShot" },
     hot: "f1",
@@ -430,7 +430,7 @@ export const CONCEPTS = {
     reads: ["f1", "f2", "f3"],
     key: "middle-field safety",
     keyNote: "The post splits Cover 3 deep; if the safety stays on top, the dig is under him.",
-    read: { key: "post", after: "f2", moves: [{ name: "stays", on: "f1", to: "f2" }, { name: "comes down", on: "f2", to: "f1" }] },
+    keyRead: { key: "post", after: "f2", moves: [{ name: "stays", on: "f1", to: "f2" }, { name: "comes down", on: "f2", to: "f1" }] },
     best: { C0: ["f1", "f3"], C1: ["f2", "f1"], C2: ["f2", "f1"], C3: ["f1", "f2"], C4: ["f2", "f3"], C6: ["f2", "f1"], FZ: ["f2", "f1"] },
     drop: { gun: "paShot", center: "paShot" },
     hot: "f3",

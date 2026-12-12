@@ -81,7 +81,10 @@ function manCover(state, d, dt, a = d.ai.assign) {
   const seenSpeed = Math.hypot(seen.vx, seen.vy);
   if (!trail && gained < 2.5 && seenSpeed < 3.2) {
     // Read step: hold the cushion and leverage until the release declares.
+    // He holds his spot while a man comes straight at him, never stepping
+    // toward him; to anything else he plays off what he sees.
     ty = r.y + Math.max(1.5, a.cushion0 - gained);
+    if (seen.vy > 1 && seen.vy > 2 * Math.abs(seen.vx)) ty = Math.max(ty, d.y);
     d.faceTarget = { x: qb.x, y: qb.y };
     steer(d, seen.x + insideSign * 0.9, ty, dt, { speedFrac: 0.6 });
     return;
@@ -100,6 +103,9 @@ function manCover(state, d, dt, a = d.ai.assign) {
     // trail technique ride the hip.
     const cushion = trail ? -0.4 : Math.max(1.1, a.cushion0 - gained * 0.6);
     ty = r.y + cushion;
+    // Off him, he gives ground as the man comes on: never planted on a
+    // vertical stem.
+    if (!trail) ty = Math.max(ty, d.y + seen.vy * lead);
     const flip = cushion < 3 || r.y > d.y - 4;
     d.faceTarget = flip ? null : { x: qb.x, y: qb.y };
     if (!flip) tx = seen.x + insideSign * 0.9;
@@ -108,10 +114,18 @@ function manCover(state, d, dt, a = d.ai.assign) {
     ty = seen.y + seen.vy * lead + (trail ? -0.4 : 0.3);
     d.faceTarget = null;
   }
+  // A press man stays on top of him through the release instead of chasing
+  // him back to the line, and runs with him while he is still on top.
+  if (a.press && (gained < PRESS_RELEASE || (vertical && d.y > r.y))) ty = Math.max(ty, r.y + PRESS_ON_TOP, d.y + Math.max(0, seen.vy) * lead);
   // A trail man doesn't come back to the line for a man who started off it.
   if (ownTrail) ty = Math.max(ty, los + TRAIL_FLOOR);
   steer(d, tx, ty, dt, { arrive: false });
 }
+
+// Yards a pressed receiver gains before the press man is off the release,
+// and how far on top of him he stays through it.
+const PRESS_RELEASE = 3;
+const PRESS_ON_TOP = 0.6;
 
 // Third or fourth and a few: an underneath zone defender doesn't just wall a
 // crosser in front of the sticks, he cuts him. The first defender the crosser
@@ -378,8 +392,37 @@ function underTarget(state, d) {
   return best;
 }
 
+// The vertical a deep man stays on top of (deepPlan), with two exceptions on
+// time: a single-high middle safety, who can't be on top of two seams, goes
+// with the quarterback's eyes on MOF_EYES_SHARE of snaps (unless a match
+// coverage's seam-flat men carry the seams), and a spot-drop outside third lets a post go into the middle
+// third, the middle safety's. Null: he plays his zone.
+function deepMine(state, d, z) {
+  const late = longDown(state);
+  const mid = state.zones.thirdM;
+  const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
+  if (!late && middle && !seamCarried(state)) {
+    if (d.ai.expand < MOF_EYES_SHARE) return null;
+    // Otherwise he is on top of what comes into the middle third first.
+    if (mid) {
+      let top = null;
+      for (const r of routesOut(state)) {
+        const pr = project(r, 1);
+        if (r.vy > 2 && pr.y - state.los >= HELP_DEEP_MIN && pr.x > mid.x0 + 2 && pr.x < mid.x1 - 2 && (!top || pr.y > top.p.y)) top = { r, p: pr };
+      }
+      if (top) return top.r;
+    }
+  }
+  const mine = deepPlan(state).get(d.id) || null;
+  if (mine && !late && mid && !z.quarter && (z.x0 <= 5 || z.x1 >= FIELD_W - 5) && !seamCarried(state)) {
+    const pr = project(mine, 0.5);
+    if (pr.x > mid.x0 + 2 && pr.x < mid.x1 - 2) return null;
+  }
+  return mine;
+}
+
 function helpCover(state, d, dt, z) {
-  const r = z.kind === "deep" ? deepPlan(state).get(d.id) || null : underTarget(state, d);
+  const r = z.kind === "deep" ? deepMine(state, d, z) : underTarget(state, d);
   if (!r) return false;
   if (z.kind === "deep") deepOver(state, d, dt, z, r);
   else {
@@ -542,6 +585,7 @@ function eyesOrRun(state, d, tx, ty) {
 // receivers in each man's zone, the one fewest men can reach first, each to
 // the nearest free man, every receiver getting a man before any gets two. A crosser leaving one man's zone into
 // the next is the next man's, so somebody always has him.
+const MATCH_PAST_LINE = 3;
 function zoneMatch(state) {
   if (state.zoneMatchT === state.t) return state.zoneMatch;
   const los = state.los;
@@ -550,7 +594,8 @@ function zoneMatch(state) {
   for (const d of men) {
     const z = state.zones[d.ai.assign.zone];
     for (const r of state.receivers) {
-      if (r.status === "blocking") continue;
+      // Routes past the line are handed on; a screen behind it is rallied to.
+      if (r.status === "blocking" || r.y - los < MATCH_PAST_LINE) continue;
       const pr = project(r, 0.45);
       if (!inZone(z, los, pr.x, pr.y, 1.5) && !inZone(z, los, r.x, r.y, 0.5)) continue;
       pairs.push({ d, r, k: Math.hypot(pr.x - d.x, pr.y - d.y) });
@@ -576,7 +621,14 @@ function zoneMatch(state) {
 // pocket. The underneath men plaster the nearest receivers, as a scramble
 // drill is coached.
 const LONG_DOWN = 0.5;
+// A match coverage's seam-flat men carry the seams, so its middle safety
+// stays on top of them.
+function seamCarried(state) {
+  if (state.seamCarried === undefined) state.seamCarried = state.defense.some((d) => d.ai.assign.t === "zone" && state.zones[d.ai.assign.zone] && state.zones[d.ai.assign.zone].seamFlat);
+  return state.seamCarried;
+}
 const MOF_EYES = 10;
+const MOF_EYES_SHARE = 0.5;
 function longDown(state) {
   return state.ball.state === "held" && !state.drop.run && (!!state.scramble || state.t > state.lastBeat + LONG_DOWN);
 }
@@ -608,11 +660,10 @@ function zoneCover(state, d, dt, z) {
   }
   if (z.kind === "under" && shortYardage(state) && cutCrosser(state, d, dt)) return;
   if (helping(state) && helpCover(state, d, dt, z)) return;
-  // On time each coverage plays its own rules and leaves its own windows.
-  // Once the down runs long, the deep men stay on top of the verticals
-  // (deepPlan) and the underneath men plaster the receivers.
+  // A deep man stays on top of the vertical he has (deepMine). Once the down
+  // runs long the underneath men plaster the receivers.
   if (z.kind === "deep") {
-    const mine = longDown(state) ? deepPlan(state).get(d.id) : null;
+    const mine = deepMine(state, d, z);
     if (mine) return deepOver(state, d, dt, z, mine);
   } else if (longDown(state)) {
     const r = plasterPlan(state).get(d.id);
@@ -653,7 +704,7 @@ function zoneCover(state, d, dt, z) {
   // zone he is in and nobody else has takes him (zoneMatch).
   if (z.kind !== "deep") {
     const m = zoneMatch(state).get(d.id);
-    if (m) best = m;
+    if (m && !(best && best.y - los < MATCH_PAST_LINE)) best = m;
   }
   let tx = land.x;
   let ty = land.y;

@@ -5,7 +5,7 @@ import { throwSpeed } from "./ball.js";
 // A concept's read, as the snap plays it: who the key defender is on this
 // snap, and which of his two moves he has made so far.
 //
-// The data is on the concept (offense.js `read`, beside `key` and `keyNote`,
+// The data is on the concept (offense.js `keyRead`, beside `key` and `keyNote`,
 // which say the same thing in words):
 //   key    the key defender, by his job in the coverage on the side of the
 //          two routes: "flat", "corner" or "post" (see JOBS)
@@ -17,7 +17,7 @@ import { throwSpeed } from "./ball.js";
 //
 // This file only reads the snap. It draws nothing from the snap's dice and
 // writes nothing the simulation reads: `watchKey` keeps a record on
-// `state.keyRead`, which no simulation code looks at. When and how well a
+// `state.keyMoves`, which no simulation code looks at. When and how well a
 // quarterback sees the move, and what he does about it, is each game's own.
 
 // His move is the throw he is taking away. For each of the read's two
@@ -73,7 +73,7 @@ export const JOBS = {
 // to block, a set without that receiver).
 function readOf(state) {
   const c = CONCEPTS[state.concept];
-  const read = c && c.read;
+  const read = c && c.keyRead;
   if (!read || !state.byRole || !state.routeMap) return null;
   const roles = [read.after, ...read.moves.flatMap((m) => [m.on, m.to])];
   for (const role of roles) {
@@ -163,25 +163,25 @@ export function keyMove(state) {
 
 // Keeps the read on the snap, for a card or a teaching tape to read after the
 // whistle: call it once a tick. While the ball is held it writes
-//   state.keyRead = { concept, job, id, side, after, startedAt, now, moves }
+//   state.keyMoves = { concept, job, id, side, after, startedAt, now, moves }
 // `startedAt` is when the read's route broke, `now` the move he is on at the
 // latest tick (null between the two routes), and `moves` each move he has
 // made while the ball was held, oldest first: [{ move, to, toId, at }], a
 // new entry when he goes from one route to the other. It is null on a snap
 // with no key. Nothing in the simulation reads it.
 export function watchKey(state) {
-  if (state.phase !== "live" || !state.ball || state.ball.state !== "held") return state.keyRead ?? null;
+  if (state.phase !== "live" || !state.ball || state.ball.state !== "held") return state.keyMoves ?? null;
   const r = keyMove(state);
   if (!r) {
-    state.keyRead = null;
+    state.keyMoves = null;
     return null;
   }
-  let rec = state.keyRead;
+  let rec = state.keyMoves;
   if (!rec || rec.id !== r.id || rec.concept !== r.concept) rec = { concept: r.concept, job: r.job, id: r.id, side: r.side, after: r.after, startedAt: null, now: null, moves: [] };
   if (r.started && rec.startedAt == null) rec.startedAt = state.t;
   rec.now = r.move;
   const last = rec.moves[rec.moves.length - 1];
   if (r.move && (!last || last.move !== r.move)) rec.moves.push({ move: r.move, to: r.to, toId: r.toId, at: state.t });
-  state.keyRead = rec;
+  state.keyMoves = rec;
   return rec;
 }

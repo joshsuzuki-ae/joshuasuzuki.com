@@ -99,7 +99,7 @@ export const COVERAGES = {
     family: "FZ",
     shell: "1",
     pressure: true,
-    roles: { LCB: { t: "zone", zone: "thirdL" }, RCB: { t: "zone", zone: "thirdR" }, FS: { t: "zone", zone: "thirdM" }, SS: { t: "zone", zone: "seamFlatW" }, NB: { t: "rush", gap: "edgeS" }, MIKE: { t: "zone", zone: "hookMid" }, WILL: { t: "rush", gap: "B" }, SAM: { t: "rush", gap: "edgeS" }, EDGE_W: { t: "zone", zone: "seamFlatS_drop" } },
+    roles: { LCB: { t: "zone", zone: "thirdL" }, RCB: { t: "zone", zone: "thirdR" }, FS: { t: "zone", zone: "thirdM" }, SS: { t: "zone", zone: "seamFlatS" }, NB: { t: "rush", gap: "edgeS" }, MIKE: { t: "zone", zone: "hookMid" }, WILL: { t: "rush", gap: "B" }, SAM: { t: "rush", gap: "edgeS" }, EDGE_W: { t: "zone", zone: "seamFlatW" } },
     blurb: "Five-man zone pressure: a lineman drops into the short zone, three deep, three under. The hot throw is behind the blitzer.",
   },
   simPressure: {
@@ -198,7 +198,6 @@ export function buildZones(ballX, strong) {
     hookW: pick("hook", -s),
     seamFlatS: pick("seamFlat", s),
     seamFlatW: pick("seamFlat", -s),
-    seamFlatS_drop: pick("seamFlat", -s),
     quarterSI: s < 0 ? z.quarterLI : z.quarterRI,
     quarterWI: s < 0 ? z.quarterRI : z.quarterLI,
     quarterS_C: s < 0 ? z.quarterL : z.quarterR,
