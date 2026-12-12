@@ -56,6 +56,12 @@ test("the read is the note as data: one job, the route that starts it, and two m
     const { key, after, moves } = c.keyRead;
     assert.ok(m.keys.JOBS[key], `${k}: "${key}" is a job concept-keys.js can find`);
     assert.ok(moves.length === 1 || moves.length === 2, `${k}: one move or two`);
+    // A call built on holding the post safety with the eyes names the route
+    // under him for the engine (holdEyes): the one his move to the post is on.
+    if (key === "post") {
+      const toPost = moves.find((x) => c.routes[x.to] === "post");
+      assert.ok(toPost && c.holdEyes === toPost.on, `${k}: the eyes hold ${toPost && toPost.on}, the route under the post safety`);
+    }
     const [a, b] = moves;
     assert.ok(c.keyNote.includes(a.name), `${k}: the first move is in the note's own word ("${a.name}")`);
     if (!b) {

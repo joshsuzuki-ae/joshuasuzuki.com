@@ -211,6 +211,9 @@ export const DROPS = {
 // (the first role in the list is the preferred throw). `alert` is a man-beater
 // route that becomes read 1 if motion shows man.
 //
+// `holdEyes` is the role an automatic quarterback's eyes hold through the
+// fake on a call built on holding the post safety (the route under him).
+//
 // `keyRead` is `key` and `keyNote` as data, on the concepts whose note is a
 // two-way read on one defender: his job in the coverage, the route whose
 // break starts the read, and the throw each of his two moves points to
@@ -387,6 +390,7 @@ export const CONCEPTS = {
     reads: ["f2", "f1", "b1"],
     key: "post safety",
     keyNote: "Max protect: if the safety bites on the dig, the post is behind him.",
+    holdEyes: "f1",
     keyRead: { key: "post", after: "f1", moves: [{ name: "bites", on: "f1", to: "f2" }, { name: "stays", on: "f2", to: "f1" }] },
     best: { C0: ["f2", "b1"], C1: ["f2", "f1"], C2: ["f2", "f1"], C3: ["f2", "f1"], C4: ["f1", "f2"], C6: ["f1", "f2"], FZ: ["f2", "f1"] },
     drop: { gun: "paShot", center: "paShot" },
@@ -417,6 +421,7 @@ export const CONCEPTS = {
     reads: ["b1", "f1"],
     key: "post safety",
     keyNote: "Max protect and two routes: the deep over and the post. If the post safety jumps the over, throw the post behind him.",
+    holdEyes: "f1",
     keyRead: { key: "post", after: "f1", moves: [{ name: "jumps", on: "f1", to: "b1" }, { name: "stays", on: "b1", to: "f1" }] },
     best: { C0: ["b1", "f1"], C1: ["b1", "f1"], C2: ["f1", "b1"], C3: ["f1", "b1"], C4: ["f1", "b1"], C6: ["f1", "b1"], FZ: ["f1", "b1"] },
     drop: { gun: "paShot", center: "paShot" },
@@ -430,6 +435,7 @@ export const CONCEPTS = {
     reads: ["f1", "f2", "f3"],
     key: "middle-field safety",
     keyNote: "The post splits Cover 3 deep; if the safety stays on top, the dig is under him.",
+    holdEyes: "f2",
     keyRead: { key: "post", after: "f2", moves: [{ name: "stays", on: "f1", to: "f2" }, { name: "comes down", on: "f2", to: "f1" }] },
     best: { C0: ["f1", "f3"], C1: ["f2", "f1"], C2: ["f2", "f1"], C3: ["f1", "f2"], C4: ["f2", "f3"], C6: ["f2", "f1"], FZ: ["f2", "f1"] },
     drop: { gun: "paShot", center: "paShot" },
