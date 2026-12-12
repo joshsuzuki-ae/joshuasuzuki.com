@@ -29,6 +29,29 @@ async function load() {
 
 const snapSetup = (m) => ({ seed: 42, knobs: m.knobs.KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" });
 
+// The simulation's dice move whenever the engine changes, so a test that
+// needs a play to end a certain way looks for the first seed, from the one
+// it names, that ends that way. setup: the snap, without its seed.
+// play(state): plays it to the whistle. want(state): it ended as wanted.
+function seedFor(m, setup, from, play, want, tries = 60) {
+  for (let seed = from; seed < from + tries; seed++) {
+    const state = m.engine.createSnap({ ...setup, seed });
+    m.engine.command(state, { type: "snap" });
+    play(state);
+    if (want(state)) return seed;
+  }
+  return assert.fail(`no seed from ${from} to ${from + tries - 1} plays ${setup.concept} against ${setup.coverage} so that ${want}`);
+}
+// The ball thrown to the first read (a bullet) `at` seconds in, and the
+// play run to its whistle.
+function throwAt(m, state, at) {
+  let thrown = false;
+  for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+    if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+    m.engine.step(state);
+  }
+}
+
 // Plays a snap; every tick, every player's pose and his joints from the
 // recorded motion go to `visit`.
 function play(m, lib, visit) {
@@ -654,13 +677,26 @@ test("after the whistle: the men who went down get up, everyone eases out of the
 
   // Whole plays, wired as the scene wires them. (eyes: the player a camera
   // sits in, on some of them.)
+  // Each is here for the way it ends: two completions tackled in the field
+  // of play, two run out of bounds, an incompletion and a sack. (Named by
+  // its seed alone, a play that came to end in an interception on another
+  // seed had this test complaining of a defender going 7.5 yd/s after the
+  // whistle: he was running to the man who took it, as he should, and
+  // that has its own test. So each looks for the first seed, from the one
+  // it had, that ends its way.)
+  const ENDS = {
+    tackled: (st) => st.result.kind === "complete" && !st.result.oob && !st.result.td && !!st.result.by && st.byId[st.carrier].y < 100,
+    out: (st) => st.result.kind === "complete" && !!st.result.oob && !st.result.td,
+    incomplete: (st) => st.result.kind === "incomplete",
+    sack: (st) => st.result.kind === "sack",
+  };
   const plays = [
-    ["gunTrips", "spacing", "cover3", 1.5],
-    ["gunTrips", "stick", "cover2", 1.5],
-    ["gunTrips", "smash", "cover1", 1.8],
-    ["gunTrips", "bubbleScreen", "cover3", 0.6],
-    ["gunTrey", "flood", "cover3", 1.6],
-    ["gunTrips", "stick", "cover1", 99],
+    ["gunTrips", "spacing", "cover3", 1.5, "tackled"],
+    ["gunTrips", "stick", "cover2", 1.5, "out"],
+    ["gunTrips", "smash", "cover1", 1.8, "out"],
+    ["gunTrips", "bubbleScreen", "cover3", 0.6, "tackled"],
+    ["gunTrey", "flood", "cover3", 1.6, "incomplete"],
+    ["gunTrips", "stick", "cover1", 99, "sack"],
   ];
   const LIMIT = { pelvis: 0.17, chest: 0.24, head: 0.27, ankle: 0.42, hand: 0.5 };
   const seen = { fell: 0, walked: 0, back: 0, turned: 0, kept: 0, stayed: 0 };
@@ -735,8 +771,10 @@ test("after the whistle: the men who went down get up, everyone eases out of the
   };
   let carried = null;
   for (let n = 0; n < plays.length; n++) {
-    const [formation, concept, coverage, at] = plays[n];
-    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3 + n, los: 35, formation, concept, kill: "stick", coverage, auto: true });
+    const [formation, concept, coverage, at, ends] = plays[n];
+    const setup = { ...snapSetup(m), los: 35, formation, concept, kill: "stick", coverage, auto: true };
+    const seed = seedFor(m, setup, 3 + n, (st) => throwAt(m, st, at), ENDS[ends]);
+    const state = m.engine.createSnap({ ...setup, seed });
     // (A completion and the sack from a camera in the quarterback's eyes.)
     const eyes = n === 1 || n === 5 ? state.qb.id : undefined;
     const { frame, after, captured } = wire(state, n, eyes);
@@ -822,7 +860,7 @@ test("after the whistle: the men who went down get up, everyone eases out of the
       }
       // A second into the next play's result the next snap can be set
       // under them: keep one such moment for the carry below.
-      if (n === 0 && i === 75) carried = { state, spots: new Map([...last].map(([id, v]) => [id, [v.x, v.y]])), down: [...fallers] };
+      if (n === 0 && i === 75) carried = { state, seed, spots: new Map([...last].map(([id, v]) => [id, [v.x, v.y]])), down: [...fallers] };
     }
     for (const id of fallers) {
       // (The player the camera sits in doesn't get up: a camera in his
@@ -905,7 +943,7 @@ test("after the whistle: the men who went down get up, everyone eases out of the
   // as they would have, and then come in.
   {
     const [formation, concept, coverage, at] = plays[0];
-    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, formation, concept, kill: "stick", coverage, auto: true });
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: carried.seed, los: 35, formation, concept, kill: "stick", coverage, auto: true });
     const { frame, after, captured } = wire(state, "carried");
     frame({ state, snap: true });
     m.engine.command(state, { type: "snap" });
@@ -1084,13 +1122,17 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
   // And a touchdown pass from the cameras and an interception from his
   // eyes, with everyone's reactions after them.
   const scores = [scoringSnap(m, "td"), scoringSnap(m, "int")];
-  const seen = { ticks: 0, made: new Set(), floored: 0, fell: 0, threw: 0, caught: 0, kept: 0, slid: 0, ranDown: 0, scored: 0, taken: 0 };
+  const seen = { ticks: 0, made: new Set(), floored: 0, fell: 0, threw: 0, caught: 0, kept: 0, held: 0, slid: 0, ranDown: 0, scored: 0, taken: 0 };
   const most = {};
   for (let n = 0; n < 22; n++) {
     const running = n >= 16 && n < 20;
     const score = n >= 20 ? scores[n - 20] : null;
     const [formation, concept, coverage, at, slideAt] = score ? ["gunTrips", score.concept, score.coverage, 99, null] : running ? runs[n - 16] : plays[n % plays.length];
-    const state = m.engine.createSnap(score ? scoreSetup(m, score) : { ...snapSetup(m), seed: 1 + n, los: 35, formation, concept, kill: "stick", coverage, auto: !running, scramble: running });
+    const setup = { ...snapSetup(m), los: 35, formation, concept, kill: "stick", coverage, auto: !running, scramble: running };
+    // (A run that ends the way it is here for: tackled in the field of
+    // play, or with him sliding.)
+    const seed = running ? seedFor(m, setup, 1 + n, (st) => runWithIt(m, st, n % 2 ? 1 : -1, slideAt, () => {}), (st) => (slideAt === null ? whoFalls(st).has(st.qb.id) && !slides(st) : slides(st))) : 1 + n;
+    const state = m.engine.createSnap(score ? scoreSetup(m, score) : { ...setup, seed });
     const motion = m.motion.createMotion();
     const captured = m.captured.createCaptured(lib);
     const apart = createApart();
@@ -1108,6 +1150,7 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
     const placed = new Map();
     const stoodAt = new Map();
     const slidTo = new Map();
+    const views = new Map();
     const frame = (ctx) => {
       ctx.eyes = eyes;
       ctx.alone = guard.alone();
@@ -1155,18 +1198,37 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
       }
       const me = list.find((it) => it.fixed);
       for (const it of list) [it.bx, it.by] = [it.x, it.y];
-      seen.kept += guard.clear(list, eyes, now, me ? skinned.update([{ ...me, uni, near: true, headless: true }], 1).get(eyes).eye : null);
+      const eye = me ? [...skinned.update([{ ...me, uni, near: true, headless: true }], 1).get(eyes).eye] : null;
+      seen.kept += guard.clear(list, eyes, now, eye);
       for (const it of list) {
         const { p, pose, J } = it;
-        // A man kept off the lens is moved, all of him, no faster than a
-        // man running by (twelve yards a second): that is counted here, and
-        // his parts are counted over the ground he was moved as well.
+        // A man kept off the lens is not thrown about in the picture. From
+        // the eye, his hips go no further in a frame than a man running by
+        // (twelve yards a second), or than a tenth of a yard more than
+        // they would have gone had he been left where he was: the guard
+        // lets him back at four yards a second. (It was how far the guard
+        // moved him over the ground that was held to a running man's
+        // speed. A man who tackles the quarterback head on closes with him
+        // at sixteen yards a second and is stopped at the lens: the guard
+        // moves him a quarter of a yard that frame, and from the eye his
+        // hips go half as far as they would have.) His parts are counted
+        // over the ground he was moved as well.
         const off = [it.x - it.bx, it.y - it.by];
         const before = held.get(p.id) || [0, 0];
         held.set(p.id, off);
-        const push = Math.hypot(off[0] - before[0], off[1] - before[1]);
-        most.kept = Math.max(most.kept || 0, push);
-        assert.ok(push < 0.2, `play ${n} at ${state.t.toFixed(2)} s: ${p.id} is moved ${push.toFixed(2)} yd in a frame to keep him off the lens`);
+        if (eye) {
+          const from = [J.pelvis[0] - eye[0], J.pelvis[1] - eye[1], J.pelvis[2] - eye[2]];
+          const left = [from[0] - off[0], from[1] - off[1], from[2]];
+          const was = views.get(p.id);
+          views.set(p.id, { from, left });
+          if (was && !ctx.snap && (off[0] || off[1] || before[0] || before[1])) {
+            const goes = dist(from, was.from);
+            const would = dist(left, was.left);
+            seen.held++;
+            most.kept = Math.max(most.kept || 0, goes - would);
+            assert.ok(goes < Math.max(0.2, would + 0.1), `play ${n} at ${state.t.toFixed(2)} s${ctx.deadFor ? ` and ${ctx.deadFor.toFixed(2)} after the whistle` : ""}: kept off the lens, ${p.id}'s hips go ${goes.toFixed(2)} yd in a frame from the eye (${would.toFixed(2)} if he had been left)`);
+          }
+        } else views.delete(p.id);
         const stood = stoodAt.get(p.id) || [0, 0];
         // (A slide carries him on over the turf at the speed he was
         // running: that is ground he covers, like his stride's. Counted as
@@ -1229,7 +1291,7 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
   // All of it was there to be checked.
   assert.ok(seen.ticks > 4000, `${seen.ticks} frames`);
   for (const what of ["pose", "throw", "fall", "ready", "held", "free", "still", "celebrate", "clap", "dejected"]) assert.ok(seen.made.has(what), `nobody was made of "${what}" (${[...seen.made].join(", ")})`);
-  assert.ok(seen.floored > 20 && seen.fell > 400 && seen.threw > 100 && seen.caught > 100 && seen.kept > 10 && seen.slid === 2 && seen.ranDown === 2 && seen.scored === 1 && seen.taken === 1, JSON.stringify({ ...seen, made: [...seen.made] }));
+  assert.ok(seen.floored > 20 && seen.fell > 400 && seen.threw > 100 && seen.caught > 100 && seen.kept > 10 && seen.held > 10 && seen.slid === 2 && seen.ranDown === 2 && seen.scored === 1 && seen.taken === 1, JSON.stringify({ ...seen, made: [...seen.made] }));
   // And the limits are a body's, not loose ones: the fastest hips are well
   // under a sprinter's foot.
   assert.ok(most.pelvis < most.ankle && most.ankle < most.hand, JSON.stringify(most));
@@ -1359,6 +1421,58 @@ test("a man stopped in one frame gathers his feet at a body's speed, and whateve
   const [life, phone] = [throwing(1), throwing(1.6)];
   assert.ok(life > 25 / 60 + 0.03, `throwing, his hand goes ${life.toFixed(2)} of his size in a frame at the fastest`);
   assert.ok(Math.abs(phone - life) < 1e-6, `at 1.6 times life size his throwing hand goes ${phone.toFixed(3)} of his size in a frame at the fastest, and ${life.toFixed(3)} at life size`);
+});
+
+test("a man whose hips pass under the eye of the player the camera is in is held off the lens the way he came: he is not thrown from one side of it to the other", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  // A defender walked straight through where the quarterback stands, his
+  // hips passing a hand's breadth and a finger's from under the
+  // quarterback's eye, with that eye where it is on his feet and where it
+  // is as he goes down. A man in the way is moved straight away from the
+  // lens, from the eye to his hips: with his hips all but under the eye
+  // that bearing turns right round in a frame, and he was put on the other
+  // side of the lens, up to 0.57 yd across the picture. Now he is held off
+  // it the way he came, and comes round after.
+  for (const aside of [0.1, 0.02])
+    for (const up of [1.74, 1]) {
+      const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, concept: "verts", kill: "stick", auto: true });
+      m.engine.command(state, { type: "snap" });
+      m.engine.step(state);
+      const [q, d] = [state.qb, state.byId.d_MIKE];
+      const motion = m.motion.createMotion();
+      const captured = m.captured.createCaptured(lib);
+      const guard = m.captured.createEyeGuard();
+      [q.vx, q.vy] = [0, 0];
+      [d.x, d.y, d.facing, d.vx, d.vy] = [q.x - 1.6, q.y + aside, 0, 4, 0];
+      const eye = [q.x, q.y, up];
+      const what = `${aside} yd aside, the eye ${up} yd up`;
+      let now = 0;
+      let was = null;
+      const seen = { moved: 0, under: 0 };
+      for (let i = 0; i < 48; i++) {
+        d.x += d.vx / 60;
+        const ctx = { state, snap: i === 0 };
+        const list = [q, d].map((p) => ({ p, x: p.x, y: p.y, J: captured.joints({ p, pose: motion.pose(p, ctx, now), x: p.x, y: p.y }, ctx, now, 1) }));
+        const J = list[1].J;
+        const left = [J.pelvis[0] - eye[0], J.pelvis[1] - eye[1], J.pelvis[2] - eye[2]];
+        seen.moved += guard.clear(list, q.id, now, eye);
+        now += 1 / 60;
+        const from = [J.pelvis[0] - eye[0], J.pelvis[1] - eye[1], J.pelvis[2] - eye[2]];
+        if (Math.hypot(left[0], left[1]) < 0.3) seen.under++;
+        // (Nothing of him is on the lens: his head is a helmet's reach and
+        // more from the eye.)
+        assert.ok(dist(J.head, eye) > 0.25, `${what}, frame ${i}: his head is ${dist(J.head, eye).toFixed(2)} yd from the eye`);
+        if (was) {
+          const goes = dist(from, was.from);
+          const would = dist(left, was.left);
+          assert.ok(goes < Math.max(0.2, would + 0.1), `${what}, frame ${i}: from the eye his hips go ${goes.toFixed(2)} yd in a frame (${would.toFixed(2)} if he had been left)`);
+        }
+        was = { from, left };
+      }
+      // (He was in the way, and his hips did go under the eye.)
+      assert.ok(seen.moved > 8 && seen.under > 3, `${what}: ${JSON.stringify(seen)}`);
+    }
 });
 
 test("a ball thrown from straight behind him: as it changes shoulder his hands come round to it, they are not thrown from one side of him to the other", async () => {

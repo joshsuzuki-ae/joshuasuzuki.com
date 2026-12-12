@@ -1166,8 +1166,15 @@ const HELMET_R = 0.149 * 1.25;
 const THICK = { trunk: 0.15, shoulders: 0.13, hips: 0.14, neck: 0.08, upperArm: 0.06, foreArm: 0.055, thigh: 0.095, shin: 0.065, foot: 0.05 };
 // reach: how near the camera's player a man has to be to be looked at;
 // step, most: how finely, and how far off, the least he has to go is
-// looked for (yards).
-const LENS = { room: 0.14, trails: 0.3, reach: 3, back: 4, step: 0.04, most: 1.6 };
+// looked for (yards). under, turns: a man being moved goes on the way he
+// is being moved, which comes round to straight away from the lens at
+// `turns` radians a second, and not at all while his hips are within
+// `under` yards of the eye over the ground. (Straight away is from the eye
+// to his hips. A tackler round the legs of the camera's player has his
+// hips all but under that eye, and the bearing swung most of a quarter
+// turn in a frame: moved along it, he was thrown half a yard across the
+// picture.)
+const LENS = { room: 0.14, trails: 0.3, reach: 3, back: 4, step: 0.04, most: 1.6, under: 0.25, turns: 6 };
 
 // The nearest a point `p` comes to the segment a-b, the segment moved by
 // (ox, oy) over the ground.
@@ -1215,7 +1222,7 @@ export function createEyeGuard() {
   const lo = [0, 0, 0];
   const hi = [0, 0, 0];
   const parts = [];
-  // How far each man was moved on the last frame.
+  // How far each man was moved on the last frame, and which way: [x, y].
   const was = new Map();
   // How near the nearest other man's hips were to his eyes, over the
   // ground, on the last frame.
@@ -1281,9 +1288,18 @@ export function createEyeGuard() {
         const [dx, dy] = [it.J.pelvis[0] - eye[0], it.J.pelvis[1] - eye[1]];
         const far = Math.hypot(dx, dy);
         nearest = Math.min(nearest, far);
-        const before = was.get(it.p.id) || 0;
+        const had = was.get(it.p.id);
+        const before = had ? Math.hypot(had[0], had[1]) : 0;
         if (far > LENS.reach && !before) continue;
-        const [ax, ay] = far > 1e-3 ? [dx / far, dy / far] : [0, 1];
+        let [ax, ay] = far > 1e-3 ? [dx / far, dy / far] : [0, 1];
+        // (A man already being moved: the way he is being moved, coming
+        // round to that.)
+        if (before > 1e-3) {
+          const way = Math.atan2(had[1], had[0]);
+          const most = far > LENS.under ? LENS.turns * dt : 0;
+          const to = way + clamp(angleDiff(Math.atan2(ay, ax), way), -most, most);
+          [ax, ay] = [Math.cos(to), Math.sin(to)];
+        }
         const body = partsOf(it);
         // The least he has to go that way to be clear of it. He comes
         // back no sooner than a man steps, and never across the lens: the
@@ -1304,10 +1320,11 @@ export function createEyeGuard() {
           was.delete(it.p.id);
           continue;
         }
-        was.set(it.p.id, s);
-        moved++;
         const ox = ax * s;
         const oy = ay * s;
+        if (had) [had[0], had[1]] = [ox, oy];
+        else was.set(it.p.id, [ox, oy]);
+        moved++;
         it.x += ox;
         it.y += oy;
         const Jo = it.J;
