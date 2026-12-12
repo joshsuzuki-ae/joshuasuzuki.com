@@ -430,7 +430,13 @@ function presnapCommand(state, cmd) {
       // The QB is at the line: called shifts and motions start from here.
       if (!state.atLine) {
         state.atLine = true;
-        state.atLineT = state.t;
+        // The clock at the line starts here, however long the huddle took,
+        // so what follows is the same step for step as the answer key's.
+        const t0 = state.t;
+        state.t = 0;
+        state.atLineT = 0;
+        if (state.qbEyes) state.qbEyes.since -= t0;
+        if (state.lastLook) state.lastLook.t -= t0;
       }
       return true;
     case "hut": {
