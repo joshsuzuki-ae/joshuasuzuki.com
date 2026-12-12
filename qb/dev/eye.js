@@ -31,6 +31,9 @@
 // game's own two),
 // and follow=<player id, or carrier> with side=<radians round him>,
 // dist=<yards> and look=<yards up to aim at>.
+// size=<n>: the players drawn n times life size (1.14 from the two
+// cameras above, life size otherwise; the game draws them 1.25 times on a
+// desk and 1.6 on a phone).
 // manual: frames advance only when window.eyeStep(ms) is called, for
 // recording.
 import { DT, command, step, createSnap, autoThrowType } from "../js/sim/engine.js";
@@ -203,9 +206,9 @@ function frame(now) {
   const yaw = Math.PI / 2 + look.yaw;
   const cp = Math.cos(look.pitch);
   const dir = [Math.cos(yaw) * cp, Math.sin(yaw) * cp, Math.sin(look.pitch)];
-  let scale = 1;
+  let scale = num("size", 1);
   if (cam === "broadcast" || cam === "all22") {
-    scale = 1.14;
+    scale = num("size", 1.14);
     easePose(rig, cameraGoal(cam, state, { aspect: window.innerWidth / window.innerHeight, huddle, replay: false, routes: null, safe: { left: 0.05, right: 0.95, top: 0.12, bottom: 0.86 }, figScale: scale }), dt, cut);
     camera.fov = rig.fov;
     camera.position.set(rig.x, rig.y, rig.z);

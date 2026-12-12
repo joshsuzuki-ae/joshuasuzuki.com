@@ -430,7 +430,38 @@ const LETS_GO = 0.35;
 // long the arms-up take runs before he goes on to clapping, or stands.
 // held: a man coming to him who is stopped within that many yards of his
 // place, for that many seconds, reacts from where he is.
-const SCORE = { joins: 22, jog: 6.8, hurries: 7, ring: [1.6, 1.05], settles: [0.1, 0.45], sulks: [1.7, 2.8], leaves: [0.8, 2.6], round: 8, inside: 2, among: [12, 88], lasts: 3.2, held: [2.2, 0.35] };
+//
+// A reaction is one take after another: [[take, for how many seconds of
+// it], ...], the last going on (clapping) or ending with him standing (the
+// arms-up take). The men who react where they are take the REACTIONS in
+// turn across the field, and the men who run to him three of them in turn
+// round the ring, so that men side by side do different things: three
+// linemen flinging their arms out together read as a pose, not as three
+// men. wait: how long he stands first.
+//
+// And whatever the timing comes to, no two men within `beside` yards of
+// each other have their arms out wide at once, and no two within `near`
+// throw them out inside `flings` seconds of each other. wide: the seconds
+// of the arms-up take in which they are out (it flings them out twice). A
+// man about to throw his out while a neighbour's are, or `apart` seconds
+// either side, claps until they are down (for `meanwhile` seconds at
+// least); so does a man beside the one who scored, until he has thrown
+// his.
+// Each man's arms-up take also runs a little faster or slower than the
+// next man's (`paces`). The clapping is a loop `claps[0]` seconds long,
+// in which each man has his own of `claps[1]` places, `claps[2]` of them
+// on from the last man's: no two are ever at the same place in it.
+const SCORE = { joins: 22, jog: 6.8, hurries: 7, ring: [1.6, 1.05], settles: [0.1, 0.45], sulks: [1.7, 2.8], leaves: [0.8, 2.6], round: 8, inside: 2, among: [12, 88], lasts: 3.2, held: [2.2, 0.35], paces: [0.94, 1.06], claps: [2.05, 11, 4], beside: 4, near: 9, flings: 0.75, wide: [[0, 0.7], [2.1, 3.2]], apart: 0.12, meanwhile: 0.8 };
+const ARMS_UP = ["celebrate", SCORE.lasts];
+// (Thrown out once, and dropped.)
+const ARMS_ONCE = ["celebrate", 1];
+const REACTIONS = [
+  { wait: 0.1, acts: [ARMS_UP, ["clap"]] },
+  { wait: 0.3, acts: [["clap", 0.6], ARMS_ONCE, ["clap"]] },
+  { wait: 0.9, acts: [ARMS_UP] },
+  { wait: 0.2, acts: [["clap"]] },
+  { wait: 0.6, acts: [["clap", 2.9], ARMS_UP] },
+];
 // With nobody to say when a man who went down is up (the drawn players):
 // this long after the whistle.
 const DOWN_FOR = 5;
@@ -648,9 +679,47 @@ export function createAfter() {
     });
     return to;
   }
+  // He begins a reaction (its takes in turn), and takes up the next of
+  // them. (His place in the clapping is kept from the whistle, so that it
+  // is his own whenever he comes to clap.)
+  const beat = (r, deadFor) => deadFor + (r.phase || 0);
+  function begin(r, acts, deadFor) {
+    [r.mode, r.acts, r.step] = ["react", acts, 0];
+    take(r, deadFor);
+  }
+  function take(r, deadFor) {
+    r.act = r.acts[r.step][0];
+    r.from = r.act === "clap" ? beat(r, deadFor) : 0;
+    [r.since, r.acted] = [r.from, 0];
+  }
+  // When a man `since` seconds into the arms-up take, of which he does
+  // `lasts` seconds at `tempo`, has his arms out wide: seconds from now.
+  const wide = (since, lasts, tempo) => SCORE.wide.filter((w) => w[0] < lasts).map((w) => [(w[0] - since) / tempo, (Math.min(w[1], lasts) - since) / tempo]);
+  // Whether, taking up `act` now, he would have his arms out while those
+  // of a man beside him are, or throw them out with a man near him (or
+  // the man who scored, beside him, has yet to throw his).
+  function together(state, p, r, act) {
+    if (act[0] !== "celebrate") return false;
+    const mine = wide(0, act[1], r.tempo || 1);
+    for (const q of p.side === "O" ? state.offense : state.defense) {
+      const o = q === p ? null : recs.get(q.id);
+      const far = o ? Math.hypot(q.x + o.x - p.x - r.x, q.y + o.y - p.y - r.y) : Infinity;
+      if (far > SCORE.near) continue;
+      const beside = far < SCORE.beside;
+      if (beside && q.id === r.hero && (o.mode === "coast" || o.mode === "wait")) return true;
+      if (o.mode !== "react" || o.act !== "celebrate") continue;
+      for (const his of wide(o.since, o.acts[o.step][1], o.tempo || 1)) for (const w of mine) if (beside ? w[0] < his[1] + SCORE.apart && his[0] < w[1] + SCORE.apart : Math.abs(w[0] - his[0]) < SCORE.flings) return true;
+    }
+    return false;
+  }
+  // He begins `acts`: clapping first while a man beside him has his arms
+  // out, when his own would be.
+  const react = (state, p, r, acts, deadFor) => begin(r, together(state, p, r, acts[0]) ? [["clap", SCORE.meanwhile], ...acts] : acts, deadFor);
   // After a touchdown or a takeaway (SCORE): what each man does instead of
   // heading for the huddle, or nothing for an ordinary play. id to
-  // { next, act, then, wait, to, jog, runs, low, sulks, arrives, hero }.
+  // { next, acts, wait, to, jog, runs, low, sulks, arrives, phase, tempo,
+  // hero }. (acts: his reaction where he is; arrives: his reaction when he
+  // gets to the man he runs to.)
   // home: the side ("O" or "D") whose bench is on the x = 0 sideline.
   function cast(state, home) {
     const r = state.result;
@@ -664,6 +733,10 @@ export function createAfter() {
     const losers = won === "O" ? state.defense : state.offense;
     const frac = (p, n) => (hashId(p.id) % n) / (n - 1);
     const settles = (p) => SCORE.settles[0] + frac(p, 7) * (SCORE.settles[1] - SCORE.settles[0]);
+    const paced = (p) => SCORE.paces[0] + frac(p, 6) * (SCORE.paces[1] - SCORE.paces[0]);
+    // (The next man's place in the clapping.)
+    let nth = 0;
+    const phase = () => (((nth++ * SCORE.claps[2]) % SCORE.claps[1]) / SCORE.claps[1]) * SCORE.claps[0];
     // Where the man they come to will have pulled up.
     const sp = hero ? Math.hypot(hero.vx || 0, hero.vy || 0) : 0;
     const at = hero ? [hero.x + ((hero.vx || 0) * sp) / (2 * EASE.slows), hero.y + ((hero.vy || 0) * sp) / (2 * EASE.slows)] : null;
@@ -680,13 +753,18 @@ export function createAfter() {
       // (Running, and not backing up: he runs on to him without stopping.)
       const sp2 = Math.hypot(p.vx || 0, p.vy || 0);
       const runs = sp2 > 2 && (p.vx * Math.cos(p.facing) + p.vy * Math.sin(p.facing)) / sp2 > 0.5;
-      roles.set(p.id, { next: "walk", to: [at[0] + Math.cos(a) * radius, at[1] + Math.sin(a) * radius], jog: true, runs, arrives: hashId(p.id) % 2 ? "clap" : "celebrate", then: "clap", hero: hero.id, wait: settles(p) });
+      roles.set(p.id, { next: "walk", to: [at[0] + Math.cos(a) * radius, at[1] + Math.sin(a) * radius], jog: true, runs, arrives: REACTIONS[[0, 3, 1][i % 3]].acts, phase: phase(), tempo: paced(p), hero: hero.id, wait: settles(p) });
     });
-    for (const p of winners) {
-      if (roles.has(p.id)) continue;
-      const way = hashId(p.id) % 3;
-      roles.set(p.id, p === hero ? { next: "react", act: "celebrate", then: "clap", wait: SCORE.settles[0] } : { next: "react", act: way === 1 ? "clap" : "celebrate", then: way === 0 ? "clap" : null, hero: hero ? hero.id : null, wait: settles(p) });
-    }
+    if (hero) roles.set(hero.id, { next: "react", acts: [ARMS_UP, ["clap"]], phase: phase(), wait: SCORE.settles[0] });
+    // The rest of his side, where they are: across the field in the order
+    // they stand, each man the next of the REACTIONS.
+    winners
+      .filter((p) => !roles.has(p.id))
+      .sort((a, b) => a.x - b.x || a.y - b.y)
+      .forEach((p, i) => {
+        const way = REACTIONS[i % REACTIONS.length];
+        roles.set(p.id, { next: "react", acts: way.acts, phase: phase(), tempo: paced(p), hero: hero ? hero.id : null, wait: way.wait + frac(p, 5) * 0.1 });
+      });
     // The other side: toward its own sideline, straight across.
     const edge = (p) => (p.side === home ? SCORE.inside : FIELD_WIDTH - SCORE.inside);
     let beaten = null;
@@ -697,7 +775,7 @@ export function createAfter() {
       const sulks = p === beaten ? SCORE.sulks[0] : won === "D" && p === state.qb ? SCORE.sulks[1] : 0;
       // (The men round him are the first to turn away.)
       const leaves = hero && Math.hypot(p.x - at[0], p.y - at[1]) < SCORE.round ? SCORE.settles : SCORE.leaves;
-      roles.set(p.id, sulks ? { next: "react", act: "dejected", sulks: sulks + frac(p, 5) * 0.6, to, low: true, wait: SCORE.settles[0] } : { next: "walk", to, low: true, wait: leaves[0] + frac(p, 9) * (leaves[1] - leaves[0]) });
+      roles.set(p.id, sulks ? { next: "react", acts: [["dejected"]], sulks: sulks + frac(p, 5) * 0.6, to, low: true, wait: SCORE.settles[0] } : { next: "walk", to, low: true, wait: leaves[0] + frac(p, 9) * (leaves[1] - leaves[0]) });
     }
     return roles;
   }
@@ -792,13 +870,23 @@ export function createAfter() {
           } else if (r.mode === "wait") {
             [r.vx, r.vy] = [0, 0];
             r.wait -= dt;
-            if (r.wait <= 0) [r.mode, r.since] = [r.next === "react" ? "react" : "walk", 0];
+            if (r.wait <= 0) {
+              if (r.next === "react") react(state, p, r, r.acts, opts.deadFor);
+              else [r.mode, r.since] = ["walk", 0];
+            }
           } else if (r.mode === "react") {
-            // Reacting where he stands: one take, then the next (or none),
+            // Reacting where he stands: one take, then the next (or none;
+            // clapping on while his arms would be out with a neighbour's),
             // and a man who only stops a moment walks on.
-            r.since += dt;
-            if (r.sulks && r.since >= r.sulks) [r.mode, r.act] = ["walk", null];
-            else if (r.act === "celebrate" && r.since >= SCORE.lasts) [r.act, r.since] = [r.then || null, 0];
+            r.since = r.act === "clap" ? beat(r, opts.deadFor) : r.since + dt * (r.tempo || 1);
+            r.acted += dt;
+            const lasts = r.act ? r.acts[r.step][1] : 0;
+            if (r.sulks && r.acted >= r.sulks) [r.mode, r.act] = ["walk", null];
+            else if (lasts && r.since - r.from >= lasts && !(r.step + 1 < r.acts.length && together(state, p, r, r.acts[r.step + 1]))) {
+              r.step++;
+              if (r.step < r.acts.length) take(r, opts.deadFor);
+              else r.act = null;
+            }
           } else if (r.mode === "walk") {
             const tx = r.to[0] - (p.x + r.x);
             const ty = r.to[1] - (p.y + r.y);
@@ -806,8 +894,11 @@ export function createAfter() {
             // (A man come to join another reacts when he gets there, or
             // from where he is when a man standing in his place has held
             // him up a step or two short of it.)
-            if (far < 0.25 || (r.held || 0) > SCORE.held[1]) [r.vx, r.vy, r.s, r.mode, r.act, r.since, r.held] = [0, 0, 0, r.arrives ? "react" : "there", r.arrives || null, 0, 0];
-            else {
+            if (far < 0.25 || (r.held || 0) > SCORE.held[1]) {
+              [r.vx, r.vy, r.s, r.held] = [0, 0, 0, 0];
+              if (r.arrives) react(state, p, r, r.arrives, opts.deadFor);
+              else r.mode = "there";
+            } else {
               // He walks, or jogs from a long way off, and slows into it,
               // round anyone between him and where he is going.
               const way = round(p, p.x + r.x, p.y + r.y, tx / far, ty / far, scale, Math.min(1, far / ROUND_HIM.near));
