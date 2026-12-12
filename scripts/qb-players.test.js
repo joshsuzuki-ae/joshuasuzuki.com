@@ -570,14 +570,15 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
   const lib = m.captured.parseClips(bytes("mocap.bin"));
   const { tackleEase, shoveEase } = m.motion;
   // The most a part may move in a sixtieth of a second, over the ground he
-  // himself covered (yards): hips, chest and head at ten to thirteen yards a
-  // second (a blocker leaning on his man and turning), a foot at twenty-three
-  // (a sprinter's), a hand at twenty-seven, and the hand that throws at
-  // thirty-six. Before the changes of what a man is made of were eased, a
-  // change of stride moved his hips a fifth of a yard in one frame, the arm
-  // jumped three quarters of a yard at the release, and a man knocked down
-  // was on his feet again in one frame.
-  const LIMIT = { pelvis: 0.17, chest: 0.2, head: 0.22, ankle: 0.38, hand: 0.45 };
+  // himself covered (yards): his hips at ten yards a second, his chest at
+  // fourteen and his head at sixteen (a blocker leaning three quarters of a
+  // yard over his feet and turning with his man as fast as a man is drawn
+  // turning), a foot at twenty-three (a sprinter's), a hand at twenty-seven,
+  // and the hand that throws at thirty-six. Before the changes of what a man
+  // is made of were eased, a change of stride moved his hips a fifth of a
+  // yard in one frame, the arm jumped three quarters of a yard at the
+  // release, and a man knocked down was on his feet again in one frame.
+  const LIMIT = { pelvis: 0.17, chest: 0.24, head: 0.27, ankle: 0.38, hand: 0.45 };
   const plays = [
     ["gunTrips", "spacing", "cover3", 1.5],
     ["gunTrips", "stick", "cover2", 1.5],
@@ -659,6 +660,67 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
   // And the limits are a body's, not loose ones: the fastest hips are well
   // under a sprinter's foot.
   assert.ok(most.pelvis < most.ankle && most.ankle < most.hand, JSON.stringify(most));
+});
+
+test("a defender on the move has his hips square to the way he goes and his head on what he is watching: nobody backpedals at a sprint", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  // Two routes out and everyone else kept in (Yankee from the I): seven in
+  // coverage with nobody to cover, walling, bracketing and robbing while
+  // they watch the quarterback. Against zone and against man.
+  for (const coverage of ["cover3", "cover1"]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 5, los: 35, formation: "iPro", concept: "yankee", coverage, auto: true });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    let now = 0;
+    const seen = { moving: 0, square: 0, turned: 0, looking: 0, away: 0 };
+    const late = new Map();
+    m.engine.command(state, { type: "snap" });
+    for (let i = 0; i < 270 && state.phase !== "dead"; i++) {
+      m.engine.step(state);
+      const ctx = { state, snap: i === 0 };
+      for (const p of state.defense) {
+        const pose = motion.pose(p, ctx, now);
+        const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, now, 1);
+        const sp = Math.hypot(p.vx, p.vy);
+        if (sp < 2.5 || pose.kind === "rush" || pose.kind === "down") continue;
+        seen.moving++;
+        // Going forward, backward or sideways by his hips, not on a slant
+        // across them (that is what slid).
+        const way = off(Math.atan2(p.vy, p.vx), pose.face);
+        const slant = Math.min(way, Math.abs(way - Math.PI / 2), Math.PI - way);
+        if (slant < 0.45) seen.square++;
+        // Never backward or sideways faster than legs go that way, for
+        // longer than it takes him to turn and run (a quarter of a second).
+        late.set(p.id, way > 0.8 && sp > 5.4 ? (late.get(p.id) || 0) + 1 : 0);
+        assert.ok(late.get(p.id) <= 15, `${coverage} at ${state.t.toFixed(2)} s: ${p.id} has gone ${sp.toFixed(1)} yd/s ${(way * 57.3).toFixed(0)} degrees off the way his hips face for ${late.get(p.id)} frames`);
+        // Where the simulation has him looking is where his face is turned,
+        // as far round as a neck goes.
+        const round = off(p.facing, pose.face);
+        if (round > 0.6) {
+          seen.turned++;
+          const face = Math.atan2(J.headFwd[1], J.headFwd[0]);
+          if (off(face, p.facing) < off(pose.face, p.facing) - 0.4) seen.looking++;
+          seen.away = Math.max(seen.away, off(face, p.facing));
+        }
+      }
+      now += 1 / 60;
+    }
+    assert.ok(seen.moving > 800, `${coverage}: ${seen.moving} frames of defenders on the move`);
+    assert.ok(seen.square > 0.9 * seen.moving, `${coverage}: hips square to the way he goes on ${seen.square} of ${seen.moving} frames`);
+    assert.ok(seen.turned > 150 && seen.looking > 0.9 * seen.turned, `${coverage}: head turned to what he watches on ${seen.looking} of ${seen.turned} frames`);
+    assert.ok(seen.away < 1.75, `${coverage}: his face is ${(seen.away * 57.3).toFixed(0)} degrees off what he watches`);
+  }
+  // How far round a man looks: shoulders first, the head the rest, and no
+  // further than a neck goes.
+  const { overShoulder } = m.motion;
+  assert.deepEqual(overShoulder(0), [0, 0]);
+  for (const look of [-3, -1.2, -0.4, 0.4, 1.2, 3]) {
+    const [twist, yaw] = overShoulder(look);
+    assert.ok(Math.sign(twist) === Math.sign(look) && Math.sign(yaw) === Math.sign(look));
+    assert.ok(Math.abs(twist) <= 0.7 + 1e-9 && Math.abs(yaw) <= 1.05 + 1e-9 && Math.abs(twist + yaw) <= Math.abs(look) + 1e-9);
+  }
 });
 
 test("the throw: the ball stays in his hand while the arm comes through, and the arm never jumps", async () => {

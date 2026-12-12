@@ -1,5 +1,5 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
-import { releaseLag } from "./motion.js";
+import { releaseLag, overShoulder } from "./motion.js";
 
 // Players moved by recorded human motion instead of poses eased together.
 // Clips come from the Carnegie Mellon motion-capture database
@@ -129,10 +129,11 @@ export function gait(clip, speed) {
   return { stride, reach: Math.min(REACH, stride / own) };
 }
 
-// Legs swinging `k` times as far from under the hips, fore and aft.
-function reachOut(P, k) {
+// Legs swinging `k` times as far from under the hips: fore and aft, or to
+// the side for a sidestep (`axis` 1).
+function reachOut(P, k, axis = 0) {
   if (k <= 1.001) return P;
-  for (const [hip, ...rest] of LEGS) for (const i of rest) P[i * 3] = P[hip * 3] + (P[i * 3] - P[hip * 3]) * k;
+  for (const [hip, ...rest] of LEGS) for (const i of rest) P[i * 3 + axis] = P[hip * 3 + axis] + (P[i * 3 + axis] - P[hip * 3 + axis]) * k;
   return P;
 }
 
@@ -366,7 +367,24 @@ export function createCaptured(lib) {
   function step(r, name, moved, scale, jump, out) {
     const g = gait(clips[name], r.sp);
     if (!jump) r.ph += moved / scale / g.stride;
-    return reachOut(sample(name, r.ph * clips[name].seconds, out), g.reach);
+    return reachOut(sample(name, r.ph * clips[name].seconds, out), g.reach, name.startsWith("side") ? 1 : 0);
+  }
+
+  // The recorded man looking round `look` radians to his left: his
+  // shoulders turned and his head turned further (motion.js, overShoulder),
+  // as the pose he is mixed with has them.
+  function lookRound(P, look) {
+    const [twist, yaw] = overShoulder(look);
+    wear(P, D.set(P) || D, twist, 1);
+    const c = Math.cos(yaw);
+    const s = Math.sin(yaw);
+    for (const i of [HEAD_TOP, HEAD_FRONT]) {
+      const f = P[i * 3] - P[HEAD * 3];
+      const rt = P[i * 3 + 1] - P[HEAD * 3 + 1];
+      P[i * 3] = P[HEAD * 3] + f * c + rt * s;
+      P[i * 3 + 1] = P[HEAD * 3 + 1] - f * s + rt * c;
+    }
+    return P;
   }
 
   // A man `s` of the way from how he stood (`from`) to lying on his front.
@@ -527,6 +545,7 @@ export function createCaptured(lib) {
         // The ball stays where he carries it, and his hands on the man he
         // has: his own upper body on the recorded legs.
         if (HELD[kind]) wear(L, P, 0, 1);
+        else if (Math.abs(pose.look || 0) > 0.01) lookRound(L, pose.look);
         mix(P, L, w);
       }
       // The catch: recorded hands to the ball, turned toward it, landing on

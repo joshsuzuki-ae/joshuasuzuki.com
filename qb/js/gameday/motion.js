@@ -1035,6 +1035,49 @@ export function separate(list, scale = 1) {
 // The fastest a man is drawn turning (radians a second).
 const TURN = 14;
 
+// A defender in coverage looks where the simulation has him looking (the
+// quarterback, his man) while he goes somewhere else, at up to nine yards a
+// second. No man's legs do that with his hips to what he is looking at:
+// drawn so, a corner bailing or a linebacker getting to his landmark slid
+// over the turf, his planted foot at four yards a second. His hips are set
+// square to the way he is going instead: forward, backward or sideways,
+// whichever is nearest the way he is looking that legs can manage at his
+// speed (nobody backpedals or shuffles at a sprint: past BACKWARD and
+// SIDEWAYS yards a second he turns and runs). His shoulders and head turn
+// back to where he is looking (overShoulder).
+const BACKWARD = 4.6;
+const SIDEWAYS = 4.2;
+// He keeps the way he is going until he is this much faster than it allows
+// (yards a second), or another is this much nearer his look (radians).
+const KEEPS = [0.5, 0.35];
+const WAYS = [0, Math.PI, Math.PI / 2, -Math.PI / 2];
+function hipsFor(r, look, travel, sp) {
+  let hips = look;
+  let way = null;
+  let least = Infinity;
+  for (const a of WAYS) {
+    const same = r.way === a;
+    const most = a === 0 ? Infinity : (a === Math.PI ? BACKWARD : SIDEWAYS) + (same ? KEEPS[0] : 0);
+    if (sp > most) continue;
+    const cost = Math.abs(angleDiff(look, travel - a)) - (same ? KEEPS[1] : 0);
+    if (cost < least) {
+      least = cost;
+      way = a;
+      hips = travel - a;
+    }
+  }
+  r.way = way;
+  return hips;
+}
+// How far a man can look round from his hips, and how that is shared: his
+// shoulders turn [0] of it, up to [1] radians, and his head the rest, up to
+// [2]. `look` is radians to his left. Returns [shoulders, head].
+const ROUND = [0.5, 0.7, 1.05];
+export function overShoulder(look) {
+  const twist = clamp(look * ROUND[0], -ROUND[1], ROUND[1]);
+  return [twist, clamp(look - twist, -ROUND[2], ROUND[2])];
+}
+
 export function createMotion() {
   const recs = new WeakMap();
   return {
@@ -1055,7 +1098,7 @@ export function createMotion() {
       const sane = (a, or) => (Number.isFinite(a) ? a : or);
       if (!r) {
         const f = sane(p.facing, Math.PI / 2);
-        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false };
+        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0 };
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
@@ -1065,14 +1108,38 @@ export function createMotion() {
       const jump = moved > 1.5;
       const e = (rate) => 1 - Math.exp(-dt * rate);
       r.on = !!on;
-      const want = on ? (sp > 1.5 ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face), r.face);
+      let want = on ? (sp > 1.5 ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face), r.face);
+      // A defender on the move: his hips square to the way he goes.
+      let looks = null;
+      if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
+        if (ctx.state.phase === "dead") {
+          // At the whistle he stays as he was.
+          if (r.way !== null) [looks, want] = [want, r.face];
+        } else if (sp > 1.2) {
+          looks = want;
+          want += angleDiff(hipsFor(r, want, Math.atan2(vy, vx), sp), want) * smooth(clamp((sp - 1.2) / 0.8, 0, 1));
+        } else r.way = null;
+      } else r.way = null;
       // (A man who has just caught it facing the ball takes a moment to
       // turn upfield; he doesn't spin on the spot.)
       const st = ctx.state;
       const turning = st.phase === "yac" && st.carrier === p.id && st.t - (st.yacStart ?? -9) < 0.35;
       // (However fast the simulation turns him, a body takes a quarter of
       // a second to turn right round.)
-      r.face = jump || ctx.snap ? want : r.face + clamp(angleDiff(want, r.face) * e(want === p.facing && !turning && !on ? 30 : 9), -TURN * dt, TURN * dt);
+      let swing = angleDiff(want, r.face);
+      if (looks !== null) {
+        // He opens to what he is watching: if the short way round would
+        // turn his back on it, he goes the long way.
+        const behind = angleDiff(looks, r.face + Math.PI);
+        if (behind * swing > 0 && Math.abs(behind) < Math.abs(swing)) swing -= Math.sign(swing) * Math.PI * 2;
+      }
+      r.face = jump || ctx.snap ? want : r.face + clamp(swing * e(want === p.facing && !turning && !on ? 30 : 9), -TURN * dt, TURN * dt);
+      // How far round from his hips he is looking (to his left).
+      // (Going straight away from it he could look over either shoulder:
+      // he keeps to the one he has.)
+      let round = looks === null ? 0 : angleDiff(looks, r.face);
+      if (Math.abs(round) > 2.2 && round * r.look < 0) round = -round;
+      r.look = jump || ctx.snap ? round : r.look + (round - r.look) * e(10);
       r.sp += (sp - r.sp) * (jump ? 1 : e(14));
       if (sp > 0.3) {
         const c = Math.cos(r.face);
@@ -1095,6 +1162,23 @@ export function createMotion() {
 
       const T = target(p, ctx, r, now);
       T.face = r.face;
+      // Looking round: shoulders and head turned from his hips. (On the
+      // ground he doesn't.)
+      T.look = T.kind === "down" ? 0 : r.look;
+      if (Math.abs(T.look) > 0.01) {
+        const [twist, yaw] = overShoulder(T.look);
+        T.twist += twist;
+        // (A pose's head is turned from his hips, not from his shoulders.)
+        T.headYaw = clamp(T.headYaw - twist - yaw, -1.75, 1.75);
+        // His arms go round with his shoulders.
+        const c = Math.cos(twist);
+        const s = Math.sin(twist);
+        for (const h of T.hands) {
+          const f = h[0] - T.pelvisF;
+          h[0] = T.pelvisF + f * c + h[1] * s;
+          h[1] = -f * s + h[1] * c;
+        }
+      }
       const c = r.cur;
       if (!c || ctx.snap || jump) {
         r.cur = T;
@@ -1113,6 +1197,7 @@ export function createMotion() {
       c.role = T.role;
       c.engaged = T.engaged;
       c.face = T.face;
+      c.look = T.look;
       return c;
     },
   };
