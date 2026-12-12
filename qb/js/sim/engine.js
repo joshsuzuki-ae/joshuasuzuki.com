@@ -887,14 +887,19 @@ function snap(state) {
     const runAction = !!CONCEPTS[state.concept].runAction;
     const zone = a.t === "zone" ? state.zones[a.zone] : null;
     const safety = d.role === "FS" || d.role === "SS";
-    const runFitSafety = safety && zone && (/^quarter[SW]I$/.test(a.zone) || zone.kind !== "deep");
-    if (runFitSafety && (runAction || (/^quarter[SW]I$/.test(a.zone) && k > FAKE_CONVINCES))) {
-      const after = runAction ? Math.max(0, state.drop.setTime - state.drop.fake) * k : 0;
-      d.ai.runFit = { until: state.drop.fake * (runAction ? 1 : k) + after, y: state.los + 4, k };
+    const quarters = /^quarter[SW]I$/.test(a.zone);
+    const middle = zone && zone.kind === "deep" && zone.x0 > 5 && zone.x1 < FIELD_WIDTH - 5;
+    const rest = Math.max(0, state.drop.setTime - state.drop.fake);
+    if (safety && zone && (quarters || middle || zone.kind !== "deep") && (runAction || (quarters && k > FAKE_CONVINCES))) {
+      // Downhill to his run fit: a quarters safety to 7 yards, the middle
+      // safety to 8 (he still has the deep middle), one down in the box to 4.
+      const y = quarters ? RUN_FIT_QUARTERS : middle ? RUN_FIT_MIDDLE : RUN_FIT_BOX;
+      d.ai.runFit = { until: state.drop.fake * (runAction ? 1 : k) + (runAction ? rest * k * (middle ? RUN_FIT_DRAW_MIDDLE : RUN_FIT_DRAW) : 0), y: state.los + y, k };
       continue;
     }
     if (runAction && zone && zone.kind === "deep" && k > 0) {
-      d.ai.held = { until: state.drop.fake * k };
+      // A deep corner plays the receiver: he bites least.
+      d.ai.held = { until: state.drop.fake * k * CORNER_BITE };
       continue;
     }
     if (d.pos !== "LB") continue;
@@ -1492,6 +1497,15 @@ export function windowAround(state, at) {
 // play fake convinces a quarters safety past this run read.
 const RUN_ACTION_BITE = 0.45;
 const FAKE_CONVINCES = 0.6;
+// How far downhill a run-fit safety comes (yards past the line), for what
+// share of the drop after the fake (times the run read), and how much of the
+// fake a deep corner holds for.
+const RUN_FIT_QUARTERS = 7;
+const RUN_FIT_MIDDLE = 8;
+const RUN_FIT_BOX = 4;
+const RUN_FIT_DRAW = 0.6;
+const RUN_FIT_DRAW_MIDDLE = 1;
+const CORNER_BITE = 0.4;
 
 // The contest at the catch point for a throw to `r` now: where the ball would
 // come down (leadPoint) and when, and how early the first defender in

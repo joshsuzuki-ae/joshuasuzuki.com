@@ -538,10 +538,45 @@ function eyesOrRun(state, d, tx, ty) {
   d.faceTarget = Math.hypot(d.vx, d.vy) < 2 || over ? { x: qb.x, y: qb.y } : null;
 }
 
+// Who the underneath zone men have, worked out together each tick: among the
+// receivers in each man's zone, the one fewest men can reach first, each to
+// the nearest free man, every receiver getting a man before any gets two. A crosser leaving one man's zone into
+// the next is the next man's, so somebody always has him.
+function zoneMatch(state) {
+  if (state.zoneMatchT === state.t) return state.zoneMatch;
+  const los = state.los;
+  const men = state.defense.filter((d) => d.ai.assign.t === "zone" && state.zones[d.ai.assign.zone] && state.zones[d.ai.assign.zone].kind !== "deep" && !d.rush);
+  const pairs = [];
+  for (const d of men) {
+    const z = state.zones[d.ai.assign.zone];
+    for (const r of state.receivers) {
+      if (r.status === "blocking") continue;
+      const pr = project(r, 0.45);
+      if (!inZone(z, los, pr.x, pr.y, 1.5) && !inZone(z, los, r.x, r.y, 0.5)) continue;
+      pairs.push({ d, r, k: Math.hypot(pr.x - d.x, pr.y - d.y) });
+    }
+  }
+  // The receiver fewest men can reach is matched first, to the nearest free one.
+  const reach = new Map();
+  for (const x of pairs) reach.set(x.r.id, (reach.get(x.r.id) || 0) + 1);
+  pairs.sort((a, b) => reach.get(a.r.id) - reach.get(b.r.id) || a.k - b.k);
+  const plan = new Map();
+  const has = new Set();
+  for (const { d, r } of pairs) {
+    if (plan.has(d.id) || has.has(r.id)) continue;
+    plan.set(d.id, r);
+    has.add(r.id);
+  }
+  state.zoneMatch = plan;
+  state.zoneMatchT = state.t;
+  return plan;
+}
+
 // The down has run long: past his last hitch by this much, or he has left the
 // pocket. The underneath men plaster the nearest receivers, as a scramble
 // drill is coached.
 const LONG_DOWN = 0.5;
+const MOF_EYES = 10;
 function longDown(state) {
   return state.ball.state === "held" && !state.drop.run && (!!state.scramble || state.t > state.lastBeat + LONG_DOWN);
 }
@@ -573,10 +608,11 @@ function zoneCover(state, d, dt, z) {
   }
   if (z.kind === "under" && shortYardage(state) && cutCrosser(state, d, dt)) return;
   if (helping(state) && helpCover(state, d, dt, z)) return;
-  // Every snap: a deep man stays on top of the vertical he has (deepPlan); an
-  // underneath man plasters a receiver once the down runs long.
+  // On time each coverage plays its own rules and leaves its own windows.
+  // Once the down runs long, the deep men stay on top of the verticals
+  // (deepPlan) and the underneath men plaster the receivers.
   if (z.kind === "deep") {
-    const mine = deepPlan(state).get(d.id);
+    const mine = longDown(state) ? deepPlan(state).get(d.id) : null;
     if (mine) return deepOver(state, d, dt, z, mine);
   } else if (longDown(state)) {
     const r = plasterPlan(state).get(d.id);
@@ -592,10 +628,16 @@ function zoneCover(state, d, dt, z) {
   for (const r of state.receivers) {
     if (r.status === "blocking") continue;
     const pr = project(r, look);
-    if (!inZone(z, los, pr.x, pr.y, z.kind === "deep" ? 2 : 1.5) && !inZone(z, los, r.x, r.y, 0.5)) continue;
+    // A deep outside third lets a man go into the middle (the post is the
+    // middle safety's); other deep zones carry him a little past the edge.
+    const outsideThird = z.kind === "deep" && !z.quarter && (z.x0 <= 5 || z.x1 >= FIELD_W - 5) && state.zones.thirdM;
+    if (!inZone(z, los, pr.x, pr.y, z.kind === "deep" ? (outsideThird ? 0 : 2) : 1.5) && !inZone(z, los, r.x, r.y, 0.5)) continue;
     // A deep man doesn't come down for a crosser running under him.
     if (z.kind === "deep" && pr.y - los < z.ld - DEEP_UNDER && !(r.vy > 2 && r.vy > 0.5 * Math.abs(r.vx))) continue;
     let sc = threatScore(z, los, r, d) + d.ai.bias * (r.id.charCodeAt(r.id.length - 1) % 3);
+    // A middle-of-the-field safety can't be on top of two seams: he goes
+    // with the quarterback's eyes.
+    if (z.kind === "deep" && z.x0 > 5 && z.x1 < FIELD_W - 5 && state.qbEyes && state.qbEyes.id === r.id) sc += MOF_EYES;
     if (z.flat && r.y - los < 6) sc += 8;
     if (z.seamFlat && r.y - los > 5 && r.vy > 3 && Math.abs(r.x - z.lx) < 6) sc += 12;
     if (z.flatCurl) {
@@ -607,12 +649,26 @@ function zoneCover(state, d, dt, z) {
       best = r;
     }
   }
+  // Underneath, the men in zone hand receivers on to each other: whoever's
+  // zone he is in and nobody else has takes him (zoneMatch).
+  if (z.kind !== "deep") {
+    const m = zoneMatch(state).get(d.id);
+    if (m) best = m;
+  }
   let tx = land.x;
   let ty = land.y;
   const pull = eyePull(state, d);
   if (z.kind === "deep") {
     d.faceTarget = { x: qb.x, y: qb.y };
-    if (z.quarter === "inside") best = quarterInsideRead(state, d, z) || best;
+    if (z.quarter === "inside") {
+      best = quarterInsideRead(state, d, z) || best;
+      if (d.ai.jump) {
+        const pr = project(d.ai.jump, 0.4);
+        d.faceTarget = { x: qb.x, y: qb.y };
+        steer(d, pr.x, pr.y + 1, dt, { arrive: false });
+        return;
+      }
+    }
     if (z.quarter === "outside") {
       const side = d.x < state.ballX ? -1 : 1;
       const one = outsideMost(state, side);
@@ -700,6 +756,13 @@ function quarterInsideRead(state, d, z) {
   const mine = state.receivers.filter((r) => (r.x < state.ballX ? -1 : 1) === side && r.status !== "blocking").sort((a, b) => Math.abs(b.x - state.ballX) - Math.abs(a.x - state.ballX));
   const two = mine[1];
   const one = mine[0];
+  // #2 breaking in under him: he jumps it, and the post behind him is the
+  // window quarters gives.
+  if (two && state.ball.state === "held" && two.y - state.los > 6 && two.y - state.los < 16 && (state.ballX - two.x) * Math.sign(state.ballX - two.x) > 0 && Math.abs(two.vx) > 2.5 && Math.sign(two.vx) === Math.sign(state.ballX - two.x)) {
+    d.ai.jump = two;
+    return two;
+  }
+  d.ai.jump = null;
   if (two && two.y - state.los > 7 && two.vy > 2.5) return two;
   if (state.t > 1.0 && one && one.y - state.los > 8) return one;
   return null;

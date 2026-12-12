@@ -183,6 +183,13 @@ export function inFlightContest(state, rng) {
   return null;
 }
 
+// Air yards past which a contested ball is broken up more than picked, and
+// over how many more the change comes in full.
+const DEEP_CONTEST_FROM = 12;
+const DEEP_CONTEST_OVER = 10;
+const DEEP_INT_CUT = 0.4;
+const DEEP_PBU_ADD = 0.15;
+
 // Resolve the catch point. Returns { kind: complete|incomplete|int|pbu, ... }.
 export function resolveCatch(state, rng) {
   const b = state.ball;
@@ -217,14 +224,18 @@ export function resolveCatch(state, rng) {
     if (rec && dr < 1.2 && nearLine && rng.chance(0.55)) return { kind: "complete", ...info, toeTap: true };
     return { kind: "incomplete", why: "out of bounds", ...info };
   }
+  // A ball that comes down deep is far more often broken up than caught by
+  // the man who got there: he's running with the receiver, not set under it.
+  const deep = clamp((P.y - state.los - DEEP_CONTEST_FROM) / DEEP_CONTEST_OVER, 0, 1);
+  const intShare = 1 - DEEP_INT_CUT * deep;
   // The defender gets there first.
   if (def && dd < 1.25 && (dd + 0.3 < dr || dr > 1.7)) {
     const ballAngle = Math.atan2(b.from.y - def.y, b.from.x - def.x);
     const facing = Math.abs(angleDiff(def.facing, ballAngle)) < 1.4;
-    const pInt = clamp((0.22 + def.attrs.hands * 0.4) * (facing ? 1 : 0.55) * hawk * (1.3 - dd), 0, 0.85);
+    const pInt = clamp((0.22 + def.attrs.hands * 0.4) * (facing ? 1 : 0.55) * hawk * (1.3 - dd), 0, 0.85) * intShare;
     const r = rng.next();
     if (r < pInt) return { kind: "int", ...info };
-    if (r < pInt + 0.55) return { kind: "pbu", ...info };
+    if (r < pInt + 0.55 + DEEP_PBU_ADD * deep) return { kind: "pbu", ...info };
   }
   // He went out of bounds before the ball got there.
   if (rec && dr <= 1.75 && (rec.x < 0 || rec.x > FIELD_WIDTH || rec.y > END_LINE_OPP)) return { kind: "incomplete", why: "out of bounds", ...info };
@@ -238,7 +249,7 @@ export function resolveCatch(state, rng) {
   p *= dr < 0.65 ? 1 : clamp(1 - (dr - 0.65) * 0.55, 0.3, 1);
   if (def && dd < 1.6) {
     p *= 0.45 + 0.55 * clamp(dd / 1.6, 0, 1);
-    if (dd < dr && rng.chance(0.2 * hawk * (1.6 - dd))) return { kind: "int", ...info };
+    if (dd < dr && rng.chance(0.2 * hawk * (1.6 - dd) * intShare)) return { kind: "int", ...info };
     if (rng.chance(0.35 * (1.6 - dd))) return { kind: "pbu", ...info };
   }
   if (b.type === "bullet" && b.T < 0.45 && dr > 0.5) p *= 0.93;
