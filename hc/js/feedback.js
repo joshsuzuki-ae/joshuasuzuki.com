@@ -106,7 +106,7 @@ function qbReason(play, result) {
   if (!th.id) return ["info", th.why === "pressure" ? "Under pressure with nobody open, he threw it away." : "Nothing came open, so he threw it away."];
   const who = label(s, th.id);
   const route = routeName(s, th.id);
-  const n = (s.reads.find((r) => r.id === th.id) || {}).n;
+  const n = ((ai.reads && ai.reads.length ? ai.reads : s.reads).find((r) => r.id === th.id) || {}).n;
   // Was somebody clearly more open when he let it go?
   let missed = null;
   if (ti && ti.readSnapshot) {
