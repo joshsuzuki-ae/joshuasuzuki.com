@@ -221,9 +221,10 @@ const THIN_MAX = " Here it leaves two routes out: built for a blitz, and against
 // What HC1's own numbers add to the engine's note on a play, ahead of it on the hint line (two lines on the
 // sheet). The coordinator's words are the scout panel's (main.js): leaning run, isn't sure, leaning pass.
 const PLAY_NOTES = {
-  // Over 1,000 games with Johnson's book: 8.0 yards a call where his run read was over 0.35, 3.1 where it
-  // was under (internal/hc1/flea-flicker-setup.mjs in the Project store).
-  fleaFlicker: "A call for a run down: about 8 yards a call when he is leaning run or isn't sure, about 3 when he is leaning pass (third and long, the two-minute drill). ",
+  // (No numbers: the engine's run action is being rebalanced. On e5e6b02, 1,000 games with Johnson's book:
+  // 8.2 yards a call where his run read was 0.35 or more, 6.7 under it; cold it is 8.0 on first and 10, 5.0
+  // on third and 8 and 12.2 after three runs. internal/hc1/flea-flicker-setup.mjs in the Project store.)
+  fleaFlicker: "A call for a run down: worth most when he is leaning run or isn't sure, least when he is leaning pass (third and long, the two-minute drill). ",
 };
 
 // What each part of the call means, for the sheet's hint line.
