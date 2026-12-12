@@ -200,7 +200,7 @@ export const DROPS = {
   // Drift deep to pull the rush past the screen.
   screenDrift: { name: "Screen drift", setDepth: 8.5, setTime: 1.2, hitches: 0, beat: 0.42 },
   paBoot: { name: "PA boot", setDepth: 6.0, setTime: 2.0, hitches: 0, beat: 0.45, boot: true, fake: 0.75 },
-  paShot: { name: "PA 7-step", setDepth: 8.5, setTime: 2.15, hitches: 1, beat: 0.45, fake: 0.75 },
+  paShot: { name: "PA 7-step", setDepth: 8.5, setTime: 2.4, hitches: 2, beat: 0.45, fake: 0.75 },
   paQuick: { name: "PA quick", setDepth: 6.2, setTime: 1.35, hitches: 0, beat: 0.42, fake: 0.45 },
   paLong: { name: "PA long fake", setDepth: 8.5, setTime: 2.4, hitches: 1, beat: 0.45, fake: 1.0 },
   handoff: { name: "Handoff", setDepth: 4.2, setTime: 0.45, hitches: 0, beat: 0.4, rpo: true, run: true, mesh: 0.6 },
