@@ -348,6 +348,11 @@ test("first person draws with the shared world and keeps no football of its own"
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   const side = /\.fp-side \{[^}]*width: ([^;]+);/.exec(css)[1];
   assert.ok(css.includes(`.fp-stage:has(.fp-side:not([hidden])) .banner {\n  right: calc(${side} + var(--s4));`), "the banner stops where the card starts");
+  // And it is in the stands, above the horizon the men are at, starting below the bark.
+  const banner = /\.fp \.banner \{([^}]*)\}/.exec(css)[1];
+  const top = Number(/padding-top: (\d+)px/.exec(banner)[1]);
+  const bark = Number(/\.fp \.toast \{\s*top: (\d+)px/.exec(css)[1]);
+  assert.ok(/place-items: start center/.test(banner) && top >= bark + 40 && top + 88 < 0.42 * 600, `the banner starts at ${top}px: under the bark at ${bark}px and, at its tallest, over the horizon of a window 600px high`);
   assert.ok(near > 0 && near < room, `the camera's near distance (${near} yd) stays under the room the world keeps round his eyes (${room} yd)`);
   assert.match(src["main.js"], /CREDITS\.map\(/, "the menu shows the credits the model and the motion ask for");
   // The facemask is an SVG, which has no `hidden` property: it goes by class.
