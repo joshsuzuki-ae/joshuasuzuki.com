@@ -81,6 +81,12 @@ body.fp {
   pointer-events: none;
 }
 
+/* With the card up, the banner is centred in the field the card leaves
+   open, so a long word ("Touchdown") isn't cut off behind it. */
+.fp-stage:has(.fp-side:not([hidden])) .banner {
+  right: calc(min(360px, 34vw) + var(--s4));
+}
+
 .fp .toast {
   top: 104px;
 }
@@ -316,6 +322,12 @@ a.btn {
     right: var(--s3);
     width: auto;
     max-height: 46vh;
+  }
+
+  /* On a phone the card is across the bottom: the banner goes above it. */
+  .fp-stage:has(.fp-side:not([hidden])) .banner {
+    right: 0;
+    bottom: 46vh;
   }
 }
 
