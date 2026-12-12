@@ -611,7 +611,7 @@ test("an RB screen from under center is caught as often as from the gun", async 
     for (const coverage of ["cover3", "cover1", "cover2", "cover4"]) {
       for (let seed = 1; seed <= 25; seed++) {
         const base = setup(m, { seed, formation, concept: "rbScreen", kill: "stick", coverage, auto: true });
-        const rd = m.oracle.analyzeSnap(base, { variants: 1 }).reads[0];
+        const rd = m.oracle.analyzeSnap(base, { variants: 4 }).reads[0];
         const s = m.engine.createSnap({ ...base, throwSeed: seed });
         m.engine.command(s, { type: "snap" });
         let thrown = false;
@@ -1462,13 +1462,15 @@ test("what each concept is drawn up to beat, and a coordinator who has seen it l
   const once = leanCoverage(calls, { thrown: [["stick", 1]] });
   const thrice = leanCoverage(calls, { thrown: new Map([["stick", 3]]) });
   assert.ok(share(calls, beaten) > 0.1);
-  assert.ok(share(once, beaten) < share(calls, beaten) * 0.7, "seen once: fewer of the coverages it beats");
-  assert.ok(share(thrice, beaten) < share(once, beaten) * 0.6, "seen three times: fewer still");
+  // In odds (beaten against not), so it reads the same whether a concept beats a few coverages or most.
+  const odds = (list, pred) => share(list, pred) / (1 - share(list, pred));
+  assert.ok(odds(once, beaten) < odds(calls, beaten) * 0.6, "seen once: fewer of the coverages it beats");
+  assert.ok(odds(thrice, beaten) < odds(once, beaten) * 0.6, "seen three times: fewer still");
   // The lean is read in the situation it is given.
   const third = SITUATIONS.third8;
   const beatenLate = (k) => conceptBeats("stick", k, third);
   const late = leanCoverage(calls, { thrown: [["stick", 1]], sit: third });
-  assert.ok(share(late, beatenLate) < share(calls, beatenLate) * 0.7);
+  assert.ok(odds(late, beatenLate) < odds(calls, beatenLate) * 0.6);
   assert.deepEqual(leanCoverage(calls, { thrown: [["stick", 1]], sit: { down: 1, togo: 10 } }), once);
 });
 
@@ -2745,8 +2747,21 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
     return { setup, an: m.oracle.analyzeSnap(setup, { variants: 8 }) };
   };
 
-  // A different Mike: the fire zone the center's calls can't block.
-  let { setup, an } = keyOf("mcvay", "2026-12-17", "overWheel");
+  // A different Mike: a pressure the center's calls can't block. A McVay snap keyed under calls
+  // (17 Dec, Over-Wheel, when this was written; searched for if a redraw moves it).
+  const keyedUnder = (dateKey) => {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "mcvay", terminology: "book" });
+    for (const sc of game.scenarios) {
+      if (!m.defense.COVERAGES[sc.coverage].pressure) continue;
+      const k = keyOf("mcvay", dateKey, sc.concept);
+      if (k.an && k.an.calls && k.an.calls.mikeId && k.an.calls.mikeId !== "d_MIKE" && !k.an.calls.protection) return k;
+    }
+    return null;
+  };
+  let found = keyedUnder("2026-12-17");
+  for (let day = 1; day <= 31 && !found; day++) found = keyedUnder(`2026-12-${String(day).padStart(2, "0")}`);
+  assert.ok(found, "a McVay snap in December keyed under a different Mike");
+  let { setup, an } = found;
   assert.equal(m.grading.callsText(an.calls, { mikeId: "d_MIKE", slide: -1 }), `point the ${an.calls.mikeLabel}, No. ${an.calls.mikeNum}, ${an.calls.slide < 0 ? "Lion" : "Ram"}`);
   let made = play(setup, an, true);
   assert.ok(made.s.throwInfo, "with the calls made the answer gets out");
@@ -2761,7 +2776,16 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
   assert.equal(not.g.best.calls, made.g.best.calls, "the card shows the calls either way");
 
   // Max protect: the key holds with max protect on, because it was worked out that way.
-  ({ setup, an } = keyOf("mccarthy", "2026-12-29", "texas"));
+  // A snap keyed under max protect alone: McCarthy's Texas against Cover 0 (his 29 Dec Daily's, pinned).
+  const playbooksMax = await sim("playbooks.js");
+  setup = {
+    seed: 203297912, los: 46, ballX: 23.583, dir: 1, down: 2, togo: 7, formation: "gunDoubles", concept: "texas", kill: "drive", coverage: "cover0",
+    terminology: "book", weather: { kind: "clear", mph: 0, wind: { x: 0.0008790989889982851, y: 0.11708930043774471 } }, runCredibility: 0.7292369052767753,
+    opponent: null, auto: true, formationRepeat: true, noPickOnRightRead: true, ...options,
+    knobs: { ...m.knobs.KNOBS, crowdNoise: 0.4 },
+    book: playbooksMax.bookSetup("mccarthy", playbooksMax.PLAYBOOKS.mccarthy.plays.find((p) => p.name === "Texas")),
+  };
+  an = m.oracle.analyzeSnap(setup, { variants: 8 });
   assert.equal(an.calls.protection, "max");
   made = play(setup, an, true);
   assert.ok(made.s.maxProtect && made.g.best.simulated, "max protect on, and still graded against the key");
@@ -3142,7 +3166,9 @@ test("Texas against zone: the back works to the open side of the hook defender o
       if (rb.status !== "settled") continue;
       sat++;
       const hook = Math.min(...s.defense.filter((d) => !d.rush).map((d) => Math.hypot(d.x - rb.x, d.y - rb.y)));
-      assert.ok(hook > 1, `${formation} vs ${coverage}: sat with a defender ${hook.toFixed(1)} yd away`);
+      // Settled once the down has run long, the man plastering him is on him by design.
+      const long = s.t > s.lastBeat + 0.5;
+      assert.ok(hook > (long ? 0.5 : 1), `${formation} vs ${coverage}: sat with a defender ${hook.toFixed(1)} yd away${long ? " in the long down" : ""}`);
     }
     assert.equal(sat, 4, `${formation} vs ${coverage}: he sat on ${sat} of 4`);
   }
@@ -3319,26 +3345,35 @@ test("Two-Man: the trail men sit on the inside hip and undercut a slant, so it's
   assert.ok(two.yac <= one.yac + 1, `${two.yac.toFixed(1)} after the catch against Two-Man, ${one.yac.toFixed(1)} against Cover 1`);
 });
 
-test("the picture: a vertical with a man over the top isn't open, however much room he has underneath (HC1 case 7: Burner Post with max protect against Cover 3; Yankee's deep cross still is)", async () => {
+test("the picture is the contest at the catch point, for every throw: the bracketed post reads covered, and late in the down Yankee's deep cross reads covered with everyone kept in and open with the back released (HC1 cases 7 and 8)", async () => {
   const m = await load();
+  const { command, step, createSnap, readSnapshot } = m.engine;
   const base = { los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, knobs: m.knobs.KNOBS, auto: true };
   let posts = 0;
-  let crosses = 0;
-  let crossOpen = 0;
   for (let seed = 500; seed < 506; seed++) {
     const post = m.oracle.analyzeSnap({ ...base, seed, formation: "aceTwins", concept: "burnerPost", kill: "burnerPost", coverage: "cover3", protection: "max" }, { variants: 2 });
     for (const rd of post.reads.filter((r) => r.route === "post")) {
       posts++;
       assert.ok(rd.openAtIdeal < 0.7, `seed ${seed}: the post reads ${rd.openAtIdeal.toFixed(2)} with the deep third on top of it`);
     }
-    const yankee = m.oracle.analyzeSnap({ ...base, seed, formation: "iPro", concept: "yankee", kill: "yankee", coverage: "cover3" }, { variants: 2 });
-    for (const rd of yankee.reads.filter((r) => r.route === "deepCross")) {
-      crosses++;
-      if (rd.openAtIdeal >= 0.7) crossOpen++;
-    }
   }
   assert.ok(posts >= 5, `${posts} posts studied`);
-  assert.ok(crossOpen >= crosses - 1, `the deep cross, led across the field, reads open on ${crossOpen} of ${crosses}`);
+  // Yankee's deep cross at 2.9 s against Cover 3: covered with two routes out, open with three.
+  const at = (protection) => {
+    let sum = 0;
+    let n = 0;
+    for (let seed = 500; seed < 508; seed++) {
+      const s = createSnap({ ...base, seed, formation: "iPro", concept: "yankee", kill: "yankee", coverage: "cover3", protection });
+      command(s, { type: "snap" });
+      for (let k = 0; k < 600 && s.phase === "live" && s.t < 2.9; k++) step(s);
+      const x = readSnapshot(s).find((q) => s.byId[q.id].routeKey === "deepCross");
+      if (x) (sum += x.open), n++;
+    }
+    return sum / n;
+  };
+  const kept = at("max");
+  const released = at("check");
+  assert.ok(kept < 0.4 && released > kept + 0.2, `the deep cross at 2.9 s reads ${kept.toFixed(2)} kept in, ${released.toFixed(2)} released`);
 });
 
 test("max protect: with everyone in and two routes out, the coverage helps on them through the whole down, so against plain coverage the best throw at any moment doesn't beat the same call with the back released (HC1 case 7, Yankee)", async () => {
