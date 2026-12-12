@@ -9,7 +9,8 @@ import { FIELD_WIDTH } from "../../qb/js/sim/field.js";
 // throws it or moves on. A free rusher makes him throw hot if he saw it
 // coming; under pressure he checks down, throws it away or takes the sack.
 // He is a solid starter, not a star. Windows are on the engine's scale
-// (readSnapshot `open`: 1 is about three yards clear with the lane free).
+// (readSnapshot `open`: the contest at the catch point, 0.7 when the first defender who can get there
+// arrives with the ball and 0.16 more for each tenth of a second he is late).
 export const QB_PROFILE = {
   processing: 0.72, // how true his picture of a window is, and how fast he sees a free rusher
   poise: 0.72, // getting rid of the ball instead of taking the sack
@@ -21,37 +22,36 @@ export const QB_PROFILE = {
 // Quick routes with no break to wait for.
 const FROM_THE_SNAP = new Set(["slant", "flat", "arrow", "glance", "shallow", "meshHigh", "meshLow"]);
 const THINK = 0.1; // seconds between looks at the picture
-const OPEN_ENOUGH = 0.85; // how open a read has to look for him to throw it on time
+const OPEN_ENOUGH = 1; // how open a read has to look for him to throw it on time
 const LAYER = 9; // yards downfield where, on the boot, he puts touch on the ball
 const DEEP = 20; // yards downfield where a throw counts as a deep ball
 const INTERMEDIATE = 13; // yards downfield past which a window has to look more open the deeper it is
 const DEEP_BAR = 0.1; // how much more open a deep ball has to look
-const LOOK_TIME = 0.4; // seconds a read gets before he comes off it
-const LATE_FLOOR = 0.55; // the window he'll take once the progression is done
+const LOOK_TIME = 0.3; // seconds a read gets before he comes off it
+const LATE_FLOOR = 0.75; // the window he'll take once the progression is done
 const LATE_DEEP = 0.5; // how much more open a late deep ball has to look
 const GIVE_UP = 1.8; // seconds past his last hitch before he throws it away
-const UNDER = 0.4; // how much more open a man looks on a throw of 4 yards or less when only his separation is tight (none by 8 yards)
+const UNDER = 0.3; // how much more open a throw of 4 yards or less looks to him (none by 8 yards)
 const SHOT_SHARE = 0.6; // on a call with men kept in to protect, the share of the deep-ball premium a window still has to clear
+const PEEK_BAR = 0.5; // how much more open a route he only peeks at has to look
 const ON_TIME = 0.2; // seconds past his last hitch from which, on a call with men kept in or everyone out, he gets rid of it once a loose rusher is closing
 const HOLD = 4.3; // seconds after the snap he won't hold it past, whatever the drop (a long fake leaves less time after it)
-const CLOCK = 1.7; // seconds from a loose, closing rusher at which, on such a call, he stops waiting
+const CLOCK = 2.3; // seconds from a loose, closing rusher at which, on such a call, he stops waiting
 const ONE_ON_ONE = 0.4; // how open the best man has to look for him to take a one-on-one with a rusher loose
-const FEEL = 1.3; // seconds from a loose, closing rusher inside which he may not get the ball out
-const HOME = 0.7; // seconds from that rusher at which a starter never does
+const FEEL = 1.6; // seconds from a loose, closing rusher inside which he may not get the ball out
+const HOME = 0.8; // seconds from that rusher at which a starter never does
 const HELD_MARGIN = 0.3; // seconds past that rusher's arrival before he can try again, if the rusher was slowed
-const BLIND = 0.8; // how often he misses the defender sitting in the lane
-const ERR = 0.8; // how far off his picture of a window can be, at no processing at all
-const PLACEMENT_SHORT = 0.6; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
-const PLACEMENT = 0.8; // the same at 16 yards and beyond
+const ERR = 1.3; // how far off his picture of a window can be, at no processing at all
+const PLACEMENT_SHORT = 0.5; // yards his ball is off the spot on a throw of 8 yards or less, on top of the engine's own error
+const PLACEMENT = 1.2; // the same at 16 yards and beyond
 const FAR = 18; // yards in the air where his placement starts to go
 const BOOT_RUN = 0.45; // seconds: an unblocked rusher this close on the boot and he runs for it
 const BOOT_HURRIED = 0.3; // seconds: this close and he has to get rid of it
 const CHECK_OUT = 1; // yards past the line the checking back has to be for the checkdown, with a clean pocket
-const TOP_DEEP = 12; // yards downfield from which the engine's picture judges the man over the top of a led ball itself
-const HANG = 0.6; // seconds in the air past which he has to judge who can close on the ball
-const CLOSE_REACT = 0.35; // seconds he gives a defender to see the throw and turn
-const CLOSE_SPEED = 0.7; // the share of his top speed a defender averages getting there
-const CLOSE_YARDS = 2.4; // yards short of the ball that look fully open
+const LANE_NEAR = 0.5; // yards inside the receiver from which a man in coverage is in a slant's lane
+const LANE_FAR = 6; // and how far inside
+const LANE_DEEP = 3; // yards past the catch point up to which he counts
+const LANE_WAIT = 0.7; // seconds, at most, he waits on a slant for the receiver to clear the man in its lane
 const HOT_BAR = 0.4; // the hot throw against a free rusher goes unless his man is covered
 const RPO_BAR = 0.5; // the RPO's throw behind the conflict defender
 const HURRIED_BAR = 0.5; // with the rush on him he takes less
@@ -63,17 +63,16 @@ const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 // `dice` is his own stream (snap.js seeds it from the snap's seed), never the snap's: the engine's dice stay
 // the engine's (scripts/qb-state-dice.test.js).
 export function createQb(dice, profile = QB_PROFILE) {
-  return { dice, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), spent: new Set(), reads: [], readsFrom: null, hot: null, rpo: null, force: null, nerve: null, heldUntil: null, threw: null, log: [] };
+  return { dice, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), beat: new Map(), spent: new Set(), reads: [], readsFrom: null, hot: null, rpo: null, force: null, nerve: null, heldUntil: null, threw: null, log: [] };
 }
 
 function note(ai, state, kind, extra = {}) {
   ai.log.push({ t: state.t, kind, ...extra });
 }
 
-// How open a throw to `r` looks. The picture is the engine's own
-// (readSnapshot: his separation now and half a second on, and the lane), the
-// same one the answer keys and the grade read; where the ball would be caught
-// is the engine's lead (leadPoint).
+// How open a throw to `r` looks. The picture is the engine's own (readSnapshot `open`: the contest at the
+// catch point, 0.7 when the first defender who can get there arrives with the ball), the same one the
+// answer keys and the grade read; where the ball would be caught is the engine's lead (leadPoint).
 export function windowFor(state, r, type, snapshot = readSnapshot(state)) {
   const qb = state.qb;
   const P = leadPoint(state, r, type);
@@ -81,33 +80,9 @@ export function windowFor(state, r, type, snapshot = readSnapshot(state)) {
   const T = Math.max(0.18, dist / throwSpeed(type, dist, state.knobs.arm));
   const seen = snapshot.find((x) => x.id === r.id);
   let open = seen ? seen.open : 0;
-  // The same window without the man sitting under the throw (what he sees
-  // when he misses that defender).
-  let noLane = seen ? clamp(seen.sep / 3.2, 0, 1.4) : 0;
-  // (Missing the man in the lane doesn't hide a man over the top: where the engine's picture is under both
-  // its separation and its lane, it is the cap for a defender who gets to a ball led downfield.)
-  if (seen && seen.open < clamp(Math.min(seen.sep / 3.2, seen.lane / 2.4 + 0.25), 0, 1.4) - 1e-6) noLane = Math.min(noLane, seen.open);
   // No room left: the catch point is on the sideline.
-  if (P.x < SIDELINE || P.x > FIELD_WIDTH - SIDELINE) open = noLane = 0;
-  // A ball that hangs in the air gives the defense time: he judges who can
-  // get to the catch point before it does, at a run, and how short of it
-  // they would be. (His judgment of a closing defender, not a model of one.)
-  if (T > HANG && P.y - state.los < TOP_DEEP) {
-    for (const d of state.defense) {
-      if (d.rush && d.rush.phase !== "dropped") continue;
-      const dx = P.x - d.x;
-      const dy = P.y - d.y;
-      const far = Math.hypot(dx, dy);
-      // A defender already running at the spot gets there at that pace, and hasn't the throw to read.
-      const toward = far > 0.01 ? (d.vx * dx + d.vy * dy) / far : 0;
-      const pace = Math.max(d.attrs.speed * CLOSE_SPEED, toward);
-      const short = (far / pace + (toward > d.attrs.speed * 0.5 ? 0.06 : CLOSE_REACT) - T) * d.attrs.speed;
-      const cap = clamp(short / CLOSE_YARDS, 0, 1.4);
-      open = Math.min(open, cap);
-      noLane = Math.min(noLane, cap);
-    }
-  }
-  return { P, T, dist, depth: P.y - state.los, sep: seen ? seen.sep : 0, lane: seen ? seen.lane : 0, open, noLane };
+  if (P.x < SIDELINE || P.x > FIELD_WIDTH - SIDELINE) open = 0;
+  return { P, T, dist, depth: P.y - state.los, sep: seen ? seen.sep : 0, open };
 }
 
 // Whether the route is far enough along to throw: the engine's rule, the one
@@ -130,8 +105,8 @@ function onTime(state, r) {
   return !route || r.status === "settled" || !!route.check || route.pts.length < 2 || route.idx >= 1;
 }
 
-// One look at a receiver: the real window plus his error. Now and then he
-// doesn't see the defender sitting in the lane, which is how picks happen.
+// One look at a receiver: the real window plus his error. (The picture is the contest at the catch point: a
+// man sitting in the lane isn't in it, so a ball thrown through him is tipped or picked on its way.)
 function look(ai, state, r, { glance = false } = {}) {
   // The throw is the engine's pick for the route, except the boot's throws
   // downfield, which he puts touch on over whoever is trailing the play.
@@ -146,19 +121,32 @@ function look(ai, state, r, { glance = false } = {}) {
     w = windowFor(state, r, type, ai.snap);
   }
   const p = ai.profile;
-  if (!ai.bias.has(r.id)) ai.bias.set(r.id, { err: ai.dice.gauss(0, 0.08 + ERR * (1 - p.processing)), blind: ai.dice.chance(BLIND * (1 - p.processing)) });
+  if (!ai.bias.has(r.id)) ai.bias.set(r.id, { err: ai.dice.gauss(0, 0.08 + ERR * (1 - p.processing)) });
   const b = ai.bias.get(r.id);
   const pressure = state.pressure.level;
   const jitter = ai.dice.gauss(0, (pressure === "clean" ? 0.04 : 0.12) + (glance ? 0.12 : 0));
-  // Underneath, a defender a step off his man is still a completion: on a
-  // short throw it is the lane that has to be clear, so the man looks more
-  // open than his separation says.
+  // Underneath he takes less: a throw of 4 yards or less is there before a defender can break on it, so
+  // it looks a little more open to him than the contest says (none of this by 8 yards).
   const under = w.open <= 0 ? 0 : UNDER * clamp((8 - w.depth) / 4, 0, 1);
-  // Blind to the lane: he sees the man on his receiver and not the one sitting under the throw.
-  const seen = b.blind ? w.noLane + under : Math.min(w.open + under, Math.max(w.open, clamp(w.lane / 2.4 + 0.25, 0, 1.4)));
+  const seen = w.open + under;
   const view = { id: r.id, type, open: w.dist > p.arm ? -1 : seen + b.err + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t };
   ai.seen.set(r.id, view);
   return view;
+}
+
+// A quick in-breaker (a slant, a glance) is thrown off the man in its lane: an underneath defender inside
+// the receiver, the way the route is going, whom he hasn't run past yet. Thrown before he clears that man
+// it is caught in front of him for nothing, or broken up.
+const LANE_ROUTES = new Set(["slant", "glance"]);
+function inTheLane(state, r) {
+  const P = leadPoint(state, r, autoThrowType(state, r));
+  const dir = Math.sign(state.ballX - r.x) || 1;
+  for (const d of state.defense) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const inside = (d.x - r.x) * dir;
+    if (inside > LANE_NEAR && inside < LANE_FAR && d.y >= state.los && d.y <= P.y + LANE_DEEP) return true;
+  }
+  return false;
 }
 
 // The call keeps a back, a tight end or a receiver in to block (max protect, or a play-action protection):
@@ -373,16 +361,6 @@ export function qbStep(ai, state) {
   // rush to come upfield.
   // On a trick play he lets it go as soon as he has the ball back.
   const ready = state.qbSet || (isTrick(state) && state.t >= state.drop.fake + 0.3) || (!!state.drop.boot && state.t >= state.drop.fake + 0.5);
-  // A rhythm throw can come out on his last step, before his feet are set.
-  const first = reads.length ? byId[reads[0].id] : null;
-  const lastStep = !ready && state.drop.fake && !state.drop.boot && state.t >= state.beats[0] - 0.3 && first && first.route && FROM_THE_SNAP.has(first.route.key) && !ai.spent.size;
-  if (pressure !== "hurried" && lastStep) {
-    if (first.status !== "blocking" && onTime(state, first)) {
-      const view = look(ai, state, first);
-      if (view.open >= bar(ai, state, view, { last: false, alert: state.tagId === first.id }) + 0.1) throwIt(ai, state, view, "first");
-    }
-    return;
-  }
   if (pressure !== "hurried" && (!ready || (backScreen(state) && state.t < state.beats[0] + 0.15))) return;
 
   // Work the progression in order. He stays on a read until its route has
@@ -405,11 +383,22 @@ export function qbStep(ai, state) {
   const last = idx === lastIdx && reads.length > 1;
   let waiting = false;
   if (cur && cur.status !== "blocking") {
-    if (onTime(state, cur)) {
+    // The slant as a read: when he comes to it with a defender in its lane he waits for the receiver to
+    // clear him (a beat, LANE_WAIT at most), and throws at once when nobody is there.
+    if (LANE_WAIT > 0 && pressure === "clean" && cur.route && LANE_ROUTES.has(cur.route.key) && onTime(state, cur)) {
+      if (!ai.beat.has(cur.id)) {
+        const crowded = inTheLane(state, cur);
+        ai.beat.set(cur.id, crowded ? state.t + LANE_WAIT : 0);
+        if (crowded) note(ai, state, "beat", { id: cur.id });
+      } else if (state.t < ai.beat.get(cur.id) && !inTheLane(state, cur)) ai.beat.set(cur.id, 0);
+    }
+    if (pressure === "clean" && state.t < (ai.beat.get(cur.id) || 0)) waiting = true;
+    else if (onTime(state, cur)) {
       if (!ai.since.has(cur.id)) ai.since.set(cur.id, state.t);
       const view = look(ai, state, cur, { glance: cur.id !== eyeId });
       const alert = state.tagId === cur.id;
-      if (view.open >= bar(ai, state, view, { last, alert })) {
+      // (A peek is one glance at a route the concept doesn't read: it has to be plainly open.)
+      if (view.open >= bar(ai, state, view, { last, alert }) + (reads[idx].peek ? PEEK_BAR : 0)) {
         // (His last read is a checkdown only when it is a man underneath.)
         const why = alert ? "alert" : last && view.depth < 8 ? "checkdown" : idx === 0 ? "first" : "progression";
         return void throwIt(ai, state, view, why);

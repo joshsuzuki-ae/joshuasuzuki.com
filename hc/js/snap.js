@@ -2,7 +2,6 @@ import { createSnap, command, step, readyToSnap, DT } from "../../qb/js/sim/engi
 import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createRng } from "../../qb/js/sim/rng.js";
-import { clamp } from "../../qb/js/sim/geom.js";
 import { gainOf } from "../../qb/js/sim/series.js";
 import { playOf, slideOf, engineProtection, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
 import { isRun, isDropback, installFor } from "./install.js";
@@ -43,8 +42,9 @@ export function buildSnap(spec) {
     coverage: defense.coverage,
     personnel: defense.personnel,
     slide: slideOf(call),
-    // On a pass the defense plays the fake by how hard it bites; a handoff
-    // and a screen run into what it expects.
+    // On a pass the defense plays the fake by how hard it bites (the linebackers, the rush, and on a trick
+    // play the safeties and deep corners are the engine's, by this read); a handoff and a screen run into
+    // what it expects.
     runCredibility: run || play.type === "screen" ? defense.pRun ?? 0.5 : defense.paBite ?? 0.5,
     runType: play.runType || undefined,
     runSide: run ? runSide(call) : call.dir,
@@ -88,7 +88,6 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
         applyCall(s);
         command(s, { type: "snap" });
         play.snapped = true;
-        afterSnap(s);
       }
     } else {
       qbStep(ai, s);
@@ -98,22 +97,6 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
     return false;
   };
   return play;
-}
-
-// Right after the snap: a back or tight end who blocks well holds his man
-// longer, and a trick play's long fake pulls up safeties who are playing run.
-function afterSnap(state) {
-  // The rush on a fake, the boot's unblocked end and a linebacker who bit are
-  // the engine's (fakeRead, by the run read HC1 passes as runCredibility).
-  // Still HC1's own: zone safeties come downhill on a trick play's long fake.
-  if (state.hc.play.type === "trick") {
-    const bite = clamp(((state.hc.defense.pRun ?? 0.5) - 0.3) * 1.7, 0, 1) * 1.6;
-    for (const d of state.defense) {
-      if (d.pos !== "S" || d.rush || d.ai.assign.t !== "zone") continue;
-      d.ai.paBite = bite;
-      d.ai.biteY = state.los + 2.2 - bite;
-    }
-  }
 }
 
 // The whistle. A handoff (a called run or an RPO give) is settled by the
