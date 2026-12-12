@@ -1,0 +1,561 @@
+/* First-person prototype: the field fills the window and the HUD floats on
+   it. Tokens and components (score bug, radio, cards, buttons) come from
+   /qb/styles.css; this file only lays them out over the 3D view. */
+
+html,
+body.fp {
+  height: 100%;
+  overflow: hidden;
+  background: #05080e;
+}
+
+.fp-stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #0d1526;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fp-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fp-stage.aim canvas {
+  cursor: none;
+}
+
+/* ------------------------------------------------------------ top bar */
+.fp-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  height: 52px;
+  padding: 0 var(--s4);
+  background: linear-gradient(rgba(4, 7, 12, 0.72), rgba(4, 7, 12, 0));
+}
+
+.fp-top .brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.fp-top .brand-name {
+  font-size: var(--t-lg);
+}
+
+.fp-tag {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  color: var(--muted);
+  font: 600 var(--t-xs) / 1 var(--font);
+  white-space: nowrap;
+}
+
+.fp-top .icon-btn {
+  height: 32px;
+  background: rgba(17, 26, 43, 0.8);
+}
+
+.fp .scorebug,
+.fp .clockbug {
+  top: 58px;
+}
+
+.fp .banner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+/* With the card up, the banner is centred in the field the card leaves
+   open, so a long word ("Touchdown") isn't cut off behind it. */
+.fp-stage:has(.fp-side:not([hidden])) .banner {
+  right: calc(min(360px, 34vw) + var(--s4));
+}
+
+.fp .toast {
+  top: 104px;
+}
+
+/* ------------------------------------------------------------ the eyes */
+/* Where he is looking, for mouse look. */
+.fp-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.fp-reticle.on {
+  border-color: var(--good);
+  box-shadow: 0 0 12px rgba(52, 210, 123, 0.7);
+}
+
+/* The man his eyes are on. */
+.fp-focus {
+  position: absolute;
+  left: 50%;
+  bottom: 166px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 6px;
+  border-radius: 999px;
+  background: rgba(8, 12, 20, 0.86);
+  border: 1px solid var(--line-2);
+  font: 700 var(--t-md) / 1.1 var(--font);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.fp-focus .n {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--c, var(--faint));
+  font: 800 var(--t-md) / 1 var(--font);
+}
+
+.fp-focus small {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.fp .rhythm {
+  bottom: 122px;
+}
+
+.fp .radio {
+  bottom: 150px;
+}
+
+.fp .lower-third {
+  left: var(--s4);
+  bottom: 122px;
+}
+
+/* Clear of the line under it ("Teach tape: half speed."). */
+.fp .tape-caption {
+  bottom: 56px;
+}
+
+/* ------------------------------------------------------------ bottom */
+.fp-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: var(--s5) var(--s4) var(--s3);
+  background: linear-gradient(rgba(4, 7, 12, 0), rgba(4, 7, 12, 0.78) 60%);
+  pointer-events: none;
+}
+
+.fp-bottom .hint {
+  text-align: center;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.fp-bottom .dock {
+  justify-content: center;
+  min-height: 0;
+  pointer-events: auto;
+}
+
+.fp-bottom .btn {
+  min-height: 40px;
+  background: rgba(17, 26, 43, 0.9);
+}
+
+.fp-bottom .btn.primary {
+  flex: 0 0 auto;
+  min-width: 200px;
+  background: var(--accent);
+}
+
+.fp-bottom .keyline {
+  justify-content: center;
+  margin: 0;
+}
+
+/* ------------------------------------------------------------ side panel */
+/* The call in the huddle and the grade after the play: gone at the line. */
+.fp-side {
+  position: absolute;
+  top: 104px;
+  right: var(--s4);
+  bottom: 132px;
+  width: min(360px, 34vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  overflow: auto;
+  animation: fp-side-in 0.2s var(--ease) both;
+}
+
+.fp-side .card {
+  background: rgba(13, 20, 34, 0.9);
+  padding: var(--s3) var(--s4);
+}
+
+.fp-side .result-score b {
+  font-size: 48px;
+}
+
+@keyframes fp-side-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ------------------------------------------------------------ perf */
+.fp-perf {
+  position: absolute;
+  left: var(--s3);
+  top: 104px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: rgba(4, 7, 12, 0.82);
+  color: #c9f7dc;
+  font: 500 11px / 1.45 var(--mono);
+  pointer-events: none;
+  white-space: pre;
+}
+
+/* ------------------------------------------------------------ menu */
+.fp-opts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+
+.fp-opts label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+}
+
+.fp-opts select {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 var(--s3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+}
+
+.fp-note {
+  color: var(--muted);
+  font-size: var(--t-sm);
+}
+
+.fp-credits {
+  color: var(--muted);
+  font-size: var(--t-sm);
+}
+
+/* The fold marker is the shared + and – (qb/styles.css). */
+.fp-credits summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  gap: 6px;
+  width: fit-content;
+}
+
+.fp-credits ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+a.btn {
+  text-decoration: none;
+}
+
+@media (max-width: 760px) {
+  .fp-opts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fp-tag,
+  .fp-top .rating {
+    display: none;
+  }
+
+  .fp-side {
+    top: auto;
+    left: var(--s3);
+    right: var(--s3);
+    width: auto;
+    max-height: 46vh;
+  }
+
+  /* On a phone the card is across the bottom: the banner goes above it. */
+  .fp-stage:has(.fp-side:not([hidden])) .banner {
+    right: 0;
+    bottom: 46vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-side {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------ the helmet */
+.fp-helmet {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.fp-helmet.off {
+  display: none;
+}
+
+.fp-shell {
+  fill: #050608;
+}
+
+.fp-bars {
+  fill: #101216;
+  opacity: 0.94;
+}
+
+/* ------------------------------------------------------------ labels */
+.fp-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fp-mark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  will-change: transform;
+  font: 800 13px / 1 var(--font);
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.fp-mark.read {
+  width: 24px;
+  height: 24px;
+  margin: -24px 0 0 -12px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  opacity: 0.85;
+}
+
+.fp-mark.read.on {
+  opacity: 1;
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.fp-mark.mike,
+.fp-mark.key {
+  margin: -22px 0 0 -26px;
+  width: 52px;
+  height: 20px;
+  border-radius: 5px;
+  background: #ffd23f;
+  color: #141414;
+  text-shadow: none;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.fp-mark.mike::after,
+.fp-mark.key::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  margin-left: -5px;
+  border: 5px solid transparent;
+  border-top-color: #ffd23f;
+}
+
+/* ------------------------------------------------------------ at the line */
+.fp-line {
+  position: absolute;
+  left: 50%;
+  bottom: 166px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(8, 12, 20, 0.86);
+  border: 1px solid var(--line-2);
+  font: 600 var(--t-sm) / 1.1 var(--font);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.fp-line b {
+  color: #ffd23f;
+  font-size: var(--t-md);
+}
+
+.fp-line small {
+  color: var(--muted);
+}
+
+.fp-menu {
+  position: absolute;
+  left: 50%;
+  bottom: 150px;
+  transform: translateX(-50%);
+  min-width: 260px;
+}
+
+.fp-menu button b {
+  margin-right: 8px;
+}
+
+/* ------------------------------------------------------------ the rush */
+.fp-edge {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.08s linear;
+}
+
+.fp-edge.left,
+.fp-edge.right {
+  top: 0;
+  bottom: 0;
+  width: 26%;
+}
+
+.fp-edge.left {
+  left: 0;
+  background: linear-gradient(90deg, rgba(255, 60, 40, 0.55), rgba(255, 60, 40, 0));
+}
+
+.fp-edge.right {
+  right: 0;
+  background: linear-gradient(270deg, rgba(255, 60, 40, 0.55), rgba(255, 60, 40, 0));
+}
+
+.fp-edge.back {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34%;
+  background: linear-gradient(0deg, rgba(255, 60, 40, 0.5), rgba(255, 60, 40, 0));
+}
+
+/* ------------------------------------------------------------ the scramble */
+.fp-stage.slow canvas {
+  filter: saturate(0.55) contrast(1.05);
+}
+
+.fp-choice {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.fp-choice button {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  background: rgba(8, 12, 20, 0.82);
+  color: #fff;
+  font: 800 var(--t-lg) / 1 var(--font);
+  pointer-events: auto;
+}
+
+.fp-choice button:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.fp-choice button[disabled] {
+  opacity: 0.35;
+}
+
+.fp-choice .up {
+  left: 50%;
+  top: 30%;
+  transform: translateX(-50%);
+}
+
+.fp-choice .left {
+  left: 12%;
+  top: 50%;
+}
+
+.fp-choice .right {
+  right: 12%;
+  top: 50%;
+}
+
+.fp-choice .down {
+  left: 50%;
+  top: 64%;
+  transform: translateX(-50%);
+  font-size: var(--t-md);
+  min-height: 42px;
+}
+
+.fp-prot {
+  margin: var(--s2) 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-edge {
+    transition: none;
+  }
+}

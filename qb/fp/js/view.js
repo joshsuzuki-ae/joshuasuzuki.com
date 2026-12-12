@@ -1,0 +1,289 @@
+// The camera inside the quarterback's helmet. It sits at his eyes (the 3D
+// world says where they are) and looks where he looks: over the line before
+// the snap, then wherever the engine's eyes go through the progression, then
+// after the ball. No DOM or WebGL here, so it runs under node for tests.
+import { CENTER_X } from "../../js/sim/field.js";
+
+const DOWNFIELD = Math.PI / 2;
+export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
+const STANDING = 1.85; // eye height in yards before the world has drawn him
+const FOV = { line: 64, live: 66, air: 52, yac: 56 };
+
+// Seeing the catch over the line. After a deeper throw the linemen and the
+// rush turn and jog after the ball, upright, between him and the catch. So
+// while that ball is in the air his view rises: `height` yards for a throw of
+// `full` yards or longer, nothing for one shorter than `from` (a slant, a
+// screen). It goes up in `up` seconds from the release, holds through the
+// catch and the result, and comes back down `hold` seconds after the whistle.
+// Set `on` false for the strict view from his own eye height.
+export const RISE = { on: true, height: 0.7, from: 18, full: 26, up: 0.3, hold: 2.5, down: 0.7 };
+
+export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const smooth = (k) => {
+  const c = clamp(k, 0, 1);
+  return c * c * (3 - 2 * c);
+};
+
+// How far the view is lifted right now (yards). `deadFor` is the time since
+// the whistle. Only a thrown ball lifts it: never the pocket, a scramble, a
+// handoff or a throwaway.
+export function deepBallRise(s, deadFor = 0) {
+  const ti = s.throwInfo;
+  if (!RISE.on || !ti || ti.throwaway || !ti.aim || !ti.qb || s.phase === "presnap" || s.phase === "live") return 0;
+  const far = Math.hypot(ti.aim.x - ti.qb.x, ti.aim.y - ti.qb.y);
+  const amount = smooth((far - RISE.from) / (RISE.full - RISE.from));
+  if (!amount) return 0;
+  return RISE.height * amount * smooth((s.t - ti.t) / RISE.up) * (1 - smooth((deadFor - RISE.hold) / RISE.down));
+}
+
+// Down after the whistle. The world says how his head is turned each frame;
+// once his eyes are near the ground the view tips and turns with his head, so
+// a sack, a tackle and a slide each tip it the way he actually falls. A
+// thrower's follow-through and a man bent at the waist stay above `from`.
+//
+// The view tips no further than `most` either way. Flat on his back his head
+// faces straight up or past it, and on his front straight into the turf: the
+// whole time the result is showing that is a picture of sky or of grass.
+// Held at `most` he sees the men standing over him, which is what a man who
+// has been put down looks at. `lean` rolls the picture as it tips back, so
+// the ground is plainly under his shoulder. Set `most` to Math.PI for the
+// head's own angle.
+export const DOWN = { from: 1.35, to: 0.9, most: 0.5, lean: 0.35 };
+
+export function downAmount(eyeZ) {
+  return smooth((DOWN.from - eyeZ) / (DOWN.from - DOWN.to));
+}
+
+// The yaw and pitch that look along `head` ([x, y, z], any length). There are
+// two: on his back his head goes past straight up, and a view that had to stay
+// under 90 degrees would spin half a turn there. The one whose yaw is nearer
+// `yaw` is the one he got to by tipping back, so pitch may pass a quarter turn.
+// Close to straight up or down the yaw is whatever it was.
+export function headAim(head, yaw, out = {}) {
+  const flat = Math.hypot(head[0], head[1]);
+  const len = Math.hypot(flat, head[2]) || 1;
+  const up = Math.atan2(head[2], flat);
+  if (flat / len < 0.1) {
+    out.yaw = yaw;
+    out.pitch = up;
+    return out;
+  }
+  const at = Math.atan2(head[1], head[0]);
+  const off = angleDiff(yaw, at);
+  const over = Math.abs(off) > Math.PI / 2;
+  out.yaw = yaw + (over ? angleDiff(yaw, at + Math.PI) : off);
+  out.pitch = over ? Math.sign(up || 1) * Math.PI - up : up;
+  return out;
+}
+
+export function angleDiff(a, b) {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+export function createView() {
+  return { x: CENTER_X, y: 20, z: STANDING, yaw: DOWNFIELD, pitch: -0.05, roll: 0, fov: FOV.line, mode: "helmet", bob: 0, stride: 0, shake: 0, yawRate: 0, snapped: true };
+}
+
+const ease = (dt, k) => 1 - Math.exp(-dt * k);
+
+// Where he should be looking for this moment. `ctx`:
+//   eye          [x, y, z] of the QB's eyes from the world's last frame, or
+//                null before it has drawn him
+//   qbX, qbY     where the QB is drawn, for when there is no eye point yet
+//   look         { yaw, pitch } offsets from the arrow keys or the mouse
+//   mouseLook    the player steers the eyes after the snap too
+//   ball         [x, y, z] drawn position of the ball, when it's loose
+//   head         [x, y, z] the way his head faces, from the world's last
+//                frame, or null
+//   deadFor      seconds since the whistle
+//   calm         no head bob or shake (reduced motion)
+function goal(view, s, ctx, out) {
+  const eye = ctx.eye;
+  out.x = eye ? eye[0] : ctx.qbX;
+  out.y = eye ? eye[1] : ctx.qbY;
+  out.z = eye ? eye[2] : STANDING;
+  out.yaw = DOWNFIELD + ctx.look.yaw;
+  out.pitch = -0.07 + ctx.look.pitch;
+  out.roll = 0;
+  out.fov = FOV.line;
+  out.k = ctx.mouseLook ? 28 : 10;
+  if (s.phase === "presnap") return out;
+
+  out.fov = FOV.live;
+  out.z += deepBallRise(s, ctx.deadFor);
+  let tx = null;
+  let ty = 0;
+  let tz = 1.2;
+  if (s.phase === "live" && !s.qbRunner) {
+    if (ctx.mouseLook) return out;
+    const eyes = s.qbEyes;
+    out.k = 24;
+    if (eyes) {
+      out.yaw = eyes.angle;
+      const d = Math.hypot(eyes.x - out.x, eyes.y - out.y);
+      out.pitch = clamp(Math.atan2(1.15 - out.z, Math.max(3, d)), -0.3, 0.05);
+    }
+    return out;
+  }
+  if (s.qbRunner && s.phase === "live") {
+    // Running: he looks where he's going.
+    out.yaw = Math.hypot(s.qb.vx, s.qb.vy) > 1 ? Math.atan2(s.qb.vy, s.qb.vx) : s.qb.facing;
+    out.pitch = -0.08;
+    out.k = 6;
+    return out;
+  }
+  if (s.phase === "air" && ctx.ball && s.ball.target) {
+    // He watches it into the receiver: mostly the catch point, a little of
+    // the ball, so a high throw leaves the top of his view and drops back in.
+    tx = ctx.ball[0] * 0.4 + s.ball.target.x * 0.6;
+    ty = ctx.ball[1] * 0.4 + s.ball.target.y * 0.6;
+    tz = Math.min(ctx.ball[2], 2.4) * 0.4 + 0.75;
+    out.fov = FOV.air;
+    out.k = 12;
+  } else if (s.carrier && s.byId[s.carrier] && s.carrier !== s.qb.id) {
+    const c = s.byId[s.carrier];
+    tx = c.x;
+    ty = c.y;
+    out.fov = FOV.yac;
+    out.k = 7;
+  } else if (s.ball && s.ball.target) {
+    tx = s.ball.target.x;
+    ty = s.ball.target.y;
+    out.fov = FOV.yac;
+    out.k = 5;
+  }
+  if (tx !== null && Math.hypot(tx - out.x, ty - out.y) > 0.8) {
+    out.yaw = Math.atan2(ty - out.y, tx - out.x);
+    out.pitch = clamp(Math.atan2(tz - out.z, Math.hypot(tx - out.x, ty - out.y)), -0.5, 0.6);
+  } else {
+    out.yaw = view.yaw;
+    out.pitch = view.pitch;
+  }
+  // Down after the whistle, however he got there: his view tips with his
+  // head, and turns with it while his head is short of `most` (past that a
+  // turn of the head is a roll, not a new direction).
+  if (s.phase === "dead" && eye && ctx.head) {
+    const k = downAmount(eye[2]);
+    if (k > 0) {
+      headAim(ctx.head, out.yaw, H);
+      const turn = 1 - smooth((Math.abs(H.pitch) - DOWN.most) / 0.3);
+      const tip = clamp(H.pitch, -DOWN.most, DOWN.most);
+      out.yaw += (H.yaw - out.yaw) * k * turn;
+      out.pitch += (tip - out.pitch) * k;
+      out.roll = DOWN.lean * k * clamp(tip / DOWN.most, 0, 1);
+      out.k = 8;
+    }
+  }
+  return out;
+}
+const H = { yaw: 0, pitch: 0 };
+
+// The film angle: high behind the offense, for looking at the play after it.
+function skyGoal(s, out) {
+  out.x = CENTER_X + (s.ballX - CENTER_X) * 0.3;
+  out.y = s.los - 24;
+  out.z = 15;
+  out.yaw = DOWNFIELD;
+  out.pitch = -0.36;
+  out.roll = 0;
+  out.fov = 50;
+  out.k = 4;
+  return out;
+}
+
+const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
+
+export function updateView(view, s, ctx, dt) {
+  const sky = view.mode === "sky";
+  const g = sky ? skyGoal(s, G) : goal(view, s, ctx, G);
+  const cut = view.snapped || dt <= 0;
+  const px = view.x;
+  const py = view.y;
+  // In the helmet the camera is his eyes, wherever the world put them; only
+  // the height is eased, so a change of stance isn't a jolt.
+  const kp = cut || !sky ? 1 : ease(dt, 4);
+  view.x += (g.x - view.x) * kp;
+  view.y += (g.y - view.y) * kp;
+  view.z += (g.z - view.z) * (cut ? 1 : ease(dt, sky ? 4 : 14));
+  const ka = cut ? 1 : ease(dt, g.k);
+  const turn = angleDiff(view.yaw, g.yaw) * ka;
+  view.yaw += turn;
+  view.yawRate = dt > 0 ? turn / dt : 0;
+  view.pitch += (g.pitch - view.pitch) * ka;
+  view.roll += (g.roll - view.roll) * (cut ? 1 : ease(dt, 8));
+  view.fov += (g.fov - view.fov) * (cut ? 1 : ease(dt, 4));
+  // A little head bob with his footwork, by distance covered.
+  const moved = cut ? 0 : Math.hypot(view.x - px, view.y - py);
+  view.bob += moved * 4.2;
+  view.stride = ctx.calm || sky ? 0 : clamp(moved / Math.max(dt, 1e-3) / 6, 0, 1);
+  view.shake = view.shake < 0.01 ? 0 : view.shake * Math.exp(-dt * 6);
+  view.snapped = false;
+  return view;
+}
+
+// The camera to render with: the eased view plus bob and shake.
+export function cameraOf(view, time, out) {
+  const b = view.stride || 0;
+  const sh = view.shake;
+  out.x = view.x;
+  out.y = view.y;
+  out.z = view.z + Math.sin(view.bob) * 0.02 * b + Math.sin(time * 61) * 0.03 * sh;
+  out.yaw = view.yaw + Math.sin(time * 47) * 0.012 * sh;
+  out.pitch = view.pitch + Math.sin(time * 53) * 0.01 * sh;
+  out.roll = view.roll + Math.sin(view.bob * 0.5) * 0.006 * b;
+  out.fov = view.fov;
+  return out;
+}
+
+// Which side of his view a bearing is on, for the pressure cue: -1 left,
+// 1 right, 0 behind him.
+export function sideOf(view, bearing) {
+  const d = angleDiff(view.yaw, bearing);
+  if (Math.abs(d) > 2.3) return 0;
+  return d > 0 ? -1 : 1;
+}
+
+// The man closest to where he's looking among `players`, within `tol`
+// radians, or null.
+export function aimedAt(players, yaw, x, y, tol) {
+  let best = null;
+  let bd = tol;
+  for (const p of players) {
+    const d = Math.abs(angleDiff(yaw, Math.atan2(p.y - y, p.x - x)));
+    if (d < bd) {
+      bd = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+export function checkdownBack(s) {
+  return s.offense.find((p) => (p.pos === "RB" || p.pos === "FB") && p.route && !p.route.block && p.status !== "blocking") || null;
+}
+
+// Who he can throw to: the numbered reads and the checkdown.
+export function eligible(s, p) {
+  return !!p && p.side === "O" && p.pos !== "QB" && p.pos !== "OL" && p.routeKey !== "block" && p.status !== "blocking" && (!!p.readNum || p === checkdownBack(s));
+}
+
+// Mouse look: the eligible receiver he's looking at.
+export function aimedReceiver(s, yaw, x, y, tol = 0.16) {
+  return aimedAt(s.offense.filter((p) => eligible(s, p)), yaw, x, y, tol);
+}
+
+// The huddle before the call is done: the QB a few yards behind the ball,
+// facing the defense, and his teammates in two rows facing him.
+export function huddleSpot(s, p) {
+  const cx = s.ballX;
+  const cy = s.los - 8;
+  if (p.pos === "QB") return { x: cx, y: cy - 3.6, facing: DOWNFIELD };
+  const line = p.pos === "OL";
+  const row = s.offense.filter((q) => (q.pos === "OL") === line && q.pos !== "QB");
+  const x = (row.indexOf(p) - (row.length - 1) / 2) * (line ? 1.25 : 1.1);
+  const y = line ? cy + 0.5 - Math.abs(x) * 0.22 : cy + 1.7 - Math.abs(x) * 0.2;
+  return { x: cx + x, y, facing: -DOWNFIELD };
+}
