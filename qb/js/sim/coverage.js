@@ -86,7 +86,9 @@ function manCover(state, d, dt, a = d.ai.assign) {
     steer(d, seen.x + insideSign * 0.9, ty, dt, { speedFrac: 0.6 });
     return;
   }
-  const inBreak = a.trail && seen.vx * insideSign > 2.5 && seen.vx * insideSign > 0.45 * seen.vy;
+  // (Trail technique as a coverage's own man call, not a help man trailing.)
+  const ownTrail = a.trail && a === d.ai.assign;
+  const inBreak = ownTrail && seen.vx * insideSign > 2.5 && seen.vx * insideSign > 0.45 * seen.vy;
   if (inBreak) {
     // Trail technique on an in-breaker: he is on the inside hip and drives
     // under the break, into the throw's path.
@@ -107,7 +109,7 @@ function manCover(state, d, dt, a = d.ai.assign) {
     d.faceTarget = null;
   }
   // A trail man doesn't come back to the line for a man who started off it.
-  if (a.trail) ty = Math.max(ty, los + TRAIL_FLOOR);
+  if (ownTrail) ty = Math.max(ty, los + TRAIL_FLOOR);
   steer(d, tx, ty, dt, { arrive: false });
 }
 
@@ -501,12 +503,13 @@ function nobodyInFront(state, d) {
   return near;
 }
 function sinkUnder(state, d, dt, r) {
-  const qb = state.qb;
-  d.faceTarget = { x: qb.x, y: qb.y };
   // His leverage is taken once, inside the man, and kept.
   if (!d.ai.sink || d.ai.sink.id !== r.id) d.ai.sink = { id: r.id, inside: r.x < state.ballX ? 0.8 : -0.8 };
   const pr = project(r, 0.35);
-  steer(d, pr.x + d.ai.sink.inside, Math.max(d.y, Math.min(pr.y - 3, state.los + HELP_UNDER_MAX)), dt, { speedFrac: 0.85, brakeScale: 0.6 });
+  const tx = pr.x + d.ai.sink.inside;
+  const ty = Math.max(d.y, Math.min(pr.y - 3, state.los + HELP_UNDER_MAX));
+  eyesOrRun(state, d, tx, ty);
+  steer(d, tx, ty, dt, { speedFrac: 0.85, brakeScale: 0.6 });
 }
 
 // Under an in-breaker: in the throwing lane, a few yards in front of where
@@ -515,11 +518,24 @@ const UNDER_LANE = 2.5;
 const UNDER_LEAD = 0.9; // about a ball's flight: where he's breaking to, not where he is
 function sitUnder(state, d, dt, r) {
   const qb = state.qb;
-  d.faceTarget = { x: qb.x, y: qb.y };
   const pr = project(r, UNDER_LEAD);
   const l = Math.hypot(qb.x - pr.x, qb.y - pr.y) || 1;
-  const ty = Math.min(pr.y + ((qb.y - pr.y) / l) * UNDER_LANE, state.los + HELP_UNDER_MAX);
-  steer(d, pr.x + ((qb.x - pr.x) / l) * UNDER_LANE, Math.max(state.los + 3, ty), dt, { speedFrac: 0.9, brakeScale: 0.6 });
+  const tx = pr.x + ((qb.x - pr.x) / l) * UNDER_LANE;
+  const ty = Math.max(state.los + 3, Math.min(pr.y + ((qb.y - pr.y) / l) * UNDER_LANE, state.los + HELP_UNDER_MAX));
+  eyesOrRun(state, d, tx, ty);
+  steer(d, tx, ty, dt, { speedFrac: 0.9, brakeScale: 0.6 });
+}
+
+// Eyes on the quarterback once he's nearly stopped, or while he runs at an
+// angle he can look over; otherwise he turns and runs to the spot (nobody
+// shuffles or backpedals at a sprint).
+const LOOK_OVER = Math.PI / 4;
+function eyesOrRun(state, d, tx, ty) {
+  const qb = state.qb;
+  const run = Math.atan2(ty - d.y, tx - d.x);
+  const look = Math.atan2(qb.y - d.y, qb.x - d.x);
+  const over = Math.abs(Math.atan2(Math.sin(run - look), Math.cos(run - look))) < LOOK_OVER;
+  d.faceTarget = Math.hypot(d.vx, d.vy) < 2 || over ? { x: qb.x, y: qb.y } : null;
 }
 
 // The down has run long: past his last hitch by this much, or he has left the
