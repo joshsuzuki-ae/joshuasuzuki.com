@@ -1,11 +1,38 @@
 "use strict";
 
-const test = require("node:test");
+const nodeTest = require("node:test");
+// verify.sh runs this file as QB_SIM_SHARDS shards at once (QB_SIM_SHARD is
+// "i/n"): every test in exactly one. The Daily-building tests are placed by
+// name so the shards come out about even; the rest go round in order.
+const SHARD = process.env.QB_SIM_SHARD ? process.env.QB_SIM_SHARD.split("/").map(Number) : null;
+const PLACED = [
+  ["Dailies: every snap has a key with an answer the player can reach", 0],
+  ["first person's Daily: every snap has a key under its options", 1],
+  ["answer keys with protectionCalls:", 1],
+  ["an RB screen from under center", 2],
+  ["what each concept is drawn up to beat", 2],
+  ["answer keys: a Daily's answers aren't sacked", 2],
+  ["play grades: a press after the allowance", 2],
+  ["a Daily can't fail to build", 2],
+];
+let order = 0;
+function test(name, fn) {
+  if (!SHARD) return nodeTest(name, fn);
+  const [i, n] = SHARD;
+  const placed = PLACED.find(([prefix]) => name.startsWith(prefix));
+  const shard = placed ? placed[1] % n : n > 3 ? 3 : order++ % n;
+  if (shard === i) return nodeTest(name, fn);
+}
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 const sim = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "sim", file)).href);
+// Daily snaps some tests are pinned to (scripts/qb-sim/test-pins.json). A pin
+// that stops qualifying after the engine moves the keys fails at once and
+// names the command that finds a new one; the search isn't run in verify.
+const PINS = require("./qb-sim/test-pins.json");
+const repin = (name) => `the pin "${name}" in scripts/qb-sim/test-pins.json no longer qualifies (the Dailies were redrawn). Re-pin: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/find-test-pins.mjs ${name}`;
 
 async function load() {
   const [engine, knobs, offense, defense, routes, ball, rush, game, grading, oracle] = await Promise.all(
@@ -2669,8 +2696,7 @@ test("answer keys with protectionCalls: a snap the center's calls can't answer i
   const m = await load();
   const options = { protectionCalls: true, scramble: true, fullCall: true };
   // First person's lost keys: plain keys with none under the center's calls, snaps a fire zone or a
-  // Cover 1 pressure meets. The Dailies are redrawn when the engine changes, so these are what a
-  // search of McVay's and Johnson's December found; if they stop qualifying, the test searches again.
+  // Cover 1 pressure meets: McVay and Johnson December snaps (pinned, PINS.protectionCalls).
   const keyedUnderCalls = (book, dateKey, concept) => {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
     const sc = game.scenarios.find((x) => x.concept === concept);
@@ -2678,24 +2704,8 @@ test("answer keys with protectionCalls: a snap the center's calls can't answer i
     const an = m.oracle.analyzeSnap(m.game.snapSetup({ ...game, options: { ...game.options, snapOptions: options } }, sc), { variants: 8 });
     return !!(an && an.calls && an.calls.mikeId);
   };
-  const PINNED = [["mcvay", "2026-12-17", "overWheel"], ["mcvay", "2026-12-20", "overWheel"], ["johnson", "2026-12-09", "paBoot"]];
-  let cases = PINNED.filter((c) => keyedUnderCalls(...c));
-  if (cases.length < PINNED.length) cases = [];
-  for (const book of cases.length ? [] : ["mcvay", "johnson"]) {
-    for (let day = 1; day <= 31 && cases.filter((c) => c[0] === book).length < 2; day++) {
-      const dateKey = `2026-12-${String(day).padStart(2, "0")}`;
-      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
-      const fp = { ...game, options: { ...game.options, snapOptions: options } };
-      for (const sc of game.scenarios) {
-        if (!m.defense.COVERAGES[sc.coverage].pressure) continue;
-        const an = m.oracle.analyzeSnap(m.game.snapSetup(fp, sc), { variants: 8 });
-        if (an && an.calls && an.calls.mikeId) {
-          cases.push([book, dateKey, sc.concept]);
-          break;
-        }
-      }
-    }
-  }
+  const cases = PINS.protectionCalls;
+  for (const c of cases) assert.ok(keyedUnderCalls(...c), `${c.join(" ")}: ${repin("protectionCalls")}`);
   assert.ok(cases.length >= 3, `${cases.length} snaps keyed under calls`);
   for (const [book, dateKey, concept] of cases) {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
@@ -2747,20 +2757,10 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
     return { setup, an: m.oracle.analyzeSnap(setup, { variants: 8 }) };
   };
 
-  // A different Mike: a pressure the center's calls can't block. A McVay snap keyed under calls
-  // (17 Dec, Over-Wheel, when this was written; searched for if a redraw moves it).
-  const keyedUnder = (dateKey) => {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "mcvay", terminology: "book" });
-    for (const sc of game.scenarios) {
-      if (!m.defense.COVERAGES[sc.coverage].pressure) continue;
-      const k = keyOf("mcvay", dateKey, sc.concept);
-      if (k.an && k.an.calls && k.an.calls.mikeId && k.an.calls.mikeId !== "d_MIKE" && !k.an.calls.protection) return k;
-    }
-    return null;
-  };
-  let found = keyedUnder("2026-12-17");
-  for (let day = 1; day <= 31 && !found; day++) found = keyedUnder(`2026-12-${String(day).padStart(2, "0")}`);
-  assert.ok(found, "a McVay snap in December keyed under a different Mike");
+  // A different Mike: a pressure the center's calls can't block (pinned, PINS.differentMike).
+  const [mBook, mDate, mConcept] = PINS.differentMike;
+  const found = keyOf(mBook, mDate, mConcept);
+  assert.ok(found.an && found.an.calls && found.an.calls.mikeId && found.an.calls.mikeId !== "d_MIKE" && !found.an.calls.protection, `${PINS.differentMike.join(" ")}: ${repin("differentMike")}`);
   let { setup, an } = found;
   assert.equal(m.grading.callsText(an.calls, { mikeId: "d_MIKE", slide: -1 }), `point the ${an.calls.mikeLabel}, No. ${an.calls.mikeNum}, ${an.calls.slide < 0 ? "Lion" : "Ram"}`);
   let made = play(setup, an, true);
@@ -2867,16 +2867,8 @@ test("first person's Daily: every snap has a key under its options, a replacemen
   const m = await load();
   const playbooks = await sim("playbooks.js");
   const options = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
-  // Johnson has snaps no call answers under first person's protection: two Dailies a search of his
-  // December found (the Dailies are redrawn when the engine changes; if they stop having one, the
-  // test searches again), plus two days of every book.
-  const PINNED = ["2026-12-07", "2026-12-20"];
-  const keyless = (dateKey) => {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "johnson", terminology: "book" });
-    const fp = { ...game, options: { ...game.options, snapOptions: options } };
-    return game.scenarios.some((sc) => { const an = m.oracle.analyzeSnap(m.game.snapSetup(fp, sc), { variants: 8 }); return !(an && an.bestId); });
-  };
-  let johnson = PINNED;
+  // Johnson has snaps no call answers under first person's protection: two of his December Dailies
+  // (pinned, PINS.firstPersonKeyless), plus two days of every book.
   let replaced = 0;
   const check = (book, dateKey) => {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
@@ -2894,14 +2886,10 @@ test("first person's Daily: every snap has a key under its options, a replacemen
       assert.equal(again.concept, rep.concept);
     });
   };
-  for (const dateKey of johnson) check("johnson", dateKey);
-  if (replaced < 2) {
-    johnson = [];
-    for (let day = 1; day <= 31 && johnson.length < 2; day++) {
-      const dateKey = `2026-12-${String(day).padStart(2, "0")}`;
-      if (!PINNED.includes(dateKey) && keyless(dateKey)) johnson.push(dateKey);
-    }
-    for (const dateKey of johnson) check("johnson", dateKey);
+  for (const dateKey of PINS.firstPersonKeyless) {
+    const before = replaced;
+    check("johnson", dateKey);
+    assert.ok(replaced > before, `johnson ${dateKey}: ${repin("firstPersonKeyless")}`);
   }
   for (const day of ["2026-10-04", "2026-11-19"]) for (const book of playbooks.PLAYBOOK_ORDER) check(book, day);
   assert.ok(replaced >= 2, `${replaced} snaps replaced`);

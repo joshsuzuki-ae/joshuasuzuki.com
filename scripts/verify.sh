@@ -51,7 +51,27 @@ node --test scripts/fantasy-football-trade.test.js
 node scripts/sunset-score-engine.test.js
 node scripts/site-security.test.js
 node scripts/qb-state-dice.test.js
-node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim.test.js
+# The simulation suite runs as four shards at once (scripts/qb-sim.test.js
+# places its tests); each shard's output follows when they're all done.
+sim_logs=()
+sim_pids=()
+for shard in 0 1 2 3; do
+  log="$(mktemp)"
+  sim_logs+=("${log}")
+  QB_SIM_SHARD="${shard}/4" node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim.test.js >"${log}" 2>&1 &
+  sim_pids+=("$!")
+done
+sim_failed=0
+for k in 0 1 2 3; do
+  wait "${sim_pids[$k]}" || sim_failed=1
+  echo "==> Simulation suite, shard ${k} of 4"
+  cat "${sim_logs[$k]}"
+  rm -f "${sim_logs[$k]}"
+done
+if [ "${sim_failed}" -ne 0 ]; then
+  echo "ERROR: a simulation suite shard failed (see above)." >&2
+  exit 1
+fi
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-audio.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-comparison.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-snap-flow.test.js

@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
@@ -361,13 +362,13 @@ test("snap flow: skipping a give's run plays it to its end at once and shows the
 
 test("parity: a Daily snap played through the flow (huddle, call, count, the answer pressed at its moment) gives what the answer key's own run gives, on one, on two and silent, in every huddle style", async () => {
   const { flowFor, playSnap, simAnswer } = await import("./qb-sim/flow-player.mjs");
-  // McCarthy's 8 and 9 Dec have a snap on one, one on two and a silent count (a road game); if a
-  // redraw loses one, the next days are searched.
+  // McCarthy days that between them have a snap on one, one on two and a silent count (a road game),
+  // pinned in scripts/qb-sim/test-pins.json.
+  const pins = JSON.parse(readFileSync(new URL("./qb-sim/test-pins.json", import.meta.url), "utf8"));
   const kinds = new Set();
   let compared = 0;
   const diffs = [];
-  for (let day = 8; day <= 20 && (day <= 9 || kinds.size < 3); day++) {
-    const dateKey = `2026-12-${String(day).padStart(2, "0")}`;
+  for (const dateKey of pins.parityDays) {
     const game = createGame("daily", KNOBS, { dateKey, playbook: "mccarthy", terminology: "book" });
     for (const huddleStyle of ["standard", "recall", "wristband"]) {
       const h = await flowFor({ daily: { scenarios: game.scenarios, weather: game.weather }, dateKey, book: "mccarthy", prefs: { huddleStyle } });
@@ -409,7 +410,7 @@ test("parity: a Daily snap played through the flow (huddle, call, count, the ans
       }
     }
   }
-  assert.deepEqual([...kinds].sort(), ["one", "silent", "two"], "on one, on two and silent");
+  assert.deepEqual([...kinds].sort(), ["one", "silent", "two"], `on one, on two and silent. If a redraw lost one: re-pin with node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/find-test-pins.mjs parityDays`);
   assert.ok(compared >= 30, `${compared} snaps compared`);
   assert.deepEqual(diffs, [], "the page plays the snap the key studied");
 });
