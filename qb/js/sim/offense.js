@@ -444,6 +444,7 @@ export const CONCEPTS = {
     reads: ["f2", "f3", "b1", "rb"],
     key: "flat defender, then the backside",
     keyNote: "Stick and flat first; if the flat defender sits on them, reset your feet to the backside dagger. The better answer beats the first one.",
+    keyRead: { key: "flat", after: "f2", moves: [{ name: "sits", on: "f2", to: "b1" }] },
     best: { C0: ["f3", "f2"], C1: ["b1", "f2"], C2: ["f2", "f3"], C3: ["f2", "f3"], C4: ["f3", "f2"], C6: ["f2", "b1"], FZ: ["f2", "f3"] },
     drop: { gun: "gun5", center: "uc5" },
     hot: "f3",

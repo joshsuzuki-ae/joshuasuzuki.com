@@ -19,7 +19,7 @@ async function load() {
   return { engine, knobs, offense, defense, keys, oracle, game };
 }
 
-const FORMATION = { stick: "gunTrips", slantFlat: "gunTrips", smash: "gunDoubles", curlFlat: "gunDoubles", paShot: "aceTwins", yankee: "iPro", burnerPost: "aceTwins" };
+const FORMATION = { stick: "gunTrips", slantFlat: "gunTrips", smash: "gunDoubles", curlFlat: "gunDoubles", paShot: "aceTwins", yankee: "iPro", burnerPost: "aceTwins", daggerStick: "gunTrips" };
 const READS = Object.keys(FORMATION);
 
 const setupFor = (m, concept, coverage, seed = 500, more = {}) => ({ seed, knobs: m.knobs.KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: FORMATION[concept] || "gunDoubles", concept, kill: concept, coverage, auto: true, ...more });
@@ -47,7 +47,7 @@ const coverageOf = (s, id) => {
   return `${d.role} ${d.ai.assign.t === "zone" ? d.ai.assign.zone : d.ai.assign.t}`;
 };
 
-test("the read is the note as data: one job, the route that starts it, and two moves that each point to the other route", async () => {
+test("the read is the note as data: one job, the route that starts it, and two moves that each point to the other route (or one that points away)", async () => {
   const m = await load();
   const withRead = Object.keys(m.offense.CONCEPTS).filter((k) => m.offense.CONCEPTS[k].keyRead);
   assert.deepEqual(withRead.sort(), READS.slice().sort(), "the concepts that carry a read");
@@ -55,12 +55,18 @@ test("the read is the note as data: one job, the route that starts it, and two m
     const c = m.offense.CONCEPTS[k];
     const { key, after, moves } = c.keyRead;
     assert.ok(m.keys.JOBS[key], `${k}: "${key}" is a job concept-keys.js can find`);
-    assert.equal(moves.length, 2, `${k}: two moves`);
+    assert.ok(moves.length === 1 || moves.length === 2, `${k}: one move or two`);
     const [a, b] = moves;
+    assert.ok(c.keyNote.includes(a.name), `${k}: the first move is in the note's own word ("${a.name}")`);
+    if (!b) {
+      // One move (is he on this route?): it points to another.
+      for (const role of [after, a.on, a.to]) assert.ok(c.routes[role] && c.routes[role] !== "block", `${k}: ${role} runs a route`);
+      assert.ok(a.on !== a.to && after === a.on, `${k}: on the route that starts the read, it points to another`);
+      continue;
+    }
     for (const role of [after, a.on, a.to, b.on, b.to]) assert.ok(c.routes[role] && c.routes[role] !== "block", `${k}: ${role} runs a route`);
     assert.ok(a.on === b.to && b.on === a.to && a.on !== b.on, `${k}: on one route, the read points to the other`);
     assert.notEqual(a.name, b.name, `${k}: the moves have different names`);
-    assert.ok(c.keyNote.includes(a.name), `${k}: the first move is in the note's own word ("${a.name}")`);
     assert.ok([a.on, b.on].includes(after), `${k}: the route that starts the read is one of the two`);
   }
 });
@@ -143,13 +149,23 @@ test("his move: none before the route breaks, then the route he is on and the th
     assert.equal(before.id, m.keys.keyDefender(s).id);
     const now = atTheRead(m, s, 0.5);
     assert.ok(now && now.started, `${concept}: the read starts when the ${read.after} route breaks`);
+    assert.equal(before.late, null, `${concept}: no lateness before the read starts`);
+    const [ra, rb] = read.moves.map((x) => x.on);
+    const one = read.moves.length === 1;
+    assert.ok(Number.isFinite(now.late[ra]) && (one || Number.isFinite(now.late[rb])), `${concept}: how late he is to each route`);
+    if (now.move && one) {
+      assert.ok(now.late[ra] < m.keys.KEY_MARGIN && Math.abs(m.keys.KEY_MARGIN - now.late[ra] - now.by) < 1e-9, `${concept}: on the one route, inside the margin`);
+    } else if (now.move) {
+      assert.ok(now.late[now.on] < now.late[now.on === ra ? rb : ra], `${concept}: he is on the route he is less late to`);
+      assert.ok(Math.abs(Math.abs(now.late[ra] - now.late[rb]) - now.by) < 1e-9, `${concept}: \`by\` is the gap between the two`);
+    } else if (one) assert.ok(now.late[ra] >= m.keys.KEY_MARGIN, `${concept}: no move when he isn't there`);
     if (now.move) {
       const move = read.moves[names.indexOf(now.move)];
       assert.ok(move, `${concept}: "${now.move}" is one of the read's two moves`);
       assert.equal(now.on, move.on);
       assert.equal(now.to, move.to);
       assert.equal(now.toId, s.byRole[move.to].id);
-      assert.ok(now.by >= m.keys.KEY_MARGIN);
+      if (!one) assert.ok(now.by >= m.keys.KEY_MARGIN);
     } else assert.equal(now.to, null);
   }
 });
@@ -265,7 +281,7 @@ test("it changes nothing: every snap plays out the same, tick for tick to the wh
     // down. A concept without one: thrown at its first read.
     for (const [k, coverage] of coverages.entries()) {
       for (const seed of read ? [11, 13] : [12]) {
-        const throwTo = read ? read.moves[k % 2].to : c.reads[0];
+        const throwTo = read ? read.moves[k % read.moves.length].to : c.reads[0];
         const setup = { ...setupFor(m, concept, coverage, seed, { dir: (k + seed) % 2 ? -1 : 1 }), throwAt: seed === 13 ? null : 1.6 + (k % 3) * 0.3, throwTo };
         const plain = playOut(m, setup, false);
         const kind = JSON.parse(plain).result?.kind;

@@ -191,15 +191,17 @@ export function analyzeSnap(setup, opts = {}) {
     // `shovel`: the throw is studied there.
     const flip = scan.drop.shovel;
     const before = scan.drop.rpo && !scan.drop.run && !flip ? scan.drop.mesh : Infinity;
+    // Never past the last hitch's window: a read is thrown on a beat.
+    const last = scan.lastBeat + setup.knobs.rhythmWidth;
     for (const c of curve) {
-      if (c.t > sackT - 0.25 || c.t >= before) break;
+      if (c.t > sackT - 0.25 || c.t >= before || c.t > last) break;
       if (flip && (c.t < flip - 0.02 || c.t > flip + 0.3)) continue;
       // Favor on-rhythm releases: open late is worth less than open on time.
       // The answer has to be throwable on rhythm: past the last hitch's
       // window it costs a lot, and landing on a beat earns a little.
       const w = setup.knobs.rhythmWidth;
       const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
-      const score = c.open - 1.4 * Math.max(0, c.t - scan.lastBeat - w) + (onBeat ? 0.08 : 0);
+      const score = c.open + (onBeat ? 0.08 : 0);
       if (!best || score > best.score + 0.02) best = { ...c, score };
     }
     if (!best) continue;
@@ -210,7 +212,7 @@ export function analyzeSnap(setup, opts = {}) {
     // ball out there.
     const hitch = best.t + (scan.drop.beat || HITCH);
     // (Inside the scan, which is where the rush is timed.)
-    if (!flip && hitch < Math.min(sackT - 0.25, before, horizon - 0.25)) {
+    if (!flip && hitch < Math.min(sackT - 0.25, before, horizon - 0.25) && hitch <= last) {
       const at = curve.reduce((m, c) => (Math.abs(c.t - hitch) < Math.abs(m.t - hitch) ? c : m), curve[0]);
       read.hitch = { t: hitch, open: at.open };
     }

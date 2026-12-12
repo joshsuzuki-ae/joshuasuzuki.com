@@ -402,21 +402,28 @@ function deepMine(state, d, z) {
   const mid = state.zones.thirdM;
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
   if (!late && middle && !seamCarried(state)) {
-    if (d.ai.expand < MOF_EYES_SHARE) return null;
-    // Otherwise he is on top of what comes into the middle third first.
+    if (d.ai.expand < MOF_EYES_SHARE) {
+      // He commits once, to the route the quarterback is looking at as his
+      // drop or fake ends, and drives on it (deepOver): at the post's beat he
+      // has left or he hasn't.
+      if (!d.ai.jumped && state.phase === "live" && state.t >= Math.max(MOF_COMMIT, state.drop.fake || 0) && state.qbEyes && state.byId[state.qbEyes.id] && state.byId[state.qbEyes.id].route) d.ai.jumped = state.byId[state.qbEyes.id];
+      return d.ai.jumped || null;
+    }
+    // Otherwise he is on top of the deepest route coming into the middle
+    // third, not a crosser under him.
     if (mid) {
       let top = null;
       for (const r of routesOut(state)) {
-        const pr = project(r, 1);
-        if (r.vy > 2 && pr.y - state.los >= HELP_DEEP_MIN && pr.x > mid.x0 + 2 && pr.x < mid.x1 - 2 && (!top || pr.y > top.p.y)) top = { r, p: pr };
+        const pr = project(r, 1.5);
+        if (r.vy > 2 && pr.y - state.los >= z.ld + 4 && pr.x > mid.x0 - 4 && pr.x < mid.x1 + 4 && (!top || pr.y > top.p.y)) top = { r, p: pr };
       }
       if (top) return top.r;
     }
   }
   const mine = deepPlan(state).get(d.id) || null;
   if (mine && !late && mid && !z.quarter && (z.x0 <= 5 || z.x1 >= FIELD_W - 5) && !seamCarried(state)) {
-    const pr = project(mine, 0.5);
-    if (pr.x > mid.x0 + 2 && pr.x < mid.x1 - 2) return null;
+    const pr = project(mine, 1);
+    if (pr.x > mid.x0 && pr.x < mid.x1) return null;
   }
   return mine;
 }
@@ -449,13 +456,26 @@ function inBreakerOver(state, d) {
 
 // A deep man over his route: on top of where it's going, hips turned to run
 // once it's on him.
+// A single-high middle safety is the last man: he keeps MIDDLE_CUSHION over
+// the deepest route in his third and turns to run sooner.
+const MIDDLE_CUSHION = 5;
+const DEEP_ROUTES = new Set(["go", "fade", "seam", "bendSeam", "post", "wheel", "corner", "glance"]);
+const MIDDLE_TURN = 7;
 function deepOver(state, d, dt, z, r) {
   const qb = state.qb;
   d.faceTarget = { x: qb.x, y: qb.y };
   const pr = project(r, 0.8);
   const land = state.los + z.ld;
-  if (r.y > d.y - 4 && r.vy > 3) d.faceTarget = null;
-  steer(d, pr.x, Math.max(land - 2, pr.y + HELP_DEEP_CUSHION), dt, { arrive: false });
+  const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
+  if (d.ai.jumped === r && !DEEP_ROUTES.has(r.routeKey)) {
+    // Jumping a route under him the eyes took him to: on it, not over it.
+    // (A deep route he stays on top of.)
+    d.faceTarget = { x: qb.x, y: qb.y };
+    steer(d, pr.x, pr.y + 1, dt, { arrive: false });
+    return;
+  }
+  if (r.y > d.y - (middle ? MIDDLE_TURN : 4) && r.vy > 3) d.faceTarget = null;
+  steer(d, pr.x, Math.max(land - 2, pr.y + (middle ? MIDDLE_CUSHION : HELP_DEEP_CUSHION)), dt, { arrive: false });
 }
 
 // Underneath, he trails his route on its hip, as man coverage does (or, with
@@ -629,6 +649,8 @@ function seamCarried(state) {
 }
 const MOF_EYES = 10;
 const MOF_EYES_SHARE = 0.5;
+// The earliest a middle safety going with the eyes commits (or as the fake ends).
+const MOF_COMMIT = 0.6;
 function longDown(state) {
   return state.ball.state === "held" && !state.drop.run && (!!state.scramble || state.t > state.lastBeat + LONG_DOWN);
 }
