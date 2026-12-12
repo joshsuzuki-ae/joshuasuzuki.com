@@ -391,6 +391,24 @@ test("parity: a Daily snap played through the flow (huddle, call, count, the ans
       }
     }
   }
+  // First person's options: keyed (with any protection calls) by the flow, the call skipped or not.
+  const fpOptions = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+  for (const [book, dateKey] of [["shanahan", "2026-12-14"], ["mccarthy", "2026-12-09"]]) {
+    const game = createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book" });
+    const h = await flowFor({ daily: { scenarios: game.scenarios, weather: game.weather }, dateKey, book, gameOptions: { snapOptions: fpOptions } });
+    for (let i = 0; i < game.scenarios.length; i++) {
+      for (const at of ["first", 12]) {
+        const f = await playSnap(h, i, at);
+        if (!f.rd) continue;
+        const g = h.app.game;
+        g.index = i;
+        const a = simAnswer(g, g.scenarios[i], f.rd, at);
+        compared++;
+        const rel = (s) => (s.throwInfo ? Math.round(s.throwInfo.t * 60) : null);
+        if ((f.s.result || {}).kind !== (a.result || {}).kind || rel(f.s) !== rel(a)) diffs.push(`first person ${book} ${dateKey} snap ${i + 1} at ${at}: flow ${f.s.result.kind}, key's run ${a.result.kind}`);
+      }
+    }
+  }
   assert.deepEqual([...kinds].sort(), ["one", "silent", "two"], "on one, on two and silent");
   assert.ok(compared >= 30, `${compared} snaps compared`);
   assert.deepEqual(diffs, [], "the page plays the snap the key studied");

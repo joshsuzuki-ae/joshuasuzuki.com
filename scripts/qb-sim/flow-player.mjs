@@ -66,6 +66,8 @@ async function settle(h, index) {
 export async function playSnap(h, index, snapAt, { press = null } = {}) {
   const { app, flow, clock } = h;
   if (app.game.index !== index || !app.state || app.state.phase !== "presnap" || app.recorded) {
+    // Playing the last snap ends the game; this plays one again.
+    app.game.over = false;
     app.game.index = index;
     flow.nextSnap();
   }
@@ -75,6 +77,7 @@ export async function playSnap(h, index, snapAt, { press = null } = {}) {
   const rd = an && an.reads[0];
   let huts = 0;
   let gap = 0;
+  let called = false;
   for (let i = 0; i < 60 * 90; i++) {
     clock.advance(1000 * FRAME);
     flow.tick(FRAME, clock.now());
@@ -88,15 +91,18 @@ export async function playSnap(h, index, snapAt, { press = null } = {}) {
       }
       if (app.huddle && snapAt === "first") flow.skipAhead();
       const atLine = app.flow && app.flow.stage === "line";
-      const time = snapAt === "first" || s.playClock <= Number(snapAt);
-      if (atLine && time && huts < s.snapCount && --gap <= 0) {
-        // A key made under protection calls carries them: he makes them at the line.
-        if (huts === 0 && an && an.calls) {
-          const c = an.calls;
+      // A key made under protection calls carries them: he makes them as he gets to the line.
+      if (atLine && !called) {
+        called = true;
+        const c = an && an.calls;
+        if (c) {
           if (s.mikeId !== c.mikeId) flow.act({ type: "mike", id: c.mikeId });
           if (s.slide !== c.slide) flow.act({ type: "slide", value: c.slide });
           if (c.protection === "max" && !s.maxProtect) flow.act({ type: "maxProtect" });
         }
+      }
+      const time = snapAt === "first" || s.playClock <= Number(snapAt);
+      if (atLine && time && huts < s.snapCount && --gap <= 0) {
         flow.doSnap();
         huts++;
         gap = HUT_GAP;

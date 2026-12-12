@@ -26,6 +26,13 @@ function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false) {
   // the defense's answer to them run on the player's clock.
   const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK });
   command(s, { type: "set" });
+  // A key under protection calls makes them as the player does: at the line.
+  const c = setup.lineCalls;
+  if (c) {
+    if (s.mikeId !== c.mikeId) command(s, { type: "mike", id: c.mikeId });
+    if (s.slide !== c.slide) command(s, { type: "slide", value: c.slide });
+    if (c.protection === "max" && !s.maxProtect) command(s, { type: "maxProtect" });
+  }
   if (snapAt === EARLY) {
     // He pressed the count as soon as he set: the huts wait for the shift or
     // motion and the ball comes the moment it's ready (engine.js "hut").
@@ -195,7 +202,8 @@ export function analyzeSnap(setup, opts = {}) {
     // is studied too (step 2), with no timing cost, if he can still get the
     // ball out there.
     const hitch = best.t + (scan.drop.beat || HITCH);
-    if (!flip && hitch < Math.min(sackT - 0.25, before)) {
+    // (Inside the scan, which is where the rush is timed.)
+    if (!flip && hitch < Math.min(sackT - 0.25, before, horizon - 0.25)) {
       const at = curve.reduce((m, c) => (Math.abs(c.t - hitch) < Math.abs(m.t - hitch) ? c : m), curve[0]);
       read.hitch = { t: hitch, open: at.open };
     }
@@ -243,7 +251,7 @@ export function analyzeSnap(setup, opts = {}) {
     if (rv.best.mikeId !== rv.mikeId || rv.best.slide !== rv.slide) tries.push({ ...calls, protection: null });
     if (!setup.protection) tries.push({ ...calls, protection: "max" });
     for (const t of tries) {
-      const fixed = analyzeSnap({ ...setup, mikeId: t.mikeId, slide: t.slide, ...(t.protection ? { protection: t.protection } : null) }, { ...opts, underCalls: true });
+      const fixed = analyzeSnap({ ...setup, lineCalls: t }, { ...opts, underCalls: true });
       if (fixed && fixed.bestId) return { ...fixed, calls: t };
     }
   }

@@ -1633,6 +1633,9 @@ function presnapStep(state, dt) {
   // The clock holds in the huddle; it starts when the huddle breaks.
   if (!state.huddleFrozen) state.playClock -= dt;
   state.t += dt;
+  // Time at the line, not since the huddle: the snap plays the same however
+  // long the call took (the answer key sets at the line at once).
+  const lineT = state.t - (state.atLineT ?? 0);
   updateEyes(state, dt);
   runCalledMovement(state);
   if (state.phase !== "presnap") return;
@@ -1658,7 +1661,7 @@ function presnapStep(state, dt) {
     if (call.fake && !blitzer && d.y - state.los < 3) k = 0; // a sim pressure keeps showing six
     const tx = lerp(d.show.x, d.truePre.x, k);
     const ty = lerp(d.show.y, d.truePre.y, k);
-    const sway = Math.sin(state.t * 1.7 + d.id.length) * 0.12;
+    const sway = Math.sin(lineT * 1.7 + d.id.length) * 0.12;
     steer(d, tx + sway, ty, dt, { speedFrac: 0.35 });
     integrate(d, dt);
   }
@@ -1673,7 +1676,7 @@ function presnapStep(state, dt) {
       state.qbEyes.y = p.y;
     }
   }
-  if (Math.floor(state.t * 4) !== Math.floor((state.t - dt) * 4)) predictProtection(state);
+  if (Math.floor(lineT * 4) !== Math.floor((lineT - dt) * 4)) predictProtection(state);
 }
 
 function updateQb(state, dt) {
