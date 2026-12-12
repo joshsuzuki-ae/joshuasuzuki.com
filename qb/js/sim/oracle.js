@@ -84,17 +84,34 @@ function protectionMoments(setup) {
   return stretches.map((st) => Math.min(AT_LINE_CLOCK, (st.hi + st.lo) / 2 + countLag));
 }
 
-// A defender who shows one spot and drifts to another before the snap (the
-// tell: a disguise or a walk-up, 20 to 4 seconds left) can win a race from
-// one point of the drift and not the next: the rush is timed in every
-// TELL_STEP of the clock while anyone drifts. Nothing else moves before the
-// snap.
-// (engine.js settleTell: the snap takes a drifting man to his spot at the
-// last half-second tick, so one snap inside each tick plays them all.)
+// A defender who moves before the snap (the tell's drift out of a disguise
+// or a walk-up, 20 to 4 seconds left, or a realignment to a shift) can win a
+// race from one spot and not the next: the rush is timed in every TELL_STEP
+// of the clock on a snap where anyone does.
+// (engine.js: the defense at the line steps only at ticks of half a second,
+// so one snap inside each tick plays them all.)
 const TELL_STEP = 0.5;
-const TELL_MOVES = 0.3;
-function tellMoments(scan) {
-  if (!scan.defense.some((d) => d.show && d.truePre && Math.hypot(d.show.x - d.truePre.x, d.show.y - d.truePre.y) > TELL_MOVES)) return [];
+const TELL_MOVES = 0.02;
+// Whether anyone on defense takes a step after the first tick at the line (the
+// tell's drift, or a realignment to a shift or motion), the offense left to
+// run its called movement.
+function defenseSteps(setup) {
+  const s = createSnap({ ...setup, playClock: AT_LINE_CLOCK });
+  command(s, { type: "set" });
+  let was = null;
+  let firstTick = null;
+  for (let i = 0; s.phase === "presnap" && s.playClock > 3.5; i++) {
+    step(s);
+    if (!s.atLine || s.tellTick === undefined) continue;
+    if (firstTick === null) firstTick = s.tellTick;
+    const at = s.defense.map((d) => [d.x, d.y]);
+    if (was && s.tellTick !== firstTick && at.some(([x, y], k) => Math.hypot(x - was[k][0], y - was[k][1]) > TELL_MOVES)) return true;
+    was = at;
+  }
+  return false;
+}
+function tellMoments(setup) {
+  if (!defenseSteps(setup)) return [];
   const out = [];
   for (let c = AT_LINE_CLOCK - TELL_STEP / 2; c >= 4 - TELL_STEP; c -= TELL_STEP) out.push(c);
   return out;
@@ -196,7 +213,7 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
-  for (const snapAt of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(scan)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
+  for (const snapAt of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
   // A press lands on any frame: the first chance and the early count a frame
   // or two either side too (a blitz can get home on one and not the next).
   for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, horizon, f, 0), sackTime(setup, at, horizon, 0, f), sackTime(setup, at, horizon, 0, -f));
