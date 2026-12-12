@@ -568,6 +568,9 @@ body {
   align-items: center;
   gap: var(--s3);
   padding: 7px var(--s3);
+  /* Room for a two-line hint, so the bar is the same height whatever the hint. */
+  min-height: calc(2.6em + 16px);
+  box-sizing: border-box;
   border-top: 1px solid var(--rule);
   background: var(--paper-2);
   font-size: var(--t-xs);
@@ -622,12 +625,17 @@ body {
   background: #d9541e;
 }
 
+/* Up to two lines: the longer hints (a play's own note, max protect with two routes out) are cut off on
+   one line at 1366 wide. */
 .hc-hint {
   flex: 1;
   min-width: 0;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.3;
 }
 
 .hc-keys {
