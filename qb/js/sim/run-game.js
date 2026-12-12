@@ -124,7 +124,11 @@ export function runOutlook(state, opts = {}) {
   // line to gain.
   if (state.down >= 3 && state.togo <= 4) push("sticks", state.togo <= 2 ? -0.3 : -1.3);
   const bust = clamp(type.bust + 0.025 * Math.max(0, box.edge) + (runRead < 0.3 ? 0.02 : 0) - (tired ? 0.02 : 0), 0.01, 0.2);
-  return { runType, side, mean, sd, bust, box, factors, runRead };
+  // Third or fourth and long against a defense playing pass: it gives the
+  // run the yards underneath, but its deep men sit at the sticks and come
+  // up, so a run that gets there is most often tackled short of them.
+  const sticks = state.down >= 3 && state.togo > 3 && runRead < 0.5 ? { at: state.togo, hold: clamp(STICKS_HOLD - runRead, 0, STICKS_HOLD) * clamp((state.togo - 3) / 4, 0, 1) } : null;
+  return { runType, side, mean, sd, bust, box, factors, runRead, sticks };
 }
 
 // The yards: a roll around the outlook's mean, and now and then a long one.
@@ -135,12 +139,18 @@ const SECOND_LEVEL = 3; // yards: through the line
 const SECOND_LEVEL_CHANCE = 0.32;
 const SECOND_LEVEL_YARDS = 5; // mean of the extra, exponential
 const BUST_SCALE = 0.55;
+// How often a defense playing pass on third and long (no run read) holds a run
+// that gets to the sticks short of them.
+const STICKS_HOLD = 0.75;
 
 export function rollRun(rng, outlook, los) {
   let yards = rng.gauss(outlook.mean, outlook.sd);
   const broke = rng.chance(outlook.bust * BUST_SCALE);
   if (broke) yards = Math.max(yards, 4) + rng.range(8, 30);
-  else if (yards >= SECOND_LEVEL && rng.chance(SECOND_LEVEL_CHANCE)) yards += -SECOND_LEVEL_YARDS * Math.log(Math.max(1e-9, 1 - rng.next()));
+  // (The deep men coming up to the sticks take away much of the second level.)
+  else if (yards >= SECOND_LEVEL && rng.chance(SECOND_LEVEL_CHANCE * (1 - (outlook.sticks ? outlook.sticks.hold : 0)))) yards += -SECOND_LEVEL_YARDS * Math.log(Math.max(1e-9, 1 - rng.next()));
+  const st = outlook.sticks;
+  if (st && yards >= st.at && rng.chance(st.hold)) yards = st.at - rng.range(0.5, 3);
   yards = clamp(Math.round(yards), -4, GOAL_OPP - los) || 0;
   return { yards, broke, td: los + yards >= GOAL_OPP };
 }
