@@ -14,7 +14,7 @@ export const CONCEPT_VALUE = {
     mesh: { cover0: 1.1, cover1: 1.1, cover1Blitz: 1.19, cover2: 1.12, tampa2: 1.09, twoMan: 0.96, cover3: 0.96, cover4: 1.04, cover6: 1.16, cover3Match: 0.98, palms: 1.16, cover1Dog: 1, fireZone: 1.21, simPressure: 1 },
     curlFlat: { cover0: 0.38, cover1: 1.34, cover1Blitz: 1.31, cover2: 1.11, tampa2: 1.16, twoMan: 1.21, cover3: 1.15, cover4: 1.06, cover6: 1.06, cover3Match: 1.04, palms: 1.03, cover1Dog: 1.33, fireZone: 1.19, simPressure: 1.16 },
     verts: { cover0: 1.13, cover1: 0.95, cover1Blitz: 1.02, cover2: 1.9, tampa2: 1.58, twoMan: 1.6, cover3: 1.22, cover4: 1, cover6: 1.24, cover3Match: 1.16, palms: 1.14, cover1Dog: 0.92, fireZone: 1.13, simPressure: 1.59 },
-    drive: { cover0: 0.23, cover1: 1.2, cover1Blitz: 1.27, cover2: 1.14, tampa2: 1.16, twoMan: 1.14, cover3: 1.09, cover4: 1.17, cover6: 1.22, cover3Match: 1.06, palms: 1.22, cover1Dog: 1.25, fireZone: 1.22, simPressure: 1.16 },
+    drive: { cover0: 0.23, cover1: 1.2, cover1Blitz: 1.27, cover2: 1.15, tampa2: 1.16, twoMan: 1.14, cover3: 1.09, cover4: 1.17, cover6: 1.22, cover3Match: 1.06, palms: 1.22, cover1Dog: 1.25, fireZone: 1.22, simPressure: 1.16 },
     flood: { cover0: 1.77, cover1: 1.47, cover1Blitz: 1.47, cover2: 1.73, tampa2: 2.04, twoMan: 1.56, cover3: 1.46, cover4: 1.17, cover6: 1.56, cover3Match: 1.25, palms: 1.22, cover1Dog: 1.14, fireZone: 1.29, simPressure: 1.36 },
     dagger: { cover0: 0.98, cover1: 1.25, cover1Blitz: 1.35, cover2: 1.57, tampa2: 1.38, twoMan: 1.35, cover3: 1.5, cover4: 1.23, cover6: 1.33, cover3Match: 1.22, palms: 1.18, cover1Dog: 1.26, fireZone: 1.3, simPressure: 1.58 },
     yCross: { cover0: 0.42, cover1: 1.39, cover1Blitz: 1.37, cover2: 1.82, tampa2: 1.63, twoMan: 1.42, cover3: 1.35, cover4: 1.47, cover6: 1.41, cover3Match: 1.37, palms: 1.47, cover1Dog: 1.38, fireZone: 1.41, simPressure: 1.54 },
@@ -39,7 +39,7 @@ export const CONCEPT_VALUE = {
     zIn: { cover0: 0.52, cover1: 1.07, cover1Blitz: 1.32, cover2: 1.63, tampa2: 1.46, twoMan: 1.37, cover3: 1.54, cover4: 1.25, cover6: 1.23, cover3Match: 1.34, palms: 1.29, cover1Dog: 1.25, fireZone: 1.34, simPressure: 1.24 },
     longDig: { cover0: 1.56, cover1: 1.19, cover1Blitz: 1.18, cover2: 1.23, tampa2: 1.07, twoMan: 1.42, cover3: 1.2, cover4: 1.52, cover6: 1.26, cover3Match: 1.21, palms: 1.53, cover1Dog: 1.1, fireZone: 1.1, simPressure: 1.36 },
     paCrossers: { cover0: 1.28, cover1: 1.56, cover1Blitz: 1.5, cover2: 1.66, tampa2: 1.66, twoMan: 1.7, cover3: 1.55, cover4: 1.32, cover6: 1.69, cover3Match: 1.32, palms: 1.55, cover1Dog: 1.27, fireZone: 1.18, simPressure: 1.1 },
-    teScreen: { cover0: 0.28, cover1: 0.3, cover1Blitz: 0.7, cover2: 0.31, tampa2: 0.27, twoMan: 0.51, cover3: 0.63, cover4: 0.42, cover6: 0.48, cover3Match: 0.56, palms: 0.06, cover1Dog: 0.2, fireZone: 0.45, simPressure: 0.06 },
+    teScreen: { cover0: 0.14, cover1: 0.3, cover1Blitz: 0.7, cover2: 0.31, tampa2: 0.27, twoMan: 0.51, cover3: 0.63, cover4: 0.42, cover6: 0.48, cover3Match: 0.56, palms: 0.06, cover1Dog: 0.2, fireZone: 0.45, simPressure: 0.06 },
     fleaFlicker: { cover0: 2.22, cover1: 0.85, cover1Blitz: 0.74, cover2: 0.9, tampa2: 0.9, twoMan: 0.94, cover3: 0.81, cover4: 0.94, cover6: 1.39, cover3Match: 0.68, palms: 1.02, cover1Dog: 0.55, fireZone: 0.61, simPressure: 2.2 },
   },
   third3: {
