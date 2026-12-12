@@ -13,7 +13,8 @@ import { throwSpeed } from "./ball.js";
 //          no move to read
 //   moves  his two moves: { name, on, to }. `name` is the note's word for the
 //          move, `on` the role of the route he is on when he makes it, `to`
-//          the role the read then points to
+//          the role the read then points to. A read with one move (Dagger-
+//          Stick: is he on the stick?) has him on its route or nowhere
 //
 // This file only reads the snap. It draws nothing from the snap's dice and
 // writes nothing the simulation reads: `watchKey` keeps a record on
@@ -88,7 +89,7 @@ export function keyDefender(state) {
   const read = readOf(state);
   if (!read || !JOBS[read.key]) return null;
   const first = state.byRole[read.moves[0].on];
-  const second = state.byRole[read.moves[1].on];
+  const second = read.moves[1] ? state.byRole[read.moves[1].on] : first;
   // The side the read is on: where its two routes line up, the first route's
   // side when they come from both sides.
   const side = sideOf(state, first) === sideOf(state, second) ? sideOf(state, first) : sideOf(state, state.byRole[read.after]);
@@ -134,23 +135,45 @@ function lateTo(state, d, r) {
 }
 
 // The read right now: the key defender and the move he is making.
-//   { concept, job, id, side, after, started, move, on, to, toId, by }
+//   { concept, job, id, side, after, started, move, on, to, toId, by, late }
 // `move` is the name of the move he is on (null before the route breaks, or
 // while he is between the two routes); `on` is the role of the route he is
 // on, `to` and `toId` the role and the receiver the read then points to, and
 // `by` how many seconds later he would be to that one than to the one he is
-// on. Null when the snap has no key.
+// on (for a read with one move, how far inside KEY_MARGIN he is). `late` is
+// how late he would be to a ball thrown now to each of the read's routes, by
+// role (below zero he is there first), once the read has started:
+// a read that asks only whether he is on one route reads it there. Null when
+// the snap has no key.
+//
+// Two things to know reading it. At the break of an early route he hasn't
+// moved yet: Slant-Flat read at 0.75 s finds him under the slant every time.
+// And "on a route" means the nearer of the two to him, not that he covers it:
+// a quarterback checks it against his own picture of that throw.
 export function keyMove(state) {
   const read = readOf(state);
   const key = read ? keyDefender(state) : null;
   if (!key) return null;
-  const out = { concept: state.concept, job: key.job, id: key.id, side: key.side, after: read.after, started: false, move: null, on: null, to: null, toId: null, by: 0 };
+  const out = { concept: state.concept, job: key.job, id: key.id, side: key.side, after: read.after, started: false, move: null, on: null, to: null, toId: null, by: 0, late: null };
   if (state.phase !== "live" || !broken(state.byRole[read.after])) return out;
   out.started = true;
   const d = state.byId[key.id];
   const [a, b] = read.moves;
   const la = lateTo(state, d, state.byRole[a.on]);
+  if (!b) {
+    // A read with one move: he is on its route when he would be there
+    // within KEY_MARGIN of the ball, and has made no move otherwise.
+    out.late = { [a.on]: la };
+    if (la >= KEY_MARGIN) return out;
+    out.move = a.name;
+    out.on = a.on;
+    out.to = a.to;
+    out.toId = state.byRole[a.to].id;
+    out.by = KEY_MARGIN - la;
+    return out;
+  }
   const lb = lateTo(state, d, state.byRole[b.on]);
+  out.late = { [a.on]: la, [b.on]: lb };
   if (Math.abs(la - lb) < KEY_MARGIN) return out;
   const m = la < lb ? a : b;
   out.move = m.name;
