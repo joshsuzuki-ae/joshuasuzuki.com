@@ -84,6 +84,20 @@ function protectionMoments(setup) {
   return stretches.map((st) => Math.min(AT_LINE_CLOCK, (st.hi + st.lo) / 2 + countLag));
 }
 
+// A defender who shows one spot and drifts to another before the snap (the
+// tell: a disguise or a walk-up, 20 to 4 seconds left) can win a race from
+// one point of the drift and not the next: the rush is timed every
+// TELL_STEP of the clock while anyone drifts. Nothing else moves before the
+// snap.
+const TELL_STEP = 0.5;
+const TELL_MOVES = 0.3;
+function tellMoments(scan) {
+  if (!scan.defense.some((d) => d.show && d.truePre && Math.hypot(d.show.x - d.truePre.x, d.show.y - d.truePre.y) > TELL_MOVES)) return [];
+  const out = [];
+  for (let c = AT_LINE_CLOCK - TELL_STEP; c >= 4; c -= TELL_STEP) out.push(c);
+  return out;
+}
+
 // When the rush gets home if nobody throws, snapping at `snapAt`.
 function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
   const s = freshSnap(setup, {}, snapAt, true, lag, tick);
@@ -180,7 +194,7 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
-  for (const snapAt of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
+  for (const snapAt of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(scan)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
   // A press lands on any frame: the first chance and the early count a frame
   // or two either side too (a blitz can get home on one and not the next).
   for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, horizon, f, 0), sackTime(setup, at, horizon, 0, f), sackTime(setup, at, horizon, 0, -f));

@@ -1707,8 +1707,9 @@ function presnapStep(state, dt) {
     if (call.fake && !blitzer && d.y - state.los < 3) k = 0; // a sim pressure keeps showing six
     const tx = lerp(d.show.x, d.truePre.x, k);
     const ty = lerp(d.show.y, d.truePre.y, k);
-    const sway = Math.sin(lineT * 1.7 + d.id.length) * 0.12;
-    steer(d, tx + sway, ty, dt, { speedFrac: 0.35 });
+    // (No sway: where a man stands at the snap mustn't depend on the moment
+    // beyond the tell, or a snap a tenth of a second apart plays differently.)
+    steer(d, tx, ty, dt, { speedFrac: 0.35 });
     integrate(d, dt);
   }
   updateMotion(state, dt);
