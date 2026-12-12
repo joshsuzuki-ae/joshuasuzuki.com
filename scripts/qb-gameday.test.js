@@ -383,10 +383,14 @@ test("bodies: drawn between simulation steps, a player is led toward where the n
 
 test("bodies: on a screen the linemen hold their blocks, let go and run, and block again out in front", async () => {
   const m = await load();
-  // A screen that is caught and run a good way behind its blockers.
+  // A screen that is caught and run a good way behind its blockers: six
+  // yards, far enough for them to let go, run and block again. (It asked
+  // for eight. Of 120 seeds of this screen two went eight yards, and with
+  // the defense's deep men coming up at the sticks none goes past seven
+  // and a half: what it found was the one or two luckiest.)
   const setup = { los: 35, formation: "gunTrey", concept: "rbScreen", kill: "stick", coverage: "cover3", auto: true };
   const press = pressOnce(m, { at: 1.4, route: "screen", type: "touch" });
-  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.result.yards >= 8);
+  const seed = seedWhere(m, setup, press, (st) => st.result.kind === "complete" && st.result.yards >= 6);
   const state = m.engine.createSnap(snapSetup(m, { ...setup, seed }));
   const motion = m.motion.createMotion();
   const poses = new Map();

@@ -287,6 +287,73 @@ export function place(P, x, y, face, k, build) {
   return J;
 }
 
+// Whatever he is made of, a hand or a foot goes no faster than a man's
+// does (yards a second for a man of life size, over the ground he covers;
+// he is drawn up to 1.6 times life size, and his hands and feet go that
+// much further), as motion.js holds a pose's to. Not his arms while he
+// throws: the throw is one take, its hand goes at thirty yards a second,
+// and the ball leaves from where the take has it. The takes and the poses
+// each keep to it, but what is made of two of them need not. A man is
+// built from the directions of his points' limbs, so part way through a
+// change from arms reaching to arms pumping an arm that is nearly no
+// length swings right round, and his hand went two thirds of a yard in a
+// frame. A defender's hand up for the ball is under his stride's arms
+// until he slows, and was then uncovered in two frames. A defender's foot
+// through a change from a run to a shuffle, as his hips swing round, was
+// at a sprinter's. The end of the limb is held to the speed, and its
+// elbow or knee set to suit.
+const FASTEST = { hand: 25, foot: 21 };
+const NOWHERE = [0, 0];
+// The middle joint of a limb from `a` to `b` whose bones are `l1` and `l2`
+// long, on the side `m` (where it was) is. Returns [middle, end]: the end
+// is `b`, or as near it as the limb reaches.
+function jointed(a, b, m, l1, l2) {
+  const ab = sub(b, a);
+  const far = Math.hypot(ab[0], ab[1], ab[2]) || 1e-6;
+  const d = clamp(far, Math.abs(l1 - l2) + 1e-4, l1 + l2 - 1e-4);
+  const u = [ab[0] / far, ab[1] / far, ab[2] / far];
+  const on = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
+  const out = Math.sqrt(Math.max(0, l1 * l1 - on * on));
+  const am = sub(m, a);
+  const dot = am[0] * u[0] + am[1] * u[1] + am[2] * u[2];
+  let n = [am[0] - u[0] * dot, am[1] - u[1] * dot, am[2] - u[2] * dot];
+  // (A limb that was straight bends the way a knee or an elbow does not
+  // matter much: it is nearly straight still.)
+  if (Math.hypot(n[0], n[1], n[2]) < 1e-5) n = Math.abs(u[2]) < 0.9 ? cross(u, [0, 0, 1]) : [1, 0, 0];
+  n = unit(n);
+  return [[a[0] + u[0] * on + n[0] * out, a[1] + u[1] * on + n[1] * out, a[2] + u[2] * on + n[2] * out], along(a, u, d)];
+}
+// J's hands and feet held to FASTEST since they were at `was` ([left hand,
+// right hand, left ankle, right ankle], each from where he stands), `dt`
+// seconds ago (his feet only, while he is `throwing`). Returns where they
+// are now, to keep for the next frame.
+function heldTo(J, was, x, y, dt, throwing) {
+  const k = J.k;
+  const ends = [];
+  for (let i = 0; i < 4; i++) {
+    const arm = i < 2;
+    const limb = arm ? J.arms[i] : J.legs[i - 2];
+    const end = arm ? limb.hand : limb.ankle;
+    const at = [end[0] - x, end[1] - y, end[2]];
+    const w = was && was[i];
+    const most = (arm ? FASTEST.hand : FASTEST.foot) * dt * k;
+    const far = w && !(arm && throwing) ? Math.hypot(at[0] - w[0], at[1] - w[1], at[2] - w[2]) : 0;
+    if (far > most && dt > 0) {
+      const f = most / far;
+      const to = [x + w[0] + (at[0] - w[0]) * f, y + w[1] + (at[1] - w[1]) * f, Math.max(0.03 * k, w[2] + (at[2] - w[2]) * f)];
+      const [mid, got] = arm ? jointed(limb.sh, to, limb.elbow, DIM.upperArm * k, DIM.foreArm * k) : jointed(limb.hip, to, limb.knee, DIM.thigh * k, DIM.shin * k);
+      if (arm) [limb.elbow, limb.hand] = [mid, got];
+      else {
+        limb.toe = [limb.toe[0] + got[0] - end[0], limb.toe[1] + got[1] - end[1], Math.max(0.03 * k, limb.toe[2] + got[2] - end[2])];
+        [limb.knee, limb.ankle] = [mid, got];
+      }
+      [at[0], at[1], at[2]] = [got[0] - x, got[1] - y, got[2]];
+    }
+    ends.push(at);
+  }
+  return ends;
+}
+
 const STILL = { stand: 1, wait: 1 };
 // The shuffle's stepping foot: how much higher it is carried (yards) at a
 // walk and at speed, between `from` yards a second; and how fast a foot
@@ -294,6 +361,27 @@ const STILL = { stand: 1, wait: 1 };
 // count as stepping (none of the lift at the first, all of it at the
 // second).
 const SHUFFLE = { lifts: [0.03, 0.1], from: [1.2, 3.2], steps: [0.9, 2.4] };
+// A man the picture stops in one frame (after the whistle, running on into
+// a man who is in front of him: motion.js, `into`) had the speed his legs
+// are drawn at follow in a twelfth of a second: from a sprint's stride
+// through a jog's and a walk's to a stand in a fifth of a second. The
+// takes are a long way apart at one place in the stride (a foot ahead of
+// him in one is behind him in the next), so a foot went at twenty-five
+// yards a second and a hand at thirty. After the whistle his legs lose
+// their speed no faster than this (yards a second, each second): a hard
+// stop, in a quarter of a second from a sprint. (In play the simulation
+// slows him, and the line's legs follow it as they did: held to this, a
+// lineman stopped by his man was drawn a third of a yard from where he
+// had been.)
+const STOPS = 28;
+// The fastest a receiver's shoulders come round to the ball while he is
+// catching it (radians a second: from one shoulder to the other in a tenth
+// of a second, his hands at about twelve yards a second. Slower, and they are
+// not round by the time it lands).
+const CATCH_TURNS = 24;
+// And how far into the catch his arms are up for it (the share of the
+// recorded catch he is wearing): before that, turning them is not seen.
+const CATCH_SET = 0.25;
 // How far a man walking off hangs his head (radians).
 const BOW = 0.6;
 // How long a reaction takes to begin, to become the next, and to be let
@@ -641,7 +729,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, key: "", off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, over: BLEND, down: null, rose: null, bow: 0 };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, key: "", off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -650,6 +738,12 @@ export function createCaptured(lib) {
     r.t = now;
     r.x = it.x;
     r.y = it.y;
+    // (Where his hands and feet were, for FASTEST: kept only from one
+    // frame on his feet to the next.)
+    const ends = jump ? null : r.ends;
+    const threw = r.key === "throw";
+    r.ends = null;
+    r.slid = null;
     // How fast he is going, and which way. The simulation stops at the
     // whistle and leaves everyone the speed he had: drawn, he comes to a
     // stand in under half a second, as motion.js has him. A man the picture
@@ -658,7 +752,9 @@ export function createCaptured(lib) {
     const vx = it.v ? it.v[0] : (p.vx || 0) * after;
     const vy = it.v ? it.v[1] : (p.vy || 0) * after;
     const speed = Math.hypot(vx, vy);
-    r.sp += (speed - r.sp) * (jump ? 1 : 1 - Math.exp(-dt * 12));
+    // (After the whistle his legs lose their speed no faster than a man
+    // can, STOPS: see it.)
+    r.sp = jump ? speed : Math.max(r.sp + (speed - r.sp) * (1 - Math.exp(-dt * 12)), state.phase === "dead" && !ctx.replay ? r.sp - STOPS * dt : 0);
     const face = pose.face ?? p.facing;
     const cf = Math.cos(face);
     const sf = Math.sin(face);
@@ -897,10 +993,18 @@ export function createCaptured(lib) {
         const k = smooth(0, 1, 1 - (tta - 0.04) / 0.42);
         // (Toward where it was thrown from: the bearing of the ball itself
         // swings right round as it gets to him.)
+        // (Thrown from behind him it comes over one shoulder or the other,
+        // and as the bearing goes through straight behind him it changes
+        // which. Once his arms are up for it, CATCH_SET, he comes round to
+        // the other at CATCH_TURNS: a back on a swing had his arms thrown
+        // from one side of him to the other in a frame, two thirds of a
+        // yard, and back again in the next.)
         const from = ball.from || ball;
-        const turn = clamp(angleDiff(Math.atan2(from.y - p.y, from.x - p.x), face), -1.2, 1.2);
+        let turn = clamp(angleDiff(Math.atan2(from.y - p.y, from.x - p.x), face), -1.2, 1.2);
+        if (!jump && now - r.turned < 0.1 && k > CATCH_SET) turn = r.turn + clamp(turn - r.turn, -CATCH_TURNS * dt, CATCH_TURNS * dt);
         wear(P, sample("catch", clips.catch.mark - Math.max(0, tta), B), turn, k);
         r.turn = turn;
+        r.turned = now;
         if (k > 0) key += ":catch";
       } else if (state.catchFrom && state.catchFrom.id === p.id && state.carrier === p.id) {
         // And bringing it in: the recorded hands go on for a quarter of a
@@ -983,6 +1087,7 @@ export function createCaptured(lib) {
       if (d.slide) {
         const far = slideFar(d.slide.v, u);
         [d.hx, d.hy] = [d.slide.ux * far * k, d.slide.uy * far * k];
+        r.slid = [d.hx, d.hy];
       }
       const x = d.x + d.hx;
       const y = d.y + d.hy;
@@ -1011,8 +1116,10 @@ export function createCaptured(lib) {
       }
       return place(E, x, y, d.face, k, build);
     }
-    if (!rel) return place(r.out, it.x, it.y, face, k, build);
-    const J = place(r.out, it.x + rel[0], it.y + rel[1], face, k, build);
+    const [x, y] = rel ? [it.x + rel[0], it.y + rel[1]] : [it.x, it.y];
+    const J = place(r.out, x, y, face, k, build);
+    r.ends = heldTo(J, ends, x, y, dt, threw || key === "throw");
+    if (!rel) return J;
     J.release = rel;
     // (From the next frame he is put there. That step is not ground his
     // legs cover: his stride goes on from where it was.)
@@ -1025,7 +1132,10 @@ export function createCaptured(lib) {
   // tools): "pose", "throw", "fall", "ready", or whose arms and which stride
   // ("held:backLow", "free:fwd:catch").
   // down(id): he went down at the whistle and is not on his feet yet.
-  return { joints, made: (id) => (recs.has(id) ? recs.get(id).key : ""), down: (id) => !!(recs.has(id) && recs.get(id).down) };
+  // slid(id): how far a slide has carried him over the turf from where he
+  // went down, [dx, dy] in yards (nothing, for anyone else): ground he
+  // covers, as his stride's is.
+  return { joints, made: (id) => (recs.has(id) ? recs.get(id).key : ""), down: (id) => !!(recs.has(id) && recs.get(id).down), slid: (id) => (recs.has(id) && recs.get(id).slid) || NOWHERE };
 }
 
 // A camera in a player's eyes. Bodies are drawn where the simulation's

@@ -811,6 +811,14 @@ test("after the whistle: the men who went down get up, everyone eases out of the
           assert.ok(Math.hypot(v.x - lay.get(p.id)[0], v.y - lay.get(p.id)[1]) < 0.35 || t < 0.5, `play ${n}: ${p.id} slides ${Math.hypot(v.x - lay.get(p.id)[0], v.y - lay.get(p.id)[1]).toFixed(2)} yd while he is down`);
         }
         if (t > 1.2 && t < 1.4) assert.ok(v.pts.pelvis[2] < 0.5 * v.k, `play ${n}: ${p.id} isn't down ${t.toFixed(2)} s after the whistle`);
+        // And he is on his feet inside six seconds (the last man's clock
+        // has him up at five) and stays on them: not down, his hips over
+        // three quarters of his size. (Getting up, they come through a half
+        // of it. A man standing still has them from 0.84 of it up, swaying.
+        // Asking for 0.85 at the ninth second called a man who had got up
+        // and walked to his place "still down" when it found him low in the
+        // sway: one in twelve of them on other seeds.)
+        if (t >= 6 && p.id !== eyes) assert.ok(!v.down && v.pts.pelvis[2] > 0.75 * v.k, `play ${n}: ${p.id} is not on his feet ${t.toFixed(2)} s after the whistle (his hips are at ${(v.pts.pelvis[2] / v.k).toFixed(2)} of his size)`);
       }
       // A second into the next play's result the next snap can be set
       // under them: keep one such moment for the carry below.
@@ -825,7 +833,6 @@ test("after the whistle: the men who went down get up, everyone eases out of the
         continue;
       }
       seen.fell++;
-      assert.ok(!last.get(id).down && last.get(id).pts.pelvis[2] > 0.85 * last.get(id).k, `play ${n}: ${id} is still down nine seconds after the whistle`);
     }
     // Everyone has headed back: the offense behind where the ball is dead,
     // the defense beyond it, and nearly all of them have moved. (Not the
@@ -1100,6 +1107,7 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
     const held = new Map();
     const placed = new Map();
     const stoodAt = new Map();
+    const slidTo = new Map();
     const frame = (ctx) => {
       ctx.eyes = eyes;
       ctx.alone = guard.alone();
@@ -1160,7 +1168,14 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
         most.kept = Math.max(most.kept || 0, push);
         assert.ok(push < 0.2, `play ${n} at ${state.t.toFixed(2)} s: ${p.id} is moved ${push.toFixed(2)} yd in a frame to keep him off the lens`);
         const stood = stoodAt.get(p.id) || [0, 0];
-        const [x, y] = [it.gx + off[0] - stood[0], it.gy + off[1] - stood[1]];
+        // (A slide carries him on over the turf at the speed he was
+        // running: that is ground he covers, like his stride's. Counted as
+        // his hips moving, a quarterback sliding at eight and a half yards
+        // a second was at the limit by that alone. He gets up where it
+        // left him.)
+        if (captured.slid(p.id).some((v) => v)) slidTo.set(p.id, [...captured.slid(p.id)]);
+        const slid = slidTo.get(p.id) || [0, 0];
+        const [x, y] = [it.gx + off[0] - stood[0] + slid[0], it.gy + off[1] - stood[1] + slid[1]];
         if (it.fixed) assert.ok(Math.hypot(it.x - p.x, it.y - p.y) < 1e-9, `${p.id}, whose eyes the camera is in, is drawn ${Math.hypot(it.x - p.x, it.y - p.y).toFixed(2)} yd from where the simulation has him`);
         const made = captured.made(p.id);
         seen.made.add(made.split(":")[0]);
@@ -1218,6 +1233,188 @@ test("nothing of a player jumps: through whole plays, the whistle and after it, 
   // And the limits are a body's, not loose ones: the fastest hips are well
   // under a sprinter's foot.
   assert.ok(most.pelvis < most.ankle && most.ankle < most.hand, JSON.stringify(most));
+});
+
+test("a man stopped in one frame gathers his feet at a body's speed, and whatever he is made of a hand or a foot goes no faster than a man's", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const fresh = () => {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, concept: "verts", kill: "stick", auto: true });
+    m.engine.command(state, { type: "snap" });
+    m.engine.step(state);
+    return state;
+  };
+  // A receiver run at a jog, a run and a sprint, and at the whistle stopped
+  // dead (as the picture stops a man running on into another), at each of
+  // twenty-four places in his stride. The speed his legs are drawn at used
+  // to follow in a twelfth of a second, through three takes that are a
+  // long way apart at one place in the stride: a foot went 0.3 to 0.4
+  // yards in a frame. Now no faster than 0.26, and his feet are still
+  // inside half a second: he is not left running on the spot.
+  for (const speed of [5, 6.5, 8, 9.5])
+    for (let at = 0; at < 24; at++) {
+      const state = fresh();
+      const p = state.byId.o_X;
+      const motion = m.motion.createMotion();
+      const captured = m.captured.createCaptured(lib);
+      [p.x, p.y, p.facing] = [10, 40, Math.PI / 2];
+      let now = 0;
+      let prev = null;
+      let settled = 0;
+      for (let i = 0; i < 60 + at + 40; i++) {
+        const since = i - 60 - at;
+        const going = since < 0;
+        [p.vx, p.vy] = [0, speed];
+        if (going) p.y += speed / 60;
+        else [state.phase, state.result] = ["dead", { kind: "incomplete" }];
+        // (After the whistle the picture runs him on: here, not at all.)
+        const on = going ? null : { dx: 0, dy: 0, vx: 0, vy: 0, keeps: true, easy: false, act: null, since: 0, low: false, toward: null };
+        const ctx = going ? { state, snap: i === 0 } : { state, snap: false, deadFor: since / 60, fallers: new Set() };
+        const J = captured.joints({ p, pose: motion.pose(p, ctx, now, on), x: p.x, y: p.y, v: on ? [0, 0] : null }, ctx, now, 1);
+        now += 1 / 60;
+        const feet = J.legs.map((L) => [L.ankle[0] - p.x, L.ankle[1] - p.y, L.ankle[2]]);
+        if (prev && !going) {
+          const step = Math.max(dist(feet[0], prev[0]), dist(feet[1], prev[1]));
+          assert.ok(step < 0.26, `stopped from ${speed} yd/s at place ${at} of his stride: a foot moves ${step.toFixed(2)} yd in a frame, ${since} frames on`);
+          if (step > 0.02) settled = since;
+        }
+        prev = feet;
+      }
+      assert.ok(settled < 30, `stopped from ${speed} yd/s at place ${at} of his stride: his feet are still moving ${settled} frames on`);
+    }
+  // A pose's hand, then its foot, put a yard off in one frame, on a man
+  // going too slowly for a stride's arms and legs to be over them (as a
+  // defender's hand up for the ball is uncovered when he slows, or an arm
+  // swings round part way through a change of what he is made of). It was
+  // drawn there the same frame. Now it goes there at a hand's speed, or a
+  // foot's, and gets there. At life size and at the size he is drawn on a
+  // phone: the speed is for his size (held to a life-size man's, the
+  // bigger man's hands and feet were held back eight hundred times in 88
+  // plays).
+  for (const scale of [1, 1.6])
+    for (const [what, most, put] of [["hand", 25 / 60, (pose) => (pose.hands[1] = [0.45, 0.2, 2.3])], ["foot", 21 / 60, (pose) => (pose.feet[0] = [0.7, -0.15, 0.45])]]) {
+      const state = fresh();
+      const p = state.byId.d_FS;
+      [p.vx, p.vy, p.facing] = [0, -0.4, -Math.PI / 2];
+      const motion = m.motion.createMotion();
+      const captured = m.captured.createCaptured(lib);
+      let now = 0;
+      let prev = null;
+      let far = 0;
+      let fastest = 0;
+      for (let i = 0; i < 60; i++) {
+        p.y -= 0.4 / 60;
+        const ctx = { state, snap: i === 0 };
+        const pose = { ...motion.pose(p, ctx, now) };
+        [pose.hands, pose.feet] = [pose.hands.map((h) => [...h]), pose.feet.map((f) => [...f])];
+        if (i >= 40) put(pose);
+        const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, now, scale);
+        now += 1 / 60;
+        const end = what === "hand" ? J.arms[1].hand : J.legs[0].ankle;
+        // (As a share of his size.)
+        const at = [(end[0] - p.x) / J.k, (end[1] - p.y) / J.k, end[2] / J.k];
+        if (prev && i >= 40) {
+          const d = dist(at, prev);
+          assert.ok(d < most + 1e-6, `at ${scale} times life size his ${what} moves ${d.toFixed(2)} of his size in a frame, ${i - 40} frames on`);
+          fastest = Math.max(fastest, d);
+          if (i < 46) far += d;
+        }
+        prev = at;
+      }
+      // (It was a jump of well over a frame's worth, and it is made inside
+      // a tenth of a second.)
+      assert.ok(fastest > most - 1e-3 && far > 0.7, `at ${scale} times life size his ${what} goes ${far.toFixed(2)} of his size in six frames, ${fastest.toFixed(2)} at the fastest`);
+    }
+  // The hand that throws is left to the throw, at every size he is drawn:
+  // from his own eyes it goes half his size in a frame, faster than a hand
+  // is otherwise let go, and the ball leaves from where the take has it.
+  const throwing = (scale) => {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 1, los: 35, concept: "stick", kill: "stick", coverage: "cover2", auto: true });
+    const q = state.qb;
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    let now = 0;
+    let prev = null;
+    let thrown = false;
+    let fastest = 0;
+    const frame = (ctx) => {
+      ctx.eyes = q.id;
+      const J = captured.joints({ p: q, pose: motion.pose(q, ctx, now), x: q.x, y: q.y }, ctx, now, scale);
+      now += 1 / 60;
+      const made = captured.made(q.id);
+      const hands = J.arms.map((A) => [(A.hand[0] - q.x) / J.k, (A.hand[1] - q.y) / J.k, A.hand[2] / J.k]);
+      if (prev && (made === "throw" || prev.made === "throw")) fastest = Math.max(fastest, dist(hands[0], prev.hands[0]), dist(hands[1], prev.hands[1]));
+      prev = { hands, made };
+    };
+    frame({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    for (let i = 0; i < 600 && state.phase !== "dead"; i++) {
+      if (!thrown && state.phase === "live" && state.t >= 1.5 && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+      m.engine.step(state);
+      frame({ state, snap: false });
+    }
+    assert.ok(thrown, "he throws");
+    return fastest;
+  };
+  const [life, phone] = [throwing(1), throwing(1.6)];
+  assert.ok(life > 25 / 60 + 0.03, `throwing, his hand goes ${life.toFixed(2)} of his size in a frame at the fastest`);
+  assert.ok(Math.abs(phone - life) < 1e-6, `at 1.6 times life size his throwing hand goes ${phone.toFixed(3)} of his size in a frame at the fastest, and ${life.toFixed(3)} at life size`);
+});
+
+test("a ball thrown from straight behind him: as it changes shoulder his hands come round to it, they are not thrown from one side of him to the other", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  // A receiver running straight upfield, drifting across the line the ball
+  // was thrown along, both ways: where it came from goes through straight
+  // behind him part way through the catch. His shoulders were turned to
+  // that bearing, so they swung from one side to the other in the frame it
+  // crossed, and his hands went two thirds of a yard. Now they come round
+  // in a tenth of a second, and are on the side it comes from when it
+  // lands.
+  for (const way of [1, -1]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, concept: "verts", kill: "stick", auto: true });
+    m.engine.command(state, { type: "snap" });
+    m.engine.step(state);
+    const p = state.byId.o_X;
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    [p.x, p.y, p.facing] = [20 - way * 0.25, 40, Math.PI / 2];
+    const from = { x: 20, y: 28 };
+    let now = 0;
+    let prev = null;
+    let crossed = 0;
+    let most = 0;
+    for (let i = 0; i < 90; i++) {
+      // (The last half second of the ball's flight is the last thirty
+      // frames.)
+      const tta = (89 - i) / 60;
+      [p.vx, p.vy] = [i >= 50 ? way * 0.6 : 0, 6];
+      p.x += p.vx / 60;
+      p.y += p.vy / 60;
+      const ctx = { state, snap: i === 0 };
+      const pose = { ...motion.pose(p, ctx, now) };
+      if (tta < 0.5) {
+        pose.kind = "catch";
+        Object.assign(state.ball, { state: "air", T: 1, releaseT: state.t - (1 - tta), from });
+      }
+      const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, now, 1);
+      now += 1 / 60;
+      const hands = J.arms.map((A) => [(A.hand[0] - p.x) / J.k, (A.hand[1] - p.y) / J.k, A.hand[2] / J.k]);
+      const bears = Math.atan2(from.y - p.y, from.x - p.x) - pose.face;
+      const side = Math.sign(Math.sin(bears));
+      if (prev && tta < 0.33) {
+        if (side !== prev.side) crossed++;
+        const d = Math.max(dist(hands[0], prev.hands[0]), dist(hands[1], prev.hands[1]));
+        most = Math.max(most, d);
+        assert.ok(d < 0.3, `drifting ${way > 0 ? "right" : "left"}, ${tta.toFixed(2)} s before it lands a hand moves ${d.toFixed(2)} of his size in a frame (made of ${captured.made(p.id)})`);
+      }
+      prev = { hands, side };
+    }
+    // (It did go through straight behind him while his hands were up for
+    // it, and they came round: more in a frame than a catch's hands move
+    // by themselves.)
+    assert.ok(crossed >= 1 && most > 0.1, `the bearing crossed ${crossed} times; his hands moved ${most.toFixed(2)} of his size in a frame at most`);
+  }
 });
 
 // A play watched from a camera in the quarterback's eyes: the players wired
