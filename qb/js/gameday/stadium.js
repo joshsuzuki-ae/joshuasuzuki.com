@@ -1,13 +1,14 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
 import { createBodies } from "./bodies.js";
-import { basePose } from "./rig.js";
+import { sidelinePeople, chainSpots, BENCHES } from "./sideline.js";
 import { clothAt } from "./atmosphere.js";
 import { softDisc } from "./ball.js";
 
 // Everything around the field: the sky, the bowl with its crowd in the home
-// colors, the light banks, goalposts, pylons, the two benches, and what the
-// wind moves (flags behind the far end zone, a streamer on each upright).
+// colors, the light banks, goalposts, pylons, the sidelines (coaches,
+// players, benches and the chain crew) and what the wind moves (flags
+// behind the far end zone, a streamer on each upright).
 // Built once; recolored when the teams or the light change.
 
 // Points around a rounded rectangle centered on the field, evenly spaced,
@@ -327,14 +328,110 @@ export function createStadium({ scene, renderer, small }) {
       scene.add(m);
     }
 
-  // The benches: both teams standing along their sidelines.
+  // The sidelines (sideline.js says who and where): each team's coaches
+  // and the players not in the game, the benches behind them, and the
+  // chain crew with the sticks and the down marker.
+  // (Forty people are most of the triangles in the picture, and they are
+  // a long way off: they are left out of the shadow passes, and each
+  // stands on a soft dark disc instead, as the players do on the cheapest
+  // rungs. The benches and the sticks throw real shadows.)
   const part = (o) => new THREE.MeshStandardMaterial(o);
+  const PEOPLE = 60;
   const bench = small
     ? null
-    : createBodies({ capacity: 28, numbers: false, shadows: true, materials: { body: part({ vertexColors: true, roughness: 0.8 }), helmet: part({ roughness: 0.25, side: THREE.DoubleSide }), stripe: part({ roughness: 0.3 }), mask: part({ roughness: 0.5, metalness: 0.3 }), skin: part({ roughness: 0.6 }), shoe: part({ roughness: 0.5 }) } });
-  if (bench) scene.add(bench.group);
+    : createBodies({ capacity: PEOPLE, numbers: false, shadows: false, materials: { body: part({ vertexColors: true, roughness: 0.8 }), helmet: part({ roughness: 0.25, side: THREE.DoubleSide }), stripe: part({ roughness: 0.3 }), mask: part({ roughness: 0.5, metalness: 0.3 }), skin: part({ roughness: 0.6 }), shoe: part({ roughness: 0.5 }) } });
+  const props = small ? null : new THREE.Group();
+  let sticks = null;
+  let under = null;
+  // (The quality rung says whether the sidelines are drawn: setDetail.)
+  let shown = true;
+  if (bench) {
+    scene.add(bench.group);
+    under = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 14), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.26, depthWrite: false }), PEOPLE);
+    under.count = 0;
+    under.frustumCulled = false;
+    under.renderOrder = 1;
+    props.add(under);
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const put = (mat, sx, sy, sz, x, y, z, shadow = true) => {
+      const m = new THREE.Mesh(box, mat);
+      m.scale.set(sx, sy, sz);
+      m.position.set(x, y, z);
+      m.castShadow = shadow;
+      m.receiveShadow = true;
+      props.add(m);
+      return m;
+    };
+    // A bench: a seat on two frames.
+    const seat = part({ color: 0xb9bec6, roughness: 0.45, metalness: 0.5 });
+    const frame = part({ color: 0x3a3e45, roughness: 0.6, metalness: 0.4 });
+    for (const side of [-1, 1])
+      for (const b of BENCHES) {
+        const x = (side < 0 ? 0 : FIELD_WIDTH) + side * b.off;
+        put(seat, 0.42, b.long, 0.05, x, b.y, 0.5);
+        for (const along of [-0.4, 0, 0.4]) put(frame, 0.36, 0.07, 0.48, x, b.y + along * b.long, 0.24, false);
+      }
+    // The sticks, the chain between them, and the down marker: a pole with
+    // the down on a square at its top, read from either side.
+    const orange = part({ color: 0xf2701d, roughness: 0.55 });
+    const black = part({ color: 0x15171b, roughness: 0.6 });
+    const POLE = 2.3;
+    const stick = () => {
+      const g = new THREE.Group();
+      const pole = new THREE.Mesh(box, orange);
+      pole.scale.set(0.045, 0.045, POLE);
+      pole.position.z = POLE / 2;
+      const top = new THREE.Mesh(box, orange);
+      top.scale.set(0.05, 0.34, 0.34);
+      top.position.z = POLE + 0.1;
+      const band = new THREE.Mesh(box, black);
+      band.scale.set(0.056, 0.345, 0.1);
+      band.position.z = POLE + 0.1;
+      for (const m of [pole, top, band]) m.castShadow = true;
+      g.add(pole, top, band);
+      props.add(g);
+      return g;
+    };
+    const downs = document.createElement("canvas");
+    downs.width = 512;
+    downs.height = 128;
+    const g2 = downs.getContext("2d");
+    g2.fillStyle = "#15171b";
+    g2.fillRect(0, 0, 512, 128);
+    g2.fillStyle = "#f2701d";
+    g2.font = "bold 112px sans-serif";
+    g2.textAlign = "center";
+    g2.textBaseline = "middle";
+    for (let d = 0; d < 4; d++) g2.fillText(String(d + 1), d * 128 + 64, 70);
+    const downTex = new THREE.CanvasTexture(downs);
+    downTex.colorSpace = THREE.SRGBColorSpace;
+    downTex.repeat.set(0.25, 1);
+    const marker = new THREE.Group();
+    const mPole = new THREE.Mesh(box, orange);
+    mPole.scale.set(0.045, 0.045, POLE);
+    mPole.position.z = POLE / 2;
+    const mBox = new THREE.Mesh(box, black);
+    mBox.scale.set(0.07, 0.44, 0.44);
+    mBox.position.z = POLE + 0.16;
+    mPole.castShadow = mBox.castShadow = true;
+    marker.add(mPole, mBox);
+    const face = new THREE.MeshBasicMaterial({ map: downTex, toneMapped: false });
+    for (const way of [-1, 1]) {
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4), face);
+      f.position.set(way * 0.037, 0, POLE + 0.16);
+      f.rotation.set(Math.PI / 2, way * (Math.PI / 2), 0, "ZXY");
+      marker.add(f);
+    }
+    props.add(marker);
+    const chain = new THREE.Mesh(box, part({ color: 0x8d9097, roughness: 0.4, metalness: 0.7 }));
+    chain.scale.set(0.035, 10, 0.02);
+    props.add(chain);
+    sticks = { back: stick(), front: stick(), marker, chain, downTex };
+    scene.add(props);
+  }
 
   let teamKey = "";
+  let snapKey = "";
   let atmKey = "";
   const envScene = new THREE.Scene();
   const envSky = new THREE.Mesh(sky.geometry, skyMat);
@@ -360,28 +457,7 @@ export function createStadium({ scene, renderer, small }) {
         trim.color.set(theme.home.primary);
         ribbon.color.set(theme.home.secondary).multiplyScalar(0.9);
         flags.paint([theme.home.primary, theme.home.secondary]);
-        if (bench) {
-          const list = [];
-          let seed = 77;
-          const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
-          const homeUni = theme.road ? theme.defense : theme.offense;
-          const awayUni = theme.road ? theme.offense : theme.defense;
-          for (const side of [-1, 1]) {
-            for (let i = 0; i < 14; i++) {
-              const x = side < 0 ? -5.2 - rnd() * 3.2 : FIELD_WIDTH + 5.2 + rnd() * 3.2;
-              const y = 28 + i * 3.4 + rnd() * 1.6;
-              const facing = (side < 0 ? 0 : Math.PI) + (rnd() - 0.5) * 0.9;
-              const pos = ["WR", "OL", "LB", "CB", "QB", "DL", "RB"][Math.floor(rnd() * 7)];
-              const pose = basePose();
-              pose.pitch = 0.04;
-              pose.headYaw = (rnd() - 0.5) * 0.8;
-              pose.feet = [[0.02, -0.15, 0.085], [-0.02, 0.15, 0.085]];
-              if (rnd() < 0.5) pose.hands = [[0.05, -0.2, 1.06], [0.05, 0.2, 1.06]];
-              list.push({ p: { id: `bench${side}${i}`, side: side < 0 ? "O" : "D", pos, x, y, vx: 0, vy: 0, facing, num: 0, down: 0 }, uni: side < 0 ? homeUni : awayUni, pose });
-            }
-          }
-          bench.update(list, 1);
-        }
+        snapKey = "";
       }
       if (atm.key !== atmKey) {
         atmKey = atm.key;
@@ -434,8 +510,35 @@ export function createStadium({ scene, renderer, small }) {
       const map = up ? upTex : crowdTex;
       if (crowdMat.map !== map) crowdMat.map = map;
     },
-    setDetail(level) {
-      if (bench) bench.group.visible = level < 2;
+    // The down and distance the sidelines are set for: the coaches level
+    // with the ball, the sticks at the line to gain and ten yards behind
+    // it, the marker at the ball showing the down. snap: { los, togo, down }
+    // (the simulation's state will do). Nobody walks there: this is for a
+    // new snap, when the picture cuts.
+    setSnap(snap) {
+      if (!bench || !teams) return;
+      const key = `${teamKey}|${snap.los}|${snap.togo}|${snap.down}`;
+      if (key === snapKey) return;
+      snapKey = key;
+      const people = sidelinePeople(teams, snap);
+      bench.update(people, 1);
+      bench.group.visible = shown;
+      const m4 = new THREE.Matrix4();
+      people.forEach((it, i) => under.setMatrixAt(i, m4.makeScale(0.5, 0.42, 1).setPosition(it.p.x + 0.1, it.p.y + 0.12, 0.02)));
+      under.count = people.length;
+      under.instanceMatrix.needsUpdate = true;
+      const at = chainSpots(snap);
+      sticks.back.position.set(at.x, at.back, 0);
+      sticks.front.position.set(at.x, at.front, 0);
+      sticks.marker.position.set(at.boxX, at.box, 0);
+      sticks.chain.position.set(at.x, (at.back + at.front) / 2, 0.02);
+      sticks.downTex.offset.x = (at.down - 1) / 4;
+    },
+    // sidelines: whether the people and things on them are drawn (the
+    // quality rung says).
+    setDetail(sidelines) {
+      shown = !!sidelines;
+      if (bench) bench.group.visible = props.visible = shown;
     },
   };
 }

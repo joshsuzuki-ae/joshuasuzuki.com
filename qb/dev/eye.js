@@ -5,10 +5,10 @@
 //   drag or arrow keys  look around        Space  snap, then the next play
 //   P  pause            H  the huddle      B  step back to see his body
 //
-// Query: kick=day|dusk|night, wx=rain|snow, quality=4..0 (4 is the best; 1
-// is everyone's far copy at half size; 0 is the same with the players drawn
-// in code), players=drawn and motion=eased (the players the game falls back
-// to, on every rung), t=<seconds into the
+// Query: los=<yard line>, down, togo, kick=day|dusk|night, wx=rain|snow,
+// quality=4..0 (4 is the best; 1 is everyone's far copy at half size; 0 is
+// the same with the players drawn in code), players=drawn and motion=eased
+// (the players the game falls back to, on every rung), t=<seconds into the
 // play to hold at>, yaw=<radians left of downfield>, pitch, fov, back=<yards
 // behind his eyes>, up=<yards above them>, cheer=<0 to 1, how loud the crowd
 // is>, wind=<x>,<y> (yards a second across and down the field, for the flags
@@ -50,7 +50,7 @@ const camera = world.camera({ fov: num("fov", 62), near: 0.06 });
 world.setQuality(4 - Math.max(0, Math.min(4, num("quality", 4))));
 
 const game = createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: DEFAULT_PLAYBOOK });
-const scenario = buildScenario(createRng(num("seed", 7)), { down: 1, togo: 10, los: num("los", 35), ballX: CENTER_X }, KNOBS, { book: DEFAULT_PLAYBOOK });
+const scenario = buildScenario(createRng(num("seed", 7)), { down: num("down", 1), togo: num("togo", 10), los: num("los", 35), ballX: CENTER_X }, KNOBS, { book: DEFAULT_PLAYBOOK });
 const wx = q.get("wx");
 const theme = resolveTheme({ team: q.get("team") || undefined, playbook: DEFAULT_PLAYBOOK, seedKey: "eye", kickoff: q.get("kick") || "dusk", weather: wx ? { kind: wx } : null, road: q.has("road") });
 

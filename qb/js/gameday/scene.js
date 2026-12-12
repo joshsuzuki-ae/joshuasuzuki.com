@@ -25,18 +25,19 @@ export const readColor = (n) => READ_COLORS[(n - 1) % READ_COLORS.length] || "#8
 
 // Quality rungs, best first: share of the device's pixels each way, shadow
 // map size (0 = flat discs under the players instead), the second shadow at
-// night, the benches, and how the players are drawn: "skinned" is the
-// modeled character, with his whole body for anyone large on the screen and
-// his far copy for the rest; "far" is his far copy for everyone; "drawn" is
-// the bodies swept in code, the cheapest. The last rung is the same picture
+// night, the sidelines (the people on them, the benches and the chains),
+// and how the players are drawn: "skinned" is the modeled character, with
+// his whole body for anyone large on the screen and his far copy for the
+// rest; "far" is his far copy for everyone; "drawn" is the bodies swept in
+// code, the cheapest. The last rung is the same picture
 // as the one above it with the players drawn in code: what is left to try
 // before a device that still can't keep up is given the 2D look.
 export const RUNGS = [
-  { scale: 1, shadow: 2048, second: true, benches: true, players: "skinned" },
-  { scale: 0.8, shadow: 2048, second: true, benches: true, players: "skinned" },
-  { scale: 0.66, shadow: 1024, second: false, benches: false, players: "skinned" },
-  { scale: 0.5, shadow: 0, second: false, benches: false, players: "far" },
-  { scale: 0.5, shadow: 0, second: false, benches: false, players: "drawn" },
+  { scale: 1, shadow: 2048, second: true, sidelines: true, players: "skinned" },
+  { scale: 0.8, shadow: 2048, second: true, sidelines: true, players: "skinned" },
+  { scale: 0.66, shadow: 1024, second: false, sidelines: true, players: "skinned" },
+  { scale: 0.5, shadow: 0, second: false, sidelines: false, players: "far" },
+  { scale: 0.5, shadow: 0, second: false, sidelines: false, players: "drawn" },
 ];
 
 // A player this many pixels tall on the screen gets his whole body; he goes
@@ -751,6 +752,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     }
     if (atm.pool) U.uPool.value.set(CENTER_X + (fx - CENTER_X) * 0.6, fy + 2, atm.pool.radius, atm.pool.amount);
     else U.uPool.value.w = 0;
+    stadium.setSnap(s);
     stadium.update(camera.position.y, frame.cheer || 0, now, s.weather ? s.weather.wind : null);
     return { info, ballAt };
   }
@@ -773,7 +775,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       rung = RUNGS[k];
       applySize();
       applyLights();
-      stadium.setDetail(k);
+      stadium.setDetail(rung.sidelines);
     },
     get atmosphere() {
       return atm;

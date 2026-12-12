@@ -266,6 +266,7 @@ function shoeGeom() {
 }
 
 export const SKIN = ["#8d5a3b", "#6b432c", "#a8754f", "#c69472", "#5a3826", "#e0b48f"];
+const HAIR = ["#15110e", "#241812", "#3a2718", "#0f0f10", "#5a4630"];
 const tmpC = new THREE.Color();
 const M = new THREE.Matrix4();
 
@@ -603,14 +604,23 @@ export function createBodies(opts) {
         headShadow.scale.setScalar(hr);
         sawHeadless = true;
       }
-      basis(M, rt, u2, fw, hs, hs, hs, J.head[0], J.head[1], J.head[2]);
+      // A man without a helmet (it.head: "cap" for a coach, "bare" for a
+      // player who has taken his off): his head, and on it the helmet's
+      // shell pressed down to a cap, or to his hair.
+      const bare = it.head === "cap" || it.head === "bare";
+      if (bare) {
+        const [sx, sy, sz, lift, back] = it.head === "cap" ? [0.8, 0.44, 0.84, 0.44, -0.05] : [0.76, 0.5, 0.74, 0.34, 0.08];
+        basis(M, rt, u2, fw, hr * sx, hr * sy, hr * sz, J.head[0] + u2[0] * hr * lift - fw[0] * hr * back, J.head[1] + u2[1] * hr * lift - fw[1] * hr * back, J.head[2] + u2[2] * hr * lift - fw[2] * hr * back);
+      } else basis(M, rt, u2, fw, hs, hs, hs, J.head[0], J.head[1], J.head[2]);
       shell.setMatrixAt(n, M);
-      shell.setColorAt(n, tmpC.set(it.uni.helmet));
+      shell.setColorAt(n, tmpC.set(it.head === "cap" ? it.uni.cap || it.uni.helmet : it.head === "bare" ? it.uni.hair || HAIR[b.seed % HAIR.length] : it.uni.helmet));
       if (face) {
-        basis(M, rt, u2, fw, hs, hs, hs, J.head[0] + fw[0] * hr * 0.12 - u2[0] * hr * 0.14, J.head[1] + fw[1] * hr * 0.12 - u2[1] * hr * 0.14, J.head[2] + fw[2] * hr * 0.12 - u2[2] * hr * 0.14);
+        if (bare) basis(M, rt, u2, fw, hr * 0.98, hr * 1.04, hr * 0.98, J.head[0] - u2[0] * hr * 0.06, J.head[1] - u2[1] * hr * 0.06, J.head[2] - u2[2] * hr * 0.06);
+        else basis(M, rt, u2, fw, hs, hs, hs, J.head[0] + fw[0] * hr * 0.12 - u2[0] * hr * 0.14, J.head[1] + fw[1] * hr * 0.12 - u2[1] * hr * 0.14, J.head[2] + fw[2] * hr * 0.12 - u2[2] * hr * 0.14);
         face.setMatrixAt(n, M);
-        face.setColorAt(n, tmpC.set(it.uni.skin || SKIN[b.skin]).multiplyScalar(0.55));
-        basis(M, rt, u2, fw, hs, hs, hs, J.head[0], J.head[1], J.head[2]);
+        face.setColorAt(n, tmpC.set(it.uni.skin || SKIN[b.skin]).multiplyScalar(bare ? 1 : 0.55));
+        const ms = bare ? 0 : hs;
+        basis(M, rt, u2, fw, ms, ms, ms, J.head[0], J.head[1], J.head[2]);
         mask.setMatrixAt(n, M);
         mask.setColorAt(n, tmpC.set(it.uni.mask));
         stripe.setMatrixAt(n, M);

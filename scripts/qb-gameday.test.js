@@ -1505,3 +1505,100 @@ test("the camera: easing reaches the goal and a cut jumps to it", async () => {
   // A camera that has never been placed starts at the goal.
   assert.equal(easePose({}, goal, 1 / 60, false).z, 12);
 });
+
+test("the sidelines: coaches and players in each team's area, some on the benches, and the chain crew with the sticks and the down marker where the down and distance put them", async () => {
+  const m = await load();
+  const { sidelinePeople, chainSpots, TEAM_AREA, BENCHES, CHAINS } = await js("gameday/sideline.js");
+  const { FIELD_WIDTH } = await js("sim/field.js");
+  const theme = m.teams.resolveTheme({ playbook: "mccarthy", seedKey: "sideline", kickoff: "day" });
+
+  // The sticks and the marker: first and ten, the marker and the back stick
+  // are at the ball and the front stick ten yards on.
+  assert.deepEqual(chainSpots({ los: 35, togo: 10, down: 1 }), { x: FIELD_WIDTH + CHAINS.off, boxX: FIELD_WIDTH + CHAINS.off - CHAINS.nearer, back: 35, front: 45, box: 35, down: 1 });
+  // Third and four at the 62: the front stick is at the 66, the back one
+  // ten behind it, the marker at the ball showing a 3.
+  const third = chainSpots({ los: 62, togo: 4, down: 3 });
+  assert.deepEqual([third.back, third.front, third.box, third.down], [56, 66, 62, 3]);
+  // Goal to go: the front stick is on the goal line.
+  const goal = chainSpots({ los: 96, togo: 4, down: 2 });
+  assert.deepEqual([goal.back, goal.front, goal.box], [90, 100, 96]);
+  // Backed up: nothing is behind the offense's own goal line.
+  assert.ok(chainSpots({ los: 1, togo: 10, down: 1 }).back >= 0);
+
+  for (const snap of [{ los: 35, togo: 10, down: 1 }, { los: 62, togo: 4, down: 3 }, { los: 96, togo: 4, down: 2 }, { los: 8, togo: 10, down: 1 }]) {
+    const all = sidelinePeople(theme, snap);
+    const what = `${snap.down} and ${snap.togo} at the ${snap.los}`;
+    // (The picture has room for sixty.)
+    assert.ok(all.length >= 36 && all.length <= 60, `${what}: ${all.length} people`);
+    assert.equal(new Set(all.map((it) => it.p.id)).size, all.length);
+    // Nobody is on the field, and nobody stands on anybody.
+    for (const it of all) assert.ok(it.p.x < -2 || it.p.x > FIELD_WIDTH + 1.5, `${what}: ${it.p.id} is ${it.p.x.toFixed(1)} yd across`);
+    for (let i = 0; i < all.length; i++)
+      for (let j = i + 1; j < all.length; j++) assert.ok(Math.hypot(all[i].p.x - all[j].p.x, all[i].p.y - all[j].p.y) > 0.6, `${what}: ${all[i].p.id} and ${all[j].p.id} stand on one spot`);
+
+    for (const side of [-1, 1]) {
+      const edge = side < 0 ? 0 : FIELD_WIDTH;
+      const off = (it) => (it.p.x - edge) * side;
+      const team = all.filter((it) => it.role !== "chains" && off(it) > 0);
+      const coaches = team.filter((it) => it.role === "coach");
+      const players = team.filter((it) => it.role === "player");
+      const seated = team.filter((it) => it.role === "seated");
+      assert.ok(coaches.length >= 4 && players.length >= 8 && seated.length >= 3, `${what}: ${coaches.length} coaches, ${players.length} players standing and ${seated.length} sitting`);
+      // Everyone is in the team area: between the 30s, off the sideline.
+      for (const it of team) assert.ok(it.p.y >= TEAM_AREA.from && it.p.y <= TEAM_AREA.to + 2 && off(it) >= TEAM_AREA.front - 1.4 && off(it) <= TEAM_AREA.back, `${what}: ${it.p.id} is at ${off(it).toFixed(1)} yd off the sideline, the ${it.p.y.toFixed(0)}`);
+      // Coaches: capped, no helmet, in the team's colors and long
+      // trousers, not its uniform. The head coach is level with the ball
+      // when the ball is between the 30s.
+      const uni = players[0].uni;
+      for (const it of coaches) {
+        assert.equal(it.head, "cap");
+        assert.notEqual(it.uni, uni);
+        assert.equal(it.uni.socks, it.uni.pants);
+        assert.ok([theme.home, theme.away].some((c) => [c.primary, c.secondary].includes(it.uni.jersey)), `${it.p.id}'s shirt is ${it.uni.jersey}`);
+      }
+      if (snap.los > 35 && snap.los < 65) assert.ok(Math.abs(coaches[0].p.y - snap.los) < 2.5, `${what}: the head coach is at the ${coaches[0].p.y.toFixed(0)}`);
+      // Players: in their team's uniform, some with their helmets off.
+      for (const it of [...players, ...seated]) assert.equal(it.uni, side < 0 ? (theme.road ? theme.defense : theme.offense) : theme.road ? theme.offense : theme.defense);
+      assert.ok([...players, ...seated].filter((it) => it.head === "bare").length >= 2);
+      // The men sitting are on a bench, and sitting.
+      for (const it of seated) {
+        assert.ok(BENCHES.some((b) => Math.abs(off(it) - b.off) < 0.3 && Math.abs(it.p.y - b.y) < b.long / 2), `${what}: ${it.p.id} sits where there is no bench`);
+        assert.ok(it.pose.pelvisZ < 0.62 && it.pose.stance.startsWith("sit"));
+      }
+      // People, not a wall of copies: at least five ways of standing among
+      // them, no one way for more than four in ten, not all one height,
+      // and not evenly spaced.
+      const standing = [...coaches, ...players];
+      const ways = {};
+      for (const it of standing) ways[it.pose.stance] = (ways[it.pose.stance] || 0) + 1;
+      assert.ok(Object.keys(ways).length >= 5 && Math.max(...Object.values(ways)) <= standing.length * 0.4, `${what}: ${JSON.stringify(ways)}`);
+      const tall = standing.map((it) => it.build.h);
+      assert.ok(Math.max(...tall) - Math.min(...tall) > 0.04);
+      const ys = players.map((it) => it.p.y).sort((a, b) => a - b);
+      const gaps = ys.slice(1).map((y, i) => y - ys[i]);
+      assert.ok(Math.max(...gaps) > 3 * Math.min(...gaps) + 1, `${what}: the players stand ${gaps.map((g) => g.toFixed(1)).join(", ")} yd apart`);
+    }
+
+    // The chain crew: three men in black and white in front of the
+    // visitors, each beside what he holds and within reach of it.
+    const at = chainSpots(snap);
+    const crew = all.filter((it) => it.role === "chains");
+    assert.equal(crew.length, 3);
+    const holds = [[at.x, at.back], [at.boxX, at.box], [at.x, at.front]];
+    crew.forEach((it, i) => {
+      const reach = Math.hypot(it.p.x - holds[i][0], it.p.y - holds[i][1]);
+      assert.ok(reach > 0.3 && reach < 0.7 && it.p.x > holds[i][0], `${what}: ${it.p.id} is ${reach.toFixed(2)} yd from what he holds`);
+      assert.equal(it.head, "cap");
+      assert.equal(it.uni.pants, it.uni.cap);
+    });
+  }
+
+  // The same snap gives the same sidelines; another snap moves the crew
+  // and the head coaches and nobody else.
+  const a = sidelinePeople(theme, { los: 40, togo: 10, down: 1 });
+  const b = sidelinePeople(theme, { los: 40, togo: 10, down: 1 });
+  const c = sidelinePeople(theme, { los: 55, togo: 3, down: 2 });
+  assert.deepEqual(a.map((it) => [it.p.id, it.p.x, it.p.y]), b.map((it) => [it.p.id, it.p.x, it.p.y]));
+  const moved = a.filter((it, i) => it.p.x !== c[i].p.x || it.p.y !== c[i].p.y).map((it) => it.role);
+  assert.ok(moved.includes("chains") && moved.includes("coach") && !moved.includes("player") && !moved.includes("seated"), moved.join(", "));
+});

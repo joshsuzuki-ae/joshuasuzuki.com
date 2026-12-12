@@ -48,11 +48,11 @@ export function carried(at, was, now) {
 
 // canvas: the canvas to draw on (the world owns its WebGL context).
 // opts: antialias (default true), small (true on small screens: a lighter
-// field texture and no benches), strict (refuse a software-only WebGL; throws
-// if the context can't be had), players ("drawn" for the bodies drawn in
-// code on every rung; the default is the modeled character) and motion
-// ("eased" for poses eased together; the default is recorded motion). See
-// scene.js.
+// field texture and nobody on the sidelines), strict (refuse a
+// software-only WebGL; throws if the context can't be had), players
+// ("drawn" for the bodies drawn in code on every rung; the default is the
+// modeled character) and motion ("eased" for poses eased together; the
+// default is recorded motion). See scene.js.
 export function createWorld(canvas, opts = {}) {
   const scene = createScene({ canvas, antialias: opts.antialias !== false, small: !!opts.small, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured" });
   let W = 1;
