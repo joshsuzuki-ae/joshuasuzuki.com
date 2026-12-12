@@ -239,25 +239,48 @@ export function isFlip(state) {
 }
 
 // Run out of bounds. The simulation blows the whistle with the ball carrier
-// still a step inside the sideline and the man who ran him out beside him
-// (result.oob, result.by). Drawn, he goes on over the line and the defender
-// pulls up at it. deadFor: seconds since the whistle. Returns null, or whom
-// to move and by how much: [{ id, dx, dy }, ...].
-const shoved = [{ id: "", dx: 0, dy: 0 }, { id: "", dx: 0, dy: 0 }];
+// still inside the sideline, by as much as three yards, and the man who ran
+// him out inside him (result.oob, result.by). Drawn, both run on. The
+// carrier is turned out over the line and pulls up a step beyond it; the
+// defender goes with him and pulls up short of it. Each keeps about the
+// speed he had and loses it as he goes, so neither is slid sideways: what
+// he covers across the field he gives up down it.
+// deadFor: seconds since the whistle. Returns null, or whom to move, by how
+// much, and how fast he is going (yards a second) as he is drawn:
+// [{ id, dx, dy, vx, vy }, ...].
+const OVER = 0.9; // how far over the line the carrier ends (yards)
+const SHORT = 0.5; // and how far inside it the defender does
+// The most either goes across the field, in yards a second: nine tenths of
+// the speed the carrier had, between a jog and a man running flat out for
+// the sideline.
+const ACROSS = [5, 7.5];
+const shoved = [{ id: "", dx: 0, dy: 0, vx: 0, vy: 0 }, { id: "", dx: 0, dy: 0, vx: 0, vy: 0 }];
 export function shoveEase(state, deadFor) {
   const r = state.result;
   const c = state.carrier ? state.byId[state.carrier] : null;
   if (state.phase !== "dead" || !r || !r.oob || !c) return null;
   const edge = c.x < FIELD_WIDTH / 2 ? -1 : 1;
   const line = edge < 0 ? 0 : FIELD_WIDTH;
-  const k = smooth(clamp(deadFor / 0.5, 0, 1));
-  shoved[0].id = c.id;
-  shoved[0].dx = (line + edge * 0.9 - c.x) * k;
-  shoved[0].dy = (c.vy || 0) * 0.22 * k;
+  // Across: eased out and in, taking as long as it takes at that speed.
+  const far = Math.max(0, (line + edge * OVER - c.x) * edge);
+  const most = clamp(0.9 * Math.hypot(c.vx || 0, c.vy || 0), ACROSS[0], ACROSS[1]);
+  const T = clamp((far * 1.5) / most, 0.5, 1);
+  const u = clamp(deadFor / T, 0, 1);
+  const k = smooth(u);
+  const rate = (6 * u * (1 - u)) / T;
+  // Down the field: from the speed he had to none, most of it lost early.
+  const on = (T * (1 - Math.pow(1 - u, 2.2))) / 2.2;
+  const left = u < 1 ? Math.pow(1 - u, 1.2) : 0;
+  const put = (o, who, across) => {
+    o.id = who ? who.id : "";
+    o.dx = who ? edge * across * k : 0;
+    o.vx = who ? edge * across * rate : 0;
+    o.dy = who ? (who.vy || 0) * on : 0;
+    o.vy = who ? (who.vy || 0) * left : 0;
+  };
+  put(shoved[0], c, far);
   const d = r.by ? state.byId[r.by] : null;
-  shoved[1].id = d ? d.id : "";
-  shoved[1].dx = d ? Math.max(0, (line - edge * 0.5 - d.x) * edge) * edge * k : 0;
-  shoved[1].dy = d ? (d.vy || 0) * 0.15 * k : 0;
+  put(shoved[1], d, d ? Math.min(Math.max(0, (line - edge * SHORT - d.x) * edge), (most * T) / 1.5 - 0.3) : 0);
   return shoved;
 }
 
@@ -643,7 +666,10 @@ function target(p, ctx, r, now) {
     return o;
   }
 
-  const speed = phase === "dead" && !ctx.replay ? r.sp * Math.max(0, 1 - (ctx.deadFor || 0) * 2.2) : r.sp;
+  // At the whistle a man comes to a stand in under half a second (the
+  // simulation leaves him the speed he had); one the picture runs on keeps
+  // the speed he is drawn at.
+  const speed = phase === "dead" && !ctx.replay && !r.on ? r.sp * Math.max(0, 1 - (ctx.deadFor || 0) * 2.2) : r.sp;
   const n = stride(o, r, speed);
   o.rate = 12;
   o.limbRate = n > 0.06 ? 34 : 12;
@@ -993,35 +1019,43 @@ export function createMotion() {
   return {
     // The pose to draw this frame. ctx: { state, huddle, fallers, deadFor,
     // replay, snap }. `snap` skips the easing (a cut to a new shot).
-    pose(p, ctx, now) {
+    // `on`: a man the picture runs on after the simulation has stopped him
+    // (shoveEase's { dx, dy, vx, vy }). He strides over the ground he is
+    // drawn covering, at the speed he is drawn going, facing the way he goes.
+    pose(p, ctx, now, on = null) {
       let r = recs.get(p);
-      const sp = Math.hypot(p.vx || 0, p.vy || 0);
+      const px = p.x + (on ? on.dx : 0);
+      const py = p.y + (on ? on.dy : 0);
+      const vx = on ? on.vx : p.vx || 0;
+      const vy = on ? on.vy : p.vy || 0;
+      const sp = Math.hypot(vx, vy);
       // (A facing the simulation hasn't got, which is not a number, never
       // reaches the picture: he stays as he was.)
       const sane = (a, or) => (Number.isFinite(a) ? a : or);
       if (!r) {
         const f = sane(p.facing, Math.PI / 2);
-        r = { t: now, x: p.x, y: p.y, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null };
+        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false };
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
       // The step the simulation puts a receiver on the ball is not ground
       // he ran: it doesn't count as a stride, or as a cut to a new shot.
-      const moved = Math.max(0, Math.hypot(p.x - r.x, p.y - r.y) - catchHop(ctx.state, p, r));
+      const moved = Math.max(0, Math.hypot(px - r.x, py - r.y) - catchHop(ctx.state, p, r));
       const jump = moved > 1.5;
       const e = (rate) => 1 - Math.exp(-dt * rate);
-      const want = sane(wantFace(p, ctx.state, r.face), r.face);
+      r.on = !!on;
+      const want = on ? (sp > 1.5 ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face), r.face);
       // (A man who has just caught it facing the ball takes a moment to
       // turn upfield; he doesn't spin on the spot.)
       const st = ctx.state;
       const turning = st.phase === "yac" && st.carrier === p.id && st.t - (st.yacStart ?? -9) < 0.35;
-      r.face = jump || ctx.snap ? want : r.face + angleDiff(want, r.face) * e(want === p.facing && !turning ? 30 : 9);
+      r.face = jump || ctx.snap ? want : r.face + angleDiff(want, r.face) * e(want === p.facing && !turning && !on ? 30 : 9);
       r.sp += (sp - r.sp) * (jump ? 1 : e(14));
       if (sp > 0.3) {
         const c = Math.cos(r.face);
         const s = Math.sin(r.face);
-        const f = (p.vx * c + p.vy * s) / sp;
-        const rt = (p.vx * s - p.vy * c) / sp;
+        const f = (vx * c + vy * s) / sp;
+        const rt = (vx * s - vy * c) / sp;
         r.sF += (f - r.sF) * (jump ? 1 : e(12));
         r.sR += (rt - r.sR) * (jump ? 1 : e(12));
       }
@@ -1032,8 +1066,8 @@ export function createMotion() {
       // One full cycle (two steps) covers more ground the faster he goes.
       if (!jump) r.ph += (moved / ((r.sF < -0.35 ? 0.72 : 1) * (1.0 + 0.38 * r.sp))) * Math.PI * 2;
       r.t = now;
-      r.x = p.x;
-      r.y = p.y;
+      r.x = px;
+      r.y = py;
       r.facing = r.face;
 
       const T = target(p, ctx, r, now);

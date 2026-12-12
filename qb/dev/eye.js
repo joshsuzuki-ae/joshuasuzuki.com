@@ -24,7 +24,8 @@
 // tape: when the play is over it runs again at half speed from what was
 // recorded each step, the way the game's teach tape does, and the world is
 // told what the tape is showing (tape=loop keeps running it). Two more
-// cameras for checking a play from outside: cam=broadcast (the game's own),
+// cameras for checking a play from outside: cam=broadcast or cam=all22 (the
+// game's own two),
 // and follow=<player id, or carrier> with side=<radians round him>,
 // dist=<yards> and look=<yards up to aim at>.
 // manual: frames advance only when window.eyeStep(ms) is called, for
@@ -67,7 +68,7 @@ const lineCalls = (s) => {
   return s;
 };
 let state = lineCalls(newSnap());
-const cam = q.get("cam") === "broadcast" ? "broadcast" : q.has("follow") ? "follow" : "eyes";
+const cam = q.get("cam") === "broadcast" || q.get("cam") === "all22" ? q.get("cam") : q.has("follow") ? "follow" : "eyes";
 const rig = {};
 const spot = { x: 0, y: 0 };
 const holdAt = num("t", -1);
@@ -185,9 +186,9 @@ function frame(now) {
   const cp = Math.cos(look.pitch);
   const dir = [Math.cos(yaw) * cp, Math.sin(yaw) * cp, Math.sin(look.pitch)];
   let scale = 1;
-  if (cam === "broadcast") {
+  if (cam === "broadcast" || cam === "all22") {
     scale = 1.14;
-    easePose(rig, cameraGoal("broadcast", state, { aspect: window.innerWidth / window.innerHeight, huddle, replay: false, routes: null, safe: { left: 0.05, right: 0.95, top: 0.12, bottom: 0.86 }, figScale: scale }), dt, cut);
+    easePose(rig, cameraGoal(cam, state, { aspect: window.innerWidth / window.innerHeight, huddle, replay: false, routes: null, safe: { left: 0.05, right: 0.95, top: 0.12, bottom: 0.86 }, figScale: scale }), dt, cut);
     camera.fov = rig.fov;
     camera.position.set(rig.x, rig.y, rig.z);
     camera.lookAt(rig.lx, rig.ly, rig.lz);
@@ -266,5 +267,7 @@ if (q.has("manual")) {
   window.eyeFilm = () => !!film;
   // What was drawn last: the step recorded or shown, and each man's pose.
   window.eyeDrawn = () => ({ step: tape ? tape.step : frames.length - 1, tape: tape && { ...tape }, taped: frames.length, phase: tape ? tape.phase : state.phase, ball: drawn && drawn.ball, kinds: drawn ? Object.fromEntries([...drawn.players].map(([id, v]) => [id, v.kind])) : {}, chests: drawn ? Object.fromEntries([...drawn.players].map(([id, v]) => [id, v.chest])) : {} });
+  // A point in the world, in pixels on the page (null behind the camera).
+  window.eyeScreen = (x, y, z) => world.screen(camera, x, y, z);
   last = 0;
 } else requestAnimationFrame(frame);

@@ -277,8 +277,8 @@ export function createCaptured(lib) {
     return reachOut(sample(name, r.ph * clips[name].seconds, out), g.reach);
   }
 
-  // it: { p, pose, x, y, build } from the scene; ctx: { state }. Returns the
-  // joints to draw him from.
+  // it: { p, pose, x, y, build, v } from the scene; ctx: { state, deadFor,
+  // replay, fallers, snap }. Returns the joints to draw him from.
   function joints(it, ctx, now, scale) {
     const { p, pose } = it;
     const state = ctx.state;
@@ -294,13 +294,20 @@ export function createCaptured(lib) {
     r.t = now;
     r.x = it.x;
     r.y = it.y;
-    const speed = Math.hypot(p.vx || 0, p.vy || 0);
+    // How fast he is going, and which way. The simulation stops at the
+    // whistle and leaves everyone the speed he had: drawn, he comes to a
+    // stand in under half a second, as motion.js has him. A man the picture
+    // runs on after it (it.v, yards a second) goes as he is drawn.
+    const after = state.phase === "dead" && !ctx.replay ? Math.max(0, 1 - (ctx.deadFor || 0) * 2.2) : 1;
+    const vx = it.v ? it.v[0] : (p.vx || 0) * after;
+    const vy = it.v ? it.v[1] : (p.vy || 0) * after;
+    const speed = Math.hypot(vx, vy);
     r.sp += (speed - r.sp) * (jump ? 1 : 1 - Math.exp(-dt * 12));
     const face = pose.face ?? p.facing;
     const cf = Math.cos(face);
     const sf = Math.sin(face);
-    const dF = speed > 0.3 ? (p.vx * cf + p.vy * sf) / speed : 1;
-    const dR = speed > 0.3 ? (p.vx * sf - p.vy * cf) / speed : 0;
+    const dF = speed > 0.3 ? (vx * cf + vy * sf) / speed : 1;
+    const dR = speed > 0.3 ? (vx * sf - vy * cf) / speed : 0;
     const kind = pose.kind;
     const live = state.phase !== "presnap" || r.sp > 0.6;
 

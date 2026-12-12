@@ -880,6 +880,61 @@ test("run out of bounds: he is drawn going over the sideline, and the man who ra
   const stop = at(d, 1);
   assert.ok((stop[0] - line) * edge < 0, "the defender stays in bounds");
   assert.ok(Math.abs(stop[0] - prev[0]) < 3, "next to him");
+  // Neither is slid there. Across the field he goes no faster than a man
+  // runs for the sideline, he is never much faster than he was at the
+  // whistle, and what shoveEase says his speed is, is the speed he is drawn
+  // at.
+  for (const who of [c, d]) {
+    const had = Math.hypot(who.vx, who.vy);
+    let was = at(who, 0);
+    let top = 0;
+    for (let k = 1; k <= 60; k++) {
+      const now = at(who, k / 60);
+      const across = Math.abs(now[0] - was[0]) * 60;
+      const speed = Math.hypot(now[0] - was[0], now[1] - was[1]) * 60;
+      assert.ok(across < 7.6, `${who.id} goes across at ${across.toFixed(1)} yd/s`);
+      assert.ok(speed < Math.max(had, 5) + 1.5, `${who.id} is drawn at ${speed.toFixed(1)} yd/s; he had ${had.toFixed(1)}`);
+      const e = shoveEase(state, (k - 0.5) / 60).find((o) => o.id === who.id);
+      assert.ok(Math.abs(Math.hypot(e.vx, e.vy) - speed) < 0.3, `${who.id}: said ${Math.hypot(e.vx, e.vy).toFixed(2)} yd/s, drawn ${speed.toFixed(2)}`);
+      top = Math.max(top, across);
+      was = now;
+    }
+    assert.deepEqual(at(who, 1), at(who, 2), `${who.id} has stopped`);
+    if (who === c) assert.ok(top > 3, "he is turned out, not walked out");
+  }
+
+  // His legs go on under him and he turns the way he is going; then he
+  // stands.
+  const motion = m.motion.createMotion();
+  const ctx = (deadFor) => ({ state, huddle: false, fallers: null, deadFor, replay: false, snap: false });
+  motion.pose(c, { ...ctx(0), snap: true }, 0, shoveEase(state, 0).find((o) => o.id === c.id));
+  let turned = 0;
+  let stepped = 0;
+  let foot = null;
+  let pose;
+  for (let k = 1; k <= 90; k++) {
+    pose = motion.pose(c, ctx(k / 60), k / 60, { ...shoveEase(state, k / 60).find((o) => o.id === c.id) });
+    turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(pose.face - c.facing), Math.cos(pose.face - c.facing))));
+    if (foot && k < 30) stepped += Math.abs(pose.feet[0][0] - foot);
+    foot = pose.feet[0][0];
+    if (k < 20) assert.notEqual(pose.kind, "stand", `standing ${k} frames after the whistle`);
+  }
+  assert.ok(turned > 0.5, `he turns ${(turned * 57.3).toFixed(0)} degrees toward the sideline`);
+  assert.ok(Math.cos(pose.face) * edge > 0.3, "and ends turned out of bounds");
+  assert.ok(stepped > 0.5, `his foot swings ${stepped.toFixed(2)} yd in the half second after the whistle`);
+  assert.equal(pose.kind, "carry");
+  // Without it (the eased players before this), he stood where the whistle
+  // found him: no stride.
+  const plain = m.motion.createMotion();
+  plain.pose(c, { ...ctx(0), snap: true }, 0);
+  let slid = 0;
+  foot = null;
+  for (let k = 1; k < 30; k++) {
+    const q = plain.pose(c, ctx(k / 60), k / 60);
+    if (foot) slid += Math.abs(q.feet[0][0] - foot);
+    foot = q.feet[0][0];
+  }
+  assert.ok(stepped > slid * 2, `${stepped.toFixed(2)} yd of stride running on, ${slid.toFixed(2)} standing`);
   // Nothing of the kind on any other play.
   const other = m.engine.createSnap(snapSetup(m, { seed: 2 }));
   assert.equal(shoveEase(other, 1), null);

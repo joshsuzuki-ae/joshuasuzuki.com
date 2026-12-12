@@ -540,7 +540,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
     const moved = [eased, meshed, lunged, ...out];
     const item = (p, uni) => {
-      const it = { p, uni, pose: motion.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead) };
+      // (A man run out of bounds runs on in the picture: his legs, his
+      // facing and his speed are those of the man drawn.)
+      const on = out.find((e) => e.id === p.id) || null;
+      const it = { p, uni, pose: motion.pose(p, ctx, now, on), x: aheadX(p, lead), y: aheadY(p, lead), v: on ? [on.vx, on.vy] : null };
       for (const e of moved) {
         if (!e || p.id !== e.id) continue;
         it.x += e.dx;
