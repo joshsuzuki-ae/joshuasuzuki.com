@@ -5,7 +5,7 @@
 ## Verify
 
 - [ ] `./scripts/verify.sh` passes locally
-- [ ] **CI** is green on this PR (verify, simulation, flow and world)
+- [ ] **CI** is green on this PR (verify, simulation, flow and world, hc)
 
 ## Risk
 
