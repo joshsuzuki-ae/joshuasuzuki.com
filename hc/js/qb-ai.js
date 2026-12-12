@@ -38,6 +38,7 @@ const PEEK_BAR = 0.5; // how much more open a route he only peeks at has to look
 const ON_TIME = 0.2; // seconds past his last hitch from which, on a call with men kept in or everyone out, he gets rid of it once a loose rusher is closing
 const HOLD = 4.3; // seconds after the snap he won't hold it past, whatever the drop (a long fake leaves less time after it)
 const CLOCK = 2.3; // seconds from a loose, closing rusher at which, on such a call, he stops waiting
+const SET_CLOCK = 1.8; // and, set but still in his hitches, the seconds from that rusher at which he doesn't wait for his last one
 const ONE_ON_ONE = 0.4; // how open the best man has to look for him to take a one-on-one with a rusher loose
 const FEEL = 1.6; // seconds from a loose, closing rusher inside which he may not get the ball out
 const HOME = 0.8; // seconds from that rusher at which a starter never does
@@ -482,8 +483,11 @@ export function qbStep(ai, state) {
   }
   // On a call that leaves him no time to wait (men kept in, or everyone out), once he is past his last
   // hitch he doesn't stand there with a loose rusher closing: he takes what is there or gets rid of it.
-  // (While the pocket holds, on a fake the defense bought, he keeps looking.)
-  const onTheClock = !screen && thinCall(state) && pressure !== "hurried" && state.t > state.lastBeat + ON_TIME && rushClock(state) < CLOCK;
+  // (While the pocket holds, on a fake the defense bought, he keeps looking.) A long drop gives the rush
+  // more time than that: set, with a loose rusher about to be on him, he doesn't hitch up into the sack.
+  const clock = !screen && thinCall(state) && pressure !== "hurried" ? rushClock(state) : 9;
+  // (Not on the boot, where the end is left free by design and he plays him by BOOT_RUN and BOOT_HURRIED.)
+  const onTheClock = (state.t > state.lastBeat + ON_TIME && clock < CLOCK) || (state.qbSet && !state.drop.boot && clock < SET_CLOCK);
   if (pressure === "hurried" || out || onTheClock) {
     if (ai.force == null) ai.force = ai.dice.chance(0.2 + 0.4 * p.aggression);
     let best = null;
