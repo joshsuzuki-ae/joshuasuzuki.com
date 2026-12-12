@@ -13,7 +13,7 @@ async function modules() {
   const names = ["install", "call", "snap", "qb-ai", "defense-ai", "roster", "drive", "sheet", "feedback"];
   const mods = await Promise.all(names.map((n) => load(`hc/js/${n}.js`)));
   const m = Object.fromEntries(names.map((n, i) => [n.replace(/-(.)/g, (_, c) => c.toUpperCase()), mods[i]]));
-  m.rng = await load("qb/js/sim/rng.js");
+  m.random = await load("qb/js/sim/rng.js");
   m.lexicon = await load("qb/js/audio/lexicon.js");
   m.offense = await load("qb/js/sim/offense.js");
   m.knobs = await load("qb/js/sim/knobs.js");
@@ -145,8 +145,8 @@ test("the simulated quarterback plays like a believable starter", async () => {
   for (let g = 0; g < 30; g++) {
     const book = m.install.PLAYBOOK_ORDER[g % 5];
     const inst = m.install.installFor(book);
-    const dc = m.defenseAi.createCoordinator(m.rng.createRng(`dc${g}`));
-    const pick = m.rng.createRng(`pick${g}`);
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`dc${g}`));
+    const pick = m.random.createRng(`pick${g}`);
     for (let i = 0; i < 24; i++) {
       const sit = { ...SIT, down: pick.int(1, 3), togo: pick.int(2, 11), los: pick.int(15, 75) };
       const section = m.sheet.sectionFor({ ...sit, us: 0, them: 0, section: "openers" }, i);
@@ -197,7 +197,7 @@ test("the simulated quarterback plays like a believable starter", async () => {
 function trial(m, call, { reps = 80, sit = SIT, force = null, back = null, against = null } = {}) {
   const t = { yards: 0, sacks: 0, away: 0, ints: 0, convert: 0 };
   for (let i = 0, n = 0; n < reps; i++) {
-    const dc = m.defenseAi.createCoordinator(m.rng.createRng(`trial${i}`));
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`trial${i}`));
     const defense = force ? force(dc, i) : m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
     // `against: "pressure"`: only the snaps the coordinator answered with a pressure; "coverage": the rest.
     if (against && !!m.defense.COVERAGES[defense.coverage].pressure !== (against === "pressure")) continue;
@@ -402,8 +402,8 @@ test("play-action is only as good as the fake: a defense playing pass rushes thr
   const threw = { kind: "complete", yards: 14, success: true };
   const setUp = told(Array.from({ length: 6 }, () => [run, ran]));
   const worn = told(Array.from({ length: 6 }, () => [yankee, threw]));
-  const a = setUp(D.createCoordinator(m.rng.createRng(1)));
-  const b = worn(D.createCoordinator(m.rng.createRng(1)));
+  const a = setUp(D.createCoordinator(m.random.createRng(1)));
+  const b = worn(D.createCoordinator(m.random.createRng(1)));
   assert.ok(a.paBite > b.paBite + 0.3, `bite ${a.paBite.toFixed(2)} vs ${b.paBite.toFixed(2)}`);
   // The bite is the run read the engine plays the fake by: its rush comes
   // slower against a bought fake.
@@ -436,7 +436,7 @@ test("the Flea Flicker is a run-down call, and the sheet's hint says so", async 
     for (let i = 0; i < 3; i++) D.recordPlay(dc, SIT, quick, { personnel: "nickel", coverage: "cover3" }, { kind: "complete", yards: 6, success: true });
     return D.callDefense(dc, SIT, flea, m.knobs.KNOBS);
   };
-  const lean = shown(D.createCoordinator(m.rng.createRng(1)));
+  const lean = shown(D.createCoordinator(m.random.createRng(1)));
   assert.ok(lean.pRun <= 0.35, `after three passes from this grouping he expects run ${lean.pRun.toFixed(2)}`);
   const thrown = trial(m, flea, { reps: 300, force: shown });
   assert.ok(cold.yards > long.yards + 3, `first and 10 ${cold.yards.toFixed(1)} vs third and 8 ${long.yards.toFixed(1)} yards a call`);
@@ -510,7 +510,7 @@ test("short yardage converts about as often as it does on Sundays", async () => 
 test("the coordinator matches personnel and keeps a book on your tendencies", async () => {
   const m = await modules();
   const D = m.defenseAi;
-  const fresh = () => D.createCoordinator(m.rng.createRng(3));
+  const fresh = () => D.createCoordinator(m.random.createRng(3));
   const dc = fresh();
   assert.equal(D.matchPersonnel(dc, SIT, "13"), "base");
   assert.equal(D.matchPersonnel(dc, SIT, "21"), "base");
@@ -549,7 +549,7 @@ test("the coordinator matches personnel and keeps a book on your tendencies", as
 test("a concept repeated from the same formation gets recognized; a new look gets a fresh answer", async () => {
   const m = await modules();
   const D = m.defenseAi;
-  const dc = D.createCoordinator(m.rng.createRng(9));
+  const dc = D.createCoordinator(m.random.createRng(9));
   const dagger = m.call.normalizeCall({ book: "mcvay", personnel: "11", formation: "ucDoubles", dir: 1, play: "dagger" });
   const fitShare = (call) => {
     let n = 0;
@@ -590,7 +590,7 @@ test("runs answer the box, the side, and what the defense expects", async () => 
   const drawVsRun = mean("mccarthy", "11", "gunDoubles", "draw", neutral({ pRun: 0.75 }));
   assert.ok(drawVsPass.mean > drawVsRun.mean + 2);
   // The model's yards are what the play returns, and a long one is possible.
-  const rng = m.rng.createRng(4);
+  const rng = m.random.createRng(4);
   let long = 0;
   let sum = 0;
   for (let i = 0; i < 2000; i++) {
@@ -609,7 +609,7 @@ test("the Shovel Option: he flips it under an end who chases and lets it ride wh
   const call = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunTrey", dir: 1, play: "shovel-option" });
   const t = { chased: 0, sat: 0, flipChased: 0, flipSat: 0, yards: 0, n: 160, flipAt: 0, flips: 0 };
   for (let i = 0; i < t.n; i++) {
-    const dc = m.defenseAi.createCoordinator(m.rng.createRng(`shovel${i}`));
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`shovel${i}`));
     const defense = m.defenseAi.callDefense(dc, SIT, call, m.knobs.KNOBS);
     const play = m.snap.createPlay({ call, defense, sit: SIT, seed: 1000 + i * 7919 });
     const r = m.snap.runToEnd(play);
@@ -664,7 +664,7 @@ test("substitutions: traits reach the engine, legs tire and the bench recovers",
 test("a drive keeps down, distance, field position and the clock", async () => {
   const m = await modules();
   const D = m.drive;
-  const rng = m.rng.createRng(2);
+  const rng = m.random.createRng(2);
   const drive = D.newDrive({ name: "t", quarter: 4, clock: 200, los: 25, timeouts: 2, us: 10, them: 14 });
   assert.equal(D.downText(drive), "1st & 10");
   assert.equal(D.spotText(drive.los), "OWN 25");
@@ -834,7 +834,7 @@ test("feedback says what the defense was in and why the call worked or didn't", 
   let seen = 0;
   for (const book of m.install.PLAYBOOK_ORDER) {
     const inst = m.install.installFor(book);
-    const dc = m.defenseAi.createCoordinator(m.rng.createRng(`f${book}`));
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`f${book}`));
     for (const [i, q] of m.sheet.quickCalls(inst, "normal", SIT).concat(m.sheet.quickCalls(inst, "thirdLong", SIT)).entries()) {
       const drive = D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 });
       const defense = m.defenseAi.callDefense(dc, SIT, q.call, m.knobs.KNOBS);
