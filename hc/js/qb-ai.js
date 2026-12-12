@@ -1,6 +1,7 @@
 import { command, leadPoint, earliestRelease, routeReady, autoThrowType, readSnapshot } from "../../qb/js/sim/engine.js";
 import { throwSpeed } from "../../qb/js/sim/ball.js";
 import { CONCEPTS } from "../../qb/js/sim/offense.js";
+import { keyMove } from "../../qb/js/sim/concept-keys.js";
 import { clamp } from "../../qb/js/sim/geom.js";
 import { FIELD_WIDTH } from "../../qb/js/sim/field.js";
 
@@ -52,6 +53,7 @@ const LANE_NEAR = 0.5; // yards inside the receiver from which a man in coverage
 const LANE_FAR = 6; // and how far inside
 const LANE_DEEP = 3; // yards past the catch point up to which he counts
 const LANE_WAIT = 0.7; // seconds, at most, he waits on a slant for the receiver to clear the man in its lane
+const KEY_LOOK = 0.3; // seconds he gives a key defender to make his move once the read has started
 const HOT_BAR = 0.4; // the hot throw against a free rusher goes unless his man is covered
 const RPO_BAR = 0.5; // the RPO's throw behind the conflict defender
 const HURRIED_BAR = 0.5; // with the rush on him he takes less
@@ -63,7 +65,7 @@ const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
 // `dice` is his own stream (snap.js seeds it from the snap's seed), never the snap's: the engine's dice stay
 // the engine's (scripts/qb-state-dice.test.js).
 export function createQb(dice, profile = QB_PROFILE) {
-  return { dice, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), beat: new Map(), spent: new Set(), reads: [], readsFrom: null, hot: null, rpo: null, force: null, nerve: null, heldUntil: null, threw: null, log: [] };
+  return { dice, profile, nextThink: 0, bias: new Map(), seen: new Map(), since: new Map(), beat: new Map(), spent: new Set(), reads: [], readsFrom: null, hot: null, rpo: null, key: null, force: null, nerve: null, heldUntil: null, threw: null, log: [] };
 }
 
 function note(ai, state, kind, extra = {}) {
@@ -147,6 +149,48 @@ function inTheLane(state, r) {
     if (inside > LANE_NEAR && inside < LANE_FAR && d.y >= state.los && d.y <= P.y + LANE_DEEP) return true;
   }
   return false;
+}
+
+// The concepts he reads by their key defender. The read is the engine's (qb/js/sim/concept-keys.js): the man
+// with that job in the coverage and which of the read's two routes he is on. When he looks, how often he
+// reads it wrong and what he does after are his.
+const KEYED = new Set(["stick", "slantFlat"]);
+
+// The key read, once a snap, with a clean pocket: when his first read is ready to throw (a slant once it has
+// cleared the man in its lane) he looks at the key defender first. The read has to have started (the route
+// that starts it has broken), and he gives the key KEY_LOOK to go to one of the two routes. Then he throws
+// the route the key has left: the one in front of him, or he comes off it to the other. Now and then he
+// sees the wrong move (the same odds as the RPO's conflict defender). With no key on the snap (man
+// coverage, a route changed at the line), or a key who stays between the two, he goes by the picture as on
+// any other call. True while he is waiting on the key, or coming off his read because of it.
+function readKey(ai, state, cur) {
+  const k = KEYED.has(state.concept) ? keyMove(state) : null;
+  if (!k) {
+    ai.key = { id: null };
+    return false;
+  }
+  if (!k.started) {
+    // (The route never broke by his last hitch: no read.)
+    if (state.t <= state.lastBeat + KEY_LOOK) return true;
+    ai.key = { id: k.id };
+    return false;
+  }
+  if (!onTime(state, cur)) return false;
+  if (ai.keyFrom == null) ai.keyFrom = state.t;
+  if (!k.move) {
+    if (state.t - ai.keyFrom < KEY_LOOK) return true;
+    ai.key = { id: k.id };
+    note(ai, state, "key", { id: k.id, move: null });
+    return false;
+  }
+  const right = ai.dice.chance(0.74 + 0.22 * ai.profile.processing);
+  const on = state.byRole[k.on].id;
+  ai.key = { id: k.id, move: k.move, right, toId: right ? k.toId : on, offId: right ? on : k.toId, t: state.t };
+  note(ai, state, "key", { id: k.id, move: k.move, right, toId: ai.key.toId });
+  ai.spent.add(ai.key.offId);
+  if (ai.key.toId === cur.id) return false;
+  ai.nextThink = state.t;
+  return true;
 }
 
 // The call keeps a back, a tight end or a receiver in to block (max protect, or a play-action protection):
@@ -379,9 +423,16 @@ export function qbStep(ai, state) {
     const ready = reads.findIndex((rd, i) => i > idx && byId[rd.id] && byId[rd.id].status !== "blocking" && !ai.spent.has(rd.id) && onTime(state, byId[rd.id]));
     if (ready > idx) idx = ready;
   }
+  let waiting = false;
+  // The key has sent him to a route: that is where he looks next.
+  if (ai.key && ai.key.toId && !ai.spent.has(ai.key.toId)) {
+    const to = reads.findIndex((rd) => rd.id === ai.key.toId && byId[rd.id] && byId[rd.id].status !== "blocking");
+    if (to >= 0) idx = to;
+  }
   const cur = idx >= 0 ? byId[reads[idx].id] : null;
   const last = idx === lastIdx && reads.length > 1;
-  let waiting = false;
+  // (He reads the concept's key before his first throw: nothing but a peek behind him.)
+  const keyDue = pressure === "clean" && !ai.key && !!cur && !passedOver && !reads[idx].peek && [...ai.spent].every((id) => reads.some((rd) => rd.id === id && rd.peek));
   if (cur && cur.status !== "blocking") {
     // The slant as a read: when he comes to it with a defender in its lane he waits for the receiver to
     // clear him (a beat, LANE_WAIT at most), and throws at once when nobody is there.
@@ -393,6 +444,7 @@ export function qbStep(ai, state) {
       } else if (state.t < ai.beat.get(cur.id) && !inTheLane(state, cur)) ai.beat.set(cur.id, 0);
     }
     if (pressure === "clean" && state.t < (ai.beat.get(cur.id) || 0)) waiting = true;
+    else if (keyDue && readKey(ai, state, cur)) waiting = true;
     else if (onTime(state, cur)) {
       if (!ai.since.has(cur.id)) ai.since.set(cur.id, state.t);
       const view = look(ai, state, cur, { glance: cur.id !== eyeId });

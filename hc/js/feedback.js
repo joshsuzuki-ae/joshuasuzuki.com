@@ -4,6 +4,7 @@ import { isRun, isDropback } from "./install.js";
 import { personnelName, bucketOf } from "./defense-ai.js";
 import { isSuccess, gainOf } from "./snap.js";
 import { conceptBeats as conceptFits, beatsText } from "../../qb/js/sim/defense.js";
+import { CONCEPTS } from "../../qb/js/sim/offense.js";
 
 // After the whistle: what the defense was in, and up to four reasons the
 // call worked or didn't. The call and the execution are judged apart: the
@@ -142,13 +143,20 @@ function qbReason(play, result) {
       return ["info", `With the rush on him he got it out to ${who}.`];
     case "late":
       return ["info", `Late in the down he came back to ${who}.`];
-    default:
+    default: {
+      // (The concept's key: he read the key defender and threw the route that man had left.)
+      const key = ai.key && ai.key.toId === th.id ? ai.key : null;
+      const keyName = CONCEPTS[s.concept].key;
+      if (key && !key.right && !done) return ["bad", `He misread the ${keyName} and threw the ${route} to ${who}; the ${routeName(s, key.offId)} was the read.`];
       if (missed) return ["bad", `He threw the ${route} to ${who}, read ${n}; ${missed.label} was more open.`];
       if (!done && th.deep && th.real >= OPEN) return ["info", `The deep ${route} to ${who} was open and the throw missed him: the long ball is his hardest throw.`];
       if (!done && th.real >= OPEN) return ["info", `The ${route} to ${who} was there; ${result.why === "dropped" ? "he dropped it" : result.why === "overthrown" ? "the throw sailed" : result.why === "off target" ? "the throw came down a yard off him" : "the throw missed"}.`];
       // (The slant as a read: he waited for the receiver to clear the man in its lane.)
-      if (done && ai.log.some((e) => e.kind === "beat" && e.id === th.id)) return ["good", `He waited a beat for ${who} to clear the defender inside him, then hit the ${route}, ${ti ? `${ti.t.toFixed(1)} seconds after the snap` : "on time"}.`];
+      const beat = ai.log.some((e) => e.kind === "beat" && e.id === th.id);
+      if (done && key && key.right) return ["good", `He ${beat ? `waited a beat for ${who} to clear the defender inside him, read` : "read"} the ${keyName} ("${key.move}") and threw the ${route}${beat ? "" : ` to ${who}`}, ${ti ? `${ti.t.toFixed(1)} seconds after the snap` : "on time"}.`];
+      if (done && beat) return ["good", `He waited a beat for ${who} to clear the defender inside him, then hit the ${route}, ${ti ? `${ti.t.toFixed(1)} seconds after the snap` : "on time"}.`];
       return [done ? "good" : "info", `The quarterback hit read ${n || 1}, the ${route} to ${who}, ${ti ? `${ti.t.toFixed(1)} seconds after the snap` : "on time"}.`];
+    }
   }
 }
 
