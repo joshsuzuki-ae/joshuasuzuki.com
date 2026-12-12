@@ -87,6 +87,59 @@ function sackTime(setup, snapAt, horizon) {
 // counts even short of the sticks. Big plays, yards and picks count as before.
 const SUCCESS_WEIGHT = 0.7;
 
+// Throw to `id` at `t`, `variants` times with fresh throw dice: what it does.
+function study(setup, id, t, variants) {
+  let comp = 0;
+  let conv = 0;
+  let succ = 0;
+  let big = 0;
+  let ints = 0;
+  let yards = 0;
+  let type = "bullet";
+  const out = {};
+  for (let v = 0; v < variants; v++) {
+    const s = freshSnap(setup, { throwSeed: v + 1 });
+    if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
+    let thrown = false;
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+      if (!setup.auto && !thrown && s.t >= t - 0.45 && s.t < t) command(s, { type: "look", id });
+      if (!thrown && s.phase === "live" && s.t >= t) {
+        const r = s.byId[id];
+        type = autoThrowType(s, r);
+        command(s, { type: "throw", id, throwType: type });
+        thrown = true;
+      }
+      const inAir = s.phase === "air";
+      step(s);
+      // Where the ball was put and how tight it was there when it came
+      // down: the same on every variant (the dice only move the ball).
+      if (v === 0 && inAir && s.phase !== "air" && s.ball && s.ball.aim) {
+        out.air = s.ball.aim.y - s.los;
+        out.window = windowAround(s, s.ball.aim);
+        out.route = s.byId[id].route ? s.byId[id].route.key : null;
+      }
+    }
+    const res = s.result || { kind: "none" };
+    if (res.kind === "complete") {
+      comp++;
+      yards += res.yards;
+      if (res.yards >= setup.togo || res.td) conv++;
+      if (res.yards >= successYards(setup) || res.td) succ++;
+      if (res.yards >= 20) big++;
+    } else if (res.kind === "int") ints++;
+  }
+  const n = variants;
+  out.type = type;
+  out.comp = comp / n;
+  out.conv = conv / n;
+  out.succ = succ / n;
+  out.big = big / n;
+  out.int = ints / n;
+  out.ypa = yards / n;
+  out.value = SUCCESS_WEIGHT * out.succ + (1 - SUCCESS_WEIGHT) * out.conv + 0.3 * out.big + 0.02 * out.ypa - 2.5 * out.int;
+  return out;
+}
+
 export function analyzeSnap(setup, opts = {}) {
   const variants = opts.variants ?? 5;
   // 1. Scan: no throw, eyes on read 1, record openness over time.
@@ -108,7 +161,7 @@ export function analyzeSnap(setup, opts = {}) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
         if (!routeReady(scan.byId[s.id])) continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
-        curves.get(s.id).push({ t: scan.t, open: s.open, depth: s.depth });
+        curves.get(s.id).push({ t: scan.t, open: s.open, room: s.room, depth: s.depth });
       }
     }
   }
@@ -117,6 +170,7 @@ export function analyzeSnap(setup, opts = {}) {
   for (const rd of scan.reads) {
     const curve = curves.get(rd.id) || [];
     let best = null;
+    let byRoom = null;
     // On an RPO he throws before the mesh or the ball rides to the back. On
     // the shovel option he presses during the ride and the flip comes at
     // `shovel`: the throw is studied there.
@@ -130,62 +184,31 @@ export function analyzeSnap(setup, opts = {}) {
       // window it costs a lot, and landing on a beat earns a little.
       const w = setup.knobs.rhythmWidth;
       const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
-      const score = c.open - 1.4 * Math.max(0, c.t - scan.lastBeat - w) + (onBeat ? 0.08 : 0);
+      const timing = -1.4 * Math.max(0, c.t - scan.lastBeat - w) + (onBeat ? 0.08 : 0);
+      const score = c.open + timing;
       if (!best || score > best.score + 0.02) best = { ...c, score };
+      const roomScore = c.room + timing;
+      if (!byRoom || roomScore > byRoom.score + 0.02) byRoom = { ...c, score: roomScore };
     }
     if (!best) continue;
     // The shovel's moment is the press during the ride; the engine flips it later.
-    reads.push({ id: rd.id, n: rd.n, idealT: flip ? scan.drop.mesh - 0.15 : best.t, openAtIdeal: best.open });
+    const read = { id: rd.id, n: rd.n, idealT: flip ? scan.drop.mesh - 0.15 : best.t, openAtIdeal: best.open };
+    // The man over the top can push the picture's moment later, to where the
+    // throw may be worse: the earlier moment the room around him picked is
+    // studied too, and kept if its throw is worth more (step 2).
+    if (!flip && byRoom.t < best.t) read.earlier = { t: byRoom.t, open: byRoom.open };
+    reads.push(read);
   }
   // 2. Throw to each read at his ideal time, several times.
   for (const rd of reads) {
-    let comp = 0;
-    let conv = 0;
-    let succ = 0;
-    let big = 0;
-    let ints = 0;
-    let yards = 0;
-    let type = "bullet";
-    for (let v = 0; v < variants; v++) {
-      const s = freshSnap(setup, { throwSeed: v + 1 });
-      if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
-      let thrown = false;
-      for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
-        if (!setup.auto && !thrown && s.t >= rd.idealT - 0.45 && s.t < rd.idealT) command(s, { type: "look", id: rd.id });
-        if (!thrown && s.phase === "live" && s.t >= rd.idealT) {
-          const r = s.byId[rd.id];
-          type = autoThrowType(s, r);
-          command(s, { type: "throw", id: rd.id, throwType: type });
-          thrown = true;
-        }
-        const inAir = s.phase === "air";
-        step(s);
-        // Where the ball was put and how tight it was there when it came
-        // down: the same on every variant (the dice only move the ball).
-        if (v === 0 && inAir && s.phase !== "air" && s.ball && s.ball.aim) {
-          rd.air = s.ball.aim.y - s.los;
-          rd.window = windowAround(s, s.ball.aim);
-          rd.route = s.byId[rd.id].route ? s.byId[rd.id].route.key : null;
-        }
-      }
-      const res = s.result || { kind: "none" };
-      if (res.kind === "complete") {
-        comp++;
-        yards += res.yards;
-        if (res.yards >= setup.togo || res.td) conv++;
-        if (res.yards >= successYards(setup) || res.td) succ++;
-        if (res.yards >= 20) big++;
-      } else if (res.kind === "int") ints++;
+    Object.assign(rd, study(setup, rd.id, rd.idealT, variants));
+    if (!rd.earlier) continue;
+    const alt = study(setup, rd.id, rd.earlier.t, variants);
+    if (alt.value > rd.value) {
+      for (const k of ["air", "window", "route"]) delete rd[k];
+      Object.assign(rd, alt, { idealT: rd.earlier.t, openAtIdeal: rd.earlier.open, cappedT: rd.idealT });
     }
-    const n = variants;
-    rd.type = type;
-    rd.comp = comp / n;
-    rd.conv = conv / n;
-    rd.succ = succ / n;
-    rd.big = big / n;
-    rd.int = ints / n;
-    rd.ypa = yards / n;
-    rd.value = SUCCESS_WEIGHT * rd.succ + (1 - SUCCESS_WEIGHT) * rd.conv + 0.3 * rd.big + 0.02 * rd.ypa - 2.5 * rd.int;
+    delete rd.earlier;
   }
   reads.sort((a, b) => b.value - a.value);
   // setup.noPickOnRightRead: the answer is never a read that was picked in

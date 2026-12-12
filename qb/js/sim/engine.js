@@ -1512,9 +1512,11 @@ export function readSnapshot(state) {
       lane = Math.min(lane, Math.hypot(d.x - cx, d.y - cy));
     }
     const depth = r.y - state.los;
-    // A man out of bounds can't make a catch: never open.
-    const open = outOfBounds(r) ? 0 : clamp(Math.min(dd / 3.2, lane / 2.4 + 0.25, overTheTop(state, r)), 0, 1.4);
-    out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, lane, depth, open, near: near ? near.id : null });
+    // A man out of bounds can't make a catch: never open. `room` is the
+    // picture before the man over the top.
+    const room = outOfBounds(r) ? 0 : clamp(Math.min(dd / 3.2, lane / 2.4 + 0.25), 0, 1.4);
+    const open = Math.min(room, clamp(overTheTop(state, r), 0, 1.4));
+    out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, lane, depth, open, room, near: near ? near.id : null });
   }
   return out;
 }
