@@ -20,10 +20,14 @@ async function modules() {
   m.runGame = await load("qb/js/sim/run-game.js");
   m.defense = await load("qb/js/sim/defense.js");
   m.players = await load("qb/js/sim/players.js");
+  m.keys = await load("qb/js/sim/concept-keys.js");
   return m;
 }
 
 const SIT = { down: 1, togo: 10, los: 30, ballX: 160 / 6, quarter: 1, clock: 600, margin: 0 };
+// A concept's read as data (the engine's offense.js). The one place HC1 names the field: `keyRead` from the
+// engine's next round, `read` before it.
+const keyReadOf = (concept) => concept.keyRead || concept.read;
 const neutral = (over = {}) => ({ coverage: "cover3", personnel: "nickel", pRun: 0.5, mods: {}, why: [], paBite: 0.6, ...over });
 
 // Every legal call of a book: each play from each formation it can run from,
@@ -479,6 +483,85 @@ test("the slant is a read: he waits for the receiver to clear the man inside him
   assert.ok(mean(waited) > 1.1 && mean(waited) < 1.7, `slants thrown after a wait come out at ${mean(waited).toFixed(2)} s`);
   assert.ok(atOnce.length >= 5, `${atOnce.length} slants thrown without a wait`);
   assert.ok(told >= 5, `the card names the wait on ${told} completions`);
+});
+
+test("Stick and Slant-Flat are read off the concept's key defender: he throws the route that man has left", async () => {
+  const m = await modules();
+  const D = m.drive;
+  const stick = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "gunTrips", dir: 1, play: "stick" });
+  const slantFlat = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "gunTrips", dir: 1, play: "shift-slant-flat" });
+  const t = { reads: 0, right: 0, followed: 0, told: 0, arrowAt: [], moves: new Set() };
+  for (const [call, coverages] of [
+    [stick, ["cover3", "cover2", "cover4", "cover3Match"]],
+    [slantFlat, ["cover3", "cover2", "cover4"]],
+  ]) {
+    for (const coverage of coverages) {
+      for (let seed = 1; seed <= 25; seed++) {
+        const spec = { call, defense: neutral({ coverage }), sit: SIT, seed };
+        const play = m.snap.createPlay(spec);
+        const s = play.state;
+        const named = m.keys.keyDefender(s);
+        assert.ok(named, `${call.play} against ${coverage} has a key defender`);
+        const result = m.snap.runToEnd(play);
+        const k = play.ai.key;
+        const th = play.ai.threw;
+        // (No read when the rush got to him first, or the key stayed between the two routes.)
+        if (!k || !k.toId) continue;
+        t.reads += 1;
+        t.moves.add(`${call.play}: ${k.move}`);
+        assert.equal(k.id, named.id, "the man he read is the man the engine names");
+        const read = keyReadOf(m.offense.CONCEPTS[s.concept]);
+        const move = read.moves.find((x) => x.name === k.move);
+        assert.ok(move, `"${k.move}" is one of the read's two moves`);
+        // He goes to the route the key has left; on a misread, to the one the key is on.
+        assert.equal(k.toId, s.byRole[k.right ? move.to : move.on].id);
+        assert.equal(k.offId, s.byRole[k.right ? move.on : move.to].id);
+        if (k.right) t.right += 1;
+        if (th && th.id === k.toId) {
+          t.followed += 1;
+          if (s.byId[th.id].routeKey === "arrow") t.arrowAt.push(th.t);
+          const fb = m.feedback.explain(play, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), result, {}), m.snap.gradeCall(spec, 2));
+          if (k.right && result.kind === "complete" && fb.reasons.some((r) => r.text.includes(`read the flat defender ("${k.move}") and threw the`))) t.told += 1;
+        }
+      }
+    }
+  }
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  // (Of 175 snaps it measures 161 reads, 154 of them right, 125 thrown where the read pointed, the card
+  // naming the read on 88 completions, and the arrow leaving at 1.31 s where it used to leave at 0.97.)
+  assert.ok(t.reads >= 120, `${t.reads} reads of the key`);
+  assert.ok(t.right / t.reads > 0.8 && t.right < t.reads, `he read it right ${t.right} times of ${t.reads}`);
+  assert.ok(t.followed / t.reads > 0.6, `he threw where it pointed ${t.followed} times of ${t.reads}`);
+  for (const mv of ["stick: sits", "stick: widens", "shift-slant-flat: sinks", "shift-slant-flat: widens"]) assert.ok(t.moves.has(mv), `he saw "${mv}"`);
+  assert.ok(t.told >= 40, `the card names the read on ${t.told} completions`);
+  assert.ok(mean(t.arrowAt) > 1.15, `the arrow waits for the stick to break: thrown at ${mean(t.arrowAt).toFixed(2)} s`);
+
+  // A misread that falls incomplete is on the card as one.
+  let misread = 0;
+  for (let seed = 26; seed <= 400 && !misread; seed++) {
+    const spec = { call: stick, defense: neutral({ coverage: "cover3" }), sit: SIT, seed };
+    const play = m.snap.createPlay(spec);
+    const result = m.snap.runToEnd(play);
+    const k = play.ai.key;
+    const th = play.ai.threw;
+    if (!k || !k.toId || k.right || !th || th.id !== k.toId || result.kind !== "incomplete") continue;
+    const fb = m.feedback.explain(play, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), result, {}), m.snap.gradeCall(spec, 2));
+    assert.ok(fb.reasons.some((r) => /He misread the flat defender and threw the (stick|arrow) to .*; the (stick|arrow) was the read\./.test(r.text)), fb.reasons.map((r) => r.text).join(" | "));
+    misread += 1;
+  }
+  assert.equal(misread, 1, "a misread that fell incomplete, and the card said so");
+
+  // No key on the snap: man coverage has no flat defender, and a concept he doesn't read by a key (Smash
+  // carries one in the engine) is worked by the picture as before.
+  const smash = m.call.normalizeCall({ book: "mccarthy", personnel: "11", formation: "gunDoubles", dir: 1, play: "smash" });
+  for (const [call, coverage] of [[stick, "cover1"], [slantFlat, "twoMan"], [smash, "cover3"]]) {
+    for (let seed = 1; seed <= 10; seed++) {
+      const play = m.snap.createPlay({ call, defense: neutral({ coverage }), sit: SIT, seed });
+      m.snap.runToEnd(play);
+      assert.ok(!play.ai.key || !play.ai.key.toId, `${call.play} against ${coverage}: no key read`);
+      assert.ok(!play.ai.log.some((e) => e.kind === "key"));
+    }
+  }
 });
 
 test("third and short: an underneath defender cuts the crosser, and the card says so", async () => {
