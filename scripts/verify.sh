@@ -40,7 +40,7 @@ if [[ " ${QB_SUITES} " == *" skip "* && "${QB_SUITES}" != "skip" ]]; then
   exit 2
 fi
 # wants <part>: whether this run includes it. "rest" is everything that is
-# not one of QB1's heavy suites.
+# not one of the heavy suites.
 wants() {
   if [ -z "${QB_SUITES}" ]; then return 0; fi
   if [ "$1" = "rest" ]; then [ "${QB_SUITES}" = "skip" ]; return; fi
