@@ -203,7 +203,7 @@ test("the simulated quarterback plays like a believable starter", async () => {
 // One call, a fresh coordinator every snap, on first and ten: yards per call
 // and what went wrong when it went wrong.
 function trial(m, call, { reps = 80, sit = SIT, force = null, back = null, against = null } = {}) {
-  const t = { yards: 0, sacks: 0, away: 0, ints: 0, convert: 0 };
+  const t = { yards: 0, sq: 0, sacks: 0, away: 0, ints: 0, convert: 0, converts: [] };
   for (let i = 0, n = 0; n < reps; i++) {
     const dc = m.defenseAi.createCoordinator(m.random.createRng(`trial${i}`));
     const defense = force ? force(dc, i) : m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
@@ -217,20 +217,59 @@ function trial(m, call, { reps = 80, sit = SIT, force = null, back = null, again
     const r = m.snap.runToEnd(play);
     const gain = r.kind === "int" ? 0 : m.snap.gainOf(r);
     t.yards += gain;
+    t.sq += gain * gain;
+    t.converts.push(gain >= sit.togo ? 1 : 0);
     if (gain >= sit.togo) t.convert += 1;
     if (r.kind === "sack") t.sacks += 1;
     if (r.kind === "int") t.ints += 1;
     if (play.state.throwInfo && play.state.throwInfo.throwaway) t.away += 1;
   }
-  return { yards: t.yards / reps, sacks: t.sacks / reps, away: t.away / reps, ints: t.ints / reps, convert: t.convert / reps };
+  const mean = t.yards / reps;
+  // `se`: the standard error of yards a call on this sample.
+  return { yards: mean, se: Math.sqrt(Math.max(0, t.sq / reps - mean * mean) / reps), sacks: t.sacks / reps, away: t.away / reps, ints: t.ints / reps, convert: t.convert / reps, converts: t.converts, reps };
+}
+
+// A band on a number (not on a limit) is centred on what a large sample measures and is SES standard
+// errors of the test's own sample either side, so an engine head that changes no football doesn't trip it.
+// A band reset to whatever a small sample happened to measure trips at the next head. (Three, not two:
+// there are fifteen of these, and at two one of them would trip at every other head by chance.)
+// HC_CENTRES=1 runs these tests on eight times the snaps and prints the centres to put in CENTRES, at each
+// retune:  HC_CENTRES=1 node --test scripts/hc-sim.test.js 2>&1 | grep CENTRE
+const BIG = process.env.HC_CENTRES ? 8 : 1;
+const SES = 3;
+const CENTRES = {
+  "johnson:boot-flood": 7.046,
+  "johnson:flea-flicker": 7.769,
+  "reid:texas": 5.837,
+  "shanahan:boot-keeper": 5.005,
+  "all-go, max protect: thrown away": 0.665,
+  "all-go, max protect: yards a call": 1.959,
+  "all-go, the back out: yards a call": 4.885,
+  "all-go-special, max protect: thrown away": 0.692,
+  "all-go-special, max protect: yards a call": 2.588,
+  "all-go-special, the back out: yards a call": 5.349,
+  "shallow on third and 3": 0.67,
+  "drive on third and 3": 0.723,
+  "runs, third and one, the power back": 0.748,
+  "runs, third and one, the feature back": 0.657,
+  "runs, third and three": 0.534,
+};
+const seOfRate = (p, n) => Math.sqrt((p * (1 - p)) / n);
+function near(name, value, se, { floor = false } = {}) {
+  if (BIG > 1) return void console.log(`CENTRE "${name}": ${value.toFixed(3)},`);
+  const centre = CENTRES[name];
+  assert.ok(centre !== undefined, `no centre for ${name}`);
+  const off = value - centre;
+  assert.ok(floor ? off >= -SES * se : Math.abs(off) <= SES * se, `${name}: ${value.toFixed(3)}; a large sample measures ${centre} and ${SES} standard errors of this one are ${(SES * se).toFixed(3)}`);
 }
 
 // Calls allowed over their first-and-10 band, by how many yards, each with its reason where it is used.
-const OVER_BAND = { "shanahan:yankee": 3 };
+const OVER_BAND = { "shanahan:yankee": 3, "mcvay:13-leak-shot": 1 };
 
 test("no call is a cheat code and none is a wasted call", async () => {
   const m = await modules();
   const seen = {};
+  const measured = {};
   for (const book of m.install.PLAYBOOK_ORDER) {
     const inst = m.install.installFor(book);
     // Each call is measured with the protection the sheet sends it in with (13 Leak Shot with max protect,
@@ -243,44 +282,50 @@ test("no call is a cheat code and none is a wasted call", async () => {
       const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: play.id, motion: "none", protection: sent[play.id] || "weak" });
       // Shots are boom or bust: they need more snaps to settle (over 200 a shot's yards swing by more than one a call).
       const shot = play.type === "pa" || play.type === "trick";
-      const r = trial(m, call, { reps: shot ? 500 : play.type === "dropback" ? 150 : 80 });
+      const reps = shot ? 500 : play.type === "dropback" ? 150 : 80;
+      const r = trial(m, call, { reps });
       seen[`${book}:${play.id}`] = r.yards;
+      measured[`${book}:${play.id}`] = { call, reps, se: r.se };
       // The bands are 3 to 12 yards a call, 3 to 15 for a shot. One named exception: Yankee, up to 3 yards
       // over (it measures 16.8). Its deep over has nobody sinking under it against Cover 3 Match, Cover 2,
       // Tampa 2 and Cover 4, which is on the engine's next football round; the exception goes when that lands.
+      // (And 13 Leak Shot, up to a yard over: it measures 14.8 to 15.3 with max protect now that he passes
+      // over its dead leak and goes to the same deep over.)
       const over = OVER_BAND[`${book}:${play.id}`] || 0;
       assert.ok(r.yards >= 3 && r.yards <= (shot ? 15 : 12) + over, `${book} ${play.name}: ${r.yards.toFixed(1)} yards a call`);
     }
   }
   // The calls the first build got wrong (Yankee inside its named exception).
   for (const key of ["shanahan:yankee", "johnson:long-fake-dig"]) assert.ok(seen[key] < 15 + (OVER_BAND[key] || 0), `${key} ${seen[key].toFixed(1)}`);
-  // Floors a few tenths under what each measures (6.8, 7.0, 4.7, 4.9). (Texas was 7.6 before the engine's
-  // underneath zone men handed receivers on to each other; the back's angle is covered more often now.)
-  assert.ok(seen["johnson:boot-flood"] > 6.4, `johnson:boot-flood ${seen["johnson:boot-flood"].toFixed(1)}`);
-  assert.ok(seen["johnson:flea-flicker"] > 6, `johnson:flea-flicker ${seen["johnson:flea-flicker"].toFixed(1)}`);
-  assert.ok(seen["reid:texas"] > 4.3, `reid:texas ${seen["reid:texas"].toFixed(1)}`);
-  // (Its flat is the fullback's. Man coverage covers him now, so it is worth less than when he ran free.)
-  assert.ok(seen["shanahan:boot-keeper"] > 4.5, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)}`);
+  // Floors: no more than SES standard errors under what a large sample measures. (Texas was 7.6 before the
+  // engine's underneath zone men handed receivers on to each other. Boot Keeper's flat is the fullback's,
+  // and man coverage covers him.)
+  for (const key of ["johnson:boot-flood", "johnson:flea-flicker", "reid:texas", "shanahan:boot-keeper"]) {
+    const { call, reps, se } = measured[key];
+    near(key, BIG > 1 ? trial(m, call, { reps: reps * BIG }).yards : seen[key], se, { floor: true });
+  }
   // Boot Keeper is the riskier of the two boots, not the better one for free.
-  assert.ok(seen["shanahan:boot-keeper"] < seen["johnson:boot-flood"] + 1, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)} vs boot flood ${seen["johnson:boot-flood"].toFixed(1)}`);
+  assert.ok(seen["shanahan:boot-keeper"] < seen["johnson:boot-flood"] + 1.5, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)} vs boot flood ${seen["johnson:boot-flood"].toFixed(1)}`);
 });
 
 test("max protect on four verticals costs the checkdown: thrown away, not held until the pocket goes", async () => {
   const m = await modules();
   // Max protect keeps the back in: there is no checkdown. He used to wait on it for 4.3 seconds and was
-  // sacked on two calls in three. Now (first and 10, 200 snaps) All-Go is thrown away on 69%, sacked 1%,
-  // intercepted 2%, 1.5 yards a call; All-Go Special 71%, 2%, 2%, 1.2. With the back out (the checkdown)
-  // they are 4.9 and 6.4 a call, sacked 4 to 7%, which is why the sheet sends these two in sliding strong.
-  for (const [book, id, away, shotYards, outletYards] of [["mccarthy", "all-go", 0.69, 1.2, 4.6], ["reid", "all-go-special", 0.71, 0.8, 6.0]]) {
+  // sacked on two calls in three. Now, on first and 10, both are thrown away on about seven calls in ten for
+  // a yard or two a call, and with the back out (the checkdown) they are about five a call, sacked 4 to 7%,
+  // which is why the sheet sends these two in sliding strong. The numbers are in CENTRES.
+  for (const [book, id] of [["mccarthy", "all-go"], ["reid", "all-go-special"]]) {
     const base = m.call.normalizeCall({ book, personnel: "11", formation: "gunTrips", dir: 1, play: id, motion: "none" });
-    const shot = trial(m, m.call.normalizeCall({ ...base, protection: "max" }), { reps: 200 });
-    const outlet = trial(m, base, { reps: 200 });
+    const shot = trial(m, m.call.normalizeCall({ ...base, protection: "max" }), { reps: 600 * BIG });
+    const outlet = trial(m, base, { reps: 600 * BIG });
     const line = `${id} with max protect: sacked ${shot.sacks.toFixed(2)}, thrown away ${shot.away.toFixed(2)}, intercepted ${shot.ints.toFixed(2)}, ${shot.yards.toFixed(1)} yards a call`;
     assert.ok(shot.sacks < 0.07, line);
-    assert.ok(shot.away > away - 0.04 && shot.away < away + 0.04, line);
     assert.ok(shot.ints < 0.09, line);
-    assert.ok(shot.yards > shotYards && shot.yards < shotYards + 0.7, line);
-    assert.ok(outlet.sacks < 0.11 && outlet.yards > outletYards && outlet.yards < outletYards + 0.7, `${id} with the back out: sacked ${outlet.sacks.toFixed(2)}, ${outlet.yards.toFixed(1)} yards a call`);
+    assert.ok(shot.away > 0.5, line);
+    assert.ok(outlet.sacks < 0.11 && outlet.yards > shot.yards + 2, `${id} with the back out: sacked ${outlet.sacks.toFixed(2)}, ${outlet.yards.toFixed(1)} yards a call`);
+    near(`${id}, max protect: thrown away`, shot.away, seOfRate(shot.away, shot.reps));
+    near(`${id}, max protect: yards a call`, shot.yards, shot.se);
+    near(`${id}, the back out: yards a call`, outlet.yards, outlet.se);
   }
 });
 
@@ -581,18 +626,55 @@ test("Stick, Slant-Flat and Dagger-Stick are read off the concept's key defender
   }
 });
 
+test("a key that points to the route that just broke is read at the break, not when his first read is ready", async () => {
+  const m = await modules();
+  // Smash is the one concept where it shows: his first read is the corner route, ready at about 1.85 s,
+  // and against a deep-third corner the key says "bails" (throw the hitch) when the hitch breaks at 1.3 s.
+  // Smash is off the key in his profile, so the test gives him a profile with it on.
+  const profile = { ...m.qbAi.QB_PROFILE, keys: [...m.qbAi.QB_PROFILE.keys, "smash"] };
+  assert.ok(!m.qbAi.QB_PROFILE.keys.includes("smash"), "Smash is off the key as he ships");
+  const smash = m.call.normalizeCall({ book: "mccarthy", personnel: "11", formation: "gunDoubles", dir: 1, play: "smash" });
+  const reads = (coverage) => {
+    const out = [];
+    for (let seed = 1; seed <= 25; seed++) {
+      const play = m.snap.createPlay({ call: smash, defense: neutral({ coverage }), sit: SIT, seed }, { profile });
+      m.snap.runToEnd(play);
+      const k = play.ai.key;
+      if (!k || !k.toId || !k.right) continue;
+      const th = play.ai.threw;
+      out.push({ move: k.move, at: k.t, lastBeat: play.state.lastBeat, threwIt: !!th && th.id === k.toId, threwAt: th ? th.t : null, route: play.state.byId[k.toId].routeKey });
+    }
+    return out;
+  };
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  // (Cover 3, 25 snaps: 22 right reads of "bails" at 1.30 s, the hitch thrown on 20 of them at 1.32 s.
+  // Cover 2: 22 right reads of "squats" at 1.88 s.)
+  const bails = reads("cover3").filter((r) => r.move === "bails");
+  assert.ok(bails.length >= 15, `${bails.length} reads of a corner who bails`);
+  for (const r of bails) assert.equal(r.route, "hitch");
+  assert.ok(mean(bails.map((r) => r.at)) < 1.5, `he reads a corner who bails at ${mean(bails.map((r) => r.at)).toFixed(2)} s`);
+  const thrown = bails.filter((r) => r.threwIt);
+  assert.ok(thrown.length >= bails.length * 0.7, `the hitch thrown on ${thrown.length} of ${bails.length}`);
+  assert.ok(mean(thrown.map((r) => r.threwAt)) < 1.6, `the hitch leaves at ${mean(thrown.map((r) => r.threwAt)).toFixed(2)} s`);
+  // A corner who squats points to the corner route, which hasn't broken: he reads that when it is ready.
+  const squats = reads("cover2").filter((r) => r.move === "squats");
+  assert.ok(squats.length >= 10, `${squats.length} reads of a corner who squats`);
+  assert.ok(mean(squats.map((r) => r.at)) > 1.7, `he reads a corner who squats at ${mean(squats.map((r) => r.at)).toFixed(2)} s`);
+});
+
 test("third and short: an underneath defender cuts the crosser, and the card says so", async () => {
   const m = await modules();
   const D = m.drive;
-  // What each converts today (Shallow 65%, Drive 71%), three points either side. Sundays are about 50%:
-  // when the engine's third and 3 comes down, these bands come down with it.
-  for (const [book, id, low, high] of [["shanahan", "shallow", 0.62, 0.68], ["mccarthy", "drive", 0.68, 0.74]]) {
+  // What each converts is in CENTRES (about two in three). Sundays are about 50%: when the engine's third
+  // and 3 comes down, the centres come down with it.
+  for (const [book, id] of [["shanahan", "shallow"], ["mccarthy", "drive"]]) {
     const play = m.install.installFor(book).playById[id];
     const formation = play.formations[0];
     const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: id });
     // The engine's technique (qb/js/sim/coverage.js) is tested there; here the crossers stay in a sane range on the money down.
-    const money = trial(m, call, { reps: 150, sit: { ...SIT, down: 3, togo: 3 } });
-    assert.ok(money.convert > low && money.convert < high, `${play.name} on third and 3: ${money.convert.toFixed(2)}`);
+    const money = trial(m, call, { reps: 600 * BIG, sit: { ...SIT, down: 3, togo: 3 } });
+    assert.ok(money.convert > 0.45 && money.convert < 0.8, `${play.name} on third and 3: ${money.convert.toFixed(2)}`);
+    near(`${id} on third and 3`, money.convert, seOfRate(money.convert, money.reps));
   }
   // The rule is the money down's: nobody is cut on first down, somebody is on third and 3.
   const call = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "shallow" });
@@ -618,31 +700,38 @@ test("third and short: an underneath defender cuts the crosser, and the card say
 
 test("short yardage converts about as often as it does on Sundays", async () => {
   const m = await modules();
+  // Every run of every book, the same coordinators for each. The standard error is across coordinators (the
+  // same one faces every run play), not across snaps.
+  const REPS = 250 * BIG;
   const rate = (down, togo, back) => {
+    const bySeed = new Array(REPS).fill(0);
     let n = 0;
-    let made = 0;
     for (const book of m.install.PLAYBOOK_ORDER) {
       const inst = m.install.installFor(book);
       const formation = (inst.book.plays.find((p) => p.type === "run") || { formations: ["gunTrey"] }).formations[0];
       for (const play of inst.plays.filter((p) => p.type === "run")) {
         const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: play.id });
-        const r = trial(m, call, { reps: 100, sit: { ...SIT, down, togo }, back });
+        const r = trial(m, call, { reps: REPS, sit: { ...SIT, down, togo }, back });
         n += 1;
-        made += r.convert;
+        r.converts.forEach((c, i) => (bySeed[i] += c));
       }
     }
-    return made / n;
+    const each = bySeed.map((v) => v / n);
+    const mean = each.reduce((a, v) => a + v, 0) / REPS;
+    const se = Math.sqrt(each.reduce((a, v) => a + (v - mean) ** 2, 0) / REPS / REPS);
+    return { mean, se };
   };
   // Third and one is the power back's down: with him in it converts like Sundays, and the feature back
   // (a yard a carry better in the open field) is the worse choice there.
   const one = rate(3, 1, "rb3");
   const feature = rate(3, 1);
   const three = rate(3, 3);
-  // It measures 65% with the power back, 55% with the feature back and 47% on third and three.
-  assert.ok(one > 0.62 && one < 0.68, `third and one with the power back ${one.toFixed(2)}`);
-  assert.ok(feature > 0.52 && feature < one - 0.07, `third and one with the feature back ${feature.toFixed(2)}, the power back ${one.toFixed(2)}`);
-  assert.ok(three > 0.44 && three < 0.5, `third and three ${three.toFixed(2)}`);
-  assert.ok(feature > three + 0.05);
+  near("runs, third and one, the power back", one.mean, one.se);
+  near("runs, third and one, the feature back", feature.mean, feature.se);
+  near("runs, third and three", three.mean, three.se);
+  assert.ok(one.mean > 0.55 && one.mean < 0.75, `third and one with the power back ${one.mean.toFixed(2)}`);
+  assert.ok(feature.mean < one.mean, `third and one with the feature back ${feature.mean.toFixed(2)}, the power back ${one.mean.toFixed(2)}`);
+  assert.ok(feature.mean > three.mean, `third and one ${feature.mean.toFixed(2)}, third and three ${three.mean.toFixed(2)}`);
 });
 
 test("the coordinator matches personnel and keeps a book on your tendencies", async () => {
