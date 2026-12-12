@@ -6,6 +6,10 @@ import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createGame, addDailySnap, snapSetup } from "../qb/js/sim/game.js";
 import { DT, createSnap } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
+import { command, step } from "../qb/js/sim/engine.js";
+import { watchKey } from "../qb/js/sim/concept-keys.js";
+import { CONCEPTS } from "../qb/js/sim/offense.js";
+import { keyLine } from "../qb/js/app/key-line.js";
 
 async function wholeDaily(knobs, options) {
   const g = createGame("daily", knobs, options);
@@ -149,6 +153,61 @@ test("snap flow: a cached Daily starts without building, and the teach tape repl
   for (let i = 1; i < shown.length; i++) assert.ok(shown[i].t >= shown[i - 1].t - 1e-9, "tape time runs forward");
   assert.ok(Math.abs(shown.at(-1).t - app.frames.length * DT) < 0.1, "and ends at the last recorded step");
   assert.ok(Math.abs(s.qb.x - final.x) < 1e-3 && Math.abs(s.qb.y - final.y) < 1e-3, "the field is left on the final frame");
+});
+
+test("the card's key line: on a concept with a key it names the key defender and what he did, after the play and never before the snap", async () => {
+  const play = (concept, formation, coverage, at) => {
+    const s = createSnap({ seed: 7, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: concept, coverage, auto: true });
+    assert.equal(keyLine(s), null, "nothing at the line");
+    watchKey(s);
+    assert.equal(keyLine(s), null, "nor while he is under center");
+    command(s, { type: "snap" });
+    let thrown = false;
+    for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
+      watchKey(s);
+      if (!thrown && s.phase === "live" && s.t >= at) thrown = command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
+      step(s);
+    }
+    return keyLine(s);
+  };
+  assert.match(play("stick", "gunTrips", "cover3", 2.2), /^The key was the flat defender \(the nickel, No\. \d+\)\. He (sat on the stick|widened with the arrow)\.$/);
+  assert.match(play("stick", "gunTrips", "cover2", 2.2), /^The key was the flat defender \(the corner, No\. \d+\)\. He (sat on the stick|widened with the arrow)\.$/);
+  assert.match(play("smash", "gunDoubles", "cover2", 2.2), /^The key was the corner \(No\. \d+\)\. He squatted on the hitch\.$/);
+  assert.match(play("smash", "gunDoubles", "cover3", 2.2), /^The key was the corner \(No\. \d+\)\. He bailed with the corner route\.$/);
+  assert.match(play("yankee", "iPro", "cover3", 2.6), /^The key was the post safety \(No\. \d+\)\. He (stayed on the post|jumped the [a-z ]+)\.$/);
+  // Out before the route that starts the read has broken: no move of his to name.
+  assert.match(play("stick", "gunTrips", "cover3", 0.5), /^The key was the flat defender \(the nickel, No\. \d+\)\. The ball was gone before the stick broke/);
+  // No key on the snap (man coverage has no flat defender), or none on the concept.
+  assert.equal(play("stick", "gunTrips", "cover1", 2.2), null);
+  assert.ok(!CONCEPTS.mesh.keyRead);
+  assert.equal(play("mesh", "gunDoubles", "cover3", 2.2), null);
+  // Every move a concept's read names has its word for the card.
+  const src = readFileSync(new URL("../qb/js/app/key-line.js", import.meta.url), "utf8");
+  for (const [k, c] of Object.entries(CONCEPTS)) for (const mv of (c.keyRead ? c.keyRead.moves : [])) assert.ok(src.includes(`${/ /.test(mv.name) ? `"${mv.name}"` : mv.name}: "`), `${k}: no word for "${mv.name}"`);
+});
+
+test("snap flow: the flow watches the key as the snap plays and the recorded snap carries the card's line", async () => {
+  const h = harness({ playbook: "mcvay" });
+  const { app, flow } = h;
+  await flow.newGame();
+  const now = { t: 0 };
+  let snaps = 0;
+  for (let guard = 0; guard < 12 && !app.game.over; guard++) {
+    const s = playSnap(h, now);
+    if (s.result.kind === "delay") {
+      await new Promise((r) => setTimeout(r, 1300));
+      continue;
+    }
+    snaps++;
+    // Watched every step: the record is there (null on a snap with no key) once the ball has been live.
+    assert.notEqual(s.keyMoves, undefined, `${s.concept}: the flow watched the key`);
+    assert.ok("keyLine" in app.lastEntry, "every recorded snap has the field");
+    assert.equal(app.lastEntry.keyLine, keyLine(s));
+    if (CONCEPTS[s.concept].keyRead && s.keyMoves) assert.match(app.lastEntry.keyLine, /^The key was /);
+    else assert.equal(app.lastEntry.keyLine, null);
+    if (!app.game.over) flow.nextSnap();
+  }
+  assert.equal(snaps, 5);
 });
 
 test("snap flow: the snap press skips the call in the huddle and huts at the line", async () => {

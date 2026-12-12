@@ -194,7 +194,15 @@ export function resultCard(app, entry) {
     h("p", { class: "sub", text: g.notes[0] || "" }),
     g.timeToThrow ? h("p", { class: "sub" }, "Time to throw (snap to release) ", h("b", { text: `${g.timeToThrow.toFixed(2)} s`, style: { color: g.timeToThrow < 2.5 ? "var(--good)" : g.timeToThrow < 3 ? "var(--warn)" : "var(--bad)" } })) : null,
     g.notes.length > 1 ? h("ul", { class: "notes" }, g.notes.slice(1, 5).map((n) => h("li", { text: n }))) : null,
-    h("div", { class: "callout" }, h("b", { text: `${g.coverage}. ` }), g.disguised ? `They showed ${shellLabel(g.shown).toLowerCase()} and rotated. ` : "", g.coverageBlurb),
+    h(
+      "div",
+      { class: "callout" },
+      h("b", { text: `${g.coverage}. ` }),
+      g.disguised ? `They showed ${shellLabel(g.shown).toLowerCase()} and rotated. ` : "",
+      g.coverageBlurb,
+      // The play's key defender and what he did (app/key-line.js): after the play only.
+      entry.keyLine ? h("p", { class: "sub", style: { margin: "8px 0 0" }, text: entry.keyLine }) : null
+    ),
     best,
     g.everyThrow ? h("details", { class: "fold" }, h("summary", { text: "Every throw: the odds for each receiver" }), everyThrowTable(g, state)) : null,
     ti && ti.readSnapshot ? h("details", { class: "fold" }, h("summary", { text: "Film room: how open each man was at release" }), filmRoom(ti)) : null
