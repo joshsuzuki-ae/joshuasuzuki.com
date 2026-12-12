@@ -406,12 +406,13 @@ function deepMine(state, d, z) {
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
   if (!late && middle && !seamCarried(state)) {
     if (d.ai.expand < MOF_EYES_SHARE) {
-      // He commits once, to the route under him the quarterback is looking at
-      // as his drop or fake ends, and drives on it (deepOver): at the post's
-      // beat he has left or he hasn't.
-      // (On a deep route under the eyes he goes with them in his zone.)
-      const eyed = state.qbEyes && state.byId[state.qbEyes.id];
-      if (!d.ai.jumped && state.phase === "live" && state.t >= Math.max(MOF_COMMIT, state.drop.fake || 0) && eyed && eyed.route && !DEEP_ROUTES.has(eyed.routeKey)) d.ai.jumped = eyed;
+      // He jumps a route breaking in or crossing at depth in front of him
+      // (JUMPS) once the quarterback's eyes have been on it a beat, from the
+      // end of his drop or fake up to a hitch before the last beat, and
+      // drives on it (deepOver): at the post's beat he has left or he
+      // hasn't. Eyes down the middle hold him there; anything short, or a
+      // deep route under the eyes, he plays in his zone.
+      if (!d.ai.jumped && state.phase === "live" && biteOn(state, d)) d.ai.jumped = state.byId[state.qbEyes.id];
       return d.ai.jumped || null;
     }
     // Otherwise he is on top of the deepest route coming into the middle
@@ -437,9 +438,36 @@ function deepMine(state, d, z) {
     // Only a route breaking inside (a post), not one that starts there and
     // breaks out (a corner route from the slot).
     const pr = project(mine, 1);
-    if (pr.x > mid.x0 && pr.x < mid.x1 && Math.abs(pr.x - state.ballX) < Math.abs(mine.x - state.ballX) - 1) return null;
+    if (pr.x > mid.x0 && pr.x < mid.x1 && Math.abs(pr.x - state.ballX) < Math.abs(mine.x - state.ballX) - 1) {
+      // He hands it inside but doesn't let it go: he trails it from outside
+      // and over the top (deepOver), close enough to tackle the catch and
+      // contest a ball that hangs.
+      d.ai.handedOff = mine;
+      return mine;
+    }
   }
+  if (d.ai.handedOff && d.ai.handedOff !== mine) d.ai.handedOff = null;
   return mine;
+}
+
+// The routes a single-high safety jumps (breaking in or crossing at depth in
+// front of him), and when.
+const JUMPS = new Set(["dig", "daggerDig", "deepCross"]);
+const MOF_BEAT = 0.4;
+const MIDDLE_LOOK = 0.17;
+function biteOn(state, d) {
+  const eyes = state.qbEyes;
+  const r = eyes && eyes.id && state.byId[eyes.id];
+  if (!r || !r.route || !JUMPS.has(r.routeKey)) return false;
+  const qb = state.qb;
+  // A look at a spot straight down the field (eyes on nobody) holds him.
+  const look = Math.atan2(eyes.y - qb.y, eyes.x - qb.x) - Math.PI / 2;
+  if (!eyes.follow && Math.abs(Math.atan2(Math.sin(look), Math.cos(look))) < MIDDLE_LOOK) return false;
+  const t = state.t;
+  if (t < Math.max(MOF_COMMIT, state.drop.fake || 0) || t > state.lastBeat - (state.drop.beat || 0.45)) return false;
+  // (Eyes kept from before the snap have been there since it.)
+  if ((eyes.since > t ? t : t - eyes.since) < MOF_BEAT) return false;
+  return r.y < d.y;
 }
 
 function helpCover(state, d, dt, z) {
@@ -460,12 +488,16 @@ function helpCover(state, d, dt, z) {
 const IN_BREAKERS = new Set(["dig", "daggerDig", "deepCross", "post", "glance", "slant", "meshHigh", "shallow", "angle"]);
 const UNDER_AREA = 15;
 function inBreakerOver(state, d) {
+  // A crosser at depth (an over, a dig) before a post, which the deep men are
+  // over: he sinks under the over.
   let best = null;
+  let cross = null;
   for (const r of routesOut(state)) {
     if (!IN_BREAKERS.has(r.routeKey) || Math.abs(r.x - d.x) > UNDER_AREA || r.y - state.los > HELP_UNDER_MAX) continue;
     if (!best || r.y > best.y) best = r;
+    if (JUMPS.has(r.routeKey) && (!cross || r.y > cross.y)) cross = r;
   }
-  return best;
+  return cross || best;
 }
 
 // A deep man over his route: on top of where it's going, hips turned to run
@@ -473,6 +505,9 @@ function inBreakerOver(state, d) {
 // A single-high middle safety is the last man: he keeps MIDDLE_CUSHION over
 // the deepest route in his third and turns to run sooner.
 const MIDDLE_CUSHION = 5;
+// A corner trailing a post he handed inside: this far outside it and over it.
+const TRAIL_OUTSIDE = 2.5;
+const TRAIL_OVER = 1;
 const DEEP_ROUTES = new Set(["go", "fade", "seam", "bendSeam", "post", "wheel", "corner", "glance"]);
 const MIDDLE_TURN = 7;
 function deepOver(state, d, dt, z, r) {
@@ -481,6 +516,12 @@ function deepOver(state, d, dt, z, r) {
   const pr = project(r, 0.8);
   const land = state.los + z.ld;
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
+  if (d.ai.handedOff === r && !longDown(state)) {
+    const side = d.x < state.ballX ? -1 : 1;
+    d.faceTarget = r.y > d.y - 4 ? null : { x: qb.x, y: qb.y };
+    steer(d, pr.x + side * TRAIL_OUTSIDE, Math.max(land - 2, pr.y + TRAIL_OVER), dt, { arrive: false });
+    return;
+  }
   if (d.ai.jumped === r) {
     // Jumping the route under him the eyes took him to: on it, not over it.
     d.faceTarget = { x: qb.x, y: qb.y };
@@ -591,13 +632,18 @@ function sinkUnder(state, d, dt, r) {
 // Under an in-breaker: in the throwing lane, a few yards in front of where
 // he's breaking to, eyes on the quarterback.
 const UNDER_LANE = 2.5;
+const UNDER_DEEP = 12;
+const UNDER_LANE_DEEP = 1.5;
 const UNDER_LEAD = 0.9; // about a ball's flight: where he's breaking to, not where he is
 function sitUnder(state, d, dt, r) {
   const qb = state.qb;
   const pr = project(r, UNDER_LEAD);
   const l = Math.hypot(qb.x - pr.x, qb.y - pr.y) || 1;
-  const tx = pr.x + ((qb.x - pr.x) / l) * UNDER_LANE;
-  const ty = Math.max(state.los + 3, Math.min(pr.y + ((qb.y - pr.y) / l) * UNDER_LANE, state.los + HELP_UNDER_MAX));
+  // Under a deep one he sits close enough to get a hand on a ball dropped
+  // in over him.
+  const lane = pr.y - state.los > UNDER_DEEP ? UNDER_LANE_DEEP : UNDER_LANE;
+  const tx = pr.x + ((qb.x - pr.x) / l) * lane;
+  const ty = Math.max(state.los + 3, Math.min(pr.y + ((qb.y - pr.y) / l) * lane, state.los + HELP_UNDER_MAX));
   eyesOrRun(state, d, tx, ty);
   steer(d, tx, ty, dt, { speedFrac: 0.9, brakeScale: 0.6 });
 }

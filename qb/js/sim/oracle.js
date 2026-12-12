@@ -234,14 +234,14 @@ export function analyzeSnap(setup, opts = {}) {
     // On a drop with no hitches the last beat is the set: one hitch past it
     // is still a beat.
     const lastBeat = Math.max(scan.lastBeat, scan.beats[0] + (scan.drop.beat || HITCH));
-    const last = flip ? Infinity : Math.max(lastBeat, screen && curve.length ? curve[0].t : 0) + setup.knobs.rhythmWidth;
+    const last = flip ? Infinity : Math.max(lastBeat, screen && curve.length ? curve[0].t : 0) + scan.knobs.rhythmWidth; // (the book's window)
     for (const c of curve) {
       if (c.t > sackT - 0.25 || c.t >= before || c.t > last) break;
       if (flip && (c.t < flip - 0.02 || c.t > flip + 0.3)) continue;
       // Favor on-rhythm releases: open late is worth less than open on time.
       // The answer has to be throwable on rhythm: past the last hitch's
       // window it costs a lot, and landing on a beat earns a little.
-      const w = setup.knobs.rhythmWidth;
+      const w = scan.knobs.rhythmWidth;
       const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
       const score = c.open + (onBeat ? 0.08 : 0);
       if (!best || score > best.score + 0.02) best = { ...c, score };

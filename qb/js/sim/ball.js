@@ -188,6 +188,7 @@ export function inFlightContest(state, rng) {
 const DEEP_CONTEST_FROM = 12;
 const DEEP_CONTEST_OVER = 10;
 const DEEP_INT_CUT = 0.4;
+const UNDER_INT = 1.6;
 const DEEP_PBU_ADD = 0.15;
 
 // Resolve the catch point. Returns { kind: complete|incomplete|int|pbu, ... }.
@@ -227,7 +228,9 @@ export function resolveCatch(state, rng) {
   // A ball that comes down deep is far more often broken up than caught by
   // the man who got there: he's running with the receiver, not set under it.
   const deep = clamp((P.y - state.los - DEEP_CONTEST_FROM) / DEEP_CONTEST_OVER, 0, 1);
-  const intShare = 1 - DEEP_INT_CUT * deep;
+  // Underneath, a defender on the ball is set under it and takes it about
+  // more often (UNDER_INT); deep, he's running with the man.
+  const intShare = (1 - DEEP_INT_CUT * deep) * (1 + (UNDER_INT - 1) * (1 - deep));
   // The defender gets there first.
   if (def && dd < 1.25 && (dd + 0.3 < dr || dr > 1.7)) {
     const ballAngle = Math.atan2(b.from.y - def.y, b.from.x - def.x);
