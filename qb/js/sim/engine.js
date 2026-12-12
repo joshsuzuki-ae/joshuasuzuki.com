@@ -800,6 +800,33 @@ function setEyes(state, cmd) {
 
 // ---------------------------------------------------------------- the snap
 
+// How far the defense has drifted from its shown look to its real one with
+// `clock` left: disguised defenders start leaking their real spots with 20
+// seconds left and are fully there by 4.
+function tellAt(state, clock) {
+  const clockTell = clamp((20 - clock) / 16, 0, 1);
+  const flinch = state.revealUntil && state.t < state.revealUntil ? 0.85 : 0;
+  return clamp(Math.max(clockTell * state.knobs.tellAmount, state.revealed || 0, flinch), 0, 1);
+}
+// Where the tell puts him.
+function tellSpot(state, d, tell) {
+  const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+  let k = tell;
+  if (blitzer) k = Math.min(1, tell * 1.25);
+  if (COVERAGES[state.coverageKey].fake && !blitzer && d.y - state.los < 3) k = 0; // a sim pressure keeps showing six
+  return { x: lerp(d.show.x, d.truePre.x, k), y: lerp(d.show.y, d.truePre.y, k) };
+}
+// The tell moves on a lattice: a defender at the line holds his spot between
+// ticks of SNAP_TICK on the play clock and takes his next spot at each one
+// (the tell's drift, or the end of a realignment to a shift). At whatever
+// moment the ball is snapped he is standing on one of a few states, each of
+// which the answer key plays (oracle.js tellMoments), so no moment between
+// them plays differently. (The pictures draw the step.)
+const SNAP_TICK = 0.5;
+// The longest step he takes in a tick (yards: a walk).
+const TELL_STEP_MAX = 1.2;
+const tickOf = (clock) => Math.ceil(clock / SNAP_TICK - 1e-9);
+
 function snap(state) {
   state.phase = "live";
   state.snapClock = state.playClock;
@@ -1690,27 +1717,32 @@ function presnapStep(state, dt) {
   }
   // Tells: as the clock runs down, defenders drift from the look they show to
   // where they really need to be. Hard counts make them flinch early.
-  const call = COVERAGES[state.coverageKey];
-  // Disguised defenders start leaking their real spots with 20 seconds left
-  // and are fully there by 4.
-  const clockTell = clamp((20 - state.playClock) / 16, 0, 1);
-  const flinch = state.revealUntil && state.t < state.revealUntil ? 0.85 : 0;
-  const tell = clamp(Math.max(clockTell * state.knobs.tellAmount, state.revealed || 0, flinch), 0, 1);
+  const tick = tickOf(state.playClock);
+  const stepNow = state.atLine && state.tellTick !== tick;
+  if (stepNow) state.tellTick = tick;
+  const tell = tellAt(state, tick * SNAP_TICK);
   state.tell = tell;
   // The defense waits at its alignment until the offense sets at the line,
   // so the line plays the same however long the huddle took.
   for (const d of state.atLine ? state.defense : []) {
-    if (state.motion && !state.motion.done && d.id === state.motion.followerId) continue;
-    const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
-    let k = tell;
-    if (blitzer) k = Math.min(1, tell * 1.25);
-    if (call.fake && !blitzer && d.y - state.los < 3) k = 0; // a sim pressure keeps showing six
-    const tx = lerp(d.show.x, d.truePre.x, k);
-    const ty = lerp(d.show.y, d.truePre.y, k);
-    // (No sway: where a man stands at the snap mustn't depend on the moment
-    // beyond the tell, or a snap a tenth of a second apart plays differently.)
-    steer(d, tx, ty, dt, { speedFrac: 0.35 });
-    integrate(d, dt);
+    if (state.motion && !state.motion.done && d.id === state.motion.followerId) {
+      const { x: tx, y: ty } = tellSpot(state, d, tell);
+      steer(d, tx, ty, dt, { speedFrac: 0.35 });
+      integrate(d, dt);
+      continue;
+    }
+    // (No sway, and no drifting between ticks: where a man stands at the
+    // snap mustn't depend on the moment beyond the tick.)
+    if (stepNow) {
+      // A step at a walk: a long way (a realignment) takes several ticks.
+      const at = tellSpot(state, d, tell);
+      const far = Math.hypot(at.x - d.x, at.y - d.y);
+      const f = far > TELL_STEP_MAX ? TELL_STEP_MAX / far : 1;
+      d.x += (at.x - d.x) * f;
+      d.y += (at.y - d.y) * f;
+    }
+    d.vx = 0;
+    d.vy = 0;
   }
   updateMotion(state, dt);
   for (const p of state.offense) {

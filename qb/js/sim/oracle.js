@@ -86,15 +86,17 @@ function protectionMoments(setup) {
 
 // A defender who shows one spot and drifts to another before the snap (the
 // tell: a disguise or a walk-up, 20 to 4 seconds left) can win a race from
-// one point of the drift and not the next: the rush is timed every
+// one point of the drift and not the next: the rush is timed in every
 // TELL_STEP of the clock while anyone drifts. Nothing else moves before the
 // snap.
+// (engine.js settleTell: the snap takes a drifting man to his spot at the
+// last half-second tick, so one snap inside each tick plays them all.)
 const TELL_STEP = 0.5;
 const TELL_MOVES = 0.3;
 function tellMoments(scan) {
   if (!scan.defense.some((d) => d.show && d.truePre && Math.hypot(d.show.x - d.truePre.x, d.show.y - d.truePre.y) > TELL_MOVES)) return [];
   const out = [];
-  for (let c = AT_LINE_CLOCK - TELL_STEP; c >= 4; c -= TELL_STEP) out.push(c);
+  for (let c = AT_LINE_CLOCK - TELL_STEP / 2; c >= 4 - TELL_STEP; c -= TELL_STEP) out.push(c);
   return out;
 }
 

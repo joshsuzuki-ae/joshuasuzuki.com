@@ -296,6 +296,37 @@ function drawBackground(ctx, cam, state, view, theme, A, detail, now, W, H) {
   ctx.drawImage(c, 0, 0, W, H);
 }
 
+const SWAY = 0.12;
+const SWAY_EASE = 0.3;
+// Before the snap the simulation moves a defender in steps, one each half
+// second of the clock (engine.js, the tell's lattice): he is drawn walking
+// each step, over STEP_DRAWN seconds, and finishes the one he is on after
+// the snap.
+const STEP_DRAWN = 0.45;
+// One drawn stand-in per defender for good (what's kept per figure is kept
+// on it), with where he is drawn.
+const standIns = new WeakMap();
+function swayed(state, d, now) {
+  let q = standIns.get(d);
+  if (!q) standIns.set(d, (q = Object.assign(Object.create(d), { simX: d.x, simY: d.y, offX: 0, offY: 0, offT: -1 })));
+  const ok = Number.isFinite(now);
+  const left = (t) => (ok && q.offT >= 0 ? Math.max(0, 1 - (t - q.offT) / STEP_DRAWN) : 0);
+  if (state.phase === "presnap" && ok && Math.hypot(d.x - q.simX, d.y - q.simY) > 0.02) {
+    // A step: he is drawn from where he was drawn.
+    const k = left(now);
+    q.offX = q.offX * k + q.simX - d.x;
+    q.offY = q.offY * k + q.simY - d.y;
+    q.offT = now;
+  }
+  q.simX = d.x;
+  q.simY = d.y;
+  const k = left(now);
+  const sway = state.phase === "presnap" ? (state.atLine ? 1 : 0) : state.phase === "live" ? Math.max(0, 1 - state.t / SWAY_EASE) : 0;
+  q.x = d.x + q.offX * k + (sway && ok ? Math.sin(now * 1.7 + d.id.length) * SWAY * sway : 0);
+  q.y = d.y + q.offY * k;
+  return q;
+}
+
 export function render(ctx, cam, state, view, W, H, now) {
   updateBasis(cam, W, H);
   const theme = view.theme || DEFAULT_THEME;
@@ -373,8 +404,10 @@ export function render(ctx, cam, state, view, W, H, now) {
   }
 
 
-  // Players and ball, far to near.
-  const bodies = [...state.defense, ...state.offense];
+  // Players and ball, far to near. The defense at the line sways a little
+  // (drawn only: the simulation has them stand on their spots), easing out
+  // at the snap.
+  const bodies = [...state.defense.map((d) => swayed(state, d, now)), ...state.offense];
   drawShadows(ctx, cam, vis ? bodies.filter((p) => p.side !== "D" || seen(vis.v, p.x, p.y) >= 0.2) : bodies, shadowsFor(theme), view.figScale);
   const all = bodies.map((p) => ({ p, d: P(cam, p.x, p.y) }));
   all.sort((a, b) => (b.d ? b.d.depth : 0) - (a.d ? a.d.depth : 0));
