@@ -151,6 +151,11 @@ body.fp {
   bottom: 122px;
 }
 
+/* Clear of the line under it ("Teach tape: half speed."). */
+.fp .tape-caption {
+  bottom: 56px;
+}
+
 /* ------------------------------------------------------------ bottom */
 .fp-bottom {
   position: absolute;
