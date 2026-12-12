@@ -18,6 +18,9 @@ import { helmetShell, helmetMask, helmetStripe, SKIN, basis } from "./bodies.js"
 // player's shadow. The scene's shadow cameras see this layer; the picture's
 // camera doesn't.
 export const SHADOW_LAYER = 1;
+// What the head bone of the player the camera sits in is scaled by: small
+// enough that nothing of it is seen, and not zero, so its normals stay real.
+const NO_HEAD = 0.001;
 
 export async function loadModel(url) {
   const t0 = performance.now();
@@ -303,6 +306,18 @@ export function createSkinned(opts) {
   const shell = inst(helmetShell(), opts.materials.helmet);
   const mask = inst(helmetMask(), opts.materials.mask);
   const stripe = inst(helmetStripe(), opts.materials.stripe || opts.materials.helmet);
+  // Seen only by the lights: the helmet of the player the camera sits in,
+  // who is drawn without his head.
+  let headShadow = null;
+  if (opts.shadows) {
+    headShadow = new THREE.Mesh(helmetShell(), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    headShadow.layers.set(SHADOW_LAYER);
+    headShadow.castShadow = true;
+    headShadow.visible = false;
+    headShadow.frustumCulled = false;
+    headShadow.matrixAutoUpdate = false;
+    group.add(headShadow);
+  }
 
   const pool = [];
   function player(n) {
@@ -426,6 +441,7 @@ export function createSkinned(opts) {
     info.clear();
     drawn.near = 0;
     drawn.far = 0;
+    if (headShadow) headShadow.visible = false;
     list.forEach((it, n) => {
       const p = it.p;
       const b = it.build || (it.build = buildOf(p));
@@ -560,13 +576,21 @@ export function createSkinned(opts) {
       const pp = parent[iPelvis];
       pl.bones[iPelvis].position.copy(pw[iPelvis]).sub(pw[pp]).applyQuaternion(qa.copy(qw[pp]).invert());
 
-      // Helmet, on his own head.
+      // Helmet, on his own head. The player the camera sits in has neither:
+      // his head is drawn down to nothing at the top of his neck, on both
+      // bodies, and a stand-in throws his helmet's shadow.
       const hr = helmetR * k;
       const hc = t1.copy(headLocal).applyQuaternion(qw[iHead]).add(pw[iHead]).multiplyScalar(k);
       const hs = it.headless ? 0 : hr;
       const rt = [headR.x, headR.y, headR.z];
       const u2 = [up.x, up.y, up.z];
       const f3 = [fw.x, fw.y, fw.z];
+      pl.bones[iHead].scale.setScalar(it.headless ? NO_HEAD : 1);
+      if (it.headless && headShadow) {
+        basis(headShadow.matrix, rt, u2, f3, hr, hr, hr, hc.x, hc.y, hc.z);
+        headShadow.matrixWorldNeedsUpdate = true;
+        headShadow.visible = true;
+      }
       basis(M, rt, u2, f3, hs, hs, hs, hc.x, hc.y, hc.z);
       shell.setMatrixAt(n, M);
       shell.setColorAt(n, tmpC.set(it.uni.helmet));

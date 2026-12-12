@@ -704,6 +704,9 @@ function target(p, ctx, r, now) {
       const [tf, tr] = toBody(p, to.x, to.y, face);
       o.twist = clamp(Math.atan2(tr, Math.max(0.2, tf)) * 0.4, -0.5, 0.5);
       reachFor(o, Math.max(0.2, tf), tr, 1.04, 0.3, 0.05);
+      // (From his own helmet it comes up to where he carries it in the
+      // pocket, so he sees the ball before he pushes it.)
+      if (ctx.eyes === p.id) reachFor(o, Math.max(0.2, tf), tr, 1.42, 0.5, 0.07);
     } else {
       o.twist = clamp(Math.atan2(br, Math.max(0.2, bf)) * 0.55, -0.7, 0.7);
       reachFor(o, bf, br, 1.06, 0.6, 0.05);
@@ -726,6 +729,11 @@ function target(p, ctx, r, now) {
     o.twist = clamp(Math.atan2(tr, Math.max(0.2, tf)) * 0.5, -0.6, 0.6);
     o.feet = [[0.2, -0.17, A], [-0.14, 0.18, A]];
     reachFor(o, tf, tr, 1.06 + 0.16 * k - 0.1 * f, 0.34 + 0.34 * k - 0.2 * f, 0.07);
+    // Seen from his own helmet a push from the belt stays under the bottom
+    // of the picture. For the man the camera sits in it comes up through
+    // his chest and finishes out in front of him, so he sees both forearms
+    // go after the ball.
+    if (ctx.eyes === p.id) reachFor(o, tf, tr, 1.34 + 0.34 * k - 0.12 * f, 0.42 + 0.4 * k - 0.2 * f, 0.07);
     o.headYaw = clamp(Math.atan2(tr, Math.max(0.15, tf)), -1.1, 1.1) * (1 - f);
     o.rate = 40;
     o.limbRate = 50;

@@ -20,11 +20,11 @@ const bytes = (file) => {
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 async function load() {
-  const [skinned, captured, rig, motion, engine, knobs, three, scene, policy, simplify] = await Promise.all([
-    ...["gameday/skinned.js", "gameday/captured.js", "gameday/rig.js", "gameday/motion.js", "sim/engine.js", "sim/knobs.js", "gameday/vendor/three.module.min.js", "gameday/scene.js", "gameday/policy.js"].map(js),
+  const [skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify] = await Promise.all([
+    ...["gameday/skinned.js", "gameday/captured.js", "gameday/rig.js", "gameday/motion.js", "sim/engine.js", "sim/knobs.js", "gameday/vendor/three.module.min.js", "gameday/scene.js", "gameday/policy.js", "gameday/world.js"].map(js),
     import(pathToFileURL(path.join(__dirname, "qb-mocap", "simplify.mjs")).href),
   ]);
-  return { skinned, captured, rig, motion, engine, knobs, three, scene, policy, simplify };
+  return { skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify };
 }
 
 const snapSetup = (m) => ({ seed: 42, knobs: m.knobs.KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" });
@@ -541,6 +541,125 @@ test("from his own helmet the quarterback carries the ball where he can see it, 
   // hand's full length.
   const flat = model.head.bones.find((b) => b.name === "middle_04_leaf_l").p.map((v, i) => v - model.head.bones.find((b) => b.name === "hand_l").p[i]);
   assert.ok(open[0] < Math.hypot(...flat) - 0.004);
+});
+
+test("the player the camera sits in is drawn without his head, and his helmet still throws its shadow", async () => {
+  const m = await load();
+  const THREE = m.three;
+  const state = m.engine.createSnap(snapSetup(m));
+  const qb = state.qb;
+  const pose = m.motion.createMotion().pose(qb, { state, snap: true, eyes: qb.id }, 0);
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: true, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
+  const iHead = model.head.bones.findIndex((b) => b.name === "Head");
+  // How far the corners of his head are from the top of his neck, on the
+  // body the picture draws and on the one the lights draw.
+  const reach = () => {
+    skinned.group.updateMatrixWorld(true);
+    const joint = new THREE.Vector3().setFromMatrixPosition(skinned.group.getObjectByName("Head").matrixWorld);
+    const v = new THREE.Vector3();
+    return skinned.group.children
+      .filter((c) => c.isSkinnedMesh && c.geometry.attributes.color)
+      .map((mesh) => {
+        mesh.skeleton.update();
+        const sj = mesh.geometry.attributes.skinIndex;
+        const sw = mesh.geometry.attributes.skinWeight;
+        let far = 0;
+        let n = 0;
+        for (let i = 0; i < sj.count; i++) {
+          if (sj.getX(i) !== iHead || sw.getX(i) < 0.99) continue;
+          far = Math.max(far, mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).distanceTo(joint));
+          n++;
+        }
+        assert.ok(n > 20, `only ${n} corners move with his head alone`);
+        return far;
+      });
+  };
+  const standIn = () => skinned.group.children.find((c) => c.isMesh && !c.isSkinnedMesh && !c.isInstancedMesh);
+  assert.ok(standIn() && !standIn().visible);
+
+  const me = skinned.update([{ p: qb, pose, uni, near: true, headless: true }], 1).get(qb.id);
+  const gone = reach();
+  assert.equal(gone.length, 2, "both of his bodies are there");
+  for (const far of gone) assert.ok(far < 0.002, `a corner of his head is drawn ${far.toFixed(4)} yd from the top of his neck`);
+  // His eyes are where his head was.
+  assert.ok(me.eye[2] > 1.6 && me.eye[2] < 2 && Math.hypot(me.eye[0] - qb.x, me.eye[1] - qb.y) < 0.5);
+  // Nothing of his helmet in the picture: its three parts have no size.
+  for (const part of skinned.group.children.filter((c) => c.isInstancedMesh)) assert.equal(Math.hypot(...part.instanceMatrix.array.slice(0, 3)), 0);
+  // The stand-in is where his helmet would be, a helmet across, and only
+  // the lights see it.
+  const sh = standIn();
+  assert.ok(sh.visible && sh.castShadow);
+  assert.equal(sh.layers.mask, 1 << m.skinned.SHADOW_LAYER);
+  sh.updateMatrixWorld(true);
+  const at = new THREE.Vector3().setFromMatrixPosition(sh.matrixWorld);
+  assert.ok(at.distanceTo(new THREE.Vector3(...me.eye)) < 0.2, `the stand-in is ${at.distanceTo(new THREE.Vector3(...me.eye)).toFixed(2)} yd from his eyes`);
+  const across = new THREE.Vector3().setFromMatrixScale(sh.matrixWorld).x;
+  assert.ok(across > 0.1 && across < 0.25, `the stand-in is scaled ${across.toFixed(3)}`);
+
+  // Drawn from outside again, the same man has his head back.
+  skinned.update([{ p: qb, pose, uni, near: true }], 1);
+  for (const far of reach()) assert.ok(far > 0.1, `his head reaches ${far.toFixed(3)} yd from the top of his neck`);
+  assert.ok(!standIn().visible);
+  for (const part of skinned.group.children.filter((c) => c.isInstancedMesh)) assert.ok(Math.hypot(...part.instanceMatrix.array.slice(0, 3)) > 0.1);
+});
+
+test("from his own helmet the shovel flip comes up where he can see it", async () => {
+  const m = await load();
+  const THREE = m.three;
+  const state = m.engine.createSnap({ ...snapSetup(m), los: 35, formation: "gunTrey", concept: "shovel", coverage: "cover1", kill: "stick", auto: true });
+  const qb = state.qb;
+  const [outside, own] = [m.motion.createMotion(), m.motion.createMotion()];
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
+  // How far below level each hand is from his eyes.
+  const below = (pose, headless) => {
+    const me = skinned.update([{ p: qb, pose, uni, near: true, headless }], 1).get(qb.id);
+    return me.hands.map((h) => Math.atan2(me.eye[2] - h[2], Math.hypot(h[0] - me.eye[0], h[1] - me.eye[1])));
+  };
+  m.engine.command(state, { type: "snap" });
+  const to = state.offense.find((p) => p.routeKey === "shovel");
+  let pressed = false;
+  const seen = { own: [], outside: [] };
+  for (let i = 0; i < 400 && state.phase !== "dead"; i++) {
+    if (!pressed && state.phase === "live" && state.t >= 0.5) {
+      m.engine.command(state, { type: "throw", id: to.id, throwType: "bullet" });
+      pressed = true;
+    }
+    m.engine.step(state);
+    const ctx = { state, huddle: false, fallers: null, deadFor: 0, replay: false, snap: i === 0 };
+    const [a, b] = [outside.pose(qb, ctx, i / 60), own.pose(qb, { ...ctx, eyes: qb.id }, i / 60)];
+    const since = state.throwInfo ? state.t - state.throwInfo.t : -1;
+    if (state.ball.state !== "air" || since < 0.08 || since > 0.3) continue;
+    assert.equal(a.kind, "flip");
+    assert.equal(b.kind, "flip");
+    seen.outside.push(Math.max(...below(a, false)));
+    seen.own.push(Math.max(...below(b, true)));
+  }
+  assert.ok(seen.own.length > 5, `only ${seen.own.length} frames of the flip`);
+  // A 66 degree lens looking a few degrees down sees 37 below level, and
+  // the bottom of that is behind his facemask. Drawn from outside, the push
+  // is down there; from his helmet both hands are well inside it.
+  const deg = (r) => ((r * 180) / Math.PI).toFixed(0);
+  assert.ok(Math.max(...seen.own) < 0.58, `from his helmet a hand is ${deg(Math.max(...seen.own))} degrees below his eyes`);
+  seen.own.forEach((own, n) => assert.ok(seen.outside[n] > own + 0.07, `frame ${n}: ${deg(own)} degrees below his eyes from his helmet, ${deg(seen.outside[n])} from outside`));
+});
+
+test("a camera in a player's eyes is carried with him over the ground", async () => {
+  const { carried } = (await load()).world;
+  // Aimed from where his eyes were; they have gone a third of a yard since.
+  const close = (got, want) => assert.ok(got && got.length === 2 && Math.hypot(got[0] - want[0], got[1] - want[1]) < 1e-9, `${got} is not ${want}`);
+  close(carried([20, 30], [20, 30, 1.8], [20.1, 29.7, 1.7]), [20.1, 29.7]);
+  // A camera a little off his eyes keeps its offset.
+  close(carried([20.05, 30], [20, 30, 1.8], [21, 31, 1.8]), [21.05, 31]);
+  // One that isn't in his eyes (a film camera, a view lifted off him) stays.
+  assert.equal(carried([20, 22], [20, 30, 1.8], [20.1, 29.7, 1.7]), null);
+  // And so does one on the first frame, before anyone has said where they are.
+  assert.equal(carried([20, 30], null, [20.1, 29.7, 1.7]), null);
 });
 
 test("the skinned player: his bones follow the joints he is given", async () => {

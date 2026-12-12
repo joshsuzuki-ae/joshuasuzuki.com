@@ -29,6 +29,23 @@ export const QUALITY = RUNGS.length;
 
 const v = new THREE.Vector3();
 
+// How near where his eyes were a camera has to be, over the ground, to count
+// as sitting in them (yards).
+const SEATED = 0.2;
+
+// A camera in a player's head is aimed from where draw() last said his eyes
+// were, which is a frame ago: at a run that is a hand's width behind him at
+// sixty frames a second and most of a yard at ten, and from there his own
+// hands, the ball or the back of his neck fill the picture. So draw() takes
+// it with him over the ground. `at` is where the camera is, `was` where his
+// eyes were when it was aimed and `now` where they are (each [x, y, ...]).
+// Returns where it goes, or null if it isn't in his eyes. Height is left to
+// the game, which may ease it.
+export function carried(at, was, now) {
+  if (!was || !now || Math.hypot(at[0] - was[0], at[1] - was[1]) > SEATED) return null;
+  return [at[0] + now[0] - was[0], at[1] + now[1] - was[1]];
+}
+
 // canvas: the canvas to draw on (the world owns its WebGL context).
 // opts: antialias (default true), small (true on small screens: a lighter
 // field texture and no benches), strict (refuse a software-only WebGL; throws
@@ -47,6 +64,8 @@ export function createWorld(canvas, opts = {}) {
     if (!disposed && lost) lost();
   });
   const view = {};
+  // Whose eyes the last frame was drawn from, and where they were.
+  let seat = null;
 
   return {
     // A perspective camera set up for this world (z up). Aim it with
@@ -94,8 +113,10 @@ export function createWorld(canvas, opts = {}) {
     //   cut      true on a frame where the picture jumps (a new play, a
     //            camera cut): poses snap instead of easing
     //   scale    players beyond true size (default 1); ballScale likewise
-    //   eyes     id of the player the camera sits in: drawn without helmet
-    //            or face, still casting a whole shadow
+    //   eyes     id of the player the camera sits in: drawn without his
+    //            head or helmet, still casting a whole shadow. A camera put
+    //            where draw() last said his eyes were is moved over the
+    //            ground to where they are in this frame (see carried)
     //   hide     Set of ids not drawn at all
     //   fallers, deadFor   who goes down at the whistle and seconds since it
     //            blew, if the game keeps those itself (default: the world
@@ -139,6 +160,14 @@ export function createWorld(canvas, opts = {}) {
         deadFor: frame.deadFor,
         lines: frame.lines,
       });
+      const me = frame.eyes === undefined ? null : out.info.get(frame.eyes);
+      const to = me && seat && seat.id === frame.eyes ? carried([camera.position.x, camera.position.y], seat.eye, me.eye) : null;
+      if (to) {
+        camera.position.x = to[0];
+        camera.position.y = to[1];
+        camera.updateMatrixWorld(true);
+      }
+      seat = me ? { id: frame.eyes, eye: me.eye } : null;
       scene.render(camera);
       return { players: out.info, ball: out.ballAt };
     },
