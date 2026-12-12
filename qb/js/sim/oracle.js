@@ -14,7 +14,9 @@ const SNAP_AT_CLOCK = 12; // a typical QB lets the play clock run to here
 // its answer to a shift or motion. The answer has to be there whenever he
 // snaps, so the rush is timed at the first chance, early, at the typical
 // snap and late.
-const SNAP_CHOICES = [null, 16, SNAP_AT_CLOCK, 4];
+// Every moment the fairness sweep snaps at (scripts/qb-sim/fairness-sweep.mjs
+// MODES): a blitz can land from one and not the next.
+const SNAP_CHOICES = [null, 16, SNAP_AT_CLOCK, 9, 7, 6, 5, 4.5, 4];
 // The count pressed before the offense is ready: queued, it snaps the ball
 // the moment a shift or motion allows.
 const EARLY = "early";
