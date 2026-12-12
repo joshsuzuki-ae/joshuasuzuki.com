@@ -1823,6 +1823,15 @@ function receiverStep(state, r, dt) {
     return;
   }
   if (r.status === "check") r.status = "route";
+  // A route that has run its pattern against zone settles in the nearest
+  // window and turns to the quarterback, as receivers are coached when the
+  // ball isn't out. Against man he keeps running away from his man.
+  if (r.status === "route" && patternRun(r) && zoneFor(state, r)) settleInWindow(state, r);
+  if (r.status === "settled" && r.settleTo && Math.hypot(r.settleTo.x - r.x, r.settleTo.y - r.y) > 0.4) {
+    r.faceTarget = { x: state.qb.x, y: state.qb.y };
+    steer(r, r.settleTo.x, r.settleTo.y, dt, { arrive: true, speedFrac: 0.6 });
+    return;
+  }
   if (r.status === "settled") {
     // Sit in the window: slide away from the nearest underneath defender.
     let near = null;
@@ -1909,6 +1918,40 @@ function findWindow(state, r, wp, route) {
 }
 
 // Whether he's running his route against zone: no man on him in a zone call.
+// Routes that never settle: the verticals run until they're out of field,
+// and the screens are thrown before they're done.
+const RUNS_ON = new Set(["go", "fade", "post", "corner", "seam", "bendSeam", "wheel", "outUp", "sluggo", "screen", "bubble", "tunnel", "stalk"]);
+const SETTLE_RUN = 5; // yards past his last break when his pattern is run
+const SETTLE_LOOK = 4; // yards either way he'll work to the window
+function patternRun(r) {
+  const route = r.route;
+  if (!route || route.block || route.check || RUNS_ON.has(route.key) || route.depth === "deep") return false;
+  const pts = route.pts;
+  if (route.idx >= pts.length) return true;
+  if (pts.length < 2 || route.idx < pts.length - 1) return false;
+  const brk = pts[pts.length - 2];
+  return Math.hypot(r.x - brk.x, r.y - brk.y) >= SETTLE_RUN;
+}
+
+// The nearest window: the spot within SETTLE_LOOK yards with the most room
+// from the defenders in coverage half a second from now.
+function settleInWindow(state, r) {
+  const cover = state.defense.filter((d) => !d.rush || d.rush.phase === "dropped").map((d) => ({ x: d.x + d.vx * 0.5, y: d.y + d.vy * 0.5 }));
+  const room = (x, y) => Math.min(99, ...cover.map((d) => Math.hypot(d.x - x, d.y - y)));
+  let best = { x: r.x, y: r.y, g: room(r.x, r.y) };
+  for (let dx = -SETTLE_LOOK; dx <= SETTLE_LOOK; dx += 1) {
+    for (let dy = -2; dy <= 1; dy += 1) {
+      const x = clamp(r.x + dx, 2, FIELD_WIDTH - 2);
+      const y = Math.max(state.los + 1, r.y + dy);
+      const g = room(x, y) - 0.08 * Math.hypot(x - r.x, y - r.y);
+      if (g > best.g + 0.1) best = { x, y, g };
+    }
+  }
+  r.status = "settled";
+  r.settleX = best.x;
+  r.settleTo = { x: best.x, y: best.y };
+}
+
 function zoneFor(state, r) {
   return !COVERAGES[state.coverageKey].family.match(/C0|C1/) && !state.defense.some((d) => d.ai.assign.targetId === r.id);
 }
