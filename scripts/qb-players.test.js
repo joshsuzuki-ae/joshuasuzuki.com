@@ -3194,6 +3194,7 @@ test("before the snap a defender takes with his feet the steps the simulation gi
   // where it was on the man.
   const LIMIT = { pelvis: 0.17, head: 0.27, ankle: 0.42, hand: 0.5 };
   const seen = { steps: 0, long: 0, short: 0, atSnap: 0, shifted: 0 };
+  const offs = new Set();
   for (const [what, setup, ticks, size] of [
     ["a disguise", { playClock: 16 }, 366, 1],
     ["a disguise at phone size", { playClock: 16 }, 366, 1.6],
@@ -3207,6 +3208,28 @@ test("before the snap a defender takes with his feet the steps the simulation gi
     const sim = new Map(state.defense.map((d) => [d.id, [d.x, d.y]]));
     const rest = new Map(state.defense.map((d) => [d.id, Math.min(prev.get(d.id).pts.ankle0[2], prev.get(d.id).pts.ankle1[2])]));
     const open = [];
+    // A step done (he has stopped, or the simulation has stepped him
+    // again): how he was drawn then.
+    const arrived = (st, v, at, i) => {
+      st.done = true;
+      // He is on his new spot (within his sway of it) before the next
+      // tick's step.
+      assert.ok(i - st.i <= 30 && Math.hypot(v.x - st.to[0], v.y - st.to[1]) < 0.13, `${at}: ${((i - st.i) / 60).toFixed(2)} s after a step of ${st.far.toFixed(2)} yd he is drawn ${Math.hypot(v.x - st.to[0], v.y - st.to[1]).toFixed(2)} yd from where it put him`);
+      if (st.far >= 0.3) {
+        seen.long++;
+        assert.ok(Math.min(...st.up) > 0.04, `${at}: on a step of ${st.far.toFixed(2)} yd his feet come ${st.up.map((n) => n.toFixed(2)).join(" and ")} yd off the ground`);
+      } else {
+        seen.short++;
+        assert.ok(Math.max(...st.up) > 0.03, `${at}: on a step of ${st.far.toFixed(2)} yd neither foot comes off the ground`);
+      }
+      // (As it looks on a man his size: of his size. A tenth of it, or
+      // 15% of the way his feet go: the stance's own shifting of his feet
+      // is half of that, and a step that was slid is all of it.)
+      const slid = Math.max(...st.slid.map((n) => Math.hypot(n[0], n[1]))) / v.k;
+      assert.ok(slid < Math.max(0.1, 0.15 * st.went), `${at}: on a step of ${st.far.toFixed(2)} yd his feet go ${st.went.toFixed(2)} yd between them, and one is slid ${slid.toFixed(2)} of his size over the ground`);
+    };
+    const started = new Map();
+    const setOff = new Set();
     let snapped = null;
     for (let i = 0; i < ticks + 60; i++) {
       if (i === ticks) {
@@ -3225,7 +3248,10 @@ test("before the snap a defender takes with his feet the steps the simulation gi
         sim.set(d.id, [d.x, d.y]);
         if (far > 0.02) {
           assert.ok(far < 1.21 && Math.hypot(d.vx, d.vy) < 1e-9, `${at}: the simulation steps him ${far.toFixed(2)} yd`);
-          open.push({ id: d.id, i, far, slid: [[0, 0], [0, 0]], up: [0, 0], went: 0 });
+          // (The step before it is over: he had got to where it put him.)
+          for (const st of open) if (st.id === d.id && !st.done) arrived(st, w, at, i - 1);
+          open.push({ id: d.id, i, far, to: [d.x, d.y], slid: [[0, 0], [0, 0]], up: [0, 0], went: 0, done: false });
+          started.set(d.id, (started.get(d.id) || new Set()).add(i));
           seen.steps++;
           if (state.shifts) seen.shifted++;
         }
@@ -3235,12 +3261,15 @@ test("before the snap a defender takes with his feet the steps the simulation gi
           const goes = dist(pt, w.pts[name]) - own;
           assert.ok(goes < LIMIT[name.replace(/\d$/, "")] * v.k, `${at}${presnap ? "" : " (after the snap)"}: his ${name} goes ${goes.toFixed(2)} yd in a frame`);
         }
-        // His feet take it: on a step of a third of a yard or more each
-        // comes off the ground, and neither is slid over it (a foot within
-        // 0.02 yd of where it rests is on the ground: how far it is moved
-        // while it is there, all told).
+        // His feet take it, from when he sets off (a moment after the
+        // simulation's tick, each man in his own time) to when he is there.
+        // On a step of a third of a yard or more each foot comes off the
+        // ground, and neither is slid over it (a foot within 0.02 yd of
+        // where it rests is on the ground: how far it is moved while it
+        // is there, all told).
         for (const st of open) {
-          if (st.id !== d.id || !presnap) continue;
+          if (st.id !== d.id || st.done || !presnap) continue;
+          const stepping = !!v.led && v.led.stepping;
           [0, 1].forEach((f) => {
             const [a, b] = [v.pts[`ankle${f}`], w.pts[`ankle${f}`]];
             st.went += Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -3250,24 +3279,14 @@ test("before the snap a defender takes with his feet the steps the simulation gi
             }
             st.up[f] = Math.max(st.up[f], a[2] - rest.get(d.id));
           });
-          // And he is on his new spot before the next step: within his
-          // sway of it.
-          if (i - st.i === 28) assert.ok(Math.hypot(v.x - d.x, v.y - d.y) < 0.13, `${at}: 0.47 s after a step of ${st.far.toFixed(2)} yd he is drawn ${Math.hypot(v.x - d.x, v.y - d.y).toFixed(2)} yd from where the simulation has him`);
-          if (i - st.i === 29) {
-            if (st.far >= 0.3) {
-              seen.long++;
-              assert.ok(Math.min(...st.up) > 0.04, `${at}: on a step of ${st.far.toFixed(2)} yd his feet come ${st.up.map((n) => n.toFixed(2)).join(" and ")} yd off the ground`);
-            } else {
-              seen.short++;
-              assert.ok(Math.max(...st.up) > 0.03, `${at}: on a step of ${st.far.toFixed(2)} yd neither foot comes off the ground`);
-            }
-            // (As it looks on a man his size: of his size. A tenth of it,
-            // or 15% of the way his feet go: the stance's own shifting of
-            // his feet is half of that, and a step that was slid is all
-            // of it.)
-            const slid = Math.max(...st.slid.map((n) => Math.hypot(n[0], n[1]))) / v.k;
-            assert.ok(slid < Math.max(0.1, 0.15 * st.went), `${at}: on a step of ${st.far.toFixed(2)} yd his feet go ${st.went.toFixed(2)} yd between them, and one is slid ${slid.toFixed(2)} of his size over the ground`);
-          }
+          if (!stepping && i - st.i >= 2) arrived(st, v, at, i);
+        }
+        // (When he sets off: the first frame his body is moved after a
+        // tick. The men who step don't all set off on the same frame.)
+        const tick = [...(started.get(d.id) || [])].pop();
+        if (presnap && tick !== undefined && i - tick < 12 && !setOff.has(`${d.id} ${tick}`) && Math.hypot(v.x - w.x, v.y - w.y) > 0.004) {
+          setOff.add(`${d.id} ${tick}`);
+          offs.add(i - tick);
         }
         // At the snap he finishes the step he is on: under way then, and
         // done half a second later.
@@ -3279,6 +3298,7 @@ test("before the snap a defender takes with his feet the steps the simulation gi
   }
   // (All of it was there to be checked.)
   assert.ok(seen.steps > 120 && seen.long > 50 && seen.short > 30 && seen.atSnap >= 4 && seen.shifted >= 16, JSON.stringify(seen));
+  assert.ok(offs.size >= 4, `the men who step set off ${[...offs].sort((a, b) => a - b).join(", ")} frames after the tick`);
 });
 
 test("the defense at the line sways, and it is the picture's: made of a man's id and the picture's clock, the same whatever the snap's dice, his feet where they were under it, gone a third of a second after the snap, and nothing of it reaches the simulation", async () => {

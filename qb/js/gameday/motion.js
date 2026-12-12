@@ -1158,7 +1158,13 @@ export function createAfter() {
 // A foot comes between `lifts[0]` and `lifts[1]` yards off the ground. A
 // move of over `most` yards is not a step (a new snap, a cut), and one of
 // under `least` is nothing.
-const STEP = { takes: 0.45, most: 1.5, least: 0.02, both: 0.3, stride: 0.6, lead: 0.55, alone: [0.1, 0.9], lifts: [0.05, 0.11], settles: 0.8 };
+// The simulation steps every man on the same tick. Drawn, each sets off up
+// to `late` seconds after it, by his id, and always that long after: three
+// men who start and stop on the same frame every half second are a drill.
+// (`takes` and `late` together are under the half second between ticks.)
+// A foot that is in the air when a step is cut short is down in `down`
+// seconds.
+const STEP = { takes: 0.42, most: 1.5, least: 0.02, both: 0.3, stride: 0.6, lead: 0.55, alone: [0.1, 0.9], lifts: [0.05, 0.11], settles: 0.8, late: 0.07, down: 0.08 };
 // And the defense at the line sways across the field, as it always has:
 // `far` yards either way on a sine of `pace` radians a second, each man by
 // his id. It used to be in the simulation, where it put a man on a
@@ -1191,10 +1197,14 @@ export function createBefore() {
     for (const f of r.at) {
       f.x0 = f.x - back[0];
       f.y0 = f.y - back[1];
+      f.was = f.up;
     }
     [r.bx0, r.by0] = [r.bx, r.by];
     const far = Math.max(Math.hypot(r.bx, r.by), ...r.at.map((f, i) => (swings[i] ? Math.hypot(f.x0, f.y0) / 2 : 0)));
-    [r.t, r.takes, r.strides] = [now, STEP.takes, swings[0] && swings[1] ? Math.max(1, Math.ceil(far / STEP.stride - 1e-9)) : 1];
+    // (A step that comes while he is on one, when two ticks are closer
+    // than a step takes: he goes straight on with it, and a foot in the
+    // air comes down from where it is.)
+    [r.begun, r.t, r.takes, r.strides] = [now, now + (r.stepping ? 0 : r.late), STEP.takes, swings[0] && swings[1] ? Math.max(1, Math.ceil(far / STEP.stride - 1e-9)) : 1];
     r.swings = swings;
     // (The foot on the side he is going leads: his right if that is to
     // his right.)
@@ -1224,7 +1234,7 @@ export function createBefore() {
         // (x, y: where the simulation had him; bx, by: how far from there
         // his body is, for his step; at: the same for each foot, against
         // where his stance has it.)
-        if (!r) recs.set(d.id, (r = { x: d.x, y: d.y, bx: 0, by: 0, bx0: 0, by0: 0, at: [{ x: 0, y: 0, x0: 0, y0: 0 }, { x: 0, y: 0, x0: 0, y0: 0 }], t: now, takes: 0, strides: 1, swings: [false, false], foot: 1, dx: 0, dy: 0, feet: [[0, 0, 0], [0, 0, 0]], swayed: [0, 0], sways: 0, lift: 0, stepping: false, tall: buildOf(d).h }));
+        if (!r) recs.set(d.id, (r = { x: d.x, y: d.y, bx: 0, by: 0, bx0: 0, by0: 0, at: [{ x: 0, y: 0, x0: 0, y0: 0, up: 0, was: 0 }, { x: 0, y: 0, x0: 0, y0: 0, up: 0, was: 0 }], t: now, begun: now, takes: 0, strides: 1, swings: [false, false], foot: 1, dx: 0, dy: 0, feet: [[0, 0, 0], [0, 0, 0]], swayed: [0, 0], sways: 0, lift: 0, stepping: false, tall: buildOf(d).h, late: ((hashId(d.id) % 8) / 7) * STEP.late }));
         // (A pose's yards are of his size.)
         const size = (opts.scale || 1) * r.tall;
         const far = Math.hypot(d.x - r.x, d.y - r.y);
@@ -1245,7 +1255,7 @@ export function createBefore() {
         } else if (far > STEP.most) {
           [r.bx, r.by, r.takes] = [0, 0, 0];
           for (const f of r.at) [f.x, f.y] = [0, 0];
-        } else if (presnap && still && !r.stepping && now - r.t > STEP.settles) {
+        } else if (presnap && still && !r.stepping && now - r.t > STEP.settles + STEP.takes) {
           // (A foot left behind: he brings it up.)
           const i = Math.hypot(r.at[0].x, r.at[0].y) > Math.hypot(r.at[1].x, r.at[1].y) ? 0 : 1;
           if (Math.hypot(r.at[i].x, r.at[i].y) > 0.03) begin(r, d, now, [0, 0], [i === 0, i === 1]);
@@ -1267,7 +1277,8 @@ export function createBefore() {
           const k = r.swings[i] ? 1 - (stride + smooth(a)) / r.strides : 1;
           [f.x, f.y] = u < 1 || !r.swings[i] ? [f.x0 * k, f.y0 * k] : [0, 0];
           const up = clamp(STEP.lifts[0] + (Math.hypot(f.x0, f.y0) / r.strides) * 0.1, STEP.lifts[0], STEP.lifts[1]);
-          r.feet[i][2] = r.stepping && r.swings[i] ? (up * Math.sin(Math.PI * a)) / size : 0;
+          f.up = Math.max(r.stepping && r.swings[i] ? up * Math.sin(Math.PI * a) : 0, f.was * (1 - clamp((now - r.begun) / STEP.down, 0, 1)));
+          r.feet[i][2] = f.up / size;
         }
         if (presnap) r.sways = comes * (1 - smooth(clamp((Math.hypot(d.vx || 0, d.vy || 0) - SWAY.still[0]) / (SWAY.still[1] - SWAY.still[0]), 0, 1)));
         const sway = Math.sin(now * SWAY.pace + d.id.length) * SWAY.far * r.sways * stays;

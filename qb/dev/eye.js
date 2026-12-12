@@ -40,7 +40,9 @@
 // defense takes its steps and sways. shown=<0, 1 or 2>: the shell the
 // defense shows before the snap (one that isn't the coverage's own is a
 // disguise, and the men out of place step to their real spots as the clock
-// runs down from 20).
+// runs down from 20). book=<playbook id>: the call is run from that book
+// (johnson's shifts before every snap, and the defense steps to its real
+// look and back).
 // eyes=<player id>: the world is told the camera is in that player's eyes
 // whichever camera is looking, to see from outside what it does for one
 // there (he is drawn without his head, nobody is moved off him, and after
@@ -53,7 +55,7 @@ import { createRng } from "../js/sim/rng.js";
 import { CENTER_X } from "../js/sim/field.js";
 import { KNOBS } from "../js/sim/knobs.js";
 import { createGame, startSnap, buildScenario } from "../js/sim/game.js";
-import { DEFAULT_PLAYBOOK } from "../js/sim/playbooks.js";
+import { DEFAULT_PLAYBOOK, bookSetup } from "../js/sim/playbooks.js";
 import { resolveTheme } from "../js/render/teams.js";
 import { createWorld } from "../js/gameday/world.js";
 import { cameraGoal, easePose } from "../js/gameday/rigs.js";
@@ -76,7 +78,7 @@ const theme = resolveTheme({ team: q.get("team") || undefined, playbook: DEFAULT
 const concept = q.get("concept");
 const newSnap = () =>
   concept
-    ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", runType: q.get("runType") || undefined, auto: !q.has("run"), scramble: q.has("run"), ...(q.has("line") ? { playClock: num("line", 40) } : {}), ...(q.has("shown") ? { shownShell: num("shown", 1) } : {}) })
+    ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", runType: q.get("runType") || undefined, auto: !q.has("run"), scramble: q.has("run"), ...(q.has("line") ? { playClock: num("line", 40) } : {}), ...(q.has("shown") ? { shownShell: num("shown", 1) } : {}), ...(q.has("book") ? { book: bookSetup(q.get("book"), null) } : {}) })
     : startSnap(game, scenario);
 const blow = (q.get("wind") || "").split(",").map(Number);
 const lineCalls = (s) => {
