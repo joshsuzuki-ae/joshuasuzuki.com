@@ -152,11 +152,14 @@ test("the scramble choice: slow motion the first time, and it closes by itself",
   const p = await fp("pocket.js");
   const pocket = p.createPocket();
   assert.equal(pocket.scale, 1);
-  assert.ok(p.openChoice(pocket));
-  assert.equal(p.openChoice(pocket), false, "already open");
+  assert.equal(p.decidedAt(pocket), undefined, "a move made straight away has no earlier decision");
+  assert.ok(p.openChoice(pocket, 2.4));
+  assert.equal(p.openChoice(pocket, 2.6), false, "already open");
+  assert.equal(p.decidedAt(pocket), 2.4, "his decision to leave is the press that opened the choice");
   for (let i = 0; i < 30; i++) p.tickPocket(pocket, 1 / 60);
   assert.equal(pocket.scale, p.SLOW, "the game slows down while he picks");
   p.closeChoice(pocket);
+  assert.equal(p.decidedAt(pocket), undefined, "a closed choice decides nothing");
   for (let i = 0; i < 30; i++) p.tickPocket(pocket, 1 / 60);
   assert.equal(pocket.scale, 1, "and comes back to speed");
   assert.ok(p.openChoice(pocket));
@@ -270,6 +273,9 @@ test("first person draws with the shared world and keeps no football of its own"
   // A snap pressed during a called motion is armed, as in the main game.
   assert.match(src["main.js"], /snapArmed\(s\)/);
   assert.match(src["main.js"], /"Snap armed: after the motion"/);
+  // Leaving the pocket is timed at the press that opened the choice: the engine's decidedAt on escape and run.
+  assert.match(src["main.js"], /openChoice\(app\.pocket, s\.t\)/);
+  assert.match(src["main.js"], /type: "escape", dir: -1, decidedAt: at \}.*type: "run", decidedAt: at \}/);
   // The players are the world's (the modeled character, with the ones drawn in code as its last rung), and its credit lines show on the menu.
   assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, players, motion \}\)/);
   assert.match(src["picture.js"], /\{ rung: 3, ratio: 1 \},\n  \{ rung: BOTTOM, ratio: 1 \},/, "below the far copies comes the rung with the players drawn in code, then fewer pixels");
