@@ -313,6 +313,8 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
     const rx = r1 ? r1.x : side < 0 ? NUMBERS_LEFT : NUMBERS_RIGHT;
     if (shell === "2" && assign.t === "zone" && assign.zone.startsWith("flat")) return { x: rx - side * -1.0, y: los + 4.5 };
     if (press || showPressure) return { x: rx - side * 0.7, y: los + 1.3 };
+    // Trail technique starts tight on the inside hip.
+    if (assign.t === "man" && assign.trail) return { x: rx - side * 1.0, y: los + 1.8 };
     if (assign.t === "man") return { x: rx - side * 0.9, y: los + 5.5 };
     return { x: rx + side * 0.6, y: los + 7 };
   }
@@ -322,7 +324,7 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
     const side = role === "NB" ? s : -s;
     const base = r2 ? r2.x : ballX + side * 7;
     if (assign.t === "rush" && showPressure) return { x: base - side * 2.5, y: los + 2.2 };
-    if (assign.t === "man") return { x: base - side * 0.8, y: los + (showPressure ? 1.6 : 3.5) };
+    if (assign.t === "man") return { x: base - side * (assign.trail ? 1.0 : 0.8), y: los + (showPressure || assign.trail ? 1.6 : 3.5) };
     return { x: base - side * 1.8, y: los + 5 };
   }
   if (role === "FS" || role === "SS") {

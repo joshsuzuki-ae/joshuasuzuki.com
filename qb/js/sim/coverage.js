@@ -32,6 +32,9 @@ function freesARusher(state) {
   return rushers + 1 > blockers;
 }
 
+const TRAIL_UNDERCUT = 0.45; // seconds ahead of an in-breaker a trail man drives to
+const TRAIL_FLOOR = 1.2; // yards past the line a trail man holds until his man gets there
+
 function manCover(state, d, dt, a = d.ai.assign) {
   const r = state.byId[a.targetId];
   if (!r) return zoneCover(state, d, dt, state.zones.hookMid);
@@ -83,7 +86,14 @@ function manCover(state, d, dt, a = d.ai.assign) {
     steer(d, seen.x + insideSign * 0.9, ty, dt, { speedFrac: 0.6 });
     return;
   }
-  if (vertical) {
+  const inBreak = a.trail && seen.vx * insideSign > 2.5 && seen.vx * insideSign > 0.45 * seen.vy;
+  if (inBreak) {
+    // Trail technique on an in-breaker: he is on the inside hip and drives
+    // under the break, into the throw's path.
+    tx = seen.x + seen.vx * TRAIL_UNDERCUT + insideSign * 0.6;
+    ty = Math.max(los + 1, seen.y + seen.vy * TRAIL_UNDERCUT - 0.9);
+    d.faceTarget = null;
+  } else if (vertical) {
     // On a vertical stem: off-man keeps a shrinking cushion on top; press and
     // trail technique ride the hip.
     const cushion = trail ? -0.4 : Math.max(1.1, a.cushion0 - gained * 0.6);
@@ -96,6 +106,8 @@ function manCover(state, d, dt, a = d.ai.assign) {
     ty = seen.y + seen.vy * lead + (trail ? -0.4 : 0.3);
     d.faceTarget = null;
   }
+  // A trail man doesn't come back to the line for a man who started off it.
+  if (a.trail) ty = Math.max(ty, los + TRAIL_FLOOR);
   steer(d, tx, ty, dt, { arrive: false });
 }
 
