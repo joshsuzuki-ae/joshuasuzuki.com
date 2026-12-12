@@ -48,6 +48,10 @@ const SHOT_PROTECTION = { verts: "strong", allGoSpecial: "strong", leakShot: "ma
 const isShort = (p) => p.type === "quick" || p.type === "screen" || p.type === "rpo" || p.concept === "drift";
 
 // What each line of a section asks for, most wanted first.
+// A trick play is a run fake with a shot behind it, so it is a call for a down when the run is live. It
+// fills a line only where the line names it (normal downs): never because a line's first choices aren't
+// in the book, and never as the last resort. (Johnson's book has no straight dropback, and its "dropback,
+// then shot" lines on third and long and in the two-minute drill used to fall through to the Flea Flicker.)
 const WANT = {
   run: (p) => p.type === "run" && p.runType !== "draw",
   power: (p) => p.type === "run" && (p.runType === "power" || p.runType === "duo"),
@@ -59,13 +63,14 @@ const WANT = {
   screen: (p) => p.type === "screen",
   rpo: (p) => p.type === "rpo",
   drop: (p) => p.type === "dropback" && !SHOT.has(p.concept),
-  shot: (p) => SHOT.has(p.concept),
-  pass: (p) => p.type !== "run",
+  shot: (p) => SHOT.has(p.concept) && p.type !== "trick",
+  trick: (p) => p.type === "trick",
+  pass: (p) => p.type !== "run" && p.type !== "trick",
 };
 
 const LINES = {
   openers: [["run"], ["pa", "boot", "rpo", "drop"], ["short", "drop"], ["drop", "pa"], ["screen", "rpo", "run"]],
-  normal: [["run"], ["run"], ["pa", "drop"], ["short", "drop"], ["shot", "drop", "pa"]],
+  normal: [["run"], ["run"], ["pa", "drop"], ["short", "drop"], ["shot", "trick", "drop", "pa"]],
   backOnTrack: [["screen", "short"], ["draw", "run"], ["drop", "pa"], ["short", "quick", "drop"], ["pa", "drop"]],
   thirdShort: [["power", "run"], ["quick", "short", "drop"], ["rpo", "boot", "pa", "short"], ["run"]],
   thirdMedium: [["drop", "pa"], ["quick", "short"], ["drop", "pa", "short"], ["screen", "draw"]],
@@ -102,7 +107,7 @@ export function quickCalls(install, section, sit) {
       play = install.plays.find((p) => WANT[w](p) && !used.has(p.id));
       if (play) break;
     }
-    if (!play) play = install.plays.find((p) => !used.has(p.id));
+    if (!play) play = install.plays.find((p) => !used.has(p.id) && p.type !== "trick");
     if (!play) break;
     used.add(play.id);
     const formation = formationFor(install, play, section, play.type === "run" ? runs : 0);
