@@ -191,6 +191,7 @@ function threatScore(z, los, r, d) {
 // stays in and can't make a free rusher drops to the middle hook and does the
 // same. With a third route out (a back checking and releasing) none of this.
 const HELP_EXCESS = 5;
+const DEEP_UNDER = 2; // yards under a deep man's landmark depth where a crosser is the underneath men's
 const HELP_UNDER_MAX = 22; // yards downfield an underneath helper will sink to
 const HELP_DEEP_CUSHION = 3; // yards a deep man keeps over the deepest route
 
@@ -253,6 +254,7 @@ function deepPlan(state) {
   // A deep man keeps the route he has while it's deep and in his reach: a
   // vertical first, then a deep cross unless a vertical in his reach has
   // nobody over it (then he comes off the cross for it).
+  const help = helping(state);
   const deepNow = (r) => routes.some((x) => x.r === r && x.p.y - los >= HELP_DEEP_MIN);
   const keep = (d, r) => {
     plan.set(d.id, r);
@@ -354,29 +356,67 @@ function underTarget(state, d) {
 }
 
 function helpCover(state, d, dt, z) {
-  const los = state.los;
-  const qb = state.qb;
   const r = z.kind === "deep" ? deepPlan(state).get(d.id) || null : underTarget(state, d);
   if (!r) return false;
+  if (z.kind === "deep") deepOver(state, d, dt, z, r);
+  else underTrail(state, d, dt, r);
+  return true;
+}
+
+// A deep man over his route: on top of where it's going, hips turned to run
+// once it's on him.
+function deepOver(state, d, dt, z, r) {
+  const qb = state.qb;
   d.faceTarget = { x: qb.x, y: qb.y };
-  if (z.kind === "deep") {
-    const pr = project(r, 0.8);
-    const land = los + z.ld;
-    if (r.y > d.y - 4 && r.vy > 3) d.faceTarget = null;
-    steer(d, pr.x, Math.max(land - 2, pr.y + HELP_DEEP_CUSHION), dt, { arrive: false });
-    return true;
-  }
-  // Underneath, he trails the route he took on its hip, as man coverage does,
-  // to HELP_UNDER_MAX downfield.
+  const pr = project(r, 0.8);
+  const land = state.los + z.ld;
+  if (r.y > d.y - 4 && r.vy > 3) d.faceTarget = null;
+  steer(d, pr.x, Math.max(land - 2, pr.y + HELP_DEEP_CUSHION), dt, { arrive: false });
+}
+
+// Underneath, he trails his route on its hip, as man coverage does (or, with
+// trail off, plays in front of him, in his path), to HELP_UNDER_MAX downfield.
+function underTrail(state, d, dt, r, trail = true) {
+  const los = state.los;
+  d.faceTarget = { x: state.qb.x, y: state.qb.y };
   if (r.y - los > HELP_UNDER_MAX) {
     const pr = project(r, 0.35);
     steer(d, pr.x, los + HELP_UNDER_MAX, dt, { speedFrac: 1 });
-    return true;
+    return;
   }
-  const a = (d.ai.helpMan ||= { targetId: r.id, trail: true });
-  if (a.targetId !== r.id) d.ai.helpMan = { targetId: r.id, trail: true };
+  if (!d.ai.helpMan || d.ai.helpMan.targetId !== r.id || d.ai.helpMan.trail !== trail) d.ai.helpMan = { targetId: r.id, trail };
   manCover(state, d, dt, d.ai.helpMan);
-  return true;
+}
+
+// Who plasters whom, worked out together every tick: the closest pairs first,
+// every receiver getting a man before any gets two (the crosser is picked up
+// by whoever he runs into); spare men double the nearest.
+function plasterPlan(state) {
+  if (state.plasterT === state.t) return state.plaster;
+  const men = state.defense.filter((d) => d.ai.assign.t === "zone" && state.zones[d.ai.assign.zone] && state.zones[d.ai.assign.zone].kind !== "deep" && !d.rush);
+  const out = routesOut(state).map((r) => ({ r, p: project(r, 0.3) }));
+  const pairs = [];
+  for (const d of men) for (const x of out) pairs.push({ d, r: x.r, k: Math.hypot(x.p.x - d.x, x.p.y - d.y) });
+  pairs.sort((a, b) => a.k - b.k);
+  const plan = new Map();
+  const has = new Set();
+  for (const { d, r } of pairs) {
+    if (plan.has(d.id) || has.has(r.id)) continue;
+    plan.set(d.id, r);
+    has.add(r.id);
+  }
+  for (const { d, r } of pairs) if (!plan.has(d.id)) plan.set(d.id, r);
+  state.plaster = plan;
+  state.plasterT = state.t;
+  return plan;
+}
+
+// The down has run long: past his last hitch by this much, or he has left the
+// pocket. The underneath men plaster the nearest receivers, as a scramble
+// drill is coached.
+const LONG_DOWN = 0.5;
+function longDown(state) {
+  return state.ball.state === "held" && !state.drop.run && (!!state.scramble || state.t > state.lastBeat + LONG_DOWN);
 }
 
 function zoneCover(state, d, dt, z) {
@@ -393,6 +433,15 @@ function zoneCover(state, d, dt, z) {
   }
   if (z.kind === "under" && shortYardage(state) && cutCrosser(state, d, dt)) return;
   if (helping(state) && helpCover(state, d, dt, z)) return;
+  // Every snap: a deep man stays on top of the vertical he has (deepPlan); an
+  // underneath man plasters a receiver once the down runs long.
+  if (z.kind === "deep") {
+    const mine = deepPlan(state).get(d.id);
+    if (mine) return deepOver(state, d, dt, z, mine);
+  } else if (longDown(state)) {
+    const r = plasterPlan(state).get(d.id);
+    if (r) return underTrail(state, d, dt, r, false);
+  }
   const look = z.kind === "deep" ? 0.8 : 0.45;
   let best = null;
   let bestScore = -Infinity;
@@ -400,6 +449,8 @@ function zoneCover(state, d, dt, z) {
     if (r.status === "blocking") continue;
     const pr = project(r, look);
     if (!inZone(z, los, pr.x, pr.y, z.kind === "deep" ? 2 : 1.5) && !inZone(z, los, r.x, r.y, 0.5)) continue;
+    // A deep man doesn't come down for a crosser running under him.
+    if (z.kind === "deep" && pr.y - los < z.ld - DEEP_UNDER && !(r.vy > 2 && r.vy > 0.5 * Math.abs(r.vx))) continue;
     let sc = threatScore(z, los, r, d) + d.ai.bias * (r.id.charCodeAt(r.id.length - 1) % 3);
     if (z.flat && r.y - los < 6) sc += 8;
     if (z.seamFlat && r.y - los > 5 && r.vy > 3 && Math.abs(r.x - z.lx) < 6) sc += 12;

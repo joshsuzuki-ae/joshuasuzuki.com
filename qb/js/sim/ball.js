@@ -49,8 +49,11 @@ export function throwError(ctx) {
   let sd = 0.42 * ctx.accuracyScale;
   sd += add("distance", Math.max(0, ctx.dist - 10) * 0.013);
   sd += add("type", THROW_TYPES[ctx.type].sd);
-  if (ctx.pressure === "muddy") sd += add("pressure", 0.32);
-  if (ctx.pressure === "hurried") sd += add("pressure", 0.75);
+  // A rusher on him costs more the farther he has to put it: a deep ball
+  // thrown with the rush closing misses like one.
+  const reach = 1 + Math.max(0, ctx.dist - 10) / 20;
+  if (ctx.pressure === "muddy") sd += add("pressure", 0.32 * reach);
+  if (ctx.pressure === "hurried") sd += add("pressure", 0.75 * reach);
   if (ctx.hit) sd += add("hit as he threw", 1.5);
   // Screens and dump-offs come off the drop; a deep throw needs his feet.
   if (ctx.platform === "dropping") sd += add("feet not set", 0.4 * clamp(ctx.dist / 12, 0.35, 1));

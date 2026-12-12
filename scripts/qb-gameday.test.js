@@ -504,7 +504,7 @@ test("the catch: the receiver is drawn easing onto the ball instead of jumping t
   let reaches = 0;
   let onTheWhistle = 0;
   for (const [concept, formation] of [["verts", "gunTrips"], ["stick", "gunTrips"], ["smash", "gunTrips"]]) {
-    for (let seed = 1; seed <= 20; seed++) {
+    for (let seed = 1; seed <= 30; seed++) {
       const state = m.engine.createSnap(snapSetup(m, { seed, los: 35, formation, concept, kill: concept === "stick" ? "verts" : "stick", coverage: ["cover3", "cover1", "cover2"][seed % 3], auto: true }));
       m.engine.command(state, { type: "snap" });
       const ease = createCatchEase();
@@ -560,7 +560,7 @@ test("the catch: the receiver is drawn easing onto the ball instead of jumping t
       assert.ok(worst < 0.33, `${concept} seed ${seed}: a ${hop.toFixed(2)} yd reach was drawn with a ${worst.toFixed(2)} yd step`);
     }
   }
-  assert.ok(reaches >= 8, `only ${reaches} reaches of 0.3 yd or more in sixty snaps`);
+  assert.ok(reaches >= 8, `only ${reaches} reaches of 0.3 yd or more in ninety snaps`);
   assert.ok(onTheWhistle >= 2, `only ${onTheWhistle} catches ended the play on the same step`);
 
   // On the teach tape the simulation's clock stands still: the ease runs
