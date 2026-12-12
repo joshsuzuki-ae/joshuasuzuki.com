@@ -280,6 +280,10 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, players, motion \}\)/);
   assert.match(src["picture.js"], /\{ rung: 3, ratio: 1 \},\n  \{ rung: BOTTOM, ratio: 1 \},/, "below the far copies comes the rung with the players drawn in code, then fewer pixels");
   assert.match(src["picture.js"], /export \{ CREDITS \}/);
+  // The world keeps other men's bodies this far from the eyes of the player the camera is in; a lens that starts further out than that would cut into them.
+  const room = Number(/const LENS = \{ room: ([\d.]+)/.exec(fs.readFileSync(path.join(ROOT, "qb", "js", "gameday", "captured.js"), "utf8"))[1]);
+  const near = Number(/world\.camera\(\{[^}]*near: ([\d.]+)/.exec(src["picture.js"])[1]);
+  assert.ok(near > 0 && near < room, `the camera's near distance (${near} yd) stays under the room the world keeps round his eyes (${room} yd)`);
   assert.match(src["main.js"], /CREDITS\.map\(/, "the menu shows the credits the model and the motion ask for");
   // The facemask is an SVG, which has no `hidden` property: it goes by class.
   assert.ok(!/helmetEl\.hidden/.test(src["main.js"]) && /\.fp-helmet\.off/.test(fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8")), "the film camera drops the facemask");
