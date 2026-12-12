@@ -493,8 +493,8 @@ function nextDown() {
 function kick(kind) {
   if (app.phase !== "sheet" || app.drive.down !== 4) return;
   const d = app.drive;
-  if (kind === "fg") kickFieldGoal(d, app.game.rng);
-  else punt(d, app.game.rng);
+  if (kind === "fg") kickFieldGoal(d, app.game.dice);
+  else punt(d, app.game.dice);
   audio.sfx("whistle");
   if (d.over.kind === "fg") audio.react("firstDown", { offenseHome: true });
   endDrive();
