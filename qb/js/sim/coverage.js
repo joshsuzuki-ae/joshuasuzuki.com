@@ -398,10 +398,10 @@ function underTarget(state, d) {
 // coverage's seam-flat men carry the seams), and a spot-drop outside third lets a post go into the middle
 // third, the middle safety's. Null: he plays his zone.
 function deepMine(state, d, z) {
-  // Past the last beat the deep men keep the deepest routes again (the
-  // corner takes back a post he handed inside), so a window there on the
-  // beat is closed half a second later.
-  const late = longDown(state) || (state.ball.state === "held" && state.t > state.lastBeat);
+  // Past the last beat's window the deep men keep the deepest routes again:
+  // a corner who handed a post inside takes it back, arriving after the
+  // beat rather than on it.
+  const late = longDown(state) || (state.ball.state === "held" && state.t > state.lastBeat + state.knobs.rhythmWidth);
   const mid = state.zones.thirdM;
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
   if (!late && middle && !seamCarried(state)) {
@@ -439,14 +439,9 @@ function deepMine(state, d, z) {
     // breaks out (a corner route from the slot).
     const pr = project(mine, 1);
     if (pr.x > mid.x0 && pr.x < mid.x1 && Math.abs(pr.x - state.ballX) < Math.abs(mine.x - state.ballX) - 1) {
-      // He hands it inside but doesn't let it go: he trails it from outside
-      // and over the top (deepOver), close enough to tackle the catch and
-      // contest a ball that hangs.
-      d.ai.handedOff = mine;
-      return mine;
+      return null;
     }
   }
-  if (d.ai.handedOff && d.ai.handedOff !== mine) d.ai.handedOff = null;
   return mine;
 }
 
@@ -476,7 +471,12 @@ function helpCover(state, d, dt, z) {
   if (z.kind === "deep") deepOver(state, d, dt, z, r);
   else {
     const ib = d.ai.helpExtra ? inBreakerOver(state, d) : null;
-    if (ib) sitUnder(state, d, dt, ib);
+    // On a play fake he doesn't sink under a crosser until he has read the
+    // fake: from where it left him, a beat after it ends.
+    if (ib && state.drop.fake && state.t < state.drop.fake + SINK_READS) {
+      d.faceTarget = { x: state.qb.x, y: state.qb.y };
+      steer(d, d.x, d.y, dt, { speedFrac: 0.3 });
+    } else if (ib) sitUnder(state, d, dt, ib);
     else underTrail(state, d, dt, r);
   }
   return true;
@@ -505,9 +505,6 @@ function inBreakerOver(state, d) {
 // A single-high middle safety is the last man: he keeps MIDDLE_CUSHION over
 // the deepest route in his third and turns to run sooner.
 const MIDDLE_CUSHION = 5;
-// A corner trailing a post he handed inside: this far outside it and over it.
-const TRAIL_OUTSIDE = 2.5;
-const TRAIL_OVER = 1;
 const DEEP_ROUTES = new Set(["go", "fade", "seam", "bendSeam", "post", "wheel", "corner", "glance"]);
 const MIDDLE_TURN = 7;
 function deepOver(state, d, dt, z, r) {
@@ -516,12 +513,6 @@ function deepOver(state, d, dt, z, r) {
   const pr = project(r, 0.8);
   const land = state.los + z.ld;
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
-  if (d.ai.handedOff === r && !longDown(state)) {
-    const side = d.x < state.ballX ? -1 : 1;
-    d.faceTarget = r.y > d.y - 4 ? null : { x: qb.x, y: qb.y };
-    steer(d, pr.x + side * TRAIL_OUTSIDE, Math.max(land - 2, pr.y + TRAIL_OVER), dt, { arrive: false });
-    return;
-  }
   if (d.ai.jumped === r) {
     // Jumping the route under him the eyes took him to: on it, not over it.
     d.faceTarget = { x: qb.x, y: qb.y };
@@ -632,6 +623,8 @@ function sinkUnder(state, d, dt, r) {
 // Under an in-breaker: in the throwing lane, a few yards in front of where
 // he's breaking to, eyes on the quarterback.
 const UNDER_LANE = 2.5;
+// How long after a play fake ends a spare man starts to sink under a crosser.
+const SINK_READS = 0.55;
 const UNDER_DEEP = 12;
 const UNDER_LANE_DEEP = 1.5;
 const UNDER_LEAD = 0.9; // about a ball's flight: where he's breaking to, not where he is
