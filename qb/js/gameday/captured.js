@@ -1,5 +1,5 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
-import { releaseLag, overShoulder } from "./motion.js";
+import { releaseLag, overShoulder, POCKET_HIPS } from "./motion.js";
 
 // Players moved by recorded human motion instead of poses eased together.
 // Clips come from the Carnegie Mellon motion-capture database
@@ -242,6 +242,9 @@ const CLOSE = { rush: 1, block: 1 };
 const SHIFTS = { lb: 1, db: 1 };
 // How much of the recorded stance's shifting they are given.
 const SHIFT = 0.6;
+// How far above the height he stands at in the pocket recorded legs may
+// carry a quarterback (yards).
+const TALLER = 0.02;
 // How long a change of what a man is made of takes to ease in (seconds).
 const BLEND = 0.2;
 // The recorded throw about its mark: how long before it the arm is cocked,
@@ -313,6 +316,19 @@ function through(K0, K1, K2, K3, a, b, s, lead, out) {
   // Nothing of him under the turf on the way.
   for (let i = 0; i < N; i++) out[i * 3 + 2] = Math.max(0.02, out[i * 3 + 2]);
   return out;
+}
+
+// The points with his hips `d` yards lower and his feet where they were:
+// his knees bend to make it up.
+function crouch(P, d) {
+  for (const i of [PELVIS, ...UPPER]) P[i * 3 + 2] -= d;
+  // (His legs are drawn from just under his hips' middle, wherever the
+  // take had its hip joints: the knees are bent from there.)
+  for (const [hip, knee, ankle] of LEGS) {
+    P[hip * 3 + 2] = P[PELVIS * 3 + 2] - 0.02;
+    bend(P, hip, knee, ankle, 1);
+  }
+  return P;
 }
 
 // The knee between a hip and an ankle, where a thigh and a shin meet, bent
@@ -546,6 +562,16 @@ export function createCaptured(lib) {
         // has: his own upper body on the recorded legs.
         if (HELD[kind]) wear(L, P, 0, 1);
         else if (Math.abs(pose.look || 0) > 0.01) lookRound(L, pose.look);
+        if (kind === "pocket") {
+          // A quarterback with the ball keeps one height, dropping, set and
+          // hitching. The takes were walked upright, their hips a sixth of
+          // a yard above his when he is set: on them he stood up every time
+          // he moved and sat down every time he stopped, and from his own
+          // helmet the ball went up and down the picture with him. His
+          // knees bend instead.
+          const over = L[PELVIS * 3 + 2] - POCKET_HIPS - TALLER;
+          if (over > 0) crouch(L, over);
+        }
         mix(P, L, w);
       }
       // The catch: recorded hands to the ball, turned toward it, landing on

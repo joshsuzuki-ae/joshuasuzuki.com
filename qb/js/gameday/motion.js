@@ -812,20 +812,30 @@ function target(p, ctx, r, now) {
     // where the broadcast camera is; at his chest his own back hid it.)
     o.kind = "pocket";
     o.pitch = Math.max(0.1, o.pitch * 0.6);
+    // (He keeps his height through the drop: a stride sits a runner down
+    // a tenth of a yard, and from his own helmet the picture sank with him.)
+    o.pelvisZ = Math.max(o.pelvisZ, POCKET_HIPS - 0.02);
     o.twist = -0.4;
     o.hands = [[0.15, 0.13, 1.5], [0.03, 0.31, 1.55]];
     o.grip = "both";
     if (ctx.eyes === p.id) {
-      // Seen from his own helmet, the ball at his chest is under the bottom
-      // of the picture. For the man the camera sits in it is carried a
-      // little higher and farther out, squarer to the line, so the top of
-      // the ball and both hands ride along the bottom of what he sees.
+      // Seen from his own helmet the shoulder carry is beside his face, and
+      // a ball at his chest is under the bottom of the picture. For the man
+      // the camera sits in it is carried out in front, squarer to the line,
+      // and set from his eyes, not from the ground: wherever his head goes
+      // as he drops, sets and hitches, the top of the ball rides along the
+      // bottom of what he sees, at the upper of the two lower bars of his
+      // facemask. From under center it comes up from the snap: low for the
+      // first fifth of a second, up over the next.
+      const [ef, ez] = eyesOf(o);
+      const low = r.under ? HELMET.low * (1 - smooth(clamp((state.t - HELMET.rise[0]) / (HELMET.rise[1] - HELMET.rise[0]), 0, 1))) : 0;
+      const bz = ez - HELMET.down - low;
       o.twist = -0.16;
-      o.hands = [[0.54, -0.09, 1.41], [0.52, 0.09, 1.44]];
+      o.hands = [[ef + HELMET.out + 0.01, -0.09, bz - 0.035], [ef + HELMET.out - 0.01, 0.09, bz - 0.005]];
     }
     if (n < 0.08) {
       o.feet = [[0.16, -0.15, A], [-0.14, 0.17, A]];
-      o.pelvisZ = 0.95 + 0.012 * Math.sin(beat * 9);
+      o.pelvisZ = POCKET_HIPS + 0.012 * Math.sin(beat * 9);
     }
   } else if (carrying) {
     // Ball tucked high and tight; the other arm keeps pumping.
@@ -1032,6 +1042,20 @@ export function separate(list, scale = 1) {
   }
 }
 
+// How high a quarterback's hips are when he stands in the pocket (yards).
+export const POCKET_HIPS = 0.95;
+// Where a pose's eyes are in his own space: [forward, up].
+function eyesOf(o) {
+  const up = DIM.torso + DIM.neck;
+  const ha = o.pitch + o.headPitch;
+  return [o.pelvisF + Math.sin(o.pitch) * up + Math.sin(ha) * DIM.head + 0.08, o.pelvisZ + Math.cos(o.pitch) * up + Math.cos(ha) * DIM.head + 0.015];
+}
+// The ball as the man the camera sits in carries it in the pocket: its
+// middle `out` yards ahead of his eyes and `down` below them. From under
+// center it starts `low` yards lower still, and comes up between the two
+// `rise` times after the snap (seconds).
+const HELMET = { out: 0.46, down: 0.29, low: 0.12, rise: [0.12, 0.32] };
+
 // The fastest a man is drawn turning (radians a second).
 const TURN = 14;
 
@@ -1098,7 +1122,7 @@ export function createMotion() {
       const sane = (a, or) => (Number.isFinite(a) ? a : or);
       if (!r) {
         const f = sane(p.facing, Math.PI / 2);
-        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0 };
+        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, under: false };
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
@@ -1160,6 +1184,9 @@ export function createMotion() {
       r.y = py;
       r.facing = r.face;
 
+      // (Whether he took the snap from under center: his hands come up
+      // from there.)
+      if (ctx.state.phase === "presnap") r.under = p === ctx.state.qb && p.y > ctx.state.los - 2.2;
       const T = target(p, ctx, r, now);
       T.face = r.face;
       // Looking round: shoulders and head turned from his hips. (On the

@@ -899,6 +899,66 @@ test("from his own helmet the quarterback carries the ball where he can see it, 
   assert.ok(open[0] < Math.hypot(...flat) - 0.004);
 });
 
+test("from his own helmet the ball rides in one place: set from his eyes, and he keeps one height dropping, set and hitching", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  // A drop from the gun and one from under center, drawn from his eyes on
+  // recorded legs, as first person draws them.
+  const drop = (setup) => {
+    const state = m.engine.createSnap({ ...snapSetup(m), ...setup });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const qb = state.qb;
+    let now = 0;
+    const rows = [];
+    const frame = (snap) => {
+      const ctx = { state, snap, eyes: qb.id };
+      const pose = motion.pose(qb, ctx, now);
+      const J = captured.joints({ p: qb, pose, x: qb.x, y: qb.y }, ctx, now, 1);
+      now += 1 / 60;
+      const ball = m.rig.ballInHands(J, pose);
+      const out = (ball[0] - J.head[0]) * Math.cos(pose.face) + (ball[1] - J.head[1]) * Math.sin(pose.face);
+      // How far under level, from his head, the top of the ball is.
+      return { t: state.t, kind: pose.kind, made: captured.made(qb.id), head: J.head[2] / J.k, out: out / J.k, under: Math.atan2(J.head[2] - ball[2] - 0.12 * J.k, out), speed: Math.hypot(qb.vx, qb.vy) };
+    };
+    for (let i = 0; i < 20; i++) frame(i === 0);
+    const before = qb.y > state.los - 2.2;
+    m.engine.command(state, { type: "snap" });
+    for (let i = 0; i < 84; i++) {
+      m.engine.step(state);
+      rows.push(frame(false));
+    }
+    return { rows, under: before };
+  };
+  const span = (list) => Math.max(...list) - Math.min(...list);
+  for (const setup of [{}, { formation: "iPro", concept: "yankee", auto: true }]) {
+    const { rows, under } = drop(setup);
+    const held = rows.filter((r) => r.kind === "pocket");
+    assert.ok(held.length > 70, `${held.length} frames in the pocket`);
+    // He moves and he stands in it, on recorded legs and on his own.
+    assert.ok(held.some((r) => r.speed > 2 && r.made.startsWith("held:")) && held.some((r) => r.speed < 0.3), "he never both moves and stands");
+    // One height: his head within a tenth of a yard from a third of a
+    // second on. (On the takes as they were walked it rose and fell a
+    // fifth of a yard each time he moved and set.)
+    const settled = held.filter((r) => r.t > 0.45);
+    assert.ok(span(settled.map((r) => r.head)) < 0.1, `his head moves ${span(settled.map((r) => r.head)).toFixed(2)} yd up and down`);
+    // The ball out in front of him, its top a steady angle under level:
+    // that is one place in the picture.
+    for (const r of settled) assert.ok(r.out > 0.36 && r.out < 0.56, `at ${r.t.toFixed(2)} s the ball is ${r.out.toFixed(2)} yd out`);
+    assert.ok(span(settled.map((r) => r.under)) < 0.14, `the top of the ball moves ${span(settled.map((r) => r.under)).toFixed(2)} rad up and down the picture`);
+    const mean = settled.reduce((a, r) => a + r.under, 0) / settled.length;
+    // (Measured from the middle of his head, a little behind and under
+    // his eyes. First person's 64 degree lens sees 0.56 rad below level:
+    // this is in the lower half of its picture, clear of the bottom.)
+    assert.ok(mean > 0.2 && mean < 0.4, `the top of the ball is ${mean.toFixed(2)} rad under level`);
+    // From under center it comes up from the snap: under the picture for
+    // the first fifth of a second.
+    assert.equal(under, !!setup.formation);
+    const early = held.filter((r) => r.t > 0.05 && r.t < 0.2);
+    if (under) for (const r of early) assert.ok(r.under > mean + 0.15, `at ${r.t.toFixed(2)} s the top of the ball is ${r.under.toFixed(2)} rad under level, ${mean.toFixed(2)} later`);
+  }
+});
+
 test("the player the camera sits in is drawn without his head, and his helmet still throws its shadow", async () => {
   const m = await load();
   const THREE = m.three;
