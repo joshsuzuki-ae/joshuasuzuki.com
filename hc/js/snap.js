@@ -1,0 +1,165 @@
+import { createSnap, command, step, readyToSnap, DT } from "../../qb/js/sim/engine.js";
+import { bookSetup } from "../../qb/js/sim/playbooks.js";
+import { KNOBS } from "../../qb/js/sim/knobs.js";
+import { createRng } from "../../qb/js/sim/rng.js";
+import { gainOf } from "../../qb/js/sim/series.js";
+import { playOf, slideOf, engineProtection, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
+import { isRun, isDropback, installFor } from "./install.js";
+import { lineupTraits, noteLineup } from "./roster.js";
+import { createQb, qbStep } from "./qb-ai.js";
+
+// Turns a call and the defense's answer into a QB1 engine snap, and plays it
+// with the simulated quarterback. Everything goes through the engine's own
+// setup fields, commands and state; nothing in /qb changes.
+
+const LINE_TIME = 1.1; // seconds at the line before the snap, at least
+
+// spec: { call, defense, sit: { down, togo, los, ballX }, seed, team, lineup, weather, throwSeed }
+export function buildSnap(spec) {
+  const { call, defense, sit } = spec;
+  const inst = installFor(call.book);
+  const play = playOf(call);
+  const book = bookSetup(inst.id, { name: play.name, condensed: play.condensed });
+  const mods = defense.mods || {};
+  // The engine's own knobs, as this defense plays the snap (what it has seen, what it expects).
+  const knobs = { ...KNOBS, defReact: KNOBS.defReact * (mods.defReact || 1), rushTime: KNOBS.rushTime * (mods.rushTime || 1), ballHawk: KNOBS.ballHawk * (mods.ballHawk || 1) };
+  const tempo = TEMPOS[call.tempo] || TEMPOS.normal;
+  const who = motionWho(call);
+  const dropback = isDropback(play);
+  const run = isRun(play);
+  const tag = dropback ? tagOf(call) : null;
+  const state = createSnap({
+    seed: spec.seed,
+    knobs,
+    los: sit.los,
+    ballX: sit.ballX,
+    dir: call.dir,
+    down: sit.down,
+    togo: sit.togo,
+    formation: call.formation,
+    concept: play.concept,
+    kill: play.concept,
+    coverage: defense.coverage,
+    personnel: defense.personnel,
+    slide: slideOf(call),
+    // On a pass the defense plays the fake by how hard it bites (the linebackers, the rush, and on a trick
+    // play the safeties and deep corners are the engine's, by this read); a handoff and a screen run into
+    // what it expects.
+    runCredibility: run || play.type === "screen" ? defense.pRun ?? 0.5 : defense.paBite ?? 0.5,
+    runType: play.runType || undefined,
+    runSide: run ? runSide(call) : call.dir,
+    runKey: (defense.mods && defense.mods.runKey) || 0,
+    weather: spec.weather || null,
+    auto: true,
+    book,
+    throwSeed: spec.throwSeed,
+    playClock: tempo.snapAt + 2.5,
+    // The call's own motion, protection and tag, and the men on the field.
+    motion: who ? { type: call.motion, role: who.role } : null,
+    protection: dropback ? engineProtection(call) : undefined,
+    tag: tag && tag.route ? { role: tag.role, route: tag.route } : undefined,
+    lineup: spec.lineup && spec.team ? lineupTraits(spec.team, spec.lineup, call.formation) : undefined,
+  });
+  state.hc = { call, play, defense, sit };
+  if (spec.lineup && spec.team) noteLineup(state, spec.team, spec.lineup);
+  applyCall(state);
+  return state;
+}
+
+// What each man ran, for the energy bill. Called again before the snap: a
+// motion that resets the formation re-deals the routes.
+export function applyCall(state) {
+  state.hc.routes = Object.fromEntries(state.offense.filter((p) => p.routeKey).map((p) => [p.label, p.routeKey]));
+}
+
+// One play, start to whistle. `tick()` advances one engine step; the page
+// calls it at 60 Hz and the tests and the call grade loop it.
+export function createPlay(spec, { qbSeed = 1, profile } = {}) {
+  const state = buildSnap(spec);
+  const ai = createQb(createRng(`${spec.seed}:qb:${qbSeed}`), profile);
+  const play = { state, ai, spec, result: null, run: null, snapped: false };
+  play.tick = () => {
+    const s = state;
+    if (play.result) return true;
+    if (s.phase === "dead") return finish(play);
+    if (s.phase === "presnap") {
+      if (!s.atLine) command(s, { type: "set" });
+      if (readyToSnap(s) && s.t - s.atLineT >= LINE_TIME) {
+        applyCall(s);
+        command(s, { type: "snap" });
+        play.snapped = true;
+      }
+    } else {
+      qbStep(ai, s);
+    }
+    step(s, DT);
+    if (s.phase === "dead") return finish(play);
+    return false;
+  };
+  return play;
+}
+
+// The whistle. A handoff (a called run or an RPO give) is settled by the
+// engine's run game (state.run).
+function finish(play) {
+  if (play.result) return true;
+  const s = play.state;
+  let r = s.result;
+  if (r.kind === "run" && s.run) {
+    r = { ...r, note: null };
+    play.run = s.run;
+  }
+  play.result = r;
+  return true;
+}
+
+export function runToEnd(play, maxTicks = 3000) {
+  for (let i = 0; i < maxTicks && !play.tick(); i++);
+  return play.result;
+}
+
+// What counts as a win on this down: 40% of the distance on first, 60% on
+// second, all of it on third and fourth.
+export function needFor(sit) {
+  return sit.down === 1 ? 0.4 * sit.togo : sit.down === 2 ? 0.6 * sit.togo : sit.togo;
+}
+
+export function isSuccess(result, sit) {
+  if (result.turnover || result.kind === "int") return false;
+  return !!result.td || gainOf(result) >= needFor(sit) - 0.05;
+}
+
+// The call's odds against this defense: the same snap replayed with
+// different quarterback and catch dice. `step()` plays one more and returns
+// true when all are in, so the page can spread them over frames.
+export function createGrader(spec, n = 12) {
+  const sit = spec.sit;
+  const t = { yards: 0, wins: 0, sacks: 0, picks: 0, comps: 0, throws: 0 };
+  let i = 0;
+  const step = () => {
+    if (i >= n) return true;
+    i += 1;
+    const play = createPlay({ ...spec, throwSeed: i }, { qbSeed: 100 + i });
+    const r = runToEnd(play);
+    t.yards += r.kind === "int" ? -15 : gainOf(r);
+    if (isSuccess(r, sit)) t.wins += 1;
+    if (r.kind === "sack") t.sacks += 1;
+    if (r.kind === "int") t.picks += 1;
+    if (play.state.throwInfo && !play.state.throwInfo.throwaway) {
+      t.throws += 1;
+      if (r.kind === "complete") t.comps += 1;
+    }
+    return i >= n;
+  };
+  const result = () => {
+    while (!step());
+    return { n, yards: t.yards / n, success: t.wins / n, sack: t.sacks / n, int: t.picks / n, comp: t.throws ? t.comps / t.throws : null };
+  };
+  return { step, result };
+}
+
+export function gradeCall(spec, n = 12) {
+  return createGrader(spec, n).result();
+}
+
+export { gainOf };

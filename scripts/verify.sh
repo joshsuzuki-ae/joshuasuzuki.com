@@ -10,11 +10,11 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-# QB_SUITES says which of QB1's heavy suites to run. With nothing set this
-# script runs everything, in the order below. CI runs it as three jobs
+# QB_SUITES says which of the heavy suites to run. With nothing set this
+# script runs everything, in the order below. CI runs it as four jobs
 # (.github/workflows/ci.yml), since one job running everything was within a
 # minute of its ten-minute limit:
-#   QB_SUITES=skip          everything but QB1's heavy suites: the syntax
+#   QB_SUITES=skip          everything but the heavy suites: the syntax
 #                           check, the site's and RosterLab's tests, QB1's
 #                           small suites (state dice, audio), the ESPN
 #                           connector
@@ -23,12 +23,14 @@ fi
 #   QB_SUITES="flow world"  only the comparison and snap-flow suites (flow)
 #                           and the Gameday and players suites (world);
 #                           either may be given alone
+#   QB_SUITES=hc            only HC1's suite (the head coach's game, on
+#                           QB1's simulation)
 QB_SUITES="${QB_SUITES:-}"
 for suite in ${QB_SUITES}; do
   case "${suite}" in
-    skip | sim | flow | world) ;;
+    skip | sim | flow | world | hc) ;;
     *)
-      echo "ERROR: QB_SUITES has no \"${suite}\" (skip, sim, flow, world)." >&2
+      echo "ERROR: QB_SUITES has no \"${suite}\" (skip, sim, flow, world, hc)." >&2
       exit 2
       ;;
   esac
@@ -38,7 +40,7 @@ if [[ " ${QB_SUITES} " == *" skip "* && "${QB_SUITES}" != "skip" ]]; then
   exit 2
 fi
 # wants <part>: whether this run includes it. "rest" is everything that is
-# not one of QB1's heavy suites.
+# not one of the heavy suites.
 wants() {
   if [ -z "${QB_SUITES}" ]; then return 0; fi
   if [ "$1" = "rest" ]; then [ "${QB_SUITES}" = "skip" ]; return; fi
@@ -71,7 +73,7 @@ node --check theme-init.js
 node --check script.js
 node --check home.js
 node --check space.js
-for f in $(git ls-files 'qb/*.js' 'qb/**/*.js'); do
+for f in $(git ls-files 'qb/*.js' 'qb/**/*.js' 'hc/*.js' 'hc/**/*.js'); do
   node --check "${f}"
 done
 
@@ -145,6 +147,10 @@ if [ "${keys_failed}" -ne 0 ]; then
   echo "ERROR: the concept keys' test failed (see above)." >&2
   exit 1
 fi
+fi
+
+if wants hc; then
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/hc-sim.test.js
 fi
 
 if wants rest; then

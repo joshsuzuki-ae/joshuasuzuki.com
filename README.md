@@ -29,9 +29,9 @@ Requires Node 22+. No AWS credentials.
 npm test
 ```
 
-GitHub Actions runs the same script on every pull request, as three jobs
-(`.github/workflows/ci.yml`): **verify**, **simulation**, and **flow and
-world**. Each runs one part of it (`QB_SUITES`, at the top of the script).
+GitHub Actions runs the same script on every pull request, as four jobs
+(`.github/workflows/ci.yml`): **verify**, **simulation**, **flow and
+world**, and **hc**. Each runs one part of it (`QB_SUITES`, at the top of the script).
 Production deploy is separate
 (`.github/workflows/deploy.yml`) and only assumes the AWS role after
 verify + `sam validate` succeed.
@@ -41,8 +41,8 @@ IAM role `GitHubActionsDeployPersonalSite`. The repo uses GitHub's immutable
 OIDC subjects, so the `sub` claim must be
 `repo:joshsuzuki-ae@272345758/joshuasuzuki.com@1121822714:ref:refs/heads/main`.
 
-Mark **CI / verify**, **CI / simulation** and **CI / flow and world** as
-required status checks on `main` (Settings → Branches). The GitHub API from this environment cannot set branch
+Mark **CI / verify**, **CI / simulation**, **CI / flow and world** and
+**CI / hc** as required status checks on `main` (Settings → Branches). The GitHub API from this environment cannot set branch
 protection.
 
 ## Architecture
@@ -59,3 +59,4 @@ protection.
 - `/fantasy/football/`: Redraft football trade calculator
 - `/sunset/`: Afterglow sunset quality forecast
 - `/qb/`: QB1, a daily quarterback game (hear the call, read the defense, throw on time)
+- `/hc/`: HC1, a head-coach play-calling prototype on QB1's simulation (call from a play sheet; not linked from the site)

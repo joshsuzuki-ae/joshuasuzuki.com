@@ -1,0 +1,966 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const ROOT = path.join(__dirname, "..");
+const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
+
+async function modules() {
+  const names = ["install", "call", "snap", "qb-ai", "defense-ai", "roster", "drive", "sheet", "feedback"];
+  const mods = await Promise.all(names.map((n) => load(`hc/js/${n}.js`)));
+  const m = Object.fromEntries(names.map((n, i) => [n.replace(/-(.)/g, (_, c) => c.toUpperCase()), mods[i]]));
+  m.random = await load("qb/js/sim/rng.js");
+  m.lexicon = await load("qb/js/audio/lexicon.js");
+  m.offense = await load("qb/js/sim/offense.js");
+  m.knobs = await load("qb/js/sim/knobs.js");
+  m.runGame = await load("qb/js/sim/run-game.js");
+  m.defense = await load("qb/js/sim/defense.js");
+  m.players = await load("qb/js/sim/players.js");
+  return m;
+}
+
+const SIT = { down: 1, togo: 10, los: 30, ballX: 160 / 6, quarter: 1, clock: 600, margin: 0 };
+const neutral = (over = {}) => ({ coverage: "cover3", personnel: "nickel", pRun: 0.5, mods: {}, why: [], paBite: 0.6, ...over });
+
+// Every legal call of a book: each play from each formation it can run from,
+// with every motion, protection and tag that applies.
+function* everyCall(m, book, { full = false } = {}) {
+  const inst = m.install.installFor(book);
+  for (const personnel of Object.keys(m.offense.PERSONNEL)) {
+    for (const formation of m.offense.formationsFor(personnel)) {
+      for (const play of inst.plays) {
+        if (m.call.playAllowed(play, formation)) continue;
+        const base = m.call.normalizeCall({ book, personnel, formation, dir: 1, play: play.id });
+        yield base;
+        if (!full) continue;
+        for (const motion of m.call.MOTION_ORDER) if (motion !== "none" && m.offense.motionAllowed(formation, motion)) yield m.call.normalizeCall({ ...base, motion, dir: -1 });
+        for (const protection of m.call.PROTECTION_ORDER) {
+          if (!m.call.protectionAllowed(base, protection)) continue;
+          const c = m.call.normalizeCall({ ...base, protection });
+          for (const tag of m.call.tagOptions(c)) yield m.call.normalizeCall({ ...c, tag: tag.id });
+        }
+      }
+    }
+  }
+}
+
+test("every HC1 call is spoken in words the recorded coach voice has", async () => {
+  const m = await modules();
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "audio", "manifest.json"), "utf8"));
+  const has = (id) => !!manifest.clips[id];
+  let n = 0;
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    for (const call of everyCall(m, book, { full: true })) {
+      const tokens = m.call.callTokens(call);
+      const { groups, missing } = m.lexicon.callClipGroups(tokens, has);
+      assert.deepEqual(missing, [], `${m.call.callText(call)}: no clip for ${missing.join(", ")}`);
+      assert.ok(groups.length >= 3, m.call.callText(call));
+      n += 1;
+    }
+  }
+  assert.ok(n > 2000, `only ${n} calls checked`);
+});
+
+test("a call is assembled in order: personnel, formation, motion, protection, play, tag", async () => {
+  const m = await modules();
+  const call = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, play: "yankee", motion: "across", protection: "max" });
+  assert.equal(m.call.callText(call), "21 Personnel, Brown Right, Z Zip, 19 Max, Yankee");
+  const tagged = m.call.normalizeCall({ book: "mccarthy", personnel: "11", formation: "gunDoubles", dir: -1, play: "smash", protection: "strong", tag: "X:go" });
+  assert.equal(m.call.callText(tagged), "11, Gun Split Left, 60 Lion, Smash, X Go");
+  const run = m.call.normalizeCall({ book: "mcvay", personnel: "13", formation: "tight13", dir: 1, play: "duo", tag: "weak" });
+  assert.equal(m.call.callText(run), "13, Tight Right, Duo Left");
+  const kinds = m.call.callTokens(call).map((t) => t.kind);
+  assert.deepEqual(kinds, ["personnel", "formation", "motion", "protection", "concept"]);
+});
+
+test("each playbook installs its plays, a run package and every personnel grouping", async () => {
+  const m = await modules();
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    const inst = m.install.installFor(book);
+    assert.deepEqual([...inst.groups].sort(), Object.keys(m.offense.PERSONNEL).sort(), `${book} groupings`);
+    assert.ok(inst.plays.filter((p) => p.type === "run").length >= 4, `${book} run package`);
+    assert.ok(inst.plays.length >= 11);
+  }
+});
+
+test("every play of every book runs on QB1's engine to a real result, the same every time", async () => {
+  const m = await modules();
+  let n = 0;
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    for (const call of everyCall(m, book)) {
+      const spec = { call, defense: neutral({ personnel: ["12", "13", "21"].includes(call.personnel) ? "base" : "nickel" }), sit: SIT, seed: 100 + n };
+      const a = m.snap.runToEnd(m.snap.createPlay(spec));
+      const b = m.snap.runToEnd(m.snap.createPlay(spec));
+      assert.ok(a && Number.isFinite(a.yards), `${m.call.callText(call)}: ${JSON.stringify(a)}`);
+      assert.deepEqual({ kind: a.kind, yards: a.yards }, { kind: b.kind, yards: b.yards }, m.call.callText(call));
+      if (m.install.isRun(m.call.playOf(call))) assert.equal(a.kind, "run");
+      n += 1;
+    }
+  }
+  assert.ok(n > 400);
+});
+
+test("the called motion, protection and tag are what the engine runs", async () => {
+  const m = await modules();
+  const base = { book: "mccarthy", personnel: "11", formation: "gunDoubles", dir: 1, play: "drive" };
+  const still = m.snap.createPlay({ call: m.call.normalizeCall(base), defense: neutral(), sit: SIT, seed: 5 });
+  m.snap.runToEnd(still);
+  assert.equal(still.state.motion, null);
+  const moved = m.snap.createPlay({ call: m.call.normalizeCall({ ...base, motion: "across" }), defense: neutral(), sit: SIT, seed: 5 });
+  m.snap.runToEnd(moved);
+  assert.equal(moved.state.motion.type, "across");
+  assert.equal(moved.state.byId[moved.state.motion.id].label, "H");
+  // Protection: scat sends the back out, max keeps the back and the tight end in.
+  const blockers = (protection) => {
+    const p = m.snap.createPlay({ call: m.call.normalizeCall({ ...base, protection }), defense: neutral(), sit: SIT, seed: 5 });
+    while (!p.snapped && !p.tick());
+    return p.state.offense.filter((o) => o.pos !== "OL" && (o.routeKey === "block" || o.routeKey === "checkdown")).length;
+  };
+  assert.equal(blockers("scat"), 0);
+  assert.equal(blockers("weak"), 1);
+  assert.equal(blockers("max"), 2);
+  assert.equal(m.call.protectionCount(m.call.normalizeCall({ ...base, protection: "max" })), 7);
+  // The slide is the engine's.
+  const slide = (protection) => m.snap.buildSnap({ call: m.call.normalizeCall({ ...base, protection }), defense: neutral(), sit: SIT, seed: 5 }).slide;
+  assert.equal(slide("weak"), -1);
+  assert.equal(slide("strong"), 1);
+  // A tag changes one route and makes that man the first look, even after a motion re-deals the routes.
+  const tagged = m.snap.createPlay({ call: m.call.normalizeCall({ ...base, motion: "across", tag: "Z:post" }), defense: neutral(), sit: SIT, seed: 5 });
+  while (!tagged.snapped && !tagged.tick());
+  const z = tagged.state.offense.find((o) => o.label === "Z");
+  assert.equal(z.routeKey, "post");
+  assert.equal(tagged.state.reads[0].id, z.id);
+});
+
+test("the simulated quarterback plays like a believable starter", async () => {
+  const m = await modules();
+  // The calls come from the sheet's section for the spot, sent in by the simulated caller the balance is
+  // measured with (scripts/hc-sim/caller.mjs): he runs about as often as NFL callers do there.
+  const { pickCall } = await load("scripts/hc-sim/caller.mjs");
+  const t = { att: 0, comp: 0, yds: 0, sack: 0, int: 0, away: 0, runs: 0, runYds: 0, plays: 0, runCalls: 0, draws: 0 };
+  for (let g = 0; g < 30; g++) {
+    const book = m.install.PLAYBOOK_ORDER[g % 5];
+    const inst = m.install.installFor(book);
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`dc${g}`));
+    const pick = m.random.createRng(`pick${g}`);
+    for (let i = 0; i < 24; i++) {
+      const sit = { ...SIT, down: pick.int(1, 3), togo: pick.int(2, 11), los: pick.int(15, 75) };
+      const section = m.sheet.sectionFor({ ...sit, us: 0, them: 0, section: "openers" }, i);
+      const call = pickCall(pick, m.sheet.quickCalls(inst, section, sit), section);
+      const play0 = m.call.playOf(call);
+      t.plays += 1;
+      if (play0.type === "run") t.runCalls += 1;
+      if (play0.runType === "draw") t.draws += 1;
+      const defense = m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
+      const play = m.snap.createPlay({ call, defense, sit, seed: g * 100 + i });
+      const r = m.snap.runToEnd(play);
+      m.defenseAi.recordPlay(dc, sit, call, defense, { kind: r.kind, yards: m.snap.gainOf(r), success: m.snap.isSuccess(r, sit) });
+      if (r.kind === "run") {
+        t.runs += 1;
+        t.runYds += r.yards;
+      } else if (r.kind === "sack") t.sack += 1;
+      else {
+        t.att += 1;
+        if (play.state.throwInfo && play.state.throwInfo.throwaway) t.away += 1;
+        if (r.kind === "complete") {
+          t.comp += 1;
+          t.yds += r.yards;
+        }
+        if (r.kind === "int") t.int += 1;
+      }
+    }
+  }
+  // Each band sits two or three points either side of what these 720 snaps measure (noted beside it), so a
+  // drift in the quarterback or the engine under him fails here. Reset them when he is retuned.
+  const comp = t.comp / t.att;
+  const ypa = t.yds / t.att;
+  const sack = t.sack / (t.att + t.sack);
+  assert.ok(comp > 0.593 && comp < 0.653, `completion rate ${comp.toFixed(3)}`); // 0.623
+  assert.ok(ypa > 5.8 && ypa < 6.8, `yards per attempt ${ypa.toFixed(2)}`); // 6.33
+  // Sacks come from pressure (qb-ai.js heldUp): with a loose rusher closing, some snaps he doesn't get it out.
+  assert.ok(sack > 0.04 && sack < 0.09, `sack rate ${sack.toFixed(3)}`); // 0.066
+  assert.ok(t.int / t.att > 0.008 && t.int / t.att < 0.035, `interception rate ${(t.int / t.att).toFixed(3)}`); // 0.020
+  // (Low against Sundays' 5%: a pass with nobody underneath comes with a back who checks and releases.)
+  assert.ok(t.away / t.att > 0.003 && t.away / t.att < 0.035, `throwaway rate ${(t.away / t.att).toFixed(3)}`); // 0.015
+  assert.ok(t.runYds / t.runs > 4.25 && t.runYds / t.runs < 5.15, `yards per carry ${(t.runYds / t.runs).toFixed(2)}`); // 4.69
+  // The caller: with a third of these snaps on third down he runs on about a third of them, and the draw is a change-up.
+  assert.ok(t.runCalls / t.plays > 0.28 && t.runCalls / t.plays < 0.34, `runs called on ${(t.runCalls / t.plays).toFixed(2)} of plays`);
+  assert.ok(t.draws / t.runCalls < 0.18, `draws are ${(t.draws / t.runCalls).toFixed(2)} of the runs called`);
+});
+
+// One call, a fresh coordinator every snap, on first and ten: yards per call
+// and what went wrong when it went wrong.
+function trial(m, call, { reps = 80, sit = SIT, force = null, back = null, against = null } = {}) {
+  const t = { yards: 0, sacks: 0, away: 0, ints: 0, convert: 0 };
+  for (let i = 0, n = 0; n < reps; i++) {
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`trial${i}`));
+    const defense = force ? force(dc, i) : m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
+    // `against: "pressure"`: only the snaps the coordinator answered with a pressure; "coverage": the rest.
+    if (against && !!m.defense.COVERAGES[defense.coverage].pressure !== (against === "pressure")) continue;
+    n += 1;
+    const team = m.roster.createTeam();
+    // A substitution: this man at running back.
+    if (back) team.pins["RB:RB"] = back;
+    const play = m.snap.createPlay({ call, defense, sit, seed: 500 + i, team, lineup: m.roster.lineupFor(team, call.formation) });
+    const r = m.snap.runToEnd(play);
+    const gain = r.kind === "int" ? 0 : m.snap.gainOf(r);
+    t.yards += gain;
+    if (gain >= sit.togo) t.convert += 1;
+    if (r.kind === "sack") t.sacks += 1;
+    if (r.kind === "int") t.ints += 1;
+    if (play.state.throwInfo && play.state.throwInfo.throwaway) t.away += 1;
+  }
+  return { yards: t.yards / reps, sacks: t.sacks / reps, away: t.away / reps, ints: t.ints / reps, convert: t.convert / reps };
+}
+
+test("no call is a cheat code and none is a wasted call", async () => {
+  const m = await modules();
+  const seen = {};
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    const inst = m.install.installFor(book);
+    // Each call is measured with the protection the sheet sends it in with (13 Leak Shot with max protect,
+    // the four-vertical calls sliding strong).
+    const sent = {};
+    for (const section of ["normal", "thirdLong"]) for (const q of m.sheet.quickCalls(inst, section, SIT)) sent[q.call.play] = q.call.protection;
+    for (const play of inst.plays) {
+      if (play.type === "run" || !play.book) continue;
+      const formation = play.formations[0];
+      const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: play.id, motion: "none", protection: sent[play.id] || "weak" });
+      // Shots are boom or bust: they need more snaps to settle (over 200 a shot's yards swing by more than one a call).
+      const shot = play.type === "pa" || play.type === "trick";
+      const r = trial(m, call, { reps: shot ? 500 : play.type === "dropback" ? 150 : 80 });
+      seen[`${book}:${play.id}`] = r.yards;
+      // The bands are 3 to 12 yards a call, 3 to 15 for a shot.
+      assert.ok(r.yards >= 3 && r.yards <= (shot ? 15 : 12), `${book} ${play.name}: ${r.yards.toFixed(1)} yards a call`);
+    }
+  }
+  // The calls the first build got wrong.
+  for (const key of ["shanahan:yankee", "johnson:long-fake-dig"]) assert.ok(seen[key] < 15, `${key} ${seen[key].toFixed(1)}`);
+  // Floors a few tenths under what each measures (6.8, 8.0, 7.6, 5.7). The Flea Flicker's is looser: the
+  // engine's run action is being rebalanced.
+  assert.ok(seen["johnson:boot-flood"] > 6.4, `johnson:boot-flood ${seen["johnson:boot-flood"].toFixed(1)}`);
+  assert.ok(seen["johnson:flea-flicker"] > 6, `johnson:flea-flicker ${seen["johnson:flea-flicker"].toFixed(1)}`);
+  assert.ok(seen["reid:texas"] > 7.2, `reid:texas ${seen["reid:texas"].toFixed(1)}`);
+  // (Its flat is the fullback's. Man coverage covers him now, so it is worth less than when he ran free.)
+  assert.ok(seen["shanahan:boot-keeper"] > 5.3, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)}`);
+  // Boot Keeper is the riskier of the two boots, not the better one for free.
+  assert.ok(seen["shanahan:boot-keeper"] < seen["johnson:boot-flood"] + 1, `boot keeper ${seen["shanahan:boot-keeper"].toFixed(1)} vs boot flood ${seen["johnson:boot-flood"].toFixed(1)}`);
+});
+
+test("max protect on four verticals costs the checkdown: thrown away, not held until the pocket goes", async () => {
+  const m = await modules();
+  // Max protect keeps the back in: there is no checkdown. He used to wait on it for 4.3 seconds and was
+  // sacked on two calls in three. Now (first and 10, 200 snaps) All-Go is thrown away on 67%, sacked 2%,
+  // intercepted 5%, 3.1 yards a call; All-Go Special 73%, 2%, 4%, 2.0. With the back out (the checkdown)
+  // they are both 5.3 a call, sacked 7%, which is why the sheet sends these two in sliding strong.
+  for (const [book, id, away, shotYards, outletYards] of [["mccarthy", "all-go", 0.67, 2.8, 5.0], ["reid", "all-go-special", 0.73, 1.7, 5.0]]) {
+    const base = m.call.normalizeCall({ book, personnel: "11", formation: "gunTrips", dir: 1, play: id, motion: "none" });
+    const shot = trial(m, m.call.normalizeCall({ ...base, protection: "max" }), { reps: 200 });
+    const outlet = trial(m, base, { reps: 200 });
+    const line = `${id} with max protect: sacked ${shot.sacks.toFixed(2)}, thrown away ${shot.away.toFixed(2)}, intercepted ${shot.ints.toFixed(2)}, ${shot.yards.toFixed(1)} yards a call`;
+    assert.ok(shot.sacks < 0.07, line);
+    assert.ok(shot.away > away - 0.04 && shot.away < away + 0.04, line);
+    assert.ok(shot.ints < 0.09, line);
+    assert.ok(shot.yards > shotYards && shot.yards < shotYards + 0.7, line);
+    assert.ok(outlet.sacks < 0.11 && outlet.yards > outletYards && outlet.yards < outletYards + 0.7, `${id} with the back out: sacked ${outlet.sacks.toFixed(2)}, ${outlet.yards.toFixed(1)} yards a call`);
+  }
+});
+
+test("no ready-made shot is a sack trap, and each comes with the protection it needs", async () => {
+  const m = await modules();
+  // The sheet's shots, as it calls them on a normal down and on third and long.
+  const seen = new Map();
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    const inst = m.install.installFor(book);
+    for (const [section, sit] of [["normal", SIT], ["thirdLong", { ...SIT, down: 3, togo: 8 }]]) {
+      for (const q of m.sheet.quickCalls(inst, section, sit)) if (q.kind === "shot") seen.set(`${book}:${q.call.play}`, q.call);
+    }
+  }
+  assert.equal(seen.size, 5, `${seen.size} shots on the sheets`);
+  const want = { "all-go": "strong", "all-go-special": "strong", "13-leak-shot": "max", yankee: "weak", "flea-flicker": "weak" };
+  for (const [key, call] of seen) {
+    assert.equal(call.protection, want[call.play], `${key} comes with ${call.protection}`);
+    const r = trial(m, call, { reps: 150 });
+    // Neither a sack trap nor a throwaway: each is sacked on 0 to 7% of these snaps, and the most thrown
+    // away is the Leak Shot at 14%.
+    assert.ok(r.away < 0.23, `${key} is thrown away on ${r.away.toFixed(2)} of its calls`);
+    assert.ok(r.sacks < 0.1, `${key} (${call.protection}) is sacked on ${r.sacks.toFixed(2)} of its calls, thrown away on ${r.away.toFixed(2)}, ${r.yards.toFixed(1)} yards a call`);
+  }
+});
+
+test("a pass with nobody underneath comes with an outlet: the back checks and releases, and max protect keeps him in", async () => {
+  const m = await modules();
+  const callOf = (book, id, over = {}) => {
+    const play = m.install.installFor(book).playById[id];
+    const formation = play.formations[0];
+    return m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: id, motion: "none", ...over });
+  };
+  // Yankee from the I: the post and the deep cross, and both backs and the tight end blocking.
+  const yankee = callOf("shanahan", "yankee");
+  assert.equal(m.call.outletOf(yankee).pos, "RB");
+  assert.equal(m.call.engineProtection(yankee), "check");
+  const s = m.snap.buildSnap({ call: yankee, defense: neutral(), sit: SIT, seed: 1 });
+  assert.equal(s.byRole.rb.routeKey, "checkdown");
+  assert.equal(s.reads[s.reads.length - 1].role, "rb", "he is the last look");
+  assert.equal(s.byRole.b2.routeKey, "block", "the fullback still blocks");
+  // Max protect is the coach keeping him in: the play as drawn.
+  const kept = callOf("shanahan", "yankee", { protection: "max" });
+  assert.equal(kept.protection, "max", "max protect can be called on it");
+  assert.equal(m.call.outletOf(kept), null);
+  assert.equal(m.call.engineProtection(kept), undefined);
+  assert.equal(m.snap.buildSnap({ call: kept, defense: neutral(), sit: SIT, seed: 1 }).byRole.rb.routeKey, "block");
+  // The call is spoken the same either way: a checking back still counts in the protection.
+  assert.equal(m.call.protectionCount(yankee), m.call.protectionCount(kept));
+  // A play that already has a man underneath, or no back to release, runs as drawn.
+  for (const [book, id] of [["mcvay", "13-leak-shot"], ["johnson", "boot-flood"], ["mccarthy", "all-go"], ["mcvay", "over-wheel"], ["reid", "bubble-screen"]]) {
+    assert.equal(m.call.outletOf(callOf(book, id)), null, `${book}:${id}`);
+  }
+  // With him out, the play-action shots are thrown, not thrown away (each was 25 to 56% without him).
+  for (const [book, id] of [["shanahan", "yankee"], ["shanahan", "drift"], ["johnson", "pa-crossers"], ["johnson", "long-fake-dig"]]) {
+    const r = trial(m, callOf(book, id), { reps: 150 });
+    assert.ok(r.away < 0.12, `${book}:${id} is thrown away on ${r.away.toFixed(2)} of its calls`);
+  }
+});
+
+test("sacks come from pressure: against a blitz the protection decides it, and its price is routes", async () => {
+  const m = await modules();
+  const callOf = (book, id, protection) => {
+    const play = m.install.installFor(book).playById[id];
+    const formation = play.formations[0];
+    return m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: id, motion: "none", protection });
+  };
+  // 150 snaps each that the coordinator answered with a pressure. Max protect is never sacked more than
+  // either slide on the same call; what it costs is the routes, which shows as throwaways.
+  for (const [book, id] of [["reid", "z-in"], ["mccarthy", "smash"], ["mcvay", "dagger"], ["mccarthy", "all-go"]]) {
+    const weak = trial(m, callOf(book, id, "weak"), { reps: 150, against: "pressure" });
+    const strong = trial(m, callOf(book, id, "strong"), { reps: 150, against: "pressure" });
+    const max = trial(m, callOf(book, id, "max"), { reps: 150, against: "pressure" });
+    const line = `${book}:${id} against pressure, sacked / thrown away: slide weak ${weak.sacks.toFixed(2)} / ${weak.away.toFixed(2)}, slide strong ${strong.sacks.toFixed(2)} / ${strong.away.toFixed(2)}, max protect ${max.sacks.toFixed(2)} / ${max.away.toFixed(2)}`;
+    // (It measures, sacked: Z-In 4% and 5% sliding against 0% with max protect, Smash 3% and 3% against 0%,
+    // Dagger 15% and 15% against 3%, All-Go 25% and 17% against 4%.)
+    assert.ok(max.sacks <= Math.min(weak.sacks, strong.sacks), line);
+    if (id === "dagger" || id === "all-go") assert.ok(max.sacks < Math.min(weak.sacks, strong.sacks) - 0.05, line);
+    // (Four verticals with the back kept in have no checkdown, so it is thrown away more: 45% against 23%
+    // and 10%.)
+    if (id === "all-go") assert.ok(max.away > Math.max(weak.away, strong.away), line);
+  }
+  // With men kept in and fewer than three reads from the concept, he reads the routes it doesn't: a go as a
+  // peek off his last step, before the concept's reads; anything else after them.
+  const readsOf = (book, id, protection) => {
+    const play = m.snap.createPlay({ call: callOf(book, id, protection), defense: neutral(), sit: SIT, seed: 7 });
+    m.snap.runToEnd(play);
+    return play.ai.reads.map((rd) => `${play.state.byId[rd.id].routeKey}${rd.peek ? " (peek)" : ""}`);
+  };
+  assert.deepEqual(readsOf("shanahan", "burner-post", "max"), ["go (peek)", "post"]);
+  assert.deepEqual(readsOf("johnson", "pa-crossers", "max"), ["go (peek)", "post"]);
+  assert.deepEqual(readsOf("mcvay", "over-wheel", "max"), ["go (peek)", "deepCross"]);
+  assert.deepEqual(readsOf("shanahan", "drift", "max"), ["go", "post"]);
+  // (Over-Wheel from ace twins: its flat isn't on the field, so the concept reads two of its four routes.)
+  assert.deepEqual(readsOf("mcvay", "over-wheel", "weak"), ["go (peek)", "deepCross", "wheel", "dig"]);
+  assert.deepEqual(readsOf("shanahan", "dagger-stick", "max"), ["daggerDig", "seam", "flat"]);
+  // With three reads from the concept he reads it as drawn.
+  assert.deepEqual(readsOf("shanahan", "burner-post", "weak"), ["post", "dig", "checkdown"]);
+  assert.deepEqual(readsOf("shanahan", "yankee", "weak"), ["post", "deepCross", "checkdown"]);
+  // Where max protect leaves two routes that are both shots downfield, against plain coverage it is well
+  // short of the same call with its routes out. (It measures Burner Post 2.6 against 8.7, PA Crossers 1.8
+  // against 9.4, Over-Wheel 5.2 against 14.2. Yankee and Shanahan's Drift are not on this list any more:
+  // on this engine Yankee's deep cross with everyone kept in is completed six times in ten at 3.3 s, and
+  // they measure 13.3 against 12.5 and 9.9 against 8.6.)
+  for (const [book, id, margin] of [["shanahan", "burner-post", 3], ["johnson", "pa-crossers", 3], ["mcvay", "over-wheel", 3]]) {
+    const kept = trial(m, callOf(book, id, "max"), { reps: 300, against: "coverage" });
+    const released = trial(m, callOf(book, id, "weak"), { reps: 300, against: "coverage" });
+    assert.ok(kept.yards < released.yards - margin, `${book}:${id} against coverage: max protect ${kept.yards.toFixed(1)} yards a call, released ${released.yards.toFixed(1)}`);
+  }
+  // Where max protect leaves two routes out, the sheet's hint line says what the coach is buying.
+  const hint = (book, id, protection) => m.call.glossary(callOf(book, id, protection)).protection;
+  for (const [book, id] of [["shanahan", "burner-post"], ["johnson", "pa-crossers"], ["shanahan", "drift"], ["mcvay", "drift"], ["mcvay", "over-wheel"]]) {
+    assert.equal(m.call.routesOut(callOf(book, id, "max")), 2, `${book}:${id}`);
+    assert.match(hint(book, id, "max"), /leaves two routes out: built for a blitz, and against coverage there is often nobody open\.$/, `${book}:${id}`);
+    assert.doesNotMatch(hint(book, id, "weak"), /built for a blitz/, `${book}:${id}`);
+  }
+  // Not where it leaves three or more, nor where it only keeps the outlet in on a play drawn with two.
+  for (const [book, id] of [["mcvay", "dagger"], ["reid", "bunch-mesh"], ["mccarthy", "all-go"], ["johnson", "long-fake-dig"], ["johnson", "flea-flicker"]]) {
+    assert.doesNotMatch(hint(book, id, "max"), /built for a blitz/, `${book}:${id}`);
+  }
+  // A screen is thrown over the rush and a boot runs from it: neither is a sack because a rusher is close.
+  for (const [book, id] of [["mcvay", "rb-screen"], ["johnson", "boot-flood"]]) {
+    const r = trial(m, callOf(book, id, "weak"), { reps: 100, against: "pressure" });
+    assert.ok(r.sacks < 0.04, `${book}:${id} against pressure: sacked ${r.sacks.toFixed(2)}`);
+  }
+});
+
+test("play-action is only as good as the fake: a defense playing pass rushes through it", async () => {
+  const m = await modules();
+  const D = m.defenseAi;
+  const yankee = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, play: "yankee" });
+  const run = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, play: "wide-zone" });
+  const told = (plays) => (dc) => {
+    for (const [call, result] of plays) D.recordPlay(dc, SIT, call, { personnel: "base", coverage: "cover3" }, result);
+    // His own call: a coordinator who has seen the fake also plays coverage for it.
+    return D.callDefense(dc, SIT, yankee, m.knobs.KNOBS);
+  };
+  const ran = { kind: "run", yards: 5, success: true };
+  const threw = { kind: "complete", yards: 14, success: true };
+  const setUp = told(Array.from({ length: 6 }, () => [run, ran]));
+  const worn = told(Array.from({ length: 6 }, () => [yankee, threw]));
+  const a = setUp(D.createCoordinator(m.random.createRng(1)));
+  const b = worn(D.createCoordinator(m.random.createRng(1)));
+  assert.ok(a.paBite > b.paBite + 0.3, `bite ${a.paBite.toFixed(2)} vs ${b.paBite.toFixed(2)}`);
+  // The bite is the run read the engine plays the fake by: its rush comes
+  // slower against a bought fake.
+  const { fakeRead } = await load("qb/js/sim/defense.js");
+  const rush = (d) => d.mods.rushTime * fakeRead(d.paBite).rushTime;
+  assert.ok(rush(a) > rush(b) + 0.15, `rush ${rush(a).toFixed(2)} vs ${rush(b).toFixed(2)}`);
+  assert.ok(b.why.some((w) => /fake/.test(w)), b.why.join(" "));
+  // (400 snaps a side: a shot's yards swing by two a call over 80. It measures 11.5 against 6.4 yards a
+  // call, first downs on 36% against 19%, and a sack on 0% against 13%.)
+  const good = trial(m, yankee, { force: setUp, reps: 400 });
+  const bad = trial(m, yankee, { force: worn, reps: 400 });
+  assert.ok(good.yards > bad.yards + 1.5, `${good.yards.toFixed(1)} vs ${bad.yards.toFixed(1)} yards a call`);
+  // And it moves the chains less often, and gets him hit more.
+  assert.ok(good.convert > bad.convert + 0.05, `first downs ${good.convert.toFixed(2)} vs ${bad.convert.toFixed(2)}`);
+  assert.ok(good.sacks < bad.sacks - 0.04, `sacks ${good.sacks.toFixed(2)} vs ${bad.sacks.toFixed(2)}`);
+});
+
+test("the Flea Flicker is a run-down call, and the sheet's hint says so", async () => {
+  const m = await modules();
+  const D = m.defenseAi;
+  const flea = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "ucDoubles", dir: 1, play: "flea-flicker" });
+  assert.match(m.call.glossary(flea).play, /A call for a run down: worth most when he is leaning run or isn't sure, least when he is leaning pass/);
+  // Here, a coordinator fresh for each snap: on first and 10
+  // he isn't sure (a run read of 0.53), on third and 8 he is playing pass (0.10), and after three quick
+  // passes from this grouping he is too (0.24). It measures 8.4, 4.8 and 5.1 yards a call (a shot's yards swing by one or two over 300 snaps). The margin is loose: the engine's run action is being rebalanced, and the hint's numbers wait for it.
+  const cold = trial(m, flea, { reps: 300 });
+  const long = trial(m, flea, { reps: 300, sit: { ...SIT, down: 3, togo: 8 } });
+  const quick = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "gunTrips", dir: 1, play: "shift-slant-flat" });
+  const shown = (dc) => {
+    for (let i = 0; i < 3; i++) D.recordPlay(dc, SIT, quick, { personnel: "nickel", coverage: "cover3" }, { kind: "complete", yards: 6, success: true });
+    return D.callDefense(dc, SIT, flea, m.knobs.KNOBS);
+  };
+  const lean = shown(D.createCoordinator(m.random.createRng(1)));
+  assert.ok(lean.pRun <= 0.35, `after three passes from this grouping he expects run ${lean.pRun.toFixed(2)}`);
+  const thrown = trial(m, flea, { reps: 300, force: shown });
+  assert.ok(cold.yards > long.yards + 1.5, `first and 10 ${cold.yards.toFixed(1)} vs third and 8 ${long.yards.toFixed(1)} yards a call`);
+  assert.ok(cold.yards > thrown.yards + 1.5, `first and 10 ${cold.yards.toFixed(1)} vs after three passes ${thrown.yards.toFixed(1)} yards a call`);
+});
+
+test("the slant is a read: he waits for the receiver to clear the man inside him, and throws at once when nobody is there", async () => {
+  const m = await modules();
+  const D = m.drive;
+  const call = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "gunTrips", dir: 1, play: "shift-slant-flat" });
+  const waited = [];
+  const atOnce = [];
+  let told = 0;
+  for (const coverage of ["cover3", "cover1", "cover2", "cover4"]) {
+    for (let seed = 1; seed <= 25; seed++) {
+      const spec = { call, defense: neutral({ coverage }), sit: SIT, seed };
+      const play = m.snap.createPlay(spec);
+      const result = m.snap.runToEnd(play);
+      const th = play.ai.threw;
+      if (!th || !th.id || play.state.byId[th.id].routeKey !== "slant" || th.pressure !== "clean") continue;
+      const beat = play.ai.log.find((e) => e.kind === "beat" && e.id === th.id);
+      // (A beat is 0.7 s at most: he throws when the receiver is past the man, or looks anyway.)
+      if (beat) assert.ok(th.t > beat.t && th.t < beat.t + 1.5, `waited from ${beat.t.toFixed(2)} s, threw at ${th.t.toFixed(2)} s`);
+      (beat ? waited : atOnce).push(th.t);
+      if (beat && result.kind === "complete") {
+        const fb = m.feedback.explain(play, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), result, {}), m.snap.gradeCall(spec, 2));
+        if (fb.reasons.some((r) => /waited a beat/.test(r.text))) told += 1;
+      }
+    }
+  }
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  // (Of 100 snaps it measures 63 slants thrown after a wait, at 1.45 s on average, 24 thrown with nobody
+  // in the lane when he came to them, and the card naming the wait on 34 completions.)
+  assert.ok(waited.length >= 20, `${waited.length} slants thrown after a wait`);
+  assert.ok(mean(waited) > 1.1 && mean(waited) < 1.7, `slants thrown after a wait come out at ${mean(waited).toFixed(2)} s`);
+  assert.ok(atOnce.length >= 5, `${atOnce.length} slants thrown without a wait`);
+  assert.ok(told >= 5, `the card names the wait on ${told} completions`);
+});
+
+test("third and short: an underneath defender cuts the crosser, and the card says so", async () => {
+  const m = await modules();
+  const D = m.drive;
+  // What each converts today (Shallow 61%, Drive 67%), three points either side. Sundays are about 50%:
+  // when the engine's third and 3 comes down, these bands come down with it.
+  for (const [book, id, low, high] of [["shanahan", "shallow", 0.58, 0.64], ["mccarthy", "drive", 0.64, 0.7]]) {
+    const play = m.install.installFor(book).playById[id];
+    const formation = play.formations[0];
+    const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: id });
+    // The engine's technique (qb/js/sim/coverage.js) is tested there; here the crossers stay in a sane range on the money down.
+    const money = trial(m, call, { reps: 150, sit: { ...SIT, down: 3, togo: 3 } });
+    assert.ok(money.convert > low && money.convert < high, `${play.name} on third and 3: ${money.convert.toFixed(2)}`);
+  }
+  // The rule is the money down's: nobody is cut on first down, somebody is on third and 3.
+  const call = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "shallow" });
+  const first = m.snap.createPlay({ call, defense: neutral(), sit: SIT, seed: 3 });
+  m.snap.runToEnd(first);
+  assert.ok(!first.state.defense.some((d) => d.ai.cut));
+  let told = 0;
+  let cuts = 0;
+  for (let seed = 1; seed <= 80; seed++) {
+    const sit = { ...SIT, down: 3, togo: 3 };
+    const spec = { call, defense: neutral(), sit, seed };
+    const play = m.snap.createPlay(spec);
+    const result = m.snap.runToEnd(play);
+    if (play.state.defense.some((d) => d.ai.cut && d.ai.cut.collided)) cuts += 1;
+    // (A snap that ends in a sack while a crosser is still being held up ends with the collision on.)
+    for (const r of play.state.receivers) assert.ok((r.held === 1 && !r.contact) || (r.contact && r.contact.until >= play.state.t - 0.05), "the collision ends");
+    const fb = m.feedback.explain(play, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), result, {}), m.snap.gradeCall(spec, 2));
+    if (fb.reasons.some((r) => /cut .*crossing route/.test(r.text))) told += 1;
+  }
+  assert.ok(cuts >= 20, `${cuts} of 80 snaps had a crosser cut`);
+  assert.ok(told >= 1, "the card names the cut when it beat the throw");
+});
+
+test("short yardage converts about as often as it does on Sundays", async () => {
+  const m = await modules();
+  const rate = (down, togo, back) => {
+    let n = 0;
+    let made = 0;
+    for (const book of m.install.PLAYBOOK_ORDER) {
+      const inst = m.install.installFor(book);
+      const formation = (inst.book.plays.find((p) => p.type === "run") || { formations: ["gunTrey"] }).formations[0];
+      for (const play of inst.plays.filter((p) => p.type === "run")) {
+        const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[formation].personnel, formation, dir: 1, play: play.id });
+        const r = trial(m, call, { reps: 100, sit: { ...SIT, down, togo }, back });
+        n += 1;
+        made += r.convert;
+      }
+    }
+    return made / n;
+  };
+  // Third and one is the power back's down: with him in it converts like Sundays, and the feature back
+  // (a yard a carry better in the open field) is the worse choice there.
+  const one = rate(3, 1, "rb3");
+  const feature = rate(3, 1);
+  const three = rate(3, 3);
+  // It measures 65% with the power back, 55% with the feature back and 44% on third and three.
+  assert.ok(one > 0.62 && one < 0.68, `third and one with the power back ${one.toFixed(2)}`);
+  assert.ok(feature > 0.52 && feature < one - 0.07, `third and one with the feature back ${feature.toFixed(2)}, the power back ${one.toFixed(2)}`);
+  assert.ok(three > 0.42 && three < 0.47, `third and three ${three.toFixed(2)}`);
+  assert.ok(feature > three + 0.05);
+});
+
+test("the coordinator matches personnel and keeps a book on your tendencies", async () => {
+  const m = await modules();
+  const D = m.defenseAi;
+  const fresh = () => D.createCoordinator(m.random.createRng(3));
+  const dc = fresh();
+  assert.equal(D.matchPersonnel(dc, SIT, "13"), "base");
+  assert.equal(D.matchPersonnel(dc, SIT, "21"), "base");
+  assert.equal(D.matchPersonnel(dc, SIT, "11"), "nickel");
+  assert.equal(D.matchPersonnel(dc, SIT, "10"), "dime");
+  assert.equal(D.matchPersonnel(dc, { ...SIT, down: 3, togo: 9 }, "11"), "dime");
+  assert.equal(D.matchPersonnel(dc, SIT, "12"), "base");
+  // Hurry-up: nobody substitutes.
+  dc.lastPersonnel = "nickel";
+  assert.equal(D.matchPersonnel(dc, SIT, "13", { hurry: true }), "nickel");
+  // Run it every first down and he expects it; throw from 12 personnel and he goes nickel against it.
+  const run = m.call.normalizeCall({ book: "mccarthy", personnel: "12", formation: "aceTwins", dir: 1, play: "inside-zone" });
+  const pass = m.call.normalizeCall({ book: "mccarthy", personnel: "12", formation: "gunFlex12", dir: 1, play: "drive" });
+  const before = D.expectRun(dc, SIT, { personnel: "12", formation: "aceTwins" });
+  for (let i = 0; i < 5; i++) D.recordPlay(dc, SIT, run, { personnel: "base", coverage: "cover3" }, { kind: "run", yards: 4, success: true });
+  const after = D.expectRun(dc, SIT, { personnel: "12", formation: "aceTwins" });
+  assert.ok(after > before + 0.12, `${before.toFixed(2)} -> ${after.toFixed(2)}`);
+  const passer = fresh();
+  for (let i = 0; i < 6; i++) D.recordPlay(passer, SIT, pass, { personnel: "base", coverage: "cover3" }, { kind: "complete", yards: 8, success: true });
+  assert.ok(D.expectRun(passer, SIT, { personnel: "12", formation: "gunFlex12" }) < 0.3);
+  assert.equal(D.matchPersonnel(passer, SIT, "12"), "nickel");
+  const scout = D.selfScout(passer);
+  assert.equal(scout.plays, 6);
+  assert.equal(scout.downs[0].runs, 0);
+  // Expecting run, he plays single-high and the fake bites; expecting pass, two-high and it doesn't.
+  const single = new Set(["cover3", "cover1", "cover3Match", "cover1Blitz", "cover1Dog", "fireZone", "cover0"]);
+  const share = (book) => {
+    let n = 0;
+    for (let i = 0; i < 300; i++) if (single.has(D.callDefense(book, SIT, run, m.knobs.KNOBS).coverage)) n += 1;
+    return n / 300;
+  };
+  assert.ok(share(dc) > share(passer) + 0.15, `${share(dc).toFixed(2)} vs ${share(passer).toFixed(2)}`);
+  assert.ok(D.callDefense(dc, SIT, run, m.knobs.KNOBS).paBite > D.callDefense(passer, SIT, pass, m.knobs.KNOBS).paBite + 0.2);
+});
+
+test("a concept repeated from the same formation gets recognized; a new look gets a fresh answer", async () => {
+  const m = await modules();
+  const D = m.defenseAi;
+  const dc = D.createCoordinator(m.random.createRng(9));
+  const dagger = m.call.normalizeCall({ book: "mcvay", personnel: "11", formation: "ucDoubles", dir: 1, play: "dagger" });
+  const fitShare = (call) => {
+    let n = 0;
+    for (let i = 0; i < 400; i++) if (m.defense.conceptBeats("dagger", D.callDefense(dc, SIT, call, m.knobs.KNOBS).coverage)) n += 1;
+    return n / 400;
+  };
+  const first = fitShare(dagger);
+  for (let i = 0; i < 3; i++) D.recordPlay(dc, SIT, dagger, { personnel: "nickel", coverage: "cover3" }, { kind: "complete", yards: 14, success: true });
+  const d = D.callDefense(dc, SIT, dagger, m.knobs.KNOBS);
+  assert.equal(d.seen, 3);
+  assert.ok(d.mods.defReact < 1 && d.mods.ballHawk > 1);
+  assert.ok(d.why.some((w) => /seen Dagger/.test(w)));
+  assert.ok(fitShare(dagger) < first - 0.15, `${first.toFixed(2)} -> ${fitShare(dagger).toFixed(2)}`);
+  const newLook = m.call.normalizeCall({ ...dagger, formation: "gunTrips" });
+  assert.equal(D.callDefense(dc, SIT, newLook, m.knobs.KNOBS).seen, 0);
+  assert.ok(fitShare(newLook) > fitShare(dagger) + 0.1);
+});
+
+test("runs answer the box, the side, and what the defense expects", async () => {
+  const m = await modules();
+  const R = m.runGame;
+  const mean = (book, personnel, formation, play, defense, tag = "strong") => {
+    const call = m.call.normalizeCall({ book, personnel, formation, dir: 1, play, tag });
+    // The engine's run game, on the snap HC1 builds for the call.
+    const s = m.snap.buildSnap({ call, defense, sit: SIT, seed: 11 });
+    return R.runOutlook(s);
+  };
+  // Two tight ends against nickel is a lighter box than against base.
+  const base = mean("mcvay", "12", "aceTwins", "duo", neutral({ personnel: "base" }));
+  const nickel = mean("mcvay", "12", "aceTwins", "duo", neutral({ personnel: "nickel" }));
+  assert.ok(nickel.mean > base.mean + 0.2, `${nickel.mean.toFixed(2)} vs ${base.mean.toFixed(2)}`);
+  // A defense playing run stops the zone run; the draw needs one playing pass.
+  const keyed = mean("mccarthy", "11", "gunTrey", "inside-zone", neutral({ pRun: 0.8 }));
+  const loose = mean("mccarthy", "11", "gunTrey", "inside-zone", neutral({ pRun: 0.2 }));
+  assert.ok(loose.mean > keyed.mean + 1);
+  assert.ok(keyed.factors.some((f) => f.label === "keyed"));
+  const drawVsPass = mean("mccarthy", "11", "gunDoubles", "draw", neutral({ pRun: 0.15, personnel: "dime" }));
+  const drawVsRun = mean("mccarthy", "11", "gunDoubles", "draw", neutral({ pRun: 0.75 }));
+  assert.ok(drawVsPass.mean > drawVsRun.mean + 2);
+  // The model's yards are what the play returns, and a long one is possible.
+  const rng = m.random.createRng(4);
+  let long = 0;
+  let sum = 0;
+  for (let i = 0; i < 2000; i++) {
+    const r = R.rollRun(rng, loose, SIT.los);
+    assert.ok(r.yards >= -4 && r.yards <= 70);
+    sum += r.yards;
+    if (r.yards >= 15) long += 1;
+  }
+  // The roll sits above the model's mean: a run through the line adds a second-level gain one time in three.
+  assert.ok(sum / 2000 > loose.mean && sum / 2000 < loose.mean + 3, `rolled ${(sum / 2000).toFixed(2)} on a mean of ${loose.mean.toFixed(2)}`);
+  assert.ok(long > 10 && long < 400);
+});
+
+test("the Shovel Option: he flips it under an end who chases and lets it ride when the end sits", async () => {
+  const m = await modules();
+  const call = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunTrey", dir: 1, play: "shovel-option" });
+  const t = { chased: 0, sat: 0, flipChased: 0, flipSat: 0, yards: 0, n: 160, flipAt: 0, flips: 0 };
+  for (let i = 0; i < t.n; i++) {
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`shovel${i}`));
+    const defense = m.defenseAi.callDefense(dc, SIT, call, m.knobs.KNOBS);
+    const play = m.snap.createPlay({ call, defense, sit: SIT, seed: 1000 + i * 7919 });
+    const r = m.snap.runToEnd(play);
+    // The engine decides at the snap whether the unblocked end chases the back.
+    const chased = !!play.state.rpoBite;
+    const flipped = !!play.state.throwInfo;
+    assert.ok(flipped || r.kind === "run", `snap ${i}: ${r.kind}`);
+    t[chased ? "chased" : "sat"] += 1;
+    if (flipped) {
+      t[chased ? "flipChased" : "flipSat"] += 1;
+      t.flipAt += play.state.throwInfo.t;
+      t.flips += 1;
+      assert.equal(play.state.byId[play.state.throwInfo.targetId].routeKey, "shovel");
+    }
+    t.yards += m.snap.gainOf(r);
+  }
+  assert.ok(t.chased >= 30 && t.sat >= 30, `the end chased ${t.chased} and sat ${t.sat}`);
+  // He reads it right about nine times in ten.
+  assert.ok(t.flipChased / t.chased > 0.88, `end chasing: flipped ${t.flipChased} of ${t.chased}`);
+  assert.ok(t.flipSat / t.sat < 0.2, `end sitting: flipped ${t.flipSat} of ${t.sat}`);
+  // The engine flips it at the end of the ride.
+  assert.ok(Math.abs(t.flipAt / t.flips - 1) < 0.08, `flipped at ${(t.flipAt / t.flips).toFixed(2)} s`);
+  assert.ok(t.yards / t.n > 3.6 && t.yards / t.n < 4.4, `${(t.yards / t.n).toFixed(1)} yards a call`);
+});
+
+test("substitutions: traits reach the engine, legs tire and the bench recovers", async () => {
+  const m = await modules();
+  const R = m.roster;
+  const team = R.createTeam();
+  const lineup = R.lineupFor(team, "gunDoubles");
+  assert.deepEqual(Object.keys(lineup).sort(), ["H", "RB", "X", "Y", "Z"]);
+  assert.equal(new Set(Object.values(lineup).map((p) => p.id)).size, 5);
+  assert.equal(lineup.Z.id, "wr2");
+  const call = m.call.normalizeCall({ book: "mccarthy", personnel: "11", formation: "gunDoubles", dir: 1, play: "all-go" });
+  const withBurner = m.snap.buildSnap({ call, defense: neutral(), sit: SIT, seed: 3, team, lineup });
+  const plain = m.snap.buildSnap({ call, defense: neutral(), sit: SIT, seed: 3 });
+  const z = (s) => s.offense.find((p) => p.label === "Z");
+  assert.ok(z(withBurner).attrs.speed > z(plain).attrs.speed * 1.03);
+  assert.equal(z(withBurner).hc.tag, "WR2");
+  // Run him into the ground and the next man is up; the coach can pin a choice.
+  for (let i = 0; i < 8; i++) R.spendEnergy(team, lineup, { routes: { Z: "go" } });
+  assert.ok(team.energy.wr2 < 55);
+  assert.ok(m.players.tiredLegs(team.energy.wr2) < 1);
+  assert.notEqual(R.lineupFor(team, "gunDoubles").Z.id, "wr2");
+  assert.equal(team.energy.te3, 100);
+  R.cycleSlot(team, "gunDoubles", "RB");
+  assert.equal(R.lineupFor(team, "gunDoubles").RB.id, "rb2");
+  R.restAll(team, 100);
+  assert.equal(R.lineupFor(team, "gunDoubles").Z.id, "wr2");
+});
+
+test("a drive keeps down, distance, field position and the clock", async () => {
+  const m = await modules();
+  const D = m.drive;
+  const rng = m.random.createRng(2);
+  const drive = D.newDrive({ name: "t", quarter: 4, clock: 200, los: 25, timeouts: 2, us: 10, them: 14 });
+  assert.equal(D.downText(drive), "1st & 10");
+  assert.equal(D.spotText(drive.los), "OWN 25");
+  let e = D.applyPlay(drive, { kind: "run", yards: 4, t: 4 });
+  assert.equal(drive.down, 2);
+  assert.equal(drive.togo, 6);
+  assert.ok(drive.running);
+  // The clock runs between plays by tempo; a timeout or an incompletion stops it.
+  const c0 = drive.clock;
+  D.runoff(drive, "hurry");
+  assert.equal(c0 - drive.clock, m.call.TEMPOS.hurry.runoff);
+  e = D.applyPlay(drive, { kind: "incomplete", yards: 0, t: 3 });
+  assert.ok(!drive.running);
+  assert.equal(drive.down, 3);
+  const c1 = drive.clock;
+  D.runoff(drive, "milk");
+  assert.equal(drive.clock, c1);
+  e = D.applyPlay(drive, { kind: "complete", yards: 9.2, t: 4 });
+  assert.ok(e.firstDown);
+  assert.equal(drive.down, 1);
+  assert.equal(drive.los, 38);
+  assert.ok(D.callTimeout(drive));
+  assert.equal(drive.timeouts, 1);
+  assert.ok(!drive.running);
+  // The two-minute warning stops it once.
+  const warn = D.newDrive({ name: "t", quarter: 2, clock: 150, los: 40, timeouts: 3 });
+  D.applyPlay(warn, { kind: "run", yards: 3, t: 5 });
+  assert.equal(D.runoff(warn, "normal"), "twoMinute");
+  assert.equal(warn.clock, 120);
+  assert.ok(!warn.running);
+  // Sacks move it back, fourth down failed is a turnover on downs.
+  const stall = D.newDrive({ name: "t", quarter: 1, clock: 900, los: 50, timeouts: 3 });
+  D.applyPlay(stall, { kind: "sack", yards: -7, t: 3 });
+  assert.equal(stall.togo, 17);
+  assert.equal(stall.los, 43);
+  for (let i = 0; i < 3; i++) D.applyPlay(stall, { kind: "incomplete", yards: 0, t: 3 });
+  assert.equal(stall.over.kind, "downs");
+  // Touchdowns are seven; interceptions end it; kicks and punts are the coach's call.
+  const score = D.newDrive({ name: "t", quarter: 1, clock: 900, los: 92, timeouts: 3 });
+  assert.equal(D.downText(score), "1st & Goal");
+  D.applyPlay(score, { kind: "complete", yards: 8, td: true, t: 4 });
+  assert.deepEqual([score.over.kind, score.points, score.us], ["td", 7, 7]);
+  const pick = D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 });
+  D.applyPlay(pick, { kind: "int", yards: 0, turnover: true, t: 4 });
+  assert.equal(pick.over.kind, "int");
+  const kick = D.newDrive({ name: "t", quarter: 1, clock: 900, los: 80, timeouts: 3 });
+  assert.equal(D.fieldGoal(kick).dist, 37);
+  assert.ok(D.fieldGoal(kick).p > 0.9);
+  D.kickFieldGoal(kick, rng);
+  assert.ok(["fg", "fgMiss"].includes(kick.over.kind));
+  const away = D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 });
+  D.punt(away, rng);
+  assert.equal(away.over.kind, "punt");
+});
+
+test("the daily game is four drives, the same for everyone with that playbook that day", async () => {
+  const m = await modules();
+  const D = m.drive;
+  const a = D.createGame("2026-12-10", "mcvay");
+  const b = D.createGame("2026-12-10", "mcvay");
+  assert.deepEqual(a.plan, b.plan);
+  assert.deepEqual(a.theirs, b.theirs);
+  const names = [];
+  while (!a.over) {
+    const sc = D.nextScenario(a);
+    names.push(sc.name);
+    const drive = D.newDrive(sc);
+    D.applyPlay(drive, { kind: "complete", yards: 100, td: true, t: 5 });
+    D.finishDrive(a, drive);
+  }
+  assert.deepEqual(names.slice(0, 3), ["Opening drive", "Two-minute drill", "Third quarter"]);
+  assert.ok(["Four-minute drill", "Final drive"].includes(names[3]), names[3]);
+  assert.equal(a.us, 28);
+  assert.equal(a.result, a.us > a.them ? "win" : a.us < a.them ? "loss" : "tie");
+  assert.equal(a.drives.length, 4);
+  assert.notDeepEqual(D.createGame("2026-12-11", "mcvay").plan, a.plan);
+});
+
+test("the play sheet opens on the right section with ready-made calls for every book", async () => {
+  const m = await modules();
+  const S = m.sheet;
+  const D = m.drive;
+  const d = (over) => ({ ...D.newDrive({ name: "t", quarter: 1, clock: 900, los: 40, timeouts: 3 }), ...over });
+  assert.equal(S.sectionFor(d({ section: "openers" }), 0), "openers");
+  assert.equal(S.sectionFor(d({}), 8), "normal");
+  assert.equal(S.sectionFor(d({ down: 2, togo: 11 }), 8), "backOnTrack");
+  assert.equal(S.sectionFor(d({ down: 3, togo: 1 }), 8), "thirdShort");
+  assert.equal(S.sectionFor(d({ down: 3, togo: 5 }), 8), "thirdMedium");
+  assert.equal(S.sectionFor(d({ down: 3, togo: 12 }), 8), "thirdLong");
+  assert.equal(S.sectionFor(d({ down: 4, togo: 1 }), 8), "fourth");
+  assert.equal(S.sectionFor(d({ los: 88 }), 8), "redZone");
+  assert.equal(S.sectionFor(d({ los: 97 }), 8), "goalLine");
+  assert.equal(S.sectionFor(d({ los: 6 }), 8), "backedUp");
+  assert.equal(S.sectionFor(d({ quarter: 4, clock: 100, us: 3, them: 7 }), 8), "twoMinute");
+  assert.equal(S.sectionFor(d({ quarter: 4, clock: 200, us: 7, them: 3 }), 8), "fourMinute");
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    const inst = m.install.installFor(book);
+    for (const section of Object.keys(S.SECTIONS)) {
+      const calls = S.quickCalls(inst, section, SIT);
+      assert.ok(calls.length >= 4, `${book} ${section}`);
+      assert.equal(new Set(calls.map((c) => c.call.play)).size, calls.length);
+      for (const c of calls) assert.deepEqual(m.call.normalizeCall(c.call), c.call, `${book} ${section} ${c.title}`);
+      // A trick play is a run fake: it is offered on normal downs, where the line names it, and nowhere a
+      // line's own choices aren't in the book.
+      if (section !== "normal") assert.ok(!calls.some((c) => inst.playById[c.call.play].type === "trick"), `${book} ${section} offers a trick play`);
+    }
+    assert.ok(S.quickCalls(inst, "twoMinute", SIT).every((c) => c.call.tempo === "hurry"));
+    assert.ok(S.quickCalls(inst, "fourMinute", SIT).every((c) => c.call.tempo === "milk"));
+  }
+  // Johnson's book has no straight dropback: its third and long and two-minute lines are its play-action
+  // passes, and the Flea Flicker is on normal downs only.
+  const johnson = m.install.installFor("johnson");
+  const titles = (section) => S.quickCalls(johnson, section, SIT).map((c) => c.title);
+  assert.deepEqual(titles("thirdLong"), ["Long-Fake Dig", "PA Crossers", "TE Screen", "Draw"]);
+  assert.deepEqual(titles("twoMinute"), ["Shift Slant-Flat", "Long-Fake Dig", "PA Crossers", "TE Screen", "Draw"]);
+  assert.ok(titles("normal").includes("Flea Flicker"));
+});
+
+test("before the snap HC1 runs QB1's call flow with no play clock: radio, huddle, break, the line", async () => {
+  const m = await modules();
+  const { createPreSnap, AT_LINE_TIME } = await load("hc/js/presnap.js");
+  const { createGameEvents, EV } = await load("qb/js/app/game-events.js");
+  const call = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunTrips", dir: 1, play: "stick" });
+  const run = (opts = {}, drive = (pre) => {
+    let t = 0;
+    while (!pre.step(1 / 60) && t < 60) t += 1 / 60;
+    return t;
+  }) => {
+    const events = createGameEvents();
+    const heard = [];
+    const shown = [];
+    events.on("*", (name, detail) => heard.push([name, detail]));
+    const ui = { call: (lines) => shown.push(["call", lines.map((l) => l.text)]), relay: (lines) => shown.push(["relay", lines.map((l) => l.text)]), said: () => {}, hide: () => shown.push(["hide"]) };
+    const pre = createPreSnap(events, { tokens: m.call.callTokens(call), sit: { down: 3, togo: 6, los: 44 }, mikeNum: 54, slide: -1, ui, ...opts });
+    const seconds = drive(pre);
+    return { pre, seconds, names: heard.map(([name]) => name).filter((n) => n !== EV.PHASE), stages: heard.filter(([n]) => n === EV.PHASE).map(([, d]) => d.to), heard, shown };
+  };
+  // The huddle: the call, the quarterback's relay with the count and the break, the walk up, then the Mike and the slide.
+  const huddle = run();
+  assert.deepEqual(huddle.names, [EV.DOWN_START, EV.CALL_START, EV.CALL_END, EV.RELAY_START, EV.HUDDLE_BREAK, EV.RELAY_END, EV.AT_LINE]);
+  assert.deepEqual(huddle.stages, ["call", "relay", "break", "line"]);
+  assert.ok(!huddle.names.includes(EV.RADIO_CUT), "no play clock: the radio is never cut off");
+  const said = m.call.callTokens(call).map((t) => t.text);
+  assert.deepEqual(huddle.shown[0], ["call", said]);
+  assert.deepEqual(huddle.shown[1][1].slice(-2), ["On one", "Ready, break!"]);
+  assert.ok(!huddle.shown[1][1].includes(said[0]) && huddle.shown[1][1].includes(said[said.length - 1]), "he gives the huddle the play, not the personnel");
+  assert.deepEqual(huddle.shown[2], ["hide"]);
+  const line = huddle.heard.find(([n]) => n === EV.AT_LINE)[1];
+  assert.equal(line.mikeNum, 54);
+  assert.equal(line.slide, -1);
+  assert.equal(line.playClock, null);
+  assert.equal(huddle.heard[0][1].down, 3);
+  assert.ok(huddle.pre.ready && huddle.seconds > 6 && huddle.seconds < 16, `the huddle takes ${huddle.seconds.toFixed(1)} s`);
+  // The hurry-up: no huddle, the call goes in at the line.
+  const hurry = run({ noHuddle: true });
+  assert.deepEqual(hurry.names, [EV.DOWN_START, EV.CALL_START, EV.CALL_END, EV.AT_LINE]);
+  assert.ok(hurry.seconds < huddle.seconds - 2.5, `no huddle ${hurry.seconds.toFixed(1)} s, huddle ${huddle.seconds.toFixed(1)} s`);
+  // With nothing to hear at the line he doesn't wait there.
+  assert.ok(Math.abs(huddle.seconds - run({ lineTime: 0 }).seconds - AT_LINE_TIME) < 0.05);
+  // Skip ahead, from the call or from the huddle: straight to the line, ready to go.
+  for (const after of [0.5, 7]) {
+    const skipped = run({}, (pre) => {
+      for (let t = 0; t < after; t += 1 / 60) pre.step(1 / 60);
+      pre.skip();
+      return after;
+    });
+    assert.ok(skipped.pre.ready && skipped.pre.step(1 / 60));
+    assert.equal(skipped.names[skipped.names.length - 1], EV.AT_LINE);
+    assert.equal(skipped.names.filter((n) => n === EV.AT_LINE).length, 1);
+    assert.ok(skipped.names.includes(after < 1 ? EV.CALL_SKIP : EV.RELAY_END));
+  }
+});
+
+test("feedback says what the defense was in and why the call worked or didn't", async () => {
+  const m = await modules();
+  const D = m.drive;
+  let seen = 0;
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    const inst = m.install.installFor(book);
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`f${book}`));
+    for (const [i, q] of m.sheet.quickCalls(inst, "normal", SIT).concat(m.sheet.quickCalls(inst, "thirdLong", SIT)).entries()) {
+      const drive = D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 });
+      const defense = m.defenseAi.callDefense(dc, SIT, q.call, m.knobs.KNOBS);
+      const spec = { call: q.call, defense, sit: SIT, seed: 40 + i };
+      const play = m.snap.createPlay(spec);
+      const result = m.snap.runToEnd(play);
+      const entry = D.applyPlay(drive, result, {});
+      const grade = m.snap.gradeCall(spec, 4);
+      assert.ok(grade.success >= 0 && grade.success <= 1 && Number.isFinite(grade.yards));
+      const fb = m.feedback.explain(play, entry, grade);
+      assert.ok(fb.headline.text.length > 3);
+      assert.ok(fb.reasons.length >= 1 && fb.reasons.length <= 4, `${q.title}: ${fb.reasons.length} reasons`);
+      assert.ok(["A", "B", "C", "D"].includes(fb.letter));
+      assert.ok(fb.verdict.length > 8);
+      assert.ok(fb.defense.coverage && fb.defense.personnel);
+      for (const r of fb.reasons) assert.ok(!/undefined|NaN/.test(r.text), r.text);
+      seen += 1;
+    }
+  }
+  assert.ok(seen >= 40);
+});
+
+test("a screen plays out on QB1's convoy, is never thrown hot, and the card says why it went that way", async () => {
+  const m = await modules();
+  const D = m.drive;
+  let thrown = 0;
+  let caught = 0;
+  let yards = 0;
+  for (const [book, id, formation] of [["mcvay", "rb-screen", "ucDoubles"], ["shanahan", "jet-sweep-rb-screen", "gunTrey"], ["johnson", "te-screen", null], ["reid", "bubble-screen", null]]) {
+    const play0 = m.install.installFor(book).playById[id];
+    const f = formation || play0.formations[0];
+    const call = m.call.normalizeCall({ book, personnel: m.install.FORMATIONS[f].personnel, formation: f, dir: 1, play: id, motion: "none" });
+    // A play named for its motion carries it, whatever the coach picked.
+    assert.equal(call.motion, id.startsWith("jet-sweep") ? "jet" : "none");
+    for (const coverage of ["cover3", "cover2", "cover1", "cover0", "fireZone"]) {
+      for (let seed = 1; seed <= 6; seed++) {
+        const spec = { call, defense: neutral({ coverage }), sit: SIT, seed };
+        const play = m.snap.createPlay(spec);
+        const result = m.snap.runToEnd(play);
+        const s = play.state;
+        assert.ok(s.screen, "the engine set up the screen");
+        if (id.endsWith("rb-screen")) assert.equal(s.screen.ol.length, 3, "three linemen release");
+        assert.equal(play.screen, undefined, "no HC1 model after the catch");
+        const man = s.byId[s.reads[0].id];
+        if (s.throwInfo && s.throwInfo.targetId) {
+          thrown += 1;
+          assert.notEqual(play.ai.threw.why, "hot", "a screen is the answer to the rush, not a hot throw");
+          if (man.route.key === "screen") assert.ok(s.throwInfo.t >= man.route.delay + 0.3, `thrown at ${s.throwInfo.t.toFixed(2)} before the back was out`);
+        }
+        if (result.kind === "complete") {
+          caught += 1;
+          yards += result.yards;
+        }
+        const fb = m.feedback.explain(play, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), result, {}), m.snap.gradeCall(spec, 2));
+        assert.ok(fb.reasons.length >= 1);
+        for (const r of fb.reasons) assert.ok(!/undefined|NaN/.test(r.text), r.text);
+        if (result.kind === "complete") assert.ok(fb.reasons.some((r) => /screen|convoy/i.test(r.text)), fb.reasons.map((r) => r.text).join(" / "));
+      }
+    }
+  }
+  assert.ok(caught / thrown > 0.74, `${caught} of ${thrown} caught`);
+  assert.ok(yards / caught > 8.3 && yards / caught < 9.7, `${(yards / caught).toFixed(1)} yards a catch`);
+});
+
+test("HC1 is its own page: strict CSP, QB1 imported not copied, and nothing on the site links to it", async () => {
+  const html = fs.readFileSync(path.join(ROOT, "hc", "index.html"), "utf8");
+  assert.match(html, /Content-Security-Policy/);
+  assert.match(html, /default-src 'none'/);
+  assert.match(html, /noindex/);
+  assert.ok(!/<script(?![^>]*src=)/.test(html), "no inline scripts");
+  const files = fs.readdirSync(path.join(ROOT, "hc", "js"));
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(ROOT, "hc", "js", f), "utf8");
+    for (const imp of src.matchAll(/from "([^"]+)"/g)) assert.ok(imp[1].startsWith("./") || imp[1].startsWith("../../qb/js/"), `${f} imports ${imp[1]}`);
+  }
+  assert.ok(!fs.existsSync(path.join(ROOT, "hc", "js", "sim")), "the simulation stays in /qb");
+  for (const page of ["index.html", "home.js", "script.js", "resume/index.html", "qb/index.html"]) {
+    const file = path.join(ROOT, page);
+    if (fs.existsSync(file)) assert.ok(!/["'/]hc\//.test(fs.readFileSync(file, "utf8")), `${page} links to /hc/`);
+  }
+});
