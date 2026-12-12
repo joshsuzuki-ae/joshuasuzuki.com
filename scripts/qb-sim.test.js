@@ -2619,8 +2619,8 @@ test("screens: a bubble is best thrown on time; held, it is rallied to (and so i
     const held = yardsAt("reid", "Bubble Screen", coverage, 0.97, 60);
     assert.ok(onTime > held, `bubble vs ${coverage}: ${onTime.toFixed(1)} yd on time, ${held.toFixed(1)} held half a second`);
   }
-  const te = yardsAt("johnson", "TE Screen", "cover2", 1.32, 60);
-  const teHeld = yardsAt("johnson", "TE Screen", "cover2", 1.82, 60);
+  const te = yardsAt("johnson", "TE Screen", "cover2", 1.32, 150);
+  const teHeld = yardsAt("johnson", "TE Screen", "cover2", 1.82, 150);
   assert.ok(te >= teHeld, `TE screen vs cover2: ${te.toFixed(1)} on time, ${teHeld.toFixed(1)} held`);
 });
 

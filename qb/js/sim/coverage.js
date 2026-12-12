@@ -400,27 +400,74 @@ function underTrail(state, d, dt, r, trail = true) {
   manCover(state, d, dt, d.ai.helpMan);
 }
 
-// Who plasters whom, worked out together every tick: the closest pairs first,
-// every receiver getting a man before any gets two (the crosser is picked up
-// by whoever he runs into); spare men double the nearest.
+// Who plasters whom. A man picks his receiver once and keeps him: he re-picks
+// only when the receiver leaves his area (PLASTER_AREA yards away), another
+// is clearly nearer (by PLASTER_SWITCH), or one nobody has comes out nearer. New picks go closest pair
+// first, every receiver getting a man before any gets two (the crosser is
+// picked up by whoever he runs into); spare men double the nearest.
+const PLASTER_AREA = 12;
+const PLASTER_SWITCH = 5;
 function plasterPlan(state) {
   if (state.plasterT === state.t) return state.plaster;
   const men = state.defense.filter((d) => d.ai.assign.t === "zone" && state.zones[d.ai.assign.zone] && state.zones[d.ai.assign.zone].kind !== "deep" && !d.rush);
   const out = routesOut(state).map((r) => ({ r, p: project(r, 0.3) }));
-  const pairs = [];
-  for (const d of men) for (const x of out) pairs.push({ d, r: x.r, k: Math.hypot(x.p.x - d.x, x.p.y - d.y) });
-  pairs.sort((a, b) => a.k - b.k);
+  const dist = (d, x) => Math.hypot(x.p.x - d.x, x.p.y - d.y);
+  const prev = state.plaster || new Map();
   const plan = new Map();
   const has = new Set();
+  const held = new Set(prev.values());
+  for (const d of men) {
+    const x = out.find((o) => o.r === prev.get(d.id));
+    if (!x || has.has(x.r.id) || dist(d, x) > PLASTER_AREA) continue;
+    const k = dist(d, x);
+    if (out.some((o) => dist(d, o) < k - (held.has(o.r) ? PLASTER_SWITCH : 0))) continue;
+    plan.set(d.id, x.r);
+    has.add(x.r.id);
+  }
+  const pairs = [];
+  for (const d of men) if (!plan.has(d.id)) for (const x of out) pairs.push({ d, r: x.r, k: dist(d, x) });
+  pairs.sort((a, b) => a.k - b.k);
   for (const { d, r } of pairs) {
     if (plan.has(d.id) || has.has(r.id)) continue;
     plan.set(d.id, r);
     has.add(r.id);
   }
-  for (const { d, r } of pairs) if (!plan.has(d.id)) plan.set(d.id, r);
+  for (const { d, r } of pairs) if (!plan.has(d.id)) plan.set(d.id, prev.get(d.id) && out.some((o) => o.r === prev.get(d.id)) ? prev.get(d.id) : r);
   state.plaster = plan;
   state.plasterT = state.t;
   return plan;
+}
+
+// A vertical past him with nobody left in front: he doesn't chase it or hunt
+// for someone, he sinks under it, eyes on the quarterback, to HELP_UNDER_MAX.
+function goneDeep(state, d, r) {
+  return r.y > d.y + 2 && r.vy > 3 && Math.abs(r.vx) < r.vy * 0.8;
+}
+// Every route out is past him, or far from him: the nearest vertical past him.
+function nobodyInFront(state, d) {
+  if (state.ball.state !== "held") return null;
+  let near = null;
+  let k = Infinity;
+  for (const r of routesOut(state)) {
+    if (!goneDeep(state, d, r)) {
+      if (Math.abs(r.x - d.x) < PLASTER_AREA) return null;
+      continue;
+    }
+    const dist = Math.hypot(r.x - d.x, r.y - d.y);
+    if (dist < k) {
+      k = dist;
+      near = r;
+    }
+  }
+  return near;
+}
+function sinkUnder(state, d, dt, r) {
+  const qb = state.qb;
+  d.faceTarget = { x: qb.x, y: qb.y };
+  // His leverage is taken once, inside the man, and kept.
+  if (!d.ai.sink || d.ai.sink.id !== r.id) d.ai.sink = { id: r.id, inside: r.x < state.ballX ? 0.8 : -0.8 };
+  const pr = project(r, 0.35);
+  steer(d, pr.x + d.ai.sink.inside, Math.max(d.y, Math.min(pr.y - 3, state.los + HELP_UNDER_MAX)), dt, { speedFrac: 0.85, brakeScale: 0.6 });
 }
 
 // The down has run long: past his last hitch by this much, or he has left the
@@ -452,7 +499,9 @@ function zoneCover(state, d, dt, z) {
     if (mine) return deepOver(state, d, dt, z, mine);
   } else if (longDown(state)) {
     const r = plasterPlan(state).get(d.id);
-    if (r) return underTrail(state, d, dt, r, false);
+    if (r && !goneDeep(state, d, r)) return underTrail(state, d, dt, r, false);
+    const v = r || nobodyInFront(state, d);
+    if (v) return sinkUnder(state, d, dt, v);
   }
   const look = z.kind === "deep" ? 0.8 : 0.45;
   let best = null;
