@@ -36,6 +36,46 @@ export function deepBallRise(s, deadFor = 0) {
   return RISE.height * amount * smooth((s.t - ti.t) / RISE.up) * (1 - smooth((deadFor - RISE.hold) / RISE.down));
 }
 
+// Down after the whistle. The world says how his head is turned each frame;
+// once his eyes are near the ground the view tips and turns with his head, so
+// a sack, a tackle and a slide each tip it the way he actually falls. A
+// thrower's follow-through and a man bent at the waist stay above `from`.
+//
+// The view tips no further than `most` either way. Flat on his back his head
+// faces straight up or past it, and on his front straight into the turf: the
+// whole time the result is showing that is a picture of sky or of grass.
+// Held at `most` he sees the men standing over him, which is what a man who
+// has been put down looks at. `lean` rolls the picture as it tips back, so
+// the ground is plainly under his shoulder. Set `most` to Math.PI for the
+// head's own angle.
+export const DOWN = { from: 1.35, to: 0.9, most: 0.5, lean: 0.35 };
+
+export function downAmount(eyeZ) {
+  return smooth((DOWN.from - eyeZ) / (DOWN.from - DOWN.to));
+}
+
+// The yaw and pitch that look along `head` ([x, y, z], any length). There are
+// two: on his back his head goes past straight up, and a view that had to stay
+// under 90 degrees would spin half a turn there. The one whose yaw is nearer
+// `yaw` is the one he got to by tipping back, so pitch may pass a quarter turn.
+// Close to straight up or down the yaw is whatever it was.
+export function headAim(head, yaw, out = {}) {
+  const flat = Math.hypot(head[0], head[1]);
+  const len = Math.hypot(flat, head[2]) || 1;
+  const up = Math.atan2(head[2], flat);
+  if (flat / len < 0.1) {
+    out.yaw = yaw;
+    out.pitch = up;
+    return out;
+  }
+  const at = Math.atan2(head[1], head[0]);
+  const off = angleDiff(yaw, at);
+  const over = Math.abs(off) > Math.PI / 2;
+  out.yaw = yaw + (over ? angleDiff(yaw, at + Math.PI) : off);
+  out.pitch = over ? Math.sign(up || 1) * Math.PI - up : up;
+  return out;
+}
+
 export function angleDiff(a, b) {
   let d = (b - a) % (Math.PI * 2);
   if (d > Math.PI) d -= Math.PI * 2;
@@ -56,6 +96,8 @@ const ease = (dt, k) => 1 - Math.exp(-dt * k);
 //   look         { yaw, pitch } offsets from the arrow keys or the mouse
 //   mouseLook    the player steers the eyes after the snap too
 //   ball         [x, y, z] drawn position of the ball, when it's loose
+//   head         [x, y, z] the way his head faces, from the world's last
+//                frame, or null
 //   deadFor      seconds since the whistle
 //   calm         no head bob or shake (reduced motion)
 function goal(view, s, ctx, out) {
@@ -120,16 +162,24 @@ function goal(view, s, ctx, out) {
     out.yaw = view.yaw;
     out.pitch = view.pitch;
   }
-  // A sack puts him on his back, looking at the sky.
-  if (s.phase === "dead" && s.result && s.result.kind === "sack") {
-    const k = clamp(ctx.deadFor * 3, 0, 1);
-    out.pitch = 0.5 * k;
-    out.roll = 0.35 * k;
-    out.yaw = view.yaw;
-    out.k = 8;
+  // Down after the whistle, however he got there: his view tips with his
+  // head, and turns with it while his head is short of `most` (past that a
+  // turn of the head is a roll, not a new direction).
+  if (s.phase === "dead" && eye && ctx.head) {
+    const k = downAmount(eye[2]);
+    if (k > 0) {
+      headAim(ctx.head, out.yaw, H);
+      const turn = 1 - smooth((Math.abs(H.pitch) - DOWN.most) / 0.3);
+      const tip = clamp(H.pitch, -DOWN.most, DOWN.most);
+      out.yaw += (H.yaw - out.yaw) * k * turn;
+      out.pitch += (tip - out.pitch) * k;
+      out.roll = DOWN.lean * k * clamp(tip / DOWN.most, 0, 1);
+      out.k = 8;
+    }
   }
   return out;
 }
+const H = { yaw: 0, pitch: 0 };
 
 // The film angle: high behind the offense, for looking at the play after it.
 function skyGoal(s, out) {

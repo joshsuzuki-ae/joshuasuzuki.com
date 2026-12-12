@@ -68,6 +68,67 @@ test("the camera sits at his eyes and looks where the engine's eyes go", async (
   assert.ok(v.huddleSpot(state, state.qb).y < state.los - 8, "the huddle is behind the ball");
 });
 
+test("down after the whistle the view tips with his head, however he went down", async () => {
+  const v = await fp("view.js");
+  const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} against ${b}`);
+  const DOWNFIELD = Math.PI / 2;
+  const dir = (yaw, pitch) => [Math.cos(yaw) * Math.cos(pitch), Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch)];
+
+  // The two angles that look along his head, with the yaw kept near the one he had.
+  let a = v.headAim(dir(DOWNFIELD - 0.3, 0.2), DOWNFIELD);
+  close(a.yaw, DOWNFIELD - 0.3, "a head short of straight up: its own yaw");
+  close(a.pitch, 0.2, "and its own pitch");
+  a = v.headAim(dir(DOWNFIELD + Math.PI, 1.3), DOWNFIELD);
+  close(a.yaw, DOWNFIELD, "a head gone past straight up keeps the yaw he fell along");
+  close(a.pitch, Math.PI - 1.3, "and the pitch passes a quarter turn");
+  a = v.headAim([0.01, 0.02, 1], 0.7);
+  close(a.yaw, 0.7, "straight up has no yaw of its own");
+  for (const [yaw, pitch] of [[1, 0.4], [2.8, 1.3], [-2, -1.2], [4, 1.1]]) {
+    const h = dir(yaw, pitch);
+    const got = v.headAim(h, DOWNFIELD);
+    const back = dir(got.yaw, got.pitch);
+    assert.ok(Math.hypot(back[0] - h[0], back[1] - h[1], back[2] - h[2]) < 1e-9, "the angles look along his head");
+    assert.ok(Math.abs(v.angleDiff(DOWNFIELD, got.yaw)) <= Math.PI / 2 + 1e-9, "by the nearer of the two yaws");
+  }
+
+  assert.equal(v.downAmount(1.77), 0, "standing");
+  assert.equal(v.downAmount(1.53), 0, "a thrower's follow-through is not down");
+  assert.equal(v.downAmount(0.4), 1, "on the ground");
+
+  const { state } = await daily();
+  const { step } = await snapIt(state);
+  for (let i = 0; i < 30; i++) step(state);
+  const settle = (result, eyeZ, head) => {
+    const view = v.createView();
+    const s = { ...state, phase: "dead", result, qbRunner: result.kind !== "sack" };
+    const ctx = { eye: [state.qb.x, state.qb.y, eyeZ], head, qbX: 0, qbY: 0, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 2, calm: true };
+    view.yaw = DOWNFIELD;
+    for (let i = 0; i < 240; i++) v.updateView(view, s, ctx, 1 / 60);
+    return view;
+  };
+  // On his back, his head past straight up, as the world has him after a sack.
+  const back = dir(DOWNFIELD + Math.PI - 0.9, 1.34);
+  for (const kind of ["sack", "scramble"]) {
+    const view = settle({ kind }, 0.39, back);
+    assert.ok(Math.abs(view.pitch - v.DOWN.most) < 1e-3, `${kind}: on his back the view tips up, and no further than the most`);
+    assert.ok(Math.abs(view.roll - v.DOWN.lean) < 1e-3, `${kind}: and leans`);
+    assert.ok(Math.abs(v.angleDiff(DOWNFIELD, view.yaw)) < 1e-3, `${kind}: a head past the most doesn't turn the view`);
+  }
+  // Sliding feet first: sat back, his head a little up and turned.
+  let view = settle({ kind: "scramble" }, 0.8, dir(DOWNFIELD + 0.25, 0.2));
+  assert.ok(Math.abs(view.pitch - 0.2) < 1e-3 && Math.abs(v.angleDiff(DOWNFIELD + 0.25, view.yaw)) < 1e-3, "short of the most the view is his head's, turn and all");
+  assert.ok(view.roll > 0 && view.roll < v.DOWN.lean, "leaning by how far it tips");
+  // On his front, his head into the turf.
+  view = settle({ kind: "scramble" }, 0.3, dir(DOWNFIELD, -1.3));
+  assert.ok(Math.abs(view.pitch + v.DOWN.most) < 1e-3 && view.roll === 0, "on his front it tips down, no further than the most, and doesn't lean");
+  // On his feet the head's angle is not the view's.
+  view = settle({ kind: "scramble" }, 1.77, dir(DOWNFIELD + 1, -0.6));
+  assert.ok(Math.abs(v.angleDiff(DOWNFIELD, view.yaw)) < 1e-9 && view.roll === 0, "standing after the whistle, the view is not taken from his head");
+  // Before the world has said where his head is, nothing tips.
+  view = settle({ kind: "sack" }, 0.39, null);
+  assert.equal(view.roll, 0);
+});
+
 test("on a deeper throw the view rises to see the catch over the line, and comes back down", async () => {
   const v = await fp("view.js");
   const { RISE, deepBallRise } = v;
