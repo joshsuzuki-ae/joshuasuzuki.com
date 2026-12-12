@@ -154,7 +154,7 @@ function inTheLane(state, r) {
 // The concepts he reads by their key defender. The read is the engine's (qb/js/sim/concept-keys.js): the man
 // with that job in the coverage and which of the read's two routes he is on. When he looks, how often he
 // reads it wrong and what he does after are his.
-const KEYED = new Set(["stick", "slantFlat"]);
+const KEYED = new Set(["stick", "slantFlat", "smash"]);
 
 // The key read, once a snap, with a clean pocket: when his first read is ready to throw (a slant once it has
 // cleared the man in its lane) he looks at the key defender first. The read has to have started (the route

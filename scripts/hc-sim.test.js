@@ -551,10 +551,11 @@ test("Stick and Slant-Flat are read off the concept's key defender: he throws th
   }
   assert.equal(misread, 1, "a misread that fell incomplete, and the card said so");
 
-  // No key on the snap: man coverage has no flat defender, and a concept he doesn't read by a key (Smash
-  // carries one in the engine) is worked by the picture as before.
-  const smash = m.call.normalizeCall({ book: "mccarthy", personnel: "11", formation: "gunDoubles", dir: 1, play: "smash" });
-  for (const [call, coverage] of [[stick, "cover1"], [slantFlat, "twoMan"], [smash, "cover3"]]) {
+  // No key on the snap: man coverage has no flat defender, and a concept he doesn't read by a key (Burner
+  // Post carries one in the engine) is worked by the picture as before.
+  const burner = m.call.normalizeCall({ book: "shanahan", personnel: "12", formation: "aceTwins", dir: 1, play: "burner-post" });
+  assert.ok(keyReadOf(m.offense.CONCEPTS.burnerPost), "Burner Post carries a read in the engine");
+  for (const [call, coverage] of [[stick, "cover1"], [slantFlat, "twoMan"], [burner, "cover3"]]) {
     for (let seed = 1; seed <= 10; seed++) {
       const play = m.snap.createPlay({ call, defense: neutral({ coverage }), sit: SIT, seed });
       m.snap.runToEnd(play);
