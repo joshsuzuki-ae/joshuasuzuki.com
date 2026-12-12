@@ -398,7 +398,10 @@ function underTarget(state, d) {
 // coverage's seam-flat men carry the seams), and a spot-drop outside third lets a post go into the middle
 // third, the middle safety's. Null: he plays his zone.
 function deepMine(state, d, z) {
-  const late = longDown(state);
+  // Past the last beat the deep men keep the deepest routes again (the
+  // corner takes back a post he handed inside), so a window there on the
+  // beat is closed half a second later.
+  const late = longDown(state) || (state.ball.state === "held" && state.t > state.lastBeat);
   const mid = state.zones.thirdM;
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
   if (!late && middle && !seamCarried(state)) {

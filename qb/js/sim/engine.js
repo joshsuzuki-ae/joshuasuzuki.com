@@ -1825,9 +1825,18 @@ function updateQb(state, dt) {
 // The QB's eyes on their own: the first read through the drop, the next read
 // on each beat after it, the checkdown after the last.
 const EYE_STEP = 0.5;
+// The least time the eyes hold the route under the post safety.
+const HOLD_EYES = 0.75;
+// How long past the fake he keeps them there, for the safety to see it.
+const HOLD_PAST = 0.2;
 function progressionTarget(state) {
   const reads = state.reads;
   if (!reads.length) return null;
+  // A call built on holding the post safety with the eyes (`holdEyes`): on
+  // the route under him through the fake, then the progression.
+  const hold = CONCEPTS[state.concept] && CONCEPTS[state.concept].holdEyes;
+  const held = hold && state.byRole[hold];
+  if (held && held.route && state.t <= Math.max(state.drop.fake || 0, HOLD_EYES) + HOLD_PAST) return held.id;
   const t0 = state.beats[0] - 0.15;
   const i = state.t < t0 ? 0 : Math.min(reads.length - 1, 1 + Math.floor((state.t - t0) / EYE_STEP));
   return reads[i].id;
