@@ -31,6 +31,7 @@ import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, hudd
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createMeter, createGovernor } from "./perf.js";
+import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -150,6 +151,7 @@ const app = {
   aimId: null,
   aimMikeId: null,
   pocket: createPocket(),
+  eyesWatch: createEyesWatch(),
   menu: null,
   // Where the world drew the QB's eyes last frame, and the way his head faced.
   eye: null,
@@ -231,6 +233,7 @@ const flow = createSnapFlow({
       app.aimId = null;
       app.aimMikeId = null;
       app.pocket = createPocket();
+      app.eyesWatch = createEyesWatch();
       app.eye = app.head = null;
       app.cut = true;
       app.look.yaw = 0;
@@ -254,7 +257,9 @@ const flow = createSnapFlow({
     },
     tape(beat) {
       tapeCaption.hidden = !beat;
-      if (beat) clear(tapeCaption).append(h("b", { text: beat.title }), beat.text);
+      // At the release the tape also says what his eyes had done to the middle safety.
+      const eyes = beat && beat.title === "Release" && app.state ? eyesOf(app.state) : null;
+      if (beat) clear(tapeCaption).append(h("b", { text: beat.title }), eyes ? `${beat.text} ${eyes.tape}` : beat.text);
     },
     radio: {
       call: (f) => showCaption(f.script.lines, f.lineReplay ? "Replay" : f.replaying ? "Replay · clock held" : "Coordinator", false),
@@ -471,6 +476,15 @@ function flushUI() {
   refreshHud();
 }
 
+// What his eyes did to the middle safety on this snap, worked out once after
+// the whistle (eyes.js); null on most snaps.
+function eyesOf(s) {
+  const w = app.eyesWatch;
+  if (!w || s.phase !== "dead") return null;
+  if (w.line === undefined) w.line = eyesLine(w, s, mouseScheme());
+  return w.line;
+}
+
 // The helper panel shows in the huddle and after the play, never at the
 // line. The cards are the main game's.
 function refreshPanel() {
@@ -479,7 +493,16 @@ function refreshPanel() {
   let cards = null;
   if (s.phase === "dead" && app.lastEntry && !app.replay) {
     const line = protectionLine(s);
-    cards = [resultCard(app, app.lastEntry), line ? h("div", { class: "card fp-prot" }, h("h3", { text: "Protection" }), h("p", { text: line })) : null];
+    const eyes = eyesOf(s);
+    const result = resultCard(app, app.lastEntry);
+    // The eyes line goes in the shared card, above the coverage, where it shows without scrolling.
+    if (eyes) {
+      const el = h("div", { class: `callout${eyes.kind === "off" ? " good" : ""}`, dataset: { eyes: eyes.kind } }, h("b", { text: "Eyes. " }), eyes.card);
+      const first = result.querySelector(".callout");
+      if (first) first.before(el);
+      else result.append(el);
+    }
+    cards = [result, line ? h("div", { class: "card fp-prot" }, h("h3", { text: "Protection" }), h("p", { text: line })) : null];
   } else if (s.phase === "presnap" && app.huddle) cards = [situationCard(app), callCard(app), progressionCard(app)];
   clear(panel);
   panel.hidden = !cards;
@@ -1254,6 +1277,7 @@ function frame(now, paint = true) {
     }
     const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
     flow.tick(dt, now);
+    if (!app.replay) watchEyes(app.eyesWatch, app.state);
     // The teach tape takes the card and the buttons down while it plays, and
     // they come back when it ends.
     if (!!app.replay !== shownTape) {
