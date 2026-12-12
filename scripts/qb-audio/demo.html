@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; media-src 'self'"
+    />
+    <title>QB1 audio demo</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      body { margin: 0; background: #0a0f1a; color: #e8eef8; font: 16px/1.4 system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; }
+      main { width: min(720px, 92vw); }
+      h1 { font-size: 22px; margin: 0 0 4px; }
+      .sub { color: #8fa3bf; margin: 0 0 18px; }
+      button { font: inherit; padding: 10px 18px; border-radius: 8px; border: 0; background: #2f6fed; color: white; cursor: pointer; }
+      .now { margin: 18px 0 10px; min-height: 64px; padding: 14px 16px; border-radius: 10px; background: #131c2e; font-size: 20px; font-weight: 600; }
+      .now small { display: block; font-size: 13px; font-weight: 400; color: #8fa3bf; text-transform: uppercase; letter-spacing: .06em; }
+      .meters { display: grid; grid-template-columns: 90px 1fr; gap: 6px 10px; align-items: center; font-size: 13px; color: #8fa3bf; }
+      .bar { height: 8px; background: #1b2740; border-radius: 4px; overflow: hidden; }
+      .bar i { display: block; height: 100%; width: 0; background: #39c07a; transition: width .3s; }
+      ol { color: #b9c6da; font-size: 14px; padding-left: 20px; max-height: 210px; overflow: hidden; }
+      ol li span { color: #6d819e; font-variant-numeric: tabular-nums; margin-right: 8px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>QB1 audio: one snap</h1>
+      <p class="sub">Road game, third and 6. The home crowd is against you.</p>
+      <button type="button" data-go>Play the snap</button>
+      <div class="now" data-now><small>Waiting</small>Press play</div>
+      <div class="meters">
+        <span>Crowd roar</span><div class="bar"><i data-m="roar"></i></div>
+        <span>Chant</span><div class="bar"><i data-m="chant"></i></div>
+      </div>
+      <ol data-log></ol>
+    </main>
+    <script type="module" src="./demo.js"></script>
+  </body>
+</html>

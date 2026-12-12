@@ -1,0 +1,843 @@
+import { DT, command, step, autoThrowType } from "../sim/engine.js";
+import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
+import { CONCEPTS, PACKAGES } from "../sim/offense.js";
+import { COVERAGES, FAMILY_NAMES, shellLabel } from "../sim/defense.js";
+import { passerRating, tierOf } from "../sim/grading.js";
+import { KNOBS } from "../sim/knobs.js";
+import { rememberAll } from "../sim/vision.js";
+import { createRunFilm } from "../sim/run-film.js";
+import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
+import { killWord } from "../sim/audible-codes.js";
+import { createRng } from "../sim/rng.js";
+import { EV } from "./game-events.js";
+import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFlow, advanceFlow, skipCall, finishRecall, replayCall, wordsSaid, relaySaid } from "./call-flow.js";
+
+// A game's flow from one snap to the next, with no DOM: the Daily's
+// lifecycle, the call and relay before the snap, the snap and throw presses,
+// the engine's play log as game events, and the frames the teach tape
+// replays. Flow state lives on the shared `app` object (state, scenario,
+// flow, huddle, frames, replay, lastEntry, ...). Everything on screen goes
+// through `ui`:
+//
+//   refresh()            panels need rebuilding
+//   closeMenu()          a long-press or route menu is open
+//   loading(text)        the Daily is still being built
+//   loaded()             it's built: take the loading screen down
+//   gameReady(game)      a game was created, before its first snap
+//   summary()            the game is over
+//   snapStarting()       a new down: clear the banner, tape and lower third
+//   snapStarted()        the down is set up (camera, panels)
+//   bark(text)           a short line on the field
+//   banner(text, tone)   the big word after a play
+//   shake(amount)        a camera jolt
+//   cheer(level)         the crowd
+//   lowerThird(entry)    the result strip
+//   dots()               the Daily's progress dots and rating
+//   replayStarted()      the teach tape is starting
+//   tape(beat)           the tape's caption ({ title, text }), or null to hide it
+//   radio.call(flow)     show the coordinator's call (flow.script.lines)
+//   radio.relay(flow)    show the QB's relay (flow.relay.lines)
+//   radio.said(n)        the first n words have been said
+//   radio.cut()          the headset went quiet at 15
+//   radio.hide()
+//
+// A game with its own player options passes them to newGame as
+// gameOptions: { snapOptions }. Every snap is then keyed under them (the
+// Daily's prebuilt keys are the plain game's). `clock` replaces the real
+// clock and timers for a game that steps frames itself.
+
+// A tape frame per player: x, y, facing, vx, vy, how long he's still on the
+// ground (p.down), and the man a screen blocker is on (an index, or -1).
+const FRAME_SLOTS = 7;
+
+// The phases a recorded step can be in (the tape starts at the snap).
+const TAPE_PHASES = ["live", "air", "yac", "dead"];
+
+// Play-log kinds shown as a bark.
+const SHOWN = new Set(["bark", "shift", "kill", "audible", "dummy", "hardCount", "mike", "slide", "reveal", "motion", "scramble", "tuck", "escape", "miss"]);
+// The engine's play log, as game events ("hut" is emitted by the snap control).
+const ENGINE_EVENTS = { kill: EV.KILL, audible: EV.AUDIBLE, dummy: EV.DUMMY, hardCount: EV.HARD_COUNT, mike: EV.MIKE, reveal: EV.REVEAL, motion: EV.MOTION, shift: EV.SHIFT, snap: EV.SNAP, throw: EV.THROW, hitch: EV.HITCH, scramble: EV.SCRAMBLE, miss: EV.TACKLE_MISS, escape: EV.TACKLE_MISS };
+
+// A snap's play grade as a mark: the dots, the share text, the lower third.
+export function mark(play) {
+  return tierOf(play);
+}
+
+// Huts pressed while a called shift or motion runs wait for it (engine.js
+// "hut"): armed once they're enough to snap the ball on the count.
+export function snapArmed(s) {
+  return !!s.queuedHuts && s.queuedHuts >= s.snapCount - s.huts;
+}
+
+// The checkdown is the back, whether or not he's a numbered read.
+export function checkdownBack(s) {
+  return s.offense.find((p) => (p.pos === "RB" || p.pos === "FB") && p.route && !p.route.block && p.status !== "blocking") || null;
+}
+
+// The real clock and timers. A game that steps frames itself (a capture)
+// passes its own: { now() in ms, later(fn, ms) -> handle, cancel(handle) }.
+const REAL_CLOCK = { now: () => performance.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (handle) => clearTimeout(handle) };
+
+// The flow's own dice (a cadence line, a recall shuffle, wristband numbers,
+// a busted route), one stream a snap seeded from the snap's seed: the same
+// for everyone on a Daily, and never the state's dice, which belong to the
+// simulation the answer key replays.
+const flowStreams = new WeakMap();
+export function flowDice(s) {
+  if (!flowStreams.has(s)) flowStreams.set(s, createRng(`flow:${s.setup.seed}`));
+  return flowStreams.get(s);
+}
+
+export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK }) {
+  const dailyCache = new Map();
+  // Dailies still being built: their first snap, and the whole five.
+  const building = new Map();
+  let acc = 0;
+
+  // ------------------------------------------------------------ the Daily
+
+  function currentBook() {
+    return PLAYBOOKS[prefs.playbook] ? prefs.playbook : DEFAULT_PLAYBOOK;
+  }
+
+  // Each playbook has its own daily (same five situations for everyone who
+  // picked that book today), built off the main thread and cached.
+  function buildDaily(day, book = currentBook()) {
+    const key = `${day}:${book}`;
+    if (!building.has(key)) {
+      let firstSnap;
+      const first = new Promise((resolve) => (firstSnap = resolve));
+      const full = oracle.daily(KNOBS, { dateKey: day, playbook: book }, { onFirst: firstSnap }).then((d) => {
+        dailyCache.set(key, d);
+        firstSnap(d);
+        return d;
+      });
+      building.set(key, { first, full });
+    }
+    return building.get(key).full;
+  }
+
+  // A game playing with its own options (gameOptions.snapOptions) keys each
+  // snap under them: the Daily's prebuilt keys are the plain game's, so they
+  // are set aside (on copies; the cache keeps them).
+  function ownKeys(d) {
+    return { ...d, scenarios: d.scenarios.map((sc) => ({ ...sc, analysis: null, analysisPromise: null })) };
+  }
+
+  // What a game can start on: the whole Daily if it's built, else its first
+  // snap, with the rest to come.
+  async function startable(day, book) {
+    buildDaily(day, book);
+    const { first, full } = building.get(`${day}:${book}`);
+    const d = await first;
+    return dailyCache.get(`${day}:${book}`) || { weather: d.weather, scenarios: d.scenarios.slice(), rest: full };
+  }
+
+  // The Daily Five: the same five situations, physics and defenses for
+  // everyone who picked the same playbook today. `gameOptions` adds to the
+  // game's options (a game's snapOptions, for one).
+  async function newGame(opts = {}) {
+    app.knobs = KNOBS;
+    app.aids = KNOBS.readAids;
+    ui.closeMenu();
+    const options = { dateKey: opts.dateKey || dateKey, asyncAnalyze: true, terminology: prefs.terminology || "book", playbook: currentBook(), ...(opts.gameOptions || null) };
+    app.lastEntry = null;
+    let prebuilt = dailyCache.get(`${options.dateKey}:${options.playbook}`);
+    if (!prebuilt) {
+      ui.loading("Building today's five…");
+      prebuilt = await startable(options.dateKey, options.playbook);
+    }
+    if (options.snapOptions) prebuilt = ownKeys(prebuilt);
+    options.prebuilt = prebuilt;
+    app.game = createGame("daily", app.knobs, options);
+    ui.gameReady(app.game);
+    nextSnap();
+  }
+
+  function nextSnap() {
+    const game = app.game;
+    if (game.over) return ui.summary();
+    const rest = game.options.prebuilt && game.options.prebuilt.rest;
+    if (!game.scenarios[game.index] && rest) {
+      // He got here before the rest of the Daily was built.
+      ui.loading("Building the next snap…");
+      rest.then((d) => {
+        if (game.options.snapOptions) d = ownKeys(d);
+        for (let i = 0; i < d.scenarios.length; i++) game.scenarios[i] = game.scenarios[i] || d.scenarios[i];
+        ui.loaded();
+        if (app.game === game) nextSnap();
+      });
+      return;
+    }
+    if (game.options.snapOptions && !(game.keyed && game.keyed[game.index])) {
+      // Keyed under his options before it's played (and replaced if there's no answer under them).
+      ui.loading("Reading the defense…");
+      keySlot(game, game.index).then(() => {
+        ui.loaded();
+        if (app.game === game) nextSnap();
+      });
+      return;
+    }
+    ui.closeMenu();
+    app.scenario = nextScenario(game);
+    app.state = startSnap(game, app.scenario);
+    if (game.options.snapOptions && game.scenarios[game.index + 1]) keySlot(game, game.index + 1);
+    app.plan = clockPlanFor();
+    app.state.playClock = app.plan.start;
+    app.state.huddleFrozen = false;
+    if (!app.scenario.analysis && (game.options.analyze || game.options.snapOptions)) {
+      // Off-thread: the answer key is ready long before the play is over.
+      // The oracle works the eyes itself (the key is the engine's read).
+      const sc = app.scenario;
+      sc.analysisPromise = oracle.analyze({ ...snapSetup(game, sc), playerEyes: false }).then((a) => {
+        sc.analysis = a;
+        if (app.scenario === sc) app.state.analysis = a;
+        return a;
+      });
+    }
+    app.huddle = app.plan.huddle;
+    app.callTyped = false;
+    app.frames = [];
+    app.replay = null;
+    app.runFilm = null;
+    app.afterFilm = null;
+    app.eventsSeen = 0;
+    app.paused = false;
+    app.lastEntry = null;
+    app.recorded = false;
+    app.routeCache = null;
+    setupHuddle(app.plan.huddle);
+    ui.snapStarting();
+    app.beatIdx = 0;
+    app.preStage = null;
+    app.mem = new Map();
+    // Home or road comes with the day's Daily (see createGame).
+    const noise = game.knobs.crowdNoise ?? 0;
+    events.emit(EV.DOWN_START, { down: app.scenario.down, togo: app.scenario.togo, los: app.scenario.los, lateClose: lateClose(app.scenario), offenseHome: !game.road, noise, phase: "presnap" });
+    startCall(false);
+    ui.snapStarted();
+    ui.refresh();
+  }
+
+  // A game with its own options keys each snap under them, with the engine
+  // working the eyes, and replaces one that has no answer under them with
+  // the same replacement every such player gets (game.js replaceSnap).
+  function keySlot(game, i) {
+    game.keying = game.keying || [];
+    if (!game.keying[i]) {
+      const options = { ...game.options.snapOptions, playerEyes: false };
+      const sc = game.scenarios[i];
+      game.keying[i] = oracle
+        .analyze({ ...snapSetup(game, sc), playerEyes: false })
+        .then((a) => {
+          if (a && a.bestId) sc.analysis = a;
+          else return oracle.replace(game, i, options).then((rep) => (game.scenarios[i] = { ...rep, replaced: true }));
+        })
+        .then(() => {
+          game.keyed = game.keyed || [];
+          game.keyed[i] = true;
+        });
+    }
+    return game.keying[i];
+  }
+
+  function finishSnap() {
+    app.recorded = true;
+    const sc = app.scenario;
+    if (sc.analysisPromise && !sc.analysis) {
+      const st = app.state;
+      sc.analysisPromise.then(() => app.state === st && completeSnap());
+      return;
+    }
+    completeSnap();
+  }
+
+  function completeSnap() {
+    // A delay of game replays the down five yards back instead of using up
+    // one of the five snaps.
+    if (app.state.result.kind === "delay") return replayDown();
+    const entry = recordSnap(app.game, app.scenario, app.state);
+    tendencies.observe(entry, app.state);
+    if (app.game.over) tendencies.finishDaily(app.game);
+    app.lastEntry = entry;
+    const g = entry.grade;
+    const res = app.state.result;
+    const rk = res.kind;
+    const detail = { kind: rk, yards: entry.result.yards, note: res.note, grade: g.play, label: g.label, td: !!res.td, firstDown: !!entry.firstDown, turnover: !!res.turnover, phase: "dead" };
+    events.emit(EV.WHISTLE, { phase: "dead" });
+    const specific = res.td ? EV.TOUCHDOWN : { complete: EV.CATCH, int: EV.INTERCEPTION, sack: EV.SACK, incomplete: EV.INCOMPLETE }[rk];
+    if (specific) events.emit(specific, detail);
+    events.emit(EV.RESULT, detail);
+    if (entry.firstDown) events.emit(EV.FIRST_DOWN, { los: app.scenario.los, phase: "dead" });
+    ui.cheer(res.td ? 1 : entry.result.kind === "complete" && entry.result.yards > 15 ? 0.6 : 0.1);
+    const big = res.td ? "Touchdown" : g.label === "Dime" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
+    const show = () => {
+      if (big) ui.banner(big, g.label === "Pick" || /Sack/.test(g.label) ? "bad" : "good");
+      if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
+      ui.lowerThird(entry);
+    };
+    if (app.game.mode === "daily") saveDaily();
+    // A handoff's run is played out from its settled result (run-film.js),
+    // for the picture and the tape; it changes nothing that was recorded.
+    // Its result is shown when the run has been seen (or skipped).
+    if (rk === "run" && app.state.run) {
+      app.runFilm = createRunFilm(app.state);
+      app.afterFilm = show;
+    } else show();
+    ui.dots();
+    ui.refresh();
+  }
+
+  function replayDown() {
+    const r = app.state.result;
+    app.game.scenarios[app.game.index] = replayScenario(app.scenario);
+    events.emit(EV.WHISTLE, { phase: "dead" });
+    events.emit(EV.PENALTY, { kind: r.kind, yards: r.yards, note: r.note, phase: "dead" });
+    ui.banner("Delay of game", "bad");
+    ui.bark(`${r.note} Replay the down.`);
+    clock.later(() => nextSnap(), 1200);
+  }
+
+  function saveDaily() {
+    const g = app.game;
+    prefs.daily = prefs.daily || {};
+    prefs.daily[g.options.dateKey || dateKey] = { grade: gameGrade(g), rating: passerRating(g.stats), marks: g.snaps.map((s) => mark(s.grade.play)), done: g.over };
+    savePrefs();
+  }
+
+  // ------------------------------------------------------------ the call
+
+  // Huddle styles: the standard radio call, a recall challenge (relay the
+  // call word by word once the radio goes quiet), or a wristband number.
+  function setupHuddle(huddle) {
+    const s = app.state;
+    const style = prefs.huddleStyle || "standard";
+    s.headsetCut = false;
+    app.recall = null;
+    app.wristband = null;
+    if (!huddle) return;
+    if (style === "recall") {
+      const words = s.call.filter((t) => !(s.headsetCut && ["protection", "kill", "count", "tag"].includes(t.kind))).map((t) => t.text);
+      const shuffled = words.map((w, i) => ({ w, i, k: flowDice(s).next() })).sort((a, b) => a.k - b.k);
+      app.recall = { words, shuffled, picked: 0, strikes: 0, hidden: false };
+    } else if (style === "wristband") {
+      const num = flowDice(s).int(11, 89);
+      const others = PACKAGES.filter((p) => p.p1 !== s.concept).map((p) => CONCEPTS[p.p1].name);
+      const rows = [{ num, name: CONCEPTS[s.concept].name, real: true }];
+      while (rows.length < 6) rows.push({ num: flowDice(s).int(11, 89), name: flowDice(s).pick(others) });
+      rows.sort((a, b) => a.num - b.num);
+      app.wristband = { num, rows, found: false };
+    }
+  }
+
+  // The coordinator's call over the radio. Its length (the voice track's, or
+  // an estimate from the words) paces the call phase.
+  function startCall(replay) {
+    const s = app.state;
+    stopVoice();
+    if (!replay) {
+      const tokens = callTokens(s.call, { headsetCut: s.headsetCut, wristband: app.wristband && app.wristband.num });
+      const count = s.silent ? "silent" : s.snapCount;
+      app.flow = createFlow(app.plan, callScript(tokens), { recall: !!(app.recall || app.wristband), count, relayCall: app.wristband ? callTokens(s.call) : null });
+    } else if (!replayCall(app.flow)) return;
+    const flow = app.flow;
+    if (flow.stage !== "call") {
+      if (flow.stage === "line") onFlow(["atLine"]);
+      return;
+    }
+    const v = events.callVoice;
+    const handle = v ? v.speakCall({ tokens: flow.script.lines, speech: flow.script.speech, down: s.down, togo: s.togo, goal: s.los + s.togo >= 100 }) : null;
+    app.voice = handle;
+    if (handle && handle.duration) {
+      Promise.resolve(handle.duration).then((sec) => {
+        if (app.flow === flow && app.voice === handle && sec > 0) flow.script = scaleScript(flow.script, sec);
+      });
+    }
+    events.emit(EV.CALL_START, { tokens: flow.script.lines, speech: flow.script.speech, seconds: flow.script.seconds, replay: !!replay, atLine: !!flow.lineReplay || !app.plan.huddle, plan: app.plan.kind, playClock: s.playClock, phase: "presnap" });
+    showRadio("call");
+    notePreStage();
+    ui.refresh();
+  }
+
+  function stopVoice() {
+    if (app.voice) app.voice.stop();
+    app.voice = null;
+  }
+
+  // The QB relays the call to the huddle in his own voice. The relay voice's
+  // length for the call words paces it; without one it's caption-only.
+  function startRelay() {
+    const s = app.state;
+    const flow = app.flow;
+    stopVoice();
+    const v = events.relayVoice;
+    const handle = v && flow.relay.words ? v.speakRelay({ tokens: flow.relay.lines.slice(0, flow.relay.words), speech: flow.relay.speech, count: flow.count, down: s.down, togo: s.togo }) : null;
+    app.voice = handle;
+    if (handle && handle.duration) {
+      Promise.resolve(handle.duration).then((sec) => {
+        if (app.flow === flow && app.voice === handle && flow.stage === "relay" && sec > 0) flow.relay = scaleRelay(flow.relay, sec);
+      });
+    }
+    events.emit(EV.RELAY_START, { tokens: flow.relay.lines, speech: flow.relay.speech, seconds: flow.relay.seconds, count: flow.count, voiced: !!(handle && handle.duration), phase: "presnap" });
+    showRadio("relay");
+  }
+
+  // Reacts to what the pre-snap flow reports.
+  function onFlow(outs) {
+    const s = app.state;
+    const flow = app.flow;
+    for (const o of outs) {
+      if (o === "radioCut") {
+        stopVoice();
+        s.headsetCut = true;
+        ui.bark("Radio's off at 15.");
+        events.emit(EV.RADIO_CUT, { playClock: s.playClock, phase: "presnap" });
+      } else if (o === "callSkip") {
+        stopVoice();
+        events.emit(EV.CALL_SKIP, { phase: "presnap" });
+      } else if (o === "callEnd") {
+        app.voice = null;
+        if (flow.stage === "recall" && app.recall) app.recall.hidden = true;
+        events.emit(EV.CALL_END, { cut: flow.cut, phase: "presnap" });
+        hideCaptionSoon(flow);
+      } else if (o === "relayStart") {
+        startRelay();
+      } else if (o === "relayEnd" || o === "relaySkip") {
+        if (o === "relaySkip") stopVoice();
+        else app.voice = null;
+        events.emit(EV.RELAY_END, { skipped: o === "relaySkip", phase: "presnap" });
+        hideCaptionSoon(flow);
+      } else if (o === "huddleBreak") {
+        const text = s.silent ? "Silent count. Ready, break!" : s.snapCount === 2 ? "On two, on two. Ready, break!" : "On one. Ready, break!";
+        // The relay caption already shows it, unless the relay was skipped.
+        if (flow.stage !== "relay") ui.bark(text);
+        events.emit(EV.HUDDLE_BREAK, { count: s.silent ? "silent" : s.snapCount, text, phase: "presnap" });
+      } else if (o === "atLine") {
+        app.huddle = false;
+        // Walking up, he saw everyone; his eyes start downfield.
+        rememberAll(app.mem, s, clock.now() / 1000);
+        if (!s.qbEyes) command(s, { type: "look", x: s.ballX, y: s.los + 14 });
+        // Called shifts and motions run from here.
+        command(s, { type: "set" });
+        const mike = s.defense.find((d) => d.role === "MIKE");
+        events.emit(EV.AT_LINE, { playClock: s.playClock, mikeNum: mike ? mike.num : null, slide: s.slide, phase: "presnap" });
+      }
+    }
+    if (outs.length) {
+      notePreStage();
+      ui.refresh();
+    }
+  }
+
+  function notePreStage() {
+    const to = app.flow ? app.flow.stage : null;
+    if (to === app.preStage) return;
+    events.emit(EV.PHASE, { from: app.preStage, to, phase: "presnap" });
+    app.preStage = to;
+  }
+
+  // The caption: the coordinator's call on the radio, then the QB's relay in
+  // the huddle, word by word as it's spoken.
+  function showRadio(kind) {
+    clock.cancel(app.radioTimer);
+    app.radioShown = kind;
+    app.radioCut = false;
+    app.radioSaid = -1;
+    if (kind === "relay") ui.radio.relay(app.flow);
+    else ui.radio.call(app.flow);
+  }
+
+  function hideRadio() {
+    app.radioShown = null;
+    ui.radio.hide();
+  }
+
+  function hideCaptionSoon(flow) {
+    clock.cancel(app.radioTimer);
+    const live = () => flow.stage === "call" || flow.stage === "relay";
+    app.radioTimer = clock.later(() => app.flow === flow && !live() && hideRadio(), flow.stage === "line" || flow.stage === "break" ? 900 : 0);
+  }
+
+  function tickRadio() {
+    const flow = app.flow;
+    if (!flow || !app.radioShown) return;
+    const said = app.radioShown === "relay" ? relaySaid(flow) : wordsSaid(flow);
+    if (said === app.radioSaid) return;
+    app.radioSaid = said;
+    ui.radio.said(said);
+    if (flow.cut && !app.radioCut && app.radioShown === "call") {
+      app.radioCut = true;
+      ui.radio.cut();
+    }
+  }
+
+  function recallPick(entry) {
+    const rc = app.recall;
+    if (!rc || rc.done) return;
+    if (rc.words[rc.picked] === entry.w) {
+      rc.picked += 1;
+      entry.used = true;
+      if (rc.picked >= rc.words.length) {
+        rc.done = true;
+        app.state.recallClean = rc.strikes === 0;
+        onFlow(finishRecall(app.flow));
+        return;
+      }
+    } else {
+      rc.strikes += 1;
+      ui.bark("Wrong word: the huddle heard it wrong.");
+      if (rc.strikes >= 2) {
+        bustAssignment();
+        rc.done = true;
+        onFlow(finishRecall(app.flow));
+        return;
+      }
+    }
+    ui.refresh();
+  }
+
+  function bustAssignment() {
+    const s = app.state;
+    const victims = s.offense.filter((p) => p.readNum && p.pos !== "RB");
+    const v = flowDice(s).pick(victims);
+    if (!v) return;
+    const wrong = ["go", "hitch", "slant", "out"].filter((k) => k !== v.routeKey);
+    v.routeKey = flowDice(s).pick(wrong);
+    v.busted = true;
+    s.busted = v.id;
+    app.routeCache = null;
+    ui.bark(`Busted call: ${v.label} didn't get it.`);
+  }
+
+  function wristPick(row) {
+    const wb = app.wristband;
+    if (!wb || wb.found) return;
+    if (row.real) {
+      wb.found = true;
+      onFlow(finishRecall(app.flow));
+      return;
+    }
+    ui.bark(`That's ${row.num}. You need ${wb.num}.`);
+    ui.refresh();
+  }
+
+  // Space in the huddle skips the rest of the call.
+  function skipAhead() {
+    const f = app.flow;
+    if (f && (f.stage === "call" || f.stage === "relay")) onFlow(skipCall(f, app.state));
+  }
+
+  function replayTheCall() {
+    const s = app.state;
+    if (!s || s.phase !== "presnap" || !app.flow) return;
+    startCall(true);
+  }
+
+  // ------------------------------------------------------------ presses
+
+  // A command from the player. In the huddle only his eyes move.
+  function act(cmd) {
+    const s = app.state;
+    if (!s || app.paused) return;
+    if (s.phase === "presnap" && app.huddle && cmd.type !== "look") return;
+    const ok = command(s, cmd);
+    if (ok && s.phase === "presnap") {
+      app.routeCache = null;
+      ui.refresh();
+    }
+    if (ok && cmd.type === "throwAway") ui.refresh();
+    return ok;
+  }
+
+  // Space is a "hut". The ball comes on the count from the huddle.
+  function doSnap() {
+    const s = app.state;
+    if (s.phase !== "presnap" || snapArmed(s)) return;
+    const f = app.flow;
+    if (app.huddle) return skipAhead();
+    if (f && f.stage === "call") {
+      // Snapping over the call (no-huddle, or a replay at the line).
+      stopVoice();
+      f.stage = "line";
+      f.lineReplay = false;
+      hideRadio();
+    }
+    if (!s.silent) {
+      const text = s.huts === 0 && s.snapCount === 1 ? flowDice(s).pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]) : "Hut!";
+      events.emit(EV.HUT, { text, n: s.huts + 1, playClock: s.playClock, phase: "presnap" });
+    }
+    command(s, { type: "hut" });
+    if (s.phase === "live" && (!s.qbEyes || !s.qbEyes.id)) command(s, { type: "look", id: s.reads[0] && s.reads[0].id });
+    ui.refresh();
+  }
+
+  // One press per throw. The QB turns his head to the man and lets it go
+  // once his eyes get there; the ball type comes from the route.
+  function throwTo(id) {
+    const s = app.state;
+    if (!s || s.phase !== "live" || s.ball.state !== "held" || s.noPass) return;
+    const r = s.byId[id];
+    if (r && command(s, { type: "throw", id, throwType: autoThrowType(s, r) })) ui.refresh();
+  }
+
+  // ------------------------------------------------------------ the play log
+
+  // Beats of the drop, and the engine's play log as game events and barks.
+  function pumpEvents() {
+    const s = app.state;
+    if (!s) return;
+    if (s.phase === "live" && app.beatIdx < s.beats.length && s.t >= s.beats[app.beatIdx]) {
+      events.emit(EV.BEAT, { index: app.beatIdx, phase: "live" });
+      app.beatIdx++;
+    }
+    while (app.eventsSeen < s.events.length) {
+      const ev = s.events[app.eventsSeen++];
+      if (SHOWN.has(ev.kind)) ui.bark(ev.text);
+      const name = ev.kind === "throw" && /away/.test(ev.text) ? EV.THROWAWAY : ENGINE_EVENTS[ev.kind];
+      // What he says at the line is a code: the kill word, a check code, or a dead one.
+      const code = ev.kind === "kill" ? killWord(s.book && s.book.id) : ev.kind === "audible" ? s.audibleCode : ev.kind === "dummy" ? ev.text.split("!")[0] : undefined;
+      if (name) events.emit(name, { text: ev.text, code, phase: ev.phase, concept: CONCEPTS[s.concept].name, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined });
+    }
+    tickRadio();
+  }
+
+  // ------------------------------------------------------------ the clock
+
+  // One display frame of the live snap: the teach tape, or the pre-snap flow
+  // and fixed 60 Hz sim steps, recording each step after the snap. Returns
+  // the time since the last sim step (seconds, under DT), for a picture that
+  // draws between steps.
+  function tick(dtReal, now) {
+    const s = app.state;
+    if (app.runFilm && !app.replay) {
+      // Stepped like the sim, at DT on the same accumulator, so the tape
+      // records the same frames whatever the display's frame rate.
+      acc += dtReal;
+      while (app.runFilm && acc >= DT) {
+        acc -= DT;
+        filmStep();
+      }
+      return acc;
+    }
+    if (app.replay) {
+      replayStep(dtReal);
+    } else if (s.phase === "dead" && !app.recorded) {
+      finishSnap();
+    } else if (s.phase !== "dead") {
+      if (s.phase === "presnap" && app.flow) onFlow(advanceFlow(app.flow, s, dtReal));
+      acc += dtReal;
+      while (acc >= DT) {
+        step(s, DT);
+        acc -= DT;
+        if (s.phase !== "presnap") recordFrame();
+        if (s.phase === "dead") break;
+      }
+      if (s.phase === "dead") {
+        acc = 0;
+        finishSnap();
+      }
+    }
+    if (s.phase !== app.lastPhase) {
+      if (s.phase === "live" && app.mem) rememberAll(app.mem, s, now / 1000);
+      if (s === app.state && app.lastPhase && s.phase !== "presnap") events.emit(EV.PHASE, { from: app.lastPhase, to: s.phase, phase: s.phase });
+      app.lastPhase = s.phase;
+      if (s.phase !== "dead") ui.refresh();
+    }
+    return acc;
+  }
+
+  // ------------------------------------------------------------ the tape
+
+  function filmStep() {
+    const done = app.runFilm.step(DT);
+    recordFrame();
+    app.lastPhase = app.state.phase;
+    if (done) endFilm();
+  }
+  function endFilm() {
+    app.runFilm = null;
+    acc = 0;
+    const show = app.afterFilm;
+    app.afterFilm = null;
+    if (show) show();
+    ui.refresh();
+  }
+  // The player skipped the run: it's played to its end at once (and taped).
+  function skipFilm() {
+    if (!app.runFilm || app.replay) return false;
+    for (let i = 0; i < 60 * 15 && app.runFilm; i++) filmStep();
+    if (app.runFilm) endFilm();
+    return true;
+  }
+  function recordFrame() {
+    const s = app.state;
+    const players = [...s.offense, ...s.defense];
+    const f = new Float32Array(players.length * FRAME_SLOTS + 5);
+    const index = new Map(players.map((p, i) => [p.id, i]));
+    players.forEach((p, i) => {
+      const k = i * FRAME_SLOTS;
+      f[k] = p.x;
+      f[k + 1] = p.y;
+      f[k + 2] = p.facing;
+      f[k + 3] = p.vx;
+      f[k + 4] = p.vy;
+      f[k + 5] = p.down > 0 ? p.down : 0;
+      // A screen blocker's man at this step (-1: none).
+      const sb = p.screenBlock;
+      const on = sb && sb.engaged && s.byId[sb.engaged] && s.byId[sb.engaged].blockedUntil > s.t ? index.get(sb.engaged) : -1;
+      f[k + 6] = on ?? -1;
+    });
+    const b = s.ball;
+    const o = players.length * FRAME_SLOTS;
+    f[o] = b.x ?? 0;
+    f[o + 1] = b.y ?? 0;
+    f[o + 2] = b.z ?? 0;
+    f[o + 3] = b.state === "air" ? 1 : 0;
+    f[o + 4] = TAPE_PHASES.indexOf(s.phase);
+    app.frames.push(f);
+  }
+
+  function applyFrame(f) {
+    const s = app.state;
+    const players = [...s.offense, ...s.defense];
+    players.forEach((p, i) => {
+      const k = i * FRAME_SLOTS;
+      p.x = f[k];
+      p.y = f[k + 1];
+      p.facing = f[k + 2];
+      p.vx = f[k + 3];
+      p.vy = f[k + 4];
+      p.down = f[k + 5];
+      if (p.screenBlock) p.screenBlock.engaged = f[k + 6] >= 0 ? players[f[k + 6]].id : null;
+    });
+    const o = players.length * FRAME_SLOTS;
+    s.ball.x = f[o];
+    s.ball.y = f[o + 1];
+    s.ball.z = f[o + 2];
+    s._replayBallAir = f[o + 3] === 1;
+  }
+
+  // Teach tape: replay at half speed and stop on the moments that decided
+  // the play, with telestration on the field.
+  function startReplay() {
+    if (!app.frames.length || app.state.phase !== "dead") return;
+    ui.replayStarted();
+    app.replay = { i: 0, speed: 0.5, final: app.frames[app.frames.length - 1], ballState: app.state.ball.state, beats: tapeBeats(), holdUntil: 0, tele: null };
+    ui.bark("Teach tape: half speed");
+  }
+
+  function tapeBeats() {
+    const s = app.state;
+    const g = app.lastEntry ? app.lastEntry.grade : null;
+    const beats = [];
+    const deep = s.defense.filter((d) => d.ai.assign.t === "zone" && s.zones[d.ai.assign.zone] && s.zones[d.ai.assign.zone].kind === "deep");
+    beats.push({
+      t: 0.02,
+      title: "Pre-snap",
+      text: `They showed ${shellLabel(s.shownShell).toLowerCase()}${s.disguised ? ", but it was a disguise" : ""}. ${s.protection && s.protection.free.length ? "Your protection left a rusher free: the hot throw was there." : "Count the safeties first."}`,
+      tele: () => [...deep.map((d) => ({ x: d.x, y: d.y, color: "#4f9bff", label: "deep" })), ...(s.protection ? s.protection.free.map((id) => ({ x: s.byId[id].x, y: s.byId[id].y, color: "#ff5a4f", label: "free" })) : [])],
+    });
+    beats.push({
+      t: Math.max(0.3, s.confirmT || 0.4),
+      title: "Confirm",
+      text: `${s.coverageName}${s.disguised ? " after the rotation" : ""}. ${FAMILY_NAMES[COVERAGES[s.coverageKey].family]} rules: ${COVERAGES[s.coverageKey].blurb.split(". ")[0]}.`,
+      tele: () => deep.map((d) => ({ x: d.x, y: d.y, color: "#4f9bff", label: s.zones[d.ai.assign.zone] ? "deep" : "" })),
+    });
+    if (s.throwInfo) {
+      const ti = s.throwInfo;
+      const best = g && g.best ? s.byId[g.best.id] : null;
+      const tgt = ti.targetId ? s.byId[ti.targetId] : null;
+      beats.push({
+        t: ti.t,
+        title: "Release",
+        text: `Ball out at ${ti.t.toFixed(2)} s${tgt ? ` to ${tgt.label}` : ""}.${best && tgt && best.id !== tgt.id ? ` The answer was ${best.label}${g.best.t ? ` at ${g.best.t.toFixed(2)} s` : ""}.` : best && tgt ? " Right read." : ""}`,
+        tele: () => {
+          const out = [];
+          if (tgt) {
+            out.push({ x: tgt.x, y: tgt.y, color: "#ffffff", label: "your throw" });
+            let near = null;
+            let nd = 99;
+            for (const d of s.defense) {
+              const dd = Math.hypot(d.x - tgt.x, d.y - tgt.y);
+              if (!d.rush && dd < nd) {
+                nd = dd;
+                near = d;
+              }
+            }
+            if (near) out.push({ x: near.x, y: near.y, color: "#ff5a4f", label: `${nd.toFixed(1)} yd` });
+          }
+          if (best && (!tgt || best.id !== tgt.id)) out.push({ x: best.x, y: best.y, color: "#3ddc84", label: "the read" });
+          return out;
+        },
+      });
+      if (s.ball.T) beats.push({ t: ti.t + s.ball.T, title: "Catch point", text: (g && g.notes[0]) || "", tele: () => [{ x: s.ball.target.x, y: s.ball.target.y, color: "#ffd23f", label: "ball" }] });
+    }
+    return beats;
+  }
+
+  function replayStep(dtReal) {
+    const rp = app.replay;
+    const now = clock.now();
+    if (now < rp.holdUntil) return;
+    if (rp.holdUntil) {
+      rp.holdUntil = 0;
+      ui.tape(null);
+      rp.tele = null;
+    }
+    rp.i += dtReal * 60 * rp.speed;
+    const i = Math.floor(rp.i);
+    const t = (i + 1) * DT;
+    const next = rp.beats[0];
+    if (next && t >= next.t) {
+      rp.beats.shift();
+      applyFrame(app.frames[Math.min(i, app.frames.length - 1)]);
+      rp.tele = next.tele();
+      ui.tape({ title: next.title, text: next.text });
+      rp.holdUntil = now + 2600;
+      return;
+    }
+    if (i >= app.frames.length) {
+      applyFrame(rp.final);
+      app.replay = null;
+      ui.tape(null);
+      return;
+    }
+    applyFrame(app.frames[i]);
+  }
+
+  return {
+    currentBook,
+    buildDaily,
+    newGame,
+    nextSnap,
+    act,
+    startCall,
+    replayTheCall,
+    skipAhead,
+    skipFilm,
+    recallPick,
+    wristPick,
+    doSnap,
+    throwTo,
+    pumpEvents,
+    tick,
+    startReplay,
+    // Time since the last sim step, as tick returned it.
+    get lead() {
+      return acc;
+    },
+    // What the teach tape is showing, or null when it isn't running: the
+    // replayed moment's sim time after the snap (t), the recorded step and how
+    // far toward the next one (step, fraction, for drawing between steps at
+    // half speed), its phase ("live", "air" for the ball in the air, "yac"
+    // after the catch, "dead"), and whether it's holding on a caption.
+    get tape() {
+      const rp = app.replay;
+      if (!rp || !app.frames.length) return null;
+      const step = Math.min(Math.floor(rp.i), app.frames.length - 1);
+      const fraction = step < app.frames.length - 1 ? rp.i - Math.floor(rp.i) : 0;
+      const f = app.frames[step];
+      return { t: (step + 1 + fraction) * DT, step, fraction, phase: TAPE_PHASES[f[f.length - 1]] ?? "live", holding: !!rp.holdUntil };
+    },
+  };
+}

@@ -1,0 +1,325 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { FORMATIONS, CONCEPTS, MOTION_WORD, buildCall, sheetCall, motionMen, motionAllowed } from "../qb/js/sim/offense.js";
+import { callClipGroups, callWords, qbIds, BARK_CLIPS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
+import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
+import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
+import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
+import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, formationWord } from "../qb/js/sim/playbooks.js";
+import { AUDIBLE_PLAYS, CODE_BOOKS, codeFor, killWord } from "../qb/js/sim/audible-codes.js";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const audioDir = path.join(root, "qb", "audio");
+const manifest = JSON.parse(fs.readFileSync(path.join(audioDir, "manifest.json"), "utf8"));
+const has = (id) => id in manifest.clips;
+const dur = (id) => manifest.clips[id].d;
+
+// The first load (what load() waits for), then fetched after it: the QB's
+// huddle relay and the hot-tier takes.
+const FIRST_LOAD = { sfx: 1, coach: 1, qb: 1, crowd: 1 };
+const RELAY = { relay: 1 };
+const LATE = { "coach-hot": 1, "qb-hot": 1 };
+const MB = 1024 * 1024;
+
+test("sprites exist, match the manifest and stay small", () => {
+  let first = 0;
+  let late = 0;
+  let relay = 0;
+  for (const [name, meta] of Object.entries(manifest.sprites)) {
+    const file = path.join(audioDir, meta.url);
+    assert.ok(fs.existsSync(file), `${meta.url} missing`);
+    assert.equal(fs.statSync(file).size, meta.bytes, `${meta.url} size differs from the manifest: rebuild`);
+    assert.ok(name in FIRST_LOAD || name in RELAY || name in LATE, `unknown sprite ${name}`);
+    if (name in FIRST_LOAD) first += meta.bytes;
+    else if (name in RELAY) relay += meta.bytes;
+    else late += meta.bytes;
+  }
+  assert.ok(first < 1.7 * MB, `first-load audio grew to ${(first / MB).toFixed(2)} MB`);
+  assert.ok(late < 1.2 * MB, `hot-tier audio grew to ${(late / MB).toFixed(2)} MB`);
+  assert.ok(relay < 0.8 * MB, `huddle relay audio grew to ${(relay / MB).toFixed(2)} MB`);
+  for (const [id, c] of Object.entries(manifest.clips)) {
+    assert.ok(manifest.sprites[c.sprite], `${id}: unknown sprite`);
+    assert.ok(c.d > 0 && c.s > 0, `${id}: bad offsets`);
+    assert.equal(id.includes("@"), c.sprite in LATE, `${id}: tier takes belong in the hot sprites, and only they do`);
+  }
+});
+
+test("every licensed source is recorded next to the assets", () => {
+  const sources = fs.readFileSync(path.join(audioDir, "SOURCES.md"), "utf8");
+  for (const sprite of Object.keys(manifest.sprites)) assert.match(sources, new RegExp(`${sprite}\\.mp3`));
+  for (const term of ["Kokoro", "Apache", "CC0", "eguobyte", "SpliceSound"]) assert.match(sources, new RegExp(term));
+});
+
+test("the coach can read every call the game builds", () => {
+  const motions = ["jet", "across", "return", "orbit", "shift"];
+  for (const fk of Object.keys(FORMATIONS)) {
+    const labels = FORMATIONS[fk].skill.map((s) => s.label);
+    for (const system of ["westCoast", "coryell", "airRaid"]) {
+      for (const concept of Object.keys(CONCEPTS)) {
+        for (const kill of Object.keys(CONCEPTS)) {
+          const motion = { label: labels[(concept.length + kill.length) % labels.length], type: motions[kill.length % 5] };
+          for (const call of [
+            buildCall({ formation: fk, dir: 1, concept, kill, slide: 1, motion, count: 2, system }),
+            buildCall({ formation: fk, dir: -1, concept, kill, slide: -1, count: "silent", killed: true, system }),
+          ]) {
+            const { missing } = callClipGroups(call, has, { down: 3, togo: 7 });
+            assert.deepEqual(missing, [], `${system} ${fk} ${concept}/${kill}`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("the full call (the fullCall option) uses only words both voices have", () => {
+  const relayHas = (id) => has(relayId(id));
+  let calls = 0;
+  for (const fk of Object.keys(FORMATIONS)) {
+    for (const concept of Object.keys(CONCEPTS)) {
+      for (const slide of [1, -1]) {
+        const books = [null, ...Object.keys(PLAYBOOKS).flatMap((id) => [bookSetup(id, null), bookSetup(id, { name: null, condensed: true })])];
+        for (const book of books) {
+          for (const system of book ? ["westCoast"] : ["westCoast", "coryell", "airRaid"]) {
+            const call = buildCall({ formation: fk, dir: slide, concept, kill: "stick", slide, count: 1, system, book, full: true });
+            calls++;
+            assert.deepEqual(callClipGroups(call, has, { down: 1, togo: 10 }).missing, [], `coach: ${fk} ${concept} ${book ? book.id : system}`);
+            assert.deepEqual(callClipGroups(call, relayHas).missing, [], `QB relay: ${fk} ${concept} ${book ? book.id : system}`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(calls > 5000);
+});
+
+test("the coach can read every playbook's example calls and play names", () => {
+  for (const c of PLAYBOOK_CALLS) assert.deepEqual(callClipGroups(c, has).missing, [], c);
+  for (const [book, plays] of Object.entries(PLAYBOOK_PLAYS)) {
+    for (const p of plays) assert.deepEqual(callClipGroups(p.replace(/[()]/g, ""), has).missing, [], `${book}: ${p}`);
+  }
+});
+
+test("the coach can say every playbook's word for every formation, to either side", () => {
+  for (const book of PLAYBOOK_ORDER) {
+    for (const formation of Object.keys(FORMATIONS)) {
+      const word = formationWord(book, formation);
+      for (const side of ["Right", "Left"]) {
+        const text = /\b(Right|Left)\b/.test(word) ? word.replace(/\b(Right|Left)\b/, side) : `${word} ${side}`;
+        assert.deepEqual(callClipGroups(text, has).missing, [], `${book}: ${text}`);
+      }
+    }
+  }
+});
+
+test("the sheet call (a coach's call from his play sheet) uses only words both voices have", () => {
+  const relayHas = (id) => has(relayId(id));
+  // Runs by every name a book uses, tags by every route word a sheet offers.
+  const RUN_NAMES = ["Inside Zone", "Wide Zone", "Outside Zone", "Stretch", "Duo", "Power", "Counter", "Draw"];
+  const TAG_WORDS = ["Go", "Post", "Slant", "Seam", "Out", "Wheel", "Swing"];
+  const missing = new Set();
+  let calls = 0;
+  const check = (tokens, label) => {
+    calls++;
+    for (const [voice, ok] of [["coach", has], ["relay", relayHas]]) {
+      for (const w of callClipGroups(tokens, ok, { down: 1, togo: 10 }).missing) missing.add(`${voice}: "${w}" (${label})`);
+    }
+  };
+  for (const id of PLAYBOOK_ORDER) {
+    const book = bookSetup(id, null);
+    for (const formation of Object.keys(FORMATIONS)) {
+      const men = motionMen(formation);
+      const motions = [null];
+      for (const type of Object.keys(MOTION_WORD)) {
+        if (!motionAllowed(formation, type)) continue;
+        motions.push({ label: (type === "shift" ? men.shift : men.motion).label, type });
+      }
+      const labels = FORMATIONS[formation].skill.map((sk) => sk.label);
+      for (const dir of [1, -1]) {
+        for (const motion of motions) {
+          const base = { book, formation, dir, motion };
+          for (const name of RUN_NAMES) for (const side of [1, -1]) check(sheetCall({ ...base, play: name, run: { side } }), `${id} ${formation} ${name}`);
+          for (const p of PLAYBOOKS[id].plays) {
+            if (p.type === "run") continue;
+            check(sheetCall({ ...base, play: p.name }), `${id} ${formation} ${p.name}`);
+            for (const slide of [1, -1]) {
+              for (const count of [5, 6, 7, 8]) check(sheetCall({ ...base, play: p.name, protection: { slide, count } }), `${id} ${formation} ${p.name} ${count}-man`);
+              check(sheetCall({ ...base, play: p.name, protection: { slide, count: 5, scat: true } }), `${id} ${formation} ${p.name} scat`);
+            }
+          }
+        }
+        // Tags: any man on the field, any route word.
+        const pass = PLAYBOOKS[id].plays.find((p) => p.type === "dropback" || p.type === "quick");
+        for (const label of labels) for (const word of TAG_WORDS) check(sheetCall({ book, formation, dir, play: pass.name, protection: { slide: dir, count: 6 }, tag: `${label} ${word}` }), `${id} ${formation} tag ${label} ${word}`);
+      }
+    }
+  }
+  assert.ok(calls > 20000, `${calls} calls`);
+  assert.deepEqual([...missing].slice(0, 12), [], `${missing.size} words without a clip`);
+});
+
+test("call words: Coryell digits, hyphens and abbreviations", () => {
+  assert.deepEqual(callWords("896"), ["8", "96"]);
+  assert.deepEqual(callWords("902"), ["9", "oh", "2"]);
+  assert.deepEqual(callWords("Gun Trips Rt"), ["gun", "trips", "right"]);
+  assert.deepEqual(callWords("Kill → Smash"), ["kill", "smash"]);
+  assert.deepEqual(callWords("2-Jet"), ["2", "jet"]);
+  const g = callClipGroups("Gun Trey Right, Z Jet, All-Go Special", has).groups;
+  assert.deepEqual(g, [["c.gun-trey-right"], ["c.z", "c.jet"], ["c.all-go-special"]]);
+});
+
+test("QB lines exist for every bark, count and Mike", () => {
+  for (const id of [...Object.values(BARK_CLIPS), ...HARD_COUNT_IDS, ...FIRST_HUT_IDS]) assert.ok(has(id), id);
+  for (const n of [91, 97, 93, 99, 24, 21, 32, 43, 54, 50, 56, 26, 38]) assert.ok(has(qbIds.mike(n)), `mike ${n}`);
+  for (const count of [1, 2, 3, "silent"]) assert.ok(has(qbIds.breakHuddle(count)));
+  for (const id of ["q.max", "q.base", "q.slide.ram", "q.slide.lion", "q.set", "q.spike"]) assert.ok(has(id), id);
+});
+
+test("call plan: duration covers every word, pauses and the squelch", () => {
+  const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
+  const plan = planCall(call, { has, dur }, { down: 3, togo: 6 }, () => 0);
+  assert.deepEqual(plan.missing, []);
+  const words = plan.segments.reduce((s, x) => s + x.dur, 0);
+  assert.ok(plan.duration > words + RADIO.openLead + RADIO.closeDur);
+  for (let i = 1; i < plan.segments.length; i++) {
+    const a = plan.segments[i - 1];
+    assert.ok(plan.segments[i].at >= a.at + a.dur - 1e-3, "segments overlap");
+  }
+  assert.ok(plan.closeAt >= plan.segments.at(-1).at + plan.segments.at(-1).dur);
+  assert.ok(plan.duration > 4 && plan.duration < 12, `call runs ${plan.duration}s`);
+  const est = estimateCallDuration(call, { down: 3 });
+  assert.ok(Math.abs(est - plan.duration) / plan.duration < 0.5, `estimate ${est} vs ${plan.duration}`);
+  const same = planCall(call, { has, dur }, { down: 3, togo: 6 }, () => 0);
+  assert.equal(same.duration, plan.duration);
+});
+
+test("the QB's huddle relay covers the coach's vocabulary, down and distance aside", () => {
+  if (!manifest.sprites.relay) return;
+  for (const [id, c] of Object.entries(manifest.clips)) {
+    if (!id.startsWith("c.") || id.includes("@") || /^c\.(down|togo)\./.test(id)) continue;
+    assert.ok(has(relayId(id)), relayId(id));
+    assert.equal(manifest.clips[relayId(id)].sprite, "relay");
+  }
+});
+
+test("relay plan: the coach's words in the QB's clips, read quickly with no squelch", () => {
+  const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
+  const coachWords = (id) => has(id) && id.startsWith("c.") && !id.includes("@");
+  // Made-up relay clips: the coach's, 10% shorter.
+  const rHas = (id) => id.startsWith("r.") && coachWords(`c.${id.slice(2)}`);
+  const rDur = (id) => dur(`c.${id.slice(2)}`) * 0.9;
+  const radio = planCall(call, { has: coachWords, dur }, {}, () => 0);
+  const huddle = planCall(call, { has: rHas, dur: rDur, clipId: relayId }, {}, () => 0, HUDDLE);
+  assert.deepEqual(huddle.missing, []);
+  assert.deepEqual(huddle.segments.map((s) => s.id), radio.segments.map((s) => relayId(s.id)));
+  assert.equal(huddle.segments[0].at, 0);
+  const words = huddle.segments.reduce((s, x) => s + x.dur, 0);
+  assert.ok(huddle.duration >= words && huddle.duration < radio.duration);
+  assert.ok(Math.abs(huddle.duration - words - (huddle.segments.length - 1) * HUDDLE.wordGap) < 1.5, "gaps stay short");
+  const est = estimateRelayDuration(call);
+  assert.ok(est > 0 && Math.abs(est - huddle.duration) / huddle.duration < 0.6, `estimate ${est} vs ${huddle.duration}`);
+});
+
+test("the huddle relay reads relayTokens' call words, at about the caption relay's pace", () => {
+  if (!manifest.sprites.relay) return;
+  const callWordsOnly = (toks) => toks.filter((t) => t.kind !== "count" && t.kind !== "break");
+  const secs = [];
+  for (const formation of Object.keys(FORMATIONS)) {
+    for (const concept of Object.keys(CONCEPTS)) {
+      const call = buildCall({ formation, dir: 1, concept, kill: "verts", slide: 1, count: 2, system: "westCoast" });
+      for (const tokens of [relayTokens(callTokens(call), 2), relayTokens(callTokens(call, { headsetCut: true }), 1)]) {
+        const plan = planCall(callWordsOnly(tokens), { has, dur, clipId: relayId }, {}, () => 0.5, HUDDLE);
+        assert.deepEqual(plan.missing, [], `${formation} ${concept}`);
+        assert.ok(plan.segments.every((s) => s.id.startsWith("r.")));
+        secs.push(plan.duration);
+      }
+    }
+  }
+  secs.sort((a, b) => a - b);
+  const median = secs[secs.length >> 1];
+  assert.ok(median > 2 && median < 4.5, `median relay ${median.toFixed(2)}s`);
+});
+
+test("audible clip ids: a slug of the code word", () => {
+  assert.equal(qbIds.code("Blue 80"), "q.code.blue-80");
+  assert.equal(qbIds.code("X-ray"), "q.code.x-ray");
+  assert.equal(qbIds.killWord("Can"), "q.killword.can");
+});
+
+test("once the codes are recorded, every playbook's kill word and live codes have clips, both tiers", () => {
+  if (!Object.keys(manifest.clips).some((id) => id.startsWith("q.code."))) return;
+  for (const book of Object.keys(CODE_BOOKS)) {
+    const ids = [qbIds.killWord(killWord(book)), ...AUDIBLE_PLAYS.map((p) => qbIds.code(codeFor(book, p)))];
+    for (const id of ids) for (const t of ["", "@1"]) assert.ok(has(id + t), `${book}: ${id + t}`);
+  }
+});
+
+test("every voice clip has a hot-tier take, and the snap lines a max one", () => {
+  const base = Object.keys(manifest.clips).filter((id) => /^[cq]\./.test(id) && !id.includes("@"));
+  assert.ok(base.length > 600);
+  for (const id of base) assert.ok(has(`${id}@1`), `${id}@1`);
+  for (const id of [...HARD_COUNT_IDS, ...FIRST_HUT_IDS, "q.hut", "q.hut.2", "q.hut.3", "q.set"]) assert.ok(has(`${id}@2`), `${id}@2`);
+});
+
+test("intensity tier by situation: early downs normal, big downs hot, the snap max", () => {
+  assert.equal(intensityTier({ down: 1 }), TIER.normal);
+  assert.equal(intensityTier({ down: 2, togo: 8 }), TIER.normal);
+  for (const s of [{ down: 3 }, { down: 4 }, { down: 1, redZone: true }, { down: 1, goal: true }, { down: 2, twoMinute: true }, { down: 1, hurryUp: true }, { down: 1, lateClose: true }]) {
+    assert.equal(intensityTier(s), TIER.hot, JSON.stringify(s));
+  }
+  for (const s of [{ down: 1, hardCount: true }, { down: 2, lastSecond: true }, { down: 3, playClock: 2 }]) assert.equal(intensityTier(s), TIER.max, JSON.stringify(s));
+  assert.equal(intensityTier({ down: 1, playClock: 12 }), TIER.normal);
+  assert.equal(intensityTier({ down: 1, playClock: null }), TIER.normal);
+});
+
+test("tier takes fall back to the next lower tier that was rendered", () => {
+  const ids = new Set(["c.stick", "c.stick@1", "q.hut", "q.hut@2"]);
+  const h = (id) => ids.has(id);
+  assert.equal(tierClip("c.stick", 0, h), "c.stick");
+  assert.equal(tierClip("c.stick", 1, h), "c.stick@1");
+  assert.equal(tierClip("c.stick", 2, h), "c.stick@1");
+  assert.equal(tierClip("q.hut", 1, h), "q.hut");
+  assert.equal(tierClip("q.hut", 2, h), "q.hut@2");
+  assert.equal(tierClip("c.gun", 2, h), "c.gun");
+});
+
+test("call plan: a hotter tier plays the tier's takes and times the call by them", () => {
+  const call = buildCall({ formation: "gunTrips", dir: 1, concept: "stick", kill: "verts", slide: 1, count: 2, system: "westCoast" });
+  // The manifest's normal takes only, plus a made-up hot take of every clip, 20% shorter.
+  const normal = (id) => has(id) && !id.includes("@");
+  const base = planCall(call, { has: normal, dur }, { down: 3, togo: 6 }, () => 0);
+  const hotHas = (id) => normal(id) || (id.endsWith("@1") && normal(id.slice(0, -2)));
+  const hotDur = (id) => (id.endsWith("@1") ? dur(id.slice(0, -2)) * 0.8 : dur(id));
+  const hot = planCall(call, { has: hotHas, dur: hotDur }, { down: 3, togo: 6, tier: TIER.hot }, () => 0);
+  assert.deepEqual(hot.missing, []);
+  assert.ok(hot.segments.every((s) => s.id.endsWith("@1")));
+  assert.deepEqual(hot.segments.map((s) => s.id.slice(0, -2)), base.segments.map((s) => s.id));
+  assert.ok(hot.duration < base.duration);
+  assert.deepEqual(planCall(call, { has: hotHas, dur: hotDur }, { down: 3, togo: 6 }, () => 0).segments, base.segments);
+  // Before the hot sprite decodes, the normal takes play and set the timing.
+  const notYet = planCall(call, { has: hotHas, hasTake: normal, dur: hotDur }, { down: 3, togo: 6, tier: TIER.hot }, () => 0);
+  assert.deepEqual(notYet.segments, base.segments);
+  assert.equal(notYet.duration, base.duration);
+});
+
+test("crowd: road third down roars and chants, the home offense gets quiet at the line", () => {
+  const road3 = crowdTarget({ down: 3, togo: 7, offenseHome: false, phase: "line" });
+  const road1 = crowdTarget({ down: 1, togo: 10, offenseHome: false, phase: "line" });
+  const homeLine = crowdTarget({ down: 3, togo: 7, offenseHome: true, phase: "line" });
+  assert.ok(road3.roar > road1.roar);
+  assert.ok(homeLine.roar < 0.1 && homeLine.chant === 0);
+  assert.ok(crowdTarget({ down: 3, offenseHome: false, phase: "huddle" }).chant > 0);
+  assert.ok(crowdTarget({ down: 3, offenseHome: false, phase: "line", noise: 0 }).roar < road3.roar);
+});
+
+test("crowd reactions depend on who is home", () => {
+  assert.equal(crowdReaction("td", { offenseHome: true }).shots[0].clip, "react.td");
+  assert.equal(crowdReaction("td", { offenseHome: false }).shots[0].clip, "react.groan");
+  assert.equal(crowdReaction("sack", { offenseHome: false }).shots[0].clip, "react.big");
+  assert.equal(crowdReaction("int", { offenseHome: true }).shots[0].clip, "react.groan");
+  for (const kind of ["td", "bigPlay", "firstDown", "complete", "incomplete", "sack", "int", "fumble", "penaltyOffense", "penaltyDefense"]) {
+    for (const offenseHome of [true, false]) for (const s of crowdReaction(kind, { offenseHome }).shots) assert.ok(has(s.clip), s.clip);
+  }
+});

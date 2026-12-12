@@ -1,0 +1,209 @@
+// The Gameday world, for any game that wants to put its own camera in it:
+// QB1's main game uses it through index.js (the broadcast cameras and the
+// labels), the first-person game mounts it with an eye-level camera, HC1 can
+// do either. One stadium, one set of players, one way of moving; each game
+// brings its camera, its inputs and its own page.
+//
+//   import { createWorld } from "/qb/js/gameday/world.js";
+//   const world = createWorld(canvas);
+//   const camera = world.camera({ fov: 62, near: 0.08 });
+//   // every frame:
+//   world.resize(cssWidth, cssHeight, pixelRatio);
+//   const { players, ball } = world.draw({ state, theme, now, eyes: state.qb.id }, camera);
+//
+// Units are field yards: x across (0 to 53.33), y downfield (0 and 100 are
+// the goal lines), z up. Cameras are three.js cameras with z up.
+import * as THREE from "./vendor/three.module.min.js";
+import { createScene, RUNGS } from "./scene.js";
+
+export { THREE };
+// The credit lines the players' model and motion ask for: a game that
+// mounts the world shows them somewhere (QB1's are on its How to play
+// screen).
+export { CREDITS } from "./credits.js";
+
+// Quality rungs, best first (see scene.js): 0 is full resolution with soft
+// shadows, 3 is half resolution without shadow maps, and the last, 4, is 3
+// with the players drawn in code instead of the modeled character.
+export const QUALITY = RUNGS.length;
+
+const v = new THREE.Vector3();
+
+// How near where his eyes were a camera has to be, over the ground, to count
+// as sitting in them (yards).
+const SEATED = 0.2;
+
+// A camera in a player's head is aimed from where draw() last said his eyes
+// were, which is a frame ago: at a run that is a hand's width behind him at
+// sixty frames a second and most of a yard at ten, and from there his own
+// hands, the ball or the back of his neck fill the picture. So draw() takes
+// it with him over the ground. `at` is where the camera is, `was` where his
+// eyes were when it was aimed and `now` where they are (each [x, y, ...]).
+// Returns where it goes, or null if it isn't in his eyes. Height is left to
+// the game, which may ease it.
+export function carried(at, was, now) {
+  if (!was || !now || Math.hypot(at[0] - was[0], at[1] - was[1]) > SEATED) return null;
+  return [at[0] + now[0] - was[0], at[1] + now[1] - was[1]];
+}
+
+// canvas: the canvas to draw on (the world owns its WebGL context).
+// opts: antialias (default true), small (true on small screens: a lighter
+// field texture and nobody on the sidelines), strict (refuse a
+// software-only WebGL; throws if the context can't be had), players
+// ("drawn" for the bodies drawn in code on every rung; the default is the
+// modeled character) and motion ("eased" for poses eased together; the
+// default is recorded motion). See scene.js.
+export function createWorld(canvas, opts = {}) {
+  const scene = createScene({ canvas, antialias: opts.antialias !== false, small: !!opts.small, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured" });
+  let W = 1;
+  let H = 1;
+  let lost = null;
+  let disposed = false;
+  canvas.addEventListener("webglcontextlost", (ev) => {
+    ev.preventDefault();
+    if (!disposed && lost) lost();
+  });
+  const view = {};
+  // Whose eyes the last frame was drawn from, and where they were.
+  let seat = null;
+
+  return {
+    // A perspective camera set up for this world (z up). Aim it with
+    // camera.position.set(x, y, z) and camera.lookAt(x, y, z), or set
+    // camera.quaternion yourself; draw() reads it as it is.
+    camera({ fov = 50, near = 0.3, far = 1700 } = {}) {
+      const c = new THREE.PerspectiveCamera(fov, W / H, near, far);
+      c.up.set(0, 0, 1);
+      return c;
+    },
+    // CSS size of the canvas and the device pixel ratio to draw at (the
+    // quality rung scales it down from there).
+    resize(width, height, pixelRatio = 1) {
+      W = width;
+      H = height;
+      scene.resize(width, height, pixelRatio);
+    },
+    // 0 (best) to QUALITY - 1.
+    setQuality(rung) {
+      scene.setQuality(rung);
+    },
+    // Draws one frame through `camera` and returns where things ended up:
+    //   players: Map of player id to { head, eye, look, chest, hands, ball,
+    //     kind } in field yards (head is the top of the helmet, eye a point
+    //     between the eyes, look the way the head faces, ball where a ball
+    //     sits in his hands, kind the pose he is in);
+    //   ball: { x, y, z, flying } or null when it isn't drawn.
+    //
+    // frame:
+    //   state    the simulation state (required)
+    //   theme    from resolveTheme() in js/render/teams.js (required): teams,
+    //            kickoff time and weather
+    //   now      seconds, any steady clock; drives breathing and easing
+    //   lead     seconds since the simulation's last tick, to draw players
+    //            and ball between ticks (default 0)
+    //   huddle   true while the offense is in the huddle
+    //   replay   true on a replay (nobody falls at its end)
+    //   tape     on the teach tape, what it is showing (snap-flow's
+    //            flow.tape: { t, step, fraction, phase }); the players are
+    //            posed as they were at that moment (blocks, the throw, the
+    //            catch) and drawn between its recorded steps. Leave it out
+    //            and a replay is drawn running and standing only.
+    //   cheer    how loud the crowd is, 0 to 1: above 0.25 it is on its
+    //            feet (default 0)
+    //   cut      true on a frame where the picture jumps (a new play, a
+    //            camera cut): poses snap instead of easing
+    //   scale    players beyond true size (default 1); ballScale likewise
+    //   eyes     id of the player the camera sits in: drawn without his
+    //            head or helmet, still casting a whole shadow. A camera put
+    //            where draw() last said his eyes were is moved over the
+    //            ground to where they are in this frame (see carried). He
+    //            is drawn where the simulation has him (other men are
+    //            eased out of his way, never he out of theirs), and nobody
+    //            else's helmet, trunk, arm or leg is drawn within 0.14 yd
+    //            of his eyes: keep the camera's near distance under that
+    //   hide     Set of ids not drawn at all
+    //   fallers, deadFor   who goes down at the whistle and seconds since it
+    //            blew, if the game keeps those itself (default: the world
+    //            works them out)
+    //   focus    [x, y] the shadows and the night light center on (default:
+    //            fifteen yards downfield of the quarterback)
+    //   lines    false to leave out the scrimmage and first-down lines
+    //   vision   QB1's vision cone ({ v, mem, now }) to grey out what he
+    //            isn't looking at; leave out for none
+    //   art      what to draw on the turf, as on QB1's view: routes,
+    //            knownRoutes, focusId, hoverId, keyDefender, reveal, tele,
+    //            aids. Leave out for a bare field.
+    draw(frame, camera) {
+      const s = frame.state;
+      for (const k of Object.keys(view)) delete view[k];
+      if (frame.art) Object.assign(view, frame.art);
+      view.theme = frame.theme;
+      view.huddle = !!frame.huddle;
+      view.replay = !!frame.replay;
+      view.tape = frame.tape || null;
+      view.vision = frame.vision || null;
+      if (camera.aspect !== W / H) {
+        camera.aspect = W / H;
+        camera.updateProjectionMatrix();
+      }
+      camera.updateMatrixWorld(true);
+      const out = scene.update({
+        state: s,
+        view,
+        now: frame.now || 0,
+        figScale: frame.scale || 1,
+        ballScale: frame.ballScale || frame.scale || 1,
+        focus: frame.focus || [s.qb.x, s.qb.y + 15],
+        camera,
+        cut: !!frame.cut,
+        lead: frame.lead || 0,
+        cheer: frame.cheer || 0,
+        eyes: frame.eyes,
+        hide: frame.hide,
+        fallers: frame.fallers,
+        deadFor: frame.deadFor,
+        lines: frame.lines,
+      });
+      const me = frame.eyes === undefined ? null : out.info.get(frame.eyes);
+      const to = me && seat && seat.id === frame.eyes ? carried([camera.position.x, camera.position.y], seat.eye, me.eye) : null;
+      if (to) {
+        camera.position.x = to[0];
+        camera.position.y = to[1];
+        camera.updateMatrixWorld(true);
+      }
+      seat = me ? { id: frame.eyes, eye: me.eye } : null;
+      scene.render(camera);
+      return { players: out.info, ball: out.ballAt };
+    },
+    // A point in the world to CSS pixels on the canvas, or null behind the
+    // camera. For labels drawn over the picture.
+    screen(camera, x, y, z = 0) {
+      v.set(x, y, z).applyMatrix4(camera.matrixWorldInverse);
+      const depth = -v.z;
+      if (depth < camera.near) return null;
+      v.applyMatrix4(camera.projectionMatrix);
+      return { x: (v.x * 0.5 + 0.5) * W, y: (0.5 - v.y * 0.5) * H, depth };
+    },
+    // CSS pixels on the canvas to the point on the turf under them, or null
+    // above the horizon. For clicks and taps.
+    ground(camera, sx, sy) {
+      v.set((sx / W) * 2 - 1, 1 - (sy / H) * 2, 0.5).unproject(camera);
+      const dz = v.z - camera.position.z;
+      if (dz >= -1e-4) return null;
+      const t = -camera.position.z / dz;
+      return { x: camera.position.x + (v.x - camera.position.x) * t, y: camera.position.y + (v.y - camera.position.y) * t };
+    },
+    // Called if the browser takes the WebGL context away.
+    onLost(fn) {
+      lost = fn;
+    },
+    // { calls, triangles, rung, scale, shadow } for the last frame, and the
+    // graphics card's name.
+    stats: () => scene.stats(),
+    gpu: () => scene.gpu(),
+    dispose() {
+      disposed = true;
+      scene.dispose();
+    },
+  };
+}

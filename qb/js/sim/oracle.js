@@ -1,0 +1,266 @@
+import { successYards } from "./field.js";
+import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
+
+// The oracle plays a snap headlessly to find out what was really there: when
+// each receiver is most open, and what happens if you throw to him then. Each
+// throw is replayed with independent throw/catch dice (`throwSeed`) while
+// everything before the release stays identical. That gives honest odds for
+// the film room and a simulated "best read" for grading the decision.
+
+const AT_LINE_CLOCK = 20; // the game's huddle breaks and the offense is set with this left
+const SNAP_AT_CLOCK = 12; // a typical QB lets the play clock run to here
+// The player may snap any time from when the call is ready until the clock
+// is nearly out, and the defense keeps moving until he does: its tells, and
+// its answer to a shift or motion. The answer has to be there whenever he
+// snaps, so the rush is timed at the first chance, early, at the typical
+// snap and late.
+const SNAP_CHOICES = [null, 16, SNAP_AT_CLOCK, 4];
+// The count pressed before the offense is ready: queued, it snaps the ball
+// the moment a shift or motion allows.
+const EARLY = "early";
+const SNAP_FRAMES = [1, 2];
+// Between huts, as fast as a player calls them.
+const HUT_STEPS = 9;
+
+function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false, lag = 0, tick = 0) {
+  // The offense sets at the line when the game's does, so shifts, motion and
+  // the defense's answer to them run on the player's clock.
+  // `lag` frames: his count lands that many frames after the key's. `tick`
+  // frames: the play clock reads that many frames off the key's when he sets.
+  const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK + tick / 60 });
+  command(s, { type: "set" });
+  // A key under protection calls makes them as the player does: at the line.
+  const c = setup.lineCalls;
+  if (c) {
+    if (s.mikeId !== c.mikeId) command(s, { type: "mike", id: c.mikeId });
+    if (s.slide !== c.slide) command(s, { type: "slide", value: c.slide });
+    if (c.protection === "max" && !s.maxProtect) command(s, { type: "maxProtect" });
+  }
+  for (let i = 0; i < lag && s.phase === "presnap"; i++) step(s);
+  if (snapAt === EARLY) {
+    // He pressed the count as soon as he set: the huts wait for the shift or
+    // motion and the ball comes the moment it's ready (engine.js "hut").
+    for (let h = 0; h < s.snapCount; h++) command(s, { type: "hut" });
+    for (let i = 0; i < 900 && s.phase === "presnap"; i++) step(s);
+    if (keep && s.drop && s.drop.rpo && !s.drop.run) command(s, { type: "pull" });
+    return s;
+  }
+  if (snapAt !== null) while (s.phase === "presnap" && s.playClock > snapAt) step(s);
+  // Called shifts and motions finish (or a jet crosses) before the snap.
+  for (let i = 0; i < 600 && s.phase === "presnap" && !readyToSnap(s); i++) step(s);
+  // The ball comes on the count, as it does for the player: each hut before
+  // it takes its time off the clock, and the defense's tells go on moving.
+  for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
+    command(s, { type: "hut" });
+    for (let i = 0; i < HUT_STEPS && s.phase === "presnap"; i++) step(s);
+  }
+  if (s.phase === "presnap") command(s, { type: "snap" });
+  // `keep`: an RPO's scans keep the ball, so they see the play and not the
+  // handoff. Its throws are played as the player plays them: one that isn't
+  // out before the mesh is a handoff. A give is judged by the RPO's own rule
+  // (grading.js).
+  if (keep && s.drop && s.drop.rpo && !s.drop.run) command(s, { type: "pull" });
+  return s;
+}
+
+// The protection the line would set changes as the defense moves before the
+// snap. One snap moment inside each stretch of the play clock with its own
+// protection, aimed so the ball (which comes on the count) is snapped mid-stretch.
+function protectionMoments(setup) {
+  const s = createSnap({ ...setup, playClock: AT_LINE_CLOCK });
+  command(s, { type: "set" });
+  const stretches = [];
+  let cur = null;
+  for (let i = 0; s.phase === "presnap" && s.playClock > 1; i++) {
+    step(s);
+    if (i % 3 || !readyToSnap(s)) continue;
+    const look = protectionLook(s);
+    if (cur && cur.look === look) cur.lo = s.playClock;
+    else stretches.push((cur = { look, hi: s.playClock, lo: s.playClock }));
+  }
+  const countLag = (s.snapCount - 1) * (0.5 + HUT_STEPS / 60);
+  return stretches.map((st) => Math.min(AT_LINE_CLOCK, (st.hi + st.lo) / 2 + countLag));
+}
+
+// When the rush gets home if nobody throws, snapping at `snapAt`.
+function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
+  const s = freshSnap(setup, {}, snapAt, true, lag, tick);
+  if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
+  while (s.phase !== "dead" && s.t < horizon) step(s);
+  return s.phase === "dead" ? s.t : Infinity;
+}
+
+// A read's value is what the throw does for the series. A successful play
+// (40% of the distance on first down, 60% on second, all of it on third and
+// fourth) is worth 0.7 of a conversion and the conversion the rest, so on
+// third and fourth down, where they're the same, the value is the
+// conversion rate as before; on early downs a throw that stays on schedule
+// counts even short of the sticks. Big plays, yards and picks count as before.
+const SUCCESS_WEIGHT = 0.7;
+// A hitch, for a drop with no beat of its own (seconds).
+const HITCH = 0.45;
+
+// Throw to `id` at `t`, `variants` times with fresh throw dice: what it does.
+function study(setup, id, t, variants) {
+  let comp = 0;
+  let conv = 0;
+  let succ = 0;
+  let big = 0;
+  let ints = 0;
+  let yards = 0;
+  let type = "bullet";
+  const out = {};
+  for (let v = 0; v < variants; v++) {
+    const s = freshSnap(setup, { throwSeed: v + 1 });
+    if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
+    let thrown = false;
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+      if (!setup.auto && !thrown && s.t >= t - 0.45 && s.t < t) command(s, { type: "look", id });
+      if (!thrown && s.phase === "live" && s.t >= t) {
+        const r = s.byId[id];
+        type = autoThrowType(s, r);
+        command(s, { type: "throw", id, throwType: type });
+        thrown = true;
+      }
+      const inAir = s.phase === "air";
+      step(s);
+      // Where the ball was put and how tight it was there when it came
+      // down: the same on every variant (the dice only move the ball).
+      if (v === 0 && inAir && s.phase !== "air" && s.ball && s.ball.aim) {
+        out.air = s.ball.aim.y - s.los;
+        out.window = windowAround(s, s.ball.aim);
+        out.route = s.byId[id].route ? s.byId[id].route.key : null;
+      }
+    }
+    const res = s.result || { kind: "none" };
+    if (res.kind === "complete") {
+      comp++;
+      yards += res.yards;
+      if (res.yards >= setup.togo || res.td) conv++;
+      if (res.yards >= successYards(setup) || res.td) succ++;
+      if (res.yards >= 20) big++;
+    } else if (res.kind === "int") ints++;
+  }
+  const n = variants;
+  out.type = type;
+  out.comp = comp / n;
+  out.conv = conv / n;
+  out.succ = succ / n;
+  out.big = big / n;
+  out.int = ints / n;
+  out.ypa = yards / n;
+  out.value = SUCCESS_WEIGHT * out.succ + (1 - SUCCESS_WEIGHT) * out.conv + 0.3 * out.big + 0.02 * out.ypa - 2.5 * out.int;
+  return out;
+}
+
+export function analyzeSnap(setup, opts = {}) {
+  const variants = opts.variants ?? 5;
+  // 1. Scan: no throw, eyes on read 1, record openness over time.
+  const scan = freshSnap(setup, {}, SNAP_AT_CLOCK, true);
+  if (scan.phase === "dead") return null;
+  if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
+  const curves = new Map();
+  const horizon = scan.lastBeat + 0.9;
+  let sackT = Infinity;
+  let tick = 0;
+  while (scan.phase !== "dead" && scan.t < horizon) {
+    step(scan);
+    if (scan.phase === "dead") {
+      sackT = scan.t;
+      break;
+    }
+    if (tick++ % 3 === 0 && scan.t > Math.max(earliestRelease(scan), scan.beats[0] - 0.2)) {
+      for (const s of readSnapshot(scan)) {
+        // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
+        if (!routeReady(scan.byId[s.id])) continue;
+        if (!curves.has(s.id)) curves.set(s.id, []);
+        curves.get(s.id).push({ t: scan.t, open: s.open, depth: s.depth });
+      }
+    }
+  }
+  for (const snapAt of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
+  // A press lands on any frame: the first chance and the early count a frame
+  // or two either side too (a blitz can get home on one and not the next).
+  for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, horizon, f, 0), sackTime(setup, at, horizon, 0, f), sackTime(setup, at, horizon, 0, -f));
+  const reads = [];
+  for (const rd of scan.reads) {
+    const curve = curves.get(rd.id) || [];
+    let best = null;
+    // On an RPO he throws before the mesh or the ball rides to the back. On
+    // the shovel option he presses during the ride and the flip comes at
+    // `shovel`: the throw is studied there.
+    const flip = scan.drop.shovel;
+    const before = scan.drop.rpo && !scan.drop.run && !flip ? scan.drop.mesh : Infinity;
+    for (const c of curve) {
+      if (c.t > sackT - 0.25 || c.t >= before) break;
+      if (flip && (c.t < flip - 0.02 || c.t > flip + 0.3)) continue;
+      // Favor on-rhythm releases: open late is worth less than open on time.
+      // The answer has to be throwable on rhythm: past the last hitch's
+      // window it costs a lot, and landing on a beat earns a little.
+      const w = setup.knobs.rhythmWidth;
+      const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
+      const score = c.open - 1.4 * Math.max(0, c.t - scan.lastBeat - w) + (onBeat ? 0.08 : 0);
+      if (!best || score > best.score + 0.02) best = { ...c, score };
+    }
+    if (!best) continue;
+    // The shovel's moment is the press during the ride; the engine flips it later.
+    const read = { id: rd.id, n: rd.n, idealT: flip ? scan.drop.mesh - 0.15 : best.t, openAtIdeal: best.open };
+    // A read is thrown on its rhythm beat or one hitch later: the later beat
+    // is studied too (step 2), with no timing cost, if he can still get the
+    // ball out there.
+    const hitch = best.t + (scan.drop.beat || HITCH);
+    // (Inside the scan, which is where the rush is timed.)
+    if (!flip && hitch < Math.min(sackT - 0.25, before, horizon - 0.25)) {
+      const at = curve.reduce((m, c) => (Math.abs(c.t - hitch) < Math.abs(m.t - hitch) ? c : m), curve[0]);
+      read.hitch = { t: hitch, open: at.open };
+    }
+    reads.push(read);
+  }
+  // 2. Throw to each read at his ideal time, several times.
+  // Each read keeps the better of its two beats; the other stays as
+  // `other` (its time and what a throw there does), for the grade.
+  for (const rd of reads) {
+    const beat = study(setup, rd.id, rd.idealT, variants);
+    const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants) : null;
+    const later = hitch && hitch.value > beat.value;
+    const take = later ? hitch : beat;
+    const leave = later ? beat : hitch;
+    if (leave) rd.other = { t: later ? rd.idealT : rd.hitch.t, open: later ? rd.openAtIdeal : rd.hitch.open, ...leave, beat: later ? "rhythm" : "hitch" };
+    if (later) Object.assign(rd, { idealT: rd.hitch.t, openAtIdeal: rd.hitch.open, onHitch: true });
+    delete rd.hitch;
+    Object.assign(rd, take);
+  }
+  reads.sort((a, b) => b.value - a.value);
+  // setup.noPickOnRightRead: the answer is never a read that was picked in
+  // any of its sampled throws (the game won't let the right read be picked,
+  // so it mustn't be one that would be). The answer leads the list.
+  const best = setup.noPickOnRightRead ? reads.find((rd) => rd.int === 0) : reads[0];
+  if (best) reads.unshift(...reads.splice(reads.indexOf(best), 1));
+  const second = reads[1];
+  for (const rd of reads) {
+    if (rd === best) rd.grade = "B";
+    else if (rd.int >= 0.4 && rd.openAtIdeal > 0.55) rd.grade = "T"; // looks open, gets picked: the trap
+    else if (best && rd.value >= 0.62 * best.value && rd.int < 0.3) rd.grade = "A";
+    else rd.grade = "C";
+  }
+  const clear = !!best && best.value > 0.25 && (!second || (best.value - second.value >= 0.1 && second.value <= 0.8 * best.value));
+  // setup.protectionCalls: when the center's calls leave no answer the
+  // quarterback can get out, the snap is keyed under the calls that pick up
+  // the most (rush.js reviewProtection), and the key carries them: the
+  // pre-snap fix is part of the answer ("point No. 50, Ram, then Z").
+  // If those calls can't do it either, max protection with them (a back and
+  // a tight end stay in), when the play has anyone to keep in.
+  const rv = scan.protectionReview;
+  if (!best && setup.protectionCalls && !opts.underCalls && rv && rv.best) {
+    const mike = scan.byId[rv.best.mikeId];
+    const calls = { mikeId: rv.best.mikeId, mikeNum: mike ? mike.num : null, mikeLabel: mike ? mike.label : null, slide: rv.best.slide };
+    const tries = [];
+    if (rv.best.mikeId !== rv.mikeId || rv.best.slide !== rv.slide) tries.push({ ...calls, protection: null });
+    if (!setup.protection) tries.push({ ...calls, protection: "max" });
+    for (const t of tries) {
+      const fixed = analyzeSnap({ ...setup, lineCalls: t }, { ...opts, underCalls: true });
+      if (fixed && fixed.bestId) return { ...fixed, calls: t };
+    }
+  }
+  return { reads, bestId: best ? best.id : null, clear, sackT, lastBeat: scan.lastBeat };
+}
