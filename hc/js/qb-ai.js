@@ -18,6 +18,10 @@ export const QB_PROFILE = {
   aggression: 0.5, // how tight a window he will throw into
   deepBall: 0.9, // how well he places a ball that travels 20 yards and more (0 to 1)
   arm: 56, // the farthest he will try to throw it, in yards from where he stands
+  // The concepts he reads by their key defender (see readKey). A key read is on only where it beats his own
+  // picture of the windows. Smash carries a read in the engine too and is off: read as well as he can read
+  // it, it is five points better on success and 1.9 yards a call worse.
+  keys: ["stick", "slantFlat", "daggerStick"],
 };
 
 // Quick routes with no break to wait for.
@@ -84,8 +88,9 @@ export function windowFor(state, r, type, snapshot = readSnapshot(state)) {
   const seen = snapshot.find((x) => x.id === r.id);
   let open = seen ? seen.open : 0;
   // No room left: the catch point is on the sideline.
-  if (P.x < SIDELINE || P.x > FIELD_WIDTH - SIDELINE) open = 0;
-  return { P, T, dist, depth: P.y - state.los, sep: seen ? seen.sep : 0, open };
+  const noRoom = P.x < SIDELINE || P.x > FIELD_WIDTH - SIDELINE;
+  if (noRoom) open = 0;
+  return { P, T, dist, depth: P.y - state.los, sep: seen ? seen.sep : 0, open, noRoom };
 }
 
 // Whether the route is far enough along to throw: the engine's rule, the one
@@ -132,7 +137,7 @@ function look(ai, state, r, { glance = false } = {}) {
   // it looks a little more open to him than the contest says (none of this by 8 yards).
   const under = w.open <= 0 ? 0 : UNDER * clamp((8 - w.depth) / 4, 0, 1);
   const seen = w.open + under;
-  const view = { id: r.id, type, open: w.dist > p.arm ? -1 : seen + b.err + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t };
+  const view = { id: r.id, type, open: w.dist > p.arm ? -1 : seen + b.err + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t, noRoom: w.noRoom };
   ai.seen.set(r.id, view);
   return view;
 }
@@ -152,23 +157,23 @@ function inTheLane(state, r) {
   return false;
 }
 
-// The concepts he reads by their key defender. The read is the engine's (qb/js/sim/concept-keys.js): the man
-// with that job in the coverage and which of the read's two routes he is on. When he looks, how often he
-// reads it wrong and what he does after are his.
-// (Smash carries a read too. On this engine his own picture beats it, 7.1 yards a call against 4.8 on first
-// and 10, so it is off: a key read is on only where it beats his picture.)
-const KEYED = new Set(["stick", "slantFlat", "daggerStick"]);
+// The concepts he reads by their key defender are in his profile (`keys`). The read is the engine's
+// (qb/js/sim/concept-keys.js): the man with that job in the coverage and which of the read's two routes he
+// is on. When he looks, how often he reads it wrong and what he does after are his.
 
 // The key read, once a snap, with a clean pocket: when his first read is ready to throw (a slant once it has
 // cleared the man in its lane) he looks at the key defender first. The read has to have started (the route
 // that starts it has broken), and he gives the key KEY_LOOK to go to one of the two routes. Then he throws
 // the route the key has left: the one in front of him, or he comes off it to the other. (Dagger-Stick's
-// read has one route: with the key on the stick he comes off it to the backside dagger.) Now and then he
+// read has one route: with the key on the stick he comes off it to the backside dagger.) One case doesn't
+// wait for his first read: when the key's move points to the route whose break started the read, that
+// throw is there now and closes fast (a hitch under a corner who bails is 93% when it breaks and 57% six
+// tenths later), so he reads it at the break. Now and then he
 // sees the wrong move (the same odds as the RPO's conflict defender). With no key on the snap (man
 // coverage, a route changed at the line), or a key who stays between the two, he goes by the picture as on
 // any other call. True while he is waiting on the key, or coming off his read because of it.
 function readKey(ai, state, cur) {
-  const k = KEYED.has(state.concept) ? keyMove(state) : null;
+  const k = (ai.profile.keys || []).includes(state.concept) ? keyMove(state) : null;
   if (!k) {
     ai.key = { id: null };
     return false;
@@ -179,7 +184,8 @@ function readKey(ai, state, cur) {
     ai.key = { id: k.id };
     return false;
   }
-  if (!onTime(state, cur)) return false;
+  const thereNow = !!k.move && k.to === k.after;
+  if (!thereNow && !onTime(state, cur)) return false;
   if (ai.keyFrom == null) ai.keyFrom = state.t;
   if (!k.move) {
     if (state.t - ai.keyFrom < KEY_LOOK) return true;
@@ -461,6 +467,13 @@ export function qbStep(ai, state) {
       }
       // (A peek is one look: it is there off his last step or he moves on.)
       if (!last && (reads[idx].peek || state.t - ai.since.get(cur.id) >= LOOK_TIME)) ai.spent.add(cur.id);
+      // A route that has run out of field isn't a read: he passes over it at once. (13 Leak Shot's leak to
+      // the flat is at the sideline by the time he is set on the long fake.)
+      else if (!last && view.noRoom) {
+        ai.spent.add(cur.id);
+        note(ai, state, "noRoom", { id: cur.id });
+        ai.nextThink = state.t;
+      }
     } else waiting = !last && !passedOver;
   }
 
