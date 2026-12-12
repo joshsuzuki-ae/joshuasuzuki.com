@@ -3526,6 +3526,19 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       s.result = { kind: "int", yards: 0, t: at };
       s.catchInfo = { ...(s.catchInfo || {}), kind: "int", def: s.defense[0] };
       for (const n of m.grading.gradeSnap(s).notes) assert.ok(!/put it|not away from|aim /i.test(n), n);
+      // Advice on his eyes and his feet shows only in a game that hands them to him (first person); QB1 keeps the fact alone.
+      const noteOf = (why, setup, extra = {}) => {
+        const st = { ...s, ...extra, setup: { ...s.setup, playerEyes: false, scramble: false, ...setup }, result: why ? { kind: "incomplete", why, yards: 0, t: at } : s.result };
+        return m.grading.gradeSnap(st).notes;
+      };
+      assert.ok(noteOf("tipped", {}).includes("Tipped in the lane by an underneath defender."));
+      assert.ok(noteOf("tipped", { playerEyes: true }).includes("Tipped in the lane by an underneath defender. Move him with your eyes."));
+      assert.ok(noteOf("batted at the line", {}).includes("Batted at the line."));
+      assert.ok(noteOf("batted at the line", { scramble: true }).includes("Batted at the line. Find a throwing lane: slide a step before you throw."));
+      const boot = { drop: { ...s.drop, boot: true }, containId: s.defense[0].id };
+      assert.ok(noteOf("dropped", {}, boot).includes("The end stayed home on the boot. When contain is waiting, throw the flat before he closes."));
+      assert.ok(noteOf("dropped", { scramble: true }, boot).includes("The end stayed home on the boot. When contain is waiting, set your feet early or throw the flat before he closes."));
+      for (const why of ["tipped", "batted at the line", "dropped"]) for (const n of noteOf(why, {}, boot)) assert.ok(!/your eyes|your feet early|slide a step|step up/i.test(n), `QB1, ${why}: ${n}`);
     }
 
     // One ladder for every studied read: a sound read at the same beats grades what the answer does there.
@@ -3616,6 +3629,60 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   const g = m.grading.gradeSnap(s);
   assert.ok(s.ball.aim.y - s.los < 8 && g.play === 0, `a short flat is the expected play, not the seam's dime: ${g.play} ${g.why}`);
   assert.ok(g.ceiling > g.play, `and the day's ceiling still holds the seam he could have snapped for: ${g.ceiling}`);
+});
+
+test("the answer box: when the moment he snapped changed the route the key threw to, the box keeps the key's answer and says what he ran instead and what it was worth here", async () => {
+  const m = await load();
+  const routes = await sim("routes.js");
+  // Daily snaps whose answer runs another route when snapped at once (a man still in jet motion), found by that and not by date.
+  const found = [];
+  let plain = 0;
+  for (let day = 1; day <= 60 && (!found.length || plain < 10); day++) {
+    for (const book of ["reid"]) {
+      const dateKey = new Date(Date.UTC(2026, 11, 10 + day)).toISOString().slice(0, 10);
+      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
+      for (const sc of game.scenarios) {
+        const an = sc.analysis;
+        const a = an && an.reads[0];
+        if (!a || !a.route || an.calls) continue;
+        const s = pressRead(m, game, sc, an, a.id, a.idealT);
+        if (!s.throwInfo || s.throwInfo.targetId !== a.id) continue;
+        const g = m.grading.gradeSnap(s);
+        if (!g.best || g.best.id !== a.id) continue;
+        if (s.byId[a.id].route.key === a.route) {
+          // The usual snap: the box is the key's answer and nothing more.
+          plain++;
+          assert.equal(g.best.snapMoved, undefined, `${dateKey} ${sc.concept}`);
+          continue;
+        }
+        found.push({ game, sc, an, a, s, g, where: `${book} ${dateKey} ${sc.concept}` });
+      }
+    }
+  }
+  assert.ok(found.length >= 1 && plain >= 10, `${found.length} snaps whose moment changed the answer's route, ${plain} that didn't`);
+  for (const { game, sc, an, a, s, g, where } of found) {
+    const p = s.byId[a.id];
+    const ran = p.route.name.toLowerCase();
+    // The box's answer is what the key threw, at the key's worth.
+    assert.equal(g.best.route, routes.ROUTES[a.route].name, where);
+    assert.notEqual(g.best.route.toLowerCase(), ran, where);
+    assert.equal(g.answerWorth, m.grading.readWorth(s, a).value);
+    // And in plain words what he ran because of when he snapped, and what the throw to him was worth here.
+    const said = g.best.snapMoved.match(/^Snapped during his jet motion, (\S+) ran the ([a-z ]+) instead, worth (\S+) here\.$/);
+    assert.ok(said, `${where}: ${g.best.snapMoved}`);
+    assert.deepEqual([said[1], said[2]], [p.label, ran], where);
+    assert.ok(p.jetSnap, where);
+    // On time and with nothing else charged, that worth is the card's grade.
+    if (g.checks.verdict === "on" && !(g.checks.presnap < 0)) assert.equal(said[3], m.grading.playText(g.play), `${where}: ${g.play} ${g.why}`);
+    // Thrown to another man, the box still says what the answer's man ran, with no worth for a throw that wasn't made.
+    const other = an.reads.find((r) => r.id !== a.id);
+    if (other) {
+      const o = m.grading.gradeSnap(pressRead(m, game, sc, an, other.id, other.idealT));
+      if (o.best && o.best.id === a.id && o.best.snapMoved) assert.equal(o.best.snapMoved, `Snapped during his jet motion, ${p.label} ran the ${ran} instead.`, where);
+    }
+  }
+  // The card prints it after the answer.
+  assert.ok(require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "ui", "panels.js"), "utf8").includes("g.best.snapMoved"));
 });
 
 test("Two-Man: the trail men sit on the inside hip and undercut a slant, so it's no better for the offense than against Cover 1, in completion or after the catch", async () => {

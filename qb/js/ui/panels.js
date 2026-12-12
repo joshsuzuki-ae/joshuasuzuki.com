@@ -182,7 +182,7 @@ export function resultCard(app, entry) {
         { class: "callout good" },
         h("b", { text: g.best.simulated ? `The answer${g.answerWorth !== null && g.answerWorth !== undefined ? ` (${playText(g.answerWorth)})` : ""}: ` : "The read: " }),
         // A key worked out under protection calls leads with them (grading.js callsText).
-        g.best.simulated ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s.` : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
+        g.best.simulated ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s.${g.best.snapMoved ? ` ${g.best.snapMoved}` : ""}` : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
       )
     : null;
   return h(

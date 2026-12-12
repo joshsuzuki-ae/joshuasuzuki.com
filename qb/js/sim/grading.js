@@ -1,6 +1,7 @@
 import { CONCEPTS } from "./offense.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { clamp } from "./geom.js";
+import { ROUTES } from "./routes.js";
 import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround } from "./engine.js";
 
@@ -33,6 +34,15 @@ export function gradeSnap(state) {
     const b = an.reads[0];
     const p = state.byId[b.id];
     best = { id: b.id, label: p.label, route: p.route ? p.route.name : p.routeKey, type: b.type, t: b.idealT, simulated: true };
+    // The moment he snapped can change the route the key threw to (a man
+    // still in jet motion runs the flat): the answer is the key's route, and
+    // the box says what he ran instead (snapMoved, and what the throw to him
+    // was worth here once it is graded: finish()).
+    if (b.route && p.route && p.route.key !== b.route && ROUTES[b.route]) {
+      best.ran = best.route;
+      best.route = ROUTES[b.route].name;
+      best.snapMoved = `${p.jetSnap ? "Snapped during his jet motion" : "With the snap when it came"}, ${p.label} ran the ${best.ran.toLowerCase()} instead`;
+    }
     // The calls before the snap are part of the answer.
     if (kc) best.calls = callsText(kc, state.centerCalls);
   } else if (ti && ti.readSnapshot && ti.readSnapshot.length && !ti.throwaway) {
@@ -64,7 +74,7 @@ export function gradeSnap(state) {
     if (call) checks.presnap = call;
   }
 
-  if (state.drop.boot && state.containId) notes.push("The end stayed home on the boot. When contain is waiting, set your feet early or throw the flat before he closes.");
+  if (state.drop.boot && state.containId) notes.push(`The end stayed home on the boot. When contain is waiting, ${feetAreHis(state) ? "set your feet early or " : ""}throw the flat before he closes.`);
   if (state.recallClean) notes.push("Relayed the call word for word.");
   if (state.busted) notes.push(`Busted assignment: ${state.byId[state.busted].label} ran the wrong route (${state.bustWhy || "the call didn't get through"}).`);
   if (state.headsetCut) notes.push("The radio cut out at 15: no protection call, no kill.");
@@ -242,7 +252,7 @@ export function gradeSnap(state) {
   else if (onTime) {
     notes.unshift(`Right read, on time. ${READ_RESULT[r.why] || "Incomplete"}. Graded as the read.`);
     gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };
-  } else notes.unshift(incNote(r));
+  } else notes.unshift(incNote(r, state));
   return done(null, { kind: "throw", onTime, optionRead, offSchedule });
 }
 
@@ -805,7 +815,8 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     label: label || TIER_LABEL[tier],
     notes,
     checks,
-    best,
+    // (A throw to the answer's man on a route the snap's moment changed: what it was worth here.)
+    best: best && best.snapMoved ? { ...best, snapMoved: `${best.snapMoved}${state.throwInfo && state.throwInfo.targetId === best.id && !state.throwInfo.throwaway && state.ball ? `, worth ${playText(thrownWorth(state, state.analysis.reads[0]).value)} here` : ""}.` } : best,
     // The tape's caption for the release (app/snap-flow.js).
     release: releaseVerdict(state, checks, best),
     coverage: call.name,
@@ -949,10 +960,17 @@ function sackNote(state) {
   return `Sacked at ${t.toFixed(2)} s.`;
 }
 
-// What happened to the ball, as a fact. He picks the man and the moment, not
-// where the ball is put or what kind of ball it is, so these give no advice
-// on placement, aim or touch (his eyes and his feet are his: those stay).
-function incNote(r) {
+// Advice is only given about what this game lets him do. The man and the
+// moment are his in every game. His eyes are his when the game hands them to
+// him (setup.playerEyes) and his feet when it lets him move in the pocket
+// (setup.scramble); QB1's quarterback does both on his own. Where the ball
+// is put and what kind of ball it is are never his.
+const eyesAreHis = (state) => !!state.setup.playerEyes;
+const feetAreHis = (state) => !!state.setup.scramble;
+
+// What happened to the ball, as a fact, with advice only where he has the
+// control to follow it.
+function incNote(r, state) {
   // The right read on time, with a defender's hand on it (noPickOnRightRead).
   if (r.savedPick) return "Right read, on time: the defender got a hand on it. Nothing to change; that one's his.";
   switch (r.why) {
@@ -965,9 +983,9 @@ function incNote(r) {
     case "contested":
       return "Contested at the catch point and knocked loose.";
     case "tipped":
-      return "Tipped in the lane by an underneath defender. Move him with your eyes.";
+      return `Tipped in the lane by an underneath defender.${eyesAreHis(state) ? " Move him with your eyes." : ""}`;
     case "batted at the line":
-      return "Batted at the line. Find a throwing lane: slide a step before you throw.";
+      return `Batted at the line.${feetAreHis(state) ? " Find a throwing lane: slide a step before you throw." : ""}`;
     case "out of bounds":
       return "Out of bounds.";
     case "overthrown":
