@@ -1,6 +1,6 @@
 import { GRAVITY, FIELD_WIDTH } from "../sim/field.js";
 import { DT } from "../sim/engine.js";
-import { DIM, hashId, basePose } from "./rig.js";
+import { DIM, hashId, basePose, buildOf } from "./rig.js";
 
 // How the players move. Each frame every player gets a target pose from what
 // the simulation says he is doing (his stance, his stride, a throw, a catch,
@@ -1038,6 +1038,178 @@ export function createAfter() {
   };
 }
 
+// Before the snap. The simulation moves a defender at the line in steps,
+// one each half second of the play clock (engine.js, the tell's lattice: a
+// disguised man leaking to his real spot, or a realignment to a shift), and
+// has him stand still between them. Drawn, he takes each step with his
+// feet. He is kept where he was drawn, his body and each foot, and brought
+// to his new spot over `takes` seconds, so that he is there just before
+// the next step (a man with a way to go shuffles all the way, he doesn't
+// dart and wait); at the snap he finishes the one he is on.
+// - A step of `both` yards or more: the foot on the side he is going steps
+//   out and the other follows (the first `lead` of a stride the one, the
+//   last `lead` the other), in strides of no more than `stride` yards.
+// - A shorter one (a man creeping to his spot, a sixth of a yard every
+//   half second): one foot only, the one that is behind, so that his feet
+//   go turn about, each once a second. Both tapping at every tick read as
+//   a man with happy feet. A foot left behind when the steps stop is
+//   brought up `settles` seconds later.
+// A foot comes between `lifts[0]` and `lifts[1]` yards off the ground. A
+// move of over `most` yards is not a step (a new snap, a cut), and one of
+// under `least` is nothing.
+const STEP = { takes: 0.45, most: 1.5, least: 0.02, both: 0.3, stride: 0.6, lead: 0.55, alone: [0.1, 0.9], lifts: [0.05, 0.11], settles: 0.8 };
+// And the defense at the line sways across the field, as it always has:
+// `far` yards either way on a sine of `pace` radians a second, each man by
+// his id. It used to be in the simulation, where it put a man on a
+// different spot with the moment the ball was snapped. It is the picture's
+// now: it is made of his id and the picture's clock, never of a snap's
+// dice, and nothing reads it back, so it can't touch play. It comes in
+// over `comes` seconds as the offense sets at the line and goes over `goes`
+// after the snap. A man on the move (one following a man in motion, from
+// `still[0]` to `still[1]` yards a second) doesn't sway. It is his body
+// that sways: his feet stay where they are.
+const SWAY = { far: 0.12, pace: 1.7, comes: 0.5, goes: 0.3, still: [0.5, 1.5] };
+// One of these for each picture. Each frame it gives, for a defender, how
+// he is drawn against where the simulation has him, or nothing:
+// { dx, dy: how far from there his body is (yards); feet: [left, right],
+// each [x, y, up], how far from where his stance has it each foot is, over
+// the ground and off it; swayed: [x, y], how much of dx, dy is the sway;
+// lift: how far a hand on the ground comes off it (those three as a pose
+// has them: of his size, at the size he is drawn); stepping: he is on a
+// step }.
+export function createBefore() {
+  const recs = new Map();
+  let play = null;
+  // When the offense set at the line (the picture's clock).
+  let set = null;
+  // A step begun: his body and his feet from where they are drawn (`back`:
+  // how far the simulation has just moved him), `swings`: which feet go.
+  const begin = (r, d, now, back, swings) => {
+    r.bx -= back[0];
+    r.by -= back[1];
+    for (const f of r.at) {
+      f.x0 = f.x - back[0];
+      f.y0 = f.y - back[1];
+    }
+    [r.bx0, r.by0] = [r.bx, r.by];
+    const far = Math.max(Math.hypot(r.bx, r.by), ...r.at.map((f, i) => (swings[i] ? Math.hypot(f.x0, f.y0) / 2 : 0)));
+    [r.t, r.takes, r.strides] = [now, STEP.takes, swings[0] && swings[1] ? Math.max(1, Math.ceil(far / STEP.stride - 1e-9)) : 1];
+    r.swings = swings;
+    // (The foot on the side he is going leads: his right if that is to
+    // his right.)
+    r.foot = -r.bx * Math.sin(d.facing) + r.by * Math.cos(d.facing) >= 0 ? 1 : 0;
+  };
+  return {
+    // opts: { now: the picture's clock (seconds), cut: a cut to a new shot,
+    // scale: the players' size }.
+    update(state, opts) {
+      const { now } = opts;
+      const presnap = state.phase === "presnap";
+      if (state !== play || opts.cut) {
+        play = state;
+        recs.clear();
+        set = presnap && state.atLine ? -Infinity : null;
+      }
+      if (presnap) {
+        if (!state.atLine) set = null;
+        else if (set === null) set = now;
+      }
+      // How much of the sway there is before the snap, and how much of what
+      // a man had when the ball was snapped there is after it.
+      const comes = presnap && set !== null ? smooth(clamp((now - set) / SWAY.comes, 0, 1)) : 0;
+      const stays = presnap ? 1 : 1 - smooth(clamp(state.t / SWAY.goes, 0, 1));
+      for (const d of state.defense) {
+        let r = recs.get(d.id);
+        // (x, y: where the simulation had him; bx, by: how far from there
+        // his body is, for his step; at: the same for each foot, against
+        // where his stance has it.)
+        if (!r) recs.set(d.id, (r = { x: d.x, y: d.y, bx: 0, by: 0, bx0: 0, by0: 0, at: [{ x: 0, y: 0, x0: 0, y0: 0 }, { x: 0, y: 0, x0: 0, y0: 0 }], t: now, takes: 0, strides: 1, swings: [false, false], foot: 1, dx: 0, dy: 0, feet: [[0, 0, 0], [0, 0, 0]], swayed: [0, 0], sways: 0, lift: 0, stepping: false, tall: buildOf(d).h }));
+        // (A pose's yards are of his size.)
+        const size = (opts.scale || 1) * r.tall;
+        const far = Math.hypot(d.x - r.x, d.y - r.y);
+        const still = Math.hypot(d.vx || 0, d.vy || 0) < 0.01;
+        if (presnap && far > STEP.least && far <= STEP.most && still) {
+          // A step: he stands still in the simulation, and is somewhere
+          // else than he was.
+          const back = [d.x - r.x, d.y - r.y];
+          if (far >= STEP.both) begin(r, d, now, back, [true, true]);
+          else {
+            // (The foot that is behind, the way he is going; neither, the
+            // one on that side.)
+            const behind = (r.at[1].x - r.at[0].x) * back[0] + (r.at[1].y - r.at[0].y) * back[1];
+            const lead = -back[0] * Math.sin(d.facing) + back[1] * Math.cos(d.facing) <= 0 ? 1 : 0;
+            const i = Math.abs(behind) > 1e-6 ? (behind < 0 ? 1 : 0) : lead;
+            begin(r, d, now, back, [i === 0, i === 1]);
+          }
+        } else if (far > STEP.most) {
+          [r.bx, r.by, r.takes] = [0, 0, 0];
+          for (const f of r.at) [f.x, f.y] = [0, 0];
+        } else if (presnap && still && !r.stepping && now - r.t > STEP.settles) {
+          // (A foot left behind: he brings it up.)
+          const i = Math.hypot(r.at[0].x, r.at[0].y) > Math.hypot(r.at[1].x, r.at[1].y) ? 0 : 1;
+          if (Math.hypot(r.at[i].x, r.at[i].y) > 0.03) begin(r, d, now, [0, 0], [i === 0, i === 1]);
+        }
+        [r.x, r.y] = [d.x, d.y];
+        const u = r.takes ? clamp((now - r.t) / r.takes, 0, 1) : 1;
+        r.stepping = u < 1;
+        // (After the snap his feet are his play's: a foot left behind is
+        // forgotten once the step is done.)
+        if (!presnap && !r.stepping) for (const f of r.at) [f.x0, f.y0] = [0, 0];
+        [r.bx, r.by] = [r.bx0 * (1 - smooth(u)), r.by0 * (1 - smooth(u))];
+        // Each foot: how far through its swing, and through all its swings.
+        const one = r.swings[0] !== r.swings[1];
+        const stride = Math.min(r.strides - 1, Math.floor(u * r.strides));
+        const v = u * r.strides - stride;
+        for (let i = 0; i < 2; i++) {
+          const f = r.at[i];
+          const a = !r.swings[i] ? 0 : one ? clamp((v - STEP.alone[0]) / (STEP.alone[1] - STEP.alone[0]), 0, 1) : i === r.foot ? clamp(v / STEP.lead, 0, 1) : clamp((v - 1 + STEP.lead) / STEP.lead, 0, 1);
+          const k = r.swings[i] ? 1 - (stride + smooth(a)) / r.strides : 1;
+          [f.x, f.y] = u < 1 || !r.swings[i] ? [f.x0 * k, f.y0 * k] : [0, 0];
+          const up = clamp(STEP.lifts[0] + (Math.hypot(f.x0, f.y0) / r.strides) * 0.1, STEP.lifts[0], STEP.lifts[1]);
+          r.feet[i][2] = r.stepping && r.swings[i] ? (up * Math.sin(Math.PI * a)) / size : 0;
+        }
+        if (presnap) r.sways = comes * (1 - smooth(clamp((Math.hypot(d.vx || 0, d.vy || 0) - SWAY.still[0]) / (SWAY.still[1] - SWAY.still[0]), 0, 1)));
+        const sway = Math.sin(now * SWAY.pace + d.id.length) * SWAY.far * r.sways * stays;
+        [r.dx, r.dy] = [r.bx + sway, r.by];
+        r.swayed[0] = sway / size;
+        // (Each foot against his body, which sways over it.)
+        for (let i = 0; i < 2; i++) {
+          r.feet[i][0] = (r.at[i].x - r.dx) / size;
+          r.feet[i][1] = (r.at[i].y - r.dy) / size;
+        }
+        r.lift = r.stepping && !one ? (STEP.lifts[1] * Math.sin(Math.PI * u)) / size : 0;
+      }
+    },
+    get(id) {
+      const r = recs.get(id);
+      return r && (r.stepping || r.dx || r.dy || r.feet[0][0] || r.feet[0][1] || r.feet[1][0] || r.feet[1][1]) ? r : null;
+    },
+  };
+}
+// His stance with his feet where createBefore has them (`led`), and a hand
+// that is on the ground left where it is under his sway and off it as he
+// steps. face: the way he is drawn facing.
+const SET = { three: 1, lb: 1, db: 1 };
+function planted(o, led, face) {
+  const [c, s] = [Math.cos(face), Math.sin(face)];
+  for (let i = 0; i < 2; i++) {
+    const [x, y, up] = led.feet[i];
+    o.feet[i][0] += x * c + y * s;
+    o.feet[i][1] += x * s - y * c;
+    o.feet[i][2] += up;
+  }
+  for (const h of o.hands) {
+    if (h[2] > 0.2) continue;
+    h[0] -= led.swayed[0] * c + led.swayed[1] * s;
+    h[1] -= led.swayed[0] * s - led.swayed[1] * c;
+    h[2] += led.lift;
+  }
+  // (A foot that is stepping keeps up with where it is asked to be, and is
+  // his own: steps, for captured.js.)
+  if (led.stepping) o.limbRate = 60;
+  o.steps = led.stepping;
+}
+
 // Run out of bounds. The simulation blows the whistle with the ball carrier
 // still inside the sideline, by as much as three yards, and the man who ran
 // him out inside him (result.oob, result.by). Drawn, both run on. The
@@ -2047,7 +2219,9 @@ export function createMotion() {
     // (shoveEase's { dx, dy, vx, vy }, or createAfter's). He strides over
     // the ground he is drawn covering, at the speed he is drawn going,
     // facing the way he goes (unless it says he keeps as he was).
-    pose(p, ctx, now, on = null) {
+    // `led`: a defender before the snap as createBefore has him, on a step
+    // or swaying: set in his stance, his feet take it.
+    pose(p, ctx, now, on = null, led = null) {
       let r = recs.get(p);
       const px = p.x + (on ? on.dx : 0);
       const py = p.y + (on ? on.dy : 0);
@@ -2161,6 +2335,7 @@ export function createMotion() {
       if (ctx.state.phase === "presnap") r.under = p === ctx.state.qb && p.y > ctx.state.los - 2.2;
       const T = target(p, ctx, r, now);
       T.face = r.face;
+      if (led && ctx.state.phase === "presnap" && SET[T.kind]) planted(T, led, r.face);
       // Looking round: shoulders and head turned from his hips. (On the
       // ground he doesn't: it goes out of him as he goes down, as fast as
       // the rest of him does, and comes back as he gets up.)
@@ -2216,6 +2391,7 @@ export function createMotion() {
       c.look = T.look;
       c.back = T.back;
       c.wrap = T.wrap;
+      c.steps = T.steps;
       return c;
     },
   };

@@ -400,6 +400,9 @@ const CLOSE = { rush: 1, block: 1 };
 const SHIFTS = { lb: 1, db: 1 };
 // How much of the recorded stance's shifting they are given.
 const SHIFT = 0.6;
+// (A leg's points below the hip: its knee, its ankle and its toe.)
+const LEG_POINT = [];
+for (const b of [L_HIP, R_HIP]) for (let i = 1; i <= 3; i++) LEG_POINT[b + i] = true;
 // How far above the height he stands at in the pocket recorded legs may
 // carry a quarterback (yards).
 const TALLER = 0.02;
@@ -729,7 +732,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, key: "", off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, steps: 0, key: "", off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -921,9 +924,13 @@ export function createCaptured(lib) {
       key = kind;
     } else if (SHIFTS[kind] && state.phase === "presnap") {
       // Set, and alive: the recorded stance's shifting laid over his own.
+      // (Not over his legs while he takes a step, pose.steps: the recorded
+      // man lifts and shifts his feet a little, and under a foot that was
+      // stepping that put it back on the ground and sat him down instead.)
       r.idle += dt;
+      r.steps += ((pose.steps ? 1 : 0) - r.steps) * (jump ? 1 : 1 - Math.exp(-dt * 14));
       sample("ready", r.idle, B);
-      for (let i = 0; i < N * 3; i++) P[i] += (B[i] - settle[i]) * SHIFT;
+      for (let i = 0; i < N * 3; i++) P[i] += (B[i] - settle[i]) * SHIFT * (LEG_POINT[(i / 3) | 0] ? 1 - r.steps : 1);
       key = "ready";
     } else if (!FIXED[kind] && live) {
       key = HELD[kind] ? "held" : STILL[kind] ? "still" : "free";

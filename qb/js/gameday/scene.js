@@ -7,7 +7,7 @@ import { TEX, PALETTES, paintField, paintNumberSheet, paintNumber } from "./fiel
 import { createBodies } from "./bodies.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
-import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
+import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -274,6 +274,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const apart = createApart();
   const eyeGuard = createEyeGuard();
   const after = createAfter();
+  const before = createBefore();
   const spots = new Map();
   const lying = [];
   let drawnAt = null;
@@ -543,6 +544,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // Or the man run out of bounds going over the sideline.
     const out = shoveEase(play, ctx.replay ? 0 : ctx.deadFor) || [];
     after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
+    // Before the snap a defender walks the steps the simulation gives him,
+    // and the defense at the line sways (motion.js, createBefore).
+    before.update(play, { now, cut: ctx.snap, scale: figScale });
     // (After the whistle the men keep off each other themselves.)
     const loose = play.phase === "dead" && !ctx.replay;
     const moved = [eased, meshed, lunged, ...out];
@@ -552,10 +556,16 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       // after the whistle, and a man coming in to the next snap.)
       const run = out.find((e) => e.id === p.id) || null;
       const on = ctx.replay ? run : after.get(p.id) || run;
-      const it = { p, uni, pose: motion.pose(p, ctx, now, on), x: aheadX(p, lead), y: aheadY(p, lead), v: on ? [on.vx, on.vy] : null };
+      // (A defender before the snap, on a step or swaying: createBefore.)
+      const led = before.get(p.id);
+      const it = { p, uni, pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, lead), y: aheadY(p, lead), v: on ? [on.vx, on.vy] : null };
       if (on && on !== run) {
         it.x += on.dx;
         it.y += on.dy;
+      }
+      if (led) {
+        it.x += led.dx;
+        it.y += led.dy;
       }
       for (const e of moved) {
         if (!e || p.id !== e.id || (e !== on && out.includes(e))) continue;

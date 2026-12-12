@@ -2911,3 +2911,223 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   gaps.sort((a, b) => a - b);
   assert.ok(gaps[Math.floor(gaps.length * 0.9)] < 0.03, `one hand in ten is ${gaps[Math.floor(gaps.length * 0.9)].toFixed(3)} yd or more off`);
 });
+
+// Before the snap, wired as the scene wires it: createBefore, the pose with
+// what it gives (`led`), and the recorded motion. frame(ctx) draws every
+// player and returns, by id, where he is drawn, what it gave, and his parts.
+function lineWire(m, lib, state, scale = 1, drawn = true) {
+  const motion = m.motion.createMotion();
+  const captured = m.captured.createCaptured(lib);
+  const before = drawn ? m.motion.createBefore() : null;
+  let now = 0;
+  const frame = (ctx) => {
+    if (before) before.update(state, { now, cut: !!ctx.snap, scale });
+    const out = new Map();
+    for (const p of [...state.offense, ...state.defense]) {
+      const led = before ? before.get(p.id) : null;
+      const it = { p, pose: motion.pose(p, ctx, now, null, led), x: p.x + (led ? led.dx : 0), y: p.y + (led ? led.dy : 0), v: null };
+      const J = captured.joints(it, ctx, now, scale);
+      out.set(p.id, { x: it.x, y: it.y, k: J.k, led: led ? { dx: led.dx, dy: led.dy, stepping: led.stepping } : null, pts: { pelvis: [...J.pelvis], head: [...J.head], ankle0: [...J.legs[0].ankle], ankle1: [...J.legs[1].ankle], hand0: [...J.arms[0].hand], hand1: [...J.arms[1].hand] } });
+    }
+    now += 1 / 60;
+    return out;
+  };
+  return { frame, before, now: () => now };
+}
+
+test("before the snap a defender takes with his feet the steps the simulation gives him, and at the snap finishes the one he is on: nothing of him jumps through a step, a shift's realignment or the snap", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { bookSetup } = await js("sim/playbooks.js");
+  // The simulation moves a defender at the line in steps, one each half
+  // second of the play clock, and has him stand still between (engine.js,
+  // the tell's lattice). Two snaps that step:
+  // - a defense showing two deep safeties and playing Cover 3, set at the
+  //   line with 16 s on the clock: the men out of place leak to their real
+  //   spots, 1.2 yd a tick at first and less than half a yard after. The
+  //   ball is snapped a tenth of a second after a tick, with steps under way.
+  // - the same from a shift-system book with 30 s on the clock: the offense
+  //   shifts, the defense shows its real look for a second and goes back.
+  // Each at life size and at the size the game draws its players on a
+  // phone (1.6 times): a foot is put down where it was on the ground, not
+  // where it was on the man.
+  const LIMIT = { pelvis: 0.17, head: 0.27, ankle: 0.42, hand: 0.5 };
+  const seen = { steps: 0, long: 0, short: 0, atSnap: 0, shifted: 0 };
+  for (const [what, setup, ticks, size] of [
+    ["a disguise", { playClock: 16 }, 366, 1],
+    ["a disguise at phone size", { playClock: 16 }, 366, 1.6],
+    ["a shift", { playClock: 30, book: bookSetup("johnson", null) }, 240, 1],
+    ["a shift at phone size", { playClock: 30, book: bookSetup("johnson", null) }, 240, 1.6],
+  ]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, kill: "stick", shownShell: 2, auto: true, ...setup });
+    m.engine.command(state, { type: "set" });
+    const { frame } = lineWire(m, lib, state, size);
+    let prev = frame({ state, snap: true });
+    const sim = new Map(state.defense.map((d) => [d.id, [d.x, d.y]]));
+    const rest = new Map(state.defense.map((d) => [d.id, Math.min(prev.get(d.id).pts.ankle0[2], prev.get(d.id).pts.ankle1[2])]));
+    const open = [];
+    let snapped = null;
+    for (let i = 0; i < ticks + 60; i++) {
+      if (i === ticks) {
+        m.engine.command(state, { type: "snap" });
+        snapped = i;
+      }
+      m.engine.step(state);
+      const cur = frame({ state, snap: false });
+      const presnap = state.phase === "presnap";
+      for (const d of state.defense) {
+        const [v, w] = [cur.get(d.id), prev.get(d.id)];
+        const at = `${what}, ${d.id}, ${(i / 60).toFixed(2)} s`;
+        // The simulation's step: he is somewhere else, and standing still.
+        const was = sim.get(d.id);
+        const far = presnap ? Math.hypot(d.x - was[0], d.y - was[1]) : 0;
+        sim.set(d.id, [d.x, d.y]);
+        if (far > 0.02) {
+          assert.ok(far < 1.21 && Math.hypot(d.vx, d.vy) < 1e-9, `${at}: the simulation steps him ${far.toFixed(2)} yd`);
+          open.push({ id: d.id, i, far, slid: [[0, 0], [0, 0]], up: [0, 0], went: 0 });
+          seen.steps++;
+          if (state.shifts) seen.shifted++;
+        }
+        // Nothing of him jumps. (After the snap, less his own running.)
+        const own = presnap ? 0 : Math.hypot(d.vx, d.vy) / 60;
+        for (const [name, pt] of Object.entries(v.pts)) {
+          const goes = dist(pt, w.pts[name]) - own;
+          assert.ok(goes < LIMIT[name.replace(/\d$/, "")] * v.k, `${at}${presnap ? "" : " (after the snap)"}: his ${name} goes ${goes.toFixed(2)} yd in a frame`);
+        }
+        // His feet take it: on a step of a third of a yard or more each
+        // comes off the ground, and neither is slid over it (a foot within
+        // 0.02 yd of where it rests is on the ground: how far it is moved
+        // while it is there, all told).
+        for (const st of open) {
+          if (st.id !== d.id || !presnap) continue;
+          [0, 1].forEach((f) => {
+            const [a, b] = [v.pts[`ankle${f}`], w.pts[`ankle${f}`]];
+            st.went += Math.hypot(a[0] - b[0], a[1] - b[1]);
+            if (a[2] < rest.get(d.id) + 0.02 && b[2] < rest.get(d.id) + 0.02) {
+              st.slid[f][0] += a[0] - b[0];
+              st.slid[f][1] += a[1] - b[1];
+            }
+            st.up[f] = Math.max(st.up[f], a[2] - rest.get(d.id));
+          });
+          // And he is on his new spot before the next step: within his
+          // sway of it.
+          if (i - st.i === 28) assert.ok(Math.hypot(v.x - d.x, v.y - d.y) < 0.13, `${at}: 0.47 s after a step of ${st.far.toFixed(2)} yd he is drawn ${Math.hypot(v.x - d.x, v.y - d.y).toFixed(2)} yd from where the simulation has him`);
+          if (i - st.i === 29) {
+            if (st.far >= 0.3) {
+              seen.long++;
+              assert.ok(Math.min(...st.up) > 0.04, `${at}: on a step of ${st.far.toFixed(2)} yd his feet come ${st.up.map((n) => n.toFixed(2)).join(" and ")} yd off the ground`);
+            } else {
+              seen.short++;
+              assert.ok(Math.max(...st.up) > 0.03, `${at}: on a step of ${st.far.toFixed(2)} yd neither foot comes off the ground`);
+            }
+            // (As it looks on a man his size: of his size. A tenth of it,
+            // or 15% of the way his feet go: the stance's own shifting of
+            // his feet is half of that, and a step that was slid is all
+            // of it.)
+            const slid = Math.max(...st.slid.map((n) => Math.hypot(n[0], n[1]))) / v.k;
+            assert.ok(slid < Math.max(0.1, 0.15 * st.went), `${at}: on a step of ${st.far.toFixed(2)} yd his feet go ${st.went.toFixed(2)} yd between them, and one is slid ${slid.toFixed(2)} of his size over the ground`);
+          }
+        }
+        // At the snap he finishes the step he is on: under way then, and
+        // done half a second later.
+        if (i === snapped && v.led && v.led.stepping) seen.atSnap++;
+        if (snapped !== null && i === snapped + 30) assert.ok(!v.led || (!v.led.stepping && Math.hypot(v.led.dx, v.led.dy) < 1e-9), `${at}: half a second after the snap he is still drawn ${v.led ? Math.hypot(v.led.dx, v.led.dy).toFixed(2) : 0} yd from where the simulation has him`);
+      }
+      prev = cur;
+    }
+  }
+  // (All of it was there to be checked.)
+  assert.ok(seen.steps > 120 && seen.long > 50 && seen.short > 30 && seen.atSnap >= 4 && seen.shifted >= 16, JSON.stringify(seen));
+});
+
+test("the defense at the line sways, and it is the picture's: made of a man's id and the picture's clock, the same whatever the snap's dice, his feet where they were under it, gone a third of a second after the snap, and nothing of it reaches the simulation", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const snap = (seed, coverage) => m.engine.createSnap({ ...snapSetup(m), seed, los: 35, kill: "stick", coverage, playClock: 30, auto: false });
+
+  // Two snaps with other dice and another coverage, set at the line at the
+  // same moment of the picture: a tackle sways the same in both.
+  const [a, b] = [snap(3, "cover3"), snap(77, "cover1")];
+  const [wa, wb] = [m.motion.createBefore(), m.motion.createBefore()];
+  const crossings = { n: 0, was: 0 };
+  let most = 0;
+  for (let i = 0; i < 480; i++) {
+    const now = 20 + i / 60;
+    for (const s of [a, b]) {
+      // (In the huddle for half a second, where nobody sways.)
+      if (i === 30) m.engine.command(s, { type: "set" });
+      m.engine.step(s);
+    }
+    wa.update(a, { now, cut: i === 0 });
+    wb.update(b, { now, cut: i === 0 });
+    const [la, lb] = [wa.get("d_LDT"), wb.get("d_LDT")];
+    if (i < 30) assert.ok(!la && !lb, "a tackle sways in the huddle");
+    else {
+      const dx = la ? la.dx : 0;
+      assert.ok(Math.abs(dx - (lb ? lb.dx : 0)) < 1e-12, `${(i / 60).toFixed(2)} s: on other dice he sways ${(lb ? lb.dx : 0).toFixed(3)} yd where he swayed ${dx.toFixed(3)}`);
+      assert.ok(!la || Math.abs(la.dy) < 1e-12, "he sways up and down the field");
+      // It comes in over half a second, and is 0.12 yd either way on a
+      // sine of 1.7 radians a second: his id and the clock, nothing else.
+      const came = Math.min(1, (i - 30) / 30);
+      const want = Math.sin(now * 1.7 + "d_LDT".length) * 0.12 * came * came * (3 - 2 * came);
+      assert.ok(Math.abs(dx - want) < 1e-9, `${(i / 60).toFixed(2)} s: he sways ${dx.toFixed(4)} yd, and his id and the clock make it ${want.toFixed(4)}`);
+      most = Math.max(most, Math.abs(dx));
+      if (dx * crossings.was < 0) crossings.n++;
+      if (dx) crossings.was = dx;
+    }
+  }
+  assert.ok(most > 0.119 && crossings.n >= 3 && crossings.n <= 5, `he sways ${most.toFixed(3)} yd at the most and crosses over ${crossings.n} times in seven and a half seconds`);
+
+  // Drawn, at life size and at a phone's: his hips go with it and his feet
+  // stay where they were. Then the ball is snapped, and a third of a second
+  // on nobody is swayed.
+  for (const size of [1, 1.6]) {
+  const state = snap(3, "cover3");
+  m.engine.command(state, { type: "set" });
+  const { frame } = lineWire(m, lib, state, size);
+  const first = frame({ state, snap: true });
+  const span = { hips: [Infinity, -Infinity], feet: 0 };
+  for (let i = 0; i < 300; i++) {
+    m.engine.step(state);
+    const v = frame({ state, snap: false }).get("d_LDT");
+    span.hips = [Math.min(span.hips[0], v.pts.pelvis[0]), Math.max(span.hips[1], v.pts.pelvis[0])];
+    for (const f of ["ankle0", "ankle1"]) span.feet = Math.max(span.feet, Math.hypot(v.pts[f][0] - first.get("d_LDT").pts[f][0], v.pts[f][1] - first.get("d_LDT").pts[f][1]));
+  }
+  assert.ok(span.hips[1] - span.hips[0] > 0.2 && span.feet < 0.04, `at ${size} times life size, in five seconds his hips sway over ${(span.hips[1] - span.hips[0]).toFixed(2)} yd and a foot goes ${span.feet.toFixed(2)} yd from where it was`);
+  m.engine.command(state, { type: "snap" });
+  let prev = null;
+  for (let i = 0; i < 30; i++) {
+    m.engine.step(state);
+    const cur = frame({ state, snap: false });
+    for (const d of state.defense) {
+      const v = cur.get(d.id);
+      if (i >= 18) assert.ok(!v.led || Math.hypot(v.led.dx, v.led.dy) < 1e-9, `${d.id} is still swayed ${v.led ? Math.abs(v.led.dx).toFixed(3) : 0} yd ${((i + 1) / 60).toFixed(2)} s after the snap`);
+      // (And it goes out, it isn't dropped: less his own running, he is
+      // drawn no further from the frame before than the sway goes.)
+      if (prev) assert.ok(Math.hypot(v.x - prev.get(d.id).x, v.y - prev.get(d.id).y) - Math.hypot(d.vx, d.vy) / 60 < 0.02, `${d.id} is moved ${Math.hypot(v.x - prev.get(d.id).x, v.y - prev.get(d.id).y).toFixed(3)} yd in a frame as the sway goes out`);
+    }
+    prev = cur;
+  }
+  }
+
+  // Nothing of it reaches the simulation. Drawing a snap writes nothing to
+  // it, and a snap that is drawn every frame plays, step for step, as the
+  // same snap not drawn at all: a disguised defense, set at the line for
+  // three seconds of steps and sway, snapped and thrown.
+  const twin = () => m.engine.createSnap({ ...snapSetup(m), seed: 9, los: 35, kill: "stick", shownShell: 2, playClock: 16, auto: true });
+  const [shown, dark] = [twin(), twin()];
+  const picture = lineWire(m, lib, shown);
+  const all = (s) => [...s.offense, ...s.defense].flatMap((p) => [p.x, p.y, p.vx, p.vy, p.facing]);
+  for (const s of [shown, dark]) m.engine.command(s, { type: "set" });
+  picture.frame({ state: shown, snap: true });
+  for (let i = 0; i < 1200 && shown.phase !== "dead"; i++) {
+    if (i === 180) for (const s of [shown, dark]) m.engine.command(s, { type: "snap" });
+    for (const s of [shown, dark]) m.engine.step(s);
+    const was = all(shown);
+    picture.frame({ state: shown, snap: false });
+    assert.deepEqual(all(shown), was, `drawing the frame at ${(i / 60).toFixed(2)} s moved a player in the simulation`);
+    assert.deepEqual(all(shown), all(dark), `${(i / 60).toFixed(2)} s: the snap that is drawn and the one that is not have come apart`);
+    assert.deepEqual([shown.phase, shown.t, shown.ball.x, shown.ball.y], [dark.phase, dark.t, dark.ball.x, dark.ball.y]);
+  }
+  assert.ok(shown.phase === "dead" && dark.phase === "dead" && shown.result.kind === dark.result.kind, "the play was played out");
+});

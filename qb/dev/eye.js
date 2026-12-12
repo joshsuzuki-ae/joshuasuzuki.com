@@ -30,10 +30,17 @@
 // cameras for checking a play from outside: cam=broadcast or cam=all22 (the
 // game's own two),
 // and follow=<player id, or carrier> with side=<radians round him>,
-// dist=<yards> and look=<yards up to aim at>.
+// dist=<yards> and look=<yards up to aim at>; with still, the camera stays
+// on where he was when the shot began.
 // size=<n>: the players drawn n times life size (1.14 from the two
 // cameras above, life size otherwise; the game draws them 1.25 times on a
 // desk and 1.6 on a phone).
+// line=<seconds>: with a call (concept=), the offense is set at the line
+// with that long on the play clock and the time before the snap runs: the
+// defense takes its steps and sways. shown=<0, 1 or 2>: the shell the
+// defense shows before the snap (one that isn't the coverage's own is a
+// disguise, and the men out of place step to their real spots as the clock
+// runs down from 20).
 // manual: frames advance only when window.eyeStep(ms) is called, for
 // recording.
 import { DT, command, step, createSnap, autoThrowType } from "../js/sim/engine.js";
@@ -65,10 +72,11 @@ const theme = resolveTheme({ team: q.get("team") || undefined, playbook: DEFAULT
 const concept = q.get("concept");
 const newSnap = () =>
   concept
-    ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", runType: q.get("runType") || undefined, auto: !q.has("run"), scramble: q.has("run") })
+    ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", runType: q.get("runType") || undefined, auto: !q.has("run"), scramble: q.has("run"), ...(q.has("line") ? { playClock: num("line", 40) } : {}), ...(q.has("shown") ? { shownShell: num("shown", 1) } : {}) })
     : startSnap(game, scenario);
 const blow = (q.get("wind") || "").split(",").map(Number);
 const lineCalls = (s) => {
+  if (concept && q.has("line")) command(s, { type: "set" });
   if (q.get("protect") === "max") command(s, { type: "maxProtect" });
   if (blow.length === 2 && blow.every(Number.isFinite)) s.weather = { kind: wx || "wind", mph: Math.round(Math.hypot(...blow) / 0.4889), wind: { x: blow[0], y: blow[1] } };
   return s;
@@ -141,7 +149,17 @@ function runTape(dt) {
 }
 
 function advance(dt) {
-  if (paused || state.phase === "presnap") return;
+  if (paused) return;
+  if (state.phase === "presnap") {
+    // (The time before the snap, when asked for.)
+    if (!concept || !q.has("line")) return;
+    acc = Math.min(acc + dt, 0.1);
+    while (acc >= DT && state.phase === "presnap") {
+      acc -= DT;
+      step(state);
+    }
+    return;
+  }
   // A handoff's run, played out from its result once the play is dead.
   if (state.phase === "dead" && filmed !== state && state.result && state.result.kind === "run" && state.run) {
     filmed = state;
@@ -219,8 +237,12 @@ function frame(now) {
     // up> aims lower or higher than his chest.)
     const who = (q.get("follow") === "carrier" ? state.byId[state.carrier] : state.byId[q.get("follow")]) || qb;
     const k = cut ? 1 : 1 - Math.exp(-dt * 18);
-    spot.x += (who.x - spot.x) * k;
-    spot.y += (who.y - spot.y) * k;
+    // (still: the camera stays where it was when the shot began, so a man
+    // who moves is seen to move.)
+    if (cut || !q.has("still")) {
+      spot.x += (who.x - spot.x) * k;
+      spot.y += (who.y - spot.y) * k;
+    }
     const a = num("side", 0.9);
     const d = num("dist", 5);
     camera.position.set(spot.x + Math.cos(a) * d, spot.y + Math.sin(a) * d, 1.25 + num("up", 0));
