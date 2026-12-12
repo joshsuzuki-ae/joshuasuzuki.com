@@ -1106,6 +1106,7 @@ function autopilot(dt) {
 // ---------------------------------------------------------------- loop
 
 let last = performance.now();
+let queued = 0;
 let shownPhase = null;
 let shownTape = false;
 let hudTimer = 0;
@@ -1224,10 +1225,13 @@ function placeMarks(s, players) {
 
 // `paint` false advances the game without drawing (scripted runs).
 function frame(now, paint = true) {
-  if (!clock.manual) requestAnimationFrame(frame);
-  const gap = now - last;
-  last = now;
-  clock.at = now;
+  if (!clock.manual) queued = requestAnimationFrame(frame);
+  // Time only runs forward. A frame stamped before the last one (the first
+  // frame's stamp can be earlier than the page's own clock) is a frame of no
+  // time; a negative gap would hold the snap still until it was paid back.
+  const gap = Math.max(0, now - last);
+  last += gap;
+  clock.at = last;
   runTimers();
   const dtReal = Math.min(0.1, gap / 1000);
   const t0 = performance.now();
@@ -1336,6 +1340,7 @@ if (params.has("debug")) {
     // advance the game `ms` at a time.
     manual() {
       clock.manual = true;
+      cancelAnimationFrame(queued);
     },
     // `paint` false skips the drawing, for scripted runs.
     tick(ms = 1000 / 60, paint = true) {
@@ -1354,5 +1359,5 @@ else {
     showPreview();
     showMenu();
   }
-  requestAnimationFrame(frame);
+  queued = requestAnimationFrame(frame);
 }
