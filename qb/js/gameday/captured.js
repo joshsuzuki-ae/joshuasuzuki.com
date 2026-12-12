@@ -23,7 +23,9 @@ export { FALL };
 //                      follow-through, timed to the ball leaving his hand
 //   catch              hands to the ball as it arrives, and bringing it in
 //   fallBack           a man hit from in front (a sacked quarterback, a
-//                      runner met head on), onto his back
+//                      runner met head on), onto his back; and a
+//                      quarterback sliding, who goes down the same way,
+//                      feet first, and slides on
 //   fallFront          a man lying on his front, and settling there: where
 //                      the man tackled and his tackler end up
 //   dive               one pose of it: the tackler's lunge
@@ -283,6 +285,18 @@ const FIXED = { down: 1, load: 1, ride: 1, mesh: 1, flip: 1, three: 1, huddle: 1
 // that many radians round from straight through them. under: how far under
 // the man's hips they are, at the top of his thighs.
 const WRAP = { by: 0.36, behind: 0.3, aside: 0.34, girth: 0.2, round: 0.9, under: 0.1 };
+// A quarterback's slide: he gives himself up feet first, sitting down and
+// going onto his back as a man hit from in front does, and slides on the
+// way he was running, losing `slows` yards a second each second (more, from
+// a sprint, so that he never slides further than `most` yards).
+const SLIDE = { slows: 10, most: 3 };
+// How far he has slid `u` seconds after the whistle, from `v` yards a
+// second.
+function slideFar(v, u) {
+  const a = Math.max(SLIDE.slows, (v * v) / (2 * SLIDE.most));
+  const t = Math.min(Math.max(0, u), v / a);
+  return v * t - 0.5 * a * t * t;
+}
 const LAND = 5 / 30;
 const STUMBLE = 0.62;
 const UP = 0.45;
@@ -564,7 +578,10 @@ export function createCaptured(lib) {
     }
     if (fell) {
       const was = r.down && !r.down.kept ? r.down : { hx: 0, hy: 0 };
-      r.down = { t0: now - Math.max(0, ctx.deadFor || 0), role: pose.role, back: !!pose.back, wrap: pose.wrap || null, t: upTimes(pose, p.id, ctx.eyes === p.id), face, x: it.x, y: it.y, hx: was.hx, hy: was.hy, kept: false };
+      // (A quarterback who slides: the way he was running, and how fast.)
+      const sp = Math.hypot(p.vx || 0, p.vy || 0);
+      const slide = pose.role !== "slid" ? null : was.slide || { ux: sp > 0.5 ? p.vx / sp : cf, uy: sp > 0.5 ? p.vy / sp : sf, v: sp };
+      r.down = { t0: now - Math.max(0, ctx.deadFor || 0), role: pose.role, back: !!pose.back, wrap: pose.wrap || null, slide, t: upTimes(pose, p.id, ctx.eyes === p.id), face, x: it.x, y: it.y, hx: was.hx, hy: was.hy, kept: false };
     }
     const d = r.down;
     const going = !!d;
@@ -779,6 +796,12 @@ export function createCaptured(lib) {
         d.hx = (want[0] - (d.x + (mid[0] * cf + mid[1] * sf) * k)) * on;
         d.hy = (want[1] - (d.y + (mid[0] * sf - mid[1] * cf) * k)) * on;
       }
+      // A slide: feet first, on over the turf the way he was running until
+      // it stops him.
+      if (d.slide) {
+        const far = slideFar(d.slide.v, u);
+        [d.hx, d.hy] = [d.slide.ux * far * k, d.slide.uy * far * k];
+      }
       const x = d.x + d.hx;
       const y = d.y + d.hy;
       if (w <= 0) {
@@ -805,6 +828,10 @@ export function createCaptured(lib) {
     if (!rel) return place(r.out, it.x, it.y, face, k, build);
     const J = place(r.out, it.x + rel[0], it.y + rel[1], face, k, build);
     J.release = rel;
+    // (From the next frame he is put there. That step is not ground his
+    // legs cover: his stride goes on from where it was.)
+    r.x += rel[0];
+    r.y += rel[1];
     return J;
   }
 
@@ -944,11 +971,17 @@ export function createEyeGuard() {
       let moved = 0;
       for (const it of list) {
         if (it === me || !it.J) continue;
-        const far = Math.hypot(it.x - me.x, it.y - me.y);
+        // Straight away from the lens, over the ground: from where his
+        // eye is to where the man's hips are. (Not from where each is put
+        // to where the other is: a man lying on his back has his eyes a
+        // yard from there, one who slid three, and a man on his feet again
+        // after going down is put a step from where he was in one frame,
+        // with no part of him moving.)
+        const [dx, dy] = [it.J.pelvis[0] - eye[0], it.J.pelvis[1] - eye[1]];
+        const far = Math.hypot(dx, dy);
         const before = was.get(it.p.id) || 0;
         if (far > LENS.reach && !before) continue;
-        // Straight away from the camera's player, over the ground.
-        const [ax, ay] = far > 1e-3 ? [(it.x - me.x) / far, (it.y - me.y) / far] : [0, 1];
+        const [ax, ay] = far > 1e-3 ? [dx / far, dy / far] : [0, 1];
         const body = partsOf(it);
         // The least he has to go that way to be clear of it. He comes
         // back no sooner than a man steps, and never across the lens: the

@@ -177,15 +177,18 @@ function sceneFor(state, now, replay) {
   return sc;
 }
 
-// Who goes to the ground when the play ends: the ball carrier (or the sacked
-// QB) and the man who brought him down.
+// Who goes to the ground when the play ends: the ball carrier (or the QB,
+// sacked or tackled running with it himself, whom the simulation never
+// names as the carrier) and the man who brought him down. A QB who slides
+// goes down by himself.
 export function whoFalls(state) {
   const r = state.result;
   const out = new Set();
   if (!r || r.oob || r.kind === "incomplete" || r.kind === "int" || (r.kind !== "sack" && r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run")) return out;
-  const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+  const c = r.kind === "sack" || r.kind === "scramble" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
   if (!c || c.y >= GOAL_OPP) return out;
   out.add(c.id);
+  if (r.kind === "scramble" && !r.by) return out;
   let best = null;
   let bd = 1.6;
   for (const d of c.side === "O" ? state.defense : state.offense) {

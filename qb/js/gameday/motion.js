@@ -170,6 +170,53 @@ export function ballHolder(state) {
   return (gave(state) && meshBack(state)) || state.qb;
 }
 
+// The man with the ball when the whistle went. The simulation names a
+// carrier once the ball has been caught or handed off: a quarterback
+// sacked, or tackled running with it himself (a scramble, a keeper), is
+// nobody's carrier and still the man who goes down.
+export function downedWith(state) {
+  const r = state.result;
+  if (!r) return null;
+  if (r.kind === "sack" || r.kind === "scramble") return state.qb;
+  return state.carrier ? state.byId[state.carrier] || null : null;
+}
+
+// A quarterback who slides: he ends his own run, in bounds and short of
+// the goal line, with nobody bringing him down.
+export function slides(state) {
+  const r = state.result;
+  return !!r && r.kind === "scramble" && !r.by && !r.oob && !r.td;
+}
+
+// Who goes to the ground at the whistle: the man with the ball (not one
+// run out of bounds, or over the goal line) and the man who brought him
+// down, or the nearest man to him within a step and a half when nobody is
+// named. A quarterback who slides goes down by himself.
+export function whoFalls(state) {
+  const r = state.result;
+  const out = new Set();
+  if (!r || r.oob || (r.kind !== "sack" && r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run")) return out;
+  const c = downedWith(state);
+  if (!c || c.y >= 100) return out;
+  out.add(c.id);
+  if (slides(state)) return out;
+  if (r.by && state.byId[r.by]) {
+    out.add(r.by);
+    return out;
+  }
+  let best = null;
+  let bd = 1.6;
+  for (const d of c.side === "O" ? state.defense : state.offense) {
+    const dd = Math.hypot(d.x - c.x, d.y - c.y);
+    if (dd < bd) {
+      bd = dd;
+      best = d;
+    }
+  }
+  if (best) out.add(best.id);
+  return out;
+}
+
 // The tackle. The men going down at the whistle are the ball carrier and
 // the man who got him, and a diving tackle is made from a step or more off
 // (about one in twenty from over 1.2 yd). He is drawn diving that last step
@@ -179,7 +226,7 @@ const lunge = { id: "", dx: 0, dy: 0 };
 export function tackleEase(state, fallers, deadFor) {
   const r = state.result;
   if (!fallers || fallers.size < 2 || state.phase !== "dead" || !r) return null;
-  const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+  const c = downedWith(state);
   if (!c || !fallers.has(c.id)) return null;
   for (const id of fallers) {
     const d = state.byId[id];
@@ -213,7 +260,7 @@ export function tacklePlan(state, fallers) {
   if (!fallers || fallers.size < 2 || state.phase !== "dead" || !r || r.oob) return null;
   if (plans.has(r)) return plans.get(r);
   let plan = null;
-  const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+  const c = downedWith(state);
   let d = null;
   if (c && fallers.has(c.id)) for (const id of fallers) if (state.byId[id] && state.byId[id].side !== c.side) d = state.byId[id];
   if (d) {
@@ -249,13 +296,17 @@ const BEHIND = 1.75;
 // feet to the turf, onto his front; FALL_BACK: for a tackler whose man goes
 // onto his back, who takes longer. SETTLE: [onto his front, onto his back]
 // seconds from the whistle until he lies still. LIES: how long he lies
-// there, the tackler and the man he hit (the tackler is up first). GET_UP:
+// there, the tackler and the man he hit (the tackler is up first; a
+// quarterback who slid, LIES_SLID). GET_UP:
 // how long getting up takes on screen, from his front and from his back
 // (the takes are of a man in no hurry: they are played faster).
 export const FALL = 0.66;
 export const FALL_BACK = 0.85;
 const SETTLE = [0.96, 1.0];
 const LIES = [0.5, 1.0];
+// (A quarterback who slid is not hurt and has nobody on him: he lies there
+// this long.)
+const LIES_SLID = 0.3;
 export const GET_UP = { front: 2.1, back: 2.7 };
 // When a man who went down at the whistle starts to get up, and when he
 // is on his feet, in seconds after it. `pose` is his pose going down (its
@@ -264,7 +315,7 @@ export const GET_UP = { front: 2.1, back: 2.7 };
 export function upTimes(pose, id, stays = false) {
   const tackler = pose.role === "tackler";
   const down = pose.back ? SETTLE[1] : SETTLE[0] + (tackler && pose.wrap && pose.wrap.back ? FALL_BACK - FALL : 0);
-  const rise = stays ? Infinity : down + LIES[tackler ? 0 : 1] + (hashId(id) % 5) * 0.07;
+  const rise = stays ? Infinity : down + (pose.role === "slid" ? LIES_SLID : LIES[tackler ? 0 : 1]) + (hashId(id) % 5) * 0.07;
   return { rise, up: rise + (pose.back ? GET_UP.back : GET_UP.front) };
 }
 
@@ -366,8 +417,10 @@ const DOWN_FOR = 5;
 // `brakes` times as hard for what is there. Within `near` yards of where
 // he is going he stops minding who is next to it. And he doesn't walk into
 // a man he is up against (within `touch` yards of as near as they can be):
-// as much of his way as is into him, that much of his speed he loses.
-const ROUND_HIM = { man: 0.5, body: 0.55, over: 0.6, veers: 1.5, backs: 0.6, ahead: [0.15, 0.15], slows: 0.5, turns: [5, 3.2], sees: 0.3, brakes: 2, near: 1.2, touch: 0.04 };
+// as much of his way as is into him, that much of his speed he loses. A man
+// on his feet nearer than `off` yards to the line of a man on the ground
+// steps off him.
+const ROUND_HIM = { man: 0.5, body: 0.55, over: 0.6, off: 0.35, veers: 1.5, backs: 0.6, ahead: [0.15, 0.15], slows: 0.5, turns: [5, 3.2], sees: 0.3, brakes: 2, near: 1.2, touch: 0.04 };
 export function createAfter() {
   const recs = new Map();
   let play = null;
@@ -441,7 +494,7 @@ export function createAfter() {
   // (Not a man on the ground, or one knocked down in the play until he is
   // up and walking.)
   const lies = (p, r) => r.mode === "down" || (p.down > 0 && r.mode !== "walk" && r.mode !== "there");
-  function part(state, scale, most) {
+  function part(state, scale, most, bodies) {
     const all = [...state.offense, ...state.defense];
     // (The player the camera sits in stands where he is, and the other
     // man gives all the room.)
@@ -471,6 +524,34 @@ export function createAfter() {
         b.py += uy * on;
       }
     }
+    // Nor does anyone stand on a man on the ground: a man on his feet
+    // nearer than `off` to the line of him (head to hips to feet) steps off
+    // it. (A quarterback who slides comes to rest among the men who were
+    // running at him.)
+    if (bodies)
+      for (const p of all) {
+        const r = of(p);
+        if (!r || r.fixed || lies(p, r)) continue;
+        const x = p.x + r.x;
+        const y = p.y + r.y;
+        for (let i = 0; i + 5 < bodies.length; i += 6)
+          for (let j = i; j < i + 4; j += 2) {
+            const sx = bodies[j + 2] - bodies[j];
+            const sy = bodies[j + 3] - bodies[j + 1];
+            const len = sx * sx + sy * sy;
+            const t = len > 1e-6 ? clamp(((x - bodies[j]) * sx + (y - bodies[j + 1]) * sy) / len, 0, 1) : 0;
+            const dx = x - bodies[j] - sx * t;
+            const dy = y - bodies[j + 1] - sy * t;
+            const d = Math.hypot(dx, dy);
+            const min = ROUND_HIM.off * scale;
+            if (d >= min) continue;
+            // (Standing on the very line of him: off it to one side.)
+            const l = Math.sqrt(len) || 1;
+            const [ux, uy] = d > 1e-3 ? [dx / d, dy / d] : [-sy / l, sx / l];
+            r.px += ux * (min - d);
+            r.py += uy * (min - d);
+          }
+      }
     for (const p of all) {
       const r = of(p);
       if (!r || r.fixed || !(r.px || r.py)) continue;
@@ -487,7 +568,7 @@ export function createAfter() {
   // and the defense's across the field, so no two have to cross.
   function gather(state) {
     const r = state.result;
-    const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
+    const c = downedWith(state);
     const spot = c && ["complete", "run", "scramble", "sack"].includes(r.kind);
     const ny = clamp(spot ? c.y : state.los, 2, 98);
     const bx = clamp(spot ? c.x : state.ballX, FIELD_WIDTH / 2 - HASH, FIELD_WIDTH / 2 + HASH);
@@ -565,8 +646,9 @@ export function createAfter() {
             [r.x, r.y, r.vx, r.vy, r.mode] = [sh.dx + r.ax, sh.dy + r.ay, sh.vx, sh.vy, "wait"];
             continue;
           }
-          // (Told a frame late that he went down: he is down.)
-          if (r.mode === "coast" && !r.seen && opts.fallers && opts.fallers.has(p.id) && opts.deadFor < 0.2) [r.x, r.y, r.vx, r.vy, r.mode] = [r.ax, r.ay, 0, 0, "down"];
+          // (Told a frame late that he went down: he is down, whether he
+          // was running on or had been stopped at once by the man on him.)
+          if (r.mode !== "down" && !r.seen && opts.fallers && opts.fallers.has(p.id) && opts.deadFor < 0.2) [r.x, r.y, r.vx, r.vy, r.mode] = [r.ax, r.ay, 0, 0, "down"];
           const sp = Math.hypot(r.vx, r.vy);
           if (r.mode === "down") {
             // (Down until he has been seen down and is up again; with
@@ -620,7 +702,7 @@ export function createAfter() {
             }
           }
         }
-        part(state, scale, EASE.parts * dt);
+        part(state, scale, EASE.parts * dt, opts.bodies);
       } else if (state.phase === "presnap" && play === "in") {
         // The next snap is set: he comes in from where he was.
         const all = [...state.offense, ...state.defense];
@@ -1139,15 +1221,17 @@ function target(p, ctx, r, now) {
   if (floored || going) {
     const k = floored ? 1 : smooth(clamp((ctx.deadFor - 0.02) * 2.9, 0, 1));
     const sacked = going && isQb && state.result && state.result.kind === "sack";
+    // (A quarterback who slides goes down feet first, by himself.)
+    const slid = going && isQb && slides(state);
     const hitter = going && p.side !== (state.carrier ? state.byId[state.carrier].side : "O") && !sacked;
     const plan = going && !floored ? tacklePlan(state, ctx.fallers) : null;
     o.kind = "down";
     // Why he is on the ground, for the recorded falls (captured.js).
-    o.role = floored ? "floored" : sacked ? "sacked" : hitter ? "tackler" : "tackled";
+    o.role = floored ? "floored" : sacked ? "sacked" : slid ? "slid" : hitter ? "tackler" : "tackled";
     // The man hit lands on his back when he is hit from in front (a sacked
-    // quarterback with nobody on him, always); the tackler has the tackle's
-    // plan, to wrap him by.
-    o.back = !floored && (plan && plan.carrier === p.id ? plan.back : sacked);
+    // quarterback with nobody on him, always; one who slides, as he means
+    // to); the tackler has the tackle's plan, to wrap him by.
+    o.back = !floored && (plan && plan.carrier === p.id ? plan.back : sacked || slid);
     o.wrap = plan && plan.tackler === p.id ? plan : null;
     o.fall = (o.back ? -1 : 1) * 1.47 * k;
     o.pelvisZ = 0.97;

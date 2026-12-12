@@ -18,7 +18,9 @@
 // formation, coverage, kill, seed, runType, protect=max (the backs and tight
 // ends stay in), throw=<seconds> (throw=-1 never throws, so an RPO or the
 // shovel option is handed off), to=<receiver id>, type=bullet|touch|lob (the
-// game's own choice for the route if left out).
+// game's own choice for the route if left out). run=<1 or -1>: he keeps the
+// ball, leaves the pocket that way at two seconds, tucks it at 2.4 and runs
+// until he is tackled; with slide=<yards>, he slides that far past the line.
 // See sim/offense.js and sim/defense.js for the keys. A handoff's run is
 // played out after the whistle with sim/run-film.js, as the game does.
 // tape: when the play is over it runs again at half speed from what was
@@ -59,7 +61,7 @@ const theme = resolveTheme({ team: q.get("team") || undefined, playbook: DEFAULT
 const concept = q.get("concept");
 const newSnap = () =>
   concept
-    ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", runType: q.get("runType") || undefined, auto: true })
+    ? createSnap({ seed: num("seed", 7), knobs: KNOBS, los: num("los", 35), ballX: CENTER_X, dir: 1, down: 1, togo: 10, formation: q.get("formation") || "gunTrips", concept, kill: q.get("kill") || (concept === "stick" ? "verts" : "stick"), coverage: q.get("coverage") || "cover3", runType: q.get("runType") || undefined, auto: !q.has("run"), scramble: q.has("run") })
     : startSnap(game, scenario);
 const blow = (q.get("wind") || "").split(",").map(Number);
 const lineCalls = (s) => {
@@ -77,6 +79,8 @@ let paused = false;
 let huddle = q.has("huddle");
 let acc = 0;
 let thrown = false;
+let left = false;
+let tucked = false;
 let cut = true;
 let last = performance.now();
 let eye = null;
@@ -159,7 +163,11 @@ function advance(dt) {
       return;
     }
     acc -= DT;
-    if (!thrown && num("throw", 1.7) >= 0 && state.phase === "live" && state.t >= num("throw", 1.7) && state.reads.length) {
+    if (q.has("run") && state.phase === "live") {
+      if (!left && state.t >= 2) left = command(state, { type: "escape", dir: num("run", 1) < 0 ? -1 : 1 });
+      if (left && !tucked && state.t >= 2.4) tucked = command(state, { type: "run" });
+      if (q.has("slide") && state.qb.y > state.los + num("slide", 4)) command(state, { type: "slide" });
+    } else if (!thrown && num("throw", 1.7) >= 0 && state.phase === "live" && state.t >= num("throw", 1.7) && state.reads.length) {
       const to = state.byId[q.get("to")] || state.byId[state.reads[0].id];
       thrown = command(state, { type: "throw", id: to.id, throwType: q.get("type") || autoThrowType(state, to) }) || state.t > num("throw", 1.7) + 0.7;
     }
@@ -239,6 +247,8 @@ window.addEventListener("keydown", (ev) => {
     else {
       state = lineCalls(newSnap());
       thrown = false;
+      left = false;
+      tucked = false;
       cut = true;
       eye = null;
       frames = [];

@@ -7,7 +7,7 @@ import { TEX, PALETTES, paintField, paintNumberSheet, paintNumber } from "./fiel
 import { createBodies } from "./bodies.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
-import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, tackleEase, shoveEase, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
+import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, tackleEase, shoveEase, whoFalls, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
 import { createBall } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -158,27 +158,6 @@ function patchVision(material, U, detail = null) {
   };
   material.customProgramCacheKey = () => (detail ? "qbvis-detail" : "qbvis");
   return material;
-}
-
-function whoFalls(state) {
-  const r = state.result;
-  const out = new Set();
-  if (!r || r.oob || (r.kind !== "sack" && r.kind !== "complete" && r.kind !== "scramble" && r.kind !== "run")) return out;
-  const c = r.kind === "sack" ? state.qb : state.carrier ? state.byId[state.carrier] : null;
-  if (!c || c.y >= 100) return out;
-  out.add(c.id);
-  let best = null;
-  let bd = 1.6;
-  for (const d of c.side === "O" ? state.defense : state.offense) {
-    const dd = Math.hypot(d.x - c.x, d.y - c.y);
-    if (dd < bd) {
-      bd = dd;
-      best = d;
-    }
-  }
-  if (r.by && state.byId[r.by]) out.add(r.by);
-  else if (best) out.add(best.id);
-  return out;
 }
 
 // opts: { canvas, antialias, small, strict, players, motion }. players:
