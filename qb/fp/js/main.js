@@ -1110,6 +1110,7 @@ let last = performance.now();
 let queued = 0;
 let shownPhase = null;
 let shownTape = false;
+let skipped = 0;
 let hudTimer = 0;
 let perfTimer = 0;
 const viewCtx = { eye: null, head: null, qbX: 0, qbY: 0, look: app.look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
@@ -1300,7 +1301,16 @@ function frame(now, paint = true) {
     viewCtx.ball[2] = s.ball.z ?? 1.5;
     viewCtx.deadFor = app.replay ? 0 : deadFor;
     viewCtx.calm = reduceMotion.matches;
-    if (!paint) viewCtx.eye = viewCtx.head = null;
+    // A frame that isn't drawn leaves the world's word on his eyes a frame
+    // older. A frame or two old it is still his eyes (a capture that draws
+    // every other frame); older than that he is taken to be standing where
+    // the simulation has him.
+    if (paint) skipped = 0;
+    else if (++skipped > 2) viewCtx.eye = viewCtx.head = null;
+    else {
+      viewCtx.eye = view.mode === "helmet" ? app.eye : null;
+      viewCtx.head = view.mode === "helmet" ? app.head : null;
+    }
     updateView(view, ds, viewCtx, app.paused ? 0 : dtReal);
     if (paint) draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape });
     if (k < 1) restorePlayers(s);
