@@ -338,7 +338,11 @@ function throwGrade(state, checks, ctx, out, lift) {
   // A call the key needs is part of the answer, missed even if the pocket held.
   if (checks.presnap < 0 && (ctx.an.calls || state.pressure.level !== "clean" || state.throwInfo.hit)) wrong.push(["missed the call at the line", 0.5]);
   if (wrong.length) {
-    const v = Math.min(g, 0) - wrong.reduce((s, [, d]) => s + d, 0);
+    // Minor faults don't add up past -0.5; -1 and below is a danger play (the
+    // key's pick chance, or a throw more than LATE_DANGER late).
+    const sum = Math.min(g, 0) - wrong.reduce((s, [, d]) => s + d, 0);
+    const danger = g <= -1 || (checks.timing === "late" && checks.lateBy > LATE_DANGER);
+    const v = danger ? sum : Math.max(-0.5, sum);
     const list = wrong.map(([w]) => w).join(", ");
     return out(v, `${list.charAt(0).toUpperCase()}${list.slice(1)}.${v <= -1 ? " A danger play." : ""}${g < 0 ? ` ${why}` : ""}`);
   }
@@ -416,7 +420,9 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
     const v = Math.min(g - 0.5, -1);
     return out(v, `${list(wrong.length ? wrong : ["into a defender"])}: ${r.kind === "int" ? "picked" : "a defender got to it"}. A danger play.`);
   }
-  if (g < 0) return out(g, `${list(wrong)}.`);
+  // Minor faults don't add up past -0.5 (the trap, or a throw more than
+  // LATE_DANGER late, is a danger play).
+  if (g < 0) return out(checks.decision === "trap" || (checks.timing === "late" && checks.lateBy > LATE_DANGER) ? Math.min(g, -1) : Math.max(-0.5, g), `${list(wrong)}.`);
   if (checks.decision !== "right" && checks.decision !== "sound") return out(0, "The expected play.");
 
   // On time, the right read, on the money: how much more than expected?
@@ -461,16 +467,27 @@ function passedUp(state, an) {
   const a = an && an.reads[0];
   if (!a || a.value < 0.25) return false;
   const ti = state.throwInfo;
-  const t = state.scramble ? state.scramble.t0 : ti ? (ti.commandT ?? ti.t) : null;
+  // Timed at the decision: the press that left the pocket (decidedAt, from a
+  // game that slows time for the choice) or the throw's press.
+  const left = state.scramble ? Math.min(state.scramble.t0, state.decidedAt ?? Infinity) : null;
+  const t = left ?? (ti ? (ti.commandT ?? ti.t) : null);
   return t !== null && t > a.idealT + state.knobs.rhythmWidth + HELD_PAST;
 }
 
 // Held past the answer: -0.5, and what he made of it after (gain: the play
 // grade it earns on its own) on top, capped at the answer's worth.
+// Minor faults don't stack past -0.5: only a danger play (gain -1 or below)
+// goes lower. After a hold only what happens wins it back: an incompletion
+// adds nothing, and nothing after it is "the expected play".
 function afterTheAnswer(state, ctx, out, gain, what) {
   const a = ctx.an.reads[0];
   const held = `Held it: ${state.byId[a.id].label} was the answer at ${a.idealT.toFixed(2)} s.`;
-  return capped(state, ctx, out, gain - 0.5, `${held} ${what}`);
+  const r = state.result;
+  const made = r.kind === "complete" || r.kind === "scramble";
+  let g = gain;
+  if (!made && g > 0) g = 0;
+  const v = g <= -1 ? g - 0.5 : Math.max(-0.5, g - 0.5);
+  return capped(state, ctx, out, v, `${held} ${what.replace(/:? the expected play\.$/, ".")}`);
 }
 
 // Off schedule on a keyed snap: never more than the answer was worth.
@@ -490,15 +507,17 @@ function sackGrade(state, checks, ctx) {
   const r = state.result;
   const out = (value, why) => ({ value, why, kind: "sack" });
   const answer = ctx.an && ctx.an.reads[0];
-  const queued = !!state.throwQueue;
-  const heldPast = answer && answer.value >= 0.25 && r.t > answer.idealT + state.knobs.rhythmWidth + 0.5 && !queued;
-  const heldLong = !answer && r.t > state.lastBeat + 0.6 && !queued;
+  // A press the rusher beat is excused only if it came inside the allowance.
+  const limit = answer ? answer.idealT + state.knobs.rhythmWidth + HELD_PAST : state.lastBeat + 0.6;
+  const queued = !!state.throwQueue && state.throwQueue.t0 <= limit;
+  const heldPast = answer && answer.value >= 0.25 && r.t > limit && !queued;
+  const heldLong = !answer && r.t > limit && !queued;
   if (heldPast || heldLong) {
     const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the answer at ${answer.idealT.toFixed(2)} s.` : "Held it past the last hitch.";
     if (r.fumble) return out(-1.5, `${why} And the ball came out. A danger play.`);
     return out(heldPast ? -1 : -0.5, why);
   }
-  const hot = state.hotFree && !state.throwInfo && !queued;
+  const hot = state.hotFree && !state.throwInfo && !state.throwQueue;
   if (checks.presnap < 0) return out(-0.5, `The call at the line would have picked him up.${hot ? " The hot throw was there too." : ""}`);
   if (hot) return out(-0.5, "A rusher came free and the hot throw was there.");
   return out(0, "Not his: the ball was coming out on time.");

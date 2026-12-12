@@ -1092,6 +1092,9 @@ function liveCommand(state, cmd) {
 // Plant: stop and set his feet to throw.
 function pocketCommand(state, cmd) {
   const t = state.t;
+  // cmd.decidedAt: when he chose to leave (a game that slows time for the
+  // choice passes the press that opened it), for the grade's timing.
+  if ((cmd.type === "escape" || cmd.type === "run") && Number.isFinite(cmd.decidedAt) && state.decidedAt === undefined) state.decidedAt = Math.min(cmd.decidedAt, t);
   // Not while he's catching the snap, riding a fake or meshing with the back.
   if (t < state.drop.setTime * 0.6 || state.blind || state.drop.option || state.drop.run || (state.drop.rpo && t < state.drop.mesh)) return false;
   const booting = state.drop.boot && !state.scramble && t < state.drop.setTime + 1.8;

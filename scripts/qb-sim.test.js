@@ -3382,6 +3382,62 @@ test("play grades: holding past the answer and then running or throwing on the m
   assert.ok(n >= 6, `${n} held-past snaps played`);
 });
 
+test("play grades: a press after the allowance sacked in the windup is the hold and the sack; a choice to leave is timed at the press that opened it (decidedAt)", async () => {
+  const m = await load();
+  const { command, step, readyToSnap } = m.engine;
+  const OPT = { protectionCalls: true, scramble: true, fullCall: true };
+  let sacked = 0;
+  let timed = 0;
+  for (const [book, dateKey] of [["mcvay", "2026-12-08"], ["shanahan", "2026-12-09"], ["mccarthy", "2026-12-10"], ["reid", "2026-12-11"]]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book", snapOptions: OPT });
+    for (const sc of game.scenarios) {
+      const setup = m.game.snapSetup(game, sc);
+      const s0 = m.engine.createSnap(setup);
+      if (s0.drop.option || s0.drop.run || s0.drop.rpo || s0.drop.fake || s0.drop.boot) continue;
+      const an = m.oracle.analyzeSnap(setup, { variants: 6 });
+      if (!an || !an.bestId || an.calls || an.reads[0].value < 0.25) continue;
+      const limit = an.reads[0].idealT + m.knobs.KNOBS.rhythmWidth + 0.5;
+      const play = (fn) => {
+        const s = m.engine.createSnap(setup);
+        s.analysis = an;
+        command(s, { type: "set" });
+        for (let i = 0; i < 2000 && s.phase === "presnap"; i++) {
+          if (s.playClock < 18 && readyToSnap(s)) command(s, { type: "hut" });
+          step(s);
+        }
+        for (let i = 0; i < 2400 && s.phase !== "dead"; i++) {
+          fn(s);
+          if (s.qbRunner && s.qb.y > s.los + 6) command(s, { type: "slide" });
+          step(s);
+        }
+        return s;
+      };
+      // Held, then pressed with the rusher arriving: sacked in the windup.
+      let pressed = false;
+      const late = play((s) => {
+        if (!pressed && s.phase === "live" && s.t > limit + 0.2 && s.pressure.ttc < 0.3) pressed = !!m.engine.command(s, { type: "throw", id: an.bestId, throwType: "bullet" });
+      });
+      if (pressed && late.result.kind === "sack" && !late.throwInfo) {
+        sacked++;
+        const g = m.grading.gradeSnap(late);
+        assert.ok(g.play <= -1 && /^Held it/.test(g.why), `${book} ${sc.concept}: ${g.play} ${g.why}`);
+      }
+      // Leaving after the allowance, chosen inside it: not a hold.
+      let left = false;
+      const chose = play((s) => {
+        if (!left && s.phase === "live" && s.qbSet && s.t > limit + 0.1) left = !!command(s, { type: "escape", dir: 1, decidedAt: limit - 0.2 });
+        if (left && s.t > limit + 0.8 && !s.qbRunner) command(s, { type: "run" });
+      });
+      if (left && chose.scramble && chose.result.kind === "scramble") {
+        timed++;
+        assert.ok(!/^Held it/.test(m.grading.gradeSnap(chose).why), `${book} ${sc.concept}: timed at the press that opened the choice`);
+      }
+    }
+  }
+  assert.ok(timed >= 3, `${timed} choices timed`);
+  assert.ok(sacked + timed >= 4, `${sacked} sacked in the windup`);
+});
+
 test("the day's grade: 70 for a day of expected plays, 90s only with plays above it, and a danger play keeps it out of the 90s", async () => {
   const m = await load();
   const { dayGrade, bandOf } = m.grading;
