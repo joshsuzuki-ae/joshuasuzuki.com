@@ -7,22 +7,33 @@ export const SLOW = 0.2; // how fast the game runs while he's choosing
 const CHOOSE_FOR = 2.6; // real seconds before the choice closes by itself
 
 export function createPocket() {
-  return { mode: "play", scale: 1, left: 0, used: false, slow: false };
+  return { mode: "play", scale: 1, left: 0, used: false, slow: false, openedAt: null };
 }
 
 // Opens the choice. The first time in a snap it comes with slow motion.
-export function openChoice(p) {
+// `at` is the play's time at the press: his decision to leave is timed there
+// (decidedAt), not when the slow motion lets him move.
+export function openChoice(p, at = null) {
   if (p.mode === "choose") return false;
   p.mode = "choose";
   p.left = CHOOSE_FOR;
   p.slow = !p.used;
   p.used = true;
+  p.openedAt = at;
   return true;
 }
 
 export function closeChoice(p) {
   p.mode = "play";
   p.left = 0;
+  p.openedAt = null;
+}
+
+// When he decided to leave the pocket, for the engine's escape and run
+// commands: the press that opened the choice he is making, or undefined for a
+// move made straight away (the engine then times it at the move).
+export function decidedAt(p) {
+  return p.mode === "choose" && p.openedAt !== null ? p.openedAt : undefined;
 }
 
 // Each frame: ease the time scale, and close a choice nobody made. Returns

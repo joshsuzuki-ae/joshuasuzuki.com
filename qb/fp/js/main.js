@@ -29,7 +29,7 @@ import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
 import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, clamp, LOOK_LIMIT } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
-import { createPocket, openChoice, closeChoice, tickPocket, pocketMoves } from "./pocket.js";
+import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createMeter, createGovernor } from "./perf.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -420,7 +420,7 @@ function scramble() {
   const can = pocketMoves(s);
   if (can.slide) return pocketMove("slide");
   if (!can.climb && !can.escape && !can.run) return;
-  if (openChoice(app.pocket)) refreshAll();
+  if (openChoice(app.pocket, s.t)) refreshAll();
 }
 
 // One of the pocket moves, sent to the engine: climb, left, right, run,
@@ -428,7 +428,9 @@ function scramble() {
 function pocketMove(move) {
   const s = app.state;
   if (!s || app.paused || s.phase !== "live") return false;
-  const cmd = { climb: { type: "climb" }, left: { type: "escape", dir: -1 }, right: { type: "escape", dir: 1 }, run: { type: "run" }, plant: { type: "plant" }, slide: { type: "slide" } }[move];
+  // Leaving is timed at the press that opened the slow-motion choice, the way a throw is timed at its press.
+  const at = decidedAt(app.pocket);
+  const cmd = { climb: { type: "climb" }, left: { type: "escape", dir: -1, decidedAt: at }, right: { type: "escape", dir: 1, decidedAt: at }, run: { type: "run", decidedAt: at }, plant: { type: "plant" }, slide: { type: "slide" } }[move];
   const ok = !!cmd && command(s, cmd);
   if (ok) {
     closeChoice(app.pocket);
