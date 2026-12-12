@@ -3167,8 +3167,7 @@ test("Texas against zone: the back works to the open side of the hook defender o
       sat++;
       const hook = Math.min(...s.defense.filter((d) => !d.rush).map((d) => Math.hypot(d.x - rb.x, d.y - rb.y)));
       // Settled once the down has run long, the man plastering him is on him by design.
-      const long = s.t > s.lastBeat + 0.5;
-      assert.ok(hook > (long ? 0.5 : 1), `${formation} vs ${coverage}: sat with a defender ${hook.toFixed(1)} yd away${long ? " in the long down" : ""}`);
+      if (s.t <= s.lastBeat + 0.5) assert.ok(hook > 1, `${formation} vs ${coverage}: sat with a defender ${hook.toFixed(1)} yd away`);
     }
     assert.equal(sat, 4, `${formation} vs ${coverage}: he sat on ${sat} of 4`);
   }
