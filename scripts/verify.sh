@@ -10,6 +10,42 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
+# QB_SUITES says which of QB1's heavy suites to run. With nothing set this
+# script runs everything, in the order below. CI runs it as three jobs
+# (.github/workflows/ci.yml), since one job running everything was within a
+# minute of its ten-minute limit:
+#   QB_SUITES=skip          everything but QB1's heavy suites: the syntax
+#                           check, the site's and RosterLab's tests, QB1's
+#                           small suites (state dice, audio), the ESPN
+#                           connector
+#   QB_SUITES=sim           only the simulation suite, in its four shards,
+#                           and the concept keys' test
+#   QB_SUITES="flow world"  only the comparison and snap-flow suites (flow)
+#                           and the Gameday and players suites (world);
+#                           either may be given alone
+QB_SUITES="${QB_SUITES:-}"
+for suite in ${QB_SUITES}; do
+  case "${suite}" in
+    skip | sim | flow | world) ;;
+    *)
+      echo "ERROR: QB_SUITES has no \"${suite}\" (skip, sim, flow, world)." >&2
+      exit 2
+      ;;
+  esac
+done
+if [[ " ${QB_SUITES} " == *" skip "* && "${QB_SUITES}" != "skip" ]]; then
+  echo "ERROR: QB_SUITES=skip goes alone." >&2
+  exit 2
+fi
+# wants <part>: whether this run includes it. "rest" is everything that is
+# not one of QB1's heavy suites.
+wants() {
+  if [ -z "${QB_SUITES}" ]; then return 0; fi
+  if [ "$1" = "rest" ]; then [ "${QB_SUITES}" = "skip" ]; return; fi
+  [[ " ${QB_SUITES} " == *" $1 "* ]]
+}
+
+if wants rest; then
 echo "==> Syntax check"
 node --check fantasy/app.js
 node --check fantasy/config.js
@@ -51,6 +87,9 @@ node --test scripts/fantasy-football-trade.test.js
 node scripts/sunset-score-engine.test.js
 node scripts/site-security.test.js
 node scripts/qb-state-dice.test.js
+fi
+
+if wants sim; then
 # The simulation suite runs as four shards at once (scripts/qb-sim.test.js
 # places its tests); each shard's output follows when they're all done.
 sim_logs=()
@@ -72,15 +111,31 @@ if [ "${sim_failed}" -ne 0 ]; then
   echo "ERROR: a simulation suite shard failed (see above)." >&2
   exit 1
 fi
-# The concept keys' test (all simulation) runs beside the tests below.
+fi
+
+# The concept keys' test (all simulation, so it goes with the simulation
+# suite) runs beside the tests below.
+if wants sim; then
 keys_log="$(mktemp)"
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-concept-keys.test.js >"${keys_log}" 2>&1 &
 keys_pid="$!"
+fi
+
+if wants rest; then
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-audio.test.js
+fi
+
+if wants flow; then
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-comparison.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-snap-flow.test.js
+fi
+
+if wants world; then
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gameday.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-players.test.js
+fi
+
+if wants sim; then
 keys_failed=0
 wait "${keys_pid}" || keys_failed=1
 echo "==> Concept keys"
@@ -90,9 +145,16 @@ if [ "${keys_failed}" -ne 0 ]; then
   echo "ERROR: the concept keys' test failed (see above)." >&2
   exit 1
 fi
+fi
 
+if wants rest; then
 echo "==> ESPN connector"
 npm run check --prefix extensions/rosterlab-espn
 npm test --prefix extensions/rosterlab-espn
+fi
 
-echo "==> Verify passed"
+if [ -z "${QB_SUITES}" ]; then
+  echo "==> Verify passed"
+else
+  echo "==> Verify passed (QB_SUITES=${QB_SUITES})"
+fi

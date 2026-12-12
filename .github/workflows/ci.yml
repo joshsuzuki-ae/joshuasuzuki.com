@@ -13,6 +13,8 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# scripts/verify.sh, run as three jobs (its QB_SUITES says which part): all
+# of it in one job was within a minute of the ten-minute limit.
 jobs:
   verify:
     name: verify
@@ -29,3 +31,41 @@ jobs:
 
       - name: Verify
         run: ./scripts/verify.sh
+        env:
+          QB_SUITES: skip
+
+  simulation:
+    name: simulation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Verify
+        run: ./scripts/verify.sh
+        env:
+          QB_SUITES: sim
+
+  flow-and-world:
+    name: flow and world
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Verify
+        run: ./scripts/verify.sh
+        env:
+          QB_SUITES: flow world
