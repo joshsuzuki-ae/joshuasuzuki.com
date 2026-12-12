@@ -165,7 +165,11 @@ export function wristBlock(app) {
   );
 }
 
-const GRADE_TEXT = { B: "best", A: "fine", C: "covered", T: "trap" };
+// The key's word for each read. A "C" read is clearly worse by the key's
+// value (grading.js), which isn't the same as covered: a checkdown caught
+// every time is worth less, not covered.
+const GRADE_TEXT = { B: "best", A: "fine", T: "trap" };
+const gradeWord = (r) => GRADE_TEXT[r.grade] || (r.int >= 0.3 ? "risky" : "worth less");
 
 export function resultCard(app, entry) {
   const g = entry.grade;
@@ -218,7 +222,7 @@ function everyThrowTable(g, state) {
           h("td", { text: pct(r.big) }),
           h("td", { text: pct(r.int) }),
           h("td", { text: `${r.idealT.toFixed(1)}s` }),
-          h("td", {}, h("span", { class: `grade g-${r.grade}`, text: GRADE_TEXT[r.grade] }), ti && ti.targetId === r.id ? " \u{1F3C8}" : "")
+          h("td", {}, h("span", { class: `grade g-${r.grade}`, text: gradeWord(r) }), ti && ti.targetId === r.id ? " \u{1F3C8}" : "")
         )
       )
     )
@@ -232,7 +236,9 @@ function filmRoom(ti) {
     .map((s) => {
       const pct = Math.round(Math.min(1, s.open) * 100);
       const col = s.open > 0.75 ? "#34d27b" : s.open > 0.45 ? "#ffcf3d" : "#ff5a4f";
-      return h("div", { class: "film-row" }, h("b", { text: s.label }), h("div", { class: "meter" }, h("i", { style: { width: `${pct}%` }, vars: { "--c": col } })), h("span", { class: "muted", text: `${s.sep.toFixed(1)} yd${s.id === ti.targetId ? " \u{1F3C8}" : ""}` }));
+      // The number is the bar's own: how open he was by the contest at the
+      // catch (engine.js readSnapshot), not the yards to the nearest man.
+      return h("div", { class: "film-row" }, h("b", { text: s.label }), h("div", { class: "meter" }, h("i", { style: { width: `${pct}%` }, vars: { "--c": col } })), h("span", { class: "muted", text: `${pct}%${s.id === ti.targetId ? " \u{1F3C8}" : ""}` }));
     });
   return h("div", { class: "film" }, rows);
 }

@@ -15,7 +15,7 @@ async function wholeDaily(knobs, options) {
 // The snap flow runs a whole Daily with no DOM: the page's part is the ui
 // hooks, stubbed here to record what they were asked to show.
 function harness(prefs = {}, daily = null) {
-  const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0, loaded: 0, refreshed: [] };
+  const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], captions: {}, summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0, loaded: 0, refreshed: [] };
   const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
   const events = createGameEvents();
   const oracle = {
@@ -48,7 +48,10 @@ function harness(prefs = {}, daily = null) {
       lowerThird: () => seen.lowerThirds++,
       dots: () => seen.dots++,
       replayStarted() {},
-      tape: (beat) => seen.tape.push(beat && beat.title),
+      tape: (beat) => {
+        seen.tape.push(beat && beat.title);
+        if (beat) seen.captions[beat.title] = beat.text;
+      },
       radio: {
         call: (f) => seen.radio.push(["call", f.script.lines.length]),
         relay: (f) => seen.radio.push(["relay", f.relay.lines.length]),
@@ -119,6 +122,11 @@ test("snap flow: a cached Daily starts without building, and the teach tape repl
   const s = playSnap(h, { t: 0 });
   assert.ok(app.frames.length > 30, "frames were recorded after the snap");
   const final = { x: s.qb.x, y: s.qb.y };
+  // The Release caption's verdict is the card's own (grading.js
+  // releaseVerdict), whatever it says: here a card graded for its beat.
+  const grade = app.lastEntry.grade;
+  assert.ok(grade.release, "the card carries a verdict on the release");
+  grade.release = "Right man, a beat early.";
   flow.startReplay();
   assert.ok(app.replay, "the tape started");
   assert.equal(seen.barks.at(-1), "Teach tape: half speed");
@@ -131,6 +139,9 @@ test("snap flow: a cached Daily starts without building, and the teach tape repl
   assert.equal(app.replay, null, "the tape ran to the end");
   assert.equal(flow.tape, null, "nothing on tape once it ends");
   assert.equal(seen.tape[0], "Pre-snap");
+  const ti = s.throwInfo;
+  assert.equal(seen.captions.Release, `Ball out at ${ti.t.toFixed(2)} s to ${s.byId[ti.targetId].label}. Right man, a beat early.`);
+  assert.ok(!/Right read/.test(seen.captions.Release));
   assert.equal(seen.tape.at(-1), null, "its caption is hidden at the end");
   assert.equal(shown[0].phase, "live");
   assert.ok(shown.some((m) => m.phase === "air"), "the tape shows the ball in the air");

@@ -155,26 +155,17 @@ export function gradeSnap(state) {
     checks.timing = "on";
     notes.push(scrambleNote(state));
   } else if (ti && oracleRead) {
-    const w = state.knobs.rhythmWidth;
-    const d = (ti.commandT ?? ti.t) - oracleRead.idealT;
-    const o = oracleRead.other;
-    const dOther = o ? (ti.commandT ?? ti.t) - o.t : Infinity;
-    if (!(d >= -0.4 && d <= w) && dOther >= -0.4 && dOther <= w) {
-      // The answer's other beat (rhythm or one hitch later): a beat, graded
-      // as the throw it was (throwGrade).
-      checks.timing = "on";
-      checks.otherBeat = o.t < oracleRead.idealT ? "early" : "late";
-    } else if (d >= -0.4 && d <= w) {
-      checks.timing = "on";
-      if (d < -0.12) notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
-    } else if (d < -0.4) {
-      checks.timing = "early";
-      notes.push(`Early: the window opened at ${oracleRead.idealT.toFixed(2)} s.`);
-    } else {
-      checks.timing = "late";
-      checks.lateBy = d - w;
+    // Where the press falls on the read's ladder (beatVerdict).
+    const v = beatVerdict(state, oracleRead, ti.commandT ?? ti.t);
+    checks.verdict = v.verdict;
+    checks.timing = v.timing;
+    if (v.verdict === "late") {
+      checks.lateBy = v.lateBy;
       notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
-    }
+    } else if (v.verdict === "anticipation") notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
+    else if (v.verdict === "early" && !creditedRead(oracleRead)) notes.push(`Early: the window opened at ${oracleRead.idealT.toFixed(2)} s.`);
+    if (v.verdict === "earlyBeat" || v.verdict === "earlyBeatSound") checks.otherBeat = "early";
+    if (v.verdict === "lateBeat" || v.verdict === "lateBeatSound") checks.otherBeat = "late";
   } else if (ti) {
     const w = state.knobs.rhythmWidth;
     const d = ti.beatDelta;
@@ -196,6 +187,8 @@ export function gradeSnap(state) {
     const tgt = snap.find((s) => s.id === ti.targetId);
     const top = snap.reduce((m, s) => (s.open > m.open ? s : m), { open: 0 });
     const tOpen = tgt ? tgt.open : 0;
+    // What the field at the release says of the man he threw to, key or no key.
+    checks.picture = tOpen >= top.open && tOpen >= 0.45 ? "right" : tOpen >= Math.min(0.45, top.open) || top.open - tOpen <= 0.35 ? "sound" : "worse";
     if (oracleRead) {
       checks.decision = { B: "right", A: "sound", C: "worse", T: "trap" }[oracleRead.grade];
       if (oracleRead.grade === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");
@@ -215,7 +208,8 @@ export function gradeSnap(state) {
   // Playbook signatures.
   const bk = state.book;
   if (bk && ti) {
-    if (bk.mechanics.includes("timingPurity") && checks.timing === "on" && Math.abs(ti.beatDelta ?? 9) <= state.knobs.rhythmWidth) notes.push("Rhythm: on the beat, the way this offense is built.");
+    // One verdict on timing a card: when the read's own beat note speaks (a beat early or late, the step, anticipation), this line stays off.
+    if (bk.mechanics.includes("timingPurity") && checks.timing === "on" && (!checks.verdict || checks.verdict === "on") && Math.abs(ti.beatDelta ?? 9) <= state.knobs.rhythmWidth) notes.push("Rhythm: on the beat, the way this offense is built.");
     if (bk.mechanics.includes("betterAnswer") && state.concept === "daggerStick" && state.byRole.b1 && ti.targetId === state.byRole.b1.id && (checks.decision === "right" || checks.decision === "sound")) {
       checks.presnap = Math.max(checks.presnap, 1);
       notes.push("Better answer: you reset past the stick to the dagger behind it.");
@@ -245,12 +239,78 @@ export function gradeSnap(state) {
     return done(null, { kind: "throw", onTime, optionRead, offSchedule });
   }
   // Not completed. The right read on time keeps its grade; the card says so.
-  if (onTime) {
+  if (onTime && checks.verdict === "step") notes.unshift(`${READ_RESULT[r.why] || "Incomplete"}.`);
+  else if (onTime) {
     notes.unshift(`Right read, on time. ${READ_RESULT[r.why] || "Incomplete"}. Graded as the read.`);
     gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };
   } else notes.unshift(incNote(r));
   return done(null, { kind: "throw", onTime, optionRead, offSchedule });
 }
+
+// A keyed read's worth is earned in its window (0.4 s before the key's
+// moment to the end of the rhythm window after it), or at its other beat
+// when that beat is sound. Where a press falls, earliest to latest:
+//   "early"           before anything the key studied: graded as the throw
+//                     it was (earlyThrow), 0 at best
+//   "earlyBeat"       at or before an earlier beat the key found unsound: -0.5
+//   "earlyBeatSound"  at an earlier beat that was sound: the read's worth
+//   "step"            between an unsound earlier beat and the point where the
+//                     throw is sound (soundLead): 0, no praise and no blame
+//   "anticipation"    the lead of the window, sound: the read's worth
+//   "on"              on the beat
+//   "lateBeat"        at a later beat the key found unsound: -0.5
+//   "lateBeatSound"   at a later beat that was sound: the read's worth
+//   "late"            past the window (lateBy past its end)
+// `timing` is the plain word for it (on, early, late).
+const LEAD = 0.4;
+const ANTICIPATION = 0.12;
+function beatVerdict(state, rd, t) {
+  const w = state.knobs.rhythmWidth;
+  const d = t - rd.idealT;
+  const o = rd.other || null;
+  const sound = !!o && soundBeat(rd);
+  if (d > w) {
+    if (o && o.t > rd.idealT && t - o.t <= w) return { verdict: sound ? "lateBeatSound" : "lateBeat", timing: sound ? "on" : "late", lateBy: 0 };
+    return { verdict: "late", timing: "late", lateBy: d - w };
+  }
+  if (d >= -LEAD) {
+    if (o && o.t < rd.idealT && !sound && d < soundLead(rd, w)) return { verdict: "step", timing: "early" };
+    return { verdict: d < -ANTICIPATION ? "anticipation" : "on", timing: "on" };
+  }
+  if (o && o.t < rd.idealT) {
+    if (!sound) return { verdict: "earlyBeat", timing: "early" };
+    if (t - o.t >= -LEAD) return { verdict: "earlyBeatSound", timing: "on" };
+  }
+  return { verdict: "early", timing: "early" };
+}
+
+// The other beat is as good as the read's own: SOUND_SHARE of its value,
+// picked under SOUND_INT.
+const SOUND_SHARE = 0.62;
+const SOUND_INT = 0.3;
+const soundBeat = (rd) => rd.other.value >= SOUND_SHARE * rd.value && rd.other.int < SOUND_INT;
+
+// Between an unsound earlier beat and the read's moment the key has studied
+// nothing, so the throw's value and pick chance are taken on a straight line
+// between the two. It is sound from where that line reaches SOUND_SHARE of
+// the read's value with a pick chance under SOUND_INT: returned as seconds
+// before the read's moment (negative). Never later than the start of the
+// read's own rhythm window, and never less than STEP_MIN after the lead
+// begins, so there is always a step between the minus and the plus.
+const STEP_MIN = 0.05;
+function soundLead(rd, w) {
+  const o = rd.other;
+  const gap = rd.idealT - o.t;
+  const need = SOUND_SHARE * rd.value;
+  const byValue = o.value >= need ? 0 : rd.value > o.value ? (need - o.value) / (rd.value - o.value) : 1;
+  const byPicks = o.int < SOUND_INT ? 0 : o.int > rd.int && rd.int < SOUND_INT ? (o.int - SOUND_INT) / (o.int - rd.int) : 1;
+  const f = clamp(Math.max(byValue, byPicks), 0, 1);
+  return Math.min(-w, Math.max(-gap * (1 - f), -LEAD + STEP_MIN));
+}
+
+// Reads whose plus comes from the key's study at their moment: the answer
+// and a sound read.
+const creditedRead = (rd) => rd.grade === "B" || rd.grade === "A";
 
 // Released this long past the window's end, the throw is late enough to
 // grade down. Inside it, a hair late is still the expected play.
@@ -323,17 +383,30 @@ function playGrade(state, checks, ctx) {
 // rhythm beat and one hitch later): as good as the answer if that beat was
 // sound (SOUND_SHARE of its value, picked under SOUND_INT), else -0.5, and the
 // card says which way he missed and who was there.
-const SOUND_SHARE = 0.62;
-const SOUND_INT = 0.3;
 const ROLE_WORDS = { MIKE: "the Mike", WILL: "the Will", SAM: "the Sam", NB: "the nickel", DIME: "the dime", LCB: "the corner", RCB: "the corner", FS: "the safety", SS: "the safety" };
 function otherBeat(state, rd, top, way) {
-  const o = rd.other;
-  if (o.value >= SOUND_SHARE * rd.value && o.int < SOUND_INT) return [top.value, `${way === "early" ? "A beat early" : "A hitch late"}, and it was there too. ${top.why}`];
+  if (soundBeat(rd)) return [top.value, `${way === "early" ? "A beat early" : "A hitch late"}, and it was there too. ${top.why}`];
   const snap = state.throwInfo && state.throwInfo.readSnapshot ? state.throwInfo.readSnapshot.find((x) => x.id === rd.id) : null;
   const d = snap && snap.contest ? state.defense.find((x) => x.id === snap.contest) : null;
   const who = d ? ROLE_WORDS[d.role] || "the defender" : "the coverage";
+  // The read is graded, not the catch: caught anyway, the grade stands and
+  // the note says he got away with it.
+  if (state.result.kind === "complete") return [-0.5, way === "early" ? `Early: he hadn't cleared ${who} yet. He got away with it; wait the hitch.` : `Late: by then ${who} was closing on him. He got away with it; throw it on the beat.`];
   return [-0.5, way === "early" ? `Early: he hadn't cleared ${who}. Wait the hitch.` : `Late: by then ${who} had got to him. Throw it on the beat.`];
 }
+
+// Thrown before anything the key studied: graded as the throw it was, the
+// way a throw with no key is (the field at the release, his own miss, a ball
+// a defender got to), and never above 0. The key's worth isn't earned there.
+function earlyThrow(state, checks, ctx, out, rd) {
+  const when = `Thrown before his window opened at ${rd.idealT.toFixed(2)} s`;
+  const t = unkeyedThrow(state, { ...checks, decision: checks.picture || "sound", timing: "early", lateBy: 0 }, { ...ctx, onTime: null }, out, out);
+  if (t.value < 0) return out(t.value, `${when}. ${t.why}`);
+  return out(0, `${when}: the expected play.`);
+}
+
+// The step between an unsound earlier beat and the sound part of the window.
+const STEP_WHY = "Between the beats, a shade before he came clear: the expected play.";
 
 function throwGrade(state, checks, ctx, out, lift) {
   const rd = ctx.oracleRead;
@@ -346,13 +419,19 @@ function throwGrade(state, checks, ctx, out, lift) {
   const answer = ctx.an.reads[0];
   const isAnswer = rd.id === answer.id;
   const top = isAnswer ? thrownWorth(state, rd) : readWorth(state, answer);
+  const v = checks.verdict;
+  // Before anything the key studied, the answer and a sound read are graded
+  // as the throw they were.
+  if (v === "early" && creditedRead(rd)) return earlyThrow(state, checks, ctx, out, rd);
   let g;
   let why;
-  if (isAnswer && checks.otherBeat) [g, why] = otherBeat(state, rd, top, checks.otherBeat);
+  if (isAnswer && v === "step") [g, why] = [0, STEP_WHY];
+  else if (isAnswer && checks.otherBeat) [g, why] = otherBeat(state, rd, top, checks.otherBeat);
   else if (isAnswer) [g, why] = [top.value, top.why];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.grade === "C") [g, why] = [-0.5, `${state.byId[answer.id].label} was the better read.`];
+  else if (v === "earlyBeat" || v === "step") [g, why] = [0, "A sound read, thrown before his window: the expected play."];
   else {
     const own = thrownWorth(state, rd);
     [g, why] = own.value > top.value ? [top.value, `A sound read, worth no more than the answer's ${signed(top.value)}.`] : [own.value, `A sound read. ${own.why}`];
@@ -620,6 +699,39 @@ export function bandOf(grade) {
   return grade === null ? "" : BANDS.find(([lo]) => grade >= lo)[1];
 }
 
+// The tape's verdict on the release, from the same checks the card's grade
+// is built on: the right man on his beat is the right read; the right man
+// off it is said so; any other man names the answer.
+function releaseVerdict(state, checks, best) {
+  const ti = state.throwInfo;
+  if (!ti || ti.throwaway || !ti.targetId || !best) return "";
+  if (best.id !== ti.targetId) return `The ${best.simulated ? "answer" : "read"} was ${best.label}${best.t ? ` at ${best.t.toFixed(2)} s` : ""}.`;
+  if (state.setup.scramble && state.scramble && !state.optionKeep) return "Right man, on the move.";
+  const late = checks.timing === "late" && checks.lateBy > LATE;
+  switch (checks.verdict) {
+    case "early":
+      return "Right man, before his window.";
+    case "earlyBeat":
+      return "Right man, a beat early.";
+    case "earlyBeatSound":
+      return "Right read, a beat early: it was there too.";
+    case "step":
+      return "Right man, a shade early.";
+    case "lateBeat":
+      return "Right man, a hitch late.";
+    case "lateBeatSound":
+      return "Right read, a hitch late: it was there too.";
+    case "late":
+      return late ? "Right man, late." : "Right read, a hair late.";
+    case "anticipation":
+    case "on":
+      return "Right read.";
+    default:
+      // No key: the timing is the drop's.
+      return checks.timing === "early" ? "Right man, early." : late ? "Right man, late." : "Right read.";
+  }
+}
+
 function finish(play, label, notes, checks, best, state, gradedAsRead = null, answerWorth = null) {
   const c = CONCEPTS[state.concept];
   const call = COVERAGES[state.coverageKey];
@@ -637,6 +749,8 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     notes,
     checks,
     best,
+    // The tape's caption for the release (app/snap-flow.js).
+    release: releaseVerdict(state, checks, best),
     coverage: call.name,
     coverageBlurb: call.blurb,
     family: call.family,
@@ -729,14 +843,25 @@ function protectionNotes(state, notes) {
 // The scramble option: did he leave the pocket because he had to?
 function leftUnderPressure(state) {
   const sc = state.scramble;
-  return sc.pressure !== "clean" || sc.ttc < 1.4;
+  return sc.pressure !== "clean" || sc.ttc < CLOSE;
+}
+
+// How far off the rush was, as the note prints it: to a tenth, and to a
+// hundredth near the CLOSE line, rounded away from it (down when he had to
+// leave, up when he didn't), so two snaps either side of the line never
+// print the same number.
+const CLOSE = 1.4;
+function rushAway(ttc, pressed) {
+  if (Math.abs(ttc - CLOSE) >= 0.1) return ttc.toFixed(1);
+  if (ttc < CLOSE) return (Math.floor(ttc * 100 + 1e-9) / 100).toFixed(2);
+  return (pressed ? ttc : Math.max(CLOSE, Math.ceil(ttc * 100 - 1e-9) / 100)).toFixed(2);
 }
 
 function scrambleNote(state) {
   const sc = state.scramble;
   const from = sc.rusherId ? state.byId[sc.rusherId] : null;
-  if (leftUnderPressure(state)) return `Right time to leave: ${from ? `${from.num ? `No. ${from.num}` : from.label} was` : "the rush was"} ${sc.ttc.toFixed(1)} s from you at ${sc.t0.toFixed(2)} s.`;
-  return `You left a clean pocket at ${sc.t0.toFixed(2)} s: the nearest rusher was ${Math.min(sc.ttc, 9).toFixed(1)} s away. Stay in and finish the progression.`;
+  if (leftUnderPressure(state)) return `Right time to leave: ${from ? `${from.num ? `No. ${from.num}` : from.label} was` : "the rush was"} ${rushAway(sc.ttc, true)} s from you at ${sc.t0.toFixed(2)} s.`;
+  return `You left a clean pocket at ${sc.t0.toFixed(2)} s: the nearest rusher was ${rushAway(Math.min(sc.ttc, 9), false)} s away. Stay in and finish the progression.`;
 }
 
 // Sacked with the scramble available: which move was the answer.

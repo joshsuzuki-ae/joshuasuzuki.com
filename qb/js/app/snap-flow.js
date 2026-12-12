@@ -750,7 +750,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       beats.push({
         t: ti.t,
         title: "Release",
-        text: `Ball out at ${ti.t.toFixed(2)} s${tgt ? ` to ${tgt.label}` : ""}.${best && tgt && best.id !== tgt.id ? ` The answer was ${best.label}${g.best.t ? ` at ${g.best.t.toFixed(2)} s` : ""}.` : best && tgt ? " Right read." : ""}`,
+        // The verdict is the card's own (grading.js releaseVerdict).
+        text: `Ball out at ${ti.t.toFixed(2)} s${tgt ? ` to ${tgt.label}` : ""}.${g && g.release ? ` ${g.release}` : ""}`,
         tele: () => {
           const out = [];
           if (tgt) {
