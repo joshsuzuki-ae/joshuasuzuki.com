@@ -945,7 +945,8 @@ function pocketNote(state) {
 function intNote(state) {
   const ci = state.catchInfo;
   const ti = state.throwInfo;
-  if (ti && ti.stare > 0.8) return "Picked. You stared him down and the defender read your eyes all the way.";
+  // (The stare is his own only when the game hands him the eyes; QB1's quarterback works them himself.)
+  if (ti && ti.stare > 0.8) return eyesAreHis(state) ? "Picked. You stared him down and the defender read your eyes all the way." : "Picked. His eyes had been on that man the whole way, and the defender read them.";
   if (ti && ti.t - state.lastBeat > 0.5) return "Picked. Late throws give the defense time to close.";
   if (ci && ci.def) return `Picked by the ${ci.def.label}. The ball went to his leverage.`;
   return "Picked off in the throwing lane. Find the underneath defender before you let it go.";

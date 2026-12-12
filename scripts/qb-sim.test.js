@@ -3539,6 +3539,10 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       assert.ok(noteOf("dropped", {}, boot).includes("The end stayed home on the boot. When contain is waiting, throw the flat before he closes."));
       assert.ok(noteOf("dropped", { scramble: true }, boot).includes("The end stayed home on the boot. When contain is waiting, set your feet early or throw the flat before he closes."));
       for (const why of ["tipped", "batted at the line", "dropped"]) for (const n of noteOf(why, {}, boot)) assert.ok(!/your eyes|your feet early|slide a step|step up/i.test(n), `QB1, ${why}: ${n}`);
+      // A pick after a stare: in QB1 the eyes are the quarterback's own, so the note says what happened without "you".
+      const stared = (setup) => m.grading.gradeSnap({ ...s, setup: { ...s.setup, playerEyes: false, ...setup }, throwInfo: { ...s.throwInfo, stare: 0.9 }, result: { kind: "int", yards: 0, t: at } }).notes[0];
+      assert.equal(stared({}), "Picked. His eyes had been on that man the whole way, and the defender read them.");
+      assert.equal(stared({ playerEyes: true }), "Picked. You stared him down and the defender read your eyes all the way.");
     }
 
     // One ladder for every studied read: a sound read at the same beats grades what the answer does there.
