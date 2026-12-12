@@ -2778,15 +2778,10 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
   assert.equal(not.g.best.calls, made.g.best.calls, "the card shows the calls either way");
 
   // Max protect: the key holds with max protect on, because it was worked out that way.
-  // A snap keyed under max protect alone: McCarthy's Texas against Cover 0 (his 29 Dec Daily's, pinned).
-  const playbooksMax = await sim("playbooks.js");
-  setup = {
-    seed: 203297912, los: 46, ballX: 23.583, dir: 1, down: 2, togo: 7, formation: "gunDoubles", concept: "texas", kill: "drive", coverage: "cover0",
-    terminology: "book", weather: { kind: "clear", mph: 0, wind: { x: 0.0008790989889982851, y: 0.11708930043774471 } }, runCredibility: 0.7292369052767753,
-    opponent: null, auto: true, formationRepeat: true, noPickOnRightRead: true, ...options,
-    knobs: { ...m.knobs.KNOBS, crowdNoise: 0.4 },
-    book: playbooksMax.bookSetup("mccarthy", playbooksMax.PLAYBOOKS.mccarthy.plays.find((p) => p.name === "Texas")),
-  };
+  // A snap keyed under max protect alone: McCarthy's Texas against Cover 1 Dog (his 31 Dec Daily's first, under these options).
+  const gameMax = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-31", playbook: "mccarthy", terminology: "book", snapOptions: options });
+  setup = m.game.snapSetup(gameMax, gameMax.scenarios[0]);
+  assert.equal(setup.concept, "texas", "McCarthy's 31 Dec Daily, snap 1, is still Texas; if the draw moved, re-pin to a Daily snap keyed on max protect");
   an = m.oracle.analyzeSnap(setup, { variants: 8 });
   assert.equal(an.calls.protection, "max");
   made = play(setup, an, true);
