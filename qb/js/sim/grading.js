@@ -166,7 +166,7 @@ export function gradeSnap(state) {
     } else {
       checks.timing = "late";
       checks.lateBy = d - w;
-      notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and you let it go at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
+      notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
     }
   } else if (ti) {
     const w = state.knobs.rhythmWidth;

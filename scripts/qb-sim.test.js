@@ -2666,11 +2666,20 @@ test("the shovel option: ride the mesh, read the end, flip it under him at 1 s o
 test("answer keys with protectionCalls: a snap the center's calls can't answer is keyed under the calls that can, and says so", async () => {
   const m = await load();
   const options = { protectionCalls: true, scramble: true, fullCall: true };
-  // First person's lost keys: plain keys with none under the center's calls. Found by looking (the
-  // Dailies are redrawn when the engine changes): McVay and Johnson in December, snaps a fire zone or
-  // a Cover 1 pressure meets.
-  const cases = [];
-  for (const book of ["mcvay", "johnson"]) {
+  // First person's lost keys: plain keys with none under the center's calls, snaps a fire zone or a
+  // Cover 1 pressure meets. The Dailies are redrawn when the engine changes, so these are what a
+  // search of McVay's and Johnson's December found; if they stop qualifying, the test searches again.
+  const keyedUnderCalls = (book, dateKey, concept) => {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
+    const sc = game.scenarios.find((x) => x.concept === concept);
+    if (!sc || !m.defense.COVERAGES[sc.coverage].pressure) return false;
+    const an = m.oracle.analyzeSnap(m.game.snapSetup({ ...game, options: { ...game.options, snapOptions: options } }, sc), { variants: 8 });
+    return !!(an && an.calls && an.calls.mikeId);
+  };
+  const PINNED = [["mcvay", "2026-12-17", "overWheel"], ["mcvay", "2026-12-20", "overWheel"], ["johnson", "2026-12-09", "paBoot"]];
+  let cases = PINNED.filter((c) => keyedUnderCalls(...c));
+  if (cases.length < PINNED.length) cases = [];
+  for (const book of cases.length ? [] : ["mcvay", "johnson"]) {
     for (let day = 1; day <= 31 && cases.filter((c) => c[0] === book).length < 2; day++) {
       const dateKey = `2026-12-${String(day).padStart(2, "0")}`;
       const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
@@ -2737,8 +2746,8 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
   };
 
   // A different Mike: the fire zone the center's calls can't block.
-  let { setup, an } = keyOf("mcvay", "2026-12-11", "dagger");
-  assert.equal(m.grading.callsText(an.calls, { mikeId: "d_MIKE", slide: -1 }), `point the ${an.calls.mikeLabel}, No. ${an.calls.mikeNum}, Ram`);
+  let { setup, an } = keyOf("mcvay", "2026-12-17", "overWheel");
+  assert.equal(m.grading.callsText(an.calls, { mikeId: "d_MIKE", slide: -1 }), `point the ${an.calls.mikeLabel}, No. ${an.calls.mikeNum}, ${an.calls.slide < 0 ? "Lion" : "Ram"}`);
   let made = play(setup, an, true);
   assert.ok(made.s.throwInfo, "with the calls made the answer gets out");
   assert.ok(made.g.best.simulated && /^point the /.test(made.g.best.calls), "the answer leads with the calls: " + made.g.best.calls);
@@ -2834,21 +2843,18 @@ test("first person's Daily: every snap has a key under its options, a replacemen
   const m = await load();
   const playbooks = await sim("playbooks.js");
   const options = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
-  // Johnson has snaps no call answers under first person's protection: his December, until two are
-  // found (the Dailies are redrawn when the engine changes), plus two days of every book.
-  const cases = [];
-  for (let day = 1, found = 0; day <= 31 && found < 2; day++) {
-    const dateKey = `2026-12-${String(day).padStart(2, "0")}`;
+  // Johnson has snaps no call answers under first person's protection: two Dailies a search of his
+  // December found (the Dailies are redrawn when the engine changes; if they stop having one, the
+  // test searches again), plus two days of every book.
+  const PINNED = ["2026-12-07", "2026-12-20"];
+  const keyless = (dateKey) => {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: "johnson", terminology: "book" });
     const fp = { ...game, options: { ...game.options, snapOptions: options } };
-    if (game.scenarios.some((sc) => { const an = m.oracle.analyzeSnap(m.game.snapSetup(fp, sc), { variants: 8 }); return !(an && an.bestId); })) {
-      cases.push(["johnson", dateKey]);
-      found++;
-    }
-  }
-  for (const day of ["2026-10-04", "2026-11-19"]) for (const book of playbooks.PLAYBOOK_ORDER) cases.push([book, day]);
+    return game.scenarios.some((sc) => { const an = m.oracle.analyzeSnap(m.game.snapSetup(fp, sc), { variants: 8 }); return !(an && an.bestId); });
+  };
+  let johnson = PINNED;
   let replaced = 0;
-  for (const [book, dateKey] of cases) {
+  const check = (book, dateKey) => {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
     const fp = { ...game, options: { ...game.options, snapOptions: options } };
     game.scenarios.forEach((sc, i) => {
@@ -2863,7 +2869,17 @@ test("first person's Daily: every snap has a key under its options, a replacemen
       assert.equal(again.seed, rep.seed, "the same replacement for every player that day");
       assert.equal(again.concept, rep.concept);
     });
+  };
+  for (const dateKey of johnson) check("johnson", dateKey);
+  if (replaced < 2) {
+    johnson = [];
+    for (let day = 1; day <= 31 && johnson.length < 2; day++) {
+      const dateKey = `2026-12-${String(day).padStart(2, "0")}`;
+      if (!PINNED.includes(dateKey) && keyless(dateKey)) johnson.push(dateKey);
+    }
+    for (const dateKey of johnson) check("johnson", dateKey);
   }
+  for (const day of ["2026-10-04", "2026-11-19"]) for (const book of playbooks.PLAYBOOK_ORDER) check(book, day);
   assert.ok(replaced >= 2, `${replaced} snaps replaced`);
 });
 
@@ -3268,6 +3284,39 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   const g = m.grading.gradeSnap(s);
   assert.ok(s.ball.aim.y - s.los < 8 && g.play === 0, `a short flat is the expected play, not the seam's dime: ${g.play} ${g.why}`);
   assert.ok(g.ceiling > g.play, `and the day's ceiling still holds the seam he could have snapped for: ${g.ceiling}`);
+});
+
+test("Two-Man: the trail men sit on the inside hip and undercut a slant, so it's no better for the offense than against Cover 1, in completion or after the catch", async () => {
+  const m = await load();
+  const { command, step, createSnap } = m.engine;
+  const slants = (coverage) => {
+    const t = { n: 0, comp: 0, yac: 0 };
+    for (let seed = 700; seed < 712; seed++) {
+      const su = { seed, knobs: m.knobs.KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "slantFlat", kill: "slantFlat", coverage, auto: true };
+      for (const id of createSnap(su).offense.filter((p) => p.routeKey === "slant").map((p) => p.id)) {
+        for (let v = 1; v <= 4; v++) {
+          const s = createSnap({ ...su, throwSeed: v });
+          command(s, { type: "snap" });
+          let thrown = false;
+          for (let k = 0; k < 1500 && s.phase !== "dead"; k++) {
+            if (!thrown && s.phase === "live" && s.t >= 0.6) thrown = command(s, { type: "throw", id, throwType: "bullet" });
+            step(s);
+          }
+          if (!thrown) continue;
+          t.n++;
+          if (s.result.kind === "complete") {
+            t.comp++;
+            t.yac += s.result.yards - (s.catchPoint.y - s.los);
+          }
+        }
+      }
+    }
+    return { comp: t.comp / t.n, yac: t.yac / Math.max(1, t.comp) };
+  };
+  const two = slants("twoMan");
+  const one = slants("cover1");
+  assert.ok(two.comp <= one.comp + 0.03, `complete ${two.comp.toFixed(2)} against Two-Man, ${one.comp.toFixed(2)} against Cover 1`);
+  assert.ok(two.yac <= one.yac + 1, `${two.yac.toFixed(1)} after the catch against Two-Man, ${one.yac.toFixed(1)} against Cover 1`);
 });
 
 test("the picture: a vertical with a man over the top isn't open, however much room he has underneath (HC1 case 7: Burner Post with max protect against Cover 3; Yankee's deep cross still is)", async () => {

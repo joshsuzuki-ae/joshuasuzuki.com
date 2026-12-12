@@ -188,7 +188,7 @@ export function resultCard(app, entry) {
     h("div", { class: "result-score" }, h("b", { text: playText(g.play) }), h("span", { class: "muted", text: g.play === null ? "not graded" : "play grade, \u22122 to +2" })),
     h("p", { text: g.why }),
     h("p", { class: "sub", text: g.notes[0] || "" }),
-    g.timeToThrow ? h("p", { class: "sub" }, "Time to throw ", h("b", { text: `${g.timeToThrow.toFixed(2)} s`, style: { color: g.timeToThrow < 2.5 ? "var(--good)" : g.timeToThrow < 3 ? "var(--warn)" : "var(--bad)" } })) : null,
+    g.timeToThrow ? h("p", { class: "sub" }, "Time to throw (snap to release) ", h("b", { text: `${g.timeToThrow.toFixed(2)} s`, style: { color: g.timeToThrow < 2.5 ? "var(--good)" : g.timeToThrow < 3 ? "var(--warn)" : "var(--bad)" } })) : null,
     g.notes.length > 1 ? h("ul", { class: "notes" }, g.notes.slice(1, 5).map((n) => h("li", { text: n }))) : null,
     h("div", { class: "callout" }, h("b", { text: `${g.coverage}. ` }), g.disguised ? `They showed ${shellLabel(g.shown).toLowerCase()} and rotated. ` : "", g.coverageBlurb),
     best,
