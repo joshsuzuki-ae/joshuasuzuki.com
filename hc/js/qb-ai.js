@@ -154,12 +154,13 @@ function inTheLane(state, r) {
 // The concepts he reads by their key defender. The read is the engine's (qb/js/sim/concept-keys.js): the man
 // with that job in the coverage and which of the read's two routes he is on. When he looks, how often he
 // reads it wrong and what he does after are his.
-const KEYED = new Set(["stick", "slantFlat", "smash"]);
+const KEYED = new Set(["stick", "slantFlat", "smash", "daggerStick"]);
 
 // The key read, once a snap, with a clean pocket: when his first read is ready to throw (a slant once it has
 // cleared the man in its lane) he looks at the key defender first. The read has to have started (the route
 // that starts it has broken), and he gives the key KEY_LOOK to go to one of the two routes. Then he throws
-// the route the key has left: the one in front of him, or he comes off it to the other. Now and then he
+// the route the key has left: the one in front of him, or he comes off it to the other. (Dagger-Stick's
+// read has one route: with the key on the stick he comes off it to the backside dagger.) Now and then he
 // sees the wrong move (the same odds as the RPO's conflict defender). With no key on the snap (man
 // coverage, a route changed at the line), or a key who stays between the two, he goes by the picture as on
 // any other call. True while he is waiting on the key, or coming off his read because of it.
@@ -185,7 +186,7 @@ function readKey(ai, state, cur) {
   }
   const right = ai.dice.chance(0.74 + 0.22 * ai.profile.processing);
   const on = state.byRole[k.on].id;
-  ai.key = { id: k.id, move: k.move, right, toId: right ? k.toId : on, offId: right ? on : k.toId, t: state.t };
+  ai.key = { id: k.id, job: k.job, move: k.move, right, toId: right ? k.toId : on, offId: right ? on : k.toId, t: state.t };
   note(ai, state, "key", { id: k.id, move: k.move, right, toId: ai.key.toId });
   ai.spent.add(ai.key.offId);
   if (ai.key.toId === cur.id) return false;

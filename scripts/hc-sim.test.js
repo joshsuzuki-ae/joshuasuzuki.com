@@ -485,15 +485,18 @@ test("the slant is a read: he waits for the receiver to clear the man inside him
   assert.ok(told >= 5, `the card names the wait on ${told} completions`);
 });
 
-test("Stick and Slant-Flat are read off the concept's key defender: he throws the route that man has left", async () => {
+test("Stick, Slant-Flat and Dagger-Stick are read off the concept's key defender: he throws the route that man has left", async () => {
   const m = await modules();
   const D = m.drive;
   const stick = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "gunTrips", dir: 1, play: "stick" });
   const slantFlat = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "gunTrips", dir: 1, play: "shift-slant-flat" });
   const t = { reads: 0, right: 0, followed: 0, told: 0, arrowAt: [], moves: new Set() };
+  // (Dagger-Stick's read has one move: the flat defender on the stick sends him to the backside dagger.)
+  const daggerStick = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "ucDoubles", dir: 1, play: "dagger-stick" });
   for (const [call, coverages] of [
     [stick, ["cover3", "cover2", "cover4", "cover3Match"]],
     [slantFlat, ["cover3", "cover2", "cover4"]],
+    [daggerStick, ["cover3", "cover4"]],
   ]) {
     for (const coverage of coverages) {
       for (let seed = 1; seed <= 25; seed++) {
@@ -507,6 +510,7 @@ test("Stick and Slant-Flat are read off the concept's key defender: he throws th
         const th = play.ai.threw;
         // (No read when the rush got to him first, or the key stayed between the two routes.)
         if (!k || !k.toId) continue;
+        if (call === daggerStick && k.right) assert.equal(s.byId[k.toId].routeKey, "daggerDig", "the flat defender is on the stick: the dagger");
         t.reads += 1;
         t.moves.add(`${call.play}: ${k.move}`);
         assert.equal(k.id, named.id, "the man he read is the man the engine names");
@@ -527,12 +531,12 @@ test("Stick and Slant-Flat are read off the concept's key defender: he throws th
     }
   }
   const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
-  // (Of 175 snaps it measures 161 reads, 154 of them right, 125 thrown where the read pointed, the card
-  // naming the read on 88 completions, and the arrow leaving at 1.31 s where it used to leave at 0.97.)
+  // (Of 225 snaps it measures 209 reads, 200 of them right, 162 thrown where the read pointed, the card
+  // naming the read on 114 completions, and the arrow leaving at 1.33 s where it used to leave at 0.97.)
   assert.ok(t.reads >= 120, `${t.reads} reads of the key`);
   assert.ok(t.right / t.reads > 0.8 && t.right < t.reads, `he read it right ${t.right} times of ${t.reads}`);
   assert.ok(t.followed / t.reads > 0.6, `he threw where it pointed ${t.followed} times of ${t.reads}`);
-  for (const mv of ["stick: sits", "stick: widens", "shift-slant-flat: sinks", "shift-slant-flat: widens"]) assert.ok(t.moves.has(mv), `he saw "${mv}"`);
+  for (const mv of ["stick: sits", "stick: widens", "shift-slant-flat: sinks", "shift-slant-flat: widens", "dagger-stick: sits"]) assert.ok(t.moves.has(mv), `he saw "${mv}"`);
   assert.ok(t.told >= 40, `the card names the read on ${t.told} completions`);
   assert.ok(mean(t.arrowAt) > 1.15, `the arrow waits for the stick to break: thrown at ${mean(t.arrowAt).toFixed(2)} s`);
 
