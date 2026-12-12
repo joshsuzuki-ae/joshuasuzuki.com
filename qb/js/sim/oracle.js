@@ -86,6 +86,8 @@ function sackTime(setup, snapAt, horizon) {
 // conversion rate as before; on early downs a throw that stays on schedule
 // counts even short of the sticks. Big plays, yards and picks count as before.
 const SUCCESS_WEIGHT = 0.7;
+// A hitch, for a drop with no beat of its own (seconds).
+const HITCH = 0.45;
 
 // Throw to `id` at `t`, `variants` times with fresh throw dice: what it does.
 function study(setup, id, t, variants) {
@@ -161,7 +163,7 @@ export function analyzeSnap(setup, opts = {}) {
         // Not before the route can be thrown (a screen once the back has slipped out, not while he's selling the block).
         if (!routeReady(scan.byId[s.id])) continue;
         if (!curves.has(s.id)) curves.set(s.id, []);
-        curves.get(s.id).push({ t: scan.t, open: s.open, room: s.room, depth: s.depth });
+        curves.get(s.id).push({ t: scan.t, open: s.open, depth: s.depth });
       }
     }
   }
@@ -170,7 +172,6 @@ export function analyzeSnap(setup, opts = {}) {
   for (const rd of scan.reads) {
     const curve = curves.get(rd.id) || [];
     let best = null;
-    let byRoom = null;
     // On an RPO he throws before the mesh or the ball rides to the back. On
     // the shovel option he presses during the ride and the flip comes at
     // `shovel`: the throw is studied there.
@@ -184,31 +185,35 @@ export function analyzeSnap(setup, opts = {}) {
       // window it costs a lot, and landing on a beat earns a little.
       const w = setup.knobs.rhythmWidth;
       const onBeat = scan.beats.some((b) => Math.abs(c.t - b) <= w);
-      const timing = -1.4 * Math.max(0, c.t - scan.lastBeat - w) + (onBeat ? 0.08 : 0);
-      const score = c.open + timing;
+      const score = c.open - 1.4 * Math.max(0, c.t - scan.lastBeat - w) + (onBeat ? 0.08 : 0);
       if (!best || score > best.score + 0.02) best = { ...c, score };
-      const roomScore = c.room + timing;
-      if (!byRoom || roomScore > byRoom.score + 0.02) byRoom = { ...c, score: roomScore };
     }
     if (!best) continue;
     // The shovel's moment is the press during the ride; the engine flips it later.
     const read = { id: rd.id, n: rd.n, idealT: flip ? scan.drop.mesh - 0.15 : best.t, openAtIdeal: best.open };
-    // The man over the top can push the picture's moment later, to where the
-    // throw may be worse: the earlier moment the room around him picked is
-    // studied too, and kept if its throw is worth more (step 2).
-    if (!flip && byRoom.t < best.t) read.earlier = { t: byRoom.t, open: byRoom.open };
+    // A read is thrown on its rhythm beat or one hitch later: the later beat
+    // is studied too (step 2), with no timing cost, if he can still get the
+    // ball out there.
+    const hitch = best.t + (scan.drop.beat || HITCH);
+    if (!flip && hitch < Math.min(sackT - 0.25, before)) {
+      const at = curve.reduce((m, c) => (Math.abs(c.t - hitch) < Math.abs(m.t - hitch) ? c : m), curve[0]);
+      read.hitch = { t: hitch, open: at.open };
+    }
     reads.push(read);
   }
   // 2. Throw to each read at his ideal time, several times.
+  // Each read keeps the better of its two beats; the other stays as
+  // `other` (its time and what a throw there does), for the grade.
   for (const rd of reads) {
-    Object.assign(rd, study(setup, rd.id, rd.idealT, variants));
-    if (!rd.earlier) continue;
-    const alt = study(setup, rd.id, rd.earlier.t, variants);
-    if (alt.value > rd.value) {
-      for (const k of ["air", "window", "route"]) delete rd[k];
-      Object.assign(rd, alt, { idealT: rd.earlier.t, openAtIdeal: rd.earlier.open, cappedT: rd.idealT });
-    }
-    delete rd.earlier;
+    const beat = study(setup, rd.id, rd.idealT, variants);
+    const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants) : null;
+    const later = hitch && hitch.value > beat.value;
+    const take = later ? hitch : beat;
+    const leave = later ? beat : hitch;
+    if (leave) rd.other = { t: later ? rd.idealT : rd.hitch.t, open: later ? rd.openAtIdeal : rd.hitch.open, ...leave, beat: later ? "rhythm" : "hitch" };
+    if (later) Object.assign(rd, { idealT: rd.hitch.t, openAtIdeal: rd.hitch.open, onHitch: true });
+    delete rd.hitch;
+    Object.assign(rd, take);
   }
   reads.sort((a, b) => b.value - a.value);
   // setup.noPickOnRightRead: the answer is never a read that was picked in

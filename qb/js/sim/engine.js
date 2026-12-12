@@ -866,11 +866,37 @@ function snap(state) {
     d.ai.paBite = 0;
     d.ai.addOnAt = 0;
     d.ai.cut = null;
-    if (!fake || d.pos !== "LB") continue;
+    d.ai.runFit = null;
+    d.ai.held = null;
+    if (!fake) continue;
+    // Run action (a flea flicker's handoff and pitch back) moves the defense
+    // further than a play fake, as far as it expects run (`k`, the game's run
+    // read): with none, nobody moves. A safety with a run fit (a quarters
+    // inside safety, or one down in the box) comes downhill, on a flea
+    // flicker for a share of the drop and on any convincing fake for part of
+    // it; on a flea flicker the middle-of-the-field safety and the deep
+    // corners hold their spots for the length of the fake (all of it at a
+    // full bite) instead of getting on top.
+    const k = fake.linebacker;
+    const runAction = !!CONCEPTS[state.concept].runAction;
+    const zone = a.t === "zone" ? state.zones[a.zone] : null;
+    const safety = d.role === "FS" || d.role === "SS";
+    const runFitSafety = safety && zone && (/^quarter[SW]I$/.test(a.zone) || zone.kind !== "deep");
+    if (runFitSafety && (runAction || (/^quarter[SW]I$/.test(a.zone) && k > FAKE_CONVINCES))) {
+      const after = runAction ? Math.max(0, state.drop.setTime - state.drop.fake) * k : 0;
+      d.ai.runFit = { until: state.drop.fake * (runAction ? 1 : k) + after, y: state.los + 4, k };
+      continue;
+    }
+    if (runAction && zone && zone.kind === "deep" && k > 0) {
+      d.ai.held = { until: state.drop.fake * k };
+      continue;
+    }
+    if (d.pos !== "LB") continue;
     // Linebackers step up into their run fits, as far as they buy the fake.
-    d.ai.paBite = Math.min(1, fake.linebacker * (state.book && state.book.mods.paBlindSec ? 1.3 : 1));
+    d.ai.paBite = Math.min(1, fake.linebacker * (state.book && state.book.mods.paBlindSec ? 1.3 : 1) * (runAction ? 1.3 : 1));
     d.ai.biteY = state.los + 2.2 - d.ai.paBite;
-    d.ai.addOnAt = state.drop.fake + 0.15 + fake.addOnDelay;
+    d.ai.biteHold = runAction ? RUN_ACTION_BITE : 0.15;
+    d.ai.addOnAt = state.drop.fake + d.ai.biteHold + fake.addOnDelay;
   }
   state.blockers = protectionBlockers(state);
   for (const b of state.blockers) b.home = { x: b.x, y: b.y };
@@ -1456,31 +1482,70 @@ export function windowAround(state, at) {
   return dd;
 }
 
-// A ball led downfield of a man, to 12 yards or more, has to come down where a defender over the
-// top of him may already be. However much room he has underneath, he isn't
-// open if a man level with him or deeper can reach the catch point (within the
-// 1.25 yards resolveCatch gives a defender) by the time the ball does: those
-// throws are completed about one time in five and picked about as often,
-// against about half and a few picks when he gets there after the ball.
-// Returns a ceiling on `open`: 0.7 at a dead heat, nothing at 0.44 s early.
-const TOP_DEEP = 12;
-const TOP_LEAD = 3;
-const TOP_REACT = 0.2;
-function overTheTop(state, r) {
-  if (!r.route || r.status !== "route") return Infinity;
+// Run action: how long past the fake the hook men hold their run fits. A
+// play fake convinces a quarters safety past this run read.
+const RUN_ACTION_BITE = 0.45;
+const FAKE_CONVINCES = 0.6;
+
+// The contest at the catch point for a throw to `r` now: where the ball would
+// come down (leadPoint) and when, and how early the first defender in
+// coverage, from any side, could be on it (CONTEST_REACH), after his reaction
+// to the ball, as he's moving, and at his acceleration. `late` is his
+// arrival less the ball's: below zero he's there first.
+//
+// The picture of who is open (readSnapshot) is this one rule for every
+// throw: 0.7 at a dead heat, OPEN_PER_S more for each second he's late.
+// Measured on about 14,000 throws, every family (deep, crossers, slants,
+// outs, flats) completes about alike at the same margin, rising as it grows:
+// under -0.25 s one in three or fewer, -0.25 to 0 about half, 0 to 0.25 two
+// in three, past that four in five.
+const OPEN_AT_HEAT = 0.7;
+const OPEN_PER_S = 1.6;
+// Seconds for a defender to get within CONTEST_REACH of P once he reacts: he
+// carries on as he's going through his reaction, stops if he's going away,
+// then accelerates to top speed.
+// Close enough to break up or take the catch, not just to be near it
+// (resolveCatch: at 1.25 yards he barely dents it).
+const CONTEST_REACH = 0.6;
+function reachTime(d, P, react) {
+  const dx = P.x - d.x;
+  const dy = P.y - d.y;
+  const dist = Math.hypot(dx, dy) || 1e-6;
+  const v0 = (d.vx * dx + d.vy * dy) / dist;
+  let D = Math.max(0, dist - CONTEST_REACH - v0 * react);
+  let t = 0;
+  let v = v0;
+  if (v < 0) {
+    t += -v / d.attrs.decel;
+    D += (v * v) / (2 * d.attrs.decel);
+    v = 0;
+  }
+  const vmax = d.attrs.speed;
+  const a = d.attrs.accel;
+  const dAcc = (vmax * vmax - v * v) / (2 * a);
+  if (D <= dAcc) return t + (Math.sqrt(v * v + 2 * a * D) - v) / a;
+  return t + (vmax - v) / a + (D - dAcc) / vmax;
+}
+
+export function catchContest(state, r) {
+  if (r.status === "blocking") return null;
   const type = autoThrowType(state, r);
   const C = leadPoint(state, r, type);
-  const down = C.y - r.y;
-  if (C.y - state.los < TOP_DEEP || down < TOP_LEAD || down < 0.7 * Math.abs(C.x - r.x)) return Infinity;
   const qb = state.qb;
   const dist = Math.hypot(C.x - qb.x, C.y - qb.y);
   const T = dist / throwSpeed(type, dist, state.knobs.arm);
   let late = Infinity;
+  let by = null;
   for (const d of state.defense) {
-    if ((d.rush && d.rush.phase !== "dropped") || d.y < r.y) continue;
-    late = Math.min(late, TOP_REACT + Math.max(0, Math.hypot(d.x - C.x, d.y - C.y) - 1.25) / d.attrs.speed - T);
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const react = d.ai.ballReact + (d.faceTarget ? 0 : 0.18);
+    const tD = react + reachTime(d, C, react);
+    if (tD - T < late) {
+      late = tD - T;
+      by = d.id;
+    }
   }
-  return 0.7 + 1.6 * late;
+  return { late, by, T, C };
 }
 
 export function readSnapshot(state) {
@@ -1499,24 +1564,11 @@ export function readSnapshot(state) {
         near = d;
       }
     }
-    // A defender sitting in the throwing lane closes the window too.
-    let lane = Infinity;
-    for (const d of state.defense) {
-      if (d.rush) continue;
-      const ax = r.x - qb.x;
-      const ay = r.y - qb.y;
-      const l2 = ax * ax + ay * ay || 1;
-      const tt = clamp(((d.x - qb.x) * ax + (d.y - qb.y) * ay) / l2, 0.1, 0.92);
-      const cx = qb.x + ax * tt;
-      const cy = qb.y + ay * tt;
-      lane = Math.min(lane, Math.hypot(d.x - cx, d.y - cy));
-    }
     const depth = r.y - state.los;
-    // A man out of bounds can't make a catch: never open. `room` is the
-    // picture before the man over the top.
-    const room = outOfBounds(r) ? 0 : clamp(Math.min(dd / 3.2, lane / 2.4 + 0.25), 0, 1.4);
-    const open = Math.min(room, clamp(overTheTop(state, r), 0, 1.4));
-    out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, lane, depth, open, room, near: near ? near.id : null });
+    // A man out of bounds can't make a catch: never open.
+    const c = outOfBounds(r) ? null : catchContest(state, r);
+    const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late, 0, 1.4) : 0;
+    out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open, near: near ? near.id : null, contest: c ? c.by : null });
   }
   return out;
 }
@@ -2282,7 +2334,7 @@ function defenderStep(state, d, dt) {
   }
   if (rallyToBubble(state, d, dt)) return;
   // Play-action: linebackers step up on the fake before they drop.
-  if (d.ai.paBite && state.t < state.drop.fake + 0.15) {
+  if (d.ai.paBite && state.t < state.drop.fake + d.ai.biteHold) {
     steer(d, d.x, d.ai.biteY, dt, { speedFrac: 0.5 * d.ai.paBite });
     d.faceTarget = { x: state.qb.x, y: state.qb.y };
     return;

@@ -157,7 +157,14 @@ export function gradeSnap(state) {
   } else if (ti && oracleRead) {
     const w = state.knobs.rhythmWidth;
     const d = (ti.commandT ?? ti.t) - oracleRead.idealT;
-    if (d >= -0.4 && d <= w) {
+    const o = oracleRead.other;
+    const dOther = o ? (ti.commandT ?? ti.t) - o.t : Infinity;
+    if (!(d >= -0.4 && d <= w) && dOther >= -0.4 && dOther <= w) {
+      // The answer's other beat (rhythm or one hitch later): a beat, graded
+      // as the throw it was (throwGrade).
+      checks.timing = "on";
+      checks.otherBeat = o.t < oracleRead.idealT ? "early" : "late";
+    } else if (d >= -0.4 && d <= w) {
       checks.timing = "on";
       if (d < -0.12) notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
     } else if (d < -0.4) {
@@ -312,6 +319,22 @@ function playGrade(state, checks, ctx) {
   }
 }
 
+// The answer thrown on its other beat (the key keeps the better of its
+// rhythm beat and one hitch later): as good as the answer if that beat was
+// sound (SOUND_SHARE of its value, picked under SOUND_INT), else -0.5, and the
+// card says which way he missed and who was there.
+const SOUND_SHARE = 0.62;
+const SOUND_INT = 0.3;
+const ROLE_WORDS = { MIKE: "the Mike", WILL: "the Will", SAM: "the Sam", NB: "the nickel", DIME: "the dime", LCB: "the corner", RCB: "the corner", FS: "the safety", SS: "the safety" };
+function otherBeat(state, rd, top, way) {
+  const o = rd.other;
+  if (o.value >= SOUND_SHARE * rd.value && o.int < SOUND_INT) return [top.value, `${way === "early" ? "A beat early" : "A hitch late"}, and it was there too. ${top.why}`];
+  const snap = state.throwInfo && state.throwInfo.readSnapshot ? state.throwInfo.readSnapshot.find((x) => x.id === rd.id) : null;
+  const d = snap && snap.contest ? state.defense.find((x) => x.id === snap.contest) : null;
+  const who = d ? ROLE_WORDS[d.role] || "the defender" : "the coverage";
+  return [-0.5, way === "early" ? `Early: he hadn't cleared ${who}. Wait the hitch.` : `Late: by then ${who} had got to him. Throw it on the beat.`];
+}
+
 function throwGrade(state, checks, ctx, out, lift) {
   const rd = ctx.oracleRead;
   if (!rd || ctx.offSchedule) return unkeyedThrow(state, checks, ctx, out, lift);
@@ -325,7 +348,8 @@ function throwGrade(state, checks, ctx, out, lift) {
   const top = isAnswer ? thrownWorth(state, rd) : readWorth(state, answer);
   let g;
   let why;
-  if (isAnswer) [g, why] = [top.value, top.why];
+  if (isAnswer && checks.otherBeat) [g, why] = otherBeat(state, rd, top, checks.otherBeat);
+  else if (isAnswer) [g, why] = [top.value, top.why];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.grade === "C") [g, why] = [-0.5, `${state.byId[answer.id].label} was the better read.`];

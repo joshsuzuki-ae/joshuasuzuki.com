@@ -647,6 +647,8 @@ export const CONCEPTS = {
     hot: "f1",
     beats: "Safeties who trigger on the run",
     trick: true,
+    // A handoff and a pitch back: run action, not just a fake (engine.js).
+    runAction: true,
   },
 };
 
