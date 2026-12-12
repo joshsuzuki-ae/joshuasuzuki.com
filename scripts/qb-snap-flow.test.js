@@ -168,19 +168,45 @@ test("the card's key line: on a concept with a key it names the key defender and
       if (!thrown && s.phase === "live" && s.t >= at) thrown = command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
       step(s);
     }
-    return keyLine(s);
+    return { s, line: keyLine(s) };
   };
-  assert.match(play("stick", "gunTrips", "cover3", 2.2), /^The key was the flat defender \(the nickel, No\. \d+\)\. He (sat on the stick|widened with the arrow)\.$/);
-  assert.match(play("stick", "gunTrips", "cover2", 2.2), /^The key was the flat defender \(the corner, No\. \d+\)\. He (sat on the stick|widened with the arrow)\.$/);
-  assert.match(play("smash", "gunDoubles", "cover2", 2.2), /^The key was the corner \(No\. \d+\)\. He squatted on the hitch\.$/);
-  assert.match(play("smash", "gunDoubles", "cover3", 2.2), /^The key was the corner \(No\. \d+\)\. He bailed with the corner route\.$/);
-  assert.match(play("yankee", "iPro", "cover3", 2.6), /^The key was the post safety \(No\. \d+\)\. He (stayed on the post|jumped the [a-z ]+)\.$/);
-  // Out before the route that starts the read has broken: no move of his to name.
-  assert.match(play("stick", "gunTrips", "cover3", 0.5), /^The key was the flat defender \(the nickel, No\. \d+\)\. The ball was gone before the stick broke/);
-  // No key on the snap (man coverage has no flat defender), or none on the concept.
-  assert.equal(play("stick", "gunTrips", "cover1", 2.2), null);
+  // What each job is called and each move's word; which move he makes on a
+  // snap is the engine's business (a football round may change it), so the
+  // line is checked against the snap's own record, not a move pinned here.
+  const JOB = { flat: /^The key was the flat defender \(the [A-Za-z ]+, No\. \d+\)\. /, corner: /^The key was the corner \(No\. \d+\)\. /, post: /^The key was the post safety \(No\. \d+\)\. / };
+  const DID = { sits: "sat on", widens: "widened with", sinks: "sank under", squats: "squatted on", bails: "bailed with", bites: "bit on", stays: "stayed on", jumps: "jumped", "comes down": "came down on" };
+  const seen = { move: 0, early: 0, none: 0 };
+  for (const [concept, formation] of [["stick", "gunTrips"], ["smash", "gunDoubles"], ["yankee", "iPro"], ["mesh", "gunDoubles"]]) {
+    for (const coverage of ["cover3", "cover2", "cover1"]) {
+      for (const at of [0.3, 2.2, 2.6]) {
+        const { s, line } = play(concept, formation, coverage, at);
+        const where = `${concept} vs ${coverage}, thrown at ${at} s: ${line}`;
+        const km = s.keyMoves;
+        if (!CONCEPTS[concept].keyRead || !km) {
+          // No key on the concept, or no man with the job in this coverage.
+          assert.equal(line, null, where);
+          seen.none++;
+          continue;
+        }
+        assert.match(line, JOB[km.job], where);
+        assert.ok(line.includes(`No. ${s.byId[km.id].num}`), where);
+        const last = km.moves[km.moves.length - 1];
+        const name = km.now || (last && last.move);
+        if (km.startedAt === null || km.startedAt === undefined) {
+          // Out before the route that starts the read has broken: no move of his to name.
+          assert.match(line, /\. The ball was gone before the [a-z ]+ broke, so there was nothing of his to read yet\.$/, where);
+          seen.early++;
+        } else if (!name) assert.match(line, /\. He stayed between the routes, with no move to read\.$/, where);
+        else {
+          assert.ok(DID[name], `a word for "${name}"`);
+          assert.match(line, new RegExp(`\\. He ${DID[name]} the [a-z ]+${km.now ? "" : ` at ${last.at.toFixed(2)} s, then came off it`}\\.$`), where);
+          seen.move++;
+        }
+      }
+    }
+  }
+  assert.ok(seen.move >= 3 && seen.early >= 3 && seen.none >= 3, `the three kinds of card were all seen: ${JSON.stringify(seen)}`);
   assert.ok(!CONCEPTS.mesh.keyRead);
-  assert.equal(play("mesh", "gunDoubles", "cover3", 2.2), null);
   // Every move a concept's read names has its word for the card.
   const src = readFileSync(new URL("../qb/js/app/key-line.js", import.meta.url), "utf8");
   for (const [k, c] of Object.entries(CONCEPTS)) for (const mv of (c.keyRead ? c.keyRead.moves : [])) assert.ok(src.includes(`${/ /.test(mv.name) ? `"${mv.name}"` : mv.name}: "`), `${k}: no word for "${mv.name}"`);

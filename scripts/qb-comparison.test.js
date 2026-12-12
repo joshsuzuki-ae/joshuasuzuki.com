@@ -214,7 +214,7 @@ test("the answer's read on time is never a risky throw; thrown late into a close
   assert.deepEqual([picked.risk, picked.expect.risk], [0, 0], "even a pick on the right read on time isn't a risk he chose");
   const late = tightAt(2.6);
   assert.deepEqual([late.risk, late.expect.risk, late.right], [1, 0, 0], "the same read thrown after its window is his risk");
-  // Any other man into a tight window still counts, against how covered the other men were.
+  // Any other man who was covered still counts, against how covered the other men were.
   const other = snapState({ analysis: key, throwInfo: throwTo("o_X", { t: 2.15, commandT: 2.1 }) });
   other.throwInfo.readSnapshot.find((x) => x.id === "o_X").open = 0.2;
   const off = observe.observeSnap(other);
@@ -281,7 +281,7 @@ test("risk, hot throws and throwaways are expected by what the snap offered too"
   const offOpen = off(open);
   assert.equal(offOpen.expect.risk, 0, "nobody else was covered");
   assert.ok(Math.abs(off(trapped).expect.risk - 1 / 3) < 0.002, "one of the three other men was the trap");
-  assert.ok(Math.abs(off(open, ["o_X", "o_Y"]).expect.risk - 2 / 3) < 0.002, "two of the three were in tight windows");
+  assert.ok(Math.abs(off(open, ["o_X", "o_Y"]).expect.risk - 2 / 3) < 0.002, "two of the three were covered");
   const picky = answerKey(["o_Z", 1.65], ["o_X", 2.1], ["o_Y", 1.2]);
   picky.reads[1].int = 0.25;
   assert.ok(Math.abs(off(picky).expect.risk - 0.25 / 3) < 0.002, "an open man the answer key saw picked off a quarter of the time");
@@ -326,7 +326,7 @@ test("throwaways, risky throws and interceptions", async () => {
   assert.equal(observe.observeSnap(snapState({ result: { kind: "int", t: 3 } })).risk, 1);
   const tight = snapState();
   tight.throwInfo.readSnapshot.find((x) => x.id === "o_Z").open = 0.2;
-  assert.equal(observe.observeSnap(tight).risk, 1, "a tight window");
+  assert.equal(observe.observeSnap(tight).risk, 1, "a covered man");
   const trap = answerKey(["o_Y", 1.2], ["o_Z", 1.65, 0.9, "T"], ["o_X", 2.1]);
   assert.equal(observe.observeSnap(snapState({ analysis: trap })).risk, 1, "the trap");
   assert.equal(observe.observeSnap(snapState({ analysis: trap, killed: true })).risk, 0, "the answer key only covers the play as called");
@@ -602,10 +602,10 @@ test("a perfect day: five right answers on time land on one of the league's most
     const row = Object.fromEntries(r.traits.map((t) => [t.key, t]));
     // A right answer is not deep or short, quick or slow, a checkdown habit, a risk or a throwaway passed up.
     for (const k of ["depth", "tempo", "checkdown", "risk", "away"]) assert.equal(row[k].you, 0, `${k} at ${shift}`);
-    assert.deepEqual([row.risk.n, row.risk.sum], [5, 0], "none of the five counts as a risky throw, tight window and pick included");
+    assert.deepEqual([row.risk.n, row.risk.sum], [5, 0], "none of the five counts as a risky throw, covered man and pick included");
     assert.deepEqual(day.facts.right, { n: 5, sum: 5 });
     assert.ok(Math.abs(day.facts.off.sum / day.facts.off.n - shift) < 1e-9, "and the time shown is the time measured");
-    assert.ok(!/fast|held|tight|deep|short|checkdown|threw it away/.test(r.why), r.why);
+    assert.ok(!/fast|held|tight|coverage|deep|short|checkdown|threw it away/.test(r.why), r.why);
     // It says what was measured, the read and the timing, and nothing about how the throws came out.
     assert.ok(!/on target|accura|complet|caught|catch/i.test(r.why), r.why);
   }
@@ -1084,7 +1084,7 @@ test("real Dailies: a right answer by the game's own grade is never called a hab
       // Whatever the day, one Daily of mostly right answers names no habit at all,
       // and lands where its right reads put it in the efficiency ranking.
       assert.deepEqual([today.reasons, today.habits], [[], []], where);
-      assert.ok(!/fast|tight windows|held the ball|downfield|kept the ball short/.test(today.why), where);
+      assert.ok(!/fast|into coverage|held the ball|downfield|kept the ball short/.test(today.why), where);
       assert.ok(!/on target|accura|complet|caught/i.test(today.why), where);
       const right = report.todayProfile.facts.right;
       assert.equal(right.n, 5, where);

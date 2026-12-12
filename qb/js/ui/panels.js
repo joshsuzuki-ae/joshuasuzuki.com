@@ -4,7 +4,7 @@ import { CONCEPTS, DROPS, FORMATIONS } from "../sim/offense.js";
 import { FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { downLabel, describeSpot } from "../sim/field.js";
 import { killWord, codeFor } from "../sim/audible-codes.js";
-import { tierOf, playText, TIER_COLOR } from "../sim/grading.js";
+import { tierOf, playText, TIER_COLOR, openWord } from "../sim/grading.js";
 
 const FAMILY_COLORS = ["#2f8f5b", "#4fb37c", "#8fd3a8", "#c9e9d4", "#e4f4ea"];
 
@@ -237,16 +237,17 @@ function everyThrowTable(g, state) {
   );
 }
 
+// How open each man was at the release: the bar is the picture's own scale
+// and the word beside it is that scale's band (grading.js openWord), in the
+// band's color. Not a percent: it isn't a chance of anything.
+const OPEN_COLOR = { open: "#34d27b", even: "#c9d84a", tight: "#ffa53d", covered: "#ff5a4f" };
 function filmRoom(ti) {
   const rows = ti.readSnapshot
     .filter((s) => s.readNum)
     .sort((a, b) => a.readNum - b.readNum)
     .map((s) => {
-      const pct = Math.round(Math.min(1, s.open) * 100);
-      const col = s.open > 0.75 ? "#34d27b" : s.open > 0.45 ? "#ffcf3d" : "#ff5a4f";
-      // The number is the bar's own: how open he was by the contest at the
-      // catch (engine.js readSnapshot), not the yards to the nearest man.
-      return h("div", { class: "film-row" }, h("b", { text: s.label }), h("div", { class: "meter" }, h("i", { style: { width: `${pct}%` }, vars: { "--c": col } })), h("span", { class: "muted", text: `${pct}%${s.id === ti.targetId ? " \u{1F3C8}" : ""}` }));
+      const word = openWord(s.open);
+      return h("div", { class: "film-row" }, h("b", { text: s.label }), h("div", { class: "meter" }, h("i", { style: { width: `${Math.round(Math.min(1, s.open) * 100)}%` }, vars: { "--c": OPEN_COLOR[word] } })), h("span", { class: "muted", text: `${word}${s.id === ti.targetId ? " \u{1F3C8}" : ""}` }));
     });
   return h("div", { class: "film" }, rows);
 }

@@ -1273,7 +1273,7 @@ details.card[open] > summary {
 
 .film-row {
   display: grid;
-  grid-template-columns: 34px 1fr 64px;
+  grid-template-columns: 34px 1fr 84px;
   gap: var(--s2);
   align-items: center;
   font-size: var(--t-sm);

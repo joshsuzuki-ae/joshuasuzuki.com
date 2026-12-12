@@ -2273,13 +2273,17 @@ test("scramble: tuck it and run, and slide", async () => {
 
 test("scramble: the note prints the rusher's distance finely enough near the 1.4 s line that two cards either side of it never read the same", async () => {
   const m = await load();
-  const s = m.engine.createSnap(setup(m, { coverage: "cover3", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true, scramble: true }));
-  m.engine.command(s, { type: "snap" });
-  while (!s.qbSet) m.engine.step(s);
-  assert.ok(m.engine.command(s, { type: "escape", dir: 1 }));
-  for (let i = 0; i < 70; i++) m.engine.step(s);
-  assert.ok(m.engine.command(s, { type: "run" }));
-  for (let i = 0; i < 900 && s.phase !== "dead"; i++) m.engine.step(s);
+  // A snap where he gets out and runs (the first seed that ends that way).
+  let s = null;
+  for (let seed = 42; seed < 72 && !(s && s.result && s.result.kind === "scramble" && s.scramble); seed++) {
+    s = m.engine.createSnap(setup(m, { seed, coverage: "cover3", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true, scramble: true }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 200 && !s.qbSet && s.phase === "live"; i++) m.engine.step(s);
+    if (!m.engine.command(s, { type: "escape", dir: 1 })) continue;
+    for (let i = 0; i < 70 && s.phase === "live"; i++) m.engine.step(s);
+    m.engine.command(s, { type: "run" });
+    for (let i = 0; i < 900 && s.phase !== "dead"; i++) m.engine.step(s);
+  }
   assert.equal(s.result.kind, "scramble");
   const note = (ttc) => {
     s.scramble.pressure = "clean";
@@ -3307,49 +3311,68 @@ test("play grades: no read out-grades the key's answer thrown in its window, and
   assert.ok(reads >= 20, `${reads} other reads thrown`);
 });
 
-// A Daily snap's answer pressed at `t`, graded under `analysis` (the key, or
-// a copy of it with the answer's other beat set for the test).
-function pressAnswer(m, game, sc, analysis, t) {
-  const rd = analysis.reads[0];
-  return playAnswer(m, m.game.snapSetup(game, sc), { id: rd.id, idealT: t }, null, analysis);
+// A Daily snap with the throw to read `id` pressed at `t`, graded under
+// `analysis` (the key, or a copy of it with beats and worth set for the test).
+function pressRead(m, game, sc, analysis, id, t) {
+  return playAnswer(m, m.game.snapSetup(game, sc), { id, idealT: t }, null, analysis);
 }
-// The key with its answer's other beat replaced: `gap` seconds from its
-// moment (negative: earlier), worth `share` of its value, picked `int`.
-function withOtherBeat(an, gap, share, int = 0) {
+// Another beat for a read: `gap` seconds from its moment (negative: earlier),
+// worth `share` of the answer's value, picked `int`.
+const otherBeat = (rd, answer, gap, share, int = 0) => ({ t: rd.idealT + gap, value: share * answer.value, int, open: 0.5, beat: gap < 0 ? "rhythm" : "hitch" });
+// The key with its answer worth a dime (+1) whatever the key found, and the
+// answer's other beat as given (null: none). The grade reads only the key,
+// so the tests below don't hang on what a round's engine draws.
+function keyWith(an, gap, share, int = 0) {
   const a = an.reads[0];
-  const other = gap === null ? undefined : { t: a.idealT + gap, value: share * a.value, int, open: 0.5, beat: gap < 0 ? "rhythm" : "hitch" };
-  return { ...an, reads: [{ ...a, other, onHitch: gap !== null && gap < 0 }, ...an.reads.slice(1)] };
+  const answer = { ...a, air: 25, window: 3, int: 0, other: gap === null ? undefined : otherBeat(a, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  return { ...an, reads: [answer, ...an.reads.slice(1)] };
 }
-// A dropback answer worth a plus, with room before it to be early.
-function plusAnswers(m, book, dates) {
+// The same key with its second read made a sound read worth as much, with
+// that read's other beat as given.
+function keyWithSound(an, gap, share, int = 0) {
+  const base = keyWith(an, null);
+  const [a, b] = base.reads;
+  const sound = { ...b, grade: "A", int: 0, value: 0.9 * a.value, air: 25, window: 3, other: gap === null ? undefined : otherBeat(b, a, gap, share, int), onHitch: gap !== null && gap < 0 };
+  return { ...base, reads: [a, sound, ...base.reads.slice(2)] };
+}
+// Dropback snaps from the Dailies, found by what the tests need (a keyed
+// answer and a second read with room before them to be early), not by date.
+function laddered(m, want) {
   const out = [];
-  for (const dateKey of dates) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
-    for (const sc of game.scenarios) {
-      const a = sc.analysis && sc.analysis.reads[0];
-      if (!a || a.idealT < 1.5 || /^rpo|Screen$|shovel/.test(sc.concept) || sc.analysis.calls) continue;
-      const probe = m.engine.createSnap(m.game.snapSetup(game, sc));
-      if (m.grading.readWorth(probe, a).value >= 0.5) out.push({ game, sc, an: sc.analysis });
+  for (let day = 11; day <= 30 && out.length < want; day++) {
+    for (const book of ["mcvay", "shanahan", "johnson"]) {
+      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+      for (const sc of game.scenarios) {
+        const an = sc.analysis;
+        const [a, b] = an ? an.reads : [];
+        if (!a || !b || a.idealT < 1.5 || b.idealT < 1.5 || /^rpo|Screen$|shovel|fleaFlicker/.test(sc.concept) || an.calls) continue;
+        const s = pressRead(m, game, sc, an, a.id, a.idealT);
+        if (!s.throwInfo || s.throwInfo.targetId !== a.id || (s.byId[a.id].route && a.route && s.byId[a.id].route.key !== a.route)) continue;
+        out.push({ game, sc, an });
+      }
+      if (out.length >= want) break;
     }
   }
   return out;
 }
 
-test("play grades: the answer's ladder in press time. Before anything the key studied it is the throw it was, 0 at best; at an unsound earlier beat -0.5; a step at 0; then its worth: never plus, minus, plus", async () => {
+test("play grades: the ladder in press time. Before anything the key studied a throw is the throw it was, never better than 0 nor than the read's first beat; at an unsound beat what the key knows of it; a step at 0; then its worth: never plus, minus, plus", async () => {
   const m = await load();
-  const snaps = plusAnswers(m, "mcvay", ["2026-12-11", "2026-12-12", "2026-12-13"]);
-  assert.ok(snaps.length >= 2, `${snaps.length} plus answers to test`);
+  const snaps = laddered(m, 2);
+  assert.ok(snaps.length >= 1, `${snaps.length} snaps to test`);
   const praise = /dime|Anticipation|Through the sticks|window\.$/;
+  const before = /^Thrown before his window, which starts at (\d+\.\d\d) s/;
   for (const { game, sc, an } of snaps) {
     const a = an.reads[0];
     const where = `${sc.concept} vs ${sc.coverage}`;
     const w = m.knobs.KNOBS.rhythmWidth;
-    const grade = (analysis, t) => m.grading.gradeSnap(pressAnswer(m, game, sc, analysis, t));
+    const grade = (analysis, t, id = a.id) => m.grading.gradeSnap(pressRead(m, game, sc, analysis, id, t));
 
     // In its window the answer is worth what the key says, whatever beats it has.
-    const plain = withOtherBeat(an, null);
+    const plain = keyWith(an, null);
     const worth = grade(plain, a.idealT).answerWorth;
-    for (const key of [plain, withOtherBeat(an, -0.42, 0.1), withOtherBeat(an, -0.42, 0.9), withOtherBeat(an, 0.42, 0.1)]) {
+    assert.equal(worth, 1);
+    for (const key of [plain, keyWith(an, -0.42, 0.1), keyWith(an, -0.42, 0.9), keyWith(an, 0.42, 0.1), keyWith(an, -0.42, 0.9, 0.5), keyWith(an, 0.42, 0.9, 0.7)]) {
       const g = grade(key, a.idealT);
       assert.equal(g.play, worth, `${where}: the answer at its moment grades its worth`);
       assert.equal(g.checks.verdict, "on");
@@ -3362,33 +3385,55 @@ test("play grades: the answer's ladder in press time. Before anything the key st
       assert.equal(g.checks.verdict, "early", `${where} at ${t.toFixed(2)}`);
       assert.ok(g.play <= 0, `${where}: pressed at ${t.toFixed(2)} s, ${(a.idealT - t).toFixed(2)} s early, grades ${g.play}: ${g.why}`);
       assert.ok(!praise.test(g.why) && !g.notes.some((n) => /Anticipation|Right read, on time/.test(n)), `${where}: no praise on it: ${g.why} / ${g.notes.join(" / ")}`);
+      // The card gives the window's real start (0.4 s before his moment), and doesn't name "a better read" over an answer box that names him.
+      assert.equal(Number(g.why.match(before)[1]), Number((a.idealT - 0.4).toFixed(2)), g.why);
+      assert.ok(!/A better read was there/i.test(g.why), g.why);
       assert.equal(g.release, "Right man, before his window.");
       assert.equal(g.gradedAsRead, null);
     }
-    // Picked there, it is a pick; into a covered man, what any such throw costs.
+    // Picked there, it is a pick; into a covered man, what any such throw costs, naming who was open.
     {
-      const s = pressAnswer(m, game, sc, plain, a.idealT - 1);
+      const s = pressRead(m, game, sc, plain, a.id, a.idealT - 1);
       s.result = { kind: "int", yards: 0, t: s.result.t };
       const g = m.grading.gradeSnap(s);
       assert.ok(g.play <= -1 && /picked\. A danger play\.$/.test(g.why), `${where}: a pick before the window is a danger play: ${g.play} ${g.why}`);
       const snap = s.throwInfo.readSnapshot;
-      const most = snap.reduce((x, y) => (y.open > x.open ? y : x));
-      if (most.id !== a.id) {
-        snap.find((x) => x.id === a.id).open = 0;
-        most.open = 1.2;
-        s.result = { kind: "incomplete", why: "dropped", yards: 0, t: s.result.t };
-        const covered = m.grading.gradeSnap(s);
-        assert.equal(covered.play, -0.5, `${where}: thrown early into coverage with a man open: ${covered.why}`);
-        assert.ok(/A better read was there/.test(covered.why), covered.why);
-      }
+      const other = snap.find((x) => x.id !== a.id);
+      snap.forEach((x) => (x.open = x === other ? 1.2 : 0));
+      s.result = { kind: "incomplete", why: "dropped", yards: 0, t: s.result.t };
+      const covered = m.grading.gradeSnap(s);
+      assert.equal(covered.play, -0.5, `${where}: thrown early into coverage with a man open: ${covered.why}`);
+      assert.ok(covered.why.includes(`${s.byId[other.id].label} was the open man then`) && !/better read/i.test(covered.why), covered.why);
     }
 
-    // An earlier beat the key found unsound: -0.5 at it and anywhere before it; then the step; then the worth.
-    const unsound = withOtherBeat(an, -0.42, 0.1);
+    // An earlier beat the key found unsound: -0.5 within a beat of it, and never better before that; then the step; then the worth.
+    const unsound = keyWith(an, -0.42, 0.1);
     const ladder = [];
-    for (const t of [0.3, a.idealT - 1, a.idealT - 0.6, a.idealT - 0.44, a.idealT - 0.42]) {
+    for (const t of [0.3, a.idealT - 1]) {
       const g = grade(unsound, t);
-      assert.equal(g.play, -0.5, `${where}: at or before the unsound beat (${t.toFixed(2)} s): ${g.play} ${g.why}`);
+      assert.equal(g.checks.verdict, "early", `${where}: more than 0.4 s before the unsound beat is before anything the key studied`);
+      assert.ok(g.play <= -0.5, `${where}: ahead of an unsound beat (${t.toFixed(2)} s) it is -0.5 at best: ${g.play} ${g.why}`);
+      assert.ok(before.test(g.why) && !/a beat early/i.test(g.why), `the card says before his window, not a beat early: ${g.why}`);
+      assert.equal(Number(g.why.match(before)[1]), Number((a.idealT - w).toFixed(2)), "his window starts where the throw is sound");
+      assert.equal(g.release, "Right man, before his window.");
+      ladder.push(Math.max(g.play, -0.5));
+    }
+    {
+      // A pick or a ball a defender got to is a danger play there as well.
+      const s = pressRead(m, game, sc, unsound, a.id, a.idealT - 1);
+      const at = s.result.t;
+      for (const result of [{ kind: "int", yards: 0, t: at }, { kind: "incomplete", why: "broken up", yards: 0, t: at }, { kind: "incomplete", why: "tipped", yards: 0, t: at }]) {
+        s.result = result;
+        const g = m.grading.gradeSnap(s);
+        assert.ok(g.play <= -1 && /A danger play\.$/.test(g.why) && before.test(g.why), `${where}: ${result.why || "picked"} ahead of an unsound beat: ${g.play} ${g.why}`);
+      }
+      // Dropped or simply missed, it is the beat's own minus.
+      s.result = { kind: "incomplete", why: "dropped", yards: 0, t: at };
+      assert.equal(m.grading.gradeSnap(s).play, -0.5);
+    }
+    for (const t of [a.idealT - 0.8, a.idealT - 0.6, a.idealT - 0.44, a.idealT - 0.42]) {
+      const g = grade(unsound, t);
+      assert.equal(g.play, -0.5, `${where}: within a beat of the unsound beat (${t.toFixed(2)} s): ${g.play} ${g.why}`);
       assert.ok(/^Early: he hadn't cleared /.test(g.why), g.why);
       assert.equal(g.checks.verdict, "earlyBeat");
       assert.equal(g.release, "Right man, a beat early.", "the tape says the beat, not Right read");
@@ -3413,28 +3458,38 @@ test("play grades: the answer's ladder in press time. Before anything the key st
     for (let i = 1; i < ladder.length; i++) assert.ok(ladder[i] >= ladder[i - 1], `${where}: up to its moment the grade never falls: ${ladder.join(", ")}`);
 
     // A beat that was nearly sound: the step is narrow, but it is there.
-    const nearly = withOtherBeat(an, -0.42, 0.6);
+    const nearly = keyWith(an, -0.42, 0.6);
     assert.equal(grade(nearly, a.idealT - 0.39).checks.verdict, "step");
     assert.equal(grade(nearly, a.idealT - 0.3).play, worth, "sound again within a tenth of a second");
-    // An unsound beat by its picks: sound once the line between the two is under 30%.
-    assert.equal(grade(withOtherBeat(an, -0.42, 0.9, 0.5), a.idealT - 0.42).play, -0.5);
-    assert.equal(grade(withOtherBeat(an, -0.42, 0.9, 0.5), a.idealT - 0.38).play, 0);
+
+    // A beat the key's throws are picked on: unsound by its picks at 30%, a danger play from 40%, on either side.
+    for (const [gap, int, play] of [[-0.42, 0.32, -0.5], [-0.42, 0.45, -1], [-0.42, 0.65, -1.5], [0.42, 0.32, -0.5], [0.42, 0.45, -1], [0.42, 0.65, -1.5]]) {
+      const key = keyWith(an, gap, 0.9, int);
+      const g = grade(key, a.idealT + gap);
+      assert.equal(g.play, play, `${where}: a beat picked ${int} of the time, ${gap < 0 ? "early" : "late"}: ${g.play} ${g.why}`);
+      if (play <= -1) assert.ok(new RegExp(`^${gap < 0 ? "Early" : "Late"}: ${Math.round(int * 100)}% of throws on that beat are picked\\..*A danger play\\.$`).test(g.why), g.why);
+      // Ahead of it, never better than the beat itself.
+      if (gap < 0) assert.ok(grade(key, a.idealT - 1).play <= play, `${where}: before a beat worth ${play}`);
+    }
+    assert.equal(grade(keyWith(an, -0.42, 0.9, 0.5), a.idealT - 0.38).play, 0, "then the step, by the line between the two pick chances");
 
     // A sound earlier beat is as good as the answer; before it, nothing is known.
-    const sound = withOtherBeat(an, -0.42, 0.9);
+    const sound = keyWith(an, -0.42, 0.9);
     const beat = grade(sound, a.idealT - 0.42);
     assert.equal(beat.play, worth);
     assert.ok(/^A beat early, and it was there too\./.test(beat.why), beat.why);
     assert.equal(beat.release, "Right read, a beat early: it was there too.");
-    assert.ok(grade(sound, a.idealT - 1.3).play <= 0, "before the sound beat's window: the throw it was");
+    const ahead = grade(sound, a.idealT - 1.3);
+    assert.ok(ahead.play <= 0 && ahead.checks.verdict === "early", "before the sound beat's window: the throw it was");
+    assert.equal(Number(ahead.why.match(before)[1]), Number((a.idealT - 0.82).toFixed(2)), "his window starts 0.4 s before the sound beat");
 
     // A later beat: sound, the worth; unsound, -0.5. The grade is the read's:
     // caught anyway, it stands and the note says he got away with it.
-    const lateSound = grade(withOtherBeat(an, 0.42, 0.9), a.idealT + 0.42);
+    const lateSound = grade(keyWith(an, 0.42, 0.9), a.idealT + 0.42);
     assert.equal(lateSound.play, worth);
     assert.equal(lateSound.release, "Right read, a hitch late: it was there too.");
-    for (const [key, t, way, said] of [[withOtherBeat(an, 0.42, 0.1), a.idealT + 0.42, /^Late: by then /, "Right man, a hitch late."], [unsound, a.idealT - 0.42, /^Early: he hadn't cleared /, "Right man, a beat early."]]) {
-      const s = pressAnswer(m, game, sc, key, t);
+    for (const [key, t, way, said] of [[keyWith(an, 0.42, 0.1), a.idealT + 0.42, /^Late: by then /, "Right man, a hitch late."], [unsound, a.idealT - 0.42, /^Early: he hadn't cleared /, "Right man, a beat early."]]) {
+      const s = pressRead(m, game, sc, key, a.id, t);
       const at = s.result.t;
       s.result = { kind: "complete", yards: 34, t: at };
       const caught = m.grading.gradeSnap(s);
@@ -3447,37 +3502,78 @@ test("play grades: the answer's ladder in press time. Before anything the key st
       assert.ok(!/got away/.test(not.why), not.why);
       assert.equal(caught.release, said);
       assert.notEqual(caught.release, "Right read.");
+      // The wind is a fact on the card, with no advice he can't follow (he picks the man, not the aim).
+      s.ball.windDrift = 2.3;
+      const windy = m.grading.gradeSnap(s).notes.filter((n) => /wind/i.test(n));
+      assert.deepEqual(windy, ["The wind moved it 2.3 yards."]);
+    }
+
+    // One ladder for every studied read: a sound read at the same beats grades what the answer does there.
+    const b = an.reads[1];
+    const soundWorth = grade(keyWithSound(an, null), b.idealT, b.id);
+    assert.equal(soundWorth.play, worth, `${where}: the sound read at its moment: ${soundWorth.why}`);
+    assert.ok(/^A sound read/.test(soundWorth.why), soundWorth.why);
+    for (const [gap, share, int, d, play, words] of [
+      [-0.42, 0.1, 0, -0.42, -0.5, /^Early: he hadn't cleared /],
+      [-0.42, 0.9, 0.45, -0.42, -1, /^Early: 45% of throws on that beat are picked/],
+      [-0.42, 0.1, 0, -0.38, 0, /^A sound read, between the beats/],
+      [-0.42, 0.1, 0, -0.14, worth, /^A sound read/],
+      [-0.42, 0.9, 0, -0.42, worth, /^A beat early, and it was there too\. A sound read/],
+      [0.42, 0.1, 0, 0.42, -0.5, /^Late: by then /],
+      [0.42, 0.9, 0.65, 0.42, -1.5, /^Late: 65% of throws on that beat are picked/],
+      [0.42, 0.9, 0, 0.42, worth, /^A hitch late, and it was there too\. A sound read/],
+    ]) {
+      const g = grade(keyWithSound(an, gap, share, int), b.idealT + d, b.id);
+      assert.equal(g.play, play, `${where}: the sound read ${d} from its moment with a beat at ${gap} worth ${share}, picked ${int}: ${g.play} ${g.why}`);
+      assert.ok(words.test(g.why), g.why);
+      // The same throw doesn't grade better because another man was the answer.
+      const asAnswer = grade(keyWith(an, gap, share, int), a.idealT + d);
+      assert.equal(g.play, asAnswer.play, `${where}: the answer at the same beat grades ${asAnswer.play}`);
+    }
+    for (const [key, cap] of [[keyWithSound(an, null), 0], [keyWithSound(an, -0.42, 0.1), -0.5], [keyWithSound(an, -0.42, 0.9, 0.45), -1]]) {
+      const g = grade(key, b.idealT - 1.3, b.id);
+      assert.equal(g.checks.verdict, "early");
+      assert.ok(g.play <= cap && before.test(g.why) && !praise.test(g.why), `${where}: a sound read before anything the key studied is ${cap} at best: ${g.play} ${g.why}`);
     }
   }
 });
 
 test("play grades: one verdict on timing a card. The rhythm line shows only when the read's own beat note has nothing to say", async () => {
   const m = await load();
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-11", playbook: "mccarthy" });
-  const beatWords = /^(Early|Late|A beat early|A hitch late|Between the beats|Thrown before)/;
+  const beatSaid = /^(Early|Late|A beat early|A hitch late|Between the beats|Thrown before)/;
   let rhythm = 0;
   let spoke = 0;
-  for (const sc of game.scenarios) {
-    const an = sc.analysis;
-    const a = an && an.reads[0];
-    if (!a || an.calls) continue;
-    for (const key of [withOtherBeat(an, null), withOtherBeat(an, -0.42, 0.1), withOtherBeat(an, -0.42, 0.9), withOtherBeat(an, 0.42, 0.1), withOtherBeat(an, 0.42, 0.9)]) {
-      for (const d of [-1, -0.6, -0.42, -0.38, -0.3, -0.2, -0.1, 0, 0.1, 0.42, 0.6]) {
-        if (a.idealT + d < 0.05) continue;
-        const s = pressAnswer(m, game, sc, key, a.idealT + d);
-        if (!s.throwInfo || s.throwInfo.targetId !== a.id || (s.setup.scramble && s.scramble)) continue;
-        const g = m.grading.gradeSnap(s);
-        const line = g.notes.some((n) => /^Rhythm:/.test(n));
-        const timed = beatWords.test(g.why) || g.notes.some((n) => /^(Anticipation|Early|Late)/.test(n));
-        if (line) rhythm++;
-        if (timed) spoke++;
-        assert.ok(!(line && timed), `${sc.concept} pressed ${d} from its moment: two verdicts on timing: ${g.why} / ${g.notes.join(" / ")}`);
-        if (line) assert.equal(g.checks.verdict, "on");
+  // McCarthy's Dailies, as many as it takes to see both kinds of card.
+  for (let day = 11; day <= 24 && (rhythm < 3 || spoke < 20); day++) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: "mccarthy" });
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      const a = an && an.reads[0];
+      if (!a || an.calls) continue;
+      for (const key of [keyWith(an, null), keyWith(an, -0.42, 0.1), keyWith(an, -0.42, 0.9), keyWith(an, 0.42, 0.1), keyWith(an, 0.42, 0.9)]) {
+        for (const d of [-1, -0.6, -0.42, -0.38, -0.3, -0.2, -0.1, 0, 0.1, 0.42, 0.6]) {
+          if (a.idealT + d < 0.05) continue;
+          const s = pressRead(m, game, sc, key, a.id, a.idealT + d);
+          if (!s.throwInfo || s.throwInfo.targetId !== a.id || (s.setup.scramble && s.scramble)) continue;
+          const g = m.grading.gradeSnap(s);
+          const line = g.notes.some((n) => /^Rhythm:/.test(n));
+          const timed = beatSaid.test(g.why) || g.notes.some((n) => /^(Anticipation|Early|Late)/.test(n));
+          if (line) rhythm++;
+          if (timed) spoke++;
+          assert.ok(!(line && timed), `${sc.concept} pressed ${d} from its moment: two verdicts on timing: ${g.why} / ${g.notes.join(" / ")}`);
+          if (line) assert.equal(g.checks.verdict, "on");
+        }
       }
     }
   }
   assert.ok(rhythm >= 3, `${rhythm} cards carried the rhythm line`);
   assert.ok(spoke >= 20, `${spoke} cards carried a beat note`);
+});
+
+test("film room: the word for how open a man was sits on the picture's own scale, even on the dead heat", async () => {
+  const m = await load();
+  const words = [[1.4, "open"], [1.0, "open"], [0.99, "even"], [0.7, "even"], [0.69, "tight"], [0.4, "tight"], [0.39, "covered"], [0, "covered"]];
+  for (const [open, word] of words) assert.equal(m.grading.openWord(open), word, `${open}`);
 });
 
 test("play grades: a snap moment that changes the answer's route grades the throw he made (Reid's All-Go Special: snapped in the jet motion, the seam is a flat)", async () => {

@@ -94,7 +94,7 @@ export const TRAITS = [
     spread: 0.08,
     prior: 5,
     weight: 1,
-    more: "tested tight windows",
+    more: "threw into coverage",
     less: "kept the ball out of harm's way",
   },
   {

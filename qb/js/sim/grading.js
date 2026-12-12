@@ -156,16 +156,14 @@ export function gradeSnap(state) {
     notes.push(scrambleNote(state));
   } else if (ti && oracleRead) {
     // Where the press falls on the read's ladder (beatVerdict).
-    const v = beatVerdict(state, oracleRead, ti.commandT ?? ti.t);
+    const v = beatVerdict(state, oracleRead, ti.commandT ?? ti.t, SOUND_SHARE * an.reads[0].value);
     checks.verdict = v.verdict;
     checks.timing = v.timing;
     if (v.verdict === "late") {
       checks.lateBy = v.lateBy;
       notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
     } else if (v.verdict === "anticipation") notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
-    else if (v.verdict === "early" && !creditedRead(oracleRead)) notes.push(`Early: the window opened at ${oracleRead.idealT.toFixed(2)} s.`);
-    if (v.verdict === "earlyBeat" || v.verdict === "earlyBeatSound") checks.otherBeat = "early";
-    if (v.verdict === "lateBeat" || v.verdict === "lateBeatSound") checks.otherBeat = "late";
+    else if (v.verdict === "early" && !creditedRead(oracleRead)) notes.push(`Early: his moment was ${oracleRead.idealT.toFixed(2)} s.`);
   } else if (ti) {
     const w = state.knobs.rhythmWidth;
     const d = ti.beatDelta;
@@ -216,7 +214,8 @@ export function gradeSnap(state) {
     }
   }
 
-  if (state.ball && state.ball.windDrift > 1.5) notes.push(`The wind moved it ${state.ball.windDrift.toFixed(1)} yards. Aim into it, and use a lower ball.`);
+  // (He picks the man, not the aim point or the ball: no advice he can't follow.)
+  if (state.ball && state.ball.windDrift > 1.5) notes.push(`The wind moved it ${state.ball.windDrift.toFixed(1)} yards.`);
 
   // Accuracy: a miss is his only when his own error (pressure he could have
   // fixed, feet, eyes) moved it. Keyed throws ignore it (throwGrade).
@@ -247,65 +246,79 @@ export function gradeSnap(state) {
   return done(null, { kind: "throw", onTime, optionRead, offSchedule });
 }
 
-// A keyed read's worth is earned in its window (0.4 s before the key's
-// moment to the end of the rhythm window after it), or at its other beat
-// when that beat is sound. Where a press falls, earliest to latest:
-//   "early"           before anything the key studied: graded as the throw
-//                     it was (earlyThrow), 0 at best
-//   "earlyBeat"       at or before an earlier beat the key found unsound: -0.5
+// A keyed read's worth is earned in its window (LEAD before the key's moment
+// to the end of the rhythm window after it), or at its other beat when that
+// beat is sound. At a beat the key studied the grade is what the key knows
+// about that beat, for the answer and a sound read alike. Where a press
+// falls, earliest to latest:
+//   "early"           more than LEAD before the read's earliest studied
+//                     beat: graded as the throw it was (earlyThrow), never
+//                     better than 0 nor than that beat's own grade
+//   "earlyBeat"       at an earlier beat the key found unsound (beatMinus)
 //   "earlyBeatSound"  at an earlier beat that was sound: the read's worth
 //   "step"            between an unsound earlier beat and the point where the
 //                     throw is sound (soundLead): 0, no praise and no blame
 //   "anticipation"    the lead of the window, sound: the read's worth
 //   "on"              on the beat
-//   "lateBeat"        at a later beat the key found unsound: -0.5
+//   "lateBeat"        at a later beat the key found unsound (beatMinus)
 //   "lateBeatSound"   at a later beat that was sound: the read's worth
 //   "late"            past the window (lateBy past its end)
-// `timing` is the plain word for it (on, early, late).
+// `timing` is the plain word for it (on, early, late). `need` is the value a
+// beat has to reach to be sound: SOUND_SHARE of the answer's.
 const LEAD = 0.4;
 const ANTICIPATION = 0.12;
-function beatVerdict(state, rd, t) {
+function beatVerdict(state, rd, t, need) {
   const w = state.knobs.rhythmWidth;
   const d = t - rd.idealT;
   const o = rd.other || null;
-  const sound = !!o && soundBeat(rd);
+  const sound = !!o && soundBeat(rd, need);
   if (d > w) {
     if (o && o.t > rd.idealT && t - o.t <= w) return { verdict: sound ? "lateBeatSound" : "lateBeat", timing: sound ? "on" : "late", lateBy: 0 };
     return { verdict: "late", timing: "late", lateBy: d - w };
   }
   if (d >= -LEAD) {
-    if (o && o.t < rd.idealT && !sound && d < soundLead(rd, w)) return { verdict: "step", timing: "early" };
+    if (o && o.t < rd.idealT && !sound && d < soundLead(rd, w, need)) return { verdict: "step", timing: "early" };
     return { verdict: d < -ANTICIPATION ? "anticipation" : "on", timing: "on" };
   }
-  if (o && o.t < rd.idealT) {
-    if (!sound) return { verdict: "earlyBeat", timing: "early" };
-    if (t - o.t >= -LEAD) return { verdict: "earlyBeatSound", timing: "on" };
-  }
+  if (o && o.t < rd.idealT && t - o.t >= -LEAD) return sound ? { verdict: "earlyBeatSound", timing: "on" } : { verdict: "earlyBeat", timing: "early" };
   return { verdict: "early", timing: "early" };
 }
 
-// The other beat is as good as the read's own: SOUND_SHARE of its value,
-// picked under SOUND_INT.
+// A read's other beat is sound when a throw there is worth SOUND_SHARE of the
+// answer's value and is picked under SOUND_INT: the cutoffs any other read is
+// held to (oracle.js grades). Unsound, it is -0.5, and a danger play when
+// the key's throws there are picked DANGER_INT or more.
 const SOUND_SHARE = 0.62;
 const SOUND_INT = 0.3;
-const soundBeat = (rd) => rd.other.value >= SOUND_SHARE * rd.value && rd.other.int < SOUND_INT;
+const DANGER_INT = 0.4;
+const WORSE_INT = 0.6;
+const soundBeat = (rd, need) => rd.other.value >= need && rd.other.int < SOUND_INT;
+const beatMinus = (o) => (o.int >= WORSE_INT ? -1.5 : o.int >= DANGER_INT ? -1 : -0.5);
+// The unsound earlier beat of a read, if it has one.
+const unsoundBefore = (rd, need) => (rd.other && rd.other.t < rd.idealT && !soundBeat(rd, need) ? rd.other : null);
 
 // Between an unsound earlier beat and the read's moment the key has studied
 // nothing, so the throw's value and pick chance are taken on a straight line
-// between the two. It is sound from where that line reaches SOUND_SHARE of
-// the read's value with a pick chance under SOUND_INT: returned as seconds
-// before the read's moment (negative). Never later than the start of the
-// read's own rhythm window, and never less than STEP_MIN after the lead
-// begins, so there is always a step between the minus and the plus.
+// between the two. It is sound from where that line reaches `need` with a
+// pick chance under SOUND_INT: returned as seconds before the read's moment
+// (negative). Never later than the start of the read's own rhythm window,
+// and never less than STEP_MIN after the lead begins, so there is always a
+// step between the minus and the plus.
 const STEP_MIN = 0.05;
-function soundLead(rd, w) {
+function soundLead(rd, w, need) {
   const o = rd.other;
   const gap = rd.idealT - o.t;
-  const need = SOUND_SHARE * rd.value;
   const byValue = o.value >= need ? 0 : rd.value > o.value ? (need - o.value) / (rd.value - o.value) : 1;
   const byPicks = o.int < SOUND_INT ? 0 : o.int > rd.int && rd.int < SOUND_INT ? (o.int - SOUND_INT) / (o.int - rd.int) : 1;
   const f = clamp(Math.max(byValue, byPicks), 0, 1);
   return Math.min(-w, Math.max(-gap * (1 - f), -LEAD + STEP_MIN));
+}
+
+// When a read's window starts: where a throw to him first earns his worth.
+function windowStart(rd, w, need) {
+  const o = rd.other;
+  if (!o || o.t > rd.idealT) return rd.idealT - LEAD;
+  return soundBeat(rd, need) ? o.t - LEAD : rd.idealT + soundLead(rd, w, need);
 }
 
 // Reads whose plus comes from the key's study at their moment: the answer
@@ -379,34 +392,54 @@ function playGrade(state, checks, ctx) {
   }
 }
 
-// The answer thrown on its other beat (the key keeps the better of its
-// rhythm beat and one hitch later): as good as the answer if that beat was
-// sound (SOUND_SHARE of its value, picked under SOUND_INT), else -0.5, and the
-// card says which way he missed and who was there.
+// A read thrown at a beat the key studied and found unsound: -0.5, or a
+// danger play when the key's throws there are picked DANGER_INT or more, and
+// the card says which way he missed and who was there. The read is graded,
+// not the catch: caught anyway, the grade stands and the note says he got
+// away with it.
 const ROLE_WORDS = { MIKE: "the Mike", WILL: "the Will", SAM: "the Sam", NB: "the nickel", DIME: "the dime", LCB: "the corner", RCB: "the corner", FS: "the safety", SS: "the safety" };
-function otherBeat(state, rd, top, way) {
-  if (soundBeat(rd)) return [top.value, `${way === "early" ? "A beat early" : "A hitch late"}, and it was there too. ${top.why}`];
+function unsoundBeat(state, rd, way) {
+  const o = rd.other;
+  const caught = state.result.kind === "complete";
+  const g = beatMinus(o);
+  if (g <= -1) return [g, `${way === "early" ? "Early" : "Late"}: ${pct(o.int)} of throws on that beat are picked.${caught ? " He got away with it." : ""} A danger play.`];
   const snap = state.throwInfo && state.throwInfo.readSnapshot ? state.throwInfo.readSnapshot.find((x) => x.id === rd.id) : null;
   const d = snap && snap.contest ? state.defense.find((x) => x.id === snap.contest) : null;
   const who = d ? ROLE_WORDS[d.role] || "the defender" : "the coverage";
-  // The read is graded, not the catch: caught anyway, the grade stands and
-  // the note says he got away with it.
-  if (state.result.kind === "complete") return [-0.5, way === "early" ? `Early: he hadn't cleared ${who} yet. He got away with it; wait the hitch.` : `Late: by then ${who} was closing on him. He got away with it; throw it on the beat.`];
-  return [-0.5, way === "early" ? `Early: he hadn't cleared ${who}. Wait the hitch.` : `Late: by then ${who} had got to him. Throw it on the beat.`];
+  if (caught) return [g, way === "early" ? `Early: he hadn't cleared ${who} yet. He got away with it; wait the hitch.` : `Late: by then ${who} was closing on him. He got away with it; throw it on the beat.`];
+  return [g, way === "early" ? `Early: he hadn't cleared ${who}. Wait the hitch.` : `Late: by then ${who} had got to him. Throw it on the beat.`];
 }
+// At a sound other beat the read is worth what it is on its own.
+const beatWords = (v) => (v === "earlyBeatSound" ? "A beat early, and it was there too. " : v === "lateBeatSound" ? "A hitch late, and it was there too. " : "");
 
-// Thrown before anything the key studied: graded as the throw it was, the
-// way a throw with no key is (the field at the release, his own miss, a ball
-// a defender got to), and never above 0. The key's worth isn't earned there.
-function earlyThrow(state, checks, ctx, out, rd) {
-  const when = `Thrown before his window opened at ${rd.idealT.toFixed(2)} s`;
-  const t = unkeyedThrow(state, { ...checks, decision: checks.picture || "sound", timing: "early", lateBy: 0 }, { ...ctx, onTime: null }, out, out);
-  if (t.value < 0) return out(t.value, `${when}. ${t.why}`);
+// Thrown before anything the key studied (more than LEAD before the read's
+// earliest beat): graded as the throw it was, the way a throw with no key is
+// (the field at the release, his own miss, a ball a defender got to). Never
+// above 0, and never above what the key knows of that earliest beat: ahead
+// of an unsound beat it is that beat's minus at best, and a danger play when
+// it is picked or a defender got to it.
+function earlyThrow(state, checks, ctx, out, rd, need) {
+  const when = `Thrown before his window, which starts at ${windowStart(rd, state.knobs.rhythmWidth, need).toFixed(2)} s`;
+  // Who the field had open then, for a throw graded as a worse read.
+  const snap = (state.throwInfo && state.throwInfo.readSnapshot) || [];
+  const top = snap.reduce((m, x) => (x.open > m.open ? x : m), { open: 0 });
+  const openThen = top.id && top.id !== rd.id && state.byId[top.id] ? state.byId[top.id].label : null;
+  const t = unkeyedThrow(state, { ...checks, decision: checks.picture || "sound", timing: "early", lateBy: 0 }, { ...ctx, onTime: null, openThen }, out, out);
+  const before = unsoundBefore(rd, need);
+  const cap = before ? beatMinus(before) : 0;
+  if (t.value < 0 && t.value <= cap) return out(t.value, `${when}. ${t.why}`);
+  // Ahead of an unsound beat the throw has a fault of its own, so a ball a
+  // defender got to is a danger play there, as it is on any faulted throw.
+  const r = state.result;
+  if (cap < 0 && r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped")) return out(Math.min(cap, -1), `${when}. Even his first beat was too early, and a defender got to it. A danger play.`);
+  if (cap <= -1) return out(cap, `${when}. Even his first beat was too early: ${pct(before.int)} of throws there are picked. A danger play.`);
+  if (cap < 0) return out(cap, `${when}. Even his first beat was too early: wait the hitch.`);
   return out(0, `${when}: the expected play.`);
 }
 
 // The step between an unsound earlier beat and the sound part of the window.
 const STEP_WHY = "Between the beats, a shade before he came clear: the expected play.";
+const SOUND_STEP_WHY = "A sound read, between the beats, a shade before he came clear: the expected play.";
 
 function throwGrade(state, checks, ctx, out, lift) {
   const rd = ctx.oracleRead;
@@ -420,21 +453,22 @@ function throwGrade(state, checks, ctx, out, lift) {
   const isAnswer = rd.id === answer.id;
   const top = isAnswer ? thrownWorth(state, rd) : readWorth(state, answer);
   const v = checks.verdict;
-  // Before anything the key studied, the answer and a sound read are graded
-  // as the throw they were.
-  if (v === "early" && creditedRead(rd)) return earlyThrow(state, checks, ctx, out, rd);
+  // The answer and a sound read climb one ladder (beatVerdict): the throw it
+  // was before anything the key studied, what the key knows at a beat it
+  // found unsound, the step, then the read's worth.
+  const credited = creditedRead(rd);
+  if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, SOUND_SHARE * answer.value);
   let g;
   let why;
-  if (isAnswer && v === "step") [g, why] = [0, STEP_WHY];
-  else if (isAnswer && checks.otherBeat) [g, why] = otherBeat(state, rd, top, checks.otherBeat);
-  else if (isAnswer) [g, why] = [top.value, top.why];
+  if (credited && (v === "earlyBeat" || v === "lateBeat")) [g, why] = unsoundBeat(state, rd, v === "earlyBeat" ? "early" : "late");
+  else if (credited && v === "step") [g, why] = [0, isAnswer ? STEP_WHY : SOUND_STEP_WHY];
+  else if (isAnswer) [g, why] = [top.value, `${beatWords(v)}${top.why}`];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.grade === "C") [g, why] = [-0.5, `${state.byId[answer.id].label} was the better read.`];
-  else if (v === "earlyBeat" || v === "step") [g, why] = [0, "A sound read, thrown before his window: the expected play."];
   else {
     const own = thrownWorth(state, rd);
-    [g, why] = own.value > top.value ? [top.value, `A sound read, worth no more than the answer's ${signed(top.value)}.`] : [own.value, `A sound read. ${own.why}`];
+    [g, why] = own.value > top.value ? [top.value, `${beatWords(v)}A sound read, worth no more than the answer's ${signed(top.value)}.`] : [own.value, `${beatWords(v)}A sound read. ${own.why}`];
   }
   const wrong = [];
   if (checks.timing === "late" && checks.lateBy > LATE) wrong.push(["late", checks.lateBy > LATE_DANGER ? 1 : 0.5]);
@@ -501,7 +535,7 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
     wrong.push("threw into the trap");
   } else if (checks.decision === "worse") {
     g -= 0.5;
-    wrong.push(ctx.optionRead === "wrong" ? "the wrong read" : "a better read was there");
+    wrong.push(ctx.optionRead === "wrong" ? "the wrong read" : ctx.openThen ? `${ctx.openThen} was the open man then` : "a better read was there");
   }
   if (late) {
     g -= 0.5;
@@ -647,6 +681,21 @@ function ownError(state) {
 
 // How the right read's incompletion is named on the card.
 const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tipped", "batted at the line": "Batted at the line", contested: "Contested", "off target": "Off target", overthrown: "Overthrown", uncatchable: "Uncatchable", "out of bounds": "Out of bounds" };
+
+// The film room's word for how open a man was at the release, on the
+// picture's scale (engine.js readSnapshot: 0.7 is a dead heat between the
+// ball and the first defender to the catch, more when the ball is there
+// first). Even sits on the dead heat; a man is open once the ball beats the
+// defender there by about a fifth of a second.
+export const OPEN_BANDS = [
+  [1.0, "open"],
+  [0.7, "even"],
+  [0.4, "tight"],
+  [-Infinity, "covered"],
+];
+export function openWord(open) {
+  return OPEN_BANDS.find(([from]) => open >= from)[1];
+}
 
 // Our names for the play grades. +1 and up is a dime; -1 and down is a
 // danger play (the ball is a turnover about half the time).

@@ -49,7 +49,7 @@ const SHOW = {
   },
   risk: {
     you: (t) => count(t),
-    youLong: (t) => (t.n ? `${fmt(t.sum)} of ${t.n} throws were picked, went to the trap or into a tight window` : "no throws yet"),
+    youLong: (t) => (t.n ? `${fmt(t.sum)} of ${t.n} throws were picked, went to the trap or to a covered man` : "no throws yet"),
     qb: (v) => `${v.toFixed(1)}%`,
     qbLong: (v) => `${v.toFixed(1)}% of throws were intercepted or charted as interception-worthy`,
   },

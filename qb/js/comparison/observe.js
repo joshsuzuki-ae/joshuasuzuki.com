@@ -1,5 +1,6 @@
 import { COVERAGES } from "../sim/defense.js";
 import { ROUTES } from "../sim/routes.js";
+import { openWord } from "../sim/grading.js";
 
 // What one finished snap says about how the player plays quarterback. Every
 // tendency is measured against what that snap offered, in two ways.
@@ -42,8 +43,8 @@ import { ROUTES } from "../sim/routes.js";
 //   checkdown  a throw with the checkdown back and someone else available:
 //              1 if he took the checkdown
 //   away       a dropback: 1 if he threw it away
-//   risk       a throw: 1 if it was picked, went to the trap or into a tight
-//              window (never the answer's read thrown on time)
+//   risk       a throw: 1 if it was picked, went to the trap or to a covered
+//              man (never the answer's read thrown on time)
 //   hot        a blitz or a free rusher: 1 if the ball was out by the answer's time
 //   cadence    a count he could vary: 1 if he used a hard count or a dummy call
 //   checks     a snap at the line: 1 if he killed or audibled the call
@@ -60,8 +61,10 @@ import { ROUTES } from "../sim/routes.js";
 // release or the sack), `off` (seconds after the man's own best moment) and
 // `right` (1 if it was the answer's read on time).
 
-// A window tighter than this at the release is a risky throw.
-const TIGHT_WINDOW = 0.4;
+// A throw to a man who was covered at the release is a risky throw: covered
+// by the film room's own word for it (grading.js openWord), so the end of
+// the day and the card call the same man the same thing.
+const covered = (open) => openWord(open) === "covered";
 // The deepest and shallowest routes must differ by this much for a throw's
 // depth to be a choice.
 const MIN_DEPTH_SPREAD = 5;
@@ -204,8 +207,8 @@ export function observeSnap(state, grade = null) {
 
   // The answer's read on time is what the snap asked for, so it is never a
   // risky throw, whatever came of it. Thrown outside its window it can be.
-  const tight = man && man.open !== null && man.open < TIGHT_WINDOW;
-  obs.risk = !right && (r.kind === "int" || (keyed && keyed.grade === "T") || tight) ? 1 : 0;
+  const intoCoverage = man && man.open !== null && covered(man.open);
+  obs.risk = !right && (r.kind === "int" || (keyed && keyed.grade === "T") || intoCoverage) ? 1 : 0;
   obs.expect.risk = onAnswer ? 0 : round(expected((o) => o.danger, 0) ?? obs.risk, 3);
   return obs;
 }
@@ -231,11 +234,11 @@ function offered(state, ti, key) {
 }
 
 // How likely a throw to this man is to be a risky one, as things stood when
-// the ball left: the trap always is, and so is a man in a tight window; any
+// the ball left: the trap always is, and so is a covered man; any
 // other is as risky as the answer key found him (how often he was picked).
 function dangerOf(read, openAtRelease) {
   if (read && read.grade === "T") return 1;
-  if (typeof openAtRelease === "number" && openAtRelease < TIGHT_WINDOW) return 1;
+  if (typeof openAtRelease === "number" && covered(openAtRelease)) return 1;
   return read ? clamp(read.int || 0, 0, 1) : 0;
 }
 
