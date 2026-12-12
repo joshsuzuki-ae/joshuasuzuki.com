@@ -270,6 +270,73 @@ test("after the play, the protection line says what the calls did", async () => 
   assert.equal(/came free/.test(text), s.protectionReview.free.length > 0);
 });
 
+test("after the play, the eyes line says what his eyes did to the middle safety", async () => {
+  const eyes = await fp("eyes.js");
+  const { createSnap, command, step, readyToSnap } = await sim("engine.js");
+  const { KNOBS } = await sim("knobs.js");
+  // Burner Post against Cover 3 on a seed where the middle safety plays the eyes; the post thrown at 3.3 s.
+  // look: who the player's eyes are on (with the mouse), or null for the keyboard, where the engine works them.
+  function play(look, { target = "f1", coverage = "cover3" } = {}) {
+    const s = createSnap({ seed: 1, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "aceTwins", concept: "burnerPost", kill: "smash", coverage, auto: true, playerEyes: !!look });
+    const w = eyes.createEyesWatch();
+    command(s, { type: "set" });
+    for (let i = 0; i < 900 && s.phase === "presnap"; i++) {
+      if (readyToSnap(s)) command(s, { type: "hut" });
+      step(s);
+    }
+    let thrown = false;
+    for (let i = 0; i < 1200 && s.phase !== "dead"; i++) {
+      if (look && s.phase === "live" && s.ball.state === "held" && !s.throwQueue) command(s, { type: "look", id: s.byRole[look(s.t)].id });
+      if (!thrown && s.phase === "live" && s.t >= 3.3) thrown = command(s, { type: "throw", id: s.byRole[target].id }) || true;
+      step(s);
+      eyes.watchEyes(w, s);
+    }
+    return { s, w, line: eyes.eyesLine(w, s, !!look) };
+  }
+  const keyboard = play(null);
+  assert.ok(keyboard.w.plays, "the middle safety plays the eyes on this seed");
+  assert.equal(keyboard.w.jumped.id, keyboard.s.byRole.f2.id, "the engine's eyes hold the dig through the fake, and he jumps it");
+  assert.match(keyboard.line.card, /^Your eyes held the safety\. They were on the dig at 0\.7\d s, he jumped it, and he was \d+ yards from the post when the ball got there\.$/);
+  assert.equal(keyboard.line.tape, "Your eyes had held the safety: he jumped the dig.");
+
+  const off = play((t) => (t < 0.95 ? "f2" : "f1"));
+  assert.equal(off.line.kind, "off");
+  assert.match(off.line.card, /^You looked the safety off\. Your eyes were on the dig at 0\.7\d s, he jumped it, and he was \d+ yards from the post when the ball got there\./);
+  assert.equal(/That is the way to throw it\.$/.test(off.line.card), off.s.result.kind === "complete", "the praise is for a catch");
+  assert.equal(off.line.tape, "You had looked the safety off: he jumped the dig.");
+  assert.ok(off.w.sep >= eyes.EYES.behind);
+
+  const stare = play(() => "f1");
+  assert.equal(stare.w.jumped, null, "eyes on the post from the snap: he never commits");
+  assert.ok(stare.w.sep <= eyes.EYES.over, `and he is over it when the ball gets there (${stare.w.sep.toFixed(1)} yd)`);
+  assert.equal(stare.line.kind, "over");
+  assert.match(stare.line.card, /^You stared the post down and the safety stayed over it: he was \d+ yards? from it when the ball got there\. Put your eyes on the dig until the fake ends, then come back to the post\.$/);
+  assert.equal(stare.line.tape, "You had stared it down: he was still over the post.");
+
+  // Silent when the throw isn't a deep route, and when the safety isn't playing the eyes.
+  assert.equal(play(null, { target: "f2" }).line, null, "the dig thrown: nothing to say");
+  const quarters = play(() => "f1", { coverage: "cover4" });
+  assert.equal(quarters.w.plays, false);
+  assert.equal(quarters.line, null, "no single middle safety, no line");
+  assert.equal(eyes.eyesLine(eyes.createEyesWatch(), keyboard.s, true), null);
+
+  // The rule is the engine's: these are copies, and this fails when the engine's change.
+  const cov = fs.readFileSync(path.join(ROOT, "qb", "js", "sim", "coverage.js"), "utf8");
+  assert.match(cov, /const MOF_EYES_SHARE = 1 \/ 3;/);
+  assert.equal(Number(/const MOF_COMMIT = ([\d.]+);/.exec(cov)[1]), eyes.EYES.commit);
+  assert.deepEqual(JSON.parse(/const DEEP_ROUTES = new Set\((\[[^\]]+\])\)/.exec(cov)[1]).sort(), [...eyes.DEEP_ROUTES].sort());
+  assert.match(cov, /d\.ai\.expand < MOF_EYES_SHARE/);
+  assert.match(cov, /d\.ai\.jumped = eyed;/);
+
+  // The card shows it under the grade, the tape at the release, and the watch never runs on the tape's replay.
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(main, /if \(!app\.replay\) watchEyes\(app\.eyesWatch, app\.state\);/);
+  assert.match(main, /h\("b", \{ text: "Eyes\. " \}\), eyes\.card\)/);
+  assert.match(main, /if \(first\) first\.before\(el\);/, "above the coverage in the shared card");
+  assert.match(main, /beat\.title === "Release" && app\.state \? eyesOf\(app\.state\) : null/);
+  assert.match(main, /app\.eyesWatch = createEyesWatch\(\);/, "a new watch each snap");
+});
+
 test("the quality scaler steps down when frames run long and climbs back when they don't", async () => {
   const { createGovernor, createMeter } = await fp("perf.js");
   const g = createGovernor({ levels: 7 });
@@ -298,7 +365,7 @@ test("the quality scaler steps down when frames run long and climbs back when th
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
   const files = fs.readdirSync(dir);
-  assert.deepEqual(files.sort(), ["line.js", "main.js", "perf.js", "picture.js", "pocket.js", "view.js"], "no renderer, game flow or cards of its own");
+  assert.deepEqual(files.sort(), ["eyes.js", "line.js", "main.js", "perf.js", "picture.js", "pocket.js", "view.js"], "no renderer, game flow or cards of its own");
   const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
