@@ -3252,22 +3252,44 @@ test("play grades: no read out-grades the key's answer thrown in its window, and
 
 test("play grades: a snap moment that changes the answer's route grades the throw he made (Reid's All-Go Special: snapped in the jet motion, the seam is a flat)", async () => {
   const m = await load();
-  // A Reid All-Go Special whose key threw H's seam after the jet motion, found by looking.
-  let found = null;
-  for (let day = 1; day <= 31 && !found; day++) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${String(day).padStart(2, "0")}`, playbook: "reid" });
-    const i = game.scenarios.findIndex((sc) => sc.concept === "allGoSpecial" && sc.analysis.reads[0].route === "bendSeam" && sc.analysis.reads[0].air > 18);
-    if (i < 0) continue;
-    game.index = i;
-    const sc = game.scenarios[i];
-    const s = playAnswer(m, m.game.snapSetup(game, sc), sc.analysis.reads[0], null, sc.analysis);
-    if (s.byId[sc.analysis.reads[0].id].route.key === "flat") found = { s, rd: sc.analysis.reads[0] };
-  }
-  assert.ok(found, "a seam the key threw that's a flat when snapped at once");
-  const { s, rd } = found;
+  const playbooks = await sim("playbooks.js");
+  // A Reid All-Go Special against Cover 1 whose key throws H's seam after the jet motion.
+  const su = {
+    seed: 33, los: 19, ballX: 29.750333333333337, dir: -1, down: 3, togo: 7, formation: "gunTrey", concept: "allGoSpecial", kill: "mesh", coverage: "cover1",
+    terminology: "westCoast", weather: { kind: "clear", mph: 1, wind: { x: 0.35806529854999153, y: 0.07591582939041838 } }, runCredibility: 0.6243637554347514,
+    opponent: null, auto: true, formationRepeat: false, noPickOnRightRead: true, knobs: m.knobs.KNOBS,
+    book: playbooks.bookSetup("reid", playbooks.PLAYBOOKS.reid.plays.find((p) => p.name === "All-Go Special")),
+  };
+  const an = m.oracle.analyzeSnap(su);
+  const rd = an.reads[0];
+  assert.ok(rd.id === "o_H" && rd.route === "bendSeam" && rd.air > 18, `the key throws H's seam: ${rd.id} ${rd.route} ${rd.air}`);
+  const s = playAnswer(m, su, rd, null, an);
+  assert.equal(s.byId[rd.id].route.key, "flat", "snapped at once, the seam is a flat");
   const g = m.grading.gradeSnap(s);
   assert.ok(s.ball.aim.y - s.los < 8 && g.play === 0, `a short flat is the expected play, not the seam's dime: ${g.play} ${g.why}`);
   assert.ok(g.ceiling > g.play, `and the day's ceiling still holds the seam he could have snapped for: ${g.ceiling}`);
+});
+
+test("the picture: a vertical with a man over the top isn't open, however much room he has underneath (HC1 case 7: Burner Post with max protect against Cover 3; Yankee's deep cross still is)", async () => {
+  const m = await load();
+  const base = { los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, knobs: m.knobs.KNOBS, auto: true };
+  let posts = 0;
+  let crosses = 0;
+  let crossOpen = 0;
+  for (let seed = 500; seed < 506; seed++) {
+    const post = m.oracle.analyzeSnap({ ...base, seed, formation: "aceTwins", concept: "burnerPost", kill: "burnerPost", coverage: "cover3", protection: "max" }, { variants: 2 });
+    for (const rd of post.reads.filter((r) => r.route === "post")) {
+      posts++;
+      assert.ok(rd.openAtIdeal < 0.7, `seed ${seed}: the post reads ${rd.openAtIdeal.toFixed(2)} with the deep third on top of it`);
+    }
+    const yankee = m.oracle.analyzeSnap({ ...base, seed, formation: "iPro", concept: "yankee", kill: "yankee", coverage: "cover3" }, { variants: 2 });
+    for (const rd of yankee.reads.filter((r) => r.route === "deepCross")) {
+      crosses++;
+      if (rd.openAtIdeal >= 0.7) crossOpen++;
+    }
+  }
+  assert.ok(posts >= 5, `${posts} posts studied`);
+  assert.ok(crossOpen >= crosses - 1, `the deep cross, led across the field, reads open on ${crossOpen} of ${crosses}`);
 });
 
 test("max protect: with everyone in and two routes out, the coverage helps on them through the whole down, so against plain coverage the best throw at any moment doesn't beat the same call with the back released (HC1 case 7, Yankee)", async () => {

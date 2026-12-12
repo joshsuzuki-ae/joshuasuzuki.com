@@ -1456,6 +1456,33 @@ export function windowAround(state, at) {
   return dd;
 }
 
+// A ball led downfield of a man, to 12 yards or more, has to come down where a defender over the
+// top of him may already be. However much room he has underneath, he isn't
+// open if a man level with him or deeper can reach the catch point (within the
+// 1.25 yards resolveCatch gives a defender) by the time the ball does: those
+// throws are completed about one time in five and picked about as often,
+// against about half and a few picks when he gets there after the ball.
+// Returns a ceiling on `open`: 0.7 at a dead heat, nothing at 0.44 s early.
+const TOP_DEEP = 12;
+const TOP_LEAD = 3;
+const TOP_REACT = 0.2;
+function overTheTop(state, r) {
+  if (!r.route || r.status !== "route") return Infinity;
+  const type = autoThrowType(state, r);
+  const C = leadPoint(state, r, type);
+  const down = C.y - r.y;
+  if (C.y - state.los < TOP_DEEP || down < TOP_LEAD || down < 0.7 * Math.abs(C.x - r.x)) return Infinity;
+  const qb = state.qb;
+  const dist = Math.hypot(C.x - qb.x, C.y - qb.y);
+  const T = dist / throwSpeed(type, dist, state.knobs.arm);
+  let late = Infinity;
+  for (const d of state.defense) {
+    if ((d.rush && d.rush.phase !== "dropped") || d.y < r.y) continue;
+    late = Math.min(late, TOP_REACT + Math.max(0, Math.hypot(d.x - C.x, d.y - C.y) - 1.25) / d.attrs.speed - T);
+  }
+  return 0.7 + 1.6 * late;
+}
+
 export function readSnapshot(state) {
   const out = [];
   const qb = state.qb;
@@ -1486,7 +1513,7 @@ export function readSnapshot(state) {
     }
     const depth = r.y - state.los;
     // A man out of bounds can't make a catch: never open.
-    const open = outOfBounds(r) ? 0 : clamp(Math.min(dd / 3.2, lane / 2.4 + 0.25), 0, 1.4);
+    const open = outOfBounds(r) ? 0 : clamp(Math.min(dd / 3.2, lane / 2.4 + 0.25, overTheTop(state, r)), 0, 1.4);
     out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, lane, depth, open, near: near ? near.id : null });
   }
   return out;
