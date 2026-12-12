@@ -1,27 +1,34 @@
 // Mounts the shared Gameday 3D world (qb/js/gameday/world.js: field,
 // stadium, players, ball, light, weather) and puts first person's camera in
 // it. Nothing is drawn here: this file aims the camera and places labels.
-import { createWorld, THREE } from "../../js/gameday/world.js";
-import { isSoftwareRenderer } from "../../js/gameday/policy.js";
+import { createWorld, THREE, CREDITS } from "../../js/gameday/world.js";
+import { isSoftwareRenderer, BOTTOM } from "../../js/gameday/policy.js";
 
-// Quality steps, best first: the world's rung, then a lower pixel ratio on
-// top of its lowest rung for machines that still can't keep up.
+// Quality steps, best first: the world's rungs (the last one, BOTTOM, draws
+// the players in code instead of the modeled character), then a lower pixel
+// ratio on top of that rung for machines that still can't keep up.
 export const LEVELS = [
   { rung: 0, ratio: 1 },
   { rung: 1, ratio: 1 },
   { rung: 2, ratio: 1 },
   { rung: 3, ratio: 1 },
-  { rung: 3, ratio: 0.7 },
-  { rung: 3, ratio: 0.5 },
-  { rung: 3, ratio: 0.35 },
+  { rung: BOTTOM, ratio: 1 },
+  { rung: BOTTOM, ratio: 0.7 },
+  { rung: BOTTOM, ratio: 0.5 },
+  { rung: BOTTOM, ratio: 0.35 },
 ];
+
+// The credit lines the players' model and motion ask for (shown on the menu).
+export { CREDITS };
 
 const DOWN = new THREE.Vector3();
 
-export function createPicture(canvas, { antialias = true } = {}) {
+// players: "drawn" and motion: "eased" hold the players the world falls back
+// to (drawn in code, moved by eased poses), to compare them with.
+export function createPicture(canvas, { antialias = true, players, motion } = {}) {
   let world;
   try {
-    world = createWorld(canvas, { antialias });
+    world = createWorld(canvas, { antialias, players, motion });
   } catch {
     return null;
   }

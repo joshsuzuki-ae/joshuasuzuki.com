@@ -26,7 +26,7 @@ import { createSnapFlow, mark, checkdownBack, snapArmed } from "../../js/app/sna
 import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
-import { createPicture, LEVELS } from "./picture.js";
+import { createPicture, LEVELS, CREDITS } from "./picture.js";
 import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, clamp, LOOK_LIMIT } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, tickPocket, pocketMoves } from "./pocket.js";
@@ -166,7 +166,8 @@ const mouseScheme = () => (app.state ? !!app.state.setup.playerEyes : scheme() =
 const QUALITY_LEVEL = { high: 0, medium: 2, low: 3 };
 const quality = () => params.get("quality") || prefs.quality || "auto";
 const fixedLevel = params.has("level") ? Number(params.get("level")) : null;
-const picture = createPicture(canvas, { antialias: params.get("aa") !== "0" });
+// ?players=drawn and ?motion=eased, as in the main game.
+const picture = createPicture(canvas, { antialias: params.get("aa") !== "0", players: params.get("players") === "drawn" ? "drawn" : undefined, motion: params.get("motion") === "eased" ? "eased" : undefined });
 const view = createView();
 const meter = createMeter();
 // A software renderer (no GPU) starts at the lowest level; a real one at the top.
@@ -1000,7 +1001,8 @@ function showMenu() {
         h("button", { class: "btn primary", type: "button", onclick: start }, app.game && !app.game.over ? "Back to the game" : "Play today's five", kbd("Space")),
         h("a", { class: "btn", href: "/qb/" }, "Main game")
       ),
-      h("p", { class: "fp-note", text: "A change of controls takes effect on the next snap. V switches to a film camera. The ` key shows frame times." })
+      h("p", { class: "fp-note", text: "A change of controls takes effect on the next snap. V switches to a film camera. The ` key shows frame times." }),
+      h("details", { class: "fp-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))
     ),
     start
   );

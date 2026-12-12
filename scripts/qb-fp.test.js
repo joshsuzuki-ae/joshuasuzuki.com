@@ -270,6 +270,11 @@ test("first person draws with the shared world and keeps no football of its own"
   // A snap pressed during a called motion is armed, as in the main game.
   assert.match(src["main.js"], /snapArmed\(s\)/);
   assert.match(src["main.js"], /"Snap armed: after the motion"/);
+  // The players are the world's (the modeled character, with the ones drawn in code as its last rung), and its credit lines show on the menu.
+  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, players, motion \}\)/);
+  assert.match(src["picture.js"], /\{ rung: 3, ratio: 1 \},\n  \{ rung: BOTTOM, ratio: 1 \},/, "below the far copies comes the rung with the players drawn in code, then fewer pixels");
+  assert.match(src["picture.js"], /export \{ CREDITS \}/);
+  assert.match(src["main.js"], /CREDITS\.map\(/, "the menu shows the credits the model and the motion ask for");
   // The facemask is an SVG, which has no `hidden` property: it goes by class.
   assert.ok(!/helmetEl\.hidden/.test(src["main.js"]) && /\.fp-helmet\.off/.test(fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8")), "the film camera drops the facemask");
 });
