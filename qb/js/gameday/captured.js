@@ -41,7 +41,10 @@ export { FALL };
 // the man in front of him, which no recording could know), and going to the
 // ground forward: the tackle itself, and a man knocked over inside the play
 // and back up (see goDown). The tackler's wrap of the man he hit is posed
-// too, against where that man's hips are (see WRAP). A take played faster than it was walked is given
+// too, against where that man's hips are (see WRAP). So are the arms of
+// three reactions made to be seen from behind him (both arms straight up,
+// clapping over his head, a fist pumped: see CHEERS), on the recorded man
+// clapping. A take played faster than it was walked is given
 // a longer step instead of quicker feet (see gait).
 //
 // What a man is made of changes many times a play (which stride, whose
@@ -122,6 +125,24 @@ function wear(low, up, twist, k) {
     low[i * 3 + 2] += (tz - low[i * 3 + 2]) * k;
   }
   return low;
+}
+
+// The arms of `from` (below the shoulder) hung from the shoulders of `to`,
+// turned as far round as its shoulders are from `from`'s.
+function arms(to, from) {
+  const yaw = (P) => Math.atan2(P[R_SH * 3 + 1] - P[L_SH * 3 + 1], P[R_SH * 3] - P[L_SH * 3]);
+  const a = yaw(to) - yaw(from);
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  for (const sh of [L_SH, R_SH])
+    for (let i = sh + 1; i <= sh + 3; i++) {
+      const f = from[i * 3] - from[sh * 3];
+      const r = from[i * 3 + 1] - from[sh * 3 + 1];
+      to[i * 3] = to[sh * 3] + f * c - r * s;
+      to[i * 3 + 1] = to[sh * 3 + 1] + f * s + r * c;
+      to[i * 3 + 2] = to[sh * 3 + 2] + from[i * 3 + 2] - from[sh * 3 + 2];
+    }
+  return to;
 }
 
 // The points of a leg below the hip, and that hip.
@@ -390,6 +411,10 @@ const BOW = 0.6;
 const TURNS_TO = 0.45;
 // Reactions that are whole recorded takes (motion.js, SCORE).
 const REACTS = { celebrate: 1, clap: 1, dejected: 1 };
+// And those whose arms are made in motion.js (CHEERS: arms the man behind
+// him can see), on the recorded man clapping: his legs, his weight going
+// from foot to foot, his shoulders turning.
+const CHEERS = { up: "clap", over: "clap", pump: "clap" };
 // Poses whose arms and lean are the point: they keep their own upper body
 // on the recorded legs.
 const HELD = { carry: 1, pocket: 1, rush: 1, block: 1 };
@@ -922,6 +947,12 @@ export function createCaptured(lib) {
       // began (the clapping goes round; the others hold their last frame).
       sample(kind, pose.since || 0, P);
       key = kind;
+    } else if (CHEERS[kind]) {
+      // Reacting with his arms where the man behind him sees them: the
+      // pose's arms, on the recorded man at his own place in the clapping
+      // (pose.beat), so going from one to the other only his arms move.
+      P.set(arms(sample(CHEERS[kind], pose.beat || 0, B), P));
+      key = kind;
     } else if (SHIFTS[kind] && state.phase === "presnap") {
       // Set, and alive: the recorded stance's shifting laid over his own.
       // (Not over his legs while he takes a step, pose.steps: the recorded
@@ -1045,7 +1076,7 @@ export function createCaptured(lib) {
       if (r.has && !jump && key !== "fall") {
         for (let i = 0; i < N * 3; i++) r.off[i] = r.out[i] - P[i];
         r.fade = 0;
-        r.over = key === "throw" ? QUICK : REACTS[key] || REACTS[r.key] ? TURNS_TO : BLEND;
+        r.over = key === "throw" ? QUICK : REACTS[key] || REACTS[r.key] || CHEERS[key] || CHEERS[r.key] ? TURNS_TO : BLEND;
       } else r.fade = 1;
       r.key = key;
     }

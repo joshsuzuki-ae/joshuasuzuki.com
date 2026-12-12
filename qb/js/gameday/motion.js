@@ -431,37 +431,93 @@ const LETS_GO = 0.35;
 // held: a man coming to him who is stopped within that many yards of his
 // place, for that many seconds, reacts from where he is.
 //
-// A reaction is one take after another: [[take, for how many seconds of
+// A reaction is one thing after another: [[what, for how many seconds of
 // it], ...], the last going on (clapping) or ending with him standing (the
 // arms-up take). The men who react where they are take the REACTIONS in
-// turn across the field, and the men who run to him three of them in turn
+// turn across the field, and the men who run to him the ARRIVES in turn
 // round the ring, so that men side by side do different things: three
 // linemen flinging their arms out together read as a pose, not as three
 // men. wait: how long he stands first.
 //
-// And whatever the timing comes to, no two men within `beside` yards of
-// each other have their arms out wide at once, and no two within `near`
-// throw them out inside `flings` seconds of each other. wide: the seconds
-// of the arms-up take in which they are out (it flings them out twice). A
-// man about to throw his out while a neighbour's are, or `apart` seconds
-// either side, claps until they are down (for `meanwhile` seconds at
-// least); so does a man beside the one who scored, until he has thrown
-// his.
+// Two of them are takes of a man seen from in front: his arms flung out
+// wide, and clapping. He claps in front of his chest, and from behind him
+// (the quarterback's helmet, after a touchdown thrown over the line) his
+// own back hides it: a line of men standing with their elbows moving. So
+// three more are made here (CHEERS) and worn on the recorded man
+// clapping: both arms straight up and held, his hands clapped over his
+// head, a fist pumped. Each is seen from behind as from the cameras, and
+// every man who reacts where he stands begins with one of them or with
+// his arms flung out.
+//
+// And whatever the timing comes to, no two men side by side do the same
+// thing at once. No two within `beside` yards of each other have their
+// arms out wide, and no two within `near` throw them out inside `flings`
+// seconds of each other. wide: the seconds of the arms-up take in which
+// they are out (it flings them out twice); `apart`: and this long either
+// side. No two within `next` yards (the man next to him: arms flung out
+// take the room of two men, these don't) are at the same one of the three
+// made here. A man about to be does another of the three that the man
+// next to him isn't doing (`spare`, for so many seconds each, and no more
+// than `spares` of them in all), or claps (for `meanwhile` seconds at
+// least) until he can; so does a man beside the one who scored, until
+// that man has begun.
 // Each man's arms-up take also runs a little faster or slower than the
 // next man's (`paces`). The clapping is a loop `claps[0]` seconds long,
 // in which each man has his own of `claps[1]` places, `claps[2]` of them
 // on from the last man's: no two are ever at the same place in it.
-const SCORE = { joins: 22, jog: 6.8, hurries: 7, ring: [1.6, 1.05], settles: [0.1, 0.45], sulks: [1.7, 2.8], leaves: [0.8, 2.6], round: 8, inside: 2, among: [12, 88], lasts: 3.2, held: [2.2, 0.35], paces: [0.94, 1.06], claps: [2.05, 11, 4], beside: 4, near: 9, flings: 0.75, wide: [[0, 0.7], [2.1, 3.2]], apart: 0.12, meanwhile: 0.8 };
+const SCORE = { joins: 22, jog: 6.8, hurries: 7, ring: [1.6, 1.05], settles: [0.1, 0.45], sulks: [1.7, 2.8], leaves: [0.8, 2.6], round: 8, inside: 2, among: [12, 88], lasts: 3.2, held: [2.2, 0.35], paces: [0.94, 1.06], claps: [2.05, 11, 4], beside: 4, near: 9, flings: 0.75, wide: [[0, 0.7], [2.1, 3.2]], apart: 0.12, meanwhile: 0.8, next: 3, spare: [["pump", 1.25], ["over", 1.35], ["up", 1.2]], spares: 2 };
 const ARMS_UP = ["celebrate", SCORE.lasts];
 // (Thrown out once, and dropped.)
 const ARMS_ONCE = ["celebrate", 1];
 const REACTIONS = [
   { wait: 0.1, acts: [ARMS_UP, ["clap"]] },
-  { wait: 0.3, acts: [["clap", 0.6], ARMS_ONCE, ["clap"]] },
-  { wait: 0.9, acts: [ARMS_UP] },
-  { wait: 0.2, acts: [["clap"]] },
-  { wait: 0.6, acts: [["clap", 2.9], ARMS_UP] },
+  { wait: 0.3, acts: [["pump", 1.9], ["clap", 0.8], ARMS_ONCE, ["clap"]] },
+  { wait: 0.9, acts: [["up", 2.1], ["clap", 0.9], ARMS_ONCE, ["clap"]] },
+  { wait: 0.2, acts: [["over", 1.8], ["clap", 1.1], ARMS_UP] },
+  { wait: 0.6, acts: [["pump", 1.25], ["clap", 1.4], ["up", 1.7], ["clap"]] },
 ];
+// (And of the men who come to him, as they get there.)
+const ARRIVES = [[ARMS_UP, ["clap"]], [["over", 1.8], ["clap"]], [["pump", 1.9], ["clap"]]];
+// The reactions made here. Heights and reaches are of his size, as a
+// pose's are; [forward, out to his side, up].
+//   up: both arms straight up (`high`, one each side), and twice a
+//     second or so (`pulses`) pushed up from `dips` lower.
+//   over: his hands meet `high` over his head `claps` times a second and
+//     come apart to `wide` each side, `drops` lower.
+//   pump: one fist (which, by the man) from by his ear (`cocked`) to the
+//     top of his reach (`high`) `pumps` times a second; the other stays
+//     by his belt (`rests`) and comes up `lifts` with each.
+// back: how far his head tips back (radians). eases: how long a hand
+// takes to its place when one begins (after that it keeps up with the
+// clapping).
+const CHEERS = {
+  up: { high: [0.05, 0.3, 2.15], dips: 0.07, pulses: 1.7, back: 0.12 },
+  over: { high: [0.07, 0.03, 2.12], wide: 0.33, drops: 0.1, claps: 2.3, back: 0.08 },
+  pump: { high: [0.08, 0.3, 2.14], cocked: [0.2, 0.36, 1.66], pumps: 1.7, rests: [0.16, 0.3, 1.12], lifts: 0.08, back: 0.05 },
+  eases: 0.5,
+};
+// His hands `t` seconds into one of them, into pose `o`. hand: which
+// fist he pumps (0 or 1).
+function cheer(o, act, t, hand) {
+  const c = CHEERS[act];
+  o.headPitch = -c.back;
+  if (act === "up") {
+    const z = c.high[2] - c.dips * (0.5 + 0.5 * Math.cos(t * c.pulses * Math.PI * 2));
+    o.hands = [[c.high[0], -c.high[1], z], [c.high[0], c.high[1], z]];
+  } else if (act === "over") {
+    // (Together at each whole clap, quickly, and apart between.)
+    const open = Math.abs(Math.sin(t * c.claps * Math.PI)) ** 0.8;
+    const [y, z] = [c.high[1] + c.wide * open, c.high[2] - c.drops * open];
+    o.hands = [[c.high[0], -y, z], [c.high[0], y, z]];
+  } else {
+    const up = smooth(0.5 - 0.5 * Math.cos(t * c.pumps * Math.PI * 2));
+    const side = hand ? 1 : -1;
+    const fist = c.cocked.map((v, i) => v + (c.high[i] - v) * up);
+    o.hands[hand] = [fist[0], fist[1] * side, fist[2]];
+    o.hands[1 - hand] = [c.rests[0], -c.rests[1] * side, c.rests[2] + c.lifts * up];
+  }
+  o.limbRate = 7 + 27 * smooth(clamp(t / CHEERS.eases, 0, 1));
+}
 // With nobody to say when a man who went down is up (the drawn players):
 // this long after the whistle.
 const DOWN_FOR = 5;
@@ -760,32 +816,56 @@ export function createAfter() {
   }
   function take(r, deadFor) {
     r.act = r.acts[r.step][0];
-    r.from = r.act === "clap" ? beat(r, deadFor) : 0;
+    (r.did = r.did || []).push(r.act);
+    r.beat = beat(r, deadFor);
+    r.from = r.act === "clap" ? r.beat : 0;
     [r.since, r.acted] = [r.from, 0];
   }
   // When a man `since` seconds into the arms-up take, of which he does
   // `lasts` seconds at `tempo`, has his arms out wide: seconds from now.
   const wide = (since, lasts, tempo) => SCORE.wide.filter((w) => w[0] < lasts).map((w) => [(w[0] - since) / tempo, (Math.min(w[1], lasts) - since) / tempo]);
-  // Whether, taking up `act` now, he would have his arms out while those
-  // of a man beside him are, or throw them out with a man near him (or
-  // the man who scored, beside him, has yet to throw his).
+  // Whether, taking up `act` now, he would be doing what a man beside him
+  // is: his arms out while that man's are, or thrown out with a man's
+  // near him; or the same of the reactions made here (CHEERS) as the man
+  // next to him. (Or the man who scored, beside him, has yet to do
+  // anything.)
   function together(state, p, r, act) {
-    if (act[0] !== "celebrate") return false;
-    const mine = wide(0, act[1], r.tempo || 1);
+    const made = !!CHEERS[act[0]];
+    if (!made && act[0] !== "celebrate") return false;
+    const mine = made ? null : wide(0, act[1], r.tempo || 1);
     for (const q of p.side === "O" ? state.offense : state.defense) {
       const o = q === p ? null : recs.get(q.id);
       const far = o ? Math.hypot(q.x + o.x - p.x - r.x, q.y + o.y - p.y - r.y) : Infinity;
       if (far > SCORE.near) continue;
       const beside = far < SCORE.beside;
       if (beside && q.id === r.hero && (o.mode === "coast" || o.mode === "wait")) return true;
-      if (o.mode !== "react" || o.act !== "celebrate") continue;
+      if (o.mode !== "react" || o.act !== act[0]) continue;
+      if (made) {
+        if (far < SCORE.next) return true;
+        continue;
+      }
       for (const his of wide(o.since, o.acts[o.step][1], o.tempo || 1)) for (const w of mine) if (beside ? w[0] < his[1] + SCORE.apart && his[0] < w[1] + SCORE.apart : Math.abs(w[0] - his[0]) < SCORE.flings) return true;
     }
     return false;
   }
-  // He begins `acts`: clapping first while a man beside him has his arms
-  // out, when his own would be.
-  const react = (state, p, r, acts, deadFor) => begin(r, together(state, p, r, acts[0]) ? [["clap", SCORE.meanwhile], ...acts] : acts, deadFor);
+  // What he does where he would have done `act` with a man beside him:
+  // another of the reactions made here, the first in his own order of
+  // them that the man next to him isn't doing (one he hasn't done yet,
+  // if there is one, and not the one he is at now), or he claps.
+  function instead(state, p, r, act) {
+    const n = SCORE.spare.length;
+    for (const again of [false, true])
+      for (let i = 0; i < n && (r.spared || 0) < SCORE.spares; i++) {
+        const alt = SCORE.spare[(i + hashId(p.id)) % n];
+        if (alt[0] === act[0] || alt[0] === r.act || (!again && (r.did || []).includes(alt[0])) || together(state, p, r, alt)) continue;
+        r.spared = (r.spared || 0) + 1;
+        return alt;
+      }
+    return ["clap", SCORE.meanwhile];
+  }
+  // He begins `acts`: with something else first, when the first of them
+  // is what a man beside him is doing.
+  const react = (state, p, r, acts, deadFor) => begin(r, together(state, p, r, acts[0]) ? [instead(state, p, r, acts[0]), ...acts] : acts, deadFor);
   // After a touchdown or a takeaway (SCORE): what each man does instead of
   // heading for the huddle, or nothing for an ordinary play. id to
   // { next, acts, wait, to, jog, runs, low, sulks, arrives, phase, tempo,
@@ -824,7 +904,7 @@ export function createAfter() {
       // (Running, and not backing up: he runs on to him without stopping.)
       const sp2 = Math.hypot(p.vx || 0, p.vy || 0);
       const runs = sp2 > 2 && (p.vx * Math.cos(p.facing) + p.vy * Math.sin(p.facing)) / sp2 > 0.5;
-      roles.set(p.id, { next: "walk", to: [at[0] + Math.cos(a) * radius, at[1] + Math.sin(a) * radius], jog: true, runs, arrives: REACTIONS[[0, 3, 1][i % 3]].acts, phase: phase(), tempo: paced(p), hero: hero.id, wait: settles(p) });
+      roles.set(p.id, { next: "walk", to: [at[0] + Math.cos(a) * radius, at[1] + Math.sin(a) * radius], jog: true, runs, arrives: ARRIVES[i % ARRIVES.length], phase: phase(), tempo: paced(p), hero: hero.id, wait: settles(p) });
     });
     if (hero) roles.set(hero.id, { next: "react", acts: [ARMS_UP, ["clap"]], phase: phase(), wait: SCORE.settles[0] });
     // The rest of his side, where they are: across the field in the order
@@ -951,16 +1031,23 @@ export function createAfter() {
             }
           } else if (r.mode === "react") {
             // Reacting where he stands: one take, then the next (or none;
-            // clapping on while his arms would be out with a neighbour's),
-            // and a man who only stops a moment walks on.
-            r.since = r.act === "clap" ? beat(r, opts.deadFor) : r.since + dt * (r.tempo || 1);
+            // something else first, or clapping on, while the next is
+            // what a man beside him is doing), and a man who only stops a
+            // moment walks on.
+            r.beat = beat(r, opts.deadFor);
+            r.since = r.act === "clap" ? r.beat : r.since + dt * (r.tempo || 1);
             r.acted += dt;
             const lasts = r.act ? r.acts[r.step][1] : 0;
             if (r.sulks && r.acted >= r.sulks) [r.mode, r.act] = ["walk", null];
-            else if (lasts && r.since - r.from >= lasts && !(r.step + 1 < r.acts.length && together(state, p, r, r.acts[r.step + 1]))) {
-              r.step++;
-              if (r.step < r.acts.length) take(r, opts.deadFor);
-              else r.act = null;
+            else if (lasts && r.since - r.from >= lasts) {
+              const next = r.acts[r.step + 1];
+              const alt = next && together(state, p, r, next) ? instead(state, p, r, next) : null;
+              if (alt && alt[0] !== r.act) r.acts = [...r.acts.slice(0, r.step + 1), alt, ...r.acts.slice(r.step + 1)];
+              if (!alt || alt[0] !== r.act) {
+                r.step++;
+                if (r.step < r.acts.length) take(r, opts.deadFor);
+                else r.act = null;
+              }
             }
           } else if (r.mode === "walk") {
             const tx = r.to[0] - (p.x + r.x);
@@ -1126,11 +1213,12 @@ export function createAfter() {
       [out.dx, out.dy, out.vx, out.vy] = [r.x, r.y, r.vx, r.vy];
       out.keeps = r.mode === "coast";
       out.easy = r.mode !== "coast" && Math.hypot(r.vx, r.vy) < EASE.jog;
-      // (act: how he is reacting, if he is, and since: for how long;
-      // low: walking off with his head down; toward: [dx, dy] to the man
-      // he has come to, whom he faces.)
+      // (act: how he is reacting, if he is, since: for how long, and
+      // beat: his place in the clapping; low: walking off with his head
+      // down; toward: [dx, dy] to the man he has come to, whom he faces.)
       out.act = r.mode === "react" ? r.act : null;
       out.since = r.since || 0;
+      out.beat = r.beat || 0;
       out.low = !!r.low && r.mode === "walk";
       const hero = r.hero && r.mode === "react" ? recs.get(r.hero) : null;
       out.toward = hero ? [hero.sx + hero.x - r.sx - r.x, hero.sy + hero.y - r.sy - r.y] : null;
@@ -1797,7 +1885,12 @@ function target(p, ctx, r, now) {
     // (Posed, for when the takes can't be had: both arms up, his hands
     // together in front of him, a hand to his head.)
     o.limbRate = 7;
-    if (r.act === "celebrate") {
+    if (CHEERS[r.act]) {
+      // (Made here either way; beat: where the recorded man they are worn
+      // on is in his clapping.)
+      o.beat = r.beat;
+      cheer(o, r.act, r.since, seed & 1);
+    } else if (r.act === "celebrate") {
       o.hands = [[0.1, -0.36, 2.0], [0.1, 0.36, 2.0]];
       o.headPitch = -0.1;
     } else if (r.act === "clap") o.hands = [[0.3, -0.05, 1.3], [0.3, 0.05, 1.3]];
@@ -2360,7 +2453,7 @@ export function createMotion() {
       const e = (rate) => 1 - Math.exp(-dt * rate);
       r.on = !!on;
       // (How he is reacting after a score, and for how long: createAfter.)
-      [r.act, r.since, r.low] = on && on.act ? [on.act, on.since || 0, false] : [null, 0, !!(on && on.low)];
+      [r.act, r.since, r.beat, r.low] = on && on.act ? [on.act, on.since || 0, on.beat || 0, false] : [null, 0, 0, !!(on && on.low)];
       let want = on ? (on.toward ? Math.atan2(on.toward[1], on.toward[0]) : sp > 1.5 && !on.keeps ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face), r.face);
       // A defender on the move: his hips square to the way he goes.
       let looks = null;
@@ -2495,6 +2588,7 @@ export function createMotion() {
       }
       c.kind = T.kind;
       c.since = T.since;
+      c.beat = T.beat;
       c.low = T.low;
       c.grip = T.grip;
       c.role = T.role;
