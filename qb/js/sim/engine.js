@@ -1653,7 +1653,9 @@ function presnapStep(state, dt) {
   const flinch = state.revealUntil && state.t < state.revealUntil ? 0.85 : 0;
   const tell = clamp(Math.max(clockTell * state.knobs.tellAmount, state.revealed || 0, flinch), 0, 1);
   state.tell = tell;
-  for (const d of state.defense) {
+  // The defense waits at its alignment until the offense sets at the line,
+  // so the line plays the same however long the huddle took.
+  for (const d of state.atLine ? state.defense : []) {
     if (state.motion && !state.motion.done && d.id === state.motion.followerId) continue;
     const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
     let k = tell;
@@ -1676,7 +1678,7 @@ function presnapStep(state, dt) {
       state.qbEyes.y = p.y;
     }
   }
-  if (Math.floor(lineT * 4) !== Math.floor((lineT - dt) * 4)) predictProtection(state);
+  if (state.atLine && Math.floor(lineT * 4) !== Math.floor((lineT - dt) * 4)) predictProtection(state);
 }
 
 function updateQb(state, dt) {

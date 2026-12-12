@@ -18,13 +18,16 @@ const SNAP_CHOICES = [null, 16, SNAP_AT_CLOCK, 4];
 // The count pressed before the offense is ready: queued, it snaps the ball
 // the moment a shift or motion allows.
 const EARLY = "early";
+const SNAP_FRAMES = [1, 2];
 // Between huts, as fast as a player calls them.
 const HUT_STEPS = 9;
 
-function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false) {
+function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false, lag = 0, tick = 0) {
   // The offense sets at the line when the game's does, so shifts, motion and
   // the defense's answer to them run on the player's clock.
-  const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK });
+  // `lag` frames: his count lands that many frames after the key's. `tick`
+  // frames: the play clock reads that many frames off the key's when he sets.
+  const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK + tick / 60 });
   command(s, { type: "set" });
   // A key under protection calls makes them as the player does: at the line.
   const c = setup.lineCalls;
@@ -33,6 +36,7 @@ function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false) {
     if (s.slide !== c.slide) command(s, { type: "slide", value: c.slide });
     if (c.protection === "max" && !s.maxProtect) command(s, { type: "maxProtect" });
   }
+  for (let i = 0; i < lag && s.phase === "presnap"; i++) step(s);
   if (snapAt === EARLY) {
     // He pressed the count as soon as he set: the huts wait for the shift or
     // motion and the ball comes the moment it's ready (engine.js "hut").
@@ -79,8 +83,8 @@ function protectionMoments(setup) {
 }
 
 // When the rush gets home if nobody throws, snapping at `snapAt`.
-function sackTime(setup, snapAt, horizon) {
-  const s = freshSnap(setup, {}, snapAt, true);
+function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
+  const s = freshSnap(setup, {}, snapAt, true, lag, tick);
   if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
   while (s.phase !== "dead" && s.t < horizon) step(s);
   return s.phase === "dead" ? s.t : Infinity;
@@ -175,6 +179,9 @@ export function analyzeSnap(setup, opts = {}) {
     }
   }
   for (const snapAt of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
+  // A press lands on any frame: the first chance and the early count a frame
+  // or two either side too (a blitz can get home on one and not the next).
+  for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, horizon, f, 0), sackTime(setup, at, horizon, 0, f), sackTime(setup, at, horizon, 0, -f));
   const reads = [];
   for (const rd of scan.reads) {
     const curve = curves.get(rd.id) || [];
