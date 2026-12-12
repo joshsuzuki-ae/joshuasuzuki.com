@@ -1,10 +1,10 @@
 {
   "protectionCalls": [
+    ["mcvay", "2026-12-09", "leakShot"],
     ["mcvay", "2026-12-17", "overWheel"],
-    ["mcvay", "2026-12-20", "overWheel"],
-    ["johnson", "2026-12-09", "paBoot"]
+    ["johnson", "2026-12-05", "paBoot"]
   ],
   "differentMike": ["mcvay", "2026-12-17", "overWheel"],
-  "firstPersonKeyless": ["2026-12-07", "2026-12-20"],
-  "parityDays": ["2026-12-08", "2026-12-09"]
+  "firstPersonKeyless": ["2026-12-04", "2026-12-07"],
+  "parityDays": ["2026-12-01", "2026-12-02"]
 }

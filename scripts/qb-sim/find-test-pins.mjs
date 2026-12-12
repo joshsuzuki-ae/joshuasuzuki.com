@@ -35,15 +35,17 @@ function keyedUnderCalls(book, dateKey) {
 
 const FINDERS = {
   // scripts/qb-sim.test.js "answer keys with protectionCalls: a snap the center's calls can't answer…":
-  // two McVay and one Johnson December snaps keyed under calls.
+  // two McVay December snaps keyed under calls and one from another book (Johnson's first).
   protectionCalls() {
     const out = [];
-    for (const [book, want] of [["mcvay", 2], ["johnson", 1]]) {
+    const find = (book, want) => {
       for (let day = 1, n = 0; day <= 31 && n < want; day++) {
         const k = keyedUnderCalls(book, december(day));
         if (k) out.push([book, december(day), k.sc.concept]), n++;
       }
-    }
+    };
+    find("mcvay", 2);
+    for (const book of ["johnson", "shanahan", "reid", "mccarthy"]) if (out.length < 3) find(book, 1);
     return out;
   },
   // "…the grade and the card carry the key's calls…": a McVay December snap keyed under a different
@@ -99,5 +101,7 @@ for (const name of names) {
   pins[name] = FINDERS[name]();
   console.log(`${name}: ${JSON.stringify(pins[name])} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
 }
-fs.writeFileSync(FILE, JSON.stringify(pins, null, 2) + "\n");
+const line = (v) => JSON.stringify(v).replace(/","/g, '", "');
+const body = Object.entries(pins).map(([k, v]) => `  "${k}": ${Array.isArray(v[0]) ? `[\n${v.map((x) => `    ${line(x)}`).join(",\n")}\n  ]` : line(v)}`);
+fs.writeFileSync(FILE, `{\n${body.join(",\n")}\n}\n`);
 console.log(`wrote ${path.relative(process.cwd(), FILE)}`);

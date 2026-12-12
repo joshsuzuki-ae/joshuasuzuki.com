@@ -8,7 +8,7 @@ import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, alignFormation, conceptRoutes
 import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
-import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, MAX_AIR } from "./ball.js";
+import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR } from "./ball.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 
 export const DT = 1 / 60;
@@ -890,16 +890,16 @@ function snap(state) {
     const quarters = /^quarter[SW]I$/.test(a.zone);
     const middle = zone && zone.kind === "deep" && zone.x0 > 5 && zone.x1 < FIELD_WIDTH - 5;
     const rest = Math.max(0, state.drop.setTime - state.drop.fake);
-    if (safety && zone && (quarters || middle || zone.kind !== "deep") && (runAction || (quarters && k > FAKE_CONVINCES))) {
+    if (safety && zone && (quarters || middle || zone.kind !== "deep") && k > 0 && (runAction || (quarters && k > FAKE_CONVINCES))) {
       // Downhill to his run fit: a quarters safety to 7 yards, the middle
-      // safety to 8 (he still has the deep middle), one down in the box to 4.
+      // safety to 12 (he still has the deep middle), one down in the box to 4.
       const y = quarters ? RUN_FIT_QUARTERS : middle ? RUN_FIT_MIDDLE : RUN_FIT_BOX;
-      d.ai.runFit = { until: state.drop.fake * (runAction ? 1 : k) + (runAction ? rest * k * (middle ? RUN_FIT_DRAW_MIDDLE : RUN_FIT_DRAW) : 0), y: state.los + y, k };
+      d.ai.runFit = { until: state.drop.fake * k + (runAction ? rest * k * (middle ? (COVERAGES[state.coverageKey].family === "C1" ? RUN_FIT_DRAW_FREE : RUN_FIT_DRAW_MIDDLE) : RUN_FIT_DRAW) : 0), y: state.los + y, k };
       continue;
     }
     if (runAction && zone && zone.kind === "deep" && k > 0) {
       // A deep corner plays the receiver: he bites least.
-      d.ai.held = { until: state.drop.fake * k * CORNER_BITE };
+      d.ai.held = { until: state.drop.fake * k * (zone.quarter ? CORNER_BITE_QUARTERS : CORNER_BITE) };
       continue;
     }
     if (d.pos !== "LB") continue;
@@ -1501,11 +1501,15 @@ const FAKE_CONVINCES = 0.6;
 // share of the drop after the fake (times the run read), and how much of the
 // fake a deep corner holds for.
 const RUN_FIT_QUARTERS = 7;
-const RUN_FIT_MIDDLE = 8;
+const RUN_FIT_MIDDLE = 12;
 const RUN_FIT_BOX = 4;
 const RUN_FIT_DRAW = 0.6;
 const RUN_FIT_DRAW_MIDDLE = 1;
-const CORNER_BITE = 0.4;
+// In man-free the corner on the post plays the man, not the fake, so the
+// middle safety, his only help, gets back sooner.
+const RUN_FIT_DRAW_FREE = 0.2;
+const CORNER_BITE = 0.8;
+const CORNER_BITE_QUARTERS = 0.65;
 
 // The contest at the catch point for a throw to `r` now: where the ball would
 // come down (leadPoint) and when, and how early the first defender in
@@ -1521,6 +1525,8 @@ const CORNER_BITE = 0.4;
 // in three, past that four in five.
 const OPEN_AT_HEAT = 0.7;
 const OPEN_PER_S = 1.6;
+// What a man in the throw's lane takes off the picture.
+const LANE_COST = 0.3;
 // Seconds for a defender to get within CONTEST_REACH of P once he reacts: he
 // carries on as he's going through his reaction, stops if he's going away,
 // then accelerates to top speed.
@@ -1565,7 +1571,23 @@ export function catchContest(state, r) {
       by = d.id;
     }
   }
-  return { late, by, T, C };
+  return { late, by, T, C, lane: laneMan(state, qb, C, type) };
+}
+
+// A man standing in the throwing lane, where the ball passes within his
+// reach on its way (inFlightContest), past the first yards of the flight and
+// short of the catch.
+const LANE_REACH = 0.95;
+function laneMan(state, qb, C, type) {
+  const arc = solveArc(qb, C, type, state.knobs.arm);
+  for (const d of state.defense) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const ps = pointSegment(d, qb, C);
+    if (ps.d > LANE_REACH || ps.t * arc.dist < 2 || (1 - ps.t) * arc.dist < 1.5) continue;
+    const z = ballHeightAt(arc, ps.t * arc.T);
+    if (z >= 0.4 && z <= d.attrs.reach + 0.25) return d.id;
+  }
+  return null;
 }
 
 export function readSnapshot(state) {
@@ -1587,7 +1609,9 @@ export function readSnapshot(state) {
     const depth = r.y - state.los;
     // A man out of bounds can't make a catch: never open.
     const c = outOfBounds(r) ? null : catchContest(state, r);
-    const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late, 0, 1.4) : 0;
+    // A man in the lane gets a hand on it as it passes him often enough to cost
+    // the picture about a fifth of a second.
+    const open = c ? clamp(OPEN_AT_HEAT + OPEN_PER_S * c.late - (c.lane ? LANE_COST : 0), 0, 1.4) : 0;
     out.push({ id: r.id, label: r.label, readNum: r.readNum, sep: dd, depth, open, near: near ? near.id : null, contest: c ? c.by : null });
   }
   return out;
