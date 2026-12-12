@@ -41,6 +41,10 @@
 // defense shows before the snap (one that isn't the coverage's own is a
 // disguise, and the men out of place step to their real spots as the clock
 // runs down from 20).
+// eyes=<player id>: the world is told the camera is in that player's eyes
+// whichever camera is looking, to see from outside what it does for one
+// there (he is drawn without his head, nobody is moved off him, and after
+// a sack he stays down).
 // manual: frames advance only when window.eyeStep(ms) is called, for
 // recording.
 import { DT, command, step, createSnap, autoThrowType } from "../js/sim/engine.js";
@@ -252,7 +256,7 @@ function frame(now) {
     camera.lookAt(camera.position.x + dir[0], camera.position.y + dir[1], camera.position.z + dir[2]);
   }
   world.resize(window.innerWidth, window.innerHeight, Math.min(window.devicePixelRatio || 1, 2));
-  const out = world.draw({ state, theme, now: now / 1000, lead, huddle, cut, scale, ballScale: scale > 1 ? 1.94 : 1, replay: !!tape, tape, cheer: num("cheer", 0), eyes: cam !== "eyes" || look.back > 0.5 || look.up > 0.5 ? undefined : qb.id }, camera);
+  const out = world.draw({ state, theme, now: now / 1000, lead, huddle, cut, scale, ballScale: scale > 1 ? 1.94 : 1, replay: !!tape, tape, cheer: num("cheer", 0), eyes: q.get("eyes") || (cam !== "eyes" || look.back > 0.5 || look.up > 0.5 ? undefined : qb.id) }, camera);
   drawn = out;
   cut = false;
   const me = out.players.get(qb.id);

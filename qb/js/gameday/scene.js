@@ -605,8 +605,11 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         // (A man who has just got up stands a step from where he went
         // down: he is kept there.)
         if (J.release) after.place(it.p.id, J.release[0], J.release[1]);
-        // (Where a man on the ground lies, for the others to walk round.)
-        if (captured.down(it.p.id)) lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
+        // (Where a man on the ground lies, for the others to walk round:
+        // one who went down at the whistle, until he is on his feet, and
+        // one knocked down in the play, on his hands and knees until he
+        // gets up.)
+        if (captured.down(it.p.id) || it.pose.kind === "down") lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
       }
     // Where each man is drawn while the play is dead, for the next snap to
     // bring him in from.

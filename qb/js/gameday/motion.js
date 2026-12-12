@@ -470,7 +470,10 @@ const DOWN_FOR = 5;
 // `body` yards further off than he can stand by his head, his hips or his
 // feet (`over`). He veers across his path (`veers`) more than he backs off
 // (`backs`), to the side the other man is not on (a man within `ahead` of
-// dead ahead, as the sine of the angle, he passes on the one hand), slows
+// dead ahead, as the sine of the angle, he passes on the one hand; and
+// always on one hand or the other: the veer used to ease from one to the
+// other through none at all, and a man who came up to another a hand's
+// breadth off dead ahead turned into him and stood there), slows
 // by as much as `slows` in a crowd, and turns toward where he is going at
 // `turns[0]` a second of what is left, no faster than `turns[1]` (radians
 // a second). Still running on, he looks `sees` seconds ahead and pulls up
@@ -479,8 +482,13 @@ const DOWN_FOR = 5;
 // a man he is up against (within `touch` yards of as near as they can be):
 // as much of his way as is into him, that much of his speed he loses. A man
 // on his feet nearer than `off` yards to the line of a man on the ground
-// steps off him.
-const ROUND_HIM = { man: 0.5, body: 0.55, over: 0.6, off: 0.35, veers: 1.5, backs: 0.6, ahead: [0.15, 0.15], slows: 0.5, turns: [5, 3.2], sees: 0.3, brakes: 2, near: 1.2, touch: 0.04 };
+// steps off him. stands: a man walking who has lost that much of his speed
+// to a man in his way (`stands[0]`) for between `stands[1]` and `stands[2]`
+// seconds goes round by the other hand.
+const ROUND_HIM = { man: 0.5, body: 0.55, over: 0.6, off: 0.35, veers: 1.5, backs: 0.6, ahead: 0.15, slows: 0.5, turns: [5, 3.2], sees: 0.3, brakes: 2, near: 1.2, touch: 0.04, stands: [0.7, 0.4, 0.9] };
+// How far a man on his feet is stepped off the head, the hips and the feet
+// of a man on the ground.
+const OFF_HIM = ROUND_HIM.over + 2 * ROUND_HIM.touch;
 export function createAfter() {
   const recs = new Map();
   let play = null;
@@ -507,9 +515,12 @@ export function createAfter() {
   // How near `p` and the man at `i` there can be.
   const touchOf = (p, i, scale) => (inWay[i + 3] === "" ? ROUND_HIM.over : (girth(p) + inWay[i + 4]) * scale);
   // The way he heads for (ux, uy), bent round whoever is in front of him:
-  // [x, y, how crowded he is (0 to 1)].
+  // [x, y, how crowded he is (0 to 1)]. lead: how much further off than a
+  // man walking he begins to go round (yards). hand: -1 for a man who is
+  // going round the men on their feet by the other hand (one kept
+  // standing: see where he walks back).
   const bent = [0, 0, 0];
-  function round(p, x, y, ux, uy, scale, k = 1) {
+  function round(p, x, y, ux, uy, scale, k = 1, lead = 0, hand = 1) {
     let ax = ux;
     let ay = uy;
     let most = 0;
@@ -519,7 +530,7 @@ export function createAfter() {
       const dy = inWay[i + 1] - y;
       const d = Math.hypot(dx, dy);
       const touch = touchOf(p, i, scale);
-      const reach = touch + inWay[i + 2];
+      const reach = touch + inWay[i + 2] + lead;
       // (A man behind him is not in his way.)
       if (d >= reach || d < 1e-3 || dx * ux + dy * uy < -0.25 * d) continue;
       const w = Math.min(1, (reach - d) / (reach - 0.5 * touch)) * k;
@@ -527,7 +538,7 @@ export function createAfter() {
       // hand for everyone, so two men walking at each other part. (Of a
       // man on the ground, the side his middle is not on.)
       const [sx, sy] = inWay[i + 3] === "" ? [inWay[i + 5] - x, inWay[i + 6] - y] : [dx, dy];
-      const side = clamp(((ux * sy - uy * sx) / (Math.hypot(sx, sy) || 1) - ROUND_HIM.ahead[0]) / ROUND_HIM.ahead[1], -1, 1);
+      const side = ((ux * sy - uy * sx) / (Math.hypot(sx, sy) || 1) < ROUND_HIM.ahead ? -1 : 1) * (inWay[i + 3] === "" ? 1 : hand);
       ax += (uy * side * ROUND_HIM.veers - (dx / d) * ROUND_HIM.backs) * w;
       ay += (-ux * side * ROUND_HIM.veers - (dy / d) * ROUND_HIM.backs) * w;
       most = Math.max(most, w);
@@ -537,17 +548,18 @@ export function createAfter() {
     return bent;
   }
   // How much of the way he is going (hx, hy) is into a man he is up
-  // against (0 to 1).
-  function into(p, r, hx, hy, scale) {
+  // against (0 to 1). ground: into a man on the ground only, from as far
+  // off as he is stepped off one (stepOff) and a touch more.
+  function into(p, r, hx, hy, scale, ground = false) {
     const x = p.x + r.x;
     const y = p.y + r.y;
     let most = 0;
     for (let i = 0; i < inWay.length; i += EACH) {
-      if (inWay[i + 3] === p.id) continue;
+      if (inWay[i + 3] === p.id || (ground && inWay[i + 3] !== "")) continue;
       const dx = inWay[i] - x;
       const dy = inWay[i + 1] - y;
       const d = Math.hypot(dx, dy);
-      if (d >= touchOf(p, i, scale) + ROUND_HIM.touch || d < 1e-3) continue;
+      if (d >= (ground ? OFF_HIM : touchOf(p, i, scale)) + ROUND_HIM.touch || d < 1e-3) continue;
       most = Math.max(most, (hx * dx + hy * dy) / d);
     }
     return most;
@@ -564,9 +576,12 @@ export function createAfter() {
   // And nobody is walked through, or stood up into: two men on their feet
   // closer than two bodies can be part (as separate parts them in play),
   // each no more than `most` yards this frame.
-  // (Not a man on the ground, or one knocked down in the play until he is
-  // up and walking.)
-  const lies = (p, r) => r.mode === "down" || (p.down > 0 && r.mode !== "walk" && r.mode !== "there");
+  // (Not a man on the ground. And a man knocked down in the play, on his
+  // knees until he is up and walking, is not moved: the man on his feet
+  // gives all the room. He was left out altogether, so a man running on
+  // after the whistle ran through him.)
+  const felled = (p, r) => p.down > 0 && r.mode !== "down" && r.mode !== "walk" && r.mode !== "there";
+  const lies = (p, r) => r.mode === "down" || felled(p, r);
   function part(state, scale, most, bodies) {
     const all = [...state.offense, ...state.defense];
     // (The player the camera sits in stands where he is, and the other
@@ -578,10 +593,13 @@ export function createAfter() {
     }
     for (let i = 0; i < all.length; i++) {
       const a = of(all[i]);
-      if (!a || lies(all[i], a)) continue;
+      if (!a || a.mode === "down") continue;
+      const aStays = a.fixed || felled(all[i], a);
       for (let j = i + 1; j < all.length; j++) {
         const b = of(all[j]);
-        if (!b || lies(all[j], b)) continue;
+        if (!b || b.mode === "down") continue;
+        const bStays = b.fixed || felled(all[j], b);
+        if (aStays && bStays) continue;
         const min = bodiesApart(all[i], all[j]) * scale;
         const dx = all[j].x + b.x - all[i].x - a.x;
         const dy = all[j].y + b.y - all[i].y - a.y;
@@ -589,60 +607,113 @@ export function createAfter() {
         if (d >= min) continue;
         const ux = d > 1e-3 ? dx / d : 1;
         const uy = d > 1e-3 ? dy / d : 0;
-        const back = a.fixed ? 0 : (min - d) * (b.fixed ? 1 : 0.5);
-        const on = b.fixed ? 0 : (min - d) * (a.fixed ? 1 : 0.5);
+        const back = aStays ? 0 : (min - d) * (bStays ? 1 : 0.5);
+        const on = bStays ? 0 : (min - d) * (aStays ? 1 : 0.5);
         a.px -= ux * back;
         a.py -= uy * back;
         b.px += ux * on;
         b.py += uy * on;
       }
     }
-    // Nor does anyone stand on a man on the ground: a man on his feet
-    // nearer than `off` to the line of him (head to hips to feet) steps off
-    // it. (A quarterback who slides comes to rest among the men who were
-    // running at him.)
     if (bodies)
       for (const p of all) {
         const r = of(p);
-        if (!r || r.fixed || lies(p, r)) continue;
-        const x = p.x + r.x;
-        const y = p.y + r.y;
-        for (let i = 0; i + 5 < bodies.length; i += 6)
-          for (let j = i; j < i + 4; j += 2) {
-            const sx = bodies[j + 2] - bodies[j];
-            const sy = bodies[j + 3] - bodies[j + 1];
-            const len = sx * sx + sy * sy;
-            const t = len > 1e-6 ? clamp(((x - bodies[j]) * sx + (y - bodies[j + 1]) * sy) / len, 0, 1) : 0;
-            const dx = x - bodies[j] - sx * t;
-            const dy = y - bodies[j + 1] - sy * t;
-            const d = Math.hypot(dx, dy);
-            const min = ROUND_HIM.off * scale;
-            if (d >= min) continue;
-            // (Standing on the very line of him: off it to one side.)
-            const l = Math.sqrt(len) || 1;
-            const [ux, uy] = d > 1e-3 ? [dx / d, dy / d] : [-sy / l, sx / l];
-            r.px += ux * (min - d);
-            r.py += uy * (min - d);
-          }
-        // (And out of reach of his head, his hips and his feet: a man left
-        // nearer one of them than he may walk can't go round it, since
-        // every way round is into it. A quarterback who slides ends up
-        // under the men who were chasing him.)
-        for (let j = 0; j + 1 < bodies.length; j += 2) {
-          const dx = x - bodies[j];
-          const dy = y - bodies[j + 1];
-          const d = Math.hypot(dx, dy);
-          const min = ROUND_HIM.over + 2 * ROUND_HIM.touch;
-          if (d >= min || d < 1e-3) continue;
-          r.px += (dx / d) * (min - d);
-          r.py += (dy / d) * (min - d);
-        }
+        if (r && !r.fixed && !lies(p, r)) stepOff(p, r, bodies, scale);
       }
     for (const p of all) {
       const r = of(p);
       if (!r || r.fixed || !(r.px || r.py)) continue;
       const far = Math.hypot(r.px, r.py);
       const k = far > most ? most / far : 1;
+      r.x += r.px * k;
+      r.y += r.py * k;
+    }
+  }
+  // Nor does anyone stand on a man on the ground: a man on his feet
+  // nearer than `off` to the line of him (head to hips to feet) steps off
+  // it. (A quarterback who slides comes to rest among the men who were
+  // running at him.) Added to how far `r` is to be parted this frame.
+  function stepOff(p, r, bodies, scale) {
+    const x = p.x + r.x;
+    const y = p.y + r.y;
+    for (let i = 0; i + 5 < bodies.length; i += 6)
+      for (let j = i; j < i + 4; j += 2) {
+        const sx = bodies[j + 2] - bodies[j];
+        const sy = bodies[j + 3] - bodies[j + 1];
+        const len = sx * sx + sy * sy;
+        const t = len > 1e-6 ? clamp(((x - bodies[j]) * sx + (y - bodies[j + 1]) * sy) / len, 0, 1) : 0;
+        const dx = x - bodies[j] - sx * t;
+        const dy = y - bodies[j + 1] - sy * t;
+        const d = Math.hypot(dx, dy);
+        const min = ROUND_HIM.off * scale;
+        if (d >= min) continue;
+        // (Standing on the very line of him: off it to one side.)
+        const l = Math.sqrt(len) || 1;
+        const [ux, uy] = d > 1e-3 ? [dx / d, dy / d] : [-sy / l, sx / l];
+        r.px += ux * (min - d);
+        r.py += uy * (min - d);
+      }
+    // (And out of reach of his head, his hips and his feet: a man left
+    // nearer one of them than he may walk can't go round it, since
+    // every way round is into it. A quarterback who slides ends up
+    // under the men who were chasing him.)
+    for (let j = 0; j + 1 < bodies.length; j += 2) {
+      const dx = x - bodies[j];
+      const dy = y - bodies[j + 1];
+      const d = Math.hypot(dx, dy);
+      if (d >= OFF_HIM || d < 1e-3) continue;
+      r.px += (dx / d) * (OFF_HIM - d);
+      r.py += (dy / d) * (OFF_HIM - d);
+    }
+  }
+  // Nor is anybody walked through coming in to the next snap. A man still
+  // on his way and a man on his feet, closer than two bodies can be (or
+  // than their places are, when those are closer), part: a man in his
+  // place stays in it, and the man on his way gives all the room. No more
+  // than `most` yards this frame, and less for a man who has been kept
+  // waiting (EASE.patience), so that everyone still gets there. (He walks
+  // his last steps straight in, and his place is a yard and a third from
+  // the next man's: bound for a place just past another man's, he went
+  // through his shoulder.) Nor does he stand on a man on the ground.
+  function partIn(all, scale, most, down, bodies) {
+    for (const p of all) {
+      const r = recs.get(p.id);
+      if (r) r.px = r.py = 0;
+    }
+    for (let i = 0; i < all.length; i++) {
+      if (down && down(all[i].id)) continue;
+      const a = recs.get(all[i].id);
+      for (let j = i + 1; j < all.length; j++) {
+        const b = recs.get(all[j].id);
+        if ((!a && !b) || (down && down(all[j].id))) continue;
+        const min = Math.min(bodiesApart(all[i], all[j]) * scale, Math.hypot(all[j].x - all[i].x, all[j].y - all[i].y));
+        const dx = all[j].x + (b ? b.x : 0) - all[i].x - (a ? a.x : 0);
+        const dy = all[j].y + (b ? b.y : 0) - all[i].y - (a ? a.y : 0);
+        const d = Math.hypot(dx, dy);
+        if (d >= min) continue;
+        const ux = d > 1e-3 ? dx / d : 1;
+        const uy = d > 1e-3 ? dy / d : 0;
+        if (a) {
+          a.px -= ux * (min - d) * (b ? 0.5 : 1);
+          a.py -= uy * (min - d) * (b ? 0.5 : 1);
+        }
+        if (b) {
+          b.px += ux * (min - d) * (a ? 0.5 : 1);
+          b.py += uy * (min - d) * (a ? 0.5 : 1);
+        }
+      }
+    }
+    if (bodies)
+      for (const p of all) {
+        const r = recs.get(p.id);
+        if (r && !(down && down(p.id))) stepOff(p, r, bodies, scale);
+      }
+    for (const p of all) {
+      const r = recs.get(p.id);
+      if (!r || !(r.px || r.py)) continue;
+      const far = Math.hypot(r.px, r.py);
+      const room = most * clamp((EASE.patience[1] - (r.t || 0)) / (EASE.patience[1] - EASE.patience[0]), 0, 1);
+      const k = far > room ? room / far : 1;
       r.x += r.px * k;
       r.y += r.py * k;
     }
@@ -825,7 +896,7 @@ export function createAfter() {
         inWay.length = 0;
         for (const p of [...state.offense, ...state.defense]) {
           const r = recs.get(p.id);
-          if (r ? !lies(p, r) : still && p.id === still.id && !(down && down(p.id))) inWay.push(p.x + (r ? r.x : 0), p.y + (r ? r.y : 0), ROUND_HIM.man, p.id, girth(p), 0, 0);
+          if (r ? r.mode !== "down" : still && p.id === still.id && !(down && down(p.id))) inWay.push(p.x + (r ? r.x : 0), p.y + (r ? r.y : 0), ROUND_HIM.man, p.id, girth(p), 0, 0);
         }
         bodiesInWay(opts.bodies);
         for (const p of [...state.offense, ...state.defense]) {
@@ -862,9 +933,13 @@ export function createAfter() {
               const to = turned(r, sp, way, dt);
               const [hx, hy] = [Math.cos(to), Math.sin(to)];
               now *= 1 - into(p, r, hx, hy, scale);
-              [r.vx, r.vy] = [hx * now, hy * now];
-              r.x += r.vx * dt;
-              r.y += r.vy * dt;
+              // (Pulled up, he is stopped: not moved a last step with no
+              // speed to show for it.)
+              if (now >= 0.2) {
+                [r.vx, r.vy] = [hx * now, hy * now];
+                r.x += r.vx * dt;
+                r.y += r.vy * dt;
+              }
             }
             if (now < 0.2) [r.vx, r.vy, r.mode] = [0, 0, "wait"];
           } else if (r.mode === "wait") {
@@ -901,15 +976,28 @@ export function createAfter() {
             } else {
               // He walks, or jogs from a long way off, and slows into it,
               // round anyone between him and where he is going.
-              const way = round(p, p.x + r.x, p.y + r.y, tx / far, ty / far, scale, Math.min(1, far / ROUND_HIM.near));
+              const way = round(p, p.x + r.x, p.y + r.y, tx / far, ty / far, scale, Math.min(1, far / ROUND_HIM.near), 0, r.hand || 1);
               const want = Math.min(r.jog ? SCORE.jog * r.pace : (far > EASE.far ? EASE.jog : EASE.walk) * r.pace, Math.max(0.4, far * 2)) * (1 - ROUND_HIM.slows * way[2]);
               const to = turned(r, sp, way, dt);
               const [hx, hy] = [Math.cos(to), Math.sin(to)];
               // (His pace is his own: held up by a man, he has it again
               // as soon as he is past.)
               r.s = Math.min(want, (r.s || 0) + (r.jog ? SCORE.hurries : EASE.quickens) * dt);
-              const now = r.s * (1 - into(p, r, hx, hy, scale));
+              const hit = into(p, r, hx, hy, scale);
+              const now = r.s * (1 - hit);
               r.held = r.arrives && far < SCORE.held[0] && now < 0.5 ? (r.held || 0) + dt : 0;
+              // Kept standing by a man in his way, he tries the other hand
+              // (and has his own again a second after he is clear). Two men
+              // who each have the other on the side they would pass by, with
+              // a man on the ground on the other, each turned into the
+              // other and stood there: after a sack from the quarterback's
+              // eyes, where he does not get up, for as long as it was shown.
+              // (Each man's patience is his own, so they don't change hands
+              // together.)
+              r.stood = hit > ROUND_HIM.stands[0] ? (r.stood || 0) + dt : 0;
+              r.clear = hit > 0 ? 0 : (r.clear || 0) + dt;
+              if (r.stood > ROUND_HIM.stands[1] + ((hashId(p.id) % 5) / 4) * (ROUND_HIM.stands[2] - ROUND_HIM.stands[1])) [r.hand, r.stood] = [-(r.hand || 1), 0];
+              else if (r.clear > 1) r.hand = 1;
               r.vx = hx * now;
               r.vy = hy * now;
               r.x += r.vx * dt;
@@ -959,11 +1047,23 @@ export function createAfter() {
             // to end on his spot, and so does a man who has been kept
             // waiting: everyone gets there.
             r.t = (r.t || 0) + dt;
-            const k = clamp((left - EASE.straight[0]) / (EASE.straight[1] - EASE.straight[0]), 0, 1) * clamp((EASE.patience[1] - r.t) / (EASE.patience[1] - EASE.patience[0]), 0, 1);
-            const way = k > 0 ? round(p, p.x + r.x, p.y + r.y, ux, uy, scale, k) : [ux, uy];
+            const waits = clamp((EASE.patience[1] - r.t) / (EASE.patience[1] - EASE.patience[0]), 0, 1);
+            const k = clamp((left - EASE.straight[0]) / (EASE.straight[1] - EASE.straight[0]), 0, 1) * waits;
+            // (Running in, he sees a man in his way from further off, by
+            // as much faster than a walk as he is going: a man up late off
+            // the ground runs in from fifteen yards at seven and a half
+            // yards a second, and going round from a walker's yard off he
+            // ran on to a man standing in his way, stopped dead and
+            // squeezed by.)
+            const way = k > 0 ? round(p, p.x + r.x, p.y + r.y, ux, uy, scale, k, Math.max(0, Math.hypot(r.vx, r.vy) - EASE.walk) * ROUND_HIM.sees) : [ux, uy];
             const to = turned(r, Math.hypot(r.vx, r.vy), way, dt, Math.max(1, (EASE.straight[0] / left) ** 2));
             [ux, uy] = [Math.cos(to), Math.sin(to)];
             if (k > 0) held = into(p, r, ux, uy, scale) * k;
+            // (Nor on to a man on the ground, however near his place is:
+            // he waits by him until he is up. A man whose place was where
+            // the tackle had been walked on to the two men lying there and
+            // stood on them while they got up.)
+            held = Math.max(held, into(p, r, ux, uy, scale, true) * waits);
           }
           const v = Math.min(r.s * (1 - held), left / Math.max(dt, 1e-3));
           r.vx = ux * v;
@@ -971,6 +1071,7 @@ export function createAfter() {
           r.x += r.vx * dt;
           r.y += r.vy * dt;
         }
+        if (opts.huddle) partIn(all, scale, EASE.parts * dt, down, opts.bodies);
       } else if (recs.size || play) {
         recs.clear();
         play = null;
