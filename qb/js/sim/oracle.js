@@ -192,9 +192,11 @@ export function analyzeSnap(setup, opts = {}) {
     const flip = scan.drop.shovel;
     const before = scan.drop.rpo && !scan.drop.run && !flip ? scan.drop.mesh : Infinity;
     // Never past the last hitch's window: a read is thrown on a beat. (A
-    // route that can't be thrown until later, a screen, has its own first
+    // screen, which can't be thrown until it's set up, has its own first
     // moment's window.)
-    const last = Math.max(scan.lastBeat, curve.length ? curve[0].t : 0) + setup.knobs.rhythmWidth;
+    const rr = scan.byId[rd.id];
+    const screen = rr && rr.route && rr.route.key === "screen";
+    const last = Math.max(scan.lastBeat, screen && curve.length ? curve[0].t : 0) + setup.knobs.rhythmWidth;
     for (const c of curve) {
       if (c.t > sackT - 0.25 || c.t >= before || c.t > last) break;
       if (flip && (c.t < flip - 0.02 || c.t > flip + 0.3)) continue;
