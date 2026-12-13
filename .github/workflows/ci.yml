@@ -122,3 +122,17 @@ jobs:
           failed=0
           for p in "${pids[@]}"; do wait "${p}" || failed=1; done
           exit "${failed}"
+
+      # First person's verdicts on those first snaps (qb/fp/data/first-snap-verdicts.json):
+      # which are replaced under its options, keyed again on every date.
+      - name: Check first person's verdicts on every shipped date (four shards at once)
+        run: |
+          set -euo pipefail
+          pids=()
+          for k in 0 1 2 3; do
+            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-fp-first-verdicts.mjs --check --shard "${k}/4" &
+            pids+=("$!")
+          done
+          failed=0
+          for p in "${pids[@]}"; do wait "${p}" || failed=1; done
+          exit "${failed}"
