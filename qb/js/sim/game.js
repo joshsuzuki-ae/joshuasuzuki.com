@@ -250,7 +250,9 @@ function designedSnap(game, rng, sit, existing) {
   let bestKeyed = null;
   let last = null;
   const keyed = (sc) => sc.analysis && sc.analysis.bestId;
-  const worth = (sc) => keyed(sc) && sc.analysis.reads[0].value >= ANSWER_WORTH && onlyThrowCaught(game, sc);
+  // A snap taken in jet motion has its own key (oracle.js inMotion): it needs an answer too.
+  const inMotionWorth = (sc) => !sc.analysis.inMotion || (!!sc.analysis.inMotion.bestId && sc.analysis.inMotion.reads[0].value >= ANSWER_WORTH);
+  const worth = (sc) => keyed(sc) && sc.analysis.reads[0].value >= ANSWER_WORTH && inMotionWorth(sc) && onlyThrowCaught(game, sc);
   const keep = (sc) => {
     last = sc;
     if (keyed(sc) && (!bestKeyed || sc.analysis.reads[0].value > bestKeyed.analysis.reads[0].value)) bestKeyed = sc;

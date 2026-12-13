@@ -3290,15 +3290,17 @@ test("play grades: no read out-grades the key's answer thrown in its window, and
   for (const [book, dateKey] of [["mcvay", "2026-12-11"], ["reid", "2026-12-12"], ["shanahan", "2026-12-13"]]) {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
     for (const sc of game.scenarios) {
-      const an = sc.analysis;
-      const answer = playAnswer(m, m.game.snapSetup(game, sc), an.reads[0], null, an);
+      // Snapped at once: a jet man still in flight takes the in-motion key (engine.js keyAtSnap).
+      const an = sc.analysis.inMotion || sc.analysis;
+      const answer = playAnswer(m, m.game.snapSetup(game, sc), an.reads[0], null, sc.analysis);
+      assert.equal(answer.analysis, an, `${book} ${dateKey} ${sc.concept}: the snap at once takes the key this test throws`);
       const top = m.grading.gradeSnap(answer);
       assert.ok(top.play >= 0, `${book} ${dateKey} ${sc.concept}: the answer on time grades ${top.play}: ${top.why}`);
       // (Unless the moment he snapped changed the answer's route: then it's worth what it was.)
       const same = !an.reads[0].route || answer.byId[an.reads[0].id].route.key === an.reads[0].route;
       if (same) assert.equal(top.play, top.answerWorth, `${sc.concept}: the answer grades what the key says it's worth`);
       for (const rd of an.reads.slice(1)) {
-        const s = playAnswer(m, m.game.snapSetup(game, sc), rd, null, an);
+        const s = playAnswer(m, m.game.snapSetup(game, sc), rd, null, sc.analysis);
         if (!s.throwInfo || s.throwInfo.targetId !== rd.id) continue;
         reads++;
         const g = m.grading.gradeSnap(s);
