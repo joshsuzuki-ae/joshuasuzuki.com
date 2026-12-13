@@ -22,6 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGame, snapSetup } from "../qb/js/sim/game.js";
 import { analyzeSnap } from "../qb/js/sim/oracle.js";
+import { keyHasAnswer } from "../qb/js/sim/key-answer.js";
 import { PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { unpack } from "../qb/js/app/first-snaps.js";
@@ -39,16 +40,18 @@ function shippedFirst(dateKey, book) {
   return unpack(file.books[book]);
 }
 
-// Whether the first snap has an answer under first person's options, keyed
+// Whether the first snap keeps its place under first person's options: keyed
 // the way the flow keys it (snap-flow.js newGame, ownKeys and keySlot; the
-// oracle's worker asks for eight throws a read).
+// oracle's worker asks for eight throws a read), its key has an answer by the
+// Daily's own tests (key-answer.js keyHasAnswer: worth enough, caught enough,
+// no read beating its first). That is the flow's test for replacing a snap.
 export function keeps(dateKey, book) {
   const first = shippedFirst(dateKey, book);
   const prebuilt = { weather: first.weather, scenarios: first.scenarios.map((sc) => ({ ...sc, analysis: null, analysisPromise: null })) };
   const { knobs, options } = dailyRequest(dateKey, book);
   const game = createGame("daily", knobs, { ...options, asyncAnalyze: true, terminology: "book", snapOptions: { ...SNAP_OPTIONS, playerEyes: false }, prebuilt });
   const a = analyzeSnap({ ...snapSetup(game, game.scenarios[0]), playerEyes: false }, { variants: 8 });
-  return !!(a && a.bestId);
+  return keyHasAnswer(a);
 }
 
 export const replacedOn = (dateKey) => PLAYBOOK_ORDER.filter((book) => !keeps(dateKey, book)).map((book) => `${dateKey}:${book}`);
