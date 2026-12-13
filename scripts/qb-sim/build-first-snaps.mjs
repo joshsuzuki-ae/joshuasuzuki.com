@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGame } from "../../qb/js/sim/game.js";
-import { KNOBS } from "../../qb/js/sim/knobs.js";
+import { dailyRequest } from "../../qb/js/app/daily-request.js";
 import { PLAYBOOK_ORDER } from "../../qb/js/sim/playbooks.js";
 import { pack, unpack } from "../../qb/js/app/first-snaps.js";
 
@@ -46,9 +46,11 @@ export function simId() {
 const simIdModule = (id) => `// Written by scripts/qb-sim/build-first-snaps.mjs: the mark of the simulation\n// (a hash of qb/js/sim) that drew the shipped first snaps. A file with any\n// other mark is never used.\nexport const SIM_ID = "${id}";\n`;
 
 // What the worker hands the page for a date and book (oracle-worker.js,
-// "daily", first), as the page holds it (a structured clone).
+// "daily", first), asked for as the page asks (daily-request.js), as the
+// page holds it (a structured clone).
 export function drawFirst(dateKey, book) {
-  const g = createGame("daily", KNOBS, { dateKey, playbook: book, firstOnly: true });
+  const { knobs, options } = dailyRequest(dateKey, book);
+  const g = createGame("daily", knobs, { ...options, firstOnly: true });
   return structuredClone({ scenarios: g.scenarios.slice(), weather: g.weather });
 }
 const fileText = (id, dateKey, books) => `${JSON.stringify({ simId: id, date: dateKey, books })}\n`;

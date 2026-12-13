@@ -10,7 +10,11 @@ import { createGameEvents } from "../qb/js/app/game-events.js";
 import { createOracle } from "../qb/js/app/oracle-client.js";
 import { PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
 import { playSnap } from "./qb-sim/flow-player.mjs";
-import { simId, shippedDates, check, sample } from "./qb-sim/build-first-snaps.mjs";
+import { simId, shippedDates, check, sample, drawFirst } from "./qb-sim/build-first-snaps.mjs";
+import { dailyRequest } from "../qb/js/app/daily-request.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { posts, FIRST_POSTED } from "./qb-sim/worker-scope.mjs";
+import "../qb/js/sim/oracle-worker.js";
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "qb", "data", "first-snaps");
 const readDay = (d) => JSON.parse(fs.readFileSync(path.join(DIR, `${d}.json`), "utf8"));
@@ -105,6 +109,26 @@ test("first snaps: a game keyed under its own options (first person's) never sta
   const q = flowWith({ dateKey: d, book: "reid", live, shipped: decoy, workerMs: 40, fileMs: 1 });
   await q.flow.newGame({ dateKey: d });
   assert.equal(q.app.game.scenarios[0].seed, 12345);
+});
+
+test("first snaps: the script asks for the Daily as the page does, and the worker hands the page what the script ships", async () => {
+  const [d] = shippedDates();
+  const book = "shanahan";
+  // The page asks with exactly the shared request, and nothing else.
+  const asked = [];
+  const oracle = { ...createOracle(), daily: (knobs, options) => (asked.push({ knobs, options }), new Promise(() => {})) };
+  const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  createSnapFlow({ app, events: createGameEvents(), oracle, prefs: { playbook: book }, savePrefs() {}, tendencies: { observe() {}, finishDaily() {} }, dateKey: d, ui: quiet, clock: fakeClock() }).buildDaily(d, book);
+  assert.equal(asked.length, 1);
+  assert.deepStrictEqual(asked[0], dailyRequest(d, book));
+  assert.equal(asked[0].knobs, KNOBS);
+  // The worker, sent that request, posts as its first snap what the script draws and ships.
+  const { knobs, options } = dailyRequest(d, book);
+  posts.length = 0;
+  assert.throws(() => self.onmessage({ data: { type: "daily", id: 1, knobs: structuredClone(knobs), options: structuredClone(options) } }), (e) => e === FIRST_POSTED);
+  assert.equal(posts.length, 1);
+  assert.deepStrictEqual(posts[0].daily, drawFirst(d, book));
+  assert.deepStrictEqual(unpack(readDay(d).books[book]), posts[0].daily);
 });
 
 test("first snaps: a shipped first snap plays through to its card in every book, with the worker never answering", async () => {

@@ -10,6 +10,7 @@ import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
 import { killWord } from "../sim/audible-codes.js";
 import { createRng } from "../sim/rng.js";
 import { EV } from "./game-events.js";
+import { dailyRequest } from "./daily-request.js";
 import { keyLine, watchKeyDefender } from "./key-line.js";
 import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFlow, advanceFlow, skipCall, finishRecall, replayCall, wordsSaid, relaySaid } from "./call-flow.js";
 
@@ -117,7 +118,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       // (first person's) starts on this, never on QB1's shipped key.
       const firstLive = new Promise((resolve) => (liveFirst = resolve));
       const onFirst = (d) => (firstSnap(d), liveFirst(d));
-      const full = oracle.daily(KNOBS, { dateKey: day, playbook: book }, { onFirst }).then((d) => {
+      const { knobs, options } = dailyRequest(day, book);
+      const full = oracle.daily(knobs, options, { onFirst }).then((d) => {
         dailyCache.set(key, d);
         onFirst(d);
         return d;
