@@ -220,10 +220,16 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     } else if (!app.scenario.analysis) {
       // Off-thread: the answer key is ready long before the play is over.
       // The oracle works the eyes itself (the key is the engine's read).
+      // (A call he has made at the line before it lands is keyed with it:
+      // keyUnderCalls waits for this key and takes it as the snap's own. The
+      // test below is on `callsMade`, so it relies on every call of his
+      // reaching keyUnderCalls, which it does through `act`: a call made
+      // around the flow would leave the snap with no key in force.)
       const sc = app.scenario;
+      const s = app.state;
       sc.analysisPromise = oracle.analyze({ ...snapSetup(game, sc), playerEyes: false }).then((a) => {
         sc.analysis = a;
-        if (app.scenario === sc) app.state.analysis = keyAtSnap(app.state, a);
+        if (app.scenario === sc && app.state === s && !app.keying && !s.callsMade.length) s.analysis = keyAtSnap(s, a);
         return a;
       });
     }
@@ -610,17 +616,33 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   // calls count, and the ball isn't snapped until their key is in: his huts
   // wait (`app.keying.huts`, `keyPending`). The snap's own key stays as
   // `calledKey`, for the day's best possible. A game with its own options
-  // (first person) keys its own calls (keySlot, the protectionCalls option).
+  // (first person) is keyed under them, as its snaps are (keySlot): there
+  // his Mike, slide and max protect are not play calls (engine.js
+  // isPlayCall), so they ask for no key and are judged against the key's own.
   function keyUnderCalls() {
     const s = app.state;
     const game = app.game;
-    if (!s || s.phase !== "presnap" || !game || game.options.snapOptions || game.options.analyze) return;
+    if (!s || s.phase !== "presnap" || !game || game.options.analyze) return;
     const calls = s.callsMade.map((c) => ({ ...c }));
     const want = JSON.stringify(calls);
     if (app.keying ? app.keying.want === want : s.analysis && JSON.stringify(s.keyCalls) === want) return;
     const sc = app.scenario;
     const own = sc.analysis || null;
-    const setup = snapSetup(game, sc);
+    const setup = game.options.snapOptions ? { ...snapSetup(game, sc), playerEyes: false } : snapSetup(game, sc);
+    if (!own && sc.analysisPromise) {
+      // The snap's own key is still being made (a game that starts a snap
+      // before its key is in): the football holds for it, and his calls are
+      // keyed once it is here.
+      const wait = { want, huts: (app.keying ? app.keying.huts : 0) + (s.queuedHuts || 0) };
+      s.queuedHuts = 0;
+      app.keying = wait;
+      sc.analysisPromise.then(() => {
+        if (app.keying !== wait || app.state !== s) return;
+        app.keying = { want: null, huts: wait.huts };
+        keyUnderCalls();
+      });
+      return;
+    }
     const put = (key) => {
       const huts = app.keying ? app.keying.huts : 0;
       app.keying = null;
