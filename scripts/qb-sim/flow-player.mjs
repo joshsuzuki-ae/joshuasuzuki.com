@@ -35,14 +35,15 @@ const quiet = new Proxy({}, { get: (_, k) => (k === "radio" ? quiet : () => {}) 
 // e.g. a createGame's), for `book` on `dateKey`. `gameOptions` as the page
 // passes them (first person's snapOptions); `prefs` (huddleStyle, ...).
 // `ui`: the page's hooks, for a test that reads what the flow asked it to show (default: none).
-export async function flowFor({ daily, dateKey, book, gameOptions = null, prefs = {}, ui = quiet }) {
+// `keys`: the oracle's analyze and replace, if not the real ones.
+export async function flowFor({ daily, dateKey, book, gameOptions = null, prefs = {}, ui = quiet, keys = {} }) {
   const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
   const clock = fakeClock();
   const flow = createSnapFlow({
     app,
     events: createGameEvents(),
     // The page's own oracle client (inline, with no Worker here), on a Daily already built.
-    oracle: { ...createOracle(), daily: async () => daily },
+    oracle: { ...createOracle(), ...keys, daily: async () => daily },
     prefs: { playbook: book, ...prefs },
     savePrefs() {},
     tendencies: { observe() {}, finishDaily() {} },

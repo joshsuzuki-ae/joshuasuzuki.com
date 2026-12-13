@@ -721,7 +721,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       finishSnap();
     } else if (s.phase !== "dead") {
       if (s.phase === "presnap" && app.flow) onFlow(advanceFlow(app.flow, s, dtReal));
-      acc += dtReal;
+      // While the key under his calls at the line is made the football holds:
+      // no steps, so the play clock, the defense and any motion stand where
+      // they are, and the snap he gets is the one the key studies. (The wait
+      // is real time, not time he had: none of it is banked.)
+      if (s.phase === "presnap" && app.keying) acc = 0;
+      else acc += dtReal;
       while (acc >= DT) {
         step(s, DT);
         // The play's key defender and his moves, kept for the card (it

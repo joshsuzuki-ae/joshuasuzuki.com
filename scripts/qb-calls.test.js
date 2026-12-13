@@ -10,6 +10,7 @@ import { PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
 import { createSnap, command, step, readyToSnap, keyFits, answerRead, noPickFor } from "../qb/js/sim/engine.js";
 import { keepsWorth } from "../qb/js/sim/read-ladder.js";
 import { freshSnap, callsChangePlay, analyzeSnap } from "../qb/js/sim/oracle.js";
+import { DT } from "../qb/js/sim/engine.js";
 import { dayCeiling, dayGrade } from "../qb/js/sim/grading.js";
 import { shippedDates } from "./qb-sim/build-first-snaps.mjs";
 import { flowFor } from "./qb-sim/flow-player.mjs";
@@ -203,6 +204,36 @@ test("the no-pick rule is the card's own test: the answer is never picked exactl
     }
   }
   assert.ok(kept > 0 && not > 0, `${kept} presses kept, ${not} not`);
+});
+
+test("while the key under a late call is made the football holds: no play clock runs out, and the snap his held press gets is the one the key studied", async () => {
+  for (const [name, at, cmd] of [["a kill at 2.6 on the clock", 2.6, () => ({ type: "kill" })], ["an audible with 0.6 s left", 2.6, (s) => ({ type: "audible", concept: s.audibles[0] })]]) {
+    const snap = firstSnaps()[5];
+    // A key that lands only when the test says so.
+    let land = null;
+    const keys = { analyze: (setup) => new Promise((resolve) => (land = () => resolve(analyzeSnap(setup, { variants: 8 })))) };
+    const h = await flowFor({ daily: snap.day, dateKey: snap.dateKey, book: snap.book, keys });
+    const frame = () => (h.clock.advance(1000 * DT), h.flow.tick(DT, h.clock.now()), h.flow.pumpEvents());
+    for (let i = 0; i < 60 * 40 && !(h.app.flow && h.app.flow.stage === "line"); i++) (h.app.huddle && h.flow.skipAhead(), frame());
+    const s = h.app.state;
+    for (let i = 0; i < 60 * 30 && s.phase === "presnap" && s.playClock > at; i++) frame();
+    h.flow.act(cmd(s));
+    for (let i = 0; i < s.snapCount; i++) h.flow.doSnap();
+    assert.ok(h.flow.keyPending(), `${name}: the key is being made`);
+    const held = [s.t, s.playClock];
+    // Five seconds pass with the key still out: nothing moves.
+    for (let i = 0; i < 60 * 5; i++) frame();
+    assert.deepEqual([s.phase, s.t, s.playClock], ["presnap", ...held], `${name}: the football held`);
+    land();
+    await new Promise((r) => setTimeout(r, 0));
+    for (let i = 0; i < 60 && s.phase === "presnap"; i++) frame();
+    assert.equal(s.phase, "live", `${name}: his held press snapped it the moment the key landed (${s.result && s.result.kind})`);
+    // The key's own snap: his calls at his moments, the count pressed as soon as he could.
+    const key = freshSnap({ ...snap.setup, callsMade: s.callsMade }, {}, "early");
+    while (key.t < s.t && key.phase !== "dead") step(key);
+    const at2 = (x) => JSON.stringify([x.phase, +x.t.toFixed(6), +x.playClock.toFixed(6), [...x.offense, ...x.defense].map((p) => [p.id, p.routeKey || null, +p.x.toFixed(6), +p.y.toFixed(6)])]);
+    assert.equal(at2(s), at2(key), `${name}: the snap he got is the one the key studied`);
+  }
 });
 
 test("the day's best possible is every snap at its ceiling, never lifted to the grade he got", () => {
