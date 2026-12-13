@@ -4385,6 +4385,81 @@ test("a key made at the line with no reads at all: no answer, no man named, noth
   assert.ok(n >= 6, `${n} throws`);
 });
 
+test("one test says whether a release keeps the read's worth (read-ladder.js keepsWorth): pressed anywhere from 0.9 s before the answer's moment to 1.1 s after, the card gives the answer its worth exactly where the test says so, and the tape says \"Right read\" there and nowhere else", async () => {
+  const m = await load();
+  const ladder = await sim("read-ladder.js");
+  assert.equal(m.grading.readWorth, ladder.readWorth, "the grade's worth is the ladder's");
+  const seen = { kept: 0, not: 0, hair: 0, beat: 0, plus: 0 };
+  for (const [book, day] of [["mcvay", 13], ["johnson", 13], ["mccarthy", 14], ["reid", 16], ["shanahan", 15], ["mcvay", 16]]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      if (!an || !an.reads.length || an.inMotion) continue;
+      const answer = an.reads[0];
+      for (let off = -0.9; off <= 1.1001; off += 0.05) {
+        const s = playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT + off }));
+        const ti = s.throwInfo;
+        if (!ti || ti.throwaway || ti.targetId !== answer.id) continue;
+        const g = m.grading.gradeSnap(s);
+        const pressed = ti.commandT ?? ti.t;
+        const keeps = ladder.keepsWorth(s, s.analysis, answer, pressed);
+        const where = `${book} Dec ${day} ${sc.concept}: ${off.toFixed(2)} s from his moment (pressed ${pressed.toFixed(2)}), ${g.checks.verdict}`;
+        assert.equal(g.checks.keeps, keeps, where);
+        assert.equal(/^Right read/.test(g.release), keeps, `${where}: ${g.release}`);
+        if (keeps) {
+          seen.kept++;
+          assert.equal(g.play, g.answerWorth, `${where}: ${g.play} ${g.why}`);
+          if (g.checks.verdict === "late") seen.hair++;
+          if (g.checks.verdict === "lateBeatSound" || g.checks.verdict === "earlyBeatSound") seen.beat++;
+        } else {
+          seen.not++;
+          assert.ok(g.play <= 0, `${where}: ${g.play} ${g.why}`);
+          if (g.answerWorth > 0) {
+            seen.plus++;
+            assert.ok(g.play < g.answerWorth, where);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(seen.kept > 100 && seen.not > 100 && seen.hair > 20 && seen.plus > 20, JSON.stringify(seen));
+  // The predicate itself, on a read with nothing but its moment: the lead, the beat, a hair late, and no further.
+  const state = { knobs: { rhythmWidth: 0.25 }, los: 30, togo: 10 };
+  const rd = { id: "o_X", grade: "B", idealT: 2, value: 1, int: 0, air: 12, window: 3 };
+  const key = { reads: [rd], bestId: "o_X" };
+  const at = (t) => ladder.keepsWorth(state, key, rd, t);
+  assert.deepEqual([1.55, 1.6, 2, 2.25, 2.5, 2.55, 2.6].map(at), [false, true, true, true, true, true, false], "from 0.4 s before the moment to 0.3 s past the window's end");
+  // A later moment the key studied and found gone ends it at the window.
+  const gone = { ...rd, later: { t: 2.4, value: 0.1, int: 0.25, open: 0.2 } };
+  assert.deepEqual([2.25, 2.3, 2.5].map((t) => ladder.keepsWorth(state, { reads: [gone], bestId: "o_X" }, gone, t)), [true, false, false]);
+  // A later beat the key found sound keeps it there too; an unsound one doesn't.
+  const beat = (value) => ({ ...rd, other: { t: 2.4, value, int: 0, open: 0.5, beat: "hitch" } });
+  assert.deepEqual([2.5, 2.65].map((t) => ladder.keepsWorth(state, { reads: [beat(0.9)], bestId: "o_X" }, beat(0.9), t)), [true, true]);
+  assert.deepEqual([2.5, 2.65].map((t) => ladder.keepsWorth(state, { reads: [beat(0.2)], bestId: "o_X" }, beat(0.2), t)), [false, false]);
+  assert.equal(ladder.keepsWorth(state, null, rd, 2), false);
+});
+
+test("a pick the rule turns into a hand on the ball where the answer keeps its worth a hair late: the note says what the tape says, not \"on time\"", async () => {
+  const m = await load();
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
+  let n = 0;
+  for (const sc of game.scenarios) {
+    const an = sc.analysis;
+    if (!an || !an.reads.length || an.inMotion) continue;
+    const answer = an.reads[0];
+    const s = playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.1 }));
+    if (!s.throwInfo || s.throwInfo.targetId !== answer.id) continue;
+    if (m.grading.gradeSnap(s).release !== "Right read, a hair late.") continue;
+    n++;
+    // The engine's side, as the rule will have it: the pick is a breakup.
+    s.result = { kind: "incomplete", why: "broken up", by: null, savedPick: true, yards: 0, t: s.result.t, timeToThrow: s.result.timeToThrow };
+    const g = m.grading.gradeSnap(s);
+    assert.equal(g.notes[0], "Right read, a hair late: the defender got a hand on it. That one's his.");
+    assert.equal(g.play, g.answerWorth);
+  }
+  assert.ok(n >= 2, `${n} snaps`);
+});
+
 test("Shanahan's Better answer is a note and nothing else: it shows only when the dagger is the answer, and no credit sits beside it, with the answer key or without", async () => {
   const m = await load();
   let found = null;
