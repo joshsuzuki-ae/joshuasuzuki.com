@@ -3871,7 +3871,7 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
   let studied = 0;
   let blocked = 0;
   for (const book of ["shanahan", "reid"]) {
-    for (const dateKey of ["2026-12-20", "2026-12-21"]) {
+    for (const dateKey of ["2026-12-20", "2026-12-21", "2026-12-22"]) {
       const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
       for (const sc of game.scenarios) {
         const an = sc.analysis;
