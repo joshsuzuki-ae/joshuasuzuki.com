@@ -19,10 +19,11 @@
 //   --engines webkit       (default: chromium,webkit,firefox)
 //   --threads 6            Node's draws at once (default: the cores less one)
 //
-// Every date and book takes about 25 minutes on eight cores (Node about
-// four, each engine about seven). Run it after a change to qb/js/sim/math.js
-// or to how the simulation uses numbers, and before a launch. It exits 1 if
-// anything differs. Playwright's WebKit is Safari's engine built for the
+// Every date and book takes about 11 minutes on eight idle cores (Node
+// about two and a half, each engine about three). Run it after a change to
+// qb/js/sim/math.js or to how the simulation uses numbers (a new sort, a
+// number turned into text that feeds dice), and before a launch. It exits 1
+// if anything differs. Playwright's WebKit is Safari's engine built for the
 // machine it runs on; a Mac or a phone is still worth a look by hand.
 import fs from "node:fs";
 import http from "node:http";
