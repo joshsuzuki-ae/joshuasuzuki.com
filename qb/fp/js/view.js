@@ -36,6 +36,48 @@ export function deepBallRise(s, deadFor = 0) {
   return RISE.height * amount * smooth((s.t - ti.t) / RISE.up) * (1 - smooth((deadFor - RISE.hold) / RISE.down));
 }
 
+// Seeing his receivers over his own line. His eyes are level with his
+// linemen's helmets, so a lineman four yards off covers a man twelve yards
+// downfield: with his eyes on the man the play is meant to go to, at the
+// moment to throw, that man is hidden or mostly hidden behind the two lines
+// on about a quarter of Daily snaps. With `on`, the view sits `height` yards
+// over his eyes while he holds the ball in the pocket (0.2 takes a quarter
+// to a sixth, and a half to a quarter on the middle of the field from under
+// center). He already stands straight, so this is the camera above his head
+// and not a taller man: it is off unless the page is asked for it
+// (?eyes=tall).
+//
+// It comes up with his drop: nothing at the snap, all of it at the top of
+// the drop (never in less than `least` seconds), and on a run-pass option
+// from the mesh. It comes back to his own eyes as a defender closes on him,
+// from `near` yards to `hit`, so a man about to hit him is in his face and
+// not under his chin; when he leaves the pocket; and at the whistle. It
+// holds through his throw, and is never added to the deep ball's rise: the
+// view takes the larger of the two.
+export const TALL = { on: false, height: 0.2, near: 2.4, hit: 1.3, least: 0.4 };
+
+// Holding the ball in the pocket to throw it: not a called run or an option,
+// not a bootleg (he leaves the pocket by design), not running, escaping to
+// a side or out past his tackles.
+export function inThePocket(s) {
+  return s.phase === "live" && !!s.ball && s.ball.state === "held" && !s.noPass && !s.qbRunner && !s.escapeDir && !s.outsidePocket && !!s.drop && !s.drop.boot;
+}
+
+// How far up his drop has brought him, 0 to 1; nothing out of the pocket.
+export function standingTall(s) {
+  if (!inThePocket(s)) return 0;
+  const from = s.drop.rpo ? s.drop.mesh || 0 : 0;
+  return smooth((s.t - from) / Math.max(TALL.least, s.drop.setTime - from));
+}
+
+// How much of it the nearest defender leaves him: all of it with nobody
+// inside `near` yards, none with a man inside `hit`.
+export function roomToStand(s) {
+  let nearest = Infinity;
+  for (const d of s.defense) nearest = Math.min(nearest, Math.hypot(d.x - s.qb.x, d.y - s.qb.y));
+  return smooth((nearest - TALL.hit) / (TALL.near - TALL.hit));
+}
+
 // Down after the whistle. The world says how his head is turned each frame;
 // once his eyes are near the ground the view tips and turns with his head, so
 // a sack, a tackle and a slide each tip it the way he actually falls. A
@@ -84,7 +126,7 @@ export function angleDiff(a, b) {
 }
 
 export function createView() {
-  return { x: CENTER_X, y: 20, z: STANDING, yaw: DOWNFIELD, pitch: -0.05, roll: 0, fov: FOV.line, mode: "helmet", bob: 0, stride: 0, shake: 0, yawRate: 0, snapped: true };
+  return { x: CENTER_X, y: 20, z: STANDING, yaw: DOWNFIELD, pitch: -0.05, roll: 0, fov: FOV.line, mode: "helmet", bob: 0, stride: 0, shake: 0, yawRate: 0, snapped: true, tall: 0, room: 1, lift: 0, over: 0 };
 }
 
 const ease = (dt, k) => 1 - Math.exp(-dt * k);
@@ -208,6 +250,7 @@ export function updateView(view, s, ctx, dt) {
   view.x += (g.x - view.x) * kp;
   view.y += (g.y - view.y) * kp;
   view.z += (g.z - view.z) * (cut ? 1 : ease(dt, sky ? 4 : 14));
+  standTall(view, s, ctx, sky, cut, dt);
   const ka = cut ? 1 : ease(dt, g.k);
   const turn = angleDiff(view.yaw, g.yaw) * ka;
   view.yaw += turn;
@@ -224,13 +267,40 @@ export function updateView(view, s, ctx, dt) {
   return view;
 }
 
+// The pocket's height (TALL), kept beside the view's own. `tall` is how far
+// up his drop has brought him, eased as a change of stance is where it
+// steps (out of the pocket, the whistle); `room` is what the nearest
+// defender leaves of it, taken as it is, so he is all the way down by the
+// hit however fast the man comes. `lift` is the part of the view's own
+// height that is the deep ball's rise (eased as the view's height is), and
+// `over` is what the camera adds: whatever of the pocket's height that rise
+// has not already given, so the two are never added and the picture does
+// not dip at the release.
+function standTall(view, s, ctx, sky, cut, dt) {
+  if (!TALL.on || sky) {
+    view.tall = 0;
+    view.room = 1;
+    view.lift = 0;
+    view.over = 0;
+    return;
+  }
+  const k = cut ? 1 : ease(dt, 14);
+  // Once the ball is gone he keeps what he had, until the whistle.
+  if (s.phase !== "air" && s.phase !== "yac") {
+    view.tall += (standingTall(s) - view.tall) * k;
+    if (inThePocket(s)) view.room = roomToStand(s);
+  }
+  view.lift += (deepBallRise(s, ctx.deadFor) - view.lift) * k;
+  view.over = Math.max(0, TALL.height * view.tall * view.room - view.lift);
+}
+
 // The camera to render with: the eased view plus bob and shake.
 export function cameraOf(view, time, out) {
   const b = view.stride || 0;
   const sh = view.shake;
   out.x = view.x;
   out.y = view.y;
-  out.z = view.z + Math.sin(view.bob) * 0.02 * b + Math.sin(time * 61) * 0.03 * sh;
+  out.z = view.z + view.over + Math.sin(view.bob) * 0.02 * b + Math.sin(time * 61) * 0.03 * sh;
   out.yaw = view.yaw + Math.sin(time * 47) * 0.012 * sh;
   out.pitch = view.pitch + Math.sin(time * 53) * 0.01 * sh;
   out.roll = view.roll + Math.sin(view.bob * 0.5) * 0.006 * b;
