@@ -7,9 +7,8 @@ import { createGame, addDailySnap, snapSetup } from "../qb/js/sim/game.js";
 import { DT, createSnap } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { command, step } from "../qb/js/sim/engine.js";
-import { watchKey } from "../qb/js/sim/concept-keys.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
-import { keyLine } from "../qb/js/app/key-line.js";
+import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
 
 async function wholeDaily(knobs, options) {
   const g = createGame("daily", knobs, options);
@@ -155,31 +154,39 @@ test("snap flow: a cached Daily starts without building, and the teach tape repl
   assert.ok(Math.abs(s.qb.x - final.x) < 1e-3 && Math.abs(s.qb.y - final.y) < 1e-3, "the field is left on the final frame");
 });
 
+// A snap played headlessly with the key defender watched as the flow watches
+// him. `eyes(s)`, when given, is the receiver the player's eyes are on each
+// tick (the snap is then set up with the player's eyes, as first person's
+// mouse is); `to` is the role thrown to at `at` (default read 1).
+function keyedSnap({ seed = 7, concept, formation, coverage, at, to = null, eyes = null }) {
+  const s = createSnap({ seed, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: concept, coverage, auto: true, ...(eyes ? { playerEyes: true } : {}) });
+  const before = [keyLine(s)];
+  watchKeyDefender(s);
+  before.push(keyLine(s));
+  command(s, { type: "snap" });
+  let thrown = false;
+  for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
+    if (eyes && s.phase === "live" && s.ball.state === "held") command(s, { type: "look", id: eyes(s) });
+    if (!thrown && s.phase === "live" && s.t >= at) thrown = command(s, { type: "throw", id: to ? s.byRole[to].id : s.reads[0].id, throwType: "bullet" });
+    step(s);
+    watchKeyDefender(s);
+  }
+  return { s, line: keyLine(s), before };
+}
+const JUMP_VERBS = /He (jumped|came down on|bit on) the /;
+
 test("the card's key line: on a concept with a key it names the key defender and what he did, after the play and never before the snap", async () => {
-  const play = (concept, formation, coverage, at) => {
-    const s = createSnap({ seed: 7, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: concept, coverage, auto: true });
-    assert.equal(keyLine(s), null, "nothing at the line");
-    watchKey(s);
-    assert.equal(keyLine(s), null, "nor while he is under center");
-    command(s, { type: "snap" });
-    let thrown = false;
-    for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
-      watchKey(s);
-      if (!thrown && s.phase === "live" && s.t >= at) thrown = command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
-      step(s);
-    }
-    return { s, line: keyLine(s) };
-  };
   // What each job is called and each move's word; which move he makes on a
   // snap is the engine's business (a football round may change it), so the
   // line is checked against the snap's own record, not a move pinned here.
   const JOB = { flat: /^The key was the flat defender \(the [A-Za-z ]+, No\. \d+\)\. /, corner: /^The key was the corner \(No\. \d+\)\. /, post: /^The key was the post safety \(No\. \d+\)\. / };
   const DID = { sits: "sat on", widens: "widened with", sinks: "sank under", squats: "squatted on", bails: "bailed with", bites: "bit on", stays: "stayed on", jumps: "jumped", "comes down": "came down on" };
-  const seen = { move: 0, early: 0, none: 0 };
+  const seen = { move: 0, early: 0, none: 0, post: 0 };
   for (const [concept, formation] of [["stick", "gunTrips"], ["smash", "gunDoubles"], ["yankee", "iPro"], ["mesh", "gunDoubles"]]) {
     for (const coverage of ["cover3", "cover2", "cover1"]) {
       for (const at of [0.3, 2.2, 2.6]) {
-        const { s, line } = play(concept, formation, coverage, at);
+        const { s, line, before } = keyedSnap({ concept, formation, coverage, at });
+        assert.deepEqual(before, [null, null], "nothing at the line, nor while he is under center");
         const where = `${concept} vs ${coverage}, thrown at ${at} s: ${line}`;
         const km = s.keyMoves;
         if (!CONCEPTS[concept].keyRead || !km) {
@@ -190,9 +197,16 @@ test("the card's key line: on a concept with a key it names the key defender and
         }
         assert.match(line, JOB[km.job], where);
         assert.ok(line.includes(`No. ${s.byId[km.id].num}`), where);
+        // The catch has the last word (its own test, below).
+        if (/ when the ball got there\.$/.test(line)) continue;
         const last = km.moves[km.moves.length - 1];
         const name = km.now || (last && last.move);
-        if (km.startedAt === null || km.startedAt === undefined) {
+        if (km.job === "post") {
+          // The post safety's line is the engine's commit, not the route he happens to be nearer.
+          assert.equal(JUMP_VERBS.test(line), !!keyCommit(s), where);
+          if (!keyCommit(s)) assert.match(line, /\. (He stayed on the post\.|He left the post for the [a-z ]+\.|The ball was gone before the [a-z ]+ broke, so there was nothing of his to read yet\.)$/, where);
+          seen.post++;
+        } else if (km.startedAt === null || km.startedAt === undefined) {
           // Out before the route that starts the read has broken: no move of his to name.
           assert.match(line, /\. The ball was gone before the [a-z ]+ broke, so there was nothing of his to read yet\.$/, where);
           seen.early++;
@@ -205,11 +219,97 @@ test("the card's key line: on a concept with a key it names the key defender and
       }
     }
   }
-  assert.ok(seen.move >= 3 && seen.early >= 3 && seen.none >= 3, `the three kinds of card were all seen: ${JSON.stringify(seen)}`);
+  assert.ok(seen.move >= 3 && seen.early >= 3 && seen.none >= 3 && seen.post >= 3, `the kinds of card were all seen: ${JSON.stringify(seen)}`);
   assert.ok(!CONCEPTS.mesh.keyRead);
   // Every move a concept's read names has its word for the card.
   const src = readFileSync(new URL("../qb/js/app/key-line.js", import.meta.url), "utf8");
   for (const [k, c] of Object.entries(CONCEPTS)) for (const mv of (c.keyRead ? c.keyRead.moves : [])) assert.ok(src.includes(`${/ /.test(mv.name) ? `"${mv.name}"` : mv.name}: "`), `${k}: no word for "${mv.name}"`);
+});
+
+test("the card's key line: the post safety is said to have jumped a route only when the engine committed him to it, and to have stayed only when it didn't (a cross running by under him is not a jump)", async () => {
+  // Yankee and Burner Post against a single-high safety, with the player's eyes: stared at the post from the snap,
+  // or held on the route under the safety through the fake and then brought to the post. Snaps found by what they
+  // show, not by seed: one where the old reading (the route he would be less late to) says he jumped and he never did.
+  const under = { yankee: "f1", burnerPost: "f2" };
+  const post = { yankee: "b1", burnerPost: "f1" };
+  const when = { yankee: 2.2, burnerPost: 3.2 };
+  const seen = { committed: 0, never: 0, nearerUnderButNever: 0, atCatch: 0 };
+  let theCase = null;
+  for (const [concept, formation] of [["yankee", "iPro"], ["burnerPost", "gunTrips"]]) {
+    if (!keyedSnap({ concept, formation, coverage: "cover3", at: 9 }).s.keyMoves) continue;
+    for (let seed = 1; seed <= 24; seed++) {
+      for (const how of ["stare", "hold"]) {
+        // The post on its beat; held, the eyes leave the route under him 0.2 s after the fake ends.
+        const { s, line } = keyedSnap({ seed, concept, formation, coverage: "cover3", at: when[concept], to: post[concept], eyes: (st) => st.byRole[how === "hold" && st.t <= Math.max(st.drop.fake || 0, 0.75) + 0.2 ? under[concept] : post[concept]].id });
+        const km = s.keyMoves;
+        if (!km || km.job !== "post") continue;
+        const where = `${concept} seed ${seed}, ${how}: ${line}`;
+        const safety = s.byId[km.id];
+        const commit = keyCommit(s);
+        // The line reads the engine's own record.
+        assert.equal(!!commit, !!safety.ai.jumped, where);
+        if (commit) assert.equal(commit.toId, safety.ai.jumped.id, where);
+        const saidWhere = / when the ball got there\.$/.test(line);
+        if (saidWhere) seen.atCatch++;
+        // Never a jump he didn't make, never a stay when he had gone.
+        assert.ok(!(JUMP_VERBS.test(line) && !commit), where);
+        assert.ok(!(/He stayed on the post\./.test(line) && commit), where);
+        if (!saidWhere) assert.equal(JUMP_VERBS.test(line), !!commit, where);
+        if (commit) {
+          seen.committed++;
+          if (!saidWhere) assert.ok(line.endsWith(`He ${concept === "yankee" ? "jumped the deep cross" : "came down on the dig"}.`), where);
+        } else {
+          seen.never++;
+          // The old reading: the nearer of the two throws at the release was the route under him.
+          if (km.now && km.now !== "stays") {
+            seen.nearerUnderButNever++;
+            if (!theCase && how === "stare" && !saidWhere) theCase = { where, line };
+          }
+        }
+      }
+    }
+  }
+  assert.ok(seen.committed >= 3 && seen.never >= 3, JSON.stringify(seen));
+  assert.ok(seen.nearerUnderButNever >= 1 && theCase, `a snap where he stood over the post while the route under him ran by: ${JSON.stringify(seen)}`);
+  assert.match(theCase.line, /^The key was the post safety \(No\. \d+\)\. He stayed on the post\.$/, theCase.where);
+});
+
+test("the card's key line: the catch has the last word. Thrown to one of the read's routes, a verb that doesn't fit where he was when the ball got there gives way to where he was", async () => {
+  // A flat defender said to be on a route when the ball left.
+  let found = null;
+  for (const [concept, formation] of [["stick", "gunTrips"], ["slantFlat", "gunDoubles"]]) {
+    for (const coverage of ["cover3", "cover2", "cover4"]) {
+      for (const at of [1.2, 1.6, 2.0]) {
+        const k = keyedSnap({ concept, formation, coverage, at, to: "rb" });
+        if (!found && k.s.keyMoves && k.s.keyMoves.now && / He (sat on|widened with|sank under) the [a-z ]+\.$/.test(k.line)) found = k;
+      }
+    }
+  }
+  assert.ok(found, "a snap whose line names his move at the release");
+  const { s } = found;
+  const read = CONCEPTS[s.concept].keyRead;
+  const move = read.moves.find((m) => m.name === s.keyMoves.now);
+  const other = read.moves.find((m) => m.on !== move.on) || { on: move.to };
+  const name = (role) => (s.byRole[role].route.name.toLowerCase() === "corner" ? "corner route" : s.byRole[role].route.name.toLowerCase());
+  const withCatch = (role, yards) => {
+    s.keySeen = { ...s.keySeen, air: true, arrived: role ? { toId: s.byRole[role].id, yards } : null };
+    return keyLine(s);
+  };
+  const held = withCatch(null);
+  // Borne out: on the man the words put him on, away from the other one.
+  assert.equal(withCatch(move.on, 1.5), held);
+  assert.equal(withCatch(other.on, 9), held);
+  // Not borne out: the line says where he was instead.
+  assert.ok(withCatch(move.on, 7.4).endsWith(`. He was 7 yards from the ${name(move.on)} when the ball got there.`), withCatch(move.on, 7.4));
+  assert.ok(withCatch(other.on, 0.8).endsWith(`. He was on the ${name(other.on)} when the ball got there.`), withCatch(other.on, 0.8));
+  assert.ok(withCatch(other.on, 3.2).endsWith(`. He was 3 yards from the ${name(other.on)} when the ball got there.`));
+  // A throw to a man outside the read says nothing about his move.
+  assert.equal(withCatch("rb", 1), held);
+  // And the flow keeps where he was: on a real throw to one of the read's routes the record is there.
+  const real = keyedSnap({ concept: s.concept, formation: s.formation, coverage: s.coverageKey, at: 1.6, to: move.on });
+  if (real.s.result.kind !== "sack") {
+    assert.ok(real.s.keySeen.arrived && real.s.keySeen.arrived.toId === real.s.byRole[move.on].id && real.s.keySeen.arrived.yards >= 0, JSON.stringify(real.s.keySeen));
+  }
 });
 
 test("snap flow: the flow watches the key as the snap plays and the recorded snap carries the card's line", async () => {

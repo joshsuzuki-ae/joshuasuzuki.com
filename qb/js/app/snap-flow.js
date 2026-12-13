@@ -9,9 +9,8 @@ import { createRunFilm } from "../sim/run-film.js";
 import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
 import { killWord } from "../sim/audible-codes.js";
 import { createRng } from "../sim/rng.js";
-import { watchKey } from "../sim/concept-keys.js";
 import { EV } from "./game-events.js";
-import { keyLine } from "./key-line.js";
+import { keyLine, watchKeyDefender } from "./key-line.js";
 import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFlow, advanceFlow, skipCall, finishRecall, replayCall, wordsSaid, relaySaid } from "./call-flow.js";
 
 // A game's flow from one snap to the next, with no DOM: the Daily's
@@ -633,7 +632,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
         step(s, DT);
         // The play's key defender and his moves, kept for the card (it
         // only reads the snap: concept-keys.js).
-        watchKey(s);
+        watchKeyDefender(s);
         acc -= DT;
         if (s.phase !== "presnap") recordFrame();
         if (s.phase === "dead") break;
