@@ -7,7 +7,9 @@ import { unpack } from "../qb/js/app/first-snaps.js";
 import { createGame, snapSetup } from "../qb/js/sim/game.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
-import { createSnap, command, step, readyToSnap, keyFits, answerRead, noPickFor } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, readyToSnap, keyFits, answerRead, answerReads, noPickFor } from "../qb/js/sim/engine.js";
+import { keyAnswers } from "../qb/js/sim/key-answer.js";
+import { readWorth } from "../qb/js/sim/read-ladder.js";
 import { keepsWorth } from "../qb/js/sim/read-ladder.js";
 import { freshSnap, callsChangePlay, analyzeSnap } from "../qb/js/sim/oracle.js";
 import { DT } from "../qb/js/sim/engine.js";
@@ -233,6 +235,67 @@ test("while the key under a late call is made the football holds: no play clock 
     while (key.t < s.t && key.phase !== "dead") step(key);
     const at2 = (x) => JSON.stringify([x.phase, +x.t.toFixed(6), +x.playClock.toFixed(6), [...x.offense, ...x.defense].map((p) => [p.id, p.routeKey || null, +p.x.toFixed(6), +p.y.toFixed(6)])]);
     assert.equal(at2(s), at2(key), `${name}: the snap he got is the one the key studied`);
+  }
+});
+
+test("two answers on a beaten key: keyAnswers lists a key's answers; the Daily's keys have one, a key made at the line a second when another read beat its first and passes", () => {
+  const read = (id, value, comp, int = 0, first = 0) => ({ id, value, comp, air: 6, int, chosenOn: { int: first } });
+  const [a, b] = [read("a", 0.5, 0.7), read("b", 0.9, 0.8)];
+  const key = (over = {}) => ({ bestId: "a", beaten: true, reads: [a, b], answers: ["a", "b"], ...over });
+  const ids = (k, atTheLine) => keyAnswers(k, { atTheLine }).map((r) => r.id);
+  assert.deepEqual(ids(key(), false), [], "the Daily's: beaten, no answer");
+  assert.deepEqual(ids(key({ beaten: false, answers: undefined }), false), ["a"]);
+  assert.deepEqual(ids(key(), true), ["a", "b"], "at the line: both");
+  assert.deepEqual(ids(key({ answers: undefined }), true), ["a"], "no second named: the first");
+  assert.deepEqual(ids(key({ reads: [a, read("b", 0.9, 0.8, 0.125)] }), true), ["a"], "a second picked in its fresh throws isn't one");
+  assert.deepEqual(ids(key({ reads: [a, read("b", 0.9, 0.8, 0, 0.125)] }), true), ["a"], "nor one picked in its first");
+  assert.deepEqual(ids(key({ reads: [read("a", 0.1, 0.7), b] }), true), ["b"], "the first fails the tests: the second alone");
+});
+
+test("two answers on a beaten key: a key made under his calls whose first read is beaten gets the best of the reads that beat it as a second answer, and either thrown where the card keeps its worth is never picked", () => {
+  let found = null;
+  for (const { setup } of firstSnaps().slice(0, 25)) {
+    const s = createSnap(setup);
+    command(s, { type: "set" });
+    for (const calls of [[{ type: "audible", concept: s.audibles[0], at: 2 }], [{ type: "maxProtect", at: 2 }], [{ type: "kill", at: 2 }]]) {
+      const an = analyzeSnap({ ...setup, callsMade: calls }, { variants: 8 });
+      if (an && an.answers) {
+        found = { setup, an };
+        break;
+      }
+    }
+    if (found) break;
+  }
+  assert.ok(found, "a beaten key under a call among the shipped first snaps");
+  const { setup, an } = found;
+  const [first, second] = an.answers.map((id) => an.reads.find((r) => r.id === id));
+  assert.ok(an.beaten && first.id === an.bestId && first === an.reads[0], "the first is the key's own answer");
+  assert.ok(second.grade === "B" && second.value > first.value, "the second is the best of those that beat it, tagged with the first");
+  // Picked in none of its studied throws: a study with the no-pick rule on (which only turns a pick into a hand on the ball) gives the same numbers.
+  assert.ok(second.int === 0 && second.chosenOn.int === 0);
+  assert.equal(keyAnswers(an).length, 0, "the Daily's test still fails a beaten key");
+  // A hair late to the second is priced on its own worth, as to the first: a later moment is studied for it.
+  if (readWorth({ los: setup.los, togo: setup.togo }, second).value > 0 && !(second.other && second.other.t > second.idealT)) assert.ok(second.later || second.laterBlocked, "the second answer's later moment");
+  // The engine: both are answers, and the no-pick rule is the card's test for whichever he threw to.
+  const s = createSnap({ ...setup, noPickOnRightRead: true });
+  Object.assign(s, { analysis: an, keyUnderCalls: true });
+  assert.deepEqual(answerReads(s).map((r) => r.id), an.answers);
+  assert.equal(answerRead(s), first);
+  let kept = 0;
+  for (const rd of [first, second]) {
+    for (let d = -0.6; d <= 0.8; d += 0.1) {
+      const t = rd.idealT + d;
+      s.throwInfo = { targetId: rd.id, t, commandT: t };
+      const keeps = keepsWorth(s, an, rd, t);
+      assert.equal(noPickFor(s), keeps, `${rd.id} pressed ${d.toFixed(1)} s from his moment`);
+      if (keeps) kept++;
+    }
+  }
+  assert.ok(kept > 0);
+  const other = an.reads.find((r) => !an.answers.includes(r.id));
+  if (other) {
+    s.throwInfo = { targetId: other.id, t: other.idealT, commandT: other.idealT };
+    assert.equal(noPickFor(s), false, "nobody else is protected");
   }
 });
 

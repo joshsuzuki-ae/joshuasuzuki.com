@@ -1,5 +1,5 @@
 import { createRng } from "./rng.js";
-import { keyHasAnswer } from "./key-answer.js";
+import { keyAnswers } from "./key-answer.js";
 import { keepsWorth } from "./read-ladder.js";
 import { clamp, lerp, angleDiff, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
@@ -459,15 +459,19 @@ export function keyFits(state) {
   return JSON.stringify(state.keyCalls) === JSON.stringify(state.callsMade);
 }
 
-// The answer of the key in force, or null: the one place that says whether a
-// key has one (the no-pick rule, the grade, the card and the day's best
-// possible read it). Every key in force is held to the Daily's own tests
-// (key-answer.js keyHasAnswer): the snap's own key and its in-motion key in
-// full, a key made under his calls at the line without `beaten`.
+// The answers of the key in force (key-answer.js keyAnswers): the one place
+// that says whether a key has one (the no-pick rule, the grade, the card and
+// the day's best possible read it). Every key in force is held to the
+// Daily's own tests: the snap's own key and its in-motion key in full, a key
+// made under his calls at the line without `beaten`, and with a second answer
+// when another read beat its first.
+export function answerReads(state) {
+  if (!keyFits(state)) return [];
+  return keyAnswers(state.analysis, { atTheLine: state.keyUnderCalls });
+}
+// The first of them, or null, for what needs one man.
 export function answerRead(state) {
-  if (!keyFits(state)) return null;
-  const an = state.analysis;
-  return keyHasAnswer(an, { atTheLine: state.keyUnderCalls }) ? an.reads[0] : null;
+  return answerReads(state)[0] || null;
 }
 
 function presnapCommand(state, cmd) {
@@ -2605,11 +2609,13 @@ function checkSack(state) {
 export { rightReadOnTime as noPickFor };
 function rightReadOnTime(state) {
   if (!state.setup.noPickOnRightRead) return false;
-  // (QB1: the answer of the key in force. First person's keys follow their own rule.)
+  // (QB1: the answers of the key in force, the man thrown to among them. First person's keys follow their own rule.)
   const an = state.analysis;
-  const best = state.setup.protectionCalls ? (an && an.bestId ? an.reads.find((r) => r.id === an.bestId) : null) : answerRead(state);
   const ti = state.throwInfo;
-  if (!best || !ti || ti.throwaway || ti.targetId !== best.id) return false;
+  if (!ti || ti.throwaway) return false;
+  const answers = state.setup.protectionCalls ? (an && an.bestId ? an.reads.filter((r) => r.id === an.bestId) : []) : answerReads(state);
+  const best = answers.find((r) => r.id === ti.targetId);
+  if (!best) return false;
   // Exactly where the card gives the answer its worth (read-ladder.js): the
   // dice never take away what the grade pays, and protect nothing it doesn't.
   return keepsWorth(state, an, best, ti.commandT ?? ti.t);

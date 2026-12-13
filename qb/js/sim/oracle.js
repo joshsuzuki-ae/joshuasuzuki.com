@@ -1,6 +1,6 @@
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
-import { caughtEnough } from "./key-answer.js";
+import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 import { hypot } from "./math.js";
 
@@ -372,6 +372,24 @@ export function analyzeSnap(setup, opts = {}) {
     else if (best && rd.value >= 0.62 * best.value && rd.int < 0.3 && caughtEnough(rd)) rd.grade = "A";
     else rd.grade = "C";
   }
+  // A key made under his calls at the line (setup.callsMade) can't be drawn
+  // again when another read beats its first, as the Daily is: of the reads
+  // that beat it, those that pass the answer's own tests and were picked in
+  // none of their studied throws (their first eight, `chosenOn`, and their
+  // fresh eight), the best becomes a second answer (`answers`: the first's id
+  // and its, in that order; key-answer.js keyAnswers), tagged "B" with the
+  // first, and given a later moment on its own worth. It isn't studied
+  // again with the no-pick rule on, as the first is: the rule only turns a
+  // pick into a hand on the ball, and it has none, so its fresh numbers are
+  // what that study would give.
+  let answers = null;
+  if (best && beaten && Array.isArray(setup.callsMade)) {
+    const also = reads.filter((rd) => rd !== best && rd.value > best.value && rd.chosenOn && rd.chosenOn.int === 0 && rd.int === 0 && rd.value >= ANSWER_WORTH && caughtEnough(rd)).sort((a, b) => b.value - a.value)[0];
+    if (also) {
+      also.grade = "B";
+      answers = [best.id, also.id];
+    }
+  }
   // A later moment for the grade (`rd.later`, never an answer and never a
   // beat): for the answer and each sound read with no later beat studied, a
   // hitch after the read's moment, past the drop's last hitch if that is
@@ -389,7 +407,9 @@ export function analyzeSnap(setup, opts = {}) {
   const answerWorth = best ? readWorth(field, best).value : 0;
   for (const rd of which === "none" ? [] : reads) {
     if ((rd.grade !== "B" && rd.grade !== "A") || (rd.other && rd.other.t > rd.idealT) || scan.drop.shovel) continue;
-    if (which === "plus" && Math.min(readWorth(field, rd).value, answerWorth) <= 0) continue;
+    // (An answer is priced on its own worth, the second as the first; a sound read on the lesser of its own and the first answer's.)
+    const own = readWorth(field, rd).value;
+    if (which === "plus" && (rd === best || (answers && answers.includes(rd.id)) ? own : Math.min(own, answerWorth)) <= 0) continue;
     const t = rd.idealT + hitch;
     if (scan.drop.rpo && !scan.drop.run && t >= scan.drop.mesh) {
       rd.laterBlocked = { t, why: "handoff" };
@@ -421,6 +441,7 @@ export function analyzeSnap(setup, opts = {}) {
     }
   }
   const key = { reads, bestId: best ? best.id : null, clear, beaten, sackT, lastBeat: scan.lastBeat };
+  if (answers) key.answers = answers;
   // Snapped the moment the game first allows, a man still in jet motion runs
   // the flat (engine.js snap): that snap has its own key, which the engine
   // takes when the ball is snapped that way (engine.js keyAtSnap).
