@@ -219,6 +219,13 @@ export function lateClose(scenario) {
 const CLEAR_TRIES = 6;
 const MAX_TRIES = 200;
 const ANSWER_WORTH = 0.25;
+// A Daily's answer is a good throw: caught at least half the time on its
+// fresh study (oracle.js), a deep ball (DEEP_AIR yards in the air) three
+// times in eight.
+const ANSWER_CAUGHT = 0.5;
+const DEEP_CAUGHT = 0.375;
+const DEEP_AIR = 20;
+const caughtEnough = (a) => a.comp >= ((a.air ?? 0) >= DEEP_AIR ? DEEP_CAUGHT : ANSWER_CAUGHT) - 1e-9;
 const KNOWN_GOOD_SEEDS = 4;
 
 // When the answer is a single throw whatever the player does (the shovel's
@@ -252,7 +259,7 @@ function designedSnap(game, rng, sit, existing) {
   const keyed = (sc) => sc.analysis && sc.analysis.bestId;
   // A snap taken in jet motion has its own key (oracle.js inMotion): it needs an answer too.
   const inMotionWorth = (sc) => !sc.analysis.inMotion || (!!sc.analysis.inMotion.bestId && sc.analysis.inMotion.reads[0].value >= ANSWER_WORTH);
-  const worth = (sc) => keyed(sc) && sc.analysis.reads[0].value >= ANSWER_WORTH && inMotionWorth(sc) && onlyThrowCaught(game, sc);
+  const worth = (sc) => keyed(sc) && sc.analysis.reads[0].value >= ANSWER_WORTH && caughtEnough(sc.analysis.reads[0]) && inMotionWorth(sc) && onlyThrowCaught(game, sc);
   const keep = (sc) => {
     last = sc;
     if (keyed(sc) && (!bestKeyed || sc.analysis.reads[0].value > bestKeyed.analysis.reads[0].value)) bestKeyed = sc;

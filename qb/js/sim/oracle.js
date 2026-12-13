@@ -135,9 +135,11 @@ function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
 const SUCCESS_WEIGHT = 0.7;
 // A hitch, for a drop with no beat of its own (seconds).
 const HITCH = 0.45;
+// The answer's second study throws with these dice (study's seeds are 1..variants).
+const RESTUDY_SEED = 100;
 // Throw to `id` at `t`, `variants` times with fresh throw dice: what it does
 // (`out`: the share of throws that got out of his hand).
-function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK) {
+function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
   let comp = 0;
   let conv = 0;
   let succ = 0;
@@ -148,7 +150,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK) {
   let outs = 0;
   const out = {};
   for (let v = 0; v < variants; v++) {
-    const s = freshSnap(setup, { throwSeed: v + 1 }, snapAt);
+    const s = freshSnap(setup, { throwSeed: seedBase + v + 1 }, snapAt);
     if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
     let thrown = false;
     for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
@@ -290,6 +292,18 @@ export function analyzeSnap(setup, opts = {}) {
   // so it mustn't be one that would be). The answer leads the list.
   const best = setup.noPickOnRightRead ? reads.find((rd) => rd.int === 0) : reads[0];
   if (best) reads.unshift(...reads.splice(reads.indexOf(best), 1));
+  // The answer is the best of several reads on a few throws each (and on a
+  // Daily one none of whose throws was picked), so its own throws flatter it,
+  // most of all deep. It is studied again on fresh throws, and those are its
+  // numbers: the odds, its value, and the bar a sound read is held to. What
+  // chose it stays as `chosenOn`.
+  if (best) {
+    const again = study(setup, best.id, best.idealT, variants, snapAt, RESTUDY_SEED);
+    // (On a Daily the right read on time is never picked: those are breakups.)
+    if (setup.noPickOnRightRead && again.int) Object.assign(again, { value: again.value + 2.5 * again.int, saved: again.int, int: 0 });
+    best.chosenOn = { comp: best.comp, ypa: best.ypa, int: best.int, value: best.value };
+    for (const k of ["comp", "conv", "succ", "big", "int", "ypa", "value"]) best[k] = again[k];
+  }
   const second = reads[1];
   for (const rd of reads) {
     if (rd === best) rd.grade = "B";
