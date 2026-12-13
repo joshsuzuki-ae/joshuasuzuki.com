@@ -53,7 +53,7 @@ All from regular-season plays; two-point tries are left out.
 
 Beside his habits, the comparison looks at how well the player played: the
 share of his dropbacks on which he threw the right read on time (the answer
-key's read inside the grade's standard on-time window; on a play changed at
+key's read thrown on time by the grade's standard allowance; on a play changed at
 the line, full decision and timing credit). That share is read against where
 each quarterback ranks in the table by `epaPerDropback`: none right is the
 bottom of the ranking, all right the top.
@@ -74,10 +74,10 @@ clear, the habits lead and efficiency shares in the distance.
 Each choice is also set against what that same snap asks of a quarterback
 with no leanings: the answer key's read, thrown on time, leans nowhere and is
 never a risky throw, however deep or late it is, and any other throw is
-compared with the rest of the men on offer. "On time" is the window the grade
+compared with the rest of the men on offer. "On time" is the span the grade
 gives full timing credit for. That comes from each snap's own options and
 answer key, so a playbook (or a new build of the simulation) whose answers run
-deep, late or tight doesn't tilt the match.
+deep, late or into narrow windows doesn't tilt the match.
 
 The sentence under the matched name only names a habit when it is clearly
 more than luck for the chances the player had (about a 1-in-50 count or
@@ -87,8 +87,8 @@ says how often he threw the right read on time, or that nothing stood out.
 | QB1 tendency (per chance the snap offered) | NFL statistic |
 |---|---|
 | Throw depth: where the target sat between the shallowest and deepest route available, against the other men on offer | `airYards` |
-| Time to throw: how far outside the on-time window around the target's own best moment the ball came out (a sack counts as holding it, unless the throw was already called) | `timeToThrow` |
-| Sacks taken: sacks on dropbacks with the rush on him (not counted if the throw was already called, or if it got home before the answer's window closed) | `pressureSackPct` |
+| Time to throw: how far outside on time, around the target's own best moment, the ball came out (a sack counts as holding it, unless the throw was already called) | `timeToThrow` |
+| Sacks taken: sacks on dropbacks with the rush on him (not counted if the throw was already called, or if it got home while the answer was still on time) | `pressureSackPct` |
 | Checkdowns: throws to the checkdown back when he and someone else were out, against an even share of the other men | `checkdownPct` |
 | Throwaways: per dropback, expected more with the rush on him | `throwawayPct` |
 | Risky throws: picked, thrown to the trap, or to a man his result card calls covered, against how many of the other men the card calls covered when the ball left (never the answer's read on time) | `riskPct` |

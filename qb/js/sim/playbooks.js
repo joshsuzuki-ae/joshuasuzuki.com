@@ -144,7 +144,7 @@ export function mechanicBlurb(m) {
     case "condensedSplits":
       return "Condensed splits: receivers inside the numbers, crossers with rubs, room outside.";
     case "timingPurity":
-      return "Timing: narrower rhythm windows, and on-beat throws score a rhythm bonus.";
+      return "Timing: less time either side of the beat, and on-beat throws score a rhythm bonus.";
     case "rpo":
       return "RPOs: read the conflict defender during the mesh.";
     case "windowDressing":

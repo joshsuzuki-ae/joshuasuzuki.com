@@ -3400,7 +3400,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
   const snaps = laddered(m, 2);
   assert.ok(snaps.length >= 1, `${snaps.length} snaps to test`);
   const praise = /dime|Anticipation|Through the sticks|window\.$/;
-  const before = /^Thrown before his window, which starts at (\d+\.\d\d) s/;
+  const before = /^Thrown before he was on time \(from (\d+\.\d\d) s\)/;
   for (const { game, sc, an } of snaps) {
     const a = an.reads[0];
     const where = `${sc.concept} vs ${sc.coverage}`;
@@ -3427,7 +3427,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       // The card gives the window's real start (0.4 s before his moment), and doesn't name "a better read" over an answer box that names him.
       assert.equal(Number(g.why.match(before)[1]), Number((a.idealT - 0.4).toFixed(2)), g.why);
       assert.ok(!/A better read was there/i.test(g.why), g.why);
-      assert.equal(g.release, "Right man, before his window.");
+      assert.equal(g.release, "Right man, before he was on time.");
       assert.equal(g.gradedAsRead, null);
     }
     // Picked there, it is a pick; into a covered man, what any such throw costs, naming who was open.
@@ -3462,11 +3462,11 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       const g = grade(unsound, t);
       assert.equal(g.checks.verdict, "early", `${where}: more than 0.4 s before the unsound beat is before anything the key studied`);
       assert.ok(g.play <= -0.5, `${where}: ahead of an unsound beat (${t.toFixed(2)} s) it is -0.5 at best: ${g.play} ${g.why}`);
-      assert.ok(before.test(g.why) && !/a beat early/i.test(g.why), `the card says before his window, not a beat early: ${g.why}`);
-      assert.equal(Number(g.why.match(before)[1]), Number((a.idealT - w).toFixed(2)), "his window starts where the throw is sound");
-      assert.equal(g.release, "Right man, before his window.");
-      assert.ok(!/wait the hitch/i.test(g.why), `this far ahead the card says where the throw is: ${g.why}`);
-      if (g.play === -0.5 && /first beat/.test(g.why)) assert.ok(g.why.endsWith(`Even his first beat was too early: the throw is on the hitch, at ${a.idealT.toFixed(2)} s.`), g.why);
+      assert.ok(before.test(g.why) && !/a beat early/i.test(g.why), `the card says before he was on time, not a beat early: ${g.why}`);
+      assert.equal(Number(g.why.match(before)[1]), Number((a.idealT - w).toFixed(2)), "he is on time from where the throw is sound");
+      assert.equal(g.release, "Right man, before he was on time.");
+      assert.ok(!/wait a beat/i.test(g.why), `this far ahead the card says where the throw is: ${g.why}`);
+      if (g.play === -0.5 && /first beat/.test(g.why)) assert.ok(g.why.endsWith(`His first beat was too early as well: the throw is a beat later, at ${a.idealT.toFixed(2)} s.`), g.why);
       ladder.push(Math.max(g.play, -0.5));
     }
     {
@@ -3534,14 +3534,14 @@ test("play grades: the ladder in press time. Before anything the key studied a t
     assert.equal(beat.release, "Right read, a beat early: it was there too.");
     const ahead = grade(sound, a.idealT - 1.3);
     assert.ok(ahead.play <= 0 && ahead.checks.verdict === "early", "before the sound beat's window: the throw it was");
-    assert.equal(Number(ahead.why.match(before)[1]), Number((a.idealT - 0.82).toFixed(2)), "his window starts 0.4 s before the sound beat");
+    assert.equal(Number(ahead.why.match(before)[1]), Number((a.idealT - 0.82).toFixed(2)), "he is on time from 0.4 s before the sound beat");
 
     // A later beat: sound, the worth; unsound, -0.5. The grade is the read's:
     // caught anyway, it stands and the note says he got away with it.
     const lateSound = grade(keyWith(an, 0.42, 0.9), a.idealT + 0.42);
     assert.equal(lateSound.play, worth);
-    assert.equal(lateSound.release, "Right read, a hitch late: it was there too.");
-    for (const [key, t, way, said] of [[keyWith(an, 0.42, 0.1), a.idealT + 0.42, /^Late: by then /, "Right man, a hitch late."], [unsound, a.idealT - 0.42, /^Early: he hadn't cleared /, "Right man, a beat early."]]) {
+    assert.equal(lateSound.release, "Right read, a beat late: it was there too.");
+    for (const [key, t, way, said] of [[keyWith(an, 0.42, 0.1), a.idealT + 0.42, /^Late: by then /, "Right man, a beat late."], [unsound, a.idealT - 0.42, /^Early: he hadn't cleared /, "Right man, a beat early."]]) {
       const s = pressRead(m, game, sc, key, a.id, t);
       const at = s.result.t;
       s.result = { kind: "complete", yards: 34, t: at };
@@ -3599,7 +3599,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       [-0.42, 0.9, 0, -0.42, worth, /^A beat early, and it was there too\. A sound read/],
       [0.42, 0.1, 0, 0.42, -0.5, /^Late to \S+: by then /],
       [0.42, 0.9, 0.65, 0.42, -1.5, /^Late to \S+: 65% of throws on that beat are picked/],
-      [0.42, 0.9, 0, 0.42, worth, /^A hitch late, and it was there too\. A sound read/],
+      [0.42, 0.9, 0, 0.42, worth, /^A beat late, and it was there too\. A sound read/],
     ]) {
       const g = grade(keyWithSound(an, gap, share, int), b.idealT + d, b.id);
       assert.equal(g.play, play, `${where}: the sound read ${d} from its moment with a beat at ${gap} worth ${share}, picked ${int}: ${g.play} ${g.why}`);
@@ -3613,7 +3613,7 @@ test("play grades: the ladder in press time. Before anything the key studied a t
     for (const [key, cap] of [[keyWithSound(an, null), 0], [keyWithSound(an, -0.42, 0.1), -0.5], [keyWithSound(an, -0.42, 0.9, 0.45), -1]]) {
       const g = grade(key, b.idealT - 1.3, b.id);
       assert.equal(g.checks.verdict, "early");
-      assert.ok(g.play <= cap && /^Thrown to \S+ before his window, which starts at \d+\.\d\d s/.test(g.why) && !praise.test(g.why), `${where}: a sound read before anything the key studied is ${cap} at best: ${g.play} ${g.why}`);
+      assert.ok(g.play <= cap && /^Thrown to \S+ before he was on time \(from \d+\.\d\d s\)/.test(g.why) && !praise.test(g.why), `${where}: a sound read before anything the key studied is ${cap} at best: ${g.play} ${g.why}`);
     }
   }
 });
@@ -3666,7 +3666,7 @@ test("play grades: the late side. A read with no later beat keeps its worth for 
         assert.equal(now.play, -0.5, `${where}: gone ${d} from his moment: ${now.why}`);
         assert.ok(/^Late: by then /.test(now.why), now.why);
         assert.deepEqual([now.checks.verdict, now.release], ["lateGone", "Right man, late."]);
-        assert.ok(!now.notes.some((n) => /^Late: the window was|^Rhythm:|Right read/.test(n)), `one verdict on the timing: ${now.notes.join(" / ")}`);
+        assert.ok(!now.notes.some((n) => /^Late: his moment was|^Rhythm:|Right read/.test(n)), `one verdict on the timing: ${now.notes.join(" / ")}`);
       } else assert.deepEqual([now.play, now.checks.verdict], [was.play, "late"], `${where}: past that moment's window it is late, as today`);
     }
     // The grade is the read's: caught anyway, it stands and the note says so.
@@ -3805,7 +3805,7 @@ test("play grades: a throw marked down says how it fares. Beside \"Z was the bet
     assert.match(late.why, /^Late: by then [A-Za-z ]+ was closing on him\. A throw there is caught 13% of the time, against 88% on his beat\. He got away with it; throw it on the beat\.$/, late.why);
     const early = play(beat(-0.42, { comp: 0.5, succ: 0.125 }), a.id, a.idealT - 0.42, caught).g;
     assert.equal(early.play, -0.5);
-    assert.match(early.why, /^Early: he hadn't cleared [A-Za-z ]+ yet\. A throw there is a success 13% of the time, against 75% on his beat\. He got away with it; wait the hitch\.$/, early.why);
+    assert.match(early.why, /^Early: he hadn't cleared [A-Za-z ]+ yet\. A throw there is a success 13% of the time, against 75% on his beat\. He got away with it; wait a beat\.$/, early.why);
     // Level on the rates there, the yards a throw are what the beat costs.
     const short = play({ ...beat(0.42, { comp: 0.875, succ: 0.75, ypa: 5.2 }), reads: [{ ...beat(0.42, { comp: 0.875, succ: 0.75, ypa: 5.2 }).reads[0], ypa: 14.4 }, ...beat(0.42, {}).reads.slice(1)] }, a.id, a.idealT + 0.42, caught).g;
     assert.equal(short.play, -0.5);
@@ -3830,7 +3830,7 @@ test("the card's Every throw table shows the yards a throw gains, in whole yards
 
 test("play grades: one verdict on timing a card. The rhythm line shows only when the read's own beat note has nothing to say", async () => {
   const m = await load();
-  const beatSaid = /^(Early|Late|A beat early|A hitch late|Between the beats|Thrown before)/;
+  const beatSaid = /^(Early|Late|A beat early|A beat late|Between the beats|Thrown before)/;
   let rhythm = 0;
   let spoke = 0;
   // McCarthy's Dailies, as many as it takes to see both kinds of card.

@@ -42,7 +42,7 @@ export const COVERAGES = {
     family: "C2",
     shell: "2",
     roles: { LCB: { t: "zone", zone: "flatL" }, RCB: { t: "zone", zone: "flatR" }, FS: { t: "zone", zone: "halfW" }, SS: { t: "zone", zone: "halfS" }, NB: { t: "zone", zone: "curlS" }, MIKE: { t: "zone", zone: "pole" }, WILL: { t: "zone", zone: "curlW" }, SAM: { t: "zone", zone: "curlS" } },
-    blurb: "Cover 2 with the Mike running the deep middle. Seams are tight; the dig in front of him is not.",
+    blurb: "Cover 2 with the Mike running the deep middle. The seams are closed; the dig in front of him is not.",
   },
   twoMan: {
     name: "2-Man",

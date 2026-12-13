@@ -183,7 +183,7 @@ export function gradeSnap(state) {
     checks.thrownCatch = thrownCatch(state, oracleRead, v);
     if (v.verdict === "late") {
       checks.lateBy = v.lateBy;
-      notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
+      notes.push(`Late: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
     } else if (v.verdict === "anticipation") notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
     else if (v.verdict === "early" && !creditedRead(oracleRead)) notes.push(`Early: his moment was ${oracleRead.idealT.toFixed(2)} s.`);
   } else if (ti) {
@@ -197,7 +197,7 @@ export function gradeSnap(state) {
     else {
       checks.timing = "late";
       checks.lateBy = lateBy - w;
-      if (checks.lateBy > LATE) notes.push(`Late on the beat: released at ${ti.t.toFixed(2)} s, ${lateBy.toFixed(2)} s after the last hitch. Let your feet tell you when.`);
+      if (checks.lateBy > LATE) notes.push(`Late: released at ${ti.t.toFixed(2)} s, ${lateBy.toFixed(2)} s after the last beat. Let your feet tell you when.`);
     }
   }
 
@@ -218,7 +218,7 @@ export function gradeSnap(state) {
     const hotVsPressure = ti.targetId === state.hotId && (COVERAGES[state.coverageKey].pressure || (state.protection && state.protection.free.length));
     if (hotVsPressure) {
       if (checks.decision === "worse" || checks.decision === "trap") checks.decision = "sound";
-      notes.push("Hot throw against pressure: that's the answer when they bring one more than you can block.");
+      notes.push("Hot throw against pressure: that's where the ball goes when they bring one more than you can block.");
     }
     if (checks.decision === "worse" && tgt && top.id !== tgt.id && top.open - tOpen > 0.35 && !(an && an.reads.length)) notes.push(`${state.byId[top.id].label} was the open man at release.`);
   }
@@ -500,12 +500,12 @@ function unsoundBeat(state, rd, way, isAnswer) {
     // Caught and still marked down: how a throw on that beat fares beside the read's own moment, where the key has it.
     const t = telling(rd, o);
     const fares = !t ? "" : t.yards ? ` A throw there gains ${t.b} yards, against ${t.a} on his beat.` : ` A throw there is ${t.word} ${pct(t.b)} of the time, against ${pct(t.a)} on his beat.`;
-    return [g, way === "early" ? `${head}: he hadn't cleared ${who} yet.${fares} He got away with it; wait the hitch.` : `${head}: by then ${who} was closing on him.${fares} He got away with it; throw it on the beat.`];
+    return [g, way === "early" ? `${head}: he hadn't cleared ${who} yet.${fares} He got away with it; wait a beat.` : `${head}: by then ${who} was closing on him.${fares} He got away with it; throw it on the beat.`];
   }
-  return [g, way === "early" ? `${head}: he hadn't cleared ${who}. Wait the hitch.` : `${head}: by then ${who} had got to him. Throw it on the beat.`];
+  return [g, way === "early" ? `${head}: he hadn't cleared ${who}. Wait a beat.` : `${head}: by then ${who} had got to him. Throw it on the beat.`];
 }
 // At a sound other beat the read is worth what it is on its own.
-const beatWords = (v) => (v === "earlyBeatSound" ? "A beat early, and it was there too. " : v === "lateBeatSound" ? "A hitch late, and it was there too. " : "");
+const beatWords = (v) => (v === "earlyBeatSound" ? "A beat early, and it was there too. " : v === "lateBeatSound" ? "A beat late, and it was there too. " : "");
 
 // Thrown before anything the key studied (more than LEAD before the read's
 // earliest beat): graded as the throw it was, the way a throw with no key is
@@ -514,7 +514,7 @@ const beatWords = (v) => (v === "earlyBeatSound" ? "A beat early, and it was the
 // of an unsound beat it is that beat's minus at best, and a danger play when
 // it is picked or a defender got to it.
 function earlyThrow(state, checks, ctx, out, rd, need, isAnswer) {
-  const when = `Thrown${isAnswer ? "" : ` to ${state.byId[rd.id].label}`} before his window, which starts at ${windowStart(rd, state.knobs.rhythmWidth, need).toFixed(2)} s`;
+  const when = `Thrown${isAnswer ? "" : ` to ${state.byId[rd.id].label}`} before he was on time (from ${windowStart(rd, state.knobs.rhythmWidth, need).toFixed(2)} s)`;
   // Who the field had open then, for a throw graded as a worse read.
   const snap = (state.throwInfo && state.throwInfo.readSnapshot) || [];
   const top = snap.reduce((m, x) => (x.open > m.open ? x : m), { open: 0 });
@@ -526,10 +526,10 @@ function earlyThrow(state, checks, ctx, out, rd, need, isAnswer) {
   // Ahead of an unsound beat the throw has a fault of its own, so a ball a
   // defender got to is a danger play there, as it is on any faulted throw.
   const r = state.result;
-  if (cap < 0 && r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped")) return out(Math.min(cap, -1), `${when}. Even his first beat was too early, and a defender got to it. A danger play.`);
-  if (cap <= -1) return out(cap, `${when}. Even his first beat was too early: ${pct(before.int)} of throws there are picked. A danger play.`);
-  // (This far ahead "wait the hitch" would land him on the unsound beat: say where the throw is.)
-  if (cap < 0) return out(cap, `${when}. Even his first beat was too early: the throw is on the hitch, at ${rd.idealT.toFixed(2)} s.`);
+  if (cap < 0 && r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped")) return out(Math.min(cap, -1), `${when}. His first beat was too early as well, and a defender got to it. A danger play.`);
+  if (cap <= -1) return out(cap, `${when}. His first beat was too early as well: ${pct(before.int)} of throws there are picked. A danger play.`);
+  // (This far ahead "wait a beat" would land him on the unsound beat: say where the throw is.)
+  if (cap < 0) return out(cap, `${when}. His first beat was too early as well: the throw is a beat later, at ${rd.idealT.toFixed(2)} s.`);
   return out(0, `${when}: the expected play.`);
 }
 
@@ -765,7 +765,7 @@ function sackGrade(state, checks, ctx) {
   const heldPast = answer && answer.value >= 0.25 && r.t > limit && !queued;
   const heldLong = !answer && r.t > limit && !queued;
   if (heldPast || heldLong) {
-    const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the answer at ${answer.idealT.toFixed(2)} s.` : "Held it past the last hitch.";
+    const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the answer at ${answer.idealT.toFixed(2)} s.` : "Held it past the last beat.";
     if (r.fumble) return out(-1.5, `${why} And the ball came out. A danger play.`);
     return out(heldPast ? -1 : -0.5, why);
   }
@@ -934,7 +934,7 @@ function releaseVerdict(state, checks, best) {
   const late = checks.timing === "late" && checks.lateBy > LATE;
   switch (checks.verdict) {
     case "early":
-      return "Right man, before his window.";
+      return "Right man, before he was on time.";
     case "earlyBeat":
       return "Right man, a beat early.";
     case "earlyBeatSound":
@@ -942,9 +942,9 @@ function releaseVerdict(state, checks, best) {
     case "step":
       return "Right man, a shade early.";
     case "lateBeat":
-      return "Right man, a hitch late.";
+      return "Right man, a beat late.";
     case "lateBeatSound":
-      return "Right read, a hitch late: it was there too.";
+      return "Right read, a beat late: it was there too.";
     case "lateGone":
       return "Right man, late.";
     case "late":
@@ -1119,7 +1119,7 @@ function sackNote(state) {
   const t = r.t;
   if (state.stunt && !state.stunt.passed && r.by && state.byId[r.by].rush?.loop) return `Sacked at ${t.toFixed(2)} s. The end looped inside on a twist and the line didn't pass it off.`;
   if (r.blind) return `Sacked from the blind side at ${t.toFixed(2)} s.${r.fumble ? " The ball came out." : ""}`;
-  if (t > state.lastBeat + 0.6) return `Sacked at ${t.toFixed(2)} s. You got to the last hitch and held it: that's when the pocket closes.`;
+  if (t > state.lastBeat + 0.6) return `Sacked at ${t.toFixed(2)} s. You got to the last beat and held it: that's when the pocket closes.`;
   return `Sacked at ${t.toFixed(2)} s.`;
 }
 
