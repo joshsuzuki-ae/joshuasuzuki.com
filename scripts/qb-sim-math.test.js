@@ -4,8 +4,11 @@
 // works out a Daily, a key or a grade may use the engine's:
 //   1. the six functions give recorded bits (scripts/qb-sim/math-pins.json)
 //      with the engine's own taken away, so they can't lean on them;
-//   2. a first snap is drawn, keyed, played and graded with them taken away;
-//   3. no file in qb/js/sim names anything of Math's but what is exact in
+//   2. off the pins, they give the recorded digests of 4.5 million seeded
+//      results (scripts/qb-sim/math-sweep.mjs), and every special value the
+//      language names;
+//   3. a first snap is drawn, keyed, played and graded with them taken away;
+//   4. no file in qb/js/sim names anything of Math's but what is exact in
 //      every engine, or uses the power operator.
 // scripts/qb-sim/engines-check.mjs checks the same in real browsers.
 import test from "node:test";
@@ -21,6 +24,8 @@ import { unpack } from "../qb/js/app/first-snaps.js";
 import { drawFirst, shippedDates } from "./qb-sim/build-first-snaps.mjs";
 import { simAnswer } from "./qb-sim/flow-player.mjs";
 import { checkMathPins, FUNCTIONS } from "./qb-sim/math-pins.mjs";
+import { checkSpecialValues } from "./qb-sim/math-special.mjs";
+import { checkHeldSweep, sweepDigest, HELD } from "./qb-sim/math-sweep.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SIM_DIR = path.join(ROOT, "qb", "js", "sim");
@@ -54,6 +59,23 @@ test("the simulation's math: each of the six gives its recorded bits, on the sim
   // The check catches what it is for: a correct answer off by the last digit.
   const nearly = { ...simMath, hypot: (x, y) => Math.sqrt(x * x + y * y) };
   assert.ok(checkMathPins(PINS, nearly).wrong.length > 100, "a hypot that is right to the last digit but one is caught");
+});
+
+test("the simulation's math: off the pins, 4.5 million seeded results give their recorded digests (every bit of a double at random, each function's working span, the simulation's ranges), without the engine's", async () => {
+  const { digests, results, wrong } = await withoutEngineMath(() => checkHeldSweep(simMath));
+  assert.equal(digests, 18);
+  assert.equal(results, 4500000);
+  assert.deepEqual(wrong, [], `not the recorded results (a method in qb/js/sim/math.js changed: that redraws the Daily): ${wrong.join(", ")}`);
+  // The digest catches what it is for: one result in 250,000 off by its last digit.
+  let calls = 0;
+  const once = (x, y) => (++calls === 123457 ? simMath.hypot(x, y) * (1 + Number.EPSILON) : simMath.hypot(x, y));
+  assert.notEqual(sweepDigest(once, "hypot", "sim", HELD.seed, HELD.n), HELD.digests.hypot.sim);
+});
+
+test("the simulation's math: every special value the language names (NaN, zeros of both signs, infinities, subnormals, huge arguments, atan2's quadrants and axes, hypot at overflow and underflow, exp and log at their limits)", async () => {
+  const { checked, wrong } = await withoutEngineMath(() => checkSpecialValues(simMath));
+  assert.equal(checked, 128);
+  assert.deepEqual(wrong, []);
 });
 
 test("the simulation's math: a first snap is drawn, keyed, played and graded with the engine's functions taken away, and is the shipped one", async () => {

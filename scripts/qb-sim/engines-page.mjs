@@ -6,6 +6,8 @@ import { dailyRequest } from "/qb/js/app/daily-request.js";
 import { pack } from "/qb/js/app/first-snaps.js";
 import * as simMath from "/qb/js/sim/math.js";
 import { checkMathPins, FUNCTIONS } from "/scripts/qb-sim/math-pins.mjs";
+import { checkSpecialValues } from "/scripts/qb-sim/math-special.mjs";
+import { checkHeldSweep } from "/scripts/qb-sim/math-sweep.mjs";
 
 let worker = null;
 let nextId = 1;
@@ -41,14 +43,17 @@ window.engines = {
       theWorker().postMessage({ type: "daily", id, ...dailyRequest(dateKey, book) });
     });
   },
-  // The pins in this engine: the simulation's six against the recorded bits,
-  // and how many of the engine's own functions miss them (why the
-  // simulation has its own).
+  // The simulation's six in this engine, against the recorded bits (the
+  // pins), the special values and the seeded sweep, and how many of the pins
+  // the engine's own functions miss (why the simulation has its own).
   async math() {
     const pins = await (await fetch("/scripts/qb-sim/math-pins.json")).json();
     const { checked, wrong } = checkMathPins(pins, simMath);
     const engine = Object.fromEntries(FUNCTIONS.map((n) => [n, checkMathPins(pins, Math, [n]).wrong.length]));
-    return { checked, wrong: wrong.slice(0, 5), wrongCount: wrong.length, engine, agent: navigator.userAgent };
+    // Off the pins: the special values, and the seeded sweep's digests.
+    const special = checkSpecialValues(simMath);
+    const held = checkHeldSweep(simMath);
+    return { checked, wrong: [...wrong.slice(0, 5), ...special.wrong.slice(0, 5), ...held.wrong.map((w) => `the seeded sweep: ${w}`)], wrongCount: wrong.length, engine, special: { checked: special.checked, wrong: special.wrong.length }, held: { digests: held.digests, results: held.results, wrong: held.wrong.length }, agent: navigator.userAgent };
   },
 };
 window.enginesReady = true;

@@ -3,7 +3,8 @@
 // every shipped date and book, the page's own worker in Chromium, WebKit and
 // Firefox draws the Daily, and it must be byte for byte Node's, with its
 // first snap byte for byte the shipped file's. Each engine also holds the
-// simulation's six functions to their pins (math-pins.json).
+// simulation's six functions to their pins (math-pins.json), their special
+// values (math-special.mjs) and the seeded sweep (math-sweep.mjs).
 //
 // Not in verify or CI: it needs Playwright and its three browsers, which the
 // repo doesn't carry. Install them anywhere and say where:
@@ -37,6 +38,8 @@ import { PLAYBOOK_ORDER } from "../../qb/js/sim/playbooks.js";
 import * as simMath from "../../qb/js/sim/math.js";
 import { shippedDates, sample, simId } from "./build-first-snaps.mjs";
 import { checkMathPins } from "./math-pins.mjs";
+import { checkSpecialValues } from "./math-special.mjs";
+import { checkHeldSweep } from "./math-sweep.mjs";
 import { ThreadWorker, endThreads } from "./thread-worker.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -124,8 +127,10 @@ const node = await nodeDailies();
   const firsts = jobs.filter((j) => node.get(j.key).first === shipped(j.dateKey, j.book)).length;
   const m = checkMathPins(pins, simMath);
   const engine = checkMathPins(pins, Math).wrong.length;
-  rows.push({ engine: `Node ${process.version}`, dailies: "(the reference)", firsts: `${firsts} of ${jobs.length}`, pins: `${m.checked - m.wrong.length} of ${m.checked}`, own: `${engine} of ${m.checked}` });
-  if (firsts !== jobs.length || m.wrong.length) failed = true;
+  const special = checkSpecialValues(simMath);
+  const held = checkHeldSweep(simMath);
+  rows.push({ engine: `Node ${process.version}`, dailies: "(the reference)", firsts: `${firsts} of ${jobs.length}`, pins: `${m.checked - m.wrong.length} of ${m.checked}`, special: `${special.checked - special.wrong.length} of ${special.checked}`, held: `${held.digests - held.wrong.length} of ${held.digests}`, own: `${engine} of ${m.checked}` });
+  if (firsts !== jobs.length || m.wrong.length || special.wrong.length || held.wrong.length) failed = true;
   console.error(`Node: ${jobs.length} date-books drawn (${dates.length} dates, ${books.length} books) in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 }
 
@@ -163,8 +168,8 @@ for (const name of engines) {
     })
   );
   const ownDiffers = Object.values(m.engine).reduce((a, b) => a + b, 0);
-  rows.push({ engine: `${name} ${browser.version()}`, dailies: `${dailies} of ${jobs.length}`, firsts: `${firsts} of ${jobs.length}`, pins: `${m.checked - m.wrongCount} of ${m.checked}`, own: `${ownDiffers} of ${m.checked}` });
-  if (dailies !== jobs.length || firsts !== jobs.length || m.wrongCount) failed = true;
+  rows.push({ engine: `${name} ${browser.version()}`, dailies: `${dailies} of ${jobs.length}`, firsts: `${firsts} of ${jobs.length}`, pins: `${m.checked - m.wrongCount} of ${m.checked}`, special: `${m.special.checked - m.special.wrong} of ${m.special.checked}`, held: `${m.held.digests - m.held.wrong} of ${m.held.digests}`, own: `${ownDiffers} of ${m.checked}` });
+  if (dailies !== jobs.length || firsts !== jobs.length || m.wrongCount || m.special.wrong || m.held.wrong) failed = true;
   for (const d of differ.slice(0, 10)) console.error(`${name}: differs: ${d}`);
   for (const w of m.wrong) console.error(`${name}: ${w}`);
   console.error(`${name}: done in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
@@ -172,7 +177,7 @@ for (const name of engines) {
 }
 server.close();
 
-const head = { engine: "Engine", dailies: "Dailies byte for byte Node's", firsts: "First snaps byte for byte the shipped file", pins: "The simulation's math on its pins", own: "The engine's own Math off the pins" };
+const head = { engine: "Engine", dailies: "Dailies byte for byte Node's", firsts: "First snaps byte for byte the shipped file", pins: "The simulation's math on its pins", special: "On the special values", held: "On the seeded sweep's digests (4.5 million results)", own: "The engine's own Math off the pins" };
 console.log(`\n${dates.length} dates (${dates[0]} to ${dates.at(-1)}), ${books.length} books: ${jobs.length} date-books, simulation ${simId()}\n`);
 console.log(`| ${Object.values(head).join(" | ")} |`);
 console.log(`| ${Object.values(head).map(() => "---").join(" | ")} |`);
