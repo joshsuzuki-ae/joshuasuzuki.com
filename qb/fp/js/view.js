@@ -54,7 +54,13 @@ export function deepBallRise(s, deadFor = 0) {
 // not under his chin; when he leaves the pocket; and at the whistle. It
 // holds through his throw, and is never added to the deep ball's rise: the
 // view takes the larger of the two.
-export const TALL = { on: false, height: 0.2, near: 2.4, hit: 1.3, least: 0.4 };
+//
+// He ducks once. Coming down is eased like a head (`down` a second), and
+// once he has started down he goes no higher until nobody has been inside
+// `near` yards for `clear` seconds of the play: a rusher shed for a moment,
+// or held on a block a yard or two off, does not ride the view up and down.
+// Then he stands back up, slower (`up` a second).
+export const TALL = { on: false, height: 0.2, near: 2.4, hit: 1.3, least: 0.4, down: 20, up: 5, clear: 0.5 };
 
 // Holding the ball in the pocket to throw it: not a called run or an option,
 // not a bootleg (he leaves the pocket by design), not running, escaping to
@@ -70,8 +76,8 @@ export function standingTall(s) {
   return smooth((s.t - from) / Math.max(TALL.least, s.drop.setTime - from));
 }
 
-// How much of it the nearest defender leaves him: all of it with nobody
-// inside `near` yards, none with a man inside `hit`.
+// How much of it the nearest defender would leave him where he stands now:
+// all of it with nobody inside `near` yards, none with a man inside `hit`.
 export function roomToStand(s) {
   let nearest = Infinity;
   for (const d of s.defense) nearest = Math.min(nearest, Math.hypot(d.x - s.qb.x, d.y - s.qb.y));
@@ -126,7 +132,7 @@ export function angleDiff(a, b) {
 }
 
 export function createView() {
-  return { x: CENTER_X, y: 20, z: STANDING, yaw: DOWNFIELD, pitch: -0.05, roll: 0, fov: FOV.line, mode: "helmet", bob: 0, stride: 0, shake: 0, yawRate: 0, snapped: true, tall: 0, room: 1, lift: 0, over: 0 };
+  return { x: CENTER_X, y: 20, z: STANDING, yaw: DOWNFIELD, pitch: -0.05, roll: 0, fov: FOV.line, mode: "helmet", bob: 0, stride: 0, shake: 0, yawRate: 0, snapped: true, tall: 0, room: 1, duck: 1, clear: null, at: 0, lift: 0, over: 0 };
 }
 
 const ease = (dt, k) => 1 - Math.exp(-dt * k);
@@ -269,26 +275,44 @@ export function updateView(view, s, ctx, dt) {
 
 // The pocket's height (TALL), kept beside the view's own. `tall` is how far
 // up his drop has brought him, eased as a change of stance is where it
-// steps (out of the pocket, the whistle); `room` is what the nearest
-// defender leaves of it, taken as it is, so he is all the way down by the
-// hit however fast the man comes. `lift` is the part of the view's own
-// height that is the deep ball's rise (eased as the view's height is), and
-// `over` is what the camera adds: whatever of the pocket's height that rise
-// has not already given, so the two are never added and the picture does
-// not dip at the release.
+// steps (out of the pocket, the whistle). `duck` is how much of it the rush
+// leaves him: the least the nearest defender has left him since he started
+// down, until the rush has been clear (since `clear`, in the play's time)
+// long enough; `room` is that, eased like a head. `lift` is the part of the
+// view's own height that is the deep ball's rise (eased as the view's
+// height is), and `over` is what the camera adds: whatever of the pocket's
+// height that rise has not already given, so the two are never added and
+// the picture does not dip at the release.
 function standTall(view, s, ctx, sky, cut, dt) {
   if (!TALL.on || sky) {
     view.tall = 0;
-    view.room = 1;
+    view.room = view.duck = 1;
+    view.clear = null;
     view.lift = 0;
     view.over = 0;
     return;
   }
+  // A new snap, or the tape gone back to its start: he has not ducked yet.
+  if (s.phase === "presnap" || s.t < view.at) {
+    view.room = view.duck = 1;
+    view.clear = null;
+  }
+  view.at = s.t;
   const k = cut ? 1 : ease(dt, 14);
   // Once the ball is gone he keeps what he had, until the whistle.
   if (s.phase !== "air" && s.phase !== "yac") {
     view.tall += (standingTall(s) - view.tall) * k;
-    if (inThePocket(s)) view.room = roomToStand(s);
+    if (inThePocket(s)) {
+      const left = roomToStand(s);
+      if (left < 1) {
+        view.duck = Math.min(view.duck, left);
+        view.clear = null;
+      } else if (view.duck < 1) {
+        if (view.clear === null) view.clear = s.t;
+        if (s.t - view.clear >= TALL.clear) view.duck = 1;
+      }
+      view.room += (view.duck - view.room) * (cut ? 1 : ease(dt, view.duck < view.room ? TALL.down : TALL.up));
+    }
   }
   view.lift += (deepBallRise(s, ctx.deadFor) - view.lift) * k;
   view.over = Math.max(0, TALL.height * view.tall * view.room - view.lift);
