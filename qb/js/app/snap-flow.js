@@ -1,5 +1,6 @@
 import { DT, command, step, autoThrowType, keyAtSnap } from "../sim/engine.js";
 import { callsChangePlay } from "../sim/oracle.js";
+import { keyHasAnswer } from "../sim/key-answer.js";
 import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
 import { CONCEPTS, PACKAGES } from "../sim/offense.js";
 import { COVERAGES, FAMILY_NAMES, shellLabel } from "../sim/defense.js";
@@ -269,8 +270,11 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   }
 
   // A game with its own options keys each snap under them, with the engine
-  // working the eyes, and replaces one that has no answer under them with
-  // the same replacement every such player gets (game.js replaceSnap). A
+  // working the eyes, and replaces one whose key under them has no answer by
+  // the Daily's own tests (key-answer.js keyHasAnswer: worth enough, caught
+  // enough, no read beating its first) with the same replacement every such
+  // player gets (game.js replaceSnap, which draws until its key passes them).
+  // So every key in force passes the one test, as in the main game. A
   // replacement avoids the concepts of the Daily's other snaps, so it waits
   // for all of them: pressed at once or once the Daily is built, it is the
   // same snap.
@@ -282,7 +286,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       game.keying[i] = oracle
         .analyze({ ...snapSetup(game, sc), playerEyes: false })
         .then((a) => {
-          if (a && a.bestId) sc.analysis = a;
+          if (keyHasAnswer(a)) sc.analysis = a;
           else return wholeDaily(game).then(() => oracle.replace(game, i, options)).then((rep) => (game.scenarios[i] = { ...rep, replaced: true }));
         })
         .then(() => {
