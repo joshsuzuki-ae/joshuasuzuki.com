@@ -57,13 +57,18 @@ export function startAtOnce(game, verdicts) {
 }
 
 // The first snap to hand the flow for a date-book on the list (newGame's
-// `firstSnap`): its replacement, read afresh for each game, keyed and marked
-// replaced. null for any other date-book, or a replacement that can't be
-// read: then the flow keys the snap and draws the replacement itself.
-export function firstSnapFor(verdicts, dateKey, book) {
-  if (firstSnapVerdict(verdicts, dateKey, book) !== "replaced") return null;
+// `firstSnap`): its replacement, keyed and marked replaced, when it was drawn
+// by this simulation, for this date and book, under the game's own options
+// (`snapOptions`). The flow plays whatever it is handed, so this is the only
+// check. Unpacked afresh for each game: the flow copies it shallowly, so its
+// key is that game's alone. null for anything else: then the flow keys the
+// snap and draws the replacement itself.
+export function firstSnapFor(verdicts, dateKey, book, snapOptions, simId = SIM_ID) {
+  if (!snapOptions || firstSnapVerdict(verdicts, dateKey, book) !== "replaced") return null;
+  const entry = verdicts.replacements[`${dateKey}:${book}`];
+  if (!entry || entry.simId !== simId || entry.date !== dateKey || entry.book !== book || entry.options !== optionsMark(snapOptions)) return null;
   try {
-    const sc = unpack(verdicts.replacements[`${dateKey}:${book}`]);
+    const sc = unpack(entry.snap);
     return sc && sc.replaced === true && sc.analysis && sc.analysis.bestId ? sc : null;
   } catch {
     return null;

@@ -6,7 +6,9 @@
 // qb/fp/data/first-snap-verdicts.json with the simulation's mark and the
 // options' mark. Run it whenever the first snaps are rebuilt
 // (scripts/qb-sim/build-first-snaps.mjs), which is whenever the simulation
-// changes, and whenever first person's options change.
+// changes, and whenever first person's options or the Daily's request
+// (qb/js/app/daily-request.js) change: neither is under the simulation's
+// mark, so only the check below catches them.
 //
 //   node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-fp-first-verdicts.mjs
 //       writes the file for the shipped dates
@@ -64,11 +66,14 @@ export function keeps(dateKey, book) {
 // The replacement of a first snap that doesn't keep its place, as the flow
 // draws it in the page (snap-flow.js keySlot): once the whole Daily is in,
 // game.js replaceSnap with the engine working the eyes, marked replaced.
-// Packed as the first snaps are shipped, so it reads back to the last value.
+// Packed as the first snaps are shipped, so it reads back to the last value,
+// beside the simulation, the date-book and the options it was drawn under,
+// which the page checks against the game before it hands it over.
 export function replacementFor(dateKey, book) {
   const { knobs, options } = dailyRequest(dateKey, book);
   const day = createGame("daily", knobs, options);
-  return pack({ ...replaceSnap(ownGame(dateKey, book, day), 0, keyOptions(SNAP_OPTIONS)), replaced: true });
+  const snap = pack({ ...replaceSnap(ownGame(dateKey, book, day), 0, keyOptions(SNAP_OPTIONS)), replaced: true });
+  return { simId: simId(), date: dateKey, book, options: optionsMark(), snap };
 }
 
 export const replacedOn = (dateKey) => PLAYBOOK_ORDER.filter((book) => !keeps(dateKey, book)).map((book) => `${dateKey}:${book}`);
@@ -97,7 +102,7 @@ function write() {
   const replacements = Object.fromEntries(replaced.map((x) => [x, replacementOf(x)]));
   fs.mkdirSync(path.dirname(VERDICTS_FILE), { recursive: true });
   fs.writeFileSync(VERDICTS_FILE, fileText(simId(), dates, replaced, replacements));
-  const by = replaced.map((x) => `${x} (${unpack(replacements[x]).concept})`);
+  const by = replaced.map((x) => `${x} (${unpack(replacements[x].snap).concept})`);
   console.log(`first person's verdicts: ${dates.length} dates (${dates[0]} to ${dates.at(-1)}), ${replaced.length} first snaps replaced${replaced.length ? `: ${by.join(", ")}` : ""}`);
 }
 
