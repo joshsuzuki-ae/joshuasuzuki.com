@@ -187,10 +187,9 @@ test("the simulated quarterback plays like a believable starter", async () => {
   assert.ok(ypa > 6.45 && ypa < 7.45, `yards per attempt ${ypa.toFixed(2)}`); // 6.94
   // Sacks come from pressure (qb-ai.js heldUp): with a loose rusher closing, some snaps he doesn't get it out.
   assert.ok(sack > 0.045 && sack < 0.095, `sack rate ${sack.toFixed(3)}`); // 0.070
-  // A named gap: over whole games he is picked on 1.5% of throws against a target of 2.2 to 2.5%. His throws
-  // are where a starter's are (about 15% into tight or covered windows); it is the engine that picks a throw
-  // into a given window less often than Sundays do. He isn't tuned around it. When the engine moves, this
-  // band moves up with it.
+  // Over whole games he is picked on 2.2% of throws, the floor of the 2.2 to 2.5% target (it was 1.5% until
+  // the engine made a defender on the ball underneath take it more often). He was not tuned to get there:
+  // his throws are where a starter's are, about 15% into tight or covered windows.
   assert.ok(t.int / t.att > 0.005 && t.int / t.att < 0.028, `interception rate ${(t.int / t.att).toFixed(3)}`); // 0.015
   // (Low against Sundays' 5%: a pass with nobody underneath comes with a back who checks and releases.)
   assert.ok(t.away / t.att > 0.003 && t.away / t.att < 0.035, `throwaway rate ${(t.away / t.att).toFixed(3)}`); // 0.015
