@@ -28,7 +28,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, clamp, LOOK_LIMIT } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, clamp, LOOK_LIMIT, TALL } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createMeter, createGovernor } from "./perf.js";
@@ -175,6 +175,9 @@ const fixedLevel = params.has("level") ? Number(params.get("level")) : null;
 // ?players=drawn and ?motion=eased, as in the main game.
 const picture = createPicture(canvas, { antialias: params.get("aa") !== "0", players: params.get("players") === "drawn" ? "drawn" : undefined, motion: params.get("motion") === "eased" ? "eased" : undefined });
 const view = createView();
+// ?eyes=tall: in the pocket the view sits over his eyes, to see his
+// receivers over his own line (TALL in view.js). Without it, his own eyes.
+TALL.on = params.get("eyes") === "tall";
 const meter = createMeter();
 // A software renderer (no GPU) starts at the lowest level; a real one at the top.
 const startLevel = fixedLevel ?? (quality() === "auto" ? (picture && picture.software ? LEVELS.length - 1 : 0) : QUALITY_LEVEL[quality()] ?? 0);
