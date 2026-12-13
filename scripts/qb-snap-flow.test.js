@@ -495,8 +495,8 @@ test("snap flow: a game's own options key every snap under them; its own clock r
     oracle: {
       daily: async () => cached,
       // The first snap has no answer under the options; the rest do.
-      analyze: async (setup) => (asked.push(setup), asked.length === 1 ? { reads: [], bestId: null, clear: false, sackT: Infinity } : { reads: [{ id: "o_X", idealT: 1 }], bestId: "o_X", clear: true, sackT: Infinity }),
-      replace: async (game, index, snapOptions) => (replaced.push({ index, snapOptions }), { ...game.scenarios[(index + 1) % game.scenarios.length], marker: "replacement", analysis: { reads: [{ id: "o_Z", idealT: 1 }], bestId: "o_Z", clear: true, sackT: Infinity } }),
+      analyze: async (setup) => (asked.push(setup), asked.length === 1 ? { reads: [], bestId: null, clear: false, sackT: Infinity } : { reads: [{ id: "o_X", idealT: 1, value: 0.8, comp: 0.9, air: 6 }], bestId: "o_X", clear: true, sackT: Infinity }),
+      replace: async (game, index, snapOptions) => (replaced.push({ index, snapOptions }), { ...game.scenarios[(index + 1) % game.scenarios.length], marker: "replacement", analysis: { reads: [{ id: "o_Z", idealT: 1, value: 0.8, comp: 0.9, air: 6 }], bestId: "o_Z", clear: true, sackT: Infinity } }),
     },
     prefs: { playbook: "shanahan" },
     savePrefs() {},
@@ -532,6 +532,42 @@ test("snap flow: a game's own options key every snap under them; its own clock r
   assert.ok(timers.length > 0, "timers went through the game's clock");
   assert.ok(lead >= 0 && lead < 1 / 60, `tick returns the time since the last step (${lead})`);
   assert.equal(own.lead, lead);
+});
+
+test("snap flow: a game's own options hold each snap's key to the Daily's tests: a beaten key or one not caught enough is replaced like one with no best read, and a slot is replaced once and no more", async () => {
+  const h = harness({ playbook: "shanahan" });
+  const { app } = h;
+  const cached = await h.flow.buildDaily("2026-12-10", "shanahan");
+  const key = (over = {}) => ({ reads: [{ id: "o_X", idealT: 1, value: 0.8, comp: 0.9, air: 6, ...over.read }], bestId: "o_X", clear: true, sackT: Infinity, ...over.key });
+  // Snap 1's key is beaten, snap 2's is caught a quarter of the time, snap 3's passes. Every replacement's key fails too.
+  const KEYS = [key({ key: { beaten: true } }), key({ read: { comp: 0.25 } }), key()];
+  const asked = [];
+  const replaced = [];
+  const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? { call() {}, relay() {}, said() {}, cut() {}, hide() {} } : () => {}) });
+  const own = createSnapFlow({
+    app,
+    events: h.events,
+    oracle: {
+      daily: async () => cached,
+      analyze: async (setup) => (asked.push(setup), KEYS[Math.min(asked.length - 1, KEYS.length - 1)]),
+      replace: async (game, index) => (replaced.push(index), { ...game.scenarios[index], marker: `replacement ${index}`, analysis: key({ key: { beaten: true } }) }),
+    },
+    prefs: { playbook: "shanahan" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey: "2026-12-10",
+    ui,
+    clock: { now: () => 0, later: () => 0, cancel() {} },
+  });
+  await own.newGame({ gameOptions: { snapOptions: { protectionCalls: true, scramble: true } } });
+  for (let i = 0; i < 50 && !(app.state && replaced.length >= 2); i++) await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(replaced, [0, 1], "the beaten key's snap and the one not caught enough are both replaced, the second while the first is played");
+  assert.equal(app.scenario.marker, "replacement 0", "the replacement is what's played");
+  assert.ok(app.scenario.replaced && app.game.keyed[0] && app.game.keyed[1]);
+  // The replacement's own key failing changes nothing: the slot was keyed once, and is not keyed or replaced again.
+  for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(replaced, [0, 1], "a slot is replaced once: no loop");
+  assert.equal(asked.length, 2, "and keyed once");
 });
 
 test("snap flow: the slide and tuck calls are barked", async () => {

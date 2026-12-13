@@ -4,11 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { unpack } from "../qb/js/app/first-snaps.js";
-import { createGame, snapSetup } from "../qb/js/sim/game.js";
+import { createGame, snapSetup, replaceSnap } from "../qb/js/sim/game.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
-import { createSnap, command, step, readyToSnap, keyFits, answerRead, answerReads, noPickFor } from "../qb/js/sim/engine.js";
-import { keyAnswers } from "../qb/js/sim/key-answer.js";
+import { createSnap, command, step, readyToSnap, keyFits, answerRead, answerReads, noPickFor, isPlayCall } from "../qb/js/sim/engine.js";
+import { keyAnswers, keyHasAnswer } from "../qb/js/sim/key-answer.js";
 import { readWorth } from "../qb/js/sim/read-ladder.js";
 import { keepsWorth } from "../qb/js/sim/read-ladder.js";
 import { freshSnap, callsChangePlay, analyzeSnap } from "../qb/js/sim/oracle.js";
@@ -304,4 +304,193 @@ test("the day's best possible is every snap at its ceiling, never lifted to the 
   const day = dayCeiling(grades);
   assert.equal(day.best, dayGrade([1, 0.5, null]));
   assert.equal(day.grade, dayGrade([1.5, 0, null]));
+});
+
+// ---------------------------------------------------------------------------
+// A game with its own options (first person: protectionCalls, scramble,
+// fullCall, the engine working the eyes in its keys).
+
+const OWN = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+
+// At the line of a shipped first snap in a game with its own options, its key in.
+async function ownAtTheLine(snap, more = {}) {
+  const h = await flowFor({ daily: snap.day, dateKey: snap.dateKey, book: snap.book, gameOptions: { snapOptions: OWN }, ...more });
+  for (let i = 0; i < 5000 && !h.app.state; i++) await new Promise((r) => setTimeout(r, 0));
+  await run(h, () => {
+    if (h.app.huddle) h.flow.skipAhead();
+    return h.app.flow && h.app.flow.stage === "line";
+  });
+  return h;
+}
+
+test("a game with its own options: his Mike, slide and max protect are no play calls (judged against the key's own, never made into a key); a kill gets a key under his options and the kill, the ball waits for it, and the snap is never replaced from the line", async () => {
+  assert.ok(isPlayCall({}, "maxProtect") && !isPlayCall({ protectionCalls: true }, "maxProtect"), "max protect is a play call only where the quarterback doesn't set the protection");
+  for (const type of ["kill", "audible", "hotRoute", "hardCount", "dummy"]) assert.ok(isPlayCall({ protectionCalls: true }, type), type);
+  // Keeping one back in ("protect") changes who runs a route, and nothing in the grade judges it against the key: it stays a play call there too, recorded and keyed under.
+  assert.ok(isPlayCall({ protectionCalls: true }, "protect") && isPlayCall({}, "protect"), "a man kept in is a play call in every game");
+  {
+    const kept = createSnap({ ...firstSnaps()[0].setup, ...OWN });
+    command(kept, { type: "set" });
+    const back = kept.offense.find((p) => p.pos === "RB" || p.pos === "TE" || p.pos === "FB");
+    if (back && command(kept, { type: "protect", id: back.id })) assert.deepEqual(kept.callsMade.map((c) => c.type), ["protect"], "and is recorded for the key");
+    const maxed = createSnap({ ...firstSnaps()[0].setup, ...OWN });
+    command(maxed, { type: "set" });
+    if (command(maxed, { type: "maxProtect" })) assert.deepEqual(maxed.callsMade, [], "max protect is not");
+  }
+  for (const type of ["mike", "slide", "look", "hut"]) assert.ok(!isPlayCall({ protectionCalls: true }, type) && !isPlayCall({}, type), type);
+
+  let replaces = 0;
+  const snap = firstSnaps().find((x) => x.dateKey >= "2026-12-14");
+  const h = await ownAtTheLine(snap, { keys: { replace: async () => (replaces++, null) } });
+  const { app, flow } = h;
+  const s = app.state;
+  const sc = app.scenario;
+  const own = s.analysis;
+  assert.ok(own && keyHasAnswer(own) && !sc.replaced && keyFits(s), "the snap's own key under his options is in force");
+  assert.equal(s.setup.protectionCalls, true);
+
+  // His protection: the slide flipped, then max protect. No key is asked for, none is voided.
+  const slide = s.slide;
+  assert.ok(flow.act({ type: "slide", value: -slide }), "the slide flips");
+  assert.ok(flow.act({ type: "maxProtect" }) && s.maxProtect, "max protect is on");
+  assert.deepEqual(s.callsMade, [], "neither is a play call");
+  assert.ok(!flow.keyPending() && s.analysis === own && keyFits(s) && !s.keyUnderCalls, "the key in force is still the snap's own");
+  flow.act({ type: "maxProtect" });
+  flow.act({ type: "slide", value: slide });
+  assert.ok(!s.maxProtect && s.slide === slide && !flow.keyPending());
+
+  // The kill.
+  assert.ok(flow.act({ type: "kill" }));
+  assert.deepEqual(s.callsMade.map((c) => c.type), ["kill"]);
+  assert.ok(flow.keyPending(), "the key under the kill is being made");
+  assert.ok(!keyFits(s), "and until it is in no key fits the play");
+  for (let i = 0; i < s.snapCount; i++) flow.doSnap();
+  assert.equal(s.phase, "presnap", "no snap before the key is in");
+  await run(h, () => s.phase !== "presnap");
+  assert.equal(s.phase, "live", "the count he pressed snaps the ball once it is in");
+  assert.ok(keyFits(s) && s.calledKey === own && s.analysis !== own && s.keyUnderCalls, "graded by the key made under the kill; the snap's own kept for the best possible");
+  const fresh = analyzeSnap({ ...snapSetup(app.game, sc), playerEyes: false, callsMade: s.callsMade }, { variants: 8 });
+  assert.deepStrictEqual(structuredClone(s.analysis), structuredClone(s.snapInMotion && fresh.inMotion ? fresh.inMotion : fresh), "made under his options and his play calls");
+  assert.ok(app.scenario === sc && !sc.replaced && replaces === 0, "the snap he is at the line of is never replaced, whatever the key under his calls says");
+  await run(h, () => app.recorded, 60 * 20);
+  const g = app.lastEntry.grade;
+  assert.ok(g.play <= g.ceiling + 1e-9, `${g.play} graded, ${g.ceiling} the most it could`);
+});
+
+test("a game with its own options: a key under his calls with no answer stays an empty key (the card's, the grade's and the no-pick rule's 'no good answer'), and the snap stands", async () => {
+  let replaces = 0;
+  let empty = false;
+  const snap = firstSnaps().find((x) => x.dateKey >= "2026-12-15");
+  const keys = { analyze: async (setup) => (empty && setup.callsMade && setup.callsMade.length ? { reads: [], bestId: null, clear: false, sackT: Infinity } : analyzeSnap(setup, { variants: 8 })), replace: async () => (replaces++, null) };
+  const h = await ownAtTheLine(snap, { keys });
+  const { app, flow } = h;
+  const s = app.state;
+  const sc = app.scenario;
+  const own = s.analysis;
+  empty = true;
+  assert.ok(flow.act({ type: "kill" }));
+  await run(h, () => !flow.keyPending(), 600);
+  assert.ok(keyFits(s) && s.keyUnderCalls && s.analysis !== own && s.calledKey === own);
+  assert.equal(answerReads(s).length, 0, "no answer after the call");
+  assert.ok(app.scenario === sc && !sc.replaced && replaces === 0 && sc.analysis === own, "and the snap is the one he was at the line of, with its own key kept");
+});
+
+test("a game with its own options, started on a snap before its key is in: the football holds for the key; a call made meanwhile is keyed once it lands, and the snap's own key is kept as the best possible", async () => {
+  for (const call of [null, { type: "kill" }]) {
+    const snap = firstSnaps().find((x) => x.dateKey >= "2026-12-16");
+    const land = [];
+    const asked = [];
+    const keys = { analyze: (setup) => (asked.push(setup), new Promise((resolve) => land.push(() => resolve(analyzeSnap(setup, { variants: 8 }))))) };
+    // (As first person does with its verdict: the first snap is known to keep its place, so it starts unkeyed.)
+    const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? ui : k === "gameReady" ? (game) => (game.keyed = [true]) : () => {}) });
+    const h = await flowFor({ daily: snap.day, dateKey: snap.dateKey, book: snap.book, gameOptions: { snapOptions: OWN }, keys, ui });
+    const { app, flow } = h;
+    const frame = () => (h.clock.advance(1000 * DT), flow.tick(DT, h.clock.now()), flow.pumpEvents());
+    for (let i = 0; i < 60 * 40 && !(app.flow && app.flow.stage === "line"); i++) (app.huddle && flow.skipAhead(), frame());
+    const s = app.state;
+    const sc = app.scenario;
+    assert.ok(s && !s.analysis && asked.length === 1 && !asked[0].callsMade, "at the line with its key still being made");
+    // Something he does at the line (his slide; or a kill) finds no key yet: the football holds.
+    assert.ok(flow.act(call || { type: "slide", value: -s.slide }));
+    assert.ok(flow.keyPending(), "the football holds for the snap's own key");
+    for (let i = 0; i < s.snapCount; i++) flow.doSnap();
+    const held = [s.t, s.playClock];
+    for (let i = 0; i < 120; i++) frame();
+    assert.deepEqual([s.phase, s.t, s.playClock], ["presnap", ...held], "nothing moves");
+    assert.equal(asked.length, 1, "and no second key is asked for until the first is in");
+    land[0]();
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    const own = sc.analysis;
+    assert.ok(own && own.bestId, "the snap's own key landed");
+    if (call) {
+      assert.ok(flow.keyPending() && asked.length === 2 && asked[1].callsMade.length === 1 && asked[1].protectionCalls && asked[1].playerEyes === false, "then the key under his kill is asked for, under his options");
+      assert.ok(!keyFits(s), "the snap's own key is not put in force over his call");
+      land[1]();
+      for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+      assert.ok(!flow.keyPending() && keyFits(s) && s.keyUnderCalls && s.calledKey === own && s.analysis !== own);
+    } else {
+      assert.ok(!flow.keyPending() && s.analysis === own && keyFits(s) && !s.keyUnderCalls && asked.length === 1, "with no play call, it is the key in force");
+    }
+    for (let i = 0; i < 60 && s.phase === "presnap"; i++) frame();
+    assert.equal(s.phase, "live", "and the count he pressed while it was out snaps the ball");
+  }
+});
+
+test("the no-pick rule in a game with its own options is the main game's: the answers of a key that fits and passes the tests, where the card keeps their worth; a key that doesn't fit, or fails them, protects nothing", () => {
+  let kept = 0;
+  for (const { setup, sc } of firstSnaps().slice(0, 12)) {
+    const rd = sc.analysis.reads[0];
+    const press = (s, d = 0) => ((s.throwInfo = { targetId: rd.id, t: rd.idealT + d, commandT: rd.idealT + d }), noPickFor(s));
+    const s = createSnap({ ...setup, ...OWN, noPickOnRightRead: true });
+    s.analysis = sc.analysis;
+    assert.equal(press(s), keepsWorth(s, s.analysis, rd, rd.idealT), "on his moment: protected as the card keeps it");
+    if (press(s)) kept++;
+    // A key that no longer fits the play he ran: he killed it and no key under the kill is in.
+    command(s, { type: "set" });
+    assert.ok(command(s, { type: "kill" }) && !keyFits(s));
+    assert.equal(press(s), false, "after a kill the old key's man is not protected");
+    // His protection doesn't unfit it.
+    const t = createSnap({ ...setup, ...OWN, noPickOnRightRead: true });
+    t.analysis = sc.analysis;
+    command(t, { type: "set" });
+    command(t, { type: "slide", value: -t.slide });
+    command(t, { type: "maxProtect" });
+    assert.ok(keyFits(t) && t.callsMade.length === 0, "his slide and max protect leave the key in force");
+    assert.equal(press(t), keepsWorth(t, t.analysis, rd, rd.idealT));
+    // A key that fails the tests (beaten, as a snap's own key can't be).
+    const u = createSnap({ ...setup, ...OWN, noPickOnRightRead: true });
+    u.analysis = { ...sc.analysis, beaten: true };
+    assert.ok(keyFits(u) && answerReads(u).length === 0);
+    assert.equal(press(u), false, "a key with no answer protects nothing");
+  }
+  assert.ok(kept > 0);
+});
+
+// Snaps whose key under first person's options fails the Daily's tests (found
+// by keying Dec 13 to 20 in all five books: three of 200). If the simulation
+// moves these, find them again: key each Daily snap with
+// analyzeSnap({ ...snapSetup(game with snapOptions OWN, sc), playerEyes: false })
+// and keep those keyHasAnswer fails.
+const FAILS_UNDER_OPTIONS = [
+  ["2026-12-13", "mcvay", 3],
+  ["2026-12-15", "mcvay", 4],
+  ["2026-12-16", "mccarthy", 4],
+];
+
+test("a game with its own options: a Daily snap whose key under them fails the Daily's tests is replaced, the replacement passes them under the same options, and it is the same replacement every time", { timeout: 600000 }, () => {
+  let found = 0;
+  for (const [dateKey, book, index] of FAILS_UNDER_OPTIONS) {
+    const daily = createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book" });
+    const game = createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book", snapOptions: OWN, prebuilt: { scenarios: daily.scenarios.map((x) => ({ ...x, analysis: null })), weather: daily.weather } });
+    const key = analyzeSnap({ ...snapSetup(game, game.scenarios[index]), playerEyes: false }, { variants: 8 });
+    if (keyHasAnswer(key)) continue;
+    found++;
+    assert.ok(key && key.bestId, `${dateKey} ${book} snap ${index + 1}: a key with a best read that fails the tests (beaten ${!!key.beaten}, worth ${key.reads[0].value.toFixed(2)}, caught ${key.reads[0].comp.toFixed(2)}): kept until now, replaced from here`);
+    const rep = replaceSnap(game, index, OWN);
+    assert.ok(keyHasAnswer(rep.analysis), `${dateKey} ${book} snap ${index + 1}: the replacement's key passes the same tests (worth ${rep.analysis.reads[0].value.toFixed(2)}, caught ${rep.analysis.reads[0].comp.toFixed(2)}, beaten ${!!rep.analysis.beaten})`);
+    const again = replaceSnap(game, index, OWN);
+    assert.deepStrictEqual(structuredClone(again), structuredClone(rep), "drawn again, the same snap");
+    assert.ok(game.scenarios.every((x, i) => i === index || x.concept !== rep.concept), "and it repeats no concept of that Daily");
+  }
+  assert.ok(found >= 2, `${found} of ${FAILS_UNDER_OPTIONS.length} pinned snaps still fail under the options: find them again`);
 });
