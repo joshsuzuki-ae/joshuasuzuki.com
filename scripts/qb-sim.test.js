@@ -4020,6 +4020,11 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   const ga = m.grading.gradeSnap(sa);
   assert.equal(ga.best.id, a.id);
   if (ga.checks.verdict === "on" && !(ga.checks.presnap < 0)) assert.equal(ga.play, ga.answerWorth, `${ga.play} ${ga.why}`);
+  // Where the answer once he is set is the same man on the same route, only worth more, the box doesn't name him twice.
+  sa.setKey = { ...an, reads: [{ ...a, air: 30, window: 9 }] };
+  const gs = m.grading.gradeSnap(sa);
+  assert.equal(gs.best.waited, `Snapped with H in motion. Let him set and it is worth ${m.grading.playText(m.grading.readWorth(sa, sa.setKey.reads[0]).value)}.`);
+  assert.equal(gs.play, ga.play, "words only");
   // Snapped once he is set, the seam is there, as the first key says.
   const set = playAnswer(m, su, rd, 12, an);
   assert.ok(!set.snapInMotion && set.analysis === an && set.byId[rd.id].route.key === "bendSeam", "snapped at 12 he runs the seam on the first key");

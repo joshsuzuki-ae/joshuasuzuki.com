@@ -49,7 +49,9 @@ export function gradeSnap(state) {
     const set = waitedFor(state, an);
     if (set) {
       const mover = state.motion && state.byId[state.motion.id] ? state.byId[state.motion.id].label : "the motion man";
-      best.waited = `Snapped with ${mover} in motion. Let him set and the answer is ${state.byId[set.rd.id].label} on the ${ROUTES[set.rd.route] ? ROUTES[set.rd.route].name.toLowerCase() : "route"}, worth ${playText(set.value)}.`;
+      // (The same man on the same route, only worth more once he is set: the box has just named him.)
+      const same = set.rd.id === b.id && set.rd.route === b.route;
+      best.waited = `Snapped with ${mover} in motion. Let him set and ${same ? "it is" : `the answer is ${state.byId[set.rd.id].label} on the ${ROUTES[set.rd.route] ? ROUTES[set.rd.route].name.toLowerCase() : "route"},`} worth ${playText(set.value)}.`;
     }
     // The calls before the snap are part of the answer.
     if (kc) best.calls = callsText(kc, state.centerCalls);
