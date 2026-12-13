@@ -373,6 +373,122 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.match(main, /app\.eyesWatch = createEyesWatch\(\);/, "a new watch each snap");
 });
 
+// The Daily's shipped first snaps for a date (qb/data/first-snaps), as the page reads them.
+async function shippedFirstOf(dateKey, book) {
+  const { unpack } = await load("js/app/first-snaps.js");
+  return unpack(JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`), "utf8")).books[book]);
+}
+
+test("the first snap's verdict is the engine's for this simulation and these options, and nothing else is trusted", async () => {
+  const [fk, opt, { SIM_ID }, verdicts] = await Promise.all([fp("first-key.js"), fp("options.js"), load("js/app/sim-id.js"), import(pathToFileURL(path.join(ROOT, "scripts", "qb-fp-first-verdicts.mjs")).href)]);
+  assert.deepEqual({ ...opt.SNAP_OPTIONS }, OPTIONS, "the options first person plays under");
+  assert.equal(opt.optionsMark(), "fullCall=true,playerEyes=false,protectionCalls=true,scramble=true");
+  assert.equal(opt.optionsMark({ ...OPTIONS, playerEyes: true }), opt.optionsMark(), "the key is the engine's read whoever works the eyes: one set of verdicts");
+  assert.notEqual(opt.optionsMark({ ...OPTIONS, scramble: false }), opt.optionsMark());
+
+  // The file as shipped: this simulation's, these options', the shipped first snaps' dates.
+  const file = JSON.parse(fs.readFileSync(verdicts.VERDICTS_FILE, "utf8"));
+  const dates = fs.readdirSync(path.join(ROOT, "qb", "data", "first-snaps")).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).map((f) => f.slice(0, 10)).sort();
+  assert.equal(file.simId, SIM_ID);
+  assert.equal(file.options, opt.optionsMark());
+  assert.deepEqual(file.dates, dates);
+  for (const x of file.replaced) assert.match(x, /^\d{4}-\d{2}-\d{2}:[a-z]+$/);
+  const good = fk.readVerdicts(file);
+  assert.ok(good, "the shipped file is used");
+  // A spread of its dates keyed again here; CI keys every date (qb-fp-first-verdicts.mjs --check).
+  const spread = [dates[0], dates[dates.length - 1]];
+  assert.equal(verdicts.check(spread), 2);
+
+  // Anything else is no verdict: he waits for the key as he always has.
+  assert.equal(fk.readVerdicts({ ...file, simId: "another" }), null, "another simulation's");
+  assert.equal(fk.readVerdicts({ ...file, options: opt.optionsMark({ ...OPTIONS, extra: true }) }), null, "other options'");
+  assert.equal(fk.readVerdicts({ ...file, dates: "2026-12-13" }), null);
+  assert.equal(fk.readVerdicts({ ...file, replaced: undefined }), null);
+  assert.equal(fk.readVerdicts(null), null);
+  assert.equal(await fk.loadVerdicts(async () => ({ ok: false })), null, "no file");
+  assert.equal(await fk.loadVerdicts(async () => { throw new Error("offline"); }), null, "unreachable");
+  assert.equal(await fk.loadVerdicts(async () => ({ ok: true, json: async () => { throw new SyntaxError("not JSON"); } })), null, "unreadable");
+  assert.equal(await fk.loadVerdicts(null), null);
+  const loaded = await fk.loadVerdicts(async (url, init) => (assert.match(String(url), /\/qb\/fp\/data\/first-snap-verdicts\.json$/), assert.equal(init.cache, "no-cache"), { ok: true, json: async () => file }));
+  assert.deepEqual([...loaded.dates], dates);
+
+  const v = { dates: new Set(["2026-12-13", "2026-12-14"]), replaced: new Set(["2026-12-14:reid"]) };
+  assert.equal(fk.firstSnapVerdict(v, "2026-12-13", "reid"), "keeps");
+  assert.equal(fk.firstSnapVerdict(v, "2026-12-14", "reid"), "replaced");
+  assert.equal(fk.firstSnapVerdict(v, "2026-12-14", "mcvay"), "keeps");
+  assert.equal(fk.firstSnapVerdict(v, "2026-12-15", "reid"), null, "a date the file doesn't cover");
+  assert.equal(fk.firstSnapVerdict(null, "2026-12-13", "reid"), null);
+
+  // Only a first snap known to keep its place starts at once; the flow waits for every other (snap-flow.js nextSnap).
+  const game = (dateKey, playbook, snapOptions = OPTIONS) => ({ options: { dateKey, playbook, snapOptions } });
+  const kept = game("2026-12-13", "reid");
+  assert.equal(fk.startAtOnce(kept, v), true);
+  assert.deepEqual(kept.keyed, [true]);
+  for (const g of [game("2026-12-14", "reid"), game("2026-12-15", "reid"), game("2026-12-13", "reid", null)]) {
+    assert.equal(fk.startAtOnce(g, v), false);
+    assert.equal(g.keyed, undefined);
+  }
+  assert.equal(fk.startAtOnce(game("2026-12-13", "reid"), null), false, "no file: he waits");
+
+  // The ball isn't snapped before the key is there: the press and the bench's own snap both ask.
+  assert.equal(fk.keyIsHere({ scenario: { analysis: null } }), false);
+  assert.equal(fk.keyIsHere({ scenario: null }), false);
+  assert.equal(fk.keyIsHere({ scenario: { analysis: { bestId: "o_X" } } }), true);
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.equal((main.match(/flow\.doSnap\(\)/g) || []).length, 2, "two places snap the ball");
+  assert.match(main, /if \(s\.phase === "presnap"\) return keyIsHere\(app\) \? flow\.doSnap\(\) : undefined;/);
+  assert.match(main, /bench\.wait <= 0 && keyIsHere\(app\)\) \{\s*flow\.doSnap\(\);/);
+});
+
+test("started at once or after its key, the first snap is the same game", async () => {
+  const [{ createSnapFlow }, { createGameEvents }, { createOracle }, { playSnap }, fk] = await Promise.all([load("js/app/snap-flow.js"), load("js/app/game-events.js"), load("js/app/oracle-client.js"), import(pathToFileURL(path.join(ROOT, "scripts", "qb-sim", "flow-player.mjs")).href), fp("first-key.js")]);
+  const dates = fs.readdirSync(path.join(ROOT, "qb", "data", "first-snaps")).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).map((f) => f.slice(0, 10)).sort();
+  const spread = [dates[1], dates[Math.floor(dates.length / 2)], dates[dates.length - 2]];
+  const file = fk.readVerdicts(JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "fp", "data", "first-snap-verdicts.json"), "utf8")));
+  // A flow as the page builds it (the page's oracle client, inline here), on the date's shipped first snap; `atOnce` is first person's gameReady.
+  async function start(dateKey, book, atOnce) {
+    const first = await shippedFirstOf(dateKey, book);
+    const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+    let now = 0;
+    const timers = new Map();
+    let next = 1;
+    const clock = { now: () => now, later: (fn, ms) => (timers.set(next, { at: now + ms, fn }), next++), cancel: (h) => timers.delete(h), advance(ms) { now += ms; for (const [h, tm] of [...timers]) if (tm.at <= now) (timers.delete(h), tm.fn()); } };
+    const seen = { loading: [], startedAtOnce: false };
+    const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? ui : k === "loading" ? (text) => seen.loading.push(text) : k === "gameReady" ? (game) => (seen.startedAtOnce = atOnce ? fk.startAtOnce(game, file) : false) : () => {}) });
+    const flow = createSnapFlow({ app, events: createGameEvents(), oracle: { ...createOracle(), daily: async () => first }, prefs: { playbook: book }, savePrefs() {}, tendencies: { observe() {}, finishDaily() {} }, dateKey, ui, clock });
+    await flow.newGame({ dateKey, gameOptions: { snapOptions: { ...OPTIONS, playerEyes: false } } });
+    return { app, flow, clock, seen };
+  }
+  const { PLAYBOOK_ORDER } = await sim("playbooks.js");
+  let atOnce = 0;
+  for (const dateKey of spread) {
+    for (const book of PLAYBOOK_ORDER) {
+      const where = `${book} ${dateKey}`;
+      const waits = await start(dateKey, book, false);
+      assert.deepEqual(waits.seen.loading.filter((t) => /^Reading/.test(t)), ["Reading the defense…"], `${where}: without the verdict he waits for the key`);
+      const quick = await start(dateKey, book, true);
+      const verdict = fk.firstSnapVerdict(file, dateKey, book);
+      assert.equal(quick.seen.startedAtOnce, verdict === "keeps", where);
+      if (verdict === "keeps") {
+        atOnce++;
+        assert.deepEqual(quick.seen.loading.filter((t) => /^Reading/.test(t)), [], `${where}: no wait before the huddle`);
+        assert.ok(quick.app.state && quick.app.state.phase === "presnap", `${where}: in the huddle at once`);
+        assert.equal(fk.keyIsHere(quick.app), false, `${where}: and the key still to come, so the ball can't be snapped yet`);
+      }
+      // The same throw either way: the key's read at its moment.
+      const a = await playSnap(waits, 0, 18);
+      const b = await playSnap(quick, 0, 18);
+      assert.ok(fk.keyIsHere(quick.app), `${where}: the key is there by the snap`);
+      assert.deepStrictEqual(b.an, a.an, `${where}: the same key`);
+      assert.deepEqual(b.s.result, a.s.result, `${where}: the same play`);
+      assert.deepEqual(quick.app.lastEntry.grade, waits.app.lastEntry.grade, `${where}: the same card`);
+      assert.equal(!!quick.app.scenario.replaced, !!waits.app.scenario.replaced, where);
+      assert.equal(quick.app.scenario.concept, waits.app.scenario.concept, where);
+    }
+  }
+  assert.ok(atOnce >= 12, `most first snaps start at once (${atOnce} of 15)`);
+});
+
 test("the quality scaler steps down when frames run long and climbs back when they don't", async () => {
   const { createGovernor, createMeter } = await fp("perf.js");
   const g = createGovernor({ levels: 7 });
@@ -401,7 +517,7 @@ test("the quality scaler steps down when frames run long and climbs back when th
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
   const files = fs.readdirSync(dir);
-  assert.deepEqual(files.sort(), ["eyes.js", "line.js", "main.js", "perf.js", "picture.js", "pocket.js", "view.js"], "no renderer, game flow or cards of its own");
+  assert.deepEqual(files.sort(), ["eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "pocket.js", "view.js"], "no renderer, game flow or cards of its own");
   const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
@@ -412,7 +528,8 @@ test("first person draws with the shared world and keeps no football of its own"
   // The voices, the call language and the code words are the shared ones.
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/sim\/audible-codes\.js"/);
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/app\/sound-wiring\.js"/);
-  assert.match(src["main.js"], /snapOptions = \{ protectionCalls: true, scramble: true, fullCall: true/);
+  assert.match(src["main.js"], /snapOptions = \{ \.\.\.SNAP_OPTIONS, playerEyes: scheme\(\) === "mouse" \}/);
+  assert.match(src["options.js"], /SNAP_OPTIONS = Object\.freeze\(\{ protectionCalls: true, scramble: true, fullCall: true \}\)/);
   // The game flow and the cards are the main game's.
   assert.match(src["main.js"], /createSnapFlow\(/);
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/ui\/panels\.js"/);
