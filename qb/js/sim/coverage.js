@@ -625,6 +625,19 @@ function sinkUnder(state, d, dt, r) {
 const UNDER_LANE = 2.5;
 // How long after a play fake ends a spare man starts to sink under a crosser.
 const SINK_READS = 0.55;
+// An over this far past an underneath man's zone depth is walled (zoneCover).
+const OVER_PAST = 2;
+// The over crossing above an underneath zone, deeper than it: the deepest.
+function overAbove(state, z) {
+  let found = null;
+  for (const r of routesOut(state)) {
+    if (r.routeKey !== "deepCross" || r.y - state.los <= z.ld + OVER_PAST) continue;
+    const pr = project(r, 0.45);
+    if (pr.x < z.x0 - 2 || pr.x > z.x1 + 2) continue;
+    if (!found || r.y > found.y) found = r;
+  }
+  return found;
+}
 const UNDER_DEEP = 12;
 const UNDER_LANE_DEEP = 1.5;
 const UNDER_LEAD = 0.9; // about a ball's flight: where he's breaking to, not where he is
@@ -784,6 +797,11 @@ function zoneCover(state, d, dt, z) {
   if (z.kind !== "deep") {
     const m = zoneMatch(state).get(d.id);
     if (m && !(best && best.y - los < MATCH_PAST_LINE)) best = m;
+    // An over crossing behind him, deeper than his zone: he walls it, sinking
+    // into its lane once he has read any fake (sitUnder), not holding his
+    // landmark while it runs over his head.
+    const over = state.ball.state === "held" && !(state.drop.fake && t < state.drop.fake + SINK_READS) ? overAbove(state, z) : null;
+    if (over && (!best || best === over)) return sitUnder(state, d, dt, over);
   }
   let tx = land.x;
   let ty = land.y;
