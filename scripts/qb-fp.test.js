@@ -702,10 +702,12 @@ test("the first snap's verdict is the engine's for this simulation and these opt
   assert.equal(file.options, opt.optionsMark());
   assert.deepEqual(file.dates, dates);
   for (const x of file.replaced) assert.match(x, /^\d{4}-\d{2}-\d{2}:[a-z]+$/);
+  assert.deepEqual(Object.keys(file.replacements), file.replaced, "each first snap replaced ships its replacement");
   const good = fk.readVerdicts(file);
   assert.ok(good, "the shipped file is used");
-  // A spread of its dates keyed again here; CI keys every date (qb-fp-first-verdicts.mjs --check).
+  // A spread of its dates keyed again here, and their replacements drawn again; CI does every date (qb-fp-first-verdicts.mjs --check).
   const spread = [dates[0], dates[dates.length - 1]];
+  assert.ok(spread.some((d) => file.replaced.some((x) => x.startsWith(`${d}:`))), "a replacement among them");
   assert.equal(verdicts.check(spread), 2);
 
   // Anything else is no verdict: he waits for the key as he always has.
@@ -713,6 +715,7 @@ test("the first snap's verdict is the engine's for this simulation and these opt
   assert.equal(fk.readVerdicts({ ...file, options: opt.optionsMark({ ...OPTIONS, extra: true }) }), null, "other options'");
   assert.equal(fk.readVerdicts({ ...file, dates: "2026-12-13" }), null);
   assert.equal(fk.readVerdicts({ ...file, replaced: undefined }), null);
+  assert.equal(fk.readVerdicts({ ...file, replacements: undefined }), null, "a file from before the replacements were shipped");
   assert.equal(fk.readVerdicts(null), null);
   assert.equal(await fk.loadVerdicts(async () => ({ ok: false })), null, "no file");
   assert.equal(await fk.loadVerdicts(async () => { throw new Error("offline"); }), null, "unreachable");
@@ -739,6 +742,19 @@ test("the first snap's verdict is the engine's for this simulation and these opt
   }
   assert.equal(fk.startAtOnce(game("2026-12-13", "reid"), null), false, "no file: he waits");
 
+  // A first snap on the list is handed to the flow as its replacement, keyed (newGame's firstSnap); anything else isn't.
+  const [rep] = file.replaced;
+  const [repDate, repBook] = rep.split(":");
+  const handed = fk.firstSnapFor(good, repDate, repBook);
+  assert.ok(handed && handed.replaced && handed.analysis.bestId, `${rep}: its replacement, keyed`);
+  assert.notEqual(fk.firstSnapFor(good, repDate, repBook), handed, "read afresh for each game");
+  const { PLAYBOOK_ORDER } = await sim("playbooks.js");
+  const stays = PLAYBOOK_ORDER.find((book) => !file.replaced.includes(`${repDate}:${book}`));
+  assert.equal(fk.firstSnapFor(good, repDate, stays), null, "not for a first snap that keeps its place");
+  assert.equal(fk.firstSnapFor(null, repDate, repBook), null, "nor with no file");
+  assert.equal(fk.firstSnapFor({ ...good, replacements: {} }, repDate, repBook), null, "nor with no replacement for it: the flow draws it");
+  assert.equal(fk.firstSnapFor({ ...good, replacements: { [rep]: { replaced: true, analysis: null } } }, repDate, repBook), null, "nor with one that has no key");
+
   // The ball isn't snapped before the key is there: the press and the bench's own snap both ask.
   assert.equal(fk.keyIsHere({ scenario: { analysis: null } }), false);
   assert.equal(fk.keyIsHere({ scenario: null }), false);
@@ -755,6 +771,7 @@ test("the first snap's verdict is the engine's for this simulation and these opt
   assert.match(main, /if \(s\.phase === "presnap"\) return keyIsHere\(app, flow\) \|\| snapIsKept\(flow\) \? flow\.doSnap\(\) : undefined;/);
   assert.match(main, /bench\.wait <= 0 && keyIsHere\(app, flow\)\) \{\s*flow\.doSnap\(\);/);
   assert.ok(!/keyIsHere\(app\)/.test(main), "every question about the key asks the flow too");
+  assert.match(main, /flow\.newGame\(\{ gameOptions: \{ snapOptions \}, firstSnap: firstSnapFor\(verdicts, dateKey, flow\.currentBook\(\)\) \}\)/, "the page hands a replacement to the flow");
   // Every call at the line goes through the flow, which keys it: first person makes no key of its own.
   assert.ok(!/\bcommand\(s, \{ type: "(kill|audible|maxProtect|hardCount|dummy)"/.test(main), "no call at the line made past the flow");
   assert.ok(!/oracle\.analyze\(/.test(main), "and no key asked for here");
@@ -807,6 +824,38 @@ test("started at once or after its key, the first snap is the same game", async 
     }
   }
   assert.ok(atOnce >= 12, `most first snaps start at once (${atOnce} of 15)`);
+});
+
+test("a first snap on the list starts at once on its shipped replacement, the same game as the replacement drawn in the page: the same snap, key, result and card, with the keyboard and the mouse", async () => {
+  const [{ flowFor, playSnap }, fk, { createGame }, { dailyRequest }] = await Promise.all([import(pathToFileURL(path.join(ROOT, "scripts", "qb-sim", "flow-player.mjs")).href), fp("first-key.js"), sim("game.js"), load("js/app/daily-request.js")]);
+  const file = fk.readVerdicts(JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "fp", "data", "first-snap-verdicts.json"), "utf8")));
+  const [rep] = file.replaced;
+  const [dateKey, book] = rep.split(":");
+  // The whole Daily, as the worker draws it: the replacement drawn in the page avoids the concepts of the other four.
+  const { knobs, options } = dailyRequest(dateKey, book);
+  const whole = createGame("daily", knobs, options);
+  const daily = { scenarios: whole.scenarios, weather: whole.weather };
+  const recorder = (loading) => new Proxy({}, { get: (_, k) => (k === "radio" ? recorder(loading) : k === "loading" ? (t) => loading.push(t) : () => {}) });
+  for (const playerEyes of [false, true]) {
+    const where = `${rep} ${playerEyes ? "mouse" : "keyboard"}`;
+    const snapOptions = { ...OPTIONS, playerEyes };
+    const waits = { loading: [] };
+    waits.h = await flowFor({ daily, dateKey, book, gameOptions: { snapOptions }, ui: recorder(waits.loading) });
+    for (let i = 0; i < 20000 && !waits.h.app.state; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(waits.loading.filter((t) => /^Reading/.test(t)), ["Reading the defense…"], `${where}: drawn in the page, he waits for it`);
+    const quick = { loading: [] };
+    quick.h = await flowFor({ daily, dateKey, book, gameOptions: { snapOptions }, ui: recorder(quick.loading), firstSnap: fk.firstSnapFor(file, dateKey, book) });
+    assert.ok(quick.h.app.state && quick.h.app.state.phase === "presnap", `${where}: shipped, in the huddle at once`);
+    assert.deepEqual(quick.loading.filter((t) => /^Reading/.test(t)), [], `${where}: with no wait`);
+    assert.ok(waits.h.app.scenario.replaced && quick.h.app.scenario.replaced, where);
+    assert.deepStrictEqual(quick.h.app.scenario, waits.h.app.scenario, `${where}: the same snap, its key included`);
+    const a = await playSnap(waits.h, 0, 12);
+    const b = await playSnap(quick.h, 0, 12);
+    assert.ok(a.rd, `${where}: the key's answer thrown`);
+    assert.deepStrictEqual(b.an, a.an, `${where}: the same key`);
+    assert.deepStrictEqual(b.s.result, a.s.result, `${where}: the same play`);
+    assert.deepStrictEqual(structuredClone(quick.h.app.lastEntry), structuredClone(waits.h.app.lastEntry), `${where}: the same card`);
+  }
 });
 
 test("his max protect is a play call: over a key that didn't ask for it the snap is held for the key under it, and what reads the key at the line reads that one", async () => {
