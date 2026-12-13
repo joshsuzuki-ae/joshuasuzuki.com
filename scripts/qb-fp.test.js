@@ -314,6 +314,11 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   const answered = play((t) => (t < 0.95 ? "f2" : "f1"), { answer: "f1" });
   assert.equal(/That is the way to throw it\.$/.test(answered.line.card), answered.s.result.kind === "complete", "the praise is for the key's answer, caught");
   assert.ok(!/That is the way/.test(play((t) => (t < 0.95 ? "f2" : "f1"), { answer: "f2" }).line.card), "and not when the answer was another man");
+  // (Nor when the card marks the answer down: thrown late and gone, or with a late note beside its worth.)
+  const onBeat = { play: 1.5, checks: { timing: "on" } };
+  assert.equal(/That is the way to throw it\.$/.test(eyes.eyesLine(answered.w, answered.s, true, onBeat).card), answered.s.result.kind === "complete");
+  for (const g of [{ play: -0.5, checks: { timing: "late" } }, { play: 1.5, checks: { timing: "late" } }, { play: 0, checks: { timing: "on" } }])
+    assert.ok(!/That is the way/.test(eyes.eyesLine(answered.w, answered.s, true, g).card), "no praise beside a throw the card marks down or calls late");
   assert.equal(off.line.tape, "You had looked the safety off the post.");
   assert.ok(off.w.sep >= eyes.EYES.behind);
 

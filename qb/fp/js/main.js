@@ -480,8 +480,8 @@ function flushUI() {
 // the whistle (eyes.js); null on most snaps.
 function eyesOf(s) {
   const w = app.eyesWatch;
-  if (!w || s.phase !== "dead") return null;
-  if (w.line === undefined) w.line = eyesLine(w, s, mouseScheme());
+  if (!w || s.phase !== "dead" || !app.lastEntry) return null;
+  if (w.line === undefined) w.line = eyesLine(w, s, mouseScheme(), app.lastEntry.grade);
   return w.line;
 }
 
