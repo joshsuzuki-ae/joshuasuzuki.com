@@ -31,6 +31,13 @@ export function gradeSnap(state) {
   // with max protect on when max protect is one of those calls.
   const kc = (state.analysis && state.protectionReview && state.analysis.calls) || null;
   const an = keyFits(state) ? state.analysis : null;
+  // A key made at the line isn't one the Daily drew, so it can fail the
+  // Daily's tests (key-answer.js). Then the play he ran had no good answer:
+  // the box says so and names the best of what was left, nothing thrown on
+  // it grades a plus, and the snap's best possible is the snap as called.
+  const none = noAnswer(state);
+  // A key that grades: any throw it didn't study is never above 0.
+  const keyed = !!an && (an.reads.length > 0 || none);
   let best = null;
   if (an && an.reads.length) {
     const b = an.reads[0];
@@ -64,12 +71,22 @@ export function gradeSnap(state) {
       const same = called.id === b.id && called.route === b.route;
       // (A hard count or a dummy call that left the same answer isn't worth naming.)
       const played = state.killed || state.audibled || state.maxProtect || state.busted || Object.keys(state.hotRoutes || {}).length || Object.values(state.keptIn || {}).some(Boolean);
-      if (played || !same) best.under = callsWords(state);
-      if (was > now) best.called = same ? `As called it was worth ${playText(was)}.` : `As called the answer was ${state.byId[called.id].label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(was)}.`;
+      if (played || !same || none) best.under = callsWords(state);
+      if (none) best.called = `As called the answer was ${state.byId[called.id].label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(was)}.`;
+      else if (was > now) best.called = same ? `As called it was worth ${playText(was)}.` : `As called the answer was ${state.byId[called.id].label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(was)}.`;
       else if (was < now) best.called = `As called the answer was worth ${playText(was)}.`;
+    }
+    if (none) {
+      best.none = true;
+      if (best.under === undefined) best.under = callsWords(state);
     }
     // The calls before the snap are part of the answer.
     if (kc) best.calls = callsText(kc, state.centerCalls);
+  } else if (none) {
+    // A key made at the line that found no throw to study: no answer, and no man to name.
+    const called = calledAnswer(state, an);
+    best = { id: null, none: true, simulated: true, under: callsWords(state) };
+    if (called) best.called = `As called the answer was ${state.byId[called.id].label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(readWorth(state, called).value)}.`;
   } else if (ti && ti.readSnapshot && ti.readSnapshot.length && !ti.throwaway) {
     // No answer key for a changed play: the read is the man who was most open.
     const top = ti.readSnapshot.filter((x) => x.readNum).reduce((m, x) => (x.open > m.open ? x : m), { open: -1 });
@@ -81,7 +98,7 @@ export function gradeSnap(state) {
     best = bestPlayer ? { id: bestPlayer.id, label: bestPlayer.label, route: bestPlayer.route ? bestPlayer.route.name : bestPlayer.routeKey } : null;
   }
   const oracleRead = an && ti ? an.reads.find((r) => r.id === ti.targetId) : null;
-  const done = (label, extra = {}) => finish(playGrade(state, checks, { an, oracleRead, ...extra }), label, notes, checks, best, state, gradedAsRead, an && an.reads.length ? readWorth(state, an.reads[0]).value : null);
+  const done = (label, extra = {}) => finish(playGrade(state, checks, { an, oracleRead, none, keyed, ...extra }), label, notes, checks, best, state, gradedAsRead, none ? 0 : an && an.reads.length ? readWorth(state, an.reads[0]).value : null);
 
   // Pre-snap: did they get to the right play?
   // The tape says what the code meant; at the line he only said the word.
@@ -123,7 +140,7 @@ export function gradeSnap(state) {
     if (state.rpoBite && threw) {
       optionRead = "right";
       // (The key says which throw: with the ball to another man, the note keeps to the pull, which was right.)
-      const toAnswer = !(an && an.reads.length) || an.reads[0].id === ti.targetId;
+      const toAnswer = !none && (!(an && an.reads.length) || an.reads[0].id === ti.targetId);
       notes.push(shovel ? `Right read on the shovel: ${who} chased the back, so you flipped it inside him.` : toAnswer ? `Right read on the RPO: ${who} stepped up for the run, so you threw behind him.` : `Right to throw on the RPO: ${who} stepped up for the run.`);
     } else if (!state.rpoBite && state.rpoGave) {
       optionRead = "right";
@@ -233,6 +250,11 @@ export function gradeSnap(state) {
       if (oracleRead.grade === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");
     } else if ((best && ti.targetId === best.id) || (tOpen >= top.open && tOpen >= 0.45)) checks.decision = "right";
     else checks.decision = tOpen >= Math.min(0.45, top.open) || top.open - tOpen <= 0.35 ? "sound" : "worse";
+    // Only the key's answer is the right read. The best of what was left on a
+    // key with no answer isn't one (and isn't a worse read either), and a man
+    // the key in force didn't study is no better than sound.
+    if (none && oracleRead && oracleRead === an.reads[0] && checks.decision !== "trap") checks.decision = "sound";
+    else if (keyed && !oracleRead && checks.decision === "right") checks.decision = "sound";
     // Against pressure, the designated hot throw is always a sound decision.
     const hotVsPressure = ti.targetId === state.hotId && (COVERAGES[state.coverageKey].pressure || (state.protection && state.protection.free.length));
     // (With a key the key decides: a hot throw it found clearly worse isn't praised.)
@@ -284,12 +306,12 @@ export function gradeSnap(state) {
   // Not completed. The right read on time keeps its grade; the card says so.
   if (onTime && checks.verdict === "step") notes.unshift(`${READ_RESULT[r.why] || "Incomplete"}.`);
   else if (onTime) {
-    notes.unshift(`Right read, on time. ${READ_RESULT[r.why] || "Incomplete"}. Graded as the read.`);
+    notes.unshift(`${none ? "The best of what was left" : "Right read"}, on time. ${READ_RESULT[r.why] || "Incomplete"}. Graded as the read.`);
     gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };
   }
   const g = done(null, { kind: "throw", onTime, optionRead, offSchedule });
   // (Once the grade is known: a throw the card marks down isn't absolved by what the receiver did with it.)
-  if (!onTime) notes.unshift(incNote(r, state, g.play < 0));
+  if (!onTime) notes.unshift(incNote(r, state, g.play < 0, none));
   return g;
 }
 
@@ -449,7 +471,9 @@ function playGrade(state, checks, ctx) {
       return capped(state, ctx, out, gain, what);
     }
     case "away": {
-      const answer = ctx.an && ctx.an.reads[0];
+      const answer = !ctx.none && ctx.an && ctx.an.reads[0];
+      // (With no good answer there was nothing to hold it past: throwing it away is the expected play.)
+      if (ctx.none) return out(0, `${noAnswerWords(state)}: throwing it away is the expected play.`);
       if (passedUp(state, ctx.an)) return afterTheAnswer(state, ctx, out, 0, "Then threw it away.");
       if (ti.pressure === "clean" && answer && answer.value >= 0.25) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
       return out(0, "Threw it away under pressure: the expected play.");
@@ -561,6 +585,7 @@ const SOUND_STEP_WHY = "A sound read, between the beats, a shade before he came 
 
 function throwGrade(state, checks, ctx, out, lift) {
   const rd = ctx.oracleRead;
+  if (!rd && ctx.keyed && !ctx.offSchedule) return unstudied(state, checks, ctx, out);
   if (!rd || ctx.offSchedule) return unkeyedThrow(state, checks, ctx, out, lift);
   // A keyed read is graded from what the key knows about it at its moment,
   // never from the dice: the answer is worth what its throw is worth, and no
@@ -592,6 +617,9 @@ function throwGrade(state, checks, ctx, out, lift) {
     const own = thrownWorth(state, rd);
     [g, why] = own.value > top.value ? [top.value, `${beatWords(v)}A sound read, worth no more than the answer's ${signed(top.value)}.`] : [own.value, `${beatWords(v)}A sound read. ${own.why}`];
   }
+  // On a key with no answer nothing is a plus: the best of what was left,
+  // thrown on time, is the expected play. A minus stays a minus.
+  if (ctx.none && g > 0) [g, why] = [0, isAnswer ? `${noAnswerWords(state)}. ${state.byId[rd.id].label} was the best of what was left: the expected play.` : `${noAnswerWords(state)}: the expected play.`];
   const wrong = [];
   if (checks.timing === "late" && checks.lateBy > LATE) wrong.push(["late", checks.lateBy > LATE_DANGER ? 1 : 0.5]);
   // A call the key needs is part of the answer, missed even if the pocket held.
@@ -608,6 +636,19 @@ function throwGrade(state, checks, ctx, out, lift) {
   // The key's calls at the line are part of its answer: made, they earn
   // nothing extra (missed, they cost above).
   return out(g, why);
+}
+
+// With a key in force, a throw to a man it didn't study (he isn't among its
+// reads): graded as the throw it was, the way a throw with no key is (the
+// field at the release, his own miss, a ball a defender got to), and never
+// above 0. The ladder's rule for a throw before anything the key studied
+// (earlyThrow), for every man it didn't study.
+function unstudied(state, checks, ctx, out) {
+  const t = unkeyedThrow(state, checks, ctx, out, out);
+  if (t.value < 0) return t;
+  if (ctx.none) return out(0, `${noAnswerWords(state)}: the expected play.`);
+  const p = state.byId[state.throwInfo.targetId];
+  return out(0, `The answer key studied no throw to ${p ? p.label : "him"}: the expected play.`);
 }
 
 // What a keyed read is worth thrown at its moment, from the key's own throw:
@@ -629,6 +670,16 @@ export function readWorth(state, rd) {
   return { value: Math.min(2, value), why };
 }
 
+// A key made under his calls at the line (engine.js keyUnderCalls: not the
+// snap's own, which the Daily drew) that has no answer (engine.js answerRead,
+// by the Daily's own tests: key-answer.js keyHasAnswer).
+const noAnswer = (state) => keyFits(state) && !!state.keyUnderCalls && !answerRead(state);
+// "No good answer after the kill", for the reason line and the box.
+export function noAnswerWords(state) {
+  const under = callsWords(state);
+  return `No good answer${under ? ` ${under}` : ""}`;
+}
+
 // Snapped in jet motion: the set key's answer and its worth, when it was
 // worth more than the in-motion key's.
 // The snap's own answer, when the key in force was made under his calls at
@@ -637,7 +688,7 @@ export function readWorth(state, rd) {
 // key in force is the snap's own.
 function calledAnswer(state, an) {
   const k = state.calledKey;
-  if (!k || an === k || an === k.inMotion) return null;
+  if (!k || !state.keyUnderCalls) return null;
   const own = state.snapInMotion && k.inMotion && k.inMotion.reads.length ? k.inMotion : k;
   return own.reads.length ? own.reads[0] : null;
 }
@@ -671,6 +722,8 @@ function callsWords(state) {
 function ceilingOf(state) {
   const an = state.analysis;
   const k = state.calledKey;
+  // (A down keyed at the line with no key of its own, a replay, and no answer: nothing on it grades above the expected play.)
+  if (noAnswer(state) && !k) return 0;
   if (!state.keyUnderCalls || !k) return an && an.reads.length ? Math.max(readWorth(state, an.reads[0]).value, waitedFor(state, an)?.value ?? -Infinity) : null;
   const under = answerRead(state);
   const waited = under && state.setKey && keyHasAnswer(state.setKey) ? waitedFor(state, an)?.value ?? -Infinity : -Infinity;
@@ -804,7 +857,7 @@ function passedUp(state, an) {
 // adds nothing, and nothing after it is "the expected play".
 function afterTheAnswer(state, ctx, out, gain, what) {
   const a = ctx.an.reads[0];
-  const held = `Held it: ${state.byId[a.id].label} was the answer at ${a.idealT.toFixed(2)} s.`;
+  const held = `Held it: ${state.byId[a.id].label} was the ${ctx.none ? "best of what was left" : "answer"} at ${a.idealT.toFixed(2)} s.`;
   const r = state.result;
   const made = r.kind === "complete" || r.kind === "scramble";
   let g = gain;
@@ -836,7 +889,7 @@ function sackGrade(state, checks, ctx) {
   const heldPast = answer && answer.value >= 0.25 && r.t > limit && !queued;
   const heldLong = !answer && r.t > limit && !queued;
   if (heldPast || heldLong) {
-    const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the answer at ${answer.idealT.toFixed(2)} s.` : "Held it past the last beat.";
+    const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the ${ctx.none ? "best of what was left" : "answer"} at ${answer.idealT.toFixed(2)} s.` : "Held it past the last beat.";
     if (r.fumble) return out(-1.5, `${why} And the ball came out. A danger play.`);
     return out(heldPast ? -1 : -0.5, why);
   }
@@ -1013,7 +1066,16 @@ export function bandOf(grade) {
 function releaseVerdict(state, checks, best) {
   const ti = state.throwInfo;
   if (!ti || ti.throwaway || !ti.targetId || !best) return "";
+  // A key with no answer: nothing is the right read. The best of what was left is named as that.
+  if (best.none) {
+    if (!best.id) return "";
+    if (best.id !== ti.targetId) return `The best of what was left was ${best.label}${best.t ? ` at ${best.t.toFixed(2)} s` : ""}.`;
+    return rightMan(state, checks).replace(/^Right (read|man)/, "The best of what was left");
+  }
   if (best.id !== ti.targetId) return `The ${best.simulated ? "answer" : "read"} was ${best.label}${best.t ? ` at ${best.t.toFixed(2)} s` : ""}.`;
+  return rightMan(state, checks);
+}
+function rightMan(state, checks) {
   if (state.setup.scramble && state.scramble && !state.optionKeep) return "Right man, on the move.";
   const late = checks.timing === "late" && checks.lateBy > LATE;
   switch (checks.verdict) {
@@ -1074,7 +1136,8 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     keyNote: c.keyNote,
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
     gradedAsRead,
-    everyThrow: keyFits(state) && !state.motion ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
+    // (On a key with no answer no row is tagged the answer or sound: its best read is the best of what was left, "L".)
+    everyThrow: keyFits(state) && !state.motion && state.analysis.reads.length ? state.analysis.reads.map((r, i) => ({ ...r, ...(best && best.none && (i === 0 || r.grade === "A" || r.grade === "B") ? { grade: i === 0 ? "L" : "C" } : {}), label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
 }
 
@@ -1211,9 +1274,9 @@ const feetAreHis = (state) => !!state.setup.scramble;
 
 // What happened to the ball, as a fact, with advice only where he has the
 // control to follow it.
-function incNote(r, state, markedDown = false) {
+function incNote(r, state, markedDown = false, none = false) {
   // The right read on time, with a defender's hand on it (noPickOnRightRead).
-  if (r.savedPick) return "Right read, on time: the defender got a hand on it. Nothing to change; that one's his.";
+  if (r.savedPick) return `${none ? "The best of what was left" : "Right read"}, on time: the defender got a hand on it. Nothing to change; that one's his.`;
   switch (r.why) {
     case "broken up":
       return "Broken up. The ball went to the defender's leverage.";

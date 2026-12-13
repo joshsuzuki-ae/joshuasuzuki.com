@@ -169,7 +169,8 @@ export function wristBlock(app) {
 // value (grading.js), which isn't the same as covered: a checkdown caught
 // every time is worth less, not covered.
 // (The card's own words for them: "The answer", "A sound read".)
-const GRADE_TEXT = { B: "answer", A: "sound", T: "trap" };
+// ("L": the best read of a key with no answer, the best of what was left.)
+const GRADE_TEXT = { B: "answer", A: "sound", T: "trap", L: "best left" };
 const gradeWord = (r) => GRADE_TEXT[r.grade] || (r.int >= 0.3 ? "risky" : "worth less");
 
 export function resultCard(app, entry) {
@@ -177,16 +178,24 @@ export function resultCard(app, entry) {
   const state = app.state;
   const color = TIER_COLOR[tierOf(g.play)];
   const ti = state.throwInfo;
-  const best = g.best
-    ? h(
-        "div",
-        { class: "callout good" },
-        // (A key made under his calls at the line says which: "The answer after the kill (+0.5): …".)
-        h("b", { text: g.best.simulated ? `The answer${g.best.under ? ` ${g.best.under}` : ""}${g.answerWorth !== null && g.answerWorth !== undefined ? ` (${playText(g.answerWorth)})` : ""}: ` : "The read: " }),
-        // A key worked out under protection calls leads with them (grading.js callsText).
-        g.best.simulated ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s.${g.best.snapMoved ? ` ${g.best.snapMoved}` : ""}${g.best.waited ? ` ${g.best.waited}` : ""}${g.best.called ? ` ${g.best.called}` : ""}` : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
-      )
-    : null;
+  const best = !g.best
+    ? null
+    : g.best.none
+      ? // A key made at the line with no answer (grading.js noAnswer): the box says so and names the best of what was left.
+        h(
+          "div",
+          { class: "callout good" },
+          h("b", { text: `No good answer${g.best.under ? ` ${g.best.under}` : ""}. ` }),
+          `${g.best.id ? `The best of what was left: ${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s.` : "The answer key found no throw to study."}${g.best.called ? ` ${g.best.called}` : ""}`
+        )
+      : h(
+          "div",
+          { class: "callout good" },
+          // (A key made under his calls at the line says which: "The answer after the kill (+0.5): …".)
+          h("b", { text: g.best.simulated ? `The answer${g.best.under ? ` ${g.best.under}` : ""}${g.answerWorth !== null && g.answerWorth !== undefined ? ` (${playText(g.answerWorth)})` : ""}: ` : "The read: " }),
+          // A key worked out under protection calls leads with them (grading.js callsText).
+          g.best.simulated ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s.${g.best.snapMoved ? ` ${g.best.snapMoved}` : ""}${g.best.waited ? ` ${g.best.waited}` : ""}${g.best.called ? ` ${g.best.called}` : ""}` : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
+        );
   return h(
     "div",
     { class: "card" },

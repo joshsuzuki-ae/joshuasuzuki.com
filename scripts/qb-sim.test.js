@@ -4057,6 +4057,7 @@ function playUnderCalls(m, game, sc, cmds, pick = null) {
     s.calledKey = sc.analysis;
     s.analysis = m.oracle.callsChangePlay(su, made) ? m.oracle.analyzeSnap({ ...su, callsMade: made }, { variants: 8 }) : sc.analysis;
     s.keyCalls = made;
+    s.keyUnderCalls = s.analysis !== sc.analysis;
   }
   while (s.phase === "presnap" && s.playClock > 12) m.engine.step(s);
   for (let i = 0; i < 600 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s);
@@ -4095,6 +4096,8 @@ test("the answer box under his calls at the line: it names the calls the key was
       const g = m.grading.gradeSnap(s);
       assert.equal(g.best.under, "after the kill", where);
       assert.ok(g.best.simulated && m.engine.keyFits(s), `${where}: graded by the key under the kill`);
+      // (A kill to a play with no good answer has its own box: the test after the next.)
+      if (g.best.none) continue;
       const [was, now] = [m.grading.readWorth(s, sc.analysis.reads[0]).value, g.answerWorth];
       if (was > now) {
         seen.better++;
@@ -4183,6 +4186,201 @@ test("with a key, no note calls a throw right that the key calls worse: the RPO'
     }
   }
   assert.ok(rpo >= 2, `${rpo} RPO throws`);
+});
+
+// A Daily snap played with `key` put in at the line in place of its own (as the
+// page puts a key made under his calls: the snap's own kept as calledKey), the
+// count at 12, and a throw to `pick(s)` ({ id, t }), or thrown away with
+// { away: t }.
+function playWithKey(m, game, sc, key, pick) {
+  const s = m.engine.createSnap({ ...m.game.snapSetup(game, sc), playClock: 20 });
+  m.engine.command(s, { type: "set" });
+  s.calledKey = sc.analysis;
+  s.analysis = key;
+  s.keyCalls = [];
+  s.keyUnderCalls = key !== sc.analysis;
+  while (s.phase === "presnap" && s.playClock > 12) m.engine.step(s);
+  for (let i = 0; i < 600 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s);
+  for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
+    m.engine.command(s, { type: "hut" });
+    for (let i = 0; i < 9 && s.phase === "presnap"; i++) m.engine.step(s);
+  }
+  if (s.phase === "presnap") m.engine.command(s, { type: "snap" });
+  const want = pick(s);
+  let thrown = false;
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+    if (!thrown && s.phase === "live" && s.t >= (want.away ?? want.t)) thrown = m.engine.command(s, want.away !== undefined ? { type: "throwAway" } : { type: "throw", id: want.id, throwType: m.engine.autoThrowType(s, s.byId[want.id]) });
+    m.engine.step(s);
+  }
+  return s;
+}
+// The key with its fields changed (a copy: the snap's own key is the game's).
+const keyLike = (key, change) => ({ ...key, reads: key.reads.map((r) => ({ ...r })), ...change });
+
+test("one test says whether a key has an answer (key-answer.js): a best read, worth 0.25 or more, caught enough, not beaten. The Daily's draw holds its keys to it", async () => {
+  const m = await load();
+  const ka = await sim("key-answer.js");
+  const read = (over = {}) => ({ id: "o_X", value: 0.6, comp: 0.625, air: 12, int: 0, ...over });
+  const key = (over = {}, rd = read()) => ({ reads: [rd], bestId: rd.id, beaten: false, ...over });
+  assert.equal(ka.keyHasAnswer(key()), true);
+  assert.equal(ka.keyHasAnswer(null), false);
+  assert.equal(ka.keyHasAnswer({ reads: [], bestId: null }), false, "no reads");
+  assert.equal(ka.keyHasAnswer(key({ bestId: null })), false, "no best read");
+  assert.equal(ka.keyHasAnswer(key({}, read({ value: 0.2 }))), false, "worth under 0.25");
+  assert.equal(ka.keyHasAnswer(key({}, read({ comp: 0.375 }))), false, "caught under half the time");
+  assert.equal(ka.keyHasAnswer(key({}, read({ comp: 0.375, air: 24 }))), true, "three in eight is enough for a deep ball");
+  assert.equal(ka.keyHasAnswer(key({}, read({ comp: 0.25, air: 24 }))), false);
+  assert.equal(ka.keyHasAnswer(key({ beaten: true })), false, "another read beats it");
+  // One definition: the oracle's and the draw's are this module's.
+  assert.equal(m.oracle.caughtEnough, ka.caughtEnough);
+  const src = (f) => require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "sim", f), "utf8");
+  assert.match(src("game.js"), /import \{[^}]*\bkeyHasAnswer\b[^}]*\} from "\.\/key-answer\.js"/);
+  assert.ok(!/const ANSWER_WORTH\b/.test(src("game.js")) && !/const (CAUGHT|DEEP_CAUGHT|DEEP_AIR)\b/.test(src("oracle.js")), "the thresholds live in key-answer.js alone");
+  for (const book of ["reid", "shanahan", "mcvay", "mccarthy", "johnson"]) {
+    for (const day of [13, 14, 15]) {
+      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+      for (const sc of game.scenarios) assert.ok(!sc.analysis || !sc.analysis.reads.length || ka.keyHasAnswer(sc.analysis), `${book} Dec ${day} ${sc.concept}: a Daily key has an answer`);
+    }
+  }
+});
+
+test("a key made at the line with no answer: the box says so and names the best of what was left; that read on time is 0 and never a plus, a minus stays a minus, nothing is called the right read, and the best possible is the snap as called", async () => {
+  const m = await load();
+  let plus = 0;
+  let checked = 0;
+  for (const [book, day] of [["mcvay", 13], ["johnson", 13], ["mccarthy", 14], ["reid", 16]]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      if (!an || !an.reads.length || an.inMotion) continue;
+      const where = `${book} Dec ${day} ${sc.concept} vs ${sc.coverage}`;
+      const answer = an.reads[0];
+      // (Put in as its own key, the snap is graded as called.)
+      const asCalled = m.grading.gradeSnap(playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT })));
+      // The same key, failing one of the Daily's tests, put in at the line.
+      for (const [fails, key] of [["beaten", keyLike(an, { beaten: true })], ["no best read", keyLike(an, { bestId: null })], ["not caught enough", (() => { const k = keyLike(an, {}); k.reads[0].comp = 0.125; return k; })()]]) {
+        const s = playWithKey(m, game, sc, key, () => ({ id: answer.id, t: answer.idealT }));
+        if (!s.throwInfo || s.throwInfo.targetId !== answer.id) continue;
+        const g = m.grading.gradeSnap(s);
+        const what = `${where} (${fails})`;
+        checked++;
+        if (asCalled.answerWorth > 0) plus++;
+        assert.equal(g.best.none, true, what);
+        assert.equal(g.best.id, answer.id, `${what}: the box names the best of what was left`);
+        assert.equal(g.play, 0, `${what}: on time it is the expected play (as called ${asCalled.answerWorth})`);
+        assert.equal(g.answerWorth, 0, what);
+        assert.equal(g.ceiling, asCalled.answerWorth, `${what}: the best possible is the snap as called`);
+        assert.match(g.best.called, new RegExp(`^As called the answer was ${s.byId[answer.id].label} on the .+, worth ${m.grading.playText(asCalled.answerWorth).replace("+", "\\+")}\\.$`), what);
+        if (asCalled.answerWorth > 0) assert.match(g.why, new RegExp(`^No good answer\\. ${s.byId[answer.id].label} was the best of what was left: the expected play\\.$`), `${what}: ${g.why}`);
+        assert.ok(!/^Right (read|man)/.test(g.release) && /^The best of what was left/.test(g.release), `${what}: ${g.release}`);
+        assert.ok(!g.notes.some((n) => /^Right read/.test(n)), `${what}: ${g.notes.join(" / ")}`);
+        assert.notEqual(g.checks.decision, "right", what);
+        if (g.everyThrow) assert.ok(g.everyThrow[0].grade === "L" && !g.everyThrow.some((r) => r.grade === "B" || r.grade === "A"), `${what}: no row is tagged the answer or sound`);
+      }
+      // A minus stays a minus, and no other read is a plus.
+      const none = keyLike(an, { beaten: true });
+      const late = m.grading.gradeSnap(playWithKey(m, game, sc, none, () => ({ id: answer.id, t: answer.idealT + 1.3 })));
+      const lateCalled = m.grading.gradeSnap(playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT + 1.3 })));
+      if (lateCalled.play !== null && lateCalled.play < 0 && late.play !== null) assert.equal(late.play, lateCalled.play, `${where}: thrown 1.3 s late`);
+      for (const rd of an.reads.slice(1)) {
+        const s = playWithKey(m, game, sc, none, () => ({ id: rd.id, t: rd.idealT }));
+        if (!s.throwInfo || s.throwInfo.targetId !== rd.id) continue;
+        const [g, called] = [m.grading.gradeSnap(s), m.grading.gradeSnap(playWithKey(m, game, sc, an, () => ({ id: rd.id, t: rd.idealT })))];
+        assert.equal(g.play, Math.min(called.play, 0), `${where}: ${rd.id} (${rd.grade}) as called ${called.play}`);
+        assert.equal(g.release, `The best of what was left was ${s.byId[answer.id].label} at ${answer.idealT.toFixed(2)} s.`, where);
+      }
+      // Thrown away: with no good answer that is the expected play.
+      const away = m.grading.gradeSnap(playWithKey(m, game, sc, none, () => ({ away: answer.idealT + 1.3 })));
+      if (away.play !== null && /threw it away|throwing it away/i.test(away.why)) assert.deepEqual([away.play, away.why], [0, "No good answer: throwing it away is the expected play."], where);
+    }
+  }
+  assert.ok(checked >= 12 && plus >= 3, `${checked} cards, ${plus} whose answer as called is a plus`);
+  // The page's box.
+  const panels = require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "ui", "panels.js"), "utf8");
+  assert.ok(panels.includes("No good answer") && panels.includes("The best of what was left: ") && panels.includes("The answer key found no throw to study."));
+});
+
+test("a hot route that leaves no good answer (Johnson, 15 Dec 2026, snap 4: Y to a fade, caught 1 time in 8): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
+  const m = await load();
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-15", playbook: "johnson" });
+  const sc = game.scenarios[3];
+  const s = playUnderCalls(m, game, sc, [{ type: "hotRoute", id: "o_Y", route: "fade" }]);
+  const ka = await sim("key-answer.js");
+  assert.equal(ka.keyHasAnswer(s.analysis), false, "the key under the hot route has no answer");
+  assert.equal(s.throwInfo.targetId, "o_Y");
+  const g = m.grading.gradeSnap(s);
+  assert.equal(g.play, 0);
+  assert.equal(g.why, "No good answer with Y on a hot route. Y was the best of what was left: the expected play.");
+  assert.equal(g.release, "The best of what was left.");
+  assert.deepEqual([g.best.none, g.best.under, g.ceiling], [true, "with Y on a hot route", m.grading.readWorth(s, sc.analysis.reads[0]).value]);
+});
+
+test("with a key in force, a throw to a man it didn't study is graded as the throw it was and never above 0", async () => {
+  const m = await load();
+  let capped = 0;
+  let thrown = 0;
+  for (const [book, day] of [["johnson", 13], ["mcvay", 14], ["shanahan", 15], ["reid", 17]]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      if (!an || an.reads.length < 2 || an.inMotion) continue;
+      for (const rd of an.reads.slice(1)) {
+        // The snap's own key, as the Daily drew it, without this read: a man it didn't study.
+        const key = { ...an, reads: an.reads.filter((r) => r !== rd) };
+        const s = pressRead(m, game, sc, key, rd.id, rd.idealT);
+        if (!s.throwInfo || s.throwInfo.targetId !== rd.id) continue;
+        thrown++;
+        const g = m.grading.gradeSnap(s);
+        const where = `${book} Dec ${day} ${sc.concept}: ${rd.id}`;
+        assert.ok(g.play <= 0, `${where}: ${g.play} ${g.why}`);
+        assert.notEqual(g.checks.decision, "right", where);
+        assert.equal(g.release, `The answer was ${s.byId[an.reads[0].id].label} at ${an.reads[0].idealT.toFixed(2)} s.`, where);
+        if (g.play === 0 && /studied no throw/.test(g.why)) {
+          capped++;
+          assert.equal(g.why, `The answer key studied no throw to ${s.byId[rd.id].label}: the expected play.`);
+        }
+        assert.ok(g.play <= g.ceiling, where);
+      }
+    }
+  }
+  assert.ok(thrown >= 15 && capped >= 3, `${thrown} throws, ${capped} that the field alone would have graded 0 or better`);
+});
+
+test("after an audible, the man the key under it didn't study (Johnson, 14 Dec 2026, snap 4, Four Verts: Y at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
+  const m = await load();
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-14", playbook: "johnson" });
+  const sc = game.scenarios[3];
+  const old = sc.analysis.reads[0];
+  const s = playUnderCalls(m, game, sc, [{ type: "audible", concept: "verts" }], () => ({ id: old.id, t: old.idealT }));
+  assert.ok(!s.analysis.reads.some((r) => r.id === old.id), "the key under the audible has no throw to him");
+  assert.equal(s.throwInfo.targetId, old.id);
+  const g = m.grading.gradeSnap(s);
+  assert.deepEqual([g.play, g.why], [0, `The answer key studied no throw to ${s.byId[old.id].label}: the expected play.`]);
+  assert.ok(g.play <= g.ceiling);
+});
+
+test("a key made at the line with no reads at all: no answer, no man named, nothing above 0, and the best possible is the snap as called", async () => {
+  const m = await load();
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
+  let n = 0;
+  for (const sc of game.scenarios) {
+    const an = sc.analysis;
+    if (!an || !an.reads.length || an.inMotion) continue;
+    const empty = { reads: [], bestId: null, clear: false, beaten: false, sackT: an.sackT, lastBeat: an.lastBeat };
+    for (const rd of an.reads) {
+      const s = playWithKey(m, game, sc, empty, () => ({ id: rd.id, t: rd.idealT }));
+      if (!s.throwInfo || s.throwInfo.targetId !== rd.id) continue;
+      n++;
+      const g = m.grading.gradeSnap(s);
+      const where = `${sc.concept}: ${rd.id}`;
+      assert.ok(g.play <= 0, `${where}: ${g.play} ${g.why}`);
+      assert.deepEqual([g.best.none, g.best.id, g.release, g.everyThrow], [true, null, "", null], where);
+      assert.equal(g.ceiling, m.grading.readWorth(s, an.reads[0]).value, where);
+      assert.match(g.best.called, /^As called the answer was /, where);
+      if (g.play === 0) assert.equal(g.why, "No good answer: the expected play.", where);
+    }
+  }
+  assert.ok(n >= 6, `${n} throws`);
 });
 
 test("Shanahan's Better answer is a note and nothing else: it shows only when the dagger is the answer, and no credit sits beside it, with the answer key or without", async () => {
