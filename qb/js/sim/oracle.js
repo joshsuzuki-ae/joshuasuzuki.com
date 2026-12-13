@@ -35,13 +35,7 @@ export function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = fals
   // frames: the play clock reads that many frames off the key's when he sets.
   const s = createSnap({ ...setup, ...extra, playClock: AT_LINE_CLOCK + tick / 60 });
   command(s, { type: "set" });
-  // A key under protection calls makes them as the player does: at the line.
-  const c = setup.lineCalls;
-  if (c) {
-    if (s.mikeId !== c.mikeId) command(s, { type: "mike", id: c.mikeId });
-    if (s.slide !== c.slide) command(s, { type: "slide", value: c.slide });
-    if (c.protection === "max" && !s.maxProtect) command(s, { type: "maxProtect" });
-  }
+  makeLineCalls(s, setup.lineCalls);
   const calls = callsAt(s, setup);
   for (let i = 0; i < lag && s.phase === "presnap"; i++) calls.step();
   if (snapAt === EARLY) {
@@ -71,6 +65,14 @@ export function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = fals
   // (grading.js).
   if (keep && s.drop && s.drop.rpo && !s.drop.run) command(s, { type: "pull" });
   return s;
+}
+
+// A key under protection calls makes them as the player does: at the line.
+function makeLineCalls(s, c) {
+  if (!c) return;
+  if (s.mikeId !== c.mikeId) command(s, { type: "mike", id: c.mikeId });
+  if (s.slide !== c.slide) command(s, { type: "slide", value: c.slide });
+  if (c.protection === "max") command(s, { type: "maxProtect", on: true });
 }
 
 // QB1's calls at the line (setup.callsMade, engine.js PLAY_CALLS): a key made
@@ -105,10 +107,13 @@ function callsAt(s, setup) {
 // defense shown the same, or not. A hot route to the route a man already
 // runs, or a call made and taken back, changes nothing. (Calls draw from dice
 // of their own, engine.js lineRng: what one does doesn't hang on when.)
+// `setup.lineCalls`: the protection calls the key in force carries, made
+// first on both, so max protect over a key that asked for it changes nothing.
 export function callsChangePlay(setup, calls) {
   const at = (callsMade) => {
     const s = createSnap({ ...setup, playClock: AT_LINE_CLOCK });
     command(s, { type: "set" });
+    makeLineCalls(s, setup.lineCalls);
     for (const { at, ...cmd } of callsMade) command(s, cmd);
     return JSON.stringify([s.concept, s.dropKey, s.reads.map((r) => r.id), s.offense.map((p) => [p.id, p.routeKey]), s.playClock, s.revealed || 0, s.revealUntil !== undefined]);
   };
@@ -434,7 +439,8 @@ export function analyzeSnap(setup, opts = {}) {
     const calls = { mikeId: rv.best.mikeId, mikeNum: mike ? mike.num : null, mikeLabel: mike ? mike.label : null, slide: rv.best.slide };
     const tries = [];
     if (rv.best.mikeId !== rv.mikeId || rv.best.slide !== rv.slide) tries.push({ ...calls, protection: null });
-    if (!setup.protection) tries.push({ ...calls, protection: "max" });
+    // (Not where his own calls set max protect: what he left it at stands.)
+    if (!setup.protection && !(setup.callsMade || []).some((c) => c.type === "maxProtect")) tries.push({ ...calls, protection: "max" });
     for (const t of tries) {
       const fixed = analyzeSnap({ ...setup, lineCalls: t }, { ...opts, underCalls: true });
       if (fixed && fixed.bestId) return { ...fixed, calls: t };

@@ -323,9 +323,8 @@ async function ownAtTheLine(snap, more = {}) {
   return h;
 }
 
-test("a game with its own options: his Mike, slide and max protect are no play calls (judged against the key's own, never made into a key); a kill gets a key under his options and the kill, the ball waits for it, and the snap is never replaced from the line", async () => {
-  assert.ok(isPlayCall({}, "maxProtect") && !isPlayCall({ protectionCalls: true }, "maxProtect"), "max protect is a play call only where the quarterback doesn't set the protection");
-  for (const type of ["kill", "audible", "hotRoute", "hardCount", "dummy"]) assert.ok(isPlayCall({ protectionCalls: true }, type), type);
+test("a game with its own options: his Mike and slide are no play calls (judged against the key's own, never made into a key), max protect is; a kill gets a key under his options and the kill, the ball waits for it, and the snap is never replaced from the line", async () => {
+  for (const type of ["kill", "audible", "hotRoute", "maxProtect", "hardCount", "dummy"]) assert.ok(isPlayCall({ protectionCalls: true }, type), type);
   // Keeping one back in ("protect") changes who runs a route, and nothing in the grade judges it against the key: it stays a play call there too, recorded and keyed under.
   assert.ok(isPlayCall({ protectionCalls: true }, "protect") && isPlayCall({}, "protect"), "a man kept in is a play call in every game");
   {
@@ -335,7 +334,8 @@ test("a game with its own options: his Mike, slide and max protect are no play c
     if (back && command(kept, { type: "protect", id: back.id })) assert.deepEqual(kept.callsMade.map((c) => c.type), ["protect"], "and is recorded for the key");
     const maxed = createSnap({ ...firstSnaps()[0].setup, ...OWN });
     command(maxed, { type: "set" });
-    if (command(maxed, { type: "maxProtect" })) assert.deepEqual(maxed.callsMade, [], "max protect is not");
+    // (Recorded as what it left him in: replayed into a key it sets that, not a press that would undo the key's own.)
+    if (command(maxed, { type: "maxProtect" })) assert.deepEqual(maxed.callsMade.map(({ type, on }) => [type, on]), [["maxProtect", true]], "and so is max protect");
   }
   for (const type of ["mike", "slide", "look", "hut"]) assert.ok(!isPlayCall({ protectionCalls: true }, type) && !isPlayCall({}, type), type);
 
@@ -349,15 +349,13 @@ test("a game with its own options: his Mike, slide and max protect are no play c
   assert.ok(own && keyHasAnswer(own) && !sc.replaced && keyFits(s), "the snap's own key under his options is in force");
   assert.equal(s.setup.protectionCalls, true);
 
-  // His protection: the slide flipped, then max protect. No key is asked for, none is voided.
+  // His slide flipped: no key is asked for, none is voided.
   const slide = s.slide;
   assert.ok(flow.act({ type: "slide", value: -slide }), "the slide flips");
-  assert.ok(flow.act({ type: "maxProtect" }) && s.maxProtect, "max protect is on");
-  assert.deepEqual(s.callsMade, [], "neither is a play call");
+  assert.deepEqual(s.callsMade, [], "it is no play call");
   assert.ok(!flow.keyPending() && s.analysis === own && keyFits(s) && !s.keyUnderCalls, "the key in force is still the snap's own");
-  flow.act({ type: "maxProtect" });
   flow.act({ type: "slide", value: slide });
-  assert.ok(!s.maxProtect && s.slide === slide && !flow.keyPending());
+  assert.ok(s.slide === slide && !flow.keyPending());
 
   // The kill.
   assert.ok(flow.act({ type: "kill" }));
@@ -375,6 +373,97 @@ test("a game with its own options: his Mike, slide and max protect are no play c
   await run(h, () => app.recorded, 60 * 20);
   const g = app.lastEntry.grade;
   assert.ok(g.play <= g.ceiling + 1e-9, `${g.play} graded, ${g.ceiling} the most it could`);
+});
+
+test("a game with its own options: his max protect over a key that didn't ask for it gets a key under it and the football holds; over one that asked, or made and taken back, nothing changes; a key under it with no answer is graded as no good answer", async () => {
+  const backIn = (s) => s.offense.some((p) => (p.pos === "RB" || p.pos === "TE" || p.pos === "FB") && p.routeKey !== "block");
+  const snaps = firstSnaps().filter((x) => x.dateKey >= "2026-12-14");
+
+  // Over a key that didn't ask for it: a key is made under it, and the count waits for it.
+  let h;
+  let chosen = null;
+  for (const snap of snaps.slice(0, 20)) {
+    h = await ownAtTheLine(snap);
+    const own = h.app.state.analysis;
+    if (backIn(h.app.state) && !(own.calls && own.calls.protection === "max")) {
+      chosen = snap;
+      break;
+    }
+  }
+  assert.ok(chosen, "a snap with a back in a route, under a key that doesn't ask for max protect");
+  {
+    const { app, flow } = h;
+    const s = app.state;
+    const sc = app.scenario;
+    const own = s.analysis;
+    assert.ok(flow.act({ type: "maxProtect" }) && s.maxProtect);
+    assert.deepEqual(s.callsMade.map(({ type, on }) => [type, on]), [["maxProtect", true]]);
+    assert.ok(flow.keyPending() && !keyFits(s), "a key under his max protect is being made");
+    const clock = s.playClock;
+    for (let i = 0; i < s.snapCount; i++) flow.doSnap();
+    assert.ok(s.phase === "presnap" && s.playClock === clock, "the football holds for it");
+    await run(h, () => s.phase !== "presnap");
+    assert.ok(keyFits(s) && s.keyUnderCalls && s.calledKey === own && s.analysis !== own, "graded by the key under his max protect; the snap's own kept as the called key");
+    const fresh = analyzeSnap({ ...snapSetup(app.game, sc), playerEyes: false, callsMade: s.callsMade }, { variants: 8 });
+    const key = s.snapInMotion && fresh.inMotion ? fresh.inMotion : fresh;
+    assert.deepStrictEqual(structuredClone(s.analysis), structuredClone(key), "made under his options with max protect on");
+    assert.ok(!(key.calls && key.calls.protection === "max"), "and it doesn't ask for max protect itself: he set it");
+  }
+
+  // Made and taken back: nothing changes, and nothing holds.
+  {
+    const h2 = await ownAtTheLine(chosen);
+    const s = h2.app.state;
+    const own = s.analysis;
+    assert.ok(h2.flow.act({ type: "maxProtect" }) && h2.flow.act({ type: "maxProtect" }) && !s.maxProtect);
+    assert.deepEqual(s.callsMade.map(({ type, on }) => [type, on]), [["maxProtect", true], ["maxProtect", false]]);
+    assert.ok(!h2.flow.keyPending() && s.analysis === own && keyFits(s) && !s.keyUnderCalls, "the snap's own key is in force");
+  }
+
+  // Over a key that asked for it: his max protect changes nothing, however he leaves it, and nothing holds.
+  {
+    const snap = chosen;
+    const asked = [];
+    const keys = {
+      analyze: async (setup) => {
+        asked.push(setup);
+        const a = analyzeSnap(setup, { variants: 8 });
+        if (setup.callsMade) return a;
+        const t = createSnap(setup);
+        command(t, { type: "set" });
+        return { ...a, calls: { mikeId: t.mikeId, slide: t.slide, protection: "max" } };
+      },
+    };
+    const h3 = await ownAtTheLine(snap, { keys });
+    const s = h3.app.state;
+    const own = s.analysis;
+    assert.equal(own.calls.protection, "max");
+    const before = asked.length;
+    for (const on of [true, false, true]) {
+      assert.ok(h3.flow.act({ type: "maxProtect" }) && s.maxProtect === on);
+      assert.ok(!h3.flow.keyPending() && s.analysis === own && keyFits(s) && !s.keyUnderCalls && asked.length === before, "no key is asked for, and the key in force is the one that asked");
+    }
+    for (let i = 0; i < s.snapCount; i++) h3.flow.doSnap();
+    assert.ok(!h3.flow.keyPending(), "the count isn't held for a key");
+    await run(h3, () => s.phase !== "presnap");
+    assert.deepEqual([s.phase, s.analysis === own || s.analysis === own.inMotion, asked.length], ["live", true, before], "and snaps the ball on the key that asked");
+  }
+
+  // A key under it with no answer: no good answer after the call, graded as such.
+  {
+    const keys = { analyze: async (setup) => (setup.callsMade && setup.callsMade.some((c) => c.type === "maxProtect") ? { reads: [], bestId: null, clear: false, sackT: Infinity } : analyzeSnap(setup, { variants: 8 })) };
+    const h4 = await ownAtTheLine(chosen, { keys });
+    const s = h4.app.state;
+    const own = s.analysis;
+    assert.ok(h4.flow.act({ type: "maxProtect" }));
+    await run(h4, () => !h4.flow.keyPending(), 600);
+    assert.ok(keyFits(s) && s.keyUnderCalls && s.calledKey === own && answerReads(s).length === 0, "no answer under his max protect");
+    for (let i = 0; i < s.snapCount; i++) h4.flow.doSnap();
+    await run(h4, () => h4.app.recorded, 60 * 20);
+    const g = h4.app.lastEntry.grade;
+    assert.ok(g.best && g.best.none, "the card's no good answer");
+    assert.ok(g.play <= g.ceiling + 1e-9);
+  }
 });
 
 test("a game with its own options: a key under his calls with no answer stays an empty key (the card's, the grade's and the no-pick rule's 'no good answer'), and the snap stands", async () => {
@@ -454,8 +543,7 @@ test("the no-pick rule in a game with its own options is the main game's: the an
     t.analysis = sc.analysis;
     command(t, { type: "set" });
     command(t, { type: "slide", value: -t.slide });
-    command(t, { type: "maxProtect" });
-    assert.ok(keyFits(t) && t.callsMade.length === 0, "his slide and max protect leave the key in force");
+    assert.ok(keyFits(t) && t.callsMade.length === 0, "his slide leaves the key in force");
     assert.equal(press(t), keepsWorth(t, t.analysis, rd, rd.idealT));
     // A key that fails the tests (beaten, as a snap's own key can't be).
     const u = createSnap({ ...setup, ...OWN, noPickOnRightRead: true });

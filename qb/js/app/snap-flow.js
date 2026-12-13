@@ -621,8 +621,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   // wait (`app.keying.huts`, `keyPending`). The snap's own key stays as
   // `calledKey`, for the day's best possible. A game with its own options
   // (first person) is keyed under them, as its snaps are (keySlot): there
-  // his Mike, slide and max protect are not play calls (engine.js
-  // isPlayCall), so they ask for no key and are judged against the key's own.
+  // his Mike and slide are not play calls (engine.js isPlayCall), so they ask
+  // for no key and are judged against the key's own. His max protect is.
   function keyUnderCalls() {
     const s = app.state;
     const game = app.game;
@@ -657,7 +657,11 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       for (let i = 0; i < huts && s.phase === "presnap"; i++) hut(s);
       ui.refresh();
     };
-    if (own && !callsChangePlay(setup, calls)) return put(own);
+    // (With the snap's own key's protection calls made first. Over a key that
+    // asked for max protect his own presses of it change nothing, however he
+    // leaves it: whether he made the key's call is the grade's to judge.)
+    const asked = own && own.calls && own.calls.protection === "max";
+    if (own && !callsChangePlay(own.calls ? { ...setup, lineCalls: own.calls } : setup, asked ? calls.filter((c) => c.type !== "maxProtect") : calls)) return put(own);
     const ask = { want, huts: (app.keying ? app.keying.huts : 0) + (s.queuedHuts || 0) };
     // (Huts already waiting on a motion wait on the key as well.)
     s.queuedHuts = 0;

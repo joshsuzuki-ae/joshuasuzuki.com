@@ -434,7 +434,8 @@ function protectionBlockers(state) {
 export function command(state, cmd) {
   if (state.phase === "presnap") {
     const ok = presnapCommand(state, cmd);
-    if (ok && isPlayCall(state.setup, cmd.type)) state.callsMade.push({ ...cmd, at: state.t });
+    // (Max protect is kept as what it left him in, `on`: replayed, it sets that.)
+    if (ok && isPlayCall(state.setup, cmd.type)) state.callsMade.push({ ...cmd, ...(cmd.type === "maxProtect" ? { on: state.maxProtect } : null), at: state.t });
     return ok;
   }
   if (state.phase === "live") return liveCommand(state, cmd);
@@ -445,20 +446,19 @@ export function command(state, cmd) {
 // (a hard count and a dummy call draw from them, and can bust a route or show
 // the defense's hand). A look or a hut doesn't.
 export const PLAY_CALLS = new Set(["kill", "audible", "hotRoute", "protect", "maxProtect", "hardCount", "dummy"]);
-// With the protectionCalls option (first person) the quarterback sets the
-// protection himself: his Mike, his slide and his max protect are judged
-// against the calls the key carries (grading.js madeKeyCalls), not made into
-// a key. So there max protect is not a play call: it is never recorded in
-// `callsMade` and never replayed into a key (it is a toggle: replayed after
-// the key's own it would take the key's off).
-export const isPlayCall = (setup, type) => PLAY_CALLS.has(type) && !(setup.protectionCalls && type === "maxProtect");
+// The same in every game. With the protectionCalls option (first person) the
+// quarterback sets the line himself: his Mike and slide are no play calls
+// (judged against the key's own calls, grading.js madeKeyCalls), but max
+// protect is: it takes men out of their routes, so a key is made under it
+// unless the key in force already asked for it (snap-flow.js keyUnderCalls).
+export const isPlayCall = (setup, type) => PLAY_CALLS.has(type);
 
 // Whether the answer key in `state.analysis` is the key for the snap as he
 // ran it: made under the same play calls at the line (keyCalls, which the
 // game sets when a key under his calls is in, or when his calls change
 // nothing). One rule for every game. With the protectionCalls option (first
-// person) his Mike, slide and max protect are no part of it: they are judged
-// against the key's own calls by the grade (isPlayCall).
+// person) his Mike and slide are no part of it: they are judged against the
+// key's own calls by the grade (isPlayCall).
 export function keyFits(state) {
   if (!state.analysis) return false;
   return JSON.stringify(state.keyCalls) === JSON.stringify(state.callsMade);
@@ -630,7 +630,9 @@ function presnapCommand(state, cmd) {
       // Keep every back and tight end in: two more blockers, two fewer receivers.
       const backs = state.offense.filter((p) => p.pos === "RB" || p.pos === "TE" || p.pos === "FB");
       if (!backs.length) return false;
-      const on = !state.maxProtect;
+      // (A key made under his calls sets what he left it at: `on`.)
+      const on = cmd.on ?? !state.maxProtect;
+      if (on === state.maxProtect) return false;
       state.maxProtect = on;
       applyConcept(state, state.concept);
       keepLineCalls(state);
