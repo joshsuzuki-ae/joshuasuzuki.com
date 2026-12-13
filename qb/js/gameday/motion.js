@@ -441,7 +441,11 @@ const HANGS = [2.2, 3.2];
 // the others on the side away from the scorer; and how far round from
 // him his place may be and still be in front of him, roundHim:
 // the side they don't come from is left open, and a man of the other
-// side caught among them goes out by it);
+// side caught among them goes out by it; `flank`: nobody's place is
+// within the first of these yards, across the field, of the cameras'
+// line to him; after a touchdown the line to the quarterback is kept
+// clear too, when he is more than the second from him; and a place
+// counts as in the field more than the third inside its lines);
 // the rest of his side
 // turn to him and react where they are. The other side turns away: the
 // man nearest him, when he has pulled up, stands a moment with a hand to
@@ -528,7 +532,7 @@ const HANGS = [2.2, 3.2];
 // next man's (`paces`). The clapping is a loop `claps[0]` seconds long,
 // in which each man has his own of `claps[1]` places, `claps[2]` of them
 // on from the last man's: no two are ever at the same place in it.
-const SCORE = { joins: 22, jog: 6.8, hurries: 7, ring: [1.8, 1.8, 5.2, 0.6, 1.1, 2.6, 0.9, 3, 0.4], settles: [0.1, 0.45], sulks: [1.7, 2.8], leaves: [0.8, 2.6], round: 8, inside: 2, among: [12, 88], lasts: 3.2, held: [2.2, 0.35, 0.8, 0.3], paces: [0.94, 1.06], claps: [2.05, 11, 4], beside: 4, near: 9, flings: 0.75, wide: [[0, 0.7], [2.1, 3.2]], apart: 0.12, meanwhile: 0.8, line: 1.2, deep: 12, starts: [0.4, 2.6], turn: [1.2, 0.3], back: [0.3, 0.75], clear: [2, 5, 3.5, 2, 1.4, 4.2, 1.5], away: 2.5, pumps: 1.9, next: 3, spare: [["pump", 1.25], ["over", 1.35], ["up", 1.2], ["celebrate", 1]], spares: 2 };
+const SCORE = { joins: 22, jog: 6.8, hurries: 7, ring: [1.8, 1.8, 5.2, 0.6, 1.1, 2.6, 0.9, 3, 0.4], flank: [1, 3, 0.3], settles: [0.1, 0.45], sulks: [1.7, 2.8], leaves: [0.8, 2.6], round: 8, inside: 2, among: [12, 88], lasts: 3.2, held: [2.2, 0.35, 0.8, 0.3], paces: [0.94, 1.06], claps: [2.05, 11, 4], beside: 4, near: 9, flings: 0.75, wide: [[0, 0.7], [2.1, 3.2]], apart: 0.12, meanwhile: 0.8, line: 1.2, deep: 12, starts: [0.4, 2.6], turn: [1.2, 0.3], back: [0.3, 0.75], clear: [2, 5, 3.5, 2, 1.4, 4.2, 1.5], away: 2.5, pumps: 1.9, next: 3, spare: [["pump", 1.25], ["over", 1.35], ["up", 1.2], ["celebrate", 1]], spares: 2 };
 const ARMS_UP = ["celebrate", SCORE.lasts];
 // (Thrown out once, and dropped.)
 const ARMS_ONCE = ["celebrate", 1];
@@ -1354,15 +1358,6 @@ export function createAfter() {
     // of the end zone), in the order they stand round him, so no two cross.
     const near = hero ? winners.filter((p) => p !== hero && Math.hypot(p.x - at[0], p.y - at[1]) < SCORE.joins) : [];
     const bearing = (p) => Math.atan2(p.y - at[1], p.x - at[0]);
-    const came = Math.atan2(near.reduce((a, p) => a + Math.sin(bearing(p)), 0), near.reduce((a, p) => a + Math.cos(bearing(p)), 0));
-    near.sort((a, b) => angleDiff(bearing(a), came) - angleDiff(bearing(b), came) || (a.id < b.id ? -1 : 1));
-    // (The arc is turned, by as much as `ring[3]` radians, toward up or
-    // down the field: down it, toward the cameras, unless they come
-    // from up it or he is at his own end line. The cameras look down the
-    // field, and two men come from the sideline had places one behind
-    // the other: a column of three with the scorer, in every picture.)
-    const along = Math.sin(came) > 0.2 || at[1] < END_LINE_OWN + 5 ? Math.PI / 2 : -Math.PI / 2;
-    const from = came + clamp(angleDiff(along, came), -SCORE.ring[3], SCORE.ring[3]);
     // (The room a man has on it is for a man drawn life size: drawn
     // bigger he has that much more. And the ring is no further out than
     // `ring[5]`, so that all of them are by him: nine or ten men come to
@@ -1370,8 +1365,114 @@ export function createAfter() {
     const big = Math.max(1, scale);
     const radius = Math.min(SCORE.ring[5], Math.max(SCORE.ring[0], (near.length * SCORE.ring[1]) / SCORE.ring[2])) * big;
     const room = Math.min(SCORE.ring[1] * big, (radius * SCORE.ring[2]) / Math.max(1, near.length));
+    const step = room / radius;
+    // They flank him. The cameras look down the field from behind the
+    // offense, and nobody's place is between them and him: a man come
+    // from the cameras' side had his place on the line from them to him,
+    // and stood in front of him for as long as he was shown. That line is
+    // straight down the field (the broadcast camera), and after a
+    // touchdown there is another, to where the quarterback stands (the
+    // camera in his helmet). `gap` is how far round him, either way from
+    // `cam`, is left open: `flank[0]` yards across the field clear of the
+    // first line, as far on toward the second as the men's room leaves,
+    // and never so much that they have less room for it. `side` is how
+    // far round from `cam` a man comes from, one way or the other.
+    const q = state.qb;
+    const down = -Math.PI / 2;
+    const apart = won === "O" && q && q !== hero && Math.hypot(q.x - at[0], q.y - at[1]) > SCORE.flank[1] ? angleDiff(Math.atan2(q.y - at[1], q.x - at[0]), down) : 0;
+    // (Inside the field's lines, or no nearer a line than he is himself:
+    // men stand level with a scorer who has stopped on the end line.)
+    const inside = (a) => {
+      const [x, y] = [at[0] + Math.cos(a) * radius, at[1] + Math.sin(a) * radius];
+      const within = (v, here, low, high) => v > Math.min(low + SCORE.flank[2], here - 1e-6) && v < Math.max(high - SCORE.flank[2], here + 1e-6);
+      return within(x, at[0], 0, FIELD_WIDTH) && within(y, at[1], END_LINE_OWN, END_LINE_OPP);
+    };
+    // (`ends`: how far round him each side of `cam` can go inside the
+    // field's lines, as far as a man's room short of the gap again;
+    // `holds`: how many men that is.)
+    let [cam, gap, ends, holds] = [down, 0, [-1, -1], [0, 0]];
+    const fits = (wide, a) => {
+      [cam, gap] = [a, wide];
+      ends = [-1, 1].map((way) => {
+        let far = -1;
+        for (let b = gap; b <= 2 * Math.PI - gap - step + 1e-9 && inside(cam + way * b); b += 0.05) far = b;
+        return far;
+      });
+      holds = ends.map((far) => (far < 0 ? 0 : Math.floor((far - gap) / step + 1e-6) + 1));
+      return holds[0] + holds[1] >= near.length;
+    };
+    // (Hard by a sideline or the back of the end zone there may not be
+    // room inside the lines for all of them with that gap: then only as
+    // much of one as the room between two men, down the field; and
+    // failing that they stand as they did, on an arc on the side they
+    // come from. With less room each, a man of the other side standing
+    // by him at the sideline could not get out between them.)
+    const clear = Math.max(step / 2, Math.min(Math.asin(Math.min(1, (SCORE.flank[0] * big) / radius)), Math.PI - (near.length * step) / 2));
+    const more = Math.min(Math.abs(apart), Math.max(0, 2 * Math.PI - near.length * step - 2 * clear));
+    const flanked = fits(clear + more / 2, down + (Math.sign(apart) * more) / 2) || fits(step / 2, down);
+    const side = new Map(near.map((p) => [p.id, angleDiff(bearing(p), cam)]));
+    const order = (a, b) => side.get(a.id) - side.get(b.id) || (a.id < b.id ? -1 : 1);
+    near.sort(order);
+    // One side of `cam` and the other: each man on the side he comes
+    // from. With two of them or more there is a man on each, and no more
+    // on one than it holds: a man at one end of the fuller side goes
+    // round to the other.
+    const sides = [near.filter((p) => side.get(p.id) < 0).reverse(), near.filter((p) => side.get(p.id) >= 0)];
+    for (const n of [0, 1]) {
+      const [here, there] = [sides[n], sides[1 - n]];
+      while (here.length < holds[n] && (there.length > holds[1 - n] || (here.length === 0 && there.length > 1))) {
+        // (Round the front of him, or round the back when the man
+        // furthest round is nearer the back than the nearest is the front.)
+        if (Math.abs(side.get(there[0].id)) <= Math.PI - Math.abs(side.get(there[there.length - 1].id))) here.unshift(there.shift());
+        else here.push(there.pop());
+      }
+    }
+    // Where each side's men stand: in the order they are round him from
+    // the gap (so no two cross), each with his room, about where they
+    // come from. That is turned, by as much as `ring[3]` radians, toward
+    // the cameras, or away from them when they come from up the field: so
+    // that they are across it. (The cameras look down the field, and two
+    // men come from the sideline had places one behind the other: a
+    // column of three with the scorer, in every picture.) Never inside
+    // the gap, nor past where their side ends, and the last man of one
+    // side a man's room from the last of the other.
+    const places = new Map();
+    const firsts = sides.map((men, n) => {
+      if (!men.length) return 0;
+      const mean = Math.atan2(men.reduce((a, p) => a + Math.sin(Math.abs(side.get(p.id))), 0), men.reduce((a, p) => a + Math.cos(Math.abs(side.get(p.id))), 0));
+      const mid = mean + clamp((Math.cos(mean) < -0.2 ? Math.PI : 0) - mean, -SCORE.ring[3], SCORE.ring[3]);
+      const span = (men.length - 1) * step;
+      return clamp(mid - span / 2, gap, Math.max(gap, ends[n] - span));
+    });
+    let over = sides[0].length && sides[1].length ? firsts[0] + firsts[1] + (near.length - 2) * step - (2 * Math.PI - step) : 0;
+    for (const share of [2, 1]) {
+      const each = over / share;
+      for (const n of [0, 1]) {
+        const less = clamp(Math.min(each, over), 0, firsts[n] - gap);
+        firsts[n] -= less;
+        over -= less;
+      }
+    }
+    sides.forEach((men, n) => men.forEach((p, i) => places.set(p.id, cam + (n ? 1 : -1) * (firsts[n] + i * step))));
+    // (`open`: the widest way out between them, for a man of the other
+    // side caught among them.)
+    let [wide, open] = [-1, cam + Math.PI];
+    if (flanked) {
+      near.sort((a, b) => angleDiff(places.get(a.id), cam) - angleDiff(places.get(b.id), cam) || order(a, b));
+      near.forEach((p, i) => {
+        const [a, b] = [angleDiff(places.get(p.id), cam), i + 1 < near.length ? angleDiff(places.get(near[i + 1].id), cam) : angleDiff(places.get(near[0].id), cam) + 2 * Math.PI];
+        if (b - a > wide) [wide, open] = [b - a, cam + (a + b) / 2];
+      });
+    } else {
+      const came = Math.atan2(near.reduce((a, p) => a + Math.sin(bearing(p)), 0), near.reduce((a, p) => a + Math.cos(bearing(p)), 0));
+      const along = Math.sin(came) > 0.2 || at[1] < END_LINE_OWN + 5 ? Math.PI / 2 : down;
+      const from = came + clamp(angleDiff(along, came), -SCORE.ring[3], SCORE.ring[3]);
+      near.sort((a, b) => angleDiff(bearing(a), came) - angleDiff(bearing(b), came) || (a.id < b.id ? -1 : 1));
+      near.forEach((p, i) => places.set(p.id, from + (i - (near.length - 1) / 2) * step));
+      open = from + Math.PI;
+    }
     near.forEach((p, i) => {
-      const a = from + ((i - (near.length - 1) / 2) * room) / radius;
+      const a = places.get(p.id);
       // (Running, and not backing up: he runs on to him without stopping.)
       const sp2 = Math.hypot(p.vx || 0, p.vy || 0);
       const runs = sp2 > 2 && (p.vx * Math.cos(p.facing) + p.vy * Math.sin(p.facing)) / sp2 > 0.5;
@@ -1398,7 +1499,7 @@ export function createAfter() {
     if (beaten && Math.hypot(beaten.x - hero.x, beaten.y - hero.y) > 7) beaten = null;
     // (Where the scorer's teammates are coming to stand, for the men of
     // the other side: see clearOf, past and wayOut.)
-    const crowd = hero && near.length ? [at[0], at[1], radius, hero.id, from + Math.PI] : null;
+    const crowd = hero && near.length ? [at[0], at[1], radius, hero.id, open] : null;
     for (const p of losers) {
       const to = [edge(p), clamp(p.y, SCORE.among[0], SCORE.among[1])];
       const sulks = p === beaten ? SCORE.sulks[0] : won === "D" && p === state.qb ? SCORE.sulks[1] : 0;

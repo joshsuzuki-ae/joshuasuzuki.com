@@ -3259,6 +3259,78 @@ test("after a score, without a snap, as the cameras see it: nobody slides to a s
   }
 });
 
+test("after a score, without a snap: the men who come to him flank him. Nobody's place is between the cameras and him, there is a man on each side of him when two or more come, and nobody is sent outside the field's lines for it", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const W = 160 / 3;
+  // The cameras look down the field from behind the offense. A man come
+  // to the scorer from their side had his place on the line from them to
+  // him, and stood in front of him for as long as he was shown: on 61 of
+  // 96 scores a man of his side was within 0.6 yd of that line, in front
+  // of him, six seconds on. `men`: who is moved from where he lined up
+  // ({ id: [x, y] }), the first of them the man with the ball and the
+  // rest the men who come to him; `also`: anyone else to be moved.
+  // `line(row, he)`: how far across the field from the cameras' line to
+  // him a man is, if he is nearer them than he is (9 if he isn't).
+  const down = (row, he) => (row.y < he.y - 0.3 ? Math.abs(row.x - he.x) : 9);
+  const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const scene = (name, how, men, check, also = {}) => {
+    const ids = Object.keys(men);
+    const state = scoredPlay(m, how, ids[0], { ...men, ...also });
+    const track = drawnScore(m, lib, state, 6);
+    const rows = (id) => track.get(id);
+    const [he, ...ends] = ids.map((id) => rows(id)[360]);
+    const others = ids.slice(1);
+    // They come to him, and have the room they had.
+    others.forEach((id, i) => assert.ok(apart(ends[i], he) < 3.2 && apart(ends[i], he) >= 1.5, `${name}: ${id} ends ${apart(ends[i], he).toFixed(2)} yd from him`));
+    others.forEach((a, i) => others.forEach((b, j) => i < j && assert.ok(apart(ends[i], ends[j]) >= 1.5, `${name}: ${a} and ${b} end ${apart(ends[i], ends[j]).toFixed(2)} yd apart`)));
+    // Nobody stands in front of him: 0.9 yd or more across the field
+    // from the line, and from a second and a half on nobody is within
+    // 0.6 yd of it for as long as a second (a man going round the front
+    // of him to the far side passes it).
+    others.forEach((id, i) => assert.ok(down(ends[i], he) >= 0.9, `${name}: ${id} ends ${down(ends[i], he).toFixed(2)} yd across the field from the cameras' line to him, in front of him`));
+    let hidden = 0;
+    for (let i = 90; i <= 360; i++) if (others.some((id) => apart(rows(id)[i], rows(ids[0])[i]) < 4.5 && down(rows(id)[i], rows(ids[0])[i]) < 0.6)) hidden++;
+    assert.ok(hidden < 60, `${name}: a man is in front of him, within 0.6 yd of the cameras' line, for ${(hidden / 60).toFixed(2)} s`);
+    // And on the way nobody comes nearer him than a yard and a half.
+    let near = 9;
+    for (let i = 0; i <= 360; i++) for (const id of others) near = Math.min(near, apart(rows(id)[i], rows(ids[0])[i]));
+    assert.ok(near >= 1.5, `${name}: the nearest any of them comes to him is ${near.toFixed(2)} yd`);
+    if (check) check({ state, he, ends, others, rows });
+    return { he, ends };
+  };
+  const bothSides = (name) => ({ he, ends }) => assert.ok(ends.some((e) => e.x < he.x) && ends.some((e) => e.x > he.x), `${name}: they end ${ends.map((e) => (e.x - he.x).toFixed(2)).join(" and ")} yd across the field from him`);
+
+  // One man, come from straight down the field: he stood on the line.
+  scene("one man from the cameras' side", "complete", { o_X: [30, 100], o_Z: [30.3, 94] });
+  // Three from down the field: the middle one stood on it.
+  scene("three men from the cameras' side", "complete", { o_X: [30, 100], o_Z: [27.5, 94], o_Y: [30, 93], o_H: [32.5, 94] }, bothSides("three men from the cameras' side"));
+  // Two from one sideline: both stood on that side of him, the nearer
+  // 0.8 yd across from him. Now one goes round the front of him.
+  scene("two men from one sideline", "complete", { o_X: [40, 100], o_Z: [28, 102], o_Y: [29, 97] }, bothSides("two men from one sideline"));
+  // The defense, after an interception: the same.
+  scene("three men to a man who took it away", "int", { d_FS: [30, 60], d_SS: [27.5, 54], d_NB: [30, 53], d_MIKE: [32.5, 54] }, bothSides("three men to a man who took it away"));
+  // Hard by a sideline there is no far side of him to go to: both stay
+  // on the field's side of him, inside its lines, and clear of the line.
+  scene("two men to a scorer a yard from the sideline", "complete", { o_X: [W - 1, 100], o_Z: [W - 9, 97], o_Y: [W - 8, 102] }, ({ ends }) => ends.forEach((e) => assert.ok(e.x < W - 0.3, `a yard from the sideline: a man ends ${(e.x - W).toFixed(2)} yd past it`)));
+  // After a touchdown the quarterback is looking too, from where he
+  // stands: the line from him is kept clear as well. (Here it is a
+  // quarter of the way round from straight down the field, and the man
+  // comes along it.)
+  scene(
+    "one man from where the quarterback is",
+    "complete",
+    { o_X: [46, 100], o_Z: [43, 95] },
+    ({ state, he, ends }) => {
+      const q = state.qb;
+      const [ux, uy] = [he.x - q.x, he.y - q.y];
+      const off = Math.abs(ux * (ends[0].y - q.y) - uy * (ends[0].x - q.x)) / Math.hypot(ux, uy);
+      assert.ok(off >= 0.9, `one man from where the quarterback is: he ends ${off.toFixed(2)} yd across from the quarterback's line to the scorer`);
+    },
+    { o_QB: [22, 60] },
+  );
+});
+
 test("the player the camera is in gets up once he is alone: slowly, his head level and downfield before his eyes are a yard up, and nothing on the lens", async () => {
   const m = await load();
   const tools = eyeTools(m);
