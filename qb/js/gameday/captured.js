@@ -431,6 +431,53 @@ function heldTo(J, was, x, y, dt, throwing) {
   return ends;
 }
 
+// A lineman turning to a man who has got by him (pose.pivots) steps round.
+// Standing, his legs are his set's, drawn from his hips: turned on the
+// spot his feet went round with him as on a turntable, and given way to
+// one side they slid. Each foot stays on the turf where it is, pointing
+// as it was, until his hips have left it `reach` yards from where it
+// belongs; then it steps there over `takes` seconds, `lifts` yards up in
+// the middle. One foot at a time, the next once the other is half way
+// (or at once, `far` yards out). Striding (over `still` yards a second,
+// as the simulation has him going) his legs are the recorded stride's and
+// this lets go of them, as it does when he is done turning (`eases`).
+// r.feet: { hold, at: [each foot: where it is on the turf, which way it
+// points, how far through a step (-1: down), where the step began] }.
+const PIVOT = { reach: 0.12, far: 0.4, takes: 0.14, lifts: 0.06, still: [0.5, 1.3], eases: 8 };
+function stepsRound(J, r, on, dt, k, jump) {
+  if (jump || (!on && !r.feet)) {
+    r.feet = null;
+    return;
+  }
+  const want = J.legs.map((L) => [L.ankle[0], L.ankle[1], L.toe[0] - L.ankle[0], L.toe[1] - L.ankle[1]]);
+  // (From the frame he starts to turn: his feet are where they are.)
+  const holds = on ? 1 - smooth(PIVOT.still[0], PIVOT.still[1], r.sp) : 0;
+  if (!r.feet) r.feet = { hold: holds, at: want.map((w) => ({ x: w[0], y: w[1], tx: w[2], ty: w[3], t: -1, from: [0, 0, 0, 0] })) };
+  const F = r.feet;
+  F.hold += (holds - F.hold) * (1 - Math.exp(-dt * PIVOT.eases));
+  if (!on && F.hold < 0.02) {
+    r.feet = null;
+    return;
+  }
+  for (let i = 0; i < 2; i++) {
+    const [f, o, L, w] = [F.at[i], F.at[1 - i], J.legs[i], want[i]];
+    const off = Math.hypot(w[0] - f.x, w[1] - f.y);
+    if (f.t < 0 && ((off > PIVOT.reach * k && (o.t < 0 || o.t >= 0.5)) || off > PIVOT.far * k)) [f.t, f.from] = [0, [f.x, f.y, f.tx, f.ty]];
+    let up = 0;
+    if (f.t >= 0) {
+      f.t += dt / PIVOT.takes;
+      const u = smooth(0, 1, f.t);
+      [f.x, f.y, f.tx, f.ty] = f.from.map((v, n) => v + (w[n] - v) * u);
+      up = PIVOT.lifts * k * Math.sin(Math.PI * Math.min(1, f.t));
+      if (f.t >= 1) f.t = -1;
+    }
+    const to = [w[0] + (f.x - w[0]) * F.hold, w[1] + (f.y - w[1]) * F.hold, L.ankle[2] + up * F.hold];
+    const [mid, got] = jointed(L.hip, to, L.knee, DIM.thigh * k, DIM.shin * k);
+    L.toe = [got[0] + w[2] + (f.tx - w[2]) * F.hold, got[1] + w[3] + (f.ty - w[3]) * F.hold, Math.max(0.03 * k, L.toe[2] + got[2] - L.ankle[2])];
+    [L.knee, L.ankle] = [mid, got];
+  }
+}
+
 const STILL = { stand: 1, wait: 1 };
 // The shuffle's stepping foot: how much higher it is carried (yards) at a
 // walk and at speed, between `from` yards a second; and how fast a foot
@@ -1257,6 +1304,7 @@ export function createCaptured(lib) {
     }
     const [x, y] = rel ? [it.x + rel[0], it.y + rel[1]] : [it.x, it.y];
     const J = place(r.out, x, y, face, k, build);
+    stepsRound(J, r, kind === "block" && !!pose.pivots && !floored && !going, dt, k, jump);
     r.ends = heldTo(J, ends, x, y, dt, threw || key === "throw");
     if (!rel) return J;
     J.release = rel;
