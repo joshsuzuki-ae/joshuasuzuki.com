@@ -620,6 +620,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       s.calledKey = own;
       s.analysis = key;
       s.keyCalls = calls;
+      s.keyUnderCalls = key !== own;
       for (let i = 0; i < huts && s.phase === "presnap"; i++) hut(s);
       ui.refresh();
     };

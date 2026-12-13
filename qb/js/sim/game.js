@@ -7,7 +7,8 @@ import { pickBookPlay, bookSetup, bookPackages } from "./playbooks.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { createSnap, command, step, autoThrowType } from "./engine.js";
 import { gradeSnap, passerRating, dayGrade } from "./grading.js";
-import { analyzeSnap, caughtEnough } from "./oracle.js";
+import { analyzeSnap } from "./oracle.js";
+import { ANSWER_WORTH, keyHasAnswer } from "./key-answer.js";
 
 // Defensive tendencies by situation. These are the honest odds the HUD shows
 // (the "their coverage here" bars) and the distribution the defense draws from.
@@ -218,7 +219,6 @@ export function lateClose(scenario) {
 // Every step is deterministic from the Daily's seed.
 const CLEAR_TRIES = 6;
 const MAX_TRIES = 200;
-const ANSWER_WORTH = 0.25;
 
 const KNOWN_GOOD_SEEDS = 4;
 
@@ -253,8 +253,8 @@ function designedSnap(game, rng, sit, existing) {
   const keyed = (sc) => sc.analysis && sc.analysis.bestId;
   // A snap taken in jet motion has its own key (oracle.js inMotion): it needs an answer too.
   const inMotionWorth = (sc) => !sc.analysis.inMotion || (!!sc.analysis.inMotion.bestId && sc.analysis.inMotion.reads[0].value >= ANSWER_WORTH && !sc.analysis.inMotion.beaten);
-  // A Daily's answer is a good throw on its fresh study (oracle.js caughtEnough), and no read out-values it on the numbers the card shows.
-  const worth = (sc) => keyed(sc) && sc.analysis.reads[0].value >= ANSWER_WORTH && caughtEnough(sc.analysis.reads[0]) && !sc.analysis.beaten && inMotionWorth(sc) && onlyThrowCaught(game, sc);
+  // A Daily's answer passes the answer tests (key-answer.js keyHasAnswer: worth enough, a good throw on its fresh study, no read out-valuing it on the numbers the card shows).
+  const worth = (sc) => keyHasAnswer(sc.analysis) && inMotionWorth(sc) && onlyThrowCaught(game, sc);
   const keep = (sc) => {
     last = sc;
     if (keyed(sc) && (!bestKeyed || sc.analysis.reads[0].value > bestKeyed.analysis.reads[0].value)) bestKeyed = sc;

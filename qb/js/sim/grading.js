@@ -3,7 +3,8 @@ import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { clamp } from "./geom.js";
 import { ROUTES } from "./routes.js";
 import { successYards, GOAL_OPP } from "./field.js";
-import { windowAround, keyFits } from "./engine.js";
+import { windowAround, keyFits, answerRead } from "./engine.js";
+import { keyHasAnswer } from "./key-answer.js";
 
 
 // Grade a finished snap the way a film grader does: one grade for the
@@ -615,14 +616,19 @@ export function readWorth(state, rd) {
 // Snapped in jet motion: the set key's answer and its worth, when it was
 // worth more than the in-motion key's.
 // `state.calledKey`: the snap's own key, kept by the game when a key under his
-// calls at the line is in (it has its in-motion key, if any, on it).
+// calls at the line is in (it has its in-motion key, if any, on it). A key
+// under his calls counts only with an answer (engine.js answerRead); without
+// one the snap's best possible is the snap as called.
 function ceilingOf(state) {
   const an = state.analysis;
-  const keyed = an && an.reads.length ? Math.max(readWorth(state, an.reads[0]).value, waitedFor(state, an)?.value ?? -Infinity) : null;
   const k = state.calledKey;
-  if (!k || k === an || !k.reads.length) return keyed;
+  if (!state.keyUnderCalls || !k) return an && an.reads.length ? Math.max(readWorth(state, an.reads[0]).value, waitedFor(state, an)?.value ?? -Infinity) : null;
+  const under = answerRead(state);
+  const waited = under && state.setKey && keyHasAnswer(state.setKey) ? waitedFor(state, an)?.value ?? -Infinity : -Infinity;
   const moved = state.snapInMotion && k.inMotion && k.inMotion.reads.length ? readWorth(state, k.inMotion.reads[0]).value : -Infinity;
-  return Math.max(keyed ?? -Infinity, readWorth(state, k.reads[0]).value, moved);
+  const called = k.reads.length ? readWorth(state, k.reads[0]).value : -Infinity;
+  const best = Math.max(under ? readWorth(state, under).value : -Infinity, waited, called, moved);
+  return best === -Infinity ? null : best;
 }
 
 function waitedFor(state, an) {

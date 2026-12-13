@@ -1,5 +1,6 @@
 import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
+import { caughtEnough } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
@@ -185,13 +186,7 @@ const SUCCESS_WEIGHT = 0.7;
 const HITCH = 0.45;
 // The answer's second study throws with these dice (study's seeds are 1..variants).
 const RESTUDY_SEED = 100;
-// A good throw is caught at least half the time; a deep ball (DEEP_AIR yards
-// in the air) three times in eight. The Daily's answer is held to it
-// (game.js), and so is a sound read.
-const CAUGHT = 0.5;
-const DEEP_CAUGHT = 0.375;
-const DEEP_AIR = 20;
-export const caughtEnough = (rd) => rd.comp >= ((rd.air ?? 0) >= DEEP_AIR ? DEEP_CAUGHT : CAUGHT) - 1e-9;
+export { caughtEnough };
 // Throw to `id` at `t`, `variants` times with fresh throw dice: what it does
 // (`out`: the share of throws that got out of his hand).
 function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
