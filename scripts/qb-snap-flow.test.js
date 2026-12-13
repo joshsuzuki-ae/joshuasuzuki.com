@@ -619,6 +619,41 @@ test("snap flow: skipping a give's run plays it to its end at once and shows the
 });
 
 
+test("the big word after a play is what happened on the field: \"Dime\" shows only when the ball is caught; a dime that isn't keeps its grade and gets no banner (QB1's options and first person's)", async () => {
+  const { flowFor, playSnap } = await import("./qb-sim/flow-player.mjs");
+  const quiet = new Proxy({}, { get: (_, k) => (k === "radio" ? quiet : () => {}) });
+  const fpOptions = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+  const seen = { caught: 0, uncaught: 0 };
+  // Johnson's Dailies carry the most dimes: the first days that between them have one caught and one not.
+  for (let day = 13; day <= 18 && !(seen.caught >= 2 && seen.uncaught >= 2); day++) {
+    const dateKey = `2026-12-${day}`;
+    const game = createGame("daily", KNOBS, { dateKey, playbook: "johnson", terminology: "book" });
+    for (const [name, gameOptions] of [["QB1", null], ["first person", { snapOptions: fpOptions }]]) {
+      const banners = [];
+      const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? quiet : k === "banner" ? (t) => banners.push(t) : () => {}) });
+      const h = await flowFor({ daily: { scenarios: game.scenarios, weather: game.weather }, dateKey, book: "johnson", gameOptions, ui });
+      for (let i = 0; i < game.scenarios.length; i++) {
+        banners.length = 0;
+        const f = await playSnap(h, i, 12);
+        const entry = h.app.lastEntry;
+        if (!f.rd || !entry || entry.grade.label !== "Dime") continue;
+        const r = f.s.result;
+        const where = `${name} ${dateKey} snap ${i + 1}: ${r.kind}${r.why ? ` (${r.why})` : ""}, ${entry.grade.play}`;
+        if (r.td) assert.deepEqual(banners, ["Touchdown"], where);
+        else if (r.kind === "complete") {
+          assert.deepEqual(banners, ["Dime"], where);
+          seen.caught++;
+        } else {
+          assert.deepEqual(banners, [], `${where}: no banner over a ball that wasn't caught`);
+          assert.ok(entry.grade.play >= 1, `${where}: the grade stands`);
+          seen.uncaught++;
+        }
+      }
+    }
+  }
+  assert.ok(seen.caught >= 2 && seen.uncaught >= 2, `a dime caught and one not, in each game: ${JSON.stringify(seen)}`);
+});
+
 test("parity: a Daily snap played through the flow (huddle, call, count, the answer pressed at its moment) gives what the answer key's own run gives, on one, on two and silent, in every huddle style", async () => {
   const { flowFor, playSnap, simAnswer } = await import("./qb-sim/flow-player.mjs");
   // McCarthy days that between them have a snap on one, one on two and a silent count (a road game),

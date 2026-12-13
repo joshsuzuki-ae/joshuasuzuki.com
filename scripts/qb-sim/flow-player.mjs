@@ -34,7 +34,8 @@ const quiet = new Proxy({}, { get: (_, k) => (k === "radio" ? quiet : () => {}) 
 // A flow on a Daily that is already built (`daily`: { scenarios, weather },
 // e.g. a createGame's), for `book` on `dateKey`. `gameOptions` as the page
 // passes them (first person's snapOptions); `prefs` (huddleStyle, ...).
-export async function flowFor({ daily, dateKey, book, gameOptions = null, prefs = {} }) {
+// `ui`: the page's hooks, for a test that reads what the flow asked it to show (default: none).
+export async function flowFor({ daily, dateKey, book, gameOptions = null, prefs = {}, ui = quiet }) {
   const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
   const clock = fakeClock();
   const flow = createSnapFlow({
@@ -46,7 +47,7 @@ export async function flowFor({ daily, dateKey, book, gameOptions = null, prefs 
     savePrefs() {},
     tendencies: { observe() {}, finishDaily() {} },
     dateKey,
-    ui: quiet,
+    ui,
     clock,
   });
   await flow.newGame({ dateKey, gameOptions });

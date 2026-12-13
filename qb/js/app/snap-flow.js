@@ -304,7 +304,9 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     events.emit(EV.RESULT, detail);
     if (entry.firstDown) events.emit(EV.FIRST_DOWN, { los: app.scenario.los, phase: "dead" });
     ui.cheer(res.td ? 1 : entry.result.kind === "complete" && entry.result.yards > 15 ? 0.6 : 0.1);
-    const big = res.td ? "Touchdown" : g.label === "Dime" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
+    // The big word is what happened on the field. A dime that wasn't caught keeps its grade on the lower third and the
+    // card, and gets no banner, like any other incompletion.
+    const big = res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
     const show = () => {
       if (big) ui.banner(big, g.label === "Pick" || /Sack/.test(g.label) ? "bad" : "good");
       if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
