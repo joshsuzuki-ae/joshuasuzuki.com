@@ -46,20 +46,21 @@ const sqrt = Math.sqrt;
 const floor = Math.floor;
 const abs = Math.abs;
 
+// V8 scales both by the larger, sums the two squares with Kahan's correction
+// (nothing to correct with only two) and scales the root back. The larger
+// one scaled is exactly 1, so that is the root of 1 + (smaller / larger)^2,
+// times the larger: the same operations on the same doubles, one division.
+// Kept this small so every engine inlines it: it is called 30 million times
+// a Daily.
 export function hypot(x, y) {
   x = abs(x);
   y = abs(y);
-  if (x === Infinity || y === Infinity) return Infinity;
-  if (x !== x || y !== y) return NaN;
   const max = x > y ? x : y;
-  if (max === 0) return 0;
-  // Kahan's sum of the two scaled squares: the second is corrected by what
-  // the first lost (nothing: it is the whole sum so far).
-  const a = x / max;
-  const b = y / max;
-  const first = a * a;
-  const second = b * b - (first - first);
-  return sqrt(first + second) * max;
+  const r = (x > y ? y : x) / max;
+  const h = sqrt(1 + r * r) * max;
+  if (h === h) return h;
+  // Not a number: both zero (0), an infinity (which wins over a NaN), or a NaN.
+  return x === Infinity || y === Infinity ? Infinity : x !== x || y !== y ? NaN : 0;
 }
 
 // ---------------------------------------------------------------- sin, cos
@@ -432,13 +433,56 @@ const PI_O_4 = 0.7853981633974483;
 const PI_O_2 = 1.5707963267948966;
 const PI = 3.141592653589793;
 const PI_LO = 1.2246467991473532e-16;
+const RATIO_MIN = 1.734723475976807e-18; // 2^-59
+const RATIO_MAX = 576460752303423500; // 2^59
+// The simulation calls this 9 million times a Daily, nearly always with two
+// ordinary numbers. Those take the short way: `atan2Any` below with the
+// cases that can't happen left out (a ratio in this range means neither is
+// zero, infinite or NaN, and that the two are within 2^60 of each other),
+// and `atan` above written into it with its branches taken on the value
+// itself (each threshold on the high word is an exact double). Nothing is
+// read back out of memory and nothing else is called.
 export function atan2(y, x) {
-  const hx = hiWord(x);
+  let t = abs(y / x);
+  if (!(t > RATIO_MIN && t < RATIO_MAX) || x === 1) return atan2Any(y, x);
+  let id;
+  if (t < 0.4375) {
+    id = -1;
+    // (Under 2^-29 the arctangent is the ratio itself.)
+    if (t < 1.862645149230957e-9) return x > 0 ? (y > 0 ? t : -t) : y > 0 ? PI - (t - PI_LO) : t - PI_LO - PI;
+  } else if (t < 1.1875) {
+    if (t < 0.6875) {
+      id = 0;
+      t = (2 * t - 1) / (2 + t);
+    } else {
+      id = 1;
+      t = (t - 1) / (t + 1);
+    }
+  } else if (t < 2.4375) {
+    id = 2;
+    t = (t - 1.5) / (1 + 1.5 * t);
+  } else {
+    id = 3;
+    t = -1 / t;
+  }
+  const z = t * t;
+  const w = z * z;
+  const s1 = z * (AT0 + w * (AT2 + w * (AT4 + w * (AT6 + w * (AT8 + w * AT10)))));
+  const s2 = w * (AT1 + w * (AT3 + w * (AT5 + w * (AT7 + w * AT9))));
+  const a = id < 0 ? t - t * (s1 + s2) : ATAN_HI[id] - (t * (s1 + s2) - ATAN_LO[id] - t);
+  if (x > 0) return y > 0 ? a : -a;
+  return y > 0 ? PI - (a - PI_LO) : a - PI_LO - PI;
+}
+
+function atan2Any(y, x) {
+  f64[0] = x;
+  const hx = u32[HI] | 0;
+  const lx = u32[LO];
+  f64[0] = y;
+  const hy = u32[HI] | 0;
+  const ly = u32[LO];
   const ix = hx & 0x7fffffff;
-  const lx = loWord(x);
-  const hy = hiWord(y);
   const iy = hy & 0x7fffffff;
-  const ly = loWord(y);
   if ((ix | ((lx | -lx) >>> 31)) > 0x7ff00000 || (iy | ((ly | -ly) >>> 31)) > 0x7ff00000) return NaN;
   if (((hx - 0x3ff00000) | lx) === 0) return atan(y);
   // 2 * (x is negative) + (y is negative).
