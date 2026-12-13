@@ -3,13 +3,16 @@ import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
-import { createGame, addDailySnap, snapSetup } from "../qb/js/sim/game.js";
+import { createGame, addDailySnap, snapSetup, replaceSnap } from "../qb/js/sim/game.js";
+import { analyzeSnap } from "../qb/js/sim/oracle.js";
+import { createOracle } from "../qb/js/app/oracle-client.js";
+import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { DT, createSnap } from "../qb/js/sim/engine.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { command, step } from "../qb/js/sim/engine.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
-import { unpack } from "../qb/js/app/first-snaps.js";
+import { pack, unpack } from "../qb/js/app/first-snaps.js";
 import { flowFor } from "./qb-sim/flow-player.mjs";
 import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
 import { beatVerdict } from "../qb/js/sim/read-ladder.js";
@@ -610,6 +613,112 @@ test("snap flow: a first snap replaced under a game's own options waits for the 
   for (let i = 0; i < 30 && !app.state; i++) await new Promise((r) => setTimeout(r, 0));
   assert.equal(seen.replacedWith, 5, "the replacement is drawn against all five (it repeats none of their concepts)");
   assert.ok(app.state && app.scenario.marker === "replacement" && app.scenario.replaced, "and it is what he plays");
+});
+
+test("snap flow: a first snap handed in keyed under a game's own options is played at once and neither keyed nor replaced again; the rest of the Daily fills in around it, and a later snap's replacement is drawn against it", async () => {
+  // A Daily that hands over its first snap at once and the other four when the test says.
+  let finish;
+  const rest = new Promise((r) => (finish = r));
+  const daily = (knobs, options, { onFirst } = {}) => {
+    const g = createGame("daily", knobs, { ...options, firstOnly: true });
+    onFirst({ scenarios: g.scenarios.slice(), weather: g.weather });
+    return rest.then(() => {
+      while (g.scenarios.length < g.total) addDailySnap(g);
+      return { scenarios: g.scenarios, weather: g.weather };
+    });
+  };
+  const key = (id, more = null) => ({ reads: [{ id, idealT: 1, value: 0.8, comp: 0.9, air: 6 }], bestId: id, clear: true, sackT: Infinity, ...more });
+  const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  const seen = { loading: [], keyed: [], replaced: [] };
+  const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? { call() {}, relay() {}, said() {}, cut() {}, hide() {} } : k === "loading" ? (t) => seen.loading.push(t) : () => {}) });
+  const flow = createSnapFlow({
+    app,
+    events: createGameEvents(),
+    oracle: {
+      daily,
+      // Every key asked for here is beaten, so every slot keyed here is replaced.
+      analyze: async (setup) => (seen.keyed.push(setup.seed), key("o_X", { beaten: true })),
+      replace: async (game, index) => (seen.replaced.push([index, game.scenarios.map((sc) => sc.marker || null)]), { ...game.scenarios[index], marker: `replacement ${index}`, analysis: key("o_Z") }),
+    },
+    prefs: { playbook: "johnson" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey: "2026-12-10",
+    ui,
+    clock: { now: () => 0, later: () => 0, cancel() {} },
+  });
+  const drawn = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "johnson", firstOnly: true }).scenarios[0];
+  const firstSnap = { ...drawn, marker: "handed", replaced: true, analysis: key("o_Y") };
+  await flow.newGame({ gameOptions: { snapOptions: { protectionCalls: true, scramble: true } }, firstSnap });
+  assert.ok(app.state && app.scenario.marker === "handed" && app.scenario.replaced, "it is played at once");
+  assert.ok(app.scenario !== firstSnap && app.scenario.analysis === firstSnap.analysis && app.state.analysis, "on a copy, with its key in force");
+  for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(seen.keyed, [], "not keyed again");
+  assert.deepEqual(seen.replaced, [], "nor replaced");
+  assert.deepEqual(seen.loading.filter((t) => /^Reading/.test(t)), [], "and he never waits for a key");
+  assert.equal(app.game.scenarios.length, 1, "the rest of the Daily still to come");
+  finish();
+  app.game.index = 1;
+  flow.nextSnap();
+  for (let i = 0; i < 60 && !(app.state && app.scenario.marker === "replacement 1"); i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(app.game.scenarios.length, 5);
+  assert.equal(app.game.scenarios[0].marker, "handed", "the whole Daily arriving leaves it in its slot");
+  assert.deepEqual(seen.replaced[0], [1, ["handed", null, null, null, null]], "the next snap's replacement is drawn against it, as against one replaced here");
+  assert.ok(app.scenario.marker === "replacement 1" && app.scenario.replaced);
+});
+
+test("snap flow: the first snap a game with its own options draws in the page is the one it can be handed (replaceSnap's, keyed with the engine working the eyes, packed as the first snaps are shipped), and handed in it plays the same snap, key, result and card", { timeout: 300000 }, async () => {
+  const { flowFor, playSnap } = await import("./qb-sim/flow-player.mjs");
+  const fpOptions = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+  // A shipped date-book whose first snap's key under these options fails the Daily's tests.
+  const [dateKey, book] = ["2026-12-12", "johnson"];
+  const { knobs, options } = dailyRequest(dateKey, book);
+  const daily = createGame("daily", knobs, options);
+  const keysFor = (asked) => {
+    const real = createOracle();
+    return {
+      analyze: (setup) => (asked.push(["analyze", setup.seed, setup.playerEyes]), real.analyze(setup)),
+      replace: (game, index, snapOptions) => (asked.push(["replace", index, snapOptions.playerEyes]), real.replace(game, index, snapOptions)),
+    };
+  };
+  const recorder = (loading) => new Proxy({}, { get: (_, k) => (k === "radio" ? recorder(loading) : k === "loading" ? (t) => loading.push(t) : () => {}) });
+  const start = async (firstSnap) => {
+    const asked = [];
+    const loading = [];
+    const h = await flowFor({ daily: { scenarios: daily.scenarios, weather: daily.weather }, dateKey, book, gameOptions: { snapOptions: fpOptions }, keys: keysFor(asked), ui: recorder(loading), firstSnap });
+    return { h, asked, loading };
+  };
+
+  // Drawn in the page: keyed, failed, replaced.
+  const page = await start(null);
+  for (let i = 0; i < 20000 && !page.h.app.state; i++) await new Promise((r) => setTimeout(r, 0));
+  const drawn = page.h.app.game.scenarios[0];
+  assert.ok(drawn.replaced, `${dateKey} ${book}: its first snap is replaced under the options (if a redraw kept it, pin another: first person's qb/fp/data/first-snap-verdicts.json lists them)`);
+  assert.deepEqual(page.asked.slice(0, 2), [["analyze", daily.scenarios[0].seed, false], ["replace", 0, false]], "keyed and redrawn with the engine working the eyes");
+  assert.deepEqual(page.loading.filter((t) => /^Reading/.test(t)), ["Reading the defense…"], "and he waits for it");
+
+  // Drawn ahead of time, as a game ships it: the whole Daily with its keys set aside, replaceSnap with the eyes the engine's, packed.
+  const ahead = createGame("daily", knobs, { ...options, terminology: "book", snapOptions: fpOptions, prebuilt: { weather: daily.weather, scenarios: daily.scenarios.map((sc) => ({ ...sc, analysis: null, analysisPromise: null })) } });
+  const shipped = unpack(JSON.parse(JSON.stringify(pack({ ...replaceSnap(ahead, 0, fpOptions), replaced: true }))));
+  assert.deepStrictEqual(shipped, drawn, "the snap shipped is the snap drawn in the page, its key included");
+  assert.deepStrictEqual(shipped.analysis, analyzeSnap({ ...snapSetup(ahead, shipped), playerEyes: false }, { variants: 8 }), "the key is the one the flow makes, with the engine working the eyes");
+
+  // Handed in: at once, never keyed or replaced again.
+  const handed = await start(shipped);
+  assert.ok(handed.h.app.state && handed.h.app.state.phase === "presnap", "in the huddle at once");
+  assert.deepStrictEqual(handed.h.app.scenario, drawn, "on the same snap");
+  assert.deepEqual(handed.loading.filter((t) => /^Reading/.test(t)), [], "with no wait for a key");
+  assert.ok(!handed.asked.some(([kind, x]) => (kind === "analyze" && x === shipped.seed) || (kind === "replace" && x === 0)), "and it is never keyed or redrawn");
+
+  // Played the same way, the same game: the call heard and the count at 12, and the call skipped.
+  for (const at of [12, "first"]) {
+    const a = await playSnap(page.h, 0, at);
+    const b = await playSnap(handed.h, 0, at);
+    assert.ok(a.rd, `snapped at ${at}: thrown`);
+    assert.deepStrictEqual(b.an, a.an, `snapped at ${at}: the same key`);
+    assert.deepStrictEqual(b.s.result, a.s.result, `snapped at ${at}: the same play`);
+    assert.deepStrictEqual(structuredClone(handed.h.app.lastEntry), structuredClone(page.h.app.lastEntry), `snapped at ${at}: the same card`);
+  }
 });
 
 test("snap flow: the slide and tuck calls are barked", async () => {

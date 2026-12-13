@@ -48,7 +48,10 @@ import { hypot } from "../sim/math.js";
 //
 // A game with its own player options passes them to newGame as
 // gameOptions: { snapOptions }. Every snap is then keyed under them (the
-// Daily's prebuilt keys are the plain game's). `clock` replaces the real
+// Daily's prebuilt keys are the plain game's). It may also pass `firstSnap`:
+// the Daily's first snap already keyed under them, exactly as keySlot would
+// leave it (a replacement is game.js replaceSnap's, keyed with playerEyes
+// off, and marked `replaced`), drawn ahead of time. `clock` replaces the real
 // clock and timers for a game that steps frames itself.
 
 // A tape frame per player: x, y, facing, vx, vy, how long he's still on the
@@ -178,8 +181,15 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // after a delay of game takes its slot there, never in the cached Daily
     // the next game of the day starts from.
     prebuilt = options.snapOptions ? ownKeys(prebuilt) : { ...prebuilt, scenarios: prebuilt.scenarios.slice() };
+    // A first snap handed in keyed takes slot 0 and is neither keyed nor
+    // replaced again; the rest of the Daily fills in around it (wholeDaily),
+    // and a later snap's replacement is drawn against it as against the one
+    // keySlot would have put there.
+    const handed = options.snapOptions && opts.firstSnap ? { ...opts.firstSnap } : null;
+    if (handed) prebuilt.scenarios[0] = handed;
     options.prebuilt = prebuilt;
     app.game = createGame("daily", app.knobs, options);
+    if (handed) app.game.keyed = [true];
     ui.gameReady(app.game);
     nextSnap();
   }
