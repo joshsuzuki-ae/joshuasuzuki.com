@@ -274,9 +274,11 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   const eyes = await fp("eyes.js");
   const { createSnap, command, step, readyToSnap } = await sim("engine.js");
   const { KNOBS } = await sim("knobs.js");
+  const { watchKeyDefender, keyCommit, keyLine } = await load("js/app/key-line.js");
+  // (The card's record of the key defender is kept each tick, as the shared flow keeps it.)
   // Burner Post against Cover 3 on a seed where the middle safety plays the eyes; the post thrown at 3.3 s.
   // look: who the player's eyes are on (with the mouse), or null for the keyboard, where the engine works them.
-  function play(look, { target = "f1", coverage = "cover3" } = {}) {
+  function play(look, { target = "f1", coverage = "cover3", answer = null } = {}) {
     const s = createSnap({ seed: 1, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "aceTwins", concept: "burnerPost", kill: "smash", coverage, auto: true, playerEyes: !!look });
     const w = eyes.createEyesWatch();
     command(s, { type: "set" });
@@ -292,8 +294,11 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
       }
       if (!thrown && s.phase === "live" && s.t >= 3.3) thrown = command(s, { type: "throw", id: s.byRole[target].id }) || true;
       step(s);
+      watchKeyDefender(s);
       eyes.watchEyes(w, s);
     }
+    // (answer: the role the key names as the answer, for the praise.)
+    if (answer) s.analysis = { bestId: s.byRole[answer].id };
     return { s, w, line: eyes.eyesLine(w, s, !!look) };
   }
   const keyboard = play(null);
@@ -305,7 +310,10 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   const off = play((t) => (t < 0.95 ? "f2" : "f1"));
   assert.equal(off.line.kind, "off");
   assert.match(off.line.card, /^You looked the safety off the post: your eyes had been on the dig a beat at 0\.7\d s, and he was \d+ yards from the post when the ball got there\./);
-  assert.equal(/That is the way to throw it\.$/.test(off.line.card), off.s.result.kind === "complete", "the praise is for a catch");
+  assert.ok(!/That is the way to throw it/.test(off.line.card), "no praise for a throw that isn't the key's answer");
+  const answered = play((t) => (t < 0.95 ? "f2" : "f1"), { answer: "f1" });
+  assert.equal(/That is the way to throw it\.$/.test(answered.line.card), answered.s.result.kind === "complete", "the praise is for the key's answer, caught");
+  assert.ok(!/That is the way/.test(play((t) => (t < 0.95 ? "f2" : "f1"), { answer: "f2" }).line.card), "and not when the answer was another man");
   assert.equal(off.line.tape, "You had looked the safety off the post.");
   assert.ok(off.w.sep >= eyes.EYES.behind);
 
@@ -321,12 +329,18 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.equal(nobody.w.jumped, null, "eyes down the middle hold him");
   if (nobody.line) assert.match(nobody.line.card, /^Your eyes gave the safety nothing to jump, so he never left the post: /);
 
-  // Where the shared card names the post safety and says what he did, this line never says the opposite.
-  const told = (move, w, s) => eyes.eyesLine(w, { ...s, keyMoves: { concept: s.concept, job: "post", id: w.mid.id, now: move, moves: [] } }, true);
-  assert.equal(told("stays", off.w, off.s), null, "the card says he stayed: no 'looked off'");
-  assert.equal(told("comes down", stare.w, stare.s), null, "the card says he came down: no 'stared down'");
-  assert.equal(told("comes down", off.w, off.s).kind, "off");
-  assert.equal(told("stays", stare.w, stare.s).kind, "over");
+  // Where the card's key is the post safety, the commit is the card's own record of it, and the two lines say the same thing.
+  assert.equal(keyCommit(off.s).toId, off.s.byRole.f2.id);
+  assert.equal(keyCommit(off.s).at, off.w.jumped.t, "the card's commit is the one this watch saw");
+  assert.match(keyLine(off.s), /^The key was the post safety \(No\. \d+\)\. He came down on the dig\.$/);
+  assert.equal(keyCommit(stare.s), null);
+  assert.match(keyLine(stare.s), /^The key was the post safety \(No\. \d+\)\. He (stayed on the post\.|was on the post when the ball got there\.)$/);
+  // (Take the card's commit away and the look-off is not claimed, whatever this watch saw.)
+  const uncommitted = { ...off.s, keySeen: { ...off.s.keySeen, commit: null } };
+  assert.equal(keyCommit(uncommitted), null);
+  assert.notEqual((eyes.eyesLine(off.w, uncommitted, true) || {}).kind, "off");
+  // (On a call whose key isn't this safety, the watch's own commit is used.)
+  assert.equal(eyes.eyesLine(off.w, { ...off.s, keyMoves: null, keySeen: null }, true).kind, "off");
 
   // Silent when the throw isn't a deep route, and when the safety isn't playing the eyes.
   assert.equal(play(null, { target: "f2" }).line, null, "the dig thrown: nothing to say");
