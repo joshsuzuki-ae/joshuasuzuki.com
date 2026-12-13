@@ -29,6 +29,7 @@ const PLACED = [
   ["the answer box under his calls at the line", 1],
   ["the answer box names each kind of call", 1],
   ["\"on time\" on the card is the book's window", 1],
+  ["the step, picked", 1],
   ["with a key, no note calls a throw right", 2],
   ["with a key in force, a throw to a man it didn't study", 2],
   ["a hot route that leaves no good answer", 2],
@@ -3520,6 +3521,41 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       assert.equal(g.release, "Right man, a shade early.");
       ladder.push(g.play);
     }
+    {
+      // The step's words. The card shows when the ball left his hand, so a note gives his moment and his press, as a late throw's does.
+      // Picked, or with a defender on it, the reason doesn't call it the expected play, and the pick's note ties it to the press.
+      const s = pressRead(m, game, sc, unsound, a.id, a.idealT - 0.3);
+      const at = s.result.t;
+      const line = `A shade early: his moment was ${a.idealT.toFixed(2)} s and you pressed throw at ${(s.throwInfo.commandT ?? s.throwInfo.t).toFixed(2)} s.`;
+      const corner = s.defense.find((d) => d.role === "LCB" || d.role === "RCB");
+      const picked = /^Picked by the corner: the ball was out before the [a-z ]+ came clear of him\. Wait for the beat\.$/;
+      for (const [result, ends, first] of [
+        [{ kind: "complete", yards: 5 }, ": the expected play.", /^(Moves the chains|On schedule|Gain of)/],
+        [{ kind: "incomplete", why: "dropped", yards: 0 }, ": the expected play.", /^Dropped/],
+        [{ kind: "incomplete", why: "off target", yards: 0 }, ": the expected play.", /^Off target/],
+        [{ kind: "incomplete", why: "contested", yards: 0 }, ".", /^Contested/],
+        [{ kind: "incomplete", why: "broken up", yards: 0, by: corner.id }, ".", /^Broken up/],
+        [{ kind: "incomplete", why: "tipped", yards: 0, by: corner.id }, ".", /^Tipped/],
+        [{ kind: "int", yards: 0, by: corner.id }, ".", picked],
+        [{ kind: "int", yards: 0, by: null }, ".", /^Picked: the ball was out before the [a-z ]+ came clear\. Wait for the beat\.$/],
+      ]) {
+        s.result = { ...result, t: at };
+        const g = m.grading.gradeSnap(s);
+        const what = `${where}: the step, ${result.why || result.kind}`;
+        assert.deepEqual([g.play, g.why, g.release], [0, `Between the beats, a shade before he came clear${ends}`, "Right man, a shade early."], what);
+        assert.ok(first.test(g.notes[0]), `${what}: ${g.notes[0]}`);
+        assert.equal(g.notes.filter((n) => n === line).length, 1, `${what}: ${g.notes.join(" / ")}`);
+        assert.ok(!g.notes.some((n) => /leverage/.test(n) && result.kind === "int"), g.notes.join(" / "));
+      }
+      // (Ahead of a stare or a late drop: on the step the pick's note is the step's.)
+      s.result = { kind: "int", yards: 0, by: corner.id, t: at };
+      assert.ok(picked.test(m.grading.gradeSnap({ ...s, throwInfo: { ...s.throwInfo, stare: 0.9 } }).notes[0]));
+      // On its beat the same pick keeps the plain note, and no line about the press.
+      const on = pressRead(m, game, sc, unsound, a.id, a.idealT);
+      on.result = { kind: "int", yards: 0, by: corner.id, t: on.result.t };
+      const plainPick = m.grading.gradeSnap(on);
+      assert.ok(/^Picked/.test(plainPick.notes[0]) && !picked.test(plainPick.notes[0]) && !plainPick.notes.some((n) => /^A shade early/.test(n)), plainPick.notes.join(" / "));
+    }
     for (const t of [a.idealT - w + 0.02, a.idealT - 0.14, a.idealT, a.idealT + w - 0.02]) {
       const g = grade(unsound, t);
       assert.equal(g.play, worth, `${where}: sound from the start of its rhythm window (${t.toFixed(2)} s): ${g.play} ${g.why}`);
@@ -3628,6 +3664,16 @@ test("play grades: the ladder in press time. Before anything the key studied a t
       // The same throw doesn't grade better because another man was the answer.
       const asAnswer = grade(keyWith(an, gap, share, int), a.idealT + d);
       assert.equal(g.play, asAnswer.play, `${where}: the answer at the same beat grades ${asAnswer.play}`);
+    }
+    {
+      // The step on a sound read reads the same way.
+      const s = pressRead(m, game, sc, keyWithSound(an, -0.42, 0.1), b.id, b.idealT - 0.38);
+      const line = `A shade early: his moment was ${b.idealT.toFixed(2)} s and you pressed throw at ${(s.throwInfo.commandT ?? s.throwInfo.t).toFixed(2)} s.`;
+      for (const [result, why] of [[{ kind: "incomplete", why: "dropped", yards: 0 }, "A sound read, between the beats, a shade before he came clear: the expected play."], [{ kind: "int", yards: 0, by: null }, "A sound read, between the beats, a shade before he came clear."]]) {
+        s.result = { ...result, t: s.result.t };
+        const g = m.grading.gradeSnap(s);
+        assert.deepEqual([g.play, g.why, g.notes.includes(line)], [0, why, true], `${where}: ${g.notes.join(" / ")}`);
+      }
     }
     for (const [key, cap] of [[keyWithSound(an, null), 0], [keyWithSound(an, -0.42, 0.1), -0.5], [keyWithSound(an, -0.42, 0.9, 0.45), -1]]) {
       const g = grade(key, b.idealT - 1.3, b.id);
@@ -4569,6 +4615,24 @@ test("where the film room calls the man thrown to open and a defender stopped th
     }
   }
   assert.ok(n >= 3, `${n} snaps`);
+});
+
+test("the step, picked (McCarthy, 14 Dec 2026, snap 1: the slant pressed 0.29 s early and picked by the Will): the card said \"the expected play\" over a pick and showed no time but the ball's; now it gives his moment and his press and ties the pick to it", async () => {
+  const m = await load();
+  const game = dailyOf(m, "mccarthy", "2026-12-14");
+  const sc = game.scenarios[0];
+  const answer = sc.analysis.reads[0];
+  const s = playUnderCalls(m, game, sc, [], () => ({ id: answer.id, t: answer.idealT - 0.29 }));
+  const g = m.grading.gradeSnap(s);
+  assert.deepEqual([s.result.kind, g.checks.verdict, s.byId[s.result.by].role], ["int", "step", "WILL"], "the snap this test reads was redrawn: find another step throw that is picked");
+  assert.deepEqual([g.label, g.play, g.release], ["Pick", 0, "Right man, a shade early."]);
+  assert.equal(g.why, "Between the beats, a shade before he came clear.");
+  const pressed = (s.throwInfo.commandT ?? s.throwInfo.t).toFixed(2);
+  assert.deepEqual(g.notes.slice(0, 2), ["Picked by the Will: the ball was out before the slant came clear of him. Wait for the beat.", `A shade early: his moment was ${answer.idealT.toFixed(2)} s and you pressed throw at ${pressed} s.`]);
+  assert.ok(Number(pressed) < answer.idealT - 0.25, pressed);
+  // First person shares the card: the same throw with the eyes his.
+  const fp = m.grading.gradeSnap({ ...s, setup: { ...s.setup, playerEyes: true, scramble: true } });
+  assert.deepEqual([fp.play, fp.why, fp.notes.slice(0, 2)], [g.play, g.why, g.notes.slice(0, 2)]);
 });
 
 test("\"on time\" on the card is the book's window: in McCarthy's, 0.2 s past the answer's moment is a hair late, not \"Right read, on time\"", async () => {

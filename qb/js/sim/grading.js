@@ -243,6 +243,8 @@ export function gradeSnap(state) {
       notes.push(`Late: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
     } else if (v.verdict === "anticipation") notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
     else if (v.verdict === "early" && !view.credited(oracleRead)) notes.push(`Early: his moment was ${oracleRead.idealT.toFixed(2)} s.`);
+    // (Where the card's reason or its tape says a shade early: the card shows when the ball left his hand, not when he pressed.)
+    else if (v.verdict === "step" && (view.credited(oracleRead) || view.isAnswer(oracleRead))) notes.push(`A shade early: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
   } else if (ti) {
     const w = state.knobs.rhythmWidth;
     const d = ti.beatDelta;
@@ -312,7 +314,7 @@ export function gradeSnap(state) {
   checks.accuracy = missed && own ? "miss" : "on";
 
   if (r.kind === "int") {
-    notes.unshift(intNote(state));
+    notes.unshift(checks.verdict === "step" && view.credited(oracleRead) ? stepPickNote(state, oracleRead) : intNote(state));
     return done("Pick", { kind: "throw", onTime, optionRead, offSchedule });
   }
   if (r.kind === "complete") {
@@ -358,10 +360,8 @@ export function gradeSnap(state) {
 function stoppedBy(state) {
   const r = state.result;
   if (!r || r.kind !== "incomplete") return null;
-  // (A lineman who dropped out has a word here too.)
-  const named = (d) => (d ? ROLE_WORDS[d.role] || { LE: "the end", RE: "the end", LDT: "the tackle", RDT: "the tackle" }[d.role] || "a defender" : null);
   if (r.why === "tipped") {
-    const who = named(state.byId[r.by]);
+    const who = namedDefender(state.byId[r.by]);
     return who ? { word: READ_RESULT[r.why], who, how: "got a hand on it" } : null;
   }
   if (r.why !== "contested" && r.why !== "broken up") return null;
@@ -375,7 +375,7 @@ function stoppedBy(state) {
     const e = closingDistance(d, ci.P, reach, ci.rec);
     if (e < least) [least, near] = [e, d];
   }
-  const who = named(near || ci.def);
+  const who = namedDefender(near || ci.def);
   return who ? { word: READ_RESULT[r.why], who, how: "closed on it" } : null;
 }
 
@@ -392,6 +392,9 @@ const unsoundBefore = (rd, need) => (rd.other && rd.other.t < rd.idealT && !soun
 
 // A throw this far past LATE (read-ladder.js) is a danger play.
 const LATE_DANGER = 0.8;
+
+// A ball a defender got to without catching it.
+const defended = (r) => r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped");
 
 // Incompletions that are the thrower's miss, not the receiver's or the defender's.
 const MISSES = new Set(["off target", "overthrown", "uncatchable", "out of bounds"]);
@@ -452,6 +455,8 @@ function playGrade(state, checks, ctx) {
 // not the catch: caught anyway, the grade stands and the note says he got
 // away with it.
 const ROLE_WORDS = { MIKE: "the Mike", WILL: "the Will", SAM: "the Sam", NB: "the nickel", DIME: "the dime", LCB: "the corner", RCB: "the corner", FS: "the safety", SS: "the safety" };
+// A defender as a note names him. (A lineman who dropped out has a word here too.)
+const namedDefender = (d) => (d ? ROLE_WORDS[d.role] || { LE: "the end", RE: "the end", LDT: "the tackle", RDT: "the tackle" }[d.role] || "a defender" : null);
 // Why one throw is the better of two, in the key's own numbers: the ones the
 // card's "Every throw" table shows for each man at his moment (how often it
 // is caught, how often it is a success), rounded as the table rounds them,
@@ -529,16 +534,22 @@ function earlyThrow(state, checks, ctx, out, rd, need, isAnswer) {
   // Ahead of an unsound beat the throw has a fault of its own, so a ball a
   // defender got to is a danger play there, as it is on any faulted throw.
   const r = state.result;
-  if (cap < 0 && r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped")) return out(Math.min(cap, -1), `${when}. His first beat was too early as well, and a defender got to it. A danger play.`);
+  if (cap < 0 && defended(r)) return out(Math.min(cap, -1), `${when}. His first beat was too early as well, and a defender got to it. A danger play.`);
   if (cap <= -1) return out(cap, `${when}. His first beat was too early as well: ${pct(before.int)} of throws there are picked. A danger play.`);
   // (This far ahead "wait a beat" would land him on the unsound beat: say where the throw is.)
   if (cap < 0) return out(cap, `${when}. His first beat was too early as well: the throw is a beat later, at ${rd.idealT.toFixed(2)} s.`);
   return out(0, `${when}: the expected play.`);
 }
 
-// The step between an unsound earlier beat and the sound part of the window.
-const STEP_WHY = "Between the beats, a shade before he came clear: the expected play.";
-const SOUND_STEP_WHY = "A sound read, between the beats, a shade before he came clear: the expected play.";
+// The step between an unsound earlier beat and the sound part of the window:
+// 0 whatever became of the ball. Picked, or with a defender on it (broken up,
+// tipped, or knocked loose at the catch), the card doesn't call that the
+// expected play.
+function stepWhy(state, isAnswer) {
+  const r = state.result;
+  const what = isAnswer ? "Between the beats, a shade before he came clear" : "A sound read, between the beats, a shade before he came clear";
+  return r.kind === "int" || defended(r) || r.why === "contested" ? `${what}.` : `${what}: the expected play.`;
+}
 
 function throwGrade(state, checks, ctx, out, lift) {
   const rd = ctx.oracleRead;
@@ -568,7 +579,7 @@ function throwGrade(state, checks, ctx, out, lift) {
     // (The card says a defender had him: the film room doesn't call him open.)
     checks.beatMinus = true;
   }
-  else if (credited && v === "step") [g, why] = [0, isAnswer ? STEP_WHY : SOUND_STEP_WHY];
+  else if (credited && v === "step") [g, why] = [0, stepWhy(state, isAnswer)];
   else if (isAnswer) [g, why] = [top.value, `${beatWords(v)}${top.why}`];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
@@ -735,7 +746,7 @@ function unkeyedThrow(state, checks, ctx, out, lift) {
   const list = (xs) => (lead ? (wrong.length ? `${lead}. ${said(wrong.map((w) => (w === "off the mark" ? "the throw was off the mark" : w)))}` : lead) : said(xs));
   // A ball put where a defender can take it is a danger play however it ends.
   const ci = state.catchInfo;
-  const intoDefender = r.kind === "int" || (!ctx.onTime && r.kind === "incomplete" && (r.why === "broken up" || r.why === "tipped") && (g < 0 || late));
+  const intoDefender = r.kind === "int" || (!ctx.onTime && defended(r) && (g < 0 || late));
   if (intoDefender && !ctx.onTime) {
     const v = Math.min(g - 0.5, -1);
     return out(v, `${list(wrong.length || lead ? wrong : ["into a defender"])}: ${r.kind === "int" ? "picked" : "a defender got to it"}. A danger play.`);
@@ -1191,6 +1202,13 @@ function pocketNote(state) {
   const side = by.rush.side < 0 ? "left" : "right";
   if (by.rush.edge) return `The rush came off the ${side} edge. Step up inside it: an edge rusher's arc carries him past a quarterback who climbs.`;
   return `The rush came up the middle${state.climbs ? " and you stepped up into it" : ""}. Get out to the side away from it.`;
+}
+
+// The step, picked: the note ties the pick to the press. (The key found the
+// throw unsound that early; the moment is his in every game.)
+function stepPickNote(state, rd) {
+  const who = namedDefender(state.byId[state.result.by]);
+  return `Picked${who ? ` by ${who}` : ""}: the ball was out before the ${routeWord(state, rd)} came clear${who ? " of him" : ""}. Wait for the beat.`;
 }
 
 function intNote(state) {
