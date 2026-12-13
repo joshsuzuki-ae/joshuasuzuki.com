@@ -12,13 +12,15 @@
 // the route lists below are copies of the engine's, and
 // scripts/qb-fp.test.js fails when the engine's change.
 //
-// On a call that carries a key the shared card names the post safety and
-// says what he did (qb/js/app/key-line.js, from state.keyMoves). This line
-// adds only what the eyes had to do with it, and says nothing when the two
-// would disagree.
+// On a call whose key is the post safety the shared card names him and says
+// what he did (qb/js/app/key-line.js). This line adds only what the eyes
+// had to do with it. There it takes the commit from the card's own record
+// (keyCommit), so the two agree by construction; and it is silent in the
+// one case the card's line can still say otherwise (below).
 
 import { FIELD_WIDTH } from "../../js/sim/field.js";
 import { CONCEPTS } from "../../js/sim/offense.js";
+import { keyCommit, keyLine } from "../../js/app/key-line.js";
 
 // share, commit, beat: the engine's MOF_EYES_SHARE, MOF_COMMIT and
 // MOF_BEAT. behind: how far from the throw the safety has to be when it
@@ -28,8 +30,6 @@ export const EYES = { share: 1 / 3, commit: 0.6, beat: 0.4, behind: 6, over: 3.5
 export const DEEP_ROUTES = new Set(["go", "fade", "seam", "bendSeam", "post", "wheel", "corner", "glance"]);
 // The routes he jumps: the ones to look at first.
 export const JUMPS = new Set(["dig", "daggerDig", "deepCross"]);
-// The shared card's words for the post safety's move (offense.js keyRead).
-const LEFT = new Set(["jumps", "bites", "comes down"]);
 
 export function createEyesWatch() {
   return { mid: null, plays: false, looked: false, open: 0, onIt: {}, jumped: null, target: null, sep: null };
@@ -84,15 +84,19 @@ function under(s, w) {
   return s.reads.map((r) => s.byId[r.id]).find((p) => p && p.id !== w.target && JUMPS.has(p.routeKey)) || null;
 }
 
-// What the shared card says the post safety did, when it speaks of this man:
-// "left" (he jumped, bit or came down), "stayed", or null.
-function cardSays(s, w) {
-  const km = s.keyMoves;
-  if (!km || km.job !== "post" || km.id !== w.mid.id || km.concept !== s.concept) return null;
-  const last = km.moves && km.moves[km.moves.length - 1];
-  const name = km.now || (last && last.move);
-  return !name ? null : LEFT.has(name) ? "left" : name === "stays" ? "stayed" : null;
+// The safety's commit: { id, t } (the receiver he jumped, and when) or null.
+// Where the card's key is this safety it is the card's record of it; on any
+// other call, this watch's own.
+const keyed = (s, w) => !!s.keyMoves && s.keyMoves.job === "post" && s.keyMoves.id === w.mid.id && s.keyMoves.concept === s.concept;
+function commitOf(w, s) {
+  if (!keyed(s, w)) return w.jumped;
+  const c = keyCommit(s);
+  return c ? { id: c.toId, t: c.at } : null;
 }
+
+// Without a commit the card's line can still say he left the post (a zone
+// that hands it on): then this line doesn't say he never left it.
+const cardSaysLeft = (s, w) => keyed(s, w) && /\. He left the /.test(keyLine(s) || "");
 
 // After the whistle: { kind, card, tape } when the safety played his eyes
 // and the throw went deep, else null. `mouse`: the player moved the eyes
@@ -101,21 +105,21 @@ export function eyesLine(w, s, mouse) {
   if (!w || !w.plays || !w.target || w.sep === null) return null;
   const to = s.byId[w.target];
   if (!to || !DEEP_ROUTES.has(to.routeKey)) return null;
-  const says = cardSays(s, w);
-  if (w.jumped && w.jumped.id !== w.target && s.byId[w.jumped.id] && w.sep >= EYES.behind) {
-    if (says === "stayed") return null;
-    const on = route(s.byId[w.jumped.id]);
-    const caught = s.result && s.result.kind === "complete";
+  const jumped = commitOf(w, s);
+  if (jumped && jumped.id !== w.target && s.byId[jumped.id] && w.sep >= EYES.behind) {
+    const on = route(s.byId[jumped.id]);
+    // The praise is for the key's answer, caught: the card marks any other
+    // throw down, and this line doesn't praise what the card marks down.
+    const caught = s.result && s.result.kind === "complete" && !!s.analysis && s.analysis.bestId === w.target;
     return {
       kind: "off",
-      // (The praise is for a catch.)
-      card: `${mouse ? "You looked the safety off" : "Your eyes took the safety off"} ${route(to)}: ${mouse ? "your eyes" : "they"} had been on ${on} a beat at ${w.jumped.t.toFixed(2)} s, and he was ${yards(w.sep)} from ${route(to)} when the ball got there.${mouse && caught ? " That is the way to throw it." : ""}`,
+      card: `${mouse ? "You looked the safety off" : "Your eyes took the safety off"} ${route(to)}: ${mouse ? "your eyes" : "they"} had been on ${on} a beat at ${jumped.t.toFixed(2)} s, and he was ${yards(w.sep)} from ${route(to)} when the ball got there.${mouse && caught ? " That is the way to throw it." : ""}`,
       tape: `${mouse ? "You had looked the safety off" : "Your eyes had taken the safety off"} ${route(to)}.`,
     };
   }
   const made = s.result && s.result.by === w.mid.id && s.result.kind !== "complete";
-  if (!w.jumped && (w.sep <= EYES.over || made)) {
-    if (says === "left") return null;
+  if (!jumped && (w.sep <= EYES.over || made)) {
+    if (cardSaysLeft(s, w)) return null;
     // Stared down: his eyes were on the throw for most of the time the safety could be moved.
     const stared = (w.onIt[w.target] || 0) >= Math.max(EYES.beat, w.open / 2);
     const first = under(s, w);
