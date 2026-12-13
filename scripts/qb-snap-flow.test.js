@@ -570,6 +570,48 @@ test("snap flow: a game's own options hold each snap's key to the Daily's tests:
   assert.equal(asked.length, 2, "and keyed once");
 });
 
+test("snap flow: a first snap replaced under a game's own options waits for the whole Daily, so the replacement is the same whenever Play is pressed", async () => {
+  // A Daily that hands over its first snap at once and the other four when the test says.
+  let finish;
+  const rest = new Promise((r) => (finish = r));
+  const daily = (knobs, options, { onFirst } = {}) => {
+    const g = createGame("daily", knobs, { ...options, firstOnly: true });
+    onFirst({ scenarios: g.scenarios.slice(), weather: g.weather });
+    return rest.then(() => {
+      while (g.scenarios.length < g.total) addDailySnap(g);
+      return { scenarios: g.scenarios, weather: g.weather };
+    });
+  };
+  const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  const seen = { loading: [], replacedWith: null };
+  const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? { call() {}, relay() {}, said() {}, cut() {}, hide() {} } : k === "loading" ? (t) => seen.loading.push(t) : () => {}) });
+  const flow = createSnapFlow({
+    app,
+    events: createGameEvents(),
+    oracle: {
+      daily,
+      // The first snap's key under the options is beaten by another read.
+      analyze: async () => ({ reads: [{ id: "o_X", idealT: 1, value: 0.6, comp: 0.9, air: 6 }], bestId: "o_X", beaten: true, clear: false, sackT: Infinity }),
+      replace: async (game, index) => ((seen.replacedWith = game.scenarios.filter(Boolean).length), { ...game.scenarios[index], marker: "replacement", analysis: { reads: [{ id: "o_Z", idealT: 1, value: 0.8, comp: 0.9, air: 6 }], bestId: "o_Z", clear: true, sackT: Infinity } }),
+    },
+    prefs: { playbook: "johnson" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey: "2026-12-10",
+    ui,
+    clock: { now: () => 0, later: () => 0, cancel() {} },
+  });
+  await flow.newGame({ gameOptions: { snapOptions: { protectionCalls: true, scramble: true } } });
+  for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(app.game.scenarios.length, 1, "the game has its first snap alone");
+  assert.ok(!app.state && seen.replacedWith === null, "its key failed the tests, and nothing is drawn in its place until the Daily is whole");
+  assert.equal(seen.loading[seen.loading.length - 1], "Reading the defense…", "he waits behind the loading screen");
+  finish();
+  for (let i = 0; i < 30 && !app.state; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(seen.replacedWith, 5, "the replacement is drawn against all five (it repeats none of their concepts)");
+  assert.ok(app.state && app.scenario.marker === "replacement" && app.scenario.replaced, "and it is what he plays");
+});
+
 test("snap flow: the slide and tuck calls are barked", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("../qb/js/app/snap-flow.js", import.meta.url), "utf8");
   const shown = src.match(/const SHOWN = new Set\(\[([^\]]*)\]\)/)[1];
