@@ -369,8 +369,10 @@ function refreshActions(changed) {
     if (f.stage !== "break") out.push(h("div", { class: "tools" }, btn(f.replaying ? "Replaying…" : "Hear the call again", ["R"], () => replayTheCall(), "ghost", f.replaying)));
   } else if (s.phase === "presnap") {
     // Pressed while a called shift or motion runs, the huts wait for it (engine.js "hut").
-    const armed = snapArmed(s);
-    const snapLabel = armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
+    // After a call at the line, while the answer key under it is made, a press waits for it (snap-flow.js keyUnderCalls).
+    const keying = flow.keyPending() ? app.keying : null;
+    const armed = snapArmed(s) || !!(keying && keying.huts >= s.snapCount - s.huts);
+    const snapLabel = keying ? (armed ? "Snap armed: reading your call" : "Reading your call…") : armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
     out.push(btn(snapLabel, ["Space"], () => doSnap(), armed ? "primary on" : "primary", armed));
     const tools = [];
     if (!s.headsetCut) tools.push(btn(s.killed ? "Killed" : `Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));

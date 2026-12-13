@@ -62,9 +62,13 @@ async function settle(h, index) {
 
 // Plays snap `index`. `snapAt`: "first" (skip the call, snap the moment it
 // allows) or a play-clock reading to press the count at. `press(s, flow)`:
-// what he does once the ball is snapped (default: the key's answer at its
-// moment). Returns the snap's state at the whistle.
-export async function playSnap(h, index, snapAt, { press = null } = {}) {
+// what he does once the ball is snapped (default: the answer of the key in
+// force at its moment). `calls`: calls at the line, [{ clock, make(s) }], each
+// made (flow.act(make(s)), skipped when it returns null) once the play clock
+// reads `clock` or less; the count isn't pressed before the last of them.
+// While the flow makes a key under them the game's clock stands and the
+// inline oracle works. Returns the snap's state at the whistle.
+export async function playSnap(h, index, snapAt, { press = null, calls = [] } = {}) {
   const { app, flow, clock } = h;
   if (app.game.index !== index || !app.state || app.state.phase !== "presnap" || app.recorded) {
     // Playing the last snap ends the game; this plays one again.
@@ -79,7 +83,12 @@ export async function playSnap(h, index, snapAt, { press = null } = {}) {
   let huts = 0;
   let gap = 0;
   let called = false;
+  let made = 0;
   for (let i = 0; i < 60 * 90; i++) {
+    if (flow.keyPending()) {
+      await new Promise((r) => setTimeout(r, 0));
+      continue;
+    }
     clock.advance(1000 * FRAME);
     flow.tick(FRAME, clock.now());
     flow.pumpEvents();
@@ -90,7 +99,8 @@ export async function playSnap(h, index, snapAt, { press = null } = {}) {
         if (rc && !rc.done) flow.recallPick(rc.shuffled.find((e) => !e.used && e.w === rc.words[rc.picked]));
         if (app.wristband && !app.wristband.found) flow.wristPick(app.wristband.rows.find((r) => r.real));
       }
-      if (app.huddle && snapAt === "first") flow.skipAhead();
+      // (With calls at the line, their moments are on the clock at the line: the huddle is skipped.)
+      if (app.huddle && (snapAt === "first" || calls.length)) flow.skipAhead();
       const atLine = app.flow && app.flow.stage === "line";
       // A key made under protection calls carries them: he makes them as he gets to the line.
       if (atLine && !called) {
@@ -102,7 +112,11 @@ export async function playSnap(h, index, snapAt, { press = null } = {}) {
           if (c.protection === "max" && !s.maxProtect) flow.act({ type: "maxProtect" });
         }
       }
-      const time = snapAt === "first" || s.playClock <= Number(snapAt);
+      while (atLine && made < calls.length && s.playClock <= calls[made].clock) {
+        const cmd = calls[made++].make(s);
+        if (cmd) flow.act(cmd);
+      }
+      const time = made === calls.length && (snapAt === "first" || s.playClock <= Number(snapAt));
       if (atLine && time && huts < s.snapCount && --gap <= 0) {
         flow.doSnap();
         huts++;

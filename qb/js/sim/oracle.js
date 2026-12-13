@@ -25,7 +25,8 @@ const SNAP_FRAMES = [1, 2];
 // Between huts, as fast as a player calls them.
 const HUT_STEPS = 9;
 
-function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false, lag = 0, tick = 0) {
+// (Exported for the tests: the key's snap against the player's.)
+export function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false, lag = 0, tick = 0) {
   // The offense sets at the line when the game's does, so shifts, motion and
   // the defense's answer to them run on the player's clock.
   // `lag` frames: his count lands that many frames after the key's. `tick`
@@ -39,16 +40,20 @@ function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false, lag 
     if (s.slide !== c.slide) command(s, { type: "slide", value: c.slide });
     if (c.protection === "max" && !s.maxProtect) command(s, { type: "maxProtect" });
   }
-  for (let i = 0; i < lag && s.phase === "presnap"; i++) step(s);
+  const calls = callsAt(s, setup);
+  for (let i = 0; i < lag && s.phase === "presnap"; i++) calls.step();
   if (snapAt === EARLY) {
-    // He pressed the count as soon as he set: the huts wait for the shift or
-    // motion and the ball comes the moment it's ready (engine.js "hut").
+    // He pressed the count as soon as he set (or made his last call): the
+    // huts wait for the shift or motion and the ball comes the moment it's
+    // ready (engine.js "hut").
+    calls.made();
     for (let h = 0; h < s.snapCount; h++) command(s, { type: "hut" });
     for (let i = 0; i < 900 && s.phase === "presnap"; i++) step(s);
     if (keep && s.drop && s.drop.rpo && !s.drop.run) command(s, { type: "pull" });
     return s;
   }
-  if (snapAt !== null) while (s.phase === "presnap" && s.playClock > snapAt) step(s);
+  if (snapAt !== null) while (s.phase === "presnap" && s.playClock > snapAt) calls.step();
+  calls.made();
   // Called shifts and motions finish (or a jet crosses) before the snap.
   for (let i = 0; i < 600 && s.phase === "presnap" && !readyToSnap(s); i++) step(s);
   // The ball comes on the count, as it does for the player: each hut before
@@ -66,16 +71,58 @@ function freshSnap(setup, extra = {}, snapAt = SNAP_AT_CLOCK, keep = false, lag 
   return s;
 }
 
+// QB1's calls at the line (setup.callsMade, engine.js PLAY_CALLS): a key made
+// under them makes them as he did, in his order, each at the moment he made
+// it (`at`, the time since he set). The snap at the line steps the same as
+// his, so a call meets the same dice there: a late call busts the same man,
+// a hard count gets the same flinch. `step()` steps the snap and makes the
+// calls that are due; `made()` steps on to his last call (the ball can't be
+// snapped before it).
+function callsAt(s, setup) {
+  const calls = setup.callsMade || [];
+  let next = 0;
+  const due = () => {
+    while (s.phase === "presnap" && next < calls.length && calls[next].at <= s.t + 1e-9) {
+      const { at, ...cmd } = calls[next++];
+      command(s, cmd);
+    }
+  };
+  due();
+  return {
+    step: () => (step(s), due()),
+    made: () => {
+      while (s.phase === "presnap" && next < calls.length) (step(s), due());
+    },
+  };
+}
+
+// Whether calls at the line change the snap: a hard count or a dummy call
+// always does (they draw from its dice); otherwise the snap with them and
+// without, made at the line, the same play (its concept, drop, reads in order
+// and every man's route) or not. A hot route to the route a man already runs,
+// or a call made and taken back, changes nothing.
+export function callsChangePlay(setup, calls) {
+  if (calls.some((c) => c.type === "hardCount" || c.type === "dummy")) return true;
+  const at = (callsMade) => {
+    const s = createSnap({ ...setup, playClock: AT_LINE_CLOCK });
+    command(s, { type: "set" });
+    for (const { at, ...cmd } of callsMade) command(s, cmd);
+    return JSON.stringify([s.concept, s.dropKey, s.reads.map((r) => r.id), s.offense.map((p) => [p.id, p.routeKey])]);
+  };
+  return at(calls) !== at([]);
+}
+
 // The protection the line would set changes as the defense moves before the
 // snap. One snap moment inside each stretch of the play clock with its own
 // protection, aimed so the ball (which comes on the count) is snapped mid-stretch.
 function protectionMoments(setup) {
   const s = createSnap({ ...setup, playClock: AT_LINE_CLOCK });
   command(s, { type: "set" });
+  const calls = callsAt(s, setup);
   const stretches = [];
   let cur = null;
   for (let i = 0; s.phase === "presnap" && s.playClock > 1; i++) {
-    step(s);
+    calls.step();
     if (i % 3 || !readyToSnap(s)) continue;
     const look = protectionLook(s);
     if (cur && cur.look === look) cur.lo = s.playClock;
@@ -99,10 +146,11 @@ const TELL_MOVES = 0.02;
 function defenseSteps(setup) {
   const s = createSnap({ ...setup, playClock: AT_LINE_CLOCK });
   command(s, { type: "set" });
+  const calls = callsAt(s, setup);
   let was = null;
   let firstTick = null;
   for (let i = 0; s.phase === "presnap" && s.playClock > 3.5; i++) {
-    step(s);
+    calls.step();
     if (!s.atLine || s.tellTick === undefined) continue;
     if (firstTick === null) firstTick = s.tellTick;
     const at = s.defense.map((d) => [d.x, d.y]);

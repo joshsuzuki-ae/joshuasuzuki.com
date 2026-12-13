@@ -1,4 +1,5 @@
 import { DT, command, step, autoThrowType, keyAtSnap } from "../sim/engine.js";
+import { callsChangePlay } from "../sim/oracle.js";
 import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
 import { CONCEPTS, PACKAGES } from "../sim/offense.js";
 import { COVERAGES, FAMILY_NAMES, shellLabel } from "../sim/defense.js";
@@ -204,7 +205,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.plan = clockPlanFor();
     app.state.playClock = app.plan.start;
     app.state.huddleFrozen = false;
-    if (!app.scenario.analysis && (game.options.analyze || game.options.snapOptions)) {
+    app.keying = null;
+    if (!app.scenario.analysis && !game.options.analyze && !game.options.snapOptions) {
+      // A down replayed after a delay of game has no key yet: it is made at
+      // the line like a key under his calls, and the ball waits for it.
+      keyUnderCalls();
+    } else if (!app.scenario.analysis) {
       // Off-thread: the answer key is ready long before the play is over.
       // The oracle works the eyes itself (the key is the engine's read).
       const sc = app.scenario;
@@ -582,10 +588,49 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const ok = command(s, cmd);
     if (ok && s.phase === "presnap") {
       app.routeCache = null;
+      keyUnderCalls();
       ui.refresh();
     }
     if (ok && cmd.type === "throwAway") ui.refresh();
     return ok;
+  }
+
+  // QB1 grades every snap by an answer key for the play as he ran it. A call
+  // at the line that changes the play or the protection (engine.js
+  // PLAY_CALLS: a kill, an audible, a hot route, a man kept in, max protect,
+  // and a route a man busted on) gets a key made under his calls, on the keys
+  // worker; calls that change nothing keep the snap's own key. Only his last
+  // calls count, and the ball isn't snapped until their key is in: his huts
+  // wait (`app.keying.huts`, `keyPending`). The snap's own key stays as
+  // `calledKey`, for the day's best possible. A game with its own options
+  // (first person) keys its own calls (keySlot, the protectionCalls option).
+  function keyUnderCalls() {
+    const s = app.state;
+    const game = app.game;
+    if (!s || s.phase !== "presnap" || !game || game.options.snapOptions || game.options.analyze) return;
+    const calls = s.callsMade.map((c) => ({ ...c }));
+    const want = JSON.stringify(calls);
+    if (app.keying ? app.keying.want === want : s.analysis && JSON.stringify(s.keyCalls) === want) return;
+    const sc = app.scenario;
+    const own = sc.analysis || null;
+    const setup = snapSetup(game, sc);
+    const put = (key) => {
+      const huts = app.keying ? app.keying.huts : 0;
+      app.keying = null;
+      s.calledKey = own;
+      s.analysis = key;
+      s.keyCalls = calls;
+      for (let i = 0; i < huts && s.phase === "presnap"; i++) hut(s);
+      ui.refresh();
+    };
+    if (own && !callsChangePlay(setup, calls)) return put(own);
+    const ask = { want, huts: (app.keying ? app.keying.huts : 0) + (s.queuedHuts || 0) };
+    // (Huts already waiting on a motion wait on the key as well.)
+    s.queuedHuts = 0;
+    app.keying = ask;
+    oracle.analyze({ ...setup, callsMade: calls }).then((a) => {
+      if (app.keying === ask && app.state === s) put(a);
+    });
   }
 
   // Space is a "hut". The ball comes on the count from the huddle.
@@ -601,6 +646,17 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       f.lineReplay = false;
       hideRadio();
     }
+    // Waiting on the key under his calls: the press is kept for it.
+    if (app.keying) {
+      if (app.keying.huts < s.snapCount - s.huts) app.keying.huts += 1;
+      ui.refresh();
+      return;
+    }
+    hut(s);
+  }
+
+  // A hut, said and taken (the ball comes on the count).
+  function hut(s) {
     if (!s.silent) {
       const text = s.huts === 0 && s.snapCount === 1 ? flowDice(s).pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]) : "Hut!";
       events.emit(EV.HUT, { text, n: s.huts + 1, playClock: s.playClock, phase: "presnap" });
@@ -852,6 +908,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     currentBook,
     buildDaily,
     warmBooks,
+    // Whether the key under his calls at the line is still being made (the snap waits for it).
+    keyPending: () => !!app.keying,
     newGame,
     nextSnap,
     act,

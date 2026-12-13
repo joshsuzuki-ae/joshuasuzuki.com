@@ -1,0 +1,140 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { unpack } from "../qb/js/app/first-snaps.js";
+import { createGame, snapSetup } from "../qb/js/sim/game.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
+import { createSnap, command, step, readyToSnap, keyFits } from "../qb/js/sim/engine.js";
+import { freshSnap, callsChangePlay, analyzeSnap } from "../qb/js/sim/oracle.js";
+import { dayCeiling, dayGrade } from "../qb/js/sim/grading.js";
+import { shippedDates } from "./qb-sim/build-first-snaps.mjs";
+import { flowFor } from "./qb-sim/flow-player.mjs";
+
+// QB1's calls at the line (engine.js PLAY_CALLS): a call that changes the
+// snap gets an answer key made under it, the ball waits for that key, and a
+// call that changes nothing keeps the snap's own.
+const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "qb", "data", "first-snaps");
+const HUT_STEPS = 9;
+// The shipped first snaps, as games and setups (cheap: no draw).
+function firstSnaps() {
+  return shippedDates().flatMap((dateKey) => {
+    const books = JSON.parse(fs.readFileSync(path.join(DIR, `${dateKey}.json`), "utf8")).books;
+    return PLAYBOOK_ORDER.map((book) => {
+      const day = unpack(books[book]);
+      const game = createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: day });
+      return { dateKey, book, day, game, sc: day.scenarios[0], setup: snapSetup(game, day.scenarios[0]) };
+    });
+  });
+}
+const picture = (s) => JSON.stringify([s.phase, s.t, s.playClock, s.concept, s.busted || null, [...s.offense, ...s.defense].map((p) => [p.id, p.routeKey || null, +p.x.toFixed(6), +p.y.toFixed(6)]), s.rng.next()]);
+
+test("calls at the line: the key's snap is his, call for call and moment for moment: a hard count, a dummy call and a kill too late, the bust it causes included", () => {
+  let busts = 0;
+  let checked = 0;
+  for (const { setup, dateKey, book } of firstSnaps()) {
+    // His snap: set with 20 on the clock, a hard count at 12, a dummy call at 8, a kill at 2.6, and the count.
+    const live = createSnap({ ...setup, playClock: 20 });
+    command(live, { type: "set" });
+    for (const [clock, cmd] of [[12, { type: "hardCount" }], [8, { type: "dummy" }], [2.6, { type: "kill" }]]) {
+      while (live.phase === "presnap" && live.playClock > clock) step(live);
+      command(live, cmd);
+    }
+    if (live.phase !== "presnap" || !live.callsMade.length) continue;
+    const snapAt = live.playClock;
+    for (let i = 0; i < 600 && live.phase === "presnap" && !readyToSnap(live); i++) step(live);
+    for (let h = 0; h < live.snapCount && live.phase === "presnap"; h++) {
+      command(live, { type: "hut" });
+      for (let i = 0; i < HUT_STEPS && live.phase === "presnap"; i++) step(live);
+    }
+    if (live.phase === "presnap") command(live, { type: "snap" });
+    // The key's: made from the setup and his calls alone.
+    const key = freshSnap({ ...setup, callsMade: live.callsMade }, {}, snapAt);
+    for (let i = 0; i < 40; i++) (step(live), step(key));
+    assert.equal(picture(key), picture(live), `${dateKey} ${book}: the key's snap and his`);
+    checked++;
+    if (live.busted) busts++;
+    if (checked >= 40 && busts >= 2) break;
+  }
+  assert.ok(checked >= 40 && busts >= 2, `${checked} snaps checked, ${busts} with a bust`);
+});
+
+test("calls at the line: a hot route to the route he runs, or max protect called and taken back, changes nothing; a kill, an audible, a hot route, a man kept in, max protect, a hard count and a dummy call do", () => {
+  // (A back or tight end in a route, to keep in.)
+  const runs = (p) => (p.pos === "RB" || p.pos === "TE") && p.routeKey !== "block";
+  const { setup } = firstSnaps().find(({ setup }) => {
+    const s = createSnap(setup);
+    command(s, { type: "set" });
+    return s.offense.some(runs);
+  });
+  const s = createSnap(setup);
+  command(s, { type: "set" });
+  const man = s.byId[s.reads[0].id];
+  const back = s.offense.find(runs);
+  const at = (cmds) => cmds.map((c) => ({ ...c, at: 0 }));
+  assert.equal(callsChangePlay(setup, at([{ type: "hotRoute", id: man.id, route: man.routeKey }])), false);
+  assert.equal(callsChangePlay(setup, at([{ type: "maxProtect" }, { type: "maxProtect" }])), false);
+  for (const calls of [[{ type: "kill" }], [{ type: "audible", concept: s.audibles[0] }], [{ type: "hotRoute", id: man.id, route: man.routeKey === "go" ? "slant" : "go" }], [{ type: "protect", id: back.id }], [{ type: "maxProtect" }], [{ type: "hardCount" }], [{ type: "dummy" }]]) {
+    assert.equal(callsChangePlay(setup, at(calls)), true, calls[0].type);
+  }
+});
+
+// Ticks the flow until `until()` or `frames` run out, letting the inline oracle work.
+async function run(h, until, frames = 60 * 40) {
+  for (let i = 0; i < frames && !until(); i++) {
+    if (h.flow.keyPending()) {
+      await new Promise((r) => setTimeout(r, 0));
+      continue;
+    }
+    h.clock.advance(1000 / 60);
+    h.flow.tick(1 / 60, h.clock.now());
+    h.flow.pumpEvents();
+  }
+}
+async function atTheLine(snap) {
+  const h = await flowFor({ daily: snap.day, dateKey: snap.dateKey, book: snap.book });
+  await run(h, () => {
+    if (h.app.huddle) h.flow.skipAhead();
+    return h.app.flow && h.app.flow.stage === "line";
+  });
+  return h;
+}
+
+test("calls at the line: a kill gets a key made under it on the keys worker; the ball waits for it, and the card's ceiling is the better of the two keys with no half point on top", async () => {
+  const snap = firstSnaps()[1];
+  const h = await atTheLine(snap);
+  const s = h.app.state;
+  const own = s.analysis;
+  h.flow.act({ type: "kill" });
+  assert.ok(h.flow.keyPending(), "the key under the kill is being made");
+  // He presses the count: it waits for the key.
+  for (let i = 0; i < s.snapCount; i++) h.flow.doSnap();
+  assert.equal(s.phase, "presnap", "no snap before the key is in");
+  await run(h, () => s.phase !== "presnap");
+  assert.equal(s.phase, "live", "the count he pressed snaps the ball once it is in");
+  assert.ok(keyFits(s) && s.calledKey === own && s.analysis !== own, "graded by the key made under the kill");
+  const fresh = analyzeSnap({ ...snap.setup, callsMade: s.callsMade }, { variants: 8 });
+  assert.deepStrictEqual(structuredClone(s.analysis), structuredClone(s.snapInMotion && fresh.inMotion ? fresh.inMotion : fresh));
+  await run(h, () => h.app.recorded, 60 * 20);
+  const g = h.app.lastEntry.grade;
+  assert.equal(g.checks.presnap, 0, "no half point for the call on a keyed snap");
+  assert.ok(g.play <= g.ceiling + 1e-9, `${g.play} graded, ${g.ceiling} the most it could`);
+});
+
+test("calls at the line: a hot route to the route he already runs keeps the snap's own key, with no wait", async () => {
+  const h = await atTheLine(firstSnaps()[2]);
+  const s = h.app.state;
+  const own = s.analysis;
+  const man = s.byId[own.bestId] || s.byId[s.reads[0].id];
+  h.flow.act({ type: "hotRoute", id: man.id, route: man.routeKey });
+  assert.ok(!h.flow.keyPending() && s.analysis === own && keyFits(s));
+});
+
+test("the day's best possible is every snap at its ceiling, never lifted to the grade he got", () => {
+  const grades = [{ play: 1.5, ceiling: 1 }, { play: 0, ceiling: 0.5 }, { play: null, ceiling: null }];
+  const day = dayCeiling(grades);
+  assert.equal(day.best, dayGrade([1, 0.5, null]));
+  assert.equal(day.grade, dayGrade([1.5, 0, null]));
+});

@@ -3,7 +3,7 @@ import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { clamp } from "./geom.js";
 import { ROUTES } from "./routes.js";
 import { successYards, GOAL_OPP } from "./field.js";
-import { windowAround } from "./engine.js";
+import { windowAround, keyFits } from "./engine.js";
 
 
 // Grade a finished snap the way a film grader does: one grade for the
@@ -23,12 +23,13 @@ export function gradeSnap(state) {
   // Set when the right read on time is graded as the read, not the dice:
   // { result: the real { kind, why, yards } }.
   let gradedAsRead = null;
-  // The simulated answer applies only if the play wasn't changed at the line.
+  // The simulated answer applies when the key is the key for the play as he
+  // ran it (engine.js keyFits): in QB1, made under his calls at the line.
   // Called motions and shifts are part of the play; the answer key ran them too.
   // A key worked out under protection calls (oracle.js analysis.calls) holds
   // with max protect on when max protect is one of those calls.
   const kc = (state.analysis && state.protectionReview && state.analysis.calls) || null;
-  const an = state.analysis && !state.killed && !state.audibled && !changedProtection(state) && !state.busted && !Object.keys(state.hotRoutes).length ? state.analysis : null;
+  const an = keyFits(state) ? state.analysis : null;
   let best = null;
   if (an && an.reads.length) {
     const b = an.reads[0];
@@ -71,7 +72,9 @@ export function gradeSnap(state) {
   // Pre-snap: did they get to the right play?
   // The tape says what the code meant; at the line he only said the word.
   if (state.audibled && state.audibleCode) notes.push(`"${state.audibleCode}" was the check to ${concept.name}.`);
-  if ((state.killed || state.audibled) && r.kind !== "int" && r.kind !== "sack") {
+  // (On a keyed snap a good check pays through the better answer it buys: the
+  // key was made under it.)
+  if ((state.killed || state.audibled) && !an && r.kind !== "int" && r.kind !== "sack") {
     const fits = (c) => (c.beats || "").toLowerCase().includes(FAMILY_NAMES[family].toLowerCase()) || ((c.beats || "").toLowerCase().includes("man") && (family === "C0" || family === "C1"));
     if (fits(concept)) {
       checks.presnap = 1;
@@ -611,6 +614,17 @@ export function readWorth(state, rd) {
 
 // Snapped in jet motion: the set key's answer and its worth, when it was
 // worth more than the in-motion key's.
+// `state.calledKey`: the snap's own key, kept by the game when a key under his
+// calls at the line is in (it has its in-motion key, if any, on it).
+function ceilingOf(state) {
+  const an = state.analysis;
+  const keyed = an && an.reads.length ? Math.max(readWorth(state, an.reads[0]).value, waitedFor(state, an)?.value ?? -Infinity) : null;
+  const k = state.calledKey;
+  if (!k || k === an || !k.reads.length) return keyed;
+  const moved = state.snapInMotion && k.inMotion && k.inMotion.reads.length ? readWorth(state, k.inMotion.reads[0]).value : -Infinity;
+  return Math.max(keyed ?? -Infinity, readWorth(state, k.reads[0]).value, moved);
+}
+
 function waitedFor(state, an) {
   const k = state.snapInMotion && an && an === state.analysis ? state.setKey : null;
   const rd = k && k.reads[0];
@@ -916,13 +930,14 @@ export function dayGrade(plays) {
   if (graded.some((p) => p <= -1)) v = Math.min(v, DAY_CAP_WITH_DANGER);
   return Math.round(v * 10) / 10;
 }
-// The day's best possible grade: every snap at its ceiling (never below the
-// grade he got: a change at the line can beat the key). `perfect` when every
-// graded snap reached its ceiling.
+// The day's best possible grade: every snap at its ceiling (the better of the
+// snap as called and the snap under his calls at the line: every snap is
+// graded by a key, so none grades above it). `perfect` when every graded
+// snap reached its ceiling.
 export function dayCeiling(grades) {
   const got = dayGrade(grades.map((g) => g.play));
-  const best = dayGrade(grades.map((g) => (g.play === null ? null : Math.max(g.ceiling ?? g.play, g.play))));
-  return { grade: got, best: best === null ? null : Math.max(best, got), perfect: grades.every((g) => g.play === null || g.ceiling === null || g.play >= g.ceiling) };
+  const best = dayGrade(grades.map((g) => (g.play === null ? null : (g.ceiling ?? g.play))));
+  return { grade: got, best, perfect: grades.every((g) => g.play === null || g.ceiling === null || g.play >= g.ceiling) };
 }
 
 export const BANDS = [
@@ -981,10 +996,11 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     why: play.why,
     // What the key's answer thrown in its window grades (the most any read can).
     answerWorth,
-    // The most this snap could grade: the Daily's answer worth (it stands
-    // whatever was changed at the line), null on a called handoff.
-    // (Snapped in jet motion, the better of the in-motion key and the key once he is set: waiting was his to choose.)
-    ceiling: play.value === null ? null : state.analysis && state.analysis.reads.length ? Math.max(readWorth(state, state.analysis.reads[0]).value, waitedFor(state, state.analysis)?.value ?? -Infinity) : null,
+    // The most this snap could grade, null on a called handoff: the better of
+    // the snap as called and the snap under his calls at the line, each at its
+    // answer's worth. (Snapped in jet motion, the better of the in-motion key
+    // and the key once he is set: waiting was his to choose.)
+    ceiling: play.value === null ? null : ceilingOf(state),
     tier,
     label: label || TIER_LABEL[tier],
     notes,
@@ -1003,15 +1019,8 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     keyNote: c.keyNote,
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
     gradedAsRead,
-    everyThrow: state.analysis && !state.killed && !state.audibled && !state.motion && !changedProtection(state) ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
+    everyThrow: keyFits(state) && !state.motion ? state.analysis.reads.map((r) => ({ ...r, label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
-}
-
-// Max protect changes the play, so the key no longer describes it, unless
-// the key itself was worked out with max protect (analysis.calls).
-function changedProtection(state) {
-  const calls = state.analysis && state.analysis.calls;
-  return !!state.maxProtect && !(calls && calls.protection === "max");
 }
 
 // The calls a key was worked out under, as he would make them at the line:
