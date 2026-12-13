@@ -13,6 +13,7 @@ import { playSnap } from "./qb-sim/flow-player.mjs";
 import { simId, shippedDates, check, sample, drawFirst } from "./qb-sim/build-first-snaps.mjs";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
+import { createGame, addDailySnap } from "../qb/js/sim/game.js";
 import { posts, FIRST_POSTED } from "./qb-sim/worker-scope.mjs";
 import "../qb/js/sim/oracle-worker.js";
 
@@ -74,12 +75,18 @@ function fakeClock() {
   };
 }
 // A flow whose worker hands its first snap after `workerMs` (never, if null)
-// and whose shipped file comes after `fileMs` (never, if null).
-function flowWith({ dateKey, book, live, shipped, workerMs, fileMs }) {
+// and the whole Daily (`full`) after `fullMs` (never, if null), and whose
+// shipped file comes after `fileMs` (never, if null). `keys`: the oracle's
+// analyze and replace, if not the real ones.
+function flowWith({ dateKey, book, live, shipped, workerMs, fileMs, full = null, fullMs = null, keys = {} }) {
   const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
   const clock = fakeClock();
   const after = (ms, v) => (ms === null ? new Promise(() => {}) : new Promise((r) => setTimeout(() => r(v), ms)));
-  const oracle = { ...createOracle(), daily: (knobs, options, { onFirst } = {}) => (workerMs === null ? new Promise(() => {}) : after(workerMs, null).then(() => (onFirst && onFirst(live), new Promise(() => {})))) };
+  const daily = (knobs, options, { onFirst } = {}) => {
+    if (workerMs !== null) after(workerMs, null).then(() => onFirst && onFirst(live));
+    return full ? after(fullMs, full) : new Promise(() => {});
+  };
+  const oracle = { ...createOracle(), ...keys, daily };
   const flow = createSnapFlow({ app, events: createGameEvents(), oracle, prefs: { playbook: book }, savePrefs() {}, tendencies: { observe() {}, finishDaily() {} }, dateKey, ui: quiet, clock, shippedFirst: () => after(fileMs, shipped) });
   return { app, flow, clock };
 }
@@ -95,20 +102,44 @@ test("first snaps: the game starts on whichever is ready first, the worker's fir
   }
 });
 
-test("first snaps: a game keyed under its own options (first person's) never starts from QB1's file, even when the file is first", async () => {
+const SNAP_OPTIONS = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+const settle = async (until) => {
+  for (let i = 0; i < 400 && !until(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(until(), "settled");
+};
+// An oracle's analyze and replace that write down what they are asked
+// (structured clones: what goes to a worker). The first key asked for has
+// no answer, so the snap is replaced; later ones never come.
+function askedKeys(replacement) {
+  const asked = { analyze: [], replace: [] };
+  const keys = {
+    analyze: (setup) => (asked.analyze.push(structuredClone(setup)), asked.analyze.length === 1 ? Promise.resolve({ bestId: null }) : new Promise(() => {})),
+    replace: (game, index, snapOptions) => {
+      const { prebuilt, ...options } = game.options;
+      asked.replace.push(structuredClone({ options, scenarios: game.scenarios.map((sc) => ({ ...sc, analysisPromise: null })), weather: game.weather, index, snapOptions }));
+      return Promise.resolve(replacement);
+    },
+  };
+  return { asked, keys };
+}
+
+test("first snaps: a game keyed under its own options (first person's) starts on the shipped first snap as on the worker's, with QB1's key set aside, and asks the same keys and replacement", async () => {
   const [d] = shippedDates();
   const shipped = unpack(readDay(d).books.reid);
   const live = structuredClone(shipped);
-  // A decoy in the file, so starting from it would show.
-  const decoy = { ...shipped, scenarios: [{ ...shipped.scenarios[0], seed: 12345 }] };
-  const h = flowWith({ dateKey: d, book: "reid", live, shipped: decoy, workerMs: 40, fileMs: 1 });
-  await h.flow.newGame({ dateKey: d, gameOptions: { snapOptions: { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false } } });
-  assert.equal(h.app.game.scenarios[0].seed, live.scenarios[0].seed, "the worker's snap");
-  assert.equal(h.app.game.scenarios[0].analysis, null, "with QB1's key set aside, keyed under its own options");
-  // QB1 on the same flow takes the file when it's first.
-  const q = flowWith({ dateKey: d, book: "reid", live, shipped: decoy, workerMs: 40, fileMs: 1 });
-  await q.flow.newGame({ dateKey: d });
-  assert.equal(q.app.game.scenarios[0].seed, 12345);
+  const replacement = { ...structuredClone(shipped.scenarios[0]), seed: 777, analysis: null };
+  const runs = [];
+  for (const [name, workerMs, fileMs] of [["the file first", 40, 1], ["the worker first", 1, 40]]) {
+    const { asked, keys } = askedKeys(replacement);
+    const h = flowWith({ dateKey: d, book: "reid", live, shipped, workerMs, fileMs, full: live, fullMs: 60, keys });
+    await h.flow.newGame({ dateKey: d, gameOptions: { snapOptions: SNAP_OPTIONS } });
+    // (Before its key comes back: the replacement takes its slot.)
+    assert.deepStrictEqual(h.app.game.scenarios[0], { ...shipped.scenarios[0], analysis: null, analysisPromise: null }, `${name}: the Daily's first snap, QB1's key set aside`);
+    await settle(() => h.app.game.keyed && h.app.game.keyed[0]);
+    assert.equal(asked.replace.length, 1, `${name}: replaced`);
+    runs.push(asked);
+  }
+  assert.deepStrictEqual(runs[0], runs[1], "the same setups to analyze and replace");
 });
 
 test("first snaps: the script asks for the Daily as the page does, and the worker hands the page what the script ships", async () => {
@@ -129,6 +160,36 @@ test("first snaps: the script asks for the Daily as the page does, and the worke
   assert.equal(posts.length, 1);
   assert.deepStrictEqual(posts[0].daily, drawFirst(d, book));
   assert.deepStrictEqual(unpack(readDay(d).books[book]), posts[0].daily);
+});
+
+test("first snaps: a replaced snap is the same whenever it is drawn: the same date, book and options give the same five snaps pressed at once or once the Daily is built", async () => {
+  const [day, book] = ["2026-12-20", "reid"];
+  const { knobs, options } = dailyRequest(day, book);
+  const g = createGame("daily", knobs, options);
+  while (g.scenarios.length < g.total) addDailySnap(g);
+  const full = structuredClone({ scenarios: g.scenarios, weather: g.weather });
+  const first = { scenarios: full.scenarios.slice(0, 1), weather: full.weather };
+  const real = createOracle();
+  const fives = [];
+  for (const [name, atOnce] of [["pressed at once", true], ["pressed once the Daily is built", false]]) {
+    // The first snap has no answer under his options; the replacement is the real one, drawn here.
+    let calls = 0;
+    const seen = [];
+    const keys = {
+      analyze: () => (++calls === 1 ? Promise.resolve({ bestId: null }) : new Promise(() => {})),
+      replace: (game, index, snapOptions) => (seen.push(game.scenarios.filter(Boolean).length), real.replace(game, index, snapOptions)),
+    };
+    const h = flowWith({ dateKey: day, book, live: first, shipped: null, workerMs: 1, fileMs: null, full, fullMs: atOnce ? 300 : 0, keys });
+    if (!atOnce) await h.flow.buildDaily(day, book);
+    await h.flow.newGame({ dateKey: day, gameOptions: { snapOptions: SNAP_OPTIONS } });
+    await settle(() => h.app.game.keyed && h.app.game.keyed[0]);
+    await h.app.game.options.prebuilt.rest;
+    await settle(() => h.app.game.scenarios.filter(Boolean).length === 5);
+    assert.deepStrictEqual(seen, [5], `${name}: the replacement drawn against the whole Daily`);
+    assert.ok(h.app.game.scenarios[0].replaced, `${name}: the first snap replaced`);
+    fives.push(structuredClone(h.app.game.scenarios.map((sc) => ({ ...sc, analysisPromise: null }))));
+  }
+  assert.deepStrictEqual(fives[0], fives[1]);
 });
 
 test("first snaps: a shipped first snap plays through to its card in every book, with the worker never answering", async () => {

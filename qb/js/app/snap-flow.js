@@ -111,21 +111,16 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function buildDaily(day, book = currentBook()) {
     const key = `${day}:${book}`;
     if (!building.has(key)) {
-      let firstSnap;
-      let liveFirst;
-      const first = new Promise((resolve) => (firstSnap = resolve));
-      // The worker's own first snap: a game keyed under its own options
-      // (first person's) starts on this, never on QB1's shipped key.
-      const firstLive = new Promise((resolve) => (liveFirst = resolve));
-      const onFirst = (d) => (firstSnap(d), liveFirst(d));
+      let onFirst;
+      const first = new Promise((resolve) => (onFirst = resolve));
       const { knobs, options } = dailyRequest(day, book);
       const full = oracle.daily(knobs, options, { onFirst }).then((d) => {
         dailyCache.set(key, d);
         onFirst(d);
         return d;
       });
-      if (shippedFirst) Promise.resolve(shippedFirst(day, book)).then((d) => d && firstSnap(d), () => null);
-      building.set(key, { first, firstLive, full });
+      if (shippedFirst) Promise.resolve(shippedFirst(day, book)).then((d) => d && onFirst(d), () => null);
+      building.set(key, { first, full });
     }
     return building.get(key).full;
   }
@@ -152,12 +147,10 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
 
   // What a game can start on: the whole Daily if it's built, else its first
   // snap, with the rest to come.
-  // `shipped`: whether it may start on a first snap shipped for the date (a
-  // game keyed under its own options may not: the file holds QB1's key).
-  async function startable(day, book, shipped = true) {
+  async function startable(day, book) {
     buildDaily(day, book);
-    const { first, firstLive, full } = building.get(`${day}:${book}`);
-    const d = await (shipped ? first : firstLive);
+    const { first, full } = building.get(`${day}:${book}`);
+    const d = await first;
     return dailyCache.get(`${day}:${book}`) || { weather: d.weather, scenarios: d.scenarios.slice(), rest: full };
   }
 
@@ -173,7 +166,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     let prebuilt = dailyCache.get(`${options.dateKey}:${options.playbook}`);
     if (!prebuilt) {
       ui.loading("Building today's five…");
-      prebuilt = await startable(options.dateKey, options.playbook, !options.snapOptions);
+      prebuilt = await startable(options.dateKey, options.playbook);
     }
     if (options.snapOptions) prebuilt = ownKeys(prebuilt);
     options.prebuilt = prebuilt;
@@ -189,9 +182,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (!game.scenarios[game.index] && rest) {
       // He got here before the rest of the Daily was built.
       ui.loading("Building the next snap…");
-      rest.then((d) => {
-        if (game.options.snapOptions) d = ownKeys(d);
-        for (let i = 0; i < d.scenarios.length; i++) game.scenarios[i] = game.scenarios[i] || d.scenarios[i];
+      wholeDaily(game).then(() => {
         ui.loaded();
         if (app.game === game) nextSnap();
       });
@@ -247,9 +238,23 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     ui.refresh();
   }
 
+  // The game's Daily with its rest filled in, once that's built (a game
+  // started on its first snap alone).
+  function wholeDaily(game) {
+    const rest = game.options.prebuilt && game.options.prebuilt.rest;
+    if (!rest) return Promise.resolve();
+    return rest.then((d) => {
+      if (game.options.snapOptions) d = ownKeys(d);
+      for (let i = 0; i < d.scenarios.length; i++) game.scenarios[i] = game.scenarios[i] || d.scenarios[i];
+    });
+  }
+
   // A game with its own options keys each snap under them, with the engine
   // working the eyes, and replaces one that has no answer under them with
-  // the same replacement every such player gets (game.js replaceSnap).
+  // the same replacement every such player gets (game.js replaceSnap). A
+  // replacement avoids the concepts of the Daily's other snaps, so it waits
+  // for all of them: pressed at once or once the Daily is built, it is the
+  // same snap.
   function keySlot(game, i) {
     game.keying = game.keying || [];
     if (!game.keying[i]) {
@@ -259,7 +264,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
         .analyze({ ...snapSetup(game, sc), playerEyes: false })
         .then((a) => {
           if (a && a.bestId) sc.analysis = a;
-          else return oracle.replace(game, i, options).then((rep) => (game.scenarios[i] = { ...rep, replaced: true }));
+          else return wholeDaily(game).then(() => oracle.replace(game, i, options)).then((rep) => (game.scenarios[i] = { ...rep, replaced: true }));
         })
         .then(() => {
           game.keyed = game.keyed || [];

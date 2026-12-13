@@ -1,44 +1,62 @@
 import { analyzeSnap } from "../sim/oracle.js";
 import { createGame, addDailySnap, replaceSnap } from "../sim/game.js";
 
-// Talks to the oracle worker. Falls back to running inline (deferred to idle
+// Talks to the oracle workers: one draws Dailies, the other keys snaps
+// (analyze, replace), so a key asked for while a Daily is being drawn waits
+// behind nothing. The key worker starts on first use (QB1's Daily comes
+// keyed and never asks). Falls back to running inline (deferred to idle
 // time) if module workers aren't available.
-// What goes to the worker: no promises or functions.
+// What goes to a worker: no promises or functions.
 const plain = (sc) => ({ ...sc, analysisPromise: null });
 function stripPrebuilt(options) {
   const { prebuilt, ...rest } = options;
   return rest;
 }
 
-export function createOracle() {
-  let worker = null;
+function spawn() {
+  let worker;
   try {
     worker = new Worker(new URL("../sim/oracle-worker.js", import.meta.url), { type: "module" });
   } catch {
-    worker = null;
+    return null;
   }
   let nextId = 1;
   const pending = new Map();
-  if (worker) {
-    worker.onmessage = (e) => {
-      const p = pending.get(e.data.id);
-      if (!p) return;
-      // A Daily's first snap arrives ahead of the rest.
-      if (e.data.first) return p.onFirst && p.onFirst(e.data.daily);
-      pending.delete(e.data.id);
-      p.resolve(e.data);
-    };
-    worker.onerror = () => {
-      worker = null;
-    };
-  }
+  worker.onmessage = (e) => {
+    const p = pending.get(e.data.id);
+    if (!p) return;
+    // A Daily's first snap arrives ahead of the rest.
+    if (e.data.first) return p.onFirst && p.onFirst(e.data.daily);
+    pending.delete(e.data.id);
+    p.resolve(e.data);
+  };
+  const channel = {
+    alive: true,
+    send: (msg, resolve, onFirst) => {
+      const id = nextId++;
+      pending.set(id, { resolve, onFirst });
+      worker.postMessage({ ...msg, id });
+    },
+  };
+  worker.onerror = () => {
+    channel.alive = false;
+  };
+  return channel;
+}
+
+export function createOracle() {
+  const draws = spawn();
+  let keys;
+  const keyChannel = () => {
+    if (keys === undefined) keys = draws ? spawn() : null;
+    return keys && keys.alive ? keys : draws && draws.alive ? draws : null;
+  };
   const later = (fn) => new Promise((resolve) => setTimeout(() => resolve(fn()), 0));
   const call = (msg, onFirst) =>
     new Promise((resolve) => {
-      if (worker) {
-        const id = nextId++;
-        pending.set(id, { resolve, onFirst });
-        worker.postMessage({ ...msg, id });
+      const channel = msg.type === "daily" ? (draws && draws.alive ? draws : null) : keyChannel();
+      if (channel) {
+        channel.send(msg, resolve, onFirst);
       } else if (msg.type === "analyze") {
         later(() => ({ analysis: analyzeSnap(msg.setup, { variants: 8 }) })).then(resolve);
       } else if (msg.type === "replace") {
