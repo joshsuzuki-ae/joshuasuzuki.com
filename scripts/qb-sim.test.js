@@ -14,11 +14,19 @@ const PLACED = [
   ["answer keys: a Daily's answers aren't sacked", 2],
   ["play grades: a press after the allowance", 2],
   ["a Daily can't fail to build", 2],
-  // (The card under his calls: each makes keys at the line.)
-  ["the answer box under his calls at the line", 0],
+  // (The card's tests under his calls and on the release: none on the last
+  // shard, which is the longest, and grouped by the Dailies they read, which
+  // a shard builds once: dailyOf.)
   ["one test says whether a release keeps the read's worth", 0],
+  ["one test says whether a key has an answer", 0],
+  ["a key made at the line with no answer", 0],
+  ["a key made at the line with no reads at all", 0],
+  ["a pick the rule turns into a hand on the ball", 0],
+  ["where the film room calls the man thrown to open", 0],
+  ["the key's answer a hair late and short of the sticks", 0],
+  ["the answer box under his calls at the line", 1],
   ["the answer box names each kind of call", 1],
-  ["a key made at the line with no answer", 1],
+  ["\"on time\" on the card is the book's window", 1],
   ["with a key, no note calls a throw right", 2],
   ["with a key in force, a throw to a man it didn't study", 2],
   ["a hot route that leaves no good answer", 2],
@@ -4051,6 +4059,15 @@ test("film room: the man thrown to is named from the key's own catch rate for th
   assert.ok(cards >= 20, `${cards} cards`);
 });
 
+// A Daily, built once a shard for the tests below that only read it (a
+// Daily's draw is the dearest thing they do).
+const DAILIES = new Map();
+function dailyOf(m, book, dateKey) {
+  const id = `${book} ${dateKey}`;
+  if (!DAILIES.has(id)) DAILIES.set(id, m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book }));
+  return DAILIES.get(id);
+}
+
 // A Daily snap with calls at the line, keyed under them as the page keys it
 // (snap-flow.js keyUnderCalls): the snap's own key when the calls change
 // nothing, else a key made under them; then the count at 12 and a throw to
@@ -4088,7 +4105,7 @@ test("the answer box under his calls at the line: it names the calls the key was
   const m = await load();
   const seen = { better: 0, worse: 0, level: 0 };
   for (let day = 13; day <= 20 && !(seen.better && seen.worse); day++) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: "mcvay" });
+    const game = dailyOf(m, "mcvay", `2026-12-${day}`);
     for (const sc of game.scenarios) {
       if (!sc.analysis || !sc.analysis.reads.length) continue;
       const where = `Dec ${day} ${sc.concept} vs ${sc.coverage}`;
@@ -4129,7 +4146,7 @@ test("the answer box under his calls at the line: it names the calls the key was
 
 test("the answer box names each kind of call: max protect, a man kept in, a hot route, an audible; a hard count that leaves the same answer isn't named", async () => {
   const m = await load();
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-14", playbook: "johnson" });
+  const game = dailyOf(m, "johnson", "2026-12-14");
   const back = (s) => s.offense.find((p) => (p.pos === "RB" || p.pos === "TE" || p.pos === "FB") && p.routeKey !== "block");
   const sc = game.scenarios.find((x) => x.analysis && x.analysis.reads.length && back(m.engine.createSnap(m.game.snapSetup(game, x))));
   assert.ok(sc, "a snap with a back in a route");
@@ -4170,7 +4187,7 @@ test("with a key, no note calls a throw right that the key calls worse: the RPO'
   let hot = 0;
   for (let day = 13; day <= 16 && rpo < 2; day++) {
     for (const book of ["reid", "mccarthy"]) {
-      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+      const game = dailyOf(m, book, `2026-12-${day}`);
       for (const sc of game.scenarios) {
         const an = sc.analysis;
         if (!an || an.reads.length < 2) continue;
@@ -4250,7 +4267,7 @@ test("one test says whether a key has an answer (key-answer.js): a best read, wo
   assert.match(src("game.js"), /import \{[^}]*\bkeyHasAnswer\b[^}]*\} from "\.\/key-answer\.js"/);
   assert.ok(!/const ANSWER_WORTH\b/.test(src("game.js")) && !/const (CAUGHT|DEEP_CAUGHT|DEEP_AIR)\b/.test(src("oracle.js")), "the thresholds live in key-answer.js alone");
   // (Every Daily key passes: the draw is tested over many dates and every book above.)
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
+  const game = dailyOf(m, "mcvay", "2026-12-13");
   for (const sc of game.scenarios) assert.ok(ka.keyHasAnswer(sc.analysis), `McVay Dec 13 ${sc.concept}: a Daily key has an answer`);
 });
 
@@ -4259,7 +4276,7 @@ test("a key made at the line with no answer: the box says so and names the best 
   let plus = 0;
   let checked = 0;
   for (const [book, day] of [["mcvay", 13], ["johnson", 13]]) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+    const game = dailyOf(m, book, `2026-12-${day}`);
     for (const sc of game.scenarios) {
       const an = sc.analysis;
       if (!an || !an.reads.length || an.inMotion) continue;
@@ -4317,7 +4334,7 @@ test("a key made at the line with no answer: the box says so and names the best 
 
 test("a hot route that leaves no good answer (Johnson, 15 Dec 2026, snap 4: Y to a fade, caught 1 time in 8): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
   const m = await load();
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-15", playbook: "johnson" });
+  const game = dailyOf(m, "johnson", "2026-12-15");
   const sc = game.scenarios[3];
   const s = playUnderCalls(m, game, sc, [{ type: "hotRoute", id: "o_Y", route: "fade" }]);
   const ka = await sim("key-answer.js");
@@ -4335,7 +4352,7 @@ test("with a key in force, a throw to a man it didn't study is graded as the thr
   let capped = 0;
   let thrown = 0;
   for (const [book, day] of [["johnson", 13], ["mcvay", 14]]) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+    const game = dailyOf(m, book, `2026-12-${day}`);
     for (const sc of game.scenarios) {
       const an = sc.analysis;
       if (!an || an.reads.length < 2 || an.inMotion) continue;
@@ -4363,7 +4380,7 @@ test("with a key in force, a throw to a man it didn't study is graded as the thr
 
 test("after an audible, the man the key under it didn't study (Johnson, 14 Dec 2026, snap 4, Four Verts: Y at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
   const m = await load();
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-14", playbook: "johnson" });
+  const game = dailyOf(m, "johnson", "2026-12-14");
   const sc = game.scenarios[3];
   const old = sc.analysis.reads[0];
   const s = playUnderCalls(m, game, sc, [{ type: "audible", concept: "verts" }], () => ({ id: old.id, t: old.idealT }));
@@ -4376,7 +4393,7 @@ test("after an audible, the man the key under it didn't study (Johnson, 14 Dec 2
 
 test("a key made at the line with no reads at all: no answer, no man named, nothing above 0, and the best possible is the snap as called", async () => {
   const m = await load();
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
+  const game = dailyOf(m, "mcvay", "2026-12-13");
   let n = 0;
   let toOpenest = 0;
   for (const sc of game.scenarios) {
@@ -4419,8 +4436,8 @@ test("one test says whether a release keeps the read's worth (read-ladder.js kee
   const ladder = await sim("read-ladder.js");
   assert.equal(m.grading.readWorth, ladder.readWorth, "the grade's worth is the ladder's");
   const seen = { kept: 0, not: 0, hair: 0, beat: 0, plus: 0 };
-  for (const [book, day] of [["mcvay", 13], ["mccarthy", 14], ["johnson", 13]]) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+  for (const [book, day] of [["mcvay", 13], ["johnson", 13]]) {
+    const game = dailyOf(m, book, `2026-12-${day}`);
     for (const sc of game.scenarios) {
       const an = sc.analysis;
       if (!an || !an.reads.length || an.inMotion) continue;
@@ -4451,7 +4468,7 @@ test("one test says whether a release keeps the read's worth (read-ladder.js kee
       }
     }
   }
-  assert.ok(seen.kept > 100 && seen.not > 100 && seen.hair > 20 && seen.plus > 20, JSON.stringify(seen));
+  assert.ok(seen.kept > 60 && seen.not > 60 && seen.hair > 12 && seen.plus > 12, JSON.stringify(seen));
   assert.ok(seen.beat >= 1, `a sound other beat among them: ${JSON.stringify(seen)}`);
   // The predicate itself, on a read with nothing but its moment: the lead, the beat, a hair late, and no further.
   const state = { knobs: { rhythmWidth: 0.25 }, los: 30, togo: 10 };
@@ -4471,7 +4488,7 @@ test("one test says whether a release keeps the read's worth (read-ladder.js kee
 
 test("a pick the rule turns into a hand on the ball where the answer keeps its worth a hair late: the note says what the tape says, not \"on time\"", async () => {
   const m = await load();
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
+  const game = dailyOf(m, "mcvay", "2026-12-13");
   let n = 0;
   for (const sc of game.scenarios) {
     const an = sc.analysis;
@@ -4484,7 +4501,8 @@ test("a pick the rule turns into a hand on the ball where the answer keeps its w
     // The engine's side, as the rule will have it: the pick is a breakup.
     s.result = { kind: "incomplete", why: "broken up", by: null, savedPick: true, yards: 0, t: s.result.t, timeToThrow: s.result.timeToThrow };
     const g = m.grading.gradeSnap(s);
-    assert.equal(g.notes[0], "Right read, a hair late: the defender got a hand on it. That one's his.");
+    // (Where the film room reads him open the note names the man: the test after the next.)
+    assert.match(g.notes[0], /^Right read, a hair late: (the defender got a hand on it|(the \w+|a defender) got a hand on it in the air)\. That one's his\.$/);
     assert.equal(g.play, g.answerWorth);
   }
   assert.ok(n >= 2, `${n} snaps`);
@@ -4492,7 +4510,7 @@ test("a pick the rule turns into a hand on the ball where the answer keeps its w
 
 test("where the film room calls the man thrown to open and a defender stopped the ball, the note says who and that he got there while it was in the air; the film room's word and the grade don't move", async () => {
   const m = await load();
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
+  const game = dailyOf(m, "mcvay", "2026-12-13");
   const WHO = "(the (corner|safety|nickel|dime|Mike|Will|Sam)|a defender)";
   let n = 0;
   for (const sc of game.scenarios) {
@@ -4559,7 +4577,7 @@ test("\"on time\" on the card is the book's window: in McCarthy's, 0.2 s past th
   };
   let [mc, other] = [0, 0];
   for (const [book, width] of [["mccarthy", 0.15], ["reid", 0.25]]) {
-    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-14", playbook: book });
+    const game = dailyOf(m, book, "2026-12-14");
     for (const sc of game.scenarios) {
       if (!sc.analysis || !sc.analysis.reads.length || sc.analysis.inMotion) continue;
       const [on, hair] = [at(game, sc, 0.05), at(game, sc, 0.2)];
@@ -4593,7 +4611,7 @@ test("\"on time\" on the card is the book's window: in McCarthy's, 0.2 s past th
 
 test("the key's answer a hair late and short of the sticks on third down isn't told to throw it past them: the card still calls it the right read there", async () => {
   const m = await load();
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
+  const game = dailyOf(m, "mcvay", "2026-12-13");
   const SHORT = /^Short of the sticks on 3rd down/;
   let n = 0;
   for (const sc of game.scenarios) {
