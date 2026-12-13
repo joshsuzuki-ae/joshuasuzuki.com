@@ -215,7 +215,8 @@ export function paintField(canvas, opts) {
 
   // Grain: the turf's blades, and wear down the middle.
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (pal.noise) {
+  // SCRATCH: ?nonoise leaves the grain out of the field's painting.
+  if (pal.noise && !new URLSearchParams(globalThis.location ? globalThis.location.search : "").has("nonoise")) {
     ctx.fillStyle = ctx.createPattern(noiseTile(256, pal.noise * 2.2), "repeat");
     ctx.fillRect(0, 0, W, H);
   }

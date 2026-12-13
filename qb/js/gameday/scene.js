@@ -119,11 +119,43 @@ function grassDetail() {
   return t;
 }
 
+// SCRATCH: grain, a grey value a texel.
+function grainTile() {
+  const S = 256;
+  const data = new Uint8Array(S * S * 4);
+  let seed = 1234567;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
+  for (let i = 0; i < S * S; i++) {
+    const v = Math.round(rnd() * 255);
+    data[i * 4] = v;
+    data[i * 4 + 1] = v;
+    data[i * 4 + 2] = v;
+    data[i * 4 + 3] = 255;
+  }
+  const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 8;
+  t.needsUpdate = true;
+  return t;
+}
+
 // detail: a tiling grey texture that textures the surface near the camera.
 function patchVision(material, U, detail = null) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, U);
     if (detail) shader.uniforms.uDetail = { value: detail };
+    if (detail) {
+      // SCRATCH: ?turfx=mode,k,lo,gain,from,to   mode 1: the grain's size follows the size of a pixel on the turf
+      const x = (new URLSearchParams(globalThis.location ? globalThis.location.search : "").get("turfx") || "").split(",").map(Number);
+      const v = (i, d) => (Number.isFinite(x[i]) && x[i] !== 0 ? x[i] : d);
+      shader.uniforms.uTx = { value: new THREE.Vector4(v(0, 0), v(1, 1), v(2, 0.62), v(3, 0.76)) };
+      shader.uniforms.uTy = { value: new THREE.Vector4(v(4, 5), v(5, 34), v(6, 0), v(7, 0)) };
+      shader.uniforms.uGrain = { value: grainTile() };
+    }
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vQbW;")
       .replace(
@@ -145,7 +177,7 @@ function patchVision(material, U, detail = null) {
         uniform vec3 uVisTint;
         uniform vec2 uVisAmt;
         uniform vec4 uPool;
-        ${detail ? "uniform sampler2D uDetail;" : ""}`
+        ${detail ? "uniform sampler2D uDetail; uniform sampler2D uGrain; uniform vec4 uTx; uniform vec4 uTy;" : ""}`
       )
       .replace(
         "#include <map_fragment>",
@@ -153,9 +185,36 @@ function patchVision(material, U, detail = null) {
           ? `#include <map_fragment>
         {
           // Two sizes of the same blades, so the pattern doesn't repeat in step.
-          float near = 1.0 - smoothstep( 5.0, 34.0, distance( cameraPosition, vQbW ) );
-          float d = texture2D( uDetail, vQbW.xy * 1.9 ).r * 0.6 + texture2D( uDetail, vQbW.yx * 0.47 + 0.31 ).r * 0.4;
-          diffuseColor.rgb *= mix( 1.0, 0.62 + d * 0.76, near );
+          if ( uTx.x < 0.5 ) {
+            float near = 1.0 - smoothstep( 5.0, 34.0, distance( cameraPosition, vQbW ) );
+            float d = texture2D( uDetail, vQbW.xy * 1.9 ).r * 0.6 + texture2D( uDetail, vQbW.yx * 0.47 + 0.31 ).r * 0.4;
+            diffuseColor.rgb *= mix( 1.0, 0.62 + d * 0.76, near );
+          } else {
+            // The grain at the size of a pixel on the turf here, whatever the
+            // camera: two sizes a factor of two apart, mixed by how far
+            // between them the pixel's size falls.
+            float foot = sqrt( length( dFdx( vQbW.xy ) ) * length( dFdy( vQbW.xy ) ) );
+            float lod = log2( max( foot * 256.0 / uTx.y, 1e-6 ) );
+            if ( uTx.x > 1.5 && uTx.z > 0.0 ) lod = min( lod, uTx.z );
+            float o = floor( lod );
+            float s = exp2( -o );
+            float f = lod - o;
+            if ( uTx.x < 1.5 ) {
+              float d = mix( texture2D( uDetail, vQbW.xy * s ).r, texture2D( uDetail, vQbW.yx * s * 0.5 + 0.31 ).r, f );
+              float near = 1.0 - smoothstep( uTy.x, uTy.y, distance( cameraPosition, vQbW ) );
+              diffuseColor.rgb *= mix( 1.0, uTx.z + d * uTx.w, near );
+            } else {
+              float g = mix( texture2D( uGrain, vQbW.xy * s ).r, texture2D( uGrain, vQbW.yx * s * 0.5 + 0.31 ).r, f ) - 0.5;
+              g /= sqrt( f * f + ( 1.0 - f ) * ( 1.0 - f ) );
+              diffuseColor.rgb *= 1.0 + uTy.z + g * uTx.w;
+              if ( uTx.x > 2.5 ) {
+                // and the blades as they are
+                float near = 1.0 - smoothstep( 5.0, 34.0, distance( cameraPosition, vQbW ) );
+                float d = texture2D( uDetail, vQbW.xy * 1.9 ).r * 0.6 + texture2D( uDetail, vQbW.yx * 0.47 + 0.31 ).r * 0.4;
+                diffuseColor.rgb *= mix( 1.0, 0.62 + d * 0.76, near );
+              }
+            }
+          }
         }`
           : "#include <map_fragment>"
       )
