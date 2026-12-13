@@ -68,6 +68,13 @@ export function createSnap(setup) {
     hotRoutes: {},
     keptIn: {},
     bustRoutes: {},
+    // His calls at the line (PLAY_CALLS), each with the moment he made it
+    // (`at`, the time since he set): an answer key made under them
+    // (setup.callsMade, oracle.js) makes them at the same moments and plays
+    // the same snap, a bust or a flinch they cause included.
+    // `keyCalls`: the calls the key in `analysis` was made under (keyFits).
+    callsMade: [],
+    keyCalls: [],
     runCred: setup.runCredibility ?? knobs.runCredibility,
   };
   // Offense
@@ -415,9 +422,31 @@ function protectionBlockers(state) {
 // ---------------------------------------------------------------- commands
 
 export function command(state, cmd) {
-  if (state.phase === "presnap") return presnapCommand(state, cmd);
+  if (state.phase === "presnap") {
+    const ok = presnapCommand(state, cmd);
+    if (ok && PLAY_CALLS.has(cmd.type)) state.callsMade.push({ ...cmd, at: state.t });
+    return ok;
+  }
   if (state.phase === "live") return liveCommand(state, cmd);
   return false;
+}
+
+// Calls at the line that change the play, the protection or the snap's dice
+// (a hard count and a dummy call draw from them, and can bust a route or show
+// the defense's hand). A look or a hut doesn't.
+export const PLAY_CALLS = new Set(["kill", "audible", "hotRoute", "protect", "maxProtect", "hardCount", "dummy"]);
+
+// Whether the answer key in `state.analysis` is the key for the snap as he
+// ran it. QB1: made under the same calls at the line (keyCalls, which the
+// game sets when a key under his calls is in, or when his calls change
+// nothing). A game with the protectionCalls option (first person) keys its
+// own calls: there a kill, an audible, a hot route or a bust voids the key,
+// and max protect does unless the key was made with it.
+export function keyFits(state) {
+  const an = state.analysis;
+  if (!an) return false;
+  if (state.setup.protectionCalls) return !state.busted && !state.killed && !state.audibled && !(state.maxProtect && !(an.calls && an.calls.protection === "max")) && !Object.keys(state.hotRoutes).length;
+  return JSON.stringify(state.keyCalls) === JSON.stringify(state.callsMade);
 }
 
 function presnapCommand(state, cmd) {
@@ -469,11 +498,7 @@ function presnapCommand(state, cmd) {
         if (v) {
           const p = state.byId[v.id];
           const old = conceptRoutes(state.killConcept, state.formation)[p.role];
-          if (old) {
-            p.routeKey = old;
-            p.busted = true;
-            state.bustRoutes = { ...state.bustRoutes, [p.id]: old };
-          }
+          if (old) bust(state, p.id, old, "the kill came too late");
         }
       }
       rebuildCall(state);
@@ -597,12 +622,19 @@ function bustRandom(state, why) {
   const v = state.rng.pick(victims);
   if (!v) return;
   const wrong = ["go", "hitch", "slant", "out"].filter((k) => k !== v.routeKey);
-  v.routeKey = state.rng.pick(wrong);
-  v.busted = true;
-  state.bustRoutes = { ...state.bustRoutes, [v.id]: v.routeKey };
-  state.busted = v.id;
+  bust(state, v.id, state.rng.pick(wrong), why);
+}
+
+// A man runs `route` instead of his own: he missed a late call, or heard
+// something that wasn't one. The snap is marked (state.busted) for the card.
+function bust(state, id, route, why) {
+  const p = state.byId[id];
+  p.routeKey = route;
+  p.busted = true;
+  state.bustRoutes = { ...state.bustRoutes, [id]: route };
+  state.busted = id;
   state.bustWhy = why;
-  log(state, "reveal", `${v.label} didn't get it: ${why}.`);
+  log(state, "reveal", `${p.label} didn't get it: ${why}.`);
 }
 
 function hardCount(state) {
@@ -2548,10 +2580,12 @@ function checkSack(state) {
 }
 
 // setup.noPickOnRightRead (off by default; the Daily games turn it on): the
-// answer key's read, pressed inside the standard on-time window, is never
+// answer key's read, pressed on time by the standard allowance, is never
 // intercepted. Picks come from wrong reads and late throws.
 function rightReadOnTime(state) {
   if (!state.setup.noPickOnRightRead) return false;
+  // (The key in force: QB1's only when it was made under his calls.)
+  if (!state.setup.protectionCalls && !keyFits(state)) return false;
   const an = state.analysis;
   const best = an && an.bestId ? an.reads.find((r) => r.id === an.bestId) : null;
   const ti = state.throwInfo;
