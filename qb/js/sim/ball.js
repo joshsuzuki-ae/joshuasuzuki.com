@@ -200,13 +200,19 @@ const ARRIVE_FULL = 20;
 export const arrivalShare = (downfield) => clamp((downfield - ARRIVE_FROM) / (ARRIVE_FULL - ARRIVE_FROM), 0, 1);
 const CREDIT_FROM = 1.2;
 const CREDIT_FULL = 1.8;
-export function closingDistance(d, P, t) {
+export function closingDistance(d, P, t, rec = null) {
   const dx = P.x - d.x;
   const dy = P.y - d.y;
   const dist = Math.hypot(dx, dy);
   const toward = dist > 1e-6 ? ((d.vx || 0) * dx + (d.vy || 0) * dy) / dist : 0;
+  // A man trailing the receiver, coming from behind along his path, closes on
+  // the ball only as the receiver runs on to it: no credit. One across his
+  // path (under it, over it) or in front of him gets it all.
+  let across = 1;
+  const rs = rec ? Math.hypot(rec.vx || 0, rec.vy || 0) : 0;
+  if (rs > 1 && dist > 1e-6) across = 1 - Math.max(0, ((rec.vx || 0) * dx + (rec.vy || 0) * dy) / (rs * dist));
   const w = clamp((dist - CREDIT_FROM) / (CREDIT_FULL - CREDIT_FROM), 0, 1);
-  return Math.max(0, dist - w * Math.max(0, toward) * t);
+  return Math.max(0, dist - w * across * Math.max(0, toward) * t);
 }
 
 // Air yards past which a contested ball is broken up more than picked, and
@@ -283,7 +289,7 @@ export function resolveCatch(state, rng) {
   let de = Infinity;
   for (const d of state.defense) {
     if (d.rush && d.rush.phase !== "dropped") continue;
-    const e = closingDistance(d, P, CATCH_REACH_T * arrivalShare(P.y - state.los));
+    const e = closingDistance(d, P, CATCH_REACH_T * arrivalShare(P.y - state.los), rec);
     if (e < de) {
       de = e;
       near = d;
