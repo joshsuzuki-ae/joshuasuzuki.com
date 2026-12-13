@@ -3671,6 +3671,74 @@ test("a defender shuffling steadily picks up the foot he steps with, and the foo
     }
 });
 
+test("a lineman in his pass set keeps its height whichever way he steps: going back, sliding either way and stepping up he sits at one height with his knees bent, and his feet stay on the turf", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const angle = (a, b, c) => {
+    const [u, v] = [a.map((x, i) => x - b[i]), c.map((x, i) => x - b[i])];
+    return (Math.acos((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (Math.hypot(...u) * Math.hypot(...v))) * 180) / Math.PI;
+  };
+  const middle = (v) => [...v].sort((a, b) => a - b)[v.length >> 1];
+  // The left tackle on a dropback, moved by hand at a lineman's pace: no
+  // play is run. His upper body is the pose's and his legs a recorded
+  // take, chosen by the way he moves. Going back that is the low pedal,
+  // which sits him as a pass set sits. The sideways shuffle and the
+  // forward stride were recorded nearly upright, and he stood up into
+  // them: his head six inches higher every time he slid, the top of his
+  // helmet that far over the quarterback's eyes (on 72 dropbacks, four
+  // inches or more over them on 51% of looks from the gun). `sets`: with
+  // the pose saying he is in his set, or (false) not saying it, as a run
+  // block doesn't.
+  const moved = (vx, vy, sets = true, off = 1.5) => {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, concept: "verts", kill: "stick", auto: true });
+    m.engine.command(state, { type: "snap" });
+    m.engine.step(state);
+    const p = state.byId.o_LT;
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    p.facing = Math.PI / 2;
+    // (His rusher stays `off` yards in front of him, so that he faces
+    // up the field whichever way he steps, as a lineman mirroring a
+    // rusher does: a yard and a half, his hands on him, or four.)
+    const man = state.defense.find((d) => d.rush);
+    p.block = { ...(p.block || {}), rusherId: man.id };
+    const rows = [];
+    for (let i = 0; i < 100; i++) {
+      const k = clampTo(i / 12, 0, 1);
+      [p.vx, p.vy] = [vx * k, vy * k];
+      p.x += p.vx / 60;
+      p.y += p.vy / 60;
+      [man.x, man.y, man.vx, man.vy] = [p.x, p.y + off, p.vx, p.vy];
+      const ctx = { state, snap: i === 0 };
+      const pose = motion.pose(p, ctx, i / 60);
+      assert.ok(pose.kind === "block" && pose.sets, `moved ${vx}, ${vy}: the pose has him ${pose.kind}${pose.sets ? ", in his set" : ""}`);
+      const J = captured.joints({ p, pose: sets ? pose : { ...pose, sets: false }, x: p.x, y: p.y }, ctx, i / 60, 1);
+      if (i >= 40) rows.push({ made: captured.made(p.id), head: J.head[2] / J.k, hips: J.pelvis[2] / J.k, knee: Math.min(...J.legs.map((L) => angle(L.hip, L.knee, L.ankle))), low: Math.min(...J.legs.map((L) => L.ankle[2])) / J.k });
+    }
+    return { made: rows[rows.length - 1].made, head: middle(rows.map((r) => r.head)), hips: middle(rows.map((r) => r.hips)), knee: middle(rows.map((r) => r.knee)), low: Math.min(...rows.map((r) => r.low)), bobs: Math.max(...rows.map((r) => r.head)) - Math.min(...rows.map((r) => r.head)) };
+  };
+  const back = moved(0, -2.2);
+  assert.ok(back.made.endsWith("backLow") && back.hips < 0.9 && back.knee < 115, `going back he is made of ${back.made}, his hips ${back.hips.toFixed(2)} of his size up and his knees at ${back.knee.toFixed(0)} degrees`);
+  for (const [name, vx, vy, take, off] of [["sliding to his left", -2.2, 0, "side", 1.5], ["sliding to his right", 2.2, 0, "side", 1.5], ["stepping up to a man four yards off", 0, 1.8, "fwd", 4]]) {
+    const he = moved(vx, vy, true, off);
+    assert.ok(he.made.includes(take), `${name} he is made of ${he.made}`);
+    // His head within two inches of where it is going back, his hips
+    // down and his knees bent.
+    assert.ok(Math.abs(he.head - back.head) < 0.055, `${name} his head is ${he.head.toFixed(2)} of his size up, and ${back.head.toFixed(2)} going back`);
+    assert.ok(he.hips < 0.9 && he.knee < 125, `${name} his hips are ${he.hips.toFixed(2)} of his size up and his knees at ${he.knee.toFixed(0)} degrees`);
+    // He steps, on the turf: bent, his feet are where the take had them.
+    assert.ok(he.low > 0.02 && he.bobs < 0.08, `${name} his lower ankle gets to ${he.low.toFixed(3)} of his size up, and his head goes up and down ${he.bobs.toFixed(2)}`);
+    // (Without the set, the same legs are as tall as they were: a run
+    // block is left as it was.)
+    const tall = moved(vx, vy, false, off);
+    assert.ok(tall.head - he.head > 0.1, `${name} without his set his head is ${tall.head.toFixed(2)} of his size up, and ${he.head.toFixed(2)} in it`);
+  }
+  // Stepping into a man he has his hands on he is on the pushing take,
+  // which is drawn low already: that is left as it was.
+  const [drives, drove] = [moved(0, 1.8), moved(0, 1.8, false)];
+  assert.ok(drives.made.includes("fwd") && Math.abs(drives.head - drove.head) < 0.01 && drives.head < back.head + 0.02, `stepping into a man he has, his head is ${drives.head.toFixed(2)} of his size up, ${drove.head.toFixed(2)} without his set, and ${back.head.toFixed(2)} going back`);
+});
+
 test("the throw: the ball stays in his hand while the arm comes through, and the arm never jumps", async () => {
   const m = await load();
   const { releaseLag, drawnFlight, RELEASE } = m.motion;

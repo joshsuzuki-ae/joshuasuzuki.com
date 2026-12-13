@@ -492,6 +492,9 @@ for (const b of [L_HIP, R_HIP]) for (let i = 1; i <= 3; i++) LEG_POINT[b + i] = 
 // How far above the height he stands at in the pocket recorded legs may
 // carry a quarterback (yards).
 const TALLER = 0.02;
+// How high a lineman's hips are in his pass set, of his size, on whatever
+// legs he is drawn (the low pedal's are 0.85).
+const SET_HIPS = 0.86;
 // How long a change of what a man is made of takes to ease in (seconds).
 const BLEND = 0.2;
 // The recorded throw about its mark: how long before it the arm is cocked,
@@ -1067,6 +1070,8 @@ export function createCaptured(lib) {
         r.gait = g;
         key += `:${g}`;
         let L;
+        // (How much of his legs is the pushing take's: a man driving another.)
+        let driven = 0;
         if (g !== "fwd") L = step(r, g, moved, scale, jump, B);
         else {
           const fast = smooth(3.4, 6.6, r.sp);
@@ -1077,6 +1082,7 @@ export function createCaptured(lib) {
           // of a man pushing; free of him, or running, on a runner's.
           r.drive += ((close && pose.engaged ? 1 : 0) - r.drive) * (jump ? 1 : 1 - Math.exp(-dt * 8));
           const drive = r.drive * (1 - smooth(1.8, 3.2, r.sp));
+          driven = drive;
           if (!jump) r.ph += moved / scale / (drive > 0.5 ? gait(clips.push, r.sp).stride : stride);
           L = sample("jog", r.ph * clips.jog.seconds, B);
           if (fast > 0) mix(L, sample("run", r.ph * clips.run.seconds, C), fast);
@@ -1096,6 +1102,19 @@ export function createCaptured(lib) {
           // knees bend instead.
           const over = L[PELVIS * 3 + 2] - POCKET_HIPS - TALLER;
           if (over > 0) crouch(L, over);
+        }
+        // A lineman in his pass set keeps its height whichever way he
+        // steps. Going back he is on the low pedal, which sits him as a
+        // set does. The sideways shuffle and the forward stride were
+        // recorded nearly upright (hips 1.04 of his size), and he stood
+        // up into them: six inches taller every time he slid, the top of
+        // his helmet that far over the quarterback's eyes. His knees
+        // bend instead. (Not on the pushing take, stepping into a man he
+        // has his hands on: that one is drawn lower than its hips say,
+        // and bent to the set's height he came up an inch or two.)
+        if (pose.sets && driven < 1) {
+          const over = L[PELVIS * 3 + 2] - SET_HIPS;
+          if (over > 0) mix(L, crouch(D.set(L) || D, over), 1 - driven);
         }
         mix(P, L, w);
       }

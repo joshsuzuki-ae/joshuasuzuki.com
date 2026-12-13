@@ -2836,6 +2836,9 @@ function target(p, ctx, r, now) {
       // Pass set: wide base, hips down, hands inside on the man he has. A
       // run block comes forward instead of sitting back.
       o.kind = "block";
+      // (sets: sitting back in his set, not driving a man on a run.
+      // captured.js keeps him at its height whatever legs he is on.)
+      o.sets = !drives;
       o.pelvisF = drives ? 0.02 : -0.1;
       o.pelvisZ = Math.min(o.pelvisZ, 0.85);
       o.pitch = drives ? 0.46 : 0.34;
@@ -3328,6 +3331,7 @@ export function createMotion() {
       c.beat = T.beat;
       c.low = T.low;
       c.walks = T.walks;
+      c.sets = T.sets;
       // (reach: his hand up for the ball, eased as his limbs are.)
       c.reach = (c.reach || 0) + ((T.reach || 0) - (c.reach || 0)) * slow;
       if (c.reach < 0.005) c.reach = 0;
