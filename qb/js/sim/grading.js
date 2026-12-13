@@ -5,7 +5,7 @@ import { ROUTES } from "./routes.js";
 import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
 import { keyHasAnswer } from "./key-answer.js";
-import { beatVerdict, keepsWorthAt, laterMoment, readWorth, creditedRead, soundBeat, windowStart, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
+import { beatVerdict, keepsWorthAt, laterMoment, readWorth, creditedRead, soundBeat, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 
 export { readWorth };
 
@@ -785,14 +785,16 @@ function sackGrade(state, checks, ctx) {
   return out(0, "Not his: the ball was coming out on time.");
 }
 
-// The key's answer, released inside its on-time window: the window that
-// protects it from picks (engine.js rightReadOnTime). Returns the key's read.
+// The key's answer, released on time: from LEAD before its moment to the end
+// of the book's rhythm window after it (state.knobs: McCarthy's is shorter,
+// and the card's verdict on the release reads the same one). Returns the
+// key's read.
 function onTimeAnswer(state, an, ti) {
   if (!an || !an.bestId || !ti || ti.throwaway || ti.targetId !== an.bestId) return null;
   const rd = an.reads.find((x) => x.id === an.bestId);
   if (!rd) return null;
   const d = (ti.commandT ?? ti.t) - rd.idealT;
-  return d >= -0.4 && d <= (state.setup.knobs || state.knobs).rhythmWidth ? rd : null;
+  return d >= -LEAD && d <= state.knobs.rhythmWidth ? rd : null;
 }
 
 // What a throw's error owes to the player: he could have called protection,

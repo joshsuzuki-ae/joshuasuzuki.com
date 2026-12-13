@@ -4490,6 +4490,51 @@ test("a pick the rule turns into a hand on the ball where the answer keeps its w
   assert.ok(n >= 2, `${n} snaps`);
 });
 
+test("\"on time\" on the card is the book's window: in McCarthy's, 0.2 s past the answer's moment is a hair late, not \"Right read, on time\"", async () => {
+  const m = await load();
+  const stopped = (s) => {
+    s.result = { kind: "incomplete", why: "dropped", by: null, yards: 0, t: s.result.t, timeToThrow: s.result.timeToThrow };
+    return m.grading.gradeSnap(s);
+  };
+  const at = (game, sc, off) => {
+    const answer = sc.analysis.reads[0];
+    const s = playWithKey(m, game, sc, sc.analysis, () => ({ id: answer.id, t: answer.idealT + off }));
+    return s.throwInfo && s.throwInfo.targetId === answer.id ? s : null;
+  };
+  let [mc, other] = [0, 0];
+  for (const [book, width] of [["mccarthy", 0.15], ["reid", 0.25]]) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-14", playbook: book });
+    for (const sc of game.scenarios) {
+      if (!sc.analysis || !sc.analysis.reads.length || sc.analysis.inMotion) continue;
+      const [on, hair] = [at(game, sc, 0.05), at(game, sc, 0.2)];
+      if (!on || !hair) continue;
+      assert.ok(Math.abs(on.knobs.rhythmWidth - width) < 1e-9, `${book}'s window`);
+      const g = stopped(on);
+      if (g.checks.verdict === "on") assert.deepEqual([g.notes[0], !!g.gradedAsRead], ["Right read, on time. Dropped. Graded as the read.", true], `${book} ${sc.concept}`);
+      const h = stopped(hair);
+      const pressed = (hair.throwInfo.commandT ?? hair.throwInfo.t) - sc.analysis.reads[0].idealT;
+      if (pressed <= width) continue;
+      if (book === "mccarthy") {
+        mc++;
+        assert.ok(!/on time/.test(h.notes[0]) && !h.gradedAsRead, `${sc.concept}: ${h.notes[0]}`);
+        assert.ok(!/^Right read\.$/.test(h.release), `${sc.concept}: ${h.release}`);
+      }
+    }
+    if (book === "reid") {
+      for (const sc of game.scenarios) {
+        if (!sc.analysis || !sc.analysis.reads.length || sc.analysis.inMotion) continue;
+        const s = at(game, sc, 0.2);
+        if (!s || (s.throwInfo.commandT ?? s.throwInfo.t) - sc.analysis.reads[0].idealT > 0.25) continue;
+        const g = stopped(s);
+        if (g.checks.verdict !== "on") continue;
+        other++;
+        assert.equal(g.notes[0], "Right read, on time. Dropped. Graded as the read.", sc.concept);
+      }
+    }
+  }
+  assert.ok(mc >= 2 && other >= 2, `${mc} in McCarthy's book, ${other} in Reid's`);
+});
+
 test("Shanahan's Better answer is a note and nothing else: it shows only when the dagger is the answer, and no credit sits beside it, with the answer key or without", async () => {
   const m = await load();
   let found = null;
