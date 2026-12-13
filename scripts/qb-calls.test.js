@@ -77,9 +77,38 @@ test("calls at the line: a hot route to the route he runs, or max protect called
   const at = (cmds) => cmds.map((c) => ({ ...c, at: 0 }));
   assert.equal(callsChangePlay(setup, at([{ type: "hotRoute", id: man.id, route: man.routeKey }])), false);
   assert.equal(callsChangePlay(setup, at([{ type: "maxProtect" }, { type: "maxProtect" }])), false);
-  for (const calls of [[{ type: "kill" }], [{ type: "audible", concept: s.audibles[0] }], [{ type: "hotRoute", id: man.id, route: man.routeKey === "go" ? "slant" : "go" }], [{ type: "protect", id: back.id }], [{ type: "maxProtect" }], [{ type: "hardCount" }], [{ type: "dummy" }]]) {
+  for (const calls of [[{ type: "kill" }], [{ type: "audible", concept: s.audibles[0] }], [{ type: "hotRoute", id: man.id, route: man.routeKey === "go" ? "slant" : "go" }], [{ type: "protect", id: back.id }], [{ type: "maxProtect" }]]) {
     assert.equal(callsChangePlay(setup, at(calls)), true, calls[0].type);
   }
+  // A hard count or a dummy call takes play clock, and the defense's tells run on it: it changes the snap.
+  for (const type of ["hardCount", "dummy"]) assert.equal(callsChangePlay(setup, at([{ type }])), !createSnap(setup).silent, type);
+});
+
+test("calls at the line draw from dice of their own: a dummy call nobody bites on plays as the same play clock taken by hand would", () => {
+  let checked = 0;
+  for (const { setup, dateKey, book } of firstSnaps()) {
+    // His snap with a dummy call at 15 on the clock, and the same snap with a second taken off the clock there by hand.
+    const [called, plain] = [createSnap({ ...setup, playClock: 20 }), createSnap({ ...setup, playClock: 20 })];
+    for (const s of [called, plain]) {
+      command(s, { type: "set" });
+      while (s.phase === "presnap" && s.playClock > 15) step(s);
+    }
+    command(called, { type: "dummy" });
+    plain.playClock -= 1;
+    if (called.revealUntil !== undefined || called.busted) continue;
+    for (const s of [called, plain]) {
+      while (s.phase === "presnap" && s.playClock > 12) step(s);
+      for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
+        command(s, { type: "hut" });
+        for (let i = 0; i < HUT_STEPS && s.phase === "presnap"; i++) step(s);
+      }
+      for (let i = 0; i < 120; i++) step(s);
+    }
+    const at = (s) => JSON.stringify([s.phase, s.concept, s.result && s.result.kind, [...s.offense, ...s.defense].map((p) => [p.id, p.routeKey || null, +p.x.toFixed(6), +p.y.toFixed(6)])]);
+    assert.equal(at(called), at(plain), `${dateKey} ${book}: a dummy call nobody bit on`);
+    if (++checked >= 30) break;
+  }
+  assert.ok(checked >= 30, `${checked} checked`);
 });
 
 // Ticks the flow until `until()` or `frames` run out, letting the inline oracle work.
@@ -133,16 +162,19 @@ test("calls at the line: a hot route to the route he already runs keeps the snap
   assert.ok(!h.flow.keyPending() && s.analysis === own && keyFits(s));
 });
 
-test("a key under his calls has an answer only if it passes the Daily's own tests; the snap's own key keeps the answer it was drawn with", () => {
+test("every key in force is held to the Daily's own tests: the snap's own in full, a key made under his calls at the line without being beaten", () => {
   const { setup } = firstSnaps()[0];
   const s = createSnap(setup);
   const id = s.offense.find((p) => p.readNum).id;
   const key = (value, comp, beaten = false) => ({ bestId: id, beaten, reads: [{ id, value, comp, air: 6 }] });
   for (const [an, under, has] of [
-    [key(0.1, 0.9), false, true],
+    [key(0.1, 0.9), false, false],
     [key(0.1, 0.9), true, false],
     [key(0.6, 0.4), true, false],
-    [key(0.6, 0.9, true), true, false],
+    // (Beaten: a key made at the line still has its answer; the snap's own doesn't.)
+    [key(0.6, 0.9, true), true, true],
+    [key(0.6, 0.9, true), false, false],
+    [key(0.6, 0.4), false, false],
     [{ bestId: null, reads: [{ id, value: 0.6, comp: 0.9, air: 6 }] }, true, false],
     [{ bestId: null, reads: [] }, true, false],
     [key(0.6, 0.9), true, true],
