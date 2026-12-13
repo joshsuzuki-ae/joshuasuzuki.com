@@ -433,6 +433,34 @@ function playGrade(state, checks, ctx) {
 // not the catch: caught anyway, the grade stands and the note says he got
 // away with it.
 const ROLE_WORDS = { MIKE: "the Mike", WILL: "the Will", SAM: "the Sam", NB: "the nickel", DIME: "the dime", LCB: "the corner", RCB: "the corner", FS: "the safety", SS: "the safety" };
+// Why one throw is the better of two, in the key's own numbers: the ones the
+// card's "Every throw" table shows for each man at his moment (how often it
+// is caught, how often it is a success), rounded as the table rounds them,
+// so the line and the table can't disagree. The column with the wider gap is
+// the telling one; null when neither favors the better throw.
+function telling(better, worse) {
+  let best = null;
+  for (const [word, of] of [["caught", (x) => x.comp], ["a success", (x) => x.succ ?? x.conv]]) {
+    const [a, b] = [of(better), of(worse)];
+    if (typeof a !== "number" || typeof b !== "number") continue;
+    const gap = Math.round(a * 100) - Math.round(b * 100);
+    if (gap > 0 && (!best || gap > best.gap)) best = { word, a, b, gap };
+  }
+  return best;
+}
+const routeWord = (state, rd) => {
+  const name = (ROUTES[rd.route] ? ROUTES[rd.route].name : state.byId[rd.id].route ? state.byId[rd.id].route.name : "route").toLowerCase();
+  return name === "corner" ? "corner route" : name;
+};
+// A clearly worse read, with what made it so: a caught ball marked down is
+// told how that throw fares, not only who the answer was.
+function betterRead(state, answer, rd) {
+  const who = state.byId[answer.id].label;
+  if (rd.int >= SOUND_INT) return `${who} was the better read: the ${routeWord(state, rd)} is picked ${pct(rd.int)} of the time.`;
+  const t = telling(answer, rd);
+  return t ? `${who} was the better read: ${t.word} ${pct(t.a)} of the time, against ${pct(t.b)} for the ${routeWord(state, rd)}.` : `${who} was the better read.`;
+}
+
 function unsoundBeat(state, rd, way, isAnswer) {
   const o = way === "late" ? laterBeat(rd) : rd.other;
   const caught = state.result.kind === "complete";
@@ -443,7 +471,12 @@ function unsoundBeat(state, rd, way, isAnswer) {
   const snap = state.throwInfo && state.throwInfo.readSnapshot ? state.throwInfo.readSnapshot.find((x) => x.id === rd.id) : null;
   const d = snap && snap.contest ? state.defense.find((x) => x.id === snap.contest) : null;
   const who = d ? ROLE_WORDS[d.role] || "the defender" : "the coverage";
-  if (caught) return [g, way === "early" ? `${head}: he hadn't cleared ${who} yet. He got away with it; wait the hitch.` : `${head}: by then ${who} was closing on him. He got away with it; throw it on the beat.`];
+  if (caught) {
+    // Caught and still marked down: how a throw on that beat fares beside the read's own moment, where the key has it.
+    const t = telling(rd, o);
+    const fares = t ? ` A throw there is ${t.word} ${pct(t.b)} of the time, against ${pct(t.a)} on his beat.` : "";
+    return [g, way === "early" ? `${head}: he hadn't cleared ${who} yet.${fares} He got away with it; wait the hitch.` : `${head}: by then ${who} was closing on him.${fares} He got away with it; throw it on the beat.`];
+  }
   return [g, way === "early" ? `${head}: he hadn't cleared ${who}. Wait the hitch.` : `${head}: by then ${who} had got to him. Throw it on the beat.`];
 }
 // At a sound other beat the read is worth what it is on its own.
@@ -503,7 +536,7 @@ function throwGrade(state, checks, ctx, out, lift) {
   else if (isAnswer) [g, why] = [top.value, `${beatWords(v)}${top.why}`];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
-  else if (rd.grade === "C") [g, why] = [-0.5, `${state.byId[answer.id].label} was the better read.`];
+  else if (rd.grade === "C") [g, why] = [-0.5, betterRead(state, answer, rd)];
   else {
     const own = thrownWorth(state, rd);
     [g, why] = own.value > top.value ? [top.value, `${beatWords(v)}A sound read, worth no more than the answer's ${signed(top.value)}.`] : [own.value, `${beatWords(v)}A sound read. ${own.why}`];

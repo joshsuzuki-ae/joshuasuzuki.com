@@ -3675,6 +3675,79 @@ test("play grades: the late side. A read with no later beat keeps its worth for 
   }
 });
 
+test("play grades: a throw marked down says how it fares. Beside \"Z was the better read\", and beside an early or late beat when the ball was caught, the card gives the key's own numbers, the ones Every throw shows", async () => {
+  const m = await load();
+  const snaps = laddered(m, 2);
+  assert.ok(snaps.length >= 1);
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  let tables = 0;
+  for (const { game, sc, an } of snaps) {
+    const [a, b] = an.reads;
+    const where = `${sc.concept} vs ${sc.coverage}`;
+    const w = m.knobs.KNOBS.rhythmWidth;
+    const play = (analysis, id, t, result) => {
+      const s = pressRead(m, game, sc, analysis, id, t);
+      if (result) s.result = { ...result, t: s.result.t };
+      return { s, g: m.grading.gradeSnap(s) };
+    };
+    const A = play(an, a.id, a.idealT).s.byId[a.id].label;
+    const routes = await sim("routes.js");
+    const route = routes.ROUTES[b.route].name.toLowerCase() === "corner" ? "corner route" : routes.ROUTES[b.route].name.toLowerCase();
+    // The second read made clearly worse, with the numbers the key carries for it.
+    const worse = (over) => {
+      const base = keyWith(an, null);
+      return { ...base, reads: [{ ...base.reads[0], comp: 0.875, succ: 0.75, conv: 0.75 }, { ...b, grade: "C", int: 0, other: undefined, later: undefined, ...over }, ...base.reads.slice(2)] };
+    };
+    const caught = { kind: "complete", yards: 38 };
+    const dropped = { kind: "incomplete", why: "dropped", yards: 0 };
+
+    // Caught less often than the answer: said with both numbers, whether or not this one was caught. No grade moves.
+    for (const result of [caught, dropped]) {
+      const { g } = play(worse({ comp: 0.25, succ: 0.25 }), b.id, b.idealT, result);
+      assert.equal(g.play, -0.5, where);
+      assert.equal(g.why, `${A} was the better read: caught 88% of the time, against 25% for the ${route}.`, where);
+      // The same numbers the card's Every throw table prints for the two men.
+      // (The table is left off a snap with motion; where it shows, it agrees.)
+      if (g.everyThrow) {
+        const rows = Object.fromEntries(g.everyThrow.map((r) => [r.id, r]));
+        assert.deepEqual([pct(rows[a.id].comp), pct(rows[b.id].comp)], ["88%", "25%"]);
+        tables++;
+      }
+    }
+    // Caught as often but a success less often (a checkdown): the success column is the telling one.
+    assert.equal(play(worse({ comp: 1, succ: 0.125 }), b.id, b.idealT, caught).g.why, `${A} was the better read: a success 75% of the time, against 13% for the ${route}.`);
+    // The wider gap is the one said.
+    assert.equal(play(worse({ comp: 0.75, succ: 0.25 }), b.id, b.idealT, caught).g.why, `${A} was the better read: a success 75% of the time, against 25% for the ${route}.`);
+    // Clearly worse by its picks: the picks are the reason.
+    assert.equal(play(worse({ comp: 0.5, succ: 0.5, int: 0.375 }), b.id, b.idealT, caught).g.why, `${A} was the better read: the ${route} is picked 38% of the time.`);
+    // Neither number favors the answer (worse by its yards alone): the line stays as it was, with no number that would mislead.
+    assert.equal(play(worse({ comp: 1, succ: 0.875 }), b.id, b.idealT, caught).g.why, `${A} was the better read.`);
+    // Late on top of it, the reason still carries the numbers.
+    assert.match(play(worse({ comp: 0.25, succ: 0.25 }), b.id, b.idealT + w + 0.5, caught).g.why, new RegExp(`^Late\\. ${A} was the better read: caught 88% of the time, against 25% for the ${route}\\.$`));
+
+    // An unsound beat, early or late, and the ball caught: how a throw there fares beside his own beat.
+    const beat = (gap, over) => {
+      const base = keyWith(an, gap, 0.1);
+      return { ...base, reads: [{ ...base.reads[0], comp: 0.875, succ: 0.75, other: { ...base.reads[0].other, ...over } }, ...base.reads.slice(1)] };
+    };
+    const late = play(beat(0.42, { comp: 0.125, succ: 0.125 }), a.id, a.idealT + 0.42, caught).g;
+    assert.equal(late.play, -0.5);
+    assert.match(late.why, /^Late: by then [A-Za-z ]+ was closing on him\. A throw there is caught 13% of the time, against 88% on his beat\. He got away with it; throw it on the beat\.$/, late.why);
+    const early = play(beat(-0.42, { comp: 0.5, succ: 0.125 }), a.id, a.idealT - 0.42, caught).g;
+    assert.equal(early.play, -0.5);
+    assert.match(early.why, /^Early: he hadn't cleared [A-Za-z ]+ yet\. A throw there is a success 13% of the time, against 75% on his beat\. He got away with it; wait the hitch\.$/, early.why);
+    // Not caught, the line is the one it was: the minus needs no explaining.
+    assert.match(play(beat(0.42, { comp: 0.125, succ: 0.125 }), a.id, a.idealT + 0.42, { kind: "incomplete", why: "broken up", yards: 0 }).g.why, /^Late: by then [A-Za-z ]+ had got to him\. Throw it on the beat\.$/);
+    // The moment the key studies past the window for the grade only carries its numbers the same way.
+    const gone = withLater({ ...keyWith(an, null), reads: [{ ...keyWith(an, null).reads[0], comp: 0.875, succ: 0.75 }, ...an.reads.slice(1)] }, 0, 0.1);
+    gone.reads[0].later = { ...gone.reads[0].later, comp: 0.25, succ: 0.25 };
+    assert.match(play(gone, a.id, a.idealT + w + 0.1, caught).g.why, /^Late: by then [A-Za-z ]+ was closing on him\. A throw there is caught 25% of the time, against 88% on his beat\. He got away with it; throw it on the beat\.$/);
+    // Where the key has no number for the beat, nothing is added.
+    assert.match(play(keyWith(an, 0.42, 0.1), a.id, a.idealT + 0.42, caught).g.why, /was closing on him\. He got away with it; throw it on the beat\.$/);
+  }
+  assert.ok(tables >= 1, "the line was checked against a card's Every throw table");
+});
+
 test("play grades: one verdict on timing a card. The rhythm line shows only when the read's own beat note has nothing to say", async () => {
   const m = await load();
   const beatSaid = /^(Early|Late|A beat early|A hitch late|Between the beats|Thrown before)/;
