@@ -3478,9 +3478,11 @@ test("play grades: the ladder in press time. Before anything the key studied a t
         const g = m.grading.gradeSnap(s);
         assert.ok(g.play <= -1 && /A danger play\.$/.test(g.why) && before.test(g.why), `${where}: ${result.why || "picked"} ahead of an unsound beat: ${g.play} ${g.why}`);
       }
-      // Dropped or simply missed, it is the beat's own minus.
+      // Dropped or simply missed, it is the beat's own minus, and the drop's note doesn't absolve the throw.
       s.result = { kind: "incomplete", why: "dropped", yards: 0, t: at };
-      assert.equal(m.grading.gradeSnap(s).play, -0.5);
+      const drop = m.grading.gradeSnap(s);
+      assert.equal(drop.play, -0.5);
+      assert.equal(drop.notes[0], "Dropped. Catchable ball.", `${where}: early, marked down, and dropped`);
     }
     for (const t of [a.idealT - 0.8, a.idealT - 0.6, a.idealT - 0.44, a.idealT - 0.42]) {
       const g = grade(unsound, t);
@@ -3711,6 +3713,19 @@ test("play grades: the late side. A read with no later beat keeps its worth for 
     assert.equal(grade(withLater(keyWithSound(an, null), 1, 0.9), b.idealT + w + 0.1, b.id).play, grade(keyWithSound(an, null), b.idealT + w + 0.1, b.id).play);
     const capped = { ...soundGone, reads: [{ ...soundGone.reads[0], air: 3, window: 3 }, ...soundGone.reads.slice(1)] };
     assert.equal(grade(capped, b.idealT + w + 0.1, b.id).play, 0, "a sound read capped at an answer worth 0 is worth 0: today's rule");
+    // A drop is "nothing more you could do" only on a throw the card hasn't marked down: the answer late and gone is
+    // marked down, a sound read on its beat is not.
+    const dropOf = (analysis, t, id) => {
+      const s = pressRead(m, game, sc, analysis, id, t);
+      s.result = { kind: "incomplete", why: "dropped", yards: 0, t: s.result.t };
+      return m.grading.gradeSnap(s);
+    };
+    const lateDrop = dropOf(withLater(keyWith(an, null), 0, 0.1), a.idealT + w + 0.1, a.id);
+    assert.ok(lateDrop.play < 0 && /^Late: by then /.test(lateDrop.why), `${where}: ${lateDrop.play} ${lateDrop.why}`);
+    assert.equal(lateDrop.notes[0], "Dropped. Catchable ball.", `${where}: late, marked down, and dropped`);
+    const soundDrop = dropOf(keyWithSound(an, null), b.idealT, b.id);
+    assert.ok(soundDrop.play >= 0, `${where}: ${soundDrop.play} ${soundDrop.why}`);
+    assert.equal(soundDrop.notes[0], "Dropped. Catchable ball; nothing more you could do.", `${where}: a sound read on its beat, dropped`);
   }
 });
 
@@ -3744,6 +3759,8 @@ test("play grades: a throw marked down says how it fares. Beside \"Z was the bet
     for (const result of [caught, dropped]) {
       const { g } = play(worse({ comp: 0.25, succ: 0.25 }), b.id, b.idealT, result);
       assert.equal(g.play, -0.5, where);
+      // A drop on a throw the card marks down is stated, not excused.
+      if (result === dropped) assert.equal(g.notes[0], "Dropped. Catchable ball.", where);
       assert.equal(g.why, `${A} was the better read: caught 88% of the time, against 25% for the ${route}.`, where);
       // The same numbers the card's Every throw table prints for the two men.
       // (The table is left off a snap with motion; where it shows, it agrees.)

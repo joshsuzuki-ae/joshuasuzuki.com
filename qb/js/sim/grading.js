@@ -264,8 +264,11 @@ export function gradeSnap(state) {
   else if (onTime) {
     notes.unshift(`Right read, on time. ${READ_RESULT[r.why] || "Incomplete"}. Graded as the read.`);
     gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };
-  } else notes.unshift(incNote(r, state));
-  return done(null, { kind: "throw", onTime, optionRead, offSchedule });
+  }
+  const g = done(null, { kind: "throw", onTime, optionRead, offSchedule });
+  // (Once the grade is known: a throw the card marks down isn't absolved by what the receiver did with it.)
+  if (!onTime) notes.unshift(incNote(r, state, g.play < 0));
+  return g;
 }
 
 // A keyed read's worth is earned in its window (LEAD before the key's moment
@@ -1132,14 +1135,14 @@ const feetAreHis = (state) => !!state.setup.scramble;
 
 // What happened to the ball, as a fact, with advice only where he has the
 // control to follow it.
-function incNote(r, state) {
+function incNote(r, state, markedDown = false) {
   // The right read on time, with a defender's hand on it (noPickOnRightRead).
   if (r.savedPick) return "Right read, on time: the defender got a hand on it. Nothing to change; that one's his.";
   switch (r.why) {
     case "broken up":
       return "Broken up. The ball went to the defender's leverage.";
     case "dropped":
-      return "Dropped. Catchable ball; nothing more you could do.";
+      return markedDown ? "Dropped. Catchable ball." : "Dropped. Catchable ball; nothing more you could do.";
     case "off target":
       return "Off target: it came down a yard off him and he couldn't bring it in.";
     case "contested":
