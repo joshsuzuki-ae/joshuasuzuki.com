@@ -809,6 +809,9 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/sim\/audible-codes\.js"/);
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/app\/sound-wiring\.js"/);
   assert.match(src["main.js"], /snapOptions = \{ \.\.\.SNAP_OPTIONS, playerEyes: scheme\(\) === "mouse" \}/);
+  // The rhythm bar's bands are the snap's own window (the book's), which is what the card calls on time.
+  assert.match(src["main.js"], /const w = s\.knobs\.rhythmWidth;/);
+  assert.ok(!/KNOBS\.rhythmWidth/.test(src["main.js"]), "not the base window");
   assert.match(src["options.js"], /SNAP_OPTIONS = Object\.freeze\(\{ protectionCalls: true, scramble: true, fullCall: true \}\)/);
   // The game flow and the cards are the main game's.
   assert.match(src["main.js"], /createSnapFlow\(/);
