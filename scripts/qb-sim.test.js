@@ -4490,6 +4490,62 @@ test("a pick the rule turns into a hand on the ball where the answer keeps its w
   assert.ok(n >= 2, `${n} snaps`);
 });
 
+test("where the film room calls the man thrown to open and a defender stopped the ball, the note says who and that he got there while it was in the air; the film room's word and the grade don't move", async () => {
+  const m = await load();
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
+  const WHO = "(the (corner|safety|nickel|dime|Mike|Will|Sam)|a defender)";
+  let n = 0;
+  for (const sc of game.scenarios) {
+    const an = sc.analysis;
+    if (!an || !an.reads.length || an.inMotion) continue;
+    const answer = an.reads[0];
+    // The key caught all eight (open whatever the picture says), and the same key at five of eight (even).
+    const rated = (comp) => ({ ...an, reads: an.reads.map((r, i) => (i === 0 ? { ...r, comp } : r)) });
+    const thrown = (key, result) => {
+      const s = playWithKey(m, game, sc, key, () => ({ id: answer.id, t: answer.idealT }));
+      if (!s.throwInfo || s.throwInfo.targetId !== answer.id || !s.catchInfo || !s.catchInfo.P) return null;
+      // (The same throw, however the dice ended it.)
+      if (result) s.result = { kind: "incomplete", yards: 0, t: s.result.t, timeToThrow: s.result.timeToThrow, ...result };
+      return { s, g: m.grading.gradeSnap(s) };
+    };
+    const base = thrown(rated(1), null);
+    if (!base) continue;
+    const word = (g) => g.film.find((f) => f.thrown).word;
+    assert.equal(word(base.g), "open", sc.concept);
+    n++;
+    const lb = base.s.defense.find((d) => d.role === "MIKE") || base.s.defense[0];
+    for (const [result, said] of [
+      [{ why: "contested", by: null }, new RegExp(`^Right read, on time\\. Contested: ${WHO} closed on it in the air\\. Graded as the read\\.$`)],
+      [{ why: "broken up", by: null }, new RegExp(`^Right read, on time\\. Broken up: ${WHO} closed on it in the air\\. Graded as the read\\.$`)],
+      [{ why: "broken up", by: null, savedPick: true }, new RegExp(`^Right read, on time\\. Broken up: ${WHO} closed on it in the air\\. Graded as the read\\.$`)],
+      [{ why: "tipped", by: lb.id }, new RegExp(`^Right read, on time\\. Tipped: ${WHO} got a hand on it in the air\\. Graded as the read\\.$`)],
+      [{ why: "dropped", by: null }, /^Right read, on time\. Dropped\. Graded as the read\.$/],
+      [{ why: "batted at the line", by: null }, /^Right read, on time\. Batted at the line\. Graded as the read\.$/],
+    ]) {
+      const open = thrown(rated(1), result);
+      assert.match(open.g.notes[0], said, `${sc.concept} ${result.why}`);
+      assert.deepEqual([open.g.play, open.g.why, word(open.g), open.g.film.map((f) => f.fill)], [base.g.play, base.g.why, "open", base.g.film.map((f) => f.fill)], `${sc.concept}: the grade and the film room are the throw's, not the result's`);
+      // Rated even, the note is as it was.
+      const even = thrown(rated(0.625), result);
+      assert.equal(word(even.g), "even", sc.concept);
+      assert.equal(even.g.notes[0], `Right read, on time. ${{ contested: "Contested", "broken up": "Broken up", tipped: "Tipped", dropped: "Dropped", "batted at the line": "Batted at the line" }[result.why]}. Graded as the read.`);
+    }
+    // Off the beat the same clause stands alone; a pick the rule turned into a hand on the ball names him too.
+    const late = (result) => {
+      const s = playWithKey(m, game, sc, rated(1), () => ({ id: answer.id, t: answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.1 }));
+      if (!s.throwInfo || s.throwInfo.targetId !== answer.id || !s.catchInfo || !s.catchInfo.P) return null;
+      s.result = { kind: "incomplete", yards: 0, t: s.result.t, timeToThrow: s.result.timeToThrow, ...result };
+      return m.grading.gradeSnap(s);
+    };
+    const hair = late({ why: "contested", by: null });
+    if (hair && hair.release === "Right read, a hair late." && word(hair) === "open") {
+      assert.match(hair.notes[0], new RegExp(`^Contested: ${WHO} closed on it in the air\\.$`), sc.concept);
+      assert.match(late({ why: "broken up", by: null, savedPick: true }).notes[0], new RegExp(`^Right read, a hair late: ${WHO} got a hand on it in the air\\. That one's his\\.$`), sc.concept);
+    }
+  }
+  assert.ok(n >= 3, `${n} snaps`);
+});
+
 test("\"on time\" on the card is the book's window: in McCarthy's, 0.2 s past the answer's moment is a hair late, not \"Right read, on time\"", async () => {
   const m = await load();
   const stopped = (s) => {

@@ -4,6 +4,7 @@ import { clamp } from "./geom.js";
 import { ROUTES } from "./routes.js";
 import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
+import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { beatVerdict, keepsWorthAt, laterMoment, readWorth, creditedRead, soundBeat, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 
@@ -314,15 +315,56 @@ export function gradeSnap(state) {
     return done(null, { kind: "throw", onTime, optionRead, offSchedule });
   }
   // Not completed. The right read on time keeps its grade; the card says so.
-  if (onTime && checks.verdict === "step") notes.unshift(`${READ_RESULT[r.why] || "Incomplete"}.`);
-  else if (onTime) {
-    notes.unshift(`${none ? "The best of what was left" : "Right read"}, on time. ${READ_RESULT[r.why] || "Incomplete"}. Graded as the read.`);
-    gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };
-  }
+  const said = `${READ_RESULT[r.why] || "Incomplete"}.`;
+  const onTimeNote = !onTime ? null : checks.verdict === "step" ? said : `${none ? "The best of what was left" : "Right read"}, on time. ${said} Graded as the read.`;
+  if (onTimeNote) notes.unshift(onTimeNote);
+  if (onTime && checks.verdict !== "step") gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };
   const g = done(null, { kind: "throw", onTime, optionRead, offSchedule });
+  // The film room calls the man open at the release, and a defender stopped
+  // the ball: the note says who, and that he got there while it was in the
+  // air, so the two lines read as one story. (The film room's word is the
+  // picture at the release and never follows the result.)
+  const row = g.film ? g.film.find((f) => f.thrown) : null;
+  const stop = row && row.word === "open" ? stoppedBy(state) : null;
+  const clause = stop ? `${stop.word}: ${stop.who} ${stop.how} in the air.` : null;
+  if (onTimeNote) {
+    if (clause) notes[notes.indexOf(onTimeNote)] = onTimeNote.replace(said, clause);
+    return g;
+  }
   // (Once the grade is known: a throw the card marks down isn't absolved by what the receiver did with it.)
-  if (!onTime) notes.unshift(incNote(r, state, g.play < 0, g.release));
+  const plain = incNote(r, state, g.play < 0, g.release);
+  if (!clause) notes.unshift(plain);
+  else if (r.savedPick) notes.unshift(plain.replace("the defender got a hand on it", `${stop.who} got a hand on it in the air`));
+  else notes.unshift(`${clause}${r.why === "tipped" && eyesAreHis(state) ? " Move him with your eyes." : ""}`);
   return g;
+}
+
+// The defender who stopped a ball that wasn't caught, as the note names him:
+// the man who tipped it in flight, or the man closing on the catch as the
+// ball came down (ball.js closingDistance, the catch's own measure; the snap
+// stands as it was when the ball arrived). Null when no defender did.
+function stoppedBy(state) {
+  const r = state.result;
+  if (!r || r.kind !== "incomplete") return null;
+  // (A lineman who dropped out has a word here too.)
+  const named = (d) => (d ? ROLE_WORDS[d.role] || { LE: "the end", RE: "the end", LDT: "the tackle", RDT: "the tackle" }[d.role] || "a defender" : null);
+  if (r.why === "tipped") {
+    const who = named(state.byId[r.by]);
+    return who ? { word: READ_RESULT[r.why], who, how: "got a hand on it" } : null;
+  }
+  if (r.why !== "contested" && r.why !== "broken up") return null;
+  const ci = state.catchInfo;
+  if (!ci || !ci.P) return null;
+  const reach = CATCH_REACH_T * arrivalShare(ci.P.y - state.los);
+  let near = null;
+  let least = Infinity;
+  for (const d of state.defense) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const e = closingDistance(d, ci.P, reach, ci.rec);
+    if (e < least) [least, near] = [e, d];
+  }
+  const who = named(near || ci.def);
+  return who ? { word: READ_RESULT[r.why], who, how: "closed on it" } : null;
 }
 
 // An unsound beat is -0.5, and a danger play when the key's throws there are
