@@ -331,7 +331,10 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     events.emit(EV.PENALTY, { kind: r.kind, yards: r.yards, note: r.note, phase: "dead" });
     ui.banner("Delay of game", "bad");
     ui.bark(`${r.note} Replay the down.`);
-    clock.later(() => nextSnap(), 1200);
+    // The replay comes up by itself, unless he has moved on first (the next
+    // snap, a new game): then what he started stays his.
+    const s = app.state;
+    clock.later(() => app.state === s && !app.replay && nextSnap(), 1200);
   }
 
   function saveDaily() {

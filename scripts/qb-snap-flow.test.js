@@ -1,5 +1,5 @@
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
@@ -9,6 +9,8 @@ import { KNOBS } from "../qb/js/sim/knobs.js";
 import { command, step } from "../qb/js/sim/engine.js";
 import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
+import { unpack } from "../qb/js/app/first-snaps.js";
+import { flowFor } from "./qb-sim/flow-player.mjs";
 
 async function wholeDaily(knobs, options) {
   const g = createGame("daily", knobs, options);
@@ -708,4 +710,53 @@ test("parity: a Daily snap played through the flow (huddle, call, count, the ans
   assert.deepEqual([...kinds].sort(), ["one", "silent", "two"], `on one, on two and silent. If a redraw lost one: re-pin with node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/find-test-pins.mjs parityDays`);
   assert.ok(compared >= 30, `${compared} snaps compared`);
   assert.deepEqual(diffs, [], "the page plays the snap the key studied");
+});
+
+test("snap flow: after a delay of game the replayed down comes up by itself, and nothing he starts in the meantime (the next snap, a new game) is swapped out under him when it does", async () => {
+  // A shipped first snap (the window's first date): no draw needed.
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const dateKey = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()[0].slice(0, 10);
+  const book = "reid";
+  const day = unpack(JSON.parse(readFileSync(new URL(`${dateKey}.json`, dir), "utf8")).books[book]);
+  const run = (h, until, frames) => {
+    for (let i = 0; i < frames && !until(); i++) {
+      h.clock.advance(1000 * DT);
+      h.flow.tick(DT, h.clock.now());
+      h.flow.pumpEvents();
+    }
+  };
+  // To the line, and the clock left to run out: a delay of game.
+  const delayed = async () => {
+    const h = await flowFor({ daily: day, dateKey, book });
+    run(h, () => {
+      if (h.app.huddle) h.flow.skipAhead();
+      return h.app.flow && h.app.flow.stage === "line";
+    }, 60 * 40);
+    const s = h.app.state;
+    run(h, () => s.phase !== "presnap", 60 * 40);
+    assert.equal(s.result && s.result.kind, "delay");
+    return { h, s };
+  };
+  // Left alone, the replay comes up.
+  {
+    const { h, s } = await delayed();
+    run(h, () => false, 90);
+    assert.ok(h.app.state !== s && h.app.state.phase === "presnap" && h.app.scenario.replays === 1, "the down is replayed");
+  }
+  // He presses for the next snap first: that is the replay, and it stays his.
+  {
+    const { h } = await delayed();
+    h.flow.nextSnap();
+    const mine = h.app.state;
+    run(h, () => false, 90);
+    assert.equal(h.app.state, mine, "his snap, not another started over it");
+  }
+  // He starts a new game first: its first snap stays his.
+  {
+    const { h } = await delayed();
+    await h.flow.newGame({ dateKey });
+    const mine = h.app.state;
+    run(h, () => false, 90);
+    assert.equal(h.app.state, mine, "the new game's snap, not another started over it");
+  }
 });
