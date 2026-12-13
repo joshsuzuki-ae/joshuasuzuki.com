@@ -22,6 +22,9 @@ export const QB_PROFILE = {
   // picture of the windows. Smash carries a read in the engine too and is off: read as well as he can read
   // it, it is five points better on success and 1.9 yards a call worse.
   keys: ["stick", "slantFlat", "daggerStick"],
+  // And the ones he reads by their key only on third and 3 to 5, where converting is the measure: Smash
+  // converts 12, 5 and 5 points more there read off the corner, and is worth less a call everywhere else.
+  moneyKeys: ["smash"],
 };
 
 // Quick routes with no break to wait for.
@@ -42,7 +45,7 @@ const PEEK_BAR = 0.5; // how much more open a route he only peeks at has to look
 const ON_TIME = 0.2; // seconds past his last hitch from which, on a call with men kept in or everyone out, he gets rid of it once a loose rusher is closing
 const HOLD = 4.3; // seconds after the snap he won't hold it past, whatever the drop (a long fake leaves less time after it)
 const CLOCK = 2.3; // seconds from a loose, closing rusher at which, on such a call, he stops waiting
-const SET_CLOCK = 1.8; // and, set but still in his hitches, the seconds from that rusher at which he doesn't wait for his last one
+const SET_CLOCK = 1.65; // and, set but still in his hitches, the seconds from that rusher at which he doesn't wait for his last one
 const ONE_ON_ONE = 0.4; // how open the best man has to look for him to take a one-on-one with a rusher loose
 const FEEL = 1.6; // seconds from a loose, closing rusher inside which he may not get the ball out
 const HOME = 0.8; // seconds from that rusher at which a starter never does
@@ -173,7 +176,9 @@ function inTheLane(state, r) {
 // coverage, a route changed at the line), or a key who stays between the two, he goes by the picture as on
 // any other call. True while he is waiting on the key, or coming off his read because of it.
 function readKey(ai, state, cur) {
-  const k = (ai.profile.keys || []).includes(state.concept) ? keyMove(state) : null;
+  const p = ai.profile;
+  const keyed = (p.keys || []).includes(state.concept) || ((p.moneyKeys || []).includes(state.concept) && state.down === 3 && state.togo >= 3 && state.togo <= 5);
+  const k = keyed ? keyMove(state) : null;
   if (!k) {
     ai.key = { id: null };
     return false;
@@ -469,6 +474,8 @@ export function qbStep(ai, state) {
       if (!last && (reads[idx].peek || state.t - ai.since.get(cur.id) >= LOOK_TIME)) ai.spent.add(cur.id);
       // A route that has run out of field isn't a read: he passes over it at once. (13 Leak Shot's leak to
       // the flat is at the sideline by the time he is set on the long fake.)
+      // (Holding the next read to his next hitch was tried and isn't kept: on 13 Leak Shot it gave back the
+      // gain on first and 10, 14.8 yards a call to 11.6, for four points of third and 8.)
       else if (!last && view.noRoom) {
         ai.spent.add(cur.id);
         note(ai, state, "noRoom", { id: cur.id });
