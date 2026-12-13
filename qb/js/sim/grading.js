@@ -88,7 +88,10 @@ export function gradeSnap(state) {
   } else if (none) {
     // A key made at the line that found no throw to study: no answer, and no man to name.
     const called = calledAnswer(state, an);
-    best = { id: null, none: true, simulated: true, under: callsWords(state) };
+    // (The field's most open read at the release still says what the throw was: `openestId`, for the decision.)
+    const snap = ti && ti.readSnapshot && !ti.throwaway ? ti.readSnapshot.filter((x) => x.readNum) : [];
+    const top = snap.reduce((m, x) => (x.open > m.open ? x : m), { open: -1 });
+    best = { id: null, none: true, simulated: true, under: callsWords(state), openestId: top.id || null };
     if (called) best.called = `As called the answer was ${state.byId[called.id].label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(readWorth(state, called).value)}.`;
   } else if (ti && ti.readSnapshot && ti.readSnapshot.length && !ti.throwaway) {
     // No answer key for a changed play: the read is the man who was most open.
@@ -255,7 +258,7 @@ export function gradeSnap(state) {
     if (oracleRead) {
       checks.decision = { B: "right", A: "sound", C: "worse", T: "trap" }[oracleRead.grade];
       if (oracleRead.grade === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");
-    } else if ((best && ti.targetId === best.id) || (tOpen >= top.open && tOpen >= 0.45)) checks.decision = "right";
+    } else if ((best && (ti.targetId === best.id || (best.none && ti.targetId === best.openestId))) || (tOpen >= top.open && tOpen >= 0.45)) checks.decision = "right";
     else checks.decision = tOpen >= Math.min(0.45, top.open) || top.open - tOpen <= 0.35 ? "sound" : "worse";
     // Only the key's answer is the right read. The best of what was left on a
     // key with no answer isn't one (and isn't a worse read either), and a man

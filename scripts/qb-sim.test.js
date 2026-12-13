@@ -4365,6 +4365,7 @@ test("a key made at the line with no reads at all: no answer, no man named, noth
   const m = await load();
   const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
   let n = 0;
+  let toOpenest = 0;
   for (const sc of game.scenarios) {
     const an = sc.analysis;
     if (!an || !an.reads.length || an.inMotion) continue;
@@ -4380,9 +4381,24 @@ test("a key made at the line with no reads at all: no answer, no man named, noth
       assert.equal(g.ceiling, m.grading.readWorth(s, an.reads[0]).value, where);
       assert.match(g.best.called, /^As called the answer was /, where);
       if (g.play === 0) assert.equal(g.why, "No good answer: the expected play.", where);
+      // The throw it was: to the field's most open read at the release it isn't a worse read, whoever else was open off the progression.
+      const reads = s.throwInfo.readSnapshot.filter((x) => x.readNum);
+      const openest = reads.reduce((a, x) => (x.open > a.open ? x : a), { open: -1 });
+      if (openest.id === rd.id) {
+        toOpenest++;
+        assert.equal(g.checks.decision, "sound", where);
+        assert.ok(!/better read was there/i.test(g.why), `${where}: ${g.why}`);
+        // Even with a man off the progression far more open (Shanahan, 31 Dec 2026, snap 4, a kill then max protect: +1 on the snap's own key's rules, then -0.5 for "a better read was there", now the expected play).
+        const off = s.offense.find((p) => p.pos !== "QB" && !reads.some((x) => x.id === p.id));
+        s.throwInfo.readSnapshot = [...reads.map((x) => ({ ...x, open: x.id === rd.id ? 0.4 : 0.2 })), { ...openest, id: off.id, open: 0.9, readNum: 0 }];
+        const again = m.grading.gradeSnap(s);
+        assert.equal(again.checks.decision, "sound", where);
+        assert.ok(!/better read was there|was the open man/i.test(`${again.why} ${again.notes.join(" ")}`), `${where}: ${again.why} / ${again.notes.join(" / ")}`);
+        assert.equal(again.play, g.play, where);
+      }
     }
   }
-  assert.ok(n >= 6, `${n} throws`);
+  assert.ok(n >= 6 && toOpenest >= 2, `${n} throws, ${toOpenest} to the most open read`);
 });
 
 test("one test says whether a release keeps the read's worth (read-ladder.js keepsWorth): pressed anywhere from 0.9 s before the answer's moment to 1.1 s after, the card gives the answer its worth exactly where the test says so, and the tape says \"Right read\" there and nowhere else", async () => {
