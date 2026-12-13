@@ -307,7 +307,9 @@ export function gradeSnap(state) {
   }
   if (r.kind === "complete") {
     const y = r.yards;
-    if (!r.td && y < state.togo && state.down >= 3 && !onTime) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down. Throw it past the line to gain.`);
+    // (Not on the key's answer where the release keeps its worth: on time, or a hair late.)
+    const keptAnswer = !!oracleRead && !!checks.keeps && answerRead(state) === oracleRead;
+    if (!r.td && y < state.togo && state.down >= 3 && !onTime && !keptAnswer) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down. Throw it past the line to gain.`);
     if (r.td) notes.unshift("Touchdown!");
     else if (y >= state.togo) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
     else if (state.down <= 2 && y >= successYards(state)) notes.unshift(`On schedule: +${y.toFixed(0)} on ${state.down === 1 ? "1st" : "2nd"} and ${Math.round(state.togo)}.`);
