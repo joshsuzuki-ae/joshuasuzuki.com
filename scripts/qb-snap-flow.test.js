@@ -638,7 +638,8 @@ test("parity: a Daily snap played through the flow (huddle, call, count, the ans
         game.index = i;
         for (const at of huddleStyle === "standard" ? ["first", 12, 5] : [12]) {
           const f = await playSnap(h, i, at);
-          const a = simAnswer(game, sc, rd, at);
+          // (Snapped in jet motion the flow throws the in-motion key's answer: the same read is run.)
+          const a = simAnswer(game, sc, f.rd || rd, at);
           kinds.add(f.s.silent ? "silent" : f.s.snapCount === 2 ? "two" : "one");
           compared++;
           const fr = f.s.result || {};

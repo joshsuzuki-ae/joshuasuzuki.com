@@ -136,7 +136,7 @@ const SUCCESS_WEIGHT = 0.7;
 const HITCH = 0.45;
 
 // Throw to `id` at `t`, `variants` times with fresh throw dice: what it does.
-function study(setup, id, t, variants) {
+function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK) {
   let comp = 0;
   let conv = 0;
   let succ = 0;
@@ -146,7 +146,7 @@ function study(setup, id, t, variants) {
   let type = "bullet";
   const out = {};
   for (let v = 0; v < variants; v++) {
-    const s = freshSnap(setup, { throwSeed: v + 1 });
+    const s = freshSnap(setup, { throwSeed: v + 1 }, snapAt);
     if (s.reads[0] && !setup.auto) command(s, { type: "look", id: s.reads[0].id });
     let thrown = false;
     for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
@@ -190,8 +190,11 @@ function study(setup, id, t, variants) {
 
 export function analyzeSnap(setup, opts = {}) {
   const variants = opts.variants ?? 5;
+  // `opts.snapAt`: the moment the key's snap is taken (the in-motion key's is
+  // the first the game allows).
+  const snapAt = opts.snapAt === undefined ? SNAP_AT_CLOCK : opts.snapAt;
   // 1. Scan: no throw, eyes on read 1, record openness over time.
-  const scan = freshSnap(setup, {}, SNAP_AT_CLOCK, true);
+  const scan = freshSnap(setup, {}, snapAt, true);
   if (scan.phase === "dead") return null;
   if (scan.reads[0] && !setup.auto) command(scan, { type: "look", id: scan.reads[0].id });
   const curves = new Map();
@@ -213,10 +216,13 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
-  for (const snapAt of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (snapAt !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, snapAt, horizon));
-  // A press lands on any frame: the first chance and the early count a frame
-  // or two either side too (a blitz can get home on one and not the next).
-  for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, horizon, f, 0), sackTime(setup, at, horizon, 0, f), sackTime(setup, at, horizon, 0, -f));
+  if (opts.sackT !== undefined) sackT = Math.min(sackT, opts.sackT);
+  else {
+    for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, horizon));
+    // A press lands on any frame: the first chance and the early count a frame
+    // or two either side too (a blitz can get home on one and not the next).
+    for (const f of SNAP_FRAMES) for (const at of [null, EARLY]) sackT = Math.min(sackT, sackTime(setup, at, horizon, f, 0), sackTime(setup, at, horizon, 0, f), sackTime(setup, at, horizon, 0, -f));
+  }
   const reads = [];
   for (const rd of scan.reads) {
     const curve = curves.get(rd.id) || [];
@@ -264,8 +270,8 @@ export function analyzeSnap(setup, opts = {}) {
   // Each read keeps the better of its two beats; the other stays as
   // `other` (its time and what a throw there does), for the grade.
   for (const rd of reads) {
-    const beat = study(setup, rd.id, rd.idealT, variants);
-    const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants) : null;
+    const beat = study(setup, rd.id, rd.idealT, variants, snapAt);
+    const hitch = rd.hitch ? study(setup, rd.id, rd.hitch.t, variants, snapAt) : null;
     const later = hitch && hitch.value > beat.value;
     const take = later ? hitch : beat;
     const leave = later ? beat : hitch;
@@ -306,5 +312,15 @@ export function analyzeSnap(setup, opts = {}) {
       if (fixed && fixed.bestId) return { ...fixed, calls: t };
     }
   }
-  return { reads, bestId: best ? best.id : null, clear, sackT, lastBeat: scan.lastBeat };
+  const key = { reads, bestId: best ? best.id : null, clear, sackT, lastBeat: scan.lastBeat };
+  // Snapped the moment the game first allows, a man still in jet motion runs
+  // the flat (engine.js snap): that snap has its own key, which the engine
+  // takes when the ball is snapped that way (engine.js keyAtSnap).
+  if (!opts.inMotion && snapsInMotion(setup)) key.inMotion = analyzeSnap(setup, { ...opts, snapAt: null, inMotion: true, sackT });
+  return key;
+}
+
+function snapsInMotion(setup) {
+  const s = freshSnap(setup, {}, null, true);
+  return s.offense.some((p) => p.jetSnap);
 }

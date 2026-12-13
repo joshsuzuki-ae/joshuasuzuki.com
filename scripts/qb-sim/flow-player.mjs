@@ -73,8 +73,8 @@ export async function playSnap(h, index, snapAt, { press = null } = {}) {
   }
   await settle(h, index);
   const s = app.state;
-  const an = s.analysis || app.scenario.analysis;
-  const rd = an && an.reads[0];
+  let an = s.analysis || app.scenario.analysis;
+  let rd = an && an.reads[0];
   let huts = 0;
   let gap = 0;
   let called = false;
@@ -108,6 +108,8 @@ export async function playSnap(h, index, snapAt, { press = null } = {}) {
         gap = HUT_GAP;
       }
     } else if (s.phase === "live" && s.ball.state === "held") {
+      // The key for the snap as he took it (snapped in jet motion, its own).
+      if (s.analysis && s.analysis !== an) [an, rd] = [s.analysis, s.analysis.reads[0]];
       if (press) press(s, flow);
       else if (rd && s.t >= rd.idealT) flow.throwTo(rd.id);
     }

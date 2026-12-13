@@ -3799,17 +3799,32 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   const an = m.oracle.analyzeSnap(su);
   const rd = an.reads[0];
   assert.ok(rd.id === "o_H" && rd.route === "bendSeam" && rd.air > 18, `the key throws H's seam: ${rd.id} ${rd.route} ${rd.air}`);
+  // Snapped at once, H is still in his jet motion and runs the flat: that snap has its own key.
+  assert.ok(an.inMotion && an.inMotion.bestId, "the key studies the snap taken in the motion");
   const s = playAnswer(m, su, rd, null, an);
   assert.equal(s.byId[rd.id].route.key, "flat", "snapped at once, the seam is a flat");
+  assert.ok(s.snapInMotion && s.analysis === an.inMotion, "and the snap takes the in-motion key");
+  assert.equal(m.engine.keyAtSnap(s, an), an.inMotion, "as does a key that lands after the snap (first person's, off-thread)");
+  assert.ok(!an.inMotion.reads.some((r) => r.id === "o_H" && r.route === "bendSeam"), "which never throws the seam he didn't run");
   const g = m.grading.gradeSnap(s);
-  assert.ok(s.ball.aim.y - s.los < 8 && g.play === 0, `a short flat is the expected play, not the seam's dime: ${g.play} ${g.why}`);
-  assert.ok(g.ceiling > g.play, `and the day's ceiling still holds the seam he could have snapped for: ${g.ceiling}`);
+  assert.ok(s.ball.aim.y - s.los < 8 && g.play <= 0.5, `a short flat is no seam's dime: ${g.play} ${g.why}`);
+  assert.equal(g.best.snapMoved, undefined, "the box's answer is the in-motion key's, so nothing to explain");
+  // The in-motion key's answer, thrown on its moment, earns its worth.
+  const a = an.inMotion.reads[0];
+  const sa = playAnswer(m, su, a, null, an);
+  const ga = m.grading.gradeSnap(sa);
+  assert.equal(ga.best.id, a.id);
+  if (ga.checks.verdict === "on" && !(ga.checks.presnap < 0)) assert.equal(ga.play, ga.answerWorth, `${ga.play} ${ga.why}`);
+  // Snapped once he is set, the seam is there, as the first key says.
+  const set = playAnswer(m, su, rd, 12, an);
+  assert.ok(!set.snapInMotion && set.analysis === an && set.byId[rd.id].route.key === "bendSeam", "snapped at 12 he runs the seam on the first key");
 });
 
 test("the answer box: when the moment he snapped changed the route the key threw to, the box keeps the key's answer and says what he ran instead and what it was worth here", async () => {
   const m = await load();
   const routes = await sim("routes.js");
   // Daily snaps whose answer runs another route when snapped at once (a man still in jet motion), found by that and not by date.
+  // The box's sentence is the fallback for a key with no in-motion study (the key here has it taken off); with it, the box is the in-motion key's answer (below).
   const found = [];
   let plain = 0;
   for (let day = 1; day <= 60 && (!found.length || plain < 10); day++) {
@@ -3817,7 +3832,7 @@ test("the answer box: when the moment he snapped changed the route the key threw
       const dateKey = new Date(Date.UTC(2026, 11, 10 + day)).toISOString().slice(0, 10);
       const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book });
       for (const sc of game.scenarios) {
-        const an = sc.analysis;
+        const an = sc.analysis && { ...sc.analysis, inMotion: undefined };
         const a = an && an.reads[0];
         if (!a || !a.route || an.calls) continue;
         const s = pressRead(m, game, sc, an, a.id, a.idealT);
@@ -3855,6 +3870,14 @@ test("the answer box: when the moment he snapped changed the route the key threw
       const o = m.grading.gradeSnap(pressRead(m, game, sc, an, other.id, other.idealT));
       if (o.best && o.best.id === a.id && o.best.snapMoved) assert.equal(o.best.snapMoved, `Snapped during his jet motion, ${p.label} ran the ${ran} instead.`, where);
     }
+    // With the in-motion key the snap is graded on what he ran: the box is that key's answer, with nothing to explain.
+    const full = sc.analysis.inMotion;
+    assert.ok(full && full.bestId, `${where}: the key studies the snap in the motion`);
+    const fa = full.reads[0];
+    const fs = pressRead(m, game, sc, sc.analysis, fa.id, fa.idealT);
+    const fg = m.grading.gradeSnap(fs);
+    assert.ok(fs.analysis === full && fg.best && fg.best.id === fa.id && fg.best.snapMoved === undefined, `${where}: ${fg.best && fg.best.snapMoved}`);
+    assert.equal(fg.best.route, fs.byId[fa.id].route.name, `${where}: the box names the route he ran`);
   }
   // The card prints it after the answer.
   assert.ok(require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "ui", "panels.js"), "utf8").includes("g.best.snapMoved"));

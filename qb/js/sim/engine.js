@@ -827,6 +827,13 @@ const SNAP_TICK = 0.5;
 const TELL_STEP_MAX = 1.2;
 const tickOf = (clock) => Math.ceil(clock / SNAP_TICK - 1e-9);
 
+// The answer key for the snap as it was taken: snapped in jet motion, the key
+// studied at that moment (oracle.js inMotion). A key that lands after the
+// snap goes through here too.
+export function keyAtSnap(state, key) {
+  return state.snapInMotion && key && key.inMotion ? key.inMotion : key;
+}
+
 function snap(state) {
   state.phase = "live";
   state.snapClock = state.playClock;
@@ -839,6 +846,8 @@ function snap(state) {
   const strongMan = new Set(state.defense.filter((d) => d.ai.assign.t === "man").map((d) => d.ai.assign.targetId));
   // Snapped during jet motion: he keeps his speed and runs to the flat.
   const jet = state.motion && !state.motion.done && state.motion.type === "jet" ? state.motion : null;
+  state.snapInMotion = !!jet;
+  state.analysis = keyAtSnap(state, state.analysis);
   if (state.motion && !state.motion.done) {
     state.motion.done = true;
     state.byId[state.motion.id].status = "set";

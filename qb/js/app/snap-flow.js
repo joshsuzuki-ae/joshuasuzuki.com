@@ -1,4 +1,4 @@
-import { DT, command, step, autoThrowType } from "../sim/engine.js";
+import { DT, command, step, autoThrowType, keyAtSnap } from "../sim/engine.js";
 import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
 import { CONCEPTS, PACKAGES } from "../sim/offense.js";
 import { COVERAGES, FAMILY_NAMES, shellLabel } from "../sim/defense.js";
@@ -192,7 +192,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const sc = app.scenario;
       sc.analysisPromise = oracle.analyze({ ...snapSetup(game, sc), playerEyes: false }).then((a) => {
         sc.analysis = a;
-        if (app.scenario === sc) app.state.analysis = a;
+        if (app.scenario === sc) app.state.analysis = keyAtSnap(app.state, a);
         return a;
       });
     }
