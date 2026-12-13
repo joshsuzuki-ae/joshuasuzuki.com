@@ -1,4 +1,5 @@
 import { createRng } from "./rng.js";
+import { keyHasAnswer } from "./key-answer.js";
 import { clamp, lerp, angleDiff, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs } from "./players.js";
@@ -72,9 +73,12 @@ export function createSnap(setup) {
     // (`at`, the time since he set): an answer key made under them
     // (setup.callsMade, oracle.js) makes them at the same moments and plays
     // the same snap, a bust or a flinch they cause included.
-    // `keyCalls`: the calls the key in `analysis` was made under (keyFits).
+    // `keyCalls`: the calls the key in `analysis` was made under (keyFits);
+    // `keyUnderCalls`: whether that key is one made under them, not the
+    // snap's own (answerRead).
     callsMade: [],
     keyCalls: [],
+    keyUnderCalls: false,
     runCred: setup.runCredibility ?? knobs.runCredibility,
   };
   // Offense
@@ -447,6 +451,18 @@ export function keyFits(state) {
   if (!an) return false;
   if (state.setup.protectionCalls) return !state.busted && !state.killed && !state.audibled && !(state.maxProtect && !(an.calls && an.calls.protection === "max")) && !Object.keys(state.hotRoutes).length;
   return JSON.stringify(state.keyCalls) === JSON.stringify(state.callsMade);
+}
+
+// The answer of the key in force, or null: the one place that says whether a
+// key has one (the no-pick rule, the grade, the card and the day's best
+// possible read it). The snap's own key has the answer the Daily drew it
+// with; a key made under his calls at the line has one only if it passes the
+// Daily's own tests (key-answer.js keyHasAnswer).
+export function answerRead(state) {
+  if (!keyFits(state)) return null;
+  const an = state.analysis;
+  if (state.keyUnderCalls) return keyHasAnswer(an) ? an.reads[0] : null;
+  return (an.bestId && an.reads.find((r) => r.id === an.bestId)) || null;
 }
 
 function presnapCommand(state, cmd) {
@@ -2584,10 +2600,9 @@ function checkSack(state) {
 // intercepted. Picks come from wrong reads and late throws.
 function rightReadOnTime(state) {
   if (!state.setup.noPickOnRightRead) return false;
-  // (The key in force: QB1's only when it was made under his calls.)
-  if (!state.setup.protectionCalls && !keyFits(state)) return false;
+  // (QB1: the answer of the key in force. First person's keys follow their own rule.)
   const an = state.analysis;
-  const best = an && an.bestId ? an.reads.find((r) => r.id === an.bestId) : null;
+  const best = state.setup.protectionCalls ? (an && an.bestId ? an.reads.find((r) => r.id === an.bestId) : null) : answerRead(state);
   const ti = state.throwInfo;
   if (!best || !ti || ti.throwaway || ti.targetId !== best.id) return false;
   const d = (ti.commandT ?? ti.t) - best.idealT;

@@ -7,7 +7,7 @@ import { unpack } from "../qb/js/app/first-snaps.js";
 import { createGame, snapSetup } from "../qb/js/sim/game.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
-import { createSnap, command, step, readyToSnap, keyFits } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, readyToSnap, keyFits, answerRead } from "../qb/js/sim/engine.js";
 import { freshSnap, callsChangePlay, analyzeSnap } from "../qb/js/sim/oracle.js";
 import { dayCeiling, dayGrade } from "../qb/js/sim/grading.js";
 import { shippedDates } from "./qb-sim/build-first-snaps.mjs";
@@ -131,6 +131,25 @@ test("calls at the line: a hot route to the route he already runs keeps the snap
   const man = s.byId[own.bestId] || s.byId[s.reads[0].id];
   h.flow.act({ type: "hotRoute", id: man.id, route: man.routeKey });
   assert.ok(!h.flow.keyPending() && s.analysis === own && keyFits(s));
+});
+
+test("a key under his calls has an answer only if it passes the Daily's own tests; the snap's own key keeps the answer it was drawn with", () => {
+  const { setup } = firstSnaps()[0];
+  const s = createSnap(setup);
+  const id = s.offense.find((p) => p.readNum).id;
+  const key = (value, comp, beaten = false) => ({ bestId: id, beaten, reads: [{ id, value, comp, air: 6 }] });
+  for (const [an, under, has] of [
+    [key(0.1, 0.9), false, true],
+    [key(0.1, 0.9), true, false],
+    [key(0.6, 0.4), true, false],
+    [key(0.6, 0.9, true), true, false],
+    [{ bestId: null, reads: [{ id, value: 0.6, comp: 0.9, air: 6 }] }, true, false],
+    [{ bestId: null, reads: [] }, true, false],
+    [key(0.6, 0.9), true, true],
+  ]) {
+    Object.assign(s, { analysis: an, keyUnderCalls: under });
+    assert.equal(!!answerRead(s), has, JSON.stringify({ an, under }));
+  }
 });
 
 test("the day's best possible is every snap at its ceiling, never lifted to the grade he got", () => {
