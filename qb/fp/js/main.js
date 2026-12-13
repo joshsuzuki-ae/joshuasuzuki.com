@@ -205,9 +205,14 @@ function setQuality(q) {
 const snapOptions = { ...SNAP_OPTIONS, playerEyes: scheme() === "mouse" };
 // Which first snaps keep their place under those options, and the
 // replacements of those that don't (first-key.js); null until the file is
-// read, and when it can't be used.
+// read, and when it can't be used. A game started before the file is read
+// waits for it, but never longer than VERDICTS_WAIT_MS: past that it starts
+// as it would with no file. The cap is long because the page is busy with
+// the world's first draw while the file comes in (3 s in software): a cap
+// that runs out during that draw wins the race against a file already there.
 let verdicts = null;
-loadVerdicts().then((v) => (verdicts = v));
+const verdictsRead = loadVerdicts().then((v) => (verdicts = v));
+const VERDICTS_WAIT_MS = 10000;
 
 // The same five snaps as the main game's Daily. Passed to the flow with the
 // game, the options above get each snap its own answer key.
@@ -295,8 +300,9 @@ const flow = createSnapFlow({
   },
 });
 
-function newGame() {
+async function newGame() {
   snapOptions.playerEyes = scheme() === "mouse";
+  await Promise.race([verdictsRead, new Promise((r) => setTimeout(r, VERDICTS_WAIT_MS))]);
   return flow.newGame({ gameOptions: { snapOptions }, firstSnap: firstSnapFor(verdicts, dateKey, flow.currentBook()) });
 }
 
