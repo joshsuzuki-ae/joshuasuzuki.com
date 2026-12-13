@@ -431,47 +431,89 @@ function heldTo(J, was, x, y, dt, throwing) {
   return ends;
 }
 
-// A lineman turning to a man who has got by him (pose.pivots) steps round.
-// Standing, his legs are his set's, drawn from his hips: turned on the
-// spot his feet went round with him as on a turntable, and given way to
-// one side they slid. Each foot stays on the turf where it is, pointing
-// as it was, until his hips have left it `reach` yards from where it
-// belongs; then it steps there over `takes` seconds, `lifts` yards up in
-// the middle. One foot at a time, the next once the other is half way
-// (or at once, `far` yards out). Striding (over `still` yards a second,
-// as the simulation has him going) his legs are the recorded stride's and
-// this lets go of them, as it does when he is done turning (`eases`).
-// r.feet: { hold, at: [each foot: where it is on the turf, which way it
-// points, how far through a step (-1: down), where the step began] }.
-const PIVOT = { reach: 0.12, far: 0.4, takes: 0.14, lifts: 0.06, still: [0.5, 1.3], eases: 8 };
-function stepsRound(J, r, on, dt, k, jump) {
+// A blocker in his set (pose.sets), or turning to a man who has got by him
+// (pose.pivots), steps, however fast he is going. His legs are his set's
+// take, drawn from his hips, and a take advances with the ground he
+// covers: sliding with his man, kicking back into his set, or turned on
+// the spot, his feet slid over the turf with him or went round with him as
+// on a turntable. Each foot stays on the turf where it is, pointing as it
+// was, until his hips have left it `reach` yards from where it belongs;
+// then it steps over `takes` seconds, `lifts` yards up in the middle. It
+// lands where it will belong by then, as his hips are going and turning,
+// and on the way the simulation has him going as far as `leads` seconds
+// of it take him (no more than `reach`): a foot that went after a mark
+// moving with his hips came down still going. The feet take turns, the
+// one ahead first, the next once the other is `lands` of the way down
+// (either, at once, `far` yards out). Where a foot belongs is where the
+// take has it from his hips on the whole of its stride (as it had it at
+// each of `phases` points through the stride, the last time he was
+// there): a take's own feet swing on through it, and a foot set down
+// where the take's was when it landed had to go again at once. A foot
+// down is at the height a man's ankle is standing. Out of his set the
+// take has his legs again (`eases`).
+// goes: how fast the simulation has him going, [x, y] yards a second.
+// r.feet: { hold, hips and a: where his hips were and which way across,
+// moves: how fast they are going and turning ([x, y] yards and radians a
+// second), last: the foot that stepped last, at: [each foot: where it is
+// on the turf, which way it points, how far through a step (-1: down),
+// where the step began and where it lands, where the take had it from his
+// hips (along them and across) at each point of its stride] }.
+const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, lands: 0.8, lifts: 0.06, eases: 8 };
+function stepsRound(J, r, on, dt, k, jump, goes) {
   if (jump || (!on && !r.feet)) {
     r.feet = null;
     return;
   }
   const want = J.legs.map((L) => [L.ankle[0], L.ankle[1], L.toe[0] - L.ankle[0], L.toe[1] - L.ankle[1]]);
-  // (From the frame he starts to turn: his feet are where they are.)
-  const holds = on ? 1 - smooth(PIVOT.still[0], PIVOT.still[1], r.sp) : 0;
-  if (!r.feet) r.feet = { hold: holds, at: want.map((w) => ({ x: w[0], y: w[1], tx: w[2], ty: w[3], t: -1, from: [0, 0, 0, 0] })) };
+  const [h0, h1] = [J.legs[0].hip, J.legs[1].hip];
+  const hips = [(h0[0] + h1[0]) / 2, (h0[1] + h1[1]) / 2];
+  const a = Math.atan2(h1[1] - h0[1], h1[0] - h0[0]);
+  const [ca, sa] = [Math.cos(a), Math.sin(a)];
+  const from = (w) => [(w[0] - hips[0]) * ca + (w[1] - hips[1]) * sa, -(w[0] - hips[0]) * sa + (w[1] - hips[1]) * ca];
+  // (From the frame he sets: his feet are where they are.)
+  const holds = on ? 1 : 0;
+  if (!r.feet) r.feet = { hold: holds, hips, a, moves: [0, 0, 0], at: want.map((w) => ({ x: w[0], y: w[1], tx: w[2], ty: w[3], t: -1, from: [0, 0, 0, 0], was: [] })) };
   const F = r.feet;
   F.hold += (holds - F.hold) * (1 - Math.exp(-dt * PIVOT.eases));
   if (!on && F.hold < 0.02) {
     r.feet = null;
     return;
   }
-  for (let i = 0; i < 2; i++) {
+  if (dt > 0) {
+    const now = [(hips[0] - F.hips[0]) / dt, (hips[1] - F.hips[1]) / dt, angleDiff(a, F.a) / dt];
+    for (let n = 0; n < 3; n++) F.moves[n] += (now[n] - F.moves[n]) * (1 - Math.exp(-dt * 12));
+  }
+  [F.hips, F.a] = [hips, a];
+  const phase = Math.floor((((r.ph % 1) + 1) % 1) * PIVOT.phases);
+  const belongs = F.at.map((f, i) => {
+    f.was[phase] = from(want[i]);
+    const seen = f.was.filter(Boolean);
+    const [u, v] = [seen.reduce((s, w) => s + w[0], 0) / seen.length, seen.reduce((s, w) => s + w[1], 0) / seen.length];
+    return [hips[0] + u * ca - v * sa, hips[1] + u * sa + v * ca];
+  });
+  const ahead = (belongs[1][0] - belongs[0][0]) * goes[0] + (belongs[1][1] - belongs[0][1]) * goes[1] > 0 ? [1, 0] : [0, 1];
+  const offs = F.at.map((f, i) => Math.hypot(belongs[i][0] - f.x, belongs[i][1] - f.y));
+  for (const i of ahead) {
     const [f, o, L, w] = [F.at[i], F.at[1 - i], J.legs[i], want[i]];
-    const off = Math.hypot(w[0] - f.x, w[1] - f.y);
-    if (f.t < 0 && ((off > PIVOT.reach * k && (o.t < 0 || o.t >= 0.5)) || off > PIVOT.far * k)) [f.t, f.from] = [0, [f.x, f.y, f.tx, f.ty]];
+    const off = offs[i];
+    // (The feet take turns, unless the other one is where it belongs.)
+    const turn = F.last !== i || offs[1 - i] < off / 2;
+    if (f.t < 0 && ((off > PIVOT.reach * k && turn && (o.t < 0 || o.t >= PIVOT.lands)) || off > PIVOT.far * k)) {
+      F.last = i;
+      const [T, M] = [PIVOT.takes, F.moves];
+      const lead = Math.min(PIVOT.leads, (PIVOT.reach * k) / Math.max(1e-6, Math.hypot(goes[0], goes[1])));
+      const [u, v, cw, sw] = [belongs[i][0] - hips[0], belongs[i][1] - hips[1], Math.cos(M[2] * T), Math.sin(M[2] * T)];
+      [f.t, f.from, f.to] = [0, [f.x, f.y, f.tx, f.ty], [hips[0] + M[0] * T + u * cw - v * sw + goes[0] * lead, hips[1] + M[1] * T + u * sw + v * cw + goes[1] * lead]];
+    }
     let up = 0;
     if (f.t >= 0) {
       f.t += dt / PIVOT.takes;
       const u = smooth(0, 1, f.t);
-      [f.x, f.y, f.tx, f.ty] = f.from.map((v, n) => v + (w[n] - v) * u);
+      [f.x, f.y, f.tx, f.ty] = f.from.map((v, n) => v + ([...f.to, w[2], w[3]][n] - v) * u);
       up = PIVOT.lifts * k * Math.sin(Math.PI * Math.min(1, f.t));
       if (f.t >= 1) f.t = -1;
     }
-    const to = [w[0] + (f.x - w[0]) * F.hold, w[1] + (f.y - w[1]) * F.hold, L.ankle[2] + up * F.hold];
+    const to = [w[0] + (f.x - w[0]) * F.hold, w[1] + (f.y - w[1]) * F.hold, L.ankle[2] + (DIM.ankleZ * k + up - L.ankle[2]) * F.hold];
     const [mid, got] = jointed(L.hip, to, L.knee, DIM.thigh * k, DIM.shin * k);
     L.toe = [got[0] + w[2] + (f.tx - w[2]) * F.hold, got[1] + w[3] + (f.ty - w[3]) * F.hold, Math.max(0.03 * k, L.toe[2] + got[2] - L.ankle[2])];
     [L.knee, L.ankle] = [mid, got];
@@ -1304,7 +1346,7 @@ export function createCaptured(lib) {
     }
     const [x, y] = rel ? [it.x + rel[0], it.y + rel[1]] : [it.x, it.y];
     const J = place(r.out, x, y, face, k, build);
-    stepsRound(J, r, kind === "block" && !!pose.pivots && !floored && !going, dt, k, jump);
+    stepsRound(J, r, kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going, dt, k, jump, [vx, vy]);
     r.ends = heldTo(J, ends, x, y, dt, threw || key === "throw");
     if (!rel) return J;
     J.release = rel;

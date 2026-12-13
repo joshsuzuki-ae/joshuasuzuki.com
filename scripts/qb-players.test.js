@@ -4262,6 +4262,62 @@ test("a lineman in his pass set keeps its height whichever way he steps: going b
   assert.ok(drives.made.includes("fwd") && Math.abs(drives.head - drove.head) < 0.01 && drives.head < back.head + 0.02, `stepping into a man he has, his head is ${drives.head.toFixed(2)} of his size up, ${drove.head.toFixed(2)} without his set, and ${back.head.toFixed(2)} going back`);
 });
 
+test("a lineman in his pass set stands on his feet at any pace, without a snap: going back, sliding either way and kicking back at an angle, slowly or fast, each foot holds its spot of turf until he picks it up to step, and they take turns", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  // The left tackle on a dropback, moved by hand with his rusher a yard
+  // and a half in front of him: no play is run. His legs were a recorded
+  // take, which swings on through its stride and slides over the turf
+  // with him: on 216 dropbacks the foot he stood on went over a yard a
+  // second on 22% of looks, and on 71% of them once he was going over
+  // two. Here each foot's ankle was at the turf on a sixth of the frames
+  // at the most, and kicking back at an angle the one that was slid
+  // across it at up to two yards a second.
+  for (const [name, ux, uy] of [["going back", 0, -1], ["sliding to his left", -1, 0], ["sliding to his right", 1, 0], ["kicking back to his left", -0.7, -0.7]])
+    for (const speed of [0.6, 1.5, 3]) {
+      const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover3", auto: true });
+      m.engine.command(state, { type: "snap" });
+      m.engine.step(state);
+      const p = state.byId.o_LT;
+      const motion = m.motion.createMotion();
+      const captured = m.captured.createCaptured(lib);
+      p.facing = Math.PI / 2;
+      const man = state.defense.find((d) => d.rush);
+      p.block = { ...(p.block || {}), rusherId: man.id };
+      // Each tick from half a second in: each ankle, how high as a share
+      // of his size, and how fast it went over the turf.
+      const rows = [];
+      let was = null;
+      for (let i = 0; i < 150; i++) {
+        const k = clampTo(i / 12, 0, 1);
+        [p.vx, p.vy] = [ux * speed * k, uy * speed * k];
+        p.x += p.vx / 60;
+        p.y += p.vy / 60;
+        [man.x, man.y, man.vx, man.vy] = [p.x, p.y + 1.5, p.vx, p.vy];
+        const ctx = { state, snap: i === 0 };
+        const pose = motion.pose(p, ctx, i / 60);
+        assert.ok(pose.kind === "block" && pose.sets);
+        const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, i / 60, 1);
+        const feet = J.legs.map((L) => [L.ankle[0], L.ankle[1], L.ankle[2] / J.k]);
+        if (i >= 30) rows.push({ feet, goes: feet.map((f, n) => (was ? Math.hypot(f[0] - was[n][0], f[1] - was[n][1]) * 60 : 0)) });
+        was = feet;
+      }
+      const what = `${name} at ${speed} yd/s`;
+      const floor = Math.min(...rows.flatMap((w) => w.feet.map((f) => f[2])));
+      for (const i of [0, 1]) {
+        // Down: at the turf this frame and the last. Up: a step's lift.
+        const down = rows.slice(1).filter((w, n) => w.feet[i][2] < floor + 0.004 && rows[n].feet[i][2] < floor + 0.004);
+        const slides = down.filter((w) => w.goes[i] > 0.5).length / Math.max(1, down.length);
+        let steps = 0;
+        for (let n = 1; n < rows.length; n++) if (rows[n].feet[i][2] > floor + 0.03 && rows[n - 1].feet[i][2] <= floor + 0.03) steps++;
+        assert.ok(steps >= 2 && down.length > 25 && slides < 0.05, `${what}: foot ${i} is picked up ${steps} times in two seconds and is down on ${down.length} of ${rows.length} frames, going over half a yard a second across the turf on ${Math.round(slides * 100)}% of them`);
+      }
+      // One at a time: both off the turf together on few frames.
+      const both = rows.filter((w) => w.feet.every((f) => f[2] > floor + 0.03)).length;
+      assert.ok(both < rows.length * 0.15, `${what}: both his feet are off the turf on ${both} of ${rows.length} frames`);
+    }
+});
+
 test("the throw: the ball stays in his hand while the arm comes through, and the arm never jumps", async () => {
   const m = await load();
   const { releaseLag, drawnFlight, RELEASE } = m.motion;
