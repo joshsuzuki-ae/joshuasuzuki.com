@@ -27,6 +27,10 @@ export function createSnap(setup) {
   const dir = setup.dir ?? 1;
   const state = {
     rng,
+    // Calls at the line draw from dice of their own (a late call's bust, a
+    // hard count's flinch, a dummy call heard as a check): a call that does
+    // nothing leaves the snap's own dice, and the play, as they were.
+    lineRng: createRng(`${setup.seed ?? 1}:line`),
     knobs,
     setup,
     book,
@@ -455,18 +459,16 @@ export function keyFits(state) {
 
 // The answer of the key in force, or null: the one place that says whether a
 // key has one (the no-pick rule, the grade, the card and the day's best
-// possible read it). The snap's own key has the answer the Daily drew it
-// with; a key made under his calls at the line has one only if it passes the
-// Daily's own tests (key-answer.js keyHasAnswer).
+// possible read it). Every key in force is held to the Daily's own tests
+// (key-answer.js keyHasAnswer): the snap's own key and its in-motion key in
+// full, a key made under his calls at the line without `beaten`.
 export function answerRead(state) {
   if (!keyFits(state)) return null;
   const an = state.analysis;
-  if (state.keyUnderCalls) return keyHasAnswer(an) ? an.reads[0] : null;
-  return (an.bestId && an.reads.find((r) => r.id === an.bestId)) || null;
+  return keyHasAnswer(an, { atTheLine: state.keyUnderCalls }) ? an.reads[0] : null;
 }
 
 function presnapCommand(state, cmd) {
-  const rng = state.rng;
   switch (cmd.type) {
     case "snap":
       snap(state);
@@ -508,9 +510,9 @@ function presnapCommand(state, cmd) {
       const late = state.playClock < 3;
       [state.concept, state.killConcept] = [state.killConcept, state.concept];
       dealNewPlay(state);
-      if (late && rng.chance(0.35 * state.knobs.bustRate)) {
+      if (late && state.lineRng.chance(0.35 * state.knobs.bustRate)) {
         const victims = state.reads.filter((r) => r.role !== "rb");
-        const v = rng.pick(victims);
+        const v = state.lineRng.pick(victims);
         if (v) {
           const p = state.byId[v.id];
           const old = conceptRoutes(state.killConcept, state.formation)[p.role];
@@ -535,7 +537,7 @@ function presnapCommand(state, cmd) {
       state.concept = cmd.concept;
       dealNewPlay(state);
       state.playClock -= 2;
-      if (late && rng.chance(0.45 * state.knobs.bustRate)) bustRandom(state, "the audible came too late");
+      if (late && state.lineRng.chance(0.45 * state.knobs.bustRate)) bustRandom(state, "the audible came too late");
       rebuildCall(state);
       predictProtection(state);
       // The code, never the play: the offense learned what it means.
@@ -562,8 +564,8 @@ function presnapCommand(state, cmd) {
       // A spare code, said exactly like a live one.
       const dc = dummyPick(state);
       log(state, "dummy", `${dc}! ${dc}!`);
-      if (rng.chance(state.knobs.crowdNoise * 0.06)) bustRandom(state, "he heard the dummy as a real check");
-      else if (rng.chance(0.45 * fresh)) {
+      if (state.lineRng.chance(state.knobs.crowdNoise * 0.06)) bustRandom(state, "he heard the dummy as a real check");
+      else if (state.lineRng.chance(0.45 * fresh)) {
         state.revealUntil = state.t + 1.6;
         log(state, "reveal", "They reset.");
       }
@@ -635,10 +637,10 @@ function presnapCommand(state, cmd) {
 
 function bustRandom(state, why) {
   const victims = state.offense.filter((p) => p.readNum && p.pos !== "RB");
-  const v = state.rng.pick(victims);
+  const v = state.lineRng.pick(victims);
   if (!v) return;
   const wrong = ["go", "hitch", "slant", "out"].filter((k) => k !== v.routeKey);
-  bust(state, v.id, state.rng.pick(wrong), why);
+  bust(state, v.id, state.lineRng.pick(wrong), why);
 }
 
 // A man runs `route` instead of his own: he missed a late call, or heard
@@ -654,7 +656,6 @@ function bust(state, id, route, why) {
 }
 
 function hardCount(state) {
-  const rng = state.rng;
   if (state.silent) {
     log(state, "bark", "Silent count: no hard counts on the road.");
     return;
@@ -666,8 +667,8 @@ function hardCount(state) {
   const fresh = state.hardCounts === 1 ? 1 : 0;
   const aggressive = COVERAGES[state.coverageKey].pressure ? 1.3 : 1;
   const bonus = 1 + (state.book ? state.book.mods.hardCountBonus || 0 : 0);
-  log(state, "hardCount", rng.pick(["Blue 80! Blue 80! HUT!", "Green 19! Green 19... HUT-HUT!", "Black 42... SET-HUT!"]));
-  if (rng.chance(Math.min(0.95, 0.55 * fresh * aggressive * bonus))) {
+  log(state, "hardCount", state.lineRng.pick(["Blue 80! Blue 80! HUT!", "Green 19! Green 19... HUT-HUT!", "Black 42... SET-HUT!"]));
+  if (state.lineRng.chance(Math.min(0.95, 0.55 * fresh * aggressive * bonus))) {
     state.revealed = Math.max(state.revealed || 0, 0.8);
     log(state, "reveal", "They flinched.");
   }
@@ -694,7 +695,7 @@ function audibleOptions(state) {
 
 // A dead code from the playbook's list: it sounds like a live check.
 function dummyPick(state) {
-  return state.rng.pick(dummyCodes(state.book && state.book.id));
+  return state.lineRng.pick(dummyCodes(state.book && state.book.id));
 }
 
 // Motion types. The called one runs when you press M.

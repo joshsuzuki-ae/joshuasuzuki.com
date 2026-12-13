@@ -566,8 +566,6 @@ export function noAnswerWords(state) {
   return `No good answer${under ? ` ${under}` : ""}`;
 }
 
-// Snapped in jet motion: the set key's answer and its worth, when it was
-// worth more than the in-motion key's.
 // The snap's own answer, when the key in force was made under his calls at
 // the line (`state.calledKey`: the snap's own key, kept by the game, with its
 // in-motion key on it; the answer for the snap as he took it). Null when the
@@ -612,13 +610,15 @@ function ceilingOf(state) {
   if (noAnswer(state) && !k) return 0;
   if (!state.keyUnderCalls || !k) return an && an.reads.length ? Math.max(readWorth(state, an.reads[0]).value, waitedFor(state, an)?.value ?? -Infinity) : null;
   const under = answerRead(state);
-  const waited = under && state.setKey && keyHasAnswer(state.setKey) ? waitedFor(state, an)?.value ?? -Infinity : -Infinity;
+  const waited = under && state.setKey && keyHasAnswer(state.setKey, { atTheLine: true }) ? waitedFor(state, an)?.value ?? -Infinity : -Infinity;
   const moved = state.snapInMotion && k.inMotion && k.inMotion.reads.length ? readWorth(state, k.inMotion.reads[0]).value : -Infinity;
   const called = k.reads.length ? readWorth(state, k.reads[0]).value : -Infinity;
   const best = Math.max(under ? readWorth(state, under).value : -Infinity, waited, called, moved);
   return best === -Infinity ? null : best;
 }
 
+// Snapped in jet motion: the set key's answer and its worth, when it was
+// worth more than the in-motion key's.
 function waitedFor(state, an) {
   const k = state.snapInMotion && an && an === state.analysis ? state.setKey : null;
   const rd = k && k.reads[0];

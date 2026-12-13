@@ -97,18 +97,19 @@ function callsAt(s, setup) {
   };
 }
 
-// Whether calls at the line change the snap: a hard count or a dummy call
-// always does (they draw from its dice); otherwise the snap with them and
-// without, made at the line, the same play (its concept, drop, reads in order
-// and every man's route) or not. A hot route to the route a man already runs,
-// or a call made and taken back, changes nothing.
+// Whether calls at the line change the snap: the snap with them and without,
+// made at the line, the same play (its concept, drop, reads in order and
+// every man's route), the same play clock (the defense's tells run on it, so
+// a call that takes clock moves them against the rest of the snap) and the
+// defense shown the same, or not. A hot route to the route a man already
+// runs, or a call made and taken back, changes nothing. (Calls draw from dice
+// of their own, engine.js lineRng: what one does doesn't hang on when.)
 export function callsChangePlay(setup, calls) {
-  if (calls.some((c) => c.type === "hardCount" || c.type === "dummy")) return true;
   const at = (callsMade) => {
     const s = createSnap({ ...setup, playClock: AT_LINE_CLOCK });
     command(s, { type: "set" });
     for (const { at, ...cmd } of callsMade) command(s, cmd);
-    return JSON.stringify([s.concept, s.dropKey, s.reads.map((r) => r.id), s.offense.map((p) => [p.id, p.routeKey])]);
+    return JSON.stringify([s.concept, s.dropKey, s.reads.map((r) => r.id), s.offense.map((p) => [p.id, p.routeKey]), s.playClock, s.revealed || 0, s.revealUntil !== undefined]);
   };
   return at(calls) !== at([]);
 }

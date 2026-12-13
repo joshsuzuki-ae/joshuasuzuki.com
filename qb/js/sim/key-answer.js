@@ -19,11 +19,14 @@ export const caughtEnough = (rd) => rd.comp >= ((rd.air ?? 0) >= DEEP_AIR ? DEEP
 // True when the key's first read is its answer: studied as the best
 // (bestId), worth ANSWER_WORTH or more, caught enough on its fresh study, and
 // not out-valued by another read on the numbers the card shows (beaten). A
-// key with no reads has none. A pure function of the key's own fields. (The
-// Daily also makes a shovel's only throw once and draws again if it isn't
-// caught: game.js onlyThrowCaught, which needs the game.)
-export function keyHasAnswer(key) {
-  if (!key || !key.bestId || key.beaten) return false;
+// key with no reads has none. A pure function of the key's own fields.
+// `atTheLine`: a key made under his calls at the line, which can't be drawn
+// again as the Daily's is when another read beats its first, so being beaten
+// doesn't count against it. (The Daily also makes a shovel's only throw once
+// and draws again if it isn't caught: game.js onlyThrowCaught, which needs the
+// game.)
+export function keyHasAnswer(key, { atTheLine = false } = {}) {
+  if (!key || !key.bestId || (key.beaten && !atTheLine)) return false;
   const rd = key.reads[0];
   return !!rd && rd.value >= ANSWER_WORTH && caughtEnough(rd);
 }
