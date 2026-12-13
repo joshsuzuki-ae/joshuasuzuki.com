@@ -3771,7 +3771,7 @@ test("men standing on one spot are eased apart at a man's speed, and the man the
   assert.ok(Math.abs(list[1].y - list[0].y - 0.76) < 1e-9);
 });
 
-test("a rusher who beats his man, without a snap: he goes by one shoulder and the blocker turns with him on his feet, stepping round; he is drawn to one side, never nearer the quarterback than he is, back where he is once he is past, and on his spot when he gets to the quarterback; the linemen beside them turn to him; the teach tape shows it as it was drawn live; and with nobody beaten, by a rusher nobody had, and on a replay that is not told its moment, they are drawn as they were", async () => {
+test("a rusher who beats his man, without a snap: he goes by one shoulder and the blocker turns with him on his feet, stepping round; he is drawn to one side, never nearer the quarterback than he is, back where he is once he is past, and on his spot when he gets to the quarterback; the linemen beside them turn to him; the teach tape shows it as it was drawn live; a lineman with nobody on him turns to a rusher nobody had whom he helps on; and with nobody beaten, by a rusher he doesn't help on, and on a replay that is not told its moment, they are drawn as they were", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
   const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
@@ -3783,14 +3783,16 @@ test("a rusher who beats his man, without a snap: he goes by one shoulder and th
   // quarterback, which is through the blocker. Wired as the scene wires
   // them. `from`: how far from the quarterback, `wide`: how far to one side
   // of him, `other`: a lineman with nobody on him, that far [across, up]
-  // from the blocker, `beats`: false for a rusher who comes free with
+  // from the blocker (as the simulation has a spare lineman, he helps on
+  // any rusher, or, `only`, on those of the quarterback's count), `beats`:
+  // false for a rusher who comes free with
   // nobody ever on him, `letGo`: his blocker lets him go as the ball is
   // thrown (he has not won), `floored`: the blocker is knocked down with
   // his man still on him, `replay`: a replay that isn't told which moment
   // it is showing, `every`: a page that draws one frame in that many,
   // `live`: false for a play nobody draws live, `tape`: the teach tape,
   // run after the play from that step on (the rows are the tape's).
-  const shed = ({ from = 6, wide = 0, edge = false, beats = true, letGo = false, floored = false, replay = false, other = null, secs = 1.4, every = 1, live = true, tape = null } = {}) => {
+  const shed = ({ from = 6, wide = 0, edge = false, beats = true, letGo = false, floored = false, replay = false, other = null, only = null, secs = 1.4, every = 1, live = true, tape = null } = {}) => {
     const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, concept: "verts", kill: "stick", auto: true });
     m.engine.command(state, { type: "snap" });
     m.engine.step(state);
@@ -3809,7 +3811,7 @@ test("a rusher who beats his man, without a snap: he goes by one shoulder and th
     b.block = { rusherId: r.id, engaged: true };
     if (other) {
       [n.x, n.y, n.vx, n.vy] = [b.x + other[0], b.y + other[1], 0, 0];
-      n.block = { rusherId: null, engaged: false };
+      n.block = { rusherId: null, help: true, ...(only ? { only: new Set(only) } : {}) };
     }
     const wire = () => ({ motion: m.motion.createMotion(), captured: m.captured.createCaptured(lib), apart: m.motion.createApart(), now: 0, rows: [] });
     const draw = (W, ctx, i, dt) => {
@@ -3954,9 +3956,16 @@ test("a rusher who beats his man, without a snap: he goes by one shoulder and th
   assert.ok(most(rows, (w) => Math.abs(w.gives)) > 0.6 && least(rows, (w) => w.apart) > 0.7, `the blocker gives ${most(rows, (w) => Math.abs(w.gives)).toFixed(2)} yd; they are drawn ${least(rows, (w) => w.apart).toFixed(2)} apart at the nearest`);
   assert.ok(most(rows, (w) => w.nearer) < 1e-9, `he is drawn ${most(rows, (w) => w.nearer).toFixed(3)} yd nearer the quarterback than he is`);
 
-  // As they were. A rusher who comes free with nobody ever on him is not
-  // drawn to one side, and the lineman beside him faces up the field.
+  // A rusher who comes free with nobody ever on him is not drawn to one
+  // side, and nobody is beaten. The lineman beside him, with nobody on
+  // him, turns to him, as the simulation slides him to help on him: he
+  // stood facing up the field with the rusher going by his shoulder.
   rows = shed({ beats: false, other: [1.2, 0] });
+  assert.ok(rows.every((w) => !w.freed && !w.beaten && Math.abs(w.side) < 1e-9));
+  assert.ok(most(rows.filter((w) => w.t >= 0.3 && w.t <= 0.7), (w) => w.beside.faces) < (30 * Math.PI) / 180, `the lineman beside a rusher nobody had faces ${((most(rows.filter((w) => w.t >= 0.3 && w.t <= 0.7), (w) => w.beside.faces) * 180) / Math.PI).toFixed(0)} degrees off him`);
+  // As they were: with the quarterback's count leaving that rusher out,
+  // the simulation doesn't slide him to him, and he faces up the field.
+  rows = shed({ beats: false, other: [1.2, 0], only: [] });
   assert.ok(rows.every((w) => !w.freed && !w.beaten && Math.abs(w.side) < 1e-9 && Math.abs(w.beside.face - Math.PI / 2) < 1e-6));
   // A blocker knocked down with his man still on him is on the ground.
   rows = shed({ floored: true });
