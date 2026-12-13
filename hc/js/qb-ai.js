@@ -19,11 +19,21 @@ export const QB_PROFILE = {
   deepBall: 0.9, // how well he places a ball that travels 20 yards and more (0 to 1)
   arm: 56, // the farthest he will try to throw it, in yards from where he stands
   // The concepts he reads by their key defender (see readKey). A key read is on only where it beats his own
-  // picture of the windows. Smash carries a read in the engine too and is off: read as well as he can read
-  // it, it is five points better on success and 1.9 yards a call worse.
-  keys: ["stick", "slantFlat", "daggerStick"],
-  // And the ones he reads by their key only on third and 3 to 5, where converting is the measure: Smash
-  // converts 12, 5 and 5 points more there read off the corner, and is worth less a call everywhere else.
+  // picture of the windows. The engine keeps two things about the key defender: the move he has made (he
+  // can get to one of the read's routes and has left the other) and the route he is leaning to (the one he
+  // would be less late to). Each call reads the one that sends the ball to the better throw.
+  // The move he has made: Stick (0.7 yards a call and 7 points of success better than on the lean), Dagger-
+  // Stick (the same either way) and Burner Post (0.8 yards and 5 points better than his picture on first
+  // and 10, where the lean was 0.9 yards worse).
+  madeKeys: ["stick", "daggerStick", "burnerPost"],
+  // The lean: Slant-Flat. The flat defender has made no move by the time the slant is ready, so there is
+  // nothing else to read; the lean describes him badly that early and points to the better throw anyway.
+  // Yankee is off: on the lean it is 4.6 yards a call worse than his picture, on the move made it is level.
+  keys: ["slantFlat"],
+  // And the ones he reads by their lean only on third and fourth and 3 to 5, where converting is the
+  // measure: Smash converts 10, 4 and 2 points more there read off the corner, and is worth 1.3 yards a
+  // call less everywhere. (The corner's bail is a made move only once the deep men's plan gives him the
+  // corner route, after the hitch has closed.)
   moneyKeys: ["smash"],
 };
 
@@ -160,9 +170,10 @@ function inTheLane(state, r) {
   return false;
 }
 
-// The concepts he reads by their key defender are in his profile (`keys`). The read is the engine's
-// (qb/js/sim/concept-keys.js): the man with that job in the coverage and which of the read's two routes he
-// is on. When he looks, how often he reads it wrong and what he does after are his.
+// The concepts he reads by their key defender are in his profile (`madeKeys`, `keys`, `moneyKeys`). The
+// read is the engine's (qb/js/sim/concept-keys.js): the man with that job in the coverage, and which of the
+// read's two routes he is on (the move he has made) or leaning to. When he looks, how often he reads it
+// wrong and what he does after are his.
 
 // The key read, once a snap, with a clean pocket: when his first read is ready to throw (a slant once it has
 // cleared the man in its lane) he looks at the key defender first. The read has to have started (the route
@@ -177,8 +188,12 @@ function inTheLane(state, r) {
 // any other call. True while he is waiting on the key, or coming off his read because of it.
 function readKey(ai, state, cur) {
   const p = ai.profile;
-  const keyed = (p.keys || []).includes(state.concept) || ((p.moneyKeys || []).includes(state.concept) && state.down === 3 && state.togo >= 3 && state.togo <= 5);
-  const k = keyed ? keyMove(state) : null;
+  const made = (p.madeKeys || []).includes(state.concept);
+  const leaned = (p.keys || []).includes(state.concept) || ((p.moneyKeys || []).includes(state.concept) && state.down >= 3 && state.togo >= 3 && state.togo <= 5);
+  const seen = made || leaned ? keyMove(state) : null;
+  // (The move he has made, where that is what he reads: none until the defender has made one.)
+  const c = seen && made ? seen.commit || { move: null, on: null, to: null, toId: null } : null;
+  const k = c ? { ...seen, move: c.move, on: c.on, to: c.to, toId: c.toId } : seen;
   if (!k) {
     ai.key = { id: null };
     return false;
