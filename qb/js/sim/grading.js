@@ -219,7 +219,8 @@ export function gradeSnap(state) {
     return done("Scramble", { kind: "scramble", offSchedule });
   }
   if (ti && ti.throwaway) {
-    notes.unshift(state.pressure.level === "clean" ? "Threw it away with time. Was there really nothing?" : "Smart throwaway. Live for the next down.");
+    // (On a key with no answer the reason has just said nothing good was there.)
+    notes.unshift(state.pressure.level !== "clean" ? "Smart throwaway. Live for the next down." : none ? "Threw it away with time." : "Threw it away with time. Was there really nothing?");
     return done("Throwaway", { kind: "away" });
   }
 
@@ -241,7 +242,8 @@ export function gradeSnap(state) {
     if (v.verdict === "late") {
       checks.lateBy = v.lateBy;
       notes.push(`Late: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
-    } else if (v.verdict === "anticipation") notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
+    // (Not on a key with no answer: nobody was there to be thrown open.)
+    } else if (v.verdict === "anticipation" && !none) notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
     else if (v.verdict === "early" && !view.credited(oracleRead)) notes.push(`Early: his moment was ${oracleRead.idealT.toFixed(2)} s.`);
     // (Where the card's reason or its tape says a shade early: the card shows when the ball left his hand, not when he pressed.)
     else if (v.verdict === "step" && (view.credited(oracleRead) || view.isAnswer(oracleRead))) notes.push(`A shade early: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
@@ -321,7 +323,8 @@ export function gradeSnap(state) {
     const y = r.yards;
     // (Not on the key's answer where the release keeps its worth: on time, or a hair late.)
     const keptAnswer = !!oracleRead && !!checks.keeps && view.answers.includes(oracleRead);
-    if (!r.td && y < state.togo && state.down >= 3 && !onTime && !keptAnswer) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down. Throw it past the line to gain.`);
+    // (On a key with no answer the fact stands, and the advice doesn't: the card has said no throw past it was there.)
+    if (!r.td && y < state.togo && state.down >= 3 && !onTime && !keptAnswer) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down.${none ? "" : " Throw it past the line to gain."}`);
     if (r.td) notes.unshift("Touchdown!");
     else if (y >= state.togo) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
     else if (state.down <= 2 && y >= successYards(state)) notes.unshift(`On schedule: +${y.toFixed(0)} on ${state.down === 1 ? "1st" : "2nd"} and ${Math.round(state.togo)}.`);
@@ -330,7 +333,8 @@ export function gradeSnap(state) {
   }
   // Not completed. The right read on time keeps its grade; the card says so.
   const said = `${READ_RESULT[r.why] || "Incomplete"}.`;
-  const onTimeNote = !onTime ? null : checks.verdict === "step" ? said : `${none ? "The best of what was left" : "Right read"}, on time. ${said} Graded as the read.`;
+  // (On a key with no answer there is no read's worth to keep: it is 0 caught or not.)
+  const onTimeNote = !onTime ? null : checks.verdict === "step" ? said : none ? `The best of what was left, on time. ${said} Graded the same caught or not.` : `Right read, on time. ${said} Graded as the read.`;
   if (onTimeNote) notes.unshift(onTimeNote);
   // (Not on a key with no answer: the pages' lower third tags this "Right read", and nothing there is one.)
   if (onTime && checks.verdict !== "step" && !none) gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };

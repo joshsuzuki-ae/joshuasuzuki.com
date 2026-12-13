@@ -20,6 +20,7 @@ const PLACED = [
   ["one test says whether a release keeps the read's worth", 0],
   ["one test says whether a key has an answer", 0],
   ["a key made at the line with no answer", 0],
+  ["on a key with no answer no note asks", 0],
   ["a key made at the line with no reads at all", 0],
   ["a pick the rule turns into a hand on the ball", 0],
   ["where the film room calls the man thrown to open", 0],
@@ -4391,6 +4392,66 @@ test("a key made at the line with no answer: the box says so and names the best 
   // The page's box.
   const panels = require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "ui", "panels.js"), "utf8");
   assert.ok(panels.includes("No good answer") && panels.includes("The best of what was left: ") && panels.includes("The answer key found no throw to study."));
+});
+
+test("on a key with no answer no note asks for a throw that wasn't there: a throwaway from a clean pocket, the best of what was left on time and not caught, a throw before the break, and short of the sticks on 3rd down. On a key with an answer the notes stand", async () => {
+  const m = await load();
+  const seen = { away: 0, awayAnswer: 0, miss: 0, anticipation: 0, anticipationAnswer: 0, sticks: 0, sticksAnswer: 0 };
+  for (const [book, day] of [["mcvay", 13], ["johnson", 13]]) {
+    const game = dailyOf(m, book, `2026-12-${day}`);
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      if (!an || !an.reads.length || an.inMotion) continue;
+      const where = `${book} Dec ${day} ${sc.concept} vs ${sc.coverage}`;
+      const answer = an.reads[0];
+      // The snap's own key, and the same key failing the Daily's test of caught enough put in at the line: no answer, the same best read.
+      const none = keyLike(an, {});
+      none.reads[0].comp = 0.125;
+      const play = (key, pick) => {
+        const s = playWithKey(m, game, sc, key, pick);
+        return { s, g: m.grading.gradeSnap(s) };
+      };
+      // Thrown away from the pocket.
+      for (const [key, words] of [[an, "Threw it away with time. Was there really nothing?"], [none, "Threw it away with time."]]) {
+        const { s, g } = play(key, () => ({ away: 0.6 }));
+        if (!s.throwInfo || !s.throwInfo.throwaway || s.pressure.level !== "clean") continue;
+        assert.equal(g.notes[0], words, where);
+        seen[key === an ? "awayAnswer" : "away"]++;
+      }
+      // The best of what was left on time, not caught.
+      const on = play(none, () => ({ id: answer.id, t: answer.idealT }));
+      if (on.s.throwInfo && on.s.throwInfo.targetId === answer.id) {
+        for (const why of ["dropped", "broken up"]) {
+          const g = m.grading.gradeSnap({ ...on.s, result: { kind: "incomplete", why, by: null, yards: 0, t: on.s.result.t, timeToThrow: on.s.result.timeToThrow } });
+          assert.ok(!g.notes.some((n) => /Graded as the read/.test(n)), `${where}, ${why}: ${g.notes.join(" / ")}`);
+          if (!/^The best of what was left, on time\./.test(g.notes[0])) continue;
+          assert.match(g.notes[0], /^The best of what was left, on time\. .+\. Graded the same caught or not\.$/, `${where}, ${why}`);
+          seen.miss++;
+        }
+      }
+      // Thrown in the lead of his window, before he broke.
+      for (const key of [an, none]) {
+        const { s, g } = play(key, () => ({ id: answer.id, t: answer.idealT - 0.25 }));
+        if (!s.throwInfo || s.throwInfo.targetId !== answer.id || g.checks.verdict !== "anticipation") continue;
+        assert.equal(g.notes.includes("Anticipation: the ball was out before he broke. That's throwing a guy open."), key === an, `${where}: ${g.notes.join(" / ")}`);
+        seen[key === an ? "anticipationAnswer" : "anticipation"]++;
+      }
+      // Late, caught short of the sticks on a third and long.
+      for (const key of [an, none]) {
+        const s = playWithKey(m, game, sc, key, () => ({ id: answer.id, t: answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.5 }));
+        if (!s.throwInfo || s.throwInfo.targetId !== answer.id) continue;
+        s.down = 3;
+        s.togo = 15;
+        s.result = { kind: "complete", yards: 2, t: s.result.t, timeToThrow: s.result.timeToThrow };
+        const g = m.grading.gradeSnap(s);
+        const short = g.notes.filter((n) => /^Short of the sticks/.test(n));
+        if (key === none) assert.deepEqual(short, ["Short of the sticks on 3rd down."], `${where}: ${g.notes.join(" / ")}`);
+        else if (short.length) assert.deepEqual(short, ["Short of the sticks on 3rd down. Throw it past the line to gain."], where);
+        seen[key === an ? "sticksAnswer" : "sticks"] += short.length;
+      }
+    }
+  }
+  for (const [k, n] of Object.entries(seen)) assert.ok(n >= 4, `${n} cards: ${k}`);
 });
 
 test("a hot route that leaves no good answer (Johnson, 15 Dec 2026, snap 4: Y to a fade, caught 1 time in 8): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
