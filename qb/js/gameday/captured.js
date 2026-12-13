@@ -443,14 +443,17 @@ function heldTo(J, was, x, y, dt, throwing) {
 // and on the way the simulation has him going as far as `leads` seconds
 // of it take him (no more than `reach`): a foot that went after a mark
 // moving with his hips came down still going. The feet take turns, the
-// one ahead first, the next once the other is `lands` of the way down
-// (either, at once, `far` yards out). Where a foot belongs is where the
-// take has it from his hips on the whole of its stride (as it had it at
-// each of `phases` points through the stride, the last time he was
-// there): a take's own feet swing on through it, and a foot set down
-// where the take's was when it landed had to go again at once. A foot
-// down is at the height a man's ankle is standing. Out of his set the
-// take has his legs again (`eases`).
+// next once the other is `lands` of the way down (either, at once, `far`
+// yards out). The one ahead goes first: along the way the simulation has
+// him going, or, with it under `moving` yards a second, the way his hips
+// are drawn going. Turning faster than `opens` radians a second it is the
+// one on the side he turns to, which drops back, and it may go again.
+// Where a foot belongs is where the take has it from his hips on the
+// whole of its stride (as it had it at each of `phases` points through
+// the stride, the last time he was there): a take's own feet swing on
+// through it, and a foot set down where the take's was when it landed had
+// to go again at once. A foot down is at the height a man's ankle is
+// standing. Out of his set the take has his legs again (`eases`).
 // goes: how fast the simulation has him going, [x, y] yards a second.
 // r.feet: { hold, hips and a: where his hips were and which way across,
 // moves: how fast they are going and turning ([x, y] yards and radians a
@@ -458,7 +461,7 @@ function heldTo(J, was, x, y, dt, throwing) {
 // on the turf, which way it points, how far through a step (-1: down),
 // where the step began and where it lands, where the take had it from his
 // hips (along them and across) at each point of its stride] }.
-const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, lands: 0.8, lifts: 0.06, eases: 8 };
+const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, lands: 0.8, lifts: 0.06, eases: 8, opens: 2, moving: 0.5 };
 function stepsRound(J, r, on, dt, k, jump, goes) {
   if (jump || (!on && !r.feet)) {
     r.feet = null;
@@ -491,13 +494,19 @@ function stepsRound(J, r, on, dt, k, jump, goes) {
     const [u, v] = [seen.reduce((s, w) => s + w[0], 0) / seen.length, seen.reduce((s, w) => s + w[1], 0) / seen.length];
     return [hips[0] + u * ca - v * sa, hips[1] + u * sa + v * ca];
   });
-  const ahead = (belongs[1][0] - belongs[0][0]) * goes[0] + (belongs[1][1] - belongs[0][1]) * goes[1] > 0 ? [1, 0] : [0, 1];
+  // (legs[0] is his left: turning left, to positive angles, it is his left foot.)
+  const spins = Math.abs(F.moves[2]) > PIVOT.opens ? (F.moves[2] > 0 ? 0 : 1) : -1;
+  // (Which way he goes: as the simulation has him going, or, stopped
+  // there, as he is drawn going, given way.)
+  const way = Math.hypot(goes[0], goes[1]) > PIVOT.moving ? goes : F.moves;
+  const ahead = spins >= 0 ? [spins, 1 - spins] : (belongs[1][0] - belongs[0][0]) * way[0] + (belongs[1][1] - belongs[0][1]) * way[1] > 0 ? [1, 0] : [0, 1];
   const offs = F.at.map((f, i) => Math.hypot(belongs[i][0] - f.x, belongs[i][1] - f.y));
   for (const i of ahead) {
     const [f, o, L, w] = [F.at[i], F.at[1 - i], J.legs[i], want[i]];
     const off = offs[i];
-    // (The feet take turns, unless the other one is where it belongs.)
-    const turn = F.last !== i || offs[1 - i] < off / 2;
+    // (The feet take turns, unless the other one is where it belongs or
+    // he is opening to this one's side.)
+    const turn = F.last !== i || offs[1 - i] < off / 2 || i === spins;
     if (f.t < 0 && ((off > PIVOT.reach * k && turn && (o.t < 0 || o.t >= PIVOT.lands)) || off > PIVOT.far * k)) {
       F.last = i;
       const [T, M] = [PIVOT.takes, F.moves];
