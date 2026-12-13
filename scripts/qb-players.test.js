@@ -3513,6 +3513,80 @@ test("after a score, without a snap: the men who come to him flank him. Nobody's
   );
 });
 
+test("after his own touchdown, without a snap, from his helmet: nobody of the other side stays in his face. A man who pulled up in front of him steps out by the side he is on and walks off, a man running on at him turns aside, a man whose way off crosses him goes round, and his own side still come to him; from another camera they go as they did", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const angleBetween = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  const BERTH = 1.5;
+  // He has run it in and stands a yard into the end zone, his ten a few
+  // yards behind him. Of the other side: the WILL has pulled up a yard
+  // straight in front of him; the nickel is at his right elbow, going his
+  // way; the left corner is running on at him from four yards deep; the
+  // free safety stands two and a half yards off, in where his teammates
+  // will stand, with him on the straight way to its own sideline (0.8 yd
+  // from it); the Mike is beside him, three yards off.
+  const men = {
+    o_QB: [30, 101, 0, 8], o_LT: [27, 95], o_LG: [28.5, 95], o_C: [30, 95], o_RG: [31.5, 95], o_RT: [33, 95], o_Y: [34.5, 95.5], o_X: [24, 93], o_Z: [36, 93], o_H: [25.5, 95.5], o_RB: [30, 93],
+    d_WILL: [30.15, 102.1], d_NB: [30.65, 101.05, 0, 2.5], d_LCB: [29.4, 105, 0.6, -5.5], d_FS: [28.6, 102.9], d_MIKE: [33, 100.5],
+  };
+  const other = Object.keys(men).filter((id) => id.startsWith("d_"));
+  const drawn = (eyes) => {
+    const state = scoredPlay(m, "scramble", "o_QB", men);
+    return drawnScore(m, lib, state, 7, eyes ? { eyes } : {});
+  };
+  const track = drawn("o_QB");
+  const he = track.get("o_QB");
+  const off = (id, i) => apart(track.get(id)[i], he[i]);
+  const bearing = (id, i) => Math.atan2(track.get(id)[i].y - he[i].y, track.get(id)[i].x - he[i].x);
+  if (process.env.DIAG) for (const id of other) console.log(id, track.get(id).filter((r, i) => i % 12 === 0 && i <= 300).map((r, i) => `${off(id, i * 12).toFixed(2)}/${r.speed.toFixed(1)}${r.kind === "dejected" ? "d" : ""}`).join(" "));
+  // He is where the simulation has him throughout.
+  assert.ok(apart(he[0], he[420]) < 1e-6);
+  // From a second and a quarter after the whistle nobody of the other side
+  // is inside the berth, and nobody comes back into it.
+  for (const id of [...track.keys()].filter((x) => x.startsWith("d_")))
+    for (let i = 75; i <= 420; i++) assert.ok(off(id, i) >= BERTH - 0.03, `${id} is ${off(id, i).toFixed(2)} yd from him ${(i / 60).toFixed(2)} s after the whistle`);
+  // The man in front of him doesn't stand there. He is moving within
+  // half a second and out within 1.1 s, and he goes out by the side he
+  // is on: not across him.
+  const will = track.get("d_WILL");
+  assert.ok(off("d_WILL", 0) < 1.2);
+  assert.ok(will[30].speed > 0.3, `half a second after the whistle the man in front of him is going ${will[30].speed.toFixed(2)} yd/s`);
+  const outAt = will.findIndex((r, i) => off("d_WILL", i) >= BERTH);
+  assert.ok(outAt > 0 && outAt <= 66, `the man in front of him is out of the berth ${(outAt / 60).toFixed(2)} s after the whistle`);
+  for (let i = 0; i <= outAt; i++) assert.ok(Math.abs(angleBetween(bearing("d_WILL", i), bearing("d_WILL", 0))) < 0.8, `${(i / 60).toFixed(2)} s after the whistle he is ${angleBetween(bearing("d_WILL", i), bearing("d_WILL", 0)).toFixed(2)} rad round him from where he was`);
+  // The man at his elbow is out by a second and a quarter.
+  const nbOut = track.get("d_NB").findIndex((r, i) => i > 6 && off("d_NB", i) >= BERTH);
+  assert.ok(nbOut > 0 && nbOut <= 75, `the man at his elbow is out of the berth ${(nbOut / 60).toFixed(2)} s after the whistle`);
+  // The man running on at him never comes into it, and the man whose way
+  // off crossed him goes by outside it and gets off.
+  for (const id of ["d_LCB", "d_FS"]) {
+    const least = Math.min(...track.get(id).map((r, i) => off(id, i)));
+    assert.ok(least >= BERTH - 0.03, `${id} comes ${least.toFixed(2)} yd from him`);
+  }
+  assert.ok(track.get("d_FS")[420].y < he[420].y - 2 && off("d_FS", 420) > 5, `the free safety ends ${off("d_FS", 420).toFixed(1)} yd from him`);
+  // Every one of them gets off: none is still by him at the end.
+  for (const id of other) assert.ok(off(id, 420) > 4, `${id} ends ${off(id, 420).toFixed(2)} yd from him`);
+  // His own side still come to him, as they did: all ten within three
+  // yards of him, none nearer than two on the way.
+  for (const id of Object.keys(men).filter((x) => x.startsWith("o_") && x !== "o_QB")) {
+    assert.ok(off(id, 420) < 3, `${id} ends ${off(id, 420).toFixed(2)} yd from him`);
+    const least = Math.min(...track.get(id).map((r, i) => off(id, i)));
+    assert.ok(least >= 2, `${id} comes ${least.toFixed(2)} yd from him`);
+  }
+
+  // From any other camera nothing is asked of them. The same men, with
+  // the camera in the free safety's helmet: the man in front of him still
+  // goes off by him, inside what would be the berth.
+  {
+    const far = drawn("d_FS");
+    const him = far.get("o_QB");
+    const least = Math.min(...far.get("d_WILL").map((r, i) => (i >= 45 && r.speed > 0.6 ? apart(r, him[i]) : 9)));
+    if (process.env.DIAG) console.log("from another camera the WILL goes by at", least.toFixed(2));
+    assert.ok(least < BERTH - 0.2, `from another camera the man in front of him goes by ${least.toFixed(2)} yd from him`);
+  }
+});
+
 test("the player the camera is in gets up once he is alone: slowly, his head level and downfield before his eyes are a yard up, and nothing on the lens", async () => {
   const m = await load();
   const tools = eyeTools(m);

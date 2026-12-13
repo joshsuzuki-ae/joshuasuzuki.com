@@ -464,6 +464,22 @@ const HANGS = [2.2, 3.2];
 // is by `clear[2]` seconds after the whistle, and not in the way of a
 // man still coming to the scorer (inTheirWay, `clear[3]` yards), nor
 // beside one of them who is standing (byOne, `clear[4]` and `clear[5]`).
+// When the camera sits in the scorer's own helmet (a quarterback who ran
+// it in), nobody of the other side comes by his face or stands in it:
+// each keeps `berth[0]` yards from him over the ground (clearOfHim). A man
+// inside that at the whistle, or pulled up inside it, doesn't stand there:
+// he steps straight out, by the side he is already on, and walks off. A
+// man whose way off would cross it goes round it by the side he is on
+// (`berth[1]` yards wider, so that he doesn't graze it), and a man still
+// running on at the whistle turns aside for it and pulls up as hard as
+// for a man in front of him (looking as far ahead as he needs to stop,
+// and `berth[3]` yards). `berth[2]`: how far outside the field's lines a
+// man may step to be out of it. The man beaten for it, turned away from
+// inside it, stops with his hand to his head clear of the men come to the
+// scorer as he does; with none coming, `berth[4]` yards beyond it. (He scores a step over the goal line with
+// the men who were closing on him in the end zone in front of him: on
+// 636 of his touchdown runs from the 4, the 3 and the 2 one of them went
+// by inside a yard of his eyes on 55%, 1.6 s after the whistle.)
 // The cameras and the quarterback all look down the field, so across it
 // is beside them in the picture; a yard behind their backs was in among
 // them. back: a scorer carried out of the field by more than the first
@@ -532,7 +548,7 @@ const HANGS = [2.2, 3.2];
 // next man's (`paces`). The clapping is a loop `claps[0]` seconds long,
 // in which each man has his own of `claps[1]` places, `claps[2]` of them
 // on from the last man's: no two are ever at the same place in it.
-const SCORE = { joins: 22, jog: 6.8, hurries: 7, ring: [1.8, 1.8, 5.2, 0.6, 1.1, 2.6, 0.9, 3, 0.4], flank: [1, 3, 0.3], settles: [0.1, 0.45], sulks: [1.7, 2.8], leaves: [0.8, 2.6], round: 8, inside: 2, among: [12, 88], lasts: 3.2, held: [2.2, 0.35, 0.8, 0.3], paces: [0.94, 1.06], claps: [2.05, 11, 4], beside: 4, near: 9, flings: 0.75, wide: [[0, 0.7], [2.1, 3.2]], apart: 0.12, meanwhile: 0.8, line: 1.2, deep: 12, starts: [0.4, 2.6], turn: [1.2, 0.3], back: [0.3, 0.75], clear: [2, 5, 3.5, 2, 1.4, 4.2, 1.5], away: 2.5, pumps: 1.9, next: 3, spare: [["pump", 1.25], ["over", 1.35], ["up", 1.2], ["celebrate", 1]], spares: 2 };
+const SCORE = { joins: 22, jog: 6.8, hurries: 7, ring: [1.8, 1.8, 5.2, 0.6, 1.1, 2.6, 0.9, 3, 0.4], flank: [1, 3, 0.3], settles: [0.1, 0.45], sulks: [1.7, 2.8], leaves: [0.8, 2.6], round: 8, inside: 2, among: [12, 88], lasts: 3.2, held: [2.2, 0.35, 0.8, 0.3], paces: [0.94, 1.06], claps: [2.05, 11, 4], beside: 4, near: 9, flings: 0.75, wide: [[0, 0.7], [2.1, 3.2]], apart: 0.12, meanwhile: 0.8, line: 1.2, deep: 12, starts: [0.4, 2.6], turn: [1.2, 0.3], back: [0.3, 0.75], clear: [2, 5, 3.5, 2, 1.4, 4.2, 1.5], berth: [1.5, 0.35, 1, 0.5, 2.5], away: 2.5, pumps: 1.9, next: 3, spare: [["pump", 1.25], ["over", 1.35], ["up", 1.2], ["celebrate", 1]], spares: 2 };
 const ARMS_UP = ["celebrate", SCORE.lasts];
 // (Thrown out once, and dropped.)
 const ARMS_ONCE = ["celebrate", 1];
@@ -1304,6 +1320,44 @@ export function createAfter() {
     const first = by(side);
     return inside(first) || !inside(by(-side)) ? first : by(-side);
   }
+  // How far inside the berth of a scorer the camera sits in he is (yards;
+  // none, or not one of the men who keep it: 0 or less).
+  const inBerth = (p, r, more = 0) => (r.berth ? SCORE.berth[0] + more - Math.hypot(p.x + r.x - r.berth[0], p.y + r.y - r.berth[1]) : -1);
+  // Where a man of the other side heads for on his way to `to`, to keep
+  // that berth (SCORE.berth): straight out of it when he is inside, by the
+  // side he is on; round it, by the side he is on, when it is between him
+  // and where he is going; or `to`.
+  function clearOfHim(p, r, to) {
+    if (!r.berth) return to;
+    const [cx, cy] = r.berth;
+    const [x, y] = [p.x + r.x, p.y + r.y];
+    const [ex, ey] = [cx - x, cy - y];
+    const d = Math.hypot(ex, ey);
+    const [dx, dy] = [to[0] - x, to[1] - y];
+    const far = Math.hypot(dx, dy);
+    if (d < SCORE.berth[0]) {
+      // (On top of him, the way he was going.)
+      const [ux, uy] = d > 0.05 ? [-ex / d, -ey / d] : far > 0.01 ? [dx / far, dy / far] : [1, 0];
+      const out = SCORE.berth[2];
+      const lines = (ax, ay) => ax > -out && ax < FIELD_WIDTH + out && ay > END_LINE_OWN - out && ay < END_LINE_OPP + out;
+      if (lines(cx + ux * (SCORE.berth[0] + SCORE.berth[1]), cy + uy * (SCORE.berth[0] + SCORE.berth[1]))) return [x + ux, y + uy];
+      // (Between him and a line of the field: along it, the way he is
+      // going, and out as he can.)
+      const turn = -uy * dx + ux * dy >= 0 ? 1 : -1;
+      return [x - uy * turn + ux * 0.2, y + ux * turn + uy * 0.2];
+    }
+    const wide = SCORE.berth[0] + SCORE.berth[1];
+    if (far < 0.01) return to;
+    const along = (ex * dx + ey * dy) / far;
+    const left = (dx * ey - dy * ex) / far;
+    if (along <= 0 || along >= far || Math.abs(left) >= wide) return to;
+    const a = Math.atan2(ey, ex) - (left >= 0 ? 1 : -1) * Math.asin(Math.min(1, wide / d));
+    const reach = Math.max(0.75, Math.sqrt(Math.max(0, d * d - wide * wide)));
+    // (Nearer than he goes round it: out to that as he goes. Along it at
+    // the berth's own edge he was a hand's breadth inside it, off and on.)
+    const out = (Math.max(0, wide - d) * 3) / d;
+    return [x + Math.cos(a) * reach - ex * out, y + Math.sin(a) * reach - ey * out];
+  }
   // He begins `acts`: with something else first, when the first of them
   // is what a man beside him is doing.
   function react(state, p, r, acts, deadFor) {
@@ -1500,12 +1554,15 @@ export function createAfter() {
     // (Where the scorer's teammates are coming to stand, for the men of
     // the other side: see clearOf, past and wayOut.)
     const crowd = hero && near.length ? [at[0], at[1], radius, hero.id, open] : null;
+    // (And the berth they keep of him when the camera sits in his helmet:
+    // clearOfHim. He is left where the simulation has him, so it is there.)
+    const berth = hero && hero.id === eyes ? [hero.x, hero.y] : null;
     for (const p of losers) {
       const to = [edge(p), clamp(p.y, SCORE.among[0], SCORE.among[1])];
       const sulks = p === beaten ? SCORE.sulks[0] : won === "D" && p === state.qb ? SCORE.sulks[1] : 0;
       // (The men round him are the first to turn away.)
       const leaves = hero && Math.hypot(p.x - at[0], p.y - at[1]) < SCORE.round ? SCORE.settles : SCORE.leaves;
-      roles.set(p.id, sulks ? { next: "react", acts: [["dejected"]], sulks: sulks + frac(p, 5) * 0.6, to, low: true, wait: SCORE.settles[0], crowd } : { next: "walk", to, low: true, wait: leaves[0] + frac(p, 9) * (leaves[1] - leaves[0]), soon: SCORE.settles[0] + frac(p, 9) * (SCORE.settles[1] - SCORE.settles[0]), crowd });
+      roles.set(p.id, sulks ? { next: "react", acts: [["dejected"]], sulks: sulks + frac(p, 5) * 0.6, to, low: true, wait: SCORE.settles[0], crowd, berth } : { next: "walk", to, low: true, wait: leaves[0] + frac(p, 9) * (leaves[1] - leaves[0]), soon: SCORE.settles[0] + frac(p, 9) * (SCORE.settles[1] - SCORE.settles[0]), crowd, berth });
     }
     return roles;
   }
@@ -1596,13 +1653,23 @@ export function createAfter() {
             // front of him, and pulls up sooner for one.
             let now = 0;
             if (sp > 0.2) {
-              const [ux, uy] = [r.vx / sp, r.vy / sp];
+              let [ux, uy] = [r.vx / sp, r.vy / sp];
+              // (The berth of a scorer the camera sits in: he turns aside
+              // for it, and pulls up as hard as for a man in front of him.)
+              let shies = 0;
+              if (r.berth) {
+                const sees = (sp * sp) / (2 * EASE.slows) + SCORE.berth[3];
+                const to = clearOfHim(p, r, [p.x + r.x + ux * sees, p.y + r.y + uy * sees]);
+                const [tx, ty] = [to[0] - p.x - r.x, to[1] - p.y - r.y];
+                const n = Math.hypot(tx, ty);
+                if (n > 1e-3 && (tx * ux + ty * uy) / n < 0.999) [ux, uy, shies] = [tx / n, ty / n, 1];
+              }
               const far = sp * ROUND_HIM.sees;
               let way = round(p, p.x + r.x + ux * far, p.y + r.y + uy * far, ux, uy, scale);
               const [bx, by, crowd] = way;
               way = round(p, p.x + r.x, p.y + r.y, ux, uy, scale);
               if (crowd > way[2]) [way[0], way[1], way[2]] = [bx, by, crowd];
-              now = Math.max(0, sp - EASE.slows * (1 + ROUND_HIM.brakes * way[2]) * dt);
+              now = Math.max(0, sp - EASE.slows * (1 + ROUND_HIM.brakes * Math.max(way[2], shies)) * dt);
               const to = turned(r, sp, way, dt);
               const [hx, hy] = [Math.cos(to), Math.sin(to)];
               now *= 1 - into(p, r, hx, hy, scale);
@@ -1625,6 +1692,15 @@ export function createAfter() {
             // arms had been out and were coming down; and three linemen
             // standing at the whistle all began on the frame it let go.)
             if (r.next !== "react" || opts.deadFor > LETS_GO) r.wait -= dt;
+            // (Inside the berth of a scorer the camera sits in he doesn't
+            // stand at all: he steps out of it, and walks off. The man
+            // beaten for it turns away as he does among the men come to
+            // the scorer, and stops with his hand to his head when he is
+            // clear.)
+            if (inBerth(p, r) > 0) {
+              if (r.next === "react" && r.sulks) [r.mode, r.since, r.arrives, r.away] = ["walk", 0, r.acts, true];
+              else [r.mode, r.since] = ["walk", 0];
+            }
             // (The men round him are the first to turn away. That was
             // told at the whistle from where the scorer was going to pull
             // up; stopped short of it, he had a man of the other side
@@ -1634,7 +1710,9 @@ export function createAfter() {
             // (A man about to stand with a hand to his head waits to see
             // where the scorer pulls up.)
             const scorer = r.crowd && r.next === "react" ? recs.get(r.crowd[3]) : null;
-            if (r.wait <= 0 && !(scorer && scorer.ring)) {
+            if (r.mode === "walk") {
+              // (Stepping out of the berth.)
+            } else if (r.wait <= 0 && !(scorer && scorer.ring)) {
               // (The man beaten for it turns away first, and stops with
               // his hand to his head when he is clear of them.)
               if (r.next === "react" && r.sulks && r.crowd && !clearOfThem(state, p, r)) [r.mode, r.since, r.arrives, r.away] = ["walk", 0, r.acts, true];
@@ -1679,7 +1757,7 @@ export function createAfter() {
             // (A man coming to the scorer comes to where the scorer is.)
             const mid = r.spot && r.arrives ? middle(state, r.hero) : null;
             if (mid) r.to = [mid[0] + r.spot[0], mid[1] + r.spot[1]];
-            const aim = r.crowd && (!r.arrives || r.away) ? past(p, r) : mid ? roundHim(p.x + r.x, p.y + r.y, r.to, mid, Math.hypot(r.spot[0], r.spot[1])) : r.to;
+            const aim = clearOfHim(p, r, r.crowd && (!r.arrives || r.away) ? past(p, r) : mid ? roundHim(p.x + r.x, p.y + r.y, r.to, mid, Math.hypot(r.spot[0], r.spot[1])) : r.to);
             const tx = aim[0] - (p.x + r.x);
             const ty = aim[1] - (p.y + r.y);
             const far = Math.hypot(tx, ty);
@@ -1690,7 +1768,7 @@ export function createAfter() {
               // (Not clear of them by now, he doesn't stop: a hand to his
               // head four seconds after the play is over is an afterthought.)
               [r.arrives, r.sulks, r.away] = [null, 0, false];
-            } else if (r.away && r.arrives && clearOfThem(state, p, r) && mayBegin(state, p, r, r.arrives, opts.deadFor)) {
+            } else if (r.away && r.arrives && clearOfThem(state, p, r) && inBerth(p, r, r.crowd ? SCORE.berth[1] : SCORE.berth[4]) <= 0 && mayBegin(state, p, r, r.arrives, opts.deadFor)) {
               // (Turned away and clear of them: he stops with his hand to
               // his head.)
               [r.vx, r.vy, r.s, r.held, r.away] = [0, 0, 0, 0, false];
@@ -1755,7 +1833,21 @@ export function createAfter() {
               // second sidling out from beside the scorer.)
               const want = Math.max(Math.min(pace * r.pace, slowed) * (1 - ROUND_HIM.slows * way[2]), cheers ? EASE.settles[0] * EASE.settles[2] : 0);
               const to = turned(r, sp, way, dt, cheers && sp < EASE.ahead[1] ? EASE.ahead[2] : 1);
-              const [hx, hy] = [Math.cos(to), Math.sin(to)];
+              let [hx, hy] = [Math.cos(to), Math.sin(to)];
+              // (At the edge of the berth of a scorer the camera sits in,
+              // nothing turns him into it: not a man he is going round,
+              // nor how fast he can turn. As much of his way as is toward
+              // the scorer he doesn't go.)
+              if (inBerth(p, r, SCORE.berth[1] / 2) > 0) {
+                const [ex, ey] = [r.berth[0] - p.x - r.x, r.berth[1] - p.y - r.y];
+                const d = Math.hypot(ex, ey) || 1;
+                const toward = (hx * ex + hy * ey) / d;
+                if (toward > 0) {
+                  [hx, hy] = [hx - (ex / d) * toward, hy - (ey / d) * toward];
+                  const n = Math.hypot(hx, hy);
+                  [hx, hy] = n > 0.05 ? [hx / n, hy / n] : [-ex / d, -ey / d];
+                }
+              }
               // (His pace is his own: held up by a man, he has it again
               // as soon as he is past.)
               r.s = Math.max(Math.min(want, (r.s || 0) + (r.jog ? SCORE.hurries : EASE.quickens) * dt), cheers ? (r.s || 0) - EASE.pulls * dt : 0);
