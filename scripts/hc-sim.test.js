@@ -239,14 +239,14 @@ const BIG = process.env.HC_CENTRES ? 8 : 1;
 const SES = 3;
 const CENTRES = {
   "johnson:boot-flood": 7.046,
-  "johnson:flea-flicker": 7.769,
+  "johnson:flea-flicker": 7.72,
   "reid:texas": 5.837,
   "shanahan:boot-keeper": 5.005,
   "all-go, max protect: thrown away": 0.665,
-  "all-go, max protect: yards a call": 1.959,
+  "all-go, max protect: yards a call": 1.912,
   "all-go, the back out: yards a call": 4.885,
-  "all-go-special, max protect: thrown away": 0.692,
-  "all-go-special, max protect: yards a call": 2.588,
+  "all-go-special, max protect: thrown away": 0.691,
+  "all-go-special, max protect: yards a call": 2.555,
   "all-go-special, the back out: yards a call": 5.349,
   "shallow on third and 3": 0.67,
   "drive on third and 3": 0.723,
@@ -656,6 +656,19 @@ test("a key that points to the route that just broke is read at the break, not w
   const thrown = bails.filter((r) => r.threwIt);
   assert.ok(thrown.length >= bails.length * 0.7, `the hitch thrown on ${thrown.length} of ${bails.length}`);
   assert.ok(mean(thrown.map((r) => r.threwAt)) < 1.6, `the hitch leaves at ${mean(thrown.map((r) => r.threwAt)).toFixed(2)} s`);
+  // As he ships, Smash is read off its key on third and 3 to 5 only, where converting is the measure.
+  const shipped = (sit) => {
+    let n = 0;
+    for (let seed = 1; seed <= 15; seed++) {
+      const play = m.snap.createPlay({ call: smash, defense: neutral({ coverage: "cover3" }), sit, seed });
+      m.snap.runToEnd(play);
+      if (play.ai.key && play.ai.key.toId) n += 1;
+    }
+    return n;
+  };
+  assert.deepEqual(m.qbAi.QB_PROFILE.moneyKeys, ["smash"]);
+  for (const togo of [3, 4, 5]) assert.ok(shipped({ ...SIT, down: 3, togo }) >= 10, `third and ${togo}: Smash read off its key`);
+  for (const sit of [SIT, { ...SIT, down: 2, togo: 4 }, { ...SIT, down: 3, togo: 2 }, { ...SIT, down: 3, togo: 6 }, { ...SIT, down: 3, togo: 8 }]) assert.equal(shipped(sit), 0, `${sit.down} and ${sit.togo}: Smash by the picture`);
   // A corner who squats points to the corner route, which hasn't broken: he reads that when it is ready.
   const squats = reads("cover2").filter((r) => r.move === "squats");
   assert.ok(squats.length >= 10, `${squats.length} reads of a corner who squats`);
