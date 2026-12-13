@@ -177,7 +177,26 @@ function patchVision(material, U, detail = null) {
         uniform vec3 uVisTint;
         uniform vec2 uVisAmt;
         uniform vec4 uPool;
-        ${detail ? "uniform sampler2D uDetail; uniform sampler2D uGrain; uniform vec4 uTx; uniform vec4 uTy;" : ""}`
+        ${
+          detail
+            ? `uniform sampler2D uDetail; uniform sampler2D uGrain; uniform vec4 uTx; uniform vec4 uTy;
+        // SCRATCH: the grain read with a smooth step between its texels, at the size its own coordinates ask for.
+        // One size of it (level L: a texel is 2^L / 256 yd) at a point of the turf. Each level is one
+        // pattern wherever it is asked for, so two neighbouring levels can be mixed without a seam
+        // where the mix passes from one pair to the next; gx, gy: how the point changes a pixel across
+        // and a pixel down (handed in, since the level steps from pixel to pixel at such a seam).
+        float qbLevel( float L, vec2 at, vec2 gx, vec2 gy ) {
+          float odd = mod( L, 2.0 );
+          float s = exp2( -L );
+          vec2 uv = mix( at.xy, at.yx, odd ) * s + 0.31 * odd;
+          vec2 p = uv * 256.0 - 0.5;
+          vec2 i = floor( p );
+          vec2 w = p - i;
+          w = w * w * ( 3.0 - 2.0 * w );
+          return textureGrad( uGrain, ( i + w + 0.5 ) / 256.0, mix( gx.xy, gx.yx, odd ) * s, mix( gy.xy, gy.yx, odd ) * s ).r;
+        }`
+            : ""
+        }`
       )
       .replace(
         "#include <map_fragment>",
@@ -199,7 +218,20 @@ function patchVision(material, U, detail = null) {
             float o = floor( lod );
             float s = exp2( -o );
             float f = lod - o;
-            if ( uTx.x < 1.5 ) {
+            if ( uTx.x > 3.5 ) {
+              // SCRATCH mode 4: features of about uTx.y pixels, no coarser than the painting's texel, smooth between texels,
+              // and uTy.x of its strength near the camera.
+              lod = min( log2( max( foot * 256.0 * uTx.y, 1e-6 ) ), uTx.z );
+              o = floor( lod );
+              s = exp2( -o );
+              f = lod - o;
+              vec2 gx = dFdx( vQbW.xy );
+              vec2 gy = dFdy( vQbW.xy );
+              float g = mix( qbLevel( o, vQbW.xy, gx, gy ), qbLevel( o + 1.0, vQbW.xy, gx, gy ), f ) - 0.5;
+              g /= sqrt( f * f + ( 1.0 - f ) * ( 1.0 - f ) );
+              float k = mix( uTy.x, 1.0, smoothstep( 4.0, 14.0, distance( cameraPosition, vQbW ) ) );
+              diffuseColor.rgb *= 1.0 + uTy.z + g * uTx.w * k;
+            } else if ( uTx.x < 1.5 ) {
               float d = mix( texture2D( uDetail, vQbW.xy * s ).r, texture2D( uDetail, vQbW.yx * s * 0.5 + 0.31 ).r, f );
               float near = 1.0 - smoothstep( uTy.x, uTy.y, distance( cameraPosition, vQbW ) );
               diffuseColor.rgb *= mix( 1.0, uTx.z + d * uTx.w, near );
@@ -776,7 +808,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       }
     }
     // His eyes, when the fog is off.
-    if (s.qbEyes && s.phase !== "dead" && !s.blind && !view.huddle && !vis) art.wedge(s.qb.x, s.qb.y, s.qbEyes.angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
+    if (s.qbEyes && s.phase !== "dead" && !s.blind && !view.huddle && !vis && !/* SCRATCH */ new URLSearchParams(globalThis.location ? globalThis.location.search : "").has("nowedge")) art.wedge(s.qb.x, s.qb.y, s.qbEyes.angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
     // The pocket clock under the quarterback: how long until he is hit
     // (full at the line, before anyone is coming).
     if ((s.phase === "live" || presnap) && s.ball.state === "held" && !view.huddle && (presnap || s.pressure)) {
