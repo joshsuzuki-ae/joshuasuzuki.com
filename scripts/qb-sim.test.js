@@ -3864,7 +3864,7 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   // But waiting was worth more, and the snap was his: the box says so, and the day's ceiling holds the seam.
   const setWorth = m.grading.readWorth(s, rd).value;
   assert.ok(setWorth > m.grading.readWorth(s, an.inMotion.reads[0]).value, "the seam is worth more than the in-motion answer");
-  assert.equal(g.best.waited, `Snapped once H was set, the answer was H on the ${routesOf.ROUTES[rd.route].name.toLowerCase()}, worth ${m.grading.playText(setWorth)}.`);
+  assert.equal(g.best.waited, `Snapped with H in motion. Let him set and the answer is H on the ${routesOf.ROUTES[rd.route].name.toLowerCase()}, worth ${m.grading.playText(setWorth)}.`);
   assert.equal(g.ceiling, setWorth, "the ceiling is the better of the two keys");
   // The in-motion key's answer, thrown on its moment, earns its worth.
   const a = an.inMotion.reads[0];

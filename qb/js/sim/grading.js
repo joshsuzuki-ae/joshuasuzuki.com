@@ -47,7 +47,10 @@ export function gradeSnap(state) {
     // keyAtSnap). When the answer once he is set was worth more, the box says
     // so: when he snaps is his call.
     const set = waitedFor(state, an);
-    if (set) best.waited = `Snapped once ${state.byId[set.rd.id].label} was set, the answer was ${state.byId[set.rd.id].label} on the ${ROUTES[set.rd.route] ? ROUTES[set.rd.route].name.toLowerCase() : "route"}, worth ${playText(set.value)}.`;
+    if (set) {
+      const mover = state.motion && state.byId[state.motion.id] ? state.byId[state.motion.id].label : "the motion man";
+      best.waited = `Snapped with ${mover} in motion. Let him set and the answer is ${state.byId[set.rd.id].label} on the ${ROUTES[set.rd.route] ? ROUTES[set.rd.route].name.toLowerCase() : "route"}, worth ${playText(set.value)}.`;
+    }
     // The calls before the snap are part of the answer.
     if (kc) best.calls = callsText(kc, state.centerCalls);
   } else if (ti && ti.readSnapshot && ti.readSnapshot.length && !ti.throwaway) {
