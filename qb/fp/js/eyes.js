@@ -21,6 +21,7 @@
 import { FIELD_WIDTH } from "../../js/sim/field.js";
 import { CONCEPTS } from "../../js/sim/offense.js";
 import { keyCommit, keyLine } from "../../js/app/key-line.js";
+import { answerReads } from "../../js/sim/engine.js";
 
 // share, commit, beat: the engine's MOF_EYES_SHARE, MOF_COMMIT and
 // MOF_BEAT. behind: how far from the throw the safety has to be when it
@@ -104,6 +105,10 @@ const cardSaysLeft = (s, w) => keyed(s, w) && /\. He left the /.test(keyLine(s) 
 // of the snap (grading.js), read for the praise only.
 export function eyesLine(w, s, mouse, grade = null) {
   if (!w || !w.plays || !w.target || w.sep === null) return null;
+  // After a call of his at the line that left no good answer (the key made
+  // under it has none), the card says so, and this line has nothing to send
+  // his eyes to: it says nothing.
+  if (s.keyUnderCalls && !answerReads(s).length) return null;
   const to = s.byId[w.target];
   if (!to || !DEEP_ROUTES.has(to.routeKey)) return null;
   const jumped = commitOf(w, s);
@@ -113,7 +118,7 @@ export function eyesLine(w, s, mouse, grade = null) {
     // marks any other throw down (another man, or the answer a hitch late
     // and gone), and this line doesn't praise what the card marks down.
     const marked = !!grade && !(grade.play > 0 && grade.checks && grade.checks.timing === "on");
-    const caught = !marked && s.result && s.result.kind === "complete" && !!s.analysis && s.analysis.bestId === w.target;
+    const caught = !marked && s.result && s.result.kind === "complete" && answerReads(s).some((r) => r.id === w.target);
     return {
       kind: "off",
       card: `${mouse ? "You looked the safety off" : "Your eyes took the safety off"} ${route(to)}: ${mouse ? "your eyes" : "they"} had been on ${on} a beat at ${jumped.t.toFixed(2)} s, and he was ${yards(w.sep)} from ${route(to)} when the ball got there.${mouse && caught ? " That is the way to throw it." : ""}`,
