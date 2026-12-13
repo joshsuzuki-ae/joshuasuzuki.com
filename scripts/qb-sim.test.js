@@ -4176,6 +4176,8 @@ test("with a key, no note calls a throw right that the key calls worse: the RPO'
             rpo++;
             assert.equal(!!right, rd === an.reads[0], `${where}: "Right read" only for the answer: ${right || pull}`);
           }
+          // Nor does a note send the ball elsewhere than the key does: with an answer in force, the RPO's note doesn't advise the give.
+          assert.ok(!g.notes.some((n) => /Give the ball when he sits|Give it when he does/.test(n)), `${where}: ${g.notes.join(" / ")}`);
           const praised = g.notes.some((n) => /^Hot throw against pressure/.test(n));
           if (s.hotId === rd.id && (rd.grade === "C" || rd.grade === "T")) {
             hot++;

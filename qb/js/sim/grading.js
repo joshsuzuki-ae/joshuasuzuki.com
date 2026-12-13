@@ -141,7 +141,7 @@ export function gradeSnap(state) {
       optionRead = "right";
       // (The key says which throw: with the ball to another man, the note keeps to the pull, which was right.)
       const toAnswer = !none && (!(an && an.reads.length) || an.reads[0].id === ti.targetId);
-      notes.push(shovel ? `Right read on the shovel: ${who} chased the back, so you flipped it inside him.` : toAnswer ? `Right read on the RPO: ${who} stepped up for the run, so you threw behind him.` : `Right to throw on the RPO: ${who} stepped up for the run.`);
+      notes.push(shovel ? `${none ? `${Who} chased the back` : `Right read on the shovel: ${who} chased the back`}, so you flipped it inside him.` : toAnswer ? `Right read on the RPO: ${who} stepped up for the run, so you threw behind him.` : `Right to throw on the RPO: ${who} stepped up for the run.`);
     } else if (!state.rpoBite && state.rpoGave) {
       optionRead = "right";
       notes.push(shovel ? `Right read on the shovel: ${who} sat, so you gave it.` : `Right read on the RPO: ${who} dropped, so you gave it.`);
@@ -150,7 +150,8 @@ export function gradeSnap(state) {
       notes.push(shovel ? `${Who} chased the back. The shovel was open inside him.` : `${Who} triggered on the run. The glance was open behind him.`);
     } else if (!state.rpoBite && threw) {
       optionRead = "wrong";
-      notes.push(shovel ? `${Who} sat waiting for the shovel. Give it when he does.` : `${Who} dropped into the throw. Give the ball when he sits.`);
+      // (A key with an answer says where the ball goes, and the tape names it: the card doesn't advise the give against it.)
+      if (!(an && an.reads.length && !none)) notes.push(shovel ? `${Who} sat waiting for the shovel. Give it when he does.` : `${Who} dropped into the throw. Give the ball when he sits.`);
     }
   }
   if (state.drop.option) {
