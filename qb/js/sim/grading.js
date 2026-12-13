@@ -43,6 +43,11 @@ export function gradeSnap(state) {
       best.route = ROUTES[b.route].name;
       best.snapMoved = `${p.jetSnap ? "Snapped during his jet motion" : "With the snap when it came"}, ${p.label} ran the ${best.ran.toLowerCase()} instead`;
     }
+    // Snapped in jet motion the key is the in-motion one (engine.js
+    // keyAtSnap). When the answer once he is set was worth more, the box says
+    // so: when he snaps is his call.
+    const set = waitedFor(state, an);
+    if (set) best.waited = `Snapped once ${state.byId[set.rd.id].label} was set, the answer was ${state.byId[set.rd.id].label} on the ${ROUTES[set.rd.route] ? ROUTES[set.rd.route].name.toLowerCase() : "route"}, worth ${playText(set.value)}.`;
     // The calls before the snap are part of the answer.
     if (kc) best.calls = callsText(kc, state.centerCalls);
   } else if (ti && ti.readSnapshot && ti.readSnapshot.length && !ti.throwaway) {
@@ -578,6 +583,16 @@ export function readWorth(state, rd) {
   return { value: Math.min(2, value), why };
 }
 
+// Snapped in jet motion: the set key's answer and its worth, when it was
+// worth more than the in-motion key's.
+function waitedFor(state, an) {
+  const k = state.snapInMotion && an && an === state.analysis ? state.setKey : null;
+  const rd = k && k.reads[0];
+  if (!rd || !an.reads.length) return null;
+  const value = readWorth(state, rd).value;
+  return value > readWorth(state, an.reads[0]).value ? { rd, value } : null;
+}
+
 // A keyed read's worth, unless the snap he chose changed the route the key
 // threw to (snapped during a jet motion, the seam becomes a flat): then the
 // throw is worth what it was, from where he put it.
@@ -870,7 +885,8 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     answerWorth,
     // The most this snap could grade: the Daily's answer worth (it stands
     // whatever was changed at the line), null on a called handoff.
-    ceiling: play.value === null ? null : state.analysis && state.analysis.reads.length ? readWorth(state, state.analysis.reads[0]).value : null,
+    // (Snapped in jet motion, the better of the in-motion key and the key once he is set: waiting was his to choose.)
+    ceiling: play.value === null ? null : state.analysis && state.analysis.reads.length ? Math.max(readWorth(state, state.analysis.reads[0]).value, waitedFor(state, state.analysis)?.value ?? -Infinity) : null,
     tier,
     label: label || TIER_LABEL[tier],
     notes,

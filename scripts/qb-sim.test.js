@@ -3799,6 +3799,7 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   const an = m.oracle.analyzeSnap(su);
   const rd = an.reads[0];
   assert.ok(rd.id === "o_H" && rd.route === "bendSeam" && rd.air > 18, `the key throws H's seam: ${rd.id} ${rd.route} ${rd.air}`);
+  const routesOf = await sim("routes.js");
   // Snapped at once, H is still in his jet motion and runs the flat: that snap has its own key.
   assert.ok(an.inMotion && an.inMotion.bestId, "the key studies the snap taken in the motion");
   const s = playAnswer(m, su, rd, null, an);
@@ -3809,6 +3810,11 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   const g = m.grading.gradeSnap(s);
   assert.ok(s.ball.aim.y - s.los < 8 && g.play <= 0.5, `a short flat is no seam's dime: ${g.play} ${g.why}`);
   assert.equal(g.best.snapMoved, undefined, "the box's answer is the in-motion key's, so nothing to explain");
+  // But waiting was worth more, and the snap was his: the box says so, and the day's ceiling holds the seam.
+  const setWorth = m.grading.readWorth(s, rd).value;
+  assert.ok(setWorth > m.grading.readWorth(s, an.inMotion.reads[0]).value, "the seam is worth more than the in-motion answer");
+  assert.equal(g.best.waited, `Snapped once H was set, the answer was H on the ${routesOf.ROUTES[rd.route].name.toLowerCase()}, worth ${m.grading.playText(setWorth)}.`);
+  assert.equal(g.ceiling, setWorth, "the ceiling is the better of the two keys");
   // The in-motion key's answer, thrown on its moment, earns its worth.
   const a = an.inMotion.reads[0];
   const sa = playAnswer(m, su, a, null, an);

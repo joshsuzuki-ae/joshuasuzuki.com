@@ -828,10 +828,13 @@ const TELL_STEP_MAX = 1.2;
 const tickOf = (clock) => Math.ceil(clock / SNAP_TICK - 1e-9);
 
 // The answer key for the snap as it was taken: snapped in jet motion, the key
-// studied at that moment (oracle.js inMotion). A key that lands after the
-// snap goes through here too.
+// studied at that moment (oracle.js inMotion), with the key for a snap once
+// he is set kept as `state.setKey` (the card says what waiting was worth). A
+// key that lands after the snap goes through here too.
 export function keyAtSnap(state, key) {
-  return state.snapInMotion && key && key.inMotion ? key.inMotion : key;
+  if (!(state.snapInMotion && key && key.inMotion)) return key;
+  state.setKey = key;
+  return key.inMotion;
 }
 
 function snap(state) {
