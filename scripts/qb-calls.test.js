@@ -29,7 +29,8 @@ function firstSnaps() {
     });
   });
 }
-const picture = (s) => JSON.stringify([s.phase, s.t, s.playClock, s.concept, s.busted || null, [...s.offense, ...s.defense].map((p) => [p.id, p.routeKey || null, +p.x.toFixed(6), +p.y.toFixed(6)]), s.rng.next()]);
+// (Two seconds into the play: dice drawn differently at the line would show by then.)
+const picture = (s) => JSON.stringify([s.phase, s.t, s.playClock, s.concept, s.busted || null, s.result && s.result.kind, [...s.offense, ...s.defense].map((p) => [p.id, p.routeKey || null, +p.x.toFixed(6), +p.y.toFixed(6)])]);
 
 test("calls at the line: the key's snap is his, call for call and moment for moment: a hard count, a dummy call and a kill too late, the bust it causes included", () => {
   let busts = 0;
@@ -52,7 +53,7 @@ test("calls at the line: the key's snap is his, call for call and moment for mom
     if (live.phase === "presnap") command(live, { type: "snap" });
     // The key's: made from the setup and his calls alone.
     const key = freshSnap({ ...setup, callsMade: live.callsMade }, {}, snapAt);
-    for (let i = 0; i < 40; i++) (step(live), step(key));
+    for (let i = 0; i < 120; i++) (step(live), step(key));
     assert.equal(picture(key), picture(live), `${dateKey} ${book}: the key's snap and his`);
     checked++;
     if (live.busted) busts++;

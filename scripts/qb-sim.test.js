@@ -4436,7 +4436,7 @@ test("the day's grade: 70 for a day of expected plays, 90s only with plays above
   assert.deepEqual(perfect, { grade: 77.5, best: 77.5, perfect: true });
   const short = dayCeiling([{ play: 0, ceiling: 1 }, { play: 0.5, ceiling: 0.5 }]);
   assert.deepEqual(short, { grade: 77.5, best: 92.5, perfect: false });
-  assert.equal(dayCeiling([{ play: 1, ceiling: 0 }]).best, 100, "a change at the line that beats the key raises the ceiling with it");
+  assert.equal(dayCeiling([{ play: 1, ceiling: 0 }]).best, 70, "the best possible is every snap at its ceiling, never lifted to the grade he got");
 });
 
 test("play-action with both backs in and nobody underneath is called with the back checking and releasing; first person's long call says so", async () => {
