@@ -2850,10 +2850,10 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
   assert.equal(not.g.best.calls, made.g.best.calls, "the card shows the calls either way");
 
   // Max protect: the key holds with max protect on, because it was worked out that way.
-  // A snap keyed under max protect alone: McCarthy's Texas against Cover 1 Dog (his 31 Dec Daily's first, under these options).
-  const gameMax = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-31", playbook: "mccarthy", terminology: "book", snapOptions: options });
-  setup = m.game.snapSetup(gameMax, gameMax.scenarios[0]);
-  assert.equal(setup.concept, "texas", "McCarthy's 31 Dec Daily, snap 1, is still Texas; if the draw moved, re-pin to a Daily snap keyed on max protect");
+  // A snap keyed under max protect alone: Reid's Bubble Screen against Cover 2 (his 27 Dec Daily's third, under these options).
+  const gameMax = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-27", playbook: "reid", terminology: "book", snapOptions: options });
+  setup = m.game.snapSetup(gameMax, gameMax.scenarios[2]);
+  assert.equal(setup.concept, "bubbleScreen", "Reid's 27 Dec Daily, snap 3, is still Bubble Screen; if the draw moved, re-pin to a Daily snap keyed on max protect alone that still gets its throw out without it");
   an = m.oracle.analyzeSnap(setup, { variants: 8 });
   assert.equal(an.calls.protection, "max");
   made = play(setup, an, true);
