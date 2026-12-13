@@ -721,7 +721,8 @@ function tickHud() {
     if (rhythm.dataset.built !== String(s.setup.seed)) {
       clear(rhythmTrack);
       const span = s.lastBeat + 1.3;
-      const w = KNOBS.rhythmWidth;
+      // The snap's own window (the book's): what the card calls on time.
+      const w = s.knobs.rhythmWidth;
       s.beats.forEach((b, i) => {
         const el = h("i");
         el.style.left = `${((b - w) / span) * 100}%`;
