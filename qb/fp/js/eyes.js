@@ -20,6 +20,7 @@
 
 import { FIELD_WIDTH } from "../../js/sim/field.js";
 import { CONCEPTS } from "../../js/sim/offense.js";
+import { ROUTES } from "../../js/sim/routes.js";
 import { keyCommit, keyLine } from "../../js/app/key-line.js";
 import { answerReads } from "../../js/sim/engine.js";
 
@@ -76,13 +77,30 @@ export function watchEyes(w, s, dt = 1 / 60) {
 const route = (p) => `the ${(p.route ? p.route.name : p.routeKey).toLowerCase()}`;
 const yards = (n) => `${Math.max(1, Math.round(n))} yard${Math.round(n) <= 1 ? "" : "s"}`;
 
+// A man out in a route, not kept in to block (by the call, or by his own
+// max protect at the line).
+const out = (p) => !!p && !!p.route && !p.route.block;
+
 // The route to look at first on this call: the one it is built on holding
-// him with, else a route he jumps in the progression.
+// him with, else a route he jumps in the progression. Only a man who is out
+// running it: this line never sends his eyes to a blocker.
 function under(s, w) {
   const c = CONCEPTS[s.concept];
   const hold = c && c.holdEyes && s.byRole && s.byRole[c.holdEyes];
-  if (hold && hold.route && hold.id !== w.target) return hold;
-  return s.reads.map((r) => s.byId[r.id]).find((p) => p && p.id !== w.target && JUMPS.has(p.routeKey)) || null;
+  if (out(hold) && hold.id !== w.target) return hold;
+  return s.reads.map((r) => s.byId[r.id]).find((p) => out(p) && p.id !== w.target && JUMPS.has(p.routeKey)) || null;
+}
+
+// The call's holding route when his own protection call kept its man in to
+// block: { label, route } (the man, and the route the call gave him), else
+// null. Then there was nothing under the safety to put his eyes on, and the
+// line says why, in the card's words for a man his max protect kept in.
+function keptUnder(s) {
+  const c = CONCEPTS[s.concept];
+  const hold = c && c.holdEyes && s.byRole && s.byRole[c.holdEyes];
+  if (!hold || out(hold) || !(s.maxProtect || (s.keptIn && s.keptIn[hold.id]))) return null;
+  const called = ROUTES[c.routes && c.routes[c.holdEyes]];
+  return called && !called.block ? { label: hold.label, route: `the ${called.name.toLowerCase()}` } : null;
 }
 
 // The safety's commit: { id, t } (the receiver he jumped, and when) or null.
@@ -131,7 +149,12 @@ export function eyesLine(w, s, mouse, grade = null) {
     // Stared down: his eyes were on the throw for most of the time the safety could be moved.
     const stared = (w.onIt[w.target] || 0) >= Math.max(EYES.beat, w.open / 2);
     const first = under(s, w);
-    const fix = mouse ? `Put your eyes on ${first ? route(first) : "a dig or a deep cross under him"} ${s.drop.fake ? "through the fake" : "as you drop"}, for a beat, then come back to ${route(to)}.` : "Throw away from him.";
+    const kept = first ? null : keptUnder(s);
+    const fix = !mouse
+      ? "Throw away from him."
+      : kept
+        ? `Your max protect kept ${kept.label} in to block, so ${kept.route} was not there to hold him with: throw away from him.`
+        : `Put your eyes on ${first ? route(first) : "a dig or a deep cross under him"} ${s.drop.fake ? "through the fake" : "as you drop"}, for a beat, then come back to ${route(to)}.`;
     const how = stared ? (mouse ? `You stared ${route(to)} down, so the safety never left it` : `Your eyes were on ${route(to)}, so the safety never left it`) : `Your eyes gave the safety nothing to jump, so he never left ${route(to)}`;
     return {
       kind: "over",
