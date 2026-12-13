@@ -1217,6 +1217,9 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   viewCtx.head = helmet ? app.head : null;
   cameraOf(view, now / 1000, cam);
   picture.aim(cam);
+  // (The world is told how far over his eyes the view is carried, so the
+  // ball he holds comes up with it: nothing, unless the page was asked for
+  // the tall view.)
   // Once the ball is gone, a body right on top of him would hide the catch
   // (never the man with the ball: a back taking the handoff starts there).
   hidden.clear();
@@ -1224,7 +1227,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
-  const out = picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, hide: hidden.size ? hidden : undefined, ballScale: s.ball.state === "air" ? 1.5 : 1 });
+  const out = picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, ballScale: s.ball.state === "air" ? 1.5 : 1 });
   app.cut = false;
   const me = out.players.get(s.qb.id);
   app.eye = me ? me.eye : null;

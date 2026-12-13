@@ -219,6 +219,15 @@ test("the tall view is off unless the page is asked for it, and off is the view 
   const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.deepEqual(main.match(/TALL\.on\s*=[^;\n]*/g), ['TALL.on = params.get("eyes") === "tall"'], "the page turns it on in one place, for ?eyes=tall and nothing else");
   assert.equal((main.match(/\bTALL\b/g) || []).length, 3, "and does nothing else with it");
+  // The world is told how far over his eyes the camera is carried, so the
+  // ball he holds comes up with it: what the view carries it, and nothing else.
+  const drawn = main.match(/picture\.draw\(\{[^\n]*\}\)/g);
+  assert.equal(drawn.length, 1, "the page draws in one place");
+  assert.match(drawn[0], /[{,] eyesUp: view\.over[,}]/, "and passes the world the height the view is carried");
+  const fpSource = fs.readdirSync(path.join(ROOT, "qb", "fp", "js")).map((f) => fs.readFileSync(path.join(ROOT, "qb", "fp", "js", f), "utf8")).join("\n");
+  assert.equal((fpSource.match(/eyesUp/g) || []).length, 1, "from nowhere else in first person");
+  const most = Number(/const HELMET = \{[^}]*\bup: ([\d.]+)/.exec(fs.readFileSync(path.join(ROOT, "qb", "js", "gameday", "motion.js"), "utf8"))[1]);
+  assert.ok(most > 0 && TALL.height <= most, `the world carries the ball up to ${most} yd: the view's ${TALL.height} is within it`);
 
   // A drop held to a sack, a throw, and leaving the pocket: with the switch
   // off the camera's height is the view's own, which is his eyes and the
@@ -238,7 +247,7 @@ test("the tall view is off unless the page is asked for it, and off is the view 
     const off = await filmed(await play(), { ...how, after: 240 });
     let was = null;
     for (const k of off.ticks) {
-      assert.ok(k.view.over === 0 && k.view.tall === 0 && k.up === 0, `${name}: off, the camera is the view's own height at ${k.t.toFixed(2)} s`);
+      assert.ok(k.view.over === 0 && k.view.tall === 0 && k.up === 0, `${name}: off, the camera is the view's own height, and the world is passed nothing, at ${k.t.toFixed(2)} s`);
       const goal = 1.77 + (k.phase === "presnap" ? 0 : k.rise);
       was = was === null ? goal : was + (goal - was) * ease;
       assert.ok(Math.abs(k.view.z - was) < 1e-9, `${name}: and that is his eyes and the deep ball's rise, eased as before (${k.view.z} against ${was} at ${k.t.toFixed(2)} s)`);
@@ -254,6 +263,7 @@ test("the tall view is off unless the page is asked for it, and off is the view 
         for (const f of ["x", "y", "z", "yaw", "pitch", "roll", "fov"]) assert.equal(k.view[f], o.view[f], `${name}: on, the view's ${f} is as it was at ${k.t.toFixed(2)} s`);
         for (const f of ["x", "y", "yaw", "pitch", "roll", "fov"]) assert.equal(k.cam[f], o.cam[f], `${name}: and the camera's ${f}`);
         assert.ok(k.up >= 0 && k.up <= TALL.height + 1e-9, `${name}: the camera is over the view by nothing to the height: ${k.up}`);
+        assert.ok(Math.abs(k.view.over - k.up) < 1e-12, `${name}: and what the world is passed is how far the camera is carried (${k.view.over} against ${k.up})`);
         most = Math.max(most, k.up);
       });
       assert.ok(most > TALL.height - 1e-3, `${name}: and gets all of it: ${most}`);
