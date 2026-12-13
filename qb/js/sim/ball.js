@@ -183,6 +183,32 @@ export function inFlightContest(state, rng) {
   return null;
 }
 
+// How near a defender is to a point, counting how far his speed toward it
+// carries him in `t` seconds (the time a ball takes to be secured, or to
+// pass him). A man going away from it is only as near as he stands. Used for
+// the ball in flight and at the catch.
+// Close in, he is already at the ball: the credit fades in from CREDIT_FROM
+// yards to its full measure at CREDIT_FULL, so a ball contested today plays
+// as it did at its center and nothing falls off a radius.
+export const CATCH_REACH_T = 0.16;
+// A short ball comes in on a line and is his as it arrives; a long one comes
+// down on a slower, higher arc that a closing man can arrive with. The time
+// he is given grows from nothing at ARRIVE_FROM yards downfield to all of it
+// at ARRIVE_FULL.
+const ARRIVE_FROM = 6;
+const ARRIVE_FULL = 20;
+export const arrivalShare = (downfield) => clamp((downfield - ARRIVE_FROM) / (ARRIVE_FULL - ARRIVE_FROM), 0, 1);
+const CREDIT_FROM = 1.2;
+const CREDIT_FULL = 1.8;
+export function closingDistance(d, P, t) {
+  const dx = P.x - d.x;
+  const dy = P.y - d.y;
+  const dist = Math.hypot(dx, dy);
+  const toward = dist > 1e-6 ? ((d.vx || 0) * dx + (d.vy || 0) * dy) / dist : 0;
+  const w = clamp((dist - CREDIT_FROM) / (CREDIT_FULL - CREDIT_FROM), 0, 1);
+  return Math.max(0, dist - w * Math.max(0, toward) * t);
+}
+
 // Air yards past which a contested ball is broken up more than picked, and
 // over how many more the change comes in full.
 const DEEP_CONTEST_FROM = 12;
@@ -250,15 +276,29 @@ export function resolveCatch(state, rng) {
   // and a few more of the ones thrown hard from close.
   let p = rec.attrs.hands + 0.12;
   p *= dr < 0.65 ? 1 : clamp(1 - (dr - 0.65) * 0.55, 0.3, 1);
-  if (def && dd < 1.6) {
-    p *= 0.45 + 0.55 * clamp(dd / 1.6, 0, 1);
-    if (dd < dr && rng.chance(0.2 * hawk * (1.6 - dd) * intShare)) return { kind: "int", ...info };
-    if (rng.chance(0.35 * (1.6 - dd))) return { kind: "pbu", ...info };
+  // The man who can get a hand in as it arrives: the nearest by how close he
+  // is and how fast he is closing (closingDistance). A pick still needs him
+  // truly at the ball, nearer it than the receiver.
+  let near = null;
+  let de = Infinity;
+  for (const d of state.defense) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const e = closingDistance(d, P, CATCH_REACH_T * arrivalShare(P.y - state.los));
+    if (e < de) {
+      de = e;
+      near = d;
+    }
+  }
+  if (near && de < 1.6) {
+    const at = Math.hypot(near.x - P.x, near.y - P.y);
+    p *= 0.45 + 0.55 * clamp(de / 1.6, 0, 1);
+    if (at < dr && at < 1.6 && rng.chance(0.2 * hawk * (1.6 - at) * intShare)) return { kind: "int", ...info };
+    if (rng.chance(0.35 * (1.6 - de))) return { kind: "pbu", ...info };
   }
   if (b.type === "bullet" && b.T < 0.45 && dr > 0.5) p *= 0.93;
   p = clamp(p, 0.05, 0.97);
   if (rng.chance(p)) return { kind: "complete", ...info };
   // Uncontested, it's a drop only if the ball was on him; a ball that came
   // down a yard off him is the throw's.
-  return { kind: "incomplete", why: def && dd < 1.6 ? "contested" : dr < 0.65 ? "dropped" : "off target", ...info };
+  return { kind: "incomplete", why: near && de < 1.6 ? "contested" : dr < 0.65 ? "dropped" : "off target", ...info };
 }
