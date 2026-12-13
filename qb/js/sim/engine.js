@@ -8,7 +8,7 @@ import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, alignFormation, conceptRoutes
 import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
-import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR, CATCH_REACH_T, arrivalShare } from "./ball.js";
+import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR } from "./ball.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
 
 export const DT = 1 / 60;
@@ -1569,9 +1569,13 @@ const LANE_COST = 0.3;
 // Seconds for a defender to get within CONTEST_REACH of P once he reacts: he
 // carries on as he's going through his reaction, stops if he's going away,
 // then accelerates to top speed.
-// Close enough to break up or take the catch, not just to be near it
-// (resolveCatch: at 1.25 yards he barely dents it).
-const CONTEST_REACH = 0.6;
+// The picture's own reach, set so its words predict the catch (measured on
+// the over thrown on every snap with the wall and the catch's contest, and
+// on every keyed throw by depth): a defender breaking on the ball slows as
+// he gets to it (coverage.js reactToBall arrives), so the race to the catch
+// point is run to within this of it. It isn't the catch's own measure
+// (ball.js closingDistance), and it gives no extra reach for closing speed.
+const CONTEST_REACH = 0.3;
 function reachTime(d, P, react, reach = CONTEST_REACH) {
   const dx = P.x - d.x;
   const dy = P.y - d.y;
@@ -1604,9 +1608,7 @@ export function catchContest(state, r) {
   for (const d of state.defense) {
     if (d.rush && d.rush.phase !== "dropped") continue;
     const react = d.ai.ballReact + (d.faceTarget ? 0 : 0.18);
-    // At the catch a man arriving at speed with a long ball counts from a
-    // little farther off (ball.js closingDistance): the race gives him the same.
-    const tD = react + reachTime(d, C, react, CONTEST_REACH + d.attrs.speed * CATCH_REACH_T * arrivalShare(C.y - state.los));
+    const tD = react + reachTime(d, C, react);
     if (tD - T < late) {
       late = tD - T;
       by = d.id;
@@ -1975,16 +1977,12 @@ function keepInside(r, dt) {
   return false;
 }
 
-// A receiver reads the ball's real flight no sooner than a defender facing
-// the quarterback does (ballReact's base); until then he runs his route, and
-// after it his speed and momentum decide how much of a miss he can make up.
-const TRACK_REACT = 0.26;
 function receiverStep(state, r, dt) {
   contactStep(state, r);
   if (r.screenBlock && state.t >= 0.3) return; // blocking for the screen
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
     if (r.status === "check") r.status = "route";
-    if (state.t - state.ball.releaseT > TRACK_REACT * state.knobs.defReact) {
+    if (state.t - state.ball.releaseT > 0.12) {
       // Adjust to the ball: get to the catch point when it gets there.
       const b = state.ball;
       const remain = Math.max(0.05, b.T - (state.t - b.releaseT));
