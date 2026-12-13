@@ -263,7 +263,7 @@ function near(name, value, se, { floor = false } = {}) {
 }
 
 // Calls allowed over their first-and-10 band, by how many yards, each with its reason where it is used.
-const OVER_BAND = { "shanahan:yankee": 3, "mcvay:13-leak-shot": 1 };
+const OVER_BAND = { "shanahan:yankee": 3 };
 
 test("no call is a cheat code and none is a wasted call", async () => {
   const m = await modules();
@@ -286,10 +286,10 @@ test("no call is a cheat code and none is a wasted call", async () => {
       seen[`${book}:${play.id}`] = r.yards;
       measured[`${book}:${play.id}`] = { call, reps, se: r.se };
       // The bands are 3 to 12 yards a call, 3 to 15 for a shot. One named exception: Yankee, up to 3 yards
-      // over (it measures 16.8). Its deep over has nobody sinking under it against Cover 3 Match, Cover 2,
-      // Tampa 2 and Cover 4, which is on the engine's next football round; the exception goes when that lands.
-      // (And 13 Leak Shot, up to a yard over: it measures 14.8 to 15.3 with max protect now that he passes
-      // over its dead leak and goes to the same deep over.)
+      // over. With an underneath man walling its deep over it measures 14.8 over 4,000 snaps, which these
+      // 500 would put past 15 about four times in ten. The over is still caught 83% against man (the man on
+      // it trails it), which is on the engine's list; the exception goes when that lands.
+      // (13 Leak Shot needs none now: 11.8.)
       const over = OVER_BAND[`${book}:${play.id}`] || 0;
       assert.ok(r.yards >= 3 && r.yards <= (shot ? 15 : 12) + over, `${book} ${play.name}: ${r.yards.toFixed(1)} yards a call`);
     }
