@@ -86,8 +86,8 @@ export function gradeSnap(state) {
       // (A hard count or a dummy call that left the same answer isn't worth naming.)
       const played = state.killed || state.audibled || state.maxProtect || state.busted || Object.keys(state.hotRoutes || {}).length || Object.values(state.keptIn || {}).some(Boolean);
       if (played || !same || none) best.under = callsWords(state);
-      if (none) best.called = `As called the answer was ${state.byId[called.id].label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(was)}.`;
-      else if (was > now) best.called = same ? `As called it was worth ${playText(was)}.` : `As called the answer was ${state.byId[called.id].label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(was)}.`;
+      if (none) best.called = calledLine(state, called, was);
+      else if (was > now) best.called = same ? `As called it was worth ${playText(was)}.` : calledLine(state, called, was);
       else if (was < now) best.called = `As called the answer was worth ${playText(was)}.`;
     }
     if (none) {
@@ -103,7 +103,7 @@ export function gradeSnap(state) {
     const snap = ti && ti.readSnapshot && !ti.throwaway ? ti.readSnapshot.filter((x) => x.readNum) : [];
     const top = snap.reduce((m, x) => (x.open > m.open ? x : m), { open: -1 });
     best = { id: null, none: true, simulated: true, under: callsWords(state), openestId: top.id || null };
-    if (called) best.called = `As called the answer was ${state.byId[called.id].label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(readWorth(state, called).value)}.`;
+    if (called) best.called = calledLine(state, called, readWorth(state, called).value);
   } else if (ti && ti.readSnapshot && ti.readSnapshot.length && !ti.throwaway) {
     // No answer key for a changed play: the read is the man who was most open.
     const top = ti.readSnapshot.filter((x) => x.readNum).reduce((m, x) => (x.open > m.open ? x : m), { open: -1 });
@@ -644,6 +644,16 @@ function calledAnswer(state, an) {
   if (!k || !state.keyUnderCalls) return null;
   const own = state.snapInMotion && k.inMotion && k.inMotion.reads.length ? k.inMotion : k;
   return own.reads.length ? own.reads[0] : null;
+}
+// The box's line on what his calls cost, where it names the snap's answer as
+// called: "As called the answer was Y on the corner, worth +1.5." Where that
+// man is a back or tight end his max protect keeps in, it says so: that is
+// where the answer went. (Not after a kill or an audible: "as called" is then
+// the play before it, and its answer isn't what max protect took.)
+function calledLine(state, called, was) {
+  const p = state.byId[called.id];
+  const keptIn = state.maxProtect && !state.killed && !state.audibled && p.routeKey === "block";
+  return `As called the answer was ${p.label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(was)}.${keptIn ? " Your max protect kept him in to block." : ""}`;
 }
 // His calls at the line that changed the play, as the answer box names them:
 // "after the kill", "with max protect on", "after the audible, with H on a

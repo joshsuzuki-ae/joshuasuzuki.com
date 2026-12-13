@@ -26,6 +26,7 @@ const PLACED = [
   ["the key's answer a hair late and short of the sticks", 0],
   ["two answers on a key made at the line", 0],
   ["a key as the grade reads it", 0],
+  ["max protect that keeps the called answer in", 0],
   ["the answer box under his calls at the line", 1],
   ["the answer box names each kind of call", 1],
   ["\"on time\" on the card is the book's window", 1],
@@ -4643,6 +4644,49 @@ test("the step, picked (McCarthy, 14 Dec 2026, snap 1: the slant pressed 0.29 s 
   // First person shares the card: the same throw with the eyes his.
   const fp = m.grading.gradeSnap({ ...s, setup: { ...s.setup, playerEyes: true, scramble: true } });
   assert.deepEqual([fp.play, fp.why, fp.notes.slice(0, 2)], [g.play, g.why, g.notes.slice(0, 2)]);
+});
+
+test("max protect that keeps the called answer in: the box named him as the answer as called and never said where he went; now its line on what the call cost ends \"Your max protect kept him in to block.\"", async () => {
+  const m = await load();
+  const said = " Your max protect kept him in to block.";
+  const under = (book, date, k, cmds) => {
+    const game = dailyOf(m, book, date);
+    const sc = game.scenarios[k];
+    const s = playUnderCalls(m, game, sc, cmds);
+    return { s, sc, g: m.grading.gradeSnap(s), man: s.byId[sc.analysis.reads[0].id] };
+  };
+  // An answer worth less (McCarthy, 17 Dec 2026, snap 3: Smash, Y on the corner as called, the hitch under max protect).
+  const less = under("mccarthy", "2026-12-17", 2, [{ type: "maxProtect" }]);
+  assert.deepEqual([less.man.label, less.man.routeKey, less.s.keyUnderCalls, !!less.g.best.none], ["Y", "block", true, false], "the snap this test reads was redrawn");
+  assert.ok(less.g.answerWorth < m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value);
+  assert.equal(less.g.best.called, `As called the answer was Y on the corner, worth ${m.grading.playText(m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value)}.${said}`);
+  // No answer (Johnson, 13 Dec 2026, snap 2: PA Crossers, Y on the deep cross as called).
+  const none = under("johnson", "2026-12-13", 1, [{ type: "maxProtect" }]);
+  assert.deepEqual([none.man.label, none.man.routeKey, !!none.g.best.none, none.g.best.under], ["Y", "block", true, "with max protect on"], "the snap this test reads was redrawn");
+  assert.match(none.g.best.called, /^As called the answer was Y on the deep cross, worth \+?\d\.\d\. Your max protect kept him in to block\.$/);
+  // The reason, the tape and the notes are the throw's against the routes that were left: none of them says it.
+  for (const { g } of [less, none]) assert.ok(!/max protect kept/.test(`${g.why} ${g.release} ${g.notes.join(" ")}`), g.why);
+  // After a kill as well, "as called" is the play before the kill: not said.
+  const killed = under("johnson", "2026-12-13", 1, [{ type: "kill" }, { type: "maxProtect" }]);
+  assert.ok(killed.s.maxProtect && killed.s.killed && !(killed.g.best.called || "").includes(said), killed.g.best.called);
+  // A called answer who still runs his route (Johnson, 29 Dec 2026, snap 1: Z on the dig, and no good answer under max protect): named, and not said.
+  const out = under("johnson", "2026-12-29", 0, [{ type: "maxProtect" }]);
+  assert.deepEqual([out.man.label, out.man.routeKey !== "block", !!out.g.best.none], ["Z", true, true], "the snap this test reads was redrawn");
+  assert.match(out.g.best.called, /^As called the answer was Z on the dig, worth \+?\d\.\d\.$/);
+  // Across both Dailies under max protect: said exactly where the line names the called answer and that man is kept in.
+  let [named, kept] = [0, 0];
+  for (const [book, date] of [["johnson", "2026-12-13"], ["mccarthy", "2026-12-17"]]) {
+    dailyOf(m, book, date).scenarios.forEach((sc, k) => {
+      if (!sc.analysis || !sc.analysis.reads.length) return;
+      const { s, g, man } = under(book, date, k, [{ type: "maxProtect" }]);
+      if (!s.maxProtect || !g.best || !g.best.called) return;
+      const names = /^As called the answer was \S+ on the /.test(g.best.called);
+      if (names) named++;
+      if (names && man.routeKey === "block") kept++;
+      assert.equal(g.best.called.endsWith(said), names && man.routeKey === "block", `${book} ${date} snap ${k + 1}: ${g.best.called}`);
+    });
+  }
+  assert.ok(named >= kept && kept >= 2, `${named} lines name the called answer, ${kept} of them a man kept in`);
 });
 
 test("\"on time\" on the card is the book's window: in McCarthy's, 0.2 s past the answer's moment is a hair late, not \"Right read, on time\"", async () => {
