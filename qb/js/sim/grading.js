@@ -807,18 +807,21 @@ export function openWord(open) {
 //   even     about 64% (63%, 65%, 63%)
 //   tight    about 44% (51%, 42%, 50%)
 //   covered  about 22% (36%, 24%, 13%)
-// The man thrown to on a keyed throw is named by the same rates from the
-// key's own numbers for that throw (FILM_RATES: how often the key's throws
-// to him at that moment are caught, the card's "Every throw" column), which
-// knows what the picture at the release can't: a defender running the other
-// way, a window that opens as the ball flies.
+// The man thrown to on a keyed throw is named from the key's own numbers for
+// that throw (how often the key's throws to him at that moment are caught,
+// the card's "Every throw" column), which know what the picture at the
+// release can't: a defender running the other way, a window that opens as
+// the ball flies. FILM_RATES puts the key's rate on the same words: played
+// again with fresh dice, a throw the key caught 6 times in 8 or more is
+// caught 78% and up, 4 or 5 in 8 is 60 to 69%, 3 in 8 is 41%, and 2 in 8 or
+// fewer is 29% and down.
 export const FILM_WORDS = ["open", "even", "tight", "covered"];
 const FILM_BANDS = [
   { under: 6, cuts: [1.0, 0.4, 0.1] },
   { under: 18, cuts: [1.0, 0.7, 0.4] },
   { under: Infinity, cuts: [1.0, 0.7, 0.5] },
 ];
-const FILM_RATES = [0.75, 0.58, 0.35];
+const FILM_RATES = [0.75, 0.5, 0.3];
 const SCALE_TOP = 1.4;
 // The word, and how far the bar fills: a quarter for each word, so the bar
 // and the word agree at every depth.

@@ -3884,7 +3884,7 @@ test("film room: the man thrown to is named from the key's own catch rate for th
       return { ...base, reads: [{ ...base.reads[0], comp, ...over }, ...base.reads.slice(1)] };
     };
     // On his beat: the word is the key's rate for that throw, the "Every throw" column.
-    for (const [comp, word] of [[1, "open"], [0.75, "open"], [0.74, "even"], [0.58, "even"], [0.57, "tight"], [0.35, "tight"]]) {
+    for (const [comp, word] of [[1, "open"], [0.75, "open"], [0.625, "even"], [0.5, "even"], [0.375, "tight"]]) {
       const c = card(withComp(comp), a.id, a.idealT);
       assert.equal(c.g.play, 1);
       assert.equal(c.thrown.word, word, `${where}: caught ${comp} of the time`);
