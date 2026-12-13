@@ -216,6 +216,9 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
+  // When the rush gets home on the key's own snap (the later moment for the
+  // grade is studied wherever the ball gets out on it).
+  const ownSackT = sackT;
   if (opts.sackT !== undefined) sackT = Math.min(sackT, opts.sackT);
   else {
     for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, horizon));
@@ -299,8 +302,10 @@ export function analyzeSnap(setup, opts = {}) {
   // where it falls. Is a throw a hair late still there, or has the defense
   // taken it back (grading.js laterMoment)? knobs.laterStudy says which reads:
   // "plus" (the default: worth a plus, a sound read's worth capped at the
-  // answer's, as the grade counts it), "all" or "none". Sacked or handed off
-  // first, nothing is known there: no `later`, and `laterBlocked` says why.
+  // answer's, as the grade counts it), "all" or "none". Sacked first on the
+  // key's own snap, or handed off, nothing is known there: no `later`, and
+  // `laterBlocked` says why. (Not the earliest sack at any snap moment: the
+  // fairness rule guards the on-time throw, not a late one.)
   const which = scan.knobs.laterStudy ?? "plus";
   const hitch = scan.drop.beat || HITCH;
   const field = { los: setup.los, togo: setup.togo };
@@ -309,7 +314,7 @@ export function analyzeSnap(setup, opts = {}) {
     if ((rd.grade !== "B" && rd.grade !== "A") || (rd.other && rd.other.t > rd.idealT) || scan.drop.shovel) continue;
     if (which === "plus" && Math.min(readWorth(field, rd).value, answerWorth) <= 0) continue;
     const t = rd.idealT + hitch;
-    if (t >= sackT - 0.25 || (scan.drop.rpo && !scan.drop.run && t >= scan.drop.mesh)) rd.laterBlocked = { t };
+    if (t >= ownSackT - 0.25 || (scan.drop.rpo && !scan.drop.run && t >= scan.drop.mesh)) rd.laterBlocked = { t };
     else rd.later = { t, ...study(setup, rd.id, t, variants, snapAt) };
   }
   const clear = !!best && best.value > 0.25 && (!second || (best.value - second.value >= 0.1 && second.value <= 0.8 * best.value));
