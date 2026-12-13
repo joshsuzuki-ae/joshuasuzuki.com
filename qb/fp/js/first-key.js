@@ -7,13 +7,16 @@
 // defense…"), and it almost always ends the same way: the snap has a key and
 // stays. So the verdict is shipped: one file listing, for the dates the
 // Daily's first snaps are shipped for, the date-books whose first snap is
-// replaced (scripts/qb-fp-first-verdicts.mjs writes it and CI checks it,
-// date by date, against the engine). A date-book not on the list starts at
-// once and is keyed while the call comes in; the ball can't be snapped until
-// the key is there (main.js). A date-book on the list waits as it always
-// has, and so does every date when the file is missing, can't be read, or
+// replaced, each with its replacement keyed under the options
+// (scripts/qb-fp-first-verdicts.mjs writes it and CI checks it, date by
+// date, against the engine). A date-book not on the list starts at once and
+// is keyed while the call comes in; the ball can't be snapped until the key
+// is there (main.js). A date-book on the list starts at once on its
+// replacement, which the flow takes as keyed (newGame's `firstSnap`). Every
+// date waits as it always has when the file is missing, can't be read, or
 // was written for another simulation or other options.
 import { SIM_ID } from "../../js/app/sim-id.js";
+import { unpack } from "../../js/app/first-snaps.js";
 import { optionsMark } from "./options.js";
 
 export const verdictsUrl = new URL("../data/first-snap-verdicts.json", import.meta.url);
@@ -21,8 +24,8 @@ export const verdictsUrl = new URL("../data/first-snap-verdicts.json", import.me
 // The file as shipped, or null when it isn't this simulation's and these
 // options' (or isn't a file at all).
 export function readVerdicts(file, simId = SIM_ID, mark = optionsMark()) {
-  const ok = file && file.simId === simId && file.options === mark && Array.isArray(file.dates) && Array.isArray(file.replaced);
-  return ok ? { dates: new Set(file.dates), replaced: new Set(file.replaced) } : null;
+  const ok = file && file.simId === simId && file.options === mark && Array.isArray(file.dates) && Array.isArray(file.replaced) && file.replacements && typeof file.replacements === "object";
+  return ok ? { dates: new Set(file.dates), replaced: new Set(file.replaced), replacements: file.replacements } : null;
 }
 
 export async function loadVerdicts(fetchImpl = globalThis.fetch) {
@@ -51,6 +54,20 @@ export function startAtOnce(game, verdicts) {
   game.keyed = game.keyed || [];
   game.keyed[0] = true;
   return true;
+}
+
+// The first snap to hand the flow for a date-book on the list (newGame's
+// `firstSnap`): its replacement, read afresh for each game, keyed and marked
+// replaced. null for any other date-book, or a replacement that can't be
+// read: then the flow keys the snap and draws the replacement itself.
+export function firstSnapFor(verdicts, dateKey, book) {
+  if (firstSnapVerdict(verdicts, dateKey, book) !== "replaced") return null;
+  try {
+    const sc = unpack(verdicts.replacements[`${dateKey}:${book}`]);
+    return sc && sc.replaced === true && sc.analysis && sc.analysis.bestId ? sc : null;
+  } catch {
+    return null;
+  }
 }
 
 // The ball isn't snapped before the key for the play as he runs it is there:

@@ -35,7 +35,7 @@ import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMov
 import { createMeter, createGovernor } from "./perf.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS } from "./options.js";
-import { loadVerdicts, startAtOnce, keyIsHere, snapIsKept } from "./first-key.js";
+import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -203,8 +203,9 @@ function setQuality(q) {
 
 // The depth first person turns on in the shared engine (options.js).
 const snapOptions = { ...SNAP_OPTIONS, playerEyes: scheme() === "mouse" };
-// Which first snaps keep their place under those options (first-key.js);
-// null until the file is read, and when it can't be used.
+// Which first snaps keep their place under those options, and the
+// replacements of those that don't (first-key.js); null until the file is
+// read, and when it can't be used.
 let verdicts = null;
 loadVerdicts().then((v) => (verdicts = v));
 
@@ -296,7 +297,7 @@ const flow = createSnapFlow({
 
 function newGame() {
   snapOptions.playerEyes = scheme() === "mouse";
-  return flow.newGame({ gameOptions: { snapOptions } });
+  return flow.newGame({ gameOptions: { snapOptions }, firstSnap: firstSnapFor(verdicts, dateKey, flow.currentBook()) });
 }
 
 function nextSnap() {
