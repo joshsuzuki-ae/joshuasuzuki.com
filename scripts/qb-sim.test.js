@@ -3944,7 +3944,7 @@ test("film room: the card's word goes by how far downfield the man is, so a word
   assert.deepEqual([0.39, 0.4, 0.7, 1.0].map((o) => m.grading.filmRead(o, undefined).word), ["covered", "tight", "even", "open"]);
 });
 
-test("film room: the man thrown to is named from the key's own catch rate for that throw, and held to the card's verdict (never covered beside a plus, never open beside a throw a defender had)", async () => {
+test("film room: the man thrown to is named from the key's own catch rate for that throw (open only when the picture at the release says so too, or the key caught all 8), and held to the card's verdict (never covered beside a plus, never open beside a throw a defender had)", async () => {
   const m = await load();
   const snaps = laddered(m, 2);
   assert.ok(snaps.length >= 1);
@@ -3952,8 +3952,11 @@ test("film room: the man thrown to is named from the key's own catch rate for th
     const [a, b] = an.reads;
     const where = `${sc.concept} vs ${sc.coverage}`;
     const w = m.knobs.KNOBS.rhythmWidth;
-    const card = (analysis, id, t) => {
+    // (`picture`: where the picture at the release has the man thrown to, on its scale.)
+    const card = (analysis, id, t, picture = null, result = null) => {
       const s = pressRead(m, game, sc, analysis, id, t);
+      if (picture !== null) s.throwInfo.readSnapshot.find((x) => x.id === id).open = picture;
+      if (result) s.result = { ...result, t: s.result.t };
       const g = m.grading.gradeSnap(s);
       return { s, g, thrown: g.film.find((r) => r.thrown), others: g.film.filter((r) => !r.thrown) };
     };
@@ -3962,14 +3965,25 @@ test("film room: the man thrown to is named from the key's own catch rate for th
       return { ...base, reads: [{ ...base.reads[0], comp, ...over }, ...base.reads.slice(1)] };
     };
     // On his beat: the word is the key's rate for that throw, the "Every throw" column.
-    for (const [comp, word] of [[1, "open"], [0.75, "open"], [0.625, "even"], [0.5, "even"], [0.375, "tight"]]) {
-      const c = card(withComp(comp), a.id, a.idealT);
+    for (const [comp, word] of [[1, "open"], [0.875, "open"], [0.75, "open"], [0.625, "even"], [0.5, "even"], [0.375, "tight"]]) {
+      const c = card(withComp(comp), a.id, a.idealT, 1.4);
       assert.equal(c.g.play, 1);
-      assert.equal(c.thrown.word, word, `${where}: caught ${comp} of the time`);
+      assert.equal(c.thrown.word, word, `${where}: caught ${comp} of the time, open in the picture`);
       assert.equal(c.thrown.id, a.id);
+    }
+    // "Open" takes both: 6 or 7 of 8 with the picture at less than open is "even"; all 8 is "open" whatever the picture says.
+    for (const [comp, picture, word] of [[0.875, 0.9, "even"], [0.875, 0, "even"], [0.75, 0.6, "even"], [1, 0.9, "open"], [1, 0, "open"], [0.625, 0, "even"], [0.375, 1.4, "tight"], [0.375, 0, "tight"]]) {
+      const c = card(withComp(comp), a.id, a.idealT, picture);
+      assert.deepEqual([c.g.play, c.thrown.word], [1, word], `${where}: caught ${comp} of the time, ${picture} in the picture`);
+    }
+    // The word never follows the ball: the same throw reads the same caught, dropped or broken up, and the grade with it.
+    for (const [comp, picture] of [[0.875, 1.4], [0.875, 0.9]]) {
+      const said = [{ kind: "complete", yards: 20 }, { kind: "incomplete", why: "broken up", yards: 0 }, { kind: "incomplete", why: "contested", yards: 0 }, { kind: "incomplete", why: "dropped", yards: 0 }].map((result) => { const c = card(withComp(comp), a.id, a.idealT, picture, result); return `${c.g.play} ${c.thrown.word}`; });
+      assert.equal(new Set(said).size, 1, `${where}: ${said.join(", ")}`);
     }
     // A plus is never beside "covered": an answer the key itself catches one time in four reads tight.
     const poor = card(withComp(0.25), a.id, a.idealT);
+    assert.equal(card(withComp(0.25), a.id, a.idealT, 0).thrown.word, "tight", where);
     assert.deepEqual([poor.g.play > 0, poor.thrown.word], [true, "tight"], where);
     // The other men are the picture at the release, by their depth.
     const full = card(withComp(0.875), a.id, a.idealT);
@@ -4019,6 +4033,8 @@ test("film room: the man thrown to is named from the key's own catch rate for th
           cards++;
           assert.ok(!(g.play > 0 && t.word === "covered"), `${book} Dec ${day} ${sc.concept}: covered beside ${g.play}`);
           assert.ok(!((g.checks.beatMinus || g.play <= -1) && t.word === "open"), `${book} Dec ${day} ${sc.concept}: open beside ${g.play} ${g.why}`);
+          const snap = s.throwInfo.readSnapshot.find((x) => x.id === rd.id);
+          if (t.word === "open" && typeof g.checks.thrownCatch === "number" && g.checks.thrownCatch < 1) assert.equal(m.grading.filmRead(snap.open, snap.depth).word, "open", `${book} Dec ${day} ${sc.concept}: open on ${g.checks.thrownCatch} with the picture at ${snap.open.toFixed(2)}`);
         }
       }
     }

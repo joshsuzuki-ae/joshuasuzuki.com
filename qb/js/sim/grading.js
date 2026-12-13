@@ -818,6 +818,14 @@ const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tip
 // again with fresh dice, a throw the key caught 6 times in 8 or more is
 // caught 78% and up, 4 or 5 in 8 is 60 to 69%, 3 in 8 is 41%, and 2 in 8 or
 // fewer is 29% and down.
+// "Open" takes both. Eight throws can't tell 7 in 8 from a contest that went
+// the receiver's way: where the key caught 6 or 7 of 8 and the picture at
+// the release says less than open, fresh throws are caught 67% with a
+// defender on the ball one time in five (83% and one in thirty where the
+// picture says open too). So he reads "open" when the key's rate and the
+// picture both say so, or the key caught all 8 (82% even where the picture
+// says less), and "even" otherwise. The word never follows what happened to
+// the ball: the same throw reads the same caught or broken up.
 export const FILM_WORDS = ["open", "even", "tight", "covered"];
 const FILM_BANDS = [
   { under: 6, cuts: [1.0, 0.4, 0.1] },
@@ -864,7 +872,11 @@ function filmRoom(state, play, checks) {
       const thrown = !ti.throwaway && s.id === ti.targetId;
       let r = filmRead(s.open, s.depth);
       if (thrown) {
-        if (typeof checks.thrownCatch === "number") r = banded(checks.thrownCatch, FILM_RATES, 1);
+        if (typeof checks.thrownCatch === "number") {
+          const picture = r.word;
+          r = banded(checks.thrownCatch, FILM_RATES, 1);
+          if (r.word === "open" && checks.thrownCatch < 1 && picture !== "open") r = { word: "even", fill: 0.75 };
+        }
         if (play.value > 0 && r.word === "covered") r = { word: "tight", fill: 0.25 };
         if ((checks.beatMinus || (play.value !== null && play.value <= -1)) && r.word === "open") r = { word: "even", fill: 0.75 };
       }
