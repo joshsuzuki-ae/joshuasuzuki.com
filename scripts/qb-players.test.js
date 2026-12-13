@@ -18,6 +18,7 @@ const bytes = (file) => {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 };
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const clampTo = (v, a, b) => Math.max(a, Math.min(b, v));
 
 async function load() {
   const [skinned, captured, rig, motion, engine, knobs, three, scene, policy, world, simplify] = await Promise.all([
@@ -1587,8 +1588,8 @@ test("a man stopped in one frame gathers his feet at a body's speed, and whateve
     }
   // A pose's hand, then its foot, put a yard off in one frame, on a man
   // going too slowly for a stride's arms and legs to be over them (as a
-  // defender's hand up for the ball is uncovered when he slows, or an arm
-  // swings round part way through a change of what he is made of). It was
+  // defender's hand up for the ball was uncovered when he slowed, or an
+  // arm swings round part way through a change of what he is made of). It was
   // drawn there the same frame. Now it goes there at a hand's speed, or a
   // foot's, and gets there. At life size and at the size he is drawn on a
   // phone: the speed is for his size (held to a life-size man's, the
@@ -1770,6 +1771,178 @@ test("a ball thrown from straight behind him: as it changes shoulder his hands c
     // by themselves.)
     assert.ok(crossed >= 1 && most > 0.1, `the bearing crossed ${crossed} times; his hands moved ${most.toFixed(2)} of his size in a frame at most`);
   }
+});
+
+// A defender moved by hand, and a ball in the air set by hand, coming down
+// beside him: no play is run. c.goes(tta) is how he moves and faces
+// ([vx, vy, facing]) with `tta` seconds to go (negative once it has
+// landed); c.lands is where it lands from where he is then ([yards ahead of
+// him, to his right, up]); c.speed how fast it goes over the ground
+// (downfield), c.falls how fast it is coming down. Returns, for every
+// frame from half a second before it is thrown to half a second after it
+// lands: how far up the pose has his hand (reach) and how high it asks
+// each, what he is made of, and each hand from where he stands and how far
+// it is over its own shoulder (all as a share of his size).
+function ballBy(m, lib, c, scale = 1) {
+  const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, concept: "verts", kill: "stick", auto: true });
+  m.engine.command(state, { type: "snap" });
+  m.engine.step(state);
+  const p = state.byId.d_FS;
+  const motion = m.motion.createMotion();
+  const captured = m.captured.createCaptured(lib);
+  state.throwInfo = { ...(state.throwInfo || {}), targetId: "o_X", throwaway: false };
+  const [lead, flight, after] = [30, 36, 30];
+  const path = [];
+  let [x, y] = [20, 50];
+  for (let i = 0; i < lead + flight + after; i++) {
+    const [vx, vy, face] = c.goes((lead + flight - 1 - i) / 60);
+    x += vx / 60;
+    y += vy / 60;
+    path.push([x, y, vx, vy, face]);
+  }
+  const [ax, ay, , , af] = path[lead + flight - 1];
+  const [ahead, right, high] = c.lands;
+  const land = [ax + Math.cos(af) * ahead + Math.sin(af) * right, ay + Math.sin(af) * ahead - Math.cos(af) * right];
+  const rows = [];
+  let now = 0;
+  for (let i = 0; i < path.length; i++) {
+    const tta = (lead + flight - 1 - i) / 60;
+    [p.x, p.y, p.vx, p.vy, p.facing] = path[i];
+    if (tta >= 0) Object.assign(state.ball, { state: "air", T: 1, releaseT: state.t - (1 - tta), x: land[0], y: land[1] - c.speed * tta, z: high + c.falls * tta, from: { x: land[0], y: land[1] - 20 } });
+    else Object.assign(state.ball, { state: "dead", T: null });
+    const ctx = { state, snap: i === 0 };
+    const pose = motion.pose(p, ctx, now);
+    const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, now, scale);
+    now += 1 / 60;
+    rows.push({
+      tta,
+      reach: pose.reach || 0,
+      asked: pose.hands.map((h) => h[2]),
+      made: captured.made(p.id),
+      hands: J.arms.map((A) => [(A.hand[0] - p.x) / J.k, (A.hand[1] - p.y) / J.k, A.hand[2] / J.k]),
+      over: J.arms.map((A) => (A.hand[2] - A.sh[2]) / J.k),
+    });
+  }
+  return rows;
+}
+
+test("a defender the ball comes down beside gets his hand up to it whatever he is made of: at a run, breaking on it, pulling up, standing and setting off; and it comes down as an arm does", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const up = Math.PI / 2;
+  // The pose has always put a defender's right hand up for a ball about to
+  // land within two yards of him. On a modeled man it never showed:
+  // running, his stride's arms were drawn over the pose's, and standing,
+  // the idle take's. (On 180 throws a hand was asked over a shoulder 189
+  // times, and drawn over one once.) Now that arm is the pose's, whatever
+  // the rest of him is.
+  const scenes = {
+    // Running downfield with a receiver, the ball over his right
+    // shoulder, and over his left (his right hand, across him).
+    "running, the ball to his right": { goes: () => [0, 8, up], lands: [0.5, 0.6, 2.2], speed: 20, falls: 3 },
+    "running, the ball to his left": { goes: () => [0, 8, up], lands: [0.5, -0.6, 2.2], speed: 20, falls: 3 },
+    // Going back, he breaks forward on it as it comes (what he is made
+    // of changes while his hand is going up), and running, he pulls up.
+    "going back, and breaking forward on it": { goes: (tta) => [0, 3.5 - 7.5 * clampTo((0.25 - tta) / 0.2, 0, 1), -up], lands: [0.5, 0.5, 2.1], speed: 5, falls: 6, changes: true },
+    "pulling up as it comes": { goes: (tta) => [0, clampTo(tta * 30 - 2, 0, 6), up], lands: [0.5, 0.5, 2.1], speed: 20, falls: 2 },
+    // Standing, a lob coming down beside him.
+    "standing under a lob": { goes: () => [0, 0, -up], lands: [0.4, 0.5, 2.0], speed: 5, falls: 8 },
+    // Standing, he sets off for it a quarter of a second before it lands.
+    // A change of what a man is made of is eased over a fifth of a
+    // second: how he was drawn is let go slowly. Stood still his arms
+    // hang, and his hand going up was held half his size under where the
+    // pose had it while that was let go. `tracks`: how far under it may
+    // be, once the pose has it a third of the way up.
+    "standing, and setting off to his right as it comes": { goes: (tta) => [-3 * clampTo((0.25 - tta) * 5, 0, 1), 0, -up], lands: [0.4, 0.5, 2.0], speed: 5, falls: 8, changes: true, tracks: 0.35 },
+  };
+  for (const scale of [1, 1.6])
+    for (const [name, c] of Object.entries(scenes)) {
+      const rows = ballBy(m, lib, c, scale);
+      const say = `${name}, at ${scale} times life size`;
+      const at = rows.findIndex((r) => r.tta === 0);
+      // It goes up: over his shoulder by most of an arm, and as the ball
+      // lands it is as high as the pose asks. His left hand stays down.
+      const top = Math.max(...rows.map((r) => r.over[1]));
+      assert.ok(top > 0.4, `${say}: his right hand gets ${top.toFixed(2)} of his size over his shoulder at the most`);
+      const short = rows[at].asked[1] - rows[at].hands[1][2];
+      assert.ok(Math.abs(short) < 0.25, `${say}: as the ball lands the pose asks his right hand ${rows[at].asked[1].toFixed(2)} up and it is drawn ${rows[at].hands[1][2].toFixed(2)} up`);
+      const low = Math.max(...rows.map((r) => r.over[0]));
+      assert.ok(low < 0, `${say}: his left hand gets ${low.toFixed(2)} of his size over its shoulder`);
+      if (c.changes) {
+        const made = [...new Set(rows.filter((r) => r.reach > 0.05 && r.tta >= 0).map((r) => r.made))];
+        assert.ok(made.length > 1, `${say}: with his hand going up he is made of ${made.join(", then ")}`);
+      }
+      if (c.tracks) {
+        const under = Math.max(...rows.filter((r) => r.tta >= 0 && r.reach >= 1 / 3).map((r) => r.asked[1] - r.hands[1][2]));
+        assert.ok(under < c.tracks, `${say}: going up, his right hand is drawn ${under.toFixed(2)} of his size under where the pose has it`);
+      }
+      // Up and down it goes no faster than a man's hand does, and coming
+      // down a good deal slower: it was down in four frames, a punch
+      // downward. Down it does come.
+      let [fastest, drops] = [0, 0];
+      for (let i = 1; i < rows.length; i++) {
+        fastest = Math.max(fastest, dist(rows[i].hands[0], rows[i - 1].hands[0]), dist(rows[i].hands[1], rows[i - 1].hands[1]));
+        if (i > at) drops = Math.max(drops, rows[i - 1].hands[1][2] - rows[i].hands[1][2]);
+      }
+      assert.ok(fastest < 25 / 60 + 1e-6, `${say}: a hand moves ${fastest.toFixed(2)} of his size in a frame`);
+      assert.ok(drops < 0.25, `${say}: after the ball has landed his right hand comes down ${drops.toFixed(2)} of his size in a frame`);
+      const down = rows.slice(at).findIndex((r) => r.over[1] < 0);
+      assert.ok(down > 3 && down < 20, `${say}: his right hand is back under his shoulder ${down} frames after the ball lands`);
+    }
+});
+
+test("on throws from snaps, a defender the pose puts a hand up on has it drawn up: over his shoulder whenever it is asked over it with a tenth of a second to get there", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  // Every defender the ball comes down within two yards of (the pose's own
+  // rule: not a rusher, not the man thrown to, the ball within 0.3 s of
+  // landing and 1.9 yards of him), on 45 throws. The dice move when the
+  // engine does, so no one play is named: there have to be a good many of
+  // them, most of them running.
+  const found = [];
+  for (let seed = 1; seed <= 3; seed++)
+    for (const [concept, coverage] of [["verts", "cover1"], ["smash", "cover3"], ["stick", "cover2"], ["flood", "cover3"], ["mesh", "cover1"]])
+      for (const [at, which] of [[1.6, 0], [2.2, 1], [2.8, 0]]) {
+        const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, concept, kill: "stick", coverage, auto: true });
+        const motion = m.motion.createMotion();
+        const captured = m.captured.createCaptured(lib);
+        let now = 0;
+        const open = new Map();
+        const frame = (ctx) => {
+          const ball = state.ball;
+          const ti = state.throwInfo;
+          const tta = ball.state === "air" && ti && !ti.throwaway && ball.T ? ball.T - (state.t - ball.releaseT) : null;
+          for (const p of state.defense) {
+            const pose = motion.pose(p, ctx, now);
+            const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, now, 1);
+            const on = tta !== null && ti.targetId !== p.id && !p.rush && tta < 0.3 && Math.hypot(ball.x - p.x, ball.y - p.y) < 1.9;
+            let rec = open.get(p.id);
+            if (on && !rec) open.set(p.id, (rec = { who: `seed ${seed}, ${concept} against ${coverage}, thrown at ${at} s: ${p.id}`, speed: Math.hypot(p.vx, p.vy), ticks: 0, asked: 0, over: -9, since: 0 }));
+            if (!rec || rec.since > 15) continue;
+            if (on) rec.ticks++;
+            else rec.since++;
+            rec.asked = Math.max(rec.asked, pose.hands[0][2], pose.hands[1][2]);
+            rec.over = Math.max(rec.over, ...J.arms.map((A) => (A.hand[2] - A.sh[2]) / J.k));
+          }
+          now += 1 / 60;
+        };
+        frame({ state, snap: true });
+        m.engine.command(state, { type: "snap" });
+        let thrown = false;
+        for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+          if (!thrown && state.phase === "live" && state.t >= at && state.reads.length) thrown = m.engine.command(state, { type: "throw", id: state.reads[Math.min(which, state.reads.length - 1)].id, throwType: "bullet" });
+          m.engine.step(state);
+          frame({ state, snap: false });
+        }
+        for (let i = 0; i < 16; i++) frame({ state, snap: false, deadFor: i / 60 });
+        found.push(...open.values());
+      }
+  // (Asked over his shoulder: the pose's hand above 1.6 yards, a standing
+  // man's shoulder being a little under one and a half.)
+  const asked = found.filter((r) => r.ticks >= 6 && r.asked > 1.6);
+  const running = asked.filter((r) => r.speed >= 3);
+  assert.ok(asked.length >= 20 && running.length >= 12, `${found.length} times a defender has the ball come down beside him; ${asked.length} of them with a hand asked over his shoulder and a tenth of a second to get it there, ${running.length} of those running`);
+  for (const r of asked) assert.ok(r.over > 0, `${r.who}, going ${r.speed.toFixed(1)} yd/s: the pose asks a hand ${r.asked.toFixed(2)} up and the highest either is drawn is ${r.over.toFixed(2)} of his size over its shoulder`);
 });
 
 // A play watched from a camera in the quarterback's eyes: the players wired

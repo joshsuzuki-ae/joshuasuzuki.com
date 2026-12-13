@@ -127,6 +127,31 @@ function wear(low, up, twist, k) {
   return low;
 }
 
+// The right arm of the posed man, on whatever he is made of. armOf keeps
+// it aside, from its shoulder; armOn hangs it from that shoulder of `to`,
+// `k` of the way (0 to 1). It is not turned with his shoulders as arms()
+// turns a pair: a hand up for a ball is where the ball is, and a stride's
+// shoulders swing.
+const KEPT = new Float64Array(9);
+function armOf(P) {
+  for (let i = 0; i < 9; i++) KEPT[i] = P[(R_SH + 1) * 3 + i] - P[R_SH * 3 + (i % 3)];
+  return KEPT;
+}
+function armOn(to, kept, k) {
+  for (let i = 0; i < 9; i++) to[(R_SH + 1) * 3 + i] += (to[R_SH * 3 + (i % 3)] + kept[i] - to[(R_SH + 1) * 3 + i]) * k;
+  return to;
+}
+// A defender's hand up for the ball (motion.js: pose.reach, how far up
+// it is): that arm is the pose's, whatever the rest of him is made of. On the run his stride's arms were over it, and
+// standing the idle take's, so it never showed. The arm is all the
+// pose's from ARM_BY[1] of the way up, and none of it under ARM_BY[0]:
+// it is handed over low, going up and coming down, while the pose's arm
+// is still near where a running man carries his. (Handed over by how far
+// up it is, the drawn hand was a quarter of the way there when the
+// pose's was half way. And coming down, half an arm overhead and half an
+// arm swung back is an arm of nearly no length, which points anywhere:
+// the hand of a man at a sprint went a third of his size in a frame.)
+const ARM_BY = [0.03, 0.2];
 // The arms of `from` (below the shoulder) hung from the shoulders of `to`,
 // turned as far round as its shoulders are from `from`'s.
 function arms(to, from) {
@@ -347,8 +372,10 @@ export function place(P, x, y, face, k, build) {
 // built from the directions of his points' limbs, so part way through a
 // change from arms reaching to arms pumping an arm that is nearly no
 // length swings right round, and his hand went two thirds of a yard in a
-// frame. A defender's hand up for the ball is under his stride's arms
-// until he slows, and was then uncovered in two frames. A defender's foot
+// frame. A defender's hand up for the ball was under his stride's arms
+// until he slowed, and was then uncovered in two frames. (That arm is
+// the pose's now whatever he is made of, ARM_BY, and when the ball is
+// nearly on him as it comes within his reach, it is in one.) A defender's foot
 // through a change from a run to a shuffle, as his hips swing round, was
 // at a sprinter's. The end of the limb is held to the speed, and its
 // elbow or knee set to suit.
@@ -831,6 +858,8 @@ export function createCaptured(lib) {
     // What he is made of this frame (which take, whose arms). A change of
     // it is eased in below.
     let key = "pose";
+    // (How much of an arm up for the ball is the pose's.)
+    let hand = 0;
 
     const ti = state.throwInfo;
     const k = scale * build.h;
@@ -1004,6 +1033,10 @@ export function createCaptured(lib) {
       key = "ready";
     } else if (!FIXED[kind] && live) {
       key = HELD[kind] ? "held" : STILL[kind] ? "still" : "free";
+      // (A hand up for the ball: the pose's arm is kept aside, and put
+      // back on him below, ARM_BY. Not with his hands on a man: all of
+      // him above the waist is the pose's already.)
+      const up = pose.reach > ARM_BY[0] && !HELD[kind] ? armOf(P) : null;
       // A standing man breathes and shifts his weight.
       if (STILL[kind]) {
         r.idle += dt;
@@ -1097,6 +1130,7 @@ export function createCaptured(lib) {
           key += ":catch";
         }
       }
+      if (up) armOn(P, up, (hand = smooth(ARM_BY[0], ARM_BY[1], pose.reach)));
     }
     // Back on his feet after being knocked off them: up through his knees
     // into whatever he is doing now.
@@ -1128,6 +1162,11 @@ export function createCaptured(lib) {
       r.fade = Math.min(1, r.fade + dt / r.over);
       const k = 1 - smooth(0, 1, r.fade);
       for (let i = 0; i < N * 3; i++) r.out[i] = P[i] + r.off[i] * k;
+      // (An arm up for the ball is not held back by it. A defender who
+      // has just pulled up, or who sets off as the ball gets there, had
+      // his hand half his size under where the pose had it while how he
+      // stood, his arms hanging, was let go: up after the ball.)
+      if (hand > 0) for (let i = (R_SH + 1) * 3; i < (R_SH + 4) * 3; i++) r.out[i] = P[i] + r.off[i] * k * (1 - hand);
       // Part way from a stride to sitting down the points of a leg are not
       // a leg: a knee comes out straighter than a thigh and a shin allow,
       // and he is lifted to make room for it (a runner going onto his back

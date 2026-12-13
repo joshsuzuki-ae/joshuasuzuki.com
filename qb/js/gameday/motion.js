@@ -2707,11 +2707,16 @@ function target(p, ctx, r, now) {
       o.headPitch = -0.25 * k;
       o.limbRate = 40;
     } else if (p.side === "D" && tta < 0.3 && bd < 1.9 && !p.rush) {
-      // A defender at the catch point gets a hand up.
+      // A defender at the catch point gets a hand up: his right, the one
+      // he carries the ball in if he takes it. reach: how far up it is, 0
+      // to 1. captured.js puts that arm of the pose on whatever he is
+      // made of: running, his stride's arms were over it, and it never
+      // showed.
       const k = smooth(clamp(1 - tta / 0.3, 0, 1));
       const bz = clamp(ball.z || 1.5, 0.8, 2.6);
       o.hands[1] = [o.hands[1][0] + (Math.max(0.1, bf) * 0.55 - o.hands[1][0]) * k, o.hands[1][1] + (br * 0.5 + 0.1 - o.hands[1][1]) * k, o.hands[1][2] + (bz - o.hands[1][2]) * k];
       o.headPitch = -0.2 * k;
+      o.reach = k;
     }
   }
 
@@ -2946,6 +2951,9 @@ const HELMET = { out: 0.46, down: 0.29, low: 0.12, rise: [0.12, 0.32] };
 
 // The fastest a posed hand, a throwing arm and a foot move (yards a second).
 const LIMB = { hand: 20, arm: 36, foot: 22 };
+// A defender's hand that was up for the ball, coming down: eased at this
+// rate (a second), and no faster than this (yards a second).
+const LOWERS = [12, 9];
 // `at` moved `k` of the way to `to`, and no further than `most`.
 function toward(at, to, k, most) {
   const d = [(to[0] - at[0]) * k, (to[1] - at[1]) * k, (to[2] - at[2]) * k];
@@ -3203,15 +3211,25 @@ export function createMotion() {
       // faster than a man's does: a defender's hand to a ball arriving was
       // up in one frame.)
       const arm = (T.kind === "throw" || T.kind === "load" ? LIMB.arm : LIMB.hand) * dt;
+      // (A hand that was up for the ball comes down as an arm does, in
+      // about a quarter of a second, not as fast as it went up: on a man
+      // running it was down in four frames, a punch downward. Not the
+      // hand of a man who has taken it: that goes to the ball.)
+      const lowers = (c.reach || 0) > (T.reach || 0) + 1e-6 && ctx.state.carrier !== p.id;
+      const slow = lowers ? Math.min(b, e(LOWERS[0])) : b;
       for (let i = 0; i < 2; i++) {
         toward(c.feet[i], T.feet[i], b, LIMB.foot * dt);
-        toward(c.hands[i], T.hands[i], b, arm);
+        if (lowers && i === 1) toward(c.hands[i], T.hands[i], slow, Math.min(arm, LOWERS[1] * dt));
+        else toward(c.hands[i], T.hands[i], b, arm);
       }
       c.kind = T.kind;
       c.since = T.since;
       c.beat = T.beat;
       c.low = T.low;
       c.walks = T.walks;
+      // (reach: his hand up for the ball, eased as his limbs are.)
+      c.reach = (c.reach || 0) + ((T.reach || 0) - (c.reach || 0)) * slow;
+      if (c.reach < 0.005) c.reach = 0;
       c.grip = T.grip;
       c.role = T.role;
       c.engaged = T.engaged;
