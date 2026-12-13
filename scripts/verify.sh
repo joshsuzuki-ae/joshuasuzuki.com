@@ -128,6 +128,9 @@ fi
 if wants flow; then
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-comparison.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-snap-flow.test.js
+# The shipped first snaps: a spread of three dates checked here; every date
+# is checked in CI's "first snaps" job (build-first-snaps.mjs --check).
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-first-snaps.test.js
 fi
 
 if wants world; then

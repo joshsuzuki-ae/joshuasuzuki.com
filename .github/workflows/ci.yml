@@ -69,3 +69,31 @@ jobs:
         run: ./scripts/verify.sh
         env:
           QB_SUITES: flow world
+
+  # The Daily's shipped first snaps (qb/data/first-snaps): every date drawn
+  # again and compared, byte for byte and read back, against this
+  # simulation. verify.sh checks a spread of three.
+  first-snaps:
+    name: first snaps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Check every shipped date (four shards at once)
+        run: |
+          set -euo pipefail
+          pids=()
+          for k in 0 1 2 3; do
+            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/build-first-snaps.mjs --check --shard "${k}/4" &
+            pids+=("$!")
+          done
+          failed=0
+          for p in "${pids[@]}"; do wait "${p}" || failed=1; done
+          exit "${failed}"

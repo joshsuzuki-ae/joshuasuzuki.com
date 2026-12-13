@@ -18,6 +18,7 @@ import { createGameEvents } from "./app/game-events.js";
 import { wireSound } from "./app/sound-wiring.js";
 import { lineProgress } from "./app/call-flow.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "./app/snap-flow.js";
+import { shippedFirstSnap, hasShippedDay } from "./app/first-snaps.js";
 import { BRAND } from "./brand.js";
 import { visionFor, updateMemory } from "./sim/vision.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, mechanicBlurb } from "./sim/playbooks.js";
@@ -162,6 +163,8 @@ const flow = createSnapFlow({
   app,
   events,
   oracle,
+  // The Daily's first snap shipped for the date (first-snaps.js): the game starts on it or on the worker's, whichever is first.
+  shippedFirst: (day, book) => shippedFirstSnap(day, book),
   prefs,
   savePrefs,
   tendencies,
@@ -1264,8 +1267,10 @@ if (params.has("debug")) window.qbApp = { app, project, updateBasis, audio, even
   app.preview = startSnap(previewGame, preview);
   app.theme = themeFor(previewGame);
   easeCamera(app.cam, cameraGoal(app.cam, app.preview, app.W / app.H), 0, true);
-  // Warm today's daily in the worker while the first screen is up.
+  // Warm today's daily in the worker while the first screen is up (and, on a
+  // date with no shipped first snaps, the other books' after it).
   buildDaily(dateKey);
+  flow.warmBooks(dateKey, (day) => hasShippedDay(day));
   if (!prefs.seenIntro) showIntro();
   else showMenu();
 }

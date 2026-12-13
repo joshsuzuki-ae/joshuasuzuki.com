@@ -89,7 +89,7 @@ export function flowDice(s) {
   return flowStreams.get(s);
 }
 
-export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK }) {
+export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null }) {
   const dailyCache = new Map();
   // Dailies still being built: their first snap, and the whole five.
   const building = new Map();
@@ -102,20 +102,43 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   }
 
   // Each playbook has its own daily (same five situations for everyone who
-  // picked that book today), built off the main thread and cached.
+  // picked that book today), built off the main thread and cached. Its
+  // first snap may also have been shipped for the date (first-snaps.js,
+  // `shippedFirst`): the game starts on whichever is ready first, the
+  // worker's or the file's, which are the same snap; the page never waits
+  // on the file.
   function buildDaily(day, book = currentBook()) {
     const key = `${day}:${book}`;
     if (!building.has(key)) {
       let firstSnap;
+      let liveFirst;
       const first = new Promise((resolve) => (firstSnap = resolve));
-      const full = oracle.daily(KNOBS, { dateKey: day, playbook: book }, { onFirst: firstSnap }).then((d) => {
+      // The worker's own first snap: a game keyed under its own options
+      // (first person's) starts on this, never on QB1's shipped key.
+      const firstLive = new Promise((resolve) => (liveFirst = resolve));
+      const onFirst = (d) => (firstSnap(d), liveFirst(d));
+      const full = oracle.daily(KNOBS, { dateKey: day, playbook: book }, { onFirst }).then((d) => {
         dailyCache.set(key, d);
-        firstSnap(d);
+        onFirst(d);
         return d;
       });
-      building.set(key, { first, full });
+      if (shippedFirst) Promise.resolve(shippedFirst(day, book)).then((d) => d && firstSnap(d), () => null);
+      building.set(key, { first, firstLive, full });
     }
     return building.get(key).full;
+  }
+
+  // On a date with no shipped first snaps, the other books' Dailies are
+  // built in turn after his own, while he isn't playing, so picking another
+  // book seldom waits. Once a game starts the warm-up stops, so his own
+  // book's snaps come first.
+  async function warmBooks(day, hasShipped) {
+    if (hasShipped && (await hasShipped(day))) return;
+    await buildDaily(day, currentBook());
+    for (const book of Object.keys(PLAYBOOKS)) {
+      if (app.game && !app.game.over) return;
+      await buildDaily(day, book);
+    }
   }
 
   // A game playing with its own options (gameOptions.snapOptions) keys each
@@ -127,10 +150,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
 
   // What a game can start on: the whole Daily if it's built, else its first
   // snap, with the rest to come.
-  async function startable(day, book) {
+  // `shipped`: whether it may start on a first snap shipped for the date (a
+  // game keyed under its own options may not: the file holds QB1's key).
+  async function startable(day, book, shipped = true) {
     buildDaily(day, book);
-    const { first, full } = building.get(`${day}:${book}`);
-    const d = await first;
+    const { first, firstLive, full } = building.get(`${day}:${book}`);
+    const d = await (shipped ? first : firstLive);
     return dailyCache.get(`${day}:${book}`) || { weather: d.weather, scenarios: d.scenarios.slice(), rest: full };
   }
 
@@ -146,7 +171,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     let prebuilt = dailyCache.get(`${options.dateKey}:${options.playbook}`);
     if (!prebuilt) {
       ui.loading("Building today's five…");
-      prebuilt = await startable(options.dateKey, options.playbook);
+      prebuilt = await startable(options.dateKey, options.playbook, !options.snapOptions);
     }
     if (options.snapOptions) prebuilt = ownKeys(prebuilt);
     options.prebuilt = prebuilt;
@@ -814,6 +839,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   return {
     currentBook,
     buildDaily,
+    warmBooks,
     newGame,
     nextSnap,
     act,
