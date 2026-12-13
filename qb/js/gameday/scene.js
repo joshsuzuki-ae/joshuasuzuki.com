@@ -25,6 +25,23 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 // roughness 0.16 with the stadium mirrored in it at 1.3 it was a mirror
 // ball in a light colour and a hole in a dark one.)
 const HELMET = { roughness: 0.34, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.8 };
+// From this much of the light banks' share of the light (atmosphere.js:
+// none by day, a third at dusk, all of it at night) a player's body takes
+// no cast shadows. What throws a man's shadow is the far copy of him, a
+// quarter of the triangles, into squares a thirtieth to a fifteenth of a
+// yard across; from two banks low on either side, parts of him shadow
+// each other all over his back, and at that size it is dots. Taking his
+// shadows from a little off his surface did nothing; from far off, they
+// fell in the wrong places; throwing them from his lit side, nothing.
+const UNDER_LIGHTS = 1;
+// Whether the players' bodies take cast shadows in this light (atm: one of
+// atmosphere.js's, or none yet).
+export const bodiesTakeShadows = (atm) => !(atm && atm.banks >= UNDER_LIGHTS);
+// ?bodyshadows=on in the address brings the cast shadows back onto the
+// bodies at night, on any page that draws this world: to compare the two
+// on one night snap, on a real graphics card. (Read here and not handed
+// in, so that it works on every page without each having to pass it on.)
+export const bodyShadowsAsked = (search) => new URLSearchParams(search || "").get("bodyshadows") === "on";
 const GHOST_UNI = { jersey: "#9fb0c8", pants: "#9fb0c8", socks: "#9fb0c8", helmet: "#9fb0c8", stripe: "#9fb0c8", mask: "#9fb0c8", skin: "#9fb0c8", shoe: "#9fb0c8", glove: "#9fb0c8" };
 export const readColor = (n) => READ_COLORS[(n - 1) % READ_COLORS.length] || "#888";
 
@@ -172,6 +189,7 @@ function patchVision(material, U, detail = null) {
 // defaults load a file each (assets/); until it arrives, and if it can't be
 // had, the players are drawn in code and move by eased poses.
 export function createScene({ canvas, antialias = true, small = false, strict = false, players = "skinned", motion: moves = "captured" }) {
+  const bodyShadowsOn = bodyShadowsAsked(globalThis.location ? globalThis.location.search : "");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: strict });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -638,6 +656,13 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       for (const it of list) if (it.near) wasNear.add(it.p.id);
       info = skinned.update(list, figScale);
     }
+    // Under the lights the players' bodies take no cast shadows: their
+    // own shading, and their shadows on the turf, are as they were. The
+    // night's two banks light a man's back from either side, and the
+    // shadow one part of him threw on another came out as a pattern of
+    // dots and blotches down the backs of his legs (see UNDER_LIGHTS).
+    const takes = bodyShadowsOn || bodiesTakeShadows(atm);
+    for (const g of [bodies.group, skinned && skinned.group]) if (g) for (const o of g.children) if (o.isMesh && !o.isInstancedMesh && o.material && o.material.vertexColors && o.receiveShadow !== takes) o.receiveShadow = takes;
     // From a camera in a player's eyes nobody else is on the lens: now his
     // eye is known, whoever would be is moved off it and drawn again.
     const me = captured && frame.eyes !== undefined ? info.get(frame.eyes) : null;

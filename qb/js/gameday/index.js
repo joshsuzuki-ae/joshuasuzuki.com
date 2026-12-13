@@ -25,6 +25,7 @@ export function createGameday(stage, opts = {}) {
   const small = Math.min(window.innerWidth, window.innerHeight) < 600;
   // ?players=drawn and ?motion=eased hold the players the game falls back
   // to (drawn in code, moved by eased poses), to compare them with.
+  // (?bodyshadows=on is the scene's own: scene.js, bodyShadowsAsked.)
   const q = new URLSearchParams(location.search);
   // Multisampling where pixels are large; dense screens don't need it.
   const scene = createScene({ canvas, antialias: (window.devicePixelRatio || 1) < 2, small, strict: !!opts.strict, players: q.get("players") === "drawn" ? "drawn" : "skinned", motion: q.get("motion") === "eased" ? "eased" : "captured" });

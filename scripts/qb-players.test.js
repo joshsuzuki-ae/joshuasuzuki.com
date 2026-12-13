@@ -186,6 +186,26 @@ test("a helmet reads as one from behind: its parts face outward on a head, the s
   assert.ok(triangles <= 674, `a helmet is ${triangles} triangles (it was 674)`);
 });
 
+test("under the lights the players' bodies take no cast shadows; by day and at dusk they do", async () => {
+  const m = await load();
+  const { atmosphereFor } = await js("gameday/atmosphere.js");
+  // At night two banks light a man's back from either side, and the
+  // shadow one part of him threw on another came out as a pattern of dots
+  // down the backs of his legs: what throws his shadow is the far copy of
+  // him, into squares a thirtieth of a yard across or more. His own
+  // shading and his shadow on the turf are not this rule's.
+  for (const weather of ["clear", "wind", "rain", "snow"]) {
+    assert.equal(m.scene.bodiesTakeShadows(atmosphereFor({ time: "night", weather })), false, `at night, ${weather}: the bodies take cast shadows`);
+    for (const time of ["day", "dusk"]) assert.equal(m.scene.bodiesTakeShadows(atmosphereFor({ time, weather })), true, `${time}, ${weather}: the bodies take no cast shadows`);
+  }
+  // (Before the light is known, they do.)
+  assert.equal(m.scene.bodiesTakeShadows(null), true);
+  // ?bodyshadows=on in the address brings them back at night, to compare
+  // the two on one snap. Nothing else in an address does.
+  assert.equal(m.scene.bodyShadowsAsked("?kick=night&bodyshadows=on"), true);
+  for (const search of ["", "?kick=night", "?bodyshadows=off", "?bodyshadows", "?players=drawn"]) assert.equal(m.scene.bodyShadowsAsked(search), false, `"${search}" brings the bodies' shadows back`);
+});
+
 test("the far copy: a quarter of the triangles, the same man, the same uniform and the same bones", async () => {
   const m = await load();
   const model = m.skinned.parseModel(bytes("player.bin"));
