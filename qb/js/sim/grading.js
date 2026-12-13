@@ -453,7 +453,11 @@ const ROLE_WORDS = { MIKE: "the Mike", WILL: "the Will", SAM: "the Sam", NB: "th
 // card's "Every throw" table shows for each man at his moment (how often it
 // is caught, how often it is a success), rounded as the table rounds them,
 // so the line and the table can't disagree. The column with the wider gap is
-// the telling one; null when neither favors the better throw.
+// the telling one. Where neither rate favors the better throw, the yards a
+// throw gains do (the table's Yards column, in whole yards), when the two are
+// YARDS_APART or more apart: a deep answer caught no more often than the
+// checkdown is the answer for what it gains. Null when nothing separates them.
+const YARDS_APART = 2;
 function telling(better, worse) {
   let best = null;
   for (const [word, of] of [["caught", (x) => x.comp], ["a success", (x) => x.succ ?? x.conv]]) {
@@ -462,7 +466,9 @@ function telling(better, worse) {
     const gap = Math.round(a * 100) - Math.round(b * 100);
     if (gap > 0 && (!best || gap > best.gap)) best = { word, a, b, gap };
   }
-  return best;
+  if (best || typeof better.ypa !== "number" || typeof worse.ypa !== "number") return best;
+  const [a, b] = [Math.round(better.ypa), Math.round(worse.ypa)];
+  return a - b >= YARDS_APART ? { yards: true, a, b } : null;
 }
 const routeWord = (state, rd) => {
   const name = (ROUTES[rd.route] ? ROUTES[rd.route].name : state.byId[rd.id].route ? state.byId[rd.id].route.name : "route").toLowerCase();
@@ -474,7 +480,10 @@ function betterRead(state, answer, rd) {
   const who = state.byId[answer.id].label;
   if (rd.int >= SOUND_INT) return `${who} was the better read: the ${routeWord(state, rd)} is picked ${pct(rd.int)} of the time.`;
   const t = telling(answer, rd);
-  return t ? `${who} was the better read: ${t.word} ${pct(t.a)} of the time, against ${pct(t.b)} for the ${routeWord(state, rd)}.` : `${who} was the better read.`;
+  if (t) return `${who} was the better read: ${t.yards ? `${t.a} yards a throw, against ${t.b}` : `${t.word} ${pct(t.a)} of the time, against ${pct(t.b)}`} for the ${routeWord(state, rd)}.`;
+  // Level on the catch, the success and the yards: what is left is how often it is picked.
+  if (Math.round(rd.int * 100) > Math.round((answer.int || 0) * 100)) return `${who} was the better read: the ${routeWord(state, rd)} is picked ${pct(rd.int)} of the time.`;
+  return `${who} was the better read.`;
 }
 
 function unsoundBeat(state, rd, way, isAnswer) {
@@ -490,7 +499,7 @@ function unsoundBeat(state, rd, way, isAnswer) {
   if (caught) {
     // Caught and still marked down: how a throw on that beat fares beside the read's own moment, where the key has it.
     const t = telling(rd, o);
-    const fares = t ? ` A throw there is ${t.word} ${pct(t.b)} of the time, against ${pct(t.a)} on his beat.` : "";
+    const fares = !t ? "" : t.yards ? ` A throw there gains ${t.b} yards, against ${t.a} on his beat.` : ` A throw there is ${t.word} ${pct(t.b)} of the time, against ${pct(t.a)} on his beat.`;
     return [g, way === "early" ? `${head}: he hadn't cleared ${who} yet.${fares} He got away with it; wait the hitch.` : `${head}: by then ${who} was closing on him.${fares} He got away with it; throw it on the beat.`];
   }
   return [g, way === "early" ? `${head}: he hadn't cleared ${who}. Wait the hitch.` : `${head}: by then ${who} had got to him. Throw it on the beat.`];

@@ -3750,7 +3750,7 @@ test("play grades: a throw marked down says how it fares. Beside \"Z was the bet
     // The second read made clearly worse, with the numbers the key carries for it.
     const worse = (over) => {
       const base = keyWith(an, null);
-      return { ...base, reads: [{ ...base.reads[0], comp: 0.875, succ: 0.75, conv: 0.75 }, { ...b, grade: "C", int: 0, other: undefined, later: undefined, ...over }, ...base.reads.slice(2)] };
+      return { ...base, reads: [{ ...base.reads[0], comp: 0.875, succ: 0.75, conv: 0.75, ypa: 21.6 }, { ...b, grade: "C", int: 0, ypa: 6.4, other: undefined, later: undefined, ...over }, ...base.reads.slice(2)] };
     };
     const caught = { kind: "complete", yards: 38 };
     const dropped = { kind: "incomplete", why: "dropped", yards: 0 };
@@ -3776,8 +3776,22 @@ test("play grades: a throw marked down says how it fares. Beside \"Z was the bet
     assert.equal(play(worse({ comp: 0.75, succ: 0.25 }), b.id, b.idealT, caught).g.why, `${A} was the better read: a success 75% of the time, against 25% for the ${route}.`);
     // Clearly worse by its picks: the picks are the reason.
     assert.equal(play(worse({ comp: 0.5, succ: 0.5, int: 0.375 }), b.id, b.idealT, caught).g.why, `${A} was the better read: the ${route} is picked 38% of the time.`);
-    // Neither number favors the answer (worse by its yards alone): the line stays as it was, with no number that would mislead.
-    assert.equal(play(worse({ comp: 1, succ: 0.875 }), b.id, b.idealT, caught).g.why, `${A} was the better read.`);
+    // Neither rate favors the answer (worse by its yards alone): the yards a throw are the reason, as the table's Yards column has them.
+    {
+      const { g } = play(worse({ comp: 1, succ: 0.875 }), b.id, b.idealT, caught);
+      assert.equal(g.play, -0.5, where);
+      assert.equal(g.why, `${A} was the better read: 22 yards a throw, against 6 for the ${route}.`);
+      if (g.everyThrow) {
+        const rows = Object.fromEntries(g.everyThrow.map((r) => [r.id, r]));
+        assert.deepEqual([Math.round(rows[a.id].ypa), Math.round(rows[b.id].ypa)], [22, 6]);
+      }
+    }
+    // A rate that favors the answer is still the one said, whatever the yards.
+    assert.equal(play(worse({ comp: 0.75, succ: 0.75, ypa: 2 }), b.id, b.idealT, caught).g.why, `${A} was the better read: caught 88% of the time, against 75% for the ${route}.`);
+    // Level on the rates and within a yard or so: the yards don't tell, so its picks do if it has them, and otherwise no number is given.
+    assert.equal(play(worse({ comp: 1, succ: 0.875, ypa: 20.7 }), b.id, b.idealT, caught).g.why, `${A} was the better read.`);
+    assert.equal(play(worse({ comp: 1, succ: 0.875, ypa: 21.4, int: 0.25 }), b.id, b.idealT, caught).g.why, `${A} was the better read: the ${route} is picked 25% of the time.`);
+    assert.equal(play(worse({ comp: 1, succ: 0.875, ypa: 19.4 }), b.id, b.idealT, caught).g.why, `${A} was the better read: 22 yards a throw, against 19 for the ${route}.`, "two yards apart is said");
     // Late on top of it, the reason still carries the numbers.
     assert.match(play(worse({ comp: 0.25, succ: 0.25 }), b.id, b.idealT + w + 0.5, caught).g.why, new RegExp(`^Late\\. ${A} was the better read: caught 88% of the time, against 25% for the ${route}\\.$`));
 
@@ -3792,6 +3806,10 @@ test("play grades: a throw marked down says how it fares. Beside \"Z was the bet
     const early = play(beat(-0.42, { comp: 0.5, succ: 0.125 }), a.id, a.idealT - 0.42, caught).g;
     assert.equal(early.play, -0.5);
     assert.match(early.why, /^Early: he hadn't cleared [A-Za-z ]+ yet\. A throw there is a success 13% of the time, against 75% on his beat\. He got away with it; wait the hitch\.$/, early.why);
+    // Level on the rates there, the yards a throw are what the beat costs.
+    const short = play({ ...beat(0.42, { comp: 0.875, succ: 0.75, ypa: 5.2 }), reads: [{ ...beat(0.42, { comp: 0.875, succ: 0.75, ypa: 5.2 }).reads[0], ypa: 14.4 }, ...beat(0.42, {}).reads.slice(1)] }, a.id, a.idealT + 0.42, caught).g;
+    assert.equal(short.play, -0.5);
+    assert.match(short.why, /^Late: by then [A-Za-z ]+ was closing on him\. A throw there gains 5 yards, against 14 on his beat\. He got away with it; throw it on the beat\.$/, short.why);
     // Not caught, the line is the one it was: the minus needs no explaining.
     assert.match(play(beat(0.42, { comp: 0.125, succ: 0.125 }), a.id, a.idealT + 0.42, { kind: "incomplete", why: "broken up", yards: 0 }).g.why, /^Late: by then [A-Za-z ]+ had got to him\. Throw it on the beat\.$/);
     // The moment the key studies past the window for the grade only carries its numbers the same way.
@@ -3802,6 +3820,12 @@ test("play grades: a throw marked down says how it fares. Beside \"Z was the bet
     assert.match(play(keyWith(an, 0.42, 0.1), a.id, a.idealT + 0.42, caught).g.why, /was closing on him\. He got away with it; throw it on the beat\.$/);
   }
   assert.ok(tables >= 1, "the line was checked against a card's Every throw table");
+});
+
+test("the card's Every throw table shows the yards a throw gains, in whole yards as the line says them, in seven columns", () => {
+  const panels = require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "ui", "panels.js"), "utf8");
+  assert.ok(panels.includes('["", "Catch", "Success", "Yards", "Pick", "When", ""]'), "the columns");
+  assert.ok(panels.includes("Math.round(r.ypa)"), "whole yards, the rounding the line uses");
 });
 
 test("play grades: one verdict on timing a card. The rhythm line shows only when the read's own beat note has nothing to say", async () => {

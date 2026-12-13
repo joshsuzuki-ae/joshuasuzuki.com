@@ -215,7 +215,7 @@ function everyThrowTable(g, state) {
   return h(
     "table",
     { class: "every" },
-    h("thead", {}, h("tr", {}, ["", "Catch", "Success", "20+", "Pick", "When", ""].map((t) => h("th", { text: t })))),
+    h("thead", {}, h("tr", {}, ["", "Catch", "Success", "Yards", "Pick", "When", ""].map((t) => h("th", { text: t })))),
     h(
       "tbody",
       {},
@@ -227,7 +227,10 @@ function everyThrowTable(g, state) {
           h("td", { text: pct(r.comp) }),
           // Kept the offense on schedule (oracle.js): the first down itself on third and fourth.
           h("td", { text: pct(r.succ ?? r.conv) }),
-          h("td", { text: pct(r.big) }),
+          // Yards a throw, incompletions counted: why a deep answer leads a checkdown caught as often. (It
+          // stands where the share of throws gaining 20 or more stood: the card keeps seven columns, which is
+          // what first person's narrower panel holds.)
+          h("td", { text: typeof r.ypa === "number" ? `${Math.round(r.ypa)}` : "" }),
           h("td", { text: pct(r.int) }),
           h("td", { text: `${r.idealT.toFixed(1)}s` }),
           h("td", {}, h("span", { class: `grade g-${r.grade}`, text: gradeWord(r) }), ti && ti.targetId === r.id ? " \u{1F3C8}" : "")
