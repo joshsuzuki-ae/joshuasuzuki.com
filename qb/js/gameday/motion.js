@@ -144,18 +144,23 @@ function blockMan(p, state) {
 // - The blocker stays on his feet in his set, turning with the man going
 //   by him and reaching for him (and stays turned to him, however far past
 //   him he goes), at no more than `pivots` radians a second, stepping
-//   round as he does. He gives way `gives` yards to the other side (and
+//   round as he does: his head and shoulders go onto him first and his
+//   hips come round under them, the foot on the side he turns to stepping
+//   first. He gives way `gives` yards to the other side (and
 //   what the rusher can't take, hard by the quarterback). The
 //   two pass as near as `brush` yards, middle to middle, both stepping
 //   at up to `rate` yards a second; and between those two it is the
 //   blocker who gives the room, for the rest of the play.
 // - A lineman with nobody locked on him squares up to a rusher who has
 //   beaten his man and is within `turns` yards (where he is drawn), as
-//   the simulation already slides him that way.
-// A play on which nobody is beaten draws as it did. The teach tape draws a
+//   the simulation already slides him that way; and, the play live, to a
+//   rusher nobody had whom the simulation has him help on. His head goes
+//   to the man first, from `sees` yards.
+// A play on which nobody is beaten, and no lineman with nobody on him is
+// within `turns` yards of a rusher nobody had, draws as it did. The teach tape draws a
 // shed as it was drawn live (shedOf's record); a replay that isn't told
 // which moment it is showing draws as it did.
-const BY = { floor: 0.25, lasts: 0.8, tail: 0.4, into: 0.12, out: 0.2, past: 0.25, over: 0.45, far: 0.45, most: 0.5, clear: 1.2, fade: 2.8, brush: 0.95, rate: 3.2, turns: 2.5, room: 2.5, rips: -0.8, gives: 0.55, pivots: 5, stands: 2 };
+const BY = { floor: 0.25, lasts: 0.8, tail: 0.4, into: 0.12, out: 0.2, past: 0.25, over: 0.45, far: 0.45, most: 0.5, clear: 1.2, fade: 2.8, brush: 0.95, rate: 3.2, turns: 2.5, room: 2.5, rips: -0.8, gives: 0.55, pivots: 5, stands: 2, sees: 4 };
 // (The rusher, to when he won, which shoulder, and whom he beat. Kept for
 // as long as the play's players are: the teach tape, which puts the same
 // men back where they were, draws him going by as he was drawn live.)
@@ -248,25 +253,33 @@ function givesWay(state, r) {
 }
 // The man a blocker in pass protection squares up to and reaches for: the
 // man he has, as blockMan has him; or, with nobody locked on him, a rusher
-// who has beaten his man and is within `turns` yards, where he is drawn
-// ({ x, y, free }); or, with none that near, the man who beat him, however
-// far past him he has gone.
-function squaresTo(p, state, replay) {
+// within `turns` yards (or `within`: where his head goes, BY.sees), where
+// he is drawn ({ x, y, free }), who has beaten
+// his man or, the play live, is free with nobody ever on him and is one
+// the simulation has this lineman help on; or, with none that near, the
+// man who beat him, however far past him he has gone.
+function squaresTo(p, state, replay, within = BY.turns) {
   const own = blockMan(p, state);
   if ((replay && !state.tape) || runPlaying(state) || leading(p, state) || !p.block || (own && own.rush && own.rush.phase !== "free")) return own;
   let best = null;
-  let near = BY.turns;
+  let near = within;
   for (const r of state.rushers || []) {
-    // (One who has beaten his man. A rusher nobody ever had, and one let
-    // go once the ball is thrown, are as they were.)
+    // (One let go once the ball is thrown is as he was.)
     const won = r.down > 0 ? null : freed(state, r, replay);
-    if (!won) continue;
-    const { by } = won;
+    if (!won && !(!own && !(r.down > 0) && state.phase === "live" && helpsOn(p, r))) continue;
+    const by = won && won.by;
     const [x, y] = [r.x + (by ? by[0] : 0), r.y + (by ? by[1] : 0)];
     const d = Math.hypot(x - p.x, y - p.y);
-    if (d < near || (!best && won.beat === p.id)) [best, near] = [{ x, y, free: true }, Math.min(d, near)];
+    if (d < near || (!best && won && won.beat === p.id)) [best, near] = [{ x, y, free: true }, Math.min(d, near)];
   }
   return best || own;
+}
+// A rusher nobody ever had (or a twist freed) that the simulation slides
+// this lineman, with nobody on him, to help on: any, or with the
+// quarterback's count, a man in it.
+function helpsOn(p, r) {
+  const rs = r.rush;
+  return !!(rs && rs.phase === "free" && !rs.blockerId && p.block.help && (!p.block.only || p.block.only.has(r.id)));
 }
 
 // Out in front of a screen a blocker works to the ball side of his man,
@@ -3107,7 +3120,9 @@ function target(p, ctx, r, now) {
       // (pivots: turning to a man who has got by. He turns no faster
       // than a lineman steps round, and his feet step: captured.js.)
       o.pivots = !!(man && man.free);
-      const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
+      // (His shoulders may be turned to the man ahead of his hips: he
+      // reaches from them.)
+      const [mf, mr] = man ? toBody(p, man.x, man.y, face + overShoulder(r.look)[0]) : [9, 0];
       if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
         const drive = 0.03 * Math.sin(beat * 7 + (seed % 5));
         o.pitch = (drives ? 0.5 : 0.42) + drive;
@@ -3534,6 +3549,15 @@ export function createMotion() {
           want += angleDiff(hipsFor(r, want, Math.atan2(vy, vx), sp), want) * smooth(clamp((sp - 1.2) / 0.8, 0, 1));
         } else r.way = null;
       } else r.way = null;
+      // A lineman in his set has his head on a free man he turns to, and
+      // on one a little farther off before he turns to him (BY.sees):
+      // from where he is drawn, given way or not.
+      if (p.side === "O" && !on && r.cur && r.cur.sets && (ctx.state.phase === "live" || ctx.state.phase === "air")) {
+        const w = squaresTo(p, ctx.state, ctx.replay, BY.sees);
+        const by = w && w.free ? beatenBy(p, ctx.state, ctx.replay) : null;
+        const g = (by && givesWay(ctx.state, by)) || [0, 0];
+        if (w && w.free) looks = Math.atan2(w.y - py - g[1], w.x - px - g[0]);
+      }
       // (A man who has just caught it facing the ball takes a moment to
       // turn upfield; he doesn't spin on the spot.)
       const st = ctx.state;
