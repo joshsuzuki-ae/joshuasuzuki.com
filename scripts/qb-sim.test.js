@@ -4347,6 +4347,11 @@ test("a hot route that leaves no good answer (Johnson, 15 Dec 2026, snap 4: Y to
   assert.equal(g.why, "No good answer with Y on a hot route. Y was the best of what was left: the expected play.");
   assert.equal(g.release, "The best of what was left.");
   assert.deepEqual([g.best.none, g.best.under, g.ceiling], [true, "with Y on a hot route", m.grading.readWorth(s, sc.analysis.reads[0]).value]);
+  // The key's own letter for that fade is a C (no read was the best). A hair late it is still the best of what was left, 0: the
+  // ladder of beats is for an answer or a sound read, and it is neither.
+  assert.equal(s.analysis.reads[0].grade, "C");
+  const late = m.grading.gradeSnap(playUnderCalls(m, game, sc, [{ type: "hotRoute", id: "o_Y", route: "fade" }], (st) => ({ id: "o_Y", t: st.analysis.reads[0].idealT + 0.3 })));
+  assert.deepEqual([late.play, late.release], [0, "The best of what was left, a hair late."], late.why);
 });
 
 test("with a key in force, a throw to a man it didn't study is graded as the throw it was and never above 0", async () => {
@@ -4667,6 +4672,9 @@ test("a key as the grade reads it (read-ladder.js keyView): one answer, or two o
   // The Daily's own key is never beaten: this one, as called, has no answer, and the grade leads with its first read as it always did.
   const own = ladder.keyView(state(false), key);
   assert.deepEqual([own.answers.length, own.lead.id, own.isAnswer(a), own.isAnswer(b)], [0, "o_X", true, false]);
+  // A key with no answer: the card leads with its first read, which keeps the key's own letter (here a C: no read was the best).
+  const lost = ladder.keyView(state(true), { reads: [{ ...a, grade: "C" }, c], bestId: null, beaten: false });
+  assert.deepEqual([lost.answers.length, lost.lead.id, lost.isAnswer(lost.lead), lost.tag(lost.lead), lost.credited(lost.lead)], [0, "o_X", true, "C", false]);
   // No second named: one answer, the other a sound read.
   const one = ladder.keyView(state(true), { ...key, answers: undefined, reads: [a, { ...b, grade: "A" }, c] });
   assert.deepEqual([one.answers.map((r) => r.id), one.tag(one.answers[0]), one.top.id], [["o_X"], "B", "o_X"]);

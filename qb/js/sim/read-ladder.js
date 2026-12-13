@@ -160,8 +160,9 @@ export function keyView(state, an) {
   const isAnswer = (rd) => !!rd && (answers.length ? answers.includes(rd) : rd === lead);
   const moved = !!lead && lead !== an.reads[0];
   const tag = (rd) => {
-    if (isAnswer(rd)) return "B";
-    if (!moved && rd.grade !== "B") return rd.grade;
+    if (answers.includes(rd)) return "B";
+    // (The key's own letter, also for the first read of a key with no answer: it may be a C.)
+    if (!moved) return rd.grade;
     if (rd.grade === "T" || (rd.int >= 0.4 && rd.openAtIdeal > 0.55)) return "T";
     return rd.value >= SOUND_SHARE * lead.value && rd.int < SOUND_INT && caughtEnough(rd) ? "A" : "C";
   };
