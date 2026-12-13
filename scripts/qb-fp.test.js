@@ -171,6 +171,216 @@ test("on a deeper throw the view rises to see the catch over the line, and comes
   }
 });
 
+// A snap of a named play, taken, for the tall view's tests. Its automatic
+// quarterback never throws by himself, so a play nobody ends is a sack.
+async function called(formation, concept, coverage = "cover3", seed = 2) {
+  const { createSnap, command, step, readyToSnap, autoThrowType } = await sim("engine.js");
+  const { KNOBS } = await sim("knobs.js");
+  const state = createSnap({ seed, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: "smash", coverage, auto: true, protectionCalls: true, scramble: true });
+  command(state, { type: "set" });
+  for (let i = 0; i < 900 && state.phase === "presnap"; i++) {
+    if (readyToSnap(state)) command(state, { type: "hut" });
+    step(state);
+  }
+  assert.equal(state.phase, "live");
+  return { state, command, step, autoThrowType };
+}
+
+// The play run a tick at a time with the camera on it, his eyes a steady
+// 1.77 yd up. `each` is called after every tick; `press(state, i)` may give
+// a command. Returns what the camera did.
+async function filmed(play, { press = null, after = 0 } = {}) {
+  const v = await fp("view.js");
+  const { state, command, step } = play;
+  const view = v.createView();
+  const ctx = { eye: [state.qb.x, state.qb.y, 1.77], qbX: 0, qbY: 0, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
+  const cam = {};
+  const ticks = [];
+  let dead = 0;
+  for (let i = 0; i < 1200 && dead <= after; i++) {
+    if (press) press(state, command, i);
+    if (state.phase !== "dead") step(state);
+    else dead++;
+    ctx.eye = [state.qb.x, state.qb.y, 1.77];
+    ctx.deadFor = dead / 60;
+    v.updateView(view, state, ctx, 1 / 60);
+    v.cameraOf(view, i / 60, cam);
+    let nearest = Infinity;
+    for (const d of state.defense) nearest = Math.min(nearest, Math.hypot(d.x - state.qb.x, d.y - state.qb.y));
+    ticks.push({ t: state.t, phase: state.phase, cam: { ...cam }, view: { ...view }, up: cam.z - view.z, nearest, pocket: v.inThePocket(state), rise: v.deepBallRise(state, ctx.deadFor) });
+  }
+  return { ticks, state };
+}
+
+test("the tall view is off unless the page is asked for it, and off is the view as it was", async () => {
+  const v = await fp("view.js");
+  const { TALL } = v;
+  assert.equal(TALL.on, false, "off by default");
+  const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.deepEqual(main.match(/TALL\.on\s*=[^;\n]*/g), ['TALL.on = params.get("eyes") === "tall"'], "the page turns it on in one place, for ?eyes=tall and nothing else");
+  assert.equal((main.match(/\bTALL\b/g) || []).length, 3, "and does nothing else with it");
+
+  // A drop held to a sack, a throw, and leaving the pocket: with the switch
+  // off the camera's height is the view's own, which is his eyes and the
+  // deep ball's rise eased as they were before.
+  const throwIt = (id) => (state, command, i) => {
+    if (i === 150) command(state, { type: "throw", id: id(state) });
+  };
+  const deepest = (state) => state.reads.map((r) => state.byId[r.id]).sort((a, b) => b.y - a.y)[0].id;
+  const plays = [
+    ["a sack from under center", () => called("ucDoubles", "drive"), {}],
+    ["a blitz that gets home", () => called("gunDoubles", "curlFlat", "fireZone"), {}],
+    ["a deep ball", () => called("gunDoubles", "verts"), { press: throwIt(deepest) }],
+    ["out of the pocket", () => called("gunDoubles", "curlFlat"), { press: (state, command, i) => i === 100 && command(state, { type: "escape", dir: -1 }) }],
+  ];
+  const ease = 1 - Math.exp(-14 / 60);
+  for (const [name, play, how] of plays) {
+    const off = await filmed(await play(), { ...how, after: 240 });
+    let was = null;
+    for (const k of off.ticks) {
+      assert.ok(k.view.over === 0 && k.view.tall === 0 && k.up === 0, `${name}: off, the camera is the view's own height at ${k.t.toFixed(2)} s`);
+      const goal = 1.77 + (k.phase === "presnap" ? 0 : k.rise);
+      was = was === null ? goal : was + (goal - was) * ease;
+      assert.ok(Math.abs(k.view.z - was) < 1e-9, `${name}: and that is his eyes and the deep ball's rise, eased as before (${k.view.z} against ${was} at ${k.t.toFixed(2)} s)`);
+    }
+    // On, nothing moves but the height.
+    TALL.on = true;
+    try {
+      const on = await filmed(await play(), { ...how, after: 240 });
+      assert.equal(on.ticks.length, off.ticks.length, `${name}: the same play`);
+      let most = 0;
+      on.ticks.forEach((k, i) => {
+        const o = off.ticks[i];
+        for (const f of ["x", "y", "z", "yaw", "pitch", "roll", "fov"]) assert.equal(k.view[f], o.view[f], `${name}: on, the view's ${f} is as it was at ${k.t.toFixed(2)} s`);
+        for (const f of ["x", "y", "yaw", "pitch", "roll", "fov"]) assert.equal(k.cam[f], o.cam[f], `${name}: and the camera's ${f}`);
+        assert.ok(k.up >= 0 && k.up <= TALL.height + 1e-9, `${name}: the camera is over the view by nothing to the height: ${k.up}`);
+        most = Math.max(most, k.up);
+      });
+      assert.ok(most > TALL.height - 1e-3, `${name}: and gets all of it: ${most}`);
+    } finally {
+      TALL.on = false;
+    }
+  }
+});
+
+test("the tall view comes up with his drop, and only while he holds the ball in the pocket to throw", async () => {
+  const v = await fp("view.js");
+  const { TALL } = v;
+  assert.ok(TALL.height > 0.15 && TALL.height < 0.25, "about 0.2 yd: where the middle of the field opens, and short of looking down on his line");
+  TALL.on = true;
+  try {
+    for (const [name, formation, concept] of [["under center", "ucDoubles", "drive"], ["from the gun", "gunDoubles", "curlFlat"]]) {
+      const play = await called(formation, concept);
+      const set = play.state.drop.setTime;
+      const { ticks } = await filmed(play);
+      const drop = ticks.filter((k) => k.t <= set);
+      assert.ok(drop.length > 30 && drop[0].up < 0.01, `${name}: nothing at the snap (${drop[0].up})`);
+      for (let i = 1; i < drop.length; i++) assert.ok(drop[i].up >= drop[i - 1].up - 1e-9, `${name}: it only comes up through the drop`);
+      const steps = drop.slice(1).map((k, i) => k.up - drop[i].up);
+      assert.ok(Math.max(...steps) < (TALL.height / (set * 60)) * 2, `${name}: spread over the drop, no lift at the snap (the most in a tick ${Math.max(...steps)})`);
+      const half = drop.find((k) => k.t >= set / 2).up;
+      assert.ok(half > 0.3 * TALL.height && half < 0.6 * TALL.height, `${name}: half way up half way through (${half})`);
+      const top = ticks.find((k) => k.t >= set + 0.25);
+      assert.ok(Math.abs(top.up - TALL.height) < 2e-3, `${name}: all of it at the top of the drop (${top.up})`);
+    }
+    // Not for a give, a keep or a bootleg; and on a run-pass option not before the mesh.
+    for (const [name, formation, concept] of [["a zone read", "gunDoubles", "zoneRead"], ["a bootleg", "ucDoubles", "paBoot"]]) {
+      const { ticks } = await filmed(await called(formation, concept), { after: 30 });
+      assert.ok(ticks.length > 30 && ticks.every((k) => k.up === 0), `${name}: his own eyes throughout`);
+    }
+    const rpo = await called("gunDoubles", "rpoSlants");
+    assert.ok(rpo.state.drop.rpo && rpo.state.drop.mesh > 0.3);
+    assert.equal(v.standingTall({ ...rpo.state, t: rpo.state.drop.mesh }), 0, "a run-pass option: nothing while the ball is in the back's belly");
+    assert.equal(v.standingTall({ ...rpo.state, t: rpo.state.drop.mesh + TALL.least }), 1, "and up once he has pulled it to throw");
+    // What the pocket is.
+    const s = (await called("gunDoubles", "curlFlat")).state;
+    assert.equal(v.inThePocket(s), true);
+    for (const [name, change] of [["running", { qbRunner: true }], ["escaping to a side", { escapeDir: 1 }], ["out past his tackles", { outsidePocket: true }], ["a called run", { noPass: true }], ["the ball gone", { ball: { state: "air" } }], ["before the snap", { phase: "presnap" }], ["after the whistle", { phase: "dead" }]]) {
+      assert.equal(v.inThePocket({ ...s, ...change }), false, name);
+      assert.equal(v.standingTall({ ...s, t: 3, ...change }), 0, `${name}: no height`);
+    }
+    // Never from the film camera.
+    const film = v.createView();
+    film.mode = "sky";
+    const ctx = { eye: [s.qb.x, s.qb.y, 1.77], qbX: 0, qbY: 0, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
+    for (let i = 0; i < 60; i++) v.updateView(film, { ...s, t: 3 }, ctx, 1 / 60);
+    assert.equal(film.over, 0, "the film camera is not his eyes");
+  } finally {
+    TALL.on = false;
+  }
+});
+
+test("the tall view comes down to his own eyes as a rusher closes, out of the pocket and at the whistle", async () => {
+  const v = await fp("view.js");
+  const { TALL } = v;
+  // What the nearest defender leaves him.
+  const room = (yards) => v.roomToStand({ qb: { x: 0, y: 0 }, defense: [{ x: yards, y: 0 }, { x: 0, y: 9 }] });
+  assert.equal(room(TALL.near), 1, "all of it with nobody nearer than that");
+  assert.equal(room(4), 1);
+  assert.equal(room(TALL.hit), 0, "none with a man that near");
+  assert.equal(room(0.5), 0);
+  assert.ok(Math.abs(room((TALL.near + TALL.hit) / 2) - 0.5) < 1e-9, "half of it half way in");
+  assert.ok(room(1.6) < room(2) && room(2) < room(2.3), "less the nearer he is");
+  assert.ok(TALL.hit > 1.1, "a man is that near before he hits him: a sack is made inside a yard");
+
+  TALL.on = true;
+  try {
+    // Held to the sack: a four-man rush that takes its time, and two that come free.
+    for (const [name, formation, concept, coverage] of [["a four-man rush", "ucDoubles", "drive", "cover3"], ["a fire zone", "gunDoubles", "curlFlat", "fireZone"], ["an all-out blitz", "ucDoubles", "drive", "cover0"]]) {
+      const { ticks, state } = await filmed(await called(formation, concept, coverage), { after: 60 });
+      assert.equal(state.result.kind, "sack", name);
+      const live = ticks.filter((k) => k.phase === "live");
+      assert.ok(Math.max(...live.map((k) => k.up)) > TALL.height - 1e-3, `${name}: he had it`);
+      for (const k of live) if (k.nearest <= TALL.hit) assert.equal(k.up, 0, `${name}: his own eyes with a man ${k.nearest.toFixed(2)} yd off`);
+      for (const k of live) if (k.nearest >= TALL.near && k.t > state.drop.setTime + 0.3) assert.ok(k.up > TALL.height - 2e-3, `${name}: and all of it with nobody inside ${TALL.near} yd (${k.up} at ${k.t.toFixed(2)} s)`);
+      const last = live.slice(-3);
+      assert.ok(last.every((k) => k.up === 0), `${name}: the hit is in his face, at his own eyes for the last ticks before it (${last.map((k) => k.up)})`);
+      assert.ok(ticks.filter((k) => k.phase === "dead").every((k) => k.up === 0), `${name}: and he goes down from his own eyes`);
+    }
+    // Out of the pocket.
+    const left = await filmed(await called("gunDoubles", "curlFlat"), { press: (state, command, i) => i === 100 && command(state, { type: "escape", dir: -1 }), after: 30 });
+    assert.ok(left.ticks[99].up > TALL.height - 2e-3 && left.ticks[99].pocket, "set in the pocket he has it");
+    assert.ok(!left.ticks[101].pocket, "he leaves");
+    assert.ok(left.ticks[103].up < left.ticks[100].up && left.ticks[103].up > 0, "it eases down, no jolt");
+    assert.ok(left.ticks.slice(125).every((k) => k.up < 2e-3), "and he is at his own eyes within half a second, and stays there");
+    // The whistle after a throw.
+    const short = (state) => state.reads.map((r) => state.byId[r.id]).sort((a, b) => a.y - b.y)[0].id;
+    const thrown = await filmed(await called("gunDoubles", "curlFlat"), { press: (state, command, i) => i === 100 && command(state, { type: "throw", id: short(state) }), after: 60 });
+    const dead = thrown.ticks.filter((k) => k.phase === "dead");
+    assert.ok(dead.length > 30 && dead[30].up < 2e-3 && dead[2].up > 0, "after the whistle it eases down to his own eyes");
+  } finally {
+    TALL.on = false;
+  }
+});
+
+test("the tall view holds through his throw, and the view takes the larger of it and the deep ball's rise", async () => {
+  const v = await fp("view.js");
+  const { TALL, RISE } = v;
+  TALL.on = true;
+  try {
+    const pick = (order) => (state) => state.reads.map((r) => state.byId[r.id]).sort(order)[0].id;
+    // A short one: his height at the release is his height until the whistle.
+    const short = await filmed(await called("gunDoubles", "curlFlat"), { press: (state, command, i) => i === 100 && command(state, { type: "throw", id: pick((a, b) => a.y - b.y)(state) }), after: 5 });
+    const air = short.ticks.filter((k) => k.phase === "air" || k.phase === "yac");
+    assert.ok(air.length > 10 && air.every((k) => k.rise === 0), "no rise for a short ball");
+    assert.ok(air.every((k) => Math.abs(k.up - TALL.height) < 2e-3), "the ball in the air, he is where he was: no dip at the release");
+    // A deep one: up to the rise, never the two added, never under what he had.
+    const deep = await filmed(await called("gunDoubles", "verts"), { press: (state, command, i) => i === 150 && command(state, { type: "throw", id: pick((a, b) => b.y - a.y)(state) }), after: 5 });
+    const flight = deep.ticks.filter((k) => k.phase === "air" || k.phase === "yac");
+    assert.ok(Math.max(...flight.map((k) => k.rise)) > 0.5 * RISE.height, "a deep ball: the rise comes");
+    const overEyes = (k) => k.cam.z - 1.77;
+    for (const k of flight) {
+      assert.ok(overEyes(k) > TALL.height - 2e-3, `never under the pocket's height while the ball is in the air (${overEyes(k)} at ${k.t.toFixed(2)} s)`);
+      assert.ok(overEyes(k) < Math.max(TALL.height, k.rise) + 2e-3, `and never the two added (${overEyes(k)} with a rise of ${k.rise})`);
+    }
+    for (let i = 1; i < flight.length; i++) assert.ok(overEyes(flight[i]) >= overEyes(flight[i - 1]) - 1e-9, "it only goes up from the release");
+    const high = flight.filter((k) => k.rise > TALL.height + 0.1);
+    assert.ok(high.length > 5 && high.slice(-1)[0].up === 0, "once the rise is the larger, the camera is the view's own height");
+  } finally {
+    TALL.on = false;
+  }
+});
+
 test("the pressure cue knows which side of his view the rush is on", async () => {
   const { sideOf } = await fp("view.js");
   const view = { yaw: Math.PI / 2 };
