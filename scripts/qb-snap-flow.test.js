@@ -11,6 +11,8 @@ import { CONCEPTS } from "../qb/js/sim/offense.js";
 import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
 import { unpack } from "../qb/js/app/first-snaps.js";
 import { flowFor } from "./qb-sim/flow-player.mjs";
+import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
+import { beatVerdict } from "../qb/js/sim/read-ladder.js";
 
 async function wholeDaily(knobs, options) {
   const g = createGame("daily", knobs, options);
@@ -768,4 +770,27 @@ test("snap flow: after a delay of game the replayed down comes up by itself, and
     run(h, () => false, 90);
     assert.equal(h.app.state, mine, "the new game's snap, not another started over it");
   }
+});
+
+test("the rhythm bar paints each beat's band from the snap's own window, the one the card reads: 0.15 s either side in McCarthy's book, not the base 0.25 s", () => {
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const dateKey = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()[0].slice(0, 10);
+  for (const [book, width] of [["mccarthy", 0.15], ["reid", 0.25]]) {
+    const day = unpack(JSON.parse(readFileSync(new URL(`${dateKey}.json`, dir), "utf8")).books[book]);
+    const game = createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: day });
+    const s = createSnap(snapSetup(game, day.scenarios[0]));
+    command(s, { type: "set" });
+    command(s, { type: "snap" });
+    assert.equal(s.knobs.rhythmWidth, width, `${book}'s window`);
+    const bar = rhythmBar(s);
+    s.beats.forEach((b, i) => {
+      const band = bar.bands[i];
+      assert.ok(Math.abs(band.left * bar.span - (b - width)) < 1e-9 && Math.abs((band.left + band.width) * bar.span - (b + width)) < 1e-9, `${book} beat ${i}: ${b - width} to ${b + width}`);
+    });
+    // Where the band ends the card's "on time" ends: a press on the read's moment just inside it is on time, just past it isn't.
+    const rd = { id: "x", idealT: s.beats[0], value: 0.5, int: 0 };
+    const at = (d) => beatVerdict(s, rd, rd.idealT + d, 0.3).timing;
+    assert.deepEqual([at(width - 0.01), at(width + 0.01)], ["on", "late"], `${book}: the card at the band's edge`);
+  }
+  assert.ok(!/app\.knobs\.rhythmWidth/.test(readFileSync(new URL("../qb/js/main.js", import.meta.url), "utf8")), "the page draws the bar from the snap's window");
 });

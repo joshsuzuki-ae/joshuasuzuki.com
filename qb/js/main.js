@@ -11,6 +11,7 @@ import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, 
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
+import { rhythmBar } from "./ui/rhythm-bar.js";
 import { situationCard, callCard, readCard, progressionCard, resultCard, receiverButtons, situationLine, routeName, weatherLabel, keysTable, recallBlock, wristBlock } from "./ui/panels.js";
 import { createOracle } from "./app/oracle-client.js";
 import { createAudio } from "./ui/audio.js";
@@ -554,19 +555,19 @@ function tickHud() {
     rhythm.hidden = false;
     if (!rhythm.dataset.built || rhythm.dataset.built !== String(s.setup.seed)) {
       clear(rhythmTrack);
-      const span = s.lastBeat + 1.3;
-      const w = app.knobs.rhythmWidth;
-      s.beats.forEach((b, i) => {
+      const bar = rhythmBar(s);
+      const span = bar.span;
+      for (const band of bar.bands) {
         const el = h("i");
-        el.style.left = `${((b - w) / span) * 100}%`;
-        el.style.width = `${((2 * w) / span) * 100}%`;
+        el.style.left = `${band.left * 100}%`;
+        el.style.width = `${band.width * 100}%`;
         rhythmTrack.append(el);
-        const lab = h("b", { text: i === 0 ? "plant" : String(i) });
-        lab.style.left = `${(b / span) * 100}%`;
+        const lab = h("b", { text: band.label });
+        lab.style.left = `${band.at * 100}%`;
         rhythmTrack.append(lab);
-      });
+      }
       const late = h("i", { class: "late" });
-      late.style.left = `${((s.lastBeat + w + 0.35) / span) * 100}%`;
+      late.style.left = `${bar.late * 100}%`;
       late.style.right = "0";
       rhythmTrack.append(late);
       rhythm.dataset.built = String(s.setup.seed);
