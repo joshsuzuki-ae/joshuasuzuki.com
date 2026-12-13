@@ -1988,6 +1988,12 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
 // the one pinned here if it still does, or the first one found (the
 // engine's dice move when it changes). { los, concept, coverage, seed, at,
 // which, type }: thrown `at` seconds to the `which`th read.
+// And it ends with the men on the field the test below needs to see: two
+// or more of his side near enough to the man with the ball to run to him
+// (within 15 yd), and after a touchdown three or more of them by the
+// quarterback, a long way back (11 yd from him at most, 23 yd or more up
+// the field from the scorer), to react where they stand. A play where the
+// nearest teammate is 25 yd off shows nobody coming to him.
 const SCORES = {
   td: { los: 70, concept: "verts", coverage: "cover1", seed: 2, at: 1.6, which: 0, type: "bullet" },
   int: { los: 35, concept: "flood", coverage: "cover3", seed: 1, at: 2.8, which: 1, type: "lob" },
@@ -2021,7 +2027,13 @@ function scoringSnap(m, kind) {
     const state = m.engine.createSnap(scoreSetup(m, c));
     m.engine.command(state, { type: "snap" });
     const r = throwIt(m, state, c).result;
-    return kind === "td" ? r.kind === "complete" && !!r.td : r.kind === "int";
+    if (!(kind === "td" ? r.kind === "complete" && !!r.td : r.kind === "int")) return false;
+    const hero = state.byId[kind === "td" ? state.carrier : r.by];
+    if (!hero) return false;
+    const mates = (hero.side === "O" ? state.offense : state.defense).filter((p) => p !== hero);
+    const far = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    if (mates.filter((p) => far(p, hero) < 15).length < 2) return false;
+    return kind !== "td" || mates.filter((p) => p !== state.qb && far(p, state.qb) < 11 && hero.y - p.y > 23).length >= 3;
   };
   if (ends(SCORES[kind])) return SCORES[kind];
   for (let seed = 1; seed <= 40; seed++)
@@ -2205,7 +2217,7 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
   const MADE = ["up", "over", "pump"];
   const REACTS = ["celebrate", "clap", ...MADE];
   const turn = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
-  const seen = { joined: 0, stayed: 0, left: 0, sulked: 0, beside: 0, threw: 0, behind: 0, next: 0, made: new Set() };
+  const seen = { joined: 0, stayed: 0, left: 0, sulked: 0, beside: 0, threw: 0, behind: 0, next: 0, made: new Set(), cameBack: 0, hemmed: 0 };
   // The touchdown from the cameras and from the quarterback's own eyes,
   // and the interception.
   for (const [kind, eyed] of [["td", false], ["td", true], ["int", false]]) {
@@ -2251,10 +2263,11 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
     const hero = state.byId[kind === "td" ? state.carrier : r.by];
     const winners = won === "O" ? state.offense : state.defense;
     const losers = won === "O" ? state.defense : state.offense;
-    // Each man, every tick for six seconds: where he is, what he is doing,
-    // which way he faces, how fast he is going.
+    // Each man, every tick: where he is, what he is doing, which way he
+    // faces, how fast he is going. (Six seconds are looked at; it runs
+    // three more for a scorer who has to come back into the field first.)
     const track = new Map([...winners, ...losers].map((p) => [p.id, []]));
-    for (let i = 0; i <= 360; i++) {
+    for (let i = 0; i <= 540; i++) {
       const list = frame({ state, snap: false, fallers, deadFor: i / 60 });
       const qb = list.find((it) => it.p === state.qb);
       for (const it of list) {
@@ -2263,7 +2276,7 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
         // (Over the ground a man goes no faster than he was going, or than
         // a man running to a teammate.)
         if (was) assert.ok(Math.hypot(it.x - was.x, it.y - was.y) < Math.max(Math.hypot(it.p.vx, it.p.vy), 8) / 60 + 0.03, `${kind}: ${it.p.id} goes ${Math.hypot(it.x - was.x, it.y - was.y).toFixed(2)} yd in a tick ${(i / 60).toFixed(2)} s after the whistle`);
-        rows.push({ t: i / 60, x: it.x, y: it.y, kind: it.pose.kind, since: it.pose.since || 0, span: dist(it.J.arms[0].hand, it.J.arms[1].hand) / it.J.k, face: it.pose.face, low: !!(it.on && it.on.low), made: captured.made(it.p.id), head: it.J.head[2], hands: Math.max(it.J.arms[0].hand[2], it.J.arms[1].hand[2]), behind: shownFrom(it.J, qb.x, qb.y), back: Math.hypot(it.x - qb.x, it.y - qb.y) });
+        rows.push({ t: i / 60, x: it.x, y: it.y, kind: it.pose.kind, since: it.pose.since || 0, span: dist(it.J.arms[0].hand, it.J.arms[1].hand) / it.J.k, face: it.pose.face, low: !!(it.on && it.on.low), made: captured.made(it.p.id), head: it.J.head[2], hands: Math.max(it.J.arms[0].hand[2], it.J.arms[1].hand[2]), top: it.J.head[2] + 0.15 * it.J.k, behind: shownFrom(it.J, qb.x, qb.y), back: Math.hypot(it.x - qb.x, it.y - qb.y), speed: was ? Math.hypot(it.x - was.x, it.y - was.y) * 60 : Math.hypot(it.p.vx, it.p.vy) });
       }
     }
     const at = (id, t) => track.get(id)[Math.round(t * 60)];
@@ -2271,17 +2284,37 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
     const did = (id, kinds, from, to) => track.get(id).some((row) => row.t >= from && row.t <= to && kinds.includes(row.kind));
     const went = (id) => Math.hypot(end(id).x - at(id, 0).x, end(id).y - at(id, 0).y);
     const h = end(hero.id);
-    // The man with the ball: he pulls up (inside the field), throws his arms
-    // out inside two and a half seconds of the whistle, and ends up clapping.
-    assert.ok(went(hero.id) < 9 && h.y < 110 && h.x > -0.5 && h.x < WIDTH + 0.5, `${kind}: he ends ${went(hero.id).toFixed(1)} yd on, at ${h.x.toFixed(1)}, ${h.y.toFixed(1)}`);
-    assert.ok(did(hero.id, ["celebrate"], 0.2, 2.5), `${kind}: ${hero.id} never throws his arms out`);
-    assert.equal(h.kind, "clap");
-    assert.equal(h.made, "clap");
+    // The man with the ball: he pulls up, throws his arms out inside two
+    // and a half seconds of the whistle, and ends up clapping, all of it
+    // inside the field (to half a yard of its lines). (A man who catches
+    // it at a run two yards from the end line cannot stop on it. Carried
+    // out of the back of the end zone, he comes back in, and it is from
+    // when he is back in, `outFor` after the whistle, that he has two
+    // seconds to throw them out. He used to stay out there, by the
+    // goalpost.)
+    const inField = (row) => row.y < 110.5 && row.y > -10.5 && row.x > -0.5 && row.x < WIDTH + 0.5;
+    const outFor = track.get(hero.id).reduce((t, row) => (row.t <= 6 && !inField(row) ? row.t : t), 0);
+    seen.cameBack += outFor > 0 ? 1 : 0;
+    assert.ok(went(hero.id) < 9 && inField(h) && outFor < 3, `${kind}: he ends ${went(hero.id).toFixed(1)} yd on, at ${h.x.toFixed(1)}, ${h.y.toFixed(1)}, out of the field until ${outFor.toFixed(2)} s after the whistle`);
+    assert.ok(did(hero.id, ["celebrate"], 0.2, Math.max(2.5, outFor + 2)), `${kind}: ${hero.id} never throws his arms out`);
+    assert.ok(!track.get(hero.id).some((row) => row.kind === "celebrate" && !inField(row)), `${kind}: ${hero.id} throws his arms out outside the field`);
+    assert.equal(at(hero.id, 6 + outFor).kind, "clap");
+    assert.equal(at(hero.id, 6 + outFor).made, "clap");
     // (His arms really are up: a hand over his own head at some moment.)
     assert.ok(track.get(hero.id).some((row) => row.kind === "celebrate" && row.hands > row.head - 0.05), `${kind}: his hands never get as high as his head`);
+    // Where a man of his side ends up: where he is at six seconds, or a
+    // second after he has stopped, for one who gets to his place later
+    // than five (and he has by eight). With nine of them coming to a man
+    // from one side, the last has the farthest to go round, and when he
+    // gets there he has still to turn to him.
+    const rest = (id) => {
+      const stopped = track.get(id).reduce((t, row) => (row.speed >= 0.5 ? row.t : t), 0);
+      return stopped <= 8 ? at(id, Math.max(6, stopped + 1)) : null;
+    };
     for (const p of winners) {
       if (p === hero) continue;
-      const e = end(p.id);
+      const e = rest(p.id);
+      assert.ok(e, `${kind}: ${p.id} is still on his way eight seconds after the whistle`);
       const far = Math.hypot(e.x - h.x, e.y - h.y);
       const toHim = Math.atan2(h.y - e.y, h.x - e.x);
       if (p.id === eyes) {
@@ -2314,8 +2347,10 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
     // show a hand from where he stands for half a second or more: over
     // the top of the man's own head, or above his shoulders and wide of
     // them. And from one second after the whistle to three, a third of
-    // them or more are showing one on average, and never for a third of
-    // a second is nobody.
+    // them or more are showing one on average, and never for half a
+    // second is nobody. (As it was, nobody was for 0.57 s, and for two
+    // seconds on one play. Now, over 192 touchdowns on other seeds, the
+    // longest is a third of a second, where there are four of them.)
     if (kind === "td") {
       const line = winners.filter((p) => p !== hero && p !== state.qb && Math.hypot(end(p.id).x - h.x, end(p.id).y - h.y) >= 4 && at(p.id, 1).back < 12);
       assert.ok(line.length >= 3, `${line.length} men of his side react where they stand within 12 yd of the quarterback`);
@@ -2327,12 +2362,12 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
         const n = line.filter((p) => track.get(p.id)[i].behind).length;
         showing += n / 121;
         nobody = n ? 0 : nobody + 1;
-        assert.ok(nobody < 20, `from behind, nobody of the ${line.length} shows a hand for a third of a second, to ${(i / 60).toFixed(2)} s after the whistle`);
+        assert.ok(nobody < 30, `from behind, nobody of the ${line.length} shows a hand for half a second, to ${(i / 60).toFixed(2)} s after the whistle`);
       }
       assert.ok(showing >= line.length / 3, `from behind, ${showing.toFixed(2)} of the ${line.length} are showing a hand on average, from one second after the whistle to three`);
     }
     // The men who were within 22 yd of him came (all but the camera's).
-    for (const p of winners) if (p !== hero && p.id !== eyes && Math.hypot(at(p.id, 0).x - at(hero.id, 1.5).x, at(p.id, 0).y - at(hero.id, 1.5).y) < 20) assert.ok(Math.hypot(end(p.id).x - h.x, end(p.id).y - h.y) < 4, `${kind}: ${p.id} was near him and did not come`);
+    for (const p of winners) if (p !== hero && p.id !== eyes && Math.hypot(at(p.id, 0).x - at(hero.id, 1.5).x, at(p.id, 0).y - at(hero.id, 1.5).y) < 20) assert.ok(Math.hypot(rest(p.id).x - h.x, rest(p.id).y - h.y) < 4, `${kind}: ${p.id} was near him and did not come`);
     // No two men side by side move together. (Three linemen side by side
     // used to bend, fling their arms out wide and straighten in the same
     // frames: a pose, not three men.) From the hands themselves, how far
@@ -2347,7 +2382,7 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
     // other (within 2.6 yd) are at the same one in the same frame.
     const mates = winners.filter((p) => p.id !== eyes);
     const WIDE = 1.3;
-    const out = (id) => track.get(id).filter((row, i, rows) => i > 30 && row.span >= WIDE && rows[i - 1].span < WIDE).map((row) => row.t);
+    const out = (id) => track.get(id).filter((row, i, rows) => i > 30 && i <= 360 && row.span >= WIDE && rows[i - 1].span < WIDE).map((row) => row.t);
     const beat = lib.clips.clap.seconds;
     for (const a of mates)
       for (const b of mates) {
@@ -2369,38 +2404,229 @@ test("after a touchdown the man who scored reacts, the men near him run to him, 
         if (Math.hypot(end(a.id).x - end(b.id).x, end(a.id).y - end(b.id).y) > 8) continue;
         for (const ta of out(a.id)) for (const tb of out(b.id)) assert.ok(Math.abs(ta - tb) >= 0.4, `${kind}: ${a.id} throws his arms out ${ta.toFixed(2)} s after the whistle and ${b.id}, ${Math.hypot(end(a.id).x - end(b.id).x, end(a.id).y - end(b.id).y).toFixed(1)} yd from him, ${tb.toFixed(2)} s after it`);
       }
-    // They still celebrate: besides the man with the ball, at least three
-    // of his side throw their arms out in the six seconds, and none of the
-    // men beside him before he has.
-    const first = (id) => track.get(id).find((row) => row.t > 0.2 && row.span >= WIDE);
+    // They still celebrate: besides the man with the ball, at least seven
+    // of his side do something in the six seconds that is seen from across
+    // the field, their arms thrown out wide or a hand over the top of
+    // their heads; and none of the men beside him throws his arms out
+    // before he has. (It was three throwing their arms out. When all ten
+    // run to a man who has taken the ball away they stand round him
+    // within four yards of each other, where only one man's arms are out
+    // at a time: one or two men in six seconds. The others pump a fist or
+    // have both arms up.)
+    const first = (id) => track.get(id).find((row) => row.t > 0.2 && row.t <= 6 && row.span >= WIDE);
     const threw = mates.filter((p) => p !== hero && first(p.id));
     seen.threw += threw.length;
+    const big = mates.filter((p) => p !== hero && track.get(p.id).some((row) => row.t > 0.2 && row.t <= 6 && (row.span >= WIDE || row.hands > row.top)));
     for (const p of mates) for (const row of track.get(p.id)) if (MADE.includes(row.kind) && row.made === row.kind) seen.made.add(row.kind);
-    assert.ok(threw.length >= 3, `${kind}: ${threw.length} of his side throw their arms out`);
+    assert.ok(big.length >= 7, `${kind}: ${big.length} of his side throw their arms out or get a hand over their heads`);
     for (const p of threw) if (Math.hypot(end(p.id).x - h.x, end(p.id).y - h.y) < 3.5) assert.ok(first(p.id).t > first(hero.id).t, `${kind}: ${p.id}, beside him, throws his arms out ${first(p.id).t.toFixed(2)} s after the whistle, and he does ${first(hero.id).t.toFixed(2)} s after it`);
     // No two of the men round him stand on one spot.
-    const round = winners.filter((p) => Math.hypot(end(p.id).x - h.x, end(p.id).y - h.y) < 4);
-    for (const a of round) for (const b of round) if (a.id < b.id) assert.ok(Math.hypot(end(a.id).x - end(b.id).x, end(a.id).y - end(b.id).y) > 0.55, `${kind}: ${a.id} and ${b.id} end ${Math.hypot(end(a.id).x - end(b.id).x, end(a.id).y - end(b.id).y).toFixed(2)} yd apart`);
+    const round = winners.filter((p) => Math.hypot(rest(p.id).x - h.x, rest(p.id).y - h.y) < 4);
+    for (const a of round) for (const b of round) if (a.id < b.id) assert.ok(Math.hypot(rest(a.id).x - rest(b.id).x, rest(a.id).y - rest(b.id).y) > 0.55, `${kind}: ${a.id} and ${b.id} end ${Math.hypot(rest(a.id).x - rest(b.id).x, rest(a.id).y - rest(b.id).y).toFixed(2)} yd apart`);
     // The other side turns away: nobody reacts as the winners do, everyone
-    // (but the camera's man) has set off for his own sideline by five
-    // seconds, head down, and the man nearest the play (or the quarterback
-    // who threw it away) has stood a moment with a hand to his head.
+    // (but the camera's man) has set off for his own bench by six seconds,
+    // head down, and the man nearest the play (or the quarterback who
+    // threw it away) has stood a moment with a hand to his head.
+    // Set off for his bench: he is a yard and a half or more nearer the
+    // stretch of his own sideline between the 12 yard lines than the
+    // farthest he was from it (unless that was within four yards), and in
+    // the second before that is looked at he is walking. It was measured across the
+    // field only and from the whistle, and that held two things against
+    // him that are not his: the steps a man runs on after the whistle,
+    // whichever way they take him, and that a man in the end zone has to
+    // walk up the field to get to his bench.
     const edge = won === "O" ? WIDTH : 0;
+    const bench = (row) => Math.hypot(row.x - edge, row.y - Math.max(12, Math.min(88, row.y)));
     for (const p of losers) {
       if (p.id === eyes) continue;
       assert.ok(!did(p.id, REACTS, 0, 6), `${kind}: ${p.id}, on the side it went against, celebrates`);
-      const [a, e] = [at(p.id, 0), end(p.id)];
-      if (Math.abs(a.x - edge) > 4) {
+      // (By six seconds; two seconds after his hand is down from his
+      // head, for a man who has stood with it there; and by nine for a man
+      // who was within four and a half yards of the scorer, who has the
+      // scorer's teammates to get out from among, or round.)
+      const crowded = track.get(p.id).some((row) => row.t <= 6 && Math.hypot(row.x - h.x, row.y - h.y) < 4.5);
+      const by = Math.max(crowded ? 9 : 6, track.get(p.id).reduce((t, row) => (row.kind === "dejected" ? row.t + 2 : t), 0));
+      assert.ok(by <= 9, `${kind}: ${p.id} still has a hand to his head ${(by - 2).toFixed(2)} s after the whistle`);
+      const rows = track.get(p.id).filter((row) => row.t <= by);
+      const [a, e] = [rows.reduce((far, row) => (bench(row) > bench(far) ? row : far)), rows[rows.length - 1]];
+      if (bench(a) > 4) {
         seen.left++;
-        assert.ok(Math.abs(e.x - edge) < Math.abs(a.x - edge) - 1.5, `${kind}: ${p.id} ends ${Math.abs(e.x - edge).toFixed(1)} yd from his sideline, from ${Math.abs(a.x - edge).toFixed(1)}`);
-        assert.ok(track.get(p.id).some((row) => row.low), `${kind}: ${p.id} never hangs his head`);
+        assert.ok(bench(e) < bench(a) - 1.5, `${kind}: ${p.id} is ${bench(e).toFixed(1)} yd from his bench ${by.toFixed(2)} s after the whistle, and was ${bench(a).toFixed(1)} from it at ${a.t.toFixed(2)} s`);
+        assert.ok(bench(e) < 3 || rows.some((row) => row.t >= by - 1 && row.speed > 1), `${kind}: ${p.id}, ${bench(e).toFixed(1)} yd from his bench, is not walking to it ${by.toFixed(2)} s after the whistle`);
+        assert.ok(rows.some((row) => row.low), `${kind}: ${p.id} never hangs his head`);
       }
       if (did(p.id, ["dejected"], 0.2, 4.5)) seen.sulked++;
     }
-    assert.ok(losers.some((p) => did(p.id, ["dejected"], 0.2, 4.5)) || losers.every((p) => p.id === eyes || Math.hypot(at(p.id, 0).x - at(hero.id, 0).x, at(p.id, 0).y - at(hero.id, 0).y) > 7), `${kind}: nobody on the side it went against stops with a hand to his head`);
+    // Someone of the other side stops with a hand to his head, when one
+    // of them was within 7 yd of him at the whistle, unless the scorer's
+    // teammates were up against the nearest of them (within 0.9 yd of
+    // him, in the first two and a half seconds; two men about as near,
+    // within three quarters of a yard of each other, are both the
+    // nearest). A man beaten for it steps clear of where they are coming
+    // to stand before he stops, and with them in his way already he
+    // doesn't stop at all: he used to stop wherever he was, and after an
+    // interception caught half a yard from him they gathered round the
+    // two of them.
+    const off = (p) => Math.hypot(at(p.id, 0).x - at(hero.id, 0).x, at(p.id, 0).y - at(hero.id, 0).y);
+    const others = losers.filter((p) => p.id !== eyes);
+    const least = Math.min(...others.map(off));
+    const beaten = others.filter((p) => off(p) < least + 0.75);
+    const crowded = beaten.some((p) => winners.some((w) => w !== hero && track.get(p.id).some((row, i) => i <= 150 && Math.hypot(row.x - track.get(w.id)[i].x, row.y - track.get(w.id)[i].y) < 0.9)));
+    seen.hemmed += crowded ? 1 : 0;
+    assert.ok(least > 7 || crowded || losers.some((p) => did(p.id, ["dejected"], 0.2, 4.5)), `${kind}: nobody on the side it went against stops with a hand to his head (${beaten.map((p) => p.id).join(" and ")}, ${least.toFixed(1)} yd from him at the whistle)`);
     if (kind === "int") assert.ok(did(state.qb.id, ["dejected"], 0.2, 2), "the quarterback who threw it shows nothing");
   }
-  assert.ok(seen.joined >= 4 && seen.stayed >= 12 && seen.left >= 25 && seen.sulked >= 3 && seen.beside > 5000 && seen.threw >= 12 && seen.behind >= 6 && seen.next > 1500 && seen.made.size === 3, JSON.stringify({ ...seen, made: [...seen.made] }));
+  // And the three plays showed what is checked above. These are not bars
+  // on the world: each is what the plays picked (scoringSnap) are sure to
+  // show, whatever the dice, or well under the fewest seen on 256 other
+  // seed sets. Men who came to him: two a play, six seen. Men who reacted
+  // where they stood: three on each touchdown, 13 seen. Men of the other
+  // side who walked off: 32 seen. A hand to the head: the quarterback's,
+  // after the interception. Arms thrown out by men other than the man
+  // with the ball: 10 seen (1 after an interception, 3 after a touchdown).
+  // Men by the quarterback who showed a hand from behind: all but one of
+  // three, on each touchdown.
+  assert.ok(seen.joined >= 4 && seen.stayed >= 6 && seen.left >= 25 && seen.sulked >= 1 && seen.beside > 5000 && seen.threw >= 6 && seen.behind >= 4 && seen.next > 1500 && seen.made.size === 3, JSON.stringify({ ...seen, made: [...seen.made] }));
+});
+
+// A play just dead with a score, set by hand: the man with the ball
+// (`heroId`: a touchdown if he is on the offense, the ball taken away if on
+// the defense; `how` is the result's kind), and whoever `men` moves from
+// where he lined up, { id: [x, y, vx, vy] }.
+function scoredPlay(m, how, heroId, men) {
+  const state = deadPlay(m);
+  for (const [id, [x, y, vx = 0, vy = 0]] of Object.entries(men)) {
+    const p = state.byId[id];
+    [p.x, p.y, p.vx, p.vy] = [x, y, vx, vy];
+    if (vx || vy) p.facing = Math.atan2(vy, vx);
+  }
+  state.carrier = heroId;
+  state.result = state.byId[heroId].side === "O" ? { kind: how, td: true } : { kind: how, by: heroId };
+  return state;
+}
+
+test("after a score, without a snap: a scorer carried out of the back of the end zone comes back in; they gather round the camera's man where he is; a man beaten for it gets out from among them, and stops with a hand to his head clear of them; and men standing at the whistle don't begin together", async () => {
+  const m = await load();
+  const { createAfter, createMotion, wonBy } = m.motion;
+  const WIDTH = 160 / 3;
+  const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+  // A man who catches it two yards from the end line at eight yards a
+  // second cannot stop on it. He is carried out of the back of the end
+  // zone, and he comes back in: it is inside the field that he reacts, and
+  // there that the men who run to him stand round him. (He stayed where he
+  // pulled up, two and a half yards behind the end line, and they came to
+  // him there.)
+  {
+    const state = scoredPlay(m, "complete", "o_X", { o_X: [30, 108, 0, 8], o_Z: [22, 100], o_Y: [36, 97], d_RCB: [31, 104, 0, 7] });
+    assert.equal(wonBy(state), "O");
+    const after = createAfter();
+    let [most, outside] = [0, 0];
+    for (let i = 0; i <= 420; i++) {
+      after.update(state, whistled(i));
+      const [, y] = drawnAt(after, state.byId.o_X);
+      most = Math.max(most, y);
+      if (after.get("o_X").act && y > 110) outside++;
+    }
+    const [he, z, yy] = ["o_X", "o_Z", "o_Y"].map((id) => drawnAt(after, state.byId[id]));
+    assert.ok(most > 111, `he is carried no further than ${most.toFixed(1)}`);
+    assert.ok(he[1] < 110 && he[1] > 107, `he ends at ${he[1].toFixed(1)}`);
+    assert.equal(outside, 0, `he reacts for ${outside} frames behind the end line`);
+    assert.ok(after.get("o_X").act, "back in, he does not react");
+    for (const mate of [z, yy]) assert.ok(apart(mate, he) < 3 && apart(mate, he) > 0.9 && mate[1] < 110, `a man who came to him ends ${apart(mate, he).toFixed(1)} yd from him, at ${mate[1].toFixed(1)}`);
+  }
+
+  // The player the camera sits in is left where the simulation has him. A
+  // quarterback who runs it in is still going eight yards a second at the
+  // whistle, and his teammates gathered round where he would have pulled
+  // up, four and a half yards in front of him. They come to where he is.
+  {
+    const state = scoredPlay(m, "scramble", "o_QB", { o_QB: [30, 101, 0, 8], o_X: [23, 100], o_Z: [37, 96], o_Y: [30, 91] });
+    assert.equal(wonBy(state), "O");
+    const after = createAfter();
+    for (let i = 0; i <= 360; i++) after.update(state, whistled(i, { eyes: "o_QB" }));
+    assert.equal(after.get("o_QB"), null);
+    for (const id of ["o_X", "o_Z", "o_Y"]) {
+      const far = apart(drawnAt(after, state.byId[id]), [30, 101]);
+      assert.ok(far < 2.5 && far > 0.9, `${id} ends ${far.toFixed(1)} yd from the quarterback`);
+    }
+  }
+
+  // The ball is taken away half a yard from the man it was thrown to, and
+  // eight of the defense run to the man who has it. The man beaten for it
+  // stood there with a hand to his head while they gathered round the two
+  // of them, a yard apart, and then could not get out. He steps clear
+  // first (or doesn't stop), goes out by the side they leave open if he
+  // is caught among them, and round them to his own bench: at eight
+  // seconds he is well clear of them and on his way.
+  {
+    const ring = ["d_SS", "d_NB", "d_MIKE", "d_WILL", "d_LCB", "d_RCB", "d_LE", "d_RE"];
+    const men = { d_FS: [30, 60], o_X: [30.4, 60.2] };
+    // (They come from the side his own bench is on.)
+    ring.forEach((id, k) => (men[id] = [30 + Math.cos(Math.PI + (k - 3.5) * 0.3) * (6 + (k % 3) * 2), 60 + Math.sin(Math.PI + (k - 3.5) * 0.3) * (6 + (k % 3) * 2)]));
+    const state = scoredPlay(m, "int", "d_FS", men);
+    assert.equal(wonBy(state), "D");
+    const after = createAfter();
+    let stuck = 0;
+    for (let i = 0; i <= 480; i++) {
+      after.update(state, whistled(i));
+      const [he, him] = [drawnAt(after, state.byId.o_X), drawnAt(after, state.byId.d_FS)];
+      // (Standing among them, once they have come.)
+      if (i > 180 && apart(he, him) < 2.5 && Math.hypot(he[2], he[3]) < 0.3) stuck++;
+    }
+    const [he, him] = [drawnAt(after, state.byId.o_X), drawnAt(after, state.byId.d_FS)];
+    assert.ok(stuck < 60, `the man beaten for it stands among them for ${(stuck / 60).toFixed(1)} s`);
+    assert.ok(apart(he, him) > 4 && he[0] < 28.9, `eight seconds on he is ${apart(he, him).toFixed(1)} yd from the man with the ball, ${he[0].toFixed(1)} yd from his own sideline`);
+    // (And the eight are round the man with the ball.)
+    for (const id of ring) assert.ok(apart(drawnAt(after, state.byId[id]), him) < 4, `${id} ends ${apart(drawnAt(after, state.byId[id]), him).toFixed(1)} yd from him`);
+  }
+
+  // Beaten for it at the end line, with the scorer between him and the
+  // field: straight away from the scorer is out of the back of the end
+  // zone. He steps clear into the field, and stops there with a hand to
+  // his head: two yards or more from the scorer, where he used to stop
+  // half a yard from him, in among the men coming.
+  {
+    const state = scoredPlay(m, "complete", "o_X", { o_X: [30, 109.2], d_RCB: [30, 109.7], o_Z: [24, 104], o_Y: [35, 102] });
+    const after = createAfter();
+    let stopped = null;
+    for (let i = 0; i <= 300 && !stopped; i++) {
+      after.update(state, whistled(i));
+      if (after.get("d_RCB").act === "dejected") stopped = [i / 60, drawnAt(after, state.byId.d_RCB), drawnAt(after, state.byId.o_X)];
+    }
+    assert.ok(stopped && stopped[0] < 4.5, `he ${stopped ? `stops ${stopped[0].toFixed(2)} s after the whistle` : "never stops with a hand to his head"}`);
+    const [, he, him] = stopped;
+    assert.ok(apart(he, him) > 2 && he[1] < 110 && he[0] > 0 && he[0] < WIDTH, `he stops ${apart(he, him).toFixed(1)} yd from the scorer, at ${he[0].toFixed(1)}, ${he[1].toFixed(1)}`);
+  }
+
+  // Nobody reacts before the picture lets go of the play, a third of a
+  // second after the whistle. A lineman standing at the whistle used to
+  // begin a tenth of a second after it: he was drawn doing it only from
+  // when the picture let go, part of the way into it, and three of the
+  // five were first drawn reacting on that same frame.
+  {
+    const state = scoredPlay(m, "complete", "o_X", { o_X: [30, 104] });
+    const [after, motion] = [createAfter(), createMotion()];
+    const line = ["o_LT", "o_LG", "o_C", "o_RG", "o_RT"];
+    const began = new Map();
+    const drawn = new Map();
+    for (let i = 0; i <= 150; i++) {
+      after.update(state, whistled(i));
+      const ctx = { state, snap: false, fallers: new Set(), deadFor: i / 60 };
+      for (const id of line) {
+        const a = after.get(id);
+        if (a.act && !began.has(id)) began.set(id, i / 60);
+        const pose = motion.pose(state.byId[id], ctx, i / 60, a ? { ...a } : null);
+        if (["celebrate", "clap", "up", "over", "pump"].includes(pose.kind) && !drawn.has(id)) drawn.set(id, i);
+      }
+    }
+    for (const id of line) {
+      assert.ok(began.get(id) > 0.35, `${id} begins to react ${began.has(id) ? began.get(id).toFixed(2) : "never, in"} s after the whistle`);
+      assert.ok(drawn.get(id) / 60 - began.get(id) < 0.03, `${id} is first drawn reacting ${(drawn.get(id) / 60 - began.get(id)).toFixed(2)} s after he began`);
+    }
+    const frames = [...drawn.values()];
+    assert.ok(new Set(frames).size >= 4, `the five linemen are first drawn reacting on frames ${frames.join(", ")}`);
+  }
 });
 
 test("the player the camera is in gets up once he is alone: slowly, his head level and downfield before his eyes are a yard up, and nothing on the lens", async () => {
