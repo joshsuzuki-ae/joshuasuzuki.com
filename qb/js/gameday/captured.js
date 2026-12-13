@@ -145,6 +145,35 @@ function arms(to, from) {
   return to;
 }
 
+// His trunk (everything above his hips) leaned `fwd` radians forward and
+// `right` to his right about his hips, and turned `turn` to bring his
+// right shoulder forward: as rig.js leans and twists a pose.
+function lean(P, fwd, right, turn) {
+  const [cf, sf, cr, sr, ct, st] = [Math.cos(fwd), Math.sin(fwd), Math.cos(right), Math.sin(right), Math.cos(turn), Math.sin(turn)];
+  const [f0, r0, z0] = [P[PELVIS * 3], P[PELVIS * 3 + 1], P[PELVIS * 3 + 2]];
+  for (const i of UPPER) {
+    let f = P[i * 3] - f0;
+    let r = P[i * 3 + 1] - r0;
+    let z = P[i * 3 + 2] - z0;
+    [f, r] = [f * ct + r * st, -f * st + r * ct];
+    [f, z] = [f * cf + z * sf, -f * sf + z * cf];
+    [r, z] = [r * cr + z * sr, -r * sr + z * cr];
+    [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]] = [f0 + f, r0 + r, z0 + z];
+  }
+  return P;
+}
+// A shoulder goes up with an arm that is up: by SHRUG (of his size) with
+// his hand `SHRUGS[1]` above it, not at all with it `SHRUGS[0]` above.
+const SHRUG = 0.045;
+const SHRUGS = [0.1, 0.5];
+function shrug(P) {
+  for (const sh of [L_SH, R_SH]) {
+    const up = SHRUG * smooth(SHRUGS[0], SHRUGS[1], P[(sh + 2) * 3 + 2] - P[sh * 3 + 2]);
+    for (let i = sh; i <= sh + 3; i++) P[i * 3 + 2] += up;
+  }
+  return P;
+}
+
 // The points of a leg below the hip, and that hip.
 const LEGS = [[L_HIP, 7, 8, 9], [R_HIP, 11, 12, 13]];
 
@@ -403,8 +432,11 @@ const CATCH_TURNS = 24;
 // And how far into the catch his arms are up for it (the share of the
 // recorded catch he is wearing): before that, turning them is not seen.
 const CATCH_SET = 0.25;
-// How far a man walking off hangs his head (radians).
+// How far a man walking off hangs his head (radians), and the speeds
+// (yards a second) between which it comes up: it hangs at a walk, and a
+// man jogging off has it up.
 const BOW = 0.6;
+const BOWS = [2.2, 3.2];
 // How long a reaction takes to begin, to become the next, and to be let
 // go (seconds): arms flung wide to hands clapping, or a hand down from
 // his head, is a long way for a hand.
@@ -415,6 +447,8 @@ const REACTS = { celebrate: 1, clap: 1, dejected: 1 };
 // him can see), on the recorded man clapping: his legs, his weight going
 // from foot to foot, his shoulders turning.
 const CHEERS = { up: "clap", over: "clap", pump: "clap" };
+// (How far forward a pose leans standing: basePose's pitch.)
+const STANDS = basePose().pitch;
 // Poses whose arms and lean are the point: they keep their own upper body
 // on the recorded legs.
 const HELD = { carry: 1, pocket: 1, rush: 1, block: 1 };
@@ -951,7 +985,12 @@ export function createCaptured(lib) {
       // Reacting with his arms where the man behind him sees them: the
       // pose's arms, on the recorded man at his own place in the clapping
       // (pose.beat), so going from one to the other only his arms move.
-      P.set(arms(sample(CHEERS[kind], pose.beat || 0, B), P));
+      // His trunk goes with them: leaned and turned as the pose's is
+      // from standing (the recorded man clapping stands upright, and
+      // under arms straight up that was a post), and each shoulder up
+      // with its arm.
+      lean(sample(CHEERS[kind], pose.beat || 0, B), pose.pitch - STANDS, pose.roll || 0, pose.twist || 0);
+      P.set(shrug(arms(B, P)));
       key = kind;
     } else if (SHIFTS[kind] && state.phase === "presnap") {
       // Set, and alive: the recorded stance's shifting laid over his own.
@@ -972,8 +1011,12 @@ export function createCaptured(lib) {
       }
       // Strides: the clip for the way he is moving, advanced by the ground
       // he covers, so a slowed or frozen play slows or freezes his legs.
+      // (A man the picture is walking to a place after a score,
+      // pose.walks, steps from the first of it, as a man with a man on
+      // him does: setting off, and coming to his place, he was under a
+      // yard and a half a second with his legs half standing, and slid.)
       const close = !!CLOSE[kind];
-      const w = close ? smooth(0.25, 0.9, r.sp) : smooth(0.5, 1.5, r.sp);
+      const w = close || pose.walks ? smooth(0.25, 0.9, r.sp) : smooth(0.5, 1.5, r.sp);
       if (w > 0) {
         // Sideways, backward or forward, by where he is going against the
         // way he faces. Near the line between two of them he keeps the legs
@@ -1065,7 +1108,7 @@ export function createCaptured(lib) {
 
     // Walking off after the other side has scored, his head hangs (the
     // takes were walked with it up).
-    r.bow += ((pose.low && !going && !floored ? BOW : 0) - r.bow) * (jump ? 1 : 1 - Math.exp(-dt * 5));
+    r.bow += ((pose.low && !going && !floored ? BOW * (1 - smooth(BOWS[0], BOWS[1], r.sp)) : 0) - r.bow) * (jump ? 1 : 1 - Math.exp(-dt * 5));
     if (r.bow > 0.01) bow(P, r.bow);
 
     // A change of what he is made of is eased, never cut: the difference
