@@ -158,7 +158,7 @@ export function gradeSnap(state) {
 
   const offSchedule = state.setup.scramble && state.scramble && !state.optionKeep;
   if (r.kind === "scramble") {
-    notes.unshift(r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
+    notes.unshift(r.td ? "Scrambled in for the touchdown." : r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
     if (offSchedule) notes.push(scrambleNote(state));
     return done("Scramble", { kind: "scramble", offSchedule });
   }
@@ -407,7 +407,7 @@ function playGrade(state, checks, ctx) {
     case "give":
     case "keep": {
       if (ctx.optionRead === "wrong") return out(-0.5, "The wrong read at the mesh.");
-      if (ctx.kind === "keep" && r.yards >= state.togo) return lift(0.5, "The right read, and he kept it for the first down.");
+      if (ctx.kind === "keep" && r.yards >= state.togo) return lift(0.5, `The right read, and he kept it for the ${r.td ? "touchdown" : "first down"}.`);
       return lift(0, "The right read at the mesh: the expected play.");
     }
     case "sack":
@@ -415,7 +415,8 @@ function playGrade(state, checks, ctx) {
     case "scramble": {
       const left = ctx.offSchedule && !leftUnderPressure(state);
       const gain = r.td && r.yards >= 10 ? 1 : r.yards >= state.togo ? 0.5 : 0;
-      const what = gain >= 1 ? "Made a play with his legs: a touchdown run." : gain ? "Made a play with his legs: the first down." : "A scramble: the expected play.";
+      // (A score says it scored: under 10 yards it is worth what a first down is, and it is still a touchdown.)
+      const what = gain >= 1 ? "Made a play with his legs: a touchdown run." : gain ? `Made a play with his legs: the ${r.td ? "touchdown" : "first down"}.` : "A scramble: the expected play.";
       if (passedUp(state, ctx.an)) return afterTheAnswer(state, ctx, out, gain, what);
       if (left) return capped(state, ctx, out, gain - 0.5, `Left a clean pocket with the play still on.${gain ? ` ${what}` : ""}`);
       return capped(state, ctx, out, gain, what);

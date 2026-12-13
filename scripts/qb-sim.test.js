@@ -2271,6 +2271,43 @@ test("scramble: tuck it and run, and slide", async () => {
   assert.ok(gained / runs > 2 && gained / runs < 12, `a scramble averaged ${(gained / runs).toFixed(1)} yards`);
 });
 
+test("scramble: a touchdown says he scored. Under ten yards it grades what a first down does and the card says touchdown, not the first down", async () => {
+  const m = await load();
+  // A snap where he gets out and runs (the first seed that ends that way), left under pressure so nothing else is charged.
+  let s = null;
+  for (let seed = 42; seed < 72 && !(s && s.result && s.result.kind === "scramble" && s.scramble); seed++) {
+    s = m.engine.createSnap(setup(m, { seed, coverage: "cover3", formation: "gunDoubles", concept: "curlFlat", kill: "smash", auto: true, scramble: true }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 200 && !s.qbSet && s.phase === "live"; i++) m.engine.step(s);
+    if (!m.engine.command(s, { type: "escape", dir: 1 })) continue;
+    for (let i = 0; i < 70 && s.phase === "live"; i++) m.engine.step(s);
+    m.engine.command(s, { type: "run" });
+    for (let i = 0; i < 900 && s.phase !== "dead"; i++) m.engine.step(s);
+  }
+  assert.equal(s.result.kind, "scramble");
+  s.scramble.pressure = "hurried";
+  s.scramble.ttc = 0.6;
+  const run = (yards, td, togo) => {
+    s.result = { ...s.result, yards, td };
+    s.togo = togo;
+    return m.grading.gradeSnap(s);
+  };
+  // Four yards in from the 4.
+  const short = run(4, true, 4);
+  assert.equal(short.play, 0.5, short.why);
+  assert.equal(short.why, "Made a play with his legs: the touchdown.");
+  assert.equal(short.notes[0], "Scrambled in for the touchdown.");
+  assert.ok(!/first down/.test(`${short.why} ${short.notes.join(" ")}`), `${short.why} / ${short.notes.join(" / ")}`);
+  // Ten or more is the touchdown run it was.
+  const long = run(12, true, 10);
+  assert.deepEqual([long.play, long.why, long.notes[0]], [1, "Made a play with his legs: a touchdown run.", "Scrambled in for the touchdown."]);
+  // Not a score: the words are what they were.
+  const first = run(11, false, 10);
+  assert.deepEqual([first.play, first.why, first.notes[0]], [0.5, "Made a play with his legs: the first down.", "Scrambled for the first down."]);
+  const none = run(3, false, 10);
+  assert.deepEqual([none.play, none.notes[0]], [0, "Scramble for 3."]);
+});
+
 test("scramble: the note prints the rusher's distance finely enough near the 1.4 s line that two cards either side of it never read the same", async () => {
   const m = await load();
   // A snap where he gets out and runs (the first seed that ends that way).
