@@ -230,11 +230,11 @@ export function gradeSnap(state) {
   if (bk && ti) {
     // One verdict on timing a card: when the read's own beat note speaks (a beat early or late, the step, anticipation), this line stays off.
     if (bk.mechanics.includes("timingPurity") && checks.timing === "on" && (!checks.verdict || checks.verdict === "on") && Math.abs(ti.beatDelta ?? 9) <= state.knobs.rhythmWidth) notes.push("Rhythm: on the beat, the way this offense is built.");
-    if (bk.mechanics.includes("betterAnswer") && state.concept === "daggerStick" && state.byRole.b1 && ti.targetId === state.byRole.b1.id && (checks.decision === "right" || checks.decision === "sound")) {
-      checks.presnap = Math.max(checks.presnap, 1);
-      // The note is for the dagger as the answer. Beside a card that names another man as the answer (the dagger a
-      // sound read, or a throw the key didn't study), it would praise a "better answer" that wasn't.
-      if (checks.decision === "right" && (!best || best.id === ti.targetId)) notes.push("Better answer: you reset past the stick to the dagger behind it.");
+    // The note is all this mechanic adds: the answer key decides which read is right, and no playbook credit sits on
+    // top of it. It is for the dagger as the answer. Beside a card that names another man as the answer (the dagger a
+    // sound read, or a throw the key didn't study), it would praise a "better answer" that wasn't.
+    if (bk.mechanics.includes("betterAnswer") && state.concept === "daggerStick" && state.byRole.b1 && ti.targetId === state.byRole.b1.id && checks.decision === "right" && (!best || best.id === ti.targetId)) {
+      notes.push("Better answer: you reset past the stick to the dagger behind it.");
     }
   }
 

@@ -138,7 +138,7 @@ export function mechanicBlurb(m) {
     case "runCredibility":
       return "Wide zone sets up everything: good runs make the play-action fakes bite harder.";
     case "betterAnswer":
-      return "Better answer: reset past an open first read to a bigger throw and score extra.";
+      return "Better answer: reset past the first read to the bigger throw behind it, and the card says so when it was the answer.";
     case "personnelForcing":
       return "13 personnel usually pulls their base defense on the field: tight ends on linebackers.";
     case "condensedSplits":

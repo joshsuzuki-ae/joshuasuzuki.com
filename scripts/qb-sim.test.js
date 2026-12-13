@@ -4042,7 +4042,7 @@ test("film room: the man thrown to is named from the key's own catch rate for th
   assert.ok(cards >= 20, `${cards} cards`);
 });
 
-test("Shanahan's Better answer note shows only when the dagger is the answer; thrown as a sound read the card has no such note, and the credit beside it is what it was", async () => {
+test("Shanahan's Better answer is a note and nothing else: it shows only when the dagger is the answer, and no credit sits beside it, with the answer key or without", async () => {
   const m = await load();
   let found = null;
   for (let day = 13; day <= 31 && !found; day++) {
@@ -4069,7 +4069,13 @@ test("Shanahan's Better answer note shows only when the dagger is the answer; th
   assert.equal(sound.checks.decision, "sound");
   assert.deepEqual(note(sound), [], sound.notes.join(" / "));
   assert.match(sound.release, /^The answer was /);
-  assert.equal(sound.checks.presnap, right.checks.presnap, "the credit beside the note is untouched");
+  assert.deepEqual([right.checks.presnap, sound.checks.presnap], [0, 0], "no credit at the line for a throw to the dagger");
+  // With no answer key (a play graded from the field), the throw is what it is: no half point for the mechanic, and
+  // no reason about a call he didn't make.
+  const unkeyed = m.grading.gradeSnap(pressRead(m, game, sc, null, dagger, rd.idealT));
+  assert.ok(["right", "sound"].includes(unkeyed.checks.decision), `the field has the dagger ${unkeyed.checks.decision}`);
+  assert.equal(unkeyed.checks.presnap, 0);
+  assert.ok(!/the call at the line beat the look/.test(unkeyed.why), unkeyed.why);
   // Clearly worse, there was never a note.
   assert.deepEqual(note(card({ ...an, reads: [{ ...rest[0], grade: "B" }, { ...rd, grade: "C", int: 0 }, ...rest.slice(1)] })), []);
 });
