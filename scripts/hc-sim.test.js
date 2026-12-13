@@ -1170,6 +1170,67 @@ test("a screen plays out on QB1's convoy, is never thrown hot, and the card says
   assert.ok(yards / caught > 8.3 && yards / caught < 9.7, `${(yards / caught).toFixed(1)} yards a catch`);
 });
 
+// What the language leaves to each JavaScript engine to round (the list the engine's own check uses,
+// scripts/qb-sim-math.test.js). A last digit is enough to send a throw elsewhere, so a seed's game would
+// differ between browsers.
+const APPROXIMATED = ["acos", "acosh", "asin", "asinh", "atan", "atanh", "atan2", "cbrt", "cos", "cosh", "exp", "expm1", "hypot", "log", "log1p", "log10", "log2", "pow", "sin", "sinh", "tan", "tanh", "random"];
+// The two files that only draw (the play diagram's arrowheads, the camera's scale): what they work out never reaches a play.
+const DRAWS_ONLY = new Set(["diagram.js", "main.js"]);
+
+test("a seed's game is the same in every browser: nothing that decides a play uses the engine's own rounding", async () => {
+  const m = await modules();
+  const D = m.drive;
+  // The source: no file that decides a play names one of them, or uses the power operator.
+  const dir = path.join(ROOT, "hc", "js");
+  const named = new RegExp(`Math\\s*\\.\\s*(${APPROXIMATED.join("|")})\\b|Math\\s*\\[|\\*\\*`);
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".js") && !DRAWS_ONLY.has(x))) {
+    const code = fs
+      .readFileSync(path.join(dir, f), "utf8")
+      .split("\n")
+      .filter((line) => !/^\s*\/\//.test(line));
+    const at = code.findIndex((line) => named.test(line));
+    assert.equal(at, -1, `hc/js/${f}: ${at >= 0 ? code[at].trim() : ""}`);
+  }
+  assert.ok(named.test("const d = Math.hypot(a, b);") && named.test("x ** 2") && !named.test("Math.max(0, Math.round(x * y))"), "the check sees what it is for");
+  // And played: every book's calls, the coordinator's answers, the play, the drive and the card, with every
+  // one of them taken away.
+  const real = Object.fromEntries(APPROXIMATED.map((n) => [n, Math[n]]));
+  for (const n of APPROXIMATED) {
+    Math[n] = () => {
+      throw new Error(`the engine's Math.${n} was called`);
+    };
+  }
+  let plays = 0;
+  let throws = 0;
+  try {
+    for (const book of m.install.PLAYBOOK_ORDER) {
+      const inst = m.install.installFor(book);
+      const dc = m.defenseAi.createCoordinator(m.random.createRng(`math:${book}`));
+      const pick = m.random.createRng(`math-pick:${book}`);
+      const team = m.roster.createTeam();
+      for (let i = 0; i < 14; i++) {
+        const sit = { ...SIT, down: pick.int(1, 3), togo: pick.int(2, 11), los: pick.int(15, 75) };
+        const section = m.sheet.sectionFor({ ...sit, us: 0, them: 0, section: "openers" }, i);
+        const call = pick.pick(m.sheet.quickCalls(inst, section, sit)).call;
+        const defense = m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
+        const lineup = m.roster.lineupFor(team, call.formation);
+        const spec = { call, defense, sit, seed: 7000 + i, team, lineup };
+        const play = m.snap.createPlay(spec);
+        const result = m.snap.runToEnd(play);
+        m.defenseAi.recordPlay(dc, sit, call, defense, { kind: result.kind, yards: m.snap.gainOf(result), success: m.snap.isSuccess(result, sit) });
+        m.roster.spendEnergy(team, lineup, { routes: play.state.hc.routes, carrier: result.kind === "run" ? "RB" : null, hurry: false });
+        const entry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: sit.los, timeouts: 3 }), result, {});
+        m.feedback.explain(play, entry, m.snap.gradeCall(spec, 2));
+        plays += 1;
+        if (play.ai.threw && play.ai.threw.id) throws += 1;
+      }
+    }
+  } finally {
+    Object.assign(Math, real);
+  }
+  assert.ok(plays === 70 && throws >= 25, `${plays} plays, ${throws} of them thrown`);
+});
+
 test("HC1 is its own page: strict CSP, QB1 imported not copied, and nothing on the site links to it", async () => {
   const html = fs.readFileSync(path.join(ROOT, "hc", "index.html"), "utf8");
   assert.match(html, /Content-Security-Policy/);
