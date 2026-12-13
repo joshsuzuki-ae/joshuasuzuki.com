@@ -299,6 +299,28 @@ test("the wind: a flag hangs in still air, stands out downwind when it blows, an
   assert.ok(turns({ x: 11, y: 0 }) > turns({ x: 5, y: 0 }) * 1.4);
 });
 
+test("the wedge of his eyes is laid on the turf from every camera but his own helmet", async () => {
+  const { eyeWedgeShown } = await js("gameday/scene.js");
+  // A quarterback in play with his eyes on a man, as the simulation keeps him.
+  const s = { phase: "live", qb: { id: "QB" }, qbEyes: { id: "X", angle: 1.2, stare: 0.4 } };
+  // From the broadcast camera, the film camera and the top-down game (no
+  // one's helmet), and from another player's helmet, it is there.
+  assert.equal(eyeWedgeShown(s), true);
+  assert.equal(eyeWedgeShown(s, { eyes: undefined }), true);
+  assert.equal(eyeWedgeShown(s, { eyes: "X" }), true);
+  // From his own helmet it is not: its point is under the camera there, and
+  // each side of it would be a straight edge up the picture.
+  assert.equal(eyeWedgeShown(s, { eyes: "QB" }), false);
+  // As before from any camera: not in the huddle, not with the fog on, not
+  // after the whistle, not while he is blind, and not before he has looked.
+  assert.equal(eyeWedgeShown(s, { huddle: true }), false);
+  assert.equal(eyeWedgeShown(s, { fog: true }), false);
+  assert.equal(eyeWedgeShown({ ...s, phase: "dead" }), false);
+  assert.equal(eyeWedgeShown({ ...s, blind: true }), false);
+  assert.equal(eyeWedgeShown({ ...s, qbEyes: null }), false);
+  for (const phase of ["presnap", "live", "air"]) assert.equal(eyeWedgeShown({ ...s, phase }), true, `during ${phase}`);
+});
+
 test("art on the turf faces up: rings, discs, lines and the eye wedge are all drawn from above", async () => {
   const { createTurfArt } = await js("gameday/turf-art.js");
   const art = createTurfArt();

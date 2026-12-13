@@ -42,6 +42,14 @@ export const bodiesTakeShadows = (atm) => !(atm && atm.banks >= UNDER_LIGHTS);
 // on one night snap, on a real graphics card. (Read here and not handed
 // in, so that it works on every page without each having to pass it on.)
 export const bodyShadowsAsked = (search) => new URLSearchParams(search || "").get("bodyshadows") === "on";
+
+// Whether the quarterback's eyes are laid on the turf, as a pale wedge from
+// his feet toward where he looks: in play, out of the huddle, when the fog
+// that greys out what he isn't looking at is off, and not in a picture drawn
+// from his own helmet (eyes: the player the camera sits in). From there the
+// camera says where he looks, and the wedge's point is right under it, so
+// each of its sides is a straight edge in the turf running up the picture.
+export const eyeWedgeShown = (s, { huddle = false, fog = false, eyes } = {}) => !!s.qbEyes && s.phase !== "dead" && !s.blind && !huddle && !fog && eyes !== s.qb.id;
 const GHOST_UNI = { jersey: "#9fb0c8", pants: "#9fb0c8", socks: "#9fb0c8", helmet: "#9fb0c8", stripe: "#9fb0c8", mask: "#9fb0c8", skin: "#9fb0c8", shoe: "#9fb0c8", glove: "#9fb0c8" };
 export const readColor = (n) => READ_COLORS[(n - 1) % READ_COLORS.length] || "#888";
 
@@ -716,8 +724,8 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         art.line(pts, readColor(r.readNum), 0.22, 0.6, [0.4, 0.35]);
       }
     }
-    // His eyes, when the fog is off.
-    if (s.qbEyes && s.phase !== "dead" && !s.blind && !view.huddle && !vis) art.wedge(s.qb.x, s.qb.y, s.qbEyes.angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
+    // His eyes, when the fog is off and the picture isn't from his helmet.
+    if (eyeWedgeShown(s, { huddle: view.huddle, fog: !!vis, eyes: frame.eyes })) art.wedge(s.qb.x, s.qb.y, s.qbEyes.angle, 0.16, 16, "#ffffff", 0.1 + Math.min(s.qbEyes.stare || 0, 1.2) * 0.1);
     // The pocket clock under the quarterback: how long until he is hit
     // (full at the line, before anyone is coming).
     if ((s.phase === "live" || presnap) && s.ball.state === "held" && !view.huddle && (presnap || s.pressure)) {
