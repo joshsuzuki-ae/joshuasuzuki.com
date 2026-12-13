@@ -1,6 +1,7 @@
 import { COVERAGES } from "../sim/defense.js";
 import { ROUTES } from "../sim/routes.js";
 import { filmRead } from "../sim/grading.js";
+import { keyAnswers } from "../sim/key-answer.js";
 
 // What one finished snap says about how the player plays quarterback. Every
 // tendency is measured against what that snap offered, in two ways.
@@ -122,14 +123,19 @@ export function observeSnap(state, grade = null) {
   const midThrow = sacked && state.throwQueue ? state.throwQueue : null;
 
   const key = answerKey(state);
-  const best = key ? key.reads[0] : null;
+  // The key's answers (key-answer.js: one, or two on a key made at the line
+  // that another read beats, and there not always its first read), and the
+  // one the card leads with.
+  const answers = key ? keyAnswers(key, { atTheLine: !!state.keyUnderCalls }) : [];
+  const isAnswer = (id) => answers.some((a) => a.id === id);
+  const best = key ? answers[0] || key.reads[0] : null;
   const men = offered(state, ti, key, grade && typeof grade === "object" && Array.isArray(grade.film) ? grade.film : null);
   const targetId = targeted ? ti.targetId : midThrow ? midThrow.id : null;
   const marks = grade && typeof grade === "object" && grade.checks ? grade.checks : null;
   const credited = !key && targeted && !!marks && marks.decision === "right" && marks.timing === "on";
   // What a quarterback with no leanings does with this throw (see the top).
-  const onAnswer = (!!best && targetId === best.id) || credited;
-  const others = best ? men.filter((o) => o.id !== best.id) : men;
+  const onAnswer = (!!best && (targetId === best.id || isAnswer(targetId))) || credited;
+  const others = best ? men.filter((o) => o.id !== best.id && !isAnswer(o.id)) : men;
   const expected = (value, ofBest) => {
     if (onAnswer) return ofBest;
     return others.length ? others.reduce((sum, o) => sum + value(o), 0) / others.length : null;

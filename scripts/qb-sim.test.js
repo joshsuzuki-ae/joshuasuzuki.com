@@ -24,6 +24,8 @@ const PLACED = [
   ["a pick the rule turns into a hand on the ball", 0],
   ["where the film room calls the man thrown to open", 0],
   ["the key's answer a hair late and short of the sticks", 0],
+  ["two answers on a key made at the line", 0],
+  ["a key as the grade reads it", 0],
   ["the answer box under his calls at the line", 1],
   ["the answer box names each kind of call", 1],
   ["\"on time\" on the card is the book's window", 1],
@@ -4637,6 +4639,117 @@ test("the key's answer a hair late and short of the sticks on third down isn't t
     if (other) assert.ok(other.notes.some((x) => SHORT.test(x)), `${sc.concept}: another read`);
   }
   assert.ok(n >= 2, `${n} snaps`);
+});
+
+// A Daily key as one made at the line that its second read beats: the second
+// worth more on the key's value, caught every time and never picked, and
+// named as the second answer (key.answers), as the oracle names it.
+function beatenKey(an, over = {}, named = true) {
+  const k = keyLike(an, { beaten: true });
+  const [a, b] = k.reads;
+  Object.assign(b, { value: a.value + 0.2, comp: 1, int: 0, grade: named ? "B" : "A", chosenOn: { comp: 1, int: 0, value: a.value + 0.1, ypa: b.ypa }, ...over });
+  if (named) k.answers = [a.id, b.id];
+  return k;
+}
+
+test("a key as the grade reads it (read-ladder.js keyView): one answer, or two on a key at the line that another read beats, or the second alone where the first fails; every other read is measured against the answer that leads", async () => {
+  const ladder = await sim("read-ladder.js");
+  const read = (id, over = {}) => ({ id, grade: "A", value: 0.6, comp: 0.75, int: 0, air: 12, window: 3, idealT: 2, ...over });
+  const state = (line) => ({ keyUnderCalls: line, knobs: { rhythmWidth: 0.25 }, los: 30, togo: 10 });
+  const a = read("o_X", { grade: "B", value: 1, air: 4 });
+  const b = read("o_Y", { grade: "B", value: 1.2, air: 25, idealT: 2.6, chosenOn: { int: 0 } });
+  const c = read("o_Z", { value: 0.7 });
+  const key = { reads: [a, b, c], bestId: "o_X", beaten: true, answers: ["o_X", "o_Y"] };
+  // At the line: two answers, the first leads, the one worth most on the card is the cap, the later one times a hold.
+  const v = ladder.keyView(state(true), key);
+  assert.deepEqual([v.answers.map((r) => r.id), v.lead.id, v.top.id, v.last.id], [["o_X", "o_Y"], "o_X", "o_Y", "o_Y"]);
+  assert.deepEqual([v.tag(a), v.tag(b), v.tag(c)], ["B", "B", "A"]);
+  // The Daily's own key is never beaten: this one, as called, has no answer, and the grade leads with its first read as it always did.
+  const own = ladder.keyView(state(false), key);
+  assert.deepEqual([own.answers.length, own.lead.id, own.isAnswer(a), own.isAnswer(b)], [0, "o_X", true, false]);
+  // No second named: one answer, the other a sound read.
+  const one = ladder.keyView(state(true), { ...key, answers: undefined, reads: [a, { ...b, grade: "A" }, c] });
+  assert.deepEqual([one.answers.map((r) => r.id), one.tag(one.answers[0]), one.top.id], [["o_X"], "B", "o_X"]);
+  // A second picked in a studied throw is no answer.
+  for (const picked of [{ int: 0.125 }, { chosenOn: { int: 0.125 } }]) {
+    const k = { ...key, reads: [a, { ...b, ...picked }, c] };
+    assert.deepEqual(ladder.keyView(state(true), k).answers.map((r) => r.id), ["o_X"]);
+  }
+  // The first fails the tests and the second passes: the second alone, and it leads. The others are measured against it.
+  const weak = { ...a, comp: 0.25 };
+  const far = read("o_Z", { value: 0.7 });
+  const alone = ladder.keyView(state(true), { ...key, reads: [weak, b, far] });
+  assert.deepEqual([alone.answers.map((r) => r.id), alone.lead.id, alone.top.id], [["o_Y"], "o_Y", "o_Y"]);
+  assert.deepEqual([alone.tag(b), alone.tag(weak), alone.tag(far)], ["B", "C", "C"], "the failed first isn't caught enough, and 0.7 is under 62% of 1.2");
+  assert.equal(alone.tag(read("o_H", { value: 0.8 })), "A");
+});
+
+test("two answers on a key made at the line: either is the right read and earns its own worth, the first leads the box, no other read out-grades the better of the two, and the best possible is the better of the two", async () => {
+  const m = await load();
+  const observe = await import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "comparison", "observe.js")).href);
+  let [n, more, less] = [0, 0, 0];
+  for (const [book, day] of [["mcvay", 13], ["johnson", 13]]) {
+    const game = dailyOf(m, book, `2026-12-${day}`);
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      if (!an || an.reads.length < 2 || an.inMotion) continue;
+      const [first, second] = an.reads;
+      const key = beatenKey(an);
+      const at = (k, rd, off = 0) => {
+        const s = playWithKey(m, game, sc, k, () => ({ id: rd.id, t: rd.idealT + off }));
+        return s.throwInfo && s.throwInfo.targetId === rd.id ? { s, g: m.grading.gradeSnap(s) } : null;
+      };
+      const [a, b] = [at(key, first), at(key, second)];
+      if (!a || !b || b.g.checks.verdict !== "on") continue;
+      const where = `${book} Dec ${day} ${sc.concept}`;
+      n++;
+      const [wa, wb, called] = [m.grading.readWorth(a.s, first).value, m.grading.readWorth(b.s, second).value, m.grading.readWorth(a.s, first).value];
+      if (wb > wa) more++;
+      if (wb < wa) less++;
+      assert.deepEqual(m.engine.answerReads(b.s).map((r) => r.id), [first.id, second.id], where);
+      // The first: as it was.
+      assert.deepEqual([a.g.play, a.g.release, a.g.checks.decision], [wa, "Right read.", "right"], where);
+      // The second: its own worth, more or less than the first's, and the right read.
+      assert.deepEqual([b.g.play, b.g.release, b.g.checks.decision], [wb, "Right read.", "right"], `${where}: ${b.g.why}`);
+      assert.ok(!/worth no more than the answer/.test(b.g.why) && !/^A sound read/.test(b.g.why), `${where}: ${b.g.why}`);
+      // The day's comparison counts a throw to either as the answer's read on time (and to the second, on the head before, as not).
+      assert.deepEqual([observe.observeSnap(a.s, a.g).right, observe.observeSnap(b.s, b.g).right], [1, 1], where);
+      // The box: the first leads, the second follows with its worth; the best possible is the better of the two (or the snap as called).
+      for (const g of [a.g, b.g]) {
+        assert.deepEqual([g.best.id, g.best.second.id, g.best.second.worth, g.answerWorth], [first.id, second.id, wb, wa], where);
+        assert.equal(g.ceiling, Math.max(wa, wb, called), where);
+        if (g.everyThrow) assert.deepEqual(g.everyThrow.slice(0, 2).map((r) => r.grade), ["B", "B"], `${where}: both rows read "answer"`);
+      }
+      // Any other read: the tape names the first, and it grades no more than the better of the two.
+      for (const rd of an.reads.slice(2)) {
+        const c = at(key, rd);
+        if (!c) continue;
+        assert.equal(c.g.release, `The answer was ${c.s.byId[first.id].label} at ${first.idealT.toFixed(2)} s.`, where);
+        assert.ok(c.g.play <= Math.max(wa, wb), `${where}: ${rd.id} ${c.g.play}`);
+      }
+      // The same key with no second named (the head before): the second is a sound read, held to the first's worth, and the tape names the first.
+      const before = at(beatenKey(an, {}, false), second);
+      assert.equal(observe.observeSnap(before.s, before.g).right, 0, where);
+      assert.equal(before.g.release, `The answer was ${before.s.byId[first.id].label} at ${first.idealT.toFixed(2)} s.`, where);
+      assert.equal(before.g.play, Math.min(wa, wb), where);
+      assert.equal(before.g.best.second, undefined, where);
+      // A second that was picked in one of its studied throws is no answer.
+      const picked = at(beatenKey(an, { chosenOn: { comp: 1, int: 0.125, value: first.value, ypa: 0 } }), second);
+      assert.deepEqual([m.engine.answerReads(picked.s).map((r) => r.id), picked.g.best.second, /^Right read/.test(picked.g.release)], [[first.id], undefined, false], where);
+      // The first fails the tests and the second passes: the second alone is the answer, and the box leads with it.
+      const weak = beatenKey(an);
+      weak.reads[0].comp = 0.125;
+      const [only, failed] = [at(weak, second), at(weak, first)];
+      assert.deepEqual([m.engine.answerReads(only.s).map((r) => r.id), only.g.best.id, only.g.best.second, only.g.best.none, only.g.play, only.g.release, only.g.answerWorth, only.g.ceiling], [[second.id], second.id, undefined, undefined, wb, "Right read.", wb, Math.max(wb, called)], where);
+      if (failed) {
+        assert.equal(failed.g.release, `The answer was ${failed.s.byId[second.id].label} at ${second.idealT.toFixed(2)} s.`, where);
+        assert.ok(failed.g.play <= 0 && failed.g.checks.decision !== "right", `${where}: the failed first, ${failed.g.play} ${failed.g.why}`);
+      }
+    }
+  }
+  assert.ok(n >= 5 && more >= 1 && less >= 1, `${n} snaps, the second worth more on ${more} and less on ${less}`);
+  const panels = require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "ui", "panels.js"), "utf8");
+  assert.ok(panels.includes("The answers") && panels.includes("g.best.second.worth"));
 });
 
 test("Shanahan's Better answer is a note and nothing else: it shows only when the dagger is the answer, and no credit sits beside it, with the answer key or without", async () => {

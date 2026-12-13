@@ -6,7 +6,7 @@ import { successYards, GOAL_OPP } from "./field.js";
 import { windowAround, keyFits, answerRead } from "./engine.js";
 import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
-import { beatVerdict, keepsWorthAt, laterMoment, readWorth, creditedRead, soundBeat, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
+import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
 
 export { readWorth };
 
@@ -42,11 +42,21 @@ export function gradeSnap(state) {
   const none = noAnswer(state);
   // A key that grades: any throw it didn't study is never above 0.
   const keyed = !!an && (an.reads.length > 0 || none);
+  // The key's answers and the read the card leads with (read-ladder.js
+  // keyView): one answer, or two on a key at the line that another read
+  // beats, and there the answer isn't always the key's first read.
+  const view = keyView(state, an);
   let best = null;
   if (an && an.reads.length) {
-    const b = an.reads[0];
+    const b = view.lead;
     const p = state.byId[b.id];
     best = { id: b.id, label: p.label, route: p.route ? p.route.name : p.routeKey, type: b.type, t: b.idealT, simulated: true };
+    // A second answer: either is the right read, each worth its own throw.
+    if (view.answers.length > 1) {
+      const o = view.answers[1];
+      const q = state.byId[o.id];
+      best.second = { id: o.id, label: q.label, route: ROUTES[o.route] ? ROUTES[o.route].name : q.route ? q.route.name : q.routeKey, type: o.type, t: o.idealT, worth: readWorth(state, o).value };
+    }
     // The moment he snapped can change the route the key threw to (a man
     // still in jet motion runs the flat): the answer is the key's route, and
     // the box says what he ran instead (snapMoved, and what the throw to him
@@ -71,7 +81,7 @@ export function gradeSnap(state) {
     // through the answer it buys, so the card says what it bought or cost.
     const called = calledAnswer(state, an);
     if (called) {
-      const [was, now] = [readWorth(state, called).value, readWorth(state, b).value];
+      const [was, now] = [readWorth(state, called).value, readWorth(state, view.top).value];
       const same = called.id === b.id && called.route === b.route;
       // (A hard count or a dummy call that left the same answer isn't worth naming.)
       const played = state.killed || state.audibled || state.maxProtect || state.busted || Object.keys(state.hotRoutes || {}).length || Object.values(state.keptIn || {}).some(Boolean);
@@ -105,7 +115,7 @@ export function gradeSnap(state) {
     best = bestPlayer ? { id: bestPlayer.id, label: bestPlayer.label, route: bestPlayer.route ? bestPlayer.route.name : bestPlayer.routeKey } : null;
   }
   const oracleRead = an && ti ? an.reads.find((r) => r.id === ti.targetId) : null;
-  const done = (label, extra = {}) => finish(playGrade(state, checks, { an, oracleRead, none, keyed, ...extra }), label, notes, checks, best, state, gradedAsRead, none ? 0 : an && an.reads.length ? readWorth(state, an.reads[0]).value : null);
+  const done = (label, extra = {}) => finish(playGrade(state, checks, { an, view, oracleRead, none, keyed, ...extra }), label, notes, checks, best, state, gradedAsRead, none ? 0 : an && an.reads.length ? readWorth(state, view.lead).value : null, view);
 
   // Pre-snap: did they get to the right play?
   // The tape says what the code meant; at the line he only said the word.
@@ -147,7 +157,7 @@ export function gradeSnap(state) {
     if (state.rpoBite && threw) {
       optionRead = "right";
       // (The key says which throw: with the ball to another man, the note keeps to the pull, which was right.)
-      const toAnswer = !none && (!(an && an.reads.length) || an.reads[0].id === ti.targetId);
+      const toAnswer = !none && (!(an && an.reads.length) || view.isAnswer(oracleRead));
       notes.push(shovel ? `${none ? `${Who} chased the back` : `Right read on the shovel: ${who} chased the back`}, so you flipped it inside him.` : toAnswer ? `Right read on the RPO: ${who} stepped up for the run, so you threw behind him.` : `Right to throw on the RPO: ${who} stepped up for the run.`);
     } else if (!state.rpoBite && state.rpoGave) {
       optionRead = "right";
@@ -220,7 +230,7 @@ export function gradeSnap(state) {
     notes.push(scrambleNote(state));
   } else if (ti && oracleRead) {
     // Where the press falls on the read's ladder (beatVerdict).
-    const v = beatVerdict(state, oracleRead, ti.commandT ?? ti.t, SOUND_SHARE * an.reads[0].value, laterMoment(state, oracleRead, an.reads[0]));
+    const v = verdictOf(state, an, oracleRead, ti.commandT ?? ti.t, view);
     checks.verdict = v.verdict;
     checks.timing = v.timing;
     // Whether this release earns the read its worth (read-ladder.js): the one
@@ -232,7 +242,7 @@ export function gradeSnap(state) {
       checks.lateBy = v.lateBy;
       notes.push(`Late: his moment was ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
     } else if (v.verdict === "anticipation") notes.push("Anticipation: the ball was out before he broke. That's throwing a guy open.");
-    else if (v.verdict === "early" && !creditedRead(oracleRead)) notes.push(`Early: his moment was ${oracleRead.idealT.toFixed(2)} s.`);
+    else if (v.verdict === "early" && !view.credited(oracleRead)) notes.push(`Early: his moment was ${oracleRead.idealT.toFixed(2)} s.`);
   } else if (ti) {
     const w = state.knobs.rhythmWidth;
     const d = ti.beatDelta;
@@ -257,19 +267,19 @@ export function gradeSnap(state) {
     // What the field at the release says of the man he threw to, key or no key.
     checks.picture = tOpen >= top.open && tOpen >= 0.45 ? "right" : tOpen >= Math.min(0.45, top.open) || top.open - tOpen <= 0.35 ? "sound" : "worse";
     if (oracleRead) {
-      checks.decision = { B: "right", A: "sound", C: "worse", T: "trap" }[oracleRead.grade];
-      if (oracleRead.grade === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");
+      checks.decision = { B: "right", A: "sound", C: "worse", T: "trap" }[view.tag(oracleRead)];
+      if (view.tag(oracleRead) === "T") notes.push("That was the trap: he looked open, but a defender was sitting in his lane.");
     } else if ((best && (ti.targetId === best.id || (best.none && ti.targetId === best.openestId))) || (tOpen >= top.open && tOpen >= 0.45)) checks.decision = "right";
     else checks.decision = tOpen >= Math.min(0.45, top.open) || top.open - tOpen <= 0.35 ? "sound" : "worse";
     // Only the key's answer is the right read. The best of what was left on a
     // key with no answer isn't one (and isn't a worse read either), and a man
     // the key in force didn't study is no better than sound.
-    if (none && oracleRead && oracleRead === an.reads[0] && checks.decision !== "trap") checks.decision = "sound";
+    if (none && oracleRead && oracleRead === view.lead && checks.decision !== "trap") checks.decision = "sound";
     else if (keyed && !oracleRead && checks.decision === "right") checks.decision = "sound";
     // Against pressure, the designated hot throw is always a sound decision.
     const hotVsPressure = ti.targetId === state.hotId && (COVERAGES[state.coverageKey].pressure || (state.protection && state.protection.free.length));
     // (With a key the key decides: a hot throw it found clearly worse isn't praised.)
-    if (hotVsPressure && !(oracleRead && (oracleRead.grade === "C" || oracleRead.grade === "T"))) {
+    if (hotVsPressure && !(oracleRead && (view.tag(oracleRead) === "C" || view.tag(oracleRead) === "T"))) {
       if (checks.decision === "worse" || checks.decision === "trap") checks.decision = "sound";
       notes.push("Hot throw against pressure: that's where the ball goes when they bring one more than you can block.");
     }
@@ -296,7 +306,7 @@ export function gradeSnap(state) {
 
   // Accuracy: a miss is his only when his own error (pressure he could have
   // fixed, feet, eyes) moved it. Keyed throws ignore it (throwGrade).
-  const onTime = onTimeAnswer(state, an, ti);
+  const onTime = onTimeAnswer(state, an, ti, view);
   const own = ownError(state);
   const missed = (r.kind === "incomplete" && MISSES.has(r.why)) || (r.kind === "int" && state.catchInfo && state.catchInfo.kind === "int" && own);
   checks.accuracy = missed && own ? "miss" : "on";
@@ -308,7 +318,7 @@ export function gradeSnap(state) {
   if (r.kind === "complete") {
     const y = r.yards;
     // (Not on the key's answer where the release keeps its worth: on time, or a hair late.)
-    const keptAnswer = !!oracleRead && !!checks.keeps && answerRead(state) === oracleRead;
+    const keptAnswer = !!oracleRead && !!checks.keeps && view.answers.includes(oracleRead);
     if (!r.td && y < state.togo && state.down >= 3 && !onTime && !keptAnswer) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down. Throw it past the line to gain.`);
     if (r.td) notes.unshift("Touchdown!");
     else if (y >= state.togo) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
@@ -413,15 +423,15 @@ function playGrade(state, checks, ctx) {
       const gain = r.td && r.yards >= 10 ? 1 : r.yards >= state.togo ? 0.5 : 0;
       // (A score says it scored: under 10 yards it is worth what a first down is, and it is still a touchdown.)
       const what = gain >= 1 ? "Made a play with his legs: a touchdown run." : gain ? `Made a play with his legs: the ${r.td ? "touchdown" : "first down"}.` : "A scramble: the expected play.";
-      if (passedUp(state, ctx.an)) return afterTheAnswer(state, ctx, out, gain, what);
+      if (passedUp(state, ctx)) return afterTheAnswer(state, ctx, out, gain, what);
       if (left) return capped(state, ctx, out, gain - 0.5, `Left a clean pocket with the play still on.${gain ? ` ${what}` : ""}`);
       return capped(state, ctx, out, gain, what);
     }
     case "away": {
-      const answer = !ctx.none && ctx.an && ctx.an.reads[0];
+      const answer = !ctx.none && ctx.an && ctx.view.lead;
       // (With no good answer there was nothing to hold it past: throwing it away is the expected play.)
       if (ctx.none) return out(0, `${noAnswerWords(state)}: throwing it away is the expected play.`);
-      if (passedUp(state, ctx.an)) return afterTheAnswer(state, ctx, out, 0, "Then threw it away.");
+      if (passedUp(state, ctx)) return afterTheAnswer(state, ctx, out, 0, "Then threw it away.");
       if (ti.pressure === "clean" && answer && answer.value >= 0.25) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
       return out(0, "Threw it away under pressure: the expected play.");
     }
@@ -429,7 +439,7 @@ function playGrade(state, checks, ctx) {
       if (ctx.offSchedule && ctx.an && ctx.an.reads.length) {
         // On the move: what the throw is worth as an unkeyed throw, then the hold and the cap.
         const t = unkeyedThrow(state, checks, ctx, out, out);
-        if (passedUp(state, ctx.an)) return afterTheAnswer(state, ctx, out, t.value, t.why);
+        if (passedUp(state, ctx)) return afterTheAnswer(state, ctx, out, t.value, t.why);
         return capped(state, ctx, out, t.value, t.why);
       }
       return throwGrade(state, checks, ctx, out, lift);
@@ -539,14 +549,17 @@ function throwGrade(state, checks, ctx, out, lift) {
   // other read is worth more. He controls the decision and the timing, not
   // the ball, so where it lands never moves the grade: only a late release
   // or a missed call at the line does.
-  const answer = ctx.an.reads[0];
-  const isAnswer = rd.id === answer.id;
-  const top = isAnswer ? thrownWorth(state, rd) : readWorth(state, answer);
+  // (An answer earns its own throw's worth: on a key with two, each its own.
+  // Any other read is held to the answer worth most.)
+  const answer = ctx.view.lead;
+  const isAnswer = ctx.view.isAnswer(rd);
+  const tag = ctx.view.tag(rd);
+  const top = isAnswer ? thrownWorth(state, rd) : readWorth(state, ctx.view.top);
   const v = checks.verdict;
   // The answer and a sound read climb one ladder (beatVerdict): the throw it
   // was before anything the key studied, what the key knows at a beat it
   // found unsound, the step, then the read's worth.
-  const credited = creditedRead(rd);
+  const credited = tag === "B" || tag === "A";
   if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, SOUND_SHARE * answer.value, isAnswer);
   let g;
   let why;
@@ -559,7 +572,7 @@ function throwGrade(state, checks, ctx, out, lift) {
   else if (isAnswer) [g, why] = [top.value, `${beatWords(v)}${top.why}`];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
-  else if (rd.grade === "C") [g, why] = [-0.5, betterRead(state, answer, rd)];
+  else if (tag === "C") [g, why] = [-0.5, betterRead(state, answer, rd)];
   else {
     const own = thrownWorth(state, rd);
     [g, why] = own.value > top.value ? [top.value, `${beatWords(v)}A sound read, worth no more than the answer's ${signed(top.value)}.`] : [own.value, `${beatWords(v)}A sound read. ${own.why}`];
@@ -653,7 +666,8 @@ function ceilingOf(state) {
   // (A down keyed at the line with no key of its own, a replay, and no answer: nothing on it grades above the expected play.)
   if (noAnswer(state) && !k) return 0;
   if (!state.keyUnderCalls || !k) return an && an.reads.length ? Math.max(readWorth(state, an.reads[0]).value, waitedFor(state, an)?.value ?? -Infinity) : null;
-  const under = answerRead(state);
+  // (Under his calls: the answer worth most, where the key has two.)
+  const under = answerRead(state) ? keyView(state, an).top : null;
   const waited = under && state.setKey && keyHasAnswer(state.setKey, { atTheLine: true }) ? waitedFor(state, an)?.value ?? -Infinity : -Infinity;
   const moved = state.snapInMotion && k.inMotion && k.inMotion.reads.length ? readWorth(state, k.inMotion.reads[0]).value : -Infinity;
   const called = k.reads.length ? readWorth(state, k.reads[0]).value : -Infinity;
@@ -668,7 +682,7 @@ function waitedFor(state, an) {
   const rd = k && k.reads[0];
   if (!rd || !an.reads.length) return null;
   const value = readWorth(state, rd).value;
-  return value > readWorth(state, an.reads[0]).value ? { rd, value } : null;
+  return value > readWorth(state, keyView(state, an).top).value ? { rd, value } : null;
 }
 
 // A keyed read's worth, unless the snap he chose changed the route the key
@@ -769,8 +783,9 @@ function windowAt(state, ci) {
 // than HELD_PAST past the answer's window, with the answer there.
 const HELD_PAST = 0.5;
 
-function passedUp(state, an) {
-  const a = an && an.reads[0];
+function passedUp(state, ctx) {
+  // (Timed from the answer whose moment comes last: with two, he may have been waiting for the second.)
+  const a = ctx.an && ctx.view.last;
   if (!a || a.value < 0.25) return false;
   const ti = state.throwInfo;
   // Timed at the decision: the press that left the pocket (decidedAt, from a
@@ -786,7 +801,7 @@ function passedUp(state, an) {
 // goes lower. After a hold only what happens wins it back: an incompletion
 // adds nothing, and nothing after it is "the expected play".
 function afterTheAnswer(state, ctx, out, gain, what) {
-  const a = ctx.an.reads[0];
+  const a = ctx.view.last;
   const held = `Held it: ${state.byId[a.id].label} was the ${ctx.none ? "best of what was left" : "answer"} at ${a.idealT.toFixed(2)} s.`;
   const r = state.result;
   const made = r.kind === "complete" || r.kind === "scramble";
@@ -798,7 +813,7 @@ function afterTheAnswer(state, ctx, out, gain, what) {
 
 // Off schedule on a keyed snap: never more than the answer was worth.
 function capped(state, ctx, out, v, why) {
-  const a = ctx.an && ctx.an.reads[0];
+  const a = ctx.an && ctx.view.top;
   if (!a) return out(v, why);
   const worth = readWorth(state, a).value;
   if (v > worth) return out(worth, `${why.replace(/\.$/, "")}, but worth no more than the answer's ${signed(worth)}.`);
@@ -812,7 +827,7 @@ function capped(state, ctx, out, v, why) {
 function sackGrade(state, checks, ctx) {
   const r = state.result;
   const out = (value, why) => ({ value, why, kind: "sack" });
-  const answer = ctx.an && ctx.an.reads[0];
+  const answer = ctx.an && ctx.view.last;
   // A press the rusher beat is excused only if it came inside the allowance.
   const limit = answer ? answer.idealT + state.knobs.rhythmWidth + HELD_PAST : state.lastBeat + 0.6;
   const queued = !!state.throwQueue && state.throwQueue.t0 <= limit;
@@ -833,9 +848,10 @@ function sackGrade(state, checks, ctx) {
 // of the book's rhythm window after it (state.knobs: McCarthy's is shorter,
 // and the card's verdict on the release reads the same one). Returns the
 // key's read.
-function onTimeAnswer(state, an, ti) {
-  if (!an || !an.bestId || !ti || ti.throwaway || ti.targetId !== an.bestId) return null;
-  const rd = an.reads.find((x) => x.id === an.bestId);
+function onTimeAnswer(state, an, ti, view) {
+  if (!an || !an.bestId || !ti || ti.throwaway) return null;
+  // (Any of the key's answers; on a key with none, the read it studied as the best.)
+  const rd = view.answers.length ? view.answers.find((x) => x.id === ti.targetId) : an.reads.find((x) => x.id === an.bestId && x.id === ti.targetId);
   if (!rd) return null;
   const d = (ti.commandT ?? ti.t) - rd.idealT;
   return d >= -LEAD && d <= state.knobs.rhythmWidth ? rd : null;
@@ -1004,7 +1020,7 @@ function releaseVerdict(state, checks, best) {
     if (best.id !== ti.targetId) return `The best of what was left was ${best.label}${best.t ? ` at ${best.t.toFixed(2)} s` : ""}.`;
     return rightMan(state, checks).replace(/^Right (read|man)/, "The best of what was left");
   }
-  if (best.id !== ti.targetId) return `The ${best.simulated ? "answer" : "read"} was ${best.label}${best.t ? ` at ${best.t.toFixed(2)} s` : ""}.`;
+  if (best.id !== ti.targetId && !(best.second && best.second.id === ti.targetId)) return `The ${best.simulated ? "answer" : "read"} was ${best.label}${best.t ? ` at ${best.t.toFixed(2)} s` : ""}.`;
   return rightMan(state, checks);
 }
 function rightMan(state, checks) {
@@ -1036,7 +1052,7 @@ function rightMan(state, checks) {
   }
 }
 
-function finish(play, label, notes, checks, best, state, gradedAsRead = null, answerWorth = null) {
+function finish(play, label, notes, checks, best, state, gradedAsRead = null, answerWorth = null, view = null) {
   const c = CONCEPTS[state.concept];
   const call = COVERAGES[state.coverageKey];
   const tier = tierOf(play.value);
@@ -1069,7 +1085,7 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
     gradedAsRead,
     // (On a key with no answer no row is tagged the answer or sound: its best read is the best of what was left, "L".)
-    everyThrow: keyFits(state) && !state.motion && state.analysis.reads.length ? state.analysis.reads.map((r, i) => ({ ...r, ...(best && best.none && (i === 0 || r.grade === "A" || r.grade === "B") ? { grade: i === 0 ? "L" : "C" } : {}), label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
+    everyThrow: keyFits(state) && !state.motion && state.analysis.reads.length ? state.analysis.reads.map((r, i) => ({ ...r, ...(best && best.none && (i === 0 || r.grade === "A" || r.grade === "B") ? { grade: i === 0 ? "L" : "C" } : view ? { grade: view.tag(r) } : {}), label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
 }
 

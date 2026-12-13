@@ -191,10 +191,13 @@ export function resultCard(app, entry) {
       : h(
           "div",
           { class: "callout good" },
-          // (A key made under his calls at the line says which: "The answer after the kill (+0.5): …".)
-          h("b", { text: g.best.simulated ? `The answer${g.best.under ? ` ${g.best.under}` : ""}${g.answerWorth !== null && g.answerWorth !== undefined ? ` (${playText(g.answerWorth)})` : ""}: ` : "The read: " }),
+          // (A key made under his calls at the line says which: "The answer after the kill (+0.5): …". With two
+          // answers, each carries its own worth: "The answers after the kill: Z on the slant … (0.0), or X on the slant … (+0.5).")
+          h("b", { text: !g.best.simulated ? "The read: " : g.best.second ? `The answers${g.best.under ? ` ${g.best.under}` : ""}: ` : `The answer${g.best.under ? ` ${g.best.under}` : ""}${g.answerWorth !== null && g.answerWorth !== undefined ? ` (${playText(g.answerWorth)})` : ""}: ` }),
           // A key worked out under protection calls leads with them (grading.js callsText).
-          g.best.simulated ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s.${g.best.snapMoved ? ` ${g.best.snapMoved}` : ""}${g.best.waited ? ` ${g.best.waited}` : ""}${g.best.called ? ` ${g.best.called}` : ""}` : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
+          g.best.simulated
+            ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s${g.best.second ? ` (${playText(g.answerWorth)}), or ${g.best.second.label} on the ${g.best.second.route.toLowerCase()}, ${g.best.second.type}, at ${g.best.second.t.toFixed(2)} s (${playText(g.best.second.worth)})` : ""}.${g.best.snapMoved ? ` ${g.best.snapMoved}` : ""}${g.best.waited ? ` ${g.best.waited}` : ""}${g.best.called ? ` ${g.best.called}` : ""}`
+            : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
         );
   return h(
     "div",

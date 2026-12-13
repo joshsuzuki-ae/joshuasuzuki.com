@@ -5,6 +5,7 @@
 // the card gives the answer its worth, the dice don't take it away.
 import { clamp } from "./geom.js";
 import { GOAL_OPP } from "./field.js";
+import { keyAnswers, caughtEnough } from "./key-answer.js";
 
 // Air yards that make a throw a big-time throw, and a bigger one.
 export const DEEP = 18;
@@ -98,10 +99,10 @@ export const soundBeat = (rd, need) => soundAt(rd.other, need);
 // end; sound, nothing changes. Which reads it counts for is
 // knobs.laterStudy: "plus" (the default: a read worth a plus; a read worth 0
 // keeps its 0 a hair late), "all" or "none".
-export function laterMoment(state, rd, answer) {
+export function laterMoment(state, rd, answer, view = null) {
   const which = state.knobs.laterStudy ?? "plus";
   const o = rd.later;
-  if (!o || which === "none" || !creditedRead(rd) || (rd.other && rd.other.t > rd.idealT)) return null;
+  if (!o || which === "none" || !(view ? view.credited(rd) : creditedRead(rd)) || (rd.other && rd.other.t > rd.idealT)) return null;
   if (which === "plus" && Math.min(readWorth(state, rd).value, readWorth(state, answer).value) <= 0) return null;
   return o;
 }
@@ -145,10 +146,39 @@ export const LATE = 0.3;
 // later than that. `v`: a beatVerdict.
 const KEEPS = new Set(["anticipation", "on", "earlyBeatSound", "lateBeatSound"]);
 export const keepsWorthAt = (v) => KEEPS.has(v.verdict) || (v.verdict === "late" && v.lateBy <= LATE);
+// A key as the grade reads it. `answers`: its answers (key-answer.js
+// keyAnswers: one, or two on a key made at the line that another read beats,
+// and there not always its first read). `lead`: the read the card leads
+// with, the first answer, or on a key with none its first read. `tag`: a
+// read's letter against that lead (B an answer, A sound, C worth less, T the
+// trap): the key's own, but where the lead isn't the key's first read the
+// others are measured against the lead. `top`: the answer worth most on the
+// card, which no other read out-grades.
+export function keyView(state, an) {
+  const answers = an ? keyAnswers(an, { atTheLine: !!state.keyUnderCalls }) : [];
+  const lead = answers[0] || (an && an.reads.length ? an.reads[0] : null);
+  const isAnswer = (rd) => !!rd && (answers.length ? answers.includes(rd) : rd === lead);
+  const moved = !!lead && lead !== an.reads[0];
+  const tag = (rd) => {
+    if (isAnswer(rd)) return "B";
+    if (!moved && rd.grade !== "B") return rd.grade;
+    if (rd.grade === "T" || (rd.int >= 0.4 && rd.openAtIdeal > 0.55)) return "T";
+    return rd.value >= SOUND_SHARE * lead.value && rd.int < SOUND_INT && caughtEnough(rd) ? "A" : "C";
+  };
+  const top = answers.reduce((m, rd) => (!m || readWorth(state, rd).value > readWorth(state, m).value ? rd : m), null) || lead;
+  // The answer whose moment comes last: a hold is timed from it.
+  const last = answers.reduce((m, rd) => (!m || rd.idealT > m.idealT ? rd : m), null) || lead;
+  return { answers, lead, isAnswer, tag, top, last, credited: (rd) => tag(rd) === "B" || tag(rd) === "A" };
+}
+// Where a press on read `rd` of the key `an` falls (beatVerdict), with what a
+// beat must reach to be sound (a share of the lead answer's value) and the
+// later moment that counts for him (an answer's on its own worth).
+export function verdictOf(state, an, rd, t, view = keyView(state, an)) {
+  return beatVerdict(state, rd, t, SOUND_SHARE * view.lead.value, laterMoment(state, rd, view.isAnswer(rd) ? rd : view.lead, view));
+}
 // The same for a throw to read `rd` of the key `an`, pressed at `t` (seconds
 // from the snap): the test the grade and the no-pick rule share.
 export function keepsWorth(state, an, rd, t) {
   if (!an || !rd || !an.reads.length) return false;
-  const answer = an.reads[0];
-  return keepsWorthAt(beatVerdict(state, rd, t, SOUND_SHARE * answer.value, laterMoment(state, rd, answer)));
+  return keepsWorthAt(verdictOf(state, an, rd, t));
 }
