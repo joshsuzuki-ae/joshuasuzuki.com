@@ -9,7 +9,7 @@
 //       and removes files outside it
 //   ... build-first-snaps.mjs --check            every file: drawn again and compared
 //   ... build-first-snaps.mjs --check --sample 3 a spread of three files (verify.sh)
-//   ... build-first-snaps.mjs --check --shard 1/4 every fourth file from the second (CI runs four at once)
+//   ... build-first-snaps.mjs --check --shard 1/4 every fourth file from the second (k from 0 to n - 1; CI runs 0/4 to 3/4 at once)
 //
 // The check doesn't depend on the day it runs: it compares the files there
 // are with the same dates drawn again. It fails if the mark isn't this
@@ -114,6 +114,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const k = args.indexOf("--sample");
     const sh = args.indexOf("--shard");
     const [part, parts] = sh >= 0 ? args[sh + 1].split("/").map(Number) : [0, 1];
+    if (!(Number.isInteger(part) && Number.isInteger(parts) && part >= 0 && part < parts)) throw new Error(`--shard ${args[sh + 1]}: k/n with k from 0 to n - 1`);
     const t0 = Date.now();
     const n = check((k >= 0 ? sample(Number(args[k + 1])) : shippedDates()).filter((_, i) => i % parts === part));
     console.log(`first snaps: ${n} dates checked against the simulation (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
