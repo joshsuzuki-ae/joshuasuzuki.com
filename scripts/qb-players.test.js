@@ -4230,6 +4230,122 @@ test("the player the camera sits in is drawn without his head, and his helmet st
   for (const part of skinned.group.children.filter((c) => c.isInstancedMesh)) assert.ok(Math.hypot(...part.instanceMatrix.array.slice(0, 3)) > 0.1);
 });
 
+test("a camera carried above his eyes takes the ball he holds in the pocket up with it: for the man it sits in and nobody else, with his hands on it; and told nothing, he carries it where he did", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const state = m.engine.createSnap(snapSetup(m));
+  m.engine.command(state, { type: "snap" });
+  for (let i = 0; i < 70; i++) m.engine.step(state);
+  const qb = state.qb;
+  // The same moment in the pocket, as each camera has the world pose it.
+  const poseOf = (p, ctx) => {
+    const motion = m.motion.createMotion();
+    let pose;
+    for (let i = 0; i < 40; i++) pose = motion.pose(p, { state, snap: i === 0, ...ctx }, i / 60);
+    return pose;
+  };
+  const own = poseOf(qb, { eyes: qb.id });
+  assert.equal(own.kind, "pocket");
+  // Told nothing, or told the camera is at his eyes: the carry is where it was.
+  assert.deepEqual(poseOf(qb, { eyes: qb.id, eyesUp: 0 }), own);
+  assert.deepEqual(poseOf(qb, { eyes: qb.id, eyesUp: undefined }), own);
+  for (const h of [0, 1]) assert.ok(own.hands[h][2] > 1.35 && own.hands[h][2] < 1.5, `his hand is at ${own.hands[h][2].toFixed(2)} yd`);
+  // A fifth of a yard above them: his hands are that much higher, no
+  // farther out and no farther apart. Nothing else of him moves: it is the
+  // camera that is higher, not the man.
+  const up = poseOf(qb, { eyes: qb.id, eyesUp: 0.2 });
+  for (const h of [0, 1]) {
+    assert.ok(Math.abs(up.hands[h][2] - own.hands[h][2] - 0.2) < 0.01, `hand ${h} is ${(up.hands[h][2] - own.hands[h][2]).toFixed(3)} yd higher`);
+    assert.ok(Math.abs(up.hands[h][0] - own.hands[h][0]) < 0.005 && Math.abs(up.hands[h][1] - own.hands[h][1]) < 0.005, `hand ${h} moved out or across`);
+  }
+  assert.deepEqual({ ...up, hands: null }, { ...own, hands: null });
+  // No higher than his arms take it, and never lower than it was.
+  const most = poseOf(qb, { eyes: qb.id, eyesUp: 1 });
+  for (const h of [0, 1]) assert.ok(Math.abs(most.hands[h][2] - own.hands[h][2] - 0.25) < 0.01, `asked a yard up, hand ${h} is ${(most.hands[h][2] - own.hands[h][2]).toFixed(3)} yd higher`);
+  assert.deepEqual(poseOf(qb, { eyes: qb.id, eyesUp: -0.3 }), own);
+  // Only for the man the camera sits in: from any other camera, and for
+  // every other player, it changes nothing.
+  assert.deepEqual(poseOf(qb, { eyesUp: 0.2 }), poseOf(qb, {}));
+  assert.deepEqual(poseOf(qb, { eyes: "o_C", eyesUp: 0.2 }), poseOf(qb, { eyes: "o_C" }));
+  for (const p of [...state.offense, ...state.defense]) if (p !== qb) assert.deepEqual(poseOf(p, { eyes: qb.id, eyesUp: 0.2 }), poseOf(p, { eyes: qb.id }), `${p.id} is posed another way`);
+
+  // Drawn on recorded legs through a drop and a throw, from the gun and
+  // from under center, the camera coming up with his drop as first person
+  // brings it (none at the snap, all of it by the top of the drop, held
+  // through the throw).
+  const drawn = (setup, most, throwAt) => {
+    const st = m.engine.createSnap({ ...snapSetup(m), ...setup });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const q = st.qb;
+    let now = 0;
+    let was = null;
+    let thrown = false;
+    const rows = [];
+    const frame = (snap) => {
+      const k = clampTo(st.t / Math.max(0.4, st.drop.setTime), 0, 1);
+      const eyesUp = most * k * k * (3 - 2 * k);
+      const ctx = { state: st, snap, eyes: q.id, eyesUp };
+      const pose = motion.pose(q, ctx, now);
+      const J = captured.joints({ p: q, pose, x: q.x, y: q.y }, ctx, now, 1);
+      now += 1 / 60;
+      const ball = m.rig.ballInHands(J, pose);
+      const out = (ball[0] - J.head[0]) * Math.cos(pose.face) + (ball[1] - J.head[1]) * Math.sin(pose.face);
+      const rel = J.arms.map((A) => [0, 1, 2].map((i) => A.hand[i] - J.pelvis[i]));
+      const speed = was && !snap ? Math.max(...rel.map((r, h) => dist(r, was[h]) * 60)) : 0;
+      was = rel;
+      const bend = J.arms.map((A) => {
+        const [u, f, whole] = [dist(A.sh, A.elbow), dist(A.elbow, A.hand), dist(A.sh, A.hand)];
+        return (Math.acos(clampTo((u * u + f * f - whole * whole) / (2 * u * f), -1, 1)) * 180) / Math.PI;
+      });
+      const mid = [0, 1, 2].map((i) => (J.arms[0].hand[i] + J.arms[1].hand[i]) / 2);
+      // (The top of the ball under level, from the camera: over the middle of his head.)
+      return { t: st.t, kind: pose.kind, head: J.head[2] / J.k, out: out / J.k, under: Math.atan2(J.head[2] + eyesUp * J.k - ball[2] - 0.12 * J.k, out), apart: dist(J.arms[0].hand, J.arms[1].hand) / J.k, off: dist(ball, mid) / J.k, bend, speed, full: eyesUp >= most * 0.95 };
+    };
+    for (let i = 0; i < 20; i++) frame(i === 0);
+    m.engine.command(st, { type: "snap" });
+    for (let i = 0; i < 160 && st.phase !== "dead"; i++) {
+      if (!thrown && st.t >= throwAt) thrown = m.engine.command(st, { type: "throw", id: st.reads[0].id, throwType: "bullet" }) || true;
+      m.engine.step(st);
+      rows.push(frame(false));
+    }
+    return rows;
+  };
+  const mean = (list) => list.reduce((a, v) => a + v, 0) / list.length;
+  for (const [name, setup, throwAt] of [["from the gun", {}, 1.7], ["from under center", { formation: "iPro", concept: "yankee", auto: true }, 2.4]]) {
+    const [low, high] = [drawn(setup, 0, throwAt), drawn(setup, 0.2, throwAt)];
+    const held = (rows) => rows.filter((r) => r.kind === "pocket" && r.t > 0.45);
+    const [a, b] = [held(low), held(high).filter((r) => r.full)];
+    assert.ok(a.length > 50 && b.length > 20, `${name}: ${a.length} and ${b.length} frames in the pocket`);
+    // He is no taller.
+    for (let i = 0; i < low.length; i++) assert.ok(Math.abs(low[i].head - high[i].head) < 1e-6, `${name}: at ${low[i].t.toFixed(2)} s his head is ${(high[i].head - low[i].head).toFixed(3)} yd higher`);
+    // From the camera the top of the ball is where it was in the picture
+    // (left low it was 0.58 rad under level, out of the bottom of first
+    // person's picture, which sees 0.56), as far out, and it stays there.
+    const [was, is] = [mean(a.map((r) => r.under)), mean(b.map((r) => r.under))];
+    assert.ok(Math.abs(is - was) < 0.03, `${name}: the top of the ball is ${is.toFixed(2)} rad under level from the camera, ${was.toFixed(2)} with the camera at his eyes`);
+    for (const r of b) assert.ok(r.out > 0.36 && r.out < 0.56 && Math.abs(r.under - is) < 0.07, `${name}: at ${r.t.toFixed(2)} s the ball is ${r.out.toFixed(2)} yd out, its top ${r.under.toFixed(2)} rad under`);
+    // His hands are on it: as far apart as on the ball where it was (to a
+    // hundredth of a yard and a half: his throwing arm is at its full
+    // length), the ball between them, and his other elbow bent.
+    for (const r of b) {
+      assert.ok(r.apart < 0.2 && r.off < 0.03, `${name}: at ${r.t.toFixed(2)} s his hands are ${r.apart.toFixed(3)} yd apart, the ball ${r.off.toFixed(3)} from between them`);
+      assert.ok(Math.min(...r.bend) < 160, `${name}: at ${r.t.toFixed(2)} s both his arms are straight (${r.bend.map((v) => v.toFixed(0))} degrees)`);
+    }
+    assert.ok(Math.max(...a.map((r) => r.apart)) < 0.19);
+    // And the throw from up there asks little more of his hands than
+    // from where it was. Thrown straight from the carry (from the gun
+    // here) they have less far to go. Loaded first (from under center
+    // here, thrown once he is set), his front hand drops a fifth of a yard
+    // further to where the load has it, and for one frame is a sixth
+    // faster than it was.
+    const [fastLow, fastHigh] = [low, high].map((rows) => Math.max(...rows.map((r) => r.speed)));
+    assert.ok(low.some((r) => r.kind === "throw") && high.some((r) => r.kind === "throw"), `${name}: he never throws`);
+    assert.equal(high.some((r) => r.kind === "load"), !!setup.formation, `${name}: he loads, or doesn't`);
+    assert.ok(fastHigh <= fastLow * (setup.formation ? 1.2 : 1), `${name}: a hand moves ${fastHigh.toFixed(1)} yd/s against his hips with the camera up, ${fastLow.toFixed(1)} with it at his eyes`);
+  }
+});
+
 test("from his own helmet the shovel flip comes up where he can see it", async () => {
   const m = await load();
   const THREE = m.three;

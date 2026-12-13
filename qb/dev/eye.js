@@ -10,7 +10,9 @@
 // the same with the players drawn in code), players=drawn and motion=eased
 // (the players the game falls back to, on every rung), t=<seconds into the
 // play to hold at>, yaw=<radians left of downfield>, pitch, fov, back=<yards
-// behind his eyes>, up=<yards above them>, cheer=<0 to 1, how loud the crowd
+// behind his eyes>, up=<yards above them: the ball he carries in the pocket
+// comes up with it, as a game tells the world (eyesUp); carry=low leaves it
+// where it was>, cheer=<0 to 1, how loud the crowd
 // is>, wind=<x>,<y> (yards a second across and down the field, for the flags
 // and the streamers on the uprights), note=0.
 //
@@ -258,7 +260,7 @@ function frame(now) {
     camera.lookAt(camera.position.x + dir[0], camera.position.y + dir[1], camera.position.z + dir[2]);
   }
   world.resize(window.innerWidth, window.innerHeight, Math.min(window.devicePixelRatio || 1, 2));
-  const out = world.draw({ state, theme, now: now / 1000, lead, huddle, cut, scale, ballScale: scale > 1 ? 1.94 : 1, replay: !!tape, tape, cheer: num("cheer", 0), eyes: q.get("eyes") || (cam !== "eyes" || look.back > 0.5 || look.up > 0.5 ? undefined : qb.id) }, camera);
+  const out = world.draw({ state, theme, now: now / 1000, lead, huddle, cut, scale, ballScale: scale > 1 ? 1.94 : 1, replay: !!tape, tape, cheer: num("cheer", 0), eyes: q.get("eyes") || (cam !== "eyes" || look.back > 0.5 || look.up > 0.5 ? undefined : qb.id), eyesUp: cam === "eyes" && !q.has("carry") ? look.up : 0 }, camera);
   drawn = out;
   cut = false;
   const me = out.players.get(qb.id);

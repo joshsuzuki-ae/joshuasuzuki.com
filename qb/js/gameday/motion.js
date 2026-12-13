@@ -2769,7 +2769,10 @@ function target(p, ctx, r, now) {
       // first fifth of a second, up over the next.
       const [ef, ez] = eyesOf(o);
       const low = r.under ? HELMET.low * (1 - smooth(clamp((state.t - HELMET.rise[0]) / (HELMET.rise[1] - HELMET.rise[0]), 0, 1))) : 0;
-      const bz = ez - HELMET.down - low;
+      // (A camera carried above his eyes takes the ball up with it, `ctx.eyesUp`
+      // yards: left where it was, it and his hands went out of the bottom
+      // of the picture, and he looked to be holding nothing.)
+      const bz = ez + clamp(ctx.eyesUp || 0, 0, HELMET.up) - HELMET.down - low;
       o.twist = -0.16;
       o.hands = [[ef + HELMET.out + 0.01, -0.09, bz - 0.035], [ef + HELMET.out - 0.01, 0.09, bz - 0.005]];
     }
@@ -3050,8 +3053,13 @@ function eyesOf(o) {
 // The ball as the man the camera sits in carries it in the pocket: its
 // middle `out` yards ahead of his eyes and `down` below them. From under
 // center it starts `low` yards lower still, and comes up between the two
-// `rise` times after the snap (seconds).
-const HELMET = { out: 0.46, down: 0.29, low: 0.12, rise: [0.12, 0.32] };
+// `rise` times after the snap (seconds). A game that carries its camera
+// above his eyes says by how much (the pose's ctx.eyesUp, yards), and the
+// ball is carried that much higher, up to `up`. (His throwing arm is at
+// its full length on this carry for part of a drop as it is; a fifth of a
+// yard up it is all through, the hand a hundredth of a yard short of its
+// grip. Past `up` it comes off the ball.)
+const HELMET = { out: 0.46, down: 0.29, low: 0.12, rise: [0.12, 0.32], up: 0.25 };
 
 // The fastest a posed hand, a throwing arm and a foot move (yards a second).
 const LIMB = { hand: 20, arm: 36, foot: 22 };

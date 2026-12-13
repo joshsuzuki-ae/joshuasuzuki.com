@@ -121,6 +121,9 @@ export function createWorld(canvas, opts = {}) {
     //            eased out of his way, never he out of theirs), and nobody
     //            else's helmet, trunk, arm or leg is drawn within 0.14 yd
     //            of his eyes: keep the camera's near distance under that
+    //   eyesUp   how far above his eyes the camera is carried, when it is
+    //            (yards, default 0): the ball he holds in the pocket is
+    //            carried that much higher, so it stays in the picture
     //   hide     Set of ids not drawn at all
     //   fallers, deadFor   who goes down at the whistle and seconds since it
     //            blew, if the game keeps those itself (default: the world
@@ -159,6 +162,7 @@ export function createWorld(canvas, opts = {}) {
         lead: frame.lead || 0,
         cheer: frame.cheer || 0,
         eyes: frame.eyes,
+        eyesUp: frame.eyesUp,
         hide: frame.hide,
         fallers: frame.fallers,
         deadFor: frame.deadFor,
