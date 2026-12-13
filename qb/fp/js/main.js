@@ -7,6 +7,7 @@
 import { DT, command } from "../../js/sim/engine.js";
 import { killWord, codeFor } from "../../js/sim/audible-codes.js";
 import { KNOBS } from "../../js/sim/knobs.js";
+import { cos, sin } from "../../js/sim/math.js";
 import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade } from "../../js/sim/game.js";
 import { createRng } from "../../js/sim/rng.js";
 import { CENTER_X } from "../../js/sim/field.js";
@@ -381,7 +382,8 @@ function steerEyes(s) {
   const aimed = aimedReceiver(s, yaw, s.qb.x, s.qb.y);
   app.aimId = aimed ? aimed.id : null;
   if (aimed) command(s, { type: "look", id: aimed.id });
-  else command(s, { type: "look", x: s.qb.x + Math.cos(yaw) * 16, y: s.qb.y + Math.sin(yaw) * 16 });
+  // (The simulation's own cos and sin: the point his eyes are sent to is the same on every engine.)
+  else command(s, { type: "look", x: s.qb.x + cos(yaw) * 16, y: s.qb.y + sin(yaw) * 16 });
 }
 
 // ---------------------------------------------------------------- at the line

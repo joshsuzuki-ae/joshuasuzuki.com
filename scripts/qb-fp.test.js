@@ -822,6 +822,10 @@ test("first person draws with the shared world and keeps no football of its own"
   // The rhythm bar's bands are the snap's own window (the book's), which is what the card calls on time.
   assert.match(src["main.js"], /const w = s\.knobs\.rhythmWidth;/);
   assert.ok(!/KNOBS\.rhythmWidth/.test(src["main.js"]), "not the base window");
+  // Where the mouse sends his eyes with nobody under it is worked with the simulation's own cos and sin, so the
+  // same look is the same command on every engine.
+  assert.match(src["main.js"], /import \{ cos, sin \} from "\.\.\/\.\.\/js\/sim\/math\.js";/);
+  assert.ok(!/type: "look"[^\n]*Math\./.test(src["main.js"]), "no look command from the engine's own math");
   assert.match(src["options.js"], /SNAP_OPTIONS = Object\.freeze\(\{ protectionCalls: true, scramble: true, fullCall: true \}\)/);
   // The game flow and the cards are the main game's.
   assert.match(src["main.js"], /createSnapFlow\(/);
