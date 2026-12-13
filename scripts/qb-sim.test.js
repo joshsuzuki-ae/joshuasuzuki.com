@@ -4042,6 +4042,149 @@ test("film room: the man thrown to is named from the key's own catch rate for th
   assert.ok(cards >= 20, `${cards} cards`);
 });
 
+// A Daily snap with calls at the line, keyed under them as the page keys it
+// (snap-flow.js keyUnderCalls): the snap's own key when the calls change
+// nothing, else a key made under them; then the count at 12 and a throw to
+// `pick(s)` ({ id, t }; default: the answer of the key in force at its moment).
+function playUnderCalls(m, game, sc, cmds, pick = null) {
+  const su = m.game.snapSetup(game, sc);
+  const s = m.engine.createSnap({ ...su, playClock: 20 });
+  s.analysis = sc.analysis;
+  m.engine.command(s, { type: "set" });
+  for (const cmd of cmds) m.engine.command(s, typeof cmd === "function" ? cmd(s) : cmd);
+  const made = s.callsMade.map((c) => ({ ...c }));
+  if (made.length) {
+    s.calledKey = sc.analysis;
+    s.analysis = m.oracle.callsChangePlay(su, made) ? m.oracle.analyzeSnap({ ...su, callsMade: made }, { variants: 8 }) : sc.analysis;
+    s.keyCalls = made;
+  }
+  while (s.phase === "presnap" && s.playClock > 12) m.engine.step(s);
+  for (let i = 0; i < 600 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s);
+  for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
+    m.engine.command(s, { type: "hut" });
+    for (let i = 0; i < 9 && s.phase === "presnap"; i++) m.engine.step(s);
+  }
+  if (s.phase === "presnap") m.engine.command(s, { type: "snap" });
+  const want = pick ? pick(s) : s.analysis && s.analysis.reads[0] ? { id: s.analysis.reads[0].id, t: s.analysis.reads[0].idealT } : null;
+  let thrown = false;
+  for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+    if (want && !thrown && s.phase === "live" && s.t >= want.t) thrown = m.engine.command(s, { type: "throw", id: want.id, throwType: m.engine.autoThrowType(s, s.byId[want.id]) });
+    m.engine.step(s);
+  }
+  return s;
+}
+
+test("the answer box under his calls at the line: it names the calls the key was made under, and says what the snap as called was worth where that differs; a call that changes nothing leaves the box as it was", async () => {
+  const m = await load();
+  const seen = { better: 0, worse: 0, level: 0 };
+  for (let day = 13; day <= 20 && !(seen.better && seen.worse); day++) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: "mcvay" });
+    for (const sc of game.scenarios) {
+      if (!sc.analysis || !sc.analysis.reads.length) continue;
+      const where = `Dec ${day} ${sc.concept} vs ${sc.coverage}`;
+      const plain = m.grading.gradeSnap(playUnderCalls(m, game, sc, []));
+      assert.deepEqual([plain.best.under, plain.best.called], [undefined, undefined], `${where}: as called, the box is the answer's alone`);
+      // A hot route to the route the man already runs: the snap's own key, and the box says nothing of it.
+      const sameRoute = playUnderCalls(m, game, sc, [(s) => ({ type: "hotRoute", id: s.reads[0].id, route: s.byId[s.reads[0].id].routeKey })]);
+      assert.equal(sameRoute.analysis, sc.analysis);
+      const sr = m.grading.gradeSnap(sameRoute);
+      assert.deepEqual([sr.best.under, sr.best.called, sr.play, sr.why], [undefined, undefined, plain.play, plain.why], where);
+      // The kill: a key under it.
+      const s = playUnderCalls(m, game, sc, [{ type: "kill" }]);
+      if (!s.analysis.reads.length) continue;
+      const g = m.grading.gradeSnap(s);
+      assert.equal(g.best.under, "after the kill", where);
+      assert.ok(g.best.simulated && m.engine.keyFits(s), `${where}: graded by the key under the kill`);
+      const [was, now] = [m.grading.readWorth(s, sc.analysis.reads[0]).value, g.answerWorth];
+      if (was > now) {
+        seen.better++;
+        assert.match(g.best.called, new RegExp(`^As called (it was|the answer was \\S+ on the [a-z ()]+,) worth ${m.grading.playText(was).replace("+", "\\+")}\\.$`), `${where}: ${g.best.called}`);
+        assert.equal(g.ceiling, was, `${where}: the most it could grade is the better of the two`);
+      } else if (was < now) {
+        seen.worse++;
+        assert.equal(g.best.called, `As called the answer was worth ${m.grading.playText(was)}.`, where);
+        assert.equal(g.ceiling, now, where);
+      } else {
+        seen.level++;
+        assert.equal(g.best.called, undefined, `${where}: worth the same either way, nothing to add`);
+      }
+      assert.ok(g.play <= g.ceiling, `${where}: ${g.play} against ${g.ceiling}`);
+      assert.equal(g.checks.presnap, 0, "no half point for the call");
+    }
+  }
+  assert.ok(seen.better >= 1 && seen.worse >= 1, `a kill that cost and one that bought: ${JSON.stringify(seen)}`);
+});
+
+test("the answer box names each kind of call: max protect, a man kept in, a hot route, an audible; a hard count that leaves the same answer isn't named", async () => {
+  const m = await load();
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-14", playbook: "johnson" });
+  const back = (s) => s.offense.find((p) => (p.pos === "RB" || p.pos === "TE" || p.pos === "FB") && p.routeKey !== "block");
+  const sc = game.scenarios.find((x) => x.analysis && x.analysis.reads.length && back(m.engine.createSnap(m.game.snapSetup(game, x))));
+  assert.ok(sc, "a snap with a back in a route");
+  const under = (cmds) => {
+    const s = playUnderCalls(m, game, sc, cmds);
+    return { s, g: m.grading.gradeSnap(s) };
+  };
+  const named = (cmds) => {
+    const { s, g } = under(cmds);
+    return s.analysis.reads.length ? g.best.under : null;
+  };
+  const probe = m.engine.createSnap(m.game.snapSetup(game, sc));
+  const b = back(probe);
+  const man = probe.byId[probe.reads[0].id];
+  const other = ["slant", "quickOut", "fade", "hitch"].find((r) => r !== man.routeKey);
+  const expect = [
+    [[{ type: "maxProtect" }], "with max protect on"],
+    [[{ type: "protect", id: b.id }], `with ${b.label} kept in`],
+    [[{ type: "hotRoute", id: man.id, route: other }], `with ${man.label} on a hot route`],
+    [[{ type: "audible", concept: probe.audibles[0] }], "after the audible"],
+    [[{ type: "kill" }, { type: "maxProtect" }], "after the kill, with max protect on"],
+  ];
+  for (const [cmds, words] of expect) {
+    const got = named(cmds);
+    if (got !== null) assert.equal(got, words);
+  }
+  // A hard count draws from the snap's dice and gets a key of its own; with the same answer the box doesn't mention it.
+  const hc = under([{ type: "hardCount" }]);
+  if (hc.s.analysis.reads.length && hc.s.analysis.reads[0].id === sc.analysis.reads[0].id && hc.s.analysis.reads[0].route === sc.analysis.reads[0].route) assert.equal(hc.g.best.under, undefined);
+  // The page shows both lines.
+  const panels = require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "ui", "panels.js"), "utf8");
+  assert.ok(panels.includes("g.best.under") && panels.includes("g.best.called"));
+});
+
+test("with a key, no note calls a throw right that the key calls worse: the RPO's note keeps to the pull, and a hot throw the key found clearly worse isn't praised", async () => {
+  const m = await load();
+  let rpo = 0;
+  let hot = 0;
+  for (let day = 13; day <= 24 && !(rpo >= 2 && hot >= 1); day++) {
+    for (const book of ["reid", "mccarthy"]) {
+      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+      for (const sc of game.scenarios) {
+        const an = sc.analysis;
+        if (!an || an.reads.length < 2) continue;
+        for (const rd of an.reads) {
+          const s = pressRead(m, game, sc, an, rd.id, rd.idealT);
+          if (!s.throwInfo || s.throwInfo.targetId !== rd.id) continue;
+          const g = m.grading.gradeSnap(s);
+          const where = `${book} Dec ${day} ${sc.concept}: ${rd.grade}`;
+          const right = g.notes.find((n) => /^Right read on the RPO/.test(n));
+          const pull = g.notes.find((n) => /^Right to throw on the RPO/.test(n));
+          if (right || pull) {
+            rpo++;
+            assert.equal(!!right, rd === an.reads[0], `${where}: "Right read" only for the answer: ${right || pull}`);
+          }
+          const praised = g.notes.some((n) => /^Hot throw against pressure/.test(n));
+          if (s.hotId === rd.id && (rd.grade === "C" || rd.grade === "T")) {
+            hot++;
+            assert.ok(!praised, `${where}: ${g.notes.join(" / ")}`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(rpo >= 2, `${rpo} RPO throws`);
+});
+
 test("Shanahan's Better answer is a note and nothing else: it shows only when the dagger is the answer, and no credit sits beside it, with the answer key or without", async () => {
   const m = await load();
   let found = null;

@@ -55,6 +55,19 @@ export function gradeSnap(state) {
       const same = set.rd.id === b.id && set.rd.route === b.route;
       best.waited = `Snapped with ${mover} in motion. Let him set and ${same ? "it is" : `the answer is ${state.byId[set.rd.id].label} on the ${ROUTES[set.rd.route] ? ROUTES[set.rd.route].name.toLowerCase() : "route"},`} worth ${playText(set.value)}.`;
     }
+    // A key made under his calls at the line (QB1): the box says which calls,
+    // and what the snap as called was worth where that differs. A check pays
+    // through the answer it buys, so the card says what it bought or cost.
+    const called = calledAnswer(state, an);
+    if (called) {
+      const [was, now] = [readWorth(state, called).value, readWorth(state, b).value];
+      const same = called.id === b.id && called.route === b.route;
+      // (A hard count or a dummy call that left the same answer isn't worth naming.)
+      const played = state.killed || state.audibled || state.maxProtect || state.busted || Object.keys(state.hotRoutes || {}).length || Object.values(state.keptIn || {}).some(Boolean);
+      if (played || !same) best.under = callsWords(state);
+      if (was > now) best.called = same ? `As called it was worth ${playText(was)}.` : `As called the answer was ${state.byId[called.id].label} on the ${ROUTES[called.route] ? ROUTES[called.route].name.toLowerCase() : "route"}, worth ${playText(was)}.`;
+      else if (was < now) best.called = `As called the answer was worth ${playText(was)}.`;
+    }
     // The calls before the snap are part of the answer.
     if (kc) best.calls = callsText(kc, state.centerCalls);
   } else if (ti && ti.readSnapshot && ti.readSnapshot.length && !ti.throwaway) {
@@ -109,7 +122,9 @@ export function gradeSnap(state) {
     const shovel = !!state.drop.shovel;
     if (state.rpoBite && threw) {
       optionRead = "right";
-      notes.push(shovel ? `Right read on the shovel: ${who} chased the back, so you flipped it inside him.` : `Right read on the RPO: ${who} stepped up for the run, so you threw behind him.`);
+      // (The key says which throw: with the ball to another man, the note keeps to the pull, which was right.)
+      const toAnswer = !(an && an.reads.length) || an.reads[0].id === ti.targetId;
+      notes.push(shovel ? `Right read on the shovel: ${who} chased the back, so you flipped it inside him.` : toAnswer ? `Right read on the RPO: ${who} stepped up for the run, so you threw behind him.` : `Right to throw on the RPO: ${who} stepped up for the run.`);
     } else if (!state.rpoBite && state.rpoGave) {
       optionRead = "right";
       notes.push(shovel ? `Right read on the shovel: ${who} sat, so you gave it.` : `Right read on the RPO: ${who} dropped, so you gave it.`);
@@ -220,7 +235,8 @@ export function gradeSnap(state) {
     else checks.decision = tOpen >= Math.min(0.45, top.open) || top.open - tOpen <= 0.35 ? "sound" : "worse";
     // Against pressure, the designated hot throw is always a sound decision.
     const hotVsPressure = ti.targetId === state.hotId && (COVERAGES[state.coverageKey].pressure || (state.protection && state.protection.free.length));
-    if (hotVsPressure) {
+    // (With a key the key decides: a hot throw it found clearly worse isn't praised.)
+    if (hotVsPressure && !(oracleRead && (oracleRead.grade === "C" || oracleRead.grade === "T"))) {
       if (checks.decision === "worse" || checks.decision === "trap") checks.decision = "sound";
       notes.push("Hot throw against pressure: that's where the ball goes when they bring one more than you can block.");
     }
@@ -615,6 +631,39 @@ export function readWorth(state, rd) {
 
 // Snapped in jet motion: the set key's answer and its worth, when it was
 // worth more than the in-motion key's.
+// The snap's own answer, when the key in force was made under his calls at
+// the line (`state.calledKey`: the snap's own key, kept by the game, with its
+// in-motion key on it; the answer for the snap as he took it). Null when the
+// key in force is the snap's own.
+function calledAnswer(state, an) {
+  const k = state.calledKey;
+  if (!k || an === k || an === k.inMotion) return null;
+  const own = state.snapInMotion && k.inMotion && k.inMotion.reads.length ? k.inMotion : k;
+  return own.reads.length ? own.reads[0] : null;
+}
+// His calls at the line that changed the play, as the answer box names them:
+// "after the kill", "with max protect on", "after the audible, with H on a
+// hot route". A hard count or a dummy call is named only when nothing else was
+// called (they change the snap's dice, not the play).
+function callsWords(state) {
+  const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0]);
+  const label = (id) => (state.byId[id] ? state.byId[id].label : "a man");
+  const after = [];
+  if (state.killed) after.push("the kill");
+  if (state.audibled) after.push("the audible");
+  const withs = [];
+  const hot = Object.keys(state.hotRoutes || {});
+  if (hot.length) withs.push(`${list(hot.map(label))} on ${hot.length > 1 ? "hot routes" : "a hot route"}`);
+  const kept = Object.keys(state.keptIn || {}).filter((id) => state.keptIn[id]);
+  if (state.maxProtect) withs.push("max protect on");
+  else if (kept.length) withs.push(`${list(kept.map(label))} kept in`);
+  if (!after.length && !withs.length) {
+    if (state.hardCounts) after.push("the hard count");
+    else if (state.dummies) after.push("the dummy call");
+  }
+  return [after.length ? `after ${list(after)}` : "", withs.length ? `with ${list(withs)}` : ""].filter(Boolean).join(", ");
+}
+
 // `state.calledKey`: the snap's own key, kept by the game when a key under his
 // calls at the line is in (it has its in-motion key, if any, on it). A key
 // under his calls counts only with an answer (engine.js answerRead); without
