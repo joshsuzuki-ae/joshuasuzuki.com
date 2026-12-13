@@ -114,6 +114,161 @@ function blockMan(p, state) {
   return !d && state.tape && !p.block && p.pos === "OL" ? nearestFoe(p, state, 1.7) : d;
 }
 
+// A rusher beats his man. The simulation frees him and stops his blocker
+// where he stands for `floor` seconds. The blocker is square between him
+// and the quarterback, so his way there is through the blocker: drawn as
+// the simulation has them, their trunks were 0.39 yd into each other for
+// half a second, on 96% of the times it happened, with the blocker folded
+// at the waist on the falling take. The simulation is not changed for it
+// (its rush sets the answer keys). In the picture alone:
+// - The rusher goes by one shoulder. From the moment he wins he is drawn
+//   up to `far` yards to one side of where the simulation has him (out
+//   over `into` seconds), until he is `past` the man he beat, and by
+//   `lasts` seconds however that goes (back over `out`). It is across his
+//   way to the quarterback and never along it, and for the rest of the
+//   play the easing apart moves him no way that is toward the
+//   quarterback: so he is not drawn nearer the quarterback than he is,
+//   and within `clear` yards of the quarterback not to one side at all.
+//   From `clear + fade` yards of the quarterback in, the step is less and
+//   the room between him and any other man is more and more the other
+//   man's to give, and inside `clear` all of it: he comes onto the
+//   simulation's spot on a curve over those yards, not in his last step
+//   (and sideways no faster than anyone is eased), and gets to the
+//   quarterback where it has him (a sack lands where and when it says).
+//   Going by
+//   (the step and `tail` seconds after) he is no more than `most` yards
+//   from where he is.
+//   An edge rusher goes round the outside; an inside man by the shoulder
+//   away from the nearest other blocker within `room` yards. He turns his
+//   near shoulder through the gap (`rips`).
+// - The blocker stays on his feet in his set, turning with the man going
+//   by him and reaching for him (and stays turned to him, however far past
+//   him he goes), at no more than `pivots` radians a second, stepping
+//   round as he does. He gives way `gives` yards to the other side (and
+//   what the rusher can't take, hard by the quarterback). The
+//   two pass as near as `brush` yards, middle to middle, both stepping
+//   at up to `rate` yards a second; and between those two it is the
+//   blocker who gives the room, for the rest of the play.
+// - A lineman with nobody locked on him squares up to a rusher who has
+//   beaten his man and is within `turns` yards (where he is drawn), as
+//   the simulation already slides him that way.
+// A play on which nobody is beaten draws as it did. The teach tape draws a
+// shed as it was drawn live (shedOf's record); a replay that isn't told
+// which moment it is showing draws as it did.
+const BY = { floor: 0.25, lasts: 0.8, tail: 0.4, into: 0.12, out: 0.2, past: 0.25, over: 0.45, far: 0.45, most: 0.5, clear: 1.2, fade: 2.8, brush: 0.95, rate: 3.2, turns: 2.5, room: 2.5, rips: -0.8, gives: 0.55, pivots: 5, stands: 2 };
+// (The rusher, to when he won, which shoulder, and whom he beat. Kept for
+// as long as the play's players are: the teach tape, which puts the same
+// men back where they were, draws him going by as he was drawn live.)
+const sheds = new WeakMap();
+function shedOf(state, r, replay) {
+  const rs = r.rush;
+  // (A replay that isn't told which moment it is showing draws as it did.)
+  if ((replay && !state.tape) || !rs || rs.phase !== "free" || !rs.blockerId) return null;
+  let rec = sheds.get(r);
+  const b = state.byId[rs.blockerId];
+  // (How long his blocker has left on his knees says when it was. The
+  // teach tape puts that back at each step, so a shed nobody saw live is
+  // found there as it is live.)
+  const stopped = b && b.down > 0 && b.down <= BY.floor && b.block && b.block.rusherId === r.id && !b.block.engaged;
+  // (A frame drawn after that quarter second: the simulation's count of how
+  // long he was locked up against how long he needed says he won, as a
+  // rusher let go once the ball is thrown did not. Not on the tape, where
+  // that count is the play's last and says nothing of when.)
+  const late = !rec && !stopped && !state.tape && rs.engagedT >= rs.winT;
+  if (stopped || late) {
+    const t0 = state.t - (BY.floor - (stopped ? b.down : 0));
+    if (!rec || Math.abs(rec.t0 - t0) > 0.05) {
+      const q = state.qb;
+      const d = Math.hypot(q.x - r.x, q.y - r.y) || 1;
+      // (The side to the left of his way to the quarterback is 1.)
+      const outside = (-(q.y - r.y) / d) * (Math.sign(r.x - state.ballX) || 1) > 0 ? 1 : -1;
+      // (An inside man goes by the shoulder away from the nearest other
+      // blocker within `room` yards; with none, his and his blocker's names
+      // give it.)
+      let [near, across] = [BY.room, 0];
+      for (const o of state.offense) {
+        const far = Math.hypot(o.x - r.x, o.y - r.y);
+        if (o !== b && o.block && far < near) [near, across] = [far, (-(o.x - r.x) * (q.y - r.y) + (o.y - r.y) * (q.x - r.x)) / d];
+      }
+      const inside = across ? -Math.sign(across) : hashId(r.id + b.id) % 2 ? 1 : -1;
+      rec = { t0, side: rs.edge ? outside : inside, b: b.id };
+      sheds.set(r, rec);
+    }
+  }
+  return rec && state.t - rec.t0 > -1e-6 ? rec : null;
+}
+// (While he is going by him: the step and a little after.)
+const goingBy = (state, rec) => state.t - rec.t0 < BY.lasts + BY.tail;
+// How much of the step to one side there is: all of it once he has taken
+// it (`into` seconds), until he is past the man he beat (`past` yards on
+// toward the quarterback, gone over the next `over`), and none from
+// `lasts` seconds after he won however that goes.
+function sideStep(state, r, rec) {
+  const b = state.byId[rec.b];
+  const q = state.qb;
+  const d = Math.hypot(q.x - r.x, q.y - r.y) || 1;
+  const on = b ? ((r.x - b.x) * (q.x - r.x) + (r.y - b.y) * (q.y - r.y)) / d : 9;
+  const since = state.t - rec.t0;
+  return smooth(clamp(since / BY.into, 0, 1)) * (1 - smooth(clamp((on - BY.past) / BY.over, 0, 1))) * (1 - smooth(clamp((since - (BY.lasts - BY.out)) / BY.out, 0, 1)));
+}
+// A rusher who has beaten his man, for the rest of the play: { beat: that
+// man's id, to: the way to the quarterback from him, by: while he is going
+// by him, how far to one side of where the simulation has him he is drawn
+// ([dx, dy]), yields: how much of the room between him and another man he
+// gives (all of it `clear + fade` yards from the quarterback and beyond,
+// none inside `clear`, eased between so that he comes onto his spot on a
+// curve) }. Or nothing.
+function freed(state, r, replay) {
+  const rec = shedOf(state, r, replay);
+  const q = state.qb;
+  const d = rec ? Math.hypot(q.x - r.x, q.y - r.y) : 0;
+  if (d < 1e-3) return null;
+  const to = [(q.x - r.x) / d, (q.y - r.y) / d];
+  const yields = smooth(clamp((d - BY.clear) / BY.fade, 0, 1));
+  if (!goingBy(state, rec)) return { beat: rec.b, to, by: null, yields };
+  const far = BY.far * sideStep(state, r, rec) * yields * rec.side;
+  return { beat: rec.b, to, by: [-to[1] * far, to[0] * far], yields };
+}
+// The rusher who has just beaten this blocker and is going by him, or null.
+function beatenBy(p, state, replay) {
+  const r = (p.block && p.block.rusherId && state.byId[p.block.rusherId]) || null;
+  const rec = r ? shedOf(state, r, replay) : null;
+  return rec && rec.b === p.id && goingBy(state, rec) ? r : null;
+}
+// And how far to the other side that blocker is drawn: [dx, dy].
+function givesWay(state, r) {
+  const rec = shedOf(state, r);
+  const q = state.qb;
+  const d = rec ? Math.hypot(q.x - r.x, q.y - r.y) : 0;
+  if (d < 1e-3) return null;
+  // (Hard by the quarterback the rusher takes less of a step, or none: the
+  // blocker gives what he doesn't.)
+  const far = -(BY.gives + BY.far * (1 - smooth(clamp((d - BY.clear) / BY.fade, 0, 1)))) * rec.side * sideStep(state, r, rec);
+  return [(-(q.y - r.y) / d) * far, ((q.x - r.x) / d) * far];
+}
+// The man a blocker in pass protection squares up to and reaches for: the
+// man he has, as blockMan has him; or, with nobody locked on him, a rusher
+// who has beaten his man and is within `turns` yards, where he is drawn
+// ({ x, y, free }); or, with none that near, the man who beat him, however
+// far past him he has gone.
+function squaresTo(p, state, replay) {
+  const own = blockMan(p, state);
+  if ((replay && !state.tape) || runPlaying(state) || leading(p, state) || !p.block || (own && own.rush && own.rush.phase !== "free")) return own;
+  let best = null;
+  let near = BY.turns;
+  for (const r of state.rushers || []) {
+    // (One who has beaten his man. A rusher nobody ever had, and one let
+    // go once the ball is thrown, are as they were.)
+    const won = r.down > 0 ? null : freed(state, r, replay);
+    if (!won) continue;
+    const { by } = won;
+    const [x, y] = [r.x + (by ? by[0] : 0), r.y + (by ? by[1] : 0)];
+    const d = Math.hypot(x - p.x, y - p.y);
+    if (d < near || (!best && won.beat === p.id)) [best, near] = [{ x, y, free: true }, Math.min(d, near)];
+  }
+  return best || own;
+}
+
 // Out in front of a screen a blocker works to the ball side of his man,
 // often chest to chest, where the line from him to the man swings about. He
 // squares up along the line from the ball to the man instead. While he is
@@ -2375,7 +2530,7 @@ function protecting(p, state) {
 // screen faces the way he runs once he is running (for a moment after he
 // lets his rusher go he is still drifting back, and doesn't turn his back
 // on the play for it), then the man he picks up.
-function wantFace(p, state, was) {
+function wantFace(p, state, was, replay) {
   const phase = state.phase;
   if (phase === "presnap" || p.side !== "O") return p.facing;
   if (p === state.qb && state.drop && state.drop.run && riding(state)) {
@@ -2427,11 +2582,13 @@ function wantFace(p, state, was) {
     const sp = Math.hypot(p.vx || 0, p.vy || 0);
     return sp > 1 && (p.vy || 0) > -0.3 * sp ? Math.atan2(p.vy, p.vx) : was;
   }
-  const man = blockMan(p, state);
+  const man = squaresTo(p, state, replay);
   if (onTheWay(p, man)) return (p.vy || 0) > -0.3 * Math.hypot(p.vx, p.vy) ? Math.atan2(p.vy, p.vx) : was;
   if (man) {
     const d = Math.hypot(man.x - p.x, man.y - p.y);
-    if (d < 7 && man.y > p.y - 1.5) return Math.atan2(man.y - p.y, man.x - p.x);
+    // (A free rusher by him he turns to wherever he is; the man he has,
+    // not once that man is behind him.)
+    if (man.free || (d < 7 && man.y > p.y - 1.5)) return Math.atan2(man.y - p.y, man.x - p.x);
   }
   return Math.PI / 2;
 }
@@ -2618,7 +2775,10 @@ function target(p, ctx, r, now) {
   // teach tape puts back who was down at each step.)
   // (After the whistle a man knocked down in the play gets up: the
   // simulation has stopped, and would leave him on his knees.)
-  const floored = p.down > 0 && (!ctx.replay || !!state.tape) && !(phase === "dead" && !ctx.replay && (ctx.deadFor || 0) > LETS_GO + (hashId(p.id) % 4) * 0.1);
+  // (Not a blocker whose man has just beaten him and is going by: the
+  // simulation stops him a moment, and he is on his feet. BY.)
+  const beatBy = p.side === "O" ? beatenBy(p, state, ctx.replay) : null;
+  const floored = p.down > 0 && !beatBy && (!ctx.replay || !!state.tape) && !(phase === "dead" && !ctx.replay && (ctx.deadFor || 0) > LETS_GO + (hashId(p.id) % 4) * 0.1);
   if (floored || going) {
     const k = floored ? 1 : smooth(clamp((ctx.deadFor - 0.02) * 2.9, 0, 1));
     const sacked = going && isQb && state.result && state.result.kind === "sack";
@@ -2940,7 +3100,13 @@ function target(p, ctx, r, now) {
       o.headPitch = -0.2;
       o.twist = 0;
       if (n < 0.1) o.feet = [[0.12, -0.24, A], [-0.16, 0.24, A]];
-      const man = blockMan(p, state);
+      const man = drives ? blockMan(p, state) : squaresTo(p, state, ctx.replay);
+      // (beaten: the man going by him, and gives: how far to the other
+      // side he is drawn, for the picture's easing apart.)
+      if (beatBy) [o.beaten, o.gives] = [beatBy.id, givesWay(state, beatBy)];
+      // (pivots: turning to a man who has got by. He turns no faster
+      // than a lineman steps round, and his feet step: captured.js.)
+      o.pivots = !!(man && man.free);
       const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
       if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
         const drive = 0.03 * Math.sin(beat * 7 + (seed % 5));
@@ -2965,6 +3131,10 @@ function target(p, ctx, r, now) {
       // The rush: low and forward, hands on the blocker, then reaching for
       // the quarterback.
       o.kind = "rush";
+      // (freed: he has beaten his man, for the picture's easing apart; and
+      // going by him he turns his near shoulder through the gap. BY.)
+      o.freed = freed(state, p, ctx.replay);
+      if (o.freed && o.freed.by) o.twist = (BY.rips * (o.freed.by[1] * o.freed.to[0] - o.freed.by[0] * o.freed.to[1])) / BY.far;
       o.pelvisZ = Math.min(o.pelvisZ, 0.88);
       o.pitch = Math.max(o.pitch, 0.5);
       o.headPitch = -0.3;
@@ -3059,14 +3229,24 @@ export function createCatchEase() {
 // (the player the camera sits in) stays where he is put, and the other man
 // gives all the room.
 export function separate(list, scale = 1) {
+  // (On the ground: not a blocker the simulation has stopped a moment
+  // while the man who beat him goes by, who is on his feet. BY.)
+  const lies = (it) => it.p.down > 0 && !(it.pose && it.pose.beaten);
+  const freedOf = (it) => (it.pose && it.pose.freed) || null;
+  const yields = (it, to) => (freedOf(it) && to.p.pos !== "QB" && !freedOf(to) ? freedOf(it).yields : 1);
+  for (const it of list) it.parted = null;
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
-      if (a.p.down > 0) continue;
+      if (lies(a)) continue;
       for (let j = i + 1; j < list.length; j++) {
         const b = list[j];
-        if (b.p.down > 0) continue;
-        const min = bodiesApart(a.p, b.p) * scale;
+        if (lies(b)) continue;
+        // (Between a rusher and the man he has beaten it is the blocker who
+        // gives the room; and going by him he brushes by nearer than two
+        // men stand.)
+        const by = freedOf(a) && freedOf(a).beat === b.p.id ? a : freedOf(b) && freedOf(b).beat === a.p.id ? b : null;
+        const min = (by && freedOf(by).by ? BY.brush : bodiesApart(a.p, b.p)) * scale;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const d2 = dx * dx + dy * dy;
@@ -3076,11 +3256,28 @@ export function separate(list, scale = 1) {
         const ux = d > 1e-3 ? dx / d : 1;
         const uy = d > 1e-3 ? dy / d : 0;
         const gap = min - d;
-        const back = a.fixed ? 0 : b.fixed ? gap : gap * 0.5;
+        // (And a rusher who has beaten his man gives less of the room the
+        // nearer he gets to the quarterback, and none inside `clear` yards
+        // of him: the other man gives it, so that he gets there where the
+        // simulation has him. Two such men give each other half, as anyone
+        // does: neither goes before the other, and two of them are not
+        // drawn in one body. The quarterback himself he gives room as
+        // anyone does.)
+        const [wa, wb] = [yields(a, b), yields(b, a)];
+        const both = wa + wb;
+        const given = Math.min(1, both) * gap;
+        const back = a.fixed || by === a ? 0 : b.fixed || by === b ? gap : both === 2 ? gap * 0.5 : both > 1e-6 ? (given * wa) / both : 0;
+        const on = a.fixed || b.fixed || by || both === 2 ? gap - back : both > 1e-6 ? (given * wb) / both : 0;
         a.x -= ux * back;
         a.y -= uy * back;
-        b.x += ux * (gap - back);
-        b.y += uy * (gap - back);
+        b.x += ux * on;
+        b.y += uy * on;
+        // (What two such men give each other is kept on each:
+        // `createApart` lets that much draw him nearer the quarterback.)
+        if (freedOf(a) && freedOf(b)) {
+          a.parted = [(a.parted ? a.parted[0] : 0) - ux * back, (a.parted ? a.parted[1] : 0) - uy * back];
+          b.parted = [(b.parted ? b.parted[0] : 0) + ux * on, (b.parted ? b.parted[1] : 0) + uy * on];
+        }
       }
     }
   }
@@ -3105,14 +3302,33 @@ export function createApart() {
         it.ox = it.x;
         it.oy = it.y;
       }
-      if (apart) separate(list, scale);
-      const most = EASES_APART * Math.max(0, dt);
+      if (apart) {
+        // (A rusher going by the man he has beaten is drawn to one side of
+        // where he is put, before anyone is eased off anyone. BY.)
+        for (const it of list) {
+          const to = it.pose && ((it.pose.freed && it.pose.freed.by) || it.pose.gives);
+          if (to) [it.x, it.y] = [it.x + to[0] * scale, it.y + to[1] * scale];
+        }
+        separate(list, scale);
+      }
       seen.clear();
       for (const it of list) {
         seen.add(it.p.id);
         let o = off.get(it.p.id);
         const wx = it.x - it.ox;
         const wy = it.y - it.oy;
+        // (The two of them move as fast as a man steps to one side.)
+        const steps = (it.pose && it.pose.freed && it.pose.freed.by) || null;
+        const going = !!(steps || (it.pose && it.pose.beaten));
+        // (Closing on the quarterback he goes sideways no faster than
+        // anyone is eased: he arrives along his path.)
+        const near = steps ? clamp(it.pose.freed.yields * 2 - 1, 0, 1) : 1;
+        // (The blocker steps aside as fast, while the simulation has him
+        // stopped or nearly: coming back to where he is, or running after
+        // his man, he is eased as anyone is.)
+        const aside = !steps && going && o && Math.hypot(wx, wy) > Math.hypot(o[0], o[1]) && Math.hypot(it.p.vx || 0, it.p.vy || 0) < BY.stands;
+        const most = (steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside ? BY.rate : EASES_APART) * Math.max(0, dt);
+        const was = o && !cut ? [o[0], o[1]] : null;
         // (A man first drawn on this frame starts where he should be.)
         if (!o || cut) {
           if (!o) off.set(it.p.id, (o = [0, 0]));
@@ -3122,6 +3338,26 @@ export function createApart() {
           const k = far > most ? most / far : 1;
           o[0] += (wx - o[0]) * k;
           o[1] += (wy - o[1]) * k;
+        }
+        // (And a rusher who has beaten his man is not drawn nearer the
+        // quarterback than he is: he is eased no way that is toward the
+        // quarterback. What he was already eased by that way, by other
+        // men or with the quarterback gone by him, goes at a man's speed
+        // and not in one frame. Only what another such man gives him, as
+        // they part, may draw him nearer: the two of them are not drawn in
+        // one body.)
+        if (it.pose && it.pose.freed) {
+          const [ux, uy] = it.pose.freed.to;
+          const toward = o[0] * ux + o[1] * uy;
+          const room = Math.max(was ? was[0] * ux + was[1] * uy - most / 2 : 0, it.parted ? it.parted[0] * ux + it.parted[1] * uy : 0, 0);
+          if (toward > room) [o[0], o[1]] = [o[0] - (toward - room) * ux, o[1] - (toward - room) * uy];
+        }
+        // (Nor more than `most` yards from where he is, nor his blocker
+        // more than all he gives: likewise.)
+        if (going) {
+          const far = Math.hypot(o[0], o[1]);
+          const cap = Math.max((steps ? BY.most : BY.gives + BY.far) * scale, was ? Math.hypot(was[0], was[1]) - most / 2 : 0);
+          if (far > cap) [o[0], o[1]] = [(o[0] * cap) / far, (o[1] * cap) / far];
         }
         it.x = it.ox + o[0];
         it.y = it.oy + o[1];
@@ -3286,7 +3522,7 @@ export function createMotion() {
       [r.act, r.since, r.beat, r.mine, r.low] = on && on.act ? [on.act, on.since || 0, on.beat || 0, on.own || 0, false] : [null, 0, 0, 0, !!(on && on.low)];
       // (walks: walked to a place after a score. captured.js.)
       r.walks = !!(on && on.goes);
-      let want = on ? (on.toward ? Math.atan2(on.toward[1], on.toward[0]) : sp > (on.goes ? 0.3 : 1.5) && !on.keeps ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face), r.face);
+      let want = on ? (on.toward ? Math.atan2(on.toward[1], on.toward[0]) : sp > (on.goes ? 0.3 : 1.5) && !on.keeps ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face, ctx.replay), r.face);
       // A defender on the move: his hips square to the way he goes.
       let looks = null;
       if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
@@ -3327,7 +3563,7 @@ export function createMotion() {
       // yard from his feet it would be whipped round.)
       // (The tackler has hold of him by then, and swings round from his
       // shoulders: his head stays where it is.)
-      const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : TURN) * dt;
+      const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt;
       const faced = r.face;
       r.face = jump || ctx.snap ? want : r.face + clamp(swing * e(want === p.facing && !turning && !on ? 30 : 9), -most, most);
       // How far round from his hips he is looking (to his left).
@@ -3438,6 +3674,10 @@ export function createMotion() {
       c.grip = T.grip;
       c.role = T.role;
       c.engaged = T.engaged;
+      c.freed = T.freed || null;
+      c.beaten = T.beaten || null;
+      c.gives = T.gives || null;
+      c.pivots = !!T.pivots;
       c.face = T.face;
       c.look = T.look;
       c.back = T.back;
