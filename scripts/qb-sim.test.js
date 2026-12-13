@@ -4042,6 +4042,38 @@ test("film room: the man thrown to is named from the key's own catch rate for th
   assert.ok(cards >= 20, `${cards} cards`);
 });
 
+test("Shanahan's Better answer note shows only when the dagger is the answer; thrown as a sound read the card has no such note, and the credit beside it is what it was", async () => {
+  const m = await load();
+  let found = null;
+  for (let day = 13; day <= 31 && !found; day++) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: "shanahan" });
+    const sc = game.scenarios.find((x) => x.concept === "daggerStick" && x.analysis && x.analysis.reads.length >= 2);
+    if (sc) found = { game, sc };
+  }
+  assert.ok(found, "a Dagger-Stick snap in Shanahan's December Dailies");
+  const { game, sc } = found;
+  const an = sc.analysis;
+  const probe = m.engine.createSnap(m.game.snapSetup(game, sc));
+  const dagger = probe.byRole.b1.id;
+  const rd = an.reads.find((r) => r.id === dagger);
+  assert.ok(rd, "the dagger is one of the key's reads");
+  const rest = an.reads.filter((r) => r.id !== dagger);
+  const note = (g) => g.notes.filter((n) => /^Better answer/.test(n));
+  const card = (analysis) => m.grading.gradeSnap(pressRead(m, game, sc, analysis, dagger, rd.idealT));
+  // The dagger as the answer: the note is his.
+  const right = card({ ...an, reads: [{ ...rd, grade: "B" }, ...rest.map((r) => ({ ...r, grade: "C" }))] });
+  assert.deepEqual([right.checks.decision, note(right)], ["right", ["Better answer: you reset past the stick to the dagger behind it."]]);
+  assert.equal(right.release, "Right read.");
+  // The dagger as a sound read: the tape names another man as the answer, and nothing praises a better one.
+  const sound = card({ ...an, reads: [{ ...rest[0], grade: "B", value: Math.max(rest[0].value, 1) }, { ...rd, grade: "A", int: 0 }, ...rest.slice(1)] });
+  assert.equal(sound.checks.decision, "sound");
+  assert.deepEqual(note(sound), [], sound.notes.join(" / "));
+  assert.match(sound.release, /^The answer was /);
+  assert.equal(sound.checks.presnap, right.checks.presnap, "the credit beside the note is untouched");
+  // Clearly worse, there was never a note.
+  assert.deepEqual(note(card({ ...an, reads: [{ ...rest[0], grade: "B" }, { ...rd, grade: "C", int: 0 }, ...rest.slice(1)] })), []);
+});
+
 test("play grades: a snap moment that changes the answer's route grades the throw he made (Reid's All-Go Special: snapped in the jet motion, the seam is a flat)", async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");

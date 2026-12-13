@@ -168,7 +168,8 @@ export function wristBlock(app) {
 // The key's word for each read. A "C" read is clearly worse by the key's
 // value (grading.js), which isn't the same as covered: a checkdown caught
 // every time is worth less, not covered.
-const GRADE_TEXT = { B: "best", A: "fine", T: "trap" };
+// (The card's own words for them: "The answer", "A sound read".)
+const GRADE_TEXT = { B: "answer", A: "sound", T: "trap" };
 const gradeWord = (r) => GRADE_TEXT[r.grade] || (r.int >= 0.3 ? "risky" : "worth less");
 
 export function resultCard(app, entry) {
