@@ -4242,6 +4242,8 @@ test("one test says whether a key has an answer (key-answer.js): a best read, wo
   assert.equal(ka.keyHasAnswer(key({}, read({ comp: 0.375, air: 24 }))), true, "three in eight is enough for a deep ball");
   assert.equal(ka.keyHasAnswer(key({}, read({ comp: 0.25, air: 24 }))), false);
   assert.equal(ka.keyHasAnswer(key({ beaten: true })), false, "another read beats it");
+  assert.equal(ka.keyHasAnswer(key({ beaten: true }), { atTheLine: true }), true, "a key made at the line keeps its answer when another read beats it");
+  assert.equal(ka.keyHasAnswer(key({}, read({ value: 0.2 })), { atTheLine: true }), false, "but not under 0.25");
   // One definition: the oracle's and the draw's are this module's.
   assert.equal(m.oracle.caughtEnough, ka.caughtEnough);
   const src = (f) => require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "sim", f), "utf8");
@@ -4266,7 +4268,8 @@ test("a key made at the line with no answer: the box says so and names the best 
       // (Put in as its own key, the snap is graded as called.)
       const asCalled = m.grading.gradeSnap(playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT })));
       // The same key, failing one of the Daily's tests, put in at the line.
-      for (const [fails, key] of [["beaten", keyLike(an, { beaten: true })], ["no best read", keyLike(an, { bestId: null })], ["not caught enough", (() => { const k = keyLike(an, {}); k.reads[0].comp = 0.125; return k; })()]]) {
+      // (Beaten isn't one of them at the line: a call can't draw again, so a key made under it keeps its answer when another read beats the first.)
+      for (const [fails, key] of [["no best read", keyLike(an, { bestId: null })], ["not caught enough", (() => { const k = keyLike(an, {}); k.reads[0].comp = 0.125; return k; })()]]) {
         const s = playWithKey(m, game, sc, key, () => ({ id: answer.id, t: answer.idealT }));
         if (!s.throwInfo || s.throwInfo.targetId !== answer.id) continue;
         const g = m.grading.gradeSnap(s);
@@ -4286,7 +4289,11 @@ test("a key made at the line with no answer: the box says so and names the best 
         if (g.everyThrow) assert.ok(g.everyThrow[0].grade === "L" && !g.everyThrow.some((r) => r.grade === "B" || r.grade === "A"), `${what}: no row is tagged the answer or sound`);
       }
       // A minus stays a minus, and no other read is a plus.
-      const none = keyLike(an, { beaten: true });
+      const none = (() => {
+        const k = keyLike(an, {});
+        k.reads[0].comp = 0.125;
+        return k;
+      })();
       const late = m.grading.gradeSnap(playWithKey(m, game, sc, none, () => ({ id: answer.id, t: answer.idealT + 1.3 })));
       const lateCalled = m.grading.gradeSnap(playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT + 1.3 })));
       if (lateCalled.play !== null && lateCalled.play < 0 && late.play !== null) assert.equal(late.play, lateCalled.play, `${where}: thrown 1.3 s late`);
