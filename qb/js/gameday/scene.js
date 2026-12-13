@@ -193,6 +193,8 @@ function patchVision(material, U, detail = null) {
           vec2 i = floor( p );
           vec2 w = p - i;
           w = w * w * ( 3.0 - 2.0 * w );
+          // SCRATCH mode 5: the same, read at a level worked out from the pixel's size instead of from gradients.
+          if ( uTx.x > 4.5 ) return textureLod( uGrain, ( i + w + 0.5 ) / 256.0, max( 0.0, log2( sqrt( length( gx ) * length( gy ) ) * 256.0 * s ) ) ).r;
           return textureGrad( uGrain, ( i + w + 0.5 ) / 256.0, mix( gx.xy, gx.yx, odd ) * s, mix( gy.xy, gy.yx, odd ) * s ).r;
         }`
             : ""
