@@ -53,5 +53,14 @@ export function startAtOnce(game, verdicts) {
   return true;
 }
 
-// The ball isn't snapped before the snap's key is there.
-export const keyIsHere = (app) => !!(app.scenario && app.scenario.analysis);
+// The ball isn't snapped before the key for the play as he runs it is there:
+// the snap's own (a first snap started at once is keyed while the call comes
+// in), and the one the flow makes under a call of his at the line (a kill, an
+// audible, a hard count or a dummy call that changed the snap: the flow's
+// keyPending, while which the football holds).
+export const keyIsHere = (app, flow = null) => !!(app.scenario && app.scenario.analysis) && !(flow && flow.keyPending());
+
+// A snap pressed while the key under his call is being made is kept by the
+// flow and fired when it lands. Before the snap's own key is in there is
+// nothing to keep it for, and the press does nothing.
+export const snapIsKept = (flow) => !!(flow && flow.keyPending());

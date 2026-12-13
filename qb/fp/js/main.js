@@ -35,7 +35,7 @@ import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMov
 import { createMeter, createGovernor } from "./perf.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS } from "./options.js";
-import { loadVerdicts, startAtOnce, keyIsHere } from "./first-key.js";
+import { loadVerdicts, startAtOnce, keyIsHere, snapIsKept } from "./first-key.js";
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -358,7 +358,7 @@ function primary() {
   // After a give the flow plays the back's run; the result waits for it.
   if (app.runFilm) return flow.skipFilm();
   // (Not before the snap's key is there: the button says so for the moment it takes.)
-  if (s.phase === "presnap") return keyIsHere(app) ? flow.doSnap() : undefined;
+  if (s.phase === "presnap") return keyIsHere(app, flow) || snapIsKept(flow) ? flow.doSnap() : undefined;
   if (s.phase === "live") {
     if (s.drop.option && !s.qbPulled) return act({ type: "keep" });
     return throwToEyes();
@@ -540,9 +540,11 @@ function refreshActions() {
     // Pressed while a called shift or motion runs, the huts wait for it: the snap is armed, as in the main game.
     const armed = snapArmed(s);
     // A first snap started at once is keyed while the call comes in. Skipped to the line faster than that, the snap waits for the key.
-    const reading = !keyIsHere(app);
-    const snapLabel = reading ? "Reading the defense…" : armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
-    out.push(btn(snapLabel, ["Space"], () => primary(), armed ? "primary on" : "primary", armed || reading));
+    // After a call of his that changes the play the key is made again, the football holds, and a snap pressed meanwhile is kept for it.
+    const reading = !keyIsHere(app, flow);
+    const kept = snapIsKept(flow);
+    const snapLabel = reading ? (kept && app.keying && app.keying.huts ? "Reading the defense… snap held" : "Reading the defense…") : armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
+    out.push(btn(snapLabel, ["Space"], () => primary(), armed ? "primary on" : "primary", armed || (reading && !kept)));
     out.push(btn("Mike", ["M"], () => pointMike()));
     out.push(btn(s.slide < 0 ? "Slide: Lion ◀" : "Slide: Ram ▶", [s.slide < 0 ? "E" : "Q"], () => setSlide(-s.slide)));
     // At the line he says only the kill word and the code words.
@@ -591,14 +593,14 @@ function refreshStrip() {
       k(["Mouse"], "look");
       k(["Right-click"], "a linebacker: he's the Mike");
       k(["Scroll"], "flip the slide");
-      if (!snapArmed(s) && keyIsHere(app)) k(["Click"], s.snapCount === 2 && !s.huts && !s.queuedHuts ? "hut" : "snap");
+      if (!snapArmed(s) && keyIsHere(app, flow)) k(["Click"], s.snapCount === 2 && !s.huts && !s.queuedHuts ? "hut" : "snap");
     } else {
       k(["←", "→"], "look");
       k(["M"], "point the Mike");
       k(["Q", "E"], "slide Lion or Ram");
       k(["K"], "kill");
       k(["A"], "audible");
-      if (!snapArmed(s) && keyIsHere(app)) k(["Space"], s.snapCount === 2 && !s.huts && !s.queuedHuts ? "hut" : "snap");
+      if (!snapArmed(s) && keyIsHere(app, flow)) k(["Space"], s.snapCount === 2 && !s.huts && !s.queuedHuts ? "hut" : "snap");
     }
   } else if (s.phase === "live") {
     const can = pocketMoves(s);
@@ -1133,7 +1135,7 @@ function autopilot(dt) {
   if (s.phase === "presnap") {
     if (app.huddle) {
       if ((app.flow.stage === "call" && app.flow.t > 1.2) || app.flow.stage === "relay") flow.skipAhead();
-    } else if (s.playClock < 18.5 && bench.wait <= 0 && keyIsHere(app)) {
+    } else if (s.playClock < 18.5 && bench.wait <= 0 && keyIsHere(app, flow)) {
       flow.doSnap();
       bench.wait = 0.4;
     }
@@ -1311,8 +1313,8 @@ function frame(now, paint = true) {
       refreshAll();
     }
     // The snap button reads "Reading the defense…" until the key is there.
-    if (keyIsHere(app) !== shownKey) {
-      shownKey = keyIsHere(app);
+    if (keyIsHere(app, flow) !== shownKey) {
+      shownKey = keyIsHere(app, flow);
       if (s.phase === "presnap") refreshAll();
     }
     if (s.phase !== shownPhase) {
