@@ -23,6 +23,7 @@ import { createAudio } from "../../js/ui/audio.js";
 import { createGameEvents } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../../js/app/snap-flow.js";
+import { shippedFirstSnap, hasShippedDay } from "../../js/app/first-snaps.js";
 import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
@@ -214,6 +215,9 @@ const flow = createSnapFlow({
   tendencies: createTendencies(null),
   dateKey,
   clock,
+  // The Daily's first snap as shipped for the date: the game starts on it
+  // (the same snap the worker draws) and keys it under its own options.
+  shippedFirst: (day, book) => shippedFirstSnap(day, book),
   ui: {
     refresh: () => refreshAll(),
     closeMenu: () => closeMenu(),
@@ -1391,6 +1395,7 @@ else {
   // If the browser takes the 3D context away there is nothing to draw with.
   picture.onLost(() => showUnsupported());
   flow.buildDaily(dateKey);
+  flow.warmBooks(dateKey, (day) => hasShippedDay(day));
   if (bench || params.has("autostart")) newGame();
   else {
     showPreview();
