@@ -4591,6 +4591,36 @@ test("\"on time\" on the card is the book's window: in McCarthy's, 0.2 s past th
   assert.ok(mc >= 2 && other >= 2, `${mc} in McCarthy's book, ${other} in Reid's`);
 });
 
+test("the key's answer a hair late and short of the sticks on third down isn't told to throw it past them: the card still calls it the right read there", async () => {
+  const m = await load();
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-13", playbook: "mcvay" });
+  const SHORT = /^Short of the sticks on 3rd down/;
+  let n = 0;
+  for (const sc of game.scenarios) {
+    const an = sc.analysis;
+    if (!an || an.reads.length < 2 || an.inMotion) continue;
+    const answer = an.reads[0];
+    // The same snap as a third and long, the ball caught for two (the note reads the down, the distance and the gain).
+    const caught = (id, t) => {
+      const s = playWithKey(m, game, sc, an, () => ({ id, t }));
+      if (!s.throwInfo || s.throwInfo.targetId !== id) return null;
+      s.down = 3;
+      s.togo = 15;
+      s.result = { kind: "complete", yards: 2, t: s.result.t, timeToThrow: s.result.timeToThrow };
+      return m.grading.gradeSnap(s);
+    };
+    const [on, hair, late] = [caught(answer.id, answer.idealT), caught(answer.id, answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.1), caught(answer.id, answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.5)];
+    if (!on || !hair || !late || hair.release !== "Right read, a hair late." || /^Right read/.test(late.release)) continue;
+    n++;
+    assert.ok(!on.notes.some((x) => SHORT.test(x)), `${sc.concept}: on time`);
+    assert.ok(!hair.notes.some((x) => SHORT.test(x)), `${sc.concept}: a hair late: ${hair.notes.join(" / ")}`);
+    assert.ok(late.notes.some((x) => SHORT.test(x)), `${sc.concept}: late, the note stands: ${late.notes.join(" / ")}`);
+    const other = caught(an.reads[1].id, an.reads[1].idealT);
+    if (other) assert.ok(other.notes.some((x) => SHORT.test(x)), `${sc.concept}: another read`);
+  }
+  assert.ok(n >= 2, `${n} snaps`);
+});
+
 test("Shanahan's Better answer is a note and nothing else: it shows only when the dagger is the answer, and no credit sits beside it, with the answer key or without", async () => {
   const m = await load();
   let found = null;
