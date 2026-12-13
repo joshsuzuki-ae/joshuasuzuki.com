@@ -100,17 +100,20 @@ const cardSaysLeft = (s, w) => keyed(s, w) && /\. He left the /.test(keyLine(s) 
 
 // After the whistle: { kind, card, tape } when the safety played his eyes
 // and the throw went deep, else null. `mouse`: the player moved the eyes
-// himself; on the keyboard the engine works them.
-export function eyesLine(w, s, mouse) {
+// himself; on the keyboard the engine works them. `grade`: the card's grade
+// of the snap (grading.js), read for the praise only.
+export function eyesLine(w, s, mouse, grade = null) {
   if (!w || !w.plays || !w.target || w.sep === null) return null;
   const to = s.byId[w.target];
   if (!to || !DEEP_ROUTES.has(to.routeKey)) return null;
   const jumped = commitOf(w, s);
   if (jumped && jumped.id !== w.target && s.byId[jumped.id] && w.sep >= EYES.behind) {
     const on = route(s.byId[jumped.id]);
-    // The praise is for the key's answer, caught: the card marks any other
-    // throw down, and this line doesn't praise what the card marks down.
-    const caught = s.result && s.result.kind === "complete" && !!s.analysis && s.analysis.bestId === w.target;
+    // The praise is for the key's answer, caught and on its beat: the card
+    // marks any other throw down (another man, or the answer a hitch late
+    // and gone), and this line doesn't praise what the card marks down.
+    const marked = !!grade && !(grade.play > 0 && grade.checks && grade.checks.timing === "on");
+    const caught = !marked && s.result && s.result.kind === "complete" && !!s.analysis && s.analysis.bestId === w.target;
     return {
       kind: "off",
       card: `${mouse ? "You looked the safety off" : "Your eyes took the safety off"} ${route(to)}: ${mouse ? "your eyes" : "they"} had been on ${on} a beat at ${jumped.t.toFixed(2)} s, and he was ${yards(w.sep)} from ${route(to)} when the ball got there.${mouse && caught ? " That is the way to throw it." : ""}`,
