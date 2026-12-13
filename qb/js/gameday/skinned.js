@@ -369,8 +369,10 @@ export function createSkinned(opts) {
     const u = it.uni;
     part.mesh.geometry.setAttribute("position", position);
     const skin = u.skin || SKIN[it.build.skin];
-    // (The last two are his eyes and the tape on his wrists.)
-    const pal = [u.pants, u.socks, u.jersey, skin, u.shoe || "#16181c", u.glove || skin, "#1c120c", "#e6e3da"].map((c) => {
+    // (After his gloves: his eyes, the tape on his wrists, then his belt
+    // and the cuffs of his sleeves, in his uniform's trim.)
+    const trim = u.trim || u.jersey;
+    const pal = [u.pants, u.socks, u.jersey, skin, u.shoe || "#16181c", u.glove || skin, "#1c120c", "#e6e3da", trim, trim].map((c) => {
       tmpC.set(c);
       return [tmpC.r, tmpC.g, tmpC.b];
     });
@@ -448,7 +450,7 @@ export function createSkinned(opts) {
       const J = it.J || solve(it.pose, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
       const pl = player(n);
-      const key = `${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${b.w}:${b.d}:${b.limb}:${opts.numbers.version}`;
+      const key = `${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${b.w}:${b.d}:${b.limb}:${opts.numbers.version}`;
       if (key !== pl.key) {
         pl.key = key;
         paint(pl, it);

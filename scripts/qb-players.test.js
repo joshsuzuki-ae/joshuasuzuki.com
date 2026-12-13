@@ -206,6 +206,100 @@ test("under the lights the players' bodies take no cast shadows; by day and at d
   for (const search of ["", "?kick=night", "?bodyshadows=off", "?bodyshadows", "?players=drawn"]) assert.equal(m.scene.bodyShadowsAsked(search), false, `"${search}" brings the bodies' shadows back`);
 });
 
+test("a player's belt and the cuffs of his sleeves are cut into him between the jersey and what is under it, the cloth under the jersey's edges is shaded, and both are painted in his uniform's trim", async () => {
+  const m = await load();
+  const THREE = m.three;
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const H = model.head;
+  const Z = Object.fromEntries(H.zones.map((z, i) => [z, i]));
+  assert.ok(Z.belt !== undefined && Z.cuff !== undefined, `the model's parts are ${H.zones}`);
+  for (const [name, b] of [["the body", model], ["the far copy", model.far]]) {
+    // A line between two parts is corners in one place wearing one each.
+    const at = new Map();
+    for (let v = 0; v < b.verts; v++) {
+      const key = `${b.pos[v * 3]},${b.pos[v * 3 + 1]},${b.pos[v * 3 + 2]}`;
+      if (!at.has(key)) at.set(key, []);
+      at.get(key).push(v);
+    }
+    const lines = [...at.values()].filter((vs) => new Set(vs.map((v) => b.zone[v])).size > 1);
+    const where = (x, y) => lines.filter((vs) => vs.some((v) => b.zone[v] === x) && vs.some((v) => b.zone[v] === y));
+    // The belt: under the jersey's hem all the way round him, the pants
+    // under it, and the jersey and the pants never meet. About an inch wide.
+    const belt = [];
+    for (let v = 0; v < b.verts; v++) if (b.zone[v] === Z.belt) belt.push(v);
+    assert.ok(belt.length > 60, `${name}: ${belt.length} corners of belt`);
+    const top = where(Z.jersey, Z.belt);
+    const foot = where(Z.belt, Z.pants);
+    assert.ok(top.length >= 16 && foot.length >= 16, `${name}: the belt meets the jersey at ${top.length} points and the pants at ${foot.length}`);
+    assert.equal(where(Z.jersey, Z.pants).length, 0, `${name}: the jersey meets the pants with no belt between`);
+    const mid = [0, 1].map((c) => belt.reduce((sum, v) => sum + b.pos[v * 3 + c], 0) / belt.length);
+    const round = new Set(belt.map((v) => Math.floor(((Math.atan2(b.pos[v * 3 + 1] - mid[1], b.pos[v * 3] - mid[0]) + Math.PI) / (2 * Math.PI)) * 8) % 8));
+    assert.equal(round.size, 8, `${name}: the belt goes round ${round.size} eighths of him`);
+    const zs = belt.map((v) => b.pos[v * 3 + 2]);
+    const wide = Math.max(...zs) - Math.min(...zs);
+    assert.ok(wide > 0.024 && wide < 0.04, `${name}: the belt is ${wide.toFixed(3)} yd wide`);
+    // The cuffs: on both sleeves, between the jersey and the arm. The
+    // jersey meets skin only at his collar.
+    for (const [side, sign] of [["left", 1], ["right", -1]]) {
+      const on = (vs) => b.pos[vs[0] * 3 + 1] * sign > 0.2;
+      const ends = [where(Z.jersey, Z.cuff).filter(on).length, where(Z.cuff, Z.skin).filter(on).length];
+      assert.ok(ends[0] >= 5 && ends[1] >= 5, `${name}: his ${side} cuff meets the sleeve at ${ends[0]} points and the arm at ${ends[1]}`);
+    }
+    for (const vs of where(Z.jersey, Z.skin)) assert.ok(Math.abs(b.pos[vs[0] * 3 + 1]) < 0.2, `${name}: the jersey meets skin ${Math.abs(b.pos[vs[0] * 3 + 1]).toFixed(2)} yd out from his middle, with no cuff between`);
+    // No triangle is smeared across a line.
+    for (let t = 0; t < b.index.length; t += 3) {
+      const z = [b.zone[b.index[t]], b.zone[b.index[t + 1]], b.zone[b.index[t + 2]]];
+      for (const [x, y] of [[Z.jersey, Z.belt], [Z.belt, Z.pants], [Z.jersey, Z.cuff], [Z.cuff, Z.skin]]) assert.ok(!(z.includes(x) && z.includes(y)), `${name}: triangle ${t / 3} spans parts ${z}`);
+    }
+    // Under the jersey's edges less light reaches: the belt's top is darker
+    // than its foot, and the arm at the sleeve's end than at the tape.
+    const lit = (vs, part) => {
+      const mine = vs.flat().filter((v) => b.zone[v] === part);
+      return mine.reduce((sum, v) => sum + b.shade[v], 0) / mine.length / 255;
+    };
+    assert.ok(lit(top, Z.belt) < 0.72 && lit(foot, Z.belt) > 0.85, `${name}: the belt is lit ${lit(top, Z.belt).toFixed(2)} under the hem and ${lit(foot, Z.belt).toFixed(2)} at its foot`);
+    assert.ok(lit(where(Z.cuff, Z.skin), Z.skin) < 0.72 && lit(where(Z.skin, Z.tape), Z.skin) > 0.85, `${name}: the arm is lit ${lit(where(Z.cuff, Z.skin), Z.skin).toFixed(2)} under the sleeve and ${lit(where(Z.skin, Z.tape), Z.skin).toFixed(2)} at the tape`);
+    // None of it black.
+    for (let v = 0; v < b.verts; v++) assert.ok(b.shade[v] >= 255 * 0.5 - 1, `${name}: corner ${v} is lit ${(b.shade[v] / 255).toFixed(2)}`);
+  }
+  // The far copy is drawn for every player, so the trim's cuts are paid
+  // for out of its detail: it has no more triangles than it had without.
+  assert.ok(model.far.tris <= 3310, `the far copy is ${model.far.tris} triangles (it was 3,300 before the trim)`);
+
+  // Painted: the belt and the cuffs in the trim his uniform carries (the
+  // jersey's own color where it carries none), and painted again when only
+  // the trim changes.
+  const mat = () => new THREE.MeshBasicMaterial();
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const state = m.engine.createSnap(snapSetup(m));
+  const qb = state.qb;
+  const pose = m.motion.createMotion().pose(qb, { state, snap: true }, 0);
+  const far = model.far;
+  const painted = (uni) => {
+    skinned.update([{ p: qb, pose, uni, near: false }], 1);
+    const mesh = skinned.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === far.tris * 3);
+    return mesh.geometry.attributes.color.array;
+  };
+  const dressed = { jersey: "#f3f2ee", pants: "#ffffff", socks: "#002c5f", helmet: "#f4f4f2", mask: "#002c5f", stripe: "#002c5f" };
+  const shown = (uni, part, color) => {
+    const arr = painted(uni);
+    const c = new THREE.Color(color);
+    for (let v = 0; v < far.verts; v++) {
+      if (far.zone[v] !== part) continue;
+      const k = far.shade[v] / 255;
+      for (const [i, want] of [c.r, c.g, c.b].entries()) assert.ok(Math.abs(arr[v * 3 + i] - want * k) < 1e-4, `${H.zones[part]} corner ${v} is painted ${[arr[v * 3], arr[v * 3 + 1], arr[v * 3 + 2]].map((x) => x.toFixed(2))} and not ${color}`);
+    }
+  };
+  for (const part of [Z.belt, Z.cuff]) {
+    shown({ ...dressed, trim: "#002c5f" }, part, "#002c5f");
+    shown({ ...dressed, trim: "#a2aaad" }, part, "#a2aaad");
+    shown(dressed, part, dressed.jersey);
+  }
+  // Every team's uniform carries a trim, at home and away.
+  const teams = await js("render/teams.js");
+  for (const key of teams.TEAM_KEYS) for (const home of [true, false]) assert.match(teams.uniform(teams.TEAMS[key], home).trim, /^#[0-9a-f]{6}$/i, `${key} ${home ? "at home" : "away"}`);
+});
+
 test("the far copy: a quarter of the triangles, the same man, the same uniform and the same bones", async () => {
   const m = await load();
   const model = m.skinned.parseModel(bytes("player.bin"));

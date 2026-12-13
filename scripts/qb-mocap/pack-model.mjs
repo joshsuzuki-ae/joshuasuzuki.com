@@ -6,10 +6,11 @@
 // The character is Quaternius's CC0 "Universal Base Characters" superhero
 // male (see fetch-sources.sh). The packer puts him in the game's space and
 // size (x forward, y to his left, z up, yards, legs as long as the rig's),
-// marks each vertex with the part of the uniform it wears, pushes the jersey
-// out over the shoulders and chest where pads would be, and makes the far
-// copy: the same man in about a fifth of the triangles. The result is our
-// own format, not a model file other tools open.
+// marks each vertex with the part of the uniform it wears (his belt and the
+// cuffs of his sleeves among them), pushes the jersey out over the shoulders
+// and chest where pads would be, and makes the far copy: the same man in
+// about a fifth of the triangles. The result is our own format, not a model
+// file other tools open.
 import fs from "node:fs";
 import path from "node:path";
 import { simplify } from "./simplify.mjs";
@@ -122,7 +123,15 @@ const bones = joints.map((j, k) => {
 });
 
 // Uniform zones.
-const ZONE = { pants: 0, sock: 1, jersey: 2, skin: 3, shoe: 4, glove: 5, eye: 6, tape: 7 };
+const ZONE = { pants: 0, sock: 1, jersey: 2, skin: 3, shoe: 4, glove: 5, eye: 6, tape: 7, belt: 8, cuff: 9 };
+// The trim, in yards and in shares of the upper arm: how wide his belt is
+// under the jersey's hem, and how much of the sleeve's end its cuff is.
+const BELT_WIDE = 0.032;
+const CUFF_FROM = 0.42;
+// How much of the light reaches the cloth or skin right under an edge of
+// the jersey (its hem at the waist, the ends of its sleeves): the edge
+// stands off what is under it and shades it.
+const UNDER_AN_EDGE = 0.62;
 // How far down the forearm the tape on his wrist starts.
 const TAPE_FROM = 0.74;
 const boneAt = (name) => bones[J(name)].p;
@@ -220,7 +229,11 @@ for (const [meshName, eyes] of [["Sphere.005_Retopology.004", false], ["Face.001
 // whole when it is thinned. Detail goes first from the fingers and from the
 // head, which the helmet covers, and last from the joints, which need their
 // rings of corners to bend well.
-const FAR_TRIANGLES = 2700;
+// (The hems cut into it afterwards bring it to about 3,300. It was 2,700
+// before the belt and the cuffs, which cut 310 more: the far copy is drawn
+// for every player, so they are paid for here and it draws no more than it
+// did.)
+const FAR_TRIANGLES = 2450;
 function thin(goal) {
   const at = new Map();
   const first = [];
@@ -303,8 +316,10 @@ function dress(body) {
   // ends of the sleeves, the tops of the socks), the triangles that straddle
   // the line are cut along it and each side gets its own corners there, so
   // the line is straight and sharp instead of a saw's edge that fades.
+  // (It hands back the new corners on the lower side of the line.)
   function hem(applies, field, above, below) {
     const made = new Map();
+    const under = [];
     const f = [];
     for (let v = 0; v < zone.length; v++) f[v] = applies(v) ? field([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], v) : null;
     for (let v = 0; v < f.length; v++) if (f[v] !== null) zone[v] = f[v] >= 0 ? above : below;
@@ -335,6 +350,7 @@ function dress(body) {
         sw.push(...bytes);
         f.push(null);
       }
+      under.push(m.down);
       made.set(key, m);
       return m;
     };
@@ -356,11 +372,18 @@ function dress(body) {
       idx[t + 2] = ac[mine];
       idx.push(ab[theirs], b, c, ab[theirs], c, ac[theirs]);
     }
+    return under;
   }
-  hem((v) => (zone[v] === ZONE.jersey || zone[v] === ZONE.pants) && /^(spine|pelvis|root|thigh)/.test(lead[v]), (p) => p[2] - belt, ZONE.jersey, ZONE.pants);
+  // The corners right under an edge of the jersey.
+  const shaded = [];
+  shaded.push(...hem((v) => (zone[v] === ZONE.jersey || zone[v] === ZONE.pants) && /^(spine|pelvis|root|thigh)/.test(lead[v]), (p) => p[2] - belt, ZONE.jersey, ZONE.pants));
+  // His belt: the top of the pants, under the jersey's hem.
+  hem((v) => zone[v] === ZONE.pants && /^(spine|pelvis|root|thigh)/.test(lead[v]), (p) => p[2] - (belt - BELT_WIDE), ZONE.belt, ZONE.pants);
   hem((v) => (zone[v] === ZONE.jersey || zone[v] === ZONE.skin) && /^(neck|clavicle|spine_03)/.test(lead[v]) && pos[v * 3 + 2] > neckAt[2] - 0.12, collar, ZONE.jersey, ZONE.skin);
   for (const side of ["l", "r"]) {
-    hem((v) => lead[v] === `upperarm_${side}`, (p) => 0.5 - along(p, boneAt(`upperarm_${side}`), boneAt(`lowerarm_${side}`)), ZONE.jersey, ZONE.skin);
+    shaded.push(...hem((v) => lead[v] === `upperarm_${side}`, (p) => 0.5 - along(p, boneAt(`upperarm_${side}`), boneAt(`lowerarm_${side}`)), ZONE.jersey, ZONE.skin));
+    // The sleeve's cuff: the last of it before the arm.
+    hem((v) => lead[v] === `upperarm_${side}` && zone[v] === ZONE.jersey, (p) => CUFF_FROM - along(p, boneAt(`upperarm_${side}`), boneAt(`lowerarm_${side}`)), ZONE.jersey, ZONE.cuff);
     hem((v) => lead[v] === `calf_${side}`, (p) => 0.16 - along(p, boneAt(`calf_${side}`), boneAt(`foot_${side}`)), ZONE.pants, ZONE.sock);
     hem((v) => lead[v] === `lowerarm_${side}`, (p) => TAPE_FROM - along(p, boneAt(`lowerarm_${side}`), boneAt(`hand_${side}`)), ZONE.skin, ZONE.tape);
     // And the tape ends in a line at the wrist, where the hand begins.
@@ -407,6 +430,7 @@ function dress(body) {
   });
   for (let pass = 0; pass < 2; pass++) dark = dark.map((d, g) => (near[g].size ? d * 0.5 + ([...near[g]].reduce((sum, o) => sum + dark[o], 0) / near[g].size) * 0.5 : d));
   const shade = group.map((g) => Math.round(255 * (1 - dark[g])));
+  for (const v of shaded) shade[v] = Math.max(128, Math.round(shade[v] * UNDER_AN_EDGE));
   return { pos, nor, zone, shade, sj, sw, idx };
 }
 

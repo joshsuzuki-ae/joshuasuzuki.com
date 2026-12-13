@@ -19,9 +19,10 @@ credits Quaternius anyway.
 
 What `pack-model.mjs` changes: the character is resized to the game's rig,
 each corner is marked with the part of the uniform it wears, the jersey is
-pushed out where pads would be, straight hems are cut, number plates are laid
-on the chest and back, and a second copy with about a fifth of the triangles
-is made for players far from the camera and for shadows. The file is our own
+pushed out where pads would be, straight hems are cut (a belt and the cuffs
+of the sleeves among them), number plates are laid on the chest and back, and
+a second copy with about a fifth of the triangles is made for players far
+from the camera and for shadows. The file is our own
 packed format, not a model file other tools open.
 
 ## `mocap.bin`: the motion
