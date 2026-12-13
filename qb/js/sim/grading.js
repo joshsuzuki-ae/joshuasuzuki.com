@@ -332,7 +332,8 @@ export function gradeSnap(state) {
   const said = `${READ_RESULT[r.why] || "Incomplete"}.`;
   const onTimeNote = !onTime ? null : checks.verdict === "step" ? said : `${none ? "The best of what was left" : "Right read"}, on time. ${said} Graded as the read.`;
   if (onTimeNote) notes.unshift(onTimeNote);
-  if (onTime && checks.verdict !== "step") gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };
+  // (Not on a key with no answer: the pages' lower third tags this "Right read", and nothing there is one.)
+  if (onTime && checks.verdict !== "step" && !none) gradedAsRead = { result: { kind: r.kind, why: r.why || null, yards: r.yards } };
   const g = done(null, { kind: "throw", onTime, optionRead, offSchedule });
   // The film room calls the man open at the release, and a defender stopped
   // the ball: the note says who, and that he got there while it was in the

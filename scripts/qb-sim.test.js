@@ -4323,6 +4323,7 @@ test("a key made at the line with no answer: the box says so and names the best 
   const m = await load();
   let plus = 0;
   let checked = 0;
+  let tagged = 0;
   for (const [book, day] of [["mcvay", 13], ["johnson", 13]]) {
     const game = dailyOf(m, book, `2026-12-${day}`);
     for (const sc of game.scenarios) {
@@ -4352,6 +4353,12 @@ test("a key made at the line with no answer: the box says so and names the best 
         assert.ok(!g.notes.some((n) => /^Right read/.test(n)), `${what}: ${g.notes.join(" / ")}`);
         assert.notEqual(g.checks.decision, "right", what);
         if (g.everyThrow) assert.ok(g.everyThrow[0].grade === "L" && !g.everyThrow.some((r) => r.grade === "B" || r.grade === "A"), `${what}: no row is tagged the answer or sound`);
+        // Not caught, the note still says how it was graded, but the pages' lower third doesn't tag it "Right read" (they read gradedAsRead).
+        for (const why of ["dropped", "broken up"]) {
+          const miss = m.grading.gradeSnap({ ...s, result: { kind: "incomplete", why, by: null, yards: 0, t: s.result.t, timeToThrow: s.result.timeToThrow } });
+          if (/^The best of what was left, on time\./.test(miss.notes[0])) tagged++;
+          assert.deepEqual([miss.play, miss.gradedAsRead], [0, null], `${what}, ${why}: ${miss.notes[0]}`);
+        }
       }
       // A minus stays a minus, and no other read is a plus.
       const none = (() => {
@@ -4375,6 +4382,9 @@ test("a key made at the line with no answer: the box says so and names the best 
     }
   }
   assert.ok(checked >= 9 && plus >= 3, `${checked} cards, ${plus} whose answer as called is a plus`);
+  assert.ok(tagged >= 9, `${tagged} of them not caught on time, which the lower third tagged "Right read"`);
+  // The lower third reads gradedAsRead in the page (and nothing else of the card does).
+  assert.ok(require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "main.js"), "utf8").includes('g.gradedAsRead && r.kind !== "complete" ? h("span", { class: "lt-tag soft", text: "Right read" })'));
   // The page's box.
   const panels = require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "ui", "panels.js"), "utf8");
   assert.ok(panels.includes("No good answer") && panels.includes("The best of what was left: ") && panels.includes("The answer key found no throw to study."));
