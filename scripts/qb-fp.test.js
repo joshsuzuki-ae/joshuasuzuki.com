@@ -619,6 +619,11 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.match(kept.line.card, /^You stared the post down, so the safety never left it: he was \d+ yards? from it when the ball got there\. Your max protect kept Y in to block, so the dig was not there to hold him with: throw away from him\.$/);
   assert.ok(!/pass pro|Put your eyes on/i.test(kept.line.card), "no eyes sent to a man who is blocking");
   assert.match(play(() => "f1").line.card, /Put your eyes on the dig through the fake, for a beat, then come back to the post\.$/, "without the call, the dig is where his eyes go first");
+  // (In the page his max protect is a play call, so the snap is graded by a key made under it: the line reads that key, says the same where it has an answer, and nothing where it has none.)
+  assert.deepEqual(kept.s.callsMade.map(({ type, on }) => [type, on]), [["maxProtect", true]]);
+  const underMax = (analysis) => eyes.eyesLine(kept.w, { ...kept.s, keyUnderCalls: true, keyCalls: kept.s.callsMade, analysis }, true);
+  assert.equal(underMax({ bestId: kept.s.byRole.f1.id, reads: [{ id: kept.s.byRole.f1.id, value: 1.2, comp: 0.75, air: 30, idealT: 1 }] }).card, kept.line.card);
+  assert.equal(underMax({ bestId: null, reads: [] }), null);
   // After a call of his at the line: a key made under it is read like any other, and where that key has no answer (the card's "no good answer after the call") the line says nothing.
   assert.ok(eyes.eyesLine(answered.w, { ...answered.s, keyUnderCalls: true }, true, onBeat), "a key under his calls with an answer");
   assert.equal(eyes.eyesLine(answered.w, { ...answered.s, keyUnderCalls: true, analysis: { reads: [], bestId: null } }, true, onBeat), null, "a key under his calls with none: silent");
@@ -802,6 +807,54 @@ test("started at once or after its key, the first snap is the same game", async 
     }
   }
   assert.ok(atOnce >= 12, `most first snaps start at once (${atOnce} of 15)`);
+});
+
+test("his max protect is a play call: over a key that didn't ask for it the snap is held for the key under it, and what reads the key at the line reads that one", async () => {
+  const [{ flowFor }, fk, { answerReads, keyFits }] = await Promise.all([import(pathToFileURL(path.join(ROOT, "scripts", "qb-sim", "flow-player.mjs")).href), fp("first-key.js"), sim("engine.js")]);
+  const frame = (h) => (h.clock.advance(1000 / 60), h.flow.tick(1 / 60, h.clock.now()), h.flow.pumpEvents());
+  const idle = () => new Promise((r) => setTimeout(r, 0));
+  // Reid, Dec 14, first snap, at the line with its own key in: a call whose answer is the tight end, and whose key doesn't ask for max protect.
+  async function atTheLine() {
+    const h = await flowFor({ daily: await shippedFirstOf("2026-12-14", "reid"), dateKey: "2026-12-14", book: "reid", gameOptions: { snapOptions: { ...OPTIONS, playerEyes: false } } });
+    for (let i = 0; i < 5000 && !(h.app.state && h.app.scenario.analysis); i++) await idle();
+    for (let i = 0; i < 2400 && !(h.app.flow && h.app.flow.stage === "line"); i++) {
+      if (h.app.huddle) h.flow.skipAhead();
+      frame(h);
+    }
+    assert.equal(h.app.flow.stage, "line");
+    return h;
+  }
+  const h = await atTheLine();
+  const { app, flow } = h;
+  const s = app.state;
+  const own = s.analysis;
+  const answer = s.byId[own.bestId];
+  assert.ok(!(own.calls && own.calls.protection === "max") && answer.pos === "TE" && answer.routeKey !== "block", "the key's answer is the tight end, out in his route");
+  assert.ok(fk.keyIsHere(app, flow) && !fk.snapIsKept(flow));
+
+  assert.ok(flow.act({ type: "maxProtect" }) && s.maxProtect);
+  assert.deepEqual(s.callsMade.map(({ type, on }) => [type, on]), [["maxProtect", true]], "recorded as a play call");
+  assert.equal(answer.routeKey, "block", "his call keeps the answer in to block");
+  // The page's gate: no key to snap on yet, and the press is kept by the flow (the button's "Reading the defense… snap held").
+  assert.ok(!fk.keyIsHere(app, flow) && fk.snapIsKept(flow) && !keyFits(s));
+  const clock = s.playClock;
+  for (let i = 0; i < s.snapCount; i++) flow.doSnap();
+  for (let i = 0; i < 30; i++) frame(h);
+  assert.ok(s.phase === "presnap" && s.playClock === clock && app.keying.huts === s.snapCount, "the football and the play clock hold, and his count is kept");
+  for (let i = 0; i < 20000 && flow.keyPending(); i++) await idle();
+  // The key in force is the one made under his call. Its answers are men out in routes, never the man he kept in.
+  assert.ok(fk.keyIsHere(app, flow) && !fk.snapIsKept(flow));
+  assert.ok(keyFits(s) && s.keyUnderCalls && s.calledKey === own && s.analysis !== own);
+  assert.ok(!s.analysis.reads.some((r) => r.id === answer.id), "the man kept in is no read of it");
+  for (const r of answerReads(s)) assert.notEqual(s.byId[r.id].routeKey, "block", `${r.id} is out in a route`);
+  for (let i = 0; i < 600 && s.phase === "presnap"; i++) frame(h);
+  assert.equal(s.phase, "live", "and the kept count snaps the ball");
+
+  // Made and taken back: the snap's own key is in force again, and nothing holds.
+  const back = await atTheLine();
+  const key = back.app.state.analysis;
+  assert.ok(back.flow.act({ type: "maxProtect" }) && back.flow.act({ type: "maxProtect" }) && !back.app.state.maxProtect);
+  assert.ok(fk.keyIsHere(back.app, back.flow) && !fk.snapIsKept(back.flow) && back.app.state.analysis === key && !back.app.state.keyUnderCalls);
 });
 
 test("the quality scaler steps down when frames run long and climbs back when they don't", async () => {
