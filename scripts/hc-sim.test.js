@@ -541,7 +541,7 @@ test("the slant is a read: he waits for the receiver to clear the man inside him
   assert.ok(told >= 5, `the card names the wait on ${told} completions`);
 });
 
-test("Stick, Slant-Flat and Dagger-Stick are read off the concept's key defender: he throws the route that man has left", async () => {
+test("Stick, Dagger-Stick and Burner Post are read off the move the key defender has made, Slant-Flat off his lean: he throws the route that man has left", async () => {
   const m = await modules();
   const D = m.drive;
   const stick = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "gunTrips", dir: 1, play: "stick" });
@@ -549,10 +549,15 @@ test("Stick, Slant-Flat and Dagger-Stick are read off the concept's key defender
   const t = { reads: 0, right: 0, followed: 0, told: 0, arrowAt: [], moves: new Set() };
   // (Dagger-Stick's read has one move: the flat defender on the stick sends him to the backside dagger.)
   const daggerStick = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "ucDoubles", dir: 1, play: "dagger-stick" });
+  const burner = m.call.normalizeCall({ book: "shanahan", personnel: "12", formation: "aceTwins", dir: 1, play: "burner-post" });
+  assert.deepEqual(m.qbAi.QB_PROFILE.madeKeys, ["stick", "daggerStick", "burnerPost"]);
+  assert.deepEqual(m.qbAi.QB_PROFILE.keys, ["slantFlat"]);
+  const readsOf = {};
   for (const [call, coverages] of [
     [stick, ["cover3", "cover2", "cover4", "cover3Match"]],
     [slantFlat, ["cover3", "cover2", "cover4"]],
     [daggerStick, ["cover3", "cover4"]],
+    [burner, ["cover3", "cover1"]],
   ]) {
     for (const coverage of coverages) {
       for (let seed = 1; seed <= 25; seed++) {
@@ -568,7 +573,9 @@ test("Stick, Slant-Flat and Dagger-Stick are read off the concept's key defender
         if (!k || !k.toId) continue;
         if (call === daggerStick && k.right) assert.equal(s.byId[k.toId].routeKey, "daggerDig", "the flat defender is on the stick: the dagger");
         t.reads += 1;
+        readsOf[`${call.play} ${coverage}`] = (readsOf[`${call.play} ${coverage}`] || 0) + 1;
         t.moves.add(`${call.play}: ${k.move}`);
+        assert.equal(k.job, call === burner ? "post" : "flat");
         assert.equal(k.id, named.id, "the man he read is the man the engine names");
         const read = keyReadOf(m.offense.CONCEPTS[s.concept]);
         const move = read.moves.find((x) => x.name === k.move);
@@ -581,41 +588,56 @@ test("Stick, Slant-Flat and Dagger-Stick are read off the concept's key defender
           t.followed += 1;
           if (s.byId[th.id].routeKey === "arrow") t.arrowAt.push(th.t);
           const fb = m.feedback.explain(play, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), result, {}), m.snap.gradeCall(spec, 2));
-          if (k.right && result.kind === "complete" && fb.reasons.some((r) => r.text.includes(`read the flat defender ("${k.move}") and threw the`))) t.told += 1;
+          if (k.right && result.kind === "complete" && fb.reasons.some((r) => r.text.includes(`read the ${call === burner ? "post safety" : "flat defender"} ("${k.move}") and threw the`))) t.told += 1;
         }
       }
     }
   }
   const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
-  // (Of 225 snaps it measures 209 reads, 200 of them right, 162 thrown where the read pointed, the card
-  // naming the read on 114 completions, and the arrow leaving at 1.33 s where it used to leave at 0.97.)
+  // (Of 275 snaps it measures 196 reads, 188 of them right, 134 thrown where the read pointed, the card
+  // naming the read on 70 completions, and the arrow leaving at 1.7 s where it left at 0.97 unkeyed.)
   assert.ok(t.reads >= 120, `${t.reads} reads of the key`);
   assert.ok(t.right / t.reads > 0.8 && t.right < t.reads, `he read it right ${t.right} times of ${t.reads}`);
   assert.ok(t.followed / t.reads > 0.6, `he threw where it pointed ${t.followed} times of ${t.reads}`);
-  for (const mv of ["stick: sits", "stick: widens", "shift-slant-flat: sinks", "shift-slant-flat: widens", "dagger-stick: sits"]) assert.ok(t.moves.has(mv), `he saw "${mv}"`);
+  for (const mv of ["stick: sits", "shift-slant-flat: sinks", "shift-slant-flat: widens", "dagger-stick: sits", "burner-post: stays", "burner-post: comes down"]) assert.ok(t.moves.has(mv), `he saw "${mv}"`);
   assert.ok(t.told >= 40, `the card names the read on ${t.told} completions`);
   assert.ok(mean(t.arrowAt) > 1.15, `the arrow waits for the stick to break: thrown at ${mean(t.arrowAt).toFixed(2)} s`);
+
+  // The move made, not the lean. Stick against Cover 3: the nickel leans to the stick and then to the
+  // arrow, and by the time he looks has made neither move (he can't get to one and hasn't left the other),
+  // so there is no key to read and he goes by the picture. Reading the lean, he read it on nearly every snap.
+  assert.ok(!readsOf["stick cover3"], `Stick against Cover 3: ${readsOf["stick cover3"] || 0} reads of a move the nickel hadn't made`);
+  assert.ok(readsOf["stick cover2"] >= 15 && readsOf["shift-slant-flat cover3"] >= 15);
+  const onTheLean = { ...m.qbAi.QB_PROFILE, madeKeys: [], keys: ["stick"] };
+  let leaned = 0;
+  for (let seed = 1; seed <= 25; seed++) {
+    const play = m.snap.createPlay({ call: stick, defense: neutral({ coverage: "cover3" }), sit: SIT, seed }, { profile: onTheLean });
+    m.snap.runToEnd(play);
+    if (play.ai.key && play.ai.key.toId) leaned += 1;
+  }
+  assert.ok(leaned >= 15, `on the lean he read the nickel on ${leaned} of 25`);
 
   // A misread that falls incomplete is on the card as one.
   let misread = 0;
   for (let seed = 26; seed <= 400 && !misread; seed++) {
-    const spec = { call: stick, defense: neutral({ coverage: "cover3" }), sit: SIT, seed };
+    const spec = { call: stick, defense: neutral({ coverage: "cover2" }), sit: SIT, seed };
     const play = m.snap.createPlay(spec);
     const result = m.snap.runToEnd(play);
     const k = play.ai.key;
     const th = play.ai.threw;
-    if (!k || !k.toId || k.right || !th || th.id !== k.toId || result.kind !== "incomplete") continue;
+    // (Thrown off the read, not late in the down after coming back to it.)
+    if (!k || !k.toId || k.right || !th || th.id !== k.toId || th.t - k.t > 0.5 || result.kind !== "incomplete") continue;
     const fb = m.feedback.explain(play, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), result, {}), m.snap.gradeCall(spec, 2));
     assert.ok(fb.reasons.some((r) => /He misread the flat defender and threw the (stick|arrow) to .*; the (stick|arrow) was the read\./.test(r.text)), fb.reasons.map((r) => r.text).join(" | "));
     misread += 1;
   }
   assert.equal(misread, 1, "a misread that fell incomplete, and the card said so");
 
-  // No key on the snap: man coverage has no flat defender, and a concept he doesn't read by a key (Burner
-  // Post carries one in the engine) is worked by the picture as before.
-  const burner = m.call.normalizeCall({ book: "shanahan", personnel: "12", formation: "aceTwins", dir: 1, play: "burner-post" });
-  assert.ok(keyReadOf(m.offense.CONCEPTS.burnerPost), "Burner Post carries a read in the engine");
-  for (const [call, coverage] of [[stick, "cover1"], [slantFlat, "twoMan"], [burner, "cover3"]]) {
+  // No key on the snap: man coverage has no flat defender, and a concept he doesn't read by a key (Yankee
+  // carries one in the engine) is worked by the picture as before.
+  const yankee = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, play: "yankee" });
+  assert.ok(keyReadOf(m.offense.CONCEPTS.yankee), "Yankee carries a read in the engine");
+  for (const [call, coverage] of [[stick, "cover1"], [slantFlat, "twoMan"], [yankee, "cover3"]]) {
     for (let seed = 1; seed <= 10; seed++) {
       const play = m.snap.createPlay({ call, defense: neutral({ coverage }), sit: SIT, seed });
       m.snap.runToEnd(play);
@@ -629,7 +651,7 @@ test("a key that points to the route that just broke is read at the break, not w
   const m = await modules();
   // Smash is the one concept where it shows: his first read is the corner route, ready at about 1.85 s,
   // and against a deep-third corner the key says "bails" (throw the hitch) when the hitch breaks at 1.3 s.
-  // Smash is off the key in his profile, so the test gives him a profile with it on.
+  // Smash is off the key in his profile, so the test gives him a profile with it on (read off the lean).
   const profile = { ...m.qbAi.QB_PROFILE, keys: [...m.qbAi.QB_PROFILE.keys, "smash"] };
   assert.ok(!m.qbAi.QB_PROFILE.keys.includes("smash"), "Smash is off the key as he ships");
   const smash = m.call.normalizeCall({ book: "mccarthy", personnel: "11", formation: "gunDoubles", dir: 1, play: "smash" });
@@ -655,7 +677,7 @@ test("a key that points to the route that just broke is read at the break, not w
   const thrown = bails.filter((r) => r.threwIt);
   assert.ok(thrown.length >= bails.length * 0.7, `the hitch thrown on ${thrown.length} of ${bails.length}`);
   assert.ok(mean(thrown.map((r) => r.threwAt)) < 1.6, `the hitch leaves at ${mean(thrown.map((r) => r.threwAt)).toFixed(2)} s`);
-  // As he ships, Smash is read off its key on third and 3 to 5 only, where converting is the measure.
+  // As he ships, Smash is read off its key on third and fourth and 3 to 5 only, where converting is the measure.
   const shipped = (sit) => {
     let n = 0;
     for (let seed = 1; seed <= 15; seed++) {
@@ -666,8 +688,8 @@ test("a key that points to the route that just broke is read at the break, not w
     return n;
   };
   assert.deepEqual(m.qbAi.QB_PROFILE.moneyKeys, ["smash"]);
-  for (const togo of [3, 4, 5]) assert.ok(shipped({ ...SIT, down: 3, togo }) >= 10, `third and ${togo}: Smash read off its key`);
-  for (const sit of [SIT, { ...SIT, down: 2, togo: 4 }, { ...SIT, down: 3, togo: 2 }, { ...SIT, down: 3, togo: 6 }, { ...SIT, down: 3, togo: 8 }]) assert.equal(shipped(sit), 0, `${sit.down} and ${sit.togo}: Smash by the picture`);
+  for (const down of [3, 4]) for (const togo of [3, 4, 5]) assert.ok(shipped({ ...SIT, down, togo }) >= 10, `${down} and ${togo}: Smash read off its key`);
+  for (const sit of [SIT, { ...SIT, down: 2, togo: 4 }, { ...SIT, down: 3, togo: 2 }, { ...SIT, down: 3, togo: 6 }, { ...SIT, down: 3, togo: 8 }, { ...SIT, down: 4, togo: 2 }, { ...SIT, down: 4, togo: 6 }]) assert.equal(shipped(sit), 0, `${sit.down} and ${sit.togo}: Smash by the picture`);
   // A corner who squats points to the corner route, which hasn't broken: he reads that when it is ready.
   const squats = reads("cover2").filter((r) => r.move === "squats");
   assert.ok(squats.length >= 10, `${squats.length} reads of a corner who squats`);
