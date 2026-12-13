@@ -174,6 +174,19 @@ function keyedSnap({ seed = 7, concept, formation, coverage, at, to = null, eyes
   return { s, line: keyLine(s), before };
 }
 const JUMP_VERBS = /He (jumped|came down on|bit on) the /;
+// The flat defender's and the corner's verbs the line says on its own word (key-line.js HOLDS), and the
+// ones it may report as an earlier move he came off (CAME_OFF). Any other is said only when the catch bears it out.
+const VERB_HOLDS = { stick: ["sits", "widens"], daggerStick: ["sits"], slantFlat: ["sinks"], smash: ["squats"] };
+const VERB_CAME_OFF = { stick: ["sits", "widens"], daggerStick: ["sits"] };
+const NAMED_ONLY = /^The key was the (flat defender|corner|post safety) \([^)]*\)\.$/;
+const CAME_OUT = / He was (on|\d+ yards from) the [a-z ]+ when the ball came out\.$/;
+const BETWEEN = /\. He stayed between the routes, with no move to read\.$/;
+// Whether the catch could check the line: the ball got to one of the read's two men.
+const caughtOnRead = (s) => {
+  const got = s.keySeen && s.keySeen.arrived;
+  const role = got && Object.keys(s.byRole).find((r) => s.byRole[r].id === got.toId);
+  return !!role && CONCEPTS[s.concept].keyRead.moves.some((m) => m.on === role || m.to === role);
+};
 
 test("the card's key line: on a concept with a key it names the key defender and what he did, after the play and never before the snap", async () => {
   // What each job is called and each move's word; which move he makes on a
@@ -181,7 +194,7 @@ test("the card's key line: on a concept with a key it names the key defender and
   // line is checked against the snap's own record, not a move pinned here.
   const JOB = { flat: /^The key was the flat defender \(the [A-Za-z ]+, No\. \d+\)\. /, corner: /^The key was the corner \(No\. \d+\)\. /, post: /^The key was the post safety \(No\. \d+\)\. / };
   const DID = { sits: "sat on", widens: "widened with", sinks: "sank under", squats: "squatted on", bails: "bailed with", bites: "bit on", stays: "stayed on", jumps: "jumped", "comes down": "came down on" };
-  const seen = { move: 0, early: 0, none: 0, post: 0 };
+  const seen = { move: 0, early: 0, none: 0, post: 0, unproven: 0 };
   for (const [concept, formation] of [["stick", "gunTrips"], ["smash", "gunDoubles"], ["yankee", "iPro"], ["mesh", "gunDoubles"]]) {
     for (const coverage of ["cover3", "cover2", "cover1"]) {
       for (const at of [0.3, 2.2, 2.6]) {
@@ -210,11 +223,22 @@ test("the card's key line: on a concept with a key it names the key defender and
           // Out before the route that starts the read has broken: no move of his to name.
           assert.match(line, /\. The ball was gone before the [a-z ]+ broke, so there was nothing of his to read yet\.$/, where);
           seen.early++;
-        } else if (!name) assert.match(line, /\. He stayed between the routes, with no move to read\.$/, where);
-        else {
+        } else if (!name) assert.match(line, BETWEEN, where);
+        else if (!km.now) {
+          // An earlier move he came off: said for the verbs that hold up throughout, else he is between the routes.
+          if ((VERB_CAME_OFF[concept] || []).includes(name)) assert.match(line, new RegExp(`\\. He ${DID[name]} the [a-z ]+ at ${last.at.toFixed(2)} s, then came off it\\.$`), where);
+          else assert.match(line, BETWEEN, where);
+        } else {
           assert.ok(DID[name], `a word for "${name}"`);
-          assert.match(line, new RegExp(`\\. He ${DID[name]} the [a-z ]+${km.now ? "" : ` at ${last.at.toFixed(2)} s, then came off it`}\\.$`), where);
-          seen.move++;
+          const verb = new RegExp(`\\. He ${DID[name]} the [a-z ]+\\.$`);
+          if ((VERB_HOLDS[concept] || []).includes(name) || caughtOnRead(s)) {
+            assert.match(line, verb, where);
+            seen.move++;
+          } else {
+            // A verb that doesn't hold up on its own, and no catch to check it: where he was when the ball came out, or only his name.
+            assert.ok(CAME_OUT.test(line) || NAMED_ONLY.test(line), where);
+            seen.unproven++;
+          }
         }
       }
     }
@@ -272,6 +296,45 @@ test("the card's key line: the post safety is said to have jumped a route only w
   assert.ok(seen.committed >= 3 && seen.never >= 3, JSON.stringify(seen));
   assert.ok(seen.nearerUnderButNever >= 1 && theCase, `a snap where he stood over the post while the route under him ran by: ${JSON.stringify(seen)}`);
   assert.match(theCase.line, /^The key was the post safety \(No\. \d+\)\. He stayed on the post\.$/, theCase.where);
+});
+
+test("the card's key line: no card says a verb that doesn't hold up. Slant-Flat's \"widened\", Smash's \"bailed\" and any verb with no count are said only when the catch bears them out; otherwise the line says where he was when the ball came out, or only names him", async () => {
+  const seen = { verbByCatch: 0, cameOut: 0, namedOnly: 0, gotThere: 0, held: 0, cards: 0 };
+  for (const [concept, formation] of [["slantFlat", "gunDoubles"], ["smash", "gunDoubles"], ["curlFlat", "gunDoubles"]]) {
+    const read = CONCEPTS[concept].keyRead;
+    const unproven = read.moves.filter((m) => !(VERB_HOLDS[concept] || []).includes(m.name));
+    assert.ok(unproven.length >= 1, concept);
+    for (const coverage of ["cover3", "cover2", "cover4", "cover1"]) {
+      for (let seed = 1; seed <= 6; seed++) {
+        // Thrown to each man of the read, to the back (outside it), and not at all.
+        for (const [to, at] of [...new Set(read.moves.flatMap((m) => [m.on, m.to]))].map((r) => [r, 1.6]).concat([["rb", 1.6], ["rb", 99]])) {
+          const { s, line } = keyedSnap({ seed, concept, formation, coverage, at, to });
+          if (!line) continue;
+          seen.cards++;
+          const where = `${concept} vs ${coverage}, seed ${seed}, ${at > 9 ? "no throw" : `thrown to ${to}`}: ${line}`;
+          assert.ok(!/then came off it/.test(line), where);
+          for (const m of unproven) {
+            const says = line.endsWith(` He ${{ widens: "widened with", bails: "bailed with", sinks: "sank under" }[m.name]} the ${s.byRole[m.on].route.name.toLowerCase() === "corner" ? "corner route" : s.byRole[m.on].route.name.toLowerCase()}.`);
+            if (!says) continue;
+            // Said: so the ball went to one of the read's men, and he was where the verb puts him.
+            assert.ok(caughtOnRead(s), where);
+            const got = s.keySeen.arrived;
+            assert.ok(got.toId === s.byRole[m.on].id ? got.yards < 4 : got.yards >= 4, where);
+            seen.verbByCatch++;
+          }
+          if (/when the ball came out\.$/.test(line)) {
+            assert.ok(!caughtOnRead(s) && s.throwInfo && !s.throwInfo.throwaway, where);
+            seen.cameOut++;
+          } else if (NAMED_ONLY.test(line)) {
+            assert.ok(!s.throwInfo || s.throwInfo.throwaway, where);
+            seen.namedOnly++;
+          } else if (/when the ball got there\.$/.test(line)) seen.gotThere++;
+          else if (s.keyMoves.now && (VERB_HOLDS[concept] || []).includes(s.keyMoves.now)) seen.held++;
+        }
+      }
+    }
+  }
+  assert.ok(seen.cameOut >= 1 && seen.namedOnly >= 1 && seen.gotThere >= 1 && seen.cards >= 100, JSON.stringify(seen));
 });
 
 test("the card's key line: the catch has the last word. Thrown to one of the read's routes, a verb that doesn't fit where he was when the ball got there gives way to where he was", async () => {

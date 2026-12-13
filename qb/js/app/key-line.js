@@ -24,11 +24,33 @@ import { watchKey, keyMove } from "../sim/concept-keys.js";
 // one, so a game that reads the commit itself (keyCommit) never says the
 // opposite of this line. Any verb is withdrawn when the catch shows
 // otherwise: the line then says where he was when the ball got there.
+//
+// For the flat defender and the corner the engine keeps no commit, so a
+// verb from state.keyMoves is said on its own word only where a count has
+// shown it holds up (HOLDS). Any other is said only when the catch bears it
+// out; where the catch can't (a throw outside the read, or no throw), the
+// line says where he was when the ball came out, or only names him.
 
 const JOB = { flat: "the flat defender", corner: "the corner", post: "the post safety" };
 const WHO = { MIKE: "the Mike", WILL: "the Will", SAM: "the Sam", NB: "the nickel", DIME: "the dime", LCB: "the corner", RCB: "the corner", FS: "the free safety", SS: "the strong safety" };
 // The notes' words for his moves, as the card says them after the play.
 const DID = { sits: "sat on", widens: "widened with", sinks: "sank under", squats: "squatted on", bails: "bailed with", bites: "bit on", stays: "stayed on", jumps: "jumped", "comes down": "came down on" };
+
+// The flat defender's and the corner's verbs that hold up: thrown to one of
+// the read's two routes on the Dailies' keyed snaps, the verb fit where he
+// was when the ball got there (within ON_HIM of the man it put him on, and
+// not of the other) on
+//   Dagger-Stick "sits" 85 of 85    Stick "widens" 17 of 17
+//   Stick "sits" 26 of 29           Slant-Flat "sinks" 57 of 64
+//   Smash "squats" 6 of 7
+// and did not on Smash "bails" (30 of 45) or Slant-Flat "widens" (13 of
+// 45). A verb with no count (a concept the Dailies don't call) is not in it.
+const HOLDS = { stick: ["sits", "widens"], daggerStick: ["sits"], slantFlat: ["sinks"], smash: ["squats"] };
+// An earlier move he came off ("at 1.57 s, then came off it") can't be
+// checked at the catch at all: kept for the two concepts whose every verb
+// holds up.
+const CAME_OFF = { stick: ["sits", "widens"], daggerStick: ["sits"] };
+const holds = (table, concept, move) => !!table[concept] && table[concept].includes(move);
 
 // A post safety this late to a ball thrown to the post, as the ball leaves,
 // has left it. Measured on the Dailies' Yankee and Burner Post snaps: he
@@ -57,9 +79,12 @@ export function watchKeyDefender(state) {
     return null;
   }
   let seen = state.keySeen;
-  if (!seen || seen.id !== km.id || seen.concept !== km.concept) seen = state.keySeen = { id: km.id, concept: km.concept, commit: null, late: null, air: false, arrived: null };
+  if (!seen || seen.id !== km.id || seen.concept !== km.concept) seen = state.keySeen = { id: km.id, concept: km.concept, commit: null, late: null, from: null, air: false, arrived: null };
   const d = state.byId[km.id];
   if (state.phase === "live" && state.ball && state.ball.state === "held") {
+    // How far he is from each man of the read: at the last tick the ball is held, where he was when it came out.
+    const read = CONCEPTS[km.concept].keyRead;
+    seen.from = Object.fromEntries([...new Set(read.moves.flatMap((m) => [m.on, m.to]))].map((role) => [role, Math.hypot(d.x - state.byRole[role].x, d.y - state.byRole[role].y)]));
     if (km.job === "post") {
       if (!seen.commit && d.ai && d.ai.jumped) seen.commit = { toId: d.ai.jumped.id, at: state.t };
       const m = keyMove(state);
@@ -83,8 +108,10 @@ export function keyCommit(state) {
   return km && seen && seen.id === km.id && km.job === "post" && seen.commit ? { id: km.id, ...seen.commit } : null;
 }
 
-// What he did while the ball was held: { text, on } where `on` is the role
-// of the route the words put him on (null when they make no such claim).
+// What he did while the ball was held: { text, on, held } where `on` is the
+// role of the route the words put him on (null when they make no such
+// claim) and `held` is false for a verb that is only said when the catch
+// bears it out.
 function heldLine(state, km, read) {
   const seen = state.keySeen && state.keySeen.id === km.id ? state.keySeen : null;
   if (km.job === "post") {
@@ -109,9 +136,11 @@ function heldLine(state, km, read) {
   const last = km.moves[km.moves.length - 1];
   const name = km.now || (last && last.move);
   const move = name && read.moves.find((m) => m.name === name);
-  if (!move) return { text: "He stayed between the routes, with no move to read.", on: null };
+  const between = { text: "He stayed between the routes, with no move to read.", on: null };
+  if (!move) return between;
   const did = `${DID[name] || name} the ${routeOf(state, move.on)}`;
-  return km.now ? { text: `He ${did}.`, on: move.on } : { text: `He ${did} at ${last.at.toFixed(2)} s, then came off it.`, on: null };
+  if (km.now) return { text: `He ${did}.`, on: move.on, held: holds(HOLDS, km.concept, name) };
+  return holds(CAME_OFF, km.concept, name) ? { text: `He ${did} at ${last.at.toFixed(2)} s, then came off it.`, on: null } : between;
 }
 
 export function keyLine(state) {
@@ -134,9 +163,14 @@ export function keyLine(state) {
   const seen = state.keySeen && state.keySeen.id === km.id ? state.keySeen : null;
   const got = seen && seen.arrived;
   const to = got ? roleOf(state, got.toId) : null;
-  if (held.on && to && read.moves.some((m) => m.on === to || m.to === to) && (to === held.on ? got.yards >= ON_HIM : got.yards < ON_HIM)) {
-    const yd = Math.round(got.yards);
-    return `${key} He was ${yd < 2 ? "on" : `${yd} yards from`} the ${routeOf(state, to)} when the ball got there.`;
+  const where = (yards, role, when) => `${key} He was ${Math.round(yards) < 2 ? "on" : `${Math.round(yards)} yards from`} the ${routeOf(state, role)} when the ball ${when}.`;
+  if (held.on && to && read.moves.some((m) => m.on === to || m.to === to)) return (to === held.on ? got.yards >= ON_HIM : got.yards < ON_HIM) ? where(got.yards, to, "got there") : `${key} ${held.text}`;
+  // The catch can't check it (a throw outside the read, or no throw): a verb
+  // that doesn't hold up on its own gives way to where he was when the ball
+  // came out, and with no throw the line only names him.
+  if (held.on && held.held === false) {
+    const ti = state.throwInfo;
+    return ti && !ti.throwaway && seen && seen.from && seen.from[held.on] !== undefined ? where(seen.from[held.on], held.on, "came out") : key;
   }
   return `${key} ${held.text}`;
 }
