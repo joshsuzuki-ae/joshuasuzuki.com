@@ -169,7 +169,10 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       ui.loading("Building today's five…");
       prebuilt = await startable(options.dateKey, options.playbook);
     }
-    if (options.snapOptions) prebuilt = ownKeys(prebuilt);
+    // The game plays on its own list of the Daily's snaps: a down replayed
+    // after a delay of game takes its slot there, never in the cached Daily
+    // the next game of the day starts from.
+    prebuilt = options.snapOptions ? ownKeys(prebuilt) : { ...prebuilt, scenarios: prebuilt.scenarios.slice() };
     options.prebuilt = prebuilt;
     app.game = createGame("daily", app.knobs, options);
     ui.gameReady(app.game);

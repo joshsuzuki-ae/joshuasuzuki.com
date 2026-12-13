@@ -751,6 +751,15 @@ test("snap flow: after a delay of game the replayed down comes up by itself, and
     run(h, () => false, 90);
     assert.equal(h.app.state, mine, "his snap, not another started over it");
   }
+  // The replay is that game's alone: a new game of the day starts on the Daily's own snap.
+  {
+    const { h } = await delayed();
+    run(h, () => false, 90);
+    assert.equal(h.app.scenario.replays, 1);
+    await h.flow.newGame({ dateKey });
+    assert.deepStrictEqual([h.app.scenario.seed, h.app.scenario.replays], [day.scenarios[0].seed, undefined], "the Daily's own first snap, not the replay");
+    assert.equal(day.scenarios[0].replays, undefined, "the Daily as it was built");
+  }
   // He starts a new game first: its first snap stays his.
   {
     const { h } = await delayed();
