@@ -124,7 +124,8 @@ jobs:
           exit "${failed}"
 
       # First person's verdicts on those first snaps (qb/fp/data/first-snap-verdicts.json):
-      # which are replaced under its options, keyed again on every date.
+      # which are replaced under its options, keyed again on every date, and each
+      # replacement drawn again and compared byte for byte.
       - name: Check first person's verdicts on every shipped date (four shards at once)
         run: |
           set -euo pipefail
