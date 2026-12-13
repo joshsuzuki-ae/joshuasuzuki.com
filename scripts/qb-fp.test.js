@@ -331,12 +331,72 @@ test("the tall view comes down to his own eyes as a rusher closes, out of the po
       assert.equal(state.result.kind, "sack", name);
       const live = ticks.filter((k) => k.phase === "live");
       assert.ok(Math.max(...live.map((k) => k.up)) > TALL.height - 1e-3, `${name}: he had it`);
-      for (const k of live) if (k.nearest <= TALL.hit) assert.equal(k.up, 0, `${name}: his own eyes with a man ${k.nearest.toFixed(2)} yd off`);
-      for (const k of live) if (k.nearest >= TALL.near && k.t > state.drop.setTime + 0.3) assert.ok(k.up > TALL.height - 2e-3, `${name}: and all of it with nobody inside ${TALL.near} yd (${k.up} at ${k.t.toFixed(2)} s)`);
-      const last = live.slice(-3);
-      assert.ok(last.every((k) => k.up === 0), `${name}: the hit is in his face, at his own eyes for the last ticks before it (${last.map((k) => k.up)})`);
-      assert.ok(ticks.filter((k) => k.phase === "dead").every((k) => k.up === 0), `${name}: and he goes down from his own eyes`);
+      // From the top of his drop, the first man inside `near` starts him down.
+      const from = live.findIndex((k) => k.t > state.drop.setTime && k.nearest < TALL.near);
+      assert.ok(from > 0, `${name}: a man comes inside ${TALL.near} yd`);
+      assert.ok(live.slice(0, from).filter((k) => k.t > state.drop.setTime + 0.25).every((k) => k.up > TALL.height - 2e-3), `${name}: all of it until then`);
+      const inch = 1 / 36;
+      assert.ok(live[live.length - 1].up < inch, `${name}: the hit is in his face, within an inch of his own eyes (${live[live.length - 1].up})`);
+      assert.ok(live[live.length - 4].up < 2.5 * inch, `${name}: and nearly there three ticks before it (${live[live.length - 4].up})`);
+      // Eased like a head: he comes down over several ticks, never in one.
+      const most = TALL.height * (1 - Math.exp(-TALL.down / 60));
+      for (let i = from; i < live.length; i++) assert.ok(live[i - 1].up - live[i].up <= most + 1e-9, `${name}: no more than a head's ease in a tick (${live[i - 1].up - live[i].up} at ${live[i].t.toFixed(2)} s)`);
+      assert.ok(live[from].up > 0.9 * TALL.height, `${name}: the tick a man comes inside, he has barely started down (${live[from].up})`);
+      // He ducks once: no higher on any tick, unless the rush has been clear long enough.
+      let clear = 0;
+      for (let i = from + 1; i < live.length; i++) {
+        clear = live[i].nearest >= TALL.near ? clear + 1 / 60 : 0;
+        if (clear < TALL.clear) assert.ok(live[i].up <= live[i - 1].up + 1e-12, `${name}: he does not come back up with a man ${live[i].nearest.toFixed(2)} yd off (${live[i - 1].up} to ${live[i].up} at ${live[i].t.toFixed(2)} s)`);
+      }
+      assert.ok(ticks.filter((k) => k.phase === "dead").every((k) => k.up < inch), `${name}: and he goes down from his own eyes`);
     }
+    // The four-man rush is the one a lineman sheds and takes back: the man nearest him goes away and comes again.
+    const shed = await filmed(await called("ucDoubles", "drive"));
+    const held = shed.ticks.filter((k) => k.phase === "live" && k.t > shed.state.drop.setTime + 0.3);
+    const inside = held.findIndex((k) => k.nearest < TALL.near);
+    assert.ok(held.slice(inside + 1).some((k, i) => k.nearest > held[inside + i].nearest + 0.05), "the nearest man is further off on some tick than the tick before");
+
+    // The same by hand: one man walked in, shed, out for less than the moment, in again, and gone.
+    const set = (await called("gunDoubles", "curlFlat")).state;
+    const s = { ...set, t: set.drop.setTime + 1, defense: [{ x: set.qb.x + 3, y: set.qb.y }, { x: set.qb.x, y: set.qb.y + 12 }] };
+    assert.equal(v.inThePocket(s), true);
+    const view = v.createView();
+    const ctx = { eye: [s.qb.x, s.qb.y, 1.77], qbX: 0, qbY: 0, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
+    const run = (yards, seconds) => {
+      const ups = [];
+      s.defense[0].x = s.qb.x + yards;
+      for (let i = 0; i < Math.round(seconds * 60); i++) {
+        s.t += 1 / 60;
+        v.updateView(view, s, ctx, 1 / 60);
+        ups.push(view.over);
+      }
+      return ups;
+    };
+    const flat = (ups, to, msg) => assert.ok(ups.every((u) => Math.abs(u - to) < 2e-3), `${msg}: ${ups[0]} to ${ups[ups.length - 1]}`);
+    const falling = (ups, before, msg) => ups.forEach((u, i) => assert.ok(u <= (i ? ups[i - 1] : before) + 1e-12, `${msg}: ${i ? ups[i - 1] : before} to ${u}`));
+    run(3, 0.2);
+    flat(run(3, 0.5), TALL.height, "nobody near: all of it");
+    const part = TALL.height * room(1.6);
+    let ups = run(1.6, 0.5);
+    assert.ok(ups[0] > part + 0.5 * (TALL.height - part) && ups[0] < TALL.height, `a man 1.6 yd off: he starts down, eased (${ups[0]})`);
+    falling(ups, TALL.height, "and only down");
+    assert.ok(Math.abs(ups[ups.length - 1] - part) < 2e-3, `to what that man leaves him (${ups[ups.length - 1]} against ${part})`);
+    flat(run(2.2, 0.5), part, "the man shed to 2.2 yd, still inside: no higher");
+    flat(run(3, TALL.clear - 0.1), part, "outside for less than the moment: no higher");
+    flat(run(2.3, 0.1), part, "in again: the moment starts over");
+    flat(run(3, TALL.clear - 0.1), part, "outside again, not yet long enough");
+    ups = run(3, 2);
+    assert.ok(ups[5] < part + 2e-3 && ups[8] > part, `clear for ${TALL.clear} s of the play: he starts back up (${ups[5]}, ${ups[8]})`);
+    const slow = TALL.height * (1 - Math.exp(-TALL.up / 60));
+    ups.forEach((u, i) => i && assert.ok(u >= ups[i - 1] - 1e-12 && u - ups[i - 1] <= slow + 1e-9, `standing back up is slower than ducking (${u - ups[i - 1]} in a tick)`));
+    assert.ok(TALL.up < TALL.down && Math.abs(ups[ups.length - 1] - TALL.height) < 2e-3, "and he is all the way up again");
+    ups = run(1, 0.5);
+    assert.ok(ups[ups.length - 1] < 1e-3, "a man a yard off: his own eyes");
+    flat(run(3, TALL.clear - 0.1), 0, "and he stays down while the moment runs");
+    // The tape gone back to its start, or a new snap: he has not ducked yet.
+    s.t = set.drop.setTime + 1;
+    v.updateView(view, s, ctx, 1 / 60);
+    assert.ok(view.duck === 1 && view.room === 1, "the play's time gone back: standing again");
     // Out of the pocket.
     const left = await filmed(await called("gunDoubles", "curlFlat"), { press: (state, command, i) => i === 100 && command(state, { type: "escape", dir: -1 }), after: 30 });
     assert.ok(left.ticks[99].up > TALL.height - 2e-3 && left.ticks[99].pocket, "set in the pocket he has it");
