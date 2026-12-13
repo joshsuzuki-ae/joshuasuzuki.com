@@ -137,6 +137,13 @@ const SUCCESS_WEIGHT = 0.7;
 const HITCH = 0.45;
 // The answer's second study throws with these dice (study's seeds are 1..variants).
 const RESTUDY_SEED = 100;
+// A good throw is caught at least half the time; a deep ball (DEEP_AIR yards
+// in the air) three times in eight. The Daily's answer is held to it
+// (game.js), and so is a sound read.
+const CAUGHT = 0.5;
+const DEEP_CAUGHT = 0.375;
+const DEEP_AIR = 20;
+export const caughtEnough = (rd) => rd.comp >= ((rd.air ?? 0) >= DEEP_AIR ? DEEP_CAUGHT : CAUGHT) - 1e-9;
 // Throw to `id` at `t`, `variants` times with fresh throw dice: what it does
 // (`out`: the share of throws that got out of his hand).
 function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK, seedBase = 0) {
@@ -297,18 +304,27 @@ export function analyzeSnap(setup, opts = {}) {
   // most of all deep. It is studied again on fresh throws, and those are its
   // numbers: the odds, its value, and the bar a sound read is held to. What
   // chose it stays as `chosenOn`.
-  if (best) {
-    const again = study(setup, best.id, best.idealT, variants, snapAt, RESTUDY_SEED);
+  const restudy = (rd, saveRightRead) => {
+    const again = study(setup, rd.id, rd.idealT, variants, snapAt, RESTUDY_SEED);
     // (On a Daily the right read on time is never picked: those are breakups.)
-    if (setup.noPickOnRightRead && again.int) Object.assign(again, { value: again.value + 2.5 * again.int, saved: again.int, int: 0 });
-    best.chosenOn = { comp: best.comp, ypa: best.ypa, int: best.int, value: best.value };
-    for (const k of ["comp", "conv", "succ", "big", "int", "ypa", "value"]) best[k] = again[k];
+    if (saveRightRead && setup.noPickOnRightRead && again.int) Object.assign(again, { value: again.value + 2.5 * again.int, saved: again.int, int: 0 });
+    rd.chosenOn = { comp: rd.comp, ypa: rd.ypa, int: rd.int, value: rd.value };
+    for (const k of ["comp", "conv", "succ", "big", "int", "ypa", "value"]) rd[k] = again[k];
+  };
+  let beaten = false;
+  if (best) {
+    restudy(best, true);
+    // A read whose first throws reach the answer's fresh value is studied
+    // on the same fresh throws, so the card compares like with like. One
+    // still ahead beats the answer on its own key (`beaten`): not a Daily snap.
+    for (const rd of reads) if (rd !== best && rd.value >= best.value) restudy(rd, false);
+    beaten = reads.some((rd) => rd !== best && rd.value > best.value);
   }
   const second = reads[1];
   for (const rd of reads) {
     if (rd === best) rd.grade = "B";
     else if (rd.int >= 0.4 && rd.openAtIdeal > 0.55) rd.grade = "T"; // looks open, gets picked: the trap
-    else if (best && rd.value >= 0.62 * best.value && rd.int < 0.3) rd.grade = "A";
+    else if (best && rd.value >= 0.62 * best.value && rd.int < 0.3 && caughtEnough(rd)) rd.grade = "A";
     else rd.grade = "C";
   }
   // A later moment for the grade (`rd.later`, never an answer and never a
@@ -359,7 +375,7 @@ export function analyzeSnap(setup, opts = {}) {
       if (fixed && fixed.bestId) return { ...fixed, calls: t };
     }
   }
-  const key = { reads, bestId: best ? best.id : null, clear, sackT, lastBeat: scan.lastBeat };
+  const key = { reads, bestId: best ? best.id : null, clear, beaten, sackT, lastBeat: scan.lastBeat };
   // Snapped the moment the game first allows, a man still in jet motion runs
   // the flat (engine.js snap): that snap has its own key, which the engine
   // takes when the ball is snapped that way (engine.js keyAtSnap).
