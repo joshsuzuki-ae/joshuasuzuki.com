@@ -1,5 +1,5 @@
 import { CONCEPTS } from "./offense.js";
-import { autoThrowType, leadPoint } from "./engine.js";
+import { DT, autoThrowType, leadPoint } from "./engine.js";
 import { throwSpeed } from "./ball.js";
 
 // A concept's read, as the snap plays it: who the key defender is on this
@@ -28,6 +28,18 @@ import { throwSpeed } from "./ball.js";
 // that and he is between the two, with no move to read. (Where he stands
 // isn't the move: a corner backing off a hitch is standing over it.)
 export const KEY_MARGIN = 0.2;
+
+// The lean is not a commitment: a man half a second late to both routes is
+// the nearer of the two and on neither. He is on a route when he can get
+// there: he would be at a ball thrown to it now within KEY_THERE of its
+// arrival. He has left a route when he would be KEY_GONE late to it or more.
+// (Between the two he may or may not turn up: a flat defender half a second
+// late to a curl is under it when the ball arrives two times in five.)
+export const KEY_THERE = 0.1;
+export const KEY_GONE = 0.7;
+// The post safety's own route: he is on it by staying, and on the route under
+// him only by jumping it.
+const POST = "post";
 
 const sideOf = (state, p) => (p.home ? p.home.x : p.x) < state.ballX ? -1 : 1;
 const assignOf = (d) => (d.ai && d.ai.assign) || {};
@@ -134,36 +146,118 @@ function lateTo(state, d, r) {
   return react + reachTime(d, C, react) - dist / throwSpeed(type, dist, state.knobs.arm);
 }
 
-// The read right now: the key defender and the move he is making.
-//   { concept, job, id, side, after, started, move, on, to, toId, by, late }
-// `move` is the name of the move he is on (null before the route breaks, or
-// while he is between the two routes); `on` is the role of the route he is
-// on, `to` and `toId` the role and the receiver the read then points to, and
-// `by` how many seconds later he would be to that one than to the one he is
-// on (for a read with one move, how far inside KEY_MARGIN he is). `late` is
-// how late he would be to a ball thrown now to each of the read's routes, by
-// role (below zero he is there first), once the read has started:
-// a read that asks only whether he is on one route reads it there. Null when
-// the snap has no key.
+// What the engine itself has him on this tick, where it keeps such a thing,
+// read from the defender and never worked out here:
+//   "jumped"  a middle safety playing the quarterback's eyes has committed
+//             to a route under him (coverage.js ai.jumped; he drives on it)
+//   "man"     his man, in man coverage
+//   "deep"    the route a deep zone man has in the deep men's plan
+//             (coverage.js deepPlan, as of the engine's last tick)
+// { id, by, on }: the receiver, the kind of fact, and his role in the read
+// (null for a man outside it). Null where the engine keeps none: an
+// underneath zone man is handed receivers tick by tick, and a deep man has
+// no route in the plan until one is deep in his reach.
+function factOf(state, d, read) {
+  const a = assignOf(d);
+  let id = null;
+  let by = null;
+  if (d.ai && d.ai.jumped) {
+    id = d.ai.jumped.id;
+    by = "jumped";
+  } else if (a.t === "man" && a.targetId) {
+    id = a.targetId;
+    by = "man";
+  } else if (a.t === "zone" && state.deepPlan && state.deepPlanT != null && state.t - state.deepPlanT < 2 * DT && state.deepPlan.get(d.id)) {
+    id = state.deepPlan.get(d.id).id;
+    by = "deep";
+  }
+  if (!id) return null;
+  const roles = [...new Set(read.moves.flatMap((m) => [m.on, m.to]))];
+  return { id, by, on: roles.find((r) => state.byRole[r] && state.byRole[r].id === id) || null };
+}
+
+const deepMan = (state, d) => {
+  const z = zoneOf(state, d);
+  return !!z && z.kind === "deep";
+};
+
+// The move he has made, as a fact. He is on one of the read's routes (he can
+// get there) and has left the other (he can't), and the engine says the same
+// wherever it keeps a fact about him:
+//   - a fact that has him on one of the read's routes has to be that route.
+//     (A man corner whose man is the hitch and who is playing over the corner
+//     route has made neither move.)
+//   - a deep zone man is on a route when the deep men's plan gives it to him.
+//     With none he is on his landmark: getting to the route isn't being on
+//     it. (A deep-third corner backing off a hitch can get to the corner
+//     route long before the plan puts him on it; thrown then, he is over it
+//     and off it one time in ten.)
+//   - the post safety is on the route under him only when the engine
+//     committed him to it (`jumped`), and on the post only when it hasn't.
+//     Staying is his landmark: he needs no route in the plan for it.
+// Null while he is on neither, on both, or against the engine's fact.
+function commitOf(state, read, d, late, fact) {
+  const pick = (m, by) => ({ move: m.name, on: m.on, to: m.to, toId: state.byRole[m.to].id, by });
+  const [a, b] = read.moves;
+  const m = !b ? (late[a.on] <= KEY_THERE ? a : null) : late[a.on] <= KEY_THERE && late[b.on] >= KEY_GONE ? a : late[b.on] <= KEY_THERE && late[a.on] >= KEY_GONE ? b : null;
+  if (!m) return null;
+  const agrees = !!fact && fact.on === m.on;
+  if (fact && fact.on && !agrees) return null;
+  if (read.key === "post") {
+    const jumped = !!fact && fact.by === "jumped";
+    if (state.byRole[m.on].routeKey === POST) return jumped ? null : pick(m, agrees ? fact.by : "reach");
+    return jumped && agrees ? pick(m, "jumped") : null;
+  }
+  if (agrees) return pick(m, fact.by);
+  return deepMan(state, d) ? null : pick(m, "reach");
+}
+
+// The read right now: the key defender, the move he is leaning to, and the
+// move he has made.
+//   { concept, job, id, side, after, started, move, on, to, toId, by, late,
+//     fact, commit }
 //
-// Two things to know reading it. At the break of an early route he hasn't
-// moved yet: Slant-Flat read at 0.75 s finds him under the slant every time.
-// And "on a route" means the nearer of the two to him, not that he covers it:
-// a quarterback checks it against his own picture of that throw.
+// The lean. `move` is the name of the move he is on (null before the route
+// breaks, or while he is between the two routes); `on` is the role of the
+// route he is on, `to` and `toId` the role and the receiver the read then
+// points to, and `by` how many seconds later he would be to that one than to
+// the one he is on (for a read with one move, how far inside KEY_MARGIN he
+// is). `late` is how late he would be to a ball thrown now to each of the
+// read's routes, by role (below zero he is there first), once the read has
+// started. The lean is the nearer of two throws, not a commitment: at the
+// break of an early route he hasn't moved yet (Slant-Flat read at 0.75 s
+// finds him under the slant every time), and a cross running by under a
+// safety who is over the post is the nearer route.
+//
+// What he did. `fact` is the engine's own fact about him (factOf), or null,
+// from the snap on (the engine can commit a safety before the read starts).
+// `commit` is the move he has made, { move, on, to, toId, by }, or null: he
+// can get to `on`, he has left the other route, and the engine's fact agrees
+// (commitOf). `by` says what it rests on: "jumped", "man" or "deep" (the
+// engine's fact), or "reach" where the engine keeps none. A card or a
+// quarterback that wants what the defender did reads `commit`; one that
+// wants only whether the engine committed the safety reads `fact`. A named
+// move is true when the ball arrives: thrown to `on` he is within 4 yards of
+// it at the catch, thrown to `to` he isn't (scripts/qb-concept-keys.test.js).
+//
+// Null when the snap has no key.
 export function keyMove(state) {
   const read = readOf(state);
   const key = read ? keyDefender(state) : null;
   if (!key) return null;
-  const out = { concept: state.concept, job: key.job, id: key.id, side: key.side, after: read.after, started: false, move: null, on: null, to: null, toId: null, by: 0, late: null };
-  if (state.phase !== "live" || !broken(state.byRole[read.after])) return out;
-  out.started = true;
+  const out = { concept: state.concept, job: key.job, id: key.id, side: key.side, after: read.after, started: false, move: null, on: null, to: null, toId: null, by: 0, late: null, fact: null, commit: null };
+  if (state.phase !== "live") return out;
   const d = state.byId[key.id];
+  out.fact = factOf(state, d, read);
+  if (!broken(state.byRole[read.after])) return out;
+  out.started = true;
   const [a, b] = read.moves;
   const la = lateTo(state, d, state.byRole[a.on]);
+  out.late = b ? { [a.on]: la, [b.on]: lateTo(state, d, state.byRole[b.on]) } : { [a.on]: la };
+  out.commit = commitOf(state, read, d, out.late, out.fact);
   if (!b) {
     // A read with one move: he is on its route when he would be there
     // within KEY_MARGIN of the ball, and has made no move otherwise.
-    out.late = { [a.on]: la };
     if (la >= KEY_MARGIN) return out;
     out.move = a.name;
     out.on = a.on;
@@ -172,8 +266,7 @@ export function keyMove(state) {
     out.by = KEY_MARGIN - la;
     return out;
   }
-  const lb = lateTo(state, d, state.byRole[b.on]);
-  out.late = { [a.on]: la, [b.on]: lb };
+  const lb = out.late[b.on];
   if (Math.abs(la - lb) < KEY_MARGIN) return out;
   const m = la < lb ? a : b;
   out.move = m.name;
@@ -186,12 +279,17 @@ export function keyMove(state) {
 
 // Keeps the read on the snap, for a card or a teaching tape to read after the
 // whistle: call it once a tick. While the ball is held it writes
-//   state.keyMoves = { concept, job, id, side, after, startedAt, now, moves }
-// `startedAt` is when the read's route broke, `now` the move he is on at the
-// latest tick (null between the two routes), and `moves` each move he has
-// made while the ball was held, oldest first: [{ move, to, toId, at }], a
-// new entry when he goes from one route to the other. It is null on a snap
-// with no key. Nothing in the simulation reads it.
+//   state.keyMoves = { concept, job, id, side, after, startedAt, now, moves,
+//                      fact, commit, commits }
+// `startedAt` is when the read's route broke. The lean: `now` is the move he
+// is on at the latest tick (null between the two routes), and `moves` each
+// move he has leaned to while the ball was held, oldest first:
+// [{ move, to, toId, at }], a new entry when he goes from one route to the
+// other. What he did: `fact` is the engine's fact about him at the latest
+// tick with `at`, when it first held ({ id, by, on, at }, or null), `commit`
+// the move he has made at the latest tick (keyMove's, or null), and
+// `commits` each move he has made, oldest first: [{ move, to, toId, by, at }].
+// It is null on a snap with no key. Nothing in the simulation reads it.
 export function watchKey(state) {
   if (state.phase !== "live" || !state.ball || state.ball.state !== "held") return state.keyMoves ?? null;
   const r = keyMove(state);
@@ -200,11 +298,15 @@ export function watchKey(state) {
     return null;
   }
   let rec = state.keyMoves;
-  if (!rec || rec.id !== r.id || rec.concept !== r.concept) rec = { concept: r.concept, job: r.job, id: r.id, side: r.side, after: r.after, startedAt: null, now: null, moves: [] };
+  if (!rec || rec.id !== r.id || rec.concept !== r.concept) rec = { concept: r.concept, job: r.job, id: r.id, side: r.side, after: r.after, startedAt: null, now: null, moves: [], fact: null, commit: null, commits: [] };
   if (r.started && rec.startedAt == null) rec.startedAt = state.t;
   rec.now = r.move;
   const last = rec.moves[rec.moves.length - 1];
   if (r.move && (!last || last.move !== r.move)) rec.moves.push({ move: r.move, to: r.to, toId: r.toId, at: state.t });
+  rec.fact = r.fact ? { ...r.fact, at: rec.fact && rec.fact.id === r.fact.id && rec.fact.by === r.fact.by ? rec.fact.at : state.t } : null;
+  rec.commit = r.commit;
+  const made = rec.commits[rec.commits.length - 1];
+  if (r.commit && (!made || made.move !== r.commit.move)) rec.commits.push({ move: r.commit.move, to: r.commit.to, toId: r.commit.toId, by: r.commit.by, at: state.t });
   state.keyMoves = rec;
   return rec;
 }

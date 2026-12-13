@@ -189,6 +189,162 @@ test("the moves say what the notes say: a deep-third corner bails off Smash, a s
   assert.deepEqual(new Set(moves("slantFlat", "cover2", 0.5)), new Set(["sinks"]), "Cover 2: the corner sinks under the slant, so the flat");
 });
 
+// Every held tick of a snap: the read, the key defender and the record.
+function eachTick(m, concept, coverage, seed, more, visit) {
+  const s = snapped(m, concept, coverage, seed, more);
+  for (let i = 0; i < 700 && s.phase !== "dead"; i++) {
+    if (s.phase === "live" && s.ball.state === "held") {
+      const k = m.keys.keyMove(s);
+      if (k && k.started) visit(s, k, s.byId[k.id]);
+    }
+    m.engine.step(s);
+    if (s.phase === "live" && s.t > s.lastBeat + 0.8) break;
+  }
+}
+
+test("the engine's own facts about the key defender are on the record: the safety's jump, a man corner's man, a deep corner's route", async () => {
+  const m = await load();
+  const seen = { jumped: 0, held: 0, man: 0, deep: 0, none: 0 };
+  // The post safety: the fact is the engine's commit (coverage.js ai.jumped), from the tick it is made.
+  for (const coverage of ["cover3", "cover1"]) {
+    for (let seed = 500; seed < 524; seed++) {
+      eachTick(m, "yankee", coverage, seed, {}, (s, k, d) => {
+        if (d.ai.jumped) {
+          assert.deepEqual(k.fact, { id: d.ai.jumped.id, by: "jumped", on: "f1" }, "the safety jumped the deep over");
+          seen.jumped += 1;
+        } else {
+          assert.ok(!k.fact || k.fact.by !== "jumped", "no jump on the record without the engine's commit");
+          seen.held += 1;
+        }
+      });
+    }
+  }
+  assert.ok(seen.jumped > 100 && seen.held > 1000, `ticks with the safety committed ${seen.jumped}, not committed ${seen.held}`);
+  // A corner in man: his man. A corner in a deep third: the route he has in the deep men's plan.
+  for (let seed = 500; seed < 506; seed++) {
+    eachTick(m, "smash", "cover1", seed, {}, (s, k, d) => {
+      assert.deepEqual(k.fact, { id: d.ai.assign.targetId, by: "man", on: "f1" }, "Cover 1: the corner's man is the hitch");
+      seen.man += 1;
+    });
+    eachTick(m, "smash", "cover3", seed, {}, (s, k, d) => {
+      const mine = s.deepPlan && s.deepPlan.get(d.id);
+      if (!mine) return void assert.equal(k.fact, null, "no route in the deep plan yet: no fact");
+      assert.equal(k.fact.by, "deep");
+      assert.equal(k.fact.id, mine.id, "the route the engine's deep plan gives him");
+      if (mine.id === s.byRole.f2.id) seen.deep += 1;
+    });
+    // An underneath zone man: the engine keeps nothing to read.
+    eachTick(m, "stick", "cover3", seed, {}, (s, k) => {
+      assert.equal(k.fact, null);
+      seen.none += 1;
+    });
+  }
+  assert.ok(seen.man > 100 && seen.none > 100, `${seen.man} ticks in man, ${seen.none} with no fact`);
+  assert.ok(seen.deep > 30, `the deep-third corner has the corner route on ${seen.deep} ticks`);
+});
+
+test("the move he has made is a fact: he can get to the route, he has left the other, and the engine's fact agrees", async () => {
+  const m = await load();
+  const { KEY_THERE, KEY_GONE } = m.keys;
+  const deep = (s, d) => d.ai.assign.t === "zone" && s.zones[d.ai.assign.zone].kind === "deep";
+  const named = {};
+  let leanOnly = 0;
+  for (const concept of READS) {
+    const read = m.offense.CONCEPTS[concept].keyRead;
+    for (const coverage of Object.keys(m.defense.COVERAGES)) {
+      for (const seed of [500, 501, 502]) {
+        eachTick(m, concept, coverage, seed, { dir: seed % 2 ? -1 : 1 }, (s, k, d) => {
+          const c = k.commit;
+          if (!c) {
+            if (k.move) leanOnly += 1;
+            return;
+          }
+          const move = read.moves.find((x) => x.name === c.move);
+          assert.ok(move && c.on === move.on && c.to === move.to && c.toId === s.byRole[move.to].id, `${concept}: "${c.move}" is one of the read's moves`);
+          named[`${concept}: ${c.move} (${c.by})`] = (named[`${concept}: ${c.move} (${c.by})`] || 0) + 1;
+          // He can get there, and (with two routes) he has left the other.
+          assert.ok(k.late[c.on] <= KEY_THERE, `${concept} against ${coverage}: on the ${c.on} route, ${k.late[c.on].toFixed(2)} s late`);
+          const other = read.moves.find((x) => x !== move);
+          if (other) assert.ok(k.late[other.on] >= KEY_GONE, `${concept} against ${coverage}: ${k.late[other.on].toFixed(2)} s late to the other route`);
+          // Where the engine has him on one of the read's routes, it is that one.
+          if (k.fact && k.fact.on) assert.equal(k.fact.on, c.on, `${concept} against ${coverage}: the engine has him on the ${k.fact.on} route (${k.fact.by})`);
+          assert.equal(c.by, k.fact && k.fact.on ? k.fact.by : "reach");
+          // The post safety is on the route under him only by the engine's commit, and stays only without one.
+          if (k.job === "post") {
+            if (s.byRole[c.on].routeKey === "post") assert.ok(!d.ai.jumped && c.by !== "jumped", `${concept}: he stays only when the engine hasn't committed him`);
+            else assert.ok(d.ai.jumped && d.ai.jumped.id === s.byRole[c.on].id && c.by === "jumped", `${concept}: "${c.move}" only when the engine committed him`);
+          } else if (deep(s, d)) assert.equal(c.by, "deep", `${concept} against ${coverage}: a deep zone man is on the route the deep plan gives him`);
+        });
+      }
+    }
+  }
+  // The lean names a move far more often than he has made one.
+  assert.ok(leanOnly > 2000, `${leanOnly} ticks with a lean and no move made`);
+  for (const k of ["yankee: jumps (jumped)", "yankee: stays (reach)", "yankee: stays (deep)", "burnerPost: comes down (jumped)", "burnerPost: stays (reach)", "smash: squats (reach)", "smash: bails (deep)", "stick: sits (reach)", "stick: widens (reach)", "slantFlat: sinks (reach)", "curlFlat: widens (reach)", "daggerStick: sits (reach)"]) assert.ok(named[k] > 0, `seen: ${k} (${JSON.stringify(named)})`);
+});
+
+test("the move the record names is where he is when the ball arrives (and a jump is the engine's commit, every time)", async () => {
+  const m = await load();
+  // Each of the read's routes thrown at three moments after the read starts. The record at the release
+  // against the catch: thrown to the route it has him on, he is within 4 yards of it when the ball gets
+  // there; thrown to the other, he isn't. (The lean, on the same throws, for comparison.)
+  const t = { commit: [0, 0], lean: [0, 0], by: {}, throws: 0, jumps: 0 };
+  const wrong = [];
+  for (const concept of READS) {
+    const read = m.offense.CONCEPTS[concept].keyRead;
+    const routes = [...new Set(read.moves.flatMap((x) => [x.on, x.to]))];
+    for (const coverage of Object.keys(m.defense.COVERAGES)) {
+      for (const seed of [500, 501, 502]) {
+        for (const role of routes) {
+          for (const after of [0.15, 0.5, 0.85]) {
+            const s = snapped(m, concept, coverage, seed, { dir: seed % 2 ? -1 : 1 });
+            if (!m.keys.keyDefender(s)) continue;
+            let t0 = null;
+            let asked = false;
+            let rel = null;
+            let dist = null;
+            for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+              const held = s.phase === "live" && s.ball.state === "held";
+              if (held) {
+                const k = m.keys.keyMove(s);
+                if (k && k.started && t0 == null) t0 = s.t;
+                if (t0 != null && !asked && s.t >= t0 + after) asked = m.engine.command(s, { type: "throw", id: s.byRole[role].id, throwType: m.engine.autoThrowType(s, s.byRole[role]) });
+                if (k) rel = { commit: k.commit, lean: k.move ? { move: k.move, on: k.on, to: k.to } : null, jumped: !!s.byId[k.id].ai.jumped, id: k.id };
+              }
+              const was = s.phase;
+              m.engine.step(s);
+              if (was === "air" && s.phase !== "air" && rel) dist = Math.hypot(s.byId[rel.id].x - s.byRole[role].x, s.byId[rel.id].y - s.byRole[role].y);
+            }
+            if (!asked || !rel || dist == null) continue;
+            t.throws += 1;
+            const fits = (c) => (role === c.on ? dist < 4 : role === c.to ? dist >= 4 : null);
+            if (rel.lean && fits(rel.lean) !== null) {
+              t.lean[1] += 1;
+              if (fits(rel.lean)) t.lean[0] += 1;
+            }
+            const c = rel.commit;
+            if (!c || fits(c) === null) continue;
+            if (c.by === "jumped") t.jumps += 1;
+            assert.ok(c.by !== "jumped" || rel.jumped, "a jump only when the engine committed him");
+            t.commit[1] += 1;
+            const b = (t.by[`${concept}: ${c.move}`] ||= [0, 0]);
+            b[1] += 1;
+            if (fits(c)) {
+              t.commit[0] += 1;
+              b[0] += 1;
+            } else wrong.push(`${concept} against ${coverage}, seed ${seed}: "${c.move}" (${c.by}), thrown to ${role}, ${dist.toFixed(1)} yards from it at the catch`);
+          }
+        }
+      }
+    }
+  }
+  console.log(`  ${t.throws} throws. The move he has made fits at the catch on ${t.commit[0]} of ${t.commit[1]}; the lean on ${t.lean[0]} of ${t.lean[1]}. ${Object.entries(t.by).map(([k, [a, b]]) => `${k} ${a}/${b}`).join(", ")}`);
+  for (const w of wrong) console.log(`  not where it said: ${w}`);
+  assert.ok(t.commit[1] >= 200 && t.jumps >= 8, `${t.commit[1]} throws with a move on the record, ${t.jumps} of them a jump`);
+  assert.ok(t.commit[0] / t.commit[1] >= 0.96, `the move he has made fits at the catch on ${t.commit[0]} of ${t.commit[1]}`);
+  assert.ok(t.lean[0] / t.lean[1] < 0.9, `the lean fits on ${t.lean[0]} of ${t.lean[1]}`);
+});
+
 test("watchKey keeps the read on the snap: who, when it started, every change of his move, and nothing once the ball is gone", async () => {
   const m = await load();
   const s = snapped(m, "stick", "cover3");
@@ -223,6 +379,64 @@ test("watchKey keeps the read on the snap: who, when it started, every change of
     prev = mv.move;
   }
   assert.equal(JSON.stringify(rec), atThrow, "the record stops at the throw");
+  // What he did, beside the lean. An underneath zone man: the engine keeps no fact about him.
+  assert.equal(rec.fact, null);
+  assert.ok(Array.isArray(rec.commits) && "commit" in rec);
+});
+
+test("watchKey keeps what he did beside the lean: the engine's fact with when it first held, and each move he made", async () => {
+  const m = await load();
+  const held = (concept, coverage, seed) => {
+    const s = snapped(m, concept, coverage, seed);
+    let jumpedAt = null;
+    for (let i = 0; i < 700 && s.phase === "live" && s.t < s.lastBeat + 1; i++) {
+      const rec = m.keys.watchKey(s);
+      if (jumpedAt == null && s.byId[rec.id].ai.jumped) jumpedAt = s.t;
+      // A move he has made is a move he is leaning to, never the other one.
+      if (rec.commit) assert.equal(rec.commit.move, rec.now, `${concept} against ${coverage}, seed ${seed}, at ${s.t.toFixed(2)}`);
+      m.engine.step(s);
+    }
+    const rec = s.keyMoves;
+    let prev = null;
+    let last = rec.startedAt;
+    for (const c of rec.commits) {
+      assert.notEqual(c.move, prev, "a new entry only when he makes the other move");
+      assert.ok(c.at >= last, "in order");
+      assert.equal(c.toId, s.byRole[c.to].id);
+      assert.ok(rec.moves.some((x) => x.move === c.move && x.at <= c.at), "he leaned to it first");
+      prev = c.move;
+      last = c.at;
+    }
+    assert.ok(Array.isArray(rec.moves) && "now" in rec, "the lean is still there");
+    return { s, rec, jumpedAt };
+  };
+  // Yankee against Cover 3, held to a second past the last beat. The lean has the safety jump the over late
+  // on every snap, as the over crosses under him; the record names the jump only where the engine committed him.
+  let jumps = 0;
+  let leans = 0;
+  for (let seed = 500; seed < 512; seed++) {
+    const { rec, jumpedAt } = held("yankee", "cover3", seed);
+    if (rec.moves.some((x) => x.move === "jumps")) leans += 1;
+    const jump = rec.commits.find((c) => c.move === "jumps");
+    if (jumpedAt == null) {
+      assert.equal(jump, undefined, `seed ${seed}: no jump on the record, the engine never committed him`);
+      assert.ok(!rec.fact || rec.fact.by !== "jumped");
+      continue;
+    }
+    if (!jump) continue;
+    jumps += 1;
+    assert.equal(jump.by, "jumped");
+    assert.equal(jump.to, "b1", "the safety jumped the over: the post");
+    assert.ok(jump.at >= jumpedAt, "not before the engine committed him");
+    assert.deepEqual({ by: rec.fact.by, on: rec.fact.on }, { by: "jumped", on: "f1" });
+    assert.ok(Math.abs(rec.fact.at - jumpedAt) < 1e-9, "the fact carries when the engine committed him");
+  }
+  assert.ok(leans >= 10 && jumps >= 1 && jumps <= 6, `the lean has him jump on ${leans} snaps of 12; he made the jump on ${jumps}`);
+  // Smash against Cover 3: the corner's bail is the deep plan giving him the corner route.
+  const { rec } = held("smash", "cover3", 500);
+  assert.deepEqual(rec.commits.map((c) => [c.move, c.to, c.by]), [["bails", "f1", "deep"]]);
+  assert.deepEqual({ by: rec.fact.by, on: rec.fact.on }, { by: "deep", on: "f2" });
+  assert.ok(rec.fact.at <= rec.commits[0].at && rec.moves[0].at < rec.fact.at, "he leans, the plan gives him the route, then he has made the move");
 });
 
 // Everything a snap did, to the whistle: where every player and the ball were
