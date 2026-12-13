@@ -207,7 +207,7 @@ async function filmed(play, { press = null, after = 0 } = {}) {
     v.cameraOf(view, i / 60, cam);
     let nearest = Infinity;
     for (const d of state.defense) nearest = Math.min(nearest, Math.hypot(d.x - state.qb.x, d.y - state.qb.y));
-    ticks.push({ t: state.t, phase: state.phase, cam: { ...cam }, view: { ...view }, up: cam.z - view.z, nearest, pocket: v.inThePocket(state), rise: v.deepBallRise(state, ctx.deadFor) });
+    ticks.push({ t: state.t, phase: state.phase, cam: { ...cam }, view: { ...view }, up: cam.z - view.z, nearest, pocket: v.inThePocket(state), stand: v.standingTall(state), rise: v.deepBallRise(state, ctx.deadFor) });
   }
   return { ticks, state };
 }
@@ -393,6 +393,16 @@ test("the tall view comes down to his own eyes as a rusher closes, out of the po
     ups = run(1, 0.5);
     assert.ok(ups[ups.length - 1] < 1e-3, "a man a yard off: his own eyes");
     flat(run(3, TALL.clear - 0.1), 0, "and he stays down while the moment runs");
+    // A long play fake keeps him beside the line for a second. That is not a
+    // duck: the hold begins at the top of his drop, so once he is clear of
+    // the line he is as high as his drop has brought him.
+    const fake = await filmed(await called("ucDoubles", "fleaFlicker"));
+    const drop = fake.ticks.filter((k) => k.phase === "live" && k.t < fake.state.drop.setTime);
+    const beside = drop.filter((k) => k.nearest < TALL.near);
+    assert.ok(fake.state.drop.fake >= 1 && beside.some((k) => k.t > 1.2), "through the fake a defender is inside 2.4 yd of him");
+    const after = drop.filter((k) => k.t > beside[beside.length - 1].t + 0.35);
+    assert.ok(after.length > 10, "and then he drops clear of them");
+    for (const k of after) assert.ok(k.up > 0.88 * TALL.height * k.stand, `the fake does not hold him down: ${k.up} of the ${TALL.height * k.stand} his drop has brought him at ${k.t.toFixed(2)} s`);
     // The tape gone back to its start, or a new snap: he has not ducked yet.
     s.t = set.drop.setTime + 1;
     v.updateView(view, s, ctx, 1 / 60);
