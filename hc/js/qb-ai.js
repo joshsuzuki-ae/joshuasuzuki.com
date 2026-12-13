@@ -1,6 +1,9 @@
 import { command, leadPoint, earliestRelease, routeReady, autoThrowType, readSnapshot } from "../../qb/js/sim/engine.js";
 import { throwSpeed } from "../../qb/js/sim/ball.js";
 import { CONCEPTS } from "../../qb/js/sim/offense.js";
+// (The engine's own hypot: a JavaScript engine rounds Math.hypot, a power and the like its own way, and a
+// last digit is enough to send a throw elsewhere. Nothing here that decides a play may use the engine's.)
+import { hypot } from "../../qb/js/sim/math.js";
 import { keyMove } from "../../qb/js/sim/concept-keys.js";
 import { clamp } from "../../qb/js/sim/geom.js";
 import { FIELD_WIDTH } from "../../qb/js/sim/field.js";
@@ -96,7 +99,7 @@ function note(ai, state, kind, extra = {}) {
 export function windowFor(state, r, type, snapshot = readSnapshot(state)) {
   const qb = state.qb;
   const P = leadPoint(state, r, type);
-  const dist = Math.hypot(P.x - qb.x, P.y - qb.y);
+  const dist = hypot(P.x - qb.x, P.y - qb.y);
   const T = Math.max(0.18, dist / throwSpeed(type, dist, state.knobs.arm));
   const seen = snapshot.find((x) => x.id === r.id);
   let open = seen ? seen.open : 0;
@@ -114,8 +117,8 @@ function onTime(state, r) {
   if (route && r.status !== "settled" && state.drop.boot && FROM_THE_SNAP.has(route.key)) {
     const n = route.pts.length;
     const corner = n >= 2 ? route.pts[n - 2] : null;
-    const past = corner ? Math.hypot(r.x - corner.x, r.y - corner.y) : 9;
-    return route.idx >= n - 1 && past >= 1 && Math.hypot(r.x - state.qb.x, r.y - state.qb.y) >= 4;
+    const past = corner ? hypot(r.x - corner.x, r.y - corner.y) : 9;
+    return route.idx >= n - 1 && past >= 1 && hypot(r.x - state.qb.x, r.y - state.qb.y) >= 4;
   }
   if (!routeReady(r)) return false;
   // The back who checks and releases is a throw once he is out past the line. With time, he doesn't dump
@@ -268,7 +271,7 @@ function freeRusher(state) {
   let best = 9;
   for (const r of state.rushers) {
     if (!r.rush || r.rush.blockerId || r.rush.phase === "engaged" || r.rush.phase === "dropped") continue;
-    best = Math.min(best, Math.hypot(r.x - state.qb.x, r.y - state.qb.y) / Math.max(4, r.attrs.speed * 0.9));
+    best = Math.min(best, hypot(r.x - state.qb.x, r.y - state.qb.y) / Math.max(4, r.attrs.speed * 0.9));
   }
   return best;
 }
@@ -294,7 +297,7 @@ function rushClock(state) {
     if (!r.rush || r.rush.phase !== "free") continue;
     const dx = qb.x - r.x;
     const dy = qb.y - r.y;
-    const d = Math.hypot(dx, dy) || 1e-6;
+    const d = hypot(dx, dy) || 1e-6;
     const closing = ((r.vx - qb.vx) * dx + (r.vy - qb.vy) * dy) / d;
     if (closing > 1) best = Math.min(best, d / closing);
   }
@@ -335,7 +338,8 @@ function throwIt(ai, state, view, why) {
   // more the farther it goes (a screen is a toss). The long ball is the
   // hardest one to place.
   const far = view.dist || 0;
-  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + Math.max(0, far - 36) ** 2 * 0.008;
+  const past = Math.max(0, far - 36);
+  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + past * past * 0.008;
   const offset = sd > 0 ? { x: ai.dice.gauss(0, sd), y: ai.dice.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
