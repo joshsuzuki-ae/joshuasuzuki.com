@@ -1,5 +1,6 @@
 import { createRng } from "./rng.js";
 import { keyHasAnswer } from "./key-answer.js";
+import { keepsWorth } from "./read-ladder.js";
 import { clamp, lerp, angleDiff, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs } from "./players.js";
@@ -2597,8 +2598,10 @@ function checkSack(state) {
 }
 
 // setup.noPickOnRightRead (off by default; the Daily games turn it on): the
-// answer key's read, pressed on time by the standard allowance, is never
+// answer key's read, pressed where the card keeps its worth, is never
 // intercepted. Picks come from wrong reads and late throws.
+// (Exported for the tests as noPickFor.)
+export { rightReadOnTime as noPickFor };
 function rightReadOnTime(state) {
   if (!state.setup.noPickOnRightRead) return false;
   // (QB1: the answer of the key in force. First person's keys follow their own rule.)
@@ -2606,8 +2609,9 @@ function rightReadOnTime(state) {
   const best = state.setup.protectionCalls ? (an && an.bestId ? an.reads.find((r) => r.id === an.bestId) : null) : answerRead(state);
   const ti = state.throwInfo;
   if (!best || !ti || ti.throwaway || ti.targetId !== best.id) return false;
-  const d = (ti.commandT ?? ti.t) - best.idealT;
-  return d >= -0.4 && d <= (state.setup.knobs || state.knobs).rhythmWidth;
+  // Exactly where the card gives the answer its worth (read-ladder.js): the
+  // dice never take away what the grade pays, and protect nothing it doesn't.
+  return keepsWorth(state, an, best, ti.commandT ?? ti.t);
 }
 
 function airStep(state, dt) {

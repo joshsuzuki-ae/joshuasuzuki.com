@@ -7,7 +7,8 @@ import { unpack } from "../qb/js/app/first-snaps.js";
 import { createGame, snapSetup } from "../qb/js/sim/game.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { PLAYBOOK_ORDER } from "../qb/js/sim/playbooks.js";
-import { createSnap, command, step, readyToSnap, keyFits, answerRead } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, readyToSnap, keyFits, answerRead, noPickFor } from "../qb/js/sim/engine.js";
+import { keepsWorth } from "../qb/js/sim/read-ladder.js";
 import { freshSnap, callsChangePlay, analyzeSnap } from "../qb/js/sim/oracle.js";
 import { dayCeiling, dayGrade } from "../qb/js/sim/grading.js";
 import { shippedDates } from "./qb-sim/build-first-snaps.mjs";
@@ -182,6 +183,26 @@ test("every key in force is held to the Daily's own tests: the snap's own in ful
     Object.assign(s, { analysis: an, keyUnderCalls: under });
     assert.equal(!!answerRead(s), has, JSON.stringify({ an, under }));
   }
+});
+
+test("the no-pick rule is the card's own test: the answer is never picked exactly where the card keeps its worth (read-ladder.js keepsWorth), in QB1 and in first person", () => {
+  let kept = 0;
+  let not = 0;
+  for (const { setup, sc } of firstSnaps().slice(0, 40)) {
+    for (const fp of [false, true]) {
+      const s = createSnap({ ...setup, noPickOnRightRead: true, protectionCalls: fp });
+      s.analysis = sc.analysis;
+      const rd = sc.analysis.reads[0];
+      for (let d = -0.6; d <= 1.2; d += 0.05) {
+        const t = rd.idealT + d;
+        s.throwInfo = { targetId: rd.id, t, commandT: t };
+        const keeps = keepsWorth(s, s.analysis, rd, t);
+        assert.equal(noPickFor(s), keeps, `${rd.id} pressed ${d.toFixed(2)} s from his moment${fp ? " (first person)" : ""}`);
+        keeps ? kept++ : not++;
+      }
+    }
+  }
+  assert.ok(kept > 0 && not > 0, `${kept} presses kept, ${not} not`);
 });
 
 test("the day's best possible is every snap at its ceiling, never lifted to the grade he got", () => {
