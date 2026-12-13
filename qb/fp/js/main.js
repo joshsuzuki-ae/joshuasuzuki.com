@@ -206,12 +206,18 @@ const snapOptions = { ...SNAP_OPTIONS, playerEyes: scheme() === "mouse" };
 // Which first snaps keep their place under those options, and the
 // replacements of those that don't (first-key.js); null until the file is
 // read, and when it can't be used. A game started before the file is read
-// waits for it, but never longer than VERDICTS_WAIT_MS: past that it starts
-// as it would with no file. The cap is long because the page is busy with
-// the world's first draw while the file comes in (3 s in software): a cap
-// that runs out during that draw wins the race against a file already there.
+// waits for it behind the box the flow shows while it builds the Daily (so
+// Play can't be pressed twice), but never longer than VERDICTS_WAIT_MS: past
+// that it starts as it would with no file. The cap is long because the page
+// is busy with the world's first draw while the file comes in (3 s in
+// software): a cap that runs out during that draw wins the race against a
+// file already there.
 let verdicts = null;
-const verdictsRead = loadVerdicts().then((v) => (verdicts = v));
+let verdictsIn = false;
+const verdictsRead = loadVerdicts().then((v) => {
+  verdicts = v;
+  verdictsIn = true;
+});
 const VERDICTS_WAIT_MS = 10000;
 
 // The same five snaps as the main game's Daily. Passed to the flow with the
@@ -237,7 +243,7 @@ const flow = createSnapFlow({
   ui: {
     refresh: () => refreshAll(),
     closeMenu: () => closeMenu(),
-    loading: (text) => openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text))),
+    loading: (text) => showLoading(text),
     loaded: () => closeOverlay(),
     gameReady(game) {
       // A first snap known to keep its place starts at once and is keyed
@@ -300,9 +306,16 @@ const flow = createSnapFlow({
   },
 });
 
+function showLoading(text) {
+  openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text)));
+}
+
 async function newGame() {
   snapOptions.playerEyes = scheme() === "mouse";
-  await Promise.race([verdictsRead, new Promise((r) => setTimeout(r, VERDICTS_WAIT_MS))]);
+  if (!verdictsIn) {
+    showLoading("Building today's five…");
+    await Promise.race([verdictsRead, new Promise((r) => setTimeout(r, VERDICTS_WAIT_MS))]);
+  }
   return flow.newGame({ gameOptions: { snapOptions }, firstSnap: firstSnapFor(verdicts, dateKey, flow.currentBook()) });
 }
 
