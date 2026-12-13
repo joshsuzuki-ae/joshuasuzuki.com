@@ -1596,6 +1596,24 @@ function reachTime(d, P, react, reach = CONTEST_REACH) {
   return t + (vmax - v) / a + (D - dAcc) / vmax;
 }
 
+// A trailer: behind the receiver along his path, near him. How much of one
+// he is (`w`, 0 to 1: square behind him and close, fading out across his
+// path and past TRAIL_NEAR) and how far behind him he is. Null for anyone
+// not behind him.
+const TRAIL_NEAR = 5;
+const TRAIL_PHASE = 1;
+const TRAIL_GAIN_MIN = 0.5;
+function trailGap(d, r) {
+  const rs = Math.hypot(r.vx, r.vy);
+  const ex = r.x - d.x;
+  const ey = r.y - d.y;
+  const gap = Math.hypot(ex, ey);
+  if (rs < 1 || gap < 1e-6) return null;
+  const cos = (r.vx * ex + r.vy * ey) / (rs * gap);
+  const w = clamp((cos - 0.3) / 0.5, 0, 1) * clamp(TRAIL_NEAR + 1 - gap, 0, 1);
+  return w > 0 ? { gap, w } : null;
+}
+
 export function catchContest(state, r) {
   if (r.status === "blocking") return null;
   const type = autoThrowType(state, r);
@@ -1608,7 +1626,13 @@ export function catchContest(state, r) {
   for (const d of state.defense) {
     if (d.rush && d.rush.phase !== "dropped") continue;
     const react = d.ai.ballReact + (d.faceTarget ? 0 : 0.18);
-    const tD = react + reachTime(d, C, react);
+    let tD = react + reachTime(d, C, react);
+    // A man trailing the receiver along his path gets there only by running
+    // down the gap beyond TRAIL_PHASE (inside it he is on him and the catch
+    // prices him, ball.js), at what he has over the receiver's speed: the
+    // catch gives a trailer nothing more, and neither does the picture.
+    const tr = trailGap(d, r);
+    if (tr) tD = Math.max(tD, tD + tr.w * (T + Math.max(0, tr.gap - TRAIL_PHASE) / Math.max(TRAIL_GAIN_MIN, d.attrs.speed - Math.hypot(r.vx, r.vy)) - tD));
     if (tD - T < late) {
       late = tD - T;
       by = d.id;
