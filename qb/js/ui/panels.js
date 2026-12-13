@@ -196,7 +196,7 @@ export function resultCard(app, entry) {
           h("b", { text: !g.best.simulated ? "The read: " : g.best.second ? `The answers${g.best.under ? ` ${g.best.under}` : ""}: ` : `The answer${g.best.under ? ` ${g.best.under}` : ""}${g.answerWorth !== null && g.answerWorth !== undefined ? ` (${playText(g.answerWorth)})` : ""}: ` }),
           // A key worked out under protection calls leads with them (grading.js callsText).
           g.best.simulated
-            ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s${g.best.second ? ` (${playText(g.answerWorth)}), or ${g.best.second.label} on the ${g.best.second.route.toLowerCase()}, ${g.best.second.type}, at ${g.best.second.t.toFixed(2)} s (${playText(g.best.second.worth)})` : ""}.${g.best.snapMoved ? ` ${g.best.snapMoved}` : ""}${g.best.waited ? ` ${g.best.waited}` : ""}${g.best.called ? ` ${g.best.called}` : ""}`
+            ? `${g.best.calls ? `${g.best.calls}, then ` : ""}${g.best.label} on the ${g.best.route.toLowerCase()}, ${g.best.type}, at ${g.best.t.toFixed(2)} s${g.best.second ? ` (${playText(g.answerWorth)}), or ${g.best.second.label} on the ${g.best.second.route.toLowerCase()}, ${g.best.second.type}, at ${g.best.second.t.toFixed(2)} s (${playText(g.best.second.worth)})` : ""}.${g.best.keptIn ? ` ${g.best.keptIn}` : ""}${g.best.snapMoved ? ` ${g.best.snapMoved}` : ""}${g.best.waited ? ` ${g.best.waited}` : ""}${g.best.called ? ` ${g.best.called}` : ""}`
             : `${g.best.label} on the ${g.best.route.toLowerCase()}.`
         );
   return h(

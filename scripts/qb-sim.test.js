@@ -30,6 +30,7 @@ const PLACED = [
   ["the answer box names each kind of call", 1],
   ["\"on time\" on the card is the book's window", 1],
   ["the step, picked", 1],
+  ["his max protect keeps the key's answer in", 2],
   ["with a key, no note calls a throw right", 2],
   ["with a key in force, a throw to a man it didn't study", 2],
   ["a hot route that leaves no good answer", 2],
@@ -4625,6 +4626,90 @@ test("where the film room calls the man thrown to open and a defender stopped th
     }
   }
   assert.ok(n >= 3, `${n} snaps`);
+});
+
+test("his max protect keeps the key's answer in (first person's options; Reid, 14 Dec 2026, snap 1: Y on the seam, kept in by a max protect the key didn't ask for): the card called Y \"the better read\" and the box blamed the snap; now the box, the tape and the reason or a note say what his call did, and no grade moves", async () => {
+  const m = await load();
+  const options = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-14", playbook: "reid", snapOptions: options });
+  const sc = game.scenarios[0];
+  const an = sc.analysis;
+  const [y, other] = [an.reads[0], an.reads.find((r) => r.grade === "C" && r.id !== "o_RB")];
+  // The snap played with the key's own calls, his max protect or not, and one act: a throw, a throwaway, or nothing.
+  const play = (act, max = true, key = an) => {
+    const s = m.engine.createSnap({ ...m.game.snapSetup(game, sc), playClock: 20, playerEyes: true });
+    s.analysis = key;
+    m.engine.command(s, { type: "set" });
+    if (max) assert.equal(m.engine.command(s, { type: "maxProtect" }), true);
+    while (s.phase === "presnap" && s.playClock > 12) m.engine.step(s);
+    for (let i = 0; i < 600 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s);
+    for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
+      m.engine.command(s, { type: "hut" });
+      for (let i = 0; i < 9 && s.phase === "presnap"; i++) m.engine.step(s);
+    }
+    if (s.phase === "presnap") m.engine.command(s, { type: "snap" });
+    let done = false;
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+      if (act.id && s.phase === "live" && s.ball.state === "held") m.engine.command(s, { type: "look", id: act.id });
+      if (!done && s.phase === "live" && s.t >= act.t) done = act.away ? m.engine.command(s, { type: "throwAway" }) || true : act.id ? m.engine.command(s, { type: "throw", id: act.id, throwType: m.engine.autoThrowType(s, s.byId[act.id]) }) : true;
+      m.engine.step(s);
+    }
+    return s;
+  };
+  const probe = play({ t: 99 });
+  assert.deepEqual([probe.byId[y.id].label, probe.byId[y.id].pos, probe.byId[y.id].routeKey, !!(an.calls && an.calls.protection === "max"), !!other, m.engine.keyFits(probe), !!probe.keyUnderCalls], ["Y", "TE", "block", false, true, true, false], "the snap this test reads was redrawn: find another whose answer a max protect the key didn't ask for keeps in");
+  const led = "Your max protect kept Y in to block. He was the answer";
+  const box = (g) => [g.best.id, g.best.keptIn, g.best.keptAll, g.best.snapMoved];
+  const boxSays = [y.id, "Your max protect kept him in to block.", true, undefined];
+  const at = `${y.idealT.toFixed(2)} s`;
+
+  // Thrown to a clearly worse read: the minus stays, the reason leads with the call and keeps the key's numbers, and the tape says it.
+  const thrown = play({ id: other.id, t: other.idealT });
+  const g = m.grading.gradeSnap(thrown);
+  assert.equal(g.play, -0.5);
+  assert.match(g.why, new RegExp(`^${led}: (caught \\d+% of the time, against \\d+%|a success \\d+% of the time, against \\d+%|\\d+ yards a throw, against \\d+) for the [a-z ]+\\.$`), g.why);
+  assert.equal(g.release, `The answer was Y at ${at}. Your max protect kept him in.`);
+  assert.deepEqual(box(g), boxSays);
+  assert.ok(!g.notes.some((n) => n.startsWith("Your max protect")), "said once: the reason carries it");
+  // The same throw graded as a sound read at its worth: the reason is the throw's, and a note says what the call did.
+  const sound = m.grading.gradeSnap({ ...thrown, analysis: { ...an, reads: an.reads.map((r) => (r.id === other.id ? { ...r, grade: "A", value: y.value, comp: 1, int: 0 } : r)) } });
+  assert.ok(sound.play >= 0 && /^A sound read/.test(sound.why), sound.why);
+  assert.equal(sound.notes[1], `${led}.`);
+  assert.equal(sound.release, `The answer was Y at ${at}. Your max protect kept him in.`);
+
+  // Thrown away from a clean pocket, and held to a sack: marked down against the answer as before, led by the call.
+  const away = m.grading.gradeSnap(play({ away: true, t: y.idealT + 0.2 }));
+  assert.deepEqual([away.play, away.why, away.notes[0]], [-0.5, `${led}. Threw it away from a clean pocket.`, "Threw it away with time."]);
+  assert.deepEqual(box(away), boxSays);
+  const held = m.grading.gradeSnap(probe);
+  assert.deepEqual([probe.result.kind, held.play, held.why], ["sack", -1, `${led} at ${at}, and you held it.`]);
+
+  // Without his max protect the same cards read as they did, and the grades are the same either way.
+  const plain = m.grading.gradeSnap(play({ id: other.id, t: other.idealT }, false));
+  assert.ok(/ was the better read/.test(plain.why) && plain.play === g.play && plain.release === `The answer was Y at ${at}.` && plain.best.keptIn === undefined, plain.why);
+  const plainAway = m.grading.gradeSnap(play({ away: true, t: y.idealT + 0.2 }, false));
+  if (plainAway.play === -0.5) assert.deepEqual([plainAway.why, plainAway.notes[0]], ["Threw it away from a clean pocket. Y was the answer.", "Threw it away with time. Was there really nothing?"]);
+
+  // A key that asked for max protect studied the play with them in: nothing is said. (Here the key is given the call; its answer is still Y.)
+  const asked = m.grading.gradeSnap({ ...thrown, analysis: { ...an, calls: { mikeId: thrown.mikeId, slide: thrown.slide, protection: "max" } } });
+  assert.ok(asked.best.keptIn === undefined && !/Your max protect/.test(`${asked.why} ${asked.release} ${asked.notes.join(" ")}`), asked.why);
+  // Two answers on a key under his calls, only one of them kept in: the box says which, and nothing else changes.
+  const second = { ...other, grade: "B", value: 0.6, comp: 1, int: 0, chosenOn: { int: 0 } };
+  const two = { ...thrown, keyUnderCalls: true, calledKey: an, analysis: { ...an, answers: [y.id, other.id], reads: [y, second, ...an.reads.filter((r) => r !== y && r !== other)] } };
+  const both = m.grading.gradeSnap(two);
+  assert.deepEqual([both.best.keptIn, both.best.keptAll, both.release], ["Your max protect kept Y in to block.", false, "Right read."]);
+  assert.ok(!/Your max protect/.test(`${both.why} ${both.notes.join(" ")}`), both.why);
+  // Two answers and both kept in (here the back, kept in as well): the words name both, and the hold the later moment.
+  const rb = an.reads.find((r) => r.id === "o_RB");
+  assert.ok(rb && thrown.byId[rb.id].routeKey === "block");
+  const pair = (st) => ({ ...st, keyUnderCalls: true, calledKey: an, analysis: { ...an, answers: [y.id, rb.id], reads: [y, { ...rb, grade: "B", value: 0.6, comp: 1, int: 0, chosenOn: { int: 0 } }, ...an.reads.filter((r) => r !== y && r !== rb)] } });
+  const twoKept = m.grading.gradeSnap(pair(thrown));
+  assert.deepEqual([twoKept.play, twoKept.why, twoKept.release, twoKept.best.keptIn, twoKept.best.keptAll], [-0.5, "Your max protect kept Y and RB in to block. They were the answers.", `The answer was Y at ${at}. Your max protect kept both answers in.`, "Your max protect kept both in to block.", true]);
+  const twoHeld = m.grading.gradeSnap(pair(probe));
+  assert.deepEqual([twoHeld.play, twoHeld.why], [-1, `Your max protect kept Y and RB in to block. They were the answers, the later at ${at}, and you held it.`]);
+  assert.ok(!twoHeld.notes.some((n) => n.startsWith("Your max protect")), "said once");
+  // The page's box prints it.
+  assert.ok(require("node:fs").readFileSync(path.join(__dirname, "..", "qb", "js", "ui", "panels.js"), "utf8").includes("g.best.keptIn ? ` ${g.best.keptIn}` : \"\""));
 });
 
 test("the step, picked (McCarthy, 14 Dec 2026, snap 1: the slant pressed 0.29 s early and picked by the Will): the card said \"the expected play\" over a pick and showed no time but the ball's; now it gives his moment and his press and ties the pick to it", async () => {

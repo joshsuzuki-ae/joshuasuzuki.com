@@ -46,6 +46,13 @@ export function gradeSnap(state) {
   // keyView): one answer, or two on a key at the line that another read
   // beats, and there the answer isn't always the key's first read.
   const view = keyView(state, an);
+  // His max protect over a key that didn't ask for it can keep the key's
+  // answer in to block (a game with protectionCalls judges max protect
+  // against the key and doesn't remake the key under it). `kept`: the answers
+  // it keeps in; `keptAll`: their men as the words name them ("Y", or "RB and
+  // Y" on a key with two), when it keeps every one.
+  const kept = keptInAnswers(state, an, view);
+  const keptAll = kept.length && kept.length === view.answers.length ? kept.map((rd) => state.byId[rd.id].label).join(" and ") : null;
   let best = null;
   if (an && an.reads.length) {
     const b = view.lead;
@@ -64,7 +71,13 @@ export function gradeSnap(state) {
     if (b.route && p.route && p.route.key !== b.route && ROUTES[b.route]) {
       best.ran = best.route;
       best.route = ROUTES[b.route].name;
-      best.snapMoved = `${p.jetSnap ? "Snapped during his jet motion" : "With the snap when it came"}, ${p.label} ran the ${best.ran.toLowerCase()} instead`;
+      // (Not when his max protect kept the man in: that is his call, not the snap's moment.)
+      if (!kept.includes(b)) best.snapMoved = `${p.jetSnap ? "Snapped during his jet motion" : "With the snap when it came"}, ${p.label} ran the ${best.ran.toLowerCase()} instead`;
+    }
+    // His max protect kept an answer in: the box says so. (`keptAll`: every answer, which the tape says too.)
+    if (kept.length) {
+      best.keptIn = `Your max protect kept ${view.answers.length === 1 ? "him" : kept.length > 1 ? "both" : state.byId[kept[0].id].label} in to block.`;
+      best.keptAll = !!keptAll;
     }
     // Snapped in jet motion the key is the in-motion one (engine.js
     // keyAtSnap). When the answer once he is set was worth more, the box says
@@ -115,7 +128,12 @@ export function gradeSnap(state) {
     best = bestPlayer ? { id: bestPlayer.id, label: bestPlayer.label, route: bestPlayer.route ? bestPlayer.route.name : bestPlayer.routeKey } : null;
   }
   const oracleRead = an && ti ? an.reads.find((r) => r.id === ti.targetId) : null;
-  const done = (label, extra = {}) => finish(playGrade(state, checks, { an, view, oracleRead, none, keyed, ...extra }), label, notes, checks, best, state, gradedAsRead, none ? 0 : an && an.reads.length ? readWorth(state, view.lead).value : null, view);
+  const done = (label, extra = {}) => {
+    const play = playGrade(state, checks, { an, view, oracleRead, none, keyed, keptAll, ...extra });
+    // Where the reason doesn't lead with what his max protect did, a note says it.
+    if (keptAll && extra.kind !== "delay" && !play.why.startsWith(keptInWords(keptAll))) notes.splice(Math.min(1, notes.length), 0, `${keptInWords(keptAll)}.`);
+    return finish(play, label, notes, checks, best, state, gradedAsRead, none ? 0 : an && an.reads.length ? readWorth(state, view.lead).value : null, view);
+  };
 
   // Pre-snap: did they get to the right play?
   // The tape says what the code meant; at the line he only said the word.
@@ -219,7 +237,8 @@ export function gradeSnap(state) {
     return done("Scramble", { kind: "scramble", offSchedule });
   }
   if (ti && ti.throwaway) {
-    notes.unshift(state.pressure.level === "clean" ? "Threw it away with time. Was there really nothing?" : "Smart throwaway. Live for the next down.");
+    // (With his answer kept in by his own max protect there may well have been nothing.)
+    notes.unshift(state.pressure.level !== "clean" ? "Smart throwaway. Live for the next down." : keptAll ? "Threw it away with time." : "Threw it away with time. Was there really nothing?");
     return done("Throwaway", { kind: "away" });
   }
 
@@ -436,7 +455,7 @@ function playGrade(state, checks, ctx) {
       // (With no good answer there was nothing to hold it past: throwing it away is the expected play.)
       if (ctx.none) return out(0, `${noAnswerWords(state)}: throwing it away is the expected play.`);
       if (passedUp(state, ctx)) return afterTheAnswer(state, ctx, out, 0, "Then threw it away.");
-      if (ti.pressure === "clean" && answer && answer.value >= 0.25) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
+      if (ti.pressure === "clean" && answer && answer.value >= 0.25) return out(-0.5, ctx.keptAll ? `${keptInWords(ctx.keptAll)}. Threw it away from a clean pocket.` : `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
       return out(0, "Threw it away under pressure: the expected play.");
     }
     default:
@@ -485,14 +504,18 @@ const routeWord = (state, rd) => {
 };
 // A clearly worse read, with what made it so: a caught ball marked down is
 // told how that throw fares, not only who the answer was.
-function betterRead(state, answer, rd) {
-  const who = state.byId[answer.id].label;
-  if (rd.int >= SOUND_INT) return `${who} was the better read: the ${routeWord(state, rd)} is picked ${pct(rd.int)} of the time.`;
-  const t = telling(answer, rd);
-  if (t) return `${who} was the better read: ${t.yards ? `${t.a} yards a throw, against ${t.b}` : `${t.word} ${pct(t.a)} of the time, against ${pct(t.b)}`} for the ${routeWord(state, rd)}.`;
+// (`keptAll`: his max protect kept the answer in to block. He couldn't throw
+// to that man, so the card doesn't call him "the better read": it says what
+// the call did, then the same numbers.)
+function betterRead(state, answer, rd, keptAll = null) {
+  const lead = keptAll ? keptInWords(keptAll) : `${state.byId[answer.id].label} was the better read`;
+  if (rd.int >= SOUND_INT) return `${lead}: the ${routeWord(state, rd)} is picked ${pct(rd.int)} of the time.`;
+  // (Two answers kept in: the numbers that follow are one man's, so they are left out.)
+  const t = keptAll && keptAll.includes(" and ") ? null : telling(answer, rd);
+  if (t) return `${lead}: ${t.yards ? `${t.a} yards a throw, against ${t.b}` : `${t.word} ${pct(t.a)} of the time, against ${pct(t.b)}`} for the ${routeWord(state, rd)}.`;
   // Level on the catch, the success and the yards: what is left is how often it is picked.
-  if (Math.round(rd.int * 100) > Math.round((answer.int || 0) * 100)) return `${who} was the better read: the ${routeWord(state, rd)} is picked ${pct(rd.int)} of the time.`;
-  return `${who} was the better read.`;
+  if (Math.round(rd.int * 100) > Math.round((answer.int || 0) * 100)) return `${lead}: the ${routeWord(state, rd)} is picked ${pct(rd.int)} of the time.`;
+  return `${lead}.`;
 }
 
 function unsoundBeat(state, rd, way, isAnswer) {
@@ -584,7 +607,7 @@ function throwGrade(state, checks, ctx, out, lift) {
   else if (isAnswer) [g, why] = [top.value, `${beatWords(v)}${top.why}`];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
   else if (rd.int >= 0.4) [g, why] = [-1, `${pct(rd.int)} of these throws are picked. A danger play.`];
-  else if (tag === "C") [g, why] = [-0.5, betterRead(state, answer, rd)];
+  else if (tag === "C") [g, why] = [-0.5, betterRead(state, answer, rd, ctx.keptAll)];
   else {
     const own = thrownWorth(state, rd);
     [g, why] = own.value > top.value ? [top.value, `${beatWords(v)}A sound read, worth no more than the answer's ${signed(top.value)}.`] : [own.value, `${beatWords(v)}A sound read. ${own.why}`];
@@ -807,6 +830,23 @@ function passedUp(state, ctx) {
   return t !== null && t > a.idealT + state.knobs.rhythmWidth + HELD_PAST;
 }
 
+// The answers of the key in force that his max protect keeps in to block:
+// backs and tight ends, where the key didn't ask for max protect. (A key
+// that asked for it, or one made under it, studied the play with them in.)
+function keptInAnswers(state, an, view) {
+  if (!state.maxProtect || !an || (an.calls && an.calls.protection === "max")) return [];
+  return view.answers.filter((rd) => state.byId[rd.id] && state.byId[rd.id].routeKey === "block");
+}
+// What that call did, as the reason, the note and the hold lead with it
+// (`who`: "Y", or "RB and Y" where it kept both answers of a key with two).
+const keptInWords = (who) => `Your max protect kept ${who} in to block. ${who.includes(" and ") ? "They were the answers" : "He was the answer"}`;
+// Held past the answer `a`, as the reason says it.
+function heldWords(state, ctx, a) {
+  const who = state.byId[a.id].label;
+  if (ctx.keptAll) return `${keptInWords(ctx.keptAll)}${ctx.keptAll.includes(" and ") ? ", the later" : ""} at ${a.idealT.toFixed(2)} s, and you held it.`;
+  return `Held it: ${who} was the ${ctx.none ? "best of what was left" : "answer"} at ${a.idealT.toFixed(2)} s.`;
+}
+
 // Held past the answer: -0.5, and what he made of it after (gain: the play
 // grade it earns on its own) on top, capped at the answer's worth.
 // Minor faults don't stack past -0.5: only a danger play (gain -1 or below)
@@ -814,7 +854,7 @@ function passedUp(state, ctx) {
 // adds nothing, and nothing after it is "the expected play".
 function afterTheAnswer(state, ctx, out, gain, what) {
   const a = ctx.view.last;
-  const held = `Held it: ${state.byId[a.id].label} was the ${ctx.none ? "best of what was left" : "answer"} at ${a.idealT.toFixed(2)} s.`;
+  const held = heldWords(state, ctx, a);
   const r = state.result;
   const made = r.kind === "complete" || r.kind === "scramble";
   let g = gain;
@@ -846,7 +886,7 @@ function sackGrade(state, checks, ctx) {
   const heldPast = answer && answer.value >= 0.25 && r.t > limit && !queued;
   const heldLong = !answer && r.t > limit && !queued;
   if (heldPast || heldLong) {
-    const why = heldPast ? `Held it: ${state.byId[answer.id].label} was the ${ctx.none ? "best of what was left" : "answer"} at ${answer.idealT.toFixed(2)} s.` : "Held it past the last beat.";
+    const why = heldPast ? heldWords(state, ctx, answer) : "Held it past the last beat.";
     if (r.fumble) return out(-1.5, `${why} And the ball came out. A danger play.`);
     return out(heldPast ? -1 : -0.5, why);
   }
@@ -1032,7 +1072,7 @@ function releaseVerdict(state, checks, best) {
     if (best.id !== ti.targetId) return `The best of what was left was ${best.label}${best.t ? ` at ${best.t.toFixed(2)} s` : ""}.`;
     return rightMan(state, checks).replace(/^Right (read|man)/, "The best of what was left");
   }
-  if (best.id !== ti.targetId && !(best.second && best.second.id === ti.targetId)) return `The ${best.simulated ? "answer" : "read"} was ${best.label}${best.t ? ` at ${best.t.toFixed(2)} s` : ""}.`;
+  if (best.id !== ti.targetId && !(best.second && best.second.id === ti.targetId)) return `The ${best.simulated ? "answer" : "read"} was ${best.label}${best.t ? ` at ${best.t.toFixed(2)} s` : ""}.${best.keptAll ? ` Your max protect kept ${best.second ? "both answers" : "him"} in.` : ""}`;
   return rightMan(state, checks);
 }
 function rightMan(state, checks) {
