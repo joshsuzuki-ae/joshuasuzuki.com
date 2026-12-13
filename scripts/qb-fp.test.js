@@ -588,7 +588,7 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
       eyes.watchEyes(w, s);
     }
     // (answer: the role the key names as the answer, for the praise.)
-    if (answer) s.analysis = { bestId: s.byRole[answer].id };
+    if (answer) s.analysis = { bestId: s.byRole[answer].id, reads: [{ id: s.byRole[answer].id, value: 1.2, comp: 0.75, air: 30, idealT: 1 }] };
     return { s, w, line: eyes.eyesLine(w, s, !!look) };
   }
   const keyboard = play(null);
@@ -609,6 +609,10 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.equal(/That is the way to throw it\.$/.test(eyes.eyesLine(answered.w, answered.s, true, onBeat).card), answered.s.result.kind === "complete");
   for (const g of [{ play: -0.5, checks: { timing: "late" } }, { play: 1.5, checks: { timing: "late" } }, { play: 0, checks: { timing: "on" } }])
     assert.ok(!/That is the way/.test(eyes.eyesLine(answered.w, answered.s, true, g).card), "no praise beside a throw the card marks down or calls late");
+  // After a call of his at the line: a key made under it is read like any other, and where that key has no answer (the card's "no good answer after the call") the line says nothing.
+  assert.ok(eyes.eyesLine(answered.w, { ...answered.s, keyUnderCalls: true }, true, onBeat), "a key under his calls with an answer");
+  assert.equal(eyes.eyesLine(answered.w, { ...answered.s, keyUnderCalls: true, analysis: { reads: [], bestId: null } }, true, onBeat), null, "a key under his calls with none: silent");
+  assert.equal(eyes.eyesLine(answered.w, { ...answered.s, keyUnderCalls: true, analysis: { ...answered.s.analysis, reads: answered.s.analysis.reads.map((r) => ({ ...r, value: 0.1 })) } }, true, onBeat), null, "nor where its first read fails the answer's tests");
   assert.equal(off.line.tape, "You had looked the safety off the post.");
   assert.ok(off.w.sep >= eyes.EYES.behind);
 
@@ -724,10 +728,21 @@ test("the first snap's verdict is the engine's for this simulation and these opt
   assert.equal(fk.keyIsHere({ scenario: { analysis: null } }), false);
   assert.equal(fk.keyIsHere({ scenario: null }), false);
   assert.equal(fk.keyIsHere({ scenario: { analysis: { bestId: "o_X" } } }), true);
+  // Nor before the key under a call of his at the line is there (the flow's keyPending, while which the football holds): then the press is kept by the flow and fired when the key lands.
+  const keying = { keyPending: () => true };
+  const idle = { keyPending: () => false };
+  assert.equal(fk.keyIsHere({ scenario: { analysis: { bestId: "o_X" } } }, keying), false);
+  assert.equal(fk.keyIsHere({ scenario: { analysis: { bestId: "o_X" } } }, idle), true);
+  assert.equal(fk.keyIsHere({ scenario: { analysis: null } }, idle), false);
+  assert.deepEqual([fk.snapIsKept(keying), fk.snapIsKept(idle), fk.snapIsKept(null)], [true, false, false]);
   const main = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.equal((main.match(/flow\.doSnap\(\)/g) || []).length, 2, "two places snap the ball");
-  assert.match(main, /if \(s\.phase === "presnap"\) return keyIsHere\(app\) \? flow\.doSnap\(\) : undefined;/);
-  assert.match(main, /bench\.wait <= 0 && keyIsHere\(app\)\) \{\s*flow\.doSnap\(\);/);
+  assert.match(main, /if \(s\.phase === "presnap"\) return keyIsHere\(app, flow\) \|\| snapIsKept\(flow\) \? flow\.doSnap\(\) : undefined;/);
+  assert.match(main, /bench\.wait <= 0 && keyIsHere\(app, flow\)\) \{\s*flow\.doSnap\(\);/);
+  assert.ok(!/keyIsHere\(app\)/.test(main), "every question about the key asks the flow too");
+  // Every call at the line goes through the flow, which keys it: first person makes no key of its own.
+  assert.ok(!/\bcommand\(s, \{ type: "(kill|audible|maxProtect|hardCount|dummy)"/.test(main), "no call at the line made past the flow");
+  assert.ok(!/oracle\.analyze\(/.test(main), "and no key asked for here");
 });
 
 test("started at once or after its key, the first snap is the same game", async () => {
