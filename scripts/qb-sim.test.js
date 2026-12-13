@@ -3577,6 +3577,104 @@ test("play grades: the ladder in press time. Before anything the key studied a t
   }
 });
 
+// The key with the moment it studies past read `i`'s window for the grade
+// only (oracle.js `later`): a hitch after the read's moment, worth `share`
+// of the answer's value, picked `int`.
+function withLater(key, i, share, int = 0, gap = 0.42) {
+  const reads = key.reads.slice();
+  reads[i] = { ...reads[i], later: { t: reads[i].idealT + gap, value: share * key.reads[0].value, int, open: 0.5, beat: "later" } };
+  return { ...key, reads };
+}
+
+test("play grades: the late side. A read with no later beat keeps its worth for 0.3 s past its window unless the moment the key studied there says the throw has gone; then it takes that moment's minus from the window's end. Nothing rises, and nothing in a window changes", async () => {
+  const m = await load();
+  const snaps = laddered(m, 2);
+  assert.ok(snaps.length >= 1);
+  for (const { game, sc, an } of snaps) {
+    const a = an.reads[0];
+    const where = `${sc.concept} vs ${sc.coverage}`;
+    const w = m.knobs.KNOBS.rhythmWidth;
+    const graded = (analysis, t, id = a.id, knobs = {}) => {
+      const s = pressRead(m, game, sc, analysis, id, t);
+      s.knobs = { ...s.knobs, ...knobs };
+      return { g: m.grading.gradeSnap(s), s };
+    };
+    const grade = (...args) => graded(...args).g;
+    const plain = keyWith(an, null);
+    const stillThere = withLater(plain, 0, 0.9);
+    const gone = withLater(plain, 0, 0.1);
+    const presses = [-0.3, 0, w - 0.02, w + 0.05, w + 0.1, w + 0.2, w + 0.27, w + 0.35, 0.42, 0.42 + w - 0.02, 0.42 + w + 0.05, w + 0.9];
+
+    // Today's rule, which a sound later moment leaves exactly as it is: no wider window, nothing raised.
+    for (const d of presses) {
+      const [was, now] = [grade(plain, a.idealT + d), grade(stillThere, a.idealT + d)];
+      assert.deepEqual([now.play, now.why, now.release, now.checks.verdict], [was.play, was.why, was.release, was.checks.verdict], `${where}: a sound later moment changes nothing ${d} from the read's moment`);
+    }
+    const hair = grade(stillThere, a.idealT + w + 0.1);
+    assert.deepEqual([hair.play, hair.release, hair.checks.verdict], [1, "Right read, a hair late.", "late"]);
+    // The worth ends where it does today, 0.3 s past the window: the later moment is no beat to be praised on, and its own window widens nothing.
+    assert.deepEqual([grade(stillThere, a.idealT + w + 0.35).play, grade(stillThere, a.idealT + 0.42 + w - 0.02).play], [-0.5, -0.5]);
+    assert.ok(!/it was there too/.test(grade(stillThere, a.idealT + 0.42).why + grade(stillThere, a.idealT + 0.42).release));
+
+    // Unsound there, the throw has gone: its minus from the window's end to that moment's own window, then late as today.
+    for (const d of presses) {
+      const [was, now] = [grade(plain, a.idealT + d), grade(gone, a.idealT + d)];
+      assert.ok(now.play <= was.play, `${where}: nothing rises (${d}: ${was.play} to ${now.play})`);
+      if (d <= w) assert.deepEqual([now.play, now.why, now.release], [was.play, was.why, was.release], `${where}: nothing thrown in the window changes (${d})`);
+      else if (d <= 0.42 + w) {
+        assert.equal(now.play, -0.5, `${where}: gone ${d} from his moment: ${now.why}`);
+        assert.ok(/^Late: by then /.test(now.why), now.why);
+        assert.deepEqual([now.checks.verdict, now.release], ["lateGone", "Right man, late."]);
+        assert.ok(!now.notes.some((n) => /^Late: the window was|^Rhythm:|Right read/.test(n)), `one verdict on the timing: ${now.notes.join(" / ")}`);
+      } else assert.deepEqual([now.play, now.checks.verdict], [was.play, "late"], `${where}: past that moment's window it is late, as today`);
+    }
+    // The grade is the read's: caught anyway, it stands and the note says so.
+    {
+      const { s } = graded(gone, a.idealT + w + 0.1);
+      s.result = { kind: "complete", yards: 22, t: s.result.t };
+      const caught = m.grading.gradeSnap(s);
+      assert.equal(caught.play, -0.5);
+      assert.ok(/^Late: by then .* was closing on him\. He got away with it; throw it on the beat\.$/.test(caught.why), caught.why);
+    }
+    // A later moment the key's throws are picked on is a danger play, by the cutoffs every studied beat has.
+    for (const [int, play] of [[0.32, -0.5], [0.45, -1], [0.65, -1.5]]) {
+      const g = grade(withLater(plain, 0, 0.9, int), a.idealT + w + 0.1);
+      assert.equal(g.play, play, `${where}: a later moment picked ${int}: ${g.why}`);
+      if (play <= -1) assert.ok(new RegExp(`^Late: ${Math.round(int * 100)}% of throws on that beat are picked\\.( He got away with it\\.)? A danger play\\.$`).test(g.why), g.why);
+    }
+
+    // Which reads it counts for (knobs.laterStudy). By default a read worth a plus: a read worth 0 keeps its 0 a hair late.
+    const flat = { ...plain, reads: [{ ...plain.reads[0], air: 3, window: 3 }, ...plain.reads.slice(1)] };
+    assert.equal(grade(flat, a.idealT).answerWorth, 0);
+    const flatGone = withLater(flat, 0, 0.1);
+    assert.equal(grade(flatGone, a.idealT + w + 0.1).play, 0, `${where}: worth 0, a hair late, stays 0`);
+    assert.equal(grade(flatGone, a.idealT + w + 0.1).release, "Right read, a hair late.");
+    assert.equal(grade(flatGone, a.idealT + w + 0.1, a.id, { laterStudy: "all" }).play, -0.5, "with every read counted it takes the minus");
+    assert.equal(grade(gone, a.idealT + w + 0.1, a.id, { laterStudy: "all" }).play, -0.5);
+    assert.equal(grade(gone, a.idealT + w + 0.1, a.id, { laterStudy: "none" }).play, 1, "switched off, today's rule");
+    assert.equal(grade(gone, a.idealT + w + 0.1, a.id, { laterStudy: "plus" }).play, -0.5);
+
+    // Beside an earlier other beat: the early side is what it was, and the late side reads the later moment.
+    const both = withLater(keyWith(an, -0.42, 0.1), 0, 0.1);
+    assert.deepEqual([grade(both, a.idealT - 0.42).play, grade(both, a.idealT - 0.38).play, grade(both, a.idealT).play], [-0.5, 0, 1]);
+    assert.deepEqual([grade(both, a.idealT + w + 0.1).play, grade(both, a.idealT + w + 0.1).checks.verdict], [-0.5, "lateGone"]);
+    assert.equal(grade(withLater(keyWith(an, -0.42, 0.1), 0, 0.9), a.idealT + w + 0.1).play, 1);
+    // A read that has a later beat of its own is judged there, not at the grade-only moment.
+    const ownLater = withLater(keyWith(an, 0.42, 0.9), 0, 0.1);
+    assert.deepEqual([grade(ownLater, a.idealT + 0.42).play, grade(ownLater, a.idealT + 0.42).checks.verdict], [1, "lateBeatSound"]);
+
+    // A sound read is held to the same: worth a plus and gone, the minus, naming him; and it counts as a plus only if the answer's worth lets it be one.
+    const b = an.reads[1];
+    const soundGone = withLater(keyWithSound(an, null), 1, 0.1);
+    const sg = grade(soundGone, b.idealT + w + 0.1, b.id);
+    assert.equal(sg.play, -0.5, `${where}: the sound read, gone: ${sg.why}`);
+    assert.ok(/^Late to \S+: by then /.test(sg.why), sg.why);
+    assert.equal(grade(withLater(keyWithSound(an, null), 1, 0.9), b.idealT + w + 0.1, b.id).play, grade(keyWithSound(an, null), b.idealT + w + 0.1, b.id).play);
+    const capped = { ...soundGone, reads: [{ ...soundGone.reads[0], air: 3, window: 3 }, ...soundGone.reads.slice(1)] };
+    assert.equal(grade(capped, b.idealT + w + 0.1, b.id).play, 0, "a sound read capped at an answer worth 0 is worth 0: today's rule");
+  }
+});
+
 test("play grades: one verdict on timing a card. The rhythm line shows only when the read's own beat note has nothing to say", async () => {
   const m = await load();
   const beatSaid = /^(Early|Late|A beat early|A hitch late|Between the beats|Thrown before)/;
