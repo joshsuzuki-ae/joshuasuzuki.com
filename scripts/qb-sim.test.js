@@ -2834,6 +2834,8 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
         if (s.mikeId !== an.calls.mikeId) command(s, { type: "mike", id: an.calls.mikeId });
         if (s.slide !== an.calls.slide) command(s, { type: "slide", value: an.calls.slide });
         if (an.calls.protection === "max") command(s, { type: "maxProtect" });
+        // (The key's own calls ask for no other key, in the flow or out of it: engine.js keyFits, callsFor.)
+        assert.ok(!m.oracle.callsChangePlay({ ...setup, lineCalls: an.calls }, m.engine.callsFor(an, s.callsMade)) && m.engine.keyFits(s), "the key's own calls ask for no other key");
       }
       if (s.playClock < 18 && readyToSnap(s)) command(s, { type: "hut" });
       step(s);

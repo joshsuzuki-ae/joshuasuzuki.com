@@ -1,4 +1,4 @@
-import { DT, command, step, autoThrowType, keyAtSnap } from "../sim/engine.js";
+import { DT, command, step, autoThrowType, keyAtSnap, callsFor } from "../sim/engine.js";
 import { callsChangePlay } from "../sim/oracle.js";
 import { keyHasAnswer } from "../sim/key-answer.js";
 import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
@@ -658,10 +658,9 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       ui.refresh();
     };
     // (With the snap's own key's protection calls made first. Over a key that
-    // asked for max protect his own presses of it change nothing, however he
-    // leaves it: whether he made the key's call is the grade's to judge.)
-    const asked = own && own.calls && own.calls.protection === "max";
-    if (own && !callsChangePlay(own.calls ? { ...setup, lineCalls: own.calls } : setup, asked ? calls.filter((c) => c.type !== "maxProtect") : calls)) return put(own);
+    // asked for max protect his own presses of it change nothing: engine.js
+    // callsFor, as keyFits has it.)
+    if (own && !callsChangePlay(own.calls ? { ...setup, lineCalls: own.calls } : setup, callsFor(own, calls))) return put(own);
     const ask = { want, huts: (app.keying ? app.keying.huts : 0) + (s.queuedHuts || 0) };
     // (Huts already waiting on a motion wait on the key as well.)
     s.queuedHuts = 0;

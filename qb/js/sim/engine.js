@@ -459,9 +459,20 @@ export const isPlayCall = (setup, type) => PLAY_CALLS.has(type);
 // nothing). One rule for every game. With the protectionCalls option (first
 // person) his Mike and slide are no part of it: they are judged against the
 // key's own calls by the grade (isPlayCall).
+// Over a key that asked for max protect his own presses of it are no part of
+// it, however he leaves it: whether he made the key's call is the grade's
+// to judge (grading.js madeKeyCalls).
 export function keyFits(state) {
-  if (!state.analysis) return false;
-  return JSON.stringify(state.keyCalls) === JSON.stringify(state.callsMade);
+  const an = state.analysis;
+  if (!an) return false;
+  const set = state.setKey && an === state.setKey.inMotion ? state.setKey : an;
+  return JSON.stringify(callsFor(set, state.keyCalls)) === JSON.stringify(callsFor(set, state.callsMade));
+}
+
+// His play calls as the key `an` is held to them: less max protect where it
+// asked for max protect.
+export function callsFor(an, calls) {
+  return an && an.calls && an.calls.protection === "max" ? calls.filter((c) => c.type !== "maxProtect") : calls;
 }
 
 // The answers of the key in force (key-answer.js keyAnswers): the one place
