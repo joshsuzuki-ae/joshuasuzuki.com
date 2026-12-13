@@ -316,7 +316,7 @@ async function newGame() {
     showLoading("Building today's five…");
     await Promise.race([verdictsRead, new Promise((r) => setTimeout(r, VERDICTS_WAIT_MS))]);
   }
-  return flow.newGame({ gameOptions: { snapOptions }, firstSnap: firstSnapFor(verdicts, dateKey, flow.currentBook()) });
+  return flow.newGame({ gameOptions: { snapOptions }, firstSnap: firstSnapFor(verdicts, dateKey, flow.currentBook(), snapOptions) });
 }
 
 function nextSnap() {
