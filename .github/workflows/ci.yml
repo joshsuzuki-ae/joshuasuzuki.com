@@ -13,8 +13,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# scripts/verify.sh, run as three jobs (its QB_SUITES says which part): all
-# of it in one job was within a minute of the ten-minute limit.
+# scripts/verify.sh, run as several jobs (its QB_SUITES says which part, and
+# QB_SIM_SHARDS which of the simulation suite's four shards): all of it in
+# one job was within a minute of the ten-minute limit, and so were the four
+# simulation shards in one.
 jobs:
   verify:
     name: verify
@@ -35,9 +37,13 @@ jobs:
           QB_SUITES: skip
 
   simulation:
-    name: simulation
+    name: simulation ${{ matrix.shard }} of 4
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +57,7 @@ jobs:
         run: ./scripts/verify.sh
         env:
           QB_SUITES: sim
+          QB_SIM_SHARDS: ${{ matrix.shard }}
 
   flow-and-world:
     name: flow and world

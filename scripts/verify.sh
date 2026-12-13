@@ -19,7 +19,9 @@ fi
 #                           small suites (state dice, audio), the ESPN
 #                           connector
 #   QB_SUITES=sim           only the simulation suite, in its four shards,
-#                           and the concept keys' test
+#                           and the concept keys' test (QB_SIM_SHARDS takes
+#                           some of the shards: CI runs each in a job of its
+#                           own, the concept keys with shard 0)
 #   QB_SUITES="flow world"  only the comparison and snap-flow suites (flow)
 #                           and the Gameday and players suites (world);
 #                           either may be given alone
@@ -29,6 +31,18 @@ for suite in ${QB_SUITES}; do
     skip | sim | flow | world) ;;
     *)
       echo "ERROR: QB_SUITES has no \"${suite}\" (skip, sim, flow, world)." >&2
+      exit 2
+      ;;
+  esac
+done
+# QB_SIM_SHARDS: which of the simulation suite's four shards a sim run takes
+# (all four at once if unset).
+QB_SIM_SHARDS="${QB_SIM_SHARDS:-0 1 2 3}"
+for shard in ${QB_SIM_SHARDS}; do
+  case "${shard}" in
+    0 | 1 | 2 | 3) ;;
+    *)
+      echo "ERROR: QB_SIM_SHARDS has no \"${shard}\" (0 to 3)." >&2
       exit 2
       ;;
   esac
@@ -90,20 +104,22 @@ node scripts/qb-state-dice.test.js
 fi
 
 if wants sim; then
-# The simulation suite runs as four shards at once (scripts/qb-sim.test.js
-# places its tests); each shard's output follows when they're all done.
+# The simulation suite runs as four shards (scripts/qb-sim.test.js places its
+# tests), those QB_SIM_SHARDS takes at once; each shard's output follows when
+# they're all done.
+sim_shards=(${QB_SIM_SHARDS})
 sim_logs=()
 sim_pids=()
-for shard in 0 1 2 3; do
+for shard in "${sim_shards[@]}"; do
   log="$(mktemp)"
   sim_logs+=("${log}")
   QB_SIM_SHARD="${shard}/4" node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim.test.js >"${log}" 2>&1 &
   sim_pids+=("$!")
 done
 sim_failed=0
-for k in 0 1 2 3; do
+for k in "${!sim_shards[@]}"; do
   wait "${sim_pids[$k]}" || sim_failed=1
-  echo "==> Simulation suite, shard ${k} of 4"
+  echo "==> Simulation suite, shard ${sim_shards[$k]} of 4"
   cat "${sim_logs[$k]}"
   rm -f "${sim_logs[$k]}"
 done
@@ -114,8 +130,8 @@ fi
 fi
 
 # The concept keys' test (all simulation, so it goes with the simulation
-# suite) runs beside the tests below.
-if wants sim; then
+# suite, and with its shard 0) runs beside the tests below.
+if wants sim && [[ " ${QB_SIM_SHARDS} " == *" 0 "* ]]; then
 keys_log="$(mktemp)"
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-concept-keys.test.js >"${keys_log}" 2>&1 &
 keys_pid="$!"
@@ -140,7 +156,7 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gameday.te
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-players.test.js
 fi
 
-if wants sim; then
+if wants sim && [[ " ${QB_SIM_SHARDS} " == *" 0 "* ]]; then
 keys_failed=0
 wait "${keys_pid}" || keys_failed=1
 echo "==> Concept keys"
