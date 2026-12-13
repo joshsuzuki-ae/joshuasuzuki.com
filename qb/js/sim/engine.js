@@ -1625,7 +1625,12 @@ export function catchContest(state, r) {
   let by = null;
   for (const d of state.defense) {
     if (d.rush && d.rush.phase !== "dropped") continue;
-    const react = d.ai.ballReact + (d.faceTarget ? 0 : 0.18);
+    // A man in man coverage on someone else has his eyes on his man, not the
+    // quarterback: he breaks on this ball only once it is thrown, with the
+    // play's reaction for a man not facing the quarterback (reactToBall),
+    // carrying on where his man is taking him until then (reachTime).
+    const otherMan = d.ai.assign.t === "man" && d.ai.assign.targetId && d.ai.assign.targetId !== r.id;
+    const react = d.ai.ballReact + (d.faceTarget && !otherMan ? 0 : 0.18);
     let tD = react + reachTime(d, C, react);
     // A man trailing the receiver along his path gets there only by running
     // down the gap beyond TRAIL_PHASE (inside it he is on him and the catch
