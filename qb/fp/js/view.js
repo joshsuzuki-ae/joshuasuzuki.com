@@ -59,7 +59,9 @@ export function deepBallRise(s, deadFor = 0) {
 // once he has started down he goes no higher until nobody has been inside
 // `near` yards for `clear` seconds of the play: a rusher shed for a moment,
 // or held on a block a yard or two off, does not ride the view up and down.
-// Then he stands back up, slower (`up` a second).
+// Then he stands back up, slower (`up` a second). That hold begins at the
+// top of his drop: on the way up the nearest man is the line he is backing
+// away from, or the one he is faking a handoff beside.
 export const TALL = { on: false, height: 0.2, near: 2.4, hit: 1.3, least: 0.4, down: 20, up: 5, clear: 0.5 };
 
 // Holding the ball in the pocket to throw it: not a called run or an option,
@@ -301,10 +303,14 @@ function standTall(view, s, ctx, sky, cut, dt) {
   const k = cut ? 1 : ease(dt, 14);
   // Once the ball is gone he keeps what he had, until the whistle.
   if (s.phase !== "air" && s.phase !== "yac") {
-    view.tall += (standingTall(s) - view.tall) * k;
+    const stand = standingTall(s);
+    view.tall += (stand - view.tall) * k;
     if (inThePocket(s)) {
       const left = roomToStand(s);
-      if (left < 1) {
+      if (stand < 1) {
+        view.duck = left;
+        view.clear = null;
+      } else if (left < 1) {
         view.duck = Math.min(view.duck, left);
         view.clear = null;
       } else if (view.duck < 1) {
