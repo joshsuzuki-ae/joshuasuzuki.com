@@ -91,7 +91,7 @@ says how often he threw the right read on time, or that nothing stood out.
 | Sacks taken: sacks on dropbacks with the rush on him (not counted if the throw was already called, or if it got home before the answer's window closed) | `pressureSackPct` |
 | Checkdowns: throws to the checkdown back when he and someone else were out, against an even share of the other men | `checkdownPct` |
 | Throwaways: per dropback, expected more with the rush on him | `throwawayPct` |
-| Risky throws: picked, thrown to the trap, or to a covered man, against how covered the other men were when the ball left (never the answer's read on time) | `riskPct` |
+| Risky throws: picked, thrown to the trap, or to a man his result card calls covered, against how many of the other men the card calls covered when the ball left (never the answer's read on time) | `riskPct` |
 | Hot throws: against a blitz or a free rusher, the ball out by the answer's time (or the top of the drop if later) | `blitzQuickPct` |
 | Hard counts: hard counts and dummy calls when the count could be varied | `offsidesPer100` |
 | Kills and audibles | None: not charted publicly, so shown for the player only |

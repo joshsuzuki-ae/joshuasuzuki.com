@@ -788,22 +788,10 @@ function ownError(state) {
 // How the right read's incompletion is named on the card.
 const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tipped", "batted at the line": "Batted at the line", contested: "Contested", "off target": "Off target", overthrown: "Overthrown", uncatchable: "Uncatchable", "out of bounds": "Out of bounds" };
 
-// The picture's own bands (engine.js readSnapshot: 0.7 is a dead heat between
-// the ball and the first defender to the catch, more when the ball is there
-// first). The quarterback comparison counts a throw to a man under 0.4 as a
-// risky one with these, at any depth (comparison/observe.js).
-export const OPEN_BANDS = [
-  [1.0, "open"],
-  [0.7, "even"],
-  [0.4, "tight"],
-  [-Infinity, "covered"],
-];
-export function openWord(open) {
-  return OPEN_BANDS.find(([from]) => open >= from)[1];
-}
-
 // The film room on the card: a word for how open each man was when the ball
-// left. A word should mean about the same chance of a catch on any throw,
+// left, from the picture's scale (engine.js readSnapshot: 0.7 is a dead heat
+// between the ball and the first defender to the catch, more when the ball is
+// there first). A word should mean about the same chance of a catch on any throw,
 // and one cut on the picture's scale doesn't: under 0.4 a deep throw is
 // caught about one time in eight and a short one nearly half the time. So
 // the cuts go by how far downfield the man is at the release (FILM_BANDS).
@@ -838,9 +826,10 @@ function banded(v, cuts, top) {
   const lo = i === 3 ? 0 : cuts[i];
   return { word: FILM_WORDS[i], fill: (3 - i) / 4 + (hi > lo ? clamp((v - lo) / (hi - lo), 0, 1) : 1) / 4 };
 }
-// The picture's word for a man `depth` yards downfield at the release.
+// The picture's word for a man `depth` yards downfield at the release (the
+// middle band's where his depth isn't known).
 export function filmRead(open, depth) {
-  return banded(open, FILM_BANDS.find((b) => depth < b.under).cuts, SCALE_TOP);
+  return banded(open, (Number.isFinite(depth) ? FILM_BANDS.find((b) => depth < b.under) : FILM_BANDS[1]).cuts, SCALE_TOP);
 }
 // How often the key's own throws to him are caught at the moment he was
 // thrown: the read's moment (a hair late still counts as it), or the other

@@ -1,6 +1,6 @@
 import { COVERAGES } from "../sim/defense.js";
 import { ROUTES } from "../sim/routes.js";
-import { openWord } from "../sim/grading.js";
+import { filmRead } from "../sim/grading.js";
 
 // What one finished snap says about how the player plays quarterback. Every
 // tendency is measured against what that snap offered, in two ways.
@@ -43,8 +43,8 @@ import { openWord } from "../sim/grading.js";
 //   checkdown  a throw with the checkdown back and someone else available:
 //              1 if he took the checkdown
 //   away       a dropback: 1 if he threw it away
-//   risk       a throw: 1 if it was picked, went to the trap or to a covered
-//              man (never the answer's read thrown on time)
+//   risk       a throw: 1 if it was picked, went to the trap or to a man the
+//              card calls covered (never the answer's read thrown on time)
 //   hot        a blitz or a free rusher: 1 if the ball was out by the answer's time
 //   cadence    a count he could vary: 1 if he used a hard count or a dummy call
 //   checks     a snap at the line: 1 if he killed or audibled the call
@@ -61,10 +61,19 @@ import { openWord } from "../sim/grading.js";
 // release or the sack), `off` (seconds after the man's own best moment) and
 // `right` (1 if it was the answer's read on time).
 
-// A throw to a man who was covered at the release is a risky throw: covered
-// by the picture's own bands (grading.js openWord: under 0.4, at any depth).
-// The card's film room sets its words by depth; this count does not.
-const covered = (open) => openWord(open) === "covered";
+// A throw to a covered man is a risky throw, and "covered" is the card's word
+// for him (grading.js), so the end of a Daily never counts as risky a throw
+// its own card called tight, and a re-set of the card's bands moves this
+// count with it. A man in the card's film room has that row's word: the man
+// thrown to is named there from the key's own catch rate for that throw and
+// held to the card's verdict, the others from the picture at their depth.
+// Anyone else (a back outside the progression, a snap with no card) has the
+// picture's word at his depth.
+function isCovered(film, s) {
+  const row = film ? film.find((r) => r.id === s.id) : null;
+  if (row) return row.word === "covered";
+  return typeof s.open === "number" && filmRead(s.open, s.depth).word === "covered";
+}
 // The deepest and shallowest routes must differ by this much for a throw's
 // depth to be a choice.
 const MIN_DEPTH_SPREAD = 5;
@@ -114,7 +123,7 @@ export function observeSnap(state, grade = null) {
 
   const key = answerKey(state);
   const best = key ? key.reads[0] : null;
-  const men = offered(state, ti, key);
+  const men = offered(state, ti, key, grade && typeof grade === "object" && Array.isArray(grade.film) ? grade.film : null);
   const targetId = targeted ? ti.targetId : midThrow ? midThrow.id : null;
   const marks = grade && typeof grade === "object" && grade.checks ? grade.checks : null;
   const credited = !key && targeted && !!marks && marks.decision === "right" && marks.timing === "on";
@@ -207,7 +216,7 @@ export function observeSnap(state, grade = null) {
 
   // The answer's read on time is what the snap asked for, so it is never a
   // risky throw, whatever came of it. Thrown outside its window it can be.
-  const intoCoverage = man && man.open !== null && covered(man.open);
+  const intoCoverage = !!man && man.covered;
   obs.risk = !right && (r.kind === "int" || (keyed && keyed.grade === "T") || intoCoverage) ? 1 : 0;
   obs.expect.risk = onAnswer ? 0 : round(expected((o) => o.danger, 0) ?? obs.risk, 3);
   return obs;
@@ -216,8 +225,9 @@ export function observeSnap(state, grade = null) {
 // The men he could have thrown to at the release: numbered reads and the
 // checkdown back. Each carries the depth his route works at, when the answer
 // key had him at his best (a man outside the progression has no such time),
-// and how likely a throw to him then was to be a risky one.
-function offered(state, ti, key) {
+// and how likely a throw to him then was to be a risky one. `film` is the
+// card's film room (the grade's), when the caller has it.
+function offered(state, ti, key, film = null) {
   const snap = (ti && ti.readSnapshot) || [];
   const out = [];
   for (const s of snap) {
@@ -227,18 +237,18 @@ function offered(state, ti, key) {
     const checkdown = back && (!p.readNum || !!(p.route && p.route.check));
     if (!p.readNum && !checkdown && s.id !== ti.targetId) continue;
     const read = key ? key.reads.find((x) => x.id === s.id) : null;
-    const open = typeof s.open === "number" ? s.open : null;
-    out.push({ id: s.id, depth: routeDepth(p, state.los), checkdown, open, time: read ? read.idealT : null, danger: dangerOf(read, open) });
+    const covered = isCovered(film, s);
+    out.push({ id: s.id, depth: routeDepth(p, state.los), checkdown, covered, time: read ? read.idealT : null, danger: dangerOf(read, covered) });
   }
   return out;
 }
 
 // How likely a throw to this man is to be a risky one, as things stood when
-// the ball left: the trap always is, and so is a covered man; any
-// other is as risky as the answer key found him (how often he was picked).
-function dangerOf(read, openAtRelease) {
+// the ball left: the trap always is, and so is a man the card calls covered;
+// any other is as risky as the answer key found him (how often he was picked).
+function dangerOf(read, covered) {
   if (read && read.grade === "T") return 1;
-  if (typeof openAtRelease === "number" && covered(openAtRelease)) return 1;
+  if (covered) return 1;
   return read ? clamp(read.int || 0, 0, 1) : 0;
 }
 

@@ -1046,6 +1046,60 @@ test("the playbook doesn't decide the match: no leanings reads as none in all fi
   if (process.env.QB_COMPARISON_NOTE) console.log(`${summary}\nlargest share by day ${shares.map((x) => x.top)}; distinct by day ${shares.map((x) => x.distinct)}\n${note}`);
 });
 
+test("a covered man is the card's covered man: the film room's word where the card has one, the picture's word at his depth otherwise", async () => {
+  const { observe } = await load();
+  const key = answerKey(["o_Y", 1.2], ["o_Z", 1.65], ["o_X", 2.1]);
+  const at = (open, depth, film) => {
+    const st = snapState({ analysis: key });
+    Object.assign(st.throwInfo.readSnapshot.find((x) => x.id === "o_Z"), { open, depth });
+    return observe.observeSnap(st, film ? { checks: {}, film } : null);
+  };
+  const row = (word) => [{ id: "o_Z", label: "Z", word, fill: 0.5, thrown: true }];
+  // The card's word for the man thrown to decides, whatever the picture said.
+  assert.equal(at(1.2, 12, row("covered")).risk, 1, "open in the picture, but the card calls him covered (the key's throws there are rarely caught)");
+  assert.equal(at(0.1, 12, row("tight")).risk, 0, "covered in the picture, but the card calls him tight");
+  assert.equal(at(0.1, 12, row("open")).risk, 0);
+  // With no card (or a man the film room doesn't list), the picture's word at his depth.
+  assert.deepEqual([at(0.39, 12).risk, at(0.4, 12).risk], [1, 0], "6 to 18 yards downfield: covered under 0.4");
+  assert.deepEqual([at(0.09, 3).risk, at(0.2, 3).risk], [1, 0], "under 6 yards: covered only under 0.1");
+  assert.deepEqual([at(0.45, 20).risk, at(0.5, 20).risk], [1, 0], "18 yards and more: covered under 0.5");
+  assert.equal(at(0.39, undefined).risk, 1, "a depth that isn't known reads as the middle band");
+  // What the snap expected of the other men uses the same words.
+  const others = (rows, film) => {
+    const st = snapState({ analysis: key, throwInfo: throwTo("o_X", { t: 2.15, commandT: 2.1 }) });
+    for (const [id, open, depth] of rows) Object.assign(st.throwInfo.readSnapshot.find((x) => x.id === id), { open, depth });
+    return observe.observeSnap(st, film ? { checks: {}, film } : null).expect.risk;
+  };
+  assert.equal(others([["o_Z", 0.2, 3], ["o_RB", 0.2, 2]]), 0, "short men at 0.2 are tight, not covered");
+  assert.ok(Math.abs(others([["o_Z", 0.45, 20]]) - 1 / 3) < 0.002, "a deep man at 0.45 is covered: one of the three other men");
+  assert.ok(Math.abs(others([["o_Z", 0.45, 20]], [{ id: "o_Z", label: "Z", word: "tight", fill: 0.3, thrown: false }])) < 0.002, "the film room's word for a man it lists stands");
+  assert.ok(Math.abs(others([], [{ id: "o_X", label: "X", word: "covered", fill: 0.1, thrown: true }]) - 1 / 3) < 0.002, "and the man thrown to counts among them by the card's word for him");
+});
+
+test("real Dailies: off the answer, a throw is into coverage exactly when its card calls the man covered", async () => {
+  const m = await load();
+  let checked = 0;
+  const seen = { covered: 0, other: 0 };
+  for (const d of realDailies(m)) {
+    for (const style of ["bomber", "checker", "coin", "late"]) {
+      const { g } = playDaily(m, d, SCRIPTS[style], null);
+      for (const snap of g.snaps) {
+        const t = snap.tendency;
+        const row = snap.grade.film ? snap.grade.film.find((r) => r.thrown) : null;
+        if (!t || t.kind !== "throw" || !row) continue;
+        const key = snap.scenario.analysis;
+        const read = key && key.reads ? key.reads.find((r) => r.id === row.id) : null;
+        // (A pick and the trap are risky whatever the word; the answer's read on time never is.)
+        if (snap.result.kind === "int" || (read && read.grade === "T") || t.right === 1) continue;
+        checked++;
+        seen[row.word === "covered" ? "covered" : "other"]++;
+        assert.equal(t.risk, row.word === "covered" ? 1 : 0, `${style} ${d.dateKey} ${d.playbook} ${snap.scenario.concept}: the card says ${row.word}`);
+      }
+    }
+  }
+  assert.ok(checked >= 60 && seen.covered >= 3 && seen.other >= 20, `${checked} throws: ${JSON.stringify(seen)}`);
+});
+
 test("real Dailies: a right answer by the game's own grade is never called a habit or a risk", async () => {
   const m = await load();
   const dailies = realDailies(m);

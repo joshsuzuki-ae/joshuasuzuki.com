@@ -3839,7 +3839,7 @@ test("play grades: one verdict on timing a card. The rhythm line shows only when
 test("film room: the word for how open a man was sits on the picture's own scale, even on the dead heat", async () => {
   const m = await load();
   const words = [[1.4, "open"], [1.0, "open"], [0.99, "even"], [0.7, "even"], [0.69, "tight"], [0.4, "tight"], [0.39, "covered"], [0, "covered"]];
-  for (const [open, word] of words) assert.equal(m.grading.openWord(open), word, `${open}`);
+  for (const [open, word] of words) assert.equal(m.grading.filmRead(open, 10).word, word, `${open}`);
 });
 
 test("answer keys: the answer and each sound read worth a plus with no later beat carry a later moment a hitch on (rd.later), for the grade only (Shanahan's Burner Post on 20 Dec: the post a hitch late is gone)", async () => {
@@ -3916,8 +3916,8 @@ test("film room: the card's word goes by how far downfield the man is, so a word
       last = r.fill;
     }
   }
-  // The picture's own bands are what they were (the comparison counts with them).
-  assert.deepEqual([0.39, 0.4, 0.7, 1.0].map((o) => m.grading.openWord(o)), ["covered", "tight", "even", "open"]);
+  // A man whose depth isn't known reads by the middle band.
+  assert.deepEqual([0.39, 0.4, 0.7, 1.0].map((o) => m.grading.filmRead(o, undefined).word), ["covered", "tight", "even", "open"]);
 });
 
 test("film room: the man thrown to is named from the key's own catch rate for that throw, and held to the card's verdict (never covered beside a plus, never open beside a throw a defender had)", async () => {
