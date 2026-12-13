@@ -1060,10 +1060,10 @@ test("a covered man is the card's covered man: the film room's word where the ca
   assert.equal(at(0.1, 12, row("tight")).risk, 0, "covered in the picture, but the card calls him tight");
   assert.equal(at(0.1, 12, row("open")).risk, 0);
   // With no card (or a man the film room doesn't list), the picture's word at his depth.
-  assert.deepEqual([at(0.39, 12).risk, at(0.4, 12).risk], [1, 0], "6 to 18 yards downfield: covered under 0.4");
+  assert.deepEqual([at(0.49, 12).risk, at(0.5, 12).risk], [1, 0], "6 yards and more downfield: covered under 0.5");
   assert.deepEqual([at(0.09, 3).risk, at(0.2, 3).risk], [1, 0], "under 6 yards: covered only under 0.1");
-  assert.deepEqual([at(0.45, 20).risk, at(0.5, 20).risk], [1, 0], "18 yards and more: covered under 0.5");
-  assert.equal(at(0.39, undefined).risk, 1, "a depth that isn't known reads as the middle band");
+  assert.deepEqual([at(0.45, 20).risk, at(0.5, 20).risk], [1, 0], "deep the same: covered under 0.5");
+  assert.equal(at(0.49, undefined).risk, 1, "a depth that isn't known reads as the band past 6 yards");
   // What the snap expected of the other men uses the same words.
   const others = (rows, film) => {
     const st = snapState({ analysis: key, throwInfo: throwTo("o_X", { t: 2.15, commandT: 2.1 }) });

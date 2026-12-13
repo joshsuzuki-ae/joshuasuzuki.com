@@ -799,30 +799,34 @@ const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tip
 
 // The film room on the card: a word for how open each man was when the ball
 // left, from the picture's scale (engine.js readSnapshot: 0.7 is a dead heat
-// between the ball and the first defender to the catch, more when the ball is
-// there first). A word should mean about the same chance of a catch on any throw,
-// and one cut on the picture's scale doesn't: under 0.4 a deep throw is
-// caught about one time in eight and a short one nearly half the time. So
-// the cuts go by how far downfield the man is at the release (FILM_BANDS).
-// Measured on 19,728 throws over 600 Daily snaps (every keyed read at its
-// moment and 0.3 s either side), the words then stand for:
-//   open     caught about 83% (84% short, 79% in the middle, 80% deep)
-//   even     about 64% (63%, 65%, 63%)
-//   tight    about 44% (51%, 42%, 50%)
-//   covered  about 22% (36%, 24%, 13%)
+// between the ball and the first defender to within reach of the catch, more
+// when the ball is there first). A word should mean about the same chance of
+// a catch on any throw, and one cut on the picture's scale doesn't: a short
+// throw is caught half the time or better down to 0.1 on it, and past 6
+// yards a throw is caught under a third of the time until it reaches 0.5. So
+// the cuts go by how far downfield the man is at the release (FILM_BANDS):
+// one set under 6 yards, one from there out.
+// Measured on 19,876 throws over 600 Daily snaps (every keyed read at its
+// moment and 0.3 s either side) with the picture's race run to 0.3 yards of
+// the catch point, the words stand for:
+//   open     caught about 81% (83% short, 74% from 6 to 18 yards, 72% deep)
+//   even     about 65% (65%, 66%, 53%)
+//   tight    about 48% (54%, 48%, 39%)
+//   covered  about 24% (38%, 25%, 14%)
+// (The bottom of the scale is itself 38% short and 11% deep, so no cut brings
+// "covered" closer; deep, "even" is 36 throws.)
 // The man thrown to on a keyed throw is named from the key's own numbers for
 // that throw (how often the key's throws to him at that moment are caught,
 // the card's "Every throw" column), which know what the picture at the
 // release can't: a defender running the other way, a window that opens as
 // the ball flies. FILM_RATES puts the key's rate on the same words: played
 // again with fresh dice, a throw the key caught 6 times in 8 or more is
-// caught 78% and up, 4 or 5 in 8 is 60 to 69%, 3 in 8 is 41%, and 2 in 8 or
-// fewer is 29% and down.
+// caught 77% and up (81% together), 4 or 5 in 8 is 59 to 71% (66%), 3 in 8
+// is 43%, and 2 in 8 or fewer is 35% and down (21%).
 export const FILM_WORDS = ["open", "even", "tight", "covered"];
 const FILM_BANDS = [
   { under: 6, cuts: [1.0, 0.4, 0.1] },
-  { under: 18, cuts: [1.0, 0.7, 0.4] },
-  { under: Infinity, cuts: [1.0, 0.7, 0.5] },
+  { under: Infinity, cuts: [1.0, 0.8, 0.5] },
 ];
 const FILM_RATES = [0.75, 0.5, 0.3];
 const SCALE_TOP = 1.4;
@@ -836,7 +840,7 @@ function banded(v, cuts, top) {
   return { word: FILM_WORDS[i], fill: (3 - i) / 4 + (hi > lo ? clamp((v - lo) / (hi - lo), 0, 1) : 1) / 4 };
 }
 // The picture's word for a man `depth` yards downfield at the release (the
-// middle band's where his depth isn't known).
+// band past 6 yards where his depth isn't known).
 export function filmRead(open, depth) {
   return banded(open, (Number.isFinite(depth) ? FILM_BANDS.find((b) => depth < b.under) : FILM_BANDS[1]).cuts, SCALE_TOP);
 }

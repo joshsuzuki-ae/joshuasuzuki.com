@@ -3860,9 +3860,9 @@ test("play grades: one verdict on timing a card. The rhythm line shows only when
   assert.ok(spoke >= 20, `${spoke} cards carried a beat note`);
 });
 
-test("film room: the word for how open a man was sits on the picture's own scale, even on the dead heat", async () => {
+test("film room: the word for how open a man was sits on the picture's own scale; past 6 yards a dead heat is tight", async () => {
   const m = await load();
-  const words = [[1.4, "open"], [1.0, "open"], [0.99, "even"], [0.7, "even"], [0.69, "tight"], [0.4, "tight"], [0.39, "covered"], [0, "covered"]];
+  const words = [[1.4, "open"], [1.0, "open"], [0.99, "even"], [0.8, "even"], [0.79, "tight"], [0.7, "tight"], [0.5, "tight"], [0.49, "covered"], [0, "covered"]];
   for (const [open, word] of words) assert.equal(m.grading.filmRead(open, 10).word, word, `${open}`);
 });
 
@@ -3920,10 +3920,9 @@ test("film room: the card's word goes by how far downfield the man is, so a word
   const cases = [
     // Short (under 6 yards downfield at the release): a defender near a short throw takes less away.
     [2, 1.4, "open"], [2, 1.0, "open"], [2, 0.99, "even"], [2, 0.4, "even"], [2, 0.39, "tight"], [2, 0.1, "tight"], [2, 0.09, "covered"], [-3, 0.2, "tight"], [5.9, 0.3, "tight"],
-    // The middle: the picture's own cuts.
-    [6, 1.0, "open"], [6, 0.99, "even"], [12, 0.7, "even"], [12, 0.69, "tight"], [17.9, 0.4, "tight"], [17.9, 0.39, "covered"],
-    // Deep: he has to be nearer a dead heat to be more than covered.
-    [18, 1.0, "open"], [25, 0.7, "even"], [25, 0.69, "tight"], [25, 0.5, "tight"], [25, 0.49, "covered"], [40, 0, "covered"],
+    // From 6 yards out: the ball has to beat the defender there to be even, and be near a dead heat to be more than covered.
+    [6, 1.0, "open"], [6, 0.99, "even"], [12, 0.8, "even"], [12, 0.79, "tight"], [17.9, 0.5, "tight"], [17.9, 0.49, "covered"],
+    [18, 1.0, "open"], [25, 0.8, "even"], [25, 0.79, "tight"], [25, 0.5, "tight"], [25, 0.49, "covered"], [40, 0, "covered"],
   ];
   for (const [depth, open, word] of cases) assert.equal(m.grading.filmRead(open, depth).word, word, `${open} at ${depth} yards`);
   // The bar: a quarter a word, full at the top of the scale, empty at the bottom, and never falling as he gets more open.
@@ -3940,8 +3939,8 @@ test("film room: the card's word goes by how far downfield the man is, so a word
       last = r.fill;
     }
   }
-  // A man whose depth isn't known reads by the middle band.
-  assert.deepEqual([0.39, 0.4, 0.7, 1.0].map((o) => m.grading.filmRead(o, undefined).word), ["covered", "tight", "even", "open"]);
+  // A man whose depth isn't known reads by the band past 6 yards.
+  assert.deepEqual([0.49, 0.5, 0.8, 1.0].map((o) => m.grading.filmRead(o, undefined).word), ["covered", "tight", "even", "open"]);
 });
 
 test("film room: the man thrown to is named from the key's own catch rate for that throw, and held to the card's verdict (never covered beside a plus, never open beside a throw a defender had)", async () => {
