@@ -12,6 +12,7 @@ import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR } from "./ball.js";
 import { runOutlook, rollRun, runCall } from "./run-game.js";
+import { hypot, atan2 } from "./math.js";
 
 export const DT = 1 / 60;
 const JERSEYS = { QB: 9, X: 11, Z: 13, H: 17, Y: 87, F: 85, RB: 28, LT: 71, LG: 66, C: 60, RG: 64, RT: 77, LE: 91, RE: 97, LDT: 93, RDT: 99, LCB: 24, RCB: 21, FS: 32, SS: 43, MIKE: 54, WILL: 50, SAM: 56, NB: 26, DIME: 38 };
@@ -792,7 +793,7 @@ function updateMotion(state, dt) {
     const ty = m.type === "orbit" ? Math.max(f.y, state.los + 1.5) : f.y;
     steer(f, p.x + (p.x < state.ballX ? 0.8 : -0.8), ty, dt, { speedFrac: m.type === "jet" ? 1 : 0.85 });
   }
-  const dist = Math.hypot(p.x - wp.x, p.y - wp.y);
+  const dist = hypot(p.x - wp.x, p.y - wp.y);
   if (!last && dist < 0.8) m.idx += 1;
   if (last && dist < 0.3 && speedOf(p) < 0.6) finishMotion(state);
 }
@@ -835,7 +836,7 @@ function setEyes(state, cmd) {
   } else {
     let best = 2.8;
     for (const r of state.receivers.length ? state.receivers : state.offense.filter((o) => o.readNum)) {
-      const d = Math.hypot(r.x - x, r.y - y);
+      const d = hypot(r.x - x, r.y - y);
       if (d < best) {
         best = d;
         id = r.id;
@@ -939,7 +940,7 @@ function snap(state) {
     const a = d.ai.assign;
     if (a.t === "man" && state.press && (d.role === "LCB" || d.role === "RCB")) {
       const r = state.byId[a.targetId];
-      if (r && Math.hypot(r.x - d.x, r.y - d.y) < 2.2) {
+      if (r && hypot(r.x - d.x, r.y - d.y) < 2.2) {
         r.releaseDelay = clamp(state.rng.gauss(0.22, 0.12), 0, 0.5);
         a.press = true;
       }
@@ -956,7 +957,7 @@ function snap(state) {
     d.facing = -Math.PI / 2;
     const a = d.ai.assign;
     if (a.t === "rush") state.rushers.push(d);
-    const moved = Math.hypot(d.x - d.truePre.x, d.y - d.truePre.y);
+    const moved = hypot(d.x - d.truePre.x, d.y - d.truePre.y);
     d.ai.rotateDelay = moved > 2.5 ? disguiseTime : 0;
     d.ai.paBite = 0;
     d.ai.addOnAt = 0;
@@ -1138,7 +1139,7 @@ function backToMesh(state) {
   const rb = state.byRole.rb;
   if (!state.drop.run || !rb || !takingHandoff(state, rb) || state.t >= state.drop.mesh + MESH_WAIT) return false;
   const m = meshPoint(state);
-  return Math.hypot(rb.x - m.x, rb.y - m.y) > MESH_REACH;
+  return hypot(rb.x - m.x, rb.y - m.y) > MESH_REACH;
 }
 
 function handOff(state) {
@@ -1315,7 +1316,7 @@ function runLane(state) {
     if (d.down > 0) continue;
     const dx = qb.x - d.x;
     const dy = qb.y - d.y;
-    const dist = Math.hypot(dx, dy);
+    const dist = hypot(dx, dy);
     if (dist > 7 || dist < 0.01) continue;
     const w = 1.6 / (dist * dist);
     ux += (dx / dist) * w;
@@ -1361,7 +1362,7 @@ function throwTo(state, cmd) {
     let best = 3.5;
     for (const r of state.receivers) {
       if (r.status === "blocking") continue;
-      const d = Math.hypot(r.x - aim.x, r.y - aim.y);
+      const d = hypot(r.x - aim.x, r.y - aim.y);
       if (d < best) {
         best = d;
         targetId = r.id;
@@ -1371,7 +1372,7 @@ function throwTo(state, cmd) {
   let typeKey = cmd.throwType || "bullet";
   const pressure = state.pressure.level;
   if (pressure === "hurried" && typeKey !== "bullet") typeKey = "bullet";
-  const hit = state.rushers.some((r) => Math.hypot(r.x - qb.x, r.y - qb.y) < 1.25);
+  const hit = state.rushers.some((r) => hypot(r.x - qb.x, r.y - qb.y) < 1.25);
   state.throwInfo = {
     t: state.t,
     // When the player pressed throw (the release waits for his eyes).
@@ -1436,7 +1437,7 @@ function throwAway(state) {
   const side = out ? (out.x < FIELD_WIDTH / 2 ? -1 : 1) : qb.x < state.ballX ? -1 : 1;
   const aim = { x: side < 0 ? -2.5 : FIELD_WIDTH + 2.5, y: Math.max(state.los + 4, out ? out.y + 2 : qb.y + 12) };
   state.throwInfo = { t: state.t, targetId: null, type: "lob", platform: state.platform, pressure: state.pressure.level, throwaway: true, beatDelta: beatDelta(state, state.t), readSnapshot: readSnapshot(state), qb: { x: qb.x, y: qb.y } };
-  launch(state, aim, "lob", { throwaway: true, pressure: "clean", platform: "set", eyeAngle: Math.atan2(aim.y - qb.y, aim.x - qb.x), noError: true }, state.rng);
+  launch(state, aim, "lob", { throwaway: true, pressure: "clean", platform: "set", eyeAngle: atan2(aim.y - qb.y, aim.x - qb.x), noError: true }, state.rng);
   state.phase = "air";
   log(state, "throw", "Throws it away.");
   return true;
@@ -1449,7 +1450,7 @@ export function leadPoint(state, r, typeKey) {
   let py = r.y;
   const settled = r.status === "settled";
   for (let i = 0; i < 4; i++) {
-    const d = Math.hypot(px - qb.x, py - qb.y);
+    const d = hypot(px - qb.x, py - qb.y);
     const T = d / throwSpeed(typeKey, d, state.knobs.arm);
     // The throw itself frees a held receiver (see contactStep).
     const fut = predictRoute(r, T, state, { thrown: true });
@@ -1459,7 +1460,7 @@ export function leadPoint(state, r, typeKey) {
   }
   // No farther than he can throw it, and in bounds at the back of the end zone.
   const reach = MAX_AIR * state.knobs.arm;
-  const d = Math.hypot(px - qb.x, py - qb.y);
+  const d = hypot(px - qb.x, py - qb.y);
   if (d > reach) {
     px = qb.x + ((px - qb.x) * reach) / d;
     py = qb.y + ((py - qb.y) * reach) / d;
@@ -1480,7 +1481,7 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
     const dt = 1 / 60;
     for (let t = 0; t < T - 1e-9; t += dt) {
       const h = Math.min(dt, T - t);
-      const rem = Math.hypot(tgt.x - x, tgt.y - y);
+      const rem = hypot(tgt.x - x, tgt.y - y);
       if (rem < 0.05) break;
       const allowed = Math.min(vmax, Math.sqrt(2 * r.attrs.decel * rem));
       v = v < allowed ? Math.min(allowed, v + r.attrs.accel * h) : Math.max(allowed, v - r.attrs.decel * h);
@@ -1525,7 +1526,7 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
     const prev = k > 0 ? pts[k - 1] : r.home;
     const next = pts[k + 1];
     if (!next || !prev) return 0;
-    return Math.abs(angleDiff(Math.atan2(pts[k].y - prev.y, pts[k].x - prev.x), Math.atan2(next.y - pts[k].y, next.x - pts[k].x)));
+    return Math.abs(angleDiff(atan2(pts[k].y - prev.y, pts[k].x - prev.x), atan2(next.y - pts[k].y, next.x - pts[k].x)));
   };
   for (let t = 0; t < T - 1e-9; t += dt) {
     const h = Math.min(dt, T - t);
@@ -1545,11 +1546,11 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
     } else {
       const a = pts[pts.length - 2] || { x: r.home.x, y: r.home.y };
       const b = pts[pts.length - 1] || { x: x, y: y + 1 };
-      const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const l = hypot(b.x - a.x, b.y - a.y) || 1;
       tx = x + ((b.x - a.x) / l) * 50;
       ty = y + ((b.y - a.y) / l) * 50;
     }
-    const rem = Math.hypot(tx - x, ty - y);
+    const rem = hypot(tx - x, ty - y);
     const allowed = Math.min(t < heldFor ? vmax * r.held : vmax, Math.sqrt(vEnd * vEnd + 2 * aBrake * Math.max(0, rem - 0.05)));
     v = v < allowed ? Math.min(allowed, v + r.attrs.accel * h) : Math.max(allowed, v - decel * h);
     const step = v * h;
@@ -1578,7 +1579,7 @@ function beatDelta(state, t) {
 // Yards from `at` to the nearest defender in coverage (a rusher who dropped counts).
 export function windowAround(state, at) {
   let dd = Infinity;
-  for (const d of state.defense) if (!d.rush || d.rush.phase === "dropped") dd = Math.min(dd, Math.hypot(d.x - at.x, d.y - at.y));
+  for (const d of state.defense) if (!d.rush || d.rush.phase === "dropped") dd = Math.min(dd, hypot(d.x - at.x, d.y - at.y));
   return dd;
 }
 
@@ -1629,7 +1630,7 @@ const CONTEST_REACH = 0.3;
 function reachTime(d, P, react, reach = CONTEST_REACH) {
   const dx = P.x - d.x;
   const dy = P.y - d.y;
-  const dist = Math.hypot(dx, dy) || 1e-6;
+  const dist = hypot(dx, dy) || 1e-6;
   const v0 = (d.vx * dx + d.vy * dy) / dist;
   let D = Math.max(0, dist - reach - v0 * react);
   let t = 0;
@@ -1651,7 +1652,7 @@ export function catchContest(state, r) {
   const type = autoThrowType(state, r);
   const C = leadPoint(state, r, type);
   const qb = state.qb;
-  const dist = Math.hypot(C.x - qb.x, C.y - qb.y);
+  const dist = hypot(C.x - qb.x, C.y - qb.y);
   const T = dist / throwSpeed(type, dist, state.knobs.arm);
   let late = Infinity;
   let by = null;
@@ -1693,7 +1694,7 @@ export function readSnapshot(state) {
     const ahead = predictRoute(r, 0.5, state);
     for (const d of state.defense) {
       if (d.rush && d.rush.phase !== "dropped") continue;
-      const dist = Math.min(Math.hypot(d.x - r.x, d.y - r.y), Math.hypot(d.x - ahead.x, d.y - ahead.y) + 0.4);
+      const dist = Math.min(hypot(d.x - r.x, d.y - r.y), hypot(d.x - ahead.x, d.y - ahead.y) + 0.4);
       if (dist < dd) {
         dd = dist;
         near = d;
@@ -1802,7 +1803,7 @@ function presnapStep(state, dt) {
     if (stepNow) {
       // A step at a walk: a long way (a realignment) takes several ticks.
       const at = tellSpot(state, d, tell);
-      const far = Math.hypot(at.x - d.x, at.y - d.y);
+      const far = hypot(at.x - d.x, at.y - d.y);
       const f = far > TELL_STEP_MAX ? TELL_STEP_MAX / far : 1;
       d.x += (at.x - d.x) * f;
       d.y += (at.y - d.y) * f;
@@ -1893,11 +1894,11 @@ function updateQb(state, dt) {
     // First step: from a standstill the QB pushes off at once, so input reads
     // on the next frame instead of after a quarter second of acceleration.
     if (speedOf(qb) < 1 && !mv.boot) {
-      const l = Math.hypot(mv.x, mv.y) || 1;
+      const l = hypot(mv.x, mv.y) || 1;
       const push = state.scramble || mv.sprint ? 3 : 2;
       qb.vx = (mv.x / l) * push;
       qb.vy = (mv.y / l) * push;
-      qb.facing = Math.atan2(mv.y, mv.x);
+      qb.facing = atan2(mv.y, mv.x);
     }
     moveDir(qb, mv.x, mv.y, frac, dt);
     state.platform = "moving";
@@ -1959,7 +1960,7 @@ function releaseQueuedThrow(state) {
   // The shovel option: he rides the mesh and flips it when the end has committed.
   if (state.drop.shovel && state.t < state.drop.shovel) return;
   const r = state.byId[q.id];
-  const want = Math.atan2(r.y - state.qb.y, r.x - state.qb.x);
+  const want = atan2(r.y - state.qb.y, r.x - state.qb.x);
   if (Math.abs(angleDiff(state.qbEyes.angle, want)) > 0.25 && state.t - q.t0 < 0.6) return;
   state.throwQueue = null;
   throwTo(state, { ...q, commandT: q.t0 });
@@ -1993,7 +1994,7 @@ function updateEyes(state, dt) {
     eyes.follow = false;
   }
   if (!Number.isFinite(eyes.angle)) eyes.angle = Math.PI / 2;
-  const want = Math.atan2(eyes.y - qb.y, eyes.x - qb.x);
+  const want = atan2(eyes.y - qb.y, eyes.x - qb.x);
   const d = angleDiff(eyes.angle, want);
   const maxStep = state.knobs.eyeSpeed * dt;
   eyes.angle += clamp(d, -maxStep, maxStep);
@@ -2038,7 +2039,7 @@ function receiverStep(state, r, dt) {
       const remain = Math.max(0.05, b.T - (state.t - b.releaseT));
       const dx = b.target.x - r.x;
       const dy = b.target.y - r.y;
-      const need = Math.hypot(dx, dy) / remain;
+      const need = hypot(dx, dy) / remain;
       r.faceTarget = null;
       if (need > r.attrs.speed * 1.05) steer(r, b.target.x, b.target.y, dt, { arrive: false });
       else steer(r, b.target.x, b.target.y, dt, { arrive: true, brakeScale: 0.75 });
@@ -2070,7 +2071,7 @@ function receiverStep(state, r, dt) {
     let nd = 4;
     for (const d of state.defense) {
       if (d.rush) continue;
-      const dist = Math.hypot(d.x - r.x, d.y - r.y);
+      const dist = hypot(d.x - r.x, d.y - r.y);
       if (dist < nd) {
         nd = dist;
         near = d;
@@ -2088,7 +2089,7 @@ function receiverStep(state, r, dt) {
     if (!b) return brake(r, dt);
     const dx = b.x - a.x;
     const dy = b.y - a.y;
-    const l = Math.hypot(dx, dy) || 1;
+    const l = hypot(dx, dy) || 1;
     let ux = dx / l;
     let uy = dy / l;
     if ((r.x < 2 && ux < 0) || (r.x > FIELD_WIDTH - 2 && ux > 0)) ux = 0;
@@ -2103,19 +2104,19 @@ function receiverStep(state, r, dt) {
   }
   let wp = pts[route.idx];
   const zoneCoverage = zoneFor(state, r);
-  if (wp.window && zoneCoverage && !route.windowPicked && Math.hypot(wp.x - r.x, wp.y - r.y) < WINDOW_LOOK) wp = pts[route.idx] = findWindow(state, r, wp, route);
+  if (wp.window && zoneCoverage && !route.windowPicked && hypot(wp.x - r.x, wp.y - r.y) < WINDOW_LOOK) wp = pts[route.idx] = findWindow(state, r, wp, route);
   // Into a break that comes back (hitch, curl, comeback) he sinks his hips
   // and slows at the top of the stem instead of running through it.
   // A sharp cut (a turn of more than 45 degrees, or a break back to a stop)
   // he plants for: he slows into it instead of drifting wide at full speed.
   const next = pts[route.idx + 1];
   const prev = route.idx > 0 ? pts[route.idx - 1] : r.home;
-  const turn = next && prev ? Math.abs(angleDiff(Math.atan2(wp.y - prev.y, wp.x - prev.x), Math.atan2(next.y - wp.y, next.x - wp.x))) : 0;
+  const turn = next && prev ? Math.abs(angleDiff(atan2(wp.y - prev.y, wp.x - prev.x), atan2(next.y - wp.y, next.x - wp.x))) : 0;
   const sink = !!(next && ((next.stop && next.y < wp.y) || turn > Math.PI / 4));
   // Crossers throttle through the zones rather than running flat out.
   // Into his stop he plans to stop on the spot, not slide a yard past it.
   steer(r, wp.x, wp.y, dt, { arrive: wp.stop || sink || (wp.settleVsZone && zoneCoverage), speedFrac: route.pace || 1, brakeScale: wp.stop ? 0.75 : 1 });
-  const dist = Math.hypot(wp.x - r.x, wp.y - r.y);
+  const dist = hypot(wp.x - r.x, wp.y - r.y);
   // Ran past his landmark on a sharp cut: he makes the cut there instead of
   // circling back to it.
   const passed = !wp.stop && dist < 1.8 && route.wpIdx === route.idx && dist > route.wpDist + 1e-4;
@@ -2138,7 +2139,7 @@ function findWindow(state, r, wp, route) {
   route.windowPicked = true;
   const under = state.defense.filter((d) => (!d.rush || d.rush.phase === "dropped") && d.y - state.los < 12);
   const ahead = under.map((d) => ({ x: d.x + d.vx * 0.5, y: d.y + d.vy * 0.5 }));
-  const gap = (x, y) => Math.min(99, ...ahead.map((d) => Math.hypot(d.x - x, d.y - y)));
+  const gap = (x, y) => Math.min(99, ...ahead.map((d) => hypot(d.x - x, d.y - y)));
   if (gap(wp.x, wp.y) >= 3) return wp;
   let best = { x: wp.x, y: wp.y, g: gap(wp.x, wp.y) };
   for (let dx = -WINDOW_RANGE; dx <= WINDOW_RANGE; dx += 0.5) {
@@ -2157,7 +2158,7 @@ function zoneFor(state, r) {
 function windowHere(state, r) {
   for (const d of state.defense) {
     if (d.rush) continue;
-    if (Math.hypot(d.x - r.x, d.y - r.y) < 2.2) return false;
+    if (hypot(d.x - r.x, d.y - r.y) < 2.2) return false;
   }
   return true;
 }
@@ -2272,7 +2273,7 @@ function screenStep(state, carrier, dt) {
     if (d && d.blockedUntil > state.t) {
       taken.add(d.id);
       // On him: a body's width from his man, between him and the ball.
-      const l = Math.hypot(focus.x - d.x, focus.y - d.y) || 1;
+      const l = hypot(focus.x - d.x, focus.y - d.y) || 1;
       steer(b, d.x + ((focus.x - d.x) / l) * SCREEN_CONTACT, d.y + ((focus.y - d.y) / l) * SCREEN_CONTACT, dt, { arrive: true });
       continue;
     }
@@ -2285,14 +2286,14 @@ function screenStep(state, carrier, dt) {
     .filter((d) => !taken.has(d.id) && !(d.blockedUntil > state.t))
     // The line lets the down linemen run by and blocks the second level.
     .filter((d) => d.pos !== "DL" && d.pos !== "EDGE" && (!d.rush || d.rush.phase === "dropped" || d.y >= focus.y - 1.5))
-    .map((d) => ({ d, toBall: Math.hypot(d.x - focus.x, d.y - focus.y) }))
+    .map((d) => ({ d, toBall: hypot(d.x - focus.x, d.y - focus.y) }))
     .filter((t) => t.toBall < 16)
     .sort((a, b) => a.toBall + (a.d.y < focus.y - 2 ? 3 : 0) - (b.toBall + (b.d.y < focus.y - 2 ? 3 : 0)));
   const plan = new Map();
   // A blocker whose block ran out stays on his man while he's still close.
   for (const b of free) {
     const d = b.screenBlock.last && state.byId[b.screenBlock.last];
-    if (d && !taken.has(d.id) && !(d.blockedUntil > state.t) && Math.hypot(d.x - b.x, d.y - b.y) < 2.5) {
+    if (d && !taken.has(d.id) && !(d.blockedUntil > state.t) && hypot(d.x - b.x, d.y - b.y) < 2.5) {
       taken.add(d.id);
       plan.set(b.id, d);
     }
@@ -2305,7 +2306,7 @@ function screenStep(state, carrier, dt) {
       let bd = 9;
       for (const t of threats) {
         if (taken.has(t.d.id)) continue;
-        const dd = Math.hypot(t.d.x - b.x, t.d.y - b.y);
+        const dd = hypot(t.d.x - b.x, t.d.y - b.y);
         if (dd < bd) {
           bd = dd;
           best = t.d;
@@ -2326,7 +2327,7 @@ function screenStep(state, carrier, dt) {
     let bd = Infinity;
     for (const b of free) {
       if (plan.has(b.id) || (b.pos === "OL" && !b.screenBlock.released)) continue;
-      const dd = Math.hypot(fit.x - b.x, fit.y - b.y);
+      const dd = hypot(fit.x - b.x, fit.y - b.y);
       if (dd < bd) {
         bd = dd;
         best = b;
@@ -2343,7 +2344,7 @@ function screenStep(state, carrier, dt) {
       if (t.toBall > 3 || taken.has(t.d.id)) continue;
       for (const b of free) {
         if (b.screenBlock.engaged || b.screenBlock.missedAt > state.t - 0.6) continue;
-        if (Math.hypot(t.d.x - b.x, t.d.y - b.y) > 2.2) continue;
+        if (hypot(t.d.x - b.x, t.d.y - b.y) > 2.2) continue;
         if (screenEngage(state, b, t.d)) taken.add(t.d.id);
         else b.screenBlock.missedAt = state.t;
         break;
@@ -2359,14 +2360,14 @@ function screenStep(state, carrier, dt) {
         // Escort: run with the ball on the side the next man comes from.
         const dx = nearest.d.x - carrier.x;
         const dy = nearest.d.y - carrier.y;
-        const l = Math.hypot(dx, dy) || 1;
+        const l = hypot(dx, dy) || 1;
         steer(b, carrier.x + (dx / l) * 1.8, carrier.y + (dy / l) * 1.8, dt, { arrive: false });
       } else steer(b, focus.x + sc.side * 1.5, Math.max(state.los + 1, focus.y + 2), dt, { arrive: true, speedFrac: 0.9 });
       continue;
     }
     steer(b, d.x + (focus.x - d.x) * 0.3, d.y + (focus.y - d.y) * 0.3, dt, { arrive: false, speedFrac: 0.95 });
     // A blocker in his path gets a body and arms on him.
-    if (Math.hypot(d.x - b.x, d.y - b.y) < (b.pos === "OL" ? 1.6 : 1.3) && !(b.screenBlock.missedAt > state.t - 0.6)) {
+    if (hypot(d.x - b.x, d.y - b.y) < (b.pos === "OL" ? 1.6 : 1.3) && !(b.screenBlock.missedAt > state.t - 0.6)) {
       if (!screenEngage(state, b, d)) b.screenBlock.missedAt = state.t;
     }
   }
@@ -2379,9 +2380,9 @@ function escortBlocks(state, carrier) {
     let nd = 9;
     for (const d of state.defense) {
       if ((d.rush && d.rush.phase === "engaged") || d.ai.optionRead) continue;
-      const toCarrier = Math.hypot(d.x - carrier.x, d.y - carrier.y);
+      const toCarrier = hypot(d.x - carrier.x, d.y - carrier.y);
       if (toCarrier > 10) continue;
-      const dd = Math.hypot(d.x - b.x, d.y - b.y);
+      const dd = hypot(d.x - b.x, d.y - b.y);
       if (dd < nd) {
         nd = dd;
         near = d;
@@ -2415,7 +2416,7 @@ function defenderStep(state, d, dt) {
     // The man he was covering is looking for him; otherwise the nearest spare.
     const spares = state.blockers.filter((b) => b.block && b.block.help && !b.block.rusherId);
     const mine = spares.find((b) => b.id === d.ai.assign.targetId);
-    const spare = mine || spares.reduce((m, b) => (!m || Math.hypot(b.x - d.x, b.y - d.y) < Math.hypot(m.x - d.x, m.y - d.y) ? b : m), null);
+    const spare = mine || spares.reduce((m, b) => (!m || hypot(b.x - d.x, b.y - d.y) < hypot(m.x - d.x, m.y - d.y) ? b : m), null);
     // He comes from depth into a blocker set and waiting for him, so the
     // pickup holds longer than a lineman's block.
     d.rush = { blockerId: spare ? spare.id : null, phase: spare ? "approach" : "free", edge: false, side: d.x < state.ballX ? -1 : 1, engagedT: 0, winT: spare ? Math.max(0.9, 1.9 * state.knobs.rushTime) * ADD_ON_HOLD * blockSkill(state, spare.id) : 0 };
@@ -2449,7 +2450,7 @@ function defenderStep(state, d, dt) {
       // A screen thrown right beside a free blitzer: he turns and chases it.
       const b = state.ball;
       const r = b.targetId ? state.byId[b.targetId] : null;
-      if (r && b.target.y < state.los + 2 && d.rush.phase !== "engaged" && Math.hypot(b.target.x - d.x, b.target.y - d.y) < 10) {
+      if (r && b.target.y < state.los + 2 && d.rush.phase !== "engaged" && hypot(b.target.x - d.x, b.target.y - d.y) < 10) {
         steer(d, b.target.x + r.vx * 0.4, b.target.y + r.vy * 0.4, dt, { arrive: false });
         return;
       }
@@ -2558,14 +2559,14 @@ function checkSack(state) {
   const qb = state.qb;
   if (state.qbRunner) {
     for (const d of state.defense) {
-      if (d.down > 0 || Math.hypot(d.x - qb.x, d.y - qb.y) > 0.9) continue;
+      if (d.down > 0 || hypot(d.x - qb.x, d.y - qb.y) > 0.9) continue;
       if (tackleAttempt(state, qb, d)) return tackleRunner(state, qb, d, true);
     }
     return;
   }
   for (const r of state.rushers) {
     if (r.down > 0) continue;
-    const d = Math.hypot(r.x - qb.x, r.y - qb.y);
+    const d = hypot(r.x - qb.x, r.y - qb.y);
     if (d > 0.85) continue;
     if (state.qbRunner) {
       tackleRunner(state, qb, r, true);
@@ -2580,7 +2581,7 @@ function checkSack(state) {
       continue;
     }
     const eyeAngle = state.qbEyes ? state.qbEyes.angle : Math.PI / 2;
-    const fromAngle = Math.atan2(r.y - qb.y, r.x - qb.x);
+    const fromAngle = atan2(r.y - qb.y, r.x - qb.x);
     const blind = Math.abs(angleDiff(eyeAngle, fromAngle)) > 1.9;
     let fumble = blind && state.rng.chance(0.3);
     const recovered = fumble ? (state.rng.chance(0.5) ? "D" : "O") : null;
@@ -2691,7 +2692,7 @@ function yacStep(state, dt) {
   for (const d of chasers) {
     const dx = c.x - d.x;
     const dy = c.y - d.y;
-    const dist = Math.hypot(dx, dy);
+    const dist = hypot(dx, dy);
     if (dist > 7 || dist < 0.01) continue;
     // A defender locked up with a blocker is something to run off, not away from.
     const w = (d.blockedUntil > state.t ? 0.3 : 1.6) / (dist * dist);
@@ -2715,11 +2716,11 @@ function yacStep(state, dt) {
       // Engaged with a blocker: he fights toward the ball at a crawl, and
       // gets an arm on a carrier who runs right past him.
       steer(d, c.x, c.y, dt, { arrive: false, speedFrac: 0.3 });
-      if (offenseBall && Math.hypot(d.x - c.x, d.y - c.y) < 0.7 && tackleAttempt(state, c, d, 1.2)) return tackleRunner(state, c, d, false);
+      if (offenseBall && hypot(d.x - c.x, d.y - c.y) < 0.7 && tackleAttempt(state, c, d, 1.2)) return tackleRunner(state, c, d, false);
       continue;
     }
     pursue(state, d, c, dt);
-    const dist = Math.hypot(d.x - c.x, d.y - c.y);
+    const dist = hypot(d.x - c.x, d.y - c.y);
     if (dist < 0.95 && tackleAttempt(state, c, d)) return tackleRunner(state, c, d, false);
     const closing = (c.x - d.x) * (c.vx - d.vx) + (c.y - d.y) * (c.vy - d.vy) < -0.5;
     // A chaser who can't close dives at the legs from up to about two yards.
@@ -2734,7 +2735,7 @@ function yacStep(state, dt) {
     let near = null;
     let nd = 12;
     for (const d of chasers) {
-      const dd = Math.hypot(d.x - c.x, d.y - c.y);
+      const dd = hypot(d.x - c.x, d.y - c.y);
       if (dd < nd) {
         nd = dd;
         near = d;
@@ -2760,7 +2761,7 @@ function sidelineShove(state, c) {
   if (!edge) return false;
   for (const d of state.defense) {
     if (d.down > 0 || d.blockedUntil > state.t || stillBlocked(state, d)) continue;
-    if ((c.x - d.x) * edge <= 0 || Math.hypot(d.x - c.x, d.y - c.y) > SIDELINE_REACH) continue;
+    if ((c.x - d.x) * edge <= 0 || hypot(d.x - c.x, d.y - c.y) > SIDELINE_REACH) continue;
     c.shovedBy = d.id;
     return true;
   }

@@ -1,5 +1,6 @@
 import { CONCEPTS } from "../sim/offense.js";
 import { watchKey, keyMove } from "../sim/concept-keys.js";
+import { hypot } from "../sim/math.js";
 
 // One line for the card after the play, on a concept that carries a key
 // (offense.js keyRead): who the key defender was on this snap and what he
@@ -84,7 +85,7 @@ export function watchKeyDefender(state) {
   if (state.phase === "live" && state.ball && state.ball.state === "held") {
     // How far he is from each man of the read: at the last tick the ball is held, where he was when it came out.
     const read = CONCEPTS[km.concept].keyRead;
-    seen.from = Object.fromEntries([...new Set(read.moves.flatMap((m) => [m.on, m.to]))].map((role) => [role, Math.hypot(d.x - state.byRole[role].x, d.y - state.byRole[role].y)]));
+    seen.from = Object.fromEntries([...new Set(read.moves.flatMap((m) => [m.on, m.to]))].map((role) => [role, hypot(d.x - state.byRole[role].x, d.y - state.byRole[role].y)]));
     if (km.job === "post") {
       if (!seen.commit && d.ai && d.ai.jumped) seen.commit = { toId: d.ai.jumped.id, at: state.t };
       const m = keyMove(state);
@@ -94,7 +95,7 @@ export function watchKeyDefender(state) {
   else if (seen.air && !seen.arrived) {
     const ti = state.throwInfo;
     const r = ti && !ti.throwaway && ti.targetId ? state.byId[ti.targetId] : null;
-    if (r) seen.arrived = { toId: r.id, yards: Math.hypot(d.x - r.x, d.y - r.y) };
+    if (r) seen.arrived = { toId: r.id, yards: hypot(d.x - r.x, d.y - r.y) };
   }
   return km;
 }

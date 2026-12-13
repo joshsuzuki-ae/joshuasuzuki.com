@@ -1,5 +1,6 @@
 import { clamp } from "./geom.js";
 import { steer, speedOf } from "./players.js";
+import { hypot, atan2, sin, cos, exp } from "./math.js";
 
 // Match blockers to rushers. Each lineman owns the gap toward the slide; the
 // back (when in protection) picks up the man side. Rushers no blocker can reach
@@ -140,7 +141,7 @@ export function initRush(state, rng) {
     const mean = b ? WIN_MEAN[matchupKey(r, b)] ?? 3 : 0;
     // Some reps the blocker simply wins the whole way.
     const holds = b && rng.chance(b.pos === "OL" ? 0.15 : 0.04);
-    const winT = holds ? Infinity : Math.max(0.9, mean * state.knobs.rushTime * fakeTime * Math.exp(rng.gauss(0, 0.22)));
+    const winT = holds ? Infinity : Math.max(0.9, mean * state.knobs.rushTime * fakeTime * exp(rng.gauss(0, 0.22)));
     r.rush = { blockerId: bid, engaged: false, engagedT: 0, winT, phase: b ? "approach" : "free", edge: r.x < lo - 0.5 || r.x > hi + 0.5, side: r.x < state.ballX ? -1 : 1, freeAt: b ? null : 0 };
     if (b) b.block = { rusherId: r.id, engaged: false };
   }
@@ -256,7 +257,7 @@ function setPoint(state, b) {
 // current depth, so a QB who climbs makes them overshoot the arc.
 function rushAim(state, r) {
   const qb = state.qb;
-  const lead = clamp(Math.hypot(qb.x - r.x, qb.y - r.y) / 9, 0, 0.35);
+  const lead = clamp(hypot(qb.x - r.x, qb.y - r.y) / 9, 0, 0.35);
   let ax = qb.x + qb.vx * lead;
   let ay = qb.y + qb.vy * lead;
   if (r.rush.edge && r.y > qb.y + 0.5) {
@@ -282,7 +283,7 @@ export function rushStep(state, r, dt) {
     }
   }
   if (rs.contain) {
-    const d = Math.hypot(qb.x - r.x, qb.y - r.y);
+    const d = hypot(qb.x - r.x, qb.y - r.y);
     if (d > 4.5 && !state.qbSet && state.t < 2.3) {
       // Stay home: squeeze to the spot the boot is headed for; attack once
       // he pulls up to throw.
@@ -326,7 +327,7 @@ export function rushStep(state, r, dt) {
     // looper the line didn't pass is free: the twist won.
     // (On a screen the line is letting them through anyway.)
     const reach = state.stunt && !state.screen && (rs.crash || (rs.loop && state.stunt.passed)) ? STUNT_REACH : 1.15;
-    if (Math.hypot(b.x - r.x, b.y - r.y) < reach) {
+    if (hypot(b.x - r.x, b.y - r.y) < reach) {
       rs.phase = "engaged";
       rs.engagedT = 0;
       b.block.engaged = true;
@@ -345,10 +346,10 @@ export function rushStep(state, r, dt) {
     }
     // Locked up: the pair drifts toward the QB at a push rate; edge rushers
     // also bend the arc around the corner.
-    const toQ = Math.atan2(qb.y - r.y, qb.x - r.x);
+    const toQ = atan2(qb.y - r.y, qb.x - r.x);
     const push = (rs.edge ? 0.8 : 1.0) * (1 + collapse) * (state.runBlocking ? 0.15 : 1);
-    let ux = Math.cos(toQ) * push;
-    let uy = Math.sin(toQ) * push;
+    let ux = cos(toQ) * push;
+    let uy = sin(toQ) * push;
     if (rs.edge && r.y > qb.y) ux += rs.side * 0.9;
     r.vx = ux;
     r.vy = uy;
@@ -380,16 +381,16 @@ export function blockStep(state, b, dt) {
     const qb = state.qb;
     const dx = qb.x - r.x;
     const dy = qb.y - r.y;
-    const l = Math.hypot(dx, dy) || 1;
+    const l = hypot(dx, dy) || 1;
     const tx = r.x + (dx / l) * 0.95 - b.x;
     const ty = r.y + (dy / l) * 0.95 - b.y;
-    const gap = Math.hypot(tx, ty);
+    const gap = hypot(tx, ty);
     const k = gap > ENGAGED_SHUFFLE * dt ? (ENGAGED_SHUFFLE * dt) / gap : 1;
     // He moves with his man, plus the shuffle (the step integrates it), no
     // faster than a lineman can.
     let vx = r.vx + (tx * k) / dt;
     let vy = r.vy + (ty * k) / dt;
-    const v = Math.hypot(vx, vy);
+    const v = hypot(vx, vy);
     if (v > ENGAGED_TOP) {
       vx *= ENGAGED_TOP / v;
       vy *= ENGAGED_TOP / v;
@@ -414,7 +415,7 @@ export function blockStep(state, b, dt) {
     let nd = 4;
     for (const rr of state.rushers) {
       if (blk.only && !blk.only.has(rr.id)) continue;
-      const d = Math.hypot(rr.x - b.x, rr.y - b.y);
+      const d = hypot(rr.x - b.x, rr.y - b.y);
       if (d < nd && rr.rush.phase !== "engaged") {
         nd = d;
         near = rr;
@@ -440,7 +441,7 @@ export function pressureRead(state) {
   let best = Infinity;
   let from = null;
   for (const r of state.rushers) {
-    const d = Math.hypot(r.x - qb.x, r.y - qb.y);
+    const d = hypot(r.x - qb.x, r.y - qb.y);
     // Closing speed: a QB rolling away from a trailing rusher buys time; one
     // standing in the pocket reads as before.
     const away = d > 1e-6 ? (qb.vx * (qb.x - r.x) + qb.vy * (qb.y - r.y)) / d : 0;
@@ -455,6 +456,6 @@ export function pressureRead(state) {
   let level = "clean";
   if (best < 0.45) level = "hurried";
   else if (best < 1.0) level = "muddy";
-  const angle = from ? Math.atan2(from.y - qb.y, from.x - qb.x) : 0;
+  const angle = from ? atan2(from.y - qb.y, from.x - qb.x) : 0;
   return { ttc: best, level, angle, rusherId: from ? from.id : null };
 }

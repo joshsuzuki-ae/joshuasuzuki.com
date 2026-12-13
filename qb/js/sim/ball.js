@@ -1,5 +1,6 @@
 import { FIELD_WIDTH, GRAVITY, END_LINE_OPP } from "./field.js";
 import { angleDiff, clamp } from "./geom.js";
+import { hypot, atan2, sin, cos } from "./math.js";
 
 export const THROW_TYPES = {
   bullet: { name: "Bullet", vh: 23, catchZ: 1.45, sd: 0 },
@@ -26,7 +27,7 @@ export function throwSpeed(typeKey, dist, armScale = 1) {
 // flight time, initial vertical speed and apex height.
 export function solveArc(from, to, typeKey, armScale = 1, releaseZ = RELEASE_Z) {
   const type = THROW_TYPES[typeKey] || THROW_TYPES.bullet;
-  const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  const dist = hypot(to.x - from.x, to.y - from.y);
   const vh = throwSpeed(typeKey, dist, armScale);
   const T = Math.max(0.18, dist / vh);
   const vz0 = (type.catchZ - releaseZ + 0.5 * GRAVITY * T * T) / T;
@@ -70,8 +71,8 @@ export function throwError(ctx) {
 export function launch(state, aim, typeKey, opts, rng) {
   const qb = state.qb;
   const from = { x: qb.x, y: qb.y };
-  const dist = Math.hypot(aim.x - from.x, aim.y - from.y);
-  const throwAngle = Math.atan2(aim.y - from.y, aim.x - from.x);
+  const dist = hypot(aim.x - from.x, aim.y - from.y);
+  const throwAngle = atan2(aim.y - from.y, aim.x - from.x);
   // Backpedaling in the drop isn't throwing on the run; drifting sideways or
   // up the pocket is.
   const mvx = qb.vx;
@@ -82,8 +83,8 @@ export function launch(state, aim, typeKey, opts, rng) {
     pressure: opts.pressure,
     hit: opts.hit,
     platform: opts.platform,
-    moving: Math.hypot(mvx, mvy),
-    moveAngle: Math.atan2(mvy, mvx),
+    moving: hypot(mvx, mvy),
+    moveAngle: atan2(mvy, mvx),
     throwAngle,
     eyeAngle: opts.eyeAngle,
     eyeLock: state.knobs.eyeLock,
@@ -95,8 +96,8 @@ export function launch(state, aim, typeKey, opts, rng) {
   }
   const along = opts.noError ? 0 : rng.gauss(0, err.sd * 0.9);
   const lateral = opts.noError ? 0 : rng.gauss(0, err.sd);
-  const ux = Math.cos(throwAngle);
-  const uy = Math.sin(throwAngle);
+  const ux = cos(throwAngle);
+  const uy = sin(throwAngle);
   const target = { x: aim.x + ux * along - uy * lateral, y: aim.y + uy * along + ux * lateral };
   const armScale = (opts.platform === "moving" || opts.hit ? 0.88 : 1) * state.knobs.arm;
   // A flip (the shovel) leaves from the hip, not over the shoulder.
@@ -112,7 +113,7 @@ export function launch(state, aim, typeKey, opts, rng) {
     const dy = w.y * arc.T * arc.T * k;
     target.x += dx;
     target.y += dy;
-    drift = Math.hypot(dx, dy);
+    drift = hypot(dx, dy);
     arc = solveArc(from, target, typeKey, armScale, releaseZ);
   }
   state.ball = {
@@ -158,15 +159,15 @@ export function inFlightContest(state, rng) {
   if (remain < 0.12) return null; // the catch point handles the end of the flight
   for (const d of state.defense) {
     if (b.touched.includes(d.id)) continue;
-    const dh = Math.hypot(d.x - b.x, d.y - b.y);
+    const dh = hypot(d.x - b.x, d.y - b.y);
     const reach = d.attrs.reach + (d.rush ? 0.35 : 0.25);
     if (dh > 0.95 || b.z > reach || b.z < 0.4) continue;
     b.touched.push(d.id);
-    const ballAngle = Math.atan2(b.from.y - d.y, b.from.x - d.x);
+    const ballAngle = atan2(b.from.y - d.y, b.from.x - d.x);
     const facing = Math.abs(angleDiff(d.facing, ballAngle)) < 1.3;
     if (d.rush) {
       // Hands up at the line: only a rusher right in the QB's face, early in the flight.
-      const nearQb = Math.hypot(d.x - b.from.x, d.y - b.from.y) < 2.6;
+      const nearQb = hypot(d.x - b.from.x, d.y - b.from.y) < 2.6;
       if (s < 0.3 && nearQb && rng.chance(0.12)) return { kind: "batted", by: d.id };
       continue;
     }
@@ -203,13 +204,13 @@ const CREDIT_FULL = 1.8;
 export function closingDistance(d, P, t, rec = null) {
   const dx = P.x - d.x;
   const dy = P.y - d.y;
-  const dist = Math.hypot(dx, dy);
+  const dist = hypot(dx, dy);
   const toward = dist > 1e-6 ? ((d.vx || 0) * dx + (d.vy || 0) * dy) / dist : 0;
   // A man trailing the receiver, coming from behind along his path, closes on
   // the ball only as the receiver runs on to it: no credit. One across his
   // path (under it, over it) or in front of him gets it all.
   let across = 1;
-  const rs = rec ? Math.hypot(rec.vx || 0, rec.vy || 0) : 0;
+  const rs = rec ? hypot(rec.vx || 0, rec.vy || 0) : 0;
   if (rs > 1 && dist > 1e-6) across = 1 - Math.max(0, ((rec.vx || 0) * dx + (rec.vy || 0) * dy) / (rs * dist));
   const w = clamp((dist - CREDIT_FROM) / (CREDIT_FULL - CREDIT_FROM), 0, 1);
   return Math.max(0, dist - w * across * Math.max(0, toward) * t);
@@ -233,7 +234,7 @@ export function resolveCatch(state, rng) {
   let dr = Infinity;
   for (const r of state.receivers) {
     if (r.status === "blocking") continue;
-    const d = Math.hypot(r.x - P.x, r.y - P.y);
+    const d = hypot(r.x - P.x, r.y - P.y);
     if (d < dr) {
       dr = d;
       rec = r;
@@ -243,7 +244,7 @@ export function resolveCatch(state, rng) {
   let dd = Infinity;
   for (const d of state.defense) {
     if (d.rush && d.rush.phase !== "dropped") continue;
-    const dist = Math.hypot(d.x - P.x, d.y - P.y);
+    const dist = hypot(d.x - P.x, d.y - P.y);
     if (dist < dd) {
       dd = dist;
       def = d;
@@ -265,7 +266,7 @@ export function resolveCatch(state, rng) {
   const intShare = (1 - DEEP_INT_CUT * deep) * (1 + (UNDER_INT - 1) * (1 - deep));
   // The defender gets there first.
   if (def && dd < 1.25 && (dd + 0.3 < dr || dr > 1.7)) {
-    const ballAngle = Math.atan2(b.from.y - def.y, b.from.x - def.x);
+    const ballAngle = atan2(b.from.y - def.y, b.from.x - def.x);
     const facing = Math.abs(angleDiff(def.facing, ballAngle)) < 1.4;
     const pInt = clamp((0.22 + def.attrs.hands * 0.4) * (facing ? 1 : 0.55) * hawk * (1.3 - dd), 0, 0.85) * intShare;
     const r = rng.next();
@@ -296,7 +297,7 @@ export function resolveCatch(state, rng) {
     }
   }
   if (near && de < 1.6) {
-    const at = Math.hypot(near.x - P.x, near.y - P.y);
+    const at = hypot(near.x - P.x, near.y - P.y);
     p *= 0.45 + 0.55 * clamp(de / 1.6, 0, 1);
     if (at < dr && at < 1.6 && rng.chance(0.2 * hawk * (1.6 - at) * intShare)) return { kind: "int", ...info };
     if (rng.chance(0.35 * (1.6 - de))) return { kind: "pbu", ...info };

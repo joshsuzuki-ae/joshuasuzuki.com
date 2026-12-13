@@ -1,6 +1,7 @@
 import { GOAL_OPP } from "./field.js";
 import { COVERAGES } from "./defense.js";
 import { clamp } from "./geom.js";
+import { log } from "./math.js";
 
 // The run game: what a handoff gains. This is a result model, not blocks and
 // fits. It reads the box the defense actually lined up in, the side and type
@@ -148,7 +149,7 @@ export function rollRun(rng, outlook, los) {
   const broke = rng.chance(outlook.bust * BUST_SCALE);
   if (broke) yards = Math.max(yards, 4) + rng.range(8, 30);
   // (The deep men coming up to the sticks take away much of the second level.)
-  else if (yards >= SECOND_LEVEL && rng.chance(SECOND_LEVEL_CHANCE * (1 - (outlook.sticks ? outlook.sticks.hold : 0)))) yards += -SECOND_LEVEL_YARDS * Math.log(Math.max(1e-9, 1 - rng.next()));
+  else if (yards >= SECOND_LEVEL && rng.chance(SECOND_LEVEL_CHANCE * (1 - (outlook.sticks ? outlook.sticks.hold : 0)))) yards += -SECOND_LEVEL_YARDS * log(Math.max(1e-9, 1 - rng.next()));
   const st = outlook.sticks;
   if (st && yards >= st.at && rng.chance(st.hold)) yards = st.at - rng.range(0.5, 3);
   yards = clamp(Math.round(yards), -4, GOAL_OPP - los) || 0;

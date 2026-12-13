@@ -1,6 +1,7 @@
 import { CONCEPTS } from "./offense.js";
 import { DT, autoThrowType, leadPoint } from "./engine.js";
 import { throwSpeed } from "./ball.js";
+import { hypot } from "./math.js";
 
 // A concept's read, as the snap plays it: who the key defender is on this
 // snap, and which of his two moves he has made so far.
@@ -121,7 +122,7 @@ const REACH = 0.6;
 function reachTime(d, P, react) {
   const dx = P.x - d.x;
   const dy = P.y - d.y;
-  const dist = Math.hypot(dx, dy) || 1e-6;
+  const dist = hypot(dx, dy) || 1e-6;
   let v = (d.vx * dx + d.vy * dy) / dist;
   let D = Math.max(0, dist - REACH - v * react);
   let t = 0;
@@ -141,7 +142,7 @@ function reachTime(d, P, react) {
 function lateTo(state, d, r) {
   const type = autoThrowType(state, r);
   const C = leadPoint(state, r, type);
-  const dist = Math.hypot(C.x - state.qb.x, C.y - state.qb.y);
+  const dist = hypot(C.x - state.qb.x, C.y - state.qb.y);
   const react = d.ai.ballReact + (d.faceTarget ? 0 : 0.18);
   return react + reachTime(d, C, react) - dist / throwSpeed(type, dist, state.knobs.arm);
 }

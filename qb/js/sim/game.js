@@ -9,6 +9,7 @@ import { createSnap, command, step, autoThrowType } from "./engine.js";
 import { gradeSnap, passerRating, dayGrade } from "./grading.js";
 import { analyzeSnap } from "./oracle.js";
 import { ANSWER_WORTH, keyHasAnswer } from "./key-answer.js";
+import { sin, cos } from "./math.js";
 
 // Defensive tendencies by situation. These are the honest odds the HUD shows
 // (the "their coverage here" bars) and the distribution the defense draws from.
@@ -81,7 +82,7 @@ export function rollWeather(rng) {
   const mph = kind === "clear" ? rng.range(0, 6) : kind === "wind" ? rng.range(12, 24) : rng.range(4, 14);
   const ang = rng.range(0, Math.PI * 2);
   const speed = mph * 0.4889; // mph to yd/s
-  return { kind, mph: Math.round(mph), wind: { x: Math.cos(ang) * speed, y: Math.sin(ang) * speed } };
+  return { kind, mph: Math.round(mph), wind: { x: cos(ang) * speed, y: sin(ang) * speed } };
 }
 
 export function buildScenario(rng, sit, knobs, opts = {}) {
@@ -100,7 +101,7 @@ export function buildScenario(rng, sit, knobs, opts = {}) {
     tip: coachTip(rng, sit, tend, pkg),
     book: pkg.book || null,
     play: pkg.play || null,
-    seed: rng.int(1, 2 ** 30),
+    seed: rng.int(1, 1073741824), // 2^30
     weather: sit.weather || null,
   };
 }

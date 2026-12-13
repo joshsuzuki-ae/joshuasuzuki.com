@@ -1,6 +1,7 @@
 import { clamp, lerp } from "./geom.js";
 import { FIELD_WIDTH as FIELD_W } from "./field.js";
 import { steer, delayedState } from "./players.js";
+import { hypot, atan2, sin, cos } from "./math.js";
 
 function inZone(z, los, x, y, pad = 0) {
   const d = y - los;
@@ -42,7 +43,7 @@ function manCover(state, d, dt, a = d.ai.assign) {
   const qb = state.qb;
   // Scramble drill: man defenders stay with their man but peel toward the QB
   // about half a second after he leaves the pocket.
-  if (state.scramble && state.t - state.scramble.t0 > 0.5 && r.y - los < 6 && Math.hypot(qb.x - d.x, qb.y - d.y) < 9) {
+  if (state.scramble && state.t - state.scramble.t0 > 0.5 && r.y - los < 6 && hypot(qb.x - d.x, qb.y - d.y) < 9) {
     d.faceTarget = null;
     steer(d, qb.x, qb.y, dt, { arrive: false });
     return;
@@ -78,7 +79,7 @@ function manCover(state, d, dt, a = d.ai.assign) {
   const trail = a.trail || a.press;
   let tx = seen.x + seen.vx * lead + insideSign * (trail ? 0.55 : 0.8);
   let ty;
-  const seenSpeed = Math.hypot(seen.vx, seen.vy);
+  const seenSpeed = hypot(seen.vx, seen.vy);
   if (!trail && gained < 2.5 && seenSpeed < 3.2) {
     // Read step: hold the cushion and leverage until the release declares.
     // He holds his spot while a man comes straight at him, never stepping
@@ -159,7 +160,7 @@ function cutCrosser(state, d, dt) {
       if (r.cutBy || !crossing(state, r)) continue;
       // He has to be in front of where the crosser is going, not chasing him.
       const ahead = (d.x - r.x) * Math.sign(r.vx);
-      const dist = Math.hypot(d.x - r.x, d.y - r.y);
+      const dist = hypot(d.x - r.x, d.y - r.y);
       if (ahead > -1 && dist < bestD) {
         bestD = dist;
         best = r;
@@ -172,7 +173,7 @@ function cutCrosser(state, d, dt) {
   const r = state.byId[cut.targetId];
   // Contact is legal only until the ball is thrown.
   if (!cut.collided && r.y - state.los <= CONTACT_DEPTH && state.ball.state === "held") {
-    if (Math.hypot(d.x - r.x, d.y - r.y) < CONTACT_REACH) {
+    if (hypot(d.x - r.x, d.y - r.y) < CONTACT_REACH) {
       // The collision: the crosser has to fight through him.
       cut.collided = true;
       r.contact = { by: d.id, until: state.t + CONTACT_TIME };
@@ -196,7 +197,7 @@ export function contactStep(state, r) {
   const c = r.contact;
   if (!c) return;
   const d = state.byId[c.by];
-  if (state.t >= c.until || state.ball.state !== "held" || r.y - state.los > CONTACT_DEPTH + 1 || !d || Math.hypot(d.x - r.x, d.y - r.y) > CONTACT_REACH + 1) {
+  if (state.t >= c.until || state.ball.state !== "held" || r.y - state.los > CONTACT_DEPTH + 1 || !d || hypot(d.x - r.x, d.y - r.y) > CONTACT_REACH + 1) {
     r.contact = null;
     r.held = 1;
   }
@@ -206,7 +207,7 @@ function threatScore(z, los, r, d) {
   const depth = r.y - los;
   if (z.kind === "deep") return depth + (r.vy > 3 ? 6 : 0);
   // Underneath: closer to the defender and in front of him matters most.
-  return 20 - Math.hypot(r.x - d.x, r.y - d.y) + (depth > 2 ? 2 : 0);
+  return 20 - hypot(r.x - d.x, r.y - d.y) + (depth > 2 ? 2 : 0);
 }
 
 // With everybody kept in to block, the coverage outnumbers the routes by
@@ -307,7 +308,7 @@ function deepPlan(state) {
     while ((count.get(r.id) || 0) < want) {
       const free = men.filter((d) => !plan.has(d.id) && reaches(state, d, p) && mineToTake(state, d, r, p));
       if (!free.length) return;
-      const cost = (d) => Math.hypot(d.x - p.x, d.y - p.y) + 1.5 * Math.max(0, p.y - d.y);
+      const cost = (d) => hypot(d.x - p.x, d.y - p.y) + 1.5 * Math.max(0, p.y - d.y);
       free.sort((a, b) => cost(a) - cost(b));
       plan.set(free[0].id, r);
       free[0].ai.deepId = r.id;
@@ -326,7 +327,7 @@ function deepPlan(state) {
       const pool = open.length ? open : mine;
       if (!pool.length) break;
       // A lone safety stays with the vertical nearest the middle of the field.
-      const cost = men.length === 1 ? (x) => Math.abs(x.p.x - state.ballX) : (x) => Math.hypot(d.x - x.p.x, d.y - x.p.y) + 1.5 * Math.max(0, x.p.y - d.y);
+      const cost = men.length === 1 ? (x) => Math.abs(x.p.x - state.ballX) : (x) => hypot(d.x - x.p.x, d.y - x.p.y) + 1.5 * Math.max(0, x.p.y - d.y);
       const x = pool.reduce((m, y) => (cost(y) < cost(m) ? y : m));
       plan.set(d.id, x.r);
       d.ai.deepId = x.r.id;
@@ -347,7 +348,7 @@ function deepPlan(state) {
     };
     const spare = men.length >= 3 ? men.filter((d) => plan.has(d.id) && count.get(plan.get(d.id).id) >= 2 && inside(d) && mineToTake(state, d, x.r, x.p)) : [];
     if (!spare.length) continue;
-    const cost = (d) => Math.hypot(d.x - x.p.x, d.y - x.p.y);
+    const cost = (d) => hypot(d.x - x.p.x, d.y - x.p.y);
     const d = spare.reduce((a, b) => (cost(b) < cost(a) ? b : a));
     count.set(plan.get(d.id).id, count.get(plan.get(d.id).id) - 1);
     plan.set(d.id, x.r);
@@ -379,7 +380,7 @@ function underTarget(state, d) {
   let best = null;
   let key = Infinity;
   for (const r of out) {
-    const k = (taken[r.id] || 0) * 100 + Math.hypot(r.x - d.x, r.y - d.y);
+    const k = (taken[r.id] || 0) * 100 + hypot(r.x - d.x, r.y - d.y);
     if (k < key) {
       key = k;
       best = r;
@@ -456,8 +457,8 @@ function biteOn(state, d) {
   if (!r || !r.route || !JUMPS.has(r.routeKey)) return false;
   const qb = state.qb;
   // A look at a spot straight down the field (eyes on nobody) holds him.
-  const look = Math.atan2(eyes.y - qb.y, eyes.x - qb.x) - Math.PI / 2;
-  if (!eyes.follow && Math.abs(Math.atan2(Math.sin(look), Math.cos(look))) < MIDDLE_LOOK) return false;
+  const look = atan2(eyes.y - qb.y, eyes.x - qb.x) - Math.PI / 2;
+  if (!eyes.follow && Math.abs(atan2(sin(look), cos(look))) < MIDDLE_LOOK) return false;
   const t = state.t;
   if (t < Math.max(MOF_COMMIT, state.drop.fake || 0) || t > state.lastBeat - (state.drop.beat || 0.45)) return false;
   // (Eyes kept from before the snap have been there since it.)
@@ -553,12 +554,12 @@ function plasterPlan(state) {
   const deep = deepPlan(state);
   const onTop = new Set([...deep].filter(([id, r]) => {
     const d = state.defense.find((x) => x.id === id);
-    return d && Math.hypot(d.x - r.x, d.y - r.y) < DEEP_COVERS;
+    return d && hypot(d.x - r.x, d.y - r.y) < DEEP_COVERS;
   }).map(([, r]) => r));
   const all = routesOut(state);
   const left = all.filter((r) => !onTop.has(r));
   const out = (left.length ? left : all).map((r) => ({ r, p: project(r, 0.3) }));
-  const dist = (d, x) => Math.hypot(x.p.x - d.x, x.p.y - d.y);
+  const dist = (d, x) => hypot(x.p.x - d.x, x.p.y - d.y);
   const prev = state.plaster || new Map();
   const plan = new Map();
   const has = new Set();
@@ -602,7 +603,7 @@ function nobodyInFront(state, d) {
       if (Math.abs(r.x - d.x) < PLASTER_AREA) return null;
       continue;
     }
-    const dist = Math.hypot(r.x - d.x, r.y - d.y);
+    const dist = hypot(r.x - d.x, r.y - d.y);
     if (dist < k) {
       k = dist;
       near = r;
@@ -644,7 +645,7 @@ const UNDER_LEAD = 0.9; // about a ball's flight: where he's breaking to, not wh
 function sitUnder(state, d, dt, r) {
   const qb = state.qb;
   const pr = project(r, UNDER_LEAD);
-  const l = Math.hypot(qb.x - pr.x, qb.y - pr.y) || 1;
+  const l = hypot(qb.x - pr.x, qb.y - pr.y) || 1;
   // Under a deep one he sits close enough to get a hand on a ball dropped
   // in over him.
   const lane = pr.y - state.los > UNDER_DEEP ? UNDER_LANE_DEEP : UNDER_LANE;
@@ -660,10 +661,10 @@ function sitUnder(state, d, dt, r) {
 const LOOK_OVER = Math.PI / 4;
 function eyesOrRun(state, d, tx, ty) {
   const qb = state.qb;
-  const run = Math.atan2(ty - d.y, tx - d.x);
-  const look = Math.atan2(qb.y - d.y, qb.x - d.x);
-  const over = Math.abs(Math.atan2(Math.sin(run - look), Math.cos(run - look))) < LOOK_OVER;
-  d.faceTarget = Math.hypot(d.vx, d.vy) < 2 || over ? { x: qb.x, y: qb.y } : null;
+  const run = atan2(ty - d.y, tx - d.x);
+  const look = atan2(qb.y - d.y, qb.x - d.x);
+  const over = Math.abs(atan2(sin(run - look), cos(run - look))) < LOOK_OVER;
+  d.faceTarget = hypot(d.vx, d.vy) < 2 || over ? { x: qb.x, y: qb.y } : null;
 }
 
 // Who the underneath zone men have, worked out together each tick: among the
@@ -683,7 +684,7 @@ function zoneMatch(state) {
       if (r.status === "blocking" || r.y - los < MATCH_PAST_LINE) continue;
       const pr = project(r, 0.45);
       if (!inZone(z, los, pr.x, pr.y, 1.5) && !inZone(z, los, r.x, r.y, 0.5)) continue;
-      pairs.push({ d, r, k: Math.hypot(pr.x - d.x, pr.y - d.y) });
+      pairs.push({ d, r, k: hypot(pr.x - d.x, pr.y - d.y) });
     }
   }
   // The receiver fewest men can reach is matched first, to the nearest free one.
@@ -863,7 +864,7 @@ function zoneCover(state, d, dt, z) {
         // Wall the receiver: get into the throwing lane in front of him.
         const lx = pr.x - qb.x;
         const ly = pr.y - qb.y;
-        const l = Math.hypot(lx, ly) || 1;
+        const l = hypot(lx, ly) || 1;
         const wall = best.y - los < 4 ? 1.3 : 2.4;
         tx = pr.x - (lx / l) * wall;
         ty = pr.y - (ly / l) * wall;
@@ -880,7 +881,7 @@ function zoneCover(state, d, dt, z) {
     tx = clamp(tx, z.x0 - 2.5, z.x1 + 2.5);
     ty = clamp(ty, los + 1.5, los + z.d1 + 2);
   }
-  const far = Math.hypot(tx - d.x, ty - d.y) > 4;
+  const far = hypot(tx - d.x, ty - d.y) > 4;
   steer(d, tx, ty, dt, { speedFrac: far ? 1 : 0.85 });
 }
 
@@ -925,7 +926,7 @@ export function reactToBall(state, d, dt) {
   const remain = Math.max(0.05, ball.T - (state.t - ball.releaseT));
   const dx = ball.target.x - d.x;
   const dy = ball.target.y - d.y;
-  const dist = Math.hypot(dx, dy);
+  const dist = hypot(dx, dy);
   const reach = d.attrs.speed * remain * 1.05 + 2;
   if (dist > reach + 6 && dist > 14) {
     // Out of the play: pursue the likely catch point for the tackle.

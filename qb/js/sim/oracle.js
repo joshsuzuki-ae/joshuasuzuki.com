@@ -2,6 +2,7 @@ import { successYards } from "./field.js";
 import { readWorth } from "./grading.js";
 import { caughtEnough } from "./key-answer.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
+import { hypot } from "./math.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
 // each receiver is most open, and what happens if you throw to him then. Each
@@ -156,7 +157,7 @@ function defenseSteps(setup) {
     if (!s.atLine || s.tellTick === undefined) continue;
     if (firstTick === null) firstTick = s.tellTick;
     const at = s.defense.map((d) => [d.x, d.y]);
-    if (was && s.tellTick !== firstTick && at.some(([x, y], k) => Math.hypot(x - was[k][0], y - was[k][1]) > TELL_MOVES)) return true;
+    if (was && s.tellTick !== firstTick && at.some(([x, y], k) => hypot(x - was[k][0], y - was[k][1]) > TELL_MOVES)) return true;
     was = at;
   }
   return false;

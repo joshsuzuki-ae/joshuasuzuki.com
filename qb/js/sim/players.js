@@ -1,4 +1,5 @@
 import { angleDiff, clamp, rotateToward } from "./geom.js";
+import { hypot, atan2 } from "./math.js";
 
 // Base physical profiles by position. Speeds in yd/s (10 yd/s is about 20.5 mph),
 // accelerations in yd/s^2. "decel" is the braking/redirect capacity that decides
@@ -45,7 +46,7 @@ export function createPlayer(spec) {
   return p;
 }
 
-export const speedOf = (p) => Math.hypot(p.vx, p.vy);
+export const speedOf = (p) => hypot(p.vx, p.vy);
 
 // Speed cap from body orientation: backpedaling and shuffling are slower than
 // running, so a defender facing the QB has to flip his hips to carry speed.
@@ -72,18 +73,19 @@ export function steer(p, tx, ty, dt, opts = {}) {
   }
   const dx = tx - p.x;
   const dy = ty - p.y;
-  const d = Math.hypot(dx, dy);
+  const d = hypot(dx, dy);
   const top = p.attrs.speed * (opts.speedFrac ?? 1) * (p.fatigue ?? 1) * (p.held ?? 1);
   let want = top;
   if (opts.arrive !== false) {
     // Brake distance at this player's decel: v^2 / (2a). brakeScale < 1 plans
     // the stop on a softer decel, so he brakes earlier and stops on the spot.
     const decel = p.attrs.decel * (opts.brakeScale ?? 1);
-    const brakeDist = (speedOf(p) ** 2) / (2 * decel) + 0.15;
+    const v = speedOf(p);
+    const brakeDist = (v * v) / (2 * decel) + 0.15;
     if (d < brakeDist + 0.3) want = Math.min(top, Math.sqrt(2 * decel * Math.max(0, d - 0.05)));
   }
   if (d < 0.05) want = 0;
-  const dirAngle = Math.atan2(dy, dx);
+  const dirAngle = atan2(dy, dx);
   want *= orientationCap(p, dirAngle);
   const ux = d > 1e-6 ? dx / d : 0;
   const uy = d > 1e-6 ? dy / d : 0;
@@ -92,9 +94,9 @@ export function steer(p, tx, ty, dt, opts = {}) {
 
 export function moveDir(p, ux, uy, speedFrac, dt) {
   const want = p.attrs.speed * speedFrac * (p.fatigue ?? 1) * (p.held ?? 1);
-  const l = Math.hypot(ux, uy);
+  const l = hypot(ux, uy);
   if (l < 1e-6) return brake(p, dt);
-  const cap = orientationCap(p, Math.atan2(uy, ux));
+  const cap = orientationCap(p, atan2(uy, ux));
   applyVelocity(p, (ux / l) * want * cap, (uy / l) * want * cap, dt);
 }
 
@@ -104,7 +106,7 @@ export function brake(p, dt) {
 
 function applyVelocity(p, wx, wy, dt) {
   const sp = speedOf(p);
-  const wantSp = Math.hypot(wx, wy);
+  const wantSp = hypot(wx, wy);
   let limit;
   if (sp < 0.5) limit = p.attrs.accel;
   else {
@@ -115,7 +117,7 @@ function applyVelocity(p, wx, wy, dt) {
   }
   let dvx = wx - p.vx;
   let dvy = wy - p.vy;
-  const dv = Math.hypot(dvx, dvy);
+  const dv = hypot(dvx, dvy);
   const maxDv = limit * dt;
   if (dv > maxDv) {
     dvx *= maxDv / dv;
@@ -131,8 +133,8 @@ export function integrate(p, dt) {
   const sp = speedOf(p);
   const turnRate = p.side === "D" ? 7.5 : 11;
   let target;
-  if (p.faceTarget) target = Math.atan2(p.faceTarget.y - p.y, p.faceTarget.x - p.x);
-  else if (sp > 0.6) target = Math.atan2(p.vy, p.vx);
+  if (p.faceTarget) target = atan2(p.faceTarget.y - p.y, p.faceTarget.x - p.x);
+  else if (sp > 0.6) target = atan2(p.vy, p.vx);
   if (target !== undefined) p.facing = rotateToward(p.facing, target, turnRate * dt);
   p.x = clamp(p.x, -2, 55.3);
 }

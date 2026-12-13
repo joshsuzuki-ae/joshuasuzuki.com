@@ -3,6 +3,8 @@
 // defender he isn't looking at is only where he last saw him. Rushers close
 // to him he feels, wherever he's looking.
 
+import { atan2 } from "./math.js";
+
 const FEEL = 5.5;
 
 export function visionFor(state, knobs) {
@@ -22,7 +24,7 @@ export function seen(v, x, y) {
   const dx = x - v.x;
   const dy = y - v.y;
   if (dx * dx + dy * dy < FEEL * FEEL) return 1;
-  const a = angleOff(Math.atan2(dy, dx), v.angle);
+  const a = angleOff(atan2(dy, dx), v.angle);
   if (a <= v.sharp) return 1;
   if (a >= v.periph) return 0;
   return 0.2 + 0.45 * (1 - (a - v.sharp) / (v.periph - v.sharp));

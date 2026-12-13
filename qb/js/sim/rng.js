@@ -1,5 +1,7 @@
 // Seeded RNG so a daily set of snaps is identical for everyone and tests are deterministic.
 
+import { cos, log } from "./math.js";
+
 export function hashString(str) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < str.length; i++) {
@@ -27,7 +29,7 @@ export function createRng(seed) {
     gauss: (mean = 0, sd = 1) => {
       const u = Math.max(next(), 1e-9);
       const v = next();
-      return mean + sd * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+      return mean + sd * Math.sqrt(-2 * log(u)) * cos(2 * Math.PI * v);
     },
     weighted: (entries) => {
       const total = entries.reduce((acc, [, w]) => acc + w, 0);

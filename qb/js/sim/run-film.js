@@ -2,6 +2,7 @@ import { GOAL_OPP, FIELD_WIDTH } from "./field.js";
 import { steer, integrate, brake } from "./players.js";
 import { clamp } from "./geom.js";
 import { RUN_TYPES } from "./run-game.js";
+import { hypot } from "./math.js";
 
 // The picture of a run, after the handoff's result is in (state.run, from
 // run-game.js): the back follows his path to the spot the result gave him,
@@ -16,7 +17,7 @@ function nearestDefender(state, rb) {
   let best = null;
   let bd = Infinity;
   for (const d of state.defense) {
-    const dd = Math.hypot(d.x - rb.x, d.y - rb.y);
+    const dd = hypot(d.x - rb.x, d.y - rb.y);
     if (dd < bd) {
       bd = dd;
       best = d;
@@ -49,7 +50,7 @@ export function createRunFilm(state, run = state.run) {
   let best = Infinity;
   for (const d of state.defense) {
     if (d.pos === "DL" && yards > 2) continue;
-    const dd = Math.hypot(d.x - endX, d.y - endY);
+    const dd = hypot(d.x - endX, d.y - endY);
     if (dd < best) {
       best = dd;
       tackler = d;
@@ -65,7 +66,7 @@ export function createRunFilm(state, run = state.run) {
     const lastPt = film.idx === path.length - 1;
     if (film.arrivedT === null) steer(rb, wp.x, wp.y, dt, { arrive: lastPt && !td, speedFrac: film.idx === 0 ? 0.8 : 0.95 });
     else brake(rb, dt);
-    if (!lastPt && Math.hypot(wp.x - rb.x, wp.y - rb.y) < 0.9) film.idx += 1;
+    if (!lastPt && hypot(wp.x - rb.x, wp.y - rb.y) < 0.9) film.idx += 1;
     for (const b of line) {
       if (b.id === rb.id) continue;
       const tx = b.home.x + side * (runType === "wideZone" ? 2.6 : 0.5);
@@ -97,14 +98,14 @@ export function createRunFilm(state, run = state.run) {
     integrate(rb, dt);
     // (A run for no gain or a loss stops where its path ends, just behind the line.)
     const spot = yards > 0 ? { x: endX, y: endY } : path[path.length - 1];
-    const there = td ? rb.y >= GOAL_OPP + 0.5 : Math.hypot(rb.x - spot.x, rb.y - spot.y) < 0.45 || (yards > 0 && rb.y >= endY);
+    const there = td ? rb.y >= GOAL_OPP + 0.5 : hypot(rb.x - spot.x, rb.y - spot.y) < 0.45 || (yards > 0 && rb.y >= endY);
     // Short of the end zone the run ends in a tackle: at his spot he's held
     // up until the nearest man is on him.
     if (there && !td && film.arrivedT === null) {
       film.arrivedT = film.t;
       film.tackler = nearestDefender(state, rb);
     }
-    const tackled = film.arrivedT !== null && (!film.tackler || Math.hypot(state.byId[film.tackler].x - rb.x, state.byId[film.tackler].y - rb.y) < TACKLE_REACH || film.t - film.arrivedT > HOLD_UP);
+    const tackled = film.arrivedT !== null && (!film.tackler || hypot(state.byId[film.tackler].x - rb.x, state.byId[film.tackler].y - rb.y) < TACKLE_REACH || film.t - film.arrivedT > HOLD_UP);
     if ((td && there) || tackled || film.t > 9) {
       film.done = true;
       rb.vx *= 0.3;

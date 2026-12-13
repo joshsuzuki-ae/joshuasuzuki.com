@@ -14,6 +14,7 @@ import { EV } from "./game-events.js";
 import { dailyRequest } from "./daily-request.js";
 import { keyLine, watchKeyDefender } from "./key-line.js";
 import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFlow, advanceFlow, skipCall, finishRecall, replayCall, wordsSaid, relaySaid } from "./call-flow.js";
+import { hypot } from "../sim/math.js";
 
 // A game's flow from one snap to the next, with no DOM: the Daily's
 // lifecycle, the call and relay before the snap, the snap and throw presses,
@@ -107,8 +108,11 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   // picked that book today), built off the main thread and cached. Its
   // first snap may also have been shipped for the date (first-snaps.js,
   // `shippedFirst`): the game starts on whichever is ready first, the
-  // worker's or the file's, which are the same snap; the page never waits
-  // on the file.
+  // worker's or the file's; the page never waits on the file. They are the
+  // same snap, byte for byte, in every browser, because the simulation does
+  // its own math (sim/math.js): on an engine's own hypot, sin and the rest a
+  // browser drew a Daily that wasn't Node's. scripts/qb-sim/engines-check.mjs
+  // draws both in Chromium, WebKit and Firefox and compares.
   function buildDaily(day, book = currentBook()) {
     const key = `${day}:${book}`;
     if (!building.has(key)) {
@@ -866,7 +870,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
             let near = null;
             let nd = 99;
             for (const d of s.defense) {
-              const dd = Math.hypot(d.x - tgt.x, d.y - tgt.y);
+              const dd = hypot(d.x - tgt.x, d.y - tgt.y);
               if (!d.rush && dd < nd) {
                 nd = dd;
                 near = d;

@@ -16,8 +16,8 @@ fi
 # minute of its ten-minute limit:
 #   QB_SUITES=skip          everything but QB1's heavy suites: the syntax
 #                           check, the site's and RosterLab's tests, QB1's
-#                           small suites (state dice, audio), the ESPN
-#                           connector
+#                           small suites (state dice, the simulation's math,
+#                           audio), the ESPN connector
 #   QB_SUITES=sim           only the simulation suite, in its four shards,
 #                           and the concept keys' test (QB_SIM_SHARDS takes
 #                           some of the shards: CI runs each in a job of its
@@ -101,6 +101,9 @@ node --test scripts/fantasy-football-trade.test.js
 node scripts/sunset-score-engine.test.js
 node scripts/site-security.test.js
 node scripts/qb-state-dice.test.js
+# The simulation's own math (qb/js/sim/math.js): its six functions held to
+# recorded bits, and nothing in qb/js/sim using the engine's.
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim-math.test.js
 fi
 
 if wants sim; then
