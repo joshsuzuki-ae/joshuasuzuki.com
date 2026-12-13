@@ -177,6 +177,8 @@ export function gradeSnap(state) {
     const v = beatVerdict(state, oracleRead, ti.commandT ?? ti.t, SOUND_SHARE * an.reads[0].value, laterMoment(state, oracleRead, an.reads[0]));
     checks.verdict = v.verdict;
     checks.timing = v.timing;
+    // How often the key's own throws to him at this moment are caught (the film room's word for the man thrown to).
+    checks.thrownCatch = thrownCatch(state, oracleRead, v);
     if (v.verdict === "late") {
       checks.lateBy = v.lateBy;
       notes.push(`Late: the window was at ${oracleRead.idealT.toFixed(2)} s and you pressed throw at ${(ti.commandT ?? ti.t).toFixed(2)} s.`);
@@ -539,7 +541,11 @@ function throwGrade(state, checks, ctx, out, lift) {
   if (credited && v === "early") return earlyThrow(state, checks, ctx, out, rd, SOUND_SHARE * answer.value, isAnswer);
   let g;
   let why;
-  if (credited && (v === "earlyBeat" || v === "lateBeat" || v === "lateGone")) [g, why] = unsoundBeat(state, rd, v === "earlyBeat" ? "early" : "late", isAnswer);
+  if (credited && (v === "earlyBeat" || v === "lateBeat" || v === "lateGone")) {
+    [g, why] = unsoundBeat(state, rd, v === "earlyBeat" ? "early" : "late", isAnswer);
+    // (The card says a defender had him: the film room doesn't call him open.)
+    checks.beatMinus = true;
+  }
   else if (credited && v === "step") [g, why] = [0, isAnswer ? STEP_WHY : SOUND_STEP_WHY];
   else if (isAnswer) [g, why] = [top.value, `${beatWords(v)}${top.why}`];
   else if (rd.int >= 0.6) [g, why] = [-1.5, `${pct(rd.int)} of these throws are picked. A danger play.`];
@@ -776,11 +782,10 @@ function ownError(state) {
 // How the right read's incompletion is named on the card.
 const READ_RESULT = { dropped: "Dropped", "broken up": "Broken up", tipped: "Tipped", "batted at the line": "Batted at the line", contested: "Contested", "off target": "Off target", overthrown: "Overthrown", uncatchable: "Uncatchable", "out of bounds": "Out of bounds" };
 
-// The film room's word for how open a man was at the release, on the
-// picture's scale (engine.js readSnapshot: 0.7 is a dead heat between the
-// ball and the first defender to the catch, more when the ball is there
-// first). Even sits on the dead heat; a man is open once the ball beats the
-// defender there by about a fifth of a second.
+// The picture's own bands (engine.js readSnapshot: 0.7 is a dead heat between
+// the ball and the first defender to the catch, more when the ball is there
+// first). The quarterback comparison counts a throw to a man under 0.4 as a
+// risky one with these, at any depth (comparison/observe.js).
 export const OPEN_BANDS = [
   [1.0, "open"],
   [0.7, "even"],
@@ -789,6 +794,75 @@ export const OPEN_BANDS = [
 ];
 export function openWord(open) {
   return OPEN_BANDS.find(([from]) => open >= from)[1];
+}
+
+// The film room on the card: a word for how open each man was when the ball
+// left. A word should mean about the same chance of a catch on any throw,
+// and one cut on the picture's scale doesn't: under 0.4 a deep throw is
+// caught about one time in eight and a short one nearly half the time. So
+// the cuts go by how far downfield the man is at the release (FILM_BANDS).
+// Measured on 19,728 throws over 600 Daily snaps (every keyed read at its
+// moment and 0.3 s either side), the words then stand for:
+//   open     caught about 83% (84% short, 79% in the middle, 80% deep)
+//   even     about 64% (63%, 65%, 63%)
+//   tight    about 44% (51%, 42%, 50%)
+//   covered  about 22% (36%, 24%, 13%)
+// The man thrown to on a keyed throw is named by the same rates from the
+// key's own numbers for that throw (FILM_RATES: how often the key's throws
+// to him at that moment are caught, the card's "Every throw" column), which
+// knows what the picture at the release can't: a defender running the other
+// way, a window that opens as the ball flies.
+export const FILM_WORDS = ["open", "even", "tight", "covered"];
+const FILM_BANDS = [
+  { under: 6, cuts: [1.0, 0.4, 0.1] },
+  { under: 18, cuts: [1.0, 0.7, 0.4] },
+  { under: Infinity, cuts: [1.0, 0.7, 0.5] },
+];
+const FILM_RATES = [0.75, 0.58, 0.35];
+const SCALE_TOP = 1.4;
+// The word, and how far the bar fills: a quarter for each word, so the bar
+// and the word agree at every depth.
+function banded(v, cuts, top) {
+  const at = cuts.findIndex((c) => v >= c);
+  const i = at < 0 ? 3 : at;
+  const hi = i === 0 ? top : cuts[i - 1];
+  const lo = i === 3 ? 0 : cuts[i];
+  return { word: FILM_WORDS[i], fill: (3 - i) / 4 + (hi > lo ? clamp((v - lo) / (hi - lo), 0, 1) : 1) / 4 };
+}
+// The picture's word for a man `depth` yards downfield at the release.
+export function filmRead(open, depth) {
+  return banded(open, FILM_BANDS.find((b) => depth < b.under).cuts, SCALE_TOP);
+}
+// How often the key's own throws to him are caught at the moment he was
+// thrown: the read's moment (a hair late still counts as it), or the other
+// beat he was thrown on. Null where the key studied nothing, or the snap's
+// moment changed the route the key threw to.
+function thrownCatch(state, rd, v) {
+  const p = state.byId[rd.id];
+  if (rd.route && p && p.route && p.route.key !== rd.route) return null;
+  const o = v.verdict === "on" || v.verdict === "anticipation" || (v.verdict === "late" && v.lateBy <= LATE) ? rd : v.verdict === "earlyBeat" || v.verdict === "earlyBeatSound" ? rd.other : v.verdict === "lateBeat" || v.verdict === "lateBeatSound" || v.verdict === "lateGone" ? laterBeat(rd) : null;
+  return o && typeof o.comp === "number" ? o.comp : null;
+}
+// The card's film room: each numbered read with his word and his bar. The
+// man thrown to is held to the card's verdict: never "covered" beside a
+// plus, never "open" beside a throw the card says a defender had (an
+// unsound beat, or a danger play).
+function filmRoom(state, play, checks) {
+  const ti = state.throwInfo;
+  if (!ti || !ti.readSnapshot) return null;
+  return ti.readSnapshot
+    .filter((s) => s.readNum)
+    .sort((a, b) => a.readNum - b.readNum)
+    .map((s) => {
+      const thrown = !ti.throwaway && s.id === ti.targetId;
+      let r = filmRead(s.open, s.depth);
+      if (thrown) {
+        if (typeof checks.thrownCatch === "number") r = banded(checks.thrownCatch, FILM_RATES, 1);
+        if (play.value > 0 && r.word === "covered") r = { word: "tight", fill: 0.25 };
+        if ((checks.beatMinus || (play.value !== null && play.value <= -1)) && r.word === "open") r = { word: "even", fill: 0.75 };
+      }
+      return { id: s.id, label: s.label, word: r.word, fill: r.fill, thrown };
+    });
 }
 
 // Our names for the play grades. +1 and up is a dime; -1 and down is a
@@ -896,6 +970,8 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     checks,
     // (A throw to the answer's man on a route the snap's moment changed: what it was worth here.)
     best: best && best.snapMoved ? { ...best, snapMoved: `${best.snapMoved}${state.throwInfo && state.throwInfo.targetId === best.id && !state.throwInfo.throwaway && state.ball ? `, worth ${playText(thrownWorth(state, state.analysis.reads[0]).value)} here` : ""}.` } : best,
+    // The film room's rows (ui/panels.js).
+    film: filmRoom(state, play, checks),
     // The tape's caption for the release (app/snap-flow.js).
     release: releaseVerdict(state, checks, best),
     coverage: call.name,

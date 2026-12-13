@@ -62,8 +62,8 @@ import { openWord } from "../sim/grading.js";
 // `right` (1 if it was the answer's read on time).
 
 // A throw to a man who was covered at the release is a risky throw: covered
-// by the film room's own word for it (grading.js openWord), so the end of
-// the day and the card call the same man the same thing.
+// by the picture's own bands (grading.js openWord: under 0.4, at any depth).
+// The card's film room sets its words by depth; this count does not.
 const covered = (open) => openWord(open) === "covered";
 // The deepest and shallowest routes must differ by this much for a throw's
 // depth to be a choice.

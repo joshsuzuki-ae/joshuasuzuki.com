@@ -3837,6 +3837,117 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
   assert.ok(none.reads.every((r) => !r.later && !r.laterBlocked));
 });
 
+test("film room: the card's word goes by how far downfield the man is, so a word means about the same chance of a catch on any throw; the bar fills a quarter for each word", async () => {
+  const m = await load();
+  const cases = [
+    // Short (under 6 yards downfield at the release): a defender near a short throw takes less away.
+    [2, 1.4, "open"], [2, 1.0, "open"], [2, 0.99, "even"], [2, 0.4, "even"], [2, 0.39, "tight"], [2, 0.1, "tight"], [2, 0.09, "covered"], [-3, 0.2, "tight"], [5.9, 0.3, "tight"],
+    // The middle: the picture's own cuts.
+    [6, 1.0, "open"], [6, 0.99, "even"], [12, 0.7, "even"], [12, 0.69, "tight"], [17.9, 0.4, "tight"], [17.9, 0.39, "covered"],
+    // Deep: he has to be nearer a dead heat to be more than covered.
+    [18, 1.0, "open"], [25, 0.7, "even"], [25, 0.69, "tight"], [25, 0.5, "tight"], [25, 0.49, "covered"], [40, 0, "covered"],
+  ];
+  for (const [depth, open, word] of cases) assert.equal(m.grading.filmRead(open, depth).word, word, `${open} at ${depth} yards`);
+  // The bar: a quarter a word, full at the top of the scale, empty at the bottom, and never falling as he gets more open.
+  for (const depth of [2, 12, 25]) {
+    assert.equal(m.grading.filmRead(1.4, depth).fill, 1);
+    assert.equal(m.grading.filmRead(0, depth).fill, 0);
+    let last = -1;
+    for (let o = 0; o <= 1.4001; o += 0.01) {
+      const r = m.grading.filmRead(o, depth);
+      assert.ok(r.fill >= last - 1e-9, `${depth} yards, ${o.toFixed(2)}`);
+      // (Away from a cut itself, where the step's rounding can fall either side.)
+      const q = r.fill * 4;
+      if (Math.abs(q - Math.round(q)) > 1e-6) assert.equal(m.grading.FILM_WORDS[3 - Math.min(3, Math.floor(q))], r.word, `the bar's quarter is the word's: ${depth} yards, ${o.toFixed(2)}`);
+      last = r.fill;
+    }
+  }
+  // The picture's own bands are what they were (the comparison counts with them).
+  assert.deepEqual([0.39, 0.4, 0.7, 1.0].map((o) => m.grading.openWord(o)), ["covered", "tight", "even", "open"]);
+});
+
+test("film room: the man thrown to is named from the key's own catch rate for that throw, and held to the card's verdict (never covered beside a plus, never open beside a throw a defender had)", async () => {
+  const m = await load();
+  const snaps = laddered(m, 2);
+  assert.ok(snaps.length >= 1);
+  for (const { game, sc, an } of snaps) {
+    const [a, b] = an.reads;
+    const where = `${sc.concept} vs ${sc.coverage}`;
+    const w = m.knobs.KNOBS.rhythmWidth;
+    const card = (analysis, id, t) => {
+      const s = pressRead(m, game, sc, analysis, id, t);
+      const g = m.grading.gradeSnap(s);
+      return { s, g, thrown: g.film.find((r) => r.thrown), others: g.film.filter((r) => !r.thrown) };
+    };
+    const withComp = (comp, over = {}) => {
+      const base = keyWith(an, null);
+      return { ...base, reads: [{ ...base.reads[0], comp, ...over }, ...base.reads.slice(1)] };
+    };
+    // On his beat: the word is the key's rate for that throw, the "Every throw" column.
+    for (const [comp, word] of [[1, "open"], [0.75, "open"], [0.74, "even"], [0.58, "even"], [0.57, "tight"], [0.35, "tight"]]) {
+      const c = card(withComp(comp), a.id, a.idealT);
+      assert.equal(c.g.play, 1);
+      assert.equal(c.thrown.word, word, `${where}: caught ${comp} of the time`);
+      assert.equal(c.thrown.id, a.id);
+    }
+    // A plus is never beside "covered": an answer the key itself catches one time in four reads tight.
+    const poor = card(withComp(0.25), a.id, a.idealT);
+    assert.deepEqual([poor.g.play > 0, poor.thrown.word], [true, "tight"], where);
+    // The other men are the picture at the release, by their depth.
+    const full = card(withComp(0.875), a.id, a.idealT);
+    assert.ok(full.others.length >= 1);
+    for (const r of full.others) {
+      const snap = full.s.throwInfo.readSnapshot.find((x) => x.id === r.id);
+      assert.deepEqual([r.word, r.fill], [m.grading.filmRead(snap.open, snap.depth).word, m.grading.filmRead(snap.open, snap.depth).fill], `${where}: ${r.label}`);
+    }
+    assert.equal(full.g.film.filter((r) => r.thrown).length, 1);
+    // A clearly worse read is named by its own rate: the word and the "better read" line tell one story.
+    const worse = { ...withComp(0.875), reads: [{ ...withComp(0.875).reads[0], succ: 0.75 }, { ...b, grade: "C", int: 0, comp: 0.25, succ: 0.25, other: undefined, later: undefined }, ...an.reads.slice(2)] };
+    const cw = card(worse, b.id, b.idealT);
+    assert.deepEqual([cw.g.play, cw.thrown.word], [-0.5, "covered"], `${where}: ${cw.g.why}`);
+    assert.match(cw.g.why, /against 25% for the /);
+    // An unsound beat: the card says a defender had him, so he isn't "open" even where the key's throws there are caught.
+    const lateKey = keyWith(an, 0.42, 0.1);
+    lateKey.reads[0] = { ...lateKey.reads[0], comp: 0.875, other: { ...lateKey.reads[0].other, comp: 0.9 } };
+    const late = card(lateKey, a.id, a.idealT + 0.42);
+    assert.deepEqual([late.g.play, late.thrown.word], [-0.5, "even"], `${where}: ${late.g.why}`);
+    lateKey.reads[0].other.comp = 0.2;
+    assert.equal(card(lateKey, a.id, a.idealT + 0.42).thrown.word, "covered");
+    // Where the key studied nothing (far too early), the picture names him like any other man.
+    const early = card(withComp(0.875), a.id, a.idealT - 1);
+    const es = early.s.throwInfo.readSnapshot.find((x) => x.id === a.id);
+    if (early.g.play > -1) assert.equal(early.thrown.word, m.grading.filmRead(es.open, es.depth).word, where);
+    // A danger play is never beside "open".
+    const picked = pressRead(m, game, sc, withComp(0.875), a.id, a.idealT - 1);
+    picked.result = { kind: "int", yards: 0, t: picked.result.t };
+    picked.throwInfo.readSnapshot.find((x) => x.id === a.id).open = 1.4;
+    const pg = m.grading.gradeSnap(picked);
+    assert.ok(pg.play <= -1 && pg.film.find((r) => r.thrown).word !== "open", `${pg.play} ${pg.film.find((r) => r.thrown).word}`);
+  }
+  // And over real Dailies, every read thrown at its moment and 0.3 s either side: the two never disagree.
+  let cards = 0;
+  for (let day = 13; day <= 14; day++) {
+    for (const book of ["reid"]) {
+      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${day}`, playbook: book });
+      for (const sc of game.scenarios) {
+        if (!sc.analysis) continue;
+        for (const rd of sc.analysis.reads) for (const off of [-0.3, 0, 0.3]) {
+          if (rd.idealT + off < 0.3) continue;
+          const s = pressRead(m, game, sc, sc.analysis, rd.id, rd.idealT + off);
+          if (!s.throwInfo || s.throwInfo.targetId !== rd.id) continue;
+          const g = m.grading.gradeSnap(s);
+          const t = g.film && g.film.find((r) => r.thrown);
+          if (!t) continue;
+          cards++;
+          assert.ok(!(g.play > 0 && t.word === "covered"), `${book} Dec ${day} ${sc.concept}: covered beside ${g.play}`);
+          assert.ok(!((g.checks.beatMinus || g.play <= -1) && t.word === "open"), `${book} Dec ${day} ${sc.concept}: open beside ${g.play} ${g.why}`);
+        }
+      }
+    }
+  }
+  assert.ok(cards >= 20, `${cards} cards`);
+});
+
 test("play grades: a snap moment that changes the answer's route grades the throw he made (Reid's All-Go Special: snapped in the jet motion, the seam is a flat)", async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");

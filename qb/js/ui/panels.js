@@ -4,7 +4,7 @@ import { CONCEPTS, DROPS, FORMATIONS } from "../sim/offense.js";
 import { FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { downLabel, describeSpot } from "../sim/field.js";
 import { killWord, codeFor } from "../sim/audible-codes.js";
-import { tierOf, playText, TIER_COLOR, openWord } from "../sim/grading.js";
+import { tierOf, playText, TIER_COLOR, filmRead } from "../sim/grading.js";
 
 const FAMILY_COLORS = ["#2f8f5b", "#4fb37c", "#8fd3a8", "#c9e9d4", "#e4f4ea"];
 
@@ -205,7 +205,7 @@ export function resultCard(app, entry) {
     ),
     best,
     g.everyThrow ? h("details", { class: "fold" }, h("summary", { text: "Every throw: the odds for each receiver" }), everyThrowTable(g, state)) : null,
-    ti && ti.readSnapshot ? h("details", { class: "fold" }, h("summary", { text: "Film room: how open each man was at release" }), filmRoom(ti)) : null
+    ti && ti.readSnapshot ? h("details", { class: "fold" }, h("summary", { text: "Film room: how open each man was at release" }), filmRoom(ti, g)) : null
   );
 }
 
@@ -237,19 +237,23 @@ function everyThrowTable(g, state) {
   );
 }
 
-// How open each man was at the release: the bar is the picture's own scale
-// and the word beside it is that scale's band (grading.js openWord), in the
-// band's color. Not a percent: it isn't a chance of anything.
+// How open each man was at the release: a word that means about the same
+// chance of a catch on any throw, and a bar that fills a quarter for each
+// word (grading.js filmRoom). Not a percent: the picture isn't a chance.
 const OPEN_COLOR = { open: "#34d27b", even: "#c9d84a", tight: "#ffa53d", covered: "#ff5a4f" };
-function filmRoom(ti) {
-  const rows = ti.readSnapshot
-    .filter((s) => s.readNum)
-    .sort((a, b) => a.readNum - b.readNum)
-    .map((s) => {
-      const word = openWord(s.open);
-      return h("div", { class: "film-row" }, h("b", { text: s.label }), h("div", { class: "meter" }, h("i", { style: { width: `${Math.round(Math.min(1, s.open) * 100)}%` }, vars: { "--c": OPEN_COLOR[word] } })), h("span", { class: "muted", text: `${word}${s.id === ti.targetId ? " \u{1F3C8}" : ""}` }));
-    });
-  return h("div", { class: "film" }, rows);
+function filmRoom(ti, g) {
+  // (A card graded before the film room's rows were kept is read from the picture alone.)
+  const rows =
+    (g && g.film) ||
+    ti.readSnapshot
+      .filter((s) => s.readNum)
+      .sort((a, b) => a.readNum - b.readNum)
+      .map((s) => ({ id: s.id, label: s.label, thrown: s.id === ti.targetId, ...filmRead(s.open, s.depth) }));
+  return h(
+    "div",
+    { class: "film" },
+    rows.map((r) => h("div", { class: "film-row" }, h("b", { text: r.label }), h("div", { class: "meter" }, h("i", { style: { width: `${Math.round(r.fill * 100)}%` }, vars: { "--c": OPEN_COLOR[r.word] } })), h("span", { class: "muted", text: `${r.word}${r.thrown ? " \u{1F3C8}" : ""}` })))
+  );
 }
 
 export function receiverButtons(app, onThrow) {
