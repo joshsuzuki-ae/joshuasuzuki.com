@@ -568,10 +568,12 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   // (The card's record of the key defender is kept each tick, as the shared flow keeps it.)
   // Burner Post against Cover 3 on a seed where the middle safety plays the eyes; the post thrown at 3.3 s.
   // look: who the player's eyes are on (with the mouse), or null for the keyboard, where the engine works them.
-  function play(look, { target = "f1", coverage = "cover3", answer = null } = {}) {
-    const s = createSnap({ seed: 1, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "aceTwins", concept: "burnerPost", kill: "smash", coverage, auto: true, playerEyes: !!look });
+  // max: he calls max protect at the line, which keeps the tight end on the dig in to block.
+  function play(look, { target = "f1", coverage = "cover3", answer = null, max = false } = {}) {
+    const s = createSnap({ seed: 1, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "aceTwins", concept: "burnerPost", kill: "smash", coverage, auto: true, playerEyes: !!look, ...(max ? { protectionCalls: true } : {}) });
     const w = eyes.createEyesWatch();
     command(s, { type: "set" });
+    if (max) assert.ok(command(s, { type: "maxProtect" }), "max protect is called");
     for (let i = 0; i < 900 && s.phase === "presnap"; i++) {
       if (readyToSnap(s)) command(s, { type: "hut" });
       step(s);
@@ -609,6 +611,14 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.equal(/That is the way to throw it\.$/.test(eyes.eyesLine(answered.w, answered.s, true, onBeat).card), answered.s.result.kind === "complete");
   for (const g of [{ play: -0.5, checks: { timing: "late" } }, { play: 1.5, checks: { timing: "late" } }, { play: 0, checks: { timing: "on" } }])
     assert.ok(!/That is the way/.test(eyes.eyesLine(answered.w, answered.s, true, g).card), "no praise beside a throw the card marks down or calls late");
+  // His own max protect keeps the man on the dig in to block. The line never sends his eyes to a blocker: it says his call
+  // took the dig away, in the card's words for a man max protect kept in.
+  const kept = play(() => "f1", { max: true });
+  assert.ok(kept.s.maxProtect && kept.s.byRole.f2.route.block && !kept.s.reads.some((r) => r.id === kept.s.byRole.f2.id), "the dig's man is kept in");
+  assert.equal(kept.line.kind, "over");
+  assert.match(kept.line.card, /^You stared the post down, so the safety never left it: he was \d+ yards? from it when the ball got there\. Your max protect kept Y in to block, so the dig was not there to hold him with: throw away from him\.$/);
+  assert.ok(!/pass pro|Put your eyes on/i.test(kept.line.card), "no eyes sent to a man who is blocking");
+  assert.match(play(() => "f1").line.card, /Put your eyes on the dig through the fake, for a beat, then come back to the post\.$/, "without the call, the dig is where his eyes go first");
   // After a call of his at the line: a key made under it is read like any other, and where that key has no answer (the card's "no good answer after the call") the line says nothing.
   assert.ok(eyes.eyesLine(answered.w, { ...answered.s, keyUnderCalls: true }, true, onBeat), "a key under his calls with an answer");
   assert.equal(eyes.eyesLine(answered.w, { ...answered.s, keyUnderCalls: true, analysis: { reads: [], bestId: null } }, true, onBeat), null, "a key under his calls with none: silent");
