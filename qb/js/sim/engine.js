@@ -434,7 +434,7 @@ function protectionBlockers(state) {
 export function command(state, cmd) {
   if (state.phase === "presnap") {
     const ok = presnapCommand(state, cmd);
-    if (ok && PLAY_CALLS.has(cmd.type)) state.callsMade.push({ ...cmd, at: state.t });
+    if (ok && isPlayCall(state.setup, cmd.type)) state.callsMade.push({ ...cmd, at: state.t });
     return ok;
   }
   if (state.phase === "live") return liveCommand(state, cmd);
@@ -445,17 +445,22 @@ export function command(state, cmd) {
 // (a hard count and a dummy call draw from them, and can bust a route or show
 // the defense's hand). A look or a hut doesn't.
 export const PLAY_CALLS = new Set(["kill", "audible", "hotRoute", "protect", "maxProtect", "hardCount", "dummy"]);
+// With the protectionCalls option (first person) the quarterback sets the
+// protection himself: his Mike, his slide and his max protect are judged
+// against the calls the key carries (grading.js madeKeyCalls), not made into
+// a key. So there max protect is not a play call: it is never recorded in
+// `callsMade` and never replayed into a key (it is a toggle: replayed after
+// the key's own it would take the key's off).
+export const isPlayCall = (setup, type) => PLAY_CALLS.has(type) && !(setup.protectionCalls && type === "maxProtect");
 
 // Whether the answer key in `state.analysis` is the key for the snap as he
-// ran it. QB1: made under the same calls at the line (keyCalls, which the
+// ran it: made under the same play calls at the line (keyCalls, which the
 // game sets when a key under his calls is in, or when his calls change
-// nothing). A game with the protectionCalls option (first person) keys its
-// own calls: there a kill, an audible, a hot route or a bust voids the key,
-// and max protect does unless the key was made with it.
+// nothing). One rule for every game. With the protectionCalls option (first
+// person) his Mike, slide and max protect are no part of it: they are judged
+// against the key's own calls by the grade (isPlayCall).
 export function keyFits(state) {
-  const an = state.analysis;
-  if (!an) return false;
-  if (state.setup.protectionCalls) return !state.busted && !state.killed && !state.audibled && !(state.maxProtect && !(an.calls && an.calls.protection === "max")) && !Object.keys(state.hotRoutes).length;
+  if (!state.analysis) return false;
   return JSON.stringify(state.keyCalls) === JSON.stringify(state.callsMade);
 }
 
@@ -2609,12 +2614,12 @@ function checkSack(state) {
 export { rightReadOnTime as noPickFor };
 function rightReadOnTime(state) {
   if (!state.setup.noPickOnRightRead) return false;
-  // (QB1: the answers of the key in force, the man thrown to among them. First person's keys follow their own rule.)
+  // (The answers of the key in force, the man thrown to among them: a key
+  // that doesn't fit the play he ran, or has no answer, protects nothing.)
   const an = state.analysis;
   const ti = state.throwInfo;
   if (!ti || ti.throwaway) return false;
-  const answers = state.setup.protectionCalls ? (an && an.bestId ? an.reads.filter((r) => r.id === an.bestId) : []) : answerReads(state);
-  const best = answers.find((r) => r.id === ti.targetId);
+  const best = answerReads(state).find((r) => r.id === ti.targetId);
   if (!best) return false;
   // Exactly where the card gives the answer its worth (read-ladder.js): the
   // dice never take away what the grade pays, and protect nothing it doesn't.
