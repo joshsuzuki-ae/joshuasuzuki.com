@@ -135,7 +135,8 @@ function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
 const SUCCESS_WEIGHT = 0.7;
 // A hitch, for a drop with no beat of its own (seconds).
 const HITCH = 0.45;
-// Throw to `id` at `t`, `variants` times with fresh throw dice: what it does.
+// Throw to `id` at `t`, `variants` times with fresh throw dice: what it does
+// (`out`: the share of throws that got out of his hand).
 function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK) {
   let comp = 0;
   let conv = 0;
@@ -144,6 +145,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK) {
   let ints = 0;
   let yards = 0;
   let type = "bullet";
+  let outs = 0;
   const out = {};
   for (let v = 0; v < variants; v++) {
     const s = freshSnap(setup, { throwSeed: v + 1 }, snapAt);
@@ -167,6 +169,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK) {
         out.route = s.byId[id].route ? s.byId[id].route.key : null;
       }
     }
+    if (s.throwInfo) outs++;
     const res = s.result || { kind: "none" };
     if (res.kind === "complete") {
       comp++;
@@ -177,6 +180,7 @@ function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK) {
     } else if (res.kind === "int") ints++;
   }
   const n = variants;
+  out.out = outs / n;
   out.type = type;
   out.comp = comp / n;
   out.conv = conv / n;
@@ -216,9 +220,6 @@ export function analyzeSnap(setup, opts = {}) {
       }
     }
   }
-  // When the rush gets home on the key's own snap (the later moment for the
-  // grade is studied wherever the ball gets out on it).
-  const ownSackT = sackT;
   if (opts.sackT !== undefined) sackT = Math.min(sackT, opts.sackT);
   else {
     for (const at of [...SNAP_CHOICES, EARLY, ...protectionMoments(setup), ...tellMoments(setup)]) if (at !== SNAP_AT_CLOCK) sackT = Math.min(sackT, sackTime(setup, at, horizon));
@@ -302,10 +303,11 @@ export function analyzeSnap(setup, opts = {}) {
   // where it falls. Is a throw a hair late still there, or has the defense
   // taken it back (grading.js laterMoment)? knobs.laterStudy says which reads:
   // "plus" (the default: worth a plus, a sound read's worth capped at the
-  // answer's, as the grade counts it), "all" or "none". Sacked first on the
-  // key's own snap, or handed off, nothing is known there: no `later`, and
-  // `laterBlocked` says why. (Not the earliest sack at any snap moment: the
-  // fairness rule guards the on-time throw, not a late one.)
+  // answer's, as the grade counts it), "all" or "none". When no throw gets
+  // out there on the key's own snap (sacked first), or the ball was handed
+  // off, nothing is known: no `later`, and `laterBlocked` says why. (The
+  // fairness rule guards the on-time throw, not a late one, so a sack close
+  // behind the moment doesn't block it: the study prices the throw.)
   const which = scan.knobs.laterStudy ?? "plus";
   const hitch = scan.drop.beat || HITCH;
   const field = { los: setup.los, togo: setup.togo };
@@ -314,8 +316,15 @@ export function analyzeSnap(setup, opts = {}) {
     if ((rd.grade !== "B" && rd.grade !== "A") || (rd.other && rd.other.t > rd.idealT) || scan.drop.shovel) continue;
     if (which === "plus" && Math.min(readWorth(field, rd).value, answerWorth) <= 0) continue;
     const t = rd.idealT + hitch;
-    if (t >= ownSackT - 0.25 || (scan.drop.rpo && !scan.drop.run && t >= scan.drop.mesh)) rd.laterBlocked = { t };
-    else rd.later = { t, ...study(setup, rd.id, t, variants, snapAt) };
+    if (scan.drop.rpo && !scan.drop.run && t >= scan.drop.mesh) {
+      rd.laterBlocked = { t, why: "handoff" };
+      continue;
+    }
+    // The study says whether the ball gets out there, and what a throw under
+    // that rusher is worth when it does.
+    const later = study(setup, rd.id, t, variants, snapAt);
+    if (later.out > 0) rd.later = { t, ...later };
+    else rd.laterBlocked = { t, why: "sacked" };
   }
   const clear = !!best && best.value > 0.25 && (!second || (best.value - second.value >= 0.1 && second.value <= 0.8 * best.value));
   // setup.protectionCalls: when the center's calls leave no answer the
