@@ -20,6 +20,11 @@ import { atmosphereFor } from "./atmosphere.js";
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
+// A helmet's shell: a painted, polished plastic. It takes a broad soft
+// highlight from the sky and the lights and shows its own colour. (At
+// roughness 0.16 with the stadium mirrored in it at 1.3 it was a mirror
+// ball in a light colour and a hole in a dark one.)
+const HELMET = { roughness: 0.34, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.8 };
 const GHOST_UNI = { jersey: "#9fb0c8", pants: "#9fb0c8", socks: "#9fb0c8", helmet: "#9fb0c8", stripe: "#9fb0c8", mask: "#9fb0c8", skin: "#9fb0c8", shoe: "#9fb0c8", glove: "#9fb0c8" };
 export const readColor = (n) => READ_COLORS[(n - 1) % READ_COLORS.length] || "#888";
 
@@ -255,7 +260,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     shadows: true,
     materials: {
       body: std({ vertexColors: true, roughness: 0.78, metalness: 0 }),
-      helmet: std({ roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide, envMapIntensity: 1.3 }),
+      helmet: std(HELMET),
       stripe: std({ roughness: 0.3, metalness: 0 }),
       mask: std({ roughness: 0.45, metalness: 0.3 }),
       skin: std({ roughness: 0.6, metalness: 0 }),
@@ -305,7 +310,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
             shadows: true,
             materials: {
               body: std({ vertexColors: true, roughness: 0.82, metalness: 0 }),
-              helmet: std({ roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide, envMapIntensity: 1.3 }),
+              helmet: std(HELMET),
               stripe: std({ roughness: 0.3, metalness: 0 }),
               mask: std({ roughness: 0.45, metalness: 0.3 }),
             },

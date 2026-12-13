@@ -154,6 +154,32 @@ function mergeGeoms(list) {
 }
 
 // Helmet parts in head space: x right, y up, z forward, unit radius.
+// (Right, up and forward are a left-handed three, and the parts are drawn
+// many at once, each through its own matrix, where nothing turns a
+// mirrored part's faces back round for it. `mirrored` winds a part's
+// triangles the other way, so that its outside is its front once it is
+// on a head. Wound as it was built, the stripe and the mask showed their
+// backs, which are not drawn, and the shell, drawn from both sides, was
+// lit as its inside: black from the side the light was on.)
+function mirrored(g) {
+  const idx = g.index.array;
+  for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
+  return g;
+}
+// A shell is not a ball: its back comes down over the nape, and stands
+// off the neck there instead of curving in under the skull. `shellAt`
+// puts a point of the unit ball where the shell has it (from `BACK[0]`
+// down, behind the ears, it is no nearer the middle than `BACK[1]`), and
+// stretches it front to back as the shell is.
+const BACK = [-0.42, 0.86, -0.84];
+const SHELL = [0.97, 1.0, 1.1];
+function shellAt(x, y, z, out = 1) {
+  const low = Math.min(1, Math.max(0, (BACK[0] - y) / 0.3));
+  const behind = Math.min(1, Math.max(0, (0.15 - z) / 0.5));
+  const r = Math.hypot(x, z);
+  const k = r > 1e-6 ? 1 + (Math.max(r, BACK[1]) / r - 1) * low * behind : 1;
+  return [x * k * SHELL[0] * out, y * SHELL[1] * out, z * k * SHELL[2] * out];
+}
 export function helmetShell() {
   const g = new THREE.SphereGeometry(1, 20, 14);
   const pos = g.attributes.position;
@@ -169,58 +195,101 @@ export function helmetShell() {
       z += pos.getZ(src[i + k]) / 3;
     }
     const face = z > 0.36 && y < 0.2 && y > -1 && Math.abs(x) < 0.66;
-    const neck = y < -0.74;
+    // (Open underneath: to the jaw at the front, lower at the back.)
+    const neck = y < (z < -0.05 ? BACK[2] : -0.74);
     if (!face && !neck) keep.push(src[i], src[i + 1], src[i + 2]);
   }
   g.setIndex(keep);
-  g.scale(0.97, 1.0, 1.1);
-  return g;
+  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, ...shellAt(pos.getX(i), pos.getY(i), pos.getZ(i)));
+  g.computeVertexNormals();
+  return mirrored(g);
 }
 
-function arcTube(points, r) {
+// (Three-sided, in `along` lengths: a bar is a few pixels thick, and the
+// mask is drawn on every head, in every pass.)
+function arcTube(points, r, along = points.length) {
   const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
-  return new THREE.TubeGeometry(curve, Math.max(4, points.length), r, 4, false);
+  return new THREE.TubeGeometry(curve, Math.max(2, along), r, 3, false);
 }
 
+// The mask: three bars round the face and two down it. The bars come
+// back along the jaw to where they are fixed to the shell by the ear, so
+// that there is a mask to see from beside him and from behind him to one
+// side, with a bar down each end.
 export function helmetMask() {
   const bars = [];
   const R = 1.1;
-  for (const [y, half, push] of [[-0.02, 1.05, 0], [-0.34, 0.95, 0.06], [-0.64, 0.8, 0.1]]) {
+  const at = (a, y, push) => [Math.sin(a) * R * 0.92, y, Math.cos(a) * R * 1.02 + push * Math.max(0, Math.cos(a))];
+  const rows = [[-0.02, 1.32, 0], [-0.34, 1.26, 0.06], [-0.64, 1.02, 0.1]];
+  for (const [y, half, push] of rows) {
     const pts = [];
-    for (let i = 0; i <= 8; i++) {
-      const a = -half + (2 * half * i) / 8;
-      pts.push([Math.sin(a) * R * 0.92, y, Math.cos(a) * R * 1.02 + push]);
-    }
-    bars.push(arcTube(pts, 0.05));
+    for (let i = 0; i <= 10; i++) pts.push(at(-half + (2 * half * i) / 10, y, push));
+    bars.push(arcTube(pts, 0.055, 10));
   }
-  for (const x of [-0.3, 0.3]) bars.push(arcTube([[x, -0.02, 1.07], [x * 1.02, -0.34, 1.13], [x, -0.64, 1.13]], 0.045));
-  return mergeGeoms(bars);
+  for (const x of [-0.3, 0.3]) bars.push(arcTube([[x, -0.02, 1.07], [x * 1.02, -0.34, 1.13], [x, -0.64, 1.13]], 0.05, 2));
+  for (const side of [-1, 1]) bars.push(arcTube(rows.map(([y, half, push]) => at(side * half, y, push)), 0.05, 2));
+  return mirrored(mergeGeoms(bars));
 }
 
-export function helmetStripe() {
-  const n = 14;
+// A strip of the shell's surface, stood `out` off it: between two angles
+// round one of its great circles (`over`: front to back over the top, at
+// `half` to each side of the middle; or level: round the back or the
+// front between two heights).
+function onShell(points, across, out) {
   const pos = [];
   const nor = [];
   const idx = [];
-  for (let i = 0; i <= n; i++) {
-    const a = 0.3 + (i / n) * (Math.PI - 0.5);
-    for (const side of [-1, 1]) {
-      const x = side * 0.105;
-      const y = Math.sin(a) * 1.012;
-      const z = Math.cos(a) * 1.012 * 1.1;
-      pos.push(x, y, z);
-      nor.push(0, Math.sin(a), Math.cos(a));
-    }
-    if (i < n) {
-      const b = i * 2;
-      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
-    }
-  }
+  points.forEach((row, i) => {
+    row.forEach((q) => {
+      const n = Math.hypot(q[0], q[1], q[2]);
+      pos.push(...shellAt(q[0] / n, q[1] / n, q[2] / n, out));
+      nor.push(q[0] / n, q[1] / n, q[2] / n);
+    });
+    if (i < points.length - 1)
+      for (let j = 0; j < across - 1; j++) {
+        const b = i * across + j;
+        idx.push(b, b + 1, b + across, b + 1, b + across + 1, b + across);
+      }
+  });
+  // (Facing out, whichever way round the points were given.)
+  const [a, b, c] = [0, 1, 2].map((k) => [0, 1, 2].map((j) => pos[idx[k] * 3 + j]));
+  const [u, v] = [[b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]];
+  const faces = (u[1] * v[2] - u[2] * v[1]) * nor[idx[0] * 3] + (u[2] * v[0] - u[0] * v[2]) * nor[idx[0] * 3 + 1] + (u[0] * v[1] - u[1] * v[0]) * nor[idx[0] * 3 + 2];
+  if (faces < 0) for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
   g.setIndex(idx);
   return g;
+}
+
+// The stripe, and the two bumpers in its colour. The stripe runs from the
+// brow over the top and all the way down the back to the shell's edge: it
+// stopped a little past the top, and a lineman seen from behind, his head
+// forward, showed none of it. The back bumper is the pad along the bottom
+// edge at the nape; the front one sits over the brow.
+export function helmetStripe() {
+  const n = 16;
+  const half = 0.115;
+  const stripe = [];
+  for (let i = 0; i <= n; i++) {
+    const a = 0.3 + (i / n) * (Math.PI + 0.62);
+    stripe.push([-1, 1].map((side) => [side * half, Math.sin(a), Math.cos(a)]));
+  }
+  const band = (front, y0, y1, wide) => {
+    const rows = [];
+    for (const y of [y0, y1]) {
+      const r = Math.sqrt(1 - y * y);
+      const row = [];
+      for (let j = 0; j <= 6; j++) {
+        const a = -wide + (2 * wide * j) / 6;
+        row.push([Math.sin(a) * r * front, y, Math.cos(a) * r * front]);
+      }
+      rows.push(row);
+    }
+    return rows;
+  };
+  return mirrored(mergeGeoms([onShell(stripe, 2, 1.012), onShell(band(-1, -0.6, -0.8, 0.42), 7, 1.03), onShell(band(1, 0.24, 0.4, 0.34), 7, 1.025)]));
 }
 
 // A piece of a rigid part: a sphere stretched to `r` and moved to `at`.

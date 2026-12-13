@@ -118,6 +118,74 @@ test("the packed character: counts, weights and corners are sound, and the numbe
   }
 });
 
+test("a helmet reads as one from behind: its parts face outward on a head, the stripe runs down the back to the shell's edge with a bumper at the nape and one over the brow, the mask comes back along the jaw, and it is no more triangles than it was", async () => {
+  const m = await load();
+  const b = await js("gameday/bodies.js");
+  const [shell, stripe, mask] = [b.helmetShell(), b.helmetStripe(), b.helmetMask()];
+  // A part goes onto a head through a matrix whose columns are his right,
+  // up and forward: a left-handed three, so the part is mirrored. The
+  // parts are drawn many at once, and nothing turns a mirrored part's
+  // faces back round for it. Wound as they were built, the stripe and the
+  // mask showed their backs (which are not drawn: no helmet had a stripe)
+  // and the shell was lit as its own inside: black on the side the light
+  // was on. Here: a head facing up the field, as the helmet's own
+  // quarterback sees his linemen.
+  const M = new m.three.Matrix4();
+  b.basis(M, [1, 0, 0], [0, 0, 1], [0, 1, 0], 1, 1, 1, 0, 0, 0);
+  assert.ok(M.determinant() < 0, `a head's matrix has determinant ${M.determinant()}`);
+  const outward = (g) => {
+    const [pos, idx] = [g.attributes.position, g.index.array];
+    const at = (i) => new m.three.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(M);
+    let out = 0;
+    for (let i = 0; i < idx.length; i += 3) {
+      const [p, q, r] = [at(idx[i]), at(idx[i + 1]), at(idx[i + 2])];
+      const n = q.clone().sub(p).cross(r.clone().sub(p));
+      if (n.dot(p.clone().add(q).add(r)) > 0) out++;
+    }
+    return out / (idx.length / 3);
+  };
+  assert.ok(outward(shell) > 0.98, `${(outward(shell) * 100).toFixed(0)}% of the shell's faces are wound outward on a head`);
+  assert.ok(outward(stripe) > 0.98, `${(outward(stripe) * 100).toFixed(0)}% of the stripe's faces are wound outward on a head`);
+  // The mask is bars, not a ball: each face is wound the way its own
+  // points' normals face, out from the middle of its bar.
+  const ownWay = (g) => {
+    const [pos, nor, idx] = [g.attributes.position, g.attributes.normal, g.index.array];
+    const at = (a, i) => new m.three.Vector3(a.getX(i), a.getY(i), a.getZ(i));
+    let out = 0;
+    for (let i = 0; i < idx.length; i += 3) {
+      const [p, q, r] = [0, 1, 2].map((k) => at(pos, idx[i + k]).applyMatrix4(M));
+      const face = q.clone().sub(p).cross(r.clone().sub(p));
+      const faces = [0, 1, 2].reduce((sum, k) => sum.add(at(nor, idx[i + k]).transformDirection(M)), new m.three.Vector3());
+      if (face.dot(faces) > 0) out++;
+    }
+    return out / (idx.length / 3);
+  };
+  assert.ok(ownWay(mask) > 0.98, `${(ownWay(mask) * 100).toFixed(0)}% of the mask's faces are wound the way its bars face on a head`);
+  // The stripe: from the brow over the top and down the back to the
+  // shell's edge. (It stopped a fifth of the way down the back: a lineman
+  // seen from behind, his head forward, showed none of it even wound the
+  // right way.) Head space: x right, y up, z forward.
+  // (The points its triangles use: a shell cut from a ball keeps the ball's others.)
+  const points = (g) => [...new Set(g.index.array)].map((i) => [g.attributes.position.getX(i), g.attributes.position.getY(i), g.attributes.position.getZ(i)]);
+  const [onStripe, onShell, onMask] = [points(stripe), points(shell), points(mask)];
+  const lowBack = Math.min(...onStripe.filter((q) => q[2] < 0 && Math.abs(q[0]) < 0.15).map((q) => q[1]));
+  const edge = Math.min(...onShell.filter((q) => q[2] < -0.3).map((q) => q[1]));
+  assert.ok(lowBack < -0.6 && lowBack < edge + 0.3, `the stripe comes down the back to ${lowBack.toFixed(2)}, and the shell's edge there is at ${edge.toFixed(2)}`);
+  // The bumpers, wider than the stripe: at the nape and over the brow.
+  const nape = onStripe.filter((q) => q[2] < -0.5 && q[1] < -0.5 && Math.abs(q[0]) > 0.2).length;
+  const brow = onStripe.filter((q) => q[2] > 0.8 && q[1] > 0.15 && q[1] < 0.5 && Math.abs(q[0]) > 0.2).length;
+  assert.ok(nape >= 4 && brow >= 4, `${nape} points of a bumper at the nape and ${brow} over the brow`);
+  // The shell's back stands off the neck: it is not a ball's underside.
+  const under = onShell.filter((q) => q[2] < -0.6 && q[1] < -0.6).map((q) => Math.hypot(q[0] / 0.97, q[2] / 1.1));
+  assert.ok(Math.min(...under) > 0.8, `low at the back the shell is ${Math.min(...under).toFixed(2)} of its radius from the middle`);
+  // The mask comes back along the jaw to the ear.
+  const jaw = Math.min(...onMask.map((q) => q[2]));
+  assert.ok(jaw < 0.3, `the mask comes back to ${jaw.toFixed(2)} in front of the ear`);
+  // No dearer to draw: it is on every head, in every pass.
+  const triangles = [shell, stripe, mask].reduce((sum, g) => sum + g.index.count / 3, 0);
+  assert.ok(triangles <= 674, `a helmet is ${triangles} triangles (it was 674)`);
+});
+
 test("the far copy: a quarter of the triangles, the same man, the same uniform and the same bones", async () => {
   const m = await load();
   const model = m.skinned.parseModel(bytes("player.bin"));
