@@ -1,4 +1,5 @@
 import { successYards } from "./field.js";
+import { readWorth } from "./grading.js";
 import { createSnap, step, command, readSnapshot, earliestRelease, routeReady, readyToSnap, autoThrowType, protectionLook, windowAround } from "./engine.js";
 
 // The oracle plays a snap headlessly to find out what was really there: when
@@ -134,7 +135,6 @@ function sackTime(setup, snapAt, horizon, lag = 0, tick = 0) {
 const SUCCESS_WEIGHT = 0.7;
 // A hitch, for a drop with no beat of its own (seconds).
 const HITCH = 0.45;
-
 // Throw to `id` at `t`, `variants` times with fresh throw dice: what it does.
 function study(setup, id, t, variants, snapAt = SNAP_AT_CLOCK) {
   let comp = 0;
@@ -292,6 +292,25 @@ export function analyzeSnap(setup, opts = {}) {
     else if (rd.int >= 0.4 && rd.openAtIdeal > 0.55) rd.grade = "T"; // looks open, gets picked: the trap
     else if (best && rd.value >= 0.62 * best.value && rd.int < 0.3) rd.grade = "A";
     else rd.grade = "C";
+  }
+  // A later moment for the grade (`rd.later`, never an answer and never a
+  // beat): for the answer and each sound read with no later beat studied, a
+  // hitch after the read's moment, past the drop's last hitch if that is
+  // where it falls. Is a throw a hair late still there, or has the defense
+  // taken it back (grading.js laterMoment)? knobs.laterStudy says which reads:
+  // "plus" (the default: worth a plus, a sound read's worth capped at the
+  // answer's, as the grade counts it), "all" or "none". Sacked or handed off
+  // first, nothing is known there: no `later`, and `laterBlocked` says why.
+  const which = scan.knobs.laterStudy ?? "plus";
+  const hitch = scan.drop.beat || HITCH;
+  const field = { los: setup.los, togo: setup.togo };
+  const answerWorth = best ? readWorth(field, best).value : 0;
+  for (const rd of which === "none" ? [] : reads) {
+    if ((rd.grade !== "B" && rd.grade !== "A") || (rd.other && rd.other.t > rd.idealT) || scan.drop.shovel) continue;
+    if (which === "plus" && Math.min(readWorth(field, rd).value, answerWorth) <= 0) continue;
+    const t = rd.idealT + hitch;
+    if (t >= sackT - 0.25 || (scan.drop.rpo && !scan.drop.run && t >= scan.drop.mesh)) rd.laterBlocked = { t };
+    else rd.later = { t, ...study(setup, rd.id, t, variants, snapAt) };
   }
   const clear = !!best && best.value > 0.25 && (!second || (best.value - second.value >= 0.1 && second.value <= 0.8 * best.value));
   // setup.protectionCalls: when the center's calls leave no answer the

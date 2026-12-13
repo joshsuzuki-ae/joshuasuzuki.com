@@ -3786,6 +3786,55 @@ test("film room: the word for how open a man was sits on the picture's own scale
   for (const [open, word] of words) assert.equal(m.grading.openWord(open), word, `${open}`);
 });
 
+test("answer keys: the answer and each sound read worth a plus with no later beat carry a later moment a hitch on (rd.later), for the grade only (Shanahan's Burner Post on 20 Dec: the post a hitch late is gone)", async () => {
+  const m = await load();
+  let studied = 0;
+  let blocked = 0;
+  for (const book of ["shanahan", "reid"]) {
+    for (const dateKey of ["2026-12-20", "2026-12-21"]) {
+      const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey, playbook: book, terminology: "book" });
+      for (const sc of game.scenarios) {
+        const an = sc.analysis;
+        if (!an || !an.bestId) continue;
+        const field = { los: sc.los, togo: sc.togo };
+        const answerWorth = m.grading.readWorth(field, an.reads[0]).value;
+        for (const rd of an.reads) {
+          // The grade's own test (grading.js laterMoment, knobs.laterStudy "plus"): a sound read's worth capped at the answer's.
+          const wants = (rd.grade === "B" || rd.grade === "A") && !(rd.other && rd.other.t > rd.idealT) && Math.min(m.grading.readWorth(field, rd).value, answerWorth) > 0;
+          const where = `${book} ${dateKey} ${sc.concept} ${rd.route}`;
+          if (!rd.later && !rd.laterBlocked) {
+            // (The shovel's moment is the flip: nothing later is thrown.)
+            assert.ok(!wants || sc.concept === "shovel", `${where}: a sound read worth a plus with no later beat is studied a hitch on`);
+            continue;
+          }
+          assert.ok(wants, `${where}: only the answer and sound reads worth a plus, with no later beat of their own`);
+          assert.ok(!(rd.later && rd.laterBlocked), where);
+          if (rd.laterBlocked) {
+            blocked++;
+            continue;
+          }
+          studied++;
+          assert.ok(rd.later.t > rd.idealT && rd.later.value !== undefined && rd.later.int !== undefined, where);
+          assert.ok(!rd.other || rd.other.t < rd.idealT, `${where}: never moved into rd.other`);
+        }
+        // Never an answer: the key leads with the read it chose on its beats.
+        assert.equal(an.reads[0].id, an.bestId);
+      }
+    }
+  }
+  assert.ok(studied >= 8, `${studied} later moments studied, ${blocked} sacked first`);
+  // Burner Post against Sky: the post on its beat is the answer; a hitch later the corner has taken it back.
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-20", playbook: "shanahan", terminology: "book" });
+  const bp = game.scenarios[1];
+  assert.equal(bp.concept, "burnerPost", "Shanahan's 20 Dec Daily, snap 2, is still Burner Post; if the draw moved, re-pin to a Burner Post against Cover 3");
+  const post = bp.analysis.reads[0];
+  assert.ok(post.route === "post" && post.later, `${post.route}`);
+  assert.ok(post.later.value < 0.62 * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
+  // knobs.laterStudy "none": nothing later is studied.
+  const none = m.oracle.analyzeSnap({ ...m.game.snapSetup(game, bp), knobs: { ...m.knobs.KNOBS, laterStudy: "none" } }, { variants: 8 });
+  assert.ok(none.reads.every((r) => !r.later && !r.laterBlocked));
+});
+
 test("play grades: a snap moment that changes the answer's route grades the throw he made (Reid's All-Go Special: snapped in the jet motion, the seam is a flat)", async () => {
   const m = await load();
   const playbooks = await sim("playbooks.js");
