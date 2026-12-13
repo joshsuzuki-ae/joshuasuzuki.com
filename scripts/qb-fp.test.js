@@ -771,7 +771,7 @@ test("the first snap's verdict is the engine's for this simulation and these opt
   assert.match(main, /if \(s\.phase === "presnap"\) return keyIsHere\(app, flow\) \|\| snapIsKept\(flow\) \? flow\.doSnap\(\) : undefined;/);
   assert.match(main, /bench\.wait <= 0 && keyIsHere\(app, flow\)\) \{\s*flow\.doSnap\(\);/);
   assert.ok(!/keyIsHere\(app\)/.test(main), "every question about the key asks the flow too");
-  assert.match(main, /await Promise\.race\(\[verdictsRead, new Promise\(\(r\) => setTimeout\(r, VERDICTS_WAIT_MS\)\)\]\);\s*return flow\.newGame\(\{ gameOptions: \{ snapOptions \}, firstSnap: firstSnapFor\(verdicts, dateKey, flow\.currentBook\(\)\) \}\)/, "the page reads the verdicts before it starts a game (with a cap), and hands a replacement to the flow");
+  assert.match(main, /if \(!verdictsIn\) \{\s*showLoading\("Building today's five…"\);\s*await Promise\.race\(\[verdictsRead, new Promise\(\(r\) => setTimeout\(r, VERDICTS_WAIT_MS\)\)\]\);\s*\}\s*return flow\.newGame\(\{ gameOptions: \{ snapOptions \}, firstSnap: firstSnapFor\(verdicts, dateKey, flow\.currentBook\(\)\) \}\)/, "the page reads the verdicts before it starts a game (behind the loading box, with a cap), and hands a replacement to the flow");
   // Every call at the line goes through the flow, which keys it: first person makes no key of its own.
   assert.ok(!/\bcommand\(s, \{ type: "(kill|audible|maxProtect|hardCount|dummy)"/.test(main), "no call at the line made past the flow");
   assert.ok(!/oracle\.analyze\(/.test(main), "and no key asked for here");
