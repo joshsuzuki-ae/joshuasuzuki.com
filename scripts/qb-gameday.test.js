@@ -1829,8 +1829,10 @@ test("shotgun snap stays centered down the hash, pre-snap defenders separate, an
   const mid = snapBall(gun, spot, swungHands, SNAP_TIME.gun * 0.45);
   assert.ok(Math.abs(mid.x - gun.ballX) < 0.08, `mid-snap drifted left to x=${mid.x.toFixed(3)} vs ballX=${gun.ballX.toFixed(3)}`);
 
-  // Pre-snap defender overlap separation pulls stacked defenders apart while
-  // keeping them on their side of the line of scrimmage.
+  // Pre-snap defender overlap separation pulls truly fused defenders apart
+  // (< 0.62 * min(figScale, 1.15)), leaves normal A/B gap spacing untouched
+  // even on narrow phones (figScale 1.75), and eases smoothly across pre-snap
+  // shifts and the first live snap frame with zero single-frame pop.
   const stacked = [
     { p: { id: "d_1", side: "D" }, x: 26.6, y: 40.5, fixed: false },
     { p: { id: "d_2", side: "D" }, x: 26.65, y: 40.52, fixed: false },
@@ -1838,8 +1840,45 @@ test("shotgun snap stays centered down the hash, pre-snap defenders separate, an
   ];
   separatePresnapDefense(stacked, 1, 40);
   const sep = Math.hypot(stacked[1].x - stacked[0].x, stacked[1].y - stacked[0].y);
-  assert.ok(sep >= 0.78, `pre-snap defenders stayed overlapped (${sep.toFixed(3)} yd)`);
+  assert.ok(sep >= 0.60, `fused pre-snap defenders stayed overlapped (${sep.toFixed(3)} yd)`);
   assert.ok(stacked[0].y >= 40.35 && stacked[1].y >= 40.35, "defenders stayed on the defensive side of the line");
+
+  // Narrow phone figScale (1.75) caps separation so a 0.78 yd gap isn't distorted.
+  const gapPair = [
+    { p: { id: "d_1", side: "D" }, x: 26.0, y: 40.6, fixed: false },
+    { p: { id: "d_2", side: "D" }, x: 26.78, y: 40.6, fixed: false },
+  ];
+  separatePresnapDefense(gapPair, 1.75, 40);
+  assert.equal(gapPair[0].x, 26.0, "capped phone scale preserved A/B gap alignment");
+  assert.equal(gapPair[1].x, 26.78, "capped phone scale preserved A/B gap alignment");
+
+  // Eased pre-snap shift crossing + transition onto the first live snap frame: no 1-frame pop.
+  const offsets = new Map();
+  const dt = 1 / 60;
+  let prevA = null;
+  let prevB = null;
+  for (let i = 0; i < 40; i++) {
+    const a = { p: { id: "d_1", side: "D" }, x: 26.0 + i * 0.04, y: 41.0, fixed: false };
+    const b = { p: { id: "d_2", side: "D" }, x: 26.8, y: 41.0, fixed: false };
+    separatePresnapDefense([a, b], 1, 40, { offsets, dt, cut: i === 0, active: true });
+    if (prevA) {
+      const stepA = Math.hypot(a.x - prevA.x, a.y - prevA.y);
+      const stepB = Math.hypot(b.x - prevB.x, b.y - prevB.y);
+      assert.ok(stepA < 0.12 && stepB < 0.12, `pre-snap shift popped at step ${i}: dA=${stepA.toFixed(3)}, dB=${stepB.toFixed(3)}`);
+    }
+    prevA = { x: a.x, y: a.y };
+    prevB = { x: b.x, y: b.y };
+  }
+  // Fused pair settled pre-snap, then snap goes live (active: false): smooth decay, zero pop.
+  offsets.clear();
+  const preA = { p: { id: "d_1", side: "D" }, x: 26.6, y: 40.5, fixed: false };
+  const preB = { p: { id: "d_2", side: "D" }, x: 26.65, y: 40.52, fixed: false };
+  separatePresnapDefense([preA, preB], 1, 40, { offsets, dt, cut: true, active: true });
+  const liveA = { p: { id: "d_1", side: "D" }, x: 26.6, y: 40.5, fixed: false };
+  const liveB = { p: { id: "d_2", side: "D" }, x: 26.65, y: 40.52, fixed: false };
+  separatePresnapDefense([liveA, liveB], 1, 40, { offsets, dt, cut: false, active: false });
+  assert.ok(Math.hypot(liveA.x - preA.x, liveA.y - preA.y) <= 0.04, "first live snap frame eased cleanly without popping");
+  assert.ok(Math.hypot(liveB.x - preB.x, liveB.y - preB.y) <= 0.04, "first live snap frame eased cleanly without popping");
 
   // Carolina home (black jersey, blue numbers) keeps its white number outline;
   // Pittsburgh home (black jersey, black outline) drops the redundant outline.

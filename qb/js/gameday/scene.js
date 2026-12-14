@@ -74,43 +74,103 @@ export const RUNGS = [
 // A player this many pixels tall on the screen gets his whole body; he goes
 // back to the far copy once he is a little smaller than that, so a player
 // near the line between the two doesn't flick from one to the other.
-const NEAR_PX = 390;
+const NEAR_PX = 300;
 const FAR_AGAIN = 0.85;
 const MAX_NEAR = 8;
+const PRESNAP_EASE = 2.0;
 
-// Keep pre-snap defenders from intersecting when alignment or disguise packs
-// two men onto the same spot at the line.
-export function separatePresnapDefense(list, figScale, los) {
-  const minD = 0.82 * figScale;
+// Keep truly fused pre-snap defenders from intersecting without distorting
+// A/B gap reads or popping on pre-snap shifts and the first live snap frame.
+export function separatePresnapDefense(list, figScale, los, opts = null) {
+  const minD = 0.62 * Math.min(figScale, 1.15);
+  const active = !opts || opts.active !== false;
   const defs = [];
   for (const it of list) if (it.p && it.p.side === "D" && !it.fixed) defs.push(it);
-  for (let pass = 0; pass < 3; pass++) {
-    let moved = false;
-    for (let i = 0; i < defs.length; i++) {
-      for (let j = i + 1; j < defs.length; j++) {
-        const a = defs[i];
-        const b = defs[j];
-        let dx = b.x - a.x;
-        let dy = b.y - a.y;
-        let d = Math.hypot(dx, dy);
-        if (d >= minD) continue;
-        moved = true;
-        if (d < 1e-4) {
-          dx = (i % 2 === 0 ? 1 : -1) * 0.01;
-          dy = 0;
-          d = 0.01;
+  const targets = new Map();
+  if (active) {
+    const px = defs.map((it) => it.x);
+    const py = defs.map((it) => it.y);
+    for (let pass = 0; pass < 3; pass++) {
+      let moved = false;
+      for (let i = 0; i < defs.length; i++) {
+        for (let j = i + 1; j < defs.length; j++) {
+          let dx = px[j] - px[i];
+          let dy = py[j] - py[i];
+          let d = Math.hypot(dx, dy);
+          if (d >= minD) continue;
+          moved = true;
+          if (d < 1e-4) {
+            dx = (i % 2 === 0 ? 1 : -1) * 0.01;
+            dy = 0;
+            d = 0.01;
+          }
+          const push = (minD - d) * 0.52;
+          const ux = dx / d;
+          const uy = dy / d;
+          px[i] -= ux * push;
+          px[j] += ux * push;
+          py[i] = Math.max(los + 0.35, py[i] - uy * push * 0.45);
+          py[j] = Math.max(los + 0.35, py[j] + uy * push * 0.45);
         }
-        const push = (minD - d) * 0.52;
-        const ux = dx / d;
-        const uy = dy / d;
-        a.x -= ux * push;
-        b.x += ux * push;
-        a.y = Math.max(los + 0.35, a.y - uy * push * 0.45);
-        b.y = Math.max(los + 0.35, b.y + uy * push * 0.45);
+      }
+      if (!moved) break;
+    }
+    for (let i = 0; i < defs.length; i++) {
+      const ox = px[i] - defs[i].x;
+      const oy = py[i] - defs[i].y;
+      if (Math.abs(ox) > 1e-5 || Math.abs(oy) > 1e-5) targets.set(defs[i].p.id, [ox, oy]);
+    }
+  }
+  const offsets = opts && opts.offsets;
+  if (!offsets) {
+    for (const it of defs) {
+      const t = targets.get(it.p.id);
+      if (t) {
+        it.x += t[0];
+        it.y += t[1];
       }
     }
-    if (!moved) break;
+    return;
   }
+  const cut = !!(opts && opts.cut);
+  const maxStep = PRESNAP_EASE * Math.max(0, (opts && opts.dt) || 0);
+  if (cut) offsets.clear();
+  const seen = new Set();
+  for (const it of defs) {
+    const id = it.p.id;
+    seen.add(id);
+    const t = targets.get(id) || [0, 0];
+    let cur = offsets.get(id);
+    if (!cur) {
+      if (cut) {
+        if (Math.hypot(t[0], t[1]) > 1e-5) {
+          cur = [t[0], t[1]];
+          offsets.set(id, cur);
+        }
+      } else if (Math.hypot(t[0], t[1]) > 1e-5) {
+        cur = [0, 0];
+        offsets.set(id, cur);
+      }
+    }
+    if (!cur) continue;
+    if (!cut) {
+      const dx = t[0] - cur[0];
+      const dy = t[1] - cur[1];
+      const dist = Math.hypot(dx, dy);
+      if (dist <= maxStep) {
+        cur[0] = t[0];
+        cur[1] = t[1];
+      } else if (dist > 1e-6) {
+        const k = maxStep / dist;
+        cur[0] += dx * k;
+        cur[1] += dy * k;
+      }
+    }
+    it.x += cur[0];
+    it.y = active ? Math.max(los + 0.35, it.y + cur[1]) : it.y + cur[1];
+    if (!active && Math.hypot(cur[0], cur[1]) < 1e-4) offsets.delete(id);
+  }
+  for (const id of [...offsets.keys()]) if (!seen.has(id)) offsets.delete(id);
 }
 
 export function numberOutlineFor(uni) {
@@ -374,6 +434,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const catchEase = createCatchEase();
   const meshEase = createMeshEase();
   const apart = createApart();
+  const presnapOff = new Map();
   const eyeGuard = createEyeGuard();
   const after = createAfter();
   const before = createBefore();
@@ -709,8 +770,13 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     }
     // (After the whistle the men keep off each other themselves, each from
     // where he was drawn eased to: createAfter.)
-    if (!loose) apart.update(list, figScale, dt, ctx.snap || first || wasLoose, !presnap);
-    if (presnap && !view.huddle) separatePresnapDefense(list, figScale, s.los);
+    const cut = ctx.snap || first || wasLoose;
+    if (!loose) {
+      separatePresnapDefense(list, figScale, s.los, { offsets: presnapOff, dt, cut: cut || !!view.huddle, active: presnap && !view.huddle });
+      apart.update(list, figScale, dt, cut, !presnap);
+    } else if (presnapOff.size) {
+      presnapOff.clear();
+    }
     wasLoose = loose;
     lying.length = 0;
     if (captured)
