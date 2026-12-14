@@ -486,11 +486,13 @@ export function tackleEase(state, fallers, deadFor) {
 // goes down the way he is hit: his own way on, bent by the man who hit him,
 // onto his front if that is ahead of him and onto his back if it is behind.
 // The tackler comes through his hips and wraps them, his head to one side.
-// Returns null, or { carrier, tackler, from, way, back, side }: their ids;
-// the way the tackler comes and the way the man hit goes down (the sim's
-// angles); whether he lands on his back; and which side of the carrier's
-// hips the tackler's head goes (1: the tackler's right).
+// Returns null, or { carrier, tackler, from, way, back, side, carry }: their
+// ids; the way the tackler comes and the way the man hit goes down (the sim's
+// angles); whether he lands on his back; which side of the carrier's hips the
+// tackler's head goes (1: the tackler's right); and how both men carry their
+// momentum into the turf (see tackleCarry).
 const plans = new WeakMap();
+const CARRY_T = { back: 0.56, front: 0.45 };
 export function tacklePlan(state, fallers) {
   const r = state.result;
   if (!fallers || fallers.size < 2 || state.phase !== "dead" || !r || r.oob) return null;
@@ -502,27 +504,70 @@ export function tacklePlan(state, fallers) {
   if (d) {
     const gx = c.x - d.x;
     const gy = c.y - d.y;
-    const sd = Math.hypot(d.vx || 0, d.vy || 0);
+    const dvx = d.vx || 0;
+    const dvy = d.vy || 0;
+    const cvx = c.vx || 0;
+    const cvy = c.vy || 0;
+    const sd = Math.hypot(dvx, dvy);
+    const sc = Math.hypot(cvx, cvy);
     // He comes at the man; on top of him already, the way he was running.
-    const from = Math.hypot(gx, gy) > 0.3 ? Math.atan2(gy, gx) : sd > 1 ? Math.atan2(d.vy, d.vx) : d.facing;
+    const from = Math.hypot(gx, gy) > 0.3 ? Math.atan2(gy, gx) : sd > 1 ? Math.atan2(dvy, dvx) : d.facing;
     // He goes the way he is hit, carried on by as much of his own way as
     // isn't straight back into the man who hit him: a runner caught from
     // behind goes down forward, one hit from the side goes forward and
     // across, and one met head on is stopped and put on his back. (Never
     // back through his tackler: they would pass through each other.)
+    const fx = Math.cos(from);
+    const fy = Math.sin(from);
     const hit = 0.6 * Math.max(3, sd);
-    const into = Math.min(0, (c.vx || 0) * Math.cos(from) + (c.vy || 0) * Math.sin(from));
-    const way = Math.atan2(Math.sin(from) * (hit - into) + (c.vy || 0), Math.cos(from) * (hit - into) + (c.vx || 0));
+    // An oblique hit on a stationary carrier bends the shared travel partway
+    // toward the tackler's incoming momentum while keeping the carrier ahead.
+    const dSide = -dvx * fy + dvy * fx;
+    const stand = 1 - clamp(sc / 3, 0, 1);
+    const bend = clamp(0.45 * dSide * stand, -0.75 * hit, 0.75 * hit);
+    const into = Math.min(0, cvx * fx + cvy * fy);
+    const way = Math.atan2(fy * (hit - into) + fx * bend + cvy, fx * (hit - into) - fy * bend + cvx);
     const back = Math.abs(angleDiff(way, c.facing)) > BEHIND;
     // He ends along the man's legs, on the side of them he came from, his
     // head beside the man's hip; from straight behind or straight on,
     // either side.
     const lean = Math.sin(angleDiff(way, from));
     const side = Math.abs(lean) > 0.1 ? (lean > 0 ? -1 : 1) : hashId(d.id) % 2 ? 1 : -1;
-    plan = { carrier: c.id, tackler: d.id, from, way, back, side };
+    // One-mass momentum carry after the whistle: tackler and carrier share
+    // one direction (`way`) and one velocity curve from the first frame of
+    // contact so the tackler never overtakes, separates from, or rebounds
+    // off the man he hit. On a back fall (`fallBack`), the clip has no
+    // horizontal travel so the shared carry provides the full inelastic
+    // post-impact drive; on a front fall (`!back`), both `goDown` poses
+    // already carry forward together so only a light shared impulse is added.
+    const wx = Math.cos(way);
+    const wy = Math.sin(way);
+    const sdAlong = Math.max(0, dvx * wx + dvy * wy);
+    const scAlong = Math.max(0, cvx * wx + cvy * wy);
+    const v0 = back
+      ? clamp(0.56 * Math.max(sdAlong, 0.55 * sd) + 0.44 * scAlong, 2.2, 4.0)
+      : clamp(0.22 * Math.max(0, sdAlong - scAlong), 0, 1.2);
+    const T = back ? CARRY_T.back : CARRY_T.front;
+    const carry = { wx, wy, v0, T };
+    plan = { carrier: c.id, tackler: d.id, from, way, back, side, carry };
   }
   plans.set(r, plan);
   return plan;
+}
+
+// Smooth shared one-mass displacement and velocity for tackler and carrier
+// under `plan` at `deadFor` seconds after the whistle (C¹ smoothstep
+// deceleration from shared post-impact speed `v0` to rest over `T`).
+export function tackleCarry(plan, id, deadFor, scale = 1) {
+  const zero = { dx: 0, dy: 0, vx: 0, vy: 0 };
+  if (!plan || !plan.carry || deadFor <= 0) return zero;
+  if (id !== plan.tackler && id !== plan.carrier) return zero;
+  const { wx, wy, v0, T } = plan.carry;
+  if (v0 <= 1e-6 || T <= 1e-6) return zero;
+  const s = clamp(deadFor / T, 0, 1);
+  const dist = v0 * T * s * (1 - s * s + 0.5 * s * s * s) * scale;
+  const vel = v0 * (1 - 3 * s * s + 2 * s * s * s) * scale;
+  return { dx: wx * dist, dy: wy * dist, vx: wx * vel, vy: wy * vel };
 }
 // A man hit goes onto his back when the way he goes down is more than this
 // far round from the way he faces (radians).
@@ -1827,17 +1872,19 @@ export function createAfter() {
           still = opts.eyes === undefined || opts.eyes === null ? null : { id: opts.eyes, x: 0, y: 0, mode: "there", fixed: true };
           const to = gather(state);
           const roles = cast(state, opts.home || "O", opts.eyes, scale, opts.fallers);
+          const plan = tacklePlan(state, opts.fallers);
           cheers = !!roles;
           for (const p of [...state.offense, ...state.defense]) {
             if (still && p.id === still.id) continue;
             const fell = !!(opts.fallers && opts.fallers.has(p.id));
             const h = hashId(p.id);
             // (He starts where he was drawn: eased off the men he was
-            // standing on. A blocker stepping aside goes on slowing as he
-            // was, from the tick of the whistle: gl.)
+            // standing on. A blocker stepping aside or freed rusher goes on
+            // slowing as he was, from the tick of the whistle: gl.)
             const [ax, ay] = (opts.apart && opts.apart.get(p.id)) || [0, 0];
-            const gl = (!fell && opts.apart && opts.apart.gliding && opts.apart.gliding(p.id)) || null;
-            const r = { x: ax + (gl ? gl[0] * opts.dt : 0), y: ay + (gl ? gl[1] * opts.dt : 0), ax, ay, gl: gl ? [gl[0], gl[1]] : null, vx: fell ? 0 : p.vx || 0, vy: fell ? 0 : p.vy || 0, mode: fell ? "down" : "coast", wait: EASE.waits[0] + ((h % 9) / 8) * (EASE.waits[1] - EASE.waits[0]), to: to.get(p.id), pace: 0.9 + ((h % 5) / 4) * 0.2, next: "walk", since: 0, sx: p.x, sy: p.y };
+            const gl = (opts.apart && opts.apart.gliding && opts.apart.gliding(p.id)) || null;
+            const initV = fell && plan && plan.carry && (p.id === plan.tackler || p.id === plan.carrier) ? [plan.carry.wx * plan.carry.v0 * scale, plan.carry.wy * plan.carry.v0 * scale] : fell ? [0, 0] : [p.vx || 0, p.vy || 0];
+            const r = { x: ax + (gl ? gl[0] * opts.dt : 0), y: ay + (gl ? gl[1] * opts.dt : 0), ax, ay, gl: gl ? [gl[0], gl[1]] : null, vx: initV[0], vy: initV[1], carried: [0, 0], mode: fell ? "down" : "coast", wait: EASE.waits[0] + ((h % 9) / 8) * (EASE.waits[1] - EASE.waits[0]), to: to.get(p.id), pace: 0.9 + ((h % 5) / 4) * 0.2, next: "walk", since: 0, sx: p.x, sy: p.y };
             // (After a touchdown or a takeaway he has something else to do.)
             if (roles && roles.has(p.id)) Object.assign(r, roles.get(p.id));
             if (r.runs && !fell) [r.mode, r.s] = ["walk", Math.min(Math.hypot(r.vx, r.vy), SCORE.jog * r.pace)];
@@ -1879,20 +1926,28 @@ export function createAfter() {
           }
           // (Told a frame late that he went down: he is down, whether he
           // was running on or had been stopped at once by the man on him.)
-          if (r.mode !== "down" && !r.seen && opts.fallers && opts.fallers.has(p.id) && opts.deadFor < 0.2) [r.x, r.y, r.vx, r.vy, r.mode] = [r.ax, r.ay, 0, 0, "down"];
+          if (r.mode !== "down" && !r.seen && opts.fallers && opts.fallers.has(p.id) && opts.deadFor < 0.2) [r.x, r.y, r.vx, r.vy, r.carried, r.mode] = [r.ax, r.ay, 0, 0, [0, 0], "down"];
           if (r.gl) {
             const was = Math.hypot(r.gl[0], r.gl[1]);
-            const k = r.mode === "down" || was < 1e-6 ? 0 : Math.max(0, was - STEPS_ASIDE[1] * dt) / was;
+            const k = was < 1e-6 ? 0 : Math.max(0, was - STEPS_ASIDE[1] * dt) / was;
             [r.gl[0], r.gl[1]] = [r.gl[0] * k, r.gl[1] * k];
             [r.x, r.y] = [r.x + r.gl[0] * dt, r.y + r.gl[1] * dt];
             if (!k) r.gl = null;
           }
           const sp = Math.hypot(r.vx, r.vy);
           if (r.mode === "down") {
+            const plan = tacklePlan(state, opts.fallers);
+            if (plan && (p.id === plan.tackler || p.id === plan.carrier) && !r.carriedDone) {
+              const c = tackleCarry(plan, p.id, opts.deadFor || 0, scale);
+              r.x += c.dx - r.carried[0];
+              r.y += c.dy - r.carried[1];
+              [r.carried[0], r.carried[1]] = [c.dx, c.dy];
+              [r.vx, r.vy] = [c.vx, c.vy];
+            } else [r.vx, r.vy] = [0, 0];
             // (Down until he has been seen down and is up again; with
             // nobody to say, for as long as getting up takes.)
             if (down && down(p.id)) r.seen = true;
-            else if (r.seen || opts.deadFor > DOWN_FOR) [r.mode, r.wait] = ["wait", 0.3];
+            else if (r.seen || opts.deadFor > DOWN_FOR) [r.mode, r.wait, r.carriedDone] = ["wait", 0.3, true];
           } else if (r.mode === "coast") {
             // Slowing: he runs on the way he was going, round a man in
             // front of him, and pulls up sooner for one.
@@ -3784,7 +3839,7 @@ export function createApart() {
         const most = (steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside ? BY.rate : EASES_APART) * Math.max(0, dt);
         const was = o && !cut ? [o[0], o[1]] : null;
         // (A man first drawn on this frame starts where he should be.)
-        const top = aside ? BY.rate * STEPS_ASIDE[2] : EASES_APART;
+        const top = steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside ? BY.rate * STEPS_ASIDE[2] : EASES_APART;
         let g = glides.get(it.p.id) || null;
         let aim = null;
         if (!o || cut) {
@@ -3792,10 +3847,23 @@ export function createApart() {
           [o[0], o[1]] = [wx, wy];
           glides.delete(it.p.id);
           g = null;
-        } else if ((going && !steps) || g) {
+        } else if (going || g) {
           if (!g) glides.set(it.p.id, (g = [...(moved.get(it.p.id) || [0, 0])]));
-          aim = [ax, ay];
+          let [tx, ty] = [ax, ay];
+          if (it.pose && it.pose.freed) {
+            const [ux, uy] = it.pose.freed.to;
+            const toward = tx * ux + ty * uy;
+            const room = Math.max(it.parted ? it.parted[0] * ux + it.parted[1] * uy : 0, 0);
+            if (toward > room) [tx, ty] = [tx - (toward - room) * ux, ty - (toward - room) * uy];
+          }
+          if (steps) {
+            const far = Math.hypot(tx, ty);
+            const cap = BY.most * scale;
+            if (far > cap) [tx, ty] = [(tx * cap) / far, (ty * cap) / far];
+          }
+          aim = [tx, ty];
           stepAside(o, g, aim[0] - o[0], aim[1] - o[1], top, Math.max(0, dt), back);
+          if (it.pose && it.pose.freed && aim[0] === 0 && aim[1] === 0 && was && was[0] * o[0] + was[1] * o[1] < 0 && Math.hypot(g[0], g[1]) <= STEPS_ASIDE[1] * Math.max(0, dt) + 1e-6) [o[0], o[1]] = [0, 0];
         } else {
           const far = Math.hypot(wx - o[0], wy - o[1]);
           const k = far > most ? most / far : 1;
@@ -3826,8 +3894,8 @@ export function createApart() {
         if (g) {
           if (was && dt > 0) [g[0], g[1]] = moved.get(it.p.id);
           // (For the picture's feet: where he is going yet, and how.)
-          if (going) it.glide = { v: [g[0], g[1]], to: [aim[0] - o[0], aim[1] - o[1]], top, back };
-          else if (Math.hypot(g[0], g[1]) < 1e-3 && Math.hypot(wx - o[0], wy - o[1]) < 1e-4) glides.delete(it.p.id);
+          if (going && !steps) it.glide = { v: [g[0], g[1]], to: [aim[0] - o[0], aim[1] - o[1]], top, back };
+          else if (!going && Math.hypot(g[0], g[1]) < 1e-3 && Math.hypot(aim[0] - o[0], aim[1] - o[1]) < 1e-4) glides.delete(it.p.id);
         }
         it.x = it.ox + o[0];
         it.y = it.oy + o[1];
@@ -3883,7 +3951,7 @@ const TURN = 14;
 const TURN_EASY = 5;
 // Going to the ground: this fast at the whistle, falling to [1] over [2]
 // seconds; [3] for a tackler with his arms round his man.
-const TURN_DOWN = [9, 1.2, 0.3, 4];
+const TURN_DOWN = [4.5, 1.2, 0.55, 3.5];
 
 // A defender in coverage looks where the simulation has him looking (the
 // quarterback, his man) while he goes somewhere else, at up to nine yards a
