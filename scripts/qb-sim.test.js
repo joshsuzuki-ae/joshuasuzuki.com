@@ -6616,3 +6616,28 @@ test("predictRoute and leadPoint mirror end-line settle and air chase stays insi
     assert.ok(goR.y <= fld.END_LINE_OPP, `air-phase ball chase ran out the back of the end zone (y=${goR.y.toFixed(2)})`);
   }
 });
+
+test("play-action shots read the shot ahead of any flat/arrow/swing outlet", async () => {
+  const m = await load();
+  const off = await sim("offense.js");
+  const OUTLETS = new Set(["flat", "arrow", "swing"]);
+  const SHOTS = new Set(["deepCross", "post", "dig", "go", "seam", "corner", "wheel"]);
+  for (const [key, c] of Object.entries(off.CONCEPTS)) {
+    if (c.drop?.gun !== "paShot" && c.drop?.center !== "paShot") continue;
+    let sawOutlet = null;
+    for (const role of c.reads) {
+      const route = c.routes[role];
+      if (OUTLETS.has(route)) sawOutlet = `${role}:${route}`;
+      else if (sawOutlet && SHOTS.has(route)) {
+        assert.fail(`${key}: outlet ${sawOutlet} listed ahead of shot ${role}:${route} in reads [${c.reads.join(", ")}]`);
+      }
+    }
+  }
+  // Under tight13 with max protect, f2 stays in to block and 13 Leak Shot reads [deepCross, flat].
+  const s = m.engine.createSnap(setup(m, { seed: 7, los: 35, ballX: 26.67, dir: 1, formation: "tight13", concept: "leakShot", kill: "verts", coverage: "cover3", protection: "max" }));
+  assert.deepEqual(
+    s.reads.map((r) => s.byId[r.id].routeKey),
+    ["deepCross", "flat"],
+    "13 Leak Shot under tight13 + max protect reads deep cross first, flat outlet second",
+  );
+});
