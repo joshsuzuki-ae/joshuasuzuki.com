@@ -2137,12 +2137,18 @@ test("hc1 situations playtest fixes: binary 2-pt grading, tryChoice on all 30, 4
   const { createCoordinator, matchPersonnel, expectRun, situationAnswerNote } = await import("../hc/js/defense-ai.js");
   const { createRng } = await import("../qb/js/sim/rng.js");
 
-  // Broken #1: Stopped-clock timeout never mentions a nonexistent play clock
+  // Broken #1: Stopped-clock timeout tells the truth outside hurry-up (nothing locked) and keeps unlock copy inside hurry-up
   const vikes = S.createHcSituation("2018-wk2-vikings-td-plus-two", "mcvay");
-  const toStopped = S.executeTimeout(vikes);
-  assert.equal(toStopped.ok, true);
-  assert.equal(/play clock|reset to 25/i.test(toStopped.note), false, `unexpected play-clock copy: ${toStopped.note}`);
-  assert.match(toStopped.note, /Chalkboard/i);
+  const toStoppedUnlocked = S.executeTimeout(vikes, { hurryLocked: false });
+  assert.equal(toStoppedUnlocked.ok, true);
+  assert.equal(/play clock|reset to 25|Chalkboard|unlocked/i.test(toStoppedUnlocked.note), false, `unexpected unlock/play-clock copy: ${toStoppedUnlocked.note}`);
+  assert.match(toStoppedUnlocked.note, /nothing was locked/i);
+
+  const vikesHurry = S.createHcSituation("2018-wk2-vikings-td-plus-two", "mcvay");
+  const toStoppedHurry = S.executeTimeout(vikesHurry, { hurryLocked: true });
+  assert.equal(toStoppedHurry.ok, true);
+  assert.equal(/play clock|reset to 25/i.test(toStoppedHurry.note), false);
+  assert.match(toStoppedHurry.note, /Hurry-up personnel.*Chalkboard/i);
 
   // Broken #3: 2-pt Try grades strictly as converted (>= 2 yd / TD) or failed, never 0.8-yd 1st-down bar
   const twoSit = { down: 1, togo: 2, los: 98, isTwoPt: true };
