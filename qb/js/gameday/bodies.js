@@ -1,5 +1,8 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { DIM, solve, buildOf, ballInHands } from "./rig.js";
+import { SKIN, dressOf } from "./looks.js";
+
+export { SKIN };
 
 // Players as continuous swept surfaces: each leg, each arm and the torso is
 // one tube that bends smoothly through its joint, with an anatomical radius
@@ -334,7 +337,6 @@ function shoeGeom() {
   ]);
 }
 
-export const SKIN = ["#8d5a3b", "#6b432c", "#a8754f", "#c69472", "#5a3826", "#e0b48f"];
 const HAIR = ["#15110e", "#241812", "#3a2718", "#0f0f10", "#5a4630"];
 const tmpC = new THREE.Color();
 const M = new THREE.Matrix4();
@@ -475,18 +477,54 @@ export function createBodies(opts) {
       if (stride === 4) col[o + 3] = a;
     };
     const zc = [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()];
+    const cAlt = new THREE.Color();
+    const cWhite = new THREE.Color("#f2f1ec");
+    const cSlv = new THREE.Color();
+    const cSpat = new THREE.Color();
+    const cTapeL = new THREE.Color();
+    const cTapeR = new THREE.Color();
     list.forEach((it, n) => {
       const u = it.uni;
-      const b = it.build;
+      const dr = it.dress || (it.dress = dressOf(it.p, u, { cold: it.cold }));
       zc[Z_PANTS].set(u.pants);
       zc[Z_SOCK].set(u.socks);
       zc[Z_JERSEY].set(u.jersey);
-      zc[Z_SKIN].set(u.skin || SKIN[b.skin]);
+      zc[Z_SKIN].set(dr.skin);
       zc[Z_TRIM].set(u.trim || u.jersey);
+      cSlv.set(dr.sleeveColor);
+      cSpat.set(dr.spatColor);
+      if (dr.tapeL) cTapeL.set(dr.tapeL);
+      if (dr.tapeR) cTapeR.set(dr.tapeR);
+      const sockCut = 0.58 + (1 - 0.58) * dr.sockSplit;
       let o = n * VERTS * stride;
       const a = it.alpha ?? 1;
-      for (let k = 0; k < 2; k++) for (const r of LEG) for (let j = 0; j < SEG_LEG; j++, o += stride) put(o, zc[r[3]], a);
-      for (let k = 0; k < 2; k++) for (const r of ARM) for (let j = 0; j < SEG_ARM; j++, o += stride) put(o, zc[r[3]], a);
+      for (let k = 0; k < 2; k++)
+        for (const r of LEG) {
+          let c = zc[r[3]];
+          if (r[3] === Z_SOCK) {
+            if (dr.spat && r[0] >= 0.90) c = cSpat;
+            else if (dr.twoToneSock && r[0] >= sockCut) c = cWhite;
+          }
+          for (let j = 0; j < SEG_LEG; j++, o += stride) put(o, c, a);
+        }
+      for (let k = 0; k < 2; k++) {
+        const slv = k === 0 ? dr.sleeveL : dr.sleeveR;
+        const tape = k === 0 ? (dr.tapeL ? cTapeL : null) : (dr.tapeR ? cTapeR : null);
+        for (const r of ARM) {
+          let c = zc[r[3]];
+          if (r[3] === Z_SKIN) {
+            if (r[0] >= 0.90 && tape) c = tape;
+            else if (slv === "full") c = cSlv;
+            else if (slv === "elbow" && r[0] >= 0.40 && r[0] <= 0.66) c = cSlv;
+            else if (slv === "three_quarter" && r[0] <= 0.72) c = cSlv;
+            else if (slv === "bicep" && r[0] >= 0.28 && r[0] <= 0.39) c = cSlv;
+          } else if (r[3] === Z_JERSEY && r[0] >= 0.24) {
+            cAlt.set(u.trim || u.jersey);
+            c = cAlt;
+          }
+          for (let j = 0; j < SEG_ARM; j++, o += stride) put(o, c, a);
+        }
+      }
       for (const r of TORSO) for (let j = 0; j < SEG_TORSO; j++, o += stride) put(o, zc[r[4]], a);
       if (numbers) {
         const num = Math.max(0, Math.min(99, it.p.num || 0));
@@ -592,8 +630,11 @@ export function createBodies(opts) {
   // oversizes the figures; x and y draw a player away from p.x, p.y; J is
   // his joints already worked out (see captured.js), drawn instead of pose.
   function update(list, scale = 1) {
-    const key = list.map((it) => `${it.uni.team || ""}:${it.p.id}:${it.uni.jersey}:${it.uni.pants}:${it.alpha ?? 1}:${it.p.num}`).join("|");
-    for (const it of list) if (!it.build) it.build = buildOf(it.p, it.uni);
+    const key = list.map((it) => `${it.uni.team || ""}:${it.p.id}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${it.cold ? 1 : 0}:${it.alpha ?? 1}:${it.p.num}`).join("|");
+    for (const it of list) {
+      if (!it.build) it.build = buildOf(it.p, it.uni);
+      it.dress = dressOf(it.p, it.uni, { cold: it.cold });
+    }
     if (key !== colorKey) {
       colorKey = key;
       paintColors(list);
@@ -707,11 +748,12 @@ export function createBodies(opts) {
       } else basis(M, rt, u2, fw, hs, hs, hs, J.head[0], J.head[1], J.head[2]);
       shell.setMatrixAt(n, M);
       shell.setColorAt(n, tmpC.set(it.head === "cap" ? it.uni.cap || it.uni.helmet : it.head === "bare" ? it.uni.hair || HAIR[b.seed % HAIR.length] : it.uni.helmet));
+      const dr = it.dress;
       if (face) {
         if (bare) basis(M, rt, u2, fw, hr * 0.98, hr * 1.04, hr * 0.98, J.head[0] - u2[0] * hr * 0.06, J.head[1] - u2[1] * hr * 0.06, J.head[2] - u2[2] * hr * 0.06);
         else basis(M, rt, u2, fw, hs, hs, hs, J.head[0] + fw[0] * hr * 0.12 - u2[0] * hr * 0.14, J.head[1] + fw[1] * hr * 0.12 - u2[1] * hr * 0.14, J.head[2] + fw[2] * hr * 0.12 - u2[2] * hr * 0.14);
         face.setMatrixAt(n, M);
-        face.setColorAt(n, tmpC.set(it.uni.skin || SKIN[b.skin]).multiplyScalar(bare ? 1 : 0.55));
+        face.setColorAt(n, tmpC.set(dr.skin).multiplyScalar(bare ? 1 : 0.55));
         const ms = bare ? 0 : hs;
         basis(M, rt, u2, fw, ms, ms, ms, J.head[0], J.head[1], J.head[2]);
         mask.setMatrixAt(n, M);
@@ -727,7 +769,7 @@ export function createBodies(opts) {
         const cz = Math.max(0.054 * k, (L.ankle[2] + L.toe[2]) / 2 - 0.02 * k);
         basis(M, r, u, f, k * b.limb, k, k, (L.ankle[0] + L.toe[0]) / 2, (L.ankle[1] + L.toe[1]) / 2, cz);
         shoe.setMatrixAt(si, M);
-        shoe.setColorAt(si++, tmpC.set(it.uni.shoe || "#16181c"));
+        shoe.setColorAt(si++, tmpC.set(dr.cleat));
         const A = J.arms[s];
         const hf = norm([A.hand[0] - A.elbow[0], A.hand[1] - A.elbow[1], A.hand[2] - A.elbow[2]]);
         let hrr = cross(hf, [0, 0, 1]);
@@ -736,7 +778,8 @@ export function createBodies(opts) {
         const hu = cross(hrr, hf);
         basis(M, hrr, hu, hf, k, k, k, A.hand[0] - hf[0] * 0.012 * k, A.hand[1] - hf[1] * 0.012 * k, A.hand[2] - hf[2] * 0.012 * k);
         hands[s].setMatrixAt(n, M);
-        hands[s].setColorAt(n, tmpC.set(it.uni.glove || it.uni.skin || SKIN[b.skin]));
+        const glv = s === 0 ? dr.gloveL : dr.gloveR;
+        hands[s].setColorAt(n, tmpC.set(glv || dr.skin));
       }
       info.set(p.id, {
         head: [J.head[0], J.head[1], J.head[2] + hr * 1.25],

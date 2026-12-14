@@ -129,12 +129,18 @@ function grassDetail() {
 }
 
 // detail: a tiling grey texture that textures the surface near the camera.
-function patchVision(material, U, detail = null) {
+// dress: crisp fragment-level limb bands (two-tone socks, spatting, partial sleeves).
+function patchVision(material, U, detail = null, dress = false) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, U);
     if (detail) shader.uniforms.uDetail = { value: detail };
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vQbW;")
+      .replace(
+        "#include <common>",
+        `#include <common>
+        varying vec3 vQbW;
+        ${dress ? "attribute float aAlong;\nattribute vec2 aBand;\nattribute vec3 aBandCol;\nvarying float vAlong;\nvarying vec2 vBand;\nvarying vec3 vBandCol;" : ""}`
+      )
       .replace(
         "#include <project_vertex>",
         `#include <project_vertex>
@@ -142,7 +148,8 @@ function patchVision(material, U, detail = null) {
         #ifdef USE_INSTANCING
           qbW = instanceMatrix * qbW;
         #endif
-        vQbW = ( modelMatrix * qbW ).xyz;`
+        vQbW = ( modelMatrix * qbW ).xyz;
+        ${dress ? "vAlong = aAlong; vBand = aBand; vBandCol = aBandCol;" : ""}`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -154,7 +161,17 @@ function patchVision(material, U, detail = null) {
         uniform vec3 uVisTint;
         uniform vec2 uVisAmt;
         uniform vec4 uPool;
-        ${detail ? "uniform sampler2D uDetail;" : ""}`
+        ${detail ? "uniform sampler2D uDetail;" : ""}
+        ${dress ? "varying float vAlong;\nvarying vec2 vBand;\nvarying vec3 vBandCol;" : ""}`
+      )
+      .replace(
+        "#include <color_fragment>",
+        dress
+          ? `#include <color_fragment>
+        if ( vAlong >= vBand.x && vAlong <= vBand.y ) {
+          diffuseColor.rgb = vBandCol;
+        }`
+          : "#include <color_fragment>"
       )
       .replace(
         "#include <map_fragment>",
@@ -187,7 +204,7 @@ function patchVision(material, U, detail = null) {
         #include <tonemapping_fragment>`
       );
   };
-  material.customProgramCacheKey = () => (detail ? "qbvis-detail" : "qbvis");
+  material.customProgramCacheKey = () => (detail ? "qbvis-detail" : dress ? "qbvis-dress" : "qbvis");
   return material;
 }
 
@@ -337,7 +354,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
             capacity: 22,
             shadows: true,
             materials: {
-              body: std({ vertexColors: true, roughness: 0.82, metalness: 0 }),
+              body: patchVision(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), U, null, true),
               helmet: std(HELMET),
               stripe: std({ roughness: 0.3, metalness: 0 }),
               mask: std({ roughness: 0.45, metalness: 0.3 }),
@@ -583,6 +600,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // (After the whistle the men keep off each other themselves.)
     const loose = play.phase === "dead" && !ctx.replay;
     const moved = [eased, meshed, lunged, ...out];
+    const cold = !!(atm && (atm.time === "night" || atm.weather === "snow"));
     const item = (p, uni) => {
       // (A man run out of bounds runs on in the picture: his legs, his
       // facing and his speed are those of the man drawn. So does everyone
@@ -591,7 +609,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       const on = ctx.replay ? run : after.get(p.id) || run;
       // (A defender before the snap, on a step or swaying: createBefore.)
       const led = before.get(p.id);
-      const it = { p, uni, build: buildOf(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, lead), y: aheadY(p, lead), v: on ? [on.vx, on.vy] : null };
+      const it = { p, uni, cold, build: buildOf(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, lead), y: aheadY(p, lead), v: on ? [on.vx, on.vy] : null };
       if (on && on !== run) {
         it.x += on.dx;
         it.y += on.dy;

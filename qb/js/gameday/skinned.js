@@ -1,6 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { solve, buildOf, ballInHands } from "./rig.js";
-import { helmetShell, helmetMask, helmetStripe, SKIN, basis } from "./bodies.js";
+import { dressOf } from "./looks.js";
+import { helmetShell, helmetMask, helmetStripe, basis } from "./bodies.js";
 
 // The players as one skinned character each: a real modeled body bent by a
 // skeleton on the graphics card, where bodies.js sweeps its bodies in code.
@@ -195,18 +196,56 @@ export function createSkinned(opts) {
   const helmetR = Math.max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z) * 0.5 * 1.27;
 
   const group = new THREE.Group();
+  const shY = Math.abs(bp[B("upperarm_l")].y);
+  const elY = Math.abs(bp[B("lowerarm_l")].y);
+  const wrY = Math.abs(bp[B("hand_l")].y);
+  const calfZ = bp[B("calf_l")].z;
+  const footZ = bp[B("foot_l")].z;
+  const isArmBone = H.bones.map((b) => (/^(upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)_l$/.test(b.name) ? 1 : /^(upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)_r$/.test(b.name) ? 2 : 0));
+  const dressMeta = (m) => {
+    const tag = new Uint8Array(m.verts);
+    const along = new Float32Array(m.verts);
+    for (let n = 0; n < m.verts; n++) {
+      const z = m.zone[n];
+      const px = m.pos[n * 3];
+      const py = m.pos[n * 3 + 1];
+      const pz = m.pos[n * 3 + 2];
+      const armSide = isArmBone[m.sj[n * 4]];
+      if ((z === 3 || z === 7) && armSide) {
+        tag[n] = armSide;
+        const ay = Math.abs(py);
+        along[n] = ay <= elY ? 0.5 * Math.max(0, Math.min(1, (ay - shY) / (elY - shY))) : 0.5 + 0.5 * Math.max(0, Math.min(1, (ay - elY) / (wrY - elY)));
+      } else if (z === 1) {
+        tag[n] = 3;
+        along[n] = Math.max(0, Math.min(1, (calfZ - pz) / (calfZ - footZ)));
+      } else if (z === 4) {
+        tag[n] = 4;
+        along[n] = 1 + Math.max(0, (footZ - pz) / (footZ + 0.01)) * 0.35 + Math.max(0, (px - 0.03) * 1.8);
+      } else if (z === 5) {
+        tag[n] = py >= 0 ? 5 : 6;
+        along[n] = 1.05;
+      } else {
+        tag[n] = 0;
+        along[n] = -1;
+      }
+    }
+    return { tag, along: new THREE.BufferAttribute(along, 1) };
+  };
+  const nearMeta = dressMeta(model);
+  const farMeta = dressMeta(model.far);
   // What every player's copy of a body shares: all but where its corners are
-  // (his build) and what color they are (his uniform).
-  const shared = (m) => {
+  // (his build) and what color they are (his uniform and dress).
+  const shared = (m, meta) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute("normal", new THREE.BufferAttribute(m.nor, 3, true));
     g.setAttribute("skinIndex", new THREE.BufferAttribute(m.sj, 4));
     g.setAttribute("skinWeight", new THREE.BufferAttribute(m.sw, 4, true));
+    g.setAttribute("aAlong", meta.along);
     g.setIndex(new THREE.BufferAttribute(m.index, 1));
     return g;
   };
-  const base = shared(model);
-  const farBase = shared(model.far);
+  const base = shared(model, nearMeta);
+  const farBase = shared(model.far, farMeta);
 
   // The number plates, as one more small skinned mesh a player.
   const PU = H.plate.u;
@@ -652,16 +691,20 @@ export function createSkinned(opts) {
     // One of the two bodies, on this player's bones.
     const body = (from, verts) => {
       const geo = new THREE.BufferGeometry();
-      for (const name of ["normal", "skinIndex", "skinWeight"]) geo.setAttribute(name, from.attributes[name]);
+      for (const name of ["normal", "skinIndex", "skinWeight", "aAlong"]) geo.setAttribute(name, from.attributes[name]);
       geo.setIndex(from.index);
       const color = new THREE.BufferAttribute(new Float32Array(verts * 3), 3);
+      const band = new THREE.BufferAttribute(new Float32Array(verts * 2), 2);
+      const bandCol = new THREE.BufferAttribute(new Float32Array(verts * 3), 3);
       geo.setAttribute("color", color);
+      geo.setAttribute("aBand", band);
+      geo.setAttribute("aBandCol", bandCol);
       const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
       mesh.frustumCulled = false;
       mesh.receiveShadow = !!opts.shadows;
       mesh.bind(skeleton, new THREE.Matrix4());
       group.add(mesh);
-      return { mesh, color };
+      return { mesh, color, band, bandCol };
     };
     group.add(holder);
     // The far copy casts the shadow whichever body is drawn. The whole body
@@ -681,33 +724,104 @@ export function createSkinned(opts) {
   }
 
   const tmpC = new THREE.Color();
-  // His build and his uniform on one of his bodies.
-  function wear(part, it, m, position, normal) {
+  const rgbOf = (hex) => {
+    tmpC.set(hex);
+    return [tmpC.r, tmpC.g, tmpC.b];
+  };
+  const armBandFor = (style) => {
+    if (style === "elbow") return [0.38, 0.64];
+    if (style === "three_quarter") return [0.22, 0.72];
+    if (style === "bicep") return [0.29, 0.37];
+    return [10, 9];
+  };
+  // His build, uniform, and per-player dress on one of his bodies.
+  function wear(part, it, m, meta, position, normal) {
     const u = it.uni;
     part.mesh.geometry.setAttribute("position", position);
     if (normal) part.mesh.geometry.setAttribute("normal", normal);
-    const skin = u.skin || SKIN[it.build.skin];
-    // (After his gloves: his eyes, the tape on his wrists, then his belt
-    // and the cuffs of his sleeves, in his uniform's trim.)
+    const dr = it.dress || (it.dress = dressOf(it.p, u, { cold: it.cold }));
     const trim = u.trim || u.jersey;
-    const pal = [u.pants, u.socks, u.jersey, skin, u.shoe || "#16181c", u.glove || skin, "#1c120c", "#e6e3da", trim, trim].map((c) => {
-      tmpC.set(c);
-      return [tmpC.r, tmpC.g, tmpC.b];
-    });
+    const pal = [u.pants, u.socks, u.jersey, dr.skin, dr.cleat, dr.skin, "#1c120c", "#e6e3da", trim, trim].map(rgbOf);
+    const slvC = rgbOf(dr.sleeveColor);
+    const glvL = dr.gloveL ? rgbOf(dr.gloveL) : pal[3];
+    const glvR = dr.gloveR ? rgbOf(dr.gloveR) : pal[3];
+    const tapeL = dr.tapeL ? rgbOf(dr.tapeL) : pal[3];
+    const tapeR = dr.tapeR ? rgbOf(dr.tapeR) : pal[3];
+    const bandL = armBandFor(dr.sleeveL);
+    const bandR = armBandFor(dr.sleeveR);
+    // Single consistent leg band across sock+shoe so ankle triangles never
+    // straddle two different band colors.
+    const whiteSock = rgbOf("#f2f1ec");
+    const spatC = rgbOf(dr.spatColor);
+    let legBand = [10, 9];
+    let legCol = whiteSock;
+    if (dr.twoToneSock && dr.spat) {
+      legBand = [dr.sockSplit, 1.15];
+      legCol = whiteSock;
+    } else if (dr.twoToneSock) {
+      legBand = [dr.sockSplit, 0.975];
+      legCol = whiteSock;
+    } else if (dr.spat) {
+      legBand = [0.84, 1.15];
+      legCol = spatC;
+    }
+
     const arr = part.color.array;
+    const bArr = part.band.array;
+    const bcArr = part.bandCol.array;
+    const tag = meta.tag;
     for (let n = 0; n < m.verts; n++) {
-      const c = pal[m.zone[n]];
+      const z = m.zone[n];
+      const t = tag[n];
+      let c = pal[z];
+      let blo = 10;
+      let bhi = 9;
+      let bc = c;
+      if (t === 1) {
+        if (z === 7) c = tapeL;
+        else if (dr.sleeveL === "full") c = slvC;
+        blo = bandL[0];
+        bhi = bandL[1];
+        bc = slvC;
+      } else if (t === 2) {
+        if (z === 7) c = tapeR;
+        else if (dr.sleeveR === "full") c = slvC;
+        blo = bandR[0];
+        bhi = bandR[1];
+        bc = slvC;
+      } else if (t === 3 || t === 4) {
+        blo = legBand[0];
+        bhi = legBand[1];
+        bc = legCol;
+      } else if (t === 5) {
+        c = glvL;
+        blo = bandL[0];
+        bhi = bandL[1];
+        bc = slvC;
+      } else if (t === 6) {
+        c = glvR;
+        blo = bandR[0];
+        bhi = bandR[1];
+        bc = slvC;
+      }
       const lit = m.shade[n] / 255;
       arr[n * 3] = c[0] * lit;
       arr[n * 3 + 1] = c[1] * lit;
       arr[n * 3 + 2] = c[2] * lit;
+      bArr[n * 2] = blo;
+      bArr[n * 2 + 1] = bhi;
+      bcArr[n * 3] = bc[0] * lit;
+      bcArr[n * 3 + 1] = bc[1] * lit;
+      bcArr[n * 3 + 2] = bc[2] * lit;
     }
     part.color.needsUpdate = true;
+    part.band.needsUpdate = true;
+    part.bandCol.needsUpdate = true;
   }
   function paint(pl, it) {
     const sh = shapeOf(it.build);
-    wear(pl.far, it, model.far, sh.far, sh.farNor);
-    if (pl.near) wear(pl.near, it, model, sh.body, sh.bodyNor);
+    wear(pl.far, it, model.far, farMeta, sh.far, sh.farNor);
+    if (pl.near) wear(pl.near, it, model, nearMeta, sh.body, sh.bodyNor);
     pl.number.geometry.setAttribute("position", sh.plate.pos);
     pl.number.geometry.setAttribute("normal", sh.plate.nor);
     pl.number.geometry.setAttribute("skinIndex", sh.plate.sj);
@@ -771,15 +885,16 @@ export function createSkinned(opts) {
       const J = it.J || solve(it.pose, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
       const pl = player(n);
-      const key = `${it.uni.team || ""}:${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${b.w}:${b.d}:${b.limb}:${b.belly ?? 0}:${b.thigh ?? b.limb}:${b.pad ?? 0.6}:${b.h ?? 1}:${opts.numbers.version}`;
+      const key = `${it.uni.team || ""}:${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${it.uni.stripe}:${it.uni.shoe}:${it.uni.glove}:${it.uni.skin}:${it.cold ? 1 : 0}:${b.w}:${b.d}:${b.limb}:${b.belly ?? 0}:${b.thigh ?? b.limb}:${b.pad ?? 0.6}:${b.h ?? 1}:${opts.numbers.version}`;
       if (key !== pl.key) {
         pl.key = key;
+        it.dress = dressOf(p, it.uni, { cold: it.cold });
         paint(pl, it);
       }
       if (it.near && !pl.near) {
         pl.near = pl.makeNear();
         const sh = shapeOf(b);
-        wear(pl.near, it, model, sh.body, sh.bodyNor);
+        wear(pl.near, it, model, nearMeta, sh.body, sh.bodyNor);
       }
       // One body in the picture; the far copy alone in the shadow pass.
       const near = !!it.near;

@@ -134,6 +134,209 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 const HEAVY_GROUPS = new Set(["OT", "OG", "C", "NT", "DT3", "FB_JUMBO", "FB", "RB", "TE", "LB", "EDGE"]);
 const COMPACT_GROUPS = new Set(["WR", "WR_SLOT", "CB", "NB", "RB", "LB_WILL", "FS"]);
 
+// Eight natural skin tones, deep brown through warm tan/olive to fair.
+export const SKIN = [
+  "#4b2d1e",
+  "#5e3a26",
+  "#734930",
+  "#8d5b3c",
+  "#a97550",
+  "#c5926e",
+  "#d7ab86",
+  "#e5be9c",
+];
+
+// Position-group skin-tone weights (every tone remains possible at every
+// position; shares reflect the NFL game-tape study, Section 2.14).
+const SKIN_WEIGHTS = {
+  skill: [0.18, 0.22, 0.20, 0.13, 0.08, 0.07, 0.07, 0.05], // CB, NB, RB, WR, EDGE (~81% deep-to-med brown)
+  front: [0.14, 0.17, 0.16, 0.11, 0.09, 0.12, 0.12, 0.09], // DT, NT, LB, FS, SS (~67% deep-to-med brown)
+  line:  [0.06, 0.09, 0.09, 0.09, 0.09, 0.16, 0.22, 0.20], // OT, OG, C, TE, QB, FB (~58% tan/olive/light)
+};
+const SKILL_SKIN = new Set(["CB", "NB", "RB", "WR", "WR_X", "WR_SLOT", "EDGE"]);
+const LINE_SKIN = new Set(["OT", "OG", "C", "TE", "TE_MOVE", "QB", "FB", "FB_JUMBO"]);
+
+export function pickSkin(seedKey, group) {
+  const weights = SKILL_SKIN.has(group) ? SKIN_WEIGHTS.skill : LINE_SKIN.has(group) ? SKIN_WEIGHTS.line : SKIN_WEIGHTS.front;
+  const u = traitUnit(seedKey, 211);
+  let acc = 0;
+  for (let i = 0; i < weights.length; i++) {
+    acc += weights[i];
+    if (u < acc) return i;
+  }
+  return weights.length - 1;
+}
+
+const WHITE_GEAR = "#f0efe9";
+const BLACK_GEAR = "#1a1c21";
+const TAPE_WHITE = "#ece9df";
+const TAPE_BLACK = "#1c1e24";
+
+function hexLum(hex) {
+  const n = parseInt(String(hex || "#808080").replace("#", ""), 16);
+  if (!Number.isFinite(n)) return 0.5;
+  return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) / 255;
+}
+
+function pickTeamAccent(uni) {
+  // Prefer a bright/distinct team accent color over plain white or near-black.
+  for (const c of [uni.trim, uni.stripe, uni.socks, uni.jersey]) {
+    if (!c) continue;
+    const l = hexLum(c);
+    if (l > 0.14 && l < 0.86) return c;
+  }
+  return uni.trim || uni.socks || WHITE_GEAR;
+}
+
+// Per-team NFL sock style (Rule 5-4-3-Item 6): ~62% classic two-tone
+// (crisp white lower calf + team color upper calf) vs ~38% solid full tights.
+export function teamTwoToneSocks(uni) {
+  if (!uni || !uni.socks || uni.socks === uni.pants) return false;
+  // White socks have no contrast with a white lower half.
+  if (hexLum(uni.socks) > 0.82) return false;
+  const key = uni.team || `${uni.socks}|${uni.pants || ""}|${uni.trim || ""}`;
+  return traitUnit(key, 223) < 0.66;
+}
+
+const TRENCH_GROUPS = new Set(["OT", "OG", "C", "NT", "DT3", "FB_JUMBO", "FB"]);
+const SKILL_GLOVE_GROUPS = new Set(["WR", "WR_X", "WR_SLOT", "CB", "NB", "FS", "SS", "RB", "TE", "TE_MOVE", "LB", "LB_WILL", "EDGE"]);
+
+// Per-player dress seeded from team + player slot id (+ game cold flag and
+// team uniform palette): sleeves, gloves, wrist tape, two-tone socks, ankle
+// spatting, cleat colour, and position-weighted skin tone.
+export function dressOf(p, uni = {}, opts = {}) {
+  const teamRef = opts.team ?? uni;
+  const seedKey = playerSeed(p, teamRef);
+  const group = subPositionOf(p, teamRef);
+  const cold = !!opts.cold;
+  const skinIdx = pickSkin(seedKey, group);
+  const skin = uni.skin || SKIN[skinIdx];
+
+  // Coaches, chain crew, and ghosts supply explicit shoe/skin overrides and
+  // keep their non-player dress untouched.
+  if (uni.skin || uni.shoe) {
+    const glove = uni.glove || skin;
+    return {
+      group,
+      skinIdx,
+      skin,
+      sleeveStyle: "none",
+      sleeveL: "none",
+      sleeveR: "none",
+      sleeveColor: WHITE_GEAR,
+      gloveL: glove,
+      gloveR: glove,
+      tapeL: uni.skin ? uni.skin : TAPE_WHITE,
+      tapeR: uni.skin ? uni.skin : TAPE_WHITE,
+      twoToneSock: false,
+      sockSplit: 0.52,
+      spat: false,
+      spatColor: WHITE_GEAR,
+      cleat: uni.shoe || "#16181c",
+    };
+  }
+
+  const accent = pickTeamAccent(uni);
+  const teamDark = uni.socks && hexLum(uni.socks) < 0.78 ? uni.socks : BLACK_GEAR;
+
+  // Sleeves (climate-weighted, monotonically warmer in cold/night games, still
+  // mixed inside every unit).
+  const sRoll = traitUnit(seedKey, 227);
+  const sSide = traitUnit(seedKey, 229) < 0.5 ? "left" : "right";
+  let sleeveStyle = "none";
+  if (group === "QB") {
+    // QBs never sleeve only the throwing (right) arm; 3/4 sleeves are QB-only.
+    if (cold) sleeveStyle = sRoll < 0.44 ? "both_full" : sRoll < 0.72 ? "qb_3quarter" : sRoll < 0.88 ? "left_full" : "none";
+    else sleeveStyle = sRoll < 0.14 ? "both_full" : sRoll < 0.48 ? "qb_3quarter" : sRoll < 0.72 ? "left_full" : "none";
+  } else if (TRENCH_GROUPS.has(group)) {
+    // OL/DL/FB skew toward bare arms & elbow sleeves/pads even in cold weather.
+    if (cold) sleeveStyle = sRoll < 0.34 ? "both_full" : sRoll < 0.44 ? `${sSide}_full` : sRoll < 0.56 ? "both_elbow" : sRoll < 0.66 ? `${sSide}_elbow` : "none";
+    else sleeveStyle = sRoll < 0.14 ? "both_full" : sRoll < 0.24 ? `${sSide}_full` : sRoll < 0.34 ? "both_elbow" : sRoll < 0.46 ? `${sSide}_elbow` : "none";
+  } else {
+    // Skill, LB, EDGE, DB: high variety including single-arm asymmetry.
+    if (cold) sleeveStyle = sRoll < 0.46 ? "both_full" : sRoll < 0.62 ? `${sSide}_full` : sRoll < 0.70 ? `${sSide}_elbow` : sRoll < 0.76 ? "bicep_band" : "none";
+    else sleeveStyle = sRoll < 0.18 ? "both_full" : sRoll < 0.38 ? `${sSide}_full` : sRoll < 0.46 ? `${sSide}_elbow` : sRoll < 0.54 ? "bicep_band" : "none";
+  }
+  const armPart = (side) => {
+    if (sleeveStyle === "both_full") return "full";
+    if (sleeveStyle === "left_full") return side === 0 ? "full" : "none";
+    if (sleeveStyle === "right_full") return side === 1 ? "full" : "none";
+    if (sleeveStyle === "both_elbow") return "elbow";
+    if (sleeveStyle === "left_elbow") return side === 0 ? "elbow" : "none";
+    if (sleeveStyle === "right_elbow") return side === 1 ? "elbow" : "none";
+    if (sleeveStyle === "qb_3quarter") return "three_quarter";
+    if (sleeveStyle === "bicep_band") return "bicep";
+    return "none";
+  };
+  const sleeveL = armPart(0);
+  const sleeveR = armPart(1);
+  const scRoll = traitUnit(seedKey, 233);
+  const sleeveColor = scRoll < 0.46 ? WHITE_GEAR : scRoll < 0.76 ? BLACK_GEAR : teamDark;
+
+  // Gloves (~96% skill/LB/DB/EDGE, ~88% OL/DL/FB, ~58% C bare snapping hand,
+  // bare throwing hand on QB).
+  const gRoll = traitUnit(seedKey, 239);
+  const gcRoll = traitUnit(seedKey, 241);
+  const gloveColor = uni.glove || (gcRoll < 0.46 ? WHITE_GEAR : gcRoll < 0.80 ? BLACK_GEAR : accent);
+  let gloveL = null;
+  let gloveR = null;
+  if (group === "QB") {
+    gloveL = cold && gRoll < 0.22 ? gloveColor : null;
+    gloveR = null;
+  } else if (group === "C") {
+    gloveL = gRoll < 0.92 ? gloveColor : null;
+    gloveR = gRoll < 0.42 ? gloveColor : null;
+  } else if (TRENCH_GROUPS.has(group)) {
+    if (gRoll < 0.88) gloveL = gloveR = gloveColor;
+  } else if (SKILL_GLOVE_GROUPS.has(group)) {
+    if (gRoll < 0.96) gloveL = gloveR = gloveColor;
+  } else if (gRoll < 0.90) {
+    gloveL = gloveR = gloveColor;
+  }
+
+  // Wrist tape: white tape, black tape, sleeve continuation, or untaped bare wrist.
+  const tRoll = traitUnit(seedKey, 251);
+  const wristFor = (arm) => {
+    if (arm === "full") return tRoll < 0.48 ? sleeveColor : tRoll < 0.84 ? TAPE_WHITE : TAPE_BLACK;
+    if (group === "QB" || TRENCH_GROUPS.has(group)) return tRoll < 0.78 ? TAPE_WHITE : tRoll < 0.92 ? TAPE_BLACK : null;
+    return tRoll < 0.60 ? TAPE_WHITE : tRoll < 0.76 ? TAPE_BLACK : null;
+  };
+  const tapeL = wristFor(sleeveL);
+  const tapeR = wristFor(sleeveR);
+
+  // Two-tone socks vs solid tights (team-wide) + per-player calf split height.
+  const twoToneSock = teamTwoToneSocks(uni);
+  const sockSplit = round3(0.46 + traitUnit(seedKey, 257) * 0.12);
+
+  // Ankle spatting (~34% on linemen & FB, ~14% on TE/EDGE/LB/RB).
+  const spRoll = traitUnit(seedKey, 263);
+  const spat = TRENCH_GROUPS.has(group) ? spRoll < 0.34 : (group === "TE" || group === "TE_MOVE" || group === "EDGE" || group === "LB" || group === "LB_WILL" || group === "RB") ? spRoll < 0.14 : false;
+  const spatColor = traitUnit(seedKey, 269) < 0.76 ? WHITE_GEAR : BLACK_GEAR;
+
+  // Cleats (~48% white, ~32% black, ~20% vivid team accent, mixed inside every unit).
+  const clRoll = traitUnit(seedKey, 271);
+  const cleat = clRoll < 0.48 ? WHITE_GEAR : clRoll < 0.80 ? "#16181c" : accent;
+
+  return {
+    group,
+    skinIdx,
+    skin,
+    sleeveStyle,
+    sleeveL,
+    sleeveR,
+    sleeveColor,
+    gloveL,
+    gloveR,
+    tapeL,
+    tapeR,
+    twoToneSock,
+    sockSplit,
+    spat,
+    spatColor,
+    cleat,
+  };
+}
+
 export function buildOf(p, teamOrUni) {
   const seedKey = playerSeed(p, teamOrUni);
   const group = subPositionOf(p, teamOrUni);
@@ -151,7 +354,7 @@ export function buildOf(p, teamOrUni) {
       belly: base.belly,
       thigh: base.thigh,
       pad: base.pad,
-      skin: h % 6,
+      skin: pickSkin(seedKey, group),
       seed: h,
       group,
       outlier: "",
@@ -202,7 +405,7 @@ export function buildOf(p, teamOrUni) {
     belly,
     thigh,
     pad,
-    skin: h % 6,
+    skin: pickSkin(seedKey, group),
     seed: h,
     group,
     outlier,
