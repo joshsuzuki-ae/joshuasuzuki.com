@@ -1045,9 +1045,9 @@ test("the play sheet opens on the right section with ready-made calls for every 
   assert.ok(titles("normal").includes("Flea Flicker"));
 });
 
-test("before the snap HC1 runs QB1's call flow with no play clock: radio, huddle, break, the line", async () => {
+test("before the snap HC1 runs a snappy sideline call flow with no play clock: radio, break, line (and fast muted flash)", async () => {
   const m = await modules();
-  const { createPreSnap, AT_LINE_TIME } = await load("hc/js/presnap.js");
+  const { createPreSnap, AT_LINE_TIME, SILENT_LINE_TIME } = await load("hc/js/presnap.js");
   const { createGameEvents, EV } = await load("qb/js/app/game-events.js");
   const call = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunTrips", dir: 1, play: "stick" });
   const run = (opts = {}, drive = (pre) => {
@@ -1064,40 +1064,45 @@ test("before the snap HC1 runs QB1's call flow with no play clock: radio, huddle
     const seconds = drive(pre);
     return { pre, seconds, names: heard.map(([name]) => name).filter((n) => n !== EV.PHASE), stages: heard.filter(([n]) => n === EV.PHASE).map(([, d]) => d.to), heard, shown };
   };
-  // The huddle: the call, the quarterback's relay with the count and the break, the walk up, then the Mike and the slide.
+  // Sideline huddle flow (voiced): headset call, crisp break, straight to the line (no duplicate word-for-word relay).
   const huddle = run();
-  assert.deepEqual(huddle.names, [EV.DOWN_START, EV.CALL_START, EV.CALL_END, EV.RELAY_START, EV.HUDDLE_BREAK, EV.RELAY_END, EV.AT_LINE]);
-  assert.deepEqual(huddle.stages, ["call", "relay", "break", "line"]);
+  assert.deepEqual(huddle.names, [EV.DOWN_START, EV.CALL_START, EV.CALL_END, EV.HUDDLE_BREAK, EV.AT_LINE]);
+  assert.deepEqual(huddle.stages, ["call", "break", "line"]);
   assert.ok(!huddle.names.includes(EV.RADIO_CUT), "no play clock: the radio is never cut off");
   const said = m.call.callTokens(call).map((t) => t.text);
   assert.deepEqual(huddle.shown[0], ["call", said]);
-  assert.deepEqual(huddle.shown[1][1].slice(-2), ["On one", "Ready, break!"]);
-  assert.ok(!huddle.shown[1][1].includes(said[0]) && huddle.shown[1][1].includes(said[said.length - 1]), "he gives the huddle the play, not the personnel");
-  assert.deepEqual(huddle.shown[2], ["hide"]);
+  assert.deepEqual(huddle.shown[1], ["hide"]);
   const line = huddle.heard.find(([n]) => n === EV.AT_LINE)[1];
   assert.equal(line.mikeNum, 54);
   assert.equal(line.slide, -1);
   assert.equal(line.playClock, null);
   assert.equal(huddle.heard[0][1].down, 3);
-  assert.ok(huddle.pre.ready && huddle.seconds > 6 && huddle.seconds < 16, `the huddle takes ${huddle.seconds.toFixed(1)} s`);
+  assert.ok(huddle.pre.ready && huddle.seconds > 2 && huddle.seconds < 6, `voiced sideline flow takes ${huddle.seconds.toFixed(1)} s`);
+  // Muted / silent flow: quick visual radio flash (< 1.4 s total, down from 11+ s of dead silence).
+  const muted = run({ silent: true });
+  assert.deepEqual(muted.names, [EV.DOWN_START, EV.CALL_START, EV.CALL_END, EV.HUDDLE_BREAK, EV.AT_LINE]);
+  assert.ok(muted.pre.ready && muted.seconds >= 0.7 && muted.seconds <= 1.35, `silent flow takes ${muted.seconds.toFixed(2)} s`);
+  assert.ok(Math.abs(muted.seconds - run({ silent: true, lineTime: 0 }).seconds - SILENT_LINE_TIME) < 0.05);
   // The hurry-up: no huddle, the call goes in at the line.
   const hurry = run({ noHuddle: true });
   assert.deepEqual(hurry.names, [EV.DOWN_START, EV.CALL_START, EV.CALL_END, EV.AT_LINE]);
-  assert.ok(hurry.seconds < huddle.seconds - 2.5, `no huddle ${hurry.seconds.toFixed(1)} s, huddle ${huddle.seconds.toFixed(1)} s`);
+  assert.ok(hurry.seconds < huddle.seconds, `no huddle ${hurry.seconds.toFixed(2)} s, huddle ${huddle.seconds.toFixed(2)} s`);
+  // Opt-in full relay mode still preserves QB1's full call -> relay -> break -> line sequence.
+  const fullRelay = run({ relay: true });
+  assert.deepEqual(fullRelay.names, [EV.DOWN_START, EV.CALL_START, EV.CALL_END, EV.RELAY_START, EV.HUDDLE_BREAK, EV.RELAY_END, EV.AT_LINE]);
+  assert.deepEqual(fullRelay.shown[1][1].slice(-2), ["On one", "Ready, break!"]);
   // With nothing to hear at the line he doesn't wait there.
   assert.ok(Math.abs(huddle.seconds - run({ lineTime: 0 }).seconds - AT_LINE_TIME) < 0.05);
-  // Skip ahead, from the call or from the huddle: straight to the line, ready to go.
-  for (const after of [0.5, 7]) {
-    const skipped = run({}, (pre) => {
-      for (let t = 0; t < after; t += 1 / 60) pre.step(1 / 60);
-      pre.skip();
-      return after;
-    });
-    assert.ok(skipped.pre.ready && skipped.pre.step(1 / 60));
-    assert.equal(skipped.names[skipped.names.length - 1], EV.AT_LINE);
-    assert.equal(skipped.names.filter((n) => n === EV.AT_LINE).length, 1);
-    assert.ok(skipped.names.includes(after < 1 ? EV.CALL_SKIP : EV.RELAY_END));
-  }
+  // Skip ahead during the call: straight to the line, ready to go.
+  const skipped = run({}, (pre) => {
+    for (let t = 0; t < 0.5; t += 1 / 60) pre.step(1 / 60);
+    pre.skip();
+    return 0.5;
+  });
+  assert.ok(skipped.pre.ready && skipped.pre.step(1 / 60));
+  assert.equal(skipped.names[skipped.names.length - 1], EV.AT_LINE);
+  assert.equal(skipped.names.filter((n) => n === EV.AT_LINE).length, 1);
+  assert.ok(skipped.names.includes(EV.CALL_SKIP));
 });
 
 test("feedback says what the defense was in and why the call worked or didn't", async () => {
@@ -1771,5 +1776,50 @@ test("playtest batch 3: motion follower & post-shift set, pre-snap defender spac
   assert.ok(!fbGood.reasons.some((r) => /called a coverage to take it away/.test(r.text)), "A/B grade must not contradict with 'called a coverage to take it away'");
   assert.ok(fbBad.reasons.some((r) => /takes Drift away/.test(r.text)), "D grade reports coverage took call away");
   assert.ok(fbBad.reasons.some((r) => /called a coverage to take it away/.test(r.text)), "D grade repeat bullet matches");
+});
+
+test("playtest batch 4: async grader done/pendingExplain and snappy pre-snap on long custom calls", async () => {
+  const m = await modules();
+  const { createPreSnap } = await load("hc/js/presnap.js");
+  const { createGameEvents } = await load("qb/js/app/game-events.js");
+  const { FORMATIONS } = await load("qb/js/sim/offense.js");
+  const team = m.roster.createTeam();
+
+  // Slow #1: Even an 8-token custom call stays <= 1.35 s muted (down from 11+ s) and skips duplicate relay.
+  const longTokens = [
+    { kind: "personnel", text: "11" },
+    { kind: "formation", text: "Gun Doubles Right" },
+    { kind: "motion", text: "H Orbit" },
+    { kind: "protection", text: "Slide Weak" },
+    { kind: "concept", text: "Boot Strong" },
+    { kind: "tag", text: "Z Post 16y" },
+    { kind: "tag", text: "Y Over 12y" },
+    { kind: "tag", text: "H Flat" },
+  ];
+  const ui = { call: () => {}, relay: () => {}, said: () => {}, hide: () => {} };
+  const preMuted = createPreSnap(createGameEvents(), { tokens: longTokens, sit: { down: 2, togo: 8, los: 35 }, silent: true, ui });
+  let tMuted = 0;
+  while (!preMuted.step(1 / 60) && tMuted < 30) tMuted += 1 / 60;
+  assert.ok(preMuted.ready && tMuted <= 1.35, `8-token silent pre-snap took ${tMuted.toFixed(2)} s`);
+
+  // Slow #2: createGrader tracks done()/progress() and pendingExplain renders immediately before all 12 replays finish.
+  const call = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "none", protection: "weak", play: "drift", tempo: "normal" });
+  const spec = { call, defense: neutral({ coverage: "cover3", personnel: "base" }), sit: SIT, seed: 9, team, lineup: m.roster.lineupFor(team, FORMATIONS.iPro) };
+  const grader = m.snap.createGrader(spec, 12);
+  assert.equal(grader.done(), false);
+  assert.deepEqual(grader.progress(), { done: 0, total: 12 });
+  assert.equal(grader.step(), false);
+  assert.equal(grader.done(), false);
+  assert.deepEqual(grader.progress(), { done: 1, total: 12 });
+  const play = m.snap.createPlay(spec);
+  const res = m.snap.runToEnd(play);
+  const entry = { gained: m.snap.gainOf(res), td: !!res.td, firstDown: m.snap.gainOf(res) >= 10 };
+  const pending = m.feedback.pendingExplain(play, entry, 12);
+  assert.equal(pending.pending, true);
+  assert.equal(pending.letter, "…");
+  assert.ok(pending.headline.text.length > 0 && pending.defense.coverage.length > 0);
+  const grade = grader.result();
+  assert.equal(grader.done(), true);
+  assert.equal(grade.n, 12);
 });
 
