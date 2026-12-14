@@ -1594,3 +1594,44 @@ test("playtest broken #8/#9/#10: effective plan, screen transitions, call bar ho
   assert.equal(seededJet.motion, "jet");
   assert.equal(seededJet.motionRole, sheetWho.role);
 });
+
+test("playtest batch 2: clock stoppages, FG range cap, and Q2 two-minute section while leading", async () => {
+  const m = await modules();
+  const D = m.drive;
+
+  // Broken #6: runoff signals twoMinute (Q2/Q4 crossing 2:00) and quarter (Q1/Q3 ending) cleanly with clock stopped.
+  const d2m = D.newDrive({ name: "Two-minute crossing", goal: "", quarter: 4, clock: 130, los: 40, timeouts: 2, us: 7, them: 10 });
+  d2m.running = true;
+  assert.equal(D.runoff(d2m, "normal"), "twoMinute");
+  assert.equal(d2m.clock, 120);
+  assert.equal(d2m.running, false);
+
+  const dq1 = D.newDrive({ name: "Quarter rollover", goal: "", quarter: 1, clock: 12, los: 35, timeouts: 3, us: 0, them: 0 });
+  dq1.running = true;
+  assert.equal(D.runoff(dq1, "normal"), "quarter");
+  assert.equal(dq1.quarter, 2);
+  assert.equal(dq1.clock, D.QUARTER);
+  assert.equal(dq1.running, false);
+
+  // Broken #7: Field goal range is capped at FG_MAX_DIST (68 yd); kicks from OWN 1..OWN 48 are out of range.
+  assert.equal(D.FG_MAX_DIST, 68);
+  for (const los of [1, 24, 35, 45, 48]) {
+    const fg = D.fieldGoal({ los });
+    assert.equal(fg.inRange, false, `OWN ${los} (${fg.dist} yd) must be out of FG range`);
+    assert.ok(fg.dist > D.FG_MAX_DIST, `OWN ${los} dist (${fg.dist}) exceeds FG_MAX_DIST`);
+  }
+  for (const los of [49, 55, 65, 80]) {
+    const fg = D.fieldGoal({ los });
+    assert.equal(fg.inRange, true, `los ${los} (${fg.dist} yd) must be in FG range`);
+  }
+
+  // Broken #11: Q2 Two-Minute Drill always uses the twoMinute section (hurry-up) even when leading.
+  for (const [us, them] of [[0, 0], [7, 0], [14, 3], [0, 7]]) {
+    const sec = m.sheet.sectionFor({ down: 1, togo: 10, los: 25, quarter: 2, clock: 115, us, them }, 0);
+    assert.equal(sec, "twoMinute", `Q2 1:55 with score ${us}-${them} must be twoMinute`);
+  }
+  // Q4 when leading inside 2:00 stays fourMinute (run the clock out), trailing/tied uses twoMinute.
+  assert.equal(m.sheet.sectionFor({ down: 1, togo: 10, los: 25, quarter: 4, clock: 115, us: 14, them: 7 }, 0), "fourMinute");
+  assert.equal(m.sheet.sectionFor({ down: 1, togo: 10, los: 25, quarter: 4, clock: 115, us: 7, them: 14 }, 0), "twoMinute");
+});
+

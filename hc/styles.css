@@ -378,8 +378,19 @@ body {
   transition: background 0.1s linear;
 }
 
-.hc-q:hover {
+.hc-q:hover:not(:disabled) {
   background: #fff;
+}
+
+.hc-q:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: var(--paper-2);
+}
+
+.hc-q:disabled small.why {
+  color: var(--red, #9e2a2b);
+  opacity: 0.9;
 }
 
 .hc-q.on {
@@ -599,6 +610,12 @@ body {
 
 .hc-slot.sel {
   outline: 2px solid var(--accent);
+}
+
+.hc-slot:disabled,
+.hc-keys button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .hc-slot span {
