@@ -1,24 +1,35 @@
-import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP, downLabel } from "./field.js";
+import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP, downLabel, hashX } from "./field.js";
 import { clamp } from "./geom.js";
 
-// A series: down and distance, field position, the clock and the score, for
-// one possession. The rules of the game between snaps: what a play does to
-// the down and the clock, when the clock runs, the two-minute warning,
-// timeouts, how a possession ends, and what a kick is worth.
+// A series: down and distance, field position, game clock, play clock, score,
+// and timeouts for both sides across one possession. Follows the 2026 NFL
+// Playing Rules (Rule 4 Game Timing, Rule 7-2-1 kneel, Rule 8-2-1 spike).
 //
-// A game that plays more than one snap in a row keeps one of these and feeds
-// it each snap's result (`applyPlay`). The engine's snaps don't need one, so
-// a game of single snaps is untouched.
+// A game that plays continuous snaps keeps a series (or a multi-possession
+// situation from situations.js) and feeds it each snap's result (`applyPlay`).
+// Single-snap games (the Daily Five) do not instantiate a series and are
+// untouched.
 
-export const QUARTER = 900; // seconds
+export const QUARTER = 900; // seconds per quarter (Rule 4-1-1)
 
-// What a tempo costs: where on the play clock the ball is snapped, and how
-// much game clock runs off between plays when the clock is running.
+// Play clock intervals in seconds (Rule 4-6-1, 4-6-2, 4-6-3).
+export const PLAY_CLOCK = {
+  normal: 40, // standard interval after a play ends
+  admin: 25, // timeout, two-minute warning, quarter end, change of possession, penalty
+  runoff: 30, // after a 10-second runoff (Rule 4-6-3-c, 4-7-1 Item 1)
+  minReset: 10, // floor on stoppage reset (Rule 4-6-3-d)
+};
+
+// What a tempo costs for discrete between-play runoff (HC1 and QB1 huddle
+// transitions): where on the play clock the ball is snapped, and how much
+// game clock runs off between plays when the clock is running.
 export const TEMPO_CLOCK = {
   normal: { snapAt: 12, runoff: 30 }, // huddle
   hurry: { snapAt: 26, runoff: 13 }, // no huddle
   milk: { snapAt: 2, runoff: 39 }, // let the play clock run down
 };
+
+export const SPIKE_SET_TIME = 12; // hurry-to-line seconds for discrete callers (e.g. HC1)
 
 export function clockText(sec) {
   const s = Math.max(0, Math.round(sec));
@@ -37,70 +48,127 @@ export function downText(series) {
   return `${downLabel(series.down)} & ${goal ? "Goal" : Math.max(1, Math.round(series.togo))}`;
 }
 
-// What a play gained for the down and distance: a catch, a run, a scramble
-// or a sack (which loses).
+// What a play gained for the down and distance: a catch, a run, a scramble,
+// a sack, or a kneel (which loses).
 export function gainOf(result) {
-  return result.kind === "complete" || result.kind === "run" || result.kind === "scramble" || result.kind === "sack" ? result.yards : 0;
+  if (!result) return 0;
+  return result.kind === "complete" || result.kind === "run" || result.kind === "scramble" || result.kind === "sack" || result.kind === "kneel" ? result.yards : 0;
 }
 
-// First and ten (or goal) at `los`. start: { quarter, clock (seconds left in
-// the quarter), los, ballX, timeouts, us, them }.
-export function newSeries(start) {
+function setPlayClock(series, sec) {
+  series.playClockMax = sec;
+  series.playClock = sec;
+}
+
+function clockIsRunning(series) {
+  return (series.running || series.clockStart === "ready") && !series.untimedDown;
+}
+
+// Start a series at `los` (defaults to 1st & 10 at OWN 25, Q1 15:00).
+export function newSeries(start = {}) {
+  const quarter = clamp(start.quarter ?? 1, 1, 4);
+  const clock = clamp(start.clock ?? QUARTER, 0, QUARTER);
+  const los = clamp(start.los ?? 25, 1, GOAL_OPP - 1);
+  const down = clamp(start.down ?? 1, 1, 4);
+  const maxTogo = GOAL_OPP - los;
+  const togo = clamp(start.togo ?? Math.min(10, maxTogo), 1, maxTogo);
+  const ballX = typeof start.ballX === "string" ? hashX(start.ballX) : clamp(start.ballX ?? CENTER_X, HASH_LEFT, HASH_RIGHT);
+  const running = !!start.running;
+  const clockStart = start.clockStart ?? (running ? "running" : "snap");
+  const playClockMax = start.playClock ?? (running ? PLAY_CLOCK.normal : PLAY_CLOCK.admin);
+  // The two-minute warning applies once in Q2 and once in Q4. If a situation
+  // starts at or under 2:00 (or in Q1/Q3), it has already occurred or does not apply.
+  const twoMinute = start.twoMinute !== undefined ? !!start.twoMinute : clock <= 120 || quarter === 1 || quarter === 3;
+  const us = start.us || 0;
+  const them = start.them || 0;
   return {
-    quarter: start.quarter,
-    clock: start.clock,
-    los: start.los,
-    ballX: start.ballX ?? CENTER_X,
-    down: 1,
-    togo: Math.min(10, GOAL_OPP - start.los),
-    timeouts: start.timeouts ?? 3,
-    us: start.us || 0,
-    them: start.them || 0,
-    // The clock starts stopped (a change of possession).
-    running: false,
-    // The warning has been given, or this quarter has none.
-    twoMinute: start.clock <= 120 || start.quarter === 1 || start.quarter === 3,
+    quarter,
+    clock,
+    los,
+    ballX,
+    down,
+    togo,
+    timeouts: clamp(start.timeouts ?? 3, 0, 3),
+    oppTimeouts: clamp(start.oppTimeouts ?? 3, 0, 3),
+    us,
+    them,
+    running,
+    clockStart,
+    playClock: playClockMax,
+    playClockMax,
+    twoMinute,
+    tryChoice: !!start.tryChoice,
+    pendingTry: null,
+    untimedDown: false,
+    deadBallTimeout: { off: false, def: false },
+    consecutiveDelays: 0,
     plays: [],
     over: null,
     points: 0,
-    startClock: start.clock,
-    startLos: start.los,
+    startQuarter: quarter,
+    startClock: clock,
+    startLos: los,
+    startUs: us,
+    startThem: them,
   };
 }
 
-// The situation a snap is played in.
+// The live situation snapshot handed to snap builders and defensive AI.
 export function situationOf(series) {
-  return { down: series.down, togo: series.togo, los: series.los, ballX: series.ballX, quarter: series.quarter, clock: series.clock, margin: series.us - series.them, timeouts: series.timeouts };
+  return {
+    down: series.down,
+    togo: series.togo,
+    los: series.los,
+    ballX: series.ballX,
+    quarter: series.quarter,
+    clock: series.clock,
+    margin: series.us - series.them,
+    timeouts: series.timeouts,
+    oppTimeouts: series.oppTimeouts,
+    playClock: series.playClock,
+    running: series.running,
+  };
 }
 
-// The possession is over. `points` are the offense's (a negative number is
-// the other team's: a safety, a pick-six).
-function endSeries(series, kind, points = 0, note = "") {
-  series.over = { kind, points, note };
+// End the possession. `points` are the offense's (negative for opponent scores:
+// safety, pick-six).
+function endSeries(series, kind, points = 0, note = "", extra = {}) {
+  series.over = { kind, points, note, ...extra };
   series.points = points;
   series.us += Math.max(0, points);
   if (points < 0) series.them -= points;
   series.running = false;
+  series.clockStart = "snap";
+  setPlayClock(series, PLAY_CLOCK.admin);
 }
 
-function tick(series, seconds) {
+// Advance the game clock by `seconds`. When `live` is true (during a snapped
+// play), a play that crosses 2:00 finishes at its actual clock before the
+// two-minute warning stops it (Rule 4-4-h). When `live` is false (between
+// plays), the clock stops at exactly 2:00. Q1 and Q3 roll over to Q2/Q4 at
+// 15:00 with clock stopped and a 25-second play clock (Rule 4-2-3, 4-6-2-d).
+function advanceClock(series, seconds, { live = false } = {}) {
+  if (seconds <= 0) return null;
   const before = series.clock;
-  series.clock = before - seconds;
-  // The first and third quarters roll over into the next.
-  if (series.clock <= 0 && (series.quarter === 1 || series.quarter === 3)) {
+  const after = before - seconds;
+  if (after <= 0 && (series.quarter === 1 || series.quarter === 3)) {
     series.quarter += 1;
-    series.clock += QUARTER;
+    series.clock = QUARTER;
     series.twoMinute = false;
+    series.running = false;
+    series.clockStart = "snap";
+    setPlayClock(series, PLAY_CLOCK.admin);
     return "quarter";
   }
-  series.clock = Math.max(0, series.clock);
-  // The two-minute warning stops it once in the second and fourth quarters.
-  if (!series.twoMinute && before > 120 && series.clock <= 120) {
-    series.clock = 120;
+  if (!series.twoMinute && (series.quarter === 2 || series.quarter === 4) && before > 120 && after <= 120) {
+    series.clock = live ? Math.max(0, after) : 120;
     series.twoMinute = true;
     series.running = false;
+    series.clockStart = "snap";
+    setPlayClock(series, PLAY_CLOCK.admin);
     return "twoMinute";
   }
+  series.clock = Math.max(0, after);
   return null;
 }
 
@@ -108,66 +176,184 @@ function expired(series) {
   endSeries(series, "clock", 0, series.quarter === 2 ? "The half ran out." : "Time ran out.");
 }
 
-// Before the snap: the clock runs while the offense gets to the line, if it
-// is running. `tempo` is a TEMPO_CLOCK key or a number of seconds. Returns
-// what happened to the clock: "twoMinute", "quarter", "expired" or null.
+// Real-time pre-snap clock tick (dt in seconds, for live play clocks at the
+// line in QB1 and First Person). Advances playClock and (when running or
+// starting on ready-for-play) the game clock, firing whichever event occurs
+// first: two-minute warning, quarter rollover, half/game expiry, or play-clock
+// delay of game ("delay").
+export function tickClock(series, dt) {
+  if (series.over || series.pendingTry || dt <= 0) return null;
+  const gameRuns = clockIsRunning(series);
+  if (gameRuns) series.running = true;
+
+  let gameEventIn = Infinity;
+  if (gameRuns) {
+    if (!series.twoMinute && (series.quarter === 2 || series.quarter === 4) && series.clock > 120) {
+      gameEventIn = series.clock - 120;
+    } else {
+      gameEventIn = series.clock;
+    }
+  }
+  const delayIn = series.playClock > 0 ? series.playClock : 0;
+
+  if (gameEventIn <= dt && gameEventIn <= delayIn) {
+    series.playClock = Math.max(0, series.playClock - gameEventIn);
+    const ev = advanceClock(series, gameEventIn, { live: false });
+    if (ev === "twoMinute" || ev === "quarter") return ev;
+    if (series.clock <= 0 && (series.quarter === 2 || series.quarter === 4)) {
+      expired(series);
+      return "expired";
+    }
+    return null;
+  }
+
+  if (delayIn <= dt) {
+    if (gameRuns && delayIn > 0) series.clock = Math.max(0, series.clock - delayIn);
+    series.playClock = 0;
+    return "delay";
+  }
+
+  series.playClock = Math.max(0, series.playClock - dt);
+  if (gameRuns) series.clock = Math.max(0, series.clock - dt);
+  return null;
+}
+
+// Discrete between-play clock advance (`tempo` is a TEMPO_CLOCK key or a number
+// of seconds). Only ticks the game clock when running or restarting on ready.
+// Returns "twoMinute", "quarter", "expired", or null.
 export function runoff(series, tempo = "normal") {
-  if (!series.running) return null;
-  const seconds = typeof tempo === "number" ? tempo : (TEMPO_CLOCK[tempo] || TEMPO_CLOCK.normal).runoff;
-  const ev = tick(series, seconds);
-  if (series.clock <= 0) {
+  if (series.over || series.pendingTry || !clockIsRunning(series)) return null;
+  series.running = true;
+  const named = typeof tempo === "string" ? TEMPO_CLOCK[tempo] || TEMPO_CLOCK.normal : null;
+  const seconds = typeof tempo === "number" ? tempo : named.runoff;
+  if (seconds <= 0) return null;
+  const ev = advanceClock(series, seconds, { live: false });
+  if (ev === "twoMinute" || ev === "quarter") return ev;
+  if (series.clock <= 0 && (series.quarter === 2 || series.quarter === 4)) {
     expired(series);
     return "expired";
   }
-  return ev;
+  if (named) series.playClock = Math.min(series.playClock, named.snapAt);
+  else series.playClock = Math.max(0, series.playClock - seconds);
+  return null;
 }
 
-// A timeout stops a running clock. False when there is none left or the
-// clock is already stopped.
-export function callTimeout(series) {
-  if (series.timeouts <= 0 || !series.running) return false;
-  series.timeouts -= 1;
+// Charged team timeout (Rule 4-5-1). `side`: "off" (default) or "def".
+// Allowed on a running or stopped clock (e.g. to save the play clock or change
+// call), except at most one per team per dead-ball period (Rule 4-5-1 Item 3).
+export function callTimeout(series, side = "off") {
+  const who = side === "def" ? "def" : "off";
+  if (series.over || series.pendingTry || series.deadBallTimeout[who]) return false;
+  if (who === "off") {
+    if (series.timeouts <= 0) return false;
+    series.timeouts -= 1;
+  } else {
+    if (series.oppTimeouts <= 0) return false;
+    series.oppTimeouts -= 1;
+  }
+  series.deadBallTimeout[who] = true;
   series.running = false;
+  series.clockStart = "snap";
+  setPlayClock(series, PLAY_CLOCK.admin);
   return true;
 }
 
-// Does going out of bounds stop the clock now? Only in the last two minutes
-// of the first half and the last five minutes of the game.
+// Out-of-bounds clock rule (Rule 4-3-2-a): stops the clock until the next snap
+// only in the last two minutes of the first half and the last five minutes of
+// the second half. Outside those windows, the clock restarts on ready-for-play.
 export function outOfBoundsStops(series) {
   return (series.quarter === 2 && series.clock <= 120) || (series.quarter === 4 && series.clock <= 300);
 }
 
+// Does an untimed Try at Q4 0:00 affect the outcome (Rule 4-8-2-c)?
+function tryMattersAtZero(series) {
+  if (series.quarter !== 4 || series.clock > 0) return true;
+  const deficit = series.them - series.us;
+  // Ahead already or down by 3+: +1 or +2 cannot change win/tie/loss.
+  return deficit >= 0 && deficit <= 2;
+}
+
 // Apply a finished snap's result ({ kind, yards, td, turnover, pick6, oob,
-// t: seconds the play took }). `info` is kept on the entry; info.endX spots
-// the ball between the hashes. Returns the entry added to series.plays.
+// t: seconds the play took, spotY?, touchback? }). `info` is kept on the entry;
+// info.endX spots the ball between the hashes; info.playTime overrides elapsed
+// play seconds. Returns the entry added to series.plays.
 export function applyPlay(series, result, info = {}) {
-  const before = { down: series.down, togo: series.togo, los: series.los, clock: series.clock };
-  const ev = tick(series, Math.round((result.t || 4) + 2));
+  if (series.over || series.pendingTry) return null;
+  const before = { down: series.down, togo: series.togo, los: series.los, clock: series.clock, quarter: series.quarter };
+  const playTime = info.playTime !== undefined ? info.playTime : Math.max(2, Math.round((result.t || 4) + 2));
+  let ev = null;
+  if (series.untimedDown) {
+    series.untimedDown = false;
+  } else {
+    ev = advanceClock(series, playTime, { live: true });
+  }
+  series.deadBallTimeout = { off: false, def: false };
+  series.consecutiveDelays = 0;
+
   const gained = Math.round(gainOf(result));
   const entry = { ...info, before, result, gained, firstDown: false, td: false, turnover: false, clockEvent: ev };
   series.plays.push(entry);
-  // The clock keeps running after a catch, a run, a scramble or a sack. An
-  // incompletion stops it. Going out of bounds stops it only late: in the
-  // last two minutes of the first half and the last five of the game.
-  // Before that it restarts when the ball is spotted.
-  const moving = result.kind === "complete" || result.kind === "run" || result.kind === "scramble" || result.kind === "sack";
-  series.running = ev !== "twoMinute" && moving && !(result.oob && outOfBoundsStops(series));
+
+  // Clock status after the down (Rule 4-3-2, 4-4).
+  const moving = result.kind === "complete" || result.kind === "run" || result.kind === "scramble" || result.kind === "sack" || result.kind === "kneel";
+  const oobStop = !!(result.oob && outOfBoundsStops(series));
+  const oobReady = !!(result.oob && !oobStop);
+  if (ev === "twoMinute" || ev === "quarter") {
+    series.running = false;
+    series.clockStart = "snap";
+    setPlayClock(series, PLAY_CLOCK.admin);
+  } else if (moving && !oobStop) {
+    series.running = true;
+    series.clockStart = oobReady ? "ready" : "running";
+    setPlayClock(series, PLAY_CLOCK.normal);
+  } else {
+    series.running = false;
+    series.clockStart = "snap";
+    setPlayClock(series, PLAY_CLOCK.normal);
+  }
+
   if (result.kind === "int" || result.turnover) {
     entry.turnover = true;
-    endSeries(series, result.kind === "int" ? "int" : "fumble", result.pick6 ? -7 : 0, result.kind === "int" ? "Intercepted." : "Fumble lost.");
+    let oppSpot;
+    if (result.pick6) oppSpot = 30;
+    else if (result.kind === "int") {
+      if (result.touchback) oppSpot = 20;
+      else if (result.spotY !== undefined) oppSpot = clamp(GOAL_OPP - Math.round(result.spotY), 1, GOAL_OPP - 1);
+      else oppSpot = clamp(GOAL_OPP - clamp(series.los + 12, 1, 80), 20, GOAL_OPP - 1);
+    } else {
+      oppSpot = clamp(GOAL_OPP - clamp(series.los + gained, 1, GOAL_OPP - 1), 1, GOAL_OPP - 1);
+    }
+    endSeries(series, result.kind === "int" ? "int" : "fumble", result.pick6 ? -7 : 0, result.kind === "int" ? "Intercepted." : "Fumble lost.", { oppSpot });
     return entry;
   }
+
   series.los += gained;
   if (result.td || series.los >= GOAL_OPP) {
     entry.td = true;
     series.los = GOAL_OPP;
-    endSeries(series, "td", 7, "Touchdown, and the extra point is good.");
+    if (series.tryChoice) {
+      series.points = 6;
+      series.us += 6;
+      series.running = false;
+      series.clockStart = "snap";
+      setPlayClock(series, PLAY_CLOCK.admin);
+      if (!tryMattersAtZero(series)) {
+        series.over = { kind: "td", points: 6, tryKind: "none", tryGood: null, oppSpot: 30, note: "Touchdown as time expires!" };
+      } else {
+        series.pendingTry = { atClock: series.clock, untimed: series.clock === 0 };
+      }
+    } else {
+      endSeries(series, "td", 7, "Touchdown, and the extra point is good.", { oppSpot: 30 });
+    }
     return entry;
   }
+
   if (series.los <= 0) {
-    endSeries(series, "safety", -2, "Safety.");
+    series.los = 0;
+    endSeries(series, "safety", -2, "Safety.", { oppSpot: 35 });
     return entry;
   }
+
   if (gained >= series.togo) {
     entry.firstDown = true;
     series.down = 1;
@@ -176,13 +362,179 @@ export function applyPlay(series, result, info = {}) {
     series.togo -= gained;
     series.down += 1;
     if (series.down > 4) {
-      endSeries(series, "downs", 0, "Turned it over on downs.");
+      // If time expired in Q2/Q4 during the 4th-down play, the half/game ends
+      // on the clock rather than giving the opponent an untimed possession.
+      if (series.clock <= 0 && (series.quarter === 2 || series.quarter === 4)) {
+        expired(series);
+      } else {
+        endSeries(series, "downs", 0, "Turned it over on downs.", { oppSpot: clamp(GOAL_OPP - series.los, 1, GOAL_OPP - 1) });
+      }
       return entry;
     }
   }
+
   if (info.endX !== undefined) series.ballX = clamp(info.endX, HASH_LEFT, HASH_RIGHT);
-  if (series.clock <= 0) expired(series);
+  if (series.clock <= 0 && (series.quarter === 2 || series.quarter === 4)) expired(series);
   return entry;
+}
+
+// Resolve an untimed Try after a touchdown when `tryChoice` is enabled
+// (Rule 4-3-2-h, 4-8-2-c, 11-3). `kind`: "pat" or "two". For "two", a live
+// 2-yard snap result may be passed as `snapResult`; otherwise `rng` resolves it.
+export function applyTry(series, kind, rng = null, snapResult = null) {
+  if (!series.pendingTry) return null;
+  const isTwo = kind === "two";
+  let good;
+  if (isTwo) {
+    if (snapResult) good = !!(snapResult.td || (gainOf(snapResult) >= 2 && snapResult.kind !== "int" && !snapResult.turnover));
+    else good = rng ? rng.chance(0.48) : false;
+  } else {
+    good = rng ? rng.chance(0.94) : true;
+  }
+  const pts = good ? (isTwo ? 2 : 1) : 0;
+  series.pendingTry = null;
+  series.points += pts;
+  series.us += pts;
+  const note = isTwo
+    ? good
+      ? "Touchdown, and the two-point conversion is good!"
+      : "Touchdown, but the two-point try fails."
+    : good
+      ? "Touchdown, and the extra point is good."
+      : "Touchdown, but the extra point is no good.";
+  series.over = { kind: "td", points: series.points, tryKind: isTwo ? "two" : "pat", tryGood: good, oppSpot: 30, note };
+  return { kind: isTwo ? "two" : "pat", good, points: pts, note };
+}
+
+// Legal spike (Rule 8-2-1 Item 3): stops a running clock at the cost of a down.
+export function canSpike(series) {
+  return !series.over && !series.pendingTry && series.clock > 0 && clockIsRunning(series);
+}
+
+export function spike(series, opts = {}) {
+  if (!canSpike(series)) return null;
+  if (opts.getSet > 0) {
+    const pre = runoff(series, opts.getSet);
+    if (pre === "expired") return { kind: "expired", beforeSnap: true, clockEvent: "expired" };
+    if (pre === "twoMinute" || pre === "quarter") return { kind: pre, beforeSnap: true, clockEvent: pre };
+  }
+  return applyPlay(series, { kind: "incomplete", yards: 0, spike: true, t: 0 }, { ...(opts.info || {}), spike: true, playTime: opts.playTime ?? 2 });
+}
+
+// Quarterback kneel (Rule 7-2-1): -1 yard, keeps the clock running, costs a down.
+export function canKneel(series) {
+  return !series.over && !series.pendingTry && series.clock > 0;
+}
+
+export function kneel(series, opts = {}) {
+  if (!canKneel(series)) return null;
+  return applyPlay(series, { kind: "kneel", yards: -1, t: 0 }, { ...(opts.info || {}), kneel: true, playTime: opts.playTime ?? 2 });
+}
+
+// True iff victory-formation kneels alone can exhaust the current half/game
+// without turning the ball over on downs, accounting for down, opponent
+// timeouts, play clock, and an unused two-minute warning.
+export function canKneelOut(series) {
+  if (!canKneel(series) || (series.quarter !== 2 && series.quarter !== 4)) return false;
+  if (series.los <= 4) return false; // too close to own end zone to kneel safely
+  let clock = series.clock;
+  let running = clockIsRunning(series);
+  let playClock = series.playClock;
+  let oppTimeouts = series.oppTimeouts;
+  let twoMinute = series.twoMinute;
+
+  for (let d = series.down; d <= 4; d++) {
+    // Pre-snap drain if clock is already running.
+    if (running) {
+      const bleed = Math.max(0, playClock - 2);
+      if (!twoMinute && clock > 120 && clock - bleed <= 120) {
+        clock = 120;
+        twoMinute = true;
+        running = false;
+        playClock = PLAY_CLOCK.admin;
+      } else {
+        clock -= bleed;
+        if (clock <= 0) return true;
+      }
+    }
+    // Snap the kneel (~2 s play time).
+    const beforeSnap = clock;
+    clock -= 2;
+    if (clock <= 0) return true;
+    // If this was 4th down and time remains, it would be a turnover on downs.
+    if (d === 4) return false;
+    // Post-kneel stoppage check: two-minute warning or defense timeout.
+    if (!twoMinute && beforeSnap > 120 && clock <= 120) {
+      twoMinute = true;
+      running = false;
+      playClock = PLAY_CLOCK.admin;
+    } else if (oppTimeouts > 0) {
+      oppTimeouts -= 1;
+      running = false;
+      playClock = PLAY_CLOCK.admin;
+    } else {
+      running = true;
+      playClock = PLAY_CLOCK.normal;
+    }
+  }
+  return false;
+}
+
+// Delay of game / dead-ball offensive foul (Rule 4-6 & Rule 4-7-1).
+// Enforces -5 yards (half distance if inside own 10; 2nd successive delay on
+// the same down while time is in is -15 yards unsportsmanlike with clock on
+// snap per Rule 12-3-1-n & 4-3-2-e-4). After the two-minute warning while time
+// is in, enforces a 10-second runoff + 30-second play clock starting on ready
+// (Rule 4-6-3-c, 4-3-2-g, 4-7-1 Item 1), unless offense burns a timeout
+// (`opts.useTimeout`) or defense declines (`opts.declineRunoff`, which defaults
+// to declining when the offense leads).
+export function delayOfGame(series, opts = {}) {
+  if (series.over || series.pendingTry) return null;
+  const wasRunning = clockIsRunning(series);
+  const successive = wasRunning && series.consecutiveDelays >= 1;
+  const basePen = successive ? 15 : 5;
+  const halfDist = Math.max(1, Math.floor(series.los / 2));
+  const yards = series.los < basePen * 2 ? halfDist : basePen;
+  series.los = Math.max(1, series.los - yards);
+  series.togo += yards;
+  series.consecutiveDelays = wasRunning ? series.consecutiveDelays + 1 : 0;
+  series.deadBallTimeout = { off: false, def: false };
+
+  const inTwoMin = (series.quarter === 2 || series.quarter === 4) && (series.twoMinute || series.clock <= 120);
+  if (inTwoMin && wasRunning && !successive) {
+    if (opts.useTimeout && series.timeouts > 0) {
+      series.timeouts -= 1;
+      series.deadBallTimeout.off = true;
+      series.running = false;
+      series.clockStart = "snap";
+      setPlayClock(series, PLAY_CLOCK.admin);
+      return { yards, successive, runoff: 0, timeoutUsed: true, declined: false, expired: false };
+    }
+    const declined = opts.declineRunoff !== undefined ? !!opts.declineRunoff : series.us > series.them;
+    if (declined) {
+      series.running = false;
+      series.clockStart = "snap";
+      setPlayClock(series, PLAY_CLOCK.admin);
+      return { yards, successive, runoff: 0, timeoutUsed: false, declined: true, expired: false };
+    }
+    series.clock = Math.max(0, series.clock - 10);
+    if (series.clock <= 0) {
+      endSeries(series, "clock", 0, series.quarter === 2 ? "The half ended on a 10-second runoff." : "The game ended on a 10-second runoff.");
+      return { yards, successive, runoff: 10, timeoutUsed: false, declined: false, expired: true };
+    }
+    series.running = true;
+    series.clockStart = "ready";
+    setPlayClock(series, PLAY_CLOCK.runoff);
+    return { yards, successive, runoff: 10, timeoutUsed: false, declined: false, expired: false };
+  }
+
+  // Rule 4-3-2-e: starts on snap in Q4 (offensive dead-ball foul), Q2 after
+  // two-minute warning, successive delay, or if already stopped.
+  const startOnSnap = !wasRunning || successive || series.quarter === 4 || (series.quarter === 2 && inTwoMin);
+  series.running = !startOnSnap;
+  series.clockStart = startOnSnap ? "snap" : "ready";
+  setPlayClock(series, PLAY_CLOCK.admin);
+  return { yards, successive, runoff: 0, timeoutUsed: false, declined: false, expired: false };
 }
 
 // A field goal from here: the kick is the line of scrimmage plus 17 yards,
@@ -195,9 +547,12 @@ export function fieldGoal(series) {
 
 export function kickFieldGoal(series, rng) {
   const { dist, p } = fieldGoal(series);
-  tick(series, 5);
+  advanceClock(series, 5, { live: true });
+  series.deadBallTimeout = { off: false, def: false };
   const good = rng.chance(p);
-  endSeries(series, good ? "fg" : "fgMiss", good ? 3 : 0, good ? `The ${dist}-yard field goal is good.` : `The ${dist}-yard field goal is no good.`);
+  // NFL missed FG spot: spot of the kick (7 yards behind LOS), or own 20 if inside it.
+  const oppSpot = good ? 30 : Math.max(20, clamp(GOAL_OPP - (series.los - 7), 1, GOAL_OPP - 1));
+  endSeries(series, good ? "fg" : "fgMiss", good ? 3 : 0, good ? `The ${dist}-yard field goal is good.` : `The ${dist}-yard field goal is no good.`, { oppSpot });
   return good;
 }
 
@@ -216,8 +571,9 @@ export function punt(series, rng) {
       net = GOAL_OPP - 20 - series.los;
     }
   }
-  tick(series, 8);
-  endSeries(series, "punt", 0, touchback ? "Punted into the end zone: a touchback." : `Punted ${net} yards.`);
-  series.over.touchback = touchback;
+  advanceClock(series, 8, { live: true });
+  series.deadBallTimeout = { off: false, def: false };
+  const oppSpot = touchback ? 20 : clamp(GOAL_OPP - (series.los + net), 1, GOAL_OPP - 1);
+  endSeries(series, "punt", 0, touchback ? "Punted into the end zone: a touchback." : `Punted ${net} yards.`, { touchback, oppSpot });
   return net;
 }
