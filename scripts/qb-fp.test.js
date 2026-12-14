@@ -1381,3 +1381,245 @@ test("the page keeps the site's strict policy and loads nothing from elsewhere",
   for (const [, src] of html.matchAll(/(?:src|href)="([^"]+)"/g)) assert.ok(src.startsWith("/") || src.startsWith("#"), `${src} is a same-site path`);
   for (const [, href] of html.matchAll(/(?:modulepreload|stylesheet)" href="([^"?]+)/g)) assert.ok(fs.existsSync(path.join(ROOT, href)), `${href} exists`);
 });
+
+test("first-person Situations forwards SNAP_OPTIONS, keeps clock grading on read/decision, and plays two-minute, run-out, and comeback (2-pt try + onside kick) to the final whistle", async () => {
+  const { SNAP_OPTIONS } = await fp("options.js");
+  const { createGameEvents } = await import("../qb/js/app/game-events.js");
+  const { createSnapFlow } = await import("../qb/js/app/snap-flow.js");
+  const { createSituationsController } = await import("../qb/js/app/situations-flow.js");
+  const { createTendencies } = await import("../qb/js/app/tendencies.js");
+  const { analyzeSnap } = await import("../qb/js/sim/oracle.js");
+  const { gradeSnap } = await import("../qb/js/sim/grading.js");
+  const { FIELD_WIDTH } = await import("../qb/js/sim/field.js");
+  const { KNOBS } = await import("../qb/js/sim/knobs.js");
+  const S = await import("../qb/js/sim/series.js");
+
+  function makeFpSitHarness() {
+    const app = { game: null, state: null, scenario: null, knobs: null, huddle: false, paused: false, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, menu: null };
+    const log = { summaries: 0, barks: [], banners: [] };
+    const prefs = { playbook: "shanahan", terminology: "book", huddleStyle: "standard" };
+    const oracle = { daily: () => Promise.resolve({ scenarios: [], weather: null }), analyze: (setup) => Promise.resolve(analyzeSnap(setup)), replace: () => Promise.resolve(null), warmKeys: () => {} };
+    const noop = () => {};
+    let sitCtrl = null;
+    const sitHooks = {
+      onBeforeSnap: () => sitCtrl && sitCtrl.onBeforeSnap(),
+      tickPresnap: (dt) => sitCtrl && sitCtrl.tickPresnap(dt),
+      applyCommandCost: (d) => sitCtrl && sitCtrl.applyCommandCost(d),
+      onSnapCompleted: (e) => sitCtrl && sitCtrl.onSnapCompleted(e),
+    };
+    const ui = {
+      refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop,
+      situationSummary: () => (log.summaries += 1),
+      snapStarting: noop, snapStarted: noop, bark: (t) => log.barks.push(t), banner: (t, tone) => log.banners.push([t, tone]),
+      shake: noop, cheer: noop, lowerThird: noop, hideLowerThird: noop, dots: noop, replayStarted: noop, tape: noop,
+      radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
+    };
+    const flow = createSnapFlow({ app, events: createGameEvents(), oracle, sitHooks, prefs, savePrefs: noop, tendencies: createTendencies(null), dateKey: "2026-12-13", ui, clock: { now: () => 0, later: () => 1, cancel: noop } });
+    sitCtrl = createSituationsController({ app, flow, prefs, ui });
+    return { app, flow, sitCtrl, log };
+  }
+
+  // 1. Two-minute drill under SNAP_OPTIONS
+  {
+    const { app, sitCtrl, log } = makeFpSitHarness();
+    const game = sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "fp-2m", asyncAnalyze: false, snapOptions: { ...SNAP_OPTIONS } });
+    assert.equal(game.mode, "situation");
+    assert.equal(game.total, Infinity);
+    assert.equal(game.options.snapOptions.protectionCalls, true, "protectionCalls forwarded");
+    assert.equal(game.options.snapOptions.scramble, true, "scramble forwarded");
+    assert.equal(game.options.snapOptions.fullCall, true, "fullCall forwarded");
+    assert.equal(app.state.setup.protectionCalls, true, "active snap has protectionCalls");
+    assert.equal(app.state.setup.scramble, true, "active snap has scramble");
+    assert.equal(app.state.setup.fullCall, true, "active snap has fullCall");
+    assert.ok(app.state.clockCtx, "clock context attached");
+    game.sitGame.series.los = 70;
+    game.sitGame.series.clock = 4;
+    game.sitGame.series.running = false;
+    sitCtrl.doFieldGoal();
+    assert.equal(sitCtrl.advancePossessionStep({ onside: false }).kind, "final");
+    assert.equal(game.over, true);
+    assert.equal(log.summaries, 1);
+  }
+
+  // 2. Four-minute run-out under SNAP_OPTIONS (no-huddle consecutive kneels to final whistle)
+  {
+    const { app, sitCtrl, log } = makeFpSitHarness();
+    const game = sitCtrl.start("2003-div-patriots-138-edge", { seed: "fp-runout", asyncAnalyze: false, snapOptions: { ...SNAP_OPTIONS } });
+    assert.equal(app.state.setup.protectionCalls, true);
+    assert.equal(game.tempo, false, "run-out starts in huddle tempo");
+    const s = game.sitGame.series;
+    s.down = 1;
+    s.clock = 75;
+    s.oppTimeouts = 0;
+    s.running = false;
+    sitCtrl.doKneel();
+    assert.equal(app.huddle, false, "victory kneel stays at line with no huddle");
+    for (let i = 0; i < 4 && !game.over; i++) sitCtrl.doKneel();
+    assert.equal(game.over, true);
+    assert.equal(game.sitGame.over.achieved, true);
+    assert.equal(log.summaries, 1);
+  }
+
+  // 3. Multi-possession comeback reaching live 2-point try AND onside kick under SNAP_OPTIONS
+  {
+    const { app, sitCtrl, log } = makeFpSitHarness();
+    const game = sitCtrl.start("2014-nfccg-seahawks-down-12-packers", { seed: "fp-comeback", asyncAnalyze: false, snapOptions: { ...SNAP_OPTIONS } });
+    assert.equal(app.state.setup.fullCall, true);
+    assert.equal(sitCtrl.doKneel(), false, "kneel blocked while trailing (7-19)");
+    assert.equal(sitCtrl.availableActions().kneelOffered, false, "Kneel button hidden while trailing");
+    const s = game.sitGame.series;
+    s.los = 96;
+    app.state.result = { kind: "complete", yards: 4, td: true, t: 2.1, oob: false };
+    sitCtrl.onSnapCompleted(null);
+    assert.ok(s.pendingTry, "TD triggers Try decision");
+    assert.equal(sitCtrl.availableActions().pendingTry, true);
+    sitCtrl.chooseTry("two");
+    assert.equal(game.pendingTwoPt, true, "live 2-pt snap armed");
+    assert.equal(sitCtrl.availableActions().pendingTry, false, "Try buttons cleared while live 2-pt snap is active");
+    assert.equal(app.state.los, 98, "live 2-pt snap spots ball at OPP 2");
+    assert.equal(app.state.setup.protectionCalls, true, "2-pt snap keeps SNAP_OPTIONS");
+    app.state.result = { kind: "complete", yards: 2, td: true, t: 1.8, oob: false };
+    sitCtrl.onSnapCompleted(null);
+    assert.equal(game.pendingTwoPt, false, "2-pt try resolved");
+    assert.ok(s.over && s.over.kind === "td");
+    assert.equal(sitCtrl.availableActions().canOnside, true, "onside kick offered while trailing after score");
+    const step = sitCtrl.advancePossessionStep({ onside: true });
+    assert.ok(step.kind === "onsideRecovered" || step.kind === "nextPossession" || step.kind === "final");
+    if (step.kind !== "final") {
+      assert.ok(game.recap, "recap shown before next possession");
+      sitCtrl.nextSnap();
+      assert.equal(game.recap, null);
+      assert.equal(app.state.setup.protectionCalls, true, "subsequent possession snaps keep SNAP_OPTIONS");
+    }
+    if (!game.over && game.sitGame.series) {
+      game.sitGame.series.clock = 3;
+      game.sitGame.series.los = 70;
+      game.sitGame.series.running = false;
+      sitCtrl.doFieldGoal();
+      sitCtrl.advancePossessionStep({ onside: false });
+    }
+    assert.equal(game.over, true);
+    assert.equal(log.summaries, 1);
+  }
+
+  // 4. Clock grading under SNAP_OPTIONS grades ONLY read/decision, never caught vs dropped
+  {
+    const series = S.newSeries({ down: 1, togo: 10, los: 40, quarter: 4, clock: 32, us: 17, them: 20, timeouts: 0, oppTimeouts: 2, running: true });
+    const clockCtx = { series, goal: { kind: "score", margin: 3 } };
+    const reads = [
+      { id: "o_x", label: "X", x: 3.5, y: 40, routeKey: "out", route: { key: "out", name: "Out", pts: [{ x: 3.5, y: 46 }, { x: 3.5, y: 50 }] } },
+      { id: "o_y", label: "Y", x: FIELD_WIDTH / 2, y: 40, routeKey: "dig", route: { key: "dig", name: "Dig", pts: [{ x: FIELD_WIDTH / 2, y: 46 }, { x: FIELD_WIDTH / 2, y: 50 }] } },
+    ];
+    const analysis = {
+      bestId: "o_x",
+      reads: [
+        { id: "o_x", route: "out", idealT: 1.8, value: 0.72, comp: 0.74, succ: 0.68, conv: 0.74, int: 0.02, ypa: 7.4, air: 10, window: 1.1, depth: 10, oob: true },
+        { id: "o_y", route: "dig", idealT: 1.8, value: 0.75, comp: 0.76, succ: 0.70, conv: 0.76, int: 0.02, ypa: 7.6, air: 10, window: 1.1, depth: 10, oob: false },
+      ],
+      calls: null,
+    };
+    const makeState = (targetId, result) => ({
+      los: 40, down: 1, togo: 10, dir: 1, knobs: { ...KNOBS },
+      setup: { ...SNAP_OPTIONS },
+      drop: { rpo: false, run: false, option: false, boot: false, shovel: false },
+      coverageKey: "cover3", concept: "slantFlat", conceptKey: "slantFlat", formationKey: "gunTrips",
+      beats: [1.4, 1.8, 2.3], lastBeat: 2.3,
+      byId: { o_x: reads[0], o_y: reads[1] }, offense: reads,
+      analysis, clockCtx, result,
+      throwInfo: { targetId, t: 1.8, commandT: 1.8, pressure: "clean", hit: false, throwaway: false, beatDelta: 0, readSnapshot: [{ id: "o_x", open: 0.74, t: 1.8 }, { id: "o_y", open: 0.76, t: 1.8 }] },
+    });
+    for (const targetId of ["o_x", "o_y"]) {
+      const gCatch = gradeSnap(makeState(targetId, { kind: "complete", yards: 10, td: false, t: 2.1, oob: targetId === "o_x" }));
+      const gDrop = gradeSnap(makeState(targetId, { kind: "drop", yards: 0, td: false, t: 2.1, oob: targetId === "o_x" }));
+      assert.equal(gCatch.play, gDrop.play, `${targetId}: play grade ignores caught vs dropped result`);
+      assert.equal(gCatch.decision, gDrop.decision, `${targetId}: decision grade ignores caught vs dropped result`);
+      assert.equal(gCatch.clockNote, gDrop.clockNote, `${targetId}: clock note ignores caught vs dropped result`);
+    }
+  }
+});
+
+test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safeguards", async () => {
+  const { situationClockTools } = await import("../qb/js/ui/situations-ui.js");
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  class MockNode {}
+  class MockEl extends MockNode {
+    constructor(tag) {
+      super();
+      this.tagName = tag.toUpperCase();
+      this.attrs = {};
+      this.children = [];
+      this.className = "";
+      this.textContent = "";
+    }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    append(...nodes) { this.children.push(...nodes); }
+    addEventListener() {}
+    get allText() {
+      return this.textContent + this.children.map((c) => (typeof c === "string" ? c : c.allText)).join("");
+    }
+  }
+  globalThis.Node = MockNode;
+  globalThis.document = {
+    createElement: (tag) => new MockEl(tag),
+    createTextNode: (t) => String(t),
+  };
+  try {
+    const fakeCtrl = {
+      availableActions: () => ({
+        series: { down: 4, togo: 8, los: 72, clock: 18, timeouts: 1, us: 17, them: 20, running: true, over: null },
+        recap: null,
+        pendingTry: false,
+        pendingTwoPt: false,
+        timeout: true,
+        spike: true,
+        kneel: true,
+        kneelOffered: false,
+        canKneelOut: false,
+        tempo: true,
+        fg: true,
+        fgInfo: { dist: 45, p: 0.78 },
+        punt: true,
+        canOnside: false,
+        spikeRunoff: { seconds: 2, hitsTwoMin: false, expires: false },
+        kickRunoff: { seconds: 13, hitsTwoMin: false, expires: false },
+        nextRunoff: { seconds: 18, hitsTwoMin: false, expires: true },
+      }),
+      callOffenseTimeout() {}, doSpike() {}, doKneel() {}, toggleTempo() {}, doFieldGoal() {}, doPunt() {},
+    };
+    const nodes = situationClockTools(fakeCtrl, { phase: "dead", tempoKey: "T" });
+    assert.ok(Array.isArray(nodes) && nodes.length === 1, "clock tools renders a tool-row wrapper");
+    const buttons = nodes[0].children;
+    const texts = buttons.map((b) => b.allText);
+    const tempoBtn = buttons.find((b) => b.allText.includes("Tempo:"));
+    assert.ok(tempoBtn && tempoBtn.allText.includes("T") && !tempoBtn.allText.includes("M"), `tempo uses T and leaves M free for Mike: ${tempoBtn && tempoBtn.allText}`);
+    const toBtn = buttons.find((b) => b.allText.includes("Timeout"));
+    assert.ok(toBtn && toBtn.className.includes("primary"), "Timeout promotes to primary when next snap expires clock");
+    assert.ok(!texts.some((t) => t.includes("Kneel")), "Kneel hidden when trailing");
+    const fgBtn = buttons.find((b) => b.allText.includes("FG"));
+    assert.ok(fgBtn && fgBtn.allText.includes("45-yd FG") && fgBtn.allText.includes("G") && !fgBtn.allText.includes("Coach's call:"), `concise FG button with key G: ${fgBtn && fgBtn.allText}`);
+    const puntBtn = buttons.find((b) => b.allText.includes("Punt"));
+    assert.ok(puntBtn && puntBtn.allText.includes("U") && !puntBtn.allText.includes("Coach's call:"), `concise Punt button with key U: ${puntBtn && puntBtn.allText}`);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+  }
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  assert.ok(mainSrc.includes('tempoKey: "T"'), "main.js configures tempoKey T so M stays free for Mike");
+  const { keyIsHere } = await fp("first-key.js");
+  assert.equal(keyIsHere({ game: { mode: "situation" }, scenario: { analysis: null } }, { keyPending: () => false }), true, "Situations snapping stays non-blocking while Daily keeps first-key guard");
+  assert.equal(keyIsHere({ game: { mode: "daily" }, scenario: { analysis: null } }, { keyPending: () => false }), false, "Daily still waits for first-snap key");
+  assert.match(mainSrc, /onBeforeSnap: \(\) => sitCtrl && sitCtrl\.onBeforeSnap\(\)/, "onBeforeSnap refreshes clockCtx before snap");
+  assert.match(mainSrc, /updateSituationClockHud\(hudTl, app\.game, panel\)/, "tickHud syncs both scorebug and side-card clock");
+  assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
+  assert.match(mainSrc, /text: "2-Pt Try" \}\), h\("span", \{ class: "playclock", text: "Untimed"/, "live 2-pt presnap shows 2-Pt Try | Untimed");
+  assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
+  assert.match(mainSrc, /\$?\("\[data-rating\]"\)\.hidden = !finite \|\| !g\.snaps\.length;/, "Daily passer rating stays hidden in Situations");
+  assert.match(mainSrc, /if \(code === "KeyN"\) \{\s*if \(info\.kneelOffered\)/, "KeyN enforces kneelOffered and barks when trailing");
+  assert.match(mainSrc, /MAX_FG_DIST/, "KeyG enforces shared 68-yd MAX_FG_DIST");
+  assert.match(html, /data-situations/, "Header includes Situations picker trigger");
+  assert.match(css, /\.fp \.modal\.sit-modal \{\s*display: flex;[\s\S]*overflow: hidden;/, "Situations picker preserves single scroll inside .sit-grid");
+});

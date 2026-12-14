@@ -55,6 +55,10 @@ body.fp {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
 
+.fp-top .top-actions {
+  margin-left: auto;
+}
+
 .fp-tag {
   padding: 4px 9px;
   border-radius: 999px;
@@ -265,13 +269,74 @@ body.fp {
   margin: 0;
 }
 
+/* Situations clock tools sit on their own centered row inside the dock; dynamic
+   --fp-bot keeps the side panel, wristband, line chip, and radio clear of it. */
+.fp-bottom .sit-tools {
+  flex: 1 0 100%;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.fp-stage:has(.sit-tools) .fp-bottom .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: var(--t-xs);
+}
+
+.fp-stage:has(.sit-tools) .fp-bottom .btn.primary {
+  min-width: 138px;
+}
+
+.fp .modal.sit-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: min(88vh, 760px);
+  overflow: hidden;
+}
+
+.fp-side .sit-panel-compact {
+  padding: 8px 12px;
+  gap: 3px;
+}
+
+.fp-side .sit-panel-compact .sit-meta-row {
+  gap: 6px 10px;
+  font-size: 11px;
+}
+
+.fp-help-sit {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.fp-help-sit h3 {
+  margin: 0 0 6px;
+  font: 700 var(--t-xs) / 1.2 var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.fp-help-sit .fp-help-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px var(--s3);
+}
+
+@media (max-width: 760px) {
+  .fp-help-sit .fp-help-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ------------------------------------------------------------ side panel */
 /* The call in the huddle and the grade after the play: gone at the line. */
 .fp-side {
   position: absolute;
   top: 96px;
   right: var(--s4);
-  bottom: 112px;
+  bottom: calc(var(--fp-bot, 112px) + 8px);
   width: min(360px, 34vw);
   display: flex;
   flex-direction: column;
@@ -280,18 +345,32 @@ body.fp {
   animation: fp-side-in 0.2s var(--ease) both;
 }
 
+.fp-side {
+  scrollbar-width: thin;
+}
+
 .fp-side .card {
   background: rgba(13, 20, 34, 0.9);
   padding: var(--s3) var(--s4);
 }
 
 @media (max-height: 780px) {
+  .fp-side {
+    top: 88px;
+    gap: 6px;
+  }
+
   .fp-side .card {
-    padding: 10px 14px;
+    padding: 8px 12px;
+    gap: 5px;
   }
 
   .fp-side .result-score b {
-    font-size: 40px;
+    font-size: 34px;
+  }
+
+  .fp-side .sit-panel-compact {
+    padding: 6px 10px;
   }
 }
 
