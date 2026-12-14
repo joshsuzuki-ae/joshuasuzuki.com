@@ -3218,6 +3218,11 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
           bad("motion_record_truth", `visible Motion chip must not carry side counts: "${motionAlert.text}"`);
         }
 
+        // 1b) Visible Motion chip MUST name a traveling or shifted defender (never a bare "zone: nobody traveled" chip)
+        if (motionAlert && !/\b(traveled with|shifted \d+\.\d yd)\b/.test(motionAlert.text)) {
+          bad("motion_record_truth", `visible Motion chip names no defender: "${motionAlert.text}"`);
+        }
+
         // 2) Drawn side counts must exist, be conserved (L + R === covTotal before AND after), and match drawn positions
         const preL = preM.defSides.L;
         const preR = preM.defSides.R;
@@ -3296,10 +3301,10 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
         const sidesChanged = preL !== postL || preR !== postR;
 
         const expectAny = !!(travelerId || bump || moved.length > 0 || sidesChanged);
-        // A man tell from a traveling defender is ALWAYS visible!
+        // Changed side counts alone MUST NOT promote the Motion chip: show it ONLY for a
+        // traveling man, a defender who moved >= 3 yd, or one who ended on target.
         const expectMattered = !!(
           travelerId ||
-          sidesChanged ||
           (primary && (primary.onTarget || primary.dist >= 3.0))
         );
 
@@ -4757,6 +4762,70 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
       sit: SIT,
       grade: gB,
       seed: 3838,
+    });
+    // 9j. C18 regression probes: side-count flip alone (no traveler, no >= 3 yd mover, not on target)
+    //     must stay in collapsed Snap notes and never promote a bare "zone: nobody traveled" chip.
+    const countDrawnSides = (defMap, defs, ballX) => {
+      let L = 0;
+      let R = 0;
+      for (const d of defs) {
+        if (d.pos === "DL" || d.pos === "EDGE") continue;
+        if (defMap[d.id].x < ballX) L += 1;
+        else R += 1;
+      }
+      return { L, R };
+    };
+    runSynth("P9-C18-zone-count-flip-only-no-mover-in-notes", {
+      call: cDagZip,
+      def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.3 }),
+      sit: SIT,
+      grade: gB,
+      mutate: (p) => {
+        const x = p.state.byRole.f1;
+        const lcb = p.state.defense.find((d) => d.role === "LCB");
+        const fs = p.state.defense.find((d) => d.role === "FS") || p.state.defense.find((d) => d.pos !== "DL" && d.pos !== "EDGE");
+        const preM = p.state.hc.preMotion;
+        const postM = p.state.hc.postMotion;
+        if (preM && postM && fs) {
+          for (const d of p.state.defense) {
+            postM.def[d.id] = { ...preM.def[d.id], peakDist: 0 };
+          }
+          // Middle defender drifts 0.8 yd across ballX: flips side count, zero >= 2 yd mover.
+          preM.def[fs.id] = { ...preM.def[fs.id], x: p.state.ballX - 0.4 };
+          postM.def[fs.id] = { ...postM.def[fs.id], x: p.state.ballX + 0.4, peakDist: 0.8 };
+          preM.defSides = countDrawnSides(preM.def, p.state.defense, p.state.ballX);
+          postM.defSides = countDrawnSides(postM.def, p.state.defense, p.state.ballX);
+        }
+        p.ai.threw = { id: x.id, why: "read", real: 0.85 };
+        p.state.throwInfo = { t: 2.0, targetId: x.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: x.id, label: x.label, readNum: 1, sep: 2.2, depth: 12, open: 0.85, near: lcb.id, contest: lcb.id }] };
+        p.result = { kind: "complete", yards: 12, catcher: x.id, t: 2.5 };
+      },
+    });
+    runSynth("P9-C18-zone-count-flip-small-shift-in-notes", {
+      call: cDagZip,
+      def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.3 }),
+      sit: SIT,
+      grade: gB,
+      mutate: (p) => {
+        const x = p.state.byRole.f1;
+        const lcb = p.state.defense.find((d) => d.role === "LCB");
+        const fs = p.state.defense.find((d) => d.role === "FS") || p.state.defense.find((d) => d.pos !== "DL" && d.pos !== "EDGE");
+        const preM = p.state.hc.preMotion;
+        const postM = p.state.hc.postMotion;
+        if (preM && postM && fs) {
+          for (const d of p.state.defense) {
+            postM.def[d.id] = { ...preM.def[d.id], peakDist: 0 };
+          }
+          // Middle defender shifts 2.4 yd (< 3.0 yd, not on target) across ballX: flips side count only.
+          preM.def[fs.id] = { ...preM.def[fs.id], x: p.state.ballX - 1.2 };
+          postM.def[fs.id] = { ...postM.def[fs.id], x: p.state.ballX + 1.2, peakDist: 2.4 };
+          preM.defSides = countDrawnSides(preM.def, p.state.defense, p.state.ballX);
+          postM.defSides = countDrawnSides(postM.def, p.state.defense, p.state.ballX);
+        }
+        p.ai.threw = { id: x.id, why: "read", real: 0.85 };
+        p.state.throwInfo = { t: 2.0, targetId: x.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: x.id, label: x.label, readNum: 1, sep: 2.2, depth: 12, open: 0.85, near: lcb.id, contest: lcb.id }] };
+        p.result = { kind: "complete", yards: 12, catcher: x.id, t: 2.5 };
+      },
     });
   }
 
