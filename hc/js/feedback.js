@@ -1112,8 +1112,8 @@ function normRole(role) {
   return role ? ROLE_LABELS[role] || role : null;
 }
 
-// Pure motion facts extracted strictly from state.motion, state.hc.preMotion,
-// state.hc.postMotion, and state.throwInfo.readSnapshot.
+// Pure motion facts extracted strictly from state.motion, drawn preMotion/postMotion
+// snapshots, coverage man assignments, and state.throwInfo.readSnapshot.
 export function motionFacts(play, f) {
   const s = play.state;
   const m = s.motion;
@@ -1121,14 +1121,28 @@ export function motionFacts(play, f) {
   const post = s.hc && s.hc.postMotion;
   if (!m || !pre || !post) return null;
 
-  const who = s.byId && s.byId[m.id] ? s.byId[m.id].label : null;
+  const moverId = m.id;
+  const who = s.byId && s.byId[moverId] ? s.byId[moverId].label : null;
   if (!who) return null;
-  const followerId = m.followerId || null;
-  const followerRole = followerId && s.byId[followerId] ? normRole(s.byId[followerId].role) : null;
-  const bump = !!m.bump;
+
+  const covIsMan = isMan(s.coverageKey);
+  const covDefs = s.defense.filter((d) => d.pos !== "DL" && d.pos !== "EDGE");
+  const covTotal = covDefs.length;
   const preSides = pre.defSides;
   const postSides = post.defSides;
-  const sidesChanged = preSides.L !== postSides.L || preSides.R !== postSides.R;
+  const countsConserved = preSides.L + preSides.R === covTotal && postSides.L + postSides.R === covTotal;
+  const sidesChanged = countsConserved && (preSides.L !== postSides.L || preSides.R !== postSides.R);
+
+  const preMan = covDefs.find((d) => pre.def[d.id]?.assign?.t === "man" && pre.def[d.id]?.assign?.targetId === moverId) || null;
+  const postMan = covDefs.find((d) => post.def[d.id]?.assign?.t === "man" && post.def[d.id]?.assign?.targetId === moverId) || null;
+  let travelerId = m.followerId || null;
+  if (!travelerId && m.type === "shift" && preMan && postMan && preMan.id === postMan.id) {
+    const p0 = pre.def[preMan.id];
+    const p1 = post.def[preMan.id];
+    if (p0 && p1 && hypot(p1.x - p0.x, p1.y - p0.y) >= 3.0) travelerId = preMan.id;
+  }
+  const travelerRole = travelerId && s.byId[travelerId] ? normRole(s.byId[travelerId].role) : null;
+  const bump = !!m.bump;
 
   const targetCovIds = new Set();
   const ti = s.throwInfo;
@@ -1149,8 +1163,7 @@ export function motionFacts(play, f) {
   };
 
   const moved = [];
-  for (const d of s.defense) {
-    if (d.pos === "DL" || d.pos === "EDGE") continue;
+  for (const d of covDefs) {
     const p0 = pre.def[d.id];
     const p1 = post.def[d.id];
     if (!p0 || !p1) continue;
@@ -1161,24 +1174,29 @@ export function motionFacts(play, f) {
   }
   moved.sort((a, b) => (b.onTarget ? 1 : 0) - (a.onTarget ? 1 : 0) || b.dist - a.dist);
   const primary = moved[0] || null;
-  const fP0 = followerId ? pre.def[followerId] : null;
-  const fP1 = followerId ? post.def[followerId] : null;
-  const followerDist = fP0 && fP1 ? hypot(fP1.x - fP0.x, fP1.y - fP0.y) : 0;
-  const followerOnTarget = !!(followerId && targetCovIds.has(followerId));
+  const tSnapPost = travelerId ? post.def[travelerId] : null;
+  const travelerPeak = tSnapPost && Number.isFinite(tSnapPost.peakDist) ? tSnapPost.peakDist : 0;
 
+  // A man tell from a traveling defender is ALWAYS visible; otherwise promote when
+  // a shifted defender hit the target, side counts changed, or a defender moved >= 3 yd.
   const mattered = !!(
-    (followerId && (followerOnTarget || followerDist >= 3 || sidesChanged)) ||
-    (bump && (sidesChanged || (primary && (primary.onTarget || primary.dist >= 3)))) ||
-    (!followerId && !bump && (sidesChanged || (primary && (primary.onTarget || primary.dist >= 3))))
+    travelerId ||
+    sidesChanged ||
+    (primary && (primary.onTarget || primary.dist >= 3.0))
   );
+
+  const countNote = sidesChanged
+    ? `Coverage alignment: ${preSides.L} left, ${preSides.R} right → ${postSides.L} left, ${postSides.R} right (${covTotal} coverage defenders).`
+    : null;
 
   return {
     who,
     type: m.type,
-    followerId,
-    followerRole,
-    followerDist,
-    followerOnTarget,
+    covIsMan,
+    covTotal,
+    travelerId,
+    travelerRole,
+    travelerPeak,
     bump,
     preSides,
     postSides,
@@ -1187,40 +1205,41 @@ export function motionFacts(play, f) {
     moved,
     primary,
     mattered,
+    countNote,
   };
 }
 
-function sideCountSuffix(mf) {
-  return mf.sidesChanged ? ` — defense ${mf.preSides.L} left, ${mf.preSides.R} right → ${mf.postSides.L} and ${mf.postSides.R}` : "";
-}
-
 // Facts-only motion templates evaluated in strict priority order.
+// Visible chip carries ONLY the tell + defender who mattered (no side counts, no doubled receiver).
 // Silent (null) when nobody traveled, nobody shifted >= 2.0 yd, and side counts didn't change.
 export const MOTION_TEMPLATES = [
   {
     id: "MOTION_MAN",
-    fields: ["state.motion.id", "state.motion.followerId", "state.motion.bump", "state.hc.preMotion", "state.hc.postMotion", "state.throwInfo.readSnapshot[].{near,contest}"],
-    predicate: (mf) => !!mf && (!!mf.followerId || !!mf.bump),
+    fields: ["state.coverageKey", "state.motion.id", "state.motion.type", "state.motion.followerId", "state.motion.bump", "state.hc.preMotion", "state.hc.postMotion", "state.throwInfo.readSnapshot[].{near,contest}"],
+    predicate: (mf) => !!mf && (!!mf.travelerId || !!mf.bump || (mf.covIsMan && (mf.moved.length > 0 || mf.sidesChanged))),
     format: (mf) => {
-      if (mf.followerId) {
-        const onto = mf.followerOnTarget && mf.targetLabel ? `, onto ${mf.targetLabel}` : "";
-        return `man: ${mf.followerRole} traveled with ${mf.who}${onto}${sideCountSuffix(mf)}`;
+      if (mf.travelerId) {
+        return `man: ${mf.travelerRole} traveled with ${mf.who}`;
       }
-      const shift = mf.primary
-        ? `, ${mf.primary.role} shifted ${mf.primary.dist.toFixed(1)} yd ${mf.primary.dir}${mf.primary.onTarget && mf.targetLabel ? ` onto ${mf.targetLabel}` : ""}`
-        : "";
-      return `man (passed off): nobody traveled with ${mf.who}${shift}${sideCountSuffix(mf)}`;
+      const tag = mf.type === "shift" && !mf.bump ? "man (reset)" : "man (passed off)";
+      if (mf.primary && mf.primary.onTarget && mf.targetLabel) {
+        return `${tag}: nobody traveled, ${mf.primary.role} shifted ${mf.primary.dist.toFixed(1)} yd ${mf.primary.dir} onto ${mf.targetLabel}`;
+      }
+      if (mf.primary) {
+        return `${tag}: nobody traveled with ${mf.who}, ${mf.primary.role} shifted ${mf.primary.dist.toFixed(1)} yd ${mf.primary.dir}`;
+      }
+      return `${tag}: nobody traveled with ${mf.who}`;
     },
   },
   {
     id: "MOTION_ZONE",
-    fields: ["state.motion.id", "state.motion.followerId", "state.motion.bump", "state.hc.preMotion", "state.hc.postMotion", "state.throwInfo.readSnapshot[].{near,contest}"],
-    predicate: (mf) => !!mf && !mf.followerId && !mf.bump && (mf.sidesChanged || mf.moved.length > 0),
+    fields: ["state.coverageKey", "state.motion.id", "state.motion.followerId", "state.motion.bump", "state.hc.preMotion", "state.hc.postMotion", "state.throwInfo.readSnapshot[].{near,contest}"],
+    predicate: (mf) => !!mf && !mf.travelerId && !mf.bump && !mf.covIsMan && (mf.sidesChanged || mf.moved.length > 0),
     format: (mf) => {
       const shift = mf.primary
         ? `, ${mf.primary.role} shifted ${mf.primary.dist.toFixed(1)} yd ${mf.primary.dir}${mf.primary.onTarget && mf.targetLabel ? ` onto ${mf.targetLabel}` : ""}`
         : "";
-      return `zone: nobody traveled${shift}${sideCountSuffix(mf)}`;
+      return `zone: nobody traveled${shift}`;
     },
   },
 ];
@@ -1230,7 +1249,7 @@ function motionSummary(play, f) {
   if (!mf) return null;
   for (const tpl of MOTION_TEMPLATES) {
     if (tpl.predicate(mf)) {
-      return { id: tpl.id, text: tpl.format(mf), mattered: mf.mattered };
+      return { id: tpl.id, text: tpl.format(mf), mattered: mf.mattered, countNote: mf.countNote };
     }
   }
   return null;

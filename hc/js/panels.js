@@ -724,6 +724,9 @@ export function supportingNotes(fb) {
     return false;
   };
   const list = fb.reasons.filter((r) => !isDuplicate(r.text));
+  if (fb.motion && fb.motion.countNote && !list.some((r) => r.text === fb.motion.countNote)) {
+    list.unshift({ tone: "info", text: fb.motion.countNote });
+  }
   if (fb.motion && !fb.motion.inAlerts && !list.some((r) => r.text === fb.motion.text)) {
     list.unshift({ tone: "info", text: fb.motion.text });
   }

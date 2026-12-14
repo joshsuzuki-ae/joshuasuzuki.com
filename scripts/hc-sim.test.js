@@ -3187,31 +3187,81 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
       bad("snap_notes_record_truth", `duplicate even-box notes survived panels.js dedup: ${evenBoxNotes.map((r) => r.text).join(" | ")}`);
     }
 
-    // 7a. motion_record_truth: every motion claim verified against preMotion/postMotion snapshots, followerId, bump, and release target
+    // 7a. motion_record_truth: every motion claim verified against coverage man assignments, drawn positions,
+    //     conserved side counts, peak travel, visible chip cleanliness (no counts), and zero double receiver names.
     counts.motion_record_truth += 1;
     const motionAlert = (fb.alerts || []).find((a) => a.tag === "Motion") || null;
-    const motionNote = visibleNotes.find((r) => /^(man|zone|man \(passed off\)):/i.test(r.text)) || null;
+    const motionNote = visibleNotes.find((r) => /^(man|zone|man \(passed off\)|man \(reset\)):/i.test(r.text)) || null;
+    const covCountNote = visibleNotes.find((r) => /^Coverage alignment:/i.test(r.text)) || null;
     if (motionAlert && motionNote) {
       bad("motion_record_truth", `motion line duplicated in both alert and Snap notes: "${motionAlert.text}"`);
     }
     const motionText = motionAlert ? motionAlert.text : motionNote ? motionNote.text : null;
     if (!s.motion) {
       if (motionText) bad("motion_record_truth", `motion text printed when state.motion is null: "${motionText}"`);
+      if (covCountNote) bad("motion_record_truth", `coverage split printed when state.motion is null: "${covCountNote.text}"`);
     } else {
       const preM = s.hc.preMotion;
       const postM = s.hc.postMotion;
       if (!preM || !postM) {
         bad("motion_record_truth", `state.motion active (${s.motion.type}) but preMotion/postMotion snapshot missing on state.hc`);
       } else {
-        const whoLbl = s.byId[s.motion.id] ? s.byId[s.motion.id].label : null;
-        const fId = s.motion.followerId || null;
-        const fRole = fId && s.byId[fId] ? normRole(s.byId[fId].role) : null;
-        const bump = !!s.motion.bump;
+        const moverId = s.motion.id;
+        const whoLbl = s.byId[moverId] ? s.byId[moverId].label : null;
+        const covIsMan = m.defense.isMan(s.coverageKey);
+        const covDefs = s.defense.filter((d) => d.pos !== "DL" && d.pos !== "EDGE");
+        const covTotal = covDefs.length;
+
+        // 1) Visible chip must NEVER contain side counts ("left, ... right" or "→")
+        if (motionAlert && (/left,\s*\d+\s*right|→/i.test(motionAlert.text))) {
+          bad("motion_record_truth", `visible Motion chip must not carry side counts: "${motionAlert.text}"`);
+        }
+
+        // 2) Drawn side counts must exist, be conserved (L + R === covTotal before AND after), and match drawn positions
         const preL = preM.defSides.L;
         const preR = preM.defSides.R;
         const postL = postM.defSides.L;
         const postR = postM.defSides.R;
-        const sidesChanged = preL !== postL || preR !== postR;
+        if (preL + preR !== covTotal || postL + postR !== covTotal) {
+          bad("motion_record_truth", `side counts dropped defender(s): pre=${preL}+${preR} post=${postL}+${postR} vs covTotal=${covTotal}`);
+        }
+        if (preM.source !== "drawn" || postM.source !== "drawn") {
+          bad("motion_record_truth", `motion snapshots must record drawn on-screen positions (pre=${preM.source}, post=${postM.source})`);
+        }
+
+        // Check any printed side counts anywhere in visible or collapsed notes
+        const countTexts = [motionText, covCountNote ? covCountNote.text : null].filter(Boolean);
+        for (const ct of countTexts) {
+          const mOld = ct.match(/defense (\d+) left, (\d+) right → (\d+) and (\d+)/);
+          if (mOld) {
+            bad("motion_record_truth", `legacy non-conserved side-count wording "${mOld[0]}" in "${ct}"`);
+          }
+          const mNew = ct.match(/Coverage alignment: (\d+) left, (\d+) right → (\d+) left, (\d+) right \((\d+) coverage defenders\)/);
+          if (mNew) {
+            const [a, b, c, dCnt, tot] = [Number(mNew[1]), Number(mNew[2]), Number(mNew[3]), Number(mNew[4]), Number(mNew[5])];
+            if (a + b !== tot || c + dCnt !== tot || tot !== covTotal || a !== preL || b !== preR || c !== postL || dCnt !== postR || (a === c && b === dCnt)) {
+              bad("motion_record_truth", `coverage alignment counts mismatch "${mNew[0]}" vs (${preL},${preR}->${postL},${postR}, tot=${covTotal})`);
+            }
+          }
+        }
+
+        // 3) Check peakDist exists on postMotion snapshot
+        const missingPeak = covDefs.some((d) => !postM.def[d.id] || !Number.isFinite(postM.def[d.id].peakDist));
+        if (missingPeak) {
+          bad("motion_record_truth", `postMotion missing peakDist on coverage defenders`);
+        }
+
+        // 4) Determine true man traveler from followerId OR shift man-assignment continuity
+        const preMan = covDefs.find((d) => preM.def[d.id]?.assign?.t === "man" && preM.def[d.id]?.assign?.targetId === moverId) || null;
+        const postMan = covDefs.find((d) => postM.def[d.id]?.assign?.t === "man" && postM.def[d.id]?.assign?.targetId === moverId) || null;
+        let travelerId = s.motion.followerId || null;
+        if (!travelerId && s.motion.type === "shift" && preMan && postMan && preMan.id === postMan.id) {
+          const p0 = preM.def[preMan.id];
+          const p1 = postM.def[preMan.id];
+          if (p0 && p1 && Math.hypot(p1.x - p0.x, p1.y - p0.y) >= 3.0) travelerId = preMan.id;
+        }
+        const travelerRole = travelerId && s.byId[travelerId] ? normRole(s.byId[travelerId].role) : null;
+        const bump = !!s.motion.bump;
 
         const targetCovIds = new Set();
         const tiM = s.throwInfo;
@@ -3231,8 +3281,7 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
           return "across";
         };
         const moved = [];
-        for (const d of s.defense) {
-          if (d.pos === "DL" || d.pos === "EDGE") continue;
+        for (const d of covDefs) {
           const p0 = preM.def[d.id];
           const p1 = postM.def[d.id];
           if (!p0 || !p1) continue;
@@ -3243,86 +3292,72 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
         }
         moved.sort((a, b) => (b.onTarget ? 1 : 0) - (a.onTarget ? 1 : 0) || b.dist - a.dist);
         const primary = moved[0] || null;
-        const fP0 = fId ? preM.def[fId] : null;
-        const fP1 = fId ? postM.def[fId] : null;
-        const fDist = fP0 && fP1 ? Math.hypot(fP1.x - fP0.x, fP1.y - fP0.y) : 0;
-        const fOnTarget = !!(fId && targetCovIds.has(fId));
+        const sidesChanged = preL !== postL || preR !== postR;
 
-        const expectAny = !!(fId || bump || sidesChanged || moved.length > 0);
+        const expectAny = !!(travelerId || bump || moved.length > 0 || sidesChanged);
+        // A man tell from a traveling defender is ALWAYS visible!
         const expectMattered = !!(
-          (fId && (fOnTarget || fDist >= 3 || sidesChanged)) ||
-          (bump && (sidesChanged || (primary && (primary.onTarget || primary.dist >= 3)))) ||
-          (!fId && !bump && (sidesChanged || (primary && (primary.onTarget || primary.dist >= 3))))
+          travelerId ||
+          sidesChanged ||
+          (primary && (primary.onTarget || primary.dist >= 3.0))
         );
 
         if (!expectAny) {
           if (motionText) bad("motion_record_truth", `expected silent motion when nothing moved, got "${motionText}"`);
+        } else if (!motionText) {
+          bad("motion_record_truth", `expected motion line (traveler=${travelerId}, covIsMan=${covIsMan}, topMove=${primary ? `${primary.role}:${primary.dist.toFixed(1)}` : "none"}), got none`);
         } else {
-          if (!motionText) {
-            bad("motion_record_truth", `expected motion line (fId=${fId}, bump=${bump}, sides=${preL}/${preR}->${postL}/${postR}, topMove=${primary ? `${primary.role}:${primary.dist.toFixed(1)}` : "none"}), got none`);
-          } else {
-            // Check tell lead matches followerId / bump exactly
-            if (fId) {
-              if (!motionText.startsWith(`man: ${fRole} traveled with ${whoLbl}`)) {
-                bad("motion_record_truth", `man-follow tell mismatch: "${motionText}" (expected "man: ${fRole} traveled with ${whoLbl}...")`);
-              }
-            } else if (bump) {
-              if (!motionText.startsWith(`man (passed off): nobody traveled with ${whoLbl}`)) {
-                bad("motion_record_truth", `man-bump tell mismatch: "${motionText}"`);
-              }
-            } else {
-              if (!motionText.startsWith("zone: nobody traveled")) {
-                bad("motion_record_truth", `zone tell mismatch: "${motionText}"`);
-              }
-            }
+          // 5) Tell MUST NEVER contradict the coverage named on the card!
+          if (covIsMan && /^zone:/i.test(motionText)) {
+            bad("motion_record_truth", `man coverage (${s.coverageKey}) mislabeled as zone: "${motionText}"`);
+          }
+          if (!covIsMan && /^man\b/i.test(motionText)) {
+            bad("motion_record_truth", `zone coverage (${s.coverageKey}) mislabeled as man: "${motionText}"`);
+          }
+          if (travelerId && !motionText.startsWith(`man: ${travelerRole} traveled with ${whoLbl}`)) {
+            bad("motion_record_truth", `traveler tell mismatch: "${motionText}" (expected "man: ${travelerRole} traveled with ${whoLbl}")`);
+          }
 
-            // Check shifted defender distance & direction against actual record positions
-            const mShift = motionText.match(/\b([A-Z]+) shifted (\d+\.\d) yd (inside|outside|across)/);
-            if (mShift) {
-              const [, roleStr, distStr, dirStr] = mShift;
-              const match = moved.find((x) => x.role === roleStr && x.dist.toFixed(1) === distStr && x.dir === dirStr);
-              if (!match) {
-                bad("motion_record_truth", `shift claim "${mShift[0]}" not substantiated by record moved=${JSON.stringify(moved)}`);
-              }
+          // 6) No receiver named twice in one motion line ("traveled with H, onto H")
+          for (const lbl of ["X", "Y", "Z", "H", "F", "RB"]) {
+            const hits = motionText.match(new RegExp(`\\b${lbl}\\b`, "g"));
+            if (hits && hits.length > 1) {
+              bad("motion_record_truth", `receiver "${lbl}" named ${hits.length} times in motion line: "${motionText}"`);
             }
+          }
 
-            // Check "onto X" prints ONLY when named defender is near or contest on release target
-            const mOnto = motionText.match(/\bonto ([A-Z0-9]+)\b/);
-            if (mOnto) {
-              const claimedTgt = mOnto[1];
-              const okDef = fId ? fOnTarget : !!(primary && primary.onTarget);
-              if (!okDef || claimedTgt !== tgtLblM) {
-                bad("motion_record_truth", `"onto ${claimedTgt}" unsubstantiated (tgtLbl=${tgtLblM}, okDef=${okDef}): "${motionText}"`);
-              }
+          // 7) Shifted defender distance & direction match record
+          const mShift = motionText.match(/\b([A-Z]+) shifted (\d+\.\d) yd (inside|outside|across)/);
+          if (mShift) {
+            const [, roleStr, distStr, dirStr] = mShift;
+            const match = moved.find((x) => x.role === roleStr && x.dist.toFixed(1) === distStr && x.dir === dirStr);
+            if (!match) {
+              bad("motion_record_truth", `shift claim "${mShift[0]}" not substantiated by record moved=${JSON.stringify(moved)}`);
             }
+          }
 
-            // Check side counts match preMotion / postMotion exactly
-            const mSides = motionText.match(/defense (\d+) left, (\d+) right → (\d+) and (\d+)/);
-            if (mSides) {
-              if (
-                !sidesChanged ||
-                Number(mSides[1]) !== preL ||
-                Number(mSides[2]) !== preR ||
-                Number(mSides[3]) !== postL ||
-                Number(mSides[4]) !== postR
-              ) {
-                bad("motion_record_truth", `side counts "${mSides[0]}" != (${preL},${preR} -> ${postL},${postR})`);
-              }
+          // 8) "onto X" prints ONLY when named defender is near/contest on release target
+          const mOnto = motionText.match(/\bonto ([A-Z0-9]+)\b/);
+          if (mOnto) {
+            const claimedTgt = mOnto[1];
+            const okDef = !travelerId && !!(primary && primary.onTarget);
+            if (!okDef || claimedTgt !== tgtLblM) {
+              bad("motion_record_truth", `"onto ${claimedTgt}" unsubstantiated (tgtLbl=${tgtLblM}, okDef=${okDef}): "${motionText}"`);
             }
+          }
 
-            // Check placement: mattered -> visible Motion alert (unless Sub + Scouted took both alert slots); !mattered -> top collapsed Snap note
-            const highPriorityCount = (fb.alerts || []).filter((a) => a.tag === "Sub" || a.tag === "Scouted").length;
-            if (expectMattered && highPriorityCount < 2) {
-              if (!motionAlert) bad("motion_record_truth", `material motion should be visible Motion alert, was in notes: "${motionText}"`);
-            } else if (!expectMattered) {
-              if (motionAlert) bad("motion_record_truth", `minor motion should be collapsed Snap note, not visible alert: "${motionText}"`);
-              if (!motionNote || visibleNotes[0] !== motionNote) {
-                bad("motion_record_truth", `minor motion note should be top collapsed Snap note (visibleNotes=${JSON.stringify(visibleNotes.map((x) => x.text))})`);
-              }
-            } else if (expectMattered && highPriorityCount >= 2) {
-              if (motionAlert) bad("motion_record_truth", `Motion alert must sit below Sub + Scouted within 2-alert height budget`);
-              if (!motionNote) bad("motion_record_truth", `demoted Motion fact missing from Snap notes when Sub + Scouted filled alerts`);
+          // 9) Placement check: mattered (incl. EVERY man traveler!) -> visible Motion alert unless Sub+Scouted took both slots
+          const highPriorityCount = (fb.alerts || []).filter((a) => a.tag === "Sub" || a.tag === "Scouted").length;
+          if (expectMattered && highPriorityCount < 2) {
+            if (!motionAlert) bad("motion_record_truth", `material motion (traveler=${!!travelerId}) should be visible Motion alert, was in notes: "${motionText}"`);
+          } else if (!expectMattered) {
+            if (motionAlert) bad("motion_record_truth", `minor motion should be collapsed Snap note, not visible alert: "${motionText}"`);
+            if (!motionNote || visibleNotes[0] !== motionNote) {
+              bad("motion_record_truth", `minor motion note should be top collapsed Snap note (visibleNotes=${JSON.stringify(visibleNotes.map((x) => x.text))})`);
             }
+          } else if (expectMattered && highPriorityCount >= 2) {
+            if (motionAlert) bad("motion_record_truth", `Motion alert must sit below Sub + Scouted within 2-alert height budget`);
+            if (!motionNote) bad("motion_record_truth", `demoted Motion fact missing from Snap notes when Sub + Scouted filled alerts`);
           }
         }
       }
@@ -4688,6 +4723,39 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
         p.state.throwInfo = { t: 2.5, targetId: z.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: z.id, label: z.label, readNum: 2, sep: 1.4, depth: 15, open: 0.45, near: rcb.id, contest: rcb.id }] };
         p.result = { kind: "incomplete", why: "contested", yards: 0, t: 2.9 };
       },
+    });
+    // 9i. Motion pass-1 regression probes (M10 Y Shift vs Cover 1 Man, M38 disguised Cover 1, Yo-yo vs Man peak travel)
+    runSynth("P8-M10-y-shift-under-cover1-man", {
+      book: "johnson",
+      call: cShift,
+      def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.4 }),
+      sit: SIT,
+      grade: gB,
+    });
+    const cYoYo = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: "dagger-stick", motion: "return" });
+    runSynth("P8-yoyo-man-peak-travel-visible", {
+      call: cYoYo,
+      def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.3 }),
+      sit: SIT,
+      grade: gB,
+      mutate: (p) => {
+        const x = p.state.byRole.f1;
+        const lcb = p.state.defense.find((d) => d.role === "LCB");
+        const nb = p.state.defense.find((d) => d.role === "NB");
+        if (nb) p.state.motion.followerId = nb.id;
+        p.state.motion.bump = false;
+        // Throw away from H (to X) so ONLY peak travel / man tell promotes Yo-yo to visible chip!
+        p.ai.threw = { id: x.id, why: "read", real: 0.85 };
+        p.state.throwInfo = { t: 2.0, targetId: x.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: x.id, label: x.label, readNum: 1, sep: 2.2, depth: 12, open: 0.85, near: lcb.id, contest: lcb.id }] };
+        p.result = { kind: "complete", yards: 12, catcher: x.id, t: 2.5 };
+      },
+    });
+    runSynth("P8-M38-disguised-cover1-drawn-counts", {
+      call: cDagZip,
+      def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.3 }),
+      sit: SIT,
+      grade: gB,
+      seed: 3838,
     });
   }
 
