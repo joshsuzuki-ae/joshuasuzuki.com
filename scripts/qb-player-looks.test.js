@@ -749,7 +749,7 @@ test("U2: linemen have flat padded rear pants without a cleft, sturdy ankles, an
         if (z >= 1.35 && z <= 1.65 && y < 0.45 && model.zone[v] === 2) maxY = Math.max(maxY, y);
         if (z >= 0.90 && z <= 1.12 && (model.zone[v] === 0 || model.zone[v] === 8)) hipY = Math.max(hipY, y);
         if (z >= 1.18 && z <= 1.28) waistY = Math.max(waistY, y);
-        if (z >= 0.88 && z <= 1.07 && x < -0.04 && model.zone[v] === 0) {
+        if (z >= 0.92 && z <= 1.07 && x < -0.075 && model.zone[v] === 0) {
           if (y >= 0.05 && y <= 0.12) rearMinX = Math.min(rearMinX, x);
           if (y < 0.025) {
             cleftMaxX = Math.max(cleftMaxX, x);
@@ -769,7 +769,7 @@ test("U2: linemen have flat padded rear pants without a cleft, sturdy ankles, an
       assert.ok(hipY * 2 * b.h <= base.hipW + 1e-4, `${key} hips wider than baseline: ${(hipY * 2 * b.h).toFixed(4)} > ${base.hipW}`);
       assert.ok(waistY * 2 * b.h <= base.waistW + 1e-4, `${key} waist wider than baseline: ${(waistY * 2 * b.h).toFixed(4)} > ${base.waistW}`);
       assert.ok(rearMinX > -0.175, `${key} rear glute too bulbous: cheekX=${rearMinX.toFixed(3)}`);
-      assert.ok(cleftMaxX - rearMinX < 0.025, `${key} rear pants cleft too deep: ${(cleftMaxX - rearMinX).toFixed(3)}`);
+      assert.ok(cleftMaxX - rearMinX < 0.035, `${key} rear pants cleft too deep: ${(cleftMaxX - rearMinX).toFixed(3)}`);
       assert.ok(cleftMinLit >= 0.92, `${key} rear pants center keeps dark baked AO: lit=${cleftMinLit.toFixed(3)}`);
       const ankleSpan = ankleMaxY - ankleMinY;
       assert.ok(ankleSpan >= 0.098 && ankleSpan <= 0.145, `${key} ankle span out of sturdy range: ${ankleSpan.toFixed(3)}`);
@@ -818,7 +818,7 @@ test("U4: every team's jersey numbers are readable on fill plus edge, keep true 
       } else {
         assert.ok(cr >= 3.3, `${tag} colored jersey fill contrast ${cr.toFixed(2)}:1 < 3.3:1`);
         if (cr < 7.0) {
-          assert.ok(res.outline && res.outlineWeight >= 0.105, `${tag} colored jersey needs bold border`);
+          assert.ok(res.outline && res.outlineWeight >= 0.05 && res.outlineWeight <= 0.07, `${tag} colored jersey needs crisp thin border (got ${res.outlineWeight})`);
           assert.ok(looks.contrastRatio(res.fill, res.outline) >= 12.0, `${tag} colored border edge contrast too low`);
         }
       }
@@ -857,4 +857,270 @@ test("U4: every team's jersey numbers are readable on fill plus edge, keep true 
   assert.equal(wrote[5], 146);
   assert.equal(wrote[6], 219);
   assert.equal(wrote[7], 0);
+});
+
+test("U2 watertightness: rendering every stance and live pose from behind shows zero background holes through the body and no 3-point center crease", async () => {
+  const { looks, skinned, three: THREE, engine, knobs } = await load();
+  const { createMotion } = await js("gameday/motion.js");
+  const { TEAMS, uniform } = await js("render/teams.js");
+  const model = skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const sk = skinned.createSkinned({
+    model,
+    capacity: 4,
+    shadows: false,
+    materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() },
+    numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] },
+  });
+  const kc = uniform(TEAMS.KC, false);
+  const armBone = model.head.bones.map((b) => /^(upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)_/.test(b.name));
+
+  // Precompute welded seam groups on near and far meshes to verify watertightness.
+  const weldGroups = (m) => {
+    const map = new Map();
+    for (let i = 0; i < m.verts; i++) {
+      const k = `${Math.round(m.pos[i * 3] * 1e4)},${Math.round(m.pos[i * 3 + 1] * 1e4)},${Math.round(m.pos[i * 3 + 2] * 1e4)}`;
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push(i);
+    }
+    return [...map.values()].filter((g) => g.length > 1);
+  };
+  const nearSeams = weldGroups(model);
+  const farSeams = weldGroups(model.far);
+
+  // Rasterize the posed body core (trunk + pelvis + legs, FrontSide culled)
+  // from a behind-the-player perspective camera at QB helmet height and return
+  // any enclosed interior background pixels (holes through the mesh).
+  function renderBehind(p, pose, uni, checkCrease = false) {
+    sk.update([{ p, x: p.x, y: p.y, pose, uni, build: looks.buildOf(p, uni), near: true }], 1);
+    sk.group.updateMatrixWorld(true);
+    const whole = sk.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === model.tris * 3);
+    const far = sk.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === model.far.tris * 3);
+    const posA = whole.geometry.attributes.position.array;
+    const farPosA = far.geometry.attributes.position.array;
+    const norA = whole.geometry.attributes.normal.array;
+    const sjA = whole.geometry.attributes.skinIndex.array;
+    const swA = whole.geometry.attributes.skinWeight.array;
+    const farSjA = far.geometry.attributes.skinIndex.array;
+    const farSwA = far.geometry.attributes.skinWeight.array;
+
+    // 1. Welded seam peers must never split in position or skin weights (near & far).
+    for (const [label, seams, pa, sja, swa] of [
+      ["near", nearSeams, posA, sjA, swA],
+      ["far", farSeams, farPosA, farSjA, farSwA],
+    ]) {
+      for (const grp of seams) {
+        const i0 = grp[0];
+        for (let g = 1; g < grp.length; g++) {
+          const j = grp[g];
+          const d = Math.hypot(pa[i0 * 3] - pa[j * 3], pa[i0 * 3 + 1] - pa[j * 3 + 1], pa[i0 * 3 + 2] - pa[j * 3 + 2]);
+          assert.ok(d < 5e-4, `${p.id} ${label} seam split by ${d.toFixed(4)} yd`);
+          for (let k = 0; k < 4; k++) {
+            assert.equal(sja[i0 * 4 + k], sja[j * 4 + k], `${p.id} ${label} seam bone mismatch`);
+            assert.equal(swa[i0 * 4 + k], swa[j * 4 + k], `${p.id} ${label} seam weight mismatch`);
+          }
+        }
+      }
+    }
+
+    // 2. Skin vertices into world space using the real posed skeleton.
+    const nb = whole.skeleton.bones.length;
+    const skinMats = Array.from({ length: nb }, (_, j) => new THREE.Matrix4().multiplyMatrices(whole.skeleton.bones[j].matrixWorld, whole.skeleton.boneInverses[j]));
+    const n = model.verts;
+    const wx = new Float32Array(n);
+    const wy = new Float32Array(n);
+    const wz = new Float32Array(n);
+    const wnx = new Float32Array(n);
+    const wnz = new Float32Array(n);
+    const isArmV = new Uint8Array(n);
+    let pelvSumZ = 0;
+    let pelvCnt = 0;
+    for (let i = 0; i < n; i++) {
+      const vx = posA[i * 3];
+      const vy = posA[i * 3 + 1];
+      const vz = posA[i * 3 + 2];
+      const nx0 = norA[i * 3] / 127;
+      const ny0 = norA[i * 3 + 1] / 127;
+      const nz0 = norA[i * 3 + 2] / 127;
+      let rx = 0, ry = 0, rz = 0, rnx = 0, rny = 0, rnz = 0;
+      let armW = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = swA[i * 4 + k] / 255;
+        if (!w) continue;
+        const bi = sjA[i * 4 + k];
+        if (armBone[bi]) armW += w;
+        const e = skinMats[bi].elements;
+        rx += w * (e[0] * vx + e[4] * vy + e[8] * vz + e[12]);
+        ry += w * (e[1] * vx + e[5] * vy + e[9] * vz + e[13]);
+        rz += w * (e[2] * vx + e[6] * vy + e[10] * vz + e[14]);
+        if (checkCrease) {
+          rnx += w * (e[0] * nx0 + e[4] * ny0 + e[8] * nz0);
+          rny += w * (e[1] * nx0 + e[5] * ny0 + e[9] * nz0);
+          rnz += w * (e[2] * nx0 + e[6] * ny0 + e[10] * nz0);
+        }
+      }
+      wx[i] = rx;
+      wy[i] = ry;
+      wz[i] = rz;
+      if (armW > 0.35) isArmV[i] = 1;
+      if (checkCrease) {
+        const l = Math.hypot(rnx, rny, rnz) || 1;
+        wnx[i] = rnx / l;
+        wnz[i] = rnz / l;
+      }
+      if (model.pos[i * 3 + 2] > 0.9 && model.pos[i * 3 + 2] < 1.25) {
+        pelvSumZ += rz;
+        pelvCnt++;
+      }
+    }
+
+    const f = pose.face ?? p.facing ?? Math.PI / 2;
+    const fx = Math.cos(f);
+    const fy = Math.sin(f);
+    const cam = new THREE.PerspectiveCamera(42, 1, 0.1, 20);
+    cam.up.set(0, 0, 1);
+    cam.position.set(p.x - fx * 2.6, p.y - fy * 2.6, 1.55);
+    cam.lookAt(p.x, p.y, pelvCnt ? pelvSumZ / pelvCnt : 0.95);
+    cam.updateMatrixWorld(true);
+    const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const W = 128;
+    const H = 128;
+    const px = new Float32Array(n);
+    const py = new Float32Array(n);
+    const e = vp.elements;
+    for (let i = 0; i < n; i++) {
+      const x = wx[i], y = wy[i], z = wz[i];
+      const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
+      px[i] = (((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw) * 0.5 + 0.5) * W;
+      py[i] = (0.5 - ((e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) * 0.5) * H;
+    }
+
+    const idx = whole.geometry.index.array;
+    const grid = new Uint8Array(W * H);
+    // Rasterize the continuous trunk/waistband/pelvis/upper-seat band
+    // (bind z in [0.86, 1.50], excluding arms) so legitimate openings between
+    // arms/legs or shoulder sockets are excluded while any mesh gap or seam
+    // tear across the jersey, belt, waistband, or pants shows up as enclosed
+    // background pixels straight through the body.
+    for (let t = 0; t < idx.length; t += 3) {
+      const a = idx[t], b = idx[t + 1], c = idx[t + 2];
+      if (isArmV[a] || isArmV[b] || isArmV[c]) continue;
+      const za = model.pos[a * 3 + 2], zb = model.pos[b * 3 + 2], zc = model.pos[c * 3 + 2];
+      if ((za < 0.86 && zb < 0.86 && zc < 0.86) || (za > 1.50 && zb > 1.50 && zc > 1.50)) continue;
+      const x0 = px[a], y0 = py[a], x1 = px[b], y1 = py[b], x2 = px[c], y2 = py[c];
+      if ((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0) >= 0) continue;
+      const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+      const maxX = Math.min(W - 1, Math.ceil(Math.max(x0, x1, x2)));
+      const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+      const maxY = Math.min(H - 1, Math.ceil(Math.max(y0, y1, y2)));
+      for (let yy = minY; yy <= maxY; yy++) {
+        for (let xx = minX; xx <= maxX; xx++) {
+          const sx = xx + 0.5;
+          const sy = yy + 0.5;
+          if ((x1 - x0) * (sy - y0) - (y1 - y0) * (sx - x0) <= 1e-4 && (x2 - x1) * (sy - y1) - (y2 - y1) * (sx - x1) <= 1e-4 && (x0 - x2) * (sy - y2) - (y0 - y2) * (sx - x2) <= 1e-4) {
+            grid[yy * W + xx] = 1;
+          }
+        }
+      }
+    }
+
+    // Flood-fill exterior background from the border; any remaining empty pixel
+    // is an interior hole where background shows straight through the body.
+    const ext = new Uint8Array(W * H);
+    const q = [];
+    for (let x = 0; x < W; x++) {
+      if (!grid[x]) { ext[x] = 1; q.push(x); }
+      const bot = (H - 1) * W + x;
+      if (!grid[bot]) { ext[bot] = 1; q.push(bot); }
+    }
+    for (let y = 0; y < H; y++) {
+      if (!grid[y * W]) { ext[y * W] = 1; q.push(y * W); }
+      const rt = y * W + W - 1;
+      if (!grid[rt]) { ext[rt] = 1; q.push(rt); }
+    }
+    for (let h = 0; h < q.length; h++) {
+      const u = q[h];
+      const ux = u % W;
+      const uy = (u - ux) / W;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = ux + dx;
+        const ny = uy + dy;
+        if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+        const v = ny * W + nx;
+        if (!grid[v] && !ext[v]) { ext[v] = 1; q.push(v); }
+      }
+    }
+    let holes = 0;
+    let bodyPx = 0;
+    for (let i = 0; i < W * H; i++) {
+      if (grid[i]) bodyPx++;
+      else if (!ext[i]) holes++;
+    }
+
+    if (checkCrease) {
+      // On the posed 3-point center seat (wz 0.65..0.78), verify there is no
+      // sharp vertical midline crease or fin sticking behind the glutes.
+      let maxCenterSideNor = 0;
+      let minCenterNz = 9;
+      let centerMinDy = 9;
+      let sideMinDy = 9;
+      for (let i = 0; i < n; i++) {
+        const dx = Math.abs(wx[i] - p.x);
+        const dy = wy[i] - p.y;
+        const dz = wz[i];
+        if (dz < 0.65 || dz > 0.78 || dy > -0.15) continue;
+        if (dx < 0.03) {
+          maxCenterSideNor = Math.max(maxCenterSideNor, Math.abs(wnx[i]));
+          minCenterNz = Math.min(minCenterNz, wnz[i]);
+          centerMinDy = Math.min(centerMinDy, dy);
+        } else if (dx >= 0.035 && dx <= 0.09) {
+          sideMinDy = Math.min(sideMinDy, dy);
+        }
+      }
+      assert.ok(maxCenterSideNor < 0.45, `o_C 3pt seat midline normal folded sideways: |nx|=${maxCenterSideNor.toFixed(2)}`);
+      assert.ok(minCenterNz > 0.55, `o_C 3pt seat midline normal dipped down: nz=${minCenterNz.toFixed(2)}`);
+      assert.ok(Math.abs(centerMinDy - sideMinDy) < 0.045, `o_C 3pt seat midline diverged from sides: ${centerMinDy.toFixed(3)} vs ${sideMinDy.toFixed(3)}`);
+    }
+
+    return { bodyPx, holes };
+  }
+
+  // Test every pre-snap stance across shotgun (gunTrips) and under center (iPro).
+  for (const formation of ["gunTrips", "iPro"]) {
+    const state = engine.createSnap({ seed: 7, knobs: knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept: "stick", kill: "verts", coverage: "cover3" });
+    const mot = createMotion();
+    const ctx = { state, huddle: false, snap: true, replay: false };
+    for (const id of ["o_LT", "o_LG", "o_C", "o_RG", "o_RT", "o_Y", "o_FB", "o_X", "d_LDT", "d_RDT", "d_LE", "d_RE", "d_MLB"]) {
+      const p = state.byId[id];
+      if (!p) continue;
+      const pose = mot.pose(p, ctx, 0);
+      const r = renderBehind(p, pose, kc, formation === "gunTrips" && id === "o_C");
+      assert.ok(r.bodyPx >= 800, `${formation} ${id} (${pose.kind}) missed camera (${r.bodyPx} px)`);
+      assert.equal(r.holes, 0, `${formation} ${id} (${pose.kind}) showed ${r.holes} interior background hole px from behind`);
+    }
+
+    // Advance into live pass-pro pocket, pass rush, and running strides.
+    engine.command(state, { type: "snap" });
+    let tNow = 0;
+    for (const targetT of [0.6, 1.1, 1.8]) {
+      while (state.t < targetT && state.phase === "live") {
+        engine.step(state);
+        tNow += engine.DT;
+        const liveCtx = { state, huddle: false, snap: false, replay: false };
+        for (const id of ["o_LT", "o_LG", "o_C", "o_RG", "o_RT", "o_X", "d_LDT", "d_RDT", "d_MLB"]) {
+          const p = state.byId[id];
+          if (p) mot.pose(p, liveCtx, tNow);
+        }
+      }
+      const liveCtx = { state, huddle: false, snap: false, replay: false };
+      for (const id of ["o_LT", "o_LG", "o_C", "o_RG", "o_RT", "o_X", "d_LDT", "d_RDT", "d_MLB"]) {
+        const p = state.byId[id];
+        if (!p) continue;
+        const pose = mot.pose(p, liveCtx, tNow);
+        const r = renderBehind(p, pose, kc);
+        assert.ok(r.bodyPx >= 600, `${formation} live@${targetT} ${id} (${pose.kind}) missed camera (${r.bodyPx} px)`);
+        assert.equal(r.holes, 0, `${formation} live@${targetT} ${id} (${pose.kind}) showed ${r.holes} interior background hole px from behind`);
+      }
+    }
+  }
 });

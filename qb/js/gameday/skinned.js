@@ -236,19 +236,110 @@ export function createSkinned(opts) {
   };
   const nearMeta = dressMeta(model);
   const farMeta = dressMeta(model.far);
+  const weldOf = (pos, n) => {
+    const map = new Map();
+    const groups = new Int32Array(n);
+    for (let i = 0; i < n; i++) {
+      const k = `${Math.round(pos[i * 3] * 1e4)},${Math.round(pos[i * 3 + 1] * 1e4)},${Math.round(pos[i * 3 + 2] * 1e4)}`;
+      let g = map.get(k);
+      if (g === undefined) {
+        g = map.size;
+        map.set(k, g);
+      }
+      groups[i] = g;
+    }
+    return { groups, count: map.size };
+  };
+  const nearWeld = weldOf(model.pos, H.verts);
+  const farWeld = weldOf(model.far.pos, model.far.verts);
+  const ss = (a, b, x) => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  // Smooth rear-seat pelvis/thigh skin weights so deep three-point squats
+  // stretch football pants cleanly across the tailbone instead of creasing
+  // between adjacent pelvis- and thigh-bound vertices, and lock welded seam
+  // pairs to identical skin weights so no seam can ever open under pose flexion.
+  const smoothSeatWeights = (m, weld) => {
+    const sj = new Uint8Array(m.sj);
+    const sw = new Uint8Array(m.sw);
+    const pack = (i, map) => {
+      const top = [...map.entries()].filter((e) => e[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 4);
+      while (top.length < 4) top.push([top[0] ? top[0][0] : iPelvis, 0]);
+      const sum = top.reduce((s, e) => s + e[1], 0) || 1;
+      let rem = 255;
+      for (let k = 0; k < 4; k++) {
+        sj[i * 4 + k] = top[k][0];
+        const b = k === 3 ? rem : Math.round((top[k][1] / sum) * 255);
+        sw[i * 4 + k] = Math.max(0, Math.min(255, b));
+        rem -= sw[i * 4 + k];
+      }
+      if (rem !== 0) sw[i * 4] = Math.max(0, Math.min(255, sw[i * 4] + rem));
+    };
+    const members = Array.from({ length: weld.count }, () => []);
+    for (let i = 0; i < m.verts; i++) members[weld.groups[i]].push(i);
+    for (let i = 0; i < m.verts; i++) {
+      const x = m.pos[i * 3];
+      const ay = Math.abs(m.pos[i * 3 + 1]);
+      const z = m.pos[i * 3 + 2];
+      if (x >= -0.07 || z <= 0.88 || z >= 1.04 || ay >= 0.13) continue;
+      const zW = ss(0.88, 0.95, z) * (1 - ss(0.99, 1.04, z));
+      const yW = 1 - ss(0.04, 0.13, ay);
+      const xW = ss(-0.07, -0.11, x);
+      const wantPelvis = 0.92 * zW * yW * xW;
+      if (wantPelvis <= 0.01) continue;
+      const mix = new Map();
+      let curPelvis = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = sw[i * 4 + k] / 255;
+        if (!w) continue;
+        const b = sj[i * 4 + k];
+        if (b === iPelvis) curPelvis += w;
+        else mix.set(b, (mix.get(b) || 0) + w);
+      }
+      if (wantPelvis <= curPelvis) continue;
+      const keep = (1 - wantPelvis) / Math.max(1e-4, 1 - curPelvis);
+      for (const [b, w] of mix) mix.set(b, w * keep);
+      mix.set(iPelvis, wantPelvis);
+      pack(i, mix);
+    }
+    // Equalize skin weights across welded seam peers so coincident vertices
+    // never diverge under any bone rotation.
+    for (const grp of members) {
+      if (grp.length < 2) continue;
+      const i0 = grp[0];
+      let differ = false;
+      for (let g = 1; g < grp.length && !differ; g++) {
+        const j = grp[g];
+        for (let k = 0; k < 4; k++) if (sj[i0 * 4 + k] !== sj[j * 4 + k] || sw[i0 * 4 + k] !== sw[j * 4 + k]) differ = true;
+      }
+      if (!differ) continue;
+      const mix = new Map();
+      for (const idx of grp) {
+        for (let k = 0; k < 4; k++) {
+          const w = sw[idx * 4 + k];
+          if (w) mix.set(sj[idx * 4 + k], (mix.get(sj[idx * 4 + k]) || 0) + w);
+        }
+      }
+      for (const idx of grp) pack(idx, mix);
+    }
+    return { sj, sw };
+  };
+  const nearWeights = smoothSeatWeights(model, nearWeld);
+  const farWeights = smoothSeatWeights(model.far, farWeld);
   // What every player's copy of a body shares: all but where its corners are
   // (his build) and what color they are (his uniform and dress).
-  const shared = (m, meta) => {
+  const shared = (m, meta, weights) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute("normal", new THREE.BufferAttribute(m.nor, 3, true));
-    g.setAttribute("skinIndex", new THREE.BufferAttribute(m.sj, 4));
-    g.setAttribute("skinWeight", new THREE.BufferAttribute(m.sw, 4, true));
+    g.setAttribute("skinIndex", new THREE.BufferAttribute(weights.sj, 4));
+    g.setAttribute("skinWeight", new THREE.BufferAttribute(weights.sw, 4, true));
     g.setAttribute("aAlong", meta.along);
     g.setIndex(new THREE.BufferAttribute(m.index, 1));
     return g;
   };
-  const base = shared(model, nearMeta);
-  const farBase = shared(model.far, farMeta);
+  const base = shared(model, nearMeta, nearWeights);
+  const farBase = shared(model.far, farMeta, farWeights);
 
   // The number plates, as one more small skinned mesh a player.
   const PU = H.plate.u;
@@ -319,26 +410,6 @@ export function createSkinned(opts) {
   );
   const shY0 = Math.abs(bp[B("upperarm_l")].y);
   const armSpan = Math.abs(bp[B("lowerarm_l")].y) - shY0 || 0.26;
-  const ss = (a, b, x) => {
-    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
-    return t * t * (3 - 2 * t);
-  };
-  const weldOf = (pos, n) => {
-    const map = new Map();
-    const groups = new Int32Array(n);
-    for (let i = 0; i < n; i++) {
-      const k = `${Math.round(pos[i * 3] * 1e4)},${Math.round(pos[i * 3 + 1] * 1e4)},${Math.round(pos[i * 3 + 2] * 1e4)}`;
-      let g = map.get(k);
-      if (g === undefined) {
-        g = map.size;
-        map.set(k, g);
-      }
-      groups[i] = g;
-    }
-    return { groups, count: map.size };
-  };
-  const nearWeld = weldOf(model.pos, H.verts);
-  const farWeld = weldOf(model.far.pos, model.far.verts);
   const recomputeNormals = (pos, index, weld, srcNor, sj, zone, n) => {
     const acc = new Float32Array(weld.count * 3);
     const groups = weld.groups;
@@ -646,9 +717,10 @@ export function createSkinned(opts) {
             nz += w * (a.z + (z - a.z) * armThick);
           } else if (part === THIGH) {
             // Athletic quads on linemen, jumbo FB, and RBs without pear-shaped
-            // hip flare or bulbous glute projection.
+            // hip flare or bulbous glute projection. Ramp hipOut smoothly
+            // through y = 0 so mirrored midline vertices never split.
             const upT = ss(0.58, 0.98, z);
-            const hipOut = sy * 0.010 * belly * upT;
+            const hipOut = Math.max(-1, Math.min(1, y / 0.04)) * 0.010 * belly * upT;
             const rearGlute = x < a.x ? ss(0.82, 1.02, z) : 0;
             const sX = 1 + (thigh - 1) * (0.64 - 0.36 * rearGlute) + belly * 0.03 * upT * (1 - rearGlute);
             const sY = thighScale * (1 + belly * 0.04 * upT);
@@ -678,20 +750,20 @@ export function createSkinned(opts) {
             nz += w * z;
           }
         }
-        // Sculpt the rear seat of football pants across pelvis + upper-thigh
-        // vertices as one broad, flat-backed padded surface: trim bulbous twin
-        // glute domes and bridge the base mesh's intergluteal cleft smoothly
-        // from the belt hem down into the upper hamstrings.
-        if (plateCount === 0 && zones && zones[i] === 0 && nz > 0.78 && nz < 1.14 && nx < -0.02) {
-          const seatZ = ss(0.78, 0.875, nz) * (1 - ss(1.075, 1.14, nz));
+        // Sculpt the rear seat across ALL body zones (pants, belt, lower jersey)
+        // continuously so welded waistband seam peers move together with zero
+        // gap: trim bulbous twin glute domes and bridge only the rear-facing
+        // intergluteal cleft without pulling the lower crotch backward into a fin.
+        if (plateCount === 0 && nz > 0.82 && nz < 1.18 && nx < -0.05) {
+          const seatZ = ss(0.82, 0.92, nz) * (1 - ss(1.075, 1.18, nz));
           if (seatZ > 0) {
             const halfW = 0.165 * wide * (1 + belly * 0.22);
             const uY = Math.min(1, Math.abs(ny) / Math.max(0.11, halfW));
             const seatRear = -(0.112 + 0.015 * deep + 0.014 * belly);
             const bridgeX = seatRear * (1 - 0.24 * Math.pow(uY, 2.6));
             if (nx < bridgeX) nx = bridgeX + (nx - bridgeX) * (1 - 0.88 * seatZ);
-            const cleftMask = 1 - ss(0.02, 0.115 * wide, Math.abs(ny));
-            if (nx > bridgeX && cleftMask > 0) nx += (bridgeX - nx) * 0.96 * seatZ * cleftMask;
+            const cleftMask = (1 - ss(0.02, 0.115 * wide, Math.abs(ny))) * ss(-0.05, -0.095, nx);
+            if (nx > bridgeX && cleftMask > 0) nx += (bridgeX - nx) * 0.94 * seatZ * cleftMask;
           }
         }
         // Keep chest/back number plates proud of reshaped barrel/slim jerseys.
@@ -705,9 +777,9 @@ export function createSkinned(opts) {
       }
       return out;
     };
-    const bodyArr = bend(model.pos, model.sj, model.sw, H.verts, 0, model.zone, nearCollar);
-    const farArr = bend(model.far.pos, model.far.sj, model.far.sw, model.far.verts, 0, model.far.zone, farCollar);
-    const bodyNorAttr = recomputeNormals(bodyArr, model.index, nearWeld, model.nor, model.sj, model.zone, H.verts);
+    const bodyArr = bend(model.pos, nearWeights.sj, nearWeights.sw, H.verts, 0, model.zone, nearCollar);
+    const farArr = bend(model.far.pos, farWeights.sj, farWeights.sw, model.far.verts, 0, model.far.zone, farCollar);
+    const bodyNorAttr = recomputeNormals(bodyArr, model.index, nearWeld, model.nor, nearWeights.sj, model.zone, H.verts);
     const fallbackPlate = bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2, PU * PV);
     const plate = projectPlates(bodyArr, bodyNorAttr.array, hScale, fallbackPlate);
     sh = {
@@ -715,7 +787,7 @@ export function createSkinned(opts) {
       body: new THREE.BufferAttribute(bodyArr, 3),
       bodyNor: bodyNorAttr,
       far: new THREE.BufferAttribute(farArr, 3),
-      farNor: recomputeNormals(farArr, model.far.index, farWeld, model.far.nor, model.far.sj, model.far.zone, model.far.verts),
+      farNor: recomputeNormals(farArr, model.far.index, farWeld, model.far.nor, farWeights.sj, model.far.zone, model.far.verts),
       plate,
     };
     shapes.set(key, sh);
@@ -885,8 +957,8 @@ export function createSkinned(opts) {
         const px = m.pos[n * 3];
         const py = Math.abs(m.pos[n * 3 + 1]);
         const pz = m.pos[n * 3 + 2];
-        if (px < -0.025 && pz > 0.79 && pz < 1.105 && py < 0.12) {
-          const lift = ss(0.79, 0.88, pz) * (1 - ss(1.07, 1.105, pz)) * (1 - ss(0.04, 0.12, py));
+        if (px < -0.025 && pz > 0.76 && pz < 1.105 && py < 0.125) {
+          const lift = ss(0.76, 0.86, pz) * (1 - ss(1.07, 1.105, pz)) * (1 - ss(0.04, 0.125, py));
           lit += (Math.max(lit, 0.97) - lit) * lift;
         }
       }
