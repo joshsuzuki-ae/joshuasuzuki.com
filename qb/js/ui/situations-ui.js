@@ -80,12 +80,12 @@ export function situationScorebug(game, theme = null) {
     spot = "OPP 2";
   } else if (s.over) {
     dd = s.over.kind === "clock" ? (s.quarter === 2 ? "Halftime" : "Final") : OVER_LABEL[s.over.kind] || "Drive over";
-    spot = spotText(s.los);
+    spot = s.over.kind === "td" || s.over.kind === "safety" ? null : spotText(s.los);
   } else {
     dd = `${downLabel(s.down)} & ${s.los + s.togo >= 100 ? "Goal" : Math.max(1, Math.round(s.togo))}`;
     spot = spotText(s.los);
   }
-  return [offChip, defChip, clk, h("span", { class: "dd", text: dd }), h("span", { text: spot })];
+  return [offChip, defChip, clk, h("span", { class: "dd", text: dd }), spot ? h("span", { text: spot }) : null].filter(Boolean);
 }
 
 // Update the live ticking game clock text & dot in-place (60 Hz safe).
@@ -226,30 +226,47 @@ export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
       : "Spike";
     tools.push(btn(spLabel, ["X"], () => sitCtrl.doSpike()));
   }
-  if (info.kneel && (info.canKneelOut || info.series.us >= info.series.them)) {
+  if (info.kneelOffered) {
     tools.push(btn(info.canKneelOut ? "Kneel · ices it" : "Kneel", ["N"], () => sitCtrl.doKneel(), info.canKneelOut ? "on" : ""));
   }
   if (info.fg && info.fgInfo) {
+    const fgBase = `${info.fgInfo.dist}-yd FG (${Math.round(info.fgInfo.p * 100)}%)`;
+    const kr = info.kickRunoff;
+    const fgLabel = kr
+      ? kr.hitsTwoMin
+        ? `${info.fgInfo.dist}-yd FG · 2MW`
+        : kr.expires
+          ? `${info.fgInfo.dist}-yd FG · expires`
+          : `${fgBase} · -${kr.seconds}s`
+      : fgBase;
     tools.push(
       btn(
-        `Coach's call: ${info.fgInfo.dist}-yd FG (${Math.round(info.fgInfo.p * 100)}%)`,
+        fgLabel,
         ["G"],
         () => sitCtrl.doFieldGoal(),
         "",
         false,
-        "Confirm the sideline's decision to send out the field goal unit"
+        "Send out the field-goal unit"
       )
     );
   }
   if (info.punt) {
+    const kr = info.kickRunoff;
+    const puntLabel = kr
+      ? kr.hitsTwoMin
+        ? "Punt · 2MW"
+        : kr.expires
+          ? "Punt · expires"
+          : `Punt · -${kr.seconds}s`
+      : "Punt";
     tools.push(
       btn(
-        "Coach's call: punt",
+        puntLabel,
         ["U"],
         () => sitCtrl.doPunt(),
         "ghost",
         false,
-        "Confirm the sideline's decision to send out the punt team"
+        "Send out the punt team"
       )
     );
   }

@@ -279,14 +279,19 @@ function showLowerThird(entry) {
   const r = entry.result;
   const s = app.state;
   const tgt = s.throwInfo && s.throwInfo.targetId ? s.byId[s.throwInfo.targetId] : null;
-  const what =
-    s.result.td ? "Touchdown" : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay of game" }[r.kind] || r.kind;
+  const what = entry.twoPt
+    ? entry.twoPt.good
+      ? "2-Pt Good"
+      : "2-Pt No Good"
+    : s.result.td
+      ? "Touchdown"
+      : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay of game" }[r.kind] || r.kind;
   const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${r.yards >= 0 ? "+" : ""}${Math.round(r.yards)}`;
   const g = entry.grade;
   clear(lowerThird).append(
     h("span", { class: `lt-grade g-${mark(g.play)}`, text: playText(g.play) }),
     h("span", { class: "lt-main" }, h("b", { text: what }), tgt && r.kind !== "sack" ? ` · ${tgt.label}` : "", yards ? h("span", { class: "lt-yds", text: ` ${yards}` }) : ""),
-    entry.firstDown && !s.result.td ? h("span", { class: "lt-tag", text: "1st down" }) : g.gradedAsRead && r.kind !== "complete" ? h("span", { class: "lt-tag soft", text: "Right read" }) : g.label ? h("span", { class: "lt-tag soft", text: g.label }) : null
+    entry.firstDown && !s.result.td && !entry.twoPt ? h("span", { class: "lt-tag", text: "1st down" }) : g.gradedAsRead && r.kind !== "complete" ? h("span", { class: "lt-tag soft", text: "Right read" }) : g.label ? h("span", { class: "lt-tag soft", text: g.label }) : null
   );
   lowerThird.hidden = false;
   animateIn(lowerThird, true);
@@ -692,8 +697,11 @@ function refreshHud() {
     clear(hudTl).append(...parts);
   }
   const right = [];
-  if (s.phase === "presnap") right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "" }));
-  else if (s.phase === "dead") {
+  const liveTwoPt = isSituation() && app.game.pendingTwoPt;
+  if (s.phase === "presnap") {
+    if (liveTwoPt) right.push(h("span", { class: "soft", text: "2-Pt Try" }), h("span", { class: "playclock", text: "Untimed" }));
+    else right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "" }));
+  } else if (s.phase === "dead") {
     if (app.lastEntry && app.lastEntry.grade && app.lastEntry.grade.coverage) right.push(h("span", { text: app.lastEntry.grade.coverage }));
   } else right.push(h("span", { class: "playclock", "data-stopwatch": "", text: pocketTime(s).toFixed(1) }));
   clear(hudTr).append(...right);
@@ -927,8 +935,12 @@ window.addEventListener("keydown", (ev) => {
         return showBark(info.series.running ? "Cannot spike right now." : "Cannot spike — clock is already stopped.");
       }
       if (code === "KeyN") {
-        if (info.kneel) return sitCtrl.doKneel();
-        return showBark("Cannot kneel right now.");
+        if (info.kneelOffered) return sitCtrl.doKneel();
+        return showBark(
+          info.kneel && info.series.us < info.series.them
+            ? "Trailing — kneel is only available when tied or ahead."
+            : "Cannot kneel right now."
+        );
       }
       if (code === "KeyG") {
         if (info.fg) return sitCtrl.doFieldGoal();
@@ -1030,7 +1042,30 @@ function openOverlay(node, { onEscape } = {}) {
 }
 
 // First visit: one screen that says what this is and gets you playing.
+let dailyWarmTimer = null;
+function cancelDailyWarm() {
+  if (dailyWarmTimer) {
+    clearTimeout(dailyWarmTimer);
+    dailyWarmTimer = null;
+  }
+}
+function warmDailyNow() {
+  cancelDailyWarm();
+  buildDaily(dateKey);
+  flow.warmBooks(dateKey, (day) => hasShippedDay(day));
+}
+function scheduleDailyWarm(delayMs = 250) {
+  cancelDailyWarm();
+  dailyWarmTimer = setTimeout(() => {
+    dailyWarmTimer = null;
+    if (app.sitPickerOpen || isSituation()) return;
+    buildDaily(dateKey);
+    flow.warmBooks(dateKey, (day) => hasShippedDay(day));
+  }, delayMs);
+}
+
 function showIntro() {
+  app.sitPickerOpen = false;
   openOverlay(
     h(
       "div",
@@ -1047,7 +1082,7 @@ function showIntro() {
       h(
         "div",
         { class: "cta" },
-        h("button", { class: "btn primary", type: "button", onclick: () => ((prefs.seenIntro = true), (prefs.coach = true), savePrefs(), showPlaybookPick(() => newGame())) }, "Pick a playbook and play"),
+        h("button", { class: "btn primary", type: "button", onclick: () => ((prefs.seenIntro = true), (prefs.coach = true), savePrefs(), warmDailyNow(), showPlaybookPick(() => newGame())) }, "Pick a playbook and play"),
         h("button", { class: "btn", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showSituationPicker()) }, "Situations · 30 NFL games"),
         h("button", { class: "btn ghost", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showMenu()) }, "Menu & settings")
       ),
@@ -1056,8 +1091,9 @@ function showIntro() {
 }
 
 function showMenu() {
+  app.sitPickerOpen = false;
   const today = prefs.daily && prefs.daily[dateKey];
-  buildDaily(dateKey);
+  scheduleDailyWarm(250);
   const choice = (title, blurb, fn, featured) => h("button", { class: `choice${featured ? " featured" : ""}`, type: "button", onclick: fn }, h("strong", { text: title }), h("small", { text: blurb }));
   const dailyBlurb = () => (today ? `Played: ${today.grade != null ? `grade ${today.grade.toFixed(1)}, ` : ""}rating ${today.rating.toFixed(1)}. Replays don't count.` : `Five ${PLAYBOOKS[currentBook()].displayName} snaps, same for everyone today, graded 0 to 100.`);
   const dailyChoice = choice(`Play today's five · No. ${dailyNumber(dateKey)}`, dailyBlurb(), () => newGame(), true);
@@ -1168,11 +1204,19 @@ function showHelp() {
 const SHARE_MARKS = { dime: "\u{1F7E2}", plus: "\u{1F535}", even: "\u26AA", minus: "\u{1F7E1}", danger: "\u{1F534}", none: "\u2796" };
 
 function showSituationPicker() {
+  cancelDailyWarm();
+  app.sitPickerOpen = true;
   const inGame = !!app.game;
-  const back = () => (inGame ? closeOverlay() : showMenu());
+  const back = () => {
+    app.sitPickerOpen = false;
+    return inGame ? closeOverlay() : showMenu();
+  };
   openOverlay(
     situationPickerModal({
-      onPick: (sit) => sitCtrl.start(sit),
+      onPick: (sit) => {
+        app.sitPickerOpen = false;
+        sitCtrl.start(sit);
+      },
       onBack: back,
       backLabel: inGame ? "Back to game" : "Back to menu",
     }),
@@ -1530,10 +1574,9 @@ if (params.has("debug")) window.qbApp = { app, sitCtrl, project, updateBasis, au
     // Deep-linked directly into a verified real NFL situation: skip Daily Five
     // worker builds so the situation loads without background contention.
   } else {
-    // Warm today's daily in the worker while the first screen is up (and, on a
-    // date with no shipped first snaps, the other books' after it).
-    buildDaily(dateKey);
-    flow.warmBooks(dateKey, (day) => hasShippedDay(day));
+    // On first visit, wait until the player chooses Daily vs Situations so
+    // opening the Situations picker from Intro never contends with Daily warm-up.
+    // Returning visitors land on Menu, which schedules Daily warm-up smoothly.
     if (!prefs.seenIntro) showIntro();
     else showMenu();
   }

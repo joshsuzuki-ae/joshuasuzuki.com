@@ -30,6 +30,7 @@ export const TEMPO_CLOCK = {
 };
 
 export const SPIKE_SET_TIME = 12; // hurry-to-line seconds for discrete callers (e.g. HC1)
+export const KICK_SET_TIME = TEMPO_CLOCK.hurry.runoff; // seconds to get FG/punt unit set on a running clock
 
 // Live play durations (seconds) shared by applyPlay, spike, kneel, kicks, and clock grading.
 export const PLAY_TIME = {
@@ -55,7 +56,8 @@ export function playDuration(t) {
 }
 
 export function clockText(sec) {
-  const s = Math.max(0, Math.round(sec));
+  const clamped = Math.max(0, sec);
+  const s = clamped <= 1e-6 ? 0 : Math.max(1, Math.ceil(clamped - 1e-9));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
@@ -577,7 +579,11 @@ export function canFieldGoal(series) {
   return !series.over && !series.pendingTry && series.clock > 0 && fieldGoal(series).dist <= MAX_FG_DIST;
 }
 
-export function kickFieldGoal(series, rng) {
+export function kickFieldGoal(series, rng, opts = {}) {
+  if (opts.getSet > 0) {
+    const pre = runoff(series, opts.getSet);
+    if (pre === "expired" || pre === "twoMinute" || pre === "quarter") return null;
+  }
   const { dist, p } = fieldGoal(series);
   advanceClock(series, PLAY_TIME.fg, { live: true });
   series.deadBallTimeout = { off: false, def: false };
@@ -592,7 +598,11 @@ export function kickFieldGoal(series, rng) {
 // out to the 20, unless the coverage downs it inside the 10. Returns the
 // net yards; series.over.touchback says when it was one.
 const PUNT_PINNED = 0.5; // how often a punt headed for the end zone is downed inside the 10
-export function punt(series, rng) {
+export function punt(series, rng, opts = {}) {
+  if (opts.getSet > 0) {
+    const pre = runoff(series, opts.getSet);
+    if (pre === "expired" || pre === "twoMinute" || pre === "quarter") return null;
+  }
   let net = Math.round(clamp(rng.gauss(42, 5), 28, 70));
   let touchback = false;
   if (series.los + net >= GOAL_OPP) {

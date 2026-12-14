@@ -443,3 +443,59 @@ test("shared field-goal limit (MAX_FG_DIST = 68 yd): canFieldGoal and availableC
   assert.equal(S.canFieldGoal(noClock), false);
   assert.equal(Sit.availableClockActions(noClock).fg, false);
 });
+
+test("clockText rounds sub-second live clock up to 0:01 instead of 0:00", () => {
+  assert.equal(S.clockText(0), "0:00");
+  assert.equal(S.clockText(-0.2), "0:00");
+  assert.equal(S.clockText(0.01), "0:01");
+  assert.equal(S.clockText(0.45), "0:01");
+  assert.equal(S.clockText(0.49), "0:01");
+  assert.equal(S.clockText(1.0), "0:01");
+  assert.equal(S.clockText(120 + 1e-12), "2:00");
+  assert.equal(S.clockText(125), "2:05");
+});
+
+test("kickFieldGoal and punt enforce shared KICK_SET_TIME substitution runoff on a running clock", () => {
+  assert.equal(S.KICK_SET_TIME, S.TEMPO_CLOCK.hurry.runoff);
+
+  // 0:06 running, 0 timeouts -> clock expires BEFORE FG unit gets set (no kick!).
+  const expFg = S.newSeries({ quarter: 4, clock: 6, timeouts: 0, los: 72 });
+  expFg.running = true;
+  const fgRes = S.kickFieldGoal(expFg, createRng(1), { getSet: S.KICK_SET_TIME });
+  assert.equal(fgRes, null, "expired pre-kick returns null instead of kicking");
+  assert.equal(expFg.over.kind, "clock", "clock expires before kick");
+  assert.equal(expFg.points, 0, "no FG points awarded after expiration");
+
+  // 0:06 running -> punt also expires before punt team gets set.
+  const expPunt = S.newSeries({ quarter: 4, clock: 6, timeouts: 0, down: 4, los: 40 });
+  expPunt.running = true;
+  const puntRes = S.punt(expPunt, createRng(1), { getSet: S.KICK_SET_TIME });
+  assert.equal(puntRes, null);
+  assert.equal(expPunt.over.kind, "clock");
+
+  // 2:05 running before 2MW -> stops at 2:00 without kicking, preserving down.
+  const twoMinFg = S.newSeries({ quarter: 4, clock: 125, timeouts: 1, down: 4, los: 72 });
+  twoMinFg.running = true;
+  twoMinFg.twoMinute = false;
+  const twoMinRes = S.kickFieldGoal(twoMinFg, createRng(1), { getSet: S.KICK_SET_TIME });
+  assert.equal(twoMinRes, null);
+  assert.equal(twoMinFg.over, null, "2MW pauses drive without kicking");
+  assert.equal(twoMinFg.clock, 120);
+  assert.equal(twoMinFg.twoMinute, true);
+  assert.equal(twoMinFg.running, false);
+  assert.equal(twoMinFg.down, 4);
+
+  // 0:06 stopped (e.g., after timeout) -> 0s setup, FG executes normally!
+  const stoppedFg = S.newSeries({ quarter: 4, clock: 6, timeouts: 0, los: 72 });
+  stoppedFg.running = false;
+  const stoppedRes = S.kickFieldGoal(stoppedFg, createRng(1), { getSet: 0 });
+  assert.equal(typeof stoppedRes, "boolean");
+  assert.ok(stoppedFg.over.kind === "fg" || stoppedFg.over.kind === "fgMiss");
+
+  // 0:20 running -> burns KICK_SET_TIME (13s) + PLAY_TIME.fg (5s) = 18s -> leaves 0:02!
+  const enoughFg = S.newSeries({ quarter: 4, clock: 20, timeouts: 0, los: 72 });
+  enoughFg.running = true;
+  const enoughRes = S.kickFieldGoal(enoughFg, createRng(1), { getSet: S.KICK_SET_TIME });
+  assert.equal(typeof enoughRes, "boolean");
+  assert.equal(enoughFg.clock, 20 - S.KICK_SET_TIME - S.PLAY_TIME.fg);
+});

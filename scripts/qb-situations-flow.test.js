@@ -24,7 +24,7 @@ function makeHarness() {
     lastEntry: null,
     menu: null,
   };
-  const log = { barks: [], banners: [], summaries: 0, lowerThirds: [], analyzed: [] };
+  const log = { barks: [], banners: [], activeBanner: null, summaries: 0, lowerThirds: [], analyzed: [] };
   const events = createGameEvents();
   const prefs = { playbook: "shanahan", terminology: "book", huddleStyle: "standard" };
   const oracle = {
@@ -52,10 +52,10 @@ function makeHarness() {
     gameReady: noop,
     summary: noop,
     situationSummary: () => (log.summaries += 1),
-    snapStarting: noop,
+    snapStarting: () => (log.activeBanner = null),
     snapStarted: noop,
     bark: (t) => log.barks.push(t),
-    banner: (t, tone) => log.banners.push([t, tone]),
+    banner: (t, tone) => ((log.activeBanner = t), log.banners.push([t, tone])),
     shake: noop,
     cheer: noop,
     lowerThird: (e) => log.lowerThirds.push(e),
@@ -255,8 +255,10 @@ test("situationClockTools defaults tempo shortcut to M and honours custom tempoK
     assert.ok(fgBtn, "FG button keeps key G");
     assert.ok(puntBtn, "Punt button keeps key U");
     const textOf = (b) => b.children.filter((c) => c.tag === "#text").map((c) => c.textContent).join("");
-    assert.match(textOf(fgBtn), /Coach's call:.*FG/, "FG worded as coach's call");
-    assert.match(textOf(puntBtn), /Coach's call: punt/, "punt worded as coach's call");
+    assert.match(textOf(fgBtn), /\d+-yd FG \(\d+%\)/, "FG uses concise label without Coach's call prefix");
+    assert.doesNotMatch(textOf(fgBtn), /Coach's call/i);
+    assert.match(textOf(puntBtn), /^Punt/, "punt uses concise label without Coach's call prefix");
+    assert.doesNotMatch(textOf(puntBtn), /Coach's call/i);
   } finally {
     globalThis.document = prevDoc;
     globalThis.Node = prevNode;
@@ -497,4 +499,151 @@ test("Situations playtest regressions: neutral-site crowdNoise, quick kneels, FG
     // Picker backLabel customization (Confusing #10).
     assert.match(allText(situationPickerModal({ onPick() {}, onBack() {}, backLabel: "Back to game" })), /Back to game/);
   });
+});
+
+test("Playtest-2 regressions: FG/punt running-clock runoff, 2MW banner survival, rounded-yard TD stats, 2-pt labels, stopped-clock timeout, kneel gate, scorebug post-TD, and 2nd delay copy", () => {
+  // 1. Dead-ball FG & Punt with 0:06 running & 0 TOs cannot bypass runoff (New Broken #1).
+  const hFgExp = makeHarness();
+  const gFgExp = hFgExp.sitCtrl.start("2021-div-chiefs-13-seconds-fg", { seed: "fg-runoff-exp", asyncAnalyze: false });
+  const sFgExp = gFgExp.sitGame.series;
+  sFgExp.los = 72; // 45-yd FG
+  sFgExp.clock = 6;
+  sFgExp.timeouts = 0;
+  sFgExp.running = true;
+  gFgExp.needRunoff = true;
+  hFgExp.app.state.phase = "dead";
+  assert.equal(hFgExp.sitCtrl.availableActions().kickRunoff.expires, true);
+  hFgExp.sitCtrl.doFieldGoal();
+  assert.equal(sFgExp.over.kind, "clock", "running-clock FG with 0:06 left expires before kick");
+  assert.equal(gFgExp.specialResult, null, "no FG result created when clock expired before kick");
+
+  // 2. 2MW banner survives launchSnap on spike, nextSnap, kneel, and FG (Carryover Broken #8).
+  const h2mw = makeHarness();
+  const g2mw = h2mw.sitCtrl.start("2023-mnf-titans-down-14-dolphins", { seed: "banner-2mw", asyncAnalyze: false });
+  const s2mw = g2mw.sitGame.series;
+  s2mw.quarter = 4;
+  s2mw.clock = 124;
+  s2mw.twoMinute = false;
+  s2mw.running = true;
+  g2mw.needRunoff = true;
+  h2mw.app.state.phase = "dead";
+  h2mw.sitCtrl.doSpike();
+  assert.equal(h2mw.log.activeBanner, "2:00 Warning", "2MW banner survives launchSnap after dead-ball spike");
+
+  const h2mwNext = makeHarness();
+  const g2mwNext = h2mwNext.sitCtrl.start("2023-mnf-titans-down-14-dolphins", { seed: "banner-2mw-next", asyncAnalyze: false });
+  const s2mwNext = g2mwNext.sitGame.series;
+  s2mwNext.quarter = 4;
+  s2mwNext.clock = 124;
+  s2mwNext.twoMinute = false;
+  s2mwNext.running = true;
+  g2mwNext.needRunoff = true;
+  h2mwNext.app.state.phase = "dead";
+  h2mwNext.sitCtrl.nextSnap();
+  assert.equal(h2mwNext.log.activeBanner, "2:00 Warning", "2MW banner survives launchSnap on nextSnap runoff");
+
+  const h2mwFg = makeHarness();
+  const g2mwFg = h2mwFg.sitCtrl.start("2023-mnf-titans-down-14-dolphins", { seed: "banner-2mw-fg", asyncAnalyze: false });
+  const s2mwFg = g2mwFg.sitGame.series;
+  s2mwFg.quarter = 4;
+  s2mwFg.clock = 125;
+  s2mwFg.los = 70;
+  s2mwFg.twoMinute = false;
+  s2mwFg.running = true;
+  g2mwFg.needRunoff = true;
+  h2mwFg.app.state.phase = "dead";
+  h2mwFg.sitCtrl.doFieldGoal();
+  assert.equal(s2mwFg.clock, 120);
+  assert.equal(s2mwFg.over, null);
+  assert.equal(h2mwFg.log.activeBanner, "2:00 Warning", "2MW banner survives launchSnap when FG hits 2MW");
+
+  // 3. Rounded-yard passing TD (los + Math.round(yards) >= 100 while r.td === false) credits stats & rating (New Broken #2).
+  const hTd = makeHarness();
+  const gTd = hTd.sitCtrl.start("sb34-titans-one-yard-short", { seed: "rounded-td", asyncAnalyze: false });
+  const sTd = gTd.sitGame.series;
+  sTd.los = 89;
+  hTd.app.state.phase = "dead";
+  hTd.app.state.t = 3.2;
+  hTd.app.state.result = { kind: "complete", yards: 10.6, td: false, t: 3.2 };
+  gTd.stats.att = 1;
+  gTd.stats.comp = 1;
+  gTd.stats.yds = 10.6;
+  const entryTd = { result: hTd.app.state.result, grade: { play: 1, notes: ["Gain of 11."] }, firstDown: true };
+  hTd.sitCtrl.onSnapCompleted(entryTd);
+  assert.ok(sTd.pendingTry, "series awards TD on rounded goal-line crossing");
+  assert.equal(hTd.app.state.result.td, true, "result.td synced to true");
+  assert.equal(gTd.stats.td, 1, "passing TD stat credited");
+  assert.ok(gTd.rating > 118, `passer rating reflects TD (got ${gTd.rating})`);
+  assert.equal(entryTd.firstDown, false);
+  assert.equal(entryTd.grade.notes[0], "Touchdown!");
+
+  // 4. Scorebug omits bogus OPP 1 after TD Try finishes (Carryover Confusing #8).
+  withFakeDom(({ allText }) => {
+    hTd.sitCtrl.chooseTry("pat");
+    assert.equal(sTd.over.kind, "td");
+    const bugText = allText(situationScorebug(gTd));
+    assert.match(bugText, /Touchdown/);
+    assert.doesNotMatch(bugText, /OPP 1/, "no stale OPP 1 after Touchdown");
+  });
+
+  // 5. Live 2-pt try scrubs "Touchdown" from Grade Card notes/label and sets entry.twoPt (New Confusing #1).
+  const h2pt = makeHarness();
+  const g2pt = h2pt.sitCtrl.start("2023-mnf-titans-down-14-dolphins", { seed: "2pt-copy", asyncAnalyze: false });
+  h2pt.app.state.phase = "dead";
+  h2pt.app.state.t = 4;
+  h2pt.app.state.result = { kind: "complete", yards: 75, td: true, t: 4 };
+  h2pt.sitCtrl.onSnapCompleted({ result: h2pt.app.state.result, grade: { play: 1, notes: ["Touchdown!"] } });
+  h2pt.sitCtrl.chooseTry("two");
+  h2pt.app.state.phase = "dead";
+  h2pt.app.state.result = { kind: "complete", yards: 2, td: true, t: 2.1 };
+  const twoPtEntry = { result: h2pt.app.state.result, grade: { play: 1, label: "Touchdown", notes: ["Touchdown!", "Gain of 2."] }, firstDown: true };
+  h2pt.sitCtrl.onSnapCompleted(twoPtEntry);
+  assert.deepEqual(twoPtEntry.twoPt, { good: true });
+  assert.equal(twoPtEntry.firstDown, false);
+  assert.equal(twoPtEntry.grade.label, "2-Pt Good");
+  assert.equal(twoPtEntry.grade.notes[0], "2-Pt conversion good!");
+
+  // 6. Calling timeout on already-stopped clock accurately says clock was already stopped (New Confusing #2).
+  const hTo = makeHarness();
+  const gTo = hTo.sitCtrl.start("2021-div-chiefs-13-seconds-fg", { seed: "to-stopped", asyncAnalyze: false });
+  gTo.sitGame.series.running = false;
+  gTo.sitGame.series.clockStart = "snap";
+  hTo.sitCtrl.callOffenseTimeout();
+  assert.match(hTo.log.barks.at(-1), /already stopped/i);
+  assert.match(hTo.log.barks.at(-1), /play clock reset to 25/i);
+
+  // 7. Kneel refused while trailing (matches hidden Kneel button, New Confusing #4).
+  const hTrail = makeHarness();
+  const gTrail = hTrail.sitCtrl.start("sb34-titans-one-yard-short", { seed: "kneel-trail", asyncAnalyze: false });
+  assert.ok(gTrail.sitGame.series.us < gTrail.sitGame.series.them);
+  assert.equal(hTrail.sitCtrl.availableActions().kneelOffered, false);
+  assert.equal(hTrail.sitCtrl.doKneel(), false, "doKneel refused while trailing");
+
+  // 8. 2nd successive delay-of-game toast & result note name unsportsmanlike conduct & clock-on-snap (New Confusing #5).
+  const hDel = makeHarness();
+  const gDel = hDel.sitCtrl.start("sb34-titans-one-yard-short", { seed: "del-2nd", asyncAnalyze: false });
+  const sDel = gDel.sitGame.series;
+  sDel.los = 35;
+  sDel.clock = 40;
+  sDel.running = true;
+  sDel.playClock = 0.05;
+  hDel.sitCtrl.tickPresnap(0.2);
+  assert.equal(sDel.consecutiveDelays, 1);
+  // Start next snap and take a 2nd consecutive delay!
+  hDel.sitCtrl.nextSnap();
+  sDel.playClock = 0.05;
+  hDel.sitCtrl.tickPresnap(0.2);
+  assert.equal(sDel.consecutiveDelays, 2);
+  assert.match(hDel.log.barks.at(-1), /2nd consecutive delay/i);
+  assert.match(hDel.log.barks.at(-1), /unsportsmanlike conduct/i);
+  assert.match(hDel.log.barks.at(-1), /-15 yds/i);
+  assert.match(hDel.log.barks.at(-1), /clock starts on snap/i);
+
+  // 9. FG bark no longer starts with "Confirmed coach's call —" (New Confusing #3).
+  const hBark = makeHarness();
+  const gBark = hBark.sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "fg-bark", asyncAnalyze: false });
+  gBark.sitGame.series.los = 70;
+  gBark.sitGame.series.running = false;
+  hBark.sitCtrl.doFieldGoal();
+  assert.doesNotMatch(hBark.log.barks.at(-1), /Confirmed coach's call/i);
 });

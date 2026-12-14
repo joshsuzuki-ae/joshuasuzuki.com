@@ -888,7 +888,7 @@ html[data-look="gameday"] .overlay .modal {
     flex-direction: column-reverse;
     flex-wrap: nowrap;
     align-items: flex-end;
-    gap: 8px;
+    gap: 10px;
     margin: 0;
     padding: 0;
     bottom: 14px;
@@ -915,16 +915,17 @@ html[data-look="gameday"] .overlay .modal {
 
   html[data-look="gameday"] .game.is-situation .sit-tools {
     margin-top: 0;
-    max-width: min(740px, calc(100vw - 500px));
+    max-width: min(820px, calc(100vw - 440px));
     justify-content: flex-end;
     flex-wrap: wrap-reverse;
     gap: 5px;
   }
 
   html[data-look="gameday"] .game.is-situation .sit-tools .btn {
-    min-height: 32px;
-    padding: 0 9px;
-    font-size: 14px;
+    min-height: 30px;
+    padding: 0 8px;
+    font-size: 13px;
+    white-space: nowrap;
   }
 
   html[data-look="gameday"] .side {
@@ -940,7 +941,67 @@ html[data-look="gameday"] .overlay .modal {
   }
 
   html[data-look="gameday"] .game.is-situation .side {
-    bottom: 156px;
+    top: 56px;
+    bottom: 108px;
+    gap: 6px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .card {
+    padding: 10px 13px;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .sit-panel-compact {
+    padding: 6px 11px;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .sit-panel-compact .sit-card-head h3 {
+    font-size: 12px;
+    line-height: 1.15;
+    letter-spacing: 0.08em;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .sit-panel-compact .sit-meta-row {
+    margin-top: 3px;
+    gap: 6px;
+    font-size: 12px;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .result-score {
+    margin: 4px 0;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .result-score b {
+    font-size: 56px;
+    line-height: 0.86;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .result-score .muted {
+    font-size: 15px;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .card p {
+    margin: 4px 0;
+    font-size: 13px;
+    line-height: 1.32;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .card .notes {
+    margin: 4px 0;
+    font-size: 12.5px;
+    line-height: 1.3;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .callout {
+    padding: 7px 10px;
+    margin-top: 6px;
+    font-size: 12.5px;
+    line-height: 1.32;
+  }
+
+  html[data-look="gameday"] .game.is-situation .side .fold {
+    margin-top: 6px;
   }
 
   html[data-look="gameday"] .game:not(.broadcast) .banner {
@@ -1046,7 +1107,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   }
 
   html[data-look="gameday"] .game.is-situation .sit-tools {
-    max-width: min(740px, calc(100vw - 500px));
+    max-width: min(820px, calc(100vw - 440px));
   }
 }
 

@@ -142,7 +142,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (hasShipped && (await hasShipped(day))) return;
     await buildDaily(day, currentBook());
     for (const book of Object.keys(PLAYBOOKS)) {
-      if (app.game && !app.game.over) return;
+      if ((app.game && !app.game.over) || app.sitPickerOpen) return;
       await buildDaily(day, book);
     }
   }
