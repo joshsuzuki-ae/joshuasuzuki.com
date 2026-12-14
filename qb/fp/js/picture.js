@@ -13,9 +13,9 @@ export const LEVELS = [
   { rung: 2, ratio: 1 },
   { rung: 3, ratio: 1 },
   { rung: BOTTOM, ratio: 1 },
-  { rung: BOTTOM, ratio: 0.7 },
-  { rung: BOTTOM, ratio: 0.5 },
-  { rung: BOTTOM, ratio: 0.35 },
+  { rung: BOTTOM, ratio: 0.82 },
+  { rung: BOTTOM, ratio: 0.68 },
+  { rung: BOTTOM, ratio: 0.58 },
 ];
 
 // The credit lines the players' model and motion ask for (shown on the menu).

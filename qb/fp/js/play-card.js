@@ -180,17 +180,71 @@ function blockBar(a, b, half = 5.5) {
   return { x1: b.x - nx, y1: b.y - ny, x2: b.x + nx, y2: b.y + ny };
 }
 
+const CARD_W = 380;
+const CARD_H = 184;
+const CARD_PAD_X = 14;
+const CARD_PAD_TOP = 12;
+const CARD_PAD_BOT = 12;
+
+export function layoutCardMarkers(diagram) {
+  const spanY = Math.max(1, diagram.maxY - diagram.minY);
+  const sx = (x) => CARD_PAD_X + (x / FIELD_WIDTH) * (CARD_W - CARD_PAD_X * 2);
+  const sy = (y) => CARD_H - CARD_PAD_BOT - ((y - diagram.minY) / spanY) * (CARD_H - CARD_PAD_TOP - CARD_PAD_BOT);
+  const centerOl = diagram.linemen.find((o) => o.center);
+  const qx = sx(diagram.qb.x);
+  const qy = centerOl ? Math.max(sy(diagram.qb.y), sy(centerOl.y) + 12.5) : sy(diagram.qb.y);
+  const anchors = [{ x: qx, y: qy, r: 8.5 }];
+  const nodes = diagram.skills.map((sk) => {
+    const wide = sk.label.length > 1;
+    return { sk, wide, r: wide ? 11.5 : 9.5, x: sx(sk.x), y: sy(sk.y) };
+  });
+  for (let pass = 0; pass < 4; pass++) {
+    for (const a of nodes) {
+      for (const o of anchors) {
+        const dx = a.x - o.x;
+        const dy = a.y - o.y;
+        const need = a.r + o.r + 2;
+        const dist = Math.hypot(dx, dy);
+        if (dist < need) {
+          const push = need - dist;
+          const dirX = Math.abs(dx) > 0.5 ? Math.sign(dx) : a.sk.x >= diagram.qb.x ? 1 : -1;
+          a.x = Math.max(CARD_PAD_X + a.r, Math.min(CARD_W - CARD_PAD_X - a.r, a.x + dirX * push));
+        }
+      }
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i];
+        const b = nodes[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const need = a.r + b.r + 2;
+        const dist = Math.hypot(dx, dy);
+        if (dist < need) {
+          const half = (need - dist) * 0.55;
+          const nx = dist > 0.5 ? dx / dist : 1;
+          const ny = dist > 0.5 ? dy / dist : 0;
+          a.x = Math.max(CARD_PAD_X + a.r, Math.min(CARD_W - CARD_PAD_X - a.r, a.x - nx * half));
+          b.x = Math.max(CARD_PAD_X + b.r, Math.min(CARD_W - CARD_PAD_X - b.r, b.x + nx * half));
+          a.y = Math.max(CARD_PAD_TOP + 8, Math.min(CARD_H - CARD_PAD_BOT - 8, a.y - ny * half));
+          b.y = Math.max(CARD_PAD_TOP + 8, Math.min(CARD_H - CARD_PAD_BOT - 8, b.y + ny * half));
+        }
+      }
+    }
+  }
+  return { sx, sy, centerY: centerOl ? sy(centerOl.y) : null, qb: { x: qx, y: qy }, nodes };
+}
+
 // Render the wristband DOM element (laminated sleeve with playcall in words,
 // SVG route diagram, and skill assignment list).
 export function renderPlayCard(diagram, { onClose } = {}) {
-  const W = 380;
-  const H = 184;
-  const PAD_X = 14;
-  const PAD_TOP = 12;
-  const PAD_BOT = 12;
-  const spanY = Math.max(1, diagram.maxY - diagram.minY);
-  const sx = (x) => PAD_X + (x / FIELD_WIDTH) * (W - PAD_X * 2);
-  const sy = (y) => H - PAD_BOT - ((y - diagram.minY) / spanY) * (H - PAD_TOP - PAD_BOT);
+  const W = CARD_W;
+  const H = CARD_H;
+  const PAD_X = CARD_PAD_X;
+  const PAD_TOP = CARD_PAD_TOP;
+  const PAD_BOT = CARD_PAD_BOT;
+  const layout = layoutCardMarkers(diagram);
+  const { sx, sy } = layout;
 
   const svg = svgEl("svg", { class: "fp-play-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${diagram.title} offensive routes` });
 
@@ -287,37 +341,18 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     svg.append(svgEl("rect", { x: (px - 4.5).toFixed(1), y: (py - 4.5).toFixed(1), width: 9, height: 9, rx: 2, fill: ol.center ? "#182438" : "#f4f0e4", stroke: "#182438", "stroke-width": 1.6 }));
   }
 
-  // Quarterback marker.
-  const qx = sx(diagram.qb.x);
-  const qy = sy(diagram.qb.y);
+  // Quarterback marker (nudged clear below the center square under center).
+  const { x: qx, y: qy } = layout.qb;
   svg.append(svgEl("circle", { cx: qx.toFixed(1), cy: qy.toFixed(1), r: 6, fill: "#f4f0e4", stroke: "#182438", "stroke-width": 1.8 }));
   const qt = svgEl("text", { x: qx.toFixed(1), y: (qy + 3).toFixed(1), "text-anchor": "middle", fill: "#182438", "font-size": 8.2, "font-weight": 800, "font-family": "system-ui, sans-serif" });
   qt.textContent = "Q";
   svg.append(qt);
 
   // Offensive skill badges (position letter only — never read numbers).
-  // Gently nudge a badge that sits on top of the QB circle so both stay legible.
-  const placed = [{ x: qx, y: qy, r: 8 }];
-  for (const sk of diagram.skills) {
-    let px = sx(sk.x);
-    let py = sy(sk.y);
-    const wide = sk.label.length > 1;
-    const hr = wide ? 11 : 9;
-    for (const o of placed) {
-      const dx = px - o.x;
-      const dy = py - o.y;
-      const need = hr + o.r;
-      const dist = Math.hypot(dx, dy);
-      if (dist < need) {
-        const push = need - dist + 1.5;
-        const dirX = Math.abs(dx) > 0.5 ? Math.sign(dx) : sk.x >= diagram.qb.x ? 1 : -1;
-        px = Math.max(PAD_X + hr, Math.min(W - PAD_X - hr, px + dirX * push));
-      }
-    }
-    placed.push({ x: px, y: py, r: hr });
-    svg.append(svgEl("rect", { x: (px - (wide ? 10 : 8)).toFixed(1), y: (py - 7.5).toFixed(1), width: wide ? 20 : 16, height: 15, rx: 7.5, fill: "#111c30", stroke: "#f4f0e4", "stroke-width": 1.4 }));
-    const txt = svgEl("text", { x: px.toFixed(1), y: (py + 3).toFixed(1), "text-anchor": "middle", fill: "#f8f6ef", "font-size": wide ? 8 : 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
-    txt.textContent = sk.label;
+  for (const n of layout.nodes) {
+    svg.append(svgEl("rect", { x: (n.x - (n.wide ? 10 : 8)).toFixed(1), y: (n.y - 7.5).toFixed(1), width: n.wide ? 20 : 16, height: 15, rx: 7.5, fill: "#111c30", stroke: "#f4f0e4", "stroke-width": 1.4 }));
+    const txt = svgEl("text", { x: n.x.toFixed(1), y: (n.y + 3).toFixed(1), "text-anchor": "middle", fill: "#f8f6ef", "font-size": n.wide ? 8 : 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+    txt.textContent = n.sk.label;
     svg.append(txt);
   }
 

@@ -71,6 +71,15 @@ const choiceEl = $("[data-choice]");
 const edges = { left: $("[data-edge-left]"), right: $("[data-edge-right]"), back: $("[data-edge-back]") };
 const camBtn = $("[data-cam]");
 const linesBtn = $("[data-lines]");
+const bottomEl = $(".fp-bottom");
+let previewDirty = true;
+
+function syncBottomClearance() {
+  if (!bottomEl) return;
+  const h = Math.ceil(bottomEl.getBoundingClientRect().height);
+  if (h > 0) stage.style.setProperty("--fp-bot", `${h}px`);
+}
+if (bottomEl && typeof ResizeObserver === "function") new ResizeObserver(syncBottomClearance).observe(bottomEl);
 
 document.title = `${BRAND.name}: first person`;
 $("[data-brand-name]").textContent = BRAND.wordmark;
@@ -195,6 +204,8 @@ function applyScale() {
   if (!picture) return;
   const r = stage.getBoundingClientRect();
   picture.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2), governor.level);
+  previewDirty = true;
+  syncBottomClearance();
 }
 window.addEventListener("resize", applyScale);
 
@@ -590,6 +601,7 @@ function flushUI() {
   refreshActions();
   refreshStrip();
   refreshHud();
+  syncBottomClearance();
 }
 
 // What his eyes did to the middle safety on this snap, worked out once after
@@ -790,8 +802,9 @@ function refreshHud() {
   parts.push(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
   if (s.weather && s.weather.kind !== "clear") parts.push(h("span", { class: "soft", text: weatherLabel(s.weather) }));
   clear(hudTl).append(...parts);
+  hudTl.hidden = !parts.length;
   const right = [];
-  if (s.phase === "presnap") right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "" }));
+  if (s.phase === "presnap") right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "", text: String(Math.max(0, Math.ceil(s.playClock))) }));
   else if (s.phase === "dead") {
     const cov = app.lastEntry && app.lastEntry.grade && app.lastEntry.grade.coverage;
     if (cov) right.push(h("span", { text: cov }));
@@ -1246,6 +1259,7 @@ function openOverlay(node, go = null) {
   if (go) overlay.dataset.go = "1";
   else delete overlay.dataset.go;
   app.paused = true;
+  previewDirty = true;
 }
 
 function select(label, value, options, onChange) {
@@ -1483,6 +1497,7 @@ function showPreview() {
   app.theme = themeFor(game);
   app.eye = app.head = null;
   app.cut = true;
+  previewDirty = true;
 }
 
 // One frame of the picture: aim the camera from his eyes, draw the world,
@@ -1539,6 +1554,8 @@ function placeMarks(s, players) {
     }
   }
   const occluded = (pt) => blockers.some((b) => b.depth < pt.depth - 1.2 && Math.abs(b.x - pt.x) < 34 && Math.abs(b.y - pt.y) < 52);
+  const maxX = Math.max(28, (stage.clientWidth || 1280) - 28);
+  const maxY = Math.max(106, (stage.clientHeight || 720) - 120);
   const put = (id, cls, text, color, checkOccluded = false) => {
     const at = players.get(id);
     const pt = at && picture.screen(at.head[0], at.head[1], at.head[2] + 0.28);
@@ -1553,7 +1570,9 @@ function placeMarks(s, players) {
     if (el.className !== fullCls) el.className = fullCls;
     if (el.textContent !== text) el.textContent = text;
     el.style.setProperty("--c", color || "");
-    el.style.transform = `translate(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px)`;
+    const sx = clamp(pt.x, 28, maxX);
+    const sy = clamp(pt.y, 106, maxY);
+    el.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
     el.hidden = false;
   };
   if (s && !app.replay && view.mode === "helmet") {
@@ -1587,7 +1606,7 @@ function frame(now, paint = true) {
   runTimers();
   const dtReal = Math.min(0.1, gap / 1000);
   const t0 = performance.now();
-  if (!document.hidden && governor.tick(gap)) applyScale();
+  if (!document.hidden && !app.paused && governor.tick(gap)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   const s = app.state;
   if (s && !app.paused) {
@@ -1638,7 +1657,8 @@ function frame(now, paint = true) {
       tickHud();
     }
   }
-  if (!s && app.preview && picture && paint) {
+  if (!s && app.preview && picture && paint && previewDirty) {
+    previewDirty = false;
     viewCtx.qbX = app.preview.qb.x;
     viewCtx.qbY = app.preview.qb.y;
     viewCtx.mouseLook = false;
@@ -1672,7 +1692,10 @@ function frame(now, paint = true) {
       viewCtx.head = view.mode === "helmet" ? app.head : null;
     }
     updateView(view, ds, viewCtx, app.paused ? 0 : dtReal);
-    if (paint) draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape });
+    if (paint && (!app.paused || previewDirty)) {
+      previewDirty = false;
+      draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape });
+    }
     if (k < 1) restorePlayers(s);
   }
   meter.add(gap, performance.now() - t0);
