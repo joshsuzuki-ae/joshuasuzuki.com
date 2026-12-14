@@ -68,6 +68,66 @@ test("the camera sits at his eyes and looks where the engine's eyes go", async (
   assert.ok(v.huddleSpot(state, state.qb).y < state.los - 8, "the huddle is behind the ball");
 });
 
+test("on the snap: keyboard eyes stay on the ball until it arrives, under center rises with his eyes, pocket pitch stays off his hands, and pre-snap barks clear", async () => {
+  const v = await fp("view.js");
+  const { step } = await sim("engine.js");
+  const DOWNFIELD = Math.PI / 2;
+
+  // Shotgun: while the snap is in flight his eyes stay on the center/ball
+  // even when the first read is wide; once it arrives they turn to the read.
+  const { state: gun } = await called("gunDoubles", "texas");
+  const gView = v.createView();
+  const gCtx = { eye: [gun.qb.x, gun.qb.y, 1.72], qbX: gun.qb.x, qbY: gun.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
+  v.updateView(gView, gun, gCtx, 1 / 60);
+  // Step halfway through the shotgun snap and force qbEyes wide right.
+  while (gun.t < v.SNAP_TIME.gun * 0.5) step(gun);
+  assert.equal(v.watchingSnap(gun), true);
+  gun.qbEyes = { x: gun.qb.x + 8, y: gun.qb.y + 3, angle: Math.atan2(3, 8), id: gun.reads[0].id };
+  for (let i = 0; i < 6; i++) v.updateView(gView, gun, gCtx, 1 / 60);
+  assert.ok(Math.abs(v.angleDiff(gView.yaw, DOWNFIELD)) < 0.08, `during shotgun snap eyes stay on the ball, not read 1 (yaw off=${v.angleDiff(gView.yaw, DOWNFIELD).toFixed(3)})`);
+
+  // Once the snap reaches his hands, eyes turn onto the read and pocket pitch
+  // stays high enough not to pull his forearms and ball into center frame.
+  while (gun.t < v.SNAP_TIME.gun + 0.05) step(gun);
+  assert.equal(v.watchingSnap(gun), false);
+  const near = { x: gun.qb.x + 3, y: gun.qb.y + 1, angle: Math.atan2(1, 3), id: gun.reads[0].id };
+  gun.qbEyes = near;
+  for (let i = 0; i < 20; i++) v.updateView(gView, gun, gCtx, 1 / 60);
+  assert.ok(Math.abs(v.angleDiff(gView.yaw, near.angle)) < 0.05, "after the snap arrives his eyes go to the first read");
+  assert.ok(gView.pitch >= -0.125, `pocket pitch stays off his hands (${gView.pitch.toFixed(3)})`);
+
+  // Mouse look stays under the player's own steer during the snap.
+  const mView = v.createView();
+  const mCtx = { ...gCtx, mouseLook: true, look: { yaw: 0.45, pitch: 0.02 } };
+  const { state: gun2 } = await called("gunDoubles", "texas");
+  step(gun2);
+  v.updateView(mView, gun2, mCtx, 1 / 60);
+  assert.ok(Math.abs(v.angleDiff(mView.yaw, DOWNFIELD + 0.45)) < 1e-6);
+
+  // Under center: rising out of his stance on the snap tracks immediately
+  // without lagging below his eyes, and pitch holds level over the center.
+  const { state: uc } = await called("ucDoubles", "drive");
+  const uView = v.createView();
+  const uCtx = { eye: [uc.qb.x, uc.qb.y, 1.59], qbX: uc.qb.x, qbY: uc.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
+  v.updateView(uView, { ...uc, phase: "presnap" }, uCtx, 1 / 60);
+  assert.equal(uView.z, 1.59);
+  step(uc);
+  assert.equal(v.watchingSnap(uc), true);
+  uCtx.eye = [uc.qb.x, uc.qb.y, 1.77];
+  v.updateView(uView, uc, uCtx, 1 / 60);
+  assert.equal(uView.z, 1.77, "camera height rises immediately with his eyes out of under center");
+  for (let i = 0; i < 12; i++) v.updateView(uView, uc, uCtx, 1 / 60);
+  assert.ok(uView.pitch > -0.06, `under-center snap holds level over the center (${uView.pitch.toFixed(3)})`);
+
+  // Pre-snap barks clear on the snap, and bottom HUD stays off the center snap corridor.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /was === "presnap" && s\.phase === "live"[\s\S]*clearBark\(\)/);
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  assert.match(css, /\.fp-focus \{[^}]*left: var\(--s4\);/);
+  assert.match(css, /\.fp \.rhythm \{[^}]*left: var\(--s4\);/);
+  assert.match(css, /\.fp-line \{[^}]*left: var\(--s4\);/);
+});
+
 test("down after the whistle the view tips with his head, however he went down", async () => {
   const v = await fp("view.js");
   const close = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg}: ${a} against ${b}`);
