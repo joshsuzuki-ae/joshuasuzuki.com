@@ -2829,38 +2829,245 @@ test("playtest-2 broken 13 & section 6: single built-to-beat source of truth and
   assert.ok(!fb39.reasons.some((r) => r.tone === "bad"), `Still #39 Grade B win must not sit over red bullets: ${JSON.stringify(fb39.reasons)}`);
 });
 
-test("call results 350-snap cross-playbook audit: zero card contradictions, legal counters, field truth, visible alerts, and 2-pt tries", async () => {
+test("call results 400-snap sentence-grounded audit across all 5 books + all 9 second-pass playtest regressions", async () => {
   const m = await modules();
   const D = m.drive;
   const C = m.custom;
 
+  const counts = {
+    completion_vs_result: 0,
+    box_and_rush_counts: 0,
+    run_pass_lean: 0,
+    hurry_lock_and_personnel: 0,
+    protection_vs_screen_and_sack_time: 0,
+    run_vs_coverage_attribution: 0,
+    built_vs_decider_and_verdict: 0,
+    route_depth_and_drawn_credit: 0,
+    counter_legality_and_situation: 0,
+    alerts_and_pending_truth: 0,
+  };
+  const failures = [];
+
+  const COV_NAMES_RE = /\b(Cover 0|Cover 1 Dog|Cover 1 Blitz|Cover 1|Cover 2|Tampa 2|2-Man|Cover 3 Sky|Cover 3 Match|Quarters|Cover 6|Palms|Fire Zone|Sim Pressure)\b/;
+
+  function auditCard(tag, { play, entry, grade, pend, fb, call, defense, sit, allPlayNames }) {
+    const result = play.result;
+    const s = play.state;
+    const hcPlay = s.hc.play;
+    const o = play.run && play.run.outlook;
+    const bad = (type, msg) => failures.push(`[${type}] ${tag}: ${msg}`);
+
+    const visibleSentences = [
+      fb.headline.text,
+      fb.verdict,
+      fb.built.line,
+      fb.decider.headline,
+      fb.decider.detail,
+      ...fb.alerts.map((a) => a.text),
+      ...(fb.counter.show ? [fb.counter.text] : []),
+      fb.defense.blurb,
+      ...fb.defense.why,
+    ];
+    const allSentences = [...visibleSentences, ...fb.reasons.map((r) => r.text)];
+    const visibleBlob = visibleSentences.join(" | ");
+    const allBlob = allSentences.join(" | ");
+
+    if (/undefined|NaN/.test(allBlob)) bad("completion_vs_result", `junk text: ${allBlob}`);
+    if (/Screen Screen/i.test(`${fb.call.text} | ${allBlob}`)) bad("route_depth_and_drawn_credit", `Screen Screen duplicate`);
+
+    // 1. completion_vs_result: claims about completion/incompletion/first-down/2-pt match result & entry
+    counts.completion_vs_result += 1;
+    if (result.kind === "complete" && /didn't connect|missed off target|the throw missed|dropped an open|overthrew|sailed uncatchable/i.test(allBlob)) {
+      bad("completion_vs_result", `completed pass described as incompletion: ${allBlob}`);
+    }
+    if ((entry.firstDown || entry.td) && !sit.isTwoPt && !fb.won) {
+      bad("completion_vs_result", `firstDown/td entry marked won=false (${fb.headline.text})`);
+    }
+    if (sit.isTwoPt && !/2-Pt Conversion (GOOD|Failed)/.test(fb.headline.text)) {
+      bad("completion_vs_result", `2-pt try missing conversion headline: "${fb.headline.text}"`);
+    }
+    if (["tipped", "batted at the line", "broken up", "contested"].includes(result.why) && /missed off target|the throw missed/i.test(allBlob)) {
+      bad("completion_vs_result", `deflected (${result.why}) pass called missed throw`);
+    }
+    if (result.kind === "run" && !fb.won && fb.headline.tone === "good") {
+      bad("completion_vs_result", `failed run got green headline "${fb.headline.text}"`);
+    }
+
+    // 2. box_and_rush_counts: every numeric box/rush comparison matches outlook & state.rushers
+    counts.box_and_rush_counts += 1;
+    const outMatch = allBlob.match(/Outnumbered up front \((\d+) vs (\d+)\)/i);
+    if (outMatch) {
+      const hats = Number(outMatch[1]);
+      const blk = Number(outMatch[2]);
+      if (!(hats > blk) || (o && (hats !== o.box.hats.count || blk !== o.box.blk.count))) {
+        bad("box_and_rush_counts", `bad Outnumbered (${hats} vs ${blk}) vs actual (${o?.box.hats.count} vs ${o?.box.blk.count})`);
+      }
+    }
+    const softMatch = allBlob.match(/(soft|even) [A-Za-z]+ box \((\d+) blockers vs (\d+)\)/i);
+    if (softMatch) {
+      const blk = Number(softMatch[2]);
+      const hats = Number(softMatch[3]);
+      if (blk < hats || (o && (blk !== o.box.blk.count || hats !== o.box.hats.count))) {
+        bad("box_and_rush_counts", `called ${blk} blockers vs ${hats} hats a ${softMatch[1]} box`);
+      }
+    }
+    if (o && o.box.hats.count !== 6 && /six in the box/i.test(allBlob)) {
+      bad("box_and_rush_counts", `said "six in the box" when hats=${o.box.hats.count}`);
+    }
+    if (fb.defense.rushers && fb.defense.rushers < 6 && /Six rushers|six or more/i.test(fb.defense.blurb)) {
+      bad("box_and_rush_counts", `rushers=${fb.defense.rushers} contradicts blurb "${fb.defense.blurb}"`);
+    }
+
+    // 3. run_pass_lean: playing-run vs playing-pass claims match defense.pRun & never contradict on one card
+    counts.run_pass_lean += 1;
+    const claimsRunLean = /Punish (the Base run box|them playing run)/i.test(visibleBlob);
+    const claimsPassLean = /he was playing pass|playing pass first/i.test(visibleBlob);
+    if (claimsRunLean && (defense.pRun ?? 0.5) < 0.55) {
+      bad("run_pass_lean", `claimed playing run with pRun=${defense.pRun.toFixed(2)}: ${visibleBlob}`);
+    }
+    if (claimsRunLean && claimsPassLean) {
+      bad("run_pass_lean", `card says both playing pass and punish playing run: ${visibleBlob}`);
+    }
+    if (/(Nickel|Dime) run box|light base box/i.test(allBlob)) {
+      bad("run_pass_lean", `bad box personnel label: ${allBlob}`);
+    }
+
+    // 4. hurry_lock_and_personnel: hurry-up trap claims require defense.trappedPersonnel; 2-pt never says "1st down"
+    counts.hurry_lock_and_personnel += 1;
+    if (/Hurry-up (kept .* trapped|trapped)/i.test(allBlob) && (!defense.trappedPersonnel || call.tempo !== "hurry")) {
+      bad("hurry_lock_and_personnel", `claimed hurry-up trapped defense when trappedPersonnel=${!!defense.trappedPersonnel} tempo=${call.tempo}`);
+    }
+    if (sit.isTwoPt && /\b1st down\b/i.test(fb.defense.why.join(" "))) {
+      bad("hurry_lock_and_personnel", `2-pt try defense.why says "1st down": ${fb.defense.why.join(" | ")}`);
+    }
+
+    // 5. protection_vs_screen_and_sack_time: dropback protection never credited on screens; <2.6s sack never "Protection held"
+    counts.protection_vs_screen_and_sack_time += 1;
+    if (hcPlay.type === "screen" && /(Slide weak|Slide strong|Max protect|Scat|5-man line) (picked up|held up|lost)|blockers picked it up/i.test(allBlob)) {
+      bad("protection_vs_screen_and_sack_time", `credited dropback protection on screen: ${allBlob}`);
+    }
+    if (result.kind === "sack" && result.t < 2.6 && /Protection held/i.test(allBlob)) {
+      bad("protection_vs_screen_and_sack_time", `fast ${result.t.toFixed(1)}s sack claimed Protection held`);
+    }
+
+    // 6. run_vs_coverage_attribution: run bailouts/deciders never blame a pass coverage shell for beating a run
+    counts.run_vs_coverage_attribution += 1;
+    if (result.kind === "run") {
+      const decBlob = `${fb.decider.headline} ${fb.decider.detail}`;
+      if (new RegExp(`${COV_NAMES_RE.source} (beats|took|shut down)`, "i").test(decBlob)) {
+        bad("run_vs_coverage_attribution", `run decider blamed pass coverage shell: "${decBlob}"`);
+      }
+      if (!fb.won && !sit.isTwoPt && sit.down >= 3 && sit.togo >= 7 && o && o.box.blk.count >= o.box.hats.count && /stonewalled/i.test(decBlob)) {
+        bad("run_vs_coverage_attribution", `3rd/4th & long run vs even box blamed stonewalled: "${decBlob}"`);
+      }
+    }
+
+    // 7. built_vs_decider_and_verdict: unified verdict across built, decider, grade, reasons, and counter.show
+    counts.built_vs_decider_and_verdict += 1;
+    if ((fb.letter === "A" || fb.letter === "B") && fb.counter.show) {
+      bad("built_vs_decider_and_verdict", `counter shown on ${fb.letter} grade`);
+    }
+    if (!fb.run && fb.built.badge === "Beat it" && fb.built.target !== "heavy pressure and man coverage" && fb.built.target !== "off coverage") {
+      const covLbl = m.install.COV_LABELS[s.coverageKey];
+      if (!fb.built.target.includes(covLbl)) bad("built_vs_decider_and_verdict", `Beat it target "${fb.built.target}" omits "${covLbl}"`);
+    }
+    if (fb.built.fits && !fb.won && new RegExp(`${COV_NAMES_RE.source} (took|beats)`, "i").test(`${fb.decider.headline} ${fb.decider.detail}`)) {
+      bad("built_vs_decider_and_verdict", `fits=true loss still claims coverage took play away: "${fb.decider.headline}"`);
+    }
+    if (fb.letter === "C" && fb.won && (fb.decider.tone === "good" || /\bbeat\b/i.test(fb.decider.headline))) {
+      bad("built_vs_decider_and_verdict", `winning C card argues with TOSS-UP: ${fb.decider.tone} "${fb.decider.headline}"`);
+    }
+    if (/%/.test(fb.built.line)) bad("built_vs_decider_and_verdict", `built.line repeats %: ${fb.built.line}`);
+    if (fb.letter === "A" || fb.letter === "B") {
+      if (!fb.reasons.some((r) => r.tone === "good")) bad("built_vs_decider_and_verdict", `${fb.letter} grade lacks good bullet`);
+      if (fb.won && fb.reasons.some((r) => r.tone === "bad")) bad("built_vs_decider_and_verdict", `${fb.letter} win has bad bullet`);
+    }
+    if (fb.letter === "D") {
+      if (!fb.reasons.some((r) => r.tone === "bad")) bad("built_vs_decider_and_verdict", `D grade lacks bad bullet`);
+      if (fb.reasons.some((r) => r.tone === "good")) bad("built_vs_decider_and_verdict", `D grade has good bullet`);
+    }
+
+    // 8. route_depth_and_drawn_credit: short routes never called deep; default RB checkdown never "Route you drew"
+    counts.route_depth_and_drawn_credit += 1;
+    if (/The deep (shallow|stick|flat|slant|hitch|checkdown|screen|arrow|whip|snag|quick out|speed out)/i.test(allBlob)) {
+      bad("route_depth_and_drawn_credit", `called short route deep: ${allBlob}`);
+    }
+    const th = play.ai.threw;
+    const tgt = th && th.id ? s.byId[th.id] : null;
+    if (tgt && tgt.routeKey === "checkdown" && (!call.custom || (!call.custom.routeMods?.[tgt.role] && call.custom.hot !== tgt.role)) && fb.decider.part === "Route you drew") {
+      bad("route_depth_and_drawn_credit", `default RB checkdown credited as "Route you drew"`);
+    }
+
+    // 9. counter_legality_and_situation: every shown counter fits down/distance/clock, personnel, and conceptBeats
+    counts.counter_legality_and_situation += 1;
+    if (fb.counter.show) {
+      const ct = fb.counter.text;
+      const twoMin = (sit.quarter === 2 && sit.clock <= 150) || (sit.quarter === 4 && sit.clock <= 180 && (sit.margin ?? 0) <= 0);
+      const longDown = (sit.down === 3 && sit.togo >= 7) || (sit.down === 4 && sit.togo >= 4);
+      const noRunSpot = longDown || twoMin || call.tempo === "hurry" || result.kind === "run";
+      if (noRunSpot && (/^Run /i.test(ct) || /\battack runs\b/i.test(ct))) {
+        bad("counter_legality_and_situation", `suggested running in no-run spot (${sit.down}&${sit.togo} Q${sit.quarter} ${sit.clock}s tempo=${call.tempo}): "${ct}"`);
+      }
+      const forms = m.offense.formationsFor(call.personnel);
+      for (const [name, p] of allPlayNames.entries()) {
+        if (m.install.isRun(p)) continue;
+        const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        if (new RegExp(`\\b${esc}\\b`).test(ct)) {
+          if (!m.defense.conceptBeats(p.concept, s.coverageKey, sit)) {
+            bad("counter_legality_and_situation", `counter named "${name}" which fails conceptBeats vs ${s.coverageKey}`);
+          }
+          if (!forms.some((f) => !m.call.playAllowed(p, f))) {
+            bad("counter_legality_and_situation", `counter named "${name}" illegal for ${call.personnel}`);
+          }
+        }
+      }
+    }
+
+    // 10. alerts_and_pending_truth: actionable alerts never hidden; pending strictly neutral
+    counts.alerts_and_pending_truth += 1;
+    if (pend) {
+      if (pend.decider.part !== "Grading" || pend.built.badge !== "Grading" || pend.counter.show !== false || pend.headline.text !== fb.headline.text) {
+        bad("alerts_and_pending_truth", `pending mismatch (dec=${pend.decider.part}, badge=${pend.built.badge}, counter=${pend.counter.show}, ph="${pend.headline.text}" vs fh="${fb.headline.text}")`);
+      }
+    }
+    const alertBlob = `${fb.decider.headline} ${fb.decider.detail} ${fb.alerts.map((a) => a.text).join(" ")}`.toLowerCase();
+    if (defense.seen >= 1 && !/seen|repeated/.test(alertBlob)) {
+      bad("alerts_and_pending_truth", `repeat warning hidden (seen=${defense.seen})`);
+    }
+    const cid = result.kind === "run" ? s.byRole?.rb?.id : result.catcher || (s.throwInfo && s.throwInfo.targetId);
+    const tiredMan = cid && s.byId[cid] && s.byId[cid].hc && s.byId[cid].hc.energy < 55;
+    if (tiredMan && !/gassed/.test(alertBlob)) {
+      bad("alerts_and_pending_truth", `gassed player warning hidden`);
+    }
+  }
+
+  // --- Part A: 400 live snaps across all 5 playbooks (80 each) ---
   const SITS = [
     { down: 1, togo: 10, los: 25, ballX: 160 / 6, quarter: 1, clock: 840, margin: 0 },
     { down: 2, togo: 6, los: 40, ballX: 160 / 6, quarter: 1, clock: 620, margin: 0 },
     { down: 2, togo: 1, los: 45, ballX: 160 / 6, quarter: 1, clock: 500, margin: 0 },
-    { down: 3, togo: 9, los: 38, ballX: 160 / 6, quarter: 2, clock: 380, margin: -3 },
+    { down: 3, togo: 7, los: 42, ballX: 160 / 6, quarter: 1, clock: 480, margin: 0 },
+    { down: 3, togo: 8, los: 38, ballX: 160 / 6, quarter: 2, clock: 390, margin: 0 },
+    { down: 3, togo: 9, los: 38, ballX: 160 / 6, quarter: 2, clock: 360, margin: -3 },
     { down: 3, togo: 12, los: 30, ballX: 160 / 6, quarter: 3, clock: 440, margin: 0 },
     { down: 4, togo: 10, los: 48, ballX: 160 / 6, quarter: 4, clock: 100, margin: -4 },
-    { down: 1, togo: 10, los: 32, ballX: 160 / 6, quarter: 2, clock: 95, margin: -3 }, // Q2 2-min drill
-    { down: 1, togo: 2, los: 98, ballX: 160 / 6, quarter: 4, clock: 45, margin: -2, isTwoPt: true }, // live 2-pt try
+    { down: 1, togo: 10, los: 32, ballX: 160 / 6, quarter: 2, clock: 95, margin: -3 },
+    { down: 1, togo: 2, los: 98, ballX: 160 / 6, quarter: 4, clock: 45, margin: -2, isTwoPt: true },
   ];
 
-  const failures = [];
   let totalSnaps = 0;
-
   for (const book of m.install.PLAYBOOK_ORDER) {
     const inst = m.install.installFor(book);
-    const dc = m.defenseAi.createCoordinator(m.random.createRng(`audit:${book}`));
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`audit2:${book}`));
     const rosterTeam = m.roster.createTeam();
     const passPlays = inst.plays.filter((p) => !m.install.isRun(p));
     const runPlays = inst.plays.filter((p) => m.install.isRun(p));
     const allPlayNames = new Map(inst.plays.map((p) => [p.name, p]));
 
-    for (let idx = 0; idx < 70; idx++) {
+    for (let idx = 0; idx < 80; idx++) {
       const sit = SITS[idx % SITS.length];
       let call;
       if (idx % 7 === 0) {
-        // Drawn-up custom call (rotate half-field, custom screen, and custom routes)
         const base = C.createCustomCall(book, { personnel: "11", shell: "doubles", qb: "gun" });
         if (idx % 21 === 0) call = C.applyActionChange(base, "screen");
         else if (idx % 14 === 0) call = C.stepRouteDepth(C.applyHalfFieldTemplate(base, { frontPair: "smash", backPair: "slantFlat", backJob: "checkdown" }), "f2", 2);
@@ -2869,9 +3076,8 @@ test("call results 350-snap cross-playbook audit: zero card contradictions, lega
         const rp = runPlays[idx % runPlays.length];
         const pers = idx % 10 === 0 ? "21" : "11";
         const form = m.offense.formationsFor(pers).find((f) => !m.call.playAllowed(rp, f)) || m.offense.formationsFor(pers)[0];
-        call = m.call.normalizeCall({ book, personnel: pers, formation: form, dir: idx % 2 ? 1 : -1, play: rp.id, tempo: idx % 15 === 0 ? "hurry" : "normal" });
+        call = m.call.normalizeCall({ book, personnel: pers, formation: form, dir: idx % 2 ? 1 : -1, play: rp.id, tempo: idx % 15 === 0 && !sit.isTwoPt ? "hurry" : "normal" });
       } else {
-        // Include intentional repeats (every 4th snap repeats passPlays[0]) to exercise DC recognition alerts
         const pp = idx % 4 === 1 ? passPlays[0] : passPlays[idx % passPlays.length];
         const form = (pp.formations && pp.formations[0]) || "gunDoubles";
         const pers = m.offense.FORMATIONS[form].personnel;
@@ -2879,15 +3085,10 @@ test("call results 350-snap cross-playbook audit: zero card contradictions, lega
         call = m.call.normalizeCall({ book, personnel: pers, formation: form, dir: idx % 2 ? 1 : -1, play: pp.id, tempo });
       }
 
-      const defense = m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
+      const defense = m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS, { hurry: call.tempo === "hurry" && idx > 0 });
       const lu = m.roster.lineupFor(rosterTeam, m.call.formDefOf(call));
-      // Simulate occasional fatigued receiver/back to verify visible fatigue alert
-      if (idx % 17 === 0) {
-        for (const k of Object.keys(rosterTeam.energy)) rosterTeam.energy[k] = 38;
-      } else {
-        for (const k of Object.keys(rosterTeam.energy)) rosterTeam.energy[k] = 95;
-      }
-      const spec = { call, defense, sit, seed: `aud:${book}:${idx}`, team: rosterTeam, lineup: lu };
+      for (const k of Object.keys(rosterTeam.energy)) rosterTeam.energy[k] = idx % 17 === 0 ? 38 : 95;
+      const spec = { call, defense, sit, seed: `aud2:${book}:${idx}`, team: rosterTeam, lineup: lu };
       const play = m.snap.createPlay(spec);
       const result = m.snap.runToEnd(play);
       const drive = D.newDrive({ name: "audit", quarter: sit.quarter, clock: sit.clock, los: sit.los, timeouts: 2 });
@@ -2906,111 +3107,172 @@ test("call results 350-snap cross-playbook audit: zero card contradictions, lega
       const grade = m.snap.gradeCall(spec, 4);
       const pend = m.feedback.pendingExplain(play, entry, 4);
       const fb = m.feedback.explain(play, entry, grade);
-      m.defenseAi.recordPlay(dc, sit, call, defense, { kind: result.kind, yards: m.snap.gainOf(result), success: m.snap.isSuccess(result, sit) });
+      m.defenseAi.recordPlay(dc, sit, call, defense, { kind: result.kind, yards: m.snap.gainOf(result), success: fb.won });
       totalSnaps += 1;
 
-      const tag = `${book}#${idx} (${call.personnel} ${fb.call.playName} vs ${fb.defense.personnel} ${fb.defense.coverage} ${sit.down}&${sit.togo}${sit.isTwoPt ? " 2PT" : ""})`;
-      const bad = (msg) => failures.push(`${tag}: ${msg}`);
-
-      // Check 0: No junk text anywhere
-      const allStr = [fb.headline.text, fb.verdict, fb.call.text, fb.built.line, fb.decider.headline, fb.decider.detail, fb.counter.text, fb.defense.blurb, ...fb.alerts.map((a) => a.text), ...fb.reasons.map((r) => r.text)].join(" | ");
-      if (/undefined|NaN/.test(allStr)) bad(`junk text: ${allStr}`);
-      if (/Screen Screen/i.test(allStr)) bad(`Screen Screen duplicate name`);
-
-      // Check 1: Pending card is strictly neutral and matches headline
-      if (pend.decider.part !== "Grading" || pend.built.badge !== "Grading" || pend.counter.show !== false || pend.headline.text !== fb.headline.text) {
-        bad(`pending mismatch: ${JSON.stringify({ dec: pend.decider.part, b: pend.built.badge, c: pend.counter.show, ph: pend.headline.text, fh: fb.headline.text })}`);
-      }
-
-      // Check 2 (Decision 1): One message per card — NO counter on A/B
-      if ((fb.letter === "A" || fb.letter === "B") && fb.counter.show) {
-        bad(`counter shown on ${fb.letter} grade (${fb.counter.text})`);
-      }
-
-      // Check 3 (Decision 2): Legal, situation-sane, conceptBeats-valid counter
-      if (fb.counter.show) {
-        const ct = fb.counter.text;
-        const twoMin = (sit.quarter === 2 && sit.clock <= 150) || (sit.quarter === 4 && sit.clock <= 180 && (sit.margin ?? 0) <= 0);
-        const longDown = (sit.down === 3 && sit.togo >= 9) || (sit.down === 4 && sit.togo >= 4);
-        if (/^Run /i.test(ct) && (longDown || twoMin || call.tempo === "hurry" || result.kind === "run")) {
-          bad(`bad run suggestion "${ct}" on ${sit.down}&${sit.togo} Q${sit.quarter} ${sit.clock}s tempo=${call.tempo}`);
-        }
-        if (/(Nickel|Dime) run box|light base box/i.test(ct)) bad(`bad box label in counter: "${ct}"`);
-        const forms = m.offense.formationsFor(call.personnel);
-        for (const [name, p] of allPlayNames.entries()) {
-          if (m.install.isRun(p)) continue;
-          const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          if (new RegExp(`\\b${esc}\\b`).test(ct)) {
-            if (!m.defense.conceptBeats(p.concept, play.state.coverageKey, sit)) {
-              bad(`counter named "${name}" which fails conceptBeats vs ${play.state.coverageKey}`);
-            }
-            if (!forms.some((f) => !m.call.playAllowed(p, f))) {
-              bad(`counter named "${name}" illegal for ${call.personnel} personnel`);
-            }
-          }
-        }
-      }
-
-      // Check 4 (Decision 3): Unified verdict + Beat it names coverage beaten + no % repeat + 2-pt try headline
-      if (!fb.run && fb.built.badge === "Beat it" && fb.built.target !== "heavy pressure and man coverage" && fb.built.target !== "off coverage") {
-        const covLbl = m.install.COV_LABELS[play.state.coverageKey];
-        if (!fb.built.target.includes(covLbl)) bad(`Beat it target "${fb.built.target}" omits beaten coverage "${covLbl}"`);
-      }
-      if (fb.letter === "C" && fb.won && (fb.decider.tone === "good" || /\bbeat\b/i.test(fb.decider.headline))) {
-        bad(`winning C card argues with TOSS-UP: ${fb.decider.tone} "${fb.decider.headline}"`);
-      }
-      if (/%/.test(fb.built.line)) bad(`built.line repeats %: ${fb.built.line}`);
-      if (fb.letter === "A" || fb.letter === "B") {
-        if (!fb.reasons.some((r) => r.tone === "good")) bad(`${fb.letter} grade lacks good bullet`);
-        if (fb.won && fb.reasons.some((r) => r.tone === "bad")) bad(`${fb.letter} win has bad bullet`);
-      }
-      if (fb.letter === "D") {
-        if (!fb.reasons.some((r) => r.tone === "bad")) bad(`D grade lacks bad bullet`);
-        if (fb.reasons.some((r) => r.tone === "good")) bad(`D grade has good bullet`);
-      }
-      if (sit.isTwoPt && !/2-Pt Conversion (GOOD|Failed)/.test(fb.headline.text)) {
-        bad(`2-pt try missing conversion headline: "${fb.headline.text}"`);
-      }
-
-      // Check 5 (Decision 4): Field truth
-      if (/The deep (shallow|stick|flat|slant|hitch|checkdown|screen|arrow|whip|snag|quick out|speed out)/i.test(allStr)) {
-        bad(`called short route deep: ${allStr}`);
-      }
-      if (["tipped", "batted at the line", "broken up", "contested"].includes(result.why) && /missed off target|the throw missed/i.test(allStr)) {
-        bad(`called ${result.why} pass a missed throw: ${allStr}`);
-      }
-      if (result.kind === "sack" && result.t < 2.6 && /Protection held/i.test(allStr)) {
-        bad(`fast ${result.t.toFixed(1)}s sack blamed coverage ("Protection held")`);
-      }
-      if (fb.defense.rushers && fb.defense.rushers < 6 && /Six rushers|six or more/i.test(fb.defense.blurb)) {
-        bad(`rush count ${fb.defense.rushers} contradicts blurb "${fb.defense.blurb}"`);
-      }
-      if (result.kind === "run" && !fb.won && fb.headline.tone === "good") {
-        bad(`failed run got green headline: "${fb.headline.text}"`);
-      }
-      if (result.kind === "run" && play.run && play.run.outlook && play.run.outlook.box.hats.count !== 6 && /six in the box/i.test(allStr)) {
-        bad(`said "six in the box" when hats=${play.run.outlook.box.hats.count}`);
-      }
-      const th = play.ai.threw;
-      const tgt = th && th.id ? play.state.byId[th.id] : null;
-      if (tgt && tgt.routeKey === "checkdown" && (!call.custom || (!call.custom.routeMods?.[tgt.role] && call.custom.hot !== tgt.role)) && fb.decider.part === "Route you drew") {
-        bad(`default RB checkdown credited as "Route you drew"`);
-      }
-
-      // Check 6 (Decision 5): Actionable cues visible on the card (not hidden!)
-      const visibleAlertBlob = `${fb.decider.headline} ${fb.decider.detail} ${fb.alerts.map((a) => a.text).join(" ")}`.toLowerCase();
-      if (defense.seen >= 1 && !/seen|repeated/.test(visibleAlertBlob)) {
-        bad(`repeat-call warning hidden (seen=${defense.seen})`);
-      }
-      const carrierId = result.kind === "run" ? play.state.byRole?.rb?.id : result.catcher || (play.state.throwInfo && play.state.throwInfo.targetId);
-      const tiredMan = carrierId && play.state.byId[carrierId] && play.state.byId[carrierId].hc && play.state.byId[carrierId].hc.energy < 55;
-      if (tiredMan && !/gassed/.test(visibleAlertBlob)) {
-        bad(`gassed player warning hidden`);
-      }
+      auditCard(`${book}#${idx} (${call.personnel} ${fb.call.playName} vs ${fb.defense.personnel} ${fb.defense.coverage} ${sit.down}&${sit.togo}${sit.isTwoPt ? " 2PT" : ""})`, {
+        play,
+        entry,
+        grade,
+        pend,
+        fb,
+        call,
+        defense,
+        sit,
+        allPlayNames,
+      });
     }
   }
 
-  assert.equal(totalSnaps, 350);
-  assert.deepEqual(failures, [], `${failures.length} / ${totalSnaps} card failures:\n${failures.slice(0, 15).join("\n")}`);
+  // --- Part B: Explicit regression cases for EVERY failing card from second pass (878dd10) ---
+  const shan = m.install.installFor("shanahan");
+  const shanNames = new Map(shan.plays.map((p) => [p.name, p]));
+  const mcvay = m.install.installFor("mcvay");
+  const mcvayNames = new Map(mcvay.plays.map((p) => [p.name, p]));
+  const johnson = m.install.installFor("johnson");
+  const johnsonNames = new Map(johnson.plays.map((p) => [p.name, p]));
+
+  // Reg 1 (S13 / S19 / Still #89): Completed pass short of sticks (A/B) AND float 9.94 rounded to 10 firstDown
+  {
+    const c = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "dagger-stick" });
+    const sit310 = { down: 3, togo: 10, los: 40, ballX: 160 / 6, quarter: 1, clock: 893, margin: 0 };
+    const def = neutral({ coverage: "cover1Dog", personnel: "dime", pRun: 0.12 });
+    const p = m.snap.createPlay({ call: c, defense: def, sit: sit310, seed: 891 });
+    m.snap.runToEnd(p);
+    const rb = p.state.byRole.rb;
+    // 1a: Complete for 6 on 3rd & 10 (A/B call, short of sticks) -> must NOT say "didn't connect"
+    const pShort = { ...p, ai: { ...p.ai, threw: { id: rb.id, why: "checkdown", real: 0.85 } }, result: { kind: "complete", yards: 6, catcher: rb.id, t: 2.0 } };
+    const eShort = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 893, los: 40, timeouts: 3 }), pShort.result, { call: c });
+    const gGood = { n: 12, yards: 6.4, success: 0.42, sack: 0, int: 0, comp: 0.75 };
+    auditCard("REG-1a-complete-short", { play: pShort, entry: eShort, grade: gGood, pend: m.feedback.pendingExplain(pShort, eShort, 12), fb: m.feedback.explain(pShort, eShort, gGood), call: c, defense: def, sit: sit310, allPlayNames: shanNames });
+    // 1b: Complete for 9.94 rounded to 10 first down (Still #89) -> won MUST be true!
+    const pFd = { ...p, ai: { ...p.ai, threw: { id: rb.id, why: "checkdown", real: 0.85 } }, result: { kind: "complete", yards: 9.94, catcher: rb.id, t: 2.0 } };
+    const eFd = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 893, los: 40, timeouts: 3 }), pFd.result, { call: c });
+    const fbFd = m.feedback.explain(pFd, eFd, gGood);
+    assert.equal(eFd.firstDown, true);
+    assert.equal(fbFd.won, true);
+    auditCard("REG-1b-float-firstdown", { play: pFd, entry: eFd, grade: gGood, pend: m.feedback.pendingExplain(pFd, eFd, 12), fb: fbFd, call: c, defense: def, sit: sit310, allPlayNames: shanNames });
+  }
+
+  // Reg 2 (S31 / S43 / Still #90): Dime playing pass (pRun=0.04) with hats=7 > blk=6 on 3rd & 10 Duo
+  {
+    const c = m.call.normalizeCall({ book: "mcvay", personnel: "11", formation: "gunDoubles", dir: 1, play: "duo" });
+    const sit310 = { down: 3, togo: 10, los: 40, ballX: 160 / 6, quarter: 1, clock: 897, margin: 0 };
+    const def = neutral({ coverage: "cover6", personnel: "dime", pRun: 0.04, why: ["3rd & long: he was playing pass."] });
+    const p = m.snap.createPlay({ call: c, defense: def, sit: sit310, seed: 901 });
+    m.snap.runToEnd(p);
+    p.run = { ...p.run, outlook: { ...p.run.outlook, runRead: 0.04, box: { ...p.run.outlook.box, hats: { play: 4, back: 3, count: 7 }, blk: { play: 3, back: 3, count: 6 } } } };
+    p.result = { kind: "run", yards: 3, t: 2.0 };
+    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 897, los: 40, timeouts: 3 }), p.result, { call: c });
+    const gD = { n: 12, yards: 4.7, success: 0, sack: 0, int: 0, comp: null };
+    auditCard("REG-2-pass-lean-vs-run-counter", { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: sit310, allPlayNames: mcvayNames });
+  }
+
+  // Reg 3 (S63 / S70 / Still #87): Run bailout (D grade, won) on a live 2-pt try -> must NOT blame Cover 3 Sky!
+  {
+    const c = m.call.normalizeCall({ book: "johnson", personnel: "12", formation: "ucTight", dir: 1, play: "duo" });
+    const sit2pt = { down: 1, togo: 2, los: 98, ballX: 160 / 6, quarter: 4, clock: 387, margin: -3, isTwoPt: true };
+    const dc = m.defenseAi.createCoordinator(m.random.createRng("reg3"));
+    const def = m.defenseAi.callDefense(dc, sit2pt, c, m.knobs.KNOBS, { coverage: "cover3" });
+    const p = m.snap.createPlay({ call: c, defense: def, sit: sit2pt, seed: 871 });
+    m.snap.runToEnd(p);
+    p.result = { kind: "run", yards: 2, td: true, t: 1.8 };
+    const e = { before: sit2pt, result: p.result, gained: 2, firstDown: false, td: true, turnover: false, isTwoPt: true, tryRes: { good: true, note: "2-point conversion good (+2)." } };
+    const gD = { n: 12, yards: 1.2, success: 0.33, sack: 0, int: 0, comp: null };
+    auditCard("REG-3-run-bailout-2pt", { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: sit2pt, allPlayNames: johnsonNames });
+  }
+
+  // Reg 4 (S33): Tied 7 vs 7 box with negative playside edge -> must NOT print "Outnumbered up front (7 vs 7)"
+  {
+    const c = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "ucBrown", dir: 1, play: "wide-zone" });
+    const def = neutral({ coverage: "cover3", personnel: "base", pRun: 0.6 });
+    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 331 });
+    m.snap.runToEnd(p);
+    p.run = { ...p.run, outlook: { ...p.run.outlook, factors: [{ label: "outnumbered", v: -1.1 }], box: { hats: { play: 4.5, back: 2.5, count: 7 }, blk: { play: 3.5, back: 3.5, count: 7 }, edge: -0.5 } } };
+    p.result = { kind: "run", yards: 1, t: 1.8 };
+    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 800, los: 30, timeouts: 3 }), p.result, { call: c });
+    const gD = { n: 12, yards: 2.2, success: 0.25, sack: 0, int: 0, comp: null };
+    auditCard("REG-4-outnumbered-7v7", { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: SIT, allPlayNames: shanNames });
+  }
+
+  // Reg 5 (S59 / Still #91): Unlocked 1st hurry-up snap in 12 personnel vs Base 4-3 -> must NOT claim hurry-up trapped Base!
+  {
+    const c = m.call.normalizeCall({ book: "johnson", personnel: "12", formation: "ucTight", dir: 1, play: "stick", tempo: "hurry" });
+    const dc = m.defenseAi.createCoordinator(m.random.createRng("reg5"));
+    const def = m.defenseAi.callDefense(dc, SIT, c, m.knobs.KNOBS, { hurry: false, coverage: "cover3Match" });
+    assert.equal(def.trappedPersonnel, false);
+    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 911 });
+    m.snap.runToEnd(p);
+    const y = p.state.byRole.f2 || p.state.reads[0];
+    p.ai.threw = { id: y.id, why: "read", real: 0.85 };
+    p.result = { kind: "complete", yards: 8, catcher: y.id, t: 1.7 };
+    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 863, los: 42, timeouts: 3 }), p.result, { call: c });
+    const gB = { n: 12, yards: 6.7, success: 0.5, sack: 0, int: 0, comp: 0.75 };
+    auditCard("REG-5-unlocked-hurry-12pers", { play: p, entry: e, grade: gB, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gB), call: c, defense: def, sit: SIT, allPlayNames: johnsonNames });
+  }
+
+  // Reg 6 (S38 / S39): Jet Sweep RB Screen vs Fire Zone (5 rushed) -> must credit Screen, NOT "Slide weak picked up"!
+  {
+    const c = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: "jet-sweep-rb-screen" });
+    const def = neutral({ coverage: "fireZone", personnel: "nickel", pRun: 0.35 });
+    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 381 });
+    m.snap.runToEnd(p);
+    const rb = p.state.byRole.rb;
+    p.state.protection = { ...(p.state.protection || {}), free: [] };
+    p.ai.threw = { id: rb.id, why: "read", real: 0.9 };
+    p.result = { kind: "complete", yards: 14, catcher: rb.id, t: 1.6 };
+    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 700, los: 30, timeouts: 3 }), p.result, { call: c });
+    const gA = { n: 12, yards: 10.2, success: 0.75, sack: 0, int: 0, comp: 0.92 };
+    auditCard("REG-6-rb-screen-vs-firezone", { play: p, entry: e, grade: gA, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gA), call: c, defense: def, sit: SIT, allPlayNames: shanNames });
+  }
+
+  // Reg 7 (S03 / S64): D loss where built.fits === true (Drift vs Sim Pressure) -> decider must NOT say "Sim Pressure took Drift away"
+  {
+    const c = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: "drift" });
+    const def = neutral({ coverage: "simPressure", personnel: "nickel", pRun: 0.35 });
+    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 303 });
+    m.snap.runToEnd(p);
+    const y = p.state.reads[0] ? p.state.byId[p.state.reads[0].id] : p.state.offense[0];
+    p.ai.threw = { id: y.id, why: "read", real: 0.35 };
+    p.result = { kind: "incomplete", why: "contested", yards: 0, t: 2.2 };
+    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 700, los: 30, timeouts: 3 }), p.result, { call: c });
+    const gD = { n: 12, yards: 2.1, success: 0.25, sack: 0, int: 0.08, comp: 0.33 };
+    auditCard("REG-7-fits-true-D-loss", { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: SIT, allPlayNames: shanNames });
+  }
+
+  // Reg 8 (S34 / S56 / S18 / S22 / Still #88): 3rd & 7, 3rd & 8 (no Run Inside Zone) and 3rd & 10 vs 2-Man (no "attack runs")
+  {
+    const c = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "shallow" });
+    for (const [togo, cov] of [[7, "cover3"], [8, "cover4"], [10, "twoMan"]]) {
+      const sit3L = { down: 3, togo, los: 35, ballX: 160 / 6, quarter: 1, clock: 600, margin: 0 };
+      const def = neutral({ coverage: cov, personnel: "dime", pRun: 0.12, why: ["3rd & long: he was playing pass."] });
+      const p = m.snap.createPlay({ call: c, defense: def, sit: sit3L, seed: 800 + togo });
+      m.snap.runToEnd(p);
+      p.result = { kind: "incomplete", why: "thrown away", yards: 0, t: 2.5 };
+      const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 600, los: 35, timeouts: 3 }), p.result, { call: c });
+      const gD = { n: 12, yards: 2.0, success: 0.08, sack: 0.17, int: 0, comp: 0.33 };
+      auditCard(`REG-8-3rd-${togo}-vs-${cov}`, { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: sit3L, allPlayNames: shanNames });
+    }
+  }
+
+  // Reg 9 (Supplement P_4): Custom Half-Field pair hitting unmodified RB checkdown via th.why="progression" -> Checkdown, NOT "Route you drew"
+  {
+    let c = C.createCustomCall("shanahan", { personnel: "11", shell: "doubles", qb: "gun" });
+    c = C.applyHalfFieldTemplate(c, { frontPair: "smash", backPair: "slantFlat", backJob: "checkdown" });
+    const def = neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.35 });
+    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 940 });
+    m.snap.runToEnd(p);
+    const rb = p.state.byRole.rb;
+    p.ai.threw = { id: rb.id, why: "progression", real: 0.85 };
+    p.result = { kind: "complete", yards: 9, catcher: rb.id, t: 2.1 };
+    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 700, los: 30, timeouts: 3 }), p.result, { call: c });
+    const gC = { n: 12, yards: 5.5, success: 0.42, sack: 0, int: 0, comp: 0.67 };
+    auditCard("REG-9-custom-checkdown-progression", { play: p, entry: e, grade: gC, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gC), call: c, defense: def, sit: SIT, allPlayNames: shanNames });
+  }
+
+  assert.equal(totalSnaps, 400);
+  const totalChecked = Object.values(counts)[0];
+  assert.equal(totalChecked, 412, "400 live snaps + 12 explicit second-pass regression cases");
+  assert.deepEqual(failures, [], `${failures.length} / ${totalChecked} sentence-truth failures:\n${failures.slice(0, 20).join("\n")}`);
 });
 
