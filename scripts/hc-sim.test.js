@@ -1887,3 +1887,175 @@ test("playtest batch 5: resolveAlignmentSwitch unlocks alignment puzzle-box clea
   assert.equal(C.validateCustomCall(treyTo10.call).ok, true);
 });
 
+test("hc1 situations: all 30 real NFL situations boot with shared rules and authentic team themes", async () => {
+  const S = await import("../hc/js/situations.js");
+  assert.equal(S.SITUATIONS.length, 30);
+  assert.equal(S.listSituations("two-minute").length, 10);
+  assert.equal(S.listSituations("run-out").length, 10);
+  assert.equal(S.listSituations("comeback").length, 10);
+
+  for (const sit of S.SITUATIONS) {
+    const hcSit = S.createHcSituation(sit.id, "shanahan");
+    assert.ok(hcSit, `failed to create ${sit.id}`);
+    assert.equal(hcSit.situation.id, sit.id);
+    assert.ok(hcSit.theme.home && hcSit.theme.away, `theme missing on ${sit.id}`);
+    assert.notEqual(hcSit.theme.homeKey, hcSit.theme.awayKey, `duplicate team keys on ${sit.id}`);
+    const s = S.activeSeries(hcSit);
+    assert.equal(s.quarter, sit.start.quarter);
+    assert.equal(s.clock, sit.start.clock);
+    assert.equal(s.us, sit.start.us);
+    assert.equal(s.them, sit.start.them);
+    assert.equal(s.timeouts, sit.start.timeouts);
+    assert.equal(s.oppTimeouts, sit.start.oppTimeouts);
+  }
+
+  // Super Bowl neutral site vs road game
+  const sb34 = S.createHcSituation("sb34-titans-one-yard-short", "shanahan");
+  assert.equal(sb34.neutralSite, true);
+  assert.equal(sb34.theme.homeKey, "STL");
+  assert.equal(sb34.theme.awayKey, "TEN");
+
+  const balDen = S.createHcSituation("2012-div-ravens-mile-high-miracle", "shanahan");
+  assert.equal(balDen.road, true);
+  assert.equal(balDen.neutralSite, false);
+  assert.equal(balDen.theme.homeKey, "DEN");
+  assert.equal(balDen.theme.awayKey, "BAL");
+});
+
+test("hc1 situations: clock actions, kick/spike runoffs, trailing kneel guard, live 2-pt snap, onside & final whistle", async () => {
+  const m = await modules();
+  const S = await import("../hc/js/situations.js");
+
+  // 1. Stopped-clock timeout wording + duplicate dead-ball block
+  const vikes = S.createHcSituation("2018-wk2-vikings-td-plus-two", "mcvay");
+  const to1 = S.executeTimeout(vikes);
+  assert.equal(to1.ok, true);
+  assert.equal(to1.wasRunning, false);
+  assert.match(to1.note, /clock was already stopped/i);
+  assert.equal(S.activeSeries(vikes).timeouts, 1);
+  const to2 = S.executeTimeout(vikes);
+  assert.equal(to2.ok, false);
+
+  // 2. Trailing kneel blocked; tied/ahead kneel allowed + defense timeout check
+  const sb34 = S.createHcSituation("sb34-titans-one-yard-short", "shanahan");
+  const badKneel = S.executeKneel(sb34);
+  assert.equal(badKneel.ok, false);
+  assert.equal(badKneel.blocked, "trailing");
+  assert.match(badKneel.reason, /tied or ahead/i);
+
+  const pats = S.createHcSituation("2003-div-patriots-138-edge", "shanahan");
+  const kn = S.executeKneel(pats);
+  assert.equal(kn.ok, true);
+  assert.equal(kn.knelt, true);
+  assert.equal(kn.defTimeout, true, "trailing TEN with 1 TO calls timeout after kneel");
+  assert.equal(S.activeSeries(pats).oppTimeouts, 0);
+  assert.equal(S.hcSituationActions(pats).canKneelOut, false);
+
+  // 3. Spike before 2:00 stops at 2MW without spiking; spike at 0:06 expires clock
+  const afc = S.createHcSituation("2025-afccg-patriots-211-1to", "shanahan");
+  const afcS = S.activeSeries(afc);
+  afcS.running = true;
+  afcS.clockStart = "running";
+  afcS.clock = 125;
+  afcS.twoMinute = false;
+  const sp2mw = S.executeSpike(afc);
+  assert.equal(sp2mw.ok, true);
+  assert.equal(sp2mw.beforeSnap, "twoMinute");
+  assert.equal(sp2mw.spiked, false);
+  assert.equal(afcS.clock, 120);
+  assert.equal(afcS.down, 1, "down preserved on pre-snap 2MW");
+
+  afcS.running = true;
+  afcS.clockStart = "running";
+  afcS.clock = 6;
+  const spExp = S.executeSpike(afc);
+  assert.equal(spExp.ok, true);
+  assert.equal(spExp.beforeSnap, "expired");
+  assert.equal(spExp.over, true);
+
+  // 4. Kick runoff on running clock (0:06 expires without kicking; 2:05 hits 2MW; OWN 48 out of 68-yd range; OWN 49 legal)
+  const bears = S.createHcSituation("2025-div-bears-tying-td", "johnson");
+  const bS = S.activeSeries(bears);
+  bS.los = 48;
+  assert.equal(S.hcSituationActions(bears).fg, false);
+  assert.equal(S.executeKick(bears, "fg").ok, false);
+  bS.los = 49;
+  assert.equal(S.hcSituationActions(bears).fg, true);
+  bS.los = 70;
+  bS.running = true;
+  bS.clockStart = "running";
+  bS.clock = 125;
+  bS.twoMinute = false;
+  const fg2mw = S.executeKick(bears, "fg");
+  assert.equal(fg2mw.ok, true);
+  assert.equal(fg2mw.beforeSnap, "twoMinute");
+  assert.equal(fg2mw.kicked, false);
+  assert.equal(bS.down, 1);
+
+  bS.running = true;
+  bS.clockStart = "running";
+  bS.clock = 6;
+  const fgExp = S.executeKick(bears, "fg");
+  assert.equal(fgExp.ok, true);
+  assert.equal(fgExp.beforeSnap, "expired");
+  assert.equal(fgExp.kicked, false);
+  assert.equal(fgExp.over, true);
+
+  // Stopped-clock FG executes immediately on 1st down (13 Seconds spot)
+  const kc = S.createHcSituation("2021-div-chiefs-13-seconds-fg", "reid");
+  const kcS = S.activeSeries(kc);
+  kcS.los = 69;
+  kcS.clock = 3;
+  kcS.running = false;
+  const kcFg = S.executeKick(kc, "fg");
+  assert.equal(kcFg.ok, true);
+  assert.equal(kcFg.kicked, true);
+  assert.equal(kcFg.kind, "fg");
+
+  // 5. Comeback: TD -> Try choice -> live 2-point snap via HC1 createPlay -> onside kick -> opponent possession -> final whistle
+  const colts = S.createHcSituation("2003-mnf-colts-down-21-bucs", "shanahan");
+  const cS = S.activeSeries(colts);
+  S.applySituationPlay(colts, { kind: "complete", yards: 12, td: true, t: 4 });
+  assert.ok(cS.pendingTry, "TD in comeback opens pendingTry");
+  assert.equal(cS.us, 20);
+  assert.equal(S.beginTwoPtTry(colts), true);
+  const twoSit = S.snapSituationOf(colts);
+  assert.equal(twoSit.los, 98);
+  assert.equal(twoSit.togo, 2);
+  assert.equal(twoSit.isTwoPt, true);
+  assert.equal(S.hcSituationActions(colts).pendingTry, false, "pendingTry gated off during live 2-pt snap");
+  const team = m.roster.createTeam();
+  const twoCall = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, motion: "none", protection: "weak", play: "stick", tempo: "normal" });
+  const twoPlay = m.snap.createPlay({ call: twoCall, defense: neutral({ coverage: "cover1", personnel: "nickel" }), sit: twoSit, seed: "hc1:2pt:test", team, lineup: m.roster.lineupFor(team, m.install.FORMATIONS.gunTrey) });
+  const twoRes = m.snap.runToEnd(twoPlay);
+  const clockBeforeTwo = cS.clock;
+  const tryOut = S.resolveTwoPtSnap(colts, twoRes);
+  assert.ok(tryOut && tryOut.kind === "two");
+  assert.equal(colts.pendingTwoPt, false);
+  assert.equal(cS.clock, clockBeforeTwo, "2-pt try is untimed");
+  assert.equal(S.hcSituationActions(colts).canOnside, true);
+
+  // Declared onside kick advances game cleanly to next possession or final whistle
+  const step = S.advanceSituationPossession(colts, { onside: true });
+  assert.ok(["onsideRecovered", "nextPossession", "final"].includes(step.kind));
+  assert.ok(step.kickoff && step.kickoff.kind === "onside");
+
+  // 6. Q2 score_half badge never says "Overtime Forced"
+  const gbHalf = S.createHcSituation("2016-wc-packers-q2-halftime-td", "mccarthy");
+  const gbS = S.activeSeries(gbHalf);
+  gbS.los = 75;
+  gbS.clock = 3;
+  gbS.running = false;
+  S.executeKick(gbHalf, "fg");
+  gbS.clock = 0;
+  gbS.us = gbHalf.sitGame.startUs + 3;
+  gbS.points = 3;
+  gbS.over = { kind: "fg", points: 3, oppSpot: 35, note: "FG good." };
+  const halfStep = S.advanceSituationPossession(gbHalf, { onside: false });
+  assert.equal(halfStep.kind, "final");
+  const halfVerdict = S.situationVerdict(gbHalf);
+  assert.equal(halfVerdict.badgeText, "Short of Target");
+  assert.notEqual(halfVerdict.badgeText, "Overtime Forced");
+});
+
+
