@@ -8,7 +8,8 @@ import { FORMATIONS } from "../../js/sim/offense.js";
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
 const STANDING = 1.85; // eye height in yards before the world has drawn him
-const FOV = { line: 64, live: 66, air: 52, yac: 56 };
+const FOV = { line: 64, underCenter: 72, live: 66, air: 52, yac: 56 };
+const UC_BACK = 2.85; // yards behind LOS for under-center pre-snap framing so all 5 OL and the ball stay in view
 export const SNAP_TIME = { gun: 0.3, pistol: 0.25, center: 0.14 };
 
 export function snapDuration(s) {
@@ -173,9 +174,22 @@ function goal(view, s, ctx, out) {
   out.roll = 0;
   out.fov = FOV.line;
   out.k = ctx.mouseLook ? 28 : 10;
-  if (s.phase === "presnap") return out;
+  const under = snapDuration(s) <= SNAP_TIME.center;
+  if (s.phase === "presnap") {
+    if (under && Number.isFinite(s.los) && out.y > s.los - UC_BACK) {
+      out.y = s.los - UC_BACK;
+      out.pitch = -0.13 + ctx.look.pitch;
+      out.fov = FOV.underCenter;
+    }
+    return out;
+  }
 
   out.fov = FOV.live;
+  if (under && s.phase === "live" && !s.qbRunner && Number.isFinite(s.los) && s.t < 0.42 && out.y > s.los - UC_BACK) {
+    const keep = 1 - smooth(s.t / 0.42);
+    out.y -= keep * (out.y - (s.los - UC_BACK));
+    out.fov = FOV.live + (FOV.underCenter - FOV.live) * keep;
+  }
   out.z += deepBallRise(s, ctx.deadFor);
   let tx = null;
   let ty = 0;
