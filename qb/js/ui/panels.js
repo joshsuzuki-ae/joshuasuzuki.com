@@ -45,7 +45,7 @@ export function situationCard(app) {
   return h(
     "div",
     { class: "card" },
-    h("h2", { text: `${sit.dd} on ${sit.spot.toLowerCase()}` }),
+    h("h2", { text: scenario && scenario.isTwoPt ? "2-Pt Try from the 2" : `${sit.dd} on ${sit.spot.toLowerCase()}` }),
     context ? h("div", { class: "sub", text: context }) : null,
     h("div", { class: "sub" }, h("b", { text: scenario.play && !state.killed && !state.audibled ? scenario.play.name : c.name }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}${state.book ? ` · ${state.book.name}` : ""}`)
   );
@@ -297,6 +297,8 @@ export function keysTable() {
     row(["1", "–", "5"], "Throw to that read"),
     row(["C", "T", "G"], "Check down; throw it away; give on an RPO or zone read"),
     row(["V", "Esc", "?"], "Camera; menu; this help"),
+    row(["O", "X", "N"], "Situations: timeout (or onside kick); spike; kneel"),
+    row(["G", "U", "M"], "Situations: field goal; punt; hurry/huddle tempo (1 PAT / 2 two-pt after TD)"),
     row(["Click"], "A receiver: hot route at the line, throw after the snap")
   );
 }

@@ -1745,3 +1745,353 @@ details.card[open] > summary {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------ situations */
+.sit-team {
+  gap: 5px;
+}
+
+.to-pips,
+.scorebug .team .to-pips {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  margin-left: 3px;
+  padding: 0;
+  border: 0;
+}
+
+.to-pips i,
+.scorebug .team .to-pips i {
+  display: block;
+  width: 6px;
+  min-width: 0;
+  height: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  font-size: 0;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.to-pips i.on,
+.scorebug .team .to-pips i.on {
+  background: var(--warn);
+}
+
+.clock-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.clock-live.running .clock-dot {
+  background: var(--good);
+  box-shadow: 0 0 6px var(--good);
+}
+
+.sit-modal {
+  display: flex;
+  flex-direction: column;
+  max-width: 920px;
+  width: min(94vw, 920px);
+  max-height: min(86vh, 760px);
+  overflow: hidden;
+}
+
+.sit-tabs {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s3) 0;
+}
+
+.sit-tab {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--t-sm);
+  font-weight: 600;
+}
+
+.sit-tab.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.sit-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+  overflow-y: auto;
+  padding-right: 4px;
+  margin-bottom: var(--s3);
+}
+
+.sit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: var(--s3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  text-align: left;
+  transition: transform 0.12s var(--ease), border-color 0.12s linear;
+}
+
+.sit-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-2);
+}
+
+.sit-card-top,
+.sit-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+
+.sit-card-game {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.sit-card-line,
+.sit-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: var(--t-xs);
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+.sit-card small {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.sit-pips {
+  margin-left: auto;
+  color: var(--warn);
+  letter-spacing: 1px;
+}
+
+.sit-pill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.sit-pill.sit-two-minute {
+  background: rgba(245, 78, 0, 0.22);
+  color: var(--accent-2);
+}
+
+.sit-pill.sit-run-out {
+  background: rgba(52, 210, 123, 0.18);
+  color: var(--good);
+}
+
+.sit-pill.sit-comeback {
+  background: rgba(79, 155, 255, 0.2);
+  color: var(--blue);
+}
+
+.sit-panel {
+  border-left: 3px solid var(--accent);
+}
+
+.sit-panel-compact {
+  padding: 8px 12px;
+}
+
+.sit-panel-compact .sit-card-head h3 {
+  font-size: var(--t-sm);
+  margin: 0;
+}
+
+.sit-panel-compact .sit-meta-row {
+  margin-top: 4px;
+}
+
+.sit-recap,
+.sit-real {
+  margin-top: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  border: 1px solid var(--line-2);
+  font-size: var(--t-sm);
+}
+
+.sit-recap p,
+.sit-real p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.sit-grade-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--line);
+  font-size: var(--t-sm);
+}
+
+.dock-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  width: 100%;
+}
+
+.sit-tools {
+  margin-top: 4px;
+}
+
+/* Compact 2D Classic vertical rhythm in Situations so the field and every
+   between-snap button fit without scrolling at 1280x720 and 1440x900. Scoped
+   away from Gameday so the 3D broadcast stays full-bleed edge to edge. */
+html:not([data-look="gameday"]) .game.is-situation .stage-col {
+  gap: var(--s2);
+}
+
+html:not([data-look="gameday"]) .game.is-situation .stage {
+  max-height: calc(100vh - 280px);
+  min-height: 240px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .side {
+  gap: 8px;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .side .card {
+  padding: 10px 12px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .hint {
+  font-size: var(--t-sm);
+  min-height: 18px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .hint.coach {
+  padding: 6px 10px;
+  font-size: var(--t-sm);
+  line-height: 1.3;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .keyline {
+  margin-top: -2px;
+  min-height: 18px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .dock {
+  gap: 6px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .dock .btn {
+  min-height: 38px;
+  padding: 0 var(--s3);
+  font-size: var(--t-sm);
+}
+
+html:not([data-look="gameday"]) .game.is-situation .dock .btn.primary {
+  min-height: 40px;
+  font-size: var(--t-md);
+}
+
+html:not([data-look="gameday"]) .game.is-situation .sit-tools {
+  margin-top: 0;
+  gap: 6px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .sit-tools .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: var(--t-sm);
+}
+
+.sit-verdict {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: var(--s2);
+}
+
+.sit-verdict.good {
+  background: rgba(52, 210, 123, 0.2);
+  color: var(--good);
+}
+
+.sit-verdict.warn {
+  background: rgba(255, 207, 61, 0.2);
+  color: var(--warn);
+}
+
+.sit-verdict.bad {
+  background: rgba(255, 90, 79, 0.2);
+  color: var(--bad);
+}
+
+.sit-drives {
+  margin: var(--s2) 0 var(--s3);
+  padding-left: 18px;
+  font-size: var(--t-sm);
+  color: var(--muted);
+}
+
+.sit-drives li {
+  margin: 4px 0;
+}
+
+.sit-why {
+  color: var(--muted);
+}
+
+.sit-summary .notes .lt-grade {
+  display: inline-grid;
+  min-width: 38px;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 12px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
+@media (max-width: 680px) {
+  .sit-grid {
+    grid-template-columns: 1fr;
+  }
+}

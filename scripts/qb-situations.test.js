@@ -170,6 +170,18 @@ test("delay of game, 10-second runoff, 30-second play clock, and successive dela
   assert.equal(resStopped.yards, 4, "half the distance to the goal from own 8");
   assert.deepEqual([stopped.los, stopped.clock, stopped.playClock], [4, 30, 25]);
 
+  // Half-distance delay of game at OWN 1 moves 0 yd and never inflates togo (Broken #6).
+  const own1 = S.newSeries({ quarter: 4, clock: 100, los: 1, down: 1, togo: 10, running: false });
+  const resOwn1 = S.delayOfGame(own1);
+  assert.equal(resOwn1.yards, 0, "half-distance from own 1 cannot cross the goal line");
+  assert.deepEqual([own1.los, own1.down, own1.togo], [1, 1, 10]);
+
+  // Turnover on downs keeps series.down at 4 (never 5) (Broken #5).
+  const tod = S.newSeries({ quarter: 4, clock: 90, los: 55, down: 4, togo: 6, running: false });
+  S.applyPlay(tod, { kind: "incomplete", yards: 0, t: 3 });
+  assert.equal(tod.over.kind, "downs");
+  assert.equal(tod.down, 4, "turnover on downs stays at 4th down");
+
   // Two successive delay-of-game penalties while time is in: 15-yd unsportsmanlike & clock on snap (Rule 12-3-1-n).
   const suc = S.newSeries({ quarter: 3, clock: 400, los: 50, running: true });
   const d1 = S.delayOfGame(suc);
@@ -180,6 +192,18 @@ test("delay of game, 10-second runoff, 30-second play clock, and successive dela
   assert.equal(d2.yards, 15);
   assert.equal(suc.running, false);
   assert.equal(suc.clockStart, "snap");
+
+  // Two successive delays after 2MW while time is in: 15-yd + 10-s runoff, clock starts on snap (Rule 4-7-1 + 4-3-2-e-4).
+  const sucLate = S.newSeries({ quarter: 4, clock: 60, los: 50, us: 17, them: 20, running: true, twoMinute: true });
+  S.delayOfGame(sucLate);
+  assert.equal(sucLate.clock, 50);
+  const d2Late = S.delayOfGame(sucLate);
+  assert.equal(d2Late.successive, true);
+  assert.equal(d2Late.yards, 15);
+  assert.equal(d2Late.runoff, 10);
+  assert.equal(sucLate.clock, 40);
+  assert.equal(sucLate.running, false);
+  assert.equal(sucLate.clockStart, "snap");
 });
 
 test("opt-in Try (PAT vs 2-point snap) and Rule 4-8-2-c untimed Try at Q4 0:00", () => {
@@ -278,19 +302,21 @@ test("multi-possession comeback: score -> kickoff -> opponent drive with our def
   }
 });
 
-test("onside kick recovery returns possession immediately at own 45", () => {
+test("onside kick recovery returns possession immediately at own 45 with 0 s elapsed (Rule 4-3-1-b, 6-1-6)", () => {
   const sit = Sit.getSituation("2023-mnf-titans-down-14-dolphins");
   let sawRecovery = false;
   let sawFail = false;
-  for (let seed = 1; seed <= 80 && (!sawRecovery || !sawFail); seed++) {
+  for (let seed = 1; seed <= 120 && (!sawRecovery || !sawFail); seed++) {
     const g = Sit.startSituation(sit);
     S.applyPlay(g.series, { kind: "complete", yards: 75, td: true, t: 5 }, { playTime: 7 });
     S.applyTry(g.series, "pat", createRng(1));
+    const clockBefore = g.series.clock;
     const step = Sit.advancePossession(g, createRng(seed), { onside: true });
     if (step.kind === "onsideRecovered") {
       sawRecovery = true;
       assert.equal(step.kickoff.recovered, true);
       assert.equal(g.series.los, 45);
+      assert.equal(g.series.clock, clockBefore, "Rule 4-3-1(b): clock does not start on kicking-team recovery");
       assert.equal(g.possession, 2);
       assert.equal(g.drives.length, 1, "skipped opponent possession on recovery");
     } else if (step.kickoff && step.kickoff.kind === "onside" && !step.kickoff.recovered) {
@@ -299,6 +325,11 @@ test("onside kick recovery returns possession immediately at own 45", () => {
     }
   }
   assert.ok(sawRecovery && sawFail, "both onside recovery and failure paths exercised");
+
+  // 2026 Rule 6-1-6: declared onside kick is legal at any time regardless of score.
+  const ahead = S.newSeries({ quarter: 4, clock: 180, los: 95, us: 24, them: 17 });
+  S.applyPlay(ahead, { kind: "complete", yards: 5, td: true, t: 4 });
+  assert.equal(Sit.availableClockActions(ahead).canOnside, true, "Rule 6-1-6 allows declared onside kick while leading");
 });
 
 test("catalog holds all 30 verified real NFL situations (10 two-minute, 10 run-out, 10 comeback) and each plays cleanly to final whistle", () => {
@@ -365,4 +396,106 @@ test("halftime rollover resets timeouts and continues into Q3 for multi-half con
   assert.equal(step.halftime, true);
   assert.ok(g.quarter >= 3);
   assert.ok(g.series || g.over);
+});
+
+test("opponent drive recaps keep grammar clean, avoid duplicate points, distinguish plays-then-kneel, and record failed onside kicks", () => {
+  const sit = Sit.getSituation("2023-mnf-titans-down-14-dolphins");
+  let sawOnsideFail = false;
+  for (let seed = 1; seed <= 80; seed++) {
+    const g = Sit.startSituation(sit);
+    const rng = createRng(seed);
+    S.applyPlay(g.series, { kind: "complete", yards: 75, td: true, t: 5 }, { playTime: 7 });
+    S.applyTry(g.series, "pat", rng);
+    const step = Sit.advancePossession(g, rng, { onside: true });
+    if (step.kickoff && step.kickoff.kind === "onside" && !step.kickoff.recovered) {
+      sawOnsideFail = true;
+      assert.equal(g.drives[0].kickoff, step.kickoff, "failed onside kick attached to our scoring drive");
+      assert.ok(step.prevOver && step.prevOver.kind === "td", "advancePossession attaches prevOver");
+    }
+    if (step.opponentDrive) {
+      const note = step.opponentDrive.note;
+      assert.doesNotMatch(note, /\b1 of your timeout used\b/, "no singular '1 of your timeout used'");
+      assert.doesNotMatch(note, /\(\+\d+\)\.?$/, "opponent drive note omits duplicate trailing (+pts)");
+      if (step.opponentDrive.outcome === "clock" && g.them < g.us) {
+        assert.doesNotMatch(note, /Opponent ran out the remaining/, "trailing opponent never described as running out the clock");
+      }
+    }
+  }
+  assert.ok(sawOnsideFail, "exercised failed onside kick path");
+});
+
+test("shared field-goal limit (MAX_FG_DIST = 68 yd): canFieldGoal and availableClockActions agree across all distances", () => {
+  assert.equal(S.MAX_FG_DIST, 68);
+  const at68 = S.newSeries({ quarter: 4, clock: 30, los: 49 });
+  assert.equal(S.fieldGoal(at68).dist, 68);
+  assert.equal(S.canFieldGoal(at68), true);
+  assert.equal(Sit.availableClockActions(at68).fg, true);
+
+  for (const los of [48, 45, 25, 1]) {
+    const far = S.newSeries({ quarter: 4, clock: 30, los });
+    assert.ok(S.fieldGoal(far).dist > S.MAX_FG_DIST, `los ${los} is beyond ${S.MAX_FG_DIST} yd`);
+    assert.equal(S.canFieldGoal(far), false, `canFieldGoal false at los ${los}`);
+    assert.equal(Sit.availableClockActions(far).fg, false, `availableClockActions.fg false at los ${los}`);
+  }
+
+  // Expired or over series never offers a field goal even inside range.
+  const noClock = S.newSeries({ quarter: 4, clock: 0, los: 75 });
+  assert.equal(S.canFieldGoal(noClock), false);
+  assert.equal(Sit.availableClockActions(noClock).fg, false);
+});
+
+test("clockText rounds sub-second live clock up to 0:01 instead of 0:00", () => {
+  assert.equal(S.clockText(0), "0:00");
+  assert.equal(S.clockText(-0.2), "0:00");
+  assert.equal(S.clockText(0.01), "0:01");
+  assert.equal(S.clockText(0.45), "0:01");
+  assert.equal(S.clockText(0.49), "0:01");
+  assert.equal(S.clockText(1.0), "0:01");
+  assert.equal(S.clockText(120 + 1e-12), "2:00");
+  assert.equal(S.clockText(125), "2:05");
+});
+
+test("kickFieldGoal and punt enforce shared KICK_SET_TIME substitution runoff on a running clock", () => {
+  assert.equal(S.KICK_SET_TIME, S.TEMPO_CLOCK.hurry.runoff);
+
+  // 0:06 running, 0 timeouts -> clock expires BEFORE FG unit gets set (no kick!).
+  const expFg = S.newSeries({ quarter: 4, clock: 6, timeouts: 0, los: 72 });
+  expFg.running = true;
+  const fgRes = S.kickFieldGoal(expFg, createRng(1), { getSet: S.KICK_SET_TIME });
+  assert.equal(fgRes, null, "expired pre-kick returns null instead of kicking");
+  assert.equal(expFg.over.kind, "clock", "clock expires before kick");
+  assert.equal(expFg.points, 0, "no FG points awarded after expiration");
+
+  // 0:06 running -> punt also expires before punt team gets set.
+  const expPunt = S.newSeries({ quarter: 4, clock: 6, timeouts: 0, down: 4, los: 40 });
+  expPunt.running = true;
+  const puntRes = S.punt(expPunt, createRng(1), { getSet: S.KICK_SET_TIME });
+  assert.equal(puntRes, null);
+  assert.equal(expPunt.over.kind, "clock");
+
+  // 2:05 running before 2MW -> stops at 2:00 without kicking, preserving down.
+  const twoMinFg = S.newSeries({ quarter: 4, clock: 125, timeouts: 1, down: 4, los: 72 });
+  twoMinFg.running = true;
+  twoMinFg.twoMinute = false;
+  const twoMinRes = S.kickFieldGoal(twoMinFg, createRng(1), { getSet: S.KICK_SET_TIME });
+  assert.equal(twoMinRes, null);
+  assert.equal(twoMinFg.over, null, "2MW pauses drive without kicking");
+  assert.equal(twoMinFg.clock, 120);
+  assert.equal(twoMinFg.twoMinute, true);
+  assert.equal(twoMinFg.running, false);
+  assert.equal(twoMinFg.down, 4);
+
+  // 0:06 stopped (e.g., after timeout) -> 0s setup, FG executes normally!
+  const stoppedFg = S.newSeries({ quarter: 4, clock: 6, timeouts: 0, los: 72 });
+  stoppedFg.running = false;
+  const stoppedRes = S.kickFieldGoal(stoppedFg, createRng(1), { getSet: 0 });
+  assert.equal(typeof stoppedRes, "boolean");
+  assert.ok(stoppedFg.over.kind === "fg" || stoppedFg.over.kind === "fgMiss");
+
+  // 0:20 running -> burns KICK_SET_TIME (13s) + PLAY_TIME.fg (5s) = 18s -> leaves 0:02!
+  const enoughFg = S.newSeries({ quarter: 4, clock: 20, timeouts: 0, los: 72 });
+  enoughFg.running = true;
+  const enoughRes = S.kickFieldGoal(enoughFg, createRng(1), { getSet: S.KICK_SET_TIME });
+  assert.equal(typeof enoughRes, "boolean");
+  assert.equal(enoughFg.clock, 20 - S.KICK_SET_TIME - S.PLAY_TIME.fg);
 });

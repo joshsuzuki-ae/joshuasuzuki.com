@@ -369,14 +369,16 @@ export function recordSnap(game, scenario, state) {
   const grade = gradeSnap(state);
   const r = state.result;
   const s = game.stats;
-  if (state.throwInfo) s.att += 1;
-  if (r.kind === "complete") {
-    s.comp += 1;
-    s.yds += r.yards;
-    if (r.td) s.td += 1;
+  if (!(scenario && scenario.isTwoPt)) {
+    if (state.throwInfo) s.att += 1;
+    if (r.kind === "complete") {
+      s.comp += 1;
+      s.yds += r.yards;
+      if (r.td) s.td += 1;
+    }
+    if (r.kind === "int") s.ints += 1;
+    if (r.kind === "sack") s.sacks += 1;
   }
-  if (r.kind === "int") s.ints += 1;
-  if (r.kind === "sack") s.sacks += 1;
   const entry = { scenario, result: r, grade, coverage: grade.coverage, concept: CONCEPTS[state.concept].name };
   const gained = ["complete", "run", "scramble"].includes(r.kind) ? r.yards : 0;
   entry.firstDown = !r.td && gained >= scenario.togo;
