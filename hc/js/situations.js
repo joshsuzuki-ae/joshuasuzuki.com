@@ -96,11 +96,27 @@ export function activeSeries(hcSit) {
   return hcSit && hcSit.sitGame ? hcSit.sitGame.series : null;
 }
 
+export function shortSituationTitle(sit) {
+  if (!sit || !sit.title) return "";
+  const parts = sit.title.split(/\s+[—–]\s+/);
+  let s = parts.length > 1 ? parts.slice(1).join(" — ") : sit.title;
+  s = s
+    .replace(/\bField Goal Drive\b/g, "FG Drive")
+    .replace(/\bField Goal\b/g, "FG")
+    .replace(/\bEntering the Fourth Quarter\b/g, "Q4")
+    .replace(/\bEntering Fourth Quarter\b/g, "Q4")
+    .replace(/\bTwo-Point Conversion\b/g, "2-Pt")
+    .replace(/\bDefensive Timeouts\b/g, "Def. TOs")
+    .replace(/\bNo-Timeout\b/g, "0-TO");
+  return s.trim();
+}
+
 // Situation snapshot handed to HC1's play sheet, snap builder, and defense AI.
 // During an untimed 2-point Try, spots the offense at 1st & Goal from OPP 2.
 export function snapSituationOf(hcSit) {
   const s = activeSeries(hcSit);
   if (!s) return null;
+  const sit = hcSit.situation;
   if (hcSit.pendingTwoPt) {
     return {
       down: 1,
@@ -115,9 +131,17 @@ export function snapSituationOf(hcSit) {
       playClock: PLAY_CLOCK.admin,
       running: false,
       isTwoPt: true,
+      situationMode: true,
+      need: sit ? sit.need : null,
+      category: sit ? sit.category : null,
     };
   }
-  return situationOf(s);
+  return {
+    ...situationOf(s),
+    situationMode: true,
+    need: sit ? sit.need : null,
+    category: sit ? sit.category : null,
+  };
 }
 
 // Read-only preview of what a discrete running-clock runoff of `seconds` will

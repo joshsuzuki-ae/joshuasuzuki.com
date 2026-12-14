@@ -292,6 +292,52 @@ function tally(log, pred) {
   return { n, runs };
 }
 
+// Situational defensive regime — ONLY active when `sit.situationMode === true`
+// (Real NFL Situations). HC1's normal 4-drive game never sets `situationMode`,
+// so its coordinator probabilities, personnel matching, and coverage menus stay
+// provably bit-identical.
+export function situationDefenseRegime(sit) {
+  if (!sit || !sit.situationMode) return null;
+  if (sit.isTwoPt || sit.los >= 95) return "goalLine";
+  const q = sit.quarter ?? 4;
+  const clk = sit.clock ?? 120;
+  const margin = sit.margin ?? 0; // offense minus defense
+  if (q === 4 && margin > 0 && clk <= 300) return "fourMinute";
+  if ((q === 4 && margin <= 0 && clk <= 45) || (q === 2 && clk <= 45)) return "prevent";
+  if ((q === 4 && margin <= 0 && clk <= 125) || (q === 2 && clk <= 125)) return "twoMinute";
+  if (q === 4 && margin <= -9) return "comeback";
+  return null;
+}
+
+// Human-readable defensive package label for the Scout panel in Situations.
+export function situationAnswerLabel(personnel, sit) {
+  const regime = situationDefenseRegime(sit);
+  if (regime === "prevent" && personnel === "dime") return "Dime Prevent";
+  return personnelName(personnel);
+}
+
+// Situational scout-panel note explaining the defense's clock/score posture.
+export function situationAnswerNote(personnel, pRun, sit) {
+  const regime = situationDefenseRegime(sit);
+  if (regime === "prevent") {
+    return "Prevent shell: six DBs deep, protecting the end zone and sidelines. He knows you're throwing.";
+  }
+  if (regime === "twoMinute") {
+    return personnel === "dime"
+      ? "Two-minute Dime: six DBs on the field, keeping everything in front and guarding the sidelines."
+      : "Two-minute Nickel: lighter box, defending the pass and sidelines against the clock.";
+  }
+  if (regime === "comeback") {
+    return "Protecting a multi-score lead: softer shell to keep explosives in front and make you burn clock.";
+  }
+  if (regime === "fourMinute") {
+    return pRun >= 0.7
+      ? "Four-minute box: loading up against the run to force a punt and get the ball back."
+      : "Four-minute money down: watching the sticks while keeping help inside against the run.";
+  }
+  return null;
+}
+
 // His guess that this snap is a run, from 0 to 1. `look` is what he can see
 // when he makes it: the personnel, and the formation once they line up. It
 // starts from the engine's read of the situation.
@@ -314,11 +360,50 @@ export function expectRun(dc, sit, look) {
     const rate = (runs + 2 * p0) / (n + 2);
     p += (n / (n + 3)) * (rate - p0) * k * 2;
   }
+  const regime = situationDefenseRegime(sit);
+  if (regime === "prevent") {
+    // Up or tied with <= 45s left outside the 10: nobody is running the ball.
+    return clamp(Math.min(p * 0.15, sit.clock <= 20 ? 0.03 : 0.05), 0.02, 0.06);
+  }
+  if (regime === "twoMinute") {
+    const shortYard = sit.down >= 3 && sit.togo <= 2 && sit.clock >= 35;
+    const cap = shortYard ? 0.26 : sit.clock <= 75 ? 0.08 : 0.14;
+    return clamp(Math.min(p * 0.35, cap), 0.03, cap);
+  }
+  if (regime === "comeback") {
+    const cap = sit.clock <= 300 ? (sit.down >= 2 && sit.togo >= 7 ? 0.12 : 0.2) : sit.down >= 2 && sit.togo >= 7 ? 0.16 : 0.28;
+    return clamp(Math.min(p * 0.65, cap), 0.05, cap);
+  }
+  if (regime === "fourMinute") {
+    if (sit.down === 3 && sit.togo >= 8) return clamp(Math.max(p, 0.38), 0.03, 0.95);
+    const floor = sit.down <= 2 || sit.togo <= 4 ? 0.84 : 0.62;
+    return clamp(Math.max(p, floor), 0.03, 0.95);
+  }
   return clamp(p, 0.03, 0.95);
 }
 
 // Who he sends on when he sees the offense's grouping.
 export function matchPersonnel(dc, sit, personnel, { hurry = false } = {}) {
+  const regime = situationDefenseRegime(sit);
+  if (regime && !hurry) {
+    if (regime === "prevent") return "dime";
+    if (regime === "twoMinute") {
+      if (personnel === "10" || personnel === "11" || sit.clock <= 90 || (sit.down >= 3 && sit.togo >= 5)) return "dime";
+      return "nickel";
+    }
+    if (regime === "comeback") {
+      if (personnel === "10" || (sit.down >= 3 && sit.togo >= 7)) return "dime";
+      if (personnel === "13" && sit.togo <= 2) return "base";
+      return "nickel";
+    }
+    if (regime === "fourMinute") {
+      if (personnel === "10") return "nickel";
+      if (sit.down === 3 && sit.togo >= 7) return "nickel";
+      if (personnel === "21" || personnel === "12" || personnel === "13") return "base";
+      if (sit.down <= 2 || sit.togo <= 4) return "base";
+      return "nickel";
+    }
+  }
   const base = enginePersonnel(personnel, sit, { runRead: expectRun(dc, sit, { personnel }), hurry, last: dc.lastPersonnel });
   if (hurry || base !== "base") return base;
   // Once an offense has shown it is passing (or spreading empty) out of heavy
@@ -363,6 +448,20 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   const thrown = new Map();
   for (const e of dc.log) if (e.formation === formKey && !e.run && !e.custom) thrown.set(e.concept, (thrown.get(e.concept) || 0) + 1);
   let menu = leanCoverage(base, { runRead: pRun, personnel, hitDeep: dc.heat.deep > 0, pressureWon: dc.heat.blitz > 0, pressureBeaten: dc.heat.cool > 0, thrown, sit });
+  const sitRegime = situationDefenseRegime(sit);
+  if (sitRegime === "prevent") {
+    const mult = { cover4: 3.6, cover2: 3.0, tampa2: 2.4, cover6: 2.2, twoMan: 1.8, cover3: 1.5, cover0: 0.06, cover1Dog: 0.1, cover1Blitz: 0.22 };
+    menu = menu.map(([k, w]) => [k, w * (mult[k] ?? 0.65)]);
+  } else if (sitRegime === "twoMinute") {
+    const mult = { cover4: 2.1, cover2: 1.9, tampa2: 1.7, cover6: 1.6, twoMan: 1.5, cover0: 0.35, cover1Dog: 0.45 };
+    menu = menu.map(([k, w]) => [k, w * (mult[k] ?? 1)]);
+  } else if (sitRegime === "comeback") {
+    const mult = { cover4: 1.5, cover2: 1.45, cover6: 1.4, tampa2: 1.35, cover0: 0.5 };
+    menu = menu.map(([k, w]) => [k, w * (mult[k] ?? 1)]);
+  } else if (sitRegime === "fourMinute") {
+    const mult = { cover1: 2.0, cover3: 1.8, cover1Blitz: 1.5, cover0: sit.togo <= 3 ? 1.4 : 0.9, cover4: 0.4, cover2: 0.55 };
+    menu = menu.map(([k, w]) => [k, w * (mult[k] ?? 1)]);
+  }
   const adapted = adaptCustomMenu(menu, dc, formKey, currentSig);
   menu = adapted.menu;
   const coverage = opts.coverage || rng.weighted(menu);
@@ -381,6 +480,9 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   const bucket = bucketOf(sit.down, sit.togo);
   const t = tally(dc.log, (e) => e.bucket === bucket);
   const tp = tally(dc.log, (e) => e.personnel === call.personnel);
+  if (sitRegime === "prevent") why.push("Late-clock prevent: extra DBs protecting deep and the sidelines.");
+  else if (sitRegime === "twoMinute") why.push("Two-minute defense: playing pass first and guarding the sidelines.");
+  else if (sitRegime === "fourMinute" && pRun >= 0.7) why.push("Four-minute box: selling out against the run to get the ball back.");
   if (lean >= 0.12) {
     if (t.n >= 3 && t.runs / t.n >= 0.65) why.push(`You had run on ${t.runs} of ${t.n} on ${BUCKETS[bucket].label}: he was playing run.`);
     else if (tp.n >= 3 && tp.runs / tp.n >= 0.65) why.push(`${call.personnel} personnel had been a run ${tp.runs} of ${tp.n} times: he was playing run.`);
