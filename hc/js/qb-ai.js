@@ -173,6 +173,10 @@ function inTheLane(state, r) {
   return false;
 }
 
+function playFamily(state) {
+  return (state.playDef || CONCEPTS[state.concept]).family;
+}
+
 // The concepts he reads by their key defender are in his profile (`madeKeys`, `keys`, `moneyKeys`). The
 // read is the engine's (qb/js/sim/concept-keys.js): the man with that job in the coverage, and which of the
 // read's two routes he is on (the move he has made) or leaning to. When he looks, how often he reads it
@@ -190,6 +194,11 @@ function inTheLane(state, r) {
 // coverage, a route changed at the line), or a key who stays between the two, he goes by the picture as on
 // any other call. True while he is waiting on the key, or coming off his read because of it.
 function readKey(ai, state, cur) {
+  // Custom-designed routes use the coach's own progression rather than a named concept's key read.
+  if (state.setup && state.setup.customPlay && !state.setup.customPlay.isNamedConcept) {
+    ai.key = { id: null };
+    return false;
+  }
   const p = ai.profile;
   const made = (p.madeKeys || []).includes(state.concept);
   const leaned = (p.keys || []).includes(state.concept) || ((p.moneyKeys || []).includes(state.concept) && state.down >= 3 && state.togo >= 3 && state.togo <= 5);
@@ -249,7 +258,7 @@ function bar(ai, state, view, { last, alert }) {
   if (isTrick(state)) return TRICK_BAR;
   // A screen is thrown unless a defender has jumped it: the blockers out in
   // front are there for the men near the catch.
-  if (CONCEPTS[state.concept].family === "screen") return SCREEN_BAR;
+  if (playFamily(state) === "screen") return SCREEN_BAR;
   let b = OPEN_ENOUGH + (0.5 - ai.profile.aggression) * 0.3;
   // The farther downfield, the more open it has to look.
   b += DEEP_BAR * (keptIn(state) ? SHOT_SHARE : 1) * clamp((view.depth - INTERMEDIATE) / (DEEP - INTERMEDIATE), 0, 1);
@@ -280,7 +289,7 @@ function freeRusher(state) {
 // bubble or a tight end screen, which go out at once.
 function backScreen(state) {
   const man = state.reads.length ? state.byId[state.reads[0].id] : null;
-  return CONCEPTS[state.concept].family === "screen" && !!man && !!man.route && man.route.key === "screen";
+  return playFamily(state) === "screen" && !!man && !!man.route && man.route.key === "screen";
 }
 
 function isTrick(state) {
@@ -312,7 +321,7 @@ function rushClock(state) {
 // protection lets through. (A screen and a boot leave a rusher free on purpose: they are thrown over him or
 // run from him.)
 function heldUp(ai, state) {
-  if (ai.heldUntil != null || CONCEPTS[state.concept].family === "screen" || state.drop.boot) return false;
+  if (ai.heldUntil != null || playFamily(state) === "screen" || state.drop.boot) return false;
   const clock = rushClock(state);
   if (clock >= FEEL) return false;
   if (ai.nerve == null) ai.nerve = ai.dice.next();
@@ -339,7 +348,7 @@ function throwIt(ai, state, view, why) {
   // hardest one to place.
   const far = view.dist || 0;
   const past = Math.max(0, far - 36);
-  const sd = (CONCEPTS[state.concept].family === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + past * past * 0.008;
+  const sd = (playFamily(state) === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + past * past * 0.008;
   const offset = sd > 0 ? { x: ai.dice.gauss(0, sd), y: ai.dice.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
@@ -365,7 +374,7 @@ function progression(ai, state) {
   if (ai.readsFrom === state.reads && ai.reads.length >= state.reads.length) return ai.reads;
   ai.readsFrom = state.reads;
   ai.reads = state.reads;
-  if (CONCEPTS[state.concept].family === "screen" || state.drop.rpo || state.drop.boot || !keptIn(state) || state.reads.length >= 3) return ai.reads;
+  if (playFamily(state) === "screen" || state.drop.rpo || state.drop.boot || !keptIn(state) || state.reads.length >= 3) return ai.reads;
   const out = state.receivers.filter((r) => r.route && !r.route.block && r.status !== "blocking" && !r.screenBlock && !NOT_A_ROUTE.has(r.routeKey));
   const unread = out.filter((r) => !state.reads.some((rd) => rd.id === r.id));
   if (!unread.length) return ai.reads;
@@ -411,7 +420,7 @@ export function qbStep(ai, state) {
   // A rusher nobody has: throw hot if he saw it, or once he feels it.
   // (Not on the boot, where the end is left free by design, or on a screen,
   // which is the answer to the rush already.)
-  if (state.hotFree && state.hotId && !state.drop.boot && CONCEPTS[state.concept].family !== "screen") {
+  if (state.hotFree && state.hotId && !state.drop.boot && playFamily(state) !== "screen") {
     if (!ai.hot) {
       const saw = ai.dice.chance(clamp(0.45 + 0.5 * p.processing + (state.predictedFree && state.predictedFree.length ? 0.1 : 0), 0, 0.97));
       ai.hot = { saw, at: saw ? 0 : 9 };
@@ -505,7 +514,7 @@ export function qbStep(ai, state) {
 
   // Out of time or the rush is home: anyone at all, then the ball in the
   // stands or the sack.
-  const screen = CONCEPTS[state.concept].family === "screen";
+  const screen = playFamily(state) === "screen";
   const out = state.t > (screen ? state.beats[0] : state.lastBeat) + 0.5 && !waiting;
   // A screen invites the rush: with a rusher on him before the screen man is
   // out, he gives ground, and only at the last moment dumps it or eats it.

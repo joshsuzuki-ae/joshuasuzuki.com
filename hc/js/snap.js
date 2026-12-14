@@ -3,7 +3,8 @@ import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { createRng } from "../../qb/js/sim/rng.js";
 import { gainOf } from "../../qb/js/sim/series.js";
-import { playOf, slideOf, engineProtection, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
+import { playOf, formDefOf, slideOf, engineProtection, tagOf, motionWho, runSide, TEMPOS } from "./call.js";
+import { isCustomCall, customFormDef, customPlayDef } from "./custom.js";
 import { isRun, isDropback, installFor } from "./install.js";
 import { lineupTraits, noteLineup } from "./roster.js";
 import { createQb, qbStep } from "./qb-ai.js";
@@ -24,10 +25,12 @@ export function buildSnap(spec) {
   // The engine's own knobs, as this defense plays the snap (what it has seen, what it expects).
   const knobs = { ...KNOBS, defReact: KNOBS.defReact * (mods.defReact || 1), rushTime: KNOBS.rushTime * (mods.rushTime || 1), ballHawk: KNOBS.ballHawk * (mods.ballHawk || 1) };
   const tempo = TEMPOS[call.tempo] || TEMPOS.normal;
+  const custom = isCustomCall(call);
+  const formDef = formDefOf(call);
   const who = motionWho(call);
   const dropback = isDropback(play);
   const run = isRun(play);
-  const tag = dropback ? tagOf(call) : null;
+  const tag = !custom && dropback ? tagOf(call) : null;
   const state = createSnap({
     seed: spec.seed,
     knobs,
@@ -37,8 +40,10 @@ export function buildSnap(spec) {
     down: sit.down,
     togo: sit.togo,
     formation: call.formation,
+    alignment: custom ? customFormDef(call) : undefined,
     concept: play.concept,
     kill: play.concept,
+    customPlay: custom ? customPlayDef(call) : undefined,
     coverage: defense.coverage,
     personnel: defense.personnel,
     slide: slideOf(call),
@@ -58,7 +63,7 @@ export function buildSnap(spec) {
     motion: who ? { type: call.motion, role: who.role } : null,
     protection: dropback ? engineProtection(call) : undefined,
     tag: tag && tag.route ? { role: tag.role, route: tag.route } : undefined,
-    lineup: spec.lineup && spec.team ? lineupTraits(spec.team, spec.lineup, call.formation) : undefined,
+    lineup: spec.lineup && spec.team ? lineupTraits(spec.team, spec.lineup, formDef) : undefined,
   });
   state.hc = { call, play, defense, sit };
   if (spec.lineup && spec.team) noteLineup(state, spec.team, spec.lineup);
