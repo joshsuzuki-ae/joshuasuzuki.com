@@ -6,6 +6,10 @@
 // hands are); knees and elbows come from two-bone IK, so limbs never stretch.
 // What a player is doing, and how one pose flows into the next, is motion.js.
 
+import { hashId, buildOf } from "./looks.js";
+
+export { hashId, buildOf };
+
 export const DIM = {
   thigh: 0.47,
   shin: 0.47,
@@ -18,34 +22,6 @@ export const DIM = {
   neck: 0.06,
   head: 0.15,
 };
-
-// Body types by position: [width, depth, limb thickness, height].
-const BUILD = {
-  OL: [1.24, 1.42, 1.3, 1.03],
-  DL: [1.2, 1.36, 1.26, 1.02],
-  EDGE: [1.1, 1.14, 1.12, 1.02],
-  LB: [1.08, 1.12, 1.1, 1.0],
-  TE: [1.08, 1.1, 1.08, 1.03],
-  FB: [1.1, 1.16, 1.12, 0.97],
-  RB: [1.02, 1.08, 1.08, 0.95],
-  QB: [1.0, 1.0, 1.0, 1.02],
-  WR: [0.94, 0.94, 0.94, 0.99],
-  CB: [0.93, 0.93, 0.94, 0.97],
-  S: [0.97, 0.98, 0.98, 0.99],
-};
-
-export function hashId(id) {
-  let h = 0;
-  const s = String(id);
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
-  return Math.abs(h);
-}
-
-export function buildOf(p) {
-  const b = BUILD[p.pos] || BUILD.WR;
-  const h = hashId(p.id);
-  return { w: b[0], d: b[1], limb: b[2], h: b[3] * (0.985 + ((h % 7) / 6) * 0.03), skin: h % 6, seed: h };
-}
 
 // A neutral standing pose; motion.js fills in the rest.
 export function basePose() {
