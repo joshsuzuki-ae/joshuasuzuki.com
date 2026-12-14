@@ -254,6 +254,7 @@ function restoreGameProgress(book) {
     app.confirmTimeoutUntil = 0;
     app.confirmRunoffUntil = 0;
     els.result.hidden = true;
+    els.stage.classList.remove("has-result");
     radioCaption.hide();
     els.skip.hidden = true;
     els.stage.classList.remove("live");
@@ -377,6 +378,7 @@ function openSheet(first = false) {
   app.play = null;
   app.film = null;
   els.result.hidden = true;
+  els.stage.classList.remove("has-result");
   radioCaption.hide();
   els.skip.hidden = true;
   els.stage.classList.remove("live");
@@ -886,7 +888,7 @@ function builderModel() {
 
   const motionMen = formDef.skill.map((sk) => {
     const why = call.motion === "none" ? null : customMotionIllegalReason(call, call.motion, sk.role);
-    return { id: sk.role, text: `${sk.label} (${sk.pos})`, on: call.motionRole === sk.role, disabled: !!why, why: shortReason(why), blurb: `Send ${sk.label} in ${call.motion} motion` };
+    return { id: sk.role, short: sk.label, text: `${sk.label} (${sk.pos})`, on: call.motionRole === sk.role, disabled: !!why, why: shortReason(why), blurb: `Send ${sk.label} in ${call.motion} motion` };
   });
 
   const protections = PROTECTION_ORDER.map((p) => {
@@ -1529,6 +1531,7 @@ function showResult() {
   if (entry.td || entry.gained >= 20) pic.cheer.level = 1;
   renderResult(els.result, fb, info, nextDown);
   els.result.hidden = false;
+  els.stage.classList.add("has-result");
   renderBug(els.bug, app.theme, d, true);
   syncChalkboardBtn();
   saveGameProgress();
@@ -1560,6 +1563,7 @@ function kick(kind) {
 function endDrive() {
   const d = app.drive;
   els.result.hidden = true;
+  els.stage.classList.remove("has-result");
   els.stage.classList.add("live");
   els.skip.hidden = true;
   renderBug(els.bug, app.theme, d, false);
