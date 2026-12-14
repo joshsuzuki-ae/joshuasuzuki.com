@@ -286,9 +286,10 @@ export function render(ctx, cam, state, view, W, H, now) {
   const rung = L.pin >= 0 ? L.pin : Math.min(BOTTOM, base + L.boost);
   L.gameday.render(cam, state, rung === base ? view : { ...view, quality: rung }, W, H, now, cheer.level || 0);
   if (!playing || L.pin >= 0) return;
-  const verdict = L.watch.push(dt, rung);
-  if (verdict === "lower") L.boost = Math.min(BOTTOM, L.boost + 1);
-  else if (verdict === "floor") L.boost = BOTTOM;
+  const verdict = L.watch.push(dt, rung, { canRaise: L.boost > 0 });
+  if (verdict === "lower") L.boost = Math.min(Math.max(0, BOTTOM - base), L.boost + 1);
+  else if (verdict === "floor") L.boost = Math.max(0, BOTTOM - base);
+  else if (verdict === "raise") L.boost = Math.max(0, L.boost - 1);
   else if (verdict === "fall" && L.setting === "auto") {
     // The lowest quality still can't keep up: no laggy game, go back to 2D.
     L.fell = { p50: summarize(L.frames.slice(-90)).p50, frames: [] };
