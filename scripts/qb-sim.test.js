@@ -203,7 +203,19 @@ test("a series keeps down, distance, field position and the clock", async () => 
   assert.equal(S.spotText(50), "50");
   assert.equal(S.spotText(88), "OPP 12");
   assert.equal(S.clockText(125), "2:05");
-  assert.deepEqual(S.situationOf(series), { down: 1, togo: 10, los: 25, ballX: series.ballX, quarter: 4, clock: 200, margin: -4, timeouts: 2 });
+  assert.deepEqual(S.situationOf(series), {
+    down: 1,
+    togo: 10,
+    los: 25,
+    ballX: series.ballX,
+    quarter: 4,
+    clock: 200,
+    margin: -4,
+    timeouts: 2,
+    oppTimeouts: 3,
+    playClock: 25,
+    running: false,
+  });
   assert.ok(!series.running, "the clock starts stopped");
   assert.equal(S.runoff(series, "normal"), null);
   assert.equal(series.clock, 200);
@@ -229,7 +241,7 @@ test("a series keeps down, distance, field position and the clock", async () => 
   assert.ok(S.callTimeout(series));
   assert.equal(series.timeouts, 1);
   assert.ok(!series.running);
-  assert.ok(!S.callTimeout(series), "no timeout on a stopped clock");
+  assert.ok(!S.callTimeout(series), "no consecutive timeout in the same dead-ball period");
   S.applyPlay(series, { kind: "complete", yards: 3, oob: true, t: 4 });
   assert.ok(!series.running, "out of bounds stops it in the last five minutes");
   // Out of bounds stops the clock only late: the last 2:00 of the half and the last 5:00 of the game.
@@ -254,11 +266,11 @@ test("a series keeps down, distance, field position and the clock", async () => 
   assert.ok(!warn.running);
   S.applyPlay(warn, { kind: "run", yards: 3, t: 5 });
   assert.equal(S.runoff(warn, "normal"), null, "only once");
-  // The first and third quarters roll over; the second and fourth run out.
+  // The first and third quarters roll over to 15:00 with clock stopped and a 25-second play clock (Rule 4-2-3).
   const roll = S.newSeries({ quarter: 1, clock: 20, los: 40 });
   S.applyPlay(roll, { kind: "run", yards: 2, t: 4 });
   assert.equal(S.runoff(roll, "normal"), "quarter");
-  assert.deepEqual([roll.quarter, roll.clock, roll.over], [2, S.QUARTER - 16, null]);
+  assert.deepEqual([roll.quarter, roll.clock, roll.over, roll.running, roll.playClock], [2, S.QUARTER, null, false, 25]);
   const out = S.newSeries({ quarter: 4, clock: 30, los: 40 });
   S.applyPlay(out, { kind: "run", yards: 2, t: 4 });
   assert.equal(S.runoff(out, "normal"), "expired");

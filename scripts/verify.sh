@@ -104,6 +104,7 @@ node scripts/qb-state-dice.test.js
 # The simulation's own math (qb/js/sim/math.js): its six functions held to
 # recorded bits, and nothing in qb/js/sim using the engine's.
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim-math.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations.test.js
 fi
 
 if wants sim; then
