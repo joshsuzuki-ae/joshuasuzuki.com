@@ -721,7 +721,7 @@ const KEY_ROWS = [
   [["V"], "Broadcast or all-22 camera"],
 ];
 
-export function helpCard(onClose) {
+export function helpCard(onClose, credits = []) {
   return h(
     "div",
     { class: "modal hc" },
@@ -729,6 +729,9 @@ export function helpCard(onClose) {
     h("h1", { text: "Call from the sheet — or draw it up" }),
     h("p", { class: "lede", text: "Use your play sheet or press B to draw up your own alignment, concept, routes, depths, break sides, motion and protection. Use D whenever the clock is stopped to draw and save calls to Z–H with no clock running." }),
     h("dl", { class: "hc-keysheet" }, ...KEY_ROWS.flatMap(([keys, text]) => [h("dt", {}, kbd(...keys)), h("dd", { text })])),
+    credits.length
+      ? h("div", { class: "hc-credits" }, ...credits.map((line) => h("p", { text: line })))
+      : null,
     h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: onClose }, "Got it", kbd("Enter")))
   );
 }
@@ -793,12 +796,13 @@ export function gameEndCard(game, stats, handlers) {
   );
 }
 
-export function menuCard(bookName, handlers) {
+export function menuCard(bookName, handlers, lookEl = null) {
   return h(
     "div",
     { class: "modal hc" },
     h("p", { class: "hc-kicker", text: bookName }),
     h("h1", { text: "Menu" }),
+    lookEl ? h("div", { class: "hc-look-row" }, lookEl) : null,
     h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: handlers.resume }, "Back to the game", kbd("Esc")), h("button", { class: "btn", type: "button", onclick: handlers.restart }, "Start the game over"), h("button", { class: "btn", type: "button", onclick: handlers.book }, "Change playbook"), h("button", { class: "btn", type: "button", onclick: handlers.help }, "How it works"))
   );
 }
