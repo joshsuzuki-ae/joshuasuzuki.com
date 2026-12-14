@@ -24,9 +24,15 @@ export function conceptBeatenCoverages(conceptKey, sit = null) {
   return ALL_COV_KEYS.filter((k) => row[k] !== undefined && conceptBeats(conceptKey, k, sit)).sort((a, b) => row[b] - row[a]);
 }
 
-export function formatCoverageList(keys, max = 3) {
+export function formatCoverageList(keys, max = 3, includeKey = null) {
+  const ordered = includeKey && keys.includes(includeKey)
+    ? (() => {
+        const top = keys.slice(0, max);
+        return top.includes(includeKey) ? top : [...keys.slice(0, Math.max(0, max - 1)), includeKey];
+      })()
+    : keys.slice(0, max);
   const names = [];
-  for (const k of keys) {
+  for (const k of ordered) {
     const lbl = COV_LABELS[k] || (COVERAGES[k] && COVERAGES[k].name) || k;
     if (!names.includes(lbl)) names.push(lbl);
     if (names.length >= max) break;
@@ -37,9 +43,9 @@ export function formatCoverageList(keys, max = 3) {
   return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
 }
 
-export function conceptTargetText(conceptKey, sit = null, max = 3) {
+export function conceptTargetText(conceptKey, sit = null, max = 3, includeKey = null) {
   const keys = conceptBeatenCoverages(conceptKey, sit);
-  return formatCoverageList(keys, max);
+  return formatCoverageList(keys, max, includeKey);
 }
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");

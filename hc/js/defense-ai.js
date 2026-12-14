@@ -225,8 +225,10 @@ export function describeCustomMatchup(call, formDef, coverageKey) {
   const thisScore = scored.find((x) => x.key === coverageKey)?.s ?? 0;
   const best = scored.filter((x) => x.s <= -0.45).sort((a, b) => a.s - b.s);
   const topKeys = best.map((x) => x.key);
+  const fits = thisScore <= -0.35;
+  const displayKeys = fits && !topKeys.includes(coverageKey) ? [...topKeys, coverageKey] : topKeys;
   let target;
-  if (topKeys.length > 0) target = formatCoverageList(topKeys, 3);
+  if (displayKeys.length > 0) target = formatCoverageList(displayKeys, 3, fits ? coverageKey : null);
   else if (profile.isScreen) target = "heavy pressure and man coverage";
   else if (profile.boot) target = "man coverage, blitzes, and 2-high";
   else if (profile.doubleMove > 0) target = "squatting 2-high corners";
