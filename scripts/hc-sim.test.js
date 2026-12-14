@@ -1619,12 +1619,14 @@ test("playtest batch 2: clock stoppages, FG range cap, and Q2 two-minute section
   assert.equal(dq1.clock, D.QUARTER);
   assert.equal(dq1.running, false);
 
-  // Broken #7: Field goal range is capped at FG_MAX_DIST (68 yd); kicks from OWN 1..OWN 48 are out of range.
-  assert.equal(D.FG_MAX_DIST, 68);
+  // Broken #7: Field goal range is capped at shared series.js MAX_FG_DIST (68 yd); kicks from OWN 1..OWN 48 are out of range.
+  const seriesMod = await load("qb/js/sim/series.js");
+  assert.equal(D.MAX_FG_DIST, seriesMod.MAX_FG_DIST);
+  assert.equal(D.MAX_FG_DIST, 68);
   for (const los of [1, 24, 35, 45, 48]) {
     const fg = D.fieldGoal({ los });
     assert.equal(fg.inRange, false, `OWN ${los} (${fg.dist} yd) must be out of FG range`);
-    assert.ok(fg.dist > D.FG_MAX_DIST, `OWN ${los} dist (${fg.dist}) exceeds FG_MAX_DIST`);
+    assert.ok(fg.dist > D.MAX_FG_DIST, `OWN ${los} dist (${fg.dist}) exceeds MAX_FG_DIST`);
   }
   for (const los of [49, 55, 65, 80]) {
     const fg = D.fieldGoal({ los });

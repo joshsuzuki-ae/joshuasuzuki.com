@@ -58,7 +58,7 @@ import { createPlay, buildSnap, createGrader, isSuccess, gainOf, separateRunFilm
 import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, selfScout } from "./defense-ai.js";
 import { createRunFilm } from "../../qb/js/sim/run-film.js";
 import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from "./roster.js";
-import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, FG_MAX_DIST, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
+import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, MAX_FG_DIST, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
 import { SECTIONS, sectionFor, quickCalls } from "./sheet.js";
 import { explain, pendingExplain } from "./feedback.js";
 import { createPreSnap } from "./presnap.js";
@@ -118,6 +118,18 @@ const audio = createAudio();
 const events = createGameEvents();
 wireSound(events, audio);
 const pic = createPicture({ stage: els.stage, canvas: els.canvas, overlay: els.overlay, bug: els.bug, sheet: els.sheet, scout: els.scout, prefs, savePrefs });
+let lastSheetH = -1;
+function syncSheetVar() {
+  const sh = Math.round(els.sheet.offsetHeight || 0);
+  if (sh !== lastSheetH) {
+    lastSheetH = sh;
+    els.stage.style.setProperty("--sheet-h", `${sh}px`);
+  }
+}
+if (typeof ResizeObserver !== "undefined") {
+  new ResizeObserver(syncSheetVar).observe(els.sheet);
+  new ResizeObserver(syncSheetVar).observe(els.stage);
+}
 const app = {
   phase: "boot", // boot | sheet | radio | play | film | result | overlay
   mode: "sheet", // sheet | build
@@ -152,6 +164,7 @@ const app = {
   subs: null,
   confirmTimeoutUntil: 0,
   confirmRunoffUntil: 0,
+  confirmRunoffAction: null,
   enterGuardUntil: 0,
   called: 0,
   section: "normal",
@@ -1068,6 +1081,7 @@ function refreshSheet() {
   const body = answer === "base" ? "Base: a heavier box and a short coverage menu." : answer === "nickel" ? "Nickel: an extra defensive back, a lighter box." : "Dime: six defensive backs, one linebacker in the box.";
   renderScout(els.scout, { answer: personnelName(answer), personnel: call.personnel, pRun, note: `${body} ${lean}`, scout: selfScout(app.dc), seen: app.seen.slice(-4).reverse() });
   renderBug(els.bug, app.theme, d, true);
+  syncSheetVar();
   els.where.replaceChildren(Object.assign(document.createElement("b"), { textContent: app.install.book.displayName }), ` · Drive ${Math.min(app.game.total, app.game.index + 1)} of ${app.game.total} · ${d.name}`);
 }
 
@@ -1368,8 +1382,9 @@ function send() {
   const call = normalizeCall(app.call);
   if (runoffWillExpire(d, call.tempo)) {
     const now = performance.now();
-    if (now > app.confirmRunoffUntil) {
+    if (now > app.confirmRunoffUntil || app.confirmRunoffAction !== "send") {
       app.confirmRunoffUntil = now + 6000;
+      app.confirmRunoffAction = "send";
       const cost = TEMPOS[call.tempo] ? TEMPOS[call.tempo].runoff : 30;
       const endLbl = d.quarter === 2 ? "the half" : "the game";
       const alt = d.timeouts > 0 ? "press C for Hurry-up, O for Timeout," : "press C for Hurry-up";
@@ -1377,6 +1392,7 @@ function send() {
     }
   }
   app.confirmRunoffUntil = 0;
+  app.confirmRunoffAction = null;
   const ev = runoff(d, call.tempo);
   if (handlePreSnapStoppage(ev)) return;
   const s = sit();
@@ -1554,9 +1570,26 @@ function kick(kind) {
   const d = app.drive;
   if (kind === "fg") {
     const fg = fieldGoal(d);
-    if (!fg.inRange) return toast(`Out of field-goal range (${fg.dist} yd — max ${FG_MAX_DIST} yd).`);
+    if (!fg.inRange) return toast(`Out of field-goal range (${fg.dist} yd — max ${MAX_FG_DIST} yd).`);
   }
-  const ev = runoff(d, app.call ? app.call.tempo : "normal");
+  const tempo = app.call ? app.call.tempo : "normal";
+  if (runoffWillExpire(d, tempo)) {
+    const now = performance.now();
+    const act = `kick:${kind}`;
+    if (now > app.confirmRunoffUntil || app.confirmRunoffAction !== act) {
+      app.confirmRunoffUntil = now + 6000;
+      app.confirmRunoffAction = act;
+      const cost = TEMPOS[tempo] ? TEMPOS[tempo].runoff : 30;
+      const endLbl = d.quarter === 2 ? "the half" : "the game";
+      const alt = d.timeouts > 0 ? "press C for Hurry-up, O for Timeout," : "press C for Hurry-up";
+      const keyLbl = kind === "fg" ? "K" : "P";
+      const actLbl = kind === "fg" ? "field goal" : "punt";
+      return toast(`${TEMPOS[tempo].name} runoff (${cost}s) will expire ${endLbl} before the ${actLbl} — ${alt} or press ${keyLbl} again to run out the clock.`);
+    }
+  }
+  app.confirmRunoffUntil = 0;
+  app.confirmRunoffAction = null;
+  const ev = runoff(d, tempo);
   if (handlePreSnapStoppage(ev)) return;
   if (kind === "fg") kickFieldGoal(d, app.game.dice);
   else punt(d, app.game.dice);
@@ -1887,7 +1920,10 @@ function onKey(ev) {
   }
   // Global huddle / chalkboard shortcuts
   if (low !== "o") app.confirmTimeoutUntil = 0;
-  if (key !== "Enter") app.confirmRunoffUntil = 0;
+  if (key !== "Enter" && low !== "k" && low !== "p") {
+    app.confirmRunoffUntil = 0;
+    app.confirmRunoffAction = null;
+  }
   const sv = SAVED_LOW.indexOf(low);
   if (app.pickSaveSlot && app.mode === "build") {
     if (sv >= 0) return saveToSlot(sv);
