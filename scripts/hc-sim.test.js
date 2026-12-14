@@ -1502,3 +1502,95 @@ test("custom calls: coordinator learns repeated built calls from routes, drop, p
   assert.ok(bootContain / 200 > 0.85, `boot repeat answered with contain/sim-pressure ${(bootContain / 200).toFixed(2)}`);
   assert.ok(bootZero / 200 < 0.03, `boot repeat avoids cover0 ${(bootZero / 200).toFixed(2)}`);
 });
+
+test("playtest broken #8/#9/#10: effective plan, screen transitions, call bar honesty and audio vocabulary", async () => {
+  const m = await modules();
+  const C = m.custom;
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "audio", "manifest.json"), "utf8"));
+  const has = (id) => !!manifest.clips[id];
+  const hasBothVoices = (toks) => {
+    const { groups, missing } = m.lexicon.callClipGroups(toks, has);
+    assert.deepEqual(missing, [], `missing coach clips for ${toks.map((t) => t.text).join(" | ")}: ${missing.join(", ")}`);
+    for (const id of groups.flat()) {
+      const rid = id.replace(/^c\./, "r.");
+      assert.ok(has(rid), `missing relay clip ${rid} for ${toks.map((t) => t.text).join(" | ")}`);
+    }
+  };
+
+  // Broken #8: Max protect and Scat update effective routes, read numbers, and Hot receiver.
+  let cf = C.createCustomCall("shanahan", { personnel: "11", shell: "doubles", qb: "gun" });
+  cf = C.applyConceptTemplate(cf, "curlFlat");
+  const maxCall = { ...cf, protection: "max" };
+  const effMax = C.effectiveCustomPlan(maxCall);
+  assert.equal(effMax.routes.rb, "block");
+  assert.equal(effMax.routes.f2, "block");
+  assert.equal(effMax.lockedBy.rb, "max");
+  assert.equal(effMax.lockedBy.f2, "max");
+  assert.equal(effMax.reads.length, 3);
+  assert.ok(!effMax.reads.includes("rb") && !effMax.reads.includes("f2"));
+  assert.ok(effMax.hot && effMax.routes[effMax.hot] !== "block");
+  // Moving the #2 visible read up swaps cleanly with #1 (not hidden blocked roles).
+  const moved = C.moveReadOrder(maxCall, effMax.reads[1], -1);
+  assert.equal(C.effectiveCustomPlan(moved).reads[0], effMax.reads[1]);
+
+  const scatCall = { ...cf, protection: "scat" };
+  const effScat = C.effectiveCustomPlan(scatCall);
+  assert.equal(effScat.routes.rb, "swing");
+  assert.equal(effScat.lockedBy.rb, "scat");
+
+  // Broken #9: Screen -> Half-Field resets action to dropback; Screen -> Dropback/Quick/PA/Boot clears illegal screen routes;
+  // validateCustomCall rejects any illegal route.
+  let scr = C.applyActionChange(cf, "screen");
+  assert.equal(scr.custom.action, "screen");
+  const hfFromScr = C.applyHalfFieldTemplate(scr, { frontPair: "flood", backPair: "isoPost" });
+  assert.equal(hfFromScr.custom.action, "dropback");
+  assert.equal(C.validateCustomCall(hfFromScr).ok, true);
+  for (const act of ["quick", "dropback", "pa", "boot", "rpo"]) {
+    const out = C.applyActionChange(scr, act);
+    assert.equal(C.validateCustomCall(out).ok, true, `Screen -> ${act} must stay valid`);
+    assert.notEqual(out.custom.routes.rb, "screen", `Screen -> ${act} must clear screen route`);
+  }
+  const bogus = { ...cf, custom: { ...cf.custom, action: "dropback", routes: { ...cf.custom.routes, rb: "screen" } } };
+  assert.equal(C.validateCustomCall(bogus).ok, false, "illegal screen route under dropback must fail validation");
+
+  // Broken #10a: Concept + Boot Weak / PA / RPO / depth override appear in callTokens and match audio sprites.
+  let ds = C.applyConceptTemplate(cf, "daggerStick");
+  ds = C.applyActionChange(ds, "boot");
+  ds = { ...ds, custom: { ...ds.custom, bootSide: -1 } };
+  const bootToks = C.customCallTokens(ds);
+  assert.ok(bootToks.some((t) => t.text === "Boot Weak"), `Boot Weak missing from ${bootToks.map((t) => t.text).join(" | ")}`);
+  hasBothVoices(bootToks);
+
+  let cfDeep = C.stepRouteDepth(C.stepRouteDepth(C.stepRouteDepth(cf, "f1", 1), "f1", 1), "f1", 1);
+  const deepToks = C.customCallTokens(cfDeep);
+  assert.ok(deepToks.some((t) => t.text === "Z Curl 15"), `Z Curl 15 missing from ${deepToks.map((t) => t.text).join(" | ")}`);
+  hasBothVoices(deepToks);
+
+  for (const act of ["pa", "rpo", "screen", "quick"]) {
+    const edited = C.applyActionChange(C.applyConceptTemplate(cf, "daggerStick"), act);
+    const toks = C.customCallTokens(edited);
+    hasBothVoices(toks);
+  }
+
+  // Broken #10b: Drift in 21 iPro with Slide weak (7-man) describes 7-man protection honestly.
+  const inst = m.install.installFor("shanahan");
+  const driftPlay = inst.plays.find((p) => p.name === "Drift");
+  const driftCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: -1, motion: "none", protection: "weak", play: driftPlay.id, tag: "none", tempo: "normal" });
+  assert.equal(m.call.protectionCount(driftCall), 7);
+  assert.match(m.call.glossary(driftCall).protection, /^Seven-man/i);
+
+  // Broken #10c: Play Sheet tag (X Slant) is preserved when seeding Draw Up.
+  const dsPlay = inst.plays.find((p) => p.name === "Dagger-Stick");
+  const taggedSheet = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: -1, motion: "none", protection: "weak", play: dsPlay.id, tag: "X:slant", tempo: "normal" });
+  const seededTag = C.createCustomCall("shanahan", taggedSheet, m.call.playOf(taggedSheet));
+  assert.equal(seededTag.custom.routes.b1, "slant");
+  assert.equal(seededTag.custom.reads[0], "b1");
+
+  // Broken #10d: Play Sheet motion man (H Jet on Jet Sweep RB Screen) is preserved when seeding Draw Up / Chalkboard.
+  const jetPlay = inst.plays.find((p) => p.name === "Jet Sweep RB Screen");
+  const jetSheet = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: -1, motion: "jet", protection: "weak", play: jetPlay.id, tag: "none", tempo: "normal" });
+  const sheetWho = m.call.motionWho(jetSheet);
+  const seededJet = C.createCustomCall("shanahan", jetSheet, m.call.playOf(jetSheet));
+  assert.equal(seededJet.motion, "jet");
+  assert.equal(seededJet.motionRole, sheetWho.role);
+});
