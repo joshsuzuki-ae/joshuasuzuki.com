@@ -319,18 +319,25 @@ export function situationAnswerLabel(personnel, sit) {
 // Situational scout-panel note explaining the defense's clock/score posture.
 export function situationAnswerNote(personnel, pRun, sit) {
   const regime = situationDefenseRegime(sit);
+  const redZone = !!(sit && sit.los >= 80 && sit.los < 95);
   if (regime === "prevent") {
-    return "Prevent shell: six DBs deep, protecting the end zone and sidelines. He knows you're throwing.";
+    return redZone
+      ? "Red-zone pass shell: tightened windows near the goal line — he knows you're throwing."
+      : "Prevent shell: six DBs deep, protecting the end zone and sidelines. He knows you're throwing.";
   }
   if (regime === "twoMinute") {
+    if (redZone) return "Red-zone two-minute shell: tightened windows near the goal line — expecting pass first.";
     return personnel === "dime"
       ? "Two-minute Dime: six DBs on the field, keeping everything in front and guarding the sidelines."
       : "Two-minute Nickel: lighter box, defending the pass and sidelines against the clock.";
   }
   if (regime === "comeback") {
-    return "Protecting a multi-score lead: softer shell to keep explosives in front and make you burn clock.";
+    return redZone
+      ? "Red-zone shell: tightened windows near the goal line — expecting pass first."
+      : "Protecting a multi-score lead: softer shell to keep explosives in front and make you burn clock.";
   }
   if (regime === "fourMinute") {
+    if (pRun < 0.45) return "Four-minute long yardage: extra DBs guarding the sticks against a conversion.";
     return pRun >= 0.7
       ? "Four-minute box: loading up against the run to force a punt and get the ball back."
       : "Four-minute money down: watching the sticks while keeping help inside against the run.";
@@ -375,8 +382,9 @@ export function expectRun(dc, sit, look) {
     return clamp(Math.min(p * 0.65, cap), 0.05, cap);
   }
   if (regime === "fourMinute") {
-    if (sit.down === 3 && sit.togo >= 8) return clamp(Math.max(p, 0.38), 0.03, 0.95);
-    const floor = sit.down <= 2 || sit.togo <= 4 ? 0.84 : 0.62;
+    if (sit.down >= 3 && sit.togo >= 8) return clamp(Math.min(p, sit.togo >= 10 ? 0.14 : 0.24), 0.03, 0.28);
+    if (sit.down >= 3 && sit.togo >= 5) return clamp(sit.down === 4 ? Math.min(p, 0.42) : Math.max(p, 0.56), 0.03, 0.75);
+    const floor = sit.down <= 2 || sit.togo <= 3 ? 0.84 : 0.66;
     return clamp(Math.max(p, floor), 0.03, 0.95);
   }
   return clamp(p, 0.03, 0.95);
@@ -397,8 +405,10 @@ export function matchPersonnel(dc, sit, personnel, { hurry = false } = {}) {
       return "nickel";
     }
     if (regime === "fourMinute") {
+      if (sit.down >= 3 && sit.togo >= 10) return personnel === "21" || personnel === "13" ? "nickel" : "dime";
+      if (sit.down >= 3 && sit.togo >= 6) return "nickel";
       if (personnel === "10") return "nickel";
-      if (sit.down === 3 && sit.togo >= 7) return "nickel";
+      if (sit.down >= 3 && sit.togo >= 4 && personnel === "11") return "nickel";
       if (personnel === "21" || personnel === "12" || personnel === "13") return "base";
       if (sit.down <= 2 || sit.togo <= 4) return "base";
       return "nickel";
