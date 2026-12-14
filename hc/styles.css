@@ -104,15 +104,24 @@ body {
   right: var(--s3);
   bottom: var(--s3);
   margin: 0;
-  padding: 6px 10px;
+  padding: 6px 11px;
+  border: 1px solid var(--line-2);
   border-radius: 999px;
-  background: rgba(8, 12, 20, 0.7);
+  background: rgba(8, 12, 20, 0.78);
   color: var(--muted);
-  font-size: var(--t-xs);
-  display: flex;
+  font: 600 var(--t-xs) / 1 var(--font);
+  display: inline-flex;
   gap: 6px;
   align-items: center;
+  cursor: pointer;
   z-index: 3;
+  transition: background 0.12s linear, color 0.12s linear, border-color 0.12s linear;
+}
+
+.hc-skip:hover {
+  background: rgba(16, 24, 40, 0.94);
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.35);
 }
 
 /* ------------------------------------------------------------ scouting panel */
