@@ -2058,4 +2058,76 @@ test("hc1 situations: clock actions, kick/spike runoffs, trailing kneel guard, l
   assert.notEqual(halfVerdict.badgeText, "Overtime Forced");
 });
 
+test("hc1 situations: football-authentic opening scripts, situation-only defense AI, short top-bar titles, and Daily isolation", async () => {
+  const m = await modules();
+  const S = await import("../hc/js/situations.js");
+  const { sectionFor, quickCalls } = await import("../hc/js/sheet.js");
+  const { createCoordinator, matchPersonnel, expectRun, situationDefenseRegime, situationAnswerLabel } = await import("../hc/js/defense-ai.js");
+  const { createRng } = await import("../qb/js/sim/rng.js");
+
+  // 1. Chiefs 13 Seconds across all 5 playbooks: Gun 11 pass opener, no draws/screens/21-under-center, Dime Prevent (~2-4% run)
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    const kc = S.createHcSituation("2021-div-chiefs-13-seconds-fg", book);
+    const s = S.snapSituationOf(kc);
+    const sec = sectionFor(S.activeSeries(kc), 0, s);
+    assert.equal(sec, "twoMinute");
+    const q = quickCalls(m.install.installFor(book), sec, s);
+    assert.equal(q.length, 5);
+    for (const card of q) {
+      assert.equal(card.call.personnel, "11", `${book} 13s quick card must use 11 personnel`);
+      assert.equal(m.install.FORMATIONS[card.call.formation].qb, "gun", `${book} 13s quick card must be Shotgun`);
+      assert.equal(card.call.tempo, "hurry", `${book} 13s quick card must be hurry-up`);
+      assert.notEqual(card.kind, "run", `${book} 13s quick row must not include runs/draws`);
+      assert.notEqual(card.kind, "screen", `${book} 13s quick row must not include screens`);
+    }
+    const dc = createCoordinator(createRng("13s-def"));
+    const defPers = matchPersonnel(dc, s, q[0].call.personnel);
+    const pRun = expectRun(dc, s, { personnel: q[0].call.personnel, formation: q[0].call.formation });
+    assert.equal(defPers, "dime");
+    assert.equal(situationAnswerLabel(defPers, s), "Dime Prevent");
+    assert.ok(pRun <= 0.05, `${book} 13s pRun expected <= 0.05, got ${pRun}`);
+    // Even if offense lines up in 21 personnel with 13 seconds left, defense stays in Dime Prevent!
+    assert.equal(matchPersonnel(dc, s, "21"), "dime");
+  }
+
+  // 2. Four-minute Run-Out (2022 Bills): downhill run opener, Milk tempo, Base 4-3 heavy run read
+  const bills = S.createHcSituation("2022-wc-bills-zero-def-to", "shanahan");
+  const bs = S.snapSituationOf(bills);
+  const bSec = sectionFor(S.activeSeries(bills), 0, bs);
+  assert.equal(bSec, "fourMinute");
+  const bq = quickCalls(m.install.installFor("shanahan"), bSec, bs);
+  assert.equal(bq[0].kind, "run");
+  assert.equal(bq[0].call.tempo, "milk");
+  const bDc = createCoordinator(createRng("4min-def"));
+  assert.equal(matchPersonnel(bDc, bs, bq[0].call.personnel), "base");
+  assert.ok(expectRun(bDc, bs, { personnel: bq[0].call.personnel, formation: bq[0].call.formation }) >= 0.8);
+
+  // 3. Comeback (Colts Down 21 & SB LI Down 19): Gun 11 pass opener, comeback section, pass-leaning defense
+  for (const id of ["2003-mnf-colts-down-21-bucs", "sb51-patriots-down-19-falcons"]) {
+    const cb = S.createHcSituation(id, "shanahan");
+    const cs = S.snapSituationOf(cb);
+    const cSec = sectionFor(S.activeSeries(cb), 0, cs);
+    assert.equal(cSec, "comeback");
+    const cq = quickCalls(m.install.installFor("shanahan"), cSec, cs);
+    assert.equal(cq[0].call.personnel, "11");
+    assert.equal(m.install.FORMATIONS[cq[0].call.formation].qb, "gun");
+    const cDc = createCoordinator(createRng("cb-def"));
+    assert.notEqual(matchPersonnel(cDc, cs, cq[0].call.personnel), "base");
+    assert.ok(expectRun(cDc, cs, { personnel: cq[0].call.personnel, formation: cq[0].call.formation }) <= 0.28);
+  }
+
+  // 4. All 30 short top-bar titles stay concise and never duplicate round names
+  for (const sit of S.SITUATIONS) {
+    const short = S.shortSituationTitle(sit);
+    assert.ok(short.length > 0 && short.length <= 46, `short title too long (${short.length}): ${short}`);
+    assert.equal(/AFC Divisional|NFC Divisional|Super Bowl/i.test(short), false, `redundant prefix in: ${short}`);
+  }
+
+  // 5. Daily 4-drive game isolation: without situationMode, regime is null and defense AI is untouched
+  const dailySit = { down: 1, togo: 10, los: 25, ballX: 26.65, quarter: 4, clock: 13, margin: -3, timeouts: 3, oppTimeouts: 1 };
+  assert.equal(situationDefenseRegime(dailySit), null);
+  const dDc = createCoordinator(createRng("daily-iso"));
+  assert.equal(matchPersonnel(dDc, dailySit, "21"), "base", "Normal Daily game untouched when situationMode is absent");
+});
+
 
