@@ -2832,6 +2832,7 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
   const m = await modules();
   const D = m.drive;
   const C = m.custom;
+  const panelsMod = await load("hc/js/panels.js");
   const { DECIDER_TEMPLATES, snapFacts } = m.feedback;
 
   const templateHits = Object.fromEntries(DECIDER_TEMPLATES.map((t) => [t.id, 0]));
@@ -3007,6 +3008,11 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
             bad("decider_record_fidelity", `screen/flat for ${f.gained} yd missing stop reason: "${decHeadline}"`);
           }
         }
+        // R09: tackler labels must use normalized football positions (never raw DIME/LCB/RCB/LE/RE/LDT/RDT/NT/LILB/RILB/LOLB/ROLB)
+        const rawTackler = decHeadline.match(/tackled by (DIME|LCB|RCB|LE|RE|LDT|RDT|NT|LILB|RILB|LOLB|ROLB)\b/);
+        if (rawTackler) {
+          bad("decider_record_fidelity", `un-normalized tackler role "${rawTackler[1]}": "${decHeadline}"`);
+        }
       }
       if (decPart === "RESULT") {
         if (result.kind === "scramble" && !/rushed|blocked|at \d+\.\d s/i.test(decHeadline)) {
@@ -3168,21 +3174,14 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
         bad("snap_notes_record_truth", `screen gaining ${f.gained} yd (1st=${f.isFirstDown}) printed negative screen note: ${notesBlob}`);
       }
     }
-    // Pass-5 #5 (S30/S45): every run with box outlook must keep at least 1 visible Snap note after panel dedup
-    if (result.kind === "run" && o) {
-      const alertText = (fb.alerts || []).map((a) => a.text.toLowerCase()).join(" ");
-      const visibleNotes = fb.reasons.filter((r) => {
-        const t = r.text.toLowerCase();
-        if (/drawn up for|is a look .* beats|it won \d+% of the replays|^over \d+ (replays|tries):/i.test(t)) return false;
-        if (decPart === "BOX" && /outnumbered up front|you had the numbers|he was playing (run|pass)|^even box \(|run-side blocking leverage/.test(t)) return false;
-        if (/nobody bit on the fake/.test(t) && /nobody bought the fake/.test(alertText)) return false;
-        if (/is gassed/.test(t) && /gassed/.test(alertText)) return false;
-        if (/seen .* already/.test(t) && /has seen/.test(alertText)) return false;
-        return true;
-      });
-      if (visibleNotes.length === 0) {
-        bad("snap_notes_record_truth", `run (${f.gained} yd, ${o.box.hats.count} vs ${o.box.blk.count}) left 0 visible Snap notes`);
-      }
+    // Pass-5 #5 (S30/S45) & Pass-6 R07: check actual visible Snap notes from panels.js supportingNotes()
+    const visibleNotes = panelsMod.supportingNotes(fb);
+    if (result.kind === "run" && o && visibleNotes.length === 0) {
+      bad("snap_notes_record_truth", `run (${f.gained} yd, ${o.box.hats.count} vs ${o.box.blk.count}) left 0 visible Snap notes`);
+    }
+    const evenBoxNotes = visibleNotes.filter((r) => /\beven box\b/i.test(r.text));
+    if (evenBoxNotes.length > 1) {
+      bad("snap_notes_record_truth", `duplicate even-box notes survived panels.js dedup: ${evenBoxNotes.map((r) => r.text).join(" | ")}`);
     }
 
     // 7. no_banned_metaphor_or_prose: zero metaphor/intent strings in decider or headline; no false completion/depth notes
@@ -4398,6 +4397,40 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
         ],
       };
       p.result = { kind: "complete", yards: 8, catcher: zRec.id, t: 2.5 };
+    },
+  });
+
+  // 9g. R07 (B-grade miss into even box with "On this snap:" prefix dedup) & R09 (DIME tackler normalized to DB)
+  runSynth("P6-R07-B-miss-even-box-dedup", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.65 }),
+    sit: SIT,
+    grade: gB,
+    expectedId: "BOX",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.run = {
+        roll: { yards: 1, broke: false },
+        outlook: { runRead: 0.65, factors: [{ label: "outnumbered", v: -0.5 }], box: { hats: { play: 4.0, back: 3.0, count: 7 }, blk: { play: 3.9, back: 3.1, count: 7 }, edge: -0.3 } },
+      };
+      p.result = { kind: "run", yards: 1, t: 1.8 };
+    },
+  });
+  runSynth("P6-R09-tackled-by-DIME-as-DB", {
+    call: cScreen,
+    def: neutral({ coverage: "cover3", personnel: "dime", pRun: 0.25 }),
+    sit: SIT,
+    grade: gC,
+    expectedId: "THROW_COMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const rb = p.state.byRole.rb;
+      const dimeDef = p.state.defense.find((d) => d.role === "DIME") || p.state.defense[0];
+      dimeDef.role = "DIME";
+      for (const oP of p.state.offense) if (oP.screenBlock) oP.screenBlock = { engaged: null, last: null, released: true };
+      p.ai.threw = { id: rb.id, why: "read", real: 0.95 };
+      p.state.throwInfo = { t: 1.4, targetId: rb.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: rb.id, label: rb.label, readNum: 1, sep: 4.5, depth: -1, open: 0.95 }] };
+      p.result = { kind: "complete", yards: 1, catcher: rb.id, by: dimeDef.id, t: 2.2 };
     },
   });
 

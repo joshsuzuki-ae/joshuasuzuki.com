@@ -32,7 +32,7 @@ const COVERED = 0.4;
 const FAST_SACK_T = 2.6;
 const DEFLECTED_WHY = new Set(["tipped", "batted at the line", "broken up", "contested"]);
 const SHORT_SCREEN_FLAT = new Set(["screen", "bubble", "flat", "arrow", "checkdown", "swing"]);
-const ROLE_LABELS = { LCB: "CB", RCB: "CB", LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", NT: "DT", LILB: "LB", RILB: "LB", LOLB: "OLB", ROLB: "OLB" };
+const ROLE_LABELS = { DIME: "DB", LCB: "CB", RCB: "CB", LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", NT: "DT", LILB: "LB", RILB: "LB", LOLB: "OLB", ROLB: "OLB" };
 
 // How often a call "wins" from this down and distance, for grading on a curve.
 const PAR = { "1st": 0.46, "2S": 0.6, "2M": 0.46, "2L": 0.3, "3S": 0.58, "3M": 0.42, "3L": 0.24, "4S": 0.56, "4L": 0.22 };
