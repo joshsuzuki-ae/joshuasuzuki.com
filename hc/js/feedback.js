@@ -259,19 +259,42 @@ export function explain(play, entry, grade) {
         else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays.`]);
         else add(["bad", `${cov.name} took ${hcPlay.name} away: it won ${odds} of the replays.`]);
       } else {
+        const fits = conceptFits(hcPlay.concept, s.coverageKey, { down: s.down, togo: s.togo });
         const built = `It is drawn up for ${beatsText(hcPlay.concept)}.`;
-        if (letter === "A" || letter === "B") add(["good", `${cov.name} is a look ${hcPlay.name} beats: it won ${odds} of the replays.${conceptFits(hcPlay.concept, s.coverageKey, { down: s.down, togo: s.togo }) ? "" : ` ${built}`}`]);
-        else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays. ${built}`]);
+        if (letter === "A" || letter === "B") {
+          add([
+            "good",
+            fits
+              ? `${cov.name} is a look ${hcPlay.name} beats: it won ${odds} of the replays.`
+              : `${hcPlay.name} held up against ${cov.name}: it won ${odds} of the replays, though it is drawn up for ${beatsText(hcPlay.concept)}.`,
+          ]);
+        } else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays. ${built}`]);
         else add(["bad", `${cov.name} takes ${hcPlay.name} away: it won ${odds} of the replays. ${built}`]);
       }
     }
     add(cutReason(play, won));
     add(protectionReason(play, result));
     add(qbReason(play, result));
+    if (defense.seen >= 1) {
+      const times = defense.seen === 1 ? "once" : `${defense.seen} times`;
+      if (defense.answered && (letter === "A" || letter === "B")) {
+        add(["info", `He has seen ${hcPlay.name} from this formation ${times} already: he dialed up ${cov.name} to counter it and they broke on it faster, though the call still held up in the replays.`]);
+      } else if (defense.answered) {
+        add(["bad", `He has seen ${hcPlay.name} from this formation ${times} already: he called a coverage to take it away, and they broke on it faster.`]);
+      } else {
+        add(["bad", `He has seen ${hcPlay.name} from this formation ${times} already: they broke on it faster.`]);
+      }
+    }
     add(tendencyReason(play, result));
     add(personnelReason(play, result));
   }
-  for (const w of defense.why) if (/seen/.test(w)) add(["bad", w]);
+  if (result.kind === "run" && defense.seen >= 1) {
+    const times = defense.seen === 1 ? "once" : `${defense.seen} times`;
+    add(["bad", `He has seen ${hcPlay.name} from this formation ${times} already: they fit it faster.`]);
+  }
+  if (!defense.seen) {
+    for (const w of defense.why) if (/seen/.test(w)) add(["bad", w]);
+  }
   if (hcPlay.type === "screen") for (const r of screenReasons(play, result, cov)) add(r);
   const tired = Object.values(s.offense).find((p) => p.hc && p.hc.energy < 55 && (p.id === result.catcher || (s.throwInfo && p.id === s.throwInfo.targetId)));
   if (tired && !won) add(["bad", `${tired.label} is gassed (${Math.round(tired.hc.energy)}% energy): sub him.`]);

@@ -58,7 +58,7 @@ import {
   serializeSavedCall,
   hydrateSavedCall,
 } from "./custom.js";
-import { createPlay, buildSnap, createGrader, isSuccess, gainOf } from "./snap.js";
+import { createPlay, buildSnap, createGrader, isSuccess, gainOf, separateRunFilm } from "./snap.js";
 import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, selfScout } from "./defense-ai.js";
 import { createRunFilm } from "../../qb/js/sim/run-film.js";
 import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from "./roster.js";
@@ -1253,6 +1253,7 @@ function whistle() {
   const s = play.state;
   if (play.run) {
     s.result = r;
+    s.qbEyes = null;
     app.film = createRunFilm(s, play.run);
   }
   if (app.film) app.phase = "film";
@@ -1685,8 +1686,11 @@ let overlayFrames = 0;
 function frame(now) {
   const dtReal = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (!document.hidden) adaptQuality(dtReal * 1000);
-  if (app.phase === "radio") {
+  const paused = !els.overlay.hidden;
+  if (!document.hidden && !paused) adaptQuality(dtReal * 1000);
+  if (paused) {
+    acc = 0;
+  } else if (app.phase === "radio") {
     if (app.pre.step(dtReal)) toLine();
     app.grader.step();
   } else if (app.phase === "play") {
@@ -1711,6 +1715,7 @@ function frame(now) {
     let done = false;
     while (acc >= DT && !done) {
       done = app.film.step(DT);
+      if (!done) separateRunFilm(app.play.state, app.film);
       acc -= DT;
     }
     if (done) {
@@ -1735,7 +1740,15 @@ function frame(now) {
     // At the line the offense's routes show, as in QB1; the defense is read from how it lines up.
     const routes = live && state.phase === "presnap" && !isRun(state.hc.play) ? routeList(state) : null;
     const view = { aids: { readNums: false, ghost: 0 }, routes, routeNames: null, hud, hoverId: null, keyDefender: null, huddle: false, vision: null, focusId: null, knownRoutes: null, defLabels: dead, reveal: dead, tele: null, quality, theme: app.theme, replay: false, figScale };
+    // Head Coach watches from the broadcast booth: never draw QB1's play-fake
+    // blindfold or a passing eye cone on run plays / run films.
+    const prevBlind = state.blind;
+    const prevEyes = state.qbEyes;
+    state.blind = false;
+    if (app.phase === "film" || (state.hc && isRun(state.hc.play))) state.qbEyes = null;
     render(ctx, app.cam, state, view, app.W, app.H, now / 1000);
+    state.blind = prevBlind;
+    state.qbEyes = prevEyes;
     if (!live) drawDiagram(ctx, app.cam, state, app.call, hud);
   } else {
     ctx.fillStyle = "#0d1526";
