@@ -95,6 +95,7 @@ const LINES = {
   goalLine: [["power", "run"], ["boot", "pa", "rpo", "short"], ["quick", "short", "drop"], ["run"]],
   backedUp: [["run"], ["power", "run"], ["quick", "short", "drop"], ["boot", "pa", "drop"]],
   twoMinute: [["quick", "short", "drop"], ["drop", "pa"], ["drop", "shot", "pa"], ["screen", "draw"], ["draw", "run"]],
+  comeback: [["drop", "quick", "short", "pa"], ["shot", "drop", "pa"], ["quick", "short", "drop", "pa"], ["drop", "pa", "screen"], ["screen", "draw", "run"]],
   fourMinute: [["run"], ["power", "run"], ["run"], ["boot", "pa", "short"], ["quick", "short"]],
 };
 
