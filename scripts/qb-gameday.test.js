@@ -1811,3 +1811,38 @@ test("ambient sideline motion: coaches pace smoothly, players shift weight and t
   assert.ok(shiftedPoses >= 20, `only ${shiftedPoses} figures showed live weight shift`);
   assert.ok(maxStep < 0.25, `max single 1/12s sideline step was ${maxStep.toFixed(3)} yd`);
 });
+
+test("shotgun snap stays centered down the hash, pre-snap defenders separate, and dark jerseys keep contrasting number outlines", async () => {
+  const m = await load();
+  const { centerSpot, snapBall, SNAP_TIME } = await js("gameday/ball.js");
+  const { separatePresnapDefense, numberOutlineFor } = await js("gameday/scene.js");
+  const { TEAMS, uniform } = await js("render/teams.js");
+
+  // Shotgun snap: even when the center's left hand rests off-center or the
+  // QB's dropback pose swings his hands left, mid-flight stays down the middle.
+  const gun = m.engine.createSnap(snapSetup(m, { los: 40, formation: "gunDoubles", concept: "texas" }));
+  const skewedCenter = { hands: [[gun.ballX - 0.34, gun.los - 0.05, 0.33], [gun.ballX + 0.04, gun.los - 0.05, 0.33]] };
+  const spot = centerSpot(gun, skewedCenter, false);
+  assert.ok(Math.abs(spot.x - gun.ballX) <= 0.051, `centerSpot drifted to ${spot.x} vs ${gun.ballX}`);
+  m.engine.command(gun, { type: "snap" });
+  const swungHands = [gun.qb.x - 0.95, gun.qb.y + 0.35, 1.12];
+  const mid = snapBall(gun, spot, swungHands, SNAP_TIME.gun * 0.45);
+  assert.ok(Math.abs(mid.x - gun.ballX) < 0.08, `mid-snap drifted left to x=${mid.x.toFixed(3)} vs ballX=${gun.ballX.toFixed(3)}`);
+
+  // Pre-snap defender overlap separation pulls stacked defenders apart while
+  // keeping them on their side of the line of scrimmage.
+  const stacked = [
+    { p: { id: "d_1", side: "D" }, x: 26.6, y: 40.5, fixed: false },
+    { p: { id: "d_2", side: "D" }, x: 26.65, y: 40.52, fixed: false },
+    { p: { id: "o_C", side: "O" }, x: 26.6, y: 39.6, fixed: false },
+  ];
+  separatePresnapDefense(stacked, 1, 40);
+  const sep = Math.hypot(stacked[1].x - stacked[0].x, stacked[1].y - stacked[0].y);
+  assert.ok(sep >= 0.78, `pre-snap defenders stayed overlapped (${sep.toFixed(3)} yd)`);
+  assert.ok(stacked[0].y >= 40.35 && stacked[1].y >= 40.35, "defenders stayed on the defensive side of the line");
+
+  // Carolina home (black jersey, blue numbers) keeps its white number outline;
+  // Pittsburgh home (black jersey, black outline) drops the redundant outline.
+  assert.equal(numberOutlineFor(uniform(TEAMS.CAR, true)), "#FFFFFF");
+  assert.equal(numberOutlineFor(uniform(TEAMS.PIT, true)), null);
+});

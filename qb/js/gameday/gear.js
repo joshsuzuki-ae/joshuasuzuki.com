@@ -49,8 +49,13 @@ function arcTube(points, r, along = points.length, radial = 3) {
 //   heavy  4-bar full trench cage with center nose bar (OT, OG, C, NT, DT3, jumbo FB)
 export function helmetMaskVariant(kind = "medium") {
   const bars = [];
-  const R = 1.1;
-  const at = (a, y, push) => [Math.sin(a) * R * 0.92, y, Math.cos(a) * R * 1.02 + push * Math.max(0, Math.cos(a))];
+  const R = 1.09;
+  // Tuck the temple ends into the shell cheek while reaching back to the ear
+  // so no side bar floats detached when viewed from behind.
+  const at = (a, y, push) => {
+    const tuck = Math.max(0, Math.abs(a) - 0.84) * 0.19;
+    return [Math.sin(a) * R * (0.91 - tuck), y, Math.cos(a) * R * 1.02 + push * Math.max(0, Math.cos(a))];
+  };
   if (kind === "open") {
     const rows = [[-0.18, 1.28, 0.02], [-0.54, 1.08, 0.08]];
     for (const [y, half, push] of rows) {
@@ -58,7 +63,7 @@ export function helmetMaskVariant(kind = "medium") {
       for (let i = 0; i <= 10; i++) pts.push(at(-half + (2 * half * i) / 10, y, push));
       bars.push(arcTube(pts, 0.052, 10));
     }
-    for (const x of [-0.36, 0.36]) bars.push(arcTube([[x, -0.18, 1.06], [x, -0.54, 1.12]], 0.048, 2));
+    for (const x of [-0.36, 0.36]) bars.push(arcTube([[x, -0.18, 1.05], [x, -0.54, 1.11]], 0.048, 2));
     for (const side of [-1, 1]) bars.push(arcTube([at(side * 1.28, -0.02, 0), ...rows.map(([y, half, push]) => at(side * half, y, push))], 0.048, 2));
     return mirrored(mergeGeoms(bars));
   }
@@ -69,7 +74,7 @@ export function helmetMaskVariant(kind = "medium") {
       for (let i = 0; i <= 10; i++) pts.push(at(-half + (2 * half * i) / 10, y, push));
       bars.push(arcTube(pts, 0.056, 10));
     }
-    for (const [x, z0, z1, yTop] of [[0, 1.13, 1.2, 0.06], [-0.32, 1.08, 1.14, 0.06], [0.32, 1.08, 1.14, 0.06], [-0.62, 0.92, 0.96, -0.18], [0.62, 0.92, 0.96, -0.18]]) {
+    for (const [x, z0, z1, yTop] of [[0, 1.12, 1.19, 0.06], [-0.32, 1.07, 1.13, 0.06], [0.32, 1.07, 1.13, 0.06], [-0.62, 0.91, 0.95, -0.18], [0.62, 0.91, 0.95, -0.18]]) {
       bars.push(arcTube([[x, yTop, z0], [x * 1.02, -0.34, z1], [x, -0.66, z1]], 0.05, 2));
     }
     for (const side of [-1, 1]) bars.push(arcTube(rows.map(([y, half, push]) => at(side * half, y, push)), 0.052, 3));
@@ -82,7 +87,7 @@ export function helmetMaskVariant(kind = "medium") {
     for (let i = 0; i <= 10; i++) pts.push(at(-half + (2 * half * i) / 10, y, push));
     bars.push(arcTube(pts, 0.055, 10));
   }
-  for (const x of [-0.3, 0.3]) bars.push(arcTube([[x, -0.02, 1.07], [x * 1.02, -0.34, 1.13], [x, -0.64, 1.13]], 0.05, 2));
+  for (const x of [-0.3, 0.3]) bars.push(arcTube([[x, -0.02, 1.06], [x * 1.02, -0.34, 1.12], [x, -0.64, 1.12]], 0.05, 2));
   for (const side of [-1, 1]) bars.push(arcTube(rows.map(([y, half, push]) => at(side * half, y, push)), 0.05, 2));
   return mirrored(mergeGeoms(bars));
 }

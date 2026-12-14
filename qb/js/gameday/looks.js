@@ -178,6 +178,28 @@ function hexLum(hex) {
   return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) / 255;
 }
 
+function isSkinLikeTan(hex) {
+  const n = parseInt(String(hex || "").replace("#", ""), 16);
+  if (!Number.isFinite(n)) return false;
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const sat = max > 0 ? (max - min) / max : 0;
+  // Warm khaki / champagne gold (e.g. #B3995D, #D3BC8D) reads like bare skin on cleats.
+  return r > g && g > b && r - b >= 28 && r - g <= 55 && sat >= 0.2 && sat <= 0.56 && max >= 150 && max <= 228;
+}
+
+function pickCleatAccent(uni, fallback) {
+  for (const c of [uni.socks, uni.jersey, uni.stripe, uni.trim]) {
+    if (!c || isSkinLikeTan(c)) continue;
+    const l = hexLum(c);
+    if (l > 0.12 && l < 0.86) return c;
+  }
+  return isSkinLikeTan(fallback) ? "#16181c" : fallback;
+}
+
 function pickTeamAccent(uni) {
   // Prefer a bright/distinct team accent color over plain white or near-black.
   for (const c of [uni.trim, uni.stripe, uni.socks, uni.jersey]) {
@@ -313,9 +335,10 @@ export function dressOf(p, uni = {}, opts = {}) {
   const spat = TRENCH_GROUPS.has(group) ? spRoll < 0.34 : (group === "TE" || group === "TE_MOVE" || group === "EDGE" || group === "LB" || group === "LB_WILL" || group === "RB") ? spRoll < 0.14 : false;
   const spatColor = traitUnit(seedKey, 269) < 0.76 ? WHITE_GEAR : BLACK_GEAR;
 
-  // Cleats (~48% white, ~32% black, ~20% vivid team accent, mixed inside every unit).
+  // Cleats (~48% white, ~32% black, ~20% vivid non-tan team accent, mixed inside every unit).
   const clRoll = traitUnit(seedKey, 271);
-  const cleat = clRoll < 0.48 ? WHITE_GEAR : clRoll < 0.80 ? "#16181c" : accent;
+  const cleatAccent = pickCleatAccent(uni, accent);
+  const cleat = clRoll < 0.48 ? WHITE_GEAR : clRoll < 0.80 ? "#16181c" : cleatAccent;
 
   return {
     group,

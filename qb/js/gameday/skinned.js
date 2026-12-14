@@ -63,7 +63,7 @@ export function parseModel(buf) {
 const PALM = 0.8;
 // How far each knuckle bends, from the palm out, in radians: a hand hanging
 // open, and one closed round a football.
-const CURL = { open: [0.28, 0.42, 0.3], ball: [0.62, 0.8, 0.55], thumbOpen: [0.1, 0.15, 0.15], thumbBall: [0.38, 0.3, 0.25] };
+const CURL = { open: [0.42, 0.56, 0.4], ball: [0.62, 0.8, 0.55], thumbOpen: [0.16, 0.22, 0.2], thumbBall: [0.38, 0.3, 0.25] };
 // The poses in which he has the ball in his hands.
 const HOLDS = { carry: 1, pocket: 1, load: 1, ride: 1 };
 
@@ -177,6 +177,7 @@ export function createSkinned(opts) {
   const byBone = new Array(nb).fill(null);
   for (const a of aimed) byBone[a.i] = a;
   const iPelvis = B("pelvis");
+  const iNeck = B("neck_01");
   const iHead = B("Head");
   const iChest = B("spine_03");
   const iElbowL = B("lowerarm_l");
@@ -451,21 +452,29 @@ export function createSkinned(opts) {
               const wk = ws[k];
               for (let m = 0; m < 4; m++) {
                 const j = model.sj[vi * 4 + m];
+                if (partOf[j] !== TRUNK) continue;
                 const wv = (model.sw[vi * 4 + m] / 255) * wk;
                 if (wv > 0) mixW.set(j, (mixW.get(j) || 0) + wv);
               }
             }
-            const top = [...mixW].sort((p, q) => q[1] - p[1]).slice(0, 4);
-            while (top.length < 4) top.push([top[0] ? top[0][0] : 0, 0]);
-            const sum = top.reduce((s, e) => s + e[1], 0) || 1;
-            let rem = 255;
-            for (let m = 0; m < 4; m++) {
-              sj[idx * 4 + m] = top[m][0];
-              const byte = m === 3 ? rem : Math.round((top[m][1] / sum) * 255);
-              sw[idx * 4 + m] = Math.max(0, Math.min(255, byte));
-              rem -= sw[idx * 4 + m];
+            if (mixW.size > 0) {
+              const top = [...mixW].sort((p, q) => q[1] - p[1]).slice(0, 4);
+              while (top.length < 4) top.push([top[0][0], 0]);
+              const sum = top.reduce((s, e) => s + e[1], 0) || 1;
+              let rem = 255;
+              for (let m = 0; m < 4; m++) {
+                sj[idx * 4 + m] = top[m][0];
+                const byte = m === 3 ? rem : Math.round((top[m][1] / sum) * 255);
+                sw[idx * 4 + m] = Math.max(0, Math.min(255, byte));
+                rem -= sw[idx * 4 + m];
+              }
+              if (rem !== 0) sw[idx * 4] = Math.max(0, Math.min(255, sw[idx * 4] + rem));
+            } else {
+              for (let m = 0; m < 4; m++) {
+                sj[idx * 4 + m] = model.plate.sj[idx * 4 + m];
+                sw[idx * 4 + m] = model.plate.sw[idx * 4 + m];
+              }
             }
-            if (rem !== 0) sw[idx * 4] = Math.max(0, Math.min(255, sw[idx * 4] + rem));
           } else {
             pos[idx * 3] = fallbackPos[idx * 3];
             pos[idx * 3 + 1] = y;
@@ -487,6 +496,36 @@ export function createSkinned(opts) {
       sw: new THREE.BufferAttribute(sw, 4, true),
     };
   };
+  // Precompute smooth crew-neck collar Z targets for vertices on the zone-2/3
+  // collar seam so jersey necklines read cleanly without triangle sawtooths.
+  const collarTarget = (m) => {
+    const out = new Float32Array(m.verts);
+    const z3pos = new Map();
+    for (let i = 0; i < m.verts; i++) {
+      if (m.zone[i] !== 3 || m.pos[i * 3 + 2] < 1.48) continue;
+      const k = `${Math.round(m.pos[i * 3] * 1e4)},${Math.round(m.pos[i * 3 + 1] * 1e4)},${Math.round(m.pos[i * 3 + 2] * 1e4)}`;
+      if (!z3pos.has(k)) z3pos.set(k, []);
+      z3pos.get(k).push(i);
+    }
+    for (let i = 0; i < m.verts; i++) {
+      if (m.zone[i] !== 2 || m.pos[i * 3 + 2] < 1.48) continue;
+      const k = `${Math.round(m.pos[i * 3] * 1e4)},${Math.round(m.pos[i * 3 + 1] * 1e4)},${Math.round(m.pos[i * 3 + 2] * 1e4)}`;
+      const peers = z3pos.get(k);
+      if (!peers) continue;
+      const px = m.pos[i * 3];
+      const py = m.pos[i * 3 + 1];
+      const ang = Math.atan2(py, px + 0.045);
+      // Smooth athletic crew-neck curve: gently dipped at the throat, level across
+      // traps and nape, keeping both zone 2 and zone 3 watertight at the seam.
+      const smoothZ = 1.632 - 0.038 * Math.cos(ang);
+      out[i] = smoothZ;
+      for (const j of peers) out[j] = smoothZ;
+    }
+    return out;
+  };
+  const nearCollar = collarTarget(model);
+  const farCollar = collarTarget(model.far);
+
   const shapes = new Map();
   function shapeOf(b) {
     const belly = b.belly ?? Math.max(0, (b.d - 1.05) * 2.2);
@@ -499,19 +538,29 @@ export function createSkinned(opts) {
     const wide = 1 + (b.w - 1) * 0.65;
     const deep = 1 + (b.d - 1) * 0.55;
     const armThick = 1 + (b.limb - 1) * 0.72;
-    const thighScale = 1 + (thigh - 1) * 0.85;
+    const thighScale = 1 + (thigh - 1) * 0.78;
     const calfBase = 0.5 * b.limb + 0.5 * thigh;
     // Flat-deck pad top height: slim pads sit lower and slope naturally;
     // broad blocking pads form a crisp horizontal shelf rather than a dome.
     const deckZ = 1.576 + 0.024 * pad;
     const shYScale = wide + (pad - 0.6) * 0.2;
     const outSh = 0.145 * (shYScale - 1);
-    const bend = (src, sj, sw, n, plateCount = 0) => {
+    const bend = (src, sj, sw, n, plateCount = 0, zones = null, collar = null) => {
       const out = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) {
-        const x = src[i * 3];
-        const y = src[i * 3 + 1];
-        const z = src[i * 3 + 2];
+        let x = src[i * 3];
+        let y = src[i * 3 + 1];
+        let z = collar && collar[i] > 0 ? collar[i] : src[i * 3 + 2];
+        // Round sculpted bare toes into a smooth football cleat toebox.
+        if (zones && zones[i] === 4 && x > 0.05 && z < 0.078) {
+          const footCy = y >= 0 ? 0.136 : -0.136;
+          const dy = (y - footCy) / 0.058;
+          const toeBlend = ss(0.05, 0.088, x);
+          const capX = 0.05 + 0.082 * Math.sqrt(Math.max(0.02, 1 - Math.min(0.96, dy * dy)));
+          if (x < capX) x += (capX - x) * toeBlend * 0.85;
+          else x = capX + (x - capX) * (1 - toeBlend * 0.55);
+          if (z > 0.008 && z < 0.048) z = z + (0.028 - z) * toeBlend * 0.35;
+        }
         const ay = Math.abs(y);
         const sy = Math.sign(y);
         // Waist bell curve fills out the pinched superhero waist into a
@@ -521,7 +570,7 @@ export function createSkinned(opts) {
         const ht = Math.max(0, Math.min(1, (z - 0.88) / 0.30));
         const hip = Math.sin(ht * Math.PI) ** 1.3;
         const upper = ss(1.30, 1.50, z);
-        const yScale = wide * (1 + belly * (0.48 * waist + 0.18 * hip)) + (pad - 0.6) * 0.2 * upper;
+        const yScale = wide * (1 + belly * (0.46 * waist + 0.07 * hip)) + (pad - 0.6) * 0.2 * upper;
         const outTrunk = sy * Math.min(ay, 0.145) * (yScale - 1);
         let nx = 0;
         let ny = 0;
@@ -539,16 +588,15 @@ export function createSkinned(opts) {
             // football trousers rather than oversized superhero glutes.
             const aboveGlute = ss(1.06, 1.24, z);
             const rearScale = 0.2 + 0.24 * aboveGlute;
-            const bellyX = belly * (x > xc ? 0.58 : rearScale) * waist + belly * (x > xc ? 0.24 : 0.08) * hip;
+            const bellyX = belly * (x > xc ? 0.58 : rearScale) * waist + belly * (x > xc ? 0.18 : 0.05) * hip;
             const padX = upper * (pad < 0.6 ? -(0.6 - pad) * 0.38 : (pad - 0.6) * 0.06);
             let tx = xc + (x - xc) * deep * (1 + bellyX) * (1 + padX);
             let ty = y + outTrunk;
             let tz = z;
-            // Smooth the central gluteal crease slightly like football pants
-            // with tailbone/hip pads.
+            // Smooth the central gluteal crease subtly like football pants.
             if (x < -0.09 && z > 0.88 && z < 1.14 && ay < 0.06) {
               const cleft = (1 - ay / 0.06) * Math.sin(Math.max(0, Math.min(1, (z - 0.88) / 0.26)) * Math.PI);
-              tx -= 0.016 * (0.4 + 0.6 * belly) * cleft;
+              tx -= 0.004 * (0.4 + 0.6 * belly) * cleft;
             }
             // Sculpt the upper chest / back pad yoke so it reads as a flat
             // pad plane rather than a puffed balloon.
@@ -600,21 +648,20 @@ export function createSkinned(opts) {
             ny += w * (y + sy * outSh);
             nz += w * (a.z + (z - a.z) * armThick);
           } else if (part === THIGH) {
-            // Thick quads and outer thighs on linemen, jumbo FB, and RBs,
-            // with gentler rear-glute expansion so pants stay proportionate.
+            // Athletic quads on linemen, jumbo FB, and RBs without pear-shaped
+            // hip flare or oversized glute bulge.
             const upT = ss(0.58, 0.98, z);
-            const hipOut = sy * 0.026 * belly * upT;
+            const hipOut = sy * 0.010 * belly * upT;
             const rearGlute = x < a.x ? ss(0.84, 1.02, z) : 0;
-            const sX = 1 + (thigh - 1) * (0.85 - 0.32 * rearGlute) + belly * 0.06 * upT * (1 - rearGlute);
-            const sY = thighScale * (1 + belly * 0.09 * upT);
+            const sX = 1 + (thigh - 1) * (0.68 - 0.32 * rearGlute) + belly * 0.04 * upT * (1 - rearGlute);
+            const sY = thighScale * (1 + belly * 0.04 * upT);
             nx += w * (a.x + (x - a.x) * sX);
             ny += w * (a.y + (y - a.y) * sY + hipOut);
             nz += w * z;
           } else if (part === CALF) {
-            // Calf scales with limb+thigh near the knee and tapers cleanly
-            // down into the ankle/cleat.
-            const cFrac = ss(0.14, 0.56, z);
-            const sC = 1 + (calfBase - 1) * 0.65 * cFrac;
+            // Keep lower leg and taped ankle proportional to heavy thighs.
+            const cFrac = 0.42 + 0.58 * ss(0.12, 0.52, z);
+            const sC = 1 + (calfBase - 1) * 0.68 * cFrac;
             nx += w * (a.x + (x - a.x) * sC);
             ny += w * (a.y + (y - a.y) * sC);
             nz += w * z;
@@ -635,8 +682,8 @@ export function createSkinned(opts) {
       }
       return out;
     };
-    const bodyArr = bend(model.pos, model.sj, model.sw, H.verts);
-    const farArr = bend(model.far.pos, model.far.sj, model.far.sw, model.far.verts);
+    const bodyArr = bend(model.pos, model.sj, model.sw, H.verts, 0, model.zone, nearCollar);
+    const farArr = bend(model.far.pos, model.far.sj, model.far.sw, model.far.verts, 0, model.far.zone, farCollar);
     const bodyNorAttr = recomputeNormals(bodyArr, model.index, nearWeld, model.nor, model.sj, model.zone, H.verts);
     const fallbackPlate = bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2, PU * PV);
     const plate = projectPlates(bodyArr, bodyNorAttr.array, hScale, fallbackPlate);
@@ -902,12 +949,13 @@ export function createSkinned(opts) {
         wear(pl.near, it, model, nearMeta, sh.body, sh.bodyNor);
       }
       // One body in the picture; the far copy alone in the shadow pass.
-      const near = !!it.near;
+      const hideBody = !!(it.headless && (it.hideBody || it.pose.kind === "down"));
+      const near = !!it.near && !hideBody;
       if (pl.near) pl.near.mesh.visible = near;
       pl.far.mesh.visible = true;
-      pl.far.mesh.layers.mask = near ? 1 << SHADOW_LAYER : 1 | (1 << SHADOW_LAYER);
-      drawn[near ? "near" : "far"]++;
-      pl.number.visible = true;
+      pl.far.mesh.layers.mask = hideBody || near ? 1 << SHADOW_LAYER : 1 | (1 << SHADOW_LAYER);
+      if (!hideBody) drawn[near ? "near" : "far"]++;
+      pl.number.visible = !hideBody;
       pl.holder.scale.setScalar(k);
 
       // What each aimed bone points along, and the line that fixes its roll.
@@ -1029,6 +1077,7 @@ export function createSkinned(opts) {
       const rt = [headR.x, headR.y, headR.z];
       const u2 = [up.x, up.y, up.z];
       const f3 = [fw.x, fw.y, fw.z];
+      pl.bones[iNeck].scale.setScalar(it.headless ? 0.05 : 1);
       pl.bones[iHead].scale.setScalar(it.headless ? NO_HEAD : 1);
       if (it.headless && headShadow) {
         basis(headShadow.matrix, rt, u2, f3, hr, hr, hr, hc.x, hc.y, hc.z);
@@ -1045,24 +1094,26 @@ export function createSkinned(opts) {
 
       const gear = it.gear || (it.gear = gearOf(p, it.uni, { cold: it.cold }));
       const wPt = (i) => [pw[i].x * k, pw[i].y * k, pw[i].z * k];
-      gearLayer.add({
-        p,
-        b,
-        uni: it.uni,
-        gear,
-        k,
-        head: { rt, u2, fw: f3, hc: [hc.x, hc.y, hc.z], hr },
-        pelvis: wPt(iPelvis),
-        spine: J.spine,
-        hipRight: J.hipRight,
-        knees: [
-          { hip: wPt(limb[0].iThigh), knee: wPt(limb[0].iCalf), ankle: wPt(limb[0].iFoot) },
-          { hip: wPt(limb[1].iThigh), knee: wPt(limb[1].iCalf), ankle: wPt(limb[1].iFoot) },
-        ],
-        leftArm: { elbow: wPt(iElbowL), wrist: wPt(limb[0].iHand) },
-        headless: !!it.headless,
-        bare: false,
-      });
+      if (!hideBody) {
+        gearLayer.add({
+          p,
+          b,
+          uni: it.uni,
+          gear,
+          k,
+          head: { rt, u2, fw: f3, hc: [hc.x, hc.y, hc.z], hr },
+          pelvis: wPt(iPelvis),
+          spine: J.spine,
+          hipRight: J.hipRight,
+          knees: [
+            { hip: wPt(limb[0].iThigh), knee: wPt(limb[0].iCalf), ankle: wPt(limb[0].iFoot) },
+            { hip: wPt(limb[1].iThigh), knee: wPt(limb[1].iCalf), ankle: wPt(limb[1].iFoot) },
+          ],
+          leftArm: { elbow: wPt(iElbowL), wrist: wPt(limb[0].iHand) },
+          headless: !!it.headless,
+          bare: false,
+        });
+      }
 
       const palm = (s) => {
         const w = pw[limb[s].iHand];

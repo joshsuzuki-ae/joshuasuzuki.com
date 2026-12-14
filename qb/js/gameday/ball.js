@@ -33,9 +33,14 @@ export function snapDuration(state) {
 // the team huddles or walks up, then under the center's hands once he is set.
 export function centerSpot(state, center, huddle = false) {
   if (!huddle && center && center.hands && center.hands[0] && center.hands[1]) {
-    const x = (center.hands[0][0] + center.hands[1][0]) * 0.5;
-    const y = (center.hands[0][1] + center.hands[1][1]) * 0.5;
-    if (Math.hypot(x - state.ballX, y - state.los) < 0.7) return { x, y, z: BALL_SET_Z, spotted: false };
+    const mx = (center.hands[0][0] + center.hands[1][0]) * 0.5;
+    const my = (center.hands[0][1] + center.hands[1][1]) * 0.5;
+    if (Math.hypot(mx - state.ballX, my - state.los) < 0.7) {
+      // Keep the spotted ball centered over the hash rather than drifting left
+      // toward the center's off-hand resting on his thigh.
+      const x = clamp(mx, state.ballX - 0.05, state.ballX + 0.05);
+      return { x, y: my, z: BALL_SET_Z, spotted: false };
+    }
   }
   return { x: state.ballX, y: state.los, z: BALL_GROUND_Z, spotted: true };
 }
@@ -59,10 +64,17 @@ export function snapBall(state, from, to, lead = 0, { huddle = false, qbHeld = t
       const sz = from ? from.z : BALL_SET_Z;
       const k = el / T;
       const arc = under ? 0.08 : 0.24;
-      const x = sx + (to[0] - sx) * k;
+      // Shotgun/pistol snaps fly straight down the center line to the QB's
+      // midline instead of curving sideways into the guard while the QB's
+      // dropback pose swings his hands off center, easing into his catch hands
+      // over the final fifth of the flight.
+      const midX = !under && state.qb && Number.isFinite(state.qb.x) ? state.qb.x : to[0];
+      const endBlend = under ? 1 : smooth(clamp((k - 0.78) / 0.22, 0, 1));
+      const tx = midX + (to[0] - midX) * endBlend;
+      const x = sx + (tx - sx) * k;
       const y = sy + (to[1] - sy) * k;
       const z = sz + (to[2] - sz) * k + arc * 4 * k * (1 - k);
-      const vx = (to[0] - sx) / T;
+      const vx = (tx - sx) / T;
       const vy = (to[1] - sy) / T;
       const vz = (to[2] - sz + arc * 4 * (1 - 2 * k)) / T;
       return { kind: "snap", x, y, z, vx, vy, vz, k, el, T, under };
@@ -219,7 +231,8 @@ export function createBall(material) {
         [x, y, z] = held;
         if (inEyes) z -= 0.025;
       }
-      const hide = x === undefined || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
+      const deadInEyes = inEyes && state.phase === "dead" && state.result && (state.result.kind === "sack" || state.result.kind === "scramble");
+      const hide = x === undefined || deadInEyes || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
       group.visible = !hide;
       if (hide) return null;
       // (In a hand it is drawn smaller than in the air, and grows as it

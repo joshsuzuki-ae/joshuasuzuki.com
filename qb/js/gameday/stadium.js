@@ -1168,13 +1168,16 @@ export function createStadium({ scene, renderer, small }) {
 
   const pylonGeo = new THREE.BoxGeometry(0.14, 0.14, 0.5);
   const pylonMat = new THREE.MeshStandardMaterial({ color: 0xff6a13, roughness: 0.6 });
+  const pylons = new THREE.InstancedMesh(pylonGeo, pylonMat, 8);
+  pylons.castShadow = true;
+  pylons.frustumCulled = false;
+  let pyi = 0;
   for (const y of [0, 100, -10, 110])
     for (const x of [0, FIELD_WIDTH]) {
-      const m = new THREE.Mesh(pylonGeo, pylonMat);
-      m.position.set(x + (x ? 0.07 : -0.07), y, 0.25);
-      m.castShadow = true;
-      scene.add(m);
+      pylons.setMatrixAt(pyi++, pm.makeTranslation(x + (x ? 0.07 : -0.07), y, 0.25));
     }
+  pylons.instanceMatrix.needsUpdate = true;
+  scene.add(pylons);
 
   const part = (o) => new THREE.MeshStandardMaterial(o);
   const PEOPLE = 60;
@@ -1192,23 +1195,27 @@ export function createStadium({ scene, renderer, small }) {
     under.frustumCulled = false;
     under.renderOrder = 1;
     props.add(under);
-    const put = (mat, sx, sy, sz, x, y, z, shadow = true) => {
-      const m = new THREE.Mesh(box, mat);
-      m.scale.set(sx, sy, sz);
-      m.position.set(x, y, z);
-      m.castShadow = shadow;
-      m.receiveShadow = true;
-      props.add(m);
-      return m;
-    };
     const seat = part({ color: 0xb9bec6, roughness: 0.45, metalness: 0.5 });
     const frame = part({ color: 0x3a3e45, roughness: 0.6, metalness: 0.4 });
+    const seatMesh = new THREE.InstancedMesh(box, seat, BENCHES.length * 2);
+    seatMesh.castShadow = true;
+    seatMesh.receiveShadow = true;
+    seatMesh.frustumCulled = false;
+    const frameMesh = new THREE.InstancedMesh(box, frame, BENCHES.length * 6);
+    frameMesh.receiveShadow = true;
+    frameMesh.frustumCulled = false;
+    let si = 0;
+    let fi = 0;
+    const bm = new THREE.Matrix4();
     for (const side of [-1, 1])
       for (const b of BENCHES) {
         const x = (side < 0 ? 0 : FIELD_WIDTH) + side * b.off;
-        put(seat, 0.42, b.long, 0.05, x, b.y, 0.5);
-        for (const along of [-0.4, 0, 0.4]) put(frame, 0.36, 0.07, 0.48, x, b.y + along * b.long, 0.24, false);
+        seatMesh.setMatrixAt(si++, bm.makeScale(0.42, b.long, 0.05).setPosition(x, b.y, 0.5));
+        for (const along of [-0.4, 0, 0.4]) frameMesh.setMatrixAt(fi++, bm.makeScale(0.36, 0.07, 0.48).setPosition(x, b.y + along * b.long, 0.24));
       }
+    seatMesh.instanceMatrix.needsUpdate = true;
+    frameMesh.instanceMatrix.needsUpdate = true;
+    props.add(seatMesh, frameMesh);
     scene.add(props);
   }
   // The sticks, the chain between them, and the down marker: built in their

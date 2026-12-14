@@ -74,8 +74,52 @@ export const RUNGS = [
 // A player this many pixels tall on the screen gets his whole body; he goes
 // back to the far copy once he is a little smaller than that, so a player
 // near the line between the two doesn't flick from one to the other.
-const NEAR_PX = 300;
+const NEAR_PX = 390;
 const FAR_AGAIN = 0.85;
+const MAX_NEAR = 8;
+
+// Keep pre-snap defenders from intersecting when alignment or disguise packs
+// two men onto the same spot at the line.
+export function separatePresnapDefense(list, figScale, los) {
+  const minD = 0.82 * figScale;
+  const defs = [];
+  for (const it of list) if (it.p && it.p.side === "D" && !it.fixed) defs.push(it);
+  for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
+    for (let i = 0; i < defs.length; i++) {
+      for (let j = i + 1; j < defs.length; j++) {
+        const a = defs[i];
+        const b = defs[j];
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let d = Math.hypot(dx, dy);
+        if (d >= minD) continue;
+        moved = true;
+        if (d < 1e-4) {
+          dx = (i % 2 === 0 ? 1 : -1) * 0.01;
+          dy = 0;
+          d = 0.01;
+        }
+        const push = (minD - d) * 0.52;
+        const ux = dx / d;
+        const uy = dy / d;
+        a.x -= ux * push;
+        b.x += ux * push;
+        a.y = Math.max(los + 0.35, a.y - uy * push * 0.45);
+        b.y = Math.max(los + 0.35, b.y + uy * push * 0.45);
+      }
+    }
+    if (!moved) break;
+  }
+}
+
+export function numberOutlineFor(uni) {
+  if (!uni || !uni.outline) return null;
+  const o = String(uni.outline).toLowerCase();
+  const j = String(uni.jersey || "").toLowerCase();
+  const n = String(uni.number || "").toLowerCase();
+  return o !== j && o !== n ? uni.outline : null;
+}
 
 // Outside the quarterback's eyes everything loses its color and light. The
 // same term goes into every material that fogs (turf, players, ball), along
@@ -274,6 +318,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   plateTex.anisotropy = 4;
   const plateMat = std({ map: plateTex, transparent: true, alphaTest: 0.35, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
   const plateFill = { O: "#ffffff", D: "#ffffff" };
+  const plateOutline = { O: null, D: null };
   const plates = {
     material: plateMat,
     // Changes when every number has to be asked for again.
@@ -292,7 +337,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         const x = (at % PLATE.across) * PLATE.cell;
         const y = Math.floor(at / PLATE.across) * PLATE.cell;
         g.clearRect(x, y, PLATE.cell, PLATE.cell);
-        paintNumber(g, num, x, y, PLATE.cell, plateFill[side] || plateFill.O, null);
+        paintNumber(g, num, x, y, PLATE.cell, plateFill[side] || plateFill.O, plateOutline[side] || null);
         plateTex.needsUpdate = true;
       }
       return [(at % PLATE.across) / PLATE.across, 1 - (Math.floor(at / PLATE.across) + 1) / PLATE.down, 1 / PLATE.across, 1 / PLATE.down];
@@ -482,21 +527,25 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       paintField(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow });
       fieldTex.needsUpdate = true;
     }
-    const nk = `${theme.offense.number}|${theme.offense.outline}|${theme.defense.number}|${theme.defense.outline}`;
+    const nk = `${theme.offense.jersey}|${theme.offense.number}|${theme.offense.outline}|${theme.defense.jersey}|${theme.defense.number}|${theme.defense.outline}`;
     if (nk !== numKey) {
       numKey = nk;
+      const offOut = numberOutlineFor(theme.offense);
+      const defOut = numberOutlineFor(theme.defense);
       const sheet = document.createElement("canvas");
       sheet.width = 640;
       sheet.height = 640;
       const g = numCanvas.getContext("2d");
       g.clearRect(0, 0, 1280, 640);
-      paintNumberSheet(sheet, theme.offense.number, null);
+      paintNumberSheet(sheet, theme.offense.number, offOut);
       g.drawImage(sheet, 0, 0);
-      paintNumberSheet(sheet, theme.defense.number, null);
+      paintNumberSheet(sheet, theme.defense.number, defOut);
       g.drawImage(sheet, 640, 0);
       numTex.needsUpdate = true;
       plateFill.O = theme.offense.number;
       plateFill.D = theme.defense.number;
+      plateOutline.O = offOut;
+      plateOutline.D = defOut;
       plates.taken.clear();
       plates.version++;
     }
@@ -633,8 +682,12 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         it.y += e.dy;
       }
       // (The player the camera sits in is where the simulation has him:
-      // the picture never moves him out of another man's way.)
-      if (p.id === frame.eyes) it.headless = it.fixed = true;
+      // the picture never moves him out of another man's way. When he is down
+      // or after the whistle in helmet view, keep his own torso off the lens.)
+      if (p.id === frame.eyes) {
+        it.headless = it.fixed = true;
+        it.hideBody = it.pose.kind === "down" || (play.phase === "dead" && !ctx.replay);
+      }
       return it;
     };
     for (const p of s.offense) if (!hide || !hide.has(p.id)) list.push(item(p, theme.offense));
@@ -657,6 +710,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // (After the whistle the men keep off each other themselves, each from
     // where he was drawn eased to: createAfter.)
     if (!loose) apart.update(list, figScale, dt, ctx.snap || first || wasLoose, !presnap);
+    if (presnap && !view.huddle) separatePresnapDefense(list, figScale, s.los);
     wasLoose = loose;
     lying.length = 0;
     if (captured)
@@ -683,12 +737,28 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       info = bodies.update(list, figScale);
     } else {
       bodies.update([], figScale);
-      // How tall a player stands on the screen, in the pixels drawn.
+      // How tall a player stands on the screen, in the pixels drawn. Only
+      // players inside the camera's forward cone upgrade to the 14.5k-tri
+      // near body, capped to the closest visible men so top-rung triangle
+      // counts stay well below half a million.
       const perYard = (H * dpr * rung.scale) / (2 * Math.tan((camera.fov * Math.PI) / 360));
+      const camFwd = new THREE.Vector3();
+      camera.getWorldDirection(camFwd);
+      const nearCandidates = [];
       for (const it of list) {
-        const tall = (2 * figScale * perYard) / Math.max(0.5, Math.hypot(it.x - camera.position.x, it.y - camera.position.y, 1 - camera.position.z));
-        it.near = drawnAs === "skinned" && tall > (wasNear.has(it.p.id) ? NEAR_PX * FAR_AGAIN : NEAR_PX);
+        it.near = false;
+        if (drawnAs !== "skinned" || it.hideBody) continue;
+        const dx = it.x - camera.position.x;
+        const dy = it.y - camera.position.y;
+        const dz = 1 - camera.position.z;
+        const dist = Math.max(0.5, Math.hypot(dx, dy, dz));
+        const inView = it.p.id === frame.eyes || (dx * camFwd.x + dy * camFwd.y + dz * camFwd.z) / dist > 0.22;
+        if (!inView) continue;
+        const tall = (2 * figScale * perYard) / dist;
+        if (tall > (wasNear.has(it.p.id) ? NEAR_PX * FAR_AGAIN : NEAR_PX)) nearCandidates.push([tall, it]);
       }
+      nearCandidates.sort((a, b) => b[0] - a[0]);
+      for (let i = 0; i < Math.min(MAX_NEAR, nearCandidates.length); i++) nearCandidates[i][1].near = true;
       wasNear.clear();
       for (const it of list) if (it.near) wasNear.add(it.p.id);
       info = skinned.update(list, figScale);

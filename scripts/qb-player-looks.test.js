@@ -633,3 +633,59 @@ test("gear meshes and skinned gear layer: outward winding, headless safety, and 
   sk.update([], 1);
   for (const m of gearGroup.children) assert.equal(m.count, 0);
 });
+
+test("headless QB hides own body when down/dead, number plates bind only to trunk bones, and tan uniforms avoid bare-foot cleat color", async () => {
+  const { looks, skinned, three: THREE, engine, knobs } = await load();
+  const { TEAMS, uniform } = await js("render/teams.js");
+  const model = skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const sk = skinned.createSkinned({
+    model,
+    capacity: 22,
+    shadows: true,
+    materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat(), cloth: mat(), brace: mat(), hair: mat(), gear: mat(), visor: mat() },
+    numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] },
+  });
+  const state = engine.createSnap({
+    seed: 7,
+    knobs: knobs.KNOBS,
+    los: 35,
+    ballX: 160 / 6,
+    dir: 1,
+    down: 1,
+    togo: 10,
+    formation: "gunSplit21",
+    concept: "stick",
+    kill: "verts",
+    coverage: "cover3",
+  });
+  const sf = uniform(TEAMS.SF, true);
+  // SF khaki gold (#B3995D) is never assigned as a cleat color.
+  for (let i = 0; i < 60; i++) {
+    const d = looks.dressOf({ id: `sf_ol_${i}`, pos: "OL", label: "LG" }, sf);
+    assert.notEqual(d.cleat.toUpperCase(), "#B3995D", "SF cleats should not use skin-like khaki gold");
+  }
+  const downPose = { pelvisF: 0, pelvisZ: 0.25, pitch: -1.35, roll: 0.2, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.15, 0.08], [0, 0.15, 0.08]], hands: [[0.2, -0.3, 0.2], [0.2, 0.3, 0.2]], fall: 1, kind: "down" };
+  sk.update([{ p: state.qb, pose: downPose, uni: sf, near: true, headless: true }], 1);
+  // When down in helmet view, near mesh & number plate hide and far mesh stays shadow-layer-only.
+  const meshes = sk.group.children.filter((c) => c.isSkinnedMesh);
+  const nearMesh = meshes.find((m) => m.geometry.index && m.geometry.index.count === model.tris * 3);
+  const farMesh = meshes.find((m) => m.geometry.index && m.geometry.index.count === model.far.tris * 3);
+  const plateMesh = meshes.find((m) => m.geometry.attributes.uv);
+  assert.equal(nearMesh.visible, false, "down headless QB near body must be hidden from camera");
+  assert.equal(plateMesh.visible, false, "down headless QB number plate must be hidden");
+  assert.equal(farMesh.layers.mask & 1, 0, "down headless QB far body must stay off camera layer 0");
+  assert.ok((farMesh.layers.mask & (1 << 1)) !== 0, "down headless QB far body keeps shadow layer");
+
+  // Nose tackle number plates bind purely to trunk bones (pelvis/spine), never clavicle/upperarm.
+  const standPose = { pelvisF: 0, pelvisZ: 1.0, pitch: 0.06, roll: 0, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.13, 0.085], [0, 0.13, 0.085]], hands: [[0.06, -0.3, 0.98], [0.06, 0.3, 0.98]], fall: 0, kind: "stand" };
+  sk.update([{ p: state.byId.d_RDT, pose: standPose, uni: sf, near: true }], 1);
+  const ntPlate = sk.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.uv);
+  const sj = ntPlate.geometry.attributes.skinIndex.array;
+  const sw = ntPlate.geometry.attributes.skinWeight.array;
+  for (let i = 0; i < sj.length; i++) {
+    if (sw[i] === 0) continue;
+    const bn = model.head.bones[sj[i]].name;
+    assert.match(bn, /^(pelvis|spine_0[123])$/, `number plate vertex bound to non-trunk bone ${bn}`);
+  }
+});

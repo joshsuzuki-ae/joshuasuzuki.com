@@ -222,15 +222,18 @@ function arcTube(points, r, along = points.length) {
 // side, with a bar down each end.
 export function helmetMask() {
   const bars = [];
-  const R = 1.1;
-  const at = (a, y, push) => [Math.sin(a) * R * 0.92, y, Math.cos(a) * R * 1.02 + push * Math.max(0, Math.cos(a))];
+  const R = 1.09;
+  const at = (a, y, push) => {
+    const tuck = Math.max(0, Math.abs(a) - 0.84) * 0.19;
+    return [Math.sin(a) * R * (0.91 - tuck), y, Math.cos(a) * R * 1.02 + push * Math.max(0, Math.cos(a))];
+  };
   const rows = [[-0.02, 1.32, 0], [-0.34, 1.26, 0.06], [-0.64, 1.02, 0.1]];
   for (const [y, half, push] of rows) {
     const pts = [];
     for (let i = 0; i <= 10; i++) pts.push(at(-half + (2 * half * i) / 10, y, push));
     bars.push(arcTube(pts, 0.055, 10));
   }
-  for (const x of [-0.3, 0.3]) bars.push(arcTube([[x, -0.02, 1.07], [x * 1.02, -0.34, 1.13], [x, -0.64, 1.13]], 0.05, 2));
+  for (const x of [-0.3, 0.3]) bars.push(arcTube([[x, -0.02, 1.06], [x * 1.02, -0.34, 1.12], [x, -0.64, 1.12]], 0.05, 2));
   for (const side of [-1, 1]) bars.push(arcTube(rows.map(([y, half, push]) => at(side * half, y, push)), 0.05, 2));
   return mirrored(mergeGeoms(bars));
 }
@@ -654,6 +657,8 @@ export function createBodies(opts) {
       // Joints handed in (captured motion) are drawn as they are.
       const J = it.J || solve(spec, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
+      const hideBody = !!(it.headless && (it.hideBody || (spec && spec.kind === "down")));
+      const bk = hideBody ? 0 : k;
       o = n * VERTS * 3;
       const thigh = b.thigh ?? b.limb;
       const belly = b.belly ?? 0;
@@ -669,11 +674,11 @@ export function createBodies(opts) {
       };
       for (let s = 0; s < 2; s++) {
         const L = J.legs[s];
-        o = limb(o, L.hip, L.knee, L.ankle, LEG, SEG_LEG, J.hipRight, calfScale, k, thigh);
+        o = limb(o, L.hip, L.knee, L.ankle, LEG, SEG_LEG, J.hipRight, calfScale, bk, thigh);
       }
       for (let s = 0; s < 2; s++) {
         const A = J.arms[s];
-        o = limb(o, A.sh, A.elbow, A.hand, ARM, SEG_ARM, J.spine, b.limb, k);
+        o = limb(o, A.sh, A.elbow, A.hand, ARM, SEG_ARM, J.spine, b.limb, bk);
       }
       // Torso: rings up the spine, turning from the hips to the shoulders.
       const T = J.spine;
@@ -686,7 +691,7 @@ export function createBodies(opts) {
         X = norm([X[0] - T[0] * d, X[1] - T[1] * d, X[2] - T[2] * d]);
         const Zv = cross(T, X);
         const [tw, td] = torsoScale(t);
-        o = ring(o, J.pelvis[0] + T[0] * t * k, J.pelvis[1] + T[1] * t * k, J.pelvis[2] + T[2] * t * k, X, Zv, r[1] * tw * k, r[2] * td * k, r[3] * k, SEG_TORSO);
+        o = ring(o, J.pelvis[0] + T[0] * t * bk, J.pelvis[1] + T[1] * t * bk, J.pelvis[2] + T[2] * t * bk, X, Zv, r[1] * tw * bk, r[2] * td * bk, r[3] * bk, SEG_TORSO);
       }
       if (numbers) {
         const X = norm([J.right[0], J.right[1], J.right[2]]);
@@ -710,11 +715,11 @@ export function createBodies(opts) {
               const py = (uu / (NUM_U - 1) - 0.5) * 2 * halfY * -sign;
               const ca = Math.max(-0.92, Math.min(0.92, py / (rx || 1)));
               const sa = sign * Math.sqrt(Math.max(0.05, 1 - ca * ca));
-              const pa = ca * rx * k * 1.015;
-              const pb = (sa * rz + oz) * k * 1.015 + sign * 0.006 * k;
-              numPos[q] = J.pelvis[0] + T[0] * t * k + X[0] * pa + Zv[0] * pb;
-              numPos[q + 1] = J.pelvis[1] + T[1] * t * k + X[1] * pa + Zv[1] * pb;
-              numPos[q + 2] = J.pelvis[2] + T[2] * t * k + X[2] * pa + Zv[2] * pb;
+              const pa = ca * rx * bk * 1.015;
+              const pb = (sa * rz + oz) * bk * 1.015 + sign * 0.006 * bk;
+              numPos[q] = J.pelvis[0] + T[0] * t * bk + X[0] * pa + Zv[0] * pb;
+              numPos[q + 1] = J.pelvis[1] + T[1] * t * bk + X[1] * pa + Zv[1] * pb;
+              numPos[q + 2] = J.pelvis[2] + T[2] * t * bk + X[2] * pa + Zv[2] * pb;
               const nx = X[0] * ca * rz + Zv[0] * sa * rx;
               const ny = X[1] * ca * rz + Zv[1] * sa * rx;
               const nz = X[2] * ca * rz + Zv[2] * sa * rx;
@@ -764,7 +769,7 @@ export function createBodies(opts) {
         stripe.setColorAt(n, tmpC.set(it.uni.stripe));
         chinstrap.setMatrixAt(n, M);
         chinstrap.setColorAt(n, tmpC.set("#f2f2ed"));
-        if (gearLayer) {
+        if (gearLayer && !hideBody) {
           const gear = it.gear || (it.gear = gearOf(p, it.uni, { cold: it.cold }));
           gearLayer.add({
             p,
