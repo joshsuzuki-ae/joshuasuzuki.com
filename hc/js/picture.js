@@ -715,6 +715,17 @@ export function deadPoints(state) {
   if (state.ball && Number.isFinite(state.ball.x) && Number.isFinite(state.ball.y)) {
     pts.push([state.ball.x, state.ball.y]);
   }
+  const fallers = state.result ? whoFalls(state) : null;
+  if (fallers && fallers.size) {
+    for (const id of fallers) {
+      const p =
+        (state.byId && state.byId[id]) ||
+        state.offense.find((q) => q.id === id) ||
+        state.defense.find((q) => q.id === id);
+      if (!p) continue;
+      pts.push([p.x, p.y - 2.6], [p.x - 1.2, p.y - 1.4], [p.x + 1.2, p.y - 1.4]);
+    }
+  }
   if (!pts.length) return [[state.ballX, state.los]];
   let x0 = Infinity;
   let x1 = -Infinity;

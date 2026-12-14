@@ -57,6 +57,7 @@ import {
 import { createPlay, buildSnap, createGrader, isSuccess, gainOf, separateRunFilm } from "./snap.js";
 import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, situationAnswerLabel, situationAnswerNote, selfScout } from "./defense-ai.js";
 import { createRunFilm } from "../../qb/js/sim/run-film.js";
+import { whoFalls } from "../../qb/js/gameday/motion.js";
 import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from "./roster.js";
 import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, MAX_FG_DIST, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
 import { SECTIONS, sectionFor, quickCalls } from "./sheet.js";
@@ -1649,6 +1650,8 @@ function send() {
   app.grader = createGrader(spec, 12);
   app.evIdx = 0;
   app.film = null;
+  app.tackleT = 0;
+  app.whistled = false;
   app.lineupUsed = lu;
   app.phase = "radio";
   syncChalkboardBtn();
@@ -1727,6 +1730,16 @@ function fieldSounds() {
 // The whistle. A handoff's run is then played out by the engine's run film, stepped at the sim's DT on
 // the same accumulator as the play (so it runs at one speed on any display), and the result card waits
 // for the film to end or be skipped.
+// Let a live 3D sack or tackle finish going to the turf before `.hc-result` rises over the bottom band.
+const TACKLE_SETTLE = 0.95;
+
+function emitWhistle(r) {
+  if (app.whistled) return;
+  app.whistled = true;
+  events.emit(r.kind === "sack" ? EV.SACK : EV.WHISTLE, { phase: "dead" });
+  events.emit(EV.PHASE, { from: "live", to: "dead", phase: "dead" });
+}
+
 function whistle() {
   app.hutSaid = true;
   radioCaption.hide();
@@ -1737,8 +1750,15 @@ function whistle() {
     s.result = r;
     app.film = createRunFilm(s, play.run);
   }
-  if (app.film) app.phase = "film";
-  else showResult();
+  if (app.film) {
+    app.phase = "film";
+  } else if (whoFalls(s).size > 0) {
+    emitWhistle(r);
+    app.tackleT = 0;
+    app.phase = "tackle";
+  } else {
+    showResult();
+  }
 }
 
 function formatResultFb(play, entry, grade) {
@@ -1861,8 +1881,7 @@ function showResult() {
   app.phase = "result";
   app.enterGuardUntil = performance.now() + 350;
   els.skip.hidden = true;
-  events.emit(r.kind === "sack" ? EV.SACK : EV.WHISTLE, { phase: "dead" });
-  events.emit(EV.PHASE, { from: "live", to: "dead", phase: "dead" });
+  emitWhistle(r);
   // The crowd answers the play (sound-wiring.js); giving the ball away is booed like an interception.
   events.emit(EV.RESULT, { kind: entry.turnover && !entry.td ? "int" : r.kind, yards: entry.gained, td: !!entry.td, firstDown: !!entry.firstDown, turnover: !!entry.turnover, phase: "dead" });
   if (entry.td || entry.gained >= 20) pic.cheer.level = 1;
@@ -2338,10 +2357,13 @@ function skipAhead() {
     for (let i = 0; i < 4000 && !app.play.tick(); i++);
     fieldSounds();
     whistle();
-    if (app.film) skipAhead();
+    if (app.film || app.phase === "tackle") skipAhead();
     else pic.snap();
   } else if (app.phase === "film") {
     for (let i = 0; i < 2000 && !app.film.step(DT); i++);
+    showResult();
+    pic.snap();
+  } else if (app.phase === "tackle") {
     showResult();
     pic.snap();
   }
@@ -2396,7 +2418,7 @@ function onKey(ev) {
     }
     return app.subs ? commonHandlers.subs() : app.chalkboard ? exitChalkboard() : showMenu();
   }
-  if (app.phase === "radio" || app.phase === "play" || app.phase === "film") {
+  if (app.phase === "radio" || app.phase === "play" || app.phase === "film" || app.phase === "tackle") {
     if (key === "Enter" || key === " ") {
       ev.preventDefault();
       if (ev.repeat) return;
@@ -2595,6 +2617,10 @@ function frame(now) {
       audio.sfx("hit");
       showResult();
     }
+  } else if (app.phase === "tackle") {
+    app.grader.step();
+    app.tackleT = (app.tackleT || 0) + dtReal;
+    if (app.tackleT >= TACKLE_SETTLE) showResult();
   } else if (app.phase === "result" && app.pendingGrade) {
     if (app.grader.step()) finalizePendingGrade();
   }
