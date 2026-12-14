@@ -223,6 +223,34 @@ export function createSkinned(opts) {
         pi.push(a, a + 1, a + PU, a + 1, a + PU + 1, a + PU);
       }
   plates.setIndex(pi);
+  // Precompute jersey triangles and bind-space plate extents so each build's
+  // chest and back numbers keep an unwarped rectangular shape and constant
+  // physical size while hugging the reshaped torso.
+  const jerseyTris = [];
+  for (let t = 0; t < model.index.length; t += 3) {
+    const a = model.index[t];
+    const b = model.index[t + 1];
+    const c = model.index[t + 2];
+    if (model.zone[a] === 2 && model.zone[b] === 2 && model.zone[c] === 2) {
+      const dir = Math.sign(model.nor[a * 3] + model.nor[b * 3] + model.nor[c * 3]) || 1;
+      jerseyTris.push([a, b, c, dir]);
+    }
+  }
+  let pMinY = Infinity;
+  let pMaxY = -Infinity;
+  let pMinZ = Infinity;
+  let pMaxZ = -Infinity;
+  for (let i = 0; i < PU * PV * 2; i++) {
+    const py = model.plate.pos[i * 3 + 1];
+    const pz = model.plate.pos[i * 3 + 2];
+    if (py < pMinY) pMinY = py;
+    if (py > pMaxY) pMaxY = py;
+    if (pz < pMinZ) pMinZ = pz;
+    if (pz > pMaxZ) pMaxZ = pz;
+  }
+  const plateWide = pMaxY - pMinY;
+  const plateTall = pMaxZ - pMinZ;
+  const plateZMid = (pMinZ + pMaxZ) * 0.5;
 
   // Body types. There is one character, so each position's build reshapes
   // the trunk (barrel middles and wider hips on linemen and the jumbo
@@ -306,12 +334,125 @@ export function createSkinned(opts) {
     }
     return new THREE.BufferAttribute(out, 3, true);
   };
+  const projectPlates = (bodyArr, bodyNor, hScale, fallbackPos) => {
+    const count = PU * PV * 2;
+    const pos = new Float32Array(count * 3);
+    const nor = new Int8Array(count * 3);
+    const sj = new Uint16Array(count * 4);
+    const sw = new Uint8Array(count * 4);
+    const h = hScale || 1;
+    const halfW = (plateWide * 0.5) / h;
+    const halfH = (plateTall * 0.5) / h;
+    // Filter jersey triangles to the torso region overlapping the number plate.
+    const front = [];
+    const back = [];
+    for (let t = 0; t < jerseyTris.length; t++) {
+      const [a, b, c, dir] = jerseyTris[t];
+      const ay = bodyArr[a * 3 + 1], by = bodyArr[b * 3 + 1], cy = bodyArr[c * 3 + 1];
+      if (Math.max(ay, by, cy) < -halfW - 0.02 || Math.min(ay, by, cy) > halfW + 0.02) continue;
+      const az = bodyArr[a * 3 + 2], bz = bodyArr[b * 3 + 2], cz = bodyArr[c * 3 + 2];
+      if (Math.max(az, bz, cz) < plateZMid - halfH - 0.02 || Math.min(az, bz, cz) > plateZMid + halfH + 0.02) continue;
+      (dir > 0 ? front : back).push([a, b, c]);
+    }
+    const mixW = new Map();
+    let idx = 0;
+    for (const dir of [1, -1]) {
+      const tris = dir > 0 ? front : back;
+      for (let rv = 0; rv < PV; rv++) {
+        const z = plateZMid + ((rv / (PV - 1)) * 2 - 1) * halfH;
+        for (let ru = 0; ru < PU; ru++) {
+          const y = ((ru / (PU - 1)) * 2 - 1) * halfW * dir;
+          let bestX = -Infinity;
+          let bestTri = null;
+          let bwa = 0, bwb = 0, bwc = 0;
+          for (let t = 0; t < tris.length; t++) {
+            const [a, b, c] = tris[t];
+            const ay = bodyArr[a * 3 + 1], az = bodyArr[a * 3 + 2];
+            const by = bodyArr[b * 3 + 1], bz = bodyArr[b * 3 + 2];
+            const cy = bodyArr[c * 3 + 1], cz = bodyArr[c * 3 + 2];
+            const den = (by - ay) * (cz - az) - (cy - ay) * (bz - az);
+            if (Math.abs(den) < 1e-12) continue;
+            const wb = ((y - ay) * (cz - az) - (cy - ay) * (z - az)) / den;
+            if (wb < -1e-5) continue;
+            const wc = ((by - ay) * (z - az) - (y - ay) * (bz - az)) / den;
+            if (wc < -1e-5) continue;
+            const wa = 1 - wb - wc;
+            if (wa < -1e-5) continue;
+            const x = bodyArr[a * 3] * wa + bodyArr[b * 3] * wb + bodyArr[c * 3] * wc;
+            if (x * dir > bestX) {
+              bestX = x * dir;
+              bestTri = [a, b, c];
+              bwa = wa;
+              bwb = wb;
+              bwc = wc;
+            }
+          }
+          if (bestTri) {
+            const [a, b, c] = bestTri;
+            const nx = bodyNor[a * 3] * bwa + bodyNor[b * 3] * bwb + bodyNor[c * 3] * bwc;
+            const ny = bodyNor[a * 3 + 1] * bwa + bodyNor[b * 3 + 1] * bwb + bodyNor[c * 3 + 1] * bwc;
+            const nz = bodyNor[a * 3 + 2] * bwa + bodyNor[b * 3 + 2] * bwb + bodyNor[c * 3 + 2] * bwc;
+            const nl = Math.hypot(nx, ny, nz) || 1;
+            const ux = nx / nl;
+            const uy = ny / nl;
+            const uz = nz / nl;
+            const off = Math.min(0.014, 0.008 / Math.max(0.55, Math.abs(ux)));
+            pos[idx * 3] = bestX * dir + dir * off;
+            pos[idx * 3 + 1] = y;
+            pos[idx * 3 + 2] = z;
+            nor[idx * 3] = Math.max(-127, Math.min(127, Math.round(ux * 127)));
+            nor[idx * 3 + 1] = Math.max(-127, Math.min(127, Math.round(uy * 127)));
+            nor[idx * 3 + 2] = Math.max(-127, Math.min(127, Math.round(uz * 127)));
+            mixW.clear();
+            const ws = [bwa, bwb, bwc];
+            for (let k = 0; k < 3; k++) {
+              const vi = bestTri[k];
+              const wk = ws[k];
+              for (let m = 0; m < 4; m++) {
+                const j = model.sj[vi * 4 + m];
+                const wv = (model.sw[vi * 4 + m] / 255) * wk;
+                if (wv > 0) mixW.set(j, (mixW.get(j) || 0) + wv);
+              }
+            }
+            const top = [...mixW].sort((p, q) => q[1] - p[1]).slice(0, 4);
+            while (top.length < 4) top.push([top[0] ? top[0][0] : 0, 0]);
+            const sum = top.reduce((s, e) => s + e[1], 0) || 1;
+            let rem = 255;
+            for (let m = 0; m < 4; m++) {
+              sj[idx * 4 + m] = top[m][0];
+              const byte = m === 3 ? rem : Math.round((top[m][1] / sum) * 255);
+              sw[idx * 4 + m] = Math.max(0, Math.min(255, byte));
+              rem -= sw[idx * 4 + m];
+            }
+            if (rem !== 0) sw[idx * 4] = Math.max(0, Math.min(255, sw[idx * 4] + rem));
+          } else {
+            pos[idx * 3] = fallbackPos[idx * 3];
+            pos[idx * 3 + 1] = y;
+            pos[idx * 3 + 2] = z;
+            for (let m = 0; m < 3; m++) nor[idx * 3 + m] = model.plate.nor[idx * 3 + m];
+            for (let m = 0; m < 4; m++) {
+              sj[idx * 4 + m] = model.plate.sj[idx * 4 + m];
+              sw[idx * 4 + m] = model.plate.sw[idx * 4 + m];
+            }
+          }
+          idx++;
+        }
+      }
+    }
+    return {
+      pos: new THREE.BufferAttribute(pos, 3),
+      nor: new THREE.BufferAttribute(nor, 3, true),
+      sj: new THREE.BufferAttribute(sj, 4),
+      sw: new THREE.BufferAttribute(sw, 4, true),
+    };
+  };
   const shapes = new Map();
   function shapeOf(b) {
     const belly = b.belly ?? Math.max(0, (b.d - 1.05) * 2.2);
     const thigh = b.thigh ?? b.limb;
     const pad = b.pad ?? Math.max(0.18, Math.min(1.0, 0.25 + (b.w - 0.9) * 2.0));
-    const key = `${b.w}:${b.d}:${b.limb}:${belly}:${thigh}:${pad}`;
+    const hScale = b.h ?? 1;
+    const key = `${b.w}:${b.d}:${b.limb}:${belly}:${thigh}:${pad}:${hScale}`;
     let sh = shapes.get(key);
     if (sh) return sh;
     const wide = 1 + (b.w - 1) * 0.65;
@@ -455,14 +596,16 @@ export function createSkinned(opts) {
     };
     const bodyArr = bend(model.pos, model.sj, model.sw, H.verts);
     const farArr = bend(model.far.pos, model.far.sj, model.far.sw, model.far.verts);
-    const plateArr = bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2, PU * PV);
+    const bodyNorAttr = recomputeNormals(bodyArr, model.index, nearWeld, model.nor, model.sj, model.zone, H.verts);
+    const fallbackPlate = bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2, PU * PV);
+    const plate = projectPlates(bodyArr, bodyNorAttr.array, hScale, fallbackPlate);
     sh = {
       key,
       body: new THREE.BufferAttribute(bodyArr, 3),
-      bodyNor: recomputeNormals(bodyArr, model.index, nearWeld, model.nor, model.sj, model.zone, H.verts),
+      bodyNor: bodyNorAttr,
       far: new THREE.BufferAttribute(farArr, 3),
       farNor: recomputeNormals(farArr, model.far.index, farWeld, model.far.nor, model.far.sj, model.far.zone, model.far.verts),
-      plate: new THREE.BufferAttribute(plateArr, 3),
+      plate,
     };
     shapes.set(key, sh);
     return sh;
@@ -565,7 +708,10 @@ export function createSkinned(opts) {
     const sh = shapeOf(it.build);
     wear(pl.far, it, model.far, sh.far, sh.farNor);
     if (pl.near) wear(pl.near, it, model, sh.body, sh.bodyNor);
-    pl.number.geometry.setAttribute("position", sh.plate);
+    pl.number.geometry.setAttribute("position", sh.plate.pos);
+    pl.number.geometry.setAttribute("normal", sh.plate.nor);
+    pl.number.geometry.setAttribute("skinIndex", sh.plate.sj);
+    pl.number.geometry.setAttribute("skinWeight", sh.plate.sw);
     // His number's cell on the sheet, on both plates.
     const [cu, cv, cw, ch] = opts.numbers.cell(it.p.side, Math.max(0, Math.min(99, it.p.num || 0)));
     let q = 0;
@@ -625,7 +771,7 @@ export function createSkinned(opts) {
       const J = it.J || solve(it.pose, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
       const pl = player(n);
-      const key = `${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${b.w}:${b.d}:${b.limb}:${b.belly ?? 0}:${b.thigh ?? b.limb}:${b.pad ?? 0.6}:${opts.numbers.version}`;
+      const key = `${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${b.w}:${b.d}:${b.limb}:${b.belly ?? 0}:${b.thigh ?? b.limb}:${b.pad ?? 0.6}:${b.h ?? 1}:${opts.numbers.version}`;
       if (key !== pl.key) {
         pl.key = key;
         paint(pl, it);

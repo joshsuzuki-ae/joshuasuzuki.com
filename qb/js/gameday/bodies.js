@@ -646,25 +646,33 @@ export function createBodies(opts) {
       if (numbers) {
         const X = norm([J.right[0], J.right[1], J.right[2]]);
         const Zv = cross(T, X);
+        const nh = b.h || 1;
+        const tMid = 0.325;
+        const tSpan = 0.27 / nh;
+        const halfY = 0.135 / nh;
         for (let f = 0; f < 2; f++) {
           let q = (n * 2 + f) * NUM_U * NUM_V * 3;
-          const mid = f === 0 ? Math.PI * 1.5 : Math.PI * 0.5;
+          const sign = f === 0 ? -1 : 1;
           for (let v = 0; v < NUM_V; v++) {
-            const t = 0.19 + (v / (NUM_V - 1)) * 0.27;
+            const t = tMid + (v / (NUM_V - 1) - 0.5) * tSpan;
             const [w, d, oz] = torsoAt(t);
             const [tw, td] = torsoScale(t);
+            const rx = w * tw;
+            const rz = d * td;
             for (let uu = 0; uu < NUM_U; uu++) {
-              const a = mid - 0.86 + (uu / (NUM_U - 1)) * 1.72;
-              const c = Math.cos(a);
-              const s = Math.sin(a);
-              const pa = c * w * tw * k * 1.012;
-              const pb = (s * d * td + oz) * k * 1.012 + (f === 0 ? -0.004 : 0.004);
+              // Fixed physical width across every build so numbers never
+              // stretch or tilt on wide barrel torsos.
+              const py = (uu / (NUM_U - 1) - 0.5) * 2 * halfY * -sign;
+              const ca = Math.max(-0.92, Math.min(0.92, py / (rx || 1)));
+              const sa = sign * Math.sqrt(Math.max(0.05, 1 - ca * ca));
+              const pa = ca * rx * k * 1.015;
+              const pb = (sa * rz + oz) * k * 1.015 + sign * 0.006 * k;
               numPos[q] = J.pelvis[0] + T[0] * t * k + X[0] * pa + Zv[0] * pb;
               numPos[q + 1] = J.pelvis[1] + T[1] * t * k + X[1] * pa + Zv[1] * pb;
               numPos[q + 2] = J.pelvis[2] + T[2] * t * k + X[2] * pa + Zv[2] * pb;
-              const nx = X[0] * c * d + Zv[0] * s * w;
-              const ny = X[1] * c * d + Zv[1] * s * w;
-              const nz = X[2] * c * d + Zv[2] * s * w;
+              const nx = X[0] * ca * rz + Zv[0] * sa * rx;
+              const ny = X[1] * ca * rz + Zv[1] * sa * rx;
+              const nz = X[2] * ca * rz + Zv[2] * sa * rx;
               const l = Math.hypot(nx, ny, nz) || 1;
               numNor[q] = nx / l;
               numNor[q + 1] = ny / l;
