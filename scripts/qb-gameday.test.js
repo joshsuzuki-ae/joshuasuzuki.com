@@ -12,10 +12,10 @@ const { pathToFileURL } = require("node:url");
 const js = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", file)).href);
 
 async function load() {
-  const [policy, rig, motion, rigs, atmosphere, engine, knobs, camera, teams] = await Promise.all(
-    ["gameday/policy.js", "gameday/rig.js", "gameday/motion.js", "gameday/rigs.js", "gameday/atmosphere.js", "sim/engine.js", "sim/knobs.js", "render/camera.js", "render/teams.js"].map(js)
+  const [policy, rig, motion, rigs, atmosphere, scene, overlay, engine, knobs, camera, teams] = await Promise.all(
+    ["gameday/policy.js", "gameday/rig.js", "gameday/motion.js", "gameday/rigs.js", "gameday/atmosphere.js", "gameday/scene.js", "gameday/overlay.js", "sim/engine.js", "sim/knobs.js", "render/camera.js", "render/teams.js"].map(js)
   );
-  return { policy, rig, motion, rigs, atmosphere, engine, knobs, camera, teams };
+  return { policy, rig, motion, rigs, atmosphere, scene, overlay, engine, knobs, camera, teams };
 }
 
 function snapSetup(m, overrides = {}) {
@@ -1810,4 +1810,123 @@ test("ambient sideline motion: coaches pace smoothly, players shift weight and t
   assert.ok(headTracked >= 12, `only ${headTracked} figures tracked the ball`);
   assert.ok(shiftedPoses >= 20, `only ${shiftedPoses} figures showed live weight shift`);
   assert.ok(maxStep < 0.25, `max single 1/12s sideline step was ${maxStep.toFixed(3)} yd`);
+});
+
+test("coach view: off by default for QB1 and first person, hides QB cues when enabled", async () => {
+  const m = await load();
+  const { eyeWedgeShown, pocketClockShown } = m.scene;
+  const { blindfoldShown, pressureVignetteShown, drawOverlay } = m.overlay;
+  const state = m.engine.createSnap(snapSetup(m, { seed: 7, formation: "gunTrips", concept: "stick", coverage: "cover3" }));
+  m.engine.command(state, { type: "snap" });
+  for (let i = 0; i < 15; i++) m.engine.step(state);
+
+  const live = { ...state, phase: "live", blind: false, qbEyes: { angle: Math.PI / 2, stare: 0.4 }, ball: { ...state.ball, state: "held" }, pressure: { level: "hurried", ttc: 0.6, rusherId: state.defense[0].id } };
+  const fake = { ...live, blind: true };
+  const pre = { ...live, phase: "presnap", pressure: null };
+
+  // Default (coach off / omitted): QB1 broadcast shows every cue, first-person omits the eye wedge.
+  assert.equal(eyeWedgeShown(live, { huddle: false, fog: false }), true);
+  assert.equal(eyeWedgeShown(live, { huddle: false, fog: false, eyes: state.qb.id }), false);
+  assert.equal(eyeWedgeShown(fake, { huddle: false, fog: false }), false);
+  assert.equal(pocketClockShown(live, { huddle: false }), true);
+  assert.equal(pocketClockShown(pre, { huddle: false }), true);
+  assert.equal(pocketClockShown(live, { huddle: true }), false);
+  assert.equal(blindfoldShown(fake), true);
+  assert.equal(blindfoldShown(live), false);
+  assert.equal(pressureVignetteShown(live), true);
+  assert.equal(pressureVignetteShown(pre), false);
+
+  // With coach: true, all four QB-only cues are suppressed.
+  assert.equal(eyeWedgeShown(live, { huddle: false, fog: false, coach: true }), false);
+  assert.equal(pocketClockShown(live, { huddle: false, coach: true }), false);
+  assert.equal(pocketClockShown(pre, { huddle: false, coach: true }), false);
+  assert.equal(blindfoldShown(fake, { coach: true }), false);
+  assert.equal(pressureVignetteShown(live, { coach: true }), false);
+
+  // drawOverlay exercises the actual 2D paint calls for blindfold and pressure vignette.
+  const runOverlay = (s, view) => {
+    const texts = [];
+    let gradients = 0;
+    const g = {
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      font: "",
+      textAlign: "",
+      textBaseline: "",
+      fillRect() {},
+      beginPath() {},
+      arc() {},
+      fill() {},
+      moveTo() {},
+      lineTo() {},
+      stroke() {},
+      closePath() {},
+      measureText(t) {
+        return { width: String(t).length * 7 };
+      },
+      fillText(t) {
+        texts.push(String(t));
+      },
+      createLinearGradient() {
+        gradients += 1;
+        return { addColorStop() {} };
+      },
+    };
+    const info = new Map([...s.offense, ...s.defense].map((p) => [p.id, { head: [p.x, p.y, 1.9] }]));
+    const project = (x, y) => ({ x: 400 + (x - 26) * 12, y: 300 - (y - 30) * 12 });
+    drawOverlay({ g, W: 1280, H: 720, state: s, view, now: 1, project, info, small: false });
+    return { texts, gradients };
+  };
+
+  const qbFake = runOverlay(fake, { aids: { readNums: false }, defLabels: false, theme: null });
+  assert.ok(qbFake.texts.some((t) => t.includes("BACK TO THE DEFENSE")), "QB1 draws play-fake blindfold by default");
+  assert.equal(qbFake.gradients, 1, "QB1 draws pressure vignette by default");
+
+  const coachFake = runOverlay(fake, { coach: true, aids: { readNums: false }, defLabels: true, theme: null });
+  assert.ok(!coachFake.texts.some((t) => t.includes("BACK TO THE DEFENSE")), "coach view hides play-fake blindfold");
+  assert.equal(coachFake.gradients, 0, "coach view hides pressure vignette");
+  assert.ok(coachFake.texts.length >= state.defense.filter((d) => d.pos !== "DL" && d.pos !== "EDGE").length, "coach view keeps defender labels");
+});
+
+test("the camera: holdBottom option keeps sheet formations above a tall bottom sheet without changing QB1", async () => {
+  const m = await load();
+  const { cameraGoal, inStadium } = m.rigs;
+  const { createCamera, updateBasis, project } = m.camera;
+
+  // QB1 framing is unchanged when holdBottom is absent vs explicitly false.
+  const qbState = m.engine.createSnap(snapSetup(m, { seed: 3, los: 8, formation: "gunTrips", concept: "stick", coverage: "cover3" }));
+  const qbShot = { aspect: 16 / 9, safe: { left: 0.03, right: 0.97, top: 0.1, bottom: 0.8 }, figScale: 1.14, huddle: false, replay: false, routes: null };
+  for (const mode of ["broadcast", "all22"]) {
+    assert.deepEqual(cameraGoal(mode, qbState, qbShot), cameraGoal(mode, qbState, { ...qbShot, holdBottom: false }));
+  }
+
+  // With holdBottom: true, backed-up and tall-sheet previews stay above safe.bottom and inside the stadium.
+  for (const los of [2, 8, 25, 50, 80, 95]) {
+    for (const formation of ["iPro", "gunTrips", "gunEmpty"]) {
+      const state = m.engine.createSnap(snapSetup(m, { seed: 1, los, formation, concept: "verts", coverage: "cover3" }));
+      const preview = { ...state, defense: [], ball: { state: "sheet" } };
+      for (const [name, aspect, safe] of [
+        ["1440 sheet", 1440 / 900, { left: 0.03, right: 0.78, top: 0.09, bottom: 0.50 }],
+        ["1280 sheet", 1280 / 720, { left: 0.03, right: 0.75, top: 0.11, bottom: 0.44 }],
+        ["1280 drawup", 1280 / 720, { left: 0.03, right: 0.75, top: 0.11, bottom: 0.36 }],
+      ]) {
+        for (const mode of ["broadcast", "all22"]) {
+          const g = cameraGoal(mode, preview, { aspect, safe, figScale: 1.14, huddle: false, replay: false, routes: null, holdBottom: true });
+          const where = `${mode} ${name} los ${los} ${formation}`;
+          assert.ok(g.ok, `${where}: no shot fit`);
+          assert.ok(inStadium(g.y, g.z), `${where}: camera outside stadium (${g.y.toFixed(1)}, ${g.z.toFixed(1)})`);
+          const cam = Object.assign(createCamera(), g);
+          updateBasis(cam, aspect, 1);
+          for (const p of preview.offense) {
+            for (const z of [0, 2.2 * 1.14]) {
+              const q = project(cam, p.x, p.y, z);
+              assert.ok(q && q.y <= safe.bottom + 0.015, `${where}: ${p.id} landed at y=${q ? q.y.toFixed(3) : "behind"} > ${safe.bottom}`);
+            }
+          }
+        }
+      }
+    }
+  }
 });

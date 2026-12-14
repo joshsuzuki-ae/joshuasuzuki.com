@@ -177,19 +177,19 @@ export function createGameday(stage, opts = {}) {
       const w = W || stage.clientWidth || 1280;
       const h = H || stage.clientHeight || 720;
       const pad = { top: 20, bottom: 22, left: 30, right: 30 };
-      const safe = {
+      const safe = o.safe || {
         left: (insets.left + pad.left) / w,
         right: 1 - (insets.right + pad.right) / w,
         top: (insets.top + pad.top) / h,
         bottom: 1 - (insets.bottom + pad.bottom) / h,
       };
-      const routes = lastView && state.phase === "presnap" && !o.huddle ? lastView.routes : null;
+      const routes = o.routes !== undefined ? o.routes : lastView && state.phase === "presnap" && !o.huddle ? lastView.routes : null;
       // On the teach tape the game asks for the pocket, or the ball in the
       // air. The tape says what it is showing (as of the last frame), so the
       // run after a catch and a handoff's run are followed there too.
       const tape = replay && lastView ? lastView.tape : null;
       const shown = tape && lastState && lastState.byId === state.byId ? momentOf(lastState, tape) : state;
-      return rigGoal(cam.mode === "all22" ? "all22" : "broadcast", shown, { aspect, huddle: !!o.huddle, replay: !!replay, routes, safe, figScale: figScale(aspect, w) });
+      return rigGoal(cam.mode === "all22" ? "all22" : "broadcast", shown, { aspect, huddle: !!o.huddle, replay: !!replay, routes, safe, figScale: figScale(aspect, w), holdBottom: !!o.holdBottom });
     },
     ease: easePose,
     project,
