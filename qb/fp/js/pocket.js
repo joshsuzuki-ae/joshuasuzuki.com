@@ -59,7 +59,7 @@ export function pocketMoves(s) {
   if (!ready) return none;
   if (s.tucked) return none;
   const out = !!(s.scramble || s.escapeDir);
-  const booting = !!(s.drop.boot && !s.scramble && s.t < s.drop.setTime + 1.8);
+  const booting = !!(s.drop.boot && !s.scramble && !s.bootPlanted && s.t < s.drop.setTime + 1.8);
   return {
     climb: !out && !booting && s.qb.y <= s.los - 2.5,
     escape: !s.escapeDir && !booting,

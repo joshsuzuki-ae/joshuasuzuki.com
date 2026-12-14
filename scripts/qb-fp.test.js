@@ -1055,7 +1055,7 @@ test("the quality scaler steps down when frames run long and climbs back when th
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
   const files = fs.readdirSync(dir);
-  assert.deepEqual(files.sort(), ["eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "play-card.js", "pocket.js", "view.js"], "no renderer, game flow or cards of its own");
+  assert.deepEqual(files.sort(), ["eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "view.js"], "no renderer, game flow or cards of its own");
   const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
@@ -1252,13 +1252,14 @@ test("playtest broken fixes: under-center framing, bootleg pocketMoves, jet wris
   const { createSnap, command, step, readyToSnap } = await sim("engine.js");
   const { KNOBS } = await sim("knobs.js");
 
-  // Broken #1: under-center pre-snap camera pulls back behind all 5 OL so LT/LG/C/RG/RT and the football stay framed.
+  // Broken #1 & NEW-2: under-center pre-snap camera sits strictly in front of motion/shift lanes (-2.15/-2.20)
+  // and backfield teammates while keeping interior OL + ball framed, and glides monotonically backward on the snap.
   const uc = (await called("ucDoubles", "drive")).state;
   const uView = v.createView();
   const uCtx = { eye: [uc.qb.x, uc.los - 0.68, 1.59], qbX: uc.qb.x, qbY: uc.los - 0.9, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
   v.updateView(uView, { ...uc, phase: "presnap" }, uCtx, 1 / 60);
-  assert.ok(uView.y <= uc.los - 2.5, `under-center pre-snap sits behind guards/tackles (${uView.y} vs LOS ${uc.los})`);
-  assert.ok(uView.fov >= 70, `wider pre-snap FOV under center (${uView.fov})`);
+  assert.ok(uView.y <= uc.los - 1.75 && uView.y >= uc.los - 2.05, `under-center pre-snap sits cleanly ahead of motion/shift lanes (${uView.y} vs LOS ${uc.los})`);
+  assert.ok(uView.fov >= 74, `wider pre-snap FOV under center (${uView.fov})`);
   assert.equal(uView.z, 1.59, "eye height preserved");
 
   // Broken #3: bootleg offers Set your feet + Run instead of dead Climb / Escape buttons.
@@ -1320,6 +1321,7 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   // Confusing #1, #2, #3, #4, #5, #7, #8: main.js, index.html, and fp.css wiring checks.
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /keyDefender: s\.conflictId/, "RPO/option draws gold ground ring on conflict defender");
+  assert.match(mainSrc, /const bookName = PLAYBOOKS\[flow\.currentBook\(\)\]\.displayName;/, "Menu primary CTA resolves playbook displayName");
   assert.match(mainSrc, /Start new Daily \(\$\{bookName\}\)/, "Menu primary CTA updates when playbook changes mid-game");
   assert.match(mainSrc, /if \(!can\.climb && !can\.escape\) return can\.run \? pocketMove\("run"\) : undefined;/, "S while escaping skips disabled choice overlay");
   assert.match(mainSrc, /Flip slide → Ram ▶/, "Slide button names the target slide action");
@@ -1365,8 +1367,122 @@ test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card se
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /stage\.style\.setProperty\("--fp-bot"/, "ResizeObserver updates --fp-bot clearance");
   assert.match(mainSrc, /hudTl\.hidden = !parts\.length;/, "scorebug unhides once snap HUD renders");
-  assert.match(mainSrc, /const sy = clamp\(pt\.y, 106, maxY\);/, "overhead badges clamp below top bar and scorebug");
+  assert.match(mainSrc, /clamp\(pt\.y, 106, maxY\)/, "overhead badges clamp below top bar and scorebug");
   assert.match(mainSrc, /if \(!s && app\.preview && picture && paint && previewDirty\)/, "static menu preview paints once instead of spinning WebGL");
+});
+
+test("playtest replay-2 fixes: monotonic under-center snap, bootleg plant, Esc cancel, B8/C3/B11, HUD polish, and Daily resume", async () => {
+  const [v, { pocketMoves }, resume, { PLAYBOOKS, PLAYBOOK_ORDER }, { createGame, startSnap, nextScenario, recordSnap }, { KNOBS }] = await Promise.all([
+    fp("view.js"),
+    fp("pocket.js"),
+    fp("resume.js"),
+    sim("playbooks.js"),
+    sim("game.js"),
+    sim("knobs.js"),
+  ]);
+  const { command, step } = await sim("engine.js");
+
+  // Order 1 (B1, NEW-2): under-center pre-snap camera sits strictly ahead of motion (-2.15) & shift (-2.20) lanes,
+  // and never lunges forward at the snap across regular drops and play-action fakes.
+  assert.ok(v.UC_FRAMING.back < 2.1, `UC_BACK (${v.UC_FRAMING.back}) stays ahead of motion/shift lanes (-2.15/-2.20)`);
+  for (const [form, concept] of [["ucDoubles", "drive"], ["iPro", "paBoot"], ["aceTwins", "yankee"], ["tight13", "drive"]]) {
+    const snap = await called(form, concept);
+    const s = snap.state;
+    const view = v.createView();
+    const ctx = { eye: [s.qb.x, s.qb.y, 1.59], qbX: s.qb.x, qbY: s.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
+    v.updateView(view, { ...s, phase: "presnap" }, ctx, 1 / 60);
+    let prevY = view.y;
+    let maxFwd = 0;
+    for (let i = 0; i < 65 && s.phase === "live"; i++) {
+      step(s);
+      ctx.eye = [s.qb.x, s.qb.y, 1.72];
+      v.updateView(view, s, ctx, 1 / 60);
+      maxFwd = Math.max(maxFwd, view.y - prevY);
+      prevY = view.y;
+    }
+    assert.ok(maxFwd <= 1e-4, `${form}/${concept}: under-center snap never lunges forward (maxFwd=${maxFwd.toFixed(4)} yd)`);
+  }
+
+  // Order 2 (NEW-1): every playbook has a non-empty displayName.
+  for (const id of PLAYBOOK_ORDER) assert.ok(PLAYBOOKS[id] && PLAYBOOKS[id].displayName, `playbook ${id} exposes displayName`);
+
+  // Order 2 (NEW-3): bootleg plant command succeeds, sets bootPlanted, and clears can.plant.
+  const boot = await called("ucDoubles", "paBoot");
+  while (boot.state.t < boot.state.drop.setTime && boot.state.phase === "live") step(boot.state);
+  assert.equal(pocketMoves(boot.state).plant, true, "bootleg offers Set your feet before planting");
+  assert.equal(command(boot.state, { type: "plant" }), true, "plant command accepted on bootleg");
+  assert.equal(boot.state.bootPlanted, true, "bootPlanted recorded on state");
+  assert.equal(pocketMoves(boot.state).plant, false, "Set your feet clears once planted");
+
+  // Order 2 (C3): escaping and pressing plant clears escapeDir immediately.
+  const esc = await called("gunDoubles", "curlFlat");
+  while (esc.state.t < esc.state.drop.setTime + 0.1 && esc.state.phase === "live") step(esc.state);
+  assert.equal(command(esc.state, { type: "escape", dir: 1 }), true, "escape right accepted");
+  assert.equal(esc.state.escapeDir, 1);
+  assert.equal(pocketMoves(esc.state).plant, true, "plant available while escaping");
+  assert.equal(command(esc.state, { type: "plant" }), true, "plant while escaping accepted");
+  assert.equal(esc.state.escapeDir, 0, "escapeDir cleared on plant");
+
+  // Order 2 (B11): replayViewState restores qbRunner per frame instead of freezing at end-of-play true.
+  const scrBase = { los: 30, qb: { y: 24 }, qbRunner: true, tucked: 1.8, scramble: { t0: 1.4 }, optionKeep: false, carrier: "o_QB", ball: { state: "carried" } };
+  const earlyTape = v.replayViewState(scrBase, { phase: "live", t: 0.4 });
+  assert.equal(earlyTape.qbRunner, false, "scramble tape stays in pocket pose before crossing LOS");
+  assert.equal(earlyTape.tucked, 0, "early tape frame is not tucked yet");
+  const crossingTape = v.replayViewState({ ...scrBase, qb: { y: 31.2 } }, { phase: "live", t: 2.3 });
+  assert.equal(crossingTape.qbRunner, true, "scramble tape switches to qbRunner once past LOS");
+  const optBase = { ...scrBase, optionKeep: true, scramble: { t0: 0.65 }, qb: { y: 26 } };
+  assert.equal(v.replayViewState(optBase, { phase: "live", t: 0.3 }).qbRunner, false, "option keep waits for pull");
+  assert.equal(v.replayViewState(optBase, { phase: "live", t: 0.7 }).qbRunner, true, "option keep flips to runner at pull");
+
+  // Order 3 (NEW-10): separateMarks separates stacked edge read badges while keeping distinct badges untouched.
+  const badges = [
+    { id: "a", x: 1252, y: 310 },
+    { id: "b", x: 1252, y: 312 },
+    { id: "c", x: 1252, y: 315 },
+    { id: "mid", x: 640, y: 310 },
+  ];
+  v.separateMarks(badges, { minY: 106, maxY: 600, gapX: 28, gapY: 28 });
+  assert.equal(badges[3].y, 310, "non-overlapping middle badge stays put");
+  assert.ok(badges[1].y - badges[0].y >= 28, `edge badges 1 & 2 separated (${badges[0].y} vs ${badges[1].y})`);
+  assert.ok(badges[2].y - badges[1].y >= 28, `edge badges 2 & 3 separated (${badges[1].y} vs ${badges[2].y})`);
+  for (const b of badges) assert.ok(b.y >= 106 && b.y <= 600, "all separated badges stay inside viewport bounds");
+
+  // Order 4 (B13): Daily mid-game progress persists and resumes cleanly on the snap the player was on.
+  const prefs = {};
+  const g1 = createGame("daily", KNOBS, { dateKey: "2026-12-14", playbook: "shanahan", snapOptions: OPTIONS });
+  const sc0 = nextScenario(g1);
+  const st0 = startSnap(g1, sc0);
+  await snapIt(st0);
+  for (let i = 0; i < 600 && st0.phase !== "dead"; i++) step(st0);
+  recordSnap(g1, sc0, st0);
+  assert.equal(resume.saveDailyResume(prefs, g1, "2026-12-14"), true);
+  const saved = resume.savedDailyFor(prefs, "2026-12-14", "shanahan");
+  assert.ok(saved && saved.index === 1 && saved.snaps.length === 1, "saved at snap 1 of 5");
+  assert.equal(resume.savedDailyFor(prefs, "2026-12-14", "reid"), null, "other playbook does not match");
+  const g2 = createGame("daily", KNOBS, { dateKey: "2026-12-14", playbook: "shanahan", snapOptions: OPTIONS });
+  assert.equal(resume.applyDailyResume(g2, saved), true);
+  assert.equal(g2.index, 1, "resumed game picks up at Snap 2 (index 1)");
+  assert.equal(g2.snaps.length, 1, "prior snap preserved");
+  assert.deepEqual(g2.stats, g1.stats, "stats preserved across reload");
+  g2.over = true;
+  resume.saveDailyResume(prefs, g2, "2026-12-14");
+  assert.equal(resume.savedDailyFor(prefs, "2026-12-14", "shanahan"), null, "completed Daily clears resume slot");
+
+  // Source wiring checks for NEW-5, NEW-6, NEW-7, NEW-8, NEW-9, NEW-10, B8, C3, B11, U5.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  assert.match(mainSrc, /if \(app\.pocket\.mode === "choose"\)/, "NEW-5: Esc cancels scramble choice before pause menu");
+  assert.match(mainSrc, /const shown = app\.runFilm \? Math\.max\(0, g\.snaps\.length - 1\) : g\.snaps\.length;/, "B8: dots hold back in-progress run-film snap");
+  assert.match(mainSrc, /k\(\["S", "\/", "↑"\], "tuck and run"\)/, "C3: escaping keyline shows S / ↑");
+  assert.match(mainSrc, /"fp-mark tele"/, "B11: Teach Tape projects telestration text labels");
+  assert.match(mainSrc, /rhythm\.hidden = true;[\s\S]*lowerThird\.hidden = false;/, "NEW-6: lower-third hides rhythm bar");
+  assert.match(mainSrc, /const panelScroll = h\("div", \{ class: "fp-side-scroll" \}\);/, "NEW-8: side panel scrolls above dedicated footer cue");
+  assert.match(mainSrc, /Resume today's five \(Snap \$\{saved\.index \+ 1\}\/\$\{saved\.total\}\)/, "B13: menu offers Resume CTA");
+  assert.match(css, /\.fp-stage:has\(\.fp-side:not\(\[hidden\]\)\) \.radio/, "NEW-7: radio stays clear of side panel");
+  assert.match(css, /\.fp-side-scroll \{/, "NEW-8: non-overlapping side panel scroll container");
+  assert.match(css, /\.fp-side \.every th,/, "NEW-9: compact Every throw table cells inside side panel");
+  assert.match(css, /\.fp \.banner \.big \{[^}]*background:/, "NEW-10: backed pill on result banners");
+  assert.ok(!/@media \(max-width: 760px\) \{\s*\.fp-play \{[^}]*bottom: 112px;/.test(css), "U5: narrow .fp-play no longer hardcodes bottom: 112px");
 });
 
 test("the page keeps the site's strict policy and loads nothing from elsewhere", () => {
@@ -1617,7 +1733,7 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
   assert.match(mainSrc, /text: "2-Pt Try" \}\), h\("span", \{ class: "playclock", text: "Untimed"/, "live 2-pt presnap shows 2-Pt Try | Untimed");
   assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
-  assert.match(mainSrc, /\$?\("\[data-rating\]"\)\.hidden = !finite \|\| !g\.snaps\.length;/, "Daily passer rating stays hidden in Situations");
+  assert.match(mainSrc, /\$?\("\[data-rating\]"\)\.hidden = !finite \|\| !shown;/, "Daily passer rating stays hidden in Situations and during run film");
   assert.match(mainSrc, /if \(code === "KeyN"\) \{\s*if \(info\.kneelOffered\)/, "KeyN enforces kneelOffered and barks when trailing");
   assert.match(mainSrc, /MAX_FG_DIST/, "KeyG enforces shared 68-yd MAX_FG_DIST");
   assert.match(html, /data-situations/, "Header includes Situations picker trigger");
