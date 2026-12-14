@@ -723,7 +723,14 @@ export function supportingNotes(fb) {
     if (/seen .* already/.test(t) && /has seen/.test(alertText)) return true;
     return false;
   };
-  return fb.reasons.filter((r) => !isDuplicate(r.text)).slice(0, 3);
+  const list = fb.reasons.filter((r) => !isDuplicate(r.text));
+  if (fb.motion && fb.motion.countNote && !list.some((r) => r.text === fb.motion.countNote)) {
+    list.unshift({ tone: "info", text: fb.motion.countNote });
+  }
+  if (fb.motion && !fb.motion.inAlerts && !list.some((r) => r.text === fb.motion.text)) {
+    list.unshift({ tone: "info", text: fb.motion.text });
+  }
+  return list.slice(0, 3);
 }
 
 export function renderResult(el, fb, info, onNext) {

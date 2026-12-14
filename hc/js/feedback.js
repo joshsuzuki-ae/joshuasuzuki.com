@@ -3,6 +3,7 @@ import { CONCEPT_VALUE } from "../../qb/js/sim/concept-beats.js";
 import { CONCEPTS, formationsFor } from "../../qb/js/sim/offense.js";
 import { RUN_TYPES } from "../../qb/js/sim/run-game.js";
 import { spotText, playDuration } from "../../qb/js/sim/series.js";
+import { hypot } from "../../qb/js/sim/math.js";
 import { PROTECTIONS, tagOf, callTokens, formDefOf, routesOut, playAllowed } from "./call.js";
 import { isCustomCall } from "./custom.js";
 import { isRun, isDropback, installFor, conceptTargetText } from "./install.js";
@@ -1107,9 +1108,156 @@ function counterLine(play, call, hcPlay, cov, letter) {
   };
 }
 
+function normRole(role) {
+  return role ? ROLE_LABELS[role] || role : null;
+}
+
+// Pure motion facts extracted strictly from state.motion, drawn preMotion/postMotion
+// snapshots, coverage man assignments, and state.throwInfo.readSnapshot.
+export function motionFacts(play, f) {
+  const s = play.state;
+  const m = s.motion;
+  const pre = s.hc && s.hc.preMotion;
+  const post = s.hc && s.hc.postMotion;
+  if (!m || !pre || !post) return null;
+
+  const moverId = m.id;
+  const who = s.byId && s.byId[moverId] ? s.byId[moverId].label : null;
+  if (!who) return null;
+
+  const covIsMan = isMan(s.coverageKey);
+  const covDefs = s.defense.filter((d) => d.pos !== "DL" && d.pos !== "EDGE");
+  const covTotal = covDefs.length;
+  const preSides = pre.defSides;
+  const postSides = post.defSides;
+  const countsConserved = preSides.L + preSides.R === covTotal && postSides.L + postSides.R === covTotal;
+  const sidesChanged = countsConserved && (preSides.L !== postSides.L || preSides.R !== postSides.R);
+
+  const preMan = covDefs.find((d) => pre.def[d.id]?.assign?.t === "man" && pre.def[d.id]?.assign?.targetId === moverId) || null;
+  const postMan = covDefs.find((d) => post.def[d.id]?.assign?.t === "man" && post.def[d.id]?.assign?.targetId === moverId) || null;
+  let travelerId = m.followerId || null;
+  if (!travelerId && m.type === "shift" && preMan && postMan && preMan.id === postMan.id) {
+    const p0 = pre.def[preMan.id];
+    const p1 = post.def[preMan.id];
+    if (p0 && p1 && hypot(p1.x - p0.x, p1.y - p0.y) >= 3.0) travelerId = preMan.id;
+  }
+  const travelerRole = travelerId && s.byId[travelerId] ? normRole(s.byId[travelerId].role) : null;
+  const bump = !!m.bump;
+
+  const targetCovIds = new Set();
+  const ti = s.throwInfo;
+  const tSnap = !f.divertedCatch && ti && ti.targetId && ti.readSnapshot ? ti.readSnapshot.find((x) => x.id === ti.targetId) || null : null;
+  const targetLabel = tSnap && s.byId[ti.targetId] ? s.byId[ti.targetId].label : null;
+  if (tSnap) {
+    if (tSnap.near) targetCovIds.add(tSnap.near);
+    if (tSnap.contest) targetCovIds.add(tSnap.contest);
+  }
+
+  const dirOf = (p0, p1) => {
+    const dx = p1.x - p0.x;
+    const inward = Math.abs(p1.x - s.ballX) - Math.abs(p0.x - s.ballX);
+    if ((p0.x - s.ballX) * (p1.x - s.ballX) < 0 && Math.abs(dx) >= 4) return "across";
+    if (inward <= -2.0) return "inside";
+    if (inward >= 2.0) return "outside";
+    return "across";
+  };
+
+  const moved = [];
+  for (const d of covDefs) {
+    const p0 = pre.def[d.id];
+    const p1 = post.def[d.id];
+    if (!p0 || !p1) continue;
+    const dist = hypot(p1.x - p0.x, p1.y - p0.y);
+    if (dist >= 2.0) {
+      moved.push({ id: d.id, role: normRole(d.role), dist, dir: dirOf(p0, p1), onTarget: targetCovIds.has(d.id) });
+    }
+  }
+  moved.sort((a, b) => (b.onTarget ? 1 : 0) - (a.onTarget ? 1 : 0) || b.dist - a.dist);
+  const primary = moved[0] || null;
+  const tSnapPost = travelerId ? post.def[travelerId] : null;
+  const travelerPeak = tSnapPost && Number.isFinite(tSnapPost.peakDist) ? tSnapPost.peakDist : 0;
+
+  // A man tell from a traveling defender is ALWAYS visible; otherwise promote when
+  // a shifted defender hit the target, side counts changed, or a defender moved >= 3 yd.
+  const mattered = !!(
+    travelerId ||
+    sidesChanged ||
+    (primary && (primary.onTarget || primary.dist >= 3.0))
+  );
+
+  const countNote = sidesChanged
+    ? `Coverage alignment: ${preSides.L} left, ${preSides.R} right → ${postSides.L} left, ${postSides.R} right (${covTotal} coverage defenders).`
+    : null;
+
+  return {
+    who,
+    type: m.type,
+    covIsMan,
+    covTotal,
+    travelerId,
+    travelerRole,
+    travelerPeak,
+    bump,
+    preSides,
+    postSides,
+    sidesChanged,
+    targetLabel,
+    moved,
+    primary,
+    mattered,
+    countNote,
+  };
+}
+
+// Facts-only motion templates evaluated in strict priority order.
+// Visible chip carries ONLY the tell + defender who mattered (no side counts, no doubled receiver).
+// Silent (null) when nobody traveled, nobody shifted >= 2.0 yd, and side counts didn't change.
+export const MOTION_TEMPLATES = [
+  {
+    id: "MOTION_MAN",
+    fields: ["state.coverageKey", "state.motion.id", "state.motion.type", "state.motion.followerId", "state.motion.bump", "state.hc.preMotion", "state.hc.postMotion", "state.throwInfo.readSnapshot[].{near,contest}"],
+    predicate: (mf) => !!mf && (!!mf.travelerId || !!mf.bump || (mf.covIsMan && (mf.moved.length > 0 || mf.sidesChanged))),
+    format: (mf) => {
+      if (mf.travelerId) {
+        return `man: ${mf.travelerRole} traveled with ${mf.who}`;
+      }
+      const tag = mf.type === "shift" && !mf.bump ? "man (reset)" : "man (passed off)";
+      if (mf.primary && mf.primary.onTarget && mf.targetLabel) {
+        return `${tag}: nobody traveled, ${mf.primary.role} shifted ${mf.primary.dist.toFixed(1)} yd ${mf.primary.dir} onto ${mf.targetLabel}`;
+      }
+      if (mf.primary) {
+        return `${tag}: nobody traveled with ${mf.who}, ${mf.primary.role} shifted ${mf.primary.dist.toFixed(1)} yd ${mf.primary.dir}`;
+      }
+      return `${tag}: nobody traveled with ${mf.who}`;
+    },
+  },
+  {
+    id: "MOTION_ZONE",
+    fields: ["state.coverageKey", "state.motion.id", "state.motion.followerId", "state.motion.bump", "state.hc.preMotion", "state.hc.postMotion", "state.throwInfo.readSnapshot[].{near,contest}"],
+    predicate: (mf) => !!mf && !mf.travelerId && !mf.bump && !mf.covIsMan && (mf.sidesChanged || mf.moved.length > 0),
+    format: (mf) => {
+      const shift = mf.primary
+        ? `, ${mf.primary.role} shifted ${mf.primary.dist.toFixed(1)} yd ${mf.primary.dir}${mf.primary.onTarget && mf.targetLabel ? ` onto ${mf.targetLabel}` : ""}`
+        : "";
+      return `zone: nobody traveled${shift}`;
+    },
+  },
+];
+
+function motionSummary(play, f) {
+  const mf = motionFacts(play, f);
+  if (!mf) return null;
+  for (const tpl of MOTION_TEMPLATES) {
+    if (tpl.predicate(mf)) {
+      return { id: tpl.id, text: tpl.format(mf), mattered: mf.mattered, countNote: mf.countNote };
+    }
+  }
+  return null;
+}
+
 // High-priority actionable cues that must NEVER hide inside collapsed Snap notes:
-// gassed player to sub, repeat-call DC recognition, unbought fake, safety depth.
-function buildAlerts(play, result, cov) {
+// gassed player to sub, repeat-call DC recognition, material motion tell, unbought fake, safety depth.
+function buildAlerts(play, result, cov, motion) {
   const s = play.state;
   const { defense } = s.hc;
   const hcPlay = s.hc.play;
@@ -1134,6 +1282,11 @@ function buildAlerts(play, result, cov) {
         ? `DC has seen ${hcPlay.name} ${times} here — dialed up ${cov.name} to counter it.`
         : `DC has seen ${hcPlay.name} ${times} here — defenders broke faster.`,
     });
+  }
+
+  // 3. Material pre-snap motion tell (below Sub and Scouted; card height budget unchanged at 2 alerts).
+  if (motion && motion.mattered) {
+    alerts.push({ tone: "info", tag: "Motion", text: motion.text });
   }
 
   // 3. Unbought play-action fake.
@@ -1225,6 +1378,7 @@ export function pendingExplain(play, entry, total = 12) {
       detail: "",
     },
     alerts: [],
+    motion: null,
     counter: { label: "", strong: false, show: false, text: "" },
     defense: {
       personnel: personnelName(defense.personnel),
@@ -1359,7 +1513,9 @@ export function explain(play, entry, grade) {
         : "Wrong call for that look.";
   const tag = !hcPlay.custom && isDropback(hcPlay) ? tagOf(call) : null;
   const decider = pickDecider(f);
-  const alerts = buildAlerts(play, result, cov);
+  const motion = motionSummary(play, f);
+  const alerts = buildAlerts(play, result, cov, motion);
+  const motionInAlerts = alerts.some((a) => a.tag === "Motion");
   const counter = counterLine(play, call, hcPlay, cov, letter);
   return {
     twoPt: isTwoPt,
@@ -1372,6 +1528,7 @@ export function explain(play, entry, grade) {
     built,
     decider,
     alerts,
+    motion: motion ? { ...motion, inAlerts: motionInAlerts } : null,
     counter,
     defense: {
       personnel: personnelName(defense.personnel),
