@@ -1,4 +1,4 @@
 // Written by scripts/qb-sim/build-first-snaps.mjs: the mark of the simulation
 // (a hash of qb/js/sim) that drew the shipped first snaps. A file with any
 // other mark is never used.
-export const SIM_ID = "6eaa8a3a52218f5d";
+export const SIM_ID = "b5370c0419056eba";

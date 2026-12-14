@@ -74,6 +74,9 @@ export function createOracle() {
       }
     });
   return {
+    warmKeys: () => {
+      keyChannel();
+    },
     analyze: (setup) => call({ type: "analyze", setup }).then((r) => r.analysis),
     // A Daily snap drawn again under a game's own options (game.js replaceSnap).
     replace: (game, index, snapOptions) => call({ type: "replace", knobs: game.knobs, options: stripPrebuilt(game.options), scenarios: game.scenarios.map(plain), weather: game.weather, index, snapOptions }).then((r) => r.scenario),

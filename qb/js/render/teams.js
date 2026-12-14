@@ -83,6 +83,13 @@ const SUPER_BOWL_HOME = {
   "sb58-chiefs-regulation-tying-fg": "KC",
 };
 
+// Whether a Situation is played at a neutral site (Super Bowl) rather than
+// either team's home stadium (normal count, never road crowd noise).
+export function situationNeutralSite(situation) {
+  if (!situation) return false;
+  return Boolean(SUPER_BOWL_HOME[situation.id] || /Super Bowl/i.test(situation.game || ""));
+}
+
 // Whether the offense in a Situation is the road team (away white jerseys) or
 // the home team (dark jerseys, home stadium & endzones).
 export function situationRoad(situation) {

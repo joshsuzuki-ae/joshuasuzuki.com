@@ -45,7 +45,7 @@ export function situationCard(app) {
   return h(
     "div",
     { class: "card" },
-    h("h2", { text: `${sit.dd} on ${sit.spot.toLowerCase()}` }),
+    h("h2", { text: scenario && scenario.isTwoPt ? "2-Pt Try from the 2" : `${sit.dd} on ${sit.spot.toLowerCase()}` }),
     context ? h("div", { class: "sub", text: context }) : null,
     h("div", { class: "sub" }, h("b", { text: scenario.play && !state.killed && !state.audibled ? scenario.play.name : c.name }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}${state.book ? ` · ${state.book.name}` : ""}`)
   );

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { createGameEvents } from "../qb/js/app/game-events.js";
 import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { createSituationsController } from "../qb/js/app/situations-flow.js";
-import { situationClockTools } from "../qb/js/ui/situations-ui.js";
+import { situationClockTools, situationPickerModal, situationScorebug, situationSideCard, situationSummaryModal } from "../qb/js/ui/situations-ui.js";
 import { SITUATIONS } from "../qb/js/sim/situations.js";
-import { resolveTheme, situationRoad, teamByCode } from "../qb/js/render/teams.js";
+import { resolveTheme, situationNeutralSite, situationRoad, teamByCode } from "../qb/js/render/teams.js";
 import { analyzeSnap } from "../qb/js/sim/oracle.js";
 import { createTendencies } from "../qb/js/app/tendencies.js";
 
@@ -41,6 +41,7 @@ function makeHarness() {
   const sitHooks = {
     tickPresnap: (dt) => sitCtrl && sitCtrl.tickPresnap(dt),
     applyCommandCost: (d) => sitCtrl && sitCtrl.applyCommandCost(d),
+    onBeforeSnap: () => sitCtrl && sitCtrl.onBeforeSnap(),
     onSnapCompleted: (e) => sitCtrl && sitCtrl.onSnapCompleted(e),
   };
   const ui = {
@@ -288,4 +289,212 @@ test("Every Situation resolves both teams in their own colors, including histori
   assert.equal(stlTheme.away.abbr, "TEN");
   assert.equal(stlTheme.defense.jersey, "#003594", "STL wears royal blue at home");
   assert.equal(stlTheme.offense.jersey, "#F3F2EE", "TEN wears white away");
+});
+
+function withFakeDom(fn) {
+  class FakeNode {
+    constructor(tag, text = "") {
+      this.tag = tag;
+      this.textContent = text;
+      this.children = [];
+      this.attrs = {};
+      this.style = { setProperty() {} };
+      this.dataset = {};
+    }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener() {}
+    append(...nodes) { this.children.push(...nodes); }
+  }
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  globalThis.Node = FakeNode;
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (t) => new FakeNode("#text", t),
+  };
+  const allText = (node) => {
+    if (!node) return "";
+    if (Array.isArray(node)) return node.map(allText).join(" ");
+    if (typeof node === "string") return node;
+    const own = node.textContent || "";
+    const kids = node.children ? node.children.map(allText).join(" ") : "";
+    return [own, kids].filter(Boolean).join(" ");
+  };
+  try {
+    return fn({ allText });
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+  }
+}
+
+test("Situations playtest regressions: live 2-pt snap is snappable, uses goal-line concept, hides clock tools, and excludes NFL QB stats", () => {
+  const { app, flow, sitCtrl } = makeHarness();
+  const game = sitCtrl.start("2023-mnf-titans-down-14-dolphins", { seed: "test-2pt-fix", asyncAnalyze: false });
+  const s = game.sitGame.series;
+
+  // Score a TD to open Try choice.
+  app.state.phase = "dead";
+  app.state.t = 4;
+  app.state.result = { kind: "complete", yards: 75, td: true, t: 4 };
+  sitCtrl.onSnapCompleted(null);
+  assert.equal(sitCtrl.availableActions().pendingTry, true);
+
+  const statsBefore = { ...game.stats };
+  sitCtrl.chooseTry("two");
+  assert.equal(game.pendingTwoPt, true);
+  assert.equal(sitCtrl.availableActions().pendingTry, false, "live 2-pt snap is not blocked by pendingTry");
+  assert.equal(app.scenario.isTwoPt, true);
+  assert.notEqual(app.scenario.concept, "fourVerts", "2-pt try picks a short/goal-line concept");
+
+  // Space (flow.doSnap) snaps cleanly into live phase!
+  for (let i = 0; i < 4 && app.state.phase === "presnap"; i++) {
+    flow.doSnap();
+    flow.tick(0.5);
+  }
+  assert.equal(app.state.phase, "live", "2-pt try snaps into live phase");
+
+  // Scorebug and clock tools on live 2-pt try.
+  withFakeDom(({ allText }) => {
+    assert.equal(situationClockTools(sitCtrl, { phase: "presnap" }), null, "clock tools hidden during live 2-pt try");
+    const bugText = allText(situationScorebug(game));
+    assert.match(bugText, /2-Pt Try/);
+    assert.match(bugText, /OPP 2/);
+    assert.doesNotMatch(bugText, /\bopp 2\b/);
+  });
+
+  // Completing the 2-pt try does NOT increment NFL QB passing stats.
+  app.state.phase = "dead";
+  app.state.result = { kind: "complete", yards: 2, td: true, t: 2.2 };
+  sitCtrl.onSnapCompleted({ grade: { play: 1 } });
+  assert.deepEqual(game.stats, statsBefore, "2-pt conversion does not count toward NFL QB passing stats");
+});
+
+test("Situations playtest regressions: frame-loop delay fires once, clockCtx refreshes live, and spikes handle 2MW & pass attempts", () => {
+  const { app, flow, sitCtrl, log } = makeHarness();
+  const game = sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "test-delay-once", asyncAnalyze: false });
+  const s = game.sitGame.series;
+
+  // Live clockCtx sync on tickPresnap and onBeforeSnap (flow.hut).
+  s.running = true;
+  s.clock = 60;
+  s.playClock = 20;
+  sitCtrl.tickPresnap(4);
+  assert.equal(app.state.clockCtx.series.clock, 56, "clockCtx reflects pre-snap clock burn");
+
+  // Real flow.tick() reaching playClock 0 fires delay exactly ONCE, keeps down & consecutiveDelays intact.
+  const downBefore = s.down;
+  s.playClock = 0.05;
+  flow.tick(0.2);
+  flow.tick(0.2);
+  assert.equal(s.down, downBefore, "delay of game never advances down");
+  assert.equal(s.consecutiveDelays, 1, "consecutiveDelays preserved (not wiped by double apply)");
+  assert.equal(game.snaps.length, 1, "exactly one delay snap recorded");
+
+  // Spike right before 2:00 hits 2MW without spiking, preserving down and pass attempts.
+  const h2 = makeHarness();
+  const g2 = h2.sitCtrl.start("2023-mnf-titans-down-14-dolphins", { seed: "test-spike-2mw", asyncAnalyze: false });
+  const s2 = g2.sitGame.series;
+  s2.quarter = 4;
+  s2.clock = 124;
+  s2.twoMinute = false;
+  s2.running = true;
+  g2.needRunoff = true;
+  h2.app.state.phase = "dead";
+  const attBefore = g2.stats.att;
+  const dBefore = s2.down;
+  h2.sitCtrl.doSpike();
+  assert.equal(s2.clock, 120);
+  assert.equal(s2.twoMinute, true);
+  assert.equal(s2.down, dBefore, "2MW stops clock before spike without costing a down");
+  assert.equal(g2.stats.att, attBefore, "2MW non-spike does not count as a pass attempt");
+  assert.doesNotMatch(h2.log.barks.at(-1) || "", /Spiked it/i);
+
+  // Actual spike on running clock after 2MW increments pass attempts.
+  s2.running = true;
+  s2.clock = 40;
+  h2.sitCtrl.doSpike();
+  assert.equal(g2.stats.att, attBefore + 1, "actual spike counts as a pass attempt");
+  assert.equal(s2.down, dBefore + 1);
+});
+
+test("Situations playtest regressions: neutral-site crowdNoise, quick kneels, FG specialResult, runoff preview, safety recap, and summary badges", () => {
+  // Neutral site Super Bowl & home vs road crowdNoise (Broken #10).
+  const sb34 = SITUATIONS.find((x) => x.id === "sb34-titans-one-yard-short");
+  const chiHome = SITUATIONS.find((x) => x.id === "2025-wc-bears-down-11-packers");
+  const balRoad = SITUATIONS.find((x) => x.id === "2012-div-ravens-mile-high-miracle");
+  assert.equal(situationNeutralSite(sb34), true);
+  assert.equal(situationNeutralSite(chiHome), false);
+  const hSb = makeHarness();
+  hSb.app.knobs = { crowdNoise: 0.9 }; // stale Daily Five road knob must NOT bleed into Situation
+  const gSb = hSb.sitCtrl.start(sb34.id, { seed: "sb34", asyncAnalyze: false });
+  assert.equal(gSb.knobs.crowdNoise, 0, "Super Bowl neutral site has no road silent count");
+  const gHome = hSb.sitCtrl.start(chiHome.id, { seed: "chi", asyncAnalyze: false });
+  assert.equal(gHome.knobs.crowdNoise, 0, "Home Situation has crowdNoise 0 even when Daily knobs had road noise");
+  const gRoad = hSb.sitCtrl.start(balRoad.id, { seed: "bal", asyncAnalyze: false });
+  assert.ok(gRoad.knobs.crowdNoise > 0, "Road Situation gets road crowdNoise");
+
+  // Consecutive kneels skip huddle (noHuddle: true) (Confusing #1, Slow #3).
+  const hKneel = makeHarness();
+  const gKneel = hKneel.sitCtrl.start("2003-div-patriots-138-edge", { seed: "kneel-fast", asyncAnalyze: false });
+  gKneel.sitGame.series.down = 1;
+  gKneel.sitGame.series.clock = 90;
+  gKneel.sitGame.series.oppTimeouts = 0;
+  hKneel.sitCtrl.doKneel();
+  assert.equal(hKneel.app.huddle, false, "kneel skips pass huddle jog");
+
+  // Out-of-range FG refused by shared MAX_FG_DIST = 68; in-range FG sets specialResult and clears lastEntry.
+  const hFg = makeHarness();
+  const gFg = hFg.sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "fg-card", asyncAnalyze: false });
+  gFg.sitGame.series.los = 48; // 69-yard attempt -> out of range
+  assert.equal(hFg.sitCtrl.doFieldGoal(), false, "69-yd FG refused");
+  gFg.sitGame.series.los = 49; // 68-yard attempt -> max allowed
+  hFg.app.lastEntry = { fake: true };
+  hFg.sitCtrl.doFieldGoal();
+  assert.ok(gFg.specialResult && gFg.specialResult.kind === "fg", "specialResult recorded on FG");
+  assert.equal(hFg.app.lastEntry, null, "previous pass play cleared on FG");
+
+  // Dead-ball runoff preview promotes Timeout when next snap would expire clock (Confusing #3).
+  const hRun = makeHarness();
+  const gRun = hRun.sitCtrl.start("2021-div-chiefs-13-seconds-fg", { seed: "runoff-prev", asyncAnalyze: false });
+  const sRun = gRun.sitGame.series;
+  sRun.running = true;
+  sRun.clock = 10;
+  sRun.timeouts = 1;
+  gRun.needRunoff = true;
+  const prev = hRun.sitCtrl.availableActions();
+  assert.equal(prev.nextRunoff.expires, true);
+
+  withFakeDom(({ allText }) => {
+    const tools = situationClockTools(hRun.sitCtrl, { phase: "dead" });
+    const toBtn = tools[0].children.find((b) => allText(b).includes("Timeout"));
+    assert.ok(toBtn && (toBtn.className || "").includes("primary"), "Timeout promoted to primary when next snap expires clock");
+
+    // Safety recap card names the safety with positive points to defense (Confusing #4).
+    const hSaf = makeHarness();
+    const gSaf = hSaf.sitCtrl.start("2003-div-patriots-138-edge", { seed: "saf-recap", asyncAnalyze: false });
+    gSaf.recap = {
+      kind: "nextPossession",
+      prevOver: { kind: "safety", points: -2, note: "Safety." },
+      opponentDrive: { note: "Opponent punted." },
+    };
+    const sideText = allText(situationSideCard(gSaf));
+    assert.match(sideText, /Previous possession: Safety\. \(\+2 pts to/);
+
+    // Summary badges for Q2 score_half and win-only tie (Broken #7).
+    const hQ2 = makeHarness();
+    const gQ2 = hQ2.sitCtrl.start("2016-wc-packers-q2-halftime-td", { seed: "q2-badge", asyncAnalyze: false });
+    gQ2.sitGame.over = { status: "tie", achieved: false, us: 10, them: 7, reason: "Put 3 on the board before halftime.", drives: [] };
+    assert.match(allText(situationSummaryModal(gQ2, {})), /Short of Target/);
+    gQ2.sitGame.over = { status: "loss", achieved: false, us: 7, them: 7, reason: "Came away empty before halftime.", drives: [] };
+    assert.match(allText(situationSummaryModal(gQ2, {})), /Empty at Halftime/);
+
+    const hWin = makeHarness();
+    const gWin = hWin.sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "win-tie", asyncAnalyze: false });
+    gWin.sitGame.over = { status: "tie", achieved: false, us: 17, them: 17, reason: "Finished tied 17-17, short of the win.", drives: [] };
+    assert.match(allText(situationSummaryModal(gWin, {})), /Tied — Short of Win/);
+
+    // Picker backLabel customization (Confusing #10).
+    assert.match(allText(situationPickerModal({ onPick() {}, onBack() {}, backLabel: "Back to game" })), /Back to game/);
+  });
 });

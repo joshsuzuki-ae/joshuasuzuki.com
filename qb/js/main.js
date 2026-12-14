@@ -19,6 +19,7 @@ import { createGameEvents } from "./app/game-events.js";
 import { wireSound } from "./app/sound-wiring.js";
 import { lineProgress } from "./app/call-flow.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "./app/snap-flow.js";
+import { MAX_FG_DIST, fieldGoal } from "./sim/series.js";
 import { createSituationsController } from "./app/situations-flow.js";
 import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationPickerModal, situationSummaryModal } from "./ui/situations-ui.js";
 import { shippedFirstSnap, hasShippedDay } from "./app/first-snaps.js";
@@ -163,6 +164,7 @@ const oracle = createOracle();
 // ---------------------------------------------------------------- game flow
 
 const sitHooks = {
+  onBeforeSnap: () => sitCtrl && sitCtrl.onBeforeSnap(),
   tickPresnap: (dt) => sitCtrl && sitCtrl.tickPresnap(dt),
   applyCommandCost: (d) => sitCtrl && sitCtrl.applyCommandCost(d),
   onSnapCompleted: (e) => sitCtrl && sitCtrl.onSnapCompleted(e),
@@ -243,6 +245,8 @@ const sitCtrl = createSituationsController({
     bark: (text) => showBark(text),
     banner: (text, tone) => showBanner(text, tone),
     lowerThird: (entry) => showLowerThird(entry),
+    hideLowerThird: () => (lowerThird.hidden = true),
+    radio: { hide: () => (radio.hidden = true) },
     situationSummary: () => showSituationSummary(),
   },
 });
@@ -314,12 +318,15 @@ function showBanner(text, tone) {
 function buildDots() {
   clear(dots);
   const g = app.game;
-  if (!g || g.mode !== "daily") return;
+  const r = $("[data-rating]");
+  if (!g || g.mode !== "daily") {
+    if (r) r.hidden = true;
+    return;
+  }
   for (let i = 0; i < g.total; i++) {
     const s = g.snaps[i];
     dots.append(h("span", { class: s ? `g-${mark(s.grade.play)}` : i === g.index ? "current" : "" }));
   }
-  const r = $("[data-rating]");
   r.hidden = !g.snaps.length;
   $("[data-rating-val]").textContent = passerRating(g.stats).toFixed(1);
 }
@@ -352,7 +359,9 @@ function flushUI() {
 function refreshLayout() {
   const s = app.state;
   const sitMode = isSituation();
-  const holdPanel = sitMode && (app.game.recap || (app.game.sitGame.series && (app.game.sitGame.series.pendingTry || app.game.sitGame.series.over)));
+  const ser = sitMode && app.game.sitGame ? app.game.sitGame.series : null;
+  const pendingTryChoice = !!(ser && ser.pendingTry && !app.game.pendingTwoPt);
+  const holdPanel = sitMode && (app.game.recap || app.game.specialResult || pendingTryChoice || (ser && ser.over));
   const live = !holdPanel && s && (s.phase === "presnap" ? !app.huddle : s.phase !== "dead");
   gameEl.classList.toggle("broadcast", !!live);
   gameEl.classList.toggle("is-situation", sitMode);
@@ -363,7 +372,10 @@ function phaseKey() {
   if (!s) return "";
   const p = s.phase === "air" || s.phase === "yac" ? "live" : s.phase;
   const stage = p === "presnap" && app.flow ? app.flow.stage + (app.flow.replaying ? "r" : "") : "";
-  const sitKey = isSituation() ? `:${app.game.recap ? "r" : ""}${app.game.sitGame.series && app.game.sitGame.series.pendingTry ? "t" : ""}${app.game.sitGame.series && app.game.sitGame.series.over ? "o" : ""}` : "";
+  const ser = isSituation() && app.game.sitGame ? app.game.sitGame.series : null;
+  const sitKey = isSituation()
+    ? `:${app.game.recap ? "r" : ""}${app.game.specialResult ? "s" : ""}${app.game.pendingTwoPt ? "2" : ""}${ser && ser.pendingTry && !app.game.pendingTwoPt ? "t" : ""}${ser && ser.over ? "o" : ""}`
+    : "";
   return `${s.setup.seed}:${p}:${app.huddle}:${stage}${sitKey}`;
 }
 
@@ -379,10 +391,11 @@ function refreshPanel(changed) {
   if (!s) return;
   const frag = [];
   if (isSituation()) {
-    frag.push(situationSideCard(app.game));
-    if (s.phase === "dead" && app.lastEntry && !app.game.recap) {
+    const showGrade = s.phase === "dead" && !!app.lastEntry && !app.game.recap && !app.game.specialResult;
+    frag.push(situationSideCard(app.game, { compact: showGrade }));
+    if (showGrade) {
       frag.push(resultCard(app, app.lastEntry));
-    } else if (!app.game.recap) {
+    } else if (!app.game.recap && !app.game.specialResult) {
       frag.push(situationCard(app));
       if (s.phase === "presnap") {
         frag.push(callCard(app));
@@ -437,9 +450,18 @@ function refreshActions(changed) {
   if (s.phase === "presnap" && app.huddle) {
     const f = app.flow;
     if (f.stage === "recall") out.push(app.recall ? recallBlock(app) : wristBlock(app));
-    if (f.stage === "call" || f.stage === "relay") out.push(btn(f.afterReplay === "recall" ? "Back to relaying it" : "Skip to the line", ["Space"], () => skipAhead(), "primary"));
-    else if (f.stage === "break") out.push(btn("Ready, break!", null, null, "primary", true));
-    if (f.stage !== "break") out.push(h("div", { class: "tools" }, btn(f.replaying ? "Replaying…" : "Hear the call again", ["R"], () => replayTheCall(), "ghost", f.replaying)));
+    const huddleBtns = [];
+    if (f.stage === "call" || f.stage === "relay") huddleBtns.push(btn(f.afterReplay === "recall" ? "Back to relaying it" : "Skip to the line", ["Space"], () => skipAhead(), "primary"));
+    else if (f.stage === "break") huddleBtns.push(btn("Ready, break!", null, null, "primary", true));
+    if (f.stage !== "break") huddleBtns.push(btn(f.replaying ? "Replaying…" : "Hear the call again", ["R"], () => replayTheCall(), "ghost", f.replaying));
+    if (isSituation()) {
+      if (huddleBtns.length) out.push(h("div", { class: "dock-main" }, ...huddleBtns));
+      const sitTools = situationClockTools(sitCtrl, { phase: "presnap" });
+      if (sitTools) out.push(...sitTools);
+    } else {
+      if (huddleBtns[0]) out.push(huddleBtns[0]);
+      if (huddleBtns[1]) out.push(h("div", { class: "tools" }, huddleBtns[1]));
+    }
   } else if (s.phase === "presnap") {
     // Pressed while a called shift or motion runs, the huts wait for it (engine.js "hut").
     // After a call at the line, while the answer key under it is made, a press waits for it (snap-flow.js keyUnderCalls).
@@ -473,7 +495,19 @@ function refreshActions(changed) {
     if (isSituation()) {
       if (g.over) out.push(btn("See summary", ["Space"], () => showSituationSummary(), "primary"));
       else {
-        out.push(h("div", { class: "dock-main" }, btn("Next snap", ["Space"], () => sitCtrl.nextSnap(), "primary"), btn("Teach tape", ["R"], () => startReplay(), "ghost")));
+        const info = sitCtrl.availableActions();
+        const nr = info && info.nextRunoff;
+        const nextLabel = nr
+          ? nr.expires
+            ? "Next snap · clock expires!"
+            : nr.hitsTwoMin
+              ? "Next snap · 2MW"
+              : `Next snap · -${nr.seconds}s`
+          : "Next snap";
+        const nextCls = nr && nr.expires && info.timeout ? "" : "primary";
+        const mainBtns = [btn(nextLabel, ["Space"], () => sitCtrl.nextSnap(), nextCls)];
+        if (app.lastEntry) mainBtns.push(btn("Teach tape", ["R"], () => startReplay(), "ghost"));
+        out.push(h("div", { class: "dock-main" }, ...mainBtns));
         const sitTools = situationClockTools(sitCtrl, { phase: "dead" });
         if (sitTools) out.push(...sitTools);
       }
@@ -543,7 +577,16 @@ function refreshStrip() {
   const s = app.state;
   if (!s) return;
   let text = "";
-  if (s.phase === "presnap") {
+  const sitInfo = isSituation() ? sitCtrl.availableActions() : null;
+  if (sitInfo && sitInfo.recap) {
+    text = "Press Space to take the field for the next possession.";
+  } else if (sitInfo && sitInfo.pendingTry) {
+    text = "Touchdown! Press 1 for the PAT or 2 to go for two.";
+  } else if (sitInfo && sitInfo.series && sitInfo.series.over) {
+    text = sitInfo.canOnside ? "Press Space for a normal kickoff, or O for a declared onside kick." : "Press Space to continue.";
+  } else if (sitInfo && app.game.over) {
+    text = "Final whistle. Press Space to see your summary.";
+  } else if (s.phase === "presnap") {
     const f = app.flow;
     const touch = matchMedia("(hover: none)").matches;
     if (app.huddle && f.stage === "call") text = f.replaying ? "Hearing it again. The play clock holds." : touch ? "The call is coming in. Tap Skip once you have it." : "The call is coming in. Space skips to the line; R plays it again.";
@@ -556,20 +599,27 @@ function refreshStrip() {
     if (s.drop.option && s.ball.state === "held" && !s.qbPulled) text = "Read the ringed end: he crashes, keep it. He sits, give it.";
     else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh && !s.drop.run) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
-  } else if (s.phase === "dead" && app.lastEntry) {
-    if (isSituation()) {
-      const info = sitCtrl.availableActions();
-      if (info && info.recap) text = "Press Space to take the field for the next possession.";
-      else if (info && info.pendingTry) text = "Touchdown! Press 1 for the PAT or 2 to go for two.";
-      else if (info && info.series && info.series.over) text = info.canOnside ? "Press Space for a normal kickoff, or O for a declared onside kick." : "Press Space to continue.";
-      else if (app.game.over) text = "Final whistle. See your summary.";
-      else text = "Press Space for the next snap, O for timeout, X to spike, or R for teach tape.";
-    } else if (app.game.over) text = "That's your five. See your day.";
-    else text = matchMedia("(hover: none)").matches ? "Watch the teach tape, or go to the next snap." : "Press R for the teach tape, or Space for the next snap.";
+  } else if (s.phase === "dead") {
+    if (sitInfo) {
+      if (sitInfo.nextRunoff && sitInfo.nextRunoff.expires && sitInfo.timeout) {
+        text = "Clock runs out before the next snap — press O for timeout!";
+      } else {
+        const opts = ["Space for the next snap"];
+        if (sitInfo.timeout) opts.push("O for timeout");
+        if (sitInfo.spike) opts.push("X to spike");
+        if (sitInfo.fg) opts.push("G for FG");
+        if (app.lastEntry) opts.push("R for teach tape");
+        text = `Press ${opts.length > 1 ? `${opts.slice(0, -1).join(", ")}, or ${opts[opts.length - 1]}` : opts[0]}.`;
+      }
+    } else if (app.lastEntry) {
+      if (app.game.over) text = "That's your five. See your day.";
+      else text = matchMedia("(hover: none)").matches ? "Watch the teach tape, or go to the next snap." : "Press R for the teach tape, or Space for the next snap.";
+    }
   }
   strip.textContent = text;
   refreshKeyline();
-  strip.classList.toggle("coach", !!prefs.coach && app.game && app.game.snaps.length < 2 && s.phase !== "dead");
+  const coachActive = !!prefs.coach && app.game && app.game.snaps.length < 2 && s.phase !== "dead" && !(sitInfo && (sitInfo.recap || sitInfo.pendingTry || (sitInfo.series && sitInfo.series.over)));
+  strip.classList.toggle("coach", coachActive);
 }
 
 // The keys for this step, always in the same words.
@@ -577,9 +627,21 @@ function refreshKeyline() {
   const s = app.state;
   const items = [];
   const k = (keys, label) => items.push(h("span", {}, kbd(...keys), label));
-  if (s.phase === "presnap" && app.huddle) {
+  const sitInfo = isSituation() ? sitCtrl.availableActions() : null;
+  if (sitInfo && sitInfo.recap) {
+    k(["Space"], "take the field");
+  } else if (sitInfo && sitInfo.pendingTry) {
+    k(["1"], "PAT");
+    k(["2"], "go for 2");
+  } else if (sitInfo && sitInfo.series && sitInfo.series.over) {
+    k(["Space"], sitInfo.canOnside ? "kickoff" : "continue");
+    if (sitInfo.canOnside) k(["O"], "onside kick");
+  } else if (sitInfo && app.game.over) {
+    k(["Space"], "summary");
+  } else if (s.phase === "presnap" && app.huddle) {
     if (app.flow.stage === "call" || app.flow.stage === "relay") k(["Space"], "skip to the line");
     if (app.flow.stage !== "break") k(["R"], "hear the call again");
+    if (sitInfo && sitInfo.timeout) k(["O"], "timeout");
   } else if (s.phase === "presnap") {
     k(["Space"], s.snapCount === 2 && !s.huts ? "hut" : "snap");
     k(["R"], "hear the call again");
@@ -593,9 +655,16 @@ function refreshKeyline() {
       k(["C"], "check down");
       k(["T"], "throw away");
     }
-  } else if (s.phase === "dead" && app.lastEntry) {
-    k(["Space"], app.game.over ? "results" : "next snap");
-    k(["R"], "teach tape");
+  } else if (s.phase === "dead") {
+    if (sitInfo) {
+      k(["Space"], "next snap");
+      if (sitInfo.timeout) k(["O"], "timeout");
+      else if (sitInfo.spike) k(["X"], "spike");
+      if (app.lastEntry) k(["R"], "teach tape");
+    } else if (app.lastEntry) {
+      k(["Space"], app.game.over ? "results" : "next snap");
+      k(["R"], "teach tape");
+    }
   }
   clear(keyline).append(...items);
 }
@@ -624,8 +693,9 @@ function refreshHud() {
   }
   const right = [];
   if (s.phase === "presnap") right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "" }));
-  else if (s.phase === "dead") right.push(h("span", { text: app.lastEntry ? app.lastEntry.grade.coverage : "" }));
-  else right.push(h("span", { class: "playclock", "data-stopwatch": "", text: pocketTime(s).toFixed(1) }));
+  else if (s.phase === "dead") {
+    if (app.lastEntry && app.lastEntry.grade && app.lastEntry.grade.coverage) right.push(h("span", { text: app.lastEntry.grade.coverage }));
+  } else right.push(h("span", { class: "playclock", "data-stopwatch": "", text: pocketTime(s).toFixed(1) }));
   clear(hudTr).append(...right);
   hudTr.hidden = !right.length;
 }
@@ -633,7 +703,7 @@ function refreshHud() {
 function tickHud() {
   const s = app.state;
   if (!s) return;
-  if (isSituation()) updateSituationClockHud(hudTl, app.game);
+  if (isSituation()) updateSituationClockHud(hudTl, app.game, panel);
   const pc = hudTr.querySelector("[data-playclock]");
   if (pc && s.phase === "presnap") {
     pc.textContent = String(Math.max(0, Math.ceil(s.playClock)));
@@ -801,7 +871,10 @@ window.addEventListener("keydown", (ev) => {
   if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "SELECT")) return;
   const code = ev.code;
   if (!overlay.hidden) {
-    if (code === "Escape" && app.game) closeOverlay();
+    if (code === "Escape") {
+      if (app.overlayOnEscape) app.overlayOnEscape();
+      else if (app.game) closeOverlay();
+    }
     return;
   }
   const s = app.state;
@@ -838,12 +911,33 @@ window.addEventListener("keydown", (ev) => {
       if (code === "KeyO" && info.canOnside) return sitCtrl.advancePossessionStep({ onside: true });
       return;
     }
-    if ((s.phase === "presnap" && !app.huddle) || s.phase === "dead") {
-      if (code === "KeyO" && info && info.timeout) return sitCtrl.callOffenseTimeout();
-      if (code === "KeyX" && info && info.spike) return sitCtrl.doSpike();
-      if (code === "KeyN" && info && info.kneel) return sitCtrl.doKneel();
-      if (code === "KeyG" && info && info.fg) return sitCtrl.doFieldGoal();
-      if (code === "KeyU" && info && info.punt) return sitCtrl.doPunt();
+    if ((s.phase === "presnap" || s.phase === "dead") && info && !info.pendingTwoPt) {
+      if (code === "KeyO") {
+        if (info.timeout) return sitCtrl.callOffenseTimeout();
+        return showBark(
+          info.series.timeouts <= 0
+            ? "No timeouts remaining."
+            : info.series.deadBallTimeout && info.series.deadBallTimeout.off
+              ? "Already called a timeout during this dead ball."
+              : "Timeout unavailable right now."
+        );
+      }
+      if (code === "KeyX") {
+        if (info.spike) return sitCtrl.doSpike();
+        return showBark(info.series.running ? "Cannot spike right now." : "Cannot spike — clock is already stopped.");
+      }
+      if (code === "KeyN") {
+        if (info.kneel) return sitCtrl.doKneel();
+        return showBark("Cannot kneel right now.");
+      }
+      if (code === "KeyG") {
+        if (info.fg) return sitCtrl.doFieldGoal();
+        return showBark(fieldGoal(info.series).dist > MAX_FG_DIST ? `Out of field goal range (max ${MAX_FG_DIST} yd).` : "Field goal unavailable right now.");
+      }
+      if (code === "KeyU") {
+        if (info.punt) return sitCtrl.doPunt();
+        return showBark(info.series.down !== 4 ? "Punt is only available on 4th down." : "Inside opponent 25 — punt unavailable.");
+      }
       if (code === "KeyM") return sitCtrl.toggleTempo();
     }
   }
@@ -923,12 +1017,14 @@ $("[data-menu]").addEventListener("click", () => showMenu());
 
 function closeOverlay() {
   overlay.hidden = true;
+  app.overlayOnEscape = null;
   clear(overlay);
   if (app.state) app.paused = false;
 }
 
-function openOverlay(node) {
+function openOverlay(node, { onEscape } = {}) {
   clear(overlay).append(node);
+  app.overlayOnEscape = onEscape || null;
   overlay.hidden = false;
   app.paused = true;
 }
@@ -1072,11 +1168,15 @@ function showHelp() {
 const SHARE_MARKS = { dime: "\u{1F7E2}", plus: "\u{1F535}", even: "\u26AA", minus: "\u{1F7E1}", danger: "\u{1F534}", none: "\u2796" };
 
 function showSituationPicker() {
+  const inGame = !!app.game;
+  const back = () => (inGame ? closeOverlay() : showMenu());
   openOverlay(
     situationPickerModal({
       onPick: (sit) => sitCtrl.start(sit),
-      onBack: () => showMenu(),
-    })
+      onBack: back,
+      backLabel: inGame ? "Back to game" : "Back to menu",
+    }),
+    { onEscape: back }
   );
 }
 
@@ -1425,15 +1525,18 @@ if (params.has("debug")) window.qbApp = { app, sitCtrl, project, updateBasis, au
   app.preview = startSnap(previewGame, preview);
   app.theme = themeFor(previewGame);
   easeCamera(app.cam, cameraGoal(app.cam, app.preview, app.W / app.H), 0, true);
-  // Warm today's daily in the worker while the first screen is up (and, on a
-  // date with no shipped first snaps, the other books' after it).
-  buildDaily(dateKey);
-  flow.warmBooks(dateKey, (day) => hasShippedDay(day));
   const sitParam = params.get("situation");
   if (sitParam && sitCtrl.start(sitParam)) {
-    // Deep-linked directly into a verified real NFL situation.
-  } else if (!prefs.seenIntro) showIntro();
-  else showMenu();
+    // Deep-linked directly into a verified real NFL situation: skip Daily Five
+    // worker builds so the situation loads without background contention.
+  } else {
+    // Warm today's daily in the worker while the first screen is up (and, on a
+    // date with no shipped first snaps, the other books' after it).
+    buildDaily(dateKey);
+    flow.warmBooks(dateKey, (day) => hasShippedDay(day));
+    if (!prefs.seenIntro) showIntro();
+    else showMenu();
+  }
 }
 requestAnimationFrame(frame);
 

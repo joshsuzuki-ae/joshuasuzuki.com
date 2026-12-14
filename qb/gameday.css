@@ -903,28 +903,28 @@ html[data-look="gameday"] .overlay .modal {
   }
 
   html[data-look="gameday"] .game.is-situation .dock-main .btn {
-    min-height: 46px;
-    padding: 0 10px;
-    font-size: 16px;
+    min-height: 44px;
+    padding: 0 9px;
+    font-size: 15px;
   }
 
   html[data-look="gameday"] .game.is-situation .dock-main .btn.primary {
-    padding: 0 14px;
-    font-size: 19px;
+    padding: 0 13px;
+    font-size: 18px;
   }
 
   html[data-look="gameday"] .game.is-situation .sit-tools {
     margin-top: 0;
-    max-width: min(680px, calc(100vw - 320px));
+    max-width: min(740px, calc(100vw - 500px));
     justify-content: flex-end;
     flex-wrap: wrap-reverse;
     gap: 5px;
   }
 
   html[data-look="gameday"] .game.is-situation .sit-tools .btn {
-    min-height: 34px;
-    padding: 0 10px;
-    font-size: 15px;
+    min-height: 32px;
+    padding: 0 9px;
+    font-size: 14px;
   }
 
   html[data-look="gameday"] .side {
@@ -939,6 +939,25 @@ html[data-look="gameday"] .overlay .modal {
     scrollbar-width: none;
   }
 
+  html[data-look="gameday"] .game.is-situation .side {
+    bottom: 156px;
+  }
+
+  html[data-look="gameday"] .game:not(.broadcast) .banner {
+    right: 384px;
+    padding: 0 24px;
+  }
+
+  html[data-look="gameday"] .game:not(.broadcast) .banner .big {
+    font-size: clamp(38px, 5.2vw, 76px);
+    text-align: center;
+  }
+
+  html[data-look="gameday"] .game:not(.broadcast) .toast {
+    left: calc((100% - 384px) / 2);
+    max-width: calc(100% - 420px);
+  }
+
   html[data-look="gameday"] .game.broadcast .side {
     transform: translateX(30px);
   }
@@ -948,38 +967,72 @@ html[data-look="gameday"] .overlay .modal {
   }
 }
 
+html[data-look="gameday"] .overlay .modal.sit-modal {
+  overflow: hidden;
+}
+
+html[data-look="gameday"] .sit-tab {
+  border-radius: 0;
+  font-family: var(--display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+html[data-look="gameday"] .sit-tab.on {
+  color: var(--ink);
+}
+
+html[data-look="gameday"] .sit-card {
+  border-radius: 0;
+}
+
+html[data-look="gameday"] .scorebug .team .to-pips {
+  padding: 0;
+  border: 0;
+}
+
+html[data-look="gameday"] .scorebug .team .to-pips i {
+  width: 6px;
+  min-width: 0;
+  height: 3px;
+  padding: 0;
+  border: 0;
+  font-size: 0;
+}
+
 @media (min-width: 1100px) {
   html[data-look="gameday"] .game.is-situation .scorebug {
     left: auto;
-    right: calc(100vw - 568px);
+    right: calc(100vw - 534px);
   }
 
   html[data-look="gameday"] .game.is-situation .scorebug span {
-    padding: 0 11px;
+    padding: 0 9px;
   }
 
   html[data-look="gameday"] .game.is-situation .scorebug .team {
-    min-width: 100px;
-    gap: 10px;
-    padding: 0 10px;
+    min-width: 88px;
+    gap: 8px;
+    padding: 0 9px;
   }
 
   html[data-look="gameday"] .game.is-situation .clockbug {
     right: auto;
-    left: 568px;
+    left: 534px;
   }
 
   html[data-look="gameday"] .game.is-situation .keyline {
     left: 20px;
     bottom: 66px;
-    max-width: 460px;
+    max-width: 470px;
   }
 
   html[data-look="gameday"] .game.is-situation .hint {
     left: 20px;
-    bottom: 86px;
-    max-width: 460px;
-    font-size: 16px;
+    bottom: 92px;
+    max-width: 470px;
+    font-size: 15px;
+    line-height: 1.25;
   }
 
   html[data-look="gameday"] .game.is-situation .radio,
@@ -989,11 +1042,11 @@ html[data-look="gameday"] .overlay .modal {
   }
 
   html[data-look="gameday"] .game.is-situation .dock-main {
-    max-width: calc(100vw - 696px);
+    max-width: calc(100vw - 664px);
   }
 
   html[data-look="gameday"] .game.is-situation .sit-tools {
-    max-width: calc(100vw - 490px);
+    max-width: min(740px, calc(100vw - 500px));
   }
 }
 

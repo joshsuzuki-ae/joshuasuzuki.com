@@ -30,6 +30,17 @@ function timeoutPips(count) {
   );
 }
 
+const OVER_LABEL = {
+  downs: "Downs",
+  td: "Touchdown",
+  fg: "FG Good",
+  fgMiss: "FG Missed",
+  punt: "Punted",
+  int: "Int",
+  fumble: "Fumble",
+  safety: "Safety",
+};
+
 // Broadcast scorebug for Situations mode: real teams in their own colors (no
 // logos), live score, timeout pips, ticking game clock (with running dot),
 // down & distance, and spot.
@@ -59,55 +70,94 @@ export function situationScorebug(game, theme = null) {
     h("i", { class: "clock-dot", "aria-hidden": "true" }),
     `Q${s.quarter} ${clockText(s.clock)}`
   );
-  const dd = game.pendingTwoPt
-    ? "2-Pt Try"
-    : `${downLabel(s.down)} & ${s.los + s.togo >= 100 ? "Goal" : Math.max(1, Math.round(s.togo))}`;
-  const spot = game.pendingTwoPt ? "opp 2" : spotText(s.los);
+  let dd;
+  let spot;
+  if (game.pendingTwoPt) {
+    dd = "2-Pt Try";
+    spot = "OPP 2";
+  } else if (s.pendingTry) {
+    dd = "TD · Try";
+    spot = "OPP 2";
+  } else if (s.over) {
+    dd = s.over.kind === "clock" ? (s.quarter === 2 ? "Halftime" : "Final") : OVER_LABEL[s.over.kind] || "Drive over";
+    spot = spotText(s.los);
+  } else {
+    dd = `${downLabel(s.down)} & ${s.los + s.togo >= 100 ? "Goal" : Math.max(1, Math.round(s.togo))}`;
+    spot = spotText(s.los);
+  }
   return [offChip, defChip, clk, h("span", { class: "dd", text: dd }), h("span", { text: spot })];
 }
 
 // Update the live ticking game clock text & dot in-place (60 Hz safe).
-export function updateSituationClockHud(hudTl, game) {
+export function updateSituationClockHud(hudTl, game, panelEl = null) {
   const s = game && game.sitGame && game.sitGame.series;
+  if (!s) return;
   const el = hudTl && hudTl.querySelector("[data-sit-clock]");
-  if (!s || !el) return;
-  el.classList.toggle("running", !!s.running);
-  const textNode = el.lastChild;
-  const next = `Q${s.quarter} ${clockText(s.clock)}`;
-  if (textNode && textNode.nodeType === 3) {
-    if (textNode.nodeValue !== next) textNode.nodeValue = next;
-  } else {
-    el.append(next);
+  if (el) {
+    el.classList.toggle("running", !!s.running);
+    const textNode = el.lastChild;
+    const next = `Q${s.quarter} ${clockText(s.clock)}`;
+    if (textNode && textNode.nodeType === 3) {
+      if (textNode.nodeValue !== next) textNode.nodeValue = next;
+    } else {
+      el.append(next);
+    }
+  }
+  const sideEl = panelEl && panelEl.querySelector("[data-sit-side-clock]");
+  if (sideEl) {
+    const nextSide = `Q${s.quarter} ${clockText(s.clock)}${s.running ? " (running)" : " (stopped)"}`;
+    if (sideEl.textContent !== nextSide) sideEl.textContent = nextSide;
   }
 }
 
 // Side-panel card for active Situation status, need, possession, and recap.
-export function situationSideCard(game) {
+export function situationSideCard(game, { compact = false } = {}) {
   const sit = game.situation;
   const sg = game.sitGame;
   const s = sg.series;
   const grade = gameGrade(game);
   const stats = game.stats;
   const needText = NEED_LABEL[sit.need] || sit.need;
+  const metaRow = s
+    ? h(
+        "div",
+        { class: "sit-meta-row" },
+        h("span", { text: `${sit.offense} ${s.us}–${s.them} ${sit.defense}` }),
+        h("span", { "data-sit-side-clock": "", text: `Q${s.quarter} ${clockText(s.clock)}${s.running ? " (running)" : " (stopped)"}` }),
+        h("span", { text: `TO: ${s.timeouts} vs ${s.oppTimeouts}` }),
+        h("span", { text: game.tempo ? "Hurry-up" : "Huddle" })
+      )
+    : null;
+
+  if (compact && !game.recap && !game.specialResult) {
+    return h(
+      "div",
+      { class: "card sit-panel sit-panel-compact" },
+      h("div", { class: "sit-card-head" }, h("h3", { text: sit.title }), h("span", { class: `sit-pill sit-${sit.category}`, text: needText })),
+      metaRow
+    );
+  }
+
   const parts = [
     h("div", { class: "sit-card-head" }, h("h3", { text: sit.title }), h("span", { class: `sit-pill sit-${sit.category}`, text: needText })),
     h("p", { class: "sub", text: `${sit.game}${sit.date ? ` · ${sit.date.slice(0, 4)}` : ""} · Possession ${sg.possession}` }),
-    s
-      ? h(
-          "div",
-          { class: "sit-meta-row" },
-          h("span", { text: `${sit.offense} ${s.us}–${s.them} ${sit.defense}` }),
-          h("span", { text: `Q${s.quarter} ${clockText(s.clock)}${s.running ? " (running)" : " (stopped)"}` }),
-          h("span", { text: `TO: ${s.timeouts} vs ${s.oppTimeouts}` }),
-          h("span", { text: game.tempo ? "Hurry-up" : "Huddle" })
-        )
-      : null,
+    metaRow,
     h("p", { class: "sub", text: sit.brief }),
   ];
+
+  if (game.specialResult) {
+    const sp = game.specialResult;
+    const head = sp.kind === "fg" ? (sp.good ? `${sp.dist}-yd Field Goal — GOOD!` : `${sp.dist}-yd Field Goal — Missed`) : "Punt";
+    parts.push(h("div", { class: "sit-recap" }, h("strong", { text: head }), h("p", { text: sp.note })));
+  }
 
   if (game.recap) {
     const rec = game.recap;
     const lines = [];
+    if (rec.prevOver && rec.prevOver.note && rec.kind !== "onsideRecovered") {
+      const pts = rec.prevOver.kind === "safety" ? ` (+${Math.abs(rec.prevOver.points || 2)} pts to ${sit.defense})` : "";
+      lines.push(`Previous possession: ${rec.prevOver.note}${pts}`);
+    }
     if (rec.halftime) lines.push("Halftime — timeouts reset to 3 each for the second half.");
     if (rec.kickoff) lines.push(rec.kickoff.note);
     if (rec.opponentDrive) lines.push(rec.opponentDrive.note);
@@ -157,12 +207,26 @@ export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
     }
     return [btn("Continue", ["Space"], () => sitCtrl.advancePossessionStep({ onside: false }), "primary")];
   }
+  if (info.pendingTwoPt) return null;
   if (phase !== "presnap" && phase !== "dead") return null;
 
   const tools = [];
-  if (info.timeout) tools.push(btn(`Timeout (${info.series.timeouts})`, ["O"], () => sitCtrl.callOffenseTimeout()));
-  if (info.spike) tools.push(btn("Spike", ["X"], () => sitCtrl.doSpike()));
-  if (info.kneel) {
+  const timeoutUrgent = phase === "dead" && info.nextRunoff && info.nextRunoff.expires;
+  if (info.timeout) {
+    tools.push(btn(`Timeout (${info.series.timeouts})`, ["O"], () => sitCtrl.callOffenseTimeout(), timeoutUrgent ? "primary" : ""));
+  }
+  if (info.spike) {
+    const sp = info.spikeRunoff;
+    const spLabel = sp
+      ? sp.hitsTwoMin
+        ? "Spike · 2MW"
+        : sp.expires
+          ? "Spike · expires"
+          : `Spike · -${sp.seconds}s`
+      : "Spike";
+    tools.push(btn(spLabel, ["X"], () => sitCtrl.doSpike()));
+  }
+  if (info.kneel && (info.canKneelOut || info.series.us >= info.series.them)) {
     tools.push(btn(info.canKneelOut ? "Kneel · ices it" : "Kneel", ["N"], () => sitCtrl.doKneel(), info.canKneelOut ? "on" : ""));
   }
   if (info.fg && info.fgInfo) {
@@ -194,7 +258,7 @@ export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
 }
 
 // Situation picker modal with category filter tabs (All / Two-Minute / Run Out / Comebacks).
-export function situationPickerModal({ onPick, onBack }) {
+export function situationPickerModal({ onPick, onBack, backLabel = "Back to menu" }) {
   let activeCat = "all";
   const grid = h("div", { class: "sit-grid" });
   const tabs = h("div", { class: "sit-tabs", role: "tablist", "aria-label": "Situation type" });
@@ -260,7 +324,7 @@ export function situationPickerModal({ onPick, onBack }) {
     h("p", { class: "lede", text: "30 verified late-game scenarios from 1999 to 2026. Real NFL clock rules, live timeouts, spikes, kneels, and multi-possession comebacks." }),
     tabs,
     grid,
-    h("div", { class: "cta" }, btn("Back to menu", ["Esc"], onBack, "ghost"))
+    h("div", { class: "cta" }, btn(backLabel, ["Esc"], onBack, "ghost"))
   );
 }
 
@@ -272,7 +336,21 @@ export function situationSummaryModal(game, { onReplay, onPickAnother, onDaily, 
   const s = game.stats;
   const rating = passerRating(s);
   const grade = gameGrade(game);
-  const badgeClass = over.achieved ? "good" : over.status === "tie" ? "warn" : "bad";
+  let badgeClass;
+  let badgeText;
+  if (over.achieved) {
+    badgeClass = "good";
+    badgeText = over.status === "tie" && sit.goal && sit.goal.kind === "tie_or_win" ? "Overtime Forced" : "Situation Cleared";
+  } else if (sit.goal && sit.goal.kind === "score_half") {
+    badgeClass = over.status === "tie" ? "warn" : "bad";
+    badgeText = over.status === "tie" ? "Short of Target" : "Empty at Halftime";
+  } else if (over.status === "tie") {
+    badgeClass = "warn";
+    badgeText = "Tied — Short of Win";
+  } else {
+    badgeClass = "bad";
+    badgeText = "Short at the Whistle";
+  }
   const gradeLine = grade !== null ? `QB Read & Clock Grade ${grade.toFixed(1)} (${bandOf(grade)}) · Passer rating ${rating.toFixed(1)}` : "No passing snaps graded.";
 
   const snapList = game.snaps.length
@@ -299,7 +377,9 @@ export function situationSummaryModal(game, { onReplay, onPickAnother, onDaily, 
         { class: "sit-drives" },
         over.drives.map((d) => {
           const desc = d.note || (d.over && (d.over.note || d.over.kind)) || d.outcome || d.kind || "Drive";
-          return h("li", {}, h("b", { text: d.side === "us" ? sit.offense : sit.defense }), ` · ${desc}${d.points ? ` (+${d.points})` : ""}`);
+          const pts = d.points > 0 ? ` (+${d.points})` : d.points < 0 ? ` (${d.points})` : "";
+          const ko = d.kickoff && d.kickoff.kind === "onside" ? ` — ${d.kickoff.note}` : "";
+          return h("li", {}, h("b", { text: d.side === "us" ? sit.offense : sit.defense }), ` · ${desc}${pts}${ko}`);
         })
       )
     : null;
@@ -307,7 +387,7 @@ export function situationSummaryModal(game, { onReplay, onPickAnother, onDaily, 
   return h(
     "div",
     { class: "modal summary sit-summary" },
-    h("div", { class: `sit-verdict ${badgeClass}`, text: over.achieved ? "Situation Cleared" : over.status === "tie" ? "Overtime Forced" : "Short at the Whistle" }),
+    h("div", { class: `sit-verdict ${badgeClass}`, text: badgeText }),
     h("h1", { text: over.reason }),
     h("p", { class: "lede", text: `${sit.title} · Final ${sit.offense} ${over.us}–${over.them} ${sit.defense}` }),
     h("p", { class: "sub", text: `${gradeLine} (${s.comp}/${s.att}, ${Math.round(s.yds)} yds, ${s.td} TD, ${s.ints} INT).` }),

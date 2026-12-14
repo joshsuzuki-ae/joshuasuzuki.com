@@ -16,6 +16,7 @@ import {
   canKneel,
   kneel,
   canKneelOut,
+  canFieldGoal,
   kickFieldGoal,
   punt,
 } from "./series.js";
@@ -217,7 +218,7 @@ export function availableClockActions(series, situation = null) {
     spike: canSpike(series),
     kneel: canKneel(series),
     canKneelOut: series.quarter === 4 && series.us > series.them && canKneelOut(series),
-    fg: live && series.los >= 50,
+    fg: canFieldGoal(series),
     punt: live && series.down === 4 && series.los < 75,
     pendingTry: !!series.pendingTry,
     canOnside,
@@ -417,12 +418,14 @@ export function resolveOpponentPossession(game, startSpot, rng, opts = {}) {
   });
 
   let kneltOut = false;
+  let realPlays = 0;
+  let oppTry = null;
   let guard = 0;
   while (!opp.over && guard++ < 40) {
     if (opp.pendingTry) {
       const margin = opp.us - opp.them;
       const goTwo = margin === -2 || margin === 1 || (opp.quarter === 4 && opp.clock <= 180 && (margin === -5 || margin === -1));
-      applyTry(opp, goTwo ? "two" : "pat", rng);
+      oppTry = applyTry(opp, goTwo ? "two" : "pat", rng);
       break;
     }
 
@@ -491,6 +494,7 @@ export function resolveOpponentPossession(game, startSpot, rng, opts = {}) {
     }
 
     const play = rollOpponentPlay(opp, rng, { hurry: oppHurry, lateLead: oppLateLead });
+    realPlays += 1;
     applyPlay(opp, play, { playTime: play.t });
     if (opp.over) break;
 
@@ -505,7 +509,7 @@ export function resolveOpponentPossession(game, startSpot, rng, opts = {}) {
   if (opp.pendingTry) {
     const margin = opp.us - opp.them;
     const goTwo = margin === -2 || margin === 1;
-    applyTry(opp, goTwo ? "two" : "pat", rng);
+    oppTry = applyTry(opp, goTwo ? "two" : "pat", rng);
   }
 
   // Un-swap back into game state.
@@ -540,14 +544,21 @@ export function resolveOpponentPossession(game, startSpot, rng, opts = {}) {
     nextLos = clamp(GOAL_OPP - opp.los, 1, GOAL_OPP - 1);
   }
 
-  const toText = ourTimeoutsUsed > 0 ? ` (${ourTimeoutsUsed} of your ${ourTimeoutsUsed === 1 ? "timeout" : "timeouts"} used)` : "";
+  const toText = ourTimeoutsUsed > 0 ? ` (${ourTimeoutsUsed} of your timeouts used)` : "";
+  const tryText = oppTry
+    ? oppTry.kind === "two"
+      ? oppTry.good ? " (2-pt good)" : " (2-pt failed)"
+      : oppTry.good ? " (PAT good)" : " (PAT missed)"
+    : "";
   let note;
   if (kneltOut && kind === "clock") {
-    note = `Opponent knelt out the final ${clockText(timeUsed)}.`;
+    note = realPlays > 0
+      ? `Opponent ran ${realPlays} play${realPlays === 1 ? "" : "s"} (${Math.max(0, yards)} yds)${toText}, then knelt out the final clock (${clockText(timeUsed)} total).`
+      : `Opponent knelt out the final ${clockText(timeUsed)}${toText}.`;
   } else if (kind === "td") {
-    note = `Opponent drove ${Math.max(0, yards)} yards in ${clockText(timeUsed)} for a touchdown (+${pointsScored}).`;
+    note = `Opponent drove ${Math.max(0, yards)} yards in ${clockText(timeUsed)} for a touchdown${tryText}.`;
   } else if (kind === "fg") {
-    note = `Opponent drove ${Math.max(0, yards)} yards in ${clockText(timeUsed)} for a field goal (+3).`;
+    note = `Opponent drove ${Math.max(0, yards)} yards in ${clockText(timeUsed)} for a field goal.`;
   } else if (kind === "fgMiss") {
     note = `Opponent missed a field goal after ${clockText(timeUsed)}${toText}; you take over at ${spotText(nextLos)}.`;
   } else if (kind === "punt") {
@@ -555,9 +566,11 @@ export function resolveOpponentPossession(game, startSpot, rng, opts = {}) {
   } else if (kind === "int" || kind === "fumble") {
     note = `Your defense forced a ${kind === "int" ? "turnover (INT)" : "fumble"} after ${clockText(timeUsed)} — ball at ${spotText(nextLos)}!`;
   } else if (kind === "safety") {
-    note = `Your defense recorded a safety (+2) after ${clockText(timeUsed)}; free kick to ${spotText(nextLos)}!`;
+    note = `Your defense recorded a safety after ${clockText(timeUsed)}; free kick to ${spotText(nextLos)}!`;
   } else if (kind === "downs") {
     note = `Your defense got a stop on downs after ${clockText(timeUsed)}${toText} — ball at ${spotText(nextLos)}!`;
+  } else if (opp.us < opp.them) {
+    note = `Time ran out on the opponent's drive after ${opp.plays.length} play${opp.plays.length === 1 ? "" : "s"} (${Math.max(0, yards)} yds, ${clockText(timeUsed)})${toText}.`;
   } else {
     note = `Opponent ran out the remaining ${clockText(timeUsed)}${toText}.`;
   }
@@ -647,7 +660,7 @@ export function advancePossession(game, rng, opts = {}) {
       twoMinute: game.twoMinute,
       tryChoice: !!(game.situation.goal && game.situation.goal.tryChoice),
     });
-    return { kind: "nextPossession", halftime: true, kickoff: null, opponentDrive: oppDrive, series: game.series };
+    return { kind: "nextPossession", halftime: true, kickoff: null, opponentDrive: oppDrive, series: game.series, prevOver: s.over };
   }
 
   // 3. Single-drive mode short-circuit: trailing after losing the ball ends it immediately.
@@ -664,11 +677,15 @@ export function advancePossession(game, rng, opts = {}) {
   if (s.over.kind === "td" || s.over.kind === "fg") {
     // 2026 NFL Rule 6-1-6: any team may declare an onside kick at any time.
     const canOnside = game.clock > 0;
-    kickoff = resolveKickoff(game, rng, { onside: !!(opts.onside && canOnside), side: "us" });
+    const triedOnside = !!(opts.onside && canOnside);
+    kickoff = resolveKickoff(game, rng, { onside: triedOnside, side: "us" });
+    if (triedOnside && game.drives.length) {
+      game.drives[game.drives.length - 1].kickoff = kickoff;
+    }
     if (isAtFinalWhistle(game)) {
       game.series = null;
       game.over = evaluateSituation(game);
-      return { kind: "final", kickoff, opponentDrive: null, over: game.over };
+      return { kind: "final", kickoff, opponentDrive: null, over: game.over, prevOver: s.over };
     }
     if (kickoff.recovered) {
       game.possession += 1;
@@ -683,7 +700,7 @@ export function advancePossession(game, rng, opts = {}) {
         twoMinute: game.twoMinute,
         tryChoice: !!(game.situation.goal && game.situation.goal.tryChoice),
       });
-      return { kind: "onsideRecovered", kickoff, opponentDrive: null, series: game.series };
+      return { kind: "onsideRecovered", kickoff, opponentDrive: null, series: game.series, prevOver: s.over };
     }
     oppSpot = kickoff.spot;
   } else if (s.over.kind === "safety") {
@@ -696,7 +713,7 @@ export function advancePossession(game, rng, opts = {}) {
   if (isAtFinalWhistle(game)) {
     game.series = null;
     game.over = evaluateSituation(game);
-    return { kind: "final", kickoff, opponentDrive: null, over: game.over };
+    return { kind: "final", kickoff, opponentDrive: null, over: game.over, prevOver: s.over };
   }
 
   // 5. Opponent's possession (same clock rules + our defensive timeouts).
@@ -706,7 +723,7 @@ export function advancePossession(game, rng, opts = {}) {
   if (isAtFinalWhistle(game) || singleDrive) {
     game.series = null;
     game.over = evaluateSituation(game);
-    return { kind: "final", kickoff, opponentDrive, over: game.over };
+    return { kind: "final", kickoff, opponentDrive, over: game.over, prevOver: s.over };
   }
 
   // 7. Halftime check if opponent's drive expired Q2 in a multi-half game.
@@ -735,7 +752,7 @@ export function advancePossession(game, rng, opts = {}) {
     twoMinute: game.twoMinute,
     tryChoice: !!(game.situation.goal && game.situation.goal.tryChoice),
   });
-  return { kind: "nextPossession", halftime, kickoff, opponentDrive, series: game.series };
+  return { kind: "nextPossession", halftime, kickoff, opponentDrive, series: game.series, prevOver: s.over };
 }
 
 // Snapshot the current series clock/score state + situation goal into the

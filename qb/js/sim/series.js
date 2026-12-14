@@ -43,6 +43,9 @@ export const PLAY_TIME = {
 
 // Reliable field-goal range (59-yard kick, 60% make rate in fieldGoal()).
 export const FG_RANGE_LOS = 58;
+// Maximum offered field-goal attempt distance in yards (own 49 = 68-yard kick),
+// shared by QB1, First Person, and HC1 via canFieldGoal() / availableClockActions().
+export const MAX_FG_DIST = 68;
 // Typical chunk gain per remaining play when testing if plays still needed fit the clock.
 export const HURRY_CHUNK_YARDS = 25;
 
@@ -380,8 +383,7 @@ export function applyPlay(series, result, info = {}) {
     series.togo = Math.min(10, GOAL_OPP - series.los);
   } else {
     series.togo -= gained;
-    series.down += 1;
-    if (series.down > 4) {
+    if (series.down >= 4) {
       // If time expired in Q2/Q4 during the 4th-down play, the half/game ends
       // on the clock rather than giving the opponent an untimed possession.
       if (series.clock <= 0 && (series.quarter === 2 || series.quarter === 4)) {
@@ -391,6 +393,7 @@ export function applyPlay(series, result, info = {}) {
       }
       return entry;
     }
+    series.down += 1;
   }
 
   if (info.endX !== undefined) series.ballX = clamp(info.endX, HASH_LEFT, HASH_RIGHT);
@@ -513,9 +516,10 @@ export function delayOfGame(series, opts = {}) {
   const wasRunning = clockIsRunning(series);
   const successive = wasRunning && series.consecutiveDelays >= 1;
   const basePen = successive ? 15 : 5;
-  const halfDist = Math.max(1, Math.floor(series.los / 2));
-  const yards = series.los < basePen * 2 ? halfDist : basePen;
-  series.los = Math.max(1, series.los - yards);
+  const beforeLos = series.los;
+  const rawPen = series.los < basePen * 2 ? Math.floor(series.los / 2) : basePen;
+  series.los = Math.max(1, series.los - rawPen);
+  const yards = beforeLos - series.los;
   series.togo += yards;
   series.consecutiveDelays = wasRunning ? series.consecutiveDelays + 1 : 0;
   series.deadBallTimeout = { off: false, def: false };
@@ -565,6 +569,12 @@ export function fieldGoal(series) {
   const dist = Math.round(GOAL_OPP - series.los + 17);
   const p = dist <= 32 ? 0.98 : dist <= 37 ? 0.95 : dist <= 42 ? 0.9 : dist <= 47 ? 0.83 : dist <= 51 ? 0.74 : dist <= 55 ? 0.72 : dist <= 59 ? 0.6 : dist <= 63 ? 0.4 : 0.08;
   return { dist, p };
+}
+
+// Whether a field goal is on offer from here: live possession with time left
+// and within MAX_FG_DIST yards (68 yd, own 49).
+export function canFieldGoal(series) {
+  return !series.over && !series.pendingTry && series.clock > 0 && fieldGoal(series).dist <= MAX_FG_DIST;
 }
 
 export function kickFieldGoal(series, rng) {

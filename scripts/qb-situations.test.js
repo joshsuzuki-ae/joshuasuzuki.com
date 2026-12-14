@@ -170,6 +170,18 @@ test("delay of game, 10-second runoff, 30-second play clock, and successive dela
   assert.equal(resStopped.yards, 4, "half the distance to the goal from own 8");
   assert.deepEqual([stopped.los, stopped.clock, stopped.playClock], [4, 30, 25]);
 
+  // Half-distance delay of game at OWN 1 moves 0 yd and never inflates togo (Broken #6).
+  const own1 = S.newSeries({ quarter: 4, clock: 100, los: 1, down: 1, togo: 10, running: false });
+  const resOwn1 = S.delayOfGame(own1);
+  assert.equal(resOwn1.yards, 0, "half-distance from own 1 cannot cross the goal line");
+  assert.deepEqual([own1.los, own1.down, own1.togo], [1, 1, 10]);
+
+  // Turnover on downs keeps series.down at 4 (never 5) (Broken #5).
+  const tod = S.newSeries({ quarter: 4, clock: 90, los: 55, down: 4, togo: 6, running: false });
+  S.applyPlay(tod, { kind: "incomplete", yards: 0, t: 3 });
+  assert.equal(tod.over.kind, "downs");
+  assert.equal(tod.down, 4, "turnover on downs stays at 4th down");
+
   // Two successive delay-of-game penalties while time is in: 15-yd unsportsmanlike & clock on snap (Rule 12-3-1-n).
   const suc = S.newSeries({ quarter: 3, clock: 400, los: 50, running: true });
   const d1 = S.delayOfGame(suc);
@@ -384,4 +396,50 @@ test("halftime rollover resets timeouts and continues into Q3 for multi-half con
   assert.equal(step.halftime, true);
   assert.ok(g.quarter >= 3);
   assert.ok(g.series || g.over);
+});
+
+test("opponent drive recaps keep grammar clean, avoid duplicate points, distinguish plays-then-kneel, and record failed onside kicks", () => {
+  const sit = Sit.getSituation("2023-mnf-titans-down-14-dolphins");
+  let sawOnsideFail = false;
+  for (let seed = 1; seed <= 80; seed++) {
+    const g = Sit.startSituation(sit);
+    const rng = createRng(seed);
+    S.applyPlay(g.series, { kind: "complete", yards: 75, td: true, t: 5 }, { playTime: 7 });
+    S.applyTry(g.series, "pat", rng);
+    const step = Sit.advancePossession(g, rng, { onside: true });
+    if (step.kickoff && step.kickoff.kind === "onside" && !step.kickoff.recovered) {
+      sawOnsideFail = true;
+      assert.equal(g.drives[0].kickoff, step.kickoff, "failed onside kick attached to our scoring drive");
+      assert.ok(step.prevOver && step.prevOver.kind === "td", "advancePossession attaches prevOver");
+    }
+    if (step.opponentDrive) {
+      const note = step.opponentDrive.note;
+      assert.doesNotMatch(note, /\b1 of your timeout used\b/, "no singular '1 of your timeout used'");
+      assert.doesNotMatch(note, /\(\+\d+\)\.?$/, "opponent drive note omits duplicate trailing (+pts)");
+      if (step.opponentDrive.outcome === "clock" && g.them < g.us) {
+        assert.doesNotMatch(note, /Opponent ran out the remaining/, "trailing opponent never described as running out the clock");
+      }
+    }
+  }
+  assert.ok(sawOnsideFail, "exercised failed onside kick path");
+});
+
+test("shared field-goal limit (MAX_FG_DIST = 68 yd): canFieldGoal and availableClockActions agree across all distances", () => {
+  assert.equal(S.MAX_FG_DIST, 68);
+  const at68 = S.newSeries({ quarter: 4, clock: 30, los: 49 });
+  assert.equal(S.fieldGoal(at68).dist, 68);
+  assert.equal(S.canFieldGoal(at68), true);
+  assert.equal(Sit.availableClockActions(at68).fg, true);
+
+  for (const los of [48, 45, 25, 1]) {
+    const far = S.newSeries({ quarter: 4, clock: 30, los });
+    assert.ok(S.fieldGoal(far).dist > S.MAX_FG_DIST, `los ${los} is beyond ${S.MAX_FG_DIST} yd`);
+    assert.equal(S.canFieldGoal(far), false, `canFieldGoal false at los ${los}`);
+    assert.equal(Sit.availableClockActions(far).fg, false, `availableClockActions.fg false at los ${los}`);
+  }
+
+  // Expired or over series never offers a field goal even inside range.
+  const noClock = S.newSeries({ quarter: 4, clock: 0, los: 75 });
+  assert.equal(S.canFieldGoal(noClock), false);
+  assert.equal(Sit.availableClockActions(noClock).fg, false);
 });

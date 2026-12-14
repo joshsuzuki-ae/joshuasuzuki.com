@@ -358,9 +358,10 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function finishSnap() {
     app.recorded = true;
     const sc = app.scenario;
-    if (sc.analysisPromise && !sc.analysis) {
-      const st = app.state;
-      sc.analysisPromise.then(() => app.state === st && completeSnap());
+    const st = app.state;
+    const pending = st && st.callsAnalysisPromise ? st.callsAnalysisPromise : sc.analysisPromise && !sc.analysis ? sc.analysisPromise : null;
+    if (pending) {
+      pending.then(() => app.state === st && completeSnap());
       return;
     }
     completeSnap();
@@ -393,7 +394,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // card, and gets no banner, like any other incompletion.
     const big = res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
     const show = () => {
-      if (big) ui.banner(big, g.label === "Pick" || /Sack/.test(g.label) ? "bad" : "good");
+      if (!app.scenario.isTwoPt && big) ui.banner(big, g.label === "Pick" || /Sack/.test(g.label) ? "bad" : "good");
       if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
       ui.lowerThird(entry);
     };
@@ -700,6 +701,35 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const sc = app.scenario;
     const own = sc.analysis || null;
     const setup = game.options.snapOptions ? { ...snapSetup(game, sc), playerEyes: false } : snapSetup(game, sc);
+    // In Situations mode the game clock is live: key line calls off-thread
+    // without freezing the field or stalling Space, and await in finishSnap()
+    // only if the snap somehow finishes before the worker replies.
+    if (game.mode === "situation") {
+      if (s._sitCallWant === want) return;
+      s._sitCallWant = want;
+      if (!callsChangePlay(own && own.calls ? { ...setup, lineCalls: own.calls } : setup, own ? callsFor(own, calls) : calls)) {
+        s._sitCallSeq = (s._sitCallSeq || 0) + 1;
+        s.callsAnalysisPromise = null;
+        s.calledKey = own;
+        s.analysis = own ? keyAtSnap(s, own) : null;
+        s.keyCalls = calls;
+        s.keyUnderCalls = false;
+        return;
+      }
+      const seq = (s._sitCallSeq = (s._sitCallSeq || 0) + 1);
+      const p = oracle.analyze({ ...setup, callsMade: calls }).then((a) => {
+        if (app.state === s && s._sitCallSeq === seq) {
+          s.calledKey = sc.analysis || null;
+          s.analysis = s.phase === "presnap" ? a : keyAtSnap(s, a);
+          s.keyCalls = calls;
+          s.keyUnderCalls = true;
+          s.callsAnalysisPromise = null;
+        }
+        return a;
+      });
+      s.callsAnalysisPromise = p;
+      return;
+    }
     if (!own && sc.analysisPromise) {
       // The snap's own key is still being made (a game that starts a snap
       // before its key is in): the football holds for it, and his calls are
@@ -765,7 +795,9 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const text = s.huts === 0 && s.snapCount === 1 ? flowDice(s).pick(["Set, hut!", "Green nineteen, set hut!", "Blue eighty, hut!"]) : "Hut!";
       events.emit(EV.HUT, { text, n: s.huts + 1, playClock: s.playClock, phase: "presnap" });
     }
+    const prevPhase = s.phase;
     command(s, { type: "hut" });
+    if (prevPhase === "presnap" && s.phase === "live" && sitHooks && sitHooks.onBeforeSnap) sitHooks.onBeforeSnap();
     if (s.phase === "live" && (!s.qbEyes || !s.qbEyes.id)) command(s, { type: "look", id: s.reads[0] && s.reads[0].id });
     ui.refresh();
   }
@@ -829,24 +861,30 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
         s.huddleFrozen = true;
         if (!app.keying && sitHooks && sitHooks.tickPresnap) sitHooks.tickPresnap(dtReal);
       }
-      // While the key under his calls at the line is made the football holds:
-      // no steps, so the play clock, the defense and any motion stand where
-      // they are, and the snap he gets is the one the key studies. (The wait
-      // is real time, not time he had: none of it is banked.)
-      if (s.phase === "presnap" && app.keying) acc = 0;
-      else acc += dtReal;
-      while (acc >= DT) {
-        step(s, DT);
-        // The play's key defender and his moves, kept for the card (it
-        // only reads the snap: concept-keys.js).
-        watchKeyDefender(s);
-        acc -= DT;
-        if (s.phase !== "presnap") recordFrame();
-        if (s.phase === "dead") break;
-      }
       if (s.phase === "dead") {
         acc = 0;
-        finishSnap();
+      } else {
+        // While the key under his calls at the line is made the football holds:
+        // no steps, so the play clock, the defense and any motion stand where
+        // they are, and the snap he gets is the one the key studies. (The wait
+        // is real time, not time he had: none of it is banked.)
+        if (s.phase === "presnap" && app.keying) acc = 0;
+        else acc += dtReal;
+        while (acc >= DT) {
+          const prevPhase = s.phase;
+          step(s, DT);
+          if (prevPhase === "presnap" && s.phase === "live" && sitHooks && sitHooks.onBeforeSnap) sitHooks.onBeforeSnap();
+          // The play's key defender and his moves, kept for the card (it
+          // only reads the snap: concept-keys.js).
+          watchKeyDefender(s);
+          acc -= DT;
+          if (s.phase !== "presnap") recordFrame();
+          if (s.phase === "dead") break;
+        }
+        if (s.phase === "dead" && !app.recorded) {
+          acc = 0;
+          finishSnap();
+        }
       }
     }
     if (s.phase !== app.lastPhase) {
@@ -1027,6 +1065,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     newGame,
     nextSnap,
     startPreparedSnap,
+    warmKeys: () => oracle && oracle.warmKeys && oracle.warmKeys(),
     act,
     startCall,
     replayTheCall,

@@ -220,6 +220,20 @@ test("clock grading uses series.js constants and obeys all three invariants acro
   const spot10 = gradeSnap(makeSnap({ los: 55, down: 2, togo: 10, reads: hurry8Reads, result: { kind: "sack", yards: -7, td: false, t: 3.4 }, sackT: 3.4, clockCtx: hurry10 }));
   assert.equal(spot10.play, -1);
   assert.match(spot10.why, /no time for another snap/i);
+
+  // Spot 11 (Broken #4): 4th down in hurry-up — throwaway gives the ball away
+  // on downs (-1.0), never rewarded as "stops the clock for the next down", and
+  // clock-killing advice on 4th down never recommends throwing it away.
+  const hurry4th = ctxFor({ quarter: 4, clock: 22, los: 65, down: 4, togo: 8, us: 17, them: 24, timeouts: 0, oppTimeouts: 1, twoMinute: true });
+  const spot11Away = gradeSnap(makeSnap({ los: 65, down: 4, togo: 8, reads: hurry8Reads, throwaway: true, pressure: "hot", result: { kind: "incomplete", why: "throwaway", yards: 0, td: false, t: 1.9 }, clockCtx: hurry4th }));
+  assert.equal(spot11Away.play, -1, "4th-down hurry throwaway is turnover on downs (-1.0)");
+  assert.match(spot11Away.why, /4th down/i);
+  assert.doesNotMatch(spot11Away.why, /next down/i);
+
+  const hurry4thKill = ctxFor({ quarter: 4, clock: 8, los: 75, down: 4, togo: 10, us: 16, them: 23, timeouts: 0, oppTimeouts: 1, twoMinute: true });
+  const spot11Kill = gradeSnap(makeSnap({ los: 75, down: 4, togo: 10, reads: hurry8Reads, throwTo: "o_X", result: { kind: "complete", yards: 9, td: false, t: 1.5 }, clockCtx: hurry4thKill }));
+  assert.equal(spot11Kill.play, -1);
+  assert.doesNotMatch(spot11Kill.why, /throw it away/i, "4th-down clock advice never tells QB to throw it away");
 });
 
 test("Daily Five / normal snaps without clockCtx have zero drift", () => {

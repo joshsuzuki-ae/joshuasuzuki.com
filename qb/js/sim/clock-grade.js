@@ -246,6 +246,10 @@ export function applyClockDecision(state, play, ctx, out) {
   }
 
   if (ctx.kind === "away") {
+    const fourthWalkoff = series.down >= 4 && series.us > series.them && series.clock <= PLAY_TIME.pass && (series.quarter === 2 || series.quarter === 4);
+    if (series.down >= 4 && !fourthWalkoff) {
+      return out(Math.min(play.value, -1), "Threw it away on 4th down — turns the ball over on downs. Give a receiver a chance.");
+    }
     if (regime.mode === "run-out") {
       const info = clockAssessment(series, { kind: "away", playTime: PLAY_TIME.pass }, clockCtx.goal);
       if (info.canKneelNow) {
@@ -278,7 +282,11 @@ export function applyClockDecision(state, play, ctx, out) {
 
     if (fault === "killsClock") {
       const clk = clockText(series.clock);
-      const alt = hint ? ` ${hint} keeps the clock alive.` : " Throw it away or toward the sideline to stop the clock.";
+      const alt = hint
+        ? ` ${hint} keeps the clock alive.`
+        : series.down >= 4
+          ? " Give a receiver toward the sideline or end zone a shot — 4th down has to convert."
+          : " Throw it away or toward the sideline to stop the clock.";
       return out(Math.min(play.value, -1), `In bounds short of the goal with no timeouts and ${clk} left: no time for another snap.${alt}`);
     }
     if (fault === "behindClock") {

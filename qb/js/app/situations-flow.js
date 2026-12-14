@@ -1,6 +1,7 @@
 import { FIELD_WIDTH } from "../sim/field.js";
 import { createRng } from "../sim/rng.js";
 import { buildScenario, createGame, recordSnap } from "../sim/game.js";
+import { passerRating } from "../sim/grading.js";
 import {
   SPIKE_SET_TIME,
   PLAY_TIME,
@@ -14,6 +15,7 @@ import {
   spike,
   kneel,
   delayOfGame,
+  canFieldGoal,
   fieldGoal,
   kickFieldGoal,
   punt,
@@ -28,8 +30,8 @@ import {
   clockContextOf,
 } from "../sim/situations.js";
 import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
-import { KNOBS } from "../sim/knobs.js";
-import { situationRoad } from "../render/teams.js";
+import { KNOBS, ROAD_CROWD_NOISE } from "../sim/knobs.js";
+import { situationRoad, situationNeutralSite } from "../render/teams.js";
 
 // Pure, DOM-free controller for QB1 Situations mode (30 verified real NFL
 // two-minute, run-out, and comeback games). Keeps Daily Five untouched while
@@ -38,6 +40,20 @@ import { situationRoad } from "../render/teams.js";
 
 const HUDDLE_RUNOFF = 18; // seconds consumed huddling between live running-clock snaps
 let sitSeq = 0;
+
+function runoffPreview(series, burn) {
+  if (!series || !series.running || burn <= 0) return null;
+  const q = series.quarter;
+  const clk = series.clock;
+  if ((q === 2 || q === 4) && !series.twoMinute && clk > 120 && clk - burn <= 120) {
+    return { seconds: Math.max(1, Math.round(clk - 120)), hitsTwoMin: true, hitsQuarter: false, expires: false };
+  }
+  if (clk <= burn) {
+    const endOfHalf = q === 2 || q === 4;
+    return { seconds: Math.max(1, Math.ceil(clk)), hitsTwoMin: false, hitsQuarter: !endOfHalf, expires: endOfHalf };
+  }
+  return { seconds: Math.round(burn), hitsTwoMin: false, hitsQuarter: false, expires: false };
+}
 
 export function createSituationsController({ app, flow, prefs, ui, snapOptions: defaultSnapOptions }) {
   function currentBook() {
@@ -53,12 +69,25 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     return g && g.sitGame ? g.sitGame.series : null;
   }
 
+  function refreshClockCtx() {
+    const game = activeGame();
+    const series = activeSeries();
+    if (!game || !series || !app.state || game.pendingTwoPt) return;
+    app.state.clockCtx = clockContextOf(series, game.situation);
+  }
+
+  function clearSpecialChrome() {
+    if (ui.radio && ui.radio.hide) ui.radio.hide();
+    if (ui.hideLowerThird) ui.hideLowerThird();
+  }
+
   function start(situationOrId, opts = {}) {
     const raw = typeof situationOrId === "string" ? getSituation(situationOrId) : situationOrId;
     if (!raw) return null;
     app.knobs = KNOBS;
     app.aids = KNOBS.readAids;
     ui.closeMenu();
+    if (flow && flow.warmKeys) flow.warmKeys();
 
     const sitGame = startSituation(raw);
     const situation = sitGame.situation;
@@ -67,7 +96,11 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const regime = clockRegime(sitGame.series, situation.goal);
     const snapOptions = opts.snapOptions !== undefined ? opts.snapOptions : defaultSnapOptions;
 
-    const game = createGame("situation", app.knobs, {
+    const road = situationRoad(situation);
+    const roadCrowd = road && !situationNeutralSite(situation);
+    const sitKnobs = { ...app.knobs, crowdNoise: roadCrowd ? ROAD_CROWD_NOISE : 0 };
+
+    const game = createGame("situation", sitKnobs, {
       playbook: book,
       terminology: prefs.terminology || "book",
       asyncAnalyze: opts.asyncAnalyze !== false,
@@ -76,13 +109,15 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       ...(snapOptions ? { snapOptions } : null),
     });
     game.mode = "situation";
-    game.road = situationRoad(situation);
+    game.road = road;
+    game.knobs = sitKnobs;
     game.total = Infinity;
     game.situation = situation;
     game.sitGame = sitGame;
     game.sitDice = createRng(`sit:${seed}`);
     game.tempo = regime.mode === "hurry";
     game.recap = null;
+    game.specialResult = null;
     game.pendingTwoPt = false;
     game.snapSeq = 0;
     game.needRunoff = false;
@@ -108,6 +143,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
           clock: series.clock,
           score: series.us - series.them,
           passOnly: true,
+          isTwoPt: true,
         }
       : {
           down: series.down,
@@ -119,7 +155,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
           score: series.us - series.them,
           passOnly: regime.mode === "hurry",
         };
-    const sc = buildScenario(game.sitDice, sit, app.knobs, { book: game.options.playbook });
+    const sc = buildScenario(game.sitDice, sit, game.knobs, { book: game.options.playbook });
     sc.quarter = `Q${series.quarter}`;
     sc.clock = clockText(series.clock);
     sc.score = series.us - series.them;
@@ -128,11 +164,12 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     return sc;
   }
 
-  function launchSnap(game, series, { isTwoPt = false } = {}) {
+  function launchSnap(game, series, { isTwoPt = false, noHuddle = false } = {}) {
+    game.specialResult = null;
     const sc = prepareSnapScenario(game, series, isTwoPt);
     const clockCtx = isTwoPt ? null : clockContextOf(series, game.situation);
     flow.startPreparedSnap(game, sc, {
-      huddle: isTwoPt ? false : !game.tempo,
+      huddle: isTwoPt || noHuddle ? false : !game.tempo,
       playClock: series.playClock,
       clockCtx,
       freezeEngineClock: true,
@@ -162,7 +199,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       game.over = true;
       return ui.situationSummary();
     }
-    if (series.pendingTry) {
+    if (series.pendingTry && !game.pendingTwoPt) {
       ui.refresh();
       return;
     }
@@ -197,12 +234,14 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
   function handleClockEvent(game, series, ev) {
     if (!ev) return false;
     if (ev === "twoMinute") {
+      refreshClockCtx();
       ui.banner("2:00 Warning", "good");
       ui.bark("Two-minute warning — clock stopped.");
       ui.refresh();
       return false;
     }
     if (ev === "quarter") {
+      refreshClockCtx();
       ui.bark(`End of Q${series.quarter - 1}.`);
       ui.refresh();
       return false;
@@ -216,16 +255,19 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       return true;
     }
     if (ev === "delay") {
+      refreshClockCtx();
       const res = delayOfGame(series);
       if (app.state) {
         app.state.phase = "dead";
         app.state.playClock = series.playClock;
+        const yds = res ? res.yards : 5;
+        const penWord = yds === 0 ? "half the distance, no loss at own 1" : `-${yds} yds`;
         const note = res && res.expired
           ? "Delay of game: 10-second runoff ends it."
           : res && res.runoff
-            ? `Delay of game (-${res.yards} yds, 10-second runoff).`
-            : `Delay of game (-${res ? res.yards : 5} yds).`;
-        app.state.result = { kind: "delay", yards: -(res ? res.yards : 5), td: false, t: 0, note };
+            ? `Delay of game (${penWord}, 10-second runoff).`
+            : `Delay of game (${penWord}).`;
+        app.state.result = { kind: "delay", yards: -yds, td: false, t: 0, note };
         const entry = recordSnap(game, app.scenario, app.state);
         app.lastEntry = entry;
         app.recorded = true;
@@ -252,6 +294,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const ev = tickClock(series, dtReal);
     s.playClock = series.playClock;
     if (ev) handleClockEvent(game, series, ev);
+    else refreshClockCtx();
   }
 
   function applyCommandCost(delta) {
@@ -261,6 +304,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const ev = tickClock(series, delta);
     if (app.state) app.state.playClock = series.playClock;
     if (ev) handleClockEvent(game, series, ev);
+    else refreshClockCtx();
   }
 
   function onSnapCompleted(entry) {
@@ -302,11 +346,12 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
   function callOffenseTimeout() {
     const game = activeGame();
     const series = activeSeries();
-    if (!game || !series || game.recap) return false;
+    if (!game || !series || game.recap || game.pendingTwoPt) return false;
     const ok = callTimeout(series, "off");
     if (!ok) return false;
     game.needRunoff = false;
     if (app.state) app.state.playClock = series.playClock;
+    refreshClockCtx();
     ui.bark(`Timeout called — clock stopped (${series.timeouts} left).`);
     ui.refresh();
     return true;
@@ -315,24 +360,43 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
   function doSpike() {
     const game = activeGame();
     const series = activeSeries();
-    if (!game || !series || game.recap) return false;
+    if (!game || !series || game.recap || game.pendingTwoPt) return false;
     const atLine = app.state && app.state.phase === "presnap";
-    const ok = spike(series, { getSet: atLine ? 0 : SPIKE_SET_TIME });
-    if (!ok) return false;
+    const res = spike(series, { getSet: atLine ? 0 : SPIKE_SET_TIME });
+    if (!res) return false;
     game.needRunoff = false;
+    if (res.beforeSnap) {
+      if (res.kind === "expired") {
+        advancePossessionStep({ onside: false });
+        return true;
+      }
+      if (res.kind === "twoMinute") {
+        ui.banner("2:00 Warning", "good");
+        ui.bark("Two-minute warning — clock stopped (down preserved).");
+      } else if (res.kind === "quarter") {
+        ui.bark(`End of Q${series.quarter - 1} — clock stopped (down preserved).`);
+      }
+      refreshClockCtx();
+      if (app.state && app.state.phase === "dead") launchSnap(game, series, { noHuddle: true });
+      else ui.refresh();
+      return true;
+    }
+    // NFL Rule 8-2-1 Item 3: a spike is an incomplete pass attempt.
+    game.stats.att += 1;
+    game.rating = passerRating(game.stats);
     ui.bark(series.over ? series.over.note : `Spiked it — clock stopped at ${clockText(series.clock)}.`);
     if (series.over) {
       advancePossessionStep({ onside: false });
       return true;
     }
-    launchSnap(game, series);
+    launchSnap(game, series, { noHuddle: !!atLine || game.tempo });
     return true;
   }
 
   function doKneel() {
     const game = activeGame();
     const series = activeSeries();
-    if (!game || !series || game.recap) return false;
+    if (!game || !series || game.recap || game.pendingTwoPt) return false;
     // Milk the play clock down to ~2 s before snapping a running-clock kneel,
     // matching `canKneelOut` and real victory-formation cadence.
     if (series.running && series.playClock > 2) {
@@ -341,7 +405,9 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       if (pre === "twoMinute") {
         ui.banner("2:00 Warning", "good");
         ui.bark("Two-minute warning — clock stopped before the kneel.");
-        ui.refresh();
+        refreshClockCtx();
+        if (app.state && app.state.phase === "dead") launchSnap(game, series, { noHuddle: true });
+        else ui.refresh();
         return true;
       }
       if (series.over) {
@@ -361,17 +427,20 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       advancePossessionStep({ onside: false });
       return true;
     }
-    launchSnap(game, series);
+    launchSnap(game, series, { noHuddle: true });
     return true;
   }
 
   function doFieldGoal() {
     const game = activeGame();
     const series = activeSeries();
-    if (!game || !series || series.over || series.pendingTry || game.recap) return false;
+    if (!game || !series || !canFieldGoal(series) || game.recap || game.pendingTwoPt) return false;
     const fg = fieldGoal(series);
     const good = kickFieldGoal(series, game.sitDice);
     game.needRunoff = false;
+    app.lastEntry = null;
+    clearSpecialChrome();
+    game.specialResult = { kind: "fg", good, dist: fg.dist, prob: fg.p, note: series.over.note };
     if (app.state) {
       app.state.phase = "dead";
       app.recorded = true;
@@ -385,9 +454,12 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
   function doPunt() {
     const game = activeGame();
     const series = activeSeries();
-    if (!game || !series || series.over || series.pendingTry || game.recap) return false;
+    if (!game || !series || series.over || series.pendingTry || game.recap || game.pendingTwoPt) return false;
     punt(series, game.sitDice);
     game.needRunoff = false;
+    app.lastEntry = null;
+    clearSpecialChrome();
+    game.specialResult = { kind: "punt", note: series.over.note };
     if (app.state) {
       app.state.phase = "dead";
       app.recorded = true;
@@ -400,9 +472,11 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
   function chooseTry(kind) {
     const game = activeGame();
     const series = activeSeries();
-    if (!game || !series || !series.pendingTry) return false;
+    if (!game || !series || !series.pendingTry || game.pendingTwoPt) return false;
+    game.specialResult = null;
     if (kind === "two") {
       game.pendingTwoPt = true;
+      app.lastEntry = null;
       ui.bark("Going for two from the 2-yard line!");
       launchSnap(game, series, { isTwoPt: true });
       return true;
@@ -428,6 +502,13 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     if (!game || !game.sitGame) return null;
     const step = advancePossession(game.sitGame, game.sitDice, { onside });
     game.needRunoff = false;
+    app.lastEntry = null;
+    game.specialResult = null;
+    clearSpecialChrome();
+    if (app.state) {
+      app.state.phase = "dead";
+      app.recorded = true;
+    }
     if (!step) return null;
 
     if (step.kind === "final") {
@@ -457,12 +538,30 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const series = activeSeries();
     if (!game || !series) return null;
     const actions = availableClockActions(series, game.situation);
+    const liveTwoPt = !!game.pendingTwoPt;
+    const atLine = !!(app.state && app.state.phase === "presnap");
+    const nextRunoff = !liveTwoPt && game.needRunoff && series.running
+      ? runoffPreview(series, game.tempo ? SPIKE_SET_TIME : HUDDLE_RUNOFF)
+      : null;
+    const spikeRunoff = !liveTwoPt && actions.spike
+      ? runoffPreview(series, (atLine ? 0 : SPIKE_SET_TIME) + PLAY_TIME.spike)
+      : null;
     return {
       ...actions,
-      fgInfo: actions.fg ? fieldGoal(series) : null,
+      pendingTry: !!series.pendingTry && !liveTwoPt,
+      timeout: !liveTwoPt && actions.timeout,
+      spike: !liveTwoPt && actions.spike,
+      kneel: !liveTwoPt && actions.kneel,
+      canKneelOut: !liveTwoPt && actions.canKneelOut,
+      fg: !liveTwoPt && actions.fg,
+      punt: !liveTwoPt && actions.punt,
+      fgInfo: !liveTwoPt && actions.fg ? fieldGoal(series) : null,
       tempo: game.tempo,
       recap: game.recap,
-      pendingTwoPt: game.pendingTwoPt,
+      specialResult: game.specialResult,
+      pendingTwoPt: liveTwoPt,
+      nextRunoff,
+      spikeRunoff,
       series,
       situation: game.situation,
       sitGame: game.sitGame,
@@ -472,6 +571,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
   return {
     start,
     nextSnap,
+    onBeforeSnap: refreshClockCtx,
     tickPresnap,
     applyCommandCost,
     onSnapCompleted,
