@@ -64,10 +64,10 @@ import { createRunFilm } from "../../qb/js/sim/run-film.js";
 import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from "./roster.js";
 import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, FG_MAX_DIST, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
 import { SECTIONS, sectionFor, quickCalls } from "./sheet.js";
-import { explain } from "./feedback.js";
+import { explain, pendingExplain } from "./feedback.js";
 import { createPreSnap } from "./presnap.js";
 import { drawDiagram, routeList } from "./diagram.js";
-import { renderBug, renderSheet, renderBuilder, renderScout, renderResult, pickCard, helpCard, driveCard, driveEndCard, gameEndCard, menuCard, OPTION_KEYS } from "./panels.js";
+import { renderBug, renderSheet, renderBuilder, patchBuilderRoutes, renderScout, renderResult, pickCard, helpCard, driveCard, driveEndCard, gameEndCard, menuCard, OPTION_KEYS } from "./panels.js";
 
 const $ = (sel) => document.querySelector(sel);
 const els = { stage: $("[data-stage]"), canvas: $("[data-canvas]"), bug: $("[data-bug]"), radio: $("[data-radio]"), radioSrc: $("[data-radio-src]"), radioText: $("[data-radio-text]"), toast: $("[data-toast]"), skip: $("[data-skip]"), scout: $("[data-scout]"), sheet: $("[data-sheet]"), result: $("[data-result]"), overlay: $("[data-overlay]"), where: $("[data-where]"), sound: $("[data-sound]"), view: $("[data-view]"), chalkboard: $("[data-chalkboard]") };
@@ -160,7 +160,8 @@ const app = {
   onEnter: null,
   onChalkKey: null,
   evIdx: 0,
-  cadence: null,
+  hutSaid: false,
+  pendingGrade: null,
   rerun: 0,
 };
 
@@ -183,19 +184,29 @@ window.addEventListener("resize", resize);
 let frameEma = 16.7;
 let slowFor = 0;
 let fastFor = 0;
+let skipQualityFrames = 0;
+function resetQualityBudget() {
+  skipQualityFrames = 4;
+  slowFor = 0;
+}
 function adaptQuality(dtMs) {
+  if (skipQualityFrames > 0) {
+    skipQualityFrames -= 1;
+    return;
+  }
   if (dtMs > 200) return;
   frameEma = frameEma * 0.92 + dtMs * 0.08;
-  slowFor = frameEma > 19 ? slowFor + dtMs : 0;
-  fastFor = frameEma < 15.5 ? fastFor + dtMs : 0;
-  if (slowFor > 400 && quality < QUALITY.length - 1) {
+  slowFor = frameEma > 24 ? slowFor + dtMs : 0;
+  fastFor = frameEma < 18.0 ? fastFor + dtMs : 0;
+  if (slowFor > 1200 && quality < QUALITY.length - 1) {
     quality += 1;
     slowFor = 0;
     frameEma = 16.7;
     resize();
-  } else if (fastFor > 12000 && quality > 0) {
+  } else if (fastFor > 4000 && quality > 0) {
     quality -= 1;
     fastFor = 0;
+    frameEma = 16.7;
     resize();
   }
 }
@@ -222,6 +233,8 @@ function startGame() {
   app.stats = { plays: 0, runs: 0, wins: 0, grades: [] };
   app.lastCall = null;
   app.play = null;
+  app.pendingGrade = null;
+  resetQualityBudget();
   app.seed = 0;
   app.customCall = null;
   app.mode = "sheet";
@@ -419,6 +432,35 @@ function setCustom(next) {
   refreshSheet();
 }
 
+function setCustomRouteFast(next) {
+  const prevMode = app.call && app.call.custom ? app.call.custom.mode : null;
+  app.customCall = next;
+  app.call = next;
+  app.sheetDirty = false;
+  app.activeSavedSlot = matchSavedSlot(next);
+  refreshPreview();
+  const valid = validateCustomCall(next);
+  const rows = buildRouteRows(next, false);
+  const patched = patchBuilderRoutes(
+    els.sheet,
+    {
+      tokens: callTokens(next),
+      invalid: valid.ok ? null : valid.errors[0],
+      hint: currentHint(),
+      action: next.custom.action,
+      routesOut: routesOut(next),
+      rows,
+      focusCol: app.buildFocusCol,
+      focusRow: Math.min(app.buildFocusRow, Math.max(0, rows.length - 1)),
+      subs: !!app.subs,
+      activeSavedSlot: app.activeSavedSlot,
+      clearedDesignOn: prevMode !== next.custom.mode && next.custom.mode === "custom",
+    },
+    buildHandlers
+  );
+  if (!patched) refreshSheet();
+}
+
 function matchSavedSlot(call) {
   if (!isCustomCall(call)) return -1;
   const sig = customCallSignature(call);
@@ -584,6 +626,97 @@ function breakShortReason(why) {
   return "Stem only";
 }
 
+function buildRouteRows(call, includeGroups = true) {
+  const c = call.custom;
+  const formDef = customFormDef(call);
+  const eff = effectiveCustomPlan(call);
+  return formDef.skill.map((sk) => {
+    const rk = eff.routes[sk.role] || "block";
+    const protLock = eff.lockedBy[sk.role] || null;
+    const mod = (c.routeMods && c.routeMods[sk.role]) || null;
+    const readIdx = eff.reads.indexOf(sk.role);
+    const readNum = readIdx >= 0 ? readIdx + 1 : 0;
+    const isBack = sk.pos === "RB" || sk.pos === "FB";
+    const dWhy = c.action === "run"
+      ? "Run blocking"
+      : protLock === "max"
+        ? "Stays in under Max protect"
+        : protLock === "scat"
+          ? "Scat releases RB on a swing"
+          : protLock === "check"
+            ? "Check-release outlet under slide protection"
+            : routeDepthReason(rk);
+    const dSpec = ROUTE_DEPTH[rk];
+    const depth = dSpec ? (mod && Number.isFinite(mod.depth) ? mod.depth : dSpec.base) : null;
+    const bWhy = c.action === "run"
+      ? "Run blocking"
+      : protLock === "max"
+        ? "Stays in under Max protect"
+        : routeBreakReason(rk, isBack);
+    let breakLabel = "—";
+    let breakTip = "";
+    let breakMod = false;
+    if (!bWhy) {
+      if (isBack) {
+        const effSide = mod && (mod.side === -1 || mod.side === 1) ? mod.side : (sk.side ?? 1) * call.dir;
+        breakLabel = effSide > 0 ? "Right ⇄" : "Left ⇄";
+        breakMod = !!(mod && (mod.side === -1 || mod.side === 1));
+        breakTip = "Flip back release side (Left / Right) — priced by coverage";
+      } else {
+        const pair = ROUTE_BREAK_PAIR[rk];
+        const opp = pair && ROUTES[pair.opposite] ? ROUTES[pair.opposite].name : "other side";
+        breakLabel = pair.dir === "in" ? "In ⇄ Out" : "Out ⇄ In";
+        breakTip = `Flip break side: swaps to ${opp} so coverage & safety keys price it honestly`;
+      }
+    }
+    const groups = includeGroups
+      ? ROUTE_GROUPS.map((g) => ({
+          label: g.label,
+          options: g.routes.map((rKey) => ({
+            id: rKey,
+            name: ROUTES[rKey].name,
+            why: shortReason(routeIllegalReason(call, sk.role, rKey)),
+          })),
+        }))
+      : null;
+    const hotWhy = c.action === "run"
+      ? "Run call"
+      : protLock === "max"
+        ? "Blocking under Max protect"
+        : NOT_A_ROUTE.has(rk)
+          ? "Not running a route"
+          : null;
+    const depthShort = protLock === "max" ? "Max pro" : protLock === "scat" ? "Scat" : protLock === "check" ? "Outlet" : depthShortReason(dWhy);
+    const breakShort = protLock === "max" ? "Max pro" : breakShortReason(bWhy);
+    const lockWhy = protLock === "max" ? "Stays in to block under Max protect — change protection to release" : null;
+    return {
+      role: sk.role,
+      label: sk.label,
+      pos: sk.pos,
+      route: rk,
+      locked: c.action === "run" || (c.action === "rpo" && sk.role === "rb") || protLock === "max",
+      lockWhy,
+      readNum,
+      canMoveUp: readIdx > 0,
+      canMoveDown: readIdx >= 0 && readIdx < eff.reads.length - 1,
+      groups,
+      depthWhy: dWhy,
+      depthShort,
+      depth,
+      depthMin: dSpec ? dSpec.min : 0,
+      depthMax: dSpec ? dSpec.max : 0,
+      depthCustom: !!(dSpec && mod && Number.isFinite(mod.depth) && mod.depth !== dSpec.base),
+      breakWhy: bWhy,
+      breakShort,
+      breakLabel,
+      breakTip,
+      breakMod,
+      hot: eff.hot === sk.role && !hotWhy,
+      hotWhy,
+    };
+  });
+}
+
 function builderModel() {
   const call = app.call;
   const c = call.custom;
@@ -641,90 +774,7 @@ function builderModel() {
   }));
 
   // 5-man route rows (using effective plan so Max protect / Scat / check-release match the field)
-  const eff = effectiveCustomPlan(call);
-  const rows = formDef.skill.map((sk) => {
-    const rk = eff.routes[sk.role] || "block";
-    const protLock = eff.lockedBy[sk.role] || null;
-    const mod = (c.routeMods && c.routeMods[sk.role]) || null;
-    const readIdx = eff.reads.indexOf(sk.role);
-    const readNum = readIdx >= 0 ? readIdx + 1 : 0;
-    const isBack = sk.pos === "RB" || sk.pos === "FB";
-    const dWhy = c.action === "run"
-      ? "Run blocking"
-      : protLock === "max"
-        ? "Stays in under Max protect"
-        : protLock === "scat"
-          ? "Scat releases RB on a swing"
-          : protLock === "check"
-            ? "Check-release outlet under slide protection"
-            : routeDepthReason(rk);
-    const dSpec = ROUTE_DEPTH[rk];
-    const depth = dSpec ? (mod && Number.isFinite(mod.depth) ? mod.depth : dSpec.base) : null;
-    const bWhy = c.action === "run"
-      ? "Run blocking"
-      : protLock === "max"
-        ? "Stays in under Max protect"
-        : routeBreakReason(rk, isBack);
-    let breakLabel = "—";
-    let breakTip = "";
-    let breakMod = false;
-    if (!bWhy) {
-      if (isBack) {
-        const effSide = mod && (mod.side === -1 || mod.side === 1) ? mod.side : (sk.side ?? 1) * call.dir;
-        breakLabel = effSide > 0 ? "Right ⇄" : "Left ⇄";
-        breakMod = !!(mod && (mod.side === -1 || mod.side === 1));
-        breakTip = "Flip back release side (Left / Right) — priced by coverage";
-      } else {
-        const pair = ROUTE_BREAK_PAIR[rk];
-        const opp = pair && ROUTES[pair.opposite] ? ROUTES[pair.opposite].name : "other side";
-        breakLabel = pair.side === "in" ? "In ⇄ Out" : "Out ⇄ In";
-        breakTip = `Flip break side: swaps to ${opp} so coverage & safety keys price it honestly`;
-      }
-    }
-    const groups = ROUTE_GROUPS.map((g) => ({
-      label: g.label,
-      options: g.routes.map((rKey) => ({
-        id: rKey,
-        name: ROUTES[rKey].name,
-        why: shortReason(routeIllegalReason(call, sk.role, rKey)),
-      })),
-    }));
-    const hotWhy = c.action === "run"
-      ? "Run call"
-      : protLock === "max"
-        ? "Blocking under Max protect"
-        : NOT_A_ROUTE.has(rk)
-          ? "Not running a route"
-          : null;
-    const depthShort = protLock === "max" ? "Max pro" : protLock === "scat" ? "Scat" : protLock === "check" ? "Outlet" : depthShortReason(dWhy);
-    const breakShort = protLock === "max" ? "Max pro" : breakShortReason(bWhy);
-    const lockWhy = protLock === "max" ? "Stays in to block under Max protect — change protection to release" : null;
-    return {
-      role: sk.role,
-      label: sk.label,
-      pos: sk.pos,
-      route: rk,
-      locked: c.action === "run" || (c.action === "rpo" && sk.role === "rb") || protLock === "max",
-      lockWhy,
-      readNum,
-      canMoveUp: readIdx > 0,
-      canMoveDown: readIdx >= 0 && readIdx < eff.reads.length - 1,
-      groups,
-      depthWhy: dWhy,
-      depthShort,
-      depth,
-      depthMin: dSpec ? dSpec.min : 0,
-      depthMax: dSpec ? dSpec.max : 0,
-      depthCustom: !!(dSpec && mod && Number.isFinite(mod.depth) && mod.depth !== dSpec.base),
-      breakWhy: bWhy,
-      breakShort,
-      breakLabel,
-      breakTip,
-      breakMod,
-      hot: eff.hot === sk.role && !hotWhy,
-      hotWhy,
-    };
-  });
+  const rows = buildRouteRows(call, true);
 
   const motions = MOTION_ORDER.map((mo) => {
     const why = mo === "none" ? null : customMotionIllegalReason(call, mo);
@@ -1091,19 +1141,21 @@ const buildHandlers = {
   },
   setRoute(role, routeKey) {
     if (routeIllegalReason(app.call, role, routeKey)) return;
-    setCustom(setCustomRoute(app.call, role, routeKey));
+    const next = setCustomRoute(app.call, role, routeKey);
+    if (next.custom.action === "screen") setCustom(next);
+    else setCustomRouteFast(next);
   },
   stepDepth(role, delta) {
-    setCustom(stepRouteDepth(app.call, role, delta));
+    setCustomRouteFast(stepRouteDepth(app.call, role, delta));
   },
   flipBreak(role) {
-    setCustom(flipRouteBreak(app.call, role));
+    setCustomRouteFast(flipRouteBreak(app.call, role));
   },
   moveRead(role, step) {
-    setCustom(moveReadOrder(app.call, role, step));
+    setCustomRouteFast(moveReadOrder(app.call, role, step));
   },
   setHot(role) {
-    setCustom(setHotRole(app.call, role));
+    setCustomRouteFast(setHotRole(app.call, role));
   },
   setMotion(mo) {
     if (mo !== "none" && customMotionIllegalReason(app.call, mo)) return;
@@ -1175,16 +1227,17 @@ function send() {
   els.skip.hidden = false;
   els.skip.replaceChildren("Skip ahead ", Object.assign(document.createElement("kbd"), { textContent: "Enter" }));
   renderBug(els.bug, app.theme, d, true);
-  // Before the snap: the call over the radio, the huddle, the walk to the line (presnap.js).
+  // Before the snap: the call over the radio, the huddle break, and the line (presnap.js).
   const mike = app.play.state.defense.find((p) => p.role === "MIKE");
+  const voiced = prefs.sound !== false && audio.enabled && audio.loaded.includes("coach");
+  app.pendingGrade = null;
   app.pre = createPreSnap(events, {
     tokens: callTokens(call),
     sit: { down: s.down, togo: s.togo, los: s.los, lateClose: s.quarter === 4 && s.clock <= 300 && Math.abs(s.margin) <= 8, noise: 0.4 },
     noHuddle: call.tempo === "hurry",
     mikeNum: mike ? mike.num : null,
     slide: app.play.state.slide,
-    // With the sound off there is nothing to wait for at the line.
-    lineTime: prefs.sound === false ? 0.4 : undefined,
+    silent: !voiced,
     ui: radioCaption,
   });
   audio.setSituation({ twoMinute: s.clock <= 120 && s.quarter % 2 === 0, hurryUp: call.tempo === "hurry" });
@@ -1221,10 +1274,10 @@ const radioCaption = {
   },
 };
 
-// The offense is set at the line: he starts the count and the play runs.
+// The offense is set at the line: motion and tell run before the snap count.
 function toLine() {
   app.phase = "play";
-  app.cadence = 0.25;
+  app.hutSaid = false;
 }
 
 // Sounds for what just happened on the field.
@@ -1246,7 +1299,7 @@ function fieldSounds() {
 // the same accumulator as the play (so it runs at one speed on any display), and the result card waits
 // for the film to end or be skipped.
 function whistle() {
-  app.cadence = null;
+  app.hutSaid = true;
   radioCaption.hide();
   const play = app.play;
   const r = play.result;
@@ -1260,7 +1313,19 @@ function whistle() {
   else showResult();
 }
 
+function finalizePendingGrade() {
+  if (!app.pendingGrade) return;
+  const { play, entry, info } = app.pendingGrade;
+  app.pendingGrade = null;
+  const grade = app.grader.result();
+  const fb = explain(play, entry, grade);
+  app.fb = fb;
+  app.stats.grades.push(fb.letter);
+  if (app.phase === "result") renderResult(els.result, fb, info, nextDown);
+}
+
 function showResult() {
+  resetQualityBudget();
   const play = app.play;
   const r = play.result;
   const s = play.state;
@@ -1273,15 +1338,25 @@ function showResult() {
   const won = isSuccess(r, before);
   recordPlay(app.dc, before, call, defense, { kind: r.kind, yards: gainOf(r), success: won });
   spendEnergy(app.team, app.lineupUsed, { routes: s.hc.routes, carrier: r.kind === "run" ? "RB" : r.catcher ? s.byId[r.catcher].label : null, hurry: call.tempo === "hurry" });
-  const grade = app.grader.result();
-  const fb = explain(play, entry, grade);
-  app.fb = fb;
   app.lastCall = entry.clockEvent === "twoMinute" || entry.clockEvent === "quarter" ? null : call;
   app.called += 1;
   app.stats.plays += 1;
   if (r.kind === "run") app.stats.runs += 1;
   if (won) app.stats.wins += 1;
-  app.stats.grades.push(fb.letter);
+  const next = d.over ? d.over.note : `${downText(d)} at ${spotText(d.los)}`;
+  const note = entry.clockEvent === "twoMinute" ? "Two-minute warning. " : entry.clockEvent === "quarter" ? `End of the quarter. ` : "";
+  const info = { next, clock: `${note}Q${d.quarter} ${clockText(d.clock)} · ${d.running ? "clock running" : "clock stopped"}`, button: d.over ? "Drive summary" : "Next call" };
+  let fb;
+  if (app.grader.done()) {
+    fb = explain(play, entry, app.grader.result());
+    app.fb = fb;
+    app.stats.grades.push(fb.letter);
+    app.pendingGrade = null;
+  } else {
+    fb = pendingExplain(play, entry, app.grader.progress().total);
+    app.fb = fb;
+    app.pendingGrade = { play, entry, info };
+  }
   const formTag = isCustomCall(call) ? formDefOf(call).name : formationWord(app.install.id, call.formation);
   app.seen.push({ vs: `${call.personnel} · ${formTag}:`, text: `${fb.defense.personnel.split(" ")[0]}, ${fb.defense.coverage}${fb.defense.rushers ? `, ${fb.defense.rushers} rushed` : ""}` });
   app.phase = "result";
@@ -1291,9 +1366,7 @@ function showResult() {
   // The crowd answers the play (sound-wiring.js); giving the ball away is booed like an interception.
   events.emit(EV.RESULT, { kind: entry.turnover && !entry.td ? "int" : r.kind, yards: entry.gained, td: !!entry.td, firstDown: !!entry.firstDown, turnover: !!entry.turnover, phase: "dead" });
   if (entry.td || entry.gained >= 20) cheer.level = 1;
-  const next = d.over ? d.over.note : `${downText(d)} at ${spotText(d.los)}`;
-  const note = entry.clockEvent === "twoMinute" ? "Two-minute warning. " : entry.clockEvent === "quarter" ? `End of the quarter. ` : "";
-  renderResult(els.result, fb, { next, clock: `${note}Q${d.quarter} ${clockText(d.clock)} · ${d.running ? "clock running" : "clock stopped"}`, button: d.over ? "Drive summary" : "Next call" }, nextDown);
+  renderResult(els.result, fb, info, nextDown);
   els.result.hidden = false;
   renderBug(els.bug, app.theme, d, true);
   syncChalkboardBtn();
@@ -1301,6 +1374,7 @@ function showResult() {
 
 function nextDown() {
   if (app.phase !== "result") return;
+  finalizePendingGrade();
   if (app.drive.over) endDrive();
   else openSheet();
 }
@@ -1448,7 +1522,7 @@ function moveFocus(step) {
       break;
     }
   }
-  refreshSheet();
+  syncFocusDom();
 }
 
 function moveOption(step) {
@@ -1471,38 +1545,40 @@ function cycleList(items, onPick, step) {
 }
 
 function handleBuildKey(key, low, ev) {
-  const b = builderModel();
   if (key === "ArrowLeft" || (key === "Tab" && ev.shiftKey)) {
     app.buildFocusCol = Math.max(0, app.buildFocusCol - 1);
-    return refreshSheet();
+    return syncFocusDom();
   }
   if (key === "ArrowRight" || key === "Tab") {
     app.buildFocusCol = Math.min(3, app.buildFocusCol + 1);
-    return refreshSheet();
+    return syncFocusDom();
   }
   if (app.buildFocusCol === 2) {
-    const row = b.rows[b.focusRow];
+    const skill = customFormDef(app.call).skill;
+    const focusRow = Math.min(app.buildFocusRow, Math.max(0, skill.length - 1));
+    const sk = skill[focusRow];
     if (key === "ArrowUp") {
-      app.buildFocusRow = (b.focusRow - 1 + b.rows.length) % b.rows.length;
-      return refreshSheet();
+      app.buildFocusRow = (focusRow - 1 + skill.length) % skill.length;
+      return syncFocusDom();
     }
     if (key === "ArrowDown") {
-      app.buildFocusRow = (b.focusRow + 1) % b.rows.length;
-      return refreshSheet();
+      app.buildFocusRow = (focusRow + 1) % skill.length;
+      return syncFocusDom();
     }
-    if (row) {
-      if (key === "[") return buildHandlers.stepDepth(row.role, -1);
-      if (key === "]") return buildHandlers.stepDepth(row.role, 1);
-      if (low === "i") return buildHandlers.flipBreak(row.role);
-      if (low === "u") return buildHandlers.moveRead(row.role, -1);
+    if (sk) {
+      if (key === "[") return buildHandlers.stepDepth(sk.role, -1);
+      if (key === "]") return buildHandlers.stepDepth(sk.role, 1);
+      if (low === "i") return buildHandlers.flipBreak(sk.role);
+      if (low === "u") return buildHandlers.moveRead(sk.role, -1);
     }
     const n = OPTION_KEYS.indexOf(key);
-    if (n >= 0 && n < b.rows.length) {
+    if (n >= 0 && n < skill.length) {
       app.buildFocusRow = n;
-      return refreshSheet();
+      return syncFocusDom();
     }
     return;
   }
+  const b = builderModel();
   if (app.buildFocusCol === 0) {
     if (key === "ArrowUp" || key === "ArrowDown") return cycleList(b.shells, buildHandlers.setShell, key === "ArrowDown" ? 1 : -1);
     const n = OPTION_KEYS.indexOf(key);
@@ -1525,6 +1601,7 @@ function handleBuildKey(key, low, ev) {
 }
 
 function skipAhead() {
+  resetQualityBudget();
   if (app.phase === "radio") {
     app.pre.skip();
     toLine();
@@ -1646,6 +1723,10 @@ els.sound.addEventListener("click", () => {
   syncSound();
 });
 els.view.addEventListener("click", toggleView);
+els.skip.addEventListener("click", () => {
+  audio.unlock();
+  skipAhead();
+});
 $("[data-help]").addEventListener("click", showHelp);
 $("[data-menu]").addEventListener("click", showMenu);
 new ResizeObserver(() => {
@@ -1694,9 +1775,19 @@ function frame(now) {
     if (app.pre.step(dtReal)) toLine();
     app.grader.step();
   } else if (app.phase === "play") {
-    if (app.cadence !== null && (app.cadence -= dtReal) <= 0) {
-      app.cadence = null;
-      events.emit(EV.HUT, { text: "Hut!", n: 1, playClock: null, phase: "presnap" });
+    const s = app.play.state;
+    if (!app.hutSaid && s.phase === "presnap" && s.atLine) {
+      const m = s.motion;
+      const nearSnap =
+        !m
+          ? s.t - s.atLineT >= 0.75
+          : m.type === "jet"
+            ? m.progress > 0.65
+            : m.done && app.play.motionDoneT !== null && s.t - app.play.motionDoneT >= (m.type === "shift" ? 0.65 : 0.25);
+      if (nearSnap) {
+        app.hutSaid = true;
+        events.emit(EV.HUT, { text: "Hut!", n: 1, playClock: null, phase: "presnap" });
+      }
     }
     app.grader.step();
     acc += dtReal;
@@ -1711,6 +1802,7 @@ function frame(now) {
       whistle();
     }
   } else if (app.phase === "film") {
+    app.grader.step();
     acc += dtReal;
     let done = false;
     while (acc >= DT && !done) {
@@ -1723,6 +1815,8 @@ function frame(now) {
       audio.sfx("hit");
       showResult();
     }
+  } else if (app.phase === "result" && app.pendingGrade) {
+    if (app.grader.step()) finalizePendingGrade();
   }
   const live = app.play && app.phase !== "sheet";
   const state = live ? app.play.state : app.preview;
