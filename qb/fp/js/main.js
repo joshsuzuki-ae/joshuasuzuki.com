@@ -8,7 +8,7 @@ import { DT, command } from "../../js/sim/engine.js";
 import { killWord, codeFor } from "../../js/sim/audible-codes.js";
 import { KNOBS } from "../../js/sim/knobs.js";
 import { cos, sin } from "../../js/sim/math.js";
-import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade } from "../../js/sim/game.js";
+import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade, rollWeather } from "../../js/sim/game.js";
 import { createRng } from "../../js/sim/rng.js";
 import { CENTER_X, downLabel } from "../../js/sim/field.js";
 import { CONCEPTS } from "../../js/sim/offense.js";
@@ -294,7 +294,11 @@ const flow = createSnapFlow({
   clock,
   // The Daily's first snap as shipped for the date: the game starts on it
   // (the same snap the worker draws) and keys it under its own options.
-  shippedFirst: (day, book) => shippedFirstSnap(day, book),
+  shippedFirst: async (day, book) => {
+    await verdictsRead;
+    if (verdicts && !verdicts.dates.has(day)) return null;
+    return shippedFirstSnap(day, book);
+  },
   ui: {
     refresh: () => refreshAll(),
     closeMenu: () => closeMenu(),
@@ -310,7 +314,7 @@ const flow = createSnapFlow({
       }
       app.theme = themeFor(game);
       stage.classList.toggle("is-situation", false);
-      closeOverlay();
+      if (!game.options.snapOptions || (game.keyed && game.keyed[game.index])) closeOverlay();
       buildDots();
     },
     summary: () => (isSituation() ? showSituationSummary() : showSummary()),
@@ -978,6 +982,8 @@ const sitUiCtrl = {
 };
 
 function startSituationGame(situationOrId) {
+  app.preview = null;
+  if (!pictureReady && !initPicture({ preview: false })) return false;
   pendingResume = null;
   snapOptions.playerEyes = scheme() === "mouse";
   return sitCtrl.start(situationOrId, { snapOptions: { ...snapOptions } });
@@ -987,17 +993,26 @@ function showLoading(text) {
   openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text)));
 }
 
+async function hasShippedForDate(day) {
+  await verdictsRead;
+  if (verdicts && !verdicts.dates.has(day)) return false;
+  return hasShippedDay(day);
+}
+
 let dailyWarmed = false;
 function warmDaily() {
   if (dailyWarmed) return;
   dailyWarmed = true;
+  flow.warmKeys();
   flow.buildDaily(dateKey);
-  flow.warmBooks(dateKey, (day) => hasShippedDay(day));
+  flow.warmBooks(dateKey, (day) => hasShippedForDate(day));
 }
 
 let pendingResume = null;
 async function newGame({ resume = null, fresh = false } = {}) {
+  app.preview = null;
   warmDaily();
+  if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
   snapOptions.playerEyes = scheme() === "mouse";
   if (fresh) {
     clearDailyResume(prefs, dateKey);
@@ -1394,7 +1409,7 @@ function refreshActions() {
     return;
   }
   if (s.phase === "dead" && app.lastEntry && app.replay) {
-    out.push(btn("Stop tape", ["Space"], () => stopTeachTape(), "primary"));
+    out.push(btn("Stop tape", primaryKey, () => stopTeachTape(), "primary"));
     clear(actions).append(...out);
     return;
   }
@@ -1448,8 +1463,8 @@ function refreshActions() {
     else if (can.plant) {
       out.push(btn("Set your feet", ["↓"], () => pocketMove("plant")));
       out.push(btn("Run", mouseScheme() ? ["Scroll"] : ["S", "/", "↑"], () => pocketMove("run")));
-    } else if (can.climb || can.escape || can.run) out.push(btn("Scramble", ["S"], () => scramble()));
-    if (canPass(s)) out.push(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
+    } else if (can.climb || can.escape || can.run) out.push(btn("Scramble", mouseScheme() ? ["Scroll"] : ["S"], () => scramble()));
+    if (canPass(s)) out.push(btn("Throw it away", mouseScheme() ? ["Right-click"] : ["T"], () => act({ type: "throwAway" })));
   } else if (s.phase === "dead" && !app.replay && (app.lastEntry || sit)) {
     const done = app.game.over || (sit && app.game.sitGame.over);
     const info = sit ? sitCtrl.availableActions() : null;
@@ -1471,7 +1486,10 @@ function refreshActions() {
   }
   if (sit && (s.phase === "presnap" || (s.phase === "dead" && !app.replay))) {
     const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
-    if (tools) out.push(...tools);
+    if (tools) {
+      patchMouseHoldKeys(tools);
+      out.push(...tools);
+    }
   }
   clear(actions).append(...out);
 }
@@ -1554,7 +1572,7 @@ function refreshStrip() {
     if (app.pocket.mode === "choose") text = "Step up, or get out?";
     else if (s.drop.option && !s.qbPulled) {
       text = "Read the ringed end: he crashes, keep it. He sits, give it.";
-      k(["Space"], "keep");
+      k(mouse ? ["Click"] : ["Space"], "keep");
       k(["G"], "give");
     } else if (can.slide) {
       text = "Get what you can, then get down.";
@@ -2134,7 +2152,7 @@ function showHelp() {
           h(
             "ul",
             { class: "fp-help-list" },
-            row(["Space"], "Skip huddle / Hut / Snap"),
+            row(["Space"], "Skip huddle / Hut / Snap (Click in Mouse)"),
             row(["Tab", "W"], "Hold or toggle Play wristband"),
             row(["←", "→"], "Look left / right"),
             row(["M"], "Point the Mike (Right-click in Mouse)"),
@@ -2213,7 +2231,10 @@ function showSituationPicker() {
   const inGame = !!(app.game && !app.game.over);
   const back = () => (inGame ? closeOverlay() : showMenu());
   const modal = situationPickerModal({
-    onPick: (sit) => startSituationGame(sit),
+    onPick: async (sit) => {
+      if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
+      startSituationGame(sit);
+    },
     onBack: back,
     backLabel: inGame ? "Back to game" : "Back to menu",
   });
@@ -2284,7 +2305,7 @@ function showMenu() {
           ? `Restart situation (${bookName})`
           : `Start new Daily (${bookName})`
         : "Back to the game";
-    clear(goBtn).append(label, ...kbd("Space"));
+    clear(goBtn).append(label, ...kbd((canResume() ? mouseScheme() : scheme() === "mouse") ? "Click" : "Space"));
     freshBtn.hidden = !saved;
     noteEl.textContent = saved
       ? `In progress today (${saved.index}/${saved.total} played). Resume picks up at Snap ${saved.index + 1}; grades here don't touch your main-game Daily.`
@@ -2315,6 +2336,7 @@ function showMenu() {
           schemeOverride = null;
           prefs.scheme = v;
           savePrefs();
+          syncStartBtn();
           refreshAll();
         }),
         select("Playbook", flow.currentBook(), PLAYBOOK_ORDER.map((id) => [id, PLAYBOOKS[id].displayName]), (v) => {
@@ -2383,7 +2405,7 @@ function showSummary() {
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
       h("p", { class: "marks", text: marks }),
       h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`))),
-      h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: again }, "Play it again", kbd("Space")), h("button", { class: "btn", type: "button", onclick: () => showMenu() }, "Menu"), h("a", { class: "btn", href: "/qb/" }, "Main game"))
+      h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: again }, "Play it again", kbd(scheme() === "mouse" ? "Click" : "Space")), h("button", { class: "btn", type: "button", onclick: () => showMenu() }, "Menu"), h("a", { class: "btn", href: "/qb/" }, "Main game"))
     ),
     again
   );
@@ -2507,7 +2529,8 @@ function restorePlayers(s) {
 
 // Behind the first screen: a formation at the line, seen from the helmet.
 function showPreview() {
-  const game = createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: flow.currentBook() });
+  const weather = rollWeather(createRng(`daily:${dateKey}`));
+  const game = createGame("daily", KNOBS, { dateKey, prebuilt: { scenarios: [], weather }, playbook: flow.currentBook() });
   const scenario = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: flow.currentBook() });
   app.preview = startSnap(game, scenario);
   app.theme = themeFor(game);
@@ -2864,34 +2887,76 @@ if (params.has("debug")) {
     },
   };
 }
-function boot() {
-  picture = createPicture(canvas, { antialias: params.get("aa") !== "0", players: params.get("players") === "drawn" ? "drawn" : undefined, motion: params.get("motion") === "eased" ? "eased" : undefined });
+let pictureReady = false;
+let pictureFailed = false;
+let pictureTimer = 0;
+
+function initPicture({ preview = true } = {}) {
+  if (pictureReady) return true;
+  if (pictureFailed) return false;
+  if (pictureTimer) {
+    clearTimeout(pictureTimer);
+    pictureTimer = 0;
+  }
+  picture = createPicture(canvas, {
+    antialias: params.get("aa") !== "0",
+    players: params.get("players") === "drawn" ? "drawn" : undefined,
+    motion: params.get("motion") === "eased" ? "eased" : undefined,
+  });
   governor.level = fixedLevel ?? (quality() === "auto" ? (picture && picture.software ? LEVELS.length - 1 : 0) : QUALITY_LEVEL[quality()] ?? 0);
   if (window.qbFp) window.qbFp.picture = picture;
   applyScale();
   if (!picture) {
+    pictureFailed = true;
     showUnsupported();
-    return;
+    return false;
   }
+  pictureReady = true;
   // If the browser takes the 3D context away there is nothing to draw with.
   picture.onLost(() => showUnsupported());
-  const sitParam = params.get("situation");
-  if (sitParam) {
+  if (preview && !app.state) showPreview();
+  if (!queued && !clock.manual) queued = requestAnimationFrame(frame);
+  return true;
+}
+
+const paintFrame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+async function ensurePicture(loadingText = "Setting the field…") {
+  if (pictureReady) return true;
+  if (pictureFailed) return false;
+  if (pictureTimer) {
+    clearTimeout(pictureTimer);
+    pictureTimer = 0;
+  }
+  showLoading(loadingText);
+  await paintFrame();
+  return initPicture({ preview: false });
+}
+
+const sitParam = params.get("situation");
+if (sitParam) {
+  showLoading("Setting the field…");
+  paintFrame().then(() => {
+    if (!initPicture({ preview: false })) return;
     if (!startSituationGame(sitParam)) {
       showPreview();
       showMenu();
     }
-  } else if (bench || params.has("autostart")) newGame();
-  else {
-    showPreview();
-    showMenu();
-  }
-  queued = requestAnimationFrame(frame);
-}
-
-if (params.get("situation")) {
+  });
+} else if (bench || params.has("autostart")) {
+  warmDaily();
   showLoading("Setting the field…");
-  requestAnimationFrame(() => requestAnimationFrame(boot));
+  paintFrame().then(() => {
+    if (!initPicture({ preview: false })) return;
+    newGame();
+  });
 } else {
-  boot();
+  warmDaily();
+  showMenu();
+  requestAnimationFrame(() => {
+    pictureTimer = setTimeout(() => {
+      pictureTimer = 0;
+      initPicture({ preview: true });
+    }, 60);
+  });
 }

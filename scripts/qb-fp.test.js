@@ -1113,11 +1113,16 @@ test("first person draws with the shared world and keeps no football of its own"
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   const side = /\.fp-side \{[^}]*width: ([^;]+);/.exec(css)[1];
   assert.ok(css.includes(`.fp-stage:has(.fp-side:not([hidden])) .banner {\n  right: calc(${side} + var(--s4));`), "the banner stops where the card starts");
-  // And it is in the stands, above the horizon the men are at, starting below the bark.
+  // The result banner stays in the stands above the horizon, and the pre-snap
+  // bark toast clears the far end-zone videoboard (bottom <= 24.2vh) at every height.
   const banner = /\.fp \.banner \{([^}]*)\}/.exec(css)[1];
   const top = Number(/padding-top: (\d+)px/.exec(banner)[1]);
-  const bark = Number(/\.fp \.toast \{\s*top: (\d+)px/.exec(css)[1]);
-  assert.ok(/place-items: start center/.test(banner) && top >= bark + 40 && top + 88 < 0.42 * 600, `the banner starts at ${top}px: under the bark at ${bark}px and, at its tallest, over the horizon of a window 600px high`);
+  const barkMatch = /\.fp \.toast \{\s*top: max\((\d+)px,\s*([\d.]+)vh\)/.exec(css);
+  assert.ok(barkMatch, "the bark toast uses a responsive max(px, vh) top offset below the videoboard");
+  const barkMinPx = Number(barkMatch[1]);
+  const barkVh = Number(barkMatch[2]);
+  assert.ok(/place-items: start center/.test(banner) && top + 88 < 0.42 * 600, `the banner starts at ${top}px and, at its tallest, stays over the horizon of a window 600px high`);
+  assert.ok(barkMinPx >= 130 && barkVh >= 25 && barkVh <= 30, `the bark toast sits at max(${barkMinPx}px, ${barkVh}vh): below the videoboard and above the horizon`);
   assert.ok(near > 0 && near < room, `the camera's near distance (${near} yd) stays under the room the world keeps round his eyes (${room} yd)`);
   assert.match(src["main.js"], /CREDITS\.map\(/, "the menu shows the credits the model and the motion ask for");
   // The facemask is an SVG, which has no `hidden` property: it goes by class.
@@ -1291,7 +1296,7 @@ test("playtest broken fixes: under-center framing, bootleg pocketMoves, jet wris
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /if \(s\.phase === "presnap" && app\.huddle\) return flow\.skipAhead\(\);/, "Space in huddle skips straight to the line");
   assert.match(mainSrc, /if \(app\.replay\) return stopTeachTape\(\);/, "Space exits Teach Tape");
-  assert.match(mainSrc, /btn\("Stop tape", \["Space"\]/, "Stop tape button shown during Teach Tape");
+  assert.match(mainSrc, /btn\("Stop tape", primaryKey/, "Stop tape button shown during Teach Tape with scheme-aware key");
   assert.match(mainSrc, /replay && app\.replay && app\.replay\.tele/, "Teach Tape passes telestration markers to picture.draw");
   assert.ok(!/if \(view\.mode === "helmet"\) linesOverride = params\.get\("lines"\);/.test(mainSrc), "toggling Film cam does not clobber Lines toggle");
   assert.match(mainSrc, /today && today\.done/, "menu distinguishes in-progress vs completed Daily");
@@ -1785,4 +1790,35 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(mainSrc, /audio\.whistle = \(\) => audio\.sfx\("whistle"\);/, "Every whistle path routes through the single audio.sfx gate");
   assert.match(mainSrc, /belowBoard: text === "Delay of game"/, "Delay of game banner clears the stadium videoboard");
   assert.match(mainSrc, /replay: true,\s*coach: true,/, "Helmet spike & kneel suppress QB pocket-clock ring and post-play defender carryover poses");
+});
+
+test("third-pass polish: mouse button labels, videoboard toast clearance, narrow top bar, and first-frame loading", () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+
+  // 1. Mouse-mode button labels & hints use Click / Scroll / Right-click instead of hardcoded Space / S / T.
+  assert.match(mainSrc, /"Play it again", kbd\(scheme\(\) === "mouse" \? "Click" : "Space"\)/, "Daily summary Play it again button shows Click in mouse mode");
+  assert.match(mainSrc, /clear\(goBtn\)\.append\(label, \.\.\.kbd\(\(canResume\(\) \? mouseScheme\(\) : scheme\(\) === "mouse"\) \? "Click" : "Space"\)\)/, "Menu primary button shows Click in mouse mode");
+  assert.match(mainSrc, /prefs\.scheme = v;\s*savePrefs\(\);\s*syncStartBtn\(\);\s*refreshAll\(\);/, "Switching Controls in Menu updates the primary button key badge live");
+  assert.match(mainSrc, /btn\("Stop tape", primaryKey/, "Teach Tape Stop tape button uses Click in mouse mode");
+  assert.match(mainSrc, /btn\("Scramble", mouseScheme\(\) \? \["Scroll"\] : \["S"\]/, "Scramble button shows Scroll in mouse mode");
+  assert.match(mainSrc, /btn\("Throw it away", mouseScheme\(\) \? \["Right-click"\] : \["T"\]/, "Throw it away button shows Right-click in mouse mode");
+  assert.match(mainSrc, /k\(mouse \? \["Click"\] : \["Space"\], "keep"\)/, "Option keep keyline shows Click in mouse mode");
+  assert.match(mainSrc, /Skip huddle \/ Hut \/ Snap \(Click in Mouse\)/, "Help modal notes Click in Mouse for Skip huddle / Hut / Snap");
+
+  // 2. Pre-snap bark toast sits below the far end-zone videoboard at 1440x900 and other heights.
+  assert.match(css, /\.fp \.toast \{\s*top: max\(134px, 26vh\);/, "Pre-snap bark toast clears the far end-zone videoboard");
+
+  // 3. Top bar pills never wrap onto two lines and compact cleanly at 900x500 and 700x720.
+  assert.match(css, /\.fp-top \.icon-btn \{[\s\S]*white-space: nowrap;[\s\S]*flex-shrink: 0;/, "Top-bar buttons stay single-line");
+  assert.match(css, /@media \(max-width: 1060px\) \{[\s\S]*\.fp-tag \{\s*display: none;/, "Narrow desktop breakpoint hides First person tag and compacts top bar");
+  assert.match(css, /@media \(max-width: 760px\) \{[\s\S]*\.fp-top \.icon-btn \{[\s\S]*height: 26px;/, "Compact 700px top bar keeps all buttons on one row above the board");
+
+  // 4. S1: visible loading indicator from frame 0, workers warmed on landing, no blank flash between stages, no 404 on unshipped dates.
+  assert.match(html, /<div class="overlay" data-overlay>\s*<div class="modal"><div class="loading"><span class="spinner"><\/span>Setting the field…<\/div><\/div>\s*<\/div>/, "Static HTML shows Setting the field spinner from frame 0");
+  assert.match(mainSrc, /flow\.warmKeys\(\);\s*flow\.buildDaily\(dateKey\);/, "warmDaily warms both the keys and daily workers");
+  assert.match(mainSrc, /const weather = rollWeather\(createRng\(`daily:\$\{dateKey\}`\)\);/, "Preview uses today's dateKey and weather so Play does not repaint the field");
+  assert.match(mainSrc, /if \(!game\.options\.snapOptions \|\| \(game\.keyed && game\.keyed\[game\.index\]\)\) closeOverlay\(\);/, "Unshipped date keeps loading overlay up until keySlot finishes");
+  assert.match(mainSrc, /if \(verdicts && !verdicts\.dates\.has\(day\)\) return null;/, "Unshipped date skips 404 fetch for missing first-snaps file");
 });
