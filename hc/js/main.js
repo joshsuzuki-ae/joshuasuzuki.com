@@ -62,7 +62,7 @@ import { createPlay, buildSnap, createGrader, isSuccess, gainOf } from "./snap.j
 import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, selfScout } from "./defense-ai.js";
 import { createRunFilm } from "../../qb/js/sim/run-film.js";
 import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from "./roster.js";
-import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
+import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, FG_MAX_DIST, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
 import { SECTIONS, sectionFor, quickCalls } from "./sheet.js";
 import { explain } from "./feedback.js";
 import { createPreSnap } from "./presnap.js";
@@ -282,13 +282,14 @@ function openSheet(first = false) {
   app.editingSlot = -1;
   app.section = sectionFor(d, app.called);
   app.quick = quickCalls(app.install, app.section, sit());
-  // Start from the section's first call; in the hurry-up, from the last one.
+  // Start from the section's first call; in the hurry-up, keep personnel, formation, and hurry tempo.
   const base = app.quick[0].call;
-  app.sheetCall = normalizeCall(app.lastCall && app.lastCall.tempo === "hurry" && !first ? { ...base, personnel: app.lastCall.personnel, formation: app.lastCall.formation } : base);
+  const carryHurry = !first && app.lastCall && app.lastCall.tempo === "hurry";
+  app.sheetCall = normalizeCall(carryHurry ? { ...base, personnel: app.lastCall.personnel, formation: app.lastCall.formation, tempo: "hurry" } : base);
   if (app.mode === "build") {
-    const tempo = app.lastCall ? app.lastCall.tempo : "normal";
+    const tempo = first ? base.tempo : app.lastCall ? app.lastCall.tempo : base.tempo;
     const lock = tempo === "hurry" && app.lastCall ? app.lastCall.personnel : null;
-    if (!app.customCall || (lock && app.customCall.personnel !== lock)) {
+    if (first || !app.customCall || (lock && app.customCall.personnel !== lock)) {
       app.customCall = createCustomCall(app.install.id, app.sheetCall, playOf(app.sheetCall));
       app.customCall.tempo = tempo;
     } else {
@@ -840,6 +841,7 @@ function refreshSheet() {
     tempo: TEMPOS[call.tempo],
     fourth: d.down === 4 ? fieldGoal(d) : null,
     canTimeout: d.running && d.timeouts > 0,
+    hurryLock: !!hurryLocked(),
     subs: !!app.subs,
   };
 
@@ -861,9 +863,10 @@ function refreshSheet() {
       focus: app.focus === i && !app.subs,
       two: id === "play" || (id === "tag" && !isRun(play)),
     }));
+    const lock = hurryLocked();
     const model = {
       ...baseModel,
-      quick: app.quick.map((q) => ({ ...q, on: sameCall(q.call, call) })),
+      quick: app.quick.map((q) => ({ ...q, on: sameCall(q.call, call), why: lock && q.call.personnel !== lock ? `${lock} only (hurry)` : null })),
       cols,
       hint: currentHint(),
     };
@@ -929,8 +932,17 @@ const commonHandlers = {
     kick("fg");
   },
   timeout() {
-    if (callTimeout(app.drive)) {
-      toast("Timeout — clock stopped. Press D for the Chalkboard.");
+    const d = app.drive;
+    if (!d || d.over) return;
+    if (!d.running) return toast("Clock is already stopped.");
+    if (d.timeouts <= 0) return toast("No timeouts left.");
+    if (callTimeout(d)) {
+      // A timeout breaks no-huddle: all personnel, formations, and subs unlock.
+      app.lastCall = null;
+      if (app.sheetCall && app.sheetCall.tempo === "hurry") app.sheetCall = { ...app.sheetCall, tempo: "normal" };
+      if (app.customCall && app.customCall.tempo === "hurry") app.customCall = { ...app.customCall, tempo: "normal" };
+      if (app.call && app.call.tempo === "hurry") app.call = { ...app.call, tempo: "normal" };
+      toast("Timeout — clock stopped. Personnel, formations & subs unlocked (D for Chalkboard).");
       refreshSheet();
     }
   },
@@ -940,10 +952,17 @@ const commonHandlers = {
     else setCall({ tempo: nextTempo });
   },
   subs() {
+    if (hurryLocked()) {
+      app.subs = null;
+      return toast("Hurry-up keeps the same 11 on the field — press C to huddle or O for a timeout.");
+    }
     app.subs = app.subs ? null : { idx: 0 };
     refreshSheet();
   },
   sub(label) {
+    if (hurryLocked()) {
+      return toast("Hurry-up keeps the same 11 on the field — press C to huddle or O for a timeout.");
+    }
     cycleSlot(app.team, formDefOf(app.call), label, 1);
     refreshSheet();
   },
@@ -966,11 +985,15 @@ const sheetHandlers = {
   quick(key) {
     const q = app.quick.find((x) => x.key === key);
     if (!q) return;
+    const lock = hurryLocked();
+    if (lock && q.call.personnel !== lock) {
+      return toast(`Hurry-up locks ${lock} personnel — press C to huddle or O for a timeout.`);
+    }
     app.subs = null;
     app.mode = "sheet";
     app.chalkboard = false;
     app.activeSavedSlot = -1;
-    const tempo = app.section === "twoMinute" || app.section === "fourMinute" ? q.call.tempo : app.call.tempo;
+    const tempo = lock ? "hurry" : app.section === "twoMinute" || app.section === "fourMinute" ? q.call.tempo : app.call.tempo;
     app.sheetCall = normalizeCall({ ...q.call, tempo });
     app.call = app.sheetCall;
     app.sheetDirty = true;
@@ -1090,6 +1113,31 @@ const buildHandlers = {
   },
 };
 
+function handlePreSnapStoppage(ev) {
+  if (!ev) return false;
+  if (ev === "expired") {
+    endDrive();
+    return true;
+  }
+  const d = app.drive;
+  // Official stoppage breaks no-huddle and stops the clock before the snap.
+  app.lastCall = null;
+  app.section = sectionFor(d, app.called);
+  app.quick = quickCalls(app.install, app.section, sit());
+  const tempo = app.quick[0].call.tempo;
+  if (app.sheetCall) app.sheetCall = { ...app.sheetCall, tempo };
+  if (app.customCall) app.customCall = { ...app.customCall, tempo };
+  if (app.call) app.call = { ...app.call, tempo };
+  audio.sfx("whistle");
+  const msg =
+    ev === "twoMinute"
+      ? `Two-minute warning — Q${d.quarter} 2:00, clock stopped. Call your next play or press D for Chalkboard.`
+      : `End of Q${d.quarter - 1} — Q${d.quarter} 15:00, clock stopped. Call your next play.`;
+  toast(msg);
+  refreshSheet();
+  return true;
+}
+
 // Send the call in: the clock runs, the defense answers, the radio reads it.
 function send() {
   if (app.phase !== "sheet" || app.chalkboard) return;
@@ -1100,8 +1148,7 @@ function send() {
   const d = app.drive;
   const call = normalizeCall(app.call);
   const ev = runoff(d, call.tempo);
-  if (ev === "expired") return endDrive();
-  if (ev === "twoMinute") toast("Two-minute warning.");
+  if (handlePreSnapStoppage(ev)) return;
   const s = sit();
   const defense = callDefense(app.dc, s, call, KNOBS, { hurry: call.tempo === "hurry" && !!app.lastCall });
   const lu = lineup();
@@ -1219,7 +1266,7 @@ function showResult() {
   const grade = app.grader.result();
   const fb = explain(play, entry, grade);
   app.fb = fb;
-  app.lastCall = call;
+  app.lastCall = entry.clockEvent === "twoMinute" || entry.clockEvent === "quarter" ? null : call;
   app.called += 1;
   app.stats.plays += 1;
   if (r.kind === "run") app.stats.runs += 1;
@@ -1251,6 +1298,12 @@ function nextDown() {
 function kick(kind) {
   if (app.phase !== "sheet" || app.chalkboard || app.drive.down !== 4) return;
   const d = app.drive;
+  if (kind === "fg") {
+    const fg = fieldGoal(d);
+    if (!fg.inRange) return toast(`Out of field-goal range (${fg.dist} yd — max ${FG_MAX_DIST} yd).`);
+  }
+  const ev = runoff(d, app.call ? app.call.tempo : "normal");
+  if (handlePreSnapStoppage(ev)) return;
   if (kind === "fg") kickFieldGoal(d, app.game.dice);
   else punt(d, app.game.dice);
   audio.sfx("whistle");
