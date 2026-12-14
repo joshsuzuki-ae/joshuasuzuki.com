@@ -231,6 +231,36 @@ function headline(play, result, entry) {
   }
 }
 
+// Immediate result-card model while the 12 replay-grade steps finish over a
+// few animation frames after an instant skip, avoiding an ~85 ms main-thread stall.
+export function pendingExplain(play, entry, total = 12) {
+  const s = play.state;
+  const { defense, sit } = s.hc;
+  const hcPlay = s.hc.play;
+  const result = play.result;
+  const cov = COVERAGES[s.coverageKey];
+  return {
+    pending: true,
+    headline: headline(play, result, entry),
+    won: isSuccess(result, sit),
+    verdict: "Grading the call…",
+    letter: "…",
+    grade: { n: total, yards: 0, success: 0, sack: 0, int: 0, comp: null },
+    defense: {
+      personnel: personnelName(defense.personnel),
+      coverage: cov.name,
+      blurb: cov.blurb,
+      rushers: s.rushers.length || null,
+      expected: defense.pRun,
+      why: defense.why.filter((w) => !/seen/.test(w)),
+      disguised: !!s.disguised,
+    },
+    reasons: [],
+    run: isRun(hcPlay) || result.kind === "run",
+    tagged: null,
+  };
+}
+
 // play: the finished play from snap.js; entry: its line in the drive;
 // grade: the call's odds from gradeCall (or the run model).
 export function explain(play, entry, grade) {
