@@ -4517,10 +4517,10 @@ test("with a key in force, a throw to a man it didn't study is graded as the thr
   assert.ok(thrown >= 8 && capped >= 2, `${thrown} throws, ${capped} that the field alone would have graded 0 or better`);
 });
 
-test("after an audible, the man the key under it didn't study (Johnson, 24 Dec 2026, snap 3, Four Verts: X at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
+test("after an audible, the man the key under it didn't study (Johnson, 4 Dec 2026, snap 5, Four Verts: X at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
   const m = await load();
-  const game = dailyOf(m, "johnson", "2026-12-24");
-  const sc = game.scenarios[2];
+  const game = dailyOf(m, "johnson", "2026-12-04");
+  const sc = game.scenarios[4];
   const old = sc.analysis.reads[0];
   const s = playUnderCalls(m, game, sc, [{ type: "audible", concept: "verts" }], () => ({ id: old.id, t: old.idealT }));
   assert.ok(!s.analysis.reads.some((r) => r.id === old.id), "the key under the audible has no throw to him");
@@ -4730,11 +4730,11 @@ test("max protect that keeps the called answer in: the box named him as the answ
     const s = playUnderCalls(m, game, sc, cmds);
     return { s, sc, g: m.grading.gradeSnap(s), man: s.byId[sc.analysis.reads[0].id] };
   };
-  // An answer worth less (McCarthy, 17 Dec 2026, snap 3: Smash, Y on the corner as called, the hitch under max protect).
-  const less = under("mccarthy", "2026-12-17", 2, [{ type: "maxProtect" }]);
+  // An answer worth less (McCarthy, 1 Dec 2026, snap 4: Drive, Y on the dig as called, kept in to block under max protect).
+  const less = under("mccarthy", "2026-12-01", 3, [{ type: "maxProtect" }]);
   assert.deepEqual([less.man.label, less.man.routeKey, less.s.keyUnderCalls, !!less.g.best.none], ["Y", "block", true, false], "the snap this test reads was redrawn");
   assert.ok(less.g.answerWorth < m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value);
-  assert.equal(less.g.best.called, `As called the answer was Y on the corner, worth ${m.grading.playText(m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value)}.${said}`);
+  assert.equal(less.g.best.called, `As called the answer was Y on the dig, worth ${m.grading.playText(m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value)}.${said}`);
   // No answer (Johnson, 13 Dec 2026, snap 2: PA Crossers, Y on the deep cross as called).
   const none = under("johnson", "2026-12-13", 1, [{ type: "maxProtect" }]);
   assert.deepEqual([none.man.label, none.man.routeKey, !!none.g.best.none, none.g.best.under], ["Y", "block", true, "with max protect on"], "the snap this test reads was redrawn");
@@ -4750,7 +4750,7 @@ test("max protect that keeps the called answer in: the box named him as the answ
   assert.match(out.g.best.called, /^As called the answer was Z on the dig, worth \+?\d\.\d\.$/);
   // Across both Dailies under max protect: said exactly where the line names the called answer and that man is kept in.
   let [named, kept] = [0, 0];
-  for (const [book, date] of [["johnson", "2026-12-13"], ["mccarthy", "2026-12-17"]]) {
+  for (const [book, date] of [["johnson", "2026-12-13"], ["mccarthy", "2026-12-01"]]) {
     dailyOf(m, book, date).scenarios.forEach((sc, k) => {
       if (!sc.analysis || !sc.analysis.reads.length) return;
       const { s, g, man } = under(book, date, k, [{ type: "maxProtect" }]);
