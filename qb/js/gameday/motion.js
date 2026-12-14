@@ -2725,6 +2725,18 @@ function twistHands(o) {
   }
 }
 
+// Out of a lineman's stance at the snap: the center moves on the snap itself
+// and the other linemen start one to three frames apart, by id.
+// Over the next `over` seconds their rise eases in from slow to full rate
+// instead of snapping upright on frame two, and `tail` carries the crouch
+// and limb blend cleanly into full stride.
+const SNAP_RISE = { over: 0.22, tail: 0.14, lift: 0.14, liftOver: 0.2, step: 1 / 60 };
+function snapDelay(p, seed) {
+  if (p.pos === "OL" || p.pos === "TE") return p.label === "C" ? 0 : (1 + ((seed >>> 3) % 3)) * SNAP_RISE.step;
+  if (p.pos === "DL" || p.pos === "EDGE") return (1 + ((seed >>> 2) % 3)) * SNAP_RISE.step;
+  return 0;
+}
+
 function stance(o, p, state, huddle, isQb, seed) {
   if (huddle && p.side === "O") {
     if (isQb) {
@@ -3115,6 +3127,7 @@ function target(p, ctx, r, now) {
   const o = basePose();
   o.rate = 10;
   o.limbRate = 14;
+  o.rise = 1;
 
   // On the ground: cut blocks, broken tackles, and the end of the play.
   // (A man who went down at the whistle gets up again: see upTimes.)
@@ -3174,6 +3187,14 @@ function target(p, ctx, r, now) {
     if (isQb && state.qbEyes && !huddle) o.headYaw = clamp(-angleDiff(state.qbEyes.angle, face), -1.1, 1.1);
     o.rate = 7;
     o.limbRate = 8;
+    return o;
+  }
+  const riseLag = phase === "live" && r.stanced ? snapDelay(p, seed) : -1;
+  if (riseLag >= 0 && state.t <= riseLag + 1e-6) {
+    stance(o, p, state, false, isQb, seed);
+    o.rate = 7;
+    o.limbRate = 8;
+    o.rise = 0;
     return o;
   }
 
@@ -3509,6 +3530,20 @@ function target(p, ctx, r, now) {
       } else if (Math.hypot(qf, qr) < 3 && qf > 0) reachFor(o, qf, qr, 1.5, 0.58, 0.2);
       else o.hands = [[0.46, -0.16, 1.2], [0.44, 0.18, 1.3]];
     }
+  }
+  if (riseLag >= 0) {
+    const u = state.t - riseLag;
+    const total = SNAP_RISE.over + SNAP_RISE.tail;
+    if (u > 0 && u < SNAP_RISE.over) {
+      const g = smooth(clamp(u / SNAP_RISE.over, 0, 1));
+      o.rate *= g;
+      o.limbRate = 12 * g;
+    } else if (u >= SNAP_RISE.over && u < total) {
+      const h = smooth(clamp((u - SNAP_RISE.over) / SNAP_RISE.tail, 0, 1));
+      o.limbRate = 12 + (o.limbRate - 12) * h;
+    }
+    const liftEnd = SNAP_RISE.lift + SNAP_RISE.liftOver;
+    if (u > 0 && u < liftEnd) o.rise = u <= SNAP_RISE.lift ? 0 : smooth(clamp((u - SNAP_RISE.lift) / SNAP_RISE.liftOver, 0, 1));
   }
   return o;
 }
@@ -3950,7 +3985,7 @@ export function createMotion() {
         // [x, y, facing].)
         const was = ctx.from && ctx.from.get(p.id);
         const f = sane(was ? was[2] : p.facing, Math.PI / 2);
-        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false };
+        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false, stanced: false };
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
@@ -4020,9 +4055,12 @@ export function createMotion() {
       // yard from his feet it would be whipped round.)
       // (The tackler has hold of him by then, and swings round from his
       // shoulders: his head stays where it is.)
-      const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt;
+      if (st.phase !== "presnap" && (jump || ctx.snap || st.phase !== "live")) r.stanced = false;
+      const riseU = !jump && !ctx.snap && st.phase === "live" && r.stanced ? st.t - snapDelay(p, hashId(p.id)) : 1;
+      const riseG = riseU <= 1e-6 ? 0 : riseU < SNAP_RISE.over ? smooth(clamp(riseU / SNAP_RISE.over, 0, 1)) : 1;
+      const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
       const faced = r.face;
-      r.face = jump || ctx.snap ? want : r.face + clamp(swing * e(want === p.facing && !turning && !on ? 30 : 9), -most, most);
+      r.face = jump || ctx.snap ? want : r.face + clamp(swing * e((want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
       // How far round from his hips he is looking (to his left).
       // (Going straight away from it he could look over either shoulder:
       // he keeps to the one he has.)
@@ -4064,6 +4102,7 @@ export function createMotion() {
       // from there.)
       if (ctx.state.phase === "presnap") r.under = p === ctx.state.qb && p.y > ctx.state.los - 2.2;
       const T = target(p, ctx, r, now);
+      if (ctx.state.phase === "presnap") r.stanced = (p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" || p.pos === "TE") && (T.kind === "three" || T.kind === "two");
       T.walks = r.walks;
       T.face = r.face;
       if (led && ctx.state.phase === "presnap" && SET[T.kind]) planted(T, led, r.face);
@@ -4144,6 +4183,7 @@ export function createMotion() {
       c.walks = T.walks;
       c.sets = T.sets;
       c.strides = T.strides;
+      c.rise = T.rise;
       // (reach: his hand up for the ball, eased as his limbs are.)
       c.reach = (c.reach || 0) + ((T.reach || 0) - (c.reach || 0)) * slow;
       if (c.reach < 0.005) c.reach = 0;

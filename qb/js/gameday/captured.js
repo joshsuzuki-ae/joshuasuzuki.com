@@ -978,7 +978,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p, it.uni));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, steps: 0, key: "", off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -1020,6 +1020,7 @@ export function createCaptured(lib) {
     let key = "pose";
     // (How much of an arm up for the ball is the pose's.)
     let hand = 0;
+    let w = 0;
 
     const ti = state.throwInfo;
     const k = scale * build.h;
@@ -1200,7 +1201,8 @@ export function createCaptured(lib) {
       // A standing man breathes and shifts his weight.
       if (STILL[kind]) {
         r.idle += dt;
-        mix(P, sample("idle", r.idle, B), 1 - smooth(0.3, 1.0, r.sp));
+        const iw = (1 - smooth(0.3, 1.0, r.sp)) * (pose.rise ?? 1);
+        if (iw > 0) mix(P, sample("idle", r.idle, B), iw);
       }
       // Strides: the clip for the way he is moving, advanced by the ground
       // he covers, so a slowed or frozen play slows or freezes his legs.
@@ -1209,7 +1211,7 @@ export function createCaptured(lib) {
       // him does: setting off, and coming to his place, he was under a
       // yard and a half a second with his legs half standing, and slid.)
       const close = !!CLOSE[kind];
-      const w = close || pose.walks ? smooth(0.25, 0.9, r.sp) : smooth(0.5, 1.5, r.sp);
+      w = close || pose.walks ? smooth(0.25, 0.9, r.sp) : smooth(0.5, 1.5, r.sp);
       if (w > 0) {
         // Sideways, backward or forward, by where he is going against the
         // way he faces. Near the line between two of them he keeps the legs
@@ -1273,7 +1275,19 @@ export function createCaptured(lib) {
           const over = L[PELVIS * 3 + 2] - SET_HIPS;
           if (over > 0) mix(L, crouch(D.set(L) || D, over), 1 - driven);
         }
+        // Coming out of a stance at the snap, keep the clip's feet grounded
+        // and its hips down with the rising pose instead of lifting him into
+        // a mid-stride hop when his legs start moving.
+        if (pose.rise < 1) {
+          const low = 1 - pose.rise;
+          const drop = Math.max(0, Math.min(L[LEGS[0][2] * 3 + 2], L[LEGS[1][2] * 3 + 2]) - DIM.ankleZ) * low * low;
+          if (drop > 0) for (let i = 0; i < N; i++) L[i * 3 + 2] -= drop;
+          const over = L[PELVIS * 3 + 2] - P[PELVIS * 3 + 2];
+          if (over > 0) mix(L, crouch(D.set(L) || D, over), low);
+        }
         mix(P, L, w);
+        const kbMix = pose.rise < 1 ? (1 - pose.rise) * 4 * w * (1 - w) : 0;
+        if (kbMix > 0) mix(P, crouch(D.set(P) || D, 0), kbMix);
       }
       // The catch: recorded hands to the ball, turned toward it, landing on
       // the moment it arrives.
@@ -1324,15 +1338,24 @@ export function createCaptured(lib) {
     // A change of what he is made of is eased, never cut: the difference
     // between how he was drawn and what he is now is kept, and let go over a
     // fifth of a second. (What he is now goes on moving under it.)
+    // Moving between a posed stance and a still/held/free pose (all pure
+    // fromPose while rising), or easing into or out of a stride at w near
+    // zero, has no jump in P; resetting the fade there only froze a rising
+    // lineman for a frame and popped him forward on the next.
+    const riseBase = (k) => k === "pose" || k === "held" || k === "still" || k === "free";
+    const riseGait = (k) => (k.startsWith("held:") || k.startsWith("still:") || k.startsWith("free:")) && !k.endsWith(":catch");
+    const snapSmooth = pose.rise < 1 && ((riseBase(r.key) && riseBase(key)) || (riseBase(r.key) && riseGait(key) && w < 0.15) || (riseGait(r.key) && riseBase(key) && r.w < 0.15));
+    const riseLegsOnly = pose.rise < 0.5 && r.key.startsWith("held:") && key.startsWith("held:") && !r.key.endsWith(":catch") && !key.endsWith(":catch");
     if (key !== r.key) {
       // (A fall starts from how he stood: there is nothing to ease.)
-      if (r.has && !jump && key !== "fall") {
-        for (let i = 0; i < N * 3; i++) r.off[i] = r.out[i] - P[i];
+      if (r.has && !jump && key !== "fall" && !snapSmooth) {
+        for (let i = 0; i < N * 3; i++) r.off[i] = !riseLegsOnly || LEG_POINT[(i / 3) | 0] || i % 3 !== 2 ? r.out[i] - P[i] : 0;
         r.fade = 0;
         r.over = key === "throw" ? QUICK : REACTS[key] || REACTS[r.key] || CHEERS[key] || CHEERS[r.key] ? TURNS_TO : BLEND;
-      } else r.fade = 1;
+      } else if (!snapSmooth) r.fade = 1;
       r.key = key;
     }
+    r.w = w;
     if (jump) r.fade = 1;
     if (r.fade < 1) {
       r.fade = Math.min(1, r.fade + dt / r.over);
@@ -1348,10 +1371,11 @@ export function createCaptured(lib) {
       // and he is lifted to make room for it (a runner going onto his back
       // rose an eighth of a yard first). Each knee is put back where they
       // meet.
-      if (key === "fallBack")
+      const kb = key === "fallBack" ? k : pose.rise < 1 ? k * (1 - pose.rise) : 0;
+      if (kb > 0)
         for (const [hip, knee, ankle] of LEGS) {
-          r.out[hip * 3 + 2] += (r.out[PELVIS * 3 + 2] - 0.02 - r.out[hip * 3 + 2]) * k;
-          bend(r.out, hip, knee, ankle, k);
+          r.out[hip * 3 + 2] += (r.out[PELVIS * 3 + 2] - 0.02 - r.out[hip * 3 + 2]) * kb;
+          bend(r.out, hip, knee, ankle, kb);
         }
     } else r.out.set(P);
     r.has = true;

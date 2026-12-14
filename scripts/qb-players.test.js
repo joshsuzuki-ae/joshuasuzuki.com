@@ -5707,3 +5707,170 @@ test("dead-ball cast resolves fumble recoverer and spot and handles every simula
     exercise("offensive TD with missing carrier", noScorer, { frames: 60, expectWon: null });
   }
 });
+
+test("at the snap a lineman rises out of his stance on a curve, staggered from the center, without a frame-2 pop or a mid-rise freeze", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const ol = ["o_LT", "o_LG", "o_C", "o_RG", "o_RT"];
+  const dl = ["d_LE", "d_LDT", "d_RDT", "d_RE"];
+  const all = [...ol, ...dl];
+  const upperRel = (J) => [J.chest, J.head, J.arms[0].sh, J.arms[0].elbow, J.arms[0].hand, J.arms[1].sh, J.arms[1].elbow, J.arms[1].hand]
+    .map((pt) => [pt[0] - J.pelvis[0], pt[1] - J.pelvis[1], pt[2] - J.pelvis[2]]);
+
+  for (const formation of ["gunTrips", "aceTwins"]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 6, los: 35, formation, concept: "stick", coverage: "cover3", playClock: 16, shownShell: 2, auto: true });
+    m.engine.command(state, { type: "set" });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    let now = 0;
+    const sample = (snap) => {
+      const out = new Map();
+      for (const id of all) {
+        const p = state.byId[id];
+        const pose = motion.pose(p, { state, snap }, now);
+        const J = captured.joints({ p, pose, x: p.x, y: p.y }, { state, snap }, now, 1);
+        out.set(id, { kind: pose.kind, pitch: pose.pitch, headZ: J.head[2], rel: upperRel(J) });
+      }
+      now += 1 / 60;
+      return out;
+    };
+
+    let prev = sample(true);
+    for (let i = 0; i < 4; i++) prev = sample(false);
+    const start = prev;
+    m.engine.command(state, { type: "snap" });
+
+    const firstMove = new Map();
+    const peakHeadV = new Map();
+    const f2HeadV = new Map();
+    const maxHeadDv = new Map();
+    const maxUpperDv = new Map();
+    const headVs = new Map(all.map((id) => [id, []]));
+    const prevRelV = new Map();
+
+    for (let f = 1; f <= 30; f++) {
+      m.engine.step(state);
+      const cur = sample(false);
+      for (const id of all) {
+        const a = prev.get(id);
+        const b = cur.get(id);
+        const hv = (b.headZ - a.headZ) * 60;
+        const hist = headVs.get(id);
+        if (f >= 2 && f <= 18) maxHeadDv.set(id, Math.max(maxHeadDv.get(id) || 0, Math.abs(hv - hist[hist.length - 1])));
+        hist.push(hv);
+        if (!firstMove.has(id) && Math.abs(b.headZ - start.get(id).headZ) > 0.002) firstMove.set(id, f);
+        if (f <= 20) peakHeadV.set(id, Math.max(peakHeadV.get(id) || 0, Math.abs(hv)));
+        if (f === 2) f2HeadV.set(id, Math.abs(hv));
+        const vs = b.rel.map((pt, i) => [(pt[0] - a.rel[i][0]) * 60, (pt[1] - a.rel[i][1]) * 60, (pt[2] - a.rel[i][2]) * 60]);
+        if (f >= 2 && f <= 18) {
+          const pv = prevRelV.get(id);
+          let mdv = 0;
+          for (let i = 0; i < vs.length; i++) mdv = Math.max(mdv, dist(vs[i], pv[i]));
+          maxUpperDv.set(id, Math.max(maxUpperDv.get(id) || 0, mdv));
+        }
+        prevRelV.set(id, vs);
+      }
+      prev = cur;
+    }
+
+    // Center moves first on frame 1; the other four OL are staggered 1-3 frames behind, no two adjacent on the same frame.
+    assert.equal(firstMove.get("o_C"), 1, `${formation}: center starts on frame 1`);
+    for (const id of ["o_LT", "o_LG", "o_RG", "o_RT"]) {
+      assert.ok(firstMove.get(id) >= 2 && firstMove.get(id) <= 5, `${formation}: ${id} staggered start frame ${firstMove.get(id)}`);
+    }
+    for (let i = 0; i + 1 < ol.length; i++) {
+      assert.notEqual(firstMove.get(ol[i]), firstMove.get(ol[i + 1]), `${formation}: adjacent OL ${ol[i]} and ${ol[i + 1]} should not move on the same frame (${firstMove.get(ol[i])})`);
+    }
+
+    // Three-point defensive linemen also stagger behind the center with no adjacent pair on the same frame,
+    // and keep their hips down with the rising pose instead of popping upright when the running clip blends in.
+    const downDl = dl.filter((id) => start.get(id).kind === "three");
+    assert.ok(downDl.length >= 3, `${formation}: expected at least 3 down DL`);
+    for (const id of downDl) {
+      assert.ok(firstMove.get(id) >= 2 && firstMove.get(id) <= 5, `${formation}: down DL ${id} starts at frame ${firstMove.get(id)} after the center`);
+      const share = f2HeadV.get(id) / Math.max(1e-6, peakHeadV.get(id));
+      assert.ok(share < 0.25, `${formation}: down DL ${id} frame-2 head speed share ${share.toFixed(2)} should ease in`);
+      assert.ok(peakHeadV.get(id) < 8.0, `${formation}: down DL ${id} peak head rise speed ${peakHeadV.get(id).toFixed(2)} yd/s must stay below 8.0 yd/s`);
+      assert.ok(maxHeadDv.get(id) < 2.0, `${formation}: down DL ${id} head velocity jump ${maxHeadDv.get(id).toFixed(2)} yd/s during rise (f2..18) must stay under 2.0 yd/s`);
+      const vs = headVs.get(id);
+      for (let f = 2; f <= 14; f++) {
+        const dipped = vs[f - 1] < 0.4 * vs[f - 2] && vs[f - 2] > 1.0 && vs[f] > 2.0 * vs[f - 1] + 1.0;
+        assert.ok(!dipped, `${formation}: down DL ${id} froze and rebounded at frame ${f} (head v: ${vs[f - 2].toFixed(2)} -> ${vs[f - 1].toFixed(2)} -> ${vs[f].toFixed(2)} yd/s)`);
+      }
+    }
+    for (let i = 0; i + 1 < dl.length; i++) {
+      if (start.get(dl[i]).kind === "three" && start.get(dl[i + 1]).kind === "three") {
+        assert.notEqual(firstMove.get(dl[i]), firstMove.get(dl[i + 1]), `${formation}: adjacent down DL ${dl[i]} and ${dl[i + 1]} should not move on the same frame (${firstMove.get(dl[i])})`);
+      }
+    }
+
+    // Every OL eases in (frame 2 far below peak), keeps upper-body single-frame speed changes under 2 yd/s through frame 18,
+    // avoids a mid-rise freeze-and-rebound across frames 1-10, and settles into pass-set lean by 0.5 s.
+    for (const id of ol) {
+      const share = f2HeadV.get(id) / Math.max(1e-6, peakHeadV.get(id));
+      assert.ok(share < 0.25, `${formation}: ${id} frame-2 head speed share ${share.toFixed(2)} must stay below 25% of peak`);
+      assert.ok(maxHeadDv.get(id) < 2.0, `${formation}: ${id} head velocity jump ${maxHeadDv.get(id).toFixed(2)} yd/s during rise (f2..18) must stay under 2.0 yd/s`);
+      assert.ok(maxUpperDv.get(id) < 2.0, `${formation}: ${id} upper-body speed change ${maxUpperDv.get(id).toFixed(2)} yd/s during rise (f2..18) must stay under 2.0 yd/s`);
+      assert.ok(prev.get(id).pitch < 0.55, `${formation}: ${id} settles into pass set by 0.5 s (pitch ${(prev.get(id).pitch * 180 / Math.PI).toFixed(1)} deg)`);
+      if (start.get(id).kind === "three") {
+        assert.ok(peakHeadV.get(id) < 8.0, `${formation}: 3-pt ${id} peak head rise speed ${peakHeadV.get(id).toFixed(2)} yd/s must stay below 8.0 yd/s`);
+        const vs = headVs.get(id);
+        for (let f = 2; f <= 10; f++) {
+          const dipped = vs[f - 1] < 0.4 * vs[f - 2] && vs[f - 2] > 1.0 && vs[f] > 2.0 * vs[f - 1] + 1.0;
+          assert.ok(!dipped, `${formation}: ${id} froze and rebounded at frame ${f} (head v: ${vs[f - 2].toFixed(2)} -> ${vs[f - 1].toFixed(2)} -> ${vs[f].toFixed(2)} yd/s)`);
+        }
+      }
+    }
+  }
+
+  // An inline 3-point tight end under center also staggers and eases out of his stance without double-freezing.
+  {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 6, los: 35, formation: "aceTwins", concept: "stick", coverage: "cover3", playClock: 16, shownShell: 2, auto: true });
+    m.engine.command(state, { type: "set" });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const te = state.offense.find((p) => p.pos === "TE");
+    let now = 0;
+    let prevZ = 0;
+    let startKind = "";
+    for (let i = 0; i < 5; i++) {
+      const po = motion.pose(te, { state, snap: i === 0 }, now);
+      const J = captured.joints({ p: te, pose: po, x: te.x, y: te.y }, { state, snap: i === 0 }, now, 1);
+      prevZ = J.head[2];
+      startKind = po.kind;
+      now += 1 / 60;
+    }
+    assert.equal(startKind, "three", "inline TE under center starts in a 3-point stance");
+    const startZ = prevZ;
+    m.engine.command(state, { type: "snap" });
+    let firstTe = 0;
+    const vs = [];
+    for (let f = 1; f <= 20; f++) {
+      m.engine.step(state);
+      const po = motion.pose(te, { state, snap: false }, now);
+      const J = captured.joints({ p: te, pose: po, x: te.x, y: te.y }, { state, snap: false }, now, 1);
+      vs.push((J.head[2] - prevZ) * 60);
+      if (!firstTe && Math.abs(J.head[2] - startZ) > 0.002) firstTe = f;
+      prevZ = J.head[2];
+      now += 1 / 60;
+    }
+    assert.ok(firstTe >= 2 && firstTe <= 4, `inline 3-pt TE starts staggered behind center (frame ${firstTe})`);
+    const peak = Math.max(...vs.map(Math.abs));
+    assert.ok(Math.abs(vs[1]) / Math.max(1e-6, peak) < 0.25, `inline 3-pt TE frame-2 speed share ${(Math.abs(vs[1]) / peak).toFixed(2)} must ease in`);
+    assert.ok(peak < 8.0, `inline 3-pt TE peak rise speed ${peak.toFixed(2)} yd/s must stay below 8.0 yd/s`);
+    for (let f = 2; f <= 14; f++) {
+      const dipped = vs[f - 1] < 0.4 * vs[f - 2] && vs[f - 2] > 1.0 && vs[f] > 2.0 * vs[f - 1] + 1.0;
+      assert.ok(!dipped, `inline 3-pt TE froze and rebounded at frame ${f} (head v: ${vs[f - 2].toFixed(2)} -> ${vs[f - 1].toFixed(2)} -> ${vs[f].toFixed(2)} yd/s)`);
+    }
+  }
+
+  // A cut/replay into live play does not re-hold a lineman in his pre-snap stance.
+  const state = m.engine.createSnap({ ...snapSetup(m), seed: 6, los: 35, formation: "gunTrips", concept: "stick", coverage: "cover3", auto: true });
+  m.engine.command(state, { type: "set" });
+  const motion = m.motion.createMotion();
+  motion.pose(state.byId.o_RT, { state, snap: true }, 0);
+  m.engine.command(state, { type: "snap" });
+  m.engine.step(state);
+  const cutPose = motion.pose(state.byId.o_RT, { state, snap: true }, 1 / 60);
+  assert.equal(cutPose.kind, "block", "cutting directly into live play must not hold a lineman in pre-snap stance");
+});
