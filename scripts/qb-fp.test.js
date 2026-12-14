@@ -766,9 +766,10 @@ test("the first snap's verdict is the engine's for this simulation and these opt
   const good = fk.readVerdicts(file);
   assert.ok(good, "the shipped file is used");
   // A spread of its dates keyed again here, and their replacements drawn again; CI does every date (qb-fp-first-verdicts.mjs --check).
-  const spread = [dates[0], dates[dates.length - 1]];
+  const repDate0 = file.replaced[0]?.split(":")[0];
+  const spread = [...new Set([dates[0], ...(repDate0 ? [repDate0] : []), dates[dates.length - 1]])];
   assert.ok(spread.some((d) => file.replaced.some((x) => x.startsWith(`${d}:`))), "a replacement among them");
-  assert.equal(verdicts.check(spread), 2);
+  assert.equal(verdicts.check(spread), spread.length);
 
   // Anything else is no verdict: he waits for the key as he always has.
   assert.equal(fk.readVerdicts({ ...file, simId: "another" }), null, "another simulation's");
