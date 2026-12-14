@@ -1936,8 +1936,63 @@ details.card[open] > summary {
   font-size: var(--t-sm);
 }
 
+.dock-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  width: 100%;
+}
+
 .sit-tools {
   margin-top: 4px;
+}
+
+/* Compact 2D Classic vertical rhythm in Situations so the field and every
+   between-snap button fit without scrolling at 1280x720 and 1440x900. Scoped
+   away from Gameday so the 3D broadcast stays full-bleed edge to edge. */
+html:not([data-look="gameday"]) .game.is-situation .stage-col {
+  gap: var(--s2);
+}
+
+html:not([data-look="gameday"]) .game.is-situation .stage {
+  max-height: calc(100vh - 260px);
+  min-height: 260px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .hint {
+  font-size: var(--t-sm);
+  min-height: 18px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .keyline {
+  margin-top: -2px;
+  min-height: 18px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .dock {
+  gap: 6px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .dock .btn {
+  min-height: 38px;
+  padding: 0 var(--s3);
+  font-size: var(--t-sm);
+}
+
+html:not([data-look="gameday"]) .game.is-situation .dock .btn.primary {
+  min-height: 40px;
+  font-size: var(--t-md);
+}
+
+html:not([data-look="gameday"]) .game.is-situation .sit-tools {
+  margin-top: 0;
+  gap: 6px;
+}
+
+html:not([data-look="gameday"]) .game.is-situation .sit-tools .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: var(--t-sm);
 }
 
 .sit-verdict {

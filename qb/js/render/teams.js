@@ -44,6 +44,68 @@ export const TEAMS = {
 
 export const TEAM_KEYS = Object.keys(TEAMS).sort((a, b) => (TEAMS[a].label < TEAMS[b].label ? -1 : 1));
 
+// Historical/relocated franchises used by classic Situations spots: colors and
+// city labels only, zero logos, marks, or nicknames. Kept separate from
+// TEAM_KEYS so the Daily's 32-team picker and opponent roll stay unchanged.
+export const HISTORICAL_TEAMS = {
+  STL: T("STL", "St. Louis", { primary: "#003594", secondary: "#FFA300", accent: "#FFD100", helmet: "#003594", stripe: "#FFA300", mask: "#003594", homeJersey: "#003594", homeNumber: "#FFFFFF", homeOutline: "#FFA300", homePants: "#FFD100", awayNumber: "#003594", awayOutline: "#FFA300", awayPants: "#FFD100", socks: "#003594" }),
+  OAK: T("OAK", "Oakland", { ...TEAMS.LV, abbr: "OAK", label: "Oakland" }),
+  SD: T("SD", "San Diego", { ...TEAMS.LAC, abbr: "SD", label: "San Diego" }),
+};
+
+// Shorthand or older league abbreviations that map to a current palette.
+export const TEAM_ALIASES = {
+  LA: "LAR",
+  WSH: "WAS",
+  JAC: "JAX",
+  BLT: "BAL",
+  CLV: "CLE",
+  HST: "HOU",
+  ARZ: "ARI",
+};
+
+export function teamByCode(code) {
+  if (!code) return null;
+  const k = String(code).toUpperCase();
+  if (TEAMS[k]) return TEAMS[k];
+  if (HISTORICAL_TEAMS[k]) return HISTORICAL_TEAMS[k];
+  const mapped = TEAM_ALIASES[k];
+  return mapped ? TEAMS[mapped] || HISTORICAL_TEAMS[mapped] || null : null;
+}
+
+// Designated home team for neutral-site Super Bowls in the Situations catalog.
+const SUPER_BOWL_HOME = {
+  "sb34-titans-one-yard-short": "STL",
+  "sb36-patriots-no-timeouts-fg": "NE",
+  "sb38-patriots-kasay-kickoff-fg": "NE",
+  "sb51-patriots-down-19-falcons": "ATL",
+  "sb57-eagles-q2-halftime-fg": "PHI",
+  "sb58-chiefs-regulation-tying-fg": "KC",
+};
+
+// Whether the offense in a Situation is the road team (away white jerseys) or
+// the home team (dark jerseys, home stadium & endzones).
+export function situationRoad(situation) {
+  if (!situation) return false;
+  if (SUPER_BOWL_HOME[situation.id]) return SUPER_BOWL_HOME[situation.id] !== situation.offense;
+  const game = situation.game || "";
+  const atIdx = game.indexOf(" at ");
+  if (atIdx >= 0) {
+    const host = game.slice(atIdx + 4).replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
+    const offTeam = teamByCode(situation.offense);
+    const defTeam = teamByCode(situation.defense);
+    const matches = (t) => {
+      if (!t) return false;
+      const city = t.label.replace(/\s+(Powder|Royal|Blue|Green)$/i, "").toLowerCase();
+      return host.startsWith(city);
+    };
+    const offHost = matches(offTeam);
+    const defHost = matches(defTeam);
+    if (offHost !== defHost) return defHost;
+  }
+  return false;
+}
+
 // The team each playbook's coach runs (or ran) the system for.
 export const PLAYBOOK_TEAMS = { shanahan: "SF", mcvay: "LAR", mccarthy: "PIT", reid: "KC", johnson: "CHI", macdonald: "SEA" };
 
@@ -76,20 +138,25 @@ function hash(str) {
 }
 
 // The player's team hosts; the visitor and kickoff slot come from the game's
-// seed, so the Daily looks the same for everyone.
+// seed, so the Daily looks the same for everyone. When `opponent` is passed
+// (e.g. a real NFL Situation), both teams wear their own colors, including
+// historical franchises such as STL.
 // `road`: the player's team visits, so the opponent's stadium, crowd and
 // colors are home and the offense wears away uniforms.
-export function resolveTheme({ team, playbook, seedKey = "", kickoff, weather, road = false } = {}) {
-  const ourKey = TEAMS[team] ? team : PLAYBOOK_TEAMS[playbook] || "PIT";
+export function resolveTheme({ team, opponent, playbook, seedKey = "", kickoff, weather, road = false } = {}) {
+  const ourTeam = teamByCode(team) || TEAMS[PLAYBOOK_TEAMS[playbook] || "PIT"];
+  const ourKey = Object.keys(TEAMS).find((k) => TEAMS[k] === ourTeam) || Object.keys(HISTORICAL_TEAMS).find((k) => HISTORICAL_TEAMS[k] === ourTeam) || ourTeam.abbr;
   const h = hash(`${seedKey}|${ourKey}`);
   const others = TEAM_KEYS.filter((k) => k !== ourKey);
-  const theirKey = others[h % others.length];
+  const explicitOpp = teamByCode(opponent);
+  const theirTeam = explicitOpp && explicitOpp !== ourTeam ? explicitOpp : TEAMS[others[h % others.length]];
+  const theirKey = Object.keys(TEAMS).find((k) => TEAMS[k] === theirTeam) || Object.keys(HISTORICAL_TEAMS).find((k) => HISTORICAL_TEAMS[k] === theirTeam) || theirTeam.abbr;
   const homeKey = road ? theirKey : ourKey;
   const awayKey = road ? ourKey : theirKey;
   const roll = (h >>> 8) % 100;
   const time = KICKOFFS[kickoff] ? kickoff : roll < 45 ? "day" : roll < 70 ? "dusk" : "night";
-  const home = TEAMS[homeKey];
-  const away = TEAMS[awayKey];
+  const home = road ? theirTeam : ourTeam;
+  const away = road ? ourTeam : theirTeam;
   const wx = weather ? weather.kind : "clear";
   return {
     key: `${homeKey}|${awayKey}|${time}|${wx}`,
@@ -99,8 +166,8 @@ export function resolveTheme({ team, playbook, seedKey = "", kickoff, weather, r
     away,
     time,
     weather: wx,
-    offense: uniform(TEAMS[ourKey], !road),
-    defense: uniform(TEAMS[theirKey], road),
+    offense: uniform(ourTeam, !road),
+    defense: uniform(theirTeam, road),
     road,
   };
 }

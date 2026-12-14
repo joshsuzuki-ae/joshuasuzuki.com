@@ -248,9 +248,21 @@ const sitCtrl = createSituationsController({
 });
 const isSituation = () => !!(app.game && app.game.mode === "situation");
 
-// Team colors and kickoff for the broadcast: the playbook coach's team
-// unless the player picked one.
+// Team colors and kickoff for the broadcast: real situation teams (including
+// historical franchises like STL) in Situations mode, or the playbook coach's
+// team unless the player picked one.
 function themeFor(game) {
+  if (game && game.mode === "situation" && game.situation) {
+    return resolveTheme({
+      team: game.situation.offense,
+      opponent: game.situation.defense,
+      playbook: currentBook(),
+      seedKey: game.situation.id,
+      kickoff: prefs.kickoff,
+      weather: game.weather,
+      road: !!game.road,
+    });
+  }
   return resolveTheme({ team: prefs.team, playbook: currentBook(), seedKey: game.seedKey, kickoff: prefs.kickoff, weather: game.weather, road: !!game.road });
 }
 
@@ -339,9 +351,11 @@ function flushUI() {
 // the score bug and the play clock. The panel comes back after the play.
 function refreshLayout() {
   const s = app.state;
-  const holdPanel = isSituation() && (app.game.recap || (app.game.sitGame.series && (app.game.sitGame.series.pendingTry || app.game.sitGame.series.over)));
+  const sitMode = isSituation();
+  const holdPanel = sitMode && (app.game.recap || (app.game.sitGame.series && (app.game.sitGame.series.pendingTry || app.game.sitGame.series.over)));
   const live = !holdPanel && s && (s.phase === "presnap" ? !app.huddle : s.phase !== "dead");
   gameEl.classList.toggle("broadcast", !!live);
+  gameEl.classList.toggle("is-situation", sitMode);
 }
 
 function phaseKey() {
@@ -432,15 +446,17 @@ function refreshActions(changed) {
     const keying = flow.keyPending() ? app.keying : null;
     const armed = snapArmed(s) || !!(keying && keying.huts >= s.snapCount - s.huts);
     const snapLabel = keying ? (armed ? "Snap armed: reading your call" : "Reading your call…") : armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
-    out.push(btn(snapLabel, ["Space"], () => doSnap(), armed ? "primary on" : "primary", armed));
+    const snapBtn = btn(snapLabel, ["Space"], () => doSnap(), armed ? "primary on" : "primary", armed);
     const tools = [];
     if (!s.headsetCut) tools.push(btn(s.killed ? "Killed" : `Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
     tools.push(btn(s.audibled ? "Audibled" : "Audible", ["A"], (e) => openAudibles(e), s.audibled ? "on" : "", !!s.audibled));
     tools.push(btn("More", null, (e) => openMoreTools(e), "ghost"));
-    out.push(h("div", { class: "tools" }, tools));
     if (isSituation()) {
+      out.push(h("div", { class: "dock-main" }, snapBtn, ...tools));
       const sitTools = situationClockTools(sitCtrl, { phase: "presnap" });
       if (sitTools) out.push(...sitTools);
+    } else {
+      out.push(snapBtn, h("div", { class: "tools" }, tools));
     }
   } else if (app.runFilm) {
     out.push(btn("Skip the run", ["Space"], () => skipFilm(), "primary"));
@@ -457,8 +473,7 @@ function refreshActions(changed) {
     if (isSituation()) {
       if (g.over) out.push(btn("See summary", ["Space"], () => showSituationSummary(), "primary"));
       else {
-        out.push(btn("Next snap", ["Space"], () => sitCtrl.nextSnap(), "primary"));
-        out.push(btn("Teach tape", ["R"], () => startReplay(), "ghost"));
+        out.push(h("div", { class: "dock-main" }, btn("Next snap", ["Space"], () => sitCtrl.nextSnap(), "primary"), btn("Teach tape", ["R"], () => startReplay(), "ghost")));
         const sitTools = situationClockTools(sitCtrl, { phase: "dead" });
         if (sitTools) out.push(...sitTools);
       }
@@ -595,7 +610,7 @@ function refreshHud() {
   const s = app.state;
   if (!s) return;
   if (isSituation()) {
-    clear(hudTl).append(...situationScorebug(app.game));
+    clear(hudTl).append(...situationScorebug(app.game, app.theme));
   } else {
     const sit = situationLine({ ...app.scenario, down: s.down, togo: s.togo, los: s.los }, app.game);
     const parts = [];

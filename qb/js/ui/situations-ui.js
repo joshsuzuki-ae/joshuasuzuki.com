@@ -4,6 +4,7 @@ import { clockText, spotText } from "../sim/series.js";
 import { downLabel } from "../sim/field.js";
 import { gameGrade } from "../sim/game.js";
 import { passerRating, bandOf, playText, tierOf } from "../sim/grading.js";
+import { teamByCode } from "../render/teams.js";
 
 const CAT_LABELS = [
   ["all", "All (30)"],
@@ -29,22 +30,25 @@ function timeoutPips(count) {
   );
 }
 
-// Broadcast scorebug for Situations mode: real teams, live score, timeout pips,
-// ticking game clock (with running dot), down & distance, and spot.
-export function situationScorebug(game) {
+// Broadcast scorebug for Situations mode: real teams in their own colors (no
+// logos), live score, timeout pips, ticking game clock (with running dot),
+// down & distance, and spot.
+export function situationScorebug(game, theme = null) {
   const sit = game.situation;
   const s = game.sitGame.series;
   if (!s) return [];
+  const offTeam = (theme && (theme.road ? theme.away : theme.home)) || teamByCode(sit.offense);
+  const defTeam = (theme && (theme.road ? theme.home : theme.away)) || teamByCode(sit.defense);
   const offChip = h(
     "span",
-    { class: "team away sit-team", vars: { "--tc": "#1c3b73", "--ts": "#4f9bff" } },
+    { class: "team away sit-team", vars: { "--tc": offTeam ? offTeam.primary : "#1c3b73", "--ts": offTeam ? offTeam.secondary : "#4f9bff" } },
     h("b", { text: sit.offense }),
     h("i", { text: String(s.us) }),
     timeoutPips(s.timeouts)
   );
   const defChip = h(
     "span",
-    { class: "team home sit-team", vars: { "--tc": "#36253b", "--ts": "#c86d78" } },
+    { class: "team home sit-team", vars: { "--tc": defTeam ? defTeam.primary : "#36253b", "--ts": defTeam ? defTeam.secondary : "#c86d78" } },
     h("b", { text: sit.defense }),
     h("i", { text: String(s.them) }),
     timeoutPips(s.oppTimeouts)
@@ -127,8 +131,8 @@ export function situationSideCard(game) {
   return h("div", { class: "card sit-panel" }, ...parts);
 }
 
-const btn = (label, keys, fn, cls = "", disabled = false) =>
-  h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
+const btn = (label, keys, fn, cls = "", disabled = false, title = null) =>
+  h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled, title: title || undefined }, label, keys ? kbd(...keys) : null);
 
 // Clock, special-teams, Try, and between-possessions dock tools for Situations.
 export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
@@ -162,9 +166,29 @@ export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
     tools.push(btn(info.canKneelOut ? "Kneel · ices it" : "Kneel", ["N"], () => sitCtrl.doKneel(), info.canKneelOut ? "on" : ""));
   }
   if (info.fg && info.fgInfo) {
-    tools.push(btn(`${info.fgInfo.dist}-yd FG (${Math.round(info.fgInfo.p * 100)}%)`, ["G"], () => sitCtrl.doFieldGoal()));
+    tools.push(
+      btn(
+        `Coach's call: ${info.fgInfo.dist}-yd FG (${Math.round(info.fgInfo.p * 100)}%)`,
+        ["G"],
+        () => sitCtrl.doFieldGoal(),
+        "",
+        false,
+        "Confirm the sideline's decision to send out the field goal unit"
+      )
+    );
   }
-  if (info.punt) tools.push(btn("Punt", ["U"], () => sitCtrl.doPunt(), "ghost"));
+  if (info.punt) {
+    tools.push(
+      btn(
+        "Coach's call: punt",
+        ["U"],
+        () => sitCtrl.doPunt(),
+        "ghost",
+        false,
+        "Confirm the sideline's decision to send out the punt team"
+      )
+    );
+  }
   tools.push(btn(info.tempo ? "Tempo: Hurry" : "Tempo: Huddle", tempoKey ? [tempoKey] : null, () => sitCtrl.toggleTempo(), "ghost"));
   return tools.length ? [h("div", { class: "tools sit-tools" }, tools)] : null;
 }

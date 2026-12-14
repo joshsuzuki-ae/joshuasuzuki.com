@@ -29,6 +29,7 @@ import {
 } from "../sim/situations.js";
 import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
 import { KNOBS } from "../sim/knobs.js";
+import { situationRoad } from "../render/teams.js";
 
 // Pure, DOM-free controller for QB1 Situations mode (30 verified real NFL
 // two-minute, run-out, and comeback games). Keeps Daily Five untouched while
@@ -75,6 +76,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       ...(snapOptions ? { snapOptions } : null),
     });
     game.mode = "situation";
+    game.road = situationRoad(situation);
     game.total = Infinity;
     game.situation = situation;
     game.sitGame = sitGame;
@@ -375,7 +377,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       app.recorded = true;
     }
     ui.banner(good ? `${fg.dist}-yd FG GOOD!` : `${fg.dist}-yd FG Missed`, good ? "good" : "bad");
-    ui.bark(series.over.note);
+    ui.bark(`Confirmed coach's call — ${series.over.note}`);
     ui.refresh();
     return good;
   }
@@ -390,7 +392,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
       app.state.phase = "dead";
       app.recorded = true;
     }
-    ui.bark(series.over.note);
+    ui.bark(`Confirmed coach's call — ${series.over.note}`);
     advancePossessionStep({ onside: false });
     return true;
   }

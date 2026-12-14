@@ -4,6 +4,8 @@ import { createGameEvents } from "../qb/js/app/game-events.js";
 import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { createSituationsController } from "../qb/js/app/situations-flow.js";
 import { situationClockTools } from "../qb/js/ui/situations-ui.js";
+import { SITUATIONS } from "../qb/js/sim/situations.js";
+import { resolveTheme, situationRoad, teamByCode } from "../qb/js/render/teams.js";
 import { analyzeSnap } from "../qb/js/sim/oracle.js";
 import { createTendencies } from "../qb/js/app/tendencies.js";
 
@@ -240,8 +242,50 @@ test("situationClockTools defaults tempo shortcut to M and honours custom tempoK
     };
     assert.equal(tempoKeyOf(situationClockTools(sitCtrl, { phase: "presnap" })), "M", "defaults to M");
     assert.equal(tempoKeyOf(situationClockTools(sitCtrl, { phase: "presnap", tempoKey: "T" })), "T", "honours custom tempoKey");
+
+    // Coach's call wording for FG (G) and punt (U).
+    const s = sitCtrl.availableActions().series;
+    s.down = 4;
+    s.los = 65;
+    const fourthTools = situationClockTools(sitCtrl, { phase: "presnap" });
+    const btns = fourthTools[0].children;
+    const fgBtn = btns.find((b) => b.children.some((c) => c.tag === "kbd" && c.textContent === "G"));
+    const puntBtn = btns.find((b) => b.children.some((c) => c.tag === "kbd" && c.textContent === "U"));
+    assert.ok(fgBtn, "FG button keeps key G");
+    assert.ok(puntBtn, "Punt button keeps key U");
+    const textOf = (b) => b.children.filter((c) => c.tag === "#text").map((c) => c.textContent).join("");
+    assert.match(textOf(fgBtn), /Coach's call:.*FG/, "FG worded as coach's call");
+    assert.match(textOf(puntBtn), /Coach's call: punt/, "punt worded as coach's call");
   } finally {
     globalThis.document = prevDoc;
     globalThis.Node = prevNode;
   }
+});
+
+test("Every Situation resolves both teams in their own colors, including historical franchises (STL, LA)", () => {
+  for (const sit of SITUATIONS) {
+    const off = teamByCode(sit.offense);
+    const def = teamByCode(sit.defense);
+    assert.ok(off, `${sit.id}: offense ${sit.offense} resolves`);
+    assert.ok(def, `${sit.id}: defense ${sit.defense} resolves`);
+    const road = situationRoad(sit);
+    const th = resolveTheme({ team: sit.offense, opponent: sit.defense, seedKey: sit.id, road });
+    assert.equal(th.offense.team, off.abbr, `${sit.id}: offense uniform matches ${off.abbr}`);
+    assert.equal(th.defense.team, def.abbr, `${sit.id}: defense uniform matches ${def.abbr}`);
+    assert.notEqual(th.offense.jersey, th.defense.jersey, `${sit.id}: contrasting home/away jerseys`);
+  }
+  const kcBuf = SITUATIONS.find((s) => s.id === "2021-div-chiefs-13-seconds-fg");
+  const kcTheme = resolveTheme({ team: kcBuf.offense, opponent: kcBuf.defense, seedKey: kcBuf.id, road: situationRoad(kcBuf) });
+  assert.equal(kcTheme.home.abbr, "KC");
+  assert.equal(kcTheme.away.abbr, "BUF");
+  assert.equal(kcTheme.offense.jersey, "#E31837", "KC wears red at home");
+  assert.equal(kcTheme.defense.jersey, "#F3F2EE", "BUF wears white away");
+
+  const tenStl = SITUATIONS.find((s) => s.id === "sb34-titans-one-yard-short");
+  const stlTheme = resolveTheme({ team: tenStl.offense, opponent: tenStl.defense, seedKey: tenStl.id, road: situationRoad(tenStl) });
+  assert.equal(stlTheme.home.abbr, "STL");
+  assert.equal(stlTheme.home.label, "St. Louis");
+  assert.equal(stlTheme.away.abbr, "TEN");
+  assert.equal(stlTheme.defense.jersey, "#003594", "STL wears royal blue at home");
+  assert.equal(stlTheme.offense.jersey, "#F3F2EE", "TEN wears white away");
 });
