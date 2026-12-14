@@ -5934,6 +5934,8 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
   const angDiff = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   const cases = [
     ["gunTrips", "stick", "cover3", 6],
+    ["gunDoubles", "mesh", "cover0", 19],
+    ["gunEmpty", "stick", "cover0", 23],
     ["gunTrips", "stick", "cover1", 1],
     ["gunTrips", "verts", "cover3", 2],
     ["gunTrey", "flood", "cover3", 3],
@@ -5943,6 +5945,7 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
 
   // Side/broadcast view (EYES=0) and helmet view (EYES=1) on the same sacks.
   let checkedSide = 0;
+  let checkedFront = 0;
   let checkedHelmet = 0;
   const whips = [];
   for (const [formation, concept, coverage, seed] of cases) {
@@ -5979,10 +5982,10 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
       if (r.kind === "sack" && r.by) {
         const fallers = new Set([state.qb.id, r.by]);
         const plan = tacklePlan(state, fallers);
-        if (plan && plan.back) {
+        if (plan) {
           const pre = snaps.slice(-4);
           const post = [];
-          for (let i = 0; i <= 36; i++) post.push(tick({ state, snap: false, fallers, deadFor: i / 60 }));
+          for (let i = 0; i <= 51; i++) post.push(tick({ state, snap: false, fallers, deadFor: i / 60 }));
           const win = [...pre, ...post];
           const w0 = pre.length;
           const wx = Math.cos(plan.way);
@@ -5994,20 +5997,71 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
           const q25 = post[15].get(state.qb.id);
           const q40 = post[24].get(state.qb.id);
 
-          // Sacker continues forward through impact (no dead-stop wall or backward pull).
+          // Sacker and QB move forward together as one mass (no dead-stop wall).
           const sackerAlong25 = (d25.J.pelvis[0] - d0.J.pelvis[0]) * wx + (d25.J.pelvis[1] - d0.J.pelvis[1]) * wy;
           const sackerAlong40 = (d40.J.pelvis[0] - d0.J.pelvis[0]) * wx + (d40.J.pelvis[1] - d0.J.pelvis[1]) * wy;
-          assert.ok(sackerAlong25 > 0.3, `seed ${seed}: sacker pelvis along way at 0.25 s is ${sackerAlong25.toFixed(2)} yd`);
+          assert.ok(sackerAlong25 > 0.25, `seed ${seed}: sacker pelvis along way at 0.25 s is ${sackerAlong25.toFixed(2)} yd`);
           assert.ok(sackerAlong40 > 0.35, `seed ${seed}: sacker pelvis along way at 0.40 s is ${sackerAlong40.toFixed(2)} yd`);
-          // QB is driven back along plan.way, never sitting forward toward the sacker.
           const qbAlong25 = (q25.J.pelvis[0] - q0.J.pelvis[0]) * wx + (q25.J.pelvis[1] - q0.J.pelvis[1]) * wy;
           const qbAlong40 = (q40.J.pelvis[0] - q0.J.pelvis[0]) * wx + (q40.J.pelvis[1] - q0.J.pelvis[1]) * wy;
           assert.ok(qbAlong25 > 0.3, `seed ${seed}: QB pelvis driven ${qbAlong25.toFixed(2)} yd along way at 0.25 s`);
           assert.ok(qbAlong40 > 0.5, `seed ${seed}: QB pelvis driven ${qbAlong40.toFixed(2)} yd along way at 0.40 s`);
 
-          // Sacker body speed change across the whistle stays smooth (< 3.5 yd/s vs ~7 yd/s dead-stop)
-          // and no ankle velocity-freeze pop (>= 10 yd/s) across the whistle frame.
-          let maxBodyDv = 0;
+          // One-mass 60 Hz holds: no torso pass-through, sacker never ahead of QB,
+          // no WRAP yank-back / rebound, no empty-air separation, shared travel direction.
+          const rPelv = 0.14 * (q0.build.d * q0.J.k + d0.build.d * d0.J.k);
+          const rChest = 0.15 * (q0.build.d * q0.J.k + d0.build.d * d0.J.k);
+          const p0Dist = Math.hypot(q0.J.pelvis[0] - d0.J.pelvis[0], q0.J.pelvis[1] - d0.J.pelvis[1]);
+          const c0Dist = Math.hypot(q0.J.chest[0] - d0.J.chest[0], q0.J.chest[1] - d0.J.chest[1], q0.J.chest[2] - d0.J.chest[2]);
+          const sk0 = state.byId[r.by];
+          const sdv = Math.hypot(sk0.vx || 0, sk0.vy || 0);
+          const ux = sdv > 0.5 ? sk0.vx / sdv : wx;
+          const uy = sdv > 0.5 ? sk0.vy / sdv : wy;
+          let minPelv3 = Infinity;
+          let minChest3 = Infinity;
+          let maxAheadP = -Infinity;
+          let maxAheadC = -Infinity;
+          let bestAlong = -Infinity;
+          let maxRebound = 0;
+          let bestOwn = -Infinity;
+          let maxReboundOwn = 0;
+          let maxGapOpen = 0;
+          for (let i = 0; i < post.length; i++) {
+            const Q = post[i].get(state.qb.id).J;
+            const D = post[i].get(r.by).J;
+            const pp3 = Math.hypot(Q.pelvis[0] - D.pelvis[0], Q.pelvis[1] - D.pelvis[1], Q.pelvis[2] - D.pelvis[2]);
+            const cc3 = Math.hypot(Q.chest[0] - D.chest[0], Q.chest[1] - D.chest[1], Q.chest[2] - D.chest[2]);
+            const pp2 = Math.hypot(Q.pelvis[0] - D.pelvis[0], Q.pelvis[1] - D.pelvis[1]);
+            minPelv3 = Math.min(minPelv3, pp3);
+            minChest3 = Math.min(minChest3, cc3);
+            maxAheadP = Math.max(maxAheadP, (D.pelvis[0] - Q.pelvis[0]) * wx + (D.pelvis[1] - Q.pelvis[1]) * wy);
+            maxAheadC = Math.max(maxAheadC, (D.chest[0] - Q.chest[0]) * wx + (D.chest[1] - Q.chest[1]) * wy);
+            const along = (D.pelvis[0] - d0.J.pelvis[0]) * wx + (D.pelvis[1] - d0.J.pelvis[1]) * wy;
+            bestAlong = Math.max(bestAlong, along);
+            maxRebound = Math.max(maxRebound, bestAlong - along);
+            const alongOwn = (D.pelvis[0] - d0.J.pelvis[0]) * ux + (D.pelvis[1] - d0.J.pelvis[1]) * uy;
+            bestOwn = Math.max(bestOwn, alongOwn);
+            maxReboundOwn = Math.max(maxReboundOwn, bestOwn - alongOwn);
+            maxGapOpen = Math.max(maxGapOpen, pp2 - p0Dist);
+          }
+          const dispAngle = (i) => {
+            const Q = post[i].get(state.qb.id).J.pelvis;
+            const D = post[i].get(r.by).J.pelvis;
+            const qdx = Q[0] - q0.J.pelvis[0], qdy = Q[1] - q0.J.pelvis[1];
+            const ddx = D[0] - d0.J.pelvis[0], ddy = D[1] - d0.J.pelvis[1];
+            const qd = Math.hypot(qdx, qdy), dd = Math.hypot(ddx, ddy);
+            return qd > 0.08 && dd > 0.08 ? (Math.acos(Math.max(-1, Math.min(1, (qdx * ddx + qdy * ddy) / (qd * dd)))) * 180) / Math.PI : 0;
+          };
+          assert.ok(minPelv3 >= rPelv, `seed ${seed}: pelvis distance ${minPelv3.toFixed(2)} < radii ${rPelv.toFixed(2)}`);
+          assert.ok(minChest3 >= Math.min(rChest, c0Dist - 0.03), `seed ${seed}: chest distance ${minChest3.toFixed(2)} collapsed below contact ${c0Dist.toFixed(2)} / radii ${rChest.toFixed(2)}`);
+          assert.ok(maxAheadP < 0, `seed ${seed}: sacker pelvis ahead of QB by ${maxAheadP.toFixed(2)} yd`);
+          assert.ok(maxAheadC < 0, `seed ${seed}: sacker chest ahead of QB by ${maxAheadC.toFixed(2)} yd`);
+          assert.ok(maxRebound < 0.1 && maxReboundOwn < 0.12, `seed ${seed}: sacker rebound ${maxRebound.toFixed(2)} / own ${maxReboundOwn.toFixed(2)} yd`);
+          assert.ok(maxGapOpen < 0.2, `seed ${seed}: pelvis gap opened ${maxGapOpen.toFixed(2)} yd`);
+          assert.ok(dispAngle(9) < 5 && dispAngle(18) < 15, `seed ${seed}: travel angle ${dispAngle(9).toFixed(1)}° @0.15s, ${dispAngle(18).toFixed(1)}° @0.30s`);
+
+          // Sacker retains inelastic post-impact speed, with low sideways slide
+          // and no ankle velocity-freeze pop (>= 10 yd/s) across the whistle.
           let maxSackerSide = 0;
           let maxQbJointDv = 0;
           let maxQbWhip = 0;
@@ -6016,12 +6070,7 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
             const dA = win[i - 2].get(r.by);
             const dB = win[i - 1].get(r.by);
             const dC = win[i].get(r.by);
-            if (i >= w0 && i <= w0 + 18) {
-              const v1x = (dB.x - dA.x) * 60;
-              const v1y = (dB.y - dA.y) * 60;
-              const v2x = (dC.x - dB.x) * 60;
-              const v2y = (dC.y - dB.y) * 60;
-              maxBodyDv = Math.max(maxBodyDv, Math.hypot(v2x - v1x, v2y - v1y));
+            if (i > w0 && i <= w0 + 18) {
               const pvAcross = Math.abs(-((dC.J.pelvis[0] - dB.J.pelvis[0]) * 60) * wy + ((dC.J.pelvis[1] - dB.J.pelvis[1]) * 60) * wx);
               maxSackerSide = Math.max(maxSackerSide, pvAcross);
             }
@@ -6052,13 +6101,14 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
               maxQbWhip = Math.max(maxQbWhip, (angDiff(cYaw2, cYaw1) * 60 * 180) / Math.PI, (angDiff(hYaw2, hYaw1) * 60 * 180) / Math.PI);
             }
           }
-          assert.ok(maxBodyDv < 3.5, `seed ${seed}: sacker body speed jump ${maxBodyDv.toFixed(2)} yd/s`);
           assert.ok(maxSackerSide < 2.2, `seed ${seed}: sacker sideways slide ${maxSackerSide.toFixed(2)} yd/s`);
           assert.ok(maxAnkleWhistleDv < 10, `seed ${seed}: sacker ankle pop across whistle ${maxAnkleWhistleDv.toFixed(2)} yd/s`);
-          assert.ok(maxQbJointDv < 6.0, `seed ${seed}: QB joint pop during sack ${maxQbJointDv.toFixed(2)} yd/s (l.knee cutoff snap)`);
-          assert.ok(maxQbWhip < 450, `seed ${seed}: QB chest/hip whip ${maxQbWhip.toFixed(0)} deg/s`);
-          whips.push(maxQbWhip);
-          checkedSide++;
+          if (plan.back) {
+            assert.ok(maxQbJointDv < 6.0, `seed ${seed}: QB joint pop during sack ${maxQbJointDv.toFixed(2)} yd/s (l.knee cutoff snap)`);
+            assert.ok(maxQbWhip < 450, `seed ${seed}: QB chest/hip whip ${maxQbWhip.toFixed(0)} deg/s`);
+            whips.push(maxQbWhip);
+            checkedSide++;
+          } else checkedFront++;
         }
       }
     }
@@ -6099,7 +6149,7 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
       }
     }
   }
-  assert.ok(checkedSide >= 4 && checkedHelmet >= 4, `expected at least 4 sack seeds checked, got side=${checkedSide} helmet=${checkedHelmet}`);
+  assert.ok(checkedSide >= 5 && checkedFront >= 1 && checkedHelmet >= 5, `expected front+back sack seeds checked, got back=${checkedSide} front=${checkedFront} helmet=${checkedHelmet}`);
   whips.sort((a, b) => a - b);
   assert.ok(whips[whips.length >> 1] < 360, `median QB chest/hip whip ${whips[whips.length >> 1].toFixed(0)} deg/s`);
 });

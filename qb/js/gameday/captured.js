@@ -676,12 +676,10 @@ const FIXED = { down: 1, load: 1, ride: 1, mesh: 1, flip: 1, three: 1, two: 1, h
 // (the simulation has him back in it in half a second), and UP: how long
 // he takes to be back on his feet.
 // The wrap. by: seconds after the whistle his arms are round the man.
-// behind, aside: where the middle of his shoulders is from the man's hips,
-// back the way he came and across to the side his head goes (yards).
 // girth, round: his hands are that far from the middle of the man's hips,
 // that many radians round from straight through them. under: how far under
 // the man's hips they are, at the top of his thighs.
-const WRAP = { by: 0.44, behind: 0.3, aside: 0.25, girth: 0.2, round: 0.9, under: 0.1 };
+const WRAP = { by: 0.44, girth: 0.2, round: 0.9, under: 0.1 };
 // A quarterback's slide: he gives himself up feet first, sitting down and
 // going onto his back as a man hit from in front does, and slides on the
 // way he was running, losing `slows` yards a second each second (more, from
@@ -1064,7 +1062,7 @@ export function createCaptured(lib) {
       const slide = pose.role !== "slid" ? null : was.slide || { ux: sp > 0.5 ? p.vx / sp : cf, uy: sp > 0.5 ? p.vy / sp : sf, v: sp };
       const plan = was.plan !== undefined ? was.plan : tacklePlan(state, ctx.fallers);
       const tOff = r.down && !r.down.kept ? was.tOff : !ctx.deadFor && r.has && !jump && dt > 0 ? dt : 0;
-      r.down = { t0: now - Math.max(0, ctx.deadFor || 0), tOff, role: pose.role, back: !!pose.back, wrap: pose.wrap || null, plan, slide, t: was.rises || upTimes(pose, p.id, ctx.eyes === p.id), rises: was.rises || null, lay: was.lay || null, face, x: it.x, y: it.y, hx: was.hx, hy: was.hy, kept: false };
+      r.down = { t0: now - Math.max(0, ctx.deadFor || 0), tOff, role: pose.role, back: !!pose.back, wrap: pose.wrap || null, plan, slide, t: was.rises || upTimes(pose, p.id, ctx.eyes === p.id), rises: was.rises || null, lay: was.lay || null, rel0: was.rel0 || null, face, x: it.x, y: it.y, hx: was.hx, hy: was.hy, kept: false };
     }
     const d = r.down;
     const going = !!d;
@@ -1426,15 +1424,32 @@ export function createCaptured(lib) {
       const w = on * (Number.isFinite(d.t.rise) ? 1 - smooth(d.t.rise - 0.15, d.t.rise + 0.25, u) : 1);
       if (d.wrap && u < d.t.rise) {
         const [bx, by] = carried ? [carried.dx, carried.dy] : [0, 0];
-        if (on > 0) {
-          // Where the middle of his shoulders goes: behind the man's hips the
-          // way he is turned (the way he came at first, the way his man goes
-          // down by the end), and across to the side his head goes.
-          const want = [hip.x - cf * WRAP.behind * k + sf * d.wrap.side * WRAP.aside * k, hip.y - sf * WRAP.behind * k - cf * d.wrap.side * WRAP.aside * k];
-          const mid = shoulderAt(r.out, 0, build);
-          d.hx = bx + (want[0] - (d.x + bx + (mid[0] * cf + mid[1] * sf) * k)) * on;
-          d.hy = by + (want[1] - (d.y + by + (mid[0] * sf - mid[1] * cf) * k)) * on;
-        } else [d.hx, d.hy] = [bx, by];
+        if (hip && now - hip.t < 0.2) {
+          // Track the carrier's pelvis from the first frame of contact so both
+          // bodies travel as one mass at one shared direction and speed; only
+          // ease onto the near side of the hips as they hit the turf so the
+          // helmet clears the waist without ever overtaking or yanking back.
+          const px = (r.out[0] * cf + r.out[1] * sf) * k;
+          const py = (r.out[0] * sf - r.out[1] * cf) * k;
+          if (!d.rel0) {
+            const rx0 = d.x + bx + px - hip.x;
+            const ry0 = d.y + by + py - hip.y;
+            const cw = Math.cos(d.wrap.way);
+            const sw = Math.sin(d.wrap.way);
+            const a0 = rx0 * cw + ry0 * sw;
+            const b0 = rx0 * sw - ry0 * cw;
+            const side = Math.abs(b0) >= 0.12 * k ? Math.sign(b0) : d.wrap.side;
+            const b1 = side * clamp(Math.abs(b0), 0.24 * k, 0.36 * k);
+            const minA = -Math.sqrt(Math.max(0, (0.74 * k) ** 2 - b1 * b1));
+            const a1 = clamp(a0, -0.78 * k, Math.min(-0.58 * k, minA));
+            d.rel0 = [rx0, ry0, cw * a1 + sw * b1, sw * a1 - cw * b1];
+          }
+          const settle = smooth(0.16, 0.5, u);
+          const wantX = hip.x + d.rel0[0] + (d.rel0[2] - d.rel0[0]) * settle;
+          const wantY = hip.y + d.rel0[1] + (d.rel0[3] - d.rel0[1]) * settle;
+          d.hx = wantX - (d.x + px);
+          d.hy = wantY - (d.y + py);
+        } else if (!d.rel0) [d.hx, d.hy] = [bx, by];
       } else if (!d.wrap && carried && u < d.t.rise) {
         [d.hx, d.hy] = [carried.dx, carried.dy];
       }
