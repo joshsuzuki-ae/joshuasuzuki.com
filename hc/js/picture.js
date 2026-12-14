@@ -13,7 +13,8 @@ import {
 } from "../../qb/js/look.js";
 import { FIELD_WIDTH, CENTER_X } from "../../qb/js/sim/field.js";
 import { sin, cos, hypot } from "../../qb/js/sim/math.js";
-import { whoFalls } from "../../qb/js/gameday/motion.js";
+import { whoFalls, tacklePlan, tackleCarry } from "../../qb/js/gameday/motion.js";
+import { cameraGoal as gamedayCameraGoal, framePoints as gamedayFramePoints, fitShot as gamedayFitShot } from "../../qb/js/gameday/rigs.js";
 import { drawDiagram, drawBackfieldChips, isBackfieldBehindLine, routeList } from "./diagram.js";
 import { playOf } from "./call.js";
 import { isCustomCall, effectiveCustomPlan } from "./custom.js";
@@ -915,6 +916,79 @@ export function fitResultGoal(cam, state, aspect, safe, figScale, on3d) {
   return best;
 }
 
+export function shouldSettleTackle(state, look) {
+  return !!(look && look.name === "gameday" && !look.pending && state && whoFalls(state).size > 0);
+}
+
+export function liveSafeBand({ w, h, topPx }) {
+  return {
+    left: 30 / Math.max(1, w),
+    right: 1 - 30 / Math.max(1, w),
+    top: (topPx + 20) / Math.max(1, h),
+    bottom: Math.min(0.86, 1 - 68 / Math.max(1, h)),
+  };
+}
+
+export function fitLive3dGoal(cam, state, { aspect, w, h, safe, routes = null }) {
+  const narrow = aspect < 1;
+  const gamedayFigScale = narrow ? 1.75 : w < 900 ? 1.3 : 1.14;
+  const shot = { aspect, narrow, huddle: false, replay: false, routes, safe, figScale: gamedayFigScale, holdBottom: false };
+  if (cam && cam.mode === "all22") return gamedayCameraGoal("all22", state, shot);
+  const base = gamedayCameraGoal("broadcast", state, shot);
+  const extra = [];
+  if (state.phase === "dead" && state.result) {
+    const fallers = whoFalls(state);
+    if (fallers.size) {
+      const plan = tacklePlan(state, fallers);
+      for (const id of fallers) {
+        const p =
+          (state.byId && state.byId[id]) ||
+          state.offense.find((q) => q.id === id) ||
+          state.defense.find((q) => q.id === id);
+        if (!p) continue;
+        const c = plan ? tackleCarry(plan, id, plan.carry.T, gamedayFigScale) : { dx: 0, dy: 0 };
+        const wx = plan ? cos(plan.way) : 0;
+        const wy = plan ? sin(plan.way) : -1;
+        const sp = plan && plan.back ? 1.85 : 1.15;
+        extra.push([p.x, p.y], [p.x + c.dx, p.y + c.dy], [p.x + c.dx + wx * sp, p.y + c.dy + wy * sp], [p.x, p.y - 2.6]);
+        if (state.result.kind === "sack") {
+          extra.push([p.x - 1.1, p.y - 1.6], [p.x + 1.1, p.y - 1.6]);
+        }
+      }
+    }
+  } else if (state.phase === "live" && state.qb && !state.qbRunner) {
+    const check = [[state.qb.x, state.qb.y - 1.6]];
+    for (const d of state.defense) {
+      if (d.down > 0) continue;
+      if (hypot(d.x - state.qb.x, d.y - state.qb.y) <= 4) check.push([d.x, d.y]);
+    }
+    const ext = extentOf(base, aspect, check, 2.2 * gamedayFigScale);
+    if (!ext || ext.bottom > 0.9 || ext.a < 0.02 || ext.b > 0.98) {
+      extra.push([state.qb.x, state.qb.y - 2.0], ...check.slice(1));
+    }
+  }
+  if (!extra.length) return base;
+  const pts = gamedayFramePoints(state, shot).concat(extra);
+  const air = state.phase === "air" || (state.phase === "dead" && !state.carrier);
+  const top = safe.top;
+  const band = { ...safe, top: Math.max(safe.top, narrow ? 0.27 : 0.3) };
+  if (band.bottom - band.top < 0.36) band.top = Math.max(top, band.bottom - 0.36);
+  const elev = narrow ? 0.62 : air ? 0.34 : 0.31;
+  const fov = narrow ? 40 : 42;
+  const minD = narrow ? 22 : air ? 16 : 13;
+  const wide = { ...band, left: 0.03, right: 0.97 };
+  const tall = { ...wide, top: Math.min(band.top, top) };
+  let best = null;
+  for (const sBand of [band, wide, tall]) {
+    for (const k of [1, 1.35, 1.8, 2.4]) {
+      const cand = gamedayFitShot(pts, { aspect, fov, elev: Math.min(1.1, elev * k), headZ: 2.2 * gamedayFigScale, minD, safe: sBand });
+      if (cand.ok) return cand;
+      best = best || cand;
+    }
+  }
+  return best || base;
+}
+
 export function resultSafeBand({ w, h, topPx, resH }) {
   // Reserve headroom above every player's head so post-whistle defender tags
   // (17 px tall, anchored 5 px above head + 0.2 yd) stay strictly below .topbar / .scorebug.
@@ -1050,7 +1124,16 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
     if (dead) {
       return fitResultGoal(cam, state, aspect, resultSafe(), figScale, on3d);
     }
-    if (live) return cameraGoal(cam, state, aspect, false, { figScale });
+    if (live) {
+      if (on3d) {
+        const sr = stage.getBoundingClientRect();
+        const w = sr.width || W;
+        const h = sr.height || H;
+        const safe = liveSafeBand({ w, h, topPx: topInsetPx(sr) });
+        return fitLive3dGoal(cam, state, { aspect, w, h, safe, routes });
+      }
+      return cameraGoal(cam, state, aspect, false, { figScale });
+    }
     const safe = sheetSafe();
     const isRunPlay = call ? isRun(playOf(call)) : false;
     // Frame the Play Sheet through shared cameraGoal's holdBottom band on 3D;

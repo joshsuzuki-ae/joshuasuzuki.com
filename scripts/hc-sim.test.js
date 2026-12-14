@@ -2853,6 +2853,97 @@ test("3D separator hands only tackle carry to engine while holding non-tackle li
   }
 });
 
+test("2D skips the tackle settle beat and 3D live camera keeps deep-drop sacked QB and sacker whole at the whistle", async () => {
+  if (!globalThis.location) globalThis.location = { search: "" };
+  const m = await modules();
+  const pic = await load("hc/js/picture.js");
+  const { easePose } = await load("qb/js/gameday/rigs.js");
+  const { createCamera, updateBasis, project } = await load("qb/js/render/camera.js");
+  const { whoFalls, tacklePlan, tackleCarry } = await load("qb/js/gameday/motion.js");
+  const { FORMATIONS } = m.offense;
+  const team = m.roster.createTeam();
+
+  const f = FORMATIONS.iPro;
+  const call = m.call.normalizeCall({ book: "shanahan", personnel: f.personnel, formation: "iPro", dir: 1, motion: "none", protection: "weak", play: "yankee", tempo: "normal" });
+
+  let checkedSacks = 0;
+  for (const [W, H] of [[1440, 900], [1280, 720], [390, 844]]) {
+    const aspect = W / H;
+    const figScale = aspect < 1 ? 1.75 : W < 900 ? 1.3 : 1.14;
+    const safe = pic.liveSafeBand({ w: W, h: H, topPx: 96 });
+    for (const los of [5, 35, 75]) {
+      const sit = { ...SIT, down: 3, togo: 10, los };
+      let found = null;
+      for (let seed = 1; seed <= 60; seed++) {
+        const play = m.snap.createPlay({
+          call,
+          defense: neutral({ coverage: "cover0", personnel: "nickel", pRun: 0.15, paBite: 0.15 }),
+          sit,
+          seed: `deep-sack:${los}:${seed}`,
+          team,
+          lineup: m.roster.lineupFor(team, f),
+        });
+        const cam = createCamera();
+        let init = false;
+        for (let i = 0; i < 600; i++) {
+          const done = play.tick();
+          const g = pic.fitLive3dGoal(cam, play.state, { aspect, w: W, h: H, safe });
+          easePose(cam, g, 1 / 60, !init);
+          init = true;
+          if (done) break;
+        }
+        if (play.state.result && play.state.result.kind === "sack") {
+          found = { state: play.state, cam };
+          break;
+        }
+      }
+      assert.ok(found, `expected a deep-drop Yankee sack at LOS ${los}`);
+      checkedSacks++;
+      const { state: s, cam } = found;
+
+      // 1. Settle beat runs only when 3D Gameday is active and drawing the fall — never in 2D Classic or pending 3D.
+      assert.equal(pic.shouldSettleTackle(s, { name: "classic", pending: false }), false);
+      assert.equal(pic.shouldSettleTackle(s, { name: "gameday", pending: true }), false);
+      assert.equal(pic.shouldSettleTackle(s, { name: "gameday", pending: false }), true);
+      assert.equal(pic.shouldSettleTackle({ ...s, result: { kind: "incomplete" } }, { name: "gameday", pending: false }), false);
+
+      // 2. At the exact whistle (deadFor = 0) and across the entire 0.95 s settle, QB and sacker stay whole inside the 3D frame.
+      const fallers = whoFalls(s);
+      const plan = tacklePlan(s, fallers);
+      const sacker = s.result.by ? s.byId[s.result.by] : null;
+      assert.ok(sacker, "sack has a sacker");
+      for (let step = 0; step <= 57; step++) {
+        const deadFor = step / 60;
+        const g = pic.fitLive3dGoal(cam, s, { aspect, w: W, h: H, safe });
+        if (step > 0) easePose(cam, g, 1 / 60, false);
+        updateBasis(cam, W, H);
+        const cQb = plan ? tackleCarry(plan, s.qb.id, deadFor, figScale) : { dx: 0, dy: 0 };
+        const wx = plan ? Math.cos(plan.way) : 0;
+        const wy = plan ? Math.sin(plan.way) : -1;
+        const sp = plan && plan.back ? 1.65 : 1.0;
+        const fallFrac = Math.min(1, deadFor / 0.65);
+        const cSk = plan ? tackleCarry(plan, sacker.id, deadFor, figScale) : { dx: 0, dy: 0 };
+        const pts = [
+          ["qbFeet", project(cam, s.qb.x + cQb.dx, s.qb.y + cQb.dy, 0)],
+          ["qbHead", project(cam, s.qb.x + cQb.dx, s.qb.y + cQb.dy, 2.2 * figScale)],
+          ["qbSprawl", project(cam, s.qb.x + cQb.dx + wx * sp * fallFrac, s.qb.y + cQb.dy + wy * sp * fallFrac, 0)],
+          ["sackerFeet", project(cam, sacker.x + cSk.dx, sacker.y + cSk.dy, 0)],
+          ["sackerHead", project(cam, sacker.x + cSk.dx, sacker.y + cSk.dy, 2.2 * figScale)],
+        ];
+        for (const [label, p] of pts) {
+          assert.ok(p, `${W}x${H} LOS ${los} t=${deadFor.toFixed(2)} ${label} behind camera`);
+          assert.ok(p.y >= H * 0.04 && p.y <= H * 0.90, `${W}x${H} LOS ${los} t=${deadFor.toFixed(2)} ${label} clipped vertically (${p.y.toFixed(0)}/${H})`);
+          assert.ok(p.x >= W * 0.02 && p.x <= W * 0.98, `${W}x${H} LOS ${los} t=${deadFor.toFixed(2)} ${label} clipped horizontally (${p.x.toFixed(0)}/${W})`);
+        }
+      }
+    }
+  }
+  assert.equal(checkedSacks, 9);
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, "hc", "js", "main.js"), "utf8");
+  assert.ok(/else if\s*\(shouldSettleTackle\(s,\s*pic\.lookState\(\)\)\)/.test(mainSrc), "whistle() must gate tackle settle on shouldSettleTackle(s, pic.lookState())");
+});
+
 test("call results: matchup, built-to-beat, facts-only decider, built calls, and counter line", async () => {
   const m = await modules();
   const D = m.drive;

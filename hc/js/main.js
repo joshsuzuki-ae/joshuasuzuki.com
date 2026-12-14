@@ -57,13 +57,12 @@ import {
 import { createPlay, buildSnap, createGrader, isSuccess, gainOf, separateRunFilm } from "./snap.js";
 import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, situationAnswerLabel, situationAnswerNote, selfScout } from "./defense-ai.js";
 import { createRunFilm } from "../../qb/js/sim/run-film.js";
-import { whoFalls } from "../../qb/js/gameday/motion.js";
 import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from "./roster.js";
 import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, MAX_FG_DIST, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
 import { SECTIONS, sectionFor, quickCalls } from "./sheet.js";
 import { explain, pendingExplain } from "./feedback.js";
 import { createPreSnap } from "./presnap.js";
-import { createPicture } from "./picture.js";
+import { createPicture, shouldSettleTackle } from "./picture.js";
 import { renderBug, renderSheet, renderBuilder, patchBuilderRoutes, renderScout, renderResult, pickCard, helpCard, driveCard, driveEndCard, gameEndCard, menuCard, OPTION_KEYS } from "./panels.js";
 import {
   getSituation,
@@ -1752,7 +1751,7 @@ function whistle() {
   }
   if (app.film) {
     app.phase = "film";
-  } else if (whoFalls(s).size > 0) {
+  } else if (shouldSettleTackle(s, pic.lookState())) {
     emitWhistle(r);
     app.tackleT = 0;
     app.phase = "tackle";
@@ -2620,7 +2619,7 @@ function frame(now) {
   } else if (app.phase === "tackle") {
     app.grader.step();
     app.tackleT = (app.tackleT || 0) + dtReal;
-    if (app.tackleT >= TACKLE_SETTLE) showResult();
+    if (app.tackleT >= TACKLE_SETTLE || !shouldSettleTackle(app.play.state, pic.lookState())) showResult();
   } else if (app.phase === "result" && app.pendingGrade) {
     if (app.grader.step()) finalizePendingGrade();
   }
