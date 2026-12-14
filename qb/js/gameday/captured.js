@@ -662,7 +662,7 @@ const FULL_REACH = 0.035;
 // The arm is there before the ball leaves: a change to the throw is eased
 // in this quickly.
 const QUICK = 0.1;
-const FIXED = { down: 1, load: 1, ride: 1, mesh: 1, flip: 1, three: 1, huddle: 1, huddleQb: 1, qbUnder: 1, qbGun: 1, rb: 1, wr: 1, lb: 1, db: 1 };
+const FIXED = { down: 1, load: 1, ride: 1, mesh: 1, flip: 1, three: 1, two: 1, huddle: 1, huddleQb: 1, qbUnder: 1, qbGun: 1, rb: 1, wr: 1, lb: 1, db: 1 };
 // Going to the ground. Nobody has recorded a tackle for free (the forward
 // fall on file is the landing of a stunt jump, and the dive is the start of
 // a roll), so a man taken off his feet is built here: from however he stood,
