@@ -385,16 +385,22 @@ export function sideOf(view, bearing) {
 }
 
 // The man closest to where he's looking among `players`, within `tol`
-// radians, or null.
-export function aimedAt(players, yaw, x, y, tol) {
+// radians (and optional vertical pitch tolerance), or null.
+export function aimedAt(players, yaw, x, y, tol, pitch = null, eyeZ = STANDING) {
   let best = null;
   let bd = tol;
   for (const p of players) {
-    const d = Math.abs(angleDiff(yaw, Math.atan2(p.y - y, p.x - x)));
-    if (d < bd) {
-      bd = d;
-      best = p;
+    const dy = p.y - y;
+    const dx = p.x - x;
+    const d = Math.abs(angleDiff(yaw, Math.atan2(dy, dx)));
+    if (d >= bd) continue;
+    if (pitch !== null) {
+      const dist = Math.max(2, Math.hypot(dx, dy));
+      const el = Math.atan2(1.4 - eyeZ, dist);
+      if (Math.abs(pitch - el) > 0.28) continue;
     }
+    bd = d;
+    best = p;
   }
   return best;
 }
@@ -409,8 +415,8 @@ export function eligible(s, p) {
 }
 
 // Mouse look: the eligible receiver he's looking at.
-export function aimedReceiver(s, yaw, x, y, tol = 0.16) {
-  return aimedAt(s.offense.filter((p) => eligible(s, p)), yaw, x, y, tol);
+export function aimedReceiver(s, yaw, x, y, tol = 0.16, pitch = null, eyeZ = STANDING) {
+  return aimedAt(s.offense.filter((p) => eligible(s, p)), yaw, x, y, tol, pitch, eyeZ);
 }
 
 // The huddle before the call is done: the QB a few yards behind the ball,

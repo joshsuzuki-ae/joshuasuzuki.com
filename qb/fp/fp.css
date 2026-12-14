@@ -245,9 +245,9 @@ body.fp {
 /* The call in the huddle and the grade after the play: gone at the line. */
 .fp-side {
   position: absolute;
-  top: 104px;
+  top: 96px;
   right: var(--s4);
-  bottom: 132px;
+  bottom: 112px;
   width: min(360px, 34vw);
   display: flex;
   flex-direction: column;
@@ -259,6 +259,71 @@ body.fp {
 .fp-side .card {
   background: rgba(13, 20, 34, 0.9);
   padding: var(--s3) var(--s4);
+}
+
+@media (max-height: 780px) {
+  .fp-side .card {
+    padding: 10px 14px;
+  }
+
+  .fp-side .result-score b {
+    font-size: 40px;
+  }
+}
+
+.fp-side-more {
+  position: sticky;
+  bottom: 0;
+  align-self: center;
+  margin-top: auto;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(8, 12, 20, 0.94);
+  color: #f5f7fb;
+  font: 700 var(--t-xs) / 1 var(--font);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+.fp-side-more[hidden] {
+  display: none;
+}
+
+.fp-help-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+
+.fp-help-col h3 {
+  margin: 0 0 6px;
+  font: 700 var(--t-xs) / 1.2 var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.fp-help-list {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--t-sm);
+}
+
+.fp-help-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .fp-help-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .fp-side .result-score b {
@@ -430,6 +495,15 @@ a.btn {
   opacity: 1;
   outline: 3px solid #fff;
   outline-offset: 2px;
+}
+
+.fp-mark.read.far {
+  opacity: 0.48;
+  border: 1.5px dashed rgba(255, 255, 255, 0.85);
+}
+
+.fp-mark.read.on.far {
+  opacity: 0.88;
 }
 
 .fp-mark.mike,

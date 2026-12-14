@@ -14,8 +14,8 @@ export function nextMike(s, step = 1) {
 }
 
 // With the mouse: the candidate he's looking at, if he's looking at one.
-export function aimedMike(s, yaw, x, y) {
-  return aimedAt(mikeCandidates(s), yaw, x, y, 0.07);
+export function aimedMike(s, yaw, x, y, pitch = null, eyeZ = 1.85) {
+  return aimedAt(mikeCandidates(s), yaw, x, y, 0.07, pitch, eyeZ);
 }
 
 // The calls in force, for the HUD: "Mike 54 · Lion ◀".
