@@ -2578,7 +2578,7 @@ function frame(now) {
     let done = false;
     while (acc >= DT && !done) {
       done = app.film.step(DT);
-      if (!done && pic.lookState().name !== "gameday") separateRunFilm(app.play.state, app.film);
+      if (!done) separateRunFilm(app.play.state, app.film);
       acc -= DT;
     }
     if (done) {
