@@ -687,8 +687,11 @@ export function gameEndCard(game, stats, handlers) {
     h(
       "ul",
       { class: "hc-list" },
-      ...game.drives.map((d) => h("li", {}, d.name, h("span", { text: `${ENDS[d.over.kind] || d.over.kind} · ${d.plays.length} plays, ${Math.round(d.endLos - d.startLos)} yards` }))),
-      h("li", {}, "Your calls", h("span", { text: `${stats.plays} plays, ${stats.runs} runs, ${pct(stats.success)} success, call grades ${stats.grades}` }))
+      ...game.drives.map((d) => {
+        const yds = Math.round(d.endLos - d.startLos);
+        return h("li", {}, d.name, h("span", { text: `${ENDS[d.over.kind] || d.over.kind} · ${d.plays.length} ${d.plays.length === 1 ? "play" : "plays"}, ${yds} ${Math.abs(yds) === 1 ? "yard" : "yards"}` }));
+      }),
+      h("li", {}, "Your calls", h("span", { text: `${stats.plays} ${stats.plays === 1 ? "play" : "plays"}, ${stats.runs} ${stats.runs === 1 ? "run" : "runs"}, ${pct(stats.success)} success, call grades ${stats.grades}` }))
     ),
     h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: handlers.again }, "Play another game", kbd("Enter")), h("button", { class: "btn", type: "button", onclick: handlers.book }, "Change playbook"))
   );
