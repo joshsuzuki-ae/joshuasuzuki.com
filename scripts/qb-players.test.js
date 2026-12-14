@@ -5864,6 +5864,47 @@ test("at the snap a lineman rises out of his stance on a curve, staggered from t
     }
   }
 
+  // Defensive linemen coming off the ball drop the stance-rise low-hip gate once
+  // up to speed so a planted foot does not slide > 1 yd/s between 0.30 and 0.40 s.
+  for (const formation of ["gunTrips", "aceTwins"]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 1, los: 35, formation, concept: "stick", coverage: "cover1", auto: true });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const after = m.motion.createAfter();
+    const apart = m.motion.createApart();
+    const eyes = state.qb.id;
+    let now = 0;
+    let prev = new Map();
+    const step = (snap) => {
+      const ctx = { state, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap, eyes };
+      after.update(state, { deadFor: 0, dt: 1 / 60, replay: false, fallers: null, down: captured.down, bodies: [], apart, scale: 1, shoved: [], eyes, home: "O" });
+      const list = [...state.offense, ...state.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null, fixed: p.id === eyes }));
+      apart.update(list, 1, 1 / 60, snap, state.phase !== "presnap");
+      for (const it of list) {
+        it.J = captured.joints(it, ctx, now, 1);
+        const was = prev.get(it.p.id);
+        if (it.p.side === "D" && it.p.rush && was && state.phase === "live" && state.t >= 0.3 && state.t <= 0.4) {
+          const f = it.J.legs.map((L) => L.ankle);
+          const wf = was.J.legs.map((L) => L.ankle);
+          const i = f[0][2] <= f[1][2] ? 0 : 1;
+          const down = f[i][2] < 0.105 * it.J.k && wf[i][2] < 0.105 * it.J.k && Math.abs(f[i][2] - wf[i][2]) * 60 < 0.4;
+          if (down) {
+            const slide = Math.hypot(f[i][0] - wf[i][0], f[i][1] - wf[i][1]) * 60;
+            assert.ok(slide <= 1, `${formation} ${it.p.id} at t=${state.t.toFixed(3)}s: planted foot slides ${slide.toFixed(2)} yd/s (> 1 yd/s)`);
+          }
+        }
+      }
+      prev = new Map(list.map((it) => [it.p.id, it]));
+      now += 1 / 60;
+    };
+    step(true);
+    m.engine.command(state, { type: "snap" });
+    for (let f = 0; f < 26 && state.phase === "live"; f++) {
+      m.engine.step(state);
+      step(false);
+    }
+  }
+
   // A cut/replay into live play does not re-hold a lineman in his pre-snap stance.
   const state = m.engine.createSnap({ ...snapSetup(m), seed: 6, los: 35, formation: "gunTrips", concept: "stick", coverage: "cover3", auto: true });
   m.engine.command(state, { type: "set" });

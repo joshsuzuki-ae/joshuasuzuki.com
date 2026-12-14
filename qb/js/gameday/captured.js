@@ -1277,16 +1277,18 @@ export function createCaptured(lib) {
         }
         // Coming out of a stance at the snap, keep the clip's feet grounded
         // and its hips down with the rising pose instead of lifting him into
-        // a mid-stride hop when his legs start moving.
-        if (pose.rise < 1) {
-          const low = 1 - pose.rise;
-          const drop = Math.max(0, Math.min(L[LEGS[0][2] * 3 + 2], L[LEGS[1][2] * 3 + 2]) - DIM.ankleZ) * low * low;
+        // a mid-stride hop when his legs start moving. A rusher already up
+        // to speed drops this gate so his swinging stride foot is not pulled
+        // onto the turf or carried into a gait blend past 0.30 s.
+        const riseLow = pose.rise < 1 ? (1 - pose.rise) * (p.side === "D" ? 1 - smooth(1.2, 2.5, r.sp) : 1) : 0;
+        if (riseLow > 0) {
+          const drop = Math.max(0, Math.min(L[LEGS[0][2] * 3 + 2], L[LEGS[1][2] * 3 + 2]) - DIM.ankleZ) * riseLow * riseLow;
           if (drop > 0) for (let i = 0; i < N; i++) L[i * 3 + 2] -= drop;
           const over = L[PELVIS * 3 + 2] - P[PELVIS * 3 + 2];
-          if (over > 0) mix(L, crouch(D.set(L) || D, over), low);
+          if (over > 0) mix(L, crouch(D.set(L) || D, over), riseLow);
         }
         mix(P, L, w);
-        const kbMix = pose.rise < 1 ? (1 - pose.rise) * 4 * w * (1 - w) : 0;
+        const kbMix = riseLow > 0 ? riseLow * 4 * w * (1 - w) : 0;
         if (kbMix > 0) mix(P, crouch(D.set(P) || D, 0), kbMix);
       }
       // The catch: recorded hands to the ball, turned toward it, landing on
@@ -1351,7 +1353,7 @@ export function createCaptured(lib) {
       if (r.has && !jump && key !== "fall" && !snapSmooth) {
         for (let i = 0; i < N * 3; i++) r.off[i] = !riseLegsOnly || LEG_POINT[(i / 3) | 0] || i % 3 !== 2 ? r.out[i] - P[i] : 0;
         r.fade = 0;
-        r.over = key === "throw" ? QUICK : REACTS[key] || REACTS[r.key] || CHEERS[key] || CHEERS[r.key] ? TURNS_TO : BLEND;
+        r.over = key === "throw" || (p.side === "D" && riseLegsOnly) ? QUICK : REACTS[key] || REACTS[r.key] || CHEERS[key] || CHEERS[r.key] ? TURNS_TO : BLEND;
       } else if (!snapSmooth) r.fade = 1;
       r.key = key;
     }
@@ -1371,7 +1373,7 @@ export function createCaptured(lib) {
       // and he is lifted to make room for it (a runner going onto his back
       // rose an eighth of a yard first). Each knee is put back where they
       // meet.
-      const kb = key === "fallBack" ? k : pose.rise < 1 ? k * (1 - pose.rise) : 0;
+      const kb = key === "fallBack" ? k : pose.rise < 1 ? k * (1 - pose.rise) * (p.side === "D" ? 1 - smooth(1.2, 2.5, r.sp) : 1) : 0;
       if (kb > 0)
         for (const [hip, knee, ankle] of LEGS) {
           r.out[hip * 3 + 2] += (r.out[PELVIS * 3 + 2] - 0.02 - r.out[hip * 3 + 2]) * kb;

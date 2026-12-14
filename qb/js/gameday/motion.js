@@ -4057,7 +4057,7 @@ export function createMotion() {
       // shoulders: his head stays where it is.)
       if (st.phase !== "presnap" && (jump || ctx.snap || st.phase !== "live")) r.stanced = false;
       const riseU = !jump && !ctx.snap && st.phase === "live" && r.stanced ? st.t - snapDelay(p, hashId(p.id)) : 1;
-      const riseG = riseU <= 1e-6 ? 0 : riseU < SNAP_RISE.over ? smooth(clamp(riseU / SNAP_RISE.over, 0, 1)) : 1;
+      const riseG = p.side === "D" || riseU >= SNAP_RISE.over ? 1 : riseU <= 1e-6 ? 0 : smooth(clamp(riseU / SNAP_RISE.over, 0, 1));
       const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
       const faced = r.face;
       r.face = jump || ctx.snap ? want : r.face + clamp(swing * e((want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
