@@ -183,6 +183,357 @@ export function formationsFor(personnel) {
   return Object.keys(FORMATIONS).filter((key) => FORMATIONS[key].personnel === String(personnel));
 }
 
+export const QB_DEPTHS = ["center", "pistol", "gun"];
+
+// Universal alignment shells available for custom formation composition
+// (`setup.alignment`, opt-in). Every legal (personnel, shell, qb) combination
+// puts 5 OL + 2 end-men on the line (7 total) and 3 skill players off-ball.
+export const ALIGNMENT_SHELLS = {
+  doubles: { name: "Doubles", blurb: "2×2 balanced" },
+  flex: { name: "Flex", blurb: "2×2 TE/FB flexed to slot" },
+  trips: { name: "Trips", blurb: "3×1 detached #3" },
+  trey: { name: "Trey", blurb: "3×1 inline TE at #3" },
+  wing: { name: "Wing", blurb: "3×1 inline TE + off-ball wing" },
+  bunch: { name: "Bunch", blurb: "3×1 tight triangle" },
+  nub: { name: "Nub", blurb: "3×1 with solo TE weak" },
+  empty: { name: "Empty", blurb: "3×2 five receivers out" },
+  i: { name: "I-Form", blurb: "Stacked FB and tailback" },
+  split: { name: "Split Backs", blurb: "Two offset backs" },
+};
+
+const SHELL_SKILL = {
+  doubles: {
+    10: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "H", pos: "WR", role: "b2", align: "slot" },
+      { label: "W", pos: "WR", role: "f2", align: "slot", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    11: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "H", pos: "WR", role: "b2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    12: [
+      { label: "X", pos: "WR", role: "b1", align: "wide" },
+      { label: "F", pos: "TE", role: "b2", align: "inline", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    13: [
+      { label: "H", pos: "TE", role: "b1", align: "detached" },
+      { label: "F", pos: "TE", role: "b2", align: "inline", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    21: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "F", pos: "FB", role: "b2", align: "detached" },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+  },
+  flex: {
+    11: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "H", pos: "WR", role: "b2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f2", align: "slot", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    12: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "F", pos: "TE", role: "b2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    13: [
+      { label: "H", pos: "TE", role: "b1", align: "slot" },
+      { label: "F", pos: "TE", role: "b2", align: "inline", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    21: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "F", pos: "FB", role: "b2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+  },
+  trips: {
+    10: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "H", pos: "WR", role: "f2", align: "slot", onBall: true },
+      { label: "W", pos: "WR", role: "f3", align: "detached" },
+    ],
+    11: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "H", pos: "WR", role: "f2", align: "slot", onBall: true },
+      { label: "Y", pos: "TE", role: "f3", align: "detached" },
+    ],
+    12: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "F", pos: "TE", role: "f2", align: "slot", onBall: true },
+      { label: "Y", pos: "TE", role: "f3", align: "detached" },
+    ],
+    21: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "Y", pos: "TE", role: "f2", align: "slot", onBall: true },
+      { label: "F", pos: "FB", role: "f3", align: "detached" },
+    ],
+  },
+  trey: {
+    11: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "H", pos: "WR", role: "f2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f3", align: "inline", onBall: true },
+    ],
+    12: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "F", pos: "TE", role: "f2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f3", align: "inline", onBall: true },
+    ],
+    13: [
+      { label: "F", pos: "TE", role: "b2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "H", pos: "TE", role: "f2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f3", align: "inline", onBall: true },
+    ],
+    21: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "F", pos: "FB", role: "f2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f3", align: "inline", onBall: true },
+    ],
+  },
+  wing: {
+    11: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "H", pos: "WR", role: "f3", align: "detached" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    12: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "F", pos: "TE", role: "f3", align: "detached" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    13: [
+      { label: "F", pos: "TE", role: "b2", align: "inline", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "H", pos: "TE", role: "f3", align: "detached" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+    21: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "F", pos: "FB", role: "f3", align: "detached" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+    ],
+  },
+  bunch: {
+    10: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "bunchOut" },
+      { label: "H", pos: "WR", role: "f2", align: "bunchPoint", onBall: true },
+      { label: "W", pos: "WR", role: "f3", align: "bunchIn" },
+    ],
+    11: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "bunchOut" },
+      { label: "H", pos: "WR", role: "f2", align: "bunchPoint", onBall: true },
+      { label: "Y", pos: "TE", role: "f3", align: "bunchIn" },
+    ],
+    12: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "bunchOut" },
+      { label: "F", pos: "TE", role: "f2", align: "bunchPoint", onBall: true },
+      { label: "Y", pos: "TE", role: "f3", align: "bunchIn" },
+    ],
+    13: [
+      { label: "F", pos: "TE", role: "b2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "bunchOut" },
+      { label: "H", pos: "TE", role: "f2", align: "bunchPoint", onBall: true },
+      { label: "Y", pos: "TE", role: "f3", align: "bunchIn" },
+    ],
+    21: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "bunchOut" },
+      { label: "Y", pos: "TE", role: "f2", align: "bunchPoint", onBall: true },
+      { label: "F", pos: "FB", role: "f3", align: "bunchIn" },
+    ],
+  },
+  nub: {
+    11: [
+      { label: "Y", pos: "TE", role: "b1", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "H", pos: "WR", role: "f2", align: "slot", onBall: true },
+      { label: "X", pos: "WR", role: "f3", align: "detached" },
+    ],
+    12: [
+      { label: "F", pos: "TE", role: "b1", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "X", pos: "WR", role: "f2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f3", align: "inline", onBall: true },
+    ],
+    13: [
+      { label: "F", pos: "TE", role: "b1", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "H", pos: "TE", role: "f2", align: "detached" },
+      { label: "Y", pos: "TE", role: "f3", align: "inline", onBall: true },
+    ],
+    21: [
+      { label: "Y", pos: "TE", role: "b1", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "X", pos: "WR", role: "f2", align: "slot", onBall: true },
+      { label: "F", pos: "FB", role: "f3", align: "detached" },
+    ],
+  },
+  empty: {
+    10: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "RB", pos: "RB", role: "b2", align: "slot" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "H", pos: "WR", role: "f2", align: "slot", onBall: true },
+      { label: "W", pos: "WR", role: "f3", align: "detached" },
+    ],
+    11: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "RB", pos: "RB", role: "b2", align: "slot" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "H", pos: "WR", role: "f2", align: "slot", onBall: true },
+      { label: "Y", pos: "TE", role: "f3", align: "detached" },
+    ],
+    12: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "RB", pos: "RB", role: "b2", align: "slot" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "F", pos: "TE", role: "f2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f3", align: "inline", onBall: true },
+    ],
+    13: [
+      { label: "F", pos: "TE", role: "b1", align: "inline", onBall: true },
+      { label: "RB", pos: "RB", role: "b2", align: "slot" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "H", pos: "TE", role: "f2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f3", align: "inline", onBall: true },
+    ],
+    21: [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "RB", pos: "RB", role: "b2", align: "slot" },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "F", pos: "FB", role: "f2", align: "slot" },
+      { label: "Y", pos: "TE", role: "f3", align: "inline", onBall: true },
+    ],
+  },
+};
+
+// Returns null if legal, else a short few-word reason why this alignment pick
+// is illegal. Used by both the engine and UI so illegal picks are greyed out
+// with the exact reason rather than silently changed.
+export function alignmentIllegalReason({ personnel = "11", shell = "doubles", qb = "gun", backSide = null } = {}) {
+  const p = String(personnel);
+  if (!PERSONNEL[p]) return "Unknown personnel";
+  if (!ALIGNMENT_SHELLS[shell]) return "Unknown formation shell";
+  if (!QB_DEPTHS.includes(qb)) return "Unknown QB depth";
+  if (shell === "empty" && qb !== "gun") return "Empty requires Shotgun";
+  if (shell === "i") {
+    if (p !== "21") return "I-form needs 21 personnel";
+    if (qb !== "center") return "I-form needs Under Center";
+  }
+  if (shell === "split" && p !== "21") return "Split backs need 21 personnel";
+  if (shell === "flex" && p === "10") return "10 has no TE or FB to flex";
+  if (shell === "trips" && p === "13") return "Use Trey, Wing or Bunch for 13";
+  if (shell === "trey" && p === "10") return "Trey needs a tight end";
+  if (shell === "wing" && p === "10") return "Wing needs a tight end";
+  if (shell === "nub" && p === "10") return "Nub needs a tight end";
+  if (backSide !== null && backSide !== undefined) {
+    if (shell === "empty") return "No back in Empty";
+    if (qb !== "gun") return "Back side is Shotgun only";
+  }
+  return null;
+}
+
+// Nearest canonical FORMATIONS key for any custom alignment (for voice/call
+// fallback and defense history bucketing).
+export function baseFormationFor({ personnel = "11", shell = "doubles", qb = "gun" } = {}) {
+  const p = String(personnel);
+  if (p === "10") return "gunSpread10";
+  if (p === "13") return "tight13";
+  if (p === "21") return qb === "gun" ? "gunSplit21" : "iPro";
+  if (p === "12") {
+    if (shell === "wing" || shell === "trey" || shell === "nub") return "wing12";
+    if (qb === "gun" || shell === "flex" || shell === "trips" || shell === "bunch" || shell === "empty") return "gunFlex12";
+    return "aceTwins";
+  }
+  if (shell === "empty") return "gunEmpty";
+  if (shell === "bunch") return "gunBunch";
+  if (shell === "trey" || shell === "wing") return "gunTrey";
+  if (shell === "trips" || shell === "nub") return "gunTrips";
+  return qb === "center" ? "ucDoubles" : "gunDoubles";
+}
+
+// Compose a legal formation definition from `{ personnel, shell, qb, condensed, backSide }`.
+export function buildAlignment({ personnel = "11", shell = "doubles", qb = "gun", condensed = false, backSide = -1 } = {}) {
+  const p = String(personnel);
+  const err = alignmentIllegalReason({ personnel: p, shell, qb });
+  if (err) throw new Error(err);
+  const bs = backSide > 0 ? 1 : -1;
+  let skill;
+  if (shell === "i") {
+    skill = [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "F", pos: "FB", role: "b2", align: "fullback" },
+      { label: "RB", pos: "RB", role: "rb", align: "tailback" },
+    ];
+  } else if (shell === "split") {
+    const fb = qb === "gun" ? { align: "gunBack", side: -bs } : qb === "pistol" ? { align: "offsetBack", side: 1 } : { align: "splitBack", side: -1 };
+    const rb = qb === "gun" ? { align: "gunBack", side: bs } : qb === "pistol" ? { align: "pistolBack" } : { align: "splitBack", side: 1 };
+    skill = [
+      { label: "X", pos: "WR", role: "b1", align: "wide", onBall: true },
+      { label: "Y", pos: "TE", role: "f2", align: "inline", onBall: true },
+      { label: "Z", pos: "WR", role: "f1", align: "wide" },
+      { label: "F", pos: "FB", role: "b2", ...fb },
+      { label: "RB", pos: "RB", role: "rb", ...rb },
+    ];
+  } else if (shell === "empty") {
+    skill = SHELL_SKILL.empty[p].map((s) => ({ ...s }));
+  } else {
+    const base = SHELL_SKILL[shell][p].map((s) => ({ ...s }));
+    const rb = qb === "gun" ? { label: "RB", pos: "RB", role: "rb", align: "gunBack", side: bs } : qb === "pistol" ? { label: "RB", pos: "RB", role: "rb", align: "pistolBack" } : { label: "RB", pos: "RB", role: "rb", align: "singleBack" };
+    skill = [...base, rb];
+  }
+  const qbPrefix = qb === "gun" ? "Gun " : qb === "pistol" ? "Pistol " : "";
+  const shellName = shell === "doubles" && p === "12" ? "Ace" : shell === "doubles" && p === "10" ? "Spread" : ALIGNMENT_SHELLS[shell].name;
+  return {
+    name: `${qbPrefix}${shellName}${condensed ? " Close" : ""}`.trim(),
+    personnel: p,
+    qb,
+    shell,
+    condensed: !!condensed,
+    backSide: qb === "gun" && shell !== "empty" ? bs : null,
+    empty: shell === "empty",
+    skill,
+  };
+}
+
+// Resolve either a canonical formation key or an opt-in custom alignment spec.
+// When `alignment` is absent, returns the exact FORMATIONS[formKey] reference.
+export function resolveFormation(formKey, alignment = null) {
+  if (!alignment) return FORMATIONS[formKey];
+  if (Array.isArray(alignment.skill)) return alignment;
+  return buildAlignment(alignment);
+}
+
 // Drops: depth of the launch point behind the LOS, the time the QB hits it after
 // the snap, and the hitch beats after the plant. Coaching conventions, tuned in play.
 export const DROPS = {
@@ -699,11 +1050,13 @@ function wideX(sideSign, ballX) {
   return clamp(Math.max(NUMBERS_RIGHT, ballX + 11), ballX + 9, FIELD_WIDTH - 5);
 }
 
+const formOf = (formOrKey) => (typeof formOrKey === "string" ? FORMATIONS[formOrKey] : formOrKey);
+
 // Absolute alignment for every offensive player. `dir` = +1 for a Right call,
 // -1 for Left (mirror).
 // `condensed` pulls the receivers inside the numbers (tighter splits).
 export function alignFormation(formKey, dir, ballX, los, opts = {}) {
-  const f = FORMATIONS[formKey];
+  const f = formOf(formKey);
   const out = [];
   const olNames = ["LT", "LG", "C", "RG", "RT"];
   for (let i = 0; i < 5; i++) {
@@ -745,6 +1098,17 @@ export function alignFormation(formKey, dir, ballX, los, opts = {}) {
         x = ballX + side * 1.4;
         y = los - 5;
         break;
+      case "pistolBack":
+        y = los - 7.2;
+        break;
+      case "offsetBack":
+        x = ballX + side * 1.9;
+        y = los - 5.2;
+        break;
+      case "splitBack":
+        x = ballX + side * 2.1;
+        y = los - 5.8;
+        break;
       case "singleBack":
         y = los - 7;
         break;
@@ -764,7 +1128,7 @@ export function alignFormation(formKey, dir, ballX, los, opts = {}) {
 
 export function conceptRoutes(conceptKey, formKey) {
   const c = CONCEPTS[conceptKey];
-  const f = FORMATIONS[formKey];
+  const f = formOf(formKey);
   const roles = new Set(f.skill.map((s) => s.role));
   const base = !roles.has("f3") && c.twoByTwo ? c.twoByTwo : c.routes;
   const map = {};
@@ -776,7 +1140,7 @@ export function conceptRoutes(conceptKey, formKey) {
 // from the call side if there is one, else the inside receiver to it, else
 // the flanker), and who can shift (an inline tight end trading sides).
 export function motionMen(formKey) {
-  const skill = FORMATIONS[formKey].skill;
+  const skill = formOf(formKey).skill;
   const at = (role) => skill.find((s) => s.role === role) || null;
   const b2 = at("b2");
   const f2 = at("f2");
@@ -786,21 +1150,50 @@ export function motionMen(formKey) {
   return { motion, shift };
 }
 
+const DEEP_BACK_ALIGNS = new Set(["singleBack", "tailback", "fullback", "pistolBack", "splitBack", "offsetBack"]);
+
+// Returns null if this player can legally run `type` motion from `formOrKey`,
+// else a short few-word reason why not.
+export function motionIllegalReason(formOrKey, type, role = null) {
+  if (!type || type === "none") return null;
+  if (!MOTION_WORD[type]) return "Unknown motion";
+  const f = formOf(formOrKey);
+  if (!f) return "Unknown formation";
+  if (type === "shift") {
+    const te = role ? f.skill.find((s) => s.role === role) : f.skill.find((s) => s.pos === "TE" && s.align === "inline");
+    if (!te) return "Needs an inline TE";
+    if (te.pos !== "TE" || te.align !== "inline") return "Only an inline TE shifts";
+    return null;
+  }
+  if (type === "orbit" && f.qb === "center") return "Orbit needs Gun or Pistol";
+  if (!role) {
+    const offBall = f.skill.filter((s) => !s.onBall && (type !== "jet" || !DEEP_BACK_ALIGNS.has(s.align)));
+    if (!offBall.length) return type === "jet" ? "No off-ball receiver for jet" : "No off-ball motion man";
+    return null;
+  }
+  const man = f.skill.find((s) => s.role === role);
+  if (!man) return "Role not in formation";
+  if (man.onBall) return "On the line of scrimmage";
+  if (type === "jet" && DEEP_BACK_ALIGNS.has(man.align)) return "Deep back can't run jet";
+  return null;
+}
+
 // Whether a call can carry this motion from this formation.
-export function motionAllowed(formKey, type) {
+export function motionAllowed(formKey, type, role = null) {
   if (!type || type === "none") return true;
   if (!MOTION_WORD[type]) return false;
+  if (role) return !motionIllegalReason(formKey, type, role);
   const men = motionMen(formKey);
   if (type === "shift") return !!men.shift;
   if (!men.motion) return false;
-  return type !== "orbit" || FORMATIONS[formKey].qb === "gun";
+  return type !== "orbit" || formOf(formKey).qb !== "center";
 }
 
 // Max protection: the roles kept in to block on top of the concept's own
 // blockers. The back, if the concept releases him, and one inline tight end.
 export function maxProtectors(conceptKey, formKey) {
   const routes = conceptRoutes(conceptKey, formKey);
-  const skill = FORMATIONS[formKey].skill;
+  const skill = formOf(formKey).skill;
   const out = [];
   if (skill.some((s) => s.role === "rb") && routes.rb && routes.rb !== "block") out.push("rb");
   const te = ["f2", "b2", "f3"].map((role) => skill.find((s) => s.role === role)).find((s) => s && s.pos === "TE" && s.align === "inline" && routes[s.role] !== "block");
@@ -815,7 +1208,7 @@ const NOT_A_ROUTE = new Set(["block", "mesh", "stalk"]);
 // underneath. Null when the concept already sends its backs out.
 export function checkReleaser(conceptKey, formKey) {
   const routes = conceptRoutes(conceptKey, formKey);
-  const kept = (pos) => FORMATIONS[formKey].skill.find((s) => s.pos === pos && routes[s.role] === "block");
+  const kept = (pos) => formOf(formKey).skill.find((s) => s.pos === pos && routes[s.role] === "block");
   const man = kept("RB") || kept("FB");
   return man ? man.role : null;
 }
@@ -842,8 +1235,8 @@ export function calledRoutes(conceptKey, formKey, { protection = null, tag = nul
 
 export function dropFor(conceptKey, formKey) {
   const c = CONCEPTS[conceptKey];
-  const f = FORMATIONS[formKey];
-  return c.drop[f.qb === "gun" ? "gun" : "center"];
+  const f = formOf(formKey);
+  return c.drop[f.qb === "center" ? "center" : "gun"];
 }
 
 // Protection words: "Ram"/"Lion" slide right/left; 50/60/70 = 5/6/7-man.

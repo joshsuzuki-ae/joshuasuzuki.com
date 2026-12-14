@@ -447,14 +447,15 @@ const PERSONNEL_RUN = { 10: -0.2, 11: -0.07, 12: 0.1, 13: 0.17, 21: 0.15 };
 // The run read a situation gives before the offense has shown anything of
 // its own, 0 to 1. `sit`: { down, togo, los, quarter, clock (seconds left in
 // the quarter), margin (the offense's lead) }; only down and togo are needed.
-// `look`: what the defense can see, { personnel, formation }.
+// `look`: what the defense can see, { personnel, formation, qb, empty }.
 export function runRead(sit, look = {}) {
-  if (look.formation === "gunEmpty") return 0.03;
+  if (look.empty || look.formation === "gunEmpty") return 0.03;
   let p = DOWN_BUCKETS[downBucket(sit.down, sit.togo)].run + (PERSONNEL_RUN[look.personnel] || 0);
   // Late and behind you throw; late and ahead you run.
   if (sit.quarter === 2 && sit.clock <= 120) p -= 0.22;
   else if (sit.quarter === 4 && sit.clock <= 300) p += sit.margin < 0 ? -0.25 : sit.margin > 0 ? 0.2 : -0.05;
-  if (look.formation) p += FORMATIONS[look.formation].qb === "gun" ? -0.08 : 0.1;
+  const qb = look.qb || (look.formation ? FORMATIONS[look.formation].qb : null);
+  if (qb) p += qb === "gun" ? -0.08 : qb === "pistol" ? 0.02 : 0.1;
   // Backed up, and at the goal line.
   if (sit.los <= 8) p += 0.08;
   if (sit.los >= 96) p += 0.1;
