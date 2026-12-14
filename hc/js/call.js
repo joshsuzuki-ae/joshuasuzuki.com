@@ -3,7 +3,7 @@ import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { ROUTES } from "../../qb/js/sim/routes.js";
 import { TEMPO_CLOCK } from "../../qb/js/sim/series.js";
 import { installFor, isRun, isDropback, RUN_TYPES } from "./install.js";
-import { isCustomCall, customFormDef, customPlayDef, customCallTokens, customProtectionIllegalReason, syncCustomToForm, ACTIONS } from "./custom.js";
+import { isCustomCall, customFormDef, customPlayDef, customCallTokens, customProtectionIllegalReason, syncCustomToForm, effectiveCustomPlan, ACTIONS } from "./custom.js";
 
 // A call is the coach's six picks, in the order they are spoken:
 //   personnel, formation (and its side), motion, protection, play, tag.
@@ -137,10 +137,7 @@ export function engineProtection(call) {
 // How many block on this call (the engine's count).
 export function protectionCount(call) {
   if (isCustomCall(call)) {
-    const routes = { ...call.custom.routes };
-    if (call.protection === "max") for (const b of maxBlockers(call)) routes[b.role] = "block";
-    if (call.protection === "scat" && routes.rb === "checkdown") routes.rb = "swing";
-    return protectionFor(routes).count;
+    return protectionFor(effectiveCustomPlan(call).routes).count;
   }
   return engineCount(playOf(call).concept, call.formation, call.protection);
 }
@@ -256,9 +253,7 @@ export function callText(call) {
 // How many men run a route on this call, as the engine puts it on the field.
 export function routesOut(call) {
   if (isCustomCall(call)) {
-    const routes = { ...call.custom.routes };
-    if (call.protection === "max") for (const b of maxBlockers(call)) routes[b.role] = "block";
-    return Object.values(routes).filter((r) => !NOT_A_ROUTE.has(r)).length;
+    return effectiveCustomPlan(call).reads.length;
   }
   const { routes } = calledRoutes(playOf(call).concept, call.formation, { protection: engineProtection(call) });
   return Object.values(routes).filter((r) => !NOT_A_ROUTE.has(r)).length;
@@ -280,6 +275,21 @@ const PLAY_NOTES = {
   fleaFlicker: "A call for a run down: worth most when he is leaning run or isn't sure, least when he is leaning pass (third and long, the two-minute drill). ",
 };
 
+function protectionBlurb(call) {
+  const n = protectionCount(call);
+  const countWord = n === 5 ? "Five-man" : n === 6 ? "Six-man" : n === 7 ? "Seven-man" : n === 8 ? "Eight-man" : `${n}-man`;
+  if (call.protection === "weak" || call.protection === "strong") {
+    const weak = call.protection === "weak";
+    if (n <= 5) return `${countWord}: Empty formation — the line slides ${weak ? "away from" : "to"} the call side with no back to help.`;
+    if (n >= 7) return `${countWord} (called as Max): this play keeps ${n - 5} extra blockers in while the line slides ${weak ? "away from" : "to"} the call side.`;
+    return PROTECTIONS[call.protection].blurb;
+  }
+  if (call.protection === "max") {
+    return `${countWord}: ${PROTECTIONS.max.blurb}${thinMax(call) ? THIN_MAX : ""}`;
+  }
+  return PROTECTIONS[call.protection].blurb;
+}
+
 // What each part of the call means, for the sheet's hint line.
 export function glossary(call) {
   const play = playOf(call);
@@ -289,7 +299,7 @@ export function glossary(call) {
     personnel: PERSONNEL[call.personnel].blurb,
     formation: `${f.qb === "gun" ? "Shotgun" : f.qb === "pistol" ? "Pistol" : "Under center"}, strength ${call.dir > 0 ? "right" : "left"}${f.condensed ? ", close splits" : ""}.`,
     motion: MOTIONS[call.motion].blurb,
-    protection: isDropback(play) ? `${PROTECTIONS[call.protection].blurb}${thinMax(call) ? THIN_MAX : ""}` : isRun(play) ? "Run blocking." : "Built into the play.",
+    protection: isDropback(play) ? protectionBlurb(call) : isRun(play) ? "Run blocking." : "Built into the play.",
     play: isRun(play) ? RUN_TYPES[play.runType].blurb : isCustomCall(call) && !play.isNamedConcept ? `${ACTIONS[call.custom.action]?.blurb || "Custom pass call."} ${play.name}.` : `${PLAY_NOTES[play.concept] || ""}${c.keyNote} Beats ${c.beats}.`,
     tag: isCustomCall(call) && !isRun(play) ? "Customize any receiver's route, depth, break side or read order." : tagOf(call).blurb,
   };

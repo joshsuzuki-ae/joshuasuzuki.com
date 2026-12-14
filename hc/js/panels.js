@@ -197,7 +197,7 @@ export function renderSheet(el, m, handlers) {
       ...m.cols.map((col) =>
         h(
           "div",
-          { class: `hc-col${col.focus ? " focus" : ""}`, onpointerdown: () => handlers.focus(col.id) },
+          { class: `hc-col${col.focus ? " focus" : ""}`, "data-col": col.id, onpointerdown: () => handlers.focus(col.id) },
           h("h4", {}, col.title, col.extra ? h("span", {}, col.extra.text, col.extra.key ? kbd(col.extra.key) : null) : null),
           h("div", { class: `hc-opts${col.two ? " two" : ""}` }, ...col.options.map((o, i) => option(col, o, i, handlers)))
         )
@@ -222,7 +222,7 @@ function pill(o, onclick) {
 function buildAlignmentCol(b, handlers) {
   return h(
     "div",
-    { class: `hc-col hc-bcol${b.focusCol === 0 ? " focus" : ""}`, onpointerdown: () => handlers.focusCol(0) },
+    { class: `hc-col hc-bcol${b.focusCol === 0 ? " focus" : ""}`, "data-bcol": "0", onpointerdown: () => handlers.focusCol(0) },
     h("h4", {}, "1 · Alignment", h("span", {}, b.dir > 0 ? "Right" : "Left", kbd("F"))),
     h("div", { class: "hc-bgrp" }, h("span", { class: "hc-blbl", text: "Personnel" }), h("div", { class: "hc-pills five" }, ...b.personnel.map((o) => pill(o, () => handlers.setPersonnel(o.id))))),
     h("div", { class: "hc-bgrp" }, h("span", { class: "hc-blbl", text: "QB depth" }), h("div", { class: "hc-pills three" }, ...b.qb.map((o) => pill(o, () => handlers.setQb(o.id))))),
@@ -339,7 +339,7 @@ function buildDesignCol(b, handlers) {
 
   return h(
     "div",
-    { class: `hc-col hc-bcol${b.focusCol === 1 ? " focus" : ""}`, onpointerdown: () => handlers.focusCol(1) },
+    { class: `hc-col hc-bcol${b.focusCol === 1 ? " focus" : ""}`, "data-bcol": "1", onpointerdown: () => handlers.focusCol(1) },
     h("h4", {}, "2 · Play & Action", b.bootOn ? h("button", { class: "hc-inline-btn", type: "button", onclick: handlers.flipBoot }, `Boot ${b.bootSide > 0 ? "Strong" : "Weak"}`) : null),
     h("div", { class: "hc-pills seven" }, ...b.actions.map((o) => pill(o, () => handlers.setAction(o.id)))),
     b.rpoOn
@@ -360,6 +360,7 @@ function routeSelect(row, handlers) {
   const sel = h("select", {
     class: "hc-rsel",
     disabled: row.locked,
+    title: row.lockWhy || null,
     "aria-label": `${row.label} route`,
     onchange: (ev) => handlers.setRoute(row.role, ev.target.value),
   });
@@ -382,7 +383,7 @@ function routeSelect(row, handlers) {
 function buildRoutesCol(b, handlers) {
   return h(
     "div",
-    { class: `hc-col hc-bcol hc-rcol${b.focusCol === 2 ? " focus" : ""}`, onpointerdown: () => handlers.focusCol(2) },
+    { class: `hc-col hc-bcol hc-rcol${b.focusCol === 2 ? " focus" : ""}`, "data-bcol": "2", onpointerdown: () => handlers.focusCol(2) },
     h("h4", {}, "3 · Routes · Depth · Break · Reads", h("span", { text: b.action === "run" ? "Run blocking" : `${b.routesOut} out` })),
     h(
       "div",
@@ -390,7 +391,7 @@ function buildRoutesCol(b, handlers) {
       ...b.rows.map((row, idx) =>
         h(
           "div",
-          { class: `hc-rrow${b.focusCol === 2 && b.focusRow === idx ? " sel" : ""}`, onpointerdown: () => handlers.focusRow(idx) },
+          { class: `hc-rrow${b.focusCol === 2 && b.focusRow === idx ? " sel" : ""}`, "data-rrow": String(idx), onpointerdown: () => handlers.focusRow(idx) },
           h(
             "div",
             { class: "hc-rord" },
@@ -437,7 +438,7 @@ function buildRoutesCol(b, handlers) {
 function buildMotionProtCol(b, handlers) {
   return h(
     "div",
-    { class: `hc-col hc-bcol${b.focusCol === 3 ? " focus" : ""}`, onpointerdown: () => handlers.focusCol(3) },
+    { class: `hc-col hc-bcol${b.focusCol === 3 ? " focus" : ""}`, "data-bcol": "3", onpointerdown: () => handlers.focusCol(3) },
     h("h4", {}, "4 · Motion & Pro"),
     h(
       "div",
