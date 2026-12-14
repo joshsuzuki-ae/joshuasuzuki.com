@@ -150,14 +150,53 @@ function savedStrip(saved, m, handlers) {
             },
             "Chalkboard",
             kbd("D"),
-            !m.canChalkboard ? h("span", { class: "why", text: "Clock running" }) : null
+            !m.canChalkboard ? h("span", { class: "why", text: m.chalkWhy || "Clock running" }) : null
           )
         : null
     )
   );
 }
 
+function runoffSuffix(r) {
+  if (!r) return "";
+  if (r.hitsTwoMin) return " · 2MW";
+  if (r.hitsQuarter) return " · Qtr";
+  if (r.expires) return " · expires";
+  return ` · -${r.seconds}s`;
+}
+
 function footerBar(m, handlers) {
+  const sa = m.sitActions;
+  const keys = [];
+  if (sa) {
+    if (!m.chalkboard && !sa.twoPt) {
+      if (sa.punt) {
+        keys.push(h("button", { class: "hot", type: "button", onclick: handlers.punt, title: "Send out the punt team (P)" }, `Punt${runoffSuffix(sa.kickRunoff)}`, kbd("P")));
+      }
+      if (sa.fg && sa.fgInfo) {
+        const base = `${sa.fgInfo.dist}-yd FG (${pct(sa.fgInfo.p)})`;
+        keys.push(h("button", { class: "hot", type: "button", onclick: handlers.kick, title: `${sa.fgInfo.dist}-yard field goal (${pct(sa.fgInfo.p)}) (K)` }, `${base}${runoffSuffix(sa.kickRunoff)}`, kbd("K")));
+      }
+      if (sa.spike) {
+        keys.push(h("button", { type: "button", onclick: handlers.spike, title: "Clock the ball to stop the clock (costs a down) (Y)" }, `Spike${runoffSuffix(sa.spikeRunoff)}`, kbd("Y")));
+      }
+      if (sa.kneel) {
+        keys.push(h("button", { class: sa.canKneelOut ? "ices" : "", type: "button", onclick: handlers.kneel, title: sa.canKneelOut ? "Victory formation kneels ice the game (L)" : "Kneel down to burn clock (-1 yd) (L)" }, sa.canKneelOut ? "Kneel · ices it" : "Kneel", kbd("L")));
+      }
+      if (sa.timeout) {
+        keys.push(h("button", { class: sa.timeoutUrgent ? "urgent" : "", type: "button", onclick: handlers.timeout, title: "Call timeout (O)" }, `Timeout (${sa.timeoutsLeft})`, kbd("O")));
+      }
+      keys.push(h("button", { type: "button", onclick: handlers.tempo, title: m.tempo.blurb }, `Tempo: ${m.tempo.name}`, kbd("C")));
+    }
+    keys.push(h("button", { class: m.subs ? "hot" : "", type: "button", disabled: !!m.hurryLock, title: m.hurryLock ? "Hurry-up keeps the same 11 on the field — press C to huddle or O for a timeout." : "Substitute players (S)", onclick: handlers.subs }, "Subs", kbd("S")));
+  } else {
+    if (!m.chalkboard && m.fourth) keys.push(h("button", { class: "hot", type: "button", onclick: handlers.punt }, "Punt", kbd("P")));
+    if (!m.chalkboard && m.fourth && m.fourth.inRange) keys.push(h("button", { class: "hot", type: "button", onclick: handlers.kick, title: `${m.fourth.dist}-yard field goal` }, `Field goal ${m.fourth.dist} yd · ${pct(m.fourth.p)}`, kbd("K")));
+    if (!m.chalkboard && m.canTimeout) keys.push(h("button", { type: "button", onclick: handlers.timeout }, "Timeout", kbd("O")));
+    if (!m.chalkboard) keys.push(h("button", { type: "button", onclick: handlers.tempo, title: m.tempo.blurb }, `Tempo: ${m.tempo.name}`, kbd("C")));
+    keys.push(h("button", { class: m.subs ? "hot" : "", type: "button", disabled: !!m.hurryLock, title: m.hurryLock ? "Hurry-up keeps the same 11 on the field — press C to huddle or O for a timeout." : "Substitute players (S)", onclick: handlers.subs }, "Subs", kbd("S")));
+  }
+
   return h(
     "div",
     { class: "hc-foot" },
@@ -181,15 +220,7 @@ function footerBar(m, handlers) {
       )
     ),
     h("div", { class: `hc-hint${m.invalid ? " err" : ""}`, text: m.invalid || m.hint, title: m.invalid || m.hint }),
-    h(
-      "div",
-      { class: "hc-keys" },
-      !m.chalkboard && m.fourth ? h("button", { class: "hot", type: "button", onclick: handlers.punt }, "Punt", kbd("P")) : null,
-      !m.chalkboard && m.fourth && m.fourth.inRange ? h("button", { class: "hot", type: "button", onclick: handlers.kick, title: `${m.fourth.dist}-yard field goal` }, `Field goal ${m.fourth.dist} yd · ${pct(m.fourth.p)}`, kbd("K")) : null,
-      !m.chalkboard && m.canTimeout ? h("button", { type: "button", onclick: handlers.timeout }, "Timeout", kbd("O")) : null,
-      !m.chalkboard ? h("button", { type: "button", onclick: handlers.tempo, title: m.tempo.blurb }, `Tempo: ${m.tempo.name}`, kbd("C")) : null,
-      h("button", { class: m.subs ? "hot" : "", type: "button", disabled: !!m.hurryLock, title: m.hurryLock ? "Hurry-up keeps the same 11 on the field — press C to huddle or O for a timeout." : "Substitute players (S)", onclick: handlers.subs }, "Subs", kbd("S"))
-    )
+    h("div", { class: "hc-keys" }, ...keys)
   );
 }
 
@@ -218,7 +249,7 @@ export function renderSheet(el, m, handlers) {
         )
       )
     ),
-    savedStrip(m.saved, { canSaveToEmpty: false, manageSaved: false, showSaveBtn: false, chalkboard: false, canChalkboard: m.canChalkboard, invalid: m.invalid, editingSlot: m.editingSlot }, handlers),
+    savedStrip(m.saved, { canSaveToEmpty: false, manageSaved: false, showSaveBtn: false, chalkboard: false, canChalkboard: m.canChalkboard, chalkWhy: m.sitActions && m.sitActions.twoPt ? "2-pt try" : null, invalid: m.invalid, editingSlot: m.editingSlot }, handlers),
     h(
       "div",
       { class: "hc-cols" },
@@ -621,7 +652,7 @@ export function renderBuilder(el, m, handlers) {
     ),
     savedStrip(
       m.saved,
-      { canSaveToEmpty: !m.invalid, manageSaved: true, showSaveBtn: true, chalkboard: m.chalkboard, canChalkboard: m.canChalkboard, invalid: m.invalid, editingSlot: m.editingSlot, pickSaveSlot: !!m.pickSaveSlot, canResumeDraft: !!m.canResumeDraft },
+      { canSaveToEmpty: !m.invalid, manageSaved: true, showSaveBtn: true, chalkboard: m.chalkboard, canChalkboard: m.canChalkboard, chalkWhy: m.sitActions && m.sitActions.twoPt ? "2-pt try" : null, invalid: m.invalid, editingSlot: m.editingSlot, pickSaveSlot: !!m.pickSaveSlot, canResumeDraft: !!m.canResumeDraft },
       handlers
     ),
     h(
@@ -643,6 +674,19 @@ function tendencyRow(r) {
 export function renderScout(el, m) {
   clear(el);
   el.append(
+    m.situation
+      ? h(
+          "section",
+          { class: "hc-sit-scout" },
+          h(
+            "div",
+            { class: "hc-sit-scout-head" },
+            h("strong", { text: m.situation.title }),
+            h("span", { class: `hc-sit-pill cat-${m.situation.category}`, text: m.situation.needLabel })
+          ),
+          h("div", { class: "hc-sit-scout-meta", text: `Possession ${m.situation.possession} · TO ${m.situation.offense} ${m.situation.timeouts} – ${m.situation.oppTimeouts} ${m.situation.defense}` })
+        )
+      : "",
     h(
       "section",
       {},
@@ -691,7 +735,7 @@ export function renderResult(el, fb, info, onNext) {
 
 // ---------------------------------------------------------------- overlays
 
-export function pickCard(current, onPick, onCancel = null) {
+export function pickCard(current, onPick, onCancel = null, onSituations = null) {
   const bar = (label, v) => h("div", { class: "pb-bar" }, h("span", { text: label }), h("i", {}, h("b", { style: { width: pct(v) } })), h("em", { text: pct(v) }));
   return h(
     "div",
@@ -716,7 +760,14 @@ export function pickCard(current, onPick, onCancel = null) {
         );
       })
     ),
-    onCancel ? h("div", { class: "cta" }, h("button", { class: "btn", type: "button", onclick: onCancel }, "Cancel", kbd("Esc"))) : null
+    onCancel || onSituations
+      ? h(
+          "div",
+          { class: "cta" },
+          onSituations ? h("button", { class: "btn", type: "button", onclick: onSituations }, "Situations · 30 NFL games") : null,
+          onCancel ? h("button", { class: "btn", type: "button", onclick: onCancel }, "Cancel", kbd("Esc")) : null
+        )
+      : null
   );
 }
 
@@ -731,8 +782,9 @@ const KEY_ROWS = [
   [["F"], "Flip the formation's strength"],
   [["C"], "Clock tempo: huddle, hurry-up, or milk it"],
   [["S"], "Substitutions: arrows pick the slot and the man"],
-  [["O"], "Timeout (stops the clock, unlocks hurry-up substitutions, and unlocks the Chalkboard — press D)"],
-  [["P", "K"], "Punt or kick a field goal on fourth down"],
+  [["O"], "Timeout (stops the clock, unlocks hurry-up substitutions, and unlocks the Chalkboard — press D); Onside kick after a score in Situations"],
+  [["P", "K"], "Punt (4th down) or kick a field goal (4th down in Daily; any down inside 68 yd in Situations)"],
+  [["Y", "L"], "Situations: Spike to stop a running clock (Y), or Kneel down when tied/ahead (L); 1 PAT / 2 Go for 2 after a TD"],
   [["Enter"], "Send the call in; skip ahead once the play starts (or click Skip ahead)"],
   [["V"], "Broadcast or all-22 camera"],
 ];
@@ -819,6 +871,15 @@ export function menuCard(bookName, handlers, lookEl = null) {
     h("p", { class: "hc-kicker", text: bookName }),
     h("h1", { text: "Menu" }),
     lookEl ? h("div", { class: "hc-look-row" }, lookEl) : null,
-    h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: handlers.resume }, "Back to the game", kbd("Esc")), h("button", { class: "btn", type: "button", onclick: handlers.restart }, "Start the game over"), h("button", { class: "btn", type: "button", onclick: handlers.book }, "Change playbook"), h("button", { class: "btn", type: "button", onclick: handlers.help }, "How it works"))
+    h(
+      "div",
+      { class: "cta" },
+      h("button", { class: "btn primary", type: "button", onclick: handlers.resume }, "Back to the game", kbd("Esc")),
+      handlers.situations ? h("button", { class: "btn", type: "button", onclick: handlers.situations }, "Situations · 30 NFL games") : null,
+      handlers.daily ? h("button", { class: "btn", type: "button", onclick: handlers.daily }, "Today's 4-drive game") : null,
+      h("button", { class: "btn", type: "button", onclick: handlers.restart }, handlers.restartLabel || "Start the game over"),
+      h("button", { class: "btn", type: "button", onclick: handlers.book }, "Change playbook"),
+      h("button", { class: "btn", type: "button", onclick: handlers.help }, "How it works")
+    )
   );
 }
