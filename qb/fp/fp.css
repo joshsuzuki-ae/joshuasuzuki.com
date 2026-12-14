@@ -120,6 +120,10 @@ body.fp {
   right: calc(min(360px, 34vw) + var(--s4));
 }
 
+.fp .banner.below-board {
+  padding-top: 32vh;
+}
+
 .fp .toast {
   top: 104px;
 }

@@ -118,6 +118,19 @@ else if (!PLAYBOOKS[prefs.playbook] && PLAYBOOKS[shared.playbook]) prefs.playboo
 if (!prefs.terminology && shared.terminology) prefs.terminology = shared.terminology;
 
 const audio = createAudio();
+// One whistle gate for every path (sound-wiring EV.WHISTLE + Situations clock
+// events) so a live play ending in a defensive timeout never fires two whistles.
+let lastWhistleAt = -1000;
+const rawSfx = audio.sfx.bind(audio);
+audio.sfx = (name, opts) => {
+  if (name === "whistle" || name === "whistleShort") {
+    const t = clock.now() + ((opts && opts.delay) || 0) * 1000;
+    if (Math.abs(t - lastWhistleAt) < 120) return;
+    lastWhistleAt = t;
+  }
+  return rawSfx(name, opts);
+};
+audio.whistle = () => audio.sfx("whistle");
 const events = createGameEvents();
 wireSound(events, audio);
 const dateKey = params.get("date") || todayKey();
@@ -357,16 +370,12 @@ const flow = createSnapFlow({
   },
 });
 
-let lastWhistleAt = -1000;
 let suppressSitBarkAudio = false;
 let suppressSitBannerAudio = false;
 let deadPhaseAt = -1000;
 
 function sitWhistle(kind = "whistle") {
   if (!audio.enabled) return;
-  const t = clock.now();
-  if (t - lastWhistleAt < 50) return;
-  lastWhistleAt = t;
   audio.sfx(kind);
 }
 
@@ -454,7 +463,7 @@ const sitCtrl = createSituationsController({
     },
     banner: (text, tone) => {
       if (suppressSitBannerAudio) return;
-      showBanner(text, tone);
+      showBanner(text, tone, { belowBoard: text === "Delay of game" });
       if (text === "Delay of game") radio.hidden = true;
       if (!audio.enabled) return;
       if (/Warning/i.test(text)) sitWhistle("whistle");
@@ -1745,8 +1754,9 @@ function showBark(text) {
   barkTimer = later(() => (bark.hidden = true), 1500);
 }
 
-function showBanner(text, tone, { persist = false } = {}) {
+function showBanner(text, tone, { persist = false, belowBoard = false } = {}) {
   clear(hudCenter).append(h("div", { class: `big ${tone || ""}`, text }));
+  hudCenter.classList.toggle("below-board", !!belowBoard);
   hudCenter.hidden = false;
   cancel(app.bannerTimer);
   if (!persist) app.bannerTimer = later(() => (hudCenter.hidden = true), 1400);
@@ -2482,7 +2492,8 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       now: now / 1000,
       lead: 0,
       huddle: false,
-      replay: false,
+      replay: true,
+      coach: true,
       tape: null,
       cut: ss.firstFrame,
       eyes: ss.state.qb.id,
