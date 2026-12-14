@@ -840,6 +840,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         // gets up.)
         if (captured.down(it.p.id) || it.pose.kind === "down") lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
       }
+    if (captured) captured.placeHands(list, ctx, now);
     // Where each man is drawn while the play is dead, for the next snap to
     // bring him in from.
     if (ctx.carry || (play.phase !== "dead" && !ctx.replay)) spots.clear();

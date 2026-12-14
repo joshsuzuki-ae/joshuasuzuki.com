@@ -1650,6 +1650,305 @@ export function createCaptured(lib) {
     return J;
   }
 
+  const handState = new Map();
+  const isDown = (id) => !!(recs.has(id) && recs.get(id).down);
+
+  function placeHands(list, ctx, now) {
+    if (!list || !list.length) return;
+    if (ctx.snap) handState.clear();
+    const live = !ctx.huddle && ctx.state.phase !== "presnap" && ctx.state.phase !== "dead";
+    const byId = new Map();
+    for (const it of list) if (it.J) byId.set(it.p.id, it);
+    const capsCache = new Map();
+    const capsOf = (it) => {
+      let c = capsCache.get(it.p.id);
+      if (!c) {
+        c = bodyCaps(it);
+        capsCache.set(it.p.id, c);
+      }
+      return c;
+    };
+    const stateOf = (id) => {
+      let st = handState.get(id);
+      if (!st) {
+        st = {
+          t: now,
+          arms: [
+            { active: false, wasEng: false, rel: null, vel: [0, 0, 0], gPrev: null, elN: null, uPrev: null, angV: 0 },
+            { active: false, wasEng: false, rel: null, vel: [0, 0, 0], gPrev: null, elN: null, uPrev: null, angV: 0 },
+          ],
+        };
+        handState.set(id, st);
+      }
+      return st;
+    };
+
+    const gatherNeighbors = (it, htId, locked) => {
+      const caps = [];
+      let sumX = 0;
+      let sumY = 0;
+      let sumN = 0;
+      for (const other of list) {
+        if (other === it || !other.J || isDown(other.p.id) || other.pose.kind === "down") continue;
+        if (other.p.id === htId) continue;
+        const d2d = Math.hypot(other.x - it.x, other.y - it.y);
+        const sameBlock = it.pose.kind === "block" && other.pose.kind === "block";
+        if (d2d > (sameBlock ? 1.25 : 1.6)) continue;
+        const cO = capsOf(other);
+        for (const cap of cO.caps) caps.push(cap);
+        if (!locked && sameBlock && d2d < 1.2) {
+          caps.push(
+            [other.J.arms[0].sh, other.J.arms[0].elbow, HAND_THICK.upperArm * cO.b.d * cO.k],
+            [other.J.arms[0].elbow, other.J.arms[0].hand, HAND_THICK.foreArm * cO.b.d * cO.k],
+            [other.J.arms[1].sh, other.J.arms[1].elbow, HAND_THICK.upperArm * cO.b.d * cO.k],
+            [other.J.arms[1].elbow, other.J.arms[1].hand, HAND_THICK.foreArm * cO.b.d * cO.k],
+          );
+        }
+        sumX += other.J.chest[0];
+        sumY += other.J.chest[1];
+        sumN++;
+      }
+      return { caps, sumX, sumY, sumN };
+    };
+
+    const processOne = (it, withTargetArms) => {
+      const id = it.p.id;
+      const J = it.J;
+      const pose = it.pose;
+      const st = stateOf(id);
+      const jump = now < st.t || now - st.t > 0.25;
+      const dt = jump ? 0 : Math.min(now - st.t, 0.05);
+      st.t = now;
+      if (jump || ctx.state.phase === "presnap" || ctx.huddle) {
+        for (const a of st.arms) {
+          a.active = false;
+          a.wasEng = false;
+          a.rel = null;
+          a.vel = [0, 0, 0];
+          a.gPrev = null;
+          a.elN = null;
+          a.uPrev = null;
+          a.angV = 0;
+        }
+        return;
+      }
+      const upright = live && !isDown(id) && pose.kind !== "down" && (pose.rise === undefined || pose.rise >= 0.7);
+      const isLine = upright && (pose.kind === "block" || pose.kind === "rush");
+      const ht = upright && pose.handTarget ? pose.handTarget : null;
+      const B = ht ? byId.get(ht.id) : null;
+      const cB = B && !isDown(B.p.id) && B.pose.kind !== "down" ? capsOf(B) : null;
+      const kA = J.k;
+      const bA = it.build || buildOf(it.p, it.uni);
+      const l1 = DIM.upperArm * kA;
+      const l2 = DIM.foreArm * kA;
+      const rUp = HAND_THICK.upperArm * bA.d * kA;
+      const rFore = HAND_THICK.foreArm * bA.d * kA;
+      const rHand = HAND_THICK.hand * kA;
+      const rSurf = rHand + 0.012 * kA;
+      const rShClear = rFore + 0.022 * kA;
+      const rClear = Math.max(rHand, rFore) + 0.015 * kA;
+      const spineA = unit(J.spine);
+      const rightA = unit(J.right);
+      const fwdA = unit(cross(spineA, rightA));
+      const fwdFlatA = Math.hypot(fwdA[0], fwdA[1]) > 1e-4 ? unit([fwdA[0], fwdA[1], 0]) : fwdA;
+      const nbr = isLine ? gatherNeighbors(it, cB ? B.p.id : null, !!(cB && ht)) : { caps: [], sumX: 0, sumY: 0, sumN: 0 };
+      const targetArmCaps = [];
+      const avoidCaps = [];
+      if (cB) {
+        for (const cap of cB.caps) avoidCaps.push(cap);
+        if (withTargetArms && ht && (ht.role === "rush" || ht.role === "fight")) {
+          const bB = cB.b;
+          const kB = cB.k;
+          targetArmCaps.push(
+            [B.J.arms[0].sh, B.J.arms[0].elbow, HAND_THICK.upperArm * bB.d * kB],
+            [B.J.arms[0].elbow, B.J.arms[0].hand, HAND_THICK.foreArm * bB.d * kB],
+            [B.J.arms[1].sh, B.J.arms[1].elbow, HAND_THICK.upperArm * bB.d * kB],
+            [B.J.arms[1].elbow, B.J.arms[1].hand, HAND_THICK.foreArm * bB.d * kB],
+          );
+          for (const cap of targetArmCaps) avoidCaps.push(cap);
+        }
+      }
+      for (const cap of nbr.caps) avoidCaps.push(cap);
+      const awayNbr = nbr.sumN ? unit([J.chest[0] - nbr.sumX / nbr.sumN, J.chest[1] - nbr.sumY / nbr.sumN, 0]) : fwdFlatA;
+
+      for (let h = 0; h < 2; h++) {
+        const as = st.arms[h];
+        const arm = J.arms[h];
+        const sideA = h ? 1 : -1;
+        const rawHand = arm.hand;
+        const rawRel = sub(rawHand, arm.sh);
+        const rawU = unit(rawRel);
+        const rawPole = unit(sub(arm.elbow, arm.sh));
+        const rawN = orthoDir(rawPole, rawU, null);
+        const minD = Math.max(0.28 * (l1 + l2), Math.abs(l1 - l2) + 0.03);
+        const maxD = HAND_REACH * (l1 + l2);
+
+        let wantHand = rawHand;
+        let wantPole = rawPole;
+        let engage = false;
+
+        if (cB && ht) {
+          const tgt = handTargetOnMan(it, B, h, ht.role, cB.caps, targetArmCaps, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2);
+          wantHand = tgt.pt;
+          wantPole = tgt.pole;
+          engage = true;
+        }
+        if (nbr.caps.length) {
+          if (cB && ht) {
+            const hPen = pointCapPen(wantHand, rSurf, nbr.caps);
+            if (hPen > 0) wantHand = pushOutCaps(wantHand, rSurf, nbr.caps, awayNbr);
+          } else {
+            const pen = armPen(arm.sh, arm.elbow, wantHand, nbr.caps, rUp, rFore, rClear);
+            if (pen > -0.025) {
+              const blend = smooth(-0.025, 0.03, pen);
+              const compact = [
+                J.chest[0] + (fwdFlatA[0] * 0.24 + rightA[0] * sideA * 0.16 - spineA[0] * 0.14) * kA,
+                J.chest[1] + (fwdFlatA[1] * 0.24 + rightA[1] * sideA * 0.16 - spineA[1] * 0.14) * kA,
+                J.chest[2] + (fwdFlatA[2] * 0.24 + rightA[2] * sideA * 0.16 - spineA[2] * 0.14) * kA,
+              ];
+              const tucked = pushOutCaps(compact, rClear, nbr.caps, awayNbr);
+              wantHand = [
+                wantHand[0] + (tucked[0] - wantHand[0]) * blend,
+                wantHand[1] + (tucked[1] - wantHand[1]) * blend,
+                wantHand[2] + (tucked[2] - wantHand[2]) * blend,
+              ];
+              const tuckPole = unit([
+                rightA[0] * sideA * 0.32 - spineA[0] * 0.88 - fwdFlatA[0] * 0.42,
+                rightA[1] * sideA * 0.32 - spineA[1] * 0.88 - fwdFlatA[1] * 0.42,
+                rightA[2] * sideA * 0.32 - spineA[2] * 0.88 - fwdFlatA[2] * 0.42,
+              ]);
+              wantPole = unit([
+                wantPole[0] + (tuckPole[0] - wantPole[0]) * blend,
+                wantPole[1] + (tuckPole[1] - wantPole[1]) * blend,
+                wantPole[2] + (tuckPole[2] - wantPole[2]) * blend,
+              ]);
+              engage = true;
+            }
+          }
+        }
+
+        const wantRel = engage ? clampRelLen(sub(wantHand, arm.sh), minD, maxD, wantPole) : rawRel;
+        if (!engage && !as.active) {
+          if (as.rel && dt > 0) {
+            as.vel = capVec3([(rawRel[0] - as.rel[0]) / dt, (rawRel[1] - as.rel[1]) / dt, (rawRel[2] - as.rel[2]) / dt], 4.5 * kA);
+            const pn = transportN(as.elN, as.uPrev, rawU);
+            if (pn) {
+              const pp = cross(rawU, pn);
+              as.angV = clamp(
+                Math.atan2(
+                  rawN[0] * pp[0] + rawN[1] * pp[1] + rawN[2] * pp[2],
+                  rawN[0] * pn[0] + rawN[1] * pn[1] + rawN[2] * pn[2]
+                ) / dt,
+                -9,
+                9
+              );
+            } else {
+              as.angV = 0;
+            }
+          } else {
+            as.vel = [0, 0, 0];
+            as.angV = 0;
+          }
+          as.rel = [...rawRel];
+          as.gPrev = [...rawRel];
+          as.elN = rawN;
+          as.uPrev = rawU;
+          as.wasEng = false;
+          continue;
+        }
+        const flipped = engage !== !!as.wasEng;
+        as.wasEng = engage;
+        if (engage) as.active = true;
+
+        if (!as.rel || dt === 0) {
+          as.rel = [...wantRel];
+          as.vel = [0, 0, 0];
+          as.gPrev = [...wantRel];
+          as.elN = null;
+          as.uPrev = null;
+          as.angV = 0;
+        } else {
+          const vg = as.gPrev && !flipped
+            ? capVec3([(wantRel[0] - as.gPrev[0]) / dt, (wantRel[1] - as.gPrev[1]) / dt, (wantRel[2] - as.gPrev[2]) / dt], 4.2 * kA)
+            : [0, 0, 0];
+          as.gPrev = [...wantRel];
+          const [nRel, nVel] = stepTrack3(as.rel, as.vel, wantRel, vg, 18, 55 * kA, dt);
+          const rawD = Math.hypot(rawRel[0], rawRel[1], rawRel[2]);
+          const dMin = engage ? minD : Math.abs(l1 - l2) * 1.01 + 0.005;
+          const dMax = engage ? maxD : Math.min((l1 + l2) * 0.985, Math.max(maxD, rawD + 0.01 * kA));
+          const nl = Math.hypot(nRel[0], nRel[1], nRel[2]);
+          if (nl < dMin) {
+            const dir = nl > 1e-4 ? [nRel[0] / nl, nRel[1] / nl, nRel[2] / nl] : as.uPrev || rawU;
+            as.rel = [dir[0] * dMin, dir[1] * dMin, dir[2] * dMin];
+            const vr = nVel[0] * dir[0] + nVel[1] * dir[1] + nVel[2] * dir[2];
+            as.vel = vr < 0 ? [nVel[0] - dir[0] * vr, nVel[1] - dir[1] * vr, nVel[2] - dir[2] * vr] : nVel;
+          } else if (nl > dMax) {
+            const dir = [nRel[0] / nl, nRel[1] / nl, nRel[2] / nl];
+            as.rel = [dir[0] * dMax, dir[1] * dMax, dir[2] * dMax];
+            const vr = nVel[0] * dir[0] + nVel[1] * dir[1] + nVel[2] * dir[2];
+            as.vel = vr > 0 ? [nVel[0] - dir[0] * vr, nVel[1] - dir[1] * vr, nVel[2] - dir[2] * vr] : nVel;
+          } else {
+            as.rel = nRel;
+            as.vel = nVel;
+          }
+          as.vel = capVec3(as.vel, 4.5 * kA);
+        }
+
+        const clampedH = [arm.sh[0] + as.rel[0], arm.sh[1] + as.rel[1], arm.sh[2] + as.rel[2]];
+        const u = unit(as.rel);
+        const repelledPole = engage && avoidCaps.length ? clearPole(arm.sh, clampedH, l1, l2, wantPole, avoidCaps, rUp, rFore) : wantPole;
+        const prevN = transportN(as.elN, as.uPrev, u);
+        const wantN = orthoDir(repelledPole, u, prevN);
+        let useN = wantN;
+        if (prevN && dt > 0) {
+          const perp = cross(u, prevN);
+          const err = Math.atan2(
+            wantN[0] * perp[0] + wantN[1] * perp[1] + wantN[2] * perp[2],
+            wantN[0] * prevN[0] + wantN[1] * prevN[1] + wantN[2] * prevN[2]
+          );
+          const acc = clamp(15 * 15 * err - 2 * 15 * as.angV, -55, 55);
+          const nv = clamp(as.angV + acc * dt, -9, 9);
+          const dAng = (as.angV + nv) * 0.5 * dt;
+          as.angV = nv;
+          const c = Math.cos(dAng);
+          const s = Math.sin(dAng);
+          useN = unit([prevN[0] * c + perp[0] * s, prevN[1] * c + perp[1] * s, prevN[2] * c + perp[2] * s]);
+        } else {
+          as.angV = 0;
+        }
+        as.elN = useN;
+        as.uPrev = u;
+        if (
+          !engage &&
+          Math.hypot(as.rel[0] - rawRel[0], as.rel[1] - rawRel[1], as.rel[2] - rawRel[2]) < 0.008 * kA &&
+          Math.hypot(as.vel[0], as.vel[1], as.vel[2]) < 0.25 * kA &&
+          useN[0] * rawN[0] + useN[1] * rawN[1] + useN[2] * rawN[2] > 0.992 &&
+          Math.abs(as.angV) < 1.2
+        ) {
+          as.active = false;
+          continue;
+        }
+        const solved = solveArmWithN(arm.sh, clampedH, l1, l2, useN);
+        arm.elbow = solved.elbow;
+        arm.hand = solved.hand;
+      }
+    };
+
+    const blockers = [];
+    const rushers = [];
+    const rest = [];
+    for (const it of list) {
+      if (!it.J) continue;
+      const role = it.pose && it.pose.handTarget ? it.pose.handTarget.role : "";
+      if (role === "block" || role === "runBlock") blockers.push(it);
+      else if (role === "rush" || role === "fight" || role === "sackReach") rushers.push(it);
+      else if ((live && (it.pose.kind === "block" || it.pose.kind === "rush")) || handState.has(it.p.id)) rest.push(it);
+    }
+    for (const it of blockers) processOne(it, false);
+    for (const it of rushers) processOne(it, true);
+    for (const it of rest) processOne(it, false);
+  }
+
   // made(id): what the man was made of on his last frame (for tests and
   // tools): "pose", "throw", "fall", "ready", or whose arms and which stride
   // ("held:backLow", "free:fwd:catch").
@@ -1657,7 +1956,348 @@ export function createCaptured(lib) {
   // slid(id): how far a slide has carried him over the turf from where he
   // went down, [dx, dy] in yards (nothing, for anyone else): ground he
   // covers, as his stride's is.
-  return { joints, made: (id) => (recs.has(id) ? recs.get(id).key : ""), down: (id) => !!(recs.has(id) && recs.get(id).down), slid: (id) => (recs.has(id) && recs.get(id).slid) || NOWHERE };
+  return { joints, placeHands, made: (id) => (recs.has(id) ? recs.get(id).key : ""), down: isDown, slid: (id) => (recs.has(id) && recs.get(id).slid) || NOWHERE };
+}
+
+const HAND_THICK = { upperArm: 0.065, foreArm: 0.055, hand: 0.045 };
+const HAND_REACH = 0.91;
+
+function capVec3(v, maxL) {
+  const l = Math.hypot(v[0], v[1], v[2]);
+  if (l <= maxL || l < 1e-9) return v;
+  const s = maxL / l;
+  return [v[0] * s, v[1] * s, v[2] * s];
+}
+
+function stepTrack3(x, v, g, vg, w, aMax, dt) {
+  const steps = dt > 0.025 ? 2 : 1;
+  const h = dt / steps;
+  let px = x[0], py = x[1], pz = x[2];
+  let vx = v[0], vy = v[1], vz = v[2];
+  for (let s = 0; s < steps; s++) {
+    const ax = w * w * (g[0] - px) + 2 * w * (vg[0] - vx);
+    const ay = w * w * (g[1] - py) + 2 * w * (vg[1] - vy);
+    const az = w * w * (g[2] - pz) + 2 * w * (vg[2] - vz);
+    const al = Math.hypot(ax, ay, az);
+    const sc = al > aMax ? aMax / al : 1;
+    const nvx = vx + ax * sc * h;
+    const nvy = vy + ay * sc * h;
+    const nvz = vz + az * sc * h;
+    px += (vx + nvx) * 0.5 * h;
+    py += (vy + nvy) * 0.5 * h;
+    pz += (vz + nvz) * 0.5 * h;
+    vx = nvx;
+    vy = nvy;
+    vz = nvz;
+  }
+  return [[px, py, pz], [vx, vy, vz]];
+}
+
+function bodyCaps(it) {
+  const J = it.J;
+  const k = J.k;
+  const b = it.build || buildOf(it.p, it.uni);
+  const hFwd = J.headFwd;
+  const hUp = J.headUp;
+  const hMid = [
+    J.head[0] + (hFwd[0] * HELMET_AT[0] + hUp[0] * HELMET_AT[1]) * k,
+    J.head[1] + (hFwd[1] * HELMET_AT[0] + hUp[1] * HELMET_AT[1]) * k,
+    J.head[2] + (hFwd[2] * HELMET_AT[0] + hUp[2] * HELMET_AT[1]) * k,
+  ];
+  return {
+    k,
+    b,
+    caps: [
+      [J.pelvis, J.chest, THICK.trunk * b.d * k],
+      [J.arms[0].sh, J.arms[1].sh, THICK.shoulders * b.d * k],
+      [J.legs[0].hip, J.legs[1].hip, THICK.hips * b.d * k],
+      [hMid, hMid, HELMET_R * k],
+      [J.head, J.head, HELMET_R * k],
+    ],
+  };
+}
+
+function closestOnSeg(p, a, b) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const dz = b[2] - a[2];
+  const len = dx * dx + dy * dy + dz * dz;
+  const t = len > 1e-9 ? clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / len, 0, 1) : 0;
+  const q = [a[0] + dx * t, a[1] + dy * t, a[2] + dz * t];
+  return [q, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])];
+}
+
+function pushOutCaps(pt, rPt, caps, prefDir, rByIdx) {
+  let p = [pt[0], pt[1], pt[2]];
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < caps.length; i++) {
+      const [a, b, rCap] = caps[i];
+      const [q, d] = closestOnSeg(p, a, b);
+      const need = rCap + (rByIdx ? rByIdx(i, rPt) : rPt);
+      if (d < need) {
+        const dv = sub(p, q);
+        const aligned = d > 1e-4 && dv[0] * prefDir[0] + dv[1] * prefDir[1] + dv[2] * prefDir[2] >= -0.1 * d;
+        const dir = aligned ? [dv[0] / d, dv[1] / d, dv[2] / d] : prefDir;
+        p = along(q, dir, need);
+      }
+    }
+  }
+  return p;
+}
+
+function armPen(sh, el, hand, caps, rUp, rFore, rHand) {
+  let worst = -9;
+  for (let i = 0; i < caps.length; i++) {
+    const [a, b, rCap] = caps[i];
+    const pF = rCap + rFore - nearSegs(el, hand, a, b, 0, 0);
+    const pU = rCap + rUp - nearSegs(sh, el, a, b, 0, 0);
+    const pH = rHand ? rCap + rHand - nearSeg(hand, a, b, 0, 0) : -9;
+    if (pF > worst) worst = pF;
+    if (pU > worst) worst = pU;
+    if (pH > worst) worst = pH;
+  }
+  return worst;
+}
+
+function pointCapPen(pt, rPt, caps) {
+  let worst = -9;
+  for (let i = 0; i < caps.length; i++) {
+    const [a, b, rCap] = caps[i];
+    const p = rCap + rPt - nearSeg(pt, a, b, 0, 0);
+    if (p > worst) worst = p;
+  }
+  return worst;
+}
+
+function clampRelLen(dv, minD, maxD, fallback) {
+  const d = Math.hypot(dv[0], dv[1], dv[2]);
+  if (d > maxD) return [(dv[0] / d) * maxD, (dv[1] / d) * maxD, (dv[2] / d) * maxD];
+  if (d < minD) {
+    const dir = d > 1e-4 ? [dv[0] / d, dv[1] / d, dv[2] / d] : fallback;
+    return [dir[0] * minD, dir[1] * minD, dir[2] * minD];
+  }
+  return dv;
+}
+
+function orthoDir(v, u, fallback) {
+  const pd = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
+  const nx = v[0] - u[0] * pd;
+  const ny = v[1] - u[1] * pd;
+  const nz = v[2] - u[2] * pd;
+  const nl = Math.hypot(nx, ny, nz);
+  if (nl >= 0.06) return [nx / nl, ny / nl, nz / nl];
+  if (fallback) return fallback;
+  const ref = Math.abs(u[2]) < 0.8 ? [0, 0, -1] : [1, 0, 0];
+  const rd = ref[0] * u[0] + ref[1] * u[1] + ref[2] * u[2];
+  return unit([ref[0] - u[0] * rd, ref[1] - u[1] * rd, ref[2] - u[2] * rd]);
+}
+
+// Parallel-transport a bend normal from previous arm axis u0 to current u1
+// so sweeping hand-sh never flips or teleports the elbow reference plane.
+function transportN(n, u0, u1) {
+  if (!n) return null;
+  if (!u0) return orthoDir(n, u1, null);
+  const c = u0[0] * u1[0] + u0[1] * u1[1] + u0[2] * u1[2];
+  if (c > 0.9999) return orthoDir(n, u1, n);
+  if (c < -0.999) return orthoDir(n, u1, null);
+  const vx = u0[1] * u1[2] - u0[2] * u1[1];
+  const vy = u0[2] * u1[0] - u0[0] * u1[2];
+  const vz = u0[0] * u1[1] - u0[1] * u1[0];
+  const k = 1 / (1 + c);
+  const tx = vy * n[2] - vz * n[1];
+  const ty = vz * n[0] - vx * n[2];
+  const tz = vx * n[1] - vy * n[0];
+  return orthoDir([n[0] + tx + (vy * tz - vz * ty) * k, n[1] + ty + (vz * tx - vx * tz) * k, n[2] + tz + (vx * ty - vy * tx) * k], u1, null);
+}
+
+function solveArmWithN(sh, hand, l1, l2, n0) {
+  const ab = sub(hand, sh);
+  const dl = Math.hypot(ab[0], ab[1], ab[2]) || 1e-6;
+  const u = [ab[0] / dl, ab[1] / dl, ab[2] / dl];
+  const on = (l1 * l1 - l2 * l2 + dl * dl) / (2 * dl);
+  const out = Math.sqrt(Math.max(0, l1 * l1 - on * on));
+  const elbow = [sh[0] + u[0] * on + n0[0] * out, sh[1] + u[1] * on + n0[1] * out, sh[2] + u[2] * on + n0[2] * out];
+  return { elbow, hand };
+}
+
+const POLE_SCAN = [0, 0.43, -0.43, 0.86, -0.86, 1.29, -1.29, 1.72, -1.72].map((ang) => [ang, Math.cos(ang), Math.sin(ang), 0.04 * ang * ang]);
+
+function clearPole(sh, hand, l1, l2, basePole, caps, rUp, rFore, extraCaps) {
+  const ab = sub(hand, sh);
+  const dl = Math.hypot(ab[0], ab[1], ab[2]) || 1e-6;
+  const u = [ab[0] / dl, ab[1] / dl, ab[2] / dl];
+  const n0 = orthoDir(basePole, u, null);
+  const n1 = cross(u, n0);
+  const on = (l1 * l1 - l2 * l2 + dl * dl) / (2 * dl);
+  const out = Math.sqrt(Math.max(0, l1 * l1 - on * on));
+  const midX = sh[0] + u[0] * on;
+  const midY = sh[1] + u[1] * on;
+  const midZ = sh[2] + u[2] * on;
+  let bestCa = 1;
+  let bestSa = 0;
+  let bestCost = Infinity;
+  const el = [0, 0, 0];
+  // Evaluate 9 candidate bend angles outward from basePole (-100..+100 deg);
+  // stop as soon as the angle penalty alone exceeds bestCost (exact).
+  for (let s = 0; s < POLE_SCAN.length; s++) {
+    const [, ca, sa, angCost] = POLE_SCAN[s];
+    if (angCost >= bestCost) break;
+    const nx = n0[0] * ca + n1[0] * sa;
+    const ny = n0[1] * ca + n1[1] * sa;
+    const nz = n0[2] * ca + n1[2] * sa;
+    el[0] = midX + nx * out;
+    el[1] = midY + ny * out;
+    el[2] = midZ + nz * out;
+    let cost = angCost;
+    for (let i = 0; i < caps.length; i++) {
+      const [a, b, rCap] = caps[i];
+      const pF = rCap + rFore + 0.015 - nearSegs(el, hand, a, b, 0, 0);
+      if (pF > 0) cost += pF * pF * 90 + pF * 6;
+      const pU = rCap + rUp + 0.01 - nearSegs(sh, el, a, b, 0, 0);
+      if (pU > 0) cost += pU * pU * 45 + pU * 3;
+      if (cost >= bestCost) break;
+    }
+    if (extraCaps && cost < bestCost) {
+      for (let i = 0; i < extraCaps.length; i++) {
+        const [a, b, rCap] = extraCaps[i];
+        const pF = rCap + rFore + 0.015 - nearSegs(el, hand, a, b, 0, 0);
+        if (pF > 0) cost += pF * pF * 90 + pF * 6;
+        const pU = rCap + rUp + 0.01 - nearSegs(sh, el, a, b, 0, 0);
+        if (pU > 0) cost += pU * pU * 45 + pU * 3;
+        if (cost >= bestCost) break;
+      }
+    }
+    if (cost < bestCost) {
+      bestCost = cost;
+      bestCa = ca;
+      bestSa = sa;
+    }
+  }
+  return unit([n0[0] * bestCa + n1[0] * bestSa, n0[1] * bestCa + n1[1] * bestSa, n0[2] * bestCa + n1[2] * bestSa]);
+}
+
+function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2) {
+  const kA = A.J.k;
+  const kB = B.J.k;
+  const bB = B.build || buildOf(B.p, B.uni);
+  const spineB = unit(B.J.spine);
+  const rightB = unit(B.J.right);
+  const fwdB = unit(cross(spineB, rightB));
+  const toA = sub(A.J.chest, B.J.chest);
+  const dSp = toA[0] * spineB[0] + toA[1] * spineB[1] + toA[2] * spineB[2];
+  const nFlat = [toA[0] - spineB[0] * dSp, toA[1] - spineB[1] * dSp, toA[2] - spineB[2] * dSp];
+  const nB = Math.hypot(nFlat[0], nFlat[1], nFlat[2]) > 1e-4 ? unit(nFlat) : fwdB;
+  const tB = unit(cross(spineB, nB));
+  const sideA = h ? 1 : -1;
+  const shHalfB = DIM.shHalf * bB.w * kB;
+  const isInside = role === "block" || role === "runBlock";
+  const isSack = role === "sackReach";
+  const capPad = (idx, r) => (idx >= 3 || idx === 1 ? (isInside ? rShClear : rFore + 0.014 * kA) : r);
+  // Disjoint trench lanes: blockers shoot low and inside on the rusher's chest
+  // plate; rushers fight high and outside on the blocker's shoulder pads. When
+  // an edge rusher turns the corner sideways to his blocker (`headOn -> 0`),
+  // shift the target forward along his facing direction onto the blocker's near
+  // shoulder instead of aiming behind his own back.
+  const headOn = clamp(-(fwdFlatA[0] * nB[0] + fwdFlatA[1] * nB[1]), 0, 1);
+  const fwdAlongT = fwdFlatA[0] * tB[0] + fwdFlatA[1] * tB[1];
+  const baseLat = isInside ? 0.35 : isSack ? 0.65 : 0.92;
+  const lat = (sideA * baseLat * headOn + (1 - headOn) * fwdAlongT * (isInside ? 0.3 : 0.7)) * shHalfB;
+  const dz = (isInside ? (role === "runBlock" ? -0.19 : -0.17) : isSack ? -0.12 : 0.02) * kB;
+  const base = along(B.J.chest, spineB, dz);
+  let pt = along(along(base, tB, lat), nB, THICK.trunk * bB.d * kB + rSurf);
+  const maxZ = Math.min(B.J.chest[2] + (isInside ? 0.02 : 0.08) * kB, B.J.head[2] - (HELMET_R - 0.01) * kB);
+  const minZ = B.J.pelvis[2] + 0.12 * kB;
+  pt[2] = clamp(pt[2], minZ, maxZ);
+  pt = pushOutCaps(pt, rSurf, capsB, nB, capPad);
+  const outSign = headOn > 0.25 ? sideA : fwdAlongT >= 0 ? 1 : -1;
+  if (targetArmCaps.length) {
+    // Slide a rusher's hand smoothly up/outward along B's shoulder pad when
+    // B's arm occupies the spot, rather than floating off into air.
+    const armPenNow = pointCapPen(pt, rSurf, targetArmCaps);
+    const slide = Math.min(0.16 * kB, Math.max(0, armPenNow + 0.025 * kB) * 1.1);
+    if (slide > 0) {
+      pt = along(along(pt, tB, outSign * slide * 0.85), spineB, slide * 0.55);
+      pt[2] = clamp(pt[2], minZ, maxZ);
+      pt = pushOutCaps(pt, rSurf, capsB, nB, capPad);
+    }
+  }
+  const poleOut = isInside ? 0.24 : isSack ? 0.65 : 0.96 * headOn;
+  const poleDown = isInside ? 0.95 : isSack ? 0.6 : 0.18 + 0.72 * (1 - headOn);
+  const poleBack = isInside ? 0.35 : isSack ? 0.34 : 0.24 + 0.35 * (1 - headOn);
+  const poleAway = isInside || isSack ? 0 : 0.55 * (1 - headOn);
+  const pole = unit([
+    rightA[0] * sideA * poleOut - spineA[0] * poleDown - fwdFlatA[0] * poleBack + nB[0] * poleAway,
+    rightA[1] * sideA * poleOut - spineA[1] * poleDown - fwdFlatA[1] * poleBack + nB[1] * poleAway,
+    rightA[2] * sideA * poleOut - spineA[2] * poleDown - fwdFlatA[2] * poleBack + nB[2] * poleAway,
+  ]);
+  const shA = A.J.arms[h].sh;
+  const armLen = l1 + l2;
+  const minD = Math.max(0.28 * armLen, Math.abs(l1 - l2) + 0.03);
+  const maxD = HAND_REACH * armLen;
+  // Preview the arm against B's trunk and shoulders (plus B's arms for
+  // rushers): ramp any clearance nudge smoothly from zero so steady-drive
+  // contact never jolts when a forearm grazes a shoulder pad.
+  if (!isSack) {
+    const rel0 = clampRelLen(sub(pt, shA), minD, maxD, pole);
+    const h0 = [shA[0] + rel0[0], shA[1] + rel0[1], shA[2] + rel0[2]];
+    const p0 = clearPole(shA, h0, l1, l2, pole, capsB, rUp, rFore, targetArmCaps.length ? targetArmCaps : null);
+    const { elbow } = solveArmWithN(shA, h0, l1, l2, orthoDir(p0, unit(rel0), null));
+    const [ta, tb, tr] = capsB[0];
+    const [sa, sb, sr] = capsB[1];
+    const trPen = tr + rFore - nearSegs(elbow, h0, ta, tb, 0, 0);
+    const shPen = sr + rFore - nearSegs(elbow, h0, sa, sb, 0, 0);
+    const bodyPen = Math.max(trPen, shPen);
+    const nudge = Math.min(0.12 * kA, Math.max(0, bodyPen + 0.02 * kA) * 1.15);
+    if (nudge > 0) {
+      if (isInside) {
+        pt = along(along(pt, nB, nudge * 0.85), spineB, -nudge * 0.55);
+      } else {
+        pt = along(along(pt, nB, nudge * 0.58), tB, outSign * nudge * 0.82);
+      }
+      pt[2] = clamp(pt[2], minZ, maxZ);
+      pt = pushOutCaps(pt, rSurf, capsB, nB, capPad);
+    }
+    if (targetArmCaps.length) {
+      let foreArmPen = -9;
+      for (let i = 0; i < targetArmCaps.length; i++) {
+        const [a, b, rCap] = targetArmCaps[i];
+        const pF = rCap + rFore - nearSegs(elbow, h0, a, b, 0, 0);
+        if (pF > foreArmPen) foreArmPen = pF;
+      }
+      const slide = Math.min(0.14 * kB, Math.max(0, foreArmPen + 0.022 * kB) * 1.1);
+      if (slide > 0) {
+        pt = along(along(pt, tB, outSign * slide * 0.82), spineB, slide * 0.58);
+        pt[2] = clamp(pt[2], minZ, maxZ);
+        pt = pushOutCaps(pt, rSurf, capsB, nB, capPad);
+      }
+    }
+  }
+  const dv = sub(pt, shA);
+  const dGoal = Math.hypot(dv[0], dv[1], dv[2]);
+  const fwdDot = dGoal > 1e-4 ? (dv[0] * fwdFlatA[0] + dv[1] * fwdFlatA[1]) / Math.max(1e-4, Math.hypot(dv[0], dv[1])) : 1;
+  const sideOff = (dv[0] * rightA[0] + dv[1] * rightA[1] + dv[2] * rightA[2]) * sideA;
+  // Keep a near arm fighting on the opponent even when turning the corner;
+  // only ease a far arm back to a compact guard when it would have to cross
+  // behind the torso or stretch far beyond arm length.
+  const wReach = 1 - smooth(armLen * 1.25, armLen * 1.65, dGoal);
+  const wBack = sideOff >= -0.15 * kA ? smooth(-0.65, -0.25, fwdDot) : smooth(-0.15, 0.2, fwdDot);
+  const wCross = smooth(-0.42 * kA, -0.18 * kA, sideOff);
+  const wOn = wReach * wBack * wCross;
+  if (wOn < 0.999) {
+    const guard = pushOutCaps(
+      [
+        A.J.chest[0] + (fwdFlatA[0] * 0.34 + rightA[0] * sideA * 0.24 - spineA[0] * 0.1) * kA,
+        A.J.chest[1] + (fwdFlatA[1] * 0.34 + rightA[1] * sideA * 0.24 - spineA[1] * 0.1) * kA,
+        A.J.chest[2] + (fwdFlatA[2] * 0.34 + rightA[2] * sideA * 0.24 - spineA[2] * 0.1) * kA,
+      ],
+      rSurf,
+      capsB,
+      nB,
+      capPad
+    );
+    pt = [guard[0] + (pt[0] - guard[0]) * wOn, guard[1] + (pt[1] - guard[1]) * wOn, guard[2] + (pt[2] - guard[2]) * wOn];
+  }
+  return { pt, pole };
 }
 
 // A camera in a player's eyes. Bodies are drawn where the simulation's
