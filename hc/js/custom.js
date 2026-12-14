@@ -1045,7 +1045,17 @@ export function autoCallName(call) {
   }
   const eff = effectiveCustomPlan(call);
   const top = eff.reads.slice(0, 2).map((r) => ROUTES[eff.routes[r]]?.name).filter(Boolean);
-  const prefix = c.action === "pa" ? "PA " : c.action === "boot" ? `Boot ${(c.bootSide || 1) > 0 ? "Strong" : "Weak"} ` : c.action === "rpo" ? "RPO " : c.action === "screen" ? "Screen " : "";
+  const screenNamed = c.action === "screen" && top.length > 0 && /screen|bubble|shovel/i.test(top[0]);
+  const prefix =
+    c.action === "pa"
+      ? "PA "
+      : c.action === "boot"
+        ? `Boot ${(c.bootSide || 1) > 0 ? "Strong" : "Weak"} `
+        : c.action === "rpo"
+          ? "RPO "
+          : c.action === "screen" && !screenNamed
+            ? "Screen "
+            : "";
   return `${prefix}${top.length ? top.join("-") : "Custom Pass"}`;
 }
 

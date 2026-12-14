@@ -711,20 +711,22 @@ export function renderScout(el, m) {
 
 function supportingNotes(fb) {
   const dec = fb.decider ? `${fb.decider.headline} ${fb.decider.detail}`.toLowerCase() : "";
+  const alertText = (fb.alerts || []).map((a) => a.text.toLowerCase()).join(" ");
   const isDuplicate = (text) => {
     const t = text.toLowerCase();
-    // Skip bullets that restate the Built-for pill or replay percentage already on the grade line.
-    if (/drawn up for|is a look .* beats|takes .* away: it won|close to a coin flip: it won|^over \d+ replays:/i.test(t)) return true;
-    if (/outnumbered up front/.test(t) && /outnumbered|8 in the box|in the box/.test(dec)) return true;
+    // Skip bullets that restate the Built-for pill, replay percentage, Decider, or visible alerts.
+    if (/drawn up for|is a look .* beats|it won \d+% of the replays|^over \d+ (replays|tries):/i.test(t)) return true;
+    if (/outnumbered up front/.test(t) && /outnumbered|in the box/.test(dec)) return true;
     if (/you had the numbers/.test(t) && /won the box/.test(dec)) return true;
-    if (/nobody bit on the fake/.test(t) && /nobody bit/.test(dec)) return true;
+    if (/nobody bit on the fake/.test(t) && (/nobody bit/.test(dec) || /nobody bought the fake/.test(alertText))) return true;
     if (/one came free/.test(t) && /rusher free|no back against/.test(dec)) return true;
     if (/max protect/.test(t) && /max protect/.test(dec)) return true;
-    if (/is gassed/.test(t) && /gassed/.test(dec)) return true;
-    if (/seen .* already/.test(t) && /seen .* already/.test(dec)) return true;
+    if (/is gassed/.test(t) && (/gassed/.test(dec) || /gassed/.test(alertText))) return true;
+    if (/seen .* already/.test(t) && (/seen .* already|repeated/.test(dec) || /has seen/.test(alertText))) return true;
     if (/fake pulled the linebackers/.test(t) && /linebackers bit/.test(dec)) return true;
     if (/blockers picked it up/.test(t) && /picked up the .*-man blitz|absorbed/.test(dec)) return true;
     if (/forced it to .* into coverage/.test(t) && /into traffic|into coverage/.test(dec)) return true;
+    if (/lost a one-on-one/.test(t) && /lost a 1-on-1/.test(dec)) return true;
     return false;
   };
   return fb.reasons.filter((r) => !isDuplicate(r.text)).slice(0, 3);
@@ -735,8 +737,18 @@ export function renderResult(el, fb, info, onNext) {
   const g = fb.grade;
   const defLine = `${fb.defense.personnel} · ${fb.defense.coverage}${fb.defense.rushers ? ` · ${fb.defense.rushers} rushed` : ""}`;
   const notes = supportingNotes(fb);
-  const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const alerts = fb.alerts || [];
+  const alertTxt = alerts.map((a) => a.text.toLowerCase()).join(" ");
+  const defWhy = fb.defense.why
+    .filter((w) => !(/backed his safeties off/i.test(w) && /safeties backed off/.test(alertTxt)) && !(/nobody bought the fake/i.test(w) && /nobody bought the fake/.test(alertTxt)))
+    .slice(0, 2);
+  const norm = (s) => String(s || "").toLowerCase().replace(/2-?point/g, "2pt").replace(/[^a-z0-9]+/g, "");
   const showNext = info.next && norm(info.next) !== norm(fb.headline.text);
+  const oddsLine = fb.pending
+    ? `Grading ${g.n} ${fb.twoPt ? "tries" : "replays"}…`
+    : fb.twoPt
+      ? `${pct(g.success)} converted (${g.n}×)`
+      : `${pct(g.success)} success · ${g.yards >= 0 ? "+" : ""}${g.yards.toFixed(1)} yd/play (${g.n}×)`;
   el.append(
     fb.call
       ? h(
@@ -769,13 +781,7 @@ export function renderResult(el, fb, info, onNext) {
         { class: "hc-verdict" },
         h("span", { class: `hc-grade${fb.pending ? "" : ` g-${fb.letter}`}`, title: "The call's grade against this defense", text: fb.letter }),
         h("span", { class: "hc-verdict-text", text: fb.verdict }),
-        h(
-          "span",
-          {
-            class: "hc-odds",
-            text: fb.pending ? `Grading ${g.n} replays…` : `${pct(g.success)} success · ${g.yards >= 0 ? "+" : ""}${g.yards.toFixed(1)} yd/play (${g.n}×)`,
-          }
-        )
+        h("span", { class: "hc-odds", text: oddsLine })
       ),
       fb.built
         ? h(
@@ -798,11 +804,18 @@ export function renderResult(el, fb, info, onNext) {
             h("p", { class: "hc-dec-detail", text: fb.decider.detail })
           )
         : null,
+      alerts.length
+        ? h(
+            "div",
+            { class: "hc-alerts" },
+            ...alerts.map((a) => h("div", { class: `hc-alert t-${a.tone}` }, h("span", { class: "hc-alert-tag", text: a.tag }), h("span", { text: a.text })))
+          )
+        : null,
       notes.length
         ? h(
             "details",
             { class: "hc-more" },
-            h("summary", { text: notes.length === 1 ? "Snap note (1)" : `Snap notes (${notes.length})` }),
+            h("summary", {}, notes.length === 1 ? "Snap note (1)" : `Snap notes (${notes.length})`, kbd("N")),
             h("ul", { class: "hc-why" }, ...notes.map((r) => h("li", { class: r.tone, text: r.text })))
           )
         : null
@@ -811,8 +824,8 @@ export function renderResult(el, fb, info, onNext) {
       "div",
       { class: "hc-res-side" },
       h("h3", { text: "What they were in" }),
-      h("div", { class: "hc-def" }, defLine, h("small", { text: fb.defense.blurb })),
-      ...fb.defense.why.slice(0, 1).map((w) => h("p", { class: "hc-note", text: w })),
+      h("p", { class: "hc-def-blurb", text: fb.defense.blurb }),
+      ...defWhy.map((w) => h("p", { class: "hc-note", text: w })),
       fb.counter && fb.counter.show
         ? h(
             "div",
