@@ -8,7 +8,7 @@ import { createBodies } from "./bodies.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
-import { createBall } from "./ball.js";
+import { createBall, centerSpot } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
 import { atmosphereFor } from "./atmosphere.js";
@@ -311,6 +311,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   let drawnAt = null;
   let wasDead = false;
   let wasLoose = false;
+  let snapFrom = null;
 
   // The modeled character and the recorded motion, each used once its file
   // has arrived.
@@ -684,9 +685,14 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // While he is still easing onto it, the ball stays where it was caught
     // and his hands come to it.
     const held = hi && eased && holder.id === eased.id ? [hi.ball[0] - eased.dx, hi.ball[1] - eased.dy, hi.ball[2]] : hi ? hi.ball : null;
+    // Before the snap the ball sits at the line under the center's hands;
+    // remember where he had it so the snap flies from that spot even as he
+    // comes out of his stance on the first live frame.
+    if (play.phase === "presnap") snapFrom = centerSpot(play, info.get("o_C"), !!view.huddle);
+    else if (frame.cut || ctx.replay || !snapFrom || Math.hypot(snapFrom.x - play.ballX, snapFrom.y - play.los) > 1) snapFrom = { x: play.ballX, y: play.los - 0.055, z: 0.15, spotted: false };
     // Thrown, it leaves his hand a moment after the simulation lets it go.
     const passer = play.ball.state === "air" && play.throwInfo ? info.get(play.qb.id) : null;
-    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null);
+    const ballAt = ball.update(play, held, frame.ballScale || 1, camera, holder ? holder.facing : undefined, lead, ctx.replay ? 0 : ctx.deadFor, passer ? passer.ball : null, { from: snapFrom, huddle: !!view.huddle, qbHeld: holder === play.qb, inEyes: frame.eyes !== undefined && !!holder && frame.eyes === holder.id });
 
     // Art on the turf.
     art.begin();
