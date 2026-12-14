@@ -1027,8 +1027,13 @@ function refreshSheet() {
 
   if (app.mode === "build") {
     renderBuilder(els.sheet, { ...baseModel, builder: builderModel(), hint: currentHint() }, buildHandlers);
-    els.sheet.querySelectorAll(".hc-bscroll .on").forEach((el) => {
-      if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
+    els.sheet.querySelectorAll(".hc-bscroll").forEach((box) => {
+      const on = box.querySelector(".on");
+      if (!on) return;
+      const top = on.offsetTop - box.offsetTop;
+      const bot = top + on.offsetHeight;
+      if (top < box.scrollTop) box.scrollTop = top;
+      else if (bot > box.scrollTop + box.clientHeight) box.scrollTop = bot - box.clientHeight;
     });
     if (app.editingSlot >= 0) {
       const inp = els.sheet.querySelector(".hc-sv-input");
