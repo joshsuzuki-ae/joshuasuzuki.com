@@ -26,7 +26,7 @@ export function sectionFor(drive, playsCalled) {
   const margin = drive.us - drive.them;
   if (down === 4) return "fourth";
   if (quarter === 4 && margin > 0 && clock <= 300) return "fourMinute";
-  if ((quarter === 2 || quarter === 4) && clock <= 125 && margin <= 0) return "twoMinute";
+  if ((quarter === 2 && clock <= 125) || (quarter === 4 && clock <= 125 && margin <= 0)) return "twoMinute";
   if (los >= GOAL_OPP - 5) return "goalLine";
   if (down === 3) return togo <= 2 ? "thirdShort" : togo <= 6 ? "thirdMedium" : "thirdLong";
   if (los >= 80) return "redZone";
