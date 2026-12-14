@@ -1,5 +1,6 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { GRAVITY } from "../sim/field.js";
+import { FORMATIONS } from "../sim/offense.js";
 import { ballHeightAt } from "../sim/ball.js";
 import { isFlip, deadBall, releaseLag, drawnFlight } from "./motion.js";
 
@@ -13,6 +14,62 @@ const LENGTH = 0.31;
 const LEAVES = 0.05;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (t) => t * t * (3 - 2 * t);
+
+// The snap from the center's hands to the quarterback's: a shotgun snap flies
+// back over a short third of a second, pistol a beat quicker, under center a
+// brief upward exchange into the hands right behind him.
+export const SNAP_TIME = { gun: 0.3, pistol: 0.25, center: 0.14 };
+const BALL_GROUND_Z = 0.11;
+const BALL_SET_Z = 0.15;
+
+export function snapDuration(state) {
+  const qb = state && state.formation && FORMATIONS[state.formation] ? FORMATIONS[state.formation].qb : null;
+  if (qb && SNAP_TIME[qb]) return SNAP_TIME[qb];
+  const under = state && state.qb && Number.isFinite(state.los) && state.qb.y > state.los - 2.2;
+  return under ? SNAP_TIME.center : SNAP_TIME.gun;
+}
+
+// Where the ball rests on the turf before the snap: spotted at the line while
+// the team huddles or walks up, then under the center's hands once he is set.
+export function centerSpot(state, center, huddle = false) {
+  if (!huddle && center && center.hands && center.hands[0] && center.hands[1]) {
+    const x = (center.hands[0][0] + center.hands[1][0]) * 0.5;
+    const y = (center.hands[0][1] + center.hands[1][1]) * 0.5;
+    if (Math.hypot(x - state.ballX, y - state.los) < 0.7) return { x, y, z: BALL_SET_Z, spotted: false };
+  }
+  return { x: state.ballX, y: state.los, z: BALL_GROUND_Z, spotted: true };
+}
+
+// Pure geometry of the ball before the snap and during the snap flight.
+// Returns null once the snap has reached the quarterback's hands (or when the
+// ball is already thrown, handed off, carried by someone else, or dead).
+export function snapBall(state, from, to, lead = 0, { huddle = false, qbHeld = true } = {}) {
+  if (!state || !state.ball) return null;
+  const T = snapDuration(state);
+  const under = T <= SNAP_TIME.center;
+  if (state.phase === "presnap") {
+    const p = from || { x: state.ballX, y: state.los, z: huddle ? BALL_GROUND_Z : BALL_SET_Z, spotted: huddle };
+    return { kind: p.spotted || huddle ? "spot" : "set", x: p.x, y: p.y, z: p.z, k: 0, el: 0, T, under };
+  }
+  if (state.phase === "live" && state.ball.state === "held" && !state.carrier && qbHeld && to) {
+    const el = Math.max(0, (state.t || 0) + lead);
+    if (el < T) {
+      const sx = from ? from.x : state.ballX;
+      const sy = from ? from.y : state.los - 0.055;
+      const sz = from ? from.z : BALL_SET_Z;
+      const k = el / T;
+      const arc = under ? 0.08 : 0.24;
+      const x = sx + (to[0] - sx) * k;
+      const y = sy + (to[1] - sy) * k;
+      const z = sz + (to[2] - sz) * k + arc * 4 * k * (1 - k);
+      const vx = (to[0] - sx) / T;
+      const vy = (to[1] - sy) / T;
+      const vz = (to[2] - sz + arc * 4 * (1 - 2 * k)) / T;
+      return { kind: "snap", x, y, z, vx, vy, vz, k, el, T, under };
+    }
+  }
+  return null;
+}
 
 // How each kind of throw reads in the air, as in the 2D look: a bullet is a
 // tight, fast spiral with a long white streak; a touch throw turns slower;
@@ -106,8 +163,10 @@ export function createBall(material) {
     // past the simulation's last tick to draw it at; deadFor: seconds since
     // the whistle, for a ball that fell incomplete; hand: [x, y, z] of the
     // hand that threw it, while it is in the air (it leaves that hand a
-    // moment after the simulation releases it: see releaseLag).
-    update(state, held, scale, camera, facing, lead = 0, deadFor = 0, hand = null) {
+    // moment after the simulation releases it: see releaseLag); snap: optional
+    // { from, huddle, qbHeld, inEyes } so the ball sits at the line under the
+    // center's hands before the snap and flies back to the quarterback on it.
+    update(state, held, scale, camera, facing, lead = 0, deadFor = 0, hand = null, snap = null) {
       const b = state.ball;
       streak.visible = false;
       let x;
@@ -115,6 +174,8 @@ export function createBall(material) {
       let z;
       let flying = false;
       let down = null;
+      const inEyes = !!(snap && snap.inEyes);
+      const sn = snap ? snapBall(state, snap.from, held, lead, { huddle: !!snap.huddle, qbHeld: snap.qbHeld !== false }) : null;
       // How far along its flight it is drawn, and how much of the way from
       // his hand to there it has come.
       let el = 0;
@@ -122,7 +183,11 @@ export function createBall(material) {
       // A flip (the shovel) is pushed from the hip, not thrown: no spiral
       // and no streak behind it.
       const flip = b.state === "air" && isFlip(state);
-      if (b.state === "dead") {
+      if (sn) {
+        x = sn.x;
+        y = sn.y;
+        z = sn.z;
+      } else if (b.state === "dead") {
         down = deadBall(state, deadFor);
         x = down.x;
         y = down.y;
@@ -150,16 +215,44 @@ export function createBall(material) {
             z = hand[2] + (z - hand[2]) * out;
           }
         }
-      } else if (held) [x, y, z] = held;
+      } else if (held) {
+        [x, y, z] = held;
+        if (inEyes) z -= 0.025;
+      }
       const hide = x === undefined || (b.state === "dead" && state.result && state.result.kind !== "incomplete");
       group.visible = !hide;
       if (hide) return null;
       // (In a hand it is drawn smaller than in the air, and grows as it
-      // leaves.)
-      const s = LENGTH * scale * (down ? 1 : flying ? 0.72 + 0.28 * out : 0.72);
+      // leaves; a snap enters the hands smoothly from full size.)
+      const heldK = inEyes ? 0.6 : 0.72;
+      const snapK = sn ? (sn.kind === "snap" ? 1 - (1 - heldK) * smooth(clamp((sn.k - 0.75) / 0.25, 0, 1)) : 1) : 1;
+      const s = LENGTH * scale * (sn ? snapK : down ? 1 : flying ? 0.72 + 0.28 * out : heldK);
       mesh.scale.setScalar(s);
       mesh.position.set(x, y, z);
-      if (down && down.loose) {
+      if (sn && sn.kind === "spot") {
+        v.set(0, 1, 0);
+        q.setFromUnitVectors(up, v);
+        mesh.quaternion.copy(q);
+        mesh.rotateY(Math.PI);
+      } else if (sn && sn.kind === "set") {
+        v.set(0, 0.94, -0.34).normalize();
+        q.setFromUnitVectors(up, v);
+        mesh.quaternion.copy(q);
+        mesh.rotateY(Math.PI);
+      } else if (sn && sn.kind === "snap") {
+        v.set(sn.vx, sn.vy, sn.vz);
+        if (v.lengthSq() < 1e-6) v.set(0, -1, 0);
+        else v.normalize();
+        q.setFromUnitVectors(up, v);
+        mesh.quaternion.copy(q);
+        if (!sn.under) {
+          mesh.rotateX(0.07 * Math.sin(sn.el * Math.PI * 2 * 3.75));
+          mesh.rotateZ(0.07 * Math.cos(sn.el * Math.PI * 2 * 3.75));
+          mesh.rotateY(sn.el * Math.PI * 2 * 7.5);
+        } else {
+          mesh.rotateY(Math.PI);
+        }
+      } else if (down && down.loose) {
         // Loose: lying along the way it went, turning end over end until it
         // settles.
         v.set(Math.cos(down.dir), Math.sin(down.dir), 0);
@@ -206,11 +299,18 @@ export function createBall(material) {
         streak.visible = out > 0.05;
       } else {
         const f = Number.isFinite(facing) ? facing : Math.PI / 2;
-        v.set(Math.cos(f) * 0.5, Math.sin(f) * 0.5, 0.8).normalize();
-        q.setFromUnitVectors(up, v);
-        mesh.quaternion.copy(q);
+        if (inEyes) {
+          v.set(Math.cos(f) * 0.68 - Math.sin(f) * 0.56, Math.sin(f) * 0.68 + Math.cos(f) * 0.56, 0.42).normalize();
+          q.setFromUnitVectors(up, v);
+          mesh.quaternion.copy(q);
+          mesh.rotateY(Math.PI);
+        } else {
+          v.set(Math.cos(f) * 0.5, Math.sin(f) * 0.5, 0.8).normalize();
+          q.setFromUnitVectors(up, v);
+          mesh.quaternion.copy(q);
+        }
       }
-      return { x, y, z, flying };
+      return { x, y, z, flying, snapping: !!(sn && sn.kind === "snap") };
     },
   };
 }
