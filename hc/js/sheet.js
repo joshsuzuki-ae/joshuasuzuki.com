@@ -60,9 +60,9 @@ const SHOT = new Set(["verts", "allGoSpecial", "yankee", "burnerPost", "leakShot
 //   13 Leak Shot: max protect. The third tight end stays in and the flat and the deep cross have time.
 //   Yankee, Flea Flicker: the play's own protection, which already keeps men in for the fake.
 const SHOT_PROTECTION = { verts: "strong", allGoSpecial: "strong", leakShot: "max" };
-// Deep-cross play-action shots (13 Leak Shot, Yankee) need the crosser wide to start
+// Deep-cross play-action concepts (13 Leak Shot, Yankee, PA Crossers) need the crosser wide to start
 // his stem; zipping him across condenses the Cover 3 corners right onto his lane.
-const NO_ACROSS = new Set(["leakShot", "yankee"]);
+const NO_ACROSS = new Set(["leakShot", "yankee", "paCrossers"]);
 const isShort = (p) => p.type === "quick" || p.type === "screen" || p.type === "rpo" || p.concept === "drift";
 
 // What each line of a section asks for, most wanted first.
