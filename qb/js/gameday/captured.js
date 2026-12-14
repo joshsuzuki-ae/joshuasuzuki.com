@@ -975,7 +975,7 @@ export function createCaptured(lib) {
   function joints(it, ctx, now, scale) {
     const { p, pose } = it;
     const state = ctx.state;
-    const build = it.build || (it.build = buildOf(p));
+    const build = it.build || (it.build = buildOf(p, it.uni));
     let r = recs.get(p.id);
     if (!r) {
       r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, steps: 0, key: "", off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
@@ -1528,7 +1528,7 @@ export function createEyeGuard() {
   function partsOf(it) {
     const J = it.J;
     const k = J.k;
-    const b = buildOf(it.p);
+    const b = it.build || buildOf(it.p, it.uni);
     const mid = [0, 1, 2].map((i) => J.head[i] + (J.headFwd[i] * HELMET_AT[0] + J.headUp[i] * HELMET_AT[1]) * k);
     parts.length = 0;
     parts.push([mid, mid, HELMET_R * k], [J.pelvis, J.chest, THICK.trunk * b.d * k], [J.arms[0].sh, J.arms[1].sh, THICK.shoulders * b.d * k], [J.legs[0].hip, J.legs[1].hip, THICK.hips * b.d * k], [J.chest, J.head, THICK.neck * k]);

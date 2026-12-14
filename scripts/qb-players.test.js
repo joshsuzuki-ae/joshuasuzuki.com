@@ -5407,3 +5407,77 @@ test("before the snap each position takes its own stance from tape, with seeded 
   }
   assert.ok(hipMax - hipMin > 0.2 && handDrift < 0.04, `4-pt nose hips sway ${(hipMax - hipMin).toFixed(2)} yd while both hands stay planted within ${handDrift.toFixed(3)} yd`);
 });
+
+test("team-seeded builds: pre-snap steps/sway and the eye guard use each player's team build rather than the slot alone", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { buildOf } = await js("gameday/looks.js");
+
+  // MIN and PHI give d_RE contrasting team-seeded builds (MIN heavy/compact vs PHI tall/lean).
+  const sample = { id: "d_RE", pos: "DL", label: "DE" };
+  const bMin = buildOf(sample, "MIN");
+  const bPhi = buildOf(sample, "PHI");
+  assert.ok(bPhi.h - bMin.h > 0.08 && bMin.d - bPhi.d > 0.12, `expected contrasting d_RE builds (MIN h=${bMin.h.toFixed(3)} d=${bMin.d.toFixed(3)}, PHI h=${bPhi.h.toFixed(3)} d=${bPhi.d.toFixed(3)})`);
+
+  // Pre-snap sway and step feet stay pinned to the turf under the team-seeded drawn body.
+  for (const team of ["MIN", "PHI"]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 7, los: 35, formation: "gunTrips", concept: "stick", coverage: "cover3", playClock: 16, shownShell: 2, auto: true });
+    m.engine.command(state, { type: "set" });
+    const motion = m.motion.createMotion();
+    const captured = m.captured.createCaptured(lib);
+    const before = m.motion.createBefore();
+    const uni = { team };
+    const scale = 1.6;
+    const b = buildOf(state.byId.d_RE, uni);
+    before.update(state, { now: 0, cut: true, scale, defense: uni });
+    const d = state.byId.d_RE;
+    const x0 = d.x;
+    const y0 = d.y;
+    const stepX = 0.28;
+    d.x += stepX;
+    // Single-foot step begins at t = 0.05; mid-step at t = 0.22 the planted foot (z === 0) stays at x0.
+    before.update(state, { now: 0.05, cut: false, scale, defense: uni });
+    const led = before.get(d.id);
+    const it = { p: d, uni, build: b, pose: motion.pose(d, { state, snap: false }, 0.05, null, led), x: d.x + led.dx, y: d.y + led.dy, v: null };
+    const J = captured.joints(it, { state, snap: false }, 0.05, scale);
+    before.update(state, { now: 0.22, cut: false, scale, defense: uni });
+    const mid = before.get(d.id);
+    assert.ok(mid.feet[0][2] === 0 || mid.feet[1][2] === 0, `${team} d_RE has one planted foot mid-step`);
+    const planted = mid.feet[0][2] === 0 ? 0 : 1;
+    const worldDelta = mid.dx + mid.feet[planted][0] * J.k;
+    assert.ok(Math.abs(worldDelta - -stepX) < 1e-6, `${team} d_RE planted foot landed at ${worldDelta.toFixed(4)} yd instead of ${(-stepX).toFixed(4)} yd`);
+    // Also verify captured.joints falls back to buildOf(p, it.uni) when it.build is omitted.
+    const itNoBuild = { p: d, uni, pose: motion.pose(d, { state, snap: false }, 0.05, null, led), x: x0, y: y0, v: null };
+    const J2 = captured.joints(itNoBuild, { state, snap: true }, 0.05, scale);
+    assert.ok(Math.abs(J2.k - scale * b.h) < 1e-9, `${team} d_RE captured fallback scale ${J2.k} !== ${scale * b.h}`);
+  }
+
+  // Eye guard reads each player's team-seeded thickness instead of slot-only buildOf(it.p),
+  // even when it.build has not been cached on the item yet.
+  const state = m.engine.createSnap({ ...snapSetup(m), seed: 7, los: 35, formation: "gunTrips", concept: "stick", coverage: "cover3", auto: true });
+  const qb = state.qb;
+  const re = state.byId.d_RE;
+  const motion = m.motion.createMotion();
+  const clearDist = (team, explicitBuild) => {
+    const captured = m.captured.createCaptured(lib);
+    const guard = m.captured.createEyeGuard();
+    const uni = { team };
+    const qIt = { p: qb, uni: { team: "PIT" }, build: buildOf(qb, "PIT"), pose: motion.pose(qb, { state, snap: true }, 0), x: qb.x, y: qb.y, v: null };
+    const dIt = { p: re, uni, pose: motion.pose(re, { state, snap: true }, 0), x: qb.x, y: qb.y + 0.28, v: null };
+    qIt.J = captured.joints(qIt, { state, snap: true }, 0, 1);
+    dIt.J = captured.joints(dIt, { state, snap: true }, 0, 1);
+    if (explicitBuild) dIt.build = explicitBuild;
+    else delete dIt.build;
+    dIt.J = { ...dIt.J, k: 1, hips: [dIt.x, dIt.y, 0.9], chest: [dIt.x, dIt.y, 1.35], head: [dIt.x, dIt.y, 1.7] };
+    const eye = [qIt.J.head[0], qIt.J.head[1], 1.15];
+    guard.clear([qIt, dIt], qb.id, 0, eye);
+    return dIt.y - (qb.y + 0.28);
+  };
+  const pushMin = clearDist("MIN");
+  const pushPhi = clearDist("PHI");
+  const pushMinExact = clearDist("MIN", buildOf(re, "MIN"));
+  const pushSlotOnly = clearDist("MIN", buildOf(re));
+  assert.ok(pushMin > pushPhi + 0.015, `expected heavier MIN d_RE (${pushMin.toFixed(4)} yd) to clear further than leaner PHI d_RE (${pushPhi.toFixed(4)} yd)`);
+  assert.ok(Math.abs(pushMin - pushMinExact) < 1e-9, `partsOf team build (${pushMin.toFixed(6)}) must match explicit buildOf(p, uni) (${pushMinExact.toFixed(6)})`);
+  assert.ok(Math.abs(pushMin - pushSlotOnly) > 0.005, `partsOf team build (${pushMin.toFixed(4)}) should differ from slot-only (${pushSlotOnly.toFixed(4)})`);
+});

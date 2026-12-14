@@ -2267,6 +2267,7 @@ const SWAY = { far: 0.12, pace: 1.7, comes: 0.5, goes: 0.3, still: [0.5, 1.5] };
 export function createBefore() {
   const recs = new Map();
   let play = null;
+  let team = null;
   // When the offense set at the line (the picture's clock).
   let set = null;
   // A step begun: his body and his feet from where they are drawn (`back`:
@@ -2292,12 +2293,14 @@ export function createBefore() {
   };
   return {
     // opts: { now: the picture's clock (seconds), cut: a cut to a new shot,
-    // scale: the players' size }.
+    // scale: the players' size, defense: the defending team's uniform or code }.
     update(state, opts) {
       const { now } = opts;
+      const def = (opts.defense && typeof opts.defense === "object" ? opts.defense.team : opts.defense) || null;
       const presnap = state.phase === "presnap";
-      if (state !== play || opts.cut) {
+      if (state !== play || opts.cut || def !== team) {
         play = state;
+        team = def;
         recs.clear();
         set = presnap && state.atLine ? -Infinity : null;
       }
@@ -2314,7 +2317,7 @@ export function createBefore() {
         // (x, y: where the simulation had him; bx, by: how far from there
         // his body is, for his step; at: the same for each foot, against
         // where his stance has it.)
-        if (!r) recs.set(d.id, (r = { x: d.x, y: d.y, bx: 0, by: 0, bx0: 0, by0: 0, at: [{ x: 0, y: 0, x0: 0, y0: 0, up: 0, was: 0 }, { x: 0, y: 0, x0: 0, y0: 0, up: 0, was: 0 }], t: now, begun: now, takes: 0, strides: 1, swings: [false, false], foot: 1, dx: 0, dy: 0, feet: [[0, 0, 0], [0, 0, 0]], swayed: [0, 0], sways: 0, lift: 0, stepping: false, tall: buildOf(d).h, late: ((hashId(d.id) % 8) / 7) * STEP.late }));
+        if (!r) recs.set(d.id, (r = { x: d.x, y: d.y, bx: 0, by: 0, bx0: 0, by0: 0, at: [{ x: 0, y: 0, x0: 0, y0: 0, up: 0, was: 0 }, { x: 0, y: 0, x0: 0, y0: 0, up: 0, was: 0 }], t: now, begun: now, takes: 0, strides: 1, swings: [false, false], foot: 1, dx: 0, dy: 0, feet: [[0, 0, 0], [0, 0, 0]], swayed: [0, 0], sways: 0, lift: 0, stepping: false, tall: buildOf(d, def).h, late: ((hashId(d.id) % 8) / 7) * STEP.late }));
         // (A pose's yards are of his size.)
         const size = (opts.scale || 1) * r.tall;
         const far = Math.hypot(d.x - r.x, d.y - r.y);

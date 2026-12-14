@@ -605,7 +605,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     after.update(play, { deadFor: ctx.deadFor, dt, replay: ctx.replay, fallers: ctx.fallers, down: captured ? captured.down : null, bodies: lying, apart, scale: figScale, shoved: out, huddle: ctx.huddle, eyes: frame.eyes, home: theme && theme.road ? "D" : "O" });
     // Before the snap a defender walks the steps the simulation gives him,
     // and the defense at the line sways (motion.js, createBefore).
-    before.update(play, { now, cut: ctx.snap, scale: figScale });
+    before.update(play, { now, cut: ctx.snap, scale: figScale, defense: theme && theme.defense });
     // (After the whistle the men keep off each other themselves.)
     const loose = play.phase === "dead" && !ctx.replay;
     const moved = [eased, meshed, lunged, ...out];
