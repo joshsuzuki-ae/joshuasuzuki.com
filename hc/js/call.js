@@ -1,8 +1,9 @@
-import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMen, motionAllowed, maxProtectors, checkReleaser, calledRoutes, sheetCall, protectionCount as engineCount } from "../../qb/js/sim/offense.js";
+import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMen, motionAllowed, motionIllegalReason, maxProtectors, checkReleaser, calledRoutes, sheetCall, protectionCount as engineCount, protectionFor } from "../../qb/js/sim/offense.js";
 import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { ROUTES } from "../../qb/js/sim/routes.js";
 import { TEMPO_CLOCK } from "../../qb/js/sim/series.js";
 import { installFor, isRun, isDropback, RUN_TYPES } from "./install.js";
+import { isCustomCall, customFormDef, customPlayDef, customCallTokens, customProtectionIllegalReason, syncCustomToForm, ACTIONS } from "./custom.js";
 
 // A call is the coach's six picks, in the order they are spoken:
 //   personnel, formation (and its side), motion, protection, play, tag.
@@ -38,22 +39,38 @@ const TAG_WORD = { go: "Go", post: "Post", slant: "Slant", seam: "Seam", out: "O
 const NOT_A_ROUTE = new Set(["block", "mesh", "stalk"]);
 
 export function playOf(call) {
+  if (isCustomCall(call)) return customPlayDef(call);
   return installFor(call.book).playById[call.play];
 }
 
-function skillOf(formation, role) {
-  return FORMATIONS[formation].skill.find((s) => s.role === role) || null;
+export function formDefOf(call) {
+  return isCustomCall(call) ? customFormDef(call) : FORMATIONS[call.formation];
 }
 
-function hasBackfieldBack(formation) {
-  return FORMATIONS[formation].skill.some((s) => s.role === "rb");
+function skillOf(formOrKey, role) {
+  const f = typeof formOrKey === "string" ? FORMATIONS[formOrKey] : formOrKey;
+  return f.skill.find((s) => s.role === role) || null;
 }
 
-// Who goes in motion or shifts on this call (the engine's motion men).
+function hasBackfieldBack(formOrKey) {
+  const f = typeof formOrKey === "string" ? FORMATIONS[formOrKey] : formOrKey;
+  return f.skill.some((s) => s.role === "rb");
+}
+
+// Who goes in motion or shifts on this call (the engine's motion men, or the
+// coach's chosen motionRole on a custom call).
 export function motionWho(call) {
   if (!call.motion || call.motion === "none") return null;
-  const men = motionMen(call.formation);
-  return call.motion === "shift" ? men.shift : men.motion;
+  const f = formDefOf(call);
+  if (call.motionRole) {
+    const man = skillOf(f, call.motionRole);
+    if (man && !motionIllegalReason(f, call.motion, man.role)) return man;
+  }
+  const men = motionMen(f);
+  const pick = call.motion === "shift" ? men.shift : men.motion;
+  if (pick && !motionIllegalReason(f, call.motion, pick.role)) return pick;
+  if (isCustomCall(call)) return f.skill.find((s) => !motionIllegalReason(f, call.motion, s.role)) || null;
+  return pick;
 }
 
 // Whether the play can be run from the formation, and why not.
@@ -65,6 +82,15 @@ export function playAllowed(play, formation) {
 
 // Who stays in on max protect: the back, and the in-line tight end.
 export function maxBlockers(call) {
+  if (isCustomCall(call)) {
+    const f = formDefOf(call);
+    const routes = call.custom.routes;
+    const out = [];
+    if (f.skill.some((s) => s.role === "rb") && routes.rb && routes.rb !== "block" && routes.rb !== "mesh") out.push(skillOf(f, "rb"));
+    const te = ["f2", "b2", "f3"].map((role) => skillOf(f, role)).find((s) => s && s.pos === "TE" && s.align === "inline" && routes[s.role] !== "block");
+    if (te) out.push(te);
+    return out.filter(Boolean);
+  }
   return maxProtectors(playOf(call).concept, call.formation).map((role) => skillOf(call.formation, role));
 }
 
@@ -74,20 +100,30 @@ export function maxBlockers(call) {
 export function outletOf(call) {
   const play = playOf(call);
   if (!isDropback(play) || call.protection === "max" || call.protection === "scat") return null;
-  const routes = conceptRoutes(play.concept, call.formation);
+  const f = formDefOf(call);
+  const routes = isCustomCall(call) ? call.custom.routes : conceptRoutes(play.concept, call.formation);
   const underneath = (key) => !!ROUTES[key] && (!!ROUTES[key].check || ROUTES[key].depth === "short");
-  if (FORMATIONS[call.formation].skill.some((s) => underneath(routes[s.role]))) return null;
+  if (f.skill.some((s) => underneath(routes[s.role]))) return null;
+  if (isCustomCall(call)) {
+    const kept = (pos) => f.skill.find((s) => s.pos === pos && routes[s.role] === "block");
+    return kept("RB") || kept("FB") || null;
+  }
   const role = checkReleaser(play.concept, call.formation);
   return role ? skillOf(call.formation, role) : null;
 }
 
-export function protectionAllowed(call, protection) {
+export function protectionIllegalReason(call, protection) {
+  if (isCustomCall(call)) return customProtectionIllegalReason(call, protection);
   const play = playOf(call);
-  if (!isDropback(play)) return false;
+  if (!isDropback(play)) return isRun(play) ? "Run blocking" : "Built into the play";
   const routes = conceptRoutes(play.concept, call.formation);
-  if (protection === "scat") return routes.rb === "checkdown";
-  if (protection === "max") return maxBlockers(call).length > 0 || !!outletOf({ ...call, protection: "weak" });
-  return true;
+  if (protection === "scat") return routes.rb === "checkdown" ? null : hasBackfieldBack(call.formation) ? "Back isn't on checkdown" : "No back in Empty";
+  if (protection === "max") return maxBlockers(call).length > 0 || !!outletOf({ ...call, protection: "weak" }) ? null : "No back or inline TE left";
+  return null;
+}
+
+export function protectionAllowed(call, protection) {
+  return !protectionIllegalReason(call, protection);
 }
 
 // The call's protection as the engine takes it: max protect (when it keeps anyone else in), scat, or the
@@ -100,6 +136,12 @@ export function engineProtection(call) {
 
 // How many block on this call (the engine's count).
 export function protectionCount(call) {
+  if (isCustomCall(call)) {
+    const routes = { ...call.custom.routes };
+    if (call.protection === "max") for (const b of maxBlockers(call)) routes[b.role] = "block";
+    if (call.protection === "scat" && routes.rb === "checkdown") routes.rb = "swing";
+    return protectionFor(routes).count;
+  }
   return engineCount(playOf(call).concept, call.formation, call.protection);
 }
 
@@ -161,6 +203,11 @@ export function runSide(call) {
 // A legal call close to the one given: anything that no longer fits after a
 // change falls back to the first choice that does.
 export function normalizeCall(call) {
+  if (isCustomCall(call)) {
+    const c = syncCustomToForm(call);
+    if (!TEMPOS[c.tempo]) c.tempo = "normal";
+    return c;
+  }
   const inst = installFor(call.book);
   const c = { ...call, book: inst.id };
   if (!PERSONNEL[c.personnel]) c.personnel = inst.groups[0];
@@ -185,6 +232,7 @@ export function normalizeCall(call) {
 // The call as tokens ({ kind, text }), in the book's language (the engine's
 // sheet call). The audio engine reads the same tokens over the radio.
 export function callTokens(call) {
+  if (isCustomCall(call)) return customCallTokens(call);
   const inst = installFor(call.book);
   const play = playOf(call);
   const who = motionWho(call);
@@ -207,6 +255,11 @@ export function callText(call) {
 
 // How many men run a route on this call, as the engine puts it on the field.
 export function routesOut(call) {
+  if (isCustomCall(call)) {
+    const routes = { ...call.custom.routes };
+    if (call.protection === "max") for (const b of maxBlockers(call)) routes[b.role] = "block";
+    return Object.values(routes).filter((r) => !NOT_A_ROUTE.has(r)).length;
+  }
   const { routes } = calledRoutes(playOf(call).concept, call.formation, { protection: engineProtection(call) });
   return Object.values(routes).filter((r) => !NOT_A_ROUTE.has(r)).length;
 }
@@ -230,14 +283,14 @@ const PLAY_NOTES = {
 // What each part of the call means, for the sheet's hint line.
 export function glossary(call) {
   const play = playOf(call);
-  const f = FORMATIONS[call.formation];
+  const f = formDefOf(call);
   const c = CONCEPTS[play.concept];
   return {
     personnel: PERSONNEL[call.personnel].blurb,
-    formation: `${f.qb === "gun" ? "Shotgun" : "Under center"}, strength ${call.dir > 0 ? "right" : "left"}.`,
+    formation: `${f.qb === "gun" ? "Shotgun" : f.qb === "pistol" ? "Pistol" : "Under center"}, strength ${call.dir > 0 ? "right" : "left"}${f.condensed ? ", close splits" : ""}.`,
     motion: MOTIONS[call.motion].blurb,
     protection: isDropback(play) ? `${PROTECTIONS[call.protection].blurb}${thinMax(call) ? THIN_MAX : ""}` : isRun(play) ? "Run blocking." : "Built into the play.",
-    play: isRun(play) ? RUN_TYPES[play.runType].blurb : `${PLAY_NOTES[play.concept] || ""}${c.keyNote} Beats ${c.beats}.`,
-    tag: tagOf(call).blurb,
+    play: isRun(play) ? RUN_TYPES[play.runType].blurb : isCustomCall(call) && !play.isNamedConcept ? `${ACTIONS[call.custom.action]?.blurb || "Custom pass call."} ${play.name}.` : `${PLAY_NOTES[play.concept] || ""}${c.keyNote} Beats ${c.beats}.`,
+    tag: isCustomCall(call) && !isRun(play) ? "Customize any receiver's route, depth, break side or read order." : tagOf(call).blurb,
   };
 }
