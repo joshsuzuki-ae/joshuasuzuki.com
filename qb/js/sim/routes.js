@@ -66,6 +66,94 @@ export const ROUTES = {
 
 export const HOT_ROUTE_OPTIONS = ["slant", "quickOut", "fade", "hitch"];
 
+// Routes whose break/stop depth can be adjusted (in yards from LOS) and still
+// priced geometrically by the defense (`coverage.js` reads receiver position
+// and velocity). `base` is the default depth in `ROUTES`, `[min, max]` the
+// legal adjustment band, `from` the first waypoint shifted, and `keepLast`
+// leaves a deep vertical finish untouched.
+export const ROUTE_DEPTH = {
+  hitch: { base: 6, min: 4, max: 8 },
+  curl: { base: 12, min: 8, max: 16 },
+  comeback: { base: 15, min: 11, max: 19 },
+  quickOut: { base: 5, min: 3, max: 8 },
+  speedOut: { base: 6, min: 4, max: 9 },
+  out: { base: 10, min: 7, max: 16 },
+  sail: { base: 11, min: 8, max: 16 },
+  dig: { base: 12, min: 8, max: 18 },
+  daggerDig: { base: 16, min: 12, max: 20 },
+  basic: { base: 11, min: 8, max: 16 },
+  post: { base: 12, min: 8, max: 16, keepLast: true },
+  corner: { base: 11, min: 8, max: 15 },
+  slant: { base: 5, min: 3, max: 8, from: 1 },
+  glance: { base: 11, min: 8, max: 15, from: 1 },
+  shallow: { base: 5, min: 3, max: 8, from: 1 },
+  deepCross: { base: 16, min: 12, max: 22, from: 1 },
+  stick: { base: 6, min: 4, max: 9 },
+  stickOut: { base: 6, min: 4, max: 9 },
+  snag: { base: 6, min: 4, max: 9 },
+  whip: { base: 5, min: 3, max: 8 },
+  flat: { base: 3, min: 1, max: 6, from: 1 },
+  arrow: { base: 5, min: 3, max: 8, from: 1 },
+  angle: { base: 5, min: 3, max: 8, from: 1 },
+  outUp: { base: 5, min: 4, max: 8, keepLast: true },
+  sluggo: { base: 4, min: 3, max: 7, keepLast: true },
+};
+
+// Inside/outside paired break routes. Flipping a wide or inline receiver's
+// break side swaps to the counterpart route key rather than mirroring offsets
+// blindly, because `coverage.js` keys MOF-safety jumps (`JUMPS`) and extra
+// underneath sit-under (`IN_BREAKERS`) on `routeKey`.
+export const ROUTE_BREAK_PAIR = {
+  slant: { dir: "in", opposite: "quickOut" },
+  quickOut: { dir: "out", opposite: "slant" },
+  speedOut: { dir: "out", opposite: "slant" },
+  dig: { dir: "in", opposite: "out" },
+  daggerDig: { dir: "in", opposite: "out" },
+  basic: { dir: "in", opposite: "out" },
+  out: { dir: "out", opposite: "dig" },
+  post: { dir: "in", opposite: "corner" },
+  corner: { dir: "out", opposite: "post" },
+  curl: { dir: "in", opposite: "comeback" },
+  comeback: { dir: "out", opposite: "curl" },
+  shallow: { dir: "in", opposite: "flat" },
+  flat: { dir: "out", opposite: "shallow" },
+  arrow: { dir: "out", opposite: "shallow" },
+  stick: { dir: "in", opposite: "stickOut" },
+  stickOut: { dir: "out", opposite: "stick" },
+  glance: { dir: "in", opposite: "sail" },
+  sail: { dir: "out", opposite: "glance" },
+  sluggo: { dir: "in", opposite: "outUp" },
+  outUp: { dir: "out", opposite: "sluggo" },
+};
+
+const VERTICAL_ROUTES = new Set(["go", "fade", "seam", "bendSeam", "wheel"]);
+const BEHIND_LOS_ROUTES = new Set(["swing", "bubble", "screen", "shovel", "checkdown"]);
+const RUB_ROUTES = new Set(["meshHigh", "meshLow"]);
+
+export function routeDepthReason(routeKey) {
+  const def = ROUTES[routeKey];
+  if (!def) return "Unknown route";
+  if (def.block || def.stalk) return "Blocking assignment";
+  if (ROUTE_DEPTH[routeKey]) return null;
+  if (VERTICAL_ROUTES.has(routeKey)) return "Vertical runs to end zone";
+  if (BEHIND_LOS_ROUTES.has(routeKey)) return "Behind-LOS timing route";
+  if (RUB_ROUTES.has(routeKey)) return "Fixed mesh rub spacing";
+  return "Fixed depth route";
+}
+
+export function routeBreakReason(routeKey, isBack = false) {
+  const def = ROUTES[routeKey];
+  if (!def) return "Unknown route";
+  if (def.block || def.stalk) return "Blocking assignment";
+  if (isBack) return null;
+  if (ROUTE_BREAK_PAIR[routeKey]) return null;
+  if (VERTICAL_ROUTES.has(routeKey)) return "Vertical has no break side";
+  if (routeKey === "whip") return "Whip breaks outside";
+  if (routeKey === "deepCross") return "Always crosses the field";
+  if (RUB_ROUTES.has(routeKey)) return "Fixed mesh crossing";
+  return "No opposite break";
+}
+
 export function resolveLandmark(key, side, alignX) {
   const sgn = side; // -1 left, +1 right
   switch (key) {
@@ -94,14 +182,26 @@ export function resolveLandmark(key, side, alignX) {
 
 // Turn a route definition into absolute field points for a receiver aligned at
 // (alignX, alignY) on `side` (-1 left of the ball, +1 right), with the LOS at `los`.
-export function buildRoutePath(routeKey, side, alignX, los) {
+// Opt-in `mod` ({ depth, side }): shifts break depth for routes in ROUTE_DEPTH
+// and/or overrides release side (-1 left, +1 right). Omitted by default.
+export function buildRoutePath(routeKey, side, alignX, los, mod = null) {
   const def = ROUTES[routeKey] || ROUTES.go;
-  const pts = def.pts.map((pt) => {
-    let x = pt.x ? resolveLandmark(pt.x, side, alignX) : alignX + side * pt.o;
+  const effSide = mod && (mod.side === -1 || mod.side === 1) ? mod.side : side;
+  const spec = mod && Number.isFinite(mod.depth) ? ROUTE_DEPTH[routeKey] || null : null;
+  const customDepth = spec ? clamp(mod.depth, spec.min, spec.max) : null;
+  const delta = spec ? customDepth - spec.base : 0;
+  const from = spec ? spec.from || 0 : 0;
+  const pts = def.pts.map((pt, i) => {
+    let x = pt.x ? resolveLandmark(pt.x, effSide, alignX) : alignX + effSide * pt.o;
     x = clamp(x, 1.2, FIELD_WIDTH - 1.2);
-    return { x, y: Math.min(los + pt.d, 108.2), stop: !!pt.stop, window: !!pt.window, settleVsZone: !!(pt.settleVsZone || (def.settleVsZone && pt === def.pts[def.pts.length - 1])) };
+    let d = pt.d;
+    if (delta !== 0 && i >= from && !(spec.keepLast && i === def.pts.length - 1)) {
+      d = Math.max(0.5, d + delta);
+    }
+    return { x, y: Math.min(los + d, 108.2), stop: !!pt.stop, window: !!pt.window, settleVsZone: !!(pt.settleVsZone || (def.settleVsZone && pt === def.pts[def.pts.length - 1])) };
   });
-  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth: def.depth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check, stalk: !!def.stalk, pace: def.pace || 1, readyAt: def.readyAt || 0 };
+  const depth = spec && def.depth !== "deep" && def.depth !== "block" ? (customDepth < 8 ? "short" : customDepth <= 16 ? "mid" : "deep") : def.depth;
+  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth, customDepth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check, stalk: !!def.stalk, pace: def.pace || 1, readyAt: def.readyAt || 0 };
 }
 
 // Scramble-drill conversion, per common coaching rules: short routes turn up,

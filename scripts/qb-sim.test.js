@@ -5377,3 +5377,122 @@ test("a back or tight end kept in picks up a blitzer from depth: no rusher he ha
     }
   }
 });
+
+test("custom alignments: every legal (personnel, shell, qb) puts 11 legal men in bounds and plays to a whistle; illegal picks give reasons", async () => {
+  const m = await load();
+  const { PERSONNEL, ALIGNMENT_SHELLS, QB_DEPTHS, alignmentIllegalReason, buildAlignment, baseFormationFor, motionIllegalReason } = m.offense;
+  let legalCount = 0;
+  for (const personnel of Object.keys(PERSONNEL)) {
+    for (const shell of Object.keys(ALIGNMENT_SHELLS)) {
+      for (const qb of QB_DEPTHS) {
+        const err = alignmentIllegalReason({ personnel, shell, qb });
+        if (err) {
+          assert.ok(typeof err === "string" && err.length > 3, `${personnel}/${shell}/${qb}`);
+          assert.throws(() => buildAlignment({ personnel, shell, qb }));
+          continue;
+        }
+        legalCount += 1;
+        for (const condensed of [false, true]) {
+          const backSides = qb === "gun" && shell !== "empty" ? [-1, 1] : [-1];
+          for (const backSide of backSides) {
+            const alignment = buildAlignment({ personnel, shell, qb, condensed, backSide });
+            assert.equal(alignment.skill.length, 5, `${personnel}/${shell}/${qb}`);
+            assert.equal(alignment.skill.filter((sk) => sk.onBall).length, 2, `${personnel}/${shell}/${qb}: strictly 2 skill on LOS`);
+            assert.equal(new Set(alignment.skill.map((sk) => sk.role)).size, 5, `${personnel}/${shell}/${qb}: unique roles`);
+            assert.equal(new Set(alignment.skill.map((sk) => sk.label)).size, 5, `${personnel}/${shell}/${qb}: unique labels`);
+            const backs = alignment.skill.filter((sk) => sk.pos === "RB" || sk.pos === "FB").length;
+            const ends = alignment.skill.filter((sk) => sk.pos === "TE").length;
+            assert.equal(`${backs}${ends}`, personnel, `${personnel}/${shell}/${qb}: personnel match`);
+            const s = m.engine.createSnap(setup(m, { formation: baseFormationFor({ personnel, shell, qb }), alignment, concept: "curlFlat", kill: "stick", auto: true }));
+            assert.equal(s.offense.length, 11);
+            assert.equal(s.defense.length, 11);
+            for (const p of [...s.offense, ...s.defense]) {
+              assert.ok(p.x > 0 && p.x < 160 / 3, `${personnel}/${shell}/${qb} ${p.id} x=${p.x}`);
+            }
+            for (const p of s.offense) assert.ok(p.y <= s.los, `${personnel}/${shell}/${qb} ${p.id} offside`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(legalCount >= 70, `expected broad legal formation matrix, got ${legalCount}`);
+  assert.ok(alignmentIllegalReason({ personnel: "11", shell: "empty", qb: "center" }));
+  assert.ok(alignmentIllegalReason({ personnel: "11", shell: "i", qb: "center" }));
+  assert.ok(alignmentIllegalReason({ personnel: "21", shell: "i", qb: "gun" }));
+  assert.ok(alignmentIllegalReason({ personnel: "10", shell: "trey", qb: "gun" }));
+  assert.ok(alignmentIllegalReason({ personnel: "11", shell: "doubles", qb: "center", backSide: 1 }));
+  // Motion legality reasons: on-ball can't motion, deep back can't jet, orbit needs gun/pistol, shift needs inline TE.
+  const uc = buildAlignment({ personnel: "11", shell: "doubles", qb: "center" });
+  assert.ok(motionIllegalReason(uc, "jet", "b1"), "on-ball WR cannot motion");
+  assert.ok(motionIllegalReason(uc, "orbit", "b2"), "orbit needs gun or pistol");
+  assert.ok(motionIllegalReason(uc, "jet", "rb"), "deep back cannot jet");
+  assert.equal(motionIllegalReason(uc, "shift", "f2"), null, "inline TE can shift");
+  const gun10 = buildAlignment({ personnel: "10", shell: "doubles", qb: "gun" });
+  assert.ok(motionIllegalReason(gun10, "shift"), "10 personnel has no inline TE to shift");
+  assert.equal(motionIllegalReason(gun10, "orbit", "b2"), null, "off-ball slot can orbit from gun");
+  // runRead respects opt-in look.empty and look.qb (including pistol).
+  const sit = { down: 1, togo: 10, los: 35 };
+  assert.equal(m.defense.runRead(sit, { personnel: "12", formation: "gunFlex12", empty: true }), 0.03);
+  const rGun = m.defense.runRead(sit, { personnel: "11", qb: "gun" });
+  const rPistol = m.defense.runRead(sit, { personnel: "11", qb: "pistol" });
+  const rUc = m.defense.runRead(sit, { personnel: "11", qb: "center" });
+  assert.ok(rGun < rPistol && rPistol < rUc, `pistol runRead (${rPistol}) sits between gun (${rGun}) and center (${rUc})`);
+});
+
+test("custom play and route mods: depth and back release side are priced by the engine, and all custom families reach a whistle", async () => {
+  const m = await load();
+  const { buildRoutePath, ROUTE_DEPTH, routeDepthReason, routeBreakReason } = m.routes;
+  const { buildAlignment, baseFormationFor } = m.offense;
+  // Depth override shifts break depth and updates route depth band.
+  const shallowDig = buildRoutePath("dig", 1, 44, 30, { depth: 8 });
+  const deepDig = buildRoutePath("dig", 1, 44, 30, { depth: 18 });
+  assert.ok(Math.abs((shallowDig.pts[0].y - 30) - 8) < 0.01);
+  assert.ok(Math.abs((deepDig.pts[0].y - 30) - 18) < 0.01);
+  assert.equal(deepDig.depth, "deep");
+  assert.ok(ROUTE_DEPTH.out && ROUTE_DEPTH.curl && ROUTE_DEPTH.post);
+  assert.ok(routeDepthReason("go"), "vertical has no custom depth");
+  assert.ok(routeDepthReason("block"), "block has no custom depth");
+  assert.equal(routeDepthReason("dig"), null);
+  assert.equal(routeBreakReason("dig", false), null);
+  assert.equal(routeBreakReason("flat", true), null);
+  assert.ok(routeBreakReason("go", false), "vertical has no break side");
+  // Back release side flips left vs right.
+  const flatL = buildRoutePath("flat", 1, 26.6, 30, { side: -1 });
+  const flatR = buildRoutePath("flat", 1, 26.6, 30, { side: 1 });
+  assert.ok(flatL.pts[2].x < 26.6 && flatR.pts[2].x > 26.6);
+  // Every custom play family plays cleanly to a whistle.
+  const alignment = buildAlignment({ personnel: "11", shell: "trips", qb: "pistol", condensed: true });
+  const cases = [
+    { name: "Quick", family: "quick", routes: { f1: "slant", f2: "flat", f3: "seam", b1: "hitch", rb: "checkdown" }, routeMods: { f1: { depth: 4 }, b1: { depth: 7 }, rb: { side: -1 } }, reads: ["f1", "f2", "b1", "rb"], hot: "f2" },
+    { name: "Dropback", family: "dropback", routes: { f1: "post", f2: "dig", f3: "shallow", b1: "comeback", rb: "flat" }, routeMods: { f2: { depth: 15 }, rb: { side: -1 } }, reads: ["f1", "f2", "f3", "rb"], hot: "f3" },
+    { name: "PA Shot", family: "pa", drop: "paShot", routes: { f1: "post", f2: "deepCross", f3: "block", b1: "go", rb: "block" }, reads: ["f1", "f2", "b1"], hot: "f2", holdEyes: "f2" },
+    { name: "Boot", family: "boot", drop: "paBoot", bootSide: 1, routes: { f1: "corner", f2: "deepCross", f3: "flat", b1: "go", rb: "block" }, reads: ["f1", "f2", "f3"], hot: "f3" },
+    { name: "RPO", family: "rpo", drop: "rpo", routes: { f1: "slant", f2: "bubble", f3: "seam", b1: "hitch", rb: "mesh" }, reads: ["f1", "f2", "b1"], hot: "f2", runType: "wideZone" },
+    { name: "Screen", family: "screen", drop: "screenDrift", routes: { f1: "go", f2: "stalk", f3: "stalk", b1: "go", rb: "screen" }, reads: ["rb", "f1"], hot: "rb" },
+    { name: "Run", family: "run", drop: "handoff", routes: { f1: "stalk", f2: "stalk", f3: "block", b1: "stalk", rb: "mesh" }, reads: [], runType: "power" },
+  ];
+  for (const cp of cases) {
+    const s = m.engine.createSnap(setup(m, {
+      formation: baseFormationFor(alignment),
+      alignment,
+      concept: "curlFlat",
+      kill: "stick",
+      customPlay: cp,
+      runType: cp.runType,
+      runSide: 1,
+      auto: true,
+    }));
+    m.engine.command(s, { type: "snap" });
+    let thrown = false;
+    for (let i = 0; i < 1500 && s.phase !== "dead"; i++) {
+      if (!thrown && cp.family !== "run" && s.phase === "live" && s.reads.length && s.t >= 1.5 && s.ball.state === "held" && (!s.drop.rpo || s.t >= s.drop.mesh)) {
+        m.engine.command(s, { type: "throw", id: s.reads[0].id, throwType: m.engine.autoThrowType(s, s.byId[s.reads[0].id]) });
+        thrown = true;
+      }
+      m.engine.step(s);
+    }
+    assert.equal(s.phase, "dead", `${cp.name} reached whistle`);
+    assert.ok(s.result && s.result.kind, `${cp.name} has result`);
+    for (const p of [...s.offense, ...s.defense]) assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y), `${cp.name} ${p.id}`);
+  }
+});

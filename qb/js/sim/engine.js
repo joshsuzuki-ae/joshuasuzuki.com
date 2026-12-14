@@ -6,7 +6,7 @@ import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs } from "./players.js";
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
-import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, alignFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
+import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
@@ -88,7 +88,11 @@ export function createSnap(setup) {
     runCred: setup.runCredibility ?? knobs.runCredibility,
   };
   // Offense
-  const align = alignFormation(setup.formation, dir, ballX, los, { condensed: !!(book && book.condensed) });
+  // setup.alignment (off by default): custom formation/alignment for any
+  // personnel grouping ({ personnel, shell, qb, condensed, backSide }).
+  const formDef = resolveFormation(setup.formation, setup.alignment);
+  state.formDef = formDef;
+  const align = alignFormation(setup.alignment ? formDef : setup.formation, dir, ballX, los, { condensed: !!(setup.alignment ? formDef.condensed : book && book.condensed) });
   for (const a of align) {
     const pos = a.pos;
     const p = createPlayer({ id: `o_${a.label}`, side: "O", pos, role: a.role, label: a.label, x: a.x, y: a.y, num: JERSEYS[a.label] });
@@ -103,7 +107,7 @@ export function createSnap(setup) {
   // Defense
   // His grouping against theirs, on the down and distance and how much run he
   // expects (the snap's run read, the same one play-action is judged by).
-  const personnel = setup.personnel || matchPersonnel(FORMATIONS[setup.formation].personnel, { down: setup.down, togo: setup.togo }, { runRead: setup.runCredibility });
+  const personnel = setup.personnel || matchPersonnel(formDef.personnel, { down: setup.down, togo: setup.togo }, { runRead: setup.runCredibility });
   state.defPersonnel = personnel;
   const roster = defenseRoster(personnel);
   for (const r of roster) {
@@ -267,6 +271,10 @@ function runCalledMovement(state) {
 }
 
 function rebuildCall(state) {
+  if (!FORMATIONS[state.formation] || !CONCEPTS[state.concept] || (state.killConcept && !CONCEPTS[state.killConcept])) {
+    state.call = [];
+    return;
+  }
   const mm = state.motionMan ? state.byId[state.motionMan] : null;
   const term = state.setup.terminology;
   const book = state.book && (!term || term === "book") && !state.killed && !state.audibled ? state.book : null;
@@ -320,19 +328,107 @@ function setupDefense(state) {
   }
 }
 
+const CUSTOM_NON_READ = new Set(["block", "mesh", "stalk"]);
+
+function customDropKey(cp, qb) {
+  if (cp.drop && DROPS[cp.drop]) return cp.drop;
+  const gun = qb !== "center";
+  switch (cp.family) {
+    case "run":
+      return "handoff";
+    case "rpo":
+      return "rpo";
+    case "screen":
+      return "screenDrift";
+    case "boot":
+      return "paBoot";
+    case "pa":
+      return "paShot";
+    case "quick":
+      return gun ? "gun1" : "uc3";
+    case "shot":
+      return gun ? "gun5" : "uc7";
+    default:
+      return gun ? "gun3" : "uc5";
+  }
+}
+
 // Concept → routes, reads, drop and hot receiver, keyed to the current alignment.
 function applyConcept(state, conceptKey) {
   state.concept = conceptKey;
+  const su = state.setup;
+  const form = state.formDef || FORMATIONS[state.formation];
+  // setup.customPlay (off by default): a custom-built play with per-role
+  // routes, optional routeMods ({ depth, side }), drop/family, read order
+  // and hot receiver. Applies to the called play; killing/audibling falls back
+  // cleanly to named CONCEPTS.
+  if (su.customPlay && conceptKey === su.concept) {
+    const cp = su.customPlay;
+    state.playDef = cp;
+    const routeMap = {};
+    for (const sk of form.skill) {
+      const rk = cp.routes && cp.routes[sk.role];
+      routeMap[sk.role] = rk && ROUTES[rk] ? rk : "checkdown";
+    }
+    if (su.protection === "max") {
+      if (routeMap.rb && routeMap.rb !== "block" && routeMap.rb !== "mesh") routeMap.rb = "block";
+      const te = ["f2", "b2", "f3"].map((role) => form.skill.find((s) => s.role === role)).find((s) => s && s.pos === "TE" && s.align === "inline" && routeMap[s.role] !== "block");
+      if (te) routeMap[te.role] = "block";
+    } else if (su.protection === "scat" && routeMap.rb === "checkdown") {
+      routeMap.rb = "swing";
+    } else if (su.protection === "check") {
+      const kept = (pos) => form.skill.find((s) => s.pos === pos && routeMap[s.role] === "block");
+      const man = kept("RB") || kept("FB");
+      if (man) routeMap[man.role] = "checkdown";
+    }
+    let first = null;
+    if (su.tag && routeMap[su.tag.role] && !CUSTOM_NON_READ.has(routeMap[su.tag.role]) && ROUTES[su.tag.route]) {
+      routeMap[su.tag.role] = su.tag.route;
+      first = su.tag.role;
+    }
+    state.routeMap = routeMap;
+    state.calledRoutes = true;
+    state.dropKey = customDropKey(cp, form.qb);
+    state.drop = DROPS[state.dropKey];
+    const blind = state.book ? state.book.mods.paBlindSec || 0 : 0;
+    if (blind && state.drop.fake) state.drop = { ...state.drop, fake: state.drop.fake + blind, setTime: state.drop.setTime + blind };
+    state.reads = [];
+    const byRole = {};
+    for (const p of state.offense) if (p.role && p.role !== "ol" && p.role !== "qb") byRole[p.role] = p;
+    state.byRole = byRole;
+    state.tagId = first && byRole[first] ? byRole[first].id : null;
+    const baseOrder = Array.isArray(cp.reads) && cp.reads.length ? cp.reads : ROLE_ORDER;
+    const order = first ? [first, ...baseOrder.filter((r) => r !== first)] : baseOrder;
+    const seen = new Set();
+    for (const role of order) {
+      if (seen.has(role)) continue;
+      seen.add(role);
+      const p = byRole[role];
+      if (p && !CUSTOM_NON_READ.has(routeMap[role])) state.reads.push({ id: p.id, n: state.reads.length + 1, role });
+    }
+    for (const p of Object.values(byRole)) {
+      const key = state.hotRoutes[p.id] || routeMap[p.role] || "checkdown";
+      p.routeKey = key;
+      p.routeMod = cp.routeMods && cp.routeMods[p.role] ? cp.routeMods[p.role] : null;
+      p.readNum = state.reads.find((r) => r.id === p.id)?.n ?? null;
+    }
+    const hot = cp.hot ? byRole[cp.hot] : null;
+    state.hotId = hot && !CUSTOM_NON_READ.has(routeMap[cp.hot]) ? hot.id : state.reads[0]?.id;
+    const mm = byRole.b2 && byRole.b2.pos !== "TE" && byRole.b2.pos !== "FB" ? byRole.b2 : byRole.f2 && byRole.f2.pos === "WR" ? byRole.f2 : null;
+    if (state.motionMan === undefined) state.motionMan = mm ? mm.id : null;
+    return;
+  }
   const c = CONCEPTS[conceptKey];
+  state.playDef = c;
   // setup.protection and setup.tag (off by default): the call's protection
   // ("max", "scat" or "check") and tag ({ role, route }) change the play
   // that was called, not the one it is killed to.
-  const su = state.setup;
-  const asCalled = conceptKey === su.concept && (su.protection || su.tag) ? calledRoutes(conceptKey, state.formation, { protection: su.protection, tag: su.tag }) : null;
-  const routeMap = asCalled ? asCalled.routes : conceptRoutes(conceptKey, state.formation);
+  const formRef = su.alignment ? form : state.formation;
+  const asCalled = conceptKey === su.concept && (su.protection || su.tag) ? calledRoutes(conceptKey, formRef, { protection: su.protection, tag: su.tag }) : null;
+  const routeMap = asCalled ? asCalled.routes : conceptRoutes(conceptKey, formRef);
   state.routeMap = routeMap;
   state.calledRoutes = !!asCalled;
-  state.dropKey = dropFor(conceptKey, state.formation);
+  state.dropKey = dropFor(conceptKey, formRef);
   state.drop = DROPS[state.dropKey];
   // Long fakes: the play-action holds longer, and so does the QB's back to the defense.
   const blind = state.book ? state.book.mods.paBlindSec || 0 : 0;
@@ -354,6 +450,7 @@ function applyConcept(state, conceptKey) {
   for (const p of Object.values(byRole)) {
     const key = state.hotRoutes[p.id] || routeMap[p.role] || "checkdown";
     p.routeKey = key;
+    p.routeMod = null;
     p.readNum = state.reads.find((r) => r.id === p.id)?.n ?? null;
   }
   const hot = byRole[c.hot];
@@ -701,7 +798,7 @@ function hardCount(state) {
 // The audible wheel: four plays this formation can run, ordered for the
 // situation, never the called play or its kill.
 function audibleOptions(state) {
-  const f = FORMATIONS[state.formation];
+  const f = state.formDef || FORMATIONS[state.formation];
   const hasBack = f.skill.some((sk) => sk.role === "rb");
   const pool = ["slantFlat", "stick", "smash", "verts", "curlFlat", "mesh", "flood", "drive", "dagger", "yCross", "rpo"].filter((k) => k !== state.concept && k !== state.killConcept && (k !== "rpo" || hasBack));
   const short = state.togo <= 4;
@@ -732,7 +829,7 @@ function chooseMotion(state) {
     const type = called && MOTION_WORD[called.type] ? called.type : null;
     let who = null;
     if (type) {
-      const men = motionMen(state.formation);
+      const men = motionMen(state.formDef || state.formation);
       const role = called.role || (type === "shift" ? men.shift : men.motion)?.role;
       who = role ? state.byRole[role] || null : null;
     }
@@ -744,11 +841,12 @@ function chooseMotion(state) {
   // Whether the call has motion at all: the book's motion rate, or about half.
   const rate = state.book && state.book.motionRate != null ? state.book.motionRate : 0.5;
   const te = state.offense.find((p) => p.pos === "TE" && (p.role === "f2" || p.role === "f3" || p.role === "b2"));
-  const gun = FORMATIONS[state.formation].qb === "gun";
+  const gun = (state.formDef || FORMATIONS[state.formation]).qb === "gun";
   const options = [];
   // Jet motion drags a defender to a screen; a screen only gets it when the
   // call names it.
-  const screen = CONCEPTS[state.concept] && CONCEPTS[state.concept].family === "screen";
+  const activePlay = state.playDef || CONCEPTS[state.concept];
+  const screen = activePlay && activePlay.family === "screen";
   if (state.motionMan) {
     options.push(["across", 3], ["return", 2]);
     if (!screen) options.push(["jet", 3]);
@@ -942,7 +1040,9 @@ function snap(state) {
     // Jet sweep action one way, the screen back the other, behind the
     // defenders who ran with the jet.
     if (key === "screen" && state.motionType === "jet" && state.motion) side = -state.motion.dir;
-    p.route = buildRoutePath(key, side, p.x, state.los);
+    const mod = p.routeMod || null;
+    if (mod && !p.jetSnap && !(key === "screen" && state.motionType === "jet" && state.motion) && (mod.side === -1 || mod.side === 1)) side = mod.side;
+    p.route = mod ? buildRoutePath(key, side, p.x, state.los, mod) : buildRoutePath(key, side, p.x, state.los);
     p.route.idx = 0;
     p.route.side = side;
     p.status = p.route.block ? "blocking" : "route";
@@ -996,7 +1096,8 @@ function snap(state) {
     // corners hold their spots for the length of the fake (all of it at a
     // full bite) instead of getting on top.
     const k = fake.linebacker;
-    const runAction = !!CONCEPTS[state.concept].runAction;
+    const activePlay = state.playDef || CONCEPTS[state.concept];
+    const runAction = !!(activePlay && activePlay.runAction);
     const zone = a.t === "zone" ? state.zones[a.zone] : null;
     const safety = d.role === "FS" || d.role === "SS";
     const quarters = /^quarter[SW]I$/.test(a.zone);
@@ -1023,7 +1124,8 @@ function snap(state) {
   }
   state.blockers = protectionBlockers(state);
   for (const b of state.blockers) b.home = { x: b.x, y: b.y };
-  const bootSign = CONCEPTS[state.concept].bootSide ? CONCEPTS[state.concept].bootSide * state.dir : 0;
+  const activePlay = state.playDef || CONCEPTS[state.concept];
+  const bootSign = activePlay && activePlay.bootSide ? activePlay.bootSide * state.dir : 0;
   state.bootSide = bootSign;
   if (state.drop.boot || state.drop.fake) state.stunt = null; // the line is selling run
   state.counted = countedDefenders(state);
@@ -1425,7 +1527,7 @@ function throwTo(state, cmd) {
 
 // The QB has to catch the snap (gun) or open from the center before he can throw.
 export function earliestRelease(state) {
-  return FORMATIONS[state.formation].qb === "gun" ? 0.42 : 0.6;
+  return (state.formDef || FORMATIONS[state.formation]).qb === "center" ? 0.6 : 0.42;
 }
 
 // Whether a route is far enough along to be thrown: a quick one (short, or a
@@ -1956,7 +2058,8 @@ function progressionTarget(state) {
   if (!reads.length) return null;
   // A call built on holding the post safety with the eyes (`holdEyes`): on
   // the route under him through the fake, then the progression.
-  const hold = CONCEPTS[state.concept] && CONCEPTS[state.concept].holdEyes;
+  const activePlay = state.playDef || CONCEPTS[state.concept];
+  const hold = activePlay && activePlay.holdEyes;
   const held = hold && state.byRole[hold];
   if (held && held.route && state.t <= Math.max(state.drop.fake || 0, HOLD_EYES) + HOLD_PAST) return held.id;
   const t0 = state.beats[0] - 0.15;
@@ -2233,7 +2336,7 @@ function screenEngage(state, b, d) {
 }
 
 function setupScreen(state) {
-  const c = CONCEPTS[state.concept];
+  const c = state.playDef || CONCEPTS[state.concept];
   state.screen = null;
   if (!c || c.family !== "screen" || !state.reads.length) return;
   const target = state.byId[state.reads[0].id];
@@ -2698,7 +2801,8 @@ function startYac(state, carrier, res) {
   state.catchPoint = { x: carrier.x, y: carrier.y };
   state.catchKind = res.kind;
   // On a screen the line releases and leads the way.
-  if (res.kind === "complete" && CONCEPTS[state.concept] && CONCEPTS[state.concept].family === "screen") state.runBlocking = true;
+  const activePlay = state.playDef || CONCEPTS[state.concept];
+  if (res.kind === "complete" && activePlay && activePlay.family === "screen") state.runBlocking = true;
   state.ball.state = "carried";
   state.yacStart = state.t;
   for (const d of state.defense) d.faceTarget = null;
