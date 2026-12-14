@@ -595,9 +595,9 @@ function buildMotionProtCol(b, handlers) {
       h("div", { class: "hc-opts two hc-prot-grid" }, ...b.protections.map((o) =>
         h(
           "button",
-          { class: `hc-opt${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.setProtection(o.id) },
+          { class: `hc-opt${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.x ? `${o.x} protection — ${o.blurb}` : o.blurb, onclick: () => handlers.setProtection(o.id) },
           h("span", { class: "t", text: o.text }),
-          o.disabled && o.why ? h("span", { class: "why", text: o.why }) : o.x ? h("span", { class: "x", text: o.x }) : null
+          o.disabled && o.why ? h("span", { class: "why", text: o.why }) : null
         )
       ))
     )
