@@ -4,7 +4,7 @@ import { keepsWorth } from "./read-ladder.js";
 import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs } from "./players.js";
-import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
+import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET } from "./routes.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
@@ -2504,6 +2504,7 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
   let x = r.x;
   let y = r.y;
   let v = speedOf(r);
+  let sl = r.route.sideline ? { ...r.route.sideline } : null;
   const dt = 1 / 60;
   const turnAt = (k) => {
     const prev = k > 0 ? pts[k - 1] : r.home;
@@ -2515,9 +2516,16 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
     const h = Math.min(dt, T - t);
     let tx;
     let ty;
+    let vCap = vmax;
     let vEnd = vmax;
     let aBrake = decel;
-    if (i < pts.length) {
+    if (sl) {
+      tx = sl.x;
+      ty = sl.y;
+      vCap = sl.phase === "back" ? r.attrs.speed * SIDELINE_OUTLET_PACE : vmax;
+      vEnd = 0;
+      aBrake = decel * 0.75;
+    } else if (i < pts.length) {
       tx = pts[i].x;
       ty = pts[i].y;
       const next = pts[i + 1];
@@ -2526,18 +2534,56 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
         aBrake = decel * 0.75;
       } else if (sits(pts[i])) vEnd = 0;
       else if (next && ((next.stop && next.y < ty) || turnAt(i) > Math.PI / 4)) vEnd = vCut;
+      const canOutlet = (i === pts.length - 1 && !sits(pts[i])) || pts[i].x <= SIDELINE_OUTLET + 0.1 || pts[i].x >= FIELD_WIDTH - SIDELINE_OUTLET - 0.1;
+      if (canOutlet && !pts[i].stop) {
+        const l0 = hypot(tx - x, ty - y) || 1;
+        const wall = sidelineBrakeWall(state, r, x, y, (tx - x) / l0, (ty - y) / l0, v);
+        if (wall) {
+          sl = { phase: "brake", x: wall.x, y: wall.y };
+          tx = sl.x;
+          ty = sl.y;
+          vEnd = 0;
+          aBrake = decel * 0.75;
+        }
+      }
     } else {
       const a = pts[pts.length - 2] || { x: r.home.x, y: r.home.y };
       const b = pts[pts.length - 1] || { x: x, y: y + 1 };
       const l = hypot(b.x - a.x, b.y - a.y) || 1;
-      tx = x + ((b.x - a.x) / l) * 50;
-      ty = y + ((b.y - a.y) / l) * 50;
+      const ux = (b.x - a.x) / l;
+      const uy = (b.y - a.y) / l;
+      const wall = sidelineBrakeWall(state, r, x, y, ux, uy, v);
+      if (wall) {
+        sl = { phase: "brake", x: wall.x, y: wall.y };
+        tx = sl.x;
+        ty = sl.y;
+        vEnd = 0;
+        aBrake = decel * 0.75;
+      } else {
+        tx = x + ux * 50;
+        ty = y + uy * 50;
+      }
     }
     const rem = hypot(tx - x, ty - y);
-    const allowed = Math.min(t < heldFor ? vmax * r.held : vmax, Math.sqrt(vEnd * vEnd + 2 * aBrake * Math.max(0, rem - 0.05)));
+    const allowed = Math.min(t < heldFor ? vCap * r.held : vCap, Math.sqrt(vEnd * vEnd + 2 * aBrake * Math.max(0, rem - 0.05)));
     v = v < allowed ? Math.min(allowed, v + r.attrs.accel * h) : Math.max(allowed, v - decel * h);
     const step = v * h;
-    if (i < pts.length && step >= rem) {
+    if (sl) {
+      if (step >= rem || rem < 0.25) {
+        x = tx;
+        y = ty;
+        v = 0;
+        if (sl.phase === "brake") {
+          const back = sidelineOutletTarget(state, x, y);
+          sl = { phase: "back", x: back.x, y: back.y };
+        } else {
+          break;
+        }
+      } else if (rem > 1e-6) {
+        x += ((tx - x) / rem) * step;
+        y += ((ty - y) / rem) * step;
+      }
+    } else if (i < pts.length && step >= rem) {
       x = tx;
       y = ty;
       if (sits(pts[i])) break;
@@ -2548,7 +2594,8 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
       y += ((ty - y) / rem) * step;
     }
   }
-  return { x: clamp(x, 0.5, FIELD_WIDTH - 0.5), y };
+  const minEdge = r.route && !r.route.vertical ? Math.min(SIDELINE_OUTLET, Math.max(0.5, Math.min(r.x, FIELD_WIDTH - r.x))) : 0.5;
+  return { x: clamp(x, minEdge, FIELD_WIDTH - minEdge), y };
 }
 
 function beatDelta(state, t) {
@@ -2991,20 +3038,90 @@ function updateEyes(state, dt) {
 }
 
 // A receiver never runs out of the field: heading at a sideline faster than
-// he can stop inside it, he turns up the field inside it; heading at the end
-// line, he settles in front of it.
+// he can stop inside it, a vertical turns up inside it while a lateral route
+// throttles down at SIDELINE_OUTLET and works back toward the QB as a late
+// outlet; heading at the end line, he settles in front of it.
 const INSIDE = 0.6; // yards inside a line he keeps
+const SIDELINE_OUTLET_PACE = 0.35;
+const SIDELINE_OUTLET_BACK = 1.5;
 export function outOfBounds(p) {
   return p.x < 0 || p.x > FIELD_WIDTH || p.y > END_LINE_OPP;
 }
-function keepInside(r, dt) {
+function sidelineOutletTarget(state, x, y) {
+  const yMin = Math.min(state.los + 1, END_LINE_OPP - 1.8);
+  const ax = clamp(x, SIDELINE_OUTLET, FIELD_WIDTH - SIDELINE_OUTLET);
+  const ay = Math.min(y, END_LINE_OPP - 1.8);
+  const dx = state.qb.x - ax;
+  const dy = state.qb.y - ay;
+  const dist = hypot(dx, dy) || 1;
+  const pull = Math.min(SIDELINE_OUTLET_BACK, Math.max(0, dist - 4));
+  return {
+    x: clamp(ax + (dx / dist) * pull, SIDELINE_OUTLET, FIELD_WIDTH - SIDELINE_OUTLET),
+    y: clamp(ay + (dy / dist) * pull, yMin, END_LINE_OPP - 1.8),
+  };
+}
+function sidelineWall(state, r, x, y, ux, uy) {
+  if (!r.route || r.route.vertical || r.route.block || r.route.stalk) return null;
+  const yMin = Math.min(state.los + 1, END_LINE_OPP - 1.8);
+  if (ux < -0.15) {
+    const t = Math.max(0, (x - SIDELINE_OUTLET) / -ux);
+    return { x: SIDELINE_OUTLET, y: clamp(y + uy * t, yMin, END_LINE_OPP - 1.8) };
+  }
+  if (ux > 0.15) {
+    const t = Math.max(0, (FIELD_WIDTH - SIDELINE_OUTLET - x) / ux);
+    return { x: FIELD_WIDTH - SIDELINE_OUTLET, y: clamp(y + uy * t, yMin, END_LINE_OPP - 1.8) };
+  }
+  return null;
+}
+function sidelineBrakeWall(state, r, x, y, ux, uy, v) {
+  const wall = sidelineWall(state, r, x, y, ux, uy);
+  if (!wall) return null;
+  const d = hypot(wall.x - x, wall.y - y);
+  const aBrake = r.attrs.decel * 0.75;
+  const brakeDist = (v * v) / (2 * aBrake) + 0.35;
+  return d <= brakeDist || x <= SIDELINE_OUTLET + 0.25 || x >= FIELD_WIDTH - SIDELINE_OUTLET - 0.25 ? wall : null;
+}
+function stepSidelineOutlet(state, r, dt) {
+  const sl = r.route && r.route.sideline;
+  if (!sl) return false;
+  if (sl.phase === "brake") {
+    r.faceTarget = null;
+    steer(r, sl.x, sl.y, dt, { arrive: true, speedFrac: r.route.pace || 1, brakeScale: 0.75 });
+    const d = hypot(sl.x - r.x, sl.y - r.y);
+    const intoWall = sl.x < FIELD_WIDTH / 2 ? -r.vx : r.vx;
+    if (d < 0.25 || (Math.abs(r.x - sl.x) < 0.5 && intoWall < 0.4)) {
+      const back = sidelineOutletTarget(state, r.x, r.y);
+      r.route.sideline = { phase: "back", x: back.x, y: back.y };
+    }
+    return true;
+  }
+  r.faceTarget = { x: state.qb.x, y: state.qb.y };
+  steer(r, sl.x, sl.y, dt, { arrive: true, speedFrac: SIDELINE_OUTLET_PACE, brakeScale: 0.75 });
+  if (hypot(sl.x - r.x, sl.y - r.y) < 0.25) {
+    r.status = "settled";
+    r.settleX = r.x;
+    r.route.sideline = null;
+  }
+  return true;
+}
+function keepInside(state, r, dt) {
   // Turning, he sheds speed across the field at about his acceleration.
   const room = (v) => (v * v) / (2 * r.attrs.accel) + INSIDE;
   if (r.vy > 0.5 && END_LINE_OPP - r.y < (r.vy * r.vy) / (2 * r.attrs.decel) + INSIDE) {
     r.status = "settled";
     r.settleX = r.x;
+    if (r.route) r.route.sideline = null;
     brake(r, dt);
     return true;
+  }
+  if (r.route && r.route.sideline) return stepSidelineOutlet(state, r, dt);
+  if (r.route && !r.route.vertical && !r.route.block && !r.route.stalk && Math.abs(r.vx) > 0.5) {
+    const sp = speedOf(r);
+    const wall = sp > 0.5 ? sidelineBrakeWall(state, r, r.x, r.y, r.vx / sp, r.vy / sp, sp) : null;
+    if (wall) {
+      r.route.sideline = { phase: "brake", x: wall.x, y: wall.y };
+      return stepSidelineOutlet(state, r, dt);
+    }
   }
   const edge = r.vx < -0.5 ? r.x : r.vx > 0.5 ? FIELD_WIDTH - r.x : Infinity;
   if (edge < room(Math.abs(r.vx))) {
@@ -3021,20 +3138,22 @@ function receiverStep(state, r, dt) {
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
     if (r.status === "check") r.status = "route";
     if (state.t - state.ball.releaseT > 0.12) {
-      // Adjust to the ball: get to the catch point when it gets there.
+      // Adjust to the ball: get to the catch point when it gets there, staying inside the sideline.
       const b = state.ball;
       const remain = Math.max(0.05, b.T - (state.t - b.releaseT));
-      const dx = b.target.x - r.x;
+      const bx = clamp(b.target.x, 0.4, FIELD_WIDTH - 0.4);
+      const dx = bx - r.x;
       const dy = b.target.y - r.y;
       const need = hypot(dx, dy) / remain;
       r.faceTarget = null;
-      if (need > r.attrs.speed * 1.05) steer(r, b.target.x, b.target.y, dt, { arrive: false });
-      else steer(r, b.target.x, b.target.y, dt, { arrive: true, brakeScale: 0.75 });
+      if (need > r.attrs.speed * 1.05) steer(r, bx, b.target.y, dt, { arrive: false });
+      else steer(r, bx, b.target.y, dt, { arrive: true, brakeScale: 0.75 });
       return;
     }
   }
   if (r.status === "blocking") return;
-  if (keepInside(r, dt)) return;
+  if (state.scramble && state.t - state.scramble.t0 > 0.3 && r.route && !r.route.block && r.route.sideline) r.route.sideline = null;
+  if (keepInside(state, r, dt)) return;
   const route = r.route;
   if (state.scramble && state.t - state.scramble.t0 > 0.3 && !route.block) {
     const tgt = scrambleTarget(r, state.qb, state.los, state.scramble.dir);
@@ -3065,7 +3184,9 @@ function receiverStep(state, r, dt) {
       }
     }
     r.faceTarget = { x: state.qb.x, y: state.qb.y };
-    if (near && nd < 3) steer(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, r.settleX - 2, r.settleX + 2), r.y, dt, { speedFrac: 0.4 });
+    const lo = Math.max(r.settleX - 2, Math.min(r.settleX, SIDELINE_OUTLET));
+    const hi = Math.min(r.settleX + 2, Math.max(r.settleX, FIELD_WIDTH - SIDELINE_OUTLET));
+    if (near && nd < 3) steer(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, lo, hi), r.y, dt, { speedFrac: 0.4 });
     else brake(r, dt);
     return;
   }
@@ -3079,6 +3200,11 @@ function receiverStep(state, r, dt) {
     const l = hypot(dx, dy) || 1;
     let ux = dx / l;
     let uy = dy / l;
+    const wall = sidelineBrakeWall(state, r, r.x, r.y, ux, uy, speedOf(r));
+    if (wall) {
+      route.sideline = { phase: "brake", x: wall.x, y: wall.y };
+      return stepSidelineOutlet(state, r, dt);
+    }
     if ((r.x < 2 && ux < 0) || (r.x > FIELD_WIDTH - 2 && ux > 0)) ux = 0;
     if (r.y > END_LINE_OPP - 1.8 && uy > 0) {
       // Out of room at the back of the end zone: settle and work for the ball.
@@ -3092,6 +3218,17 @@ function receiverStep(state, r, dt) {
   let wp = pts[route.idx];
   const zoneCoverage = zoneFor(state, r);
   if (wp.window && zoneCoverage && !route.windowPicked && hypot(wp.x - r.x, wp.y - r.y) < WINDOW_LOOK) wp = pts[route.idx] = findWindow(state, r, wp, route);
+  if (!wp.stop) {
+    const canOutlet = (route.idx === pts.length - 1 && !(wp.settleVsZone && zoneCoverage)) || wp.x <= SIDELINE_OUTLET + 0.1 || wp.x >= FIELD_WIDTH - SIDELINE_OUTLET - 0.1;
+    if (canOutlet) {
+      const l0 = hypot(wp.x - r.x, wp.y - r.y) || 1;
+      const wall = sidelineBrakeWall(state, r, r.x, r.y, (wp.x - r.x) / l0, (wp.y - r.y) / l0, speedOf(r));
+      if (wall) {
+        route.sideline = { phase: "brake", x: wall.x, y: wall.y };
+        return stepSidelineOutlet(state, r, dt);
+      }
+    }
+  }
   // Into a break that comes back (hitch, curl, comeback) he sinks his hips
   // and slows at the top of the stem instead of running through it.
   // A sharp cut (a turn of more than 45 degrees, or a break back to a stop)
