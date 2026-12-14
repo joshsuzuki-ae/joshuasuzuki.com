@@ -530,7 +530,7 @@ export function numberColorsFor(uni) {
       if (!outline || contrastRatio(fill, outline) < 9.0) {
         outline = wantDark ? "#101820" : "#ffffff";
       }
-      outlineWeight = 0.11;
+      outlineWeight = 0.058;
     }
   } else if (jLum < 0.12) {
     outlineWeight = 0.055;

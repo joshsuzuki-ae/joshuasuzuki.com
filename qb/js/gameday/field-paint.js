@@ -269,7 +269,7 @@ function bleedTransparent(ctx, x, y, w, h, hex) {
 // One jersey number in the square cell whose top left corner is (cx, cy).
 export function paintNumber(ctx, n, cx, cy, cell, fill, outline, outlineWeight = 0.08, bleed = true) {
   const digits = n < 10 ? [n] : [Math.floor(n / 10), n % 10];
-  const h = cell * 0.78;
+  const h = cell * 0.8;
   const w = h * 0.58;
   const gap = w * 0.16;
   const total = digits.length * w + (digits.length - 1) * gap;
@@ -281,10 +281,10 @@ export function paintNumber(ctx, n, cx, cy, cell, fill, outline, outlineWeight =
     ctx.scale(1, -1);
     if (outline) {
       ctx.fillStyle = outline;
-      blockDigit(ctx, d, 0, 0, w, h, 0.285, w * outlineWeight);
+      blockDigit(ctx, d, 0, 0, w, h, 0.295, w * outlineWeight);
     }
     ctx.fillStyle = fill;
-    blockDigit(ctx, d, 0, 0, w, h, 0.285, 0);
+    blockDigit(ctx, d, 0, 0, w, h, 0.295, 0);
     ctx.restore();
     x += w + gap;
   }
