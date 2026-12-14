@@ -1,6 +1,7 @@
 import { tendencies } from "../../qb/js/sim/game.js";
 import { COVERAGES, DOWN_BUCKETS, downBucket, runRead, matchPersonnel as enginePersonnel, personnelName, leanCoverage, recognition, defenseKnobs, conceptBeats } from "../../qb/js/sim/defense.js";
 import { FORMATIONS } from "../../qb/js/sim/offense.js";
+import { ROUTES } from "../../qb/js/sim/routes.js";
 import { clamp } from "../../qb/js/sim/geom.js";
 import { playOf, formDefOf, runSide } from "./call.js";
 import { isCustomCall, customCallSignature } from "./custom.js";
@@ -12,6 +13,254 @@ import { isRun } from "./install.js";
 
 const BUCKETS = DOWN_BUCKETS;
 const TWO_HIGH = new Set(["cover2", "tampa2", "twoMan", "cover4", "cover6", "palms"]);
+const DOUBLE_MOVES = new Set(["sluggo", "outUp"]);
+const QUICK_IN = new Set(["slant", "glance"]);
+const WHIP_SNAG = new Set(["whip", "snag"]);
+const MESH_CROSS = new Set(["meshHigh", "meshLow", "shallow", "angle"]);
+const CURL_HITCH = new Set(["curl", "hitch", "stick", "stickOut", "quickOut", "speedOut", "out"]);
+const FLAT_ROUTES = new Set(["flat", "arrow", "checkdown", "swing", "bubble"]);
+const SEAM_VERT = new Set(["seam", "bendSeam", "go", "fade"]);
+const DEEP_IN = new Set(["post", "deepCross", "dig", "daggerDig", "basic"]);
+const DEEP_OUT = new Set(["corner", "comeback", "sail"]);
+const SCREEN_ROUTES = new Set(["screen", "bubble", "shovel"]);
+const NON_ROUTE = new Set(["block", "stalk", "mesh"]);
+
+// Extract what a built pass call actually IS on the field (who runs what,
+// where it attacks, the drop, protection, and formation) — never a concept name.
+function scoutCallProfile(call, formDef) {
+  const c = call.custom;
+  if (!c) return null;
+  const routes = c.routes || {};
+  const reads = c.reads || [];
+  const readRank = new Map(reads.map((r, i) => [r, i]));
+  let doubleMove = 0;
+  let quickIn = 0;
+  let whipSnag = 0;
+  let meshCross = 0;
+  let wheel = 0;
+  let curlHitch = 0;
+  let flat = 0;
+  let seamVert = 0;
+  let deepIn = 0;
+  let deepOut = 0;
+  let screen = 0;
+  let receiversOut = 0;
+  for (const [role, rk] of Object.entries(routes)) {
+    if (!rk || NON_ROUTE.has(rk)) continue;
+    receiversOut += 1;
+    const rank = readRank.has(role) ? readRank.get(role) : 4;
+    const w = rank === 0 ? 1.6 : rank === 1 ? 1.1 : rank === 2 ? 0.65 : 0.35;
+    if (DOUBLE_MOVES.has(rk)) doubleMove += w;
+    else if (QUICK_IN.has(rk)) quickIn += w;
+    else if (WHIP_SNAG.has(rk)) whipSnag += w;
+    else if (MESH_CROSS.has(rk)) meshCross += w;
+    else if (rk === "wheel") wheel += w;
+    else if (CURL_HITCH.has(rk)) curlHitch += w;
+    else if (SEAM_VERT.has(rk)) seamVert += w;
+    else if (DEEP_IN.has(rk)) deepIn += w;
+    else if (DEEP_OUT.has(rk)) deepOut += w;
+    else if (SCREEN_ROUTES.has(rk)) screen += w;
+    else if (FLAT_ROUTES.has(rk)) flat += w;
+    else if (ROUTES[rk] && ROUTES[rk].depth === "deep") seamVert += w;
+  }
+  const action = c.action || "dropback";
+  return {
+    doubleMove,
+    quickIn,
+    whipSnag,
+    meshCross,
+    wheel,
+    curlHitch,
+    flat,
+    seamVert,
+    deepIn,
+    deepOut,
+    screen,
+    receiversOut,
+    fiveOut: receiversOut >= 5 || !!(formDef && formDef.empty),
+    heavyPro: receiversOut <= 2 || call.protection === "max",
+    action,
+    slowDrop: action === "dropback" || action === "pa",
+    underCenter: !!(formDef && formDef.qb === "center"),
+    boot: action === "boot",
+    isScreen: action === "screen",
+    empty: !!(formDef && formDef.empty),
+    bunch: !!(formDef && formDef.shell === "bunch"),
+    condensed: !!(formDef && formDef.condensed),
+  };
+}
+
+// Football matchup score between a scouted route/drop/protection profile and a
+// coverage call (>0 answers the call; <0 the call exploits that coverage).
+function coverageScoreForProfile(p, covKey) {
+  let s = 0;
+  // Double moves burn squatting 2-high cloud corners; quarters/match stay on top
+  // and pressure disrupts them when the QB stays in the pocket.
+  if (p.doubleMove > 0) {
+    if (covKey === "cover2" || covKey === "tampa2") s -= 3.2 * p.doubleMove;
+    else if (p.boot) {
+      if (covKey === "simPressure" || covKey === "cover3" || covKey === "cover6" || covKey === "cover3Match") s += 1.8 * p.doubleMove;
+      else if (covKey === "fireZone" || covKey === "cover4") s += 0.6 * p.doubleMove;
+      else if (covKey === "palms") s -= 0.4 * p.doubleMove;
+    } else {
+      if (covKey === "cover4" || covKey === "cover1Dog") s += 2.2 * p.doubleMove;
+      else if (covKey === "simPressure" || covKey === "cover1Blitz") s += 1.7 * p.doubleMove;
+      else if (covKey === "palms") s += 0.3 * p.doubleMove;
+      else if (covKey === "cover3Match") s -= 2.2 * p.doubleMove;
+      else if (covKey === "cover6" || covKey === "cover3") s -= 1.2 * p.doubleMove;
+    }
+  }
+  // Quick inside breaks (slant/glance) find holes in soft 2-high; condensed
+  // bunch rubs straight man so zone exchange / zero blitz answers it instead.
+  if (p.quickIn > 0 && !p.boot) {
+    if (covKey === "cover2" || covKey === "tampa2" || covKey === "cover6") s -= 2.4 * p.quickIn;
+    if (p.bunch && p.condensed) {
+      if (covKey === "cover0" || covKey === "fireZone" || covKey === "simPressure" || covKey === "palms" || covKey === "cover4") s += 1.65 * p.quickIn;
+      else if (covKey === "cover1" || covKey === "cover1Dog" || covKey === "cover3" || covKey === "cover3Match") s -= 1.6 * p.quickIn;
+    } else if (p.whipSnag === 0) {
+      if (covKey === "cover1") s += 2.2 * p.quickIn;
+      else if (covKey === "cover0" || covKey === "cover1Dog") s += 1.85 * p.quickIn;
+      else if (covKey === "cover1Blitz" || covKey === "fireZone") s += 0.9 * p.quickIn;
+      else if (covKey === "twoMan" && p.deepIn === 0 && p.wheel === 0) s -= 0.8 * p.quickIn;
+      else if ((covKey === "cover4" || covKey === "palms") && p.doubleMove === 0) s -= 1.2 * p.quickIn;
+    }
+  }
+  // Option/whip & snag breaks separate from pure man; zone eyes sit on them.
+  if (p.whipSnag > 0 && p.doubleMove === 0) {
+    if (covKey === "cover1" || covKey === "cover0" || covKey === "twoMan" || covKey === "cover2") s -= 1.9 * p.whipSnag;
+    else if (covKey === "simPressure" || covKey === "cover3" || covKey === "cover3Match" || covKey === "cover4") s += 1.7 * p.whipSnag;
+  }
+  // Wheel + mesh stresses flat/quarters zones; man + 5-man fire-zone/zero stop it.
+  if (p.wheel > 0) {
+    const mw = p.wheel + 0.5 * p.meshCross;
+    if (covKey === "fireZone" || covKey === "twoMan" || covKey === "cover0" || covKey === "simPressure" || covKey === "cover3") s += 1.8 * mw;
+    else if (covKey === "cover2" || covKey === "cover6" || covKey === "palms" || covKey === "cover1Blitz") s -= 2.2 * mw;
+  } else if (p.meshCross > 0) {
+    if (covKey === "cover0" || covKey === "cover1Dog" || covKey === "fireZone" || covKey === "twoMan" || covKey === "simPressure") s += 1.0 * p.meshCross;
+    else if (covKey === "cover6" || covKey === "palms" || covKey === "cover4") s -= 0.9 * p.meshCross;
+  }
+  // Vertical seams stretch split-safety/quarters zones; man & pressure carry them.
+  if (p.seamVert > 0) {
+    if (covKey === "cover4" || covKey === "cover6" || covKey === "palms") s -= 1.8 * p.seamVert;
+    else if (covKey === "cover1Dog" || covKey === "cover0" || covKey === "cover1" || covKey === "cover1Blitz" || covKey === "tampa2" || covKey === "twoMan") s += 1.45 * p.seamVert;
+  }
+  // Deep middle breakers (post / dig / deep cross).
+  if (p.deepIn > 0) {
+    if (p.curlHitch >= p.deepOut && p.curlHitch > 0) {
+      // Post + hitch exploits soft off-zone CBs; man, fire-zone & Tampa 2 jump it.
+      if (covKey === "cover3" || covKey === "cover3Match" || covKey === "cover6" || covKey === "cover4") s -= 1.8 * p.deepIn;
+      else if (covKey === "fireZone" || covKey === "twoMan" || covKey === "cover1" || covKey === "cover1Blitz" || covKey === "tampa2") s += 1.65 * p.deepIn;
+    } else if (p.deepOut > 0.6 && !p.boot) {
+      // Post + corner / comeback: cap the sideline with 2-high or blitz before it breaks.
+      const d = p.deepIn + 0.6 * p.deepOut;
+      if (covKey === "cover0" || covKey === "cover1Dog" || covKey === "tampa2" || covKey === "cover2" || covKey === "cover4") s += 1.3 * d;
+      else if (covKey === "cover6" || covKey === "cover1Blitz" || covKey === "fireZone" || covKey === "simPressure") s -= 1.3 * d;
+    } else if (!p.boot) {
+      // Pure deep in-breakers (Yankee, Long-Fake Dig, Post-Deep cross).
+      if (covKey === "cover0" || covKey === "cover1Dog" || covKey === "palms" || covKey === "cover4" || covKey === "cover1Blitz") s += 1.25 * p.deepIn;
+      else if (covKey === "twoMan") s += (p.action === "pa" ? -0.9 : 1.25) * p.deepIn;
+      else if (covKey === "cover3" || covKey === "cover3Match" || covKey === "cover6") s -= 1.2 * p.deepIn;
+      if (p.action === "pa" && (covKey === "tampa2" || covKey === "cover2")) s -= 1.4 * p.deepIn;
+    }
+  }
+  // Curl-flat / quick-out timing without deep shots or whip.
+  if (p.curlHitch > 0 && p.deepIn === 0 && p.doubleMove === 0 && p.whipSnag === 0) {
+    if (p.empty) {
+      if (covKey === "cover0" || covKey === "cover1Dog" || covKey === "cover2" || covKey === "twoMan" || covKey === "simPressure") s += 1.3 * p.curlHitch;
+      else if (covKey === "cover4" || covKey === "cover6" || covKey === "tampa2" || covKey === "cover1Blitz") s -= 1.3 * p.curlHitch;
+    } else if (p.quickIn === 0) {
+      if (covKey === "cover2" || covKey === "fireZone" || covKey === "cover3Match" || covKey === "tampa2") s += 1.5 * p.curlHitch;
+      else if (covKey === "cover0" || covKey === "cover1Dog" || covKey === "cover1Blitz" || covKey === "cover4") s -= 1.3 * p.curlHitch;
+    }
+  }
+  // Screens beat blitzes; zone vision rallies to them.
+  if (p.isScreen || (p.screen > 0 && p.doubleMove === 0)) {
+    const sw = p.isScreen ? 2.2 : p.screen;
+    if (covKey === "cover0" || covKey === "cover1Dog" || covKey === "cover1Blitz") s -= 1.8 * sw;
+    else if (covKey === "cover2" || covKey === "cover3" || covKey === "cover4" || covKey === "palms" || covKey === "cover3Match" || covKey === "simPressure") s += 1.3 * sw;
+  }
+  // Drop & protection structure: boot outflanks man/zero; 5-out dropback
+  // without a blocking back invites blitz; max-pro deep shots invite coverage/dog.
+  if (p.boot) {
+    if (covKey === "cover0") s -= 3.8;
+    else if (covKey === "cover1Dog" || covKey === "cover1Blitz") s -= 3.0;
+    else if (covKey === "cover1" || covKey === "twoMan") s -= 2.4;
+    else if (covKey === "cover2" || covKey === "tampa2") s -= 2.4;
+    else if (covKey === "simPressure") s += 2.8;
+    else if (covKey === "cover6" || covKey === "cover3") s += 2.4;
+    else if (covKey === "cover3Match") s += 2.1;
+    else if (covKey === "fireZone") s += 1.0;
+    else if (covKey === "cover4") s += 0.5;
+    else if (covKey === "palms") s -= 0.5;
+  } else if (!p.isScreen) {
+    const pureCurlFlat = p.curlHitch > 1.2 && p.quickIn === 0 && p.deepIn === 0 && p.seamVert === 0 && !p.empty;
+    if (p.fiveOut && p.whipSnag === 0 && !pureCurlFlat) {
+      if (covKey === "cover0") s += 1.4;
+      else if (covKey === "cover1Dog") s += 1.45;
+      else if (covKey === "fireZone" || covKey === "simPressure" || covKey === "twoMan") s += 0.95;
+    }
+    if (p.slowDrop && p.underCenter && !pureCurlFlat && !p.heavyPro) {
+      if (covKey === "cover0" || covKey === "cover1Dog" || covKey === "fireZone") s += 0.85;
+    }
+    // Max-protect 2-man route shots pick up zero blitz; drop numbers into coverage.
+    if (p.receiversOut <= 2) {
+      if (covKey === "cover0") s -= 1.9;
+      else if (covKey === "palms" || covKey === "cover4" || covKey === "cover1Blitz" || covKey === "cover1" || covKey === "simPressure") s += 1.3;
+    }
+    if (p.heavyPro && p.whipSnag > 0) {
+      if (covKey === "simPressure" || covKey === "cover3" || covKey === "cover3Match" || covKey === "cover4") s += 1.4;
+      else if (covKey === "cover0" || covKey === "cover1" || covKey === "twoMan") s -= 1.4;
+    }
+  }
+  return s;
+}
+
+// Adjust a coverage menu for repeated built calls from this formation using
+// both structural scouting (what the routes/drop/pro are) and live sideline
+// evidence (which coverages actually stopped or got beaten on this formation).
+function adaptCustomMenu(menu, dc, formKey, currentSig) {
+  const relevant = dc.log.filter((e) => e.custom && !e.run && e.formation === formKey);
+  if (!relevant.length) return { menu, answers: new Set() };
+  const nSame = relevant.filter((e) => e.sig === currentSig).length;
+  const totalW = menu.reduce((a, [, w]) => a + w, 0);
+  const avgW = totalW / Math.max(1, menu.length);
+  // On repeated built looks, stop leaning on generic down-and-distance priors
+  // (which bury low-frequency blitz/match answers) and dial up the actual answer.
+  const flat = Math.min(0.88, 0.25 * relevant.length + 0.18 * nSame);
+  const strength = Math.min(3.2, 0.75 + 0.65 * relevant.length + 0.35 * nSame);
+  const scored = menu.map(([covKey, weight]) => {
+    const cov = COVERAGES[covKey];
+    let sum = 0;
+    let wSum = 0;
+    for (const e of relevant) {
+      const w = e.sig === currentSig ? 1.5 : 0.65;
+      wSum += w;
+      if (e.profile) sum += coverageScoreForProfile(e.profile, covKey) * w;
+      if (e.coverage === covKey) {
+        if (e.success || e.yards >= 10) sum -= (e.yards >= 18 ? 4.4 : e.yards >= 10 ? 2.8 : 1.7) * w;
+        else if (e.sack || e.int) sum += 3.2 * w;
+        else if (e.yards <= 4) sum += (e.yards <= 0 ? 2.4 : 1.4) * w;
+      } else if (e.family && e.family === cov.family) {
+        if (e.success || e.yards >= 10) sum -= (e.yards >= 18 ? 1.1 : 0.45) * w;
+        else if (e.sack || e.int || e.yards <= 2) sum += 0.5 * w;
+      }
+    }
+    return { covKey, weight, avg: sum / Math.max(1, wSum) };
+  });
+  const bestAvg = scored.reduce((m, r) => (r.avg > m ? r.avg : m), -1e9);
+  const answers = new Set();
+  const adjusted = scored.map(({ covKey, weight, avg }) => {
+    if (avg >= 0.6 && avg >= bestAvg - 2.2) answers.add(covKey);
+    const prior = (1 - flat) * weight + flat * avgW;
+    // Rank against the top scouted answer using pure arithmetic (no Math.exp/
+    // Math.pow so the deterministic-math gate stays clean) without cap collisions.
+    const gap = Math.max(0, bestAvg - avg);
+    const penal = avg < 0 ? 1 + 0.55 * (-avg) * strength : 1;
+    const mult = 1 / ((1 + 0.27 * gap * strength) * (1 + 0.27 * gap * strength) * penal);
+    return [covKey, Math.max(0.0001, prior * mult)];
+  });
+  return { menu: adjusted, answers };
+}
 
 export const bucketOf = downBucket;
 
@@ -70,7 +319,16 @@ export function expectRun(dc, sit, look) {
 
 // Who he sends on when he sees the offense's grouping.
 export function matchPersonnel(dc, sit, personnel, { hurry = false } = {}) {
-  return enginePersonnel(personnel, sit, { runRead: expectRun(dc, sit, { personnel }), hurry, last: dc.lastPersonnel });
+  const base = enginePersonnel(personnel, sit, { runRead: expectRun(dc, sit, { personnel }), hurry, last: dc.lastPersonnel });
+  if (hurry || base !== "base") return base;
+  // Once an offense has shown it is passing (or spreading empty) out of heavy
+  // personnel (12/13/21), he adjusts into Nickel instead of staying in Base.
+  const seen = dc.log.filter((e) => e.custom && e.personnel === personnel);
+  if (seen.length >= 2) {
+    const passes = seen.filter((e) => !e.run).length;
+    if (passes / seen.length >= 0.7 || seen.some((e) => e.empty)) return "nickel";
+  }
+  return base;
 }
 
 export { personnelName };
@@ -90,18 +348,23 @@ function seenBefore(dc, call) {
 export function callDefense(dc, sit, call, knobs, opts = {}) {
   const rng = dc.dice;
   const play = playOf(call);
-  const formDef = isCustomCall(call) ? formDefOf(call) : null;
+  const custom = isCustomCall(call);
+  const formDef = custom ? formDefOf(call) : null;
   const formKey = lookFormKey(call);
+  const currentSig = custom ? customCallSignature(call) : null;
   const personnel = matchPersonnel(dc, sit, call.personnel, opts);
   const pRun = expectRun(dc, sit, formDef ? { personnel: call.personnel, formation: call.formation, formDef, qb: formDef.qb, empty: !!formDef.empty } : { personnel: call.personnel, formation: call.formation });
   const lean = pRun - 0.5;
   const base = tendencies({ down: sit.down, togo: sit.togo, los: sit.los }, knobs).calls;
   const why = [];
   // What you've thrown from this formation: he leans to the coverages that
-  // stop it. The same concept from a new look gets a fresh answer.
+  // stop it. Sheet calls read the measured concept table; built calls are
+  // learned from their routes, drop, protection, formation and results.
   const thrown = new Map();
-  for (const e of dc.log) if (e.formation === formKey && !e.run && (!e.custom || e.isNamedConcept)) thrown.set(e.concept, (thrown.get(e.concept) || 0) + 1);
-  const menu = leanCoverage(base, { runRead: pRun, personnel, hitDeep: dc.heat.deep > 0, pressureWon: dc.heat.blitz > 0, pressureBeaten: dc.heat.cool > 0, thrown, sit });
+  for (const e of dc.log) if (e.formation === formKey && !e.run && !e.custom) thrown.set(e.concept, (thrown.get(e.concept) || 0) + 1);
+  let menu = leanCoverage(base, { runRead: pRun, personnel, hitDeep: dc.heat.deep > 0, pressureWon: dc.heat.blitz > 0, pressureBeaten: dc.heat.cool > 0, thrown, sit });
+  const adapted = adaptCustomMenu(menu, dc, formKey, currentSig);
+  menu = adapted.menu;
   const coverage = opts.coverage || rng.weighted(menu);
   const seen = seenBefore(dc, call);
   const run = isRun(play);
@@ -112,7 +375,7 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   const played = defenseKnobs(one, { seen, runRead: pRun, kind });
   const mods = { defReact: played.defReact, rushTime: played.rushTime, ballHawk: played.ballHawk, runKey: run ? recognition(seen).runKey : 0 };
   if (seen >= 1) {
-    const answered = !run && (!play.custom || play.isNamedConcept) && !conceptBeats(play.concept, coverage, sit);
+    const answered = !run && (custom ? adapted.answers.has(coverage) : !conceptBeats(play.concept, coverage, sit));
     why.push(`He has seen ${play.name} from this formation ${seen === 1 ? "once" : `${seen} times`} already: ${answered ? "he called a coverage to take it away, and they" : "they"} ${run ? "fit it faster" : "broke on it faster"}.`);
   }
   const bucket = bucketOf(sit.down, sit.togo);
@@ -146,11 +409,13 @@ export function recordPlay(dc, sit, call, defense, outcome) {
   const custom = isCustomCall(call);
   const formDef = custom ? formDefOf(call) : null;
   const run = outcome.kind === "run";
+  const cov = COVERAGES[defense.coverage];
   dc.log.push({
     bucket: bucketOf(sit.down, sit.togo),
     personnel: call.personnel,
     formation: lookFormKey(call),
     align: alignmentOf(call.formation, formDef),
+    empty: !!(formDef && formDef.empty),
     play: call.play,
     sig: custom ? customCallSignature(call) : null,
     custom,
@@ -158,10 +423,15 @@ export function recordPlay(dc, sit, call, defense, outcome) {
     concept: play.concept,
     name: play.name,
     type: play.type,
+    profile: custom && !run ? scoutCallProfile(call, formDef) : null,
+    coverage: defense.coverage,
+    family: cov ? cov.family : null,
     run,
     side: run ? runSide(call) * call.dir : 0,
     success: !!outcome.success,
     yards: outcome.yards || 0,
+    sack: outcome.kind === "sack",
+    int: outcome.kind === "int",
   });
   dc.lastPersonnel = defense.personnel;
   for (const k of Object.keys(dc.heat)) dc.heat[k] = Math.max(0, dc.heat[k] - 1);
