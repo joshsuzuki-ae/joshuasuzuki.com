@@ -1696,7 +1696,7 @@ test("playtest batch 3: motion follower & post-shift set, pre-snap defender spac
   }
   assert.ok(manFollowersChecked >= 3, `checked ${manFollowersChecked} Zip man-follower snaps`);
 
-  // Broken #2b: Shift pauses ~0.6 s after setting and defense resets cleanly onto landmarks before snap.
+  // Broken #2b: Shift holds the full 1.0 s legal set after setting and defense resets cleanly onto landmarks before snap.
   const shiftCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "shift", protection: "weak", play: "drift", tempo: "normal" });
   const shiftPlay = m.snap.createPlay({ call: shiftCall, defense: neutral({ coverage: "cover3", personnel: "base" }), sit: SIT, seed: 7, team, lineup: m.roster.lineupFor(team, FORMATIONS.iPro) });
   let shiftEndT = null, shiftSnapT = null, shiftMaxOff = 0;
@@ -1717,7 +1717,7 @@ test("playtest batch 3: motion follower & post-shift set, pre-snap defender spac
       break;
     }
   }
-  assert.ok(shiftSnapT - shiftEndT >= 0.58 && shiftSnapT - shiftEndT <= 0.75, `shift pause ${(shiftSnapT - shiftEndT).toFixed(3)} s not ~0.6 s`);
+  assert.ok(shiftSnapT - shiftEndT >= 0.99 && shiftSnapT - shiftEndT <= 1.1, `shift pause ${(shiftSnapT - shiftEndT).toFixed(3)} s not ~1.0 s`);
   assert.ok(shiftMaxOff <= 0.25, `shift defender off landmark by ${shiftMaxOff.toFixed(2)} yd`);
 
   // Broken #2c: Milk tempo + any motion/shift never causes delay of game.
@@ -2452,7 +2452,8 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
               snapped = true;
               if (motion !== "jet") {
                 const pause = prevT - endT;
-                assert.ok(pause >= 0.58 && pause <= 0.85, `${tempo}/${motion}/${formKey}/${cov}: pause ${pause.toFixed(2)} s outside ~0.6 s band`);
+                const [lo, hi] = motion === "shift" ? [0.99, 1.1] : [0.58, 0.85];
+                assert.ok(pause >= lo && pause <= hi, `${tempo}/${motion}/${formKey}/${cov}: pause ${pause.toFixed(2)} s outside ${motion === "shift" ? "~1.0 s" : "~0.6 s"} band`);
               }
               if (tempo === "milk") {
                 assert.ok(prevClock <= 4.05, `${tempo}/${motion}/${formKey}/${cov}: Milk it snapped at clock ${prevClock.toFixed(2)} > 4.0`);
@@ -5001,5 +5002,109 @@ test("playtest batch 8: smooth pre-snap walks, screen-spaced dead-ball tags belo
   const c3 = trial(m, leakCall, { force: () => neutral({ coverage: "cover3", personnel: "base" }), reps: 80 });
   assert.ok(c3.yards >= 10.0, `McVay 3rd & Long 13 Leak Shot vs Cover 3 expected >= 10 YPA, got ${c3.yards.toFixed(1)}`);
   assert.ok(c3.away < 0.3, `McVay 3rd & Long 13 Leak Shot vs Cover 3 throwaways expected < 0.30, got ${c3.away.toFixed(2)}`);
+});
+
+test("Y Shift holds a full 1.0 s legal set in sim time while non-shift set motions stay at 0.6 s", async () => {
+  const m = await modules();
+  const { COVERAGES } = await load("qb/js/sim/defense.js");
+  const { FORMATIONS } = await load("qb/js/sim/offense.js");
+  const team = m.roster.createTeam();
+
+  // Check shiftSystem (Johnson) + non-shiftSystem (Shanahan) across Huddle, Hurry-up and Milk it,
+  // including iPro/dime where defenders walk farthest after the TE shifts.
+  const shiftCases = [
+    { book: "johnson", form: "tight13", play: "duo", pers: "base", cov: "cover3" },
+    { book: "johnson", form: "aceTwins", play: "pa-crossers", pers: "nickel", cov: "cover1" },
+    { book: "johnson", form: "iPro", play: "pa-crossers", pers: "dime", cov: "cover0" },
+    { book: "shanahan", form: "iPro", play: "drift", pers: "dime", cov: "cover0" },
+  ];
+  for (const tempo of ["normal", "hurry", "milk"]) {
+    for (const c of shiftCases) {
+      const f = FORMATIONS[c.form];
+      const call = m.call.normalizeCall({ book: c.book, personnel: f.personnel, formation: c.form, dir: 1, play: c.play, motion: "shift", tempo });
+      const play = m.snap.createPlay({ call, defense: neutral({ coverage: c.cov, personnel: c.pers }), sit: SIT, seed: 101, team, lineup: m.roster.lineupFor(team, f) });
+      const s = play.state;
+      let doneT = null;
+      let donePos = null;
+      let sawDefWalkAfterDone = false;
+      let maxManDrift = 0;
+      let preSnapMan = null;
+      let snapped = false;
+      for (let i = 0; i < 800; i++) {
+        if (s.motion && s.motion.done && doneT === null) {
+          doneT = s.t;
+          const man = s.byId[s.motion.id];
+          donePos = { x: man.x, y: man.y };
+        }
+        if (doneT !== null && s.phase === "presnap") {
+          assert.equal(s.hc.postMotion, null, `${c.book}/${c.form}/${tempo}: postMotion snapshot must wait until snap after 1.0 s set`);
+          const man = s.byId[s.motion.id];
+          maxManDrift = Math.max(maxManDrift, Math.hypot(man.x - donePos.x, man.y - donePos.y));
+          preSnapMan = { vx: man.vx, vy: man.vy, facing: man.facing };
+          for (const d of s.defense) {
+            if (Math.hypot(d.vx, d.vy) > 0.3) sawDefWalkAfterDone = true;
+          }
+        }
+        const prevPhase = s.phase;
+        const prevT = s.t;
+        const prevClock = s.playClock;
+        play.tick();
+        assert.notEqual(s.result && s.result.kind, "delay", `${c.book}/${c.form}/${tempo} delayed`);
+        if (prevPhase === "presnap" && s.phase === "live") {
+          snapped = true;
+          const pause = prevT - doneT;
+          assert.ok(pause >= 1.0 && pause <= 1.05, `${c.book}/${c.form}/${tempo}: shift set pause ${pause.toFixed(3)} s must be >= 1.0 s`);
+          assert.ok(prevClock > 0.85, `${c.book}/${c.form}/${tempo}: shift clipped near play-clock floor (${prevClock.toFixed(2)} s)`);
+          assert.ok(maxManDrift <= 0.02, `${c.book}/${c.form}/${tempo}: shifting TE drifted ${maxManDrift.toFixed(3)} yd after setting`);
+          assert.equal(Math.hypot(preSnapMan.vx, preSnapMan.vy), 0, `${c.book}/${c.form}/${tempo}: shifting TE still moving before snap`);
+          const faceErr = Math.abs(Math.atan2(Math.sin(preSnapMan.facing - Math.PI / 2), Math.cos(preSnapMan.facing - Math.PI / 2)));
+          assert.ok(faceErr < 0.05, `${c.book}/${c.form}/${tempo}: shifting TE not squared downfield (err ${faceErr.toFixed(2)} rad)`);
+          assert.equal(s.hc.postMotion?.source, "drawn", `${c.book}/${c.form}/${tempo}: postMotion drawn snapshot captured at snap`);
+          for (const d of s.defense) {
+            const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+            let k = s.tell || 0;
+            if (blitzer) k = Math.min(1, k * 1.25);
+            if (COVERAGES[s.coverageKey]?.fake && !blitzer && d.y - s.los < 3) k = 0;
+            const tx = d.show.x + (d.truePre.x - d.show.x) * k;
+            const ty = d.show.y + (d.truePre.y - d.show.y) * k;
+            const off = Math.hypot(d.x - tx, d.y - ty);
+            assert.ok(off <= 0.25, `${c.book}/${c.form}/${tempo}: ${d.role} off landmark by ${off.toFixed(2)} yd at snap`);
+            const snapD = s.hc.postMotion.def[d.id];
+            const snapOff = Math.hypot(snapD.x - tx, snapD.y - ty);
+            assert.ok(snapOff <= 0.25, `${c.book}/${c.form}/${tempo}: postMotion ${d.role} off settled landmark by ${snapOff.toFixed(2)} yd`);
+          }
+          break;
+        }
+      }
+      assert.ok(snapped, `${c.book}/${c.form}/${tempo} never snapped`);
+      if (c.form === "iPro" && c.pers === "dime") {
+        assert.ok(sawDefWalkAfterDone, `${c.book}/${c.form}/${tempo}: defenders must finish walking during the 1.0 s shift settle`);
+      }
+    }
+  }
+
+  // Non-shift set motions stay at ~0.6 s.
+  for (const [mot, form, playId] of [["across", "gunTrey", "dagger-stick"], ["return", "gunDoubles", "dagger-stick"], ["orbit", "gunDoubles", "dagger-stick"]]) {
+    const f = FORMATIONS[form];
+    const call = m.call.normalizeCall({ book: "shanahan", personnel: f.personnel, formation: form, dir: 1, play: playId, motion: mot, tempo: "normal" });
+    const play = m.snap.createPlay({ call, defense: neutral({ coverage: "cover3", personnel: "nickel" }), sit: SIT, seed: 101, team, lineup: m.roster.lineupFor(team, f) });
+    const s = play.state;
+    let doneT = null;
+    for (let i = 0; i < 800; i++) {
+      if (s.motion && s.motion.done && doneT === null) doneT = s.t;
+      const prevPhase = s.phase;
+      const prevT = s.t;
+      play.tick();
+      if (prevPhase === "presnap" && s.phase === "live") {
+        const pause = prevT - doneT;
+        assert.ok(pause >= 0.58 && pause <= 0.68, `${mot}: set pause ${pause.toFixed(3)} s should stay ~0.6 s`);
+        break;
+      }
+    }
+  }
+
+  // Cadence "Hut!" fires at 0.65 s after a shift sets and 0.25 s after other non-jet motions.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "hc", "js", "main.js"), "utf8");
+  assert.ok(/motionDoneT\s*>=\s*\(m\.type === "shift" \? 0\.65 : 0\.25\)/.test(mainSrc), "Hut! cadence must trigger at 0.65 s for shifts and 0.25 s for other motions");
 });
 

@@ -19,7 +19,8 @@ import { createQb, qbStep } from "./qb-ai.js";
 // setup fields, commands and state; nothing in /qb changes.
 
 const LINE_TIME = 1.1; // seconds at the line before the snap, at least
-const MOTION_SET_TIME = 0.6; // visible beat after non-jet motion/shift stops before the snap
+const MOTION_SET_TIME = 0.6; // visible beat after non-jet motion stops before the snap
+const SHIFT_SET_TIME = 1.0; // full 1-second legal set after a tight-end shift before the snap
 const RESET_MAX_WAIT = 1.0; // safety ceiling for defense realignment after motion/shift
 const RESET_TOL = 0.25; // yards: defender is aligned once within this of his landmark
 const MOTION_REACT_DELAY = 0.25; // seconds after motion starts before non-followers adjust
@@ -169,7 +170,7 @@ export function buildSnap(spec) {
     auto: true,
     book,
     throwSeed: spec.throwSeed,
-    playClock: Math.max(tempo.snapAt + 2.5, who && call.motion !== "jet" ? (call.motion === "orbit" ? 8.0 : 7.0) : 0),
+    playClock: Math.max(tempo.snapAt + 2.5, who && call.motion !== "jet" ? (call.motion === "orbit" ? 8.0 : call.motion === "shift" ? 7.5 : 7.0) : 0),
     // The call's own motion, protection and tag, and the men on the field.
     motion: who ? { type: call.motion, role: who.role } : null,
     protection: dropback ? engineProtection(call) : undefined,
@@ -227,11 +228,13 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
       if (s.motion && s.motion.done && s.motion.type !== "jet") {
         if (play.motionDoneT === null) play.motionDoneT = s.t;
         const sinceDone = s.t - play.motionDoneT;
+        const setTime = s.motion.type === "shift" ? SHIFT_SET_TIME : MOTION_SET_TIME;
+        const maxWait = Math.max(RESET_MAX_WAIT, setTime);
         const defendersReady = s.defense.every((d) => {
           const t = defenderTarget(s, d);
           return hypot(d.x - t.x, d.y - t.y) <= RESET_TOL;
         });
-        setOk = (sinceDone >= MOTION_SET_TIME && defendersReady) || sinceDone >= RESET_MAX_WAIT || s.playClock <= 0.8;
+        setOk = (sinceDone >= setTime && defendersReady) || sinceDone >= maxWait || s.playClock <= 0.8;
       }
       if (readyToSnap(s) && s.t - s.atLineT >= LINE_TIME && setOk) {
         for (const d of s.defense) {
@@ -324,6 +327,12 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
           }
         }
       } else if (s.motion.done) {
+        const man = s.byId[s.motion.id];
+        if (man) {
+          man.vx = 0;
+          man.vy = 0;
+          man.facing = rotateToward(man.facing, Math.PI / 2, 7.5 * DT);
+        }
         for (const d of s.defense) {
           const prev = savedPos.get(d.id);
           if (prev) {
