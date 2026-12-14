@@ -148,7 +148,7 @@ function qbReason(play, result) {
     default: {
       // (The concept's key: he read the key defender and threw the route that man had left.)
       const key = ai.key && ai.key.toId === th.id ? ai.key : null;
-      const keyName = (key && KEY_NAMES[key.job]) || CONCEPTS[s.concept].key;
+      const keyName = (key && KEY_NAMES[key.job]) || (CONCEPTS[s.concept] && CONCEPTS[s.concept].key) || "coverage";
       if (key && !key.right && !done) return ["bad", `He misread the ${keyName} and threw the ${route} to ${who}; the ${routeName(s, key.offId)} was the read.`];
       if (missed) return ["bad", `He threw the ${route} to ${who}, read ${n}; ${missed.label} was more open.`];
       if (!done && th.deep && th.real >= OPEN) return ["info", `The deep ${route} to ${who} was open and the throw missed him: the long ball is his hardest throw.`];
@@ -254,10 +254,16 @@ export function explain(play, entry, grade) {
     if (hcPlay.type !== "screen") {
       // What the replays say about this call against this coverage, next to what it is drawn up for.
       const odds = pct(grade.success);
-      const built = `It is drawn up for ${beatsText(hcPlay.concept)}.`;
-      if (letter === "A" || letter === "B") add(["good", `${cov.name} is a look ${hcPlay.name} beats: it won ${odds} of the replays.${conceptFits(hcPlay.concept, s.coverageKey, { down: s.down, togo: s.togo }) ? "" : ` ${built}`}`]);
-      else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays. ${built}`]);
-      else add(["bad", `${cov.name} takes ${hcPlay.name} away: it won ${odds} of the replays. ${built}`]);
+      if (hcPlay.custom && !hcPlay.isNamedConcept) {
+        if (letter === "A" || letter === "B") add(["good", `${hcPlay.name} beat ${cov.name}: it won ${odds} of the replays.`]);
+        else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays.`]);
+        else add(["bad", `${cov.name} took ${hcPlay.name} away: it won ${odds} of the replays.`]);
+      } else {
+        const built = `It is drawn up for ${beatsText(hcPlay.concept)}.`;
+        if (letter === "A" || letter === "B") add(["good", `${cov.name} is a look ${hcPlay.name} beats: it won ${odds} of the replays.${conceptFits(hcPlay.concept, s.coverageKey, { down: s.down, togo: s.togo }) ? "" : ` ${built}`}`]);
+        else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays. ${built}`]);
+        else add(["bad", `${cov.name} takes ${hcPlay.name} away: it won ${odds} of the replays. ${built}`]);
+      }
     }
     add(cutReason(play, won));
     add(protectionReason(play, result));
