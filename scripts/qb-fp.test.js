@@ -1666,4 +1666,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(mainSrc, /function sitVideoboard\(game, sub\)/, "Sideline view passes live score/status to stadium videoboard");
   assert.match(mainSrc, /if \(app\.sitSnap \|\| app\.sideline\) \{[\s\S]*panel\.hidden = true;/, "Sideline view hides side panel so result lives in one home (banner + sideline card)");
   assert.match(css, /\.fp-stage\.sideline \.banner \{/, "Sideline banner and card sit stacked cleanly below the 3D videoboard");
+  assert.match(mainSrc, /audio\.whistle = \(\) => audio\.sfx\("whistle"\);/, "Every whistle path routes through the single audio.sfx gate");
+  assert.match(mainSrc, /belowBoard: text === "Delay of game"/, "Delay of game banner clears the stadium videoboard");
+  assert.match(mainSrc, /replay: true,\s*coach: true,/, "Helmet spike & kneel suppress QB pocket-clock ring and post-play defender carryover poses");
 });
