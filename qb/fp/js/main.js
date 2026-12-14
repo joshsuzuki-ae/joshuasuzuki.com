@@ -190,6 +190,7 @@ const app = {
   // Where the world drew the QB's eyes last frame, and the way his head faced.
   eye: null,
   head: null,
+  sacker: null,
   qbHidden: false,
   eyeOff: null,
   cut: true,
@@ -333,11 +334,11 @@ const flow = createSnapFlow({
       playCard.close();
       playKey = "";
       syncPlayCard();
-      app.eye = app.head = null;
+      app.eye = app.head = app.sacker = null;
       app.qbHidden = false;
       app.eyeOff = null;
       prevLineK = 1;
-      viewCtx.eye = viewCtx.head = null;
+      viewCtx.eye = viewCtx.head = viewCtx.sacker = null;
       app.sitSnap = null;
       app.sideline = null;
       stage.classList.remove("sideline");
@@ -708,7 +709,7 @@ function finishSitSnap() {
     else if (ser.over.kind === "safety" && audio.enabled) audio.react("sack", { offenseHome: sitOffenseHome() });
   }
   app.cut = true;
-  viewCtx.eye = viewCtx.head = null;
+  viewCtx.eye = viewCtx.head = viewCtx.sacker = null;
   refreshAll();
 }
 
@@ -2527,7 +2528,7 @@ let shownKey = true;
 let skipped = 0;
 let hudTimer = 0;
 let perfTimer = 0;
-const viewCtx = { eye: null, head: null, qbX: 0, qbY: 0, look: app.look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
+const viewCtx = { eye: null, head: null, sacker: null, qbX: 0, qbY: 0, look: app.look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
 const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 60 };
 const hidden = new Set();
 const smooth = (t) => t * t * (3 - 2 * t);
@@ -2578,7 +2579,7 @@ function showPreview() {
   const scenario = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: flow.currentBook() });
   app.preview = startSnap(game, scenario);
   app.theme = themeFor(game);
-  app.eye = app.head = null;
+  app.eye = app.head = app.sacker = null;
   app.qbHidden = false;
   app.eyeOff = null;
   app.cut = true;
@@ -2653,6 +2654,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const helmet = view.mode === "helmet";
   viewCtx.eye = helmet ? app.eye : null;
   viewCtx.head = helmet ? app.head : null;
+  viewCtx.sacker = helmet ? app.sacker : null;
   cameraOf(view, now / 1000, cam);
   picture.aim(cam);
   // (The world is told how far over his eyes the view is carried, so the
@@ -2689,6 +2691,8 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   if (!preview && app.state && playersReady()) firstFrameState = app.state;
   app.cut = false;
   const me = out.players.get(s.qb.id);
+  const sk = !replay && s.phase === "dead" && s.result && s.result.kind === "sack" && s.result.by ? out.players.get(s.result.by) : null;
+  app.sacker = sk && sk.head ? { head: sk.head, chest: sk.chest || sk.head } : null;
   if (!hideQb) {
     if (me && me.eye) {
       if (wasCut || !helmet) {
@@ -2887,7 +2891,7 @@ function frame(now, paint = true) {
     if (k === 1 && prevLineK < 0.95) {
       view.snapped = true;
       app.cut = true;
-      app.eye = app.head = null;
+      app.eye = app.head = app.sacker = null;
       app.qbHidden = false;
       app.eyeOff = null;
     }
@@ -2911,10 +2915,12 @@ function frame(now, paint = true) {
       skipped = 0;
       viewCtx.eye = view.mode === "helmet" ? app.eye : null;
       viewCtx.head = view.mode === "helmet" ? app.head : null;
-    } else if (++skipped > 2) viewCtx.eye = viewCtx.head = null;
+      viewCtx.sacker = view.mode === "helmet" ? app.sacker : null;
+    } else if (++skipped > 2) viewCtx.eye = viewCtx.head = viewCtx.sacker = null;
     else {
       viewCtx.eye = view.mode === "helmet" ? app.eye : null;
       viewCtx.head = view.mode === "helmet" ? app.head : null;
+      viewCtx.sacker = view.mode === "helmet" ? app.sacker : null;
     }
     const held = app.paused || pendingCloseOverlay;
     if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);

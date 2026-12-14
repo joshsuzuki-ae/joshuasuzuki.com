@@ -173,16 +173,19 @@ test("down after the whistle the view tips with his head, however he went down",
     for (let i = 0; i < 240; i++) v.updateView(view, s, ctx, 1 / 60);
     return view;
   };
-  // On his back, his head past straight up, as the world has him after a sack.
+  // On his back, his head past straight up: a scramble keeps DOWN.most; a sack
+  // settles low and near level on the turf (SACK.most / SACK.lean).
   const back = dir(DOWNFIELD + Math.PI - 0.9, 1.34);
-  for (const kind of ["sack", "scramble"]) {
-    const view = settle({ kind }, 0.39, back);
-    assert.ok(Math.abs(view.pitch - v.DOWN.most) < 1e-3, `${kind}: on his back the view tips up, and no further than the most`);
-    assert.ok(Math.abs(view.roll - v.DOWN.lean) < 1e-3, `${kind}: and leans`);
-    assert.ok(Math.abs(v.angleDiff(DOWNFIELD, view.yaw)) < 1e-3, `${kind}: a head past the most doesn't turn the view`);
-  }
+  let view = settle({ kind: "scramble" }, 0.39, back);
+  assert.ok(Math.abs(view.pitch - v.DOWN.most) < 1e-3, "scramble: on his back the view tips up, and no further than the most");
+  assert.ok(Math.abs(view.roll - v.DOWN.lean) < 1e-3, "scramble: and leans");
+  assert.ok(Math.abs(v.angleDiff(DOWNFIELD, view.yaw)) < 1e-3, "scramble: a head past the most doesn't turn the view");
+  view = settle({ kind: "sack" }, 0.39, back);
+  assert.ok(Math.abs(view.pitch - v.SACK.most) < 1e-3, "sack: on his back the view stays low and near level");
+  assert.ok(Math.abs(view.roll - v.SACK.lean) < 1e-3, "sack: with a subtle shoulder lean");
+  assert.ok(Math.abs(v.angleDiff(DOWNFIELD, view.yaw)) < 1e-3, "sack: a head past the most doesn't turn the view");
   // Sliding feet first: sat back, his head a little up and turned.
-  let view = settle({ kind: "scramble" }, 0.8, dir(DOWNFIELD + 0.25, 0.2));
+  view = settle({ kind: "scramble" }, 0.8, dir(DOWNFIELD + 0.25, 0.2));
   assert.ok(Math.abs(view.pitch - 0.2) < 1e-3 && Math.abs(v.angleDiff(DOWNFIELD + 0.25, view.yaw)) < 1e-3, "short of the most the view is his head's, turn and all");
   assert.ok(view.roll > 0 && view.roll < v.DOWN.lean, "leaning by how far it tips");
   // On his front, his head into the turf.
@@ -194,6 +197,102 @@ test("down after the whistle the view tips with his head, however he went down",
   // Before the world has said where his head is, nothing tips.
   view = settle({ kind: "sack" }, 0.39, null);
   assert.equal(view.roll, 0);
+});
+
+test("on a sack the view drops with his head, stops dead-ball stride bob, tracks the sacker, ends near level, and leaves non-sacks untouched", async () => {
+  const v = await fp("view.js");
+  const DOWNFIELD = Math.PI / 2;
+  const dir = (yaw, pitch) => [Math.cos(yaw) * Math.cos(pitch), Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch)];
+  const { state } = await daily();
+  const { step } = await snapIt(state);
+  for (let i = 0; i < 20; i++) step(state);
+
+  // Live movement keeps stride bob/roll active.
+  const view = v.createView();
+  const baseCtx = { eye: [state.qb.x, state.qb.y, 1.76], head: dir(DOWNFIELD, 0), sacker: null, qbX: state.qb.x, qbY: state.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
+  v.updateView(view, state, baseCtx, 1 / 60);
+  baseCtx.eye = [state.qb.x, state.qb.y - 0.08, 1.76];
+  v.updateView(view, state, baseCtx, 1 / 60);
+  assert.ok(view.stride > 0.5, `live dropback keeps stride bob (${view.stride.toFixed(3)})`);
+  const liveBob = view.bob;
+
+  // Whistle on a sack: pure drop follows his head immediately (no ease lag),
+  // and peak combined carry + drop stays within the 0.10 yd/frame step hold.
+  const sackState = { ...state, phase: "dead", result: { kind: "sack", by: "d_RDT" } };
+  const dropView = v.createView();
+  v.updateView(dropView, state, baseCtx, 1 / 60);
+  for (let i = 1; i <= 10; i++) {
+    const eyeZ = 1.76 - i * 0.058;
+    const eyeY = state.qb.y - i * 0.045;
+    v.updateView(dropView, sackState, { ...baseCtx, eye: [state.qb.x, eyeY, eyeZ], deadFor: i / 60 }, 1 / 60);
+    assert.ok(Math.abs(dropView.z - eyeZ) < 1e-9, `sack drops directly with his head on frame ${i} (${dropView.z} vs ${eyeZ})`);
+  }
+
+  view.shake = 1;
+  let prevCam = v.cameraOf(view, 1, {});
+  let maxStep = 0;
+  let maxStride = 0;
+  for (let i = 1; i <= 24; i++) {
+    const t = i / 60;
+    const eyeY = state.qb.y - 0.08 - i * 0.085 * Math.exp(-t * 2.2);
+    const eyeZ = Math.max(0.4, 1.76 - i * 0.058);
+    const sacker = { head: [state.qb.x, eyeY + 0.48, Math.max(0.48, 1.76 - i * 0.068)], chest: [state.qb.x, eyeY + 0.48, Math.max(0.2, 1.5 - i * 0.068)] };
+    const ctx = { ...baseCtx, eye: [state.qb.x, eyeY, eyeZ], head: dir(DOWNFIELD, Math.min(1.4, i * 0.06)), sacker, deadFor: t };
+    v.updateView(view, sackState, ctx, 1 / 60);
+    const cam = v.cameraOf(view, 1 + t, {});
+    maxStep = Math.max(maxStep, Math.hypot(cam.x - prevCam.x, cam.y - prevCam.y, cam.z - prevCam.z));
+    maxStride = Math.max(maxStride, view.stride);
+    if (i === 12) {
+      assert.ok(view.z - eyeZ < 0.08, `sack drop stays tight on his head (${(view.z - eyeZ).toFixed(3)} yd)`);
+      assert.ok(view.pitch < -0.15, `mid-fall pitches down toward diving sacker (${view.pitch.toFixed(3)} rad)`);
+    }
+    prevCam = cam;
+  }
+  assert.equal(maxStride, 0, "no stride bob or roll while driven back and falling on a sack");
+  assert.equal(view.bob, liveBob, "bob phase freezes once the sack carry begins");
+  assert.ok(maxStep <= 0.1, `3D camera step stays under 0.10 yd/frame even with impact shake (${maxStep.toFixed(4)})`);
+
+  // Settle on the turf with the sacker lying in front: ends low and near level.
+  for (let i = 0; i < 60; i++) {
+    const eyeY = state.qb.y - 2.12;
+    const sacker = { head: [state.qb.x, eyeY + 0.85, 0.48], chest: [state.qb.x, eyeY + 0.85, 0.18] };
+    v.updateView(view, sackState, { ...baseCtx, eye: [state.qb.x, eyeY, 0.4], head: dir(DOWNFIELD + Math.PI, 1.34), sacker, deadFor: 0.4 + i / 60 }, 1 / 60);
+  }
+  assert.ok(view.pitch >= -0.04 && view.pitch <= v.SACK.most + 1e-3, `ends near level on the turf (${view.pitch.toFixed(3)} rad)`);
+  assert.ok(view.roll > 0.1 && view.roll <= v.SACK.lean + 1e-3, `keeps subtle shoulder roll on his back (${view.roll.toFixed(3)} rad)`);
+
+  // Blindside rear sack: never whips backward to look behind him, ends low and near level.
+  const rear = v.createView();
+  rear.yaw = DOWNFIELD;
+  rear.snapped = false;
+  for (let i = 0; i < 90; i++) {
+    const sacker = { head: [state.qb.x, state.qb.y - 0.8, 0.5], chest: [state.qb.x, state.qb.y - 0.8, 0.2] };
+    v.updateView(rear, sackState, { ...baseCtx, eye: [state.qb.x, state.qb.y, 0.32], head: dir(DOWNFIELD, -1.3), sacker, deadFor: i / 60 }, 1 / 60);
+  }
+  assert.ok(Math.abs(v.angleDiff(DOWNFIELD, rear.yaw)) < 0.05, `blindside sack does not whip yaw backward (${v.angleDiff(DOWNFIELD, rear.yaw).toFixed(3)})`);
+  assert.ok(rear.pitch >= -v.SACK.most - 1e-3 && rear.pitch <= 0.02, `front-fall sack ends low and near level (${rear.pitch.toFixed(3)})`);
+
+  // Non-sack snaps are bit-for-bit unaffected (live, air, non-sack dead ball).
+  const nonSacks = [
+    { ...state, phase: "presnap", result: null },
+    state,
+    { ...state, phase: "live", qbRunner: true },
+    { ...state, phase: "dead", result: { kind: "complete" }, qbRunner: false },
+    { ...state, phase: "dead", result: { kind: "scramble" }, qbRunner: true },
+  ];
+  for (const ns of nonSacks) {
+    const a = v.createView();
+    const b = v.createView();
+    a.shake = b.shake = 0.6;
+    const fakeSacker = { head: [state.qb.x + 0.5, state.qb.y + 0.5, 1.1], chest: [state.qb.x + 0.5, state.qb.y + 0.5, 0.8] };
+    for (let i = 0; i < 20; i++) {
+      const eye = [state.qb.x, state.qb.y - i * 0.05, Math.max(0.4, 1.75 - i * 0.06)];
+      const hd = dir(DOWNFIELD + 0.2, 0.9);
+      v.updateView(a, ns, { ...baseCtx, eye, head: hd, sacker: null, deadFor: i / 60 }, 1 / 60);
+      v.updateView(b, ns, { ...baseCtx, eye, head: hd, sacker: fakeSacker, deadFor: i / 60 }, 1 / 60);
+      assert.deepEqual(v.cameraOf(a, 1 + i / 60, {}), v.cameraOf(b, 1 + i / 60, {}), `non-sack ${ns.phase}/${ns.result?.kind} unchanged`);
+    }
+  }
 });
 
 test("on a deeper throw the view rises to see the catch over the line, and comes back down", async () => {
