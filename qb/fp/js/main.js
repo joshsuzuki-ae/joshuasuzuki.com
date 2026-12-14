@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, separateMarks, replayViewState, clamp, LOOK_LIMIT, TALL, sidelineCamera, sitSnapCamera } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, replayViewState, clamp, LOOK_LIMIT, TALL, sidelineCamera, sitSnapCamera } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -190,6 +190,8 @@ const app = {
   // Where the world drew the QB's eyes last frame, and the way his head faced.
   eye: null,
   head: null,
+  qbHidden: false,
+  eyeOff: null,
   cut: true,
 };
 
@@ -332,6 +334,9 @@ const flow = createSnapFlow({
       playKey = "";
       syncPlayCard();
       app.eye = app.head = null;
+      app.qbHidden = false;
+      app.eyeOff = null;
+      prevLineK = 1;
       viewCtx.eye = viewCtx.head = null;
       app.sitSnap = null;
       app.sideline = null;
@@ -2124,7 +2129,33 @@ $("[data-help]").addEventListener("click", () => showHelp());
 
 // ---------------------------------------------------------------- overlays
 
+let firstFrameReady = false;
+let pendingCloseOverlay = false;
+let revealWait = 0;
+
+function playersReady() {
+  if (!picture) return false;
+  const st = picture.stats();
+  return !!(st && st.players && st.players.ready);
+}
+
+function stageReady() {
+  return firstFrameReady && playersReady();
+}
+
 function closeOverlay() {
+  if (picture && !clock.manual && !stageReady()) {
+    const showingSpinner = !overlay.hidden && !!overlay.querySelector(".loading");
+    if (!showingSpinner) {
+      showLoading("Setting the field…");
+      revealWait = 1;
+    }
+    pendingCloseOverlay = true;
+    previewDirty = true;
+    return;
+  }
+  pendingCloseOverlay = false;
+  revealWait = 0;
   overlay.hidden = true;
   delete overlay.dataset.go;
   delete overlay.dataset.help;
@@ -2213,6 +2244,8 @@ function overlayGo() {
 
 // `go` is what Space or Enter does while the overlay is up.
 function openOverlay(node, go = null, esc = null) {
+  pendingCloseOverlay = false;
+  revealWait = 0;
   clear(overlay).append(node);
   overlay.hidden = false;
   overlayAction = go;
@@ -2527,6 +2560,8 @@ function restorePlayers(s) {
   });
 }
 
+let prevLineK = 1;
+
 // Behind the first screen: a formation at the line, seen from the helmet.
 function showPreview() {
   const weather = rollWeather(createRng(`daily:${dateKey}`));
@@ -2535,13 +2570,15 @@ function showPreview() {
   app.preview = startSnap(game, scenario);
   app.theme = themeFor(game);
   app.eye = app.head = null;
+  app.qbHidden = false;
+  app.eyeOff = null;
   app.cut = true;
   previewDirty = true;
 }
 
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
-function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true } = {}) {
+function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60 } = {}) {
   const ser = isSituation() && app.game && app.game.sitGame ? app.game.sitGame.series : null;
   if (app.sitSnap) {
     const ss = app.sitSnap;
@@ -2564,8 +2601,11 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       lines: showLines(),
       ballScale: ss.state.ball.state === "air" ? 1.5 : 1,
     });
+    if (playersReady()) firstFrameReady = true;
     ss.firstFrame = false;
     app.cut = false;
+    app.qbHidden = false;
+    app.eyeOff = null;
     placeMarks(null, null);
     helmetEl.classList.toggle("off", !helmetOn());
     return;
@@ -2593,7 +2633,10 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       lines: false,
       ballScale: 1,
     });
+    if (playersReady()) firstFrameReady = true;
     app.cut = false;
+    app.qbHidden = false;
+    app.eyeOff = null;
     placeMarks(null, null);
     helmetEl.classList.add("off");
     return;
@@ -2609,9 +2652,16 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   // Once the ball is gone, a body right on top of him would hide the catch
   // (never the man with the ball: a back taking the handoff starts there).
   hidden.clear();
-  if (helmet && cam.y < s.qb.y - 0.25) {
+  const underCenter = snapDuration(s) <= SNAP_TIME.center;
+  const hideQb =
+    helmet &&
+    underCenter &&
+    (s.phase === "presnap"
+      ? cam.y < s.qb.y - 0.15
+      : s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && cam.y < s.qb.y - (app.qbHidden ? 0.05 : 0.25) && (app.qbHidden || replay || s.t < 0.1));
+  if (hideQb) {
     hidden.add(s.qb.id);
-    if (s.phase === "presnap" || (s.phase === "live" && s.t < 0.5)) {
+    if (cam.y < s.qb.y - 0.25 && (s.phase === "presnap" || (s.phase === "live" && s.t < 0.5))) {
       for (const p of s.offense) {
         if (p !== s.qb && p.pos !== "OL" && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 0.95) hidden.add(p.id);
       }
@@ -2625,16 +2675,36 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const tele = replay && app.replay && app.replay.tele && app.replay.tele.length ? app.replay.tele : null;
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
   const art = tele || ringKey ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}) } : undefined;
-  const out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });
+  const wasCut = app.cut;
+  const out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });
+  if (playersReady()) firstFrameReady = true;
   app.cut = false;
   const me = out.players.get(s.qb.id);
-  if (!hidden.has(s.qb.id)) {
-    app.eye = me ? me.eye : null;
+  if (!hideQb) {
+    if (me && me.eye) {
+      if (wasCut || !helmet) {
+        app.eyeOff = null;
+      } else if (app.qbHidden) {
+        app.eyeOff = [cam.x - me.eye[0], cam.y - me.eye[1], cam.z - me.eye[2]];
+      } else if (app.eyeOff) {
+        const decay = Math.exp(-Math.max(0, dt) * 10);
+        app.eyeOff[0] *= decay;
+        app.eyeOff[1] *= decay;
+        app.eyeOff[2] *= decay;
+        if (Math.hypot(app.eyeOff[0], app.eyeOff[1], app.eyeOff[2]) < 1e-3) app.eyeOff = null;
+      }
+      app.eye = app.eyeOff ? [me.eye[0] + app.eyeOff[0], me.eye[1] + app.eyeOff[1], me.eye[2] + app.eyeOff[2]] : me.eye;
+    } else {
+      app.eye = null;
+      app.eyeOff = null;
+    }
     app.head = me ? me.look : null;
   } else {
     app.eye = [s.qb.x, s.qb.y, app.eye ? app.eye[2] : 1.72];
     app.head = null;
+    app.eyeOff = null;
   }
+  app.qbHidden = hideQb;
   placeMarks(labels ? s : null, out.players);
   // An SVG element has no `hidden` property, so the facemask goes by class.
   helmetEl.classList.toggle("off", !helmet || !helmetOn());
@@ -2792,19 +2862,27 @@ function frame(now, paint = true) {
     }
   }
   s = app.state;
-  if (!s && app.preview && picture && paint && previewDirty) {
+  if (!s && app.preview && picture && paint && previewDirty && (clock.manual || playersReady())) {
     previewDirty = false;
     viewCtx.qbX = app.preview.qb.x;
     viewCtx.qbY = app.preview.qb.y;
     viewCtx.mouseLook = false;
     updateView(view, app.preview, viewCtx, 0);
-    draw(app.preview, now, { labels: false });
+    draw(app.preview, now, { labels: false, dt: 0 });
   }
   if (s && picture) {
     // Seconds since the last simulation step, as the main game passes it:
     // the world draws the players and the ball that far on, and so does his eye.
     const ahead = app.replay ? 0 : flow.lead;
     const k = app.flow && s.phase === "presnap" && !app.sitSnap && !app.sideline ? lineProgress(app.flow) : 1;
+    if (k === 1 && prevLineK < 0.95) {
+      view.snapped = true;
+      app.cut = true;
+      app.eye = app.head = null;
+      app.qbHidden = false;
+      app.eyeOff = null;
+    }
+    prevLineK = k;
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
     const ds = app.replay ? replayState(s) : s;
@@ -2830,9 +2908,12 @@ function frame(now, paint = true) {
       viewCtx.head = view.mode === "helmet" ? app.head : null;
     }
     if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, app.paused ? 0 : dtReal);
-    if (paint && (!app.paused || previewDirty)) {
+    if (pendingCloseOverlay && revealWait > 0) {
+      revealWait--;
+    } else if (paint && (!pendingCloseOverlay || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
-      draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape });
+      draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape, dt: app.paused ? 0 : dtReal });
+      if (pendingCloseOverlay && stageReady()) closeOverlay();
     }
     if (k < 1) restorePlayers(s);
   }

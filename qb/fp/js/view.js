@@ -179,10 +179,13 @@ function goal(view, s, ctx, out) {
   out.k = ctx.mouseLook ? 28 : 10;
   const under = snapDuration(s) <= SNAP_TIME.center;
   if (s.phase === "presnap") {
-    if (under && Number.isFinite(s.los) && out.y > s.los - UC_BACK) {
-      out.y = s.los - UC_BACK;
-      out.pitch = UC_PITCH + ctx.look.pitch;
-      out.fov = FOV.underCenter;
+    if (under && Number.isFinite(s.los)) {
+      const approach = smooth((out.y - (s.los - 6)) / (6 - UC_BACK));
+      if (approach > 0) {
+        out.pitch = -0.07 + (UC_PITCH + 0.07) * approach + ctx.look.pitch;
+        out.fov = FOV.line + (FOV.underCenter - FOV.line) * approach;
+      }
+      if (out.y > s.los - UC_BACK) out.y = s.los - UC_BACK;
     }
     return out;
   }
@@ -191,27 +194,31 @@ function goal(view, s, ctx, out) {
   // Hold the camera behind its pre-snap under-center offset until the dropback
   // naturally passes it, so the snap glides backward instead of lunging forward.
   if (under && s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && Number.isFinite(s.los)) {
-    const dropSoFar = Math.max(0, s.los - 0.9 - out.y);
+    const dropSoFar = Math.max(0, s.los - 0.9 - Math.min(out.y, s.qb.y));
     const floorY = s.los - UC_BACK - dropSoFar * 0.12;
     if (out.y > floorY) out.y = floorY;
     if (!view.snapped && !(s.moveInput && s.moveInput.y > 0) && out.y > view.y) out.y = view.y;
   }
-  if (under && s.phase === "live" && !s.qbRunner && s.t < UC_FOV_BLEND) {
-    const keep = 1 - smooth(s.t / UC_FOV_BLEND);
-    out.fov = FOV.live + (FOV.underCenter - FOV.live) * keep;
+  const ucKeep = under && s.phase === "live" && !s.qbRunner && s.t < UC_FOV_BLEND ? 1 - smooth(s.t / UC_FOV_BLEND) : 0;
+  if (ucKeep > 0) {
+    out.fov = FOV.live + (FOV.underCenter - FOV.live) * ucKeep;
+    if (!view.snapped && view.fov > FOV.live) out.fov = Math.min(view.fov, out.fov);
   }
   out.z += deepBallRise(s, ctx.deadFor);
   let tx = null;
   let ty = 0;
   let tz = 1.2;
   if (s.phase === "live" && !s.qbRunner) {
-    if (ctx.mouseLook) return out;
+    if (ctx.mouseLook) {
+      if (ucKeep > 0) out.pitch += (UC_PITCH + ctx.look.pitch - out.pitch) * ucKeep;
+      return out;
+    }
     if (watchingSnap(s)) {
-      const under = snapDuration(s) <= SNAP_TIME.center;
       const dx = s.ballX - out.x;
       const dy = s.los - out.y;
       out.yaw = Math.hypot(dx, dy) > 0.4 ? Math.atan2(dy, dx) : DOWNFIELD;
       out.pitch = under ? -0.04 : -0.11;
+      if (ucKeep > 0) out.pitch += (UC_PITCH - out.pitch) * ucKeep;
       out.k = 24;
       return out;
     }
@@ -222,6 +229,7 @@ function goal(view, s, ctx, out) {
       const d = Math.hypot(eyes.x - out.x, eyes.y - out.y);
       out.pitch = clamp(Math.atan2(1.55 - out.z, Math.max(3, d)), -0.12, 0.05);
     }
+    if (ucKeep > 0) out.pitch += (UC_PITCH - out.pitch) * ucKeep;
     return out;
   }
   if (s.qbRunner && s.phase === "live") {

@@ -105,19 +105,26 @@ test("on the snap: keyboard eyes stay on the ball until it arrives, under center
   assert.ok(Math.abs(v.angleDiff(mView.yaw, DOWNFIELD + 0.45)) < 1e-6);
 
   // Under center: rising out of his stance on the snap tracks immediately
-  // without lagging below his eyes, and pitch holds level over the center.
+  // without lagging below his eyes; pitch eases smoothly out of UC_PITCH
+  // instead of jerking upward against the linemen's rise, then holds level.
   const { state: uc } = await called("ucDoubles", "drive");
   const uView = v.createView();
   const uCtx = { eye: [uc.qb.x, uc.qb.y, 1.59], qbX: uc.qb.x, qbY: uc.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
   v.updateView(uView, { ...uc, phase: "presnap" }, uCtx, 1 / 60);
   assert.equal(uView.z, 1.59);
+  const prePitch = uView.pitch;
   step(uc);
   assert.equal(v.watchingSnap(uc), true);
   uCtx.eye = [uc.qb.x, uc.qb.y, 1.77];
   v.updateView(uView, uc, uCtx, 1 / 60);
   assert.equal(uView.z, 1.77, "camera height rises immediately with his eyes out of under center");
-  for (let i = 0; i < 12; i++) v.updateView(uView, uc, uCtx, 1 / 60);
-  assert.ok(uView.pitch > -0.06, `under-center snap holds level over the center (${uView.pitch.toFixed(3)})`);
+  assert.ok(Math.abs(uView.pitch - prePitch) < 0.01, `under-center snap onset does not jerk pitch upward (${uView.pitch.toFixed(3)} vs ${prePitch.toFixed(3)})`);
+  for (let i = 0; i < 36; i++) {
+    step(uc);
+    uCtx.eye = [uc.qb.x, uc.qb.y, 1.77];
+    v.updateView(uView, uc, uCtx, 1 / 60);
+  }
+  assert.ok(uView.pitch > -0.06, `under-center snap eases smoothly to level over the center (${uView.pitch.toFixed(3)})`);
 
   // Pre-snap barks clear on the snap, and bottom HUD stays off the center snap corridor.
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
@@ -1373,7 +1380,7 @@ test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card se
   assert.match(mainSrc, /stage\.style\.setProperty\("--fp-bot"/, "ResizeObserver updates --fp-bot clearance");
   assert.match(mainSrc, /hudTl\.hidden = !parts\.length;/, "scorebug unhides once snap HUD renders");
   assert.match(mainSrc, /clamp\(pt\.y, 106, maxY\)/, "overhead badges clamp below top bar and scorebug");
-  assert.match(mainSrc, /if \(!s && app\.preview && picture && paint && previewDirty\)/, "static menu preview paints once instead of spinning WebGL");
+  assert.match(mainSrc, /if \(!s && app\.preview && picture && paint && previewDirty && \(clock\.manual \|\| playersReady\(\)\)\)/, "static menu preview paints once instead of spinning WebGL");
 });
 
 test("playtest replay-2 fixes: monotonic under-center snap, bootleg plant, Esc cancel, B8/C3/B11, HUD polish, and Daily resume", async () => {
@@ -1792,7 +1799,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(mainSrc, /replay: true,\s*coach: true,/, "Helmet spike & kneel suppress QB pocket-clock ring and post-play defender carryover poses");
 });
 
-test("third-pass polish: mouse button labels, videoboard toast clearance, narrow top bar, and first-frame loading", () => {
+test("third-pass polish: mouse button labels, videoboard toast clearance, narrow top bar, and first-frame loading", async () => {
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
@@ -1821,4 +1828,35 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   assert.match(mainSrc, /const weather = rollWeather\(createRng\(`daily:\$\{dateKey\}`\)\);/, "Preview uses today's dateKey and weather so Play does not repaint the field");
   assert.match(mainSrc, /if \(!game\.options\.snapOptions \|\| \(game\.keyed && game\.keyed\[game\.index\]\)\) closeOverlay\(\);/, "Unshipped date keeps loading overlay up until keySlot finishes");
   assert.match(mainSrc, /if \(verdicts && !verdicts\.dates\.has\(day\)\) return null;/, "Unshipped date skips 404 fetch for missing first-snaps file");
+  assert.match(mainSrc, /if \(picture && !clock\.manual && !stageReady\(\)\) \{[\s\S]*pendingCloseOverlay = true;/, "Shipped and unshipped dates keep the loading overlay up until the first full frame with players ready is drawn");
+  assert.match(mainSrc, /if \(k === 1 && prevLineK < 0\.95\) \{\s*view\.snapped = true;/, "Skipping from huddle to line snaps under-center framing immediately without FOV bounce");
+  assert.match(mainSrc, /app\.eyeOff = \[cam\.x - me\.eye\[0\], cam\.y - me\.eye\[1\], cam\.z - me\.eye\[2\]\];/, "Un-hiding QB after under-center pull-back bridges eye offset smoothly");
+
+  // 5. Under-center snap pitch & FOV ease cleanly in both mouse and keyboard look without fighting #162's staggered rise.
+  const v = await fp("view.js");
+  const { step } = await sim("engine.js");
+  for (const mouseLook of [false, true]) {
+    const { state: s } = await called("ucDoubles", "drive");
+    const vw = v.createView();
+    const c = { eye: [s.qb.x, s.qb.y, 1.59], qbX: s.qb.x, qbY: s.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook, ball: [0, 0, 0], deadFor: 0, calm: true };
+    v.updateView(vw, { ...s, phase: "presnap" }, c, 1 / 60);
+    let prevFov = vw.fov;
+    let prevPitch = vw.pitch;
+    let maxStepPitch = 0;
+    let fovOut = 0;
+    let pitchAt100ms = null;
+    for (let i = 1; i <= 36; i++) {
+      step(s);
+      c.eye = [s.qb.x, s.qb.y, 1.72];
+      v.updateView(vw, s, c, 1 / 60);
+      maxStepPitch = Math.max(maxStepPitch, Math.abs(vw.pitch - prevPitch));
+      fovOut = Math.max(fovOut, vw.fov - prevFov);
+      if (i === 6) pitchAt100ms = vw.pitch;
+      prevPitch = vw.pitch;
+      prevFov = vw.fov;
+    }
+    assert.ok(maxStepPitch < 0.015, `mouseLook=${mouseLook}: under-center pitch eases smoothly per frame (maxStep=${maxStepPitch.toFixed(4)} rad)`);
+    assert.ok(Math.abs(pitchAt100ms - v.UC_FRAMING.pitch) < 0.025, `mouseLook=${mouseLook}: horizon stays steady through the first 100ms of linemen rise (pitch@100ms=${pitchAt100ms.toFixed(3)})`);
+    assert.ok(fovOut <= 1e-6, `mouseLook=${mouseLook}: under-center FOV never zooms out after snap (fovOut=${fovOut.toFixed(6)})`);
+  }
 });
