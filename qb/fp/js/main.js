@@ -1006,12 +1006,14 @@ window.addEventListener("keydown", (ev) => {
   if (code === "Backquote") return togglePerf();
   if (ev.key === "?" && !ev.repeat) {
     ev.preventDefault();
-    if (!overlay.hidden && overlay.dataset.help) return closeOverlay();
+    if (!overlay.hidden && overlay.dataset.help) return app.game ? closeOverlay() : showMenu();
     return showHelp();
   }
   if (!overlay.hidden) {
-    if (code === "Escape" && app.game) closeOverlay();
-    else if ((code === "Space" || code === "Enter") && overlay.dataset.go && !ev.repeat) {
+    if (code === "Escape") {
+      if (overlay.dataset.help) return app.game ? closeOverlay() : showMenu();
+      if (app.game) closeOverlay();
+    } else if ((code === "Space" || code === "Enter") && overlay.dataset.go && !ev.repeat) {
       ev.preventDefault();
       overlayGo();
     }
@@ -1261,7 +1263,7 @@ function showMenu() {
       : app.game.options.playbook !== flow.currentBook()
         ? `Start new Daily (${PLAYBOOKS[flow.currentBook()].name})`
         : "Back to the game";
-    clear(goBtn).append(label, kbd("Space"));
+    clear(goBtn).append(label, ...kbd("Space"));
   };
   syncStartBtn();
   openOverlay(
