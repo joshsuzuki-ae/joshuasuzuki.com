@@ -57,8 +57,8 @@ function savedStrip(saved, m, handlers) {
   const editing = m.editingSlot;
   return h(
     "div",
-    { class: "hc-saved", "aria-label": "Saved custom calls" },
-    h("span", { class: "hc-saved-lbl", text: "Saved" }),
+    { class: `hc-saved${m.pickSaveSlot ? " picking" : ""}`, "aria-label": "Saved custom calls" },
+    h("span", { class: "hc-saved-lbl", text: m.pickSaveSlot ? "Replace" : "Saved" }),
     h(
       "div",
       { class: "hc-saved-slots" },
@@ -99,7 +99,7 @@ function savedStrip(saved, m, handlers) {
           });
           return h("div", { class: "hc-sv on editing" }, kbd(slot.key), inp);
         }
-        const blocked = !!slot.why;
+        const blocked = !m.pickSaveSlot && !!slot.why;
         return h(
           "div",
           { class: `hc-sv-wrap${slot.on ? " on" : ""}${blocked ? " disabled" : ""}` },
@@ -109,8 +109,12 @@ function savedStrip(saved, m, handlers) {
               class: `hc-sv${slot.on ? " on" : ""}`,
               type: "button",
               disabled: blocked,
-              title: blocked ? slot.why : `${slot.entry.name} (${slot.entry.personnel}) — press ${slot.key} to recall`,
-              onclick: () => handlers.recallSlot(slot.idx),
+              title: m.pickSaveSlot
+                ? `Click or press ${slot.key} to replace "${slot.entry.name}"`
+                : blocked
+                  ? slot.why
+                  : `${slot.entry.name} (${slot.entry.personnel}) — press ${slot.key} to recall`,
+              onclick: () => (m.pickSaveSlot ? handlers.saveSlot(slot.idx) : handlers.recallSlot(slot.idx)),
             },
             kbd(slot.key),
             h("span", { class: "hc-sv-name", text: slot.entry.name }),
@@ -128,8 +132,11 @@ function savedStrip(saved, m, handlers) {
     h(
       "div",
       { class: "hc-saved-right" },
+      m.canResumeDraft
+        ? h("button", { class: "hc-mini-btn", type: "button", title: "Resume your previous custom draft", onclick: handlers.resumeDraft }, "Resume draft")
+        : null,
       m.showSaveBtn
-        ? h("button", { class: "hc-mini-btn accent", type: "button", disabled: !!m.invalid, title: m.invalid || "Save this call to a hotkey (N)", onclick: handlers.saveCurrent }, "Save", kbd("N"))
+        ? h("button", { class: "hc-mini-btn accent", type: "button", disabled: !!m.invalid, title: m.invalid || "Save this call to a hotkey (N)", onclick: handlers.saveCurrent }, m.pickSaveSlot ? "Pick slot…" : "Save", m.pickSaveSlot ? null : kbd("N"))
         : h("button", { class: "hc-mini-btn accent", type: "button", onclick: () => handlers.setMode("build") }, "Draw up a call", kbd("B")),
       !m.chalkboard
         ? h(
@@ -234,6 +241,7 @@ function pill(o, onclick) {
   return h(
     "button",
     { class: `hc-pill${o.on ? " on" : ""}${o.disabled ? " off" : ""}`, type: "button", disabled: o.disabled, title: tip, onclick },
+    o.key ? h("span", { class: "n", text: o.key }) : null,
     h("span", { class: "pt", text: o.text }),
     o.disabled && o.why ? h("span", { class: "why", text: o.why }) : o.x ? h("span", { class: "x", text: o.x }) : null
   );
@@ -244,7 +252,12 @@ function buildAlignmentCol(b, handlers) {
     "div",
     { class: `hc-col hc-bcol${b.focusCol === 0 ? " focus" : ""}`, "data-bcol": "0", onpointerdown: () => handlers.focusCol(0) },
     h("h4", {}, "1 · Alignment", h("span", {}, b.dir > 0 ? "Right" : "Left", kbd("F"))),
-    h("div", { class: "hc-bgrp" }, h("span", { class: "hc-blbl", text: "Personnel" }), h("div", { class: "hc-pills five" }, ...b.personnel.map((o) => pill(o, () => handlers.setPersonnel(o.id))))),
+    h(
+      "div",
+      { class: "hc-bgrp" },
+      h("div", { class: "hc-blbl-row" }, h("span", { class: "hc-blbl", text: "Personnel" }), b.hurryLock ? h("span", { class: "hc-lock-tag", text: "Hurry-up locked" }) : null),
+      h("div", { class: "hc-pills five" }, ...b.personnel.map((o) => pill({ ...o, why: b.hurryLock ? null : o.why }, () => handlers.setPersonnel(o.id))))
+    ),
     h("div", { class: "hc-bgrp" }, h("span", { class: "hc-blbl", text: "QB depth" }), h("div", { class: "hc-pills three" }, ...b.qb.map((o) => pill(o, () => handlers.setQb(o.id))))),
     h(
       "div",
@@ -289,10 +302,11 @@ function buildDesignCol(b, handlers) {
     body = h(
       "div",
       { class: "hc-opts two hc-bscroll" },
-      ...b.concepts.map((o) =>
+      ...b.concepts.map((o, i) =>
         h(
           "button",
           { class: `hc-opt${o.on ? " on" : ""}${o.kind ? ` k-${o.kind}` : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.pickConcept(o.id) },
+          h("span", { class: "n", text: OPTION_KEYS[i] || "" }),
           o.kind ? h("span", { class: "dot" }) : null,
           h("span", { class: "t", text: o.text }),
           o.disabled && o.why ? h("span", { class: "why", text: o.why }) : null
@@ -307,7 +321,7 @@ function buildDesignCol(b, handlers) {
         "div",
         { class: "hc-bgrp" },
         h("span", { class: "hc-blbl", text: "Frontside (strength)" }),
-        h("div", { class: "hc-pills wrap" }, ...b.frontPairs.map((o) => pill(o, () => handlers.pickFront(o.id))))
+        h("div", { class: "hc-pills wrap" }, ...b.frontPairs.map((o, i) => pill({ ...o, key: OPTION_KEYS[i] || null }, () => handlers.pickFront(o.id))))
       ),
       h(
         "div",
@@ -331,10 +345,11 @@ function buildDesignCol(b, handlers) {
       h(
         "div",
         { class: "hc-opts two" },
-        ...b.runs.map((o) =>
+        ...b.runs.map((o, i) =>
           h(
             "button",
             { class: `hc-opt k-run${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.pickRun(o.id) },
+            h("span", { class: "n", text: OPTION_KEYS[i] || "" }),
             h("span", { class: "dot" }),
             h("span", { class: "t", text: o.text }),
             o.disabled && o.why ? h("span", { class: "why", text: o.why }) : null
@@ -412,7 +427,7 @@ function buildRouteOrd(row, handlers) {
           "span",
           { class: "hc-rmv" },
           h("button", { type: "button", disabled: !row.canMoveUp, title: "Move earlier in progression (U)", onclick: () => handlers.moveRead(row.role, -1) }, "▲"),
-          h("button", { type: "button", disabled: !row.canMoveDown, title: "Move later in progression", onclick: () => handlers.moveRead(row.role, 1) }, "▼")
+          h("button", { type: "button", disabled: !row.canMoveDown, title: "Move later in progression (J)", onclick: () => handlers.moveRead(row.role, 1) }, "▼")
         )
       : null
   );
@@ -540,10 +555,11 @@ function buildMotionProtCol(b, handlers) {
       "div",
       { class: "hc-bgrp" },
       h("span", { class: "hc-blbl", text: "Motion" }),
-      h("div", { class: "hc-opts" }, ...b.motions.map((o) =>
+      h("div", { class: "hc-opts" }, ...b.motions.map((o, i) =>
         h(
           "button",
           { class: `hc-opt${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.setMotion(o.id) },
+          h("span", { class: "n", text: OPTION_KEYS[i] || "" }),
           h("span", { class: "t", text: o.text }),
           o.disabled && o.why ? h("span", { class: "why", text: o.why }) : null
         )
@@ -589,7 +605,7 @@ export function renderBuilder(el, m, handlers) {
     ),
     savedStrip(
       m.saved,
-      { canSaveToEmpty: !m.invalid, manageSaved: true, showSaveBtn: true, chalkboard: m.chalkboard, canChalkboard: m.canChalkboard, invalid: m.invalid, editingSlot: m.editingSlot },
+      { canSaveToEmpty: !m.invalid, manageSaved: true, showSaveBtn: true, chalkboard: m.chalkboard, canChalkboard: m.canChalkboard, invalid: m.invalid, editingSlot: m.editingSlot, pickSaveSlot: !!m.pickSaveSlot, canResumeDraft: !!m.canResumeDraft },
       handlers
     ),
     h(
@@ -659,7 +675,7 @@ export function renderResult(el, fb, info, onNext) {
 
 // ---------------------------------------------------------------- overlays
 
-export function pickCard(current, onPick) {
+export function pickCard(current, onPick, onCancel = null) {
   const bar = (label, v) => h("div", { class: "pb-bar" }, h("span", { text: label }), h("i", {}, h("b", { style: { width: pct(v) } })), h("em", { text: pct(v) }));
   return h(
     "div",
@@ -683,7 +699,8 @@ export function pickCard(current, onPick) {
           bar("Motion", b.tendencies.motion)
         );
       })
-    )
+    ),
+    onCancel ? h("div", { class: "cta" }, h("button", { class: "btn", type: "button", onclick: onCancel }, "Cancel", kbd("Esc"))) : null
   );
 }
 
@@ -694,13 +711,13 @@ const KEY_ROWS = [
   [["Z", "X", "A", "G", "H"], "One-key recall of a saved custom call during a drive"],
   [["Q", "W", "E", "R", "T"], "Drop in a full call from the sheet's section for this situation"],
   [["←", "→"], "Move between columns"],
-  [["↑", "↓"], "Change the pick in a column (or press its number; [ ] step route depth, I flips break)"],
+  [["↑", "↓"], "Change the pick in a column (or press its number; [ ] step depth, I flips break, U/J moves read)"],
   [["F"], "Flip the formation's strength"],
   [["C"], "Clock tempo: huddle, hurry-up, or milk it"],
   [["S"], "Substitutions: arrows pick the slot and the man"],
-  [["O"], "Timeout (stops the clock and opens the Chalkboard)"],
+  [["O"], "Timeout (stops the clock, unlocks hurry-up substitutions, and unlocks the Chalkboard — press D)"],
   [["P", "K"], "Punt or kick a field goal on fourth down"],
-  [["Enter"], "Send the call in; skip ahead once the play starts"],
+  [["Enter"], "Send the call in; skip ahead once the play starts (or click Skip ahead)"],
   [["V"], "Broadcast or all-22 camera"],
 ];
 

@@ -1823,3 +1823,65 @@ test("playtest batch 4: async grader done/pendingExplain and snappy pre-snap on 
   assert.equal(grade.n, 12);
 });
 
+test("playtest batch 5: resolveAlignmentSwitch unlocks alignment puzzle-box cleanly and preserves legality", async () => {
+  const m = await modules();
+  const C = m.custom;
+
+  // Confusing #1: 21 I-Form Under Center -> every other personnel and QB depth switches shell cleanly.
+  const i21 = C.createCustomCall("shanahan", { personnel: "21", shell: "i", qb: "center" });
+  for (const p of ["10", "11", "12", "13"]) {
+    const sw = C.resolveAlignmentSwitch(i21, { personnel: p });
+    assert.equal(sw.ok, true, `21 I-Form -> ${p} must succeed`);
+    assert.equal(sw.call.personnel, p);
+    assert.ok(sw.switchedShell, `21 I-Form -> ${p} switches shell`);
+    assert.ok(sw.notes.length > 0, `21 I-Form -> ${p} reports what switched`);
+    assert.equal(C.validateCustomCall(sw.call).ok, true, `21 I-Form -> ${p} produces valid call`);
+  }
+  for (const qb of ["pistol", "gun"]) {
+    const sw = C.resolveAlignmentSwitch(i21, { qb });
+    assert.equal(sw.ok, true, `21 I-Form -> ${qb} must succeed`);
+    assert.equal(sw.call.custom.qb, qb);
+    assert.equal(sw.call.personnel, "21");
+    assert.equal(C.validateCustomCall(sw.call).ok, true);
+  }
+
+  // Hurry-up lock must STILL block personnel changes.
+  const locked = C.resolveAlignmentSwitch(i21, { personnel: "11" }, "21");
+  assert.equal(locked.ok, false);
+  assert.match(locked.reason, /Hurry-up/i);
+
+  // Orbit motion + switching QB Under Center clears Orbit motion cleanly with a note.
+  const orbitCall = { ...C.createCustomCall("mcvay", { personnel: "11", shell: "doubles", qb: "gun" }), motion: "orbit", motionRole: "b2" };
+  const toCenter = C.resolveAlignmentSwitch(orbitCall, { qb: "center" });
+  assert.equal(toCenter.ok, true);
+  assert.equal(toCenter.call.custom.qb, "center");
+  assert.equal(toCenter.call.motion, "none");
+  assert.ok(toCenter.notes.some((n) => /Orbit/i.test(n)));
+  assert.equal(C.validateCustomCall(toCenter.call).ok, true);
+
+  // Clicking Empty from 11 Doubles Under Center switches QB to Shotgun; clicking I-Form from 11 refuses rather than changing personnel.
+  const uc11 = C.createCustomCall("mcvay", { personnel: "11", shell: "doubles", qb: "center" });
+  const toEmpty = C.resolveAlignmentSwitch(uc11, { shell: "empty" });
+  assert.equal(toEmpty.ok, true);
+  assert.equal(toEmpty.call.custom.shell, "empty");
+  assert.equal(toEmpty.call.custom.qb, "gun");
+  assert.equal(C.validateCustomCall(toEmpty.call).ok, true);
+  const badShell = C.resolveAlignmentSwitch(uc11, { shell: "i" });
+  assert.equal(badShell.ok, false);
+
+  // 11 Empty -> Center / Pistol switches shell to Doubles cleanly.
+  const empty11 = C.createCustomCall("mcvay", { personnel: "11", shell: "empty", qb: "gun" });
+  const emptyToCenter = C.resolveAlignmentSwitch(empty11, { qb: "center" });
+  assert.equal(emptyToCenter.ok, true);
+  assert.equal(emptyToCenter.call.custom.qb, "center");
+  assert.notEqual(emptyToCenter.call.custom.shell, "empty");
+  assert.equal(C.validateCustomCall(emptyToCenter.call).ok, true);
+
+  // 11 Trey -> 10 switches shell cleanly (10 has no TE).
+  const trey11 = C.createCustomCall("mcvay", { personnel: "11", shell: "trey", qb: "gun" });
+  const treyTo10 = C.resolveAlignmentSwitch(trey11, { personnel: "10" });
+  assert.equal(treyTo10.ok, true);
+  assert.equal(treyTo10.call.personnel, "10");
+  assert.equal(C.validateCustomCall(treyTo10.call).ok, true);
+});
+
