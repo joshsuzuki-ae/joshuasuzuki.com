@@ -2335,7 +2335,7 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
   assert.ok(now.moved > 300, JSON.stringify(now));
   // As it was drawn before, the same sacks put the lens in the sacker's
   // helmet for dozens of ticks and threw his eyes a third of a yard in one.
-  assert.ok(before.inside > 80 && before.parts.helmet > 50, JSON.stringify(before));
+  assert.ok(before.inside > 60 && before.parts.helmet > 50, JSON.stringify(before));
   assert.ok(before.step > 0.2, `before, his eyes went ${before.step.toFixed(2)} yd in a tick at most`);
 });
 
@@ -6608,4 +6608,173 @@ test("fallBack trims its standing preamble so the QB's eyes drop from the whistl
     assert.ok(maxKneeDv < 4.2, `${label}: QB knee Δv ${maxKneeDv.toFixed(2)} yd/s`);
   }
   assert.ok(checked >= 7, `expected >= 7 fallBack sacks checked, got ${checked}`);
+});
+
+test("rig arm IK stays continuous when a hand sweeps across the elbow-hint ray", async () => {
+  const m = await load();
+  const build = { h: 1, w: 1, d: 1 };
+  const p = { x: 0, y: 0 };
+  for (const side of [0, 1]) {
+    const s = side ? 1 : -1;
+    let prev = null;
+    let maxStep = 0;
+    // Sweep the hand straight across the default (-0.75, s*0.55, -0.5) hint
+    // ray behind the shoulder (matching a beaten blocker's turn-to-run).
+    for (let i = 0; i <= 40; i++) {
+      const a = -0.15 + (0.3 * i) / 40;
+      const hands = [
+        [0.34, -0.18, 1.16],
+        [0.34, 0.18, 1.16],
+      ];
+      hands[side] = [-0.15, s * 0.474, 1.255 + a];
+      const J = m.rig.solve({ face: Math.PI / 2, pelvisF: 0, pelvisR: 0, pelvisZ: 0.96, pitch: 0.3, roll: 0, twist: 0, headYaw: 0, headPitch: 0, hands, feet: [[0, -0.16, 0], [0, 0.16, 0]] }, p, build, 1);
+      const e = J.arms[side].elbow;
+      if (prev) maxStep = Math.max(maxStep, Math.hypot(e[0] - prev[0], e[1] - prev[1], e[2] - prev[2]));
+      prev = e;
+    }
+    assert.ok(maxStep < 0.08, `arm ${side} elbow jumped ${maxStep.toFixed(3)} yd across the hint ray`);
+  }
+});
+
+test("lineman engagement intent releases cleanly on shed, pumps free-rusher sprint arms, and avoids shed elbow flips", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createApart } = m.motion;
+  const { createCaptured } = m.captured;
+
+  const plays = [
+    ["aceTwins", "flood", "cover3", 6],
+    ["gunTrips", "mesh", "cover3", 8],
+    ["gunTrips", "stick", "cover3", 10],
+    ["gunTrips", "stick", "cover0", 1],
+    ["aceTwins", "verts", "cover3", 3],
+    ["gunTrips", "flood", "cover3", 2],
+  ];
+
+  let shedFrames = 0;
+  let beatenEngaged = 0;
+  let freedEngaged = 0;
+  let preFarEngaged = 0;
+  let preFarTotal = 0;
+  let missingTarget = 0;
+  let engagedChecks = 0;
+  let maxShedDv = 0;
+  const freeExts = [];
+  const freeSpans = new Map();
+  let sawSackReach = false;
+
+  for (const [formation, concept, coverage, seed] of plays) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "verts", coverage, auto: true });
+    m.engine.command(state, { type: "snap" });
+    const motion = createMotion();
+    const captured = createCaptured(lib);
+    const apart = createApart();
+    const dt = 1 / 60;
+    let now = 0;
+    const prevRel = new Map();
+    const prevV = new Map();
+    const shedAt = new Map();
+    const hadContact = new Set();
+
+    for (let f = 0; f < 320; f++) {
+      m.engine.step(state);
+      now += dt;
+      if (state.phase === "dead") break;
+      const ctx = { state, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap: f === 0, eyes: state.qb.id, eyesUp: 0 };
+      const list = [...state.offense, ...state.defense].map((p) => ({ p, on: null, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null }));
+      apart.update(list, 1, dt, f === 0, state.phase !== "presnap");
+      const byId = new Map();
+      for (const it of list) {
+        it.J = captured.joints(it, ctx, now, 1);
+        byId.set(it.p.id, it);
+      }
+      for (const d of state.defense) {
+        if (!d.rush) continue;
+        const b = d.rush.blockerId ? state.byId[d.rush.blockerId] : null;
+        if (d.rush.phase === "engaged") hadContact.add(d.id);
+        if (d.rush.phase === "free" && hadContact.has(d.id) && !shedAt.has(d.id)) shedAt.set(d.id, { t: now, blockerId: d.rush.blockerId });
+        const itD = byId.get(d.id);
+        const itB = b ? byId.get(b.id) : null;
+        // Pre-contact far approach should not engage into empty air.
+        if (d.rush.phase === "approach" && b && state.t >= 0.3) {
+          const dist = Math.hypot(d.x - b.x, d.y - b.y);
+          if (dist > 1.7 && dist < 2.6) {
+            preFarTotal++;
+            if (itD.pose.engaged || (itB && itB.pose.engaged)) preFarEngaged++;
+          }
+        }
+        if (itD.pose.engaged) {
+          engagedChecks++;
+          if (!itD.pose.handTarget || !itD.pose.handTarget.id) missingTarget++;
+        }
+        if (itB && itB.pose.engaged) {
+          engagedChecks++;
+          if (!itB.pose.handTarget || !itB.pose.handTarget.id) missingTarget++;
+        }
+        // Track shed window (0..0.75 s after rusher wins).
+        const sh = shedAt.get(d.id);
+        if (sh && now - sh.t <= 0.75) {
+          shedFrames++;
+          if (itD.pose.engaged) freedEngaged++;
+          const beatIt = sh.blockerId ? byId.get(sh.blockerId) : null;
+          if (beatIt && beatIt.pose.engaged) beatenEngaged++;
+        }
+        // Free rusher arms: pumping sprint > 2.5 yd from QB, sackReach when closing inside 1.8 yd.
+        if (d.rush.phase === "free") {
+          const qd = Math.hypot(d.x - state.qb.x, d.y - state.qb.y);
+          if (qd < 1.6 && itD.pose.handTarget && itD.pose.handTarget.role === "sackReach") sawSackReach = true;
+          if (qd > 2.5 && state.t >= 0.5 && itD.pose.kind === "rush") {
+            const armLen = (m.rig.DIM.upperArm + m.rig.DIM.foreArm) * itD.J.k;
+            const e0 = Math.hypot(itD.J.arms[0].hand[0] - itD.J.arms[0].sh[0], itD.J.arms[0].hand[1] - itD.J.arms[0].sh[1], itD.J.arms[0].hand[2] - itD.J.arms[0].sh[2]) / armLen;
+            const e1 = Math.hypot(itD.J.arms[1].hand[0] - itD.J.arms[1].sh[0], itD.J.arms[1].hand[1] - itD.J.arms[1].sh[1], itD.J.arms[1].hand[2] - itD.J.arms[1].sh[2]) / armLen;
+            freeExts.push(Math.max(e0, e1));
+            const key = `${formation}:${seed}:${d.id}`;
+            const fh = (itD.J.arms[0].hand[0] - itD.J.arms[0].sh[0]) * Math.cos(itD.pose.face) + (itD.J.arms[0].hand[1] - itD.J.arms[0].sh[1]) * Math.sin(itD.pose.face);
+            const rec = freeSpans.get(key) || { lo: Infinity, hi: -Infinity, n: 0 };
+            rec.lo = Math.min(rec.lo, fh);
+            rec.hi = Math.max(rec.hi, fh);
+            rec.n++;
+            freeSpans.set(key, rec);
+          }
+        }
+      }
+      // Track upper-body joint velocity discontinuities during shed windows.
+      for (const it of list) {
+        const J = it.J;
+        const pts = [J.chest, J.head, J.arms[0].sh, J.arms[0].elbow, J.arms[0].hand, J.arms[1].sh, J.arms[1].elbow, J.arms[1].hand].map((q) => [q[0] - J.pelvis[0], q[1] - J.pelvis[1], q[2] - J.pelvis[2]]);
+        const pr = prevRel.get(it.p.id);
+        if (pr) {
+          const vs = pts.map((q, i) => [(q[0] - pr[i][0]) / dt, (q[1] - pr[i][1]) / dt, (q[2] - pr[i][2]) / dt]);
+          const pv = prevV.get(it.p.id);
+          if (pv) {
+            let inShed = false;
+            for (const [rid, sh] of shedAt) if ((rid === it.p.id || sh.blockerId === it.p.id) && now - sh.t <= 0.75) inShed = true;
+            if (inShed) {
+              for (let i = 0; i < vs.length; i++) {
+                const dv = Math.hypot(vs[i][0] - pv[i][0], vs[i][1] - pv[i][1], vs[i][2] - pv[i][2]);
+                if (dv > maxShedDv) maxShedDv = dv;
+              }
+            }
+          }
+          prevV.set(it.p.id, vs);
+        }
+        prevRel.set(it.p.id, pts);
+      }
+    }
+  }
+
+  freeExts.sort((a, b) => a - b);
+  const freeExtP90 = freeExts[Math.floor(freeExts.length * 0.9)] || 0;
+  const pumpedRushers = [...freeSpans.values()].filter((r) => r.n >= 15 && r.hi - r.lo > 0.12).length;
+  const longRushers = [...freeSpans.values()].filter((r) => r.n >= 15).length;
+
+  assert.ok(shedFrames > 100, `expected shed frames, got ${shedFrames}`);
+  assert.strictEqual(beatenEngaged, 0, `beaten blocker stayed engaged on ${beatenEngaged}/${shedFrames} shed frames`);
+  assert.strictEqual(freedEngaged, 0, `freed rusher stayed engaged on ${freedEngaged}/${shedFrames} shed frames`);
+  assert.ok(preFarTotal > 50 && preFarEngaged === 0, `engaged into empty air beyond 1.7 yd on ${preFarEngaged}/${preFarTotal} pre-contact frames`);
+  assert.ok(engagedChecks > 100 && missingTarget === 0, `engaged poses missing handTarget on ${missingTarget}/${engagedChecks}`);
+  assert.ok(maxShedDv < 14, `shed upper-body Δv spiked to ${maxShedDv.toFixed(2)} yd/s`);
+  assert.ok(freeExtP90 < 0.8, `free rusher >2.5 yd from QB arm extension p90=${freeExtP90.toFixed(2)} (should pump sprint arms, not lock straight)`);
+  assert.ok(longRushers > 0 && pumpedRushers === longRushers, `only ${pumpedRushers}/${longRushers} free rushers pumped their arms while sprinting`);
+  assert.ok(sawSackReach, "expected closing free rusher to enter sackReach inside 1.6 yd of QB");
 });

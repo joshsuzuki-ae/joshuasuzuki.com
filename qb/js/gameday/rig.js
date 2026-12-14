@@ -74,7 +74,14 @@ function ik(out, a, b, l1, l2, hx, hy, hz, floor = 0) {
   let px = hx - dot * ux;
   let py = hy - dot * uy;
   let pz = hz - dot * uz;
-  const pl = Math.hypot(px, py, pz) || 1e-6;
+  let pl = Math.hypot(px, py, pz);
+  if (pl < 1e-4) {
+    // Fallback orthogonal to the limb so a collinear hint never flips 180°.
+    px = Math.abs(uz) < 0.9 ? -uy : 0;
+    py = Math.abs(uz) < 0.9 ? ux : -uz;
+    pz = Math.abs(uz) < 0.9 ? 0 : uy;
+    pl = Math.hypot(px, py, pz) || 1;
+  }
   px /= pl;
   py /= pl;
   pz /= pl;
@@ -182,7 +189,23 @@ export function solve(o, p, build, scale = 1, ox = p.x, oy = p.y) {
     const hd = o.hands[i];
     const hand = W(hd[0], hd[1] * (0.85 + build.w * 0.15), hd[2]);
     const elbow = [0, 0, 0];
-    const eh = dir(-0.75, side * 0.55, -0.5);
+    // Steer the elbow hint smoothly outward when the hand approaches the
+    // hint axis (e.g. tucked behind or crossing high over the shoulder) so
+    // the bend plane never passes through a pole and flips the elbow.
+    const h1 = dir(-0.75, side * 0.55, -0.5);
+    const adx = hand[0] - sh[0];
+    const ady = hand[1] - sh[1];
+    const adz = hand[2] - sh[2];
+    const ad = Math.hypot(adx, ady, adz) || 1;
+    const h1l = Math.hypot(h1[0], h1[1], h1[2]) || 1;
+    const align = Math.abs((adx * h1[0] + ady * h1[1] + adz * h1[2]) / (ad * h1l));
+    let eh = h1;
+    if (align > 0.72) {
+      const t = Math.min(1, (align - 0.72) / 0.22);
+      const s = t * t * (3 - 2 * t);
+      const h2 = dir(-0.15, side * 0.95, -0.25);
+      eh = [h1[0] + (h2[0] - h1[0]) * s, h1[1] + (h2[1] - h1[1]) * s, h1[2] + (h2[2] - h1[2]) * s];
+    }
     ik(elbow, sh, hand, DIM.upperArm * k, DIM.foreArm * k, eh[0], eh[1], eh[2], 0.05 * k);
     J.arms.push({ sh, elbow, hand });
   }

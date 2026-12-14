@@ -108,11 +108,78 @@ const mix = (a, b, k, out = a) => {
   return out;
 };
 
+function slerpDir(a, b, k, fb) {
+  const d = clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1, 1);
+  if (d > 0.9995) return unit([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
+  if (d < -0.9995) {
+    let ax = cross(a, fb);
+    if (Math.hypot(ax[0], ax[1], ax[2]) < 1e-4) ax = cross(a, [1, 0, 0]);
+    ax = unit(ax);
+    const ang = Math.PI * k;
+    const c = Math.cos(ang);
+    const s = Math.sin(ang);
+    const t = cross(ax, a);
+    return unit([a[0] * c + t[0] * s, a[1] * c + t[1] * s, a[2] * c + t[2] * s]);
+  }
+  const ang = Math.acos(d);
+  const s = Math.sin(ang);
+  const wa = Math.sin((1 - k) * ang) / s;
+  const wb = Math.sin(k * ang) / s;
+  return [a[0] * wa + b[0] * wb, a[1] * wa + b[1] * wb, a[2] * wa + b[2] * wb];
+}
+
 // The upper body of `up` (turned `twist` radians to his left) set on the hips
-// of `low`, mixed in by `k`.
-function wear(low, up, twist, k) {
+// of `low`, mixed in by `k`. Optional `armK` blends arm segments independently
+// so a free pass rusher can keep his low rush pad level while pumping recorded
+// sprint arms, rotating arm segments on an arc instead of linear zero-crossings.
+function wear(low, up, twist, k, armK = k) {
   const c = Math.cos(twist);
   const s = Math.sin(twist);
+  const blendArms = armK < 0.999 && (k > 0.001 || armK > 0.001);
+  let armSave = null;
+  if (blendArms) {
+    const yawOf = (P, rot) => {
+      let df = P[R_SH * 3] - P[L_SH * 3];
+      let dr = P[R_SH * 3 + 1] - P[L_SH * 3 + 1];
+      if (rot) [df, dr] = [df * c + dr * s, -df * s + dr * c];
+      return Math.atan2(df, dr);
+    };
+    const pitchOf = (P, rot) => {
+      let df = P[CHEST * 3] - P[PELVIS * 3];
+      const dr = P[CHEST * 3 + 1] - P[PELVIS * 3 + 1];
+      const dz = P[CHEST * 3 + 2] - P[PELVIS * 3 + 2];
+      if (rot) df = df * c + dr * s;
+      return Math.atan2(df, dz);
+    };
+    const dy = angleDiff(yawOf(up, true), yawOf(low, false)) * k;
+    const dp = clamp(pitchOf(up, true) - pitchOf(low, false), -0.45, 0.45) * 0.5 * k;
+    const [cy, sy, cp, sp] = [Math.cos(dy), Math.sin(dy), Math.cos(dp), Math.sin(dp)];
+    armSave = [];
+    for (const [sh, side] of [[L_SH, -1], [R_SH, 1]]) {
+      const seg = (P, i, j, rot, alignLow) => {
+        let df = P[j * 3] - P[i * 3];
+        let dr = P[j * 3 + 1] - P[i * 3 + 1];
+        let dz = P[j * 3 + 2] - P[i * 3 + 2];
+        if (rot) [df, dr] = [df * c + dr * s, -df * s + dr * c];
+        if (alignLow) {
+          [df, dz] = [df * cp + dz * sp, -df * sp + dz * cp];
+          [df, dr] = [df * cy + dr * sy, -df * sy + dr * cy];
+        }
+        const l = Math.hypot(df, dr, dz) || 1e-6;
+        return [[df / l, dr / l, dz / l], l];
+      };
+      armSave.push([
+        sh,
+        side,
+        seg(low, sh, sh + 1, false, true),
+        seg(low, sh + 1, sh + 2, false, true),
+        seg(low, sh + 2, sh + 3, false, true),
+        seg(up, sh, sh + 1, true, false),
+        seg(up, sh + 1, sh + 2, true, false),
+        seg(up, sh + 2, sh + 3, true, false),
+      ]);
+    }
+  }
   for (const i of UPPER) {
     const f = up[i * 3] - up[PELVIS * 3];
     const r = up[i * 3 + 1] - up[PELVIS * 3 + 1];
@@ -123,6 +190,22 @@ function wear(low, up, twist, k) {
     low[i * 3] += (tf - low[i * 3]) * k;
     low[i * 3 + 1] += (tr - low[i * 3 + 1]) * k;
     low[i * 3 + 2] += (tz - low[i * 3 + 2]) * k;
+  }
+  if (armSave) {
+    for (const [sh, side, u1L, u2L, u3L, u1U, u2U, u3U] of armSave) {
+      const fb = [0, side, -0.5];
+      const d1 = armK <= 0.001 ? u1L[0] : slerpDir(u1L[0], u1U[0], armK, fb);
+      const d2 = armK <= 0.001 ? u2L[0] : slerpDir(u2L[0], u2U[0], armK, fb);
+      const d3 = armK <= 0.001 ? u3L[0] : slerpDir(u3L[0], u3U[0], armK, fb);
+      const l1 = u1L[1] + (u1U[1] - u1L[1]) * armK;
+      const l2 = u2L[1] + (u2U[1] - u2L[1]) * armK;
+      const l3 = u3L[1] + (u3U[1] - u3L[1]) * armK;
+      for (let j = 0; j < 3; j++) {
+        low[(sh + 1) * 3 + j] = low[sh * 3 + j] + d1[j] * l1;
+        low[(sh + 2) * 3 + j] = low[(sh + 1) * 3 + j] + d2[j] * l2;
+        low[(sh + 3) * 3 + j] = low[(sh + 2) * 3 + j] + d3[j] * l3;
+      }
+    }
   }
   return low;
 }
@@ -798,7 +881,13 @@ function reach(P, sh, to, side, k, build) {
   let px = hint[0] - dot * ux;
   let py = hint[1] - dot * uy;
   let pz = hint[2] - dot * uz;
-  const pl = Math.hypot(px, py, pz) || 1e-6;
+  let pl = Math.hypot(px, py, pz);
+  if (pl < 1e-4) {
+    px = Math.abs(uz) < 0.9 ? -uy : 0;
+    py = Math.abs(uz) < 0.9 ? ux : -uz;
+    pz = Math.abs(uz) < 0.9 ? 0 : uy;
+    pl = Math.hypot(px, py, pz) || 1;
+  }
   px /= pl;
   py /= pl;
   pz /= pl;
@@ -988,7 +1077,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p, it.uni));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -1233,6 +1322,27 @@ export function createCaptured(lib) {
       for (let i = 0; i < N * 3; i++) P[i] += (B[i] - settle[i]) * SHIFT * (LEG_POINT[(i / 3) | 0] ? 1 - r.steps : 1);
       key = "ready";
     } else if (!FIXED[kind] && live) {
+      // A free pass rusher keeps his low pass-rush torso while pumping
+      // recorded sprint arms once out of his stance until he engages a blocker
+      // or closes within tackle-strike reach of the quarterback.
+      const rushArms = !!(pose.engaged || pose.rise < 1 || (pose.handTarget && pose.handTarget.role === "sackReach"));
+      const wantHold = HELD[kind] && (kind !== "rush" || rushArms) ? 1 : 0;
+      if (kind === "rush") {
+        if (jump || r.hold === null) {
+          r.hold = wantHold;
+          r.holdV = 0;
+        } else if (dt > 0) {
+          const wH = 12;
+          const ew = Math.exp(-wH * dt);
+          const d = r.hold - wantHold;
+          const t = r.holdV + wH * d;
+          r.hold = clamp(wantHold + (d + t * dt) * ew, 0, 1);
+          r.holdV = (r.holdV - wH * t * dt) * ew;
+        }
+      } else {
+        r.hold = wantHold;
+        r.holdV = 0;
+      }
       key = HELD[kind] ? "held" : STILL[kind] ? "still" : "free";
       // (A hand up for the ball: the pose's arm is kept aside, and put
       // back on him below, ARM_BY. Not with his hands on a man: all of
@@ -1273,10 +1383,12 @@ export function createCaptured(lib) {
         let driven = 0;
         if (g !== "fwd") L = step(r, g, moved, scale, jump, B);
         else {
-          const fast = smooth(3.4, 6.6, r.sp);
+          const wantFast = smooth(3.4, 6.6, r.sp);
+          r.fast = jump || r.fast === null || !close || wantFast >= r.fast ? wantFast : Math.max(wantFast, r.fast - 5 * dt);
+          const fast = r.fast;
           // (Under a jog he walks: a man heading back to the huddle.)
           const slow = close ? 0 : 1 - smooth(1.5, 2.8, r.sp);
-          const stride = strideOf(clips.jog) + (strideOf(clips.run) - strideOf(clips.jog)) * fast + (strideOf(clips.walk) - strideOf(clips.jog)) * slow;
+          const stride = strideOf(clips.jog) + (strideOf(clips.run) - strideOf(clips.jog)) * wantFast + (strideOf(clips.walk) - strideOf(clips.jog)) * slow;
           // A man with his hands on another, driving him, goes on the legs
           // of a man pushing; free of him, or running, on a runner's.
           r.drive += ((close && pose.engaged ? 1 : 0) - r.drive) * (jump ? 1 : 1 - Math.exp(-dt * 8));
@@ -1289,8 +1401,9 @@ export function createCaptured(lib) {
           if (drive > 0) mix(L, reachOut(sample("push", r.ph * clips.push.seconds, C), gait(clips.push, r.sp).reach), drive);
         }
         // The ball stays where he carries it, and his hands on the man he
-        // has: his own upper body on the recorded legs.
-        if (HELD[kind]) wear(L, P, 0, 1);
+        // has: his own upper body on the recorded legs. A free pass rusher
+        // keeps his rush torso and eases his arms smoothly into the sprint.
+        if (HELD[kind]) wear(L, P, 0, 1, kind === "rush" ? r.hold : 1);
         else if (Math.abs(pose.look || 0) > 0.01 || pose.chest != null) lookRound(L, pose.look || 0, pose.chest ?? null);
         if (kind === "pocket") {
           // A quarterback with the ball keeps one height, dropping, set and
