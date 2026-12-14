@@ -739,7 +739,7 @@ export function renderResult(el, fb, info, onNext) {
   const norm = (s) => String(s || "").toLowerCase().replace(/2-?point/g, "2pt").replace(/turned it over on downs/g, "turnover on downs").replace(/[^a-z0-9]+/g, "");
   const hNorm = norm(fb.headline.text);
   const nNorm = norm(info.next);
-  const showNext = !!(info.next && nNorm && hNorm !== nNorm && !hNorm.includes(nNorm));
+  const showNext = !!(!fb.twoPt && info.next && nNorm && hNorm !== nNorm && !hNorm.includes(nNorm));
   const oddsLine = fb.pending
     ? `Grading ${g.n} ${fb.twoPt ? "tries" : "replays"}…`
     : fb.twoPt

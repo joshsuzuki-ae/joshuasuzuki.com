@@ -3,7 +3,7 @@ import { CONCEPT_VALUE } from "../../qb/js/sim/concept-beats.js";
 import { CONCEPTS, formationsFor } from "../../qb/js/sim/offense.js";
 import { RUN_TYPES } from "../../qb/js/sim/run-game.js";
 import { spotText, playDuration } from "../../qb/js/sim/series.js";
-import { PROTECTIONS, tagOf, callTokens, formDefOf, playAllowed } from "./call.js";
+import { PROTECTIONS, tagOf, callTokens, formDefOf, routesOut, playAllowed } from "./call.js";
 import { isCustomCall } from "./custom.js";
 import { isRun, isDropback, installFor, conceptTargetText } from "./install.js";
 import { personnelName, bucketOf, describeCustomMatchup } from "./defense-ai.js";
@@ -31,6 +31,7 @@ const OPEN = 0.7;
 const COVERED = 0.4;
 const FAST_SACK_T = 2.6;
 const DEFLECTED_WHY = new Set(["tipped", "batted at the line", "broken up", "contested"]);
+const SHORT_SCREEN_FLAT = new Set(["screen", "bubble", "flat", "arrow", "checkdown", "swing"]);
 
 // How often a call "wins" from this down and distance, for grading on a curve.
 const PAR = { "1st": 0.46, "2S": 0.6, "2M": 0.46, "2L": 0.3, "3S": 0.58, "3M": 0.42, "3L": 0.24, "4S": 0.56, "4L": 0.22 };
@@ -134,17 +135,22 @@ const RUN_REASONS = {
   outnumbered: (o) => ["bad", o.box.hats.count > o.box.blk.count ? `Outnumbered up front: ${o.box.hats.count} in the box against ${o.box.blk.count} blockers.` : "They had an extra man to the side you ran."],
   keyed: (o) => ["bad", `He was playing run (${pct(o.runRead)}): the linebackers fit it downhill.`],
   unexpected: (o) => ["good", `He was playing pass (${pct(1 - o.runRead)}): the run fits were light and late.`],
-  drawVsPass: () => ["good", "The draw caught them rushing upfield and dropping into coverage."],
-  drawVsRun: () => ["bad", "They were sitting on the run; a draw needs them thinking pass."],
-  flowed: (o, v) => (v > 0 ? ["good", "They flowed hard to the run and the counter cut back against them."] : null),
-  blitzVacated: () => ["good", "They brought pressure and the run hit the gap it left."],
-  blitzHit: () => ["bad", "Their pressure ran straight into the play."],
+  drawVsPass: (o, _v, ctx) => [
+    "good",
+    ctx.cov.pressure || isMan(ctx.covKey)
+      ? `Draw vs ${ctx.rushers}-man rush (${pct(1 - o.runRead)} pass read).`
+      : `Draw vs ${pct(1 - o.runRead)} pass read (${ctx.rushers}-man rush, ${Math.max(0, 11 - ctx.rushers)} in coverage).`,
+  ],
+  drawVsRun: (o) => ["bad", `Draw vs ${pct(o.runRead)} run read: front stayed home.`],
+  flowed: (_o, v, ctx) => (v > 0 && ctx.gained >= 3 ? ["good", `Counter cut back for ${ctx.gained} yd.`] : null),
+  blitzVacated: (_o, _v, ctx) => (ctx.gained >= 3 ? ["good", `Blitz vs run (${ctx.rushers} rushed): ${ctx.gained} yd into vacated gap.`] : null),
+  blitzHit: (_o, _v, ctx) => (ctx.gained <= 2 ? ["bad", `Blitz vs run (${ctx.rushers} rushed): stopped for ${ctx.gained} yd.`] : null),
   noLead: () => ["bad", "Power without a lead blocker: nobody for the extra man at the point of attack."],
-  back: (o, v) => (v > 0 ? ["good", "The feature back found the crease."] : ["bad", "This back isn't your best runner."]),
+  back: (_o, v, ctx) => (v > 0 ? (ctx.gained >= 3 ? ["good", "Feature back carried it."] : null) : ctx.gained <= 3 ? ["bad", "Backup back in the game."] : null),
   tiredBack: () => ["bad", "The back is gassed: sub him out."],
-  powerBack: () => ["good", "The power back fell forward for the tough yard."],
-  shortYardage: () => ["bad", "Short yardage: they sold out against the run."],
-  sticks: () => ["bad", "A few yards to go on the money down: his front was playing the line to gain."],
+  powerBack: (_o, _v, ctx) => (ctx.gained >= 1 ? ["good", `Power back finished for ${ctx.gained} yd.`] : null),
+  shortYardage: () => ["bad", "Short yardage: front loaded against the run."],
+  sticks: () => ["bad", "Short distance on money down: front played the line to gain."],
 };
 
 function screenReasons(play, result, cov, letter) {
@@ -190,11 +196,13 @@ function cutReason(play, won) {
   return ["bad", `${down === 3 ? "Third" : "Fourth"} and ${Math.round(togo)}: an underneath defender cut ${s.byId[id].label}'s crossing route, got his hands on him and ran with him.`];
 }
 
-function runReasons(play) {
+function runReasons(play, gained) {
+  const s = play.state;
   const o = play.run.outlook;
+  const ctx = { cov: COVERAGES[s.coverageKey], covKey: s.coverageKey, rushers: Array.isArray(s.rushers) ? s.rushers.length : 0, gained };
   return [...o.factors]
     .sort((a, b) => Math.abs(b.v) - Math.abs(a.v))
-    .map((f) => (RUN_REASONS[f.label] ? RUN_REASONS[f.label](o, f.v) : null))
+    .map((f) => (RUN_REASONS[f.label] ? RUN_REASONS[f.label](o, f.v, ctx) : null))
     .filter(Boolean);
 }
 
@@ -259,8 +267,10 @@ function qbReason(play, result, letter) {
       return snapIfNotGood(done, `He took your tag: the ${route} to ${who}.`);
     case "rpo": {
       const ok = !!(ai.rpo && ai.rpo.right);
-      const text = ok ? `The read defender stepped up for the run, so he pulled it and threw to ${who}.` : `He misread the RPO: the defender had dropped under the throw to ${who}.`;
-      return ok ? snapIfNotGood(true, text) : ["bad", text];
+      const text = ok
+        ? `RPO pull: conflict defender bit on run, threw to ${who}.`
+        : `RPO pull: conflict defender stayed on pass, threw to ${who}.`;
+      return ok ? snapIfNotGood(true, text) : [done && goodCall ? "info" : "bad", text];
     }
     case "checkdown":
       return [missed ? (done && goodCall ? "info" : "bad") : "info", missed ? `He checked down to ${who} and missed ${missed.label} coming open.` : `Nothing downfield came open in time, so he checked it down to ${who}.`];
@@ -283,7 +293,8 @@ function qbReason(play, result, letter) {
         return done && goodCall ? ["info", snapPrefix(text)] : ["bad", text];
       }
       if (!done && isDeepThrow(s, tgt, th) && th.real >= OPEN) {
-        return ["info", `The deep ${route} to ${who} was open and ${incompletePhrase(result.why, who, route)}: the long ball is his hardest throw.`];
+        const deepRoute = /^deep\b/i.test(route) ? route : `deep ${route}`;
+        return ["info", `The ${deepRoute} to ${who} was open and ${incompletePhrase(result.why, who, route)}: the long ball is his hardest throw.`];
       }
       if (!done && th.real >= OPEN) {
         return ["info", `The ${route} to ${who} was open, but ${incompletePhrase(result.why, who, route)}.`];
@@ -307,13 +318,22 @@ function protectionReason(play, result) {
   const blockers = s.blockers.length;
   const free = s.protection.free.length;
   const name = PROTECTIONS[call.protection].name.toLowerCase();
+  const ti = s.throwInfo;
+  const th = play.ai && play.ai.threw;
+  const tid = (th && th.id) || (ti && ti.targetId) || null;
+  const tSnap = ti && ti.readSnapshot && tid ? ti.readSnapshot.find((x) => x.id === tid) : null;
+  const tgtOpen = ((tSnap && Number.isFinite(tSnap.open) ? tSnap.open : th && Number.isFinite(th.real) ? th.real : 0) >= OPEN) && !(ti && ti.throwaway);
   if (free > 0) return ["bad", `They sent ${rushers} and you had ${blockers} blocking${call.protection === "scat" ? " in scat" : ""}: one came free.`];
-  if (cov.pressure) return ["good", `They sent ${rushers}; ${blockers} blockers picked it up${call.protection === "max" ? " in max protect" : ""}.`];
-  if (cov.fake && call.protection === "max") return ["bad", "They showed pressure and dropped out: max protect left two routes against seven in coverage."];
-  if (call.protection === "max" && rushers <= 4 && result.kind !== "complete") return ["bad", `Max protect against a ${rushers}-man rush: too few routes for the coverage behind it.`];
   if (result.kind === "sack" && rushers <= blockers) {
     if (result.t >= FAST_SACK_T) return ["info", `${blockers} blockers held up against ${rushers} rushers for ${result.t.toFixed(1)}s before the pocket collapsed.`];
     return ["bad", `${rushers} rushed ${blockers} blockers (${name}); the line lost a one-on-one in ${result.t.toFixed(1)}s.`];
+  }
+  if (cov.pressure) return ["good", `They sent ${rushers}; ${blockers} blockers picked it up${call.protection === "max" ? " in max protect" : ""}.`];
+  if (cov.fake && call.protection === "max" && (result.kind === "sack" || (result.kind === "incomplete" && !tgtOpen))) {
+    return ["bad", `Showed pressure and dropped out: max protect left ${routesOut(call)} routes against ${Math.max(0, 11 - rushers)} in coverage.`];
+  }
+  if (call.protection === "max" && rushers <= 4 && (result.kind === "sack" || (result.kind === "incomplete" && !tgtOpen))) {
+    return ["bad", `Max protect vs ${rushers}-man rush: ${routesOut(call)} routes out against ${Math.max(0, 11 - rushers)} in coverage.`];
   }
   return null;
 }
@@ -397,14 +417,17 @@ export function snapFacts(play, entry, built = null, letter = null) {
     (overKind === "clock" || ((beforeQuarter === 2 || beforeQuarter === 4) && beforeClock > 0 && beforeClock - playTime <= 0));
   const halfExpired = clockExpired && beforeQuarter === 2;
   const gameExpired = clockExpired && beforeQuarter === 4;
+  const leadingClockWin = gameExpired && (sit.margin ?? 0) > 0 && !isTurnover && !isSafety;
   const turnoverOnDowns = !isTwoPt && !isTurnover && !isTd && !isSafety && !isFirstDown && !clockExpired && (overKind === "downs" || beforeDown >= 4);
   const shortOfSticks = !isTwoPt && !isTd && !isTurnover && !isSafety && !isFirstDown ? Math.max(0, Math.ceil(beforeTogo - gained)) : 0;
 
   const won = isTwoPt
     ? twoPtGood
-    : isTurnover || isSafety || turnoverOnDowns || halfExpired || (gameExpired && (sit.margin ?? 0) <= 0)
-      ? false
-      : !!(isTd || isFirstDown || isSuccess(result, sit));
+    : leadingClockWin
+      ? true
+      : isTurnover || isSafety || turnoverOnDowns || halfExpired || (gameExpired && (sit.margin ?? 0) <= 0)
+        ? false
+        : !!(isTd || isFirstDown || isSuccess(result, sit));
 
   const targetId = (th && th.id) || (ti && ti.targetId) || result.catcher || null;
   const tgt = targetId && s.byId ? s.byId[targetId] || null : null;
@@ -413,11 +436,35 @@ export function snapFacts(play, entry, built = null, letter = null) {
   const rName = tgt ? routeName(s, tgt.id) : null;
   const tgtSnap = ti && ti.readSnapshot && tgt ? ti.readSnapshot.find((x) => x.id === tgt.id) || null : null;
   const tgtSep = tgtSnap && Number.isFinite(tgtSnap.sep) ? tgtSnap.sep : null;
+  const tgtDepth = tgtSnap && Number.isFinite(tgtSnap.depth) ? tgtSnap.depth : null;
   const tgtOpenVal = tgtSnap && Number.isFinite(tgtSnap.open) ? tgtSnap.open : th && Number.isFinite(th.real) ? th.real : null;
   const tgtOpen = tgtOpenVal !== null && tgtOpenVal >= OPEN;
-  const sepText = tgtSep !== null ? `${tgtSep.toFixed(1)} yd sep` : "";
-  const sepPhrase = tgtSep !== null ? (tgtOpen && tgtSep >= 1.5 ? ` open by ${tgtSep.toFixed(1)} yd` : `, ${tgtSep.toFixed(1)} yd sep`) : "";
-  const openNonDeflectedMiss = !!(result.kind === "incomplete" && tgtOpen && !DEFLECTED_WHY.has(result.why) && !(ti && ti.throwaway));
+  const isDeflected = result.kind === "incomplete" && DEFLECTED_WHY.has(result.why);
+  const releaseSepText = tgtSep !== null ? `${tgtSep.toFixed(1)} yd at release` : "";
+  const sepPhrase =
+    tgtSep !== null
+      ? !isDeflected && !isInt && tgtOpen && tgtSep >= 1.5
+        ? ` open by ${tgtSep.toFixed(1)} yd`
+        : `, ${releaseSepText}`
+      : "";
+  const openNonDeflectedMiss = !!(result.kind === "incomplete" && tgtOpen && !isDeflected && !(ti && ti.throwaway));
+
+  const tackler = result.by && s.byId && s.byId[result.by] ? s.byId[result.by].role || s.byId[result.by].label || null : null;
+  let convoyText = null;
+  if (hcPlay.type === "screen" || s.screen) {
+    const ids = s.screen ? [...(s.screen.ol || []), ...(s.screen.stalk || [])] : [];
+    const total = ids.length;
+    const blocked = ids
+      .map((id) => s.byId && s.byId[id])
+      .filter((b) => b && b.screenBlock && (b.screenBlock.engaged || b.screenBlock.last)).length;
+    convoyText = total === 0 ? "no convoy" : blocked === 0 ? "0 convoy blocks" : `${blocked}/${total} convoy blocks`;
+  }
+  const isShortScreenOrFlat =
+    result.kind === "complete" &&
+    gained <= 1 &&
+    !isTd &&
+    !isFirstDown &&
+    (hcPlay.type === "screen" || !!s.screen || !!(tgt && SHORT_SCREEN_FLAT.has(tgt.routeKey)));
 
   const outlook = play.run && play.run.outlook ? play.run.outlook : null;
   const hats = outlook && outlook.box && outlook.box.hats && Number.isFinite(outlook.box.hats.count) ? outlook.box.hats.count : null;
@@ -465,6 +512,7 @@ export function snapFacts(play, entry, built = null, letter = null) {
     clockExpired,
     halfExpired,
     gameExpired,
+    leadingClockWin,
     turnoverOnDowns,
     shortOfSticks,
     beforeLos,
@@ -491,11 +539,16 @@ export function snapFacts(play, entry, built = null, letter = null) {
     routeName: rName,
     tgtSnap,
     tgtSep,
+    tgtDepth,
     tgtOpenVal,
     tgtOpen,
-    sepText,
+    isDeflected,
+    releaseSepText,
     sepPhrase,
     openNonDeflectedMiss,
+    tackler,
+    convoyText,
+    isShortScreenOrFlat,
     resultT,
     throwT,
     throwaway,
@@ -504,7 +557,7 @@ export function snapFacts(play, entry, built = null, letter = null) {
 }
 
 // Headline text and tone come strictly from result fields (first down,
-// touchdown, turnover, safety, points, sack) — never from par/grade guesses.
+// touchdown, turnover, safety, points, sack, clock-ending win) — never from par/grade guesses.
 function headline(f) {
   if (f.isTwoPt) {
     return { text: f.twoPtGood ? "2-Pt Conversion GOOD! (+2)" : "2-Pt Conversion Failed", tone: f.twoPtGood ? "good" : "bad" };
@@ -521,16 +574,22 @@ function headline(f) {
   if (f.isFumble) {
     return { text: f.result.kind === "sack" ? "Strip sack — fumble lost" : "Fumble lost", tone: "bad" };
   }
-  if (f.isTd) return { text: "Touchdown!", tone: "good" };
-  const suffix = f.isFirstDown ? ": first down" : f.turnoverOnDowns ? ": turnover on downs" : "";
-  const tone = f.isFirstDown ? "good" : f.turnoverOnDowns ? "bad" : "info";
+  if (f.isTd) {
+    if (f.result.kind === "run") return { text: `Touchdown! ${f.runLabel} for ${f.gained} yd`, tone: "good" };
+    if (f.result.kind === "complete") return { text: `Touchdown! ${f.catcherLabel} for ${f.gained} yd`, tone: "good" };
+    if (f.result.kind === "scramble") return { text: `Touchdown! QB scramble for ${f.gained} yd`, tone: "good" };
+    return { text: "Touchdown!", tone: "good" };
+  }
+  const liveFirstDown = f.isFirstDown && !f.clockExpired;
+  const suffix = liveFirstDown ? ": first down" : f.turnoverOnDowns ? ": turnover on downs" : "";
+  const tone = f.leadingClockWin || liveFirstDown ? "good" : f.turnoverOnDowns ? "bad" : "info";
   switch (f.result.kind) {
     case "complete":
       return { text: `Complete to ${f.catcherLabel} for ${f.gained}${suffix}`, tone };
     case "run":
       return { text: `${f.runLabel} for ${f.gained}${suffix}`, tone };
     case "sack":
-      return { text: `Sacked for a loss of ${y}`, tone: "bad" };
+      return { text: `Sacked for a loss of ${y}${f.turnoverOnDowns ? ": turnover on downs" : ""}`, tone: "bad" };
     case "scramble":
       return { text: `QB scramble for ${f.gained}${suffix}`, tone };
     default: {
@@ -552,14 +611,16 @@ function callSummary(call, hcPlay) {
   };
 }
 
-// Single source of truth for what this call was built to beat and whether the
-// replays say it did. Whenever `fits === true`, the coverage just beaten is
-// guaranteed to appear inside `target` (never truncated by the 3-item cap).
+// Single source of truth for what this call was built to beat and how it
+// grades over the replays. Always framed explicitly as replay odds ("in replays"),
+// never past-tense claims about this single snap.
 function builtSummary(play, call, hcPlay, cov, letter, won, pending) {
   const s = play.state;
   const { defense, sit } = s.hc;
   const result = play.result;
   const isTwoPt = !!sit.isTwoPt;
+  const downOrd = sit.down === 1 ? "1st" : sit.down === 2 ? "2nd" : sit.down === 3 ? "3rd" : "4th";
+  const downLbl = `${downOrd} & ${Math.max(1, Math.round(sit.togo))}`;
 
   if (result.kind === "run" || isRun(hcPlay)) {
     const runType = (play.run && play.run.runType) || hcPlay.runType || "insideZone";
@@ -567,30 +628,25 @@ function builtSummary(play, call, hcPlay, cov, letter, won, pending) {
     const o = play.run && play.run.outlook;
     const fits = o
       ? o.box.blk.count >= o.box.hats.count ||
-        (runType === "draw" && o.runRead < 0.5) ||
-        (runType === "counter" && o.runRead >= 0.55) ||
-        (cov.pressure && (RUN_TYPES[runType]?.blitz || 0) > 0) ||
-        o.runRead <= 0.42
+        (runType === "draw" && o.runRead < 0.5 && !cov.pressure && o.box.hats.count <= 6) ||
+        (runType === "counter" && o.runRead >= 0.55 && !cov.pressure && o.box.hats.count <= o.box.blk.count + 1)
       : won;
     if (pending) return { target, fits, status: "pending", badge: "Grading", line: `Built for ${target}.` };
     const defPkg = personnelName(defense.personnel);
-    const needYds = Math.max(1, Math.round(needFor(sit)));
     if (letter === "A" || letter === "B") {
       return fits
-        ? { target, fits, status: "beat", badge: "Beat it", line: `Built for ${target} — won the front vs ${defPkg}.` }
+        ? { target, fits, status: "beat", badge: "Beat it", line: `Built for ${target} — favors offense vs ${defPkg} in replays.` }
         : {
             target,
             fits,
             status: "held",
             badge: "Held up",
             line: isTwoPt
-              ? `Built for ${target} — held up on the 2-pt try vs ${defPkg}.`
-              : needYds <= 2
-                ? `Built for ${target} — still cleared the ${needYds}-yard bar vs ${defPkg}.`
-                : `Built for ${target} — held up vs ${defPkg}.`,
+              ? `Built for ${target} — beats ${defPkg} par in 2-pt replays.`
+              : `Built for ${target} — beats par vs ${defPkg} in replays.`,
           };
     }
-    if (letter === "C") return { target, fits, status: "mixed", badge: "Toss-up", line: `Built for ${target} — coin flip vs ${defPkg}.` };
+    if (letter === "C") return { target, fits, status: "mixed", badge: "Toss-up", line: `Built for ${target} — coin flip vs ${defPkg} in replays.` };
     const hats = o ? ` (${o.box.hats.count} in the box)` : "";
     return {
       target,
@@ -598,8 +654,8 @@ function builtSummary(play, call, hcPlay, cov, letter, won, pending) {
       status: "stopped",
       badge: "Stopped",
       line: fits
-        ? `Built for ${target} — didn't hold up in this spot.`
-        : `Built for ${target} — ${defPkg}${hats} met it.`,
+        ? `Built for ${target} — trails par on ${downLbl} in replays.`
+        : `Built for ${target} — loses to ${defPkg}${hats} in replays.`,
     };
   }
 
@@ -623,65 +679,55 @@ function builtSummary(play, call, hcPlay, cov, letter, won, pending) {
   if (pending) return { target, fits, status: "pending", badge: "Grading", line: `Built for ${target}.` };
   if (letter === "A" || letter === "B") {
     return fits
-      ? { target, fits, status: "beat", badge: "Beat it", line: `Built for ${target} — right look vs ${cov.name}.` }
-      : { target, fits, status: "held", badge: "Held up", line: `Built for ${target} — still held up vs ${cov.name}.` };
+      ? { target, fits, status: "beat", badge: "Beat it", line: `Built for ${target} — favors offense vs ${cov.name} in replays.` }
+      : { target, fits, status: "held", badge: "Held up", line: `Built for ${target} — beats par vs ${cov.name} in replays.` };
   }
-  if (letter === "C") return { target, fits, status: "mixed", badge: "Toss-up", line: `Built for ${target} — coin flip vs ${cov.name}.` };
+  if (letter === "C") return { target, fits, status: "mixed", badge: "Toss-up", line: `Built for ${target} — coin flip vs ${cov.name} in replays.` };
   return {
     target,
     fits,
     status: "stopped",
     badge: "Stopped",
     line: fits
-      ? `Built for ${target} — didn't hold up in this spot.`
-      : `Built for ${target} — ${cov.name} took it away.`,
+      ? `Built for ${target} — trails par vs ${cov.name} in replays.`
+      : `Built for ${target} — loses to ${cov.name} in replays.`,
   };
 }
 
-function formatResultTerminal(f) {
-  let core;
-  switch (f.result.kind) {
-    case "complete":
-      core = `${f.rpoPullPrefix}complete to ${f.catcherLabel} for ${f.gained} yd`;
-      break;
-    case "run":
-      core = `${f.runLabel} for ${f.gained} yd${f.hasBox ? `, ${f.hats} in the box, ${f.blk} blockers` : ""}`;
-      break;
-    case "scramble":
-      core = `QB scramble for ${f.gained} yd`;
-      break;
-    case "sack":
-      core =
-        f.isDropback && f.hasProtection
-          ? `${f.rushers} rushed, ${f.blockers} blocked${f.free > 0 ? `, ${f.free} unblocked` : ""}, sacked${f.resultT ? ` at ${f.resultT} s` : ""} for ${f.gained} yd`
-          : `${f.hcPlay.type} play, sacked${f.resultT ? ` at ${f.resultT} s` : ""} for ${f.gained} yd`;
-      break;
-    case "incomplete":
-      core = f.throwaway
-        ? `thrown away${f.throwT ? ` at ${f.throwT} s` : ""}`
-        : `${f.rpoPullPrefix}incomplete${f.tgt ? ` to ${f.tgtLabel} (${f.routeName})` : ""}${f.result.why ? `, ${f.result.why}` : ""}`;
-      break;
-    default:
-      core = `${f.result.kind} for ${f.gained} yd`;
-  }
+function terminalTail(f) {
   const tail = [];
-  if (f.isTwoPt) {
-    tail.push(f.twoPtGood ? "2-pt try good (+2 pts)" : "2-pt try failed");
+  if (f.turnoverOnDowns) tail.push("turnover on downs");
+  if (f.halfExpired) tail.push("half expired");
+  else if (f.gameExpired) tail.push("time expired");
+  return tail;
+}
+
+function formatResultTerminal(f) {
+  const parts = [];
+  if (f.result.kind === "scramble") {
+    parts.push(f.resultT ? `QB scramble at ${f.resultT} s` : "QB scramble");
+    parts.push(`${f.rushers} rushed`, `${f.blockers} blocked`, `${f.gained} yd`);
+  } else if (f.result.kind === "sack") {
+    parts.push(`${f.hcPlay.type} play`, f.resultT ? `sacked at ${f.resultT} s for ${f.gained} yd` : `sacked for ${f.gained} yd`);
   } else {
-    if (f.isTd) tail.push("touchdown");
-    else if (f.isFirstDown) tail.push("first down");
-    else if (f.shortOfSticks > 0) tail.push(`${f.shortOfSticks} short of the line to gain`);
-    if (f.turnoverOnDowns) tail.push("turnover on downs");
-    if (f.halfExpired) tail.push("half expired");
-    else if (f.gameExpired) tail.push("time expired");
+    parts.push(`${f.result.kind} for ${f.gained} yd`);
   }
-  return [core, ...tail].join(", ");
+  if (!f.isTwoPt && !f.isTd && !f.isFirstDown && f.shortOfSticks > 0) {
+    parts.push(`${f.shortOfSticks} short of ${f.downLbl}`);
+  } else if (!f.isTwoPt && f.isFirstDown && !f.clockExpired) {
+    parts.push("first down");
+  } else if (!f.isTwoPt && f.isTd) {
+    parts.push("touchdown");
+  }
+  parts.push(...terminalTail(f));
+  return parts.join(", ");
 }
 
 // Facts-only decider templates evaluated in strict priority order.
 // Each entry has one predicate over record fields and formats ONLY numbers and
-// enums straight from the snap record. If no predicate holds, pickDecider
-// returns null and no decider is rendered.
+// enums straight from the snap record. Primary PROTECTION/BOX/THROW facts always
+// take the slot over generic RESULT summaries, and COVERAGE never repeats Built-for.
+// If no predicate holds, pickDecider returns null and no decider is rendered.
 export const DECIDER_TEMPLATES = [
   {
     id: "SAFETY",
@@ -708,9 +754,9 @@ export const DECIDER_TEMPLATES = [
     tone: () => "bad",
     format: (f) => {
       const parts = [f.tgt ? `intercepted on ${f.tgtLabel} (${f.routeName})` : "intercepted"];
-      if (f.sepText) parts.push(f.sepText);
+      if (f.releaseSepText) parts.push(f.releaseSepText);
       parts.push(f.cov.name);
-      if (f.isPick6) parts.push("pick-six (-7 pts)");
+      if (f.isPick6 && !f.isTwoPt) parts.push("pick-six (-7 pts)");
       if (f.isTwoPt) parts.push("2-pt try failed");
       return parts.join(", ");
     },
@@ -735,121 +781,155 @@ export const DECIDER_TEMPLATES = [
     },
   },
   {
-    id: "RESULT_TERMINAL",
-    part: "RESULT",
-    fields: ["entry.over.kind", "entry.before", "entry.gained", "entry.firstDown", "entry.td", "entry.isTwoPt", "entry.tryRes.good", "result.kind", "result.why", "result.t", "state.hc.play.type", "play.run.outlook.box"],
-    predicate: (f) =>
-      f.clockExpired ||
-      f.turnoverOnDowns ||
-      f.isTwoPt ||
-      (f.result.kind === "sack" && (!f.isDropback || !f.hasProtection)) ||
-      f.result.kind === "scramble",
-    tone: (f) => {
-      if (f.isTwoPt) return f.twoPtGood ? (f.goodCall ? "good" : "info") : "bad";
-      if (f.turnoverOnDowns || f.result.kind === "sack") return "bad";
-      if ((f.isTd || f.isFirstDown) && f.goodCall && !f.clockExpired) return "good";
-      return "info";
-    },
-    format: formatResultTerminal,
-  },
-  {
     id: "PROTECTION_SACK",
     part: "PROTECTION",
-    fields: ["state.hc.play.type", "state.protection.free", "state.rushers.length", "state.blockers.length", "result.kind", "result.t"],
+    fields: ["state.hc.play.type", "state.protection.free", "state.rushers.length", "state.blockers.length", "result.kind", "result.t", "entry.over.kind"],
     predicate: (f) => f.isDropback && f.hasProtection && f.result.kind === "sack",
     tone: () => "bad",
     format: (f) => {
       const parts = [`${f.rushers} rushed`, `${f.blockers} blocked`];
       if (f.free > 0) parts.push(`${f.free} unblocked`);
       parts.push(f.resultT ? `sacked at ${f.resultT} s` : "sacked");
+      parts.push(...terminalTail(f));
       return parts.join(", ");
     },
   },
   {
     id: "PROTECTION_FREE",
     part: "PROTECTION",
-    fields: ["state.hc.play.type", "state.protection.free", "state.rushers.length", "state.blockers.length", "result.kind", "result.why", "state.throwInfo.throwaway"],
+    fields: ["state.hc.play.type", "state.protection.free", "state.rushers.length", "state.blockers.length", "result.kind", "result.why", "state.throwInfo.throwaway", "entry.over.kind"],
     predicate: (f) => f.isDropback && f.hasProtection && f.free > 0 && f.result.kind === "incomplete",
     tone: () => "bad",
     format: (f) => {
-      const end = f.throwaway ? "thrown away" : `incomplete${f.result.why ? `, ${f.result.why}` : ""}`;
-      return `${f.rushers} rushed, ${f.blockers} blocked, ${f.free} unblocked, ${end}`;
+      const end = f.throwaway
+        ? "thrown away"
+        : f.isDeflected
+          ? f.result.why === "contested"
+            ? "contested"
+            : `deflected (${f.result.why})`
+          : `incomplete${f.result.why ? `, ${f.result.why}` : ""}`;
+      return [`${f.rushers} rushed`, `${f.blockers} blocked`, `${f.free} unblocked`, end, ...terminalTail(f)].join(", ");
     },
   },
   {
     id: "PROTECTION_PICKUP",
     part: "PROTECTION",
-    fields: ["state.hc.play.type", "state.protection.free", "state.rushers.length", "state.blockers.length", "state.coverageKey", "result.kind", "result.catcher", "entry.gained", "state.throwInfo.t"],
-    predicate: (f) => f.isDropback && f.hasProtection && !!f.cov.pressure && f.free === 0 && f.rushers >= 5 && f.result.kind === "complete" && f.won,
-    tone: (f) => (f.goodCall ? "good" : "info"),
+    fields: ["state.hc.play.type", "state.protection.free", "state.rushers.length", "state.blockers.length", "state.coverageKey", "result.kind", "result.catcher", "entry.gained", "state.throwInfo.t", "entry.over.kind"],
+    predicate: (f) =>
+      f.isDropback &&
+      f.hasProtection &&
+      !!f.cov.pressure &&
+      f.free === 0 &&
+      f.rushers >= 5 &&
+      f.result.kind === "complete" &&
+      f.won &&
+      !f.isShortScreenOrFlat,
+    tone: (f) => (f.goodCall && !f.clockExpired ? "good" : "info"),
     format: (f) =>
-      `${f.rushers} rushed, ${f.blockers} blocked, 0 unblocked, complete to ${f.catcherLabel} for ${f.gained} yd${f.throwT ? ` at ${f.throwT} s` : ""}`,
+      [
+        `${f.rushers} rushed`,
+        `${f.blockers} blocked`,
+        "0 unblocked",
+        `complete to ${f.catcherLabel} for ${f.gained} yd${f.throwT ? ` at ${f.throwT} s` : ""}`,
+        ...terminalTail(f),
+      ].join(", "),
   },
   {
     id: "BOX",
     part: "BOX",
-    fields: ["result.kind", "play.run.outlook.box.hats.count", "play.run.outlook.box.blk.count", "play.run.outlook.runRead", "state.hc.defense.personnel", "state.hc.play.type", "state.rpoBite", "entry.before", "entry.gained"],
+    fields: ["result.kind", "play.run.outlook.box.hats.count", "play.run.outlook.box.blk.count", "play.run.outlook.runRead", "state.hc.defense.personnel", "state.hc.play.type", "state.rpoBite", "entry.before", "entry.gained", "entry.over.kind"],
     predicate: (f) => f.result.kind === "run" && f.hasBox,
-    tone: (f) => (f.letter === "D" ? (f.won ? "info" : "bad") : f.letter === "C" ? "info" : f.won ? "good" : "info"),
+    tone: (f) => (f.turnoverOnDowns ? "bad" : f.letter === "D" ? (f.won ? "info" : "bad") : f.letter === "C" ? "info" : f.won ? "good" : "info"),
     format: (f) => {
       const parts = [`${f.hats} in the box`, `${f.blk} blockers`, f.defPkg, `${pct(f.runRead)} run read`];
       if (f.hcPlay.type === "rpo") {
         parts.push("RPO give");
         if (f.rpoBite !== null) parts.push(f.rpoBite ? "read defender on run" : "read defender on pass");
       }
-      if (!f.isTd && !f.isFirstDown && f.beforeDown >= 3 && f.shortOfSticks > 0) {
+      if (!f.isTwoPt && !f.isTd && !f.isFirstDown && !f.leadingClockWin && (f.beforeDown >= 3 || f.clockExpired) && f.shortOfSticks > 0) {
         parts.push(`${f.shortOfSticks} short of ${f.downLbl}`);
       }
+      parts.push(...terminalTail(f));
       return parts.join(", ");
     },
   },
   {
-    id: "COVERAGE",
-    part: "COVERAGE",
-    fields: ["result.kind", "state.coverageKey", "built.fits", "built.target", "letter", "state.throwInfo.readSnapshot[].open", "result.why"],
-    predicate: (f) => f.result.kind !== "run" && !!f.built && !f.built.fits && f.letter === "D" && !f.openNonDeflectedMiss,
-    tone: (f) => (f.won ? "info" : "bad"),
-    format: (f) => `${f.cov.name}, your call is built for ${f.built.target}`,
-  },
-  {
     id: "THROW_THROWAWAY",
     part: "THROW",
-    fields: ["result.kind", "state.throwInfo.throwaway", "state.throwInfo.t", "state.throwInfo.pressure"],
+    fields: ["result.kind", "state.throwInfo.throwaway", "state.throwInfo.t", "state.throwInfo.pressure", "entry.over.kind"],
     predicate: (f) => f.result.kind === "incomplete" && f.throwaway,
-    tone: (f) => (f.letter === "D" ? "bad" : "info"),
+    tone: (f) => (f.turnoverOnDowns || f.letter === "D" ? "bad" : "info"),
     format: (f) => {
       const parts = [f.throwT ? `thrown away at ${f.throwT} s` : "thrown away"];
       if (f.pocketPressure && f.pocketPressure !== "clean") parts.push(`${f.pocketPressure} pocket`);
+      parts.push(...terminalTail(f));
       return parts.join(", ");
     },
   },
   {
     id: "THROW_INCOMPLETE",
     part: "THROW",
-    fields: ["result.kind", "result.why", "state.hc.play.type", "state.throwInfo.targetId", "state.throwInfo.readSnapshot[].sep", "state.throwInfo.readSnapshot[].open"],
+    fields: ["result.kind", "result.why", "state.hc.play.type", "state.throwInfo.targetId", "state.throwInfo.readSnapshot[].sep", "state.throwInfo.readSnapshot[].open", "entry.over.kind"],
     predicate: (f) => f.result.kind === "incomplete",
-    tone: (f) => (f.letter === "D" && !f.openNonDeflectedMiss ? "bad" : "info"),
+    tone: (f) => (f.turnoverOnDowns || (f.letter === "D" && !f.openNonDeflectedMiss) ? "bad" : "info"),
     format: (f) => {
-      const head = f.tgt ? `${f.rpoPullPrefix}${f.tgtLabel} (${f.routeName})${f.sepPhrase}` : `${f.rpoPullPrefix}pass`;
-      return `${head}, incomplete${f.result.why ? `, ${f.result.why}` : ""}`;
+      const base = f.tgt ? `${f.rpoPullPrefix}${f.tgtLabel} (${f.routeName})` : `${f.rpoPullPrefix}pass`;
+      const parts = [];
+      if (f.isDeflected) {
+        parts.push(base);
+        if (f.result.why === "batted at the line") {
+          parts.push("deflected (batted at the line)");
+        } else if (f.result.why === "contested") {
+          parts.push("contested");
+          if (f.releaseSepText) parts.push(f.releaseSepText);
+        } else {
+          parts.push(`deflected (${f.result.why})`);
+          if (f.releaseSepText) parts.push(f.releaseSepText);
+        }
+      } else {
+        parts.push(`${base}${f.sepPhrase}`, "incomplete");
+        if (f.result.why) parts.push(f.result.why);
+      }
+      parts.push(...terminalTail(f));
+      return parts.join(", ");
     },
   },
   {
     id: "THROW_COMPLETE",
     part: "THROW",
-    fields: ["result.kind", "result.catcher", "entry.gained", "entry.before", "entry.firstDown", "entry.td", "state.hc.play.type", "state.throwInfo.t", "state.throwInfo.readSnapshot[].sep", "state.throwInfo.readSnapshot[].open"],
+    fields: ["result.kind", "result.catcher", "result.by", "result.oob", "entry.gained", "entry.before", "entry.firstDown", "entry.td", "state.hc.play.type", "state.screen", "state.throwInfo.t", "state.throwInfo.readSnapshot[].sep", "state.throwInfo.readSnapshot[].depth", "entry.over.kind"],
     predicate: (f) => f.result.kind === "complete" && !!f.tgt,
-    tone: (f) => (f.letter === "D" ? (f.won ? "info" : "bad") : f.letter === "C" ? "info" : f.won ? "good" : "info"),
+    tone: (f) => (f.turnoverOnDowns ? "bad" : f.letter === "D" ? (f.won ? "info" : "bad") : f.letter === "C" ? "info" : f.won && !f.clockExpired ? "good" : "info"),
     format: (f) => {
-      const parts = [
-        `${f.rpoPullPrefix}${f.tgtLabel} (${f.routeName})${f.sepPhrase}`,
-        `complete for ${f.gained} yd${f.throwT ? ` at ${f.throwT} s` : ""}`,
-      ];
-      if (!f.isTd && !f.isFirstDown && f.beforeDown >= 3 && f.shortOfSticks > 0) {
+      const parts = [];
+      if (f.isShortScreenOrFlat) {
+        parts.push(`${f.rpoPullPrefix}${f.tgtLabel} (${f.routeName})`, `complete for ${f.gained} yd${f.throwT ? ` at ${f.throwT} s` : ""}`);
+        if (f.convoyText) parts.push(f.convoyText);
+        if (f.tackler) parts.push(`tackled by ${f.tackler}`);
+        else if (f.result.oob) parts.push("out of bounds");
+        else if (f.tgtDepth !== null) parts.push(`caught at ${f.tgtDepth >= 0 ? "+" : ""}${f.tgtDepth.toFixed(1)} yd`);
+        else parts.push("stopped at catch");
+      } else {
+        parts.push(`${f.rpoPullPrefix}${f.tgtLabel} (${f.routeName})${f.sepPhrase}`, `complete for ${f.gained} yd${f.throwT ? ` at ${f.throwT} s` : ""}`);
+      }
+      if (!f.isTwoPt && !f.isTd && !f.isFirstDown && !f.leadingClockWin && (f.beforeDown >= 3 || f.clockExpired) && f.shortOfSticks > 0) {
         parts.push(`${f.shortOfSticks} short of ${f.downLbl}`);
       }
+      parts.push(...terminalTail(f));
       return parts.join(", ");
     },
+  },
+  {
+    id: "RESULT_TERMINAL",
+    part: "RESULT",
+    fields: ["result.kind", "result.t", "entry.gained", "entry.before", "entry.firstDown", "entry.td", "entry.over.kind", "state.hc.play.type", "state.rushers.length", "state.blockers.length"],
+    predicate: (f) => (f.result.kind === "sack" && (!f.isDropback || !f.hasProtection)) || f.result.kind === "scramble",
+    tone: (f) => {
+      if (f.turnoverOnDowns || f.result.kind === "sack") return "bad";
+      if ((f.isTd || (f.isFirstDown && !f.clockExpired)) && f.goodCall) return "good";
+      return "info";
+    },
+    format: formatResultTerminal,
   },
 ];
 
@@ -1138,12 +1218,18 @@ export function explain(play, entry, grade) {
   const f = snapFacts(play, entry, built, letter);
 
   if (result.kind === "run") {
-    if (play.run && play.run.outlook) for (const r of runReasons(play)) add(r);
-    add(personnelReason(play, result));
     if (play.run && play.run.roll && play.run.roll.broke) {
-      add(letter === "D" || letter === "C" ? ["info", "On this snap: The back broke it into the secondary."] : ["good", "On this snap: The back broke it into the secondary."]);
+      add([letter === "D" || letter === "C" ? "info" : "good", `On this snap: Back broke a tackle for ${f.gained} yd.`]);
     }
-    if (hcPlay.type === "rpo") add(play.ai && play.ai.rpo && play.ai.rpo.right ? ["good", "The read defender sat back, so the quarterback handed it off."] : ["bad", "The quarterback gave it into a defender who had stepped up; the throw was there."]);
+    if (play.run && play.run.outlook) for (const r of runReasons(play, f.gained)) add(r);
+    add(personnelReason(play, result));
+    if (hcPlay.type === "rpo") {
+      add(
+        play.ai && play.ai.rpo && play.ai.rpo.right
+          ? ["good", "RPO give: conflict defender stayed on pass."]
+          : ["bad", "RPO give: conflict defender bit on run."]
+      );
+    }
   } else {
     const odds = pct(grade.success);
     if (hcPlay.custom && !hcPlay.isNamedConcept) {
