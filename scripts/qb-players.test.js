@@ -5481,3 +5481,229 @@ test("team-seeded builds: pre-snap steps/sway and the eye guard use each player'
   assert.ok(Math.abs(pushMin - pushMinExact) < 1e-9, `partsOf team build (${pushMin.toFixed(6)}) must match explicit buildOf(p, uni) (${pushMinExact.toFixed(6)})`);
   assert.ok(Math.abs(pushMin - pushSlotOnly) > 0.005, `partsOf team build (${pushMin.toFixed(4)}) should differ from slot-only (${pushSlotOnly.toFixed(4)})`);
 });
+
+test("dead-ball cast resolves fumble recoverer and spot and handles every simulation result kind without null crashes", async () => {
+  const m = await load();
+  const { createAfter, createMotion, whoFalls, wonBy, takerOf, ballHolder, tackleEase, shoveEase } = m.motion;
+
+  // Step a dead play through both broadcast (QB1 / HC1) and first-person
+  // helmet views, asserting every non-eyes player gets a valid non-null
+  // record and pose with finite coordinates.
+  const exercise = (label, state, { frames = 180, expectWon = undefined, expectHolder = undefined } = {}) => {
+    if (expectWon !== undefined) assert.equal(wonBy(state), expectWon, `${label}: wonBy`);
+    const holder = ballHolder(state);
+    assert.ok(holder, `${label}: ballHolder must not be null`);
+    if (expectHolder !== undefined) assert.equal(holder.id, expectHolder, `${label}: ballHolder id`);
+
+    const fallers = whoFalls(state);
+    assert.ok(fallers instanceof Set, `${label}: whoFalls`);
+    assert.doesNotThrow(() => tackleEase(state, fallers, 0.2), `${label}: tackleEase`);
+    assert.doesNotThrow(() => shoveEase(state, 0.2), `${label}: shoveEase`);
+
+    for (const eyes of [undefined, state.qb.id]) {
+      const after = createAfter();
+      const motion = createMotion();
+      for (let i = 0; i <= frames; i++) {
+        const deadFor = i / 60;
+        after.update(state, { deadFor, dt: 1 / 60, fallers, down: (id) => fallers.has(id) && deadFor < 1.2, eyes });
+        if (i === 0 || i === 60 || i === frames) {
+          for (const p of [...state.offense, ...state.defense]) {
+            const rec = after.get(p.id);
+            if (p.id === eyes) {
+              assert.equal(rec, null, `${label} (eyes=${eyes}): eyes player has no after record`);
+              continue;
+            }
+            assert.ok(rec !== null && rec !== undefined, `${label} (eyes=${eyes}) frame ${i}: ${p.id} after record is null`);
+            assert.ok(Number.isFinite(rec.dx) && Number.isFinite(rec.dy) && Number.isFinite(rec.vx) && Number.isFinite(rec.vy), `${label} (eyes=${eyes}) frame ${i}: ${p.id} non-finite after record`);
+            const pose = motion.pose(p, { state, deadFor }, deadFor, rec);
+            assert.ok(pose && typeof pose.kind === "string", `${label} (eyes=${eyes}) frame ${i}: ${p.id} pose missing`);
+          }
+        }
+      }
+    }
+  };
+
+  // Helper to build a clean dead snap positioned on the field with a given result.
+  const deadSnap = (result, { carrier = null, ballState = "held", los = 35, throwInfo = null, mutate = null } = {}) => {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 11, los, formation: "iPro", concept: "paCrossers", coverage: "fireZone", auto: true });
+    m.engine.command(state, { type: "snap" });
+    for (let i = 0; i < 90 && state.phase !== "dead"; i++) m.engine.step(state, 1 / 60);
+    state.phase = "dead";
+    state.carrier = carrier;
+    state.ball = { ...state.ball, state: ballState, x: state.qb.x, y: state.qb.y, z: 0.5 };
+    if (throwInfo) state.throwInfo = throwInfo;
+    state.result = result;
+    if (mutate) mutate(state);
+    return state;
+  };
+
+  // 1. Live playtester repro: strip-sack fumble turnover on paCrossers / iPro / fireZone
+  //    (Daily 2026-12-15, Johnson's book, snap 1, seed 630918869).
+  {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: 630918869, los: 61, formation: "iPro", concept: "paCrossers", coverage: "fireZone", auto: true });
+    m.engine.command(state, { type: "snap" });
+    while (state.phase !== "dead" && state.t < 8) {
+      state.qb.facing = 0.2;
+      m.engine.step(state, 1 / 60);
+    }
+    const rusherId = state.result && state.result.by ? state.result.by : "d_LDT";
+    state.result = { ...state.result, kind: "sack", by: rusherId, blind: true, fumble: true, turnover: true };
+    const taker = takerOf(state);
+    assert.ok(taker && taker.id === rusherId, `strip-sack recoverer resolved to ${taker && taker.id}, expected ${rusherId}`);
+    exercise("strip-sack fumble turnover (paCrossers repro)", state, { frames: 240, expectWon: "D", expectHolder: rusherId });
+
+    // Confirm the recoverer celebrates once up and nearby defenders gather around the fumble spot.
+    const fallers = whoFalls(state);
+    const after = createAfter();
+    let celebrated = false;
+    for (let i = 0; i <= 240; i++) {
+      const deadFor = i / 60;
+      after.update(state, { deadFor, dt: 1 / 60, fallers, down: (id) => fallers.has(id) && deadFor < 1.2, eyes: state.qb.id });
+      if (after.get(rusherId).act) celebrated = true;
+    }
+    assert.ok(celebrated, "strip-sack recoverer should celebrate after getting up");
+    const rec = state.byId[rusherId];
+    const hAt = [rec.x + after.get(rusherId).dx, rec.y + after.get(rusherId).dy];
+    const gathered = state.defense.filter((d) => d.id !== rusherId && Math.hypot(d.x + after.get(d.id).dx - hAt[0], d.y + after.get(d.id).dy - hAt[1]) < 4.5);
+    assert.ok(gathered.length >= 2, `expected defensive teammates gathered around fumble recoverer, got ${gathered.length}`);
+  }
+
+  // 2. Every result kind the simulation can produce.
+  const cases = [
+    // Interceptions (normal, pick-six, and missing `by` fallback)
+    ["int (normal)", deadSnap({ kind: "int", by: "d_FS", turnover: true, yards: 0 }, { carrier: "d_FS", ballState: "carried" }), { expectWon: "D", expectHolder: "d_FS" }],
+    ["int (pick6)", deadSnap({ kind: "int", by: "d_LCB", turnover: true, pick6: true, returnTo: 0, yards: 0 }, { carrier: "d_LCB", ballState: "carried" }), { expectWon: "D", expectHolder: "d_LCB" }],
+    ["int (missing by)", deadSnap({ kind: "int", turnover: true, yards: 0 }, { carrier: null, ballState: "held" }), { expectWon: "D" }],
+
+    // Fumbles (strip-sack offense recovery, run fumble without `by`, explicit `fumble` with recoverer + spot, spot-only, offense recovery)
+    ["fumble (strip-sack offense recovers)", deadSnap({ kind: "sack", by: "d_RE", blind: true, fumble: true, turnover: false, yards: -7 }), { expectWon: null, expectHolder: "o_QB" }],
+    ["fumble (run turnover without by)", deadSnap({ kind: "run", yards: -2, turnover: true }, { carrier: "o_RB", ballState: "carried" }), { expectWon: "D" }],
+    [
+      "fumble (explicit kind with recoveredBy and spot)",
+      deadSnap({ kind: "fumble", recoveredBy: "d_MIKE", spot: { x: 26, y: 31 }, turnover: true, yards: -3 }),
+      { expectWon: "D", expectHolder: "d_MIKE" },
+    ],
+    [
+      "fumble (explicit kind with spot only)",
+      deadSnap({ kind: "fumble", spot: { x: 26, y: 31 }, turnover: true, yards: -3 }, {
+        mutate: (s) => {
+          s.byId.d_WILL.x = 26.2;
+          s.byId.d_WILL.y = 31.1;
+        },
+      }),
+      { expectWon: "D", expectHolder: "d_WILL" },
+    ],
+    ["fumble (explicit kind offense recovers)", deadSnap({ kind: "fumble", recoveredBy: "o_LG", turnover: false, yards: -1 }), { expectWon: null }],
+
+    // Sacks (normal and OOB/timeout without `by`)
+    ["sack (normal)", deadSnap({ kind: "sack", by: "d_LE", blind: false, fumble: false, turnover: false, yards: -6 }), { expectWon: null, expectHolder: "o_QB" }],
+    ["sack (oob without by)", deadSnap({ kind: "sack", oob: true, yards: -4 }), { expectWon: null, expectHolder: "o_QB" }],
+
+    // Throwaways (engine incomplete+throwaway and explicit kind)
+    [
+      "throwaway (incomplete with throwaway info)",
+      deadSnap({ kind: "incomplete", why: "thrown away" }, { ballState: "dead", throwInfo: { t: 1.5, throwaway: true, targetId: null } }),
+      { expectWon: null },
+    ],
+    ["throwaway (explicit kind)", deadSnap({ kind: "throwaway", yards: 0 }, { ballState: "dead" }), { expectWon: null }],
+
+    // Incompletions (broken up, dropped, spike)
+    ["incompletion (broken up)", deadSnap({ kind: "incomplete", why: "broken up", by: "d_RCB" }, { ballState: "dead" }), { expectWon: null }],
+    ["incompletion (dropped)", deadSnap({ kind: "incomplete", why: "dropped" }, { ballState: "dead" }), { expectWon: null }],
+    ["incompletion (spike)", deadSnap({ kind: "incomplete", why: "spike", spike: true }, { ballState: "dead" }), { expectWon: null }],
+
+    // Scores (passing TD, rushing TD, scramble TD)
+    [
+      "score (passing TD)",
+      deadSnap({ kind: "complete", catcher: "o_X", yards: 65, td: true }, {
+        carrier: "o_X",
+        ballState: "carried",
+        mutate: (s) => {
+          s.byId.o_X.y = 103;
+        },
+      }),
+      { expectWon: "O", expectHolder: "o_X" },
+    ],
+    [
+      "score (rushing TD)",
+      deadSnap({ kind: "run", yards: 65, td: true }, {
+        carrier: "o_RB",
+        ballState: "carried",
+        mutate: (s) => {
+          s.byId.o_RB.y = 103;
+        },
+      }),
+      { expectWon: "O", expectHolder: "o_RB" },
+    ],
+    [
+      "score (scramble TD)",
+      deadSnap({ kind: "scramble", yards: 65, td: true }, {
+        mutate: (s) => {
+          s.qb.y = 103;
+        },
+      }),
+      { expectWon: "O", expectHolder: "o_QB" },
+    ],
+
+    // Safeties (own end zone sack and explicit safety kind, with and without turnover flag)
+    [
+      "safety (sack in own end zone)",
+      deadSnap({ kind: "sack", by: "d_LDT", yards: -8 }, {
+        los: 4,
+        mutate: (s) => {
+          s.qb.y = -2;
+          s.byId.d_LDT.y = -1.5;
+        },
+      }),
+      { expectWon: null },
+    ],
+    ["safety (explicit kind)", deadSnap({ kind: "safety", by: "d_LDT", yards: -6 }, { los: 4 }), { expectWon: null }],
+    ["safety (turnover flag)", deadSnap({ kind: "safety", by: "d_LDT", turnover: true, yards: -6 }, { los: 4 }), { expectWon: "D", expectHolder: "d_LDT" }],
+
+    // Complete / Run / Scramble (non-TD)
+    ["complete (normal)", deadSnap({ kind: "complete", catcher: "o_X", by: "d_LCB", yards: 12 }, { carrier: "o_X", ballState: "carried" }), { expectWon: null, expectHolder: "o_X" }],
+    ["complete (oob)", deadSnap({ kind: "complete", catcher: "o_X", oob: true, yards: 9 }, { carrier: "o_X", ballState: "carried", mutate: (s) => { s.byId.o_X.x = 1; } }), { expectWon: null, expectHolder: "o_X" }],
+    ["run (normal)", deadSnap({ kind: "run", by: "d_MIKE", yards: 4 }, { carrier: "o_RB", ballState: "carried" }), { expectWon: null, expectHolder: "o_RB" }],
+    ["scramble (slide)", deadSnap({ kind: "scramble", yards: 6 }), { expectWon: null, expectHolder: "o_QB" }],
+
+    // Penalties (unsnapped delay of game and explicit penalty kind)
+    [
+      "penalty (delay of game, unsnapped)",
+      (() => {
+        const s = m.engine.createSnap({ ...snapSetup(m), seed: 11, los: 35, formation: "iPro", concept: "paCrossers", coverage: "fireZone", auto: true });
+        s.phase = "dead";
+        s.result = { kind: "delay", yards: -5, note: "Delay of game." };
+        return s;
+      })(),
+      { expectWon: null },
+    ],
+    ["penalty (explicit kind)", deadSnap({ kind: "penalty", yards: -10, note: "Holding." }), { expectWon: null }],
+  ];
+
+  for (const [label, state, opts] of cases) {
+    if (opts.expectWon === "D") assert.ok(takerOf(state) && takerOf(state).side === "D", `${label}: takerOf must resolve a defender`);
+    exercise(label, state, opts);
+  }
+
+  // 3. Degraded states with no resolvable taker/scorer must never throw.
+  {
+    const noDef = deadSnap({ kind: "sack", by: "missing_id", blind: true, fumble: true, turnover: true, yards: -7 }, {
+      mutate: (s) => {
+        s.defense = [];
+      },
+    });
+    assert.equal(takerOf(noDef), null);
+    exercise("fumble turnover with empty defense (no taker)", noDef, { frames: 60, expectWon: "D" });
+
+    const noDefNoSpot = deadSnap({ kind: "int", by: "missing_id", turnover: true, yards: 0 }, {
+      mutate: (s) => {
+        s.defense = [];
+      },
+    });
+    assert.equal(takerOf(noDefNoSpot), null);
+    exercise("int turnover with no taker (at === null)", noDefNoSpot, { frames: 60, expectWon: "D" });
+
+    const noScorer = deadSnap({ kind: "complete", yards: 20, td: true }, { carrier: null });
+    exercise("offensive TD with missing carrier", noScorer, { frames: 60, expectWon: null });
+  }
+});
