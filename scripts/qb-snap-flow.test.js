@@ -986,11 +986,13 @@ test("the rhythm bar paints each beat's band from the snap's own window, the one
 
 test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no double period, latestOnly/cancelLine wired on keyUnderCalls, and scoreBugScores scales by quarter", async () => {
   assert.equal(routeName("checkdown"), "Checkdown");
-  // Quarter-aware base score keeps Q1 scores low (max base 7 + margin).
+  // Quarter-aware base score keeps Q1 scores low and uses real NFL scoring totals (never 1 or 4).
   const theme = { road: false, home: { abbr: "SF", primary: "#a00", secondary: "#fff" }, away: { abbr: "ARI", primary: "#900", secondary: "#fff" } };
   for (let s = 0; s < 30; s++) {
     const { home, away } = scoreBugScores(theme, { quarter: "Q1", score: 1 }, { seedKey: `seed-${s}` });
     assert.ok(Math.max(home, away) <= 8, `Q1 score realistic: ${home}-${away}`);
+    assert.ok(home !== 1 && away !== 1 && home !== 4 && away !== 4, `real NFL scores: ${home}-${away}`);
+    assert.equal(home - away, 1);
   }
   // Teach tape Confirm caption has no double period, stopReplay exits early, and keyUnderCalls uses latestOnly/cancelLine.
   const dir = new URL("../qb/data/first-snaps/", import.meta.url);

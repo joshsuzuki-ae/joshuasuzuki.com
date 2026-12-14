@@ -21,6 +21,8 @@ import {
   punt,
 } from "./series.js";
 import { RAW_SITUATIONS } from "./situations-data.js";
+import { createRng } from "./rng.js";
+import { nflScores } from "./scores.js";
 
 // Continuous situation and game rules shared by QB1, First Person, and HC1.
 // Supports single-drive drills (two-minute, 13 seconds) and multi-possession
@@ -39,8 +41,24 @@ const TOUCHBACK_SPOT = 35; // 2026 NFL Rule 6-1-5 Dynamic Kickoff touchback
 export function normalizeSituation(raw) {
   if (raw && raw.start && raw.goal) return raw;
   const quarter = raw.quarter ?? 4;
-  const us = raw.scoreFor ?? 0;
-  const them = raw.scoreAgainst ?? 0;
+  const clockSec = raw.clockSeconds ?? 120;
+  let us = raw.scoreFor;
+  let them = raw.scoreAgainst;
+  if (us == null && them == null) {
+    const needRanges = { "run-out": [1, 8], fg: [-3, 0], td: [-7, -3], "td+2": [-8, -8], "two-scores": [-14, -9] };
+    const marginRange = raw.need && needRanges[raw.need] ? needRanges[raw.need] : null;
+    const drawn = nflScores(createRng(`sit:${raw.id || "default"}:${quarter}:${clockSec}:${raw.need || ""}`), {
+      quarter,
+      clock: clockSec,
+      maxMargin: 10,
+      marginRange,
+    });
+    us = drawn.us;
+    them = drawn.them;
+  } else {
+    us = us ?? 0;
+    them = them ?? 0;
+  }
   const need = raw.need || (us > them ? "run-out" : "td");
   const isHalf = quarter === 2;
   let goalKind;

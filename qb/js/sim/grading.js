@@ -348,8 +348,8 @@ export function gradeSnap(state) {
     if (r.td) notes.unshift("Touchdown!");
     else if (y >= state.togo) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
     else if (state.down <= 2 && y >= successYards(state)) notes.unshift(`On schedule: +${y.toFixed(0)} on ${state.down === 1 ? "1st" : "2nd"} and ${Math.round(state.togo)}.`);
-    else if (y < 0) notes.unshift(`Loss of ${Math.abs(y).toFixed(0)}.`);
     else if (Math.round(y) === 0) notes.unshift("No gain.");
+    else if (y < 0) notes.unshift(`Loss of ${Math.abs(Math.round(y))}.`);
     else notes.unshift(`Gain of ${y.toFixed(0)}.`);
     return done(null, { kind: "throw", onTime, optionRead, offSchedule });
   }

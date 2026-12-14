@@ -879,15 +879,31 @@ function chooseMotion(state) {
 export function motionPath(state, p, type) {
   const side = p.x < state.ballX ? -1 : 1;
   const los = state.los;
-  const clear = los - (FORMATIONS[state.formation]?.qb === "center" ? 2.15 : 2.35);
+  const qb = state.formDef?.qb ?? FORMATIONS[state.formation]?.qb;
+  const clear = los - (qb === "center" ? 2.15 : 2.35);
   const edge = 2 * OL_SPACING + 1.4;
   switch (type) {
-    case "return":
-      return [{ x: state.ballX + side * 3.2, y: p.y }, { x: p.x, y: p.y }];
+    case "return": {
+      const turnX = Math.abs(p.x - state.ballX) > edge + 1.2 ? state.ballX + side * (edge + 0.6) : state.ballX + side * edge;
+      return [{ x: turnX, y: Math.min(p.y, clear) }, { x: p.x, y: p.y }];
+    }
     case "orbit":
-      return [{ x: state.ballX + side * 2.5, y: los - 3.2 }, { x: state.ballX, y: los - 7.3 }, { x: state.ballX - side * 3, y: los - 5.5 }, { x: state.ballX - side * 6.2, y: los - 1.4 }];
-    case "shift":
-      return [{ x: state.ballX + side * 1.5, y: los - 2.2 }, { x: state.ballX - side * (2 * OL_SPACING + 1.25), y: los - 0.7 }];
+      return [
+        { x: state.ballX + side * edge, y: los - 5.6 },
+        { x: state.ballX + side * 2.2, y: los - 7.4 },
+        { x: state.ballX - side * 2.2, y: los - 7.4 },
+        { x: state.ballX - side * edge, y: los - 5.2 },
+        { x: state.ballX - side * 6.2, y: los - 1.4 },
+      ];
+    case "shift": {
+      const spots = [
+        { x: state.ballX - side * (2 * OL_SPACING + 1.25), y: los - 0.7 },
+        { x: state.ballX - side * (2 * OL_SPACING + 2.6), y: los - 1.4 },
+        { x: state.ballX - side * (2 * OL_SPACING + 3.95), y: los - 1.4 },
+      ];
+      const dest = spots.find((pt) => !state.offense.some((o) => o.id !== p.id && hypot(o.x - pt.x, o.y - pt.y) < 1.2)) || spots[spots.length - 1];
+      return [{ x: state.ballX + side * edge, y: clear }, { x: dest.x - side * 0.8, y: clear }, dest];
+    }
     case "jet":
       return [{ x: state.ballX + side * edge, y: clear }, { x: state.ballX - side * edge, y: clear }, { x: state.ballX - side * 11, y: clear }];
     default:
@@ -916,7 +932,7 @@ function updateMotion(state, dt) {
   const p = state.byId[m.id];
   const wp = m.path[m.idx];
   const last = m.idx === m.path.length - 1;
-  steer(p, wp.x, wp.y, dt, { speedFrac: 1, arrive: last });
+  steer(p, wp.x, wp.y, dt, { speedFrac: 1, arrive: last || (m.type === "return" && m.idx === 0) });
   if (m.followerId) {
     const f = state.byId[m.followerId];
     // Trail over the top of motion in the backfield; otherwise run with him.
@@ -1052,7 +1068,8 @@ function snap(state) {
     if (key === "screen" && state.motionType === "jet" && state.motion) side = -state.motion.dir;
     const mod = p.routeMod || null;
     if (mod && !p.jetSnap && !(key === "screen" && state.motionType === "jet" && state.motion) && (mod.side === -1 || mod.side === 1)) side = mod.side;
-    p.route = mod ? buildRoutePath(key, side, p.x, state.los, mod) : buildRoutePath(key, side, p.x, state.los);
+    const routeMod = p.jetSnap ? { ...(mod || {}), jet: true } : mod;
+    p.route = routeMod ? buildRoutePath(key, side, p.x, state.los, routeMod) : buildRoutePath(key, side, p.x, state.los);
     p.route.idx = 0;
     p.route.side = side;
     p.status = p.route.block ? "blocking" : "route";
@@ -1928,12 +1945,7 @@ function presnapStep(state, dt) {
   // The defense waits at its alignment until the offense sets at the line,
   // so the line plays the same however long the huddle took.
   for (const d of state.atLine ? state.defense : []) {
-    if (state.motion && !state.motion.done && d.id === state.motion.followerId) {
-      const { x: tx, y: ty } = tellSpot(state, d, tell);
-      steer(d, tx, ty, dt, { speedFrac: 0.35 });
-      integrate(d, dt);
-      continue;
-    }
+    if (state.motion && !state.motion.done && d.id === state.motion.followerId) continue;
     // (No sway, and no drifting between ticks: where a man stands at the
     // snap mustn't depend on the moment beyond the tick.)
     if (stepNow) {
@@ -1948,6 +1960,10 @@ function presnapStep(state, dt) {
     d.vy = 0;
   }
   updateMotion(state, dt);
+  if (state.motion && !state.motion.done && state.motion.followerId) {
+    const f = state.byId[state.motion.followerId];
+    if (f) integrate(f, dt);
+  }
   for (const p of state.offense) {
     if (state.motion && p.id === state.motion.id) integrate(p, dt);
   }

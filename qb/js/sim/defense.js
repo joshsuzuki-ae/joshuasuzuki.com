@@ -321,9 +321,17 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
     const key = role === "NB" ? (s > 0 ? "R2" : "L2") : s > 0 ? "L2" : "R2";
     const r2 = rec(key) || rec(s > 0 ? "R1" : "L1");
     const side = role === "NB" ? s : -s;
+    if (assign.t === "man") {
+      const tgt = [...numbering.L, ...numbering.R, ...numbering.backs].find((q) => q.id === assign.targetId);
+      if (tgt && Math.abs(tgt.x - ballX) <= 3) {
+        return { x: ballX + side * 3.2, y: los + (showPressure ? 2.2 : 4.2) };
+      }
+      const manSide = tgt ? (tgt.x < ballX ? -1 : 1) : side;
+      const manBase = tgt ? tgt.x : r2 ? r2.x : ballX + side * 7;
+      return { x: manBase - manSide * (assign.trail ? 1.0 : 0.8), y: los + (showPressure || assign.trail ? 1.6 : 3.5) };
+    }
     const base = r2 ? r2.x : ballX + side * 7;
     if (assign.t === "rush" && showPressure) return { x: base - side * 2.5, y: los + 2.2 };
-    if (assign.t === "man") return { x: base - side * (assign.trail ? 1.0 : 0.8), y: los + (showPressure || assign.trail ? 1.6 : 3.5) };
     return { x: base - side * 1.8, y: los + 5 };
   }
   if (role === "FS" || role === "SS") {
@@ -349,10 +357,10 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
   let x = lbX[role] ?? ballX;
   let y = los + 4.6;
   if (assign.t === "rush" && showPressure) {
-    x = role === "MIKE" ? ballX + s * 0.65 : ballX - s * 1.95;
+    x = role === "MIKE" ? ballX + s * 0.65 : role === "SAM" ? lbX.SAM : ballX - s * 1.95;
     y = los + 1.5;
   } else if (showPressure) {
-    x = role === "MIKE" ? ballX + s * 0.65 : ballX - s * 1.95;
+    x = role === "MIKE" ? ballX + s * 0.65 : role === "SAM" ? lbX.SAM : ballX - s * 1.95;
     y = los + 1.7;
   }
   return { x, y };

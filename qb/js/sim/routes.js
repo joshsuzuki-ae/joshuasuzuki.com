@@ -180,12 +180,19 @@ export function resolveLandmark(key, side, alignX) {
   }
 }
 
+// Snapped on the move from the jet lane behind the tackle box (y = los - 2.15..-2.35),
+// a stationary flat's { o: 1.5, d: 0.8 } stem sits 3+ yd ahead vertically and causes
+// a full-speed jet runner to overshoot and loop back into the box. Keep route.key = "flat"
+// while stretching the initial arc smoothly across the mesh into the flat.
+const JET_FLAT_PTS = [{ o: 4, d: 0.5 }, { o: 8.5, d: 2.2 }, { o: 16, d: 3 }];
+
 // Turn a route definition into absolute field points for a receiver aligned at
 // (alignX, alignY) on `side` (-1 left of the ball, +1 right), with the LOS at `los`.
-// Opt-in `mod` ({ depth, side }): shifts break depth for routes in ROUTE_DEPTH
-// and/or overrides release side (-1 left, +1 right). Omitted by default.
+// Opt-in `mod` ({ depth, side, jet }): shifts break depth for routes in ROUTE_DEPTH,
+// overrides release side (-1 left, +1 right), or stretches a jet-snapped flat.
 export function buildRoutePath(routeKey, side, alignX, los, mod = null) {
-  const def = ROUTES[routeKey] || ROUTES.go;
+  const baseDef = ROUTES[routeKey] || ROUTES.go;
+  const def = routeKey === "flat" && mod && mod.jet ? { ...baseDef, pts: JET_FLAT_PTS } : baseDef;
   const effSide = mod && (mod.side === -1 || mod.side === 1) ? mod.side : side;
   const spec = mod && Number.isFinite(mod.depth) ? ROUTE_DEPTH[routeKey] || null : null;
   const customDepth = spec ? clamp(mod.depth, spec.min, spec.max) : null;

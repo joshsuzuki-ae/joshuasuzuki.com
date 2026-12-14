@@ -9,6 +9,7 @@ import { createSnap, command, step, autoThrowType } from "./engine.js";
 import { gradeSnap, passerRating, dayGrade } from "./grading.js";
 import { analyzeSnap } from "./oracle.js";
 import { ANSWER_WORTH, keyHasAnswer } from "./key-answer.js";
+import { nflScores } from "./scores.js";
 import { sin, cos } from "./math.js";
 
 // Defensive tendencies by situation. These are the honest odds the HUD shows
@@ -174,7 +175,13 @@ export function addDailySnap(game) {
   const down = rng.weighted([[1, 3], [2, 3], [3, 4]]);
   const togo = down === 1 ? 10 : down === 2 ? rng.int(3, 10) : rng.weighted([[rng.int(1, 3), 3], [rng.int(4, 7), 3], [rng.int(8, 13), 3]]);
   const los = rng.int(18, 78);
-  const sit = { daily: true, weather: game.weather, down, togo, los, ballX: hashFor(rng), quarter: i >= 3 ? "Q4" : rng.pick(QUARTERS), clock: `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`, score: rng.int(-10, 10) };
+  const ballX = hashFor(rng);
+  const quarter = i >= 3 ? "Q4" : rng.pick(QUARTERS);
+  const clock = `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`;
+  // Preserve game.rng consumption so the score draw does not re-roll play selection.
+  rng.int(-10, 10);
+  const { us, them, margin } = nflScores(createRng(`${game.seedKey}:score:${i}:${quarter}:${clock}`), { quarter, clock, maxMargin: 10 });
+  const sit = { daily: true, weather: game.weather, down, togo, los, ballX, quarter, clock, score: margin, us, them };
   sit.runCredibility = rng.range(0.25, 0.95);
   game.scenarios.push(designedSnap(game, rng, sit, game.scenarios));
   return game.scenarios[i];
@@ -188,8 +195,8 @@ export function addDailySnap(game) {
 // calls this.
 export function replaceSnap(game, index, snapOptions) {
   const sc = game.scenarios[index];
-  const { daily, weather, down, togo, los, ballX, quarter, clock, score, runCredibility } = sc;
-  const sit = { daily, weather, down, togo, los, ballX, quarter, clock, score, runCredibility };
+  const { daily, weather, down, togo, los, ballX, quarter, clock, score, us, them, runCredibility } = sc;
+  const sit = { daily, weather, down, togo, los, ballX, quarter, clock, score, us, them, runCredibility };
   const rng = createRng(`${game.seedKey}:${game.options.playbook}:${index}:options`);
   const others = game.scenarios.filter((_, i) => i !== index);
   const withOptions = { ...game, options: { ...game.options, snapOptions } };
