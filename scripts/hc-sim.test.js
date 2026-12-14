@@ -1173,8 +1173,8 @@ test("a screen plays out on QB1's convoy, is never thrown hot, and the card says
     }
   }
   assert.ok(caught / thrown > 0.74, `${caught} of ${thrown} caught`);
-  // 10.2 yd/catch now that the man defender runs across with jet motion on jet-sweep-rb-screen instead of freezing on the screen side.
-  assert.ok(yards / caught > 9.5 && yards / caught < 10.9, `${(yards / caught).toFixed(1)} yards a catch`);
+  // 8.6 yd/catch now that jet motion on jet-sweep-rb-screen runs behind the tackle box (qb/js/sim/engine.js #146).
+  assert.ok(yards / caught > 7.9 && yards / caught < 9.3, `${(yards / caught).toFixed(1)} yards a catch`);
 });
 
 // What the language leaves to each JavaScript engine to round (the list the engine's own check uses,
