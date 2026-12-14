@@ -34,9 +34,11 @@ export function createTeam() {
   return { energy: Object.fromEntries(ROSTER.map((p) => [p.id, 100])), pins: {} };
 }
 
+const formOf = (formOrKey) => (typeof formOrKey === "string" ? FORMATIONS[formOrKey] : formOrKey);
+
 // Slots a formation fields, in the order they are listed on the sheet.
 export function slotsOf(formation) {
-  return FORMATIONS[formation].skill.map((s) => ({ label: s.label, group: s.pos === "FB" ? "FB" : s.pos, role: s.role }));
+  return formOf(formation).skill.map((s) => ({ label: s.label, group: s.pos === "FB" ? "FB" : s.pos, role: s.role }));
 }
 
 export function candidatesFor(slot) {
@@ -90,7 +92,7 @@ export function cycleSlot(team, formation, label, step = 1) {
 // how fresh he is, by formation letter.
 export function lineupTraits(team, lineup, formation) {
   const out = {};
-  for (const slot of FORMATIONS[formation].skill) {
+  for (const slot of formOf(formation).skill) {
     const pl = lineup[slot.label];
     if (!pl) continue;
     out[slot.label] = { speed: pl.speed, quick: pl.quick || 1, hands: pl.hands, block: pl.block, run: pl.run || 1, power: !!pl.power, energy: team.energy[pl.id], num: pl.num };

@@ -10,12 +10,13 @@ const ROOT = path.join(__dirname, "..");
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
 async function modules() {
-  const names = ["install", "call", "snap", "qb-ai", "defense-ai", "roster", "drive", "sheet", "feedback"];
+  const names = ["install", "call", "custom", "snap", "qb-ai", "defense-ai", "roster", "drive", "sheet", "feedback"];
   const mods = await Promise.all(names.map((n) => load(`hc/js/${n}.js`)));
   const m = Object.fromEntries(names.map((n, i) => [n.replace(/-(.)/g, (_, c) => c.toUpperCase()), mods[i]]));
   m.random = await load("qb/js/sim/rng.js");
   m.lexicon = await load("qb/js/audio/lexicon.js");
   m.offense = await load("qb/js/sim/offense.js");
+  m.routes = await load("qb/js/sim/routes.js");
   m.knobs = await load("qb/js/sim/knobs.js");
   m.runGame = await load("qb/js/sim/run-game.js");
   m.defense = await load("qb/js/sim/defense.js");
@@ -1247,4 +1248,173 @@ test("HC1 is its own page: strict CSP, QB1 imported not copied, and nothing on t
     const file = path.join(ROOT, page);
     if (fs.existsSync(file)) assert.ok(!/["'/]hc\//.test(fs.readFileSync(file, "utf8")), `${page} links to /hc/`);
   }
+});
+
+test("custom calls: every alignment, concept, half-field pair, route depth/break and run speaks only recorded coach and QB clips", async () => {
+  const m = await modules();
+  const C = m.custom;
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "audio", "manifest.json"), "utf8"));
+  const has = (id) => !!manifest.clips[id];
+  const checkCall = (call) => {
+    const tokens = m.call.callTokens(call);
+    assert.ok(tokens.length >= 2);
+    const { groups, missing } = m.lexicon.callClipGroups(tokens, has);
+    assert.deepEqual(missing, [], `${m.call.callText(call)}: missing coach clips ${missing.join(", ")}`);
+    assert.ok(groups.length >= 2);
+    for (const id of groups.flat()) {
+      const rid = id.replace(/^c\./, "r.");
+      assert.ok(has(rid), `${m.call.callText(call)}: missing relay clip ${rid}`);
+    }
+  };
+  let checked = 0;
+  for (const p of Object.keys(m.offense.PERSONNEL)) {
+    for (const sh of C.SHELL_ORDER) {
+      for (const qb of ["center", "pistol", "gun"]) {
+        if (m.offense.alignmentIllegalReason({ personnel: p, shell: sh, qb })) continue;
+        let base = C.createCustomCall("mcvay", { personnel: p, shell: sh, qb, condensed: true });
+        checkCall(base);
+        checked++;
+        if (!C.actionIllegalReason(base, "run")) {
+          for (const rt of C.RUN_ORDER) {
+            checkCall(C.applyRunTemplate(base, rt, "weak"));
+            checked++;
+          }
+        }
+      }
+    }
+  }
+  const gun11 = C.createCustomCall("mcvay", { personnel: "11", shell: "doubles", qb: "gun" });
+  for (const co of C.ENGINE_CONCEPTS) {
+    if (!C.conceptIllegalReason(gun11, co.id)) {
+      checkCall(C.applyConceptTemplate(gun11, co.id));
+      checked++;
+    }
+  }
+  for (const fp of C.FRONT_ORDER) {
+    for (const bp of C.BACK_ORDER.slice(0, 4)) {
+      if (!C.backPairIllegalReason(gun11, bp)) {
+        let c = C.applyHalfFieldTemplate(gun11, { frontPair: fp, backPair: bp });
+        c = C.stepRouteDepth(c, "f1", 2);
+        checkCall(c);
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked >= 500, `checked ${checked} custom calls for spoken clips`);
+});
+
+test("custom calls: illegal picks return clear short reasons and never silently mutate legal state", async () => {
+  const m = await modules();
+  const C = m.custom;
+  const empty11 = C.createCustomCall("mcvay", { personnel: "11", shell: "empty", qb: "gun" });
+  assert.ok(C.qbIllegalReason(empty11, "center"), "Empty under center rejected with reason");
+  assert.ok(C.actionIllegalReason(empty11, "run"), "Run from Empty rejected with reason");
+  assert.ok(C.actionIllegalReason(empty11, "pa"), "PA from Empty rejected with reason");
+  assert.ok(C.actionIllegalReason(empty11, "rpo"), "RPO from Empty rejected with reason");
+  assert.ok(C.backSideIllegalReason(empty11), "Back side in Empty rejected with reason");
+  // Applying an illegal action leaves the call untouched.
+  const same = C.applyActionChange(empty11, "run");
+  assert.equal(same, empty11);
+
+  const i21 = C.createCustomCall("shanahan", { personnel: "21", shell: "i", qb: "center" });
+  assert.ok(C.personnelIllegalReason(i21, "11"), "11 personnel rejected for I-Form");
+  assert.ok(C.qbIllegalReason(i21, "gun"), "Shotgun rejected for I-Form");
+
+  const gun11 = C.createCustomCall("mcvay", { personnel: "11", shell: "doubles", qb: "gun" });
+  assert.ok(C.routeIllegalReason(gun11, "rb", "post"), "RB cannot run a deep wideout post from backfield");
+  assert.ok(C.routeIllegalReason(gun11, "f1", "stalk"), "Stalk rejected on non-run/screen pass");
+  assert.equal(C.setCustomRoute(gun11, "rb", "post"), gun11, "Illegal route assignment does not mutate call");
+  assert.ok(m.routes.routeDepthReason("go"), "Vertical go reports why depth cannot be edited");
+  assert.ok(m.routes.routeBreakReason("go", false), "Vertical go reports why break side cannot flip");
+  assert.equal(m.routes.routeDepthReason("dig"), null, "Dig accepts custom break depth");
+  assert.equal(m.routes.routeBreakReason("dig", false), null, "Dig flips cleanly to Out");
+  assert.equal(m.routes.routeBreakReason("flat", true), null, "Back flat flips cleanly L/R");
+});
+
+test("custom calls: route depth, break-side flips, pistol alignments, and saved calls run cleanly on the engine", async () => {
+  const m = await modules();
+  const C = m.custom;
+  let custom = C.createCustomCall("reid", { personnel: "11", shell: "trips", qb: "pistol", condensed: true });
+  custom = C.applyHalfFieldTemplate(custom, { frontPair: "flood", backPair: "isoSlant", backJob: "angle" });
+  custom = C.stepRouteDepth(custom, "f2", 3); // Sail deeper by 3 yd
+  custom = C.flipRouteBreak(custom, "b1"); // Slant -> Quick Out
+  assert.equal(custom.custom.routes.b1, "quickOut", "Flipping WR slant swaps to defense-priced quickOut");
+  custom = C.flipRouteBreak(custom, "rb"); // Flip RB release side
+  assert.ok(custom.custom.routeMods.rb && (custom.custom.routeMods.rb.side === 1 || custom.custom.routeMods.rb.side === -1));
+
+  // Saved call round-trip
+  const saved = C.serializeSavedCall(custom, "Pistol Flood");
+  const hydrated = C.hydrateSavedCall(saved, "reid", "normal");
+  assert.ok(hydrated && C.validateCustomCall(hydrated).ok);
+  assert.equal(hydrated.custom.qb, "pistol");
+  assert.equal(hydrated.custom.routeMods.f2.depth, custom.custom.routeMods.f2.depth);
+  assert.equal(hydrated.custom.routes.b1, "quickOut");
+
+  // Run on the engine deterministically
+  const team = m.roster.createTeam();
+  const lu = m.roster.lineupFor(team, C.customFormDef(hydrated));
+  const spec = { call: hydrated, defense: neutral({ coverage: "cover3" }), sit: SIT, seed: "custom-det-1", team, lineup: lu };
+  const p1 = m.snap.createPlay(spec);
+  const r1 = m.snap.runToEnd(p1);
+  const p2 = m.snap.createPlay(spec);
+  const r2 = m.snap.runToEnd(p2);
+  assert.equal(p1.state.offense.length, 11);
+  assert.equal(p1.state.defense.length, 11);
+  assert.equal(r1.kind, r2.kind);
+  assert.equal(m.snap.gainOf(r1), m.snap.gainOf(r2));
+  assert.equal(p1.state.byRole.f2.routeMod.depth, hydrated.custom.routeMods.f2.depth);
+});
+
+test("custom calls: 200 random legal built calls execute against defense AI with zero crashes or illegal state", async () => {
+  const m = await modules();
+  const C = m.custom;
+  const rng = m.random.createRng("hc1-ci-fuzz-200");
+  const pick = (arr) => arr[Math.floor(rng.next() * arr.length)];
+  const persList = Object.keys(m.offense.PERSONNEL);
+  const team = m.roster.createTeam();
+  let runs = 0;
+  let passes = 0;
+  for (let i = 0; i < 200; i++) {
+    const p = pick(persList);
+    const combos = [];
+    for (const sh of C.SHELL_ORDER) for (const qb of ["center", "pistol", "gun"]) if (!m.offense.alignmentIllegalReason({ personnel: p, shell: sh, qb })) combos.push([sh, qb]);
+    const [sh, qb] = pick(combos);
+    let call = C.createCustomCall("mcvay", { personnel: p, shell: sh, qb, condensed: rng.chance(0.25), dir: rng.chance(0.5) ? 1 : -1 });
+    const form = C.customFormDef(call);
+    const roll = rng.next();
+    if (roll < 0.18 && !C.actionIllegalReason(call, "run")) {
+      call = C.applyRunTemplate(call, pick(C.RUN_ORDER), rng.chance(0.5) ? "strong" : "weak");
+    } else if (roll < 0.5) {
+      const co = pick(C.ENGINE_CONCEPTS.filter((x) => !C.conceptIllegalReason(call, x.id)));
+      call = C.applyConceptTemplate(call, co.id);
+    } else if (roll < 0.75) {
+      const fp = pick(C.FRONT_ORDER);
+      const bp = pick(C.BACK_ORDER.filter((id) => !C.backPairIllegalReason(call, id)));
+      call = C.applyHalfFieldTemplate(call, { frontPair: fp, backPair: bp });
+    } else {
+      const act = pick(C.ACTION_ORDER.filter((a) => a !== "run" && !C.actionIllegalReason(call, a)));
+      call = C.applyActionChange(call, act);
+      for (const sk of form.skill) {
+        const legal = C.ALL_ROUTE_KEYS.filter((rk) => !C.routeIllegalReason(call, sk.role, rk));
+        if (legal.length) call = C.setCustomRoute(call, sk.role, pick(legal));
+        if (!m.routes.routeDepthReason(call.custom.routes[sk.role]) && rng.chance(0.4)) call = C.stepRouteDepth(call, sk.role, pick([-2, -1, 1, 2]));
+      }
+    }
+    const legalProts = m.call.PROTECTION_ORDER.filter((pr) => !C.customProtectionIllegalReason(call, pr));
+    if (legalProts.length) call = { ...call, protection: pick(legalProts) };
+    assert.equal(C.validateCustomCall(call).ok, true, `fuzz #${i} valid`);
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`ci-dc:${i}`));
+    const sit = { ...SIT, down: (i % 3) + 1, togo: i % 3 === 2 ? 6 : 10, los: 25 + (i % 55) };
+    const def = m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
+    const lu = m.roster.lineupFor(team, C.customFormDef(call));
+    const play = m.snap.createPlay({ call, defense: def, sit, seed: `ci-fuzz:${i}`, team, lineup: lu });
+    const res = m.snap.runToEnd(play);
+    assert.equal(play.state.offense.length, 11);
+    assert.equal(play.state.defense.length, 11);
+    assert.ok(Number.isFinite(m.snap.gainOf(res)));
+    for (const pl of [...play.state.offense, ...play.state.defense]) assert.ok(Number.isFinite(pl.x) && Number.isFinite(pl.y));
+    if (res.kind === "run") runs++;
+    else passes++;
+  }
+  assert.ok(runs >= 10 && passes >= 100, `ran ${runs} runs and ${passes} passes`);
 });

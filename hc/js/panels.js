@@ -1,9 +1,11 @@
 import { h, kbd, clear } from "../../qb/js/ui/dom.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../qb/js/sim/playbooks.js";
+import { readColor } from "../../qb/js/render/renderer.js";
 import { clockText, downText, spotText } from "./drive.js";
 
-// HC1's panels as plain DOM: the score bug, the play sheet, the scouting
-// panel, the result card and the overlays. No state lives here.
+// HC1's panels as plain DOM: the score bug, the play sheet, the draw-up /
+// chalkboard studio, the scouting panel, the result card and the overlays.
+// No state lives here.
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 export const OPTION_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
@@ -22,13 +24,153 @@ export function renderBug(el, theme, drive, ours) {
 }
 
 function option(col, o, i, handlers) {
+  const tip = o.disabled && o.why ? o.why : o.blurb || null;
   return h(
     "button",
-    { class: `hc-opt${o.on ? " on" : ""}${o.kind ? ` k-${o.kind}` : ""}`, type: "button", disabled: o.disabled, title: o.blurb || null, onclick: () => handlers.pick(col.id, o.id) },
+    { class: `hc-opt${o.on ? " on" : ""}${o.kind ? ` k-${o.kind}` : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: tip, onclick: () => handlers.pick(col.id, o.id) },
     h("span", { class: "n", text: OPTION_KEYS[i] || "" }),
     o.kind ? h("span", { class: "dot" }) : null,
     h("span", { class: "t", text: o.text }),
-    o.x ? h("span", { class: "x", text: o.x }) : null
+    o.disabled && o.why ? h("span", { class: "why", text: o.why }) : o.x ? h("span", { class: "x", text: o.x }) : null
+  );
+}
+
+function modeSwitch(mode, chalkboard, handlers) {
+  if (chalkboard) {
+    return h(
+      "div",
+      { class: "hc-chalk-badge" },
+      h("b", { text: "NO CLOCK" }),
+      h("span", { text: "Chalkboard" }),
+      h("button", { class: "hc-chalk-back", type: "button", onclick: handlers.exitChalkboard, title: "Return to the huddle (D)" }, "Huddle", kbd("D"))
+    );
+  }
+  return h(
+    "div",
+    { class: "hc-mode", role: "tablist", "aria-label": "Call mode" },
+    h("button", { class: `hc-mtab${mode === "sheet" ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(mode === "sheet"), onclick: () => handlers.setMode("sheet") }, "Sheet"),
+    h("button", { class: `hc-mtab${mode === "build" ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(mode === "build"), onclick: () => handlers.setMode("build") }, "Draw up", kbd("B"))
+  );
+}
+
+function savedStrip(saved, m, handlers) {
+  const editing = m.editingSlot;
+  return h(
+    "div",
+    { class: "hc-saved", "aria-label": "Saved custom calls" },
+    h("span", { class: "hc-saved-lbl", text: "Saved" }),
+    h(
+      "div",
+      { class: "hc-saved-slots" },
+      ...saved.map((slot) => {
+        if (!slot.entry) {
+          return h(
+            "button",
+            {
+              class: "hc-sv empty",
+              type: "button",
+              disabled: !m.canSaveToEmpty,
+              title: m.canSaveToEmpty ? `Save current custom call to ${slot.key}` : `Empty slot (${slot.key}) — draw up a call to save`,
+              onclick: () => handlers.saveSlot(slot.idx),
+            },
+            kbd(slot.key),
+            h("span", { text: m.canSaveToEmpty ? "Save here" : "Empty" })
+          );
+        }
+        if (editing === slot.idx) {
+          const inp = h("input", {
+            class: "hc-sv-input",
+            type: "text",
+            value: slot.entry.name,
+            maxLength: 28,
+            "aria-label": `Rename slot ${slot.key}`,
+            onkeydown: (ev) => {
+              if (ev.key === "Enter") {
+                ev.preventDefault();
+                ev.stopPropagation();
+                handlers.commitRename(slot.idx, ev.target.value);
+              } else if (ev.key === "Escape") {
+                ev.preventDefault();
+                ev.stopPropagation();
+                handlers.cancelRename();
+              }
+            },
+            onblur: (ev) => handlers.commitRename(slot.idx, ev.target.value),
+          });
+          return h("div", { class: "hc-sv on editing" }, kbd(slot.key), inp);
+        }
+        const blocked = !!slot.why;
+        return h(
+          "div",
+          { class: `hc-sv-wrap${slot.on ? " on" : ""}${blocked ? " disabled" : ""}` },
+          h(
+            "button",
+            {
+              class: `hc-sv${slot.on ? " on" : ""}`,
+              type: "button",
+              disabled: blocked,
+              title: blocked ? slot.why : `${slot.entry.name} (${slot.entry.personnel}) — press ${slot.key} to recall`,
+              onclick: () => handlers.recallSlot(slot.idx),
+            },
+            kbd(slot.key),
+            h("span", { class: "hc-sv-name", text: slot.entry.name }),
+            blocked ? h("span", { class: "why", text: slot.why }) : h("small", { text: slot.entry.personnel })
+          ),
+          m.manageSaved
+            ? h("button", { class: "hc-sv-act", type: "button", title: "Rename", onclick: () => handlers.startRename(slot.idx) }, "✎")
+            : null,
+          m.manageSaved
+            ? h("button", { class: "hc-sv-act del", type: "button", title: "Delete saved call", onclick: () => handlers.deleteSlot(slot.idx) }, "×")
+            : null
+        );
+      })
+    ),
+    h(
+      "div",
+      { class: "hc-saved-right" },
+      m.showSaveBtn
+        ? h("button", { class: "hc-mini-btn accent", type: "button", disabled: !!m.invalid, title: m.invalid || "Save this call to a hotkey (N)", onclick: handlers.saveCurrent }, "Save", kbd("N"))
+        : h("button", { class: "hc-mini-btn accent", type: "button", onclick: () => handlers.setMode("build") }, "Draw up a call", kbd("B")),
+      !m.chalkboard
+        ? h(
+            "button",
+            {
+              class: "hc-mini-btn",
+              type: "button",
+              disabled: !m.canChalkboard,
+              title: m.canChalkboard ? "Draw up calls with no clock running (D)" : "Clock running — call timeout (O) to pause clock",
+              onclick: handlers.openChalkboard,
+            },
+            "Chalkboard",
+            kbd("D"),
+            !m.canChalkboard ? h("span", { class: "why", text: "Clock running" }) : null
+          )
+        : null
+    )
+  );
+}
+
+function footerBar(m, handlers) {
+  return h(
+    "div",
+    { class: "hc-foot" },
+    h(
+      "div",
+      { class: "hc-lineup", "aria-label": "Lineup" },
+      ...m.lineup.map((s) =>
+        h("button", { class: `hc-slot${s.sel ? " sel" : ""}${s.energy < 55 ? " tired" : ""}`, type: "button", title: `${s.name}: ${Math.round(s.energy)}% energy. Click to substitute.`, onclick: () => handlers.sub(s.label) }, s.label, h("span", { text: s.tag }), h("i", {}, h("b", { style: { width: `${Math.round(s.energy)}%` } })))
+      )
+    ),
+    h("div", { class: `hc-hint${m.invalid ? " err" : ""}`, text: m.invalid || m.hint }),
+    h(
+      "div",
+      { class: "hc-keys" },
+      !m.chalkboard && m.fourth ? h("button", { class: "hot", type: "button", onclick: handlers.punt }, "Punt", kbd("P")) : null,
+      !m.chalkboard && m.fourth ? h("button", { class: "hot", type: "button", onclick: handlers.kick, title: `${m.fourth.dist}-yard field goal` }, `Field goal ${m.fourth.dist} yd · ${pct(m.fourth.p)}`, kbd("K")) : null,
+      !m.chalkboard && m.canTimeout ? h("button", { type: "button", onclick: handlers.timeout }, "Timeout", kbd("O")) : null,
+      !m.chalkboard ? h("button", { type: "button", onclick: handlers.tempo, title: m.tempo.blurb }, `Tempo: ${m.tempo.name}`, kbd("C")) : null,
+      h("button", { class: m.subs ? "hot" : "", type: "button", onclick: handlers.subs }, "Subs", kbd("S"))
+    )
   );
 }
 
@@ -38,15 +180,17 @@ export function renderSheet(el, m, handlers) {
     h(
       "div",
       { class: "hc-callbar" },
+      modeSwitch("sheet", false, handlers),
       h("div", { class: "hc-section" }, h("b", { text: m.section.title }), h("small", { text: m.section.blurb })),
       h("div", { class: "hc-call", "aria-label": "The call" }, ...m.tokens.map((t) => h("span", { class: `tok tok-${t.kind}`, text: t.text }))),
-      h("button", { class: "hc-send", type: "button", onclick: handlers.send }, "Send it in", kbd("Enter"))
+      h("button", { class: "hc-send", type: "button", disabled: !!m.invalid, title: m.invalid || null, onclick: handlers.send }, "Send it in", kbd("Enter"))
     ),
     h(
       "div",
       { class: "hc-quick" },
       ...m.quick.map((q) => h("button", { class: `hc-q k-${q.kind}${q.on ? " on" : ""}`, type: "button", onclick: () => handlers.quick(q.key) }, kbd(q.key), h("strong", { text: q.title }), h("small", { text: q.sub })))
     ),
+    savedStrip(m.saved, { canSaveToEmpty: false, manageSaved: false, showSaveBtn: false, chalkboard: false, canChalkboard: m.canChalkboard, invalid: m.invalid, editingSlot: m.editingSlot }, handlers),
     h(
       "div",
       { class: "hc-cols" },
@@ -59,27 +203,307 @@ export function renderSheet(el, m, handlers) {
         )
       )
     ),
+    footerBar(m, handlers)
+  );
+}
+
+// ---------------------------------------------------------------- Draw-Up & Chalkboard studio
+
+function pill(o, onclick) {
+  const tip = o.disabled && o.why ? o.why : o.blurb || null;
+  return h(
+    "button",
+    { class: `hc-pill${o.on ? " on" : ""}${o.disabled ? " off" : ""}`, type: "button", disabled: o.disabled, title: tip, onclick },
+    h("span", { class: "pt", text: o.text }),
+    o.disabled && o.why ? h("span", { class: "why", text: o.why }) : o.x ? h("span", { class: "x", text: o.x }) : null
+  );
+}
+
+function buildAlignmentCol(b, handlers) {
+  return h(
+    "div",
+    { class: `hc-col hc-bcol${b.focusCol === 0 ? " focus" : ""}`, onpointerdown: () => handlers.focusCol(0) },
+    h("h4", {}, "1 · Alignment", h("span", {}, b.dir > 0 ? "Right" : "Left", kbd("F"))),
+    h("div", { class: "hc-bgrp" }, h("span", { class: "hc-blbl", text: "Personnel" }), h("div", { class: "hc-pills five" }, ...b.personnel.map((o) => pill(o, () => handlers.setPersonnel(o.id))))),
+    h("div", { class: "hc-bgrp" }, h("span", { class: "hc-blbl", text: "QB depth" }), h("div", { class: "hc-pills three" }, ...b.qb.map((o) => pill(o, () => handlers.setQb(o.id))))),
     h(
       "div",
-      { class: "hc-foot" },
+      { class: "hc-bgrp" },
+      h("span", { class: "hc-blbl", text: "Shell" }),
       h(
         "div",
-        { class: "hc-lineup", "aria-label": "Lineup" },
-        ...m.lineup.map((s) =>
-          h("button", { class: `hc-slot${s.sel ? " sel" : ""}${s.energy < 55 ? " tired" : ""}`, type: "button", title: `${s.name}: ${Math.round(s.energy)}% energy. Click to substitute.`, onclick: () => handlers.sub(s.label) }, s.label, h("span", { text: s.tag }), h("i", {}, h("b", { style: { width: `${Math.round(s.energy)}%` } })))
+        { class: "hc-opts two hc-shell-grid" },
+        ...b.shells.map((o, i) =>
+          h(
+            "button",
+            { class: `hc-opt${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.setShell(o.id) },
+            h("span", { class: "n", text: OPTION_KEYS[i] || "" }),
+            h("span", { class: "t", text: o.text }),
+            o.disabled && o.why ? h("span", { class: "why", text: o.why }) : null
+          )
         )
-      ),
-      h("div", { class: "hc-hint", text: m.hint }),
-      h(
-        "div",
-        { class: "hc-keys" },
-        m.fourth ? h("button", { class: "hot", type: "button", onclick: handlers.punt }, "Punt", kbd("P")) : null,
-        m.fourth ? h("button", { class: "hot", type: "button", onclick: handlers.kick, title: `${m.fourth.dist}-yard field goal` }, `Field goal ${m.fourth.dist} yd · ${pct(m.fourth.p)}`, kbd("K")) : null,
-        m.canTimeout ? h("button", { type: "button", onclick: handlers.timeout }, "Timeout", kbd("O")) : null,
-        h("button", { type: "button", onclick: handlers.tempo, title: m.tempo.blurb }, `Tempo: ${m.tempo.name}`, kbd("C")),
-        h("button", { class: m.subs ? "hot" : "", type: "button", onclick: handlers.subs }, "Subs", kbd("S"))
+      )
+    ),
+    h(
+      "div",
+      { class: "hc-bgrp hc-toggles" },
+      pill({ text: b.dir > 0 ? "Str Right" : "Str Left", on: false, blurb: "Flip formation strength (F)" }, handlers.flipDir),
+      pill({ text: "Close splits", on: b.condensed, blurb: "Tighten outside receiver splits" }, handlers.toggleCondensed),
+      pill(
+        {
+          text: b.backSide > 0 ? "Back Strong" : "Back Weak",
+          on: !b.backSideWhy && b.backSide > 0,
+          disabled: !!b.backSideWhy,
+          why: b.backSideWhy,
+          blurb: "Set the shotgun back to the strong or weak side",
+        },
+        handlers.toggleBackSide
       )
     )
+  );
+}
+
+function buildDesignCol(b, handlers) {
+  let body;
+  if (b.designTab === "concept") {
+    body = h(
+      "div",
+      { class: "hc-opts two hc-bscroll" },
+      ...b.concepts.map((o) =>
+        h(
+          "button",
+          { class: `hc-opt${o.on ? " on" : ""}${o.kind ? ` k-${o.kind}` : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.pickConcept(o.id) },
+          o.kind ? h("span", { class: "dot" }) : null,
+          h("span", { class: "t", text: o.text }),
+          o.disabled && o.why ? h("span", { class: "why", text: o.why }) : null
+        )
+      )
+    );
+  } else if (b.designTab === "pair") {
+    body = h(
+      "div",
+      { class: "hc-pair-wrap hc-bscroll" },
+      h(
+        "div",
+        { class: "hc-bgrp" },
+        h("span", { class: "hc-blbl", text: "Frontside (strength)" }),
+        h("div", { class: "hc-pills wrap" }, ...b.frontPairs.map((o) => pill(o, () => handlers.pickFront(o.id))))
+      ),
+      h(
+        "div",
+        { class: "hc-bgrp" },
+        h("span", { class: "hc-blbl", text: "Backside" }),
+        h("div", { class: "hc-pills wrap" }, ...b.backPairs.map((o) => pill(o, () => handlers.pickBack(o.id))))
+      ),
+      b.hasBack
+        ? h(
+            "div",
+            { class: "hc-bgrp" },
+            h("span", { class: "hc-blbl", text: "Back job" }),
+            h("div", { class: "hc-pills wrap" }, ...b.backJobs.map((o) => pill(o, () => handlers.pickBackJob(o.id))))
+          )
+        : null
+    );
+  } else {
+    body = h(
+      "div",
+      { class: "hc-run-wrap" },
+      h(
+        "div",
+        { class: "hc-opts two" },
+        ...b.runs.map((o) =>
+          h(
+            "button",
+            { class: `hc-opt k-run${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.pickRun(o.id) },
+            h("span", { class: "dot" }),
+            h("span", { class: "t", text: o.text }),
+            o.disabled && o.why ? h("span", { class: "why", text: o.why }) : null
+          )
+        )
+      ),
+      b.action === "run"
+        ? h(
+            "div",
+            { class: "hc-bgrp" },
+            h("span", { class: "hc-blbl", text: "Run direction" }),
+            h(
+              "div",
+              { class: "hc-pills two" },
+              pill({ text: `Strong (${b.dir > 0 ? "Right" : "Left"})`, on: b.runDirTag !== "weak" }, () => handlers.setRunSide("strong")),
+              pill({ text: `Weak (${b.dir > 0 ? "Left" : "Right"})`, on: b.runDirTag === "weak" }, () => handlers.setRunSide("weak"))
+            )
+          )
+        : null
+    );
+  }
+
+  return h(
+    "div",
+    { class: `hc-col hc-bcol${b.focusCol === 1 ? " focus" : ""}`, onpointerdown: () => handlers.focusCol(1) },
+    h("h4", {}, "2 · Play & Action", b.bootOn ? h("button", { class: "hc-inline-btn", type: "button", onclick: handlers.flipBoot }, `Boot ${b.bootSide > 0 ? "Strong" : "Weak"}`) : null),
+    h("div", { class: "hc-pills seven" }, ...b.actions.map((o) => pill(o, () => handlers.setAction(o.id)))),
+    b.rpoOn
+      ? h("div", { class: "hc-rpo-runs" }, h("span", { class: "hc-blbl", text: "RPO run" }), ...b.runs.map((o) => pill({ ...o, text: o.short || o.text }, () => handlers.setRpoRun(o.id))))
+      : null,
+    h(
+      "div",
+      { class: "hc-dtabs" },
+      h("button", { class: b.designTab === "concept" ? "on" : "", type: "button", onclick: () => handlers.setDesignTab("concept") }, "Concepts (33)"),
+      h("button", { class: b.designTab === "pair" ? "on" : "", type: "button", onclick: () => handlers.setDesignTab("pair") }, "Half-Field"),
+      h("button", { class: b.designTab === "run" ? "on" : "", type: "button", disabled: !!b.runDisabledWhy, title: b.runDisabledWhy || "Six run schemes", onclick: () => handlers.setDesignTab("run") }, "Runs (6)", b.runDisabledWhy ? h("span", { class: "why", text: b.runDisabledWhy }) : null)
+    ),
+    body
+  );
+}
+
+function routeSelect(row, handlers) {
+  const sel = h("select", {
+    class: "hc-rsel",
+    disabled: row.locked,
+    "aria-label": `${row.label} route`,
+    onchange: (ev) => handlers.setRoute(row.role, ev.target.value),
+  });
+  for (const grp of row.groups) {
+    const og = h("optgroup", { label: grp.label });
+    for (const opt of grp.options) {
+      const el = h("option", {
+        value: opt.id,
+        disabled: !!opt.why,
+        text: opt.why ? `${opt.name} — ${opt.why}` : opt.name,
+      });
+      if (opt.id === row.route) el.selected = true;
+      og.append(el);
+    }
+    sel.append(og);
+  }
+  return sel;
+}
+
+function buildRoutesCol(b, handlers) {
+  return h(
+    "div",
+    { class: `hc-col hc-bcol hc-rcol${b.focusCol === 2 ? " focus" : ""}`, onpointerdown: () => handlers.focusCol(2) },
+    h("h4", {}, "3 · Routes · Depth · Break · Reads", h("span", { text: b.action === "run" ? "Run blocking" : `${b.routesOut} out` })),
+    h(
+      "div",
+      { class: "hc-rrows" },
+      ...b.rows.map((row, idx) =>
+        h(
+          "div",
+          { class: `hc-rrow${b.focusCol === 2 && b.focusRow === idx ? " sel" : ""}`, onpointerdown: () => handlers.focusRow(idx) },
+          h(
+            "div",
+            { class: "hc-rord" },
+            row.readNum
+              ? h("span", { class: "hc-rnum", vars: { "--rc": readColor(row.readNum) }, text: String(row.readNum), title: `Read #${row.readNum}` })
+              : h("span", { class: "hc-rnum blk", text: "–", title: "Not in progression" }),
+            row.readNum
+              ? h(
+                  "span",
+                  { class: "hc-rmv" },
+                  h("button", { type: "button", disabled: !row.canMoveUp, title: "Move earlier in progression (U)", onclick: () => handlers.moveRead(row.role, -1) }, "▲"),
+                  h("button", { type: "button", disabled: !row.canMoveDown, title: "Move later in progression", onclick: () => handlers.moveRead(row.role, 1) }, "▼")
+                )
+              : null
+          ),
+          h("span", { class: "hc-rwho", title: `${row.label} (${row.pos})` }, h("b", { text: row.label }), h("small", { text: row.pos })),
+          routeSelect(row, handlers),
+          row.depthWhy
+            ? h("span", { class: "hc-rfix", title: row.depthWhy, text: row.depthShort })
+            : h(
+                "div",
+                { class: "hc-rdepth", title: `Break depth (${row.depthMin}–${row.depthMax} yd) — defense reacts to depth` },
+                h("button", { type: "button", disabled: row.depth <= row.depthMin, onclick: () => handlers.stepDepth(row.role, -1) }, "−"),
+                h("span", { class: row.depthCustom ? "mod" : "", text: `${row.depth}y` }),
+                h("button", { type: "button", disabled: row.depth >= row.depthMax, onclick: () => handlers.stepDepth(row.role, 1) }, "+")
+              ),
+          row.breakWhy
+            ? h("button", { class: "hc-rbrk off", type: "button", disabled: true, title: row.breakWhy, text: row.breakShort })
+            : h("button", { class: `hc-rbrk${row.breakMod ? " mod" : ""}`, type: "button", title: row.breakTip, onclick: () => handlers.flipBreak(row.role), text: row.breakLabel }),
+          h("button", {
+            class: `hc-rhot${row.hot ? " on" : ""}`,
+            type: "button",
+            disabled: !!row.hotWhy,
+            title: row.hotWhy || "Hot read against a free rusher",
+            onclick: () => handlers.setHot(row.role),
+            text: "Hot",
+          })
+        )
+      )
+    )
+  );
+}
+
+function buildMotionProtCol(b, handlers) {
+  return h(
+    "div",
+    { class: `hc-col hc-bcol${b.focusCol === 3 ? " focus" : ""}`, onpointerdown: () => handlers.focusCol(3) },
+    h("h4", {}, "4 · Motion & Pro"),
+    h(
+      "div",
+      { class: "hc-bgrp" },
+      h("span", { class: "hc-blbl", text: "Motion" }),
+      h("div", { class: "hc-opts" }, ...b.motions.map((o) =>
+        h(
+          "button",
+          { class: `hc-opt${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.setMotion(o.id) },
+          h("span", { class: "t", text: o.text }),
+          o.disabled && o.why ? h("span", { class: "why", text: o.why }) : null
+        )
+      ))
+    ),
+    b.motion !== "none"
+      ? h(
+          "div",
+          { class: "hc-bgrp" },
+          h("span", { class: "hc-blbl", text: "Motion man" }),
+          h("div", { class: "hc-pills wrap" }, ...b.motionMen.map((o) => pill(o, () => handlers.setMotionRole(o.id))))
+        )
+      : null,
+    h(
+      "div",
+      { class: "hc-bgrp" },
+      h("span", { class: "hc-blbl", text: "Protection" }),
+      h("div", { class: "hc-opts" }, ...b.protections.map((o) =>
+        h(
+          "button",
+          { class: `hc-opt${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.setProtection(o.id) },
+          h("span", { class: "t", text: o.text }),
+          o.disabled && o.why ? h("span", { class: "why", text: o.why }) : o.x ? h("span", { class: "x", text: o.x }) : null
+        )
+      ))
+    )
+  );
+}
+
+export function renderBuilder(el, m, handlers) {
+  clear(el);
+  const b = m.builder;
+  el.append(
+    h(
+      "div",
+      { class: `hc-callbar${m.chalkboard ? " chalk" : ""}` },
+      modeSwitch("build", m.chalkboard, handlers),
+      !m.chalkboard ? h("div", { class: "hc-section" }, h("b", { text: m.section.title }), h("small", { text: m.section.blurb })) : null,
+      h("div", { class: "hc-call", "aria-label": "The custom call" }, ...m.tokens.map((t) => h("span", { class: `tok tok-${t.kind}`, text: t.text }))),
+      m.chalkboard
+        ? h("button", { class: "hc-send", type: "button", disabled: !!m.invalid, title: m.invalid || "Load this call into the huddle", onclick: handlers.exitChalkboard }, "Use in huddle", kbd("Enter"))
+        : h("button", { class: "hc-send", type: "button", disabled: !!m.invalid, title: m.invalid || null, onclick: handlers.send }, "Send it in", kbd("Enter"))
+    ),
+    savedStrip(
+      m.saved,
+      { canSaveToEmpty: !m.invalid, manageSaved: true, showSaveBtn: true, chalkboard: m.chalkboard, canChalkboard: m.canChalkboard, invalid: m.invalid, editingSlot: m.editingSlot },
+      handlers
+    ),
+    h(
+      "div",
+      { class: "hc-build-grid" },
+      buildAlignmentCol(b, handlers),
+      buildDesignCol(b, handlers),
+      buildRoutesCol(b, handlers),
+      buildMotionProtCol(b, handlers)
+    ),
+    footerBar(m, handlers)
   );
 }
 
@@ -142,7 +566,7 @@ export function pickCard(current, onPick) {
     { class: "modal hc" },
     h("p", { class: "hc-kicker", text: "HC1" }),
     h("h1", { text: "Pick your playbook" }),
-    h("p", { class: "lede", text: "You are the head coach. Each book has its own plays, formations and call language. You can change it from the menu." }),
+    h("p", { class: "lede", text: "You are the head coach. Each book has its own plays, formations and call language — and you can draw up custom calls from scratch on any snap." }),
     h(
       "div",
       { class: "pb-cards", role: "radiogroup", "aria-label": "Playbook" },
@@ -164,13 +588,17 @@ export function pickCard(current, onPick) {
 }
 
 const KEY_ROWS = [
+  [["B"], "Switch between the Play Sheet and Draw Up in the huddle"],
+  [["D"], "Open the no-clock Chalkboard (before the game, between drives, or after a timeout)"],
+  [["N"], "Save your drawn-up call to a one-key slot"],
+  [["Z", "X", "A", "G", "H"], "One-key recall of a saved custom call during a drive"],
   [["Q", "W", "E", "R", "T"], "Drop in a full call from the sheet's section for this situation"],
-  [["←", "→"], "Move between the six columns"],
-  [["↑", "↓"], "Change the pick in a column (or press its number)"],
+  [["←", "→"], "Move between columns"],
+  [["↑", "↓"], "Change the pick in a column (or press its number; [ ] step route depth, I flips break)"],
   [["F"], "Flip the formation's strength"],
   [["C"], "Clock tempo: huddle, hurry-up, or milk it"],
   [["S"], "Substitutions: arrows pick the slot and the man"],
-  [["O"], "Timeout (when the clock is running)"],
+  [["O"], "Timeout (stops the clock and opens the Chalkboard)"],
   [["P", "K"], "Punt or kick a field goal on fourth down"],
   [["Enter"], "Send the call in; skip ahead once the play starts"],
   [["V"], "Broadcast or all-22 camera"],
@@ -181,14 +609,14 @@ export function helpCard(onClose) {
     "div",
     { class: "modal hc" },
     h("p", { class: "hc-kicker", text: "How it works" }),
-    h("h1", { text: "Call it from the sheet" }),
-    h("p", { class: "lede", text: "Build the call left to right, the way it is spoken: personnel, formation, motion, protection, play, tag. The defense sends on its answer to your personnel before you finish. Your quarterback runs it; the card after the play says why it worked or didn't." }),
+    h("h1", { text: "Call from the sheet — or draw it up" }),
+    h("p", { class: "lede", text: "Use your play sheet or press B to draw up your own alignment, concept, routes, depths, break sides, motion and protection. Use D whenever the clock is stopped to draw and save calls to Z–H with no clock running." }),
     h("dl", { class: "hc-keysheet" }, ...KEY_ROWS.flatMap(([keys, text]) => [h("dt", {}, kbd(...keys)), h("dd", { text })])),
     h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: onClose }, "Got it", kbd("Enter")))
   );
 }
 
-export function driveCard(game, sc, bookName, onGo) {
+export function driveCard(game, sc, bookName, onGo, onChalkboard) {
   return h(
     "div",
     { class: "modal hc" },
@@ -196,13 +624,18 @@ export function driveCard(game, sc, bookName, onGo) {
     h("h1", { text: sc.name }),
     h("p", { class: "lede", text: sc.goal }),
     h("ul", { class: "hc-list" }, h("li", {}, "Score", h("span", { text: `You ${game.us}, them ${game.them}` })), h("li", {}, "Ball on", h("span", { text: `${spotText(sc.los)}, Q${sc.quarter} ${clockText(sc.clock)}, ${sc.timeouts} timeouts` }))),
-    h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: onGo }, "Open the play sheet", kbd("Enter")))
+    h(
+      "div",
+      { class: "cta" },
+      h("button", { class: "btn primary", type: "button", onclick: onGo }, "Open the play sheet", kbd("Enter")),
+      onChalkboard ? h("button", { class: "btn", type: "button", onclick: onChalkboard }, "Draw up calls (no clock)", kbd("D")) : null
+    )
   );
 }
 
 const ENDS = { td: "Touchdown", fg: "Field goal", fgMiss: "Missed field goal", punt: "Punt", downs: "Turnover on downs", int: "Interception", fumble: "Fumble", clock: "Out of time", safety: "Safety" };
 
-export function driveEndCard(game, drive, answer, onGo) {
+export function driveEndCard(game, drive, answer, onGo, onChalkboard) {
   const yards = Math.round(drive.los - drive.startLos);
   const used = drive.startClock - drive.clock;
   return h(
@@ -213,7 +646,12 @@ export function driveEndCard(game, drive, answer, onGo) {
     h("p", { class: "lede", text: `${drive.over.note} ${drive.plays.length} ${drive.plays.length === 1 ? "play" : "plays"}, ${yards} yards${used > 0 ? `, ${clockText(used)} off the clock` : ""}.` }),
     h("div", { class: "hc-score" }, String(game.us), h("small", { text: "you" }), String(game.them), h("small", { text: "them" })),
     answer.theirs ? h("p", { class: "hc-note", text: answer.final ? `They drove for ${answer.theirs === 3 ? "a field goal" : "a touchdown"} with the time you left them.` : `They answered with ${answer.theirs === 3 ? "a field goal" : "a touchdown"}.` }) : answer.final ? null : h("p", { class: "hc-note", text: "Your defense got the ball back." }),
-    h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: onGo }, game.over ? "Final" : "Next drive", kbd("Enter")))
+    h(
+      "div",
+      { class: "cta" },
+      h("button", { class: "btn primary", type: "button", onclick: onGo }, game.over ? "Final" : "Next drive", kbd("Enter")),
+      !game.over && onChalkboard ? h("button", { class: "btn", type: "button", onclick: onChalkboard }, "Chalkboard (no clock)", kbd("D")) : null
+    )
   );
 }
 
