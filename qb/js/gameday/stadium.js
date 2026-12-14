@@ -1,9 +1,15 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { FIELD_WIDTH, CENTER_X } from "../sim/field.js";
 import { createBodies } from "./bodies.js";
-import { sidelinePeople, cheering, chainSpots, BENCHES } from "./sideline.js";
+import { sidelinePeople, cheering, chainSpots, BENCHES, CHAINS } from "./sideline.js";
 import { clothAt } from "./atmosphere.js";
 import { softDisc } from "./ball.js";
+
+// Sideline sticks and down marker dimensions (field yards): 10-foot poles
+// that clear the sideline players, high-contrast targets and flip-box
+// numerals readable from the pocket on either sideline, kept on across all
+// quality rungs even when the sideline crowd hides.
+export const STICKS = Object.freeze({ pole: 3.25, target: [0.78, 0.92], box: [0.92, 0.98], alwaysOn: true, bothSidelines: true });
 
 // Everything around the field: the sky, the bowl with its crowd in the home
 // colors, the light banks, goalposts, pylons, the sidelines (coaches,
@@ -341,10 +347,10 @@ export function createStadium({ scene, renderer, small }) {
     ? null
     : createBodies({ capacity: PEOPLE, numbers: false, shadows: false, materials: { body: part({ vertexColors: true, roughness: 0.8 }), helmet: part({ roughness: 0.25, side: THREE.DoubleSide }), stripe: part({ roughness: 0.3 }), mask: part({ roughness: 0.5, metalness: 0.3 }), skin: part({ roughness: 0.6 }), shoe: part({ roughness: 0.5 }) } });
   const props = small ? null : new THREE.Group();
-  let sticks = null;
   let under = null;
   // (The quality rung says whether the sidelines are drawn: setDetail.)
   let shown = true;
+  const box = new THREE.BoxGeometry(1, 1, 1);
   if (bench) {
     scene.add(bench.group);
     under = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 14), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.26, depthWrite: false }), PEOPLE);
@@ -352,7 +358,6 @@ export function createStadium({ scene, renderer, small }) {
     under.frustumCulled = false;
     under.renderOrder = 1;
     props.add(under);
-    const box = new THREE.BoxGeometry(1, 1, 1);
     const put = (mat, sx, sy, sz, x, y, z, shadow = true) => {
       const m = new THREE.Mesh(box, mat);
       m.scale.set(sx, sy, sz);
@@ -371,64 +376,118 @@ export function createStadium({ scene, renderer, small }) {
         put(seat, 0.42, b.long, 0.05, x, b.y, 0.5);
         for (const along of [-0.4, 0, 0.4]) put(frame, 0.36, 0.07, 0.48, x, b.y + along * b.long, 0.24, false);
       }
-    // The sticks, the chain between them, and the down marker: a pole with
-    // the down on a square at its top, read from either side.
-    const orange = part({ color: 0xf2701d, roughness: 0.55 });
-    const black = part({ color: 0x15171b, roughness: 0.6 });
-    const POLE = 2.3;
-    const stick = () => {
-      const g = new THREE.Group();
-      const pole = new THREE.Mesh(box, orange);
-      pole.scale.set(0.045, 0.045, POLE);
-      pole.position.z = POLE / 2;
-      const top = new THREE.Mesh(box, orange);
-      top.scale.set(0.05, 0.34, 0.34);
-      top.position.z = POLE + 0.1;
-      const band = new THREE.Mesh(box, black);
-      band.scale.set(0.056, 0.345, 0.1);
-      band.position.z = POLE + 0.1;
-      for (const m of [pole, top, band]) m.castShadow = true;
-      g.add(pole, top, band);
-      props.add(g);
-      return g;
-    };
-    const downs = document.createElement("canvas");
-    downs.width = 512;
-    downs.height = 128;
-    const g2 = downs.getContext("2d");
-    g2.fillStyle = "#15171b";
-    g2.fillRect(0, 0, 512, 128);
-    g2.fillStyle = "#f2701d";
-    g2.font = "bold 112px sans-serif";
-    g2.textAlign = "center";
-    g2.textBaseline = "middle";
-    for (let d = 0; d < 4; d++) g2.fillText(String(d + 1), d * 128 + 64, 70);
-    const downTex = new THREE.CanvasTexture(downs);
-    downTex.colorSpace = THREE.SRGBColorSpace;
-    downTex.repeat.set(0.25, 1);
-    const marker = new THREE.Group();
-    const mPole = new THREE.Mesh(box, orange);
-    mPole.scale.set(0.045, 0.045, POLE);
-    mPole.position.z = POLE / 2;
-    const mBox = new THREE.Mesh(box, black);
-    mBox.scale.set(0.07, 0.44, 0.44);
-    mBox.position.z = POLE + 0.16;
-    mPole.castShadow = mBox.castShadow = true;
-    marker.add(mPole, mBox);
-    const face = new THREE.MeshBasicMaterial({ map: downTex, toneMapped: false });
-    for (const way of [-1, 1]) {
-      const f = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4), face);
-      f.position.set(way * 0.037, 0, POLE + 0.16);
-      f.rotation.set(Math.PI / 2, way * (Math.PI / 2), 0, "ZXY");
-      marker.add(f);
-    }
-    props.add(marker);
-    const chain = new THREE.Mesh(box, part({ color: 0x8d9097, roughness: 0.4, metalness: 0.7 }));
-    chain.scale.set(0.035, 10, 0.02);
-    props.add(chain);
-    sticks = { back: stick(), front: stick(), marker, chain, downTex };
     scene.add(props);
   }
+  // The sticks, the chain between them, and the down marker: built in their
+  // own group outside `props` so they stay readable even when lower quality
+  // rungs hide the sideline crowd and benches.
+  const chainGroup = new THREE.Group();
+  const hiOrange = part({ color: 0xff6b14, emissive: 0xff4d00, emissiveIntensity: 0.34, roughness: 0.42 });
+  const hiWhite = part({ color: 0xf7f8fa, emissive: 0xffffff, emissiveIntensity: 0.16, roughness: 0.45 });
+  const hiBlack = part({ color: 0x111318, roughness: 0.55 });
+  const STICK_H = STICKS.pole;
+  const stick = (front = false) => {
+    const g = new THREE.Group();
+    const h = front ? STICK_H : STICK_H - 0.1;
+    const pole = new THREE.Mesh(box, hiOrange);
+    pole.scale.set(0.085, 0.085, h);
+    pole.position.z = h / 2;
+    const base = new THREE.Mesh(box, hiWhite);
+    base.scale.set(0.11, 0.11, 0.48);
+    base.position.z = 0.24;
+    if (front) {
+      const [tw, th] = STICKS.target;
+      const rim = new THREE.Mesh(box, hiWhite);
+      rim.scale.set(0.13, tw, th);
+      rim.position.z = h + th * 0.46;
+      const face = new THREE.Mesh(box, hiOrange);
+      face.scale.set(0.15, tw - 0.14, th - 0.14);
+      face.position.z = h + th * 0.46;
+      const band = new THREE.Mesh(box, hiBlack);
+      band.scale.set(0.165, tw - 0.12, 0.16);
+      band.position.z = h + th * 0.46;
+      for (const m of [pole, rim, face, band]) m.castShadow = true;
+      g.add(pole, base, rim, face, band);
+    } else {
+      const top = new THREE.Mesh(box, hiOrange);
+      top.scale.set(0.11, 0.56, 0.66);
+      top.position.z = h + 0.3;
+      const band = new THREE.Mesh(box, hiBlack);
+      band.scale.set(0.125, 0.58, 0.14);
+      band.position.z = h + 0.3;
+      for (const m of [pole, top, band]) m.castShadow = true;
+      g.add(pole, base, top, band);
+    }
+    chainGroup.add(g);
+    return g;
+  };
+  const downs = document.createElement("canvas");
+  downs.width = 512;
+  downs.height = 128;
+  const g2 = downs.getContext("2d");
+  for (let d = 0; d < 4; d++) {
+    const ox = d * 128;
+    g2.fillStyle = "#0e1116";
+    g2.fillRect(ox, 0, 128, 128);
+    g2.strokeStyle = "#f7f8fa";
+    g2.lineWidth = 8;
+    g2.strokeRect(ox + 4, 4, 120, 120);
+    g2.fillStyle = "#ff7a1c";
+    g2.fillRect(ox + 8, 8, 112, 16);
+    g2.fillStyle = "#ffffff";
+    g2.font = "900 94px sans-serif";
+    g2.textAlign = "center";
+    g2.textBaseline = "middle";
+    g2.fillText(String(d + 1), ox + 64, 76);
+  }
+  const downTex = new THREE.CanvasTexture(downs);
+  downTex.colorSpace = THREE.SRGBColorSpace;
+  downTex.repeat.set(0.25, 1);
+  const faceMat = new THREE.MeshBasicMaterial({ map: downTex, toneMapped: false });
+  const makeMarker = () => {
+    const [bw, bh] = STICKS.box;
+    const h = STICK_H - 0.1;
+    const m = new THREE.Group();
+    const mPole = new THREE.Mesh(box, hiOrange);
+    mPole.scale.set(0.085, 0.085, h);
+    mPole.position.z = h / 2;
+    const mBase = new THREE.Mesh(box, hiWhite);
+    mBase.scale.set(0.11, 0.11, 0.48);
+    mBase.position.z = 0.24;
+    const mBox = new THREE.Mesh(box, hiWhite);
+    mBox.scale.set(0.15, bw, bh);
+    mBox.position.z = h + bh * 0.47;
+    const mCap = new THREE.Mesh(box, hiOrange);
+    mCap.scale.set(0.17, bw + 0.04, 0.12);
+    mCap.position.z = h + bh + 0.03;
+    mPole.castShadow = mBox.castShadow = true;
+    m.add(mPole, mBase, mBox, mCap);
+    for (const way of [-1, 1]) {
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(bw - 0.06, bh - 0.06), faceMat);
+      f.position.set(way * 0.078, 0, h + bh * 0.47);
+      f.rotation.set(Math.PI / 2, way * (Math.PI / 2), 0, "ZXY");
+      m.add(f);
+    }
+    chainGroup.add(m);
+    return m;
+  };
+  const chain = new THREE.Mesh(box, part({ color: 0x9aa0aa, roughness: 0.35, metalness: 0.75 }));
+  chain.scale.set(0.055, 10, 0.03);
+  chainGroup.add(chain);
+  const clip = new THREE.Mesh(box, hiOrange);
+  clip.scale.set(0.12, 0.22, 0.08);
+  chainGroup.add(clip);
+  const sticks = {
+    back: stick(false),
+    front: stick(true),
+    nearFront: stick(true),
+    marker: makeMarker(),
+    nearMarker: makeMarker(),
+    chain,
+    clip,
+    downTex,
+  };
+  scene.add(chainGroup);
 
   let teamKey = "";
   let snapKey = "";
@@ -521,6 +580,15 @@ export function createStadium({ scene, renderer, small }) {
     // (the simulation's state will do). Nobody walks there: this is for a
     // new snap, when the picture cuts.
     setSnap(snap) {
+      const at = chainSpots(snap);
+      sticks.back.position.set(at.x, at.back, 0);
+      sticks.front.position.set(at.x, at.front, 0);
+      sticks.nearFront.position.set(-CHAINS.off, at.front, 0);
+      sticks.marker.position.set(at.boxX, at.box, 0);
+      sticks.nearMarker.position.set(-(CHAINS.off - CHAINS.nearer), at.box, 0);
+      sticks.chain.position.set(at.x, (at.back + at.front) / 2, 0.03);
+      sticks.clip.position.set(at.x, (at.back + at.front) / 2, 0.05);
+      sticks.downTex.offset.x = (at.down - 1) / 4;
       if (!bench || !teams) return;
       const key = `${teamKey}|${snap.los}|${snap.togo}|${snap.down}`;
       if (key === snapKey) return;
@@ -533,12 +601,6 @@ export function createStadium({ scene, renderer, small }) {
       people.forEach((it, i) => under.setMatrixAt(i, m4.makeScale(0.5, 0.42, 1).setPosition(it.p.x + 0.1, it.p.y + 0.12, 0.02)));
       under.count = people.length;
       under.instanceMatrix.needsUpdate = true;
-      const at = chainSpots(snap);
-      sticks.back.position.set(at.x, at.back, 0);
-      sticks.front.position.set(at.x, at.front, 0);
-      sticks.marker.position.set(at.boxX, at.box, 0);
-      sticks.chain.position.set(at.x, (at.back + at.front) / 2, 0.02);
-      sticks.downTex.offset.x = (at.down - 1) / 4;
     },
     // One sideline on its feet for its team's score or takeaway: side is
     // -1 for the home sideline, 1 for the visitors', 0 for neither; since:

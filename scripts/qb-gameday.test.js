@@ -1735,3 +1735,18 @@ test("the snap of the ball: spotted in the huddle, under the center at the line,
   assert.equal(snapDuration({ los: 50, qb: { y: 49.1 } }), SNAP_TIME.center);
   assert.equal(snapDuration({ los: 50, qb: { y: 45.0 } }), SNAP_TIME.gun);
 });
+
+test("the sideline sticks and down marker clear the sideline players, stand on both sidelines, and stay visible on every quality rung", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { STICKS } = await js("gameday/stadium.js");
+  assert.ok(STICKS.pole >= 3, `10-ft pole (${STICKS.pole} yd) clears sideline players`);
+  assert.ok(STICKS.target[0] >= 0.7 && STICKS.target[1] >= 0.85, "front line-to-gain target is readable from the pocket");
+  assert.ok(STICKS.box[0] >= 0.8 && STICKS.box[1] >= 0.9, "down marker box is readable from the pocket");
+  assert.equal(STICKS.alwaysOn, true);
+  assert.equal(STICKS.bothSidelines, true);
+  const src = fs.readFileSync(path.join(__dirname, "..", "qb", "js", "gameday", "stadium.js"), "utf8");
+  assert.match(src, /scene\.add\(chainGroup\)/, "sticks live in chainGroup outside props so setDetail(false) never hides them");
+  assert.match(src, /sticks\.nearFront\.position\.set\(-CHAINS\.off, at\.front, 0\)/, "auxiliary line-to-gain stick stands on the home sideline");
+  assert.match(src, /sticks\.nearMarker\.position\.set\(-\(CHAINS\.off - CHAINS\.nearer\), at\.box, 0\)/, "auxiliary down marker stands on the home sideline");
+});
