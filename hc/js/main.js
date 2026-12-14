@@ -94,7 +94,11 @@ import {
 } from "./situations-ui.js";
 
 const $ = (sel) => document.querySelector(sel);
-const els = { stage: $("[data-stage]"), canvas: $("[data-canvas]"), bug: $("[data-bug]"), radio: $("[data-radio]"), radioSrc: $("[data-radio-src]"), radioText: $("[data-radio-text]"), toast: $("[data-toast]"), skip: $("[data-skip]"), scout: $("[data-scout]"), sheet: $("[data-sheet]"), result: $("[data-result]"), overlay: $("[data-overlay]"), where: $("[data-where]"), sound: $("[data-sound]"), view: $("[data-view]"), chalkboard: $("[data-chalkboard]"), situations: $("[data-situations]") };
+const els = { stage: $("[data-stage]"), canvas: $("[data-canvas]"), bug: $("[data-bug]"), radio: $("[data-radio]"), radioSrc: $("[data-radio-src]"), radioText: $("[data-radio-text]"), toast: $("[data-toast]"), twoMin: $("[data-2mw]"), skip: $("[data-skip]"), scout: $("[data-scout]"), sheet: $("[data-sheet]"), result: $("[data-result]"), overlay: $("[data-overlay]"), where: $("[data-where]"), sound: $("[data-sound]"), view: $("[data-view]"), chalkboard: $("[data-chalkboard]"), situations: $("[data-situations]") };
+
+function setTwoMinBanner(on) {
+  if (els.twoMin) els.twoMin.hidden = !on;
+}
 
 const STORE = "hc1:v1";
 const SAVED_STORE = "hc1:saved:v1";
@@ -344,6 +348,7 @@ function startGame() {
   app.pickSaveSlot = false;
   app.mode = "sheet";
   app.chalkboard = false;
+  setTwoMinBanner(false);
   nextDrive();
 }
 
@@ -381,6 +386,7 @@ function startSituationMode(situationOrId, { rerun = 0, skipIntro = false } = {}
   app.pickSaveSlot = false;
   app.mode = "sheet";
   app.chalkboard = false;
+  setTwoMinBanner(false);
   openSheet(true);
   if (skipIntro) {
     closeOverlay();
@@ -439,6 +445,7 @@ function openSituationsPicker(onCancel = null) {
 }
 
 function nextDrive(openInChalkboard = false) {
+  setTwoMinBanner(false);
   const sc = nextScenario(app.game);
   app.drive = newDrive(sc);
   app.called = 0;
@@ -569,7 +576,11 @@ function enterSheet() {
 
 function enterChalkboard() {
   if (!canChalkboard()) {
-    toast("Clock is running — press O for a timeout to pause it, or B to draw up in the huddle.");
+    if (app.sit && app.sit.pendingTwoPt) {
+      toast("Chalkboard isn't available during a 2-point try — press B to draw up your 2-pt call.");
+    } else {
+      toast("Clock is running — press O for a timeout to pause it, or B to draw up in the huddle.");
+    }
     return;
   }
   app.chalkboard = true;
@@ -1314,18 +1325,21 @@ const commonHandlers = {
   },
   timeout() {
     const d = app.drive;
-    if (!d || d.over || d.pendingTry || (app.sit && app.sit.pendingTwoPt)) return;
+    if (!d || d.over) return;
+    if (app.sit && app.sit.pendingTwoPt) return toast("Cannot call timeout during an untimed 2-point try.");
+    if (d.pendingTry) return;
     if (d.timeouts <= 0) return toast("No timeouts left.");
     if (d.deadBallTimeout && d.deadBallTimeout.off) return toast("You already called a timeout during this stoppage.");
     if (!d.running) {
       const now = performance.now();
       if (now > app.confirmTimeoutUntil) {
         app.confirmTimeoutUntil = now + 5000;
-        return toast("Clock is stopped. Use a timeout anyway? Press O again.");
+        return toast("Clock is already stopped — a timeout unlocks hurry-up personnel & Chalkboard (D). Click Timeout or press O again to use one.");
       }
     }
     app.confirmTimeoutUntil = 0;
     app.confirmRunoffUntil = 0;
+    setTwoMinBanner(false);
     if (app.sit) {
       const res = executeTimeout(app.sit);
       if (!res.ok) return toast(res.reason);
@@ -1352,8 +1366,34 @@ const commonHandlers = {
     if (app.sit && app.sit.pendingTwoPt) return toast("Untimed 2-pt try — pick your play and press Enter.");
     app.confirmRunoffUntil = 0;
     const nextTempo = TEMPO_ORDER[(TEMPO_ORDER.indexOf(app.call.tempo) + 1) % TEMPO_ORDER.length];
-    if (app.mode === "build") setCustom({ ...app.call, tempo: nextTempo });
-    else setCall({ tempo: nextTempo });
+    const mustKeep = nextTempo === "hurry" && app.lastCall && app.call.personnel !== app.lastCall.personnel ? app.lastCall.personnel : null;
+    if (app.mode === "build") {
+      if (mustKeep) {
+        const sw = resolveAlignmentSwitch(app.call, { personnel: mustKeep }, null);
+        if (!sw.ok) {
+          return toast(`Hurry-up requires ${mustKeep} personnel from the last snap — switch to ${mustKeep} or call Timeout (O).`);
+        }
+        toast(`Hurry-up keeps ${mustKeep} personnel from the last snap (press C to huddle or O for a timeout to sub).`);
+        return setCustom({ ...sw.call, tempo: nextTempo });
+      }
+      setCustom({ ...app.call, tempo: nextTempo });
+    } else {
+      if (mustKeep) {
+        const forms = formationsFor(mustKeep);
+        const play = app.install.playById[app.call.play];
+        const legalForm =
+          (app.lastCall && forms.includes(app.lastCall.formation) && !playAllowed(play, app.lastCall.formation) && app.lastCall.formation) ||
+          forms.find((f) => play.formations.includes(f) && !playAllowed(play, f)) ||
+          forms.find((f) => !playAllowed(play, f));
+        const fallbackForm = legalForm || (app.lastCall && forms.includes(app.lastCall.formation) ? app.lastCall.formation : forms[0]);
+        const nextPlay = !playAllowed(play, fallbackForm)
+          ? app.call.play
+          : (app.install.plays.find((p) => !playAllowed(p, fallbackForm)) || play).id;
+        toast(`Hurry-up keeps ${mustKeep} personnel from the last snap (press C to huddle or O for a timeout to sub).`);
+        return setCall({ personnel: mustKeep, formation: fallbackForm, play: nextPlay, tempo: nextTempo });
+      }
+      setCall({ tempo: nextTempo });
+    }
   },
   subs() {
     if (hurryLocked()) {
@@ -1543,6 +1583,7 @@ function handlePreSnapStoppage(ev) {
   if (app.customCall) app.customCall = { ...app.customCall, tempo };
   if (app.call) app.call = { ...app.call, tempo };
   audio.sfx("whistle");
+  if (ev === "twoMinute") setTwoMinBanner(true);
   const msg =
     ev === "twoMinute"
       ? `Two-minute warning — Q${d.quarter} 2:00, clock stopped. Call your next play or press D for Chalkboard.`
@@ -1562,6 +1603,10 @@ function send() {
   const d = app.drive;
   const call = normalizeCall(app.call);
   const twoPt = !!(app.sit && app.sit.pendingTwoPt);
+  if (!twoPt && call.tempo === "hurry" && app.lastCall && call.personnel !== app.lastCall.personnel) {
+    return toast(`Hurry-up requires ${app.lastCall.personnel} personnel from the last snap — switch tempo (C) or personnel first.`);
+  }
+  setTwoMinBanner(false);
   if (!twoPt) {
     if (runoffWillExpire(d, call.tempo)) {
       const now = performance.now();
@@ -1809,6 +1854,7 @@ function showResult() {
   // The crowd answers the play (sound-wiring.js); giving the ball away is booed like an interception.
   events.emit(EV.RESULT, { kind: entry.turnover && !entry.td ? "int" : r.kind, yards: entry.gained, td: !!entry.td, firstDown: !!entry.firstDown, turnover: !!entry.turnover, phase: "dead" });
   if (entry.td || entry.gained >= 20) pic.cheer.level = 1;
+  if (entry.clockEvent === "twoMinute") setTwoMinBanner(true);
   renderResult(els.result, fb, info, nextDown);
   els.result.hidden = false;
   els.stage.classList.add("has-result");
@@ -1835,6 +1881,7 @@ function doSpike() {
   if (!res.ok) return toast(res.reason);
   audio.sfx("whistle");
   app.lastCall = null;
+  setTwoMinBanner(res.beforeSnap === "twoMinute");
   toast(res.note);
   if (res.over) return afterSituationDriveEnd(res.note);
   openSheet(false);
@@ -1846,6 +1893,7 @@ function doKneel() {
   if (!res.ok) return toast(res.reason);
   audio.sfx("whistle");
   if (res.beforeSnap || res.defTimeout || res.over) app.lastCall = null;
+  setTwoMinBanner(res.beforeSnap === "twoMinute" || (res.entry && res.entry.clockEvent === "twoMinute"));
   toast(res.note);
   if (res.over) return afterSituationDriveEnd(res.note);
   openSheet(false);
@@ -1859,6 +1907,7 @@ function kick(kind) {
     audio.sfx("whistle");
     if (res.kicked && res.kind === "fg" && res.good) audio.react("firstDown", { offenseHome: !app.sit.road });
     app.lastCall = null;
+    setTwoMinBanner(res.beforeSnap === "twoMinute");
     toast(res.note);
     if (res.over) return afterSituationDriveEnd(res.note);
     openSheet(false);
@@ -1950,6 +1999,7 @@ function afterSituationDriveEnd(headlineNote = "") {
 
 function runAdvancePossession(onside) {
   closeOverlay();
+  setTwoMinBanner(false);
   const step = advanceSituationPossession(app.sit, { onside });
   if (step.kind === "final") {
     showSituationEnd();
@@ -2064,6 +2114,7 @@ function closeOverlay() {
   app.onOnsideKey = null;
   app.onCancelPick = null;
   app.escCloses = true;
+  if (document.activeElement && document.activeElement.tagName === "BUTTON") document.activeElement.blur();
   syncChalkboardBtn();
 }
 
@@ -2358,8 +2409,10 @@ function onKey(ev) {
     else if (key === "ArrowUp" || key === "ArrowDown") {
       cycleSlot(app.team, form, slots[app.subs.idx].label, key === "ArrowDown" ? 1 : -1);
       saveGameProgress();
-    } else if (low === "s" || key === "Enter") app.subs = null;
-    else return;
+    } else if (low === "s" || key === "Enter") {
+      if (key === "Enter") ev.preventDefault();
+      app.subs = null;
+    } else return;
     return refreshSheet();
   }
   // Global huddle / chalkboard shortcuts
@@ -2384,7 +2437,9 @@ function onKey(ev) {
   const q = QUICK_KEYS.indexOf(low);
   if (q >= 0 && app.quick[q] && !app.chalkboard) return sheetHandlers.quick(app.quick[q].key);
   if (key === "Enter") {
+    ev.preventDefault();
     if (ev.repeat) return;
+    if (document.activeElement && document.activeElement.tagName === "BUTTON") document.activeElement.blur();
     return app.chalkboard ? exitChalkboard() : send();
   }
   if (low === "f") return app.mode === "build" ? buildHandlers.flipDir() : setCall({ dir: -app.call.dir });
@@ -2420,24 +2475,40 @@ function toggleView() {
 
 window.addEventListener("keydown", onKey);
 window.addEventListener("pointerdown", () => audio.unlock(), { passive: true });
-els.chalkboard.addEventListener("click", () => {
+els.chalkboard.addEventListener("click", (ev) => {
+  ev.currentTarget.blur();
   if (!els.overlay.hidden && app.onChalkKey) return app.onChalkKey();
   if (app.chalkboard) exitChalkboard();
   else enterChalkboard();
 });
-els.sound.addEventListener("click", () => {
+els.sound.addEventListener("click", (ev) => {
+  ev.currentTarget.blur();
   prefs.sound = prefs.sound === false;
   savePrefs();
   syncSound();
 });
-els.view.addEventListener("click", toggleView);
-els.skip.addEventListener("click", () => {
+els.view.addEventListener("click", (ev) => {
+  ev.currentTarget.blur();
+  toggleView();
+});
+els.skip.addEventListener("click", (ev) => {
+  ev.currentTarget.blur();
   audio.unlock();
   skipAhead();
 });
-$("[data-help]").addEventListener("click", showHelp);
-$("[data-menu]").addEventListener("click", showMenu);
-if (els.situations) els.situations.addEventListener("click", () => openSituationsPicker());
+$("[data-help]").addEventListener("click", (ev) => {
+  ev.currentTarget.blur();
+  showHelp();
+});
+$("[data-menu]").addEventListener("click", (ev) => {
+  ev.currentTarget.blur();
+  showMenu();
+});
+if (els.situations)
+  els.situations.addEventListener("click", (ev) => {
+    ev.currentTarget.blur();
+    openSituationsPicker();
+  });
 const brandLink = $("a.brand");
 if (brandLink) {
   brandLink.addEventListener("click", (ev) => {

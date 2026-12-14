@@ -197,9 +197,10 @@ function footerBar(m, handlers) {
     keys.push(h("button", { class: m.subs ? "hot" : "", type: "button", disabled: !!m.hurryLock, title: m.hurryLock ? "Hurry-up keeps the same 11 on the field — press C to huddle or O for a timeout." : "Substitute players (S)", onclick: handlers.subs }, "Subs", kbd("S")));
   }
 
+  const multiRow = !!(sa && keys.length >= 5);
   return h(
     "div",
-    { class: "hc-foot" },
+    { class: `hc-foot${multiRow ? " has-sit-keys" : ""}` },
     h(
       "div",
       { class: "hc-lineup", "aria-label": "Lineup" },
@@ -673,6 +674,8 @@ function tendencyRow(r) {
 
 export function renderScout(el, m) {
   clear(el);
+  const runPct = Math.round(m.pRun * 100);
+  const passPct = 100 - runPct;
   el.append(
     m.situation
       ? h(
@@ -692,7 +695,7 @@ export function renderScout(el, m) {
       {},
       h("h3", { text: "Their answer" }),
       h("div", { class: "hc-answer" }, m.answer, h("small", { text: `to your ${m.personnel} personnel` })),
-      h("div", { class: "hc-split", title: "What their coordinator expects from this look" }, h("span", { class: "r", text: `Run ${pct(m.pRun)}` }), h("div", { class: "track" }, h("i", { style: { width: pct(m.pRun) } })), h("span", { class: "p", text: `Pass ${pct(1 - m.pRun)}` })),
+      h("div", { class: "hc-split", title: "What their coordinator expects from this look" }, h("span", { class: "r", text: `Run ${runPct}%` }), h("div", { class: "track" }, h("i", { style: { width: `${runPct}%` } })), h("span", { class: "p", text: `Pass ${passPct}%` })),
       h("p", { class: "hc-note", text: m.note })
     ),
     h(

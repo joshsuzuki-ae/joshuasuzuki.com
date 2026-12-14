@@ -249,6 +249,22 @@ export function kickoffChoiceCard(hcSit, headlineNote, { onKickoff, onOnside }) 
   );
 }
 
+// Format an opponent drive note so defensive timeouts burned on TD/FG drives
+// are always visible and walk-off missed FGs at 0:00 don't say "you take over".
+function formatDriveNote(d, endQuarter) {
+  let desc = d.note || (d.over && (d.over.note || d.over.kind)) || d.outcome || "Drive";
+  if (d.side === "them") {
+    if (d.ourTimeoutsUsed > 0 && !/of your timeouts? used/i.test(desc)) {
+      const toStr = ` (${d.ourTimeoutsUsed} of your timeouts used)`;
+      desc = desc.endsWith(".") ? `${desc.slice(0, -1)}${toStr}.` : `${desc}${toStr}`;
+    }
+    if (d.endClock <= 0 && d.endQuarter >= endQuarter) {
+      desc = desc.replace(/;\s*you take over at [A-Z0-9 ]+\.$/, " as time expired.");
+    }
+  }
+  return desc;
+}
+
 // Between-possessions recap modal (opponent drive or recovered onside kick).
 export function betweenPossessionsCard(hcSit, recap, { onGo, onChalkboard }) {
   const sit = hcSit.situation;
@@ -262,7 +278,7 @@ export function betweenPossessionsCard(hcSit, recap, { onGo, onChalkboard }) {
   }
   if (recap.halftime) lines.push("Halftime — timeouts reset to 3 each for the second half.");
   if (recap.kickoff) lines.push(recap.kickoff.note);
-  if (recap.opponentDrive) lines.push(recap.opponentDrive.note);
+  if (recap.opponentDrive) lines.push(formatDriveNote(recap.opponentDrive, sg.endQuarter));
 
   return h(
     "div",
@@ -304,7 +320,7 @@ export function situationEndCard(hcSit, verdict, stats, { onReplay, onPickAnothe
           "ul",
           { class: "hc-list hc-sit-drives" },
           ...drives.map((d) => {
-            const desc = d.note || (d.over && (d.over.note || d.over.kind)) || d.outcome || "Drive";
+            const desc = formatDriveNote(d, hcSit.sitGame.endQuarter);
             const pts = d.points > 0 ? ` (+${d.points})` : d.points < 0 ? ` (${d.points})` : "";
             const ko = d.kickoff && d.kickoff.kind === "onside" ? ` — ${d.kickoff.note}` : "";
             return h("li", {}, h("b", { text: d.side === "us" ? sit.offense : sit.defense }), h("span", { text: `${desc}${pts}${ko}` }));
