@@ -153,6 +153,8 @@ node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-snap-flow.
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-first-snaps.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-oracle.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-calls.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-clock-grading.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations-flow.test.js
 fi
 
 if wants world; then

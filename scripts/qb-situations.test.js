@@ -180,6 +180,18 @@ test("delay of game, 10-second runoff, 30-second play clock, and successive dela
   assert.equal(d2.yards, 15);
   assert.equal(suc.running, false);
   assert.equal(suc.clockStart, "snap");
+
+  // Two successive delays after 2MW while time is in: 15-yd + 10-s runoff, clock starts on snap (Rule 4-7-1 + 4-3-2-e-4).
+  const sucLate = S.newSeries({ quarter: 4, clock: 60, los: 50, us: 17, them: 20, running: true, twoMinute: true });
+  S.delayOfGame(sucLate);
+  assert.equal(sucLate.clock, 50);
+  const d2Late = S.delayOfGame(sucLate);
+  assert.equal(d2Late.successive, true);
+  assert.equal(d2Late.yards, 15);
+  assert.equal(d2Late.runoff, 10);
+  assert.equal(sucLate.clock, 40);
+  assert.equal(sucLate.running, false);
+  assert.equal(sucLate.clockStart, "snap");
 });
 
 test("opt-in Try (PAT vs 2-point snap) and Rule 4-8-2-c untimed Try at Q4 0:00", () => {
@@ -278,19 +290,21 @@ test("multi-possession comeback: score -> kickoff -> opponent drive with our def
   }
 });
 
-test("onside kick recovery returns possession immediately at own 45", () => {
+test("onside kick recovery returns possession immediately at own 45 with 0 s elapsed (Rule 4-3-1-b, 6-1-6)", () => {
   const sit = Sit.getSituation("2023-mnf-titans-down-14-dolphins");
   let sawRecovery = false;
   let sawFail = false;
-  for (let seed = 1; seed <= 80 && (!sawRecovery || !sawFail); seed++) {
+  for (let seed = 1; seed <= 120 && (!sawRecovery || !sawFail); seed++) {
     const g = Sit.startSituation(sit);
     S.applyPlay(g.series, { kind: "complete", yards: 75, td: true, t: 5 }, { playTime: 7 });
     S.applyTry(g.series, "pat", createRng(1));
+    const clockBefore = g.series.clock;
     const step = Sit.advancePossession(g, createRng(seed), { onside: true });
     if (step.kind === "onsideRecovered") {
       sawRecovery = true;
       assert.equal(step.kickoff.recovered, true);
       assert.equal(g.series.los, 45);
+      assert.equal(g.series.clock, clockBefore, "Rule 4-3-1(b): clock does not start on kicking-team recovery");
       assert.equal(g.possession, 2);
       assert.equal(g.drives.length, 1, "skipped opponent possession on recovery");
     } else if (step.kickoff && step.kickoff.kind === "onside" && !step.kickoff.recovered) {
@@ -299,6 +313,11 @@ test("onside kick recovery returns possession immediately at own 45", () => {
     }
   }
   assert.ok(sawRecovery && sawFail, "both onside recovery and failure paths exercised");
+
+  // 2026 Rule 6-1-6: declared onside kick is legal at any time regardless of score.
+  const ahead = S.newSeries({ quarter: 4, clock: 180, los: 95, us: 24, them: 17 });
+  S.applyPlay(ahead, { kind: "complete", yards: 5, td: true, t: 4 });
+  assert.equal(Sit.availableClockActions(ahead).canOnside, true, "Rule 6-1-6 allows declared onside kick while leading");
 });
 
 test("catalog holds all 30 verified real NFL situations (10 two-minute, 10 run-out, 10 comeback) and each plays cleanly to final whistle", () => {

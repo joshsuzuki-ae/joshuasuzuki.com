@@ -1,0 +1,484 @@
+import { FIELD_WIDTH } from "../sim/field.js";
+import { createRng } from "../sim/rng.js";
+import { buildScenario, createGame, recordSnap } from "../sim/game.js";
+import {
+  SPIKE_SET_TIME,
+  PLAY_TIME,
+  playDuration,
+  clockRegime,
+  runoff,
+  tickClock,
+  callTimeout,
+  applyPlay,
+  applyTry,
+  spike,
+  kneel,
+  delayOfGame,
+  fieldGoal,
+  kickFieldGoal,
+  punt,
+  clockText,
+} from "../sim/series.js";
+import {
+  getSituation,
+  startSituation,
+  maybeDefenseTimeout,
+  availableClockActions,
+  advancePossession,
+  clockContextOf,
+} from "../sim/situations.js";
+import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
+import { KNOBS } from "../sim/knobs.js";
+
+// Pure, DOM-free controller for QB1 Situations mode (30 verified real NFL
+// two-minute, run-out, and comeback games). Keeps Daily Five untouched while
+// routing every clock rule, timeout, spike, kneel, FG, punt, Try, onside kick,
+// and opponent possession through `series.js` and `situations.js`.
+
+const HUDDLE_RUNOFF = 18; // seconds consumed huddling between live running-clock snaps
+let sitSeq = 0;
+
+export function createSituationsController({ app, flow, prefs, ui }) {
+  function currentBook() {
+    return PLAYBOOKS[prefs.playbook] ? prefs.playbook : DEFAULT_PLAYBOOK;
+  }
+
+  function activeGame() {
+    return app.game && app.game.mode === "situation" ? app.game : null;
+  }
+
+  function activeSeries() {
+    const g = activeGame();
+    return g && g.sitGame ? g.sitGame.series : null;
+  }
+
+  function start(situationOrId, opts = {}) {
+    const raw = typeof situationOrId === "string" ? getSituation(situationOrId) : situationOrId;
+    if (!raw) return null;
+    app.knobs = KNOBS;
+    app.aids = KNOBS.readAids;
+    ui.closeMenu();
+
+    const sitGame = startSituation(raw);
+    const situation = sitGame.situation;
+    const book = opts.playbook || currentBook();
+    const seed = opts.seed ?? `${situation.id}:${Date.now()}:${++sitSeq}`;
+    const regime = clockRegime(sitGame.series, situation.goal);
+
+    const game = createGame("situation", app.knobs, {
+      playbook: book,
+      terminology: prefs.terminology || "book",
+      asyncAnalyze: opts.asyncAnalyze !== false,
+      seedKey: String(seed),
+      prebuilt: { scenarios: [], weather: null },
+    });
+    game.mode = "situation";
+    game.total = Infinity;
+    game.situation = situation;
+    game.sitGame = sitGame;
+    game.sitDice = createRng(`sit:${seed}`);
+    game.tempo = regime.mode === "hurry";
+    game.recap = null;
+    game.pendingTwoPt = false;
+    game.snapSeq = 0;
+    game.needRunoff = false;
+    game.over = false;
+
+    app.game = game;
+    app.lastEntry = null;
+    ui.gameReady(game);
+    nextSnap();
+    return game;
+  }
+
+  function prepareSnapScenario(game, series, isTwoPt = false) {
+    game.snapSeq += 1;
+    const regime = clockRegime(series, game.situation.goal);
+    const sit = isTwoPt
+      ? {
+          down: 1,
+          togo: 2,
+          los: 98,
+          ballX: series.ballX,
+          quarter: series.quarter,
+          clock: series.clock,
+          score: series.us - series.them,
+          passOnly: true,
+        }
+      : {
+          down: series.down,
+          togo: series.togo,
+          los: series.los,
+          ballX: series.ballX,
+          quarter: series.quarter,
+          clock: series.clock,
+          score: series.us - series.them,
+          passOnly: regime.mode === "hurry",
+        };
+    const sc = buildScenario(game.sitDice, sit, app.knobs, { book: game.options.playbook });
+    sc.quarter = `Q${series.quarter}`;
+    sc.clock = clockText(series.clock);
+    sc.score = series.us - series.them;
+    sc.isTwoPt = isTwoPt;
+    game.scenarios[game.index] = sc;
+    return sc;
+  }
+
+  function launchSnap(game, series, { isTwoPt = false } = {}) {
+    const sc = prepareSnapScenario(game, series, isTwoPt);
+    const clockCtx = isTwoPt ? null : clockContextOf(series, game.situation);
+    flow.startPreparedSnap(game, sc, {
+      huddle: isTwoPt ? false : !game.tempo,
+      playClock: series.playClock,
+      clockCtx,
+      freezeEngineClock: true,
+    });
+  }
+
+  function nextSnap() {
+    const game = activeGame();
+    if (!game) return;
+    if (game.over || game.sitGame.over) {
+      game.over = true;
+      return ui.situationSummary();
+    }
+    // Dismiss between-possessions recap card and start our new possession.
+    if (game.recap) {
+      game.recap = null;
+      if (game.sitGame.over || !game.sitGame.series) {
+        game.over = true;
+        return ui.situationSummary();
+      }
+      launchSnap(game, game.sitGame.series);
+      return;
+    }
+
+    const series = game.sitGame.series;
+    if (!series) {
+      game.over = true;
+      return ui.situationSummary();
+    }
+    if (series.pendingTry) {
+      ui.refresh();
+      return;
+    }
+    if (series.over) {
+      advancePossessionStep({ onside: false });
+      return;
+    }
+
+    // Apply realistic between-play runoff when transitioning directly from a
+    // running-clock inbounds play into the next snap without a timeout/spike.
+    if (game.needRunoff) {
+      game.needRunoff = false;
+      if (series.running) {
+        const burn = game.tempo ? SPIKE_SET_TIME : HUDDLE_RUNOFF;
+        const ev = runoff(series, burn);
+        if (ev === "twoMinute") {
+          ui.banner("2:00 Warning", "good");
+          ui.bark("Two-minute warning — clock stopped.");
+        } else if (ev === "quarter") {
+          ui.bark(`End of Q${series.quarter - 1}.`);
+        }
+        if (series.over) {
+          advancePossessionStep({ onside: false });
+          return;
+        }
+      }
+    }
+
+    launchSnap(game, series);
+  }
+
+  function handleClockEvent(game, series, ev) {
+    if (!ev) return false;
+    if (ev === "twoMinute") {
+      ui.banner("2:00 Warning", "good");
+      ui.bark("Two-minute warning — clock stopped.");
+      ui.refresh();
+      return false;
+    }
+    if (ev === "quarter") {
+      ui.bark(`End of Q${series.quarter - 1}.`);
+      ui.refresh();
+      return false;
+    }
+    if (ev === "expired") {
+      if (app.state && app.state.phase === "presnap") {
+        app.state.phase = "dead";
+        app.recorded = true;
+      }
+      advancePossessionStep({ onside: false });
+      return true;
+    }
+    if (ev === "delay") {
+      const res = delayOfGame(series);
+      if (app.state) {
+        app.state.phase = "dead";
+        app.state.playClock = series.playClock;
+        const note = res && res.expired
+          ? "Delay of game: 10-second runoff ends it."
+          : res && res.runoff
+            ? `Delay of game (-${res.yards} yds, 10-second runoff).`
+            : `Delay of game (-${res ? res.yards : 5} yds).`;
+        app.state.result = { kind: "delay", yards: -(res ? res.yards : 5), td: false, t: 0, note };
+        const entry = recordSnap(game, app.scenario, app.state);
+        app.lastEntry = entry;
+        app.recorded = true;
+        ui.banner("Delay of game", "bad");
+        ui.bark(note);
+        ui.lowerThird(entry);
+      }
+      if (series.over) {
+        advancePossessionStep({ onside: false });
+        return true;
+      }
+      ui.refresh();
+      return true;
+    }
+    return false;
+  }
+
+  function tickPresnap(dtReal) {
+    const game = activeGame();
+    const series = activeSeries();
+    const s = app.state;
+    if (!game || !series || !s || s.phase !== "presnap" || game.pendingTwoPt || game.recap) return;
+    if (series.over || series.pendingTry) return;
+    const ev = tickClock(series, dtReal);
+    s.playClock = series.playClock;
+    if (ev) handleClockEvent(game, series, ev);
+  }
+
+  function applyCommandCost(delta) {
+    const game = activeGame();
+    const series = activeSeries();
+    if (!game || !series || delta <= 0 || game.pendingTwoPt) return;
+    const ev = tickClock(series, delta);
+    if (app.state) app.state.playClock = series.playClock;
+    if (ev) handleClockEvent(game, series, ev);
+  }
+
+  function onSnapCompleted(entry) {
+    const game = activeGame();
+    const series = activeSeries();
+    const s = app.state;
+    if (!game || !series || !s) return;
+
+    if (game.pendingTwoPt) {
+      game.pendingTwoPt = false;
+      const res = applyTry(series, "two", game.sitDice, s.result);
+      ui.banner(res && res.good ? "2-Pt GOOD!" : "2-Pt Failed", res && res.good ? "good" : "bad");
+      ui.bark(res ? res.note : "Two-point try complete.");
+      ui.refresh();
+      return;
+    }
+
+    const r = s.result || {};
+    const endX = s.ball && s.ball.x !== undefined ? s.ball.x : s.carrier ? s.carrier.x : series.ballX;
+    const nearSide = Math.min(endX, FIELD_WIDTH - endX) <= 1.25;
+    const oob = !!(r.oob || (r.kind === "complete" && nearSide) || (r.kind === "scramble" && nearSide));
+    const playTime = playDuration(s.t ?? PLAY_TIME.pass);
+    const playEntry = applyPlay(series, { ...r, oob }, { oob, playTime, endX });
+    game.needRunoff = !series.over && !series.pendingTry && series.running;
+
+    if (playEntry && playEntry.clockEvent === "twoMinute") {
+      ui.bark("Two-minute warning — clock stopped.");
+    } else if (!series.over && !series.pendingTry && maybeDefenseTimeout(series)) {
+      game.needRunoff = false;
+      ui.bark(`Defense calls timeout (${series.oppTimeouts} left).`);
+    }
+
+    if (series.pendingTry) {
+      ui.bark("Touchdown! Kick the PAT (1) or go for 2 (2).");
+    }
+    ui.refresh();
+  }
+
+  function callOffenseTimeout() {
+    const game = activeGame();
+    const series = activeSeries();
+    if (!game || !series || game.recap) return false;
+    const ok = callTimeout(series, "off");
+    if (!ok) return false;
+    game.needRunoff = false;
+    if (app.state) app.state.playClock = series.playClock;
+    ui.bark(`Timeout called — clock stopped (${series.timeouts} left).`);
+    ui.refresh();
+    return true;
+  }
+
+  function doSpike() {
+    const game = activeGame();
+    const series = activeSeries();
+    if (!game || !series || game.recap) return false;
+    const atLine = app.state && app.state.phase === "presnap";
+    const ok = spike(series, { getSet: atLine ? 0 : SPIKE_SET_TIME });
+    if (!ok) return false;
+    game.needRunoff = false;
+    ui.bark(series.over ? series.over.note : `Spiked it — clock stopped at ${clockText(series.clock)}.`);
+    if (series.over) {
+      advancePossessionStep({ onside: false });
+      return true;
+    }
+    launchSnap(game, series);
+    return true;
+  }
+
+  function doKneel() {
+    const game = activeGame();
+    const series = activeSeries();
+    if (!game || !series || game.recap) return false;
+    // Milk the play clock down to ~2 s before snapping a running-clock kneel,
+    // matching `canKneelOut` and real victory-formation cadence.
+    if (series.running && series.playClock > 2) {
+      const bleed = Math.max(0, series.playClock - 2);
+      const pre = runoff(series, bleed);
+      if (pre === "twoMinute") {
+        ui.banner("2:00 Warning", "good");
+        ui.bark("Two-minute warning — clock stopped before the kneel.");
+        ui.refresh();
+        return true;
+      }
+      if (series.over) {
+        advancePossessionStep({ onside: false });
+        return true;
+      }
+    }
+    const ok = kneel(series);
+    if (!ok) return false;
+    game.needRunoff = false;
+    if (!series.over && maybeDefenseTimeout(series)) {
+      ui.bark(`Knelt it — defense calls timeout (${series.oppTimeouts} left).`);
+    } else {
+      ui.bark(series.over ? series.over.note : `Victory formation — knelt at ${clockText(series.clock)}.`);
+    }
+    if (series.over) {
+      advancePossessionStep({ onside: false });
+      return true;
+    }
+    launchSnap(game, series);
+    return true;
+  }
+
+  function doFieldGoal() {
+    const game = activeGame();
+    const series = activeSeries();
+    if (!game || !series || series.over || series.pendingTry || game.recap) return false;
+    const fg = fieldGoal(series);
+    const good = kickFieldGoal(series, game.sitDice);
+    game.needRunoff = false;
+    if (app.state) {
+      app.state.phase = "dead";
+      app.recorded = true;
+    }
+    ui.banner(good ? `${fg.dist}-yd FG GOOD!` : `${fg.dist}-yd FG Missed`, good ? "good" : "bad");
+    ui.bark(series.over.note);
+    ui.refresh();
+    return good;
+  }
+
+  function doPunt() {
+    const game = activeGame();
+    const series = activeSeries();
+    if (!game || !series || series.over || series.pendingTry || game.recap) return false;
+    punt(series, game.sitDice);
+    game.needRunoff = false;
+    if (app.state) {
+      app.state.phase = "dead";
+      app.recorded = true;
+    }
+    ui.bark(series.over.note);
+    advancePossessionStep({ onside: false });
+    return true;
+  }
+
+  function chooseTry(kind) {
+    const game = activeGame();
+    const series = activeSeries();
+    if (!game || !series || !series.pendingTry) return false;
+    if (kind === "two") {
+      game.pendingTwoPt = true;
+      ui.bark("Going for two from the 2-yard line!");
+      launchSnap(game, series, { isTwoPt: true });
+      return true;
+    }
+    const res = applyTry(series, "pat", game.sitDice);
+    ui.banner(res && res.good ? "PAT Good" : "PAT Missed", res && res.good ? "good" : "bad");
+    ui.bark(res ? res.note : "Extra point complete.");
+    ui.refresh();
+    return true;
+  }
+
+  function toggleTempo() {
+    const game = activeGame();
+    if (!game) return false;
+    game.tempo = !game.tempo;
+    ui.bark(game.tempo ? "Tempo: hurry-up (no huddle)." : "Tempo: normal huddle.");
+    ui.refresh();
+    return game.tempo;
+  }
+
+  function advancePossessionStep({ onside = false } = {}) {
+    const game = activeGame();
+    if (!game || !game.sitGame) return null;
+    const step = advancePossession(game.sitGame, game.sitDice, { onside });
+    game.needRunoff = false;
+    if (!step) return null;
+
+    if (step.kind === "final") {
+      game.over = true;
+      game.recap = null;
+      ui.refresh();
+      ui.situationSummary();
+      return step;
+    }
+    if (step.kind === "onsideRecovered") {
+      game.recap = step;
+      ui.banner("ONSIDE RECOVERED!", "good");
+      ui.bark(step.kickoff.note);
+      ui.refresh();
+      return step;
+    }
+    game.recap = step;
+    if (step.opponentDrive) {
+      ui.bark(step.opponentDrive.note);
+    }
+    ui.refresh();
+    return step;
+  }
+
+  function availableActions() {
+    const game = activeGame();
+    const series = activeSeries();
+    if (!game || !series) return null;
+    const actions = availableClockActions(series, game.situation);
+    return {
+      ...actions,
+      fgInfo: actions.fg ? fieldGoal(series) : null,
+      tempo: game.tempo,
+      recap: game.recap,
+      pendingTwoPt: game.pendingTwoPt,
+      series,
+      situation: game.situation,
+      sitGame: game.sitGame,
+    };
+  }
+
+  return {
+    start,
+    nextSnap,
+    tickPresnap,
+    applyCommandCost,
+    onSnapCompleted,
+    callOffenseTimeout,
+    doSpike,
+    doKneel,
+    doFieldGoal,
+    doPunt,
+    chooseTry,
+    toggleTempo,
+    advancePossessionStep,
+    availableActions,
+  };
+}
