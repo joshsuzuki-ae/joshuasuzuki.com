@@ -2233,4 +2233,176 @@ test("hc1 situations playtest fixes: binary 2-pt grading, tryChoice on all 30, 4
   assert.equal(tiedKneel.blocked, "tied");
 });
 
+test("picture fixes: drawn separation keeps bodies apart without moving simulation state", async () => {
+  if (!globalThis.location) globalThis.location = { search: "" };
+  const m = await modules();
+  const pic = await load("hc/js/picture.js");
+  const { FORMATIONS } = m.offense;
+  const team = m.roster.createTeam();
 
+  // 1. Pre-snap: stacked LBs & crossing motion separate while under-center QB/C stays intact
+  //    and underlying state coordinates are restored bit-for-bit after draw.
+  const sep = pic.createDrawnSeparator();
+  const state = {
+    phase: "presnap",
+    los: 30,
+    ballX: 26.67,
+    byId: {},
+    motion: { id: "Z", done: false },
+    offense: [
+      { id: "C", side: "O", pos: "OL", label: "C", x: 26.67, y: 30.0 },
+      { id: "QB", side: "O", pos: "QB", role: "qb", label: "QB", x: 26.67, y: 29.5 },
+      { id: "Z", side: "O", pos: "WR", role: "f1", label: "Z", x: 26.67, y: 29.52 },
+    ],
+    defense: [
+      { id: "MIKE", side: "D", pos: "LB", x: 26.67, y: 34.0 },
+      { id: "SAM", side: "D", pos: "LB", x: 26.69, y: 34.0 },
+    ],
+  };
+  const snapBefore = JSON.stringify(state);
+  let drawn = null;
+  for (let i = 0; i < 6; i++) {
+    const restore = sep.apply(state, { figScale: 1.25, dt: 1 / 60 });
+    try {
+      drawn = {
+        offense: state.offense.map((p) => ({ id: p.id, x: p.x, y: p.y })),
+        defense: state.defense.map((p) => ({ id: p.id, x: p.x, y: p.y })),
+      };
+    } finally {
+      restore();
+    }
+    assert.equal(JSON.stringify(state), snapBefore, "simulation coordinates must be untouched after draw");
+  }
+  const byId = (arr, id) => arr.find((p) => p.id === id);
+  const dLB = Math.hypot(byId(drawn.defense, "MIKE").x - byId(drawn.defense, "SAM").x, byId(drawn.defense, "MIKE").y - byId(drawn.defense, "SAM").y);
+  assert.ok(dLB >= 0.72, `stacked pre-snap LBs should separate visually, got ${dLB.toFixed(3)} yd`);
+  const dQBC = Math.hypot(byId(drawn.offense, "QB").x - byId(drawn.offense, "C").x, byId(drawn.offense, "QB").y - byId(drawn.offense, "C").y);
+  assert.ok(Math.abs(dQBC - 0.5) < 0.02, `under-center QB/C must stay together, got ${dQBC.toFixed(3)} yd`);
+  const dZQB = Math.hypot(byId(drawn.offense, "Z").x - byId(drawn.offense, "QB").x, byId(drawn.offense, "Z").y - byId(drawn.offense, "QB").y);
+  assert.ok(dZQB >= 0.65, `motion receiver must clear QB, got ${dZQB.toFixed(3)} yd`);
+  assert.equal(byId(drawn.offense, "C").x, 26.67, "stationary center must not be shoved by motion man");
+
+  // 2. Full live play bit-for-bit invariance: running sep.apply/restore every frame produces identical outcome.
+  const call = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "across", protection: "weak", play: "drift", tempo: "normal" });
+  const spec = { call, defense: neutral({ coverage: "cover3", personnel: "base" }), sit: SIT, seed: 11, team, lineup: m.roster.lineupFor(team, FORMATIONS.iPro) };
+  const refPlay = m.snap.createPlay(spec);
+  const sepPlay = m.snap.createPlay(spec);
+  const liveSep = pic.createDrawnSeparator();
+  let minDrawnLive = Infinity;
+  let steps = 0;
+  while (!refPlay.result && steps < 900) {
+    refPlay.tick();
+    sepPlay.tick();
+    const restore = liveSep.apply(sepPlay.state, { figScale: 1.25, dt: 1 / 60 });
+    try {
+      if (sepPlay.state.phase === "live") {
+        const all = [...sepPlay.state.offense, ...sepPlay.state.defense].filter((p) => !(p.down > 0) || p.block);
+        for (let i = 0; i < all.length; i++) {
+          for (let j = i + 1; j < all.length; j++) {
+            const d = Math.hypot(all[i].x - all[j].x, all[i].y - all[j].y);
+            if (d < minDrawnLive) minDrawnLive = d;
+          }
+        }
+      }
+    } finally {
+      restore();
+    }
+    steps += 1;
+  }
+  assert.equal(sepPlay.state.phase, refPlay.state.phase);
+  assert.equal(m.snap.gainOf(sepPlay.state.result), m.snap.gainOf(refPlay.state.result));
+  assert.deepEqual(
+    sepPlay.state.offense.map((p) => [p.id, p.x, p.y]),
+    refPlay.state.offense.map((p) => [p.id, p.x, p.y]),
+    "live simulation offense coordinates must stay bit-for-bit identical"
+  );
+  assert.ok(minDrawnLive >= 0.55, `live drawn minimum distance should clear bodies, got ${minDrawnLive.toFixed(3)} yd`);
+});
+
+test("picture fixes: displayReadMap, backfield label placement, result framing, and 3D run-film separation", async () => {
+  if (!globalThis.location) globalThis.location = { search: "" };
+  const m = await modules();
+  const pic = await load("hc/js/picture.js");
+  const diag = await load("hc/js/diagram.js");
+  const { FORMATIONS } = m.offense;
+  const team = m.roster.createTeam();
+
+  // 1. Custom PA Drift with check protection unlocks `4 RB` matching Draw Up Column 3.
+  const basePaDrift = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "none", protection: "check", play: "drift", tempo: "normal" });
+  const customPaDrift = m.custom.createCustomCall("shanahan", basePaDrift);
+  const customPlay = m.snap.createPlay({
+    call: customPaDrift,
+    defense: neutral({ coverage: "cover3", personnel: "base" }),
+    sit: SIT,
+    seed: 5,
+    team,
+    lineup: m.roster.lineupFor(team, m.custom.customFormDef(customPaDrift)),
+  });
+  const customReads = pic.displayReadMap(customPlay.state, customPaDrift);
+  const rb = customPlay.state.offense.find((p) => p.role === "rb");
+  assert.equal(customReads.get(rb.id), 4, "custom PA Drift must give RB read badge 4 matching Column 3");
+
+  // 2. Named Play Sheet concept (Dagger-Stick) must NOT invent extra read numbers on Z/H.
+  const namedDagger = m.call.normalizeCall({ book: "mcvay", personnel: "11", formation: "aceTwins", dir: 1, motion: "zip", protection: "half", play: "daggerStick", tempo: "normal" });
+  const namedPlay = m.snap.createPlay({
+    call: namedDagger,
+    defense: neutral({ coverage: "cover3", personnel: "nickel" }),
+    sit: SIT,
+    seed: 5,
+    team,
+    lineup: m.roster.lineupFor(team, FORMATIONS.aceTwins),
+  });
+  const namedReads = pic.displayReadMap(namedPlay.state, namedDagger);
+  assert.equal(namedReads.size, 3, `named Dagger-Stick should keep its 3 progression reads, got ${namedReads.size}`);
+
+  // 3. Backfield label placement keeps RB/F beside their body (never pushed 10 yd downfield) and clear of blockers.
+  const rbBox = diag.placeLabelBox({
+    p: { id: "RB", pos: "RB", role: "rb" },
+    w: 52,
+    h: 20,
+    head: { x: 640, y: 452 },
+    mid: { x: 640, y: 472 },
+    feet: { x: 640, y: 492 },
+    placed: [{ x0: 610, y0: 400, x1: 670, y1: 440 }],
+    bodies: [
+      { id: "C", pos: "OL", x0: 580, y0: 350, x1: 700, y1: 392 },
+      { id: "QB", pos: "QB", x0: 626, y0: 408, x1: 654, y1: 452 },
+      { id: "RB", pos: "RB", x0: 626, y0: 452, x1: 654, y1: 492 },
+    ],
+    bounds: { x0: 10, x1: 1270, y0: 10, y1: 710 },
+    preferSide: 1,
+    backfield: true,
+  });
+  assert.ok(Math.hypot(rbBox.cx - 640, rbBox.y + 10 - 472) <= 95, `backfield label must stay near player, got (${rbBox.cx}, ${rbBox.y})`);
+  assert.equal(diag.isBackfieldBehindLine({ los: 30, ballX: 26.67 }, { x: 26.67, y: 23.0, pos: "RB" }), true);
+  assert.equal(diag.isBackfieldBehindLine({ los: 30, ballX: 26.67 }, { x: 8.0, y: 29.0, pos: "WR" }), false);
+
+  // 4. Result framing includes all 11 defenders and lifts goal above bottom result card.
+  const deadState = {
+    los: 30,
+    ballX: 26.67,
+    offense: [{ id: "QB", pos: "QB", x: 26.67, y: 24 }, { id: "X", pos: "WR", x: 10, y: 44 }],
+    defense: [
+      { id: "CB1", pos: "CB", x: 6, y: 46 },
+      { id: "CB2", pos: "CB", x: 47, y: 46 },
+      { id: "FS", pos: "S", x: 26.67, y: 54 },
+      { id: "DT", pos: "DL", x: 25, y: 27 },
+    ],
+    ball: { x: 10, y: 44 },
+  };
+  const pts = pic.deadPoints(deadState);
+  assert.ok(pts.some(([x, y]) => Math.abs(x - 47) < 3 && y === 46), "deadPoints must include wide defenders");
+  const goal = pic.fitResultGoal(
+    { mode: "tv" },
+    deadState,
+    1280 / 720,
+    { left: 0.045, right: 0.955, top: 0.12, bottom: 0.61, rawTop: 0.08 },
+    1.25,
+    true
+  );
+  assert.equal(goal.ok, true, "fitResultGoal must fit all 11 defenders + active offense strictly above .hc-result");
+
+  // 5. 3D run-film separation is not skipped in gameday mode.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "hc", "js", "main.js"), "utf8");
+  assert.ok(!/name\s*!==\s*["']gameday["'][\s\S]{0,60}separateRunFilm/.test(mainSrc), "separateRunFilm must run in 3D gameday as well as Classic 2D");
+});

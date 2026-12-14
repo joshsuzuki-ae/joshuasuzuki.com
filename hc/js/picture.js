@@ -12,9 +12,10 @@ import {
   lookState,
 } from "../../qb/js/look.js";
 import { FIELD_WIDTH, CENTER_X } from "../../qb/js/sim/field.js";
-import { sin, cos } from "../../qb/js/sim/math.js";
-import { drawDiagram, routeList } from "./diagram.js";
+import { sin, cos, hypot } from "../../qb/js/sim/math.js";
+import { drawDiagram, drawBackfieldChips, isBackfieldBehindLine, routeList } from "./diagram.js";
 import { playOf } from "./call.js";
+import { isCustomCall, effectiveCustomPlan } from "./custom.js";
 import { isRun } from "./install.js";
 
 export { lookSetting, CREDITS, cheer };
@@ -30,6 +31,271 @@ function inStadium(y, z) {
   const d = WALL - y;
   if (d <= 0) return z > 2;
   return d <= RIM_BACK && z >= seatsAt(d) + CLEAR;
+}
+
+const LINEMAN = { OL: 1, DL: 1, EDGE: 1 };
+const NON_READ_ROUTES = new Set(["block", "mesh", "stalk"]);
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+function bodyGirth(p) {
+  return LINEMAN[p.pos] ? 0.45 : 0.31;
+}
+
+function isUnderCenterQbCenter(state, a, b, bxA, byA, bxB, byB) {
+  if (state.phase !== "presnap") return false;
+  const isPair = (a.role === "qb" && b.label === "C") || (b.role === "qb" && a.label === "C");
+  if (!isPair) return false;
+  return hypot(bxB - bxA, byB - byA) < 0.75;
+}
+
+// Visual-only drawn body separation for live snaps (pre-snap motion/realignment,
+// live pass/screen plays, and 3D run film). Temporarily adjusts `p.x`/`p.y`
+// strictly around `render()` and restores exact simulation coordinates right
+// after so simulation outcomes never change. Never runs on the static Play Sheet.
+export function createDrawnSeparator() {
+  const offsets = new Map();
+  let lastById = null;
+
+  const clear = () => {
+    offsets.clear();
+    lastById = null;
+  };
+
+  function apply(state, { figScale = 1.25, dt = 0, cut = false, lead = 0 } = {}) {
+    if (!state || state.phase === "dead") {
+      clear();
+      return () => {};
+    }
+    if (cut || state.byId !== lastById) {
+      offsets.clear();
+      lastById = state.byId || null;
+    }
+
+    const presnap = state.phase === "presnap";
+    const isRunFilm = !!(state.run && state.phase === "yac");
+    const scale = Math.max(1, figScale || 1);
+    const moverId = presnap && state.motion && !state.motion.done ? state.motion.id : null;
+    const carrierId = !presnap
+      ? state.carrier || (state.ball && state.ball.state === "held" && state.qb ? state.qb.id : null)
+      : null;
+
+    const active = [];
+    for (const p of state.offense) if (!(p.down > 0) || p.block) active.push(p);
+    for (const p of state.defense) if (!(p.down > 0)) active.push(p);
+
+    const n = active.length;
+    if (n < 2) return () => {};
+
+    const bx = new Array(n);
+    const by = new Array(n);
+    const x = new Array(n);
+    const y = new Array(n);
+    const savedX = new Array(n);
+    const savedY = new Array(n);
+    const returnStep = 4.5 * Math.max(0, dt || 0);
+
+    for (let i = 0; i < n; i++) {
+      const p = active[i];
+      savedX[i] = p.x;
+      savedY[i] = p.y;
+      const ex = p.x + (p.vx || 0) * lead;
+      const ey = p.y + (p.vy || 0) * lead;
+      bx[i] = ex;
+      by[i] = ey;
+      const prev = offsets.get(p.id);
+      let ox = prev ? prev[0] : 0;
+      let oy = prev ? prev[1] : 0;
+      const mag = hypot(ox, oy);
+      if (mag > 1e-5 && returnStep > 0) {
+        if (mag <= returnStep) {
+          ox = 0;
+          oy = 0;
+        } else {
+          const k = (mag - returnStep) / mag;
+          ox *= k;
+          oy *= k;
+        }
+      }
+      x[i] = ex + ox;
+      y[i] = ey + oy;
+    }
+
+    const clampPlayer = (i) => {
+      const p = active[i];
+      x[i] = clamp(x[i], 1, FIELD_WIDTH - 1);
+      if (presnap) {
+        if (p.side === "O") y[i] = Math.min(y[i], state.los - (p.pos === "OL" ? 0.02 : 0.35));
+        else y[i] = Math.max(y[i], state.los + 0.35);
+      }
+      const dx = x[i] - bx[i];
+      const dy = y[i] - by[i];
+      const d = hypot(dx, dy);
+      const maxOff = p.id === moverId ? 2.2 : 1.75;
+      if (d > maxOff) {
+        const k = maxOff / d;
+        x[i] = bx[i] + dx * k;
+        y[i] = by[i] + dy * k;
+      }
+    };
+
+    for (let pass = 0; pass < 10; pass++) {
+      let moved = false;
+      for (let i = 0; i < n; i++) {
+        const a = active[i];
+        for (let j = i + 1; j < n; j++) {
+          const b = active[j];
+          if (isUnderCenterQbCenter(state, a, b, bx[i], by[i], bx[j], by[j])) continue;
+
+          // Match scene.js's `bodiesApart * figScale` (plus a small sway cushion
+          // for pre-snap defenders) so neither `separatePresnapDefense` nor
+          // `apart.update` wakes up with a stale 2 yd/s offset.
+          let minD = (bodyGirth(a) + bodyGirth(b)) * scale + 0.02;
+          if (presnap && a.side === "D" && b.side === "D") minD += 0.08;
+
+          let dx = x[j] - x[i];
+          let dy = y[j] - y[i];
+          let d = hypot(dx, dy);
+          if (d >= minD) continue;
+          moved = true;
+
+          // Pair weights: keep stationary offense anchored when the motion man
+          // crosses behind them, and keep the ball carrier on his true path.
+          let wa = 0.5;
+          let wb = 0.5;
+          if (presnap && moverId) {
+            if (a.id === moverId && b.side === "O") {
+              wa = 1;
+              wb = 0;
+            } else if (b.id === moverId && a.side === "O") {
+              wa = 0;
+              wb = 1;
+            }
+          } else if (carrierId) {
+            if (a.id === carrierId && b.id !== carrierId) {
+              wa = isRunFilm ? 0 : 0.15;
+              wb = 1 - wa;
+            } else if (b.id === carrierId && a.id !== carrierId) {
+              wb = isRunFilm ? 0 : 0.15;
+              wa = 1 - wb;
+            }
+          }
+
+          let ux;
+          let uy;
+          let gap = (minD - d) * 1.02;
+          const rdx = bx[j] - bx[i];
+          const rdy = by[j] - by[i];
+          const rawD = hypot(rdx, rdy);
+          if (presnap && ((a.id === moverId && b.side === "O") || (b.id === moverId && a.side === "O"))) {
+            // Bias the motion man cleanly behind (-y) the QB/tackle box rather
+            // than popping forward into the neutral zone.
+            const moverIsA = a.id === moverId;
+            const mdx = moverIsA ? x[i] - x[j] : x[j] - x[i];
+            let mdy = moverIsA ? y[i] - y[j] : y[j] - y[i];
+            if (mdy > -0.25) mdy = -Math.max(0.35, minD - d);
+            const md = hypot(mdx, mdy) || 1;
+            const mux = mdx / md;
+            const muy = mdy / md;
+            ux = moverIsA ? -mux : mux;
+            uy = moverIsA ? -muy : muy;
+          } else if (!presnap && rawD >= 0.25 && dx * rdx + dy * rdy < 0) {
+            // Never let a warm-start offset keep two players inverted after
+            // they have already passed each other in the simulation.
+            ux = rdx / rawD;
+            uy = rdy / rawD;
+            gap = (minD + d) * 1.02;
+          } else if (!presnap && Math.abs(dx) < 0.14 && (a.vy || 0) * (b.vy || 0) < -1.0) {
+            // Two players passing head-on on the same x-line (e.g. QB dropping
+            // past an I-form fullback stepping up) slip shoulder-to-shoulder.
+            const sign = a.id < b.id ? 1 : -1;
+            ux = sign;
+            uy = 0;
+          } else if (d < 0.04) {
+            // Deterministic cross-axis break so crossing LBs step cleanly past each other.
+            const sign = a.id < b.id ? 1 : -1;
+            if (presnap && a.side === "D" && b.side === "D") {
+              ux = 0.25 * sign;
+              uy = 0.968 * sign;
+            } else {
+              ux = sign;
+              uy = 0;
+            }
+          } else {
+            ux = dx / d;
+            uy = dy / d;
+          }
+
+          if (wa > 0) {
+            x[i] -= ux * gap * wa;
+            y[i] -= uy * gap * wa;
+            clampPlayer(i);
+          }
+          if (wb > 0) {
+            x[j] += ux * gap * wb;
+            y[j] += uy * gap * wb;
+            clampPlayer(j);
+          }
+        }
+      }
+      if (!moved) break;
+    }
+
+    offsets.clear();
+    for (let i = 0; i < n; i++) {
+      const p = active[i];
+      const ox = x[i] - bx[i];
+      const oy = y[i] - by[i];
+      if (Math.abs(ox) > 1e-5 || Math.abs(oy) > 1e-5) offsets.set(p.id, [ox, oy]);
+      p.x = x[i] - (p.vx || 0) * lead;
+      p.y = y[i] - (p.vy || 0) * lead;
+    }
+
+    return () => {
+      for (let i = 0; i < n; i++) {
+        active[i].x = savedX[i];
+        active[i].y = savedY[i];
+      }
+    };
+  }
+
+  return { apply, clear };
+}
+
+// Compute display read numbers for pass plays so every read listed in Draw Up
+// Column 3 (such as `4 RB` unlocked onto checkdown on PA Drift) gets its
+// matching read badge and route color on the field without inventing extra
+// read numbers on named Play Sheet concepts.
+export function displayReadMap(state, call) {
+  const map = new Map();
+  if (!state) return map;
+  const play = call ? playOf(call) : state.hc && state.hc.play;
+  if (play && isRun(play)) return map;
+
+  let maxRead = 0;
+  const byRole = {};
+  for (const p of state.offense) {
+    if (p.pos === "OL" || p.pos === "QB") continue;
+    if (p.role) byRole[p.role] = p;
+    if (p.readNum) {
+      map.set(p.id, p.readNum);
+      if (p.readNum > maxRead) maxRead = p.readNum;
+    }
+  }
+
+  if (call && isCustomCall(call)) {
+    const order = effectiveCustomPlan(call).reads;
+    const seen = new Set();
+    for (const role of order) {
+      if (seen.has(role)) continue;
+      seen.add(role);
+      const p = byRole[role];
+      if (!p || map.has(p.id)) continue;
+      if (!p.routeKey || NON_READ_ROUTES.has(p.routeKey)) continue;
+      maxRead += 1;
+      map.set(p.id, maxRead);
+    }
+  }
+  return map;
 }
 
 // Normalized [0..1] screen projection for a candidate pose { x, y, z, lx, ly, lz, fov }.
@@ -85,6 +351,42 @@ function sheetPoints(state, routes, isRunPlay) {
   } else if (isRunPlay) {
     pts.push([state.ballX, state.los + 6.5]);
   }
+  return pts;
+}
+
+// What has to stay in the post-play result shot: every defender (so no edge CB,
+// FS or DT leaves the frame), the ball spot / carrier / target, and the active
+// offensive players around the play — all framed cleanly above `.hc-result`.
+export function deadPoints(state) {
+  const focus =
+    (state.carrier && state.byId && state.byId[state.carrier]) ||
+    (state.ball && state.ball.target) ||
+    state.qb ||
+    { x: state.ballX, y: state.los };
+  const pts = [];
+  for (const d of state.defense) pts.push([d.x, d.y]);
+  for (const o of state.offense) {
+    if (o.id === state.carrier || o.role === "qb" || hypot(o.x - focus.x, o.y - focus.y) <= 24) {
+      pts.push([o.x, o.y]);
+    }
+  }
+  if (state.ball && Number.isFinite(state.ball.x) && Number.isFinite(state.ball.y)) {
+    pts.push([state.ball.x, state.ball.y]);
+  }
+  if (!pts.length) return [[state.ballX, state.los]];
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  // Small horizontal margin keeps edge defenders' shoulders and labels off the viewport border.
+  const midY = (y0 + y1) * 0.5;
+  pts.push([Math.max(0.5, x0 - 1.8), midY], [Math.min(FIELD_WIDTH - 0.5, x1 + 1.8), midY]);
   return pts;
 }
 
@@ -216,6 +518,37 @@ function fitSheetGoal(cam, state, routes, isRunPlay, aspect, safe, figScale, on3
   return best;
 }
 
+export function fitResultGoal(cam, state, aspect, safe, figScale, on3d) {
+  const all22 = cam.mode === "all22";
+  const narrow = aspect < 1;
+  const pts = deadPoints(state);
+  const headZ = 2.4 * figScale;
+  const fov = all22 ? (narrow ? 34 : 28) : narrow ? 40 : 42;
+  const baseElev = all22 ? (narrow ? 1.0 : 0.82) : narrow ? 0.64 : 0.46;
+  const minD = all22 ? 26 : narrow ? 18 : 16;
+  const maxD = 175;
+  const wide = { ...safe, left: Math.min(safe.left, 0.03), right: Math.max(safe.right, 0.97) };
+  const tall = { ...wide, top: Math.min(safe.top, safe.rawTop) };
+  let best = null;
+  for (const band of [safe, wide, tall]) {
+    for (const k of [1, 1.25, 1.55, 1.9, 2.3]) {
+      const g = fitBand(pts, {
+        aspect,
+        fov,
+        elev: Math.min(1.18, baseElev * k),
+        headZ,
+        minD,
+        maxD,
+        safe: band,
+        bounded: on3d,
+      });
+      if (g.ok) return g;
+      if (!best) best = g;
+    }
+  }
+  return best;
+}
+
 export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs, savePrefs }) {
   const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
   const diagramCanvas = document.createElement("canvas");
@@ -226,11 +559,14 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
   const dctx = diagramCanvas.getContext("2d");
 
   const cam = createCamera();
+  const separator = createDrawnSeparator();
   let W = 1280;
   let H = 720;
   let snapNext = true;
   let lastLookName = "";
   let settledFrames = 0;
+  let lastWasLive = false;
+  let lastStateRef = null;
 
   // Live HUD elements only; the Play Sheet and Scout panel are framed explicitly
   // while calling a play so Gameday's live inset heuristic does not treat the
@@ -278,17 +614,21 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
     });
   }
 
-  function sheetSafe() {
-    const sr = stage.getBoundingClientRect();
-    const w = sr.width || W;
-    const h = sr.height || H;
+  function topInsetPx(sr) {
     let topPx = 16;
     for (const el of [document.querySelector(".topbar"), bug]) {
       if (!el || el.hidden) continue;
       const r = el.getBoundingClientRect();
       if (r.height > 2 && r.bottom > sr.top) topPx = Math.max(topPx, r.bottom - sr.top);
     }
-    const rawTop = Math.min(0.28, (topPx + 12) / h);
+    return topPx;
+  }
+
+  function sheetSafe() {
+    const sr = stage.getBoundingClientRect();
+    const w = sr.width || W;
+    const h = sr.height || H;
+    const rawTop = Math.min(0.28, (topInsetPx(sr) + 12) / h);
     // Use offsetHeight/offsetWidth rather than animated bounding rects so the
     // camera locks onto the Play Sheet's resting band on frame 1 with no drift.
     const sheetH = sheet && !sheet.classList.contains("is-hidden") ? sheet.offsetHeight || h * 0.43 : 0;
@@ -304,13 +644,43 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
     };
   }
 
-  function goalFor(state, call, routes, live, figScale) {
+  function resultSafe() {
+    const sr = stage.getBoundingClientRect();
+    const w = sr.width || W;
+    const h = sr.height || H;
+    const rawTop = Math.min(0.28, (topInsetPx(sr) + 12) / h);
+    const resEl = stage.querySelector(".hc-result") || document.querySelector(".hc-result");
+    const resH = resEl && !resEl.hidden ? resEl.offsetHeight || resEl.getBoundingClientRect().height || h * 0.28 : 0;
+    const bottom = Math.max(rawTop + 0.28, 1 - (resH + 22) / h);
+    return {
+      left: Math.max(0.045, 40 / w),
+      right: Math.min(0.955, 1 - 40 / w),
+      top: rawTop,
+      rawTop,
+      bottom,
+    };
+  }
+
+  function diagramBounds(live) {
+    const safe = live ? { left: 16 / Math.max(1, W), right: 1 - 16 / Math.max(1, W), rawTop: 0.14, bottom: 0.94 } : sheetSafe();
+    return {
+      x0: Math.max(12, safe.left * W),
+      x1: Math.min(W - 12, safe.right * W),
+      y0: Math.max(12, safe.rawTop * H),
+      y1: Math.min(H - 12, safe.bottom * H),
+    };
+  }
+
+  function goalFor(state, call, routes, live, dead, figScale) {
     const aspect = W / Math.max(1, H);
+    const ls = lookState();
+    const on3d = ls.name === "gameday";
+    if (dead) {
+      return fitResultGoal(cam, state, aspect, resultSafe(), figScale, on3d);
+    }
     if (live) return cameraGoal(cam, state, aspect, false, { figScale });
     const safe = sheetSafe();
     const isRunPlay = call ? isRun(playOf(call)) : false;
-    const ls = lookState();
-    const on3d = ls.name === "gameday";
     // Frame the Play Sheet through shared cameraGoal's holdBottom band on 3D;
     // fall back to fitSheetGoal in Classic 2D or if a formation clips the band.
     if (on3d) {
@@ -340,6 +710,9 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
     dctx.clearRect(0, 0, W, H);
     if (!state || !theme) {
       diagramCanvas.hidden = true;
+      lastWasLive = false;
+      lastStateRef = null;
+      separator.clear();
       if (ls.name !== "gameday") {
         ctx.fillStyle = "#0d1526";
         ctx.fillRect(0, 0, W, H);
@@ -347,11 +720,36 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
       return;
     }
 
+    const returnedToSheet = lastWasLive && !live;
+    if (returnedToSheet) snapNext = true;
+
     const play = live ? state.hc && state.hc.play : call ? playOf(call) : null;
     const showRoutes = state.phase === "presnap" && play && !isRun(play);
+    const readMap = showRoutes ? displayReadMap(state, call) : new Map();
+
+    // Temporarily populate any missing display read numbers (e.g. `4 RB` checkdown
+    // unlocked in Draw Up) before computing routes and rendering, then restore.
+    const savedReads = [];
+    for (const p of state.offense) {
+      if (readMap.has(p.id) && p.readNum !== readMap.get(p.id)) {
+        savedReads.push([p, p.readNum]);
+        p.readNum = readMap.get(p.id);
+      }
+    }
+
+    // On 3D Gameday pre-snap (both Play Sheet and live line), hand off backfield
+    // read chips behind the OL/QB to diagram.js so they sit beside the back with
+    // a crisp stem instead of directly on top of OL/QB helmets.
+    const backfieldChips = new Set();
+    if (ls.name === "gameday" && showRoutes) {
+      for (const p of state.offense) {
+        if (readMap.has(p.id) && isBackfieldBehindLine(state, p)) backfieldChips.add(p.id);
+      }
+    }
+
     const routes = showRoutes ? routeList(state) : null;
     const figScale = cam.mode === "all22" ? 1 : 1.25;
-    const goal = goalFor(state, call, routes, live, figScale);
+    const goal = goalFor(state, call, routes, live, dead, figScale);
     easeCamera(cam, goal, dt, snapNext);
     snapNext = false;
 
@@ -378,20 +776,55 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
       lead: lead || 0,
     };
 
-    render(ctx, cam, state, view, W, H, now);
+    const cut = state !== lastStateRef;
+    lastStateRef = state;
+
+    // Suppress only handed-off backfield chips from overlay.js during 3D render()
+    // while keeping their routes colored through `view.routes`.
+    const hiddenForOverlay = [];
+    for (const p of state.offense) {
+      if (backfieldChips.has(p.id)) {
+        hiddenForOverlay.push([p, p.readNum]);
+        p.readNum = null;
+      }
+    }
+
+    const restorePos = live ? separator.apply(state, { figScale, dt, cut, lead: lead || 0 }) : null;
+    if (!live) separator.clear();
+
+    try {
+      if (ls.name === "gameday" && returnedToSheet) {
+        // Flush scene.js's dead-play carry spots so returning to the static Play
+        // Sheet snaps all 11 offensive players straight onto their formation marks.
+        const flushState = { ...state, offense: [], defense: [], phase: "presnap" };
+        render(ctx, cam, flushState, { ...view, routes: null, defLabels: false, reveal: false }, W, H, now);
+      }
+      render(ctx, cam, state, view, W, H, now);
+    } finally {
+      if (restorePos) restorePos();
+      for (const [p, prev] of hiddenForOverlay) p.readNum = prev;
+      for (const [p, prev] of savedReads) p.readNum = prev;
+    }
+
+    lastWasLive = !!live;
 
     const lsAfter = lookState();
     const rendered = !lsAfter.pending && (lsAfter.name === "classic" || (lsAfter.drawn && Object.keys(lsAfter.drawn).length > 0));
     if (rendered) settledFrames += 1;
 
-    const showDiagram = !live && !!call && rendered && state.phase === "presnap";
-    diagramCanvas.hidden = !showDiagram;
-    if (showDiagram) {
-      // Only draw HC1's own run-block / protection / blocker-tag overlay once
-      // the active renderer has synced its camera projection matrix.
+    const showSheetDiagram = !live && !!call && rendered && state.phase === "presnap";
+    const showLiveBackfieldChips = live && rendered && state.phase === "presnap" && backfieldChips.size > 0;
+    diagramCanvas.hidden = !(showSheetDiagram || showLiveBackfieldChips);
+    if (showSheetDiagram || showLiveBackfieldChips) {
+      // Only draw HC1's own overlay once the active renderer has synced its camera projection matrix.
       const anchor = project(cam, state.ballX, state.los, 0);
       if (anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) {
-        drawDiagram(dctx, cam, state, call, hud);
+        const bounds = diagramBounds(live);
+        if (showSheetDiagram) {
+          drawDiagram(dctx, cam, state, call, { figScale, bounds, backfieldChips, readMap, small: W < 600 });
+        } else {
+          drawBackfieldChips(dctx, cam, state, readMap, backfieldChips, { figScale, bounds, small: W < 600 });
+        }
       }
     }
   }
