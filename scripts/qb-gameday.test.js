@@ -1750,3 +1750,64 @@ test("the sideline sticks and down marker clear the sideline players, stand on b
   assert.match(src, /sticks\.nearFront\.position\.set\(-CHAINS\.off, at\.front, 0\)/, "auxiliary line-to-gain stick stands on the home sideline");
   assert.match(src, /sticks\.nearMarker\.position\.set\(-\(CHAINS\.off - CHAINS\.nearer\), at\.box, 0\)/, "auxiliary down marker stands on the home sideline");
 });
+
+test("ambient sideline motion: coaches pace smoothly, players shift weight and track the ball, nobody leaves the team area or collides", async () => {
+  const m = await load();
+  const { sidelinePeople, idle, TEAM_AREA } = await js("gameday/sideline.js");
+  const { FIELD_WIDTH } = await js("sim/field.js");
+  const theme = m.teams.resolveTheme({ playbook: "mccarthy", seedKey: "sideline-idle", kickoff: "day" });
+  const base = sidelinePeople(theme, { los: 42, togo: 10, down: 1 });
+  const snapA = idle(base, 0, 42);
+  const snapB = idle(base, 3.2, 42);
+  const snapBallUp = idle(base, 3.2, 78);
+
+  // Source array is never mutated in place.
+  assert.notEqual(snapA, base);
+  assert.equal(snapA.length, base.length);
+
+  // At least four coaches pace along the sideline over time, and standing
+  // figures shift weight / head look across time and ball movement.
+  let movedCoaches = 0;
+  let headTracked = 0;
+  let shiftedPoses = 0;
+  const minY = base.map((it) => it.p.y);
+  const maxY = base.map((it) => it.p.y);
+  for (let i = 0; i < base.length; i++) {
+    const a = snapA[i];
+    const b = snapB[i];
+    const u = snapBallUp[i];
+    if (a.role !== "chains" && Math.abs(u.pose.headYaw - b.pose.headYaw) > 0.08) headTracked++;
+    if (Math.abs(b.pose.lean - a.pose.lean) > 0.004 || Math.abs(b.pose.pelvisZ - a.pose.pelvisZ) > 0.002) shiftedPoses++;
+  }
+  // Every tick stays smooth (no jumps), inside TEAM_AREA, and clear of neighbors.
+  let maxStep = 0;
+  let prev = snapA;
+  for (let t = 1 / 12; t <= 12; t += 1 / 12) {
+    const cur = idle(base, t, 42 + Math.sin(t) * 18);
+    for (let i = 0; i < cur.length; i++) {
+      const it = cur[i];
+      if (it.p.y < minY[i]) minY[i] = it.p.y;
+      if (it.p.y > maxY[i]) maxY[i] = it.p.y;
+      assert.ok(Number.isFinite(it.p.x) && Number.isFinite(it.p.y) && Number.isFinite(it.pose.headYaw));
+      const d = Math.hypot(it.p.x - prev[i].p.x, it.p.y - prev[i].p.y);
+      if (d > maxStep) maxStep = d;
+      if (it.role !== "chains") {
+        const side = it.p.x < 0 ? -1 : 1;
+        const edge = side < 0 ? 0 : FIELD_WIDTH;
+        const off = (it.p.x - edge) * side;
+        assert.ok(it.p.y >= TEAM_AREA.from && it.p.y <= TEAM_AREA.to + 2 && off >= TEAM_AREA.front - 1.4 && off <= TEAM_AREA.back, `${it.p.id} stepped out at t=${t.toFixed(2)}`);
+      }
+      for (let j = i + 1; j < cur.length; j++) {
+        assert.ok(Math.hypot(it.p.x - cur[j].p.x, it.p.y - cur[j].p.y) > 0.55, `${it.p.id} collided with ${cur[j].p.id} at t=${t.toFixed(2)}`);
+      }
+    }
+    prev = cur;
+  }
+  for (let i = 0; i < base.length; i++) {
+    if (base[i].role === "coach" && maxY[i] - minY[i] > 0.35) movedCoaches++;
+  }
+  assert.ok(movedCoaches >= 4, `only ${movedCoaches} coaches paced`);
+  assert.ok(headTracked >= 12, `only ${headTracked} figures tracked the ball`);
+  assert.ok(shiftedPoses >= 20, `only ${shiftedPoses} figures showed live weight shift`);
+  assert.ok(maxStep < 0.25, `max single 1/12s sideline step was ${maxStep.toFixed(3)} yd`);
+});
