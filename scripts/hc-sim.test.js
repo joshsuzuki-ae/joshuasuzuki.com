@@ -1128,6 +1128,11 @@ test("feedback says what the defense was in and why the call worked or didn't", 
       assert.ok(["A", "B", "C", "D"].includes(fb.letter));
       assert.ok(fb.verdict.length > 8);
       assert.ok(fb.defense.coverage && fb.defense.personnel);
+      if (fb.letter === "A" || fb.letter === "B") assert.ok(fb.reasons.some((r) => r.tone === "good"), `${q.title} (${fb.letter}): expected good bullet`);
+      if (fb.letter === "D") {
+        assert.ok(fb.reasons.some((r) => r.tone === "bad"), `${q.title} (D): expected bad bullet`);
+        assert.ok(!fb.reasons.some((r) => r.tone === "good"), `${q.title} (D): unexpected good bullet`);
+      }
       for (const r of fb.reasons) assert.ok(!/undefined|NaN/.test(r.text), r.text);
       seen += 1;
     }
@@ -2615,4 +2620,200 @@ test("dead-ball separator keeps tackle piles and defender tags spaced through th
       rd();
     }
   }
+});
+
+test("call results: matchup, built-to-beat, decision-vs-execution decider, built calls, and counter line", async () => {
+  const m = await modules();
+  const D = m.drive;
+  const C = m.custom;
+  const noJunk = (s) => assert.ok(typeof s === "string" && s.length > 0 && !/undefined|NaN/.test(s), `bad text: ${s}`);
+  const checkShape = (fb) => {
+    assert.ok(fb.call && Array.isArray(fb.call.tokens) && fb.call.tokens.length > 0);
+    noJunk(fb.call.text);
+    assert.ok(fb.built);
+    noJunk(fb.built.target);
+    noJunk(fb.built.badge);
+    noJunk(fb.built.line);
+    assert.ok(fb.decider);
+    noJunk(fb.decider.part);
+    noJunk(fb.decider.headline);
+    noJunk(fb.decider.detail);
+    assert.ok(fb.counter);
+    noJunk(fb.counter.label);
+    noJunk(fb.counter.text);
+  };
+
+  // 1. Sheet pass + Decision vs Result quadrants (A/B failed -> Execution, D won -> Bailed out).
+  const shan = m.install.installFor("shanahan");
+  const passPlay = shan.plays.find((p) => !m.install.isRun(p) && p.type === "dropback");
+  const passCall = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: passPlay.formations[0] || "gunDoubles", dir: 1, play: passPlay.id, motion: "none", protection: "weak" });
+  const passSpec = { call: passCall, defense: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.3 }), sit: SIT, seed: 7 };
+  const passRun = m.snap.createPlay(passSpec);
+  const passRes = m.snap.runToEnd(passRun);
+  const goodGrade = { n: 12, yards: 9.2, success: 0.75, sack: 0, int: 0, comp: 0.75 };
+  const badGrade = { n: 12, yards: 1.8, success: 0.17, sack: 0.25, int: 0.17, comp: 0.33 };
+
+  // Good call (A) whose snap failed -> must blame Execution ("The call won, the play didn't"), NOT a call lever!
+  const failPlay = { ...passRun, result: { kind: "incomplete", yards: 0, why: "dropped", t: 2.1 } };
+  const failEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), failPlay.result, { call: passCall });
+  const fbExecMiss = m.feedback.explain(failPlay, failEntry, goodGrade);
+  checkShape(fbExecMiss);
+  assert.equal(fbExecMiss.letter, "A");
+  assert.equal(fbExecMiss.decider.part, "Execution");
+  assert.equal(fbExecMiss.decider.headline, "The call won, the play didn't");
+  assert.match(fbExecMiss.decider.detail, /75% success/);
+
+  // Bad call (D) whose snap won -> must say Bailed out ("The call lost — the play bailed it out"), NOT praise a call lever!
+  const bailPlay = { ...passRun, result: { kind: "complete", yards: 16, catcher: passRun.state.reads[0].id, t: 2.2 } };
+  const bailEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), bailPlay.result, { call: passCall });
+  const fbBail = m.feedback.explain(bailPlay, bailEntry, badGrade);
+  checkShape(fbBail);
+  assert.equal(fbBail.letter, "D");
+  assert.equal(fbBail.decider.part, "Bailed out");
+  assert.equal(fbBail.decider.headline, "The call lost — the play bailed it out");
+  assert.equal(fbBail.counter.strong, true);
+
+  // Good call (A) + won -> credits a call lever (NOT Execution/Bailed out), and Built badge is Beat it or Held up!
+  const fbWin = m.feedback.explain(bailPlay, bailEntry, goodGrade);
+  checkShape(fbWin);
+  assert.notEqual(fbWin.decider.part, "Execution");
+  assert.notEqual(fbWin.decider.part, "Bailed out");
+  assert.ok(["Beat it", "Held up"].includes(fbWin.built.badge));
+
+  // Bad call (D) + lost -> pins the losing call lever and sets counter.strong = true!
+  const fbLoss = m.feedback.explain(failPlay, failEntry, badGrade);
+  checkShape(fbLoss);
+  assert.notEqual(fbLoss.decider.part, "Execution");
+  assert.equal(fbLoss.built.badge, "Stopped");
+  assert.equal(fbLoss.counter.strong, true);
+
+  // 2. Pending explain populates call, built, decider, and counter immediately without waiting for 12 replays.
+  const fbPend = m.feedback.pendingExplain(passRun, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), passRes, { call: passCall }), 12);
+  checkShape(fbPend);
+  assert.equal(fbPend.pending, true);
+  assert.equal(fbPend.built.status, "pending");
+
+  // 3. Built Draw Up call (custom half-field pairing + custom route depth edit) -> custom badge + describeCustomMatchup target + Route you drew decider!
+  let customCall = C.createCustomCall("reid", { personnel: "11", shell: "doubles", qb: "gun" });
+  customCall = C.applyHalfFieldTemplate(customCall, { frontPair: "smash", backPair: "slantFlat", backJob: "checkdown" });
+  customCall = C.stepRouteDepth(customCall, "f2", 2);
+  const customSpec = { call: customCall, defense: neutral({ coverage: "cover2", personnel: "nickel", pRun: 0.35 }), sit: SIT, seed: 11 };
+  const customPlay = m.snap.createPlay(customSpec);
+  m.snap.runToEnd(customPlay);
+  const f2 = customPlay.state.byRole.f2;
+  const customWinPlay = { ...customPlay, ai: { ...customPlay.ai, threw: { id: f2.id, why: "read", real: 0.85 } }, result: { kind: "complete", yards: 18, catcher: f2.id, t: 2.3 } };
+  const customEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), customWinPlay.result, { call: customCall });
+  const fbCustom = m.feedback.explain(customWinPlay, customEntry, goodGrade);
+  checkShape(fbCustom);
+  assert.equal(fbCustom.call.custom, true);
+  assert.equal(fbCustom.decider.part, "Route you drew");
+  assert.match(fbCustom.decider.headline, /\d+y/);
+
+  // 4. Sack with free rusher (Scat vs Cover 1 Dog, D grade) -> Protection decider + blitz counter!
+  const scatCall = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunDoubles", dir: 1, play: m.install.installFor("reid").plays.find((p) => m.call.protectionAllowed({ book: "reid", personnel: "11", formation: "gunDoubles", dir: 1, play: p.id, protection: "scat" }, "scat")).id, protection: "scat" });
+  const blitzPlay = m.snap.createPlay({ call: scatCall, defense: neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.3 }), sit: SIT, seed: 19 });
+  m.snap.runToEnd(blitzPlay);
+  const sackPlay = { ...blitzPlay, state: { ...blitzPlay.state, protection: { ...(blitzPlay.state.protection || {}), free: ["d_MIKE"] } }, ai: { ...blitzPlay.ai, threw: null }, result: { kind: "sack", yards: -7, t: 1.7, turnover: true } };
+  const sackEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), sackPlay.result, { call: scatCall });
+  const fbSack = m.feedback.explain(sackPlay, sackEntry, badGrade);
+  checkShape(fbSack);
+  assert.equal(fbSack.decider.part, "Protection");
+  assert.match(fbSack.decider.detail, /strip sack/i);
+  assert.match(fbSack.counter.text, /6–7|blitz/i);
+
+  // 5. Run play + Hurry-up tempo badge!
+  const runPlayDef = shan.plays.find((p) => m.install.isRun(p));
+  const runCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "ucBrown", dir: 1, play: runPlayDef.id, tempo: "hurry" });
+  const runObj = m.snap.createPlay({ call: runCall, defense: neutral({ coverage: "cover3", personnel: "base", pRun: 0.72 }), sit: SIT, seed: 23 });
+  const runRes = m.snap.runToEnd(runObj);
+  const runEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), runRes, { call: runCall });
+  const fbRun = m.feedback.explain(runObj, runEntry, m.snap.gradeCall(runObj.spec, 4));
+  checkShape(fbRun);
+  assert.equal(fbRun.call.tempo, "Hurry-up");
+});
+
+test("playtest-2 broken 13 & section 6: single built-to-beat source of truth and grade-aligned bullets (stills 26, 28, 34, 39)", async () => {
+  const m = await modules();
+  const D = m.drive;
+  const shan = m.install.installFor("shanahan");
+
+  // 1. Exhaustive check over ALL 33 concepts x 14 coverages x 3 situations:
+  //    conceptTargetText() must NEVER name a coverage that conceptBeats() says it does NOT beat.
+  const sits = [
+    { down: 1, togo: 10 },
+    { down: 3, togo: 3 },
+    { down: 3, togo: 8 },
+  ];
+  const covKeys = Object.keys(m.defense.COVERAGES);
+  for (const co of m.custom.ENGINE_CONCEPTS) {
+    for (const sit of sits) {
+      const target = m.install.conceptTargetText(co.id, sit);
+      assert.ok(target && target.length > 0 && !/undefined|NaN/.test(target));
+      const items = target.split(/,\s*and\s+|,\s*|\s+and\s+/);
+      for (const ck of covKeys) {
+        if (!m.defense.conceptBeats(co.id, ck, sit)) {
+          const lbl = m.install.COV_LABELS[ck];
+          assert.ok(!items.includes(lbl), `${co.id} (${sit.down}&${sit.togo}) target "${target}" must not include non-beaten coverage "${lbl}"`);
+        }
+      }
+    }
+  }
+  // Glossary hint uses the same single source of truth as the card.
+  const bootPlay = shan.plays.find((p) => p.concept === "paBoot");
+  const bootCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "ucBrown", dir: 1, play: bootPlay.id });
+  assert.ok(!/Cover 3/.test(m.call.glossary(bootCall).play), `glossary for Boot Keeper must not claim Cover 3: ${m.call.glossary(bootCall).play}`);
+
+  // 2. Still #26: Dagger-Stick vs Nickel Cover 1 Dog (+9 yd, Grade A 83%).
+  const dsPlay = shan.plays.find((p) => p.concept === "daggerStick");
+  const dsCall = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: dsPlay.id, motion: "across" });
+  const dsRun = m.snap.createPlay({ call: dsCall, defense: neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.45 }), sit: SIT, seed: 26 });
+  m.snap.runToEnd(dsRun);
+  const yTe = dsRun.state.byRole.f2 || dsRun.state.reads[0];
+  const dsWin = { ...dsRun, state: { ...dsRun.state, protection: { ...(dsRun.state.protection || {}), free: [] } }, ai: { ...dsRun.ai, threw: { id: yTe.id, why: "read", real: 0.85 } }, result: { kind: "complete", yards: 9, catcher: yTe.id, t: 1.6 } };
+  const dsEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 25, timeouts: 3 }), dsWin.result, { call: dsCall });
+  const fb26 = m.feedback.explain(dsWin, dsEntry, { n: 12, yards: 6.3, success: 0.83, sack: 0, int: 0, comp: 0.83 });
+  assert.equal(fb26.letter, "A");
+  assert.ok(!/Cover 1 Dog|man/i.test(fb26.built.target), `Still #26 target must not contradict Cover 1 Dog: ${fb26.built.target}`);
+  assert.ok(fb26.reasons.some((r) => r.tone === "good") && !fb26.reasons.some((r) => r.tone === "bad"), `Still #26 A-win bullets: ${JSON.stringify(fb26.reasons)}`);
+
+  // 3. Still #28: 2nd & 1 Wide Zone vs Base 4-3 Cover 3 Sky (87% run read, 8 vs 7, +13 yd, Grade B 67% +1.8 yd/play).
+  const wzPlay = shan.plays.find((p) => p.runType === "wideZone");
+  const wzCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "ucBrown", dir: 1, play: wzPlay.id });
+  const sit28 = { ...SIT, down: 2, togo: 1, los: 34 };
+  const wzRun = m.snap.createPlay({ call: wzCall, defense: neutral({ coverage: "cover3", personnel: "base", pRun: 0.87 }), sit: sit28, seed: 28 });
+  m.snap.runToEnd(wzRun);
+  const wzWin = { ...wzRun, run: { ...wzRun.run, roll: { ...wzRun.run.roll, yards: 13, broke: true } }, result: { kind: "run", yards: 13, t: 2.0 } };
+  const wzEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 865, los: 34, timeouts: 3 }), wzWin.result, { call: wzCall });
+  const fb28 = m.feedback.explain(wzWin, wzEntry, { n: 12, yards: 1.8, success: 0.67, sack: 0, int: 0, comp: null });
+  assert.equal(fb28.letter, "B");
+  assert.ok(fb28.reasons.some((r) => r.tone === "good"), `Still #28 Grade B must have green explanation: ${JSON.stringify(fb28.reasons)}`);
+  assert.ok(!fb28.reasons.some((r) => r.tone === "bad"), `Still #28 Grade B win must not sit over red bullets: ${JSON.stringify(fb28.reasons)}`);
+  assert.equal(fb28.decider.tone, "good");
+
+  // 4. Still #34: 1st & 10 Jet Sweep RB Screen vs Dime Quarters (+13 yd, Grade D 33% +2.9 yd/play).
+  const scrPlay = shan.plays.find((p) => p.concept === "rbScreen");
+  const scrCall = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: scrPlay.id });
+  const scrRun = m.snap.createPlay({ call: scrCall, defense: neutral({ coverage: "cover4", personnel: "dime", pRun: 0.25 }), sit: SIT, seed: 34 });
+  m.snap.runToEnd(scrRun);
+  const rb = scrRun.state.byRole.rb;
+  const scrWin = { ...scrRun, ai: { ...scrRun.ai, threw: { id: rb.id, why: "read", real: 0.85 } }, result: { kind: "complete", yards: 13, catcher: rb.id, t: 1.5 } };
+  const scrEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 2, clock: 115, los: 25, timeouts: 3 }), scrWin.result, { call: scrCall });
+  const fb34 = m.feedback.explain(scrWin, scrEntry, { n: 12, yards: 2.9, success: 0.33, sack: 0, int: 0, comp: 0.8 });
+  assert.equal(fb34.letter, "D");
+  assert.equal(fb34.decider.part, "Bailed out");
+  assert.ok(fb34.reasons.some((r) => r.tone === "bad"), `Still #34 Grade D screen must include red call-grade bullet: ${JSON.stringify(fb34.reasons)}`);
+  assert.ok(!fb34.reasons.some((r) => r.tone === "good"), `Still #34 Grade D screen must not show green bullets: ${JSON.stringify(fb34.reasons)}`);
+  assert.ok(!/Quarters takes .* away.*Quarters/i.test(fb34.built.line + " " + fb34.reasons.map((r) => r.text).join(" ")));
+
+  // 5. Still #39: Boot Keeper repeated once vs Base 4-3 Cover 3 Sky (+6 yd, Grade B 50% +5.0 yd/play).
+  const bkRun = m.snap.createPlay({ call: bootCall, defense: neutral({ coverage: "cover3", personnel: "base", pRun: 0.21, seen: 1, answered: true }), sit: SIT, seed: 39 });
+  m.snap.runToEnd(bkRun);
+  const fbTarget = bkRun.state.reads[0] ? bkRun.state.byId[bkRun.state.reads[0].id] : bkRun.state.offense[0];
+  const bkWin = { ...bkRun, ai: { ...bkRun.ai, threw: { id: fbTarget.id, why: "read", real: 0.8 } }, result: { kind: "complete", yards: 6, catcher: fbTarget.id, t: 1.9 } };
+  const bkEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 3, clock: 585, los: 25, timeouts: 3 }), bkWin.result, { call: bootCall });
+  const fb39 = m.feedback.explain(bkWin, bkEntry, { n: 12, yards: 5.0, success: 0.5, sack: 0, int: 0, comp: 0.67 });
+  assert.equal(fb39.letter, "B");
+  assert.ok(!/Cover 3/.test(fb39.built.target), `Still #39 Boot Keeper target must not mention Cover 3: ${fb39.built.target}`);
+  assert.ok(fb39.reasons.some((r) => r.tone === "good"), `Still #39 Grade B must have green bullet: ${JSON.stringify(fb39.reasons)}`);
+  assert.ok(!fb39.reasons.some((r) => r.tone === "bad"), `Still #39 Grade B win must not sit over red bullets: ${JSON.stringify(fb39.reasons)}`);
 });
