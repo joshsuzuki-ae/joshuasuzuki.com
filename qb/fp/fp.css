@@ -361,6 +361,11 @@ body.fp {
   font-size: 48px;
 }
 
+.fp-side td:last-child,
+.fp-side .grade {
+  white-space: nowrap;
+}
+
 @keyframes fp-side-in {
   from {
     opacity: 0;

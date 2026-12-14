@@ -299,10 +299,10 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     svg.append(svgEl("polygon", { points: arrowPoints(q1, q2, 6), fill: "#475569" }));
   }
 
-  // Pre-snap motion paths (drawn under routes).
+  // Pre-snap motion paths (drawn under routes, tucked clearly behind the LOS line).
   for (const sk of diagram.skills) {
     if (sk.motion.length < 2) continue;
-    const mpts = sk.motion.map((p) => ({ x: sx(p.x), y: sy(p.y) }));
+    const mpts = sk.motion.map((p) => ({ x: sx(p.x), y: sy(Math.min(p.y, diagram.los - 0.75)) }));
     const d = mpts.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
     svg.append(svgEl("path", { d, fill: "none", stroke: "#7c5a2b", "stroke-width": 1.8, "stroke-dasharray": "3 3", "stroke-linecap": "round" }));
     const prev = mpts[mpts.length - 2];
