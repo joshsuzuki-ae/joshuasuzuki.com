@@ -105,20 +105,25 @@ export function separateRunFilm(state, film) {
   }
 }
 
-function captureMotionDefense(state, useJetLive = false) {
+function captureMotionDefense(state, peakMap = null) {
   const def = {};
   let L = 0;
   let R = 0;
-  const fId = useJetLive && state.motion ? state.motion.followerId : null;
   for (const d of state.defense) {
-    const p = fId && d.id === fId ? d : d.truePre || d;
-    def[d.id] = { role: d.role, pos: d.pos, x: p.x, y: p.y };
+    def[d.id] = {
+      role: d.role,
+      pos: d.pos,
+      x: d.x,
+      y: d.y,
+      assign: d.ai && d.ai.assign ? { t: d.ai.assign.t, targetId: d.ai.assign.targetId || null } : null,
+      peakDist: peakMap ? peakMap.get(d.id) || 0 : 0,
+    };
     if (d.pos !== "DL" && d.pos !== "EDGE") {
-      if (p.x < state.ballX - 0.5) L += 1;
-      else if (p.x > state.ballX + 0.5) R += 1;
+      if (d.x < state.ballX) L += 1;
+      else R += 1;
     }
   }
-  return { strong: state.numbering ? state.numbering.strong : 1, def, defSides: { L, R } };
+  return { source: "drawn", strong: state.numbering ? state.numbering.strong : 1, def, defSides: { L, R } };
 }
 
 // spec: { call, defense, sit: { down, togo, los, ballX }, seed, team, lineup, weather, throwSeed }
@@ -183,7 +188,7 @@ export function buildSnap(spec) {
       d.y = t.y;
     }
   }
-  state.hc = { call, play, defense, sit, preMotion: captureMotionDefense(state, false), postMotion: null };
+  state.hc = { call, play, defense, sit, preMotion: captureMotionDefense(state, null), postMotion: null };
   if (spec.lineup && spec.team) noteLineup(state, spec.team, spec.lineup);
   applyCall(state);
   return state;
@@ -202,6 +207,16 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
   const ai = createQb(createRng(`${spec.seed}:qb:${qbSeed}`), profile);
   const play = { state, ai, spec, result: null, run: null, snapped: false, motionDoneT: null, postSpots: null };
   const realignVel = new Map();
+  const motionPeak = new Map();
+  const sampleMotionPeak = (s) => {
+    if (!s.hc || !s.hc.preMotion) return;
+    for (const d of s.defense) {
+      const p0 = s.hc.preMotion.def[d.id];
+      if (!p0) continue;
+      const dist = hypot(d.x - p0.x, d.y - p0.y);
+      if (dist > (motionPeak.get(d.id) || 0)) motionPeak.set(d.id, dist);
+    }
+  };
   play.tick = () => {
     const s = state;
     if (play.result) return true;
@@ -225,7 +240,10 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
           d.vy = 0;
         }
         realignVel.clear();
-        if (s.motion) s.hc.postMotion = captureMotionDefense(s, s.motion.type === "jet");
+        if (s.motion) {
+          sampleMotionPeak(s);
+          s.hc.postMotion = captureMotionDefense(s, motionPeak);
+        }
         applyCall(s);
         command(s, { type: "snap" });
         play.snapped = true;
@@ -234,6 +252,8 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
       qbStep(ai, s);
     }
     const wasPresnap = s.phase === "presnap";
+    const wasMotion = !!s.motion;
+    const preStepSnap = wasPresnap && !wasMotion ? captureMotionDefense(s, null) : null;
     const wasMotionDone = !!(s.motion && s.motion.done);
     let followerVel = null;
     const savedPos = new Map();
@@ -260,6 +280,10 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
       }
     }
     step(s, DT);
+    if (!wasMotion && s.motion && preStepSnap) {
+      s.hc.preMotion = preStepSnap;
+      motionPeak.clear();
+    }
     // Keep defenders adjusting smoothly in real time during non-jet motion/shifts
     // and finishing cleanly onto their post-motion landmarks during the ~0.6 s
     // set beat. presnapStep zeroes d.vx/d.vy every tick, so maintain HC1's own
@@ -334,6 +358,7 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
         }
       }
     }
+    if (s.phase === "presnap" && s.motion) sampleMotionPeak(s);
     if (s.phase === "dead") return finish(play);
     return false;
   };
