@@ -395,7 +395,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // card, and gets no banner, like any other incompletion.
     const big = res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
     const show = () => {
-      if (!app.scenario.isTwoPt && big) ui.banner(big, g.label === "Pick" || /Sack/.test(g.label) ? "bad" : "good");
+      if (!app.scenario.isTwoPt && big) ui.banner(big, rk === "int" || rk === "sack" || g.label === "Pick" || /sack/i.test(g.label) ? "bad" : "good");
       if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
       ui.lowerThird(entry);
       ui.dots();
