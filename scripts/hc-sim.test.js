@@ -4622,10 +4622,11 @@ test("playtest batch 8: smooth pre-snap walks, screen-spaced dead-ball tags belo
     assert.ok(pDeep.y - 22 >= topPx + 6, `${W}x${H} deep-drop sack FS tag top ${(pDeep.y - 22).toFixed(1)} must stay below HUD ${topPx}`);
   }
 
-  // 3. Sheet never pairs deep-cross PA shots (13 Leak Shot, Yankee) with across (Zip) motion,
-  // restoring 13 Leak Shot against Cover 3.
+  // 3. Sheet never pairs deep-cross PA concepts (13 Leak Shot, Yankee, PA Crossers) with across (Zip)
+  // motion, while leaving manual Zip callable on all three.
   const mcvay = m.install.installFor("mcvay");
   const shanahan = m.install.installFor("shanahan");
+  const johnson = m.install.installFor("johnson");
   for (const sec of Object.keys(m.sheet.SECTIONS)) {
     for (const q of m.sheet.quickCalls(mcvay, sec, SIT)) {
       if (q.call.play === "13-leak-shot") assert.notEqual(q.call.motion, "across", `McVay ${sec} 13 Leak Shot must not carry Zip (across) motion`);
@@ -4633,7 +4634,13 @@ test("playtest batch 8: smooth pre-snap walks, screen-spaced dead-ball tags belo
     for (const q of m.sheet.quickCalls(shanahan, sec, SIT)) {
       if (q.call.play === "yankee") assert.notEqual(q.call.motion, "across", `Shanahan ${sec} Yankee must not carry Zip (across) motion`);
     }
+    for (const q of m.sheet.quickCalls(johnson, sec, SIT)) {
+      if (q.call.play === "pa-crossers") assert.notEqual(q.call.motion, "across", `Johnson ${sec} PA Crossers must not carry Zip (across) motion`);
+    }
   }
+  const paCrossers = m.sheet.quickCalls(johnson, "thirdLong", { ...SIT, down: 3, togo: 8 }).find((q) => q.call.play === "pa-crossers").call;
+  assert.equal(paCrossers.motion, "none");
+  assert.equal(m.call.normalizeCall({ ...paCrossers, motion: "across" }).motion, "across", "coach can still add Zip manually to PA Crossers");
   const leakCall = m.sheet.quickCalls(mcvay, "thirdLong", { ...SIT, down: 3, togo: 8 }).find((q) => q.call.play === "13-leak-shot").call;
   assert.equal(leakCall.motion, "none");
   assert.equal(leakCall.protection, "max");
