@@ -337,6 +337,113 @@ export function dressOf(p, uni = {}, opts = {}) {
   };
 }
 
+const HAIR_COLORS = ["#14100d", "#1f1610", "#2b1e15", "#3b2a1c", "#111113"];
+const OPEN_MASK_GROUPS = new Set(["QB", "WR", "WR_X", "WR_SLOT", "CB", "NB", "FS", "SS"]);
+const HEAVY_MASK_GROUPS = new Set(["OT", "OG", "C", "NT", "DT3", "FB_JUMBO"]);
+const OL_GROUPS = new Set(["OT", "OG", "C"]);
+const BACKPLATE_HIGH = new Set(["WR", "WR_X", "WR_SLOT", "RB"]);
+const BACKPLATE_MID = new Set(["CB", "NB", "FS", "SS"]);
+const BACKPLATE_LOW = new Set(["LB", "LB_WILL", "TE", "TE_MOVE"]);
+
+// Per-player body & helmet gear seeded from team + player slot id (+ uniform
+// & cold flag): 3 facemask cages, chinstraps, clear visors, hair below helmet,
+// towels, linemen's knee braces, exposed back plates, and QB wristband (+ cold
+// hand warmer).
+export function gearOf(p, uni = {}, opts = {}) {
+  const teamRef = opts.team ?? uni;
+  const seedKey = playerSeed(p, teamRef);
+  const group = subPositionOf(p, teamRef);
+  const cold = !!opts.cold;
+
+  // Coaches, chain crew, and ghosts wear no player gear.
+  if (uni.skin || uni.shoe) {
+    return {
+      group,
+      mask: "medium",
+      chinstrap: false,
+      visor: false,
+      hair: null,
+      towel: null,
+      braces: [false, false],
+      backPlate: null,
+      wristband: null,
+      handWarmer: null,
+    };
+  }
+
+  const accent = pickTeamAccent(uni);
+  const mask = OPEN_MASK_GROUPS.has(group) ? "open" : HEAVY_MASK_GROUPS.has(group) ? "heavy" : "medium";
+  const chinstrap = true;
+
+  // Clear visors: ~28% skill/DB/LB, ~16% TE/EDGE/DT3, ~8% NT/FB, none on QB/OL.
+  const vRoll = traitUnit(seedKey, 307);
+  let visor = false;
+  if (group === "RB" || group === "WR" || group === "WR_X" || group === "WR_SLOT" || group === "CB" || group === "NB" || group === "FS" || group === "SS" || group === "LB" || group === "LB_WILL") {
+    visor = vRoll < 0.28;
+  } else if (group === "TE" || group === "TE_MOVE" || group === "EDGE" || group === "DT3") {
+    visor = vRoll < 0.16;
+  } else if (group === "NT" || group === "FB" || group === "FB_JUMBO") {
+    visor = vRoll < 0.08;
+  }
+
+  // Hair spilling below rear helmet rim (~34% non-OL/non-QB, ~6% OL/QB).
+  const hRoll = traitUnit(seedKey, 311);
+  const hRate = OL_GROUPS.has(group) || group === "QB" ? 0.06 : 0.34;
+  const hair = hRoll < hRate ? { style: traitUnit(seedKey, 313) < 0.65 ? "dreads" : "tuft", color: HAIR_COLORS[traitHash(seedKey, 317) % HAIR_COLORS.length] } : null;
+
+  // White NFL towels (Rule 5-4-6-Item 4).
+  const twRoll = traitUnit(seedKey, 331);
+  const twRate = group === "QB" ? 0.85 : group === "RB" ? 0.52 : (group === "WR" || group === "WR_X" || group === "WR_SLOT" || group === "CB" || group === "NB" || group === "FS" || group === "SS" || group === "LB" || group === "LB_WILL" || group === "C") ? 0.36 : 0.12;
+  let towel = null;
+  if (twRoll < twRate) {
+    const sp = traitUnit(seedKey, 337);
+    const spot = group === "QB" ? (sp < 0.65 ? "front" : sp < 0.83 ? "left" : "right") : sp < 0.48 ? "rear" : sp < 0.74 ? "left" : "right";
+    towel = { spot, color: "#f3f3ee" };
+  }
+
+  // Hinged knee braces: ~88% of starting OL (bilateral or single knee),
+  // ~28% of DT/NT, ~12% of FB/TE/QB.
+  const brRoll = traitUnit(seedKey, 347);
+  const brSide = traitUnit(seedKey, 349) < 0.5 ? 0 : 1;
+  let braces = [false, false];
+  if (OL_GROUPS.has(group)) {
+    if (brRoll < 0.58) braces = [true, true];
+    else if (brRoll < 0.88) braces = brSide === 0 ? [true, false] : [false, true];
+  } else if (group === "DT3" || group === "NT") {
+    if (brRoll < 0.12) braces = [true, true];
+    else if (brRoll < 0.30) braces = brSide === 0 ? [true, false] : [false, true];
+  } else if (group === "FB" || group === "FB_JUMBO" || group === "TE" || group === "TE_MOVE" || group === "QB") {
+    if (brRoll < 0.12) braces = brSide === 0 ? [true, false] : [false, true];
+  }
+
+  // Exposed hard back plates peeking below the rear jersey hem.
+  const bpRoll = traitUnit(seedKey, 353);
+  const bpRate = BACKPLATE_HIGH.has(group) ? 0.34 : BACKPLATE_MID.has(group) ? 0.20 : BACKPLATE_LOW.has(group) ? 0.10 : 0;
+  let backPlate = null;
+  if (bpRoll < bpRate) {
+    const bc = traitUnit(seedKey, 359);
+    backPlate = { color: bc < 0.45 ? WHITE_GEAR : bc < 0.78 ? BLACK_GEAR : accent };
+  }
+
+  // Quarterback's play-call wristband on the non-throwing (left) forearm,
+  // plus a waist hand-warmer pouch in cold/night games.
+  const wristband = group === "QB" ? { color: traitUnit(seedKey, 367) < 0.65 ? WHITE_GEAR : accent } : null;
+  const handWarmer = group === "QB" && cold ? { color: BLACK_GEAR } : null;
+
+  return {
+    group,
+    mask,
+    chinstrap,
+    visor,
+    hair,
+    towel,
+    braces,
+    backPlate,
+    wristband,
+    handWarmer,
+  };
+}
+
 export function buildOf(p, teamOrUni) {
   const seedKey = playerSeed(p, teamOrUni);
   const group = subPositionOf(p, teamOrUni);
