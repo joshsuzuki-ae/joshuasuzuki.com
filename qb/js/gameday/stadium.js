@@ -611,9 +611,25 @@ function paintLampBank(canvas, litAmt) {
   }
 }
 
+export function boardLines(snap) {
+  if (snap && snap.board && snap.board.main) {
+    return {
+      top: snap.board.top || "STADIUM LIVE · GAME DAY",
+      main: String(snap.board.main),
+      sub: snap.board.sub || "",
+    };
+  }
+  const down = Math.max(1, Math.min(4, (snap && snap.down) || 1));
+  const ord = ["1ST", "2ND", "3RD", "4TH"][down - 1];
+  const los = Math.round(Math.max(1, Math.min(99, (snap && snap.los) || 35)));
+  const togo = Math.max(1, Math.round((snap && snap.togo) || 10));
+  const distText = los + togo >= 100 ? "GOAL" : String(togo);
+  const spotText = los === 50 ? "50 YD" : los < 50 ? `OWN ${los}` : `OPP ${100 - los}`;
+  return { top: "STADIUM LIVE · GAME DAY", main: `${ord} & ${distText}`, sub: `BALL ON  ${spotText}` };
+}
+
 // End-zone stadium videoboard / scoreboard: crisp generic game-day graphics
-// with live down, distance, and yard line from the current snap (no real
-// stadium, league, or team marks).
+// with live down, distance, and yard line (or score/status after kicks).
 function paintBoard(canvas, home, away, snap) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
@@ -668,28 +684,23 @@ function paintBoard(canvas, home, away, snap) {
   g.lineWidth = 3;
   g.strokeRect(cx0 + 2, 38, cw - 4, H - 60);
 
-  const down = Math.max(1, Math.min(4, (snap && snap.down) || 1));
-  const ord = ["1ST", "2ND", "3RD", "4TH"][down - 1];
-  const los = Math.round(Math.max(1, Math.min(99, (snap && snap.los) || 35)));
-  const togo = Math.max(1, Math.round((snap && snap.togo) || 10));
-  const distText = los + togo >= 100 ? "GOAL" : String(togo);
-  const spotText = los === 50 ? "50 YD" : los < 50 ? `OWN ${los}` : `OPP ${100 - los}`;
+  const lines = boardLines(snap);
 
   g.fillStyle = mixHex(home.secondary, "#ffd24d", 0.35);
   g.font = "bold 24px sans-serif";
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText("STADIUM LIVE · GAME DAY", cx0 + cw * 0.5, 68);
+  g.fillText(lines.top, cx0 + cw * 0.5, 68);
 
   g.fillStyle = "#ffffff";
-  g.font = "bold 84px sans-serif";
-  g.fillText(`${ord} & ${distText}`, cx0 + cw * 0.5, 152);
+  g.font = `bold ${lines.main.length > 10 ? 68 : 84}px sans-serif`;
+  g.fillText(lines.main, cx0 + cw * 0.5, 152);
 
   g.fillStyle = "rgba(255,255,255,0.09)";
   g.fillRect(cx0 + 28, 212, cw - 56, 54);
   g.fillStyle = "#dce4f0";
-  g.font = "bold 30px sans-serif";
-  g.fillText(`BALL ON  ${spotText}`, cx0 + cw * 0.5, 240);
+  g.font = `bold ${lines.sub.length > 20 ? 24 : 30}px sans-serif`;
+  g.fillText(lines.sub, cx0 + cw * 0.5, 240);
 
   g.fillStyle = "rgba(0,0,0,0.16)";
   for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 1);
@@ -1353,7 +1364,8 @@ export function createStadium({ scene, renderer, small }) {
 
   const paintBoardFor = (snap) => {
     if (!teams) return;
-    const bk = `${teamKey}|${snap ? `${snap.los}|${snap.togo}|${snap.down}` : "0"}`;
+    const b = snap && snap.board ? `${snap.board.top || ""}|${snap.board.main || ""}|${snap.board.sub || ""}` : "";
+    const bk = `${teamKey}|${snap ? `${snap.los}|${snap.togo}|${snap.down}|${b}` : "0"}`;
     if (bk === boardKey) return;
     boardKey = bk;
     paintBoard(boardCanvas, teams.home, teams.away, snap);

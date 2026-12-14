@@ -2004,3 +2004,17 @@ test("the camera: holdBottom option keeps sheet formations above a tall bottom s
     }
   }
 });
+
+test("stadium videoboard: defaults to down/distance/spot and displays score/status when snap.board is passed", async () => {
+  const { boardLines } = await import("../qb/js/gameday/stadium.js");
+  assert.deepEqual(boardLines({ down: 2, togo: 11, los: 68 }), {
+    top: "STADIUM LIVE · GAME DAY",
+    main: "2ND & 11",
+    sub: "BALL ON  OPP 32",
+  });
+  assert.deepEqual(boardLines({ down: 2, togo: 11, los: 68, board: { top: "Q4 · 0:35", main: "20 – 14", sub: "FIELD GOAL GOOD" } }), {
+    top: "Q4 · 0:35",
+    main: "20 – 14",
+    sub: "FIELD GOAL GOOD",
+  });
+});
