@@ -3089,6 +3089,48 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     if (dupWord) {
       bad("cross_line_agreement", `doubled word "${dupWord[0]}" in card: ${allBlob}`);
     }
+    // Pass-5 follow-up #1: no fractional counts of men anywhere; box counts & leverage sentences MUST agree
+    const fracMan = allBlob.match(/\b\d+\.\d+\s+(defenders?|blockers?|men|rushers?|in the box)\b/i);
+    if (fracMan) {
+      bad("cross_line_agreement", `fractional count of men "${fracMan[0]}": ${allBlob}`);
+    }
+    if (o) {
+      if (o.box.hats.count === o.box.blk.count && (/an extra man/i.test(allBlob) || /outnumbered up front/i.test(allBlob))) {
+        bad("cross_line_agreement", `even box (${o.box.hats.count} vs ${o.box.blk.count}) contradicted by extra-man/outnumbered prose: ${allBlob}`);
+      }
+      if (o.box.blk.count < o.box.hats.count && /a blocker for every man/i.test(allBlob)) {
+        bad("cross_line_agreement", `outnumbered box (${o.box.hats.count} vs ${o.box.blk.count}) claimed blocker for every man: ${allBlob}`);
+      }
+      const defAdv = allBlob.match(/defense \+(\d+) in the box/i);
+      if (defAdv && o.box.hats.count - o.box.blk.count !== Number(defAdv[1])) {
+        bad("cross_line_agreement", `defense +${defAdv[1]} disagrees with ${o.box.hats.count} vs ${o.box.blk.count}`);
+      }
+      const offAdv = allBlob.match(/offense \+(\d+) in the box/i);
+      if (offAdv && o.box.blk.count - o.box.hats.count !== Number(offAdv[1])) {
+        bad("cross_line_agreement", `offense +${offAdv[1]} disagrees with ${o.box.hats.count} vs ${o.box.blk.count}`);
+      }
+    }
+    // Pass-5 follow-up #2 (F07): on completed passes, headline receiver, decider receiver, and Snap-note receiver MUST agree!
+    if (result.kind === "complete" && result.catcher && s.byId[result.catcher]) {
+      const cLbl = s.byId[result.catcher].label;
+      const intendedId = (play.ai && play.ai.threw && play.ai.threw.id) || (s.throwInfo && s.throwInfo.targetId) || null;
+      const intendedLbl = intendedId && intendedId !== result.catcher && s.byId[intendedId] ? s.byId[intendedId].label : null;
+      if (decPart === "THROW") {
+        const cleanDec = decHeadline.replace(/^RPO pull,\s*/i, "");
+        if (!cleanDec.startsWith(`${cLbl} `) && !cleanDec.startsWith(`${cLbl}(`) && !cleanDec.startsWith(`${cLbl},`)) {
+          bad("cross_line_agreement", `headline catcher "${cLbl}" disagrees with THROW decider "${decHeadline}"`);
+        }
+        if (intendedLbl && /open by/i.test(decHeadline)) {
+          bad("cross_line_agreement", `diverted catch (${cLbl} caught throw for ${intendedLbl}) must not quote intended target "open by": "${decHeadline}"`);
+        }
+        if (intendedLbl && !decHeadline.includes(`intended for ${intendedLbl}`)) {
+          bad("cross_line_agreement", `diverted catch (${cLbl} caught throw for ${intendedLbl}) missing "intended for ${intendedLbl}": "${decHeadline}"`);
+        }
+      }
+      if (intendedLbl && new RegExp(`(hit read \\d+|screen|throw|pass|route) to ${intendedLbl}\\b`, "i").test(notesBlob)) {
+        bad("cross_line_agreement", `Snap note credits intended target "${intendedLbl}" instead of actual catcher "${cLbl}": ${notesBlob}`);
+      }
+    }
 
     // 6. snap_notes_record_truth: every Snap note in fb.reasons matches the snap record
     counts.snap_notes_record_truth += 1;
@@ -3132,7 +3174,7 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
       const visibleNotes = fb.reasons.filter((r) => {
         const t = r.text.toLowerCase();
         if (/drawn up for|is a look .* beats|it won \d+% of the replays|^over \d+ (replays|tries):/i.test(t)) return false;
-        if (decPart === "BOX" && /outnumbered up front|you had the numbers|he was playing (run|pass)/.test(t)) return false;
+        if (decPart === "BOX" && /outnumbered up front|you had the numbers|he was playing (run|pass)|^even box \(|run-side blocking leverage/.test(t)) return false;
         if (/nobody bit on the fake/.test(t) && /nobody bought the fake/.test(alertText)) return false;
         if (/is gassed/.test(t) && /gassed/.test(alertText)) return false;
         if (/seen .* already/.test(t) && /has seen/.test(alertText)) return false;
@@ -4300,6 +4342,62 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
         outlook: { runRead: 0.6, factors: [{ label: "outnumbered", v: -0.7 }, { label: "keyed", v: -0.5 }], box: { hats: { play: 4, back: 3, count: 7 }, blk: { play: 3, back: 3, count: 6 }, edge: -1 } },
       };
       p.result = { kind: "run", yards: 20, t: 2.7 };
+    },
+  });
+
+  // 9f. Fifth-pass follow-up re-check probes (F20/F28 fractional men & extra-man clash, F07 catcher vs intended target)
+  runSynth("P5F-F20-7v7-float-box-and-extra-man", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.65 }),
+    sit: SIT,
+    grade: gC,
+    expectedId: "BOX",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.run = {
+        roll: { yards: 2, broke: false },
+        outlook: { runRead: 0.65, factors: [{ label: "outnumbered", v: -0.5 }], box: { hats: { play: 4.0, back: 3.0, count: 7 }, blk: { play: 3.9, back: 3.1, count: 7 }, edge: -0.3 } },
+      };
+      p.result = { kind: "run", yards: 2, t: 1.8 };
+    },
+  });
+  runSynth("P5F-F28-6v6-float-box", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.45 }),
+    sit: SIT,
+    grade: gA,
+    expectedId: "BOX",
+    expectedTone: "good",
+    mutate: (p) => {
+      p.run = {
+        roll: { yards: 13, broke: false },
+        outlook: { runRead: 0.45, factors: [{ label: "numbers", v: 0.8 }], box: { hats: { play: 2.5, back: 3.5, count: 6 }, blk: { play: 3.3, back: 2.7, count: 6 }, edge: 0.8 } },
+      };
+      p.result = { kind: "run", yards: 13, t: 2.4 };
+    },
+  });
+  runSynth("P5F-F07-catcher-differs-from-target", {
+    call: cScreen,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.35 }),
+    sit: { down: 2, togo: 6, los: 35, ballX: 160 / 6, quarter: 1, clock: 700, margin: 0 },
+    grade: gA,
+    expectedId: "THROW_COMPLETE",
+    expectedTone: "good",
+    mutate: (p) => {
+      const yRec = p.state.byRole.rb;
+      const zRec = p.state.byRole.f1;
+      p.ai.threw = { id: yRec.id, why: "read", real: 0.96 };
+      p.state.throwInfo = {
+        t: 1.3,
+        targetId: yRec.id,
+        throwaway: false,
+        pressure: "clean",
+        readSnapshot: [
+          { id: yRec.id, label: yRec.label, readNum: 1, sep: 4.6, depth: -1, open: 0.96 },
+          { id: zRec.id, label: zRec.label, readNum: 2, sep: 1.8, depth: 2, open: 0.72 },
+        ],
+      };
+      p.result = { kind: "complete", yards: 8, catcher: zRec.id, t: 2.5 };
     },
   });
 
