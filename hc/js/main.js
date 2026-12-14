@@ -2554,7 +2554,7 @@ function frame(now) {
           ? s.t - s.atLineT >= 0.75
           : m.type === "jet"
             ? m.progress > 0.65
-            : m.done && app.play.motionDoneT !== null && s.t - app.play.motionDoneT >= (m.type === "shift" ? 0.65 : 0.25);
+            : m.done && app.play.motionDoneT !== null && s.t - app.play.motionDoneT >= 0.25;
       if (nearSnap) {
         app.hutSaid = true;
         events.emit(EV.HUT, { text: "Hut!", n: 1, playClock: null, phase: "presnap" });
