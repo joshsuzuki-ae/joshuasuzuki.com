@@ -1,5 +1,5 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
-import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes } from "./motion.js";
+import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes, tacklePlan, tackleCarry } from "./motion.js";
 
 export { FALL };
 
@@ -681,7 +681,7 @@ const FIXED = { down: 1, load: 1, ride: 1, mesh: 1, flip: 1, three: 1, two: 1, h
 // girth, round: his hands are that far from the middle of the man's hips,
 // that many radians round from straight through them. under: how far under
 // the man's hips they are, at the top of his thighs.
-const WRAP = { by: 0.36, behind: 0.3, aside: 0.34, girth: 0.2, round: 0.9, under: 0.1 };
+const WRAP = { by: 0.44, behind: 0.3, aside: 0.25, girth: 0.2, round: 0.9, under: 0.1 };
 // A quarterback's slide: he gives himself up feet first, sitting down and
 // going onto his back as a man hit from in front does, and slides on the
 // way he was running, losing `slows` yards a second each second (more, from
@@ -735,7 +735,7 @@ const SIT_UP = [0.42, 0.74];
 // at `b` and `K3` at 1, without stopping at any of them. `lead` is how much
 // faster than that it leaves the first (a man who was running goes down
 // faster than one who stood). `out` may be `K0`.
-function through(K0, K1, K2, K3, a, b, s, lead, out) {
+function through(K0, K1, K2, K3, a, b, s, lead, out, vIn = null, span = 1) {
   const t = clamp(s, 0, 1);
   for (let n = 0; n < N * 3; n++) {
     const m1 = (K2[n] - K0[n]) / b;
@@ -746,7 +746,7 @@ function through(K0, K1, K2, K3, a, b, s, lead, out) {
     let v1;
     let h;
     let u;
-    if (t < a) [p0, p1, v0, v1, h, u] = [K0[n], K1[n], ((K1[n] - K0[n]) / a) * lead, m1, a, t / a];
+    if (t < a) [p0, p1, v0, v1, h, u] = [K0[n], K1[n], vIn && LEG_POINT[(n / 3) | 0] ? vIn[n] * span : ((K1[n] - K0[n]) / a) * lead, m1, a, t / a];
     else if (t < b) [p0, p1, v0, v1, h, u] = [K1[n], K2[n], m1, m2, b - a, (t - a) / (b - a)];
     else [p0, p1, v0, v1, h, u] = [K2[n], K3[n], m2, (K3[n] - K2[n]) / (1 - b), 1 - b, (t - b) / (1 - b)];
     const u2 = u * u;
@@ -781,7 +781,9 @@ function reach(P, sh, to, side, k, build) {
   ux /= far;
   uy /= far;
   uz /= far;
-  const d = Math.min(far, DIM.upperArm + DIM.foreArm - 1e-3);
+  const maxD = DIM.upperArm + DIM.foreArm - 0.015;
+  const soft = maxD * 0.92;
+  const d = far <= soft ? far : soft + (maxD - soft) * Math.tanh((far - soft) / (maxD - soft));
   const along = (DIM.upperArm * DIM.upperArm - DIM.foreArm * DIM.foreArm + d * d) / (2 * d);
   const out = Math.sqrt(Math.max(0, DIM.upperArm * DIM.upperArm - along * along));
   // Out to his side and down, squared to the arm.
@@ -819,14 +821,16 @@ function shoulderAt(P, side, build) {
 }
 
 // The points with his hips `d` yards lower and his feet where they were:
-// his knees bend to make it up.
-function crouch(P, d) {
+// his knees bend to make it up (`bk` fades the knee-IK weight smoothly out
+// as `d` approaches zero so the knee never snaps off in a single frame).
+function crouch(P, d, bk = 1) {
   for (const i of [PELVIS, ...UPPER]) P[i * 3 + 2] -= d;
   // (His legs are drawn from just under his hips' middle, wherever the
   // take had its hip joints: the knees are bent from there.)
   for (const [hip, knee, ankle] of LEGS) {
-    P[hip * 3 + 2] = P[PELVIS * 3 + 2] - 0.02;
-    bend(P, hip, knee, ankle, 1);
+    const raw = P[hip * 3 + 2] - d;
+    P[hip * 3 + 2] = raw + (P[PELVIS * 3 + 2] - 0.02 - raw) * bk;
+    bend(P, hip, knee, ankle, bk);
   }
   return P;
 }
@@ -953,7 +957,7 @@ export function createCaptured(lib) {
 
   // A man `s` of the way from how he stood (`from`) to lying on his front.
   // `out` may be `from`.
-  function goDown(out, from, s, role, build, lead = 1) {
+  function goDown(out, from, s, role, build, lead = 1, vIn = null, span = 1) {
     let K1;
     if (role === "tackler") {
       // The lunge, where he is: the recorded dive carries its man a yard.
@@ -966,7 +970,7 @@ export function createCaptured(lib) {
       }
     } else K1 = fromPose(BUCKLE, build, B);
     const [a, b] = PASSED[role === "tackler" ? "tackler" : "tackled"];
-    return through(from, K1, fromPose(role === "tackler" ? LAID_OUT : KNEES, build, C), sample("fallFront", LAND, D), a, b, s, lead, out);
+    return through(from, K1, fromPose(role === "tackler" ? LAID_OUT : KNEES, build, C), sample("fallFront", LAND, D), a, b, s, lead, out, vIn, span);
   }
 
   // it: { p, pose, x, y, build, v } from the scene; ctx: { state, deadFor,
@@ -978,7 +982,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p, it.uni));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), has: false, stood: null, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -1054,20 +1058,35 @@ export function createCaptured(lib) {
       }
     }
     if (fell) {
-      const was = r.down && !r.down.kept ? r.down : { hx: 0, hy: 0 };
+      const was = r.down && !r.down.kept ? r.down : { hx: 0, hy: 0, tOff: 0 };
       // (A quarterback who slides: the way he was running, and how fast.)
       const sp = Math.hypot(p.vx || 0, p.vy || 0);
       const slide = pose.role !== "slid" ? null : was.slide || { ux: sp > 0.5 ? p.vx / sp : cf, uy: sp > 0.5 ? p.vy / sp : sf, v: sp };
-      r.down = { t0: now - Math.max(0, ctx.deadFor || 0), role: pose.role, back: !!pose.back, wrap: pose.wrap || null, slide, t: was.rises || upTimes(pose, p.id, ctx.eyes === p.id), rises: was.rises || null, lay: was.lay || null, face, x: it.x, y: it.y, hx: was.hx, hy: was.hy, kept: false };
+      const plan = was.plan !== undefined ? was.plan : tacklePlan(state, ctx.fallers);
+      const tOff = r.down && !r.down.kept ? was.tOff : !ctx.deadFor && r.has && !jump && dt > 0 ? dt : 0;
+      r.down = { t0: now - Math.max(0, ctx.deadFor || 0), tOff, role: pose.role, back: !!pose.back, wrap: pose.wrap || null, plan, slide, t: was.rises || upTimes(pose, p.id, ctx.eyes === p.id), rises: was.rises || null, lay: was.lay || null, face, x: it.x, y: it.y, hx: was.hx, hy: was.hy, kept: false };
     }
     const d = r.down;
     const going = !!d;
     const floored = kind === "down" && pose.role === "floored";
-    if (!going && !floored) r.stood = null;
-    else if (!r.stood) {
-      // How he stood, and how fast he was going, when he went.
+    if (!going && !floored) {
+      r.stood = null;
+      r.vel = null;
+      r.over0 = 0;
+    } else if (!r.stood) {
+      // How he stood, how fast his joints were moving, and how fast he was going.
       r.stood = new Float32Array(r.has ? r.out : P);
-      r.lead = d && d.role === "tackler" ? 1 : clamp(0.7 + r.sp / 4, 1, 2);
+      if (r.has && r.hasPrev && !jump && dt > 1e-4) {
+        r.vel = new Float32Array(N * 3);
+        for (let i = 0; i < N * 3; i++) {
+          let v = clamp((r.out[i] - r.prev[i]) / dt, -6, 6);
+          const j = (i / 3) | 0;
+          if (i % 3 === 2 && v > 0 && (j === PELVIS || UPPER.includes(j))) v = 0;
+          r.vel[i] = v;
+        }
+      } else r.vel = null;
+      r.over0 = d && d.back ? Math.max(0, sample("fallBack", 0, B)[PELVIS * 3 + 2] - r.stood[PELVIS * 3 + 2]) : 0;
+      r.lead = d && d.role === "tackler" ? (d.plan && d.plan.carry ? 0 : 1) : clamp(0.7 + r.sp / 4, 1, 2);
       r.floored = 0;
     }
     if (kind === "throw" || kind === "load") {
@@ -1146,17 +1165,20 @@ export function createCaptured(lib) {
         // the hole) sits down where he stands and goes onto his back.
         sample("fallBack", u, P);
         // (The take starts from standing tall. He starts from however he
-        // stood, and never rises from there.)
+        // stood, and never rises from there; fade the crouch out smoothly
+        // so the knee IK never drops out in one frame.)
         const over = P[PELVIS * 3 + 2] - r.stood[PELVIS * 3 + 2];
-        if (over > 0) crouch(P, over);
+        const drop = Math.max(over, r.over0 * (1 - smooth(0, 0.35, u)));
+        if (drop > 0) crouch(P, drop, smooth(0, 0.06, drop));
         key = "fallBack";
       } else {
         // The man tackled and the man who tackled him: down in FALL seconds
         // (the tackler with his man, who takes longer onto his back), then
         // settling as the recorded man did.
         const fall = d.wrap && d.wrap.back ? FALL_BACK : FALL;
-        if (u < fall) goDown(P, r.stood, u / fall, d.role, build, r.lead);
-        else sample("fallFront", LAND + (u - fall), P);
+        const ug = u + d.tOff;
+        if (ug < fall) goDown(P, r.stood, ug / fall, d.role, build, r.lead, r.vel, fall);
+        else sample("fallFront", LAND + (ug - fall), P);
         key = "fall";
       }
     } else if (floored) {
@@ -1359,6 +1381,10 @@ export function createCaptured(lib) {
     }
     r.w = w;
     if (jump) r.fade = 1;
+    if (r.has && !jump) {
+      r.prev.set(r.out);
+      r.hasPrev = true;
+    } else if (jump) r.hasPrev = false;
     if (r.fade < 1) {
       r.fade = Math.min(1, r.fade + dt / r.over);
       const k = 1 - smooth(0, 1, r.fade);
@@ -1388,6 +1414,9 @@ export function createCaptured(lib) {
       if (!d.kept) [d.face, d.x, d.y] = [face, it.x, it.y];
       const cf = Math.cos(d.face);
       const sf = Math.sin(d.face);
+      // Momentum carry into the turf when createAfter is not driving his spot
+      // (the player the camera sits in, replays, or callers without createAfter).
+      const carried = !it.v && d.plan && !d.slide ? tackleCarry(d.plan, p.id, u, scale) : null;
       // The tackler wraps the man he hit: his shoulders at the man's hips,
       // his head to one side of them, his arms round them, all the way
       // down. He lets go as he gets up.
@@ -1395,14 +1424,19 @@ export function createCaptured(lib) {
       const on = !!hip && now - hip.t < 0.2 ? smooth(0.02, WRAP.by, u) : 0;
       // (A man who stays down never lets go.)
       const w = on * (Number.isFinite(d.t.rise) ? 1 - smooth(d.t.rise - 0.15, d.t.rise + 0.25, u) : 1);
-      if (on > 0 && u < d.t.rise) {
-        // Where the middle of his shoulders goes: behind the man's hips the
-        // way he is turned (the way he came at first, the way his man goes
-        // down by the end), and across to the side his head goes.
-        const want = [hip.x - cf * WRAP.behind * k + sf * d.wrap.side * WRAP.aside * k, hip.y - sf * WRAP.behind * k - cf * d.wrap.side * WRAP.aside * k];
-        const mid = shoulderAt(r.out, 0, build);
-        d.hx = (want[0] - (d.x + (mid[0] * cf + mid[1] * sf) * k)) * on;
-        d.hy = (want[1] - (d.y + (mid[0] * sf - mid[1] * cf) * k)) * on;
+      if (d.wrap && u < d.t.rise) {
+        const [bx, by] = carried ? [carried.dx, carried.dy] : [0, 0];
+        if (on > 0) {
+          // Where the middle of his shoulders goes: behind the man's hips the
+          // way he is turned (the way he came at first, the way his man goes
+          // down by the end), and across to the side his head goes.
+          const want = [hip.x - cf * WRAP.behind * k + sf * d.wrap.side * WRAP.aside * k, hip.y - sf * WRAP.behind * k - cf * d.wrap.side * WRAP.aside * k];
+          const mid = shoulderAt(r.out, 0, build);
+          d.hx = bx + (want[0] - (d.x + bx + (mid[0] * cf + mid[1] * sf) * k)) * on;
+          d.hy = by + (want[1] - (d.y + by + (mid[0] * sf - mid[1] * cf) * k)) * on;
+        } else [d.hx, d.hy] = [bx, by];
+      } else if (!d.wrap && carried && u < d.t.rise) {
+        [d.hx, d.hy] = [carried.dx, carried.dy];
       }
       // A slide: feet first, on over the turf the way he was running until
       // it stops him.

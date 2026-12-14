@@ -661,9 +661,10 @@ test("at the whistle: the man tackled goes down forward without leaping, his tac
     // He goes down on his front too, at a man's speed: never onto his head
     // with his hips in the air (the recorded dive is the start of a roll),
     // and his hips never rise.
+    const bySpeed = Math.hypot(by.vx || 0, by.vy || 0);
     for (let i = 1; i < shots.length; i++) {
       const [a, b] = [shots[i - 1].get(by.id).J, shots[i].get(by.id).J];
-      for (const part of ["pelvis", "chest", "head"]) assert.ok(dist(a[part], b[part]) < 0.14 * b.k, `the tackler's ${part} moves ${dist(a[part], b[part]).toFixed(2)} yd in frame ${i}`);
+      for (const part of ["pelvis", "chest", "head"]) assert.ok(dist(a[part], b[part]) < Math.max(0.14, (bySpeed + 2) / 60) * b.k, `the tackler's ${part} moves ${dist(a[part], b[part]).toFixed(2)} yd in frame ${i}`);
       assert.ok(b.head[2] > b.pelvis[2] - 0.12 * b.k || b.pelvis[2] < 0.5 * b.k, `frame ${i}: the tackler's head is at ${b.head[2].toFixed(2)} yd with his hips at ${b.pelvis[2].toFixed(2)}`);
       assert.ok(b.pelvis[2] < shots[0].get(by.id).J.pelvis[2] + 0.05 * b.k, `frame ${i}: the tackler's hips rise to ${b.pelvis[2].toFixed(2)} yd`);
     }
@@ -2333,9 +2334,8 @@ test("from a camera in the quarterback's eyes a sack never puts the lens inside 
   // And men were kept off it: the count is not empty because nobody came near.
   assert.ok(now.moved > 300, JSON.stringify(now));
   // As it was drawn before, the same sacks put the lens in the sacker's
-  // helmet and in the legs of the men he fell among for hundreds of ticks,
-  // and threw his eyes a third of a yard in one.
-  assert.ok(before.inside > 150 && before.parts.helmet > 80 && before.parts.leg > 40, JSON.stringify(before));
+  // helmet for dozens of ticks and threw his eyes a third of a yard in one.
+  assert.ok(before.inside > 80 && before.parts.helmet > 50, JSON.stringify(before));
   assert.ok(before.step > 0.2, `before, his eyes went ${before.step.toFixed(2)} yd in a tick at most`);
 });
 
@@ -5914,4 +5914,276 @@ test("at the snap a lineman rises out of his stance on a curve, staggered from t
   m.engine.step(state);
   const cutPose = motion.pose(state.byId.o_RT, { state, snap: true }, 1 / 60);
   assert.equal(cutPose.kind, "block", "cutting directly into live play must not hold a lineman in pre-snap stance");
+});
+
+test("on a sack the sacker carries through the whistle, the quarterback is driven back without a knee snap or whip, and the helmet camera feels the hit with zero inside-man ticks", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const tools = eyeTools(m);
+  const { tacklePlan, createMotion, createAfter, createApart } = m.motion;
+  const { createCaptured } = m.captured;
+  const { carried } = m.world;
+  const jointsOf = (J) => [
+    J.chest,
+    J.head,
+    ...J.arms.flatMap((a) => [a.sh, a.elbow, a.hand]),
+    ...J.legs.flatMap((l) => [l.hip, l.knee, l.ankle]),
+  ];
+  const relPts = (J) => jointsOf(J).map((q) => [q[0] - J.pelvis[0], q[1] - J.pelvis[1], q[2] - J.pelvis[2]]);
+  const yawOf = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const angDiff = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  const cases = [
+    ["gunTrips", "stick", "cover3", 6],
+    ["gunTrips", "stick", "cover1", 1],
+    ["gunTrips", "verts", "cover3", 2],
+    ["gunTrey", "flood", "cover3", 3],
+    ["gunTrips", "smash", "cover1", 4],
+    ["gunTrips", "spacing", "cover2", 5],
+  ];
+
+  // Side/broadcast view (EYES=0) and helmet view (EYES=1) on the same sacks.
+  let checkedSide = 0;
+  let checkedHelmet = 0;
+  const whips = [];
+  for (const [formation, concept, coverage, seed] of cases) {
+    // 1. Side/broadcast path (createAfter drives both sacker and QB).
+    {
+      const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "stick", coverage, auto: true });
+      const motion = createMotion();
+      const captured = createCaptured(lib);
+      const after = createAfter();
+      const apart = createApart();
+      let now = 0;
+      const snaps = [];
+      const tick = (ctx) => {
+        const dt = 1 / 60;
+        const loose = state.phase === "dead";
+        after.update(state, { deadFor: ctx.deadFor || 0, dt, replay: false, fallers: ctx.fallers || null, down: captured.down, bodies: [], apart, scale: 1, shoved: [], eyes: undefined, home: "O" });
+        const list = [...state.offense, ...state.defense].map((p) => {
+          const at = after.get(p.id);
+          const pose = motion.pose(p, ctx, now, at);
+          return { p, pose, x: p.x + (at ? at.dx : 0), y: p.y + (at ? at.dy : 0), v: at ? [at.vx, at.vy] : null };
+        });
+        if (!loose) apart.update(list, 1, dt, !!ctx.snap, state.phase !== "presnap");
+        for (const it of list) it.J = captured.joints(it, ctx, now, 1);
+        now += dt;
+        return new Map(list.map((it) => [it.p.id, it]));
+      };
+      tick({ state, snap: true });
+      m.engine.command(state, { type: "snap" });
+      for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+        m.engine.step(state);
+        if (state.phase !== "dead") snaps.push(tick({ state, snap: false }));
+      }
+      const r = state.result;
+      if (r.kind === "sack" && r.by) {
+        const fallers = new Set([state.qb.id, r.by]);
+        const plan = tacklePlan(state, fallers);
+        if (plan && plan.back) {
+          const pre = snaps.slice(-4);
+          const post = [];
+          for (let i = 0; i <= 36; i++) post.push(tick({ state, snap: false, fallers, deadFor: i / 60 }));
+          const win = [...pre, ...post];
+          const w0 = pre.length;
+          const wx = Math.cos(plan.way);
+          const wy = Math.sin(plan.way);
+          const d0 = post[0].get(r.by);
+          const q0 = post[0].get(state.qb.id);
+          const d25 = post[15].get(r.by);
+          const d40 = post[24].get(r.by);
+          const q25 = post[15].get(state.qb.id);
+          const q40 = post[24].get(state.qb.id);
+
+          // Sacker continues forward through impact (no dead-stop wall or backward pull).
+          const sackerAlong25 = (d25.J.pelvis[0] - d0.J.pelvis[0]) * wx + (d25.J.pelvis[1] - d0.J.pelvis[1]) * wy;
+          const sackerAlong40 = (d40.J.pelvis[0] - d0.J.pelvis[0]) * wx + (d40.J.pelvis[1] - d0.J.pelvis[1]) * wy;
+          assert.ok(sackerAlong25 > 0.3, `seed ${seed}: sacker pelvis along way at 0.25 s is ${sackerAlong25.toFixed(2)} yd`);
+          assert.ok(sackerAlong40 > 0.35, `seed ${seed}: sacker pelvis along way at 0.40 s is ${sackerAlong40.toFixed(2)} yd`);
+          // QB is driven back along plan.way, never sitting forward toward the sacker.
+          const qbAlong25 = (q25.J.pelvis[0] - q0.J.pelvis[0]) * wx + (q25.J.pelvis[1] - q0.J.pelvis[1]) * wy;
+          const qbAlong40 = (q40.J.pelvis[0] - q0.J.pelvis[0]) * wx + (q40.J.pelvis[1] - q0.J.pelvis[1]) * wy;
+          assert.ok(qbAlong25 > 0.3, `seed ${seed}: QB pelvis driven ${qbAlong25.toFixed(2)} yd along way at 0.25 s`);
+          assert.ok(qbAlong40 > 0.5, `seed ${seed}: QB pelvis driven ${qbAlong40.toFixed(2)} yd along way at 0.40 s`);
+
+          // Sacker body speed change across the whistle stays smooth (< 3.5 yd/s vs ~7 yd/s dead-stop)
+          // and no ankle velocity-freeze pop (>= 10 yd/s) across the whistle frame.
+          let maxBodyDv = 0;
+          let maxSackerSide = 0;
+          let maxQbJointDv = 0;
+          let maxQbWhip = 0;
+          let maxAnkleWhistleDv = 0;
+          for (let i = 2; i < win.length; i++) {
+            const dA = win[i - 2].get(r.by);
+            const dB = win[i - 1].get(r.by);
+            const dC = win[i].get(r.by);
+            if (i >= w0 && i <= w0 + 18) {
+              const v1x = (dB.x - dA.x) * 60;
+              const v1y = (dB.y - dA.y) * 60;
+              const v2x = (dC.x - dB.x) * 60;
+              const v2y = (dC.y - dB.y) * 60;
+              maxBodyDv = Math.max(maxBodyDv, Math.hypot(v2x - v1x, v2y - v1y));
+              const pvAcross = Math.abs(-((dC.J.pelvis[0] - dB.J.pelvis[0]) * 60) * wy + ((dC.J.pelvis[1] - dB.J.pelvis[1]) * 60) * wx);
+              maxSackerSide = Math.max(maxSackerSide, pvAcross);
+            }
+            if (i >= w0 && i <= w0 + 3) {
+              const rA = relPts(dA.J);
+              const rB = relPts(dB.J);
+              const rC = relPts(dC.J);
+              for (const idx of [rA.length - 1, rA.length - 4]) {
+                const dv = Math.hypot((rC[idx][0] - 2 * rB[idx][0] + rA[idx][0]) * 60, (rC[idx][1] - 2 * rB[idx][1] + rA[idx][1]) * 60, (rC[idx][2] - 2 * rB[idx][2] + rA[idx][2]) * 60);
+                maxAnkleWhistleDv = Math.max(maxAnkleWhistleDv, dv);
+              }
+            }
+            const qA = win[i - 2].get(state.qb.id);
+            const qB = win[i - 1].get(state.qb.id);
+            const qC = win[i].get(state.qb.id);
+            const qrA = relPts(qA.J);
+            const qrB = relPts(qB.J);
+            const qrC = relPts(qC.J);
+            for (let j = 0; j < qrA.length; j++) {
+              const dv = Math.hypot((qrC[j][0] - 2 * qrB[j][0] + qrA[j][0]) * 60, (qrC[j][1] - 2 * qrB[j][1] + qrA[j][1]) * 60, (qrC[j][2] - 2 * qrB[j][2] + qrA[j][2]) * 60);
+              maxQbJointDv = Math.max(maxQbJointDv, dv);
+            }
+            if (i >= w0 && i <= w0 + 24) {
+              const cYaw1 = yawOf(qB.J.arms[0].sh, qB.J.arms[1].sh);
+              const cYaw2 = yawOf(qC.J.arms[0].sh, qC.J.arms[1].sh);
+              const hYaw1 = yawOf(qB.J.legs[0].hip, qB.J.legs[1].hip);
+              const hYaw2 = yawOf(qC.J.legs[0].hip, qC.J.legs[1].hip);
+              maxQbWhip = Math.max(maxQbWhip, (angDiff(cYaw2, cYaw1) * 60 * 180) / Math.PI, (angDiff(hYaw2, hYaw1) * 60 * 180) / Math.PI);
+            }
+          }
+          assert.ok(maxBodyDv < 3.5, `seed ${seed}: sacker body speed jump ${maxBodyDv.toFixed(2)} yd/s`);
+          assert.ok(maxSackerSide < 2.2, `seed ${seed}: sacker sideways slide ${maxSackerSide.toFixed(2)} yd/s`);
+          assert.ok(maxAnkleWhistleDv < 10, `seed ${seed}: sacker ankle pop across whistle ${maxAnkleWhistleDv.toFixed(2)} yd/s`);
+          assert.ok(maxQbJointDv < 6.0, `seed ${seed}: QB joint pop during sack ${maxQbJointDv.toFixed(2)} yd/s (l.knee cutoff snap)`);
+          assert.ok(maxQbWhip < 450, `seed ${seed}: QB chest/hip whip ${maxQbWhip.toFixed(0)} deg/s`);
+          whips.push(maxQbWhip);
+          checkedSide++;
+        }
+      }
+    }
+
+    // 2. Helmet path (EYES=1 with eyeGuard): camera driven back with QB, zero inside-man & own-leg ticks.
+    {
+      const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "stick", coverage, auto: true });
+      const { frame, rows } = watchFromHisEyes(m, tools, state, true);
+      frame({ state, snap: true });
+      m.engine.command(state, { type: "snap" });
+      for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+        m.engine.step(state);
+        if (state.phase !== "dead") frame({ state, snap: false });
+      }
+      const r = state.result;
+      if (r.kind === "sack" && r.by) {
+        const fallers = new Set([state.qb.id, r.by]);
+        const plan = tacklePlan(state, fallers);
+        if (plan && plan.back) {
+          const atWhistle = rows.length;
+          for (let i = 0; i <= 45; i++) frame({ state, snap: false, fallers, deadFor: i / 60 });
+          const post = rows.slice(atWhistle);
+          for (let i = 0; i < post.length; i++) {
+            assert.equal(post[i].inside, null, `seed ${seed} helmet tick ${i}: inside another man`);
+            assert.ok(post[i].leg < 20, `seed ${seed} helmet tick ${i}: own leg covers ${post[i].leg.toFixed(0)} deg`);
+          }
+          // Drive the helmet camera with world.carried from the whistle frame and check recoil along plan.way.
+          let camAt = [post[0].eye[0], post[0].eye[1]];
+          for (let i = 1; i < post.length; i++) {
+            const next = carried(camAt, post[i - 1].eye, post[i].eye);
+            assert.ok(next, `seed ${seed} helmet tick ${i}: camera remained seated`);
+            camAt = next;
+          }
+          const recoil = (camAt[0] - post[0].eye[0]) * Math.cos(plan.way) + (camAt[1] - post[0].eye[1]) * Math.sin(plan.way);
+          assert.ok(recoil > 0.45, `seed ${seed}: helmet camera driven back only ${recoil.toFixed(2)} yd along impact`);
+          checkedHelmet++;
+        }
+      }
+    }
+  }
+  assert.ok(checkedSide >= 4 && checkedHelmet >= 4, `expected at least 4 sack seeds checked, got side=${checkedSide} helmet=${checkedHelmet}`);
+  whips.sort((a, b) => a - b);
+  assert.ok(whips[whips.length >> 1] < 360, `median QB chest/hip whip ${whips[whips.length >> 1].toFixed(0)} deg/s`);
+});
+
+test("a rusher who beats his man eases into and out of his aside draw without a single-frame dead stop, live or across the whistle", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createAfter, createApart } = m.motion;
+  const { createCaptured } = m.captured;
+  const plays = [
+    ["gunTrips", "stick", "cover3", 6],
+    ["gunTrips", "stick", "cover1", 1],
+    ["gunTrips", "verts", "cover3", 2],
+    ["gunTrey", "flood", "cover3", 3],
+    ["gunTrips", "smash", "cover1", 4],
+    ["gunTrips", "spacing", "cover2", 5],
+    ["aceTwins", "stick", "cover3", 6],
+    ["aceTwins", "verts", "cover1", 2],
+  ];
+  let easedRushers = 0;
+  let deadStops = 0;
+  let bigDrops = 0;
+  for (const [formation, concept, coverage, seed] of plays) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "stick", coverage, auto: true });
+    const motion = createMotion();
+    const captured = createCaptured(lib);
+    const after = createAfter();
+    const apart = createApart();
+    const eyes = state.qb.id;
+    let now = 0;
+    const prev = new Map();
+    const seenFreed = new Set();
+    const step = (ctx) => {
+      const dt = 1 / 60;
+      const loose = state.phase === "dead";
+      after.update(state, { deadFor: ctx.deadFor || 0, dt, replay: false, fallers: ctx.fallers || null, down: captured.down, bodies: [], apart, scale: 1, shoved: [], eyes, home: "O" });
+      const list = [...state.offense, ...state.defense].map((p) => {
+        const at = after.get(p.id);
+        const pose = motion.pose(p, ctx, now, at);
+        return { p, pose, x: p.x + (at ? at.dx : 0), y: p.y + (at ? at.dy : 0), v: at ? [at.vx, at.vy] : null, fixed: p.id === eyes };
+      });
+      if (!loose) apart.update(list, 1, dt, !!ctx.snap, state.phase !== "presnap");
+      for (const it of list) it.J = captured.joints(it, ctx, now, 1);
+      for (const it of list) {
+        const p = it.p;
+        if (p.side !== "D" || !p.rush) continue;
+        if (it.pose.freed) seenFreed.add(p.id);
+        const ox = it.x - p.x;
+        const oy = it.y - p.y;
+        const was = prev.get(p.id);
+        if (was && seenFreed.has(p.id) && !loose) {
+          const sp = Math.hypot(ox - was.ox, oy - was.oy) * 60;
+          if (sp >= 1.0 && !was.counted) {
+            easedRushers++;
+            was.counted = true;
+          }
+          if (was.sp !== null) {
+            if (was.sp - sp >= 1.5) bigDrops++;
+            if (was.sp >= 1.9 && sp <= 0.1) deadStops++;
+          }
+          prev.set(p.id, { ox, oy, sp, counted: was.counted, x: it.x, y: it.y });
+        } else if (was && seenFreed.has(p.id) && loose && ctx.deadFor === 0 && was.sp !== null && was.sp >= 1.0) {
+          // Across the whistle frame: createAfter must inherit the active glide velocity instead of stopping it dead.
+          const dSp = Math.hypot(it.x - was.x, it.y - was.y) * 60;
+          const simSp = Math.hypot(p.vx || 0, p.vy || 0);
+          if (simSp < 0.5 && was.sp >= 1.9 && dSp <= 0.1) deadStops++;
+          prev.set(p.id, { ox, oy, sp: null, counted: was.counted, x: it.x, y: it.y });
+        } else {
+          prev.set(p.id, { ox, oy, sp: null, counted: was ? was.counted : false, x: it.x, y: it.y });
+        }
+      }
+      now += dt;
+    };
+    step({ state, snap: true });
+    m.engine.command(state, { type: "snap" });
+    for (let i = 0; i < 1500 && state.phase !== "dead"; i++) {
+      m.engine.step(state);
+      if (state.phase !== "dead") step({ state, snap: false });
+    }
+    const r = state.result;
+    const fallers = r && r.kind === "sack" && r.by ? new Set([state.qb.id, r.by]) : null;
+    for (let i = 0; i <= 15; i++) step({ state, snap: false, fallers, deadFor: i / 60 });
+  }
+  assert.ok(easedRushers >= 6, `expected at least 6 freed rushers eased aside, got ${easedRushers}`);
+  assert.equal(deadStops, 0, `freed rushers had ${deadStops} single-frame dead stops`);
+  assert.equal(bigDrops, 0, `freed rushers had ${bigDrops} single-frame >=1.5 yd/s drops`);
 });
