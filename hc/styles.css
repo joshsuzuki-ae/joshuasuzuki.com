@@ -96,7 +96,19 @@ body {
 }
 
 .hc .toast {
+  top: auto;
+  bottom: calc(var(--sheet-h, 0px) + 12px);
   z-index: 6;
+}
+
+.hc-stage.live .toast {
+  top: auto;
+  bottom: 18px;
+}
+
+.hc-stage.live.has-result .toast {
+  top: 64px;
+  bottom: auto;
 }
 
 .hc-skip {
@@ -130,8 +142,12 @@ body {
   top: var(--s3);
   right: var(--s3);
   width: 288px;
-  max-height: calc(100% - 24px);
-  overflow: hidden;
+  max-height: max(120px, calc(100% - var(--sheet-h, 330px) - 24px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
   padding: var(--s3);
   border-radius: var(--r-md);
   background: rgba(9, 13, 22, 0.9);
@@ -270,6 +286,7 @@ body {
   left: var(--s3);
   right: var(--s3);
   bottom: 0;
+  max-height: min(440px, 56%);
   display: flex;
   flex-direction: column;
   border-radius: 14px 14px 0 0;
@@ -279,6 +296,10 @@ body {
   z-index: 5;
   transition: transform 0.32s var(--ease);
   overflow: hidden;
+}
+
+.hc-sheet.is-build {
+  max-height: min(410px, 52%);
 }
 
 .hc-stage.live .hc-sheet {
@@ -366,7 +387,7 @@ body {
 /* Ready-made calls for the situation. */
 .hc-quick {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--qcount, 5), minmax(0, 1fr));
   gap: 8px;
   padding: 10px var(--s3) 8px;
   border-bottom: 1px solid var(--rule);
@@ -387,7 +408,7 @@ body {
   transition: background 0.1s linear;
 }
 
-.hc-q:hover:not(:disabled) {
+.hc-q:not(.on):not(:disabled):hover {
   background: #fff;
 }
 
@@ -407,6 +428,11 @@ body {
   color: var(--paper);
   border-color: var(--ink);
   border-left-color: var(--kc, var(--ink-2));
+}
+
+.hc-q.on:hover {
+  background: #1e2736;
+  color: var(--paper);
 }
 
 .hc-q.on kbd {
@@ -460,13 +486,17 @@ body {
 
 /* Six columns, in the order the call is spoken. */
 .hc-cols {
+  flex: 1 1 auto;
   display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(0, 0.95fr) minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 1.25fr);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.05fr) minmax(0, 0.85fr) minmax(0, 1fr) minmax(0, 2.05fr) minmax(0, 1.15fr);
   min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .hc-col {
   min-width: 0;
+  overflow: hidden;
   padding: 8px 8px 10px;
   border-right: 1px solid var(--rule);
 }
@@ -485,6 +515,8 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
   margin: 0 0 6px;
   padding: 0 4px;
   color: var(--ink-2);
@@ -494,6 +526,8 @@ body {
 }
 
 .hc-col h4 span {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-weight: 600;
   letter-spacing: 0;
   text-transform: none;
@@ -518,6 +552,7 @@ body {
   align-items: center;
   gap: 6px;
   width: 100%;
+  min-width: 0;
   min-height: 25px;
   padding: 2px 6px;
   border: 0;
@@ -528,13 +563,43 @@ body {
   text-align: left;
 }
 
-.hc-opt:hover {
+.hc-opt:not(.on):not([disabled]):hover {
   background: rgba(20, 26, 36, 0.07);
 }
 
 .hc-opt.on {
   background: var(--ink);
   color: var(--paper);
+}
+
+.hc-opt.on:hover {
+  background: #1e2736;
+  color: var(--paper);
+}
+
+.hc-opt.has-why {
+  flex-wrap: wrap;
+  row-gap: 1px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.hc-opt.has-why .t {
+  flex: 1 1 auto;
+}
+
+.hc-opt.has-why .why {
+  flex: 0 0 100%;
+  padding-left: 20px;
+  font-size: 9.5px;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hc-opt.has-why:not(:has(.n)) .why {
+  padding-left: 0;
 }
 
 .hc-opt[disabled] {
@@ -584,12 +649,12 @@ body {
 
 /* The lineup under the columns: who is in, and how fresh. */
 .hc-foot {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: var(--s3);
-  padding: 7px var(--s3);
-  /* Room for a two-line hint, so the bar is the same height whatever the hint. */
-  min-height: calc(2.6em + 16px);
+  gap: 10px;
+  padding: 6px var(--s3);
+  min-height: calc(2.5em + 12px);
   box-sizing: border-box;
   border-top: 1px solid var(--rule);
   background: var(--paper-2);
@@ -599,7 +664,7 @@ body {
 
 .hc-lineup {
   display: flex;
-  gap: 6px;
+  gap: 5px;
   align-items: center;
 }
 
@@ -607,9 +672,9 @@ body {
   display: grid;
   grid-template-columns: auto auto;
   align-items: center;
-  column-gap: 6px;
+  column-gap: 5px;
   row-gap: 2px;
-  padding: 3px 8px 4px;
+  padding: 3px 6px 4px;
   border: 1px solid var(--rule);
   border-radius: 7px;
   background: #fffdf6;
@@ -651,17 +716,11 @@ body {
   background: #d9541e;
 }
 
-/* Up to two lines: the longer hints (a play's own note, max protect with two routes out) are cut off on
-   one line at 1366 wide. */
 .hc-hint {
   flex: 1;
   min-width: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-  line-height: 1.3;
+  font-size: 11px;
+  line-height: 1.25;
 }
 
 .hc-keys {
@@ -1251,15 +1310,19 @@ body {
 
 /* Draw-Up 4-column studio grid */
 .hc-build-grid {
+  flex: 1 1 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr) minmax(0, 2.05fr) minmax(0, 0.9fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.3fr) minmax(0, 2.05fr) minmax(0, 0.95fr);
   min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .hc-bcol {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
+  min-height: 0;
 }
 
 .hc-bgrp {
@@ -1331,13 +1394,19 @@ body {
   cursor: pointer;
 }
 
-.hc-pill:hover:not([disabled]) {
+.hc-pill:not(.on):not([disabled]):hover {
   background: #fff;
   border-color: rgba(20, 26, 36, 0.35);
 }
 
 .hc-pill.on {
   background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
+
+.hc-pill.on:hover {
+  background: #1e2736;
   color: var(--paper);
   border-color: var(--ink);
 }
@@ -1363,26 +1432,33 @@ body {
   flex: 1 1 auto;
 }
 
-.hc-shell-grid .hc-opt {
+.hc-shell-grid .hc-opt,
+.hc-motion-grid .hc-opt,
+.hc-prot-grid .hc-opt {
   min-height: 22px;
   font-size: 12px;
+  padding: 2px 5px;
 }
 
-.hc-shell-grid .hc-opt[disabled] {
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 1px;
-  padding: 3px 6px;
+.hc-motion-men .hc-pill {
+  min-height: 22px;
+  padding: 2px 3px;
+  font-size: 11px;
+}
+
+.hc-shell-grid .hc-opt[disabled],
+.hc-motion-grid .hc-opt[disabled],
+.hc-prot-grid .hc-opt[disabled] {
+  padding: 2px 5px;
 }
 
 .hc-shell-grid .hc-opt[disabled] .t {
-  overflow: visible;
-  text-overflow: clip;
   line-height: 1.1;
 }
 
-.hc-shell-grid .hc-opt[disabled] .why {
+.hc-shell-grid .hc-opt[disabled] .why,
+.hc-motion-grid .hc-opt[disabled] .why,
+.hc-prot-grid .hc-opt[disabled] .why {
   font-size: 9px;
   line-height: 1.05;
 }
@@ -1420,8 +1496,8 @@ body {
 
 .hc-bscroll {
   flex: 1 1 auto;
-  min-height: 150px;
-  max-height: 265px;
+  min-height: 110px;
+  max-height: 205px;
   overflow-y: auto;
   padding-right: 4px;
   scrollbar-width: thin;
@@ -1467,9 +1543,9 @@ body {
 
 .hc-rrow {
   display: grid;
-  grid-template-columns: 44px 44px minmax(110px, 1.15fr) 86px 76px 38px;
+  grid-template-columns: 40px 42px minmax(96px, 1fr) 78px 68px 34px;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 3px 5px;
   border: 1px solid var(--rule);
   border-radius: 7px;
@@ -1652,6 +1728,29 @@ body {
 }
 
 @media (max-height: 760px) {
+  .hc-sheet {
+    max-height: 55%;
+  }
+  .hc-sheet.is-build {
+    max-height: 53%;
+  }
+  .hc-callbar {
+    padding: 7px var(--s3);
+  }
+  .hc-saved {
+    padding: 4px var(--s3);
+  }
+  .hc-bcol {
+    padding: 6px 7px 7px;
+    gap: 4px;
+  }
+  .hc-bscroll {
+    min-height: 92px;
+    max-height: 162px;
+  }
+  .hc-rrows {
+    gap: 3px;
+  }
   .hc-opt {
     min-height: 22px;
     font-size: 12px;
@@ -1663,17 +1762,114 @@ body {
   .hc-q {
     padding: 5px 8px;
   }
+  .hc-foot {
+    padding: 5px var(--s3);
+    min-height: calc(2.4em + 10px);
+  }
+}
+
+@media (max-height: 660px) {
+  .hc-sheet {
+    max-height: 60%;
+  }
+  .hc-sheet.is-build {
+    max-height: 58%;
+  }
+}
+
+@media (max-width: 1240px) {
+  .hc-build-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 2.25fr) minmax(0, 0.95fr);
+  }
+  .hc-rrow {
+    grid-template-columns: 34px 30px minmax(72px, 1fr) 66px 54px 30px;
+    gap: 3px;
+    padding: 2px 4px;
+  }
+  .hc-rwho small {
+    display: none;
+  }
+  .hc-rdepth {
+    grid-template-columns: 18px 1fr 18px;
+  }
+  .hc-rbrk {
+    padding: 0 3px;
+    font-size: 9.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hc-rhot {
+    padding: 0 2px;
+    font-size: 9.5px;
+  }
+  .hc-pills.seven .hc-pill {
+    padding: 2px 2px;
+    font-size: 10px;
+  }
 }
 
 @media (max-width: 1100px) {
   .hc-scout {
-    width: 236px;
+    width: 224px;
+    padding: 8px;
+  }
+  .hc-callbar {
+    gap: 8px;
+    padding: 8px 10px;
   }
   .hc-call {
     font-size: var(--t-md);
   }
+  .hc-call .tok {
+    padding: 5px 7px;
+    font-size: 13px;
+  }
   .hc-section small {
     display: none;
+  }
+  .hc-cols {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.15fr) minmax(0, 0.85fr) minmax(0, 0.95fr) minmax(0, 2fr) minmax(0, 1fr);
+  }
+  .hc-col {
+    padding: 6px 5px 8px;
+  }
+  .hc-col h4 {
+    gap: 4px;
+    padding: 0 2px;
+    font-size: 10px;
+    letter-spacing: 0.05em;
+  }
+  .hc-opt {
+    gap: 4px;
+    padding: 2px 4px;
+    font-size: 11.5px;
+  }
+  .hc-opt .n {
+    width: 11px;
+  }
+  .hc-opt .x {
+    font-size: 9px;
+  }
+  .hc-opt.has-why .why {
+    padding-left: 15px;
+  }
+  .hc-opt.has-why:not(:has(.n)) .why {
+    padding-left: 0;
+  }
+  .hc-foot {
+    gap: 6px;
+    padding: 5px 8px;
+  }
+  .hc-slot {
+    padding: 2px 5px 3px;
+    font-size: 10px;
+  }
+  .hc-keys {
+    gap: 5px;
+  }
+  .hc-keys button {
+    padding: 2px 6px;
+    font-size: 10.5px;
   }
 }
 
@@ -1840,18 +2036,28 @@ html[data-look="gameday"] .hc .radio-text {
 }
 
 html[data-look="gameday"] .hc .toast {
-  top: 66px;
+  top: auto;
   left: 50%;
-  bottom: auto;
+  bottom: calc(var(--sheet-h, 0px) + 12px);
   transform: translateX(-50%);
   color: var(--ink);
   z-index: 8;
 }
 
+html[data-look="gameday"] .hc .hc-stage.live .toast {
+  top: auto;
+  bottom: 20px;
+}
+
+html[data-look="gameday"] .hc .hc-stage.live.has-result .toast {
+  top: 114px;
+  bottom: auto;
+}
+
 html[data-look="gameday"] .hc .hc-scout {
   top: 64px;
   right: 16px;
-  max-height: calc(100% - 78px);
+  max-height: max(120px, calc(100% - var(--sheet-h, 330px) - 76px));
   z-index: 4;
 }
 

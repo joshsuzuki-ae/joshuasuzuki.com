@@ -74,15 +74,15 @@ function tag(ctx, cam, p, text, bg, placed, fg = "#fff") {
   ctx.font = "700 11px system-ui, -apple-system, sans-serif";
   const w = ctx.measureText(text).width + 12;
   const h = 18;
-  let y = s.y - h - 2;
+  let y = Math.max(6, s.y - h - 2);
   // Nudge stacked blocker / skill pills cleanly upward so adjacent players never collide.
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     const box = { x0: s.x - w / 2 - 2, x1: s.x + w / 2 + 2, y0: y - 2, y1: y + h + 2 };
     if (!placed.some((q) => overlaps(box, q))) {
       placed.push(box);
       break;
     }
-    y -= h + 3;
+    y = Math.max(6, y - (h + 3));
   }
   ctx.fillStyle = bg;
   ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
@@ -124,13 +124,18 @@ export function routeList(state) {
   return list;
 }
 
-export function drawDiagram(ctx, cam, state, call) {
+export function drawDiagram(ctx, cam, state, call, hud = []) {
   const play = playOf(call);
   const los = state.los;
   const skill = state.offense.filter((p) => p.pos !== "OL" && p.pos !== "QB");
   const who = motionWho(call);
   const mover = who ? skill.find((p) => p.label === who.label) : null;
   const placed = [];
+  for (const r of hud || []) {
+    if (r && Number.isFinite(r.x0) && Number.isFinite(r.x1) && Number.isFinite(r.y1)) {
+      placed.push({ x0: r.x0 - 4, x1: r.x1 + 4, y0: 0, y1: r.y1 + 4 });
+    }
+  }
 
   if (isRun(play)) {
     const side = runSide(call);
@@ -171,21 +176,25 @@ export function drawDiagram(ctx, cam, state, call) {
       const slide = slideOf(call);
       const c = state.offense.find((p) => p.label === "C");
       if (c) {
-        arrow(
+        const seg = line(
           ctx,
-          line(
-            ctx,
-            cam,
-            [
-              { x: c.x - slide * 2.4, y: c.y - 1.35 },
-              { x: c.x + slide * 2.4, y: c.y - 1.35 },
-            ],
-            "#ff8a80",
-            3
-          ),
+          cam,
+          [
+            { x: c.x - slide * 2.4, y: c.y - 1.35 },
+            { x: c.x + slide * 2.4, y: c.y - 1.35 },
+          ],
           "#ff8a80",
-          9
+          3
         );
+        arrow(ctx, seg, "#ff8a80", 9);
+        if (seg.length >= 2) {
+          placed.push({
+            x0: Math.min(seg[0].x, seg[1].x) - 8,
+            x1: Math.max(seg[0].x, seg[1].x) + 8,
+            y0: Math.min(seg[0].y, seg[1].y) - 10,
+            y1: Math.max(seg[0].y, seg[1].y) + 10,
+          });
+        }
       }
     }
     // Reserve space for the shared renderer's numbered read chips (`1 Y`, `3 RB`)
