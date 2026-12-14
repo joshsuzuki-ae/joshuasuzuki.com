@@ -2471,3 +2471,148 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
     }
   }
 });
+
+test("dead-ball separator keeps tackle piles and defender tags spaced through the whistle", async () => {
+  if (!globalThis.location) globalThis.location = { search: "" };
+  const m = await modules();
+  const pic = await load("hc/js/picture.js");
+  const overlay = await load("qb/js/gameday/overlay.js");
+  const { FORMATIONS } = m.offense;
+  const team = m.roster.createTeam();
+
+  const SHORT = { LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", LCB: "CB", RCB: "CB", NB: "NB", FS: "FS", SS: "SS", MIKE: "M", WILL: "W", SAM: "S", DIME: "DB" };
+  const projectHead = (pose, W, H, x, y, z) => {
+    const fx = pose.lx - pose.x;
+    const fy = pose.ly - pose.y;
+    const fz = pose.lz - pose.z;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    const F = [fx / fl, fy / fl, fz / fl];
+    const rl = Math.hypot(F[0], F[1]) || 1;
+    const R = [F[1] / rl, -F[0] / rl, 0];
+    const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
+    const tanHalf = Math.tan(((pose.fov || 42) * Math.PI) / 360);
+    const dx = x - pose.x;
+    const dy = y - pose.y;
+    const dz = z - pose.z;
+    const depth = dx * F[0] + dy * F[1] + dz * F[2];
+    if (depth < 0.4) return null;
+    const cx = dx * R[0] + dy * R[1] + dz * R[2];
+    const cy = dx * U[0] + dy * U[1] + dz * U[2];
+    return { x: (0.5 + cx / (2 * depth * tanHalf * (W / H))) * W, y: (0.5 - cy / (2 * depth * tanHalf)) * H };
+  };
+
+  // 1. Dense tackle pile with knocked-down bodies and DE + DB tags on the same screen row.
+  const pile = {
+    phase: "dead",
+    los: 25,
+    ballX: 26.67,
+    carrier: "o_RB",
+    byId: {},
+    ball: { x: 26.8, y: 27.1 },
+    offense: [
+      { id: "o_QB", side: "O", pos: "QB", role: "qb", x: 26.67, y: 20.5, down: 0 },
+      { id: "o_RB", side: "O", pos: "RB", role: "rb", x: 26.8, y: 27.1, down: 1 },
+      { id: "o_LT", side: "O", pos: "OL", role: "lt", x: 26.6, y: 26.95, down: 0 },
+    ],
+    defense: [
+      { id: "d_LE", side: "D", pos: "EDGE", role: "LE", x: 26.75, y: 27.15, down: 1 },
+      { id: "d_DIME", side: "D", pos: "CB", role: "DIME", x: 27.15, y: 27.18, down: 0 },
+      { id: "d_LDT", side: "D", pos: "DL", role: "LDT", x: 26.45, y: 27.08, down: 0 },
+    ],
+  };
+  for (const p of [...pile.offense, ...pile.defense]) pile.byId[p.id] = p;
+  const W = 1440;
+  const H = 900;
+  const safe = { left: 40 / W, right: 1 - 40 / W, top: 0.1, rawTop: 0.1, bottom: 0.68 };
+  const goal = pic.fitResultGoal({ mode: "tv" }, pile, W / H, safe, 1.25, true);
+  const rawSnap = JSON.stringify([...pile.offense, ...pile.defense].map((p) => [p.id, p.x, p.y]));
+
+  const sep = pic.createDrawnSeparator();
+  let drawn1 = null;
+  const r1 = sep.apply(pile, { figScale: 1.25, dt: 1 / 60, pose: goal, W, H });
+  try {
+    drawn1 = [...pile.offense, ...pile.defense].map((p) => ({ id: p.id, side: p.side, role: p.role, x: p.x, y: p.y }));
+  } finally {
+    r1();
+  }
+  assert.equal(JSON.stringify([...pile.offense, ...pile.defense].map((p) => [p.id, p.x, p.y])), rawSnap, "dead-ball restore must leave simulation coordinates bit-for-bit intact");
+
+  for (let i = 0; i < drawn1.length; i++) {
+    for (let j = i + 1; j < drawn1.length; j++) {
+      const d = Math.hypot(drawn1[i].x - drawn1[j].x, drawn1[i].y - drawn1[j].y);
+      assert.ok(d >= 0.78, `dead-ball pile ${drawn1[i].id}/${drawn1[j].id} must clear bodies, got ${d.toFixed(3)} yd`);
+    }
+  }
+  const defs = drawn1
+    .filter((p) => p.side === "D")
+    .map((d) => ({ d, sp: projectHead(goal, W, H, d.x, d.y, 2.0 * 1.25) }))
+    .sort((a, b) => b.sp.y - a.sp.y || a.sp.x - b.sp.x);
+  const placed = [];
+  const boxes = defs.map(({ d, sp }) => {
+    const lbl = SHORT[d.role] || d.role;
+    return { lbl, box: overlay.placeTagBox(sp.x, sp.y, lbl.length * 6.8 + 10, 17, { placed, W, H }) };
+  });
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i].box;
+      const b = boxes[j].box;
+      const gx = Math.max(b.x1 - a.x2, a.x1 - b.x2);
+      const gy = Math.max(b.y1 - a.y2, a.y1 - b.y2);
+      assert.ok(gx >= 5 || gy >= 5, `dead-ball tags ${boxes[i].lbl}/${boxes[j].lbl} must not sit flush side by side (gx=${gx.toFixed(1)}, gy=${gy.toFixed(1)})`);
+    }
+  }
+
+  // 2. Settled dead-ball offsets hold steady with zero drift across subsequent frames.
+  let maxDrift = 0;
+  for (let f = 0; f < 15; f++) {
+    const rf = sep.apply(pile, { figScale: 1.25, dt: 1 / 60, pose: goal, W, H });
+    try {
+      const cur = [...pile.offense, ...pile.defense];
+      for (let i = 0; i < cur.length; i++) {
+        maxDrift = Math.max(maxDrift, Math.hypot(cur[i].x - drawn1[i].x, cur[i].y - drawn1[i].y));
+      }
+    } finally {
+      rf();
+    }
+  }
+  assert.equal(maxDrift, 0, `dead-ball drawn positions must not drift across frames, got ${maxDrift}`);
+
+  // 3. Real simulated plays (including sideline out-of-bounds tackles) keep every dead-ball pair clear.
+  const cases = [
+    { book: "shanahan", play: "bubbleScreen", formation: "gunTrips", motion: "none", protection: "slide", cov: "cover1", seed: 2 },
+    { book: "shanahan", play: "insideZone", formation: "gunTrips", motion: "none", protection: "slide", cov: "cover2", seed: 1 },
+    { book: "mcvay", play: "drift", formation: "gunTrips", motion: "orbit", protection: "half", cov: "cover1", seed: 3 },
+  ];
+  for (const tc of cases) {
+    const call = m.call.normalizeCall({ book: tc.book, personnel: "11", formation: tc.formation, dir: 1, motion: tc.motion, protection: tc.protection, play: tc.play, tempo: "normal" });
+    const play = m.snap.createPlay({
+      call,
+      defense: neutral({ coverage: tc.cov, personnel: "base", front: "four", blitz: 5 }),
+      sit: { ...SIT, los: 24 },
+      seed: tc.seed,
+      team,
+      lineup: m.roster.lineupFor(team, FORMATIONS[call.formation]),
+    });
+    const liveSep = pic.createDrawnSeparator();
+    for (let i = 0; i < 4000 && !play.result; i++) {
+      play.tick();
+      const r = liveSep.apply(play.state, { figScale: 1.25, dt: 1 / 60 });
+      r();
+    }
+    const s = play.state;
+    assert.equal(s.phase, "dead");
+    const g = pic.fitResultGoal({ mode: "tv" }, s, W / H, safe, 1.25, true);
+    const rd = liveSep.apply(s, { figScale: 1.25, dt: 1 / 60, pose: g, W, H });
+    try {
+      const all = [...s.offense, ...s.defense];
+      for (let i = 0; i < all.length; i++) {
+        for (let j = i + 1; j < all.length; j++) {
+          const d = Math.hypot(all[i].x - all[j].x, all[i].y - all[j].y);
+          assert.ok(d >= 0.78, `${tc.play} ${tc.cov} seed ${tc.seed}: ${all[i].id}/${all[j].id} crowded at ${d.toFixed(3)} yd`);
+        }
+      }
+    } finally {
+      rd();
+    }
+  }
+});
