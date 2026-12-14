@@ -29,7 +29,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, clamp, LOOK_LIMIT, TALL } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, clamp, LOOK_LIMIT, TALL } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createMeter, createGovernor } from "./perf.js";
@@ -258,6 +258,7 @@ const flow = createSnapFlow({
       hudCenter.hidden = true;
       lowerThird.hidden = true;
       tapeCaption.hidden = true;
+      clearBark();
       app.deadAt = null;
       app.aimId = null;
       app.aimMikeId = null;
@@ -722,7 +723,7 @@ function tickHud() {
   const passing = canPass(s) && !app.replay;
   const mouse = mouseScheme();
   // At the line with the mouse: the linebacker he's looking at can be pointed out.
-  const focusId = passing ? (mouse ? app.aimId : s.qbEyes && s.qbEyes.id) : app.aimMikeId;
+  const focusId = passing ? (mouse ? app.aimId : watchingSnap(s) ? null : s.qbEyes && s.qbEyes.id) : app.aimMikeId;
   if (focusId !== app.focusShown) {
     app.focusShown = focusId;
     const p = focusId ? s.byId[focusId] : null;
@@ -792,6 +793,12 @@ function tickPressure(s) {
 }
 
 let barkTimer = null;
+function clearBark() {
+  cancel(barkTimer);
+  barkTimer = null;
+  bark.hidden = true;
+}
+
 function showBark(text) {
   bark.textContent = text;
   bark.hidden = false;
@@ -1287,7 +1294,7 @@ function placeMarks(s, players) {
     if (s.phase === "presnap" && !app.huddle && s.mikeId) put(s.mikeId, "fp-mark mike", "MIKE");
     if (s.phase === "live" && s.conflictId && s.ball.state === "held") put(s.conflictId, "fp-mark key", "READ");
     if (canPass(s)) {
-      const focusId = mouseScheme() ? app.aimId : s.qbEyes && s.qbEyes.id;
+      const focusId = mouseScheme() ? app.aimId : watchingSnap(s) ? null : s.qbEyes && s.qbEyes.id;
       for (const r of s.reads) {
         if (s.byId[r.id].status !== "blocking") put(r.id, r.id === focusId ? "fp-mark read on" : "fp-mark read", String(r.n), readColor(r.n));
       }
@@ -1338,7 +1345,12 @@ function frame(now, paint = true) {
       if (s.phase === "presnap") refreshAll();
     }
     if (s.phase !== shownPhase) {
+      const was = shownPhase;
       shownPhase = s.phase;
+      if (was === "presnap" && s.phase === "live") {
+        flow.pumpEvents();
+        clearBark();
+      }
       if (s.phase === "dead") app.deadAt = now;
       refreshAll();
     }
