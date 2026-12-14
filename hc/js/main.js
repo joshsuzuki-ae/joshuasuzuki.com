@@ -52,6 +52,7 @@ import {
   customProtectionIllegalReason,
   validateCustomCall,
   customFormDef,
+  effectiveCustomPlan,
   customCallSignature,
   autoCallName,
   serializeSavedCall,
@@ -124,6 +125,7 @@ const app = {
   phase: "boot", // boot | sheet | radio | play | film | result | overlay
   mode: "sheet", // sheet | build
   chalkboard: false, // no-clock chalkboard mode (clock stopped / before game / between drives / timeout)
+  sheetDirty: false,
   buildFocusCol: 2, // 0: align | 1: design | 2: routes | 3: motion/prot
   buildFocusRow: 0,
   designTab: "concept", // concept | pair | run
@@ -293,8 +295,10 @@ function openSheet(first = false) {
       app.customCall = { ...app.customCall, tempo };
     }
     app.call = app.customCall;
+    app.sheetDirty = false;
   } else {
     app.call = app.sheetCall;
+    app.sheetDirty = true;
   }
   app.focus = 4;
   app.subs = null;
@@ -310,7 +314,7 @@ function openSheet(first = false) {
 function enterBuild(fromCall = null) {
   if (fromCall && isCustomCall(fromCall)) {
     app.customCall = syncCustomToForm(fromCall);
-  } else if (!app.customCall || (fromCall && !isCustomCall(fromCall))) {
+  } else if (!app.customCall || app.sheetDirty || (fromCall && !isCustomCall(fromCall))) {
     const src = fromCall || app.sheetCall || app.call;
     app.customCall = createCustomCall(app.install.id, src, playOf(src));
   } else {
@@ -322,6 +326,7 @@ function enterBuild(fromCall = null) {
     app.customCall = createCustomCall(app.install.id, app.sheetCall, playOf(app.sheetCall));
     app.customCall.tempo = app.call.tempo;
   }
+  app.sheetDirty = false;
   app.mode = "build";
   app.call = app.customCall;
   app.designTab = app.call.custom.action === "run" ? "run" : app.call.custom.mode === "pair" ? "pair" : "concept";
@@ -345,9 +350,10 @@ function enterChalkboard() {
     return;
   }
   app.chalkboard = true;
-  if (!app.customCall) {
+  if (!app.customCall || app.sheetDirty) {
     const src = app.sheetCall || app.call;
     app.customCall = createCustomCall(app.install.id, src, playOf(src));
+    app.sheetDirty = false;
   }
   app.mode = "build";
   app.call = app.customCall;
@@ -395,6 +401,7 @@ function setCall(patch) {
   if (patch.protection && protectionIllegalReason(next, patch.protection)) return;
   app.sheetCall = normalizeCall(next);
   app.call = app.sheetCall;
+  app.sheetDirty = true;
   app.activeSavedSlot = -1;
   refreshSheet();
 }
@@ -404,6 +411,7 @@ function setCall(patch) {
 function setCustom(next) {
   app.customCall = next;
   app.call = next;
+  app.sheetDirty = false;
   app.activeSavedSlot = matchSavedSlot(next);
   refreshSheet();
 }
@@ -629,24 +637,38 @@ function builderModel() {
     blurb: RUN_TYPES[id].blurb,
   }));
 
-  // 5-man route rows
+  // 5-man route rows (using effective plan so Max protect / Scat / check-release match the field)
+  const eff = effectiveCustomPlan(call);
   const rows = formDef.skill.map((sk) => {
-    const rk = c.routes[sk.role] || "block";
+    const rk = eff.routes[sk.role] || "block";
+    const protLock = eff.lockedBy[sk.role] || null;
     const mod = (c.routeMods && c.routeMods[sk.role]) || null;
-    const readIdx = (c.reads || []).indexOf(sk.role);
+    const readIdx = eff.reads.indexOf(sk.role);
     const readNum = readIdx >= 0 ? readIdx + 1 : 0;
     const isBack = sk.pos === "RB" || sk.pos === "FB";
-    const dWhy = c.action === "run" ? "Run blocking" : routeDepthReason(rk);
+    const dWhy = c.action === "run"
+      ? "Run blocking"
+      : protLock === "max"
+        ? "Stays in under Max protect"
+        : protLock === "scat"
+          ? "Scat releases RB on a swing"
+          : protLock === "check"
+            ? "Check-release outlet under slide protection"
+            : routeDepthReason(rk);
     const dSpec = ROUTE_DEPTH[rk];
     const depth = dSpec ? (mod && Number.isFinite(mod.depth) ? mod.depth : dSpec.base) : null;
-    const bWhy = c.action === "run" ? "Run blocking" : routeBreakReason(rk, isBack);
+    const bWhy = c.action === "run"
+      ? "Run blocking"
+      : protLock === "max"
+        ? "Stays in under Max protect"
+        : routeBreakReason(rk, isBack);
     let breakLabel = "—";
     let breakTip = "";
     let breakMod = false;
     if (!bWhy) {
       if (isBack) {
-        const eff = mod && (mod.side === -1 || mod.side === 1) ? mod.side : (sk.side ?? 1) * call.dir;
-        breakLabel = eff > 0 ? "Right ⇄" : "Left ⇄";
+        const effSide = mod && (mod.side === -1 || mod.side === 1) ? mod.side : (sk.side ?? 1) * call.dir;
+        breakLabel = effSide > 0 ? "Right ⇄" : "Left ⇄";
         breakMod = !!(mod && (mod.side === -1 || mod.side === 1));
         breakTip = "Flip back release side (Left / Right) — priced by coverage";
       } else {
@@ -664,29 +686,39 @@ function builderModel() {
         why: shortReason(routeIllegalReason(call, sk.role, rKey)),
       })),
     }));
-    const hotWhy = c.action === "run" ? "Run call" : NOT_A_ROUTE.has(rk) ? "Not running a route" : null;
+    const hotWhy = c.action === "run"
+      ? "Run call"
+      : protLock === "max"
+        ? "Blocking under Max protect"
+        : NOT_A_ROUTE.has(rk)
+          ? "Not running a route"
+          : null;
+    const depthShort = protLock === "max" ? "Max pro" : protLock === "scat" ? "Scat" : protLock === "check" ? "Outlet" : depthShortReason(dWhy);
+    const breakShort = protLock === "max" ? "Max pro" : breakShortReason(bWhy);
+    const lockWhy = protLock === "max" ? "Stays in to block under Max protect — change protection to release" : null;
     return {
       role: sk.role,
       label: sk.label,
       pos: sk.pos,
       route: rk,
-      locked: c.action === "run" || (c.action === "rpo" && sk.role === "rb"),
+      locked: c.action === "run" || (c.action === "rpo" && sk.role === "rb") || protLock === "max",
+      lockWhy,
       readNum,
       canMoveUp: readIdx > 0,
-      canMoveDown: readIdx >= 0 && readIdx < c.reads.length - 1,
+      canMoveDown: readIdx >= 0 && readIdx < eff.reads.length - 1,
       groups,
       depthWhy: dWhy,
-      depthShort: depthShortReason(dWhy),
+      depthShort,
       depth,
       depthMin: dSpec ? dSpec.min : 0,
       depthMax: dSpec ? dSpec.max : 0,
       depthCustom: !!(dSpec && mod && Number.isFinite(mod.depth) && mod.depth !== dSpec.base),
       breakWhy: bWhy,
-      breakShort: breakShortReason(bWhy),
+      breakShort,
       breakLabel,
       breakTip,
       breakMod,
-      hot: c.hot === sk.role && !hotWhy,
+      hot: eff.hot === sk.role && !hotWhy,
       hotWhy,
     };
   });
@@ -747,6 +779,42 @@ function builderModel() {
   };
 }
 
+function currentHint() {
+  const call = app.call;
+  const play = playOf(call);
+  const gl = glossary(call);
+  if (app.subs) return "Substitutions: left and right pick the slot, up and down change the man. S when done.";
+  if (app.mode === "build") {
+    if (app.chalkboard) return "No clock running: draw up alignments, routes, break depths and save to Z–H. Press Enter or D when ready for the huddle.";
+    if (app.buildFocusCol === 2) return "Routes: ↑/↓ picks receiver, [ / ] steps break depth (yd), I flips break side, U moves read up. Defense prices route depth & break.";
+    return `${autoCallName(call)} · ${gl.formation} ${gl.play}`;
+  }
+  return `${COLS[app.focus] === "play" ? `${TYPE_TAG[play.type][0].toUpperCase()}${TYPE_TAG[play.type].slice(1)}. ` : ""}${gl[COLS[app.focus]]}`;
+}
+
+// Update focus rings and footer hint in-place on pointerdown so child controls
+// still receive their first click/change instead of being destroyed mid-gesture.
+function syncFocusDom() {
+  if (app.mode === "build") {
+    els.sheet.querySelectorAll(".hc-bcol").forEach((colEl) => {
+      colEl.classList.toggle("focus", Number(colEl.dataset.bcol) === app.buildFocusCol && !app.subs);
+    });
+    els.sheet.querySelectorAll(".hc-rrow").forEach((rowEl) => {
+      rowEl.classList.toggle("sel", app.buildFocusCol === 2 && Number(rowEl.dataset.rrow) === app.buildFocusRow && !app.subs);
+    });
+  } else {
+    els.sheet.querySelectorAll(".hc-col[data-col]").forEach((colEl) => {
+      colEl.classList.toggle("focus", COLS.indexOf(colEl.dataset.col) === app.focus && !app.subs);
+    });
+  }
+  if (!app.subs) {
+    els.sheet.querySelectorAll(".hc-slot.sel").forEach((el) => el.classList.remove("sel"));
+    els.sheet.querySelectorAll(".hc-act.hot").forEach((el) => el.classList.remove("hot"));
+  }
+  const hintEl = els.sheet.querySelector(".hc-hint");
+  if (hintEl) hintEl.textContent = currentHint();
+}
+
 function refreshSheet() {
   refreshPreview();
   syncChalkboardBtn();
@@ -755,7 +823,6 @@ function refreshSheet() {
   const s = sit();
   const play = playOf(call);
   const formDef = formDefOf(call);
-  const gl = glossary(call);
   const lu = lineup();
   const slots = slotsOf(formDef);
   const valid = isCustomCall(call) ? validateCustomCall(call) : { ok: true, errors: [] };
@@ -777,14 +844,7 @@ function refreshSheet() {
   };
 
   if (app.mode === "build") {
-    const bHint = app.subs
-      ? "Substitutions: left and right pick the slot, up and down change the man. S when done."
-      : app.chalkboard
-        ? "No clock running: draw up alignments, routes, break depths and save to Z–H. Press Enter or D when ready for the huddle."
-        : app.buildFocusCol === 2
-          ? "Routes: ↑/↓ picks receiver, [ / ] steps break depth (yd), I flips break side, U moves read up. Defense prices route depth & break."
-          : `${autoCallName(call)} · ${gl.formation} ${gl.play}`;
-    renderBuilder(els.sheet, { ...baseModel, builder: builderModel(), hint: bHint }, buildHandlers);
+    renderBuilder(els.sheet, { ...baseModel, builder: builderModel(), hint: currentHint() }, buildHandlers);
     if (app.editingSlot >= 0) {
       const inp = els.sheet.querySelector(".hc-sv-input");
       if (inp) {
@@ -805,7 +865,7 @@ function refreshSheet() {
       ...baseModel,
       quick: app.quick.map((q) => ({ ...q, on: sameCall(q.call, call) })),
       cols,
-      hint: app.subs ? "Substitutions: left and right pick the slot, up and down change the man. S when done." : `${COLS[app.focus] === "play" ? `${TYPE_TAG[play.type][0].toUpperCase()}${TYPE_TAG[play.type].slice(1)}. ` : ""}${gl[COLS[app.focus]]}`,
+      hint: currentHint(),
     };
     renderSheet(els.sheet, model, sheetHandlers);
   }
@@ -901,6 +961,7 @@ const sheetHandlers = {
     if (i === app.focus && !app.subs) return;
     app.focus = i;
     app.subs = null;
+    syncFocusDom();
   },
   quick(key) {
     const q = app.quick.find((x) => x.key === key);
@@ -912,6 +973,7 @@ const sheetHandlers = {
     const tempo = app.section === "twoMinute" || app.section === "fourMinute" ? q.call.tempo : app.call.tempo;
     app.sheetCall = normalizeCall({ ...q.call, tempo });
     app.call = app.sheetCall;
+    app.sheetDirty = true;
     refreshSheet();
   },
 };
@@ -922,13 +984,14 @@ const buildHandlers = {
     if (app.buildFocusCol === col && !app.subs) return;
     app.buildFocusCol = col;
     app.subs = null;
-    refreshSheet();
+    syncFocusDom();
   },
   focusRow(idx) {
+    if (app.buildFocusCol === 2 && app.buildFocusRow === idx && !app.subs) return;
     app.buildFocusCol = 2;
     app.buildFocusRow = idx;
     app.subs = null;
-    refreshSheet();
+    syncFocusDom();
   },
   setPersonnel(p) {
     if (personnelIllegalReason(app.call, p, hurryLocked())) return;
@@ -1431,7 +1494,10 @@ function onKey(ev) {
     } else if (key === "Escape" && !app.picking && app.onEnter) app.onEnter();
     return;
   }
-  if (tag === "SELECT" && (key.startsWith("Arrow") || key === "Enter" || key === " ")) return;
+  if (tag === "SELECT") {
+    if (key === "Escape") ev.target.blur();
+    return;
+  }
   if (low === "v") return toggleView();
   if (low === "m") {
     prefs.sound = prefs.sound === false;
