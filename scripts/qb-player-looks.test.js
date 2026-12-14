@@ -778,10 +778,17 @@ test("U2: linemen have flat padded rear pants without a cleft, sturdy ankles, an
   }
 });
 
-test("U4: every team's jersey numbers are high-contrast home and away, and paintNumber bleeds transparent edges cleanly", async () => {
+test("U4: every team's jersey numbers are readable on fill plus edge, keep true palette colors, and bleed transparent edges cleanly", async () => {
   const { looks } = await load();
   const { TEAMS, HISTORICAL_TEAMS, uniform } = await js("render/teams.js");
   const { paintNumber } = await js("gameday/field-paint.js");
+
+  // Only these six uniforms swap fill and outline to match what the real NFL
+  // teams actually wear (white numbers on CAR/CIN/CLE/DEN home; black/brown
+  // numbers on CAR/CLE white away). Every other uniform keeps its exact
+  // palette fill color.
+  const REAL_FILL_SWAPS = new Set(["CAR:home", "CIN:home", "CLE:home", "DEN:home", "CAR:away", "CLE:away"]);
+  const swapped = [];
 
   for (const [key, team] of [...Object.entries(TEAMS), ...Object.entries(HISTORICAL_TEAMS)]) {
     for (const home of [true, false]) {
@@ -789,16 +796,30 @@ test("U4: every team's jersey numbers are high-contrast home and away, and paint
       const res = looks.numberColorsFor(u);
       const jLum = looks.relativeLuminance(u.jersey);
       const cr = looks.contrastRatio(u.jersey, res.fill);
+      const id = `${key}:${home ? "home" : "away"}`;
       const tag = `${key} ${home ? "home" : "away"}`;
+
+      if (res.fill.toLowerCase() !== u.number.toLowerCase()) {
+        swapped.push(id);
+        assert.ok(REAL_FILL_SWAPS.has(id), `${tag} unexpectedly shifted palette fill ${u.number} -> ${res.fill}`);
+        assert.equal(res.fill.toLowerCase(), u.outline.toLowerCase(), `${tag} fill ${res.fill} must come from team palette`);
+      } else {
+        assert.ok(!REAL_FILL_SWAPS.has(id), `${tag} expected real-uniform fill swap from ${u.number} to ${u.outline}`);
+      }
+
       if (jLum < 0.08) {
         assert.ok(cr >= 7.5, `${tag} dark jersey fill contrast ${cr.toFixed(2)}:1 < 7.5:1`);
       } else if (jLum > 0.65) {
-        assert.ok(cr >= 7.0, `${tag} away jersey fill contrast ${cr.toFixed(2)}:1 < 7.0:1`);
-      } else {
-        assert.ok(cr >= 3.9, `${tag} colored jersey fill contrast ${cr.toFixed(2)}:1 < 3.9:1`);
         if (cr < 7.0) {
-          assert.ok(res.outline && res.outlineWeight >= 0.11, `${tag} colored jersey needs bold border`);
-          assert.ok(looks.contrastRatio(res.fill, res.outline) >= 9.0, `${tag} colored border edge contrast too low`);
+          assert.ok(cr >= 3.5, `${tag} away jersey fill contrast ${cr.toFixed(2)}:1 < 3.5:1`);
+          assert.ok(res.outline && res.outlineWeight >= 0.08, `${tag} away jersey needs crisp dark edge`);
+          assert.ok(looks.contrastRatio(u.jersey, res.outline) >= 7.0, `${tag} away edge contrast too low`);
+        }
+      } else {
+        assert.ok(cr >= 3.3, `${tag} colored jersey fill contrast ${cr.toFixed(2)}:1 < 3.3:1`);
+        if (cr < 7.0) {
+          assert.ok(res.outline && res.outlineWeight >= 0.105, `${tag} colored jersey needs bold border`);
+          assert.ok(looks.contrastRatio(res.fill, res.outline) >= 12.0, `${tag} colored border edge contrast too low`);
         }
       }
       if (res.outline) {
@@ -807,12 +828,17 @@ test("U4: every team's jersey numbers are high-contrast home and away, and paint
       }
     }
   }
+  assert.deepEqual(swapped.sort(), [...REAL_FILL_SWAPS].sort(), "swapped fills match real-uniform set");
 
-  // Spot check the two playtest-2 teams explicitly.
+  // Spot check CAR black, DEN orange (real white numbers + navy outline), and TEN navy.
   const carHome = looks.numberColorsFor(uniform(TEAMS.CAR, true));
-  assert.ok(looks.contrastRatio(TEAMS.CAR.homeJersey, carHome.fill) >= 17.0, `CAR home contrast ${looks.contrastRatio(TEAMS.CAR.homeJersey, carHome.fill).toFixed(2)}`);
+  assert.equal(carHome.fill.toUpperCase(), "#FFFFFF");
+  assert.ok(looks.contrastRatio(TEAMS.CAR.homeJersey, carHome.fill) >= 17.0);
+  const denHome = looks.numberColorsFor(uniform(TEAMS.DEN, true));
+  assert.equal(denHome.fill.toUpperCase(), "#FFFFFF");
+  assert.equal(denHome.outline.toUpperCase(), "#002244");
   const tenHome = looks.numberColorsFor(uniform(TEAMS.TEN, true));
-  assert.ok(looks.contrastRatio(TEAMS.TEN.homeJersey, tenHome.fill) >= 15.0, `TEN home contrast ${looks.contrastRatio(TEAMS.TEN.homeJersey, tenHome.fill).toFixed(2)}`);
+  assert.ok(looks.contrastRatio(TEAMS.TEN.homeJersey, tenHome.fill) >= 15.0);
 
   // paintNumber bleeds outer RGB into transparent pixels (alpha 0) to prevent black mipmap halos.
   const data = new Uint8ClampedArray(16 * 16 * 4);

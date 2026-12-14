@@ -475,11 +475,6 @@ function parseHexRGB(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-function toHexRGB(r, g, b) {
-  const c = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
-  return `#${c(r)}${c(g)}${c(b)}`;
-}
-
 // WCAG 2.1 relative luminance (0..1) and contrast ratio (1..21).
 export function relativeLuminance(hex) {
   const [r, g, b] = parseHexRGB(hex);
@@ -496,27 +491,12 @@ export function contrastRatio(hexA, hexB) {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-function darkenToContrast(jersey, color, target) {
-  const [r, g, b] = parseHexRGB(color);
-  let lo = 0;
-  let hi = 1;
-  let best = "#101820";
-  for (let i = 0; i < 12; i++) {
-    const mid = (lo + hi) * 0.5;
-    const cand = toHexRGB(r * mid, g * mid, b * mid);
-    if (contrastRatio(jersey, cand) >= target) {
-      best = cand;
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  return best;
-}
-
 // Resolve readable jersey number fill, outline, and outline weight for any
-// team uniform so digits stay crisp on dark, mid-tone, and white jerseys in
-// sun, dusk, night, rain, and snow.
+// team uniform while keeping every team's real NFL number color. Only promotes
+// a palette's white/dark outline into the fill where the real uniform wears it
+// (CAR/CIN/CLE/DEN home white numbers; CAR/CLE away black/brown numbers); all
+// other teams keep their true palette fill and gain separation from their real
+// outline (or a thin dark edge when the outline itself blends into the jersey).
 export function numberColorsFor(uni) {
   const jersey = (uni && uni.jersey) || "#111111";
   const rawNum = (uni && uni.number) || "#ffffff";
@@ -527,42 +507,14 @@ export function numberColorsFor(uni) {
   let outline = rawOut;
   let cr = contrastRatio(jersey, fill);
 
-  if (jLum < 0.12) {
-    if (cr < 7.5) {
-      if (rawOut && contrastRatio(jersey, rawOut) >= 7.5) {
-        fill = rawOut;
-        outline = rawNum;
-        cr = contrastRatio(jersey, fill);
-      } else if (contrastRatio(jersey, "#ffffff") > cr + 0.05) {
-        fill = "#ffffff";
-        outline = rawNum;
-        cr = contrastRatio(jersey, fill);
-      }
-    }
-  } else if (jLum > 0.65) {
-    if (cr < 7.0) {
-      if (rawOut && relativeLuminance(rawNum) > 0.18 && contrastRatio(jersey, rawOut) >= 12.0) {
-        fill = rawOut;
-        outline = rawNum;
-      } else {
-        fill = darkenToContrast(jersey, rawNum, 7.2);
-      }
-      cr = contrastRatio(jersey, fill);
-    }
-  } else {
-    const whiteCr = contrastRatio(jersey, "#ffffff");
-    if (relativeLuminance(rawNum) < 0.08) {
-      const darkCand = darkenToContrast(jersey, rawNum, Math.min(5.2, contrastRatio(jersey, "#08121e")));
-      const darkCr = contrastRatio(jersey, darkCand);
-      if (darkCr > cr + 0.15 && darkCr >= whiteCr) {
-        fill = darkCand;
-        outline = "#ffffff";
-        cr = darkCr;
-      }
-    } else if (cr < whiteCr) {
-      fill = "#ffffff";
-      cr = whiteCr;
-    }
+  if (jLum < 0.45 && cr < 7.0 && rawOut && relativeLuminance(rawOut) > 0.85) {
+    fill = rawOut;
+    outline = rawNum;
+    cr = contrastRatio(jersey, fill);
+  } else if (jLum > 0.65 && cr < 4.0 && rawOut && relativeLuminance(rawNum) > 0.18 && contrastRatio(jersey, rawOut) >= 12.0) {
+    fill = rawOut;
+    outline = rawNum;
+    cr = contrastRatio(jersey, fill);
   }
 
   const same = (a, b) => a && b && String(a).toLowerCase() === String(b).toLowerCase();
@@ -570,11 +522,16 @@ export function numberColorsFor(uni) {
 
   let outlineWeight = 0.075;
   if (cr < 7.0) {
-    const wantDark = relativeLuminance(fill) > 0.4;
-    if (!outline || contrastRatio(fill, outline) < 9.0) {
-      outline = wantDark ? "#101820" : "#ffffff";
+    if (jLum > 0.65) {
+      if (!outline || contrastRatio(jersey, outline) < 7.0) outline = "#101820";
+      outlineWeight = 0.085;
+    } else {
+      const wantDark = relativeLuminance(fill) > 0.4;
+      if (!outline || contrastRatio(fill, outline) < 9.0) {
+        outline = wantDark ? "#101820" : "#ffffff";
+      }
+      outlineWeight = 0.11;
     }
-    outlineWeight = 0.115;
   } else if (jLum < 0.12) {
     outlineWeight = 0.055;
   } else if (outline && contrastRatio(jersey, outline) < 1.35 && contrastRatio(fill, outline) < 2.5) {
