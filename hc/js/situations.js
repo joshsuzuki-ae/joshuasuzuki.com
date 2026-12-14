@@ -350,6 +350,10 @@ export function applySituationPlay(hcSit, result, info = {}) {
   const s = activeSeries(hcSit);
   if (!s) return null;
   const entry = applyPlay(s, result, info);
+  if (entry) {
+    entry.over = s.over ? { ...s.over } : null;
+    entry.after = { down: s.down, togo: s.togo, los: s.los, clock: s.clock, quarter: s.quarter, running: s.running };
+  }
   let defTimeout = false;
   if (entry && !s.over && !s.pendingTry && s.running) {
     defTimeout = maybeDefenseTimeout(s);

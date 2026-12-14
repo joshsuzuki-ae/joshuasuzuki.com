@@ -1,7 +1,7 @@
 import { createRng } from "../../qb/js/sim/rng.js";
 import { HASH_LEFT, HASH_RIGHT, CENTER_X } from "../../qb/js/sim/field.js";
 import { clamp } from "../../qb/js/sim/geom.js";
-import { QUARTER, clockText, spotText, downText, newSeries, situationOf, runoff, callTimeout, applyPlay, MAX_FG_DIST, fieldGoal as simFieldGoal, kickFieldGoal, punt } from "../../qb/js/sim/series.js";
+import { QUARTER, clockText, spotText, downText, newSeries, situationOf, runoff, callTimeout, applyPlay as simApplyPlay, MAX_FG_DIST, fieldGoal as simFieldGoal, kickFieldGoal, punt } from "../../qb/js/sim/series.js";
 
 // The daily game: four drives against the same coordinator, the same for
 // everyone who picked the same playbook that day. Down, distance, field
@@ -12,7 +12,16 @@ export function fieldGoal(series) {
   return { ...fg, inRange: fg.dist <= MAX_FG_DIST };
 }
 
-export { QUARTER, clockText, spotText, downText, situationOf, runoff, callTimeout, applyPlay, MAX_FG_DIST, kickFieldGoal, punt };
+export function applyPlay(series, result, info = {}) {
+  const entry = simApplyPlay(series, result, info);
+  if (entry) {
+    entry.over = series.over ? { ...series.over } : null;
+    entry.after = { down: series.down, togo: series.togo, los: series.los, clock: series.clock, quarter: series.quarter, running: series.running };
+  }
+  return entry;
+}
+
+export { QUARTER, clockText, spotText, downText, situationOf, runoff, callTimeout, MAX_FG_DIST, kickFieldGoal, punt };
 
 // A drive is a series with the scenario's own words on it.
 export function newDrive(sc) {
