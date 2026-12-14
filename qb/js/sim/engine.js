@@ -130,7 +130,7 @@ export function createSnap(setup) {
   }
   // Cadence: the snap count is part of the call. Loud road games go silent.
   state.silent = knobs.crowdNoise >= 0.7 && rng.chance(0.5);
-  state.snapCount = state.silent ? 1 : rng.chance(0.6) ? 1 : 2;
+  state.snapCount = state.silent ? 1 : setup.snapCount != null ? (setup.snapCount >= 2 ? 2 : 1) : rng.chance(0.6) ? 1 : 2;
   state.huts = 0;
   if (setup.slide === undefined) state.slide = autoSlide(state);
   // setup.protectionCalls (off by default): the QB points out the Mike and

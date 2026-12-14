@@ -186,9 +186,282 @@ const TWO_PT_CONCEPTS = new Set([
   "slantFlat", "lion", "texas", "spacing", "drive", "smash", "mesh", "stick",
   "daggerStick", "rpoSlants", "rpoStick", "shovel", "rbScreen", "bubbleScreen", "teScreen",
 ]);
+const SIDELINE_CONCEPTS = new Set(["flood", "smash", "curlFlat", "stick", "daggerStick", "mesh", "texas", "spacing"]);
+const SEAM_CHUNK_CONCEPTS = new Set(["verts", "allGoSpecial", "flood", "smash", "daggerStick", "dagger"]);
+const DEEP_SHOT_CONCEPTS = new Set(["verts", "allGoSpecial", "yankee", "burnerPost", "leakShot", "longDig", "overWheel", "paShot", "fleaFlicker"]);
+
+// Shared two-minute / hurry-up shotgun packages per playbook. Books with thin
+// gun menus (Shanahan, McVay, Johnson) pair their own dropback/quick concepts
+// with engine-native sideline and seam concepts so every book operates cleanly
+// out of shotgun with zero play-action, boot, run, or trick calls.
+const TWO_MIN_PACKAGES = {
+  shanahan: [
+    { name: "Dagger-Stick", concept: "daggerStick", formations: ["gunTrey", "gunDoubles"], type: "dropback" },
+    { name: "Shallow", concept: "drive", formations: ["gunTrey", "gunDoubles"], type: "dropback" },
+    { name: "Flood", concept: "flood", formations: ["gunTrey", "gunTrips"], type: "dropback" },
+    { name: "Smash", concept: "smash", formations: ["gunTrey", "gunDoubles"], type: "dropback" },
+    { name: "Curl-Flat", concept: "curlFlat", formations: ["gunDoubles", "gunTrey"], type: "dropback" },
+    { name: "Stick", concept: "stick", formations: ["gunTrips", "gunTrey"], type: "quick" },
+    { name: "Four Verts", concept: "verts", formations: ["gunTrey", "gunTrips"], type: "dropback" },
+  ],
+  mcvay: [
+    { name: "Mesh", concept: "mesh", formations: ["gunBunch"], type: "dropback", condensed: true },
+    { name: "Snap-Motion Slant-Flat", concept: "slantFlat", formations: ["gunTrips"], type: "quick", condensed: true },
+    { name: "Dagger", concept: "dagger", formations: ["gunBunch", "gunTrips"], type: "dropback", condensed: true },
+    { name: "Flood", concept: "flood", formations: ["gunBunch", "gunTrips"], type: "dropback", condensed: true },
+    { name: "Smash", concept: "smash", formations: ["gunTrips", "gunDoubles"], type: "dropback" },
+    { name: "Curl-Flat", concept: "curlFlat", formations: ["gunTrips", "gunDoubles"], type: "dropback" },
+    { name: "Four Verts", concept: "verts", formations: ["gunTrips", "gunBunch"], type: "dropback" },
+  ],
+  mccarthy: [
+    { name: "Dragon", concept: "slantFlat", formations: ["gunTrips"], type: "quick" },
+    { name: "Lion", concept: "lion", formations: ["gunDoubles"], type: "quick" },
+    { name: "Texas", concept: "texas", formations: ["gunDoubles"], type: "quick" },
+    { name: "Spacing", concept: "spacing", formations: ["gunEmpty"], type: "quick" },
+    { name: "Drive", concept: "drive", formations: ["gunDoubles"], type: "dropback" },
+    { name: "Smash", concept: "smash", formations: ["gunDoubles"], type: "dropback" },
+    { name: "All-Go", concept: "verts", formations: ["gunTrips"], type: "dropback" },
+    { name: "Flood", concept: "flood", formations: ["gunTrips", "gunDoubles"], type: "dropback" },
+    { name: "Curl-Flat", concept: "curlFlat", formations: ["gunDoubles"], type: "dropback" },
+  ],
+  reid: [
+    { name: "All-Go Special", concept: "allGoSpecial", formations: ["gunTrips", "gunEmpty", "gunTrey"], type: "dropback" },
+    { name: "Bunch Mesh", concept: "mesh", formations: ["gunBunch"], type: "dropback" },
+    { name: "Texas", concept: "texas", formations: ["gunDoubles", "gunTrey"], type: "quick" },
+    { name: "Z-In", concept: "zIn", formations: ["gunDoubles", "gunTrey", "gunTrips"], type: "dropback" },
+    { name: "Flood", concept: "flood", formations: ["gunTrey", "gunTrips", "gunBunch"], type: "dropback" },
+    { name: "Smash", concept: "smash", formations: ["gunDoubles", "gunTrips", "gunTrey"], type: "dropback" },
+    { name: "Stick", concept: "stick", formations: ["gunTrips", "gunTrey"], type: "quick" },
+    { name: "Curl-Flat", concept: "curlFlat", formations: ["gunDoubles", "gunTrips"], type: "dropback" },
+  ],
+  johnson: [
+    { name: "Shift Slant-Flat", concept: "slantFlat", formations: ["gunTrips"], type: "quick" },
+    { name: "Stick", concept: "stick", formations: ["gunTrips"], type: "quick" },
+    { name: "Flood", concept: "flood", formations: ["gunTrips", "gunBunch"], type: "dropback" },
+    { name: "Smash", concept: "smash", formations: ["gunDoubles", "gunTrips"], type: "dropback" },
+    { name: "Curl-Flat", concept: "curlFlat", formations: ["gunDoubles", "gunTrips"], type: "dropback" },
+    { name: "Dagger", concept: "dagger", formations: ["gunTrips", "gunDoubles"], type: "dropback" },
+    { name: "Four Verts", concept: "verts", formations: ["gunTrips", "gunEmpty"], type: "dropback" },
+  ],
+};
+
+// Safe four-minute pass menu per playbook: under-center boots, short/medium
+// inbounds concepts, and screens; zero tricks and zero low-percentage deep
+// shots. `gunFormations` are used on passing downs (3rd & 4+).
+const FOUR_MIN_PASSES = {
+  shanahan: [
+    { name: "Boot Keeper", concept: "paBoot", formations: ["iPro"], type: "pa" },
+    { name: "Drift", concept: "drift", formations: ["iPro"], type: "pa" },
+    { name: "Dagger-Stick", concept: "daggerStick", formations: ["ucDoubles"], gunFormations: ["gunTrey"], type: "dropback" },
+    { name: "Shallow", concept: "drive", formations: ["ucDoubles"], gunFormations: ["gunTrey"], type: "dropback" },
+  ],
+  mcvay: [
+    { name: "Boot", concept: "paBoot", formations: ["aceTwins"], type: "pa" },
+    { name: "Drift", concept: "drift", formations: ["ucDoubles"], type: "pa", condensed: true },
+    { name: "Dagger", concept: "dagger", formations: ["ucDoubles"], type: "dropback", condensed: true },
+    { name: "RB Screen", concept: "rbScreen", formations: ["ucDoubles"], type: "screen" },
+    { name: "Mesh", concept: "mesh", formations: ["ucDoubles"], gunFormations: ["gunBunch"], type: "dropback", condensed: true },
+    { name: "Snap-Motion Slant-Flat", concept: "slantFlat", formations: ["ucDoubles"], gunFormations: ["gunTrips"], type: "quick", condensed: true },
+  ],
+  mccarthy: [
+    { name: "Boot", concept: "paBoot", formations: ["aceTwins"], type: "pa" },
+    { name: "Dragon", concept: "slantFlat", formations: ["ucDoubles"], gunFormations: ["gunTrips"], type: "quick" },
+    { name: "Drive", concept: "drive", formations: ["ucDoubles"], gunFormations: ["gunDoubles"], type: "dropback" },
+    { name: "Texas", concept: "texas", formations: ["ucDoubles"], gunFormations: ["gunDoubles"], type: "quick" },
+    { name: "Stick", concept: "stick", formations: ["aceTwins"], gunFormations: ["gunTrips"], type: "quick" },
+  ],
+  reid: [
+    { name: "Boot", concept: "paBoot", formations: ["aceTwins"], type: "pa" },
+    { name: "Bunch Mesh", concept: "mesh", formations: ["ucDoubles"], gunFormations: ["gunBunch"], type: "dropback" },
+    { name: "Texas", concept: "texas", formations: ["aceTwins"], gunFormations: ["gunDoubles"], type: "quick" },
+    { name: "Stick", concept: "stick", formations: ["aceTwins"], gunFormations: ["gunTrey"], type: "quick" },
+    { name: "Curl-Flat", concept: "curlFlat", formations: ["ucDoubles"], gunFormations: ["gunDoubles"], type: "dropback" },
+  ],
+  johnson: [
+    { name: "Boot Flood", concept: "paBoot", formations: ["aceTwins"], type: "pa" },
+    { name: "TE Screen", concept: "teScreen", formations: ["aceTwins"], type: "screen" },
+    { name: "Shift Slant-Flat", concept: "slantFlat", formations: ["ucDoubles"], gunFormations: ["gunTrips"], type: "quick" },
+    { name: "Stick", concept: "stick", formations: ["aceTwins"], gunFormations: ["gunTrips"], type: "quick" },
+    { name: "Drive", concept: "drive", formations: ["ucDoubles"], gunFormations: ["gunDoubles"], type: "dropback" },
+  ],
+};
+
+function clockSecondsOf(clock) {
+  if (typeof clock === "number" && Number.isFinite(clock)) return clock;
+  if (typeof clock === "string" && clock.includes(":")) {
+    const [m, s] = clock.split(":").map(Number);
+    if (Number.isFinite(m) && Number.isFinite(s)) return m * 60 + s;
+  }
+  return 120;
+}
+
+function playResult(book, play, formation, kill) {
+  return {
+    formation,
+    p1: play.concept,
+    p2: kill,
+    play: {
+      name: play.name,
+      type: play.type,
+      condensed: !!play.condensed,
+      motion: play.motion || null,
+      runType: play.runType || null,
+    },
+    book: book.id,
+  };
+}
+
+function gunPassKill(pool, play, sit, sc) {
+  const fam = CONCEPTS[play.concept].family;
+  const clk = clockSecondsOf(sit.clock);
+  const candidates = pool.filter(
+    (p) => p.concept !== play.concept && !["run", "screen", "pa", "trick", "rpo"].includes(p.type) && CONCEPTS[p.concept].family !== "rpo",
+  );
+  const diffFam = candidates.filter((p) => CONCEPTS[p.concept].family !== fam);
+  const list = diffFam.length ? diffFam : candidates;
+  if (!list.length) return play.concept === "slantFlat" ? "stick" : "slantFlat";
+  if (clk <= 25) {
+    const chunk = list.find((p) => SEAM_CHUNK_CONCEPTS.has(p.concept));
+    if (chunk) return chunk.concept;
+  }
+  if ((sc.timeouts ?? 3) === 0) {
+    const sideline = list.find((p) => SIDELINE_CONCEPTS.has(p.concept));
+    if (sideline) return sideline.concept;
+  }
+  return list[0].concept;
+}
+
+function fourMinRunPlay(book) {
+  const existing = book.plays.find((p) => p.type === "run");
+  if (existing) return existing;
+  const [runType, name] = (RUN_PACKAGES[book.id] || RUN_PACKAGES.reid)[0];
+  return { name, concept: "zoneRun", formations: ["aceTwins"], type: "run", runType };
+}
+
+function fourMinKill(pool, play, formation, sit) {
+  const los = sit.los ?? 50;
+  if (play.type === "run") {
+    if (los <= 5) {
+      const quick = pool.find((p) => p.type === "quick" || p.type === "dropback");
+      return quick ? quick.concept : "slantFlat";
+    }
+    return "paBoot";
+  }
+  const earlyOrShort = sit.down <= 2 || (sit.down === 3 && sit.togo <= 3);
+  if (earlyOrShort && FORMATIONS[formation] && FORMATIONS[formation].qb === "center") {
+    return "zoneRun";
+  }
+  const fam = CONCEPTS[play.concept].family;
+  const safe = pool.filter(
+    (p) => p.concept !== play.concept && p.type !== "screen" && p.type !== "trick" && !DEEP_SHOT_CONCEPTS.has(p.concept) && !(los <= 5 && p.concept === "paBoot"),
+  );
+  const other = safe.find((p) => CONCEPTS[p.concept].family !== fam) || safe[0];
+  return other ? other.concept : "slantFlat";
+}
+
+// Situational play, formation, and kill selector for Situations mode
+// (`twoMin`, `chase`, `fourMin`). Only entered when `sit.situationCall` is set,
+// keeping Daily Five draws byte-for-byte identical.
+export function pickSituationPlay(rng, bookId, sit, used = {}) {
+  const book = PLAYBOOKS[bookId] || PLAYBOOKS[DEFAULT_PLAYBOOK];
+  const sc = sit && sit.situationCall;
+  if (!sc || !sc.mode) return pickBookPlay(rng, bookId, { ...sit, situationCall: null }, used);
+
+  const clk = clockSecondsOf(sit.clock);
+  const down = sit.down ?? 1;
+  const togo = sit.togo ?? 10;
+  const los = sit.los ?? 50;
+  const gunPool = TWO_MIN_PACKAGES[book.id] || TWO_MIN_PACKAGES[DEFAULT_PLAYBOOK];
+
+  if (sc.mode === "twoMin") {
+    const weighted = gunPool.map((p) => {
+      let w = 1;
+      if (down >= 3 && togo <= 4) w *= p.type === "quick" ? 2.2 : 0.75;
+      if (down >= 3 && togo >= 8) w *= p.type === "dropback" ? 2.2 : 0.5;
+      if (los >= 82 && (p.concept === "verts" || p.concept === "allGoSpecial")) w *= 0.35;
+      if ((sc.timeouts ?? 3) === 0 && SIDELINE_CONCEPTS.has(p.concept)) w *= 2.5;
+      if (clk <= 25) {
+        if (SEAM_CHUNK_CONCEPTS.has(p.concept)) w *= 2.2;
+        else if (p.type === "quick" && !SIDELINE_CONCEPTS.has(p.concept)) w *= 0.45;
+      }
+      return [p, w];
+    });
+    const play = rng.weighted(weighted);
+    const formation = rng.pick(play.formations);
+    const kill = gunPassKill(gunPool, play, sit, sc);
+    return playResult(book, play, formation, kill);
+  }
+
+  if (sc.mode === "chase") {
+    const weighted = [];
+    for (const p of gunPool) {
+      let w = 1;
+      if (down >= 3 && togo <= 4) w *= p.type === "quick" ? 2.0 : 0.75;
+      if (down >= 3 && togo >= 8) w *= p.type === "dropback" ? 2.2 : 0.45;
+      if (los >= 82 && (p.concept === "verts" || p.concept === "allGoSpecial")) w *= 0.35;
+      if (clk <= 180 && (sc.timeouts ?? 3) === 0 && SIDELINE_CONCEPTS.has(p.concept)) w *= 2.0;
+      weighted.push([p, w]);
+    }
+    // Include book gun RPOs / quick bubble screens at moderate weight for
+    // spread books, and light non-boot play-action only above 3:00.
+    for (const p of book.plays) {
+      const gunOnly = p.formations.filter((f) => FORMATIONS[f] && FORMATIONS[f].qb === "gun");
+      if ((p.type === "rpo" && p.concept !== "shovel" && gunOnly.length) || (p.concept === "bubbleScreen" && gunOnly.length)) {
+        if (down >= 3 && togo >= 8) continue;
+        weighted.push([{ ...p, formations: gunOnly }, 0.45]);
+      } else if (clk > 180 && p.type === "pa" && p.concept !== "paBoot") {
+        let w = 0.16;
+        if (los >= 82) w *= 0.3;
+        weighted.push([p, w]);
+      }
+    }
+    const play = rng.weighted(weighted);
+    const formation = rng.pick(play.formations);
+    const kill = gunPassKill(gunPool, play, sit, sc);
+    return playResult(book, play, formation, kill);
+  }
+
+  if (sc.mode === "fourMin") {
+    const backedUp = los <= 10;
+    const passingDown = down >= 3 && togo >= 4;
+    const fourthShort = down === 4 && togo <= 2;
+    const runProb = passingDown ? 0.15 : fourthShort ? 0.45 : backedUp ? 0.78 : 0.65;
+    const passPool = FOUR_MIN_PASSES[book.id] || FOUR_MIN_PASSES[DEFAULT_PLAYBOOK];
+
+    if (rng.chance(runProb)) {
+      const runPlay = fourMinRunPlay(book);
+      const formation = rng.pick(runPlay.formations);
+      const kill = fourMinKill(passPool, runPlay, formation, sit);
+      return playResult(book, runPlay, formation, kill);
+    }
+
+    const weighted = passPool
+      .filter((p) => p.type !== "trick" && !DEEP_SHOT_CONCEPTS.has(p.concept))
+      .map((p) => {
+        let w = 1;
+        if (p.type === "pa") {
+          w *= down <= 2 ? 1.35 : 0.4;
+          if (los <= 5) w *= 0.4;
+        } else if (p.type === "screen") {
+          w *= los <= 5 ? 0.3 : 0.65;
+        } else if (passingDown) {
+          w *= 1.6;
+        }
+        return [p, w];
+      });
+    const play = rng.weighted(weighted);
+    const useGun = passingDown && play.gunFormations && play.gunFormations.length;
+    const formation = rng.pick(useGun ? play.gunFormations : play.formations);
+    const kill = fourMinKill(passPool, play, formation, sit);
+    return playResult(book, play, formation, kill);
+  }
+
+  return pickBookPlay(rng, bookId, { ...sit, situationCall: null }, used);
+}
 
 // Choose a play for the situation, weighted by the book's tendencies.
 export function pickBookPlay(rng, bookId, sit, used = {}) {
+  if (sit && sit.situationCall && !sit.isTwoPt) return pickSituationPlay(rng, bookId, sit, used);
   const book = PLAYBOOKS[bookId] || PLAYBOOKS[DEFAULT_PLAYBOOK];
   const t = book.tendencies;
   const counts = {};

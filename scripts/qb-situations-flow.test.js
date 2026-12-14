@@ -1,13 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createGameEvents } from "../qb/js/app/game-events.js";
 import { createSnapFlow } from "../qb/js/app/snap-flow.js";
-import { createSituationsController } from "../qb/js/app/situations-flow.js";
+import { callProfile, createSituationsController } from "../qb/js/app/situations-flow.js";
 import { situationClockTools, situationPickerModal, situationScorebug, situationSideCard, situationSummaryModal } from "../qb/js/ui/situations-ui.js";
-import { SITUATIONS } from "../qb/js/sim/situations.js";
+import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
+import { PLAYBOOK_ORDER, pickBookPlay } from "../qb/js/sim/playbooks.js";
+import { FORMATIONS, CONCEPTS } from "../qb/js/sim/offense.js";
+import { buildScenario, createGame, snapSetup } from "../qb/js/sim/game.js";
+import { createSnap } from "../qb/js/sim/engine.js";
+import { createRng } from "../qb/js/sim/rng.js";
+import { KNOBS, ROAD_CROWD_NOISE } from "../qb/js/sim/knobs.js";
 import { resolveTheme, situationNeutralSite, situationRoad, teamByCode } from "../qb/js/render/teams.js";
 import { analyzeSnap } from "../qb/js/sim/oracle.js";
 import { createTendencies } from "../qb/js/app/tendencies.js";
+import { callClipGroups } from "../qb/js/audio/lexicon.js";
+import { relayId } from "../qb/js/audio/plan.js";
 
 function makeHarness() {
   const app = {
@@ -646,4 +657,200 @@ test("Playtest-2 regressions: FG/punt running-clock runoff, 2MW banner survival,
   gBark.sitGame.series.running = false;
   hBark.sitCtrl.doFieldGoal();
   assert.doesNotMatch(hBark.log.barks.at(-1), /Confirmed coach's call/i);
+});
+
+test("callProfile classifies all 30 situations into twoMin, fourMin, or chase with urgent motion gate", () => {
+  const counts = { twoMin: 0, fourMin: 0, chase: 0, normal: 0 };
+  for (const raw of SITUATIONS) {
+    const sg = startSituation(raw);
+    const p = callProfile(sg.series, sg.situation.goal);
+    counts[p ? p.mode : "normal"] += 1;
+  }
+  assert.equal(counts.twoMin, 11, "10 two-minute drills + Jets 1:55 0 TO");
+  assert.equal(counts.fourMin, 10, "all 10 run-out drills");
+  assert.equal(counts.chase, 9, "all 9 Q4 multi-score comebacks > 2:00");
+  assert.equal(counts.normal, 0);
+
+  // Urgent flag: <= 45s always urgent; 0 TOs & <= 90s urgent only on running clock.
+  assert.equal(callProfile({ quarter: 4, clock: 13, us: 33, them: 36, timeouts: 3, oppTimeouts: 1, running: false }, { kind: "tie_or_win" }).urgent, true);
+  assert.equal(callProfile({ quarter: 4, clock: 81, us: 17, them: 17, timeouts: 0, oppTimeouts: 0, running: false }, { kind: "win" }).urgent, false);
+  assert.equal(callProfile({ quarter: 4, clock: 81, us: 17, them: 17, timeouts: 0, oppTimeouts: 0, running: true }, { kind: "win" }).urgent, true);
+  // Q4 trailing by 7 above 5:00 stays normal (not chase).
+  assert.equal(callProfile({ quarter: 4, clock: 420, us: 14, them: 21, timeouts: 3, oppTimeouts: 3, running: false }, { kind: "tie_or_win" }), null);
+});
+
+test("Situations call, kill, formation, cadence, and voice coverage across all 30 situations x 5 playbooks", () => {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "qb", "audio", "manifest.json"), "utf8"));
+  const has = (id) => id in manifest.clips;
+  const relayHas = (id) => has(relayId(id));
+  const DEEP_SHOTS = new Set(["verts", "allGoSpecial", "yankee", "burnerPost", "leakShot", "longDig", "overWheel", "paShot", "fleaFlicker"]);
+
+  const stats = {
+    twoMin: { n: 0, uc: 0, pa: 0, run: 0, trick: 0, killPa: 0, killRun: 0, onTwo: 0, urgentN: 0, urgentMotion: 0 },
+    fourMin: { n: 0, nonSilent: 0, uc: 0, run: 0, reidRun: 0, reidN: 0, trick: 0, deep: 0, onTwo: 0, runKillBoot: 0, runN: 0 },
+    chase: { n: 0, gun: 0, run: 0, trick: 0, boot: 0, paLate: 0, lateN: 0, killPa: 0, onTwoInside5: 0, inside5N: 0 },
+  };
+  const missingAudio = [];
+
+  for (const raw of SITUATIONS) {
+    const road = situationRoad(raw);
+    const sitKnobs = { ...KNOBS, crowdNoise: road && !situationNeutralSite(raw) ? ROAD_CROWD_NOISE : 0 };
+    for (const book of PLAYBOOK_ORDER) {
+      for (let d = 0; d < 8; d++) {
+        const sg = startSituation(raw);
+        const series = sg.series;
+        if (d === 6 && raw.category === "run-out") { series.down = 3; series.togo = 6; }
+        if (d === 7 && raw.category === "two-minute" && series.timeouts === 0) series.running = true;
+        const profile = callProfile(series, sg.situation.goal);
+        assert.ok(profile, `${raw.id} gets a profile`);
+        const rng = createRng(`sit-audit:${raw.id}:${book}:${d}`);
+        const sit = {
+          down: series.down, togo: series.togo, los: series.los, ballX: series.ballX,
+          quarter: series.quarter, clock: series.clock, score: series.us - series.them,
+          passOnly: profile.mode === "twoMin" || profile.mode === "chase",
+          situationCall: profile,
+        };
+        const sc = buildScenario(rng, sit, sitKnobs, { book });
+        sc.snapCount = profile.mode === "twoMin" ? 1 : profile.mode === "chase" ? (series.clock <= 300 ? 1 : rng.chance(0.8) ? 1 : 2) : (rng.chance(0.6) ? 2 : 1);
+        if (profile.urgent) sc.motion = null;
+        const game = createGame("situation", sitKnobs, { playbook: book, terminology: "book", prebuilt: { scenarios: [], weather: null } });
+        game.knobs = sitKnobs;
+        const snap = createSnap(snapSetup(game, sc));
+
+        for (const [voice, fn] of [["coach", has], ["relay", relayHas]]) {
+          const miss = callClipGroups(snap.call, fn, { down: series.down, togo: series.togo }).missing;
+          if (miss.length) missingAudio.push(`${voice}:${miss.join(",")} (${book} ${sc.formation} ${sc.play?.name})`);
+        }
+
+        const isUc = FORMATIONS[sc.formation].qb === "center";
+        const isPa = CONCEPTS[sc.concept].family === "playaction";
+        const isRun = CONCEPTS[sc.concept].family === "run";
+        const isTrick = !!(sc.play && sc.play.type === "trick");
+        const killPa = CONCEPTS[sc.kill].family === "playaction";
+        const killRun = CONCEPTS[sc.kill].family === "run";
+
+        if (profile.mode === "twoMin") {
+          const st = stats.twoMin;
+          st.n++;
+          if (isUc) st.uc++;
+          if (isPa) st.pa++;
+          if (isRun) st.run++;
+          if (isTrick) st.trick++;
+          if (killPa) st.killPa++;
+          if (killRun) st.killRun++;
+          if (snap.snapCount === 2) st.onTwo++;
+          if (profile.urgent) { st.urgentN++; if (snap.motionMan) st.urgentMotion++; }
+        } else if (profile.mode === "fourMin") {
+          const st = stats.fourMin;
+          st.n++;
+          if (!snap.silent) st.nonSilent++;
+          if (isUc) st.uc++;
+          if (isRun) {
+            st.run++;
+            st.runN++;
+            if (sc.kill === "paBoot") st.runKillBoot++;
+          }
+          if (book === "reid") { st.reidN++; if (isRun) st.reidRun++; }
+          if (isTrick) st.trick++;
+          if (DEEP_SHOTS.has(sc.concept)) st.deep++;
+          if (snap.snapCount === 2) st.onTwo++;
+        } else if (profile.mode === "chase") {
+          const st = stats.chase;
+          st.n++;
+          if (!isUc) st.gun++;
+          if (isRun) st.run++;
+          if (isTrick) st.trick++;
+          if (sc.concept === "paBoot") st.boot++;
+          if (series.clock <= 180) { st.lateN++; if (isPa) st.paLate++; }
+          if (killPa || killRun) st.killPa++;
+          if (series.clock <= 300) { st.inside5N++; if (snap.snapCount === 2) st.onTwoInside5++; }
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(missingAudio, [], "every situational call uses words with both coach and relay clips");
+
+  // twoMin hard invariants
+  assert.equal(stats.twoMin.uc, 0, "twoMin: 0% under center");
+  assert.equal(stats.twoMin.pa, 0, "twoMin: 0% play-action / boot");
+  assert.equal(stats.twoMin.run, 0, "twoMin: 0% run");
+  assert.equal(stats.twoMin.trick, 0, "twoMin: 0% trick");
+  assert.equal(stats.twoMin.killPa, 0, "twoMin: 0% boot/PA kill");
+  assert.equal(stats.twoMin.killRun, 0, "twoMin: 0% run kill");
+  assert.equal(stats.twoMin.onTwo, 0, "twoMin: 0% on-two cadence");
+  assert.ok(stats.twoMin.urgentN > 0 && stats.twoMin.urgentMotion === 0, "twoMin urgent snaps suppress pre-snap motion");
+
+  // fourMin invariants
+  assert.ok(stats.fourMin.uc / stats.fourMin.n >= 0.85, `fourMin >= 85% under center (got ${stats.fourMin.uc}/${stats.fourMin.n})`);
+  assert.ok(stats.fourMin.run / stats.fourMin.n >= 0.55, `fourMin >= 55% run (got ${stats.fourMin.run}/${stats.fourMin.n})`);
+  assert.ok(stats.fourMin.reidRun / stats.fourMin.reidN >= 0.45, `Reid runs in fourMin (got ${stats.fourMin.reidRun}/${stats.fourMin.reidN})`);
+  assert.equal(stats.fourMin.trick, 0, "fourMin: 0% trick plays");
+  assert.equal(stats.fourMin.deep, 0, "fourMin: 0% low-percentage deep shots");
+  assert.ok(stats.fourMin.onTwo / stats.fourMin.nonSilent >= 0.45, `fourMin uses deliberate on-two cadence (${stats.fourMin.onTwo}/${stats.fourMin.nonSilent})`);
+
+  // chase invariants
+  assert.ok(stats.chase.gun / stats.chase.n >= 0.9, `chase >= 90% shotgun (got ${stats.chase.gun}/${stats.chase.n})`);
+  assert.equal(stats.chase.run, 0, "chase: 0% run");
+  assert.equal(stats.chase.trick, 0, "chase: 0% trick");
+  assert.equal(stats.chase.boot, 0, "chase: 0% boot");
+  assert.equal(stats.chase.killPa, 0, "chase: 0% PA/boot/run kill");
+  assert.equal(stats.chase.onTwoInside5, 0, "chase inside 5:00: 0% on-two");
+});
+
+test("Situations controller forwards snapCount/motion to both live state and oracle, and supports killing early-down 4-min pass to zoneRun", async () => {
+  // 13 Seconds: urgent twoMin sets snapCount=1 and motion=null on live snap AND oracle setup.
+  const h13 = makeHarness();
+  h13.sitCtrl.start("2021-div-chiefs-13-seconds-fg", { seed: "sit-13s-lockstep", asyncAnalyze: false });
+  assert.equal(FORMATIONS[h13.app.scenario.formation].qb, "gun");
+  assert.equal(h13.app.state.snapCount, 1);
+  assert.equal(h13.app.state.motionMan, null);
+  assert.equal(h13.log.analyzed[0].snapCount, 1);
+  assert.equal(h13.log.analyzed[0].motion, null);
+
+  // 4-minute early-down under-center pass killed to zoneRun runs handoff and grades cleanly.
+  let found = null;
+  for (let i = 0; i < 40; i++) {
+    const h = makeHarness();
+    h.sitCtrl.start("2010-afccg-steelers-256-3to", { seed: `sit-4m-kill-${i}`, asyncAnalyze: false });
+    if (h.app.scenario.kill === "zoneRun" && CONCEPTS[h.app.scenario.concept].family !== "run") {
+      found = h;
+      break;
+    }
+  }
+  assert.ok(found, "found 4-minute early-down pass with zoneRun kill");
+  // Break the huddle to reach the line before calling the kill.
+  found.flow.skipAhead();
+  for (let i = 0; i < 6 && found.app.huddle; i++) {
+    found.flow.doSnap();
+    found.flow.tick(0.5);
+  }
+  assert.equal(found.app.huddle, false, "offense reached the line");
+  assert.equal(found.flow.act({ type: "kill" }), true, "kill to zoneRun succeeds");
+  assert.equal(found.app.state.concept, "zoneRun");
+  for (let i = 0; i < 12 && found.app.state.phase === "presnap"; i++) {
+    found.flow.doSnap();
+    found.flow.tick(0.5);
+  }
+  for (let i = 0; i < 40 && found.app.state.phase !== "dead"; i++) found.flow.tick(0.1);
+  assert.equal(found.app.state.phase, "dead");
+  assert.equal(found.app.state.result.kind, "run");
+  if (found.app.state.callsAnalysisPromise) await found.app.state.callsAnalysisPromise;
+  found.flow.tick(0.05);
+  assert.ok(found.app.lastEntry, "killed-to-run snap recorded");
+  assert.equal(found.app.lastEntry.grade.label, "Handoff");
+});
+
+test("Daily Five play selection and snap count are untouched when situationCall/snapCount are omitted", () => {
+  for (const book of PLAYBOOK_ORDER) {
+    const a = pickBookPlay(createRng(`daily-inv:${book}`), book, { daily: true, down: 2, togo: 7, los: 40 });
+    assert.notEqual(a.play.type, "run");
+    const sc = buildScenario(createRng(`daily-sc:${book}`), { daily: true, down: 1, togo: 10, los: 25, ballX: 26.67, quarter: "Q1", clock: "12:00", score: 0 }, KNOBS, { book });
+    assert.equal(sc.snapCount, undefined);
+    assert.equal(sc.motion, undefined);
+    const setup = snapSetup({ knobs: KNOBS, options: { terminology: "book" } }, sc);
+    assert.equal("snapCount" in setup, false, "Daily snapSetup omits snapCount");
+    assert.equal("motion" in setup, false, "Daily snapSetup omits motion");
+  }
 });
