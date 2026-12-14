@@ -2,7 +2,7 @@
 // world says where they are) and looks where he looks: over the line before
 // the snap, then wherever the engine's eyes go through the progression, then
 // after the ball. No DOM or WebGL here, so it runs under node for tests.
-import { CENTER_X } from "../../js/sim/field.js";
+import { CENTER_X, FIELD_WIDTH } from "../../js/sim/field.js";
 import { FORMATIONS } from "../../js/sim/offense.js";
 
 const DOWNFIELD = Math.PI / 2;
@@ -430,4 +430,53 @@ export function huddleSpot(s, p) {
   const x = (row.indexOf(p) - (row.length - 1) / 2) * (line ? 1.25 : 1.1);
   const y = line ? cy + 0.5 - Math.abs(x) * 0.22 : cy + 1.7 - Math.abs(x) * 0.2;
   return { x: cx + x, y, facing: -DOWNFIELD };
+}
+
+// Standing on his own sideline (x = 0 for home, x = FIELD_WIDTH for road)
+// looking diagonally across the turf toward the far end-zone videoboard during
+// kicks (FG, PAT, punt, kickoff, onside) and the opponent's possession.
+export function sidelineCamera(road, los = 50, out = {}) {
+  const x = road ? FIELD_WIDTH + 2.4 : -2.4;
+  const y = clamp(los - 12, 24, 62);
+  const z = 2.05;
+  const tx = CENTER_X;
+  const ty = 140;
+  const tz = 17.5;
+  const dx = tx - x;
+  const dy = ty - y;
+  out.x = x;
+  out.y = y;
+  out.z = z;
+  out.yaw = Math.atan2(dy, dx);
+  out.pitch = Math.atan2(tz - z, Math.hypot(dx, dy));
+  out.roll = 0;
+  out.fov = 66;
+  return out;
+}
+
+// First-person helmet camera for a real under-center spike (glance down as the
+// ball hits the turf) or victory-formation kneel (step back and sink to a knee).
+export function sitSnapCamera(kind, t, los, ballX, out = {}) {
+  out.x = ballX;
+  out.yaw = DOWNFIELD;
+  out.roll = 0;
+  if (kind === "spike") {
+    const snapK = smooth((t - 0.18) / 0.14);
+    const downK = smooth((t - 0.30) / 0.20);
+    const upK = smooth((t - 0.62) / 0.30);
+    out.y = los - UC_BACK - 0.35 * snapK;
+    out.z = STANDING - 0.14 * downK * (1 - upK * 0.6);
+    out.pitch = -0.13 - 0.08 * snapK - 0.24 * downK + 0.14 * upK;
+    out.roll = 0.035 * downK * (1 - upK);
+    out.fov = FOV.underCenter - 2 * downK;
+    return out;
+  }
+  const backK = smooth((t - 0.18) / 0.24);
+  const kneeK = smooth((t - 0.32) / 0.42);
+  out.y = los - UC_BACK - 0.45 * backK - 0.55 * kneeK;
+  out.z = STANDING - 0.08 * backK - 0.72 * kneeK;
+  out.pitch = -0.13 - 0.05 * kneeK;
+  out.roll = -0.025 * kneeK;
+  out.fov = FOV.underCenter - 6 * kneeK;
+  return out;
 }

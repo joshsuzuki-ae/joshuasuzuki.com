@@ -1320,7 +1320,7 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   // Confusing #1, #2, #3, #4, #5, #7, #8: main.js, index.html, and fp.css wiring checks.
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /keyDefender: s\.conflictId/, "RPO/option draws gold ground ring on conflict defender");
-  assert.match(mainSrc, /Start new Daily \(\$\{PLAYBOOKS\[flow\.currentBook\(\)\]\.name\}\)/, "Menu primary CTA updates when playbook changes mid-game");
+  assert.match(mainSrc, /Start new Daily \(\$\{bookName\}\)/, "Menu primary CTA updates when playbook changes mid-game");
   assert.match(mainSrc, /if \(!can\.climb && !can\.escape\) return can\.run \? pocketMove\("run"\) : undefined;/, "S while escaping skips disabled choice overlay");
   assert.match(mainSrc, /Flip slide → Ram ▶/, "Slide button names the target slide action");
   assert.match(mainSrc, /const primaryKey = mouseScheme\(\) \? \["Click"\] : \["Space"\];/, "Mouse mode primary buttons show [Click]");
@@ -1622,4 +1622,45 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.match(mainSrc, /MAX_FG_DIST/, "KeyG enforces shared 68-yd MAX_FG_DIST");
   assert.match(html, /data-situations/, "Header includes Situations picker trigger");
   assert.match(css, /\.fp \.modal\.sit-modal \{\s*display: flex;[\s\S]*overflow: hidden;/, "Situations picker preserves single scroll inside .sit-grid");
+});
+
+test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sideline kick camera, clean audio, 720p summary & panel layout, and Menu displayName", async () => {
+  const { sidelineCamera, sitSnapCamera } = await fp("view.js");
+  const { FIELD_WIDTH, CENTER_X } = await import("../qb/js/sim/field.js");
+
+  // Decision 1: real helmet spike glances sharply down; real helmet kneel sinks view smoothly onto a knee.
+  const spStart = sitSnapCamera("spike", 0.05, 50, CENTER_X);
+  const spMid = sitSnapCamera("spike", 0.48, 50, CENTER_X);
+  assert.ok(spMid.pitch < spStart.pitch - 0.2, `spike glances sharply down (${spStart.pitch.toFixed(2)} -> ${spMid.pitch.toFixed(2)})`);
+  const knStart = sitSnapCamera("kneel", 0.05, 50, CENTER_X);
+  const knDown = sitSnapCamera("kneel", 0.85, 50, CENTER_X);
+  assert.ok(knDown.z < knStart.z - 0.65, `kneel sinks camera onto a knee (${knStart.z.toFixed(2)} -> ${knDown.z.toFixed(2)})`);
+  assert.ok(knDown.y < knStart.y - 0.8, `kneel steps back ~1 yd (${knStart.y.toFixed(2)} -> ${knDown.y.toFixed(2)})`);
+
+  // Decision 2: own-sideline camera places home QB on x < 0 and road QB on x > FIELD_WIDTH looking toward the field & videoboard.
+  const homeSl = sidelineCamera(false, 65);
+  const roadSl = sidelineCamera(true, 65);
+  assert.ok(homeSl.x < 0 && roadSl.x > FIELD_WIDTH, `home (${homeSl.x}) and road (${roadSl.x}) stand on their own sidelines`);
+  assert.ok(homeSl.pitch > 0.08 && roadSl.pitch > 0.08, "sideline view pitches upward to frame both field and videoboard");
+  assert.ok(Math.cos(homeSl.yaw) > 0 && Math.cos(roadSl.yaw) < 0, "both sidelines look inward across the turf");
+
+  // Decisions 1–4 & all 12 playtest items wiring checks.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  assert.match(html, /data-sit-board/, "Sideline result card exists in HTML");
+  assert.match(mainSrc, /function startSitSnap\(kind\)/, "Real helmet spike & kneel snap animation exists");
+  assert.match(mainSrc, /function enterSideline\(/, "Own-sideline view for kicks & opponent possessions exists");
+  assert.match(mainSrc, /function sitWhistle\(/, "Deduplicated single-whistle helper exists");
+  assert.ok(!/PLAYBOOKS\[flow\.currentBook\(\)\]\.name\b/.test(mainSrc), "Menu CTA never uses undefined .name on PLAYBOOKS");
+  assert.match(mainSrc, /Restart situation \(\$\{bookName\}\)/, "Mid-Situation Playbook switch updates Menu CTA cleanly");
+  assert.match(mainSrc, /clock\.now\(\) - deadPhaseAt < 400/, "400ms dead-ball grace window guards cross-phase G/T keys");
+  assert.match(mainSrc, /delay: "Delay"/, "Lower-third capitalizes Delay penalty");
+  assert.match(mainSrc, /if \(s\.phase === "dead" \|\| app\.sideline \|\| app\.sitSnap\) radio\.hidden = true;/, "Radio hides immediately on dead ball / delay / sideline");
+  assert.match(mainSrc, /showLoading\("Setting the field…"\)/, "Cold ?situation= deep link shows immediate loading spinner");
+  assert.match(mainSrc, /class: "sit-summary-body"/, "Summary modal wraps scrollable body so CTA buttons stay pinned at 720p");
+  assert.match(css, /\.fp \.modal\.sit-summary \{\s*display: flex;[\s\S]*overflow: hidden;/, "Summary modal uses flex column layout");
+  assert.match(css, /\.fp-stage:has\(\.fp-side:not\(\[hidden\]\)\) \.toast \{/, "Long bark toasts stay clear left of .fp-side");
+  assert.match(css, /\.fp-stage:has\(\.fp-line:not\(\[hidden\]\)\) \.radio \{/, "Coordinator radio clears lineChip cleanly");
+  assert.match(css, /\.fp-side\.has-more \{/, "Scroll-for-more cue sits outside .fp-side without covering text");
 });
