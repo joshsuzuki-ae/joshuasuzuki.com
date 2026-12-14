@@ -1418,3 +1418,87 @@ test("custom calls: 200 random legal built calls execute against defense AI with
   }
   assert.ok(runs >= 10 && passes >= 100, `ran ${runs} runs and ${passes} passes`);
 });
+
+test("custom calls: coordinator learns repeated built calls from routes, drop, protection and results — never concept name", async () => {
+  const m = await modules();
+  const C = m.custom;
+  const D = m.defenseAi;
+  const team = m.roster.createTeam();
+
+  // Build a 12-personnel PA double-move pass (sluggo) that burns squatting Cover 2 / Tampa 2.
+  let sluggo = C.createCustomCall("shanahan", { personnel: "12", shell: "flex", qb: "gun" });
+  sluggo = C.applyActionChange(sluggo, "pa");
+  sluggo = C.setCustomRoute(sluggo, "f1", "sluggo");
+  sluggo = C.setCustomRoute(sluggo, "f2", "checkdown");
+  sluggo = C.setCustomRoute(sluggo, "b1", "speedOut");
+  sluggo = C.setCustomRoute(sluggo, "b2", "snag");
+  sluggo = C.setCustomRoute(sluggo, "rb", "shovel");
+  sluggo = { ...sluggo, protection: "strong" };
+
+  // Renaming or relabeling the concept must produce identical defensive calls.
+  const renamed = { ...sluggo, custom: { ...sluggo.custom, name: "Mystery Play", concept: "custom_other" } };
+  const dcA = D.createCoordinator(m.random.createRng("f1-rename-a"));
+  const dcB = D.createCoordinator(m.random.createRng("f1-rename-a"));
+  for (let rep = 0; rep < 4; rep++) {
+    const dA = D.callDefense(dcA, SIT, sluggo, m.knobs.KNOBS);
+    const dB = D.callDefense(dcB, SIT, renamed, m.knobs.KNOBS);
+    assert.equal(dA.coverage, dB.coverage, `rep ${rep} coverage must not depend on concept name`);
+    assert.equal(dA.personnel, dB.personnel, `rep ${rep} personnel must not depend on concept name`);
+    assert.equal(dA.seen, rep);
+    D.recordPlay(dcA, SIT, sluggo, dA, { kind: "complete", yards: 24, success: true });
+    D.recordPlay(dcB, SIT, renamed, dB, { kind: "complete", yards: 24, success: true });
+  }
+  // Heavy 12 personnel repeatedly passing upgrades Base -> Nickel by repeat 3.
+  assert.equal(D.matchPersonnel(dcA, SIT, "12"), "nickel", "repeated passing out of 12 personnel draws nickel");
+
+  // By the 4th repeat (seen=3), the DC answers the double move away from Cover 2/Tampa 2
+  // and holds the call well below its fresh Snap-1 average.
+  const lu = m.roster.lineupFor(team, C.customFormDef(sluggo));
+  let freshY = 0;
+  let rep4Y = 0;
+  let rep4Cover2 = 0;
+  const N = 80;
+  for (let k = 0; k < N; k++) {
+    const dc = D.createCoordinator(m.random.createRng(`f1-sluggo:${k}`));
+    for (let rep = 0; rep < 4; rep++) {
+      const def = D.callDefense(dc, SIT, sluggo, m.knobs.KNOBS);
+      const play = m.snap.createPlay({ call: sluggo, defense: def, sit: SIT, seed: `f1-s:${k}:${rep}`, team, lineup: lu });
+      const r = m.snap.runToEnd(play);
+      const y = m.snap.gainOf(r);
+      D.recordPlay(dc, SIT, sluggo, def, { kind: r.kind, yards: y, success: m.snap.isSuccess(r, SIT) });
+      if (rep === 0) freshY += y;
+      if (rep === 3) {
+        rep4Y += y;
+        if (def.coverage === "cover2" || def.coverage === "tampa2") rep4Cover2 += 1;
+      }
+    }
+  }
+  assert.ok(rep4Cover2 / N < 0.08, `cover2/tampa2 share on 4th repeat ${(rep4Cover2 / N).toFixed(2)} must stay low`);
+  assert.ok(rep4Y / N < freshY / N - 3, `4th repeat ${(rep4Y / N).toFixed(2)}y must drop cleanly below fresh ${(freshY / N).toFixed(2)}y`);
+  assert.ok(rep4Y / N < 11.76, `4th repeat ${(rep4Y / N).toFixed(2)}y must stay under sheet repeat ceiling 11.76y`);
+
+  // Bootleg with deep corner/sluggo is answered with contain/sim-pressure, not Cover 0.
+  let boot = C.createCustomCall("shanahan", { personnel: "11", shell: "nub", qb: "gun" });
+  boot = C.applyActionChange(boot, "boot");
+  boot = C.setCustomRoute(boot, "f1", "corner");
+  boot = C.setCustomRoute(boot, "f2", "sluggo");
+  boot = C.setCustomRoute(boot, "b1", "slant");
+  boot = C.setCustomRoute(boot, "f3", "angle");
+  boot = C.setCustomRoute(boot, "rb", "stickOut");
+  boot = { ...boot, protection: "max" };
+  const dcBoot = D.createCoordinator(m.random.createRng("f1-boot"));
+  for (let rep = 0; rep < 3; rep++) {
+    const def = D.callDefense(dcBoot, SIT, boot, m.knobs.KNOBS);
+    D.recordPlay(dcBoot, SIT, boot, def, { kind: "complete", yards: 18, success: true });
+  }
+  let bootContain = 0;
+  let bootZero = 0;
+  const containSet = new Set(["simPressure", "cover3", "cover3Match", "cover6", "fireZone", "cover4"]);
+  for (let i = 0; i < 200; i++) {
+    const c = D.callDefense(dcBoot, SIT, boot, m.knobs.KNOBS).coverage;
+    if (containSet.has(c)) bootContain += 1;
+    if (c === "cover0") bootZero += 1;
+  }
+  assert.ok(bootContain / 200 > 0.85, `boot repeat answered with contain/sim-pressure ${(bootContain / 200).toFixed(2)}`);
+  assert.ok(bootZero / 200 < 0.03, `boot repeat avoids cover0 ${(bootZero / 200).toFixed(2)}`);
+});
