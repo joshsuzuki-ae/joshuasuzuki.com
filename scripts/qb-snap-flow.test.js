@@ -16,6 +16,8 @@ import { pack, unpack } from "../qb/js/app/first-snaps.js";
 import { flowFor } from "./qb-sim/flow-player.mjs";
 import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
 import { beatVerdict } from "../qb/js/sim/read-ladder.js";
+import { scoreBugScores } from "../qb/js/ui/broadcast.js";
+import { routeName } from "../qb/js/ui/panels.js";
 
 async function wholeDaily(knobs, options) {
   const g = createGame("daily", knobs, options);
@@ -980,4 +982,77 @@ test("the rhythm bar paints each beat's band from the snap's own window, the one
     assert.deepEqual([at(width - 0.01), at(width + 0.01)], ["on", "late"], `${book}: the card at the band's edge`);
   }
   assert.ok(!/app\.knobs\.rhythmWidth/.test(readFileSync(new URL("../qb/js/main.js", import.meta.url), "utf8")), "the page draws the bar from the snap's window");
+});
+
+test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no double period, latestOnly/cancelLine wired on keyUnderCalls, and scoreBugScores scales by quarter", async () => {
+  assert.equal(routeName("checkdown"), "Checkdown");
+  // Quarter-aware base score keeps Q1 scores low (max base 7 + margin).
+  const theme = { road: false, home: { abbr: "SF", primary: "#a00", secondary: "#fff" }, away: { abbr: "ARI", primary: "#900", secondary: "#fff" } };
+  for (let s = 0; s < 30; s++) {
+    const { home, away } = scoreBugScores(theme, { quarter: "Q1", score: 1 }, { seedKey: `seed-${s}` });
+    assert.ok(Math.max(home, away) <= 8, `Q1 score realistic: ${home}-${away}`);
+  }
+  // Teach tape Confirm caption has no double period, stopReplay exits early, and keyUnderCalls uses latestOnly/cancelLine.
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const dateKey = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()[0].slice(0, 10);
+  const day = unpack(JSON.parse(readFileSync(new URL(`${dateKey}.json`, dir), "utf8")).books.shanahan);
+  let latestOpt = null;
+  let canceled = 0;
+  const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  const flow = createSnapFlow({
+    app,
+    events: createGameEvents(),
+    oracle: {
+      daily: async () => day,
+      analyze: async (setup, opts) => {
+        latestOpt = opts;
+        return day.scenarios[0].analysis;
+      },
+      cancelLine: () => canceled++,
+    },
+    prefs: { playbook: "shanahan" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey,
+    ui: {
+      refresh() {},
+      closeMenu() {},
+      loading() {},
+      loaded() {},
+      gameReady() {},
+      summary() {},
+      snapStarting() {},
+      snapStarted() {},
+      bark() {},
+      banner() {},
+      shake() {},
+      cheer() {},
+      lowerThird() {},
+      dots() {},
+      replayStarted() {},
+      tape() {},
+      radio: { call() {}, relay() {}, said() {}, cut() {}, hide() {} },
+    },
+  });
+  await flow.newGame();
+  const now = { t: 0 };
+  for (let i = 0; i < 600 && app.huddle; i++) {
+    flow.skipAhead();
+    now.t += 100;
+    flow.tick(0.1, now.t);
+  }
+  // Trigger line call then toggle it back to verify latestOnly and cancelLine.
+  flow.act({ type: "maxProtect" });
+  assert.equal(latestOpt && latestOpt.latestOnly, true, "keyUnderCalls requests latestOnly analysis");
+  flow.act({ type: "maxProtect" });
+  assert.ok(canceled >= 1, "cancelLine called when toggle returns to called play");
+  // Finish snap, start Teach Tape, verify Confirm has no '..', and stopReplay restores final frame.
+  playSnap({ app, flow }, now);
+  flow.startReplay();
+  assert.ok(app.replay, "replay started");
+  const confirm = app.replay.beats.find((b) => b.title === "Confirm");
+  assert.ok(confirm && !/\.\./.test(confirm.text), `no double period: ${confirm && confirm.text}`);
+  assert.equal(flow.stopReplay(), true);
+  assert.equal(app.replay, null);
+  assert.equal(flow.stopReplay(), false);
 });

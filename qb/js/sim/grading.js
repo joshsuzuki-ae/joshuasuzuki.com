@@ -1,4 +1,4 @@
-import { CONCEPTS } from "./offense.js";
+import { CONCEPTS, conceptRoutes } from "./offense.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { clamp } from "./geom.js";
 import { ROUTES } from "./routes.js";
@@ -145,7 +145,12 @@ export function gradeSnap(state) {
   if (state.maxProtect) {
     const call = COVERAGES[state.coverageKey];
     if (call.pressure) notes.push("Max protect against a real blitz: everyone picked up.");
-    else if (call.fake && !(kc && kc.protection === "max")) notes.push("Max protect against a sim pressure: they dropped out and you had two fewer receivers.");
+    else if (call.fake && !(kc && kc.protection === "max")) {
+      const base = conceptRoutes(state.concept, state.formation);
+      const kept = state.offense.filter((p) => (p.pos === "RB" || p.pos === "TE" || p.pos === "FB") && p.role && base[p.role] && base[p.role] !== "block").length;
+      const countWord = ["no", "one", "two", "three", "four"][kept] || String(kept);
+      notes.push(`Max protect against a sim pressure: they dropped out and you had ${countWord} fewer receiver${kept === 1 ? "" : "s"}.`);
+    }
   }
 
   // The read at the mesh or the meshless option: right or wrong.
@@ -167,7 +172,10 @@ export function gradeSnap(state) {
       notes.push(shovel ? `Right read on the shovel: ${who} sat, so you gave it.` : `Right read on the RPO: ${who} dropped, so you gave it.`);
     } else if (state.rpoBite && state.rpoGave) {
       optionRead = "wrong";
-      notes.push(shovel ? `${Who} chased the back. The shovel was open inside him.` : `${Who} triggered on the run. The glance was open behind him.`);
+      const rpoRead = state.reads.find((x) => state.byId[x.id] && state.byId[x.id].routeKey !== "block");
+      const rpoP = rpoRead ? state.byId[rpoRead.id] : null;
+      const rpoRoute = rpoP ? ((rpoP.route ? rpoP.route.name : ROUTES[rpoP.routeKey]?.name || rpoP.routeKey) || "pass").toLowerCase() : "pass";
+      notes.push(shovel ? `${Who} chased the back. The shovel was open inside him.` : `${Who} triggered on the run. The ${rpoRoute} was open behind him.`);
     } else if (!state.rpoBite && threw) {
       optionRead = "wrong";
       // (A key with an answer says where the ball goes, and the tape names it: the card doesn't advise the give against it.)
@@ -197,6 +205,7 @@ export function gradeSnap(state) {
     if (optionRead === "right" && state.run) {
       notes.splice(1, 0, "Right read. Graded as the read, not the roll.");
       gradedAsRead = { result: { kind: r.kind, why: null, yards: r.yards } };
+      best = null;
     }
     const box = state.box;
     if (box) notes.push(`${box.inBox} in the box against ${box.blockers} blockers.`);
@@ -218,13 +227,17 @@ export function gradeSnap(state) {
   const offSchedule = state.setup.scramble && state.scramble && !state.optionKeep;
   if (r.kind === "scramble") {
     notes.unshift(r.td ? "Scrambled in for the touchdown." : r.yards >= state.togo ? "Scrambled for the first down." : `Scramble for ${r.yards.toFixed(0)}.`);
-    if (offSchedule) notes.push(scrambleNote(state));
+    if (offSchedule) notes.push(none && !leftUnderPressure(state) ? "No good answer was there, so you took off with your legs." : scrambleNote(state));
     return done("Scramble", { kind: "scramble", offSchedule });
   }
   if (ti && ti.throwaway) {
     // (On a key with no answer the reason has just said nothing good was there.)
-    notes.unshift(state.pressure.level !== "clean" ? "Smart throwaway. Live for the next down." : none ? "Threw it away with time." : "Threw it away with time. Was there really nothing?");
-    return done("Throwaway", { kind: "away" });
+    if (offSchedule) {
+      notes.unshift(leftUnderPressure(state) ? "Smart throwaway outside the pocket. Live for the next down." : "Escaped a clean pocket and threw it away.");
+    } else {
+      notes.unshift(state.pressure.level !== "clean" ? "Smart throwaway. Live for the next down." : none ? "Threw it away with time." : "Threw it away with time. Was there really nothing?");
+    }
+    return done("Throwaway", { kind: "away", offSchedule });
   }
 
   // A throw. Timing: on the beat, or early (anticipation), is on time.
@@ -320,17 +333,23 @@ export function gradeSnap(state) {
 
   if (r.kind === "int") {
     notes.unshift(checks.verdict === "step" && view.credited(oracleRead) ? stepPickNote(state, oracleRead) : intNote(state));
-    return done("Pick", { kind: "throw", onTime, optionRead, offSchedule });
+    const g = done("Pick", { kind: "throw", onTime, optionRead, offSchedule });
+    if (g.play !== null && g.play > -1 && oracleRead && oracleRead.int < DANGER_INT) {
+      g.notes.push(`Graded on the decision (${pct(oracleRead.int)} pick risk on that read), not the bounce: not a danger play.`);
+    }
+    return g;
   }
   if (r.kind === "complete") {
     const y = r.yards;
     // (Not on the key's answer where the release keeps its worth: on time, or a hair late.)
     const keptAnswer = !!oracleRead && !!checks.keeps && view.answers.includes(oracleRead);
     // (On a key with no answer the fact stands, and the advice doesn't: the card has said no throw past it was there.)
-    if (!r.td && y < state.togo && state.down >= 3 && !onTime && !keptAnswer) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down.${none ? "" : " Throw it past the line to gain."}`);
+    if (!r.td && y > 0 && y < state.togo && state.down >= 3 && !onTime && !keptAnswer) notes.push(`Short of the sticks on ${state.down === 3 ? "3rd" : "4th"} down.${none ? "" : " Throw it past the line to gain."}`);
     if (r.td) notes.unshift("Touchdown!");
     else if (y >= state.togo) notes.unshift(`Moves the chains: +${y.toFixed(0)}.`);
     else if (state.down <= 2 && y >= successYards(state)) notes.unshift(`On schedule: +${y.toFixed(0)} on ${state.down === 1 ? "1st" : "2nd"} and ${Math.round(state.togo)}.`);
+    else if (y < 0) notes.unshift(`Loss of ${Math.abs(y).toFixed(0)}.`);
+    else if (Math.round(y) === 0) notes.unshift("No gain.");
     else notes.unshift(`Gain of ${y.toFixed(0)}.`);
     return done(null, { kind: "throw", onTime, optionRead, offSchedule });
   }
@@ -439,6 +458,7 @@ function rawPlayGrade(state, checks, ctx, out) {
       const gain = r.td && r.yards >= 10 ? 1 : r.yards >= state.togo ? 0.5 : 0;
       // (A score says it scored: under 10 yards it is worth what a first down is, and it is still a touchdown.)
       const what = gain >= 1 ? "Made a play with his legs: a touchdown run." : gain ? `Made a play with his legs: the ${r.td ? "touchdown" : "first down"}.` : "A scramble: the expected play.";
+      if (ctx.none) return out(0, `${noAnswerWords(state)}: ${gain ? what.charAt(0).toLowerCase() + what.slice(1) : "a scramble is the expected play."}`);
       if (passedUp(state, ctx)) return afterTheAnswer(state, ctx, out, gain, what);
       if (left) return capped(state, ctx, out, gain - 0.5, `Left a clean pocket with the play still on.${gain ? ` ${what}` : ""}`);
       return capped(state, ctx, out, gain, what);
@@ -448,6 +468,10 @@ function rawPlayGrade(state, checks, ctx, out) {
       // (With no good answer there was nothing to hold it past: throwing it away is the expected play.)
       if (ctx.none) return out(0, `${noAnswerWords(state)}: throwing it away is the expected play.`);
       if (passedUp(state, ctx)) return afterTheAnswer(state, ctx, out, 0, "Then threw it away.");
+      if (ctx.offSchedule) {
+        if (!leftUnderPressure(state)) return out(-0.5, `Left a clean pocket and threw it away.${answer && answer.value >= 0.25 ? ` ${state.byId[answer.id].label} was the answer.` : ""}`);
+        return out(0, "Got outside under pressure and threw it away: the expected play.");
+      }
       if (ti.pressure === "clean" && answer && answer.value >= 0.25) return out(-0.5, `Threw it away from a clean pocket. ${state.byId[answer.id].label} was the answer.`);
       return out(0, "Threw it away under pressure: the expected play.");
     }
@@ -879,7 +903,8 @@ function sackGrade(state, checks, ctx) {
   const hot = state.hotFree && !state.throwInfo && !state.throwQueue;
   if (checks.presnap < 0) return out(-0.5, `The call at the line would have picked him up.${hot ? " The hot throw was there too." : ""}`);
   if (hot) return out(-0.5, "A rusher came free and the hot throw was there.");
-  return out(0, "Not his: the ball was coming out on time.");
+  if (queued) return out(0, "Not his: the ball was coming out on time.");
+  return out(0, "Not his: the rush got home before the read came open.");
 }
 
 // The key's answer, released on time: from LEAD before its moment to the end
@@ -1226,6 +1251,7 @@ function pocketNote(state) {
   const by = state.result.by ? state.byId[state.result.by] : null;
   if (state.scramble) return "He ran you down outside the pocket. Out there, throw it away before he gets to you.";
   if (!by || !by.rush) return "Feel the rush: step up or get out before it gets home.";
+  if (state.stunt && !state.stunt.passed && by.rush.loop) return "The end looped inside on a twist. Get out to the side away from it.";
   const side = by.rush.side < 0 ? "left" : "right";
   if (by.rush.edge) return `The rush came off the ${side} edge. Step up inside it: an edge rusher's arc carries him past a quarterback who climbs.`;
   return `The rush came up the middle${state.climbs ? " and you stepped up into it" : ""}. Get out to the side away from it.`;

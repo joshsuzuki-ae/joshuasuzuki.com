@@ -278,7 +278,13 @@ function rebuildCall(state) {
   const mm = state.motionMan ? state.byId[state.motionMan] : null;
   const term = state.setup.terminology;
   const book = state.book && (!term || term === "book") && !state.killed && !state.audibled ? state.book : null;
-  state.call = buildCall({ routes: state.calledRoutes ? state.routeMap : null, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed || !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
+  const kept = state.maxProtect || Object.values(state.keptIn || {}).some(Boolean);
+  let routes = state.calledRoutes ? state.routeMap : null;
+  if (kept) {
+    routes = { ...(routes || conceptRoutes(state.concept, state.formation)) };
+    for (const p of state.offense) if (p.role && p.routeKey === "block") routes[p.role] = "block";
+  }
+  state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.
@@ -731,6 +737,7 @@ function presnapCommand(state, cmd) {
       if (!keep) delete state.keptIn[p.id];
       applyConcept(state, state.concept);
       keepLineCalls(state);
+      rebuildCall(state);
       predictProtection(state);
       return true;
     }
@@ -744,6 +751,7 @@ function presnapCommand(state, cmd) {
       state.maxProtect = on;
       applyConcept(state, state.concept);
       keepLineCalls(state);
+      rebuildCall(state);
       predictProtection(state);
       log(state, "mike", on ? "Max protect: backs and tight ends stay in." : "Back to the called protection.");
       return true;
@@ -871,6 +879,8 @@ function chooseMotion(state) {
 export function motionPath(state, p, type) {
   const side = p.x < state.ballX ? -1 : 1;
   const los = state.los;
+  const clear = los - (FORMATIONS[state.formation]?.qb === "center" ? 2.15 : 2.35);
+  const edge = 2 * OL_SPACING + 1.4;
   switch (type) {
     case "return":
       return [{ x: state.ballX + side * 3.2, y: p.y }, { x: p.x, y: p.y }];
@@ -879,9 +889,9 @@ export function motionPath(state, p, type) {
     case "shift":
       return [{ x: state.ballX + side * 1.5, y: los - 2.2 }, { x: state.ballX - side * (2 * OL_SPACING + 1.25), y: los - 0.7 }];
     case "jet":
-      return [{ x: state.ballX - side * 11, y: los - 1.1 }];
+      return [{ x: state.ballX + side * edge, y: clear }, { x: state.ballX - side * edge, y: clear }, { x: state.ballX - side * 11, y: clear }];
     default:
-      return [{ x: state.ballX - side * 6.2, y: los - 1.4 }];
+      return [{ x: state.ballX + side * edge, y: clear }, { x: state.ballX - side * edge, y: clear }, { x: state.ballX - side * 6.2, y: los - 1.5 }];
   }
 }
 
@@ -1372,10 +1382,11 @@ function pocketCommand(state, cmd) {
       log(state, "tuck", "Tucks it and runs.");
       return true;
     case "plant":
-      if (state.qbRunner || state.tucked || !(state.escapeDir || state.moveUntil)) return false;
+      if (state.qbRunner || state.tucked || !(state.escapeDir || state.moveUntil || booting)) return false;
       state.escapeDir = 0;
       state.moveUntil = 0;
-      state.moveInput = null;
+      state.moveInput = booting ? { x: 0, y: -1 } : null;
+      if (booting) state.bootPlanted = true;
       return true;
     default:
       return false;
@@ -1554,7 +1565,8 @@ function lookedOff(state, targetId) {
 
 function throwAway(state) {
   const qb = state.qb;
-  if (qb.y > state.los + 0.3) return false;
+  const minT = Math.max(state.drop.fake || 0, state.drop.rpo && !state.drop.run ? 0.3 : 0, Math.min(0.42, (state.drop.setTime || 0.5) * 0.55));
+  if (qb.y > state.los + 0.3 || state.ball.state !== "held" || state.blind || state.t < minT) return false;
   reseedForThrow(state);
   // Out of bounds past the receiver nearest a sideline, so it lands in his area.
   const out = state.receivers.filter((r) => r.status !== "blocking" && r.y > state.los - 1).sort((a, b) => Math.min(a.x, FIELD_WIDTH - a.x) - Math.min(b.x, FIELD_WIDTH - b.x))[0];
@@ -1995,7 +2007,7 @@ function updateQb(state, dt) {
   let mv = state.moveInput || { x: 0, y: 0 };
   // Boot: keep rolling "high and slow" unless the player sprints or plants.
   if (state.drop.boot && !state.scramble && t < state.drop.setTime + 1.8) {
-    const plant = (mv.x && Math.sign(mv.x) !== state.bootSide) || mv.y < 0;
+    const plant = state.bootPlanted || (mv.x && Math.sign(mv.x) !== state.bootSide) || mv.y < 0;
     if (plant) mv = { x: 0, y: 0 };
     else if (!mv.x && !mv.y) mv = { x: state.bootSide, y: 0.12, boot: true };
   }

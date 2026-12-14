@@ -70,7 +70,11 @@ function coachTip(rng, sit, tend, pkg) {
     tend.sim > 0.06 ? "They like to show six and drop out. Count who's really coming." : null,
     killOnly.length ? `If it's ${killOnly[0]}, don't be afraid to kill to ${CONCEPTS[pkg.p2].name}.` : null,
     sit.down === 3 ? `It's 3rd and ${Math.round(sit.togo)}: get it past the sticks.` : null,
-    sit.los >= 62 && sit.los < 75 ? `${Math.max(1, 65 - Math.round(sit.los))} yards to field-goal range. Don't take a sack.` : null,
+    sit.los >= 65 && sit.los < 75
+      ? "In field-goal range. Don't take a sack."
+      : sit.los >= 62 && sit.los < 65
+        ? `${65 - Math.round(sit.los)} ${65 - Math.round(sit.los) === 1 ? "yard" : "yards"} to field-goal range. Don't take a sack.`
+        : null,
   ].filter(Boolean);
   return rng.pick(tips);
 }

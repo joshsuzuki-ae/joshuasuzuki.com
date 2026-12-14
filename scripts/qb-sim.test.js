@@ -4466,10 +4466,10 @@ test("on a key with no answer no note asks for a throw that wasn't there: a thro
   for (const [k, n] of Object.entries(seen)) assert.ok(n >= 4, `${n} cards: ${k}`);
 });
 
-test("a hot route that leaves no good answer (Johnson, 15 Dec 2026, snap 4: Y to a fade, caught 1 time in 8): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
+test("a hot route that leaves no good answer (Johnson, 13 Dec 2026, snap 5: Y to a fade): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
   const m = await load();
-  const game = dailyOf(m, "johnson", "2026-12-15");
-  const sc = game.scenarios[3];
+  const game = dailyOf(m, "johnson", "2026-12-13");
+  const sc = game.scenarios[4];
   const s = playUnderCalls(m, game, sc, [{ type: "hotRoute", id: "o_Y", route: "fade" }]);
   const ka = await sim("key-answer.js");
   assert.equal(ka.keyHasAnswer(s.analysis), false, "the key under the hot route has no answer");
@@ -4517,10 +4517,10 @@ test("with a key in force, a throw to a man it didn't study is graded as the thr
   assert.ok(thrown >= 8 && capped >= 2, `${thrown} throws, ${capped} that the field alone would have graded 0 or better`);
 });
 
-test("after an audible, the man the key under it didn't study (Johnson, 14 Dec 2026, snap 4, Four Verts: Y at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
+test("after an audible, the man the key under it didn't study (Johnson, 24 Dec 2026, snap 3, Four Verts: X at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
   const m = await load();
-  const game = dailyOf(m, "johnson", "2026-12-14");
-  const sc = game.scenarios[3];
+  const game = dailyOf(m, "johnson", "2026-12-24");
+  const sc = game.scenarios[2];
   const old = sc.analysis.reads[0];
   const s = playUnderCalls(m, game, sc, [{ type: "audible", concept: "verts" }], () => ({ id: old.id, t: old.idealT }));
   assert.ok(!s.analysis.reads.some((r) => r.id === old.id), "the key under the audible has no throw to him");
@@ -5506,5 +5506,98 @@ test("custom play and route mods: depth and back release side are priced by the 
     assert.equal(s.phase, "dead", `${cp.name} reached whistle`);
     assert.ok(s.result && s.result.kind, `${cp.name} has result`);
     for (const p of [...s.offense, ...s.defense]) assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y), `${cp.name} ${p.id}`);
+  }
+});
+
+test("playtest sim fixes: audible/maxProtect call strip, motionPath clearance, throwAway/boot plant, RPO/screen/sack/noAnswer grading, and FG-range tip", async () => {
+  const m = await load();
+  const off = await sim("offense.js");
+  // 1. Audible renders "Audible →" (not "Kill →") and Max Protect updates call protection/tags.
+  {
+    const s = m.engine.createSnap(setup(m, { seed: 42, formation: "iPro", concept: "curlFlat", kill: "stick", coverage: "cover3", fullCall: true, protectionCalls: true, scramble: true }));
+    m.engine.command(s, { type: "set" });
+    m.engine.command(s, { type: "audible", concept: "yCross" });
+    const cTok = s.call.find((t) => t.kind === "concept");
+    assert.ok(cTok && /^Audible → /.test(cTok.text), `audible label: ${cTok && cTok.text}`);
+    m.engine.command(s, { type: "maxProtect" });
+    const pTok = s.call.find((t) => t.kind === "protection");
+    assert.ok(pTok && /70 Max/.test(pTok.text), `maxProtect call: ${pTok && pTok.text}`);
+    assert.ok(!s.call.some((t) => t.kind === "tag" && /^Y |^Hot Y$/.test(t.text)), "kept-in Y dropped from call tags");
+  }
+  // 2. jet and across motionPath route behind the offensive line across the tackle box.
+  {
+    const s = m.engine.createSnap(setup(m, { seed: 7, formation: "gunTrips", concept: "mesh", kill: "stick", coverage: "cover3" }));
+    const wr = s.offense.find((p) => p.label === "H");
+    for (const type of ["jet", "across"]) {
+      const pts = m.engine.motionPath(s, wr, type);
+      assert.ok(pts.length >= 3, `${type} has tackle-box clearance waypoints`);
+      assert.ok(pts[0].y <= s.los - 2.15 && pts[1].y <= s.los - 2.15, `${type} clears OL at ${pts[0].y - s.los}`);
+    }
+  }
+  // 3. throwAway rejected mid-PA-fake / early drop, and plant works during bootleg rollout.
+  {
+    const s = m.engine.createSnap(setup(m, { seed: 9, formation: "iPro", concept: "paBoot", kill: "stick", coverage: "cover3", scramble: true }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 15 && s.phase === "live"; i++) m.engine.step(s);
+    assert.equal(m.engine.command(s, { type: "throwAway" }), false, "no immediate mid-fake throwaway");
+    for (let i = 0; i < 80 && s.phase === "live" && s.t < s.drop.setTime + 0.1; i++) m.engine.step(s);
+    assert.equal(m.engine.command(s, { type: "plant" }), true, "plant succeeds during boot rollout");
+    assert.equal(s.bootPlanted, true);
+  }
+  // 4. Sack without queued throw doesn't claim "the ball was coming out on time", and twist note doesn't suggest edge climb.
+  {
+    const s = m.engine.createSnap(setup(m, { seed: 11, formation: "gunDoubles", concept: "curlFlat", kill: "stick", coverage: "cover3", scramble: true }));
+    const le = s.defense.find((d) => d.rush) || s.defense[0];
+    le.rush = { ...(le.rush || {}), edge: true, side: -1, loop: true };
+    const st = { ...s, phase: "dead", t: 1.9, lastBeat: 2.8, stunt: { passed: false }, throwQueue: null, throwInfo: null, hotFree: false, result: { kind: "sack", by: le.id, yards: -7, t: 1.9, blind: false, fumble: false } };
+    const g = m.grading.gradeSnap(st);
+    assert.equal(g.why, "Not his: the rush got home before the read came open.");
+    assert.ok(g.notes.some((n) => /looped inside on a twist/.test(n)) && !g.notes.some((n) => /Step up inside it/.test(n)), g.notes.join(" / "));
+  }
+  // 5. Off-schedule throwaway describes leaving a clean pocket vs escaping under pressure.
+  {
+    const s = m.engine.createSnap(setup(m, { seed: 12, formation: "gunDoubles", concept: "mesh", kill: "stick", coverage: "cover3", scramble: true }));
+    const stClean = { ...s, phase: "dead", t: 2.2, pressure: { level: "clean", ttc: 3.0 }, scramble: { t0: 1.5, dir: -1, pressure: "clean", ttc: 3.0 }, throwInfo: { throwaway: true, pressure: "clean", t: 2.2, commandT: 2.2 }, result: { kind: "incomplete", why: "throwaway", yards: 0, t: 2.2 } };
+    const gClean = m.grading.gradeSnap(stClean);
+    assert.equal(gClean.play, -0.5);
+    assert.match(gClean.why, /^Left a clean pocket and threw it away\./);
+    assert.equal(gClean.notes[0], "Escaped a clean pocket and threw it away.");
+    const stPress = { ...stClean, scramble: { t0: 1.5, dir: -1, pressure: "heavy", ttc: 0.9 } };
+    const gPress = m.grading.gradeSnap(stPress);
+    assert.equal(gPress.play, 0);
+    assert.equal(gPress.why, "Got outside under pressure and threw it away: the expected play.");
+  }
+  // 6. RPO wrong-read names concept route ("stick", not "glance"), right-read give drops contradicting throw best, screen/negative yards format cleanly.
+  {
+    const s = m.engine.createSnap(setup(m, { seed: 14, formation: "gunTrey", concept: "rpoStick", kill: "stick", coverage: "cover3" }));
+    const conflict = s.defense[0];
+    const gWrong = m.grading.gradeSnap({ ...s, phase: "dead", conflictId: conflict.id, rpoBite: true, rpoGave: true, run: { yards: 2 }, result: { kind: "run", yards: 2, td: false, note: "Handoff for 2." } });
+    assert.ok(gWrong.notes.some((n) => /The stick was open behind him\./.test(n)), gWrong.notes.join(" / "));
+    const gRight = m.grading.gradeSnap({ ...s, phase: "dead", conflictId: conflict.id, rpoBite: false, rpoGave: true, run: { yards: 4 }, result: { kind: "run", yards: 4, td: false, note: "Handoff for 4." } });
+    assert.equal(gRight.best, null, "right-read RPO give suppresses throw answer box");
+    const sc = m.engine.createSnap(setup(m, { seed: 15, formation: "gunDoubles", concept: "rbScreen", kill: "stick", coverage: "cover3", down: 3, togo: 8 }));
+    const rb = sc.offense.find((p) => p.pos === "RB");
+    const gLoss = m.grading.gradeSnap({ ...sc, phase: "dead", throwInfo: { targetId: rb.id, t: 1.8, commandT: 1.8, pressure: "clean", readSnapshot: [] }, result: { kind: "complete", yards: -3, td: false, t: 2.2 } });
+    assert.equal(gLoss.notes[0], "Loss of 3.");
+    assert.ok(!gLoss.notes.some((n) => /^Short of the sticks/.test(n)), "screen skips throw-past-sticks lecture");
+  }
+  // 7. noAnswer scramble isn't penalized -0.5 for leaving a clean pocket, and maxProtect vs sim pressure counts actual kept receivers.
+  {
+    const s = m.engine.createSnap(setup(m, { seed: 16, formation: "iPro", concept: "yCross", kill: "stick", coverage: "simPressure", scramble: true }));
+    m.engine.command(s, { type: "set" });
+    m.engine.command(s, { type: "maxProtect" });
+    const base = off.conceptRoutes("yCross", "iPro");
+    const kept = s.offense.filter((p) => (p.pos === "RB" || p.pos === "TE" || p.pos === "FB") && p.role && base[p.role] && base[p.role] !== "block").length;
+    const expectedWord = ["no", "one", "two", "three", "four"][kept];
+    const noAns = { reads: [{ id: "o_Z", idealT: 1.8, comp: 0.125, value: 0.1, int: 0, route: "dig" }], bestId: "o_Z", clear: false, sackT: 3.0 };
+    const st = { ...s, phase: "dead", analysis: noAns, keyUnderCalls: true, keyCalls: s.callsMade.map((c) => ({ ...c })), scramble: { t0: 1.4, dir: 1, pressure: "clean", ttc: 3.0 }, result: { kind: "scramble", yards: 4, td: false, t: 2.4 } };
+    const g = m.grading.gradeSnap(st);
+    assert.equal(g.play, 0, "noAnswer scramble grades 0, not -0.5");
+    assert.ok(g.notes.some((n) => n.includes(`${expectedWord} fewer receiver`)), g.notes.join(" / "));
+  }
+  // 8. FG-range tip never prints "1 yards to field-goal range" when los >= 65.
+  for (let d = 13; d <= 16; d++) {
+    const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${String(d).padStart(2, "0")}`, playbook: "shanahan" });
+    for (const sc of game.scenarios) assert.ok(!/1 yards to field-goal range/.test(sc.tip || ""), sc.tip);
   }
 });

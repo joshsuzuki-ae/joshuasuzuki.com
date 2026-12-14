@@ -32,10 +32,19 @@ function spawn() {
   };
   const channel = {
     alive: true,
+    get busy() {
+      return pending.size > 0;
+    },
     send: (msg, resolve, onFirst) => {
       const id = nextId++;
       pending.set(id, { resolve, onFirst });
       worker.postMessage({ ...msg, id });
+    },
+    cancel: () => {
+      channel.alive = false;
+      worker.terminate();
+      for (const p of pending.values()) p.resolve({ analysis: null });
+      pending.clear();
     },
   };
   worker.onerror = () => {
@@ -47,11 +56,29 @@ function spawn() {
 export function createOracle() {
   const draws = spawn();
   let keys;
+  let lineKeys = null;
   const keyChannel = () => {
     if (keys === undefined) keys = draws ? spawn() : null;
     return keys && keys.alive ? keys : draws && draws.alive ? draws : null;
   };
   const later = (fn) => new Promise((resolve) => setTimeout(() => resolve(fn()), 0));
+  const cancelLine = () => {
+    if (lineKeys && lineKeys.busy) {
+      lineKeys.cancel();
+      lineKeys = null;
+    }
+  };
+  const callLatest = (msg) =>
+    new Promise((resolve) => {
+      if (!draws) {
+        later(() => ({ analysis: analyzeSnap(msg.setup, { variants: 8 }) })).then(resolve);
+        return;
+      }
+      cancelLine();
+      if (!lineKeys || !lineKeys.alive) lineKeys = spawn();
+      if (lineKeys && lineKeys.alive) lineKeys.send(msg, resolve);
+      else later(() => ({ analysis: analyzeSnap(msg.setup, { variants: 8 }) })).then(resolve);
+    });
   const call = (msg, onFirst) =>
     new Promise((resolve) => {
       const channel = msg.type === "daily" ? (draws && draws.alive ? draws : null) : keyChannel();
@@ -77,7 +104,8 @@ export function createOracle() {
     warmKeys: () => {
       keyChannel();
     },
-    analyze: (setup) => call({ type: "analyze", setup }).then((r) => r.analysis),
+    analyze: (setup, { latestOnly = false } = {}) => (latestOnly ? callLatest({ type: "analyze", setup }) : call({ type: "analyze", setup })).then((r) => r.analysis),
+    cancelLine,
     // A Daily snap drawn again under a game's own options (game.js replaceSnap).
     replace: (game, index, snapOptions) => call({ type: "replace", knobs: game.knobs, options: stripPrebuilt(game.options), scenarios: game.scenarios.map(plain), weather: game.weather, index, snapOptions }).then((r) => r.scenario),
     // Resolves with the whole Daily; `onFirst` gets its first snap as soon as it's built.
