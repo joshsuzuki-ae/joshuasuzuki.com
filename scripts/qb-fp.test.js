@@ -1131,6 +1131,11 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /code === "Tab" && s\.phase === "presnap"/, "Tab holds the wristband open before the snap");
   assert.match(src["main.js"], /code === "KeyW".*togglePlayCard\(\)/, "W toggles the wristband before the snap");
   assert.match(src["main.js"], /btn\("Play", \["W"\], \(\) => togglePlayCard\(\)/, "mouse users have a Play button in the huddle and at the line");
+  // Broadcast lines stay off on the grass by default in helmet view, with a switch to bring them back and down & distance kept in the HUD.
+  assert.match(src["main.js"], /lines: showLines\(\)/, "world draw receives the broadcast lines switch");
+  assert.match(src["main.js"], /if \(code === "KeyL"\) return toggleLines\(\);/, "L key toggles broadcast lines");
+  assert.match(src["main.js"], /select\("Broadcast lines"/, "the menu includes the broadcast lines switch");
+  assert.match(src["main.js"], /h\("span", \{ class: "dd", text: sit\.dd \}\), h\("span", \{ text: sit\.spot \}\)/, "down and distance stay in the HUD scorebug");
 });
 
 test("the wristband opens only before the snap, clips routes cleanly, and shows only the offense's play", async () => {
@@ -1227,6 +1232,18 @@ test("the wristband opens only before the snap, clips routes cleanly, and shows 
   const afterAud = playDiagram(s3, sc3);
   assert.ok(afterAud.tags.includes("Audible"), "Audible tag shows after audibling");
   assert.ok(afterAud.skills.every((sk) => sk.route.length >= 2), "audibled play draws every skill assignment");
+});
+
+test("broadcast lines default off in helmet view, on in film view, and switch back on cleanly", async () => {
+  const { linesShown } = await fp("options.js");
+  assert.equal(linesShown("helmet", undefined, null), false, "off by default in the helmet view");
+  assert.equal(linesShown("helmet", false, null), false, "stays off when preference is false");
+  assert.equal(linesShown("helmet", true, null), true, "switch brings the lines back in the helmet view");
+  assert.equal(linesShown("sky", undefined, null), true, "film camera keeps broadcast lines on by default");
+  assert.equal(linesShown("helmet", false, "1"), true, "URL ?lines=1 overrides off");
+  assert.equal(linesShown("helmet", false, "on"), true, "URL ?lines=on overrides off");
+  assert.equal(linesShown("sky", true, "0"), false, "URL ?lines=0 turns lines off");
+  assert.equal(linesShown("sky", true, "off"), false, "URL ?lines=off turns lines off");
 });
 
 test("the page keeps the site's strict policy and loads nothing from elsewhere", () => {
