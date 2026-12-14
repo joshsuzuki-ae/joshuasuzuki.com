@@ -296,3 +296,161 @@ test("skinned meshes: flat non-balloon pads, barrel lineman waists, thick thighs
   assert.ok(Math.max(...worldWidths) - Math.min(...worldWidths) < 0.003, `number width varies across builds: ${worldWidths.map((v) => v.toFixed(4))}`);
   assert.ok(Math.max(...worldHeights) - Math.min(...worldHeights) < 0.003, `number height varies across builds: ${worldHeights.map((v) => v.toFixed(4))}`);
 });
+
+test("dress: position-weighted skin tones, varied sleeves, gloves, two-tone socks, spatting and cleat colours", async () => {
+  const { looks } = await load();
+  const { TEAMS, uniform } = await js("render/teams.js");
+  const buf = uniform(TEAMS.BUF, true);
+
+  // Determinism from team + player id, and variety across teams for the same slot.
+  const p0 = { id: "o_LG", pos: "OL", label: "LG" };
+  assert.deepEqual(looks.dressOf(p0, buf, { cold: false }), looks.dressOf(p0, buf, { cold: false }));
+  const teamSleeves = new Set();
+  const teamSkins = new Set();
+  const teamCleats = new Set();
+  for (const k of Object.keys(TEAMS)) {
+    const d = looks.dressOf(p0, uniform(TEAMS[k], true), { cold: false });
+    teamSleeves.add(d.sleeveStyle);
+    teamSkins.add(d.skinIdx);
+    teamCleats.add(d.cleat);
+  }
+  assert.ok(teamSleeves.size >= 4 && teamSkins.size >= 4 && teamCleats.size >= 4, "same slot varies dress across teams");
+
+  // Coaches / ghosts with explicit shoe or skin stay untouched.
+  const coachUni = { jersey: "#00338d", pants: "#b6a57e", socks: "#b6a57e", shoe: "#e9e9e9", trim: "#c60c30" };
+  const coachDress = looks.dressOf({ id: "side-1coach0", pos: "QB" }, coachUni, { cold: true });
+  assert.equal(coachDress.sleeveStyle, "none");
+  assert.equal(coachDress.twoToneSock, false);
+  assert.equal(coachDress.spat, false);
+  assert.equal(coachDress.cleat, "#e9e9e9");
+
+  // Skin-tone weighting by position group (all 8 tones remain possible everywhere).
+  const countDark = (pos, label) => {
+    const seen = new Set();
+    let dark = 0;
+    const N = 400;
+    for (let i = 0; i < N; i++) {
+      const idx = looks.dressOf({ id: `${pos}_${i}`, pos, label }, buf).skinIdx;
+      seen.add(idx);
+      if (idx <= 4) dark++;
+    }
+    return { share: dark / N, tones: seen.size };
+  };
+  const cbSkin = countDark("CB", "LCB");
+  const olSkin = countDark("OL", "LT");
+  assert.equal(cbSkin.tones, looks.SKIN.length, "all skin tones possible at CB");
+  assert.equal(olSkin.tones, looks.SKIN.length, "all skin tones possible at OT");
+  assert.ok(cbSkin.share > 0.72 && olSkin.share < 0.52, `skin shares CB=${cbSkin.share.toFixed(2)} OT=${olSkin.share.toFixed(2)}`);
+
+  // Sleeves: rich styles, QB-only 3/4 sleeve, QB never sleeves only throwing (right) arm,
+  // cold weather increases full-sleeve share.
+  const styles = new Set();
+  let warmFull = 0;
+  let coldFull = 0;
+  for (let i = 0; i < 200; i++) {
+    const qbD = looks.dressOf({ id: `qb_${i}`, pos: "QB", label: "QB" }, buf, { cold: false });
+    assert.notEqual(qbD.sleeveStyle, "right_full");
+    assert.equal(qbD.gloveR, null, "QB throwing hand stays bare");
+    styles.add(qbD.sleeveStyle);
+    const wrWarm = looks.dressOf({ id: `wr_${i}`, pos: "WR", label: "Z" }, buf, { cold: false });
+    const wrCold = looks.dressOf({ id: `wr_${i}`, pos: "WR", label: "Z" }, buf, { cold: true });
+    assert.notEqual(wrWarm.sleeveStyle, "qb_3quarter");
+    styles.add(wrWarm.sleeveStyle);
+    if (wrWarm.sleeveStyle === "both_full") warmFull++;
+    if (wrCold.sleeveStyle === "both_full") coldFull++;
+    const olD = looks.dressOf({ id: `ol_${i}`, pos: "OL", label: "LG" }, buf, { cold: false });
+    styles.add(olD.sleeveStyle);
+  }
+  for (const s of ["none", "both_full", "left_full", "right_full", "both_elbow", "qb_3quarter", "bicep_band"]) {
+    assert.ok(styles.has(s), `missing sleeve style ${s}`);
+  }
+  assert.ok(coldFull > warmFull * 1.6, `cold full sleeves ${coldFull} vs warm ${warmFull}`);
+
+  // Gloves & center snapping-hand asymmetry.
+  let cBareRight = 0;
+  let wrGloved = 0;
+  for (let i = 0; i < 200; i++) {
+    const cd = looks.dressOf({ id: `c_${i}`, pos: "OL", label: "C" }, buf);
+    if (cd.gloveL && !cd.gloveR) cBareRight++;
+    const wd = looks.dressOf({ id: `wr_g_${i}`, pos: "WR", label: "X" }, buf);
+    if (wd.gloveL && wd.gloveR) wrGloved++;
+  }
+  assert.ok(cBareRight > 70, `only ${cBareRight}/200 centers had bare snapping hand + gloved off-hand`);
+  assert.ok(wrGloved > 180, `only ${wrGloved}/200 WRs had dual gloves`);
+
+  // Two-tone socks vs solid tights across the 32 teams (team-coherent).
+  let twoToneTeams = 0;
+  for (const k of Object.keys(TEAMS)) {
+    const u = uniform(TEAMS[k], true);
+    const a = looks.dressOf({ id: "o_LT", pos: "OL", label: "LT" }, u).twoToneSock;
+    const b = looks.dressOf({ id: "o_X", pos: "WR", label: "X" }, u).twoToneSock;
+    assert.equal(a, b, `${k} teammates disagree on team sock style`);
+    if (a) twoToneTeams++;
+  }
+  assert.ok(twoToneTeams >= 12 && twoToneTeams <= 26, `${twoToneTeams}/32 home teams wear two-tone socks`);
+
+  // Spatting & cleat variety.
+  let olSpats = 0;
+  let wrSpats = 0;
+  const cleats = new Set();
+  for (let i = 0; i < 200; i++) {
+    const ol = looks.dressOf({ id: `ol_s_${i}`, pos: "OL", label: "RG" }, buf);
+    const wr = looks.dressOf({ id: `wr_s_${i}`, pos: "WR", label: "X" }, buf);
+    if (ol.spat) olSpats++;
+    if (wr.spat) wrSpats++;
+    cleats.add(ol.cleat);
+  }
+  assert.ok(olSpats >= 45 && olSpats <= 95, `OL spat rate ${olSpats}/200`);
+  assert.equal(wrSpats, 0, "WRs should not wear lineman ankle spatting");
+  assert.ok(cleats.size >= 3, `expected white, black, and accent cleats; got ${[...cleats]}`);
+});
+
+test("skinned dress bands: no triangle crosses active/inactive limb boundary and band attributes populate cleanly", async () => {
+  const { skinned, three: THREE, engine, knobs } = await load();
+  const model = skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const sk = skinned.createSkinned({
+    model,
+    capacity: 22,
+    shadows: false,
+    materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() },
+    numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] },
+  });
+  const state = engine.createSnap({
+    seed: 7,
+    knobs: knobs.KNOBS,
+    los: 35,
+    ballX: 160 / 6,
+    dir: 1,
+    down: 1,
+    togo: 10,
+    formation: "gunSplit21",
+    concept: "stick",
+    kill: "verts",
+    coverage: "cover3",
+  });
+  const uni = { jersey: "#00338d", pants: "#f4f4f2", socks: "#00338d", helmet: "#f4f4f2", mask: "#002a5e", stripe: "#c60c30", trim: "#c60c30" };
+  const pose = { pelvisF: 0, pelvisZ: 1.0, pitch: 0.06, roll: 0, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.13, 0.085], [0, 0.13, 0.085]], hands: [[0.06, -0.3, 0.98], [0.06, 0.3, 0.98]], fall: 0, kind: "stand" };
+  sk.update([state.byId.o_LG, state.byId.o_LT].map((p) => ({ p, pose, uni, near: true })), 1);
+
+  const meshes = sk.group.children.filter((c) => c.isSkinnedMesh && c.geometry.attributes.aAlong);
+  assert.equal(meshes.length, 4);
+  for (const mesh of meshes) {
+    const along = mesh.geometry.attributes.aAlong.array;
+    const band = mesh.geometry.attributes.aBand.array;
+    const idx = mesh.geometry.index.array;
+    let activeVerts = 0;
+    for (let v = 0; v < along.length; v++) if (along[v] >= 0 && band[v * 2] <= band[v * 2 + 1]) activeVerts++;
+    assert.ok(activeVerts > 20, "expected active limb band vertices (two-tone socks / spatting / sleeves)");
+    for (let t = 0; t < idx.length; t += 3) {
+      const vs = [idx[t], idx[t + 1], idx[t + 2]];
+      const hasPos = vs.some((v) => along[v] >= 0);
+      const hasNeg = vs.some((v) => along[v] < 0);
+      assert.ok(!(hasPos && hasNeg), `triangle ${t / 3} bridges limb aAlong>=0 and non-limb aAlong<0`);
+      if (hasPos) {
+        assert.equal(band[vs[0] * 2], band[vs[1] * 2], `triangle ${t / 3} mixes different limb bands`);
+        assert.equal(band[vs[0] * 2], band[vs[2] * 2], `triangle ${t / 3} mixes different limb bands`);
+      }
+    }
+  }
+});
