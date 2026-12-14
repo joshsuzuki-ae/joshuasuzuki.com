@@ -374,8 +374,8 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   const one = { defReact: 1, ballHawk: 1, rushTime: 1 };
   const played = defenseKnobs(one, { seen, runRead: pRun, kind });
   const mods = { defReact: played.defReact, rushTime: played.rushTime, ballHawk: played.ballHawk, runKey: run ? recognition(seen).runKey : 0 };
+  const answered = seen >= 1 && !run && (custom ? adapted.answers.has(coverage) : !conceptBeats(play.concept, coverage, sit));
   if (seen >= 1) {
-    const answered = !run && (custom ? adapted.answers.has(coverage) : !conceptBeats(play.concept, coverage, sit));
     why.push(`He has seen ${play.name} from this formation ${seen === 1 ? "once" : `${seen} times`} already: ${answered ? "he called a coverage to take it away, and they" : "they"} ${run ? "fit it faster" : "broke on it faster"}.`);
   }
   const bucket = bucketOf(sit.down, sit.togo);
@@ -400,7 +400,7 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   // A fake nobody buys doesn't slow the rush: the engine brings it off the
   // ball playing pass (fakeRead, by this bite).
   if ((play.type === "pa" || play.type === "trick") && paBite < 0.35) why.push("Nobody bought the fake, so the rush came off the ball playing pass.");
-  return { personnel, coverage, pRun, seen, mods, why, paBite };
+  return { personnel, coverage, pRun, seen, answered, mods, why, paBite };
 }
 
 // Write the snap in his book and let the result move him.
