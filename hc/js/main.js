@@ -64,9 +64,36 @@ import { explain, pendingExplain } from "./feedback.js";
 import { createPreSnap } from "./presnap.js";
 import { createPicture } from "./picture.js";
 import { renderBug, renderSheet, renderBuilder, patchBuilderRoutes, renderScout, renderResult, pickCard, helpCard, driveCard, driveEndCard, gameEndCard, menuCard, OPTION_KEYS } from "./panels.js";
+import {
+  getSituation,
+  createHcSituation,
+  activeSeries,
+  snapSituationOf,
+  hcSituationActions,
+  executeTimeout,
+  executeSpike,
+  executeKneel,
+  executeKick,
+  applySituationPlay,
+  choosePatTry,
+  beginTwoPtTry,
+  resolveTwoPtSnap,
+  advanceSituationPossession,
+  situationVerdict,
+} from "./situations.js";
+import {
+  NEED_LABEL,
+  renderSituationBug,
+  situationPickerCard,
+  situationIntroCard,
+  tryChoiceCard,
+  kickoffChoiceCard,
+  betweenPossessionsCard,
+  situationEndCard,
+} from "./situations-ui.js";
 
 const $ = (sel) => document.querySelector(sel);
-const els = { stage: $("[data-stage]"), canvas: $("[data-canvas]"), bug: $("[data-bug]"), radio: $("[data-radio]"), radioSrc: $("[data-radio-src]"), radioText: $("[data-radio-text]"), toast: $("[data-toast]"), skip: $("[data-skip]"), scout: $("[data-scout]"), sheet: $("[data-sheet]"), result: $("[data-result]"), overlay: $("[data-overlay]"), where: $("[data-where]"), sound: $("[data-sound]"), view: $("[data-view]"), chalkboard: $("[data-chalkboard]") };
+const els = { stage: $("[data-stage]"), canvas: $("[data-canvas]"), bug: $("[data-bug]"), radio: $("[data-radio]"), radioSrc: $("[data-radio-src]"), radioText: $("[data-radio-text]"), toast: $("[data-toast]"), skip: $("[data-skip]"), scout: $("[data-scout]"), sheet: $("[data-sheet]"), result: $("[data-result]"), overlay: $("[data-overlay]"), where: $("[data-where]"), sound: $("[data-sound]"), view: $("[data-view]"), chalkboard: $("[data-chalkboard]"), situations: $("[data-situations]") };
 
 const STORE = "hc1:v1";
 const SAVED_STORE = "hc1:saved:v1";
@@ -153,6 +180,7 @@ const app = {
     return pic.H;
   },
   game: null,
+  sit: null,
   drive: null,
   dc: null,
   team: null,
@@ -179,12 +207,15 @@ const app = {
   stats: { plays: 0, runs: 0, wins: 0, grades: [] },
   onEnter: null,
   onChalkKey: null,
+  onTryKey: null,
+  onOnsideKey: null,
   onCancelPick: null,
   escCloses: true,
   evIdx: 0,
   hutSaid: false,
   pendingGrade: null,
   rerun: 0,
+  sitRerun: 0,
 };
 
 // ---------------------------------------------------------------- game flow
@@ -194,7 +225,7 @@ function bookId() {
 }
 
 function saveGameProgress() {
-  if (!app.game || !app.drive || app.game.over || app.drive.over) return;
+  if (app.sit || !app.game || !app.drive || app.game.over || app.drive.over) return;
   try {
     const { dice: _gd, ...gameData } = app.game;
     const snap = {
@@ -282,8 +313,14 @@ function restoreGameProgress(book) {
   }
 }
 
+function renderBugNow(ours = true) {
+  if (app.sit) renderSituationBug(els.bug, app.sit);
+  else if (app.drive && app.theme) renderBug(els.bug, app.theme, app.drive, ours);
+}
+
 function startGame() {
   clearGameProgress();
+  app.sit = null;
   const book = bookId();
   const key = app.rerun ? `${todayKey()}#${app.rerun}` : todayKey();
   app.install = installFor(book);
@@ -307,6 +344,97 @@ function startGame() {
   app.mode = "sheet";
   app.chalkboard = false;
   nextDrive();
+}
+
+function startSituationMode(situationOrId, { rerun = 0, skipIntro = false } = {}) {
+  let book = bookId();
+  if (!book) {
+    book = "shanahan";
+    prefs.playbook = book;
+    savePrefs();
+  }
+  const hcSit = createHcSituation(situationOrId, book, { rerun });
+  if (!hcSit) return toast("Situation not found.");
+  app.sit = hcSit;
+  app.sitRerun = rerun;
+  app.game = null;
+  app.install = installFor(book);
+  app.drive = activeSeries(hcSit);
+  app.dc = createCoordinator(createRng(`${hcSit.seedKey}:dc`));
+  app.team = createTeam();
+  app.theme = hcSit.theme;
+  pic.prepareTheme(app.theme);
+  const colors = PLAYBOOKS[book].colors;
+  document.documentElement.style.setProperty("--pb1", colors.primary);
+  document.documentElement.style.setProperty("--pb2", colors.secondary);
+  app.seen = [];
+  app.stats = { plays: 0, runs: 0, wins: 0, grades: [] };
+  app.called = 0;
+  app.lastCall = null;
+  app.play = null;
+  app.film = null;
+  app.pendingGrade = null;
+  app.seed = 0;
+  app.customCall = null;
+  app.lastDraft = null;
+  app.pickSaveSlot = false;
+  app.mode = "sheet";
+  app.chalkboard = false;
+  openSheet(true);
+  if (skipIntro) {
+    closeOverlay();
+  } else {
+    const canChalk = !app.drive.running && !app.drive.over;
+    const goChalk = canChalk
+      ? () => {
+          closeOverlay();
+          enterChalkboard();
+        }
+      : null;
+    showOverlay(
+      situationIntroCard(hcSit, app.install.book.displayName, {
+        onGo: closeOverlay,
+        onChalkboard: goChalk,
+        onPickAnother: () => openSituationsPicker(() => startSituationMode(hcSit.id, { rerun })),
+      }),
+      closeOverlay,
+      goChalk
+    );
+  }
+  const d = app.drive;
+  audio.setSituation({
+    down: d.down,
+    togo: d.togo,
+    offenseHome: !hcSit.road,
+    phase: "huddle",
+    noise: hcSit.road && !hcSit.neutralSite ? 0.7 : 0.4,
+  });
+}
+
+function openSituationsPicker(onCancel = null) {
+  const active = !!(app.game || app.sit);
+  const back =
+    onCancel ||
+    (active
+      ? () => closeOverlay()
+      : () => pickBook());
+  const backLabel = active && !onCancel ? "Back to the game" : "Back";
+  app.picking = false;
+  app.onCancelPick = back;
+  showOverlay(
+    situationPickerCard({
+      currentId: app.sit ? app.sit.id : null,
+      onPick(sit) {
+        closeOverlay();
+        startSituationMode(sit, { rerun: 0 });
+      },
+      onBack: back,
+      backLabel,
+    }),
+    null,
+    null,
+    { escCloses: true }
+  );
 }
 
 function nextDrive(openInChalkboard = false) {
@@ -333,15 +461,16 @@ function nextDrive(openInChalkboard = false) {
 }
 
 function sit() {
-  return situationOf(app.drive);
+  return app.sit ? snapSituationOf(app.sit) : situationOf(app.drive);
 }
 
 function hurryLocked() {
+  if (app.sit && app.sit.pendingTwoPt) return null;
   return app.call && app.call.tempo === "hurry" && app.lastCall ? app.lastCall.personnel : null;
 }
 
 function canChalkboard() {
-  return !!app.drive && !app.drive.running && !app.drive.over;
+  return !!app.drive && !app.drive.running && !app.drive.over && !app.drive.pendingTry && !(app.sit && app.sit.pendingTwoPt);
 }
 
 function syncChalkboardBtn() {
@@ -353,7 +482,9 @@ function syncChalkboardBtn() {
     ? "Back to the huddle (D)"
     : ok
       ? "Draw up and save calls with no clock running (D)"
-      : "Clock is running — call a timeout (O) to pause the clock, or press B to draw up in the huddle";
+      : app.sit && app.sit.pendingTwoPt
+        ? "Not available during a 2-point try — press B to draw up your 2-pt call"
+        : "Clock is running — call a timeout (O) to pause the clock, or press B to draw up in the huddle";
 }
 
 // Open the play sheet for this down, on the section for the situation.
@@ -362,7 +493,7 @@ function openSheet(first = false) {
   app.phase = "sheet";
   app.chalkboard = false;
   app.editingSlot = -1;
-  app.section = sectionFor(d, app.called);
+  app.section = app.sit && app.sit.pendingTwoPt ? "goalLine" : sectionFor(d, app.called);
   app.quick = quickCalls(app.install, app.section, sit());
   // Start from the section's first call; in the hurry-up, keep personnel, formation, and hurry tempo.
   const base = app.quick[0].call;
@@ -952,8 +1083,9 @@ function builderModel() {
 }
 
 function runoffWillExpire(d, tempoKey) {
-  if (!d || !d.running || d.over) return false;
+  if (!d || !d.running || d.over || d.pendingTry || (app.sit && app.sit.pendingTwoPt)) return false;
   if (d.quarter !== 2 && d.quarter !== 4) return false;
+  if (d.quarter === 4 && d.us > d.them) return false;
   const cost = TEMPOS[tempoKey] ? TEMPOS[tempoKey].runoff : 30;
   return d.clock <= cost;
 }
@@ -971,6 +1103,7 @@ function currentHint() {
   const gl = glossary(call);
   if (app.pickSaveSlot) return "All 5 slots (Z–H) are full: press Z/X/A/G/H or click any slot to overwrite it, or Esc to cancel.";
   if (app.subs) return "Substitutions: left and right pick the slot, up and down change the man. S when done.";
+  if (app.sit && app.sit.pendingTwoPt) return "2-Pt Try from the OPP 2 (untimed): call a play from the sheet or press B to draw it up, then press Enter.";
   if (runoffWillExpire(app.drive, call.tempo)) {
     const cost = TEMPOS[call.tempo] ? TEMPOS[call.tempo].runoff : 30;
     const endLbl = app.drive.quarter === 2 ? "the half" : "the game";
@@ -1020,8 +1153,12 @@ function refreshSheet() {
   const valid = isCustomCall(call) ? validateCustomCall(call) : { ok: true, errors: [] };
   const invalid = valid.ok ? null : valid.errors[0];
 
+  const sitActs = app.sit ? { ...hcSituationActions(app.sit, call.tempo), timeoutsLeft: d.timeouts } : null;
+  const twoPt = !!(app.sit && app.sit.pendingTwoPt);
   const baseModel = {
-    section: SECTIONS[app.section],
+    section: twoPt
+      ? { title: "2-Pt Try", blurb: "Untimed snap from the 2 — call it from the sheet or press B to draw it up." }
+      : SECTIONS[app.section],
     tokens: callTokens(call),
     saved: savedModel(),
     editingSlot: app.editingSlot,
@@ -1032,8 +1169,9 @@ function refreshSheet() {
     invalid,
     lineup: slots.map((sl, i) => ({ label: sl.label, tag: lu[sl.label].tag, name: lu[sl.label].name, energy: app.team.energy[lu[sl.label].id], sel: !!app.subs && app.subs.idx === i })),
     tempo: TEMPOS[call.tempo],
-    fourth: d.down === 4 ? fieldGoal(d) : null,
-    canTimeout: d.running && d.timeouts > 0,
+    fourth: !app.sit && d.down === 4 ? fieldGoal(d) : null,
+    canTimeout: !app.sit && d.running && d.timeouts > 0,
+    sitActions: sitActs,
     hurryLock: !!hurryLocked(),
     subs: !!app.subs,
   };
@@ -1079,10 +1217,30 @@ function refreshSheet() {
   const pRun = expectRun(app.dc, s, isCustomCall(call) ? { personnel: call.personnel, formation: call.formation, formDef, qb: formDef.qb, empty: !!formDef.empty } : { personnel: call.personnel, formation: call.formation });
   const lean = pRun >= 0.6 ? "He is leaning run: fakes will bite, runs will be met." : pRun <= 0.35 ? "He is leaning pass: a lighter box, and the rush is coming." : "He isn't sure. Keep him guessing.";
   const body = answer === "base" ? "Base: a heavier box and a short coverage menu." : answer === "nickel" ? "Nickel: an extra defensive back, a lighter box." : "Dime: six defensive backs, one linebacker in the box.";
-  renderScout(els.scout, { answer: personnelName(answer), personnel: call.personnel, pRun, note: `${body} ${lean}`, scout: selfScout(app.dc), seen: app.seen.slice(-4).reverse() });
-  renderBug(els.bug, app.theme, d, true);
+  const scoutSit = app.sit
+    ? {
+        title: app.sit.situation.title,
+        category: app.sit.situation.category,
+        needLabel: NEED_LABEL[app.sit.situation.need] || app.sit.situation.need,
+        possession: app.sit.sitGame.possession,
+        offense: app.sit.situation.offense,
+        defense: app.sit.situation.defense,
+        timeouts: d.timeouts,
+        oppTimeouts: d.oppTimeouts,
+      }
+    : null;
+  renderScout(els.scout, { situation: scoutSit, answer: personnelName(answer), personnel: call.personnel, pRun, note: `${body} ${lean}`, scout: selfScout(app.dc), seen: app.seen.slice(-4).reverse() });
+  renderBugNow(true);
   syncSheetVar();
-  els.where.replaceChildren(Object.assign(document.createElement("b"), { textContent: app.install.book.displayName }), ` · Drive ${Math.min(app.game.total, app.game.index + 1)} of ${app.game.total} · ${d.name}`);
+  if (app.sit) {
+    const info = app.sit.situation;
+    els.where.replaceChildren(
+      Object.assign(document.createElement("b"), { textContent: info.title }),
+      ` · ${info.game} · Possession ${app.sit.sitGame.possession} · ${app.install.book.displayName}`
+    );
+  } else {
+    els.where.replaceChildren(Object.assign(document.createElement("b"), { textContent: app.install.book.displayName }), ` · Drive ${Math.min(app.game.total, app.game.index + 1)} of ${app.game.total} · ${d.name}`);
+  }
 }
 
 const commonHandlers = {
@@ -1145,10 +1303,17 @@ const commonHandlers = {
   kick() {
     kick("fg");
   },
+  spike() {
+    doSpike();
+  },
+  kneel() {
+    doKneel();
+  },
   timeout() {
     const d = app.drive;
-    if (!d || d.over) return;
+    if (!d || d.over || d.pendingTry || (app.sit && app.sit.pendingTwoPt)) return;
     if (d.timeouts <= 0) return toast("No timeouts left.");
+    if (d.deadBallTimeout && d.deadBallTimeout.off) return toast("You already called a timeout during this stoppage.");
     if (!d.running) {
       const now = performance.now();
       if (now > app.confirmTimeoutUntil) {
@@ -1158,6 +1323,17 @@ const commonHandlers = {
     }
     app.confirmTimeoutUntil = 0;
     app.confirmRunoffUntil = 0;
+    if (app.sit) {
+      const res = executeTimeout(app.sit);
+      if (!res.ok) return toast(res.reason);
+      app.lastCall = null;
+      if (app.sheetCall && app.sheetCall.tempo === "hurry") app.sheetCall = { ...app.sheetCall, tempo: "normal" };
+      if (app.customCall && app.customCall.tempo === "hurry") app.customCall = { ...app.customCall, tempo: "normal" };
+      if (app.call && app.call.tempo === "hurry") app.call = { ...app.call, tempo: "normal" };
+      toast(res.note);
+      refreshSheet();
+      return;
+    }
     if (callTimeout(d)) {
       // A timeout breaks no-huddle: all personnel, formations, and subs unlock.
       app.lastCall = null;
@@ -1170,6 +1346,7 @@ const commonHandlers = {
     }
   },
   tempo() {
+    if (app.sit && app.sit.pendingTwoPt) return toast("Untimed 2-pt try — pick your play and press Enter.");
     app.confirmRunoffUntil = 0;
     const nextTempo = TEMPO_ORDER[(TEMPO_ORDER.indexOf(app.call.tempo) + 1) % TEMPO_ORDER.length];
     if (app.mode === "build") setCustom({ ...app.call, tempo: nextTempo });
@@ -1348,11 +1525,12 @@ const buildHandlers = {
 
 function handlePreSnapStoppage(ev) {
   if (!ev) return false;
+  const d = app.drive;
   if (ev === "expired") {
-    endDrive();
+    if (app.sit) afterSituationDriveEnd(d.over ? d.over.note : "Time ran out.");
+    else endDrive();
     return true;
   }
-  const d = app.drive;
   // Official stoppage breaks no-huddle and stops the clock before the snap.
   app.lastCall = null;
   app.section = sectionFor(d, app.called);
@@ -1380,26 +1558,32 @@ function send() {
   }
   const d = app.drive;
   const call = normalizeCall(app.call);
-  if (runoffWillExpire(d, call.tempo)) {
-    const now = performance.now();
-    if (now > app.confirmRunoffUntil || app.confirmRunoffAction !== "send") {
-      app.confirmRunoffUntil = now + 6000;
-      app.confirmRunoffAction = "send";
-      const cost = TEMPOS[call.tempo] ? TEMPOS[call.tempo].runoff : 30;
-      const endLbl = d.quarter === 2 ? "the half" : "the game";
-      const alt = d.timeouts > 0 ? "press C for Hurry-up, O for Timeout," : "press C for Hurry-up";
-      return toast(`${TEMPOS[call.tempo].name} runoff (${cost}s) will expire ${endLbl} — ${alt} or press Enter again to run out the clock.`);
+  const twoPt = !!(app.sit && app.sit.pendingTwoPt);
+  if (!twoPt) {
+    if (runoffWillExpire(d, call.tempo)) {
+      const now = performance.now();
+      if (now > app.confirmRunoffUntil || app.confirmRunoffAction !== "send") {
+        app.confirmRunoffUntil = now + 6000;
+        app.confirmRunoffAction = "send";
+        const cost = TEMPOS[call.tempo] ? TEMPOS[call.tempo].runoff : 30;
+        const endLbl = d.quarter === 2 ? "the half" : "the game";
+        const alt = d.timeouts > 0 ? "press C for Hurry-up, O for Timeout," : "press C for Hurry-up";
+        return toast(`${TEMPOS[call.tempo].name} runoff (${cost}s) will expire ${endLbl} — ${alt} or press Enter again to run out the clock.`);
+      }
     }
+    app.confirmRunoffUntil = 0;
+    app.confirmRunoffAction = null;
+    const ev = runoff(d, call.tempo);
+    if (handlePreSnapStoppage(ev)) return;
   }
-  app.confirmRunoffUntil = 0;
-  app.confirmRunoffAction = null;
-  const ev = runoff(d, call.tempo);
-  if (handlePreSnapStoppage(ev)) return;
   const s = sit();
-  const defense = callDefense(app.dc, s, call, KNOBS, { hurry: call.tempo === "hurry" && !!app.lastCall });
+  const defense = callDefense(app.dc, s, call, KNOBS, { hurry: !twoPt && call.tempo === "hurry" && !!app.lastCall });
   const lu = lineup();
   app.seed += 1;
-  const spec = { call, defense, sit: s, seed: `${app.game.seedKey}:${app.game.index}:${app.seed}`, team: app.team, lineup: lu };
+  const seed = app.sit
+    ? `${app.sit.seedKey}:${app.sit.sitGame.possession}:${app.seed}`
+    : `${app.game.seedKey}:${app.game.index}:${app.seed}`;
+  const spec = { call, defense, sit: s, seed, team: app.team, lineup: lu };
   app.spec = spec;
   app.play = createPlay(spec);
   app.grader = createGrader(spec, 12);
@@ -1411,7 +1595,7 @@ function send() {
   els.stage.classList.add("live");
   els.skip.hidden = false;
   els.skip.replaceChildren("Skip ahead ", Object.assign(document.createElement("kbd"), { textContent: "Enter" }));
-  renderBug(els.bug, app.theme, d, true);
+  renderBugNow(true);
   // Before the snap: the call over the radio, the huddle break, and the line (presnap.js).
   const mike = app.play.state.defense.find((p) => p.role === "MIKE");
   const voiced = prefs.sound !== false && audio.enabled && audio.loaded.includes("coach");
@@ -1497,14 +1681,28 @@ function whistle() {
   else showResult();
 }
 
+function formatResultFb(play, entry, grade) {
+  const fb = explain(play, entry, grade);
+  if (entry.isTwoPt && entry.tryRes) {
+    return {
+      ...fb,
+      headline: {
+        text: entry.tryRes.good ? "2-Pt Conversion GOOD! (+2)" : "2-Pt Conversion Failed",
+        tone: entry.tryRes.good ? "good" : "bad",
+      },
+    };
+  }
+  return fb;
+}
+
 function finalizePendingGrade() {
   if (!app.pendingGrade) return;
   const { play, entry, info } = app.pendingGrade;
   app.pendingGrade = null;
   const grade = app.grader.result();
-  const fb = explain(play, entry, grade);
+  const fb = formatResultFb(play, entry, grade);
   app.fb = fb;
-  app.stats.grades.push(fb.letter);
+  if (!entry.isTwoPt) app.stats.grades.push(fb.letter);
   if (app.phase === "result") renderResult(els.result, fb, info, nextDown);
 }
 
@@ -1517,26 +1715,84 @@ function showResult() {
   const call = app.spec.call;
   const defense = app.spec.defense;
   const holder = r.kind === "sack" ? s.qb : s.byId[r.catcher] || (play.run ? s.byRole.rb : null);
-  const entry = applyPlay(d, r, { endX: holder ? holder.x : undefined, call });
-  const won = isSuccess(r, before);
-  recordPlay(app.dc, before, call, defense, { kind: r.kind, yards: gainOf(r), success: won });
-  spendEnergy(app.team, app.lineupUsed, { routes: s.hc.routes, carrier: r.kind === "run" ? "RB" : r.catcher ? s.byId[r.catcher].label : null, hurry: call.tempo === "hurry" });
-  app.lastCall = entry.clockEvent === "twoMinute" || entry.clockEvent === "quarter" ? null : call;
-  app.called += 1;
-  app.stats.plays += 1;
-  if (r.kind === "run") app.stats.runs += 1;
-  if (won) app.stats.wins += 1;
-  const next = d.over ? d.over.note : `${downText(d)} at ${spotText(d.los)}`;
-  const note = entry.clockEvent === "twoMinute" ? "Two-minute warning. " : entry.clockEvent === "quarter" ? `End of the quarter. ` : "";
-  const info = { next, clock: `${note}Q${d.quarter} ${clockText(d.clock)} · ${d.running ? "clock running" : "clock stopped"}`, button: d.over ? "Drive summary" : "Next call" };
+
+  let entry;
+  let defTimeout = false;
+  let info;
+
+  if (app.sit && app.sit.pendingTwoPt) {
+    const tryRes = resolveTwoPtSnap(app.sit, r);
+    entry = {
+      before,
+      result: r,
+      gained: Math.round(gainOf(r)),
+      firstDown: false,
+      td: !!(tryRes && tryRes.good),
+      turnover: r.kind === "int" || !!r.turnover,
+      clockEvent: null,
+      isTwoPt: true,
+      tryRes,
+    };
+    app.lastCall = null;
+    const acts = hcSituationActions(app.sit);
+    const btn = acts && acts.canOnside
+      ? "Kickoff choice"
+      : d.clock <= 0 && d.quarter >= app.sit.sitGame.endQuarter
+        ? "Final whistle"
+        : "Next possession";
+    info = { next: tryRes ? tryRes.note : "Two-point try complete.", clock: `Q${d.quarter} ${clockText(d.clock)} · untimed 2-pt try`, button: btn };
+  } else if (app.sit) {
+    const applied = applySituationPlay(app.sit, r, { endX: holder ? holder.x : undefined, call });
+    entry = applied.entry;
+    defTimeout = applied.defTimeout;
+    const won = isSuccess(r, before);
+    recordPlay(app.dc, before, call, defense, { kind: r.kind, yards: gainOf(r), success: won });
+    spendEnergy(app.team, app.lineupUsed, { routes: s.hc.routes, carrier: r.kind === "run" ? "RB" : r.catcher ? s.byId[r.catcher].label : null, hurry: call.tempo === "hurry" });
+    app.lastCall = entry.clockEvent === "twoMinute" || entry.clockEvent === "quarter" || defTimeout ? null : call;
+    app.called += 1;
+    app.stats.plays += 1;
+    if (r.kind === "run") app.stats.runs += 1;
+    if (won) app.stats.wins += 1;
+    const acts = hcSituationActions(app.sit);
+    const next = d.pendingTry ? "Touchdown! Choose PAT or 2-pt try." : d.over ? d.over.note : `${downText(d)} at ${spotText(d.los)}`;
+    let note = entry.clockEvent === "twoMinute" ? "Two-minute warning. " : entry.clockEvent === "quarter" ? "End of the quarter. " : "";
+    if (defTimeout) note += `${app.sit.situation.defense} called timeout (${d.oppTimeouts} left). `;
+    const button = d.pendingTry
+      ? "PAT or 2-pt try"
+      : d.over
+        ? acts && acts.canOnside
+          ? "Kickoff choice"
+          : d.clock <= 0 && d.quarter >= app.sit.sitGame.endQuarter
+            ? "Final whistle"
+            : "Next possession"
+        : "Next call";
+    info = { next, clock: `${note}Q${d.quarter} ${clockText(d.clock)} · ${d.running ? "clock running" : "clock stopped"}`, button };
+  } else {
+    entry = applyPlay(d, r, { endX: holder ? holder.x : undefined, call });
+    const won = isSuccess(r, before);
+    recordPlay(app.dc, before, call, defense, { kind: r.kind, yards: gainOf(r), success: won });
+    spendEnergy(app.team, app.lineupUsed, { routes: s.hc.routes, carrier: r.kind === "run" ? "RB" : r.catcher ? s.byId[r.catcher].label : null, hurry: call.tempo === "hurry" });
+    app.lastCall = entry.clockEvent === "twoMinute" || entry.clockEvent === "quarter" ? null : call;
+    app.called += 1;
+    app.stats.plays += 1;
+    if (r.kind === "run") app.stats.runs += 1;
+    if (won) app.stats.wins += 1;
+    const next = d.over ? d.over.note : `${downText(d)} at ${spotText(d.los)}`;
+    const note = entry.clockEvent === "twoMinute" ? "Two-minute warning. " : entry.clockEvent === "quarter" ? `End of the quarter. ` : "";
+    info = { next, clock: `${note}Q${d.quarter} ${clockText(d.clock)} · ${d.running ? "clock running" : "clock stopped"}`, button: d.over ? "Drive summary" : "Next call" };
+  }
+
   let fb;
   if (app.grader.done()) {
-    fb = explain(play, entry, app.grader.result());
+    fb = formatResultFb(play, entry, app.grader.result());
     app.fb = fb;
-    app.stats.grades.push(fb.letter);
+    if (!entry.isTwoPt) app.stats.grades.push(fb.letter);
     app.pendingGrade = null;
   } else {
-    fb = pendingExplain(play, entry, app.grader.progress().total);
+    const rawPending = pendingExplain(play, entry, app.grader.progress().total);
+    fb = entry.isTwoPt && entry.tryRes
+      ? { ...rawPending, headline: { text: entry.tryRes.good ? "2-Pt Conversion GOOD! (+2)" : "2-Pt Conversion Failed", tone: entry.tryRes.good ? "good" : "bad" } }
+      : rawPending;
     app.fb = fb;
     app.pendingGrade = { play, entry, info };
   }
@@ -1553,7 +1809,7 @@ function showResult() {
   renderResult(els.result, fb, info, nextDown);
   els.result.hidden = false;
   els.stage.classList.add("has-result");
-  renderBug(els.bug, app.theme, d, true);
+  renderBugNow(true);
   syncChalkboardBtn();
   saveGameProgress();
 }
@@ -1561,12 +1817,51 @@ function showResult() {
 function nextDown() {
   if (app.phase !== "result") return;
   finalizePendingGrade();
+  if (app.sit) {
+    if (app.drive.pendingTry && !app.sit.pendingTwoPt) return showSituationTryChoice();
+    if (app.drive.over) return afterSituationDriveEnd(app.drive.over.note);
+    return openSheet();
+  }
   if (app.drive.over) endDrive();
   else openSheet();
 }
 
+function doSpike() {
+  if (!app.sit || app.phase !== "sheet" || app.chalkboard) return;
+  const res = executeSpike(app.sit);
+  if (!res.ok) return toast(res.reason);
+  audio.sfx("whistle");
+  app.lastCall = null;
+  toast(res.note);
+  if (res.over) return afterSituationDriveEnd(res.note);
+  openSheet(false);
+}
+
+function doKneel() {
+  if (!app.sit || app.phase !== "sheet" || app.chalkboard) return;
+  const res = executeKneel(app.sit);
+  if (!res.ok) return toast(res.reason);
+  audio.sfx("whistle");
+  if (res.beforeSnap || res.defTimeout || res.over) app.lastCall = null;
+  toast(res.note);
+  if (res.over) return afterSituationDriveEnd(res.note);
+  openSheet(false);
+}
+
 function kick(kind) {
-  if (app.phase !== "sheet" || app.chalkboard || app.drive.down !== 4) return;
+  if (app.phase !== "sheet" || app.chalkboard) return;
+  if (app.sit) {
+    const res = executeKick(app.sit, kind);
+    if (!res.ok) return toast(res.reason);
+    audio.sfx("whistle");
+    if (res.kicked && res.kind === "fg" && res.good) audio.react("firstDown", { offenseHome: !app.sit.road });
+    app.lastCall = null;
+    toast(res.note);
+    if (res.over) return afterSituationDriveEnd(res.note);
+    openSheet(false);
+    return;
+  }
+  if (app.drive.down !== 4) return;
   const d = app.drive;
   if (kind === "fg") {
     const fg = fieldGoal(d);
@@ -1596,6 +1891,114 @@ function kick(kind) {
   audio.sfx("whistle");
   if (d.over.kind === "fg") audio.react("firstDown", { offenseHome: true });
   endDrive();
+}
+
+function showSituationTryChoice() {
+  els.result.hidden = true;
+  els.stage.classList.remove("has-result");
+  els.stage.classList.add("live");
+  els.skip.hidden = true;
+  renderBugNow(false);
+  const onPat = () => {
+    const res = choosePatTry(app.sit);
+    closeOverlay();
+    toast(res ? res.note : "Extra point resolved.");
+    afterSituationDriveEnd(res ? res.note : "");
+  };
+  const onTwo = () => {
+    beginTwoPtTry(app.sit);
+    closeOverlay();
+    openSheet(true);
+    toast("2-Pt Try from the OPP 2 — call it from the sheet or press B to draw it up.");
+  };
+  app.phase = "overlay";
+  app.enterGuardUntil = performance.now() + 350;
+  syncChalkboardBtn();
+  showOverlay(tryChoiceCard(app.sit, { onPat, onTwo }), null, null, {
+    escCloses: false,
+    onTryKey: (k) => (k === "1" ? onPat() : onTwo()),
+  });
+}
+
+function afterSituationDriveEnd(headlineNote = "") {
+  const d = app.drive;
+  els.result.hidden = true;
+  els.stage.classList.remove("has-result");
+  els.stage.classList.add("live");
+  els.skip.hidden = true;
+  renderBugNow(false);
+  const acts = hcSituationActions(app.sit);
+  if (acts && acts.canOnside) {
+    const onKickoff = () => runAdvancePossession(false);
+    const onOnside = () => runAdvancePossession(true);
+    app.phase = "overlay";
+    app.enterGuardUntil = performance.now() + 350;
+    syncChalkboardBtn();
+    showOverlay(
+      kickoffChoiceCard(app.sit, headlineNote || (d && d.over ? d.over.note : ""), { onKickoff, onOnside }),
+      onKickoff,
+      null,
+      { escCloses: false, onOnsideKey: onOnside }
+    );
+    return;
+  }
+  runAdvancePossession(false);
+}
+
+function runAdvancePossession(onside) {
+  closeOverlay();
+  const step = advanceSituationPossession(app.sit, { onside });
+  if (step.kind === "final") {
+    showSituationEnd();
+    return;
+  }
+  app.drive = activeSeries(app.sit);
+  app.called = 0;
+  app.lastCall = null;
+  app.play = null;
+  app.film = null;
+  restAll(app.team);
+  openSheet(true);
+  const go = () => closeOverlay();
+  const goChalk = () => {
+    closeOverlay();
+    enterChalkboard();
+  };
+  app.enterGuardUntil = performance.now() + 350;
+  syncChalkboardBtn();
+  showOverlay(betweenPossessionsCard(app.sit, step, { onGo: go, onChalkboard: goChalk }), go, goChalk, { escCloses: false });
+}
+
+function showSituationEnd() {
+  const verdict = situationVerdict(app.sit);
+  const st = app.stats;
+  const counts = ["A", "B", "C", "D"].map((g) => `${st.grades.filter((x) => x === g).length}${g}`).join(" ");
+  const onReplay = () => {
+    closeOverlay();
+    startSituationMode(app.sit.id, { rerun: app.sitRerun + 1 });
+  };
+  const onPickAnother = () => openSituationsPicker(() => showSituationEnd());
+  const onDaily = () => {
+    closeOverlay();
+    app.sit = null;
+    startGame();
+  };
+  const onBook = () => pickBook(true, () => showSituationEnd());
+  app.phase = "overlay";
+  app.enterGuardUntil = performance.now() + 350;
+  renderBugNow(false);
+  syncChalkboardBtn();
+  showOverlay(
+    situationEndCard(
+      app.sit,
+      verdict,
+      { plays: st.plays, runs: st.runs, success: st.plays ? st.wins / st.plays : 0, grades: counts },
+      { onReplay, onPickAnother, onDaily, onBook }
+    ),
+    onReplay,
+    null,
+    { escCloses: false }
+  );
 }
 
 function endDrive() {
@@ -1639,11 +2042,13 @@ function endGame() {
 
 // ---------------------------------------------------------------- overlays
 
-function showOverlay(node, onEnter, onChalkKey = null, { escCloses = true } = {}) {
+function showOverlay(node, onEnter, onChalkKey = null, { escCloses = true, onTryKey = null, onOnsideKey = null } = {}) {
   clear(els.overlay).append(node);
   els.overlay.hidden = false;
   app.onEnter = onEnter || null;
   app.onChalkKey = onChalkKey || null;
+  app.onTryKey = onTryKey || null;
+  app.onOnsideKey = onOnsideKey || null;
   app.escCloses = escCloses;
 }
 
@@ -1652,6 +2057,8 @@ function closeOverlay() {
   clear(els.overlay);
   app.onEnter = null;
   app.onChalkKey = null;
+  app.onTryKey = null;
+  app.onOnsideKey = null;
   app.onCancelPick = null;
   app.escCloses = true;
   syncChalkboardBtn();
@@ -1659,7 +2066,8 @@ function closeOverlay() {
 
 function pickBook(canCancel = false, onBack = null) {
   app.picking = true;
-  const cancel = canCancel && app.game
+  const active = !!(app.game || app.sit);
+  const cancel = canCancel && active
     ? () => {
         app.picking = false;
         app.onCancelPick = null;
@@ -1677,15 +2085,24 @@ function pickBook(canCancel = false, onBack = null) {
         app.picking = false;
         app.onCancelPick = null;
         closeOverlay();
-        app.rerun = 0;
-        startGame();
+        if (app.sit) {
+          startSituationMode(app.sit.id, { rerun: app.sitRerun });
+        } else {
+          app.rerun = 0;
+          startGame();
+        }
         if (!prefs.seenHelp) {
           prefs.seenHelp = true;
           savePrefs();
           showHelp();
         }
       },
-      cancel
+      cancel,
+      () => {
+        app.picking = false;
+        app.onCancelPick = null;
+        openSituationsPicker(() => pickBook(canCancel, onBack));
+      }
     ),
     null
   );
@@ -1695,12 +2112,18 @@ function showHelp() {
   const back = els.overlay.hidden ? null : [...els.overlay.childNodes];
   const backEnter = app.onEnter;
   const backChalk = app.onChalkKey;
+  const backTry = app.onTryKey;
+  const backOnside = app.onOnsideKey;
+  const backCancel = app.onCancelPick;
   const backEsc = app.escCloses;
   const close = () => {
     if (back && back.length) {
       clear(els.overlay).append(...back);
       app.onEnter = backEnter;
       app.onChalkKey = backChalk;
+      app.onTryKey = backTry;
+      app.onOnsideKey = backOnside;
+      app.onCancelPick = backCancel;
       app.escCloses = backEsc;
     } else closeOverlay();
   };
@@ -1708,15 +2131,25 @@ function showHelp() {
 }
 
 function showMenu() {
-  if (!app.game) return;
+  if (!app.game && !app.sit) return;
   showOverlay(
     menuCard(
-      app.install.book.displayName,
+      app.sit ? `${app.sit.situation.title} · ${app.install.book.displayName}` : app.install.book.displayName,
       {
         resume: closeOverlay,
+        situations: () => openSituationsPicker(() => showMenu()),
+        daily: app.sit
+          ? () => {
+              closeOverlay();
+              app.sit = null;
+              startGame();
+            }
+          : null,
+        restartLabel: app.sit ? "Restart this situation" : "Start the game over",
         restart() {
           closeOverlay();
-          startGame();
+          if (app.sit) startSituationMode(app.sit.id, { rerun: app.sitRerun + 1 });
+          else startGame();
         },
         book: () => pickBook(true),
         help: showHelp,
@@ -1856,12 +2289,20 @@ function onKey(ev) {
   const key = ev.key;
   const low = key.length === 1 ? key.toLowerCase() : key;
   if (!els.overlay.hidden) {
-    if (app.picking && key === "Escape" && app.onCancelPick) {
+    if (key === "Escape" && app.onCancelPick) {
       ev.preventDefault();
       return app.onCancelPick();
     }
     if (app.picking && /^[1-5]$/.test(key)) els.overlay.querySelectorAll(".pb-card")[Number(key) - 1].click();
-    else if (low === "d" && app.onChalkKey) {
+    else if (app.onTryKey && (key === "1" || key === "2")) {
+      ev.preventDefault();
+      if (ev.repeat || performance.now() < app.enterGuardUntil) return;
+      app.onTryKey(key);
+    } else if (app.onOnsideKey && low === "o") {
+      ev.preventDefault();
+      if (ev.repeat || performance.now() < app.enterGuardUntil) return;
+      app.onOnsideKey();
+    } else if (low === "d" && app.onChalkKey) {
       ev.preventDefault();
       app.onChalkKey();
     } else if ((key === "Enter" || key === " ") && app.onEnter) {
@@ -1949,6 +2390,8 @@ function onKey(ev) {
   if (low === "o" && !app.chalkboard) return commonHandlers.timeout();
   if (low === "p" && !app.chalkboard) return kick("punt");
   if (low === "k" && !app.chalkboard) return kick("fg");
+  if (low === "y" && app.sit && !app.chalkboard) return doSpike();
+  if (low === "l" && app.sit && !app.chalkboard) return doKneel();
 
   if (app.mode === "build") return handleBuildKey(key, low, ev);
 
@@ -1991,10 +2434,11 @@ els.skip.addEventListener("click", () => {
 });
 $("[data-help]").addEventListener("click", showHelp);
 $("[data-menu]").addEventListener("click", showMenu);
+if (els.situations) els.situations.addEventListener("click", () => openSituationsPicker());
 const brandLink = $("a.brand");
 if (brandLink) {
   brandLink.addEventListener("click", (ev) => {
-    if (!app.game) return;
+    if (!app.game && !app.sit) return;
     ev.preventDefault();
     showMenu();
   });
@@ -2074,7 +2518,10 @@ function frame(now) {
 pic.resize();
 syncSound();
 if (new URLSearchParams(location.search).has("debug")) window.hcApp = app;
-if (bookId()) {
+const urlSit = new URLSearchParams(location.search).get("situation");
+if (urlSit && getSituation(urlSit)) {
+  startSituationMode(urlSit);
+} else if (bookId()) {
   if (!restoreGameProgress(bookId())) startGame();
 } else pickBook();
 requestAnimationFrame(frame);
