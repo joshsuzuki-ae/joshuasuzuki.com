@@ -279,7 +279,7 @@ function squaresTo(p, state, replay, within = BY.turns) {
     const by = won && won.by;
     const [x, y] = [r.x + (by ? by[0] : 0), r.y + (by ? by[1] : 0)];
     const d = Math.hypot(x - p.x, y - p.y);
-    if (d < near || (!best && won && won.beat === p.id)) [best, near] = [{ x, y, free: true }, Math.min(d, near)];
+    if (d < near || (!best && won && won.beat === p.id)) [best, near] = [{ id: r.id, x, y, free: true }, Math.min(d, near)];
   }
   return best || own;
 }
@@ -3545,28 +3545,37 @@ function target(p, ctx, r, now) {
       // (His shoulders may be turned to the man ahead of his hips: he
       // reaches from them.)
       const [mf, mr] = man ? toBody(p, man.x, man.y, face + overShoulder(r.look, r.chest ?? null)[0]) : [9, 0];
-      if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
+      const md = Math.hypot(mf, mr);
+      const locked = !!(man && !man.free && (drives || leads || (p.block && p.block.engaged) || state.tape));
+      const strikeFar = !man || man.free ? 1.25 : 1.55;
+      const frontMin = locked ? 0.15 : 0.22;
+      if (man && !o.beaten && md < strikeFar && mf > frontMin) {
         const drive = 0.03 * Math.sin(beat * 7 + (seed % 5));
+        const punch = 0.34 + 0.16 * smooth(clamp((1.55 - md) / 0.5, 0, 1));
         o.pitch = (drives ? 0.5 : 0.42) + drive;
-        reachFor(o, mf, mr, 1.26, 0.5 + drive, 0.13);
+        reachFor(o, mf, mr, 1.26, punch + drive, 0.13);
         o.engaged = true;
-      } else o.hands = [[0.42, -0.14, 1.18], [0.42, 0.14, 1.18]];
+        o.handTarget = { id: man.id, role: drives ? "runBlock" : "block" };
+      } else o.hands = [[0.34, -0.18, 1.16], [0.34, 0.18, 1.16]];
     } else if (fights) {
       // Taking on a run block: low, hands on the blocker, eyes for the ball.
       const [mf, mr] = toBody(p, fights.x, fights.y, face);
+      const md = Math.hypot(mf, mr);
       const c = state.byId[state.carrier];
       o.kind = "rush";
       o.pelvisZ = Math.min(o.pelvisZ, 0.88);
       o.pitch = Math.max(o.pitch, 0.42);
       o.headPitch = -0.25;
-      if (mf > -0.3) {
-        reachFor(o, mf, mr, 1.24, 0.5, 0.13);
+      if (md < 1.4 && mf > 0.15) {
+        const punch = 0.36 + 0.14 * smooth(clamp((1.35 - md) / 0.3, 0, 1));
+        reachFor(o, mf, mr, 1.24, punch, 0.13);
         o.engaged = true;
-      }
+        o.handTarget = { id: fights.id, role: "fight" };
+      } else o.hands = [[0.34, -0.18, 1.16], [0.34, 0.18, 1.16]];
       if (c) o.headYaw = clamp(-angleDiff(Math.atan2(c.y - p.y, c.x - p.x), face), -1, 1);
     } else if (playOn && p.rush) {
-      // The rush: low and forward, hands on the blocker, then reaching for
-      // the quarterback.
+      // The rush: low and forward, hands on the blocker, then sprinting free
+      // until within tackle-strike distance of the quarterback.
       o.kind = "rush";
       // (freed: he has beaten his man, for the picture's easing apart; and
       // going by him he turns his near shoulder through the gap. BY.)
@@ -3575,15 +3584,32 @@ function target(p, ctx, r, now) {
       o.pelvisZ = Math.min(o.pelvisZ, 0.88);
       o.pitch = Math.max(o.pitch, 0.5);
       o.headPitch = -0.3;
+      const free = p.rush.phase === "free" || !!o.freed;
       // (The tape doesn't keep who had him: it is the blocker on him.)
-      const man = p.rush.blockerId ? state.byId[p.rush.blockerId] : state.tape ? nearestFoe(p, state, 1.5, LINE_OR_BACK) : null;
+      const man = free ? null : p.rush.blockerId ? state.byId[p.rush.blockerId] : state.tape ? nearestFoe(p, state, 1.5, LINE_OR_BACK) : null;
       const [mf, mr] = man ? toBody(p, man.x, man.y, face) : [9, 0];
+      const md = Math.hypot(mf, mr);
       const [qf, qr] = toBody(p, state.qb.x, state.qb.y, face);
-      if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
-        reachFor(o, mf, mr, 1.24, 0.5, 0.13);
+      const qd = Math.hypot(qf, qr);
+      const locked = p.rush.phase === "engaged" || !!state.tape;
+      if (man && md < (locked ? 1.65 : 1.25) && mf > (locked ? 0.15 : 0.22)) {
+        const punch = 0.34 + 0.16 * smooth(clamp((1.45 - md) / 0.4, 0, 1));
+        reachFor(o, mf, mr, 1.24, punch, 0.13);
         o.engaged = true;
-      } else if (Math.hypot(qf, qr) < 3 && qf > 0) reachFor(o, qf, qr, 1.5, 0.58, 0.2);
-      else o.hands = [[0.46, -0.16, 1.2], [0.44, 0.18, 1.3]];
+        o.handTarget = { id: man.id, role: "rush" };
+      } else if (qd < 1.8 && qf > 0.25) {
+        const qReach = 0.36 + 0.22 * smooth(clamp((1.8 - qd) / 0.75, 0, 1));
+        reachFor(o, qf, qr, 1.42, qReach, 0.19);
+        o.handTarget = { id: state.qb.id, role: "sackReach" };
+      } else if (n <= 0.08) o.hands = [[0.34, -0.18, 1.16], [0.34, 0.18, 1.16]];
+      else {
+        // Carry the upright run arm-swing forward and down with the low rush
+        // lean (pitch >= 0.5, pelvisZ <= 0.88) so drawn fallback rushers pump
+        // tucked beside their ribs instead of colliding with their shoulders.
+        const df = Math.max(0, Math.sin(o.pitch) - 0.22) * 0.56;
+        const dz = Math.min(0, (o.pelvisZ - 0.94) - (1 - Math.cos(o.pitch)) * 0.45);
+        o.hands = o.hands.map(([hx, hy, hz]) => [hx + df, hy, hz + dz]);
+      }
     }
   }
   if (riseLag >= 0) {
@@ -4053,7 +4079,7 @@ export function createMotion() {
         // [x, y, facing].)
         const was = ctx.from && ctx.from.get(p.id);
         const f = sane(was ? was[2] : p.facing, Math.PI / 2);
-        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false, stanced: false };
+        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false, stanced: false, handV: [[0, 0, 0], [0, 0, 0]] };
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
@@ -4220,6 +4246,8 @@ export function createMotion() {
       const c = r.cur;
       if (!c || ctx.snap || jump) {
         r.own = [T.twist, T.headYaw];
+        r.handV[0][0] = r.handV[0][1] = r.handV[0][2] = 0;
+        r.handV[1][0] = r.handV[1][1] = r.handV[1][2] = 0;
         r.cur = T;
         return looking(T);
       }
@@ -4239,10 +4267,27 @@ export function createMotion() {
       // hand of a man who has taken it: that goes to the ball.)
       const lowers = (c.reach || 0) > (T.reach || 0) + 1e-6 && ctx.state.carrier !== p.id;
       const slow = lowers ? Math.min(b, e(LOWERS[0])) : b;
+      const dampHands = (T.kind === "block" || T.kind === "rush") && dt > 0 && !lowers;
       for (let i = 0; i < 2; i++) {
         toward(c.feet[i], T.feet[i], b, LIMB.foot * dt);
-        if (lowers && i === 1) toward(c.hands[i], T.hands[i], slow, Math.min(arm, LOWERS[1] * dt));
-        else toward(c.hands[i], T.hands[i], b, arm);
+        if (dampHands) {
+          const w = 13;
+          const ew = Math.exp(-w * dt);
+          const cur = c.hands[i];
+          const to = T.hands[i];
+          const vel = r.handV[i];
+          for (let j = 0; j < 3; j++) {
+            const d = cur[j] - to[j];
+            const t = vel[j] + w * d;
+            const next = to[j] + (d + t * dt) * ew;
+            cur[j] += clamp(next - cur[j], -arm, arm);
+            vel[j] = (vel[j] - w * t * dt) * ew;
+          }
+        } else {
+          if (lowers && i === 1) toward(c.hands[i], T.hands[i], slow, Math.min(arm, LOWERS[1] * dt));
+          else toward(c.hands[i], T.hands[i], b, arm);
+          r.handV[i][0] = r.handV[i][1] = r.handV[i][2] = 0;
+        }
       }
       c.kind = T.kind;
       c.since = T.since;
@@ -4258,6 +4303,7 @@ export function createMotion() {
       c.grip = T.grip;
       c.role = T.role;
       c.engaged = T.engaged;
+      c.handTarget = T.handTarget || null;
       c.freed = T.freed || null;
       c.beaten = T.beaten || null;
       c.gives = T.gives || null;
