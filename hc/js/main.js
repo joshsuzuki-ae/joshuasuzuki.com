@@ -6,8 +6,6 @@ import { FORMATIONS, PERSONNEL, ALIGNMENT_SHELLS, CONCEPTS, formationsFor, motio
 import { ROUTES, ROUTE_DEPTH, ROUTE_BREAK_PAIR, routeDepthReason, routeBreakReason } from "../../qb/js/sim/routes.js";
 import { RUN_TYPES } from "../../qb/js/sim/run-game.js";
 import { PLAYBOOKS, formationWord } from "../../qb/js/sim/playbooks.js";
-import { createCamera, cameraGoal, easeCamera } from "../../qb/js/render/camera.js";
-import { render, cheer, prepareTheme } from "../../qb/js/render/renderer.js";
 import { resolveTheme } from "../../qb/js/render/teams.js";
 import { createAudio } from "../../qb/js/ui/audio.js";
 import { createGameEvents, EV } from "../../qb/js/app/game-events.js";
@@ -64,12 +62,11 @@ import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, a
 import { SECTIONS, sectionFor, quickCalls } from "./sheet.js";
 import { explain, pendingExplain } from "./feedback.js";
 import { createPreSnap } from "./presnap.js";
-import { drawDiagram, routeList } from "./diagram.js";
+import { createPicture } from "./picture.js";
 import { renderBug, renderSheet, renderBuilder, patchBuilderRoutes, renderScout, renderResult, pickCard, helpCard, driveCard, driveEndCard, gameEndCard, menuCard, OPTION_KEYS } from "./panels.js";
 
 const $ = (sel) => document.querySelector(sel);
 const els = { stage: $("[data-stage]"), canvas: $("[data-canvas]"), bug: $("[data-bug]"), radio: $("[data-radio]"), radioSrc: $("[data-radio-src]"), radioText: $("[data-radio-text]"), toast: $("[data-toast]"), skip: $("[data-skip]"), scout: $("[data-scout]"), sheet: $("[data-sheet]"), result: $("[data-result]"), overlay: $("[data-overlay]"), where: $("[data-where]"), sound: $("[data-sound]"), view: $("[data-view]"), chalkboard: $("[data-chalkboard]") };
-const ctx = els.canvas.getContext("2d", { alpha: false, desynchronized: true });
 
 const STORE = "hc1:v1";
 const SAVED_STORE = "hc1:saved:v1";
@@ -120,6 +117,7 @@ const audio = createAudio();
 // What is heard comes from the game's events, as in QB1.
 const events = createGameEvents();
 wireSound(events, audio);
+const pic = createPicture({ stage: els.stage, canvas: els.canvas, overlay: els.overlay, bug: els.bug, sheet: els.sheet, scout: els.scout, prefs, savePrefs });
 const app = {
   phase: "boot", // boot | sheet | radio | play | film | result | overlay
   mode: "sheet", // sheet | build
@@ -135,7 +133,13 @@ const app = {
   lastDraft: null,
   sheetCall: null,
   customCall: null,
-  cam: createCamera(),
+  cam: pic.cam,
+  get W() {
+    return pic.W;
+  },
+  get H() {
+    return pic.H;
+  },
   game: null,
   drive: null,
   dc: null,
@@ -169,52 +173,6 @@ const app = {
   pendingGrade: null,
   rerun: 0,
 };
-
-// ---------------------------------------------------------------- canvas
-
-// Render scale drops a step when frames run long and climbs back with headroom.
-const QUALITY = [1, 0.8, 0.66, 0.5];
-let quality = 0;
-function resize() {
-  const r = els.stage.getBoundingClientRect();
-  const dpr = Math.min(window.devicePixelRatio || 1, 2) * QUALITY[quality];
-  els.canvas.width = Math.max(2, Math.round(r.width * dpr));
-  els.canvas.height = Math.max(2, Math.round(r.height * dpr));
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  app.W = r.width;
-  app.H = r.height;
-}
-window.addEventListener("resize", resize);
-
-let frameEma = 16.7;
-let slowFor = 0;
-let fastFor = 0;
-let skipQualityFrames = 0;
-function resetQualityBudget() {
-  skipQualityFrames = 4;
-  slowFor = 0;
-}
-function adaptQuality(dtMs) {
-  if (skipQualityFrames > 0) {
-    skipQualityFrames -= 1;
-    return;
-  }
-  if (dtMs > 200) return;
-  frameEma = frameEma * 0.92 + dtMs * 0.08;
-  slowFor = frameEma > 24 ? slowFor + dtMs : 0;
-  fastFor = frameEma < 18.0 ? fastFor + dtMs : 0;
-  if (slowFor > 1200 && quality < QUALITY.length - 1) {
-    quality += 1;
-    slowFor = 0;
-    frameEma = 16.7;
-    resize();
-  } else if (fastFor > 4000 && quality > 0) {
-    quality -= 1;
-    fastFor = 0;
-    frameEma = 16.7;
-    resize();
-  }
-}
 
 // ---------------------------------------------------------------- game flow
 
@@ -266,7 +224,7 @@ function restoreGameProgress(book) {
     app.team = raw.team && raw.team.energy ? raw.team : createTeam();
     app.drive = raw.drive;
     app.theme = resolveTheme({ playbook: book, seedKey: app.game.seedKey });
-    prepareTheme(app.theme);
+    pic.prepareTheme(app.theme);
     const colors = PLAYBOOKS[book].colors;
     document.documentElement.style.setProperty("--pb1", colors.primary);
     document.documentElement.style.setProperty("--pb2", colors.secondary);
@@ -278,7 +236,6 @@ function restoreGameProgress(book) {
     app.play = null;
     app.film = null;
     app.pendingGrade = null;
-    resetQualityBudget();
     app.chalkboard = false;
     app.pickSaveSlot = false;
     app.lastDraft = null;
@@ -320,7 +277,7 @@ function startGame() {
   app.dc = createCoordinator(createRng(`${app.game.seedKey}:dc`));
   app.team = createTeam();
   app.theme = resolveTheme({ playbook: book, seedKey: app.game.seedKey });
-  prepareTheme(app.theme);
+  pic.prepareTheme(app.theme);
   const colors = PLAYBOOKS[book].colors;
   document.documentElement.style.setProperty("--pb1", colors.primary);
   document.documentElement.style.setProperty("--pb2", colors.secondary);
@@ -329,7 +286,6 @@ function startGame() {
   app.lastCall = null;
   app.play = null;
   app.pendingGrade = null;
-  resetQualityBudget();
   app.seed = 0;
   app.customCall = null;
   app.lastDraft = null;
@@ -1512,7 +1468,6 @@ function whistle() {
   const s = play.state;
   if (play.run) {
     s.result = r;
-    s.qbEyes = null;
     app.film = createRunFilm(s, play.run);
   }
   if (app.film) app.phase = "film";
@@ -1531,7 +1486,6 @@ function finalizePendingGrade() {
 }
 
 function showResult() {
-  resetQualityBudget();
   const play = app.play;
   const r = play.result;
   const s = play.state;
@@ -1572,7 +1526,7 @@ function showResult() {
   events.emit(EV.PHASE, { from: "live", to: "dead", phase: "dead" });
   // The crowd answers the play (sound-wiring.js); giving the ball away is booed like an interception.
   events.emit(EV.RESULT, { kind: entry.turnover && !entry.td ? "int" : r.kind, yards: entry.gained, td: !!entry.td, firstDown: !!entry.firstDown, turnover: !!entry.turnover, phase: "dead" });
-  if (entry.td || entry.gained >= 20) cheer.level = 1;
+  if (entry.td || entry.gained >= 20) pic.cheer.level = 1;
   renderResult(els.result, fb, info, nextDown);
   els.result.hidden = false;
   renderBug(els.bug, app.theme, d, true);
@@ -1708,21 +1662,25 @@ function showHelp() {
       app.escCloses = backEsc;
     } else closeOverlay();
   };
-  showOverlay(helpCard(close), close);
+  showOverlay(helpCard(close, pic.CREDITS), close);
 }
 
 function showMenu() {
   if (!app.game) return;
   showOverlay(
-    menuCard(app.install.book.displayName, {
-      resume: closeOverlay,
-      restart() {
-        closeOverlay();
-        startGame();
+    menuCard(
+      app.install.book.displayName,
+      {
+        resume: closeOverlay,
+        restart() {
+          closeOverlay();
+          startGame();
+        },
+        book: () => pickBook(true),
+        help: showHelp,
       },
-      book: () => pickBook(true),
-      help: showHelp,
-    }),
+      pic.lookSetting()
+    ),
     closeOverlay
   );
 }
@@ -1832,7 +1790,6 @@ function handleBuildKey(key, low, ev) {
 }
 
 function skipAhead() {
-  resetQualityBudget();
   if (app.phase === "radio") {
     app.pre.skip();
     toLine();
@@ -1841,9 +1798,11 @@ function skipAhead() {
     fieldSounds();
     whistle();
     if (app.film) skipAhead();
+    else pic.snap();
   } else if (app.phase === "film") {
     for (let i = 0; i < 2000 && !app.film.step(DT); i++);
     showResult();
+    pic.snap();
   }
 }
 
@@ -1996,46 +1955,16 @@ if (brandLink) {
   });
 }
 window.addEventListener("pagehide", saveGameProgress);
-new ResizeObserver(() => {
-  const r = els.stage.getBoundingClientRect();
-  if (Math.round(r.width) !== Math.round(app.W) || Math.round(r.height) !== Math.round(app.H)) resize();
-}).observe(els.stage);
 
 // ---------------------------------------------------------------- loop
 
-// The sheet's camera: high over the formation, with the picture pushed up and
-// left of the sheet and the scouting panel.
-function sheetGoal(state) {
-  const fov = 46;
-  const back = 20;
-  const z = 50;
-  const dist = Math.hypot(back, z);
-  const pxPerYd = app.H / (2 * dist * Math.tan((fov * Math.PI) / 360));
-  const sheetH = els.sheet.offsetHeight || app.H * 0.45;
-  const scoutW = app.W > 900 ? els.scout.offsetWidth + 12 : 0;
-  const x = CENTER_X + scoutW / 2 / pxPerYd;
-  const lookY = state.los + 4.5 - ((sheetH / 2 / pxPerYd) * dist) / z;
-  return { x, y: lookY - back, z, lx: x, ly: lookY, lz: 0, fov };
-}
-
-// Where the score bug and the scouting panel sit on the canvas, so route art stays clear of them.
-function hudRects(live) {
-  const base = els.stage.getBoundingClientRect();
-  return [els.bug, live ? null : els.scout].filter(Boolean).map((el) => {
-    const r = el.getBoundingClientRect();
-    return { x0: r.left - base.left, x1: r.right - base.left, y1: r.bottom - base.top };
-  });
-}
-
 let last = performance.now();
 let acc = 0;
-let snapCam = true;
 let overlayFrames = 0;
 function frame(now) {
   const dtReal = Math.min(0.1, (now - last) / 1000);
   last = now;
   const paused = !els.overlay.hidden;
-  if (!document.hidden && !paused) adaptQuality(dtReal * 1000);
   if (paused) {
     acc = 0;
   } else if (app.phase === "radio") {
@@ -2074,7 +2003,7 @@ function frame(now) {
     let done = false;
     while (acc >= DT && !done) {
       done = app.film.step(DT);
-      if (!done) separateRunFilm(app.play.state, app.film);
+      if (!done && pic.lookState().name !== "gameday") separateRunFilm(app.play.state, app.film);
       acc -= DT;
     }
     if (done) {
@@ -2085,41 +2014,19 @@ function frame(now) {
   } else if (app.phase === "result" && app.pendingGrade) {
     if (app.grader.step()) finalizePendingGrade();
   }
-  const live = app.play && app.phase !== "sheet";
+  const live = !!(app.play && app.phase !== "sheet");
   const state = live ? app.play.state : app.preview;
-  // Behind an overlay the picture holds still: paint it a few times, then rest.
-  overlayFrames = els.overlay.hidden ? 0 : overlayFrames + 1;
+  // Behind an overlay the picture holds still once the active look has settled.
+  overlayFrames = els.overlay.hidden || !pic.settled() ? 0 : overlayFrames + 1;
   if (overlayFrames > 20) return void requestAnimationFrame(frame);
-  if (state && app.theme) {
-    // QB1's broadcast look: figures a little larger than life, the camera as close as the play allows.
-    const figScale = app.cam.mode === "all22" ? 1 : 1.25;
-    const goal = live ? cameraGoal(app.cam, state, app.W / app.H, false, { figScale }) : sheetGoal(state);
-    easeCamera(app.cam, goal, dtReal, snapCam);
-    snapCam = false;
-    const dead = state.phase === "dead" && app.phase === "result";
-    const hud = hudRects(live);
-    // At the line the offense's routes show, as in QB1; the defense is read from how it lines up.
-    const routes = live && state.phase === "presnap" && !isRun(state.hc.play) ? routeList(state) : null;
-    const view = { aids: { readNums: false, ghost: 0 }, routes, routeNames: null, hud, hoverId: null, keyDefender: null, huddle: false, vision: null, focusId: null, knownRoutes: null, defLabels: dead, reveal: dead, tele: null, quality, theme: app.theme, replay: false, figScale };
-    // Head Coach watches from the broadcast booth: never draw QB1's play-fake
-    // blindfold or a passing eye cone on run plays / run films.
-    const prevBlind = state.blind;
-    const prevEyes = state.qbEyes;
-    state.blind = false;
-    if (app.phase === "film" || (state.hc && isRun(state.hc.play))) state.qbEyes = null;
-    render(ctx, app.cam, state, view, app.W, app.H, now / 1000);
-    state.blind = prevBlind;
-    state.qbEyes = prevEyes;
-    if (!live) drawDiagram(ctx, app.cam, state, app.call, hud);
-  } else {
-    ctx.fillStyle = "#0d1526";
-    ctx.fillRect(0, 0, app.W, app.H);
-  }
-  cheer.level *= 0.99;
+  const dead = !!(state && state.phase === "dead" && app.phase === "result");
+  const lead = app.phase === "play" || app.phase === "film" ? acc : 0;
+  pic.draw({ state, call: app.call, theme: app.theme, live, dead, dt: dtReal, now: now / 1000, lead });
+  pic.cheer.level *= 0.99;
   requestAnimationFrame(frame);
 }
 
-resize();
+pic.resize();
 syncSound();
 if (new URLSearchParams(location.search).has("debug")) window.hcApp = app;
 if (bookId()) {
