@@ -18,10 +18,25 @@ export const SECTIONS = {
   goalLine: { title: "Goal line", blurb: "Inside the 5: power, play-action and the quick throw." },
   backedUp: { title: "Backed up", blurb: "Inside your own 10: get room and keep the ball safe." },
   twoMinute: { title: "Two-minute", blurb: "The clock is the opponent: hurry-up, sidelines and chunks." },
+  comeback: { title: "Comeback", blurb: "Score fast: shotgun spread, chunks and sideline awareness." },
   fourMinute: { title: "Four-minute", blurb: "Protect the lead: run it, stay in bounds and milk the clock." },
 };
 
-export function sectionFor(drive, playsCalled) {
+export function sectionFor(drive, playsCalled, sitCtx = null) {
+  if (sitCtx && sitCtx.situationMode) {
+    if (sitCtx.isTwoPt) return "goalLine";
+    const { down, togo, los, quarter, clock, margin } = sitCtx;
+    if (down === 4) return "fourth";
+    if (quarter === 4 && margin > 0 && clock <= 300) return "fourMinute";
+    if ((quarter === 2 && clock <= 125) || (quarter === 4 && clock <= 125 && margin <= 0)) return "twoMinute";
+    if (los >= GOAL_OPP - 5) return "goalLine";
+    if ((quarter === 4 && margin <= -9) || (sitCtx.category === "comeback" && margin < 0)) return "comeback";
+    if (down === 3) return togo <= 2 ? "thirdShort" : togo <= 6 ? "thirdMedium" : "thirdLong";
+    if (los >= 80) return "redZone";
+    if (los <= 10) return "backedUp";
+    if (down === 2 && togo >= 8) return "backOnTrack";
+    return "normal";
+  }
   const { down, togo, los, quarter, clock } = drive;
   const margin = drive.us - drive.them;
   if (down === 4) return "fourth";
@@ -95,8 +110,140 @@ function formationFor(install, play, section, nth) {
   return nth === 0 ? heavy : heavy === "gunTrey" ? "ucDoubles" : "gunTrey";
 }
 
+const GUN11_FORMS = ["gunTrey", "gunDoubles", "gunTrips", "gunBunch", "gunEmpty"];
+const SIT_CHUNK = new Set(["allGoSpecial", "verts", "daggerStick", "dagger", "zIn", "drive", "mesh", "burnerPost", "yankee", "longDig", "paCrossers", "overWheel", "leakShot"]);
+const SIT_SIDELINE = new Set(["smash", "stick", "slantFlat", "paBoot", "daggerStick", "spacing", "lion", "texas", "rpoStick", "rpoSlants", "drive", "mesh"]);
+const SIT_VERTICAL = new Set(["verts", "allGoSpecial", "burnerPost", "yankee", "longDig", "overWheel", "leakShot", "dagger", "daggerStick", "zIn"]);
+
+function gun11FormationFor(play, idx) {
+  const own = (play.formations || []).find((f) => FORMATIONS[f] && FORMATIONS[f].personnel === "11" && FORMATIONS[f].qb === "gun" && !playAllowed(play, f));
+  if (own) return own;
+  for (let k = 0; k < GUN11_FORMS.length; k++) {
+    const f = GUN11_FORMS[(idx + k) % GUN11_FORMS.length];
+    if (FORMATIONS[f] && !playAllowed(play, f)) return f;
+  }
+  return "gunDoubles";
+}
+
+function situationQuickCalls(install, section, sit) {
+  const clock = sit.clock ?? 120;
+  const tos = sit.timeouts ?? 0;
+  const margin = sit.margin ?? 0;
+  const passUrgent =
+    section === "twoMinute" ||
+    section === "comeback" ||
+    (sit.category === "comeback" && margin < 0 && sit.los < GOAL_OPP - 5) ||
+    (sit.quarter === 4 && margin <= 0 && clock <= 125 && sit.los < GOAL_OPP - 5) ||
+    (sit.quarter === 2 && clock <= 125 && sit.los < GOAL_OPP - 5);
+
+  if (passUrgent && !sit.isTwoPt) {
+    const micro = clock <= 45;
+    const noTO = tos === 0 && clock <= 90;
+    const needShot = clock <= 35 || (sit.need === "td" && sit.los < 45 && clock <= 75);
+    const eligible = install.plays.filter((p) => p.type !== "run" && p.type !== "trick" && !(micro && p.type === "screen"));
+    const score = (p) => {
+      let v = 0;
+      if (p.type === "dropback") v += 36;
+      else if (p.type === "quick") v += 30;
+      else if (p.type === "rpo") v += 24;
+      else if (p.type === "pa") v += micro ? 12 : 16;
+      else if (p.type === "screen") v -= 14;
+      if (needShot && SIT_VERTICAL.has(p.concept)) v += 26;
+      if (noTO && SIT_SIDELINE.has(p.concept)) v += 24;
+      if (!noTO && SIT_CHUNK.has(p.concept)) v += 22;
+      if (p.concept === "drift" || p.concept === "paBoot") v -= micro ? 10 : 4;
+      return v;
+    };
+    const ranked = [...eligible].sort((a, b) => score(b) - score(a));
+    const picks = ranked.slice(0, 5);
+    // Keep a spread 11-personnel Gun menu across all 5 quick cards, zero motion under 45s.
+    return picks.map((play, idx) => {
+      const formation = gun11FormationFor(play, idx);
+      let call = {
+        book: install.id,
+        personnel: "11",
+        formation,
+        dir: sit.ballX <= CENTER_X ? 1 : -1,
+        play: play.id,
+        motion: "none",
+        protection: SHOT_PROTECTION[play.concept] || "weak",
+        tag: "none",
+        tempo: clock <= 240 ? "hurry" : "normal",
+      };
+      call = normalizeCall(call);
+      const tags = tagOptions(call);
+      if (noTO) {
+        const outTag = tags.find((t) => t.route === "out") || tags.find((t) => t.route === "go" || t.route === "post");
+        if (outTag && idx % 2 === 0) call = normalizeCall({ ...call, tag: outTag.id });
+      } else if (needShot) {
+        const seamTag = tags.find((t) => t.route === "seam" || t.route === "post" || t.route === "go");
+        if (seamTag && idx === 0) call = normalizeCall({ ...call, tag: seamTag.id });
+      }
+      return {
+        key: KEYS[idx],
+        call,
+        title: play.name,
+        sub: `11 · ${formationWord(install.id, formation)}`,
+        kind: SHOT.has(play.concept) ? "shot" : play.type,
+      };
+    });
+  }
+
+  // Four-minute run-out script: heavy downhill runs on 1st/2nd/short, high-percentage
+  // in-bounds chain-mover opening on 3rd & 5+ when the box is stacked.
+  if (section === "fourMinute") {
+    const passFirst = sit.down === 3 && sit.togo >= 5;
+    const order = passFirst
+      ? [["quick", "short", "drop"], ["pa", "boot", "drop"], ["power", "run"], ["run"], ["run"]]
+      : sit.los <= 10
+        ? [["power", "run"], ["run"], ["quick", "short", "drop"], ["boot", "pa", "drop"], ["run"]]
+        : [["power", "run"], ["run"], ["run"], ["boot", "pa", "short"], ["quick", "short", "drop"]];
+    const used = new Set();
+    const out = [];
+    let runs = 0;
+    for (const wants of order) {
+      let play = null;
+      for (const w of wants) {
+        play = install.plays.find((p) => WANT[w](p) && !used.has(p.id));
+        if (play) break;
+      }
+      if (!play) play = install.plays.find((p) => !used.has(p.id) && p.type !== "trick");
+      if (!play) break;
+      used.add(play.id);
+      const formation = formationFor(install, play, "fourMinute", play.type === "run" ? runs : 0);
+      if (play.type === "run") runs += 1;
+      let call = {
+        book: install.id,
+        personnel: FORMATIONS[formation].personnel,
+        formation,
+        dir: sit.ballX <= CENTER_X ? 1 : -1,
+        play: play.id,
+        motion: "none",
+        protection: SHOT_PROTECTION[play.concept] || "weak",
+        tag: play.type === "run" ? (runs === 2 ? "weak" : "strong") : "none",
+        tempo: "milk",
+      };
+      call = normalizeCall(call);
+      out.push({
+        key: KEYS[out.length],
+        call,
+        title: play.name,
+        sub: `${call.personnel} · ${formationWord(install.id, formation)}`,
+        kind: play.type === "run" ? "run" : SHOT.has(play.concept) ? "shot" : play.type,
+      });
+    }
+    return out;
+  }
+
+  return null;
+}
+
 // The section's calls for this playbook and spot on the field.
 export function quickCalls(install, section, sit) {
+  if (sit && sit.situationMode) {
+    const specialized = situationQuickCalls(install, section, sit);
+    if (specialized && specialized.length) return specialized;
+  }
   const lines = LINES[section] || LINES.normal;
   const used = new Set();
   const out = [];
