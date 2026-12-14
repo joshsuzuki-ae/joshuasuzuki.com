@@ -1,5 +1,5 @@
 import { DIM, solve, buildOf, hashId, basePose } from "./rig.js";
-import { releaseLag, overShoulder, POCKET_HIPS, FALL, FALL_BACK, upTimes } from "./motion.js";
+import { releaseLag, overShoulder, glideAhead, PIVOTS, POCKET_HIPS, FALL, FALL_BACK, upTimes } from "./motion.js";
 
 export { FALL };
 
@@ -454,6 +454,19 @@ function heldTo(J, was, x, y, dt, throwing) {
 // through it, and a foot set down where the take's was when it landed had
 // to go again at once. A foot down is at the height a man's ankle is
 // standing. Out of his set the take has his legs again (`eases`).
+// A man who has been beaten (turns: pose.beaten) is stepping aside as his
+// man goes by (glide: motion.js glideAhead) and turning to run after him:
+// his foot lands where his hips will be by then as the simulation has him
+// going and as he steps aside (the hips drawn going lagged that, and the
+// foot came down behind him), and never across the other foot, as his hips
+// will be turned by then (`apart` yards from it at least). A foot his
+// turning has brought that near across the other steps at once. His first
+// step is with the foot on the side his head has gone (look, over `looks`
+// radians): the other waits for it (unless it is `far` out), as it was
+// the foot his stepping aside left behind that went first. It opens his
+// hips: it lands where it will belong with them turned that way as fast
+// as they turn to the man (PIVOTS), ahead of them (as they were turning,
+// it landed under him, as soon as it was picked up a frame sooner).
 // goes: how fast the simulation has him going, [x, y] yards a second.
 // r.feet: { hold, hips and a: where his hips were and which way across,
 // moves: how fast they are going and turning ([x, y] yards and radians a
@@ -461,9 +474,14 @@ function heldTo(J, was, x, y, dt, throwing) {
 // on the turf, which way it points, how far through a step (-1: down),
 // where the step began and where it lands, where the take had it from his
 // hips (along them and across) at each point of its stride] }.
-const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, lands: 0.8, lifts: 0.06, eases: 8, opens: 2, moving: 0.5 };
-function stepsRound(J, r, on, dt, k, jump, goes) {
-  if (jump || (!on && !r.feet)) {
+const PIVOT = { reach: 0.15, far: 0.4, leads: 0.15, phases: 8, takes: 0.14, lands: 0.8, lifts: 0.06, eases: 8, opens: 2, moving: 0.5, apart: 0.1, looks: 0.1, strides: [0.5, 1.3] };
+function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glide = null, strides = false } = {}) {
+  // (From the frame he sets: his feet are where they are. Not in protection
+  // (strides: out in front of a screen, or run-blocking), his stride has
+  // his legs once he goes faster than a man steps, and at once.)
+  const most = strides ? 1 - smooth(PIVOT.strides[0], PIVOT.strides[1], r.sp) : 1;
+  const holds = on ? most : 0;
+  if (jump || (holds < 0.02 && !r.feet)) {
     r.feet = null;
     return;
   }
@@ -473,12 +491,10 @@ function stepsRound(J, r, on, dt, k, jump, goes) {
   const a = Math.atan2(h1[1] - h0[1], h1[0] - h0[0]);
   const [ca, sa] = [Math.cos(a), Math.sin(a)];
   const from = (w) => [(w[0] - hips[0]) * ca + (w[1] - hips[1]) * sa, -(w[0] - hips[0]) * sa + (w[1] - hips[1]) * ca];
-  // (From the frame he sets: his feet are where they are.)
-  const holds = on ? 1 : 0;
   if (!r.feet) r.feet = { hold: holds, hips, a, moves: [0, 0, 0], at: want.map((w) => ({ x: w[0], y: w[1], tx: w[2], ty: w[3], t: -1, from: [0, 0, 0, 0], was: [] })) };
   const F = r.feet;
-  F.hold += (holds - F.hold) * (1 - Math.exp(-dt * PIVOT.eases));
-  if (!on && F.hold < 0.02) {
+  F.hold = Math.min(most, F.hold + (holds - F.hold) * (1 - Math.exp(-dt * PIVOT.eases)));
+  if (holds < 0.02 && F.hold < 0.02) {
     r.feet = null;
     return;
   }
@@ -495,26 +511,68 @@ function stepsRound(J, r, on, dt, k, jump, goes) {
     return [hips[0] + u * ca - v * sa, hips[1] + u * sa + v * ca];
   });
   // (legs[0] is his left: turning left, to positive angles, it is his left foot.)
-  const spins = Math.abs(F.moves[2]) > PIVOT.opens ? (F.moves[2] > 0 ? 0 : 1) : -1;
+  const opening = turns && !F.opened && Math.abs(look) > PIVOT.looks ? (look > 0 ? 0 : 1) : -1;
+  const spins = opening >= 0 ? opening : Math.abs(F.moves[2]) > PIVOT.opens ? (F.moves[2] > 0 ? 0 : 1) : -1;
   // (Which way he goes: as the simulation has him going, or, stopped
   // there, as he is drawn going, given way.)
   const way = Math.hypot(goes[0], goes[1]) > PIVOT.moving ? goes : F.moves;
   const ahead = spins >= 0 ? [spins, 1 - spins] : (belongs[1][0] - belongs[0][0]) * way[0] + (belongs[1][1] - belongs[0][1]) * way[1] > 0 ? [1, 0] : [0, 1];
   const offs = F.at.map((f, i) => Math.hypot(belongs[i][0] - f.x, belongs[i][1] - f.y));
+  const gap = PIVOT.apart * k;
+  // (How far his right foot is to the right of his left, across his hips.)
+  const across = from([F.at[1].x, F.at[1].y])[0] - from([F.at[0].x, F.at[0].y])[0];
   for (const i of ahead) {
     const [f, o, L, w] = [F.at[i], F.at[1 - i], J.legs[i], want[i]];
     const off = offs[i];
     // (The feet take turns, unless the other one is where it belongs or
     // he is opening to this one's side.)
     const turn = F.last !== i || offs[1 - i] < off / 2 || i === spins;
-    if (f.t < 0 && ((off > PIVOT.reach * k && turn && (o.t < 0 || o.t >= PIVOT.lands)) || off > PIVOT.far * k)) {
+    const crossing = turns && across < gap / 2 && (o.t < 0 || o.t >= PIVOT.lands);
+    const waits = opening >= 0 && i !== opening && off <= PIVOT.far * k;
+    if (f.t < 0 && !waits && ((off > PIVOT.reach * k && turn && (o.t < 0 || o.t >= PIVOT.lands)) || off > PIVOT.far * k || crossing)) {
       F.last = i;
+      if (i === opening) F.opened = true;
       const [T, M] = [PIVOT.takes, F.moves];
       const lead = Math.min(PIVOT.leads, (PIVOT.reach * k) / Math.max(1e-6, Math.hypot(goes[0], goes[1])));
-      const [u, v, cw, sw] = [belongs[i][0] - hips[0], belongs[i][1] - hips[1], Math.cos(M[2] * T), Math.sin(M[2] * T)];
-      [f.t, f.from, f.to] = [0, [f.x, f.y, f.tx, f.ty], [hips[0] + M[0] * T + u * cw - v * sw + goes[0] * lead, hips[1] + M[1] * T + u * sw + v * cw + goes[1] * lead]];
+      const by = turns && glide ? glideAhead(glide, T) : null;
+      const [gx, gy] = turns ? [goes[0] * T + (by ? by[0] : 0), goes[1] * T + (by ? by[1] : 0)] : [M[0] * T, M[1] * T];
+      const spin = i === opening ? Math.sign(look) * Math.max(Math.abs(M[2]), PIVOTS) : M[2];
+      const [u, v, cw, sw] = [belongs[i][0] - hips[0], belongs[i][1] - hips[1], Math.cos(spin * T), Math.sin(spin * T)];
+      const to = [hips[0] + gx + u * cw - v * sw + goes[0] * lead, hips[1] + gy + u * sw + v * cw + goes[1] * lead];
+      if (turns)
+        for (const w of new Set([spin, M[2]])) {
+          const [cb, sb] = [Math.cos(a + w * T), Math.sin(a + w * T)];
+          const side = (q) => (q[0] - hips[0] - gx) * cb + (q[1] - hips[1] - gy) * sb;
+          const there = o.t >= 0 ? o.to : [o.x, o.y];
+          const over = i === 0 ? side(to) - (side(there) - gap) : side(there) + gap - side(to);
+          if (over > 0) [to[0], to[1]] = [to[0] + (i === 0 ? -over : over) * cb, to[1] + (i === 0 ? -over : over) * sb];
+        }
+      [f.t, f.from, f.to, f.spin] = [0, [f.x, f.y, f.tx, f.ty], to, spin];
     }
     let up = 0;
+    if (f.t >= 0 && turns) {
+      // (Beaten with a foot in the air, picked up before or turning faster
+      // than it was aimed for: it is brought to its own side of the other,
+      // from where it is, and lands apart. The other is where it will be as
+      // this one lands: one picked up since is not yet where it is going.)
+      const [u, R] = [smooth(0, 1, f.t), (1 - Math.min(1, f.t)) * PIVOT.takes];
+      const ot = o.t >= 0 ? o.t + 1 - f.t : -1;
+      const there = ot < 0 ? [o.x, o.y] : ot >= 1 ? o.to : [0, 1].map((n) => o.from[n] + (o.to[n] - o.from[n]) * smooth(0, 1, ot));
+      let d = 0;
+      const [cb, sb] = [Math.cos(a), Math.sin(a)];
+      for (const w of new Set([f.spin, F.moves[2]])) {
+        const [cw, sw] = [Math.cos(a + w * R), Math.sin(a + w * R)];
+        const side = (q) => q[0] * cw + q[1] * sw;
+        const to = [f.to[0] + d * cb, f.to[1] + d * sb];
+        const over = i === 0 ? side(to) - side(there) + gap : side(there) + gap - side(to);
+        if (over > 0) d += ((i === 0 ? -over : over) / Math.max(0.5, cb * cw + sb * sw));
+      }
+      if (d && u < 0.95) {
+        const [dx, dy] = [d * cb, d * sb];
+        [f.to[0], f.to[1]] = [f.to[0] + dx, f.to[1] + dy];
+        [f.from[0], f.from[1]] = [f.from[0] - (dx * u) / (1 - u), f.from[1] - (dy * u) / (1 - u)];
+      }
+    }
     if (f.t >= 0) {
       f.t += dt / PIVOT.takes;
       const u = smooth(0, 1, f.t);
@@ -860,9 +918,10 @@ export function createCaptured(lib) {
 
   // The recorded man looking round `look` radians to his left: his
   // shoulders turned and his head turned further (motion.js, overShoulder),
-  // as the pose he is mixed with has them.
-  function lookRound(P, look) {
-    const [twist, yaw] = overShoulder(look);
+  // as the pose he is mixed with has them (and his shoulders' share,
+  // `chest`, if the pose has it).
+  function lookRound(P, look, chest = null) {
+    const [twist, yaw] = overShoulder(look, chest);
     wear(P, D.set(P) || D, twist, 1);
     const c = Math.cos(yaw);
     const s = Math.sin(yaw);
@@ -1190,7 +1249,7 @@ export function createCaptured(lib) {
         // The ball stays where he carries it, and his hands on the man he
         // has: his own upper body on the recorded legs.
         if (HELD[kind]) wear(L, P, 0, 1);
-        else if (Math.abs(pose.look || 0) > 0.01) lookRound(L, pose.look);
+        else if (Math.abs(pose.look || 0) > 0.01 || pose.chest != null) lookRound(L, pose.look || 0, pose.chest ?? null);
         if (kind === "pocket") {
           // A quarterback with the ball keeps one height, dropping, set and
           // hitching. The takes were walked upright, their hips a sixth of
@@ -1355,7 +1414,7 @@ export function createCaptured(lib) {
     }
     const [x, y] = rel ? [it.x + rel[0], it.y + rel[1]] : [it.x, it.y];
     const J = place(r.out, x, y, face, k, build);
-    stepsRound(J, r, kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going, dt, k, jump, [vx, vy]);
+    stepsRound(J, r, kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going, dt, k, jump, [vx, vy], { turns: !!pose.beaten, look: pose.look || 0, glide: it.glide || null, strides: !!pose.strides });
     r.ends = heldTo(J, ends, x, y, dt, threw || key === "throw");
     if (!rel) return J;
     J.release = rel;
