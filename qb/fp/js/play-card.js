@@ -1,0 +1,358 @@
+// The quarterback's wristband: the playcall in words and the offense's own
+// routes, shown in the huddle and at the line before the snap. Strictly the
+// play — nothing about the defense, no coverage, no read numbers or order.
+// The model builder and toggle state have no DOM dependencies so tests run
+// under Node.
+import { FIELD_WIDTH, HASH_LEFT, HASH_RIGHT } from "../../js/sim/field.js";
+import { CONCEPTS, DROPS, FORMATIONS } from "../../js/sim/offense.js";
+import { ROUTES, buildRoutePath } from "../../js/sim/routes.js";
+import { motionPath } from "../../js/sim/engine.js";
+import { h } from "../../js/ui/dom.js";
+
+const CUT_KEEP = new Set(["personnel", "formation", "strength", "motion", "concept"]);
+const DEPTH_BACK = 7.5;
+const DEPTH_AHEAD = 20.5;
+let svgNs = null;
+
+// Toggle + hold controller for the wristband: Tab holds it up while pressed,
+// W or the Play button pins/unpins it, Esc or snapping closes it.
+export function createPlayCard() {
+  let pinned = false;
+  let held = false;
+  return {
+    get pinned() {
+      return pinned;
+    },
+    get held() {
+      return held;
+    },
+    toggle() {
+      pinned = !pinned;
+      if (!pinned) held = false;
+      return pinned;
+    },
+    hold(on) {
+      held = !!on;
+      return pinned || held;
+    },
+    close() {
+      const was = pinned || held;
+      pinned = false;
+      held = false;
+      return was;
+    },
+    isOpen(state) {
+      return !!state && state.phase === "presnap" && (pinned || held);
+    },
+  };
+}
+
+// Clip a route polyline at `maxY` so deep routes end cleanly inside the card
+// with an arrowhead pointing along the true stem direction.
+export function clipRoute(pts, maxY) {
+  if (!pts.length) return [];
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (p.y <= maxY) {
+      out.push({ x: p.x, y: p.y });
+      continue;
+    }
+    if (out.length) {
+      const a = out[out.length - 1];
+      const dy = p.y - a.y;
+      if (dy > 1e-4) {
+        const t = (maxY - a.y) / dy;
+        const x = a.x + (p.x - a.x) * t;
+        if (Math.hypot(x - a.x, maxY - a.y) > 0.2) out.push({ x, y: maxY });
+      }
+    }
+    break;
+  }
+  return out;
+}
+
+// Build the offense-only wristband diagram and playcall words for a snap.
+// Never reads defense, coverage, read order, hot tags, or tips.
+export function playDiagram(state, scenario = null) {
+  const c = CONCEPTS[state.concept];
+  const f = FORMATIONS[state.formation];
+  const d = DROPS[state.dropKey];
+  const title = scenario && scenario.play && !state.killed && !state.audibled ? scenario.play.name : c ? c.name : state.concept;
+  const sideWord = state.dir > 0 ? "Right" : "Left";
+  const subtitle = `${f ? f.name : state.formation} ${sideWord}${d ? ` · ${d.name}` : ""}`;
+  const tags = [];
+  if (state.killed) tags.push("Kill");
+  if (state.audibled) tags.push("Audible");
+  if (state.maxProtect) tags.push("Max protect");
+
+  const rawCall = Array.isArray(state.call) ? state.call : [];
+  const words = state.headsetCut
+    ? [...rawCall.filter((tk) => CUT_KEEP.has(tk.kind)).map((tk) => ({ kind: tk.kind, text: tk.text })), { kind: "cut", text: "radio cut at 15" }]
+    : rawCall.map((tk) => ({ kind: tk.kind, text: tk.text }));
+
+  const minY = state.los - DEPTH_BACK;
+  const maxY = Math.min(state.los + DEPTH_AHEAD, 108.5);
+  const linemen = state.offense
+    .filter((p) => p.pos === "OL")
+    .map((p) => ({ id: p.id, label: p.label, x: p.x, y: p.y, center: p.label === "C" }))
+    .sort((a, b) => a.x - b.x);
+
+  const bootDir = d && d.boot ? (c && c.bootSide ? c.bootSide : -1) * state.dir : 0;
+  const qb = { x: state.qb.x, y: state.qb.y, bootDir };
+
+  const m = state.motion && !state.motion.done ? state.motion : null;
+  const skills = [];
+  for (const p of state.offense) {
+    if (p.pos === "OL" || p.pos === "QB") continue;
+    let key = p.routeKey || "checkdown";
+    const type = m ? m.type : state.motionType || "across";
+    const lead = m && m.id === p.id ? m.path.slice(m.idx) : !state.motion && state.motionMan === p.id ? motionPath(state, p, type) : [];
+    const startX = lead.length ? lead[lead.length - 1].x : p.x;
+    const startY = lead.length ? lead[lead.length - 1].y : p.y;
+    let side = Math.abs(startX - state.ballX) < 0.6 && p.alignSide ? Math.sign(p.alignSide) : startX < state.ballX ? -1 : 1;
+    if (key === "screen" && type === "jet" && state.motionMan) {
+      const mm = state.byId[state.motionMan];
+      side = -(m ? m.dir : mm.x < state.ballX ? 1 : -1);
+    }
+    if (lead.length && type === "jet" && key !== "block") {
+      key = "flat";
+      side = (m ? m.from.x : p.x) < state.ballX ? 1 : -1;
+    }
+    const def = ROUTES[key] || ROUTES.go;
+    const rp = buildRoutePath(key, side, startX, state.los);
+    let kind = "route";
+    let pts = [];
+    if (def.mesh) {
+      kind = "mesh";
+      const holeX = Math.max(2, Math.min(FIELD_WIDTH - 2, state.ballX + state.dir * 2.2));
+      pts = [
+        { x: startX, y: startY },
+        { x: state.ballX + state.dir * 0.6, y: Math.min(state.los - 1.2, state.qb.y + 0.6) },
+        { x: holeX, y: state.los + 3.2 },
+      ];
+    } else if (rp.block) {
+      kind = "block";
+      pts = [
+        { x: startX, y: startY },
+        { x: startX + (state.ballX - startX) * 0.15, y: Math.min(state.los - 0.5, startY + 2.1) },
+      ];
+    } else if (rp.stalk) {
+      kind = "stalk";
+      pts = clipRoute([{ x: startX, y: startY }, ...rp.pts], maxY);
+    } else {
+      kind = rp.check ? "check" : "route";
+      pts = clipRoute([{ x: startX, y: startY }, ...rp.pts], maxY);
+    }
+    const motion = lead.length ? [{ x: p.x, y: p.y }, ...lead.map((pt) => ({ x: pt.x, y: pt.y }))] : [];
+    const name = lead.length ? `Motion · ${rp.name}` : rp.name;
+    skills.push({ id: p.id, label: p.label, x: p.x, y: p.y, motion, route: pts, name, kind });
+  }
+  skills.sort((a, b) => a.x - b.x);
+
+  return { title, subtitle, tags, words, los: state.los, ballX: state.ballX, minY, maxY, linemen, qb, skills };
+}
+
+function svgEl(tag, attrs = {}) {
+  if (!svgNs) {
+    const existing = document.querySelector("svg");
+    svgNs = existing ? existing.namespaceURI : document.createRange().createContextualFragment("<svg></svg>").firstChild.namespaceURI;
+  }
+  const el = document.createElementNS(svgNs, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v !== null && v !== undefined) el.setAttribute(k, String(v));
+  }
+  return el;
+}
+
+function arrowPoints(a, b, size = 7.5) {
+  const ang = Math.atan2(b.y - a.y, b.x - a.x);
+  const tipX = b.x + Math.cos(ang) * 1.5;
+  const tipY = b.y + Math.sin(ang) * 1.5;
+  const lx = tipX - Math.cos(ang - 0.45) * size;
+  const ly = tipY - Math.sin(ang - 0.45) * size;
+  const rx = tipX - Math.cos(ang + 0.45) * size;
+  const ry = tipY - Math.sin(ang + 0.45) * size;
+  return `${tipX.toFixed(1)},${tipY.toFixed(1)} ${lx.toFixed(1)},${ly.toFixed(1)} ${rx.toFixed(1)},${ry.toFixed(1)}`;
+}
+
+function blockBar(a, b, half = 5.5) {
+  const ang = Math.atan2(b.y - a.y, b.x - a.x);
+  const nx = -Math.sin(ang) * half;
+  const ny = Math.cos(ang) * half;
+  return { x1: b.x - nx, y1: b.y - ny, x2: b.x + nx, y2: b.y + ny };
+}
+
+// Render the wristband DOM element (laminated sleeve with playcall in words,
+// SVG route diagram, and skill assignment list).
+export function renderPlayCard(diagram, { onClose } = {}) {
+  const W = 380;
+  const H = 184;
+  const PAD_X = 14;
+  const PAD_TOP = 12;
+  const PAD_BOT = 12;
+  const spanY = Math.max(1, diagram.maxY - diagram.minY);
+  const sx = (x) => PAD_X + (x / FIELD_WIDTH) * (W - PAD_X * 2);
+  const sy = (y) => H - PAD_BOT - ((y - diagram.minY) / spanY) * (H - PAD_TOP - PAD_BOT);
+
+  const svg = svgEl("svg", { class: "fp-play-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${diagram.title} offensive routes` });
+
+  // Laminated ivory card surface.
+  svg.append(svgEl("rect", { x: 0, y: 0, width: W, height: H, rx: 8, fill: "#f4f0e4" }));
+
+  // Sidelines.
+  svg.append(svgEl("line", { x1: sx(0), y1: 6, x2: sx(0), y2: H - 6, stroke: "#d4ceb8", "stroke-width": 1.2 }));
+  svg.append(svgEl("line", { x1: sx(FIELD_WIDTH), y1: 6, x2: sx(FIELD_WIDTH), y2: H - 6, stroke: "#d4ceb8", "stroke-width": 1.2 }));
+
+  // 5-yard horizontal reference lines ahead of the line of scrimmage.
+  for (let d = 5; d <= 20; d += 5) {
+    const fy = diagram.los + d;
+    if (fy > diagram.maxY - 0.5) break;
+    const py = sy(fy);
+    svg.append(svgEl("line", { x1: sx(0), y1: py.toFixed(1), x2: sx(FIELD_WIDTH), y2: py.toFixed(1), stroke: "#ded8c6", "stroke-width": 1, "stroke-dasharray": "3 3" }));
+    const lbl = svgEl("text", { x: 4, y: (py + 3).toFixed(1), fill: "#837b66", "font-size": 8.5, "font-weight": 700, "font-family": "ui-monospace, monospace" });
+    lbl.textContent = `+${d}`;
+    svg.append(lbl);
+  }
+
+  // Hash marks along the field.
+  for (let d = -5; d <= 20; d += 2.5) {
+    const fy = diagram.los + d;
+    if (fy < diagram.minY + 0.5 || fy > diagram.maxY - 0.5) continue;
+    const py = sy(fy);
+    for (const hx of [HASH_LEFT, HASH_RIGHT]) {
+      const px = sx(hx);
+      svg.append(svgEl("line", { x1: (px - 2.5).toFixed(1), y1: py.toFixed(1), x2: (px + 2.5).toFixed(1), y2: py.toFixed(1), stroke: "#cbc4b0", "stroke-width": 1 }));
+    }
+  }
+
+  // Goal line when inside the red zone.
+  if (100 > diagram.minY && 100 <= diagram.maxY) {
+    const gy = sy(100);
+    svg.append(svgEl("line", { x1: sx(0), y1: gy.toFixed(1), x2: sx(FIELD_WIDTH), y2: gy.toFixed(1), stroke: "#b45309", "stroke-width": 2 }));
+    const gl = svgEl("text", { x: W - 18, y: (gy - 3).toFixed(1), fill: "#b45309", "font-size": 8.5, "font-weight": 800, "font-family": "ui-monospace, monospace" });
+    gl.textContent = "GL";
+    svg.append(gl);
+  }
+
+  // Line of scrimmage.
+  const losY = sy(diagram.los);
+  svg.append(svgEl("line", { x1: sx(0), y1: losY.toFixed(1), x2: sx(FIELD_WIDTH), y2: losY.toFixed(1), stroke: "#2b59b5", "stroke-width": 1.8, opacity: 0.7 }));
+
+  // QB bootleg rollout stem when the play rolls him out.
+  if (diagram.qb.bootDir) {
+    const q0 = { x: sx(diagram.qb.x), y: sy(diagram.qb.y) };
+    const q1 = { x: sx(diagram.qb.x + diagram.qb.bootDir * 6.5), y: sy(diagram.qb.y - 2.2) };
+    const q2 = { x: sx(diagram.qb.x + diagram.qb.bootDir * 10.5), y: sy(diagram.qb.y - 0.6) };
+    svg.append(svgEl("path", { d: `M${q0.x.toFixed(1)},${q0.y.toFixed(1)} Q${q1.x.toFixed(1)},${q1.y.toFixed(1)} ${q2.x.toFixed(1)},${q2.y.toFixed(1)}`, fill: "none", stroke: "#475569", "stroke-width": 1.7, "stroke-dasharray": "4 3" }));
+    svg.append(svgEl("polygon", { points: arrowPoints(q1, q2, 6), fill: "#475569" }));
+  }
+
+  // Pre-snap motion paths (drawn under routes).
+  for (const sk of diagram.skills) {
+    if (sk.motion.length < 2) continue;
+    const mpts = sk.motion.map((p) => ({ x: sx(p.x), y: sy(p.y) }));
+    const d = mpts.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    svg.append(svgEl("path", { d, fill: "none", stroke: "#7c5a2b", "stroke-width": 1.8, "stroke-dasharray": "3 3", "stroke-linecap": "round" }));
+    const prev = mpts[mpts.length - 2];
+    const end = mpts[mpts.length - 1];
+    svg.append(svgEl("polygon", { points: arrowPoints(prev, end, 5.5), fill: "#7c5a2b" }));
+  }
+
+  // Routes, blocks, and mesh tracks (all in uniform offensive ink — no read colors).
+  for (const sk of diagram.skills) {
+    if (sk.route.length < 2) continue;
+    const rpts = sk.route.map((p) => ({ x: sx(p.x), y: sy(p.y) }));
+    const d = rpts.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const prev = rpts[rpts.length - 2];
+    const end = rpts[rpts.length - 1];
+    if (sk.kind === "block" || sk.kind === "stalk") {
+      svg.append(svgEl("path", { d, fill: "none", stroke: "#526075", "stroke-width": 1.8, "stroke-linecap": "round" }));
+      const bar = blockBar(prev, end, 5.5);
+      svg.append(svgEl("line", { x1: bar.x1.toFixed(1), y1: bar.y1.toFixed(1), x2: bar.x2.toFixed(1), y2: bar.y2.toFixed(1), stroke: "#526075", "stroke-width": 2.2, "stroke-linecap": "round" }));
+    } else if (sk.kind === "mesh") {
+      svg.append(svgEl("path", { d, fill: "none", stroke: "#182842", "stroke-width": 2.8, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+      svg.append(svgEl("polygon", { points: arrowPoints(prev, end, 8), fill: "#182842" }));
+    } else {
+      const dashed = sk.kind === "check";
+      svg.append(svgEl("path", { d, fill: "none", stroke: dashed ? "#3b4c68" : "#111c30", "stroke-width": dashed ? 2 : 2.5, "stroke-dasharray": dashed ? "5 4" : null, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+      svg.append(svgEl("polygon", { points: arrowPoints(prev, end, dashed ? 6.5 : 7.5), fill: dashed ? "#3b4c68" : "#111c30" }));
+    }
+  }
+
+  // Football at the center.
+  svg.append(svgEl("ellipse", { cx: sx(diagram.ballX).toFixed(1), cy: (losY - 1).toFixed(1), rx: 3.4, ry: 2.1, fill: "#7a3b18", stroke: "#f4f0e4", "stroke-width": 0.7 }));
+
+  // Offensive line (5 squares; center filled solid).
+  for (const ol of diagram.linemen) {
+    const px = sx(ol.x);
+    const py = sy(ol.y);
+    svg.append(svgEl("rect", { x: (px - 4.5).toFixed(1), y: (py - 4.5).toFixed(1), width: 9, height: 9, rx: 2, fill: ol.center ? "#182438" : "#f4f0e4", stroke: "#182438", "stroke-width": 1.6 }));
+  }
+
+  // Quarterback marker.
+  const qx = sx(diagram.qb.x);
+  const qy = sy(diagram.qb.y);
+  svg.append(svgEl("circle", { cx: qx.toFixed(1), cy: qy.toFixed(1), r: 6, fill: "#f4f0e4", stroke: "#182438", "stroke-width": 1.8 }));
+  const qt = svgEl("text", { x: qx.toFixed(1), y: (qy + 3).toFixed(1), "text-anchor": "middle", fill: "#182438", "font-size": 8.2, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+  qt.textContent = "Q";
+  svg.append(qt);
+
+  // Offensive skill badges (position letter only — never read numbers).
+  // Gently nudge a badge that sits on top of the QB circle so both stay legible.
+  const placed = [{ x: qx, y: qy, r: 8 }];
+  for (const sk of diagram.skills) {
+    let px = sx(sk.x);
+    let py = sy(sk.y);
+    const wide = sk.label.length > 1;
+    const hr = wide ? 11 : 9;
+    for (const o of placed) {
+      const dx = px - o.x;
+      const dy = py - o.y;
+      const need = hr + o.r;
+      const dist = Math.hypot(dx, dy);
+      if (dist < need) {
+        const push = need - dist + 1.5;
+        const dirX = Math.abs(dx) > 0.5 ? Math.sign(dx) : sk.x >= diagram.qb.x ? 1 : -1;
+        px = Math.max(PAD_X + hr, Math.min(W - PAD_X - hr, px + dirX * push));
+      }
+    }
+    placed.push({ x: px, y: py, r: hr });
+    svg.append(svgEl("rect", { x: (px - (wide ? 10 : 8)).toFixed(1), y: (py - 7.5).toFixed(1), width: wide ? 20 : 16, height: 15, rx: 7.5, fill: "#111c30", stroke: "#f4f0e4", "stroke-width": 1.4 }));
+    const txt = svgEl("text", { x: px.toFixed(1), y: (py + 3).toFixed(1), "text-anchor": "middle", fill: "#f8f6ef", "font-size": wide ? 8 : 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+    txt.textContent = sk.label;
+    svg.append(txt);
+  }
+
+  const head = h(
+    "div",
+    { class: "fp-play-head" },
+    h(
+      "div",
+      { class: "fp-play-title" },
+      h("b", { text: diagram.title }),
+      ...diagram.tags.map((t) => h("span", { class: "fp-play-tag", text: t })),
+      h("small", { text: diagram.subtitle })
+    ),
+    h(
+      "div",
+      { class: "fp-play-ctrl" },
+      h("span", { class: "fp-play-hint", text: "Tab hold · W" }),
+      onClose ? h("button", { class: "fp-play-close", type: "button", "aria-label": "Close play", text: "×", onclick: onClose }) : null
+    )
+  );
+
+  const words = h(
+    "div",
+    { class: "fp-play-words", "aria-label": "Playcall" },
+    diagram.words.map((tk) => h("span", { class: `fp-pw fp-pw-${tk.kind}`, text: tk.text }))
+  );
+
+  const assigns = h(
+    "div",
+    { class: "fp-play-assigns" },
+    diagram.skills.map((sk) => h("span", { class: `fp-pa${sk.kind === "block" || sk.kind === "stalk" ? " block" : ""}` }, h("b", { text: sk.label }), ` ${sk.name}`))
+  );
+
+  return h("div", { class: "fp-play-card" }, head, words, h("div", { class: "fp-play-sheet" }, svg, assigns));
+}
