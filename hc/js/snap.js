@@ -105,6 +105,22 @@ export function separateRunFilm(state, film) {
   }
 }
 
+function captureMotionDefense(state, useJetLive = false) {
+  const def = {};
+  let L = 0;
+  let R = 0;
+  const fId = useJetLive && state.motion ? state.motion.followerId : null;
+  for (const d of state.defense) {
+    const p = fId && d.id === fId ? d : d.truePre || d;
+    def[d.id] = { role: d.role, pos: d.pos, x: p.x, y: p.y };
+    if (d.pos !== "DL" && d.pos !== "EDGE") {
+      if (p.x < state.ballX - 0.5) L += 1;
+      else if (p.x > state.ballX + 0.5) R += 1;
+    }
+  }
+  return { strong: state.numbering ? state.numbering.strong : 1, def, defSides: { L, R } };
+}
+
 // spec: { call, defense, sit: { down, togo, los, ballX }, seed, team, lineup, weather, throwSeed }
 export function buildSnap(spec) {
   const { call, defense, sit } = spec;
@@ -167,7 +183,7 @@ export function buildSnap(spec) {
       d.y = t.y;
     }
   }
-  state.hc = { call, play, defense, sit };
+  state.hc = { call, play, defense, sit, preMotion: captureMotionDefense(state, false), postMotion: null };
   if (spec.lineup && spec.team) noteLineup(state, spec.team, spec.lineup);
   applyCall(state);
   return state;
@@ -209,6 +225,7 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
           d.vy = 0;
         }
         realignVel.clear();
+        if (s.motion) s.hc.postMotion = captureMotionDefense(s, s.motion.type === "jet");
         applyCall(s);
         command(s, { type: "snap" });
         play.snapped = true;
