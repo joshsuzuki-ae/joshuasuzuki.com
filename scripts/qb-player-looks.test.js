@@ -1124,3 +1124,205 @@ test("U2 watertightness: rendering every stance and live pose from behind shows 
     }
   }
 });
+
+test("drawn fallback watertightness: rendering every stance and live pose from helmet and broadcast cameras shows zero holes through the body", async () => {
+  const { looks, three: THREE, engine, knobs } = await load();
+  const [bodies, { createMotion }, { TEAMS, uniform }] = await Promise.all([
+    js("gameday/bodies.js"),
+    js("gameday/motion.js"),
+    js("render/teams.js"),
+  ]);
+  const mat = () => new THREE.MeshBasicMaterial();
+  const bd = bodies.createBodies({
+    capacity: 2,
+    numbers: false,
+    shadows: false,
+    materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat(), skin: mat(), shoe: mat(), cloth: mat(), brace: mat(), hair: mat(), gear: mat(), visor: mat() },
+  });
+  const pit = uniform(TEAMS.PIT, true);
+  const mesh = bd.group.children.find((c) => c.isMesh && !c.isInstancedMesh);
+  const idx = mesh.geometry.index.array;
+  const posA = mesh.geometry.attributes.position.array;
+  const norA = mesh.geometry.attributes.normal.array;
+  const L = bodies.BODY_LAYOUT;
+  const legPerSide = (L.legRings - 1) * L.segLeg * 2;
+  const legTris = 2 * legPerSide;
+  const armTris = 2 * (L.armRings - 1) * L.segArm * 2;
+  const armEndTri = legTris + armTris;
+  const trisPerPlayer = idx.length / 6;
+  const vertsPerPlayer = mesh.geometry.attributes.position.count / 2;
+  const torsoVertStart = 2 * L.legRings * L.segLeg + 2 * L.armRings * L.segArm;
+
+  function renderDrawn(p, pose, camMode, qb) {
+    bd.update([{ p, x: p.x, y: p.y, pose, uni: pit, build: looks.buildOf(p, pit) }], 1);
+    let cx = 0, cy = 0, cz = 0, cnt = 0;
+    for (let v = torsoVertStart; v < torsoVertStart + 64; v++) {
+      cx += posA[v * 3];
+      cy += posA[v * 3 + 1];
+      cz += posA[v * 3 + 2];
+      cnt++;
+    }
+    cx /= cnt;
+    cy /= cnt;
+    cz /= cnt;
+    const f = pose.face ?? p.facing ?? Math.PI / 2;
+    const fx = Math.cos(f);
+    const fy = Math.sin(f);
+    const cam = new THREE.PerspectiveCamera(camMode === "helmet" ? 28 : 18, 1, 0.1, 80);
+    cam.up.set(0, 0, 1);
+    if (camMode === "helmet") {
+      if (qb && p.side === "O" && Math.hypot(p.x - qb.x, p.y - qb.y) < 7.5 && p.id !== qb.id) cam.position.set(qb.x, qb.y, 1.55);
+      else cam.position.set(p.x - fx * 3.0, p.y - fy * 3.0, 1.55);
+    } else {
+      cam.position.set(p.x - fx * 8.5, p.y - fy * 8.5, 4.8);
+    }
+    cam.lookAt(cx, cy, cz);
+    cam.updateMatrixWorld(true);
+    const vp = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    const W = 256;
+    const H = 256;
+    const px = new Float32Array(vertsPerPlayer);
+    const py = new Float32Array(vertsPerPlayer);
+    const e = vp.elements;
+    for (let i = 0; i < vertsPerPlayer; i++) {
+      const x = posA[i * 3], y = posA[i * 3 + 1], z = posA[i * 3 + 2];
+      const cw = e[3] * x + e[7] * y + e[11] * z + e[15];
+      px[i] = (((e[0] * x + e[4] * y + e[8] * z + e[12]) / cw) * 0.5 + 0.5) * W;
+      py[i] = (0.5 - ((e[1] * x + e[5] * y + e[9] * z + e[13]) / cw) * 0.5) * H;
+    }
+
+    // Rasterize the continuous torso + hip/upper-thigh core (FrontSide CCW)
+    // excluding arms and lower calves/ankles so legitimate open air between
+    // limbs is excluded while any open pipe mouth or seat gap shows through.
+    const grid = new Uint8Array(W * H);
+    for (let t = 0; t < trisPerPlayer; t++) {
+      if (t >= legTris && t < armEndTri) continue;
+      if (t < legTris) {
+        const ringIdx = Math.floor((t % legPerSide) / (L.segLeg * 2));
+        if (ringIdx >= 8) continue;
+      }
+      const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
+      const x0 = px[a], y0 = py[a], x1 = px[b], y1 = py[b], x2 = px[c], y2 = py[c];
+      if ((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0) >= 0) continue;
+      const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
+      const maxX = Math.min(W - 1, Math.ceil(Math.max(x0, x1, x2)));
+      const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
+      const maxY = Math.min(H - 1, Math.ceil(Math.max(y0, y1, y2)));
+      for (let yy = minY; yy <= maxY; yy++) {
+        for (let xx = minX; xx <= maxX; xx++) {
+          const sx = xx + 0.5;
+          const sy = yy + 0.5;
+          if ((x1 - x0) * (sy - y0) - (y1 - y0) * (sx - x0) <= 1e-4 && (x2 - x1) * (sy - y1) - (y2 - y1) * (sx - x1) <= 1e-4 && (x0 - x2) * (sy - y2) - (y0 - y2) * (sx - x2) <= 1e-4) {
+            grid[yy * W + xx] = 1;
+          }
+        }
+      }
+    }
+
+    const ext = new Uint8Array(W * H);
+    const q = [];
+    for (let x = 0; x < W; x++) {
+      if (!grid[x]) { ext[x] = 1; q.push(x); }
+      const bot = (H - 1) * W + x;
+      if (!grid[bot]) { ext[bot] = 1; q.push(bot); }
+    }
+    for (let y = 0; y < H; y++) {
+      if (!grid[y * W]) { ext[y * W] = 1; q.push(y * W); }
+      const rt = y * W + W - 1;
+      if (!grid[rt]) { ext[rt] = 1; q.push(rt); }
+    }
+    for (let h = 0; h < q.length; h++) {
+      const u = q[h];
+      const ux = u % W;
+      const uy = (u - ux) / W;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = ux + dx;
+        const ny = uy + dy;
+        if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+        const v = ny * W + nx;
+        if (!grid[v] && !ext[v]) { ext[v] = 1; q.push(v); }
+      }
+    }
+    let holes = 0;
+    let bodyPx = 0;
+    for (let i = 0; i < W * H; i++) {
+      if (grid[i]) bodyPx++;
+      else if (!ext[i]) holes++;
+    }
+    return { bodyPx, holes };
+  }
+
+  // Verify every cap triangle winds strictly outward with finite unit normals.
+  const capSnap = engine.createSnap({ seed: 7, knobs: knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunTrips", concept: "stick", kill: "verts", coverage: "cover3" });
+  const capMot = createMotion();
+  const c0 = capSnap.byId.o_C;
+  bd.update([{ p: c0, x: c0.x, y: c0.y, pose: capMot.pose(c0, { state: capSnap, huddle: false, snap: true, replay: false }, 0), uni: pit, build: looks.buildOf(c0, pit) }], 1);
+  for (const [name, s, e] of [
+    ["TORSO bottom cap", armEndTri, armEndTri + L.segTorso * 2],
+    ["TORSO top cap", trisPerPlayer - L.segTorso * 2, trisPerPlayer],
+    ["LEG top cap", 0, L.segLeg * 2],
+    ["LEG bottom cap", legPerSide - L.segLeg * 2, legPerSide],
+  ]) {
+    let outward = 0;
+    let inward = 0;
+    for (let t = s; t < e; t++) {
+      const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
+      const ux = posA[b * 3] - posA[a * 3], uy = posA[b * 3 + 1] - posA[a * 3 + 1], uz = posA[b * 3 + 2] - posA[a * 3 + 2];
+      const vx = posA[c * 3] - posA[a * 3], vy = posA[c * 3 + 1] - posA[a * 3 + 1], vz = posA[c * 3 + 2] - posA[a * 3 + 2];
+      const fnx = uy * vz - uz * vy, fny = uz * vx - ux * vz, fnz = ux * vy - uy * vx;
+      if (Math.hypot(fnx, fny, fnz) < 1e-8) continue;
+      const vnx = norA[a * 3] + norA[b * 3] + norA[c * 3];
+      const vny = norA[a * 3 + 1] + norA[b * 3 + 1] + norA[c * 3 + 1];
+      const vnz = norA[a * 3 + 2] + norA[b * 3 + 2] + norA[c * 3 + 2];
+      if (fnx * vnx + fny * vny + fnz * vnz > 0) outward++;
+      else inward++;
+    }
+    assert.ok(outward > 0 && inward === 0, `${name}: outward=${outward}, inward=${inward}`);
+  }
+  for (let i = 0; i < vertsPerPlayer; i++) {
+    const l = Math.hypot(norA[i * 3], norA[i * 3 + 1], norA[i * 3 + 2]);
+    assert.ok(Number.isFinite(l) && l > 0.95 && l < 1.05, `drawn body vertex ${i} invalid normal length ${l}`);
+  }
+
+  // Test every pre-snap stance and live pose from both helmet and broadcast cameras.
+  for (const formation of ["gunTrips", "iPro"]) {
+    const state = engine.createSnap({ seed: 7, knobs: knobs.KNOBS, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept: "stick", kill: "verts", coverage: "cover3" });
+    const mot = createMotion();
+    const ctx = { state, huddle: false, snap: true, replay: false };
+    for (const id of ["o_LT", "o_LG", "o_C", "o_RG", "o_RT", "o_Y", "o_FB", "o_X", "d_LDT", "d_RDT", "d_LE", "d_RE", "d_MLB"]) {
+      const p = state.byId[id];
+      if (!p) continue;
+      const pose = mot.pose(p, ctx, 0);
+      for (const camMode of ["helmet", "broadcast"]) {
+        const r = renderDrawn(p, pose, camMode, state.qb);
+        assert.ok(r.bodyPx >= 400, `drawn ${formation} ${id} (${pose.kind}) ${camMode} missed camera (${r.bodyPx} px)`);
+        assert.equal(r.holes, 0, `drawn ${formation} ${id} (${pose.kind}) ${camMode} showed ${r.holes} interior background hole px`);
+      }
+    }
+
+    engine.command(state, { type: "snap" });
+    let tNow = 0;
+    for (const targetT of [0.6, 1.1, 1.8]) {
+      while (state.t < targetT && state.phase === "live") {
+        engine.step(state);
+        tNow += engine.DT;
+        const liveCtx = { state, huddle: false, snap: false, replay: false };
+        for (const id of ["o_LT", "o_LG", "o_C", "o_RG", "o_RT", "o_X", "d_LDT", "d_RDT", "d_MLB"]) {
+          const p = state.byId[id];
+          if (p) mot.pose(p, liveCtx, tNow);
+        }
+      }
+      const liveCtx = { state, huddle: false, snap: false, replay: false };
+      for (const id of ["o_LT", "o_LG", "o_C", "o_RG", "o_RT", "o_X", "d_LDT", "d_RDT", "d_MLB"]) {
+        const p = state.byId[id];
+        if (!p) continue;
+        const pose = mot.pose(p, liveCtx, tNow);
+        for (const camMode of ["helmet", "broadcast"]) {
+          const r = renderDrawn(p, pose, camMode, state.qb);
+          assert.ok(r.bodyPx >= 400, `drawn ${formation} live@${targetT} ${id} (${pose.kind}) ${camMode} missed camera (${r.bodyPx} px)`);
+          assert.equal(r.holes, 0, `drawn ${formation} live@${targetT} ${id} (${pose.kind}) ${camMode} showed ${r.holes} interior background hole px`);
+        }
+      }
+    }
+  }
+});

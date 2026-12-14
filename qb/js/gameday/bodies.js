@@ -20,8 +20,13 @@ const Z_SKIN = 3;
 const Z_TRIM = 4;
 
 // [fraction along the limb, radius, offset toward the front, color zone]
+// Every swept tube closes to r = 0 at both ends so joints never show hollow
+// openings through the body from the helmet or broadcast camera.
 const LEG = [
-  [0.0, 0.098, 0, Z_PANTS],
+  [-0.06, 0, 0, Z_PANTS],
+  [-0.036, 0.068, 0, Z_PANTS],
+  [-0.01, 0.098, 0, Z_PANTS],
+  [0.018, 0.11, -0.002, Z_PANTS],
   [0.06, 0.117, -0.004, Z_PANTS],
   [0.14, 0.121, 0.004, Z_PANTS],
   [0.24, 0.113, 0.008, Z_PANTS],
@@ -37,8 +42,11 @@ const LEG = [
   [0.87, 0.064, -0.004, Z_SOCK],
   [0.94, 0.058, 0, Z_SOCK],
   [1.0, 0.055, 0, Z_SOCK],
+  [1.01, 0, 0, Z_SOCK],
 ];
 const ARM = [
+  [-0.045, 0, 0, Z_JERSEY],
+  [-0.02, 0.056, 0, Z_JERSEY],
   [0.0, 0.072, 0, Z_JERSEY],
   [0.08, 0.084, 0, Z_JERSEY],
   [0.18, 0.08, 0, Z_JERSEY],
@@ -52,12 +60,14 @@ const ARM = [
   [0.8, 0.049, 0, Z_SKIN],
   [0.92, 0.04, 0, Z_SKIN],
   [1.0, 0.036, 0, Z_SKIN],
+  [1.01, 0, 0, Z_SKIN],
 ];
 // [yards up the spine from the pelvis, half width, half depth, front offset, zone]
 const TORSO = [
-  [-0.13, 0.02, 0.02, 0, Z_PANTS],
-  [-0.105, 0.1, 0.085, -0.008, Z_PANTS],
-  [-0.05, 0.158, 0.124, -0.02, Z_PANTS],
+  [-0.115, 0, 0, -0.008, Z_PANTS],
+  [-0.105, 0.088, 0.078, -0.01, Z_PANTS],
+  [-0.078, 0.142, 0.112, -0.014, Z_PANTS],
+  [-0.036, 0.16, 0.124, -0.016, Z_PANTS],
   [0.02, 0.16, 0.12, -0.014, Z_PANTS],
   [0.068, 0.152, 0.11, -0.006, Z_PANTS],
   [0.072, 0.154, 0.112, -0.006, Z_JERSEY],
@@ -73,10 +83,19 @@ const TORSO = [
   [0.634, 0.105, 0.085, 0, Z_TRIM],
   [0.64, 0.078, 0.074, 0, Z_SKIN],
   [0.72, 0.066, 0.066, 0, Z_SKIN],
+  [0.73, 0, 0, 0, Z_SKIN],
 ];
 const SEG_LEG = 10;
 const SEG_ARM = 8;
 const SEG_TORSO = 16;
+export const BODY_LAYOUT = {
+  legRings: LEG.length,
+  armRings: ARM.length,
+  torsoRings: TORSO.length,
+  segLeg: SEG_LEG,
+  segArm: SEG_ARM,
+  segTorso: SEG_TORSO,
+};
 const VERTS = 2 * LEG.length * SEG_LEG + 2 * ARM.length * SEG_ARM + TORSO.length * SEG_TORSO;
 const NUM_U = 7;
 const NUM_V = 5;
@@ -550,9 +569,11 @@ export function createBodies(opts) {
     if (numbers) numbers.geometry.attributes.uv.needsUpdate = true;
   }
 
-  // Writes one ring of a tube.
-  function ring(o, cx, cy, cz, X, Zv, rx, rz, oz, seg) {
+  // Writes one ring of a tube. When rx === 0 && rz === 0 (a closed end cap),
+  // uses the outward axial normal `capN` so pole lighting blends cleanly.
+  function ring(o, cx, cy, cz, X, Zv, rx, rz, oz, seg, capN = null) {
     const t = TRIG[seg];
+    const pole = rx === 0 && rz === 0 && capN;
     for (let j = 0; j < seg; j++) {
       const c = t.c[j];
       const s = t.s[j];
@@ -561,15 +582,21 @@ export function createBodies(opts) {
       pos[o] = cx + X[0] * a + Zv[0] * b;
       pos[o + 1] = cy + X[1] * a + Zv[1] * b;
       pos[o + 2] = cz + X[2] * a + Zv[2] * b;
-      const na = c * rz;
-      const nb = s * rx;
-      const nx = X[0] * na + Zv[0] * nb;
-      const ny = X[1] * na + Zv[1] * nb;
-      const nz = X[2] * na + Zv[2] * nb;
-      const l = Math.hypot(nx, ny, nz) || 1;
-      nor[o] = nx / l;
-      nor[o + 1] = ny / l;
-      nor[o + 2] = nz / l;
+      if (pole) {
+        nor[o] = capN[0];
+        nor[o + 1] = capN[1];
+        nor[o + 2] = capN[2];
+      } else {
+        const na = c * rz;
+        const nb = s * rx;
+        const nx = X[0] * na + Zv[0] * nb;
+        const ny = X[1] * na + Zv[1] * nb;
+        const nz = X[2] * na + Zv[2] * nb;
+        const l = Math.hypot(nx, ny, nz) || 1;
+        nor[o] = nx / l;
+        nor[o + 1] = ny / l;
+        nor[o + 2] = nz / l;
+      }
       o += 3;
     }
     return o;
@@ -627,7 +654,8 @@ export function createBodies(opts) {
       const Zv = cross(X, T);
       const blend = Math.max(0, Math.min(1, (r[0] - 0.38) / 0.2));
       const rad = r[1] * (upperScale + (rs - upperScale) * blend) * k;
-      o = ring(o, px, py, pz, X, Zv, rad, rad, r[2] * k, seg);
+      const capN = r[1] === 0 ? (r[0] <= 0 ? [-u1[0], -u1[1], -u1[2]] : u2) : null;
+      o = ring(o, px, py, pz, X, Zv, rad, rad, r[2] * k, seg, capN);
     }
     return o;
   }
@@ -682,6 +710,7 @@ export function createBodies(opts) {
       }
       // Torso: rings up the spine, turning from the hips to the shoulders.
       const T = J.spine;
+      const negT = [-T[0], -T[1], -T[2]];
       for (const r of TORSO) {
         const t = r[0];
         const u = Math.max(0, Math.min(1, t / DIM.torso));
@@ -691,7 +720,8 @@ export function createBodies(opts) {
         X = norm([X[0] - T[0] * d, X[1] - T[1] * d, X[2] - T[2] * d]);
         const Zv = cross(T, X);
         const [tw, td] = torsoScale(t);
-        o = ring(o, J.pelvis[0] + T[0] * t * bk, J.pelvis[1] + T[1] * t * bk, J.pelvis[2] + T[2] * t * bk, X, Zv, r[1] * tw * bk, r[2] * td * bk, r[3] * bk, SEG_TORSO);
+        const capN = r[1] === 0 && r[2] === 0 ? (t < 0 ? negT : T) : null;
+        o = ring(o, J.pelvis[0] + T[0] * t * bk, J.pelvis[1] + T[1] * t * bk, J.pelvis[2] + T[2] * t * bk, X, Zv, r[1] * tw * bk, r[2] * td * bk, r[3] * bk, SEG_TORSO, capN);
       }
       if (numbers) {
         const X = norm([J.right[0], J.right[1], J.right[2]]);
