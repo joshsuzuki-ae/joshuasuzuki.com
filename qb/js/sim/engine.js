@@ -2448,7 +2448,7 @@ export function leadPoint(state, r, typeKey) {
     px = qb.x + ((px - qb.x) * reach) / d;
     py = qb.y + ((py - qb.y) * reach) / d;
   }
-  return { x: px, y: Math.min(py, END_LINE_OPP - 1) };
+  return { x: px, y: Math.min(py, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
 }
 
 // Predict a route runner's position `T` seconds ahead along his path.
@@ -2472,14 +2472,14 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
       x += ((tgt.x - x) / rem) * step;
       y += ((tgt.y - y) / rem) * step;
     }
-    return { x: clamp(x, 0.5, FIELD_WIDTH - 0.5), y };
+    return { x: clamp(x, 0.5, FIELD_WIDTH - 0.5), y: Math.min(y, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
   }
   // A back still in his check-release waits it out, then leaks out along his path.
   if (r.route && r.route.check && r.status === "check") {
     const wait = Math.max(0, r.route.delay + (r.releaseDelay || 0) - state.t);
     if (T <= wait) return { x: r.x, y: r.y };
     T -= wait;
-  } else if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: r.y + r.vy * T * 0.3 };
+  } else if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: Math.min(r.y + r.vy * T * 0.3, Math.max(r.y, END_LINE_OPP - INSIDE)) };
   else {
     // A delayed release (a screen selling the block, an angle's pause).
     const wait = Math.max(0, (r.route.delay || 0) + (r.releaseDelay || 0) - state.t);
@@ -2505,6 +2505,7 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
   let y = r.y;
   let v = speedOf(r);
   let sl = r.route.sideline ? { ...r.route.sideline } : null;
+  let endBrake = null;
   const dt = 1 / 60;
   const turnAt = (k) => {
     const prev = k > 0 ? pts[k - 1] : r.home;
@@ -2514,6 +2515,13 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
   };
   for (let t = 0; t < T - 1e-9; t += dt) {
     const h = Math.min(dt, T - t);
+    if (endBrake) {
+      v = Math.max(0, v - decel * h);
+      x += endBrake.hx * v * h;
+      y = Math.min(END_LINE_OPP - INSIDE, y + endBrake.hy * v * h);
+      if (v <= 0.05) break;
+      continue;
+    }
     let tx;
     let ty;
     let vCap = vmax;
@@ -2565,6 +2573,17 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
       }
     }
     const rem = hypot(tx - x, ty - y);
+    const hx = rem > 1e-6 ? (tx - x) / rem : 0;
+    const hy = rem > 1e-6 ? (ty - y) / rem : 0;
+    const vy = v * hy;
+    if ((vy > 0.5 && END_LINE_OPP - y < (vy * vy) / (2 * decel) + END_LINE_SETTLE) || (y > END_LINE_OPP - END_LINE_SETTLE && hy > 0)) {
+      endBrake = { hx, hy };
+      v = Math.max(0, v - decel * h);
+      x += hx * v * h;
+      y = Math.min(END_LINE_OPP - INSIDE, y + hy * v * h);
+      if (v <= 0.05) break;
+      continue;
+    }
     const allowed = Math.min(t < heldFor ? vCap * r.held : vCap, Math.sqrt(vEnd * vEnd + 2 * aBrake * Math.max(0, rem - 0.05)));
     v = v < allowed ? Math.min(allowed, v + r.attrs.accel * h) : Math.max(allowed, v - decel * h);
     const step = v * h;
@@ -2580,8 +2599,8 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
           break;
         }
       } else if (rem > 1e-6) {
-        x += ((tx - x) / rem) * step;
-        y += ((ty - y) / rem) * step;
+        x += hx * step;
+        y += hy * step;
       }
     } else if (i < pts.length && step >= rem) {
       x = tx;
@@ -2590,12 +2609,12 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
       if (vEnd === vmax) v *= 0.82; // speed lost in a gentler break
       i++;
     } else if (rem > 1e-6) {
-      x += ((tx - x) / rem) * step;
-      y += ((ty - y) / rem) * step;
+      x += hx * step;
+      y += hy * step;
     }
   }
   const minEdge = r.route && !r.route.vertical ? Math.min(SIDELINE_OUTLET, Math.max(0.5, Math.min(r.x, FIELD_WIDTH - r.x))) : 0.5;
-  return { x: clamp(x, minEdge, FIELD_WIDTH - minEdge), y };
+  return { x: clamp(x, minEdge, FIELD_WIDTH - minEdge), y: Math.min(y, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
 }
 
 function beatDelta(state, t) {
@@ -3042,6 +3061,7 @@ function updateEyes(state, dt) {
 // throttles down at SIDELINE_OUTLET and works back toward the QB as a late
 // outlet; heading at the end line, he settles in front of it.
 const INSIDE = 0.6; // yards inside a line he keeps
+const END_LINE_SETTLE = 1.8; // yards inside the back of the end zone where routes settle
 const SIDELINE_OUTLET_PACE = 0.35;
 const SIDELINE_OUTLET_BACK = 1.5;
 export function outOfBounds(p) {
@@ -3107,7 +3127,7 @@ function stepSidelineOutlet(state, r, dt) {
 function keepInside(state, r, dt) {
   // Turning, he sheds speed across the field at about his acceleration.
   const room = (v) => (v * v) / (2 * r.attrs.accel) + INSIDE;
-  if (r.vy > 0.5 && END_LINE_OPP - r.y < (r.vy * r.vy) / (2 * r.attrs.decel) + INSIDE) {
+  if (r.vy > 0.5 && END_LINE_OPP - r.y < (r.vy * r.vy) / (2 * r.attrs.decel) + END_LINE_SETTLE) {
     r.status = "settled";
     r.settleX = r.x;
     if (r.route) r.route.sideline = null;
@@ -3138,16 +3158,17 @@ function receiverStep(state, r, dt) {
   if (state.phase === "air" && state.ball.targetId === r.id && !state.ball.throwaway) {
     if (r.status === "check") r.status = "route";
     if (state.t - state.ball.releaseT > 0.12) {
-      // Adjust to the ball: get to the catch point when it gets there, staying inside the sideline.
+      // Adjust to the ball: get to the catch point when it gets there, staying inside the field.
       const b = state.ball;
       const remain = Math.max(0.05, b.T - (state.t - b.releaseT));
       const bx = clamp(b.target.x, 0.4, FIELD_WIDTH - 0.4);
+      const by = Math.min(b.target.y, END_LINE_OPP - 0.4);
       const dx = bx - r.x;
-      const dy = b.target.y - r.y;
+      const dy = by - r.y;
       const need = hypot(dx, dy) / remain;
       r.faceTarget = null;
-      if (need > r.attrs.speed * 1.05) steer(r, bx, b.target.y, dt, { arrive: false });
-      else steer(r, bx, b.target.y, dt, { arrive: true, brakeScale: 0.75 });
+      if (need > r.attrs.speed * 1.05) steer(r, bx, by, dt, { arrive: false });
+      else steer(r, bx, by, dt, { arrive: true, brakeScale: 0.75 });
       return;
     }
   }

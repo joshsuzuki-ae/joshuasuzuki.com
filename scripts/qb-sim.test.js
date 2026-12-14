@@ -6568,3 +6568,51 @@ test("lateral routes throttle and work back at SIDELINE_OUTLET, predictRoute mir
     assert.ok(goR.y > 55 && goR.vy > 4, `go still climbs vertically (y=${goR.y.toFixed(1)}, vy=${goR.vy.toFixed(1)})`);
   }
 });
+
+test("predictRoute and leadPoint mirror end-line settle and air chase stays inside the back of the end zone", async () => {
+  const m = await load();
+  const fld = await sim("field.js");
+  const knobs = { ...m.knobs.KNOBS, rushTime: 50 };
+  const errs = [];
+  for (const [concept, formation, routeKey] of [["verts", "gunTrips", "go"], ["verts", "gunTrips", "bendSeam"], ["leakShot", "tight13", "seam"], ["paBoot", "iPro", "go"], ["drive", "ucDoubles", "post"]]) {
+    const cfg = setup(m, { knobs, seed: 11, los: 92, ballX: fld.CENTER_X, dir: 1, formation, concept, kill: "verts", coverage: "cover3" });
+    const s = m.engine.createSnap(cfg);
+    m.engine.command(s, { type: "snap" });
+    const r = s.receivers.find((x) => x.route && x.route.key === routeKey);
+    assert.ok(r, `${concept}/${routeKey}: found`);
+    const hist = [];
+    for (let i = 0; i < 240 && s.phase !== "dead"; i++) {
+      m.engine.step(s);
+      assert.ok(r.y <= fld.END_LINE_OPP, `${concept}/${routeKey}: ran past end line (y=${r.y.toFixed(2)})`);
+      hist.push({ t: s.t, x: r.x, y: r.y });
+    }
+    assert.equal(r.status, "settled", `${concept}/${routeKey}: settled in front of end line`);
+    assert.ok(r.y <= fld.END_LINE_OPP - 1.2, `${concept}/${routeKey}: settled at y=${r.y.toFixed(2)}`);
+
+    const s2 = m.engine.createSnap(cfg);
+    m.engine.command(s2, { type: "snap" });
+    const r2 = s2.receivers.find((x) => x.route && x.route.key === routeKey);
+    for (const t0 of [1.2, 1.8, 2.4]) {
+      while (s2.phase === "live" && s2.t < t0) m.engine.step(s2);
+      if (s2.phase !== "live") break;
+      const lp = m.engine.leadPoint(s2, r2, m.engine.autoThrowType(s2, r2));
+      assert.ok(lp.y <= fld.END_LINE_OPP - 1.75, `${concept}/${routeKey}@${t0}: leadPoint y=${lp.y.toFixed(2)} inside end-line settle`);
+      const pred = m.engine.predictRoute(r2, 0.8, s2, { thrown: true });
+      const fut = hist.find((h) => h.t >= s2.t + 0.8 - 1e-4);
+      if (fut) errs.push(Math.hypot(pred.x - fut.x, pred.y - fut.y));
+    }
+  }
+  errs.sort((a, b) => a - b);
+  assert.ok(errs[Math.floor(errs.length / 2)] < 0.5, `median end-line predictRoute error ${errs[Math.floor(errs.length / 2)].toFixed(2)} yd`);
+
+  // Air-phase ball chase clamps y inside the back of the end zone when a throw sails long.
+  const s = m.engine.createSnap(setup(m, { knobs, seed: 7, los: 94, ballX: fld.CENTER_X, dir: 1, formation: "gunTrips", concept: "verts", kill: "verts", coverage: "cover3" }));
+  m.engine.command(s, { type: "snap" });
+  const goR = s.receivers.find((x) => x.route && x.route.key === "go");
+  while (s.phase === "live" && s.t < 1.3) m.engine.step(s);
+  m.engine.command(s, { type: "throw", id: goR.id, throwType: "lob", offset: { x: 0, y: 8 } });
+  while (s.phase === "air") {
+    m.engine.step(s);
+    assert.ok(goR.y <= fld.END_LINE_OPP, `air-phase ball chase ran out the back of the end zone (y=${goR.y.toFixed(2)})`);
+  }
+});
