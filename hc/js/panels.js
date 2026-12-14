@@ -158,7 +158,19 @@ function footerBar(m, handlers) {
       "div",
       { class: "hc-lineup", "aria-label": "Lineup" },
       ...m.lineup.map((s) =>
-        h("button", { class: `hc-slot${s.sel ? " sel" : ""}${s.energy < 55 ? " tired" : ""}`, type: "button", title: `${s.name}: ${Math.round(s.energy)}% energy. Click to substitute.`, onclick: () => handlers.sub(s.label) }, s.label, h("span", { text: s.tag }), h("i", {}, h("b", { style: { width: `${Math.round(s.energy)}%` } })))
+        h(
+          "button",
+          {
+            class: `hc-slot${s.sel ? " sel" : ""}${s.energy < 55 ? " tired" : ""}`,
+            type: "button",
+            disabled: !!m.hurryLock,
+            title: m.hurryLock ? "Hurry-up keeps the same 11 on the field — press C to huddle or O for a timeout." : `${s.name}: ${Math.round(s.energy)}% energy. Click to substitute.`,
+            onclick: () => handlers.sub(s.label),
+          },
+          s.label,
+          h("span", { text: s.tag }),
+          h("i", {}, h("b", { style: { width: `${Math.round(s.energy)}%` } }))
+        )
       )
     ),
     h("div", { class: `hc-hint${m.invalid ? " err" : ""}`, text: m.invalid || m.hint }),
@@ -166,10 +178,10 @@ function footerBar(m, handlers) {
       "div",
       { class: "hc-keys" },
       !m.chalkboard && m.fourth ? h("button", { class: "hot", type: "button", onclick: handlers.punt }, "Punt", kbd("P")) : null,
-      !m.chalkboard && m.fourth ? h("button", { class: "hot", type: "button", onclick: handlers.kick, title: `${m.fourth.dist}-yard field goal` }, `Field goal ${m.fourth.dist} yd · ${pct(m.fourth.p)}`, kbd("K")) : null,
+      !m.chalkboard && m.fourth && m.fourth.inRange ? h("button", { class: "hot", type: "button", onclick: handlers.kick, title: `${m.fourth.dist}-yard field goal` }, `Field goal ${m.fourth.dist} yd · ${pct(m.fourth.p)}`, kbd("K")) : null,
       !m.chalkboard && m.canTimeout ? h("button", { type: "button", onclick: handlers.timeout }, "Timeout", kbd("O")) : null,
       !m.chalkboard ? h("button", { type: "button", onclick: handlers.tempo, title: m.tempo.blurb }, `Tempo: ${m.tempo.name}`, kbd("C")) : null,
-      h("button", { class: m.subs ? "hot" : "", type: "button", onclick: handlers.subs }, "Subs", kbd("S"))
+      h("button", { class: m.subs ? "hot" : "", type: "button", disabled: !!m.hurryLock, title: m.hurryLock ? "Hurry-up keeps the same 11 on the field — press C to huddle or O for a timeout." : "Substitute players (S)", onclick: handlers.subs }, "Subs", kbd("S"))
     )
   );
 }
@@ -188,7 +200,15 @@ export function renderSheet(el, m, handlers) {
     h(
       "div",
       { class: "hc-quick" },
-      ...m.quick.map((q) => h("button", { class: `hc-q k-${q.kind}${q.on ? " on" : ""}`, type: "button", onclick: () => handlers.quick(q.key) }, kbd(q.key), h("strong", { text: q.title }), h("small", { text: q.sub })))
+      ...m.quick.map((q) =>
+        h(
+          "button",
+          { class: `hc-q k-${q.kind}${q.on ? " on" : ""}${q.why ? " has-why" : ""}`, type: "button", disabled: !!q.why, title: q.why || null, onclick: () => handlers.quick(q.key) },
+          kbd(q.key),
+          h("strong", { text: q.title }),
+          q.why ? h("small", { class: "why", text: q.why }) : h("small", { text: q.sub })
+        )
+      )
     ),
     savedStrip(m.saved, { canSaveToEmpty: false, manageSaved: false, showSaveBtn: false, chalkboard: false, canChalkboard: m.canChalkboard, invalid: m.invalid, editingSlot: m.editingSlot }, handlers),
     h(
