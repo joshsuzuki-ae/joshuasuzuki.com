@@ -133,6 +133,9 @@ export function createWorld(canvas, opts = {}) {
     //   lines    false to leave out the scrimmage and first-down lines
     //   vision   QB1's vision cone ({ v, mem, now }) to grey out what he
     //            isn't looking at; leave out for none
+    //   coach    true to omit the quarterback's own cues (vision wedge,
+    //            pocket clock, play-fake blindfold, pressure vignette); off
+    //            by default
     //   art      what to draw on the turf, as on QB1's view: routes,
     //            knownRoutes, focusId, hoverId, keyDefender, reveal, tele,
     //            aids. Leave out for a bare field.
@@ -145,6 +148,7 @@ export function createWorld(canvas, opts = {}) {
       view.replay = !!frame.replay;
       view.tape = frame.tape || null;
       view.vision = frame.vision || null;
+      view.coach = !!(frame.coach || (frame.art && frame.art.coach));
       if (camera.aspect !== W / H) {
         camera.aspect = W / H;
         camera.updateProjectionMatrix();
