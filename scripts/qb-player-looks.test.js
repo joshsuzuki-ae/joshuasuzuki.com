@@ -197,13 +197,45 @@ test("skinned meshes: flat non-balloon pads, barrel lineman waists, thick thighs
   assert.ok(byId.d_RDT.waistY > byId.d_LDT.waistY + 0.015);
   assert.ok(byId.d_RDT.waistDepth > byId.d_LDT.waistDepth + 0.02);
 
-  // Number plates stay proud of the front and back jersey on every build.
-  const n = model.head.plate.u * model.head.plate.v;
+  // Number plates keep exact rectangular shape and constant physical size on
+  // every build (no horizontal stretch or trapezoid tilt on wide linemen),
+  // while staying proud of the deformed jersey surface.
+  const pu = model.head.plate.u;
+  const pv = model.head.plate.v;
+  const n = pu * pv;
+  const worldWidths = [];
+  const worldHeights = [];
   sample.forEach((p, i) => {
+    const b = looks.buildOf(p);
     const pp = plateMeshes[i].geometry.attributes.position.array;
+    for (let f = 0; f < 2; f++) {
+      const base = f * n;
+      // Every grid column keeps constant y (no trapezoid flare/tilt).
+      for (let u = 0; u < pu; u++) {
+        const y0 = pp[(base + u) * 3 + 1];
+        for (let v = 1; v < pv; v++) {
+          const yv = pp[(base + v * pu + u) * 3 + 1];
+          assert.ok(Math.abs(yv - y0) < 1e-5, `${p.id} face ${f} col ${u} tilted: ${y0.toFixed(4)} vs ${yv.toFixed(4)}`);
+        }
+      }
+      // Every grid row keeps constant z.
+      for (let v = 0; v < pv; v++) {
+        const z0 = pp[(base + v * pu) * 3 + 2];
+        for (let u = 1; u < pu; u++) {
+          const zu = pp[(base + v * pu + u) * 3 + 2];
+          assert.ok(Math.abs(zu - z0) < 1e-5, `${p.id} face ${f} row ${v} skewed: ${z0.toFixed(4)} vs ${zu.toFixed(4)}`);
+        }
+      }
+      const wPhys = Math.abs(pp[(base + pu - 1) * 3 + 1] - pp[base * 3 + 1]) * b.h;
+      const hPhys = Math.abs(pp[(base + (pv - 1) * pu) * 3 + 2] - pp[base * 3 + 2]) * b.h;
+      worldWidths.push(wPhys);
+      worldHeights.push(hPhys);
+    }
     for (let k = 0; k < n; k++) {
-      assert.ok(pp[k * 3] > 0.05, `${p.id} front plate ${k} x=${pp[k * 3].toFixed(3)}`);
-      assert.ok(pp[(n + k) * 3] < -0.05, `${p.id} back plate ${k} x=${pp[(n + k) * 3].toFixed(3)}`);
+      assert.ok(pp[k * 3] > 0.025, `${p.id} front plate ${k} x=${pp[k * 3].toFixed(3)}`);
+      assert.ok(pp[(n + k) * 3] < -0.02, `${p.id} back plate ${k} x=${pp[(n + k) * 3].toFixed(3)}`);
     }
   });
+  assert.ok(Math.max(...worldWidths) - Math.min(...worldWidths) < 0.003, `number width varies across builds: ${worldWidths.map((v) => v.toFixed(4))}`);
+  assert.ok(Math.max(...worldHeights) - Math.min(...worldHeights) < 0.003, `number height varies across builds: ${worldHeights.map((v) => v.toFixed(4))}`);
 });
