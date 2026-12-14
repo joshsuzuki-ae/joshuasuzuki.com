@@ -115,10 +115,7 @@ export function playDiagram(state, scenario = null) {
       const mm = state.byId[state.motionMan];
       side = -(m ? m.dir : mm.x < state.ballX ? 1 : -1);
     }
-    if (lead.length && type === "jet" && key !== "block") {
-      key = "flat";
-      side = (m ? m.from.x : p.x) < state.ballX ? 1 : -1;
-    }
+    const jetOnFly = lead.length > 0 && type === "jet" && key !== "block" && key !== "flat";
     const def = ROUTES[key] || ROUTES.go;
     const rp = buildRoutePath(key, side, startX, state.los);
     let kind = "route";
@@ -145,7 +142,7 @@ export function playDiagram(state, scenario = null) {
       pts = clipRoute([{ x: startX, y: startY }, ...rp.pts], maxY);
     }
     const motion = lead.length ? [{ x: p.x, y: p.y }, ...lead.map((pt) => ({ x: pt.x, y: pt.y }))] : [];
-    const name = lead.length ? `Motion · ${rp.name}` : rp.name;
+    const name = lead.length ? (jetOnFly ? `Motion · ${rp.name} (Flat on fly)` : `Motion · ${rp.name}`) : rp.name;
     skills.push({ id: p.id, label: p.label, x: p.x, y: p.y, motion, route: pts, name, kind });
   }
   skills.sort((a, b) => a.x - b.x);

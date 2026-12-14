@@ -1246,6 +1246,55 @@ test("broadcast lines default off in helmet view, on in film view, and switch ba
   assert.equal(linesShown("sky", true, "off"), false, "URL ?lines=off turns lines off");
 });
 
+test("playtest broken fixes: under-center framing, bootleg pocketMoves, jet wristband route, protectionLine on sack, HUD & Teach Tape", async () => {
+  const [v, { pocketMoves }, { playDiagram }, line] = await Promise.all([fp("view.js"), fp("pocket.js"), fp("play-card.js"), fp("line.js")]);
+  const { createSnap, command, step, readyToSnap } = await sim("engine.js");
+  const { KNOBS } = await sim("knobs.js");
+
+  // Broken #1: under-center pre-snap camera pulls back behind all 5 OL so LT/LG/C/RG/RT and the football stay framed.
+  const uc = (await called("ucDoubles", "drive")).state;
+  const uView = v.createView();
+  const uCtx = { eye: [uc.qb.x, uc.los - 0.68, 1.59], qbX: uc.qb.x, qbY: uc.los - 0.9, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true };
+  v.updateView(uView, { ...uc, phase: "presnap" }, uCtx, 1 / 60);
+  assert.ok(uView.y <= uc.los - 2.5, `under-center pre-snap sits behind guards/tackles (${uView.y} vs LOS ${uc.los})`);
+  assert.ok(uView.fov >= 70, `wider pre-snap FOV under center (${uView.fov})`);
+  assert.equal(uView.z, 1.59, "eye height preserved");
+
+  // Broken #3: bootleg offers Set your feet + Run instead of dead Climb / Escape buttons.
+  const boot = await called("ucDoubles", "paBoot");
+  while (boot.state.t < boot.state.drop.setTime && boot.state.phase === "live") boot.step(boot.state);
+  const bCan = pocketMoves(boot.state);
+  assert.equal(bCan.climb, false, "bootleg does not offer Step up");
+  assert.equal(bCan.escape, false, "bootleg does not offer Roll left/right");
+  assert.equal(bCan.plant, true, "bootleg offers Set your feet");
+  assert.equal(bCan.run, true, "bootleg offers Run");
+
+  // Broken #4: jet-motion receiver on wristband keeps his actual set route instead of overwriting with flat.
+  const jet = createSnap({ seed: 3, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "curlFlat", kill: "smash", coverage: "cover3", auto: true });
+  jet.motionMan = "o_Z";
+  jet.motionType = "jet";
+  const diag = playDiagram(jet, null);
+  const zEntry = diag.skills.find((sk) => sk.id === "o_Z");
+  assert.ok(zEntry && zEntry.motion.length >= 2, "jet motion drawn");
+  assert.ok(!/^Motion · Flat$/.test(zEntry.name), `jet receiver keeps set route (${zEntry.name})`);
+
+  // Broken #6: protectionLine on a four-man rush sack never claims "a four-man rush, blocked".
+  const sack = await called("ucDoubles", "drive", "cover3", 2);
+  for (let i = 0; i < 600 && sack.state.phase !== "dead"; i++) sack.step(sack.state);
+  assert.equal(sack.state.result.kind, "sack");
+  const pl = line.protectionLine(sack.state);
+  assert.ok(!/a four-man rush, blocked/.test(pl), `sack protection line should not claim blocked (${pl})`);
+
+  // Broken #5, #8, #11, #12, #13: main.js wiring checks.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /if \(s\.phase === "presnap" && app\.huddle\) return flow\.skipAhead\(\);/, "Space in huddle skips straight to the line");
+  assert.match(mainSrc, /if \(app\.replay\) return stopTeachTape\(\);/, "Space exits Teach Tape");
+  assert.match(mainSrc, /btn\("Stop tape", \["Space"\]/, "Stop tape button shown during Teach Tape");
+  assert.match(mainSrc, /art = replay && app\.replay && app\.replay\.tele/, "Teach Tape passes telestration markers to picture.draw");
+  assert.ok(!/if \(view\.mode === "helmet"\) linesOverride = params\.get\("lines"\);/.test(mainSrc), "toggling Film cam does not clobber Lines toggle");
+  assert.match(mainSrc, /today && today\.done/, "menu distinguishes in-progress vs completed Daily");
+});
+
 test("the page keeps the site's strict policy and loads nothing from elsewhere", () => {
   const dir = path.join(ROOT, "qb", "fp");
   const html = fs.readFileSync(path.join(dir, "index.html"), "utf8");

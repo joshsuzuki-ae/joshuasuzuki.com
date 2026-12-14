@@ -30,6 +30,18 @@ export function protectionLine(s) {
   const rv = s.protectionReview;
   if (!rv) return "";
   const name = (id) => `No. ${s.byId[id].num}`;
-  const free = rv.free.length ? `${rv.free.map(name).join(" and ")} came free` : rv.blitzers.length ? `all ${rv.rushers} rushers were picked up` : "a four-man rush, blocked";
+  const sack = s.result && s.result.kind === "sack";
+  const twist = !!(s.stunt && !s.stunt.passed);
+  const free = rv.free.length
+    ? `${rv.free.map(name).join(" and ")} came free`
+    : sack && twist
+      ? "an inside twist got home"
+      : sack
+        ? rv.blitzers.length
+          ? `all ${rv.rushers} rushers were accounted for, but the rush still got home`
+          : "a four-man rush broke through"
+        : rv.blitzers.length
+          ? `all ${rv.rushers} rushers were picked up`
+          : "a four-man rush, blocked";
   return `Mike ${name(rv.mikeId)}, slide ${rv.slide < 0 ? "Lion" : "Ram"} (${rv.changed ? "your call" : "the center's"}): ${free}.`;
 }
