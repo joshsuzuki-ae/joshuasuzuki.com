@@ -1058,3 +1058,84 @@ test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no
   assert.equal(app.replay, null);
   assert.equal(flow.stopReplay(), false);
 });
+
+test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits EV.SACK, like any sack", async () => {
+  const dateKey = "2027-01-11";
+  const book = "johnson";
+  const day = unpack(JSON.parse(readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8")).books[book]);
+
+  const runSack = async (useMaxProtect) => {
+    const banners = [];
+    const shakes = [];
+    const events = createGameEvents();
+    const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+    const quiet = new Proxy({}, { get: (_, k) => (k === "radio" ? quiet : () => {}) });
+    const ui = new Proxy(
+      {},
+      {
+        get: (_, k) =>
+          k === "radio"
+            ? quiet
+            : k === "banner"
+              ? (text, tone) => banners.push([text, tone])
+              : k === "shake"
+                ? (amount) => shakes.push(amount)
+                : () => {},
+      }
+    );
+    const flow = createSnapFlow({
+      app,
+      events,
+      oracle: { daily: async () => day, analyze: async () => day.scenarios[0].analysis, cancelLine() {} },
+      prefs: { playbook: book },
+      savePrefs() {},
+      tendencies: { observe() {}, finishDaily() {} },
+      dateKey,
+      ui,
+      clock: { now: () => 0, later: () => 0, cancel() {} },
+    });
+    await flow.newGame({ dateKey });
+    let calledMax = false;
+    let t = 0;
+    for (let i = 0; i < 60 * 40 && !(app.recorded && app.state.phase === "dead"); i++) {
+      if (flow.keyPending()) {
+        await new Promise((r) => setTimeout(r, 0));
+        continue;
+      }
+      t += 1000 * DT;
+      flow.tick(DT, t);
+      flow.pumpEvents();
+      const s = app.state;
+      if (s.phase === "presnap") {
+        if (app.huddle) flow.skipAhead();
+        else if (app.flow && app.flow.stage === "line") {
+          if (useMaxProtect && !calledMax) {
+            calledMax = true;
+            flow.act({ type: "maxProtect" });
+          } else {
+            flow.doSnap();
+          }
+        }
+      }
+    }
+    return { app, events, banners, shakes };
+  };
+
+  // With max protect on 2027-01-11 Johnson snap 1: blind-side strip sack.
+  const strip = await runSack(true);
+  assert.equal(strip.app.state.result.kind, "sack");
+  assert.equal(strip.app.state.result.fumble, true, "snap ends in a strip sack");
+  assert.equal(strip.app.lastEntry.grade.label, "Strip sack");
+  assert.deepEqual(strip.banners, [["Strip sack", "bad"]], "Strip sack banner must use the bad (red) tone");
+  assert.deepEqual(strip.shakes, [1], "Strip sack still triggers sack camera shake");
+  assert.ok(strip.events.log.some((e) => e.name === EV.SACK), "Strip sack emits EV.SACK for sack audio");
+
+  // Without max protect on the same snap: plain sack.
+  const plain = await runSack(false);
+  assert.equal(plain.app.state.result.kind, "sack");
+  assert.equal(plain.app.state.result.fumble, false);
+  assert.equal(plain.app.lastEntry.grade.label, "Sack");
+  assert.deepEqual(plain.banners, [["Sack", "bad"]], "plain Sack banner uses the bad (red) tone");
+  assert.deepEqual(plain.shakes, [1]);
+  assert.ok(plain.events.log.some((e) => e.name === EV.SACK));
+});
