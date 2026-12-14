@@ -4575,7 +4575,7 @@ test("one test says whether a release keeps the read's worth (read-ladder.js kee
   const ladder = await sim("read-ladder.js");
   assert.equal(m.grading.readWorth, ladder.readWorth, "the grade's worth is the ladder's");
   const seen = { kept: 0, not: 0, hair: 0, beat: 0, plus: 0 };
-  for (const [book, day] of [["mcvay", 13], ["johnson", 13]]) {
+  for (const [book, day] of [["mcvay", 13], ["johnson", 13], ["shanahan", 13]]) {
     const game = dailyOf(m, book, `2026-12-${day}`);
     for (const sc of game.scenarios) {
       const an = sc.analysis;
@@ -4627,22 +4627,24 @@ test("one test says whether a release keeps the read's worth (read-ladder.js kee
 
 test("a pick the rule turns into a hand on the ball where the answer keeps its worth a hair late: the note says what the tape says, not \"on time\"", async () => {
   const m = await load();
-  const game = dailyOf(m, "mcvay", "2026-12-13");
   let n = 0;
-  for (const sc of game.scenarios) {
-    const an = sc.analysis;
-    if (!an || !an.reads.length || an.inMotion) continue;
-    const answer = an.reads[0];
-    const s = playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.1 }));
-    if (!s.throwInfo || s.throwInfo.targetId !== answer.id) continue;
-    if (m.grading.gradeSnap(s).release !== "Right read, a hair late.") continue;
-    n++;
-    // The engine's side, as the rule will have it: the pick is a breakup.
-    s.result = { kind: "incomplete", why: "broken up", by: null, savedPick: true, yards: 0, t: s.result.t, timeToThrow: s.result.timeToThrow };
-    const g = m.grading.gradeSnap(s);
-    // (Where the film room reads him open the note names the man: the test after the next.)
-    assert.match(g.notes[0], /^Right read, a hair late: (the defender got a hand on it|(the \w+|a defender) got a hand on it in the air)\. That one's his\.$/);
-    assert.equal(g.play, g.answerWorth);
+  for (const book of ["mcvay", "johnson"]) {
+    const game = dailyOf(m, book, "2026-12-13");
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      if (!an || !an.reads.length || an.inMotion) continue;
+      const answer = an.reads[0];
+      const s = playWithKey(m, game, sc, an, () => ({ id: answer.id, t: answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.1 }));
+      if (!s.throwInfo || s.throwInfo.targetId !== answer.id) continue;
+      if (m.grading.gradeSnap(s).release !== "Right read, a hair late.") continue;
+      n++;
+      // The engine's side, as the rule will have it: the pick is a breakup.
+      s.result = { kind: "incomplete", why: "broken up", by: null, savedPick: true, yards: 0, t: s.result.t, timeToThrow: s.result.timeToThrow };
+      const g = m.grading.gradeSnap(s);
+      // (Where the film room reads him open the note names the man: the test after the next.)
+      assert.match(g.notes[0], /^Right read, a hair late: (the defender got a hand on it|(the \w+|a defender) got a hand on it in the air)\. That one's his\.$/);
+      assert.equal(g.play, g.answerWorth);
+    }
   }
   assert.ok(n >= 2, `${n} snaps`);
 });
@@ -4811,30 +4813,32 @@ test("\"on time\" on the card is the book's window: in McCarthy's, 0.2 s past th
 
 test("the key's answer a hair late and short of the sticks on third down isn't told to throw it past them: the card still calls it the right read there", async () => {
   const m = await load();
-  const game = dailyOf(m, "mcvay", "2026-12-13");
   const SHORT = /^Short of the sticks on 3rd down/;
   let n = 0;
-  for (const sc of game.scenarios) {
-    const an = sc.analysis;
-    if (!an || an.reads.length < 2 || an.inMotion) continue;
-    const answer = an.reads[0];
-    // The same snap as a third and long, the ball caught for two (the note reads the down, the distance and the gain).
-    const caught = (id, t) => {
-      const s = playWithKey(m, game, sc, an, () => ({ id, t }));
-      if (!s.throwInfo || s.throwInfo.targetId !== id) return null;
-      s.down = 3;
-      s.togo = 15;
-      s.result = { kind: "complete", yards: 2, t: s.result.t, timeToThrow: s.result.timeToThrow };
-      return m.grading.gradeSnap(s);
-    };
-    const [on, hair, late] = [caught(answer.id, answer.idealT), caught(answer.id, answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.1), caught(answer.id, answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.5)];
-    if (!on || !hair || !late || hair.release !== "Right read, a hair late." || /^Right read/.test(late.release)) continue;
-    n++;
-    assert.ok(!on.notes.some((x) => SHORT.test(x)), `${sc.concept}: on time`);
-    assert.ok(!hair.notes.some((x) => SHORT.test(x)), `${sc.concept}: a hair late: ${hair.notes.join(" / ")}`);
-    assert.ok(late.notes.some((x) => SHORT.test(x)), `${sc.concept}: late, the note stands: ${late.notes.join(" / ")}`);
-    const other = caught(an.reads[1].id, an.reads[1].idealT);
-    if (other) assert.ok(other.notes.some((x) => SHORT.test(x)), `${sc.concept}: another read`);
+  for (const book of ["mcvay", "johnson", "shanahan"]) {
+    const game = dailyOf(m, book, "2026-12-13");
+    for (const sc of game.scenarios) {
+      const an = sc.analysis;
+      if (!an || an.reads.length < 2 || an.inMotion) continue;
+      const answer = an.reads[0];
+      // The same snap as a third and long, the ball caught for two (the note reads the down, the distance and the gain).
+      const caught = (id, t) => {
+        const s = playWithKey(m, game, sc, an, () => ({ id, t }));
+        if (!s.throwInfo || s.throwInfo.targetId !== id) return null;
+        s.down = 3;
+        s.togo = 15;
+        s.result = { kind: "complete", yards: 2, t: s.result.t, timeToThrow: s.result.timeToThrow };
+        return m.grading.gradeSnap(s);
+      };
+      const [on, hair, late] = [caught(answer.id, answer.idealT), caught(answer.id, answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.1), caught(answer.id, answer.idealT + m.knobs.KNOBS.rhythmWidth + 0.5)];
+      if (!on || !hair || !late || hair.release !== "Right read, a hair late." || /^Right read/.test(late.release)) continue;
+      n++;
+      assert.ok(!on.notes.some((x) => SHORT.test(x)), `${sc.concept}: on time`);
+      assert.ok(!hair.notes.some((x) => SHORT.test(x)), `${sc.concept}: a hair late: ${hair.notes.join(" / ")}`);
+      assert.ok(late.notes.some((x) => SHORT.test(x)), `${sc.concept}: late, the note stands: ${late.notes.join(" / ")}`);
+      const other = caught(an.reads[1].id, an.reads[1].idealT);
+      if (other) assert.ok(other.notes.some((x) => SHORT.test(x)), `${sc.concept}: another read`);
+    }
   }
   assert.ok(n >= 2, `${n} snaps`);
 });

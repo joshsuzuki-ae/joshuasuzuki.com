@@ -284,7 +284,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.state.playClock = startClock;
     app.state.huddleFrozen = !!opts.freezeEngineClock;
     app.keying = null;
-    if (!sc.analysis && !game.options.analyze) {
+    if (!sc.analysis && !game.options.analyze && !(app.state.drop && app.state.drop.run)) {
       const s = app.state;
       sc.analysisPromise = oracle.analyze({ ...snapSetup(game, sc), playerEyes: false }).then((a) => {
         sc.analysis = a;
@@ -359,7 +359,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.recorded = true;
     const sc = app.scenario;
     const st = app.state;
-    const pending = st && st.callsAnalysisPromise ? st.callsAnalysisPromise : sc.analysisPromise && !sc.analysis ? sc.analysisPromise : null;
+    const isRun = !!(st && st.drop && st.drop.run);
+    const pending = isRun ? null : st && st.callsAnalysisPromise ? st.callsAnalysisPromise : sc.analysisPromise && !sc.analysis ? sc.analysisPromise : null;
     if (pending) {
       pending.then(() => app.state === st && completeSnap());
       return;
@@ -700,6 +701,23 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     if (app.keying ? app.keying.want === want : s.analysis && JSON.stringify(s.keyCalls) === want) return;
     const sc = app.scenario;
     const own = sc.analysis || null;
+    // A kill or audible into a pure called run has no throws to key: cancel any
+    // pending pass key and let it play as a run graded on the box he killed into.
+    if (s.drop && s.drop.run) {
+      oracle.cancelLine?.();
+      s._sitCallWant = want;
+      s._sitCallSeq = (s._sitCallSeq || 0) + 1;
+      s.callsAnalysisPromise = null;
+      const huts = app.keying ? app.keying.huts : 0;
+      app.keying = null;
+      s.calledKey = own;
+      s.analysis = null;
+      s.keyCalls = calls;
+      s.keyUnderCalls = false;
+      for (let i = 0; i < huts && s.phase === "presnap"; i++) hut(s);
+      ui.refresh();
+      return;
+    }
     const setup = game.options.snapOptions ? { ...snapSetup(game, sc), playerEyes: false } : snapSetup(game, sc);
     // In Situations mode the game clock is live: key line calls off-thread
     // without freezing the field or stalling Space, and await in finishSnap()

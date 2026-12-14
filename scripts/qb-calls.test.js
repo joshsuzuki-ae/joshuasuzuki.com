@@ -554,16 +554,13 @@ test("the no-pick rule in a game with its own options is the main game's: the an
   assert.ok(kept > 0);
 });
 
-// Snaps whose key under first person's options fails the Daily's tests (found
-// by keying Dec 13 to 20 in all five books: four of 200). If the simulation
-// moves these, find them again: key each Daily snap with
+// Snaps whose key under first person's options fails the Daily's tests. If the
+// simulation moves these, find them again: key each Daily snap with
 // analyzeSnap({ ...snapSetup(game with snapOptions OWN, sc), playerEyes: false })
-// and keep those keyHasAnswer fails.
+// and keep those with a best read that keyHasAnswer fails.
 const FAILS_UNDER_OPTIONS = [
   ["2026-12-13", "mcvay", 3],
-  ["2026-12-15", "mcvay", 4],
-  ["2026-12-16", "mcvay", 1],
-  ["2026-12-16", "mccarthy", 4],
+  ["2026-12-21", "johnson", 1],
 ];
 
 test("a game with its own options: a Daily snap whose key under them fails the Daily's tests is replaced, the replacement passes them under the same options, and it is the same replacement every time", { timeout: 600000 }, () => {

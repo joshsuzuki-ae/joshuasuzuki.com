@@ -284,7 +284,7 @@ function rebuildCall(state) {
     routes = { ...(routes || conceptRoutes(state.concept, state.formation)) };
     for (const p of state.offense) if (p.role && p.routeKey === "block") routes[p.role] = "block";
   }
-  state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
+  state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, shift: shiftSystem(state), count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.

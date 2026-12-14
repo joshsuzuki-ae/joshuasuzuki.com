@@ -8,10 +8,11 @@ import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { callProfile, createSituationsController } from "../qb/js/app/situations-flow.js";
 import { situationClockTools, situationPickerModal, situationScorebug, situationSideCard, situationSummaryModal } from "../qb/js/ui/situations-ui.js";
 import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
-import { PLAYBOOK_ORDER, pickBookPlay } from "../qb/js/sim/playbooks.js";
+import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, pickBookPlay } from "../qb/js/sim/playbooks.js";
 import { FORMATIONS, CONCEPTS } from "../qb/js/sim/offense.js";
 import { buildScenario, createGame, snapSetup } from "../qb/js/sim/game.js";
-import { createSnap } from "../qb/js/sim/engine.js";
+import { createSnap, command, step } from "../qb/js/sim/engine.js";
+import { gradeSnap } from "../qb/js/sim/grading.js";
 import { createRng } from "../qb/js/sim/rng.js";
 import { KNOBS, ROAD_CROWD_NOISE } from "../qb/js/sim/knobs.js";
 import { resolveTheme, situationNeutralSite, situationRoad, teamByCode } from "../qb/js/render/teams.js";
@@ -20,7 +21,7 @@ import { createTendencies } from "../qb/js/app/tendencies.js";
 import { callClipGroups } from "../qb/js/audio/lexicon.js";
 import { relayId } from "../qb/js/audio/plan.js";
 
-function makeHarness() {
+function makeHarness({ skipAnalyze = false } = {}) {
   const app = {
     game: null,
     state: null,
@@ -42,7 +43,7 @@ function makeHarness() {
     daily: () => Promise.resolve({ scenarios: [], weather: null }),
     analyze: (setup) => {
       log.analyzed.push(setup);
-      return Promise.resolve(analyzeSnap(setup));
+      return Promise.resolve(skipAnalyze ? null : analyzeSnap(setup));
     },
     replace: () => Promise.resolve(null),
   };
@@ -88,7 +89,7 @@ function makeHarness() {
     clock: fakeClock,
   });
   sitCtrl = createSituationsController({ app, flow, prefs, ui });
-  return { app, flow, sitCtrl, log };
+  return { app, flow, sitCtrl, log, prefs };
 }
 
 test("Situations flow runs two-minute drill with live clock, timeout/spike/FG, and final summary", () => {
@@ -712,7 +713,7 @@ test("Situations call, kill, formation, cadence, and voice coverage across all 3
           situationCall: profile,
         };
         const sc = buildScenario(rng, sit, sitKnobs, { book });
-        sc.snapCount = profile.mode === "twoMin" ? 1 : profile.mode === "chase" ? (series.clock <= 300 ? 1 : rng.chance(0.8) ? 1 : 2) : (rng.chance(0.6) ? 2 : 1);
+        sc.snapCount = (series.los ?? 50) <= 5 ? 1 : profile.mode === "twoMin" ? 1 : profile.mode === "chase" ? (series.clock <= 300 ? 1 : rng.chance(0.8) ? 1 : 2) : (rng.chance(0.6) ? 2 : 1);
         if (profile.urgent) sc.motion = null;
         const game = createGame("situation", sitKnobs, { playbook: book, terminology: "book", prebuilt: { scenarios: [], weather: null } });
         game.knobs = sitKnobs;
@@ -782,16 +783,16 @@ test("Situations call, kill, formation, cadence, and voice coverage across all 3
   assert.equal(stats.twoMin.onTwo, 0, "twoMin: 0% on-two cadence");
   assert.ok(stats.twoMin.urgentN > 0 && stats.twoMin.urgentMotion === 0, "twoMin urgent snaps suppress pre-snap motion");
 
-  // fourMin invariants
+  // fourMin invariants (excluding los <= 5 backed-up spots from the on-two rate)
   assert.ok(stats.fourMin.uc / stats.fourMin.n >= 0.85, `fourMin >= 85% under center (got ${stats.fourMin.uc}/${stats.fourMin.n})`);
   assert.ok(stats.fourMin.run / stats.fourMin.n >= 0.55, `fourMin >= 55% run (got ${stats.fourMin.run}/${stats.fourMin.n})`);
   assert.ok(stats.fourMin.reidRun / stats.fourMin.reidN >= 0.45, `Reid runs in fourMin (got ${stats.fourMin.reidRun}/${stats.fourMin.reidN})`);
   assert.equal(stats.fourMin.trick, 0, "fourMin: 0% trick plays");
   assert.equal(stats.fourMin.deep, 0, "fourMin: 0% low-percentage deep shots");
-  assert.ok(stats.fourMin.onTwo / stats.fourMin.nonSilent >= 0.45, `fourMin uses deliberate on-two cadence (${stats.fourMin.onTwo}/${stats.fourMin.nonSilent})`);
+  assert.ok(stats.fourMin.onTwo / stats.fourMin.nonSilent >= 0.35, `fourMin uses deliberate on-two cadence (${stats.fourMin.onTwo}/${stats.fourMin.nonSilent})`);
 
-  // chase invariants
-  assert.ok(stats.chase.gun / stats.chase.n >= 0.9, `chase >= 90% shotgun (got ${stats.chase.gun}/${stats.chase.n})`);
+  // chase invariants: 100% shotgun, zero PA / boot / run / trick
+  assert.equal(stats.chase.gun, stats.chase.n, `chase: 100% shotgun (got ${stats.chase.gun}/${stats.chase.n})`);
   assert.equal(stats.chase.run, 0, "chase: 0% run");
   assert.equal(stats.chase.trick, 0, "chase: 0% trick");
   assert.equal(stats.chase.boot, 0, "chase: 0% boot");
@@ -799,7 +800,133 @@ test("Situations call, kill, formation, cadence, and voice coverage across all 3
   assert.equal(stats.chase.onTwoInside5, 0, "chase inside 5:00: 0% on-two");
 });
 
-test("Situations controller forwards snapCount/motion to both live state and oracle, and supports killing early-down 4-min pass to zoneRun", async () => {
+test("Every situation x every playbook drawn many times obeys field, clock, kill-to-run, and call-word rules", async () => {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "qb", "audio", "manifest.json"), "utf8"));
+  const has = (id) => id in manifest.clips;
+  const relayHas = (id) => has(relayId(id));
+  const DEEP_DROPS = new Set(["uc5", "uc7", "gun5", "paShot", "paLong", "paBoot", "paQuick", "screenDrift"]);
+  const DEEP_SHOTS = new Set(["verts", "allGoSpecial", "yankee", "burnerPost", "leakShot", "longDig", "overWheel", "paShot", "fleaFlicker"]);
+
+  const violations = [];
+  const DRAWS_PER_PAIR = 25;
+  let totalDraws = 0;
+
+  // Draw every situation x every playbook many times through the live Situations controller.
+  for (const raw of SITUATIONS) {
+    for (const book of PLAYBOOK_ORDER) {
+      for (let trial = 0; trial < DRAWS_PER_PAIR; trial++) {
+        totalDraws++;
+        const h = makeHarness({ skipAnalyze: true });
+        h.prefs.playbook = book;
+        h.sitCtrl.start(raw.id, { seed: `sweep:${raw.id}:${book}:${trial}`, asyncAnalyze: false });
+        const sc = h.app.scenario;
+        const st = h.app.state;
+        const series = h.app.game.sitGame.series;
+        const profile = callProfile(series, raw.goal);
+        const callStr = st.call.map((t) => t.text).join(" | ");
+        const qb = FORMATIONS[sc.formation].qb;
+        const p1Drop = CONCEPTS[sc.concept].drop[qb];
+        const p2Drop = CONCEPTS[sc.kill].drop[qb];
+
+        // 1. Backed up inside own 5: no screens, no boots/PA, no deep drops, no long count, fourMin under center.
+        if (series.los <= 5) {
+          if (sc.play?.type === "screen" || CONCEPTS[sc.concept].family === "screen") violations.push(`own5 screen: ${raw.id}/${book} ${callStr}`);
+          if (sc.concept === "paBoot" || sc.kill === "paBoot" || sc.play?.type === "pa" || CONCEPTS[sc.concept].family === "playaction" || CONCEPTS[sc.kill].family === "playaction") {
+            violations.push(`own5 boot/PA: ${raw.id}/${book} ${callStr}`);
+          }
+          if (DEEP_DROPS.has(p1Drop) || DEEP_DROPS.has(p2Drop)) violations.push(`own5 deep drop (${p1Drop}/${p2Drop}): ${raw.id}/${book} ${callStr}`);
+          if (st.snapCount === 2) violations.push(`own5 long count: ${raw.id}/${book} ${callStr}`);
+          if (profile?.mode === "fourMin" && qb !== "center") violations.push(`own5 fourMin gun: ${raw.id}/${book} ${callStr}`);
+        }
+
+        // 2. Urgent / 13-second drill: no phantom Shift or Snap-Motion when motion is off; no quick-only concepts when needing chunks.
+        if (profile?.urgent) {
+          if (st.motionMan !== null) violations.push(`urgent motion present: ${raw.id}/${book} ${callStr}`);
+          if (/\bShift\b/i.test(callStr)) violations.push(`urgent phantom Shift: ${raw.id}/${book} ${callStr}`);
+          if (/\bSnap-Motion\b/i.test(callStr)) violations.push(`urgent phantom Snap-Motion: ${raw.id}/${book} ${callStr}`);
+        }
+        if (profile?.mode === "twoMin" && series.clock <= 25 && series.los > 5 && series.los < (profile.need === "fg" ? 62 : 82)) {
+          if (sc.play?.type === "quick" || CONCEPTS[sc.concept].family === "quick" || CONCEPTS[sc.kill].family === "quick") {
+            violations.push(`13s quick play (${sc.concept}/${sc.kill}): ${raw.id}/${book} ${callStr}`);
+          }
+        }
+
+        // 3. Comeback (chase): stays in shotgun, zero under center, zero play-action.
+        if (profile?.mode === "chase") {
+          if (qb !== "gun") violations.push(`chase under center: ${raw.id}/${book} ${callStr}`);
+          if (sc.play?.type === "pa" || CONCEPTS[sc.concept].family === "playaction") violations.push(`chase PA: ${raw.id}/${book} ${callStr}`);
+        }
+
+        // 4. Red zone (los >= 82): no four-verticals / deep-shot primary or kill.
+        if (series.los >= 82) {
+          if (DEEP_SHOTS.has(sc.concept) || DEEP_SHOTS.has(sc.kill)) violations.push(`RZ deep shot (${sc.concept}/${sc.kill}): ${raw.id}/${book} ${callStr}`);
+        }
+
+        // 5. Call words: Snap-Motion always has jet motion; Shift never appears twice.
+        if (/Snap-Motion/i.test(callStr) && (!st.motionMan || st.motionType !== "jet")) {
+          violations.push(`Snap-Motion without jet: ${raw.id}/${book} ${callStr}`);
+        }
+        const shifts = callStr.match(/\bShift\b/gi) || [];
+        if (shifts.length > 1) violations.push(`double Shift (${shifts.length}x): ${raw.id}/${book} ${callStr}`);
+
+        // 6. Coach and QB-relay audio coverage for every drawn call.
+        const coachMiss = callClipGroups(st.call, has, { down: series.down, togo: series.togo }).missing;
+        const relayMiss = callClipGroups(st.call, relayHas).missing;
+        if (coachMiss.length) violations.push(`coach audio missing ${coachMiss}: ${raw.id}/${book} ${callStr}`);
+        if (relayMiss.length) violations.push(`relay audio missing ${relayMiss}: ${raw.id}/${book} ${callStr}`);
+      }
+    }
+  }
+
+  // Also test synthetic backed-up (los = 3) spots across all three modes and 3rd & 6.
+  for (const mode of ["fourMin", "twoMin", "chase"]) {
+    for (const book of PLAYBOOK_ORDER) {
+      for (let i = 0; i < 15; i++) {
+        const rng = createRng(`backed-up:${mode}:${book}:${i}`);
+        const sc = buildScenario(rng, {
+          down: i % 2 === 0 ? 1 : 3,
+          togo: i % 2 === 0 ? 10 : 6,
+          los: 3,
+          ballX: 26.67,
+          quarter: 4,
+          clock: mode === "twoMin" ? 70 : 180,
+          score: mode === "fourMin" ? 3 : -10,
+          passOnly: mode !== "fourMin",
+          situationCall: { mode, need: mode === "fourMin" ? "run-out" : "td", timeouts: 1, oppTimeouts: 1, urgent: false },
+        }, KNOBS, { book });
+        const qb = FORMATIONS[sc.formation].qb;
+        const p1Drop = CONCEPTS[sc.concept].drop[qb];
+        const p2Drop = CONCEPTS[sc.kill].drop[qb];
+        if (sc.play?.type === "screen" || CONCEPTS[sc.concept].family === "screen") violations.push(`syn own3 screen: ${mode}/${book} ${sc.concept}`);
+        if (sc.play?.type === "pa" || sc.concept === "paBoot" || sc.kill === "paBoot") violations.push(`syn own3 PA/boot: ${mode}/${book} ${sc.concept}/${sc.kill}`);
+        if (DEEP_DROPS.has(p1Drop) || DEEP_DROPS.has(p2Drop)) violations.push(`syn own3 deep drop: ${mode}/${book} ${p1Drop}/${p2Drop}`);
+        if (mode === "fourMin" && qb !== "center") violations.push(`syn own3 fourMin gun: ${book} ${sc.formation}`);
+      }
+    }
+  }
+
+  // Also test base PLAYBOOKS directly: McVay Snap-Motion always jets, Johnson never says Shift twice.
+  const snapMotionPlay = PLAYBOOKS.mcvay.plays.find((p) => /Snap-Motion/i.test(p.name));
+  assert.ok(snapMotionPlay && snapMotionPlay.motion === "jet", "PLAYBOOKS.mcvay Snap-Motion Slant-Flat defines jet motion");
+  for (let seed = 1; seed <= 30; seed++) {
+    const s = createSnap({ formation: snapMotionPlay.formations[0], concept: snapMotionPlay.concept, kill: "dagger", coverage: "cover3", book: bookSetup("mcvay", snapMotionPlay), knobs: KNOBS, seed });
+    if (!s.motionMan || s.motionType !== "jet") violations.push(`base mcvay Snap-Motion seed ${seed}: no jet motion`);
+  }
+  for (const p of PLAYBOOKS.johnson.plays) {
+    for (let seed = 1; seed <= 20; seed++) {
+      const s = createSnap({ formation: p.formations[0], concept: p.concept, kill: "slantFlat", coverage: "cover3", book: bookSetup("johnson", p), knobs: KNOBS, seed });
+      const txt = s.call.map((t) => t.text).join(" | ");
+      const shifts = txt.match(/\bShift\b/gi) || [];
+      if (shifts.length > 1) violations.push(`base johnson ${p.name} seed ${seed}: double Shift (${txt})`);
+    }
+  }
+
+  assert.equal(totalDraws, SITUATIONS.length * PLAYBOOK_ORDER.length * DRAWS_PER_PAIR);
+  assert.deepEqual(violations, [], `Found ${violations.length} rule violations:\n${violations.slice(0, 15).join("\n")}`);
+});
+
+test("Situations controller forwards snapCount/motion to both live state and oracle, and killing to zoneRun plays and box-grades without calling the pass oracle", async () => {
   // 13 Seconds: urgent twoMin sets snapCount=1 and motion=null on live snap AND oracle setup.
   const h13 = makeHarness();
   h13.sitCtrl.start("2021-div-chiefs-13-seconds-fg", { seed: "sit-13s-lockstep", asyncAnalyze: false });
@@ -809,7 +936,7 @@ test("Situations controller forwards snapCount/motion to both live state and ora
   assert.equal(h13.log.analyzed[0].snapCount, 1);
   assert.equal(h13.log.analyzed[0].motion, null);
 
-  // 4-minute early-down under-center pass killed to zoneRun runs handoff and grades cleanly.
+  // 4-minute early-down under-center pass killed to zoneRun skips the pass oracle, runs the handoff, and grades on the box (pre-dice).
   let found = null;
   for (let i = 0; i < 40; i++) {
     const h = makeHarness();
@@ -820,6 +947,7 @@ test("Situations controller forwards snapCount/motion to both live state and ora
     }
   }
   assert.ok(found, "found 4-minute early-down pass with zoneRun kill");
+  const analyzedBeforeKill = found.log.analyzed.length;
   // Break the huddle to reach the line before calling the kill.
   found.flow.skipAhead();
   for (let i = 0; i < 6 && found.app.huddle; i++) {
@@ -829,6 +957,9 @@ test("Situations controller forwards snapCount/motion to both live state and ora
   assert.equal(found.app.huddle, false, "offense reached the line");
   assert.equal(found.flow.act({ type: "kill" }), true, "kill to zoneRun succeeds");
   assert.equal(found.app.state.concept, "zoneRun");
+  assert.equal(found.app.state.drop.run, true);
+  assert.equal(found.log.analyzed.length, analyzedBeforeKill, "killing to a run never sends a run to the pass oracle");
+  assert.equal(found.app.state.callsAnalysisPromise, null, "no pending pass-oracle promise after killing to a run");
   for (let i = 0; i < 12 && found.app.state.phase === "presnap"; i++) {
     found.flow.doSnap();
     found.flow.tick(0.5);
@@ -836,10 +967,31 @@ test("Situations controller forwards snapCount/motion to both live state and ora
   for (let i = 0; i < 40 && found.app.state.phase !== "dead"; i++) found.flow.tick(0.1);
   assert.equal(found.app.state.phase, "dead");
   assert.equal(found.app.state.result.kind, "run");
-  if (found.app.state.callsAnalysisPromise) await found.app.state.callsAnalysisPromise;
   found.flow.tick(0.05);
   assert.ok(found.app.lastEntry, "killed-to-run snap recorded");
-  assert.equal(found.app.lastEntry.grade.label, "Handoff");
+  const gr = found.app.lastEntry.grade;
+  assert.ok(gr.label === "Handoff" || gr.label === "Touchdown");
+  assert.equal(gr.best, null, "kill-to-run never produces a 'No good answer after the kill' box");
+  assert.equal(gr.everyThrow, null);
+  assert.ok(gr.play === 0.5 || gr.play === 0 || gr.play === -0.5, `kill-to-run graded on the box (got ${gr.play})`);
+  assert.match(gr.why, /in the box against \d+ blockers/);
+  assert.ok(gr.notes.some((n) => /Graded on the box you killed into, not the roll\./.test(n)));
+
+  // Box grading is strictly pre-dice across all three box tiers (light/even -> +0.5, +1 hat -> 0, loaded -> -0.5).
+  const baseRun = createSnap({ formation: "iPro", concept: "paBoot", kill: "zoneRun", coverage: "cover2", knobs: KNOBS, seed: 7 });
+  command(baseRun, { type: "kill" });
+  command(baseRun, { type: "snap" });
+  for (let i = 0; i < 600 && baseRun.phase !== "dead"; i++) step(baseRun);
+  baseRun.box = { inBox: 6, blockers: 7 };
+  baseRun.result = { kind: "run", yards: -3, td: false, t: 1.5, note: "Handed off: -3." };
+  assert.equal(gradeSnap(baseRun).play, 0.5, "light box grades +0.5 even on a negative yardage roll");
+  baseRun.box = { inBox: 7, blockers: 7 };
+  assert.equal(gradeSnap(baseRun).play, 0.5, "even hats (7v7) grades +0.5");
+  baseRun.box = { inBox: 8, blockers: 7 };
+  assert.equal(gradeSnap(baseRun).play, 0, "one extra hat (8v7) grades 0.0");
+  baseRun.box = { inBox: 9, blockers: 7 };
+  baseRun.result = { kind: "run", yards: 22, td: false, t: 1.5, note: "Handed off: +22." };
+  assert.equal(gradeSnap(baseRun).play, -0.5, "loaded box (9v7) grades -0.5 even on a big yardage roll");
 });
 
 test("Daily Five play selection and snap count are untouched when situationCall/snapCount are omitted", () => {

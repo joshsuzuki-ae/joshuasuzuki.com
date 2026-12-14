@@ -76,6 +76,7 @@ export function callProfile(series, goal = null) {
 }
 
 function situationSnapCount(rng, profile, series) {
+  if ((series.los ?? 50) <= 5) return 1;
   if (!profile) return null;
   if (profile.mode === "twoMin") return 1;
   if (profile.mode === "chase") return (series.clock ?? 0) <= 300 ? 1 : rng.chance(0.8) ? 1 : 2;
@@ -207,6 +208,8 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     if (profile) {
       sc.snapCount = situationSnapCount(game.sitDice, profile, series);
       if (profile.urgent) sc.motion = null;
+    } else if ((series.los ?? 50) <= 5) {
+      sc.snapCount = 1;
     }
     game.scenarios[game.index] = sc;
     return sc;
