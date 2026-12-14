@@ -68,23 +68,22 @@ html[data-look="gameday"] .hc .scorebug .hc-sit-team .hc-to-pips i.on {
 .hc-sit-scout {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .hc-sit-scout-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .hc-sit-scout-head strong {
-  font: 700 var(--t-sm) / 1.2 var(--font);
+  font: 700 12px / 1.2 var(--font);
   color: var(--text);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow: visible;
 }
 
 .hc-sit-scout-meta {
@@ -92,11 +91,54 @@ html[data-look="gameday"] .hc .scorebug .hc-sit-team .hc-to-pips i.on {
   color: var(--muted);
 }
 
+/* ----------------------------------------------------- 2-minute warning pill */
+.hc-2mw-banner {
+  position: absolute;
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: #14532d;
+  border: 1px solid #22c55e;
+  color: #ecfdf5;
+  font: 800 12px / 1 var(--font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 4;
+}
+
+html[data-look="gameday"] .hc .hc-2mw-banner {
+  top: 112px;
+  border-radius: 0;
+  border: 0;
+  border-left: 4px solid #22c55e;
+  background: rgba(12, 24, 18, 0.94);
+  font: 800 14px / 1 var(--display);
+  letter-spacing: 0.1em;
+}
+
 /* ------------------------------------------------ coach clock-action buttons */
 .hc-keys {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
+}
+
+.hc-foot.has-sit-keys {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 5px;
+}
+
+.hc-foot.has-sit-keys .hc-keys {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
 }
 
 .hc-keys button.urgent {
@@ -308,7 +350,7 @@ html[data-look="gameday"] .hc-sit-card {
 }
 
 .modal.hc-sit-end {
-  width: min(720px, 94vw);
+  width: min(740px, 94vw);
   max-height: min(88vh, 760px);
   display: flex;
   flex-direction: column;
@@ -322,6 +364,8 @@ html[data-look="gameday"] .hc-sit-card {
 
 .modal.hc-sit-end .cta .btn {
   flex: 0 1 auto;
+  font-size: 13px;
+  padding: 8px 13px;
 }
 
 html[data-look="gameday"] .modal.hc-sit-end .cta .btn {
