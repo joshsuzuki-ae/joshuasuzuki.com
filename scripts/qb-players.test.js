@@ -6478,3 +6478,134 @@ test("pre-overlapped sacks settle from frame one so upright trunks and helmets n
     }
   }
 });
+
+test("fallBack trims its standing preamble so the QB's eyes drop from the whistle in step with his sacker", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createAfter, createApart, whoFalls, tacklePlan, tackleEase } = m.motion;
+  const { createCaptured, createEyeGuard } = m.captured;
+
+  const cases = [
+    ["s6-rdt", 6, "gunTrips", "stick", "cover3"],
+    ["s1-will", 1, "gunTrips", "stick", "cover0"],
+    ["s19-ss", 19, "gunDoubles", "mesh", "cover0"],
+    ["s12-ldt", 12, "gunTrips", "stick", "cover3"],
+    ["s16-re", 16, "gunTrips", "stick", "cover3"],
+    ["s1-paC", 1, "gunTrips", "paCrossers", "cover3"],
+    ["s2-dt", 2, "gunTrips", "stick", "cover3"],
+    ["s3-dt", 3, "gunTrips", "stick", "cover3"],
+  ];
+
+  // Same level helmet-camera vertical projection as qb/dev/eye.js (fov 62°, pitch -0.06 rad).
+  const tanHalf = Math.tan((62 * Math.PI) / 360);
+  const pitch = -0.06;
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+
+  let checked = 0;
+  for (const [label, seed, formation, concept, coverage] of cases) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "verts", coverage, auto: true });
+    m.engine.command(state, { type: "snap" });
+    const motion = createMotion();
+    const captured = createCaptured(lib);
+    const after = createAfter();
+    const apart = createApart();
+    const eg = createEyeGuard();
+    const dt = 1 / 60;
+    const eyes = state.qb.id;
+    let now = 0;
+    let deadAt = null;
+    let fallers = null;
+    let plan = null;
+    let wasLoose = false;
+    const lying = [];
+    const post = [];
+
+    for (let f = 0; f < 600; f++) {
+      if (state.phase !== "dead") m.engine.step(state);
+      now += dt;
+      if (state.phase === "dead" && deadAt === null) {
+        deadAt = now;
+        fallers = whoFalls(state);
+        plan = tacklePlan(state, fallers);
+      }
+      const deadFor = deadAt === null ? 0 : now - deadAt;
+      if (deadAt !== null && deadFor > 0.56) break;
+      const ctx = { state, lead: 0, huddle: false, fallers, deadFor, replay: false, snap: f === 0, eyes, eyesUp: 0, alone: eg.alone() };
+      const loose = state.phase === "dead";
+      const lunged = tackleEase(state, fallers, deadFor);
+      after.update(state, { deadFor, dt, replay: false, fallers, down: captured.down, bodies: lying, apart, scale: 1, shoved: [], eyes, home: "O" });
+      const list = [...state.offense, ...state.defense].map((p) => {
+        const a = after.get(p.id);
+        const on = a ? { ...a } : null;
+        const it = { p, on, pose: motion.pose(p, ctx, now, on), x: p.x + (on ? on.dx : 0), y: p.y + (on ? on.dy : 0), v: on ? [on.vx, on.vy] : null, fixed: p.id === eyes };
+        if (lunged && lunged.id === p.id) [it.x, it.y] = [it.x + lunged.dx, it.y + lunged.dy];
+        return it;
+      });
+      if (!loose) apart.update(list, 1, dt, f === 0 || wasLoose, state.phase !== "presnap");
+      wasLoose = loose;
+      lying.length = 0;
+      for (const it of list) {
+        it.J = captured.joints(it, ctx, now, 1);
+        if (it.J.down) lying.push(it);
+      }
+      const me = list.find((it) => it.p.id === eyes);
+      const hr = 0.145 * me.J.k;
+      const fw = me.J.headFwd;
+      const eye = [me.J.head[0] + fw[0] * hr * 0.55, me.J.head[1] + fw[1] * hr * 0.55, me.J.head[2] + fw[2] * hr * 0.55 + hr * 0.1];
+      eg.clear(list, eyes, now, eye);
+
+      if (deadAt !== null && plan && plan.back) {
+        const T = list.find((it) => it.p.id === plan.tackler);
+        const dx = T.J.head[0] - eye[0];
+        const dy = T.J.head[1] - eye[1];
+        const dz = T.J.head[2] - eye[2];
+        const hLen = Math.hypot(fw[0], fw[1]) || 1;
+        const fwd = (dx * fw[0] + dy * fw[1]) / hLen;
+        const depth = fwd * cp + dz * sp;
+        const up = -fwd * sp + dz * cp;
+        const ndcY = depth > 0.05 ? up / (depth * tanHalf) : 0;
+        post.push({ deadFor, eye, ndcY, J: me.J });
+      }
+    }
+    if (!post.length) continue;
+    checked++;
+
+    const z0 = post[0].eye[2];
+    const zAt = (s) => post[Math.min(post.length - 1, Math.round(s * 60))].eye[2];
+    assert.ok(zAt(0.1) <= z0 - 0.08, `${label}: eyeZ at 0.10 s (${zAt(0.1).toFixed(2)}) stalled near standing ${z0.toFixed(2)}`);
+    assert.ok(zAt(0.2) <= 1.46, `${label}: eyeZ at 0.20 s (${zAt(0.2).toFixed(2)}) stalled above 1.46 yd`);
+    assert.ok(zAt(0.3) <= 1.12, `${label}: eyeZ at 0.30 s (${zAt(0.3).toFixed(2)}) stalled above 1.12 yd`);
+
+    let offTicks = 0;
+    let maxStep = 0;
+    let maxKneeDv = 0;
+    for (let i = 0; i < post.length; i++) {
+      assert.ok(post[i].eye[2] <= z0 + 0.015, `${label}: eyeZ rose to ${post[i].eye[2].toFixed(2)} above ${z0.toFixed(2)}`);
+      if (post[i].deadFor <= 0.5 && post[i].ndcY < -1) offTicks++;
+      if (i > 0) {
+        maxStep = Math.max(maxStep, Math.hypot(post[i].eye[0] - post[i - 1].eye[0], post[i].eye[1] - post[i - 1].eye[1], post[i].eye[2] - post[i - 1].eye[2]));
+      }
+      if (i >= 2) {
+        for (let leg = 0; leg < 2; leg++) {
+          const a = post[i - 2].J.legs[leg].knee;
+          const b = post[i - 1].J.legs[leg].knee;
+          const c = post[i].J.legs[leg].knee;
+          const pa = post[i - 2].J.pelvis;
+          const pb = post[i - 1].J.pelvis;
+          const pc = post[i].J.pelvis;
+          const dv = Math.hypot(
+            (c[0] - pc[0] - 2 * (b[0] - pb[0]) + (a[0] - pa[0])) * 60,
+            (c[1] - pc[1] - 2 * (b[1] - pb[1]) + (a[1] - pa[1])) * 60,
+            (c[2] - pc[2] - 2 * (b[2] - pb[2]) + (a[2] - pa[2])) * 60
+          );
+          maxKneeDv = Math.max(maxKneeDv, dv);
+        }
+      }
+    }
+    assert.ok(offTicks <= 4, `${label}: sacker helmet dropped off bottom for ${(offTicks * 1000 / 60).toFixed(0)} ms`);
+    assert.ok(maxStep <= 0.12, `${label}: eye step ${maxStep.toFixed(3)} yd/tick`);
+    assert.ok(maxKneeDv < 4.2, `${label}: QB knee Δv ${maxKneeDv.toFixed(2)} yd/s`);
+  }
+  assert.ok(checked >= 7, `expected >= 7 fallBack sacks checked, got ${checked}`);
+});
