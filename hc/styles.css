@@ -489,7 +489,7 @@ body {
 .hc-cols {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.85fr) minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.92fr) minmax(0, 0.82fr) minmax(0, 0.96fr) minmax(0, 2.28fr) minmax(0, 1fr);
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1971,6 +1971,21 @@ html[data-look="gameday"] .hc .topbar .hc-where {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: rgba(255, 255, 255, 0.85);
+}
+
+html[data-look="gameday"] .hc .top-actions .icon-btn[disabled] {
+  opacity: 1;
+  background: rgba(11, 13, 17, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(235, 239, 246, 0.72);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+html[data-look="gameday"] .hc .top-actions .icon-btn[disabled] kbd {
+  opacity: 0.82;
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(235, 239, 246, 0.78);
 }
 
 html[data-look="gameday"] .hc .hc-stage {
