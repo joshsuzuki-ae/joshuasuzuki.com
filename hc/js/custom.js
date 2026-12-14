@@ -559,6 +559,95 @@ export function syncCustomToForm(call) {
   return next;
 }
 
+const ALIGN_SHELL_PREF = ["doubles", "trey", "trips", "wing", "bunch", "flex", "nub", "i", "split", "empty"];
+const ALIGN_QB_LABELS = { center: "Under Center", pistol: "Pistol", gun: "Shotgun" };
+
+// Switch personnel, QB depth, or shell cleanly without forcing a hidden
+// order-of-operations click puzzle (e.g. changing 21 I-Form -> 11 personnel
+// automatically adjusts shell I-Form -> Doubles and reports the switch).
+// Never overrides hurry-up personnel lock and never changes personnel when
+// only a shell was requested.
+export function resolveAlignmentSwitch(call, patch, hurryLock = null) {
+  if (!call || !call.custom) return { ok: false, reason: "Not a custom call", notes: [] };
+  const c = call.custom;
+  const targetP = patch.personnel ?? call.personnel;
+  if (!PERSONNEL[targetP]) return { ok: false, reason: "Unknown personnel", notes: [] };
+  if (hurryLock && targetP !== hurryLock) return { ok: false, reason: "Hurry-up locks personnel", notes: [] };
+
+  const wantsShell = patch.shell !== undefined && patch.shell !== c.shell;
+  let nextShell = patch.shell ?? c.shell;
+  let nextQb = patch.qb ?? c.qb;
+  const needsBack = !!(ACTIONS[c.action] && ACTIONS[c.action].needsBack);
+  const notes = [];
+
+  const shellOk = (p, sh, q) => !alignmentIllegalReason({ personnel: p, shell: sh, qb: q }) && !(sh === "empty" && needsBack);
+
+  if (!shellOk(targetP, nextShell, nextQb)) {
+    if (wantsShell) {
+      // Clicking a shell (e.g. Empty from Under Center, or I-Form from 21 Gun)
+      // may adjust QB depth within the same personnel, never personnel itself.
+      if (nextShell === "empty" && needsBack) {
+        return { ok: false, reason: `No back in Empty for ${ACTIONS[c.action].name}`, notes: [] };
+      }
+      const altQb = ["gun", "center", "pistol"].find((q) => shellOk(targetP, nextShell, q));
+      if (!altQb) {
+        return { ok: false, reason: alignmentIllegalReason({ personnel: targetP, shell: nextShell, qb: nextQb }) || "Illegal shell", notes: [] };
+      }
+      nextQb = altQb;
+      notes.push(`switched QB to ${ALIGN_QB_LABELS[altQb]}`);
+    } else {
+      // Clicking personnel or QB depth picks the closest legal shell for that request.
+      const altShell = ALIGN_SHELL_PREF.find((sh) => shellOk(targetP, sh, nextQb));
+      if (altShell) {
+        if (altShell !== c.shell) notes.push(`switched shell from ${ALIGNMENT_SHELLS[c.shell].name} to ${ALIGNMENT_SHELLS[altShell].name}`);
+        nextShell = altShell;
+      } else {
+        let found = null;
+        for (const q of [nextQb, "gun", "center", "pistol"]) {
+          const sh = ALIGN_SHELL_PREF.find((s) => shellOk(targetP, s, q));
+          if (sh) {
+            found = { sh, q };
+            break;
+          }
+        }
+        if (!found) {
+          return { ok: false, reason: alignmentIllegalReason({ personnel: targetP, shell: nextShell, qb: nextQb }) || "Illegal alignment", notes: [] };
+        }
+        if (found.sh !== c.shell) notes.push(`switched shell from ${ALIGNMENT_SHELLS[c.shell].name} to ${ALIGNMENT_SHELLS[found.sh].name}`);
+        if (found.q !== nextQb) notes.push(`switched QB to ${ALIGN_QB_LABELS[found.q]}`);
+        nextShell = found.sh;
+        nextQb = found.q;
+      }
+    }
+  }
+
+  let nextMotion = call.motion;
+  let nextMotionRole = call.motionRole;
+  if (nextQb === "center" && nextMotion === "orbit") {
+    nextMotion = "none";
+    nextMotionRole = null;
+    notes.push("cleared Orbit motion");
+  }
+
+  let next = syncCustomToForm({
+    ...call,
+    personnel: targetP,
+    motion: nextMotion,
+    motionRole: nextMotionRole,
+    custom: { ...c, shell: nextShell, qb: nextQb },
+  });
+
+  if (next.motion !== call.motion && nextMotion === call.motion && call.motion !== "none") {
+    notes.push(`cleared ${MOTION_WORD[call.motion] || call.motion} motion`);
+  }
+  if (!["run", "rpo", "screen"].includes(next.custom.action) && customProtectionIllegalReason(next, next.protection)) {
+    next = { ...next, protection: "weak" };
+    notes.push("reset protection to Slide Weak");
+  }
+
+  return { ok: true, call: next, switchedShell: nextShell !== c.shell ? nextShell : null, switchedQb: nextQb !== c.qb ? nextQb : null, notes };
+}
+
 export function applyConceptTemplate(call, conceptKey) {
   const c = CONCEPTS[conceptKey];
   if (!c) return call;
