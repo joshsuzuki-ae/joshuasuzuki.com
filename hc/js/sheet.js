@@ -130,33 +130,44 @@ function situationQuickCalls(install, section, sit) {
   const clock = sit.clock ?? 120;
   const tos = sit.timeouts ?? 0;
   const margin = sit.margin ?? 0;
-  const passUrgent =
-    section === "twoMinute" ||
-    section === "comeback" ||
-    (sit.category === "comeback" && margin < 0 && sit.los < GOAL_OPP - 5) ||
-    (sit.quarter === 4 && margin <= 0 && clock <= 125 && sit.los < GOAL_OPP - 5) ||
-    (sit.quarter === 2 && clock <= 125 && sit.los < GOAL_OPP - 5);
+  const isFourMin = sit.quarter === 4 && margin > 0 && clock <= 300;
+  const isTwoMinClock = (sit.quarter === 2 && clock <= 125) || (sit.quarter === 4 && margin <= 0 && clock <= 125);
+  const isComebackSpot = section === "comeback" || (sit.category === "comeback" && margin < 0);
+  const passUrgent = !sit.isTwoPt && (section === "twoMinute" || isTwoMinClock || isComebackSpot);
 
-  if (passUrgent && !sit.isTwoPt) {
+  if (passUrgent) {
     const micro = clock <= 45;
+    const redZone = sit.los >= 80;
+    const goalLine = sit.los >= GOAL_OPP - 5;
     const noTO = tos === 0 && clock <= 90;
-    const needShot = clock <= 35 || (sit.need === "td" && sit.los < 45 && clock <= 75);
-    const eligible = install.plays.filter((p) => p.type !== "run" && p.type !== "trick" && !(micro && p.type === "screen"));
+    const needShot = !redZone && (clock <= 35 || (sit.need === "td" && sit.los < 45 && clock <= 75));
+    // Never put a 13-personnel specialty shot ("13 Leak Shot") into a Gun-11 script.
+    const eligible = install.plays.filter(
+      (p) =>
+        p.type !== "run" &&
+        p.type !== "trick" &&
+        p.id !== "13-leak-shot" &&
+        !(micro && p.type === "screen")
+    );
     const score = (p) => {
       let v = 0;
       if (p.type === "dropback") v += 36;
-      else if (p.type === "quick") v += 30;
-      else if (p.type === "rpo") v += 24;
-      else if (p.type === "pa") v += micro ? 12 : 16;
+      else if (p.type === "quick") v += micro || redZone ? 38 : 30;
+      else if (p.type === "rpo") v += redZone ? 26 : 24;
+      else if (p.type === "pa") v += micro ? -16 : redZone ? 14 : 16;
       else if (p.type === "screen") v -= 14;
       if (needShot && SIT_VERTICAL.has(p.concept)) v += 26;
+      if (redZone && (SHOT.has(p.concept) || p.concept === "longDig")) v -= 34;
+      if (redZone && (p.concept === "slantFlat" || p.concept === "stick" || p.concept === "mesh" || p.concept === "drive" || p.concept === "texas" || p.concept === "paBoot" || p.concept === "daggerStick")) v += 18;
       if (noTO && SIT_SIDELINE.has(p.concept)) v += 24;
-      if (!noTO && SIT_CHUNK.has(p.concept)) v += 22;
-      if (p.concept === "drift" || p.concept === "paBoot") v -= micro ? 10 : 4;
+      if (!noTO && !redZone && SIT_CHUNK.has(p.concept)) v += 22;
+      if (p.concept === "drift" || p.concept === "paBoot") v -= micro ? 14 : 4;
+      if (p.concept === "longDig") v -= micro ? 20 : 0;
       return v;
     };
     const ranked = [...eligible].sort((a, b) => score(b) - score(a));
     const picks = ranked.slice(0, 5);
+    const hurryTempo = clock <= 300 || (isComebackSpot && margin <= -12 && clock <= 360) || isTwoMinClock || goalLine;
     // Keep a spread 11-personnel Gun menu across all 5 quick cards, zero motion under 45s.
     return picks.map((play, idx) => {
       const formation = gun11FormationFor(play, idx);
@@ -169,11 +180,11 @@ function situationQuickCalls(install, section, sit) {
         motion: "none",
         protection: SHOT_PROTECTION[play.concept] || "weak",
         tag: "none",
-        tempo: clock <= 240 ? "hurry" : "normal",
+        tempo: hurryTempo ? "hurry" : "normal",
       };
       call = normalizeCall(call);
       const tags = tagOptions(call);
-      if (noTO) {
+      if (noTO && !goalLine) {
         const outTag = tags.find((t) => t.route === "out") || tags.find((t) => t.route === "go" || t.route === "post");
         if (outTag && idx % 2 === 0) call = normalizeCall({ ...call, tag: outTag.id });
       } else if (needShot) {
@@ -190,12 +201,13 @@ function situationQuickCalls(install, section, sit) {
     });
   }
 
-  // Four-minute run-out script: heavy downhill runs on 1st/2nd/short, high-percentage
-  // in-bounds chain-mover opening on 3rd & 5+ when the box is stacked.
-  if (section === "fourMinute") {
-    const passFirst = sit.down === 3 && sit.togo >= 5;
+  // Four-minute run-out script (including 4th down inside four-minute): heavy
+  // downhill runs on 1st/2nd/short, high-percentage in-bounds chain-mover
+  // opening on 3rd/4th & 5+ when the box is stacked, always in Milk-it tempo.
+  if (section === "fourMinute" || isFourMin) {
+    const passFirst = sit.down >= 3 && sit.togo >= 5;
     const order = passFirst
-      ? [["quick", "short", "drop"], ["pa", "boot", "drop"], ["power", "run"], ["run"], ["run"]]
+      ? [["quick", "short", "drop"], ["drop", "pa", "boot"], ["power", "run"], ["run"], ["run"]]
       : sit.los <= 10
         ? [["power", "run"], ["run"], ["quick", "short", "drop"], ["boot", "pa", "drop"], ["run"]]
         : [["power", "run"], ["run"], ["run"], ["boot", "pa", "short"], ["quick", "short", "drop"]];
@@ -211,7 +223,7 @@ function situationQuickCalls(install, section, sit) {
       if (!play) play = install.plays.find((p) => !used.has(p.id) && p.type !== "trick");
       if (!play) break;
       used.add(play.id);
-      const formation = formationFor(install, play, "fourMinute", play.type === "run" ? runs : 0);
+      const formation = passFirst && play.type !== "run" ? gun11FormationFor(play, out.length) : formationFor(install, play, "fourMinute", play.type === "run" ? runs : 0);
       if (play.type === "run") runs += 1;
       let call = {
         book: install.id,

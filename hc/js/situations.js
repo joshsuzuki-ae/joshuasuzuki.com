@@ -62,8 +62,10 @@ export {
 };
 
 export function createHcSituation(situationOrId, bookId, { rerun = 0 } = {}) {
-  const sit = typeof situationOrId === "string" ? getSituation(situationOrId) : situationOrId;
-  if (!sit) return null;
+  const rawSit = typeof situationOrId === "string" ? getSituation(situationOrId) : situationOrId;
+  if (!rawSit) return null;
+  // In HC1 every post-TD Try decision belongs to the head coach (1 PAT or 2-pt try).
+  const sit = { ...rawSit, goal: { ...(rawSit.goal || {}), tryChoice: true } };
   const seedKey = `hc1:sit:${sit.id}:${bookId}${rerun ? `#${rerun}` : ""}`;
   const dice = createRng(seedKey);
   const sitGame = startSituation(sit);
@@ -177,7 +179,8 @@ export function hcSituationActions(hcSit, tempo = "normal") {
   const nextRunoff = live ? runoffPreview(s, tempoCost) : null;
   const spikeRunoff = live && base.spike ? runoffPreview(s, SPIKE_SET_TIME) : null;
   const kickRunoff = live ? runoffPreview(s, KICK_SET_TIME) : null;
-  const kneelAllowed = live && base.kneel && s.us >= s.them;
+  const mustWin = !!(sit && sit.goal && sit.goal.kind === "win");
+  const kneelAllowed = live && base.kneel && (mustWin ? s.us > s.them : s.us >= s.them);
   return {
     ...base,
     live,
@@ -199,7 +202,9 @@ export function hcSituationActions(hcSit, tempo = "normal") {
 }
 
 // Head coach calls Timeout (Rule 4-5-1): legal on running or stopped clock
-// (at most once per dead-ball period). Distinguishes stopped-clock reset wording.
+// (at most once per dead-ball period). HC1 has no real-time play clock, so a
+// timeout buys clock stoppage (when running), hurry-up personnel freedom, and
+// the no-clock Chalkboard (D).
 export function executeTimeout(hcSit) {
   const s = activeSeries(hcSit);
   if (!s || s.over || s.pendingTry || hcSit.pendingTwoPt) return { ok: false, reason: "Cannot call timeout right now." };
@@ -209,8 +214,8 @@ export function executeTimeout(hcSit) {
   const ok = callTimeout(s, "off");
   if (!ok) return { ok: false, reason: "Cannot call timeout right now." };
   const note = wasRunning
-    ? `Timeout called — clock stopped (${s.timeouts} left). Press D for no-clock Chalkboard.`
-    : `Timeout called — play clock reset to 25 (clock was already stopped, ${s.timeouts} left).`;
+    ? `Timeout called — clock stopped (${s.timeouts} left). Personnel, subs & Chalkboard (D) unlocked.`
+    : `Timeout called — clock was already stopped (${s.timeouts} left). Personnel, formations, subs & Chalkboard (D) unlocked.`;
   return { ok: true, wasRunning, remaining: s.timeouts, note };
 }
 
@@ -240,12 +245,15 @@ export function executeSpike(hcSit) {
   return { ok: true, beforeSnap: null, spiked: true, over, entry: res, note };
 }
 
-// Head coach calls Kneel (Victory Formation): blocked when trailing; milks
-// running play clock first, then kneels -1 yd and checks defensive timeout.
+// Head coach calls Kneel (Victory Formation): blocked when trailing (and when
+// tied on win-only drills); milks running clock first, then kneels -1 yd and
+// checks defensive timeout.
 export function executeKneel(hcSit) {
   const s = activeSeries(hcSit);
   if (!s || s.over || s.pendingTry || hcSit.pendingTwoPt) return { ok: false, reason: "Cannot kneel right now." };
-  if (s.us < s.them) return { ok: false, blocked: "trailing", reason: "Trailing — kneel is only available when tied or ahead." };
+  if (s.us < s.them) return { ok: false, blocked: "trailing", reason: "Trailing — kneel is only available when ahead." };
+  const mustWin = !!(hcSit.situation && hcSit.situation.goal && hcSit.situation.goal.kind === "win");
+  if (mustWin && s.us === s.them) return { ok: false, blocked: "tied", reason: "Tied — you need points to win this situation, not a kneel." };
   if (!canKneel(s)) return { ok: false, reason: "Cannot kneel right now." };
 
   if ((s.running || s.clockStart === "ready") && !s.untimedDown) {
@@ -257,12 +265,16 @@ export function executeKneel(hcSit) {
       return { ok: true, beforeSnap: "quarter", knelt: false, over: false, defTimeout: false, note: `End of Q${s.quarter - 1} — Q${s.quarter} 15:00, clock stopped.` };
     }
     if (pre === "expired") {
+      if (s.over && s.over.kind === "clock" && s.us > s.them) s.over = { ...s.over, note: "Knelt out the clock." };
       return { ok: true, beforeSnap: "expired", knelt: false, over: true, defTimeout: false, note: s.over.note };
     }
   }
 
   const entry = kneel(s);
   if (!entry) return { ok: false, reason: "Cannot kneel right now." };
+  if (s.over && s.over.kind === "clock" && s.us > s.them) {
+    s.over = { ...s.over, note: "Knelt out the clock." };
+  }
   let defTimeout = false;
   if (!s.over && !s.pendingTry && s.running) {
     defTimeout = maybeDefenseTimeout(s);

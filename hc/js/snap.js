@@ -286,13 +286,15 @@ export function runToEnd(play, maxTicks = 3000) {
 }
 
 // What counts as a win on this down: 40% of the distance on first, 60% on
-// second, all of it on third and fourth.
+// second, all of it on third and fourth (and full conversion on a 2-pt try).
 export function needFor(sit) {
+  if (sit.isTwoPt) return sit.togo;
   return sit.down === 1 ? 0.4 * sit.togo : sit.down === 2 ? 0.6 * sit.togo : sit.togo;
 }
 
 export function isSuccess(result, sit) {
   if (result.turnover || result.kind === "int") return false;
+  if (sit.isTwoPt) return !!result.td || gainOf(result) >= sit.togo;
   return !!result.td || gainOf(result) >= needFor(sit) - 0.05;
 }
 
