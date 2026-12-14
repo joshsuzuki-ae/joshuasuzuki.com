@@ -138,7 +138,7 @@ export function progressionCard(app) {
 }
 
 export function routeName(key) {
-  const map = { go: "Go", fade: "Fade", seam: "Seam", bendSeam: "Seam", slant: "Slant", quickOut: "Quick out", out: "Out", sail: "Sail", hitch: "Hitch", curl: "Curl", comeback: "Comeback", dig: "Dig", daggerDig: "Dig", shallow: "Shallow", meshHigh: "Mesh", meshLow: "Mesh", post: "Post", corner: "Corner", flat: "Flat", arrow: "Arrow", stick: "Stick", stickOut: "Stick", snag: "Snag", wheel: "Wheel", swing: "Swing", checkdown: "Check", angle: "Angle", deepCross: "Cross", basic: "Dig", outUp: "Out & up", sluggo: "Slant-go", speedOut: "Speed out", whip: "Whip", block: "Block", glance: "Glance", bubble: "Bubble", stalk: "Stalk", mesh: "Mesh" };
+  const map = { go: "Go", fade: "Fade", seam: "Seam", bendSeam: "Seam", slant: "Slant", quickOut: "Quick out", out: "Out", sail: "Sail", hitch: "Hitch", curl: "Curl", comeback: "Comeback", dig: "Dig", daggerDig: "Dig", shallow: "Shallow", meshHigh: "Mesh", meshLow: "Mesh", post: "Post", corner: "Corner", flat: "Flat", arrow: "Arrow", stick: "Stick", stickOut: "Stick", snag: "Snag", wheel: "Wheel", swing: "Swing", checkdown: "Checkdown", angle: "Angle", deepCross: "Cross", basic: "Dig", outUp: "Out & up", sluggo: "Slant-go", speedOut: "Speed out", whip: "Whip", block: "Block", glance: "Glance", bubble: "Bubble", stalk: "Stalk", mesh: "Mesh" };
   return map[key] || key;
 }
 

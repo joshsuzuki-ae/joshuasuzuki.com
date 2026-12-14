@@ -397,6 +397,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       if (!app.scenario.isTwoPt && big) ui.banner(big, g.label === "Pick" || /Sack/.test(g.label) ? "bad" : "good");
       if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
       ui.lowerThird(entry);
+      ui.dots();
     };
     if (app.game.mode === "daily") saveDaily();
     // A handoff's run is played out from its settled result (run-film.js),
@@ -406,7 +407,6 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       app.runFilm = createRunFilm(app.state);
       app.afterFilm = show;
     } else show();
-    ui.dots();
     ui.refresh();
   }
 
@@ -757,13 +757,16 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // (With the snap's own key's protection calls made first. Over a key that
     // asked for max protect his own presses of it change nothing: engine.js
     // callsFor, as keyFits has it.)
-    if (own && !callsChangePlay(own.calls ? { ...setup, lineCalls: own.calls } : setup, callsFor(own, calls))) return put(own);
+    if (own && !callsChangePlay(own.calls ? { ...setup, lineCalls: own.calls } : setup, callsFor(own, calls))) {
+      oracle.cancelLine?.();
+      return put(own);
+    }
     const ask = { want, huts: (app.keying ? app.keying.huts : 0) + (s.queuedHuts || 0) };
     // (Huts already waiting on a motion wait on the key as well.)
     s.queuedHuts = 0;
     app.keying = ask;
-    oracle.analyze({ ...setup, callsMade: calls }).then((a) => {
-      if (app.keying === ask && app.state === s) put(a);
+    oracle.analyze({ ...setup, callsMade: calls }, { latestOnly: true }).then((a) => {
+      if (a && app.keying === ask && app.state === s) put(a);
     });
   }
 
@@ -974,6 +977,16 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     ui.replayStarted();
     app.replay = { i: 0, speed: 0.5, final: app.frames[app.frames.length - 1], ballState: app.state.ball.state, beats: tapeBeats(), holdUntil: 0, tele: null };
     ui.bark("Teach tape: half speed");
+    ui.refresh();
+  }
+
+  function stopReplay() {
+    if (!app.replay) return false;
+    applyFrame(app.replay.final);
+    app.replay = null;
+    ui.tape(null);
+    ui.refresh();
+    return true;
   }
 
   function tapeBeats() {
@@ -987,10 +1000,11 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       text: `They showed ${shellLabel(s.shownShell).toLowerCase()}${s.disguised ? ", but it was a disguise" : ""}. ${s.protection && s.protection.free.length ? "Your protection left a rusher free: the hot throw was there." : "Count the safeties first."}`,
       tele: () => [...deep.map((d) => ({ x: d.x, y: d.y, color: "#4f9bff", label: "deep" })), ...(s.protection ? s.protection.free.map((id) => ({ x: s.byId[id].x, y: s.byId[id].y, color: "#ff5a4f", label: "free" })) : [])],
     });
+    const firstSentence = COVERAGES[s.coverageKey].blurb.split(". ")[0].replace(/\.+$/, "");
     beats.push({
       t: Math.max(0.3, s.confirmT || 0.4),
       title: "Confirm",
-      text: `${s.coverageName}${s.disguised ? " after the rotation" : ""}. ${FAMILY_NAMES[COVERAGES[s.coverageKey].family]} rules: ${COVERAGES[s.coverageKey].blurb.split(". ")[0]}.`,
+      text: `${s.coverageName}${s.disguised ? " after the rotation" : ""}. ${FAMILY_NAMES[COVERAGES[s.coverageKey].family]} rules: ${firstSentence}.`,
       tele: () => deep.map((d) => ({ x: d.x, y: d.y, color: "#4f9bff", label: s.zones[d.ai.assign.zone] ? "deep" : "" })),
     });
     if (s.throwInfo) {
@@ -1078,6 +1092,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     pumpEvents,
     tick,
     startReplay,
+    stopReplay,
     // Time since the last sim step, as tick returned it.
     get lead() {
       return acc;

@@ -1241,6 +1241,10 @@ details.card[open] > summary {
   border-top: 1px solid var(--line);
 }
 
+.every td:last-child {
+  white-space: nowrap;
+}
+
 .every small {
   color: var(--muted);
 }

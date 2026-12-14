@@ -1276,7 +1276,7 @@ export const MOTION_WORD = { jet: "Jet", across: "Zip", return: "Yo-yo", orbit: 
 // field to the call: where the back lines up, condensed splits, the
 // protection's count and type, a tag for each route the concept's name
 // doesn't cover, and the hot receiver.
-export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, system = "westCoast", book = null, full = false, routes: called = null }) {
+export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, audibled = false, system = "westCoast", book = null, full = false, routes: called = null }) {
   const f = FORMATIONS[formation];
   const c = CONCEPTS[concept];
   const k = CONCEPTS[kill];
@@ -1289,7 +1289,9 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
   const tokens = [];
   const motionTok = motion ? { kind: "motion", text: `${motion.label}-${MOTION_WORD[motion.type] || "Jet"}`, gloss: `${motion.label} ${MOTION_GLOSS[motion.type] || MOTION_GLOSS.jet} A defender who travels with him means man.` } : null;
   const countTok = count === "silent" ? { kind: "count", text: "Silent", gloss: "Silent count: too loud to hear. The center snaps on your leg lift: one Space, and no hard counts." } : count ? { kind: "count", text: count === 2 ? "On two" : "On one", gloss: `Snap count: the ball comes on ${count === 2 ? "the second" : "the first"} "hut". Each Space is a hut.` } : null;
-  const killTok = killed ? null : { kind: "kill", text: system === "airRaid" ? `Check ${k.name}` : `Kill ${k.name}`, gloss: `Kill call: press K at the line to flip to ${k.name}. Beats ${k.beats}.` };
+  const checked = killed || audibled;
+  const checkPrefix = killed ? "Kill → " : audibled ? "Audible → " : "";
+  const killTok = checked ? null : { kind: "kill", text: system === "airRaid" ? `Check ${k.name}` : `Kill ${k.name}`, gloss: `Kill call: press K at the line to flip to ${k.name}. Beats ${k.beats}.` };
   if (book) {
     // A playbook's own voice: its formation words and play names.
     // A formation word with its own side in it ("Gun Right Slot") flips with the call.
@@ -1302,7 +1304,7 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
     const prot = book.style === "numbered"
       ? { kind: "protection", text: slide > 0 ? "18" : "19", gloss: `Protection ${slide > 0 ? "18: slide right" : "19: slide left"}, ${protNum[0]}-man. Any rusher past the count is yours: throw hot.` }
       : { kind: "protection", text: `${protNum} ${slide > 0 ? "Ram" : "Lion"}`, gloss: `${protNum[0]}-man protection sliding ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` };
-    const conceptTok = { kind: "concept", text: killed ? `Kill → ${play}` : play, gloss: `${play} (${c.name}): ${c.keyNote}` };
+    const conceptTok = { kind: "concept", text: `${checkPrefix}${play}`, gloss: `${play} (${c.name}): ${c.keyNote}` };
     if (book.style !== "spreadNamed") tokens.push(pers);
     tokens.push(form);
     if (book.style === "shiftHeavy") tokens.push({ kind: "motion", text: "Shift", gloss: "This book shifts before the snap (S at the line): every shift makes the defense re-check, and every extra one risks a flag." });
@@ -1313,7 +1315,7 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
     tokens.push({ kind: "formation", text: f.name.replace("Gun ", ""), gloss: `${f.name}: the Air Raid lives in the gun; personnel is implied by the formation.` });
     tokens.push({ kind: "strength", text: dir > 0 ? "Rt" : "Lt", gloss: "Direction: frontside receivers line up this way." });
     if (motionTok) tokens.push(motionTok);
-    tokens.push({ kind: "concept", text: killed ? `Kill → ${c.name}` : c.name, gloss: `In the Air Raid the concept name is the play. ${c.name}: ${c.keyNote} Protection is the base ${protNum[0]}-man unless you change it.` });
+    tokens.push({ kind: "concept", text: `${checkPrefix}${c.name}`, gloss: `In the Air Raid the concept name is the play. ${c.name}: ${c.keyNote} Protection is the base ${protNum[0]}-man unless you change it.` });
   } else if (system === "coryell") {
     tokens.push({ kind: "formation", text: `${f.name} ${side}`, gloss: `${f.name} ${side}: ${f.qb === "gun" ? "QB in the gun" : "QB under center"}, strength ${side.toLowerCase()}.` });
     if (motionTok) tokens.push(motionTok);
@@ -1322,7 +1324,7 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
     const order = ["X", "Y", "Z"];
     const roleFor = { X: "b1", Y: "f2", Z: "f1" };
     const dg = digits.map((d) => (d === null ? "" : String(d))).join("");
-    tokens.push({ kind: "concept", text: killed ? `Kill → ${dg}` : dg, gloss: `${order.map((l) => `${labelOf(roleFor[l]) || l}: ${DIGITS[routes[roleFor[l]]] ?? "–"} (${routes[roleFor[l]] || "none"})`).join(", ")}. Route tree: 0 hitch, 1 flat, 2 slant, 3 comeback, 4 curl, 5 out, 6 dig, 7 corner, 8 post, 9 go. This is ${c.name}.` });
+    tokens.push({ kind: "concept", text: `${checkPrefix}${dg}`, gloss: `${order.map((l) => `${labelOf(roleFor[l]) || l}: ${DIGITS[routes[roleFor[l]]] ?? "–"} (${routes[roleFor[l]] || "none"})`).join(", ")}. Route tree: 0 hitch, 1 flat, 2 slant, 3 comeback, 4 curl, 5 out, 6 dig, 7 corner, 8 post, 9 go. This is ${c.name}.` });
     for (const role of ["f3", "b2", "rb"]) {
       const rk = routes[role];
       if (!rk || rk === "block" || rk === "checkdown" || rk === "mesh" || rk === "stalk") continue;
@@ -1335,7 +1337,7 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
     if (motionTok) tokens.push(motionTok);
     const slideWord = slide > 0 ? "Ram" : "Lion";
     tokens.push({ kind: "protection", text: `${protNum} ${slideWord}`, gloss: `${protNum}: ${protNum[0]}-man protection. ${slideWord}: the line slides ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` });
-    tokens.push({ kind: "concept", text: killed ? `Kill → ${c.name}` : c.name, gloss: `${c.name}: ${c.keyNote}` });
+    tokens.push({ kind: "concept", text: `${checkPrefix}${c.name}`, gloss: `${c.name}: ${c.keyNote}` });
   }
   if (tag) tokens.push({ kind: "tag", text: tag, gloss: "A tag changes one route in the concept." });
   if (full) fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed: !!(book && book.condensed), own: conceptRoutes(concept, formation) });
