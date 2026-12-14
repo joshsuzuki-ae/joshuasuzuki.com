@@ -1941,7 +1941,7 @@ test("hc1 situations: clock actions, kick/spike runoffs, trailing kneel guard, l
   const badKneel = S.executeKneel(sb34);
   assert.equal(badKneel.ok, false);
   assert.equal(badKneel.blocked, "trailing");
-  assert.match(badKneel.reason, /tied or ahead/i);
+  assert.match(badKneel.reason, /when ahead/i);
 
   const pats = S.createHcSituation("2003-div-patriots-138-edge", "shanahan");
   const kn = S.executeKneel(pats);
@@ -2128,6 +2128,103 @@ test("hc1 situations: football-authentic opening scripts, situation-only defense
   assert.equal(situationDefenseRegime(dailySit), null);
   const dDc = createCoordinator(createRng("daily-iso"));
   assert.equal(matchPersonnel(dDc, dailySit, "21"), "base", "Normal Daily game untouched when situationMode is absent");
+});
+
+test("hc1 situations playtest fixes: binary 2-pt grading, tryChoice on all 30, 4th-down AI & scripts, no play-clock copy, tied-win kneel block", async () => {
+  const m = await modules();
+  const S = await import("../hc/js/situations.js");
+  const { sectionFor, quickCalls } = await import("../hc/js/sheet.js");
+  const { createCoordinator, matchPersonnel, expectRun, situationAnswerNote } = await import("../hc/js/defense-ai.js");
+  const { createRng } = await import("../qb/js/sim/rng.js");
+
+  // Broken #1: Stopped-clock timeout never mentions a nonexistent play clock
+  const vikes = S.createHcSituation("2018-wk2-vikings-td-plus-two", "mcvay");
+  const toStopped = S.executeTimeout(vikes);
+  assert.equal(toStopped.ok, true);
+  assert.equal(/play clock|reset to 25/i.test(toStopped.note), false, `unexpected play-clock copy: ${toStopped.note}`);
+  assert.match(toStopped.note, /Chalkboard/i);
+
+  // Broken #3: 2-pt Try grades strictly as converted (>= 2 yd / TD) or failed, never 0.8-yd 1st-down bar
+  const twoSit = { down: 1, togo: 2, los: 98, isTwoPt: true };
+  assert.equal(m.snap.needFor(twoSit), 2);
+  assert.equal(m.snap.isSuccess({ kind: "run", yards: 1, td: false }, twoSit), false, "1-yd 2-pt run is a failure");
+  assert.equal(m.snap.isSuccess({ kind: "complete", yards: 1.5, td: false }, twoSit), false, "1.5-yd 2-pt pass is a failure");
+  assert.equal(m.snap.isSuccess({ kind: "run", yards: 2, td: false }, twoSit), true, "2-yd 2-pt run converts");
+  assert.equal(m.snap.isSuccess({ kind: "complete", yards: 2, td: true }, twoSit), true, "TD 2-pt pass converts");
+
+  // Broken #5: Every one of the 30 situations enables tryChoice so the coach chooses 1 or 2 after every TD
+  for (const sit of S.SITUATIONS) {
+    const hc = S.createHcSituation(sit.id, "shanahan");
+    assert.equal(hc.situation.goal.tryChoice, true, `${sit.id} must have tryChoice enabled`);
+    assert.equal(S.activeSeries(hc).tryChoice, true, `${sit.id} initial series must have tryChoice`);
+  }
+
+  // Broken #6: 4th & 13 in Four-Minute predicts pass (Nickel/Dime, <= 25% run) and stays Milk tempo; 4th & Goal in Two-Minute stays Gun-11 Hurry
+  const bills = S.createHcSituation("2022-wc-bills-zero-def-to", "shanahan");
+  const bs = S.activeSeries(bills);
+  bs.down = 4;
+  bs.togo = 13;
+  bs.los = 54;
+  bs.clock = 77;
+  const bSit = S.snapSituationOf(bills);
+  const bDc = createCoordinator(createRng("bills-4th13"));
+  assert.notEqual(matchPersonnel(bDc, bSit, "11"), "base");
+  assert.ok(expectRun(bDc, bSit, { personnel: "11", formation: "gunDoubles" }) <= 0.25);
+  const b4q = quickCalls(m.install.installFor("shanahan"), sectionFor(bs, 4, bSit), bSit);
+  assert.equal(b4q[0].call.tempo, "milk");
+  assert.notEqual(b4q[0].kind, "run", "4th & 13 four-minute opener should be a pass chain-mover");
+
+  const bears = S.createHcSituation("2025-div-bears-tying-td", "shanahan");
+  const brs = S.activeSeries(bears);
+  brs.down = 4;
+  brs.togo = 4;
+  brs.los = 96;
+  brs.clock = 18;
+  const brSit = S.snapSituationOf(bears);
+  const brQ = quickCalls(m.install.installFor("shanahan"), sectionFor(brs, 5, brSit), brSit);
+  assert.equal(brQ[0].call.tempo, "hurry");
+  assert.equal(brQ[0].call.personnel, "11");
+  assert.equal(m.install.FORMATIONS[brQ[0].call.formation].qb, "gun");
+
+  // Confusing #2 & #9: Colts 4:54 & Titans 4:34 open Hurry-up; red-zone scout note; Johnson 13s non-PA opener; McVay no 13-leak-shot in 11 pers
+  for (const id of ["2003-mnf-colts-down-21-bucs", "2023-mnf-titans-down-14-dolphins"]) {
+    const hc = S.createHcSituation(id, "shanahan");
+    const s = S.snapSituationOf(hc);
+    const q = quickCalls(m.install.installFor("shanahan"), sectionFor(S.activeSeries(hc), 0, s), s);
+    assert.equal(q[0].call.tempo, "hurry", `${id} should open in Hurry-up`);
+  }
+  const coltsSit = S.snapSituationOf(S.createHcSituation("2003-mnf-colts-down-21-bucs", "shanahan"));
+  const coltsNote = situationAnswerNote("nickel", 0.12, coltsSit);
+  assert.match(coltsNote, /Red-zone/i);
+  assert.equal(/keep explosives in front/i.test(coltsNote), false);
+
+  const kcJohn = S.createHcSituation("2021-div-chiefs-13-seconds-fg", "johnson");
+  const kcJSit = S.snapSituationOf(kcJohn);
+  const kcJQ = quickCalls(m.install.installFor("johnson"), sectionFor(S.activeSeries(kcJohn), 0, kcJSit), kcJSit);
+  assert.notEqual(kcJQ[0].call.play, "long-fake-dig", "Johnson 13s should not open on slow Long-Fake Dig PA");
+
+  const kcMcvay = S.createHcSituation("2021-div-chiefs-13-seconds-fg", "mcvay");
+  const kcMSit = S.snapSituationOf(kcMcvay);
+  const kcMQ = quickCalls(m.install.installFor("mcvay"), sectionFor(S.activeSeries(kcMcvay), 0, kcMSit), kcMSit);
+  assert.equal(kcMQ.some((c) => c.call.play === "13-leak-shot"), false, "McVay Gun-11 script should not include 13 Leak Shot");
+
+  // Confusing #5: Leading victory-formation kneel-out records "Knelt out the clock."
+  const billsKneel = S.createHcSituation("2022-wc-bills-zero-def-to", "shanahan");
+  const bkS = S.activeSeries(billsKneel);
+  bkS.clock = 25;
+  bkS.running = true;
+  bkS.clockStart = "running";
+  bkS.twoMinute = true;
+  const knEnd = S.executeKneel(billsKneel);
+  assert.equal(knEnd.over, true);
+  assert.equal(bkS.over.note, "Knelt out the clock.");
+
+  // Confusing #6: Kneel hidden and blocked when tied on goal.kind === "win" drills (sb36 / sb38)
+  const sb36 = S.createHcSituation("sb36-patriots-no-timeouts-fg", "shanahan");
+  assert.equal(S.hcSituationActions(sb36).kneel, false);
+  const tiedKneel = S.executeKneel(sb36);
+  assert.equal(tiedKneel.ok, false);
+  assert.equal(tiedKneel.blocked, "tied");
 });
 
 
