@@ -1,12 +1,21 @@
-// Deterministic player appearance seeded solely from player id and position.
-// Pure logic (no three.js, no DOM) so every game (QB1, first person, HC1) and
-// every snap draw the same player the same way.
+// Deterministic player appearance seeded from team + player slot id.
+// Pure logic (no three.js, no DOM) so every team fields a distinct roster
+// while each player looks identical on every snap and across QB1, first
+// person, and HC1.
 
 export function hashId(id) {
   let h = 0;
   const s = String(id);
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return Math.abs(h);
+}
+
+// Stable seed string combining team code (from team string or uniform.team)
+// and player slot id; falls back to player id alone when no team is given.
+export function playerSeed(p, teamOrUni) {
+  const id = String(p && p.id !== undefined ? p.id : "");
+  const team = typeof teamOrUni === "string" ? teamOrUni : teamOrUni && typeof teamOrUni.team === "string" ? teamOrUni.team : "";
+  return team ? `${team}:${id}` : id;
 }
 
 // Independent 32-bit unsigned hash per trait channel, so height, bulk,
@@ -37,27 +46,28 @@ function traitSpread(id, saltA, saltB) {
 }
 
 // Sub-position group from the player's simulation record (pos, label, role, id).
-// Falls back deterministically from id when a sideline player only carries pos.
-export function subPositionOf(p) {
+// Falls back deterministically from team+id when a sideline player only carries pos.
+export function subPositionOf(p, teamOrUni) {
   const pos = p.pos || "WR";
   const tag = String(p.label || p.role || "").toUpperCase();
   const id = String(p.id || "");
+  const seedKey = playerSeed(p, teamOrUni);
   if (pos === "OL") {
     if (tag === "LT" || tag === "RT" || id === "o_LT" || id === "o_RT") return "OT";
     if (tag === "LG" || tag === "RG" || id === "o_LG" || id === "o_RG") return "OG";
     if (tag === "C" || id === "o_C") return "C";
-    return ["OT", "OG", "C", "OG", "OT"][traitHash(id, 11) % 5];
+    return ["OT", "OG", "C", "OG", "OT"][traitHash(seedKey, 11) % 5];
   }
   if (pos === "DL") {
     // In defense.js, RDT aligns shaded inside near the center/guard (nose
     // tackle) while LDT aligns wider outside the guard (three-technique).
     if (tag === "RDT" || tag === "NT" || id === "d_RDT") return "NT";
     if (tag === "LDT" || tag === "DT3" || id === "d_LDT") return "DT3";
-    return traitHash(id, 13) % 2 === 0 ? "NT" : "DT3";
+    return traitHash(seedKey, 13) % 2 === 0 ? "NT" : "DT3";
   }
   if (pos === "FB") {
     // Two real-NFL archetypes: ~300 lb converted-DL jumbo FB vs ~240 lb classic FB.
-    return traitUnit(id, 17) >= 0.45 ? "FB_JUMBO" : "FB";
+    return traitUnit(seedKey, 17) >= 0.45 ? "FB_JUMBO" : "FB";
   }
   if (pos === "WR") {
     if (tag === "H" || tag === "W" || id === "o_H" || id === "o_W") return "WR_SLOT";
@@ -71,7 +81,7 @@ export function subPositionOf(p) {
   if (pos === "S") {
     if (tag === "SS" || tag === "DIME" || id === "d_SS" || id === "d_DIME") return "SS";
     if (tag === "FS" || id === "d_FS") return "FS";
-    return traitHash(id, 19) % 2 === 0 ? "FS" : "SS";
+    return traitHash(seedKey, 19) % 2 === 0 ? "FS" : "SS";
   }
   if (pos === "LB") {
     if (tag === "WILL" || id === "d_WILL") return "LB_WILL";
@@ -124,19 +134,37 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 const HEAVY_GROUPS = new Set(["OT", "OG", "C", "NT", "DT3", "FB_JUMBO", "FB", "RB", "TE", "LB", "EDGE"]);
 const COMPACT_GROUPS = new Set(["WR", "WR_SLOT", "CB", "NB", "RB", "LB_WILL", "FS"]);
 
-export function buildOf(p) {
-  const id = p.id ?? "";
-  const group = subPositionOf(p);
+export function buildOf(p, teamOrUni) {
+  const seedKey = playerSeed(p, teamOrUni);
+  const group = subPositionOf(p, teamOrUni);
   const base = BUILD_GROUPS[group] || BUILD_GROUPS.WR;
-  const h = hashId(id);
+  const h = hashId(seedKey);
+
+  // Keep the quarterback's build fixed at the baseline eye height (h = 1.02)
+  // so the first-person camera's eye height stays constant across all teams.
+  if (group === "QB") {
+    return {
+      w: base.w,
+      d: base.d,
+      limb: base.limb,
+      h: base.h,
+      belly: base.belly,
+      thigh: base.thigh,
+      pad: base.pad,
+      skin: h % 6,
+      seed: h,
+      group,
+      outlier: "",
+    };
+  }
 
   // Continuous intra-group spread: height ±3.5% (~±2.5 in), bulk ±6.5%.
-  const hSpread = traitSpread(id, 101, 103) * 0.035;
-  const bulkSpread = traitSpread(id, 107, 109) * 0.065;
-  const limbSpread = traitSpread(id, 113, 127) * 0.045;
+  const hSpread = traitSpread(seedKey, 101, 103) * 0.035;
+  const bulkSpread = traitSpread(seedKey, 107, 109) * 0.065;
+  const limbSpread = traitSpread(seedKey, 113, 127) * 0.045;
 
   // Occasional tall, heavy, or compact outlier (~22% of players overall).
-  const roll = traitUnit(id, 131);
+  const roll = traitUnit(seedKey, 131);
   let outlier = "";
   let dh = 0;
   let db = 0;
@@ -144,16 +172,16 @@ export function buildOf(p) {
   let dThigh = 0;
   if (roll < 0.10) {
     outlier = "tall";
-    dh = 0.028 + traitUnit(id, 137) * 0.012;
+    dh = 0.028 + traitUnit(seedKey, 137) * 0.012;
     db = -0.015;
   } else if (roll < 0.19 && HEAVY_GROUPS.has(group)) {
     outlier = "heavy";
-    db = 0.055 + traitUnit(id, 139) * 0.025;
+    db = 0.055 + traitUnit(seedKey, 139) * 0.025;
     dBelly = 0.14;
     dThigh = 0.07;
   } else if (roll >= 0.93 && COMPACT_GROUPS.has(group)) {
     outlier = "compact";
-    dh = -0.024 - traitUnit(id, 149) * 0.01;
+    dh = -0.024 - traitUnit(seedKey, 149) * 0.01;
     db = -0.025;
   }
 

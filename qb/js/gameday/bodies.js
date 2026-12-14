@@ -592,8 +592,8 @@ export function createBodies(opts) {
   // oversizes the figures; x and y draw a player away from p.x, p.y; J is
   // his joints already worked out (see captured.js), drawn instead of pose.
   function update(list, scale = 1) {
-    const key = list.map((it) => `${it.p.id}:${it.uni.jersey}:${it.uni.pants}:${it.alpha ?? 1}:${it.p.num}`).join("|");
-    for (const it of list) if (!it.build) it.build = buildOf(it.p);
+    const key = list.map((it) => `${it.uni.team || ""}:${it.p.id}:${it.uni.jersey}:${it.uni.pants}:${it.alpha ?? 1}:${it.p.num}`).join("|");
+    for (const it of list) if (!it.build) it.build = buildOf(it.p, it.uni);
     if (key !== colorKey) {
       colorKey = key;
       paintColors(list);

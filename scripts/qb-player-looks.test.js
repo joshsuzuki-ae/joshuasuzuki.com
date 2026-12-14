@@ -57,6 +57,63 @@ test("builds: seeded strictly from player id and consistent across snaps and gam
   assert.ok(["NT", "DT3"].includes(looks.buildOf(sideB).group));
 });
 
+test("builds: seeded from team + slot so rosters differ across teams, while QB eye height stays fixed", async () => {
+  const { looks, skinned, three: THREE, engine, knobs } = await load();
+  const [{ TEAMS, uniform }, bodies] = await Promise.all([js("render/teams.js"), js("gameday/bodies.js")]);
+  const lt = { id: "o_LT", pos: "OL", label: "LT", side: "O", num: 71, x: 24, y: 34, facing: Math.PI / 2 };
+  const lg = { id: "o_LG", pos: "OL", label: "LG", side: "O", num: 66, x: 25, y: 34, facing: Math.PI / 2 };
+  const fb = { id: "o_F", pos: "FB", label: "F", side: "O", num: 85, x: 25, y: 30, facing: Math.PI / 2 };
+  const qb = { id: "o_QB", pos: "QB", label: "QB", side: "O", num: 9, x: 26.67, y: 30, facing: Math.PI / 2 };
+
+  // Same team home vs away yields identical builds.
+  assert.deepEqual(looks.buildOf(lt, uniform(TEAMS.BUF, true)), looks.buildOf(lt, uniform(TEAMS.BUF, false)));
+
+  // Across the 32 teams, LT and LG vary in height, bulk, and outliers, and
+  // FBs roll both jumbo and classic archetypes.
+  const ltHeights = new Set();
+  const ltOutliers = new Set();
+  const lgOutliers = new Set();
+  const fbGroups = new Set();
+  for (const k of Object.keys(TEAMS)) {
+    const u = uniform(TEAMS[k], true);
+    assert.equal(u.team, TEAMS[k].abbr);
+    const bLT = looks.buildOf(lt, u);
+    const bLG = looks.buildOf(lg, u);
+    const bFB = looks.buildOf(fb, u);
+    ltHeights.add(bLT.h);
+    if (bLT.outlier) ltOutliers.add(bLT.outlier);
+    if (bLG.outlier) lgOutliers.add(bLG.outlier);
+    fbGroups.add(bFB.group);
+    // QB build (and specifically height h = 1.02) stays identical across all 32 teams.
+    const bQB = looks.buildOf(qb, u);
+    assert.equal(bQB.h, 1.02, `${k} QB height drifted to ${bQB.h}`);
+    assert.equal(bQB.w, looks.BUILD_GROUPS.QB.w);
+    assert.equal(bQB.pad, looks.BUILD_GROUPS.QB.pad);
+  }
+  assert.ok(ltHeights.size >= 20, `only ${ltHeights.size} distinct LT heights across 32 teams`);
+  assert.ok(fbGroups.has("FB_JUMBO") && fbGroups.has("FB"), `FB archetypes across 32 teams: ${[...fbGroups]}`);
+  assert.ok(ltOutliers.size >= 1 && lgOutliers.size >= 1, "outliers vary by team");
+
+  // Drawn QB eye height in both skinned.js and bodies.js is constant across teams
+  // and matches baseline h = 1.02.
+  const model = skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const sk = skinned.createSkinned({ model, capacity: 2, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const bd = bodies.createBodies({ capacity: 2, numbers: false, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat(), skin: mat(), shoe: mat() } });
+  const pose = { pelvisF: 0, pelvisZ: 1.0, pitch: 0.06, roll: 0, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.13, 0.085], [0, 0.13, 0.085]], hands: [[0.06, -0.3, 0.98], [0.06, 0.3, 0.98]], fall: 0, kind: "stand" };
+  const baseSkEye = sk.update([{ p: qb, pose, uni: uniform(TEAMS.BUF, true), near: true }], 1).get(qb.id).eye[2];
+  const baseBdEye = bd.update([{ p: qb, pose, uni: uniform(TEAMS.BUF, true) }], 1).get(qb.id).eye[2];
+  for (const k of ["PIT", "SF", "KC", "DAL", "PHI"]) {
+    const u = uniform(TEAMS[k], true);
+    const eSk = sk.update([{ p: qb, pose, uni: u, near: true }], 1).get(qb.id).eye[2];
+    const eBd = bd.update([{ p: qb, pose, uni: u }], 1).get(qb.id).eye[2];
+    assert.equal(eSk, baseSkEye, `${k} skinned QB eye height changed`);
+    assert.equal(eBd, baseBdEye, `${k} drawn QB eye height changed`);
+  }
+  void engine;
+  void knobs;
+});
+
 test("builds: tackles, guards and centers apart; nose tackles apart from three-techniques; jumbo FB and slim skill pads", async () => {
   const { looks } = await load();
   const G = looks.BUILD_GROUPS;
