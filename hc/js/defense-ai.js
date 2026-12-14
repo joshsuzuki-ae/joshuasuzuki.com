@@ -480,6 +480,8 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   const formKey = lookFormKey(call);
   const currentSig = custom ? customCallSignature(call) : null;
   const personnel = matchPersonnel(dc, sit, call.personnel, opts);
+  const normalPersonnel = opts.hurry ? matchPersonnel(dc, sit, call.personnel, { ...opts, hurry: false }) : personnel;
+  const trappedPersonnel = !!(opts.hurry && dc.lastPersonnel && personnel !== normalPersonnel);
   const pRun = expectRun(dc, sit, formDef ? { personnel: call.personnel, formation: call.formation, formDef, qb: formDef.qb, empty: !!formDef.empty } : { personnel: call.personnel, formation: call.formation });
   const lean = pRun - 0.5;
   const base = tendencies({ down: sit.down, togo: sit.togo, los: sit.los }, knobs).calls;
@@ -525,13 +527,14 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   if (sitRegime === "prevent") why.push("Late-clock prevent: extra DBs protecting deep and the sidelines.");
   else if (sitRegime === "twoMinute") why.push("Two-minute defense: playing pass first and guarding the sidelines.");
   else if (sitRegime === "fourMinute" && pRun >= 0.7) why.push("Four-minute box: selling out against the run to get the ball back.");
+  const spotLbl = sit.isTwoPt ? "2-pt try" : BUCKETS[bucket].label;
   if (lean >= 0.12) {
-    if (t.n >= 3 && t.runs / t.n >= 0.65) why.push(`You had run on ${t.runs} of ${t.n} on ${BUCKETS[bucket].label}: he was playing run.`);
+    if (!sit.isTwoPt && t.n >= 3 && t.runs / t.n >= 0.65) why.push(`You had run on ${t.runs} of ${t.n} on ${spotLbl}: he was playing run.`);
     else if (tp.n >= 3 && tp.runs / tp.n >= 0.65) why.push(`${call.personnel} personnel had been a run ${tp.runs} of ${tp.n} times: he was playing run.`);
-    else why.push(`${BUCKETS[bucket].label} with ${call.personnel} personnel ${alignmentOf(call.formation, formDef) === "center" ? "under center" : "on the field"}: he leaned run.`);
+    else why.push(`${spotLbl} with ${call.personnel} personnel ${alignmentOf(call.formation, formDef) === "center" ? "under center" : "on the field"}: he leaned run.`);
   } else if (lean <= -0.15) {
-    if (t.n >= 3 && t.runs / t.n <= 0.34) why.push(`You had thrown on ${t.n - t.runs} of ${t.n} on ${BUCKETS[bucket].label}: he was playing pass.`);
-    else why.push(`${BUCKETS[bucket].label}: he was playing pass.`);
+    if (!sit.isTwoPt && t.n >= 3 && t.runs / t.n <= 0.34) why.push(`You had thrown on ${t.n - t.runs} of ${t.n} on ${spotLbl}: he was playing pass.`);
+    else why.push(`${spotLbl}: he was playing pass.`);
   }
   if (dc.heat.deep > 0 && TWO_HIGH.has(coverage)) why.push("You hit him deep, so he backed his safeties off.");
   if (dc.heat.blitz > 0 && COVERAGES[coverage].pressure) why.push("The pressure got home last time, so he sent it again.");
@@ -544,7 +547,7 @@ export function callDefense(dc, sit, call, knobs, opts = {}) {
   // A fake nobody buys doesn't slow the rush: the engine brings it off the
   // ball playing pass (fakeRead, by this bite).
   if ((play.type === "pa" || play.type === "trick") && paBite < 0.35) why.push("Nobody bought the fake, so the rush came off the ball playing pass.");
-  return { personnel, coverage, pRun, seen, answered, mods, why, paBite };
+  return { personnel, coverage, pRun, seen, answered, trappedPersonnel, mods, why, paBite };
 }
 
 // Write the snap in his book and let the result move him.

@@ -60,6 +60,11 @@ const COV_WEAK = {
   simPressure: "4-man protection checks and seams vs Cover 3",
 };
 
+function covWeakText(covKey, canRun) {
+  if (covKey === "twoMan" && !canRun) return "rub routes, crossers, or sideline comebacks";
+  return COV_WEAK[covKey] || COVERAGES[covKey]?.name || "coverage";
+}
+
 export function gradeLetter(grade, sit) {
   const par = sit && sit.isTwoPt ? TWO_PT_PAR : PAR[bucketOf(sit.down, sit.togo)];
   const d = grade.success - par;
@@ -293,7 +298,7 @@ function protectionReason(play, result) {
   const s = play.state;
   const call = s.hc.call;
   const cov = COVERAGES[s.coverageKey];
-  if (!s.protection) return null;
+  if (!s.protection || !isDropback(s.hc.play)) return null;
   const rushers = s.rushers.length;
   const blockers = s.blockers.length;
   const free = s.protection.free.length;
@@ -468,7 +473,7 @@ function builtSummary(play, call, hcPlay, cov, letter, won, pending) {
   };
 }
 
-function executionMissCause(play, result) {
+function executionMissCause(play, result, entry) {
   const s = play.state;
   const ai = play.ai;
   const th = ai.threw;
@@ -486,6 +491,17 @@ function executionMissCause(play, result) {
         : `the pocket broke down after ${result.t.toFixed(1)}s (${s.rushers.length} rushed ${s.blockers.length} blockers)`;
     }
     return "the QB couldn't get the ball out in time";
+  }
+  // Completed pass tackled short of the sticks / par: NEVER call it an incompletion!
+  if (result.kind === "complete") {
+    const cid = result.catcher || (th && th.id);
+    const who = cid ? label(s, cid) : "the receiver";
+    const route = cid ? routeName(s, cid) : "pass";
+    const missed = th && th.id ? missedOpenRead(s, th.id) : null;
+    const g = entry ? entry.gained : Math.round(gainOf(result));
+    if (missed) return `the QB settled for ${who} (${g} yd) while ${missed.label} was open downfield`;
+    if (th && th.why === "checkdown") return `the QB checked down to ${who} for ${g} yd, short of the sticks`;
+    return `${who} caught the ${route} for ${g} yd, stopped short of the sticks`;
   }
   if (th && th.id) {
     const who = label(s, th.id);
@@ -567,7 +583,7 @@ function pickDecider(play, entry, grade, built, letter, won) {
 
   // 1. Decision vs. Result separation.
   if ((letter === "A" || letter === "B") && !won) {
-    const whyExec = executionMissCause(play, result);
+    const whyExec = executionMissCause(play, result, entry);
     return {
       part: "Execution",
       tone: "info",
@@ -586,6 +602,16 @@ function pickDecider(play, entry, grade, built, letter, won) {
             : result.kind === "scramble"
               ? "On this snap the QB bailed it out with his legs"
               : "On this snap the QB threaded a low-percentage window";
+    if (result.kind === "run") {
+      const o = play.run && play.run.outlook;
+      const front = `${personnelName(defense.personnel)}${o ? ` (${o.box.hats.count} in the box)` : ""}`;
+      return {
+        part: "Bailed out",
+        tone: "info",
+        headline: "The call lost — the play bailed it out",
+        detail: `${bail}, but ${front} beats ${hcPlay.name} over the replays. Change the call next time.`,
+      };
+    }
     return {
       part: "Bailed out",
       tone: "info",
@@ -596,7 +622,7 @@ function pickDecider(play, entry, grade, built, letter, won) {
     };
   }
   if (!won && letter === "C" && isClearExecutionMiss(play, result)) {
-    const whyExec = executionMissCause(play, result);
+    const whyExec = executionMissCause(play, result, entry);
     return {
       part: "Execution",
       tone: "info",
@@ -684,19 +710,19 @@ function pickDecider(play, entry, grade, built, letter, won) {
         detail: won ? `Read defender stayed back, giving the back ${entry.gained} yards.` : `Front squeezed the mesh and stopped the handoff for ${entry.gained}.`,
       };
     }
-    // 3rd/4th & long run that failed to convert — diagnose the distance, never
-    // falsely claim a soft Nickel/Dime box "stonewalled" a +6 yd/play run.
+    // 3rd/4th & long run that failed to convert — diagnose the distance, and
+    // only call the box "soft" when blockers actually matched or beat box hats.
     if (!won && !isTwoPt && sit.down >= 3 && sit.togo >= 7) {
       const defShort = personnelName(defense.personnel).split(" ")[0];
       const downLbl = sit.down === 3 ? `3rd & ${Math.round(sit.togo)}` : `4th & ${Math.round(sit.togo)}`;
-      const softBox = !o || o.box.blk.count >= o.box.hats.count || grade.yards >= 3.5;
+      const softBox = !o || o.box.blk.count >= o.box.hats.count;
       return {
         part: "Run call",
         tone: "bad",
         headline: `Run call came up short of ${downLbl}`,
         detail: softBox
-          ? `Even against a soft ${defShort} box (${o ? `${o.box.blk.count} blockers vs ${o.box.hats.count}` : "light front"}), running rarely covers ${Math.round(sit.togo)} yards.`
-          : `${defShort} loaded ${o.box.hats.count} vs ${o.box.blk.count} blockers on ${downLbl} and stopped ${hcPlay.name} for ${entry.gained}.`,
+          ? `Even against an even ${defShort} box (${o ? `${o.box.blk.count} blockers vs ${o.box.hats.count}` : "light front"}), running rarely covers ${Math.round(sit.togo)} yards.`
+          : `${defShort} had ${o.box.hats.count} in the box vs ${o.box.blk.count} blockers on ${downLbl}, and running rarely covers ${Math.round(sit.togo)} yards.`,
       };
     }
     if (defense.seen >= 1 && !won) {
@@ -712,7 +738,7 @@ function pickDecider(play, entry, grade, built, letter, won) {
       if (o && o.factors.some((f) => f.label === "tiredBack") && !won) {
         return { part: "Tempo", tone: "bad", headline: "Hurry-up gassed the back", detail: "No-huddle fatigue slowed the runner — huddle or sub him out." };
       }
-      if (won && heavy && defense.personnel !== "base") {
+      if (won && heavy && defense.trappedPersonnel && defense.personnel !== "base") {
         return {
           part: "Tempo",
           tone: winTone,
@@ -731,7 +757,7 @@ function pickDecider(play, entry, grade, built, letter, won) {
         detail: `Even against ${o.box.hats.count} in the box (${pct(o.runRead)} run read), needing ${needYds} yd kept the odds in your favor${play.run.roll.broke ? `; on this snap the back broke it for ${entry.gained}` : ""}.`,
       };
     }
-    if (top === "numbers" && won && o) {
+    if (top === "numbers" && won && o && o.box.blk.count >= o.box.hats.count) {
       return {
         part: "Personnel",
         tone: winTone,
@@ -740,14 +766,27 @@ function pickDecider(play, entry, grade, built, letter, won) {
       };
     }
     if ((top === "outnumbered" || top === "noLead") && !won && o) {
+      if (top === "noLead") {
+        return {
+          part: "Personnel",
+          tone: "bad",
+          headline: `No lead blocker in ${call.personnel} for Power`,
+          detail: "Power needs a fullback or lead hat for the extra box defender.",
+        };
+      }
+      if (o.box.hats.count > o.box.blk.count) {
+        return {
+          part: "Personnel",
+          tone: "bad",
+          headline: `Outnumbered up front (${o.box.hats.count} vs ${o.box.blk.count})`,
+          detail: `${personnelName(defense.personnel)} loaded ${o.box.hats.count} in the box against ${o.box.blk.count} blockers.`,
+        };
+      }
       return {
-        part: "Personnel",
+        part: "Run call",
         tone: "bad",
-        headline: top === "noLead" ? `No lead blocker in ${call.personnel} for Power` : `Outnumbered up front (${o.box.hats.count} vs ${o.box.blk.count})`,
-        detail:
-          top === "noLead"
-            ? "Power needs a fullback or lead hat for the extra box defender."
-            : `${personnelName(defense.personnel)} loaded ${o.box.hats.count} in the box against ${o.box.blk.count} blockers.`,
+        headline: "Extra defender to the run side",
+        detail: `${personnelName(defense.personnel)} had an extra hat to the side ${hcPlay.name} hit (${o.box.blk.count} blockers vs ${o.box.hats.count} in the box).`,
       };
     }
     if ((top === "keyed" || top === "shortYardage" || top === "sticks" || top === "drawVsRun") && !won && o) {
@@ -816,8 +855,29 @@ function pickDecider(play, entry, grade, built, letter, won) {
     };
   }
 
-  // Unmodified default checkdown dump-off (never falsely credit "Route you drew").
-  if (th && th.why === "checkdown" && tgt && isDefaultCheckdown(call, tgt)) {
+  // Screen calls live on their releasing convoy — never credit dropback slide protection.
+  if (hcPlay.type === "screen") {
+    return {
+      part: "Concept",
+      tone: won ? winTone : "bad",
+      headline: won
+        ? cov.pressure
+          ? tossUpWin ? "Screen came through vs the blitz" : "Screen punished the blitz"
+          : tossUpWin ? "Screen convoy came through" : "Screen convoy cleared the alley"
+        : cov.pressure
+          ? "Blitz defender stayed with the screen"
+          : `${cov.name} rallied to the screen`,
+      detail: won
+        ? cov.pressure
+          ? `Blitzers ran past the screen and the convoy cleared ${entry.gained} yards.`
+          : `Blockers got out in front of ${cov.name} for ${entry.gained} yards.`
+        : "Defenders read the screen early and blew it up before the convoy could seal.",
+    };
+  }
+
+  // Unmodified default RB checkdown (whether thrown via checkdown or progression;
+  // never falsely credit "Route you drew").
+  if (tgt && isDefaultCheckdown(call, tgt)) {
     return {
       part: "Checkdown",
       tone: won ? winTone : "bad",
@@ -839,12 +899,18 @@ function pickDecider(play, entry, grade, built, letter, won) {
       return {
         part: "Route you drew",
         tone: won ? winTone : "bad",
-        headline: won ? `Your ${modDesc} to ${who} ${winVerb(cov.name)}` : `Your ${modDesc} to ${who} ran into ${cov.name}`,
+        headline: won
+          ? `Your ${modDesc} to ${who} ${winVerb(cov.name)}`
+          : built.fits
+            ? `Your ${modDesc} to ${who} didn't separate`
+            : `Your ${modDesc} to ${who} ran into ${cov.name}`,
         detail: won
           ? `Your custom stem put ${who} in the window for ${entry.gained} yards${ti ? ` (${ti.t.toFixed(1)}s)` : ""}.`
           : result.kind === "int"
             ? `${cov.name} jumped your drawn ${modDesc} to ${who}.`
-            : `${cov.name} took away your drawn ${modDesc} to ${who}.`,
+            : built.fits
+              ? `Even against ${cov.name}, your drawn ${modDesc} to ${who} had no throwing lane in this spot.`
+              : `${cov.name} took away your drawn ${modDesc} to ${who}.`,
       };
     }
     if (th && th.why === "hot" && tgt && call.custom.hot === tgt.role) {
@@ -864,7 +930,9 @@ function pickDecider(play, entry, grade, built, letter, won) {
           ? drawnTarget
             ? `Your ${rName} to ${who} ${winVerb(cov.name)}`
             : `${hcPlay.name} ${winVerb(cov.name)}`
-          : `${cov.name} shut down ${hcPlay.name}`,
+          : built.fits
+            ? `${hcPlay.name} didn't hold up in this spot`
+            : `${cov.name} shut down ${hcPlay.name}`,
         detail: won
           ? `${drawnTarget ? "Custom design" : hcPlay.name} found ${who} for ${entry.gained} yards${ti ? ` (${ti.t.toFixed(1)}s)` : ""}.`
           : result.kind === "int"
@@ -874,8 +942,8 @@ function pickDecider(play, entry, grade, built, letter, won) {
     }
   }
 
-  // Blitz pickup on a winning call (accurate for Empty 5-man line vs back-assisted slide).
-  if (s.protection && cov.pressure && free === 0 && won && (call.protection === "max" || rushers >= 5)) {
+  // Dropback blitz pickup on a winning call (accurate for Empty 5-man line vs back-assisted slide).
+  if (isDropback(hcPlay) && s.protection && cov.pressure && free === 0 && won && (call.protection === "max" || rushers >= 5)) {
     return {
       part: "Protection",
       tone: winTone,
@@ -884,7 +952,7 @@ function pickDecider(play, entry, grade, built, letter, won) {
     };
   }
 
-  if (s.protection && call.protection === "max" && (cov.fake || rushers <= 4) && !won) {
+  if (isDropback(hcPlay) && s.protection && call.protection === "max" && (cov.fake || rushers <= 4) && !won) {
     return {
       part: "Protection",
       tone: "bad",
@@ -893,7 +961,7 @@ function pickDecider(play, entry, grade, built, letter, won) {
     };
   }
 
-  if (s.protection && call.protection === "scat" && !cov.pressure && won && tgt && tgt.pos === "RB") {
+  if (isDropback(hcPlay) && s.protection && call.protection === "scat" && !cov.pressure && won && tgt && tgt.pos === "RB") {
     return {
       part: "Protection",
       tone: winTone,
@@ -924,7 +992,7 @@ function pickDecider(play, entry, grade, built, letter, won) {
     }
   }
 
-  // Hurry-up fatigue or personnel lock.
+  // Hurry-up fatigue or genuinely trapped defensive personnel (verified against matchPersonnel).
   const tired = Object.values(s.offense).find((p) => p.hc && p.hc.energy < 55 && (p.id === result.catcher || (ti && p.id === ti.targetId)));
   if (call.tempo === "hurry") {
     if (tired && !won) {
@@ -935,7 +1003,7 @@ function pickDecider(play, entry, grade, built, letter, won) {
         detail: "Tired legs lost separation — huddle or substitute before forcing him the ball.",
       };
     }
-    if (won && defense.personnel === "base" && (call.personnel === "11" || call.personnel === "10" || call.personnel === "12")) {
+    if (won && defense.trappedPersonnel && defense.personnel === "base") {
       return {
         part: "Tempo",
         tone: winTone,
@@ -988,29 +1056,29 @@ function pickDecider(play, entry, grade, built, letter, won) {
     };
   }
 
-  // Screen outcome.
-  if (hcPlay.type === "screen") {
-    return {
-      part: "Concept",
-      tone: won ? winTone : "bad",
-      headline: won
-        ? cov.pressure
-          ? tossUpWin ? "Screen came through vs the blitz" : "Screen punished the blitz"
-          : tossUpWin ? "Screen convoy came through" : "Screen convoy cleared the alley"
-        : cov.pressure
-          ? "Blitz defender stayed with the screen"
-          : `${cov.name} rallied to the screen`,
-      detail: won ? `Blockers got out in front of ${cov.name} for ${entry.gained} yards.` : `Defenders read the screen early and blew it up before the convoy could seal.`,
-    };
-  }
-
-  // Standard concept matchup win / loss.
+  // Standard concept matchup win / loss (aligned with built.fits so a fits=true
+  // D loss never prints "<Cov> took <Play> away" beneath "Built for ... <Cov>").
   if (won) {
     return {
       part: "Concept",
       tone: winTone,
       headline: isTwoPt ? `${hcPlay.name} converted the 2-pt try` : `${hcPlay.name} ${winVerb(cov.name)}`,
       detail: tgt ? `Hit ${who}'s ${rName} for ${entry.gained} yards${ti ? ` (${ti.t.toFixed(1)}s)` : ""}.` : `${hcPlay.name} gained ${entry.gained} yards.`,
+    };
+  }
+  if (built.fits) {
+    return {
+      part: "Concept",
+      tone: "bad",
+      headline: isTwoPt ? `${hcPlay.name} came up short on the 2-pt try` : `${hcPlay.name} didn't hold up in this spot`,
+      detail:
+        result.kind === "int"
+          ? `${cov.name} jumped ${who}'s ${rName}.`
+          : tgt && DEFLECTED_WHY.has(result.why)
+            ? `${incompletePhrase(result.why, who, rName)[0].toUpperCase() + incompletePhrase(result.why, who, rName).slice(1)}.`
+            : tgt
+              ? `Even against ${cov.name}, ${who}'s ${rName} had no throwing lane in this spot.`
+              : `Even against ${cov.name}, nothing separated before the quarterback ran out of time.`,
     };
   }
   return {
@@ -1076,9 +1144,12 @@ function counterLine(play, call, hcPlay, cov, letter) {
   const legalRuns = inst.plays.filter((p) => isRun(p) && legalWithPers(p));
   const bestRun = legalRuns.find((p) => p.runType === "insideZone" || p.runType === "draw") || legalRuns[0] || null;
   const twoMin = (sit.quarter === 2 && sit.clock <= 150) || (sit.quarter === 4 && sit.clock <= 180 && (sit.margin ?? 0) <= 0);
-  const longDown = (sit.down === 3 && sit.togo >= 9) || (sit.down === 4 && sit.togo >= 4);
+  // Matches defense-ai's downBucket "3L" (3rd & 7+) and 4th & 4+ so we never
+  // suggest running beneath a "3rd & long" line.
+  const longDown = (sit.down === 3 && sit.togo >= 7) || (sit.down === 4 && sit.togo >= 4);
   const canSuggestRun = !!(bestRun && play.result.kind !== "run" && !longDown && !twoMin && call.tempo !== "hurry");
   const labelText = `What beats ${cov.name}`;
+  const weakTail = covWeakText(covKey, canSuggestRun);
 
   if (cov.pressure) {
     const fast = pickNames(
@@ -1102,20 +1173,22 @@ function counterLine(play, call, hcPlay, cov, letter) {
     };
   }
 
-  const runOutnumbered = play.result.kind === "run" && play.run && play.run.outlook && play.run.outlook.box.hats.count > play.run.outlook.box.blk.count;
-  if (runOutnumbered || (defense.pRun ?? 0.5) >= 0.62) {
+  // Only say "playing run" / "Base run box" when defense.pRun actually confirms a run lean!
+  const leaningRun = (defense.pRun ?? 0.5) >= 0.62;
+  const baseRunBox = defense.personnel === "base" && (defense.pRun ?? 0.5) >= 0.55;
+  if (leaningRun || baseRunBox) {
     const pa = pickNames(
       ranked.filter((x) => x.play.type === "pa"),
       1
     );
     const merged = [...new Set([...pa, ...topNames])].slice(0, 2);
     if (!merged.length) return none;
-    const frontText = defense.personnel === "base" ? "the Base run box" : "them playing run";
+    const frontText = baseRunBox ? "the Base run box" : "them playing run";
     return {
       label: labelText,
       strong: true,
       show: true,
-      text: `Punish ${frontText} with ${merged.join(" or ")} (${COV_WEAK[covKey] || "stretch behind the LBs"}).`,
+      text: `Punish ${frontText} with ${merged.join(" or ")} (${weakTail}).`,
     };
   }
 
@@ -1135,7 +1208,7 @@ function counterLine(play, call, hcPlay, cov, letter) {
     label: labelText,
     strong: true,
     show: true,
-    text: `${topNames.join(" or ")} — attack ${COV_WEAK[covKey] || cov.name}.`,
+    text: `${topNames.join(" or ")} — attack ${weakTail}.`,
   };
 }
 
@@ -1237,7 +1310,7 @@ export function pendingExplain(play, entry, total = 12) {
   const hcPlay = s.hc.play;
   const result = play.result;
   const cov = COVERAGES[s.coverageKey];
-  const won = isSuccess(result, sit);
+  const won = entry.isTwoPt && entry.tryRes ? !!entry.tryRes.good : !!(entry.td || entry.firstDown || isSuccess(result, sit));
   const isTwoPt = !!(entry.isTwoPt || sit.isTwoPt);
   const built = builtSummary(play, call, hcPlay, cov, "…", won, true);
   return {
@@ -1286,7 +1359,7 @@ export function explain(play, entry, grade) {
   const add = (r) => {
     if (r && reasons.length < 4 && !reasons.some((x) => x[1] === r[1])) reasons.push(r);
   };
-  const won = entry.isTwoPt && entry.tryRes ? !!entry.tryRes.good : isSuccess(result, sit);
+  const won = entry.isTwoPt && entry.tryRes ? !!entry.tryRes.good : !!(entry.td || entry.firstDown || isSuccess(result, sit));
   const letter = gradeLetter(grade, sit);
   const built = builtSummary(play, call, hcPlay, cov, letter, won, false);
 
