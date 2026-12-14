@@ -145,6 +145,7 @@ const app = {
   lastCall: null,
   focus: 4,
   subs: null,
+  confirmTimeoutUntil: 0,
   called: 0,
   section: "normal",
   quick: [],
@@ -303,6 +304,7 @@ function openSheet(first = false) {
   }
   app.focus = 4;
   app.subs = null;
+  app.confirmTimeoutUntil = 0;
   app.play = null;
   app.film = null;
   els.result.hidden = true;
@@ -934,8 +936,15 @@ const commonHandlers = {
   timeout() {
     const d = app.drive;
     if (!d || d.over) return;
-    if (!d.running) return toast("Clock is already stopped.");
     if (d.timeouts <= 0) return toast("No timeouts left.");
+    if (!d.running) {
+      const now = performance.now();
+      if (now > app.confirmTimeoutUntil) {
+        app.confirmTimeoutUntil = now + 5000;
+        return toast("Clock is stopped. Use a timeout anyway? Press O again.");
+      }
+    }
+    app.confirmTimeoutUntil = 0;
     if (callTimeout(d)) {
       // A timeout breaks no-huddle: all personnel, formations, and subs unlock.
       app.lastCall = null;
@@ -1585,6 +1594,7 @@ function onKey(ev) {
     return refreshSheet();
   }
   // Global huddle / chalkboard shortcuts
+  if (low !== "o") app.confirmTimeoutUntil = 0;
   if (low === "d") return app.chalkboard ? exitChalkboard() : enterChalkboard();
   if (low === "b" && !app.chalkboard) return app.mode === "build" ? enterSheet() : enterBuild();
   if (low === "n" && app.mode === "build") return saveCurrentCustom();
