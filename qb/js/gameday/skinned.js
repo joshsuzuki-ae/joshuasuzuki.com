@@ -307,13 +307,15 @@ export function createSkinned(opts) {
   const FOREARM = 4;
   const THIGH = 5;
   const CALF = 6;
+  const FOOT = 7;
   const partOf = H.bones.map((b) =>
     /^(pelvis|spine_)/.test(b.name) ? TRUNK :
     /^clavicle/.test(b.name) ? CLAV :
     /^upperarm/.test(b.name) ? UPPERARM :
     /^(lowerarm|hand|thumb|index|middle|ring|pinky)/.test(b.name) ? FOREARM :
     /^thigh/.test(b.name) ? THIGH :
-    /^calf/.test(b.name) ? CALF : 0
+    /^calf/.test(b.name) ? CALF :
+    /^(foot|ball)_/.test(b.name) ? FOOT : 0
   );
   const shY0 = Math.abs(bp[B("upperarm_l")].y);
   const armSpan = Math.abs(bp[B("lowerarm_l")].y) - shY0 || 0.26;
@@ -570,7 +572,7 @@ export function createSkinned(opts) {
         const ht = Math.max(0, Math.min(1, (z - 0.88) / 0.30));
         const hip = Math.sin(ht * Math.PI) ** 1.3;
         const upper = ss(1.30, 1.50, z);
-        const yScale = wide * (1 + belly * (0.46 * waist + 0.07 * hip)) + (pad - 0.6) * 0.2 * upper;
+        const yScale = wide * (1 + belly * (0.46 * waist + 0.05 * hip)) + (pad - 0.6) * 0.2 * upper;
         const outTrunk = sy * Math.min(ay, 0.145) * (yScale - 1);
         let nx = 0;
         let ny = 0;
@@ -585,19 +587,14 @@ export function createSkinned(opts) {
             const xc = -0.025;
             // Expand front belly and mid-back into a solid barrel; keep the
             // lower-glute projection restrained so pants read as padded
-            // football trousers rather than oversized superhero glutes.
-            const aboveGlute = ss(1.06, 1.24, z);
-            const rearScale = 0.2 + 0.24 * aboveGlute;
-            const bellyX = belly * (x > xc ? 0.58 : rearScale) * waist + belly * (x > xc ? 0.18 : 0.05) * hip;
+            // football trousers rather than bulbous superhero glutes.
+            const aboveGlute = ss(1.08, 1.24, z);
+            const rearScale = 0.14 + 0.28 * aboveGlute;
+            const bellyX = belly * (x > xc ? 0.58 : rearScale) * waist + belly * (x > xc ? 0.18 : 0.02) * hip;
             const padX = upper * (pad < 0.6 ? -(0.6 - pad) * 0.38 : (pad - 0.6) * 0.06);
             let tx = xc + (x - xc) * deep * (1 + bellyX) * (1 + padX);
             let ty = y + outTrunk;
             let tz = z;
-            // Smooth the central gluteal crease subtly like football pants.
-            if (x < -0.09 && z > 0.88 && z < 1.14 && ay < 0.06) {
-              const cleft = (1 - ay / 0.06) * Math.sin(Math.max(0, Math.min(1, (z - 0.88) / 0.26)) * Math.PI);
-              tx -= 0.004 * (0.4 + 0.6 * belly) * cleft;
-            }
             // Sculpt the upper chest / back pad yoke so it reads as a flat
             // pad plane rather than a puffed balloon.
             if (z > 1.46 && ay > 0.05) {
@@ -649,26 +646,52 @@ export function createSkinned(opts) {
             nz += w * (a.z + (z - a.z) * armThick);
           } else if (part === THIGH) {
             // Athletic quads on linemen, jumbo FB, and RBs without pear-shaped
-            // hip flare or oversized glute bulge.
+            // hip flare or bulbous glute projection.
             const upT = ss(0.58, 0.98, z);
             const hipOut = sy * 0.010 * belly * upT;
-            const rearGlute = x < a.x ? ss(0.84, 1.02, z) : 0;
-            const sX = 1 + (thigh - 1) * (0.68 - 0.32 * rearGlute) + belly * 0.04 * upT * (1 - rearGlute);
+            const rearGlute = x < a.x ? ss(0.82, 1.02, z) : 0;
+            const sX = 1 + (thigh - 1) * (0.64 - 0.36 * rearGlute) + belly * 0.03 * upT * (1 - rearGlute);
             const sY = thighScale * (1 + belly * 0.04 * upT);
             nx += w * (a.x + (x - a.x) * sX);
             ny += w * (a.y + (y - a.y) * sY + hipOut);
             nz += w * z;
           } else if (part === CALF) {
-            // Keep lower leg and taped ankle proportional to heavy thighs.
-            const cFrac = 0.42 + 0.58 * ss(0.12, 0.52, z);
-            const sC = 1 + (calfBase - 1) * 0.68 * cFrac;
+            // Sturdy athletic lower calves and taped ankles proportional to heavy thighs.
+            const upperCalf = ss(0.16, 0.50, z);
+            const anklePad = (1 - ss(0.10, 0.40, z)) * (0.28 + 0.50 * Math.max(0, calfBase - 0.94));
+            const sC = 1 + (calfBase - 1) * (0.58 + 0.16 * upperCalf) + anklePad;
             nx += w * (a.x + (x - a.x) * sC);
             ny += w * (a.y + (y - a.y) * sC);
+            nz += w * z;
+          } else if (part === FOOT) {
+            // Match the thickened ankle collar cleanly into a grounded cleat
+            // without stretching shoe length.
+            const collar = ss(0.035, 0.115, z);
+            const footW = 1 + (calfBase - 1) * (0.36 + 0.24 * collar) + (0.17 + 0.34 * Math.max(0, calfBase - 0.94)) * collar;
+            const footX = x < a.x ? footW : 1 + (calfBase - 1) * 0.16;
+            nx += w * (a.x + (x - a.x) * footX);
+            ny += w * (a.y + (y - a.y) * footW);
             nz += w * z;
           } else {
             nx += w * x;
             ny += w * y;
             nz += w * z;
+          }
+        }
+        // Sculpt the rear seat of football pants across pelvis + upper-thigh
+        // vertices as one broad, flat-backed padded surface: trim bulbous twin
+        // glute domes and bridge the base mesh's intergluteal cleft smoothly
+        // from the belt hem down into the upper hamstrings.
+        if (plateCount === 0 && zones && zones[i] === 0 && nz > 0.78 && nz < 1.14 && nx < -0.02) {
+          const seatZ = ss(0.78, 0.875, nz) * (1 - ss(1.075, 1.14, nz));
+          if (seatZ > 0) {
+            const halfW = 0.165 * wide * (1 + belly * 0.22);
+            const uY = Math.min(1, Math.abs(ny) / Math.max(0.11, halfW));
+            const seatRear = -(0.112 + 0.015 * deep + 0.014 * belly);
+            const bridgeX = seatRear * (1 - 0.24 * Math.pow(uY, 2.6));
+            if (nx < bridgeX) nx = bridgeX + (nx - bridgeX) * (1 - 0.88 * seatZ);
+            const cleftMask = 1 - ss(0.02, 0.115 * wide, Math.abs(ny));
+            if (nx > bridgeX && cleftMask > 0) nx += (bridgeX - nx) * 0.96 * seatZ * cleftMask;
           }
         }
         // Keep chest/back number plates proud of reshaped barrel/slim jerseys.
@@ -855,7 +878,18 @@ export function createSkinned(opts) {
         bhi = bandR[1];
         bc = slvC;
       }
-      const lit = m.shade[n] / 255;
+      let lit = m.shade[n] / 255;
+      // Lift the base mesh's baked intergluteal-cleft AO on rear pants so the
+      // flattened football-pants seat shades uniformly without a vertical seam.
+      if (z === 0) {
+        const px = m.pos[n * 3];
+        const py = Math.abs(m.pos[n * 3 + 1]);
+        const pz = m.pos[n * 3 + 2];
+        if (px < -0.025 && pz > 0.79 && pz < 1.105 && py < 0.12) {
+          const lift = ss(0.79, 0.88, pz) * (1 - ss(1.07, 1.105, pz)) * (1 - ss(0.04, 0.12, py));
+          lit += (Math.max(lit, 0.97) - lit) * lift;
+        }
+      }
       arr[n * 3] = c[0] * lit;
       arr[n * 3 + 1] = c[1] * lit;
       arr[n * 3 + 2] = c[2] * lit;

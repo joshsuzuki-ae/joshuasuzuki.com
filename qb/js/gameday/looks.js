@@ -467,6 +467,80 @@ export function gearOf(p, uni = {}, opts = {}) {
   };
 }
 
+function parseHexRGB(hex) {
+  const s = String(hex || "").replace("#", "");
+  if (s.length !== 6) return [128, 128, 128];
+  const n = parseInt(s, 16);
+  if (!Number.isFinite(n)) return [128, 128, 128];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// WCAG 2.1 relative luminance (0..1) and contrast ratio (1..21).
+export function relativeLuminance(hex) {
+  const [r, g, b] = parseHexRGB(hex);
+  const lin = (v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+export function contrastRatio(hexA, hexB) {
+  const a = relativeLuminance(hexA);
+  const b = relativeLuminance(hexB);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+// Resolve readable jersey number fill, outline, and outline weight for any
+// team uniform while keeping every team's real NFL number color. Only promotes
+// a palette's white/dark outline into the fill where the real uniform wears it
+// (CAR/CIN/CLE/DEN home white numbers; CAR/CLE away black/brown numbers); all
+// other teams keep their true palette fill and gain separation from their real
+// outline (or a thin dark edge when the outline itself blends into the jersey).
+export function numberColorsFor(uni) {
+  const jersey = (uni && uni.jersey) || "#111111";
+  const rawNum = (uni && uni.number) || "#ffffff";
+  const rawOut = uni && uni.outline ? uni.outline : null;
+  const jLum = relativeLuminance(jersey);
+
+  let fill = rawNum;
+  let outline = rawOut;
+  let cr = contrastRatio(jersey, fill);
+
+  if (jLum < 0.45 && cr < 7.0 && rawOut && relativeLuminance(rawOut) > 0.85) {
+    fill = rawOut;
+    outline = rawNum;
+    cr = contrastRatio(jersey, fill);
+  } else if (jLum > 0.65 && cr < 4.0 && rawOut && relativeLuminance(rawNum) > 0.18 && contrastRatio(jersey, rawOut) >= 12.0) {
+    fill = rawOut;
+    outline = rawNum;
+    cr = contrastRatio(jersey, fill);
+  }
+
+  const same = (a, b) => a && b && String(a).toLowerCase() === String(b).toLowerCase();
+  if (!outline || same(outline, jersey) || same(outline, fill)) outline = null;
+
+  let outlineWeight = 0.075;
+  if (cr < 7.0) {
+    if (jLum > 0.65) {
+      if (!outline || contrastRatio(jersey, outline) < 7.0) outline = "#101820";
+      outlineWeight = 0.085;
+    } else {
+      const wantDark = relativeLuminance(fill) > 0.4;
+      if (!outline || contrastRatio(fill, outline) < 9.0) {
+        outline = wantDark ? "#101820" : "#ffffff";
+      }
+      outlineWeight = 0.11;
+    }
+  } else if (jLum < 0.12) {
+    outlineWeight = 0.055;
+  } else if (outline && contrastRatio(jersey, outline) < 1.35 && contrastRatio(fill, outline) < 2.5) {
+    outline = null;
+  }
+
+  return { fill, outline, outlineWeight };
+}
+
 export function buildOf(p, teamOrUni) {
   const seedKey = playerSeed(p, teamOrUni);
   const group = subPositionOf(p, teamOrUni);
