@@ -68,6 +68,11 @@ body.fp {
   background: rgba(17, 26, 43, 0.8);
 }
 
+.fp-top .icon-btn.on {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
 .fp .scorebug,
 .fp .clockbug {
   top: 58px;
