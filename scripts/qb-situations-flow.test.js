@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createGameEvents } from "../qb/js/app/game-events.js";
 import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { createSituationsController } from "../qb/js/app/situations-flow.js";
+import { situationClockTools } from "../qb/js/ui/situations-ui.js";
 import { analyzeSnap } from "../qb/js/sim/oracle.js";
 import { createTendencies } from "../qb/js/app/tendencies.js";
 
@@ -21,12 +22,15 @@ function makeHarness() {
     lastEntry: null,
     menu: null,
   };
-  const log = { barks: [], banners: [], summaries: 0, lowerThirds: [] };
+  const log = { barks: [], banners: [], summaries: 0, lowerThirds: [], analyzed: [] };
   const events = createGameEvents();
   const prefs = { playbook: "shanahan", terminology: "book", huddleStyle: "standard" };
   const oracle = {
     daily: () => Promise.resolve({ scenarios: [], weather: null }),
-    analyze: (setup) => Promise.resolve(analyzeSnap(setup)),
+    analyze: (setup) => {
+      log.analyzed.push(setup);
+      return Promise.resolve(analyzeSnap(setup));
+    },
     replace: () => Promise.resolve(null),
   };
   const noop = () => {};
@@ -181,4 +185,63 @@ test("Situations flow stops clock on sideline out-of-bounds completion inside Q4
   sitCtrl.onSnapCompleted(null);
   assert.equal(s.running, false, "sideline catch inside 5:00 stops the clock");
   assert.equal(game.needRunoff, false, "no between-play runoff when clock stopped OOB");
+});
+
+test("Situations flow forwards opts.snapOptions into createGame, snap setup, and oracle keying", () => {
+  const { app, sitCtrl, log } = makeHarness();
+  const snapOptions = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: true };
+  const game = sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "test-fp-opts", asyncAnalyze: false, snapOptions });
+  assert.deepEqual(game.options.snapOptions, snapOptions, "opts.snapOptions stored on game.options");
+  assert.equal(app.state.setup.protectionCalls, true, "live snap gets protectionCalls");
+  assert.equal(app.state.setup.scramble, true, "live snap gets scramble");
+  assert.equal(app.state.setup.fullCall, true, "live snap gets fullCall");
+  assert.equal(app.state.setup.playerEyes, true, "live snap gets playerEyes");
+  assert.equal(log.analyzed.length, 1, "oracle analyzed prepared snap");
+  assert.equal(log.analyzed[0].protectionCalls, true, "oracle keys under protectionCalls");
+  assert.equal(log.analyzed[0].scramble, true, "oracle keys under scramble");
+  assert.equal(log.analyzed[0].fullCall, true, "oracle keys under fullCall");
+  assert.equal(log.analyzed[0].playerEyes, false, "oracle keys with engine working eyes");
+
+  const plain = makeHarness();
+  const baseGame = plain.sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "test-plain", asyncAnalyze: false });
+  assert.equal(baseGame.options.snapOptions, undefined, "QB1 default leaves snapOptions unset");
+});
+
+test("situationClockTools defaults tempo shortcut to M and honours custom tempoKey (e.g. T for first person)", () => {
+  class FakeNode {
+    constructor(tag, text = "") {
+      this.tag = tag;
+      this.textContent = text;
+      this.children = [];
+      this.attrs = {};
+      this.style = { setProperty() {} };
+      this.dataset = {};
+    }
+    setAttribute(k, v) { this.attrs[k] = v; }
+    addEventListener() {}
+    append(...nodes) { this.children.push(...nodes); }
+  }
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  globalThis.Node = FakeNode;
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (t) => new FakeNode("#text", t),
+  };
+  try {
+    const { sitCtrl } = makeHarness();
+    sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "test-tempo-key", asyncAnalyze: false });
+    const tempoKeyOf = (tools) => {
+      const buttons = tools[0].children;
+      const tempoBtn = buttons.find((b) => b.children.some((c) => c.tag === "#text" && /^Tempo:/.test(c.textContent)));
+      assert.ok(tempoBtn, "tempo button rendered");
+      const k = tempoBtn.children.find((c) => c.tag === "kbd");
+      return k ? k.textContent : null;
+    };
+    assert.equal(tempoKeyOf(situationClockTools(sitCtrl, { phase: "presnap" })), "M", "defaults to M");
+    assert.equal(tempoKeyOf(situationClockTools(sitCtrl, { phase: "presnap", tempoKey: "T" })), "T", "honours custom tempoKey");
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+  }
 });

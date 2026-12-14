@@ -38,7 +38,7 @@ import { KNOBS } from "../sim/knobs.js";
 const HUDDLE_RUNOFF = 18; // seconds consumed huddling between live running-clock snaps
 let sitSeq = 0;
 
-export function createSituationsController({ app, flow, prefs, ui }) {
+export function createSituationsController({ app, flow, prefs, ui, snapOptions: defaultSnapOptions }) {
   function currentBook() {
     return PLAYBOOKS[prefs.playbook] ? prefs.playbook : DEFAULT_PLAYBOOK;
   }
@@ -64,6 +64,7 @@ export function createSituationsController({ app, flow, prefs, ui }) {
     const book = opts.playbook || currentBook();
     const seed = opts.seed ?? `${situation.id}:${Date.now()}:${++sitSeq}`;
     const regime = clockRegime(sitGame.series, situation.goal);
+    const snapOptions = opts.snapOptions !== undefined ? opts.snapOptions : defaultSnapOptions;
 
     const game = createGame("situation", app.knobs, {
       playbook: book,
@@ -71,6 +72,7 @@ export function createSituationsController({ app, flow, prefs, ui }) {
       asyncAnalyze: opts.asyncAnalyze !== false,
       seedKey: String(seed),
       prebuilt: { scenarios: [], weather: null },
+      ...(snapOptions ? { snapOptions } : null),
     });
     game.mode = "situation";
     game.total = Infinity;

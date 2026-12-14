@@ -131,7 +131,7 @@ const btn = (label, keys, fn, cls = "", disabled = false) =>
   h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
 
 // Clock, special-teams, Try, and between-possessions dock tools for Situations.
-export function situationClockTools(sitCtrl, { phase } = {}) {
+export function situationClockTools(sitCtrl, { phase, tempoKey = "M" } = {}) {
   const info = sitCtrl.availableActions();
   if (!info) return null;
   if (info.recap) {
@@ -165,7 +165,7 @@ export function situationClockTools(sitCtrl, { phase } = {}) {
     tools.push(btn(`${info.fgInfo.dist}-yd FG (${Math.round(info.fgInfo.p * 100)}%)`, ["G"], () => sitCtrl.doFieldGoal()));
   }
   if (info.punt) tools.push(btn("Punt", ["U"], () => sitCtrl.doPunt(), "ghost"));
-  tools.push(btn(info.tempo ? "Tempo: Hurry" : "Tempo: Huddle", ["M"], () => sitCtrl.toggleTempo(), "ghost"));
+  tools.push(btn(info.tempo ? "Tempo: Hurry" : "Tempo: Huddle", tempoKey ? [tempoKey] : null, () => sitCtrl.toggleTempo(), "ghost"));
   return tools.length ? [h("div", { class: "tools sit-tools" }, tools)] : null;
 }
 
