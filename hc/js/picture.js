@@ -48,30 +48,40 @@ function isUnderCenterQbCenter(state, a, b, bxA, byA, bxB, byB) {
   return hypot(bxB - bxA, byB - byA) < 0.75;
 }
 
-// Visual-only drawn body separation for live snaps (pre-snap motion/realignment,
-// live pass/screen plays, and 3D run film). Temporarily adjusts `p.x`/`p.y`
-// strictly around `render()` and restores exact simulation coordinates right
-// after so simulation outcomes never change. Never runs on the static Play Sheet.
+// Visual-only drawn body separation across live snaps and dead-ball result piles
+// (pre-snap motion/realignment, live pass/screen plays, 3D run film, and post-whistle
+// tackles). Temporarily adjusts `p.x`/`p.y` strictly around `render()` and restores
+// exact simulation coordinates right after so simulation outcomes never change.
+// Never runs on the static Play Sheet.
 export function createDrawnSeparator() {
   const offsets = new Map();
+  const lastRaw = new Map();
   let lastById = null;
+  let deadKey = null;
 
   const clear = () => {
     offsets.clear();
+    lastRaw.clear();
     lastById = null;
+    deadKey = null;
   };
 
-  function apply(state, { figScale = 1.25, dt = 0, cut = false, lead = 0 } = {}) {
-    if (!state || state.phase === "dead") {
+  function apply(state, { figScale = 1.25, dt = 0, cut = false, lead = 0, pose = null, W = 0, H = 0 } = {}) {
+    if (!state) {
       clear();
       return () => {};
     }
     if (cut || state.byId !== lastById) {
       offsets.clear();
+      lastRaw.clear();
       lastById = state.byId || null;
+      deadKey = null;
     }
 
     const presnap = state.phase === "presnap";
+    const dead = state.phase === "dead";
+    if (!dead) deadKey = null;
+    const effLead = dead ? 0 : lead;
     const isRunFilm = !!(state.run && state.phase === "yac");
     const scale = Math.max(1, figScale || 1);
     const moverId = presnap && state.motion && !state.motion.done ? state.motion.id : null;
@@ -80,11 +90,35 @@ export function createDrawnSeparator() {
       : null;
 
     const active = [];
-    for (const p of state.offense) if (!(p.down > 0) || p.block) active.push(p);
-    for (const p of state.defense) if (!(p.down > 0)) active.push(p);
+    for (const p of state.offense) if (dead || !(p.down > 0) || p.block) active.push(p);
+    for (const p of state.defense) if (dead || !(p.down > 0)) active.push(p);
 
     const n = active.length;
     if (n < 2) return () => {};
+
+    const poseTag = pose && W > 0 && H > 0
+      ? `${Math.round(W)}x${Math.round(H)}:${scale}:${Math.round(pose.x * 10)},${Math.round(pose.y * 10)},${Math.round(pose.z * 10)},${Math.round(pose.ly * 10)},${Math.round(pose.fov)}`
+      : `${scale}`;
+    if (dead && deadKey === poseTag) {
+      const savedX = new Array(n);
+      const savedY = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const p = active[i];
+        savedX[i] = p.x;
+        savedY[i] = p.y;
+        const off = offsets.get(p.id);
+        if (off) {
+          p.x += off[0];
+          p.y += off[1];
+        }
+      }
+      return () => {
+        for (let i = 0; i < n; i++) {
+          active[i].x = savedX[i];
+          active[i].y = savedY[i];
+        }
+      };
+    }
 
     const bx = new Array(n);
     const by = new Array(n);
@@ -92,17 +126,21 @@ export function createDrawnSeparator() {
     const y = new Array(n);
     const savedX = new Array(n);
     const savedY = new Array(n);
-    const returnStep = 4.5 * Math.max(0, dt || 0);
+    // Hold settled offsets steady after the whistle so post-whistle walkers in
+    // scene.js do not drift against a shrinking root offset.
+    const returnStep = dead ? 0 : 4.5 * Math.max(0, dt || 0);
 
     for (let i = 0; i < n; i++) {
       const p = active[i];
       savedX[i] = p.x;
       savedY[i] = p.y;
-      const ex = p.x + (p.vx || 0) * lead;
-      const ey = p.y + (p.vy || 0) * lead;
+      const ex = p.x + (p.vx || 0) * effLead;
+      const ey = p.y + (p.vy || 0) * effLead;
       bx[i] = ex;
       by[i] = ey;
-      const prev = offsets.get(p.id);
+      const prevRaw = lastRaw.get(p.id);
+      const jumped = prevRaw && hypot(ex - prevRaw[0], ey - prevRaw[1]) > 1.5;
+      const prev = jumped ? null : offsets.get(p.id);
       let ox = prev ? prev[0] : 0;
       let oy = prev ? prev[1] : 0;
       const mag = hypot(ox, oy);
@@ -122,7 +160,7 @@ export function createDrawnSeparator() {
 
     const clampPlayer = (i) => {
       const p = active[i];
-      x[i] = clamp(x[i], 1, FIELD_WIDTH - 1);
+      x[i] = clamp(x[i], Math.min(1, bx[i]), Math.max(FIELD_WIDTH - 1, bx[i]));
       if (presnap) {
         if (p.side === "O") y[i] = Math.min(y[i], state.los - (p.pos === "OL" ? 0.02 : 0.35));
         else y[i] = Math.max(y[i], state.los + 0.35);
@@ -138,117 +176,169 @@ export function createDrawnSeparator() {
       }
     };
 
-    for (let pass = 0; pass < 10; pass++) {
-      let moved = false;
-      for (let i = 0; i < n; i++) {
-        const a = active[i];
-        for (let j = i + 1; j < n; j++) {
-          const b = active[j];
-          if (isUnderCenterQbCenter(state, a, b, bx[i], by[i], bx[j], by[j])) continue;
+    const separateBodies = (maxPasses) => {
+      for (let pass = 0; pass < maxPasses; pass++) {
+        let moved = false;
+        for (let i = 0; i < n; i++) {
+          const a = active[i];
+          for (let j = i + 1; j < n; j++) {
+            const b = active[j];
+            if (isUnderCenterQbCenter(state, a, b, bx[i], by[i], bx[j], by[j])) continue;
 
-          // Match scene.js's `bodiesApart * figScale` (plus a small sway cushion
-          // for pre-snap defenders) so neither `separatePresnapDefense` nor
-          // `apart.update` wakes up with a stale 2 yd/s offset.
-          let minD = (bodyGirth(a) + bodyGirth(b)) * scale + 0.02;
-          if (presnap && a.side === "D" && b.side === "D") minD += 0.08;
+            // Match scene.js's `bodiesApart * figScale` (plus a small sway cushion
+            // for pre-snap defenders and breathing room for dead-ball defender tags).
+            let minD = (bodyGirth(a) + bodyGirth(b)) * scale + 0.02;
+            if (presnap && a.side === "D" && b.side === "D") minD += 0.08;
+            if (dead && a.side === "D" && b.side === "D") minD = Math.max(minD + 0.28, 1.38);
 
-          let dx = x[j] - x[i];
-          let dy = y[j] - y[i];
-          let d = hypot(dx, dy);
-          if (d >= minD) continue;
-          moved = true;
+            let dx = x[j] - x[i];
+            let dy = y[j] - y[i];
+            let d = hypot(dx, dy);
+            if (d >= minD) continue;
+            moved = true;
 
-          // Pair weights: keep stationary offense anchored when the motion man
-          // crosses behind them, and keep the ball carrier on his true path.
-          let wa = 0.5;
-          let wb = 0.5;
-          if (presnap && moverId) {
-            if (a.id === moverId && b.side === "O") {
-              wa = 1;
-              wb = 0;
-            } else if (b.id === moverId && a.side === "O") {
-              wa = 0;
-              wb = 1;
+            // Pair weights: keep stationary offense anchored when the motion man
+            // crosses behind them, and keep the ball carrier on his true path.
+            let wa = 0.5;
+            let wb = 0.5;
+            if (presnap && moverId) {
+              if (a.id === moverId && b.side === "O") {
+                wa = 1;
+                wb = 0;
+              } else if (b.id === moverId && a.side === "O") {
+                wa = 0;
+                wb = 1;
+              }
+            } else if (carrierId) {
+              if (a.id === carrierId && b.id !== carrierId) {
+                wa = isRunFilm ? 0 : 0.15;
+                wb = 1 - wa;
+              } else if (b.id === carrierId && a.id !== carrierId) {
+                wb = isRunFilm ? 0 : 0.15;
+                wa = 1 - wb;
+              }
             }
-          } else if (carrierId) {
-            if (a.id === carrierId && b.id !== carrierId) {
-              wa = isRunFilm ? 0 : 0.15;
-              wb = 1 - wa;
-            } else if (b.id === carrierId && a.id !== carrierId) {
-              wb = isRunFilm ? 0 : 0.15;
-              wa = 1 - wb;
-            }
-          }
 
-          let ux;
-          let uy;
-          let gap = (minD - d) * 1.02;
-          const rdx = bx[j] - bx[i];
-          const rdy = by[j] - by[i];
-          const rawD = hypot(rdx, rdy);
-          if (presnap && ((a.id === moverId && b.side === "O") || (b.id === moverId && a.side === "O"))) {
-            // Bias the motion man cleanly behind (-y) the QB/tackle box rather
-            // than popping forward into the neutral zone.
-            const moverIsA = a.id === moverId;
-            const mdx = moverIsA ? x[i] - x[j] : x[j] - x[i];
-            let mdy = moverIsA ? y[i] - y[j] : y[j] - y[i];
-            if (mdy > -0.25) mdy = -Math.max(0.35, minD - d);
-            const md = hypot(mdx, mdy) || 1;
-            const mux = mdx / md;
-            const muy = mdy / md;
-            ux = moverIsA ? -mux : mux;
-            uy = moverIsA ? -muy : muy;
-          } else if (!presnap && rawD >= 0.25 && dx * rdx + dy * rdy < 0) {
-            // Never let a warm-start offset keep two players inverted after
-            // they have already passed each other in the simulation.
-            ux = rdx / rawD;
-            uy = rdy / rawD;
-            gap = (minD + d) * 1.02;
-          } else if (!presnap && Math.abs(dx) < 0.14 && (a.vy || 0) * (b.vy || 0) < -1.0) {
-            // Two players passing head-on on the same x-line (e.g. QB dropping
-            // past an I-form fullback stepping up) slip shoulder-to-shoulder.
-            const sign = a.id < b.id ? 1 : -1;
-            ux = sign;
-            uy = 0;
-          } else if (d < 0.04) {
-            // Deterministic cross-axis break so crossing LBs step cleanly past each other.
-            const sign = a.id < b.id ? 1 : -1;
-            if (presnap && a.side === "D" && b.side === "D") {
-              ux = 0.25 * sign;
-              uy = 0.968 * sign;
-            } else {
+            let ux;
+            let uy;
+            let gap = (minD - d) * 1.02;
+            const rdx = bx[j] - bx[i];
+            const rdy = by[j] - by[i];
+            const rawD = hypot(rdx, rdy);
+            if (presnap && ((a.id === moverId && b.side === "O") || (b.id === moverId && a.side === "O"))) {
+              // Bias the motion man cleanly behind (-y) the QB/tackle box rather
+              // than popping forward into the neutral zone.
+              const moverIsA = a.id === moverId;
+              const mdx = moverIsA ? x[i] - x[j] : x[j] - x[i];
+              let mdy = moverIsA ? y[i] - y[j] : y[j] - y[i];
+              if (mdy > -0.25) mdy = -Math.max(0.35, minD - d);
+              const md = hypot(mdx, mdy) || 1;
+              const mux = mdx / md;
+              const muy = mdy / md;
+              ux = moverIsA ? -mux : mux;
+              uy = moverIsA ? -muy : muy;
+            } else if (!presnap && rawD >= 0.25 && dx * rdx + dy * rdy < 0) {
+              // Never let a warm-start offset keep two players inverted after
+              // they have already passed each other in the simulation.
+              ux = rdx / rawD;
+              uy = rdy / rawD;
+              gap = (minD + d) * 1.02;
+            } else if (!presnap && !dead && Math.abs(dx) < 0.14 && (a.vy || 0) * (b.vy || 0) < -1.0) {
+              // Two players passing head-on on the same x-line (e.g. QB dropping
+              // past an I-form fullback stepping up) slip shoulder-to-shoulder.
+              const sign = a.id < b.id ? 1 : -1;
               ux = sign;
               uy = 0;
+            } else if (d < 0.04) {
+              // Deterministic cross-axis break so crossing LBs step cleanly past each other.
+              const sign = a.id < b.id ? 1 : -1;
+              if (presnap && a.side === "D" && b.side === "D") {
+                ux = 0.25 * sign;
+                uy = 0.968 * sign;
+              } else {
+                ux = sign;
+                uy = 0;
+              }
+            } else {
+              ux = dx / d;
+              uy = dy / d;
             }
-          } else {
-            ux = dx / d;
-            uy = dy / d;
-          }
 
-          if (wa > 0) {
-            x[i] -= ux * gap * wa;
-            y[i] -= uy * gap * wa;
-            clampPlayer(i);
-          }
-          if (wb > 0) {
-            x[j] += ux * gap * wb;
-            y[j] += uy * gap * wb;
-            clampPlayer(j);
+            if (wa > 0) {
+              x[i] -= ux * gap * wa;
+              y[i] -= uy * gap * wa;
+              clampPlayer(i);
+            }
+            if (wb > 0) {
+              x[j] += ux * gap * wb;
+              y[j] += uy * gap * wb;
+              clampPlayer(j);
+            }
           }
         }
+        if (!moved) break;
       }
-      if (!moved) break;
+    };
+
+    separateBodies(10);
+
+    // Keep post-whistle defender tags (DE/DB/NB/DT) from sitting flush side-by-side
+    // when two nearby defenders project onto the same screen row in the result shot.
+    if (dead && pose && W > 0 && H > 0) {
+      const basis = poseBasis(pose, W / Math.max(1, H));
+      const headZ = 2.0 * scale;
+      const defIdx = [];
+      for (let i = 0; i < n; i++) if (active[i].side === "D") defIdx.push(i);
+      const minTagDx = 38;
+      const tagOverlapY = 23;
+      for (let pass = 0; pass < 8; pass++) {
+        let moved = false;
+        for (let ai = 0; ai < defIdx.length; ai++) {
+          const i = defIdx[ai];
+          for (let bi = ai + 1; bi < defIdx.length; bi++) {
+            const j = defIdx[bi];
+            if (hypot(x[j] - x[i], y[j] - y[i]) > 6.0) continue;
+            const pi = projectNorm(basis, x[i], y[i], headZ);
+            const pj = projectNorm(basis, x[j], y[j], headZ);
+            if (!pi || !pj) continue;
+            if (Math.abs(pj.y - pi.y) * H >= tagOverlapY) continue;
+            const sx = (pj.x - pi.x) * W;
+            const absSx = Math.abs(sx);
+            if (absSx >= minTagDx) continue;
+            const midX = (x[i] + x[j]) * 0.5;
+            const midY = (y[i] + y[j]) * 0.5;
+            const depth = (midX - pose.x) * basis.F[0] + (midY - pose.y) * basis.F[1] + (headZ - pose.z) * basis.F[2];
+            if (depth < 0.4) continue;
+            const pxPerYd = W / (2 * depth * basis.tanHalf * basis.aspect);
+            const needYd = (minTagDx - absSx + 1) / Math.max(8, pxPerYd);
+            const dir = absSx > 0.5 ? (sx > 0 ? 1 : -1) : active[i].id < active[j].id ? 1 : -1;
+            const shift = needYd * 0.5;
+            x[i] -= basis.R[0] * dir * shift;
+            y[i] -= basis.R[1] * dir * shift;
+            x[j] += basis.R[0] * dir * shift;
+            y[j] += basis.R[1] * dir * shift;
+            clampPlayer(i);
+            clampPlayer(j);
+            moved = true;
+          }
+        }
+        if (!moved) break;
+        separateBodies(3);
+      }
     }
 
     offsets.clear();
+    lastRaw.clear();
     for (let i = 0; i < n; i++) {
       const p = active[i];
+      lastRaw.set(p.id, [bx[i], by[i]]);
       const ox = x[i] - bx[i];
       const oy = y[i] - by[i];
       if (Math.abs(ox) > 1e-5 || Math.abs(oy) > 1e-5) offsets.set(p.id, [ox, oy]);
-      p.x = x[i] - (p.vx || 0) * lead;
-      p.y = y[i] - (p.vy || 0) * lead;
+      p.x = x[i] - (p.vx || 0) * effLead;
+      p.y = y[i] - (p.vy || 0) * effLead;
     }
+    if (dead) deadKey = poseTag;
 
     return () => {
       for (let i = 0; i < n; i++) {
@@ -750,6 +840,7 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
     const routes = showRoutes ? routeList(state) : null;
     const figScale = cam.mode === "all22" ? 1 : 1.25;
     const goal = goalFor(state, call, routes, live, dead, figScale);
+    const snapped = snapNext;
     easeCamera(cam, goal, dt, snapNext);
     snapNext = false;
 
@@ -789,7 +880,9 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
       }
     }
 
-    const restorePos = live ? separator.apply(state, { figScale, dt, cut, lead: lead || 0 }) : null;
+    const restorePos = live
+      ? separator.apply(state, { figScale, dt, cut: cut || snapped, lead: lead || 0, pose: dead ? goal : null, W, H })
+      : null;
     if (!live) separator.clear();
 
     try {
