@@ -62,7 +62,7 @@ export const CHEER = { starts: [0.15, 1.1], sits: 0.4, rises: 0.35, pumps: 0.09,
 const PLAYERS = ["easy", "hips", "crossed", "easy", "knees", "hips", "easy", "crossed"];
 const POSITIONS = ["WR", "OL", "LB", "CB", "QB", "DL", "RB", "TE", "S", "EDGE"];
 // The nearest two of them stand (yards).
-const APART = 0.8;
+const APART = 0.85;
 const KHAKI = "#b6a57e";
 const SLATE = "#2b2f37";
 
@@ -80,6 +80,109 @@ function bright(hex) {
 
 const mixed = (a, b, k) => a + (b - a) * k;
 const ease = (k) => k * k * (3 - 2 * k);
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+// Subtle organic motion while a snap is live or at the line: heads track the
+// ball, standing players and coaches shift weight and breathe on their own
+// rhythms, coaches gesture with their sheets/headsets and pace a short step
+// along the sideline, and seated men lean and pan. Returns a new list with
+// posed copies (leaving `people` itself untouched for cheering() and resets).
+export function idle(people, now, ballY) {
+  const t = Number.isFinite(now) ? now : 0;
+  const by = Number.isFinite(ballY) ? ballY : 50;
+  return people.map((it, n) => {
+    const h = ((n * 2654435761) >>> 0) / 4294967296;
+    const g = ((n * 40503 + 977) % 251) / 251;
+    const ph = h * Math.PI * 2;
+    const freq = 0.22 + g * 0.24;
+    const s1 = Math.sin(t * Math.PI * 2 * freq + ph);
+    const s2 = Math.sin(t * Math.PI * 2 * (freq * 0.53 + 0.08) + ph * 1.7);
+    const s3 = Math.cos(t * Math.PI * 2 * (freq * 1.4 + 0.12) + ph * 0.6);
+    const from = it.pose;
+    const pose = {
+      ...from,
+      hands: [
+        [from.hands[0][0], from.hands[0][1], from.hands[0][2]],
+        [from.hands[1][0], from.hands[1][1], from.hands[1][2]],
+      ],
+      feet: [
+        [from.feet[0][0], from.feet[0][1], from.feet[0][2]],
+        [from.feet[1][0], from.feet[1][1], from.feet[1][2]],
+      ],
+    };
+    const side = it.p.x < FIELD_WIDTH / 2 ? -1 : 1;
+    // Smooth head tracking toward the ball, blended with subtle natural scanning.
+    const wantYaw = clamp(((by - it.p.y) / 15) * side, -0.72, 0.72);
+    const track = it.talks ? 0.3 : 0.78;
+    pose.headYaw = mixed(from.headYaw || 0, wantYaw, track) + s2 * 0.09;
+    pose.headPitch = (from.headPitch || 0) + s1 * 0.035;
+
+    let p = it.p;
+    if (it.role === "coach") {
+      // Coaches pace clearly along the front corridor with walking strides,
+      // signal plays, raise clipboards, and turn to scan the field.
+      const paces = n % 5 === 0 || n % 5 === 3;
+      const paceRate = 0.72 + g * 0.28;
+      const dy = paces ? Math.sin(t * paceRate + ph) * 0.85 : s2 * 0.08;
+      const nx = it.p.x;
+      const ny = clamp(it.p.y + dy, TEAM_AREA.from + 0.8, TEAM_AREA.to - 0.8);
+      let walkTurn = 0;
+      if (paces) {
+        const paceVel = Math.cos(t * paceRate + ph);
+        const walkPhase = t * 5.2 + ph;
+        const stride = Math.sin(walkPhase) * Math.abs(paceVel);
+        pose.feet[0][2] += Math.max(0, stride) * 0.08;
+        pose.feet[1][2] += Math.max(0, -stride) * 0.08;
+        pose.feet[0][1] += stride * 0.14;
+        pose.feet[1][1] -= stride * 0.14;
+        pose.hands[0][0] -= stride * 0.08;
+        pose.hands[1][0] += stride * 0.08;
+        walkTurn = Math.sign(paceVel) * Math.min(0.45, Math.abs(paceVel) * 0.45) * -side;
+      }
+      p = { ...it.p, x: nx, y: ny, facing: it.p.facing + walkTurn + s2 * 0.1 };
+      pose.pitch = (from.pitch || 0) + s1 * 0.04;
+      pose.twist = (from.twist || 0) + s2 * 0.11;
+      pose.pelvisZ = (from.pelvisZ || 0.98) + s3 * 0.018;
+      if (from.stance === "sheet") {
+        pose.hands[0][2] += s1 * 0.14;
+        pose.hands[0][0] += s1 * 0.06;
+      } else if (from.stance === "point") {
+        pose.hands[0][2] += s1 * 0.16;
+        pose.hands[0][1] += s2 * 0.14;
+      } else if (from.stance === "headset") {
+        pose.hands[0][2] += s1 * 0.07;
+        pose.hands[1][2] += s2 * 0.08;
+      } else {
+        pose.hands[0][2] += s1 * 0.08;
+        pose.hands[1][2] -= s1 * 0.06;
+      }
+    } else if (it.role === "player") {
+      const low = from.stance === "kneel" || from.stance === "knees";
+      pose.pitch = (from.pitch || 0) + s1 * (low ? 0.06 : 0.045);
+      pose.twist = (from.twist || 0) + s2 * (it.talks ? 0.18 : 0.11);
+      pose.pelvisZ = (from.pelvisZ || 0.98) + s3 * (low ? 0.025 : 0.02);
+      if (!low) {
+        // Noticeable weight shift, sideline chatter gestures, and staggered claps/adjustments.
+        const shift = s2 * 0.07;
+        p = { ...it.p, y: it.p.y + shift, facing: it.p.facing + s2 * (it.talks ? 0.18 : 0.09) };
+        const wave = Math.max(0, Math.sin(t * (1.1 + g * 0.6) + ph));
+        pose.hands[0][2] += s1 * (it.talks ? 0.13 : 0.07) + wave * 0.06;
+        pose.hands[1][2] += s3 * 0.07 + wave * 0.05;
+        if (it.talks) pose.hands[0][0] += s1 * 0.09;
+      }
+    } else if (it.role === "seated") {
+      pose.pitch = (from.pitch || 0) + s1 * 0.07;
+      pose.twist = (from.twist || 0) + s2 * 0.1;
+      pose.hands[0][2] += s1 * 0.04;
+      pose.hands[1][2] += s1 * 0.04;
+    } else if (it.role === "chains") {
+      pose.pitch = (from.pitch || 0) + s1 * 0.03;
+      pose.twist = (from.twist || 0) + s2 * 0.05;
+      pose.pelvisZ = (from.pelvisZ || 0.98) + s3 * 0.012;
+    }
+    return { ...it, p, pose };
+  });
+}
 
 // The same people with one sideline reacting: `side` is -1 for the home
 // sideline (x = 0) or 1 for the visitors', `since` the seconds since the
@@ -150,46 +253,67 @@ export function sidelinePeople(theme, snap) {
     const add = (role, i, x, y, facing, pose, extra = {}) => {
       const pos = extra.pos || pick(POSITIONS);
       // (Nobody stands on anybody: a man who would moves along a step.)
-      for (let tries = 0; tries < 5 && list.some((it) => Math.hypot(it.p.x - (edge + side * x), it.p.y - y) < APART); tries++) y += APART;
+      for (let tries = 0; tries < 8 && list.some((it) => Math.hypot(it.p.x - (edge + side * x), it.p.y - y) < APART); tries++) {
+        y = y + APART <= TEAM_AREA.to + 1.2 ? y + APART : y - APART;
+      }
       const p = { id: `side${side}${role}${i}`, side: side < 0 ? "O" : "D", pos, x: edge + side * x, y, vx: 0, vy: 0, facing, num: 0, down: 0 };
       const b = { ...buildOf(p, extra.uni || uni), ...(extra.build || {}) };
       b.h *= 0.97 + rnd() * 0.07;
-      list.push({ p, uni: extra.uni || uni, pose, head: extra.head, build: b, role });
+      list.push({ p, uni: extra.uni || uni, pose, head: extra.head, build: b, role, talks: !!extra.talks });
     };
-    // The coaches, in the team's colors: the head coach level with the ball
-    // at the front of the area, the others along it.
+    // The coaches, in the team's colors: the head coach right up front level
+    // with the ball, an assistant conferring close behind him, and three more
+    // staggered unevenly along the team box.
     const polo = bright(colors.primary) > 0.12 ? colors.primary : colors.secondary;
     const coach = { jersey: polo, trim: colors.secondary, pants: side < 0 ? KHAKI : SLATE, socks: side < 0 ? KHAKI : SLATE, shoe: "#e9e9e9", cap: bright(colors.secondary) > 0.85 ? polo : colors.secondary, helmet: polo, mask: polo, stripe: polo };
-    const at = Math.max(TEAM_AREA.from + 3, Math.min(TEAM_AREA.to - 3, los - 1));
-    const staff = [["crossed", 0, 0], ["sheet", 2.6, 0.5], ["headset", -3.1, 0.3], ["point", 7.4, 0.9], ["hips", -8.2, 1.2]];
+    const at = Math.max(TEAM_AREA.from + 3, Math.min(TEAM_AREA.to - 3, los - 0.8));
+    const staff = [
+      ["crossed", 0, 0.05],
+      ["sheet", 2.4, 0.85],
+      ["headset", -4.8, 0.35],
+      ["point", 8.9, 0.95],
+      ["hips", -11.4, 1.05],
+    ];
     staff.forEach(([name, along, deep], i) => {
-      const y = Math.max(TEAM_AREA.from + 1, Math.min(TEAM_AREA.to - 1, at + along + (rnd() - 0.5)));
-      add("coach", i, front + deep + rnd() * 0.5, y, toField + (rnd() - 0.5) * 0.3, stance(name, watch(y)), { head: "cap", uni: coach, pos: "QB", build: { w: 0.8 + rnd() * 0.12, d: 0.92 + rnd() * 0.22, limb: 0.9 } });
+      const y = Math.max(TEAM_AREA.from + 0.8, Math.min(TEAM_AREA.to - 0.8, at + along + (rnd() - 0.5) * 0.8));
+      add("coach", i, front + deep + rnd() * 0.25, y, toField + (rnd() - 0.5) * 0.38, stance(name, watch(y)), { head: "cap", uni: coach, pos: "QB", build: { w: 0.8 + rnd() * 0.12, d: 0.92 + rnd() * 0.22, limb: 0.9 } });
     });
-    // The players not in the game: in twos and threes along the area, most
-    // watching, some turned to each other, a few with their helmets off.
-    for (let g = 0, y = TEAM_AREA.from + 1.5; g < 5; g++) {
-      const n = 1 + Math.floor(rnd() * 3);
-      const deep = front + 1.5 + rnd() * 2.3;
-      for (let k = 0; k < n; k++) {
-        const talks = n > 1 && rnd() < 0.4;
-        const name = k === 0 && g % 3 === 1 ? "kneel" : pick(PLAYERS);
-        const facing = toField + (talks ? (k === 0 ? 1 : -1) * -side * (0.7 + rnd() * 0.5) : (rnd() - 0.5) * 0.8);
-        const look = (talks ? 0 : watch(y)) + (rnd() - 0.5) * 0.3;
-        add("player", `${g}${k}`, deep + (name === "kneel" ? -1.2 : 0) + (rnd() - 0.5) * 0.5, y + k * (0.85 + rnd() * 0.25), facing, stance(name, look), { head: rnd() < 0.3 ? "bare" : undefined });
+    // The players not in the game: grouped into tight organic position-group
+    // clusters (3 to 4 standing shoulder-to-shoulder in staggered ranks) with
+    // clear wide gaps between clusters so the sideline never reads as a row.
+    const clusters = side < 0
+      ? [
+          { y0: 32.0, n: 3, deep: front + 2.4 },
+          { y0: 47.6, n: 4, deep: front + 3.2 },
+          { y0: 63.4, n: 3, deep: front + 2.6 },
+        ]
+      : [
+          { y0: 33.8, n: 3, deep: front + 2.7 },
+          { y0: 49.4, n: 4, deep: front + 2.3 },
+          { y0: 64.2, n: 3, deep: front + 3.3 },
+        ];
+    clusters.forEach((cl, g) => {
+      for (let k = 0; k < cl.n; k++) {
+        const talks = cl.n >= 3 && k >= 1 && k <= 2 && rnd() < 0.55;
+        const name = k === 0 && g === 1 ? "kneel" : pick(PLAYERS);
+        const rank = (k % 2) * 1.15 + (rnd() - 0.5) * 0.45;
+        const py = cl.y0 + k * (0.9 + rnd() * 0.22) + (rnd() - 0.5) * 0.25;
+        const px = Math.min(TEAM_AREA.back - 1.2, Math.max(front + 2.0, cl.deep + rank + (name === "kneel" ? -0.45 : 0)));
+        const facing = toField + (talks ? (k === 1 ? 1 : -1) * -side * (0.85 + rnd() * 0.4) : (rnd() - 0.5) * 0.75);
+        const look = (talks ? 0 : watch(py)) + (rnd() - 0.5) * 0.3;
+        add("player", `${g}${k}`, px, py, facing, stance(name, look), { head: rnd() < 0.35 ? "bare" : undefined, talks });
       }
-      y += n * 0.95 + 3.4 + rnd() * 4;
-      if (y > TEAM_AREA.to - 2) break;
-    }
-    // And on the benches.
-    for (const bench of BENCHES) {
-      const n = 1 + Math.floor(rnd() * 2);
+    });
+    // And on the benches, unevenly grouped rather than one per bench.
+    const benchCounts = side < 0 ? [2, 1, 1] : [1, 1, 2];
+    BENCHES.forEach((bench, bi) => {
+      const n = benchCounts[bi];
       for (let k = 0; k < n; k++) {
-        const y = bench.y + (rnd() - 0.5) * (bench.long - 1.4);
-        if (list.some((it) => it.role === "seated" && it.p.x === edge + side * (bench.off - 0.12) && Math.abs(it.p.y - y) < APART)) continue;
-        add("seated", `${bench.y}${k}`, bench.off - 0.12, y, toField + (rnd() - 0.5) * 0.25, stance(rnd() < 0.6 ? "sit" : "sitBack", (rnd() - 0.5) * 0.9), { head: rnd() < 0.6 ? "bare" : undefined });
+        const y = bench.y + (n === 1 ? (rnd() - 0.5) * 3.8 : (k === 0 ? -1.4 : 1.1) + (rnd() - 0.5) * 1.3);
+        if (list.some((it) => it.role === "seated" && Math.abs(it.p.x - (edge + side * (bench.off - 0.12))) < 0.5 && Math.abs(it.p.y - y) < APART)) continue;
+        add("seated", `${bench.y}${k}`, bench.off - 0.12, y, toField + (rnd() - 0.5) * 0.3, stance(rnd() < 0.58 ? "sit" : "sitBack", (rnd() - 0.5) * 0.9), { head: rnd() < 0.6 ? "bare" : undefined });
       }
-    }
+    });
   }
   // The chain crew, in front of the visitors: a man on each stick and one
   // on the down marker, in black and white.
@@ -200,7 +324,7 @@ export function sidelinePeople(theme, snap) {
   // the two at the ball are not on one spot.)
   [[spots.x, spots.back, -1], [spots.boxX, spots.box, 1], [spots.x, spots.front, 1]].forEach(([x, y, way], i) => {
     const p = { id: `chains${i}`, side: "D", pos: "QB", x: x + CHAINS.behind, y: y + way * CHAINS.beside, vx: 0, vy: 0, facing: Math.PI, num: 0, down: 0 };
-    list.push({ p, uni: crew, pose: stance(way < 0 ? "stickRight" : "stickLeft", Math.max(-0.7, Math.min(0.7, (los - p.y) / 14))), head: "cap", build: { ...buildOf(p), w: 0.84, d: 1 + (i % 2) * 0.2, limb: 0.92 }, role: "chains" });
+    list.push({ p, uni: crew, pose: stance(way < 0 ? "stickRight" : "stickLeft", Math.max(-0.7, Math.min(0.7, (los - p.y) / 14))), head: "cap", build: { ...buildOf(p), w: 0.84, d: 1 + (i % 2) * 0.2, limb: 0.92 }, role: "chains", talks: false });
   });
   return list;
 }

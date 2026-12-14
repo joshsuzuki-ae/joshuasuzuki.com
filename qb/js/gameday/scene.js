@@ -822,7 +822,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // away, is on its feet: the home team's is at x = 0.)
     const won = play.phase === "dead" && !ctx.replay ? wonBy(play) : null;
     stadium.react(won ? ((won === "O") === !(theme && theme.road) ? -1 : 1) : 0, ctx.deadFor);
-    stadium.update(camera.position.y, frame.cheer || 0, now, s.weather ? s.weather.wind : null);
+    stadium.update(camera.position.y, frame.cheer || 0, now, s.weather ? s.weather.wind : null, ballAt ? ballAt.y : s.los);
     return { info, ballAt };
   }
 
