@@ -158,6 +158,7 @@ fi
 if wants world; then
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-gameday.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-players.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-player-looks.test.js
 fi
 
 if wants sim && [[ " ${QB_SIM_SHARDS} " == *" 0 "* ]]; then

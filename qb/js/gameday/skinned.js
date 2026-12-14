@@ -223,39 +223,265 @@ export function createSkinned(opts) {
         pi.push(a, a + 1, a + PU, a + 1, a + PU + 1, a + PU);
       }
   plates.setIndex(pi);
+  // Precompute jersey triangles and bind-space plate extents so each build's
+  // chest and back numbers keep an unwarped rectangular shape and constant
+  // physical size while hugging the reshaped torso.
+  const jerseyTris = [];
+  for (let t = 0; t < model.index.length; t += 3) {
+    const a = model.index[t];
+    const b = model.index[t + 1];
+    const c = model.index[t + 2];
+    if (model.zone[a] === 2 && model.zone[b] === 2 && model.zone[c] === 2) {
+      const dir = Math.sign(model.nor[a * 3] + model.nor[b * 3] + model.nor[c * 3]) || 1;
+      jerseyTris.push([a, b, c, dir]);
+    }
+  }
+  let pMinY = Infinity;
+  let pMaxY = -Infinity;
+  let pMinZ = Infinity;
+  let pMaxZ = -Infinity;
+  for (let i = 0; i < PU * PV * 2; i++) {
+    const py = model.plate.pos[i * 3 + 1];
+    const pz = model.plate.pos[i * 3 + 2];
+    if (py < pMinY) pMinY = py;
+    if (py > pMaxY) pMaxY = py;
+    if (pz < pMinZ) pMinZ = pz;
+    if (pz > pMaxZ) pMaxZ = pz;
+  }
+  const plateWide = pMaxY - pMinY;
+  const plateTall = pMaxZ - pMinZ;
+  const plateZMid = (pMinZ + pMaxZ) * 0.5;
 
-  // Body types. There is one character, so a lineman is that character with
-  // his trunk made wider and deeper (most of all at the waist, which on this
-  // model is an athlete's) and his limbs thicker, each about the bone it
-  // hangs on. In the bind pose he stands upright with his arms straight out.
+  // Body types. There is one character, so each position's build reshapes
+  // the trunk (barrel middles and wider hips on linemen and the jumbo
+  // fullback, trim athletic waists on skill players), the thighs and calves,
+  // and the shoulder pads (flattening the base mesh's spherical shoulder
+  // balloons into slim, sloping pads on QBs/WRs/DBs and broad, flat-deck
+  // blocking pads on linemen/LBs/TEs). Recomputed welded normals match the
+  // reshaped planes so light reads pad structure instead of smooth spheres.
   const TRUNK = 1;
-  const ARM = 2;
-  const LEG = 3;
-  const partOf = H.bones.map((b) => (/^(pelvis|spine_)/.test(b.name) ? TRUNK : /^(clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky)/.test(b.name) ? ARM : /^(thigh|calf)/.test(b.name) ? LEG : 0));
-  const zHip = bp[B("pelvis")].z;
-  const zSh = bp[B("upperarm_l")].z;
-  const bump = (z) => {
-    const t = Math.max(0, Math.min(1, (z - zHip + 0.08) / (zSh - 0.1 - zHip + 0.08)));
-    return Math.sin(t * Math.PI) ** 1.5;
+  const CLAV = 2;
+  const UPPERARM = 3;
+  const FOREARM = 4;
+  const THIGH = 5;
+  const CALF = 6;
+  const partOf = H.bones.map((b) =>
+    /^(pelvis|spine_)/.test(b.name) ? TRUNK :
+    /^clavicle/.test(b.name) ? CLAV :
+    /^upperarm/.test(b.name) ? UPPERARM :
+    /^(lowerarm|hand|thumb|index|middle|ring|pinky)/.test(b.name) ? FOREARM :
+    /^thigh/.test(b.name) ? THIGH :
+    /^calf/.test(b.name) ? CALF : 0
+  );
+  const shY0 = Math.abs(bp[B("upperarm_l")].y);
+  const armSpan = Math.abs(bp[B("lowerarm_l")].y) - shY0 || 0.26;
+  const ss = (a, b, x) => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const weldOf = (pos, n) => {
+    const map = new Map();
+    const groups = new Int32Array(n);
+    for (let i = 0; i < n; i++) {
+      const k = `${Math.round(pos[i * 3] * 1e4)},${Math.round(pos[i * 3 + 1] * 1e4)},${Math.round(pos[i * 3 + 2] * 1e4)}`;
+      let g = map.get(k);
+      if (g === undefined) {
+        g = map.size;
+        map.set(k, g);
+      }
+      groups[i] = g;
+    }
+    return { groups, count: map.size };
+  };
+  const nearWeld = weldOf(model.pos, H.verts);
+  const farWeld = weldOf(model.far.pos, model.far.verts);
+  const recomputeNormals = (pos, index, weld, srcNor, sj, zone, n) => {
+    const acc = new Float32Array(weld.count * 3);
+    const groups = weld.groups;
+    for (let t = 0; t < index.length; t += 3) {
+      const i0 = index[t];
+      const i1 = index[t + 1];
+      const i2 = index[t + 2];
+      const ax = pos[i1 * 3] - pos[i0 * 3];
+      const ay = pos[i1 * 3 + 1] - pos[i0 * 3 + 1];
+      const az = pos[i1 * 3 + 2] - pos[i0 * 3 + 2];
+      const bx = pos[i2 * 3] - pos[i0 * 3];
+      const by = pos[i2 * 3 + 1] - pos[i0 * 3 + 1];
+      const bz = pos[i2 * 3 + 2] - pos[i0 * 3 + 2];
+      const nx = ay * bz - az * by;
+      const ny = az * bx - ax * bz;
+      const nz = ax * by - ay * bx;
+      for (const idx of [i0, i1, i2]) {
+        const g = groups[idx] * 3;
+        acc[g] += nx;
+        acc[g + 1] += ny;
+        acc[g + 2] += nz;
+      }
+    }
+    const out = new Int8Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      if (sj[i * 4] === iHead || (zone && zone[i] === 6)) {
+        out[i * 3] = srcNor[i * 3];
+        out[i * 3 + 1] = srcNor[i * 3 + 1];
+        out[i * 3 + 2] = srcNor[i * 3 + 2];
+        continue;
+      }
+      const g = groups[i] * 3;
+      const l = Math.hypot(acc[g], acc[g + 1], acc[g + 2]) || 1;
+      out[i * 3] = Math.max(-127, Math.min(127, Math.round((acc[g] / l) * 127)));
+      out[i * 3 + 1] = Math.max(-127, Math.min(127, Math.round((acc[g + 1] / l) * 127)));
+      out[i * 3 + 2] = Math.max(-127, Math.min(127, Math.round((acc[g + 2] / l) * 127)));
+    }
+    return new THREE.BufferAttribute(out, 3, true);
+  };
+  const projectPlates = (bodyArr, bodyNor, hScale, fallbackPos) => {
+    const count = PU * PV * 2;
+    const pos = new Float32Array(count * 3);
+    const nor = new Int8Array(count * 3);
+    const sj = new Uint16Array(count * 4);
+    const sw = new Uint8Array(count * 4);
+    const h = hScale || 1;
+    const halfW = (plateWide * 0.5) / h;
+    const halfH = (plateTall * 0.5) / h;
+    // Filter jersey triangles to the torso region overlapping the number plate.
+    const front = [];
+    const back = [];
+    for (let t = 0; t < jerseyTris.length; t++) {
+      const [a, b, c, dir] = jerseyTris[t];
+      const ay = bodyArr[a * 3 + 1], by = bodyArr[b * 3 + 1], cy = bodyArr[c * 3 + 1];
+      if (Math.max(ay, by, cy) < -halfW - 0.02 || Math.min(ay, by, cy) > halfW + 0.02) continue;
+      const az = bodyArr[a * 3 + 2], bz = bodyArr[b * 3 + 2], cz = bodyArr[c * 3 + 2];
+      if (Math.max(az, bz, cz) < plateZMid - halfH - 0.02 || Math.min(az, bz, cz) > plateZMid + halfH + 0.02) continue;
+      (dir > 0 ? front : back).push([a, b, c]);
+    }
+    const mixW = new Map();
+    let idx = 0;
+    for (const dir of [1, -1]) {
+      const tris = dir > 0 ? front : back;
+      for (let rv = 0; rv < PV; rv++) {
+        const z = plateZMid + ((rv / (PV - 1)) * 2 - 1) * halfH;
+        for (let ru = 0; ru < PU; ru++) {
+          const y = ((ru / (PU - 1)) * 2 - 1) * halfW * dir;
+          let bestX = -Infinity;
+          let bestTri = null;
+          let bwa = 0, bwb = 0, bwc = 0;
+          for (let t = 0; t < tris.length; t++) {
+            const [a, b, c] = tris[t];
+            const ay = bodyArr[a * 3 + 1], az = bodyArr[a * 3 + 2];
+            const by = bodyArr[b * 3 + 1], bz = bodyArr[b * 3 + 2];
+            const cy = bodyArr[c * 3 + 1], cz = bodyArr[c * 3 + 2];
+            const den = (by - ay) * (cz - az) - (cy - ay) * (bz - az);
+            if (Math.abs(den) < 1e-12) continue;
+            const wb = ((y - ay) * (cz - az) - (cy - ay) * (z - az)) / den;
+            if (wb < -1e-5) continue;
+            const wc = ((by - ay) * (z - az) - (y - ay) * (bz - az)) / den;
+            if (wc < -1e-5) continue;
+            const wa = 1 - wb - wc;
+            if (wa < -1e-5) continue;
+            const x = bodyArr[a * 3] * wa + bodyArr[b * 3] * wb + bodyArr[c * 3] * wc;
+            if (x * dir > bestX) {
+              bestX = x * dir;
+              bestTri = [a, b, c];
+              bwa = wa;
+              bwb = wb;
+              bwc = wc;
+            }
+          }
+          if (bestTri) {
+            const [a, b, c] = bestTri;
+            const nx = bodyNor[a * 3] * bwa + bodyNor[b * 3] * bwb + bodyNor[c * 3] * bwc;
+            const ny = bodyNor[a * 3 + 1] * bwa + bodyNor[b * 3 + 1] * bwb + bodyNor[c * 3 + 1] * bwc;
+            const nz = bodyNor[a * 3 + 2] * bwa + bodyNor[b * 3 + 2] * bwb + bodyNor[c * 3 + 2] * bwc;
+            const nl = Math.hypot(nx, ny, nz) || 1;
+            const ux = nx / nl;
+            const uy = ny / nl;
+            const uz = nz / nl;
+            const off = Math.min(0.014, 0.008 / Math.max(0.55, Math.abs(ux)));
+            pos[idx * 3] = bestX * dir + dir * off;
+            pos[idx * 3 + 1] = y;
+            pos[idx * 3 + 2] = z;
+            nor[idx * 3] = Math.max(-127, Math.min(127, Math.round(ux * 127)));
+            nor[idx * 3 + 1] = Math.max(-127, Math.min(127, Math.round(uy * 127)));
+            nor[idx * 3 + 2] = Math.max(-127, Math.min(127, Math.round(uz * 127)));
+            mixW.clear();
+            const ws = [bwa, bwb, bwc];
+            for (let k = 0; k < 3; k++) {
+              const vi = bestTri[k];
+              const wk = ws[k];
+              for (let m = 0; m < 4; m++) {
+                const j = model.sj[vi * 4 + m];
+                const wv = (model.sw[vi * 4 + m] / 255) * wk;
+                if (wv > 0) mixW.set(j, (mixW.get(j) || 0) + wv);
+              }
+            }
+            const top = [...mixW].sort((p, q) => q[1] - p[1]).slice(0, 4);
+            while (top.length < 4) top.push([top[0] ? top[0][0] : 0, 0]);
+            const sum = top.reduce((s, e) => s + e[1], 0) || 1;
+            let rem = 255;
+            for (let m = 0; m < 4; m++) {
+              sj[idx * 4 + m] = top[m][0];
+              const byte = m === 3 ? rem : Math.round((top[m][1] / sum) * 255);
+              sw[idx * 4 + m] = Math.max(0, Math.min(255, byte));
+              rem -= sw[idx * 4 + m];
+            }
+            if (rem !== 0) sw[idx * 4] = Math.max(0, Math.min(255, sw[idx * 4] + rem));
+          } else {
+            pos[idx * 3] = fallbackPos[idx * 3];
+            pos[idx * 3 + 1] = y;
+            pos[idx * 3 + 2] = z;
+            for (let m = 0; m < 3; m++) nor[idx * 3 + m] = model.plate.nor[idx * 3 + m];
+            for (let m = 0; m < 4; m++) {
+              sj[idx * 4 + m] = model.plate.sj[idx * 4 + m];
+              sw[idx * 4 + m] = model.plate.sw[idx * 4 + m];
+            }
+          }
+          idx++;
+        }
+      }
+    }
+    return {
+      pos: new THREE.BufferAttribute(pos, 3),
+      nor: new THREE.BufferAttribute(nor, 3, true),
+      sj: new THREE.BufferAttribute(sj, 4),
+      sw: new THREE.BufferAttribute(sw, 4, true),
+    };
   };
   const shapes = new Map();
   function shapeOf(b) {
-    const key = `${b.w}:${b.d}:${b.limb}`;
+    const belly = b.belly ?? Math.max(0, (b.d - 1.05) * 2.2);
+    const thigh = b.thigh ?? b.limb;
+    const pad = b.pad ?? Math.max(0.18, Math.min(1.0, 0.25 + (b.w - 0.9) * 2.0));
+    const hScale = b.h ?? 1;
+    const key = `${b.w}:${b.d}:${b.limb}:${belly}:${thigh}:${pad}:${hScale}`;
     let sh = shapes.get(key);
     if (sh) return sh;
-    const wide = 1 + (b.w - 1) * 0.7;
-    const deep = 1 + (b.d - 1) * 0.6;
-    const thick = 1 + (b.limb - 1) * 0.8;
-    const bend = (src, sj, sw, n) => {
+    const wide = 1 + (b.w - 1) * 0.65;
+    const deep = 1 + (b.d - 1) * 0.55;
+    const armThick = 1 + (b.limb - 1) * 0.72;
+    const thighScale = 1 + (thigh - 1) * 0.85;
+    const calfBase = 0.5 * b.limb + 0.5 * thigh;
+    // Flat-deck pad top height: slim pads sit lower and slope naturally;
+    // broad blocking pads form a crisp horizontal shelf rather than a dome.
+    const deckZ = 1.576 + 0.024 * pad;
+    const shYScale = wide + (pad - 0.6) * 0.2;
+    const outSh = 0.145 * (shYScale - 1);
+    const bend = (src, sj, sw, n, plateCount = 0) => {
       const out = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) {
         const x = src[i * 3];
         const y = src[i * 3 + 1];
         const z = src[i * 3 + 2];
-        const waist = bump(z);
-        // Past the breastbone's side the trunk only moves out, so the arms
-        // ride out with it.
-        const out1 = Math.sign(y) * Math.min(Math.abs(y), 0.13) * (wide * (1 + (b.w - 1) * 0.8 * waist) - 1);
+        const ay = Math.abs(y);
+        const sy = Math.sign(y);
+        // Waist bell curve fills out the pinched superhero waist into a
+        // barrel middle on linemen and the jumbo fullback.
+        const wt = Math.max(0, Math.min(1, (z - 0.94) / 0.52));
+        const waist = Math.sin(wt * Math.PI) ** 1.3;
+        const ht = Math.max(0, Math.min(1, (z - 0.88) / 0.30));
+        const hip = Math.sin(ht * Math.PI) ** 1.3;
+        const upper = ss(1.30, 1.50, z);
+        const yScale = wide * (1 + belly * (0.48 * waist + 0.18 * hip)) + (pad - 0.6) * 0.2 * upper;
+        const outTrunk = sy * Math.min(ay, 0.145) * (yScale - 1);
         let nx = 0;
         let ny = 0;
         let nz = 0;
@@ -266,16 +492,90 @@ export function createSkinned(opts) {
           const part = partOf[j];
           const a = bp[j];
           if (part === TRUNK) {
-            nx += w * (-0.02 + (x + 0.02) * deep * (1 + (b.d - 1) * 0.9 * waist));
-            ny += w * (y + out1);
+            const xc = -0.025;
+            // Expand front belly and mid-back into a solid barrel; keep the
+            // lower-glute projection restrained so pants read as padded
+            // football trousers rather than oversized superhero glutes.
+            const aboveGlute = ss(1.06, 1.24, z);
+            const rearScale = 0.2 + 0.24 * aboveGlute;
+            const bellyX = belly * (x > xc ? 0.58 : rearScale) * waist + belly * (x > xc ? 0.24 : 0.08) * hip;
+            const padX = upper * (pad < 0.6 ? -(0.6 - pad) * 0.38 : (pad - 0.6) * 0.06);
+            let tx = xc + (x - xc) * deep * (1 + bellyX) * (1 + padX);
+            let ty = y + outTrunk;
+            let tz = z;
+            // Smooth the central gluteal crease slightly like football pants
+            // with tailbone/hip pads.
+            if (x < -0.09 && z > 0.88 && z < 1.14 && ay < 0.06) {
+              const cleft = (1 - ay / 0.06) * Math.sin(Math.max(0, Math.min(1, (z - 0.88) / 0.26)) * Math.PI);
+              tx -= 0.016 * (0.4 + 0.6 * belly) * cleft;
+            }
+            // Sculpt the upper chest / back pad yoke so it reads as a flat
+            // pad plane rather than a puffed balloon.
+            if (z > 1.46 && ay > 0.05) {
+              const top = ss(1.46, 1.60, z) * ss(0.05, 0.12, ay);
+              const wantZ = pad < 0.45 ? 1.505 + (z - 1.505) * (0.48 + 0.5 * pad) - ay * (0.45 - pad) * 0.17 : z > deckZ ? deckZ + (z - deckZ) * 0.16 : z + Math.max(0, deckZ - z) * 0.16 * ss(0.14, 0.24, ay);
+              tz = z + (wantZ - z) * top;
+              const sqX = 0.72 + 0.22 * pad;
+              tx = xc + (tx - xc) * (1 + (sqX - 1) * top * 0.55);
+            }
+            nx += w * tx;
+            ny += w * ty;
+            nz += w * tz;
+          } else if (part === CLAV) {
+            // Clavicle / pad arch: flatten the tall spherical dome and set
+            // pad thickness by position.
+            const xc = -0.035;
+            const top = ss(1.46, 1.59, z) * ss(0.05, 0.11, ay);
+            const padXScale = (0.62 + 0.34 * pad) * (0.86 + 0.14 * deep);
+            const tx = xc + (x - xc) * padXScale;
+            const ty = y + outTrunk - sy * Math.max(0, 0.55 - pad) * 0.018 * ss(0.1, 0.26, ay);
+            const wantZ = pad < 0.45 ? 1.505 + (z - 1.505) * (0.48 + 0.46 * pad) - ay * (0.45 - pad) * 0.18 : z > deckZ ? deckZ + (z - deckZ) * 0.15 : z + Math.max(0, deckZ - z) * 0.2 * ss(0.14, 0.25, ay);
+            const tz = z + (wantZ - z) * top;
+            nx += w * tx;
+            ny += w * ty;
+            nz += w * tz;
+          } else if (part === UPPERARM) {
+            // Deltoid pad cap near the shoulder (along < 0.50) forms a flat,
+            // beveled pad cap that tapers crisply into the bicep below the
+            // sleeve cuff instead of reading like a smooth balloon.
+            const along = Math.max(0, (ay - shY0) / armSpan);
+            const inPad = 1 - ss(0.15, 0.48, along);
+            const capX = 0.58 + 0.34 * pad;
+            const capZTop = 0.42 + 0.36 * pad;
+            const capZBot = 0.82 + 0.16 * pad;
+            const sx = armThick * (1 - inPad) + capX * inPad;
+            const sz = z > a.z ? armThick * (1 - inPad) + capZTop * inPad : armThick * (1 - inPad) + capZBot * inPad;
+            const tx = a.x + (x - a.x) * sx;
+            const dz = (z - a.z) * sz;
+            let tz = a.z + dz;
+            if (inPad > 0.01 && tz > deckZ) tz -= (tz - deckZ) * 0.82 * inPad;
+            if (inPad > 0.01 && pad < 0.45 && z > a.z) tz -= (0.45 - pad) * 0.044 * inPad * ss(0.0, 0.09, z - a.z);
+            const ty = y + sy * outSh - sy * (0.55 - pad) * 0.024 * inPad;
+            nx += w * tx;
+            ny += w * ty;
+            nz += w * tz;
+          } else if (part === FOREARM) {
+            nx += w * (a.x + (x - a.x) * armThick);
+            ny += w * (y + sy * outSh);
+            nz += w * (a.z + (z - a.z) * armThick);
+          } else if (part === THIGH) {
+            // Thick quads and outer thighs on linemen, jumbo FB, and RBs,
+            // with gentler rear-glute expansion so pants stay proportionate.
+            const upT = ss(0.58, 0.98, z);
+            const hipOut = sy * 0.026 * belly * upT;
+            const rearGlute = x < a.x ? ss(0.84, 1.02, z) : 0;
+            const sX = 1 + (thigh - 1) * (0.85 - 0.32 * rearGlute) + belly * 0.06 * upT * (1 - rearGlute);
+            const sY = thighScale * (1 + belly * 0.09 * upT);
+            nx += w * (a.x + (x - a.x) * sX);
+            ny += w * (a.y + (y - a.y) * sY + hipOut);
             nz += w * z;
-          } else if (part === ARM) {
-            nx += w * (a.x + (x - a.x) * thick);
-            ny += w * (y + out1);
-            nz += w * (a.z + (z - a.z) * thick);
-          } else if (part === LEG) {
-            nx += w * (a.x + (x - a.x) * thick);
-            ny += w * (a.y + (y - a.y) * thick);
+          } else if (part === CALF) {
+            // Calf scales with limb+thigh near the knee and tapers cleanly
+            // down into the ankle/cleat.
+            const cFrac = ss(0.14, 0.56, z);
+            const sC = 1 + (calfBase - 1) * 0.65 * cFrac;
+            nx += w * (a.x + (x - a.x) * sC);
+            ny += w * (a.y + (y - a.y) * sC);
             nz += w * z;
           } else {
             nx += w * x;
@@ -283,13 +583,30 @@ export function createSkinned(opts) {
             nz += w * z;
           }
         }
+        // Keep chest/back number plates proud of reshaped barrel/slim jerseys.
+        if (plateCount > 0) {
+          const front = i < plateCount;
+          nx += (front ? 1 : -1) * (0.008 + 0.006 * belly);
+        }
         out[i * 3] = nx;
         out[i * 3 + 1] = ny;
         out[i * 3 + 2] = nz;
       }
-      return new THREE.BufferAttribute(out, 3);
+      return out;
     };
-    sh = { key, body: bend(model.pos, model.sj, model.sw, H.verts), far: bend(model.far.pos, model.far.sj, model.far.sw, model.far.verts), plate: bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2) };
+    const bodyArr = bend(model.pos, model.sj, model.sw, H.verts);
+    const farArr = bend(model.far.pos, model.far.sj, model.far.sw, model.far.verts);
+    const bodyNorAttr = recomputeNormals(bodyArr, model.index, nearWeld, model.nor, model.sj, model.zone, H.verts);
+    const fallbackPlate = bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2, PU * PV);
+    const plate = projectPlates(bodyArr, bodyNorAttr.array, hScale, fallbackPlate);
+    sh = {
+      key,
+      body: new THREE.BufferAttribute(bodyArr, 3),
+      bodyNor: bodyNorAttr,
+      far: new THREE.BufferAttribute(farArr, 3),
+      farNor: recomputeNormals(farArr, model.far.index, farWeld, model.far.nor, model.far.sj, model.far.zone, model.far.verts),
+      plate,
+    };
     shapes.set(key, sh);
     return sh;
   }
@@ -365,9 +682,10 @@ export function createSkinned(opts) {
 
   const tmpC = new THREE.Color();
   // His build and his uniform on one of his bodies.
-  function wear(part, it, m, position) {
+  function wear(part, it, m, position, normal) {
     const u = it.uni;
     part.mesh.geometry.setAttribute("position", position);
+    if (normal) part.mesh.geometry.setAttribute("normal", normal);
     const skin = u.skin || SKIN[it.build.skin];
     // (After his gloves: his eyes, the tape on his wrists, then his belt
     // and the cuffs of his sleeves, in his uniform's trim.)
@@ -388,9 +706,12 @@ export function createSkinned(opts) {
   }
   function paint(pl, it) {
     const sh = shapeOf(it.build);
-    wear(pl.far, it, model.far, sh.far);
-    if (pl.near) wear(pl.near, it, model, sh.body);
-    pl.number.geometry.setAttribute("position", sh.plate);
+    wear(pl.far, it, model.far, sh.far, sh.farNor);
+    if (pl.near) wear(pl.near, it, model, sh.body, sh.bodyNor);
+    pl.number.geometry.setAttribute("position", sh.plate.pos);
+    pl.number.geometry.setAttribute("normal", sh.plate.nor);
+    pl.number.geometry.setAttribute("skinIndex", sh.plate.sj);
+    pl.number.geometry.setAttribute("skinWeight", sh.plate.sw);
     // His number's cell on the sheet, on both plates.
     const [cu, cv, cw, ch] = opts.numbers.cell(it.p.side, Math.max(0, Math.min(99, it.p.num || 0)));
     let q = 0;
@@ -446,18 +767,19 @@ export function createSkinned(opts) {
     if (headShadow) headShadow.visible = false;
     list.forEach((it, n) => {
       const p = it.p;
-      const b = it.build || (it.build = buildOf(p));
+      const b = it.build || (it.build = buildOf(p, it.uni));
       const J = it.J || solve(it.pose, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
       const pl = player(n);
-      const key = `${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${b.w}:${b.d}:${b.limb}:${opts.numbers.version}`;
+      const key = `${it.uni.team || ""}:${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${b.w}:${b.d}:${b.limb}:${b.belly ?? 0}:${b.thigh ?? b.limb}:${b.pad ?? 0.6}:${b.h ?? 1}:${opts.numbers.version}`;
       if (key !== pl.key) {
         pl.key = key;
         paint(pl, it);
       }
       if (it.near && !pl.near) {
         pl.near = pl.makeNear();
-        wear(pl.near, it, model, shapeOf(b).body);
+        const sh = shapeOf(b);
+        wear(pl.near, it, model, sh.body, sh.bodyNor);
       }
       // One body in the picture; the far copy alone in the shadow pass.
       const near = !!it.near;

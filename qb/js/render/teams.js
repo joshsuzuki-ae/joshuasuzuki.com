@@ -55,6 +55,7 @@ const AWAY_JERSEY = "#F3F2EE";
 // the visitors in white.
 export function uniform(team, home) {
   return {
+    team: team.abbr,
     jersey: home ? team.homeJersey : AWAY_JERSEY,
     number: home ? team.homeNumber : team.awayNumber,
     outline: home ? team.homeOutline : team.awayOutline,

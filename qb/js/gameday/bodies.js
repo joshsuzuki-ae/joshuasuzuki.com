@@ -533,7 +533,7 @@ export function createBodies(opts) {
 
   // A two-bone limb as one tube: straight along each bone, rounding the
   // joint over `soft` yards so the surface bends instead of creasing.
-  function limb(o, A, B, C, table, seg, ref, rs, k) {
+  function limb(o, A, B, C, table, seg, ref, rs, k, upperScale = rs) {
     const u1 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
     const u2 = [C[0] - B[0], C[1] - B[1], C[2] - B[2]];
     const L1 = Math.hypot(u1[0], u1[1], u1[2]) || 1e-6;
@@ -581,7 +581,9 @@ export function createBodies(opts) {
         T = norm([(1 - u) * u1[0] + u * u2[0], (1 - u) * u1[1] + u * u2[1], (1 - u) * u1[2] + u * u2[2]]);
       }
       const Zv = cross(X, T);
-      o = ring(o, px, py, pz, X, Zv, r[1] * rs * k, r[1] * rs * k, r[2] * k, seg);
+      const blend = Math.max(0, Math.min(1, (r[0] - 0.38) / 0.2));
+      const rad = r[1] * (upperScale + (rs - upperScale) * blend) * k;
+      o = ring(o, px, py, pz, X, Zv, rad, rad, r[2] * k, seg);
     }
     return o;
   }
@@ -590,8 +592,8 @@ export function createBodies(opts) {
   // oversizes the figures; x and y draw a player away from p.x, p.y; J is
   // his joints already worked out (see captured.js), drawn instead of pose.
   function update(list, scale = 1) {
-    const key = list.map((it) => `${it.p.id}:${it.uni.jersey}:${it.uni.pants}:${it.alpha ?? 1}:${it.p.num}`).join("|");
-    for (const it of list) if (!it.build) it.build = buildOf(it.p);
+    const key = list.map((it) => `${it.uni.team || ""}:${it.p.id}:${it.uni.jersey}:${it.uni.pants}:${it.alpha ?? 1}:${it.p.num}`).join("|");
+    for (const it of list) if (!it.build) it.build = buildOf(it.p, it.uni);
     if (key !== colorKey) {
       colorKey = key;
       paintColors(list);
@@ -608,9 +610,21 @@ export function createBodies(opts) {
       const J = it.J || solve(spec, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
       o = n * VERTS * 3;
+      const thigh = b.thigh ?? b.limb;
+      const belly = b.belly ?? 0;
+      const pad = b.pad ?? 0.6;
+      const calfScale = 0.55 * b.limb + 0.45 * thigh;
+      const torsoScale = (t) => {
+        const wt = Math.max(0, Math.min(1, (t + 0.06) / 0.46));
+        const wBell = Math.sin(wt * Math.PI) ** 1.3;
+        const pZone = Math.max(0, Math.min(1, (t - 0.36) / 0.22));
+        const padW = 1 + (pad - 0.6) * 0.26 * pZone;
+        const padD = 1 + (pad - 0.6) * 0.28 * pZone;
+        return [b.w * (1 + belly * 0.24 * wBell) * padW, b.d * (1 + belly * 0.28 * wBell) * padD];
+      };
       for (let s = 0; s < 2; s++) {
         const L = J.legs[s];
-        o = limb(o, L.hip, L.knee, L.ankle, LEG, SEG_LEG, J.hipRight, b.limb, k);
+        o = limb(o, L.hip, L.knee, L.ankle, LEG, SEG_LEG, J.hipRight, calfScale, k, thigh);
       }
       for (let s = 0; s < 2; s++) {
         const A = J.arms[s];
@@ -626,29 +640,39 @@ export function createBodies(opts) {
         const d = X[0] * T[0] + X[1] * T[1] + X[2] * T[2];
         X = norm([X[0] - T[0] * d, X[1] - T[1] * d, X[2] - T[2] * d]);
         const Zv = cross(T, X);
-        o = ring(o, J.pelvis[0] + T[0] * t * k, J.pelvis[1] + T[1] * t * k, J.pelvis[2] + T[2] * t * k, X, Zv, r[1] * b.w * k, r[2] * b.d * k, r[3] * k, SEG_TORSO);
+        const [tw, td] = torsoScale(t);
+        o = ring(o, J.pelvis[0] + T[0] * t * k, J.pelvis[1] + T[1] * t * k, J.pelvis[2] + T[2] * t * k, X, Zv, r[1] * tw * k, r[2] * td * k, r[3] * k, SEG_TORSO);
       }
       if (numbers) {
         const X = norm([J.right[0], J.right[1], J.right[2]]);
         const Zv = cross(T, X);
+        const nh = b.h || 1;
+        const tMid = 0.325;
+        const tSpan = 0.27 / nh;
+        const halfY = 0.135 / nh;
         for (let f = 0; f < 2; f++) {
           let q = (n * 2 + f) * NUM_U * NUM_V * 3;
-          const mid = f === 0 ? Math.PI * 1.5 : Math.PI * 0.5;
+          const sign = f === 0 ? -1 : 1;
           for (let v = 0; v < NUM_V; v++) {
-            const t = 0.19 + (v / (NUM_V - 1)) * 0.27;
+            const t = tMid + (v / (NUM_V - 1) - 0.5) * tSpan;
             const [w, d, oz] = torsoAt(t);
+            const [tw, td] = torsoScale(t);
+            const rx = w * tw;
+            const rz = d * td;
             for (let uu = 0; uu < NUM_U; uu++) {
-              const a = mid - 0.86 + (uu / (NUM_U - 1)) * 1.72;
-              const c = Math.cos(a);
-              const s = Math.sin(a);
-              const pa = c * w * b.w * k * 1.012;
-              const pb = (s * d * b.d + oz) * k * 1.012 + (f === 0 ? -0.004 : 0.004);
+              // Fixed physical width across every build so numbers never
+              // stretch or tilt on wide barrel torsos.
+              const py = (uu / (NUM_U - 1) - 0.5) * 2 * halfY * -sign;
+              const ca = Math.max(-0.92, Math.min(0.92, py / (rx || 1)));
+              const sa = sign * Math.sqrt(Math.max(0.05, 1 - ca * ca));
+              const pa = ca * rx * k * 1.015;
+              const pb = (sa * rz + oz) * k * 1.015 + sign * 0.006 * k;
               numPos[q] = J.pelvis[0] + T[0] * t * k + X[0] * pa + Zv[0] * pb;
               numPos[q + 1] = J.pelvis[1] + T[1] * t * k + X[1] * pa + Zv[1] * pb;
               numPos[q + 2] = J.pelvis[2] + T[2] * t * k + X[2] * pa + Zv[2] * pb;
-              const nx = X[0] * c * d + Zv[0] * s * w;
-              const ny = X[1] * c * d + Zv[1] * s * w;
-              const nz = X[2] * c * d + Zv[2] * s * w;
+              const nx = X[0] * ca * rz + Zv[0] * sa * rx;
+              const ny = X[1] * ca * rz + Zv[1] * sa * rx;
+              const nz = X[2] * ca * rz + Zv[2] * sa * rx;
               const l = Math.hypot(nx, ny, nz) || 1;
               numNor[q] = nx / l;
               numNor[q + 1] = ny / l;

@@ -5,6 +5,7 @@ import { seen, memoryFade } from "../sim/vision.js";
 import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet, paintNumber } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
+import { buildOf } from "./rig.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
@@ -590,7 +591,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       const on = ctx.replay ? run : after.get(p.id) || run;
       // (A defender before the snap, on a step or swaying: createBefore.)
       const led = before.get(p.id);
-      const it = { p, uni, pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, lead), y: aheadY(p, lead), v: on ? [on.vx, on.vy] : null };
+      const it = { p, uni, build: buildOf(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, lead), y: aheadY(p, lead), v: on ? [on.vx, on.vy] : null };
       if (on && on !== run) {
         it.x += on.dx;
         it.y += on.dy;
