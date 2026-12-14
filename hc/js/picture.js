@@ -13,6 +13,7 @@ import {
 } from "../../qb/js/look.js";
 import { FIELD_WIDTH, CENTER_X } from "../../qb/js/sim/field.js";
 import { sin, cos, hypot } from "../../qb/js/sim/math.js";
+import { whoFalls } from "../../qb/js/gameday/motion.js";
 import { drawDiagram, drawBackfieldChips, isBackfieldBehindLine, routeList } from "./diagram.js";
 import { playOf } from "./call.js";
 import { isCustomCall, effectiveCustomPlan } from "./custom.js";
@@ -66,7 +67,7 @@ export function createDrawnSeparator() {
     deadKey = null;
   };
 
-  function apply(state, { figScale = 1.25, dt = 0, cut = false, lead = 0, pose = null, W = 0, H = 0 } = {}) {
+  function apply(state, { figScale = 1.25, dt = 0, cut = false, lead = 0, pose = null, W = 0, H = 0, on3d = false } = {}) {
     if (!state) {
       clear();
       return () => {};
@@ -81,6 +82,47 @@ export function createDrawnSeparator() {
     const presnap = state.phase === "presnap";
     const dead = state.phase === "dead";
     if (!dead) deadKey = null;
+
+    // On 3D Gameday, scene.js already owns live separation (apart.update with
+    // freed-rusher brush/easing), post-whistle tackle carry/back-fall/coasting
+    // (tacklePlan/tackleCarry/after.update/captured.js), and non-overlapping
+    // defender tags (overlay.js placeTagBox). Mutating state.p.x/y after the
+    // snap there fights the tackle carry and jumps piles at the whistle, so on
+    // 3D we only ease out any pre-snap residual offset after the snap and leave
+    // live play and dead ball untouched.
+    if (on3d && !presnap) {
+      if (offsets.size === 0) return () => {};
+      const returnStep = dead ? 0 : 3.0 * Math.max(0, dt || 0);
+      const touched = [];
+      for (const p of [...state.offense, ...state.defense]) {
+        const off = offsets.get(p.id);
+        if (!off) continue;
+        let ox = off[0];
+        let oy = off[1];
+        if (returnStep > 0) {
+          const mag = hypot(ox, oy);
+          if (mag <= returnStep) {
+            offsets.delete(p.id);
+            continue;
+          }
+          const k = (mag - returnStep) / mag;
+          ox *= k;
+          oy *= k;
+          offsets.set(p.id, [ox, oy]);
+        }
+        touched.push([p, p.x, p.y]);
+        p.x += ox;
+        p.y += oy;
+      }
+      if (touched.length === 0) return () => {};
+      return () => {
+        for (const [p, sx, sy] of touched) {
+          p.x = sx;
+          p.y = sy;
+        }
+      };
+    }
+
     const effLead = dead ? 0 : lead;
     const isRunFilm = !!(state.run && state.phase === "yac");
     const scale = Math.max(1, figScale || 1);
@@ -88,6 +130,7 @@ export function createDrawnSeparator() {
     const carrierId = !presnap
       ? state.carrier || (state.ball && state.ball.state === "held" && state.qb ? state.qb.id : null)
       : null;
+    const fallers = dead && state.result ? whoFalls(state) : null;
 
     const active = [];
     for (const p of state.offense) if (dead || !(p.down > 0) || p.block) active.push(p);
@@ -223,6 +266,7 @@ export function createDrawnSeparator() {
           for (let j = i + 1; j < n; j++) {
             const b = active[j];
             if (isUnderCenterQbCenter(state, a, b, bx[i], by[i], bx[j], by[j])) continue;
+            if (fallers && fallers.has(a.id) && fallers.has(b.id)) continue;
 
             // Match scene.js's `bodiesApart * figScale` (plus a small sway cushion
             // for pre-snap defenders and breathing room for dead-ball defender tags).
@@ -258,6 +302,9 @@ export function createDrawnSeparator() {
                 wa = 0.15;
                 wb = 0.85;
               }
+            } else if (fallers && (fallers.has(a.id) || fallers.has(b.id))) {
+              wa = fallers.has(a.id) ? 0 : 1;
+              wb = 1 - wa;
             } else if (carrierId) {
               if (a.id === carrierId && b.id !== carrierId) {
                 wa = isRunFilm ? 0 : 0.15;
@@ -304,7 +351,7 @@ export function createDrawnSeparator() {
               uy = useSign;
               const needY = Math.sqrt(Math.max(0, minD * minD - dx * dx));
               gap = Math.max(0.02, needY - dy * useSign) * 1.02;
-            } else if (!presnap && rawD >= 0.25 && dx * rdx + dy * rdy < 0) {
+            } else if (!presnap && rawD >= 0.25 && dx * rdx + dy * rdy < 0 && a.id !== carrierId && b.id !== carrierId) {
               // Never let a warm-start offset keep two players inverted after
               // they have already passed each other in the simulation.
               ux = rdx / rawD;
@@ -355,7 +402,7 @@ export function createDrawnSeparator() {
       const basis = poseBasis(pose, W / Math.max(1, H));
       const headZ = 2.0 * scale + 0.2;
       const defIdx = [];
-      for (let i = 0; i < n; i++) if (active[i].side === "D") defIdx.push(i);
+      for (let i = 0; i < n; i++) if (active[i].side === "D" && !(fallers && fallers.has(active[i].id))) defIdx.push(i);
       const minTagDx = 46;
       const tagOverlapY = 30;
       for (let pass = 0; pass < 12; pass++) {
@@ -988,8 +1035,9 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
       }
     }
 
+    const on3d = ls.name === "gameday" && !ls.pending;
     const restorePos = live
-      ? separator.apply(state, { figScale, dt, cut: cut || snapped, lead: lead || 0, pose: dead ? goal : null, W, H })
+      ? separator.apply(state, { figScale, dt, cut: cut || snapped, lead: lead || 0, pose: dead ? goal : null, W, H, on3d })
       : null;
     if (!live) separator.clear();
 

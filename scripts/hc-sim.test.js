@@ -2606,18 +2606,201 @@ test("dead-ball separator keeps tackle piles and defender tags spaced through th
     }
     const s = play.state;
     assert.equal(s.phase, "dead");
+    const { whoFalls } = await load("qb/js/gameday/motion.js");
+    const fallers = whoFalls(s);
     const g = pic.fitResultGoal({ mode: "tv" }, s, W / H, safe, 1.25, true);
     const rd = liveSep.apply(s, { figScale: 1.25, dt: 1 / 60, pose: g, W, H });
     try {
       const all = [...s.offense, ...s.defense];
       for (let i = 0; i < all.length; i++) {
         for (let j = i + 1; j < all.length; j++) {
+          if (fallers.has(all[i].id) && fallers.has(all[j].id)) continue;
           const d = Math.hypot(all[i].x - all[j].x, all[i].y - all[j].y);
           assert.ok(d >= 0.78, `${tc.play} ${tc.cov} seed ${tc.seed}: ${all[i].id}/${all[j].id} crowded at ${d.toFixed(3)} yd`);
         }
       }
     } finally {
       rd();
+    }
+  }
+});
+
+test("3D separator yields post-snap to shared engine sack carry, head-on wrap, and back-fall trim", async () => {
+  if (!globalThis.location) globalThis.location = { search: "" };
+  const m = await modules();
+  const pic = await load("hc/js/picture.js");
+  const overlay = await load("qb/js/gameday/overlay.js");
+  const { createMotion, createAfter, createApart, createBefore, tacklePlan, tackleEase, shoveEase, whoFalls } = await load("qb/js/gameday/motion.js");
+  const { createCaptured, parseClips } = await load("qb/js/gameday/captured.js");
+  const { FORMATIONS } = m.offense;
+  const team = m.roster.createTeam();
+  const buf = fs.readFileSync(path.join(ROOT, "qb/js/gameday/assets/mocap.bin"));
+  const lib = parseClips(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  const W = 1280;
+  const H = 720;
+  const scale = 1.25;
+  const safe = pic.resultSafeBand({ w: W, h: H, topPx: 110, resH: 220 });
+
+  const run3d = (cfg, withSep) => {
+    const call = m.call.normalizeCall({ book: cfg.book, personnel: "11", formation: cfg.formation, dir: 1, motion: "none", protection: "slide", play: cfg.play, tempo: "normal" });
+    const play = m.snap.createPlay({
+      call,
+      defense: { coverage: cfg.cov, personnel: "base", front: "four", blitz: cfg.blitz, press: 0, disguise: 0, shell: null, leverage: 0 },
+      sit: { down: 1, toGo: 10, los: 35, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
+      seed: cfg.seed,
+      team,
+      lineup: m.roster.lineupFor(team, FORMATIONS[call.formation]),
+    });
+    const sep = pic.createDrawnSeparator();
+    const apart = createApart();
+    const after = createAfter();
+    const before = createBefore();
+    const motion = createMotion();
+    const cap = createCaptured(lib);
+
+    let deadAt = null;
+    let fallers = null;
+    let wasLoose = false;
+    const prevDrawn = new Map();
+    let maxWhistleJump = 0;
+    let tacklerWhistleJump = 0;
+    let planSnap = null;
+    let a0 = null;
+    let aEnd = null;
+    let head0 = null;
+    let head25 = null;
+    let tagOverlaps = 0;
+
+    for (let ticks = 0; ticks < 2000; ticks++) {
+      if (!play.result) play.tick();
+      const s = play.state;
+      const now = ticks / 60;
+      const dt = 1 / 60;
+      const dead = s.phase === "dead";
+      const presnap = s.phase === "presnap";
+      const g = dead ? pic.fitResultGoal({ mode: "tv" }, s, W / H, safe, scale, true) : null;
+      const restore = withSep ? sep.apply(s, { figScale: scale, dt, cut: ticks === 0, pose: g, W, H, on3d: true }) : null;
+      try {
+        if (dead && deadAt === null) {
+          deadAt = now;
+          fallers = whoFalls(s);
+        }
+        const deadFor = deadAt === null ? 0 : now - deadAt;
+        const ctx = { state: s, lead: 0, huddle: false, fallers, deadFor, replay: false, snap: ticks === 0, eyes: undefined, eyesUp: 0, alone: false };
+        const lunged = tackleEase(s, fallers, deadFor);
+        const out = shoveEase(s, deadFor) || [];
+        after.update(s, { deadFor, dt, replay: false, fallers, down: cap.down, bodies: [], apart, scale, shoved: out, huddle: false, home: "O" });
+        before.update(s, { now, cut: ticks === 0, scale });
+        const list = [];
+        for (const p of [...s.offense, ...s.defense]) {
+          const run = out.find((e) => e.id === p.id) || null;
+          const on = after.get(p.id) || run;
+          const led = before.get(p.id);
+          const it = { p, build: { h: 1, w: 1 }, pose: motion.pose(p, ctx, now, on, led), x: p.x, y: p.y, v: on ? [on.vx, on.vy] : null };
+          if (on && on !== run) {
+            it.x += on.dx;
+            it.y += on.dy;
+          }
+          if (led) {
+            it.x += led.dx;
+            it.y += led.dy;
+          }
+          if (lunged && lunged.id === p.id) {
+            it.x += lunged.dx;
+            it.y += lunged.dy;
+          }
+          list.push(it);
+        }
+        if (!dead) apart.update(list, scale, dt, ticks === 0 || wasLoose, !presnap);
+        wasLoose = dead;
+        const joints = new Map();
+        for (const it of list) {
+          it.J = cap.joints(it, ctx, now, scale);
+          joints.set(it.p.id, it.J);
+        }
+
+        if (dead && deadFor === 0) {
+          const plan = tacklePlan(s, fallers);
+          if (plan) {
+            planSnap = { carrier: plan.carrier, tackler: plan.tackler, back: plan.back, side: plan.side, way: +plan.way.toFixed(4), v0: +plan.carry.v0.toFixed(4) };
+            const jc = joints.get(plan.carrier);
+            const jt = joints.get(plan.tackler);
+            const wx = Math.cos(plan.way);
+            const wy = Math.sin(plan.way);
+            a0 = (jt.pelvis[0] - jc.pelvis[0]) * wx + (jt.pelvis[1] - jc.pelvis[1]) * wy;
+            head0 = jc.head[2];
+          }
+          for (const it of list) {
+            const prev = prevDrawn.get(it.p.id);
+            if (!prev) continue;
+            const j = Math.hypot(it.x - prev[0], it.y - prev[1]);
+            if (j > maxWhistleJump) maxWhistleJump = j;
+            if (plan && it.p.id === plan.tackler) tacklerWhistleJump = j;
+          }
+          const fx = g.lx - g.x, fy = g.ly - g.y, fz = g.lz - g.z, fl = Math.hypot(fx, fy, fz) || 1;
+          const F = [fx / fl, fy / fl, fz / fl];
+          const rl = Math.hypot(F[0], F[1]) || 1;
+          const R = [F[1] / rl, -F[0] / rl, 0];
+          const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
+          const tanHalf = Math.tan(((g.fov || 42) * Math.PI) / 360);
+          const defs = list
+            .filter((it) => it.p.side === "D")
+            .map((it) => {
+              const dx = it.J.head[0] - g.x, dy = it.J.head[1] - g.y, dz = it.J.head[2] + 0.2 - g.z;
+              const dp = dx * F[0] + dy * F[1] + dz * F[2];
+              return dp < 0.4 ? null : { x: (0.5 + (dx * R[0] + dy * R[1] + dz * R[2]) / (2 * dp * tanHalf * (W / H))) * W, y: (0.5 - (dx * U[0] + dy * U[1] + dz * U[2]) / (2 * dp * tanHalf)) * H };
+            })
+            .filter(Boolean)
+            .sort((a, b) => b.y - a.y || a.x - b.x);
+          const placed = [];
+          const boxes = defs.map((sp) => overlay.placeTagBox(sp.x, sp.y, 24, 17, { placed, W, H }));
+          for (let i = 0; i < boxes.length; i++) {
+            for (let j = i + 1; j < boxes.length; j++) {
+              const gx = Math.max(boxes[j].x1 - boxes[i].x2, boxes[i].x1 - boxes[j].x2);
+              const gy = Math.max(boxes[j].y1 - boxes[i].y2, boxes[i].y1 - boxes[j].y2);
+              if (gx < 0 && gy < 0) tagOverlaps++;
+            }
+          }
+        }
+        if (dead && planSnap) {
+          const jc = joints.get(planSnap.carrier);
+          const jt = joints.get(planSnap.tackler);
+          if (Math.abs(deadFor - 0.25) < 0.01) head25 = jc.head[2];
+          if (deadFor >= 0.95 && aEnd === null) {
+            const wx = Math.cos(planSnap.way);
+            const wy = Math.sin(planSnap.way);
+            aEnd = (jt.pelvis[0] - jc.pelvis[0]) * wx + (jt.pelvis[1] - jc.pelvis[1]) * wy;
+          }
+        }
+        prevDrawn.clear();
+        for (const it of list) prevDrawn.set(it.p.id, [it.x, it.y]);
+        if (dead && deadFor >= 1.0) break;
+      } finally {
+        if (restore) restore();
+      }
+    }
+    return { kind: play.result?.kind, planSnap, maxWhistleJump, tacklerWhistleJump, a0, aEnd, head0, head25, tagOverlaps };
+  };
+
+  const cases = [
+    { name: "sack_s8", book: "shanahan", formation: "gunTrips", play: "drift", cov: "cover1", blitz: 6, seed: 8, expectBack: true },
+    { name: "sack_s28", book: "shanahan", formation: "gunTrips", play: "yankee", cov: "cover0", blitz: 6, seed: 28, expectBack: true },
+    { name: "yac_jump_s6", book: "reid", formation: "gunTrips", play: "stick", cov: "cover2", blitz: 5, seed: 6 },
+    { name: "yac_headon_s58", book: "shanahan", formation: "gunDoubles", play: "paCrossers", cov: "fireZone", blitz: 6, seed: 58, expectInFront: true },
+  ];
+  for (const tc of cases) {
+    const raw = run3d(tc, false);
+    const withSep = run3d(tc, true);
+    assert.deepEqual(withSep.planSnap, raw.planSnap, `${tc.name}: 3D HC1 separator must not alter engine tacklePlan`);
+    assert.ok(withSep.maxWhistleJump < 0.3, `${tc.name}: pile jumped ${withSep.maxWhistleJump.toFixed(3)} yd at whistle`);
+    assert.ok(withSep.tacklerWhistleJump < 0.25, `${tc.name}: tackler jumped ${withSep.tacklerWhistleJump.toFixed(3)} yd at whistle`);
+    assert.equal(withSep.tagOverlaps, 0, `${tc.name}: dead-ball defender tags overlapped`);
+    if (tc.expectBack) {
+      assert.equal(withSep.planSnap.back, true, `${tc.name}: sacked QB must fall backward`);
+      assert.ok(withSep.head25 < withSep.head0 - 0.35, `${tc.name}: sacked QB eyes must start dropping from whistle (${withSep.head0.toFixed(2)} -> ${withSep.head25.toFixed(2)})`);
+    }
+    if (tc.expectInFront) {
+      assert.ok(withSep.a0 > 0 && withSep.aEnd > 0, `${tc.name}: head-on tackler must stay in front (a0=${withSep.a0.toFixed(2)}, aEnd=${withSep.aEnd.toFixed(2)})`);
     }
   }
 });
