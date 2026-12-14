@@ -32,6 +32,8 @@ const COVERED = 0.4;
 const FAST_SACK_T = 2.6;
 const DEFLECTED_WHY = new Set(["tipped", "batted at the line", "broken up", "contested"]);
 const SHORT_SCREEN_FLAT = new Set(["screen", "bubble", "flat", "arrow", "checkdown", "swing"]);
+const ROLE_LABELS = { LCB: "CB", RCB: "CB", LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", NT: "DT", LILB: "LB", RILB: "LB", LOLB: "OLB", ROLB: "OLB" };
+const fmtNum = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
 // How often a call "wins" from this down and distance, for grading on a curve.
 const PAR = { "1st": 0.46, "2S": 0.6, "2M": 0.46, "2L": 0.3, "3S": 0.58, "3M": 0.42, "3L": 0.24, "4S": 0.56, "4L": 0.22 };
@@ -153,7 +155,7 @@ const RUN_REASONS = {
   sticks: () => ["bad", "Short distance on money down: front played the line to gain."],
 };
 
-function screenReasons(play, result, cov, letter) {
+function screenReasons(play, result, cov, letter, facts) {
   const out = [];
   if (play.ai.threw && play.ai.threw.why === "screenCovered") {
     const tone = letter === "A" || letter === "B" ? "info" : "bad";
@@ -166,7 +168,8 @@ function screenReasons(play, result, cov, letter) {
     }
     return out;
   }
-  const worked = result.yards >= 5;
+  const gained = facts ? facts.gained : Math.round(gainOf(result));
+  const worked = gained >= 5 || !!(facts && (facts.isFirstDown || facts.isTd));
   const man = isMan(play.state.coverageKey);
   const badCall = letter === "D";
   const goodCall = letter === "A" || letter === "B";
@@ -323,10 +326,18 @@ function protectionReason(play, result) {
   const tid = (th && th.id) || (ti && ti.targetId) || null;
   const tSnap = ti && ti.readSnapshot && tid ? ti.readSnapshot.find((x) => x.id === tid) : null;
   const tgtOpen = ((tSnap && Number.isFinite(tSnap.open) ? tSnap.open : th && Number.isFinite(th.real) ? th.real : 0) >= OPEN) && !(ti && ti.throwaway);
+  const pressured = !!(
+    (ti && (ti.pressure === "muddy" || ti.pressure === "hurried")) ||
+    (th && (th.why === "underPressure" || th.pressure === "muddy" || th.pressure === "hurried"))
+  );
   if (free > 0) return ["bad", `They sent ${rushers} and you had ${blockers} blocking${call.protection === "scat" ? " in scat" : ""}: one came free.`];
   if (result.kind === "sack" && rushers <= blockers) {
     if (result.t >= FAST_SACK_T) return ["info", `${blockers} blockers held up against ${rushers} rushers for ${result.t.toFixed(1)}s before the pocket collapsed.`];
     return ["bad", `${rushers} rushed ${blockers} blockers (${name}); the line lost a one-on-one in ${result.t.toFixed(1)}s.`];
+  }
+  if (cov.pressure && pressured) {
+    const pState = (ti && ti.pressure === "hurried") || (th && th.pressure === "hurried") ? "hurried" : "muddy";
+    return ["info", `${rushers} rushed ${blockers} blockers: pocket got ${pState}.`];
   }
   if (cov.pressure) return ["good", `They sent ${rushers}; ${blockers} blockers picked it up${call.protection === "max" ? " in max protect" : ""}.`];
   if (cov.fake && call.protection === "max" && (result.kind === "sack" || (result.kind === "incomplete" && !tgtOpen))) {
@@ -417,7 +428,8 @@ export function snapFacts(play, entry, built = null, letter = null) {
     (overKind === "clock" || ((beforeQuarter === 2 || beforeQuarter === 4) && beforeClock > 0 && beforeClock - playTime <= 0));
   const halfExpired = clockExpired && beforeQuarter === 2;
   const gameExpired = clockExpired && beforeQuarter === 4;
-  const leadingClockWin = gameExpired && (sit.margin ?? 0) > 0 && !isTurnover && !isSafety;
+  const liveClockKillKind = result.kind === "run" || result.kind === "complete" || result.kind === "scramble" || result.kind === "kneel";
+  const leadingClockWin = gameExpired && (sit.margin ?? 0) > 0 && !isTurnover && !isSafety && liveClockKillKind;
   const turnoverOnDowns = !isTwoPt && !isTurnover && !isTd && !isSafety && !isFirstDown && !clockExpired && (overKind === "downs" || beforeDown >= 4);
   const shortOfSticks = !isTwoPt && !isTd && !isTurnover && !isSafety && !isFirstDown ? Math.max(0, Math.ceil(beforeTogo - gained)) : 0;
 
@@ -425,7 +437,7 @@ export function snapFacts(play, entry, built = null, letter = null) {
     ? twoPtGood
     : leadingClockWin
       ? true
-      : isTurnover || isSafety || turnoverOnDowns || halfExpired || (gameExpired && (sit.margin ?? 0) <= 0)
+      : isTurnover || isSafety || turnoverOnDowns || halfExpired || gameExpired
         ? false
         : !!(isTd || isFirstDown || isSuccess(result, sit));
 
@@ -449,9 +461,11 @@ export function snapFacts(play, entry, built = null, letter = null) {
       : "";
   const openNonDeflectedMiss = !!(result.kind === "incomplete" && tgtOpen && !isDeflected && !(ti && ti.throwaway));
 
-  const tackler = result.by && s.byId && s.byId[result.by] ? s.byId[result.by].role || s.byId[result.by].label || null : null;
+  const tacklerRaw = result.by && s.byId && s.byId[result.by] ? s.byId[result.by].role || s.byId[result.by].label || null : null;
+  const tackler = tacklerRaw ? ROLE_LABELS[tacklerRaw] || tacklerRaw : null;
+  const isScreenPlay = hcPlay.type === "screen" || !!s.screen;
   let convoyText = null;
-  if (hcPlay.type === "screen" || s.screen) {
+  if (isScreenPlay) {
     const ids = s.screen ? [...(s.screen.ol || []), ...(s.screen.stalk || [])] : [];
     const total = ids.length;
     const blocked = ids
@@ -461,10 +475,10 @@ export function snapFacts(play, entry, built = null, letter = null) {
   }
   const isShortScreenOrFlat =
     result.kind === "complete" &&
-    gained <= 1 &&
     !isTd &&
     !isFirstDown &&
-    (hcPlay.type === "screen" || !!s.screen || !!(tgt && SHORT_SCREEN_FLAT.has(tgt.routeKey)));
+    ((isScreenPlay && (gained < 5 || !won)) ||
+      (!isScreenPlay && gained <= 1 && !!(tgt && SHORT_SCREEN_FLAT.has(tgt.routeKey))));
 
   const outlook = play.run && play.run.outlook ? play.run.outlook : null;
   const hats = outlook && outlook.box && outlook.box.hats && Number.isFinite(outlook.box.hats.count) ? outlook.box.hats.count : null;
@@ -1198,6 +1212,18 @@ export function pendingExplain(play, entry, total = 12) {
   };
 }
 
+function runBoxNote(play, gained, letter) {
+  const o = play.run && play.run.outlook;
+  if (!o || !o.box || !o.box.hats || !o.box.blk) return null;
+  const hp = o.box.hats.play;
+  const bp = o.box.blk.play;
+  if (Number.isFinite(hp) && Number.isFinite(bp)) {
+    const tone = letter === "D" ? "info" : bp >= hp ? "good" : "info";
+    return [tone, `Playside box: ${fmtNum(hp)} defenders vs ${fmtNum(bp)} blockers (${o.box.hats.count} vs ${o.box.blk.count} total), ${gained} yd.`];
+  }
+  return ["info", `Box count: ${o.box.hats.count} defenders vs ${o.box.blk.count} blockers, ${gained} yd.`];
+}
+
 // play: the finished play from snap.js; entry: its line in the drive;
 // grade: the call's odds from gradeCall (or the run model).
 export function explain(play, entry, grade) {
@@ -1221,6 +1247,7 @@ export function explain(play, entry, grade) {
     if (play.run && play.run.roll && play.run.roll.broke) {
       add([letter === "D" || letter === "C" ? "info" : "good", `On this snap: Back broke a tackle for ${f.gained} yd.`]);
     }
+    add(runBoxNote(play, f.gained, letter));
     if (play.run && play.run.outlook) for (const r of runReasons(play, f.gained)) add(r);
     add(personnelReason(play, result));
     if (hcPlay.type === "rpo") {
@@ -1259,6 +1286,7 @@ export function explain(play, entry, grade) {
     add(cutReason(play, won));
     add(protectionReason(play, result));
     add(qbReason(play, result, letter));
+    if (hcPlay.type === "screen") for (const r of screenReasons(play, result, cov, letter, f)) add(r);
     if (defense.seen >= 1) {
       const times = defense.seen === 1 ? "once" : `${defense.seen} times`;
       if (defense.answered && (letter === "A" || letter === "B")) {
@@ -1279,7 +1307,6 @@ export function explain(play, entry, grade) {
   if (!defense.seen) {
     for (const w of defense.why) if (/seen/.test(w)) add(["bad", w]);
   }
-  if (hcPlay.type === "screen") for (const r of screenReasons(play, result, cov, letter)) add(r);
   const tired = Object.values(s.offense).find((p) => p.hc && p.hc.energy < 55 && (p.id === result.catcher || (s.throwInfo && p.id === s.throwInfo.targetId)));
   if (tired && !won) add(["bad", `${tired.label} is gassed (${Math.round(tired.hc.energy)}% energy): sub him.`]);
 

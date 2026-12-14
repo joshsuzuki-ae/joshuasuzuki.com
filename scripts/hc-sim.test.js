@@ -2987,18 +2987,23 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
             bad("decider_record_fidelity", `THROW open-by mismatch: "${decHeadline}" vs sep=${f.tgtSep} open=${f.tgtOpen}`);
           }
         }
-        // Short screen/flat completion (<= 1 yd, non-TD, non-1st-down): must explain why (convoy / tackler / oob / catch depth), never "open by"!
+        // Short screen (< 5 yd or !won, non-TD/1st) or short flat/checkdown (<= 1 yd, non-TD/1st):
+        // must explain why (convoy / tackler / oob / catch depth), never print misleading "open by"!
+        const isScreenPlay = hcPlay.type === "screen" || !!s.screen;
         const isShortScreenOrFlat =
           result.kind === "complete" &&
-          f.gained <= 1 &&
           !f.isTd &&
           !f.isFirstDown &&
-          (hcPlay.type === "screen" || !!s.screen || (f.tgt && SHORT_SCREEN_FLAT.has(f.tgt.routeKey)));
+          ((isScreenPlay && (f.gained < 5 || !fb.won)) ||
+            (!isScreenPlay && f.gained <= 1 && !!(f.tgt && SHORT_SCREEN_FLAT.has(f.tgt.routeKey))));
         if (isShortScreenOrFlat) {
           if (/open by/i.test(decHeadline)) {
             bad("decider_record_fidelity", `screen/flat for ${f.gained} yd printed misleading "open by": "${decHeadline}"`);
           }
-          if (!/(convoy|tackled by|out of bounds|caught at)/i.test(decHeadline)) {
+          if (isScreenPlay && !/convoy/i.test(decHeadline)) {
+            bad("decider_record_fidelity", `short screen for ${f.gained} yd missing convoy fact: "${decHeadline}"`);
+          }
+          if (!/(convoy|tackled by|out of bounds|caught at|stopped at catch)/i.test(decHeadline)) {
             bad("decider_record_fidelity", `screen/flat for ${f.gained} yd missing stop reason: "${decHeadline}"`);
           }
         }
@@ -3021,7 +3026,8 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
 
     // 3. headline_result_fields: headline text & tone come strictly from result fields
     counts.headline_result_fields += 1;
-    const leadingClockWin = f.gameExpired && (sit.margin ?? 0) > 0 && !f.isTurnover && !f.isSafety;
+    const liveClockKillKind = result.kind === "run" || result.kind === "complete" || result.kind === "scramble" || result.kind === "kneel";
+    const leadingClockWin = f.gameExpired && (sit.margin ?? 0) > 0 && !f.isTurnover && !f.isSafety && liveClockKillKind;
     const expectedTone = f.isTwoPt
       ? f.twoPtGood ? "good" : "bad"
       : f.isTd || leadingClockWin || (f.isFirstDown && !f.clockExpired)
@@ -3037,6 +3043,9 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     }
     if (leadingClockWin && !fb.won) {
       bad("headline_result_fields", `Q4 leading clock-kill play marked won=false (${fb.verdict})`);
+    }
+    if (f.gameExpired && (sit.margin ?? 0) > 0 && !liveClockKillKind && fb.won) {
+      bad("headline_result_fields", `Q4 leading clock-expired ${result.kind} marked won=true (${fb.verdict})`);
     }
     if (f.turnoverOnDowns && result.kind === "sack" && !/turnover on downs/i.test(fb.headline.text)) {
       bad("headline_result_fields", `4th-down sack missing ": turnover on downs": "${fb.headline.text}"`);
@@ -3100,6 +3109,38 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     }
     if (result.kind === "sack" && /blockers picked it up/i.test(notesBlob)) {
       bad("snap_notes_record_truth", `sack note claimed blockers picked it up: ${notesBlob}`);
+    }
+    // Pass-5 #1 (S43): pressured blitz throws (underPressure / muddy / hurried) must NOT claim "blockers picked it up"
+    const ti = s.throwInfo;
+    const thNow = play.ai && play.ai.threw;
+    const pressuredThrow = !!(
+      (ti && (ti.pressure === "muddy" || ti.pressure === "hurried")) ||
+      (thNow && (thNow.why === "underPressure" || thNow.pressure === "muddy" || thNow.pressure === "hurried"))
+    );
+    if (pressuredThrow && /blockers picked it up/i.test(notesBlob)) {
+      bad("snap_notes_record_truth", `pressured throw (${thNow?.why}/${ti?.pressure}) claimed blockers picked it up: ${notesBlob}`);
+    }
+    // Pass-5 #2: screenReasons uses rounded gained (>= 5 or firstDown), never contradicting a 5-yard completion
+    if (hcPlay.type === "screen" && result.kind === "complete" && (f.gained >= 5 || f.isFirstDown)) {
+      if (/sitting where the screen went|stayed with him|beat the block|rallied to it|front stayed home/i.test(notesBlob)) {
+        bad("snap_notes_record_truth", `screen gaining ${f.gained} yd (1st=${f.isFirstDown}) printed negative screen note: ${notesBlob}`);
+      }
+    }
+    // Pass-5 #5 (S30/S45): every run with box outlook must keep at least 1 visible Snap note after panel dedup
+    if (result.kind === "run" && o) {
+      const alertText = (fb.alerts || []).map((a) => a.text.toLowerCase()).join(" ");
+      const visibleNotes = fb.reasons.filter((r) => {
+        const t = r.text.toLowerCase();
+        if (/drawn up for|is a look .* beats|it won \d+% of the replays|^over \d+ (replays|tries):/i.test(t)) return false;
+        if (decPart === "BOX" && /outnumbered up front|you had the numbers|he was playing (run|pass)/.test(t)) return false;
+        if (/nobody bit on the fake/.test(t) && /nobody bought the fake/.test(alertText)) return false;
+        if (/is gassed/.test(t) && /gassed/.test(alertText)) return false;
+        if (/seen .* already/.test(t) && /has seen/.test(alertText)) return false;
+        return true;
+      });
+      if (visibleNotes.length === 0) {
+        bad("snap_notes_record_truth", `run (${f.gained} yd, ${o.box.hats.count} vs ${o.box.blk.count}) left 0 visible Snap notes`);
+      }
     }
 
     // 7. no_banned_metaphor_or_prose: zero metaphor/intent strings in decider or headline; no false completion/depth notes
@@ -4141,7 +4182,128 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     },
   });
 
-  // 9. NULL decider: when no predicate holds (run with no box outlook), decider MUST be null!
+  // 9. Fifth-pass follow-up probes (all 5 items from fifth 70 + 700-snap blind-spot hunter)
+  // 9a. S43: Max protect vs 6-man Cover 0 blitz with underPressure/muddy -> must NOT claim "blockers picked it up"
+  runSynth("P5-S43-max-pro-blitz-underPressure", {
+    call: m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "dagger-stick", protection: "max" }),
+    def: neutral({ coverage: "cover0", personnel: "nickel", pRun: 0.2 }),
+    sit: SIT,
+    grade: gC,
+    expectedId: "THROW_INCOMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const fRec = p.state.byRole.f2 || p.state.byRole.f1;
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = { id: fRec.id, why: "underPressure", real: 0.6, pressure: "muddy" };
+      p.state.throwInfo = { t: 2.3, targetId: fRec.id, throwaway: false, pressure: "muddy", readSnapshot: [{ id: fRec.id, label: fRec.label, readNum: 1, sep: 1.4, depth: 8, open: 0.6 }] };
+      p.result = { kind: "incomplete", why: "out of bounds", yards: 0, t: 2.5 };
+    },
+  });
+  runSynth("P5-blitz-hurried-throwaway", {
+    call: cDrop,
+    def: neutral({ coverage: "fireZone", personnel: "nickel", pRun: 0.2 }),
+    sit: SIT,
+    grade: gC,
+    expectedId: "THROW_THROWAWAY",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = { id: null, why: "pressure", pressure: "hurried" };
+      p.state.throwInfo = { t: 3.3, targetId: null, throwaway: true, pressure: "hurried", readSnapshot: [] };
+      p.result = { kind: "incomplete", why: "thrown away", yards: 0, t: 3.3 };
+    },
+  });
+  // 9b. screenReasons float vs rounded: 4.8 yd displayed as 5 must NOT print negative screen failure note
+  runSynth("P5-screen-48-rounded-to-5", {
+    call: cScreen,
+    def: neutral({ coverage: "simPressure", personnel: "nickel", pRun: 0.4 }),
+    sit: SIT,
+    grade: gB,
+    expectedId: "THROW_COMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const rb = p.state.byRole.rb;
+      p.ai.threw = { id: rb.id, why: "read", real: 0.9 };
+      p.state.throwInfo = { t: 1.4, targetId: rb.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: rb.id, label: rb.label, readNum: 1, sep: 4.0, depth: -1, open: 0.9 }] };
+      p.result = { kind: "complete", yards: 4.8, catcher: rb.id, t: 2.2 };
+    },
+  });
+  // 9c. Q4 leading clock expiration on incomplete pass or sack must NOT set won=true or green headline!
+  runSynth("P5-q4-leading-incomplete-clock-expired", {
+    call: cDrop,
+    def: neutral({ coverage: "cover4", personnel: "dime", pRun: 0.2 }),
+    sit: { down: 3, togo: 6, los: 55, ballX: 160 / 6, quarter: 4, clock: 3, margin: 4 },
+    grade: gB,
+    expectedId: "THROW_INCOMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const r = p.state.byRole.f1;
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = { id: r.id, why: "read", real: 0.5 };
+      p.state.throwInfo = { t: 2.1, targetId: r.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: r.id, label: r.label, readNum: 1, sep: 1.2, depth: 8, open: 0.5 }] };
+      p.result = { kind: "incomplete", why: "broken up", yards: 0, t: 3.0 };
+    },
+  });
+  runSynth("P5-q4-leading-sack-clock-expired", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.2 }),
+    sit: { down: 3, togo: 6, los: 55, ballX: 160 / 6, quarter: 4, clock: 3, margin: 4 },
+    grade: gD,
+    expectedId: "PROTECTION_SACK",
+    expectedTone: "bad",
+    mutate: (p) => { p.ai.threw = null; p.result = { kind: "sack", yards: -7, t: 2.5 }; },
+  });
+  // 9d. S32: 3-yard screen stuff must show convoy blocks + tackler, NOT "open by 7.6 yd"
+  runSynth("P5-S32-screen-3yd-convoy-tackler", {
+    call: cScreen,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.66 }),
+    sit: { down: 2, togo: 7, los: 35, ballX: 160 / 6, quarter: 2, clock: 500, margin: 0 },
+    grade: gD,
+    expectedId: "THROW_COMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const rb = p.state.byRole.rb;
+      const tackler = p.state.defense.find((d) => d.role === "LCB") || p.state.defense[0];
+      for (const oP of p.state.offense) if (oP.screenBlock) oP.screenBlock = { engaged: null, last: null, released: true };
+      p.ai.threw = { id: rb.id, why: "read", real: 0.98 };
+      p.state.throwInfo = { t: 1.3, targetId: rb.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: rb.id, label: rb.label, readNum: 1, sep: 7.6, depth: -2, open: 0.98 }] };
+      p.result = { kind: "complete", yards: 3, catcher: rb.id, by: tackler.id, t: 2.4 };
+    },
+  });
+  // 9e. S30 (Counter for 0) & S45 (Duo for 20 without roll.broke): runs must keep a visible box-fact Snap note
+  runSynth("P5-S30-counter-0yd-box-note", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.65 }),
+    sit: SIT,
+    grade: gB,
+    expectedId: "BOX",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.run = {
+        roll: { yards: 0, broke: false },
+        outlook: { runRead: 0.65, factors: [{ label: "keyed", v: -0.9 }, { label: "numbers", v: 0.4 }], box: { hats: { play: 4.5, back: 2.5, count: 7 }, blk: { play: 3.5, back: 3.5, count: 7 }, edge: -1 } },
+      };
+      p.result = { kind: "run", yards: 0, t: 1.7 };
+    },
+  });
+  runSynth("P5-S45-duo-20yd-no-broke-box-note", {
+    book: "johnson",
+    call: m.call.normalizeCall({ book: "johnson", personnel: "12", formation: "ucTight", dir: 1, play: "duo" }),
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.6 }),
+    sit: SIT,
+    grade: gC,
+    expectedId: "BOX",
+    expectedTone: "good",
+    mutate: (p) => {
+      p.run = {
+        roll: { yards: 20, broke: false },
+        outlook: { runRead: 0.6, factors: [{ label: "outnumbered", v: -0.7 }, { label: "keyed", v: -0.5 }], box: { hats: { play: 4, back: 3, count: 7 }, blk: { play: 3, back: 3, count: 6 }, edge: -1 } },
+      };
+      p.result = { kind: "run", yards: 20, t: 2.7 };
+    },
+  });
+
+  // 10. NULL decider: when no predicate holds (run with no box outlook), decider MUST be null!
   runSynth("SYN-null-decider-run-no-box", {
     call: cRun,
     def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.6 }),
