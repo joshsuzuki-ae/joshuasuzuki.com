@@ -43,6 +43,47 @@ import { situationRoad, situationNeutralSite } from "../render/teams.js";
 const HUDDLE_RUNOFF = 18; // seconds consumed huddling between live running-clock snaps
 let sitSeq = 0;
 
+// Classify a live Situation series into a situational play-calling profile:
+//   "twoMin"  — hurry-up inside 2:00, score-before-half, or <=3:00 with 0 TOs
+//   "chase"   — hurry-up above 2:00 with timeouts, or Q4 trailing by 9+
+//   "fourMin" — protecting a lead in Q4 <= 5:00
+//   null      — normal football (standard playbook tendencies)
+export function callProfile(series, goal = null) {
+  if (!series || series.over) return null;
+  const regime = clockRegime(series, goal);
+  const margin = (series.us ?? 0) - (series.them ?? 0);
+  const clock = series.clock ?? 0;
+  const timeouts = series.timeouts ?? 0;
+  const oppTimeouts = series.oppTimeouts ?? 0;
+  const running = !!series.running;
+
+  if (regime.mode === "run-out") {
+    return { mode: "fourMin", need: "run-out", timeouts, oppTimeouts, urgent: false };
+  }
+  if (regime.mode === "hurry") {
+    const isHalf = !!(goal && goal.kind === "score_half") || series.quarter === 2;
+    const isTwoMin = isHalf || clock <= 120 || (timeouts === 0 && clock <= 180);
+    if (isTwoMin) {
+      const urgent = clock <= 45 || (timeouts === 0 && clock <= 90 && running);
+      return { mode: "twoMin", need: regime.need, timeouts, oppTimeouts, urgent };
+    }
+    return { mode: "chase", need: regime.need, timeouts, oppTimeouts, urgent: false };
+  }
+  if (series.quarter === 4 && margin <= -9) {
+    return { mode: "chase", need: "td", timeouts, oppTimeouts, urgent: false };
+  }
+  return null;
+}
+
+function situationSnapCount(rng, profile, series) {
+  if ((series.los ?? 50) <= 5) return 1;
+  if (!profile) return null;
+  if (profile.mode === "twoMin") return 1;
+  if (profile.mode === "chase") return (series.clock ?? 0) <= 300 ? 1 : rng.chance(0.8) ? 1 : 2;
+  if (profile.mode === "fourMin") return rng.chance(0.6) ? 2 : 1;
+  return null;
+}
+
 function runoffPreview(series, burn) {
   if (!series || !series.running || burn <= 0) return null;
   const q = series.quarter;
@@ -135,6 +176,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
   function prepareSnapScenario(game, series, isTwoPt = false) {
     game.snapSeq += 1;
     const regime = clockRegime(series, game.situation.goal);
+    const profile = isTwoPt ? null : callProfile(series, game.situation.goal);
     const sit = isTwoPt
       ? {
           down: 1,
@@ -155,13 +197,20 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
           quarter: series.quarter,
           clock: series.clock,
           score: series.us - series.them,
-          passOnly: regime.mode === "hurry",
+          passOnly: regime.mode === "hurry" || (profile && profile.mode === "chase"),
+          ...(profile ? { situationCall: profile } : null),
         };
     const sc = buildScenario(game.sitDice, sit, game.knobs, { book: game.options.playbook });
     sc.quarter = `Q${series.quarter}`;
     sc.clock = clockText(series.clock);
     sc.score = series.us - series.them;
     sc.isTwoPt = isTwoPt;
+    if (profile) {
+      sc.snapCount = situationSnapCount(game.sitDice, profile, series);
+      if (profile.urgent) sc.motion = null;
+    } else if ((series.los ?? 50) <= 5) {
+      sc.snapCount = 1;
+    }
     game.scenarios[game.index] = sc;
     return sc;
   }

@@ -341,6 +341,8 @@ export function snapSetup(game, scenario) {
     auto: true,
     book: scenario.book ? bookSetup(scenario.book, scenario.play) : null,
     formationRepeat: !!scenario.formationRepeat,
+    ...(scenario.snapCount != null ? { snapCount: scenario.snapCount } : null),
+    ...(scenario.motion !== undefined ? { motion: scenario.motion } : null),
     // A play-action concept that keeps both backs in with nobody underneath
     // (CONCEPTS[...].checkRelease) is called with the back checking and
     // releasing on the checkdown (offense.js calledRoutes, "check").

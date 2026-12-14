@@ -34,8 +34,9 @@ export function gradeSnap(state) {
   // Called motions and shifts are part of the play; the answer key ran them too.
   // A key worked out under protection calls (oracle.js analysis.calls) holds
   // with max protect on when max protect is one of those calls.
-  const kc = (state.analysis && state.protectionReview && state.analysis.calls) || null;
-  const an = keyFits(state) ? state.analysis : null;
+  const isPureRun = !!(state.drop && state.drop.run);
+  const kc = !isPureRun && state.analysis && state.protectionReview && state.analysis.calls ? state.analysis.calls : null;
+  const an = !isPureRun && keyFits(state) ? state.analysis : null;
   // The key's answers and the read the card leads with (read-ladder.js
   // keyView): one answer, or two on a key at the line that another read
   // beats, and there the answer isn't always the key's first read. When
@@ -46,7 +47,7 @@ export function gradeSnap(state) {
   // Daily's tests (key-answer.js). Then the play he ran had no good answer:
   // the box says so and names the best of what was left, nothing thrown on
   // it grades a plus, and the snap's best possible is the snap as called.
-  const none = noAnswer(state) || !!view.clockNoAnswer;
+  const none = !isPureRun && (noAnswer(state) || !!view.clockNoAnswer);
   // A key that grades: any throw it didn't study is never above 0.
   const keyed = !!an && (an.reads.length > 0 || none);
   let best = null;
@@ -125,7 +126,7 @@ export function gradeSnap(state) {
   if (state.audibled && state.audibleCode) notes.push(`"${state.audibleCode}" was the check to ${concept.name}.`);
   // (On a keyed snap a good check pays through the better answer it buys: the
   // key was made under it.)
-  if ((state.killed || state.audibled) && !an && r.kind !== "int" && r.kind !== "sack") {
+  if ((state.killed || state.audibled) && !an && !isPureRun && r.kind !== "int" && r.kind !== "sack") {
     const fits = (c) => (c.beats || "").toLowerCase().includes(FAMILY_NAMES[family].toLowerCase()) || ((c.beats || "").toLowerCase().includes("man") && (family === "C0" || family === "C1"));
     if (fits(concept)) {
       checks.presnap = 1;
@@ -133,7 +134,7 @@ export function gradeSnap(state) {
     }
   }
 
-  if (state.protectionReview) {
+  if (state.protectionReview && !isPureRun) {
     const call = kc && an ? keyCallPoints(state, kc, best, protectionNotes(state, notes), notes) : protectionNotes(state, notes);
     if (call) checks.presnap = call;
   }
@@ -142,7 +143,7 @@ export function gradeSnap(state) {
   if (state.recallClean) notes.push("Relayed the call word for word.");
   if (state.busted) notes.push(`Busted assignment: ${state.byId[state.busted].label} ran the wrong route (${state.bustWhy || "the call didn't get through"}).`);
   if (state.headsetCut) notes.push("The radio cut out at 15: no protection call, no kill.");
-  if (state.maxProtect) {
+  if (state.maxProtect && !isPureRun) {
     const call = COVERAGES[state.coverageKey];
     if (call.pressure) notes.push("Max protect against a real blitz: everyone picked up.");
     else if (call.fake && !(kc && kc.protection === "max")) {
@@ -201,6 +202,11 @@ export function gradeSnap(state) {
   }
   if (r.kind === "run") {
     notes.unshift(r.note);
+    if (!optionRead && (state.killed || state.audibled)) {
+      best = null;
+      notes.push(`Graded on the box you ${state.killed ? "killed" : "checked"} into, not the roll.`);
+      return done(r.td ? "Touchdown" : "Handoff", { kind: "killRun" });
+    }
     // A give that is the right read: the run's roll can't cost the grade.
     if (optionRead === "right" && state.run) {
       notes.splice(1, 0, "Right read. Graded as the read, not the roll.");
@@ -443,6 +449,15 @@ function rawPlayGrade(state, checks, ctx, out) {
   switch (ctx.kind) {
     case "handoff":
       return out(null, "A called run: nothing of the quarterback's to grade.");
+    case "killRun": {
+      const box = state.box;
+      if (!box) return out(0, "Checked into the run: the expected play.");
+      const extra = box.inBox - box.blockers;
+      if (extra < 0) return out(0.5, `Good check to the run: light box (${box.inBox} in the box against ${box.blockers} blockers).`);
+      if (extra === 0) return out(0.5, `Good check to the run: you had hats for them (${box.inBox} in the box against ${box.blockers} blockers).`);
+      if (extra === 1) return out(0, `Even check to the run: ${box.inBox} in the box against ${box.blockers} blockers, one extra hat to beat.`);
+      return out(-0.5, `${state.killed ? "Killed" : "Checked"} into a loaded box: ${box.inBox} in the box against ${box.blockers} blockers.`);
+    }
     case "delay":
       return out(-0.5, "Delay of game: the clock is his.");
     case "give":
@@ -1119,6 +1134,11 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
   const c = CONCEPTS[state.concept];
   const call = COVERAGES[state.coverageKey];
   const tier = tierOf(play.value);
+  const runCeiling = () => {
+    const k = state.calledKey;
+    const called = k && k.reads && k.reads.length ? readWorth(state, k.reads[0]).value : -Infinity;
+    return Math.max(play.value, 0.5, called);
+  };
   return {
     play: play.value,
     why: play.why,
@@ -1128,7 +1148,7 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     // the snap as called and the snap under his calls at the line, each at its
     // answer's worth. (Snapped in jet motion, the better of the in-motion key
     // and the key once he is set: waiting was his to choose.)
-    ceiling: play.value === null ? null : ceilingOf(state, view),
+    ceiling: play.value === null ? null : play.kind === "killRun" ? runCeiling() : ceilingOf(state, view),
     tier,
     label: label || TIER_LABEL[tier],
     notes,
@@ -1148,7 +1168,7 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     timeToThrow: state.throwInfo ? state.throwInfo.t : null,
     gradedAsRead,
     // (On a key with no answer no row is tagged the answer or sound: its best read is the best of what was left, "L".)
-    everyThrow: keyFits(state) && !state.motion && state.analysis.reads.length ? state.analysis.reads.map((r, i) => ({ ...r, ...(best && best.none && (i === 0 || r.grade === "A" || r.grade === "B") ? { grade: i === 0 ? "L" : "C" } : view ? { grade: view.tag(r) } : {}), label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
+    everyThrow: !(state.drop && state.drop.run) && keyFits(state) && !state.motion && state.analysis.reads.length ? state.analysis.reads.map((r, i) => ({ ...r, ...(best && best.none && (i === 0 || r.grade === "A" || r.grade === "B") ? { grade: i === 0 ? "L" : "C" } : view ? { grade: view.tag(r) } : {}), label: state.byId[r.id].label, route: state.byId[r.id].route ? state.byId[r.id].route.name : "" })) : null,
   };
 }
 

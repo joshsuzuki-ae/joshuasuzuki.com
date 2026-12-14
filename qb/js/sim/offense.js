@@ -1276,7 +1276,7 @@ export const MOTION_WORD = { jet: "Jet", across: "Zip", return: "Yo-yo", orbit: 
 // field to the call: where the back lines up, condensed splits, the
 // protection's count and type, a tag for each route the concept's name
 // doesn't cover, and the hot receiver.
-export function buildCall({ formation, dir, concept, kill, slide, motion, tag, count, killed, audibled = false, system = "westCoast", book = null, full = false, routes: called = null }) {
+export function buildCall({ formation, dir, concept, kill, slide, motion, shift = true, tag, count, killed, audibled = false, system = "westCoast", book = null, full = false, routes: called = null }) {
   const f = FORMATIONS[formation];
   const c = CONCEPTS[concept];
   const k = CONCEPTS[kill];
@@ -1304,10 +1304,14 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, tag, c
     const prot = book.style === "numbered"
       ? { kind: "protection", text: slide > 0 ? "18" : "19", gloss: `Protection ${slide > 0 ? "18: slide right" : "19: slide left"}, ${protNum[0]}-man. Any rusher past the count is yours: throw hot.` }
       : { kind: "protection", text: `${protNum} ${slide > 0 ? "Ram" : "Lion"}`, gloss: `${protNum[0]}-man protection sliding ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` };
-    const conceptTok = { kind: "concept", text: `${checkPrefix}${play}`, gloss: `${play} (${c.name}): ${c.keyNote}` };
+    const hasShiftMotion = !!(motion && motion.type === "shift");
+    const playText = hasShiftMotion || !shift ? play.replace(/^Shift\s+/i, "") : play;
+    const conceptTok = { kind: "concept", text: `${checkPrefix}${playText}`, gloss: `${playText} (${c.name}): ${c.keyNote}` };
     if (book.style !== "spreadNamed") tokens.push(pers);
     tokens.push(form);
-    if (book.style === "shiftHeavy") tokens.push({ kind: "motion", text: "Shift", gloss: "This book shifts before the snap (S at the line): every shift makes the defense re-check, and every extra one risks a flag." });
+    if (book.style === "shiftHeavy" && shift && !hasShiftMotion && !/\bshift\b/i.test(playText)) {
+      tokens.push({ kind: "motion", text: "Shift", gloss: "This book shifts before the snap (S at the line): every shift makes the defense re-check, and every extra one risks a flag." });
+    }
     if (motionTok) tokens.push(motionTok);
     if (book.style === "numbered" || book.style === "westCoast") tokens.push(prot);
     tokens.push(conceptTok);
