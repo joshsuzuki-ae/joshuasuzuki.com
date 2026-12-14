@@ -73,7 +73,8 @@ function manCover(state, d, dt, a = d.ai.assign) {
   if (a.cushion0 === undefined) a.cushion0 = Math.max(0, d.y - Math.max(r.y, los));
   const seen = delayedState(r, state.t, d.ai.react);
   const insideSign = r.x < state.ballX ? 1 : -1;
-  const lead = 0.25;
+  const settled = r.status === "settled" || !!(r.route && r.route.sideline && r.route.sideline.phase === "back");
+  const lead = settled ? 0 : 0.25;
   const vertical = seen.vy > 3.2 && Math.abs(seen.vx) < seen.vy * 0.8;
   const gained = Math.max(0, r.y - r.home.y);
   const trail = a.trail || a.press;
@@ -120,7 +121,7 @@ function manCover(state, d, dt, a = d.ai.assign) {
   if (a.press && (gained < PRESS_RELEASE || (vertical && d.y > r.y))) ty = Math.max(ty, r.y + PRESS_ON_TOP, d.y + Math.max(0, seen.vy) * lead);
   // A trail man doesn't come back to the line for a man who started off it.
   if (ownTrail) ty = Math.max(ty, los + TRAIL_FLOOR);
-  steer(d, tx, ty, dt, { arrive: false });
+  steer(d, tx, ty, dt, { arrive: settled });
 }
 
 // Yards a pressed receiver gains before the press man is off the release,

@@ -6641,3 +6641,29 @@ test("play-action shots read the shot ahead of any flat/arrow/swing outlet", asy
     "13 Leak Shot under tight13 + max protect reads deep cross first, flat outlet second",
   );
 });
+
+test("man defender arrives and stays on a settled sideline outlet instead of sprinting through him", async () => {
+  const m = await load();
+  const fld = await sim("field.js");
+  const knobs = { ...m.knobs.KNOBS, rushTime: 50 };
+  const s = m.engine.createSnap(setup(m, { knobs, seed: 11, los: 35, ballX: fld.HASH_RIGHT, dir: 1, formation: "gunTrips", concept: "slantFlat", kill: "verts", coverage: "cover1" }));
+  m.engine.command(s, { type: "snap" });
+  const r = s.receivers.find((x) => x.route && x.route.key === "flat");
+  const d = s.defense.find((x) => x.ai && x.ai.assign && x.ai.assign.t === "man" && x.ai.assign.targetId === r.id);
+  assert.ok(r && d, "found flat receiver and assigned man defender");
+  let tSettle = null;
+  let maxAfterSettle = 0;
+  let oobDef = false;
+  for (let i = 0; i < 330 && s.phase !== "dead"; i++) {
+    m.engine.step(s);
+    if (d.x < 0 || d.x > fld.FIELD_WIDTH) oobDef = true;
+    if (tSettle === null && r.status === "settled") tSettle = s.t;
+    if (tSettle !== null && s.t - tSettle >= 0.8 && s.t - tSettle <= 2.2) {
+      const dist = Math.hypot(d.x - r.x, d.y - r.y);
+      if (dist > maxAfterSettle) maxAfterSettle = dist;
+    }
+  }
+  assert.ok(tSettle !== null, "flat receiver settled after sideline work-back");
+  assert.equal(oobDef, false, "man defender stayed in bounds while receiver worked back");
+  assert.ok(maxAfterSettle < 2.5, `man defender stayed on settled receiver instead of sprinting through (max dist ${maxAfterSettle.toFixed(2)} yd)`);
+});
