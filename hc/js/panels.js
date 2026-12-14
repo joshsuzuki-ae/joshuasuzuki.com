@@ -710,23 +710,17 @@ export function renderScout(el, m) {
 }
 
 function supportingNotes(fb) {
-  const dec = fb.decider ? `${fb.decider.headline} ${fb.decider.detail}`.toLowerCase() : "";
+  const decPart = fb.decider ? fb.decider.part : "";
   const alertText = (fb.alerts || []).map((a) => a.text.toLowerCase()).join(" ");
   const isDuplicate = (text) => {
     const t = text.toLowerCase();
     // Skip bullets that restate the Built-for pill, replay percentage, Decider, or visible alerts.
     if (/drawn up for|is a look .* beats|it won \d+% of the replays|^over \d+ (replays|tries):/i.test(t)) return true;
-    if (/outnumbered up front/.test(t) && /outnumbered|in the box/.test(dec)) return true;
-    if (/you had the numbers/.test(t) && /won the box/.test(dec)) return true;
-    if (/nobody bit on the fake/.test(t) && (/nobody bit/.test(dec) || /nobody bought the fake/.test(alertText))) return true;
-    if (/one came free/.test(t) && /rusher free|no back against/.test(dec)) return true;
-    if (/max protect/.test(t) && /max protect/.test(dec)) return true;
-    if (/is gassed/.test(t) && (/gassed/.test(dec) || /gassed/.test(alertText))) return true;
-    if (/seen .* already/.test(t) && (/seen .* already|repeated/.test(dec) || /has seen/.test(alertText))) return true;
-    if (/fake pulled the linebackers/.test(t) && /linebackers bit/.test(dec)) return true;
-    if (/blockers picked it up/.test(t) && /picked up the .*-man blitz|absorbed/.test(dec)) return true;
-    if (/forced it to .* into coverage/.test(t) && /into traffic|into coverage/.test(dec)) return true;
-    if (/lost a one-on-one/.test(t) && /lost a 1-on-1/.test(dec)) return true;
+    if (decPart === "BOX" && (/outnumbered up front|you had the numbers|he was playing (run|pass)/.test(t))) return true;
+    if (decPart === "PROTECTION" && (/one came free|blockers picked it up|lost a one-on-one|held up against .* rushers/.test(t))) return true;
+    if (/nobody bit on the fake/.test(t) && /nobody bought the fake/.test(alertText)) return true;
+    if (/is gassed/.test(t) && /gassed/.test(alertText)) return true;
+    if (/seen .* already/.test(t) && /has seen/.test(alertText)) return true;
     return false;
   };
   return fb.reasons.filter((r) => !isDuplicate(r.text)).slice(0, 3);
@@ -742,8 +736,10 @@ export function renderResult(el, fb, info, onNext) {
   const defWhy = fb.defense.why
     .filter((w) => !(/backed his safeties off/i.test(w) && /safeties backed off/.test(alertTxt)) && !(/nobody bought the fake/i.test(w) && /nobody bought the fake/.test(alertTxt)))
     .slice(0, 2);
-  const norm = (s) => String(s || "").toLowerCase().replace(/2-?point/g, "2pt").replace(/[^a-z0-9]+/g, "");
-  const showNext = info.next && norm(info.next) !== norm(fb.headline.text);
+  const norm = (s) => String(s || "").toLowerCase().replace(/2-?point/g, "2pt").replace(/turned it over on downs/g, "turnover on downs").replace(/[^a-z0-9]+/g, "");
+  const hNorm = norm(fb.headline.text);
+  const nNorm = norm(info.next);
+  const showNext = !!(info.next && nNorm && hNorm !== nNorm && !hNorm.includes(nNorm));
   const oddsLine = fb.pending
     ? `Grading ${g.n} ${fb.twoPt ? "tries" : "replays"}…`
     : fb.twoPt
@@ -801,7 +797,7 @@ export function renderResult(el, fb, info, onNext) {
               h("span", { class: "hc-dec-part", text: fb.decider.part }),
               h("strong", { text: fb.decider.headline })
             ),
-            h("p", { class: "hc-dec-detail", text: fb.decider.detail })
+            fb.decider.detail ? h("p", { class: "hc-dec-detail", text: fb.decider.detail }) : null
           )
         : null,
       alerts.length

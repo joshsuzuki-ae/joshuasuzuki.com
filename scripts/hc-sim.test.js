@@ -2622,7 +2622,7 @@ test("dead-ball separator keeps tackle piles and defender tags spaced through th
   }
 });
 
-test("call results: matchup, built-to-beat, decision-vs-execution decider, built calls, and counter line", async () => {
+test("call results: matchup, built-to-beat, facts-only decider, built calls, and counter line", async () => {
   const m = await modules();
   const D = m.drive;
   const C = m.custom;
@@ -2634,10 +2634,11 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
     noJunk(fb.built.target);
     noJunk(fb.built.badge);
     noJunk(fb.built.line);
-    assert.ok(fb.decider);
-    noJunk(fb.decider.part);
-    noJunk(fb.decider.headline);
-    noJunk(fb.decider.detail);
+    if (fb.decider !== null) {
+      noJunk(fb.decider.part);
+      noJunk(fb.decider.headline);
+      assert.equal(fb.decider.detail, "", "facts-only decider prints no second prose line");
+    }
     assert.ok(fb.counter);
     if (fb.counter.show) {
       noJunk(fb.counter.label);
@@ -2645,7 +2646,7 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
     }
   };
 
-  // 1. Sheet pass + Decision vs Result quadrants (A/B failed -> Execution, D won -> Bailed out).
+  // 1. Sheet pass + Decision vs Result quadrants (A/B miss -> "call it again", no counter; D win -> "change the call" + counter).
   const shan = m.install.installFor("shanahan");
   const passPlay = shan.plays.find((p) => !m.install.isRun(p) && p.type === "dropback");
   const passCall = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: passPlay.formations[0] || "gunDoubles", dir: 1, play: passPlay.id, motion: "none", protection: "weak" });
@@ -2655,56 +2656,52 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
   const goodGrade = { n: 12, yards: 9.2, success: 0.75, sack: 0, int: 0, comp: 0.75 };
   const badGrade = { n: 12, yards: 1.8, success: 0.17, sack: 0.25, int: 0.17, comp: 0.33 };
 
-  // Good call (A) whose snap failed -> must blame Execution ("The call won, the play didn't"), NOT a call lever, and never repeat replay % from the grade line!
+  // Good call (A) whose snap failed -> verdict says "call it again", counter hidden, facts-only THROW decider!
   const failPlay = { ...passRun, result: { kind: "incomplete", yards: 0, why: "dropped", t: 2.1 } };
   const failEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), failPlay.result, { call: passCall });
   const fbExecMiss = m.feedback.explain(failPlay, failEntry, goodGrade);
   checkShape(fbExecMiss);
   assert.equal(fbExecMiss.letter, "A");
-  assert.equal(fbExecMiss.decider.part, "Execution");
-  assert.equal(fbExecMiss.decider.headline, "The call won, the play didn't");
-  assert.match(fbExecMiss.decider.detail, /Call it again/i);
+  assert.match(fbExecMiss.verdict, /call it again/i);
+  assert.equal(fbExecMiss.decider.part, "THROW");
+  assert.match(fbExecMiss.decider.headline, /incomplete, dropped/i);
   assert.ok(!/%/.test(fbExecMiss.built.line), `Built line should not repeat %: ${fbExecMiss.built.line}`);
-  assert.ok(!/%/.test(fbExecMiss.decider.detail), `Execution decider should not repeat %: ${fbExecMiss.decider.detail}`);
   assert.equal(fbExecMiss.counter.show, false, "A/B execution miss says call it again and shows no counter");
 
-  // Bad call (D) whose snap won -> must say Bailed out ("The call lost — the play bailed it out"), NOT praise a call lever!
+  // Bad call (D) whose snap won -> verdict says "change the call", counter shown, facts-only decider!
   const bailPlay = { ...passRun, result: { kind: "complete", yards: 16, catcher: passRun.state.reads[0].id, t: 2.2 } };
   const bailEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), bailPlay.result, { call: passCall });
   const fbBail = m.feedback.explain(bailPlay, bailEntry, badGrade);
   checkShape(fbBail);
   assert.equal(fbBail.letter, "D");
-  assert.equal(fbBail.decider.part, "Bailed out");
-  assert.equal(fbBail.decider.headline, "The call lost — the play bailed it out");
-  assert.ok(!/%/.test(fbBail.built.line) && !/%/.test(fbBail.decider.detail));
+  assert.match(fbBail.verdict, /change the call/i);
+  assert.equal(fbBail.decider.tone, "info");
+  assert.ok(!/%/.test(fbBail.built.line));
   assert.equal(fbBail.counter.strong, true);
   assert.equal(fbBail.counter.show, true);
 
-  // Good call (A) + won -> credits a call lever, hides redundant counter ("Also beats..."), and never repeats % in built/decider!
+  // Good call (A) + won -> facts-only decider, hides counter!
   const fbWin = m.feedback.explain(bailPlay, bailEntry, goodGrade);
   checkShape(fbWin);
-  assert.notEqual(fbWin.decider.part, "Execution");
-  assert.notEqual(fbWin.decider.part, "Bailed out");
   assert.ok(["Beat it", "Held up"].includes(fbWin.built.badge));
   assert.ok(!/%/.test(fbWin.built.line), `Win built line must not repeat %: ${fbWin.built.line}`);
   assert.equal(fbWin.counter.show, false);
 
-  // Bad call (D) + lost -> pins the losing call lever and sets counter.strong = true!
+  // Bad call (D) + lost -> Stopped pill, counter strong!
   const fbLoss = m.feedback.explain(failPlay, failEntry, badGrade);
   checkShape(fbLoss);
-  assert.notEqual(fbLoss.decider.part, "Execution");
   assert.equal(fbLoss.built.badge, "Stopped");
   assert.equal(fbLoss.counter.strong, true);
 
-  // 2. Pending explain populates call, built, decider, and counter immediately without waiting for 12 replays.
+  // 2. Pending explain populates neutral headline, call, built, GRADING decider, and hides counter.
   const fbPend = m.feedback.pendingExplain(passRun, D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), passRes, { call: passCall }), 12);
   checkShape(fbPend);
   assert.equal(fbPend.pending, true);
   assert.equal(fbPend.built.status, "pending");
-  assert.equal(fbPend.decider.part, "Grading");
+  assert.equal(fbPend.decider.part, "GRADING");
   assert.equal(fbPend.counter.show, false);
 
-  // 3. Built Draw Up call (custom half-field pairing + custom route depth edit) -> custom badge + describeCustomMatchup target + Route you drew decider!
+  // 3. Built Draw Up call -> custom badge + describeCustomMatchup target + facts-only THROW decider!
   let customCall = C.createCustomCall("reid", { personnel: "11", shell: "doubles", qb: "gun" });
   customCall = C.applyHalfFieldTemplate(customCall, { frontPair: "smash", backPair: "slantFlat", backJob: "checkdown" });
   customCall = C.stepRouteDepth(customCall, "f2", 2);
@@ -2717,10 +2714,10 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
   const fbCustom = m.feedback.explain(customWinPlay, customEntry, goodGrade);
   checkShape(fbCustom);
   assert.equal(fbCustom.call.custom, true);
-  assert.equal(fbCustom.decider.part, "Route you drew");
-  assert.match(fbCustom.decider.headline, /\d+y/);
+  assert.equal(fbCustom.decider.part, "THROW");
+  assert.match(fbCustom.decider.headline, /complete for 18 yd/);
 
-  // 4. Sack with free rusher (Scat vs Cover 1 Dog, D grade) -> Protection decider + blitz counter!
+  // 4. Strip sack with free rusher (Scat vs Cover 1 Dog, D grade) -> TURNOVER decider + blitz counter!
   const scatCall = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunDoubles", dir: 1, play: m.install.installFor("reid").plays.find((p) => m.call.protectionAllowed({ book: "reid", personnel: "11", formation: "gunDoubles", dir: 1, play: p.id, protection: "scat" }, "scat")).id, protection: "scat" });
   const blitzPlay = m.snap.createPlay({ call: scatCall, defense: neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.3 }), sit: SIT, seed: 19 });
   m.snap.runToEnd(blitzPlay);
@@ -2728,11 +2725,11 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
   const sackEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), sackPlay.result, { call: scatCall });
   const fbSack = m.feedback.explain(sackPlay, sackEntry, badGrade);
   checkShape(fbSack);
-  assert.equal(fbSack.decider.part, "Protection");
-  assert.match(fbSack.decider.detail, /strip sack/i);
+  assert.equal(fbSack.decider.part, "TURNOVER");
+  assert.match(fbSack.decider.headline, /strip sack at 1\.7 s.*fumble lost/i);
   assert.match(fbSack.counter.text, /6–7|blitz/i);
 
-  // 5. Run play + Hurry-up tempo badge!
+  // 5. Run play + Hurry-up tempo badge + BOX decider!
   const runPlayDef = shan.plays.find((p) => m.install.isRun(p));
   const runCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "ucBrown", dir: 1, play: runPlayDef.id, tempo: "hurry" });
   const runObj = m.snap.createPlay({ call: runCall, defense: neutral({ coverage: "cover3", personnel: "base", pRun: 0.72 }), sit: SIT, seed: 23 });
@@ -2741,6 +2738,8 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
   const fbRun = m.feedback.explain(runObj, runEntry, m.snap.gradeCall(runObj.spec, 4));
   checkShape(fbRun);
   assert.equal(fbRun.call.tempo, "Hurry-up");
+  assert.equal(fbRun.decider.part, "BOX");
+  assert.match(fbRun.decider.headline, /\d+ in the box, \d+ blockers/);
 });
 
 test("playtest-2 broken 13 & section 6: single built-to-beat source of truth and grade-aligned bullets (stills 26, 28, 34, 39)", async () => {
@@ -2811,7 +2810,8 @@ test("playtest-2 broken 13 & section 6: single built-to-beat source of truth and
   const scrEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 2, clock: 115, los: 25, timeouts: 3 }), scrWin.result, { call: scrCall });
   const fb34 = m.feedback.explain(scrWin, scrEntry, { n: 12, yards: 2.9, success: 0.33, sack: 0, int: 0, comp: 0.8 });
   assert.equal(fb34.letter, "D");
-  assert.equal(fb34.decider.part, "Bailed out");
+  assert.match(fb34.verdict, /change the call/i);
+  assert.equal(fb34.decider.tone, "info");
   assert.ok(fb34.reasons.some((r) => r.tone === "bad"), `Still #34 Grade D screen must include red call-grade bullet: ${JSON.stringify(fb34.reasons)}`);
   assert.ok(!fb34.reasons.some((r) => r.tone === "good"), `Still #34 Grade D screen must not show green bullets: ${JSON.stringify(fb34.reasons)}`);
   assert.ok(!/Quarters takes .* away.*Quarters/i.test(fb34.built.line + " " + fb34.reasons.map((r) => r.text).join(" ")));
@@ -2829,26 +2829,30 @@ test("playtest-2 broken 13 & section 6: single built-to-beat source of truth and
   assert.ok(!fb39.reasons.some((r) => r.tone === "bad"), `Still #39 Grade B win must not sit over red bullets: ${JSON.stringify(fb39.reasons)}`);
 });
 
-test("call results 400-snap sentence-grounded audit across all 5 books + all 9 second-pass playtest regressions", async () => {
+test("call results predicate audit: 400 live snaps across all 5 books + full synthetic result/clock/down matrix", async () => {
   const m = await modules();
   const D = m.drive;
   const C = m.custom;
+  const { DECIDER_TEMPLATES, snapFacts } = m.feedback;
+
+  const templateHits = Object.fromEntries(DECIDER_TEMPLATES.map((t) => [t.id, 0]));
+  templateHits.NULL = 0;
 
   const counts = {
-    completion_vs_result: 0,
+    decider_predicate_order: 0,
+    decider_record_fidelity: 0,
+    headline_result_fields: 0,
+    no_banned_metaphor_or_prose: 0,
     box_and_rush_counts: 0,
     run_pass_lean: 0,
-    hurry_lock_and_personnel: 0,
-    protection_vs_screen_and_sack_time: 0,
-    run_vs_coverage_attribution: 0,
-    built_vs_decider_and_verdict: 0,
-    route_depth_and_drawn_credit: 0,
+    built_verdict_and_notes: 0,
     counter_legality_and_situation: 0,
     alerts_and_pending_truth: 0,
   };
   const failures = [];
 
-  const COV_NAMES_RE = /\b(Cover 0|Cover 1 Dog|Cover 1 Blitz|Cover 1|Cover 2|Tampa 2|2-Man|Cover 3 Sky|Cover 3 Match|Quarters|Cover 6|Palms|Fire Zone|Sim Pressure)\b/;
+  const BANNED_DECIDER_RE =
+    /\b(moved the chains|blew it up|convoy could seal|no throwing lane|rallied to|soft box|winning box|bought time to hit|closed the window|stonewalled|blanketed|didn't connect|outnumbered up front|took .* away|shut down|ran straight into|swallowed|punished a|bailed it out)\b/i;
 
   function auditCard(tag, { play, entry, grade, pend, fb, call, defense, sit, allPlayNames }) {
     const result = play.result;
@@ -2857,12 +2861,14 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
     const o = play.run && play.run.outlook;
     const bad = (type, msg) => failures.push(`[${type}] ${tag}: ${msg}`);
 
+    const f = snapFacts(play, entry, fb.built, fb.letter);
+    const decHeadline = fb.decider ? fb.decider.headline : "";
+    const decPart = fb.decider ? fb.decider.part : "";
     const visibleSentences = [
       fb.headline.text,
       fb.verdict,
       fb.built.line,
-      fb.decider.headline,
-      fb.decider.detail,
+      ...(fb.decider ? [fb.decider.part, fb.decider.headline] : []),
       ...fb.alerts.map((a) => a.text),
       ...(fb.counter.show ? [fb.counter.text] : []),
       fb.defense.blurb,
@@ -2872,45 +2878,142 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
     const visibleBlob = visibleSentences.join(" | ");
     const allBlob = allSentences.join(" | ");
 
-    if (/undefined|NaN/.test(allBlob)) bad("completion_vs_result", `junk text: ${allBlob}`);
-    if (/Screen Screen/i.test(`${fb.call.text} | ${allBlob}`)) bad("route_depth_and_drawn_credit", `Screen Screen duplicate`);
+    if (/undefined|NaN/.test(allBlob)) bad("decider_record_fidelity", `junk text: ${allBlob}`);
+    if (/Screen Screen/i.test(`${fb.call.text} | ${allBlob}`)) bad("decider_record_fidelity", `Screen Screen duplicate`);
 
-    // 1. completion_vs_result: claims about completion/incompletion/first-down/2-pt match result & entry
-    counts.completion_vs_result += 1;
+    // 1. decider_predicate_order: exact first-matching DECIDER_TEMPLATES entry (or null if none holds)
+    counts.decider_predicate_order += 1;
+    const expectedTpl = DECIDER_TEMPLATES.find((t) => t.predicate(f)) || null;
+    if (!expectedTpl) {
+      if (fb.decider !== null) bad("decider_predicate_order", `expected null decider, got ${fb.decider.id}`);
+      else templateHits.NULL += 1;
+    } else {
+      if (!fb.decider) {
+        bad("decider_predicate_order", `expected ${expectedTpl.id}, got null`);
+      } else {
+        templateHits[fb.decider.id] = (templateHits[fb.decider.id] || 0) + 1;
+        if (fb.decider.id !== expectedTpl.id || fb.decider.part !== expectedTpl.part) {
+          bad("decider_predicate_order", `got ${fb.decider.id}/${fb.decider.part}, expected ${expectedTpl.id}/${expectedTpl.part}`);
+        }
+        if (fb.decider.detail !== "") {
+          bad("decider_predicate_order", `facts-only decider must have empty detail, got "${fb.decider.detail}"`);
+        }
+      }
+    }
+
+    // 2. decider_record_fidelity: every number/enum in decider matches the snap record
+    counts.decider_record_fidelity += 1;
+    if (fb.decider) {
+      if (decPart === "SAFETY") {
+        if (!f.isSafety) bad("decider_record_fidelity", `SAFETY decider when isSafety=false`);
+        if (!decHeadline.includes("-2 pts") || !decHeadline.includes(f.beforeSpot)) {
+          bad("decider_record_fidelity", `SAFETY missing -2 pts or spot ${f.beforeSpot}: "${decHeadline}"`);
+        }
+      }
+      if (decPart === "TURNOVER") {
+        if (!f.isTurnover) bad("decider_record_fidelity", `TURNOVER decider when isTurnover=false`);
+        if (f.isInt && !/intercepted/i.test(decHeadline)) bad("decider_record_fidelity", `INT missing "intercepted": "${decHeadline}"`);
+        if (f.isPick6 && !/pick-six \(-7 pts\)/i.test(decHeadline)) bad("decider_record_fidelity", `pick6 missing "pick-six (-7 pts)": "${decHeadline}"`);
+        if (f.isFumble && !/fumble lost/i.test(decHeadline)) bad("decider_record_fidelity", `fumble missing "fumble lost": "${decHeadline}"`);
+      }
+      if (decPart === "PROTECTION") {
+        if (!f.isDropback || !f.hasProtection) bad("decider_record_fidelity", `PROTECTION fired on non-dropback (${hcPlay.type})`);
+        const mPro = decHeadline.match(/(\d+) rushed, (\d+) blocked/);
+        if (!mPro || Number(mPro[1]) !== f.rushers || Number(mPro[2]) !== f.blockers) {
+          bad("decider_record_fidelity", `PROTECTION counts "${decHeadline}" != (${f.rushers} rushed, ${f.blockers} blocked)`);
+        }
+        if (result.kind === "sack" && f.resultT && !decHeadline.includes(`sacked at ${f.resultT} s`)) {
+          bad("decider_record_fidelity", `PROTECTION sack time mismatch: "${decHeadline}" vs ${f.resultT} s`);
+        }
+      }
+      if (decPart === "BOX") {
+        if (result.kind !== "run" || !f.hasBox) bad("decider_record_fidelity", `BOX fired without run/box`);
+        const mBox = decHeadline.match(/(\d+) in the box, (\d+) blockers/);
+        if (!mBox || Number(mBox[1]) !== f.hats || Number(mBox[2]) !== f.blk) {
+          bad("decider_record_fidelity", `BOX counts "${decHeadline}" != (${f.hats}, ${f.blk})`);
+        }
+      }
+      if (decPart === "COVERAGE") {
+        if (f.built.fits || fb.letter !== "D" || result.kind === "run") {
+          bad("decider_record_fidelity", `COVERAGE fired illegally (fits=${f.built.fits}, letter=${fb.letter}, kind=${result.kind})`);
+        }
+        if (!decHeadline.includes(f.cov.name) || !decHeadline.includes(f.built.target)) {
+          bad("decider_record_fidelity", `COVERAGE missing cov/target: "${decHeadline}"`);
+        }
+      }
+      if (decPart === "THROW") {
+        if (result.kind === "complete" && !decHeadline.includes(`complete for ${f.gained} yd`)) {
+          bad("decider_record_fidelity", `THROW complete yards mismatch: "${decHeadline}" vs ${f.gained}`);
+        }
+        if (result.kind === "incomplete" && !f.throwaway && !decHeadline.includes("incomplete")) {
+          bad("decider_record_fidelity", `THROW incomplete missing "incomplete": "${decHeadline}"`);
+        }
+        if (result.kind === "incomplete" && !f.throwaway && result.why && !decHeadline.includes(result.why)) {
+          bad("decider_record_fidelity", `THROW incomplete missing why="${result.why}": "${decHeadline}"`);
+        }
+        const mOpen = decHeadline.match(/open by (\d+\.\d) yd/);
+        if (mOpen && (f.tgtSep === null || !f.tgtOpen || Number(mOpen[1]) !== Number(f.tgtSep.toFixed(1)))) {
+          bad("decider_record_fidelity", `THROW open-by mismatch: "${decHeadline}" vs sep=${f.tgtSep} open=${f.tgtOpen}`);
+        }
+      }
+      if (decPart === "RESULT") {
+        if (f.halfExpired && !decHeadline.includes("half expired")) bad("decider_record_fidelity", `missing "half expired": "${decHeadline}"`);
+        if (f.gameExpired && !decHeadline.includes("time expired")) bad("decider_record_fidelity", `missing "time expired": "${decHeadline}"`);
+        if (f.turnoverOnDowns && !decHeadline.includes("turnover on downs")) bad("decider_record_fidelity", `missing "turnover on downs": "${decHeadline}"`);
+        if (f.isTwoPt && !decHeadline.includes(f.twoPtGood ? "2-pt try good (+2 pts)" : "2-pt try failed")) {
+          bad("decider_record_fidelity", `2-pt RESULT mismatch: "${decHeadline}"`);
+        }
+        if (!f.isTwoPt && !f.isTd && !f.isFirstDown && f.shortOfSticks > 0 && !decHeadline.includes(`${f.shortOfSticks} short of the line to gain`)) {
+          bad("decider_record_fidelity", `short-of-sticks mismatch: "${decHeadline}" vs ${f.shortOfSticks}`);
+        }
+        if (result.kind === "scramble" && !decHeadline.startsWith(`QB scramble for ${f.gained} yd`)) {
+          bad("decider_record_fidelity", `scramble mismatch: "${decHeadline}"`);
+        }
+        if (result.kind === "sack" && !f.isDropback && /rushed.*blocked|slide/i.test(decHeadline)) {
+          bad("decider_record_fidelity", `non-dropback sack mentioned dropback protection: "${decHeadline}"`);
+        }
+      }
+    }
+
+    // 3. headline_result_fields: headline text & tone come strictly from result fields
+    counts.headline_result_fields += 1;
+    const expectedTone = f.isTwoPt
+      ? f.twoPtGood ? "good" : "bad"
+      : f.isTd || f.isFirstDown
+        ? "good"
+        : f.isTurnover || f.isSafety || f.turnoverOnDowns || result.kind === "sack"
+          ? "bad"
+          : "info";
+    if (fb.headline.tone !== expectedTone) {
+      bad("headline_result_fields", `headline tone="${fb.headline.tone}" != expected "${expectedTone}" for "${fb.headline.text}"`);
+    }
+    if (f.isTwoPt && !/2-Pt Conversion (GOOD|Failed)/.test(fb.headline.text)) {
+      bad("headline_result_fields", `2-pt try missing conversion headline: "${fb.headline.text}"`);
+    }
+    if (f.isSafety && !/^Safety \(-2\)/.test(fb.headline.text)) {
+      bad("headline_result_fields", `safety missing "Safety (-2)" headline: "${fb.headline.text}"`);
+    }
+    if (f.isPick6 && !/Pick-Six \(-7\)/.test(fb.headline.text)) {
+      bad("headline_result_fields", `pick-six missing "Pick-Six (-7)" headline: "${fb.headline.text}"`);
+    }
+
+    // 4. no_banned_metaphor_or_prose: zero metaphor/intent strings in decider or headline; no false completion/depth notes
+    counts.no_banned_metaphor_or_prose += 1;
+    if (BANNED_DECIDER_RE.test(`${fb.headline.text} | ${decHeadline}`)) {
+      bad("no_banned_metaphor_or_prose", `banned prose in headline/decider: "${fb.headline.text} | ${decHeadline}"`);
+    }
     if (result.kind === "complete" && /didn't connect|missed off target|the throw missed|dropped an open|overthrew|sailed uncatchable/i.test(allBlob)) {
-      bad("completion_vs_result", `completed pass described as incompletion: ${allBlob}`);
+      bad("no_banned_metaphor_or_prose", `completed pass described as incompletion: ${allBlob}`);
     }
-    if ((entry.firstDown || entry.td) && !sit.isTwoPt && !fb.won) {
-      bad("completion_vs_result", `firstDown/td entry marked won=false (${fb.headline.text})`);
+    if (result.kind === "incomplete" && /The quarterback hit read \d/i.test(allBlob)) {
+      bad("no_banned_metaphor_or_prose", `incompletion note claimed QB hit read: ${allBlob}`);
     }
-    if (sit.isTwoPt && !/2-Pt Conversion (GOOD|Failed)/.test(fb.headline.text)) {
-      bad("completion_vs_result", `2-pt try missing conversion headline: "${fb.headline.text}"`);
-    }
-    if (["tipped", "batted at the line", "broken up", "contested"].includes(result.why) && /missed off target|the throw missed/i.test(allBlob)) {
-      bad("completion_vs_result", `deflected (${result.why}) pass called missed throw`);
-    }
-    if (result.kind === "run" && !fb.won && fb.headline.tone === "good") {
-      bad("completion_vs_result", `failed run got green headline "${fb.headline.text}"`);
+    if (/The deep (shallow|stick|flat|slant|hitch|checkdown|screen|arrow|whip|snag|quick out|speed out)/i.test(allBlob)) {
+      bad("no_banned_metaphor_or_prose", `called short route deep: ${allBlob}`);
     }
 
-    // 2. box_and_rush_counts: every numeric box/rush comparison matches outlook & state.rushers
+    // 5. box_and_rush_counts: blurb rush count & run notes match actual numbers
     counts.box_and_rush_counts += 1;
-    const outMatch = allBlob.match(/Outnumbered up front \((\d+) vs (\d+)\)/i);
-    if (outMatch) {
-      const hats = Number(outMatch[1]);
-      const blk = Number(outMatch[2]);
-      if (!(hats > blk) || (o && (hats !== o.box.hats.count || blk !== o.box.blk.count))) {
-        bad("box_and_rush_counts", `bad Outnumbered (${hats} vs ${blk}) vs actual (${o?.box.hats.count} vs ${o?.box.blk.count})`);
-      }
-    }
-    const softMatch = allBlob.match(/(soft|even) [A-Za-z]+ box \((\d+) blockers vs (\d+)\)/i);
-    if (softMatch) {
-      const blk = Number(softMatch[2]);
-      const hats = Number(softMatch[3]);
-      if (blk < hats || (o && (blk !== o.box.blk.count || hats !== o.box.hats.count))) {
-        bad("box_and_rush_counts", `called ${blk} blockers vs ${hats} hats a ${softMatch[1]} box`);
-      }
-    }
     if (o && o.box.hats.count !== 6 && /six in the box/i.test(allBlob)) {
       bad("box_and_rush_counts", `said "six in the box" when hats=${o.box.hats.count}`);
     }
@@ -2918,7 +3021,7 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
       bad("box_and_rush_counts", `rushers=${fb.defense.rushers} contradicts blurb "${fb.defense.blurb}"`);
     }
 
-    // 3. run_pass_lean: playing-run vs playing-pass claims match defense.pRun & never contradict on one card
+    // 6. run_pass_lean: playing-run vs playing-pass claims match defense.pRun & never contradict
     counts.run_pass_lean += 1;
     const claimsRunLean = /Punish (the Base run box|them playing run)/i.test(visibleBlob);
     const claimsPassLean = /he was playing pass|playing pass first/i.test(visibleBlob);
@@ -2931,74 +3034,36 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
     if (/(Nickel|Dime) run box|light base box/i.test(allBlob)) {
       bad("run_pass_lean", `bad box personnel label: ${allBlob}`);
     }
-
-    // 4. hurry_lock_and_personnel: hurry-up trap claims require defense.trappedPersonnel; 2-pt never says "1st down"
-    counts.hurry_lock_and_personnel += 1;
-    if (/Hurry-up (kept .* trapped|trapped)/i.test(allBlob) && (!defense.trappedPersonnel || call.tempo !== "hurry")) {
-      bad("hurry_lock_and_personnel", `claimed hurry-up trapped defense when trappedPersonnel=${!!defense.trappedPersonnel} tempo=${call.tempo}`);
-    }
     if (sit.isTwoPt && /\b1st down\b/i.test(fb.defense.why.join(" "))) {
-      bad("hurry_lock_and_personnel", `2-pt try defense.why says "1st down": ${fb.defense.why.join(" | ")}`);
+      bad("run_pass_lean", `2-pt try defense.why says "1st down": ${fb.defense.why.join(" | ")}`);
     }
 
-    // 5. protection_vs_screen_and_sack_time: dropback protection never credited on screens; <2.6s sack never "Protection held"
-    counts.protection_vs_screen_and_sack_time += 1;
-    if (hcPlay.type === "screen" && /(Slide weak|Slide strong|Max protect|Scat|5-man line) (picked up|held up|lost)|blockers picked it up/i.test(allBlob)) {
-      bad("protection_vs_screen_and_sack_time", `credited dropback protection on screen: ${allBlob}`);
-    }
-    if (result.kind === "sack" && result.t < 2.6 && /Protection held/i.test(allBlob)) {
-      bad("protection_vs_screen_and_sack_time", `fast ${result.t.toFixed(1)}s sack claimed Protection held`);
-    }
-
-    // 6. run_vs_coverage_attribution: run bailouts/deciders never blame a pass coverage shell for beating a run
-    counts.run_vs_coverage_attribution += 1;
-    if (result.kind === "run") {
-      const decBlob = `${fb.decider.headline} ${fb.decider.detail}`;
-      if (new RegExp(`${COV_NAMES_RE.source} (beats|took|shut down)`, "i").test(decBlob)) {
-        bad("run_vs_coverage_attribution", `run decider blamed pass coverage shell: "${decBlob}"`);
-      }
-      if (!fb.won && !sit.isTwoPt && sit.down >= 3 && sit.togo >= 7 && o && o.box.blk.count >= o.box.hats.count && /stonewalled/i.test(decBlob)) {
-        bad("run_vs_coverage_attribution", `3rd/4th & long run vs even box blamed stonewalled: "${decBlob}"`);
-      }
-    }
-
-    // 7. built_vs_decider_and_verdict: unified verdict across built, decider, grade, reasons, and counter.show
-    counts.built_vs_decider_and_verdict += 1;
+    // 7. built_verdict_and_notes: unified verdict, "call it again" vs counter, Beat-it includes beaten cov, aligned notes
+    counts.built_verdict_and_notes += 1;
     if ((fb.letter === "A" || fb.letter === "B") && fb.counter.show) {
-      bad("built_vs_decider_and_verdict", `counter shown on ${fb.letter} grade`);
+      bad("built_verdict_and_notes", `counter shown on ${fb.letter} grade`);
+    }
+    if ((fb.letter === "A" || fb.letter === "B") && !fb.won && !/call it again/i.test(fb.verdict)) {
+      bad("built_verdict_and_notes", `A/B miss verdict missing "call it again": "${fb.verdict}"`);
     }
     if (!fb.run && fb.built.badge === "Beat it" && fb.built.target !== "heavy pressure and man coverage" && fb.built.target !== "off coverage") {
       const covLbl = m.install.COV_LABELS[s.coverageKey];
-      if (!fb.built.target.includes(covLbl)) bad("built_vs_decider_and_verdict", `Beat it target "${fb.built.target}" omits "${covLbl}"`);
+      if (!fb.built.target.includes(covLbl)) bad("built_verdict_and_notes", `Beat it target "${fb.built.target}" omits "${covLbl}"`);
     }
-    if (fb.built.fits && !fb.won && new RegExp(`${COV_NAMES_RE.source} (took|beats)`, "i").test(`${fb.decider.headline} ${fb.decider.detail}`)) {
-      bad("built_vs_decider_and_verdict", `fits=true loss still claims coverage took play away: "${fb.decider.headline}"`);
+    if (fb.letter === "C" && fb.won && fb.decider && fb.decider.tone === "good") {
+      bad("built_verdict_and_notes", `winning C card has green decider tone arguing with TOSS-UP`);
     }
-    if (fb.letter === "C" && fb.won && (fb.decider.tone === "good" || /\bbeat\b/i.test(fb.decider.headline))) {
-      bad("built_vs_decider_and_verdict", `winning C card argues with TOSS-UP: ${fb.decider.tone} "${fb.decider.headline}"`);
-    }
-    if (/%/.test(fb.built.line)) bad("built_vs_decider_and_verdict", `built.line repeats %: ${fb.built.line}`);
+    if (/%/.test(fb.built.line)) bad("built_verdict_and_notes", `built.line repeats %: ${fb.built.line}`);
     if (fb.letter === "A" || fb.letter === "B") {
-      if (!fb.reasons.some((r) => r.tone === "good")) bad("built_vs_decider_and_verdict", `${fb.letter} grade lacks good bullet`);
-      if (fb.won && fb.reasons.some((r) => r.tone === "bad")) bad("built_vs_decider_and_verdict", `${fb.letter} win has bad bullet`);
+      if (!fb.reasons.some((r) => r.tone === "good")) bad("built_verdict_and_notes", `${fb.letter} grade lacks good bullet`);
+      if (fb.won && fb.reasons.some((r) => r.tone === "bad")) bad("built_verdict_and_notes", `${fb.letter} win has bad bullet`);
     }
     if (fb.letter === "D") {
-      if (!fb.reasons.some((r) => r.tone === "bad")) bad("built_vs_decider_and_verdict", `D grade lacks bad bullet`);
-      if (fb.reasons.some((r) => r.tone === "good")) bad("built_vs_decider_and_verdict", `D grade has good bullet`);
+      if (!fb.reasons.some((r) => r.tone === "bad")) bad("built_verdict_and_notes", `D grade lacks bad bullet`);
+      if (fb.reasons.some((r) => r.tone === "good")) bad("built_verdict_and_notes", `D grade has good bullet`);
     }
 
-    // 8. route_depth_and_drawn_credit: short routes never called deep; default RB checkdown never "Route you drew"
-    counts.route_depth_and_drawn_credit += 1;
-    if (/The deep (shallow|stick|flat|slant|hitch|checkdown|screen|arrow|whip|snag|quick out|speed out)/i.test(allBlob)) {
-      bad("route_depth_and_drawn_credit", `called short route deep: ${allBlob}`);
-    }
-    const th = play.ai.threw;
-    const tgt = th && th.id ? s.byId[th.id] : null;
-    if (tgt && tgt.routeKey === "checkdown" && (!call.custom || (!call.custom.routeMods?.[tgt.role] && call.custom.hot !== tgt.role)) && fb.decider.part === "Route you drew") {
-      bad("route_depth_and_drawn_credit", `default RB checkdown credited as "Route you drew"`);
-    }
-
-    // 9. counter_legality_and_situation: every shown counter fits down/distance/clock, personnel, and conceptBeats
+    // 8. counter_legality_and_situation: every shown counter fits down/distance/clock, personnel, and conceptBeats
     counts.counter_legality_and_situation += 1;
     if (fb.counter.show) {
       const ct = fb.counter.text;
@@ -3016,25 +3081,34 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
           if (!m.defense.conceptBeats(p.concept, s.coverageKey, sit)) {
             bad("counter_legality_and_situation", `counter named "${name}" which fails conceptBeats vs ${s.coverageKey}`);
           }
-          if (!forms.some((f) => !m.call.playAllowed(p, f))) {
+          if (!forms.some((fDef) => !m.call.playAllowed(p, fDef))) {
             bad("counter_legality_and_situation", `counter named "${name}" illegal for ${call.personnel}`);
           }
         }
       }
     }
 
-    // 10. alerts_and_pending_truth: actionable alerts never hidden; pending strictly neutral
+    // 9. alerts_and_pending_truth: actionable alerts never hidden; pending strictly neutral and matches headline text+tone
     counts.alerts_and_pending_truth += 1;
     if (pend) {
-      if (pend.decider.part !== "Grading" || pend.built.badge !== "Grading" || pend.counter.show !== false || pend.headline.text !== fb.headline.text) {
-        bad("alerts_and_pending_truth", `pending mismatch (dec=${pend.decider.part}, badge=${pend.built.badge}, counter=${pend.counter.show}, ph="${pend.headline.text}" vs fh="${fb.headline.text}")`);
+      if (
+        pend.decider.part !== "GRADING" ||
+        pend.built.badge !== "Grading" ||
+        pend.counter.show !== false ||
+        pend.headline.text !== fb.headline.text ||
+        pend.headline.tone !== fb.headline.tone
+      ) {
+        bad(
+          "alerts_and_pending_truth",
+          `pending mismatch (dec=${pend.decider.part}, badge=${pend.built.badge}, counter=${pend.counter.show}, ph="${pend.headline.text}/${pend.headline.tone}" vs fh="${fb.headline.text}/${fb.headline.tone}")`
+        );
       }
     }
-    const alertBlob = `${fb.decider.headline} ${fb.decider.detail} ${fb.alerts.map((a) => a.text).join(" ")}`.toLowerCase();
-    if (defense.seen >= 1 && !/seen|repeated/.test(alertBlob)) {
+    const alertBlob = fb.alerts.map((a) => a.text).join(" ").toLowerCase();
+    if (defense.seen >= 1 && !/seen/.test(alertBlob)) {
       bad("alerts_and_pending_truth", `repeat warning hidden (seen=${defense.seen})`);
     }
-    const cid = result.kind === "run" ? s.byRole?.rb?.id : result.catcher || (s.throwInfo && s.throwInfo.targetId);
+    const cid = result.kind === "run" ? s.byRole?.rb?.id : result.catcher || (s.throwInfo && s.throwInfo.targetId) || (play.ai && play.ai.threw && play.ai.threw.id);
     const tiredMan = cid && s.byId[cid] && s.byId[cid].hc && s.byId[cid].hc.energy < 55;
     if (tiredMan && !/gassed/.test(alertBlob)) {
       bad("alerts_and_pending_truth", `gassed player warning hidden`);
@@ -3055,10 +3129,10 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
     { down: 1, togo: 2, los: 98, ballX: 160 / 6, quarter: 4, clock: 45, margin: -2, isTwoPt: true },
   ];
 
-  let totalSnaps = 0;
+  let liveSnaps = 0;
   for (const book of m.install.PLAYBOOK_ORDER) {
     const inst = m.install.installFor(book);
-    const dc = m.defenseAi.createCoordinator(m.random.createRng(`audit2:${book}`));
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`audit3:${book}`));
     const rosterTeam = m.roster.createTeam();
     const passPlays = inst.plays.filter((p) => !m.install.isRun(p));
     const runPlays = inst.plays.filter((p) => m.install.isRun(p));
@@ -3075,7 +3149,7 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
       } else if (idx % 5 === 0) {
         const rp = runPlays[idx % runPlays.length];
         const pers = idx % 10 === 0 ? "21" : "11";
-        const form = m.offense.formationsFor(pers).find((f) => !m.call.playAllowed(rp, f)) || m.offense.formationsFor(pers)[0];
+        const form = m.offense.formationsFor(pers).find((fDef) => !m.call.playAllowed(rp, fDef)) || m.offense.formationsFor(pers)[0];
         call = m.call.normalizeCall({ book, personnel: pers, formation: form, dir: idx % 2 ? 1 : -1, play: rp.id, tempo: idx % 15 === 0 && !sit.isTwoPt ? "hurry" : "normal" });
       } else {
         const pp = idx % 4 === 1 ? passPlays[0] : passPlays[idx % passPlays.length];
@@ -3088,10 +3162,10 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
       const defense = m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS, { hurry: call.tempo === "hurry" && idx > 0 });
       const lu = m.roster.lineupFor(rosterTeam, m.call.formDefOf(call));
       for (const k of Object.keys(rosterTeam.energy)) rosterTeam.energy[k] = idx % 17 === 0 ? 38 : 95;
-      const spec = { call, defense, sit, seed: `aud2:${book}:${idx}`, team: rosterTeam, lineup: lu };
+      const spec = { call, defense, sit, seed: `aud3:${book}:${idx}`, team: rosterTeam, lineup: lu };
       const play = m.snap.createPlay(spec);
       const result = m.snap.runToEnd(play);
-      const drive = D.newDrive({ name: "audit", quarter: sit.quarter, clock: sit.clock, los: sit.los, timeouts: 2 });
+      const drive = D.newDrive({ name: "audit", quarter: sit.quarter, clock: sit.clock, los: sit.los, down: sit.down, togo: sit.togo, timeouts: 2 });
       const entry = sit.isTwoPt
         ? {
             before: sit,
@@ -3108,7 +3182,7 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
       const pend = m.feedback.pendingExplain(play, entry, 4);
       const fb = m.feedback.explain(play, entry, grade);
       m.defenseAi.recordPlay(dc, sit, call, defense, { kind: result.kind, yards: m.snap.gainOf(result), success: fb.won });
-      totalSnaps += 1;
+      liveSnaps += 1;
 
       auditCard(`${book}#${idx} (${call.personnel} ${fb.call.playName} vs ${fb.defense.personnel} ${fb.defense.coverage} ${sit.down}&${sit.togo}${sit.isTwoPt ? " 2PT" : ""})`, {
         play,
@@ -3124,155 +3198,596 @@ test("call results 400-snap sentence-grounded audit across all 5 books + all 9 s
     }
   }
 
-  // --- Part B: Explicit regression cases for EVERY failing card from second pass (878dd10) ---
+  // --- Part B: Synthetic matrix covering EVERY result kind x down/distance/clock edge + Pass-2 & Pass-3 regressions ---
   const shan = m.install.installFor("shanahan");
   const shanNames = new Map(shan.plays.map((p) => [p.name, p]));
   const mcvay = m.install.installFor("mcvay");
   const mcvayNames = new Map(mcvay.plays.map((p) => [p.name, p]));
   const johnson = m.install.installFor("johnson");
   const johnsonNames = new Map(johnson.plays.map((p) => [p.name, p]));
+  const reid = m.install.installFor("reid");
+  const reidNames = new Map(reid.plays.map((p) => [p.name, p]));
 
-  // Reg 1 (S13 / S19 / Still #89): Completed pass short of sticks (A/B) AND float 9.94 rounded to 10 firstDown
-  {
-    const c = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "dagger-stick" });
-    const sit310 = { down: 3, togo: 10, los: 40, ballX: 160 / 6, quarter: 1, clock: 893, margin: 0 };
-    const def = neutral({ coverage: "cover1Dog", personnel: "dime", pRun: 0.12 });
-    const p = m.snap.createPlay({ call: c, defense: def, sit: sit310, seed: 891 });
+  const gA = { n: 12, yards: 9.0, success: 0.75, sack: 0, int: 0, comp: 0.83 };
+  const gB = { n: 12, yards: 6.4, success: 0.58, sack: 0, int: 0, comp: 0.75 };
+  const gC = { n: 12, yards: 4.5, success: 0.42, sack: 0, int: 0, comp: 0.58 };
+  const gD = { n: 12, yards: 1.5, success: 0.08, sack: 0.17, int: 0.08, comp: 0.25 };
+
+  let synthCases = 0;
+  function runSynth(tag, { book = "shanahan", call, def, sit, seed = 1001, grade = gD, mutate, expectedId = null, expectedTone = null }) {
+    const names = book === "mcvay" ? mcvayNames : book === "johnson" ? johnsonNames : book === "reid" ? reidNames : shanNames;
+    const p = m.snap.createPlay({ call, defense: def, sit, seed });
     m.snap.runToEnd(p);
-    const rb = p.state.byRole.rb;
-    // 1a: Complete for 6 on 3rd & 10 (A/B call, short of sticks) -> must NOT say "didn't connect"
-    const pShort = { ...p, ai: { ...p.ai, threw: { id: rb.id, why: "checkdown", real: 0.85 } }, result: { kind: "complete", yards: 6, catcher: rb.id, t: 2.0 } };
-    const eShort = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 893, los: 40, timeouts: 3 }), pShort.result, { call: c });
-    const gGood = { n: 12, yards: 6.4, success: 0.42, sack: 0, int: 0, comp: 0.75 };
-    auditCard("REG-1a-complete-short", { play: pShort, entry: eShort, grade: gGood, pend: m.feedback.pendingExplain(pShort, eShort, 12), fb: m.feedback.explain(pShort, eShort, gGood), call: c, defense: def, sit: sit310, allPlayNames: shanNames });
-    // 1b: Complete for 9.94 rounded to 10 first down (Still #89) -> won MUST be true!
-    const pFd = { ...p, ai: { ...p.ai, threw: { id: rb.id, why: "checkdown", real: 0.85 } }, result: { kind: "complete", yards: 9.94, catcher: rb.id, t: 2.0 } };
-    const eFd = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 893, los: 40, timeouts: 3 }), pFd.result, { call: c });
-    const fbFd = m.feedback.explain(pFd, eFd, gGood);
-    assert.equal(eFd.firstDown, true);
-    assert.equal(fbFd.won, true);
-    auditCard("REG-1b-float-firstdown", { play: pFd, entry: eFd, grade: gGood, pend: m.feedback.pendingExplain(pFd, eFd, 12), fb: fbFd, call: c, defense: def, sit: sit310, allPlayNames: shanNames });
-  }
-
-  // Reg 2 (S31 / S43 / Still #90): Dime playing pass (pRun=0.04) with hats=7 > blk=6 on 3rd & 10 Duo
-  {
-    const c = m.call.normalizeCall({ book: "mcvay", personnel: "11", formation: "gunDoubles", dir: 1, play: "duo" });
-    const sit310 = { down: 3, togo: 10, los: 40, ballX: 160 / 6, quarter: 1, clock: 897, margin: 0 };
-    const def = neutral({ coverage: "cover6", personnel: "dime", pRun: 0.04, why: ["3rd & long: he was playing pass."] });
-    const p = m.snap.createPlay({ call: c, defense: def, sit: sit310, seed: 901 });
-    m.snap.runToEnd(p);
-    p.run = { ...p.run, outlook: { ...p.run.outlook, runRead: 0.04, box: { ...p.run.outlook.box, hats: { play: 4, back: 3, count: 7 }, blk: { play: 3, back: 3, count: 6 } } } };
-    p.result = { kind: "run", yards: 3, t: 2.0 };
-    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 897, los: 40, timeouts: 3 }), p.result, { call: c });
-    const gD = { n: 12, yards: 4.7, success: 0, sack: 0, int: 0, comp: null };
-    auditCard("REG-2-pass-lean-vs-run-counter", { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: sit310, allPlayNames: mcvayNames });
-  }
-
-  // Reg 3 (S63 / S70 / Still #87): Run bailout (D grade, won) on a live 2-pt try -> must NOT blame Cover 3 Sky!
-  {
-    const c = m.call.normalizeCall({ book: "johnson", personnel: "12", formation: "ucTight", dir: 1, play: "duo" });
-    const sit2pt = { down: 1, togo: 2, los: 98, ballX: 160 / 6, quarter: 4, clock: 387, margin: -3, isTwoPt: true };
-    const dc = m.defenseAi.createCoordinator(m.random.createRng("reg3"));
-    const def = m.defenseAi.callDefense(dc, sit2pt, c, m.knobs.KNOBS, { coverage: "cover3" });
-    const p = m.snap.createPlay({ call: c, defense: def, sit: sit2pt, seed: 871 });
-    m.snap.runToEnd(p);
-    p.result = { kind: "run", yards: 2, td: true, t: 1.8 };
-    const e = { before: sit2pt, result: p.result, gained: 2, firstDown: false, td: true, turnover: false, isTwoPt: true, tryRes: { good: true, note: "2-point conversion good (+2)." } };
-    const gD = { n: 12, yards: 1.2, success: 0.33, sack: 0, int: 0, comp: null };
-    auditCard("REG-3-run-bailout-2pt", { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: sit2pt, allPlayNames: johnsonNames });
-  }
-
-  // Reg 4 (S33): Tied 7 vs 7 box with negative playside edge -> must NOT print "Outnumbered up front (7 vs 7)"
-  {
-    const c = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "ucBrown", dir: 1, play: "wide-zone" });
-    const def = neutral({ coverage: "cover3", personnel: "base", pRun: 0.6 });
-    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 331 });
-    m.snap.runToEnd(p);
-    p.run = { ...p.run, outlook: { ...p.run.outlook, factors: [{ label: "outnumbered", v: -1.1 }], box: { hats: { play: 4.5, back: 2.5, count: 7 }, blk: { play: 3.5, back: 3.5, count: 7 }, edge: -0.5 } } };
-    p.result = { kind: "run", yards: 1, t: 1.8 };
-    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 800, los: 30, timeouts: 3 }), p.result, { call: c });
-    const gD = { n: 12, yards: 2.2, success: 0.25, sack: 0, int: 0, comp: null };
-    auditCard("REG-4-outnumbered-7v7", { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: SIT, allPlayNames: shanNames });
-  }
-
-  // Reg 5 (S59 / Still #91): Unlocked 1st hurry-up snap in 12 personnel vs Base 4-3 -> must NOT claim hurry-up trapped Base!
-  {
-    const c = m.call.normalizeCall({ book: "johnson", personnel: "12", formation: "ucTight", dir: 1, play: "stick", tempo: "hurry" });
-    const dc = m.defenseAi.createCoordinator(m.random.createRng("reg5"));
-    const def = m.defenseAi.callDefense(dc, SIT, c, m.knobs.KNOBS, { hurry: false, coverage: "cover3Match" });
-    assert.equal(def.trappedPersonnel, false);
-    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 911 });
-    m.snap.runToEnd(p);
-    const y = p.state.byRole.f2 || p.state.reads[0];
-    p.ai.threw = { id: y.id, why: "read", real: 0.85 };
-    p.result = { kind: "complete", yards: 8, catcher: y.id, t: 1.7 };
-    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 863, los: 42, timeouts: 3 }), p.result, { call: c });
-    const gB = { n: 12, yards: 6.7, success: 0.5, sack: 0, int: 0, comp: 0.75 };
-    auditCard("REG-5-unlocked-hurry-12pers", { play: p, entry: e, grade: gB, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gB), call: c, defense: def, sit: SIT, allPlayNames: johnsonNames });
-  }
-
-  // Reg 6 (S38 / S39): Jet Sweep RB Screen vs Fire Zone (5 rushed) -> must credit Screen, NOT "Slide weak picked up"!
-  {
-    const c = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: "jet-sweep-rb-screen" });
-    const def = neutral({ coverage: "fireZone", personnel: "nickel", pRun: 0.35 });
-    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 381 });
-    m.snap.runToEnd(p);
-    const rb = p.state.byRole.rb;
-    p.state.protection = { ...(p.state.protection || {}), free: [] };
-    p.ai.threw = { id: rb.id, why: "read", real: 0.9 };
-    p.result = { kind: "complete", yards: 14, catcher: rb.id, t: 1.6 };
-    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 700, los: 30, timeouts: 3 }), p.result, { call: c });
-    const gA = { n: 12, yards: 10.2, success: 0.75, sack: 0, int: 0, comp: 0.92 };
-    auditCard("REG-6-rb-screen-vs-firezone", { play: p, entry: e, grade: gA, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gA), call: c, defense: def, sit: SIT, allPlayNames: shanNames });
-  }
-
-  // Reg 7 (S03 / S64): D loss where built.fits === true (Drift vs Sim Pressure) -> decider must NOT say "Sim Pressure took Drift away"
-  {
-    const c = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: "drift" });
-    const def = neutral({ coverage: "simPressure", personnel: "nickel", pRun: 0.35 });
-    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 303 });
-    m.snap.runToEnd(p);
-    const y = p.state.reads[0] ? p.state.byId[p.state.reads[0].id] : p.state.offense[0];
-    p.ai.threw = { id: y.id, why: "read", real: 0.35 };
-    p.result = { kind: "incomplete", why: "contested", yards: 0, t: 2.2 };
-    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 700, los: 30, timeouts: 3 }), p.result, { call: c });
-    const gD = { n: 12, yards: 2.1, success: 0.25, sack: 0, int: 0.08, comp: 0.33 };
-    auditCard("REG-7-fits-true-D-loss", { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: SIT, allPlayNames: shanNames });
-  }
-
-  // Reg 8 (S34 / S56 / S18 / S22 / Still #88): 3rd & 7, 3rd & 8 (no Run Inside Zone) and 3rd & 10 vs 2-Man (no "attack runs")
-  {
-    const c = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "shallow" });
-    for (const [togo, cov] of [[7, "cover3"], [8, "cover4"], [10, "twoMan"]]) {
-      const sit3L = { down: 3, togo, los: 35, ballX: 160 / 6, quarter: 1, clock: 600, margin: 0 };
-      const def = neutral({ coverage: cov, personnel: "dime", pRun: 0.12, why: ["3rd & long: he was playing pass."] });
-      const p = m.snap.createPlay({ call: c, defense: def, sit: sit3L, seed: 800 + togo });
-      m.snap.runToEnd(p);
-      p.result = { kind: "incomplete", why: "thrown away", yards: 0, t: 2.5 };
-      const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 600, los: 35, timeouts: 3 }), p.result, { call: c });
-      const gD = { n: 12, yards: 2.0, success: 0.08, sack: 0.17, int: 0, comp: 0.33 };
-      auditCard(`REG-8-3rd-${togo}-vs-${cov}`, { play: p, entry: e, grade: gD, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gD), call: c, defense: def, sit: sit3L, allPlayNames: shanNames });
+    if (mutate) mutate(p);
+    let entry;
+    if (sit.isTwoPt) {
+      const ok = !!(p.result.td || (m.snap.gainOf(p.result) >= (sit.togo ?? 2) && p.result.kind !== "int" && !p.result.turnover));
+      entry = {
+        before: sit,
+        result: p.result,
+        gained: Math.round(m.snap.gainOf(p.result)),
+        firstDown: false,
+        td: ok,
+        turnover: p.result.kind === "int" || !!p.result.turnover,
+        isTwoPt: true,
+        tryRes: { good: ok, note: ok ? "2-point conversion good (+2)." : "2-point conversion failed." },
+      };
+    } else {
+      const drive = D.newDrive({ name: "synth", quarter: sit.quarter, clock: sit.clock, los: sit.los, down: sit.down, togo: sit.togo, timeouts: 2, us: sit.margin > 0 ? 17 : 10, them: 14 });
+      entry = D.applyPlay(drive, p.result, { call });
     }
+    const pend = m.feedback.pendingExplain(p, entry, 12);
+    const fb = m.feedback.explain(p, entry, grade);
+    if (expectedId === "NULL") assert.equal(fb.decider, null, `${tag}: expected null decider, got ${JSON.stringify(fb.decider)}`);
+    else if (expectedId) assert.equal(fb.decider && fb.decider.id, expectedId, `${tag}: expected decider ${expectedId}, got ${JSON.stringify(fb.decider)}`);
+    if (expectedTone) assert.equal(fb.headline.tone, expectedTone, `${tag}: expected headline tone ${expectedTone}, got ${fb.headline.tone} ("${fb.headline.text}")`);
+    auditCard(tag, { play: p, entry, grade, pend, fb, call, defense: def, sit, allPlayNames: names });
+    synthCases += 1;
+    return fb;
   }
 
-  // Reg 9 (Supplement P_4): Custom Half-Field pair hitting unmodified RB checkdown via th.why="progression" -> Checkdown, NOT "Route you drew"
-  {
-    let c = C.createCustomCall("shanahan", { personnel: "11", shell: "doubles", qb: "gun" });
-    c = C.applyHalfFieldTemplate(c, { frontPair: "smash", backPair: "slantFlat", backJob: "checkdown" });
-    const def = neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.35 });
-    const p = m.snap.createPlay({ call: c, defense: def, sit: SIT, seed: 940 });
-    m.snap.runToEnd(p);
-    const rb = p.state.byRole.rb;
-    p.ai.threw = { id: rb.id, why: "progression", real: 0.85 };
-    p.result = { kind: "complete", yards: 9, catcher: rb.id, t: 2.1 };
-    const e = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 700, los: 30, timeouts: 3 }), p.result, { call: c });
-    const gC = { n: 12, yards: 5.5, success: 0.42, sack: 0, int: 0, comp: 0.67 };
-    auditCard("REG-9-custom-checkdown-progression", { play: p, entry: e, grade: gC, pend: m.feedback.pendingExplain(p, e, 12), fb: m.feedback.explain(p, e, gC), call: c, defense: def, sit: SIT, allPlayNames: shanNames });
+  const cDrop = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "dagger-stick" });
+  const cRun = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "ucBrown", dir: 1, play: "wide-zone" });
+  const cScreen = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: "jet-sweep-rb-screen" });
+  const cRpo = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunDoubles", dir: 1, play: reid.plays.find((p) => p.type === "rpo").id });
+  let cCustom = C.createCustomCall("shanahan", { personnel: "11", shell: "doubles", qb: "gun" });
+  cCustom = C.setCustomRoute(C.setCustomRoute(cCustom, "f2", "whip"), "f1", "bubble");
+
+  // 1. SAFETY: run safety (S31 Still #93), dropback sack safety (Still #94), screen sack safety
+  runSynth("SYN-safety-run-own1", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.72 }),
+    sit: { down: 3, togo: 10, los: 1, ballX: 160 / 6, quarter: 2, clock: 400, margin: 0 },
+    grade: gD,
+    expectedId: "SAFETY",
+    expectedTone: "bad",
+    mutate: (p) => { p.result = { kind: "run", yards: -2, t: 1.8 }; },
+  });
+  runSynth("SYN-safety-dropback-sack-own3", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.25 }),
+    sit: { down: 3, togo: 8, los: 3, ballX: 160 / 6, quarter: 1, clock: 600, margin: 0 },
+    grade: gD,
+    expectedId: "SAFETY",
+    expectedTone: "bad",
+    mutate: (p) => { p.ai.threw = null; p.result = { kind: "sack", yards: -8, t: 2.1 }; },
+  });
+  runSynth("SYN-safety-screen-sack-own2", {
+    call: cScreen,
+    def: neutral({ coverage: "fireZone", personnel: "nickel", pRun: 0.25 }),
+    sit: { down: 2, togo: 10, los: 2, ballX: 160 / 6, quarter: 3, clock: 500, margin: 0 },
+    grade: gD,
+    expectedId: "SAFETY",
+    expectedTone: "bad",
+    mutate: (p) => { p.ai.threw = null; p.result = { kind: "sack", yards: -5, t: 1.9 }; },
+  });
+
+  // 2. TURNOVER: regular INT, pass pick-six, screen pick-six, dropback strip-sack, screen strip-sack, run fumble
+  runSynth("SYN-int-regular", {
+    call: cDrop,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.3 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "TURNOVER_INT",
+    expectedTone: "bad",
+    mutate: (p) => {
+      const r = p.state.reads[0] ? p.state.byId[p.state.reads[0].id] : p.state.byRole.f1;
+      p.ai.threw = { id: r.id, why: "read", real: 0.25 };
+      p.state.throwInfo = { t: 2.1, targetId: r.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: r.id, label: r.label, readNum: 1, sep: 0.7, depth: 10, open: 0.25 }] };
+      p.result = { kind: "int", yards: 0, turnover: true, t: 2.6 };
+    },
+  });
+  runSynth("SYN-pick6-pass", {
+    call: cDrop,
+    def: neutral({ coverage: "cover2", personnel: "nickel", pRun: 0.3 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "TURNOVER_INT",
+    expectedTone: "bad",
+    mutate: (p) => {
+      const r = p.state.reads[0] ? p.state.byId[p.state.reads[0].id] : p.state.byRole.f1;
+      p.ai.threw = { id: r.id, why: "read", real: 0.2 };
+      p.state.throwInfo = { t: 1.9, targetId: r.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: r.id, label: r.label, readNum: 1, sep: 0.6, depth: 8, open: 0.2 }] };
+      p.result = { kind: "int", yards: 0, pick6: true, turnover: true, t: 2.5 };
+    },
+  });
+  runSynth("SYN-pick6-screen", {
+    call: cScreen,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.3 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "TURNOVER_INT",
+    expectedTone: "bad",
+    mutate: (p) => {
+      const rb = p.state.byRole.rb;
+      p.ai.threw = { id: rb.id, why: "read", real: 0.3 };
+      p.state.throwInfo = { t: 1.5, targetId: rb.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: rb.id, label: rb.label, readNum: 1, sep: 0.8, depth: -1, open: 0.3 }] };
+      p.result = { kind: "int", yards: 0, pick6: true, turnover: true, t: 2.1 };
+    },
+  });
+  runSynth("SYN-strip-sack-dropback", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.25 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "TURNOVER_FUMBLE",
+    expectedTone: "bad",
+    mutate: (p) => { p.ai.threw = null; p.result = { kind: "sack", yards: -7, turnover: true, t: 1.8 }; },
+  });
+  runSynth("SYN-strip-sack-screen", {
+    call: cScreen,
+    def: neutral({ coverage: "fireZone", personnel: "nickel", pRun: 0.25 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "TURNOVER_FUMBLE",
+    expectedTone: "bad",
+    mutate: (p) => { p.ai.threw = null; p.result = { kind: "sack", yards: -6, turnover: true, t: 1.9 }; },
+  });
+  runSynth("SYN-fumble-run", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.65 }),
+    sit: SIT,
+    grade: gC,
+    expectedId: "TURNOVER_FUMBLE",
+    expectedTone: "bad",
+    mutate: (p) => { p.result = { kind: "run", yards: 4, turnover: true, t: 2.2 }; },
+  });
+
+  // 3. RESULT_TERMINAL: half expired (S03 Still #92), Q4 expired (trailing & leading), 4th-down stops (S46, S60, run, sack),
+  //    screen sack, QB scramble (win vs blitz + short), and 2-pt tries (pass good/failed/short, run good/failed, INT, sack)
+  runSynth("SYN-half-expired-S03", {
+    call: cDrop,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.25 }),
+    sit: { down: 2, togo: 10, los: 40, ballX: 160 / 6, quarter: 2, clock: 4, margin: -3 },
+    grade: gB,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "info",
+    mutate: (p) => {
+      const rb = p.state.byRole.rb;
+      p.ai.threw = { id: rb.id, why: "checkdown", real: 0.85 };
+      p.result = { kind: "complete", yards: 6, catcher: rb.id, t: 3.0 };
+    },
+  });
+  runSynth("SYN-q4-expired-trailing", {
+    call: cDrop,
+    def: neutral({ coverage: "cover4", personnel: "dime", pRun: 0.08 }),
+    sit: { down: 4, togo: 10, los: 45, ballX: 160 / 6, quarter: 4, clock: 3, margin: -4 },
+    grade: gD,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "info",
+    mutate: (p) => {
+      const r = p.state.byRole.f1;
+      p.ai.threw = { id: r.id, why: "read", real: 0.4 };
+      p.result = { kind: "incomplete", why: "broken up", yards: 0, t: 3.0 };
+    },
+  });
+  runSynth("SYN-q4-expired-leading-run", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.8 }),
+    sit: { down: 3, togo: 5, los: 55, ballX: 160 / 6, quarter: 4, clock: 3, margin: 4 },
+    grade: gC,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "info",
+    mutate: (p) => { p.result = { kind: "run", yards: 2, t: 3.0 }; },
+  });
+  runSynth("SYN-4th-stop-complete-S46", {
+    call: cDrop,
+    def: neutral({ coverage: "cover2", personnel: "dime", pRun: 0.05 }),
+    sit: { down: 4, togo: 10, los: 55, ballX: 160 / 6, quarter: 3, clock: 400, margin: -3 },
+    grade: gD,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "bad",
+    mutate: (p) => {
+      const r = p.state.byRole.f2 || p.state.reads[0];
+      p.ai.threw = { id: r.id, why: "read", real: 0.8 };
+      p.result = { kind: "complete", yards: 3, catcher: r.id, t: 1.4 };
+    },
+  });
+  runSynth("SYN-4th-stop-rpo-pull-S60", {
+    book: "reid",
+    call: cRpo,
+    def: neutral({ coverage: "cover1Blitz", personnel: "base", pRun: 0.7 }),
+    sit: { down: 4, togo: 1, los: 60, ballX: 160 / 6, quarter: 3, clock: 500, margin: 0 },
+    grade: gC,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "bad",
+    mutate: (p) => {
+      const r = p.state.reads[0] ? p.state.byId[p.state.reads[0].id] : p.state.byRole.f1;
+      p.ai.threw = { id: r.id, why: "rpo", real: 0.8 };
+      p.state.protection = { free: ["d_EDGE"] };
+      p.result = { kind: "incomplete", why: "uncatchable", yards: 0, t: 1.5 };
+    },
+  });
+  runSynth("SYN-screen-sack-3rd10", {
+    call: cScreen,
+    def: neutral({ coverage: "fireZone", personnel: "nickel", pRun: 0.15 }),
+    sit: { down: 3, togo: 10, los: 35, ballX: 160 / 6, quarter: 2, clock: 450, margin: 0 },
+    grade: gD,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "bad",
+    mutate: (p) => { p.ai.threw = null; p.result = { kind: "sack", yards: -6, t: 2.0 }; },
+  });
+  runSynth("SYN-scramble-win-vs-blitz", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1Blitz", personnel: "nickel", pRun: 0.2 }),
+    sit: SIT,
+    grade: gA,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "good",
+    mutate: (p) => {
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = null;
+      p.result = { kind: "scramble", yards: 14, t: 2.9 };
+    },
+  });
+  runSynth("SYN-scramble-short-3rd10", {
+    call: cDrop,
+    def: neutral({ coverage: "cover4", personnel: "dime", pRun: 0.1 }),
+    sit: { down: 3, togo: 10, los: 40, ballX: 160 / 6, quarter: 2, clock: 500, margin: 0 },
+    grade: gC,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "info",
+    mutate: (p) => { p.ai.threw = null; p.result = { kind: "scramble", yards: 4, t: 3.1 }; },
+  });
+  // 2-pt tries
+  const sit2pt = { down: 1, togo: 2, los: 98, ballX: 160 / 6, quarter: 4, clock: 120, margin: -2, isTwoPt: true };
+  runSynth("SYN-2pt-pass-good", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.45, why: ["2-pt try: balanced."] }),
+    sit: sit2pt,
+    grade: gA,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "good",
+    mutate: (p) => {
+      const r = p.state.byRole.f2 || p.state.reads[0];
+      p.ai.threw = { id: r.id, why: "read", real: 0.85 };
+      p.result = { kind: "complete", yards: 2, td: true, catcher: r.id, t: 1.5 };
+    },
+  });
+  runSynth("SYN-2pt-pass-failed", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.45, why: ["2-pt try: balanced."] }),
+    sit: sit2pt,
+    grade: gD,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "bad",
+    mutate: (p) => {
+      const r = p.state.byRole.f1;
+      p.ai.threw = { id: r.id, why: "read", real: 0.35 };
+      p.result = { kind: "incomplete", why: "broken up", yards: 0, t: 1.7 };
+    },
+  });
+  runSynth("SYN-2pt-run-bailout-Still87", {
+    book: "johnson",
+    call: m.call.normalizeCall({ book: "johnson", personnel: "12", formation: "ucTight", dir: 1, play: "duo" }),
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.72, why: ["2-pt try with 12 personnel under center: he leaned run."] }),
+    sit: sit2pt,
+    grade: gD,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "good",
+    mutate: (p) => { p.result = { kind: "run", yards: 2, td: true, t: 1.8 }; },
+  });
+  runSynth("SYN-2pt-int", {
+    call: cDrop,
+    def: neutral({ coverage: "cover0", personnel: "nickel", pRun: 0.45, why: ["2-pt try: balanced."] }),
+    sit: sit2pt,
+    grade: gD,
+    expectedId: "TURNOVER_INT",
+    expectedTone: "bad",
+    mutate: (p) => {
+      const r = p.state.byRole.f1;
+      p.ai.threw = { id: r.id, why: "read", real: 0.2 };
+      p.result = { kind: "int", yards: 0, turnover: true, t: 1.6 };
+    },
+  });
+  runSynth("SYN-2pt-sack", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.45, why: ["2-pt try: balanced."] }),
+    sit: sit2pt,
+    grade: gD,
+    expectedId: "RESULT_TERMINAL",
+    expectedTone: "bad",
+    mutate: (p) => { p.ai.threw = null; p.result = { kind: "sack", yards: -6, t: 1.9 }; },
+  });
+
+  // 4. PROTECTION: dropback sack (free + 1-on-1), free-rusher incomplete, blitz-pickup complete
+  runSynth("SYN-pro-sack-free", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1Dog", personnel: "nickel", pRun: 0.25 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "PROTECTION_SACK",
+    expectedTone: "bad",
+    mutate: (p) => {
+      p.state.protection = { ...(p.state.protection || {}), free: ["d_MIKE"] };
+      p.ai.threw = null;
+      p.result = { kind: "sack", yards: -7, t: 1.7 };
+    },
+  });
+  runSynth("SYN-pro-free-incomplete", {
+    call: cDrop,
+    def: neutral({ coverage: "cover0", personnel: "nickel", pRun: 0.25 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "PROTECTION_FREE",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.state.protection = { ...(p.state.protection || {}), free: ["d_SAM"] };
+      p.state.throwInfo = { t: 1.5, targetId: null, throwaway: true, pressure: "hurried", readSnapshot: [] };
+      p.ai.threw = { id: null, why: "pressure" };
+      p.result = { kind: "incomplete", why: "thrown away", yards: 0, t: 1.5 };
+    },
+  });
+  runSynth("SYN-pro-blitz-pickup-complete", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1Blitz", personnel: "nickel", pRun: 0.25 }),
+    sit: SIT,
+    grade: gA,
+    expectedId: "PROTECTION_PICKUP",
+    expectedTone: "good",
+    mutate: (p) => {
+      const r = p.state.byRole.f1;
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = { id: r.id, why: "read", real: 0.9 };
+      p.state.throwInfo = { t: 1.9, targetId: r.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: r.id, label: r.label, readNum: 1, sep: 2.3, depth: 12, open: 0.9 }] };
+      p.result = { kind: "complete", yards: 14, catcher: r.id, t: 2.1 };
+    },
+  });
+
+  // 5. BOX: normal outnumbered 8 vs 7, tied 7 vs 7 (S33), RPO give outnumbered 7 vs 6 (S21/S23/S70), 3rd & 10 Duo in Dime (Still #90)
+  runSynth("SYN-box-outnumbered-8v7", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.7 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "BOX",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.run = { ...p.run, outlook: { ...p.run.outlook, runRead: 0.7, box: { hats: { play: 4, back: 4, count: 8 }, blk: { play: 4, back: 3, count: 7 }, edge: -1 } } };
+      p.result = { kind: "run", yards: 2, t: 1.9 };
+    },
+  });
+  runSynth("SYN-box-tied-7v7-S33", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.6 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "BOX",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.run = { ...p.run, outlook: { ...p.run.outlook, runRead: 0.6, factors: [{ label: "outnumbered", v: -1.1 }], box: { hats: { play: 4.5, back: 2.5, count: 7 }, blk: { play: 3.5, back: 3.5, count: 7 }, edge: -0.5 } } };
+      p.result = { kind: "run", yards: 1, t: 1.8 };
+    },
+  });
+  runSynth("SYN-box-rpo-give-7v6-S21-S70", {
+    book: "reid",
+    call: cRpo,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.41 }),
+    sit: SIT,
+    grade: gA,
+    expectedId: "BOX",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.state.rpoBite = false;
+      p.run = {
+        roll: { yards: 2, broke: false },
+        outlook: { runRead: 0.41, factors: [{ label: "outnumbered", v: -0.8 }], box: { hats: { play: 4, back: 3, count: 7 }, blk: { play: 3, back: 3, count: 6 }, edge: -1 } },
+      };
+      p.result = { kind: "run", yards: 2, t: 1.7 };
+    },
+  });
+  runSynth("SYN-box-dime-pass-lean-3rd10-Still90", {
+    book: "mcvay",
+    call: m.call.normalizeCall({ book: "mcvay", personnel: "11", formation: "gunDoubles", dir: 1, play: "duo" }),
+    def: neutral({ coverage: "cover6", personnel: "dime", pRun: 0.04, why: ["3rd & long: he was playing pass."] }),
+    sit: { down: 3, togo: 10, los: 40, ballX: 160 / 6, quarter: 1, clock: 897, margin: 0 },
+    grade: gD,
+    expectedId: "BOX",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.run = { ...p.run, outlook: { ...p.run.outlook, runRead: 0.04, box: { hats: { play: 4, back: 3, count: 7 }, blk: { play: 3, back: 3, count: 6 }, edge: -1 } } };
+      p.result = { kind: "run", yards: 3, t: 2.0 };
+    },
+  });
+
+  // 6. COVERAGE: non-fit D-grade covered miss vs Tampa 2 (and D-grade non-fit bailout)
+  runSynth("SYN-coverage-mismatch-D", {
+    call: m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "shallow" }),
+    def: neutral({ coverage: "tampa2", personnel: "nickel", pRun: 0.25 }),
+    sit: { down: 3, togo: 9, los: 40, ballX: 160 / 6, quarter: 2, clock: 500, margin: 0 },
+    grade: gD,
+    expectedId: "COVERAGE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const r = p.state.byRole.f1;
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = { id: r.id, why: "read", real: 0.3 };
+      p.state.throwInfo = { t: 2.2, targetId: r.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: r.id, label: r.label, readNum: 1, sep: 0.9, depth: 5, open: 0.3 }] };
+      p.result = { kind: "incomplete", why: "contested", yards: 0, t: 2.4 };
+    },
+  });
+
+  // 7. THROW: throwaway, open overthrow on D custom (S41 Still #96), incomplete contested checkdown (S54),
+  //    screen 7-8 yd short completion (S35/S52), 1st & 10 checkdown for 6 (S24), RPO pull complete & incomplete,
+  //    float 9.94 rounded first down (Still #89), 3rd & 7/8/10 vs 2-Man counter check (Reg 8)
+  runSynth("SYN-throw-throwaway", {
+    call: cDrop,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.2 }),
+    sit: SIT,
+    grade: gC,
+    expectedId: "THROW_THROWAWAY",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = { id: null, why: "pressure" };
+      p.state.throwInfo = { t: 3.1, targetId: null, throwaway: true, pressure: "muddy", readSnapshot: [] };
+      p.result = { kind: "incomplete", why: "thrown away", yards: 0, t: 3.1 };
+    },
+  });
+  runSynth("SYN-throw-custom-D-open-overthrow-S41", {
+    call: cCustom,
+    def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.3 }),
+    sit: SIT,
+    grade: gD,
+    expectedId: "THROW_INCOMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const y = p.state.byRole.f2;
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = { id: y.id, why: "read", real: 0.92 };
+      p.state.throwInfo = { t: 1.9, targetId: y.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: y.id, label: y.label, readNum: 1, sep: 2.1, depth: 6, open: 0.92 }] };
+      p.result = { kind: "incomplete", why: "overthrown", yards: 0, t: 2.1 };
+    },
+  });
+  runSynth("SYN-throw-checkdown-incomplete-contested-S54", {
+    call: cDrop,
+    def: neutral({ coverage: "cover2", personnel: "nickel", pRun: 0.3 }),
+    sit: { down: 2, togo: 10, los: 35, ballX: 160 / 6, quarter: 1, clock: 600, margin: 0 },
+    grade: gC,
+    expectedId: "THROW_INCOMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const rb = p.state.byRole.rb;
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = { id: rb.id, why: "checkdown", real: 0.35 };
+      p.state.throwInfo = { t: 2.3, targetId: rb.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: rb.id, label: rb.label, readNum: 4, sep: 0.9, depth: 2, open: 0.35 }] };
+      p.result = { kind: "incomplete", why: "contested", yards: 0, t: 2.5 };
+    },
+  });
+  runSynth("SYN-throw-screen-short-8yd-S35", {
+    call: cScreen,
+    def: neutral({ coverage: "fireZone", personnel: "nickel", pRun: 0.15 }),
+    sit: { down: 3, togo: 12, los: 35, ballX: 160 / 6, quarter: 2, clock: 500, margin: 0 },
+    grade: gC,
+    expectedId: "THROW_COMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const rb = p.state.byRole.rb;
+      p.ai.threw = { id: rb.id, why: "read", real: 0.9 };
+      p.state.throwInfo = { t: 1.5, targetId: rb.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: rb.id, label: rb.label, readNum: 1, sep: 3.1, depth: -1, open: 0.9 }] };
+      p.result = { kind: "complete", yards: 8, catcher: rb.id, t: 2.6 };
+    },
+  });
+  runSynth("SYN-throw-checkdown-1st10-6yd-S24", {
+    call: cDrop,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.3 }),
+    sit: SIT,
+    grade: gB,
+    expectedId: "THROW_COMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const rb = p.state.byRole.rb;
+      p.ai.threw = { id: rb.id, why: "checkdown", real: 0.85 };
+      p.state.throwInfo = { t: 2.1, targetId: rb.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: rb.id, label: rb.label, readNum: 4, sep: 2.4, depth: 3, open: 0.85 }] };
+      p.result = { kind: "complete", yards: 6, catcher: rb.id, t: 2.8 };
+    },
+  });
+  runSynth("SYN-throw-rpo-pull-complete", {
+    book: "reid",
+    call: cRpo,
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.65 }),
+    sit: SIT,
+    grade: gA,
+    expectedId: "THROW_COMPLETE",
+    expectedTone: "good",
+    mutate: (p) => {
+      const r = p.state.reads[0] ? p.state.byId[p.state.reads[0].id] : p.state.byRole.f1;
+      p.state.rpoBite = true;
+      p.ai.rpo = { throwIt: true, right: true };
+      p.ai.threw = { id: r.id, why: "rpo", real: 0.88 };
+      p.state.throwInfo = { t: 1.4, targetId: r.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: r.id, label: r.label, readNum: 1, sep: 2.0, depth: 6, open: 0.88 }] };
+      p.result = { kind: "complete", yards: 11, catcher: r.id, t: 2.1 };
+    },
+  });
+  runSynth("SYN-throw-rpo-pull-incomplete", {
+    book: "reid",
+    call: cRpo,
+    def: neutral({ coverage: "cover1", personnel: "base", pRun: 0.65 }),
+    sit: SIT,
+    grade: gB,
+    expectedId: "THROW_INCOMPLETE",
+    expectedTone: "info",
+    mutate: (p) => {
+      const r = p.state.reads[0] ? p.state.byId[p.state.reads[0].id] : p.state.byRole.f1;
+      p.state.protection = { free: ["d_EDGE"] }; // must NOT trigger PROTECTION on RPO!
+      p.ai.rpo = { throwIt: true, right: false };
+      p.ai.threw = { id: r.id, why: "rpo", real: 0.45 };
+      p.state.throwInfo = { t: 1.3, targetId: r.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: r.id, label: r.label, readNum: 1, sep: 1.0, depth: 5, open: 0.45 }] };
+      p.result = { kind: "incomplete", why: "broken up", yards: 0, t: 1.6 };
+    },
+  });
+  runSynth("SYN-float-994-firstdown-Still89", {
+    call: cDrop,
+    def: neutral({ coverage: "cover1Dog", personnel: "dime", pRun: 0.12 }),
+    sit: { down: 3, togo: 10, los: 40, ballX: 160 / 6, quarter: 1, clock: 800, margin: 0 },
+    grade: gB,
+    expectedId: "PROTECTION_PICKUP",
+    expectedTone: "good",
+    mutate: (p) => {
+      const rb = p.state.byRole.rb;
+      p.state.protection = { ...(p.state.protection || {}), free: [] };
+      p.ai.threw = { id: rb.id, why: "checkdown", real: 0.85 };
+      p.result = { kind: "complete", yards: 9.94, catcher: rb.id, t: 2.0 };
+    },
+  });
+  for (const [togo, cov] of [[7, "cover3"], [8, "cover4"], [10, "twoMan"]]) {
+    runSynth(`SYN-3rd-${togo}-vs-${cov}-no-run-counter`, {
+      call: m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, play: "shallow" }),
+      def: neutral({ coverage: cov, personnel: "dime", pRun: 0.12, why: ["3rd & long: he was playing pass."] }),
+      sit: { down: 3, togo, los: 35, ballX: 160 / 6, quarter: 1, clock: 600, margin: 0 },
+      grade: gD,
+      expectedTone: "info",
+      mutate: (p) => {
+        p.state.protection = { ...(p.state.protection || {}), free: [] };
+        p.state.throwInfo = { t: 2.5, targetId: null, throwaway: true, pressure: "clean", readSnapshot: [] };
+        p.ai.threw = { id: null, why: "coverage" };
+        p.result = { kind: "incomplete", why: "thrown away", yards: 0, t: 2.5 };
+      },
+    });
   }
 
-  assert.equal(totalSnaps, 400);
+  // 8. NULL decider: when no predicate holds (run with no box outlook), decider MUST be null!
+  runSynth("SYN-null-decider-run-no-box", {
+    call: cRun,
+    def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.6 }),
+    sit: SIT,
+    grade: gC,
+    expectedId: "NULL",
+    expectedTone: "info",
+    mutate: (p) => {
+      p.run = null;
+      p.result = { kind: "run", yards: 4, t: 2.0 };
+    },
+  });
+
+  // Verify 100% template coverage across live + synthetic snaps.
+  for (const tpl of DECIDER_TEMPLATES) {
+    assert.ok(templateHits[tpl.id] >= 1, `template ${tpl.id} was never exercised (hits=${templateHits[tpl.id]})`);
+  }
+  assert.ok(templateHits.NULL >= 1, "null decider case was never exercised");
+  assert.equal(liveSnaps, 400);
   const totalChecked = Object.values(counts)[0];
-  assert.equal(totalChecked, 412, "400 live snaps + 12 explicit second-pass regression cases");
-  assert.deepEqual(failures, [], `${failures.length} / ${totalChecked} sentence-truth failures:\n${failures.slice(0, 20).join("\n")}`);
+  assert.equal(totalChecked, liveSnaps + synthCases);
+  assert.deepEqual(failures, [], `${failures.length} / ${totalChecked} predicate/truth failures:\n${failures.slice(0, 20).join("\n")}`);
 });
 
