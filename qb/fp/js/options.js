@@ -14,3 +14,13 @@ export function optionsMark(options = SNAP_OPTIONS) {
     .map((k) => `${k}=${o[k]}`)
     .join(",");
 }
+
+// Broadcast scrimmage and first-down lines on the grass: off by default in
+// the helmet view (read the sideline sticks instead), on in the film camera,
+// and switchable back on in the helmet view via the toggle or ?lines=1.
+export function linesShown(mode, pref, param) {
+  if (param === "1" || param === "on") return true;
+  if (param === "0" || param === "off") return false;
+  if (mode !== "helmet") return true;
+  return pref === true;
+}

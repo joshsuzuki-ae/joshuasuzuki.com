@@ -34,7 +34,7 @@ import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js"
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
-import { SNAP_OPTIONS } from "./options.js";
+import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -68,6 +68,7 @@ const lineChip = $("[data-line]");
 const choiceEl = $("[data-choice]");
 const edges = { left: $("[data-edge-left]"), right: $("[data-edge-right]"), back: $("[data-edge-back]") };
 const camBtn = $("[data-cam]");
+const linesBtn = $("[data-lines]");
 
 document.title = `${BRAND.name}: first person`;
 $("[data-brand-name]").textContent = BRAND.wordmark;
@@ -835,14 +836,36 @@ function showLowerThird(entry) {
 
 function toggleCam() {
   view.mode = view.mode === "helmet" ? "sky" : "helmet";
+  if (view.mode === "helmet") linesOverride = params.get("lines");
   app.cut = true;
   syncCamButton();
   refreshAll();
 }
 function syncCamButton() {
   camBtn.textContent = view.mode === "helmet" ? "Film cam" : "Helmet cam";
+  syncLinesButton();
 }
 camBtn.addEventListener("click", toggleCam);
+
+let linesOverride = params.get("lines");
+const showLines = () => linesShown(view.mode, prefs.lines, linesOverride);
+function syncLinesButton() {
+  const on = showLines();
+  linesBtn.textContent = on ? "Lines: on" : "Lines: off";
+  linesBtn.classList.toggle("on", on);
+  linesBtn.setAttribute("aria-pressed", String(on));
+}
+function toggleLines() {
+  const next = !showLines();
+  linesOverride = view.mode === "helmet" ? null : next ? "1" : "0";
+  if (view.mode === "helmet") {
+    prefs.lines = next;
+    savePrefs();
+  }
+  syncLinesButton();
+}
+linesBtn.addEventListener("click", toggleLines);
+syncLinesButton();
 
 const ARROWS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
 
@@ -885,6 +908,7 @@ window.addEventListener("keydown", (ev) => {
   if (code === "Escape") return app.menu ? closeMenu() : showMenu();
   if (ev.repeat) return;
   if (code === "KeyV") return toggleCam();
+  if (code === "KeyL") return toggleLines();
   // An open audible menu takes the number keys.
   if (app.menu) {
     const m = code.match(/^Digit([1-9])$/);
@@ -1069,6 +1093,12 @@ function showMenu() {
         select("Helmet", prefs.helmet === false ? "off" : "on", [["on", "Show the facemask"], ["off", "Clear view"]], (v) => {
           prefs.helmet = v === "on";
           savePrefs();
+        }),
+        select("Broadcast lines", linesShown("helmet", prefs.lines, linesOverride) ? "on" : "off", [["off", "Off in helmet: read the sideline sticks"], ["on", "Show LOS & first-down lines"]], (v) => {
+          linesOverride = null;
+          prefs.lines = v === "on";
+          savePrefs();
+          syncLinesButton();
         })
       ),
       h("p", { class: "fp-note", text: today ? `Played in first person today${today.grade != null ? `: grade ${today.grade.toFixed(1)}` : ""}. Grades here don't touch your main-game Daily.` : `Daily No. ${dailyNumber(dateKey)}. Grades here don't touch your main-game Daily.` }),
@@ -1078,7 +1108,7 @@ function showMenu() {
         h("button", { class: "btn primary", type: "button", onclick: start }, app.game && !app.game.over ? "Back to the game" : "Play today's five", kbd("Space")),
         h("a", { class: "btn", href: "/qb/" }, "Main game")
       ),
-      h("p", { class: "fp-note", text: "A change of controls takes effect on the next snap. V switches to a film camera. The ` key shows frame times." }),
+      h("p", { class: "fp-note", text: "A change of controls takes effect on the next snap. V switches to a film camera. L toggles the broadcast lines. The ` key shows frame times." }),
       h("details", { class: "fp-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))
     ),
     start
@@ -1258,7 +1288,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
-  const out = picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, ballScale: s.ball.state === "air" ? 1.5 : 1 });
+  const out = picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1 });
   app.cut = false;
   const me = out.players.get(s.qb.id);
   app.eye = me ? me.eye : null;
