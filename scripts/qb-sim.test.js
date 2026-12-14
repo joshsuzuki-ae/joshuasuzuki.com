@@ -4517,10 +4517,10 @@ test("with a key in force, a throw to a man it didn't study is graded as the thr
   assert.ok(thrown >= 8 && capped >= 2, `${thrown} throws, ${capped} that the field alone would have graded 0 or better`);
 });
 
-test("after an audible, the man the key under it didn't study (Johnson, 24 Dec 2026, snap 3, Four Verts: X at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
+test("after an audible, the man the key under it didn't study (Johnson, 4 Dec 2026, snap 5, Four Verts: X at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
   const m = await load();
-  const game = dailyOf(m, "johnson", "2026-12-24");
-  const sc = game.scenarios[2];
+  const game = dailyOf(m, "johnson", "2026-12-04");
+  const sc = game.scenarios[4];
   const old = sc.analysis.reads[0];
   const s = playUnderCalls(m, game, sc, [{ type: "audible", concept: "verts" }], () => ({ id: old.id, t: old.idealT }));
   assert.ok(!s.analysis.reads.some((r) => r.id === old.id), "the key under the audible has no throw to him");
@@ -4730,11 +4730,11 @@ test("max protect that keeps the called answer in: the box named him as the answ
     const s = playUnderCalls(m, game, sc, cmds);
     return { s, sc, g: m.grading.gradeSnap(s), man: s.byId[sc.analysis.reads[0].id] };
   };
-  // An answer worth less (McCarthy, 17 Dec 2026, snap 3: Smash, Y on the corner as called, the hitch under max protect).
-  const less = under("mccarthy", "2026-12-17", 2, [{ type: "maxProtect" }]);
+  // An answer worth less (McCarthy, 1 Dec 2026, snap 4: Drive, Y on the dig as called, kept in to block under max protect).
+  const less = under("mccarthy", "2026-12-01", 3, [{ type: "maxProtect" }]);
   assert.deepEqual([less.man.label, less.man.routeKey, less.s.keyUnderCalls, !!less.g.best.none], ["Y", "block", true, false], "the snap this test reads was redrawn");
   assert.ok(less.g.answerWorth < m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value);
-  assert.equal(less.g.best.called, `As called the answer was Y on the corner, worth ${m.grading.playText(m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value)}.${said}`);
+  assert.equal(less.g.best.called, `As called the answer was Y on the dig, worth ${m.grading.playText(m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value)}.${said}`);
   // No answer (Johnson, 13 Dec 2026, snap 2: PA Crossers, Y on the deep cross as called).
   const none = under("johnson", "2026-12-13", 1, [{ type: "maxProtect" }]);
   assert.deepEqual([none.man.label, none.man.routeKey, !!none.g.best.none, none.g.best.under], ["Y", "block", true, "with max protect on"], "the snap this test reads was redrawn");
@@ -4750,7 +4750,7 @@ test("max protect that keeps the called answer in: the box named him as the answ
   assert.match(out.g.best.called, /^As called the answer was Z on the dig, worth \+?\d\.\d\.$/);
   // Across both Dailies under max protect: said exactly where the line names the called answer and that man is kept in.
   let [named, kept] = [0, 0];
-  for (const [book, date] of [["johnson", "2026-12-13"], ["mccarthy", "2026-12-17"]]) {
+  for (const [book, date] of [["johnson", "2026-12-13"], ["mccarthy", "2026-12-01"]]) {
     dailyOf(m, book, date).scenarios.forEach((sc, k) => {
       if (!sc.analysis || !sc.analysis.reads.length) return;
       const { s, g, man } = under(book, date, k, [{ type: "maxProtect" }]);
@@ -4996,7 +4996,7 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   const playbooks = await sim("playbooks.js");
   // A Reid All-Go Special against Cover 1 whose key throws H's seam after the jet motion.
   const su = {
-    seed: 30, los: 19, ballX: 29.750333333333337, dir: -1, down: 3, togo: 7, formation: "gunTrey", concept: "allGoSpecial", kill: "mesh", coverage: "cover1",
+    seed: 7, los: 19, ballX: 29.750333333333337, dir: -1, down: 3, togo: 7, formation: "gunTrey", concept: "allGoSpecial", kill: "mesh", coverage: "cover1",
     terminology: "westCoast", weather: { kind: "clear", mph: 1, wind: { x: 0.35806529854999153, y: 0.07591582939041838 } }, runCredibility: 0.6243637554347514,
     opponent: null, auto: true, formationRepeat: false, noPickOnRightRead: true, knobs: m.knobs.KNOBS,
     book: playbooks.bookSetup("reid", playbooks.PLAYBOOKS.reid.plays.find((p) => p.name === "All-Go Special")),
@@ -5599,5 +5599,147 @@ test("playtest sim fixes: audible/maxProtect call strip, motionPath clearance, t
   for (let d = 13; d <= 16; d++) {
     const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: `2026-12-${String(d).padStart(2, "0")}`, playbook: "shanahan" });
     for (const sc of game.scenarios) assert.ok(!/1 yards to field-goal range/.test(sc.tip || ""), sc.tip);
+  }
+});
+
+test("pre-snap defender fixes: zero-shell SAM/WILL and dime man alignment avoid stacks, motion follower tracks across, and negative-yard rounding matches lower third", async () => {
+  const m = await load();
+  const defMod = await sim("defense.js");
+  const offMod = await sim("offense.js");
+  const fld = await sim("field.js");
+  const pb = await sim("playbooks.js");
+  // 1. Base zero-shell showPressure keeps SAM on his own side instead of stacking on WILL (or LDT).
+  for (const cov of Object.keys(defMod.COVERAGES)) {
+    for (const form of Object.keys(offMod.FORMATIONS)) {
+      for (const dir of [1, -1]) {
+        const s = m.engine.createSnap(setup(m, { seed: 42, formation: form, concept: "smash", kill: "slantFlat", coverage: cov, personnel: "base", shownShell: "0", dir, ballX: fld.HASH_LEFT }));
+        const will = s.defense.find((d) => d.role === "WILL");
+        const sam = s.defense.find((d) => d.role === "SAM");
+        if (will && sam) {
+          const d = Math.hypot(will.x - sam.x, will.y - sam.y);
+          assert.ok(d >= 1.5, `base zero-shell WILL/SAM stacked (${d.toFixed(2)} yd) in ${form}/${cov}/dir=${dir}`);
+        }
+      }
+    }
+  }
+  // 2. Dime man alignment places DIME over his actual man target (not blindly on L2 on top of SS/MIKE).
+  for (const cov of ["cover1", "twoMan", "cover0"]) {
+    for (const form of Object.keys(offMod.FORMATIONS)) {
+      for (const dir of [1, -1]) {
+        const s = m.engine.createSnap(setup(m, { seed: 42, formation: form, concept: "smash", kill: "slantFlat", coverage: cov, personnel: "dime", dir, ballX: fld.CENTER_X }));
+        const dime = s.defense.find((d) => d.role === "DIME");
+        for (const otherRole of ["SS", "MIKE"]) {
+          const other = s.defense.find((d) => d.role === otherRole);
+          if (dime && other) {
+            const d = Math.hypot(dime.x - other.x, dime.y - other.y);
+            assert.ok(d >= 0.8, `dime ${otherRole}/DIME stacked (${d.toFixed(2)} yd) in ${form}/${cov}/dir=${dir}`);
+          }
+        }
+      }
+    }
+  }
+  // 3. Man follower travels across the field with the motion receiver during presnapStep.
+  {
+    const play = pb.PLAYBOOKS.reid.plays.find((p) => p.name === "All-Go Special");
+    const s = m.engine.createSnap({
+      seed: 30, los: 19, ballX: 29.750333333333337, dir: -1, down: 3, togo: 7, formation: "gunTrey", concept: "allGoSpecial", kill: "mesh", coverage: "cover1",
+      terminology: "westCoast", weather: { kind: "clear", mph: 0, wind: { x: 0, y: 0 } }, runCredibility: 0.6,
+      opponent: null, auto: true, formationRepeat: false, noPickOnRightRead: true, knobs: m.knobs.KNOBS,
+      book: pb.bookSetup("reid", play),
+    });
+    m.engine.command(s, { type: "set" });
+    const h = s.byId.o_H;
+    const nb = s.byId.d_NB;
+    const startNbX = nb.x;
+    let movedWhileInMotion = false;
+    for (let i = 0; i < 240; i++) {
+      m.engine.step(s, m.engine.DT);
+      if (s.motion && !s.motion.done && s.motion.followerId === nb.id && Math.abs(nb.x - startNbX) > 8) {
+        movedWhileInMotion = true;
+      }
+    }
+    assert.ok(movedWhileInMotion, `man follower stayed stuck during jet motion (start=${startNbX.toFixed(1)}, end=${nb.x.toFixed(1)}, H=${h.x.toFixed(1)})`);
+    assert.ok(Math.abs(nb.x - h.x) < 2.5, `follower finished close to motion man (NB=${nb.x.toFixed(1)}, H=${h.x.toFixed(1)})`);
+  }
+  // 4. grading.js rounds negative yardage consistently with Math.round (no "Loss of 0.", -2.5 -> "Loss of 2.").
+  {
+    const sc = m.engine.createSnap(setup(m, { seed: 15, formation: "gunDoubles", concept: "rbScreen", kill: "stick", coverage: "cover3", down: 3, togo: 8 }));
+    const rb = sc.offense.find((p) => p.pos === "RB");
+    const make = (yards) => m.grading.gradeSnap({ ...sc, phase: "dead", throwInfo: { targetId: rb.id, t: 1.8, commandT: 1.8, pressure: "clean", readSnapshot: [] }, result: { kind: "complete", yards, td: false, t: 2.2 } });
+    assert.equal(make(-0.3).notes[0], "No gain.");
+    assert.equal(make(-2.5).notes[0], "Loss of 2.");
+    assert.equal(make(-3).notes[0], "Loss of 3.");
+  }
+  // 5. Jet-snapped flat carries full-speed jet momentum out to the flat without looping back into the tackle box.
+  for (const fk of Object.keys(offMod.FORMATIONS)) {
+    if (!offMod.motionAllowed(fk, "jet")) continue;
+    for (const dir of [-1, 1]) {
+      const s = m.engine.createSnap(setup(m, { seed: 7, formation: fk, dir, concept: "flood", kill: "mesh", coverage: "cover1", motion: { type: "jet" }, snapCount: 1, auto: true }));
+      m.engine.command(s, { type: "set" });
+      for (let i = 0; i < 400 && !m.engine.readyToSnap(s); i++) m.engine.step(s);
+      m.engine.command(s, { type: "snap" });
+      const mover = s.offense.find((p) => p.jetSnap);
+      assert.ok(mover && mover.route.key === "flat", `jetSnap flat in ${fk}/dir=${dir}`);
+      const mdir = s.motion.dir;
+      for (let i = 0; i < 120 && !s.result; i++) {
+        m.engine.step(s);
+        assert.ok(mover.vx * mdir >= -0.2, `jet flat reversed (vx=${mover.vx.toFixed(2)}, dir=${mdir}) in ${fk}/dir=${dir}`);
+      }
+    }
+  }
+  // 6. All motion and shift paths clear the tackle box and QB, and TE shifts never stack on an occupied inline TE.
+  for (const type of ["jet", "across", "return", "orbit", "shift"]) {
+    for (const fk of Object.keys(offMod.FORMATIONS)) {
+      if (!offMod.motionAllowed(fk, type)) continue;
+      const s = m.engine.createSnap(setup(m, { seed: 7, formation: fk, dir: 1, concept: "flood", kill: "mesh", coverage: "cover1", motion: { type }, snapCount: 1, auto: true }));
+      m.engine.command(s, { type: "set" });
+      for (let i = 0; i < 600 && !(s.motion && s.motion.done); i++) {
+        m.engine.step(s);
+        if (!s.motion) continue;
+        const mv = s.byId[s.motion.id];
+        if (Math.abs(mv.x - s.ballX) <= 2 * fld.OL_SPACING + 0.4) {
+          assert.ok(type !== "return", `return entered tackle box in ${fk}`);
+          assert.ok(mv.y <= s.los - 2.05, `${type} clipped tackle box (dy=${(mv.y - s.los).toFixed(2)}) in ${fk}`);
+        }
+        const qb = s.qb;
+        assert.ok(Math.hypot(mv.x - qb.x, mv.y - qb.y) >= 1.2, `${type} clipped QB in ${fk}`);
+      }
+      assert.ok(s.motion && s.motion.done, `${type} finished in ${fk}`);
+      const mv = s.byId[s.motion.id];
+      for (const o of s.offense) {
+        if (o.id === mv.id) continue;
+        assert.ok(Math.hypot(mv.x - o.x, mv.y - o.y) >= 0.9, `${type} settled on ${o.label} in ${fk}`);
+      }
+    }
+  }
+  // 7. Real NFL score generation: never emits impossible 1 or two-safety 4, scales with quarter/clock, and covers Daily + scoreless situations.
+  {
+    const scoresMod = await sim("scores.js");
+    const sitMod = await sim("situations.js");
+    const rngMod = await sim("rng.js");
+    for (const q of ["Q1", "Q2", "Q3", "Q4"]) {
+      for (let i = 0; i < 200; i++) {
+        const rng = rngMod.createRng(`nfl-score-test:${q}:${i}`);
+        const clk = `${rng.int(1, 14)}:${String(rng.int(0, 59)).padStart(2, "0")}`;
+        const r = scoresMod.nflScores(rng, { quarter: q, clock: clk, maxMargin: 10 });
+        assert.ok(scoresMod.isValidNflScore(r.us), `valid us=${r.us} in ${q} ${clk}`);
+        assert.ok(scoresMod.isValidNflScore(r.them), `valid them=${r.them} in ${q} ${clk}`);
+        assert.equal(r.margin, r.us - r.them);
+      }
+    }
+    const opening = scoresMod.nflScores(rngMod.createRng("q1-open"), { quarter: "Q1", clock: "14:30", maxMargin: 10 });
+    assert.deepEqual([opening.us, opening.them], [0, 0], "Q1 14:30 starts 0-0");
+    for (let mrg = -10; mrg <= 10; mrg++) {
+      const r = scoresMod.nflScoresForMargin("seed-check", mrg, "Q4", "4:10");
+      assert.ok(scoresMod.isValidNflScore(r.us, false) && scoresMod.isValidNflScore(r.them, false), `margin ${mrg}: ${r.us}-${r.them}`);
+      assert.equal(r.us - r.them, mrg);
+    }
+    const noScoreSit = sitMod.normalizeSituation({ id: "synthetic-td", quarter: 4, clockSeconds: 95, need: "td" });
+    assert.ok(scoresMod.isValidNflScore(noScoreSit.start.us) && scoresMod.isValidNflScore(noScoreSit.start.them));
+    assert.ok(noScoreSit.start.us < noScoreSit.start.them, `td situation trails: ${noScoreSit.start.us}-${noScoreSit.start.them}`);
+    const dailyGame = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-14", playbook: "shanahan", firstOnly: true });
+    const d0 = dailyGame.scenarios[0];
+    assert.ok(scoresMod.isValidNflScore(d0.us) && scoresMod.isValidNflScore(d0.them), `Daily score ${d0.us}-${d0.them}`);
+    assert.equal(d0.score, d0.us - d0.them);
   }
 });

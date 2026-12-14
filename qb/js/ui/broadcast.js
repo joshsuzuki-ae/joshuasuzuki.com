@@ -1,10 +1,5 @@
 import { h } from "./dom.js";
-
-function hash(str) {
-  let n = 7;
-  for (let i = 0; i < str.length; i++) n = (n * 31 + str.charCodeAt(i)) >>> 0;
-  return n;
-}
+import { nflScoresForMargin } from "../sim/scores.js";
 
 // The game margin behind the score bug: the Daily's situation.
 function margin(scenario) {
@@ -12,14 +7,13 @@ function margin(scenario) {
 }
 
 export function scoreBugScores(theme, scenario, game) {
-  const m = margin(scenario);
+  if (scenario && Number.isFinite(scenario.us) && Number.isFinite(scenario.them)) {
+    return { home: theme.road ? scenario.them : scenario.us, away: theme.road ? scenario.us : scenario.them };
+  }
+  const m = scenario ? margin(scenario) : null;
   if (m === null) return { home: null, away: null };
-  const h = hash(game.seedKey || "");
-  const q = scenario.quarter;
-  const base = q === "Q1" ? h % 8 : q === "Q2" ? 3 + (h % 11) : q === "Q3" ? 7 + (h % 14) : 10 + (h % 15);
-  const ours = base + Math.max(0, m);
-  const theirs = base + Math.max(0, -m);
-  return { home: theme.road ? theirs : ours, away: theme.road ? ours : theirs };
+  const { us, them } = nflScoresForMargin((game && game.seedKey) || "", m, scenario.quarter, scenario.clock);
+  return { home: theme.road ? them : us, away: theme.road ? us : them };
 }
 
 // TV score bug: visitor and home in team colors, with scores when the
