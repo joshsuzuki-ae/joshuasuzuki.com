@@ -1677,3 +1677,61 @@ test("a sideline is on its feet for its own team's score: arms up along that sid
     assert.ok(CHEER.starts[1] + CHEER.sits + CHEER.rises < 2);
   }
 });
+
+test("the snap of the ball: spotted in the huddle, under the center at the line, and flying smoothly into the quarterback's hands on the snap", async () => {
+  const m = await load();
+  const { SNAP_TIME, snapDuration, centerSpot, snapBall } = await js("gameday/ball.js");
+
+  // Shotgun snap: spotted in huddle, set under center's hands at the line,
+  // flies back over SNAP_TIME.gun into the QB's hands, then hands off cleanly.
+  const gun = m.engine.createSnap(snapSetup(m, { los: 74, formation: "gunDoubles", concept: "texas" }));
+  assert.equal(snapDuration(gun), SNAP_TIME.gun);
+  const cHands = { hands: [[gun.ballX - 0.11, gun.los - 0.05, 0.33], [gun.ballX + 0.11, gun.los - 0.05, 0.33]] };
+  const huddleSpot = centerSpot(gun, cHands, true);
+  assert.equal(huddleSpot.spotted, true);
+  assert.deepEqual([huddleSpot.x, huddleSpot.y], [gun.ballX, gun.los]);
+  const setSpot = centerSpot(gun, cHands, false);
+  assert.equal(setSpot.spotted, false);
+  assert.ok(Math.abs(setSpot.x - gun.ballX) < 0.01 && Math.abs(setSpot.y - (gun.los - 0.05)) < 0.01);
+  // While the center is still walking up from the huddle, the ball stays spotted on the grass.
+  const farCenter = { hands: [[gun.ballX - 0.11, gun.los - 4, 0.9], [gun.ballX + 0.11, gun.los - 4, 0.9]] };
+  assert.equal(centerSpot(gun, farCenter, false).spotted, true);
+
+  const preSet = snapBall(gun, setSpot, [gun.qb.x, gun.qb.y + 0.4, 1.15], 0, { huddle: false });
+  assert.equal(preSet.kind, "set");
+  assert.equal(preSet.y, setSpot.y);
+
+  // Snap the ball: starts at the center's hands and arcs smoothly back to the QB.
+  m.engine.command(gun, { type: "snap" });
+  const to = [gun.qb.x, gun.qb.y + 0.4, 1.15];
+  const s0 = snapBall(gun, setSpot, to, 0);
+  assert.equal(s0.kind, "snap");
+  assert.equal(s0.under, false);
+  assert.ok(Math.hypot(s0.x - setSpot.x, s0.y - setSpot.y, s0.z - setSpot.z) < 0.01);
+  const sMid = snapBall(gun, setSpot, to, SNAP_TIME.gun * 0.5);
+  assert.equal(sMid.kind, "snap");
+  assert.ok(sMid.y < setSpot.y && sMid.y > to[1], `mid-snap y=${sMid.y}`);
+  assert.ok(sMid.z > (setSpot.z + to[2]) * 0.5 + 0.18, `mid-snap z=${sMid.z} arcs above chord`);
+  assert.ok(sMid.vy < -5, "shotgun snap travels back toward the quarterback");
+  const sEnd = snapBall(gun, setSpot, to, SNAP_TIME.gun - 0.001);
+  assert.ok(Math.hypot(sEnd.x - to[0], sEnd.y - to[1], sEnd.z - to[2]) < 0.05);
+  // Once it arrives in his hands, snapBall yields null so the held ball takes over.
+  assert.equal(snapBall(gun, setSpot, to, SNAP_TIME.gun + 0.001), null);
+  // If someone else holds the ball (carrier or handoff), snapBall stays out of the way.
+  assert.equal(snapBall(gun, setSpot, to, 0.05, { qbHeld: false }), null);
+
+  // Under center: shorter upward exchange.
+  const uc = m.engine.createSnap(snapSetup(m, { los: 74, formation: "ucDoubles", concept: "daggerStick" }));
+  assert.equal(snapDuration(uc), SNAP_TIME.center);
+  m.engine.command(uc, { type: "snap" });
+  const ucTo = [uc.qb.x, uc.qb.y + 0.3, 1.1];
+  const uMid = snapBall(uc, setSpot, ucTo, SNAP_TIME.center * 0.5);
+  assert.equal(uMid.kind, "snap");
+  assert.equal(uMid.under, true);
+  assert.ok(uMid.vz > 2, "under-center exchange rises into the QB's hands");
+  assert.equal(snapBall(uc, setSpot, ucTo, SNAP_TIME.center + 0.01), null);
+
+  // Synthetic fallback when no formation is named: distance from the line decides.
+  assert.equal(snapDuration({ los: 50, qb: { y: 49.1 } }), SNAP_TIME.center);
+  assert.equal(snapDuration({ los: 50, qb: { y: 45.0 } }), SNAP_TIME.gun);
+});
