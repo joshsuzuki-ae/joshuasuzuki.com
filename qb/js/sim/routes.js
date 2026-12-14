@@ -16,7 +16,7 @@ export const ROUTES = {
   fade: { name: "Fade", pts: [{ o: 1.8, d: 5 }, { x: "fadeLane", d: 70 }], depth: "deep" },
   seam: { name: "Seam", pts: [{ o: -0.3, d: 7 }, { o: -0.6, d: 70 }], depth: "deep" },
   bendSeam: { name: "Seam", pts: [{ o: -0.3, d: 9 }, { x: "middleish", d: 30 }, { x: "middleish", d: 70 }], depth: "deep" },
-  slant: { name: "Slant", pts: [{ o: 0.3, d: 1.8 }, { o: -4.5, d: 5.5 }, { o: -14, d: 11 }], depth: "short", quick: true },
+  slant: { name: "Slant", pts: [{ o: 0.3, d: 1.8 }, { o: -4.5, d: 5.5 }, { o: -14, d: 11 }, { o: -28, d: 11.5 }], depth: "short", quick: true },
   quickOut: { name: "Quick out", pts: [{ o: 0, d: 5 }, { o: 3, d: 4.6 }, { o: 12, d: 4.4 }], depth: "short", quick: true },
   out: { name: "Out", pts: [{ o: -0.6, d: 10 }, { o: 2.5, d: 9.6 }, { o: 14, d: 9.4 }], depth: "mid" },
   sail: { name: "Sail", pts: [{ o: -0.6, d: 11 }, { o: 3.5, d: 14 }, { x: "sideline", d: 17 }], depth: "mid" },
