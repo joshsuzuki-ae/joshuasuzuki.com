@@ -194,7 +194,7 @@ export function pickBookPlay(rng, bookId, sit, used = {}) {
   const passCount = (counts.quick || 0) + (counts.dropback || 0);
   const weightOf = (p) => {
     let w = p.type === "quick" || p.type === "dropback" ? passShare / passCount : share[p.type] / counts[p.type];
-    if (sit.daily && p.type === "run") return 0;
+    if ((sit.daily || sit.passOnly) && p.type === "run") return 0;
     if (sit.down >= 3 && sit.togo <= 4) w *= SHORT.has(p.type) || p.type === "run" ? 3 : 0.4;
     if (sit.down >= 3 && sit.togo >= 8) w *= p.type === "dropback" || p.type === "pa" ? 3 : p.type === "run" ? 0.1 : 0.5;
     if (sit.los >= 82 && (p.type === "pa" || p.type === "trick")) w *= 0.3;

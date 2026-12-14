@@ -30,7 +30,7 @@ import { RAW_SITUATIONS } from "./situations-data.js";
 //
 // Off by default for the Daily Five: Daily code does not import this module.
 
-const ONSIDE_RECOVER = 0.12; // NFL declared onside kick recovery probability
+const ONSIDE_RECOVER = 0.075; // 2024-2025 NFL declared onside recovery rate (8/107)
 const TOUCHBACK_SPOT = 35; // 2026 NFL Rule 6-1-5 Dynamic Kickoff touchback
 
 // Normalize either a raw real-nfl-situations.json entry or an already-shaped
@@ -205,10 +205,10 @@ export function availableClockActions(series, situation = null) {
     return { timeout: false, spike: false, kneel: false, canKneelOut: false, fg: false, punt: false, pendingTry: false, canOnside: false };
   }
   const live = !series.over && !series.pendingTry;
+  // 2026 NFL Rule 6-1-6: any team may declare an onside kick at any time.
   const canOnside = !!(
     series.over &&
     (series.over.kind === "td" || series.over.kind === "fg") &&
-    series.us < series.them &&
     series.clock > 0 &&
     (!situation || series.quarter <= endQuarterOf(situation))
   );
@@ -216,7 +216,7 @@ export function availableClockActions(series, situation = null) {
     timeout: live && series.timeouts > 0 && !series.deadBallTimeout.off,
     spike: canSpike(series),
     kneel: canKneel(series),
-    canKneelOut: canKneelOut(series),
+    canKneelOut: series.quarter === 4 && series.us > series.them && canKneelOut(series),
     fg: live && series.los >= 50,
     punt: live && series.down === 4 && series.los < 75,
     pendingTry: !!series.pendingTry,
@@ -316,9 +316,10 @@ function advanceGameClockSimple(game, seconds) {
 // Simulate a kickoff or onside kick after a score (2026 NFL Rule 6-1-5 & 6-1-6).
 function resolveKickoff(game, rng, { onside = false, side = "us" } = {}) {
   if (onside) {
-    advanceGameClockSimple(game, 3);
     const recovered = rng.chance(ONSIDE_RECOVER);
     if (recovered) {
+      // Rule 4-3-1(b): game clock does not start on a kicking-team recovery
+      // prior to other legal touching.
       return {
         kind: "onside",
         recovered: true,
@@ -326,6 +327,7 @@ function resolveKickoff(game, rng, { onside = false, side = "us" } = {}) {
         note: side === "us" ? "Onside kick recovered at your 45!" : "Opponent recovered the onside kick at their 45.",
       };
     }
+    advanceGameClockSimple(game, 3);
     return {
       kind: "onside",
       recovered: false,
@@ -627,7 +629,7 @@ export function advancePossession(game, rng, opts = {}) {
     game.timeouts = 3;
     game.oppTimeouts = 3;
     game.twoMinute = false;
-    const oppDrive = resolveOpponentPossession(game, 30, rng, opts);
+    const oppDrive = resolveOpponentPossession(game, TOUCHBACK_SPOT, rng, opts);
     if (isAtFinalWhistle(game)) {
       game.series = null;
       game.over = evaluateSituation(game);
@@ -660,7 +662,8 @@ export function advancePossession(game, rng, opts = {}) {
   let kickoff = null;
   let oppSpot;
   if (s.over.kind === "td" || s.over.kind === "fg") {
-    const canOnside = game.us < game.them && game.clock > 0;
+    // 2026 NFL Rule 6-1-6: any team may declare an onside kick at any time.
+    const canOnside = game.clock > 0;
     kickoff = resolveKickoff(game, rng, { onside: !!(opts.onside && canOnside), side: "us" });
     if (isAtFinalWhistle(game)) {
       game.series = null;
@@ -716,7 +719,7 @@ export function advancePossession(game, rng, opts = {}) {
     game.timeouts = 3;
     game.oppTimeouts = 3;
     game.twoMinute = false;
-    nextLos = 30;
+    nextLos = TOUCHBACK_SPOT;
   }
 
   // 8. Ball comes back to us for the next possession.
@@ -733,4 +736,29 @@ export function advancePossession(game, rng, opts = {}) {
     tryChoice: !!(game.situation.goal && game.situation.goal.tryChoice),
   });
   return { kind: "nextPossession", halftime, kickoff, opponentDrive, series: game.series };
+}
+
+// Snapshot the current series clock/score state + situation goal into the
+// opt-in `state.clockCtx` shape consumed by `clock-grade.js` and `grading.js`.
+export function clockContextOf(series, situation = null) {
+  if (!series) return null;
+  return {
+    series: {
+      quarter: series.quarter,
+      clock: series.clock,
+      down: series.down,
+      togo: series.togo,
+      los: series.los,
+      us: series.us,
+      them: series.them,
+      timeouts: series.timeouts,
+      oppTimeouts: series.oppTimeouts,
+      twoMinute: !!series.twoMinute,
+      running: !!series.running,
+      clockStart: series.clockStart || "snap",
+      playClock: series.playClock ?? PLAY_CLOCK.normal,
+    },
+    goal: situation && situation.goal ? { ...situation.goal } : null,
+    need: situation ? situation.need || null : null,
+  };
 }

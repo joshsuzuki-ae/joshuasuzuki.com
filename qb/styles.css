@@ -1745,3 +1745,254 @@ details.card[open] > summary {
     display: none;
   }
 }
+
+/* ------------------------------------------------------------ situations */
+.sit-team {
+  gap: 5px;
+}
+
+.to-pips {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+  margin-left: 3px;
+}
+
+.to-pips i {
+  display: block;
+  width: 6px;
+  height: 3px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.to-pips i.on {
+  background: var(--warn);
+}
+
+.clock-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.clock-live.running .clock-dot {
+  background: var(--good);
+  box-shadow: 0 0 6px var(--good);
+}
+
+.sit-modal {
+  max-width: 920px;
+  width: min(94vw, 920px);
+}
+
+.sit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s3) 0;
+}
+
+.sit-tab {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: var(--t-sm);
+  font-weight: 600;
+}
+
+.sit-tab.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.sit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+  max-height: 54vh;
+  overflow-y: auto;
+  padding-right: 4px;
+  margin-bottom: var(--s4);
+}
+
+.sit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: var(--s3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  text-align: left;
+  transition: transform 0.12s var(--ease), border-color 0.12s linear;
+}
+
+.sit-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-2);
+}
+
+.sit-card-top,
+.sit-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+
+.sit-card-game {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.sit-card-line,
+.sit-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: var(--t-xs);
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+.sit-card small {
+  font-size: var(--t-xs);
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.sit-pips {
+  margin-left: auto;
+  color: var(--warn);
+  letter-spacing: 1px;
+}
+
+.sit-pill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.sit-pill.sit-two-minute {
+  background: rgba(245, 78, 0, 0.22);
+  color: var(--accent-2);
+}
+
+.sit-pill.sit-run-out {
+  background: rgba(52, 210, 123, 0.18);
+  color: var(--good);
+}
+
+.sit-pill.sit-comeback {
+  background: rgba(79, 155, 255, 0.2);
+  color: var(--blue);
+}
+
+.sit-panel {
+  border-left: 3px solid var(--accent);
+}
+
+.sit-recap,
+.sit-real {
+  margin-top: var(--s2);
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  border: 1px solid var(--line-2);
+  font-size: var(--t-sm);
+}
+
+.sit-recap p,
+.sit-real p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.sit-grade-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--line);
+  font-size: var(--t-sm);
+}
+
+.sit-tools {
+  margin-top: 4px;
+}
+
+.sit-verdict {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: var(--t-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: var(--s2);
+}
+
+.sit-verdict.good {
+  background: rgba(52, 210, 123, 0.2);
+  color: var(--good);
+}
+
+.sit-verdict.warn {
+  background: rgba(255, 207, 61, 0.2);
+  color: var(--warn);
+}
+
+.sit-verdict.bad {
+  background: rgba(255, 90, 79, 0.2);
+  color: var(--bad);
+}
+
+.sit-drives {
+  margin: var(--s2) 0 var(--s3);
+  padding-left: 18px;
+  font-size: var(--t-sm);
+  color: var(--muted);
+}
+
+.sit-drives li {
+  margin: 4px 0;
+}
+
+.sit-why {
+  color: var(--muted);
+}
+
+.sit-summary .notes .lt-grade {
+  display: inline-grid;
+  min-width: 38px;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 12px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+
+@media (max-width: 680px) {
+  .sit-grid {
+    grid-template-columns: 1fr;
+  }
+}

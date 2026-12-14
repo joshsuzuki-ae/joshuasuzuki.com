@@ -19,6 +19,8 @@ import { createGameEvents } from "./app/game-events.js";
 import { wireSound } from "./app/sound-wiring.js";
 import { lineProgress } from "./app/call-flow.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "./app/snap-flow.js";
+import { createSituationsController } from "./app/situations-flow.js";
+import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationPickerModal, situationSummaryModal } from "./ui/situations-ui.js";
 import { shippedFirstSnap, hasShippedDay } from "./app/first-snaps.js";
 import { BRAND } from "./brand.js";
 import { visionFor, updateMemory } from "./sim/vision.js";
@@ -160,10 +162,17 @@ const oracle = createOracle();
 
 // ---------------------------------------------------------------- game flow
 
+const sitHooks = {
+  tickPresnap: (dt) => sitCtrl && sitCtrl.tickPresnap(dt),
+  applyCommandCost: (d) => sitCtrl && sitCtrl.applyCommandCost(d),
+  onSnapCompleted: (e) => sitCtrl && sitCtrl.onSnapCompleted(e),
+};
+
 const flow = createSnapFlow({
   app,
   events,
   oracle,
+  sitHooks,
   // The Daily's first snap shipped for the date (first-snaps.js): the game starts on it or on the worker's, whichever is first.
   shippedFirst: (day, book) => shippedFirstSnap(day, book),
   prefs,
@@ -217,6 +226,27 @@ const flow = createSnapFlow({
 const { currentBook, buildDaily, newGame, nextSnap, act, replayTheCall, skipAhead, skipFilm, doSnap, throwTo, startReplay } = flow;
 app.recallPick = flow.recallPick;
 app.wristPick = flow.wristPick;
+
+const sitCtrl = createSituationsController({
+  app,
+  flow,
+  prefs,
+  ui: {
+    refresh: () => refreshAll(),
+    closeMenu: () => closeMenu(),
+    gameReady: (game) => {
+      app.theme = themeFor(game);
+      prepareTheme(app.theme);
+      closeOverlay();
+      buildDots();
+    },
+    bark: (text) => showBark(text),
+    banner: (text, tone) => showBanner(text, tone),
+    lowerThird: (entry) => showLowerThird(entry),
+    situationSummary: () => showSituationSummary(),
+  },
+});
+const isSituation = () => !!(app.game && app.game.mode === "situation");
 
 // Team colors and kickoff for the broadcast: the playbook coach's team
 // unless the player picked one.
@@ -309,7 +339,8 @@ function flushUI() {
 // the score bug and the play clock. The panel comes back after the play.
 function refreshLayout() {
   const s = app.state;
-  const live = s && (s.phase === "presnap" ? !app.huddle : s.phase !== "dead");
+  const holdPanel = isSituation() && (app.game.recap || (app.game.sitGame.series && (app.game.sitGame.series.pendingTry || app.game.sitGame.series.over)));
+  const live = !holdPanel && s && (s.phase === "presnap" ? !app.huddle : s.phase !== "dead");
   gameEl.classList.toggle("broadcast", !!live);
 }
 
@@ -318,7 +349,8 @@ function phaseKey() {
   if (!s) return "";
   const p = s.phase === "air" || s.phase === "yac" ? "live" : s.phase;
   const stage = p === "presnap" && app.flow ? app.flow.stage + (app.flow.replaying ? "r" : "") : "";
-  return `${s.setup.seed}:${p}:${app.huddle}:${stage}`;
+  const sitKey = isSituation() ? `:${app.game.recap ? "r" : ""}${app.game.sitGame.series && app.game.sitGame.series.pendingTry ? "t" : ""}${app.game.sitGame.series && app.game.sitGame.series.over ? "o" : ""}` : "";
+  return `${s.setup.seed}:${p}:${app.huddle}:${stage}${sitKey}`;
 }
 
 function animateIn(el, on) {
@@ -332,6 +364,22 @@ function refreshPanel(changed) {
   const s = app.state;
   if (!s) return;
   const frag = [];
+  if (isSituation()) {
+    frag.push(situationSideCard(app.game));
+    if (s.phase === "dead" && app.lastEntry && !app.game.recap) {
+      frag.push(resultCard(app, app.lastEntry));
+    } else if (!app.game.recap) {
+      frag.push(situationCard(app));
+      if (s.phase === "presnap") {
+        frag.push(callCard(app));
+        if (!(app.huddle && app.recall && app.recall.hidden)) frag.push(progressionCard(app));
+      } else frag.push(progressionCard(app));
+      frag.push(readCard(app, false));
+    }
+    clear(panel).append(...frag);
+    animateIn(panel, changed);
+    return;
+  }
   if (s.phase === "dead" && app.lastEntry) {
     frag.push(resultCard(app, app.lastEntry), driveCard());
   } else {
@@ -362,6 +410,16 @@ function refreshActions(changed) {
   if (!s) return;
   const out = [];
   const g = app.game;
+  if (isSituation()) {
+    const info = sitCtrl.availableActions();
+    if (info && (info.recap || info.pendingTry || (info.series && info.series.over))) {
+      const sitBtns = situationClockTools(sitCtrl, { phase: s.phase });
+      if (sitBtns) out.push(...sitBtns);
+      clear(actions).append(...out);
+      animateIn(actions, changed);
+      return;
+    }
+  }
   if (s.phase === "presnap" && app.huddle) {
     const f = app.flow;
     if (f.stage === "recall") out.push(app.recall ? recallBlock(app) : wristBlock(app));
@@ -380,6 +438,10 @@ function refreshActions(changed) {
     tools.push(btn(s.audibled ? "Audibled" : "Audible", ["A"], (e) => openAudibles(e), s.audibled ? "on" : "", !!s.audibled));
     tools.push(btn("More", null, (e) => openMoreTools(e), "ghost"));
     out.push(h("div", { class: "tools" }, tools));
+    if (isSituation()) {
+      const sitTools = situationClockTools(sitCtrl, { phase: "presnap" });
+      if (sitTools) out.push(...sitTools);
+    }
   } else if (app.runFilm) {
     out.push(btn("Skip the run", ["Space"], () => skipFilm(), "primary"));
   } else if (s.phase === "live" || s.phase === "air" || s.phase === "yac") {
@@ -392,7 +454,15 @@ function refreshActions(changed) {
     if (!s.noPass) extra.push(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
     if (extra.length) out.push(h("div", { class: "tools" }, extra));
   } else if (s.phase === "dead") {
-    if (g.over) out.push(btn("See your day", ["Space"], () => showSummary(), "primary"));
+    if (isSituation()) {
+      if (g.over) out.push(btn("See summary", ["Space"], () => showSituationSummary(), "primary"));
+      else {
+        out.push(btn("Next snap", ["Space"], () => sitCtrl.nextSnap(), "primary"));
+        out.push(btn("Teach tape", ["R"], () => startReplay(), "ghost"));
+        const sitTools = situationClockTools(sitCtrl, { phase: "dead" });
+        if (sitTools) out.push(...sitTools);
+      }
+    } else if (g.over) out.push(btn("See your day", ["Space"], () => showSummary(), "primary"));
     else {
       out.push(btn("Next snap", ["Space"], () => nextSnap(), "primary"));
       out.push(btn("Teach tape", ["R"], () => startReplay(), "ghost"));
@@ -472,7 +542,14 @@ function refreshStrip() {
     else if (s.drop.shovel && s.ball.state === "held" && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
     else if (s.drop.rpo && s.ball.state === "held" && s.t < s.drop.mesh && !s.drop.run) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
   } else if (s.phase === "dead" && app.lastEntry) {
-    if (app.game.over) text = "That's your five. See your day.";
+    if (isSituation()) {
+      const info = sitCtrl.availableActions();
+      if (info && info.recap) text = "Press Space to take the field for the next possession.";
+      else if (info && info.pendingTry) text = "Touchdown! Press 1 for the PAT or 2 to go for two.";
+      else if (info && info.series && info.series.over) text = info.canOnside ? "Press Space for a normal kickoff, or O for a declared onside kick." : "Press Space to continue.";
+      else if (app.game.over) text = "Final whistle. See your summary.";
+      else text = "Press Space for the next snap, O for timeout, X to spike, or R for teach tape.";
+    } else if (app.game.over) text = "That's your five. See your day.";
     else text = matchMedia("(hover: none)").matches ? "Watch the teach tape, or go to the next snap." : "Press R for the teach tape, or Space for the next snap.";
   }
   strip.textContent = text;
@@ -517,15 +594,19 @@ function pocketTime(s) {
 function refreshHud() {
   const s = app.state;
   if (!s) return;
-  const sit = situationLine({ ...app.scenario, down: s.down, togo: s.togo, los: s.los }, app.game);
-  const parts = [];
-  if (app.theme) parts.push(...scoreBugTeams(app.theme, app.scenario, app.game));
-  const qtr = quarterText(app.scenario, app.game);
-  if (qtr) parts.push(h("span", { class: "qtr", text: qtr }));
-  parts.push(h("span", { text: `${Math.min(app.game.total, app.game.index + (s.phase === "dead" ? 0 : 1))}/${app.game.total}` }));
-  parts.push(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
-  if (s.weather && s.weather.kind !== "clear") parts.push(h("span", { class: "soft", text: weatherLabel(s.weather) }));
-  clear(hudTl).append(...parts);
+  if (isSituation()) {
+    clear(hudTl).append(...situationScorebug(app.game));
+  } else {
+    const sit = situationLine({ ...app.scenario, down: s.down, togo: s.togo, los: s.los }, app.game);
+    const parts = [];
+    if (app.theme) parts.push(...scoreBugTeams(app.theme, app.scenario, app.game));
+    const qtr = quarterText(app.scenario, app.game);
+    if (qtr) parts.push(h("span", { class: "qtr", text: qtr }));
+    parts.push(h("span", { text: `${Math.min(app.game.total, app.game.index + (s.phase === "dead" ? 0 : 1))}/${app.game.total}` }));
+    parts.push(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
+    if (s.weather && s.weather.kind !== "clear") parts.push(h("span", { class: "soft", text: weatherLabel(s.weather) }));
+    clear(hudTl).append(...parts);
+  }
   const right = [];
   if (s.phase === "presnap") right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "" }));
   else if (s.phase === "dead") right.push(h("span", { text: app.lastEntry ? app.lastEntry.grade.coverage : "" }));
@@ -537,10 +618,11 @@ function refreshHud() {
 function tickHud() {
   const s = app.state;
   if (!s) return;
+  if (isSituation()) updateSituationClockHud(hudTl, app.game);
   const pc = hudTr.querySelector("[data-playclock]");
   if (pc && s.phase === "presnap") {
     pc.textContent = String(Math.max(0, Math.ceil(s.playClock)));
-    pc.classList.toggle("low", s.playClock < 5 && !s.huddleFrozen);
+    pc.classList.toggle("low", s.playClock < 5 && (!s.huddleFrozen || isSituation()));
   }
   // The receiver button his eyes are on.
   const eyesId = s.phase === "live" && s.qbEyes ? s.qbEyes.id : null;
@@ -725,6 +807,31 @@ window.addEventListener("keydown", (ev) => {
     }
     if (app.menuKind === "audible" && code === "KeyA") return closeMenu();
   }
+  if (isSituation()) {
+    const info = sitCtrl.availableActions();
+    if (info && info.recap) {
+      if (code === "Space") return sitCtrl.nextSnap();
+      return;
+    }
+    if (info && info.pendingTry) {
+      if (code === "Digit1") return sitCtrl.chooseTry("pat");
+      if (code === "Digit2") return sitCtrl.chooseTry("two");
+      return;
+    }
+    if (info && info.series && info.series.over) {
+      if (code === "Space") return sitCtrl.advancePossessionStep({ onside: false });
+      if (code === "KeyO" && info.canOnside) return sitCtrl.advancePossessionStep({ onside: true });
+      return;
+    }
+    if ((s.phase === "presnap" && !app.huddle) || s.phase === "dead") {
+      if (code === "KeyO" && info && info.timeout) return sitCtrl.callOffenseTimeout();
+      if (code === "KeyX" && info && info.spike) return sitCtrl.doSpike();
+      if (code === "KeyN" && info && info.kneel) return sitCtrl.doKneel();
+      if (code === "KeyG" && info && info.fg) return sitCtrl.doFieldGoal();
+      if (code === "KeyU" && info && info.punt) return sitCtrl.doPunt();
+      if (code === "KeyM") return sitCtrl.toggleTempo();
+    }
+  }
   if (s.phase === "presnap") {
     if (code === "Space") return doSnap();
     if (code === "KeyR") return replayTheCall();
@@ -754,7 +861,10 @@ window.addEventListener("keydown", (ev) => {
   if (s.phase === "dead") {
     if (code === "KeyR") return startReplay();
     const g = app.game;
-    if (code === "Space") return g.over ? showSummary() : nextSnap();
+    if (code === "Space") {
+      if (isSituation()) return g.over ? showSituationSummary() : sitCtrl.nextSnap();
+      return g.over ? showSummary() : nextSnap();
+    }
   }
 });
 
@@ -791,6 +901,7 @@ soundBtn.addEventListener("click", () => {
 });
 for (const evName of ["pointerdown", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { once: false, passive: true });
 $("[data-help]").addEventListener("click", () => showHelp());
+$("[data-situations]").addEventListener("click", () => showSituationPicker());
 $("[data-menu]").addEventListener("click", () => showMenu());
 
 // ---------------------------------------------------------------- overlays
@@ -826,7 +937,8 @@ function showIntro() {
         "div",
         { class: "cta" },
         h("button", { class: "btn primary", type: "button", onclick: () => ((prefs.seenIntro = true), (prefs.coach = true), savePrefs(), showPlaybookPick(() => newGame())) }, "Pick a playbook and play"),
-        h("button", { class: "btn", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showMenu()) }, "Settings")
+        h("button", { class: "btn", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showSituationPicker()) }, "Situations · 30 NFL games"),
+        h("button", { class: "btn ghost", type: "button", onclick: () => ((prefs.seenIntro = true), savePrefs(), showMenu()) }, "Menu & settings")
       ),
     )
   );
@@ -838,6 +950,7 @@ function showMenu() {
   const choice = (title, blurb, fn, featured) => h("button", { class: `choice${featured ? " featured" : ""}`, type: "button", onclick: fn }, h("strong", { text: title }), h("small", { text: blurb }));
   const dailyBlurb = () => (today ? `Played: ${today.grade != null ? `grade ${today.grade.toFixed(1)}, ` : ""}rating ${today.rating.toFixed(1)}. Replays don't count.` : `Five ${PLAYBOOKS[currentBook()].displayName} snaps, same for everyone today, graded 0 to 100.`);
   const dailyChoice = choice(`Play today's five · No. ${dailyNumber(dateKey)}`, dailyBlurb(), () => newGame(), true);
+  const sitChoice = choice("Situations · 30 real NFL games", "Two-minute drills, four-minute run-outs, and fourth-quarter comebacks (1999–2026) with real NFL clock rules.", () => showSituationPicker(), false);
   const pastSel = h(
     "select",
     { "aria-label": "Past dailies", onchange: (e) => e.target.value && newGame({ dateKey: e.target.value }) },
@@ -892,7 +1005,7 @@ function showMenu() {
         buildDaily(dateKey);
         dailyChoice.querySelector("small").textContent = dailyBlurb();
       }),
-      h("div", { class: "choices" }, dailyChoice),
+      h("div", { class: "choices" }, dailyChoice, sitChoice),
       h("details", { class: "fold" }, h("summary", { text: "Replay a past daily" }), h("div", { class: "row" }, pastSel)),
       h(
         "details",
@@ -942,6 +1055,28 @@ function showHelp() {
 // The share text's marks: a dime, a plus play, expected, a minus play, a
 // danger play, and a snap with nothing to grade (a called run).
 const SHARE_MARKS = { dime: "\u{1F7E2}", plus: "\u{1F535}", even: "\u26AA", minus: "\u{1F7E1}", danger: "\u{1F534}", none: "\u2796" };
+
+function showSituationPicker() {
+  openOverlay(
+    situationPickerModal({
+      onPick: (sit) => sitCtrl.start(sit),
+      onBack: () => showMenu(),
+    })
+  );
+}
+
+function showSituationSummary() {
+  const g = app.game;
+  if (!g || g.mode !== "situation") return;
+  openOverlay(
+    situationSummaryModal(g, {
+      onReplay: () => sitCtrl.start(g.situation),
+      onPickAnother: () => showSituationPicker(),
+      onDaily: () => newGame(),
+      onMenu: () => showMenu(),
+    })
+  );
+}
 
 function showSummary() {
   const g = app.game;
@@ -1102,7 +1237,12 @@ function showPlaybookPick(then) {
       h("h1", { text: "Pick your playbook" }),
       h("p", { class: "lede", text: "Each one plays differently: its own calls, formations, play-action and signature tricks. You can switch anytime from the menu." }),
       playbookCards(),
-      h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: () => then() }, "Play today's five"))
+      h(
+        "div",
+        { class: "cta" },
+        h("button", { class: "btn primary", type: "button", onclick: () => then() }, "Play today's five"),
+        h("button", { class: "btn", type: "button", onclick: () => showSituationPicker() }, "Situations · 30 NFL games")
+      )
     )
   );
 }
@@ -1262,7 +1402,7 @@ function frame(now) {
 
 resize();
 const params = new URLSearchParams(location.search);
-if (params.has("debug")) window.qbApp = { app, project, updateBasis, audio, events };
+if (params.has("debug")) window.qbApp = { app, sitCtrl, project, updateBasis, audio, events };
 {
   // A field to look at behind the first screen (no answer key needed).
   const previewGame = createGame("daily", KNOBS, { prebuilt: { scenarios: [], weather: null }, playbook: currentBook() });
@@ -1274,7 +1414,10 @@ if (params.has("debug")) window.qbApp = { app, project, updateBasis, audio, even
   // date with no shipped first snaps, the other books' after it).
   buildDaily(dateKey);
   flow.warmBooks(dateKey, (day) => hasShippedDay(day));
-  if (!prefs.seenIntro) showIntro();
+  const sitParam = params.get("situation");
+  if (sitParam && sitCtrl.start(sitParam)) {
+    // Deep-linked directly into a verified real NFL situation.
+  } else if (!prefs.seenIntro) showIntro();
   else showMenu();
 }
 requestAnimationFrame(frame);

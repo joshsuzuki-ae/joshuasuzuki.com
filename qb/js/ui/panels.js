@@ -297,6 +297,8 @@ export function keysTable() {
     row(["1", "–", "5"], "Throw to that read"),
     row(["C", "T", "G"], "Check down; throw it away; give on an RPO or zone read"),
     row(["V", "Esc", "?"], "Camera; menu; this help"),
+    row(["O", "X", "N"], "Situations: timeout (or onside kick); spike; kneel"),
+    row(["G", "U", "M"], "Situations: field goal; punt; hurry/huddle tempo (1 PAT / 2 two-pt after TD)"),
     row(["Click"], "A receiver: hot route at the line, throw after the snap")
   );
 }
