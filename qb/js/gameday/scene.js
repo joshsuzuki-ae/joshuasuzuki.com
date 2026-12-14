@@ -6,6 +6,7 @@ import { READ_COLORS } from "../render/renderer.js";
 import { TEX, PALETTES, paintField, paintNumberSheet, paintNumber } from "./field-paint.js";
 import { createBodies } from "./bodies.js";
 import { buildOf } from "./rig.js";
+import { numberColorsFor } from "./looks.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
@@ -358,14 +359,15 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const gainLine = mkLine("#ffd400", 0.85);
 
   // The players.
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const numCanvas = document.createElement("canvas");
   numCanvas.width = 1280;
   numCanvas.height = 640;
   const numTex = new THREE.CanvasTexture(numCanvas);
   numTex.colorSpace = THREE.SRGBColorSpace;
-  numTex.anisotropy = 4;
+  numTex.anisotropy = maxAniso;
   let numKey = "";
-  const numberMat = std({ map: numTex, transparent: true, alphaTest: 0.35, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
+  const numberMat = std({ map: numTex, emissive: 0xffffff, emissiveMap: numTex, emissiveIntensity: 0.26, transparent: true, alphaTest: 0.42, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
   // The modeled players' numbers. From arm's length a number fills a few
   // hundred pixels, and the sheet above gives each 64. So only the numbers
   // on the field are painted, twice that size: each takes the next free cell
@@ -377,10 +379,11 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   plateCanvas.height = PLATE.cell * PLATE.down;
   const plateTex = new THREE.CanvasTexture(plateCanvas);
   plateTex.colorSpace = THREE.SRGBColorSpace;
-  plateTex.anisotropy = 4;
-  const plateMat = std({ map: plateTex, transparent: true, alphaTest: 0.35, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
+  plateTex.anisotropy = maxAniso;
+  const plateMat = std({ map: plateTex, emissive: 0xffffff, emissiveMap: plateTex, emissiveIntensity: 0.26, transparent: true, alphaTest: 0.42, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
   const plateFill = { O: "#ffffff", D: "#ffffff" };
   const plateOutline = { O: null, D: null };
+  const plateWeight = { O: 0.08, D: 0.08 };
   const plates = {
     material: plateMat,
     // Changes when every number has to be asked for again.
@@ -399,7 +402,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         const x = (at % PLATE.across) * PLATE.cell;
         const y = Math.floor(at / PLATE.across) * PLATE.cell;
         g.clearRect(x, y, PLATE.cell, PLATE.cell);
-        paintNumber(g, num, x, y, PLATE.cell, plateFill[side] || plateFill.O, plateOutline[side] || null);
+        paintNumber(g, num, x, y, PLATE.cell, plateFill[side] || plateFill.O, plateOutline[side] || null, plateWeight[side] || 0.08);
         plateTex.needsUpdate = true;
       }
       return [(at % PLATE.across) / PLATE.across, 1 - (Math.floor(at / PLATE.across) + 1) / PLATE.down, 1 / PLATE.across, 1 / PLATE.down];
@@ -579,6 +582,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       scene.fog.far = atm.fog.far;
       renderer.toneMappingExposure = atm.exposure;
       fieldMat.roughness = atm.turfRoughness;
+      const numLift = atm.time === "night" ? 0.22 : atm.snow || atm.rain ? 0.30 : 0.26;
+      numberMat.emissiveIntensity = numLift;
+      plateMat.emissiveIntensity = numLift;
       U.uVisTint.value.set(atm.time === "night" ? "#020308" : "#141a26");
       U.uVisAmt.value.set(atm.time === "night" ? 0.66 : 0.5, 0.9);
       applyLights();
@@ -593,22 +599,24 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const nk = `${theme.offense.jersey}|${theme.offense.number}|${theme.offense.outline}|${theme.defense.jersey}|${theme.defense.number}|${theme.defense.outline}`;
     if (nk !== numKey) {
       numKey = nk;
-      const offOut = numberOutlineFor(theme.offense);
-      const defOut = numberOutlineFor(theme.defense);
+      const offNum = numberColorsFor(theme.offense);
+      const defNum = numberColorsFor(theme.defense);
       const sheet = document.createElement("canvas");
       sheet.width = 640;
       sheet.height = 640;
       const g = numCanvas.getContext("2d");
       g.clearRect(0, 0, 1280, 640);
-      paintNumberSheet(sheet, theme.offense.number, offOut);
+      paintNumberSheet(sheet, offNum.fill, offNum.outline, offNum.outlineWeight);
       g.drawImage(sheet, 0, 0);
-      paintNumberSheet(sheet, theme.defense.number, defOut);
+      paintNumberSheet(sheet, defNum.fill, defNum.outline, defNum.outlineWeight);
       g.drawImage(sheet, 640, 0);
       numTex.needsUpdate = true;
-      plateFill.O = theme.offense.number;
-      plateFill.D = theme.defense.number;
-      plateOutline.O = offOut;
-      plateOutline.D = defOut;
+      plateFill.O = offNum.fill;
+      plateFill.D = defNum.fill;
+      plateOutline.O = offNum.outline;
+      plateOutline.D = defNum.outline;
+      plateWeight.O = offNum.outlineWeight;
+      plateWeight.D = defNum.outlineWeight;
       plates.taken.clear();
       plates.version++;
     }

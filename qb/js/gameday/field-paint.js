@@ -24,36 +24,41 @@ const SEG = {
   9: "abcdfg",
 };
 
-export function blockDigit(ctx, d, x, y, w, h, t = 0.24) {
+export function blockDigit(ctx, d, x, y, w, h, t = 0.24, pad = 0) {
   const T = t * w;
-  const c = T * 0.55;
+  const c = T * 0.55 + pad * 0.45;
+  const x0 = -pad;
+  const y0 = -pad;
+  const x1 = w + pad;
+  const y1 = h + pad;
   ctx.save();
   ctx.translate(x, y);
   ctx.beginPath();
-  ctx.moveTo(c, 0);
-  ctx.lineTo(w - c, 0);
-  ctx.lineTo(w, c);
-  ctx.lineTo(w, h - c);
-  ctx.lineTo(w - c, h);
-  ctx.lineTo(c, h);
-  ctx.lineTo(0, h - c);
-  ctx.lineTo(0, c);
+  ctx.moveTo(x0 + c, y0);
+  ctx.lineTo(x1 - c, y0);
+  ctx.lineTo(x1, y0 + c);
+  ctx.lineTo(x1, y1 - c);
+  ctx.lineTo(x1 - c, y1);
+  ctx.lineTo(x0 + c, y1);
+  ctx.lineTo(x0, y1 - c);
+  ctx.lineTo(x0, y0 + c);
   ctx.closePath();
   ctx.clip();
   ctx.beginPath();
+  const bar = (bx, by, bw, bh) => ctx.rect(bx - pad, by - pad, bw + pad * 2, bh + pad * 2);
   if (d === 1) {
-    ctx.rect(w / 2 - T / 2, 0, T, h);
-    ctx.rect(w / 2 - T * 1.1, h - T, T * 0.7, T);
+    bar(w / 2 - T / 2, 0, T, h);
+    bar(w / 2 - T * 1.1, h - T, T * 0.7, T);
   } else {
     const mid = h / 2 - T / 2;
     const s = SEG[d] || "";
-    if (s.includes("a")) ctx.rect(0, h - T, w, T);
-    if (s.includes("g")) ctx.rect(0, mid, w, T);
-    if (s.includes("d")) ctx.rect(0, 0, w, T);
-    if (s.includes("f")) ctx.rect(0, mid, T, h - mid);
-    if (s.includes("b")) ctx.rect(w - T, mid, T, h - mid);
-    if (s.includes("e")) ctx.rect(0, 0, T, mid + T);
-    if (s.includes("c")) ctx.rect(w - T, 0, T, mid + T);
+    if (s.includes("a")) bar(0, h - T, w, T);
+    if (s.includes("g")) bar(0, mid, w, T);
+    if (s.includes("d")) bar(0, 0, w, T);
+    if (s.includes("f")) bar(0, mid, T, h - mid);
+    if (s.includes("b")) bar(w - T, mid, T, h - mid);
+    if (s.includes("e")) bar(0, 0, T, mid + T);
+    if (s.includes("c")) bar(w - T, 0, T, mid + T);
   }
   ctx.fill();
   ctx.restore();
@@ -230,12 +235,42 @@ export function paintField(canvas, opts) {
   return canvas;
 }
 
+function parseColorRGB(hex) {
+  const s = String(hex || "").replace("#", "");
+  if (s.length !== 6) return [255, 255, 255];
+  const n = parseInt(s, 16);
+  if (!Number.isFinite(n)) return [255, 255, 255];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// Fill transparent background pixels with the outer stroke's RGB at alpha 0 so
+// WebGL mipmaps never blend bright jersey numerals with transparent black.
+function bleedTransparent(ctx, x, y, w, h, hex) {
+  if (typeof ctx.getImageData !== "function" || typeof ctx.putImageData !== "function") return;
+  const rx = Math.max(0, Math.floor(x));
+  const ry = Math.max(0, Math.floor(y));
+  const rw = Math.ceil(w);
+  const rh = Math.ceil(h);
+  if (rw <= 0 || rh <= 0) return;
+  const img = ctx.getImageData(rx, ry, rw, rh);
+  const d = img.data;
+  const [r, g, b] = parseColorRGB(hex);
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] === 0) {
+      d[i] = r;
+      d[i + 1] = g;
+      d[i + 2] = b;
+    }
+  }
+  ctx.putImageData(img, rx, ry);
+}
+
 // A 10x10 sheet of jersey numbers 0-99, for one uniform.
 // One jersey number in the square cell whose top left corner is (cx, cy).
-export function paintNumber(ctx, n, cx, cy, cell, fill, outline) {
+export function paintNumber(ctx, n, cx, cy, cell, fill, outline, outlineWeight = 0.08, bleed = true) {
   const digits = n < 10 ? [n] : [Math.floor(n / 10), n % 10];
-  const h = cell * 0.74;
-  const w = h * 0.56;
+  const h = cell * 0.78;
+  const w = h * 0.58;
   const gap = w * 0.16;
   const total = digits.length * w + (digits.length - 1) * gap;
   let x = cx + (cell - total) / 2;
@@ -246,20 +281,21 @@ export function paintNumber(ctx, n, cx, cy, cell, fill, outline) {
     ctx.scale(1, -1);
     if (outline) {
       ctx.fillStyle = outline;
-      const o = w * 0.07;
-      blockDigit(ctx, d, -o, -o, w + o * 2, h + o * 2, 0.3);
+      blockDigit(ctx, d, 0, 0, w, h, 0.285, w * outlineWeight);
     }
     ctx.fillStyle = fill;
-    blockDigit(ctx, d, 0, 0, w, h, 0.26);
+    blockDigit(ctx, d, 0, 0, w, h, 0.285, 0);
     ctx.restore();
     x += w + gap;
   }
+  if (bleed) bleedTransparent(ctx, cx, cy, cell, cell, outline || fill);
 }
 
-export function paintNumberSheet(canvas, fill, outline) {
+export function paintNumberSheet(canvas, fill, outline, outlineWeight = 0.08) {
   const ctx = canvas.getContext("2d");
   const cell = canvas.width / 10;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  for (let n = 0; n < 100; n++) paintNumber(ctx, n, (n % 10) * cell, Math.floor(n / 10) * cell, cell, fill, outline);
+  for (let n = 0; n < 100; n++) paintNumber(ctx, n, (n % 10) * cell, Math.floor(n / 10) * cell, cell, fill, outline, outlineWeight, false);
+  bleedTransparent(ctx, 0, 0, canvas.width, canvas.height, outline || fill);
   return canvas;
 }

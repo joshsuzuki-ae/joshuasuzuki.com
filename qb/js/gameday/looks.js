@@ -467,6 +467,123 @@ export function gearOf(p, uni = {}, opts = {}) {
   };
 }
 
+function parseHexRGB(hex) {
+  const s = String(hex || "").replace("#", "");
+  if (s.length !== 6) return [128, 128, 128];
+  const n = parseInt(s, 16);
+  if (!Number.isFinite(n)) return [128, 128, 128];
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function toHexRGB(r, g, b) {
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+  return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+// WCAG 2.1 relative luminance (0..1) and contrast ratio (1..21).
+export function relativeLuminance(hex) {
+  const [r, g, b] = parseHexRGB(hex);
+  const lin = (v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+export function contrastRatio(hexA, hexB) {
+  const a = relativeLuminance(hexA);
+  const b = relativeLuminance(hexB);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function darkenToContrast(jersey, color, target) {
+  const [r, g, b] = parseHexRGB(color);
+  let lo = 0;
+  let hi = 1;
+  let best = "#101820";
+  for (let i = 0; i < 12; i++) {
+    const mid = (lo + hi) * 0.5;
+    const cand = toHexRGB(r * mid, g * mid, b * mid);
+    if (contrastRatio(jersey, cand) >= target) {
+      best = cand;
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return best;
+}
+
+// Resolve readable jersey number fill, outline, and outline weight for any
+// team uniform so digits stay crisp on dark, mid-tone, and white jerseys in
+// sun, dusk, night, rain, and snow.
+export function numberColorsFor(uni) {
+  const jersey = (uni && uni.jersey) || "#111111";
+  const rawNum = (uni && uni.number) || "#ffffff";
+  const rawOut = uni && uni.outline ? uni.outline : null;
+  const jLum = relativeLuminance(jersey);
+
+  let fill = rawNum;
+  let outline = rawOut;
+  let cr = contrastRatio(jersey, fill);
+
+  if (jLum < 0.12) {
+    if (cr < 7.5) {
+      if (rawOut && contrastRatio(jersey, rawOut) >= 7.5) {
+        fill = rawOut;
+        outline = rawNum;
+        cr = contrastRatio(jersey, fill);
+      } else if (contrastRatio(jersey, "#ffffff") > cr + 0.05) {
+        fill = "#ffffff";
+        outline = rawNum;
+        cr = contrastRatio(jersey, fill);
+      }
+    }
+  } else if (jLum > 0.65) {
+    if (cr < 7.0) {
+      if (rawOut && relativeLuminance(rawNum) > 0.18 && contrastRatio(jersey, rawOut) >= 12.0) {
+        fill = rawOut;
+        outline = rawNum;
+      } else {
+        fill = darkenToContrast(jersey, rawNum, 7.2);
+      }
+      cr = contrastRatio(jersey, fill);
+    }
+  } else {
+    const whiteCr = contrastRatio(jersey, "#ffffff");
+    if (relativeLuminance(rawNum) < 0.08) {
+      const darkCand = darkenToContrast(jersey, rawNum, Math.min(5.2, contrastRatio(jersey, "#08121e")));
+      const darkCr = contrastRatio(jersey, darkCand);
+      if (darkCr > cr + 0.15 && darkCr >= whiteCr) {
+        fill = darkCand;
+        outline = "#ffffff";
+        cr = darkCr;
+      }
+    } else if (cr < whiteCr) {
+      fill = "#ffffff";
+      cr = whiteCr;
+    }
+  }
+
+  const same = (a, b) => a && b && String(a).toLowerCase() === String(b).toLowerCase();
+  if (!outline || same(outline, jersey) || same(outline, fill)) outline = null;
+
+  let outlineWeight = 0.075;
+  if (cr < 7.0) {
+    const wantDark = relativeLuminance(fill) > 0.4;
+    if (!outline || contrastRatio(fill, outline) < 9.0) {
+      outline = wantDark ? "#101820" : "#ffffff";
+    }
+    outlineWeight = 0.115;
+  } else if (jLum < 0.12) {
+    outlineWeight = 0.055;
+  } else if (outline && contrastRatio(jersey, outline) < 1.35 && contrastRatio(fill, outline) < 2.5) {
+    outline = null;
+  }
+
+  return { fill, outline, outlineWeight };
+}
+
 export function buildOf(p, teamOrUni) {
   const seedKey = playerSeed(p, teamOrUni);
   const group = subPositionOf(p, teamOrUni);

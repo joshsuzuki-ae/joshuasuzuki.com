@@ -689,3 +689,146 @@ test("headless QB hides own body when down/dead, number plates bind only to trun
     assert.match(bn, /^(pelvis|spine_0[123])$/, `number plate vertex bound to non-trunk bone ${bn}`);
   }
 });
+
+test("U2: linemen have flat padded rear pants without a cleft, sturdy ankles, and stay no wider or taller than baseline", async () => {
+  const { looks, skinned, three: THREE } = await load();
+  const { TEAMS, uniform } = await js("render/teams.js");
+  const model = skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const sk = skinned.createSkinned({
+    model,
+    capacity: 10,
+    shadows: false,
+    materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() },
+    numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] },
+  });
+  const pose = { pelvisF: 0, pelvisZ: 1.0, pitch: 0.06, roll: 0, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.13, 0.085], [0, 0.13, 0.085]], hands: [[0.06, -0.3, 0.98], [0.06, 0.3, 0.98]], fall: 0, kind: "stand" };
+
+  // Recorded b415af1/6ee4019 baseline OL/DL physical bounds (yd): no lineman
+  // may get wider or taller than baseline so QB sightlines never worsen.
+  const BASELINE = {
+    "BUF:o_LT":  { hTop: 2.1302, shW: 0.8085, hipW: 0.5325, waistW: 0.5382 },
+    "BUF:o_LG":  { hTop: 2.0811, shW: 0.7855, hipW: 0.5303, waistW: 0.5397 },
+    "BUF:o_C":   { hTop: 1.9514, shW: 0.7311, hipW: 0.4803, waistW: 0.4845 },
+    "BUF:o_RG":  { hTop: 2.0437, shW: 0.7814, hipW: 0.5383, waistW: 0.5522 },
+    "BUF:o_RT":  { hTop: 2.1086, shW: 0.7932, hipW: 0.5168, waistW: 0.5173 },
+    "BUF:d_LDT": { hTop: 2.0654, shW: 0.7543, hipW: 0.4848, waistW: 0.4514 },
+    "BUF:d_RDT": { hTop: 1.9848, shW: 0.7583, hipW: 0.5271, waistW: 0.5422 },
+    "SF:o_LT":   { hTop: 2.0811, shW: 0.7970, hipW: 0.5323, waistW: 0.5413 },
+    "SF:o_LG":   { hTop: 2.0772, shW: 0.8050, hipW: 0.5795, waistW: 0.6027 },
+    "SF:o_C":    { hTop: 2.0162, shW: 0.7400, hipW: 0.4800, waistW: 0.4671 },
+    "SF:o_RG":   { hTop: 1.9907, shW: 0.7594, hipW: 0.5214, waistW: 0.5342 },
+    "SF:o_RT":   { hTop: 2.1341, shW: 0.8125, hipW: 0.5376, waistW: 0.5446 },
+    "SF:d_LDT":  { hTop: 2.0398, shW: 0.7554, hipW: 0.4866, waistW: 0.4678 },
+    "SF:d_RDT":  { hTop: 2.0143, shW: 0.7673, hipW: 0.5309, waistW: 0.5451 },
+  };
+
+  for (const tk of ["BUF", "SF"]) {
+    const u = uniform(TEAMS[tk], true);
+    for (const [id, pos, label] of [["o_LT", "OL", "LT"], ["o_LG", "OL", "LG"], ["o_C", "OL", "C"], ["o_RG", "OL", "RG"], ["o_RT", "OL", "RT"], ["d_LDT", "DL", "LDT"], ["d_RDT", "DL", "RDT"]]) {
+      const p = { id, side: pos === "DL" ? "D" : "O", pos, label, num: 70, x: 0, y: 0, facing: 0 };
+      const b = looks.buildOf(p, u);
+      const info = sk.update([{ p, pose, uni: u, build: b, near: true }], 1).get(id);
+      const whole = sk.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === model.tris * 3);
+      const posA = whole.geometry.attributes.position.array;
+      const colA = whole.geometry.attributes.color.array;
+      let maxY = 0;
+      let hipY = 0;
+      let waistY = 0;
+      let rearMinX = 9;
+      let cleftMaxX = -9;
+      let cleftMinLit = 9;
+      let ankleMinY = 9;
+      let ankleMaxY = 0;
+      const pantsCol = new THREE.Color(u.pants);
+      const pantsL = Math.max(1e-4, pantsCol.r + pantsCol.g + pantsCol.b);
+      for (let v = 0; v < model.verts; v++) {
+        const x = posA[v * 3];
+        const y = Math.abs(posA[v * 3 + 1]);
+        const z = posA[v * 3 + 2];
+        if (z >= 1.35 && z <= 1.65 && y < 0.45 && model.zone[v] === 2) maxY = Math.max(maxY, y);
+        if (z >= 0.90 && z <= 1.12 && (model.zone[v] === 0 || model.zone[v] === 8)) hipY = Math.max(hipY, y);
+        if (z >= 1.18 && z <= 1.28) waistY = Math.max(waistY, y);
+        if (z >= 0.88 && z <= 1.07 && x < -0.04 && model.zone[v] === 0) {
+          if (y >= 0.05 && y <= 0.12) rearMinX = Math.min(rearMinX, x);
+          if (y < 0.025) {
+            cleftMaxX = Math.max(cleftMaxX, x);
+            const lit = (colA[v * 3] + colA[v * 3 + 1] + colA[v * 3 + 2]) / pantsL;
+            cleftMinLit = Math.min(cleftMinLit, lit);
+          }
+        }
+        if (z >= 0.12 && z <= 0.22 && posA[v * 3 + 1] > 0) {
+          ankleMinY = Math.min(ankleMinY, posA[v * 3 + 1]);
+          ankleMaxY = Math.max(ankleMaxY, posA[v * 3 + 1]);
+        }
+      }
+      const key = `${tk}:${id}`;
+      const base = BASELINE[key];
+      assert.ok(info.head[2] <= base.hTop + 1e-4, `${key} taller than baseline: ${info.head[2]} > ${base.hTop}`);
+      assert.ok(maxY * 2 * b.h <= base.shW + 1e-4, `${key} shoulders wider than baseline: ${(maxY * 2 * b.h).toFixed(4)} > ${base.shW}`);
+      assert.ok(hipY * 2 * b.h <= base.hipW + 1e-4, `${key} hips wider than baseline: ${(hipY * 2 * b.h).toFixed(4)} > ${base.hipW}`);
+      assert.ok(waistY * 2 * b.h <= base.waistW + 1e-4, `${key} waist wider than baseline: ${(waistY * 2 * b.h).toFixed(4)} > ${base.waistW}`);
+      assert.ok(rearMinX > -0.175, `${key} rear glute too bulbous: cheekX=${rearMinX.toFixed(3)}`);
+      assert.ok(cleftMaxX - rearMinX < 0.025, `${key} rear pants cleft too deep: ${(cleftMaxX - rearMinX).toFixed(3)}`);
+      assert.ok(cleftMinLit >= 0.92, `${key} rear pants center keeps dark baked AO: lit=${cleftMinLit.toFixed(3)}`);
+      const ankleSpan = ankleMaxY - ankleMinY;
+      assert.ok(ankleSpan >= 0.098 && ankleSpan <= 0.145, `${key} ankle span out of sturdy range: ${ankleSpan.toFixed(3)}`);
+      assert.ok(ankleMinY > 0.055, `${key} left/right ankles too close: minY=${ankleMinY.toFixed(3)}`);
+    }
+  }
+});
+
+test("U4: every team's jersey numbers are high-contrast home and away, and paintNumber bleeds transparent edges cleanly", async () => {
+  const { looks } = await load();
+  const { TEAMS, HISTORICAL_TEAMS, uniform } = await js("render/teams.js");
+  const { paintNumber } = await js("gameday/field-paint.js");
+
+  for (const [key, team] of [...Object.entries(TEAMS), ...Object.entries(HISTORICAL_TEAMS)]) {
+    for (const home of [true, false]) {
+      const u = uniform(team, home);
+      const res = looks.numberColorsFor(u);
+      const jLum = looks.relativeLuminance(u.jersey);
+      const cr = looks.contrastRatio(u.jersey, res.fill);
+      const tag = `${key} ${home ? "home" : "away"}`;
+      if (jLum < 0.08) {
+        assert.ok(cr >= 7.5, `${tag} dark jersey fill contrast ${cr.toFixed(2)}:1 < 7.5:1`);
+      } else if (jLum > 0.65) {
+        assert.ok(cr >= 7.0, `${tag} away jersey fill contrast ${cr.toFixed(2)}:1 < 7.0:1`);
+      } else {
+        assert.ok(cr >= 3.9, `${tag} colored jersey fill contrast ${cr.toFixed(2)}:1 < 3.9:1`);
+        if (cr < 7.0) {
+          assert.ok(res.outline && res.outlineWeight >= 0.11, `${tag} colored jersey needs bold border`);
+          assert.ok(looks.contrastRatio(res.fill, res.outline) >= 9.0, `${tag} colored border edge contrast too low`);
+        }
+      }
+      if (res.outline) {
+        assert.notEqual(res.outline.toLowerCase(), u.jersey.toLowerCase(), `${tag} outline equals jersey`);
+        assert.notEqual(res.outline.toLowerCase(), res.fill.toLowerCase(), `${tag} outline equals fill`);
+      }
+    }
+  }
+
+  // Spot check the two playtest-2 teams explicitly.
+  const carHome = looks.numberColorsFor(uniform(TEAMS.CAR, true));
+  assert.ok(looks.contrastRatio(TEAMS.CAR.homeJersey, carHome.fill) >= 17.0, `CAR home contrast ${looks.contrastRatio(TEAMS.CAR.homeJersey, carHome.fill).toFixed(2)}`);
+  const tenHome = looks.numberColorsFor(uniform(TEAMS.TEN, true));
+  assert.ok(looks.contrastRatio(TEAMS.TEN.homeJersey, tenHome.fill) >= 15.0, `TEN home contrast ${looks.contrastRatio(TEAMS.TEN.homeJersey, tenHome.fill).toFixed(2)}`);
+
+  // paintNumber bleeds outer RGB into transparent pixels (alpha 0) to prevent black mipmap halos.
+  const data = new Uint8ClampedArray(16 * 16 * 4);
+  data[0] = 255; data[1] = 255; data[2] = 255; data[3] = 255;
+  let wrote = null;
+  const mockCtx = {
+    save() {}, restore() {}, translate() {}, scale() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, clip() {}, rect() {}, fill() {},
+    getImageData: () => ({ data }),
+    putImageData: (img) => { wrote = img.data; },
+  };
+  paintNumber(mockCtx, 54, 0, 0, 16, "#FFFFFF", "#4B92DB", 0.055);
+  assert.ok(wrote, "paintNumber wrote bled ImageData");
+  // Pixel 1 (alpha 0) carries outline RGB (#4B92DB = 75,146,219), never black (0,0,0).
+  assert.equal(wrote[4], 75);
+  assert.equal(wrote[5], 146);
+  assert.equal(wrote[6], 219);
+  assert.equal(wrote[7], 0);
+});
