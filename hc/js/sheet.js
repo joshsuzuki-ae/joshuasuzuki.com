@@ -60,6 +60,9 @@ const SHOT = new Set(["verts", "allGoSpecial", "yankee", "burnerPost", "leakShot
 //   13 Leak Shot: max protect. The third tight end stays in and the flat and the deep cross have time.
 //   Yankee, Flea Flicker: the play's own protection, which already keeps men in for the fake.
 const SHOT_PROTECTION = { verts: "strong", allGoSpecial: "strong", leakShot: "max" };
+// Deep-cross play-action shots (13 Leak Shot, Yankee) need the crosser wide to start
+// his stem; zipping him across condenses the Cover 3 corners right onto his lane.
+const NO_ACROSS = new Set(["leakShot", "yankee"]);
 const isShort = (p) => p.type === "quick" || p.type === "screen" || p.type === "rpo" || p.concept === "drift";
 
 // What each line of a section asks for, most wanted first.
@@ -277,10 +280,10 @@ export function quickCalls(install, section, sit) {
     const i = out.length;
     const moves = install.book.tendencies.motion >= 0.5;
     // (A screen wants the motion man's defender pulled across, away from the convoy.)
-    const motion = play.type === "rpo" ? "jet" : play.type === "pa" || play.type === "screen" ? "across" : "return";
+    const motion = play.type === "rpo" ? "jet" : (play.type === "pa" && !NO_ACROSS.has(play.concept)) || play.type === "screen" ? "across" : "return";
     if (section !== "twoMinute") {
       if (install.id === "johnson" && i % 2 === 0 && motionAllowed(formation, "shift")) call.motion = "shift";
-      else if ((moves ? i % 2 === 1 : i === 3) && motionAllowed(formation, motion)) call.motion = motion;
+      else if ((moves ? i % 2 === 1 : i === 3) && !NO_ACROSS.has(play.concept) && motionAllowed(formation, motion)) call.motion = motion;
     }
     if (SHOT_PROTECTION[play.concept]) call.protection = SHOT_PROTECTION[play.concept];
     if (play.type === "run" && runs === 2 && section !== "goalLine") call.tag = "weak";
