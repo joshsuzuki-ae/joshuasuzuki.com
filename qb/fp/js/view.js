@@ -116,7 +116,7 @@ export function roomToStand(s) {
 // the ground is plainly under his shoulder. Set `most` to Math.PI for the
 // head's own angle.
 export const DOWN = { from: 1.35, to: 0.9, most: 0.5, lean: 0.35 };
-export const SACK = { most: 0.14, lean: 0.2, minPitch: -0.52, maxPitch: 0.24, turfMinPitch: -0.02, step: 0.096, front: 1.85 };
+export const SACK = { most: 0.14, lean: 0.2, minPitch: -0.52, maxPitch: 0.24, turfMinPitch: -0.02, front: 1.85, maxYaw: 0.72, yawSpeed: 4.7 };
 
 export function isSack(s) {
   return !!s && s.phase === "dead" && !!s.result && s.result.kind === "sack";
@@ -156,7 +156,7 @@ export function angleDiff(a, b) {
 }
 
 export function createView() {
-  return { x: CENTER_X, y: 20, z: STANDING, yaw: DOWNFIELD, pitch: -0.05, roll: 0, fov: FOV.line, mode: "helmet", bob: 0, stride: 0, shake: 0, sacked: false, yawRate: 0, snapped: true, tall: 0, room: 1, duck: 1, clear: null, at: 0, lift: 0, over: 0 };
+  return { x: CENTER_X, y: 20, z: STANDING, yaw: DOWNFIELD, pitch: -0.05, roll: 0, fov: FOV.line, mode: "helmet", bob: 0, stride: 0, shake: 0, sacked: false, sackYaw: null, sackTracked: false, yawRate: 0, snapped: true, tall: 0, room: 1, duck: 1, clear: null, at: 0, lift: 0, over: 0 };
 }
 
 const ease = (dt, k) => 1 - Math.exp(-dt * k);
@@ -279,13 +279,15 @@ function goal(view, s, ctx, out) {
   if (isSack(s) && eye) {
     const k = downAmount(eye[2]);
     const turf = smooth((0.62 - eye[2]) / 0.2);
+    const anchor = view.sackYaw !== null ? view.sackYaw : out.yaw;
     let restPitch = out.pitch;
     let restYaw = out.yaw;
     if (ctx.head) {
-      headAim(ctx.head, out.yaw, H);
+      headAim(ctx.head, anchor, H);
       const turn = 1 - smooth((Math.abs(H.pitch) - DOWN.most) / 0.3);
       const tip = clamp(H.pitch, -SACK.most, SACK.most);
-      restYaw = out.yaw + (H.yaw - out.yaw) * k * turn;
+      const rawYaw = out.yaw + angleDiff(out.yaw, H.yaw) * k * turn;
+      restYaw = view.sackTracked ? rawYaw : anchor + clamp(angleDiff(anchor, rawYaw), -SACK.maxYaw, SACK.maxYaw);
       restPitch = out.pitch + (tip - out.pitch) * k;
       out.roll = SACK.lean * k * clamp(H.pitch / DOWN.most, 0, 1);
     }
@@ -305,6 +307,7 @@ function goal(view, s, ctx, out) {
       const near = (1 - smooth((dist - 1.4) / 0.7)) * (1 - smooth(((ctx.deadFor || 0) - 1.8) / 0.7));
       front = near * (1 - smooth((Math.abs(yawOff) - 1.05) / (SACK.front - 1.05)));
       if (front > 0) {
+        if (front > 0.35) view.sackTracked = true;
         const el = Math.atan2(tz - Math.max(out.z, view.z), Math.max(0.25, dist));
         const lo = SACK.minPitch + (SACK.turfMinPitch - SACK.minPitch) * turf;
         const hi = SACK.maxPitch + (SACK.most - SACK.maxPitch) * turf;
@@ -354,31 +357,36 @@ const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
 export function updateView(view, s, ctx, dt) {
   const sky = view.mode === "sky";
   const sack = isSack(s);
-  const g = sky ? skyGoal(s, G) : goal(view, s, ctx, G);
   const cut = view.snapped || dt <= 0;
+  if (sky || !sack || cut) {
+    view.sackYaw = null;
+    view.sackTracked = false;
+  } else if (view.sackYaw === null) {
+    view.sackYaw = view.yaw;
+  }
+  const g = sky ? skyGoal(s, G) : goal(view, s, ctx, G);
   const px = view.x;
   const py = view.y;
   // In the helmet the camera is his eyes, wherever the world put them; only
   // the height is eased, so a change of stance isn't a jolt, except rising
-  // out of his stance on the snap or dropping with his head on a sack.
+  // out of his stance on the snap or sitting on the world's guarded eye on a sack.
   const kp = cut || !sky ? 1 : ease(dt, 4);
   view.x += (g.x - view.x) * kp;
   view.y += (g.y - view.y) * kp;
   const moved = cut ? 0 : Math.hypot(view.x - px, view.y - py);
   const rising = !sky && watchingSnap(s) && g.z > view.z;
-  const dropping = !sky && sack && g.z < view.z;
-  if (cut || rising) {
+  if (cut || rising || (!sky && sack)) {
     view.z = g.z;
-  } else if (dropping) {
-    const budget = SACK.step * dt * 60;
-    const maxDz = moved < budget ? Math.sqrt(budget * budget - moved * moved) : 0;
-    view.z += Math.max(g.z - view.z, -maxDz);
   } else {
     view.z += (g.z - view.z) * ease(dt, sky ? 4 : 14);
   }
   standTall(view, s, ctx, sky, cut, dt);
   const ka = cut ? 1 : ease(dt, g.k);
-  const turn = angleDiff(view.yaw, g.yaw) * ka;
+  let turn = angleDiff(view.yaw, g.yaw) * ka;
+  if (!cut && !sky && sack) {
+    const maxTurn = SACK.yawSpeed * dt;
+    turn = clamp(turn, -maxTurn, maxTurn);
+  }
   view.yaw += turn;
   view.yawRate = dt > 0 ? turn / dt : 0;
   view.pitch += (g.pitch - view.pitch) * ka;
@@ -449,7 +457,7 @@ export function cameraOf(view, time, out) {
   const sh = view.shake;
   out.x = view.x;
   out.y = view.y;
-  out.z = view.z + view.over + Math.sin(view.bob) * 0.02 * b + Math.sin(time * 61) * (view.sacked ? 0.006 : 0.03) * sh;
+  out.z = view.z + view.over + Math.sin(view.bob) * 0.02 * b + (view.sacked ? 0 : Math.sin(time * 61) * 0.03 * sh);
   out.yaw = view.yaw + Math.sin(time * 47) * 0.012 * sh;
   out.pitch = view.pitch + Math.sin(time * 53) * 0.01 * sh;
   out.roll = view.roll + Math.sin(view.bob * 0.5) * 0.006 * b;

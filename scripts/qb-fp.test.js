@@ -216,8 +216,9 @@ test("on a sack the view drops with his head, stops dead-ball stride bob, tracks
   assert.ok(view.stride > 0.5, `live dropback keeps stride bob (${view.stride.toFixed(3)})`);
   const liveBob = view.bob;
 
-  // Whistle on a sack: pure drop follows his head immediately (no ease lag),
-  // and peak combined carry + drop stays within the 0.10 yd/frame step hold.
+  // Whistle on a sack: sits directly on the world's guarded eye (no step hold,
+  // no ease lag, no vertical Z-shake, no dead-ball stride bob).
+  assert.equal(v.SACK.step, undefined, "SACK.step hold is withdrawn so the camera never floats above the guarded eye");
   const sackState = { ...state, phase: "dead", result: { kind: "sack", by: "d_RDT" } };
   const dropView = v.createView();
   v.updateView(dropView, state, baseCtx, 1 / 60);
@@ -229,8 +230,8 @@ test("on a sack the view drops with his head, stops dead-ball stride bob, tracks
   }
 
   view.shake = 1;
-  let prevCam = v.cameraOf(view, 1, {});
-  let maxStep = 0;
+  let maxZLag = 0;
+  let maxCamZDiff = 0;
   let maxStride = 0;
   for (let i = 1; i <= 24; i++) {
     const t = i / 60;
@@ -240,17 +241,17 @@ test("on a sack the view drops with his head, stops dead-ball stride bob, tracks
     const ctx = { ...baseCtx, eye: [state.qb.x, eyeY, eyeZ], head: dir(DOWNFIELD, Math.min(1.4, i * 0.06)), sacker, deadFor: t };
     v.updateView(view, sackState, ctx, 1 / 60);
     const cam = v.cameraOf(view, 1 + t, {});
-    maxStep = Math.max(maxStep, Math.hypot(cam.x - prevCam.x, cam.y - prevCam.y, cam.z - prevCam.z));
+    maxZLag = Math.max(maxZLag, Math.abs(view.z - eyeZ));
+    maxCamZDiff = Math.max(maxCamZDiff, Math.abs(cam.z - eyeZ));
     maxStride = Math.max(maxStride, view.stride);
     if (i === 12) {
-      assert.ok(view.z - eyeZ < 0.08, `sack drop stays tight on his head (${(view.z - eyeZ).toFixed(3)} yd)`);
       assert.ok(view.pitch < -0.15, `mid-fall pitches down toward diving sacker (${view.pitch.toFixed(3)} rad)`);
     }
-    prevCam = cam;
   }
   assert.equal(maxStride, 0, "no stride bob or roll while driven back and falling on a sack");
   assert.equal(view.bob, liveBob, "bob phase freezes once the sack carry begins");
-  assert.ok(maxStep <= 0.1, `3D camera step stays under 0.10 yd/frame even with impact shake (${maxStep.toFixed(4)})`);
+  assert.ok(maxZLag < 1e-9, `sack camera sits directly on guarded eye height (${maxZLag.toFixed(6)})`);
+  assert.ok(maxCamZDiff < 1e-9, `sack camera has zero vertical Z-shake or bob (${maxCamZDiff.toFixed(6)})`);
 
   // Settle on the turf with the sacker lying in front: ends low and near level.
   for (let i = 0; i < 60; i++) {
@@ -271,6 +272,27 @@ test("on a sack the view drops with his head, stops dead-ball stride bob, tracks
   }
   assert.ok(Math.abs(v.angleDiff(DOWNFIELD, rear.yaw)) < 0.05, `blindside sack does not whip yaw backward (${v.angleDiff(DOWNFIELD, rear.yaw).toFixed(3)})`);
   assert.ok(rear.pitch >= -v.SACK.most - 1e-3 && rear.pitch <= 0.02, `front-fall sack ends low and near level (${rear.pitch.toFixed(3)})`);
+
+  // Hit-from-behind forward fall with severe sideways head twist: caps total
+  // yaw excursion under 45 deg and per-frame turn rate inside 4..6 deg/frame at 60 Hz.
+  const twist = v.createView();
+  twist.yaw = DOWNFIELD;
+  twist.snapped = false;
+  let maxYawOff = 0;
+  let maxYawStep = 0;
+  let prevYaw = twist.yaw;
+  for (let i = 1; i <= 90; i++) {
+    const t = i / 60;
+    const eyeZ = Math.max(0.32, 1.75 - i * 0.05);
+    const headYaw = DOWNFIELD + Math.min(2.1, i * 0.09); // twists ~120 deg sideways
+    const sacker = { head: [state.qb.x, state.qb.y - 0.85, Math.max(0.45, 1.6 - i * 0.04)], chest: [state.qb.x, state.qb.y - 0.85, 0.3] };
+    v.updateView(twist, sackState, { ...baseCtx, eye: [state.qb.x, state.qb.y + i * 0.02, eyeZ], head: dir(headYaw, -0.25), sacker, deadFor: t }, 1 / 60);
+    maxYawOff = Math.max(maxYawOff, Math.abs(v.angleDiff(DOWNFIELD, twist.yaw)));
+    maxYawStep = Math.max(maxYawStep, Math.abs(v.angleDiff(prevYaw, twist.yaw)));
+    prevYaw = twist.yaw;
+  }
+  assert.ok(maxYawOff <= Math.PI / 4, `hit-from-behind forward fall caps yaw excursion <= 45 deg (${(maxYawOff * 180 / Math.PI).toFixed(1)} deg)`);
+  assert.ok(maxYawStep <= (6 * Math.PI) / 180 + 1e-6, `sack yaw step stays <= 6 deg/frame at 60 Hz (${(maxYawStep * 180 / Math.PI).toFixed(2)} deg/f)`);
 
   // Non-sack snaps are bit-for-bit unaffected (live, air, non-sack dead ball).
   const nonSacks = [
@@ -1967,4 +1989,40 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
     assert.ok(Math.abs(pitchAt100ms - v.UC_FRAMING.pitch) < 0.025, `mouseLook=${mouseLook}: horizon stays steady through the first 100ms of linemen rise (pitch@100ms=${pitchAt100ms.toFixed(3)})`);
     assert.ok(fovOut <= 1e-6, `mouseLook=${mouseLook}: under-center FOV never zooms out after snap (fovOut=${fovOut.toFixed(6)})`);
   }
+});
+
+test("sack HUD hold and extra point tryGood result wiring", async () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const { newSeries, applyTry } = await sim("series.js");
+  const { createRng } = await sim("rng.js");
+
+  // 1. Dead-ball HUD on sacks waits until the QB is on the ground while clearing pre-play clutter at whistle.
+  assert.match(mainSrc, /function isSackHold\(/, "isSackHold gates dead-ball sack HUD until landing");
+  assert.match(mainSrc, /function deferSackHud\(/, "deferSackHud stores sack banner, lowerThird, and situation bark");
+  assert.match(mainSrc, /function releaseSackHud\(/, "releaseSackHud flushes held sack HUD when the QB hits the turf");
+  assert.match(mainSrc, /if \(isSack\(s\)\) \{\s*clearBark\(\);\s*focusChip\.hidden = true;/, "Sack whistle clears bark and focus chip on frame 1");
+  assert.match(mainSrc, /if \(wasCut \|\| !helmet \|\| isSack\(s\)\) \{\s*app\.eyeOff = null;/, "Sack clears any lingering eyeOff offset");
+  assert.match(mainSrc, /else if \(\+\+skipped > 2\) app\.eye = app\.head = app\.sacker = viewCtx\.eye = viewCtx\.head = viewCtx\.sacker = null;/, "Skipped paint frames clear stale app.eye so helmet never teleports on next draw");
+
+  // 2. PAT result reads series.over.tryGood rather than regex-matching "good" in "no good".
+  assert.doesNotMatch(mainSrc, /const patGood = \/good\/i\.test\(note\)/, "PAT good/miss check must never regex-match note text");
+  assert.match(mainSrc, /const over = app\.game\.sitGame\.series\.over;[\s\S]*const patGood = !!\(over && over\.tryGood\);/, "PAT banner reads series.over.tryGood");
+
+  let sawGood = false;
+  let sawMiss = false;
+  for (let i = 0; i < 200 && (!sawGood || !sawMiss); i++) {
+    const ser = newSeries({ los: 88, togo: 10, down: 1, quarter: 4, clock: 120, us: 14, them: 21, timeouts: 3, oppTimeouts: 3 });
+    ser.pendingTry = true;
+    ser.points = 6;
+    applyTry(ser, "pat", createRng(`pat-unit-${i}`));
+    assert.equal(typeof ser.over.tryGood, "boolean", "applyTry sets boolean over.tryGood");
+    if (ser.over.tryGood) {
+      sawGood = true;
+      assert.match(ser.over.note, /extra point is good/i);
+    } else {
+      sawMiss = true;
+      assert.match(ser.over.note, /no good/i);
+    }
+  }
+  assert.ok(sawGood && sawMiss, "PAT simulation covers both made and missed extra points");
 });

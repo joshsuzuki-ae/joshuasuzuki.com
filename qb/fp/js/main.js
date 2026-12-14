@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, replayViewState, clamp, LOOK_LIMIT, TALL, sidelineCamera, sitSnapCamera } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, replayViewState, clamp, LOOK_LIMIT, TALL, isSack, sidelineCamera, sitSnapCamera } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -326,6 +326,8 @@ const flow = createSnapFlow({
       lowerThird.hidden = true;
       tapeCaption.hidden = true;
       clearBark();
+      pendingSackHud = null;
+      shownSackHold = false;
       app.deadAt = null;
       app.aimId = null;
       app.aimMikeId = null;
@@ -351,17 +353,29 @@ const flow = createSnapFlow({
       syncCamButton();
     },
     snapStarted() {},
-    bark: (text) => showBark(text),
-    banner: (text, tone) => showBanner(text, tone),
+    bark: (text) => {
+      if (!isSackHold()) showBark(text);
+    },
+    banner: (text, tone) => {
+      if (isSackHold()) deferSackHud().banner = { text, tone };
+      else showBanner(text, tone);
+    },
     shake(amount) {
       if (!reduceMotion.matches) view.shake = amount;
     },
     cheer() {},
-    lowerThird: (entry) => showLowerThird(entry),
+    lowerThird: (entry) => {
+      if (isSackHold()) {
+        rhythm.hidden = true;
+        deferSackHud().lowerThird = entry;
+      } else showLowerThird(entry);
+    },
     dots: () => buildDots(),
     replayStarted() {
       hudCenter.hidden = true;
       lowerThird.hidden = true;
+      pendingSackHud = null;
+      shownSackHold = false;
       app.cut = true;
     },
     tape(beat) {
@@ -389,6 +403,33 @@ const flow = createSnapFlow({
 let suppressSitBarkAudio = false;
 let suppressSitBannerAudio = false;
 let deadPhaseAt = -1000;
+const SACK_HUD_MIN = 0.65;
+const SACK_HUD_MAX = 0.85;
+const SACK_TURF_Z = 0.45;
+let pendingSackHud = null;
+let shownSackHold = false;
+
+function isSackHold(s = app.state, now = clock.at) {
+  if (!isSack(s) || app.replay || app.sitSnap || app.sideline) return false;
+  if (app.deadAt === null) return true;
+  const deadFor = (now - app.deadAt) / 1000;
+  if (deadFor < SACK_HUD_MIN) return true;
+  return deadFor < SACK_HUD_MAX && !!app.eye && app.eye[2] > SACK_TURF_Z;
+}
+
+function deferSackHud() {
+  if (!pendingSackHud) pendingSackHud = { banner: null, lowerThird: null, bark: null };
+  return pendingSackHud;
+}
+
+function releaseSackHud() {
+  const held = pendingSackHud;
+  pendingSackHud = null;
+  if (!held) return;
+  if (held.banner) showBanner(held.banner.text, held.banner.tone, held.banner.opts);
+  if (held.lowerThird) showLowerThird(held.lowerThird);
+  if (held.bark) showBark(held.bark);
+}
 
 function sitWhistle(kind = "whistle") {
   if (!audio.enabled) return;
@@ -440,6 +481,8 @@ function renderSidelineCard() {
 function enterSideline(kind, { banner, tone = "", tag, lines = [], board = null }) {
   clearBark();
   clearSitBanner();
+  pendingSackHud = null;
+  shownSackHold = false;
   lowerThird.hidden = true;
   radio.hidden = true;
   lineChip.hidden = true;
@@ -473,13 +516,16 @@ const sitCtrl = createSituationsController({
     },
     bark: (text) => {
       if (suppressSitBarkAudio) return;
-      showBark(text);
+      if (isSackHold()) deferSackHud().bark = text;
+      else showBark(text);
       if (!audio.enabled || !text) return;
       if (/^Timeout called|^Defense calls timeout/i.test(text)) sitWhistle("whistle");
     },
     banner: (text, tone) => {
       if (suppressSitBannerAudio) return;
-      showBanner(text, tone, { belowBoard: text === "Delay of game" });
+      const opts = { belowBoard: text === "Delay of game" };
+      if (isSackHold()) deferSackHud().banner = { text, tone, opts };
+      else showBanner(text, tone, opts);
       if (text === "Delay of game") radio.hidden = true;
       if (!audio.enabled) return;
       if (/Warning/i.test(text)) sitWhistle("whistle");
@@ -488,7 +534,12 @@ const sitCtrl = createSituationsController({
         audio.react("penaltyOffense", { offenseHome: sitOffenseHome() });
       }
     },
-    lowerThird: (entry) => showLowerThird(entry),
+    lowerThird: (entry) => {
+      if (isSackHold()) {
+        rhythm.hidden = true;
+        deferSackHud().lowerThird = entry;
+      } else showLowerThird(entry);
+    },
     hideLowerThird: () => (lowerThird.hidden = true),
     radio: { hide: () => (radio.hidden = true) },
     situationSummary: () => showSituationSummary(),
@@ -881,8 +932,9 @@ function triggerSitTry(kind) {
     suppressSitBannerAudio = false;
   }
   if (ok && app.game && app.game.sitGame && app.game.sitGame.series) {
-    const note = (app.game.sitGame.series.over && app.game.sitGame.series.over.note) || "Extra point complete.";
-    const patGood = /good/i.test(note);
+    const over = app.game.sitGame.series.over;
+    const note = (over && over.note) || "Extra point complete.";
+    const patGood = !!(over && over.tryGood);
     if (audio.enabled) {
       audio.sfx("hit");
       audio.react(patGood ? "bigPlay" : "incomplete", { offenseHome: sitOffenseHome() });
@@ -1122,6 +1174,7 @@ function primary() {
   if (!s || app.paused) return;
   if (app.sitSnap) return finishSitSnap();
   if (app.replay) return stopTeachTape();
+  if (isSackHold()) return;
   if (isSituation()) {
     const info = sitCtrl.availableActions();
     if (info && info.recap) return triggerSitNext();
@@ -1359,6 +1412,12 @@ function refreshPanel() {
     syncPanelScroll();
     return;
   }
+  if (isSackHold()) {
+    clear(panelScroll);
+    panel.hidden = true;
+    syncPanelScroll();
+    return;
+  }
   const sit = isSituation();
   const hold = situationHold();
   let cards = null;
@@ -1417,7 +1476,7 @@ function refreshActions() {
   const primaryKey = mouseScheme() ? ["Click"] : ["Space"];
   const sit = isSituation();
   const hold = situationHold();
-  if (app.sitSnap) {
+  if (app.sitSnap || isSackHold()) {
     clear(actions);
     return;
   }
@@ -1519,6 +1578,11 @@ function refreshStrip() {
   const hold = situationHold();
   if (app.sitSnap) {
     strip.textContent = app.sitSnap.kind === "spike" ? "Clock! Clock! Spiking it into the turf." : "Victory formation — taking a knee.";
+    clear(keyline);
+    return;
+  }
+  if (isSackHold()) {
+    strip.textContent = "";
     clear(keyline);
     return;
   }
@@ -1661,7 +1725,7 @@ function refreshHud() {
   if (hold) {
     if (hold.recap) lowerThird.hidden = true;
     else if (hold.pendingTry) right.push(h("span", { class: "soft", text: "Try" }));
-    else if (!app.game.specialResult && s.phase === "dead") {
+    else if (!app.game.specialResult && s.phase === "dead" && !isSackHold()) {
       const cov = app.lastEntry && app.lastEntry.grade && app.lastEntry.grade.coverage;
       if (cov) right.push(h("span", { text: cov }));
     }
@@ -1672,8 +1736,10 @@ function refreshHud() {
       right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "", text: String(Math.max(0, Math.ceil(s.playClock))) }));
     }
   } else if (s.phase === "dead") {
-    const cov = app.lastEntry && app.lastEntry.grade && app.lastEntry.grade.coverage;
-    if (cov && !(sitMode && app.game.specialResult)) right.push(h("span", { text: cov }));
+    if (!isSackHold()) {
+      const cov = app.lastEntry && app.lastEntry.grade && app.lastEntry.grade.coverage;
+      if (cov && !(sitMode && app.game.specialResult)) right.push(h("span", { text: cov }));
+    }
   } else {
     right.push(h("span", { class: "playclock", "data-stopwatch": "", text: s.t.toFixed(1) }));
   }
@@ -1941,6 +2007,7 @@ window.addEventListener("keydown", (ev) => {
     if (code === "Space") return finishSitSnap();
     return;
   }
+  if (isSackHold()) return;
   if (isSituation() && !app.replay) {
     const info = sitCtrl.availableActions();
     if (info && info.recap) {
@@ -2695,7 +2762,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   app.sacker = sk && sk.head ? { head: sk.head, chest: sk.chest || sk.head } : null;
   if (!hideQb) {
     if (me && me.eye) {
-      if (wasCut || !helmet) {
+      if (wasCut || !helmet || isSack(s)) {
         app.eyeOff = null;
       } else if (app.qbHidden) {
         app.eyeOff = [cam.x - me.eye[0], cam.y - me.eye[1], cam.z - me.eye[2]];
@@ -2858,7 +2925,21 @@ function frame(now, paint = true) {
       if (s.phase === "dead") {
         app.deadAt = now;
         deadPhaseAt = now;
+        if (isSack(s)) {
+          clearBark();
+          focusChip.hidden = true;
+          app.focusShown = null;
+          reticle.classList.remove("on");
+          tickPressure(s);
+          rhythm.hidden = true;
+        }
       }
+      refreshAll();
+    }
+    const sackHeld = isSackHold(s, now);
+    if (sackHeld !== shownSackHold) {
+      shownSackHold = sackHeld;
+      if (!sackHeld) releaseSackHud();
       refreshAll();
     }
     // What his feet can do changes as the play goes (in the pocket, out of
@@ -2916,7 +2997,7 @@ function frame(now, paint = true) {
       viewCtx.eye = view.mode === "helmet" ? app.eye : null;
       viewCtx.head = view.mode === "helmet" ? app.head : null;
       viewCtx.sacker = view.mode === "helmet" ? app.sacker : null;
-    } else if (++skipped > 2) viewCtx.eye = viewCtx.head = viewCtx.sacker = null;
+    } else if (++skipped > 2) app.eye = app.head = app.sacker = viewCtx.eye = viewCtx.head = viewCtx.sacker = null;
     else {
       viewCtx.eye = view.mode === "helmet" ? app.eye : null;
       viewCtx.head = view.mode === "helmet" ? app.head : null;
