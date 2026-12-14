@@ -709,11 +709,11 @@ export function renderScout(el, m) {
   );
 }
 
-function supportingNotes(fb) {
+export function supportingNotes(fb) {
   const decPart = fb.decider ? fb.decider.part : "";
   const alertText = (fb.alerts || []).map((a) => a.text.toLowerCase()).join(" ");
   const isDuplicate = (text) => {
-    const t = text.toLowerCase();
+    const t = text.toLowerCase().replace(/^on this snap:\s*/, "");
     // Skip bullets that restate the Built-for pill, replay percentage, Decider, or visible alerts.
     if (/drawn up for|is a look .* beats|it won \d+% of the replays|^over \d+ (replays|tries):/i.test(t)) return true;
     if (decPart === "BOX" && (/outnumbered up front|you had the numbers|he was playing (run|pass)|^even box \(|run-side blocking leverage/.test(t))) return true;
