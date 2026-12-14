@@ -149,18 +149,24 @@ function blockMan(p, state) {
 //   first. He gives way `gives` yards to the other side (and
 //   what the rusher can't take, hard by the quarterback). The
 //   two pass as near as `brush` yards, middle to middle, both stepping
-//   at up to `rate` yards a second; and between those two it is the
+//   at up to `rate` yards a second (the blocker gathering and slowing as
+//   a man stepping does: createApart); and between those two it is the
 //   blocker who gives the room, for the rest of the play.
-// - A lineman with nobody locked on him squares up to a rusher who has
-//   beaten his man and is within `turns` yards (where he is drawn), as
-//   the simulation already slides him that way; and, the play live, to a
-//   rusher nobody had whom the simulation has him help on. His head goes
-//   to the man first, from `sees` yards.
-// A play on which nobody is beaten, and no lineman with nobody on him is
-// within `turns` yards of a rusher nobody had, draws as it did. The teach tape draws a
+// - A protector with nobody locked on him (a lineman, or a back with
+//   `help`) squares up to a rusher who has beaten his man and is within
+//   `turns` yards (where he is drawn), as the simulation already slides
+//   him that way; and, the play live, to a rusher nobody had whom the
+//   simulation has him help on. His head goes to the man first, from
+//   `sees` yards.
+// A play on which nobody is beaten, and no protector with nobody on him is
+// within `sees` yards of a rusher nobody had, draws as it did (but for the
+// feet of a man in his set, which step: captured.js). The teach tape draws a
 // shed as it was drawn live (shedOf's record); a replay that isn't told
 // which moment it is showing draws as it did.
 const BY = { floor: 0.25, lasts: 0.8, tail: 0.4, into: 0.12, out: 0.2, past: 0.25, over: 0.45, far: 0.45, most: 0.5, clear: 1.2, fade: 2.8, brush: 0.95, rate: 3.2, turns: 2.5, room: 2.5, rips: -0.8, gives: 0.55, pivots: 5, stands: 2, sees: 4 };
+// (How fast a blocker's hips turn to a man who has got by him, radians a
+// second: for the picture's feet.)
+export const PIVOTS = BY.pivots;
 // (The rusher, to when he won, which shoulder, and whom he beat. Kept for
 // as long as the play's players are: the teach tape, which puts the same
 // men back where they were, draws him going by as he was drawn live.)
@@ -207,14 +213,16 @@ const goingBy = (state, rec) => state.t - rec.t0 < BY.lasts + BY.tail;
 // How much of the step to one side there is: all of it once he has taken
 // it (`into` seconds), until he is past the man he beat (`past` yards on
 // toward the quarterback, gone over the next `over`), and none from
-// `lasts` seconds after he won however that goes.
-function sideStep(state, r, rec) {
+// `lasts` seconds after he won however that goes. (all: as if he had
+// taken it, from the moment after he won; a tape stopped on that moment
+// has him not yet started.)
+function sideStep(state, r, rec, all = false) {
   const b = state.byId[rec.b];
   const q = state.qb;
   const d = Math.hypot(q.x - r.x, q.y - r.y) || 1;
   const on = b ? ((r.x - b.x) * (q.x - r.x) + (r.y - b.y) * (q.y - r.y)) / d : 9;
   const since = state.t - rec.t0;
-  return smooth(clamp(since / BY.into, 0, 1)) * (1 - smooth(clamp((on - BY.past) / BY.over, 0, 1))) * (1 - smooth(clamp((since - (BY.lasts - BY.out)) / BY.out, 0, 1)));
+  return (all ? +(since > 0) : smooth(clamp(since / BY.into, 0, 1))) * (1 - smooth(clamp((on - BY.past) / BY.over, 0, 1))) * (1 - smooth(clamp((since - (BY.lasts - BY.out)) / BY.out, 0, 1)));
 }
 // A rusher who has beaten his man, for the rest of the play: { beat: that
 // man's id, to: the way to the quarterback from him, by: while he is going
@@ -240,15 +248,16 @@ function beatenBy(p, state, replay) {
   const rec = r ? shedOf(state, r, replay) : null;
   return rec && rec.b === p.id && goingBy(state, rec) ? r : null;
 }
-// And how far to the other side that blocker is drawn: [dx, dy].
-function givesWay(state, r) {
+// And how far to the other side that blocker is drawn: [dx, dy]. (all: the
+// whole of it, as it will be once his man has stepped.)
+function givesWay(state, r, all = false) {
   const rec = shedOf(state, r);
   const q = state.qb;
   const d = rec ? Math.hypot(q.x - r.x, q.y - r.y) : 0;
   if (d < 1e-3) return null;
   // (Hard by the quarterback the rusher takes less of a step, or none: the
   // blocker gives what he doesn't.)
-  const far = -(BY.gives + BY.far * (1 - smooth(clamp((d - BY.clear) / BY.fade, 0, 1)))) * rec.side * sideStep(state, r, rec);
+  const far = -(BY.gives + BY.far * (1 - smooth(clamp((d - BY.clear) / BY.fade, 0, 1)))) * rec.side * sideStep(state, r, rec, all);
   return [(-(q.y - r.y) / d) * far, ((q.x - r.x) / d) * far];
 }
 // The man a blocker in pass protection squares up to and reaches for: the
@@ -1765,9 +1774,11 @@ export function createAfter() {
             const fell = !!(opts.fallers && opts.fallers.has(p.id));
             const h = hashId(p.id);
             // (He starts where he was drawn: eased off the men he was
-            // standing on.)
+            // standing on. A blocker stepping aside goes on slowing as he
+            // was, from the tick of the whistle: gl.)
             const [ax, ay] = (opts.apart && opts.apart.get(p.id)) || [0, 0];
-            const r = { x: ax, y: ay, ax, ay, vx: fell ? 0 : p.vx || 0, vy: fell ? 0 : p.vy || 0, mode: fell ? "down" : "coast", wait: EASE.waits[0] + ((h % 9) / 8) * (EASE.waits[1] - EASE.waits[0]), to: to.get(p.id), pace: 0.9 + ((h % 5) / 4) * 0.2, next: "walk", since: 0, sx: p.x, sy: p.y };
+            const gl = (!fell && opts.apart && opts.apart.gliding && opts.apart.gliding(p.id)) || null;
+            const r = { x: ax + (gl ? gl[0] * opts.dt : 0), y: ay + (gl ? gl[1] * opts.dt : 0), ax, ay, gl: gl ? [gl[0], gl[1]] : null, vx: fell ? 0 : p.vx || 0, vy: fell ? 0 : p.vy || 0, mode: fell ? "down" : "coast", wait: EASE.waits[0] + ((h % 9) / 8) * (EASE.waits[1] - EASE.waits[0]), to: to.get(p.id), pace: 0.9 + ((h % 5) / 4) * 0.2, next: "walk", since: 0, sx: p.x, sy: p.y };
             // (After a touchdown or a takeaway he has something else to do.)
             if (roles && roles.has(p.id)) Object.assign(r, roles.get(p.id));
             if (r.runs && !fell) [r.mode, r.s] = ["walk", Math.min(Math.hypot(r.vx, r.vy), SCORE.jog * r.pace)];
@@ -1810,6 +1821,13 @@ export function createAfter() {
           // (Told a frame late that he went down: he is down, whether he
           // was running on or had been stopped at once by the man on him.)
           if (r.mode !== "down" && !r.seen && opts.fallers && opts.fallers.has(p.id) && opts.deadFor < 0.2) [r.x, r.y, r.vx, r.vy, r.mode] = [r.ax, r.ay, 0, 0, "down"];
+          if (r.gl) {
+            const was = Math.hypot(r.gl[0], r.gl[1]);
+            const k = r.mode === "down" || was < 1e-6 ? 0 : Math.max(0, was - STEPS_ASIDE[1] * dt) / was;
+            [r.gl[0], r.gl[1]] = [r.gl[0] * k, r.gl[1] * k];
+            [r.x, r.y] = [r.x + r.gl[0] * dt, r.y + r.gl[1] * dt];
+            if (!k) r.gl = null;
+          }
           const sp = Math.hypot(r.vx, r.vy);
           if (r.mode === "down") {
             // (Down until he has been seen down and is up again; with
@@ -3099,14 +3117,20 @@ function target(p, ctx, r, now) {
     const running = runPlaying(state);
     const drives = running && p.side === "O" && !!blockMan(p, state);
     const fights = running && p.side === "D" ? fighting(p, state) : null;
-    const blocks = running ? drives : leading(p, state) ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || (!takingIt(p, state) && (p.status === "blocking" || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
+    const leads = !running && leading(p, state);
+    const blocks = running ? drives : leads ? phase !== "dead" && !!blockMan(p, state) : selling(p, state) || (!takingIt(p, state) && (p.status === "blocking" || p.pos === "OL") && protecting(p, state) && !onTheWay(p, blockMan(p, state)));
     if (blocks) {
       // Pass set: wide base, hips down, hands inside on the man he has. A
       // run block comes forward instead of sitting back.
       o.kind = "block";
       // (sets: sitting back in his set, not driving a man on a run.
-      // captured.js keeps him at its height whatever legs he is on.)
+      // captured.js keeps him at its height whatever legs he is on.
+      // strides: not in protection, out in front of a screen or the run
+      // after a catch, or run-blocking before the ball is handed on (a
+      // called run, an option, a run-pass option); captured.js lets his
+      // stride have his legs once he is going faster than a man steps.)
       o.sets = !drives;
+      o.strides = leads || (!running && !!state.runBlocking && !selling(p, state));
       o.pelvisF = drives ? 0.02 : -0.1;
       o.pelvisZ = Math.min(o.pelvisZ, 0.85);
       o.pitch = drives ? 0.46 : 0.34;
@@ -3115,14 +3139,15 @@ function target(p, ctx, r, now) {
       if (n < 0.1) o.feet = [[0.12, -0.24, A], [-0.16, 0.24, A]];
       const man = drives ? blockMan(p, state) : squaresTo(p, state, ctx.replay);
       // (beaten: the man going by him, and gives: how far to the other
-      // side he is drawn, for the picture's easing apart.)
-      if (beatBy) [o.beaten, o.gives] = [beatBy.id, givesWay(state, beatBy)];
+      // side he is drawn, for the picture's easing apart; givesAll, how
+      // far once his man has stepped, for where he steps aside to.)
+      if (beatBy) [o.beaten, o.gives, o.givesAll] = [beatBy.id, givesWay(state, beatBy), givesWay(state, beatBy, true)];
       // (pivots: turning to a man who has got by. He turns no faster
       // than a lineman steps round, and his feet step: captured.js.)
       o.pivots = !!(man && man.free);
       // (His shoulders may be turned to the man ahead of his hips: he
       // reaches from them.)
-      const [mf, mr] = man ? toBody(p, man.x, man.y, face + overShoulder(r.look)[0]) : [9, 0];
+      const [mf, mr] = man ? toBody(p, man.x, man.y, face + overShoulder(r.look, r.chest ?? null)[0]) : [9, 0];
       if (man && Math.hypot(mf, mr) < 1.9 && mf > -0.3) {
         const drive = 0.03 * Math.sin(beat * 7 + (seed % 5));
         o.pitch = (drives ? 0.5 : 0.42) + drive;
@@ -3303,9 +3328,58 @@ export function separate(list, scale = 1) {
 // eased that far in one tick is thrown a third of a yard: from a camera in
 // his eyes the picture lurches. So how far each man is eased changes no
 // faster than `EASES_APART` yards a second. One of these for each picture.
+// The blocker a man has beaten (BY) steps aside into the room he gives him
+// and back out of it: how fast he is eased gathers by no more than
+// `STEPS_ASIDE[0]` yards a second each second and falls off by no more than
+// `STEPS_ASIDE[1]`, falling off in time to stop where he is going, and on
+// through the whistle (eased at a rate, he was at it in one frame and
+// stopped in one: a slide, then a halt). Stepping aside he goes at up to
+// `STEPS_ASIDE[2]` times that rate (`BY.rate`): gathering and slowing at
+// no faster, he was in his man's way longer as he went by. While he is
+// beaten he goes back the way his man goes by (against the way he gives
+// him) no faster than `STEPS_ASIDE[3]` yards a second: he does not step
+// back into him. Once he is back where he is put he is eased as anyone is.
 const EASES_APART = 2;
+const STEPS_ASIDE = [90, 45, 1.3, 1];
+// Where a blocker stepping aside will be eased to `t` seconds on, going at
+// glide.v ([x, y] yards a second) for glide.to ([x, y] yards off where he is
+// now) at no more than glide.top yards a second, and back the way his man
+// goes by (glide.back) as slowly, as `createApart` eases him.
+export function glideAhead(glide, t, dt = 1 / 60) {
+  const g = [glide.v[0], glide.v[1]];
+  const at = [0, 0];
+  for (let s = 0; s < t - 1e-9; s += dt) stepAside(at, g, glide.to[0] - at[0], glide.to[1] - at[1], glide.top, Math.min(dt, t - s), glide.back);
+  return at;
+}
+// (He goes for where he is going and falls off in time to stop on it. It
+// may move back at him faster than he can stop: he goes a little past it
+// and comes back, as a man does, rather than halting. back: [x, y, most],
+// no faster than most yards a second the way x, y points.)
+function stepAside(o, g, dx, dy, top, dt, back = null) {
+  const far = Math.hypot(dx, dy);
+  const slows = STEPS_ASIDE[1] * dt;
+  const s = Math.sqrt(2 * STEPS_ASIDE[1] * far + (slows / 2) ** 2) - slows / 2;
+  let [tx, ty] = far > 1e-9 ? [(dx / far) * s, (dy / far) * s] : [0, 0];
+  const sp = Math.hypot(tx, ty);
+  if (sp > top) [tx, ty] = [(tx / sp) * top, (ty / sp) * top];
+  const by = back ? tx * back[0] + ty * back[1] - back[2] : 0;
+  if (by > 0) [tx, ty] = [tx - by * back[0], ty - by * back[1]];
+  // (What of the change slows him goes no faster than he can stop, turning
+  // back or not; the rest no faster than he gathers.)
+  let [ex, ey] = [tx - g[0], ty - g[1]];
+  const v = Math.hypot(g[0], g[1]);
+  const along = v > 1e-9 ? (ex * g[0] + ey * g[1]) / v : 0;
+  if (along < -slows) [ex, ey] = [ex - ((along + slows) * g[0]) / v, ey - ((along + slows) * g[1]) / v];
+  const [dv, a] = [Math.hypot(ex, ey), STEPS_ASIDE[0] * dt];
+  const k = dv > a ? a / dv : 1;
+  [g[0], g[1]] = [g[0] + ex * k, g[1] + ey * k];
+  o[0] += g[0] * dt;
+  o[1] += g[1] * dt;
+}
 export function createApart() {
   const off = new Map();
+  const glides = new Map();
+  const moved = new Map();
   const seen = new Set();
   return {
     // list: [{ p, x, y, fixed }]; x and y are moved. dt: seconds since the
@@ -3338,16 +3412,34 @@ export function createApart() {
         // (Closing on the quarterback he goes sideways no faster than
         // anyone is eased: he arrives along his path.)
         const near = steps ? clamp(it.pose.freed.yields * 2 - 1, 0, 1) : 1;
+        // (Stepping aside, he goes to where he will be put once his man has
+        // stepped, not to how far that has come: all.)
+        const all = !steps && going && it.pose.gives && it.pose.givesAll ? [(it.pose.givesAll[0] - it.pose.gives[0]) * scale, (it.pose.givesAll[1] - it.pose.gives[1]) * scale] : [0, 0];
+        // (No further than all he gives: he slows into it.)
+        const reach = (BY.gives + BY.far) * scale;
+        const fits = going && Math.hypot(wx + all[0], wy + all[1]) > reach ? reach / Math.hypot(wx + all[0], wy + all[1]) : 1;
+        const [ax, ay] = [(wx + all[0]) * fits, (wy + all[1]) * fits];
         // (The blocker steps aside as fast, while the simulation has him
-        // stopped or nearly: coming back to where he is, or running after
-        // his man, he is eased as anyone is.)
-        const aside = !steps && going && o && Math.hypot(wx, wy) > Math.hypot(o[0], o[1]) && Math.hypot(it.p.vx || 0, it.p.vy || 0) < BY.stands;
+        // stopped or nearly: running after his man, he is eased as anyone
+        // is, and coming back to where he is, slower: STEPS_ASIDE.)
+        const aside = !steps && going && o && Math.hypot(ax, ay) > Math.hypot(o[0], o[1]) && Math.hypot(it.p.vx || 0, it.p.vy || 0) < BY.stands;
+        const away = !steps && going && it.pose.givesAll ? Math.hypot(it.pose.givesAll[0], it.pose.givesAll[1]) : 0;
+        const back = away > 1e-9 ? [-it.pose.givesAll[0] / away, -it.pose.givesAll[1] / away, STEPS_ASIDE[3]] : null;
         const most = (steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside ? BY.rate : EASES_APART) * Math.max(0, dt);
         const was = o && !cut ? [o[0], o[1]] : null;
         // (A man first drawn on this frame starts where he should be.)
+        const top = aside ? BY.rate * STEPS_ASIDE[2] : EASES_APART;
+        let g = glides.get(it.p.id) || null;
+        let aim = null;
         if (!o || cut) {
           if (!o) off.set(it.p.id, (o = [0, 0]));
           [o[0], o[1]] = [wx, wy];
+          glides.delete(it.p.id);
+          g = null;
+        } else if ((going && !steps) || g) {
+          if (!g) glides.set(it.p.id, (g = [...(moved.get(it.p.id) || [0, 0])]));
+          aim = [ax, ay];
+          stepAside(o, g, aim[0] - o[0], aim[1] - o[1], top, Math.max(0, dt), back);
         } else {
           const far = Math.hypot(wx - o[0], wy - o[1]);
           const k = far > most ? most / far : 1;
@@ -3367,21 +3459,33 @@ export function createApart() {
           const room = Math.max(was ? was[0] * ux + was[1] * uy - most / 2 : 0, it.parted ? it.parted[0] * ux + it.parted[1] * uy : 0, 0);
           if (toward > room) [o[0], o[1]] = [o[0] - (toward - room) * ux, o[1] - (toward - room) * uy];
         }
-        // (Nor more than `most` yards from where he is, nor his blocker
-        // more than all he gives: likewise.)
-        if (going) {
+        // (Nor more than `most` yards from where he is: likewise.)
+        if (steps) {
           const far = Math.hypot(o[0], o[1]);
-          const cap = Math.max((steps ? BY.most : BY.gives + BY.far) * scale, was ? Math.hypot(was[0], was[1]) - most / 2 : 0);
+          const cap = Math.max(BY.most * scale, was ? Math.hypot(was[0], was[1]) - most / 2 : 0);
           if (far > cap) [o[0], o[1]] = [(o[0] * cap) / far, (o[1] * cap) / far];
+        }
+        if (was && dt > 0) moved.set(it.p.id, [(o[0] - was[0]) / dt, (o[1] - was[1]) / dt]);
+        if (it.glide) it.glide = null;
+        if (g) {
+          if (was && dt > 0) [g[0], g[1]] = moved.get(it.p.id);
+          // (For the picture's feet: where he is going yet, and how.)
+          if (going) it.glide = { v: [g[0], g[1]], to: [aim[0] - o[0], aim[1] - o[1]], top, back };
+          else if (Math.hypot(g[0], g[1]) < 1e-3 && Math.hypot(wx - o[0], wy - o[1]) < 1e-4) glides.delete(it.p.id);
         }
         it.x = it.ox + o[0];
         it.y = it.oy + o[1];
       }
       for (const id of off.keys()) if (!seen.has(id)) off.delete(id);
+      for (const id of glides.keys()) if (!seen.has(id)) glides.delete(id);
+      for (const id of moved.keys()) if (!seen.has(id)) moved.delete(id);
     },
     // How far he was drawn eased off where he is put on the last frame
     // ([dx, dy]), if he was drawn.
     get: (id) => off.get(id),
+    // How fast that was going ([x, y] yards a second), for a blocker
+    // stepping aside: createAfter has him slow from it.
+    gliding: (id) => (glides.has(id) && moved.get(id)) || null,
   };
 }
 
@@ -3477,10 +3581,12 @@ function hipsFor(r, look, travel, sp) {
 }
 // How far a man can look round from his hips, and how that is shared: his
 // shoulders turn [0] of it, up to [1] radians, and his head the rest, up to
-// [2]. `look` is radians to his left. Returns [shoulders, head].
+// [2]. `look` is radians to his left. `chest`: his shoulders' share, if it
+// is not that (a man beaten turning to run: see pose). Returns [shoulders,
+// head].
 const ROUND = [0.5, 0.7, 1.05];
-export function overShoulder(look) {
-  const twist = clamp(look * ROUND[0], -ROUND[1], ROUND[1]);
+export function overShoulder(look, chest = null) {
+  const twist = chest === null ? clamp(look * ROUND[0], -ROUND[1], ROUND[1]) : chest;
   return [twist, clamp(look - twist, -ROUND[2], ROUND[2])];
 }
 // How far round he looks was eased from where it was round his hips, a
@@ -3552,12 +3658,18 @@ export function createMotion() {
       // A lineman in his set has his head on a free man he turns to, and
       // on one a little farther off before he turns to him (BY.sees):
       // from where he is drawn, given way or not.
+      // (Given way as createApart eases him there: r.gave.)
       if (p.side === "O" && !on && r.cur && r.cur.sets && (ctx.state.phase === "live" || ctx.state.phase === "air")) {
         const w = squaresTo(p, ctx.state, ctx.replay, BY.sees);
         const by = w && w.free ? beatenBy(p, ctx.state, ctx.replay) : null;
-        const g = (by && givesWay(ctx.state, by)) || [0, 0];
-        if (w && w.free) looks = Math.atan2(w.y - py - g[1], w.x - px - g[0]);
-      }
+        const g = (by && givesWay(ctx.state, by, true)) || [0, 0];
+        if (by || r.gave) {
+          if (!r.gave) r.gave = { at: [0, 0], v: [0, 0] };
+          stepAside(r.gave.at, r.gave.v, g[0] - r.gave.at[0], g[1] - r.gave.at[1], BY.rate * STEPS_ASIDE[2], dt);
+        }
+        const at = r.gave ? r.gave.at : g;
+        if (w && w.free) looks = Math.atan2(w.y - py - at[1], w.x - px - at[0]);
+      } else r.gave = null;
       // (A man who has just caught it facing the ball takes a moment to
       // turn upfield; he doesn't spin on the spot.)
       const st = ctx.state;
@@ -3639,7 +3751,25 @@ export function createMotion() {
       // the rest of him does, and comes back as he gets up.)
       r.lying = jump || ctx.snap || !r.cur ? (T.kind === "down" ? 1 : 0) : r.lying + ((T.kind === "down" ? 1 : 0) - r.lying) * e(T.rate);
       T.look = r.look * (1 - r.lying);
-      const [twist, yaw] = overShoulder(T.look);
+      // A man who has been beaten turns to run after his man with his head
+      // on him: his hips turn as fast as a man turns (BY.pivots) and his
+      // shoulders went round on them as far again with the look, faster
+      // than a man turns. His shoulders' lead on his hips goes to the
+      // look's share of it as it is eased (10 a second), and his shoulders
+      // turn no faster than his hips may; his head takes the rest. Once he
+      // is no longer beaten it goes back as it was, as fast, and is let go.
+      if (T.beaten || r.chest != null) {
+        const wants = overShoulder(T.look)[0];
+        const was = r.chest ?? r.twisted ?? wants;
+        const hips = angleDiff(r.face, faced);
+        const most = Math.max(BY.pivots * dt, Math.abs(hips));
+        const goes = clamp(hips + (wants - was) * e(10), -most, most) - hips;
+        r.chest = jump || ctx.snap ? null : clamp(was + goes, -ROUND[1], ROUND[1]);
+        if (!T.beaten && r.chest !== null && Math.abs(r.chest - wants) < 1e-3) r.chest = null;
+      }
+      T.chest = r.chest ?? null;
+      const [twist, yaw] = overShoulder(T.look, T.chest);
+      r.twisted = twist;
       if (twist) {
         // His arms go round with his shoulders.
         const c = Math.cos(twist);
@@ -3692,6 +3822,7 @@ export function createMotion() {
       c.low = T.low;
       c.walks = T.walks;
       c.sets = T.sets;
+      c.strides = T.strides;
       // (reach: his hand up for the ball, eased as his limbs are.)
       c.reach = (c.reach || 0) + ((T.reach || 0) - (c.reach || 0)) * slow;
       if (c.reach < 0.005) c.reach = 0;
@@ -3701,9 +3832,11 @@ export function createMotion() {
       c.freed = T.freed || null;
       c.beaten = T.beaten || null;
       c.gives = T.gives || null;
+      c.givesAll = T.givesAll || null;
       c.pivots = !!T.pivots;
       c.face = T.face;
       c.look = T.look;
+      c.chest = T.chest;
       c.back = T.back;
       c.wrap = T.wrap;
       c.steps = T.steps;

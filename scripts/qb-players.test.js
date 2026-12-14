@@ -3771,109 +3771,129 @@ test("men standing on one spot are eased apart at a man's speed, and the man the
   assert.ok(Math.abs(list[1].y - list[0].y - 0.76) < 1e-9);
 });
 
+// A rusher who beats his man, for the players tests below. No play is
+// run. A quarterback, a rusher and the blocker he is locked
+// up with are put by hand as the simulation has them: the blocker 0.95
+// yd from the rusher, square between him and the quarterback. Then the
+// rusher wins, as the simulation's rush does it: he is free, his blocker
+// is stopped for a quarter of a second, and he goes straight at the
+// quarterback, which is through the blocker. Wired as the scene wires
+// them. `from`: how far from the quarterback, `wide`: how far to one side
+// of him, `other`: a lineman with nobody on him, that far [across, up]
+// from the blocker (as the simulation has a spare lineman, he helps on
+// any rusher, or, `only`, on those of the quarterback's count), `beats`:
+// false for a rusher who comes free with
+// nobody ever on him, `letGo`: his blocker lets him go as the ball is
+// thrown (he has not won), `floored`: the blocker is knocked down with
+// his man still on him, `replay`: a replay that isn't told which moment
+// it is showing, `every`: a page that draws one frame in that many,
+// `live`: false for a play nobody draws live, `tape`: the teach tape,
+// run after the play from that step on (the rows are the tape's),
+// `moving`: the blocker backing up in his set at a yard a second, his
+// man with him, until the rusher wins, and after his quarter second
+// going after him (gathering to 3 yd/s), as the simulation has him.
+function shedPlay(m, lib, { from = 6, wide = 0, edge = false, beats = true, letGo = false, floored = false, replay = false, other = null, only = null, secs = 1.4, every = 1, live = true, tape = null, moving = false } = {}) {
+  const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, concept: "verts", kill: "stick", auto: true });
+  m.engine.command(state, { type: "snap" });
+  m.engine.step(state);
+  const q = state.qb;
+  const r = state.rushers.find((d) => d.pos === "DL" && d.rush.blockerId);
+  const b = state.byId[r.rush.blockerId];
+  const n = state.offense.find((o) => o.pos === "OL" && o !== b);
+  const mine = new Set([q, r, b, ...(other ? [n] : [])]);
+  for (const p of [...state.offense, ...state.defense]) if (!mine.has(p)) p.x += 60;
+  [q.vx, q.vy] = [0, 0];
+  const far = Math.hypot(wide, from);
+  // (Locked up for half a second of the two he needs.)
+  Object.assign(r.rush, { edge, phase: "engaged", engagedT: 0.5, winT: 2 });
+  [r.x, r.y, r.vx, r.vy] = [q.x + wide, q.y + from, 0, 0];
+  [b.x, b.y, b.vx, b.vy] = [r.x - (wide / far) * 0.95, r.y - (from / far) * 0.95, 0, 0];
+  b.block = { rusherId: r.id, engaged: true };
+  if (other) {
+    [n.x, n.y, n.vx, n.vy] = [b.x + other[0], b.y + other[1], 0, 0];
+    n.block = { rusherId: null, help: true, ...(only ? { only: new Set(only) } : {}) };
+  }
+  const wire = () => ({ motion: m.motion.createMotion(), captured: m.captured.createCaptured(lib), apart: m.motion.createApart(), now: 0, rows: [] });
+  const draw = (W, ctx, i, dt) => {
+    const list = [...mine].map((p) => ({ p, pose: W.motion.pose(p, ctx, W.now, null), x: p.x, y: p.y, v: null }));
+    W.apart.update(list, 1, dt, !!ctx.snap, true);
+    for (const it of list) it.J = W.captured.joints(it, ctx, W.now, 1);
+    W.now += dt;
+    if (i < 0) return;
+    const [R, B, N] = [r, b, n].map((p) => list.find((it) => it.p === p));
+    const d = Math.hypot(q.x - r.x, q.y - r.y);
+    const [ux, uy] = [(q.x - r.x) / d, (q.y - r.y) / d];
+    const was = W.rows[W.rows.length - 1];
+    W.rows.push({
+      t: i / 60, d,
+      // (Where he is drawn against where he is: across his way to the
+      // quarterback, along it, and how much nearer the quarterback.)
+      side: -(R.x - r.x) * uy + (R.y - r.y) * ux, along: (R.x - r.x) * ux + (R.y - r.y) * uy, nearer: d - Math.hypot(q.x - R.x, q.y - R.y), out: (R.x - r.x) * Math.sign(r.x - state.ballX),
+      gives: -(B.x - b.x) * uy + (B.y - b.y) * ux, apart: Math.hypot(B.x - R.x, B.y - R.y), is: Math.hypot(b.x - r.x, b.y - r.y),
+      kind: B.pose.kind, head: B.J.head[2] / B.J.k, faces: off(B.pose.face ?? b.facing, Math.atan2(R.y - B.y, R.x - B.x)), twist: R.pose.twist || 0,
+      freed: R.pose.freed || null, beaten: B.pose.beaten || null, r: r.id, b: b.id,
+      // (The blocker's feet: where each ankle is and how high, as a share
+      // of his size; how fast each went over the turf since the last
+      // frame; which way he faces and how far he turned in the frame.)
+      feet: B.J.legs.map((L) => [L.ankle[0], L.ankle[1], L.ankle[2] / B.J.k]), goes: B.J.legs.map((L, k) => (was ? Math.hypot(L.ankle[0] - was.feet[k][0], L.ankle[1] - was.feet[k][1]) / dt : 0)),
+      face: B.pose.face ?? b.facing, turned: was ? off(B.pose.face ?? b.facing, was.face) : 0,
+      // (And how far off the rusher his head is: his hips and his look.)
+      sees: off((B.pose.face ?? b.facing) + (B.pose.look || 0), Math.atan2(R.y - B.y, R.x - B.x)), hips: [(B.J.legs[0].hip[0] + B.J.legs[1].hip[0]) / 2, (B.J.legs[0].hip[1] + B.J.legs[1].hip[1]) / 2],
+      // (Which way his shoulders face; how far his right ankle is to the
+      // left of his left one across his hips, yards; how far he is drawn
+      // off where he is.)
+      chest: Math.atan2(B.J.arms[1].sh[1] - B.J.arms[0].sh[1], B.J.arms[1].sh[0] - B.J.arms[0].sh[0]) + Math.PI / 2,
+      cross: (() => { const [h0, h1] = [B.J.legs[0].hip, B.J.legs[1].hip]; const a = Math.atan2(h1[1] - h0[1], h1[0] - h0[0]) + Math.PI / 2; const lft = (v) => -Math.sin(a) * v[0] + Math.cos(a) * v[1]; return lft(B.J.legs[1].ankle) - lft(B.J.legs[0].ankle); })(),
+      drawn: [B.x - b.x, B.y - b.y], away: B.pose.gives || null,
+      beside: N ? { faces: off(N.pose.face ?? n.facing, Math.atan2(R.y - N.y, R.x - N.x)), face: N.pose.face ?? n.facing, sees: off((N.pose.face ?? n.facing) + (N.pose.look || 0), Math.atan2(R.y - N.y, R.x - N.x)) } : null,
+    });
+  };
+  const frames = [];
+  const seen = wire();
+  for (let i = -30; i < secs * 60; i++) {
+    if (i === 0 && floored) b.down = 0.25;
+    else if (i === 0 && letGo) [r.rush.phase, b.block.engaged] = ["free", false];
+    else if (i === 0 && beats) [r.rush.phase, r.rush.engagedT, b.block.engaged, b.down] = ["free", r.rush.winT, false, 0.25];
+    else if (i === 0) [r.rush.phase, r.rush.blockerId, b.block] = ["free", null, { rusherId: null, engaged: false }];
+    if (moving) {
+      const [e, d] = [Math.hypot(q.x - b.x, q.y - b.y), Math.hypot(r.x - b.x, r.y - b.y)];
+      const sp = Math.min(3, Math.hypot(b.vx, b.vy) + 6 / 60);
+      [b.vx, b.vy] = i < 0 ? [(q.x - b.x) / e, (q.y - b.y) / e] : b.down > 0 || d < 0.3 ? [0, 0] : [((r.x - b.x) / d) * sp, ((r.y - b.y) / d) * sp];
+      if (i < 0) [r.x, r.y] = [r.x + b.vx / 60, r.y + b.vy / 60];
+      [b.x, b.y] = [b.x + b.vx / 60, b.y + b.vy / 60];
+    }
+    if (i > 0) {
+      state.t += 1 / 60;
+      b.down = Math.max(0, (b.down || 0) - 1 / 60);
+      const d = Math.hypot(q.x - r.x, q.y - r.y);
+      const sp = floored ? 0 : Math.min(5, 1.6 + 9 * (i / 60));
+      [r.vx, r.vy] = d > 0.7 ? [((q.x - r.x) / d) * sp, ((q.y - r.y) / d) * sp] : [0, 0];
+      [r.x, r.y] = [r.x + r.vx / 60, r.y + r.vy / 60];
+    }
+    // (What the game's tape keeps of a step: where each man is, how
+    // fast, and how long he is still on the ground.)
+    frames.push({ i, t: state.t, r: [r.x, r.y, r.vx, r.vy], down: b.down || 0 });
+    if (live && (i + 30) % every === 0) draw(seen, { state, snap: i === -30, replay }, i, every / 60);
+  }
+  if (tape === null) return seen.rows;
+  // The teach tape: the men put back where they were at each step, and
+  // the picture handed that moment of the finished play.
+  const taped = wire();
+  for (const f of frames) {
+    if (f.i < tape) continue;
+    [r.x, r.y, r.vx, r.vy] = f.r;
+    b.down = f.down;
+    draw(taped, { state: m.motion.momentOf(state, { step: Math.round(f.t * 60) - 1, fraction: 0, phase: "live" }), snap: !taped.now, replay: true }, f.i, 1 / 60);
+  }
+  return taped.rows;
+}
+
 test("a rusher who beats his man, without a snap: he goes by one shoulder and the blocker turns with him on his feet, stepping round; he is drawn to one side, never nearer the quarterback than he is, back where he is once he is past, and on his spot when he gets to the quarterback; the linemen beside them turn to him; the teach tape shows it as it was drawn live; a lineman with nobody on him turns to a rusher nobody had whom he helps on; and with nobody beaten, by a rusher he doesn't help on, and on a replay that is not told its moment, they are drawn as they were", async () => {
   const m = await load();
   const lib = m.captured.parseClips(bytes("mocap.bin"));
   const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
-  // No play is run. A quarterback, a rusher and the blocker he is locked
-  // up with are put by hand as the simulation has them: the blocker 0.95
-  // yd from the rusher, square between him and the quarterback. Then the
-  // rusher wins, as the simulation's rush does it: he is free, his blocker
-  // is stopped for a quarter of a second, and he goes straight at the
-  // quarterback, which is through the blocker. Wired as the scene wires
-  // them. `from`: how far from the quarterback, `wide`: how far to one side
-  // of him, `other`: a lineman with nobody on him, that far [across, up]
-  // from the blocker (as the simulation has a spare lineman, he helps on
-  // any rusher, or, `only`, on those of the quarterback's count), `beats`:
-  // false for a rusher who comes free with
-  // nobody ever on him, `letGo`: his blocker lets him go as the ball is
-  // thrown (he has not won), `floored`: the blocker is knocked down with
-  // his man still on him, `replay`: a replay that isn't told which moment
-  // it is showing, `every`: a page that draws one frame in that many,
-  // `live`: false for a play nobody draws live, `tape`: the teach tape,
-  // run after the play from that step on (the rows are the tape's).
-  const shed = ({ from = 6, wide = 0, edge = false, beats = true, letGo = false, floored = false, replay = false, other = null, only = null, secs = 1.4, every = 1, live = true, tape = null } = {}) => {
-    const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, concept: "verts", kill: "stick", auto: true });
-    m.engine.command(state, { type: "snap" });
-    m.engine.step(state);
-    const q = state.qb;
-    const r = state.rushers.find((d) => d.pos === "DL" && d.rush.blockerId);
-    const b = state.byId[r.rush.blockerId];
-    const n = state.offense.find((o) => o.pos === "OL" && o !== b);
-    const mine = new Set([q, r, b, ...(other ? [n] : [])]);
-    for (const p of [...state.offense, ...state.defense]) if (!mine.has(p)) p.x += 60;
-    [q.vx, q.vy] = [0, 0];
-    const far = Math.hypot(wide, from);
-    // (Locked up for half a second of the two he needs.)
-    Object.assign(r.rush, { edge, phase: "engaged", engagedT: 0.5, winT: 2 });
-    [r.x, r.y, r.vx, r.vy] = [q.x + wide, q.y + from, 0, 0];
-    [b.x, b.y, b.vx, b.vy] = [r.x - (wide / far) * 0.95, r.y - (from / far) * 0.95, 0, 0];
-    b.block = { rusherId: r.id, engaged: true };
-    if (other) {
-      [n.x, n.y, n.vx, n.vy] = [b.x + other[0], b.y + other[1], 0, 0];
-      n.block = { rusherId: null, help: true, ...(only ? { only: new Set(only) } : {}) };
-    }
-    const wire = () => ({ motion: m.motion.createMotion(), captured: m.captured.createCaptured(lib), apart: m.motion.createApart(), now: 0, rows: [] });
-    const draw = (W, ctx, i, dt) => {
-      const list = [...mine].map((p) => ({ p, pose: W.motion.pose(p, ctx, W.now, null), x: p.x, y: p.y, v: null }));
-      W.apart.update(list, 1, dt, !!ctx.snap, true);
-      for (const it of list) it.J = W.captured.joints(it, ctx, W.now, 1);
-      W.now += dt;
-      if (i < 0) return;
-      const [R, B, N] = [r, b, n].map((p) => list.find((it) => it.p === p));
-      const d = Math.hypot(q.x - r.x, q.y - r.y);
-      const [ux, uy] = [(q.x - r.x) / d, (q.y - r.y) / d];
-      const was = W.rows[W.rows.length - 1];
-      W.rows.push({
-        t: i / 60, d,
-        // (Where he is drawn against where he is: across his way to the
-        // quarterback, along it, and how much nearer the quarterback.)
-        side: -(R.x - r.x) * uy + (R.y - r.y) * ux, along: (R.x - r.x) * ux + (R.y - r.y) * uy, nearer: d - Math.hypot(q.x - R.x, q.y - R.y), out: (R.x - r.x) * Math.sign(r.x - state.ballX),
-        gives: -(B.x - b.x) * uy + (B.y - b.y) * ux, apart: Math.hypot(B.x - R.x, B.y - R.y), is: Math.hypot(b.x - r.x, b.y - r.y),
-        kind: B.pose.kind, head: B.J.head[2] / B.J.k, faces: off(B.pose.face ?? b.facing, Math.atan2(R.y - B.y, R.x - B.x)), twist: R.pose.twist || 0,
-        freed: R.pose.freed || null, beaten: B.pose.beaten || null, r: r.id, b: b.id,
-        // (The blocker's feet: where each ankle is and how high, as a share
-        // of his size; how fast each went over the turf since the last
-        // frame; which way he faces and how far he turned in the frame.)
-        feet: B.J.legs.map((L) => [L.ankle[0], L.ankle[1], L.ankle[2] / B.J.k]), goes: B.J.legs.map((L, k) => (was ? Math.hypot(L.ankle[0] - was.feet[k][0], L.ankle[1] - was.feet[k][1]) / dt : 0)),
-        face: B.pose.face ?? b.facing, turned: was ? off(B.pose.face ?? b.facing, was.face) : 0,
-        // (And how far off the rusher his head is: his hips and his look.)
-        sees: off((B.pose.face ?? b.facing) + (B.pose.look || 0), Math.atan2(R.y - B.y, R.x - B.x)), hips: [(B.J.legs[0].hip[0] + B.J.legs[1].hip[0]) / 2, (B.J.legs[0].hip[1] + B.J.legs[1].hip[1]) / 2],
-        beside: N ? { faces: off(N.pose.face ?? n.facing, Math.atan2(R.y - N.y, R.x - N.x)), face: N.pose.face ?? n.facing, sees: off((N.pose.face ?? n.facing) + (N.pose.look || 0), Math.atan2(R.y - N.y, R.x - N.x)) } : null,
-      });
-    };
-    const frames = [];
-    const seen = wire();
-    for (let i = -30; i < secs * 60; i++) {
-      if (i === 0 && floored) b.down = 0.25;
-      else if (i === 0 && letGo) [r.rush.phase, b.block.engaged] = ["free", false];
-      else if (i === 0 && beats) [r.rush.phase, r.rush.engagedT, b.block.engaged, b.down] = ["free", r.rush.winT, false, 0.25];
-      else if (i === 0) [r.rush.phase, r.rush.blockerId, b.block] = ["free", null, { rusherId: null, engaged: false }];
-      if (i > 0) {
-        state.t += 1 / 60;
-        b.down = Math.max(0, (b.down || 0) - 1 / 60);
-        const d = Math.hypot(q.x - r.x, q.y - r.y);
-        const sp = floored ? 0 : Math.min(5, 1.6 + 9 * (i / 60));
-        [r.vx, r.vy] = d > 0.7 ? [((q.x - r.x) / d) * sp, ((q.y - r.y) / d) * sp] : [0, 0];
-        [r.x, r.y] = [r.x + r.vx / 60, r.y + r.vy / 60];
-      }
-      // (What the game's tape keeps of a step: where each man is, how
-      // fast, and how long he is still on the ground.)
-      frames.push({ i, t: state.t, r: [r.x, r.y, r.vx, r.vy], down: b.down || 0 });
-      if (live && (i + 30) % every === 0) draw(seen, { state, snap: i === -30, replay }, i, every / 60);
-    }
-    if (tape === null) return seen.rows;
-    // The teach tape: the men put back where they were at each step, and
-    // the picture handed that moment of the finished play.
-    const taped = wire();
-    for (const f of frames) {
-      if (f.i < tape) continue;
-      [r.x, r.y, r.vx, r.vy] = f.r;
-      b.down = f.down;
-      draw(taped, { state: m.motion.momentOf(state, { step: Math.round(f.t * 60) - 1, fraction: 0, phase: "live" }), snap: !taped.now, replay: true }, f.i, 1 / 60);
-    }
-    return taped.rows;
-  };
+  const shed = (o) => shedPlay(m, lib, o);
   const most = (rows, f) => Math.max(...rows.map(f));
   const least = (rows, f) => Math.min(...rows.map(f));
 
@@ -3929,13 +3949,14 @@ test("a rusher who beats his man, without a snap: he goes by one shoulder and th
     for (let n = 1; n < round.length; n++) if (round[n].feet[i][2] > floor + 0.03 && round[n - 1].feet[i][2] <= floor + 0.03) steps++;
     assert.ok(steps >= 2 && slides < 0.1 && down.length > 15, `foot ${i} is picked up ${steps} times; down (${down.length} frames) it goes over half a yard a second across the turf on ${Math.round(slides * 100)}% of them`);
   }
-  // He opens his hips to the side the man went by: once he has turned 15
-  // degrees, the first foot he picks up is on that side (his left is the
-  // first), and it comes down farther back, as he faced when he picked it
-  // up, than it was.
+  // He opens his hips to the side the man went by: the first foot he picks
+  // up once he is beaten is on that side (his left is the first), and it
+  // comes down farther back, as he faced when he picked it up, than it
+  // was. (The foot his stepping aside left behind went first, on whichever
+  // side that was.)
   const opens = (rows) => {
     const turnsLeft = Math.atan2(Math.sin(rows.find((w) => w.t >= 0.3).face - rows[0].face), Math.cos(rows.find((w) => w.t >= 0.3).face - rows[0].face)) > 0;
-    const from = rows.findIndex((w) => off(w.face, rows[0].face) > (15 * Math.PI) / 180);
+    const from = 0;
     const floor = least(rows, (w) => Math.min(w.feet[0][2], w.feet[1][2]));
     const up = rows.findIndex((w, n) => n > from && [0, 1].some((i) => w.feet[i][2] > floor + 0.03 && rows[n - 1].feet[i][2] <= floor + 0.03));
     const i = [0, 1].find((i) => rows[up].feet[i][2] > floor + 0.03 && rows[up - 1].feet[i][2] <= floor + 0.03);
@@ -4080,6 +4101,45 @@ test("a rusher who beats his man, without a snap: he goes by one shoulder and th
   pair = [man("r", 20, 30, closing(0)), man("q", 20.5, 30, {})];
   m.motion.separate(pair, 1);
   assert.ok(Math.abs(20 - pair[0].x - 0.13) < 1e-9 && Math.abs(pair[1].x - 20.63) < 1e-9, `on the quarterback he is moved ${(20 - pair[0].x).toFixed(2)} yd`);
+});
+
+test("a blocker beaten turning to run after his man, without a snap: he is drawn aside gathering and slowing as a man does, never stopped dead in a frame; his feet never cross; his shoulders turn no faster than his hips may", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const off = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  // Standing in his set, and backing up in it and going after the man
+  // once he may, from in front of the quarterback and from out wide, with
+  // a lineman beside him or not, and two yards from the quarterback.
+  for (const o of [{}, { from: 2 }, { moving: true }, { moving: true, other: [1.2, 0] }, { moving: true, other: [-1.2, 0] }, { moving: true, wide: 4, edge: true }, { moving: true, wide: -4, edge: true }]) {
+    const at = JSON.stringify(o);
+    const rows = shedPlay(m, lib, { ...o, other: o.other || null });
+    assert.ok(rows.some((w) => w.beaten), `${at}: he is beaten`);
+    // How fast he is drawn off where he is, and how much of that changes
+    // in a frame: never two yards a second, and slowing never one
+    // (stepping aside at a steady 3.2 yd/s, he was at it in one frame and
+    // stopped in one).
+    const sp = rows.slice(1).map((w, i) => [(w.drawn[0] - rows[i].drawn[0]) * 60, (w.drawn[1] - rows[i].drawn[1]) * 60]);
+    const jolt = Math.max(...sp.slice(1).map((v, i) => Math.hypot(v[0] - sp[i][0], v[1] - sp[i][1])));
+    const lost = Math.max(...sp.slice(1).map((v, i) => Math.hypot(...sp[i]) - Math.hypot(...v)));
+    assert.ok(Math.max(...sp.map((v) => Math.hypot(...v))) > 1, `${at}: he is drawn aside`);
+    assert.ok(jolt < 2 && lost < 1, `${at}: how fast he is drawn aside changes by ${jolt.toFixed(2)} yd/s in a frame, and slows by ${lost.toFixed(2)}`);
+    // Back the way his man goes by (against the way he gives him) while he
+    // is still beaten, no faster than a yard a second (eased back as anyone
+    // is, at 2 yd/s, he stepped back into him).
+    const back = Math.max(...rows.slice(1).map((w, i) => {
+      const a = w.beaten && rows[i].beaten && w.away && Math.hypot(...w.away);
+      return a > 1e-9 ? ((rows[i].drawn[0] - w.drawn[0]) * w.away[0] + (rows[i].drawn[1] - w.drawn[1]) * w.away[1]) * (60 / a) : 0;
+    }));
+    assert.ok(back < 1.05, `${at}: he goes back into his man at ${back.toFixed(2)} yd/s`);
+    // His feet: the right ankle never over 0.03 yd to the left of the left.
+    const crossed = Math.max(...rows.map((w) => w.cross));
+    assert.ok(crossed < 0.03, `${at}: his right ankle is ${crossed.toFixed(3)} yd to the left of his left one`);
+    // His shoulders lead his hips by no more than he may twist, eased:
+    // they turn no faster than his hips turn to a man who has got by
+    // (5 radians a second) and what the take adds.
+    const turn = Math.max(...rows.slice(1).map((w, i) => off(w.chest, rows[i].chest) * 60));
+    assert.ok(turn < 5.5, `${at}: his shoulders turn ${((turn * 180) / Math.PI).toFixed(0)} deg/s`);
+  }
 });
 
 test("a defender on the move has his hips square to the way he goes and his head on what he is watching: nobody backpedals at a sprint", async () => {
@@ -4360,6 +4420,51 @@ test("a lineman in his pass set stands on his feet at any pace, without a snap: 
       const both = rows.filter((w) => w.feet.every((f) => f[2] > floor + 0.03)).length;
       assert.ok(both < rows.length * 0.15, `${what}: both his feet are off the turf on ${both} of ${rows.length} frames`);
     }
+});
+
+test("a lineman blocking on the run steps on his own stride, without a snap: let go out in front of a screen or run-blocking, at 5 to 9 yards a second, up the field, across it or at an angle, his feet are his take's; in pass protection at the same pace they are still stepped", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  // The left tackle moved by hand with his man a yard and a half in front
+  // of him: no play is run. Stepping at any pace was for pass protection,
+  // but it took everyone drawn in a set, so a lineman running out to block
+  // on a screen, or run-blocking before the handoff, was stepped as one
+  // too: at 5 to 9 yards a second each ankle was drawn up to 0.9 yards from
+  // where his stride put it. Here he is drawn as posed and again not in
+  // his set, which differ by no more than the set's crouch where his feet
+  // are his own.
+  for (const [name, ux, uy] of [["up the field", 0, 1], ["across it", 1, 0], ["at an angle", 0.7, 0.7]])
+    for (const speed of [5, 7, 9])
+      for (const how of ["out in front of a screen", "run-blocking", "in pass protection"]) {
+        const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, formation: "gunTrips", concept: "verts", kill: "stick", coverage: "cover3", auto: true });
+        m.engine.command(state, { type: "snap" });
+        m.engine.step(state);
+        const p = state.byId.o_LT;
+        const man = state.defense.find((d) => d.pos === "LB");
+        const own = how !== "in pass protection";
+        if (how === "out in front of a screen") p.screenBlock = { released: true, engaged: man.id };
+        else p.block = { ...(p.block || {}), rusherId: man.id };
+        if (how === "run-blocking") state.runBlocking = true;
+        const [motion, twin, captured, other] = [m.motion.createMotion(), m.motion.createMotion(), m.captured.createCaptured(lib), m.captured.createCaptured(lib)];
+        let most = 0;
+        for (let i = 0; i < 90; i++) {
+          const k = clampTo(i / 12, 0, 1);
+          [p.vx, p.vy] = [ux * speed * k, uy * speed * k];
+          p.x += p.vx / 60;
+          p.y += p.vy / 60;
+          p.facing = Math.atan2(uy, ux);
+          [man.x, man.y, man.vx, man.vy] = [p.x + ux * 1.5, p.y + uy * 1.5, p.vx, p.vy];
+          const ctx = { state, snap: i === 0 };
+          const pose = motion.pose(p, ctx, i / 60);
+          assert.ok(pose.kind === "block" && pose.sets);
+          const J = captured.joints({ p, pose, x: p.x, y: p.y }, ctx, i / 60, 1);
+          const stride = other.joints({ p, pose: { ...twin.pose(p, ctx, i / 60), sets: false }, x: p.x, y: p.y }, ctx, i / 60, 1);
+          if (i >= 30) for (const n of [0, 1]) most = Math.max(most, Math.hypot(J.legs[n].ankle[0] - stride.legs[n].ankle[0], J.legs[n].ankle[1] - stride.legs[n].ankle[1]));
+        }
+        const what = `${how}, ${name} at ${speed} yd/s`;
+        if (own) assert.ok(most < 0.15, `${what}: an ankle is drawn ${most.toFixed(2)} yd from where his stride has it`);
+        else assert.ok(most > 0.3, `${what}: his ankles are drawn within ${most.toFixed(2)} yd of his stride, not stepped`);
+      }
 });
 
 test("the throw: the ball stays in his hand while the arm comes through, and the arm never jumps", async () => {
