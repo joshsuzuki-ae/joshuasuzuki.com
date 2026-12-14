@@ -1,0 +1,419 @@
+/* HC1 Situations mode: picker catalog, Try/Kickoff/Recap/Final modals,
+   dual-team scorebug timeout pips, scout banner, and coach clock-action buttons.
+   Kept separate from hc/styles.css so it stays cleanly decoupled from Batch 6
+   Play Sheet layout rules. */
+
+/* ----------------------------------------------------- scorebug timeout pips */
+.hc .scorebug .hc-sit-team {
+  gap: 6px;
+}
+
+.hc .scorebug .hc-to-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.hc .scorebug .hc-sit-team .hc-to-pips i {
+  display: block;
+  flex: none;
+  width: 6px;
+  min-width: 0;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.hc .scorebug .hc-sit-team .hc-to-pips i.on {
+  background: #ffd84a;
+}
+
+html[data-look="gameday"] .hc .scorebug .hc-sit-team {
+  min-width: 96px;
+  gap: 8px;
+}
+
+html[data-look="gameday"] .hc .scorebug .hc-sit-team .hc-to-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+html[data-look="gameday"] .hc .scorebug .hc-sit-team .hc-to-pips i {
+  flex: none;
+  width: 6px;
+  min-width: 0;
+  height: 6px;
+  font-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+html[data-look="gameday"] .hc .scorebug .hc-sit-team .hc-to-pips i.on {
+  background: var(--accent);
+}
+
+/* ----------------------------------------------------- scout situation strip */
+.hc-sit-scout {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hc-sit-scout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hc-sit-scout-head strong {
+  font: 700 var(--t-sm) / 1.2 var(--font);
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hc-sit-scout-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------ coach clock-action buttons */
+.hc-keys {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.hc-keys button.urgent {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+
+.hc-keys button.urgent kbd {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.16);
+}
+
+html[data-look="gameday"] .hc .hc-keys button.urgent {
+  color: var(--ink);
+}
+
+html[data-look="gameday"] .hc .hc-keys button.urgent kbd {
+  color: var(--ink);
+  border-color: rgba(11, 13, 17, 0.45);
+  background: rgba(11, 13, 17, 0.12);
+}
+
+.hc-keys button.ices {
+  background: #14532d;
+  border-color: #16a34a;
+  color: #ecfdf5;
+}
+
+.hc-keys button.ices kbd {
+  color: #ecfdf5;
+  border-color: rgba(255, 255, 255, 0.38);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* ---------------------------------------------------------- need & category */
+.hc-sit-pill {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font: 800 10px / 1 var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+
+.hc-sit-pill.cat-two-minute {
+  background: rgba(47, 111, 228, 0.22);
+  color: #8cb7ff;
+  border: 1px solid rgba(47, 111, 228, 0.45);
+}
+
+.hc-sit-pill.cat-run-out {
+  background: rgba(31, 157, 87, 0.22);
+  color: #6ee7a8;
+  border: 1px solid rgba(31, 157, 87, 0.45);
+}
+
+.hc-sit-pill.cat-comeback {
+  background: rgba(234, 88, 12, 0.22);
+  color: #fdba74;
+  border: 1px solid rgba(234, 88, 12, 0.45);
+}
+
+/* ----------------------------------------------------- situation picker modal */
+.modal.hc-sit-modal {
+  width: min(980px, 94vw);
+  max-height: min(86vh, 780px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.hc-sit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: var(--s2) 0 var(--s3);
+  flex: none;
+}
+
+.hc-sit-tab {
+  padding: 7px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font: 700 var(--t-sm) / 1 var(--font);
+  cursor: pointer;
+}
+
+.hc-sit-tab:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+.hc-sit-tab.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+html[data-look="gameday"] .modal.hc-sit-modal {
+  border-radius: 0;
+}
+
+html[data-look="gameday"] .hc-sit-tab {
+  border-radius: 0;
+}
+
+html[data-look="gameday"] .hc-sit-tab.on {
+  color: var(--ink);
+}
+
+.hc-sit-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+
+.hc-sit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s linear, background 0.12s linear;
+}
+
+.hc-sit-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-3);
+}
+
+.hc-sit-card.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+html[data-look="gameday"] .hc-sit-card {
+  border-radius: 0;
+}
+
+.hc-sit-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hc-sit-card-top strong {
+  font: 700 var(--t-sm) / 1.25 var(--font);
+  color: var(--text);
+}
+
+.hc-sit-card-game {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.hc-sit-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font: 700 11px / 1.2 var(--mono);
+  color: #dbe3f0;
+}
+
+.hc-sit-pips {
+  margin-left: auto;
+  color: var(--warn);
+  letter-spacing: 1px;
+}
+
+.hc-sit-card small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+/* ------------------------------------------- recap & final-whistle summary */
+.hc-sit-recap-lines {
+  margin: var(--s2) 0;
+  padding: 10px 14px;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border-left: 3px solid var(--accent);
+  font-size: var(--t-sm);
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.modal.hc-sit-end {
+  width: min(720px, 94vw);
+  max-height: min(88vh, 760px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal.hc-sit-end .cta {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.modal.hc-sit-end .cta .btn {
+  flex: 0 1 auto;
+}
+
+html[data-look="gameday"] .modal.hc-sit-end .cta .btn {
+  font-size: 14px;
+  padding: 0 12px;
+}
+
+.hc-sit-end-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.hc-sit-badge {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font: 800 11px / 1 var(--font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hc-sit-badge.good {
+  background: var(--good);
+  color: #06210f;
+}
+
+.hc-sit-badge.warn {
+  background: var(--warn);
+  color: #2a2000;
+}
+
+.hc-sit-badge.bad {
+  background: var(--bad);
+  color: #2a0704;
+}
+
+.hc-sit-sub {
+  font-size: var(--t-xs);
+  color: var(--muted);
+}
+
+.hc-sit-real {
+  margin: var(--s2) 0;
+  padding: 10px 14px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border-left: 3px solid var(--warn);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.hc-sit-real b {
+  display: block;
+  margin-bottom: 3px;
+  font: 700 11px / 1 var(--font);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--warn);
+}
+
+.hc-sit-real p {
+  margin: 0;
+}
+
+.hc-sit-drives {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+
+.hc-sit-drives li {
+  align-items: flex-start;
+}
+
+.hc-sit-drives li b {
+  flex: none;
+  min-width: 34px;
+  color: var(--text);
+}
+
+.hc-sit-drives li span {
+  text-align: right;
+  line-height: 1.35;
+}
+
+@media (max-width: 760px) {
+  .hc-sit-grid {
+    grid-template-columns: 1fr;
+  }
+}
