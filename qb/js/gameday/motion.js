@@ -3602,6 +3602,14 @@ function target(p, ctx, r, now) {
         reachFor(o, qf, qr, 1.42, qReach, 0.19);
         o.handTarget = { id: state.qb.id, role: "sackReach" };
       } else if (n <= 0.08) o.hands = [[0.34, -0.18, 1.16], [0.34, 0.18, 1.16]];
+      else {
+        // Carry the upright run arm-swing forward and down with the low rush
+        // lean (pitch >= 0.5, pelvisZ <= 0.88) so drawn fallback rushers pump
+        // tucked beside their ribs instead of colliding with their shoulders.
+        const df = Math.max(0, Math.sin(o.pitch) - 0.22) * 0.56;
+        const dz = Math.min(0, (o.pelvisZ - 0.94) - (1 - Math.cos(o.pitch)) * 0.45);
+        o.hands = o.hands.map(([hx, hy, hz]) => [hx + df, hy, hz + dz]);
+      }
     }
   }
   if (riseLag >= 0) {

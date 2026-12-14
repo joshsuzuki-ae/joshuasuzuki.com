@@ -6627,13 +6627,99 @@ test("rig arm IK stays continuous when a hand sweeps across the elbow-hint ray",
         [0.34, 0.18, 1.16],
       ];
       hands[side] = [-0.15, s * 0.474, 1.255 + a];
-      const J = m.rig.solve({ face: Math.PI / 2, pelvisF: 0, pelvisR: 0, pelvisZ: 0.96, pitch: 0.3, roll: 0, twist: 0, headYaw: 0, headPitch: 0, hands, feet: [[0, -0.16, 0], [0, 0.16, 0]] }, p, build, 1);
+      const J = m.rig.solve({ kind: "block", engaged: true, face: Math.PI / 2, pelvisF: 0, pelvisR: 0, pelvisZ: 0.96, pitch: 0.3, roll: 0, twist: 0, headYaw: 0, headPitch: 0, hands, feet: [[0, -0.16, 0], [0, 0.16, 0]] }, p, build, 1);
       const e = J.arms[side].elbow;
       if (prev) maxStep = Math.max(maxStep, Math.hypot(e[0] - prev[0], e[1] - prev[1], e[2] - prev[2]));
       prev = e;
     }
     assert.ok(maxStep < 0.08, `arm ${side} elbow jumped ${maxStep.toFixed(3)} yd across the hint ray`);
+    // Near-zero shoulder-to-hand distance must clamp to |l1 - l2| so neither
+    // arm bone stretches past its rest length.
+    const collapsed = m.rig.solve({ kind: "rush", face: Math.PI / 2, pelvisF: 0, pelvisR: 0, pelvisZ: 0.88, pitch: 0.5, roll: 0, twist: 0, headYaw: 0, headPitch: 0, hands: [[0.25, -0.25, 1.35], [0.25, 0.25, 1.35]], feet: [[0, -0.16, 0], [0, 0.16, 0]] }, p, build, 1);
+    const arm = collapsed.arms[side];
+    const l1 = Math.hypot(arm.elbow[0] - arm.sh[0], arm.elbow[1] - arm.sh[1], arm.elbow[2] - arm.sh[2]);
+    const l2 = Math.hypot(arm.hand[0] - arm.elbow[0], arm.hand[1] - arm.elbow[1], arm.hand[2] - arm.elbow[2]);
+    assert.ok(Math.abs(l1 - m.rig.DIM.upperArm) < 0.002 && Math.abs(l2 - m.rig.DIM.foreArm) < 0.002, `arm ${side} bone lengths stretched (${l1.toFixed(4)}, ${l2.toFixed(4)})`);
+    // Ball-reach arms (reach > 0.03) stay off the trench elbow steering so
+    // captured WRs/DBs grafting rig.solve arms never gain extra elbow snaps.
+    const reachHands = [[0.34, -0.18, 1.16], [0.34, 0.18, 1.16]];
+    reachHands[side] = [-0.15, s * 0.474, 1.255];
+    const baseReach = m.rig.solve({ kind: "run", reach: 0, face: Math.PI / 2, pelvisF: 0, pelvisR: 0, pelvisZ: 0.96, pitch: 0.3, roll: 0, twist: 0, headYaw: 0, headPitch: 0, hands: reachHands, feet: [[0, -0.16, 0], [0, 0.16, 0]] }, p, build, 1);
+    const passReach = m.rig.solve({ kind: "block", engaged: true, reach: 0.6, face: Math.PI / 2, pelvisF: 0, pelvisR: 0, pelvisZ: 0.96, pitch: 0.3, roll: 0, twist: 0, headYaw: 0, headPitch: 0, hands: reachHands, feet: [[0, -0.16, 0], [0, 0.16, 0]] }, p, build, 1);
+    const dReach = Math.hypot(baseReach.arms[side].elbow[0] - passReach.arms[side].elbow[0], baseReach.arms[side].elbow[1] - passReach.arms[side].elbow[1], baseReach.arms[side].elbow[2] - passReach.arms[side].elbow[2]);
+    assert.ok(dReach < 1e-6, `ball-reach arm ${side} drifted ${dReach.toFixed(4)} yd from neutral hint`);
   }
+  // Drawn fallback bodies (captured clips off) must keep run/free-rush elbows
+  // tucked at the sides, avoid elbow flips, and preserve exact bone lengths.
+  const bendNormal = (a) => {
+    const ux = a.hand[0] - a.sh[0], uy = a.hand[1] - a.sh[1], uz = a.hand[2] - a.sh[2];
+    const ul = Math.hypot(ux, uy, uz) || 1;
+    const ex = a.elbow[0] - a.sh[0], ey = a.elbow[1] - a.sh[1], ez = a.elbow[2] - a.sh[2];
+    const d = (ex * ux + ey * uy + ez * uz) / ul;
+    const px = ex - (ux / ul) * d, py = ey - (uy / ul) * d, pz = ez - (uz / ul) * d;
+    const pl = Math.hypot(px, py, pz);
+    return pl > 0.015 ? [px / pl, py / pl, pz / pl] : null;
+  };
+  let runFrames = 0;
+  let runOver15 = 0;
+  let lineOver15 = 0;
+  let badBoneLen = 0;
+  let drawnFlips = 0;
+  let freeRushMaxFlare = 0;
+  for (const [seed, formation, coverage] of [
+    [1, "gunTrips", "cover3"], [2, "aceTwins", "cover3"], [3, "gunTrips", "cover0"],
+    [4, "aceTwins", "cover0"], [5, "gunTrips", "cover0"], [6, "aceTwins", "cover1Blitz"],
+  ]) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept: seed % 2 ? "stick" : "flood", kill: "verts", coverage, auto: true });
+    m.engine.command(state, { type: "snap" });
+    const motion = m.motion.createMotion();
+    const prev = new Map();
+    const prevN = new Map();
+    for (let i = 0; i < 200 && state.phase !== "dead"; i++) {
+      m.engine.step(state);
+      const ctx = { state, snap: i === 0, fallers: new Set(), deadFor: 0 };
+      for (const pl of [...state.offense, ...state.defense]) {
+        const pose = motion.pose(pl, ctx, (i + 1) / 60, null);
+        const J = m.rig.solve(pose, pl, m.rig.buildOf(pl), 1, pl.x, pl.y);
+        const rx = J.arms[1].sh[0] - J.arms[0].sh[0], ry = J.arms[1].sh[1] - J.arms[0].sh[1], rl = Math.hypot(rx, ry) || 1;
+        for (let s = 0; s < 2; s++) {
+          const a = J.arms[s];
+          const l1 = Math.hypot(a.elbow[0] - a.sh[0], a.elbow[1] - a.sh[1], a.elbow[2] - a.sh[2]);
+          const l2 = Math.hypot(a.hand[0] - a.elbow[0], a.hand[1] - a.elbow[1], a.hand[2] - a.elbow[2]);
+          if (Math.abs(l1 - m.rig.DIM.upperArm * J.k) > 0.01 || Math.abs(l2 - m.rig.DIM.foreArm * J.k) > 0.01) badBoneLen++;
+          if (pose.kind === "rush" && !pose.engaged && !pose.handTarget && (pose.rise === undefined || pose.rise >= 1) && Math.hypot(pl.vx || 0, pl.vy || 0) > 2) {
+            const fl = (((a.elbow[0] - a.sh[0]) * rx + (a.elbow[1] - a.sh[1]) * ry) / rl) * (s ? 1 : -1) / J.k;
+            if (fl > freeRushMaxFlare) freeRushMaxFlare = fl;
+          }
+        }
+        const eb = J.arms.map((a) => [a.elbow[0] - J.pelvis[0], a.elbow[1] - J.pelvis[1], a.elbow[2] - J.pelvis[2]]);
+        const ns = [bendNormal(J.arms[0]), bendNormal(J.arms[1])];
+        const h = prev.get(pl.id);
+        const pn = prevN.get(pl.id);
+        if (h && h.length === 2 && pn && i > 15) {
+          if (pose.kind === "run") runFrames++;
+          for (let s = 0; s < 2; s++) {
+            const dv = Math.hypot((eb[s][0] - 2 * h[1][s][0] + h[0][s][0]) * 60, (eb[s][1] - 2 * h[1][s][1] + h[0][s][1]) * 60, (eb[s][2] - 2 * h[1][s][2] + h[0][s][2]) * 60);
+            if (dv > 15) {
+              if (pose.kind === "run") runOver15++;
+              else if (pose.kind === "block" || pose.kind === "rush") lineOver15++;
+            }
+            if (ns[s] && pn[s]) {
+              const ang = (Math.acos(Math.max(-1, Math.min(1, ns[s][0] * pn[s][0] + ns[s][1] * pn[s][1] + ns[s][2] * pn[s][2]))) * 180) / Math.PI;
+              if (ang > 60) drawnFlips++;
+            }
+          }
+        }
+        prev.set(pl.id, h ? [h[1] || h[0], eb] : [eb]);
+        prevN.set(pl.id, ns);
+      }
+    }
+  }
+  assert.strictEqual(badBoneLen, 0, `drawn fallback stretched arm bones ${badBoneLen} times`);
+  assert.ok(runFrames > 1000 && runOver15 / runFrames < 0.05, `drawn run elbow >15 yd/s rate ${(100 * runOver15 / Math.max(1, runFrames)).toFixed(2)}% (${runOver15}/${runFrames})`);
+  assert.ok(drawnFlips <= 50, `drawn elbow >60deg flips=${drawnFlips}`);
+  assert.ok(lineOver15 <= 4, `drawn block/rush elbow >15 yd/s count=${lineOver15}`);
+  assert.ok(freeRushMaxFlare < 0.22, `drawn free-rusher elbow flared ${freeRushMaxFlare.toFixed(3)} yd sideways`);
 });
 
 test("lineman engagement intent releases cleanly on shed, pumps free-rusher sprint arms, and avoids shed elbow flips", async () => {

@@ -64,6 +64,24 @@ function ik(out, a, b, l1, l2, hx, hy, hz, floor = 0) {
     dz *= k;
     d = max;
   }
+  const min = Math.abs(l1 - l2) * 1.001 + 1e-4;
+  if (d < min) {
+    if (d < 1e-5) {
+      const hl = Math.hypot(hx, hy, hz) || 1;
+      dx = (-hx / hl) * min;
+      dy = (-hy / hl) * min;
+      dz = (-hz / hl) * min;
+    } else {
+      const k = min / d;
+      dx *= k;
+      dy *= k;
+      dz *= k;
+    }
+    b[0] = a[0] + dx;
+    b[1] = a[1] + dy;
+    b[2] = a[2] + dz;
+    d = min;
+  }
   const ux = dx / d;
   const uy = dy / d;
   const uz = dz / d;
@@ -198,12 +216,13 @@ export function solve(o, p, build, scale = 1, ox = p.x, oy = p.y) {
     const adz = hand[2] - sh[2];
     const ad = Math.hypot(adx, ady, adz) || 1;
     const h1l = Math.hypot(h1[0], h1[1], h1[2]) || 1;
-    const align = Math.abs((adx * h1[0] + ady * h1[1] + adz * h1[2]) / (ad * h1l));
+    const rawDot = (adx * h1[0] + ady * h1[1] + adz * h1[2]) / (ad * h1l);
     let eh = h1;
-    if (align > 0.72) {
-      const t = Math.min(1, (align - 0.72) / 0.22);
+    const trench = o.kind === "block" || (o.kind === "rush" && (o.engaged || o.rise < 1 || (o.handTarget && o.handTarget.role === "sackReach")));
+    if (trench && !(o.reach > 0.03) && rawDot > 0.85) {
+      const t = Math.min(1, (rawDot - 0.85) / 0.12);
       const s = t * t * (3 - 2 * t);
-      const h2 = dir(-0.15, side * 0.95, -0.25);
+      const h2 = dir(-0.5, side * 0.5, -1.25);
       eh = [h1[0] + (h2[0] - h1[0]) * s, h1[1] + (h2[1] - h1[1]) * s, h1[2] + (h2[2] - h1[2]) * s];
     }
     ik(elbow, sh, hand, DIM.upperArm * k, DIM.foreArm * k, eh[0], eh[1], eh[2], 0.05 * k);
