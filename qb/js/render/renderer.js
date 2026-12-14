@@ -369,14 +369,14 @@ export function render(ctx, cam, state, view, W, H, now) {
   }
 
   // QB eye cone (the vision fog replaces it when vision is on) and the pocket clock ring.
-  if (state.qbEyes && state.phase !== "dead" && !state.blind && !view.huddle && !vis) {
+  if (!view.coach && state.qbEyes && state.phase !== "dead" && !state.blind && !view.huddle && !vis) {
     const q = state.qb;
     const a = state.qbEyes.angle;
     const len = 16;
     const spread = 0.16;
     groundPoly(ctx, cam, [[q.x, q.y], [q.x + Math.cos(a - spread) * len, q.y + Math.sin(a - spread) * len], [q.x + Math.cos(a + spread) * len, q.y + Math.sin(a + spread) * len]], `rgba(255,255,255,${0.08 + Math.min(state.qbEyes.stare, 1.2) * 0.1})`);
   }
-  if ((state.phase === "live" || presnap) && state.ball.state === "held" && !view.huddle) {
+  if (!view.coach && (state.phase === "live" || presnap) && state.ball.state === "held" && !view.huddle) {
     const q = state.qb;
     const ttc = presnap ? 3 : state.pressure.ttc;
     const frac = Math.max(0, Math.min(1, ttc / 2.6));
@@ -471,7 +471,7 @@ export function render(ctx, cam, state, view, W, H, now) {
 
 
   // Play-action: the QB has his back to the defense.
-  if (state.blind) {
+  if (!view.coach && state.blind) {
     ctx.fillStyle = "rgba(5,10,20,0.55)";
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = "rgba(255,255,255,0.8)";
@@ -481,7 +481,7 @@ export function render(ctx, cam, state, view, W, H, now) {
   }
   if (view.tele) drawTele(ctx, cam, view.tele);
   drawWeather(ctx, state.weather, cam, now, detail, theme);
-  drawPressure(ctx, cam, state, W, H);
+  if (!view.coach) drawPressure(ctx, cam, state, W, H);
   drawReplayGraphics(ctx, W, H, now, !!view.replay, theme);
 }
 

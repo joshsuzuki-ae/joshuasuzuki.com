@@ -10,6 +10,9 @@ import { readColor } from "./scene.js";
 const FONT = '"Barlow Condensed", "Arial Narrow", system-ui, sans-serif';
 const SHORT = { LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", LCB: "CB", RCB: "CB", NB: "NB", FS: "FS", SS: "SS", MIKE: "M", WILL: "W", SAM: "S", DIME: "DB" };
 
+export const blindfoldShown = (s, { coach = false } = {}) => !coach && !!s.blind;
+export const pressureVignetteShown = (s, { coach = false } = {}) => !coach && s.phase === "live" && !!s.ball && s.ball.state === "held" && !!s.pressure;
+
 // A receiver's badge: his read number on his color, his name, and the route
 // when he is the one in focus. `placed` keeps badges off each other.
 function chip(g, x, y, o) {
@@ -178,8 +181,9 @@ export function drawOverlay(o) {
     }
   }
 
+  const coach = !!view.coach;
   // Play-action: his back is to the defense.
-  if (s.blind) {
+  if (blindfoldShown(s, { coach })) {
     g.fillStyle = "rgba(5,10,20,0.55)";
     g.fillRect(0, 0, W, H);
     g.fillStyle = "rgba(255,255,255,0.9)";
@@ -190,7 +194,7 @@ export function drawOverlay(o) {
   }
 
   // Pressure: the edge of the screen he is coming from goes red.
-  if (s.phase === "live" && s.ball.state === "held" && s.pressure) {
+  if (pressureVignetteShown(s, { coach })) {
     const pr = s.pressure;
     const k = pr.level === "hurried" ? 0.75 : pr.level === "muddy" ? 0.4 : pr.ttc < 1.6 ? 0.15 : 0;
     const r = k ? s.byId[pr.rusherId] : null;
