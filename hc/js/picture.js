@@ -59,12 +59,14 @@ export function createDrawnSeparator() {
   const lastRaw = new Map();
   let lastById = null;
   let deadKey = null;
+  let deadTargets = null;
 
   const clear = () => {
     offsets.clear();
     lastRaw.clear();
     lastById = null;
     deadKey = null;
+    deadTargets = null;
   };
 
   function apply(state, { figScale = 1.25, dt = 0, cut = false, lead = 0, pose = null, W = 0, H = 0, on3d = false } = {}) {
@@ -77,60 +79,69 @@ export function createDrawnSeparator() {
       lastRaw.clear();
       lastById = state.byId || null;
       deadKey = null;
+      deadTargets = null;
     }
 
     const presnap = state.phase === "presnap";
     const dead = state.phase === "dead";
-    if (!dead) deadKey = null;
-
-    // On 3D Gameday, scene.js already owns live separation (apart.update with
-    // freed-rusher brush/easing), post-whistle tackle carry/back-fall/coasting
-    // (tacklePlan/tackleCarry/after.update/captured.js), and non-overlapping
-    // defender tags (overlay.js placeTagBox). Mutating state.p.x/y after the
-    // snap there fights the tackle carry and jumps piles at the whistle, so on
-    // 3D we only ease out any pre-snap residual offset after the snap and leave
-    // live play and dead ball untouched.
-    if (on3d && !presnap) {
-      if (offsets.size === 0) return () => {};
-      const returnStep = dead ? 0 : 3.0 * Math.max(0, dt || 0);
-      const touched = [];
-      for (const p of [...state.offense, ...state.defense]) {
-        const off = offsets.get(p.id);
-        if (!off) continue;
-        let ox = off[0];
-        let oy = off[1];
-        if (returnStep > 0) {
-          const mag = hypot(ox, oy);
-          if (mag <= returnStep) {
-            offsets.delete(p.id);
-            continue;
-          }
-          const k = (mag - returnStep) / mag;
-          ox *= k;
-          oy *= k;
-          offsets.set(p.id, [ox, oy]);
-        }
-        touched.push([p, p.x, p.y]);
-        p.x += ox;
-        p.y += oy;
-      }
-      if (touched.length === 0) return () => {};
-      return () => {
-        for (const [p, sx, sy] of touched) {
-          p.x = sx;
-          p.y = sy;
-        }
-      };
+    if (!dead) {
+      deadKey = null;
+      deadTargets = null;
     }
 
     const effLead = dead ? 0 : lead;
     const isRunFilm = !!(state.run && state.phase === "yac");
     const scale = Math.max(1, figScale || 1);
     const moverId = presnap && state.motion && !state.motion.done ? state.motion.id : null;
+    const airRemain =
+      state.phase === "air" && state.ball && state.ball.state === "air" && state.ball.releaseT != null
+        ? (state.ball.T || 0) - (state.t - state.ball.releaseT)
+        : Infinity;
+    const airTargetId =
+      on3d && airRemain < 0.45
+        ? state.ball.targetId || (state.throwInfo && state.throwInfo.targetId) || null
+        : null;
     const carrierId = !presnap
-      ? state.carrier || (state.ball && state.ball.state === "held" && state.qb ? state.qb.id : null)
+      ? state.carrier || (state.ball && state.ball.state === "held" && state.qb ? state.qb.id : null) || airTargetId
       : null;
     const fallers = dead && state.result ? whoFalls(state) : null;
+
+    // On 3D Gameday, the shared engine's tackle carry owns only the ball carrier
+    // (or targeted receiver on ball arrival) and the closing tackler from contact
+    // approach to the ground. Everyone else stays separated in live play and eases
+    // apart cleanly after the whistle.
+    const liveContact = new Map();
+    let tacklerId = null;
+    if (on3d && !presnap && !dead && carrierId) {
+      const carrier =
+        (state.byId && state.byId[carrierId]) ||
+        state.offense.find((p) => p.id === carrierId) ||
+        state.defense.find((p) => p.id === carrierId) ||
+        null;
+      if (carrier) {
+        const foes = carrier.side === "O" ? state.defense : state.offense;
+        const openField = state.phase === "yac" || state.phase === "air";
+        const contactR = openField ? 1.95 : 1.75;
+        let bestDist = Infinity;
+        for (const d of foes) {
+          if (d.down > 0) continue;
+          const dist = hypot(d.x - carrier.x, d.y - carrier.y);
+          if (dist >= contactR) continue;
+          const closingLive =
+            openField ||
+            state.qbRunner ||
+            !d.rush ||
+            d.rush.phase === "free" ||
+            dist < 1.15;
+          if (!closingLive) continue;
+          liveContact.set(d.id, dist);
+          if (dist < bestDist) {
+            bestDist = dist;
+            tacklerId = d.id;
+          }
+        }
+      }
+    }
 
     const active = [];
     for (const p of state.offense) if (dead || !(p.down > 0) || p.block) active.push(p);
@@ -142,17 +153,42 @@ export function createDrawnSeparator() {
     const poseTag = pose && W > 0 && H > 0
       ? `${Math.round(W)}x${Math.round(H)}:${scale}:${Math.round(pose.x * 10)},${Math.round(pose.y * 10)},${Math.round(pose.z * 10)},${Math.round(pose.ly * 10)},${Math.round(pose.fov)}`
       : `${scale}`;
-    if (dead && deadKey === poseTag) {
+
+    const applyDeadEase = () => {
+      const step = !on3d || cut ? Infinity : 6.0 * Math.max(0, dt || 0);
       const savedX = new Array(n);
       const savedY = new Array(n);
       for (let i = 0; i < n; i++) {
         const p = active[i];
         savedX[i] = p.x;
         savedY[i] = p.y;
-        const off = offsets.get(p.id);
-        if (off) {
-          p.x += off[0];
-          p.y += off[1];
+        if (fallers && fallers.has(p.id)) {
+          offsets.delete(p.id);
+          continue;
+        }
+        const tgt = deadTargets ? deadTargets.get(p.id) : null;
+        const tx = tgt ? tgt[0] : 0;
+        const ty = tgt ? tgt[1] : 0;
+        const cur = offsets.get(p.id);
+        let ox = cur ? cur[0] : 0;
+        let oy = cur ? cur[1] : 0;
+        const dx = tx - ox;
+        const dy = ty - oy;
+        const rem = hypot(dx, dy);
+        if (rem <= step) {
+          ox = tx;
+          oy = ty;
+        } else if (rem > 1e-6) {
+          const k = step / rem;
+          ox += dx * k;
+          oy += dy * k;
+        }
+        if (Math.abs(ox) > 1e-5 || Math.abs(oy) > 1e-5) {
+          offsets.set(p.id, [ox, oy]);
+          p.x += ox;
+          p.y += oy;
+        } else {
+          offsets.delete(p.id);
         }
       }
       return () => {
@@ -161,6 +197,10 @@ export function createDrawnSeparator() {
           active[i].y = savedY[i];
         }
       };
+    };
+
+    if (dead && deadKey === poseTag && deadTargets) {
+      return applyDeadEase();
     }
 
     const bx = new Array(n);
@@ -181,6 +221,11 @@ export function createDrawnSeparator() {
       const ey = p.y + (p.vy || 0) * effLead;
       bx[i] = ex;
       by[i] = ey;
+      if ((fallers && fallers.has(p.id)) || (on3d && !presnap && !dead && p.id === carrierId && p.id !== airTargetId)) {
+        x[i] = ex;
+        y[i] = ey;
+        continue;
+      }
       const prevRaw = lastRaw.get(p.id);
       const jumped = prevRaw && hypot(ex - prevRaw[0], ey - prevRaw[1]) > 1.5;
       const prev = jumped ? null : offsets.get(p.id);
@@ -196,6 +241,18 @@ export function createDrawnSeparator() {
           ox *= k;
           oy *= k;
         }
+      }
+      if (on3d && !presnap && !dead && p.id === airTargetId) {
+        const keep = clamp((airRemain - 0.12) / 0.33, 0, 1);
+        ox *= keep;
+        oy *= keep;
+      } else if (on3d && !presnap && !dead && liveContact.has(p.id)) {
+        // Ease a closing tackler onto exact simulation coordinates before contact
+        // so tacklePlan/tackleCarry/inFront see the true impact geometry.
+        const dist = liveContact.get(p.id);
+        const keep = clamp((dist - 1.25) / 1.0, 0, 1);
+        ox *= keep;
+        oy *= keep;
       }
       x[i] = ex + ox;
       y[i] = ey + oy;
@@ -217,6 +274,16 @@ export function createDrawnSeparator() {
         x[i] = bx[i] + dx * k;
         y[i] = by[i] + dy * k;
       }
+    };
+
+    const isTackleLocked = (p) => {
+      if (fallers && fallers.has(p.id)) return true;
+      if (on3d && !presnap && !dead) {
+        if (p.id === carrierId) return true;
+        if (p.id === tacklerId) return true;
+        if (liveContact.has(p.id) && liveContact.get(p.id) < 1.25) return true;
+      }
+      return false;
     };
 
     const separateBodies = (maxPasses) => {
@@ -267,6 +334,17 @@ export function createDrawnSeparator() {
             const b = active[j];
             if (isUnderCenterQbCenter(state, a, b, bx[i], by[i], bx[j], by[j])) continue;
             if (fallers && fallers.has(a.id) && fallers.has(b.id)) continue;
+            if (on3d && !presnap && !dead) {
+              // Let a closing tackler stay on his true path into the ball carrier.
+              if ((a.id === carrierId && liveContact.has(b.id)) || (b.id === carrierId && liveContact.has(a.id))) continue;
+              // Let scene.js's freed-rusher / beaten-blocker step-aside own that single pair.
+              if (
+                (a.rush && a.rush.phase === "free" && a.rush.blockerId === b.id) ||
+                (b.rush && b.rush.phase === "free" && b.rush.blockerId === a.id)
+              ) {
+                continue;
+              }
+            }
 
             // Match scene.js's `bodiesApart * figScale` (plus a small sway cushion
             // for pre-snap defenders and breathing room for dead-ball defender tags).
@@ -281,10 +359,25 @@ export function createDrawnSeparator() {
             moved = true;
 
             // Pair weights: keep stationary offense anchored when the motion man
-            // crosses behind them, and keep the ball carrier on his true path.
+            // crosses behind them, and keep the tackle pair / ball carrier anchored.
             let wa = 0.5;
             let wb = 0.5;
-            if (presnap && moverId) {
+            const aLocked = isTackleLocked(a);
+            const bLocked = isTackleLocked(b);
+            if (aLocked && bLocked) {
+              if (a.id === tacklerId && b.id !== carrierId) {
+                wa = 0;
+                wb = 1;
+              } else if (b.id === tacklerId && a.id !== carrierId) {
+                wa = 1;
+                wb = 0;
+              } else {
+                continue;
+              }
+            } else if (aLocked || bLocked) {
+              wa = aLocked ? 0 : 1;
+              wb = 1 - wa;
+            } else if (presnap && moverId) {
               if (a.id === moverId && b.side === "O") {
                 wa = 1;
                 wb = 0;
@@ -302,9 +395,6 @@ export function createDrawnSeparator() {
                 wa = 0.15;
                 wb = 0.85;
               }
-            } else if (fallers && (fallers.has(a.id) || fallers.has(b.id))) {
-              wa = fallers.has(a.id) ? 0 : 1;
-              wb = 1 - wa;
             } else if (carrierId) {
               if (a.id === carrierId && b.id !== carrierId) {
                 wa = isRunFilm ? 0 : 0.15;
@@ -397,20 +487,24 @@ export function createDrawnSeparator() {
     separateBodies(10);
 
     // Space post-whistle defender tags strictly by where they land on screen so
-    // defenders at different depths (e.g. FS behind CB near a sideline) never sit flush.
+    // defenders at different depths (e.g. FS behind CB near a sideline) never sit flush,
+    // without moving any defender involved in the tackle (`fallers`).
     if (dead && pose && W > 0 && H > 0) {
       const basis = poseBasis(pose, W / Math.max(1, H));
       const headZ = 2.0 * scale + 0.2;
       const defIdx = [];
-      for (let i = 0; i < n; i++) if (active[i].side === "D" && !(fallers && fallers.has(active[i].id))) defIdx.push(i);
+      for (let i = 0; i < n; i++) if (active[i].side === "D") defIdx.push(i);
       const minTagDx = 46;
       const tagOverlapY = 30;
       for (let pass = 0; pass < 12; pass++) {
         let moved = false;
         for (let ai = 0; ai < defIdx.length; ai++) {
           const i = defIdx[ai];
+          const iFell = !!(fallers && fallers.has(active[i].id));
           for (let bi = ai + 1; bi < defIdx.length; bi++) {
             const j = defIdx[bi];
+            const jFell = !!(fallers && fallers.has(active[j].id));
+            if (iFell && jFell) continue;
             const pi = projectNorm(basis, x[i], y[i], headZ);
             const pj = projectNorm(basis, x[j], y[j], headZ);
             if (!pi || !pj) continue;
@@ -429,30 +523,38 @@ export function createDrawnSeparator() {
             const yi0 = y[i];
             const xj0 = x[j];
             const yj0 = y[j];
-            const shiftI = (needPx * 0.5) / Math.max(8, ppi);
-            const shiftJ = (needPx * 0.5) / Math.max(8, ppj);
-            x[i] -= basis.R[0] * dir * shiftI;
-            y[i] -= basis.R[1] * dir * shiftI;
-            x[j] += basis.R[0] * dir * shiftJ;
-            y[j] += basis.R[1] * dir * shiftJ;
-            clampPlayer(i);
-            clampPlayer(j);
+            const shareI = iFell ? 0 : jFell ? 1 : 0.5;
+            const shareJ = jFell ? 0 : iFell ? 1 : 0.5;
+            if (shareI > 0) {
+              const shiftI = (needPx * shareI) / Math.max(8, ppi);
+              x[i] -= basis.R[0] * dir * shiftI;
+              y[i] -= basis.R[1] * dir * shiftI;
+              clampPlayer(i);
+            }
+            if (shareJ > 0) {
+              const shiftJ = (needPx * shareJ) / Math.max(8, ppj);
+              x[j] += basis.R[0] * dir * shiftJ;
+              y[j] += basis.R[1] * dir * shiftJ;
+              clampPlayer(j);
+            }
             // If one defender hit the sideline or maxOff clamp, give the remaining
-            // pixel shift to the unconstrained partner so tags still clear on screen.
-            const gotI = (-(x[i] - xi0) * basis.R[0] - (y[i] - yi0) * basis.R[1]) * dir * ppi;
-            const gotJ = ((x[j] - xj0) * basis.R[0] + (y[j] - yj0) * basis.R[1]) * dir * ppj;
-            const remPx = needPx - (gotI + gotJ);
-            if (remPx > 1) {
-              if (gotI < needPx * 0.45) {
-                const extraJ = remPx / Math.max(8, ppj);
-                x[j] += basis.R[0] * dir * extraJ;
-                y[j] += basis.R[1] * dir * extraJ;
-                clampPlayer(j);
-              } else if (gotJ < needPx * 0.45) {
-                const extraI = remPx / Math.max(8, ppi);
-                x[i] -= basis.R[0] * dir * extraI;
-                y[i] -= basis.R[1] * dir * extraI;
-                clampPlayer(i);
+            // pixel shift to the unconstrained non-faller partner so tags still clear on screen.
+            if (!iFell && !jFell) {
+              const gotI = (-(x[i] - xi0) * basis.R[0] - (y[i] - yi0) * basis.R[1]) * dir * ppi;
+              const gotJ = ((x[j] - xj0) * basis.R[0] + (y[j] - yj0) * basis.R[1]) * dir * ppj;
+              const remPx = needPx - (gotI + gotJ);
+              if (remPx > 1) {
+                if (gotI < needPx * 0.45) {
+                  const extraJ = remPx / Math.max(8, ppj);
+                  x[j] += basis.R[0] * dir * extraJ;
+                  y[j] += basis.R[1] * dir * extraJ;
+                  clampPlayer(j);
+                } else if (gotJ < needPx * 0.45) {
+                  const extraI = remPx / Math.max(8, ppi);
+                  x[i] -= basis.R[0] * dir * extraI;
+                  y[i] -= basis.R[1] * dir * extraI;
+                  clampPlayer(i);
+                }
               }
             }
             if (hypot(x[i] - xi0, y[i] - yi0) > 1e-4 || hypot(x[j] - xj0, y[j] - yj0) > 1e-4) moved = true;
@@ -461,6 +563,21 @@ export function createDrawnSeparator() {
         if (!moved) break;
         separateBodies(3);
       }
+    }
+
+    if (dead) {
+      deadTargets = new Map();
+      lastRaw.clear();
+      for (let i = 0; i < n; i++) {
+        const p = active[i];
+        lastRaw.set(p.id, [bx[i], by[i]]);
+        if (fallers && fallers.has(p.id)) continue;
+        const ox = x[i] - bx[i];
+        const oy = y[i] - by[i];
+        if (Math.abs(ox) > 1e-5 || Math.abs(oy) > 1e-5) deadTargets.set(p.id, [ox, oy]);
+      }
+      deadKey = poseTag;
+      return applyDeadEase();
     }
 
     offsets.clear();
@@ -474,7 +591,6 @@ export function createDrawnSeparator() {
       p.x = x[i] - (p.vx || 0) * effLead;
       p.y = y[i] - (p.vy || 0) * effLead;
     }
-    if (dead) deadKey = poseTag;
 
     return () => {
       for (let i = 0; i < n; i++) {

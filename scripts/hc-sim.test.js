@@ -2625,7 +2625,7 @@ test("dead-ball separator keeps tackle piles and defender tags spaced through th
   }
 });
 
-test("3D separator yields post-snap to shared engine sack carry, head-on wrap, and back-fall trim", async () => {
+test("3D separator hands only tackle carry to engine while holding non-tackle live bodies, piles, and tags apart", async () => {
   if (!globalThis.location) globalThis.location = { search: "" };
   const m = await modules();
   const pic = await load("hc/js/picture.js");
@@ -2642,11 +2642,20 @@ test("3D separator yields post-snap to shared engine sack carry, head-on wrap, a
   const safe = pic.resultSafeBand({ w: W, h: H, topPx: 110, resH: 220 });
 
   const run3d = (cfg, withSep) => {
-    const call = m.call.normalizeCall({ book: cfg.book, personnel: "11", formation: cfg.formation, dir: 1, motion: "none", protection: "slide", play: cfg.play, tempo: "normal" });
+    const call = m.call.normalizeCall({
+      book: cfg.book,
+      personnel: cfg.pers || "11",
+      formation: cfg.formation,
+      dir: 1,
+      motion: cfg.motion || "none",
+      protection: cfg.protection || "slide",
+      play: cfg.play,
+      tempo: "normal",
+    });
     const play = m.snap.createPlay({
       call,
-      defense: { coverage: cfg.cov, personnel: "base", front: "four", blitz: cfg.blitz, press: 0, disguise: 0, shell: null, leverage: 0 },
-      sit: { down: 1, toGo: 10, los: 35, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
+      defense: { coverage: cfg.cov, personnel: "base", front: "four", blitz: cfg.blitz || 5, press: 0, disguise: 0, shell: null, leverage: 0 },
+      sit: { down: 1, toGo: 10, los: cfg.los || 35, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
       seed: cfg.seed,
       team,
       lineup: m.roster.lineupFor(team, FORMATIONS[call.formation]),
@@ -2662,6 +2671,7 @@ test("3D separator yields post-snap to shared engine sack carry, head-on wrap, a
     let fallers = null;
     let wasLoose = false;
     const prevDrawn = new Map();
+    const lying = [];
     let maxWhistleJump = 0;
     let tacklerWhistleJump = 0;
     let planSnap = null;
@@ -2670,6 +2680,8 @@ test("3D separator yields post-snap to shared engine sack carry, head-on wrap, a
     let head0 = null;
     let head25 = null;
     let tagOverlaps = 0;
+    let liveClips = 0;
+    let deadPiles10 = 0;
 
     for (let ticks = 0; ticks < 2000; ticks++) {
       if (!play.result) play.tick();
@@ -2689,7 +2701,7 @@ test("3D separator yields post-snap to shared engine sack carry, head-on wrap, a
         const ctx = { state: s, lead: 0, huddle: false, fallers, deadFor, replay: false, snap: ticks === 0, eyes: undefined, eyesUp: 0, alone: false };
         const lunged = tackleEase(s, fallers, deadFor);
         const out = shoveEase(s, deadFor) || [];
-        after.update(s, { deadFor, dt, replay: false, fallers, down: cap.down, bodies: [], apart, scale, shoved: out, huddle: false, home: "O" });
+        after.update(s, { deadFor, dt, replay: false, fallers, down: cap.down, bodies: lying, apart, scale, shoved: out, huddle: false, home: "O" });
         before.update(s, { now, cut: ticks === 0, scale });
         const list = [];
         for (const p of [...s.offense, ...s.defense]) {
@@ -2713,10 +2725,32 @@ test("3D separator yields post-snap to shared engine sack carry, head-on wrap, a
         }
         if (!dead) apart.update(list, scale, dt, ticks === 0 || wasLoose, !presnap);
         wasLoose = dead;
+        lying.length = 0;
         const joints = new Map();
         for (const it of list) {
           it.J = cap.joints(it, ctx, now, scale);
           joints.set(it.p.id, it.J);
+          if (cap.down(it.p.id) || it.pose.kind === "down") {
+            const J = it.J;
+            lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
+          }
+        }
+
+        if (!presnap && !dead) {
+          const cid = s.carrier || (s.ball && s.ball.state === "held" && s.qb ? s.qb.id : null);
+          for (let i = 0; i < list.length; i++) {
+            const a = list[i];
+            if (a.p.down > 0 && !a.p.block) continue;
+            for (let j = i + 1; j < list.length; j++) {
+              const b = list[j];
+              if (b.p.down > 0 && !b.p.block) continue;
+              if (a.p.block === b.p.id || b.p.block === a.p.id) continue;
+              if ((a.p.block && a.p.block.rusherId === b.p.id) || (b.p.block && b.p.block.rusherId === a.p.id)) continue;
+              if ((a.p.rush && a.p.rush.blockerId === b.p.id) || (b.p.rush && b.p.rush.blockerId === a.p.id)) continue;
+              if (cid && ((a.p.id === cid && b.p.side === "D") || (b.p.id === cid && a.p.side === "D"))) continue;
+              if (Math.hypot(a.x - b.x, a.y - b.y) < 0.5) liveClips++;
+            }
+          }
         }
 
         if (dead && deadFor === 0) {
@@ -2762,6 +2796,14 @@ test("3D separator yields post-snap to shared engine sack carry, head-on wrap, a
             }
           }
         }
+        if (dead && Math.abs(deadFor - 1.0) < 0.01) {
+          for (let i = 0; i < list.length; i++) {
+            for (let j = i + 1; j < list.length; j++) {
+              if (fallers && fallers.has(list[i].p.id) && fallers.has(list[j].p.id)) continue;
+              if (Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y) < 0.78) deadPiles10++;
+            }
+          }
+        }
         if (dead && planSnap) {
           const jc = joints.get(planSnap.carrier);
           const jt = joints.get(planSnap.tackler);
@@ -2774,19 +2816,21 @@ test("3D separator yields post-snap to shared engine sack carry, head-on wrap, a
         }
         prevDrawn.clear();
         for (const it of list) prevDrawn.set(it.p.id, [it.x, it.y]);
-        if (dead && deadFor >= 1.0) break;
+        if (dead && deadFor >= 1.05) break;
       } finally {
         if (restore) restore();
       }
     }
-    return { kind: play.result?.kind, planSnap, maxWhistleJump, tacklerWhistleJump, a0, aEnd, head0, head25, tagOverlaps };
+    return { kind: play.result?.kind, planSnap, maxWhistleJump, tacklerWhistleJump, a0, aEnd, head0, head25, tagOverlaps, liveClips, deadPiles10 };
   };
 
   const cases = [
     { name: "sack_s8", book: "shanahan", formation: "gunTrips", play: "drift", cov: "cover1", blitz: 6, seed: 8, expectBack: true },
     { name: "sack_s28", book: "shanahan", formation: "gunTrips", play: "yankee", cov: "cover0", blitz: 6, seed: 28, expectBack: true },
-    { name: "yac_jump_s6", book: "reid", formation: "gunTrips", play: "stick", cov: "cover2", blitz: 5, seed: 6 },
-    { name: "yac_headon_s58", book: "shanahan", formation: "gunDoubles", play: "paCrossers", cov: "fireZone", blitz: 6, seed: 58, expectInFront: true },
+    { name: "yac_jump_s6", book: "reid", formation: "gunTrips", play: "stick", cov: "cover2", blitz: 5, seed: 6, expectZeroClips: true },
+    { name: "yac_headon_s58", book: "shanahan", formation: "gunDoubles", play: "paCrossers", cov: "fireZone", blitz: 6, seed: 58, expectInFront: true, expectZeroClips: true },
+    { name: "iPro_drift_s11", book: "shanahan", pers: "21", formation: "iPro", motion: "across", protection: "weak", play: "drift", cov: "cover3", blitz: 5, los: 30, seed: 11, expectZeroClips: true },
+    { name: "bubble_s2", book: "shanahan", pers: "11", formation: "gunTrips", play: "bubbleScreen", cov: "cover1", blitz: 5, los: 24, seed: 2, expectZeroClips: true },
   ];
   for (const tc of cases) {
     const raw = run3d(tc, false);
@@ -2795,6 +2839,10 @@ test("3D separator yields post-snap to shared engine sack carry, head-on wrap, a
     assert.ok(withSep.maxWhistleJump < 0.3, `${tc.name}: pile jumped ${withSep.maxWhistleJump.toFixed(3)} yd at whistle`);
     assert.ok(withSep.tacklerWhistleJump < 0.25, `${tc.name}: tackler jumped ${withSep.tacklerWhistleJump.toFixed(3)} yd at whistle`);
     assert.equal(withSep.tagOverlaps, 0, `${tc.name}: dead-ball defender tags overlapped`);
+    assert.equal(withSep.deadPiles10, 0, `${tc.name}: dead-ball non-tackle bodies stayed piled at 1.0s`);
+    if (tc.expectZeroClips) {
+      assert.equal(withSep.liveClips, 0, `${tc.name}: non-block/non-tackle live bodies clipped <0.50 yd (${withSep.liveClips} pair-ticks)`);
+    }
     if (tc.expectBack) {
       assert.equal(withSep.planSnap.back, true, `${tc.name}: sacked QB must fall backward`);
       assert.ok(withSep.head25 < withSep.head0 - 0.35, `${tc.name}: sacked QB eyes must start dropping from whistle (${withSep.head0.toFixed(2)} -> ${withSep.head25.toFixed(2)})`);
