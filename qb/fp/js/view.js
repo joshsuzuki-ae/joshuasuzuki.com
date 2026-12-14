@@ -8,8 +8,11 @@ import { FORMATIONS } from "../../js/sim/offense.js";
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
 const STANDING = 1.85; // eye height in yards before the world has drawn him
-const FOV = { line: 64, underCenter: 72, live: 66, air: 52, yac: 56 };
-const UC_BACK = 2.85; // yards behind LOS for under-center pre-snap framing so all 5 OL and the ball stay in view
+const FOV = { line: 64, underCenter: 78, live: 66, air: 52, yac: 56 };
+const UC_BACK = 1.85; // yards behind LOS for under-center pre-snap framing (ahead of motion/shift lanes at -2.15..-2.20)
+const UC_PITCH = -0.15;
+const UC_FOV_BLEND = 0.5;
+export const UC_FRAMING = Object.freeze({ back: UC_BACK, fov: FOV.underCenter, pitch: UC_PITCH, fovBlend: UC_FOV_BLEND });
 export const SNAP_TIME = { gun: 0.3, pistol: 0.25, center: 0.14 };
 
 export function snapDuration(s) {
@@ -178,16 +181,23 @@ function goal(view, s, ctx, out) {
   if (s.phase === "presnap") {
     if (under && Number.isFinite(s.los) && out.y > s.los - UC_BACK) {
       out.y = s.los - UC_BACK;
-      out.pitch = -0.13 + ctx.look.pitch;
+      out.pitch = UC_PITCH + ctx.look.pitch;
       out.fov = FOV.underCenter;
     }
     return out;
   }
 
   out.fov = FOV.live;
-  if (under && s.phase === "live" && !s.qbRunner && Number.isFinite(s.los) && s.t < 0.42 && out.y > s.los - UC_BACK) {
-    const keep = 1 - smooth(s.t / 0.42);
-    out.y -= keep * (out.y - (s.los - UC_BACK));
+  // Hold the camera behind its pre-snap under-center offset until the dropback
+  // naturally passes it, so the snap glides backward instead of lunging forward.
+  if (under && s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && Number.isFinite(s.los)) {
+    const dropSoFar = Math.max(0, s.los - 0.9 - out.y);
+    const floorY = s.los - UC_BACK - dropSoFar * 0.12;
+    if (out.y > floorY) out.y = floorY;
+    if (!view.snapped && !(s.moveInput && s.moveInput.y > 0) && out.y > view.y) out.y = view.y;
+  }
+  if (under && s.phase === "live" && !s.qbRunner && s.t < UC_FOV_BLEND) {
+    const keep = 1 - smooth(s.t / UC_FOV_BLEND);
     out.fov = FOV.live + (FOV.underCenter - FOV.live) * keep;
   }
   out.z += deepBallRise(s, ctx.deadFor);
@@ -479,4 +489,51 @@ export function sitSnapCamera(kind, t, los, ballX, out = {}) {
   out.roll = -0.025 * kneeK;
   out.fov = FOV.underCenter - 6 * kneeK;
   return out;
+}
+
+// Separate overlapping screen-space badges vertically (especially clamped
+// off-screen read numbers pinned along the left/right edges) while keeping
+// every mark inside [minY, maxY].
+export function separateMarks(marks, { minY = 106, maxY = 600, gapX = 28, gapY = 28 } = {}) {
+  if (!marks || marks.length < 2) return marks;
+  const order = marks.map((m, i) => ({ m, i })).sort((a, b) => a.m.y - b.m.y || a.m.x - b.m.x || a.i - b.i);
+  for (let i = 0; i < order.length; i++) {
+    const a = order[i].m;
+    a.y = clamp(a.y, minY, maxY);
+    for (let j = 0; j < i; j++) {
+      const b = order[j].m;
+      if (Math.abs(a.x - b.x) < gapX && a.y - b.y < gapY) a.y = b.y + gapY;
+    }
+  }
+  // If pushing downward overflowed maxY, pull overlapping groups back up from the bottom.
+  for (let i = order.length - 1; i >= 0; i--) {
+    const a = order[i].m;
+    if (a.y > maxY) a.y = maxY;
+    for (let j = order.length - 1; j > i; j--) {
+      const b = order[j].m;
+      if (Math.abs(a.x - b.x) < gapX && b.y - a.y < gapY) a.y = Math.max(minY, b.y - gapY);
+    }
+  }
+  return marks;
+}
+
+// Reconstruct per-frame state during Teach Tape so scramble/runner flags match
+// the replayed timestamp rather than freezing at the end-of-play values.
+export function replayViewState(s, tape) {
+  const phase = tape ? tape.phase : "live";
+  const t = tape ? tape.t : s.t;
+  const after = phase === "yac" || phase === "dead";
+  const ball = phase === "air" ? "air" : phase === "live" ? "held" : s.carrier ? "carried" : "dead";
+  const tucked = s.tucked && t >= s.tucked ? s.tucked : 0;
+  const scramble = s.scramble && t >= s.scramble.t0 ? s.scramble : null;
+  const qbRunner = !!s.qbRunner && (
+    phase !== "live"
+      ? true
+      : s.optionKeep
+        ? !!scramble
+        : tucked
+          ? s.qb.y > s.los + 0.25
+          : s.qb.y > s.los + 0.5
+  );
+  return { ...s, phase, t, result: null, carrier: after ? s.carrier : null, tucked, scramble, qbRunner, ball: { ...s.ball, state: ball } };
 }
