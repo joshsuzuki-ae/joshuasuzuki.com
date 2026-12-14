@@ -32,6 +32,7 @@ import { createPicture, LEVELS, CREDITS } from "./picture.js";
 import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, clamp, LOOK_LIMIT, TALL } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
+import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
 import { createMeter, createGovernor } from "./perf.js";
 import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS } from "./options.js";
@@ -65,6 +66,7 @@ const perfEl = $("[data-perf]");
 const marksEl = $("[data-marks]");
 const helmetEl = $("[data-helmet]");
 const lineChip = $("[data-line]");
+const playEl = $("[data-play]");
 const choiceEl = $("[data-choice]");
 const edges = { left: $("[data-edge-left]"), right: $("[data-edge-right]"), back: $("[data-edge-back]") };
 const camBtn = $("[data-cam]");
@@ -264,6 +266,9 @@ const flow = createSnapFlow({
       app.aimMikeId = null;
       app.pocket = createPocket();
       app.eyesWatch = createEyesWatch();
+      playCard.close();
+      playKey = "";
+      syncPlayCard();
       app.eye = app.head = null;
       app.cut = true;
       app.look.yaw = 0;
@@ -456,6 +461,53 @@ function closeMenu() {
   app.menu = null;
 }
 
+// ---------------------------------------------------------------- wristband
+
+const playCard = createPlayCard();
+let playKey = "";
+
+function playCardKey(s) {
+  const m = s.motion ? `${s.motion.id}:${s.motion.done ? 1 : s.motion.idx}` : s.motionMan || "";
+  const call = (s.call || []).map((tk) => tk.text).join("|");
+  return `${s.setup && s.setup.seed}|${s.concept}|${s.killed ? 1 : 0}|${s.audibled || ""}|${s.maxProtect ? 1 : 0}|${s.headsetCut ? 1 : 0}|${s.slide}|${m}|${call}`;
+}
+
+function syncPlayCard() {
+  const s = app.state;
+  const open = playCard.isOpen(s);
+  playEl.hidden = !open;
+  if (s) lineChip.hidden = !(s.phase === "presnap" && !app.huddle && !open);
+  const pb = actions.querySelector("[data-play-btn]");
+  if (pb) {
+    pb.classList.toggle("on", open);
+    pb.setAttribute("aria-pressed", String(open));
+  }
+  if (!open) return;
+  const key = playCardKey(s);
+  if (key === playKey && playEl.firstChild) return;
+  playKey = key;
+  clear(playEl).append(renderPlayCard(playDiagram(s, app.scenario), { onClose: closePlayCard }));
+}
+
+function togglePlayCard() {
+  const s = app.state;
+  if (!s || s.phase !== "presnap") return;
+  playCard.toggle();
+  syncPlayCard();
+}
+
+function holdPlayCard(on) {
+  const s = app.state;
+  if (on && (!s || s.phase !== "presnap")) return;
+  playCard.hold(on);
+  syncPlayCard();
+}
+
+function closePlayCard() {
+  if (!playCard.close()) return;
+  syncPlayCard();
+}
+
 // ---------------------------------------------------------------- in the pocket
 
 // The scramble button: the game drops into slow motion while he decides to
@@ -557,6 +609,10 @@ function refreshActions() {
   const out = [];
   if (s.phase === "presnap" && app.huddle) {
     if (app.flow.stage === "call" || app.flow.stage === "relay") out.push(btn("Skip to the line", ["Space"], () => flow.skipAhead(), "primary"));
+    const pb = btn("Play", ["W"], () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
+    pb.dataset.playBtn = "";
+    pb.setAttribute("aria-pressed", String(playCard.isOpen(s)));
+    out.push(pb);
   } else if (s.phase === "presnap") {
     // Pressed while a called shift or motion runs, the huts wait for it: the snap is armed, as in the main game.
     const armed = snapArmed(s);
@@ -566,6 +622,10 @@ function refreshActions() {
     const kept = snapIsKept(flow);
     const snapLabel = reading ? (kept && app.keying && app.keying.huts ? "Reading the defense… snap held" : "Reading the defense…") : armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
     out.push(btn(snapLabel, ["Space"], () => primary(), armed ? "primary on" : "primary", armed || (reading && !kept)));
+    const pb = btn("Play", ["W"], () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
+    pb.dataset.playBtn = "";
+    pb.setAttribute("aria-pressed", String(playCard.isOpen(s)));
+    out.push(pb);
     out.push(btn("Mike", ["M"], () => pointMike()));
     out.push(btn(s.slide < 0 ? "Slide: Lion ◀" : "Slide: Ram ▶", [s.slide < 0 ? "E" : "Q"], () => setSlide(-s.slide)));
     // At the line he says only the kill word and the code words.
@@ -607,6 +667,7 @@ function refreshStrip() {
     const stage = app.flow.stage;
     text = stage === "call" ? "The call is coming in." : stage === "relay" ? "You give it to the huddle." : "Ready, break! Heading to the line.";
     if (stage === "call" || stage === "relay") k(mouse ? ["Click"] : ["Space"], "skip to the line");
+    k(["Tab", "/", "W"], "play");
     if (app.flow.stage !== "break") k(["R"], "hear the call again");
   } else if (s.phase === "presnap") {
     text = "Find the pressure. The line has the four down linemen and the Mike: point him out, then snap.";
@@ -617,6 +678,7 @@ function refreshStrip() {
       if (!snapArmed(s) && keyIsHere(app, flow)) k(["Click"], s.snapCount === 2 && !s.huts && !s.queuedHuts ? "hut" : "snap");
     } else {
       k(["←", "→"], "look");
+      k(["Tab", "/", "W"], "play");
       k(["M"], "point the Mike");
       k(["Q", "E"], "slide Lion or Ram");
       k(["K"], "kill");
@@ -690,13 +752,14 @@ function refreshHud() {
   const aiming = mouseScheme() && view.mode === "helmet" && s.phase !== "dead" && !app.huddle;
   reticle.hidden = !aiming;
   stage.classList.toggle("aim", aiming && app.pocket.mode !== "choose");
-  // The protection calls in force, while he's at the line.
-  const line = s.phase === "presnap" && !app.huddle;
+  // The protection calls in force, while he's at the line (and wristband is closed).
+  const line = s.phase === "presnap" && !app.huddle && !playCard.isOpen(s);
   lineChip.hidden = !line;
   if (line) {
     const c = protectionCalls(s);
     clear(lineChip).append(h("span", {}, "Mike ", h("b", { text: c.mike })), h("span", {}, "Slide ", h("b", { text: c.slide < 0 ? "◀ Lion" : "Ram ▶" })), h("small", { text: c.by === "you" ? "your call" : "the center's call" }));
   }
+  syncPlayCard();
   // The scramble choice.
   const choosing = app.pocket.mode === "choose" && s.phase === "live";
   choiceEl.hidden = !choosing;
@@ -771,6 +834,7 @@ function tickHud() {
 
   // The play log as barks and game events, the beats and the caption.
   flow.pumpEvents();
+  if (playCard.isOpen(s)) syncPlayCard();
 }
 
 // The rush at the edge of his vision: the side it's coming from glows as it
@@ -882,7 +946,12 @@ window.addEventListener("keydown", (ev) => {
     } else app.held[ARROWS[code]] = true;
     return;
   }
-  if (code === "Escape") return app.menu ? closeMenu() : showMenu();
+  if (code === "Tab" && s.phase === "presnap") {
+    ev.preventDefault();
+    if (!ev.repeat) holdPlayCard(true);
+    return;
+  }
+  if (code === "Escape") return app.menu ? closeMenu() : playCard.isOpen(s) ? closePlayCard() : showMenu();
   if (ev.repeat) return;
   if (code === "KeyV") return toggleCam();
   // An open audible menu takes the number keys.
@@ -893,6 +962,7 @@ window.addEventListener("keydown", (ev) => {
   }
   if (code === "Space") return primary();
   if (s.phase === "presnap") {
+    if (code === "KeyW") return togglePlayCard();
     if (code === "KeyR") return flow.replayTheCall();
     if (app.huddle) return;
     if (code === "KeyM") pointMike();
@@ -924,9 +994,11 @@ window.addEventListener("keydown", (ev) => {
 
 window.addEventListener("keyup", (ev) => {
   if (ARROWS[ev.code]) app.held[ARROWS[ev.code]] = false;
+  if (ev.code === "Tab") holdPlayCard(false);
 });
 window.addEventListener("blur", () => {
   for (const k of Object.keys(app.held)) app.held[k] = false;
+  holdPlayCard(false);
 });
 
 canvas.addEventListener("pointermove", (ev) => {
@@ -1351,6 +1423,7 @@ function frame(now, paint = true) {
         flow.pumpEvents();
         clearBark();
       }
+      if (s.phase !== "presnap") playCard.close();
       if (s.phase === "dead") app.deadAt = now;
       refreshAll();
     }

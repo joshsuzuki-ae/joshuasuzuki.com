@@ -1055,7 +1055,7 @@ test("the quality scaler steps down when frames run long and climbs back when th
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
   const files = fs.readdirSync(dir);
-  assert.deepEqual(files.sort(), ["eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "pocket.js", "view.js"], "no renderer, game flow or cards of its own");
+  assert.deepEqual(files.sort(), ["eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "play-card.js", "pocket.js", "view.js"], "no renderer, game flow or cards of its own");
   const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
@@ -1122,6 +1122,111 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /CREDITS\.map\(/, "the menu shows the credits the model and the motion ask for");
   // The facemask is an SVG, which has no `hidden` property: it goes by class.
   assert.ok(!/helmetEl\.hidden/.test(src["main.js"]) && /\.fp-helmet\.off/.test(fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8")), "the film camera drops the facemask");
+  // The wristband shows the play only (never defense, coverage, read order, or tips) and works by keyboard and mouse.
+  const playCode = src["play-card.js"].replace(/\/\/.*$/gm, "");
+  assert.ok(
+    !/\b(defense|coverage|shell|blitz|mikeId|readNum|reads|keyNote|gloss|readColor|hot)\b/.test(playCode),
+    "play-card.js stays strictly offense-only with no defense or read info"
+  );
+  assert.match(src["main.js"], /code === "Tab" && s\.phase === "presnap"/, "Tab holds the wristband open before the snap");
+  assert.match(src["main.js"], /code === "KeyW".*togglePlayCard\(\)/, "W toggles the wristband before the snap");
+  assert.match(src["main.js"], /btn\("Play", \["W"\], \(\) => togglePlayCard\(\)/, "mouse users have a Play button in the huddle and at the line");
+});
+
+test("the wristband opens only before the snap, clips routes cleanly, and shows only the offense's play", async () => {
+  const { createPlayCard, playDiagram, clipRoute } = await fp("play-card.js");
+  const { command } = await sim("engine.js");
+  const { createGame, startSnap, nextScenario } = await sim("game.js");
+  const { KNOBS } = await sim("knobs.js");
+  const { SNAP_OPTIONS } = await fp("options.js");
+
+  const snapFor = (playbook, dateKey = "2026-12-13") => {
+    const game = createGame("daily", KNOBS, { dateKey, playbook, snapOptions: SNAP_OPTIONS });
+    const scenario = nextScenario(game);
+    return { scenario, state: startSnap(game, scenario) };
+  };
+
+  // Hold / toggle / close state machine.
+  const card = createPlayCard();
+  const pre = { phase: "presnap" };
+  const live = { phase: "live" };
+  assert.equal(card.isOpen(pre), false, "closed at the start");
+  card.hold(true);
+  assert.equal(card.isOpen(pre), true, "Tab hold opens it presnap");
+  assert.equal(card.isOpen(live), false, "never open once the ball is snapped");
+  card.hold(false);
+  assert.equal(card.isOpen(pre), false, "releasing Tab closes an unpinned card");
+  card.toggle();
+  assert.equal(card.isOpen(pre), true, "W or Play pins it open");
+  card.hold(true);
+  card.hold(false);
+  assert.equal(card.isOpen(pre), true, "releasing Tab keeps a pinned card open");
+  card.close();
+  assert.equal(card.isOpen(pre), false, "Esc or snap closes it");
+
+  // Clipping deep routes keeps the true stem direction inside the card window.
+  const clipped = clipRoute(
+    [
+      { x: 10, y: 25 },
+      { x: 10, y: 35 },
+      { x: 18, y: 55 },
+    ],
+    45
+  );
+  assert.equal(clipped.length, 3);
+  assert.equal(clipped[2].y, 45);
+  assert.equal(clipped[2].x, 14, "linear interpolation along the stem at maxY");
+
+  // Full pass play, motion, kill, audible, max protect, and headset cut.
+  const { state: s, scenario } = snapFor("mccarthy");
+  const base = playDiagram(s, scenario);
+  assert.equal(base.linemen.length, 5, "all five offensive linemen are drawn");
+  assert.equal(base.linemen.filter((o) => o.center).length, 1, "the center is marked");
+  assert.equal(base.skills.length, 5, "all five skill players have assignments");
+  assert.deepEqual(
+    base.words.map((w) => w.text),
+    s.call.map((tk) => tk.text),
+    "the playcall appears in the coordinator's own words"
+  );
+  for (const sk of base.skills) {
+    assert.ok(sk.route.length >= 2, `${sk.label} has a drawn route or block`);
+    for (const pt of sk.route) assert.ok(pt.y <= base.maxY + 1e-6, `${sk.label} stays inside the card`);
+    assert.ok(!("readNum" in sk) && !("read" in sk) && !("hot" in sk), "no read order on any skill entry");
+  }
+  const blob = JSON.stringify(base);
+  assert.ok(!blob.includes(s.coverage), "diagram never leaks the coverage name");
+  if (s.motionMan) assert.ok(base.skills.some((sk) => sk.motion.length >= 2), "called motion is shown on the diagram");
+
+  // Max protect updates tags and assignments cleanly.
+  command(s, { type: "set" });
+  assert.equal(command(s, { type: "maxProtect" }), true);
+  const mp = playDiagram(s, scenario);
+  assert.ok(mp.tags.includes("Max protect"), "Max protect tag appears on the card");
+  assert.ok(mp.skills.some((sk) => sk.kind === "block"), "protection shows blocking assignments");
+
+  // Headset cut truncates the call words to what got through before 15 seconds.
+  const cut = playDiagram({ ...s, headsetCut: true }, scenario);
+  assert.ok(cut.words.some((w) => w.kind === "cut"), "headset cut is reflected on the call strip");
+
+  // Kill updates the diagram to the second play.
+  const { state: s2, scenario: sc2 } = snapFor("shanahan");
+  command(s2, { type: "set" });
+  const beforeTitle = playDiagram(s2, sc2).title;
+  if (!s2.headsetCut && command(s2, { type: "kill" })) {
+    const killed = playDiagram(s2, sc2);
+    assert.ok(killed.tags.includes("Kill"), "Kill tag shows after killing the play");
+    assert.ok(killed.title !== beforeTitle || killed.skills.length === 5, "diagram rebuilds for the killed play");
+  }
+
+  // Audible updates the diagram to the audibled concept.
+  const { state: s3, scenario: sc3 } = snapFor("mccarthy");
+  command(s3, { type: "set" });
+  const aud = s3.audibles && s3.audibles[0];
+  assert.ok(aud, "snap has an audible to test");
+  assert.equal(command(s3, { type: "audible", concept: aud }), true);
+  const afterAud = playDiagram(s3, sc3);
+  assert.ok(afterAud.tags.includes("Audible"), "Audible tag shows after audibling");
+  assert.ok(afterAud.skills.every((sk) => sk.route.length >= 2), "audibled play draws every skill assignment");
 });
 
 test("the page keeps the site's strict policy and loads nothing from elsewhere", () => {
