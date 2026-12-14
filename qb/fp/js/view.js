@@ -3,11 +3,24 @@
 // the snap, then wherever the engine's eyes go through the progression, then
 // after the ball. No DOM or WebGL here, so it runs under node for tests.
 import { CENTER_X } from "../../js/sim/field.js";
+import { FORMATIONS } from "../../js/sim/offense.js";
 
 const DOWNFIELD = Math.PI / 2;
 export const LOOK_LIMIT = 1.3; // how far he can turn his head off downfield (radians)
 const STANDING = 1.85; // eye height in yards before the world has drawn him
 const FOV = { line: 64, live: 66, air: 52, yac: 56 };
+export const SNAP_TIME = { gun: 0.3, pistol: 0.25, center: 0.14 };
+
+export function snapDuration(s) {
+  const qb = s && s.formation && FORMATIONS[s.formation] ? FORMATIONS[s.formation].qb : null;
+  if (qb && SNAP_TIME[qb]) return SNAP_TIME[qb];
+  const under = s && s.qb && Number.isFinite(s.los) && s.qb.y > s.los - 2.2;
+  return under ? SNAP_TIME.center : SNAP_TIME.gun;
+}
+
+export function watchingSnap(s) {
+  return !!s && s.phase === "live" && !s.qbRunner && !!s.ball && s.ball.state === "held" && !s.carrier && s.t < snapDuration(s);
+}
 
 // Seeing the catch over the line. After a deeper throw the linemen and the
 // rush turn and jog after the ball, upright, between him and the catch. So
@@ -169,12 +182,21 @@ function goal(view, s, ctx, out) {
   let tz = 1.2;
   if (s.phase === "live" && !s.qbRunner) {
     if (ctx.mouseLook) return out;
+    if (watchingSnap(s)) {
+      const under = snapDuration(s) <= SNAP_TIME.center;
+      const dx = s.ballX - out.x;
+      const dy = s.los - out.y;
+      out.yaw = Math.hypot(dx, dy) > 0.4 ? Math.atan2(dy, dx) : DOWNFIELD;
+      out.pitch = under ? -0.04 : -0.11;
+      out.k = 24;
+      return out;
+    }
     const eyes = s.qbEyes;
     out.k = 24;
     if (eyes) {
       out.yaw = eyes.angle;
       const d = Math.hypot(eyes.x - out.x, eyes.y - out.y);
-      out.pitch = clamp(Math.atan2(1.15 - out.z, Math.max(3, d)), -0.3, 0.05);
+      out.pitch = clamp(Math.atan2(1.55 - out.z, Math.max(3, d)), -0.12, 0.05);
     }
     return out;
   }
@@ -253,11 +275,13 @@ export function updateView(view, s, ctx, dt) {
   const px = view.x;
   const py = view.y;
   // In the helmet the camera is his eyes, wherever the world put them; only
-  // the height is eased, so a change of stance isn't a jolt.
+  // the height is eased, so a change of stance isn't a jolt, except rising
+  // out of his stance on the snap so the lens does not lag behind the center.
   const kp = cut || !sky ? 1 : ease(dt, 4);
   view.x += (g.x - view.x) * kp;
   view.y += (g.y - view.y) * kp;
-  view.z += (g.z - view.z) * (cut ? 1 : ease(dt, sky ? 4 : 14));
+  const rising = !sky && watchingSnap(s) && g.z > view.z;
+  view.z += (g.z - view.z) * (cut || rising ? 1 : ease(dt, sky ? 4 : 14));
   standTall(view, s, ctx, sky, cut, dt);
   const ka = cut ? 1 : ease(dt, g.k);
   const turn = angleDiff(view.yaw, g.yaw) * ka;
