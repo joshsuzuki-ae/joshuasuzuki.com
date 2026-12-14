@@ -661,6 +661,14 @@ const COCKED = 0.1;
 const FULL_REACH = 0.035;
 // The arm is there before the ball leaves: a change to the throw is eased
 // in this quickly.
+// The recorded back-fall stands tall for its first 0.2 s before buckling;
+// start there, ease directly out of how he stood (over BACK_BLEND s, fast
+// out of the gate and gentler as the clip's own drop builds), and play the
+// remaining fall across the 1 s settle window so his head and eyes drop
+// from the whistle in step with his tackler without doubling up speeds.
+const BACK_TRIM = 0.2;
+const BACK_RATE = 0.68;
+const BACK_BLEND = 0.38;
 const QUICK = 0.1;
 const FIXED = { down: 1, load: 1, ride: 1, mesh: 1, flip: 1, three: 1, two: 1, huddle: 1, huddleQb: 1, qbUnder: 1, qbGun: 1, rb: 1, wr: 1, lb: 1, db: 1 };
 // Going to the ground. Nobody has recorded a tackle for free (the forward
@@ -1083,7 +1091,7 @@ export function createCaptured(lib) {
           r.vel[i] = v;
         }
       } else r.vel = null;
-      r.over0 = d && d.back ? Math.max(0, sample("fallBack", 0, B)[PELVIS * 3 + 2] - r.stood[PELVIS * 3 + 2]) : 0;
+      r.over0 = d && d.back ? Math.max(0, sample("fallBack", BACK_TRIM, B)[PELVIS * 3 + 2] - r.stood[PELVIS * 3 + 2]) : 0;
       r.lead = d && d.role === "tackler" ? (d.plan && d.plan.carry ? 0 : 1) : clamp(0.7 + r.sp / 4, 1, 2);
       r.floored = 0;
     }
@@ -1161,13 +1169,25 @@ export function createCaptured(lib) {
       } else if (d.back) {
         // A man hit from in front (a sacked quarterback, a runner met in
         // the hole) sits down where he stands and goes onto his back.
-        sample("fallBack", u, P);
-        // (The take starts from standing tall. He starts from however he
-        // stood, and never rises from there; fade the crouch out smoothly
-        // so the knee IK never drops out in one frame.)
-        const over = P[PELVIS * 3 + 2] - r.stood[PELVIS * 3 + 2];
-        const drop = Math.max(over, r.over0 * (1 - smooth(0, 0.35, u)));
-        if (drop > 0) crouch(P, drop, smooth(0, 0.06, drop));
+        const ug = u + d.tOff;
+        sample("fallBack", BACK_TRIM + ug * BACK_RATE, B);
+        sample("fallBack", BACK_TRIM, C);
+        if (r.over0 > 0) crouch(C, r.over0, smooth(0, 0.06, r.over0));
+        // (He starts from however he stood, and never rises from there; fade
+        // the crouch out smoothly so the knee IK never drops out in one frame.)
+        const over = B[PELVIS * 3 + 2] - r.stood[PELVIS * 3 + 2];
+        const drop = Math.max(over, r.over0 * (1 - smooth(0, 0.35, ug)));
+        if (drop > 0) crouch(B, drop, smooth(0, 0.06, drop));
+        const s = clamp(ug / BACK_BLEND, 0, 1);
+        const w0 = 1 - s;
+        const k = w0 * w0 * w0 * (1 + 3 * s);
+        for (let i = 0; i < N * 3; i++) P[i] = B[i] + (r.stood[i] - C[i]) * k;
+        const kb = k * smooth(0, 0.08, ug);
+        if (kb > 0)
+          for (const [hip, knee, ankle] of LEGS) {
+            P[hip * 3 + 2] += (P[PELVIS * 3 + 2] - 0.02 - P[hip * 3 + 2]) * kb;
+            bend(P, hip, knee, ankle, kb);
+          }
         key = "fallBack";
       } else {
         // The man tackled and the man who tackled him: down in FALL seconds
@@ -1370,7 +1390,7 @@ export function createCaptured(lib) {
     const riseLegsOnly = pose.rise < 0.5 && r.key.startsWith("held:") && key.startsWith("held:") && !r.key.endsWith(":catch") && !key.endsWith(":catch");
     if (key !== r.key) {
       // (A fall starts from how he stood: there is nothing to ease.)
-      if (r.has && !jump && key !== "fall" && !snapSmooth) {
+      if (r.has && !jump && key !== "fall" && key !== "fallBack" && !snapSmooth) {
         for (let i = 0; i < N * 3; i++) r.off[i] = !riseLegsOnly || LEG_POINT[(i / 3) | 0] || i % 3 !== 2 ? r.out[i] - P[i] : 0;
         r.fade = 0;
         r.over = key === "throw" || (p.side === "D" && riseLegsOnly) ? QUICK : REACTS[key] || REACTS[r.key] || CHEERS[key] || CHEERS[r.key] ? TURNS_TO : BLEND;
@@ -1397,7 +1417,7 @@ export function createCaptured(lib) {
       // and he is lifted to make room for it (a runner going onto his back
       // rose an eighth of a yard first). Each knee is put back where they
       // meet.
-      const kb = key === "fallBack" ? k : pose.rise < 1 ? k * (1 - pose.rise) * (p.side === "D" ? 1 - smooth(1.2, 2.5, r.sp) : 1) : 0;
+      const kb = pose.rise < 1 ? k * (1 - pose.rise) * (p.side === "D" ? 1 - smooth(1.2, 2.5, r.sp) : 1) : 0;
       if (kb > 0)
         for (const [hip, knee, ankle] of LEGS) {
           r.out[hip * 3 + 2] += (r.out[PELVIS * 3 + 2] - 0.02 - r.out[hip * 3 + 2]) * kb;
