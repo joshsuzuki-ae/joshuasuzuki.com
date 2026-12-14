@@ -31,6 +31,7 @@ import {
   isCustomCall,
   createCustomCall,
   syncCustomToForm,
+  resolveAlignmentSwitch,
   applyConceptTemplate,
   applyHalfFieldTemplate,
   applyRunTemplate,
@@ -40,9 +41,6 @@ import {
   flipRouteBreak,
   moveReadOrder,
   setHotRole,
-  personnelIllegalReason,
-  shellIllegalReason,
-  qbIllegalReason,
   backSideIllegalReason,
   actionIllegalReason,
   conceptIllegalReason,
@@ -75,6 +73,7 @@ const ctx = els.canvas.getContext("2d", { alpha: false, desynchronized: true });
 
 const STORE = "hc1:v1";
 const SAVED_STORE = "hc1:saved:v1";
+const GAME_STORE = "hc1:game:v1";
 const COLS = ["personnel", "formation", "motion", "protection", "play", "tag"];
 const QUICK_KEYS = ["q", "w", "e", "r", "t"];
 const SAVED_LOW = SAVED_KEYS.map((k) => k.toLowerCase());
@@ -132,6 +131,8 @@ const app = {
   saved: loadSavedCalls(),
   activeSavedSlot: -1,
   editingSlot: -1,
+  pickSaveSlot: false,
+  lastDraft: null,
   sheetCall: null,
   customCall: null,
   cam: createCamera(),
@@ -146,6 +147,8 @@ const app = {
   focus: 4,
   subs: null,
   confirmTimeoutUntil: 0,
+  confirmRunoffUntil: 0,
+  enterGuardUntil: 0,
   called: 0,
   section: "normal",
   quick: [],
@@ -159,6 +162,8 @@ const app = {
   stats: { plays: 0, runs: 0, wins: 0, grades: [] },
   onEnter: null,
   onChalkKey: null,
+  onCancelPick: null,
+  escCloses: true,
   evIdx: 0,
   hutSaid: false,
   pendingGrade: null,
@@ -217,7 +222,97 @@ function bookId() {
   return PLAYBOOKS[prefs.playbook] ? prefs.playbook : null;
 }
 
+function saveGameProgress() {
+  if (!app.game || !app.drive || app.game.over || app.drive.over) return;
+  try {
+    const { dice: _gd, ...gameData } = app.game;
+    const snap = {
+      v: 1,
+      bookId: app.game.bookId,
+      day: todayKey(),
+      rerun: app.rerun,
+      game: gameData,
+      drive: app.drive,
+      dc: { log: app.dc.log, heat: app.dc.heat, lastPersonnel: app.dc.lastPersonnel },
+      team: app.team,
+      seen: app.seen,
+      stats: app.stats,
+      called: app.called,
+      seed: app.seed,
+      lastCall: app.lastCall,
+      sheetCall: app.sheetCall,
+      customCall: app.customCall,
+      mode: app.mode,
+    };
+    localStorage.setItem(GAME_STORE, JSON.stringify(snap));
+  } catch {}
+}
+
+function clearGameProgress() {
+  try {
+    localStorage.removeItem(GAME_STORE);
+  } catch {}
+}
+
+function restoreGameProgress(book) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(GAME_STORE));
+    if (!raw || raw.v !== 1 || raw.bookId !== book || raw.day !== todayKey() || !raw.game || raw.game.over || !raw.drive || raw.drive.over) return false;
+    app.rerun = raw.rerun || 0;
+    app.install = installFor(book);
+    app.game = { ...raw.game, dice: createRng(`${raw.game.seedKey}:g:${raw.seed || 0}`) };
+    const dcBase = createCoordinator(createRng(`${raw.game.seedKey}:dc:${raw.seed || 0}`));
+    app.dc = { ...dcBase, log: Array.isArray(raw.dc?.log) ? raw.dc.log : [], heat: raw.dc?.heat || dcBase.heat, lastPersonnel: raw.dc?.lastPersonnel ?? null };
+    app.team = raw.team && raw.team.energy ? raw.team : createTeam();
+    app.drive = raw.drive;
+    app.theme = resolveTheme({ playbook: book, seedKey: app.game.seedKey });
+    prepareTheme(app.theme);
+    const colors = PLAYBOOKS[book].colors;
+    document.documentElement.style.setProperty("--pb1", colors.primary);
+    document.documentElement.style.setProperty("--pb2", colors.secondary);
+    app.seen = Array.isArray(raw.seen) ? raw.seen : [];
+    app.stats = raw.stats && typeof raw.stats === "object" ? raw.stats : { plays: 0, runs: 0, wins: 0, grades: [] };
+    app.called = raw.called || 0;
+    app.seed = raw.seed || 0;
+    app.lastCall = raw.lastCall || null;
+    app.play = null;
+    app.film = null;
+    app.pendingGrade = null;
+    resetQualityBudget();
+    app.chalkboard = false;
+    app.pickSaveSlot = false;
+    app.lastDraft = null;
+    app.mode = raw.mode === "build" && raw.customCall && isCustomCall(raw.customCall) ? "build" : "sheet";
+    app.phase = "sheet";
+    app.editingSlot = -1;
+    app.section = sectionFor(app.drive, app.called);
+    app.quick = quickCalls(app.install, app.section, sit());
+    app.sheetCall = raw.sheetCall ? normalizeCall(raw.sheetCall) : app.quick[0].call;
+    app.customCall = raw.customCall && isCustomCall(raw.customCall) ? syncCustomToForm(raw.customCall) : null;
+    app.call = app.mode === "build" && app.customCall ? app.customCall : app.sheetCall;
+    app.designTab = app.mode === "build" && app.call.custom ? (app.call.custom.action === "run" ? "run" : app.call.custom.mode === "pair" ? "pair" : "concept") : "concept";
+    app.sheetDirty = app.mode !== "build";
+    app.focus = 4;
+    app.subs = null;
+    app.confirmTimeoutUntil = 0;
+    app.confirmRunoffUntil = 0;
+    els.result.hidden = true;
+    radioCaption.hide();
+    els.skip.hidden = true;
+    els.stage.classList.remove("live");
+    refreshSheet();
+    audio.setSituation({ down: app.drive.down, togo: app.drive.togo, offenseHome: true, phase: "huddle", noise: 0.4 });
+    if (app.stats.plays > 0 || app.game.index > 0) {
+      toast(`Resumed Drive ${Math.min(app.game.total, app.game.index + 1)} (${downText(app.drive)}, Q${app.drive.quarter} ${clockText(app.drive.clock)}).`);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function startGame() {
+  clearGameProgress();
   const book = bookId();
   const key = app.rerun ? `${todayKey()}#${app.rerun}` : todayKey();
   app.install = installFor(book);
@@ -237,6 +332,8 @@ function startGame() {
   resetQualityBudget();
   app.seed = 0;
   app.customCall = null;
+  app.lastDraft = null;
+  app.pickSaveSlot = false;
   app.mode = "sheet";
   app.chalkboard = false;
   nextDrive();
@@ -251,6 +348,7 @@ function nextDrive(openInChalkboard = false) {
   app.film = null;
   if (app.game.index > 0) restAll(app.team);
   openSheet(true);
+  saveGameProgress();
   if (openInChalkboard) {
     closeOverlay();
     enterChalkboard();
@@ -317,7 +415,9 @@ function openSheet(first = false) {
   }
   app.focus = 4;
   app.subs = null;
+  app.pickSaveSlot = false;
   app.confirmTimeoutUntil = 0;
+  app.confirmRunoffUntil = 0;
   app.play = null;
   app.film = null;
   els.result.hidden = true;
@@ -328,9 +428,10 @@ function openSheet(first = false) {
 }
 
 function enterBuild(fromCall = null) {
+  app.pickSaveSlot = false;
   if (fromCall && isCustomCall(fromCall)) {
     app.customCall = syncCustomToForm(fromCall);
-  } else if (!app.customCall || app.sheetDirty || (fromCall && !isCustomCall(fromCall))) {
+  } else if (!app.customCall || app.sheetDirty || app.mode === "sheet" || (fromCall && !isCustomCall(fromCall))) {
     const src = fromCall || app.sheetCall || app.call;
     app.customCall = createCustomCall(app.install.id, src, playOf(src));
   } else {
@@ -351,11 +452,14 @@ function enterBuild(fromCall = null) {
 }
 
 function enterSheet() {
+  if (app.mode === "build" && app.customCall && isCustomCall(app.customCall)) app.lastDraft = app.customCall;
   app.chalkboard = false;
+  app.pickSaveSlot = false;
   app.mode = "sheet";
   app.editingSlot = -1;
   app.activeSavedSlot = -1;
   app.call = app.sheetCall || app.quick[0].call;
+  app.sheetDirty = true;
   app.subs = null;
   refreshSheet();
 }
@@ -418,7 +522,10 @@ function setCall(patch) {
   app.sheetCall = normalizeCall(next);
   app.call = app.sheetCall;
   app.sheetDirty = true;
+  app.pickSaveSlot = false;
+  app.confirmRunoffUntil = 0;
   app.activeSavedSlot = -1;
+  saveGameProgress();
   refreshSheet();
 }
 
@@ -428,7 +535,10 @@ function setCustom(next) {
   app.customCall = next;
   app.call = next;
   app.sheetDirty = false;
+  app.pickSaveSlot = false;
+  app.confirmRunoffUntil = 0;
   app.activeSavedSlot = matchSavedSlot(next);
+  saveGameProgress();
   refreshSheet();
 }
 
@@ -437,6 +547,7 @@ function setCustomRouteFast(next) {
   app.customCall = next;
   app.call = next;
   app.sheetDirty = false;
+  app.pickSaveSlot = false;
   app.activeSavedSlot = matchSavedSlot(next);
   refreshPreview();
   const valid = validateCustomCall(next);
@@ -481,6 +592,7 @@ function saveToSlot(idx) {
   app.customCall = { ...app.call, custom: { ...app.call.custom, id: entry.id, name: entry.name } };
   app.call = app.customCall;
   app.activeSavedSlot = idx;
+  app.pickSaveSlot = false;
   persistSavedCalls();
   toast(`Saved "${entry.name}" to key ${SAVED_KEYS[idx]}.`);
   refreshSheet();
@@ -488,9 +600,15 @@ function saveToSlot(idx) {
 
 function saveCurrentCustom() {
   if (!isCustomCall(app.call)) return;
+  const v = validateCustomCall(app.call);
+  if (!v.ok) return toast(v.errors[0]);
+  if (app.activeSavedSlot >= 0) return saveToSlot(app.activeSavedSlot);
   const open = app.saved.findIndex((x) => !x);
-  const idx = app.activeSavedSlot >= 0 ? app.activeSavedSlot : open >= 0 ? open : 0;
-  saveToSlot(idx);
+  if (open >= 0) return saveToSlot(open);
+  // All 5 slots are full: let the coach choose which slot to replace instead of silently erasing Z.
+  app.pickSaveSlot = true;
+  toast("All 5 slots (Z–H) are full — press Z/X/A/G/H or click a slot to replace it (Esc to cancel).");
+  refreshSheet();
 }
 
 function recallSavedSlot(idx) {
@@ -674,7 +792,7 @@ function buildRouteRows(call, includeGroups = true) {
           label: g.label,
           options: g.routes.map((rKey) => ({
             id: rKey,
-            name: ROUTES[rKey].name,
+            name: c.action === "run" && rKey === "block" ? "Run block" : ROUTES[rKey].name,
             why: shortReason(routeIllegalReason(call, sk.role, rKey)),
           })),
         }))
@@ -725,18 +843,44 @@ function builderModel() {
   const hasBack = formDef.skill.some((s) => s.role === "rb");
 
   const personnel = Object.keys(PERSONNEL).map((p) => {
-    const why = personnelIllegalReason(call, p, lock);
-    return { id: p, text: p, on: call.personnel === p, disabled: !!why, why: shortReason(why), blurb: PERSONNEL[p].blurb };
+    const locked = !!lock && p !== lock;
+    const sw = locked ? null : resolveAlignmentSwitch(call, { personnel: p }, lock);
+    const note = sw && sw.ok && sw.notes.length ? ` (${sw.notes.join("; ")})` : "";
+    return {
+      id: p,
+      text: p,
+      on: call.personnel === p,
+      disabled: locked,
+      why: locked ? "Hurry-up locked" : null,
+      blurb: `${PERSONNEL[p].blurb}${note}`,
+    };
   });
 
   const qb = ["center", "pistol", "gun"].map((q) => {
-    const why = qbIllegalReason(call, q);
-    return { id: q, text: QB_LABELS[q], on: c.qb === q, disabled: !!why, why: shortReason(why), blurb: q === "pistol" ? "Pistol: 4-yard QB depth, back directly behind QB" : q === "gun" ? "Shotgun: 5-yard QB depth" : "Under center: full run-action credibility" };
+    const sw = resolveAlignmentSwitch(call, { qb: q }, lock);
+    const note = sw && sw.ok && sw.notes.length ? ` (${sw.notes.join("; ")})` : "";
+    const baseBlurb = q === "pistol" ? "Pistol: 4-yard QB depth, back directly behind QB" : q === "gun" ? "Shotgun: 5-yard QB depth" : "Under center: full run-action credibility";
+    return {
+      id: q,
+      text: QB_LABELS[q],
+      on: c.qb === q,
+      disabled: !sw.ok,
+      why: sw.ok ? null : shortReason(sw.reason),
+      blurb: `${baseBlurb}${note}`,
+    };
   });
 
   const shells = SHELL_ORDER.map((sh) => {
-    const why = shellIllegalReason(call, sh);
-    return { id: sh, text: ALIGNMENT_SHELLS[sh].name, on: c.shell === sh, disabled: !!why, why: shortReason(why), blurb: ALIGNMENT_SHELLS[sh].blurb };
+    const sw = resolveAlignmentSwitch(call, { shell: sh }, lock);
+    const note = sw && sw.ok && sw.notes.length ? ` (${sw.notes.join("; ")})` : "";
+    return {
+      id: sh,
+      text: ALIGNMENT_SHELLS[sh].name,
+      on: c.shell === sh,
+      disabled: !sw.ok,
+      why: sw.ok ? null : shortReason(sw.reason),
+      blurb: `${ALIGNMENT_SHELLS[sh].blurb}${note}`,
+    };
   });
 
   const backSideWhy = shortReason(backSideIllegalReason(call));
@@ -753,10 +897,13 @@ function builderModel() {
   });
 
   const frontPairs = FRONT_ORDER.map((id) => ({ id, text: FRONT_CONCEPTS[id].name, on: c.mode === "pair" && c.frontPair === id, disabled: false, blurb: FRONT_CONCEPTS[id].blurb }));
-  const backPairs = BACK_ORDER.map((id) => {
+  const backPairsAll = BACK_ORDER.map((id) => {
     const why = backPairIllegalReason(call, id);
     return { id, text: BACK_CONCEPTS[id].name, on: c.mode === "pair" && c.backPair === id, disabled: !!why, why: shortReason(why), blurb: BACK_CONCEPTS[id].blurb };
   });
+  // Show legal backside routes first so 1-receiver shells (I-Form, Trips, etc.)
+  // don't bury all 8 Solo backside routes underneath disabled 2-man pairs.
+  const backPairs = [...backPairsAll.filter((x) => !x.disabled), ...backPairsAll.filter((x) => x.disabled)];
   const backJobs = BACK_JOBS.filter((j) => j.id !== "mesh" || c.action === "rpo").map((j) => {
     const why = routeIllegalReason(call, "rb", j.id);
     return { id: j.id, text: j.name, on: c.routes.rb === j.id, disabled: !!why, why: shortReason(why), blurb: j.blurb };
@@ -802,6 +949,7 @@ function builderModel() {
   return {
     focusCol: app.buildFocusCol,
     focusRow: Math.min(app.buildFocusRow, Math.max(0, rows.length - 1)),
+    hurryLock: !!lock,
     dir: call.dir,
     condensed: !!c.condensed,
     backSide: c.backSide ?? -1,
@@ -832,14 +980,34 @@ function builderModel() {
   };
 }
 
+function runoffWillExpire(d, tempoKey) {
+  if (!d || !d.running || d.over) return false;
+  if (d.quarter !== 2 && d.quarter !== 4) return false;
+  const cost = TEMPOS[tempoKey] ? TEMPOS[tempoKey].runoff : 30;
+  return d.clock <= cost;
+}
+
+function canResumeDraft() {
+  if (app.mode !== "build" || !app.lastDraft || !isCustomCall(app.lastDraft) || !app.call) return false;
+  const lock = hurryLocked();
+  if (lock && app.lastDraft.personnel !== lock) return false;
+  return customCallSignature(app.lastDraft) !== customCallSignature(app.call) || app.lastDraft.personnel !== app.call.personnel || app.lastDraft.dir !== app.call.dir;
+}
+
 function currentHint() {
   const call = app.call;
   const play = playOf(call);
   const gl = glossary(call);
+  if (app.pickSaveSlot) return "All 5 slots (Z–H) are full: press Z/X/A/G/H or click any slot to overwrite it, or Esc to cancel.";
   if (app.subs) return "Substitutions: left and right pick the slot, up and down change the man. S when done.";
+  if (runoffWillExpire(app.drive, call.tempo)) {
+    const cost = TEMPOS[call.tempo] ? TEMPOS[call.tempo].runoff : 30;
+    const endLbl = app.drive.quarter === 2 ? "the half" : "the game";
+    return `Clock warning: ${TEMPOS[call.tempo].name} runoff (${cost}s) will expire ${endLbl} (Q${app.drive.quarter} ${clockText(app.drive.clock)} left). Switch tempo (C) or call Timeout (O).`;
+  }
   if (app.mode === "build") {
     if (app.chalkboard) return "No clock running: draw up alignments, routes, break depths and save to Z–H. Press Enter or D when ready for the huddle.";
-    if (app.buildFocusCol === 2) return "Routes: ↑/↓ picks receiver, [ / ] steps break depth (yd), I flips break side, U moves read up. Defense prices route depth & break.";
+    if (app.buildFocusCol === 2) return "Routes: ↑/↓ picks receiver, [ / ] steps break depth (yd), I flips break side, U/J moves read. Defense prices route depth & break.";
     return `${autoCallName(call)} · ${gl.formation} ${gl.play}`;
   }
   return `${COLS[app.focus] === "play" ? `${TYPE_TAG[play.type][0].toUpperCase()}${TYPE_TAG[play.type].slice(1)}. ` : ""}${gl[COLS[app.focus]]}`;
@@ -886,6 +1054,8 @@ function refreshSheet() {
     tokens: callTokens(call),
     saved: savedModel(),
     editingSlot: app.editingSlot,
+    pickSaveSlot: app.pickSaveSlot,
+    canResumeDraft: canResumeDraft(),
     chalkboard: app.chalkboard,
     canChalkboard: canChalkboard(),
     invalid,
@@ -899,6 +1069,9 @@ function refreshSheet() {
 
   if (app.mode === "build") {
     renderBuilder(els.sheet, { ...baseModel, builder: builderModel(), hint: currentHint() }, buildHandlers);
+    els.sheet.querySelectorAll(".hc-bscroll .on").forEach((el) => {
+      if (typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
+    });
     if (app.editingSlot >= 0) {
       const inp = els.sheet.querySelector(".hc-sv-input");
       if (inp) {
@@ -945,6 +1118,18 @@ const commonHandlers = {
   recallSlot: recallSavedSlot,
   saveSlot: saveToSlot,
   saveCurrent: saveCurrentCustom,
+  resumeDraft() {
+    if (!canResumeDraft()) return;
+    const restored = syncCustomToForm({ ...app.lastDraft, tempo: app.call ? app.call.tempo : "normal" });
+    app.lastDraft = null;
+    app.customCall = restored;
+    app.call = restored;
+    app.designTab = restored.custom.action === "run" ? "run" : restored.custom.mode === "pair" ? "pair" : "concept";
+    app.activeSavedSlot = matchSavedSlot(restored);
+    app.pickSaveSlot = false;
+    toast(`Resumed draft: ${autoCallName(restored)}`);
+    refreshSheet();
+  },
   startRename(idx) {
     app.editingSlot = idx;
     refreshSheet();
@@ -995,6 +1180,7 @@ const commonHandlers = {
       }
     }
     app.confirmTimeoutUntil = 0;
+    app.confirmRunoffUntil = 0;
     if (callTimeout(d)) {
       // A timeout breaks no-huddle: all personnel, formations, and subs unlock.
       app.lastCall = null;
@@ -1002,10 +1188,12 @@ const commonHandlers = {
       if (app.customCall && app.customCall.tempo === "hurry") app.customCall = { ...app.customCall, tempo: "normal" };
       if (app.call && app.call.tempo === "hurry") app.call = { ...app.call, tempo: "normal" };
       toast("Timeout — clock stopped. Personnel, formations & subs unlocked (D for Chalkboard).");
+      saveGameProgress();
       refreshSheet();
     }
   },
   tempo() {
+    app.confirmRunoffUntil = 0;
     const nextTempo = TEMPO_ORDER[(TEMPO_ORDER.indexOf(app.call.tempo) + 1) % TEMPO_ORDER.length];
     if (app.mode === "build") setCustom({ ...app.call, tempo: nextTempo });
     else setCall({ tempo: nextTempo });
@@ -1023,6 +1211,7 @@ const commonHandlers = {
       return toast("Hurry-up keeps the same 11 on the field — press C to huddle or O for a timeout.");
     }
     cycleSlot(app.team, formDefOf(app.call), label, 1);
+    saveGameProgress();
     refreshSheet();
   },
 };
@@ -1076,16 +1265,22 @@ const buildHandlers = {
     syncFocusDom();
   },
   setPersonnel(p) {
-    if (personnelIllegalReason(app.call, p, hurryLocked())) return;
-    setCustom(syncCustomToForm({ ...app.call, personnel: p }));
+    const sw = resolveAlignmentSwitch(app.call, { personnel: p }, hurryLocked());
+    if (!sw.ok) return toast(sw.reason);
+    if (sw.notes.length) toast(`${p} personnel — ${sw.notes.join("; ")}.`);
+    setCustom(sw.call);
   },
   setQb(qb) {
-    if (qbIllegalReason(app.call, qb)) return;
-    setCustom(syncCustomToForm({ ...app.call, custom: { ...app.call.custom, qb } }));
+    const sw = resolveAlignmentSwitch(app.call, { qb }, hurryLocked());
+    if (!sw.ok) return toast(sw.reason);
+    if (sw.notes.length) toast(`${QB_LABELS[qb]} — ${sw.notes.join("; ")}.`);
+    setCustom(sw.call);
   },
   setShell(shell) {
-    if (shellIllegalReason(app.call, shell)) return;
-    setCustom(syncCustomToForm({ ...app.call, custom: { ...app.call.custom, shell } }));
+    const sw = resolveAlignmentSwitch(app.call, { shell }, hurryLocked());
+    if (!sw.ok) return toast(sw.reason);
+    if (sw.notes.length) toast(`${ALIGNMENT_SHELLS[shell].name} — ${sw.notes.join("; ")}.`);
+    setCustom(sw.call);
   },
   flipDir() {
     setCustom({ ...app.call, dir: -app.call.dir });
@@ -1208,6 +1403,17 @@ function send() {
   }
   const d = app.drive;
   const call = normalizeCall(app.call);
+  if (runoffWillExpire(d, call.tempo)) {
+    const now = performance.now();
+    if (now > app.confirmRunoffUntil) {
+      app.confirmRunoffUntil = now + 6000;
+      const cost = TEMPOS[call.tempo] ? TEMPOS[call.tempo].runoff : 30;
+      const endLbl = d.quarter === 2 ? "the half" : "the game";
+      const alt = d.timeouts > 0 ? "press C for Hurry-up, O for Timeout," : "press C for Hurry-up";
+      return toast(`${TEMPOS[call.tempo].name} runoff (${cost}s) will expire ${endLbl} — ${alt} or press Enter again to run out the clock.`);
+    }
+  }
+  app.confirmRunoffUntil = 0;
   const ev = runoff(d, call.tempo);
   if (handlePreSnapStoppage(ev)) return;
   const s = sit();
@@ -1360,6 +1566,7 @@ function showResult() {
   const formTag = isCustomCall(call) ? formDefOf(call).name : formationWord(app.install.id, call.formation);
   app.seen.push({ vs: `${call.personnel} · ${formTag}:`, text: `${fb.defense.personnel.split(" ")[0]}, ${fb.defense.coverage}${fb.defense.rushers ? `, ${fb.defense.rushers} rushed` : ""}` });
   app.phase = "result";
+  app.enterGuardUntil = performance.now() + 350;
   els.skip.hidden = true;
   events.emit(r.kind === "sack" ? EV.SACK : EV.WHISTLE, { phase: "dead" });
   events.emit(EV.PHASE, { from: "live", to: "dead", phase: "dead" });
@@ -1370,6 +1577,7 @@ function showResult() {
   els.result.hidden = false;
   renderBug(els.bug, app.theme, d, true);
   syncChalkboardBtn();
+  saveGameProgress();
 }
 
 function nextDown() {
@@ -1414,11 +1622,13 @@ function endDrive() {
         nextDrive(true);
       };
   app.phase = "overlay";
+  app.enterGuardUntil = performance.now() + 350;
   syncChalkboardBtn();
-  showOverlay(driveEndCard(app.game, d, answer, go, goChalk), go, goChalk);
+  showOverlay(driveEndCard(app.game, d, answer, go, goChalk), go, goChalk, { escCloses: false });
 }
 
 function endGame() {
+  clearGameProgress();
   const st = app.stats;
   const counts = ["A", "B", "C", "D"].map((g) => `${st.grades.filter((x) => x === g).length}${g}`).join(" ");
   const again = () => {
@@ -1427,16 +1637,18 @@ function endGame() {
     startGame();
   };
   app.phase = "overlay";
-  showOverlay(gameEndCard(app.game, { plays: st.plays, runs: st.runs, success: st.plays ? st.wins / st.plays : 0, grades: counts }, { again, book: pickBook }), again);
+  app.enterGuardUntil = performance.now() + 350;
+  showOverlay(gameEndCard(app.game, { plays: st.plays, runs: st.runs, success: st.plays ? st.wins / st.plays : 0, grades: counts }, { again, book: () => pickBook(true, () => endGame()) }), again, null, { escCloses: false });
 }
 
 // ---------------------------------------------------------------- overlays
 
-function showOverlay(node, onEnter, onChalkKey = null) {
+function showOverlay(node, onEnter, onChalkKey = null, { escCloses = true } = {}) {
   clear(els.overlay).append(node);
   els.overlay.hidden = false;
   app.onEnter = onEnter || null;
   app.onChalkKey = onChalkKey || null;
+  app.escCloses = escCloses;
 }
 
 function closeOverlay() {
@@ -1444,25 +1656,41 @@ function closeOverlay() {
   clear(els.overlay);
   app.onEnter = null;
   app.onChalkKey = null;
+  app.onCancelPick = null;
+  app.escCloses = true;
   syncChalkboardBtn();
 }
 
-function pickBook() {
+function pickBook(canCancel = false, onBack = null) {
   app.picking = true;
-  showOverlay(
-    pickCard(bookId(), (id) => {
-      prefs.playbook = id;
-      savePrefs();
-      app.picking = false;
-      closeOverlay();
-      app.rerun = 0;
-      startGame();
-      if (!prefs.seenHelp) {
-        prefs.seenHelp = true;
-        savePrefs();
-        showHelp();
+  const cancel = canCancel && app.game
+    ? () => {
+        app.picking = false;
+        app.onCancelPick = null;
+        if (onBack) onBack();
+        else closeOverlay();
       }
-    }),
+    : null;
+  app.onCancelPick = cancel;
+  showOverlay(
+    pickCard(
+      bookId(),
+      (id) => {
+        prefs.playbook = id;
+        savePrefs();
+        app.picking = false;
+        app.onCancelPick = null;
+        closeOverlay();
+        app.rerun = 0;
+        startGame();
+        if (!prefs.seenHelp) {
+          prefs.seenHelp = true;
+          savePrefs();
+          showHelp();
+        }
+      },
+      cancel
+    ),
     null
   );
 }
@@ -1471,11 +1699,13 @@ function showHelp() {
   const back = els.overlay.hidden ? null : [...els.overlay.childNodes];
   const backEnter = app.onEnter;
   const backChalk = app.onChalkKey;
+  const backEsc = app.escCloses;
   const close = () => {
     if (back && back.length) {
       clear(els.overlay).append(...back);
       app.onEnter = backEnter;
       app.onChalkKey = backChalk;
+      app.escCloses = backEsc;
     } else closeOverlay();
   };
   showOverlay(helpCard(close), close);
@@ -1490,7 +1720,7 @@ function showMenu() {
         closeOverlay();
         startGame();
       },
-      book: pickBook,
+      book: () => pickBook(true),
       help: showHelp,
     }),
     closeOverlay
@@ -1570,6 +1800,7 @@ function handleBuildKey(key, low, ev) {
       if (key === "]") return buildHandlers.stepDepth(sk.role, 1);
       if (low === "i") return buildHandlers.flipBreak(sk.role);
       if (low === "u") return buildHandlers.moveRead(sk.role, -1);
+      if (low === "j") return buildHandlers.moveRead(sk.role, 1);
     }
     const n = OPTION_KEYS.indexOf(key);
     if (n >= 0 && n < skill.length) {
@@ -1624,14 +1855,19 @@ function onKey(ev) {
   const key = ev.key;
   const low = key.length === 1 ? key.toLowerCase() : key;
   if (!els.overlay.hidden) {
+    if (app.picking && key === "Escape" && app.onCancelPick) {
+      ev.preventDefault();
+      return app.onCancelPick();
+    }
     if (app.picking && /^[1-5]$/.test(key)) els.overlay.querySelectorAll(".pb-card")[Number(key) - 1].click();
     else if (low === "d" && app.onChalkKey) {
       ev.preventDefault();
       app.onChalkKey();
     } else if ((key === "Enter" || key === " ") && app.onEnter) {
       ev.preventDefault();
+      if (!app.escCloses && (ev.repeat || performance.now() < app.enterGuardUntil)) return;
       app.onEnter();
-    } else if (key === "Escape" && !app.picking && app.onEnter) app.onEnter();
+    } else if (key === "Escape" && !app.picking && app.escCloses && app.onEnter) app.onEnter();
     return;
   }
   if (tag === "SELECT") {
@@ -1645,10 +1881,17 @@ function onKey(ev) {
     return syncSound();
   }
   if (key === "?") return showHelp();
-  if (key === "Escape") return app.subs ? commonHandlers.subs() : app.chalkboard ? exitChalkboard() : showMenu();
+  if (key === "Escape") {
+    if (app.pickSaveSlot) {
+      app.pickSaveSlot = false;
+      return refreshSheet();
+    }
+    return app.subs ? commonHandlers.subs() : app.chalkboard ? exitChalkboard() : showMenu();
+  }
   if (app.phase === "radio" || app.phase === "play" || app.phase === "film") {
     if (key === "Enter" || key === " ") {
       ev.preventDefault();
+      if (ev.repeat) return;
       skipAhead();
     }
     return;
@@ -1656,6 +1899,7 @@ function onKey(ev) {
   if (app.phase === "result") {
     if (key === "Enter" || key === " ") {
       ev.preventDefault();
+      if (ev.repeat || performance.now() < app.enterGuardUntil) return;
       nextDown();
     }
     return;
@@ -1666,21 +1910,35 @@ function onKey(ev) {
     const form = formDefOf(app.call);
     const slots = slotsOf(form);
     if (key === "ArrowLeft" || key === "ArrowRight") app.subs.idx = (app.subs.idx + (key === "ArrowRight" ? 1 : -1) + slots.length) % slots.length;
-    else if (key === "ArrowUp" || key === "ArrowDown") cycleSlot(app.team, form, slots[app.subs.idx].label, key === "ArrowDown" ? 1 : -1);
-    else if (low === "s" || key === "Enter") app.subs = null;
+    else if (key === "ArrowUp" || key === "ArrowDown") {
+      cycleSlot(app.team, form, slots[app.subs.idx].label, key === "ArrowDown" ? 1 : -1);
+      saveGameProgress();
+    } else if (low === "s" || key === "Enter") app.subs = null;
     else return;
     return refreshSheet();
   }
   // Global huddle / chalkboard shortcuts
   if (low !== "o") app.confirmTimeoutUntil = 0;
+  if (key !== "Enter") app.confirmRunoffUntil = 0;
+  const sv = SAVED_LOW.indexOf(low);
+  if (app.pickSaveSlot && app.mode === "build") {
+    if (sv >= 0) return saveToSlot(sv);
+    if (low === "n") {
+      app.pickSaveSlot = false;
+      return refreshSheet();
+    }
+    return;
+  }
   if (low === "d") return app.chalkboard ? exitChalkboard() : enterChalkboard();
   if (low === "b" && !app.chalkboard) return app.mode === "build" ? enterSheet() : enterBuild();
   if (low === "n" && app.mode === "build") return saveCurrentCustom();
-  const sv = SAVED_LOW.indexOf(low);
   if (sv >= 0 && app.saved[sv]) return recallSavedSlot(sv);
   const q = QUICK_KEYS.indexOf(low);
   if (q >= 0 && app.quick[q] && !app.chalkboard) return sheetHandlers.quick(app.quick[q].key);
-  if (key === "Enter") return app.chalkboard ? exitChalkboard() : send();
+  if (key === "Enter") {
+    if (ev.repeat) return;
+    return app.chalkboard ? exitChalkboard() : send();
+  }
   if (low === "f") return app.mode === "build" ? buildHandlers.flipDir() : setCall({ dir: -app.call.dir });
   if (low === "c" && !app.chalkboard) return commonHandlers.tempo();
   if (low === "s") return commonHandlers.subs();
@@ -1729,6 +1987,15 @@ els.skip.addEventListener("click", () => {
 });
 $("[data-help]").addEventListener("click", showHelp);
 $("[data-menu]").addEventListener("click", showMenu);
+const brandLink = $("a.brand");
+if (brandLink) {
+  brandLink.addEventListener("click", (ev) => {
+    if (!app.game) return;
+    ev.preventDefault();
+    showMenu();
+  });
+}
+window.addEventListener("pagehide", saveGameProgress);
 new ResizeObserver(() => {
   const r = els.stage.getBoundingClientRect();
   if (Math.round(r.width) !== Math.round(app.W) || Math.round(r.height) !== Math.round(app.H)) resize();
@@ -1855,6 +2122,7 @@ function frame(now) {
 resize();
 syncSound();
 if (new URLSearchParams(location.search).has("debug")) window.hcApp = app;
-if (bookId()) startGame();
-else pickBook();
+if (bookId()) {
+  if (!restoreGameProgress(bookId())) startGame();
+} else pickBook();
 requestAnimationFrame(frame);
