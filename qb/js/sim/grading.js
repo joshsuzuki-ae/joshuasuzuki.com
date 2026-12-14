@@ -7,6 +7,7 @@ import { windowAround, keyFits, answerRead } from "./engine.js";
 import { closingDistance, arrivalShare, CATCH_REACH_T } from "./ball.js";
 import { keyHasAnswer } from "./key-answer.js";
 import { verdictOf, keyView, keepsWorthAt, readWorth, soundBeat, windowStart, LEAD, LATE, SOUND_SHARE, SOUND_INT, DEEP, OPEN_DEEP, VERY_DEEP, NARROW, NARROW_AIR } from "./read-ladder.js";
+import { clockKeyView, applyClockDecision } from "./clock-grade.js";
 
 export { readWorth };
 
@@ -35,17 +36,19 @@ export function gradeSnap(state) {
   // with max protect on when max protect is one of those calls.
   const kc = (state.analysis && state.protectionReview && state.analysis.calls) || null;
   const an = keyFits(state) ? state.analysis : null;
+  // The key's answers and the read the card leads with (read-ladder.js
+  // keyView): one answer, or two on a key at the line that another read
+  // beats, and there the answer isn't always the key's first read. When
+  // Situations mode attaches `state.clockCtx`, clockKeyView filters reads
+  // the clock makes wrong (opt-in; off for Daily).
+  const view = clockKeyView(state, an, keyView(state, an));
   // A key made at the line isn't one the Daily drew, so it can fail the
   // Daily's tests (key-answer.js). Then the play he ran had no good answer:
   // the box says so and names the best of what was left, nothing thrown on
   // it grades a plus, and the snap's best possible is the snap as called.
-  const none = noAnswer(state);
+  const none = noAnswer(state) || !!view.clockNoAnswer;
   // A key that grades: any throw it didn't study is never above 0.
   const keyed = !!an && (an.reads.length > 0 || none);
-  // The key's answers and the read the card leads with (read-ladder.js
-  // keyView): one answer, or two on a key at the line that another read
-  // beats, and there the answer isn't always the key's first read.
-  const view = keyView(state, an);
   let best = null;
   if (an && an.reads.length) {
     const b = view.lead;
@@ -92,7 +95,7 @@ export function gradeSnap(state) {
     }
     if (none) {
       best.none = true;
-      if (best.under === undefined) best.under = callsWords(state);
+      if (best.under === undefined) best.under = view.clockNoAnswer ? "for the clock" : callsWords(state);
     }
     // The calls before the snap are part of the answer.
     if (kc) best.calls = callsText(kc, state.centerCalls);
@@ -408,9 +411,14 @@ const MISSES = new Set(["off target", "overthrown", "uncatchable", "out of bound
 // The play grade, from -2 to +2 in half points, with the reason for it.
 // Returns { value, why, kind } (value null on a called handoff).
 function playGrade(state, checks, ctx) {
+  const out = (value, why) => ({ value: value === null ? null : clamp(Math.round(value * 2) / 2, -2, 2), why, kind: ctx.kind });
+  const raw = rawPlayGrade(state, checks, ctx, out);
+  return state.clockCtx ? applyClockDecision(state, raw, ctx, out) : raw;
+}
+
+function rawPlayGrade(state, checks, ctx, out) {
   const r = state.result;
   const ti = state.throwInfo;
-  const out = (value, why) => ({ value: value === null ? null : clamp(Math.round(value * 2) / 2, -2, 2), why, kind: ctx.kind });
   const presnapPlus = checks.presnap > 0 ? 0.5 : 0;
   const lift = (v, why) => (presnapPlus && v >= 0 && v < 2 ? out(v + presnapPlus, `${why} And the call at the line beat the look.`) : out(v, why));
   switch (ctx.kind) {
@@ -686,7 +694,11 @@ function callsWords(state) {
 // calls at the line is in (it has its in-motion key, if any, on it). A key
 // under his calls counts only with an answer (engine.js answerRead); without
 // one the snap's best possible is the snap as called.
-function ceilingOf(state) {
+function ceilingOf(state, view = null) {
+  if (view && view.clockMode) {
+    if (view.clockNoAnswer) return 0;
+    return view.top ? readWorth(state, view.top).value : null;
+  }
   const an = state.analysis;
   const k = state.calledKey;
   // (A down keyed at the line with no key of its own, a replay, and no answer: nothing on it grades above the expected play.)
@@ -877,7 +889,7 @@ function sackGrade(state, checks, ctx) {
 function onTimeAnswer(state, an, ti, view) {
   if (!an || !an.bestId || !ti || ti.throwaway) return null;
   // (Any of the key's answers; on a key with none, the read it studied as the best.)
-  const rd = view.answers.length ? view.answers.find((x) => x.id === ti.targetId) : an.reads.find((x) => x.id === an.bestId && x.id === ti.targetId);
+  const rd = view.answers.length ? view.answers.find((x) => x.id === ti.targetId) : view.clockNoAnswer ? null : an.reads.find((x) => x.id === an.bestId && x.id === ti.targetId);
   if (!rd) return null;
   const d = (ti.commandT ?? ti.t) - rd.idealT;
   return d >= -LEAD && d <= state.knobs.rhythmWidth ? rd : null;
@@ -1091,7 +1103,7 @@ function finish(play, label, notes, checks, best, state, gradedAsRead = null, an
     // the snap as called and the snap under his calls at the line, each at its
     // answer's worth. (Snapped in jet motion, the better of the in-motion key
     // and the key once he is set: waiting was his to choose.)
-    ceiling: play.value === null ? null : ceilingOf(state),
+    ceiling: play.value === null ? null : ceilingOf(state, view),
     tier,
     label: label || TIER_LABEL[tier],
     notes,

@@ -96,7 +96,7 @@ export function flowDice(s) {
   return flowStreams.get(s);
 }
 
-export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null }) {
+export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null, sitHooks = null }) {
   const dailyCache = new Map();
   // Dailies still being built: their first snap, and the whole five.
   const building = new Map();
@@ -268,6 +268,54 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     ui.refresh();
   }
 
+  // Start a prepared non-Daily snap (used by Situations mode so every snap
+  // shares the exact engine, call radio, teach tape, and oracle worker while
+  // keeping Daily Five completely untouched).
+  function startPreparedSnap(game, sc, opts = {}) {
+    ui.closeMenu();
+    app.scenario = sc;
+    app.state = startSnap(game, sc);
+    if (opts.clockCtx) app.state.clockCtx = opts.clockCtx;
+    const huddle = opts.huddle !== undefined ? !!opts.huddle : true;
+    const startClock = opts.playClock ?? clockPlanFor().start;
+    app.plan = huddle
+      ? { ...clockPlanFor(), start: startClock }
+      : { kind: "hurry", start: startClock, huddle: false, holdAt: 0, lineAt: startClock, jog: 0 };
+    app.state.playClock = startClock;
+    app.state.huddleFrozen = !!opts.freezeEngineClock;
+    app.keying = null;
+    if (!sc.analysis && !game.options.analyze) {
+      const s = app.state;
+      sc.analysisPromise = oracle.analyze({ ...snapSetup(game, sc), playerEyes: false }).then((a) => {
+        sc.analysis = a;
+        if (app.scenario === sc && app.state === s && !app.keying && !s.callsMade.length) s.analysis = keyAtSnap(s, a);
+        return a;
+      });
+    }
+    app.huddle = huddle;
+    app.callTyped = false;
+    app.frames = [];
+    app.replay = null;
+    app.runFilm = null;
+    app.afterFilm = null;
+    app.eventsSeen = 0;
+    app.paused = false;
+    app.lastEntry = null;
+    app.recorded = false;
+    app.routeCache = null;
+    setupHuddle(huddle);
+    ui.snapStarting();
+    app.beatIdx = 0;
+    app.preStage = null;
+    app.mem = new Map();
+    const noise = game.knobs.crowdNoise ?? 0;
+    events.emit(EV.DOWN_START, { down: sc.down, togo: sc.togo, los: sc.los, lateClose: lateClose(sc), offenseHome: !game.road, noise, phase: "presnap" });
+    startCall(false);
+    if (!huddle) onFlow(["atLine"]);
+    ui.snapStarted();
+    ui.refresh();
+  }
+
   // The game's Daily with its rest filled in, once that's built (a game
   // started on its first snap alone).
   function wholeDaily(game) {
@@ -319,14 +367,18 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   }
 
   function completeSnap() {
-    // A delay of game replays the down five yards back instead of using up
-    // one of the five snaps.
-    if (app.state.result.kind === "delay") return replayDown();
+    // A delay of game in Daily replays the down five yards back instead of
+    // using up one of the five snaps (Situations enforces NFL delay rules via
+    // situations-flow.js).
+    if (app.state.result.kind === "delay" && app.game.mode !== "situation") return replayDown();
     const entry = recordSnap(app.game, app.scenario, app.state);
     entry.keyLine = keyLine(app.state);
     tendencies.observe(entry, app.state);
-    if (app.game.over) tendencies.finishDaily(app.game);
+    if (app.game.over && app.game.mode === "daily") tendencies.finishDaily(app.game);
     app.lastEntry = entry;
+    if (app.game.mode === "situation" && sitHooks && sitHooks.onSnapCompleted) {
+      sitHooks.onSnapCompleted(entry);
+    }
     const g = entry.grade;
     const res = app.state.result;
     const rk = res.kind;
@@ -612,8 +664,13 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     const s = app.state;
     if (!s || app.paused) return;
     if (s.phase === "presnap" && app.huddle && cmd.type !== "look") return;
+    const pcBefore = s.playClock;
     const ok = command(s, cmd);
     if (ok && s.phase === "presnap") {
+      if (app.game && app.game.mode === "situation" && sitHooks && sitHooks.applyCommandCost) {
+        const delta = Math.max(0, pcBefore - s.playClock);
+        if (delta > 0) sitHooks.applyCommandCost(delta);
+      }
       app.routeCache = null;
       keyUnderCalls();
       ui.refresh();
@@ -767,6 +824,11 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       finishSnap();
     } else if (s.phase !== "dead") {
       if (s.phase === "presnap" && app.flow) onFlow(advanceFlow(app.flow, s, dtReal));
+      if (s.phase === "presnap" && app.game && app.game.mode === "situation") {
+        // series.js is the single source of truth for game clock and play clock.
+        s.huddleFrozen = true;
+        if (!app.keying && sitHooks && sitHooks.tickPresnap) sitHooks.tickPresnap(dtReal);
+      }
       // While the key under his calls at the line is made the football holds:
       // no steps, so the play clock, the defense and any motion stand where
       // they are, and the snap he gets is the one the key studies. (The wait
@@ -964,6 +1026,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     keyPending: () => !!app.keying,
     newGame,
     nextSnap,
+    startPreparedSnap,
     act,
     startCall,
     replayTheCall,

@@ -31,6 +31,26 @@ export const TEMPO_CLOCK = {
 
 export const SPIKE_SET_TIME = 12; // hurry-to-line seconds for discrete callers (e.g. HC1)
 
+// Live play durations (seconds) shared by applyPlay, spike, kneel, kicks, and clock grading.
+export const PLAY_TIME = {
+  pass: 5,
+  spike: 2,
+  kneel: 2,
+  fg: 5,
+  punt: 8,
+  sack: 6,
+};
+
+// Reliable field-goal range (59-yard kick, 60% make rate in fieldGoal()).
+export const FG_RANGE_LOS = 58;
+// Typical chunk gain per remaining play when testing if plays still needed fit the clock.
+export const HURRY_CHUNK_YARDS = 25;
+
+// Live play duration from simulation elapsed seconds `t`.
+export function playDuration(t) {
+  return Math.max(2, Math.round((t || 4) + 2));
+}
+
 export function clockText(sec) {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -280,7 +300,7 @@ function tryMattersAtZero(series) {
 export function applyPlay(series, result, info = {}) {
   if (series.over || series.pendingTry) return null;
   const before = { down: series.down, togo: series.togo, los: series.los, clock: series.clock, quarter: series.quarter };
-  const playTime = info.playTime !== undefined ? info.playTime : Math.max(2, Math.round((result.t || 4) + 2));
+  const playTime = info.playTime !== undefined ? info.playTime : playDuration(result.t);
   let ev = null;
   if (series.untimedDown) {
     series.untimedDown = false;
@@ -315,7 +335,7 @@ export function applyPlay(series, result, info = {}) {
   if (result.kind === "int" || result.turnover) {
     entry.turnover = true;
     let oppSpot;
-    if (result.pick6) oppSpot = 30;
+    if (result.pick6) oppSpot = 35;
     else if (result.kind === "int") {
       if (result.touchback) oppSpot = 20;
       else if (result.spotY !== undefined) oppSpot = clamp(GOAL_OPP - Math.round(result.spotY), 1, GOAL_OPP - 1);
@@ -338,12 +358,12 @@ export function applyPlay(series, result, info = {}) {
       series.clockStart = "snap";
       setPlayClock(series, PLAY_CLOCK.admin);
       if (!tryMattersAtZero(series)) {
-        series.over = { kind: "td", points: 6, tryKind: "none", tryGood: null, oppSpot: 30, note: "Touchdown as time expires!" };
+        series.over = { kind: "td", points: 6, tryKind: "none", tryGood: null, oppSpot: 35, note: "Touchdown as time expires!" };
       } else {
         series.pendingTry = { atClock: series.clock, untimed: series.clock === 0 };
       }
     } else {
-      endSeries(series, "td", 7, "Touchdown, and the extra point is good.", { oppSpot: 30 });
+      endSeries(series, "td", 7, "Touchdown, and the extra point is good.", { oppSpot: 35 });
     }
     return entry;
   }
@@ -402,7 +422,7 @@ export function applyTry(series, kind, rng = null, snapResult = null) {
     : good
       ? "Touchdown, and the extra point is good."
       : "Touchdown, but the extra point is no good.";
-  series.over = { kind: "td", points: series.points, tryKind: isTwo ? "two" : "pat", tryGood: good, oppSpot: 30, note };
+  series.over = { kind: "td", points: series.points, tryKind: isTwo ? "two" : "pat", tryGood: good, oppSpot: 35, note };
   return { kind: isTwo ? "two" : "pat", good, points: pts, note };
 }
 
@@ -418,7 +438,7 @@ export function spike(series, opts = {}) {
     if (pre === "expired") return { kind: "expired", beforeSnap: true, clockEvent: "expired" };
     if (pre === "twoMinute" || pre === "quarter") return { kind: pre, beforeSnap: true, clockEvent: pre };
   }
-  return applyPlay(series, { kind: "incomplete", yards: 0, spike: true, t: 0 }, { ...(opts.info || {}), spike: true, playTime: opts.playTime ?? 2 });
+  return applyPlay(series, { kind: "incomplete", yards: 0, spike: true, t: 0 }, { ...(opts.info || {}), spike: true, playTime: opts.playTime ?? PLAY_TIME.spike });
 }
 
 // Quarterback kneel (Rule 7-2-1): -1 yard, keeps the clock running, costs a down.
@@ -428,7 +448,7 @@ export function canKneel(series) {
 
 export function kneel(series, opts = {}) {
   if (!canKneel(series)) return null;
-  return applyPlay(series, { kind: "kneel", yards: -1, t: 0 }, { ...(opts.info || {}), kneel: true, playTime: opts.playTime ?? 2 });
+  return applyPlay(series, { kind: "kneel", yards: -1, t: 0 }, { ...(opts.info || {}), kneel: true, playTime: opts.playTime ?? PLAY_TIME.kneel });
 }
 
 // True iff victory-formation kneels alone can exhaust the current half/game
@@ -457,9 +477,9 @@ export function canKneelOut(series) {
         if (clock <= 0) return true;
       }
     }
-    // Snap the kneel (~2 s play time).
+    // Snap the kneel (PLAY_TIME.kneel play time).
     const beforeSnap = clock;
-    clock -= 2;
+    clock -= PLAY_TIME.kneel;
     if (clock <= 0) return true;
     // If this was 4th down and time remains, it would be a turnover on downs.
     if (d === 4) return false;
@@ -501,7 +521,7 @@ export function delayOfGame(series, opts = {}) {
   series.deadBallTimeout = { off: false, def: false };
 
   const inTwoMin = (series.quarter === 2 || series.quarter === 4) && (series.twoMinute || series.clock <= 120);
-  if (inTwoMin && wasRunning && !successive) {
+  if (inTwoMin && wasRunning) {
     if (opts.useTimeout && series.timeouts > 0) {
       series.timeouts -= 1;
       series.deadBallTimeout.off = true;
@@ -522,15 +542,17 @@ export function delayOfGame(series, opts = {}) {
       endSeries(series, "clock", 0, series.quarter === 2 ? "The half ended on a 10-second runoff." : "The game ended on a 10-second runoff.");
       return { yards, successive, runoff: 10, timeoutUsed: false, declined: false, expired: true };
     }
-    series.running = true;
-    series.clockStart = "ready";
+    // Rule 4-7-1 Item 1 starts on ready unless another rule prescribes otherwise;
+    // Rule 4-3-2(e)(4) prescribes start on snap for two successive delays.
+    series.running = !successive;
+    series.clockStart = successive ? "snap" : "ready";
     setPlayClock(series, PLAY_CLOCK.runoff);
     return { yards, successive, runoff: 10, timeoutUsed: false, declined: false, expired: false };
   }
 
-  // Rule 4-3-2-e: starts on snap in Q4 (offensive dead-ball foul), Q2 after
+  // Rule 4-3-2(e): starts on snap in Q4/OT (offensive dead-ball foul), Q2 after
   // two-minute warning, successive delay, or if already stopped.
-  const startOnSnap = !wasRunning || successive || series.quarter === 4 || (series.quarter === 2 && inTwoMin);
+  const startOnSnap = !wasRunning || successive || series.quarter >= 4 || (series.quarter === 2 && inTwoMin);
   series.running = !startOnSnap;
   series.clockStart = startOnSnap ? "snap" : "ready";
   setPlayClock(series, PLAY_CLOCK.admin);
@@ -547,11 +569,11 @@ export function fieldGoal(series) {
 
 export function kickFieldGoal(series, rng) {
   const { dist, p } = fieldGoal(series);
-  advanceClock(series, 5, { live: true });
+  advanceClock(series, PLAY_TIME.fg, { live: true });
   series.deadBallTimeout = { off: false, def: false };
   const good = rng.chance(p);
   // NFL missed FG spot: spot of the kick (7 yards behind LOS), or own 20 if inside it.
-  const oppSpot = good ? 30 : Math.max(20, clamp(GOAL_OPP - (series.los - 7), 1, GOAL_OPP - 1));
+  const oppSpot = good ? 35 : Math.max(20, clamp(GOAL_OPP - (series.los - 7), 1, GOAL_OPP - 1));
   endSeries(series, good ? "fg" : "fgMiss", good ? 3 : 0, good ? `The ${dist}-yard field goal is good.` : `The ${dist}-yard field goal is no good.`, { oppSpot });
   return good;
 }
@@ -571,9 +593,121 @@ export function punt(series, rng) {
       net = GOAL_OPP - 20 - series.los;
     }
   }
-  advanceClock(series, 8, { live: true });
+  advanceClock(series, PLAY_TIME.punt, { live: true });
   series.deadBallTimeout = { off: false, def: false };
   const oppSpot = touchback ? 20 : clamp(GOAL_OPP - (series.los + net), 1, GOAL_OPP - 1);
   endSeries(series, "punt", 0, touchback ? "Punted into the end zone: a touchback." : `Punted ${net} yards.`, { touchback, oppSpot });
   return net;
+}
+
+// Shared clock regime for a live series and situation goal:
+//   "hurry"   — trailing/tied late in Q4 (<= 5:00) or Q2 score-before-half drill
+//   "run-out" — leading late in Q4 (<= 5:00)
+//   "normal"  — clock is not dictating play selection
+export function clockRegime(series, goal = null) {
+  if (!series || series.over) return { mode: "normal", need: null, goalLos: GOAL_OPP };
+  const isHalf = series.quarter === 2 && ((goal && goal.kind === "score_half") || series.clock <= 120);
+  if (isHalf) {
+    const need = goal && goal.targetPoints >= 6 ? "td" : "fg";
+    return { mode: "hurry", need, goalLos: need === "td" ? GOAL_OPP : FG_RANGE_LOS };
+  }
+  if (series.quarter === 4 && series.clock <= 300) {
+    const margin = (series.us ?? 0) - (series.them ?? 0);
+    if (margin > 0) return { mode: "run-out", need: "run-out", goalLos: GOAL_OPP };
+    const need = margin <= -4 ? "td" : "fg";
+    return { mode: "hurry", need, goalLos: need === "td" ? GOAL_OPP : FG_RANGE_LOS };
+  }
+  return { mode: "normal", need: null, goalLos: GOAL_OPP };
+}
+
+// Minimum between-play clock seconds needed to snap again on a running clock
+// with zero timeouts, derived directly from TEMPO_CLOCK.hurry and SPIKE_SET_TIME.
+export function hurryNextSnapFloor() {
+  return Math.min(TEMPO_CLOCK.hurry.runoff, SPIKE_SET_TIME + PLAY_TIME.spike) + 1;
+}
+
+// Assess a projected pre-dice read or decision (`proj`) against the shared NFL
+// clock rules in this file — zero duplicate constants in grading.js.
+// `proj`: { gain = 0, td = false, oob = false, playTime = PLAY_TIME.pass, comp = 1, kind = "pass" }
+export function clockAssessment(series, proj = {}, goal = null) {
+  const regime = clockRegime(series, goal);
+  if (regime.mode === "normal") {
+    return { mode: "normal", need: null, fits: true, noNextSnap: false, stopOdds: 0, icesGame: false, canKneelNow: false };
+  }
+
+  const playTime = proj.playTime ?? PLAY_TIME.pass;
+  const rem = Math.max(0, series.clock - playTime);
+  const hitTwoMin = !series.twoMinute && (series.quarter === 2 || series.quarter === 4) && series.clock > 120 && rem <= 120;
+  const gain = proj.gain ?? 0;
+  const endLos = clamp(series.los + gain, 1, GOAL_OPP);
+  const scoresTd = !!(proj.td || endLos >= GOAL_OPP);
+  const nextDown = gain >= series.togo ? 1 : series.down + 1;
+  const oobStops = !!(proj.oob && outOfBoundsStops({ quarter: series.quarter, clock: rem }));
+  const stops = proj.kind === "away" || hitTwoMin || oobStops;
+
+  if (regime.mode === "run-out") {
+    const canKneelNow = canKneelOut(series);
+    let icesGame = scoresTd;
+    if (!icesGame && nextDown <= 4 && rem > 0) {
+      const afterIfCaught = newSeries({
+        quarter: series.quarter,
+        clock: rem,
+        los: endLos,
+        down: nextDown,
+        togo: nextDown === 1 ? Math.min(10, GOAL_OPP - endLos) : Math.max(1, series.togo - gain),
+        timeouts: series.timeouts,
+        oppTimeouts: series.oppTimeouts,
+        us: series.us,
+        them: series.them,
+        running: !stops,
+        clockStart: stops ? "snap" : "running",
+        playClock: stops ? PLAY_CLOCK.admin : PLAY_CLOCK.normal,
+        twoMinute: series.twoMinute || hitTwoMin,
+      });
+      icesGame = canKneelOut(afterIfCaught);
+    }
+    const stopOdds = proj.kind === "away" || oobStops ? 1 : clamp(1 - (proj.comp ?? 0.5), 0, 1);
+    return { mode: "run-out", need: "run-out", fits: true, noNextSnap: false, rem, endLos, stopOdds, icesGame, canKneelNow, oobStops };
+  }
+
+  // Hurry / must-score regime.
+  if (scoresTd) {
+    return { mode: "hurry", need: regime.need, fits: true, noNextSnap: false, rem, endLos, playsNeeded: 0, secondsNeeded: 0, stops: true, runningAfter: false, oobStops };
+  }
+
+  const tos = series.timeouts ?? 0;
+  const runningAfter = !stops && tos === 0;
+  const twoMinStopsNext = runningAfter && !series.twoMinute && (series.quarter === 2 || series.quarter === 4) && rem > 120 && rem - TEMPO_CLOCK.hurry.runoff <= 120;
+  const transition1 = !runningAfter ? 0 : twoMinStopsNext ? rem - 120 : TEMPO_CLOCK.hurry.runoff;
+  const snapFloor = hurryNextSnapFloor();
+  const noNextSnap = rem <= 0 || (runningAfter && !twoMinStopsNext && rem < snapFloor);
+
+  // Count remaining plays and seconds needed with series.js's own times.
+  const inFgRange = regime.need === "fg" && endLos >= FG_RANGE_LOS;
+  let totalPlays;
+  if (inFgRange) {
+    totalPlays = 1; // just the field-goal snap (Rule 4-8-1: needs >= 1 s when snapped)
+  } else {
+    const yardsLeft = Math.max(0, regime.goalLos - endLos);
+    const yardsPlays = Math.max(1, Math.ceil(yardsLeft / HURRY_CHUNK_YARDS));
+    totalPlays = yardsPlays + (regime.need === "fg" ? 1 : 0);
+  }
+  const futureLive = Math.max(0, totalPlays - 1) * PLAY_TIME.pass;
+  const secondsNeeded = transition1 + futureLive + 1;
+  const fits = !noNextSnap && rem >= secondsNeeded;
+
+  return {
+    mode: "hurry",
+    need: regime.need,
+    fits,
+    noNextSnap,
+    rem,
+    endLos,
+    playsNeeded: totalPlays,
+    secondsNeeded,
+    stops,
+    runningAfter,
+    oobStops,
+    hitTwoMin,
+  };
 }
