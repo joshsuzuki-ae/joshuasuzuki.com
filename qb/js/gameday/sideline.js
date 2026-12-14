@@ -152,7 +152,7 @@ export function sidelinePeople(theme, snap) {
       // (Nobody stands on anybody: a man who would moves along a step.)
       for (let tries = 0; tries < 5 && list.some((it) => Math.hypot(it.p.x - (edge + side * x), it.p.y - y) < APART); tries++) y += APART;
       const p = { id: `side${side}${role}${i}`, side: side < 0 ? "O" : "D", pos, x: edge + side * x, y, vx: 0, vy: 0, facing, num: 0, down: 0 };
-      const b = { ...buildOf(p), ...(extra.build || {}) };
+      const b = { ...buildOf(p, extra.uni || uni), ...(extra.build || {}) };
       b.h *= 0.97 + rnd() * 0.07;
       list.push({ p, uni: extra.uni || uni, pose, head: extra.head, build: b, role });
     };

@@ -767,11 +767,11 @@ export function createSkinned(opts) {
     if (headShadow) headShadow.visible = false;
     list.forEach((it, n) => {
       const p = it.p;
-      const b = it.build || (it.build = buildOf(p));
+      const b = it.build || (it.build = buildOf(p, it.uni));
       const J = it.J || solve(it.pose, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
       const pl = player(n);
-      const key = `${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${b.w}:${b.d}:${b.limb}:${b.belly ?? 0}:${b.thigh ?? b.limb}:${b.pad ?? 0.6}:${b.h ?? 1}:${opts.numbers.version}`;
+      const key = `${it.uni.team || ""}:${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${b.w}:${b.d}:${b.limb}:${b.belly ?? 0}:${b.thigh ?? b.limb}:${b.pad ?? 0.6}:${b.h ?? 1}:${opts.numbers.version}`;
       if (key !== pl.key) {
         pl.key = key;
         paint(pl, it);
