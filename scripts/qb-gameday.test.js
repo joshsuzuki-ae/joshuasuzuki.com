@@ -2004,3 +2004,168 @@ test("the camera: holdBottom option keeps sheet formations above a tall bottom s
     }
   }
 });
+
+test("the overlay: defensive tags avoid collisions and stay inside the viewport", async () => {
+  const m = await load();
+  const { placeTagBox, drawOverlay } = m.overlay;
+  const overlap = (a, b) => Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+
+  // 1. An uncrowded in-bounds tag stays at its exact default spot above the head.
+  const free = [];
+  const solo = placeTagBox(640, 360, 26, 17, { placed: free, W: 1280, H: 720 });
+  assert.equal(solo.cx, 640);
+  assert.equal(solo.top, 338);
+  assert.equal(solo.moved, false);
+
+  // 2. Stacked defenders (DT/W/M and CB/S) get non-overlapping boxes inside [6..W-6, 6..H-6].
+  const placed = [];
+  const anchors = [
+    [640, 360, 26],
+    [644, 362, 22],
+    [638, 358, 22],
+    [12, 300, 26],
+    [1272, 300, 26],
+    [640, 10, 26],
+    [640, 716, 26],
+  ];
+  const boxes = anchors.map(([x, y, w]) => placeTagBox(x, y, w, 17, { placed, W: 1280, H: 720 }));
+  for (let i = 0; i < boxes.length; i++) {
+    const b = boxes[i];
+    assert.ok(b.x1 >= 5.5 && b.x2 <= 1274.5 && b.y1 >= 5.5 && b.y2 <= 714.5, `box ${i} clipped viewport: ${JSON.stringify(b)}`);
+    for (let j = i + 1; j < boxes.length; j++) {
+      assert.equal(overlap(b, boxes[j]), 0, `boxes ${i} and ${j} overlapped: ${JSON.stringify(b)} vs ${JSON.stringify(boxes[j])}`);
+    }
+  }
+  assert.equal(boxes[1].moved, true, "colliding tag should report moved=true so a leader stem is drawn");
+
+  // 3. drawOverlay places all 11 dead-play defender tags without overlap or edge clipping.
+  const state = m.engine.createSnap(snapSetup(m, { seed: 3, formation: "gunTrips", concept: "stick", coverage: "cover3" }));
+  const dead = { ...state, phase: "dead" };
+  dead.defense = state.defense.map((d) => ({ ...d }));
+  const dt = dead.defense.find((d) => d.role === "LDT");
+  const will = dead.defense.find((d) => d.role === "WILL");
+  const lcb = dead.defense.find((d) => d.role === "LCB");
+  const rcb = dead.defense.find((d) => d.role === "RCB");
+  if (dt && will) {
+    will.x = dt.x + 0.1;
+    will.y = dt.y + 0.05;
+  }
+  if (lcb) lcb.x = -30;
+  if (rcb) rcb.x = 120;
+
+  const rects = [];
+  let stems = 0;
+  const g = {
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    globalAlpha: 1,
+    font: "",
+    textAlign: "",
+    textBaseline: "",
+    fillRect(x, y, w, h) {
+      rects.push({ x1: x, y1: y, x2: x + w, y2: y + h });
+    },
+    beginPath() {},
+    arc() {},
+    fill() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() {
+      stems += 1;
+    },
+    closePath() {},
+    measureText(t) {
+      return { width: String(t).length * 7 };
+    },
+    fillText() {},
+    createLinearGradient() {
+      return { addColorStop() {} };
+    },
+  };
+  const info = new Map([...dead.offense, ...dead.defense].map((p) => [p.id, { head: [p.x, p.y, 1.9] }]));
+  const project = (x, y) => ({ x: 640 + (x - 26.67) * 14, y: 360 - (y - 30) * 14 });
+  drawOverlay({ g, W: 1280, H: 720, state: dead, view: { defLabels: true, coach: true, theme: null }, now: 1, project, info, small: false });
+
+  assert.equal(rects.length, dead.defense.length, "all 11 defenders should draw a tag on a dead play");
+  assert.ok(stems >= 1, "nudged defensive tags should draw a leader stem to their defender");
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    assert.ok(r.x1 >= 5.5 && r.x2 <= 1274.5 && r.y1 >= 5.5 && r.y2 <= 714.5, `tag ${i} out of bounds: ${JSON.stringify(r)}`);
+    for (let j = i + 1; j < rects.length; j++) {
+      assert.equal(overlap(r, rects[j]), 0, `tags ${i} and ${j} overlapped`);
+    }
+  }
+});
+
+test("the frame watch: recovers rungs after a transient hitch and locks ceiling so borderline GPUs never flap", async () => {
+  const { createWatch, screenPace, BOTTOM } = (await load()).policy;
+
+  // Simulate look.js's exact boost/rung loop for a given per-rung frame time schedule.
+  const sim = (watch, msAt, totalMs, { base = 0 } = {}) => {
+    let boost = 0;
+    let t = 0;
+    const events = [];
+    while (t < totalMs) {
+      const rung = Math.min(BOTTOM, base + boost);
+      const dt = msAt(t, rung);
+      t += dt;
+      const v = watch.push(dt, rung, { canRaise: boost > 0 });
+      if (v !== "hold") {
+        events.push({ t: Math.round(t), from: rung, v });
+        if (v === "lower") boost = Math.min(Math.max(0, BOTTOM - base), boost + 1);
+        else if (v === "floor") boost = Math.max(0, BOTTOM - base);
+        else if (v === "raise") boost = Math.max(0, boost - 1);
+      }
+    }
+    return { rung: Math.min(BOTTOM, base + boost), boost, events };
+  };
+
+  // 1. Real 60 Hz GPU with NO hitch: stays at rung 0 with zero transitions.
+  const clean60 = sim(createWatch(), () => 16.7, 30000);
+  assert.equal(clean60.rung, 0);
+  assert.deepEqual(clean60.events, []);
+
+  // 2. Real 60 Hz GPU with a 2-second transient hitch (55 ms) -> drops to 1, then recovers to 0.
+  const hitch60 = sim(createWatch(), (t) => (t < 2000 ? 55 : 16.7), 15000);
+  assert.equal(hitch60.rung, 0, `expected recovery to rung 0, events=${JSON.stringify(hitch60.events)}`);
+  assert.equal(hitch60.events.filter((e) => e.v === "lower").length, 1);
+  assert.equal(hitch60.events.filter((e) => e.v === "raise").length, 1);
+
+  // 3. Real 120 Hz GPU with a brief huge stall ("floor" -> rung 4) -> climbs cleanly 4->3->2->1->0.
+  const hitch120 = createWatch();
+  hitch120.setPace(1000 / 120);
+  const res120 = sim(hitch120, (t) => (t < 2200 ? 200 : 8.33), 35000);
+  assert.equal(res120.rung, 0, `120 Hz GPU should climb all the way back to 0, events=${JSON.stringify(res120.events)}`);
+  assert.equal(res120.events[0].v, "floor");
+  assert.equal(res120.events.filter((e) => e.v === "raise").length, BOTTOM);
+
+  // 4. Low-power 30 Hz screen: transient hitch drops once, steady 33.3 ms climbs back to 0.
+  const lowPower = createWatch();
+  lowPower.setPace(screenPace(new Array(60).fill(33.3)));
+  const res30 = sim(lowPower, (t) => (t < 2500 ? 100 : 33.3), 18000);
+  assert.equal(res30.rung, 0, `30 Hz screen should recover to rung 0 at its native pace, events=${JSON.stringify(res30.events)}`);
+
+  // 5. Borderline GPU (rung 0..1 run 48 ms, rung 2 holds 16.7 ms): probes rung 1 ONCE, locks ceiling=2, NEVER flaps over 90s.
+  const borderline = sim(createWatch(), (_t, rung) => (rung < 2 ? 48 : 16.7), 90000);
+  assert.equal(borderline.rung, 2, `borderline GPU should settle at rung 2, events=${JSON.stringify(borderline.events)}`);
+  assert.equal(borderline.events.filter((e) => e.v === "raise").length, 1, "borderline GPU must probe at most once and never flap");
+
+  // 6. Choppy-above-late GPU (rung 2 holds 16.7 ms, rung 1 runs 33 ms — below slow=40 but above late=28!):
+  //    probation catches 33 ms > 28 ms, steps back down to 2, locks ceiling=2, zero flapping.
+  const choppy = sim(createWatch(), (t, rung) => (t < 4500 && rung < 2 ? 50 : rung < 2 ? 33 : 16.7), 90000);
+  assert.equal(choppy.rung, 2, `choppy rung 1 should drop back to rung 2 during probation, events=${JSON.stringify(choppy.events)}`);
+  assert.equal(choppy.events.filter((e) => e.v === "raise").length, 1, "choppy GPU must not flap");
+
+  // 7. No-headroom GPU (runs 23 ms at rung 1 after a hitch) does NOT raise while at 23 ms,
+  //    but once frames later clear to 16.7 ms, stale misses do not poison recovery.
+  const headroom = sim(createWatch(), (t) => (t < 2000 ? 55 : t < 30000 ? 23 : 16.7), 42000);
+  assert.equal(headroom.rung, 0, `should recover once frames drop from 23ms to 16.7ms, events=${JSON.stringify(headroom.events)}`);
+  const raiseEv = headroom.events.find((e) => e.v === "raise");
+  assert.ok(raiseEv && raiseEv.t >= 34000, `must not raise during 23ms phase, raised at ${raiseEv ? raiseEv.t : "never"} ms`);
+
+  // 8. QB1 base > 0 with boost === 0: watch never emits spurious raise when boost is already 0.
+  const qbBase = sim(createWatch(), () => 16.7, 20000, { base: 1 });
+  assert.equal(qbBase.rung, 1);
+  assert.deepEqual(qbBase.events, []);
+});

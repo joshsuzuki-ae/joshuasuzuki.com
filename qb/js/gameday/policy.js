@@ -40,9 +40,13 @@ export const BOTTOM = 4;
 // the quality down one rung at a time; this hurries it when frames are far
 // off the pace: "lower" one rung, or "floor" straight to the lowest when the
 // device is nowhere near. At the lowest rung (the players drawn in code),
-// "fall" says it still misses, which is when Auto goes back to 2D. A verdict needs a second and a half of
-// frames (four seconds for "fall"), so a device at 3 frames a second is
-// judged as quickly as one at 30.
+// "fall" says it still misses, which is when Auto goes back to 2D. After a
+// transient hitch has passed and frames hold smoothly below `fast` for
+// `raiseMs`, "raise" climbs one rung back up; if the raised rung misses
+// during `probationMs`, the watch steps back down and locks its ceiling
+// there so a borderline device never flaps. A verdict needs a second and a
+// half of frames (four seconds for "fall"), so a device at 3 frames a second
+// is judged as quickly as one at 30.
 //
 // The limits are for a screen that draws 60 or more frames a second. One
 // that draws fewer (a phone saving power draws 30) can't show a frame in
@@ -50,10 +54,22 @@ export const BOTTOM = 4;
 // interval, and the limits stretch with it, so a slow screen isn't taken
 // for a slow device.
 export const PACE_60 = 1000 / 60;
-export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 110 } = {}) {
+export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 110, fast = 20, raiseMs = 4500, probationMs = 4500 } = {}) {
   let log = [];
   let cool = 0;
   let stretch = 1;
+  let dropped = 0;
+  let ceiling = 0;
+  let raisedFrom = 0;
+  let probation = 0;
+  let cleanMs = 0;
+  let cleanN = 0;
+  let cleanMiss = 0;
+  const resetClean = () => {
+    cleanMs = 0;
+    cleanN = 0;
+    cleanMiss = 0;
+  };
   // The newest frames covering at least `ms`, or the newest `max` of them.
   const recent = (ms, max, min) => {
     let sum = 0;
@@ -65,6 +81,11 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
     reset() {
       log = [];
       cool = 0;
+      dropped = 0;
+      ceiling = 0;
+      raisedFrom = 0;
+      probation = 0;
+      resetClean();
     },
     // ms: the screen's frame interval with nothing heavy drawn, or 0 when
     // it isn't known.
@@ -72,7 +93,8 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
       stretch = ms > 0 ? Math.min(3, Math.max(1, ms / PACE_60)) : 1;
     },
     // dtMs: time since the last frame; rung: the quality rung in effect.
-    push(dtMs, rung) {
+    // opts.canRaise: whether the caller still has boost > 0 to give back.
+    push(dtMs, rung, opts) {
       // One very long gap is a tab coming back or a stall, not a frame rate.
       if (!(dtMs > 0) || dtMs > 1500) return "hold";
       if (cool > 0) {
@@ -81,20 +103,70 @@ export function createWatch({ bottom = BOTTOM, late = 28, slow = 40, hopeless = 
       }
       log.push(dtMs);
       if (log.length > 120) log.shift();
+      const inProbation = probation > 0;
+      if (inProbation) {
+        probation -= dtMs;
+        if (probation <= 0) {
+          probation = 0;
+          raisedFrom = 0;
+        }
+      }
+      const canRaise = opts && typeof opts === "object" && "canRaise" in opts ? !!opts.canRaise : dropped > 0;
+
       if (rung < bottom) {
         const w = recent(1500, 30, 5);
         const m = w ? median(w) : 0;
-        if (m > slow * stretch) {
+        const limit = (inProbation ? late : slow) * stretch;
+        if (m > limit) {
           log = [];
           cool = 800;
-          return m > hopeless * stretch ? "floor" : "lower";
+          resetClean();
+          if (inProbation) {
+            ceiling = Math.max(ceiling, raisedFrom);
+            probation = 0;
+            raisedFrom = 0;
+          }
+          if (m > hopeless * stretch) {
+            dropped = bottom;
+            return "floor";
+          }
+          dropped = Math.min(bottom, dropped + 1);
+          return "lower";
         }
-        return "hold";
+      } else {
+        const w = recent(4000, 90, 10);
+        if (w && w.filter((d) => d > late * stretch).length > w.length * 0.35) {
+          log = [];
+          resetClean();
+          return "fall";
+        }
       }
-      const w = recent(4000, 90, 10);
-      if (w && w.filter((d) => d > late * stretch).length > w.length * 0.35) {
-        log = [];
-        return "fall";
+
+      if (canRaise && rung > ceiling) {
+        if (dtMs > late * stretch) {
+          resetClean();
+        } else {
+          cleanMs += dtMs;
+          cleanN += 1;
+          if (dtMs > fast * stretch) {
+            cleanMiss += 1;
+            if (cleanMiss > Math.max(4, cleanN * 0.12)) resetClean();
+          }
+          if (probation <= 0 && cleanMs >= raiseMs && cleanN >= 30) {
+            if (cleanMiss <= cleanN * 0.05) {
+              log = [];
+              cool = 1000;
+              resetClean();
+              dropped = Math.max(0, dropped - 1);
+              raisedFrom = rung;
+              probation = probationMs;
+              return "raise";
+            }
+            resetClean();
+          }
+        }
+      } else {
+        resetClean();
       }
       return "hold";
     },

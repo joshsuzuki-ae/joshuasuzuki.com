@@ -13,6 +13,67 @@ const SHORT = { LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", LCB: "CB", RCB: "CB", 
 export const blindfoldShown = (s, { coach = false } = {}) => !coach && !!s.blind;
 export const pressureVignetteShown = (s, { coach = false } = {}) => !coach && s.phase === "live" && !!s.ball && s.ball.state === "held" && !!s.pressure;
 
+const overlapArea = (a, b) => {
+  const ox = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1);
+  const oy = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1);
+  return ox > 0 && oy > 0 ? ox * oy : 0;
+};
+
+const clamp = (v, lo, hi) => (lo > hi ? (lo + hi) / 2 : v < lo ? lo : v > hi ? hi : v);
+
+// Place a small label box near anchor (x, y) without overlapping any box in
+// `placed` or clipping past the viewport [pad .. W-pad, pad .. H-pad].
+// When the default above-head spot is clear and in bounds, it stays untouched.
+export function placeTagBox(x, y, w, h, { placed = [], W = 0, H = 0, pad = 6 } = {}) {
+  const defTop = y - h - 5;
+  const sideX = w / 2 + 8;
+  const wideX = w + 14;
+  const cands = [
+    { cx: x, top: defTop },
+    { cx: x, top: defTop - (h + 3) },
+    { cx: x + sideX, top: defTop },
+    { cx: x - sideX, top: defTop },
+    { cx: x + sideX + 2, top: y - h * 0.5 },
+    { cx: x - sideX - 2, top: y - h * 0.5 },
+    { cx: x, top: y + 8 },
+    { cx: x + sideX, top: defTop - (h + 3) },
+    { cx: x - sideX, top: defTop - (h + 3) },
+    { cx: x, top: defTop - 2 * (h + 3) },
+    { cx: x + wideX, top: defTop },
+    { cx: x - wideX, top: defTop },
+    { cx: x + sideX, top: y + 8 },
+    { cx: x - sideX, top: y + 8 },
+  ];
+
+  const minCx = W > 0 ? pad + w / 2 : -Infinity;
+  const maxCx = W > 0 ? W - pad - w / 2 : Infinity;
+  const minTop = H > 0 ? pad : -Infinity;
+  const maxTop = H > 0 ? H - pad - h : Infinity;
+
+  let best = null;
+  let bestScore = Infinity;
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i];
+    const cx = clamp(c.cx, minCx, maxCx);
+    const top = clamp(c.top, minTop, maxTop);
+    const box = { x1: cx - w / 2, x2: cx + w / 2, y1: top, y2: top + h };
+    let score = i * 1.5;
+    for (const b of placed) {
+      const a = overlapArea(box, b);
+      if (a > 0) score += 10000 + a * 20;
+    }
+    score += (Math.abs(cx - c.cx) + Math.abs(top - c.top)) * 4;
+    score += Math.hypot(cx - x, top + h - y) * 0.5;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { ...box, cx, top, moved: Math.hypot(cx - x, top - defTop) > 3 };
+      if (i === 0 && score === Math.hypot(0, -5) * 0.5) break;
+    }
+  }
+  placed.push({ x1: best.x1 - 2, x2: best.x2 + 2, y1: best.y1 - 2, y2: best.y2 + 2 });
+  return best;
+}
+
 // A receiver's badge: his read number on his color, his name, and the route
 // when he is the one in focus. `placed` keeps badges off each other.
 function chip(g, x, y, o) {
@@ -23,55 +84,72 @@ function chip(g, x, y, o) {
   const tw = g.measureText(text).width;
   const badge = o.num ? h : 0;
   const w = badge + tw + 12 * s + (o.hot ? 12 * s : 0);
+  const cx = o.W > 0 ? clamp(x, 6 + w / 2, o.W - 6 - w / 2) : x;
   let top = y - h - 6;
   for (let tries = 0; tries < 4; tries++) {
-    const hit = o.placed.find((b) => x - w / 2 < b.x2 && x + w / 2 > b.x1 && top < b.y2 && top + h > b.y1);
+    const hit = o.placed.find((b) => cx - w / 2 < b.x2 && cx + w / 2 > b.x1 && top < b.y2 && top + h > b.y1);
     if (!hit) break;
     top = hit.y1 - h - 2;
   }
-  o.placed.push({ x1: x - w / 2, x2: x + w / 2, y1: top, y2: top + h });
+  if (o.H > 0) top = clamp(top, 6, o.H - 6 - h);
+  o.placed.push({ x1: cx - w / 2, x2: cx + w / 2, y1: top, y2: top + h });
   g.globalAlpha = o.dim ? 0.55 : 1;
   g.fillStyle = o.focus ? "rgba(255,255,255,0.96)" : "rgba(10,12,16,0.84)";
-  g.fillRect(x - w / 2, top, w, h);
+  g.fillRect(cx - w / 2, top, w, h);
   if (o.num) {
     g.fillStyle = o.color;
-    g.fillRect(x - w / 2, top, h, h);
+    g.fillRect(cx - w / 2, top, h, h);
     g.fillStyle = "#fff";
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.font = `800 ${Math.round(15 * s)}px ${FONT}`;
-    g.fillText(String(o.num), x - w / 2 + h / 2, top + h / 2 + 1);
+    g.fillText(String(o.num), cx - w / 2 + h / 2, top + h / 2 + 1);
   }
   g.font = `700 ${Math.round(15 * s)}px ${FONT}`;
   g.fillStyle = o.focus ? "#0b0d11" : "#fff";
   g.textAlign = "left";
   g.textBaseline = "middle";
-  g.fillText(text, x - w / 2 + badge + 6 * s, top + h / 2 + 1);
+  g.fillText(text, cx - w / 2 + badge + 6 * s, top + h / 2 + 1);
   if (o.hot) {
     // The hot receiver: a small flame-colored dot.
     g.fillStyle = "#ff8a1f";
     g.beginPath();
-    g.arc(x + w / 2 - 8 * s, top + h / 2, 3.2 * s, 0, Math.PI * 2);
+    g.arc(cx + w / 2 - 8 * s, top + h / 2, 3.2 * s, 0, Math.PI * 2);
     g.fill();
   }
+  const sx = clamp(x, cx - w / 2, cx + w / 2);
   g.strokeStyle = "rgba(255,255,255,0.55)";
   g.lineWidth = 1;
   g.beginPath();
-  g.moveTo(x, top + h);
+  g.moveTo(sx, top + h);
   g.lineTo(x, y);
   g.stroke();
   g.globalAlpha = 1;
 }
 
-function tag(g, x, y, text, color = "#ffffff", bg = "rgba(10,12,16,0.74)") {
+function tag(g, x, y, text, color = "#ffffff", bg = "rgba(10,12,16,0.74)", opts = null) {
   g.font = `700 13px ${FONT}`;
   const w = g.measureText(text).width + 10;
+  const h = 17;
+  const box = opts ? placeTagBox(x, y, w, h, opts) : { x1: x - w / 2, x2: x + w / 2, y1: y - 22, y2: y - 5, cx: x, top: y - 22, moved: false };
+  if (box.moved) {
+    const sx = clamp(x, box.x1, box.x2);
+    const sy = clamp(y, box.y1, box.y2);
+    if (Math.hypot(x - sx, y - sy) >= 3) {
+      g.strokeStyle = "rgba(255,255,255,0.48)";
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(sx, sy);
+      g.lineTo(x, y);
+      g.stroke();
+    }
+  }
   g.fillStyle = bg;
-  g.fillRect(x - w / 2, y - 22, w, 17);
+  g.fillRect(box.x1, box.top, w, h);
   g.fillStyle = color;
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText(text, x, y - 13);
+  g.fillText(text, box.cx, box.top + h / 2 + 0.5);
 }
 
 // TV replay: a team-color wipe over the cut in and out, and a REPLAY bug
@@ -142,6 +220,8 @@ export function drawOverlay(o) {
 
   if (theme) drawWeather(g, s.weather, { W, H }, now, view.quality || 0, theme);
 
+  const placed = [];
+
   // Badges: the reads at the line; after the snap the man in focus (and the
   // read numbers when that aid is on).
   if (!view.huddle && (presnap || s.phase === "live")) {
@@ -158,26 +238,30 @@ export function drawOverlay(o) {
       if (sp) items.push({ p, sp, focus });
     }
     items.sort((a, b) => b.sp.y - a.sp.y);
-    const placed = [];
     for (const { p, sp, focus } of items) {
       const route = presnap && focus && view.routeNames && view.routeNames[p.id] ? ` ${view.routeNames[p.id]}` : "";
-      chip(g, sp.x, sp.y, { num: p.readNum, text: `${p.label}${route}`, color: readColor(p.readNum), hot: s.hotId === p.id && presnap, focus, dim: vis && seen(vis.v, p.x, p.y) < 1 && !focus, placed, small: o.small });
+      chip(g, sp.x, sp.y, { num: p.readNum, text: `${p.label}${route}`, color: readColor(p.readNum), hot: s.hotId === p.id && presnap, focus, dim: vis && seen(vis.v, p.x, p.y) < 1 && !focus, placed, small: o.small, W, H });
     }
   }
   if (view.defLabels) {
+    const defs = [];
     for (const d of s.defense) {
       if ((d.pos === "DL" || d.pos === "EDGE") && s.phase !== "dead") continue;
       const hi = info.get(d.id);
       if (!hi) continue;
       const sp = project(hi.head[0], hi.head[1], hi.head[2] + 0.2);
-      if (sp) tag(g, sp.x, sp.y, SHORT[d.role] || d.role);
+      if (sp) defs.push({ d, sp });
+    }
+    defs.sort((a, b) => b.sp.y - a.sp.y || a.sp.x - b.sp.x);
+    for (const { d, sp } of defs) {
+      tag(g, sp.x, sp.y, SHORT[d.role] || d.role, "#ffffff", "rgba(10,12,16,0.74)", { placed, W, H });
     }
   }
   if (view.tele) {
     for (const m of view.tele) {
       if (!m.label) continue;
       const sp = project(m.x, m.y, 2.8);
-      if (sp) tag(g, sp.x, sp.y, m.label, "#0b0d11", m.color || "#ffd84a");
+      if (sp) tag(g, sp.x, sp.y, m.label, "#0b0d11", m.color || "#ffd84a", { placed, W, H });
     }
   }
 
