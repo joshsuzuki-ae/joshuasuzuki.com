@@ -9,6 +9,7 @@ import {
   alignmentIllegalReason,
   buildAlignment,
   baseFormationFor,
+  motionMen,
   motionIllegalReason,
   conceptRoutes,
   protectionFor,
@@ -205,6 +206,64 @@ export function customFormDef(call) {
   });
 }
 
+// Effective routes, read progression, hot receiver and protection overrides as
+// the engine actually runs this custom call (mirrors engine.js applyConcept).
+export function effectiveCustomPlan(call) {
+  const c = call.custom;
+  const formDef = customFormDef(call);
+  const routes = {};
+  for (const sk of formDef.skill) {
+    const rk = c.routes && c.routes[sk.role];
+    routes[sk.role] = rk && ROUTES[rk] ? rk : "checkdown";
+  }
+  const lockedBy = {};
+  if (c.action !== "run" && c.action !== "rpo" && c.action !== "screen") {
+    if (call.protection === "max") {
+      if (routes.rb && routes.rb !== "block" && routes.rb !== "mesh") {
+        routes.rb = "block";
+        lockedBy.rb = "max";
+      }
+      const te = ["f2", "b2", "f3"]
+        .map((role) => formDef.skill.find((s) => s.role === role))
+        .find((s) => s && s.pos === "TE" && s.align === "inline" && routes[s.role] !== "block");
+      if (te) {
+        routes[te.role] = "block";
+        lockedBy[te.role] = "max";
+      }
+    } else if (call.protection === "scat" && routes.rb === "checkdown") {
+      routes.rb = "swing";
+      lockedBy.rb = "scat";
+    } else if (call.protection !== "scat") {
+      const underneath = (key) => !!ROUTES[key] && (!!ROUTES[key].check || ROUTES[key].depth === "short");
+      if (!formDef.skill.some((s) => underneath(routes[s.role]))) {
+        const kept = (pos) => formDef.skill.find((s) => s.pos === pos && routes[s.role] === "block");
+        const outlet = kept("RB") || kept("FB");
+        if (outlet) {
+          routes[outlet.role] = "checkdown";
+          lockedBy[outlet.role] = "check";
+        }
+      }
+    }
+  }
+  const reads = [];
+  if (c.action !== "run") {
+    const seen = new Set();
+    const push = (r) => {
+      if (seen.has(r) || !routes[r] || NOT_A_ROUTE.has(routes[r])) return;
+      seen.add(r);
+      reads.push(r);
+    };
+    for (const r of c.reads || []) push(r);
+    for (const r of ROLE_ORDER) push(r);
+  }
+  const hot = c.action === "run"
+    ? null
+    : c.hot && routes[c.hot] && !NOT_A_ROUTE.has(routes[c.hot])
+      ? c.hot
+      : reads[0] || null;
+  return { routes, reads, hot, lockedBy };
+}
+
 export function hasBackfieldBackDef(formDef) {
   return formDef.skill.some((s) => s.role === "rb");
 }
@@ -263,6 +322,7 @@ export function conceptIllegalReason(call, conceptKey) {
   const formDef = customFormDef(call);
   if (info.needsBack && !hasBackfieldBackDef(formDef)) return "Needs a back in the backfield";
   if (conceptKey === "teScreen" && !formDef.skill.some((s) => s.pos === "TE")) return "Needs a tight end";
+  if (conceptKey === "shovel" && !formDef.skill.some((s) => s.pos === "TE" || s.pos === "FB")) return "Needs a tight end or fullback";
   return null;
 }
 
@@ -287,7 +347,7 @@ export function routeIllegalReason(call, role, routeKey) {
     if (role !== "rb" && routeKey !== "stalk" && routeKey !== "block") return "Receivers block on runs";
     return null;
   }
-  if (routeKey === "stalk" && c.action !== "screen") return "Stalk is for runs and screens";
+  if (routeKey === "stalk" && c.action !== "screen" && c.action !== "rpo") return "Stalk is for runs, screens and RPOs";
   if (routeKey === "mesh") {
     if (c.action !== "rpo") return "Mesh is for RPOs and runs";
     if (role !== "rb") return "Only the RB meshes with QB";
@@ -295,7 +355,7 @@ export function routeIllegalReason(call, role, routeKey) {
   }
   if (c.action === "rpo" && role === "rb" && routeKey !== "mesh") return "RB must mesh on an RPO";
   if (role === "rb" && !BACKFIELD_ROUTES.has(routeKey)) return "Wideout/slot route only";
-  if (routeKey === "checkdown" && man.pos !== "RB" && man.pos !== "FB" && man.align !== "inline") return "Backs or inline TE only";
+  if (routeKey === "checkdown" && man.pos !== "RB" && man.pos !== "FB" && man.pos !== "TE") return "Backs or TE only";
   if (routeKey === "screen" && c.action !== "screen") return "Needs Screen action";
   if (routeKey === "shovel" && man.pos !== "TE" && man.pos !== "FB" && man.pos !== "RB") return "Shovel is for TE or back";
   if (routeKey === "screen" && man.pos === "WR" && man.align === "wide") return "Use Bubble for wide WR screen";
@@ -371,6 +431,8 @@ export function validateCustomCall(call) {
       const rk = c.routes[sk.role];
       if (!ROUTES[rk]) errors.push(`Missing route for ${sk.label}`);
       else {
+        const rErr = routeIllegalReason(call, sk.role, rk);
+        if (rErr) errors.push(`${sk.label}: ${rErr}`);
         if (!NOT_A_ROUTE.has(rk)) routesOut += 1;
         if (SCREEN_ROUTES.has(rk)) screens += 1;
       }
@@ -471,6 +533,23 @@ export function syncCustomToForm(call) {
     formation: baseFormationFor({ personnel: call.personnel, shell: c.shell, qb: c.qb }),
     custom: c,
   };
+  if (c.mode === "concept" && c.concept && conceptIllegalReason(next, c.concept)) {
+    next.custom = { ...next.custom, mode: "routes", concept: null };
+  }
+  if (next.custom.action !== "run") {
+    for (const sk of formDef.skill) {
+      const rk = next.custom.routes[sk.role];
+      if (routeIllegalReason(next, sk.role, rk)) {
+        const fallback = sk.role === "rb" ? (next.custom.action === "rpo" ? "mesh" : "checkdown") : "flat";
+        next.custom.routes[sk.role] = fallback;
+        delete next.custom.routeMods[sk.role];
+      }
+    }
+    next.custom.reads = defaultReadsFor(formDef, next.custom.routes, next.custom.reads);
+    next.custom.hot = next.custom.hot && roles.has(next.custom.hot) && !NOT_A_ROUTE.has(next.custom.routes[next.custom.hot])
+      ? next.custom.hot
+      : defaultHotFor(next.custom.reads, next.custom.routes);
+  }
   if (next.motion && next.motion !== "none" && motionIllegalReason(formDef, next.motion, next.motionRole)) {
     // Only cleared when switching formations makes the old motion role vanish.
     const valid = formDef.skill.find((s) => !motionIllegalReason(formDef, next.motion, s.role));
@@ -484,8 +563,31 @@ export function applyConceptTemplate(call, conceptKey) {
   const c = CONCEPTS[conceptKey];
   if (!c) return call;
   const formDef = customFormDef(call);
-  const routes = conceptRoutes(conceptKey, formDef);
+  const routes = { ...conceptRoutes(conceptKey, formDef) };
   const action = actionFromConcept(conceptKey);
+  // Keep concept templates legal across every alignment shell (e.g. an on-ball
+  // slot cannot run a bubble screen; a WR slot gets flat instead of checkdown;
+  // shovel option hands the crossing shovel route to a TE/FB).
+  for (const sk of formDef.skill) {
+    if (routes[sk.role] === "bubble" && sk.onBall) {
+      if (action === "screen") {
+        const off = formDef.skill.find((s) => !s.onBall && s.role !== "rb" && !SCREEN_ROUTES.has(routes[s.role]));
+        routes[sk.role] = "stalk";
+        if (off) routes[off.role] = "bubble";
+        else if (routes.rb !== undefined) routes.rb = "screen";
+      } else {
+        routes[sk.role] = "flat";
+      }
+    } else if (routes[sk.role] === "checkdown" && sk.pos === "WR") {
+      routes[sk.role] = "flat";
+    } else if (routes[sk.role] === "shovel" && sk.pos === "WR") {
+      routes[sk.role] = "stalk";
+    }
+  }
+  if (conceptKey === "shovel" && !formDef.skill.some((s) => routes[s.role] === "shovel")) {
+    const carrier = formDef.skill.find((s) => s.pos === "TE" || s.pos === "FB");
+    if (carrier) routes[carrier.role] = "shovel";
+  }
   const reads = defaultReadsFor(formDef, routes, c.reads || []);
   const hot = c.hot && routes[c.hot] && !NOT_A_ROUTE.has(routes[c.hot]) ? c.hot : defaultHotFor(reads, routes);
   const runType = conceptKey === "rpoSlants" ? "wideZone" : "insideZone";
@@ -517,16 +619,16 @@ export function applyHalfFieldTemplate(call, { frontPair = call.custom.frontPair
   const front = FRONT_CONCEPTS[frontPair] || FRONT_CONCEPTS.smash;
   const back = BACK_CONCEPTS[backPair] || BACK_CONCEPTS.isoSlant;
   const fMap = hasF3 ? front.three : front.two;
+  const action = call.custom.action === "run" || call.custom.action === "screen" ? "dropback" : call.custom.action;
   const routes = {};
   for (const sk of formDef.skill) {
-    if (sk.role === "rb") routes.rb = call.custom.action === "rpo" ? "mesh" : ROUTES[backJob] ? backJob : "checkdown";
+    if (sk.role === "rb") routes.rb = action === "rpo" ? "mesh" : ROUTES[backJob] && backJob !== "screen" ? backJob : "checkdown";
     else if (sk.role.startsWith("f")) routes[sk.role] = fMap[sk.role] || "flat";
     else if (sk.role.startsWith("b")) {
       if (sk.align === "fullback" || sk.align === "gunBack" || sk.align === "splitBack" || sk.align === "offsetBack") routes[sk.role] = "flat";
       else routes[sk.role] = back.routes[sk.role] || "slant";
     }
   }
-  const action = call.custom.action === "run" ? "dropback" : call.custom.action;
   if (action === "rpo" && routes.rb !== undefined) routes.rb = "mesh";
   const reads = defaultReadsFor(formDef, routes, [...front.reads, ...back.reads, "rb"]);
   const next = {
@@ -597,19 +699,32 @@ export function applyActionChange(call, action) {
         routes[slot.role] = "bubble";
       }
     }
-  } else if (call.custom.action === "rpo" && routes.rb === "mesh") {
+  }
+  if (action !== "rpo" && routes.rb === "mesh") {
     routes.rb = "checkdown";
+    delete routeMods.rb;
+  }
+  if (action !== "screen") {
+    for (const sk of formDef.skill) {
+      const rk = routes[sk.role];
+      if (rk === "screen" || (rk === "stalk" && action !== "rpo")) {
+        routes[sk.role] = sk.role === "rb" ? (action === "rpo" ? "mesh" : "checkdown") : "flat";
+        delete routeMods[sk.role];
+      }
+    }
   }
   const reads = action === "screen"
     ? defaultReadsFor(formDef, routes, [Object.keys(routes).find((r) => SCREEN_ROUTES.has(routes[r]))].filter(Boolean))
     : defaultReadsFor(formDef, routes, call.custom.reads || []);
+  const dropConcept = call.custom.mode === "concept" && call.custom.concept && ["pa", "boot", "rpo", "screen"].includes(actionFromConcept(call.custom.concept)) && action !== actionFromConcept(call.custom.concept);
   const next = {
     ...call,
     tag: "none",
     custom: {
       ...call.custom,
       action,
-      mode: call.custom.mode === "run" ? "routes" : call.custom.mode,
+      mode: call.custom.mode === "run" || dropConcept ? "routes" : call.custom.mode,
+      concept: call.custom.mode === "run" || dropConcept ? null : call.custom.concept,
       routes,
       routeMods,
       reads,
@@ -704,11 +819,17 @@ export function flipRouteBreak(call, role) {
 }
 
 export function moveReadOrder(call, role, step) {
+  const effReads = effectiveCustomPlan(call).reads;
+  const ei = effReads.indexOf(role);
+  if (ei < 0) return call;
+  const ej = Math.max(0, Math.min(effReads.length - 1, ei + step));
+  if (ei === ej) return call;
+  const other = effReads[ej];
   const reads = [...(call.custom.reads || [])];
+  if (!reads.includes(role)) reads.push(role);
+  if (!reads.includes(other)) reads.push(other);
   const i = reads.indexOf(role);
-  if (i < 0) return call;
-  const j = Math.max(0, Math.min(reads.length - 1, i + step));
-  if (i === j) return call;
+  const j = reads.indexOf(other);
   [reads[i], reads[j]] = [reads[j], reads[i]];
   return { ...call, custom: { ...call.custom, reads } };
 }
@@ -781,12 +902,29 @@ export function createCustomCall(book, from = null, playInfo = null) {
   } else {
     base = applyConceptTemplate(base, "curlFlat");
   }
+  if (from && from.tag && from.tag.includes(":") && base.custom.action !== "run") {
+    const [label, routeKey] = from.tag.split(":");
+    const formDef = customFormDef(base);
+    const man = formDef.skill.find((s) => s.label === label);
+    if (man && ROUTES[routeKey] && !routeIllegalReason(base, man.role, routeKey)) {
+      base = setCustomRoute(base, man.role, routeKey);
+      const reads = [man.role, ...(base.custom.reads || []).filter((r) => r !== man.role)];
+      base = { ...base, tag: "none", custom: { ...base.custom, reads } };
+    }
+  } else if (base.custom.action !== "run") {
+    base.tag = "none";
+  }
   if (from && from.motion && from.motion !== "none") {
     const formDef = customFormDef(base);
-    const valid = formDef.skill.find((s) => !motionIllegalReason(formDef, from.motion, s.role));
-    if (valid) {
+    const men = motionMen(formDef);
+    const preferred = [
+      from.motionRole ? formDef.skill.find((s) => s.role === from.motionRole) : null,
+      from.motion === "shift" ? men.shift : men.motion,
+      formDef.skill.find((s) => !motionIllegalReason(formDef, from.motion, s.role)),
+    ].find((s) => s && !motionIllegalReason(formDef, from.motion, s.role));
+    if (preferred) {
       base.motion = from.motion;
-      base.motionRole = valid.role;
+      base.motionRole = preferred.role;
     }
   }
   return base;
@@ -798,14 +936,26 @@ export function autoCallName(call) {
   const c = call.custom;
   if (c.name && c.name.trim()) return c.name.trim();
   if (c.action === "run") return RUN_TYPES[c.runType]?.name || "Inside Zone";
-  if (c.mode === "concept" && c.concept && CONCEPTS[c.concept]) return CONCEPTS[c.concept].name;
+  if (c.mode === "concept" && c.concept && CONCEPTS[c.concept]) {
+    const native = actionFromConcept(c.concept);
+    const baseName = CONCEPTS[c.concept].name;
+    if (c.action === "boot" && (native !== "boot" || (c.bootSide || 1) !== (CONCEPTS[c.concept].bootSide || 1))) {
+      return `Boot ${(c.bootSide || 1) > 0 ? "Strong" : "Weak"} ${baseName}`;
+    }
+    if (c.action !== native) {
+      const prefix = c.action === "pa" ? "PA " : c.action === "rpo" ? "RPO " : c.action === "screen" ? "Screen " : c.action === "quick" ? "Quick " : "";
+      return `${prefix}${baseName}`;
+    }
+    return baseName;
+  }
   if (c.mode === "pair") {
     const f = FRONT_CONCEPTS[c.frontPair]?.name || "Smash";
     const b = BACK_CONCEPTS[c.backPair]?.name || "Slant";
     return `${f} / ${b}`;
   }
-  const top = (c.reads || []).slice(0, 2).map((r) => ROUTES[c.routes[r]]?.name).filter(Boolean);
-  const prefix = c.action === "pa" ? "PA " : c.action === "boot" ? "Boot " : c.action === "rpo" ? "RPO " : c.action === "screen" ? "Screen " : "";
+  const eff = effectiveCustomPlan(call);
+  const top = eff.reads.slice(0, 2).map((r) => ROUTES[eff.routes[r]]?.name).filter(Boolean);
+  const prefix = c.action === "pa" ? "PA " : c.action === "boot" ? `Boot ${(c.bootSide || 1) > 0 ? "Strong" : "Weak"} ` : c.action === "rpo" ? "RPO " : c.action === "screen" ? "Screen " : "";
   return `${prefix}${top.length ? top.join("-") : "Custom Pass"}`;
 }
 
@@ -819,6 +969,8 @@ export function customPlayDef(call) {
   const baseConcept = c.mode === "concept" && c.concept && CONCEPTS[c.concept] ? c.concept : c.action === "run" ? "zoneRun" : c.action === "rpo" ? "rpo" : c.action === "screen" ? "rbScreen" : c.action === "boot" ? "paBoot" : c.action === "pa" ? "paCrossers" : c.action === "quick" ? "slantFlat" : "curlFlat";
   const src = c.mode === "concept" && c.concept ? CONCEPTS[c.concept] : null;
   const drop = deriveDropKey(c.action, formDef.qb, c.concept);
+  const nativeAct = c.concept ? actionFromConcept(c.concept) : null;
+  const bootUnchanged = c.action !== "boot" || (src && (c.bootSide || 1) === (src.bootSide || 1));
   return {
     id: c.id || "custom",
     name,
@@ -837,7 +989,7 @@ export function customPlayDef(call) {
     holdEyes: src ? src.holdEyes || null : null,
     condensed: !!c.condensed,
     custom: true,
-    isNamedConcept: !!(c.mode === "concept" && c.concept && CONCEPTS[c.concept] && !Object.keys(c.routeMods || {}).length),
+    isNamedConcept: !!(src && c.action === nativeAct && bootUnchanged && !Object.keys(c.routeMods || {}).length),
   };
 }
 
@@ -877,36 +1029,45 @@ export function customCallTokens(call) {
     tokens.push({ kind: "concept", text: `${RUN_TYPES[c.runType].name} ${runSideDir > 0 ? "Right" : "Left"}` });
     return tokens;
   }
+  const eff = effectiveCustomPlan(call);
   if (c.action !== "rpo" && c.action !== "screen") {
-    const effRoutes = { ...c.routes };
-    if (call.protection === "max") {
-      if (effRoutes.rb && effRoutes.rb !== "block" && effRoutes.rb !== "mesh") effRoutes.rb = "block";
-      const te = ["f2", "b2", "f3"].map((r) => formDef.skill.find((s) => s.role === r)).find((s) => s && s.pos === "TE" && s.align === "inline" && effRoutes[s.role] !== "block");
-      if (te) effRoutes[te.role] = "block";
-    } else if (call.protection === "scat" && effRoutes.rb === "checkdown") {
-      effRoutes.rb = "swing";
-    }
-    const prot = protectionFor(effRoutes);
+    const prot = protectionFor(eff.routes);
     const num = Math.min(7, Math.max(5, prot.count)) * 10;
     const slide = call.protection === "strong" ? call.dir : -call.dir;
     const slideWord = slide > 0 ? "Ram" : "Lion";
     const kind = call.protection === "max" ? " Max" : call.protection === "scat" ? " Scat" : "";
     tokens.push({ kind: "protection", text: `${num}${kind} ${slideWord}` });
   }
+  const bootWord = `Boot ${(c.bootSide || 1) > 0 ? "Strong" : "Weak"}`;
   if (c.mode === "concept" && c.concept && CONCEPTS[c.concept]) {
+    const native = actionFromConcept(c.concept);
+    if (c.action === "boot" && (native !== "boot" || (c.bootSide || 1) !== (CONCEPTS[c.concept].bootSide || 1))) {
+      tokens.push({ kind: "concept", text: bootWord });
+    } else if (c.action !== native) {
+      const actTok = c.action === "pa" ? "Play Action" : c.action === "rpo" ? `${RUN_TYPES[c.runType].name} RPO` : c.action === "screen" ? "Screen" : c.action === "quick" ? "Quick" : null;
+      if (actTok) tokens.push({ kind: "concept", text: actTok });
+    }
     tokens.push({ kind: "concept", text: CONCEPTS[c.concept].name });
+    for (const r of eff.reads) {
+      const mod = c.routeMods && c.routeMods[r];
+      if (!mod || !Number.isFinite(mod.depth)) continue;
+      const sk = formDef.skill.find((s) => s.role === r);
+      const rk = eff.routes[r];
+      if (!sk || !rk || NOT_A_ROUTE.has(rk)) continue;
+      tokens.push({ kind: "tag", text: `${sk.label} ${SPOKEN_ROUTE[rk] || "Go"} ${Math.round(mod.depth)}` });
+    }
   } else if (c.action === "rpo") {
     tokens.push({ kind: "concept", text: `${RUN_TYPES[c.runType].name} RPO` });
-    const r0 = (c.reads || [])[0];
+    const r0 = eff.reads[0];
     const sk0 = r0 ? formDef.skill.find((s) => s.role === r0) : null;
-    if (sk0 && c.routes[r0]) tokens.push({ kind: "tag", text: `${sk0.label} ${SPOKEN_ROUTE[c.routes[r0]] || "Slant"}` });
+    if (sk0 && eff.routes[r0]) tokens.push({ kind: "tag", text: `${sk0.label} ${SPOKEN_ROUTE[eff.routes[r0]] || "Slant"}` });
   } else {
-    const actWord = c.action === "pa" ? "Play Action" : c.action === "boot" ? "Boot" : c.action === "screen" ? "Screen" : c.action === "quick" ? "Quick" : null;
+    const actWord = c.action === "pa" ? "Play Action" : c.action === "boot" ? bootWord : c.action === "screen" ? "Screen" : c.action === "quick" ? "Quick" : null;
     if (actWord) tokens.push({ kind: "concept", text: actWord });
-    const shown = (c.reads || []).slice(0, 3);
+    const shown = eff.reads.slice(0, 3);
     for (const r of shown) {
       const sk = formDef.skill.find((s) => s.role === r);
-      const rk = c.routes[r];
+      const rk = eff.routes[r];
       if (!sk || !rk || NOT_A_ROUTE.has(rk)) continue;
       const word = SPOKEN_ROUTE[rk] || "Go";
       const d = c.routeMods && c.routeMods[r] && Number.isFinite(c.routeMods[r].depth) ? Math.round(c.routeMods[r].depth) : null;
