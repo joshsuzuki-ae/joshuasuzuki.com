@@ -137,12 +137,12 @@ body.fp {
   box-shadow: 0 0 12px rgba(52, 210, 123, 0.7);
 }
 
-/* The man his eyes are on. */
+/* The man his eyes are on (kept to the left so the center snap lane and
+   the quarterback's hands stay clear). */
 .fp-focus {
   position: absolute;
-  left: 50%;
-  bottom: 166px;
-  transform: translateX(-50%);
+  left: var(--s4);
+  bottom: 152px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -171,7 +171,14 @@ body.fp {
 }
 
 .fp .rhythm {
-  bottom: 122px;
+  left: var(--s4);
+  bottom: 112px;
+  width: min(300px, calc(100vw - var(--s4) * 2));
+  transform: none;
+}
+
+.fp .rhythm-track b {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 .fp .radio {
@@ -447,9 +454,8 @@ a.btn {
 /* ------------------------------------------------------------ at the line */
 .fp-line {
   position: absolute;
-  left: 50%;
-  bottom: 166px;
-  transform: translateX(-50%);
+  left: var(--s4);
+  bottom: 118px;
   display: flex;
   align-items: center;
   gap: 14px;
