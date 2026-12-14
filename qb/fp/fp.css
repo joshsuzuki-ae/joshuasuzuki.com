@@ -40,7 +40,7 @@ body.fp {
   gap: var(--s3);
   height: 52px;
   padding: 0 var(--s4);
-  background: linear-gradient(rgba(4, 7, 12, 0.72), rgba(4, 7, 12, 0));
+  background: linear-gradient(rgba(4, 7, 12, 0.86), rgba(4, 7, 12, 0.44) 72%, rgba(4, 7, 12, 0));
 }
 
 .fp-top .brand-mark {
@@ -52,15 +52,25 @@ body.fp {
 
 .fp-top .brand-name {
   font-size: var(--t-lg);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
 
 .fp-tag {
-  padding: 4px 8px;
+  padding: 4px 9px;
   border-radius: 999px;
-  border: 1px solid var(--line-2);
-  color: var(--muted);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 12, 20, 0.72);
+  color: #e4eaf5;
   font: 600 var(--t-xs) / 1 var(--font);
   white-space: nowrap;
+}
+
+.fp-top .progress,
+.fp-top .rating {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(8, 12, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .fp-top .icon-btn {
@@ -147,7 +157,7 @@ body.fp {
 .fp-focus {
   position: absolute;
   left: var(--s4);
-  bottom: 152px;
+  bottom: calc(var(--fp-bot, 118px) + 46px);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -177,27 +187,37 @@ body.fp {
 
 .fp .rhythm {
   left: var(--s4);
-  bottom: 112px;
+  bottom: calc(var(--fp-bot, 118px) + 10px);
   width: min(300px, calc(100vw - var(--s4) * 2));
   transform: none;
+  overflow: visible;
+  padding-top: 15px;
+}
+
+.fp .rhythm-track {
+  overflow: visible;
 }
 
 .fp .rhythm-track b {
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  top: -15px;
+  color: #f3f6fc;
+  font-size: 11px;
+  font-weight: 700;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95);
 }
 
 .fp .radio {
-  bottom: 150px;
+  bottom: calc(var(--fp-bot, 118px) + 14px);
 }
 
 .fp .lower-third {
   left: var(--s4);
-  bottom: 122px;
+  bottom: calc(var(--fp-bot, 118px) + 12px);
 }
 
-/* Clear of the line under it ("Teach tape: half speed."). */
+/* Clear of the bottom strip and Stop tape dock. */
 .fp .tape-caption {
-  bottom: 56px;
+  bottom: calc(var(--fp-bot, 118px) + 12px);
 }
 
 /* ------------------------------------------------------------ bottom */
@@ -208,31 +228,35 @@ body.fp {
   bottom: 0;
   display: grid;
   justify-items: center;
-  gap: 6px;
-  padding: var(--s5) var(--s4) var(--s3);
-  background: linear-gradient(rgba(4, 7, 12, 0), rgba(4, 7, 12, 0.78) 60%);
+  gap: 5px;
+  padding: var(--s4) var(--s3) var(--s2);
+  background: linear-gradient(rgba(4, 7, 12, 0), rgba(4, 7, 12, 0.82) 55%);
   pointer-events: none;
 }
 
 .fp-bottom .hint {
   text-align: center;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
 }
 
 .fp-bottom .dock {
   justify-content: center;
+  gap: 6px;
   min-height: 0;
   pointer-events: auto;
 }
 
 .fp-bottom .btn {
-  min-height: 40px;
-  background: rgba(17, 26, 43, 0.9);
+  min-height: 36px;
+  padding: 0 11px;
+  font-size: var(--t-sm);
+  background: rgba(17, 26, 43, 0.92);
 }
 
 .fp-bottom .btn.primary {
   flex: 0 0 auto;
-  min-width: 200px;
+  min-width: 148px;
+  padding: 0 16px;
   background: var(--accent);
 }
 
@@ -364,15 +388,27 @@ body.fp {
 }
 
 /* ------------------------------------------------------------ menu */
+.fp .modal {
+  padding: 20px 24px;
+  gap: 10px;
+  max-height: calc(100vh - 28px);
+  overflow-y: auto;
+}
+
+.fp .modal .steps {
+  gap: 6px;
+  margin: 0;
+}
+
 .fp-opts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s3);
+  gap: 8px var(--s3);
 }
 
 .fp-opts label {
   display: grid;
-  gap: 4px;
+  gap: 3px;
   color: var(--muted);
   font-size: var(--t-xs);
   font-weight: 600;
@@ -381,7 +417,7 @@ body.fp {
 .fp-opts select {
   width: 100%;
   min-width: 0;
-  height: 40px;
+  height: 36px;
   padding: 0 var(--s3);
   border-radius: var(--r-sm);
   border: 1px solid var(--line-2);
@@ -541,7 +577,7 @@ a.btn {
 .fp-line {
   position: absolute;
   left: var(--s4);
-  bottom: 118px;
+  bottom: calc(var(--fp-bot, 118px) + 10px);
   display: flex;
   align-items: center;
   gap: 14px;
@@ -566,7 +602,7 @@ a.btn {
 .fp-menu {
   position: absolute;
   left: 50%;
-  bottom: 150px;
+  bottom: calc(var(--fp-bot, 118px) + 12px);
   transform: translateX(-50%);
   min-width: 260px;
 }
@@ -580,9 +616,10 @@ a.btn {
 .fp-play {
   position: absolute;
   left: var(--s4);
-  bottom: 118px;
+  bottom: calc(var(--fp-bot, 118px) + 10px);
   z-index: 6;
   width: min(416px, calc(100vw - var(--s4) * 2));
+  max-height: calc(100vh - var(--fp-bot, 118px) - 108px);
   animation: fp-play-in 0.14s var(--ease) both;
 }
 
@@ -614,10 +651,23 @@ a.btn {
   gap: 8px;
   padding: 10px 12px 11px;
   border-radius: 14px;
+  max-height: calc(100vh - var(--fp-bot, 118px) - 108px);
+  overflow-y: auto;
   background: rgba(12, 16, 24, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: var(--text);
+}
+
+@media (max-height: 600px) {
+  .fp-play-card {
+    gap: 5px;
+    padding: 8px 10px;
+  }
+
+  .fp-play-svg {
+    max-height: 128px;
+  }
 }
 
 .fp-play-head {
@@ -833,11 +883,18 @@ a.btn {
   min-height: 52px;
   padding: 0 20px;
   border-radius: 999px;
-  border: 2px solid rgba(255, 255, 255, 0.85);
-  background: rgba(8, 12, 20, 0.82);
+  border: 2px solid rgba(255, 255, 255, 0.88);
+  background: rgba(8, 12, 20, 0.88);
   color: #fff;
   font: 800 var(--t-lg) / 1 var(--font);
   pointer-events: auto;
+}
+
+.fp-choice button kbd {
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  color: #ffffff;
+  text-shadow: none;
 }
 
 .fp-choice button:hover {
@@ -851,23 +908,24 @@ a.btn {
 
 .fp-choice .up {
   left: 50%;
-  top: 30%;
+  top: 22%;
   transform: translateX(-50%);
 }
 
 .fp-choice .left {
-  left: 12%;
-  top: 50%;
+  left: 5%;
+  top: 44%;
 }
 
 .fp-choice .right {
-  right: 12%;
-  top: 50%;
+  right: 5%;
+  top: 44%;
 }
 
 .fp-choice .down {
   left: 50%;
-  top: 64%;
+  top: auto;
+  bottom: calc(var(--fp-bot, 118px) + 26px);
   transform: translateX(-50%);
   font-size: var(--t-md);
   min-height: 42px;

@@ -1332,6 +1332,43 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   assert.match(html, /data-help/, "Header has ? controls button");
 });
 
+test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card separation, crisp software floor, static preview idle, and badge clamping", async () => {
+  const [{ LEVELS }, { playDiagram, layoutCardMarkers }] = await Promise.all([fp("picture.js"), fp("play-card.js")]);
+
+  // Ugly #8: software-WebGL lowest quality rung keeps readable resolution floor.
+  assert.ok(LEVELS[LEVELS.length - 1].ratio >= 0.55, `lowest picture ratio stays crisp (${LEVELS[LEVELS.length - 1].ratio})`);
+
+  // Ugly #10: under-center Q marker sits clearly below the Center square, and Bunch badges do not stack on top of each other.
+  const uc = (await called("ucDoubles", "drive", "cover3", 2)).state;
+  const ucLayout = layoutCardMarkers(playDiagram(uc, null));
+  assert.ok(ucLayout.qb.y - ucLayout.centerY >= 12, `under-center Q badge clears C square (${(ucLayout.qb.y - ucLayout.centerY).toFixed(1)}px)`);
+
+  const bunch = (await called("gunBunch", "flood", "cover3", 4)).state;
+  const bunchLayout = layoutCardMarkers(playDiagram(bunch, null));
+  for (let i = 0; i < bunchLayout.nodes.length; i++) {
+    for (let j = i + 1; j < bunchLayout.nodes.length; j++) {
+      const a = bunchLayout.nodes[i];
+      const b = bunchLayout.nodes[j];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      assert.ok(d >= 16, `Bunch skill badges ${a.sk.label}/${b.sk.label} separated (${d.toFixed(1)}px)`);
+    }
+  }
+
+  // Ugly #1, #5, #6, #7, #9, #10 & Slow #1: HTML, CSS, and main.js wiring checks.
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+  assert.match(html, /class="scorebug" data-hud-tl hidden/, "scorebug starts hidden behind menu");
+  assert.match(html, /class="clockbug" data-hud-tr hidden/, "clockbug starts hidden behind menu");
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  assert.match(css, /\.fp \.tape-caption \{\s*bottom: calc\(var\(--fp-bot/, "tape caption tracks dynamic bottom clearance");
+  assert.match(css, /\.fp-choice button kbd \{/, "scramble choice keys have high-contrast kbd styling");
+  assert.match(css, /\.fp \.rhythm-track b \{\s*top: -15px;/, "rhythm bar step labels sit cleanly above the track");
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /stage\.style\.setProperty\("--fp-bot"/, "ResizeObserver updates --fp-bot clearance");
+  assert.match(mainSrc, /hudTl\.hidden = !parts\.length;/, "scorebug unhides once snap HUD renders");
+  assert.match(mainSrc, /const sy = clamp\(pt\.y, 106, maxY\);/, "overhead badges clamp below top bar and scorebug");
+  assert.match(mainSrc, /if \(!s && app\.preview && picture && paint && previewDirty\)/, "static menu preview paints once instead of spinning WebGL");
+});
+
 test("the page keeps the site's strict policy and loads nothing from elsewhere", () => {
   const dir = path.join(ROOT, "qb", "fp");
   const html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
