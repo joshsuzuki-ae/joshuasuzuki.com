@@ -1,7 +1,7 @@
 import { createSnap, command, step, readyToSnap, DT } from "../../qb/js/sim/engine.js";
-import { COVERAGES } from "../../qb/js/sim/defense.js";
+import { COVERAGES, numberReceivers, assignCoverage, alignDefender } from "../../qb/js/sim/defense.js";
 import { FIELD_WIDTH } from "../../qb/js/sim/field.js";
-import { clamp } from "../../qb/js/sim/geom.js";
+import { clamp, rotateToward } from "../../qb/js/sim/geom.js";
 import { hypot } from "../../qb/js/sim/math.js";
 import { steer, integrate } from "../../qb/js/sim/players.js";
 import { bookSetup } from "../../qb/js/sim/playbooks.js";
@@ -19,59 +19,11 @@ import { createQb, qbStep } from "./qb-ai.js";
 // setup fields, commands and state; nothing in /qb changes.
 
 const LINE_TIME = 1.1; // seconds at the line before the snap, at least
-const SHIFT_SET_TIME = 1.0; // NFL Rule 7-4-7: offense sets for a full second after a shift
-const MOTION_SET_TIME = 0.6; // visible beat after non-jet motion stops before the snap
-const RESET_MAX_WAIT = 2.4; // ceiling for defense realignment after motion/shift
-const RESET_TOL = 0.65; // yards: defender is aligned once within this of his landmark
-const MIN_DEF_SEP = 0.75; // yards: minimum pre-snap spacing between defenders
+const MOTION_SET_TIME = 0.6; // visible beat after non-jet motion/shift stops before the snap
+const RESET_MAX_WAIT = 1.0; // safety ceiling for defense realignment after motion/shift
+const RESET_TOL = 0.25; // yards: defender is aligned once within this of his landmark
+const MOTION_REACT_DELAY = 0.25; // seconds after motion starts before non-followers adjust
 const MIN_FILM_SEP = 0.75; // yards: run-film visual body separation (< TACKLE_REACH = 1.0)
-
-function separatePreSnapDefense(state, syncPos = true) {
-  const s = state.numbering ? state.numbering.strong : 1;
-  const fixed = (d) => d.pos === "DL" || d.pos === "EDGE";
-  for (const field of ["show", "truePre"]) {
-    // Base zero-shell in defense.js places both WILL and SAM on ballX - s * 1.95
-    // (0.00–0.20 yd apart, right behind LDT). Spread them on the same weak side
-    // so neither stacks on the other or LDT while keeping runBox side counts exact.
-    const will = state.defense.find((d) => d.role === "WILL");
-    const sam = state.defense.find((d) => d.role === "SAM");
-    if (will && sam && will[field] && sam[field] && hypot(sam[field].x - will[field].x, sam[field].y - will[field].y) < 0.5) {
-      will[field] = { x: clamp(state.ballX - s * 1.35, 2, FIELD_WIDTH - 2), y: Math.max(will[field].y, state.los + 1.85) };
-      sam[field] = { x: clamp(state.ballX - s * 3.15, 2, FIELD_WIDTH - 2), y: Math.max(sam[field].y, state.los + 1.75) };
-    }
-    for (let pass = 0; pass < 4; pass++) {
-      for (let i = 0; i < state.defense.length; i++) {
-        for (let j = i + 1; j < state.defense.length; j++) {
-          const a = state.defense[i];
-          const b = state.defense[j];
-          const pa = a[field];
-          const pb = b[field];
-          if (!pa || !pb) continue;
-          const dx = pb.x - pa.x;
-          const dy = pb.y - pa.y;
-          const dist = hypot(dx, dy);
-          if (dist >= MIN_DEF_SEP) continue;
-          const push = MIN_DEF_SEP - dist + 0.02;
-          const ux = dist > 1e-4 ? dx / dist : a.role < b.role ? 1 : -1;
-          const uy = dist > 1e-4 ? dy / dist : 0;
-          const fa = fixed(a);
-          const fb = fixed(b);
-          const wa = fa && !fb ? 0 : !fa && fb ? 1 : 0.5;
-          const wb = 1 - wa;
-          if (wa > 0) a[field] = { x: clamp(pa.x - ux * push * wa, 1.5, FIELD_WIDTH - 1.5), y: Math.max(state.los + 0.95, pa.y - uy * push * wa) };
-          if (wb > 0) b[field] = { x: clamp(pb.x + ux * push * wb, 1.5, FIELD_WIDTH - 1.5), y: Math.max(state.los + 0.95, pb.y + uy * push * wb) };
-        }
-      }
-    }
-  }
-  if (syncPos) {
-    for (const d of state.defense) {
-      if (!d.show) continue;
-      d.x = d.show.x;
-      d.y = d.show.y;
-    }
-  }
-}
 
 function defenderTarget(state, d) {
   const blitzer = d.ai && d.ai.assign && d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
@@ -81,6 +33,38 @@ function defenderTarget(state, d) {
   return {
     x: d.show.x + (d.truePre.x - d.show.x) * k,
     y: d.show.y + (d.truePre.y - d.show.y) * k,
+  };
+}
+
+function predictPostMotionSpots(state) {
+  const m = state.motion;
+  if (!m || m.type === "jet" || !m.path || !m.path.length) return null;
+  const dest = m.path[m.path.length - 1];
+  const futureOff = state.offense.map((o) => (o.id === m.id ? { ...o, x: dest.x, y: dest.y } : o));
+  const numbering = numberReceivers(futureOff, state.ballX);
+  const roster = state.defense.map((d) => ({ role: d.role, pos: d.pos, id: d.id }));
+  const assigns = assignCoverage(state.coverageKey, roster, numbering);
+  const call = COVERAGES[state.coverageKey];
+  const disguised = state.shownShell !== call.shell;
+  const out = new Map();
+  for (const d of state.defense) {
+    if (d.id === m.followerId) continue;
+    const a = assigns[d.role];
+    const truePre = alignDefender(d.role, d.pos, call.shell, a, numbering, state.ballX, state.los, state.press);
+    const show = alignDefender(d.role, d.pos, state.shownShell, a, numbering, state.ballX, state.los, state.press && !disguised);
+    const blitzer = a.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+    out.set(d.id, { show, truePre, blitzer });
+  }
+  return out;
+}
+
+function futureTarget(state, spot) {
+  let k = state.tell || 0;
+  if (spot.blitzer) k = Math.min(1, k * 1.25);
+  if (COVERAGES[state.coverageKey]?.fake && !spot.blitzer && spot.show.y - state.los < 3) k = 0;
+  return {
+    x: spot.show.x + (spot.truePre.x - spot.show.x) * k,
+    y: spot.show.y + (spot.truePre.y - spot.show.y) * k,
   };
 }
 
@@ -164,14 +148,25 @@ export function buildSnap(spec) {
     auto: true,
     book,
     throwSeed: spec.throwSeed,
-    playClock: Math.max(tempo.snapAt + 2.5, who && call.motion !== "jet" ? 6.5 : 0),
+    playClock: Math.max(tempo.snapAt + 2.5, who && call.motion !== "jet" ? (call.motion === "orbit" ? 8.0 : 7.0) : 0),
     // The call's own motion, protection and tag, and the men on the field.
     motion: who ? { type: call.motion, role: who.role } : null,
     protection: dropback ? engineProtection(call) : undefined,
     tag: tag && tag.route ? { role: tag.role, route: tag.route } : undefined,
     lineup: spec.lineup && spec.team ? lineupTraits(spec.team, spec.lineup, formDef) : undefined,
   });
-  separatePreSnapDefense(state, true);
+  // HC1 jumps straight into the final seconds of the play clock for Huddle and Milk it;
+  // align defenders to the tell already leaked by that point so disguised shells start
+  // where they would have drifted to instead of lagging behind TELL_STEP_MAX.
+  const initTell = clamp((20 - state.playClock) / 16, 0, 1) * state.knobs.tellAmount;
+  if (initTell > 0) {
+    state.tell = initTell;
+    for (const d of state.defense) {
+      const t = defenderTarget(state, d);
+      d.x = t.x;
+      d.y = t.y;
+    }
+  }
   state.hc = { call, play, defense, sit };
   if (spec.lineup && spec.team) noteLineup(state, spec.team, spec.lineup);
   applyCall(state);
@@ -189,7 +184,8 @@ export function applyCall(state) {
 export function createPlay(spec, { qbSeed = 1, profile } = {}) {
   const state = buildSnap(spec);
   const ai = createQb(createRng(`${spec.seed}:qb:${qbSeed}`), profile);
-  const play = { state, ai, spec, result: null, run: null, snapped: false, motionDoneT: null };
+  const play = { state, ai, spec, result: null, run: null, snapped: false, motionDoneT: null, postSpots: null };
+  const realignVel = new Map();
   play.tick = () => {
     const s = state;
     if (play.result) return true;
@@ -200,14 +196,19 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
       if (s.motion && s.motion.done && s.motion.type !== "jet") {
         if (play.motionDoneT === null) play.motionDoneT = s.t;
         const sinceDone = s.t - play.motionDoneT;
-        const minPause = s.motion.type === "shift" ? SHIFT_SET_TIME : MOTION_SET_TIME;
         const defendersReady = s.defense.every((d) => {
           const t = defenderTarget(s, d);
           return hypot(d.x - t.x, d.y - t.y) <= RESET_TOL;
         });
-        setOk = (sinceDone >= minPause && defendersReady) || sinceDone >= RESET_MAX_WAIT || s.playClock <= 0.8;
+        setOk = (sinceDone >= MOTION_SET_TIME && defendersReady) || sinceDone >= RESET_MAX_WAIT || s.playClock <= 0.8;
       }
       if (readyToSnap(s) && s.t - s.atLineT >= LINE_TIME && setOk) {
+        for (const d of s.defense) {
+          if (s.motion && !s.motion.done && d.id === s.motion.followerId) continue;
+          d.vx = 0;
+          d.vy = 0;
+        }
+        realignVel.clear();
         applyCall(s);
         command(s, { type: "snap" });
         play.snapped = true;
@@ -217,45 +218,101 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
     }
     const wasPresnap = s.phase === "presnap";
     const wasMotionDone = !!(s.motion && s.motion.done);
-    let fSave = null;
-    if (wasPresnap && s.motion && !s.motion.done && s.motion.followerId) {
-      const f = s.byId[s.motion.followerId];
-      if (f) fSave = { f, x: f.x, y: f.y, vx: f.vx, vy: f.vy, facing: f.facing };
-    }
-    step(s, DT);
-    // In engine.js presnapStep, the man follower is steered back to tellSpot before
-    // updateMotion steers him toward the motion man (without integrating). Keep him
-    // running stride-for-stride with the motion man during motion.
-    if (fSave && s.phase === "presnap" && s.motion) {
-      const f = fSave.f;
-      const p = s.byId[s.motion.id];
-      f.x = fSave.x;
-      f.y = fSave.y;
-      f.vx = fSave.vx;
-      f.vy = fSave.vy;
-      f.facing = fSave.facing;
-      if (p) {
-        const ty = s.motion.type === "orbit" ? Math.max(f.y, s.los + 1.5) : f.y;
-        const tx = p.x + (p.x < s.ballX ? 0.8 : -0.8);
-        steer(f, tx, ty, DT, { speedFrac: s.motion.type === "jet" ? 1 : 0.85 });
-        integrate(f, DT);
-      }
-    }
-    if (s.phase === "presnap" && s.motion && s.motion.done) {
-      if (!wasMotionDone) {
-        play.motionDoneT = s.t;
-        separatePreSnapDefense(s, false);
-      }
-      if (s.motion.type !== "jet") {
+    let followerVel = null;
+    const savedPos = new Map();
+    if (wasPresnap && s.motion && s.motion.type !== "jet") {
+      if (!s.motion.done) {
+        if (s.motion.followerId) {
+          const f = s.byId[s.motion.followerId];
+          if (f) followerVel = { id: f.id, vx: f.vx, vy: f.vy };
+        }
+        if (s.t - s.motion.t0 >= MOTION_REACT_DELAY) {
+          if (!play.postSpots) play.postSpots = predictPostMotionSpots(s);
+          if (play.postSpots) {
+            for (const id of play.postSpots.keys()) {
+              const d = s.byId[id];
+              if (d) savedPos.set(id, { x: d.x, y: d.y });
+            }
+          }
+        }
+      } else {
         for (const d of s.defense) {
           const t = defenderTarget(s, d);
+          if (hypot(d.x - t.x, d.y - t.y) > 0.08) savedPos.set(d.id, { x: d.x, y: d.y });
+        }
+      }
+    }
+    step(s, DT);
+    // Keep defenders adjusting smoothly in real time during non-jet motion/shifts
+    // and finishing cleanly onto their post-motion landmarks during the ~0.6 s
+    // set beat. presnapStep zeroes d.vx/d.vy every tick, so maintain HC1's own
+    // realignment velocity here instead of re-accelerating from rest each frame.
+    if (s.phase === "presnap" && s.motion && s.motion.type !== "jet") {
+      if (!wasMotionDone && s.motion.done) {
+        play.motionDoneT = s.t;
+        if (followerVel) realignVel.set(followerVel.id, { vx: followerVel.vx, vy: followerVel.vy });
+      }
+      if (!s.motion.done && s.t - s.motion.t0 >= MOTION_REACT_DELAY) {
+        if (!play.postSpots) play.postSpots = predictPostMotionSpots(s);
+        if (play.postSpots) {
+          for (const [id, spot] of play.postSpots.entries()) {
+            const d = s.byId[id];
+            if (!d) continue;
+            const prev = savedPos.get(id);
+            if (prev) {
+              d.x = prev.x;
+              d.y = prev.y;
+            }
+            const t = futureTarget(s, spot);
+            const dist = hypot(d.x - t.x, d.y - t.y);
+            if (dist > 0.08) {
+              const v = realignVel.get(id);
+              d.vx = v ? v.vx : 0;
+              d.vy = v ? v.vy : 0;
+              steer(d, t.x, t.y, DT, { speedFrac: dist > 3 ? 1 : 0.82, arrive: true });
+              integrate(d, DT);
+              realignVel.set(id, { vx: d.vx, vy: d.vy });
+            } else {
+              d.x = t.x;
+              d.y = t.y;
+              d.vx = 0;
+              d.vy = 0;
+              d.facing = rotateToward(d.facing, -Math.PI / 2, 7.5 * DT);
+              realignVel.delete(id);
+            }
+          }
+        }
+      } else if (s.motion.done) {
+        for (const d of s.defense) {
+          const prev = savedPos.get(d.id);
+          if (prev) {
+            d.x = prev.x;
+            d.y = prev.y;
+          }
+          const t = defenderTarget(s, d);
           const dist = hypot(d.x - t.x, d.y - t.y);
-          if (dist > 0.25) {
-            steer(d, t.x, t.y, DT, { speedFrac: 0.72, arrive: true });
+          if (dist > 0.08) {
+            const v = realignVel.get(d.id);
+            d.vx = v ? v.vx : 0;
+            d.vy = v ? v.vy : 0;
+            steer(d, t.x, t.y, DT, { speedFrac: 1, arrive: true });
             integrate(d, DT);
+            if (hypot(d.x - t.x, d.y - t.y) <= 0.08) {
+              d.x = t.x;
+              d.y = t.y;
+              d.vx = 0;
+              d.vy = 0;
+              realignVel.delete(d.id);
+            } else {
+              realignVel.set(d.id, { vx: d.vx, vy: d.vy });
+            }
           } else {
+            d.x = t.x;
+            d.y = t.y;
             d.vx = 0;
             d.vy = 0;
+            d.facing = rotateToward(d.facing, -Math.PI / 2, 7.5 * DT);
+            realignVel.delete(d.id);
           }
         }
       }
