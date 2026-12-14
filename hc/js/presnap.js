@@ -8,19 +8,33 @@ import { clockPlanFor, callTokens, callScript, scaleScript, scaleRelay, createFl
 import { EV } from "../../qb/js/app/game-events.js";
 
 // No play clock: nothing holds, nothing cuts the radio off.
-const HUDDLE = { ...clockPlanFor(), kind: "noClock", start: null, holdAt: null, lineAt: null };
+// In HC1 the players are already lined up at the LOS (no huddle animation), so
+// the break jog is a crisp beat instead of QB1's 1.6 s walk from the huddle.
+const HUDDLE = { ...clockPlanFor(), kind: "noClock", start: null, holdAt: null, lineAt: null, jog: 0.25 };
+const HUDDLE_SILENT = { ...HUDDLE, jog: 0.1 };
 const NO_HUDDLE = { ...HUDDLE, kind: "noHuddle", huddle: false };
-// Seconds at the line for the Mike and the slide before he starts the count.
-export const AT_LINE_TIME = 2.2;
+// Seconds at the line before starting the cadence/motion phase; Mike & slide
+// audio continues naturally during the line/motion phase before "Hut!" fires.
+export const AT_LINE_TIME = 0.6;
+export const SILENT_LINE_TIME = 0.12;
+export const SILENT_CALL_MAX = 0.95;
 
 // opts: { tokens (call.js callTokens), sit: { down, togo, los }, noHuddle,
 //   mikeNum, slide (what he says at the line), lineTime (seconds at the line
-//   before the count; AT_LINE_TIME by default),
+//   before the count; AT_LINE_TIME by default), silent (muted/caption-only fast
+//   flash), relay (repeat the call word-for-word in the huddle; false by default
+//   in HC1 because you are the head coach watching 22 players already at the line),
 //   ui: { call(lines), relay(lines), said(n), hide() } (the caption) }
 // step(dt) returns true once he is ready to start the count.
-export function createPreSnap(events, { tokens, sit, noHuddle = false, mikeNum = null, slide = 1, lineTime = AT_LINE_TIME, ui }) {
+export function createPreSnap(events, { tokens, sit, noHuddle = false, mikeNum = null, slide = 1, lineTime, silent = false, relay = false, ui }) {
   const clock = { playClock: Infinity, huddleFrozen: false };
-  const flow = createFlow(noHuddle ? NO_HUDDLE : HUDDLE, callScript(callTokens(tokens)), { count: 1 });
+  const plan = noHuddle ? NO_HUDDLE : silent ? HUDDLE_SILENT : HUDDLE;
+  const rawScript = callScript(callTokens(tokens));
+  const script = silent && rawScript.seconds > 0
+    ? scaleScript(rawScript, Math.min(SILENT_CALL_MAX, Math.max(0.55, rawScript.lines.length * 0.14)))
+    : rawScript;
+  const flow = createFlow(plan, script, { count: 1 });
+  const waitAtLine = lineTime ?? (silent ? SILENT_LINE_TIME : AT_LINE_TIME);
   const pre = { flow, atLine: false, lineT: 0, ready: false };
   let voice = null;
   let shown = null;
@@ -58,7 +72,17 @@ export function createPreSnap(events, { tokens, sit, noHuddle = false, mikeNum =
         events.emit(EV.CALL_END, { cut: false, phase: "presnap" });
       } else if (o === "relayStart") {
         stopVoice();
-        const v = events.relayVoice;
+        if (!relay) {
+          // Sideline view: skip repeating the exact same words silently in an
+          // off-screen huddle and jump straight to the huddle break.
+          flow.stage = "break";
+          flow.breakT = 0;
+          flow.breakFrom = null;
+          flow.broke = true;
+          events.emit(EV.HUDDLE_BREAK, { count: flow.count, text: "On one. Ready, break!", phase: "presnap" });
+          continue;
+        }
+        const v = silent ? null : events.relayVoice;
         paced(v && flow.relay.words ? v.speakRelay({ tokens: flow.relay.lines.slice(0, flow.relay.words), speech: flow.relay.speech, count: flow.count, down: sit.down, togo: sit.togo }) : null, (sec) => {
           if (flow.stage === "relay") flow.relay = scaleRelay(flow.relay, sec);
         });
@@ -86,7 +110,7 @@ export function createPreSnap(events, { tokens, sit, noHuddle = false, mikeNum =
     if (pre.ready) return true;
     if (pre.atLine) {
       pre.lineT += dt;
-      pre.ready = pre.lineT >= lineTime;
+      pre.ready = pre.lineT >= waitAtLine;
       return pre.ready;
     }
     onFlow(advanceFlow(flow, clock, dt));
@@ -108,7 +132,7 @@ export function createPreSnap(events, { tokens, sit, noHuddle = false, mikeNum =
   };
 
   events.emit(EV.DOWN_START, { down: sit.down, togo: sit.togo, los: sit.los, lateClose: !!sit.lateClose, offenseHome: true, noise: sit.noise, phase: "presnap" });
-  const v = events.callVoice;
+  const v = silent ? null : events.callVoice;
   paced(v ? v.speakCall({ tokens: flow.script.lines, speech: flow.script.speech, down: sit.down, togo: sit.togo, goal: sit.los + sit.togo >= 100 }) : null, (sec) => {
     flow.script = scaleScript(flow.script, sec);
   });
