@@ -2640,6 +2640,29 @@ function reachFor(o, f, r, z, reach, spread = 0.09) {
   o.hands = [[cf + df, dr - spread, cz + dz], [cf + df, dr + spread, cz + dz]];
 }
 
+function manJitter(seed, slot) {
+  let x = (seed + Math.imul(slot + 1, 0x9e3779b1)) | 0;
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  x ^= x >>> 16;
+  return ((x >>> 0) / 0xffffffff) * 2 - 1;
+}
+
+function pair(side, a, b) {
+  return side > 0 ? [b, a] : [a, b];
+}
+
+function twistHands(o) {
+  if (!o.twist) return;
+  const c = Math.cos(o.twist);
+  const s = Math.sin(o.twist);
+  for (const h of o.hands) {
+    const f = h[0] - o.pelvisF;
+    h[0] = o.pelvisF + f * c + h[1] * s;
+    h[1] = -f * s + h[1] * c;
+  }
+}
+
 function stance(o, p, state, huddle, isQb, seed) {
   if (huddle && p.side === "O") {
     if (isQb) {
@@ -2670,73 +2693,306 @@ function stance(o, p, state, huddle, isQb, seed) {
     o.hands = [[0.05, -0.2, 1.06], [0.05, 0.2, 1.06]];
     return;
   }
-  const uc = isQb && p.y > state.los - 2.2;
-  const onLine = p.pos === "OL" || p.pos === "DL" || (p.pos === "EDGE" && Math.abs(p.y - state.los) < 1.6);
-  if (onLine) {
-    // Three-point stance: flat back, one hand down, eyes up.
-    o.kind = "three";
-    o.pelvisF = -0.3;
-    o.pelvisZ = 0.72;
-    o.pitch = 1.22;
-    o.headPitch = -0.95;
-    const s = seed % 2 ? 1 : -1;
-    o.feet = [[-0.34 - (s < 0 ? 0.12 : 0), -0.24, A], [-0.34 - (s > 0 ? 0.12 : 0), 0.24, A]];
-    const down = [0.36, s * 0.14, 0.05];
-    const rest = [-0.02, -s * 0.27, 0.56];
-    o.hands = s > 0 ? [rest, down] : [down, rest];
-    if (p.label === "C") o.hands = [[0.4, -0.05, 0.1], [0.4, 0.05, 0.1]];
-  } else if (isQb && uc) {
+  // Small man-to-man differences seeded from his id.
+  const j0 = manJitter(seed, 0);
+  const j1 = manJitter(seed, 1);
+  const j2 = manJitter(seed, 2);
+  const j3 = manJitter(seed, 3);
+  // Which side of his own body is toward the ball (-1 left, +1 right).
+  const inSide = p.side === "O" ? (p.x < state.ballX ? 1 : -1) : p.x < state.ballX ? -1 : 1;
+  const out = -inSide;
+  const qbUnder = !!(state.qb && state.qb.y > state.los - 2.2);
+
+  if (isQb && qbUnder) {
+    // Under center: hinged behind the center, hands pressed forward, eyes up.
     o.kind = "qbUnder";
-    o.pelvisF = -0.12;
-    o.pelvisZ = 0.86;
-    o.pitch = 0.52;
-    o.headPitch = -0.4;
-    o.feet = [[0, -0.2, A], [0, 0.2, A]];
-    o.hands = [[0.42, -0.03, 0.74], [0.42, 0.04, 0.72]];
+    o.pelvisF = -0.14;
+    o.pelvisZ = 0.84 + j0 * 0.01;
+    o.pitch = 0.64 + j1 * 0.03;
+    o.headPitch = -0.54;
+    o.feet = [[0.04, -0.2, A], [-0.06, 0.2, A]];
+    o.hands = [[0.38, -0.04, 0.74], [0.38, 0.04, 0.72]];
     o.grip = "both";
-  } else if (isQb) {
+    return;
+  }
+  if (isQb) {
+    // Shotgun: nearly upright, light stagger, hands relaxed and ready at waist height.
     o.kind = "qbGun";
-    o.pelvisZ = 0.93;
-    o.pitch = 0.2;
-    o.feet = [[0.04, -0.2, A], [-0.04, 0.2, A]];
-    o.hands = [[0.34, -0.09, 1.08], [0.34, 0.09, 1.08]];
+    o.pelvisF = -0.01;
+    o.pelvisZ = 0.97 + j0 * 0.01;
+    o.pitch = 0.11 + j1 * 0.025;
+    o.headPitch = -0.06;
+    o.feet = [[0.06, -0.17, A], [-0.06, 0.17, A]];
+    o.hands = [[0.24, -0.13, 0.97], [0.24, 0.13, 0.97]];
     o.grip = "both";
-  } else if (p.pos === "RB" || p.pos === "FB") {
+    return;
+  }
+  if (p.pos === "OL") {
+    if (p.label === "C") {
+      // Center: wide straddle over the ball, flat back, snapping hand on ball, off hand on thigh.
+      o.kind = "three";
+      o.pelvisF = -0.22;
+      o.pelvisZ = 0.63 + j0 * 0.008;
+      o.pitch = 1.44 + j1 * 0.025;
+      o.headPitch = -1.06;
+      o.feet = [[-0.24 + j2 * 0.02, -0.29, A], [-0.31 + j3 * 0.02, 0.29, A]];
+      o.hands = [[0.18, -0.21, 0.42], [0.34, 0.09, 0.13]];
+      return;
+    }
+    if (p.label === "LT" || p.label === "RT") {
+      // Tackle: high staggered two-point stance, outside foot back, hands on thighs.
+      o.kind = "two";
+      o.pelvisF = -0.14;
+      o.pelvisZ = 0.81 + j0 * 0.015;
+      o.pitch = 0.82 + j1 * 0.04;
+      o.headPitch = -0.64;
+      o.feet = pair(inSide, [0.08 + j2 * 0.02, inSide * (0.23 + j3 * 0.015), A], [-0.28 + j3 * 0.025, out * (0.24 + j2 * 0.015), A]);
+      o.hands = pair(inSide, [0.19, inSide * 0.22, 0.62 + j1 * 0.015], [0.11, out * 0.24, 0.61 + j0 * 0.015]);
+      return;
+    }
+    // Guard: low wide three-point stance, flat back, outside hand planted on turf.
+    o.kind = "three";
+    o.pelvisF = -0.25;
+    o.pelvisZ = 0.635 + j0 * 0.008;
+    o.pitch = 1.42 + j1 * 0.025;
+    o.headPitch = -1.05;
+    o.feet = pair(inSide, [-0.18 + j2 * 0.02, inSide * (0.26 + j3 * 0.015), A], [-0.36 + j3 * 0.02, out * (0.27 + j2 * 0.015), A]);
+    o.hands = pair(out, [0.31 + j2 * 0.015, out * 0.22, 0.11], [0.18, inSide * 0.21, 0.42 + j1 * 0.015]);
+    return;
+  }
+  if ((p.pos === "RB" || p.pos === "FB") && Math.abs(p.x - state.ballX) <= 3.5) {
+    if (p.pos === "FB" && qbUnder && Math.abs(p.x - state.ballX) < 0.6) {
+      // I-form fullback: three-point power stance, flat back, right hand down.
+      o.kind = "three";
+      o.pelvisF = -0.22;
+      o.pelvisZ = 0.635 + j0 * 0.008;
+      o.pitch = 1.41 + j1 * 0.025;
+      o.headPitch = -1.04;
+      o.feet = [[-0.18 + j2 * 0.02, -0.21, A], [-0.36 + j3 * 0.02, 0.21, A]];
+      o.hands = [[0.2, -0.19, 0.42], [0.33, 0.17, 0.11]];
+      return;
+    }
     o.kind = "rb";
-    o.pelvisF = -0.1;
-    o.pelvisZ = 0.86;
-    o.pitch = 0.55;
-    o.headPitch = -0.4;
-    o.feet = [[0, -0.2, A], [0, 0.2, A]];
-    o.hands = [[0.18, -0.19, 0.62], [0.18, 0.19, 0.62]];
-  } else if (p.side === "O") {
-    // Receiver's two-point stance: staggered feet, weight forward.
+    if (p.pos === "FB") {
+      // Gun-split or offset fullback: low coiled two-point.
+      o.pelvisF = -0.1;
+      o.pelvisZ = 0.83 + j0 * 0.015;
+      o.pitch = 0.62 + j1 * 0.04;
+      o.headPitch = -0.48;
+      o.feet = [[-0.04 + j2 * 0.02, -0.25, A], [0.04 + j3 * 0.02, 0.25, A]];
+      o.hands = [[0.18, -0.22, 0.67], [0.18, 0.22, 0.67]];
+    } else if (p.y <= state.los - 6) {
+      // Deep singleback / tailback: taller relaxed two-point.
+      o.pelvisF = -0.06;
+      o.pelvisZ = 0.9 + j0 * 0.015;
+      o.pitch = 0.36 + j1 * 0.04;
+      o.headPitch = -0.26;
+      o.feet = [[0.05 + j2 * 0.02, -0.21, A], [-0.05 + j3 * 0.02, 0.21, A]];
+      o.hands = [[0.16, -0.23, 0.82], [0.16, 0.23, 0.82]];
+    } else {
+      // Shotgun offset back: wide balanced two-point.
+      o.pelvisF = -0.08;
+      o.pelvisZ = 0.86 + j0 * 0.015;
+      o.pitch = 0.5 + j1 * 0.04;
+      o.headPitch = -0.38;
+      o.feet = [[0.04 + j2 * 0.02, -0.25, A], [-0.04 + j3 * 0.02, 0.25, A]];
+      o.hands = [[0.17, -0.23, 0.74], [0.17, 0.23, 0.74]];
+    }
+    return;
+  }
+  if (p.pos === "TE") {
+    const dx = Math.abs(p.x - state.ballX);
+    if (dx < 4.5 && p.y > state.los - 1) {
+      if (qbUnder) {
+        // Inline TE under center: three-point stance, flat back, outside hand down.
+        o.kind = "three";
+        o.pelvisF = -0.23;
+        o.pelvisZ = 0.635 + j0 * 0.008;
+        o.pitch = 1.41 + j1 * 0.025;
+        o.headPitch = -1.04;
+        o.feet = pair(inSide, [-0.16 + j2 * 0.02, inSide * 0.23, A], [-0.36 + j3 * 0.02, out * 0.24, A]);
+        o.hands = pair(out, [0.32, out * 0.2, 0.11], [0.19, inSide * 0.2, 0.42]);
+        return;
+      }
+      // Inline TE in shotgun: coiled two-point crouch next to the tackle.
+      o.kind = "two";
+      o.pelvisF = -0.12;
+      o.pelvisZ = 0.82 + j0 * 0.015;
+      o.pitch = 0.8 + j1 * 0.04;
+      o.headPitch = -0.62;
+      o.feet = pair(inSide, [0.1 + j2 * 0.02, inSide * 0.22, A], [-0.26 + j3 * 0.02, out * 0.23, A]);
+      o.hands = pair(inSide, [0.19, inSide * 0.22, 0.65], [0.11, out * 0.23, 0.65]);
+      return;
+    }
+    if (dx < 6) {
+      // Detached / wing TE: coiled two-point crouch off the ball.
+      o.kind = "two";
+      o.pelvisF = -0.1;
+      o.pelvisZ = 0.84 + j0 * 0.015;
+      o.pitch = 0.72 + j1 * 0.04;
+      o.headPitch = -0.56;
+      o.feet = pair(inSide, [0.12 + j2 * 0.02, inSide * 0.21, A], [-0.22 + j3 * 0.02, out * 0.22, A]);
+      o.hands = pair(inSide, [0.19, inSide * 0.22, 0.69], [0.11, out * 0.23, 0.69]);
+      return;
+    }
+    // Split / slot / bunch TE: upright staggered receiver stance.
     o.kind = "wr";
-    const s = p.x < state.ballX ? 1 : -1;
     o.pelvisF = -0.02;
-    o.pelvisZ = 0.92;
-    o.pitch = 0.42;
+    o.pelvisZ = 0.91 + j0 * 0.015;
+    o.pitch = 0.4 + j1 * 0.04;
     o.headPitch = -0.3;
-    o.feet = [[s > 0 ? -0.26 : 0.22, -0.12, A], [s > 0 ? 0.22 : -0.26, 0.12, A]];
-    o.hands = [[0.2, -0.2, 0.86], [0.2, 0.2, 0.86]];
-  } else if (p.pos === "LB" || p.pos === "EDGE") {
+    o.headYaw = inSide * (0.28 + j2 * 0.06);
+    o.feet = pair(inSide, [0.22 + j2 * 0.02, inSide * 0.14, A], [-0.22 + j3 * 0.02, out * 0.15, A]);
+    o.hands = pair(inSide, [0.24, inSide * 0.22, 0.88], [0.06, out * 0.25, 0.9]);
+    return;
+  }
+  if (p.side === "O") {
+    // Wide receiver: sprinter's stagger, inside foot forward, eyes inside on the ball.
+    o.kind = "wr";
+    const onBall = p.y > state.los - 1;
+    if (onBall) {
+      o.pelvisF = 0.04;
+      o.pelvisZ = 0.87 + j0 * 0.018;
+      o.pitch = 0.56 + j1 * 0.05;
+      o.headPitch = -0.44;
+      o.headYaw = inSide * (0.48 + j2 * 0.07);
+      o.feet = pair(inSide, [0.3 + j2 * 0.025, inSide * 0.11, A], [-0.32 + j3 * 0.025, out * 0.12, A]);
+      o.hands = pair(inSide, [0.31, inSide * 0.2, 0.84 + j1 * 0.02], [0.06, out * 0.25, 0.88 + j0 * 0.02]);
+    } else {
+      o.pelvisF = 0.01;
+      o.pelvisZ = 0.92 + j0 * 0.018;
+      o.pitch = 0.36 + j1 * 0.05;
+      o.headPitch = -0.26;
+      o.headYaw = inSide * (0.3 + j2 * 0.06);
+      o.feet = pair(inSide, [0.23 + j2 * 0.02, inSide * 0.12, A], [-0.22 + j3 * 0.02, out * 0.13, A]);
+      o.hands = pair(inSide, [0.24, inSide * 0.21, 0.89 + j1 * 0.02], [0.06, out * 0.25, 0.92 + j0 * 0.02]);
+    }
+    return;
+  }
+  if (p.pos === "DL") {
+    const nose = p.role === "RDT" || Math.abs(p.x - state.ballX) < 1.6;
+    o.kind = "three";
+    o.pelvisF = -0.24;
+    o.pelvisZ = 0.625 + j0 * 0.008;
+    if (nose) {
+      // Nose tackle: four-point bear stance, flat coiled back, both hands planted on turf.
+      o.pitch = 1.45 + j1 * 0.025;
+      o.headPitch = -1.08;
+      o.feet = [[-0.31 + j2 * 0.02, -0.26, A], [-0.34 + j3 * 0.02, 0.26, A]];
+      o.hands = [[0.33 + j2 * 0.015, -0.22, 0.1], [0.33 + j3 * 0.015, 0.22, 0.1]];
+    } else {
+      // 3-tech defensive tackle: heavy low three-point, outside hand down.
+      o.pitch = 1.43 + j1 * 0.025;
+      o.headPitch = -1.06;
+      o.feet = pair(inSide, [-0.22 + j2 * 0.02, inSide * 0.24, A], [-0.4 + j3 * 0.02, out * 0.26, A]);
+      o.hands = pair(out, [0.33 + j2 * 0.015, out * 0.21, 0.1], [0.22, inSide * 0.22, 0.44 + j1 * 0.015]);
+    }
+    return;
+  }
+  if (p.pos === "EDGE") {
+    const onLine = Math.abs(p.y - state.los) < 1.6;
+    let handDown = false;
+    if (onLine) {
+      const teL = state.offense.some((q) => q.pos === "TE" && q.x < state.ballX && Math.abs(q.x - state.ballX) < 4.5 && q.y > state.los - 1);
+      const teR = state.offense.some((q) => q.pos === "TE" && q.x > state.ballX && Math.abs(q.x - state.ballX) < 4.5 && q.y > state.los - 1);
+      const myTe = p.x < state.ballX ? teL : teR;
+      handDown = teL && teR ? true : teL || teR ? !myTe : p.role === "RE";
+    }
+    if (handDown) {
+      // Wide three-point edge: hips loaded high, inside hand planted on turf.
+      o.kind = "three";
+      o.pelvisF = -0.21;
+      o.pelvisZ = 0.635 + j0 * 0.008;
+      o.pitch = 1.45 + j1 * 0.025;
+      o.headPitch = -1.1;
+      o.headYaw = inSide * (0.16 + j2 * 0.05);
+      o.feet = pair(inSide, [-0.14 + j2 * 0.02, inSide * 0.22, A], [-0.44 + j3 * 0.02, out * 0.24, A]);
+      o.hands = pair(inSide, [0.34 + j2 * 0.015, inSide * 0.2, 0.1], [0.21, out * 0.22, 0.45 + j1 * 0.015]);
+    } else {
+      // Stand-up two-point edge stalk: coiled crouch, inside foot forward, wide loose arms.
+      o.kind = "lb";
+      o.pelvisF = -0.06;
+      o.pelvisZ = 0.85 + j0 * 0.018;
+      o.pitch = 0.66 + j1 * 0.04;
+      o.headPitch = -0.52;
+      o.twist = -inSide * (0.18 + j2 * 0.05);
+      o.headYaw = inSide * (0.14 + j3 * 0.05);
+      o.feet = pair(inSide, [0.24 + j2 * 0.02, inSide * 0.19, A], [-0.28 + j3 * 0.02, out * 0.21, A]);
+      o.hands = pair(inSide, [0.27, inSide * 0.28, 0.72 + j1 * 0.02], [0.12, out * 0.31, 0.76 + j0 * 0.02]);
+      twistHands(o);
+    }
+    return;
+  }
+  if (p.pos === "LB") {
     o.kind = "lb";
-    o.pelvisF = -0.08;
-    o.pelvisZ = 0.88;
-    o.pitch = 0.46;
-    o.headPitch = -0.35;
-    o.feet = [[0, -0.22, A], [0, 0.22, A]];
-    o.hands = [[0.26, -0.2, 0.9], [0.26, 0.2, 0.9]];
-  } else {
-    // Defensive back: knees bent, arms loose in front.
-    o.kind = "db";
-    const s = seed % 2 ? 1 : -1;
+    if (Math.abs(p.y - state.los) < 2.5) {
+      // Mugged A-gap linebacker: standing tall and square over the gap.
+      o.pelvisF = -0.03;
+      o.pelvisZ = 0.95 + j0 * 0.015;
+      o.pitch = 0.24 + j1 * 0.04;
+      o.headPitch = -0.18;
+      o.feet = [[-0.02 + j2 * 0.02, -0.23, A], [0.02 + j3 * 0.02, 0.23, A]];
+      o.hands = [[0.18, -0.29, 0.94 + j1 * 0.015], [0.18, 0.29, 0.94 + j0 * 0.015]];
+    } else {
+      // Off-ball linebacker: upright, wide feet, loose arms hanging off the thighs.
+      o.pelvisF = -0.04;
+      o.pelvisZ = 0.93 + j0 * 0.015;
+      o.pitch = 0.3 + j1 * 0.04;
+      o.headPitch = -0.22;
+      o.feet = [[-0.03 + j2 * 0.025, -(0.27 + j3 * 0.015), A], [0.03 + j3 * 0.025, 0.27 + j2 * 0.015, A]];
+      o.hands = [[0.16, -0.32, 0.89 + j1 * 0.018], [0.16, 0.32, 0.89 + j0 * 0.018]];
+    }
+    return;
+  }
+  // Defensive backs: press or off corners, deep upright or box safeties.
+  o.kind = "db";
+  const depth = p.y - state.los;
+  if (p.pos === "S" && p.role !== "DIME") {
+    if (depth >= 10) {
+      // Deep shell safety: nearly straight upright, arms hanging freely at sides.
+      o.pelvisF = 0;
+      o.pelvisZ = 0.98 + j0 * 0.01;
+      o.pitch = 0.12 + j1 * 0.03;
+      o.headPitch = -0.08;
+      if (Math.abs(p.x - state.ballX) > 4) o.twist = -inSide * (0.12 + j2 * 0.04);
+      o.feet = [[0.04 + j2 * 0.02, -0.17, A], [-0.04 + j3 * 0.02, 0.17, A]];
+      o.hands = [[0.12, -0.28, 0.95 + j1 * 0.015], [0.12, 0.28, 0.95 + j0 * 0.015]];
+      twistHands(o);
+    } else {
+      // Box or walked-down safety: athletic upright flex, slightly wider base.
+      o.pelvisF = -0.04;
+      o.pelvisZ = 0.94 + j0 * 0.015;
+      o.pitch = 0.28 + j1 * 0.04;
+      o.headPitch = -0.2;
+      if (Math.abs(p.x - state.ballX) > 4) {
+        o.twist = -inSide * (0.18 + j2 * 0.05);
+        o.headYaw = inSide * (0.1 + j3 * 0.04);
+      }
+      o.feet = [[0.08 + j2 * 0.02, -0.21, A], [-0.08 + j3 * 0.02, 0.21, A]];
+      o.hands = [[0.16, -0.29, 0.89 + j1 * 0.015], [0.16, 0.29, 0.89 + j0 * 0.015]];
+      twistHands(o);
+    }
+    return;
+  }
+  if (depth < 2.8) {
+    // Press or trail corner: narrow-moderate coiled stance, hands low and ready.
     o.pelvisF = -0.05;
-    o.pelvisZ = 0.9;
-    o.pitch = 0.38;
-    o.headPitch = -0.28;
-    o.feet = [[s * 0.1, -0.17, A], [-s * 0.1, 0.17, A]];
-    o.hands = [[0.2, -0.2, 0.9], [0.2, 0.2, 0.9]];
+    o.pelvisZ = 0.91 + j0 * 0.015;
+    o.pitch = 0.34 + j1 * 0.04;
+    o.headPitch = -0.26;
+    o.feet = pair(inSide, [0.12 + j2 * 0.02, inSide * 0.16, A], [-0.14 + j3 * 0.02, out * 0.17, A]);
+    o.hands = [[0.2, -0.23, 0.87 + j1 * 0.015], [0.2, 0.23, 0.87 + j0 * 0.015]];
+  } else {
+    // Off corner or slot defender: nearly upright, open-hipped inward toward the ball.
+    o.pelvisF = -0.02;
+    o.pelvisZ = 0.95 + j0 * 0.015;
+    o.pitch = 0.22 + j1 * 0.04;
+    o.headPitch = -0.16;
+    o.twist = -inSide * (0.62 + j2 * 0.07);
+    o.headYaw = inSide * (0.34 + j3 * 0.06);
+    o.feet = pair(out, [0.2 + j2 * 0.02, out * 0.16, A], [-0.22 + j3 * 0.02, inSide * 0.17, A]);
+    o.hands = [[0.14, -0.27, 0.92 + j1 * 0.015], [0.14, 0.27, 0.92 + j0 * 0.015]];
+    twistHands(o);
   }
 }
 

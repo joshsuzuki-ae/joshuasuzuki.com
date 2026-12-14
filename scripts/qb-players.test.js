@@ -5283,3 +5283,127 @@ test("the defense at the line sways, and it is the picture's: made of a man's id
   }
   assert.ok(shown.phase === "dead" && dark.phase === "dead" && shown.result.kind === dark.result.kind, "the play was played out");
 });
+
+test("before the snap each position takes its own stance from tape, with seeded differences and planted hands kept on the turf", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const snap = (formation, coverage = "cover3", seed = 7) =>
+    m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept: "stick", kill: "verts", coverage, auto: true });
+  const posed = (state) => {
+    const motion = m.motion.createMotion();
+    const out = new Map();
+    for (const p of [...state.offense, ...state.defense]) {
+      const pose = motion.pose(p, { state, snap: true }, 0);
+      const build = m.rig.buildOf(p);
+      const J = m.rig.solve(pose, p, build, 1);
+      out.set(p.id, { p, pose, build, J });
+    }
+    return out;
+  };
+  const handZ = (it, i) => it.J.arms[i].hand[2] / it.build.h;
+  const footSpan = (it) => Math.abs(it.pose.feet[0][0] - it.pose.feet[1][0]);
+  const footWidth = (it) => Math.abs(it.pose.feet[0][1] - it.pose.feet[1][1]);
+  const inSide = (p, s) => (p.side === "O" ? (p.x < s.ballX ? 1 : -1) : p.x < s.ballX ? -1 : 1);
+
+  // Shotgun trips vs Cover 3: OL split (2-pt tackles, 3-pt guards, center over ball),
+  // DL split (3-tech 3-pt vs 4-pt nose), EDGE split (stand-up vs wide hand-down),
+  // upright LBs, deep upright FS vs box SS, off open-hipped CBs, sprinter WRs, upright gun QB & offset RB.
+  const sGun = snap("gunTrips", "cover3", 7);
+  const g = posed(sGun);
+  const lt = g.get("o_LT"), rt = g.get("o_RT"), lg = g.get("o_LG"), rg = g.get("o_RG"), c = g.get("o_C");
+  for (const ot of [lt, rt]) {
+    assert.equal(ot.pose.kind, "two");
+    assert.ok(ot.pose.pelvisZ > lg.pose.pelvisZ + 0.12 && ot.pose.pitch < lg.pose.pitch - 0.45, "tackle sits higher in two points than guard");
+    assert.ok(handZ(ot, 0) > 0.5 && handZ(ot, 1) > 0.5, "tackle keeps both hands off the turf");
+    assert.ok(footSpan(ot) > 0.25, "tackle staggers outside foot back");
+  }
+  for (const og of [lg, rg]) {
+    assert.equal(og.pose.kind, "three");
+    const outIdx = inSide(og.p, sGun) > 0 ? 0 : 1;
+    assert.ok(handZ(og, outIdx) < 0.15 && handZ(og, 1 - outIdx) > 0.35, "guard plants outside hand on turf and rests inside hand on thigh");
+  }
+  assert.equal(c.pose.kind, "three");
+  assert.ok(footWidth(c) > 0.5 && handZ(c, 1) < 0.18 && Math.abs(c.pose.hands[1][1]) < 0.12 && handZ(c, 0) > 0.35, "center straddles ball with snapping hand down");
+
+  // Nose in four points (both hands on turf), 3-tech in three points (one hand on turf).
+  const nose = g.get("d_RDT"), dt = g.get("d_LDT");
+  assert.equal(nose.pose.kind, "three");
+  assert.ok(handZ(nose, 0) < 0.15 && handZ(nose, 1) < 0.15, "nose plants both hands on turf");
+  assert.equal(dt.pose.kind, "three");
+  assert.ok((handZ(dt, 0) < 0.15) !== (handZ(dt, 1) < 0.15), "3-tech plants one hand on turf");
+
+  // Edges with one inline TE (gunDoubles): TE-side stands in two points, open-side puts inside hand down.
+  const sDbl = snap("gunDoubles", "cover3", 7);
+  const dbl = posed(sDbl);
+  const eStand = dbl.get("d_RE"), eDown = dbl.get("d_LE");
+  assert.equal(eStand.pose.kind, "lb");
+  assert.ok(eStand.pose.pelvisZ > 0.8 && handZ(eStand, 0) > 0.6 && handZ(eStand, 1) > 0.6, "stand-up edge stays in two points");
+  assert.equal(eDown.pose.kind, "three");
+  assert.ok((handZ(eDown, 0) < 0.15) !== (handZ(eDown, 1) < 0.15), "wide edge puts one hand on turf");
+  assert.equal(dbl.get("o_Y").pose.kind, "two", "shotgun inline TE stays in two points");
+
+  // Linebackers upright with loose arms; mugged A-gap LB (cover0) stands tall over the line.
+  const mike = g.get("d_MIKE"), will = g.get("d_WILL");
+  for (const lb of [mike, will]) {
+    assert.equal(lb.pose.kind, "lb");
+    assert.ok(lb.pose.pitch < 0.4 && lb.pose.pelvisZ > 0.88, "off-ball LB stands upright");
+    assert.ok(footWidth(lb) > 0.45 && handZ(lb, 0) > 0.8 && handZ(lb, 1) > 0.8, "off-ball LB keeps wide feet and loose arms");
+  }
+  const mug = posed(snap("gunDoubles", "cover0", 7)).get("d_MIKE");
+  assert.equal(mug.pose.kind, "lb");
+  assert.ok(mug.pose.pitch < 0.32 && mug.pose.pelvisZ > 0.9, "mugged A-gap LB stands tall");
+
+  // Safeties: deep shell nearly straight upright, taller than box safety.
+  const fs = g.get("d_FS"), ss = g.get("d_SS");
+  assert.ok(fs.pose.pitch < 0.18 && fs.pose.pelvisZ > 0.95, "deep safety stands nearly straight upright");
+  assert.ok(ss.pose.pitch > fs.pose.pitch + 0.08 && ss.pose.pitch < 0.38, "box safety flexes lower than deep safety");
+
+  // Corners: off CB open-hipped inward vs press CB square and lower.
+  const cbOff = g.get("d_LCB"), cbPress = posed(snap("gunDoubles", "cover0", 7)).get("d_LCB");
+  assert.ok(Math.abs(cbOff.pose.twist) > 0.45 && cbOff.pose.twist * -inSide(cbOff.p, sGun) > 0, "off CB opens hips inward toward the ball");
+  assert.ok(cbOff.pose.pitch < cbPress.pose.pitch - 0.04 && Math.abs(cbPress.pose.twist) < 0.05, "press CB squares up and sits lower than off CB");
+
+  // Receivers: on-ball sprinter stagger looking inside, taller slot/off stance, split TE receiver stance.
+  const wrOn = g.get("o_X"), wrOff = dbl.get("o_H");
+  assert.ok(footSpan(wrOn) > 0.5 && wrOn.pose.headYaw * inSide(wrOn.p, sGun) > 0.35, "on-ball WR holds sprinter stagger looking inside");
+  assert.ok(wrOff.pose.pitch < wrOn.pose.pitch - 0.1 && wrOff.pose.pelvisZ > wrOn.pose.pelvisZ, "slot/off WR stands taller than on-ball WR");
+  assert.equal(posed(snap("gunBunch", "cover3", 7)).get("o_Y").pose.kind, "wr", "split/slot TE uses upright receiver stance");
+
+  // Under center vs shotgun: QB hinge, inline TE 3-pt, deep singleback RB, I-form 3-pt FB vs gun-split 2-pt FB.
+  const sUc = snap("aceTwins", "cover3", 7);
+  const uc = posed(sUc);
+  assert.equal(g.get("o_QB").pose.kind, "qbGun");
+  assert.equal(uc.get("o_QB").pose.kind, "qbUnder");
+  assert.ok(g.get("o_QB").pose.pitch < 0.18 && uc.get("o_QB").pose.pitch > 0.55, "shotgun QB upright vs under-center QB hinged");
+  assert.ok(uc.get("o_RB").pose.pitch < g.get("o_RB").pose.pitch - 0.06, "deep singleback RB stands taller than gun offset RB");
+  assert.equal(uc.get("o_F").pose.kind, "three", "under-center inline TE puts hand down");
+  assert.equal(posed(snap("iPro", "cover3", 7)).get("o_F").pose.kind, "three", "I-form FB takes three-point stance");
+  assert.equal(posed(snap("gunSplit21", "cover3", 7)).get("o_F").pose.kind, "rb", "gun-split FB takes two-point stance");
+
+  // Seeded man-to-man differences inside a position group, deterministic by id.
+  assert.notEqual(lt.pose.pitch, rt.pose.pitch, "left and right tackles differ slightly from id seed");
+  assert.notEqual(lg.pose.pitch, rg.pose.pitch, "left and right guards differ slightly from id seed");
+  assert.notEqual(mike.pose.pitch, will.pose.pitch, "off-ball LBs differ slightly from id seed");
+  assert.equal(posed(sGun).get("o_LT").pose.pitch, lt.pose.pitch, "seeded differences repeat deterministically");
+
+  // Zero IK clamping on any hand-down stance, and both hands of the 4-pt nose stay planted on turf through idle sway.
+  for (const it of [...g.values(), ...uc.values(), ...dbl.values()]) {
+    for (let i = 0; i < 2; i++) {
+      const wantZ = it.pose.hands[i][2] * it.build.h;
+      assert.ok(Math.abs(it.J.arms[i].hand[2] - wantZ) < 0.03, `${it.p.id} hand ${i} reaches target height without clamping`);
+    }
+  }
+  const sSway = snap("gunTrips", "cover3", 3);
+  m.engine.command(sSway, { type: "set" });
+  const { frame } = lineWire(m, lib, sSway, 1);
+  const first = frame({ state: sSway, snap: true });
+  let hipMin = Infinity, hipMax = -Infinity, handDrift = 0;
+  for (let i = 0; i < 240; i++) {
+    m.engine.step(sSway);
+    const v = frame({ state: sSway, snap: false }).get("d_RDT");
+    hipMin = Math.min(hipMin, v.pts.pelvis[0]);
+    hipMax = Math.max(hipMax, v.pts.pelvis[0]);
+    for (const h of ["hand0", "hand1"]) handDrift = Math.max(handDrift, Math.hypot(v.pts[h][0] - first.get("d_RDT").pts[h][0], v.pts[h][1] - first.get("d_RDT").pts[h][1]));
+  }
+  assert.ok(hipMax - hipMin > 0.2 && handDrift < 0.04, `4-pt nose hips sway ${(hipMax - hipMin).toFixed(2)} yd while both hands stay planted within ${handDrift.toFixed(3)} yd`);
+});
