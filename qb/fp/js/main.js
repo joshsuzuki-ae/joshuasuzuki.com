@@ -24,7 +24,7 @@ import { createAudio } from "../../js/ui/audio.js";
 import { createGameEvents } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../../js/app/snap-flow.js";
-import { MAX_FG_DIST, fieldGoal } from "../../js/sim/series.js";
+import { MAX_FG_DIST, SPIKE_SET_TIME, fieldGoal } from "../../js/sim/series.js";
 import { createSituationsController } from "../../js/app/situations-flow.js";
 import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationPickerModal, situationSummaryModal } from "../../js/ui/situations-ui.js";
 import { shippedFirstSnap, hasShippedDay } from "../../js/app/first-snaps.js";
@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, clamp, LOOK_LIMIT, TALL } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, clamp, LOOK_LIMIT, TALL, sidelineCamera, sitSnapCamera } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -69,6 +69,7 @@ const perfEl = $("[data-perf]");
 const marksEl = $("[data-marks]");
 const helmetEl = $("[data-helmet]");
 const lineChip = $("[data-line]");
+const sitBoard = $("[data-sit-board]");
 const playEl = $("[data-play]");
 const choiceEl = $("[data-choice]");
 const edges = { left: $("[data-edge-left]"), right: $("[data-edge-right]"), back: $("[data-edge-back]") };
@@ -193,15 +194,14 @@ let helmetOverride = params.get("helmet");
 const helmetOn = () => (helmetOverride !== null ? helmetOverride !== "0" : prefs.helmet !== false);
 const fixedLevel = params.has("level") ? Number(params.get("level")) : null;
 // ?players=drawn and ?motion=eased, as in the main game.
-const picture = createPicture(canvas, { antialias: params.get("aa") !== "0", players: params.get("players") === "drawn" ? "drawn" : undefined, motion: params.get("motion") === "eased" ? "eased" : undefined });
+let picture = null;
 const view = createView();
 // ?eyes=tall: in the pocket the view sits over his eyes, to see his
 // receivers over his own line (TALL in view.js). Without it, his own eyes.
 TALL.on = params.get("eyes") === "tall";
 const meter = createMeter();
 // A software renderer (no GPU) starts at the lowest level; a real one at the top.
-const startLevel = fixedLevel ?? (quality() === "auto" ? (picture && picture.software ? LEVELS.length - 1 : 0) : QUALITY_LEVEL[quality()] ?? 0);
-const governor = createGovernor({ start: startLevel, enabled: quality() === "auto" && fixedLevel === null, levels: LEVELS.length });
+const governor = createGovernor({ start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLevel === null, levels: LEVELS.length });
 
 function applyScale() {
   if (!picture) return;
@@ -311,6 +311,9 @@ const flow = createSnapFlow({
       syncPlayCard();
       app.eye = app.head = null;
       viewCtx.eye = viewCtx.head = null;
+      app.sitSnap = null;
+      app.sideline = null;
+      if (sitBoard) sitBoard.hidden = true;
       app.cut = true;
       app.look.yaw = 0;
       app.look.pitch = 0;
@@ -353,6 +356,57 @@ const flow = createSnapFlow({
   },
 });
 
+let lastWhistleAt = -1000;
+let suppressSitBarkAudio = false;
+let suppressSitBannerAudio = false;
+let deadPhaseAt = -1000;
+
+function sitWhistle(kind = "whistle") {
+  if (!audio.enabled) return;
+  const t = clock.now();
+  if (t - lastWhistleAt < 50) return;
+  lastWhistleAt = t;
+  audio.sfx(kind);
+}
+
+function sitOffenseHome() {
+  return !(app.game && app.game.road);
+}
+
+function clearSitBanner() {
+  hudCenter.hidden = true;
+  cancel(app.bannerTimer);
+}
+
+function renderSidelineCard() {
+  if (!sitBoard) return;
+  const sl = app.sideline;
+  if (!sl) {
+    sitBoard.hidden = true;
+    return;
+  }
+  clear(sitBoard).append(
+    h("span", { class: "sit-sl-tag", text: sl.tag }),
+    h("strong", { text: sl.title }),
+    sl.sub ? h("p", { text: sl.sub }) : null
+  );
+  sitBoard.hidden = false;
+}
+
+function enterSideline(kind, tag, title, sub = "", { keepBanner = false } = {}) {
+  if (!keepBanner) clearSitBanner();
+  lowerThird.hidden = true;
+  radio.hidden = true;
+  lineChip.hidden = true;
+  playCard.close();
+  app.sitSnap = null;
+  app.sideline = { kind, tag, title, sub };
+  app.cut = true;
+  previewDirty = true;
+  renderSidelineCard();
+  refreshAll();
+}
+
 const sitCtrl = createSituationsController({
   app,
   flow,
@@ -362,25 +416,27 @@ const sitCtrl = createSituationsController({
     closeMenu: () => closeMenu(),
     gameReady(game) {
       app.theme = themeFor(game);
+      app.sitSnap = null;
+      app.sideline = null;
+      if (sitBoard) sitBoard.hidden = true;
       stage.classList.toggle("is-situation", true);
       closeOverlay();
       buildDots();
     },
     bark: (text) => {
       showBark(text);
-      if (!audio.enabled || !text) return;
-      if (/^Timeout called|^Defense calls timeout|^Two-minute warning/i.test(text)) audio.sfx("whistle");
-      else if (/^Spiked it|^Knelt it|^Victory formation/i.test(text)) {
-        audio.sfx("snap");
-        audio.sfx("whistle");
-      }
+      if (suppressSitBarkAudio || !audio.enabled || !text) return;
+      if (/^Timeout called|^Defense calls timeout/i.test(text)) sitWhistle("whistle");
     },
     banner: (text, tone) => {
       showBanner(text, tone);
-      if (!audio.enabled) return;
-      if (/Warning|Delay/i.test(text)) audio.sfx("whistle");
-      else if (/ONSIDE RECOVERED/i.test(text)) audio.react("td", { offenseHome: !(app.game && app.game.road) });
-      else if (/FG|PAT|2-Pt/i.test(text)) audio.react(tone === "good" ? "firstDown" : "incomplete", { offenseHome: !(app.game && app.game.road) });
+      if (text === "Delay of game") radio.hidden = true;
+      if (suppressSitBannerAudio || !audio.enabled) return;
+      if (/Warning/i.test(text)) sitWhistle("whistle");
+      else if (/Delay/i.test(text)) {
+        sitWhistle("whistle");
+        audio.react("penaltyOffense", { offenseHome: sitOffenseHome() });
+      }
     },
     lowerThird: (entry) => showLowerThird(entry),
     hideLowerThird: () => (lowerThird.hidden = true),
@@ -390,6 +446,398 @@ const sitCtrl = createSituationsController({
 });
 const isSituation = () => !!(app.game && app.game.mode === "situation");
 const SIT_TOOL_OPTS = { tempoKey: "T" };
+
+function buildSitSnapState(kind, base, series) {
+  const los = series.los;
+  const bx = series.ballX;
+  const qb = { ...(base ? base.qb : { id: "o_QB", side: "O", pos: "QB", label: "QB", num: 12 }), x: bx, y: los - 1.05, vx: 0, vy: 0, facing: Math.PI / 2, status: "active", down: 0, routeKey: null, readNum: null };
+  const olSlots = [
+    { id: "o_LT", dx: -2.4, dy: -0.62, num: 71, label: "LT" },
+    { id: "o_LG", dx: -1.2, dy: -0.56, num: 66, label: "LG" },
+    { id: "o_C", dx: 0, dy: -0.46, num: 60, label: "C" },
+    { id: "o_RG", dx: 1.2, dy: -0.56, num: 64, label: "RG" },
+    { id: "o_RT", dx: 2.4, dy: -0.62, num: 77, label: "RT" },
+  ];
+  const baseById = base ? base.byId : {};
+  const offense = [qb];
+  for (const s of olSlots) {
+    const src = baseById[s.id] || { id: s.id, side: "O", pos: "OL", label: s.label, num: s.num };
+    offense.push({ ...src, x: bx + s.dx, y: los + s.dy, vx: 0, vy: 0, facing: Math.PI / 2, status: "blocking", down: 0, routeKey: "block", readNum: null });
+  }
+  const skillSrc = (base ? base.offense : []).filter((p) => p.pos !== "QB" && p.pos !== "OL");
+  const skillSpots =
+    kind === "kneel"
+      ? [
+          { dx: -3.5, dy: -1.6 },
+          { dx: 3.5, dy: -1.6 },
+          { dx: -1.8, dy: -3.6 },
+          { dx: 1.8, dy: -3.6 },
+          { dx: 0, dy: -6.0 },
+        ]
+      : [
+          { dx: -14, dy: -0.5 },
+          { dx: -6.5, dy: -1.1 },
+          { dx: 6.5, dy: -1.1 },
+          { dx: 14, dy: -0.5 },
+          { dx: 2.1, dy: -3.2 },
+        ];
+  skillSrc.forEach((src, i) => {
+    const sp = skillSpots[i] || { dx: (i - 2) * 3, dy: -2 };
+    const x = clamp(bx + sp.dx, 2, 51.3);
+    offense.push({ ...src, x, y: los + sp.dy, vx: 0, vy: 0, facing: Math.PI / 2, status: "blocking", down: 0, routeKey: "block", readNum: null });
+  });
+  const defSrc = base ? base.defense : [];
+  const defSpots = [
+    { dx: -2.8, dy: 0.75 },
+    { dx: -0.9, dy: 0.72 },
+    { dx: 0.9, dy: 0.72 },
+    { dx: 2.8, dy: 0.75 },
+    { dx: -3.5, dy: 3.8 },
+    { dx: 0, dy: 4.1 },
+    { dx: 3.5, dy: 3.8 },
+    { dx: -12, dy: 4.8 },
+    { dx: 12, dy: 4.8 },
+    { dx: -5.5, dy: 9.5 },
+    { dx: 5.5, dy: 9.5 },
+  ];
+  const defense = defSrc.map((src, i) => {
+    const sp = defSpots[i] || { dx: (i - 5) * 2.5, dy: 4 };
+    const x = clamp(bx + sp.dx, 2, 51.3);
+    return { ...src, x, y: Math.min(99.5, los + sp.dy), vx: 0, vy: 0, facing: -Math.PI / 2, status: "active", down: 0 };
+  });
+  const byId = Object.fromEntries([...offense, ...defense].map((p) => [p.id, p]));
+  return {
+    ...(base || {}),
+    phase: "presnap",
+    t: 0,
+    los,
+    ballX: bx,
+    down: series.down,
+    togo: series.togo,
+    formation: "iPro",
+    qb,
+    offense,
+    defense,
+    byId,
+    reads: [],
+    carrier: null,
+    qbRunner: false,
+    qbEyes: null,
+    drop: { rpo: false, run: false, option: false, boot: false, shovel: false, setTime: 0.5 },
+    ball: { state: "held", x: bx, y: los - 0.5, z: 0.16, target: null, throwaway: false },
+    result: null,
+    throwInfo: null,
+  };
+}
+
+function startSitSnap(kind) {
+  const info = sitCtrl.availableActions();
+  if (!info || !info.series || app.sitSnap) return false;
+  clearSitBanner();
+  lowerThird.hidden = true;
+  radio.hidden = true;
+  lineChip.hidden = true;
+  playCard.close();
+  app.sideline = null;
+  if (sitBoard) sitBoard.hidden = true;
+  const st = buildSitSnapState(kind, app.state, info.series);
+  app.sitSnap = {
+    kind,
+    t: 0,
+    dur: kind === "spike" ? 1.05 : 1.12,
+    los: info.series.los,
+    ballX: info.series.ballX,
+    hut: false,
+    snapped: false,
+    threw: false,
+    bounced: false,
+    whistled: false,
+    firstFrame: true,
+    state: st,
+  };
+  app.cut = true;
+  previewDirty = true;
+  refreshAll();
+  return true;
+}
+
+function updateSitSnapState(ss) {
+  const s = ss.state;
+  const los = ss.los;
+  const bx = ss.ballX;
+  const t = ss.t;
+  if (t < 0.18) {
+    s.phase = "presnap";
+    s.t = 0;
+    s.ball.state = "held";
+    s.ball.x = bx;
+    s.ball.y = los - 0.45;
+    s.ball.z = 0.16;
+    return;
+  }
+  const liveT = t - 0.18;
+  const deadAt = ss.kind === "spike" ? 0.54 : 0.58;
+  s.phase = liveT >= deadAt ? "dead" : "live";
+  s.t = liveT;
+  if (ss.kind === "spike") {
+    const stepK = clamp(liveT / 0.18, 0, 1);
+    s.qb.y = los - 1.05 - 0.35 * stepK;
+    if (liveT < 0.16) {
+      s.ball.state = "held";
+      s.ball.x = bx;
+      s.ball.y = s.qb.y + 0.35;
+      s.ball.z = 1.25;
+    } else if (liveT < 0.32) {
+      const k = (liveT - 0.16) / 0.16;
+      s.ball.state = "air";
+      s.ball.x = bx + 0.28 * k;
+      s.ball.y = s.qb.y + 0.42 + 0.48 * k;
+      s.ball.z = 1.25 - 1.11 * k;
+    } else {
+      const bt = liveT - 0.32;
+      s.ball.state = "dead";
+      s.ball.x = bx + 0.30;
+      s.ball.y = s.qb.y + 0.92 + Math.min(0.25, bt * 0.4);
+      s.ball.z = 0.14 + 0.22 * Math.abs(Math.sin(bt * 12)) * Math.exp(-bt * 4.5);
+    }
+    return;
+  }
+  // Kneel: QB steps back 1 yard and takes a knee in victory formation.
+  const backK = clamp(liveT / 0.44, 0, 1);
+  s.qb.y = los - 1.05 - 1.0 * backK;
+  s.qb.down = liveT >= 0.36 ? 1 : 0;
+  s.ball.state = "held";
+  s.ball.x = bx;
+  s.ball.y = s.qb.y + 0.25;
+  s.ball.z = 1.25 - 0.55 * backK;
+  // Linemen step back slightly to seal the victory pocket.
+  for (const p of s.offense) {
+    if (p.pos === "OL") {
+      const baseDy = p.id === "o_C" ? -0.46 : p.id === "o_LG" || p.id === "o_RG" ? -0.56 : -0.62;
+      p.y = los + baseDy - 0.28 * clamp(liveT / 0.35, 0, 1);
+    }
+  }
+}
+
+function finishSitSnap() {
+  const ss = app.sitSnap;
+  if (!ss) return;
+  app.sitSnap = null;
+  if (!ss.whistled) sitWhistle("whistleShort");
+  const prevOppTo = app.game && app.game.sitGame && app.game.sitGame.series ? app.game.sitGame.series.oppTimeouts : 0;
+  suppressSitBarkAudio = true;
+  suppressSitBannerAudio = true;
+  try {
+    if (ss.kind === "spike") sitCtrl.doSpike();
+    else sitCtrl.doKneel();
+  } finally {
+    suppressSitBarkAudio = false;
+    suppressSitBannerAudio = false;
+  }
+  const g = app.game;
+  const ser = g && g.sitGame ? g.sitGame.series : null;
+  if (g && g.over) return;
+  if (g && g.recap) {
+    const prevKind = g.recap.prevOver && g.recap.prevOver.kind;
+    if (prevKind === "safety" && audio.enabled) audio.react("sack", { offenseHome: sitOffenseHome() });
+    else if (prevKind === "downs" && audio.enabled) audio.react("incomplete", { offenseHome: sitOffenseHome() });
+    enterSideline(
+      prevKind === "safety" ? "safety" : "opp",
+      "From your sideline · Change of possession",
+      prevKind === "safety" ? "Safety — opponent possession" : "Turned over on downs",
+      g.recap.opponentDrive ? g.recap.opponentDrive.note : ""
+    );
+    return;
+  }
+  if (ser && ser.oppTimeouts < prevOppTo) sitWhistle("whistle");
+  if (ser && ser.over) {
+    if (ser.over.kind === "downs" && audio.enabled) audio.react("incomplete", { offenseHome: sitOffenseHome() });
+    else if (ser.over.kind === "safety" && audio.enabled) audio.react("sack", { offenseHome: sitOffenseHome() });
+  }
+  app.cut = true;
+  viewCtx.eye = viewCtx.head = null;
+  refreshAll();
+}
+
+function tickSitSnap(dt) {
+  const ss = app.sitSnap;
+  if (!ss || app.paused) return false;
+  ss.t += dt;
+  if (!ss.hut && ss.t >= 0.08) {
+    ss.hut = true;
+    if (audio.enabled) audio.qb.hut({ first: true });
+  }
+  if (!ss.snapped && ss.t >= 0.18) {
+    ss.snapped = true;
+    if (audio.enabled) audio.sfx("snap");
+  }
+  if (ss.kind === "spike" && !ss.threw && ss.t >= 0.34) {
+    ss.threw = true;
+    if (audio.enabled) audio.sfx("throw");
+  }
+  if (ss.kind === "spike" && !ss.bounced && ss.t >= 0.48) {
+    ss.bounced = true;
+    if (audio.enabled) audio.sfx("bounce");
+  }
+  const whistleAt = ss.kind === "spike" ? 0.72 : 0.76;
+  if (!ss.whistled && ss.t >= whistleAt) {
+    ss.whistled = true;
+    sitWhistle("whistleShort");
+  }
+  updateSitSnapState(ss);
+  if (ss.t >= ss.dur) {
+    finishSitSnap();
+    return false;
+  }
+  return true;
+}
+
+function triggerSitSpike() {
+  const info = sitCtrl.availableActions();
+  if (!info || !info.spike || app.sitSnap) return false;
+  if (info.spikeRunoff && (info.spikeRunoff.hitsTwoMin || info.spikeRunoff.expires)) {
+    return sitCtrl.doSpike();
+  }
+  return startSitSnap("spike");
+}
+
+function triggerSitKneel() {
+  const info = sitCtrl.availableActions();
+  if (!info || !info.kneelOffered || app.sitSnap) return false;
+  const s = info.series;
+  if (s.running && s.playClock > 2) {
+    const bleed = Math.max(0, s.playClock - 2);
+    const hits2mw = (s.quarter === 2 || s.quarter === 4) && !s.twoMinute && s.clock > 120 && s.clock - bleed <= 120;
+    if (hits2mw || s.clock <= bleed) return sitCtrl.doKneel();
+  }
+  return startSitSnap("kneel");
+}
+
+function triggerSitFieldGoal() {
+  const info = sitCtrl.availableActions();
+  if (!info || !info.fg || app.sitSnap) return false;
+  clearSitBanner();
+  radio.hidden = true;
+  lowerThird.hidden = true;
+  const good = sitCtrl.doFieldGoal();
+  const g = app.game;
+  if (g && g.specialResult && g.specialResult.kind === "fg") {
+    const sp = g.specialResult;
+    if (audio.enabled) {
+      audio.sfx("hit");
+      audio.react(sp.good ? "bigPlay" : "incomplete", { offenseHome: sitOffenseHome() });
+    }
+    enterSideline("fg", "From your sideline · Field goal", `${sp.dist}-yd Field Goal — ${sp.good ? "GOOD!" : "Missed"}`, sp.note, { keepBanner: true });
+  } else if (g && g.recap) {
+    enterSideline("opp", "From your sideline · Opponent possession", "Opponent possession", g.recap.opponentDrive ? g.recap.opponentDrive.note : "");
+  }
+  return good;
+}
+
+function triggerSitPunt() {
+  const info = sitCtrl.availableActions();
+  if (!info || !info.punt || app.sitSnap) return false;
+  clearSitBanner();
+  radio.hidden = true;
+  lowerThird.hidden = true;
+  const drivesBefore = app.game && app.game.sitGame ? app.game.sitGame.drives.length : 0;
+  const ok = sitCtrl.doPunt();
+  const g = app.game;
+  const newDrive = g && g.sitGame && g.sitGame.drives.length > drivesBefore ? g.sitGame.drives[drivesBefore] : null;
+  const punted = !!(newDrive && (newDrive.outcome === "punt" || (newDrive.over && newDrive.over.kind === "punt")));
+  if (ok && punted) {
+    if (audio.enabled) {
+      audio.sfx("hit");
+      if (g && !g.over) audio.react("complete", { offenseHome: sitOffenseHome() });
+    }
+    if (g && g.recap) {
+      const opp = g.recap.opponentDrive ? g.recap.opponentDrive.note : "";
+      const prev = g.recap.prevOver ? g.recap.prevOver.note : "Punted away.";
+      enterSideline("opp", "From your sideline · Punt & opponent drive", prev, opp);
+    }
+  }
+  return ok;
+}
+
+function triggerSitTry(kind) {
+  const info = sitCtrl.availableActions();
+  if (!info || !info.pendingTry || app.sitSnap) return false;
+  if (kind === "two") {
+    clearSitBanner();
+    app.sideline = null;
+    if (sitBoard) sitBoard.hidden = true;
+    return sitCtrl.chooseTry("two");
+  }
+  clearSitBanner();
+  radio.hidden = true;
+  lowerThird.hidden = true;
+  const ok = sitCtrl.chooseTry("pat");
+  if (ok && app.game && app.game.sitGame && app.game.sitGame.series) {
+    const note = (app.game.sitGame.series.over && app.game.sitGame.series.over.note) || "Extra point complete.";
+    const patGood = /good/i.test(note);
+    if (audio.enabled) {
+      audio.sfx("hit");
+      audio.react(patGood ? "bigPlay" : "incomplete", { offenseHome: sitOffenseHome() });
+    }
+    enterSideline("pat", "From your sideline · Extra point", patGood ? "PAT Good (+1)" : "PAT Missed", note, { keepBanner: true });
+  }
+  return ok;
+}
+
+function triggerSitAdvance({ onside = false } = {}) {
+  const info = sitCtrl.availableActions();
+  const prevKind = info && info.series && info.series.over ? info.series.over.kind : null;
+  clearSitBanner();
+  radio.hidden = true;
+  lowerThird.hidden = true;
+  const step = sitCtrl.advancePossessionStep({ onside });
+  if (!step) return null;
+  if (audio.enabled && step.kind !== "final") {
+    if (onside) {
+      audio.sfx("hit");
+      audio.sfx("bounce", { delay: 0.25 });
+      audio.react(step.kind === "onsideRecovered" ? "td" : "int", { offenseHome: sitOffenseHome() });
+    } else if (prevKind === "td" || prevKind === "fg") {
+      audio.sfx("hit");
+      audio.react(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete", { offenseHome: sitOffenseHome() });
+    } else {
+      audio.react(step.opponentDrive && step.opponentDrive.points > 0 ? "sack" : "complete", { offenseHome: sitOffenseHome() });
+    }
+  }
+  if (step.kind === "onsideRecovered") {
+    enterSideline("onside", "From your sideline · Onside kick", "ONSIDE KICK RECOVERED!", step.kickoff ? step.kickoff.note : "", { keepBanner: true });
+  } else if (step.kind !== "final" && app.game && app.game.recap) {
+    const ko = step.kickoff ? step.kickoff.note : "";
+    const opp = step.opponentDrive ? step.opponentDrive.note : "";
+    const title = onside && step.kickoff ? step.kickoff.note : step.halftime ? "Halftime — second half kickoff" : "Opponent possession complete";
+    enterSideline("opp", onside ? "From your sideline · Onside kick & defense" : "From your sideline · Opponent possession", title, opp || ko);
+  }
+  return step;
+}
+
+function triggerSitNext() {
+  if (app.sitSnap) return finishSitSnap();
+  const g = app.game;
+  if (g && g.recap) {
+    app.sideline = null;
+    if (sitBoard) sitBoard.hidden = true;
+    clearSitBanner();
+  }
+  return sitCtrl.nextSnap();
+}
+
+const sitUiCtrl = {
+  availableActions: () => sitCtrl.availableActions(),
+  callOffenseTimeout: () => sitCtrl.callOffenseTimeout(),
+  doSpike: () => triggerSitSpike(),
+  doKneel: () => triggerSitKneel(),
+  doFieldGoal: () => triggerSitFieldGoal(),
+  doPunt: () => triggerSitPunt(),
+  chooseTry: (kind) => triggerSitTry(kind),
+  toggleTempo: () => sitCtrl.toggleTempo(),
+  advancePossessionStep: (opts) => triggerSitAdvance(opts),
+  nextSnap: () => triggerSitNext(),
+};
 
 function startSituationGame(situationOrId) {
   snapOptions.playerEyes = scheme() === "mouse";
@@ -494,12 +942,13 @@ function stopTeachTape() {
 function primary() {
   const s = app.state;
   if (!s || app.paused) return;
+  if (app.sitSnap) return finishSitSnap();
   if (app.replay) return stopTeachTape();
   if (isSituation()) {
     const info = sitCtrl.availableActions();
-    if (info && info.recap) return sitCtrl.nextSnap();
+    if (info && info.recap) return triggerSitNext();
     if (info && info.pendingTry) return;
-    if (info && info.series && info.series.over) return sitCtrl.advancePossessionStep({ onside: false });
+    if (info && info.series && info.series.over) return triggerSitAdvance({ onside: false });
   }
   // After a give the flow plays the back's run; the result waits for it.
   if (app.runFilm) return flow.skipFilm();
@@ -511,7 +960,7 @@ function primary() {
     return throwToEyes();
   }
   if (s.phase === "dead" && !app.replay) {
-    if (isSituation()) return app.game.over || app.game.sitGame.over ? showSituationSummary() : sitCtrl.nextSnap();
+    if (isSituation()) return app.game.over || app.game.sitGame.over ? showSituationSummary() : triggerSitNext();
     if (app.lastEntry) return app.game.over ? showSummary() : nextSnap();
   }
 }
@@ -600,7 +1049,7 @@ function syncPlayCard() {
   const s = app.state;
   const open = playCard.isOpen(s);
   playEl.hidden = !open;
-  if (s) lineChip.hidden = !(s.phase === "presnap" && !app.huddle && !open);
+  if (s) lineChip.hidden = !(s.phase === "presnap" && !app.huddle && !open && !situationHold() && !app.sitSnap && !app.sideline);
   const pb = actions.querySelector("[data-play-btn]");
   if (pb) {
     pb.classList.toggle("on", open);
@@ -704,13 +1153,16 @@ function eyesOf(s) {
 }
 
 const panelMoreBtn = h("button", { class: "fp-side-more", type: "button", hidden: true, onclick: () => panel.scrollBy({ top: 180, behavior: "smooth" }) }, "Scroll for more ↓");
+stage.append(panelMoreBtn);
 function syncPanelScroll() {
   if (panel.hidden) {
     panelMoreBtn.hidden = true;
+    panel.classList.remove("has-more");
     return;
   }
   const hasMore = panel.scrollHeight > panel.clientHeight + 8 && panel.scrollTop + panel.clientHeight < panel.scrollHeight - 8;
   panelMoreBtn.hidden = !hasMore;
+  panel.classList.toggle("has-more", hasMore);
 }
 panel.addEventListener("scroll", syncPanelScroll, { passive: true });
 window.addEventListener("resize", syncPanelScroll);
@@ -727,6 +1179,12 @@ function situationHold() {
 function refreshPanel() {
   const s = app.state;
   if (!s) return;
+  if (app.sitSnap) {
+    clear(panel);
+    panel.hidden = true;
+    syncPanelScroll();
+    return;
+  }
   const sit = isSituation();
   const hold = situationHold();
   let cards = null;
@@ -758,13 +1216,24 @@ function refreshPanel() {
   clear(panel);
   panel.hidden = !cards;
   if (cards) {
-    panel.append(...cards.filter(Boolean), panelMoreBtn);
+    panel.append(...cards.filter(Boolean));
     panel.scrollTop = 0;
     requestAnimationFrame(syncPanelScroll);
+  } else {
+    syncPanelScroll();
   }
 }
 
 const btn = (label, keys, fn, cls = "", disabled = false) => h("button", { class: `btn ${cls}`, type: "button", onclick: fn, disabled }, label, keys ? kbd(...keys) : null);
+
+function patchMouseHoldKeys(nodes) {
+  if (!mouseScheme() || !nodes) return;
+  for (const el of nodes) {
+    for (const k of el.querySelectorAll("kbd")) {
+      if (k.textContent === "Space") k.textContent = "Click";
+    }
+  }
+}
 
 function refreshActions() {
   const s = app.state;
@@ -773,14 +1242,21 @@ function refreshActions() {
   const primaryKey = mouseScheme() ? ["Click"] : ["Space"];
   const sit = isSituation();
   const hold = situationHold();
+  if (app.sitSnap) {
+    clear(actions);
+    return;
+  }
   if (s.phase === "dead" && app.lastEntry && app.replay) {
     out.push(btn("Stop tape", ["Space"], () => stopTeachTape(), "primary"));
     clear(actions).append(...out);
     return;
   }
   if (hold) {
-    const tools = situationClockTools(sitCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
-    if (tools) out.push(...tools);
+    const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
+    if (tools) {
+      patchMouseHoldKeys(tools);
+      out.push(...tools);
+    }
     if (s.phase === "dead" && app.lastEntry && !app.replay && !hold.recap && !app.game.specialResult) out.push(btn("Teach tape", ["R"], () => flow.startReplay()));
     clear(actions).append(...out);
     return;
@@ -843,11 +1319,11 @@ function refreshActions() {
             : `Next snap · -${nr.seconds}s`
         : "Next snap";
     const timeoutUrgent = !!(nr && nr.expires && info && info.timeout);
-    out.push(btn(nextLabel, ["Space"], () => primary(), timeoutUrgent ? "" : "primary"));
+    out.push(btn(nextLabel, primaryKey, () => primary(), timeoutUrgent ? "" : "primary"));
     if (app.lastEntry) out.push(btn("Teach tape", ["R"], () => flow.startReplay()));
   }
   if (sit && (s.phase === "presnap" || (s.phase === "dead" && !app.replay))) {
-    const tools = situationClockTools(sitCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
+    const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
     if (tools) out.push(...tools);
   }
   clear(actions).append(...out);
@@ -863,9 +1339,14 @@ function refreshStrip() {
   const sit = isSituation();
   const info = sit ? sitCtrl.availableActions() : null;
   const hold = situationHold();
+  if (app.sitSnap) {
+    strip.textContent = app.sitSnap.kind === "spike" ? "Clock! Clock! Spiking it into the turf." : "Victory formation — taking a knee.";
+    clear(keyline);
+    return;
+  }
   if (app.replay) {
     text = "Teach tape: half speed.";
-    k(["Space"], "stop tape");
+    k(mouse ? ["Click"] : ["Space"], "stop tape");
     k(["V"], view.mode === "helmet" ? "film camera" : "helmet camera");
     strip.textContent = text;
     clear(keyline).append(...items);
@@ -873,8 +1354,8 @@ function refreshStrip() {
   }
   if (hold) {
     if (hold.recap) {
-      text = "Press Space to take the field for the next possession.";
-      k(["Space"], "take the field");
+      text = mouse ? "Click or press Space to take the field for the next possession." : "Press Space to take the field for the next possession.";
+      k(mouse ? ["Click"] : ["Space"], "take the field");
     } else if (hold.pendingTry) {
       text = "Touchdown. Kick the PAT or go for two from the 2-yard line.";
       k(["1"], "PAT (1 pt)");
@@ -882,7 +1363,7 @@ function refreshStrip() {
     } else if (hold.series && hold.series.over) {
       const scored = hold.series.over.kind === "td" || hold.series.over.kind === "fg";
       text = hold.series.over.note || "";
-      k(["Space"], scored ? "kickoff" : "continue");
+      k(mouse ? ["Click"] : ["Space"], scored ? "kickoff" : "continue");
       if (hold.canOnside) k(["O"], "onside kick");
     }
     if (s.phase === "dead" && app.lastEntry && !hold.recap && !app.game.specialResult) k(["R"], "teach tape");
@@ -954,7 +1435,7 @@ function refreshStrip() {
     const done = app.game.over || (sit && app.game.sitGame.over);
     const urgent = !!(info && info.nextRunoff && info.nextRunoff.expires && info.timeout);
     text = done ? (sit ? "Final whistle." : "That's your five.") : urgent ? "Clock runs out before the next snap — press O for timeout!" : "";
-    k(["Space"], done ? "results" : "next snap");
+    k(mouse ? ["Click"] : ["Space"], done ? "results" : "next snap");
     if (app.lastEntry) k(["R"], "teach tape");
     k(["V"], view.mode === "helmet" ? "film camera" : "helmet camera");
   }
@@ -1012,11 +1493,12 @@ function refreshHud() {
   }
   clear(hudTr).append(...right);
   hudTr.hidden = !right.length;
-  const aiming = mouseScheme() && view.mode === "helmet" && s.phase !== "dead" && !app.huddle && !app.runFilm && app.pocket.mode !== "choose" && !hold;
+  if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
+  const aiming = mouseScheme() && view.mode === "helmet" && s.phase !== "dead" && !app.huddle && !app.runFilm && app.pocket.mode !== "choose" && !hold && !app.sitSnap && !app.sideline;
   reticle.hidden = !aiming;
   stage.classList.toggle("aim", aiming);
   // The protection calls in force, while he's at the line (and wristband is closed).
-  const line = s.phase === "presnap" && !app.huddle && !playCard.isOpen(s) && !hold;
+  const line = s.phase === "presnap" && !app.huddle && !playCard.isOpen(s) && !hold && !app.sitSnap && !app.sideline;
   lineChip.hidden = !line;
   if (line) {
     const c = protectionCalls(s);
@@ -1145,7 +1627,7 @@ function showLowerThird(entry) {
   const r = entry.result;
   const s = app.state;
   const tgt = s.throwInfo && s.throwInfo.targetId ? s.byId[s.throwInfo.targetId] : null;
-  const what = entry.twoPt ? (entry.twoPt.good ? "2-Pt Good" : "2-Pt No Good") : s.result.td ? "Touchdown" : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run" }[r.kind] || r.kind;
+  const what = entry.twoPt ? (entry.twoPt.good ? "2-Pt Good" : "2-Pt No Good") : s.result.td ? "Touchdown" : { complete: "Complete", incomplete: "Incomplete", int: "Intercepted", sack: "Sacked", scramble: "Scramble", run: "Run", delay: "Delay" }[r.kind] || r.kind;
   const yards = r.kind === "incomplete" || r.kind === "int" ? "" : `${r.yards >= 0 ? "+" : ""}${Math.round(r.yards)}`;
   const g = entry.grade;
   clear(lowerThird).append(
@@ -1259,25 +1741,30 @@ window.addEventListener("keydown", (ev) => {
     if (m) return pickAudible(Number(m[1]) - 1);
     if (code === "KeyA") return closeMenu();
   }
+  if (app.sitSnap) {
+    if (code === "Space") return finishSitSnap();
+    return;
+  }
   if (isSituation() && !app.replay) {
     const info = sitCtrl.availableActions();
     if (info && info.recap) {
-      if (code === "Space") return sitCtrl.nextSnap();
+      if (code === "Space") return triggerSitNext();
       return;
     }
     if (info && info.pendingTry) {
-      if (code === "Digit1") return sitCtrl.chooseTry("pat");
-      if (code === "Digit2") return sitCtrl.chooseTry("two");
+      if (code === "Digit1") return triggerSitTry("pat");
+      if (code === "Digit2") return triggerSitTry("two");
       if (s.phase === "dead" && code === "KeyR" && app.lastEntry) return flow.startReplay();
       return;
     }
     if (info && info.series && info.series.over) {
-      if (code === "Space") return sitCtrl.advancePossessionStep({ onside: false });
-      if (code === "KeyO" && info.canOnside) return sitCtrl.advancePossessionStep({ onside: true });
+      if (code === "Space") return triggerSitAdvance({ onside: false });
+      if (code === "KeyO" && info.canOnside) return triggerSitAdvance({ onside: true });
       if (s.phase === "dead" && code === "KeyR" && app.lastEntry && !app.game.specialResult) return flow.startReplay();
       return;
     }
     if (info && !info.pendingTwoPt && (s.phase === "presnap" || s.phase === "dead")) {
+      const justEnded = s.phase === "dead" && clock.now() - deadPhaseAt < 400;
       if (code === "KeyO") {
         if (info.timeout) return sitCtrl.callOffenseTimeout();
         return showBark(
@@ -1289,11 +1776,11 @@ window.addEventListener("keydown", (ev) => {
         );
       }
       if (code === "KeyX") {
-        if (info.spike) return sitCtrl.doSpike();
+        if (info.spike) return triggerSitSpike();
         return showBark(info.series.running ? "Cannot spike right now." : "Cannot spike — clock is already stopped.");
       }
       if (code === "KeyN") {
-        if (info.kneelOffered) return sitCtrl.doKneel();
+        if (info.kneelOffered) return triggerSitKneel();
         return showBark(
           info.series.us < info.series.them
             ? "Trailing — kneel is only available when tied or ahead."
@@ -1301,14 +1788,18 @@ window.addEventListener("keydown", (ev) => {
         );
       }
       if (code === "KeyG") {
-        if (info.fg) return sitCtrl.doFieldGoal();
+        if (justEnded) return;
+        if (info.fg) return triggerSitFieldGoal();
         return showBark(fieldGoal(info.series).dist > MAX_FG_DIST ? `Out of field goal range (max ${MAX_FG_DIST} yd).` : "Field goal unavailable right now.");
       }
       if (code === "KeyU") {
-        if (info.punt) return sitCtrl.doPunt();
+        if (info.punt) return triggerSitPunt();
         return showBark(info.series.down !== 4 ? "Punt is only available on 4th down." : "Inside opponent 25 — punt unavailable.");
       }
-      if (code === "KeyT") return sitCtrl.toggleTempo();
+      if (code === "KeyT") {
+        if (justEnded) return;
+        return sitCtrl.toggleTempo();
+      }
     }
   }
   if (code === "Space") return primary();
@@ -1368,7 +1859,20 @@ canvas.addEventListener("pointermove", (ev) => {
 // after the snap it throws the ball away.
 canvas.addEventListener("pointerdown", (ev) => {
   const s = app.state;
-  if (!s || app.paused || !mouseScheme() || s.phase === "dead" || app.pocket.mode === "choose" || situationHold()) return;
+  if (!s || app.paused || !mouseScheme() || app.pocket.mode === "choose") return;
+  if (app.sitSnap) {
+    if (ev.button === 0) finishSitSnap();
+    return;
+  }
+  const hold = situationHold();
+  if (hold) {
+    if (ev.button === 0 && !hold.pendingTry && !hold.canOnside) primary();
+    return;
+  }
+  if (s.phase === "dead") {
+    if (ev.button === 0) primary();
+    return;
+  }
   closeMenu();
   if (ev.button === 2) {
     if (s.phase === "presnap") {
@@ -1554,30 +2058,56 @@ function showSituationPicker() {
 function showSituationSummary() {
   const g = app.game;
   if (!g || !g.situation) return showMenu();
+  clearSitBanner();
+  app.sitSnap = null;
+  if (audio.enabled) {
+    sitWhistle("whistle");
+    const achieved = !!(g.sitGame && g.sitGame.over && g.sitGame.over.achieved);
+    audio.react(achieved ? "td" : "incomplete", { offenseHome: sitOffenseHome() });
+  }
   const again = () => startSituationGame(g.situation);
-  openOverlay(
-    situationSummaryModal(g, {
-      onReplay: again,
-      onPickAnother: () => showSituationPicker(),
-      onDaily: () => newGame(),
-      onMenu: () => showMenu(),
-    }),
-    again,
-    () => showMenu()
-  );
+  const modal = situationSummaryModal(g, {
+    onReplay: again,
+    onPickAnother: () => showSituationPicker(),
+    onDaily: () => newGame(),
+    onMenu: () => showMenu(),
+  });
+  // Keep verdict + headline pinned above and all 4 CTA buttons pinned below
+  // inside a single scrollable body so long comebacks never clip buttons at 720p.
+  const cta = modal.querySelector(".cta");
+  const head = modal.querySelector("h1");
+  if (cta && head) {
+    const body = h("div", { class: "sit-summary-body" });
+    let node = head.nextSibling;
+    while (node && node !== cta) {
+      const next = node.nextSibling;
+      body.append(node);
+      node = next;
+    }
+    modal.insertBefore(body, cta);
+  }
+  openOverlay(modal, again, () => showMenu());
 }
 
 function showMenu() {
   if (app.game && !isSituation()) warmDaily();
-  const canResume = () => !!(app.game && !app.game.over && (isSituation() || app.game.options.playbook === flow.currentBook()));
-  const start = () => (canResume() ? closeOverlay() : newGame());
+  const bookChanged = () => !!(app.game && !app.game.over && app.game.options.playbook !== flow.currentBook());
+  const canResume = () => !!(app.game && !app.game.over && !bookChanged());
+  const start = () => {
+    if (canResume()) return closeOverlay();
+    if (isSituation() && app.game && !app.game.over && app.game.situation) return startSituationGame(app.game.situation);
+    return newGame();
+  };
   const today = prefs.daily && prefs.daily[dateKey];
   const goBtn = h("button", { class: "btn primary", type: "button", onclick: start });
   const syncStartBtn = () => {
+    const bookName = PLAYBOOKS[flow.currentBook()].displayName;
     const label = !app.game || app.game.over
       ? "Play today's five"
-      : !isSituation() && app.game.options.playbook !== flow.currentBook()
-        ? `Start new Daily (${PLAYBOOKS[flow.currentBook()].name})`
+      : bookChanged()
+        ? isSituation()
+          ? `Restart situation (${bookName})`
+          : `Start new Daily (${bookName})`
         : "Back to the game";
     clear(goBtn).append(label, ...kbd("Space"));
   };
@@ -1807,6 +2337,60 @@ function showPreview() {
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
 function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true } = {}) {
+  const ser = isSituation() && app.game && app.game.sitGame ? app.game.sitGame.series : null;
+  if (app.sitSnap) {
+    const ss = app.sitSnap;
+    sitSnapCamera(ss.kind, ss.t, ss.los, ss.ballX, cam);
+    picture.aim(cam);
+    hidden.clear();
+    if (cam.y < ss.state.qb.y - 0.25) hidden.add(ss.state.qb.id);
+    picture.draw({
+      state: ss.state,
+      theme: app.theme,
+      now: now / 1000,
+      lead: 0,
+      huddle: false,
+      replay: false,
+      tape: null,
+      cut: ss.firstFrame,
+      eyes: ss.state.qb.id,
+      hide: hidden.size ? hidden : undefined,
+      lines: showLines(),
+      ballScale: ss.state.ball.state === "air" ? 1.5 : 1,
+    });
+    ss.firstFrame = false;
+    app.cut = false;
+    placeMarks(null, null);
+    helmetEl.classList.toggle("off", !helmetOn());
+    return;
+  }
+  if (app.sideline && !replay) {
+    sidelineCamera(!!(app.game && app.game.road), ser ? ser.los : s.los, cam);
+    picture.aim(cam);
+    hidden.clear();
+    for (const p of s.offense) hidden.add(p.id);
+    for (const p of s.defense) hidden.add(p.id);
+    const boardState = ser
+      ? { ...s, phase: "dead", down: ser.down, togo: ser.togo, los: Math.max(1, Math.min(99, ser.los)), ball: { ...s.ball, state: "dead", x: -999, y: -999, z: -10 } }
+      : { ...s, phase: "dead", ball: { ...s.ball, state: "dead", x: -999, y: -999, z: -10 } };
+    picture.draw({
+      state: boardState,
+      theme: app.theme,
+      now: now / 1000,
+      lead: 0,
+      huddle: false,
+      replay: false,
+      tape: null,
+      cut: app.cut,
+      hide: hidden,
+      lines: false,
+      ballScale: 1,
+    });
+    app.cut = false;
+    placeMarks(null, null);
+    helmetEl.classList.add("off");
+    return;
+  }
   const helmet = view.mode === "helmet";
   viewCtx.eye = helmet ? app.eye : null;
   viewCtx.head = helmet ? app.head : null;
@@ -1823,10 +2407,11 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
+  const drawState = ser && s.phase === "dead" && !replay ? { ...s, down: ser.down, togo: ser.togo, los: Math.max(1, Math.min(99, ser.los)) } : s;
   const tele = replay && app.replay && app.replay.tele && app.replay.tele.length ? app.replay.tele : null;
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
   const art = tele || ringKey ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}) } : undefined;
-  const out = picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });
+  const out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });
   app.cut = false;
   const me = out.players.get(s.qb.id);
   if (!hidden.has(s.qb.id)) {
@@ -1912,20 +2497,24 @@ function frame(now, paint = true) {
   const t0 = performance.now();
   if (!document.hidden && !app.paused && governor.tick(gap)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
-  const s = app.state;
+  let s = app.state;
   if (s && !app.paused) {
-    if (s.phase !== "dead" && !app.replay) {
-      updateLook(dtReal);
-      steerEyes(s);
+    if (app.sitSnap) {
+      tickSitSnap(dtReal);
+    } else {
+      if (s.phase !== "dead" && !app.replay) {
+        updateLook(dtReal);
+        steerEyes(s);
+      }
+      // The scramble choice runs the game in slow motion while he picks.
+      if (tickPocket(app.pocket, dtReal) || (app.pocket.mode === "choose" && s.phase !== "live")) {
+        closeChoice(app.pocket);
+        refreshAll();
+      }
+      const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
+      flow.tick(dt, now);
+      if (!app.replay) watchEyes(app.eyesWatch, app.state, dt);
     }
-    // The scramble choice runs the game in slow motion while he picks.
-    if (tickPocket(app.pocket, dtReal) || (app.pocket.mode === "choose" && s.phase !== "live")) {
-      closeChoice(app.pocket);
-      refreshAll();
-    }
-    const dt = dtReal * (s.phase === "live" ? app.pocket.scale : 1);
-    flow.tick(dt, now);
-    if (!app.replay) watchEyes(app.eyesWatch, app.state, dt);
     // The teach tape takes the card and the buttons down while it plays, and
     // they come back when it ends.
     if (!!app.replay !== shownTape) {
@@ -1945,7 +2534,10 @@ function frame(now, paint = true) {
         clearBark();
       }
       if (s.phase !== "presnap") playCard.close();
-      if (s.phase === "dead") app.deadAt = now;
+      if (s.phase === "dead") {
+        app.deadAt = now;
+        deadPhaseAt = now;
+      }
       refreshAll();
     }
     // What his feet can do changes as the play goes (in the pocket, out of
@@ -1961,6 +2553,7 @@ function frame(now, paint = true) {
       tickHud();
     }
   }
+  s = app.state;
   if (!s && app.preview && picture && paint && previewDirty) {
     previewDirty = false;
     viewCtx.qbX = app.preview.qb.x;
@@ -1973,7 +2566,7 @@ function frame(now, paint = true) {
     // Seconds since the last simulation step, as the main game passes it:
     // the world draws the players and the ball that far on, and so does his eye.
     const ahead = app.replay ? 0 : flow.lead;
-    const k = app.flow && s.phase === "presnap" ? lineProgress(app.flow) : 1;
+    const k = app.flow && s.phase === "presnap" && !app.sitSnap && !app.sideline ? lineProgress(app.flow) : 1;
     if (k < 1) placeHuddle(s, k);
     const deadFor = app.deadAt !== null && s.phase === "dead" ? (now - app.deadAt) / 1000 : 0;
     const ds = app.replay ? replayState(s) : s;
@@ -1998,7 +2591,7 @@ function frame(now, paint = true) {
       viewCtx.eye = view.mode === "helmet" ? app.eye : null;
       viewCtx.head = view.mode === "helmet" ? app.head : null;
     }
-    updateView(view, ds, viewCtx, app.paused ? 0 : dtReal);
+    if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, app.paused ? 0 : dtReal);
     if (paint && (!app.paused || previewDirty)) {
       previewDirty = false;
       draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape });
@@ -2036,6 +2629,8 @@ if (params.has("debug")) {
     app,
     flow,
     sitCtrl,
+    sitUiCtrl,
+    audio,
     view,
     picture,
     governor,
@@ -2054,18 +2649,34 @@ if (params.has("debug")) {
     },
   };
 }
-applyScale();
-if (!picture) showUnsupported();
-else {
+function boot() {
+  picture = createPicture(canvas, { antialias: params.get("aa") !== "0", players: params.get("players") === "drawn" ? "drawn" : undefined, motion: params.get("motion") === "eased" ? "eased" : undefined });
+  governor.level = fixedLevel ?? (quality() === "auto" ? (picture && picture.software ? LEVELS.length - 1 : 0) : QUALITY_LEVEL[quality()] ?? 0);
+  if (window.qbFp) window.qbFp.picture = picture;
+  applyScale();
+  if (!picture) {
+    showUnsupported();
+    return;
+  }
   // If the browser takes the 3D context away there is nothing to draw with.
   picture.onLost(() => showUnsupported());
   const sitParam = params.get("situation");
-  if (sitParam && startSituationGame(sitParam)) {
-    // Deep-linked directly into a real NFL situation without Daily worker contention.
+  if (sitParam) {
+    if (!startSituationGame(sitParam)) {
+      showPreview();
+      showMenu();
+    }
   } else if (bench || params.has("autostart")) newGame();
   else {
     showPreview();
     showMenu();
   }
   queued = requestAnimationFrame(frame);
+}
+
+if (params.get("situation")) {
+  showLoading("Setting the field…");
+  requestAnimationFrame(() => requestAnimationFrame(boot));
+} else {
+  boot();
 }
