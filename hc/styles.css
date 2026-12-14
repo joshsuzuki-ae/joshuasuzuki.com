@@ -1055,6 +1055,48 @@ body {
   line-height: 1.35;
 }
 
+.hc-more {
+  margin-top: 2px;
+}
+
+.hc-more summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font: 700 11px / 1.2 var(--font);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.hc-more summary::-webkit-details-marker {
+  display: none;
+}
+
+.hc-more > summary::after {
+  content: none;
+}
+
+.hc-more summary::before {
+  content: "▸";
+  font-size: 10px;
+  transition: transform 0.12s ease;
+}
+
+.hc-more[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.hc-more summary:hover {
+  color: var(--text);
+}
+
+.hc-more .hc-why {
+  margin-top: 5px;
+}
+
 .hc-why {
   margin: 2px 0 0;
   padding: 0;

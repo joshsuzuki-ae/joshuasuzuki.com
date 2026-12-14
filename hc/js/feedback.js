@@ -317,7 +317,6 @@ function builtSummary(play, call, hcPlay, cov, grade, letter, won, pending) {
   const s = play.state;
   const { defense, sit } = s.hc;
   const result = play.result;
-  const odds = grade ? pct(grade.success) : "";
 
   if (result.kind === "run" || isRun(hcPlay)) {
     const runType = (play.run && play.run.runType) || hcPlay.runType || "insideZone";
@@ -335,7 +334,7 @@ function builtSummary(play, call, hcPlay, cov, grade, letter, won, pending) {
     const needYds = Math.max(1, Math.round(needFor(sit)));
     if (letter === "A" || letter === "B") {
       return fits
-        ? { target, fits, status: "beat", badge: "Beat it", line: `Built for ${target} — won the look (${odds} in replays).` }
+        ? { target, fits, status: "beat", badge: "Beat it", line: `Built for ${target} — won the front vs ${defPkg}.` }
         : {
             target,
             fits,
@@ -343,13 +342,13 @@ function builtSummary(play, call, hcPlay, cov, grade, letter, won, pending) {
             badge: "Held up",
             line:
               needYds <= 2
-                ? `Built for ${target} — still won ${odds} of replays needing ${needYds} yd vs ${defPkg}.`
-                : `Built for ${target} — still held up vs ${defPkg} (${odds} in replays).`,
+                ? `Built for ${target} — still cleared the ${needYds}-yard bar vs ${defPkg}.`
+                : `Built for ${target} — held up vs ${defPkg}.`,
           };
     }
-    if (letter === "C") return { target, fits, status: "mixed", badge: "Toss-up", line: `Built for ${target} — coin flip vs ${defPkg} (${odds} in replays).` };
+    if (letter === "C") return { target, fits, status: "mixed", badge: "Toss-up", line: `Built for ${target} — coin flip vs ${defPkg}.` };
     const hats = o ? ` (${o.box.hats.count} in the box)` : "";
-    return { target, fits, status: "stopped", badge: "Stopped", line: `Built for ${target} — ${defPkg}${hats} met it (${odds} in replays).` };
+    return { target, fits, status: "stopped", badge: "Stopped", line: `Built for ${target} — ${defPkg}${hats} met it.` };
   }
 
   let target;
@@ -372,21 +371,21 @@ function builtSummary(play, call, hcPlay, cov, grade, letter, won, pending) {
   if (pending) return { target, fits, status: "pending", badge: "Grading…", line: `Built for ${target}.` };
   if (letter === "A" || letter === "B") {
     return fits
-      ? { target, fits, status: "beat", badge: "Beat it", line: `Built for ${target} — beat ${cov.name} (${odds} in replays).` }
-      : { target, fits, status: "held", badge: "Held up", line: `Built for ${target} — still held up vs ${cov.name} (${odds} in replays).` };
+      ? { target, fits, status: "beat", badge: "Beat it", line: `Built for ${target} — right look vs ${cov.name}.` }
+      : { target, fits, status: "held", badge: "Held up", line: `Built for ${target} — still held up vs ${cov.name}.` };
   }
-  if (letter === "C") return { target, fits, status: "mixed", badge: "Toss-up", line: `Built for ${target} — coin flip vs ${cov.name} (${odds} in replays).` };
+  if (letter === "C") return { target, fits, status: "mixed", badge: "Toss-up", line: `Built for ${target} — coin flip vs ${cov.name}.` };
   // Never print "X took it away" beside "Built for ... X": when a concept sits
   // above its own average vs this coverage yet still grades D in this down/spot
-  // (e.g. a screen on 1st & 10), report the replay shortfall directly.
+  // (e.g. a screen on 1st & 10), report that it didn't hold up here directly.
   return {
     target,
     fits,
     status: "stopped",
     badge: "Stopped",
     line: fits
-      ? `Built for ${target} — still only won ${odds} of the replays here (${yds(grade.yards)}).`
-      : `Built for ${target} — ${cov.name} took it away (${odds} in replays).`,
+      ? `Built for ${target} — didn't hold up in this spot.`
+      : `Built for ${target} — ${cov.name} took it away.`,
   };
 }
 
@@ -475,17 +474,17 @@ function pickDecider(play, entry, grade, built, letter, won, pending) {
   const result = play.result;
   const cov = COVERAGES[s.coverageKey];
   const formDef = formDefOf(call);
-  const oddsText = grade && !pending ? `${pct(grade.success)} success (${yds(grade.yards)}) over ${grade.n} replays` : "";
 
   // 1. Decision vs. Result separation (once replays are in — or on unmistakable
-  //    execution misses while the grade is still settling).
+  //    execution misses while the grade is still settling). Replay numbers live
+  //    on the grade line, so the decider states the coaching verdict cleanly once.
   if (!pending && (letter === "A" || letter === "B") && !won) {
     const whyExec = executionMissCause(play, result);
     return {
       part: "Execution",
       tone: "info",
       headline: "The call won, the play didn't",
-      detail: `${whyExec[0].toUpperCase() + whyExec.slice(1)} — not the call. ${oddsText}: call it again against this look.`,
+      detail: `${whyExec[0].toUpperCase() + whyExec.slice(1)} — not the call. Call it again against this look.`,
     };
   }
   if (!pending && letter === "D" && won) {
@@ -503,7 +502,9 @@ function pickDecider(play, entry, grade, built, letter, won, pending) {
       part: "Bailed out",
       tone: "info",
       headline: "The call lost — the play bailed it out",
-      detail: `${bail}, but ${hcPlay.name} only hits ${oddsText} vs ${cov.name}. Change the call next time.`,
+      detail: built.fits
+        ? `${bail}, but ${hcPlay.name} still struggles here over the replays. Change the call next time.`
+        : `${bail}, but ${cov.name} beats ${hcPlay.name} over the replays. Change the call next time.`,
     };
   }
   if (!won && isClearExecutionMiss(play, result) && (pending || letter === "C")) {
@@ -514,7 +515,7 @@ function pickDecider(play, entry, grade, built, letter, won, pending) {
       headline: pending ? "Execution missed on this snap" : "Fair call — execution missed",
       detail: pending
         ? `${whyExec[0].toUpperCase() + whyExec.slice(1)} (grading the call across replays…).`
-        : `${whyExec[0].toUpperCase() + whyExec.slice(1)}; ${oddsText}.`,
+        : `${whyExec[0].toUpperCase() + whyExec.slice(1)} on a coin-flip call.`,
     };
   }
 
@@ -612,14 +613,14 @@ function pickDecider(play, entry, grade, built, letter, won, pending) {
       }
     }
     // Winning A/B run where all outlook factors were negative (e.g. 2nd & 1
-    // short yardage where +1.8 yd/play still clears the 1-yard bar 67% of the time).
+    // short yardage where +1.8 yd/play still clears the 1-yard bar).
     if (won && !pending && (letter === "A" || letter === "B") && o && !o.factors.some((f) => f.v > 0)) {
       const needYds = Math.max(1, Math.round(needFor(sit)));
       return {
         part: "Run call",
         tone: "good",
-        headline: `${hcPlay.name} beat the ${needYds}-yard bar (${pct(grade.success)} in replays)`,
-        detail: `Even against ${o.box.hats.count} in the box (${pct(o.runRead)} run read), needing ${needYds} yd kept the odds above par (${yds(grade.yards)})${play.run.roll.broke ? `; on this snap the back broke it for ${entry.gained}` : ""}.`,
+        headline: `${hcPlay.name} beat the ${needYds}-yard bar`,
+        detail: `Even against ${o.box.hats.count} in the box (${pct(o.runRead)} run read), needing ${needYds} yd kept the odds in your favor${play.run.roll.broke ? `; on this snap the back broke it for ${entry.gained}` : ""}.`,
       };
     }
     if (top === "numbers" && won && o) {
@@ -733,7 +734,7 @@ function pickDecider(play, entry, grade, built, letter, won, pending) {
           ? `Custom design stressed ${cov.name} and hit ${who} for ${entry.gained} yards${ti ? ` (${ti.t.toFixed(1)}s)` : ""}.`
           : result.kind === "int"
             ? `${cov.name} jumped ${who}'s drawn ${rName}.`
-            : `${cov.name} covered the drawn routes (${built.target ? `built for ${built.target}` : "tight windows"}).`,
+            : `${cov.name} stayed on top of the drawn routes and closed the windows.`,
       };
     }
   }
@@ -878,10 +879,10 @@ function pickDecider(play, entry, grade, built, letter, won, pending) {
     headline: `${cov.name} took ${hcPlay.name} away`,
     detail:
       result.kind === "int"
-        ? `Bad look for ${hcPlay.name} — ${cov.name} jumped the ${rName} to ${who}.`
-        : built.fits
-          ? `${hcPlay.name} struggled in this spot against ${cov.name}.`
-          : `${hcPlay.name} is built for ${built.target}; ${cov.name} closed the window.`,
+        ? `${cov.name} jumped ${who}'s ${rName}.`
+        : tgt
+          ? `${cov.name} blanketed ${who}'s ${rName} and closed the window.`
+          : `Nothing separated against ${cov.name} before the quarterback ran out of time.`,
   };
 }
 
@@ -913,7 +914,8 @@ function counterLine(play, call, hcPlay, cov, letter, won, pending) {
   const runPlays = inst.plays.filter((p) => isRun(p));
   const bestRun = (runPlays.find((p) => p.runType === "insideZone" || p.runType === "draw") || runPlays[0] || { name: "Inside Zone" }).name;
   const strong = !won || (!pending && (letter === "C" || letter === "D"));
-  const labelText = strong ? `What beats ${cov.name}` : `Also beats ${cov.name}`;
+  const show = strong;
+  const labelText = `What beats ${cov.name}`;
 
   if (cov.pressure) {
     const fast = pickNames(
@@ -925,6 +927,7 @@ function counterLine(play, call, hcPlay, cov, letter, won, pending) {
     return {
       label: labelText,
       strong,
+      show,
       text: `Keep 6–7 in to protect, or hit ${ansText} fast behind the blitz.`,
     };
   }
@@ -940,6 +943,7 @@ function counterLine(play, call, hcPlay, cov, letter, won, pending) {
     return {
       label: labelText,
       strong,
+      show,
       text: `Punish the ${defPkg} run box with ${merged.length ? merged.join(" or ") : "play-action"} (${COV_WEAK[covKey] || "stretch behind the LBs"}).`,
     };
   }
@@ -949,6 +953,7 @@ function counterLine(play, call, hcPlay, cov, letter, won, pending) {
     return {
       label: labelText,
       strong,
+      show,
       text: `Run ${bestRun} ${boxText}, or attack ${cov.name} with ${topNames[0] || "underneath crossers"}.`,
     };
   }
@@ -957,6 +962,7 @@ function counterLine(play, call, hcPlay, cov, letter, won, pending) {
   return {
     label: labelText,
     strong,
+    show,
     text: `${ans}attack ${COV_WEAK[covKey] || cov.name}.`,
   };
 }
