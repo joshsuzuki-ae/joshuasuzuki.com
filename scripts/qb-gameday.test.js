@@ -2004,3 +2004,38 @@ test("the camera: holdBottom option keeps sheet formations above a tall bottom s
     }
   }
 });
+
+test("delay of game keeps the ball spotted at the line and run-film / line cuts do not carry stale player positions", async () => {
+  const m = await load();
+  const { snapBall, centerSpot } = await js("gameday/ball.js");
+  const { shouldCarryPresnap } = await js("gameday/scene.js");
+
+  // Delay of game ends the snap at t=0 with ball.state="held" (never snapped):
+  // snapBall must keep the ball spotted on the turf at the line rather than
+  // returning null and letting the held-ball branch jump it into the QB's hands.
+  const gun = m.engine.createSnap(snapSetup(m, { los: 40, formation: "gunDoubles", concept: "texas" }));
+  const from = centerSpot(gun, null, false);
+  gun.playClock = 0.01;
+  for (let i = 0; i < 5 && gun.phase === "presnap"; i++) m.engine.step(gun);
+  assert.equal(gun.phase, "dead");
+  assert.equal(gun.result.kind, "delay");
+  const deadSpotBall = snapBall(gun, from, [gun.qb.x, gun.qb.y, 1.15], 0, { huddle: false });
+  assert.ok(deadSpotBall, "delay of game kept snapBall active instead of jumping to QB hands");
+  assert.equal(deadSpotBall.kind, "spot");
+  assert.ok(Math.abs(deadSpotBall.y - gun.los) < 0.25, `ball stayed on the line (${deadSpotBall.y.toFixed(2)} vs ${gun.los})`);
+  assert.ok(deadSpotBall.z < 0.2, `ball rested on the turf (z=${deadSpotBall.z.toFixed(3)})`);
+
+  // A live sack (t > 0) still yields null so the held/dead logic handles it normally.
+  const liveSack = { ...gun, t: 2.1, result: { kind: "sack", yards: -7 } };
+  assert.equal(snapBall(liveSack, from, [gun.qb.x, gun.qb.y, 1.15], 0, { huddle: false }), null);
+
+  // Carry rules: normal consecutive huddle snap carries; run film, direct-to-line
+  // cuts, touchdowns/turnovers, and unrelated yardline jumps snap cleanly.
+  const base = { cut: true, wasDead: true, phase: "presnap", replay: false, huddle: true, hasSpots: true, deadKind: "complete", deadTurnoverOrTd: false, deadSpot: 45, los: 45 };
+  assert.equal(shouldCarryPresnap(base), true);
+  assert.equal(shouldCarryPresnap({ ...base, deadKind: "run" }), false, "run film must not carry stale tackle positions into next snap");
+  assert.equal(shouldCarryPresnap({ ...base, huddle: false }), false, "direct-to-line cut must snap players straight into alignment");
+  assert.equal(shouldCarryPresnap({ ...base, deadTurnoverOrTd: true }), false, "TD or turnover must not carry players across possessions");
+  assert.equal(shouldCarryPresnap({ ...base, deadSpot: 52, los: 59 }), false, "unrelated Daily snap yardline jump must not carry");
+  assert.equal(shouldCarryPresnap({ ...base, deadKind: "delay", deadSpot: 40, los: 40 }), true, "delay replay at -5 yd keeps huddle carry");
+});

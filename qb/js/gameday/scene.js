@@ -53,6 +53,19 @@ export const bodyShadowsAsked = (search) => new URLSearchParams(search || "").ge
 // each of its sides is a straight edge in the turf running up the picture.
 export const eyeWedgeShown = (s, { huddle = false, fog = false, eyes, coach = false } = {}) => !coach && !!s.qbEyes && s.phase !== "dead" && !s.blind && !huddle && !fog && eyes !== s.qb.id;
 export const pocketClockShown = (s, { huddle = false, coach = false } = {}) => !coach && (s.phase === "live" || s.phase === "presnap") && !!s.ball && s.ball.state === "held" && !huddle && (s.phase === "presnap" || !!s.pressure);
+
+// Whether a cut from a dead play into a new presnap should carry players from
+// their dead-play spots into the huddle instead of snapping straight into
+// formation. Never carry directly into a set line (!huddle), after a run film
+// (where defenders rallied to a handoff tackle with deadFor ~ 0), after a
+// touchdown/turnover, or across an unrelated jump in field position.
+const EMPTY_SPOTS = new Map();
+export function shouldCarryPresnap({ cut, wasDead, phase, replay, huddle, hasSpots, deadKind = null, deadTurnoverOrTd = false, deadSpot = null, los = null } = {}) {
+  if (!cut || !wasDead || phase !== "presnap" || replay || !huddle || !hasSpots) return false;
+  if (deadKind === "run" || deadTurnoverOrTd) return false;
+  if (Number.isFinite(deadSpot) && Number.isFinite(los) && Math.abs(los - deadSpot) > 5.5) return false;
+  return true;
+}
 const GHOST_UNI = { jersey: "#9fb0c8", pants: "#9fb0c8", socks: "#9fb0c8", helmet: "#9fb0c8", stripe: "#9fb0c8", mask: "#9fb0c8", skin: "#9fb0c8", shoe: "#9fb0c8", glove: "#9fb0c8" };
 export const readColor = (n) => READ_COLORS[(n - 1) % READ_COLORS.length] || "#888";
 
@@ -444,6 +457,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const lying = [];
   let drawnAt = null;
   let wasDead = false;
+  let wasHuddle = false;
+  let deadKind = null;
+  let deadTurnoverOrTd = false;
+  let deadSpot = null;
   let wasLoose = false;
   let snapFrom = null;
 
@@ -689,13 +706,35 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // toward the next snap, and when it is set near by each man comes in
     // from where he was (motion.js, createAfter). That cut is not a cut for
     // the players: they are carried over it. (A next snap far up or down
-    // the field is a cut for them too.)
-    if (frame.cut && wasDead && play.phase === "presnap" && !ctx.replay && spots.size && after.carry(play, spots, frame.eyes)) {
+    // the field, directly at the line, or after run film is a cut for them too.)
+    if (shouldCarryPresnap({ cut: frame.cut, wasDead, phase: play.phase, replay: ctx.replay, huddle: ctx.huddle, hasSpots: spots.size > 0, deadKind, deadTurnoverOrTd, deadSpot, los: play.los }) && after.carry(play, spots, frame.eyes)) {
       ctx.snap = false;
       ctx.carry = true;
       ctx.from = spots;
+    } else if (frame.cut && play.phase === "presnap") {
+      after.carry(play, EMPTY_SPOTS);
+      spots.clear();
     }
-    wasDead = play.phase === "dead" && !ctx.replay ? true : ctx.replay ? wasDead : false;
+    if (play.phase === "presnap" && wasHuddle && !ctx.huddle && frame.eyes !== undefined) {
+      after.carry(play, EMPTY_SPOTS);
+    }
+    wasHuddle = ctx.huddle;
+    if (play.phase === "dead" && !ctx.replay) {
+      wasDead = true;
+      const r = play.result;
+      deadKind = r ? r.kind : null;
+      deadTurnoverOrTd = !!(r && (r.td || r.turnover));
+      deadSpot = r && r.kind === "delay"
+        ? play.los - 5
+        : r && (r.kind === "incomplete" || r.kind === "throwaway")
+          ? play.los
+          : play.los + (r && Number.isFinite(r.yards) ? r.yards : 0);
+    } else if (!ctx.replay) {
+      wasDead = false;
+      deadKind = null;
+      deadTurnoverOrTd = false;
+      deadSpot = null;
+    }
     // Seconds since the players were last drawn.
     const first = drawnAt === null;
     const dt = first ? 0 : Math.min(0.1, Math.max(0, now - drawnAt));

@@ -52,8 +52,11 @@ export function snapBall(state, from, to, lead = 0, { huddle = false, qbHeld = t
   if (!state || !state.ball) return null;
   const T = snapDuration(state);
   const under = T <= SNAP_TIME.center;
-  if (state.phase === "presnap") {
-    const p = from || { x: state.ballX, y: state.los, z: huddle ? BALL_GROUND_Z : BALL_SET_Z, spotted: huddle };
+  const unsnappedDead = state.phase === "dead" && state.ball.state === "held" && ((state.result && state.result.kind === "delay") || (state.t || 0) <= 0);
+  if (state.phase === "presnap" || unsnappedDead) {
+    const p = unsnappedDead
+      ? { x: from ? from.x : state.ballX, y: from ? from.y : state.los, z: BALL_GROUND_Z, spotted: true }
+      : from || { x: state.ballX, y: state.los, z: huddle ? BALL_GROUND_Z : BALL_SET_Z, spotted: huddle };
     return { kind: p.spotted || huddle ? "spot" : "set", x: p.x, y: p.y, z: p.z, k: 0, el: 0, T, under };
   }
   if (state.phase === "live" && state.ball.state === "held" && !state.carrier && qbHeld && to) {
