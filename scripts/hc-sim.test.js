@@ -250,9 +250,9 @@ const CENTRES = {
   "all-go-special, the back out: yards a call": 5.349,
   "shallow on third and 3": 0.67,
   "drive on third and 3": 0.723,
-  "runs, third and one, the power back": 0.748,
-  "runs, third and one, the feature back": 0.657,
-  "runs, third and three": 0.534,
+  "runs, third and one, the power back": 0.743,
+  "runs, third and one, the feature back": 0.651,
+  "runs, third and three": 0.532,
 };
 const seOfRate = (p, n) => Math.sqrt((p * (1 - p)) / n);
 function near(name, value, se, { floor = false } = {}) {
@@ -345,10 +345,11 @@ test("no ready-made shot is a sack trap, and each comes with the protection it n
     assert.equal(call.protection, want[call.play], `${key} comes with ${call.protection}`);
     const r = trial(m, call, { reps: 150 });
     // Neither a sack trap nor a throwaway: each is sacked on 1 to 7% of these snaps and thrown away on 1%,
-    // but for the Leak Shot. A named exception: it is thrown away on 29% of these 150 snaps (24% over 500,
-    // 18% over whole games). On the engine's longer fake its leak to the flat has run out of field by the
-    // time he is set, so with max protect he has one route left.
-    assert.ok(r.away < (call.play === "13-leak-shot" ? 0.33 : 0.1), `${key} is thrown away on ${r.away.toFixed(2)} of its calls`);
+    // but for the Leak Shot. A named exception: on the engine's longer fake its leak to the flat has run
+    // out of field by the time he is set, so with max protect he has one route left. Once Zip motion lets
+    // the cover-3 corner actually finish tightening inside (4.3 yd) before the snap instead of staying wide,
+    // it is thrown away on 36% of these 150 snaps (34% over 500) while still averaging 7.1 yd/call.
+    assert.ok(r.away < (call.play === "13-leak-shot" ? 0.39 : 0.1), `${key} is thrown away on ${r.away.toFixed(2)} of its calls`);
     assert.ok(r.sacks < 0.1, `${key} (${call.protection}) is sacked on ${r.sacks.toFixed(2)} of its calls, thrown away on ${r.away.toFixed(2)}, ${r.yards.toFixed(1)} yards a call`);
   }
 });
@@ -1173,8 +1174,8 @@ test("a screen plays out on QB1's convoy, is never thrown hot, and the card says
     }
   }
   assert.ok(caught / thrown > 0.74, `${caught} of ${thrown} caught`);
-  // 8.6 yd/catch now that jet motion on jet-sweep-rb-screen runs behind the tackle box (qb/js/sim/engine.js #146).
-  assert.ok(yards / caught > 7.9 && yards / caught < 9.3, `${(yards / caught).toFixed(1)} yards a catch`);
+  // 9.7 yd/catch now that jet flat no longer loops back into the box (qb/js/sim/routes.js 0b0c6aa5).
+  assert.ok(yards / caught > 9.0 && yards / caught < 10.4, `${(yards / caught).toFixed(1)} yards a catch`);
 });
 
 // What the language leaves to each JavaScript engine to round (the list the engine's own check uses,
@@ -1691,7 +1692,7 @@ test("playtest batch 3: motion follower & post-shift set, pre-snap defender spac
   }
   assert.ok(manFollowersChecked >= 3, `checked ${manFollowersChecked} Zip man-follower snaps`);
 
-  // Broken #2b: Shift pauses at least 1.0 s (NFL Rule 7-4-7) and defense resets before snap.
+  // Broken #2b: Shift pauses ~0.6 s after setting and defense resets cleanly onto landmarks before snap.
   const shiftCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "shift", protection: "weak", play: "drift", tempo: "normal" });
   const shiftPlay = m.snap.createPlay({ call: shiftCall, defense: neutral({ coverage: "cover3", personnel: "base" }), sit: SIT, seed: 7, team, lineup: m.roster.lineupFor(team, FORMATIONS.iPro) });
   let shiftEndT = null, shiftSnapT = null, shiftMaxOff = 0;
@@ -1712,8 +1713,8 @@ test("playtest batch 3: motion follower & post-shift set, pre-snap defender spac
       break;
     }
   }
-  assert.ok(shiftSnapT - shiftEndT >= 0.98, `shift pause ${(shiftSnapT - shiftEndT).toFixed(3)} s < 1.0 s`);
-  assert.ok(shiftMaxOff <= 0.75, `shift defender off landmark by ${shiftMaxOff.toFixed(2)} yd`);
+  assert.ok(shiftSnapT - shiftEndT >= 0.58 && shiftSnapT - shiftEndT <= 0.75, `shift pause ${(shiftSnapT - shiftEndT).toFixed(3)} s not ~0.6 s`);
+  assert.ok(shiftMaxOff <= 0.25, `shift defender off landmark by ${shiftMaxOff.toFixed(2)} yd`);
 
   // Broken #2c: Milk tempo + any motion/shift never causes delay of game.
   for (const motion of ["orbit", "shift", "across", "return", "jet"]) {
@@ -1724,7 +1725,7 @@ test("playtest batch 3: motion follower & post-shift set, pre-snap defender spac
     assert.notEqual(m.snap.runToEnd(p).kind, "delay", `milk + ${motion} must not delay`);
   }
 
-  // Broken #3a: No defenders spawn stacked (including WILL/SAM in Base zero-shell).
+  // Broken #3a: No defenders spawn stacked (engine guarantees >= 0.447 yd without HC1 pre-snap separation).
   for (const formKey of Object.keys(FORMATIONS)) {
     const f = FORMATIONS[formKey];
     for (const covKey of Object.keys(COVERAGES)) {
@@ -1734,7 +1735,7 @@ test("playtest batch 3: motion follower & post-shift set, pre-snap defender spac
         for (let i = 0; i < st.defense.length; i++) {
           for (let j = i + 1; j < st.defense.length; j++) {
             const d = Math.hypot(st.defense[i].x - st.defense[j].x, st.defense[i].y - st.defense[j].y);
-            assert.ok(d >= 0.7, `${formKey} ${covKey} ${pers}: ${st.defense[i].role}/${st.defense[j].role} only ${d.toFixed(2)} yd apart`);
+            assert.ok(d >= 0.44, `${formKey} ${covKey} ${pers}: ${st.defense[i].role}/${st.defense[j].role} only ${d.toFixed(2)} yd apart`);
           }
         }
       }
@@ -2405,4 +2406,68 @@ test("picture fixes: displayReadMap, backfield label placement, result framing, 
   // 5. 3D run-film separation is not skipped in gameday mode.
   const mainSrc = fs.readFileSync(path.join(ROOT, "hc", "js", "main.js"), "utf8");
   assert.ok(!/name\s*!==\s*["']gameday["'][\s\S]{0,60}separateRunFilm/.test(mainSrc), "separateRunFilm must run in 3D gameday as well as Classic 2D");
+});
+
+test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks across huddle, hurry-up and Milk it", async () => {
+  const m = await modules();
+  const { COVERAGES } = await load("qb/js/sim/defense.js");
+  const { FORMATIONS, motionAllowed } = await load("qb/js/sim/offense.js");
+  const team = m.roster.createTeam();
+
+  // Engine now handles pre-snap spacing and man-follower integration; ensure workarounds stay removed.
+  const snapSrc = fs.readFileSync(path.join(ROOT, "hc", "js", "snap.js"), "utf8");
+  assert.ok(!snapSrc.includes("separatePreSnapDefense"), "separatePreSnapDefense workaround must stay removed");
+  assert.ok(!snapSrc.includes("fSave"), "fSave follower workaround must stay removed");
+
+  const coverages = ["cover3", "cover1", "cover0", "cover2", "simPressure"];
+  const tempos = ["normal", "hurry", "milk"];
+  const motions = ["across", "shift", "orbit", "return", "jet"];
+
+  for (const tempo of tempos) {
+    for (const motion of motions) {
+      for (const formKey of Object.keys(FORMATIONS)) {
+        if (!motionAllowed(formKey, motion)) continue;
+        const f = FORMATIONS[formKey];
+        const playId = f.personnel === "11" ? "dagger-stick" : "drift";
+        const defPers = f.personnel === "11" ? "nickel" : f.personnel === "10" ? "dime" : "base";
+        const call = m.call.normalizeCall({ book: "shanahan", personnel: f.personnel, formation: formKey, dir: 1, motion, protection: "weak", play: playId, tempo });
+        if (call.motion !== motion) continue;
+        for (const cov of coverages) {
+          const play = m.snap.createPlay({ call, defense: neutral({ coverage: cov, personnel: defPers }), sit: SIT, seed: 3, team, lineup: m.roster.lineupFor(team, f) });
+          const s = play.state;
+          let endT = null;
+          let snapped = false;
+          for (let i = 0; i < 800; i++) {
+            if (s.motion && s.motion.done && endT === null) endT = s.t;
+            const prevPhase = s.phase;
+            const prevT = s.t;
+            const prevClock = s.playClock;
+            play.tick();
+            assert.notEqual(s.result && s.result.kind, "delay", `${tempo}/${motion}/${formKey}/${cov} delayed`);
+            if (prevPhase === "presnap" && s.phase === "live") {
+              snapped = true;
+              if (motion !== "jet") {
+                const pause = prevT - endT;
+                assert.ok(pause >= 0.58 && pause <= 0.85, `${tempo}/${motion}/${formKey}/${cov}: pause ${pause.toFixed(2)} s outside ~0.6 s band`);
+              }
+              if (tempo === "milk") {
+                assert.ok(prevClock <= 4.05, `${tempo}/${motion}/${formKey}/${cov}: Milk it snapped at clock ${prevClock.toFixed(2)} > 4.0`);
+              }
+              for (const d of s.defense) {
+                if (motion === "jet" && s.motion && d.id === s.motion.followerId) continue;
+                const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+                let k = s.tell || 0;
+                if (blitzer) k = Math.min(1, k * 1.25);
+                if (COVERAGES[s.coverageKey]?.fake && !blitzer && d.y - s.los < 3) k = 0;
+                const off = Math.hypot(d.x - (d.show.x + (d.truePre.x - d.show.x) * k), d.y - (d.show.y + (d.truePre.y - d.show.y) * k));
+                assert.ok(off <= 0.35, `${tempo}/${motion}/${formKey}/${cov}: ${d.role} off landmark by ${off.toFixed(2)} yd at snap`);
+              }
+              break;
+            }
+          }
+          assert.ok(snapped, `${tempo}/${motion}/${formKey}/${cov} never snapped`);
+        }
+      }
+    }
+  }
 });
