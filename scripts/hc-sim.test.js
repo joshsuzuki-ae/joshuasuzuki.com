@@ -2845,6 +2845,7 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     built_for_replay_truth: 0,
     cross_line_agreement: 0,
     snap_notes_record_truth: 0,
+    motion_record_truth: 0,
     no_banned_metaphor_or_prose: 0,
     box_and_rush_counts: 0,
     run_pass_lean: 0,
@@ -2852,6 +2853,8 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     counter_legality_and_situation: 0,
     alerts_and_pending_truth: 0,
   };
+  const ROLE_NORM = { DIME: "DB", LCB: "CB", RCB: "CB", LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", NT: "DT", LILB: "LB", RILB: "LB", LOLB: "OLB", ROLB: "OLB" };
+  const normRole = (r) => ROLE_NORM[r] || r;
   const failures = [];
   const DEFLECTED_WHY = new Set(["tipped", "batted at the line", "broken up", "contested"]);
   const SHORT_SCREEN_FLAT = new Set(["screen", "bubble", "flat", "arrow", "checkdown", "swing"]);
@@ -3182,6 +3185,147 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     const evenBoxNotes = visibleNotes.filter((r) => /\beven box\b/i.test(r.text));
     if (evenBoxNotes.length > 1) {
       bad("snap_notes_record_truth", `duplicate even-box notes survived panels.js dedup: ${evenBoxNotes.map((r) => r.text).join(" | ")}`);
+    }
+
+    // 7a. motion_record_truth: every motion claim verified against preMotion/postMotion snapshots, followerId, bump, and release target
+    counts.motion_record_truth += 1;
+    const motionAlert = (fb.alerts || []).find((a) => a.tag === "Motion") || null;
+    const motionNote = visibleNotes.find((r) => /^(man|zone|man \(passed off\)):/i.test(r.text)) || null;
+    if (motionAlert && motionNote) {
+      bad("motion_record_truth", `motion line duplicated in both alert and Snap notes: "${motionAlert.text}"`);
+    }
+    const motionText = motionAlert ? motionAlert.text : motionNote ? motionNote.text : null;
+    if (!s.motion) {
+      if (motionText) bad("motion_record_truth", `motion text printed when state.motion is null: "${motionText}"`);
+    } else {
+      const preM = s.hc.preMotion;
+      const postM = s.hc.postMotion;
+      if (!preM || !postM) {
+        bad("motion_record_truth", `state.motion active (${s.motion.type}) but preMotion/postMotion snapshot missing on state.hc`);
+      } else {
+        const whoLbl = s.byId[s.motion.id] ? s.byId[s.motion.id].label : null;
+        const fId = s.motion.followerId || null;
+        const fRole = fId && s.byId[fId] ? normRole(s.byId[fId].role) : null;
+        const bump = !!s.motion.bump;
+        const preL = preM.defSides.L;
+        const preR = preM.defSides.R;
+        const postL = postM.defSides.L;
+        const postR = postM.defSides.R;
+        const sidesChanged = preL !== postL || preR !== postR;
+
+        const targetCovIds = new Set();
+        const tiM = s.throwInfo;
+        const tSnapM = !f.divertedCatch && tiM && tiM.targetId && tiM.readSnapshot ? tiM.readSnapshot.find((x) => x.id === tiM.targetId) : null;
+        const tgtLblM = tSnapM && s.byId[tiM.targetId] ? s.byId[tiM.targetId].label : null;
+        if (tSnapM) {
+          if (tSnapM.near) targetCovIds.add(tSnapM.near);
+          if (tSnapM.contest) targetCovIds.add(tSnapM.contest);
+        }
+
+        const dirOf = (p0, p1) => {
+          const dx = p1.x - p0.x;
+          const inward = Math.abs(p1.x - s.ballX) - Math.abs(p0.x - s.ballX);
+          if ((p0.x - s.ballX) * (p1.x - s.ballX) < 0 && Math.abs(dx) >= 4) return "across";
+          if (inward <= -2.0) return "inside";
+          if (inward >= 2.0) return "outside";
+          return "across";
+        };
+        const moved = [];
+        for (const d of s.defense) {
+          if (d.pos === "DL" || d.pos === "EDGE") continue;
+          const p0 = preM.def[d.id];
+          const p1 = postM.def[d.id];
+          if (!p0 || !p1) continue;
+          const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+          if (dist >= 2.0) {
+            moved.push({ id: d.id, role: normRole(d.role), dist, dir: dirOf(p0, p1), onTarget: targetCovIds.has(d.id) });
+          }
+        }
+        moved.sort((a, b) => (b.onTarget ? 1 : 0) - (a.onTarget ? 1 : 0) || b.dist - a.dist);
+        const primary = moved[0] || null;
+        const fP0 = fId ? preM.def[fId] : null;
+        const fP1 = fId ? postM.def[fId] : null;
+        const fDist = fP0 && fP1 ? Math.hypot(fP1.x - fP0.x, fP1.y - fP0.y) : 0;
+        const fOnTarget = !!(fId && targetCovIds.has(fId));
+
+        const expectAny = !!(fId || bump || sidesChanged || moved.length > 0);
+        const expectMattered = !!(
+          (fId && (fOnTarget || fDist >= 3 || sidesChanged)) ||
+          (bump && (sidesChanged || (primary && (primary.onTarget || primary.dist >= 3)))) ||
+          (!fId && !bump && (sidesChanged || (primary && (primary.onTarget || primary.dist >= 3))))
+        );
+
+        if (!expectAny) {
+          if (motionText) bad("motion_record_truth", `expected silent motion when nothing moved, got "${motionText}"`);
+        } else {
+          if (!motionText) {
+            bad("motion_record_truth", `expected motion line (fId=${fId}, bump=${bump}, sides=${preL}/${preR}->${postL}/${postR}, topMove=${primary ? `${primary.role}:${primary.dist.toFixed(1)}` : "none"}), got none`);
+          } else {
+            // Check tell lead matches followerId / bump exactly
+            if (fId) {
+              if (!motionText.startsWith(`man: ${fRole} traveled with ${whoLbl}`)) {
+                bad("motion_record_truth", `man-follow tell mismatch: "${motionText}" (expected "man: ${fRole} traveled with ${whoLbl}...")`);
+              }
+            } else if (bump) {
+              if (!motionText.startsWith(`man (passed off): nobody traveled with ${whoLbl}`)) {
+                bad("motion_record_truth", `man-bump tell mismatch: "${motionText}"`);
+              }
+            } else {
+              if (!motionText.startsWith("zone: nobody traveled")) {
+                bad("motion_record_truth", `zone tell mismatch: "${motionText}"`);
+              }
+            }
+
+            // Check shifted defender distance & direction against actual record positions
+            const mShift = motionText.match(/\b([A-Z]+) shifted (\d+\.\d) yd (inside|outside|across)/);
+            if (mShift) {
+              const [, roleStr, distStr, dirStr] = mShift;
+              const match = moved.find((x) => x.role === roleStr && x.dist.toFixed(1) === distStr && x.dir === dirStr);
+              if (!match) {
+                bad("motion_record_truth", `shift claim "${mShift[0]}" not substantiated by record moved=${JSON.stringify(moved)}`);
+              }
+            }
+
+            // Check "onto X" prints ONLY when named defender is near or contest on release target
+            const mOnto = motionText.match(/\bonto ([A-Z0-9]+)\b/);
+            if (mOnto) {
+              const claimedTgt = mOnto[1];
+              const okDef = fId ? fOnTarget : !!(primary && primary.onTarget);
+              if (!okDef || claimedTgt !== tgtLblM) {
+                bad("motion_record_truth", `"onto ${claimedTgt}" unsubstantiated (tgtLbl=${tgtLblM}, okDef=${okDef}): "${motionText}"`);
+              }
+            }
+
+            // Check side counts match preMotion / postMotion exactly
+            const mSides = motionText.match(/defense (\d+) left, (\d+) right → (\d+) and (\d+)/);
+            if (mSides) {
+              if (
+                !sidesChanged ||
+                Number(mSides[1]) !== preL ||
+                Number(mSides[2]) !== preR ||
+                Number(mSides[3]) !== postL ||
+                Number(mSides[4]) !== postR
+              ) {
+                bad("motion_record_truth", `side counts "${mSides[0]}" != (${preL},${preR} -> ${postL},${postR})`);
+              }
+            }
+
+            // Check placement: mattered -> visible Motion alert (unless Sub + Scouted took both alert slots); !mattered -> top collapsed Snap note
+            const highPriorityCount = (fb.alerts || []).filter((a) => a.tag === "Sub" || a.tag === "Scouted").length;
+            if (expectMattered && highPriorityCount < 2) {
+              if (!motionAlert) bad("motion_record_truth", `material motion should be visible Motion alert, was in notes: "${motionText}"`);
+            } else if (!expectMattered) {
+              if (motionAlert) bad("motion_record_truth", `minor motion should be collapsed Snap note, not visible alert: "${motionText}"`);
+              if (!motionNote || visibleNotes[0] !== motionNote) {
+                bad("motion_record_truth", `minor motion note should be top collapsed Snap note (visibleNotes=${JSON.stringify(visibleNotes.map((x) => x.text))})`);
+              }
+            } else if (expectMattered && highPriorityCount >= 2) {
+              if (motionAlert) bad("motion_record_truth", `Motion alert must sit below Sub + Scouted within 2-alert height budget`);
+              if (!motionNote) bad("motion_record_truth", `demoted Motion fact missing from Snap notes when Sub + Scouted filled alerts`);
+            }
+          }
+        }
+      }
     }
 
     // 7. no_banned_metaphor_or_prose: zero metaphor/intent strings in decider or headline; no false completion/depth notes
@@ -4434,6 +4578,147 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     },
   });
 
+  // 9h. Motion probes (P7-M1..P7-M7): Leak Shot Zip vs Cover 3, Man follow, Man bump, Jet man follow,
+  //     minor <3yd zone shift -> collapsed top note, silent shift, and Motion demoted below Sub + Scouted.
+  {
+    const cLeakZip = m.call.normalizeCall({ book: "mcvay", personnel: "13", formation: "tight13", dir: 1, play: "13-leak-shot", motion: "across", protection: "max" });
+    runSynth("P7-M1-leak-shot-zip-cover3-cb-inside-onto-Z", {
+      book: "mcvay",
+      call: cLeakZip,
+      def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.45 }),
+      sit: SIT,
+      grade: gD,
+      mutate: (p) => {
+        const z = p.state.byRole.f1;
+        const rcb = p.state.defense.find((d) => d.role === "RCB");
+        p.ai.threw = { id: z.id, why: "read", real: 0.45 };
+        p.state.throwInfo = { t: 2.5, targetId: z.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: z.id, label: z.label, readNum: 2, sep: 1.4, depth: 15, open: 0.45, near: rcb.id, contest: rcb.id }] };
+        p.result = { kind: "incomplete", why: "contested", yards: 0, t: 2.9 };
+      },
+    });
+    const cDagZip = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: "dagger-stick", motion: "across" });
+    runSynth("P7-M2-man-follow-across-cover1", {
+      call: cDagZip,
+      def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.3 }),
+      sit: SIT,
+      grade: gB,
+      mutate: (p) => {
+        const h = p.state.byId[p.state.motion.id];
+        const nb = p.state.defense.find((d) => d.role === "NB") || p.state.defense[0];
+        p.state.motion.followerId = nb.id;
+        p.state.motion.bump = false;
+        p.ai.threw = { id: h.id, why: "read", real: 0.8 };
+        p.state.throwInfo = { t: 2.0, targetId: h.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: h.id, label: h.label, readNum: 1, sep: 1.8, depth: 8, open: 0.8, near: nb.id, contest: nb.id }] };
+        p.result = { kind: "complete", yards: 9, catcher: h.id, t: 2.4 };
+      },
+    });
+    runSynth("P7-M3-man-bump-banjo", {
+      call: cDagZip,
+      def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.3 }),
+      sit: SIT,
+      grade: gC,
+      mutate: (p) => {
+        const nb = p.state.defense.find((d) => d.role === "NB");
+        const ss = p.state.defense.find((d) => d.role === "SS");
+        p.state.motion.followerId = null;
+        p.state.motion.bump = true;
+        p.state.motion.read = "zone";
+        if (p.state.hc.preMotion && p.state.hc.postMotion) {
+          for (const d of p.state.defense) p.state.hc.postMotion.def[d.id] = { ...p.state.hc.preMotion.def[d.id] };
+          if (nb) p.state.hc.postMotion.def[nb.id].x = p.state.hc.preMotion.def[nb.id].x - 1.2;
+          if (ss) p.state.hc.postMotion.def[ss.id].x = p.state.hc.preMotion.def[ss.id].x - 4.2;
+          p.state.hc.postMotion.defSides = { ...p.state.hc.preMotion.defSides };
+        }
+      },
+    });
+    const cJetScr = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrey", dir: 1, play: "jet-sweep-rb-screen", motion: "jet" });
+    runSynth("P7-M4-jet-man-follow", {
+      call: cJetScr,
+      def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.35 }),
+      sit: SIT,
+      grade: gB,
+    });
+    runSynth("P7-M5-zone-small-shift-collapsed-note", {
+      call: cDagZip,
+      def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.3 }),
+      sit: SIT,
+      grade: gB,
+      mutate: (p) => {
+        // Force a 2.7 yd SS shift only, not on target, sides unchanged -> top collapsed Snap note!
+        const x = p.state.byRole.f1;
+        const lcb = p.state.defense.find((d) => d.role === "LCB");
+        const ss = p.state.defense.find((d) => d.role === "SS");
+        if (p.state.hc.preMotion && p.state.hc.postMotion) {
+          for (const d of p.state.defense) {
+            p.state.hc.postMotion.def[d.id] = { ...p.state.hc.preMotion.def[d.id] };
+          }
+          p.state.hc.postMotion.def[ss.id].x = p.state.hc.preMotion.def[ss.id].x - 2.7;
+          p.state.hc.postMotion.defSides = { ...p.state.hc.preMotion.defSides };
+        }
+        p.ai.threw = { id: x.id, why: "read", real: 0.85 };
+        p.state.throwInfo = { t: 2.0, targetId: x.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: x.id, label: x.label, readNum: 1, sep: 2.2, depth: 12, open: 0.85, near: lcb.id, contest: lcb.id }] };
+        p.result = { kind: "complete", yards: 12, catcher: x.id, t: 2.5 };
+      },
+    });
+    const cShift = m.call.normalizeCall({ book: "johnson", personnel: "12", formation: "ucTight", dir: 1, play: "pa-crossers", motion: "shift" });
+    runSynth("P7-M6-zone-shift-no-movement-silent", {
+      book: "johnson",
+      call: cShift,
+      def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.55 }),
+      sit: SIT,
+      grade: gB,
+      mutate: (p) => {
+        if (p.state.hc.preMotion && p.state.hc.postMotion) {
+          for (const d of p.state.defense) p.state.hc.postMotion.def[d.id] = { ...p.state.hc.preMotion.def[d.id] };
+          p.state.hc.postMotion.defSides = { ...p.state.hc.preMotion.defSides };
+        }
+      },
+    });
+    runSynth("P7-M7-motion-below-sub-and-scouted", {
+      book: "mcvay",
+      call: cLeakZip,
+      def: neutral({ coverage: "cover3", personnel: "base", pRun: 0.45, seen: 2, answered: true }),
+      sit: SIT,
+      grade: gD,
+      mutate: (p) => {
+        const z = p.state.byRole.f1;
+        const rcb = p.state.defense.find((d) => d.role === "RCB");
+        z.hc = { ...(z.hc || {}), energy: 35 };
+        p.ai.threw = { id: z.id, why: "read", real: 0.45 };
+        p.state.throwInfo = { t: 2.5, targetId: z.id, throwaway: false, pressure: "clean", readSnapshot: [{ id: z.id, label: z.label, readNum: 2, sep: 1.4, depth: 15, open: 0.45, near: rcb.id, contest: rcb.id }] };
+        p.result = { kind: "incomplete", why: "contested", yards: 0, t: 2.9 };
+      },
+    });
+  }
+
+  // --- Part C: 50 live motion snaps across all 5 books x all 5 motion types x man & zone coverages ---
+  let liveMotionSnaps = 0;
+  const MOTION_TYPES_LIVE = ["across", "jet", "orbit", "return", "shift"];
+  const MOTION_COVS_LIVE = ["cover3", "cover1", "cover2", "cover4", "twoMan", "fireZone", "cover0", "cover6", "cover3Match", "palms"];
+  for (let mi = 0; mi < 50; mi++) {
+    const book = m.install.PLAYBOOK_ORDER[mi % m.install.PLAYBOOK_ORDER.length];
+    const inst = m.install.installFor(book);
+    const mot = MOTION_TYPES_LIVE[Math.floor(mi / 10) % MOTION_TYPES_LIVE.length];
+    const covKey = MOTION_COVS_LIVE[mi % MOTION_COVS_LIVE.length];
+    const allPlayNames = new Map(inst.plays.map((p) => [p.name, p]));
+    const pp = inst.plays.find((p) => !m.install.isRun(p) && (p.formations || []).some((fn) => m.call.motionWho({ book, personnel: m.offense.FORMATIONS[fn].personnel, formation: fn, dir: 1, play: p.id, motion: mot }))) || inst.plays.find((p) => !m.install.isRun(p));
+    const form = (pp.formations || ["gunTrey"]).find((fn) => m.call.motionWho({ book, personnel: m.offense.FORMATIONS[fn].personnel, formation: fn, dir: 1, play: pp.id, motion: mot })) || (pp.formations && pp.formations[0]) || "gunTrey";
+    const pers = m.offense.FORMATIONS[form].personnel;
+    const call = m.call.normalizeCall({ book, personnel: pers, formation: form, dir: mi % 2 ? 1 : -1, play: pp.id, motion: mot });
+    const defPers = pers === "11" ? "nickel" : "base";
+    const def = neutral({ coverage: covKey, personnel: defPers, pRun: 0.35 });
+    const spec = { call, defense: def, sit: SIT, seed: `mot-live:${mi}` };
+    const play = m.snap.createPlay(spec);
+    const result = m.snap.runToEnd(play);
+    const drive = D.newDrive({ name: "mot", quarter: 1, clock: 800, los: 30, down: 1, togo: 10, timeouts: 3 });
+    const entry = D.applyPlay(drive, result, { call });
+    const grade = m.snap.gradeCall(spec, 4);
+    const pend = m.feedback.pendingExplain(play, entry, 4);
+    const fb = m.feedback.explain(play, entry, grade);
+    liveMotionSnaps += 1;
+    auditCard(`MOT#${mi} (${book} ${mot} ${fb.call.playName} vs ${covKey})`, { play, entry, grade, pend, fb, call, defense: def, sit: SIT, allPlayNames });
+  }
+
   // 10. NULL decider: when no predicate holds (run with no box outlook), decider MUST be null!
   runSynth("SYN-null-decider-run-no-box", {
     call: cRun,
@@ -4454,8 +4739,9 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
   }
   assert.ok(templateHits.NULL >= 1, "null decider case was never exercised");
   assert.equal(liveSnaps, 400);
+  assert.equal(liveMotionSnaps, 50);
   const totalChecked = Object.values(counts)[0];
-  assert.equal(totalChecked, liveSnaps + synthCases);
+  assert.equal(totalChecked, liveSnaps + liveMotionSnaps + synthCases);
   assert.deepEqual(failures, [], `${failures.length} / ${totalChecked} predicate/truth failures:\n${failures.slice(0, 20).join("\n")}`);
 });
 

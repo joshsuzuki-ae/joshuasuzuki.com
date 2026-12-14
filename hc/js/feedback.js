@@ -3,6 +3,7 @@ import { CONCEPT_VALUE } from "../../qb/js/sim/concept-beats.js";
 import { CONCEPTS, formationsFor } from "../../qb/js/sim/offense.js";
 import { RUN_TYPES } from "../../qb/js/sim/run-game.js";
 import { spotText, playDuration } from "../../qb/js/sim/series.js";
+import { hypot } from "../../qb/js/sim/math.js";
 import { PROTECTIONS, tagOf, callTokens, formDefOf, routesOut, playAllowed } from "./call.js";
 import { isCustomCall } from "./custom.js";
 import { isRun, isDropback, installFor, conceptTargetText } from "./install.js";
@@ -1107,9 +1108,137 @@ function counterLine(play, call, hcPlay, cov, letter) {
   };
 }
 
+function normRole(role) {
+  return role ? ROLE_LABELS[role] || role : null;
+}
+
+// Pure motion facts extracted strictly from state.motion, state.hc.preMotion,
+// state.hc.postMotion, and state.throwInfo.readSnapshot.
+export function motionFacts(play, f) {
+  const s = play.state;
+  const m = s.motion;
+  const pre = s.hc && s.hc.preMotion;
+  const post = s.hc && s.hc.postMotion;
+  if (!m || !pre || !post) return null;
+
+  const who = s.byId && s.byId[m.id] ? s.byId[m.id].label : null;
+  if (!who) return null;
+  const followerId = m.followerId || null;
+  const followerRole = followerId && s.byId[followerId] ? normRole(s.byId[followerId].role) : null;
+  const bump = !!m.bump;
+  const preSides = pre.defSides;
+  const postSides = post.defSides;
+  const sidesChanged = preSides.L !== postSides.L || preSides.R !== postSides.R;
+
+  const targetCovIds = new Set();
+  const ti = s.throwInfo;
+  const tSnap = !f.divertedCatch && ti && ti.targetId && ti.readSnapshot ? ti.readSnapshot.find((x) => x.id === ti.targetId) || null : null;
+  const targetLabel = tSnap && s.byId[ti.targetId] ? s.byId[ti.targetId].label : null;
+  if (tSnap) {
+    if (tSnap.near) targetCovIds.add(tSnap.near);
+    if (tSnap.contest) targetCovIds.add(tSnap.contest);
+  }
+
+  const dirOf = (p0, p1) => {
+    const dx = p1.x - p0.x;
+    const inward = Math.abs(p1.x - s.ballX) - Math.abs(p0.x - s.ballX);
+    if ((p0.x - s.ballX) * (p1.x - s.ballX) < 0 && Math.abs(dx) >= 4) return "across";
+    if (inward <= -2.0) return "inside";
+    if (inward >= 2.0) return "outside";
+    return "across";
+  };
+
+  const moved = [];
+  for (const d of s.defense) {
+    if (d.pos === "DL" || d.pos === "EDGE") continue;
+    const p0 = pre.def[d.id];
+    const p1 = post.def[d.id];
+    if (!p0 || !p1) continue;
+    const dist = hypot(p1.x - p0.x, p1.y - p0.y);
+    if (dist >= 2.0) {
+      moved.push({ id: d.id, role: normRole(d.role), dist, dir: dirOf(p0, p1), onTarget: targetCovIds.has(d.id) });
+    }
+  }
+  moved.sort((a, b) => (b.onTarget ? 1 : 0) - (a.onTarget ? 1 : 0) || b.dist - a.dist);
+  const primary = moved[0] || null;
+  const fP0 = followerId ? pre.def[followerId] : null;
+  const fP1 = followerId ? post.def[followerId] : null;
+  const followerDist = fP0 && fP1 ? hypot(fP1.x - fP0.x, fP1.y - fP0.y) : 0;
+  const followerOnTarget = !!(followerId && targetCovIds.has(followerId));
+
+  const mattered = !!(
+    (followerId && (followerOnTarget || followerDist >= 3 || sidesChanged)) ||
+    (bump && (sidesChanged || (primary && (primary.onTarget || primary.dist >= 3)))) ||
+    (!followerId && !bump && (sidesChanged || (primary && (primary.onTarget || primary.dist >= 3))))
+  );
+
+  return {
+    who,
+    type: m.type,
+    followerId,
+    followerRole,
+    followerDist,
+    followerOnTarget,
+    bump,
+    preSides,
+    postSides,
+    sidesChanged,
+    targetLabel,
+    moved,
+    primary,
+    mattered,
+  };
+}
+
+function sideCountSuffix(mf) {
+  return mf.sidesChanged ? ` — defense ${mf.preSides.L} left, ${mf.preSides.R} right → ${mf.postSides.L} and ${mf.postSides.R}` : "";
+}
+
+// Facts-only motion templates evaluated in strict priority order.
+// Silent (null) when nobody traveled, nobody shifted >= 2.0 yd, and side counts didn't change.
+export const MOTION_TEMPLATES = [
+  {
+    id: "MOTION_MAN",
+    fields: ["state.motion.id", "state.motion.followerId", "state.motion.bump", "state.hc.preMotion", "state.hc.postMotion", "state.throwInfo.readSnapshot[].{near,contest}"],
+    predicate: (mf) => !!mf && (!!mf.followerId || !!mf.bump),
+    format: (mf) => {
+      if (mf.followerId) {
+        const onto = mf.followerOnTarget && mf.targetLabel ? `, onto ${mf.targetLabel}` : "";
+        return `man: ${mf.followerRole} traveled with ${mf.who}${onto}${sideCountSuffix(mf)}`;
+      }
+      const shift = mf.primary
+        ? `, ${mf.primary.role} shifted ${mf.primary.dist.toFixed(1)} yd ${mf.primary.dir}${mf.primary.onTarget && mf.targetLabel ? ` onto ${mf.targetLabel}` : ""}`
+        : "";
+      return `man (passed off): nobody traveled with ${mf.who}${shift}${sideCountSuffix(mf)}`;
+    },
+  },
+  {
+    id: "MOTION_ZONE",
+    fields: ["state.motion.id", "state.motion.followerId", "state.motion.bump", "state.hc.preMotion", "state.hc.postMotion", "state.throwInfo.readSnapshot[].{near,contest}"],
+    predicate: (mf) => !!mf && !mf.followerId && !mf.bump && (mf.sidesChanged || mf.moved.length > 0),
+    format: (mf) => {
+      const shift = mf.primary
+        ? `, ${mf.primary.role} shifted ${mf.primary.dist.toFixed(1)} yd ${mf.primary.dir}${mf.primary.onTarget && mf.targetLabel ? ` onto ${mf.targetLabel}` : ""}`
+        : "";
+      return `zone: nobody traveled${shift}${sideCountSuffix(mf)}`;
+    },
+  },
+];
+
+function motionSummary(play, f) {
+  const mf = motionFacts(play, f);
+  if (!mf) return null;
+  for (const tpl of MOTION_TEMPLATES) {
+    if (tpl.predicate(mf)) {
+      return { id: tpl.id, text: tpl.format(mf), mattered: mf.mattered };
+    }
+  }
+  return null;
+}
+
 // High-priority actionable cues that must NEVER hide inside collapsed Snap notes:
-// gassed player to sub, repeat-call DC recognition, unbought fake, safety depth.
-function buildAlerts(play, result, cov) {
+// gassed player to sub, repeat-call DC recognition, material motion tell, unbought fake, safety depth.
+function buildAlerts(play, result, cov, motion) {
   const s = play.state;
   const { defense } = s.hc;
   const hcPlay = s.hc.play;
@@ -1134,6 +1263,11 @@ function buildAlerts(play, result, cov) {
         ? `DC has seen ${hcPlay.name} ${times} here — dialed up ${cov.name} to counter it.`
         : `DC has seen ${hcPlay.name} ${times} here — defenders broke faster.`,
     });
+  }
+
+  // 3. Material pre-snap motion tell (below Sub and Scouted; card height budget unchanged at 2 alerts).
+  if (motion && motion.mattered) {
+    alerts.push({ tone: "info", tag: "Motion", text: motion.text });
   }
 
   // 3. Unbought play-action fake.
@@ -1225,6 +1359,7 @@ export function pendingExplain(play, entry, total = 12) {
       detail: "",
     },
     alerts: [],
+    motion: null,
     counter: { label: "", strong: false, show: false, text: "" },
     defense: {
       personnel: personnelName(defense.personnel),
@@ -1359,7 +1494,9 @@ export function explain(play, entry, grade) {
         : "Wrong call for that look.";
   const tag = !hcPlay.custom && isDropback(hcPlay) ? tagOf(call) : null;
   const decider = pickDecider(f);
-  const alerts = buildAlerts(play, result, cov);
+  const motion = motionSummary(play, f);
+  const alerts = buildAlerts(play, result, cov, motion);
+  const motionInAlerts = alerts.some((a) => a.tag === "Motion");
   const counter = counterLine(play, call, hcPlay, cov, letter);
   return {
     twoPt: isTwoPt,
@@ -1372,6 +1509,7 @@ export function explain(play, entry, grade) {
     built,
     decider,
     alerts,
+    motion: motion ? { ...motion, inAlerts: motionInAlerts } : null,
     counter,
     defense: {
       personnel: personnelName(defense.personnel),
