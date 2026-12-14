@@ -168,7 +168,7 @@ export function createDrawnSeparator() {
       const dx = x[i] - bx[i];
       const dy = y[i] - by[i];
       const d = hypot(dx, dy);
-      const maxOff = p.id === moverId ? 2.2 : 1.75;
+      const maxOff = dead ? 3.2 : p.id === moverId ? 2.2 : 1.75;
       if (d > maxOff) {
         const k = maxOff / d;
         x[i] = bx[i] + dx * k;
@@ -177,6 +177,45 @@ export function createDrawnSeparator() {
     };
 
     const separateBodies = (maxPasses) => {
+      // Pre-snap defenders sliding horizontally past a teammate on the same depth
+      // take deterministic, speed-independent passing lanes over ~0.9 yd of approach
+      // (moving past stationary -> behind +y; opposite-direction swap -> vx>0 takes
+      // +y, vx<0 takes -y) so two crossing LBs never snap sideways in one frame.
+      if (presnap) {
+        const arcStep = cut ? 10 : Math.max(0.08, 7.5 * Math.max(dt || 0, 1 / 60));
+        for (let i = 0; i < n; i++) {
+          const a = active[i];
+          if (a.side !== "D") continue;
+          const vax = a.vx || 0;
+          if (Math.abs(vax) < 0.5) continue;
+          for (let j = 0; j < n; j++) {
+            if (i === j) continue;
+            const b = active[j];
+            if (b.side !== "D") continue;
+            const vbx = b.vx || 0;
+            const opposite = vax * vbx < -0.25;
+            const bStill = Math.abs(vbx) < 0.25;
+            if (!opposite && !bStill) continue;
+            const minD = (bodyGirth(a) + bodyGirth(b)) * scale + 0.1;
+            const rdx = bx[j] - bx[i];
+            const rdy = by[j] - by[i];
+            if (Math.abs(rdy) >= minD) continue;
+            const distX = Math.abs(rdx);
+            const lookAhead = minD + 0.9;
+            if (distX >= lookAhead) continue;
+            const t = clamp((lookAhead - distX) / Math.max(0.25, lookAhead - minD * 0.65), 0, 1);
+            const halfLane = opposite ? 0.55 : 1.04;
+            const wantSep = minD * halfLane * t;
+            const sign = opposite ? (vax > 0 ? 1 : -1) : 1;
+            const targetY = by[j] + sign * wantSep;
+            const need = (targetY - y[i]) * sign;
+            if (need > 0) {
+              y[i] += sign * Math.min(need, arcStep);
+              clampPlayer(i);
+            }
+          }
+        }
+      }
       for (let pass = 0; pass < maxPasses; pass++) {
         let moved = false;
         for (let i = 0; i < n; i++) {
@@ -209,6 +248,16 @@ export function createDrawnSeparator() {
                 wa = 0;
                 wb = 1;
               }
+            } else if (presnap && a.side === "D" && b.side === "D") {
+              const va = hypot(a.vx || 0, a.vy || 0);
+              const vb = hypot(b.vx || 0, b.vy || 0);
+              if (va >= 0.5 && vb < 0.2) {
+                wa = 0.85;
+                wb = 0.15;
+              } else if (vb >= 0.5 && va < 0.2) {
+                wa = 0.15;
+                wb = 0.85;
+              }
             } else if (carrierId) {
               if (a.id === carrierId && b.id !== carrierId) {
                 wa = isRunFilm ? 0 : 0.15;
@@ -237,6 +286,24 @@ export function createDrawnSeparator() {
               const muy = mdy / md;
               ux = moverIsA ? -mux : mux;
               uy = moverIsA ? -muy : muy;
+            } else if (
+              presnap &&
+              a.side === "D" &&
+              b.side === "D" &&
+              Math.abs(rdy) < 0.45 &&
+              (Math.abs(a.vx || 0) > 0.5 || Math.abs(b.vx || 0) > 0.5)
+            ) {
+              // Pre-snap defender sliding horizontally past a teammate on the same depth
+              // steps cleanly behind (+y, away from the neutral zone) when aligned, or
+              // holds his current y-side if already offset, using exact chord clearance.
+              const vax = a.vx || 0;
+              const vbx = b.vx || 0;
+              const preferSign = vax * vbx < -0.25 ? (vax > 0 ? -1 : 1) : Math.abs(vax) >= Math.abs(vbx) ? -1 : 1;
+              const useSign = Math.abs(dy) > 0.04 ? (dy > 0 ? 1 : -1) : preferSign;
+              ux = 0;
+              uy = useSign;
+              const needY = Math.sqrt(Math.max(0, minD * minD - dx * dx));
+              gap = Math.max(0.02, needY - dy * useSign) * 1.02;
             } else if (!presnap && rawD >= 0.25 && dx * rdx + dy * rdy < 0) {
               // Never let a warm-start offset keep two players inverted after
               // they have already passed each other in the simulation.
@@ -282,22 +349,21 @@ export function createDrawnSeparator() {
 
     separateBodies(10);
 
-    // Keep post-whistle defender tags (DE/DB/NB/DT) from sitting flush side-by-side
-    // when two nearby defenders project onto the same screen row in the result shot.
+    // Space post-whistle defender tags strictly by where they land on screen so
+    // defenders at different depths (e.g. FS behind CB near a sideline) never sit flush.
     if (dead && pose && W > 0 && H > 0) {
       const basis = poseBasis(pose, W / Math.max(1, H));
-      const headZ = 2.0 * scale;
+      const headZ = 2.0 * scale + 0.2;
       const defIdx = [];
       for (let i = 0; i < n; i++) if (active[i].side === "D") defIdx.push(i);
-      const minTagDx = 38;
-      const tagOverlapY = 23;
-      for (let pass = 0; pass < 8; pass++) {
+      const minTagDx = 46;
+      const tagOverlapY = 30;
+      for (let pass = 0; pass < 12; pass++) {
         let moved = false;
         for (let ai = 0; ai < defIdx.length; ai++) {
           const i = defIdx[ai];
           for (let bi = ai + 1; bi < defIdx.length; bi++) {
             const j = defIdx[bi];
-            if (hypot(x[j] - x[i], y[j] - y[i]) > 6.0) continue;
             const pi = projectNorm(basis, x[i], y[i], headZ);
             const pj = projectNorm(basis, x[j], y[j], headZ);
             if (!pi || !pj) continue;
@@ -305,21 +371,44 @@ export function createDrawnSeparator() {
             const sx = (pj.x - pi.x) * W;
             const absSx = Math.abs(sx);
             if (absSx >= minTagDx) continue;
-            const midX = (x[i] + x[j]) * 0.5;
-            const midY = (y[i] + y[j]) * 0.5;
-            const depth = (midX - pose.x) * basis.F[0] + (midY - pose.y) * basis.F[1] + (headZ - pose.z) * basis.F[2];
-            if (depth < 0.4) continue;
-            const pxPerYd = W / (2 * depth * basis.tanHalf * basis.aspect);
-            const needYd = (minTagDx - absSx + 1) / Math.max(8, pxPerYd);
+            const di = (x[i] - pose.x) * basis.F[0] + (y[i] - pose.y) * basis.F[1] + (headZ - pose.z) * basis.F[2];
+            const dj = (x[j] - pose.x) * basis.F[0] + (y[j] - pose.y) * basis.F[1] + (headZ - pose.z) * basis.F[2];
+            if (di < 0.4 || dj < 0.4) continue;
+            const ppi = W / (2 * di * basis.tanHalf * basis.aspect);
+            const ppj = W / (2 * dj * basis.tanHalf * basis.aspect);
+            const needPx = minTagDx - absSx + 2;
             const dir = absSx > 0.5 ? (sx > 0 ? 1 : -1) : active[i].id < active[j].id ? 1 : -1;
-            const shift = needYd * 0.5;
-            x[i] -= basis.R[0] * dir * shift;
-            y[i] -= basis.R[1] * dir * shift;
-            x[j] += basis.R[0] * dir * shift;
-            y[j] += basis.R[1] * dir * shift;
+            const xi0 = x[i];
+            const yi0 = y[i];
+            const xj0 = x[j];
+            const yj0 = y[j];
+            const shiftI = (needPx * 0.5) / Math.max(8, ppi);
+            const shiftJ = (needPx * 0.5) / Math.max(8, ppj);
+            x[i] -= basis.R[0] * dir * shiftI;
+            y[i] -= basis.R[1] * dir * shiftI;
+            x[j] += basis.R[0] * dir * shiftJ;
+            y[j] += basis.R[1] * dir * shiftJ;
             clampPlayer(i);
             clampPlayer(j);
-            moved = true;
+            // If one defender hit the sideline or maxOff clamp, give the remaining
+            // pixel shift to the unconstrained partner so tags still clear on screen.
+            const gotI = (-(x[i] - xi0) * basis.R[0] - (y[i] - yi0) * basis.R[1]) * dir * ppi;
+            const gotJ = ((x[j] - xj0) * basis.R[0] + (y[j] - yj0) * basis.R[1]) * dir * ppj;
+            const remPx = needPx - (gotI + gotJ);
+            if (remPx > 1) {
+              if (gotI < needPx * 0.45) {
+                const extraJ = remPx / Math.max(8, ppj);
+                x[j] += basis.R[0] * dir * extraJ;
+                y[j] += basis.R[1] * dir * extraJ;
+                clampPlayer(j);
+              } else if (gotJ < needPx * 0.45) {
+                const extraI = remPx / Math.max(8, ppi);
+                x[i] -= basis.R[0] * dir * extraI;
+                y[i] -= basis.R[1] * dir * extraI;
+                clampPlayer(i);
+              }
+            }
+            if (hypot(x[i] - xi0, y[i] - yi0) > 1e-4 || hypot(x[j] - xj0, y[j] - yj0) > 1e-4) moved = true;
           }
         }
         if (!moved) break;
@@ -620,12 +709,20 @@ export function fitResultGoal(cam, state, aspect, safe, figScale, on3d) {
   const wide = { ...safe, left: Math.min(safe.left, 0.03), right: Math.max(safe.right, 0.97) };
   const tall = { ...wide, top: Math.min(safe.top, safe.rawTop) };
   let best = null;
+  let bestTop = -Infinity;
   for (const band of [safe, wide, tall]) {
-    for (const k of [1, 1.25, 1.55, 1.9, 2.3]) {
+    for (const [k, f] of [
+      [1, fov],
+      [1.25, fov],
+      [1.55, fov],
+      [1.9, fov],
+      [2.3, fov],
+      [2.6, Math.max(fov, 50)],
+    ]) {
       const g = fitBand(pts, {
         aspect,
-        fov,
-        elev: Math.min(1.18, baseElev * k),
+        fov: f,
+        elev: Math.min(1.26, baseElev * k),
         headZ,
         minD,
         maxD,
@@ -633,10 +730,29 @@ export function fitResultGoal(cam, state, aspect, safe, figScale, on3d) {
         bounded: on3d,
       });
       if (g.ok) return g;
-      if (!best) best = g;
+      const ext = extentOf(g, aspect, pts, headZ);
+      const topScore = ext ? ext.top - band.top : -99;
+      if (!best || topScore > bestTop) {
+        best = g;
+        bestTop = topScore;
+      }
     }
   }
   return best;
+}
+
+export function resultSafeBand({ w, h, topPx, resH }) {
+  // Reserve headroom above every player's head so post-whistle defender tags
+  // (17 px tall, anchored 5 px above head + 0.2 yd) stay strictly below .topbar / .scorebug.
+  const rawTop = Math.min(0.33, (topPx + 48) / Math.max(1, h));
+  const bottom = Math.max(rawTop + 0.28, 1 - (resH + 22) / Math.max(1, h));
+  return {
+    left: Math.max(0.045, 40 / Math.max(1, w)),
+    right: Math.min(0.955, 1 - 40 / Math.max(1, w)),
+    top: rawTop,
+    rawTop,
+    bottom,
+  };
 }
 
 export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs, savePrefs }) {
@@ -738,17 +854,9 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
     const sr = stage.getBoundingClientRect();
     const w = sr.width || W;
     const h = sr.height || H;
-    const rawTop = Math.min(0.28, (topInsetPx(sr) + 12) / h);
     const resEl = stage.querySelector(".hc-result") || document.querySelector(".hc-result");
     const resH = resEl && !resEl.hidden ? resEl.offsetHeight || resEl.getBoundingClientRect().height || h * 0.28 : 0;
-    const bottom = Math.max(rawTop + 0.28, 1 - (resH + 22) / h);
-    return {
-      left: Math.max(0.045, 40 / w),
-      right: Math.min(0.955, 1 - 40 / w),
-      top: rawTop,
-      rawTop,
-      bottom,
-    };
+    return resultSafeBand({ w, h, topPx: topInsetPx(sr), resH });
   }
 
   function diagramBounds(live) {
