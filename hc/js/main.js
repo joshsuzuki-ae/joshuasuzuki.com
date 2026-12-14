@@ -55,7 +55,7 @@ import {
   hydrateSavedCall,
 } from "./custom.js";
 import { createPlay, buildSnap, createGrader, isSuccess, gainOf, separateRunFilm } from "./snap.js";
-import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, selfScout } from "./defense-ai.js";
+import { createCoordinator, callDefense, recordPlay, matchPersonnel, expectRun, personnelName, situationAnswerLabel, situationAnswerNote, selfScout } from "./defense-ai.js";
 import { createRunFilm } from "../../qb/js/sim/run-film.js";
 import { createTeam, lineupFor, slotsOf, cycleSlot, spendEnergy, restAll } from "./roster.js";
 import { createGame, nextScenario, newDrive, situationOf, runoff, callTimeout, applyPlay, MAX_FG_DIST, fieldGoal, kickFieldGoal, punt, finishDrive, todayKey, downText, spotText, clockText } from "./drive.js";
@@ -66,6 +66,7 @@ import { createPicture } from "./picture.js";
 import { renderBug, renderSheet, renderBuilder, patchBuilderRoutes, renderScout, renderResult, pickCard, helpCard, driveCard, driveEndCard, gameEndCard, menuCard, OPTION_KEYS } from "./panels.js";
 import {
   getSituation,
+  shortSituationTitle,
   createHcSituation,
   activeSeries,
   snapSituationOf,
@@ -493,7 +494,7 @@ function openSheet(first = false) {
   app.phase = "sheet";
   app.chalkboard = false;
   app.editingSlot = -1;
-  app.section = app.sit && app.sit.pendingTwoPt ? "goalLine" : sectionFor(d, app.called);
+  app.section = app.sit && app.sit.pendingTwoPt ? "goalLine" : sectionFor(d, app.called, app.sit ? sit() : null);
   app.quick = quickCalls(app.install, app.section, sit());
   // Start from the section's first call; in the hurry-up, keep personnel, formation, and hurry tempo.
   const base = app.quick[0].call;
@@ -1217,9 +1218,11 @@ function refreshSheet() {
   const pRun = expectRun(app.dc, s, isCustomCall(call) ? { personnel: call.personnel, formation: call.formation, formDef, qb: formDef.qb, empty: !!formDef.empty } : { personnel: call.personnel, formation: call.formation });
   const lean = pRun >= 0.6 ? "He is leaning run: fakes will bite, runs will be met." : pRun <= 0.35 ? "He is leaning pass: a lighter box, and the rush is coming." : "He isn't sure. Keep him guessing.";
   const body = answer === "base" ? "Base: a heavier box and a short coverage menu." : answer === "nickel" ? "Nickel: an extra defensive back, a lighter box." : "Dime: six defensive backs, one linebacker in the box.";
+  const sitNote = app.sit ? situationAnswerNote(answer, pRun, s) : null;
+  const answerText = app.sit ? situationAnswerLabel(answer, s) : personnelName(answer);
   const scoutSit = app.sit
     ? {
-        title: app.sit.situation.title,
+        title: shortSituationTitle(app.sit.situation),
         category: app.sit.situation.category,
         needLabel: NEED_LABEL[app.sit.situation.need] || app.sit.situation.need,
         possession: app.sit.sitGame.possession,
@@ -1229,14 +1232,14 @@ function refreshSheet() {
         oppTimeouts: d.oppTimeouts,
       }
     : null;
-  renderScout(els.scout, { situation: scoutSit, answer: personnelName(answer), personnel: call.personnel, pRun, note: `${body} ${lean}`, scout: selfScout(app.dc), seen: app.seen.slice(-4).reverse() });
+  renderScout(els.scout, { situation: scoutSit, answer: answerText, personnel: call.personnel, pRun, note: sitNote || `${body} ${lean}`, scout: selfScout(app.dc), seen: app.seen.slice(-4).reverse() });
   renderBugNow(true);
   syncSheetVar();
   if (app.sit) {
     const info = app.sit.situation;
     els.where.replaceChildren(
-      Object.assign(document.createElement("b"), { textContent: info.title }),
-      ` · ${info.game} · Possession ${app.sit.sitGame.possession} · ${app.install.book.displayName}`
+      Object.assign(document.createElement("b"), { textContent: shortSituationTitle(info) }),
+      ` · Poss ${app.sit.sitGame.possession} · ${app.install.book.displayName}`
     );
   } else {
     els.where.replaceChildren(Object.assign(document.createElement("b"), { textContent: app.install.book.displayName }), ` · Drive ${Math.min(app.game.total, app.game.index + 1)} of ${app.game.total} · ${d.name}`);
@@ -1533,7 +1536,7 @@ function handlePreSnapStoppage(ev) {
   }
   // Official stoppage breaks no-huddle and stops the clock before the snap.
   app.lastCall = null;
-  app.section = sectionFor(d, app.called);
+  app.section = sectionFor(d, app.called, app.sit ? sit() : null);
   app.quick = quickCalls(app.install, app.section, sit());
   const tempo = app.quick[0].call.tempo;
   if (app.sheetCall) app.sheetCall = { ...app.sheetCall, tempo };
