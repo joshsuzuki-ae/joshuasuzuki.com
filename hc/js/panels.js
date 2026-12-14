@@ -400,6 +400,42 @@ function routeSelect(row, handlers) {
   return sel;
 }
 
+function buildRouteOrd(row, handlers) {
+  return h(
+    "div",
+    { class: "hc-rord" },
+    row.readNum
+      ? h("span", { class: "hc-rnum", vars: { "--rc": readColor(row.readNum) }, text: String(row.readNum), title: `Read #${row.readNum}` })
+      : h("span", { class: "hc-rnum blk", text: "–", title: "Not in progression" }),
+    row.readNum
+      ? h(
+          "span",
+          { class: "hc-rmv" },
+          h("button", { type: "button", disabled: !row.canMoveUp, title: "Move earlier in progression (U)", onclick: () => handlers.moveRead(row.role, -1) }, "▲"),
+          h("button", { type: "button", disabled: !row.canMoveDown, title: "Move later in progression", onclick: () => handlers.moveRead(row.role, 1) }, "▼")
+        )
+      : null
+  );
+}
+
+function buildRouteDepth(row, handlers) {
+  return row.depthWhy
+    ? h("span", { class: "hc-rfix", title: row.depthWhy, text: row.depthShort })
+    : h(
+        "div",
+        { class: "hc-rdepth", title: `Break depth (${row.depthMin}–${row.depthMax} yd) — defense reacts to depth` },
+        h("button", { type: "button", disabled: row.depth <= row.depthMin, onclick: () => handlers.stepDepth(row.role, -1) }, "−"),
+        h("span", { class: row.depthCustom ? "mod" : "", text: `${row.depth}y` }),
+        h("button", { type: "button", disabled: row.depth >= row.depthMax, onclick: () => handlers.stepDepth(row.role, 1) }, "+")
+      );
+}
+
+function buildRouteBreak(row, handlers) {
+  return row.breakWhy
+    ? h("button", { class: "hc-rbrk off", type: "button", disabled: true, title: row.breakWhy, text: row.breakShort })
+    : h("button", { class: `hc-rbrk${row.breakMod ? " mod" : ""}`, type: "button", title: row.breakTip, onclick: () => handlers.flipBreak(row.role), text: row.breakLabel });
+}
+
 function buildRoutesCol(b, handlers) {
   return h(
     "div",
@@ -412,35 +448,11 @@ function buildRoutesCol(b, handlers) {
         h(
           "div",
           { class: `hc-rrow${b.focusCol === 2 && b.focusRow === idx ? " sel" : ""}`, "data-rrow": String(idx), onpointerdown: () => handlers.focusRow(idx) },
-          h(
-            "div",
-            { class: "hc-rord" },
-            row.readNum
-              ? h("span", { class: "hc-rnum", vars: { "--rc": readColor(row.readNum) }, text: String(row.readNum), title: `Read #${row.readNum}` })
-              : h("span", { class: "hc-rnum blk", text: "–", title: "Not in progression" }),
-            row.readNum
-              ? h(
-                  "span",
-                  { class: "hc-rmv" },
-                  h("button", { type: "button", disabled: !row.canMoveUp, title: "Move earlier in progression (U)", onclick: () => handlers.moveRead(row.role, -1) }, "▲"),
-                  h("button", { type: "button", disabled: !row.canMoveDown, title: "Move later in progression", onclick: () => handlers.moveRead(row.role, 1) }, "▼")
-                )
-              : null
-          ),
+          buildRouteOrd(row, handlers),
           h("span", { class: "hc-rwho", title: `${row.label} (${row.pos})` }, h("b", { text: row.label }), h("small", { text: row.pos })),
           routeSelect(row, handlers),
-          row.depthWhy
-            ? h("span", { class: "hc-rfix", title: row.depthWhy, text: row.depthShort })
-            : h(
-                "div",
-                { class: "hc-rdepth", title: `Break depth (${row.depthMin}–${row.depthMax} yd) — defense reacts to depth` },
-                h("button", { type: "button", disabled: row.depth <= row.depthMin, onclick: () => handlers.stepDepth(row.role, -1) }, "−"),
-                h("span", { class: row.depthCustom ? "mod" : "", text: `${row.depth}y` }),
-                h("button", { type: "button", disabled: row.depth >= row.depthMax, onclick: () => handlers.stepDepth(row.role, 1) }, "+")
-              ),
-          row.breakWhy
-            ? h("button", { class: "hc-rbrk off", type: "button", disabled: true, title: row.breakWhy, text: row.breakShort })
-            : h("button", { class: `hc-rbrk${row.breakMod ? " mod" : ""}`, type: "button", title: row.breakTip, onclick: () => handlers.flipBreak(row.role), text: row.breakLabel }),
+          buildRouteDepth(row, handlers),
+          buildRouteBreak(row, handlers),
           h("button", {
             class: `hc-rhot${row.hot ? " on" : ""}`,
             type: "button",
@@ -453,6 +465,70 @@ function buildRoutesCol(b, handlers) {
       )
     )
   );
+}
+
+// Fast incremental patch for route-row mutations (depth, break, read order, hot,
+// non-screen route swap): reuses all five 40-option <select> elements in place
+// instead of rebuilding the entire Draw Up panel DOM.
+export function patchBuilderRoutes(el, m, handlers) {
+  const rowEls = el.querySelectorAll(".hc-rrow");
+  if (rowEls.length !== m.rows.length) return false;
+  const callEl = el.querySelector(".hc-call");
+  if (callEl) callEl.replaceChildren(...m.tokens.map((t) => h("span", { class: `tok tok-${t.kind}`, text: t.text })));
+  const sendBtn = el.querySelector(".hc-send");
+  if (sendBtn) {
+    sendBtn.disabled = !!m.invalid;
+    if (m.invalid) sendBtn.title = m.invalid;
+    else sendBtn.removeAttribute("title");
+  }
+  const saveBtn = el.querySelector(".hc-saved-right .hc-mini-btn.accent");
+  if (saveBtn) {
+    saveBtn.disabled = !!m.invalid;
+    saveBtn.title = m.invalid || "Save this call to a hotkey (N)";
+  }
+  const hintEl = el.querySelector(".hc-hint");
+  if (hintEl) {
+    hintEl.textContent = m.invalid || m.hint;
+    hintEl.classList.toggle("err", !!m.invalid);
+  }
+  const countEl = el.querySelector(".hc-rcol h4 span");
+  if (countEl) countEl.textContent = m.action === "run" ? "Run blocking" : `${m.routesOut} out`;
+  if (m.clearedDesignOn) {
+    el.querySelectorAll('.hc-bcol[data-bcol="1"] .hc-bscroll .on').forEach((n) => n.classList.remove("on"));
+  }
+  const slotEls = el.querySelectorAll(".hc-saved-slots > *");
+  slotEls.forEach((node, idx) => {
+    const isOn = idx === m.activeSavedSlot;
+    if (node.classList.contains("hc-sv-wrap")) {
+      node.classList.toggle("on", isOn);
+      const btn = node.querySelector(".hc-sv");
+      if (btn) btn.classList.toggle("on", isOn);
+    }
+  });
+  m.rows.forEach((row, idx) => {
+    const rEl = rowEls[idx];
+    rEl.classList.toggle("sel", m.focusCol === 2 && m.focusRow === idx && !m.subs);
+    const oldOrd = rEl.children[0];
+    if (oldOrd) oldOrd.replaceWith(buildRouteOrd(row, handlers));
+    const sel = rEl.children[2];
+    if (sel && sel.tagName === "SELECT") {
+      if (sel.value !== row.route) sel.value = row.route;
+      sel.disabled = !!row.locked;
+      if (row.lockWhy) sel.title = row.lockWhy;
+      else sel.removeAttribute("title");
+    }
+    const oldDepth = rEl.children[3];
+    if (oldDepth) oldDepth.replaceWith(buildRouteDepth(row, handlers));
+    const oldBrk = rEl.children[4];
+    if (oldBrk) oldBrk.replaceWith(buildRouteBreak(row, handlers));
+    const hotBtn = rEl.children[5];
+    if (hotBtn) {
+      hotBtn.classList.toggle("on", !!row.hot);
+      hotBtn.disabled = !!row.hotWhy;
+      hotBtn.title = row.hotWhy || "Hot read against a free rusher";
+    }
+  });
+  return true;
 }
 
 function buildMotionProtCol(b, handlers) {
@@ -562,8 +638,11 @@ export function renderResult(el, fb, info, onNext) {
       "div",
       { class: "hc-res-main" },
       h("div", { class: "hc-head" }, h("strong", { class: fb.headline.tone, text: fb.headline.text }), h("span", { text: info.next })),
-      h("div", { class: "hc-verdict" }, h("span", { class: `hc-grade g-${fb.letter}`, title: "The call's grade against this defense", text: fb.letter }), h("span", { text: fb.verdict })),
-      h("div", { class: "hc-odds", text: `The call against this look, replayed ${g.n} times: ${pct(g.success)} success, ${g.yards >= 0 ? "+" : ""}${g.yards.toFixed(1)} yards a play.` }),
+      h("div", { class: "hc-verdict" }, h("span", { class: `hc-grade${fb.pending ? "" : ` g-${fb.letter}`}`, title: "The call's grade against this defense", text: fb.letter }), h("span", { text: fb.verdict })),
+      h(
+        "div",
+        { class: "hc-odds", text: fb.pending ? `Grading the call across ${g.n} replays…` : `The call against this look, replayed ${g.n} times: ${pct(g.success)} success, ${g.yards >= 0 ? "+" : ""}${g.yards.toFixed(1)} yards a play.` }
+      ),
       h("ul", { class: "hc-why" }, ...fb.reasons.map((r) => h("li", { class: r.tone, text: r.text })))
     ),
     h(

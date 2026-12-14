@@ -318,11 +318,13 @@ export function createGrader(spec, n = 12) {
     }
     return i >= n;
   };
+  const done = () => i >= n;
+  const progress = () => ({ done: i, total: n });
   const result = () => {
     while (!step());
     return { n, yards: t.yards / n, success: t.wins / n, sack: t.sacks / n, int: t.picks / n, comp: t.throws ? t.comps / t.throws : null };
   };
-  return { step, result };
+  return { step, done, progress, result };
 }
 
 export function gradeCall(spec, n = 12) {
