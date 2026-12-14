@@ -14,8 +14,8 @@
     <meta name="description" content="Be the head coach: build the call from your play sheet and see why it worked." />
     <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
     <link rel="stylesheet" href="/qb/styles.css?v=2" />
-    <link rel="stylesheet" href="/hc/styles.css?v=1" />
-    <link rel="modulepreload" href="/hc/js/main.js?v=1" />
+    <link rel="stylesheet" href="/hc/styles.css?v=2" />
+    <link rel="modulepreload" href="/hc/js/main.js?v=2" />
     <link rel="modulepreload" href="/qb/js/sim/engine.js" />
     <link rel="modulepreload" href="/qb/js/render/renderer.js" />
   </head>
@@ -28,6 +28,7 @@
         </a>
         <div class="hc-where" data-where></div>
         <div class="top-actions">
+          <button class="icon-btn" type="button" data-chalkboard title="Draw up and save calls with no clock running (D)">Chalkboard <kbd>D</kbd></button>
           <button class="icon-btn" type="button" data-sound aria-label="Sound">Sound</button>
           <button class="icon-btn" type="button" data-view title="Broadcast or all-22 camera (V)">All-22</button>
           <button class="icon-btn" type="button" data-help aria-label="How to play">?</button>
@@ -52,6 +53,6 @@
 
     <div class="overlay" data-overlay hidden></div>
 
-    <script type="module" src="/hc/js/main.js?v=1"></script>
+    <script type="module" src="/hc/js/main.js?v=2"></script>
   </body>
 </html>
