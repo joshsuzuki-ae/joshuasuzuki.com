@@ -1168,7 +1168,8 @@ test("a screen plays out on QB1's convoy, is never thrown hot, and the card says
     }
   }
   assert.ok(caught / thrown > 0.74, `${caught} of ${thrown} caught`);
-  assert.ok(yards / caught > 8.3 && yards / caught < 9.7, `${(yards / caught).toFixed(1)} yards a catch`);
+  // 10.2 yd/catch now that the man defender runs across with jet motion on jet-sweep-rb-screen instead of freezing on the screen side.
+  assert.ok(yards / caught > 9.5 && yards / caught < 10.9, `${(yards / caught).toFixed(1)} yards a catch`);
 });
 
 // What the language leaves to each JavaScript engine to round (the list the engine's own check uses,
@@ -1633,5 +1634,142 @@ test("playtest batch 2: clock stoppages, FG range cap, and Q2 two-minute section
   // Q4 when leading inside 2:00 stays fourMinute (run the clock out), trailing/tied uses twoMinute.
   assert.equal(m.sheet.sectionFor({ down: 1, togo: 10, los: 25, quarter: 4, clock: 115, us: 14, them: 7 }, 0), "fourMinute");
   assert.equal(m.sheet.sectionFor({ down: 1, togo: 10, los: 25, quarter: 4, clock: 115, us: 7, them: 14 }, 0), "twoMinute");
+});
+
+test("playtest batch 3: motion follower & post-shift set, pre-snap defender spacing, run-film separation, and non-contradictory repeat feedback", async () => {
+  const m = await modules();
+  const { COVERAGES } = await load("qb/js/sim/defense.js");
+  const { FORMATIONS } = await load("qb/js/sim/offense.js");
+  const { createRunFilm } = await load("qb/js/sim/run-film.js");
+  const { DT } = await load("qb/js/sim/engine.js");
+  const team = m.roster.createTeam();
+
+  // Broken #2a: Man defender follows non-jet Zip motion across instead of freezing, and offense pauses before snapping.
+  const zipCall = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "aceTwins", dir: 1, motion: "across", protection: "weak", play: "dagger-stick", tempo: "normal" });
+  let manFollowersChecked = 0;
+  for (let seed = 1; seed <= 12; seed++) {
+    const play = m.snap.createPlay({ call: zipCall, defense: neutral({ coverage: "cover1", personnel: "nickel" }), sit: SIT, seed, team, lineup: m.roster.lineupFor(team, FORMATIONS.aceTwins) });
+    const s = play.state;
+    let fid = null, fStartX = null, fEndX = null, motionEndT = null, snapT = null, maxOff = 0;
+    for (let i = 0; i < 600; i++) {
+      if (s.motion && s.motion.followerId && !fid) {
+        fid = s.motion.followerId;
+        fStartX = s.byId[fid].x;
+      }
+      if (s.motion && s.motion.done && motionEndT === null) {
+        motionEndT = s.t;
+        if (fid) fEndX = s.byId[fid].x;
+      }
+      const prevPhase = s.phase;
+      const prevT = s.t;
+      play.tick();
+      if (prevPhase === "presnap" && s.phase === "live") {
+        snapT = prevT;
+        for (const d of s.defense) {
+          const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+          const k = blitzer ? Math.min(1, (s.tell || 0) * 1.25) : s.tell || 0;
+          const tx = d.show.x + (d.truePre.x - d.show.x) * k;
+          const ty = d.show.y + (d.truePre.y - d.show.y) * k;
+          maxOff = Math.max(maxOff, Math.hypot(d.x - tx, d.y - ty));
+        }
+        break;
+      }
+    }
+    if (fid) {
+      manFollowersChecked++;
+      assert.ok(Math.abs(fEndX - fStartX) > 5, `seed ${seed}: follower moved ${Math.abs(fEndX - fStartX).toFixed(2)} yd`);
+      assert.ok(snapT - motionEndT >= 0.58, `seed ${seed}: pause ${(snapT - motionEndT).toFixed(3)} s after Zip`);
+      assert.ok(maxOff <= 0.75, `seed ${seed}: defender off landmark by ${maxOff.toFixed(2)} yd at snap`);
+    }
+  }
+  assert.ok(manFollowersChecked >= 3, `checked ${manFollowersChecked} Zip man-follower snaps`);
+
+  // Broken #2b: Shift pauses at least 1.0 s (NFL Rule 7-4-7) and defense resets before snap.
+  const shiftCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "shift", protection: "weak", play: "drift", tempo: "normal" });
+  const shiftPlay = m.snap.createPlay({ call: shiftCall, defense: neutral({ coverage: "cover3", personnel: "base" }), sit: SIT, seed: 7, team, lineup: m.roster.lineupFor(team, FORMATIONS.iPro) });
+  let shiftEndT = null, shiftSnapT = null, shiftMaxOff = 0;
+  for (let i = 0; i < 600; i++) {
+    const s = shiftPlay.state;
+    if (s.motion && s.motion.done && shiftEndT === null) shiftEndT = s.t;
+    const prevPhase = s.phase;
+    const prevT = s.t;
+    shiftPlay.tick();
+    if (prevPhase === "presnap" && s.phase === "live") {
+      shiftSnapT = prevT;
+      for (const d of s.defense) {
+        const k = s.tell || 0;
+        const tx = d.show.x + (d.truePre.x - d.show.x) * k;
+        const ty = d.show.y + (d.truePre.y - d.show.y) * k;
+        shiftMaxOff = Math.max(shiftMaxOff, Math.hypot(d.x - tx, d.y - ty));
+      }
+      break;
+    }
+  }
+  assert.ok(shiftSnapT - shiftEndT >= 0.98, `shift pause ${(shiftSnapT - shiftEndT).toFixed(3)} s < 1.0 s`);
+  assert.ok(shiftMaxOff <= 0.75, `shift defender off landmark by ${shiftMaxOff.toFixed(2)} yd`);
+
+  // Broken #2c: Milk tempo + any motion/shift never causes delay of game.
+  for (const motion of ["orbit", "shift", "across", "return", "jet"]) {
+    const form = motion === "shift" ? "iPro" : "gunDoubles";
+    const pers = motion === "shift" ? "21" : "11";
+    const c = m.call.normalizeCall({ book: "shanahan", personnel: pers, formation: form, dir: 1, motion, protection: "weak", play: motion === "shift" ? "drift" : "dagger-stick", tempo: "milk" });
+    const p = m.snap.createPlay({ call: c, defense: neutral({ coverage: "cover3", personnel: pers === "21" ? "base" : "nickel" }), sit: SIT, seed: 11, team, lineup: m.roster.lineupFor(team, FORMATIONS[form]) });
+    assert.notEqual(m.snap.runToEnd(p).kind, "delay", `milk + ${motion} must not delay`);
+  }
+
+  // Broken #3a: No defenders spawn stacked (including WILL/SAM in Base zero-shell).
+  for (const formKey of Object.keys(FORMATIONS)) {
+    const f = FORMATIONS[formKey];
+    for (const covKey of Object.keys(COVERAGES)) {
+      for (const pers of ["base", "nickel", "dime"]) {
+        const call = { book: "shanahan", personnel: f.personnel, formation: formKey, dir: 1, motion: "none", protection: "weak", play: "drift", tag: "none", tempo: "normal" };
+        const st = m.snap.buildSnap({ call, defense: neutral({ coverage: covKey, personnel: pers }), sit: SIT, seed: 1, team, lineup: m.roster.lineupFor(team, f) });
+        for (let i = 0; i < st.defense.length; i++) {
+          for (let j = i + 1; j < st.defense.length; j++) {
+            const d = Math.hypot(st.defense[i].x - st.defense[j].x, st.defense[i].y - st.defense[j].y);
+            assert.ok(d >= 0.7, `${formKey} ${covKey} ${pers}: ${st.defense[i].role}/${st.defense[j].role} only ${d.toFixed(2)} yd apart`);
+          }
+        }
+      }
+    }
+  }
+
+  // Broken #3b: Run-film body separation prevents severe teammate/OL overlap without altering yardage.
+  const wzCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "none", protection: "weak", play: "wide-zone", tempo: "normal" });
+  const wzPlay = m.snap.createPlay({ call: wzCall, defense: neutral({ coverage: "cover3", personnel: "base" }), sit: SIT, seed: 3, team, lineup: m.roster.lineupFor(team, FORMATIONS.iPro) });
+  m.snap.runToEnd(wzPlay);
+  const film = createRunFilm(wzPlay.state, wzPlay.run);
+  let severe = 0;
+  for (let i = 0; i < 600 && !film.step(DT); i++) {
+    m.snap.separateRunFilm(wzPlay.state, film);
+    const rb = wzPlay.state.byRole.rb;
+    const all = [...wzPlay.state.offense, ...wzPlay.state.defense];
+    for (let a = 0; a < all.length; a++) {
+      for (let b = a + 1; b < all.length; b++) {
+        if ((all[a].id === rb.id && all[b].id === film.tackler) || (all[b].id === rb.id && all[a].id === film.tackler)) continue;
+        if (Math.hypot(all[a].x - all[b].x, all[a].y - all[b].y) < 0.35) severe++;
+      }
+    }
+  }
+  assert.ok(film.done, "run film finished cleanly");
+  assert.equal(severe, 0, `${severe} severe overlap frames in run film`);
+
+  // Broken #13: Result card never contradicts itself on repeated calls.
+  const dc = m.defenseAi.createCoordinator(m.random.createRng("b13-test"));
+  const driftCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "none", protection: "weak", play: "drift", tempo: "normal" });
+  for (let i = 0; i < 3; i++) {
+    const d = m.defenseAi.callDefense(dc, SIT, driftCall, m.knobs.KNOBS, { coverage: "cover3" });
+    m.defenseAi.recordPlay(dc, SIT, driftCall, d, { kind: "complete", yards: 9, success: true });
+  }
+  const repDef = m.defenseAi.callDefense(dc, SIT, driftCall, m.knobs.KNOBS, { coverage: "cover1" });
+  const repPlay = m.snap.createPlay({ call: driftCall, defense: repDef, sit: SIT, seed: 42, team, lineup: m.roster.lineupFor(team, FORMATIONS.iPro) });
+  const repRes = m.snap.runToEnd(repPlay);
+  const repEntry = { gained: m.snap.gainOf(repRes), td: !!repRes.td, firstDown: m.snap.gainOf(repRes) >= 10 };
+  const fbGood = m.feedback.explain(repPlay, repEntry, { n: 12, yards: 8.5, success: 0.58, sack: 0, int: 0, comp: 0.7 });
+  const fbBad = m.feedback.explain(repPlay, repEntry, { n: 12, yards: 2.0, success: 0.25, sack: 0.1, int: 0, comp: 0.4 });
+  assert.ok(!fbGood.reasons.some((r) => /is a look Drift beats/.test(r.text)), "non-fit coverage must not claim 'is a look Drift beats'");
+  assert.ok(!fbGood.reasons.some((r) => /called a coverage to take it away/.test(r.text)), "A/B grade must not contradict with 'called a coverage to take it away'");
+  assert.ok(fbBad.reasons.some((r) => /takes Drift away/.test(r.text)), "D grade reports coverage took call away");
+  assert.ok(fbBad.reasons.some((r) => /called a coverage to take it away/.test(r.text)), "D grade repeat bullet matches");
 });
 
