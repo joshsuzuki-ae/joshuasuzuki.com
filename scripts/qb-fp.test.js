@@ -1829,6 +1829,15 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   assert.match(mainSrc, /if \(!game\.options\.snapOptions \|\| \(game\.keyed && game\.keyed\[game\.index\]\)\) closeOverlay\(\);/, "Unshipped date keeps loading overlay up until keySlot finishes");
   assert.match(mainSrc, /if \(verdicts && !verdicts\.dates\.has\(day\)\) return null;/, "Unshipped date skips 404 fetch for missing first-snaps file");
   assert.match(mainSrc, /if \(picture && !clock\.manual && !stageReady\(\)\) \{[\s\S]*pendingCloseOverlay = true;/, "Shipped and unshipped dates keep the loading overlay up until the first full frame with players ready is drawn");
+  assert.match(mainSrc, /function stageReady\(\) \{\s*return !!app\.state && firstFrameState === app\.state && hudState === app\.state && playersReady\(\);\s*\}/, "NEW-P5-1: overlay holds until the launched snap itself has painted both its first 3D frame and its HUD");
+  assert.match(mainSrc, /draw\(app\.preview, now, \{ labels: false, dt: 0, preview: true \}\);/, "NEW-P5-1: menu preview frame never marks an active snap ready");
+  assert.match(mainSrc, /lineChip\.hidden = !\(s\.phase === "presnap" && !app\.huddle && !open && !situationHold\(\) && !app\.sitSnap && !app\.sideline && lineChip\.childElementCount > 0\);/, "NEW-P5-1: lineChip never reveals as an empty pill before HUD populates");
+  assert.match(mainSrc, /if \(s && !app\.paused && !pendingCloseOverlay\)/, "NEW-P5-1: simulation clock stays frozen while the loading overlay holds");
+  assert.match(css, /\.fp-stage:has\(\.fp-play:not\(\[hidden\]\)\) \.radio \{\s*top: max\(134px, 26vh\);\s*bottom: auto;/, "NEW-P5-3: radio bar clears the end-zone videoboard when wristband is open");
+  assert.match(css, /\.fp \.radio \{[\s\S]*background: rgba\(8, 12, 20, 0\.96\);[\s\S]*animation: none;/, "NEW-P5-3: radio bar uses high-contrast opaque glass with no semi-transparent fade-in");
+  assert.match(css, /\.fp \.radio \.rw \{\s*color: #9cb0cc;\s*\}/, "NEW-P5-3: upcoming radio call words exceed 4.5:1 contrast over any background");
+  assert.match(css, /\.fp-side \.card \{[\s\S]*background: rgba\(10, 15, 26, 0\.96\);[\s\S]*backdrop-filter: blur\(10px\);/, "NEW-P5-3: dead-ball grade card stays opaque and readable over bright stands and helmets");
+  assert.doesNotMatch(css, /@keyframes fp-side-in \{[^}]*opacity:\s*0/, "NEW-P5-3: side panel slides in at full opacity so cards never bleed through on arrival");
   assert.match(mainSrc, /if \(k === 1 && prevLineK < 0\.95\) \{\s*view\.snapped = true;/, "Skipping from huddle to line snaps under-center framing immediately without FOV bounce");
   assert.match(mainSrc, /app\.eyeOff = \[cam\.x - me\.eye\[0\], cam\.y - me\.eye\[1\], cam\.z - me\.eye\[2\]\];/, "Un-hiding QB after under-center pull-back bridges eye offset smoothly");
 

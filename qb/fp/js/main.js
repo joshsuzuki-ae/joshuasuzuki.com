@@ -988,6 +988,9 @@ const sitUiCtrl = {
 
 function startSituationGame(situationOrId) {
   app.preview = null;
+  app.state = null;
+  firstFrameState = null;
+  hudState = null;
   if (!pictureReady && !initPicture({ preview: false })) return false;
   pendingResume = null;
   snapOptions.playerEyes = scheme() === "mouse";
@@ -1016,6 +1019,9 @@ function warmDaily() {
 let pendingResume = null;
 async function newGame({ resume = null, fresh = false } = {}) {
   app.preview = null;
+  app.state = null;
+  firstFrameState = null;
+  hudState = null;
   warmDaily();
   if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
   snapOptions.playerEyes = scheme() === "mouse";
@@ -1220,7 +1226,7 @@ function syncPlayCard() {
   const s = app.state;
   const open = playCard.isOpen(s);
   playEl.hidden = !open;
-  if (s) lineChip.hidden = !(s.phase === "presnap" && !app.huddle && !open && !situationHold() && !app.sitSnap && !app.sideline);
+  if (s) lineChip.hidden = !(s.phase === "presnap" && !app.huddle && !open && !situationHold() && !app.sitSnap && !app.sideline && lineChip.childElementCount > 0);
   const pb = actions.querySelector("[data-play-btn]");
   if (pb) {
     pb.classList.toggle("on", open);
@@ -1307,6 +1313,7 @@ function flushUI() {
   refreshStrip();
   refreshHud();
   syncBottomClearance();
+  if (app.state && hudTl.childElementCount > 0) hudState = app.state;
 }
 
 // What his eyes did to the middle safety on this snap, worked out once after
@@ -1676,12 +1683,12 @@ function refreshHud() {
   reticle.hidden = !aiming;
   stage.classList.toggle("aim", aiming);
   // The protection calls in force, while he's at the line (and wristband is closed).
-  const line = s.phase === "presnap" && !app.huddle && !playCard.isOpen(s) && !hold && !app.sitSnap && !app.sideline;
-  lineChip.hidden = !line;
-  if (line) {
+  const atLine = s.phase === "presnap" && !app.huddle && !hold && !app.sitSnap && !app.sideline;
+  if (atLine) {
     const c = protectionCalls(s);
     clear(lineChip).append(h("span", {}, "Mike ", h("b", { text: c.mike })), h("span", {}, "Slide ", h("b", { text: c.slide < 0 ? "◀ Lion" : "Ram ▶" })), h("small", { text: c.by === "you" ? "your call" : "the center's call" }));
   }
+  lineChip.hidden = !(atLine && !playCard.isOpen(s));
   syncPlayCard();
   if (s.phase === "dead" || app.replay || !lowerThird.hidden) rhythm.hidden = true;
   // The scramble choice.
@@ -2129,7 +2136,8 @@ $("[data-help]").addEventListener("click", () => showHelp());
 
 // ---------------------------------------------------------------- overlays
 
-let firstFrameReady = false;
+let firstFrameState = null;
+let hudState = null;
 let pendingCloseOverlay = false;
 let revealWait = 0;
 
@@ -2140,10 +2148,11 @@ function playersReady() {
 }
 
 function stageReady() {
-  return firstFrameReady && playersReady();
+  return !!app.state && firstFrameState === app.state && hudState === app.state && playersReady();
 }
 
 function closeOverlay() {
+  if (app.state && ui.dirty) flushUI();
   if (picture && !clock.manual && !stageReady()) {
     const showingSpinner = !overlay.hidden && !!overlay.querySelector(".loading");
     if (!showingSpinner) {
@@ -2578,7 +2587,7 @@ function showPreview() {
 
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
-function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60 } = {}) {
+function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60, preview = false } = {}) {
   const ser = isSituation() && app.game && app.game.sitGame ? app.game.sitGame.series : null;
   if (app.sitSnap) {
     const ss = app.sitSnap;
@@ -2601,7 +2610,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       lines: showLines(),
       ballScale: ss.state.ball.state === "air" ? 1.5 : 1,
     });
-    if (playersReady()) firstFrameReady = true;
+    if (!preview && app.state && playersReady()) firstFrameState = app.state;
     ss.firstFrame = false;
     app.cut = false;
     app.qbHidden = false;
@@ -2633,7 +2642,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       lines: false,
       ballScale: 1,
     });
-    if (playersReady()) firstFrameReady = true;
+    if (!preview && app.state && playersReady()) firstFrameState = app.state;
     app.cut = false;
     app.qbHidden = false;
     app.eyeOff = null;
@@ -2677,7 +2686,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const art = tele || ringKey ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}) } : undefined;
   const wasCut = app.cut;
   const out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });
-  if (playersReady()) firstFrameReady = true;
+  if (!preview && app.state && playersReady()) firstFrameState = app.state;
   app.cut = false;
   const me = out.players.get(s.qb.id);
   if (!hideQb) {
@@ -2795,10 +2804,10 @@ function frame(now, paint = true) {
   runTimers();
   const dtReal = Math.min(0.1, gap / 1000);
   const t0 = performance.now();
-  if (!document.hidden && !app.paused && governor.tick(gap)) applyScale();
+  if (!document.hidden && !app.paused && !pendingCloseOverlay && governor.tick(gap)) applyScale();
   if (bench && !bench.done) autopilot(dtReal);
   let s = app.state;
-  if (s && !app.paused) {
+  if (s && !app.paused && !pendingCloseOverlay) {
     if (app.sitSnap) {
       tickSitSnap(dtReal);
     } else {
@@ -2868,7 +2877,7 @@ function frame(now, paint = true) {
     viewCtx.qbY = app.preview.qb.y;
     viewCtx.mouseLook = false;
     updateView(view, app.preview, viewCtx, 0);
-    draw(app.preview, now, { labels: false, dt: 0 });
+    draw(app.preview, now, { labels: false, dt: 0, preview: true });
   }
   if (s && picture) {
     // Seconds since the last simulation step, as the main game passes it:
@@ -2907,13 +2916,17 @@ function frame(now, paint = true) {
       viewCtx.eye = view.mode === "helmet" ? app.eye : null;
       viewCtx.head = view.mode === "helmet" ? app.head : null;
     }
-    if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, app.paused ? 0 : dtReal);
+    const held = app.paused || pendingCloseOverlay;
+    if (!app.sitSnap && !app.sideline) updateView(view, ds, viewCtx, held ? 0 : dtReal);
     if (pendingCloseOverlay && revealWait > 0) {
       revealWait--;
     } else if (paint && (!pendingCloseOverlay || playersReady()) && (!app.paused || previewDirty || pendingCloseOverlay)) {
       previewDirty = false;
-      draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape, dt: app.paused ? 0 : dtReal });
-      if (pendingCloseOverlay && stageReady()) closeOverlay();
+      draw(ds, now, { ahead, huddle: k < 1, replay: !!app.replay, tape: flow.tape, dt: held ? 0 : dtReal });
+      if (pendingCloseOverlay) {
+        if (ui.dirty) flushUI();
+        if (stageReady()) closeOverlay();
+      }
     }
     if (k < 1) restorePlayers(s);
   }

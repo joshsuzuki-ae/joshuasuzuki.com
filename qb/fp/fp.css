@@ -256,6 +256,47 @@ body.fp {
 
 .fp .radio {
   bottom: calc(var(--fp-bot, 118px) + 14px);
+  background: rgba(8, 12, 20, 0.96);
+  border-color: rgba(52, 210, 123, 0.55);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(10px);
+  animation: none;
+}
+
+.fp .radio.cut {
+  border-color: rgba(255, 90, 79, 0.72);
+}
+
+.fp .radio.relay {
+  border-color: rgba(238, 242, 248, 0.36);
+}
+
+.fp .radio.cut .radio-src {
+  color: #ff8078;
+}
+
+.fp .radio .rw {
+  color: #9cb0cc;
+}
+
+.fp .radio .rw.said {
+  color: #f6f9ff;
+}
+
+.fp .radio .rw-kill.said {
+  color: #ff9c59;
+}
+
+.fp .radio .rw-protection.said {
+  color: #ff9e96;
+}
+
+.fp .radio .rw-count.said {
+  color: #ff99cf;
+}
+
+.fp .radio .rw-cut {
+  color: #ff8078;
 }
 
 .fp-stage:has(.fp-line:not([hidden])) .radio {
@@ -265,6 +306,23 @@ body.fp {
 .fp .lower-third {
   left: var(--s4);
   bottom: calc(var(--fp-bot, 118px) + 12px);
+  background: rgba(8, 12, 20, 0.96);
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(10px);
+}
+
+.fp .lower-third.enter {
+  animation: fp-lt-in 0.2s var(--ease) both;
+}
+
+@keyframes fp-lt-in {
+  from {
+    transform: translateX(-16px);
+  }
+  to {
+    transform: none;
+  }
 }
 
 /* Clear of the bottom strip and Stop tape dock. */
@@ -454,6 +512,12 @@ body.fp {
 /* ------------------------------------------------------------ side panel */
 /* The call in the huddle and the grade after the play: gone at the line. */
 .fp-side {
+  --text: #eef3fb;
+  --muted: #b8c6dc;
+  --faint: #9fb0c9;
+  --line: rgba(255, 255, 255, 0.14);
+  --line-2: rgba(255, 255, 255, 0.22);
+  --surface-3: #1b263d;
   position: absolute;
   top: 96px;
   right: var(--s4);
@@ -463,7 +527,7 @@ body.fp {
   flex-direction: column;
   gap: 6px;
   overflow: hidden;
-  animation: fp-side-in 0.2s var(--ease) both;
+  animation: fp-side-in 0.16s var(--ease) both;
 }
 
 .fp-side-scroll {
@@ -481,8 +545,42 @@ body.fp {
 }
 
 .fp-side .card {
-  background: rgba(13, 20, 34, 0.9);
+  background: rgba(10, 15, 26, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(10px);
+  color: var(--text);
   padding: var(--s3) var(--s4);
+}
+
+.fp-side .tag {
+  background: color-mix(in srgb, var(--c, #8a94a6) 80%, #ffffff);
+  color: #080d17;
+}
+
+.fp-side .callout {
+  background: rgba(22, 42, 74, 0.96);
+  color: #eef4ff;
+}
+
+.fp-side .callout.good {
+  background: rgba(14, 48, 34, 0.96);
+  color: #eefaf3;
+}
+
+.fp-side .sit-pill.sit-two-minute {
+  background: rgba(74, 30, 12, 0.96);
+  color: #ff9c59;
+}
+
+.fp-side .sit-pill.sit-run-out {
+  background: rgba(14, 52, 34, 0.96);
+  color: #5ce69a;
+}
+
+.fp-side .sit-pill.sit-comeback {
+  background: rgba(18, 42, 78, 0.96);
+  color: #82b8ff;
 }
 
 @media (max-height: 780px) {
@@ -632,11 +730,9 @@ body.fp {
 
 @keyframes fp-side-in {
   from {
-    opacity: 0;
-    transform: translateX(16px);
+    transform: translateX(12px);
   }
   to {
-    opacity: 1;
     transform: none;
   }
 }
@@ -992,8 +1088,27 @@ a.btn {
 }
 
 .fp-stage:has(.fp-play:not([hidden])) .radio {
-  top: 104px;
+  top: max(134px, 26vh);
   bottom: auto;
+  padding: 8px 14px 9px;
+}
+
+.fp-stage:has(.fp-play:not([hidden])) .radio .radio-text {
+  margin-top: 4px;
+  font-size: 19px;
+  line-height: 1.22;
+}
+
+@media (max-height: 780px) {
+  .fp-stage:has(.fp-play:not([hidden])) .radio {
+    padding: 7px 13px 8px;
+  }
+
+  .fp-stage:has(.fp-play:not([hidden])) .radio .radio-text {
+    margin-top: 3px;
+    font-size: 17px;
+    line-height: 1.2;
+  }
 }
 
 @media (min-width: 960px) and (min-height: 581px) {
