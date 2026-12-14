@@ -298,6 +298,13 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       return [(at % PLATE.across) / PLATE.across, 1 - (Math.floor(at / PLATE.across) + 1) / PLATE.down, 1 / PLATE.across, 1 / PLATE.down];
     },
   };
+  const gearMaterials = {
+    cloth: std({ roughness: 0.85, metalness: 0 }),
+    brace: std({ roughness: 0.42, metalness: 0.35 }),
+    hair: std({ roughness: 0.9, metalness: 0 }),
+    gear: std({ roughness: 0.32, metalness: 0.08 }),
+    visor: std({ color: "#d8ebff", transparent: true, opacity: 0.28, roughness: 0.08, metalness: 0.25, depthWrite: false, side: THREE.DoubleSide }),
+  };
   const bodies = createBodies({
     capacity: 22,
     numbers: true,
@@ -310,6 +317,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       skin: std({ roughness: 0.6, metalness: 0 }),
       shoe: std({ roughness: 0.5, metalness: 0 }),
       number: numberMat,
+      ...gearMaterials,
     },
   });
   scene.add(bodies.group);
@@ -358,6 +366,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
               helmet: std(HELMET),
               stripe: std({ roughness: 0.3, metalness: 0 }),
               mask: std({ roughness: 0.45, metalness: 0.3 }),
+              ...gearMaterials,
             },
             numbers: plates,
           });
