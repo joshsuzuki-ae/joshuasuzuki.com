@@ -8,7 +8,7 @@
 // defense.js `conceptBeats` reads it.
 export const CONCEPT_VALUE = {
   first10: {
-    stick: { cover0: 0.68, cover1: 0.99, cover1Blitz: 0.98, cover2: 1.05, tampa2: 1.06, twoMan: 0.92, cover3: 1.55, cover4: 1.21, cover6: 1.19, cover3Match: 1.55, palms: 1.2, cover1Dog: 1.01, fireZone: 1.34, simPressure: 1.02 },
+    stick: { cover0: 0.68, cover1: 0.99, cover1Blitz: 0.98, cover2: 1.05, tampa2: 1.06, twoMan: 0.92, cover3: 1.55, cover4: 1.19, cover6: 1.19, cover3Match: 1.55, palms: 1.2, cover1Dog: 1.01, fireZone: 1.31, simPressure: 1.02 },
     slantFlat: { cover0: 0.68, cover1: 0.88, cover1Blitz: 0.82, cover2: 1.14, tampa2: 1.07, twoMan: 0.89, cover3: 0.72, cover4: 0.62, cover6: 0.89, cover3Match: 0.76, palms: 0.64, cover1Dog: 0.78, fireZone: 1.02, simPressure: 0.86 },
     smash: { cover0: 0.75, cover1: 1.58, cover1Blitz: 1.6, cover2: 1.5, tampa2: 1.79, twoMan: 1.53, cover3: 1.14, cover4: 0.73, cover6: 1.32, cover3Match: 1.07, palms: 0.68, cover1Dog: 1.54, fireZone: 1.29, simPressure: 1.11 },
     mesh: { cover0: 0.81, cover1: 0.8, cover1Blitz: 0.82, cover2: 0.89, tampa2: 0.95, twoMan: 0.79, cover3: 1.01, cover4: 0.88, cover6: 1.03, cover3Match: 0.87, palms: 1.03, cover1Dog: 0.68, fireZone: 0.92, simPressure: 0.71 },
@@ -43,7 +43,7 @@ export const CONCEPT_VALUE = {
     fleaFlicker: { cover0: 1.49, cover1: 0.51, cover1Blitz: 0.27, cover2: 0.65, tampa2: 0.59, twoMan: 0.65, cover3: 0.75, cover4: 0.67, cover6: 0.93, cover3Match: 0.43, palms: 0.81, cover1Dog: 0.21, fireZone: 0.56, simPressure: 1.68 },
   },
   third3: {
-    stick: { cover0: 0.86, cover1: 1.11, cover1Blitz: 1.16, cover2: 1.1, tampa2: 1.12, twoMan: 1.09, cover3: 1.55, cover4: 1.16, cover6: 1.14, cover3Match: 1.55, palms: 1.13, cover1Dog: 1.19, fireZone: 1.14, simPressure: 0.92 },
+    stick: { cover0: 0.86, cover1: 1.11, cover1Blitz: 1.16, cover2: 1.02, tampa2: 0.94, twoMan: 1.09, cover3: 1.52, cover4: 1.15, cover6: 1.08, cover3Match: 1.55, palms: 1.13, cover1Dog: 1.19, fireZone: 1.21, simPressure: 0.92 },
     slantFlat: { cover0: 0.75, cover1: 1.07, cover1Blitz: 0.98, cover2: 1.25, tampa2: 1.2, twoMan: 1.06, cover3: 0.9, cover4: 0.8, cover6: 0.87, cover3Match: 0.91, palms: 0.82, cover1Dog: 0.98, fireZone: 1.02, simPressure: 0.98 },
     smash: { cover0: 0.98, cover1: 1.61, cover1Blitz: 1.6, cover2: 1.51, tampa2: 1.8, twoMan: 1.4, cover3: 1.25, cover4: 0.96, cover6: 1.41, cover3Match: 1.2, palms: 0.92, cover1Dog: 1.54, fireZone: 1.39, simPressure: 1.07 },
     mesh: { cover0: 0.9, cover1: 0.95, cover1Blitz: 0.91, cover2: 0.9, tampa2: 1, twoMan: 0.94, cover3: 1.06, cover4: 1.02, cover6: 1.03, cover3Match: 0.93, palms: 1.05, cover1Dog: 0.82, fireZone: 1.05, simPressure: 0.99 },
@@ -78,7 +78,7 @@ export const CONCEPT_VALUE = {
     fleaFlicker: { cover0: 1.49, cover1: 0.51, cover1Blitz: 0.27, cover2: 0.65, tampa2: 0.59, twoMan: 0.65, cover3: 0.75, cover4: 0.67, cover6: 0.93, cover3Match: 0.43, palms: 0.81, cover1Dog: 0.21, fireZone: 0.56, simPressure: 1.68 },
   },
   third8: {
-    stick: { cover0: 0.67, cover1: 1.1, cover1Blitz: 0.88, cover2: 1.21, tampa2: 1.23, twoMan: 0.93, cover3: 1.14, cover4: 0.97, cover6: 0.98, cover3Match: 1.02, palms: 1.26, cover1Dog: 0.88, fireZone: 1.15, simPressure: 0.95 },
+    stick: { cover0: 0.67, cover1: 1.1, cover1Blitz: 0.88, cover2: 1.21, tampa2: 1.23, twoMan: 0.93, cover3: 1.14, cover4: 0.97, cover6: 0.93, cover3Match: 0.98, palms: 1.26, cover1Dog: 0.88, fireZone: 1.14, simPressure: 0.95 },
     slantFlat: { cover0: 0.38, cover1: 0.73, cover1Blitz: 0.65, cover2: 1.07, tampa2: 1, twoMan: 0.82, cover3: 0.73, cover4: 0.57, cover6: 0.94, cover3Match: 0.75, palms: 0.53, cover1Dog: 0.65, fireZone: 0.88, simPressure: 0.78 },
     smash: { cover0: 1.39, cover1: 1.68, cover1Blitz: 1.6, cover2: 1.46, tampa2: 1.86, twoMan: 1.48, cover3: 1.01, cover4: 0.62, cover6: 1.31, cover3Match: 0.89, palms: 0.38, cover1Dog: 1.6, fireZone: 1.08, simPressure: 1.06 },
     mesh: { cover0: 0.8, cover1: 0.82, cover1Blitz: 0.72, cover2: 0.95, tampa2: 0.96, twoMan: 0.54, cover3: 0.87, cover4: 0.72, cover6: 0.89, cover3Match: 0.8, palms: 0.67, cover1Dog: 0.72, fireZone: 1.02, simPressure: 0.72 },
