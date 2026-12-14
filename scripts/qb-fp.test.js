@@ -1663,4 +1663,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(css, /\.fp-stage:has\(\.fp-side:not\(\[hidden\]\)\) \.toast \{/, "Long bark toasts stay clear left of .fp-side");
   assert.match(css, /\.fp-stage:has\(\.fp-line:not\(\[hidden\]\)\) \.radio \{/, "Coordinator radio clears lineChip cleanly");
   assert.match(css, /\.fp-side\.has-more \{/, "Scroll-for-more cue sits outside .fp-side without covering text");
+  assert.match(mainSrc, /function sitVideoboard\(game, sub\)/, "Sideline view passes live score/status to stadium videoboard");
+  assert.match(mainSrc, /if \(app\.sitSnap \|\| app\.sideline\) \{[\s\S]*panel\.hidden = true;/, "Sideline view hides side panel so result lives in one home (banner + sideline card)");
+  assert.match(css, /\.fp-stage\.sideline \.banner \{/, "Sideline banner and card sit stacked cleanly below the 3D videoboard");
 });

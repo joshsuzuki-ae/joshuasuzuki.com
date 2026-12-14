@@ -10,7 +10,7 @@ import { KNOBS } from "../../js/sim/knobs.js";
 import { cos, sin } from "../../js/sim/math.js";
 import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade } from "../../js/sim/game.js";
 import { createRng } from "../../js/sim/rng.js";
-import { CENTER_X } from "../../js/sim/field.js";
+import { CENTER_X, downLabel } from "../../js/sim/field.js";
 import { CONCEPTS } from "../../js/sim/offense.js";
 import { passerRating, bandOf, playText, dayCeiling } from "../../js/sim/grading.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../js/sim/playbooks.js";
@@ -24,7 +24,7 @@ import { createAudio } from "../../js/ui/audio.js";
 import { createGameEvents } from "../../js/app/game-events.js";
 import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../../js/app/snap-flow.js";
-import { MAX_FG_DIST, SPIKE_SET_TIME, fieldGoal } from "../../js/sim/series.js";
+import { MAX_FG_DIST, SPIKE_SET_TIME, fieldGoal, clockText, spotText } from "../../js/sim/series.js";
 import { createSituationsController } from "../../js/app/situations-flow.js";
 import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationPickerModal, situationSummaryModal } from "../../js/ui/situations-ui.js";
 import { shippedFirstSnap, hasShippedDay } from "../../js/app/first-snaps.js";
@@ -313,6 +313,7 @@ const flow = createSnapFlow({
       viewCtx.eye = viewCtx.head = null;
       app.sitSnap = null;
       app.sideline = null;
+      stage.classList.remove("sideline");
       if (sitBoard) sitBoard.hidden = true;
       app.cut = true;
       app.look.yaw = 0;
@@ -378,6 +379,25 @@ function clearSitBanner() {
   cancel(app.bannerTimer);
 }
 
+function sitVideoboard(game, sub) {
+  const ser = game && game.sitGame ? game.sitGame.series : null;
+  if (!ser || !game.situation) return null;
+  const homeScore = game.road ? ser.them : ser.us;
+  const awayScore = game.road ? ser.us : ser.them;
+  return {
+    top: `Q${ser.quarter} · ${clockText(ser.clock)}`,
+    main: `${homeScore} – ${awayScore}`,
+    sub: String(sub || "").toUpperCase(),
+  };
+}
+
+function nextPossessionSub(game) {
+  const ser = game && game.sitGame ? game.sitGame.series : null;
+  if (!ser) return "";
+  const dist = ser.los + ser.togo >= 100 ? "GOAL" : String(Math.max(1, Math.round(ser.togo)));
+  return `${downLabel(ser.down).toUpperCase()} & ${dist} · ${spotText(ser.los)}`;
+}
+
 function renderSidelineCard() {
   if (!sitBoard) return;
   const sl = app.sideline;
@@ -387,20 +407,22 @@ function renderSidelineCard() {
   }
   clear(sitBoard).append(
     h("span", { class: "sit-sl-tag", text: sl.tag }),
-    h("strong", { text: sl.title }),
-    sl.sub ? h("p", { text: sl.sub }) : null
+    ...(sl.lines || []).filter(Boolean).map((line) => h("p", { text: line }))
   );
   sitBoard.hidden = false;
 }
 
-function enterSideline(kind, tag, title, sub = "", { keepBanner = false } = {}) {
-  if (!keepBanner) clearSitBanner();
+function enterSideline(kind, { banner, tone = "", tag, lines = [], board = null }) {
+  clearBark();
+  clearSitBanner();
   lowerThird.hidden = true;
   radio.hidden = true;
   lineChip.hidden = true;
   playCard.close();
   app.sitSnap = null;
-  app.sideline = { kind, tag, title, sub };
+  app.sideline = { kind, tag, lines, board };
+  stage.classList.add("sideline");
+  if (banner) showBanner(banner, tone, { persist: true });
   app.cut = true;
   previewDirty = true;
   renderSidelineCard();
@@ -418,20 +440,23 @@ const sitCtrl = createSituationsController({
       app.theme = themeFor(game);
       app.sitSnap = null;
       app.sideline = null;
+      stage.classList.remove("sideline");
       if (sitBoard) sitBoard.hidden = true;
       stage.classList.toggle("is-situation", true);
       closeOverlay();
       buildDots();
     },
     bark: (text) => {
+      if (suppressSitBarkAudio) return;
       showBark(text);
-      if (suppressSitBarkAudio || !audio.enabled || !text) return;
+      if (!audio.enabled || !text) return;
       if (/^Timeout called|^Defense calls timeout/i.test(text)) sitWhistle("whistle");
     },
     banner: (text, tone) => {
+      if (suppressSitBannerAudio) return;
       showBanner(text, tone);
       if (text === "Delay of game") radio.hidden = true;
-      if (suppressSitBannerAudio || !audio.enabled) return;
+      if (!audio.enabled) return;
       if (/Warning/i.test(text)) sitWhistle("whistle");
       else if (/Delay/i.test(text)) {
         sitWhistle("whistle");
@@ -539,6 +564,7 @@ function startSitSnap(kind) {
   lineChip.hidden = true;
   playCard.close();
   app.sideline = null;
+  stage.classList.remove("sideline");
   if (sitBoard) sitBoard.hidden = true;
   const st = buildSitSnapState(kind, app.state, info.series);
   app.sitSnap = {
@@ -641,12 +667,15 @@ function finishSitSnap() {
     const prevKind = g.recap.prevOver && g.recap.prevOver.kind;
     if (prevKind === "safety" && audio.enabled) audio.react("sack", { offenseHome: sitOffenseHome() });
     else if (prevKind === "downs" && audio.enabled) audio.react("incomplete", { offenseHome: sitOffenseHome() });
-    enterSideline(
-      prevKind === "safety" ? "safety" : "opp",
-      "From your sideline · Change of possession",
-      prevKind === "safety" ? "Safety — opponent possession" : "Turned over on downs",
-      g.recap.opponentDrive ? g.recap.opponentDrive.note : ""
-    );
+    const prevNote = g.recap.prevOver ? g.recap.prevOver.note : "";
+    const oppNote = g.recap.opponentDrive ? g.recap.opponentDrive.note : "";
+    enterSideline(prevKind === "safety" ? "safety" : "opp", {
+      banner: prevKind === "safety" ? "Safety" : "Turnover on downs",
+      tone: "bad",
+      tag: "From your sideline · Opponent possession",
+      lines: [prevNote, oppNote].filter(Boolean),
+      board: sitVideoboard(g, nextPossessionSub(g)),
+    });
     return;
   }
   if (ser && ser.oppTimeouts < prevOppTo) sitWhistle("whistle");
@@ -719,7 +748,20 @@ function triggerSitFieldGoal() {
   clearSitBanner();
   radio.hidden = true;
   lowerThird.hidden = true;
-  const good = sitCtrl.doFieldGoal();
+  const preKickStop = !!(info.kickRunoff && (info.kickRunoff.hitsTwoMin || info.kickRunoff.expires));
+  let good;
+  if (preKickStop) {
+    good = sitCtrl.doFieldGoal();
+  } else {
+    suppressSitBarkAudio = true;
+    suppressSitBannerAudio = true;
+    try {
+      good = sitCtrl.doFieldGoal();
+    } finally {
+      suppressSitBarkAudio = false;
+      suppressSitBannerAudio = false;
+    }
+  }
   const g = app.game;
   if (g && g.specialResult && g.specialResult.kind === "fg") {
     const sp = g.specialResult;
@@ -727,9 +769,21 @@ function triggerSitFieldGoal() {
       audio.sfx("hit");
       audio.react(sp.good ? "bigPlay" : "incomplete", { offenseHome: sitOffenseHome() });
     }
-    enterSideline("fg", "From your sideline · Field goal", `${sp.dist}-yd Field Goal — ${sp.good ? "GOOD!" : "Missed"}`, sp.note, { keepBanner: true });
+    enterSideline("fg", {
+      banner: sp.good ? `${sp.dist}-yd FG GOOD!` : `${sp.dist}-yd FG Missed`,
+      tone: sp.good ? "good" : "bad",
+      tag: "From your sideline · Field goal",
+      lines: [sp.note],
+      board: sitVideoboard(g, sp.good ? `${sp.dist}-YD FG GOOD` : `${sp.dist}-YD FG MISSED`),
+    });
   } else if (g && g.recap) {
-    enterSideline("opp", "From your sideline · Opponent possession", "Opponent possession", g.recap.opponentDrive ? g.recap.opponentDrive.note : "");
+    const opp = g.recap.opponentDrive ? g.recap.opponentDrive.note : "";
+    enterSideline("opp", {
+      banner: "Your ball",
+      tag: "From your sideline · Opponent possession",
+      lines: [opp],
+      board: sitVideoboard(g, nextPossessionSub(g)),
+    });
   }
   return good;
 }
@@ -741,7 +795,20 @@ function triggerSitPunt() {
   radio.hidden = true;
   lowerThird.hidden = true;
   const drivesBefore = app.game && app.game.sitGame ? app.game.sitGame.drives.length : 0;
-  const ok = sitCtrl.doPunt();
+  const preKickStop = !!(info.kickRunoff && (info.kickRunoff.hitsTwoMin || info.kickRunoff.expires));
+  let ok;
+  if (preKickStop) {
+    ok = sitCtrl.doPunt();
+  } else {
+    suppressSitBarkAudio = true;
+    suppressSitBannerAudio = true;
+    try {
+      ok = sitCtrl.doPunt();
+    } finally {
+      suppressSitBarkAudio = false;
+      suppressSitBannerAudio = false;
+    }
+  }
   const g = app.game;
   const newDrive = g && g.sitGame && g.sitGame.drives.length > drivesBefore ? g.sitGame.drives[drivesBefore] : null;
   const punted = !!(newDrive && (newDrive.outcome === "punt" || (newDrive.over && newDrive.over.kind === "punt")));
@@ -753,7 +820,14 @@ function triggerSitPunt() {
     if (g && g.recap) {
       const opp = g.recap.opponentDrive ? g.recap.opponentDrive.note : "";
       const prev = g.recap.prevOver ? g.recap.prevOver.note : "Punted away.";
-      enterSideline("opp", "From your sideline · Punt & opponent drive", prev, opp);
+      const scored = g.recap.opponentDrive && g.recap.opponentDrive.points > 0;
+      enterSideline("opp", {
+        banner: scored ? "Opponent scored" : "Your ball",
+        tone: scored ? "bad" : "good",
+        tag: "From your sideline · Punt & defense",
+        lines: [prev, opp].filter(Boolean),
+        board: sitVideoboard(g, nextPossessionSub(g)),
+      });
     }
   }
   return ok;
@@ -765,13 +839,22 @@ function triggerSitTry(kind) {
   if (kind === "two") {
     clearSitBanner();
     app.sideline = null;
+    stage.classList.remove("sideline");
     if (sitBoard) sitBoard.hidden = true;
     return sitCtrl.chooseTry("two");
   }
   clearSitBanner();
   radio.hidden = true;
   lowerThird.hidden = true;
-  const ok = sitCtrl.chooseTry("pat");
+  let ok;
+  suppressSitBarkAudio = true;
+  suppressSitBannerAudio = true;
+  try {
+    ok = sitCtrl.chooseTry("pat");
+  } finally {
+    suppressSitBarkAudio = false;
+    suppressSitBannerAudio = false;
+  }
   if (ok && app.game && app.game.sitGame && app.game.sitGame.series) {
     const note = (app.game.sitGame.series.over && app.game.sitGame.series.over.note) || "Extra point complete.";
     const patGood = /good/i.test(note);
@@ -779,7 +862,13 @@ function triggerSitTry(kind) {
       audio.sfx("hit");
       audio.react(patGood ? "bigPlay" : "incomplete", { offenseHome: sitOffenseHome() });
     }
-    enterSideline("pat", "From your sideline · Extra point", patGood ? "PAT Good (+1)" : "PAT Missed", note, { keepBanner: true });
+    enterSideline("pat", {
+      banner: patGood ? "PAT Good" : "PAT Missed",
+      tone: patGood ? "good" : "bad",
+      tag: "From your sideline · Extra point",
+      lines: [note],
+      board: sitVideoboard(app.game, patGood ? "EXTRA POINT GOOD" : "EXTRA POINT MISSED"),
+    });
   }
   return ok;
 }
@@ -790,7 +879,15 @@ function triggerSitAdvance({ onside = false } = {}) {
   clearSitBanner();
   radio.hidden = true;
   lowerThird.hidden = true;
-  const step = sitCtrl.advancePossessionStep({ onside });
+  let step;
+  suppressSitBarkAudio = true;
+  suppressSitBannerAudio = true;
+  try {
+    step = sitCtrl.advancePossessionStep({ onside });
+  } finally {
+    suppressSitBarkAudio = false;
+    suppressSitBannerAudio = false;
+  }
   if (!step) return null;
   if (audio.enabled && step.kind !== "final") {
     if (onside) {
@@ -805,12 +902,37 @@ function triggerSitAdvance({ onside = false } = {}) {
     }
   }
   if (step.kind === "onsideRecovered") {
-    enterSideline("onside", "From your sideline · Onside kick", "ONSIDE KICK RECOVERED!", step.kickoff ? step.kickoff.note : "", { keepBanner: true });
+    enterSideline("onside", {
+      banner: "ONSIDE RECOVERED!",
+      tone: "good",
+      tag: "From your sideline · Onside kick",
+      lines: [step.kickoff ? step.kickoff.note : "Onside kick recovered — your ball at OWN 45."],
+      board: sitVideoboard(app.game, "ONSIDE RECOVERED · OWN 45"),
+    });
   } else if (step.kind !== "final" && app.game && app.game.recap) {
     const ko = step.kickoff ? step.kickoff.note : "";
     const opp = step.opponentDrive ? step.opponentDrive.note : "";
-    const title = onside && step.kickoff ? step.kickoff.note : step.halftime ? "Halftime — second half kickoff" : "Opponent possession complete";
-    enterSideline("opp", onside ? "From your sideline · Onside kick & defense" : "From your sideline · Opponent possession", title, opp || ko);
+    const scored = step.opponentDrive && step.opponentDrive.points > 0;
+    const banner = onside
+      ? "Onside failed"
+      : step.halftime
+        ? "Second half"
+        : scored
+          ? "Opponent scored"
+          : "Your ball";
+    const tone = onside || scored ? "bad" : "good";
+    const tag = onside
+      ? "From your sideline · Onside kick & defense"
+      : prevKind === "td" || prevKind === "fg"
+        ? "From your sideline · Kickoff & defense"
+        : "From your sideline · Opponent possession";
+    enterSideline("opp", {
+      banner,
+      tone,
+      tag,
+      lines: [ko, opp].filter(Boolean),
+      board: sitVideoboard(app.game, nextPossessionSub(app.game)),
+    });
   }
   return step;
 }
@@ -820,6 +942,7 @@ function triggerSitNext() {
   const g = app.game;
   if (g && g.recap) {
     app.sideline = null;
+    stage.classList.remove("sideline");
     if (sitBoard) sitBoard.hidden = true;
     clearSitBanner();
   }
@@ -1179,7 +1302,7 @@ function situationHold() {
 function refreshPanel() {
   const s = app.state;
   if (!s) return;
-  if (app.sitSnap) {
+  if (app.sitSnap || app.sideline) {
     clear(panel);
     panel.hidden = true;
     syncPanelScroll();
@@ -1362,7 +1485,13 @@ function refreshStrip() {
       k(["2"], "go for 2");
     } else if (hold.series && hold.series.over) {
       const scored = hold.series.over.kind === "td" || hold.series.over.kind === "fg";
-      text = hold.series.over.note || "";
+      text = app.sideline
+        ? hold.canOnside
+          ? "Choose kickoff or onside kick."
+          : mouse
+            ? "Click or press Space to continue."
+            : "Press Space to continue."
+        : hold.series.over.note || "";
       k(mouse ? ["Click"] : ["Space"], scored ? "kickoff" : "continue");
       if (hold.canOnside) k(["O"], "onside kick");
     }
@@ -1616,11 +1745,11 @@ function showBark(text) {
   barkTimer = later(() => (bark.hidden = true), 1500);
 }
 
-function showBanner(text, tone) {
+function showBanner(text, tone, { persist = false } = {}) {
   clear(hudCenter).append(h("div", { class: `big ${tone || ""}`, text }));
   hudCenter.hidden = false;
   cancel(app.bannerTimer);
-  app.bannerTimer = later(() => (hudCenter.hidden = true), 1400);
+  if (!persist) app.bannerTimer = later(() => (hudCenter.hidden = true), 1400);
 }
 
 function showLowerThird(entry) {
@@ -2060,6 +2189,9 @@ function showSituationSummary() {
   if (!g || !g.situation) return showMenu();
   clearSitBanner();
   app.sitSnap = null;
+  app.sideline = null;
+  stage.classList.remove("sideline");
+  if (sitBoard) sitBoard.hidden = true;
   if (audio.enabled) {
     sitWhistle("whistle");
     const achieved = !!(g.sitGame && g.sitGame.over && g.sitGame.over.achieved);
@@ -2370,9 +2502,10 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     hidden.clear();
     for (const p of s.offense) hidden.add(p.id);
     for (const p of s.defense) hidden.add(p.id);
+    const board = app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game));
     const boardState = ser
-      ? { ...s, phase: "dead", down: ser.down, togo: ser.togo, los: Math.max(1, Math.min(99, ser.los)), ball: { ...s.ball, state: "dead", x: -999, y: -999, z: -10 } }
-      : { ...s, phase: "dead", ball: { ...s.ball, state: "dead", x: -999, y: -999, z: -10 } };
+      ? { ...s, phase: "dead", down: ser.down, togo: ser.togo, los: Math.max(1, Math.min(99, ser.los)), board, ball: { ...s.ball, state: "dead", x: -999, y: -999, z: -10 } }
+      : { ...s, phase: "dead", board, ball: { ...s.ball, state: "dead", x: -999, y: -999, z: -10 } };
     picture.draw({
       state: boardState,
       theme: app.theme,
