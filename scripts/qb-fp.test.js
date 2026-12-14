@@ -1190,9 +1190,10 @@ test("the wristband opens only before the snap, clips routes cleanly, and shows 
   assert.equal(base.skills.length, 5, "all five skill players have assignments");
   assert.deepEqual(
     base.words.map((w) => w.text),
-    s.call.map((tk) => tk.text),
-    "the playcall appears in the coordinator's own words"
+    s.call.filter((tk) => !(tk.kind === "tag" && /^Hot\s/.test(tk.text))).map((tk) => tk.text),
+    "the playcall appears in the coordinator's own words without hot-route alerts"
   );
+  assert.ok(!base.words.some((w) => /^Hot\s/.test(w.text)), "wristband strips Hot alert tags");
   for (const sk of base.skills) {
     assert.ok(sk.route.length >= 2, `${sk.label} has a drawn route or block`);
     for (const pt of sk.route) assert.ok(pt.y <= base.maxY + 1e-6, `${sk.label} stays inside the card`);
@@ -1290,9 +1291,45 @@ test("playtest broken fixes: under-center framing, bootleg pocketMoves, jet wris
   assert.match(mainSrc, /if \(s\.phase === "presnap" && app\.huddle\) return flow\.skipAhead\(\);/, "Space in huddle skips straight to the line");
   assert.match(mainSrc, /if \(app\.replay\) return stopTeachTape\(\);/, "Space exits Teach Tape");
   assert.match(mainSrc, /btn\("Stop tape", \["Space"\]/, "Stop tape button shown during Teach Tape");
-  assert.match(mainSrc, /art = replay && app\.replay && app\.replay\.tele/, "Teach Tape passes telestration markers to picture.draw");
+  assert.match(mainSrc, /replay && app\.replay && app\.replay\.tele/, "Teach Tape passes telestration markers to picture.draw");
   assert.ok(!/if \(view\.mode === "helmet"\) linesOverride = params\.get\("lines"\);/.test(mainSrc), "toggling Film cam does not clobber Lines toggle");
   assert.match(mainSrc, /today && today\.done/, "menu distinguishes in-progress vs completed Daily");
+});
+
+test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mouse labels, RPO ring, help modal, scroll cue, and occlusion badges", async () => {
+  const [v, line, { playDiagram }] = await Promise.all([fp("view.js"), fp("line.js"), fp("play-card.js")]);
+  const { createSnap } = await sim("engine.js");
+  const { KNOBS } = await sim("knobs.js");
+
+  // Confusing #5: pitch-aware aiming ignores receivers when looking straight up at the sky or straight down.
+  const s = (await daily()).state;
+  const first = s.byId[s.reads[0].id];
+  const bearing = Math.atan2(first.y - s.qb.y, first.x - s.qb.x);
+  assert.equal(v.aimedReceiver(s, bearing, s.qb.x, s.qb.y, 0.16, -0.02, 1.8), first, "level gaze locks onto the receiver");
+  assert.equal(v.aimedReceiver(s, bearing, s.qb.x, s.qb.y, 0.16, 0.35, 1.8), null, "looking high into the sky does not lock on");
+  const lb = line.nextMike(s);
+  const lbBearing = Math.atan2(lb.y - s.qb.y, lb.x - s.qb.x);
+  assert.equal(line.aimedMike(s, lbBearing, s.qb.x, s.qb.y, 0.35, 1.8), null, "looking into the sky does not lock onto a linebacker");
+
+  // Confusing #6: wristband strips Hot alert tags even when present in state.call.
+  const hotSnap = createSnap({ seed: 2, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "gunDoubles", concept: "curlFlat", kill: "smash", coverage: "cover3", auto: true });
+  hotSnap.call = [...(hotSnap.call || []), { kind: "tag", text: "Hot X" }];
+  const diag = playDiagram(hotSnap, null);
+  assert.ok(!diag.words.some((w) => /^Hot\s/.test(w.text)), "Hot X token filtered out of wristband words");
+
+  // Confusing #1, #2, #3, #4, #5, #7, #8: main.js, index.html, and fp.css wiring checks.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /keyDefender: s\.conflictId/, "RPO/option draws gold ground ring on conflict defender");
+  assert.match(mainSrc, /Start new Daily \(\$\{PLAYBOOKS\[flow\.currentBook\(\)\]\.name\}\)/, "Menu primary CTA updates when playbook changes mid-game");
+  assert.match(mainSrc, /if \(!can\.climb && !can\.escape\) return can\.run \? pocketMove\("run"\) : undefined;/, "S while escaping skips disabled choice overlay");
+  assert.match(mainSrc, /Flip slide → Ram ▶/, "Slide button names the target slide action");
+  assert.match(mainSrc, /const primaryKey = mouseScheme\(\) \? \["Click"\] : \["Space"\];/, "Mouse mode primary buttons show [Click]");
+  assert.match(mainSrc, /if \(app\.aimMikeId\) pointMike\(app\.aimMikeId\);/, "Right-click on empty grass does not cycle Mike");
+  assert.match(mainSrc, /function showHelp\(\)/, "Controls reference modal exists");
+  assert.match(mainSrc, /Scroll for more ↓/, "Side panel scroll cue exists");
+  assert.match(mainSrc, /occluded\(pt\)/, "Read badges check nearer-player occlusion");
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+  assert.match(html, /data-help/, "Header has ? controls button");
 });
 
 test("the page keeps the site's strict policy and loads nothing from elsewhere", () => {

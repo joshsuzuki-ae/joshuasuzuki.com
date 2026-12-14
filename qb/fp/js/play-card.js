@@ -86,7 +86,7 @@ export function playDiagram(state, scenario = null) {
   if (state.audibled) tags.push("Audible");
   if (state.maxProtect) tags.push("Max protect");
 
-  const rawCall = Array.isArray(state.call) ? state.call : [];
+  const rawCall = (Array.isArray(state.call) ? state.call : []).filter((tk) => !(tk.kind === "tag" && /^Hot\s/.test(tk.text)));
   const words = state.headsetCut
     ? [...rawCall.filter((tk) => CUT_KEEP.has(tk.kind)).map((tk) => ({ kind: tk.kind, text: tk.text })), { kind: "cut", text: "radio cut at 15" }]
     : rawCall.map((tk) => ({ kind: tk.kind, text: tk.text }));
