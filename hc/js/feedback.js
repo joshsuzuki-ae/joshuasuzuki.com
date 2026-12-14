@@ -1177,11 +1177,10 @@ export function motionFacts(play, f) {
   const tSnapPost = travelerId ? post.def[travelerId] : null;
   const travelerPeak = tSnapPost && Number.isFinite(tSnapPost.peakDist) ? tSnapPost.peakDist : 0;
 
-  // A man tell from a traveling defender is ALWAYS visible; otherwise promote when
-  // a shifted defender hit the target, side counts changed, or a defender moved >= 3 yd.
+  // Show the visible Motion chip ONLY for a traveling man, a defender who moved >= 3 yd,
+  // or one who ended on target; a changed side count alone stays in collapsed Snap notes.
   const mattered = !!(
     travelerId ||
-    sidesChanged ||
     (primary && (primary.onTarget || primary.dist >= 3.0))
   );
 
