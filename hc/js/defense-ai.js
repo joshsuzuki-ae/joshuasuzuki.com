@@ -5,7 +5,7 @@ import { ROUTES } from "../../qb/js/sim/routes.js";
 import { clamp } from "../../qb/js/sim/geom.js";
 import { playOf, formDefOf, runSide } from "./call.js";
 import { isCustomCall, customCallSignature } from "./custom.js";
-import { isRun } from "./install.js";
+import { isRun, COV_LABELS, formatCoverageList } from "./install.js";
 
 // The defensive coordinator. He keeps a book on the coach's calls (run or
 // pass by down and distance, by personnel, and under center or in the gun),
@@ -213,6 +213,36 @@ function coverageScoreForProfile(p, covKey) {
     }
   }
   return s;
+}
+
+const PROFILE_COV_KEYS = Object.keys(COVERAGES);
+
+// What a drawn-up pass call is built to beat, using the DC's own route-profile scorer.
+export function describeCustomMatchup(call, formDef, coverageKey) {
+  const profile = scoutCallProfile(call, formDef);
+  if (!profile) return null;
+  const scored = PROFILE_COV_KEYS.map((k) => ({ key: k, s: coverageScoreForProfile(profile, k) }));
+  const thisScore = scored.find((x) => x.key === coverageKey)?.s ?? 0;
+  const best = scored.filter((x) => x.s <= -0.45).sort((a, b) => a.s - b.s);
+  const topKeys = best.map((x) => x.key);
+  let target;
+  if (topKeys.length > 0) target = formatCoverageList(topKeys, 3);
+  else if (profile.isScreen) target = "heavy pressure and man coverage";
+  else if (profile.boot) target = "man coverage, blitzes, and 2-high";
+  else if (profile.doubleMove > 0) target = "squatting 2-high corners";
+  else if (profile.quickIn > 0) target = "soft zones and Cover 2";
+  else if (profile.whipSnag > 0) target = "man coverage";
+  else if (profile.seamVert > 0) target = "Quarters and split-safety zones";
+  else if (profile.deepIn > 0) target = "Cover 3 Sky and soft zones";
+  else target = "off coverage";
+  return {
+    target,
+    fits: thisScore <= -0.35,
+    countered: thisScore >= 0.75,
+    score: thisScore,
+    bestKeys: topKeys,
+    covLabel: COV_LABELS[coverageKey] || COVERAGES[coverageKey]?.name || coverageKey,
+  };
 }
 
 // Adjust a coverage menu for repeated built calls from this formation using

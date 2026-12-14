@@ -709,28 +709,112 @@ export function renderScout(el, m) {
   );
 }
 
+function supportingNotes(fb) {
+  const dec = fb.decider ? `${fb.decider.headline} ${fb.decider.detail}`.toLowerCase() : "";
+  const repeatsDecider = (text) => {
+    const t = text.toLowerCase();
+    if (/outnumbered up front/.test(t) && /outnumbered/.test(dec)) return true;
+    if (/you had the numbers/.test(t) && /won the box/.test(dec)) return true;
+    if (/nobody bit on the fake/.test(t) && /nobody bit/.test(dec)) return true;
+    if (/one came free/.test(t) && /rusher free|no back against/.test(dec)) return true;
+    if (/max protect/.test(t) && /max protect/.test(dec)) return true;
+    if (/is gassed/.test(t) && /gassed/.test(dec)) return true;
+    if (/seen .* already/.test(t) && /seen .* already/.test(dec)) return true;
+    if (/fake pulled the linebackers/.test(t) && /linebackers bit/.test(dec)) return true;
+    if (/blockers picked it up/.test(t) && /picked up the .*-man blitz|absorbed/.test(dec)) return true;
+    return false;
+  };
+  const filtered = fb.reasons.filter((r) => !repeatsDecider(r.text));
+  const wantTone = fb.letter === "A" || fb.letter === "B" ? "good" : fb.letter === "D" ? "bad" : null;
+  const nonReplay = filtered.filter((r) => !(!fb.run && /of the replays/.test(r.text)));
+  const pool = wantTone && !nonReplay.some((r) => r.tone === wantTone) && filtered.some((r) => r.tone === wantTone) ? filtered : nonReplay;
+  return pool.slice(0, 2);
+}
+
 export function renderResult(el, fb, info, onNext) {
   clear(el);
   const g = fb.grade;
+  const defLine = `${fb.defense.personnel} · ${fb.defense.coverage}${fb.defense.rushers ? ` · ${fb.defense.rushers} rushed` : ""}`;
+  const notes = supportingNotes(fb);
+  const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const showNext = info.next && norm(info.next) !== norm(fb.headline.text);
   el.append(
+    fb.call
+      ? h(
+          "div",
+          { class: "hc-matchup" },
+          h(
+            "div",
+            { class: "hc-match-call" },
+            h("span", { class: "hc-match-lbl", text: "Your call" }),
+            h("span", { class: "hc-match-text", text: fb.call.text }),
+            fb.call.custom ? h("span", { class: "hc-badge built", text: "Built" }) : null,
+            fb.call.tempo ? h("span", { class: "hc-badge tempo", text: fb.call.tempo }) : null
+          ),
+          h("span", { class: "hc-match-vs", text: "vs" }),
+          h(
+            "div",
+            { class: "hc-match-def" },
+            h("span", { class: "hc-match-lbl", text: "Their look" }),
+            h("span", { class: "hc-match-text", text: defLine }),
+            fb.defense.disguised ? h("span", { class: "hc-badge disg", text: "Disguised" }) : null
+          )
+        )
+      : null,
     h(
       "div",
       { class: "hc-res-main" },
-      h("div", { class: "hc-head" }, h("strong", { class: fb.headline.tone, text: fb.headline.text }), h("span", { text: info.next })),
-      h("div", { class: "hc-verdict" }, h("span", { class: `hc-grade${fb.pending ? "" : ` g-${fb.letter}`}`, title: "The call's grade against this defense", text: fb.letter }), h("span", { text: fb.verdict })),
+      h("div", { class: "hc-head" }, h("strong", { class: fb.headline.tone, text: fb.headline.text }), showNext ? h("span", { text: info.next }) : null),
       h(
         "div",
-        { class: "hc-odds", text: fb.pending ? `Grading the call across ${g.n} replays…` : `The call against this look, replayed ${g.n} times: ${pct(g.success)} success, ${g.yards >= 0 ? "+" : ""}${g.yards.toFixed(1)} yards a play.` }
+        { class: "hc-verdict" },
+        h("span", { class: `hc-grade${fb.pending ? "" : ` g-${fb.letter}`}`, title: "The call's grade against this defense", text: fb.letter }),
+        h("span", { class: "hc-verdict-text", text: fb.verdict }),
+        h(
+          "span",
+          {
+            class: "hc-odds",
+            text: fb.pending ? `Grading ${g.n} replays…` : `${pct(g.success)} success · ${g.yards >= 0 ? "+" : ""}${g.yards.toFixed(1)} yd/play (${g.n}×)`,
+          }
+        )
       ),
-      h("ul", { class: "hc-why" }, ...fb.reasons.map((r) => h("li", { class: r.tone, text: r.text })))
+      fb.built
+        ? h(
+            "div",
+            { class: `hc-built st-${fb.built.status}` },
+            h("span", { class: "hc-built-tag", text: fb.built.badge }),
+            h("span", { class: "hc-built-line", text: fb.built.line })
+          )
+        : null,
+      fb.decider
+        ? h(
+            "div",
+            { class: `hc-decider t-${fb.decider.tone}` },
+            h(
+              "div",
+              { class: "hc-dec-top" },
+              h("span", { class: "hc-dec-part", text: fb.decider.part }),
+              h("strong", { text: fb.decider.headline })
+            ),
+            h("p", { class: "hc-dec-detail", text: fb.decider.detail })
+          )
+        : null,
+      notes.length ? h("ul", { class: "hc-why" }, ...notes.map((r) => h("li", { class: r.tone, text: r.text }))) : null
     ),
     h(
       "div",
       { class: "hc-res-side" },
       h("h3", { text: "What they were in" }),
-      h("div", { class: "hc-def" }, `${fb.defense.personnel} · ${fb.defense.coverage}${fb.defense.rushers ? ` · ${fb.defense.rushers} rushed` : ""}`, h("small", { text: fb.defense.blurb })),
+      h("div", { class: "hc-def" }, defLine, h("small", { text: fb.defense.blurb })),
       ...fb.defense.why.slice(0, 2).map((w) => h("p", { class: "hc-note", text: w })),
-      fb.defense.disguised ? h("p", { class: "hc-note", text: "They showed a different shell before the snap." }) : null,
+      fb.counter
+        ? h(
+            "div",
+            { class: `hc-counter${fb.counter.strong ? " strong" : ""}` },
+            h("span", { class: "hc-counter-lbl", text: fb.counter.label }),
+            h("p", { text: fb.counter.text })
+          )
+        : null,
       h("div", { class: "hc-next" }, h("span", { text: info.clock }), h("button", { class: "btn primary", type: "button", onclick: onNext }, info.button, kbd("Enter")))
     )
   );

@@ -2,7 +2,7 @@ import { FORMATIONS, CONCEPTS, PERSONNEL, formationsFor, conceptRoutes, motionMe
 import { bookSetup } from "../../qb/js/sim/playbooks.js";
 import { ROUTES } from "../../qb/js/sim/routes.js";
 import { TEMPO_CLOCK } from "../../qb/js/sim/series.js";
-import { installFor, isRun, isDropback, RUN_TYPES } from "./install.js";
+import { installFor, isRun, isDropback, RUN_TYPES, conceptTargetText } from "./install.js";
 import { isCustomCall, customFormDef, customPlayDef, customCallTokens, customProtectionIllegalReason, syncCustomToForm, effectiveCustomPlan, ACTIONS } from "./custom.js";
 
 // A call is the coach's six picks, in the order they are spoken:
@@ -300,7 +300,7 @@ export function glossary(call) {
     formation: `${f.qb === "gun" ? "Shotgun" : f.qb === "pistol" ? "Pistol" : "Under center"}, strength ${call.dir > 0 ? "right" : "left"}${f.condensed ? ", close splits" : ""}.`,
     motion: MOTIONS[call.motion].blurb,
     protection: isDropback(play) ? protectionBlurb(call) : isRun(play) ? "Run blocking." : "Built into the play.",
-    play: isRun(play) ? RUN_TYPES[play.runType].blurb : isCustomCall(call) && !play.isNamedConcept ? `${ACTIONS[call.custom.action]?.blurb || "Custom pass call."} ${play.name}.` : `${PLAY_NOTES[play.concept] || ""}${c.keyNote} Beats ${c.beats}.`,
+    play: isRun(play) ? RUN_TYPES[play.runType].blurb : isCustomCall(call) && !play.isNamedConcept ? `${ACTIONS[call.custom.action]?.blurb || "Custom pass call."} ${play.name}.` : `${PLAY_NOTES[play.concept] || ""}${c.keyNote} Beats ${conceptTargetText(play.concept)}.`,
     tag: isCustomCall(call) && !isRun(play) ? "Customize any receiver's route, depth, break side or read order." : tagOf(call).blurb,
   };
 }
