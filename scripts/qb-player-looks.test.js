@@ -454,3 +454,182 @@ test("skinned dress bands: no triangle crosses active/inactive limb boundary and
     }
   }
 });
+
+test("gear: 3 facemask cages, chinstraps, clear visors, hair, towels, knee braces, back plates, and QB wristband", async () => {
+  const { looks } = await load();
+  const { TEAMS, uniform } = await js("render/teams.js");
+  const buf = uniform(TEAMS.BUF, true);
+
+  // Determinism from team + player id, and variety across teams for the same slot.
+  const qbp = { id: "o_QB", pos: "QB", label: "QB" };
+  assert.deepEqual(looks.gearOf(qbp, buf, { cold: false }), looks.gearOf(qbp, buf, { cold: false }));
+  const wrTeamGear = new Set();
+  const ltTeamBraces = new Set();
+  for (const k of Object.keys(TEAMS)) {
+    const u = uniform(TEAMS[k], true);
+    const wg = looks.gearOf({ id: "o_Z", pos: "WR", label: "Z" }, u);
+    wrTeamGear.add(`${wg.visor ? 1 : 0}:${wg.hair ? wg.hair.style : ""}:${wg.towel ? wg.towel.spot : ""}:${wg.backPlate ? 1 : 0}`);
+    const lg = looks.gearOf({ id: "o_LT", pos: "OL", label: "LT" }, u);
+    ltTeamBraces.add(`${lg.braces[0] ? 1 : 0}${lg.braces[1] ? 1 : 0}`);
+  }
+  assert.ok(wrTeamGear.size >= 6, `WR gear varied across only ${wrTeamGear.size} patterns`);
+  assert.ok(ltTeamBraces.size >= 3, `LT knee braces varied across only ${ltTeamBraces.size} patterns`);
+
+  // Coaches / ghosts carry no player gear.
+  const coachUni = { jersey: "#00338d", pants: "#b6a57e", socks: "#b6a57e", shoe: "#e9e9e9", trim: "#c60c30" };
+  const cg = looks.gearOf({ id: "side-1coach0", pos: "QB" }, coachUni, { cold: true });
+  assert.equal(cg.chinstrap, false);
+  assert.equal(cg.wristband, null);
+  assert.equal(cg.towel, null);
+
+  // Three facemask cages by position group.
+  assert.equal(looks.gearOf({ id: "o_QB", pos: "QB", label: "QB" }, buf).mask, "open");
+  assert.equal(looks.gearOf({ id: "o_X", pos: "WR", label: "X" }, buf).mask, "open");
+  assert.equal(looks.gearOf({ id: "d_LCB", pos: "CB", label: "LCB" }, buf).mask, "open");
+  assert.equal(looks.gearOf({ id: "o_RB", pos: "RB", label: "RB" }, buf).mask, "medium");
+  assert.equal(looks.gearOf({ id: "d_MIKE", pos: "LB", label: "MIKE" }, buf).mask, "medium");
+  assert.equal(looks.gearOf({ id: "o_LT", pos: "OL", label: "LT" }, buf).mask, "heavy");
+  assert.equal(looks.gearOf({ id: "d_RDT", pos: "DL", label: "RDT" }, buf).mask, "heavy");
+  assert.equal(looks.gearOf({ id: "o_F", pos: "FB", label: "F" }, buf).mask, "heavy");
+
+  // QB wristband always on QB (and cold hand warmer only in cold games), never on non-QB.
+  assert.ok(looks.gearOf(qbp, buf, { cold: false }).wristband);
+  assert.equal(looks.gearOf(qbp, buf, { cold: false }).handWarmer, null);
+  assert.ok(looks.gearOf(qbp, buf, { cold: true }).handWarmer);
+  assert.equal(looks.gearOf({ id: "o_X", pos: "WR", label: "X" }, buf, { cold: true }).wristband, null);
+
+  // Shares across 200 ids per group match study ranges.
+  let olBraces = 0, olBilateral = 0, olVisors = 0;
+  let wrVisors = 0, wrHair = 0, wrDreads = 0, wrTuft = 0, wrBP = 0, wrTowels = 0;
+  let qbTowels = 0;
+  for (let i = 0; i < 200; i++) {
+    const ol = looks.gearOf({ id: `ol_g_${i}`, pos: "OL", label: "LG" }, buf);
+    assert.equal(ol.chinstrap, true);
+    if (ol.braces[0] || ol.braces[1]) olBraces++;
+    if (ol.braces[0] && ol.braces[1]) olBilateral++;
+    if (ol.visor) olVisors++;
+    assert.equal(ol.backPlate, null);
+
+    const wr = looks.gearOf({ id: `wr_g_${i}`, pos: "WR", label: "Z" }, buf);
+    assert.equal(wr.chinstrap, true);
+    if (wr.visor) wrVisors++;
+    if (wr.hair) {
+      wrHair++;
+      if (wr.hair.style === "dreads") wrDreads++;
+      else wrTuft++;
+    }
+    if (wr.backPlate) wrBP++;
+    if (wr.towel) {
+      wrTowels++;
+      assert.equal(wr.towel.color, "#f3f3ee");
+    }
+    assert.deepEqual(wr.braces, [false, false]);
+
+    const qb = looks.gearOf({ id: `qb_g_${i}`, pos: "QB", label: "QB" }, buf);
+    if (qb.towel) qbTowels++;
+  }
+  assert.ok(olBraces >= 150, `OL knee braces ${olBraces}/200`);
+  assert.ok(olBilateral >= 80 && olBilateral < olBraces, `OL bilateral ${olBilateral} vs total ${olBraces}`);
+  assert.equal(olVisors, 0);
+  assert.ok(wrVisors >= 35 && wrVisors <= 85, `WR visors ${wrVisors}/200`);
+  assert.ok(wrHair >= 45 && wrDreads > 15 && wrTuft > 5, `WR hair ${wrHair} (${wrDreads} dreads, ${wrTuft} tuft)`);
+  assert.ok(wrBP >= 40 && wrBP <= 95, `WR back plates ${wrBP}/200`);
+  assert.ok(wrTowels >= 45 && qbTowels >= 145, `towels WR=${wrTowels}/200 QB=${qbTowels}/200`);
+});
+
+test("gear meshes and skinned gear layer: outward winding, headless safety, and full 22-player population", async () => {
+  const { skinned, three: THREE, engine, knobs } = await load();
+  const [gear, bodies] = await Promise.all([js("gameday/gear.js"), js("gameday/bodies.js")]);
+
+  // Head-space parts wind outward under the head's mirrored basis matrix.
+  const M = new THREE.Matrix4();
+  bodies.basis(M, [1, 0, 0], [0, 0, 1], [0, 1, 0], 1, 1, 1, 0, 0, 0);
+  const ownWay = (g) => {
+    const [pos, nor, idx] = [g.attributes.position, g.attributes.normal, g.index.array];
+    const at = (a, i) => new THREE.Vector3(a.getX(i), a.getY(i), a.getZ(i));
+    let out = 0;
+    for (let i = 0; i < idx.length; i += 3) {
+      const [p, q, r] = [0, 1, 2].map((k) => at(pos, idx[i + k]).applyMatrix4(M));
+      const face = q.clone().sub(p).cross(r.clone().sub(p));
+      const faces = [0, 1, 2].reduce((sum, k) => sum.add(at(nor, idx[i + k]).transformDirection(M)), new THREE.Vector3());
+      if (face.dot(faces) > 0) out++;
+    }
+    return out / (idx.length / 3);
+  };
+  for (const [name, g] of [
+    ["open mask", gear.helmetMaskVariant("open")],
+    ["medium mask", gear.helmetMaskVariant("medium")],
+    ["heavy mask", gear.helmetMaskVariant("heavy")],
+    ["chinstrap", gear.helmetChinstrap()],
+    ["visor", gear.helmetVisor()],
+    ["dreads", gear.helmetHair("dreads")],
+    ["tuft", gear.helmetHair("tuft")],
+  ]) {
+    assert.ok(ownWay(g) > 0.96, `${name}: ${(ownWay(g) * 100).toFixed(1)}% outward`);
+  }
+  // Body-space gear parts are low-poly and finite.
+  for (const [name, g, maxTris] of [
+    ["towel", gear.towelGeom(), 200],
+    ["knee brace", gear.kneeBraceGeom(), 400],
+    ["back plate", gear.backPlateGeom(), 200],
+    ["wristband", gear.wristbandGeom(), 200],
+    ["hand warmer", gear.handWarmerGeom(), 150],
+  ]) {
+    const tris = g.index.count / 3;
+    assert.ok(tris > 10 && tris <= maxTris, `${name}: ${tris} tris (limit ${maxTris})`);
+    for (const v of g.attributes.position.array) assert.ok(Number.isFinite(v), `${name} non-finite position`);
+  }
+
+  // Skinned gear layer populates on 22 players, hides head gear on headless QB,
+  // and clears cleanly on empty update.
+  const model = skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const sk = skinned.createSkinned({
+    model,
+    capacity: 22,
+    shadows: false,
+    materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() },
+    numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] },
+  });
+  const state = engine.createSnap({
+    seed: 7,
+    knobs: knobs.KNOBS,
+    los: 35,
+    ballX: 160 / 6,
+    dir: 1,
+    down: 1,
+    togo: 10,
+    formation: "gunSplit21",
+    concept: "stick",
+    kill: "verts",
+    coverage: "cover3",
+  });
+  const uni = { jersey: "#00338d", pants: "#f4f4f2", socks: "#00338d", helmet: "#f4f4f2", mask: "#002a5e", stripe: "#c60c30", trim: "#c60c30" };
+  const pose = { pelvisF: 0, pelvisZ: 1.0, pitch: 0.06, roll: 0, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.13, 0.085], [0, 0.13, 0.085]], hands: [[0.06, -0.3, 0.98], [0.06, 0.3, 0.98]], fall: 0, kind: "stand" };
+  const gearGroup = sk.group.children.find((c) => c.name === "gear");
+  assert.ok(gearGroup, "expected gear child group on skinned.group");
+
+  // Single headless QB: zero head gear (masks, visor, hair), wristband still present.
+  sk.update([{ p: state.qb, pose, uni, near: true, headless: true }], 1);
+  const byCount = gearGroup.children.map((m) => m.count);
+  // First 6 meshes in gearGroup are maskOpen, maskMed, maskHeavy, visor, hairDreads, hairTuft.
+  for (let i = 0; i < 6; i++) assert.equal(byCount[i], 0, `head gear mesh ${i} drawn on headless QB`);
+
+  // All 22 players: all 3 facemask variants, visors, hair, towels, braces, back plates, and QB wristband populated.
+  const all = [...state.offense, ...state.defense].map((p) => ({ p, pose, uni, near: false }));
+  sk.update(all, 1);
+  const counts = gearGroup.children.map((m) => m.count);
+  // maskOpen + maskMed + maskHeavy === 22
+  assert.equal(counts[0] + counts[1] + counts[2], 22, `facemask counts ${counts.slice(0, 3)}`);
+  assert.ok(counts[0] > 0 && counts[1] > 0 && counts[2] > 0, `all 3 facemask variants populated: ${counts.slice(0, 3)}`);
+  assert.ok(counts[3] > 0, "visors populated");
+  assert.ok(counts[4] + counts[5] > 0, "hair populated");
+  assert.ok(counts[6] > 0, "towels populated");
+  assert.ok(counts[7] >= 8, `knee braces populated (${counts[7]})`);
+  assert.ok(counts[8] > 0, "back plates populated");
+  assert.equal(counts[9], 1, "QB wristband populated");
+
+  // Empty update clears every gear instanced mesh.
+  sk.update([], 1);
+  for (const m of gearGroup.children) assert.equal(m.count, 0);
+});

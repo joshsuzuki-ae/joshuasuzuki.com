@@ -1,7 +1,8 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { solve, buildOf, ballInHands } from "./rig.js";
-import { dressOf } from "./looks.js";
-import { helmetShell, helmetMask, helmetStripe, basis } from "./bodies.js";
+import { dressOf, gearOf } from "./looks.js";
+import { helmetShell, helmetStripe, basis } from "./bodies.js";
+import { helmetChinstrap, createGearLayer } from "./gear.js";
 
 // The players as one skinned character each: a real modeled body bent by a
 // skeleton on the graphics card, where bodies.js sweeps its bodies in code.
@@ -178,6 +179,7 @@ export function createSkinned(opts) {
   const iPelvis = B("pelvis");
   const iHead = B("Head");
   const iChest = B("spine_03");
+  const iElbowL = B("lowerarm_l");
 
   // Where the middle of his head is, from the vertices the head bone moves.
   const lo = new THREE.Vector3(Infinity, Infinity, Infinity);
@@ -660,8 +662,10 @@ export function createSkinned(opts) {
     return m;
   };
   const shell = inst(helmetShell(), opts.materials.helmet);
-  const mask = inst(helmetMask(), opts.materials.mask);
   const stripe = inst(helmetStripe(), opts.materials.stripe || opts.materials.helmet);
+  const chinstrap = inst(helmetChinstrap(), opts.materials.cloth || opts.materials.stripe || opts.materials.helmet);
+  const gearLayer = createGearLayer({ cap, shadows: !!opts.shadows, materials: opts.materials });
+  group.add(gearLayer.group);
   // Seen only by the lights: the helmet of the player the camera sits in,
   // who is drawn without his head.
   let headShadow = null;
@@ -879,6 +883,7 @@ export function createSkinned(opts) {
     drawn.near = 0;
     drawn.far = 0;
     if (headShadow) headShadow.visible = false;
+    gearLayer.begin();
     list.forEach((it, n) => {
       const p = it.p;
       const b = it.build || (it.build = buildOf(p, it.uni));
@@ -1033,10 +1038,31 @@ export function createSkinned(opts) {
       basis(M, rt, u2, f3, hs, hs, hs, hc.x, hc.y, hc.z);
       shell.setMatrixAt(n, M);
       shell.setColorAt(n, tmpC.set(it.uni.helmet));
-      mask.setMatrixAt(n, M);
-      mask.setColorAt(n, tmpC.set(it.uni.mask));
       stripe.setMatrixAt(n, M);
       stripe.setColorAt(n, tmpC.set(it.uni.stripe));
+      chinstrap.setMatrixAt(n, M);
+      chinstrap.setColorAt(n, tmpC.set("#f2f2ed"));
+
+      const gear = it.gear || (it.gear = gearOf(p, it.uni, { cold: it.cold }));
+      const wPt = (i) => [pw[i].x * k, pw[i].y * k, pw[i].z * k];
+      gearLayer.add({
+        p,
+        b,
+        uni: it.uni,
+        gear,
+        k,
+        head: { rt, u2, fw: f3, hc: [hc.x, hc.y, hc.z], hr },
+        pelvis: wPt(iPelvis),
+        spine: J.spine,
+        hipRight: J.hipRight,
+        knees: [
+          { hip: wPt(limb[0].iThigh), knee: wPt(limb[0].iCalf), ankle: wPt(limb[0].iFoot) },
+          { hip: wPt(limb[1].iThigh), knee: wPt(limb[1].iCalf), ankle: wPt(limb[1].iFoot) },
+        ],
+        leftArm: { elbow: wPt(iElbowL), wrist: wPt(limb[0].iHand) },
+        headless: !!it.headless,
+        bare: false,
+      });
 
       const palm = (s) => {
         const w = pw[limb[s].iHand];
@@ -1060,11 +1086,12 @@ export function createSkinned(opts) {
         if (pool[n].near) pool[n].near.mesh.visible = false;
         pool[n].number.visible = false;
       }
-    for (const m of [shell, mask, stripe]) {
+    for (const m of [shell, stripe, chinstrap]) {
       m.count = list.length;
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
+    gearLayer.end();
     group.visible = list.length > 0;
     return info;
   }

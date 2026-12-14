@@ -1,6 +1,7 @@
 import * as THREE from "./vendor/three.module.min.js";
 import { DIM, solve, buildOf, ballInHands } from "./rig.js";
-import { SKIN, dressOf } from "./looks.js";
+import { SKIN, dressOf, gearOf } from "./looks.js";
+import { helmetChinstrap, createGearLayer } from "./gear.js";
 
 export { SKIN };
 
@@ -417,8 +418,10 @@ export function createBodies(opts) {
   };
   const shell = inst(helmetShell(), opts.materials.helmet, cap, opts.shadows);
   const face = opts.ghost ? null : inst(new THREE.SphereGeometry(0.76, 10, 8), opts.materials.skin, cap, false);
-  const mask = opts.ghost ? null : inst(helmetMask(), opts.materials.mask, cap, false);
   const stripe = opts.ghost ? null : inst(helmetStripe(), opts.materials.stripe || opts.materials.helmet, cap, false);
+  const chinstrap = opts.ghost ? null : inst(helmetChinstrap(), opts.materials.cloth || opts.materials.stripe || opts.materials.helmet, cap, false);
+  const gearLayer = opts.ghost ? null : createGearLayer({ cap, shadows: !!opts.shadows, materials: opts.materials });
+  if (gearLayer) group.add(gearLayer.group);
   const shoe = inst(shoeGeom(), opts.materials.shoe, cap * 2, opts.shadows);
   // Left hands and right hands: the palms face each other.
   const hands = [inst(handGeom(1), opts.materials.skin, cap, opts.shadows), inst(handGeom(-1), opts.materials.skin, cap, opts.shadows)];
@@ -640,6 +643,7 @@ export function createBodies(opts) {
       paintColors(list);
     }
     info.clear();
+    if (gearLayer) gearLayer.begin();
     let o = 0;
     let si = 0;
     let sawHeadless = false;
@@ -756,10 +760,31 @@ export function createBodies(opts) {
         face.setColorAt(n, tmpC.set(dr.skin).multiplyScalar(bare ? 1 : 0.55));
         const ms = bare ? 0 : hs;
         basis(M, rt, u2, fw, ms, ms, ms, J.head[0], J.head[1], J.head[2]);
-        mask.setMatrixAt(n, M);
-        mask.setColorAt(n, tmpC.set(it.uni.mask));
         stripe.setMatrixAt(n, M);
         stripe.setColorAt(n, tmpC.set(it.uni.stripe));
+        chinstrap.setMatrixAt(n, M);
+        chinstrap.setColorAt(n, tmpC.set("#f2f2ed"));
+        if (gearLayer) {
+          const gear = it.gear || (it.gear = gearOf(p, it.uni, { cold: it.cold }));
+          gearLayer.add({
+            p,
+            b,
+            uni: it.uni,
+            gear,
+            k,
+            head: { rt, u2, fw, hc: J.head, hr },
+            pelvis: J.pelvis,
+            spine: J.spine,
+            hipRight: J.hipRight,
+            knees: [
+              { hip: J.legs[0].hip, knee: J.legs[0].knee, ankle: J.legs[0].ankle },
+              { hip: J.legs[1].hip, knee: J.legs[1].knee, ankle: J.legs[1].ankle },
+            ],
+            leftArm: { elbow: J.arms[0].elbow, wrist: J.arms[0].hand },
+            headless: !!it.headless,
+            bare,
+          });
+        }
       }
       for (let s = 0; s < 2; s++) {
         const L = J.legs[s];
@@ -796,12 +821,13 @@ export function createBodies(opts) {
     geo.setDrawRange(0, n * tris * 3);
     aPos.needsUpdate = true;
     aNor.needsUpdate = true;
-    for (const m of [shell, face, mask, stripe]) {
+    for (const m of [shell, face, stripe, chinstrap]) {
       if (!m) continue;
       m.count = n;
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
+    if (gearLayer) gearLayer.end();
     shoe.count = n * 2;
     for (const m of [shoe, ...hands]) {
       if (m !== shoe) m.count = n;
