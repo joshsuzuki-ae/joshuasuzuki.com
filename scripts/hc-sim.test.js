@@ -2639,8 +2639,10 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
     noJunk(fb.decider.headline);
     noJunk(fb.decider.detail);
     assert.ok(fb.counter);
-    noJunk(fb.counter.label);
-    noJunk(fb.counter.text);
+    if (fb.counter.show) {
+      noJunk(fb.counter.label);
+      noJunk(fb.counter.text);
+    }
   };
 
   // 1. Sheet pass + Decision vs Result quadrants (A/B failed -> Execution, D won -> Bailed out).
@@ -2664,7 +2666,7 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
   assert.match(fbExecMiss.decider.detail, /Call it again/i);
   assert.ok(!/%/.test(fbExecMiss.built.line), `Built line should not repeat %: ${fbExecMiss.built.line}`);
   assert.ok(!/%/.test(fbExecMiss.decider.detail), `Execution decider should not repeat %: ${fbExecMiss.decider.detail}`);
-  assert.equal(fbExecMiss.counter.show, true);
+  assert.equal(fbExecMiss.counter.show, false, "A/B execution miss says call it again and shows no counter");
 
   // Bad call (D) whose snap won -> must say Bailed out ("The call lost — the play bailed it out"), NOT praise a call lever!
   const bailPlay = { ...passRun, result: { kind: "complete", yards: 16, catcher: passRun.state.reads[0].id, t: 2.2 } };
@@ -2699,6 +2701,8 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
   checkShape(fbPend);
   assert.equal(fbPend.pending, true);
   assert.equal(fbPend.built.status, "pending");
+  assert.equal(fbPend.decider.part, "Grading");
+  assert.equal(fbPend.counter.show, false);
 
   // 3. Built Draw Up call (custom half-field pairing + custom route depth edit) -> custom badge + describeCustomMatchup target + Route you drew decider!
   let customCall = C.createCustomCall("reid", { personnel: "11", shell: "doubles", qb: "gun" });
@@ -2824,3 +2828,189 @@ test("playtest-2 broken 13 & section 6: single built-to-beat source of truth and
   assert.ok(fb39.reasons.some((r) => r.tone === "good"), `Still #39 Grade B must have green bullet: ${JSON.stringify(fb39.reasons)}`);
   assert.ok(!fb39.reasons.some((r) => r.tone === "bad"), `Still #39 Grade B win must not sit over red bullets: ${JSON.stringify(fb39.reasons)}`);
 });
+
+test("call results 350-snap cross-playbook audit: zero card contradictions, legal counters, field truth, visible alerts, and 2-pt tries", async () => {
+  const m = await modules();
+  const D = m.drive;
+  const C = m.custom;
+
+  const SITS = [
+    { down: 1, togo: 10, los: 25, ballX: 160 / 6, quarter: 1, clock: 840, margin: 0 },
+    { down: 2, togo: 6, los: 40, ballX: 160 / 6, quarter: 1, clock: 620, margin: 0 },
+    { down: 2, togo: 1, los: 45, ballX: 160 / 6, quarter: 1, clock: 500, margin: 0 },
+    { down: 3, togo: 9, los: 38, ballX: 160 / 6, quarter: 2, clock: 380, margin: -3 },
+    { down: 3, togo: 12, los: 30, ballX: 160 / 6, quarter: 3, clock: 440, margin: 0 },
+    { down: 4, togo: 10, los: 48, ballX: 160 / 6, quarter: 4, clock: 100, margin: -4 },
+    { down: 1, togo: 10, los: 32, ballX: 160 / 6, quarter: 2, clock: 95, margin: -3 }, // Q2 2-min drill
+    { down: 1, togo: 2, los: 98, ballX: 160 / 6, quarter: 4, clock: 45, margin: -2, isTwoPt: true }, // live 2-pt try
+  ];
+
+  const failures = [];
+  let totalSnaps = 0;
+
+  for (const book of m.install.PLAYBOOK_ORDER) {
+    const inst = m.install.installFor(book);
+    const dc = m.defenseAi.createCoordinator(m.random.createRng(`audit:${book}`));
+    const rosterTeam = m.roster.createTeam();
+    const passPlays = inst.plays.filter((p) => !m.install.isRun(p));
+    const runPlays = inst.plays.filter((p) => m.install.isRun(p));
+    const allPlayNames = new Map(inst.plays.map((p) => [p.name, p]));
+
+    for (let idx = 0; idx < 70; idx++) {
+      const sit = SITS[idx % SITS.length];
+      let call;
+      if (idx % 7 === 0) {
+        // Drawn-up custom call (rotate half-field, custom screen, and custom routes)
+        const base = C.createCustomCall(book, { personnel: "11", shell: "doubles", qb: "gun" });
+        if (idx % 21 === 0) call = C.applyActionChange(base, "screen");
+        else if (idx % 14 === 0) call = C.stepRouteDepth(C.applyHalfFieldTemplate(base, { frontPair: "smash", backPair: "slantFlat", backJob: "checkdown" }), "f2", 2);
+        else call = C.setCustomRoute(base, "f1", "post");
+      } else if (idx % 5 === 0) {
+        const rp = runPlays[idx % runPlays.length];
+        const pers = idx % 10 === 0 ? "21" : "11";
+        const form = m.offense.formationsFor(pers).find((f) => !m.call.playAllowed(rp, f)) || m.offense.formationsFor(pers)[0];
+        call = m.call.normalizeCall({ book, personnel: pers, formation: form, dir: idx % 2 ? 1 : -1, play: rp.id, tempo: idx % 15 === 0 ? "hurry" : "normal" });
+      } else {
+        // Include intentional repeats (every 4th snap repeats passPlays[0]) to exercise DC recognition alerts
+        const pp = idx % 4 === 1 ? passPlays[0] : passPlays[idx % passPlays.length];
+        const form = (pp.formations && pp.formations[0]) || "gunDoubles";
+        const pers = m.offense.FORMATIONS[form].personnel;
+        const tempo = idx % 9 === 0 && !sit.isTwoPt ? "hurry" : "normal";
+        call = m.call.normalizeCall({ book, personnel: pers, formation: form, dir: idx % 2 ? 1 : -1, play: pp.id, tempo });
+      }
+
+      const defense = m.defenseAi.callDefense(dc, sit, call, m.knobs.KNOBS);
+      const lu = m.roster.lineupFor(rosterTeam, m.call.formDefOf(call));
+      // Simulate occasional fatigued receiver/back to verify visible fatigue alert
+      if (idx % 17 === 0) {
+        for (const k of Object.keys(rosterTeam.energy)) rosterTeam.energy[k] = 38;
+      } else {
+        for (const k of Object.keys(rosterTeam.energy)) rosterTeam.energy[k] = 95;
+      }
+      const spec = { call, defense, sit, seed: `aud:${book}:${idx}`, team: rosterTeam, lineup: lu };
+      const play = m.snap.createPlay(spec);
+      const result = m.snap.runToEnd(play);
+      const drive = D.newDrive({ name: "audit", quarter: sit.quarter, clock: sit.clock, los: sit.los, timeouts: 2 });
+      const entry = sit.isTwoPt
+        ? {
+            before: sit,
+            result,
+            gained: Math.round(m.snap.gainOf(result)),
+            firstDown: false,
+            td: m.snap.isSuccess(result, sit),
+            turnover: result.kind === "int" || !!result.turnover,
+            isTwoPt: true,
+            tryRes: { good: m.snap.isSuccess(result, sit), note: m.snap.isSuccess(result, sit) ? "Converted." : "Failed." },
+          }
+        : D.applyPlay(drive, result, { call });
+      const grade = m.snap.gradeCall(spec, 4);
+      const pend = m.feedback.pendingExplain(play, entry, 4);
+      const fb = m.feedback.explain(play, entry, grade);
+      m.defenseAi.recordPlay(dc, sit, call, defense, { kind: result.kind, yards: m.snap.gainOf(result), success: m.snap.isSuccess(result, sit) });
+      totalSnaps += 1;
+
+      const tag = `${book}#${idx} (${call.personnel} ${fb.call.playName} vs ${fb.defense.personnel} ${fb.defense.coverage} ${sit.down}&${sit.togo}${sit.isTwoPt ? " 2PT" : ""})`;
+      const bad = (msg) => failures.push(`${tag}: ${msg}`);
+
+      // Check 0: No junk text anywhere
+      const allStr = [fb.headline.text, fb.verdict, fb.call.text, fb.built.line, fb.decider.headline, fb.decider.detail, fb.counter.text, fb.defense.blurb, ...fb.alerts.map((a) => a.text), ...fb.reasons.map((r) => r.text)].join(" | ");
+      if (/undefined|NaN/.test(allStr)) bad(`junk text: ${allStr}`);
+      if (/Screen Screen/i.test(allStr)) bad(`Screen Screen duplicate name`);
+
+      // Check 1: Pending card is strictly neutral and matches headline
+      if (pend.decider.part !== "Grading" || pend.built.badge !== "Grading" || pend.counter.show !== false || pend.headline.text !== fb.headline.text) {
+        bad(`pending mismatch: ${JSON.stringify({ dec: pend.decider.part, b: pend.built.badge, c: pend.counter.show, ph: pend.headline.text, fh: fb.headline.text })}`);
+      }
+
+      // Check 2 (Decision 1): One message per card — NO counter on A/B
+      if ((fb.letter === "A" || fb.letter === "B") && fb.counter.show) {
+        bad(`counter shown on ${fb.letter} grade (${fb.counter.text})`);
+      }
+
+      // Check 3 (Decision 2): Legal, situation-sane, conceptBeats-valid counter
+      if (fb.counter.show) {
+        const ct = fb.counter.text;
+        const twoMin = (sit.quarter === 2 && sit.clock <= 150) || (sit.quarter === 4 && sit.clock <= 180 && (sit.margin ?? 0) <= 0);
+        const longDown = (sit.down === 3 && sit.togo >= 9) || (sit.down === 4 && sit.togo >= 4);
+        if (/^Run /i.test(ct) && (longDown || twoMin || call.tempo === "hurry" || result.kind === "run")) {
+          bad(`bad run suggestion "${ct}" on ${sit.down}&${sit.togo} Q${sit.quarter} ${sit.clock}s tempo=${call.tempo}`);
+        }
+        if (/(Nickel|Dime) run box|light base box/i.test(ct)) bad(`bad box label in counter: "${ct}"`);
+        const forms = m.offense.formationsFor(call.personnel);
+        for (const [name, p] of allPlayNames.entries()) {
+          if (m.install.isRun(p)) continue;
+          const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          if (new RegExp(`\\b${esc}\\b`).test(ct)) {
+            if (!m.defense.conceptBeats(p.concept, play.state.coverageKey, sit)) {
+              bad(`counter named "${name}" which fails conceptBeats vs ${play.state.coverageKey}`);
+            }
+            if (!forms.some((f) => !m.call.playAllowed(p, f))) {
+              bad(`counter named "${name}" illegal for ${call.personnel} personnel`);
+            }
+          }
+        }
+      }
+
+      // Check 4 (Decision 3): Unified verdict + Beat it names coverage beaten + no % repeat + 2-pt try headline
+      if (!fb.run && fb.built.badge === "Beat it" && fb.built.target !== "heavy pressure and man coverage" && fb.built.target !== "off coverage") {
+        const covLbl = m.install.COV_LABELS[play.state.coverageKey];
+        if (!fb.built.target.includes(covLbl)) bad(`Beat it target "${fb.built.target}" omits beaten coverage "${covLbl}"`);
+      }
+      if (fb.letter === "C" && fb.won && (fb.decider.tone === "good" || /\bbeat\b/i.test(fb.decider.headline))) {
+        bad(`winning C card argues with TOSS-UP: ${fb.decider.tone} "${fb.decider.headline}"`);
+      }
+      if (/%/.test(fb.built.line)) bad(`built.line repeats %: ${fb.built.line}`);
+      if (fb.letter === "A" || fb.letter === "B") {
+        if (!fb.reasons.some((r) => r.tone === "good")) bad(`${fb.letter} grade lacks good bullet`);
+        if (fb.won && fb.reasons.some((r) => r.tone === "bad")) bad(`${fb.letter} win has bad bullet`);
+      }
+      if (fb.letter === "D") {
+        if (!fb.reasons.some((r) => r.tone === "bad")) bad(`D grade lacks bad bullet`);
+        if (fb.reasons.some((r) => r.tone === "good")) bad(`D grade has good bullet`);
+      }
+      if (sit.isTwoPt && !/2-Pt Conversion (GOOD|Failed)/.test(fb.headline.text)) {
+        bad(`2-pt try missing conversion headline: "${fb.headline.text}"`);
+      }
+
+      // Check 5 (Decision 4): Field truth
+      if (/The deep (shallow|stick|flat|slant|hitch|checkdown|screen|arrow|whip|snag|quick out|speed out)/i.test(allStr)) {
+        bad(`called short route deep: ${allStr}`);
+      }
+      if (["tipped", "batted at the line", "broken up", "contested"].includes(result.why) && /missed off target|the throw missed/i.test(allStr)) {
+        bad(`called ${result.why} pass a missed throw: ${allStr}`);
+      }
+      if (result.kind === "sack" && result.t < 2.6 && /Protection held/i.test(allStr)) {
+        bad(`fast ${result.t.toFixed(1)}s sack blamed coverage ("Protection held")`);
+      }
+      if (fb.defense.rushers && fb.defense.rushers < 6 && /Six rushers|six or more/i.test(fb.defense.blurb)) {
+        bad(`rush count ${fb.defense.rushers} contradicts blurb "${fb.defense.blurb}"`);
+      }
+      if (result.kind === "run" && !fb.won && fb.headline.tone === "good") {
+        bad(`failed run got green headline: "${fb.headline.text}"`);
+      }
+      if (result.kind === "run" && play.run && play.run.outlook && play.run.outlook.box.hats.count !== 6 && /six in the box/i.test(allStr)) {
+        bad(`said "six in the box" when hats=${play.run.outlook.box.hats.count}`);
+      }
+      const th = play.ai.threw;
+      const tgt = th && th.id ? play.state.byId[th.id] : null;
+      if (tgt && tgt.routeKey === "checkdown" && (!call.custom || (!call.custom.routeMods?.[tgt.role] && call.custom.hot !== tgt.role)) && fb.decider.part === "Route you drew") {
+        bad(`default RB checkdown credited as "Route you drew"`);
+      }
+
+      // Check 6 (Decision 5): Actionable cues visible on the card (not hidden!)
+      const visibleAlertBlob = `${fb.decider.headline} ${fb.decider.detail} ${fb.alerts.map((a) => a.text).join(" ")}`.toLowerCase();
+      if (defense.seen >= 1 && !/seen|repeated/.test(visibleAlertBlob)) {
+        bad(`repeat-call warning hidden (seen=${defense.seen})`);
+      }
+      const carrierId = result.kind === "run" ? play.state.byRole?.rb?.id : result.catcher || (play.state.throwInfo && play.state.throwInfo.targetId);
+      const tiredMan = carrierId && play.state.byId[carrierId] && play.state.byId[carrierId].hc && play.state.byId[carrierId].hc.energy < 55;
+      if (tiredMan && !/gassed/.test(visibleAlertBlob)) {
+        bad(`gassed player warning hidden`);
+      }
+    }
+  }
+
+  assert.equal(totalSnaps, 350);
+  assert.deepEqual(failures, [], `${failures.length} / ${totalSnaps} card failures:\n${failures.slice(0, 15).join("\n")}`);
+});
+

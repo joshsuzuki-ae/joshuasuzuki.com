@@ -1055,6 +1055,46 @@ body {
   line-height: 1.35;
 }
 
+.hc-alerts {
+  display: grid;
+  gap: 4px;
+}
+
+.hc-alert {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--t-xs);
+  line-height: 1.25;
+  color: #e4eaf4;
+}
+
+.hc-alert-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font: 800 9.5px / 1.2 var(--font);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+
+.hc-alert.t-bad .hc-alert-tag {
+  background: rgba(255, 90, 79, 0.22);
+  color: #ff9c94;
+}
+
+.hc-alert.t-warn .hc-alert-tag {
+  background: rgba(255, 207, 61, 0.2);
+  color: var(--warn);
+}
+
+.hc-alert.t-info .hc-alert-tag {
+  background: rgba(104, 168, 255, 0.2);
+  color: #a8ceff;
+}
+
 .hc-more {
   margin-top: 2px;
 }
@@ -1062,13 +1102,19 @@ body {
 .hc-more summary {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   color: var(--muted);
   font: 700 11px / 1.2 var(--font);
   letter-spacing: 0.04em;
   cursor: pointer;
   list-style: none;
   user-select: none;
+}
+
+.hc-more summary kbd {
+  font-size: 10px;
+  padding: 1px 4px;
+  opacity: 0.85;
 }
 
 .hc-more summary::-webkit-details-marker {
@@ -1139,19 +1185,15 @@ body {
   text-transform: uppercase;
 }
 
-.hc-def {
-  font: 800 var(--t-md) / 1.2 var(--font);
-}
-
-.hc-def small {
-  display: block;
-  margin-top: 3px;
-  color: var(--muted);
-  font: 400 var(--t-xs) / 1.35 var(--font);
+.hc-def-blurb {
+  margin: 0;
+  color: #d6deea;
+  font-size: var(--t-xs);
+  line-height: 1.35;
 }
 
 .hc-res-side .hc-note {
-  color: #c6cfdd;
+  color: #b7c2d4;
   margin-top: 5px;
 }
 
@@ -2466,6 +2508,7 @@ html[data-look="gameday"] .hc .hc-match-vs,
 html[data-look="gameday"] .hc .hc-badge,
 html[data-look="gameday"] .hc .hc-built-tag,
 html[data-look="gameday"] .hc .hc-dec-part,
+html[data-look="gameday"] .hc .hc-alert-tag,
 html[data-look="gameday"] .hc .hc-counter-lbl {
   font-family: var(--display);
   letter-spacing: 0.08em;

@@ -2405,7 +2405,16 @@ function onKey(ev) {
     return;
   }
   if (app.phase === "result") {
+    if (low === "n") {
+      const more = els.result.querySelector(".hc-more");
+      if (more) {
+        ev.preventDefault();
+        more.open = !more.open;
+      }
+      return;
+    }
     if (key === "Enter" || key === " ") {
+      if (ev.target && ev.target.closest && ev.target.closest("summary")) return;
       ev.preventDefault();
       if (ev.repeat || performance.now() < app.enterGuardUntil) return;
       nextDown();
