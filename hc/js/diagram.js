@@ -82,7 +82,9 @@ export function routeList(state) {
       side = (moving ? moving.from.x : p.x) < state.ballX ? 1 : -1;
     }
     if (key === "mesh" || key === "stalk") continue;
-    const rp = buildRoutePath(key, side, x, state.los);
+    const mod = p.routeMod || null;
+    const effSide = mod && (mod.side === -1 || mod.side === 1) && !(lead.length && type === "jet") ? mod.side : side;
+    const rp = buildRoutePath(key, effSide, x, state.los, mod);
     list.push({ id: p.id, x: p.x, y: p.y, pts: rp.block ? rp.pts : [...lead, ...rp.pts], readNum: p.readNum, block: rp.block, check: rp.check });
   }
   return list;
