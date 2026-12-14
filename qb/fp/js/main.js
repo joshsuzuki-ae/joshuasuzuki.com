@@ -166,7 +166,8 @@ const app = {
   cut: true,
 };
 
-const scheme = () => ((params.get("scheme") || prefs.scheme) === "mouse" ? "mouse" : "keys");
+let schemeOverride = params.get("scheme");
+const scheme = () => ((schemeOverride || prefs.scheme) === "mouse" ? "mouse" : "keys");
 // A snap keeps the scheme it started with: with the mouse the player moves
 // his eyes (the engine's playerEyes option), with the keys the engine does.
 const mouseScheme = () => (app.state ? !!app.state.setup.playerEyes : scheme() === "mouse");
@@ -174,7 +175,10 @@ const mouseScheme = () => (app.state ? !!app.state.setup.playerEyes : scheme() =
 // ---------------------------------------------------------------- picture
 
 const QUALITY_LEVEL = { high: 0, medium: 2, low: 3 };
-const quality = () => params.get("quality") || prefs.quality || "auto";
+let qualityOverride = params.get("quality");
+const quality = () => qualityOverride || prefs.quality || "auto";
+let helmetOverride = params.get("helmet");
+const helmetOn = () => (helmetOverride !== null ? helmetOverride !== "0" : prefs.helmet !== false);
 const fixedLevel = params.has("level") ? Number(params.get("level")) : null;
 // ?players=drawn and ?motion=eased, as in the main game.
 const picture = createPicture(canvas, { antialias: params.get("aa") !== "0", players: params.get("players") === "drawn" ? "drawn" : undefined, motion: params.get("motion") === "eased" ? "eased" : undefined });
@@ -195,6 +199,7 @@ function applyScale() {
 window.addEventListener("resize", applyScale);
 
 function setQuality(q) {
+  qualityOverride = null;
   prefs.quality = q;
   savePrefs();
   governor.enabled = q === "auto" && fixedLevel === null;
@@ -377,13 +382,30 @@ function throwToEyes() {
   else if (mouseScheme()) showBark("Nobody there. Put your eyes on a receiver.");
 }
 
+function stopTeachTape() {
+  if (!app.replay) return false;
+  if (flow.stopReplay) {
+    flow.stopReplay();
+    refreshAll();
+    return true;
+  }
+  app.replay.holdUntil = 0;
+  app.replay.beats = [];
+  app.replay.i = app.frames.length;
+  flow.tick(0, clock.now());
+  refreshAll();
+  return true;
+}
+
 // The main press (Space, a click on the field, the big button): whatever
 // this moment asks for.
 function primary() {
   const s = app.state;
   if (!s || app.paused) return;
+  if (app.replay) return stopTeachTape();
   // After a give the flow plays the back's run; the result waits for it.
   if (app.runFilm) return flow.skipFilm();
+  if (s.phase === "presnap" && app.huddle) return flow.skipAhead();
   // (Not before the snap's key is there: the button says so for the moment it takes.)
   if (s.phase === "presnap") return keyIsHere(app, flow) || snapIsKept(flow) ? flow.doSnap() : undefined;
   if (s.phase === "live") {
@@ -549,7 +571,8 @@ function replayState(s) {
   const phase = tape ? tape.phase : "live";
   const after = phase === "yac" || phase === "dead";
   const ball = phase === "air" ? "air" : phase === "live" ? "held" : s.carrier ? "carried" : "dead";
-  return { ...s, phase, t: tape ? tape.t : s.t, result: null, carrier: after ? s.carrier : null, qbRunner: false, ball: { ...s.ball, state: ball } };
+  const qbRunner = !!s.qbRunner && (phase !== "live" || s.qb.y > s.los - 0.5 || (s.result && s.result.kind === "scramble" && s.carrier === s.qb.id));
+  return { ...s, phase, t: tape ? tape.t : s.t, result: null, carrier: after ? s.carrier : null, qbRunner, ball: { ...s.ball, state: ball } };
 }
 
 // ---------------------------------------------------------------- HUD
@@ -650,6 +673,8 @@ function refreshActions() {
       out.push(btn("Run", ["↑"], () => pocketMove("run")));
     } else if (can.climb || can.escape || can.run) out.push(btn("Scramble", ["S"], () => scramble()));
     if (canPass(s)) out.push(btn("Throw it away", ["T"], () => act({ type: "throwAway" })));
+  } else if (s.phase === "dead" && app.lastEntry && app.replay) {
+    out.push(btn("Stop tape", ["Space"], () => stopTeachTape(), "primary"));
   } else if (s.phase === "dead" && app.lastEntry && !app.replay) {
     out.push(btn(app.game.over ? "See your day" : "Next snap", ["Space"], () => primary(), "primary"));
     out.push(btn("Teach tape", ["R"], () => flow.startReplay()));
@@ -723,7 +748,9 @@ function refreshStrip() {
     k(mouse ? ["Click"] : ["Space"], "skip the run");
   } else if (s.phase === "dead" && app.lastEntry) {
     text = app.replay ? "Teach tape: half speed." : app.game.over ? "That's your five." : "";
-    if (!app.replay) {
+    if (app.replay) {
+      k(["Space"], "stop tape");
+    } else {
       k(["Space"], app.game.over ? "results" : "next snap");
       k(["R"], "teach tape");
     }
@@ -740,13 +767,17 @@ function refreshHud() {
   const parts = [...scoreBugTeams(app.theme, app.scenario, app.game)];
   const qtr = quarterText(app.scenario, app.game);
   if (qtr) parts.push(h("span", { class: "qtr", text: qtr }));
-  parts.push(h("span", { text: `${Math.min(app.game.total, app.game.index + (s.phase === "dead" ? 0 : 1))}/${app.game.total}` }));
+  const snapNum = app.runFilm ? Math.max(1, app.game.index) : Math.max(1, Math.min(app.game.total, app.game.index + (s.phase === "dead" ? 0 : 1)));
+  parts.push(h("span", { text: `${snapNum}/${app.game.total}` }));
   parts.push(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
   if (s.weather && s.weather.kind !== "clear") parts.push(h("span", { class: "soft", text: weatherLabel(s.weather) }));
   clear(hudTl).append(...parts);
   const right = [];
   if (s.phase === "presnap") right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "" }));
-  else if (s.phase === "dead") right.push(h("span", { text: app.lastEntry ? app.lastEntry.grade.coverage : "" }));
+  else if (s.phase === "dead") {
+    const cov = app.lastEntry && app.lastEntry.grade && app.lastEntry.grade.coverage;
+    if (cov) right.push(h("span", { text: cov }));
+  }
   else right.push(h("span", { class: "playclock", "data-stopwatch": "", text: s.t.toFixed(1) }));
   clear(hudTr).append(...right);
   hudTr.hidden = !right.length;
@@ -900,7 +931,6 @@ function showLowerThird(entry) {
 
 function toggleCam() {
   view.mode = view.mode === "helmet" ? "sky" : "helmet";
-  if (view.mode === "helmet") linesOverride = params.get("lines");
   app.cut = true;
   syncCamButton();
   refreshAll();
@@ -912,7 +942,8 @@ function syncCamButton() {
 camBtn.addEventListener("click", toggleCam);
 
 let linesOverride = params.get("lines");
-const showLines = () => linesShown(view.mode, prefs.lines, linesOverride);
+let skyLines = null;
+const showLines = () => (view.mode === "sky" && linesOverride === null && skyLines !== null ? skyLines : linesShown(view.mode, prefs.lines, linesOverride));
 function syncLinesButton() {
   const on = showLines();
   linesBtn.textContent = on ? "Lines: on" : "Lines: off";
@@ -921,10 +952,12 @@ function syncLinesButton() {
 }
 function toggleLines() {
   const next = !showLines();
-  linesOverride = view.mode === "helmet" ? null : next ? "1" : "0";
+  linesOverride = null;
   if (view.mode === "helmet") {
     prefs.lines = next;
     savePrefs();
+  } else {
+    skyLines = next;
   }
   syncLinesButton();
 }
@@ -974,7 +1007,7 @@ window.addEventListener("keydown", (ev) => {
     if (!ev.repeat) holdPlayCard(true);
     return;
   }
-  if (code === "Escape") return app.menu ? closeMenu() : playCard.isOpen(s) ? closePlayCard() : showMenu();
+  if (code === "Escape") return app.menu ? closeMenu() : playCard.isOpen(s) ? closePlayCard() : app.replay ? stopTeachTape() : showMenu();
   if (ev.repeat) return;
   if (code === "KeyV") return toggleCam();
   if (code === "KeyL") return toggleLines();
@@ -1013,7 +1046,10 @@ window.addEventListener("keydown", (ev) => {
     else if (code === "KeyR") pocketMove("run");
     return;
   }
-  if (s.phase === "dead" && code === "KeyR" && app.lastEntry && !app.replay) flow.startReplay();
+  if (s.phase === "dead" && code === "KeyR" && app.lastEntry) {
+    if (app.replay) stopTeachTape();
+    else flow.startReplay();
+  }
 });
 
 window.addEventListener("keyup", (ev) => {
@@ -1151,6 +1187,7 @@ function showMenu() {
         "div",
         { class: "fp-opts" },
         select("Controls", scheme(), [["keys", "Keyboard: his eyes work the reads, Space throws"], ["mouse", "Mouse: you move his eyes, click throws"]], (v) => {
+          schemeOverride = null;
           prefs.scheme = v;
           savePrefs();
           refreshAll();
@@ -1162,7 +1199,8 @@ function showMenu() {
           if (!app.state) showPreview();
         }),
         select("Picture quality", quality(), [["auto", "Auto: adjusts to hold a smooth frame rate"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], setQuality),
-        select("Helmet", prefs.helmet === false ? "off" : "on", [["on", "Show the facemask"], ["off", "Clear view"]], (v) => {
+        select("Helmet", helmetOn() ? "on" : "off", [["on", "Show the facemask"], ["off", "Clear view"]], (v) => {
+          helmetOverride = null;
           prefs.helmet = v === "on";
           savePrefs();
         }),
@@ -1173,7 +1211,14 @@ function showMenu() {
           syncLinesButton();
         })
       ),
-      h("p", { class: "fp-note", text: today ? `Played in first person today${today.grade != null ? `: grade ${today.grade.toFixed(1)}` : ""}. Grades here don't touch your main-game Daily.` : `Daily No. ${dailyNumber(dateKey)}. Grades here don't touch your main-game Daily.` }),
+      h("p", {
+        class: "fp-note",
+        text: today && today.done
+          ? `Played in first person today${today.grade != null ? `: grade ${today.grade.toFixed(1)}` : ""}. Grades here don't touch your main-game Daily.`
+          : today
+            ? `In progress today (${today.marks ? today.marks.length : 0}/5 played). Starting fresh replaces today's run; grades here don't touch your main-game Daily.`
+            : `Daily No. ${dailyNumber(dateKey)}. Grades here don't touch your main-game Daily.`,
+      }),
       h(
         "div",
         { class: "cta" },
@@ -1356,18 +1401,25 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   // Once the ball is gone, a body right on top of him would hide the catch
   // (never the man with the ball: a back taking the handoff starts there).
   hidden.clear();
+  if (helmet && cam.y < s.qb.y - 0.25) hidden.add(s.qb.id);
   if (helmet && (s.phase === "air" || s.phase === "yac")) {
     for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
-  const out = picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1 });
+  const art = replay && app.replay && app.replay.tele && app.replay.tele.length ? { tele: app.replay.tele } : undefined;
+  const out = picture.draw({ state: s, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: app.cut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });
   app.cut = false;
   const me = out.players.get(s.qb.id);
-  app.eye = me ? me.eye : null;
-  app.head = me ? me.look : null;
+  if (!hidden.has(s.qb.id)) {
+    app.eye = me ? me.eye : null;
+    app.head = me ? me.look : null;
+  } else {
+    app.eye = [s.qb.x, s.qb.y, app.eye ? app.eye[2] : 1.72];
+    app.head = null;
+  }
   placeMarks(labels ? s : null, out.players);
   // An SVG element has no `hidden` property, so the facemask goes by class.
-  helmetEl.classList.toggle("off", !helmet || prefs.helmet === false || params.get("helmet") === "0");
+  helmetEl.classList.toggle("off", !helmet || !helmetOn());
 }
 
 // Labels over the picture: the read numbers after the snap, the Mike at the
