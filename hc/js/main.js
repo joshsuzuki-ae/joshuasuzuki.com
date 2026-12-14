@@ -1330,18 +1330,24 @@ const commonHandlers = {
     if (d.pendingTry) return;
     if (d.timeouts <= 0) return toast("No timeouts left.");
     if (d.deadBallTimeout && d.deadBallTimeout.off) return toast("You already called a timeout during this stoppage.");
-    if (!d.running) {
+    const wasRunning = !!d.running;
+    const locked = !!hurryLocked();
+    if (!wasRunning) {
       const now = performance.now();
       if (now > app.confirmTimeoutUntil) {
         app.confirmTimeoutUntil = now + 5000;
-        return toast("Clock is already stopped — a timeout unlocks hurry-up personnel & Chalkboard (D). Click Timeout or press O again to use one.");
+        return toast(
+          locked
+            ? "Clock is stopped, but hurry-up locks personnel — a timeout unlocks substitutions & Chalkboard (D). Click Timeout or press O again to use one."
+            : "Clock is already stopped and nothing is locked — a timeout here only costs you one. Click Timeout or press O again to spend it anyway."
+        );
       }
     }
     app.confirmTimeoutUntil = 0;
     app.confirmRunoffUntil = 0;
     setTwoMinBanner(false);
     if (app.sit) {
-      const res = executeTimeout(app.sit);
+      const res = executeTimeout(app.sit, { hurryLocked: locked });
       if (!res.ok) return toast(res.reason);
       app.lastCall = null;
       if (app.sheetCall && app.sheetCall.tempo === "hurry") app.sheetCall = { ...app.sheetCall, tempo: "normal" };
@@ -1357,7 +1363,13 @@ const commonHandlers = {
       if (app.sheetCall && app.sheetCall.tempo === "hurry") app.sheetCall = { ...app.sheetCall, tempo: "normal" };
       if (app.customCall && app.customCall.tempo === "hurry") app.customCall = { ...app.customCall, tempo: "normal" };
       if (app.call && app.call.tempo === "hurry") app.call = { ...app.call, tempo: "normal" };
-      toast("Timeout — clock stopped. Personnel, formations & subs unlocked (D for Chalkboard).");
+      toast(
+        wasRunning
+          ? "Timeout — clock stopped. Personnel, formations & subs unlocked (D for Chalkboard)."
+          : locked
+            ? "Timeout — clock was already stopped. Hurry-up personnel, subs & Chalkboard (D) unlocked."
+            : "Timeout spent — clock was already stopped and nothing was locked."
+      );
       saveGameProgress();
       refreshSheet();
     }

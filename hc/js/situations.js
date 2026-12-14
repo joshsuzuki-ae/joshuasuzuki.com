@@ -204,8 +204,9 @@ export function hcSituationActions(hcSit, tempo = "normal") {
 // Head coach calls Timeout (Rule 4-5-1): legal on running or stopped clock
 // (at most once per dead-ball period). HC1 has no real-time play clock, so a
 // timeout buys clock stoppage (when running), hurry-up personnel freedom, and
-// the no-clock Chalkboard (D).
-export function executeTimeout(hcSit) {
+// the no-clock Chalkboard (D); on a stopped clock outside hurry-up, nothing is
+// locked and spending one simply costs a timeout.
+export function executeTimeout(hcSit, { hurryLocked = false } = {}) {
   const s = activeSeries(hcSit);
   if (!s || s.over || s.pendingTry || hcSit.pendingTwoPt) return { ok: false, reason: "Cannot call timeout right now." };
   if (s.timeouts <= 0) return { ok: false, reason: "No timeouts remaining." };
@@ -215,7 +216,9 @@ export function executeTimeout(hcSit) {
   if (!ok) return { ok: false, reason: "Cannot call timeout right now." };
   const note = wasRunning
     ? `Timeout called — clock stopped (${s.timeouts} left). Personnel, subs & Chalkboard (D) unlocked.`
-    : `Timeout called — clock was already stopped (${s.timeouts} left). Personnel, formations, subs & Chalkboard (D) unlocked.`;
+    : hurryLocked
+      ? `Timeout called — clock was already stopped (${s.timeouts} left). Hurry-up personnel, subs & Chalkboard (D) unlocked.`
+      : `Timeout spent — clock was already stopped and nothing was locked (${s.timeouts} left).`;
   return { ok: true, wasRunning, remaining: s.timeouts, note };
 }
 
