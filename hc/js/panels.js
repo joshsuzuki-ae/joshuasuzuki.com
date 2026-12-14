@@ -709,28 +709,127 @@ export function renderScout(el, m) {
   );
 }
 
+function supportingNotes(fb) {
+  const decPart = fb.decider ? fb.decider.part : "";
+  const alertText = (fb.alerts || []).map((a) => a.text.toLowerCase()).join(" ");
+  const isDuplicate = (text) => {
+    const t = text.toLowerCase();
+    // Skip bullets that restate the Built-for pill, replay percentage, Decider, or visible alerts.
+    if (/drawn up for|is a look .* beats|it won \d+% of the replays|^over \d+ (replays|tries):/i.test(t)) return true;
+    if (decPart === "BOX" && (/outnumbered up front|you had the numbers|he was playing (run|pass)/.test(t))) return true;
+    if (decPart === "PROTECTION" && (/one came free|blockers picked it up|lost a one-on-one|held up against .* rushers/.test(t))) return true;
+    if (/nobody bit on the fake/.test(t) && /nobody bought the fake/.test(alertText)) return true;
+    if (/is gassed/.test(t) && /gassed/.test(alertText)) return true;
+    if (/seen .* already/.test(t) && /has seen/.test(alertText)) return true;
+    return false;
+  };
+  return fb.reasons.filter((r) => !isDuplicate(r.text)).slice(0, 3);
+}
+
 export function renderResult(el, fb, info, onNext) {
   clear(el);
   const g = fb.grade;
+  const defLine = `${fb.defense.personnel} · ${fb.defense.coverage}${fb.defense.rushers ? ` · ${fb.defense.rushers} rushed` : ""}`;
+  const notes = supportingNotes(fb);
+  const alerts = fb.alerts || [];
+  const alertTxt = alerts.map((a) => a.text.toLowerCase()).join(" ");
+  const defWhy = fb.defense.why
+    .filter((w) => !(/backed his safeties off/i.test(w) && /safeties backed off/.test(alertTxt)) && !(/nobody bought the fake/i.test(w) && /nobody bought the fake/.test(alertTxt)))
+    .slice(0, 2);
+  const norm = (s) => String(s || "").toLowerCase().replace(/2-?point/g, "2pt").replace(/turned it over on downs/g, "turnover on downs").replace(/[^a-z0-9]+/g, "");
+  const hNorm = norm(fb.headline.text);
+  const nNorm = norm(info.next);
+  const showNext = !!(!fb.twoPt && info.next && nNorm && hNorm !== nNorm && !hNorm.includes(nNorm));
+  const oddsLine = fb.pending
+    ? `Grading ${g.n} ${fb.twoPt ? "tries" : "replays"}…`
+    : fb.twoPt
+      ? `${pct(g.success)} converted (${g.n}×)`
+      : `${pct(g.success)} success · ${g.yards >= 0 ? "+" : ""}${g.yards.toFixed(1)} yd/play (${g.n}×)`;
   el.append(
+    fb.call
+      ? h(
+          "div",
+          { class: "hc-matchup" },
+          h(
+            "div",
+            { class: "hc-match-call" },
+            h("span", { class: "hc-match-lbl", text: "Your call" }),
+            h("span", { class: "hc-match-text", text: fb.call.text }),
+            fb.call.custom ? h("span", { class: "hc-badge built", text: "Built" }) : null,
+            fb.call.tempo ? h("span", { class: "hc-badge tempo", text: fb.call.tempo }) : null
+          ),
+          h("span", { class: "hc-match-vs", text: "vs" }),
+          h(
+            "div",
+            { class: "hc-match-def" },
+            h("span", { class: "hc-match-lbl", text: "Their look" }),
+            h("span", { class: "hc-match-text", text: defLine }),
+            fb.defense.disguised ? h("span", { class: "hc-badge disg", text: "Disguised" }) : null
+          )
+        )
+      : null,
     h(
       "div",
       { class: "hc-res-main" },
-      h("div", { class: "hc-head" }, h("strong", { class: fb.headline.tone, text: fb.headline.text }), h("span", { text: info.next })),
-      h("div", { class: "hc-verdict" }, h("span", { class: `hc-grade${fb.pending ? "" : ` g-${fb.letter}`}`, title: "The call's grade against this defense", text: fb.letter }), h("span", { text: fb.verdict })),
+      h("div", { class: "hc-head" }, h("strong", { class: fb.headline.tone, text: fb.headline.text }), showNext ? h("span", { text: info.next }) : null),
       h(
         "div",
-        { class: "hc-odds", text: fb.pending ? `Grading the call across ${g.n} replays…` : `The call against this look, replayed ${g.n} times: ${pct(g.success)} success, ${g.yards >= 0 ? "+" : ""}${g.yards.toFixed(1)} yards a play.` }
+        { class: "hc-verdict" },
+        h("span", { class: `hc-grade${fb.pending ? "" : ` g-${fb.letter}`}`, title: "The call's grade against this defense", text: fb.letter }),
+        h("span", { class: "hc-verdict-text", text: fb.verdict }),
+        h("span", { class: "hc-odds", text: oddsLine })
       ),
-      h("ul", { class: "hc-why" }, ...fb.reasons.map((r) => h("li", { class: r.tone, text: r.text })))
+      fb.built
+        ? h(
+            "div",
+            { class: `hc-built st-${fb.built.status}` },
+            h("span", { class: "hc-built-tag", text: fb.built.badge }),
+            h("span", { class: "hc-built-line", text: fb.built.line })
+          )
+        : null,
+      fb.decider
+        ? h(
+            "div",
+            { class: `hc-decider t-${fb.decider.tone}` },
+            h(
+              "div",
+              { class: "hc-dec-top" },
+              h("span", { class: "hc-dec-part", text: fb.decider.part }),
+              h("strong", { text: fb.decider.headline })
+            ),
+            fb.decider.detail ? h("p", { class: "hc-dec-detail", text: fb.decider.detail }) : null
+          )
+        : null,
+      alerts.length
+        ? h(
+            "div",
+            { class: "hc-alerts" },
+            ...alerts.map((a) => h("div", { class: `hc-alert t-${a.tone}` }, h("span", { class: "hc-alert-tag", text: a.tag }), h("span", { text: a.text })))
+          )
+        : null,
+      notes.length
+        ? h(
+            "details",
+            { class: "hc-more" },
+            h("summary", {}, notes.length === 1 ? "Snap note (1)" : `Snap notes (${notes.length})`, kbd("N")),
+            h("ul", { class: "hc-why" }, ...notes.map((r) => h("li", { class: r.tone, text: r.text })))
+          )
+        : null
     ),
     h(
       "div",
       { class: "hc-res-side" },
       h("h3", { text: "What they were in" }),
-      h("div", { class: "hc-def" }, `${fb.defense.personnel} · ${fb.defense.coverage}${fb.defense.rushers ? ` · ${fb.defense.rushers} rushed` : ""}`, h("small", { text: fb.defense.blurb })),
-      ...fb.defense.why.slice(0, 2).map((w) => h("p", { class: "hc-note", text: w })),
-      fb.defense.disguised ? h("p", { class: "hc-note", text: "They showed a different shell before the snap." }) : null,
+      h("p", { class: "hc-def-blurb", text: fb.defense.blurb }),
+      ...defWhy.map((w) => h("p", { class: "hc-note", text: w })),
+      fb.counter && fb.counter.show
+        ? h(
+            "div",
+            { class: `hc-counter${fb.counter.strong ? " strong" : ""}` },
+            h("span", { class: "hc-counter-lbl", text: fb.counter.label }),
+            h("p", { text: fb.counter.text })
+          )
+        : null,
       h("div", { class: "hc-next" }, h("span", { text: info.clock }), h("button", { class: "btn primary", type: "button", onclick: onNext }, info.button, kbd("Enter")))
     )
   );

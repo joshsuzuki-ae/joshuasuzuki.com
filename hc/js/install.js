@@ -1,10 +1,52 @@
 import { FORMATIONS, CONCEPTS, PERSONNEL } from "../../qb/js/sim/offense.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, RUN_PACKAGES } from "../../qb/js/sim/playbooks.js";
 import { RUN_TYPES } from "../../qb/js/sim/run-game.js";
+import { COVERAGES, conceptBeats, beatsSituation } from "../../qb/js/sim/defense.js";
+import { CONCEPT_VALUE } from "../../qb/js/sim/concept-beats.js";
 
 // HC1's install on top of QB1's playbooks: every book's eight plays and its
 // run package. Formations, personnel groups, each book's formation words,
 // the runs and the run packages are the engine's (qb/js/sim).
+
+export const COV_LABELS = Object.fromEntries(
+  Object.entries(COVERAGES).map(([k, v]) => [k, v.name === "Palms (Cover 9)" ? "Palms" : v.name])
+);
+
+const ALL_COV_KEYS = Object.keys(COVERAGES);
+
+// Single source of truth for what coverages a named concept beats in a given
+// situation: reads the exact same CONCEPT_VALUE table as conceptBeats() and
+// defense-ai.js leanCoverage(), so the Play Sheet hint, result card, Built-for
+// badge, counter line, and DC can never contradict each other.
+export function conceptBeatenCoverages(conceptKey, sit = null) {
+  const row = CONCEPT_VALUE[beatsSituation(sit)][conceptKey];
+  if (!row) return [];
+  return ALL_COV_KEYS.filter((k) => row[k] !== undefined && conceptBeats(conceptKey, k, sit)).sort((a, b) => row[b] - row[a]);
+}
+
+export function formatCoverageList(keys, max = 3, includeKey = null) {
+  const ordered = includeKey && keys.includes(includeKey)
+    ? (() => {
+        const top = keys.slice(0, max);
+        return top.includes(includeKey) ? top : [...keys.slice(0, Math.max(0, max - 1)), includeKey];
+      })()
+    : keys.slice(0, max);
+  const names = [];
+  for (const k of ordered) {
+    const lbl = COV_LABELS[k] || (COVERAGES[k] && COVERAGES[k].name) || k;
+    if (!names.includes(lbl)) names.push(lbl);
+    if (names.length >= max) break;
+  }
+  if (!names.length) return "off coverage";
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
+export function conceptTargetText(conceptKey, sit = null, max = 3, includeKey = null) {
+  const keys = conceptBeatenCoverages(conceptKey, sit);
+  return formatCoverageList(keys, max, includeKey);
+}
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 

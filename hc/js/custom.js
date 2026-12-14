@@ -16,6 +16,7 @@ import {
 } from "../../qb/js/sim/offense.js";
 import { ROUTES, ROUTE_DEPTH, ROUTE_BREAK_PAIR, routeDepthReason, routeBreakReason } from "../../qb/js/sim/routes.js";
 import { RUN_TYPES } from "../../qb/js/sim/run-game.js";
+import { conceptTargetText } from "./install.js";
 
 // Custom play calls built by the coach: free formation & alignment composition
 // for any personnel grouping, all 33 engine pass/action concepts, all 6 run
@@ -51,7 +52,7 @@ export const ENGINE_CONCEPTS = Object.entries(CONCEPTS)
     rpo: c.family === "rpo",
     boot: !!c.bootSide,
     keyNote: c.keyNote,
-    beats: c.beats,
+    beats: conceptTargetText(id),
   }));
 
 export const CONCEPT_BY_ID = Object.fromEntries(ENGINE_CONCEPTS.map((c) => [c.id, c]));
@@ -1044,7 +1045,17 @@ export function autoCallName(call) {
   }
   const eff = effectiveCustomPlan(call);
   const top = eff.reads.slice(0, 2).map((r) => ROUTES[eff.routes[r]]?.name).filter(Boolean);
-  const prefix = c.action === "pa" ? "PA " : c.action === "boot" ? `Boot ${(c.bootSide || 1) > 0 ? "Strong" : "Weak"} ` : c.action === "rpo" ? "RPO " : c.action === "screen" ? "Screen " : "";
+  const screenNamed = c.action === "screen" && top.length > 0 && /screen|bubble|shovel/i.test(top[0]);
+  const prefix =
+    c.action === "pa"
+      ? "PA "
+      : c.action === "boot"
+        ? `Boot ${(c.bootSide || 1) > 0 ? "Strong" : "Weak"} `
+        : c.action === "rpo"
+          ? "RPO "
+          : c.action === "screen" && !screenNamed
+            ? "Screen "
+            : "";
   return `${prefix}${top.length ? top.join("-") : "Custom Pass"}`;
 }
 
