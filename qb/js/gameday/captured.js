@@ -1438,13 +1438,30 @@ export function createCaptured(lib) {
             const sw = Math.sin(d.wrap.way);
             const a0 = rx0 * cw + ry0 * sw;
             const b0 = rx0 * sw - ry0 * cw;
-            const side = Math.abs(b0) >= 0.12 * k ? Math.sign(b0) : d.wrap.side;
-            const b1 = side * clamp(Math.abs(b0), 0.24 * k, 0.36 * k);
-            const minA = -Math.sqrt(Math.max(0, (0.74 * k) ** 2 - b1 * b1));
-            const a1 = clamp(a0, -0.78 * k, Math.min(-0.58 * k, minA));
-            d.rel0 = [rx0, ry0, cw * a1 + sw * b1, sw * a1 - cw * b1];
+            const p0 = Math.hypot(rx0, ry0);
+            const cx0 = d.x + bx + (r.out[CHEST * 3] * cf + r.out[CHEST * 3 + 1] * sf) * k;
+            const cy0 = d.y + by + (r.out[CHEST * 3] * sf - r.out[CHEST * 3 + 1] * cf) * k;
+            const cz0 = r.out[CHEST * 3 + 2] * k;
+            const c0 = hip.cx !== undefined ? Math.hypot(cx0 - hip.cx, cy0 - hip.cy, cz0 - hip.cz) : p0;
+            const close = clamp((0.39 * k - c0) / (0.07 * k), 0, 1);
+            const pClose = clamp((0.5 * k - p0) / (0.12 * k), 0, 1);
+            const rush = Math.max(close, pClose);
+            // Keep the side of the carrier the tackler arrived from: a defender
+            // meeting a runner in front along `way` (a0 > 0) stays in front
+            // instead of dragging backward through his hips. On head-on behind
+            // contact (|b0| tiny), slip to the tackler's left (-1), matching
+            // the lunge's natural head tilt so his helmet never crosses the spine.
+            const inFront = a0 > 0;
+            const side = Math.abs(b0) >= 0.12 * k ? Math.sign(b0) : !inFront && Math.abs(b0) < 0.08 * k ? -1 : d.wrap.side;
+            const minB = (side > 0 ? 0.32 : 0.28) * k;
+            const maxB = Math.max(0.42 * k, Math.min(0.56 * k, Math.abs(b0)));
+            const b1 = side * clamp(Math.abs(b0), minB, maxB);
+            const minA = Math.sqrt(Math.max(0, (0.74 * k) ** 2 - b1 * b1));
+            const needA = Math.max(0.58 * k - Math.max(0, Math.abs(b1) - 0.36 * k), minA);
+            const a1 = inFront ? clamp(a0, needA, 0.82 * k) : clamp(a0, -0.78 * k, -needA);
+            d.rel0 = [rx0, ry0, cw * a1 + sw * b1, sw * a1 - cw * b1, 0.16 * (1 - rush), 0.5 - 0.22 * rush];
           }
-          const settle = smooth(0.16, 0.5, u);
+          const settle = smooth(d.rel0[4], d.rel0[5], u);
           const wantX = hip.x + d.rel0[0] + (d.rel0[2] - d.rel0[0]) * settle;
           const wantY = hip.y + d.rel0[1] + (d.rel0[3] - d.rel0[1]) * settle;
           d.hx = wantX - (d.x + px);
@@ -1471,7 +1488,7 @@ export function createCaptured(lib) {
         // Where the hips of a man going down are, for the man wrapping them.
         if (!d.wrap) {
           const h = hips.get(p.id) || {};
-          [h.x, h.y, h.z, h.t] = [J.pelvis[0], J.pelvis[1], J.pelvis[2], now];
+          [h.x, h.y, h.z, h.cx, h.cy, h.cz, h.t] = [J.pelvis[0], J.pelvis[1], J.pelvis[2], J.chest[0], J.chest[1], J.chest[2], now];
           hips.set(p.id, h);
         }
         return J;

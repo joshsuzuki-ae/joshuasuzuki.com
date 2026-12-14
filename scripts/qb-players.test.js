@@ -6052,13 +6052,17 @@ test("on a sack the sacker carries through the whistle, the quarterback is drive
             const qd = Math.hypot(qdx, qdy), dd = Math.hypot(ddx, ddy);
             return qd > 0.08 && dd > 0.08 ? (Math.acos(Math.max(-1, Math.min(1, (qdx * ddx + qdy * ddy) / (qd * dd)))) * 180) / Math.PI : 0;
           };
+          const overlapped = c0Dist < 0.39 * d0.J.k;
           assert.ok(minPelv3 >= rPelv, `seed ${seed}: pelvis distance ${minPelv3.toFixed(2)} < radii ${rPelv.toFixed(2)}`);
           assert.ok(minChest3 >= Math.min(rChest, c0Dist - 0.03), `seed ${seed}: chest distance ${minChest3.toFixed(2)} collapsed below contact ${c0Dist.toFixed(2)} / radii ${rChest.toFixed(2)}`);
           assert.ok(maxAheadP < 0, `seed ${seed}: sacker pelvis ahead of QB by ${maxAheadP.toFixed(2)} yd`);
           assert.ok(maxAheadC < 0, `seed ${seed}: sacker chest ahead of QB by ${maxAheadC.toFixed(2)} yd`);
           assert.ok(maxRebound < 0.1 && maxReboundOwn < 0.12, `seed ${seed}: sacker rebound ${maxRebound.toFixed(2)} / own ${maxReboundOwn.toFixed(2)} yd`);
-          assert.ok(maxGapOpen < 0.2, `seed ${seed}: pelvis gap opened ${maxGapOpen.toFixed(2)} yd`);
-          assert.ok(dispAngle(9) < 5 && dispAngle(18) < 15, `seed ${seed}: travel angle ${dispAngle(9).toFixed(1)}° @0.15s, ${dispAngle(18).toFixed(1)}° @0.30s`);
+          assert.ok(maxGapOpen < (overlapped ? 0.27 : 0.2), `seed ${seed}: pelvis gap opened ${maxGapOpen.toFixed(2)} yd`);
+          assert.ok(
+            overlapped ? dispAngle(9) < 25 && dispAngle(18) < 28 : dispAngle(9) < 5 && dispAngle(18) < 15,
+            `seed ${seed}: travel angle ${dispAngle(9).toFixed(1)}° @0.15s, ${dispAngle(18).toFixed(1)}° @0.30s`
+          );
 
           // Sacker retains inelastic post-impact speed, with low sideways slide
           // and no ankle velocity-freeze pop (>= 10 yd/s) across the whistle.
@@ -6236,4 +6240,241 @@ test("a rusher who beats his man eases into and out of his aside draw without a 
   assert.ok(easedRushers >= 6, `expected at least 6 freed rushers eased aside, got ${easedRushers}`);
   assert.equal(deadStops, 0, `freed rushers had ${deadStops} single-frame dead stops`);
   assert.equal(bigDrops, 0, `freed rushers had ${bigDrops} single-frame >=1.5 yd/s drops`);
+});
+
+test("every non-sack tackle across thrown plays keeps the side arrived from without dragging through the carrier's hips", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createAfter, createApart, whoFalls, tacklePlan, tackleEase } = m.motion;
+  const { createCaptured } = m.captured;
+
+  const runTackle = ({ seed, formation, concept, coverage, throwAt, readIdx, targetId }) => {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "verts", coverage, auto: true });
+    m.engine.command(state, { type: "snap" });
+    const motion = createMotion();
+    const captured = createCaptured(lib);
+    const after = createAfter();
+    const apart = createApart();
+    const dt = 1 / 60;
+    let now = 0;
+    let deadAt = null;
+    let fallers = null;
+    let plan = null;
+    let wasLoose = false;
+    let thrown = false;
+    const lying = [];
+    const rows = [];
+
+    for (let f = 0; f < 600; f++) {
+      if (state.phase !== "dead") {
+        if (!thrown && state.phase === "live" && state.t >= throwAt) {
+          const id = targetId || (state.reads && state.reads.length ? state.reads[Math.min(readIdx, state.reads.length - 1)].id : null);
+          if (id) thrown = !!m.engine.command(state, { type: "throw", id, throwType: "bullet" });
+        }
+        m.engine.step(state);
+      }
+      now += dt;
+      if (state.phase === "dead" && deadAt === null) {
+        if (state.result && state.result.kind === "sack") return null;
+        deadAt = now;
+        fallers = whoFalls(state);
+        plan = tacklePlan(state, fallers);
+        if (!plan) return null;
+      }
+      const deadFor = deadAt === null ? 0 : now - deadAt;
+      if (deadAt !== null && deadFor > 0.76) break;
+      const ctx = { state, lead: 0, huddle: false, fallers, deadFor, replay: false, snap: f === 0, eyes: null, eyesUp: 0 };
+      const loose = state.phase === "dead";
+      const lunged = tackleEase(state, fallers, deadFor);
+      after.update(state, { deadFor, dt, replay: false, fallers, down: captured.down, bodies: lying, apart, scale: 1, shoved: [], eyes: null, home: "O" });
+      const list = [...state.offense, ...state.defense].map((p) => {
+        const a = after.get(p.id);
+        const on = a ? { ...a } : null;
+        const it = { p, on, pose: motion.pose(p, ctx, now, on), x: p.x + (on ? on.dx : 0), y: p.y + (on ? on.dy : 0), v: on ? [on.vx, on.vy] : null };
+        if (lunged && lunged.id === p.id) [it.x, it.y] = [it.x + lunged.dx, it.y + lunged.dy];
+        return it;
+      });
+      if (!loose) apart.update(list, 1, dt, f === 0 || wasLoose, state.phase !== "presnap");
+      wasLoose = loose;
+      lying.length = 0;
+      for (const it of list) {
+        it.J = captured.joints(it, ctx, now, 1);
+        if (it.J.down) lying.push(it);
+      }
+      if (deadAt !== null) {
+        const C = list.find((it) => it.p.id === plan.carrier);
+        const T = list.find((it) => it.p.id === plan.tackler);
+        if (C && T) {
+          const cw = Math.cos(plan.way);
+          const sw = Math.sin(plan.way);
+          rows.push({
+            a: (T.J.pelvis[0] - C.J.pelvis[0]) * cw + (T.J.pelvis[1] - C.J.pelvis[1]) * sw,
+            p3: Math.hypot(T.J.pelvis[0] - C.J.pelvis[0], T.J.pelvis[1] - C.J.pelvis[1], T.J.pelvis[2] - C.J.pelvis[2]),
+            progT: T.J.pelvis[0] * cw + T.J.pelvis[1] * sw,
+          });
+        }
+      }
+    }
+    if (!rows.length) return null;
+    const a0 = rows[0].a;
+    const p0 = rows[0].p3;
+    const minP3 = Math.min(...rows.map((r) => r.p3));
+    const flip = rows.some((r) => Math.abs(a0) > 0.05 && Math.sign(r.a) !== Math.sign(a0) && Math.abs(r.a) > 0.08);
+    let pk = -Infinity;
+    let rebT = 0;
+    for (const r of rows) {
+      if (r.progT > pk) pk = r.progT;
+      else rebT = Math.max(rebT, pk - r.progT);
+    }
+    return { carrier: plan.carrier, tackler: plan.tackler, a0, aEnd: rows[rows.length - 1].a, p0, minP3, rebT, flip };
+  };
+
+  const combos = [
+    ["gunTrips", "mesh", "cover3"],
+    ["gunDoubles", "mesh", "cover3"],
+    ["gunTrips", "stick", "cover3"],
+    ["gunTrips", "smash", "cover2"],
+    ["gunDoubles", "curlFlat", "cover1"],
+    ["aceTwins", "flood", "cover3"],
+  ];
+  const explicit = [
+    { label: "s27 mesh t=1.5", seed: 27, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 1.5, targetId: "o_Z" },
+    { label: "s27 mesh t=2.1", seed: 27, formation: "gunTrips", concept: "mesh", coverage: "cover3", throwAt: 2.1, targetId: "o_Z" },
+    { label: "s60 mesh t=2.2", seed: 60, formation: "gunDoubles", concept: "mesh", coverage: "cover3", throwAt: 2.2, targetId: "o_Z" },
+  ];
+
+  let tackles = 0;
+  let headOn = 0;
+  const check = (label, res) => {
+    if (!res) return;
+    tackles++;
+    assert.equal(res.flip, false, `${label} (${res.carrier}/${res.tackler}): tackler dragged across carrier hips (a0=${res.a0.toFixed(2)} -> aEnd=${res.aEnd.toFixed(2)})`);
+    assert.ok(res.minP3 >= Math.min(0.4, res.p0 - 0.03), `${label} (${res.carrier}/${res.tackler}): pelvis collapsed to ${res.minP3.toFixed(2)} yd (p0=${res.p0.toFixed(2)})`);
+    if (res.a0 > 0.05) {
+      headOn++;
+      assert.ok(res.aEnd > 0, `${label} (${res.carrier}/${res.tackler}): head-on tackler ended behind carrier (aEnd=${res.aEnd.toFixed(2)})`);
+      assert.ok(res.rebT < 0.38, `${label} (${res.carrier}/${res.tackler}): head-on tackler dragged back ${res.rebT.toFixed(2)} yd`);
+    }
+  };
+
+  for (const cfg of explicit) {
+    const res = runTackle(cfg);
+    assert.ok(res && res.a0 > 0.15, `${cfg.label}: expected head-on tackle`);
+    check(cfg.label, res);
+  }
+  for (let seed = 1; seed <= 45; seed++) {
+    for (const [formation, concept, coverage] of combos) {
+      check(`s${seed} ${formation} ${concept}`, runTackle({ seed, formation, concept, coverage, throwAt: 1.35 + (seed % 3) * 0.25, readIdx: seed % 2 }));
+    }
+  }
+  assert.ok(tackles >= 120, `expected >= 120 non-sack tackles across 270+ thrown plays, got ${tackles}`);
+  assert.ok(headOn >= 6, `expected >= 6 head-on (a0 > 0) tackles checked, got ${headOn}`);
+});
+
+test("pre-overlapped sacks settle from frame one so upright trunks and helmets never merge", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createAfter, createApart, whoFalls, tacklePlan, tackleEase } = m.motion;
+  const { createCaptured } = m.captured;
+
+  const ptSeg3 = (p, a, b) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const l2 = ux * ux + uy * uy + uz * uz;
+    const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * ux + (p[1] - a[1]) * uy + (p[2] - a[2]) * uz) / l2)) : 0;
+    return Math.hypot(p[0] - (a[0] + ux * t), p[1] - (a[1] + uy * t), p[2] - (a[2] + uz * t));
+  };
+  const segSeg3 = (a, b, c, d) => {
+    let best = Infinity;
+    for (let i = 0; i <= 16; i++) {
+      const s = i / 16;
+      best = Math.min(best, ptSeg3([a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s], c, d));
+    }
+    return best;
+  };
+
+  const cases = [
+    ["s1-will-blitz", 1, "gunTrips", "stick", "cover0"],
+    ["s12-ldt-ovlp", 12, "gunTrips", "stick", "cover3"],
+    ["s5-ldt-ovlp", 5, "gunTrips", "stick", "cover3"],
+    ["s1-ldt-front", 1, "gunTrips", "stick", "cover3"],
+    ["s1-paCross", 1, "gunTrips", "paCrossers", "cover3"],
+  ];
+
+  for (const scale of [1, 1.14]) {
+    for (const [label, seed, formation, concept, coverage] of cases) {
+      const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "verts", coverage, auto: true });
+      m.engine.command(state, { type: "snap" });
+      const motion = createMotion();
+      const captured = createCaptured(lib);
+      const after = createAfter();
+      const apart = createApart();
+      const dt = 1 / 60;
+      let now = 0;
+      let deadAt = null;
+      let fallers = null;
+      let plan = null;
+      let wasLoose = false;
+      const lying = [];
+      let maxUpTr = 0;
+      let maxUpHd = 0;
+      let maxLateTr = 0;
+      let maxLateHd = 0;
+
+      for (let f = 0; f < 600; f++) {
+        if (state.phase !== "dead") m.engine.step(state);
+        now += dt;
+        if (state.phase === "dead" && deadAt === null) {
+          deadAt = now;
+          fallers = whoFalls(state);
+          plan = tacklePlan(state, fallers);
+        }
+        const deadFor = deadAt === null ? 0 : now - deadAt;
+        if (deadAt !== null && deadFor > 0.76) break;
+        const ctx = { state, lead: 0, huddle: false, fallers, deadFor, replay: false, snap: f === 0, eyes: null, eyesUp: 0 };
+        const loose = state.phase === "dead";
+        const lunged = tackleEase(state, fallers, deadFor);
+        after.update(state, { deadFor, dt, replay: false, fallers, down: captured.down, bodies: lying, apart, scale, shoved: [], eyes: null, home: "O" });
+        const list = [...state.offense, ...state.defense].map((p) => {
+          const a = after.get(p.id);
+          const on = a ? { ...a } : null;
+          const it = { p, on, pose: motion.pose(p, ctx, now, on), x: p.x + (on ? on.dx : 0), y: p.y + (on ? on.dy : 0), v: on ? [on.vx, on.vy] : null };
+          if (lunged && lunged.id === p.id) [it.x, it.y] = [it.x + lunged.dx, it.y + lunged.dy];
+          return it;
+        });
+        if (!loose) apart.update(list, scale, dt, f === 0 || wasLoose, state.phase !== "presnap");
+        wasLoose = loose;
+        lying.length = 0;
+        for (const it of list) {
+          it.J = captured.joints(it, ctx, now, scale);
+          if (it.J.down) lying.push(it);
+        }
+        if (deadAt !== null && plan) {
+          const C = list.find((it) => it.p.id === plan.carrier);
+          const T = list.find((it) => it.p.id === plan.tackler);
+          const rC = 0.165 * m.rig.buildOf(C.p).d * C.J.k;
+          const rT = 0.165 * m.rig.buildOf(T.p).d * T.J.k;
+          const tr = Math.max(0, rC + rT - segSeg3(C.J.pelvis, C.J.chest, T.J.pelvis, T.J.chest));
+          const hd = Math.max(
+            0,
+            0.15 * T.J.k + rC - ptSeg3(T.J.head, C.J.pelvis, C.J.chest),
+            0.15 * C.J.k + rT - ptSeg3(C.J.head, T.J.pelvis, T.J.chest)
+          );
+          const bothUpright = C.J.chest[2] > 0.85 * C.J.k && T.J.chest[2] > 0.55 * T.J.k;
+          if (bothUpright && deadFor <= 0.35) {
+            maxUpTr = Math.max(maxUpTr, tr);
+            maxUpHd = Math.max(maxUpHd, hd);
+            if (deadFor >= 0.15) {
+              maxLateTr = Math.max(maxLateTr, tr);
+              maxLateHd = Math.max(maxLateHd, hd);
+            }
+          }
+        }
+      }
+      assert.ok(plan, `${label} (scale ${scale}): expected sack`);
+      assert.ok(maxUpTr <= 0.14, `${label} (scale ${scale}): upright trunk penetration ${maxUpTr.toFixed(2)} yd`);
+      assert.ok(maxUpHd <= 0.17, `${label} (scale ${scale}): upright helmet penetration ${maxUpHd.toFixed(2)} yd`);
+      assert.ok(maxLateTr <= 0.1, `${label} (scale ${scale}): upright trunk penetration >=150ms is ${maxLateTr.toFixed(2)} yd`);
+      assert.ok(maxLateHd <= 0.08, `${label} (scale ${scale}): upright helmet penetration >=150ms is ${maxLateHd.toFixed(2)} yd`);
+    }
+  }
 });
