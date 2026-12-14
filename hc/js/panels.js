@@ -180,7 +180,7 @@ function footerBar(m, handlers) {
         )
       )
     ),
-    h("div", { class: `hc-hint${m.invalid ? " err" : ""}`, text: m.invalid || m.hint }),
+    h("div", { class: `hc-hint${m.invalid ? " err" : ""}`, text: m.invalid || m.hint, title: m.invalid || m.hint }),
     h(
       "div",
       { class: "hc-keys" },
@@ -194,6 +194,7 @@ function footerBar(m, handlers) {
 }
 
 export function renderSheet(el, m, handlers) {
+  el.classList.remove("is-build");
   clear(el);
   el.append(
     h(
@@ -206,7 +207,7 @@ export function renderSheet(el, m, handlers) {
     ),
     h(
       "div",
-      { class: "hc-quick" },
+      { class: "hc-quick", vars: { "--qcount": String(Math.max(1, m.quick.length)) } },
       ...m.quick.map((q) =>
         h(
           "button",
@@ -555,7 +556,7 @@ function buildMotionProtCol(b, handlers) {
       "div",
       { class: "hc-bgrp" },
       h("span", { class: "hc-blbl", text: "Motion" }),
-      h("div", { class: "hc-opts" }, ...b.motions.map((o, i) =>
+      h("div", { class: "hc-opts two hc-motion-grid" }, ...b.motions.map((o, i) =>
         h(
           "button",
           { class: `hc-opt${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.setMotion(o.id) },
@@ -570,14 +571,28 @@ function buildMotionProtCol(b, handlers) {
           "div",
           { class: "hc-bgrp" },
           h("span", { class: "hc-blbl", text: "Motion man" }),
-          h("div", { class: "hc-pills wrap" }, ...b.motionMen.map((o) => pill(o, () => handlers.setMotionRole(o.id))))
+          h(
+            "div",
+            { class: "hc-pills five hc-motion-men" },
+            ...b.motionMen.map((o) =>
+              pill(
+                {
+                  ...o,
+                  text: o.short || o.text,
+                  why: null,
+                  blurb: o.disabled && o.why ? `${o.text} — ${o.why}` : `${o.text}: ${o.blurb}`,
+                },
+                () => handlers.setMotionRole(o.id)
+              )
+            )
+          )
         )
       : null,
     h(
       "div",
       { class: "hc-bgrp" },
       h("span", { class: "hc-blbl", text: "Protection" }),
-      h("div", { class: "hc-opts" }, ...b.protections.map((o) =>
+      h("div", { class: "hc-opts two hc-prot-grid" }, ...b.protections.map((o) =>
         h(
           "button",
           { class: `hc-opt${o.on ? " on" : ""}${o.disabled && o.why ? " has-why" : ""}`, type: "button", disabled: o.disabled, title: o.disabled && o.why ? o.why : o.blurb, onclick: () => handlers.setProtection(o.id) },
@@ -590,6 +605,7 @@ function buildMotionProtCol(b, handlers) {
 }
 
 export function renderBuilder(el, m, handlers) {
+  el.classList.add("is-build");
   clear(el);
   const b = m.builder;
   el.append(
