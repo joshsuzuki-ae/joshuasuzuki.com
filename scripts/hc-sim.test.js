@@ -2653,7 +2653,7 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
   const goodGrade = { n: 12, yards: 9.2, success: 0.75, sack: 0, int: 0, comp: 0.75 };
   const badGrade = { n: 12, yards: 1.8, success: 0.17, sack: 0.25, int: 0.17, comp: 0.33 };
 
-  // Good call (A) whose snap failed -> must blame Execution ("The call won, the play didn't"), NOT a call lever!
+  // Good call (A) whose snap failed -> must blame Execution ("The call won, the play didn't"), NOT a call lever, and never repeat replay % from the grade line!
   const failPlay = { ...passRun, result: { kind: "incomplete", yards: 0, why: "dropped", t: 2.1 } };
   const failEntry = D.applyPlay(D.newDrive({ name: "t", quarter: 1, clock: 900, los: 30, timeouts: 3 }), failPlay.result, { call: passCall });
   const fbExecMiss = m.feedback.explain(failPlay, failEntry, goodGrade);
@@ -2661,7 +2661,10 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
   assert.equal(fbExecMiss.letter, "A");
   assert.equal(fbExecMiss.decider.part, "Execution");
   assert.equal(fbExecMiss.decider.headline, "The call won, the play didn't");
-  assert.match(fbExecMiss.decider.detail, /75% success/);
+  assert.match(fbExecMiss.decider.detail, /Call it again/i);
+  assert.ok(!/%/.test(fbExecMiss.built.line), `Built line should not repeat %: ${fbExecMiss.built.line}`);
+  assert.ok(!/%/.test(fbExecMiss.decider.detail), `Execution decider should not repeat %: ${fbExecMiss.decider.detail}`);
+  assert.equal(fbExecMiss.counter.show, true);
 
   // Bad call (D) whose snap won -> must say Bailed out ("The call lost — the play bailed it out"), NOT praise a call lever!
   const bailPlay = { ...passRun, result: { kind: "complete", yards: 16, catcher: passRun.state.reads[0].id, t: 2.2 } };
@@ -2671,14 +2674,18 @@ test("call results: matchup, built-to-beat, decision-vs-execution decider, built
   assert.equal(fbBail.letter, "D");
   assert.equal(fbBail.decider.part, "Bailed out");
   assert.equal(fbBail.decider.headline, "The call lost — the play bailed it out");
+  assert.ok(!/%/.test(fbBail.built.line) && !/%/.test(fbBail.decider.detail));
   assert.equal(fbBail.counter.strong, true);
+  assert.equal(fbBail.counter.show, true);
 
-  // Good call (A) + won -> credits a call lever (NOT Execution/Bailed out), and Built badge is Beat it or Held up!
+  // Good call (A) + won -> credits a call lever, hides redundant counter ("Also beats..."), and never repeats % in built/decider!
   const fbWin = m.feedback.explain(bailPlay, bailEntry, goodGrade);
   checkShape(fbWin);
   assert.notEqual(fbWin.decider.part, "Execution");
   assert.notEqual(fbWin.decider.part, "Bailed out");
   assert.ok(["Beat it", "Held up"].includes(fbWin.built.badge));
+  assert.ok(!/%/.test(fbWin.built.line), `Win built line must not repeat %: ${fbWin.built.line}`);
+  assert.equal(fbWin.counter.show, false);
 
   // Bad call (D) + lost -> pins the losing call lever and sets counter.strong = true!
   const fbLoss = m.feedback.explain(failPlay, failEntry, badGrade);
