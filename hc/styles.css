@@ -1080,6 +1080,15 @@ body {
   font-size: 11px;
 }
 
+.hc-saved.picking {
+  background: #f8ecd2;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.hc-saved.picking .hc-saved-lbl {
+  color: #a62b1c;
+}
+
 .hc-saved-lbl {
   flex: none;
   font: 800 10px / 1 var(--font);
@@ -1259,6 +1268,19 @@ body {
   gap: 3px;
 }
 
+.hc-blbl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hc-lock-tag {
+  font: 700 10px / 1 var(--font);
+  color: #8b3b2c;
+  white-space: nowrap;
+}
+
 .hc-blbl {
   font: 700 10px / 1 var(--font);
   letter-spacing: 0.06em;
@@ -1318,6 +1340,16 @@ body {
   background: var(--ink);
   color: var(--paper);
   border-color: var(--ink);
+}
+
+.hc-pill .n {
+  font: 700 9.5px / 1 var(--mono);
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.hc-pill.on .n {
+  color: rgba(244, 241, 231, 0.72);
 }
 
 .hc-toggles {
@@ -1387,9 +1419,27 @@ body {
 }
 
 .hc-bscroll {
-  max-height: 158px;
+  flex: 1 1 auto;
+  min-height: 150px;
+  max-height: 265px;
   overflow-y: auto;
-  padding-right: 2px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(20, 26, 36, 0.35) rgba(20, 26, 36, 0.06);
+}
+
+.hc-bscroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.hc-bscroll::-webkit-scrollbar-track {
+  background: rgba(20, 26, 36, 0.06);
+  border-radius: 3px;
+}
+
+.hc-bscroll::-webkit-scrollbar-thumb {
+  background: rgba(20, 26, 36, 0.32);
+  border-radius: 3px;
 }
 
 .hc-rpo-runs {
