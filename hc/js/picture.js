@@ -231,16 +231,6 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
   let snapNext = true;
   let lastLookName = "";
   let settledFrames = 0;
-  let lastSheetH = -1;
-
-  function syncSheetVar() {
-    if (!sheet) return;
-    const sh = Math.round(sheet.offsetHeight || 0);
-    if (sh !== lastSheetH) {
-      lastSheetH = sh;
-      stage.style.setProperty("--sheet-h", `${sh}px`);
-    }
-  }
 
   // Live HUD elements only; the Play Sheet and Scout panel are framed explicitly
   // while calling a play so Gameday's live inset heuristic does not treat the
@@ -278,9 +268,7 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
   new ResizeObserver(() => {
     const r = stage.getBoundingClientRect();
     if (Math.round(r.width) !== Math.round(W) || Math.round(r.height) !== Math.round(H)) resize();
-    syncSheetVar();
   }).observe(stage);
-  if (sheet) new ResizeObserver(syncSheetVar).observe(sheet);
 
   function hudRects(live) {
     const base = stage.getBoundingClientRect();
@@ -304,7 +292,7 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
     // Use offsetHeight/offsetWidth rather than animated bounding rects so the
     // camera locks onto the Play Sheet's resting band on frame 1 with no drift.
     const sheetH = sheet && !sheet.classList.contains("is-hidden") ? sheet.offsetHeight || h * 0.43 : 0;
-    const bottom = Math.max(rawTop + 0.18, 1 - (sheetH + 14) / h);
+    const bottom = Math.max(rawTop + 0.26, 1 - (sheetH + 14) / h);
     const scoutW = w > 900 && scout && !scout.classList.contains("is-hidden") ? (scout.offsetWidth || 0) + 28 : 28;
     const top = bottom - rawTop < 0.38 ? rawTop : Math.max(rawTop, Math.min(0.22, bottom - 0.42));
     return {
@@ -330,7 +318,7 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
       if (candidate) {
         const off = state.offense.map((p) => [p.x, p.y]);
         const ext = extentOf(candidate, aspect, off, 2.2 * figScale);
-        if (ext && ext.top >= safe.rawTop - 0.01 && ext.bottom <= safe.bottom && ext.a >= safe.left - 0.03 && ext.b <= safe.right + 0.03) {
+        if (ext && ext.top >= safe.rawTop - 0.015 && ext.bottom <= safe.bottom + 0.015 && ext.a >= safe.left - 0.03 && ext.b <= safe.right + 0.03) {
           return candidate;
         }
       }
@@ -341,7 +329,6 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
   function draw({ state, call, theme, live, dead, dt, now, lead }) {
     const sr = stage.getBoundingClientRect();
     if (Math.round(sr.width) !== Math.round(W) || Math.round(sr.height) !== Math.round(H)) resize();
-    syncSheetVar();
 
     const ls = lookState();
     if (ls.name !== lastLookName) {
