@@ -6864,3 +6864,254 @@ test("lineman engagement intent releases cleanly on shed, pumps free-rusher spri
   assert.ok(longRushers > 0 && pumpedRushers === longRushers, `only ${pumpedRushers}/${longRushers} free rushers pumped their arms while sprinting`);
   assert.ok(sawSackReach, "expected closing free rusher to enter sackReach inside 1.6 yd of QB");
 });
+
+test("placeHands keeps locked hands on the man, arms clear of each other, and smooth on shed and fall", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createApart } = m.motion;
+  const { createCaptured } = m.captured;
+  const { DIM, buildOf } = m.rig;
+
+  const segDist = (p, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const l2 = dx * dx + dy * dy + dz * dz;
+    const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / l2)) : 0;
+    return Math.hypot(p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t), p[2] - (a[2] + dz * t));
+  };
+  const segSegDist = (a0, a1, b0, b1) => {
+    let best = Infinity;
+    for (let i = 0; i <= 6; i++) {
+      const s = i / 6;
+      const q = [a0[0] + (a1[0] - a0[0]) * s, a0[1] + (a1[1] - a0[1]) * s, a0[2] + (a1[2] - a0[2]) * s];
+      const d = segDist(q, b0, b1);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+  const bodyCapsOf = (it) => {
+    const J = it.J, k = J.k, b = buildOf(it.p);
+    return [
+      [J.pelvis, J.chest, 0.145 * b.d * k],
+      [J.arms[0].sh, J.arms[1].sh, 0.125 * b.d * k],
+      [J.legs[0].hip, J.legs[1].hip, 0.135 * b.d * k],
+      [J.head, J.head, 0.165 * k],
+    ];
+  };
+  const bendN = (arm) => {
+    const ax = arm.hand[0] - arm.sh[0], ay = arm.hand[1] - arm.sh[1], az = arm.hand[2] - arm.sh[2];
+    const al = Math.hypot(ax, ay, az);
+    if (al < 1e-4) return null;
+    const ux = ax / al, uy = ay / al, uz = az / al;
+    const ex = arm.elbow[0] - arm.sh[0], ey = arm.elbow[1] - arm.sh[1], ez = arm.elbow[2] - arm.sh[2];
+    const d = ex * ux + ey * uy + ez * uz;
+    const nx = ex - ux * d, ny = ey - uy * d, nz = ez - uz * d;
+    const nl = Math.hypot(nx, ny, nz);
+    return nl > 0.03 ? [nx / nl, ny / nl, nz / nl] : null;
+  };
+
+  const plays = [
+    ["aceTwins", "flood", "cover3", 6],
+    ["gunTrips", "mesh", "cover3", 8],
+    ["gunTrips", "stick", "cover3", 10],
+    ["gunTrips", "stick", "cover0", 1],
+    ["aceTwins", "verts", "cover3", 3],
+    ["gunTrips", "flood", "cover3", 2],
+    ["gunDoubles", "slantFlat", "cover1", 4],
+    ["gunBunch", "mesh", "cover2", 7],
+  ];
+
+  for (const scale of [1, 1.14]) {
+    let lockedPairs = 0;
+    let bInR = 0;
+    let rInB = 0;
+    let armCross = 0;
+    let bAir = 0;
+    let rArmFrames = 0;
+    let rElbHighWide = 0;
+    let rReachArms = 0;
+    let rReachOffPad = 0;
+    let rFarFloat = 0;
+    let helmHits = 0;
+    let badBone = 0;
+    let trenchFlips = 0;
+    let maxShedDf1 = 0;
+    let shedChecks = 0;
+    const bClosest = [];
+
+    for (const [formation, concept, coverage, seed] of plays) {
+      const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "verts", coverage, auto: true });
+      m.engine.command(state, { type: "snap" });
+      const motion = createMotion();
+      const captured = createCaptured(lib);
+      const apart = createApart();
+      assert.strictEqual(typeof captured.placeHands, "function", "createCaptured must expose placeHands");
+      const dt = 1 / 60;
+      let now = 0;
+      const prevN = new Map();
+      const prevRel = new Map();
+      const prevV = new Map();
+      const hadEng = new Set();
+      const shedTick = new Map();
+
+      for (let f = 0; f < 300; f++) {
+        m.engine.step(state);
+        now += dt;
+        const dead = state.phase === "dead";
+        const ctx = { state, lead: 0, huddle: false, fallers: null, deadFor: dead ? 0.1 : 0, replay: false, snap: f === 0, eyes: state.qb.id, eyesUp: 0 };
+        const list = [...state.offense, ...state.defense].map((p) => ({ p, on: null, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null }));
+        apart.update(list, scale, dt, f === 0, state.phase !== "presnap");
+        const byId = new Map();
+        for (const it of list) {
+          it.J = captured.joints(it, ctx, now, scale);
+          byId.set(it.p.id, it);
+        }
+        captured.placeHands(list, ctx, now);
+
+        for (const it of list) {
+          const J = it.J;
+          for (let h = 0; h < 2; h++) {
+            const a = J.arms[h];
+            const l1 = Math.hypot(a.elbow[0] - a.sh[0], a.elbow[1] - a.sh[1], a.elbow[2] - a.sh[2]);
+            const l2 = Math.hypot(a.hand[0] - a.elbow[0], a.hand[1] - a.elbow[1], a.hand[2] - a.elbow[2]);
+            if (Math.abs(l1 - DIM.upperArm * J.k) > 0.01 || Math.abs(l2 - DIM.foreArm * J.k) > 0.01) badBone++;
+            const n = bendN(a);
+            const k = `${it.p.id}:${h}`;
+            const pn = prevN.get(k);
+            if (n && pn && (it.pose.kind === "block" || it.pose.kind === "rush") && f > 5) {
+              const ang = (Math.acos(Math.max(-1, Math.min(1, n[0] * pn[0] + n[1] * pn[1] + n[2] * pn[2]))) * 180) / Math.PI;
+              if (ang > 60) trenchFlips++;
+            }
+            prevN.set(k, n);
+          }
+        }
+
+        for (const d of state.defense) {
+          if (!d.rush) continue;
+          if (d.rush.phase === "engaged") hadEng.add(d.id);
+          if (d.rush.phase === "free" && hadEng.has(d.id) && !shedTick.has(d.id)) shedTick.set(d.id, f);
+          const itD = byId.get(d.id);
+          const itB = d.rush.blockerId ? byId.get(d.rush.blockerId) : null;
+          if (!dead && d.rush.phase === "engaged" && itB && itB.pose.engaged && itD.pose.engaged) {
+            lockedPairs++;
+            const cR = bodyCapsOf(itD);
+            const cB = bodyCapsOf(itB);
+            const bB = buildOf(itB.p), bR = buildOf(itD.p);
+            const rForeB = 0.055 * bB.d * itB.J.k, rHandB = 0.045 * itB.J.k;
+            const rForeR = 0.055 * bR.d * itD.J.k, rHandR = 0.045 * itD.J.k;
+            const rUpB = 0.065 * bB.d * itB.J.k, rUpR = 0.065 * bR.d * itD.J.k;
+
+            let worstB = -9, minGapB0 = 9, minGapB1 = 9;
+            for (let h = 0; h < 2; h++) {
+              const a = itB.J.arms[h];
+              for (const [ca, cb, rc] of cR) {
+                const ph = rc + rHandB - segDist(a.hand, ca, cb);
+                const pf = rc + rForeB - segSegDist(a.elbow, a.hand, ca, cb);
+                if (ph > worstB) worstB = ph;
+                if (pf > worstB) worstB = pf;
+                const gap = segDist(a.hand, ca, cb) - (rc + rHandB);
+                if (h === 0 && gap < minGapB0) minGapB0 = gap;
+                if (h === 1 && gap < minGapB1) minGapB1 = gap;
+              }
+            }
+            if (worstB > 0.05) bInR++;
+            if (minGapB0 > 0.15 && minGapB1 > 0.15) bAir++;
+            bClosest.push(Math.min(minGapB0, minGapB1));
+
+            let worstR = -9;
+            const kR = itD.J.k;
+            const armLenR = (DIM.upperArm + DIM.foreArm) * kR;
+            const sLenR = Math.hypot(itD.J.spine[0], itD.J.spine[1], itD.J.spine[2]) || 1;
+            const rLenR = Math.hypot(itD.J.right[0], itD.J.right[1], itD.J.right[2]) || 1;
+            for (let h = 0; h < 2; h++) {
+              const a = itD.J.arms[h];
+              rArmFrames++;
+              const ex = a.elbow[0] - a.sh[0], ey = a.elbow[1] - a.sh[1], ez = a.elbow[2] - a.sh[2];
+              const eUp = (ex * itD.J.spine[0] + ey * itD.J.spine[1] + ez * itD.J.spine[2]) / sLenR;
+              const eOut = ((ex * itD.J.right[0] + ey * itD.J.right[1] + ez * itD.J.right[2]) / rLenR) * (h ? 1 : -1);
+              if (eOut > 0.22 * kR && eUp > -0.14 * kR) rElbHighWide++;
+              let dShSurf = Infinity;
+              let dHandSurf = Infinity;
+              for (let ci = 0; ci < cB.length; ci++) {
+                const [ca, cb, rc] = cB[ci];
+                const ph = rc + rHandR - segDist(a.hand, ca, cb);
+                const pf = rc + rForeR - segSegDist(a.elbow, a.hand, ca, cb);
+                if (ph > worstR) worstR = ph;
+                if (pf > worstR) worstR = pf;
+                if (ci < 3) {
+                  const gs = segDist(a.sh, ca, cb) - rc;
+                  const gh = segDist(a.hand, ca, cb) - rc;
+                  if (gs < dShSurf) dShSurf = gs;
+                  if (gh < dHandSurf) dHandSurf = gh;
+                } else if (ph > 0.02) {
+                  helmHits++;
+                }
+              }
+              if (dShSurf < 0.85 * armLenR) {
+                rReachArms++;
+                if (dHandSurf > 0.15) rReachOffPad++;
+              }
+              if (dHandSurf > 0.25) rFarFloat++;
+            }
+            if (worstR > 0.05) rInB++;
+
+            let worstArm = -9;
+            const segsB = [
+              [itB.J.arms[0].sh, itB.J.arms[0].elbow, rUpB], [itB.J.arms[0].elbow, itB.J.arms[0].hand, rForeB],
+              [itB.J.arms[1].sh, itB.J.arms[1].elbow, rUpB], [itB.J.arms[1].elbow, itB.J.arms[1].hand, rForeB],
+            ];
+            const segsR = [
+              [itD.J.arms[0].sh, itD.J.arms[0].elbow, rUpR], [itD.J.arms[0].elbow, itD.J.arms[0].hand, rForeR],
+              [itD.J.arms[1].sh, itD.J.arms[1].elbow, rUpR], [itD.J.arms[1].elbow, itD.J.arms[1].hand, rForeR],
+            ];
+            for (const [a0, a1, ra] of segsB) {
+              for (const [b0, b1, rb] of segsR) {
+                const pen = ra + rb - segSegDist(a0, a1, b0, b1);
+                if (pen > worstArm) worstArm = pen;
+              }
+            }
+            if (worstArm > 0.05) armCross++;
+          }
+        }
+
+        // Check freed-rusher +17 ms (df+1) velocity jump after shed let-go.
+        for (const it of list) {
+          const J = it.J;
+          const pts = [J.arms[0].elbow, J.arms[0].hand, J.arms[1].elbow, J.arms[1].hand].map((q) => [q[0] - J.pelvis[0], q[1] - J.pelvis[1], q[2] - J.pelvis[2]]);
+          const pr = prevRel.get(it.p.id);
+          if (pr) {
+            const vs = pts.map((q, i) => [(q[0] - pr[i][0]) / dt, (q[1] - pr[i][1]) / dt, (q[2] - pr[i][2]) / dt]);
+            const pv = prevV.get(it.p.id);
+            const sf = shedTick.get(it.p.id);
+            if (pv && sf !== undefined && f === sf + 1) {
+              shedChecks++;
+              for (let i = 0; i < vs.length; i++) {
+                const dv = Math.hypot(vs[i][0] - pv[i][0], vs[i][1] - pv[i][1], vs[i][2] - pv[i][2]);
+                if (dv > maxShedDf1) maxShedDf1 = dv;
+              }
+            }
+            prevV.set(it.p.id, vs);
+          }
+          prevRel.set(it.p.id, pts);
+        }
+        if (dead) break;
+      }
+    }
+
+    bClosest.sort((a, b) => a - b);
+    const medGap = bClosest[Math.floor(bClosest.length / 2)] ?? 9;
+
+    assert.ok(lockedPairs > 400, `scale ${scale}: expected locked trench pairs, got ${lockedPairs}`);
+    assert.strictEqual(badBone, 0, `scale ${scale}: stretched arm bones ${badBone} times`);
+    assert.strictEqual(trenchFlips, 0, `scale ${scale}: trench elbow flipped >60deg ${trenchFlips} times`);
+    assert.ok(bInR / lockedPairs < 0.08, `scale ${scale}: blocker passed into rusher >0.05 yd on ${(100 * bInR / lockedPairs).toFixed(1)}% (${bInR}/${lockedPairs})`);
+    assert.ok(rInB / lockedPairs < 0.1, `scale ${scale}: rusher passed into blocker >0.05 yd on ${(100 * rInB / lockedPairs).toFixed(1)}% (${rInB}/${lockedPairs})`);
+    assert.ok(armCross / lockedPairs < 0.15, `scale ${scale}: locked arms crossed >0.05 yd on ${(100 * armCross / lockedPairs).toFixed(1)}% (${armCross}/${lockedPairs})`);
+    assert.ok(bAir / lockedPairs < 0.12, `scale ${scale}: blocker hands hung >0.15 yd off rusher on ${(100 * bAir / lockedPairs).toFixed(1)}% (${bAir}/${lockedPairs})`);
+    assert.ok(rElbHighWide / rArmFrames < 0.04, `scale ${scale}: locked rusher elbows winged high&wide on ${(100 * rElbHighWide / rArmFrames).toFixed(1)}% (${rElbHighWide}/${rArmFrames})`);
+    assert.ok(rReachArms > 200 && rReachOffPad / rReachArms < (scale > 1.05 ? 0.08 : 0.06), `scale ${scale}: reachable rusher hand >0.15 yd off blocker pad on ${(100 * rReachOffPad / rReachArms).toFixed(1)}% (${rReachOffPad}/${rReachArms})`);
+    assert.ok(rFarFloat / rArmFrames < 0.12, `scale ${scale}: locked rusher hands floated >0.25 yd off blocker on ${(100 * rFarFloat / rArmFrames).toFixed(1)}% (${rFarFloat}/${rArmFrames})`);
+    assert.strictEqual(helmHits, 0, `scale ${scale}: locked rusher hand hit blocker helmet ${helmHits} times`);
+    assert.ok(medGap < 0.07 * scale, `scale ${scale}: blocker closest-hand median gap=${medGap.toFixed(3)} yd`);
+    assert.ok(shedChecks > 0 && maxShedDf1 < 4.5, `scale ${scale}: freed-rusher +17ms let-go arm Δv=${maxShedDf1.toFixed(2)} yd/s (${shedChecks} sheds)`);
+  }
+});

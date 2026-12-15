@@ -3547,11 +3547,11 @@ function target(p, ctx, r, now) {
       const [mf, mr] = man ? toBody(p, man.x, man.y, face + overShoulder(r.look, r.chest ?? null)[0]) : [9, 0];
       const md = Math.hypot(mf, mr);
       const locked = !!(man && !man.free && (drives || leads || (p.block && p.block.engaged) || state.tape));
-      const strikeFar = !man || man.free ? 1.25 : 1.55;
+      const strikeFar = !man || man.free ? 1.25 : locked || p.vy > 0.5 ? 1.55 : 1.25;
       const frontMin = locked ? 0.15 : 0.22;
       if (man && !o.beaten && md < strikeFar && mf > frontMin) {
         const drive = 0.03 * Math.sin(beat * 7 + (seed % 5));
-        const punch = 0.34 + 0.16 * smooth(clamp((1.55 - md) / 0.5, 0, 1));
+        const punch = 0.34 + 0.1 * smooth(clamp((1.55 - md) / 0.5, 0, 1));
         o.pitch = (drives ? 0.5 : 0.42) + drive;
         reachFor(o, mf, mr, 1.26, punch + drive, 0.13);
         o.engaged = true;
