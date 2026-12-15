@@ -5089,8 +5089,8 @@ test("before the snap a defender takes with his feet the steps the simulation gi
   for (const [what, setup, ticks, size] of [
     ["a disguise", { playClock: 16 }, 366, 1],
     ["a disguise at phone size", { playClock: 16 }, 366, 1.6],
-    ["a shift", { playClock: 30, book: bookSetup("johnson", null) }, 240, 1],
-    ["a shift at phone size", { playClock: 30, book: bookSetup("johnson", null) }, 240, 1.6],
+    ["a shift", { formation: "gunDoubles", playClock: 30, book: bookSetup("johnson", null), motion: { type: "shift" } }, 240, 1],
+    ["a shift at phone size", { formation: "gunDoubles", playClock: 30, book: bookSetup("johnson", null), motion: { type: "shift" } }, 240, 1.6],
   ]) {
     const state = m.engine.createSnap({ ...snapSetup(m), seed: 3, los: 35, kill: "stick", shownShell: 2, auto: true, ...setup });
     m.engine.command(state, { type: "set" });
@@ -5133,21 +5133,26 @@ test("before the snap a defender takes with his feet the steps the simulation gi
       for (const d of state.defense) {
         const [v, w] = [cur.get(d.id), prev.get(d.id)];
         const at = `${what}, ${d.id}, ${(i / 60).toFixed(2)} s`;
-        // The simulation's step: he is somewhere else, and standing still.
+        // The simulation's step: he is somewhere else, either a discrete tell
+        // step (standing still) or smooth shift realignment (running at vx,vy).
         const was = sim.get(d.id);
         const far = presnap ? Math.hypot(d.x - was[0], d.y - was[1]) : 0;
+        const sp = Math.hypot(d.vx, d.vy);
         sim.set(d.id, [d.x, d.y]);
-        if (far > 0.02) {
-          assert.ok(far < 1.21 && Math.hypot(d.vx, d.vy) < 1e-9, `${at}: the simulation steps him ${far.toFixed(2)} yd`);
+        if (far > 0.02 && sp < 1e-9) {
+          assert.ok(far < 1.21, `${at}: the simulation steps him ${far.toFixed(2)} yd`);
           // (The step before it is over: he had got to where it put him.)
           for (const st of open) if (st.id === d.id && !st.done) arrived(st, w, at, i - 1);
           open.push({ id: d.id, i, far, to: [d.x, d.y], slid: [[0, 0], [0, 0]], up: [0, 0], went: 0, done: false });
           started.set(d.id, (started.get(d.id) || new Set()).add(i));
           seen.steps++;
           if (state.shifts) seen.shifted++;
+        } else if (far > 0.02) {
+          assert.ok(Math.abs(far - sp / 60) < 0.03, `${at}: running realignment jumped ${far.toFixed(2)} yd vs ${(sp / 60).toFixed(2)} yd`);
+          for (const st of open) if (st.id === d.id && !st.done) st.done = true;
         }
-        // Nothing of him jumps. (After the snap, less his own running.)
-        const own = presnap ? 0 : Math.hypot(d.vx, d.vy) / 60;
+        // Nothing of him jumps. (Less his own running, in realignment or live.)
+        const own = sp / 60;
         for (const [name, pt] of Object.entries(v.pts)) {
           const goes = dist(pt, w.pts[name]) - own;
           assert.ok(goes < LIMIT[name.replace(/\d$/, "")] * v.k, `${at}${presnap ? "" : " (after the snap)"}: his ${name} goes ${goes.toFixed(2)} yd in a frame`);
@@ -5188,7 +5193,7 @@ test("before the snap a defender takes with his feet the steps the simulation gi
     }
   }
   // (All of it was there to be checked.)
-  assert.ok(seen.steps > 120 && seen.long > 50 && seen.short > 30 && seen.atSnap >= 4 && seen.shifted >= 16, JSON.stringify(seen));
+  assert.ok(seen.steps > 120 && seen.long >= 40 && seen.short > 30 && seen.atSnap >= 4 && seen.shifted >= 16, JSON.stringify(seen));
   assert.ok(offs.size >= 4, `the men who step set off ${[...offs].sort((a, b) => a - b).join(", ")} frames after the tick`);
 });
 

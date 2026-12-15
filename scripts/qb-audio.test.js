@@ -10,10 +10,11 @@ import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, bookPackages, bookConceptName, pickBookPlay, formationWord } from "../qb/js/sim/playbooks.js";
 import { AUDIBLE_PLAYS, CODE_BOOKS, codeFor, killWord } from "../qb/js/sim/audible-codes.js";
-import { createSnap, command } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, readyToSnap, DT } from "../qb/js/sim/engine.js";
+import { buildScenario, snapSetup, recordSnap } from "../qb/js/sim/game.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { createRng } from "../qb/js/sim/rng.js";
-import { situationCard, callCard } from "../qb/js/ui/panels.js";
+import { situationCard, callCard, progressionCard } from "../qb/js/ui/panels.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const audioDir = path.join(root, "qb", "audio");
@@ -398,27 +399,94 @@ test("Shift wording appears if and only if a man shifts across every book, forma
   };
 
   try {
-    // 1. Playbook builders: bookPackages, pickBookPlay (normal + two-minute static), bookSetup, bookConceptName, sheetCall.
+    // 1. Playbook builders: bookPackages, pickBookPlay (normal, fourMin, non-urgent/urgent twoMin, chase), bookSetup, bookConceptName, sheetCall.
     for (const bookId of PLAYBOOK_ORDER) {
       const book = PLAYBOOKS[bookId];
+      const isShiftBook = book.mechanics.includes("shiftSystem");
       for (const pkg of bookPackages(bookId)) {
         surfacesChecked++;
         const raw = book.plays.find((p) => p.concept === pkg.p1 && p.type === pkg.play.type && p.formations.includes(pkg.formation));
-        const want = pkg.play.motion === "shift" && !!(raw && hasShift(raw.name));
+        const undecidedShift = !pkg.play.motion && isShiftBook && motionAllowed(pkg.formation, "shift");
+        const want = (pkg.play.motion === "shift" || undecidedShift) && !!(raw && hasShift(raw.name));
         assert.equal(hasShift(pkg.play.name), want, `bookPackages ${bookId}/${pkg.formation}/${pkg.play.name}`);
       }
       const rng = createRng(`shift-word-audit:${bookId}`);
       for (let i = 0; i < 40; i++) {
         for (const sit of [
-          { daily: true, down: (i % 3) + 1, togo: 7, los: 40, runCredibility: 0.6 },
-          { daily: true, down: 2, togo: 8, los: 45, clock: "0:35", runCredibility: 0.5, situationCall: { mode: "twoMin", timeouts: 0, urgent: true } },
+          { daily: true, down: (i % 3) + 1, togo: 7, los: 40, ballX: 160 / 6, runCredibility: 0.6 },
+          { daily: true, down: 2, togo: 6, los: 45, ballX: 160 / 6, clock: "3:00", runCredibility: 0.6, situationCall: { mode: "fourMin", timeouts: 3 } },
+          { daily: true, down: 1, togo: 10, los: 35, ballX: 160 / 6, clock: "1:35", runCredibility: 0.5, situationCall: { mode: "twoMin", timeouts: 2, need: "td" } },
+          { daily: true, down: 2, togo: 8, los: 45, ballX: 160 / 6, clock: "0:35", runCredibility: 0.5, situationCall: { mode: "twoMin", timeouts: 0, urgent: true } },
+          { daily: true, down: 3, togo: 8, los: 40, ballX: 160 / 6, clock: "1:10", runCredibility: 0.5, situationCall: { mode: "chase", timeouts: 1, need: "td" } },
         ]) {
           const picked = pickBookPlay(rng, bookId, sit, {});
           surfacesChecked++;
-          if (picked.play.motion !== "shift") {
+          const sc = sit.situationCall;
+          const clockStatic = !!(sc && ((sc.mode === "twoMin" && sit.clock === "0:35") || sc.urgent));
+          const mayShift = !clockStatic && (picked.play.motion === "shift" || (!picked.play.motion && isShiftBook && motionAllowed(picked.formation, "shift")));
+          if (!mayShift) {
             assert.ok(!hasShift(picked.play.name), `pickBookPlay non-shift said Shift: ${bookId}/${picked.formation}/${picked.play.name}`);
           }
+          // End-to-end game path: buildScenario -> snapSetup -> createSnap with setup.motion undefined -> presnap step.
+          if (bookId === "johnson" && i < 12) {
+            const scen = buildScenario(createRng(`e2e:${bookId}:${i}:${sit.clock || "norm"}`), sit, KNOBS, { book: bookId });
+            const fakeGame = { mode: "practice", knobs: KNOBS, options: { playbook: bookId }, stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0 }, snaps: [], index: 0, total: 10, runCred: 0.5, formationsUsed: {}, used: {} };
+            const su = snapSetup(fakeGame, scen);
+            const s = createSnap({ ...su, auto: true });
+            const actualShift = !!(s.motionMan && s.motionType === "shift");
+            const txt = callText(s.call);
+            assert.equal(hasShift(txt), actualShift, `e2e call ${sit.clock || "norm"} i=${i} motion=${s.motionType}: ${txt}`);
+            assertAudio(s.call, `e2e ${sit.clock || "norm"} i=${i}`);
+            const radio = callTokens(s.call);
+            const relay = relayTokens(radio, s.snapCount).filter((t) => t.kind !== "count" && t.kind !== "break");
+            assert.equal(hasShift(callText(radio)), actualShift, `e2e radio ${i}`);
+            assert.equal(hasShift(callText(relay)), actualShift, `e2e relay ${i}`);
+            const fakeApp = { state: s, scenario: scen, game: fakeGame, callTyped: true };
+            const sitTxt = situationCard(fakeApp).textAll();
+            const stripTxt = callCard(fakeApp).textAll();
+            const progTxt = progressionCard(fakeApp).textAll();
+            assert.equal(hasShift(stripTxt), actualShift, `e2e callCard ${i}: ${stripTxt}`);
+            if (!actualShift) assert.ok(!hasShift(sitTxt), `e2e situationCard non-shift said Shift: ${sitTxt}`);
+            else if (scen.play && hasShift(scen.play.name)) assert.ok(hasShift(sitTxt), `e2e situationCard shift dropped Shift: ${sitTxt}`);
+            assert.ok(!hasShift(progTxt), `e2e progressionCard leaked Shift: ${progTxt}`);
+            // Step presnap after "set": SHIFT! bark, 1.0 s lockout, and revealUntil fire iff a man actually shifts.
+            command(s, { type: "set" });
+            for (let t = 0; t < 480 && !readyToSnap(s); t++) step(s, DT);
+            assert.ok(readyToSnap(s), `e2e presnap never ready (${i})`);
+            const shiftLogs = (s.events || []).filter((e) => e.kind === "shift" || /\bshift!/i.test(e.text || ""));
+            assert.equal(!!s.shifts, actualShift, `e2e shifts count (${i}, motion=${s.motionType})`);
+            assert.equal(shiftLogs.length > 0, actualShift, `e2e SHIFT! bark (${i}, motion=${s.motionType})`);
+            assert.equal(s.shiftT !== undefined, actualShift, `e2e shiftT lockout (${i}, motion=${s.motionType})`);
+            assert.equal((s.revealUntil || 0) > 0, actualShift, `e2e revealUntil (${i}, motion=${s.motionType})`);
+            s.result = { kind: "incomplete", yards: 0 };
+            const rec = recordSnap(fakeGame, scen, s);
+            assert.ok(!hasShift(rec.concept), `e2e recordSnap leaked Shift: ${rec.concept}`);
+            surfacesChecked += 6;
+          }
         }
+      }
+      // Explicitly verify FOUR_MIN_PASSES Johnson ucDoubles preserves Shift when shifting and strips when not.
+      if (bookId === "johnson") {
+        let pickedFourMin = null;
+        for (let k = 0; k < 200 && !pickedFourMin; k++) {
+          const picked = pickBookPlay(createRng(`fourmin-shift:${k}`), "johnson", { down: 2, togo: 6, los: 45, clock: "3:00", situationCall: { mode: "fourMin", timeouts: 3 } }, {});
+          if (picked.formation === "ucDoubles" && picked.p1 === "slantFlat") pickedFourMin = picked;
+        }
+        assert.ok(pickedFourMin && hasShift(pickedFourMin.play.name), `fourMin ucDoubles undecided should keep Shift: ${pickedFourMin && pickedFourMin.play.name}`);
+        let sawShiftYes = false;
+        let sawShiftNo = false;
+        const bs = bookSetup("johnson", pickedFourMin.play, pickedFourMin.formation);
+        for (let seed = 1; seed <= 80 && !(sawShiftYes && sawShiftNo); seed++) {
+          const s = createSnap({ seed, los: 45, ballX: 160 / 6, dir: 1, down: 2, togo: 6, formation: pickedFourMin.formation, concept: pickedFourMin.p1, kill: pickedFourMin.p2, coverage: "cover3", knobs: KNOBS, book: bs, auto: true });
+          const actual = !!(s.motionMan && s.motionType === "shift");
+          const fakeApp = { state: s, scenario: { down: 2, togo: 6, los: 45, play: pickedFourMin.play, tip: null }, game: { mode: "practice" }, callTyped: true };
+          const sitTxt = situationCard(fakeApp).textAll();
+          assert.equal(hasShift(sitTxt), actual, `fourMin ucDoubles situationCard (${actual}): ${sitTxt}`);
+          assert.equal(hasShift(callText(s.call)), actual, `fourMin ucDoubles call (${actual}): ${callText(s.call)}`);
+          if (actual) sawShiftYes = true;
+          else sawShiftNo = true;
+        }
+        assert.ok(sawShiftYes && sawShiftNo, `fourMin ucDoubles exercised both directions (yes=${sawShiftYes}, no=${sawShiftNo})`);
       }
       for (const ck of allConcepts) {
         for (const fk of allForms) {
@@ -435,7 +503,8 @@ test("Shift wording appears if and only if a man shifts across every book, forma
             const p = { ...play, motion: mt };
             const bs = bookSetup(bookId, p, fk);
             surfacesChecked++;
-            assert.equal(hasShift(bs.playName), mt === "shift" && hasShift(play.name), `bookSetup ${bookId}/${fk}/${play.name}/${mt}: ${bs.playName}`);
+            const wantSetupShift = (mt === "shift" || (!mt && isShiftBook && motionAllowed(fk, "shift"))) && hasShift(play.name);
+            assert.equal(hasShift(bs.playName), wantSetupShift, `bookSetup ${bookId}/${fk}/${play.name}/${mt}: ${bs.playName}`);
             for (const [ck, cn] of Object.entries(bs.conceptNames)) {
               assert.ok(!hasShift(cn), `bookSetup.conceptNames ${bookId}/${fk}/${ck}: ${cn}`);
             }

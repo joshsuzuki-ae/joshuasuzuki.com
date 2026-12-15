@@ -1141,7 +1141,7 @@ test("a called motion: the call names who moves and how, or that nobody does", a
   assert.ok(moved.steps > 30 && moved.s.motion && moved.s.motion.done, "the motion ran and finished");
 });
 
-test("a shift-system book shifts on every snap, but with a called motion only when the call is a shift", async () => {
+test("a shift-system book runs its shift check if and only if a man actually shifts", async () => {
   const m = await load();
   const books = await sim("playbooks.js");
   const book = books.bookSetup("johnson", null);
@@ -1152,10 +1152,17 @@ test("a shift-system book shifts on every snap, but with a called motion only wh
     for (let i = 0; i < 900 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s);
     return s;
   };
-  assert.equal(run({}).shifts, 1, "the engine's own call shifts");
-  assert.ok(!run({ motion: null }).shifts, "no motion called: no shift");
-  assert.ok(!run({ motion: { type: "across" } }).shifts, "a motion called: no shift");
-  assert.equal(run({ motion: { type: "shift" } }).shifts, 1, "a shift called: they shift");
+  const rolled = run({});
+  const rolledShifts = !!(rolled.motionMan && rolled.motionType === "shift");
+  assert.equal(!!rolled.shifts, rolledShifts, "engine-rolled call shifts iff motion is shift");
+  const noMot = run({ motion: null });
+  assert.ok(!noMot.shifts && noMot.shiftT === undefined && !noMot.revealUntil, "no motion called: no shift bark, lockout, or reveal");
+  assert.ok(noMot.t < 0.1, `no motion called: ready immediately (${noMot.t.toFixed(2)} s)`);
+  const across = run({ motion: { type: "across" } });
+  assert.ok(!across.shifts && across.shiftT === undefined && !across.revealUntil, "non-shift motion called: no shift bark, lockout, or reveal");
+  const sh = run({ motion: { type: "shift" } });
+  assert.equal(sh.shifts, 1, "a shift called: they shift");
+  assert.ok(sh.shiftT !== undefined && sh.revealUntil > 0, "a shift called: lockout and reveal fire");
 });
 
 test("a called protection and tag are part of the play: who blocks, who runs what, who is the first look", async () => {
@@ -1920,7 +1927,9 @@ test("playbook modifiers: timing windows, long fakes, shifts, condensed splits, 
   const plainBoot = m.engine.createSnap(setup(m, { formation: "aceTwins", concept: "paBoot" }));
   assert.ok(johnsonBoot.drop.fake > plainBoot.drop.fake, "long fake");
   assert.equal(m.engine.command(base, { type: "shift" }), false, "no shifts outside the Johnson book");
-  const j = mk("johnson", "Stick");
+  const jNoShift = mk("johnson", "Stick", { motion: null });
+  assert.equal(m.engine.command(jNoShift, { type: "shift" }), false, "Johnson snap without a shifting man refuses shift command");
+  const j = mk("johnson", "Boot Flood", { motion: { type: "shift" } });
   assert.ok(m.engine.command(j, { type: "shift" }));
   assert.equal(j.shifts, 1);
   const condensed = mk("mcvay", "Dagger");
@@ -5819,7 +5828,12 @@ test("shared engine fixes: motion man stops and squares up on set, shifts hold a
     for (let i = 0; i < 600 && !m.engine.readyToSnap(sCheck); i++) m.engine.step(sCheck);
     assert.ok(sCheck.t - sCheck.motion.doneT >= 1.0, `TE shift ready after ${(sCheck.t - sCheck.motion.doneT).toFixed(3)} s (>= 1.0 s)`);
 
-    const sJohn = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "gunTrips", concept: "slantFlat", kill: "stick", coverage: "cover1", auto: true, book: pbMod.bookSetup("johnson", { name: "Shift Slant-Flat", type: "quick" }) }));
+    const sJohnNoShift = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "gunTrips", concept: "slantFlat", kill: "stick", coverage: "cover1", auto: true, motion: null, book: pbMod.bookSetup("johnson", { name: "Shift Slant-Flat", type: "quick" }, "gunTrips") }));
+    m.engine.command(sJohnNoShift, { type: "set" });
+    for (let i = 0; i < 600 && !m.engine.readyToSnap(sJohnNoShift); i++) m.engine.step(sJohnNoShift);
+    assert.ok(sJohnNoShift.shiftT === undefined && sJohnNoShift.t < 0.1, `Johnson non-shift snap ready immediately (${sJohnNoShift.t.toFixed(3)} s)`);
+
+    const sJohn = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "aceTwins", concept: "paBoot", kill: "stick", coverage: "cover1", auto: true, motion: { type: "shift" }, book: pbMod.bookSetup("johnson", { name: "Boot Flood", type: "pa" }, "aceTwins") }));
     m.engine.command(sJohn, { type: "set" });
     for (let i = 0; i < 600 && !m.engine.readyToSnap(sJohn); i++) m.engine.step(sJohn);
     assert.ok(sJohn.shiftT !== undefined && sJohn.t - sJohn.shiftT >= 1.0, `Johnson shiftSystem ready after ${(sJohn.t - sJohn.shiftT).toFixed(3)} s (>= 1.0 s)`);
@@ -6302,8 +6316,11 @@ test("post-shift coverage integrity, Shift call wording, Cover-0 SS pickup align
   const hasCoach = (id) => clipSet.has(id);
   const hasRelay = (id) => clipSet.has(relayId(id));
   for (const bookId of pb.PLAYBOOK_ORDER) {
+    const isShiftBook = pb.PLAYBOOKS[bookId].mechanics.includes("shiftSystem");
     for (const pkg of pb.bookPackages(bookId)) {
-      assert.equal(/\bShift\b/i.test(pkg.play.name), pkg.play.motion === "shift", `bookPackages ${bookId}/${pkg.play.name}`);
+      const raw = pb.PLAYBOOKS[bookId].plays.find((p) => p.concept === pkg.p1 && p.type === pkg.play.type && p.formations.includes(pkg.formation));
+      const mayShift = pkg.play.motion === "shift" || (!pkg.play.motion && isShiftBook && m.offense.motionAllowed(pkg.formation, "shift"));
+      assert.equal(/\bShift\b/i.test(pkg.play.name), !!(mayShift && raw && /\bShift\b/i.test(raw.name)), `bookPackages ${bookId}/${pkg.play.name}`);
     }
   }
   const snapDir = path.join(__dirname, "..", "qb", "data", "first-snaps");
@@ -6326,6 +6343,84 @@ test("post-shift coverage integrity, Shift call wording, Cover-0 SS pickup align
       }
       assert.deepEqual(callClipGroups(s.call, hasCoach).missing, [], `${file}/${bookId} missing coach clip`);
       assert.deepEqual(callClipGroups(s.call, hasRelay).missing, [], `${file}/${bookId} missing relay clip`);
+    }
+  }
+
+  // 6: Motion follower tracking (no box-stall on across/jet, smooth turns, tight snap lag),
+  //    gunEmpty wide-RB Cover-0 press + 0-high disguised Cover-3 alignment, and forced shownShell simPressure guard.
+  const noBanjo = { ...m.knobs.KNOBS, banjo: 0 };
+  for (const [mt, fk, ck, maxLagCap, snapLagCap] of [
+    ["across", "tight13", "cover0", 7.0, 4.3],
+    ["across", "wing12", "cover0", 7.0, 4.3],
+    ["across", "iPro", "cover0", 7.0, 4.3],
+    ["across", "aceTwins", "cover1", 9.6, 7.2],
+    ["across", "aceTwins", "cover1Dog", 9.6, 7.2],
+    ["jet", "tight13", "cover0", 6.5, 6.5],
+    ["jet", "gunEmpty", "cover0", 5.6, 5.6],
+    ["across", "gunEmpty", "cover0", 6.6, 5.2],
+  ]) {
+    for (const dir of [-1, 1]) {
+      const s = m.engine.createSnap(setup(m, { seed: 7, los: 35, ballX: 26.67, dir, formation: fk, concept: "slantFlat", coverage: ck, motion: { type: mt }, knobs: noBanjo, auto: true }));
+      m.engine.command(s, { type: "set" });
+      let maxLag = 0, snapLag = 0;
+      for (let t = 0; t < 450; t++) {
+        m.engine.step(s, m.engine.DT);
+        if (s.motion && s.motion.followerId) {
+          const f = s.byId[s.motion.followerId], mm = s.byId[s.motion.id];
+          maxLag = Math.max(maxLag, Math.hypot(f.x - mm.x, f.y - mm.y));
+        }
+        if (m.engine.readyToSnap(s) && (!s.motion || s.motion.done || mt === "jet")) {
+          const f = s.byId[s.motion.followerId], mm = s.byId[s.motion.id];
+          snapLag = Math.hypot(f.x - mm.x, f.y - mm.y);
+          break;
+        }
+      }
+      assert.ok(maxLag <= maxLagCap, `${mt}/${fk}/${ck}/d${dir} maxLag ${maxLag.toFixed(2)} > ${maxLagCap}`);
+      assert.ok(snapLag <= snapLagCap, `${mt}/${fk}/${ck}/d${dir} snapLag ${snapLag.toFixed(2)} > ${snapLagCap}`);
+    }
+  }
+  // Full-motion jet on aceTwins Cover 1 Dog must not stall past 10.5 yd (was 16.54 yd).
+  for (const dir of [-1, 1]) {
+    const s = m.engine.createSnap(setup(m, { seed: 7, los: 35, ballX: 26.67, dir, formation: "aceTwins", concept: "slantFlat", coverage: "cover1Dog", motion: { type: "jet" }, knobs: noBanjo, auto: true }));
+    m.engine.command(s, { type: "set" });
+    let maxLag = 0;
+    for (let t = 0; t < 450 && !(s.motion && s.motion.done); t++) {
+      m.engine.step(s, m.engine.DT);
+      if (s.motion && s.motion.followerId) {
+        const f = s.byId[s.motion.followerId], mm = s.byId[s.motion.id];
+        maxLag = Math.max(maxLag, Math.hypot(f.x - mm.x, f.y - mm.y));
+      }
+    }
+    assert.ok(maxLag <= 10.5, `full-motion jet aceTwins/cover1Dog/d${dir} maxLag ${maxLag.toFixed(2)} > 10.5`);
+  }
+  // gunEmpty wide-split RB keeps inside-press SS in Cover 0, and 0-high disguised Cover 3 matches Cover 0 closely.
+  for (const dir of [-1, 1]) {
+    const s = m.engine.createSnap(setup(m, { seed: 7, los: 35, ballX: 26.67, dir, formation: "gunEmpty", concept: "slantFlat", coverage: "cover0", motion: null, knobs: noBanjo }));
+    const ss = s.byId.d_SS;
+    assert.ok(ss && ss.y <= s.los + 2.5, `gunEmpty cover0 wide RB SS backed off to +${(ss.y - s.los).toFixed(2)}`);
+  }
+  let divSum = 0, divN = 0;
+  for (const fk of forms) {
+    for (const dir of [-1, 1]) {
+      const s0 = m.engine.createSnap(setup(m, { seed: 7, los: 35, ballX: 26.67, dir, formation: fk, concept: "slantFlat", coverage: "cover0", shownShell: "0", motion: null, knobs: noBanjo }));
+      const s3 = m.engine.createSnap(setup(m, { seed: 7, los: 35, ballX: 26.67, dir, formation: fk, concept: "slantFlat", coverage: "cover3", shownShell: "0", motion: null, knobs: noBanjo }));
+      for (const id of ["d_FS", "d_SS"]) {
+        divSum += Math.hypot(s0.byId[id].x - s3.byId[id].x, s0.byId[id].y - s3.byId[id].y);
+        divN++;
+      }
+    }
+  }
+  assert.ok(divSum / divN <= 5.5, `Cover 0 vs 0-high disguised Cover 3 mean safety divergence ${(divSum / divN).toFixed(2)} > 5.5`);
+  // Forced shownShell "1"/"2" on simPressure shifts settles without delay-of-game lockup.
+  for (const sh of ["1", "2"]) {
+    for (const fk of forms) {
+      if (!m.offense.motionAllowed(fk, "shift")) continue;
+      for (const dir of [-1, 1]) {
+        const s = m.engine.createSnap(setup(m, { seed: 7, los: 35, ballX: 26.67, dir, formation: fk, concept: "slantFlat", coverage: "simPressure", shownShell: sh, motion: { type: "shift" }, knobs: noBanjo, auto: true }));
+        m.engine.command(s, { type: "set" });
+        for (let t = 0; t < 450 && !m.engine.readyToSnap(s); t++) m.engine.step(s, m.engine.DT);
+        assert.ok(m.engine.readyToSnap(s), `simPressure shownShell=${sh} ${fk}/d${dir} shift never settled`);
+      }
     }
   }
 });
