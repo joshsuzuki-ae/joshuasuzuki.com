@@ -6926,6 +6926,12 @@ test("placeHands keeps locked hands on the man, arms clear of each other, and sm
     let rInB = 0;
     let armCross = 0;
     let bAir = 0;
+    let rArmFrames = 0;
+    let rElbHighWide = 0;
+    let rReachArms = 0;
+    let rReachOffPad = 0;
+    let rFarFloat = 0;
+    let helmHits = 0;
     let badBone = 0;
     let trenchFlips = 0;
     let maxShedDf1 = 0;
@@ -7012,14 +7018,39 @@ test("placeHands keeps locked hands on the man, arms clear of each other, and sm
             bClosest.push(Math.min(minGapB0, minGapB1));
 
             let worstR = -9;
+            const kR = itD.J.k;
+            const armLenR = (DIM.upperArm + DIM.foreArm) * kR;
+            const sLenR = Math.hypot(itD.J.spine[0], itD.J.spine[1], itD.J.spine[2]) || 1;
+            const rLenR = Math.hypot(itD.J.right[0], itD.J.right[1], itD.J.right[2]) || 1;
             for (let h = 0; h < 2; h++) {
               const a = itD.J.arms[h];
-              for (const [ca, cb, rc] of cB) {
+              rArmFrames++;
+              const ex = a.elbow[0] - a.sh[0], ey = a.elbow[1] - a.sh[1], ez = a.elbow[2] - a.sh[2];
+              const eUp = (ex * itD.J.spine[0] + ey * itD.J.spine[1] + ez * itD.J.spine[2]) / sLenR;
+              const eOut = ((ex * itD.J.right[0] + ey * itD.J.right[1] + ez * itD.J.right[2]) / rLenR) * (h ? 1 : -1);
+              if (eOut > 0.22 * kR && eUp > -0.14 * kR) rElbHighWide++;
+              let dShSurf = Infinity;
+              let dHandSurf = Infinity;
+              for (let ci = 0; ci < cB.length; ci++) {
+                const [ca, cb, rc] = cB[ci];
                 const ph = rc + rHandR - segDist(a.hand, ca, cb);
                 const pf = rc + rForeR - segSegDist(a.elbow, a.hand, ca, cb);
                 if (ph > worstR) worstR = ph;
                 if (pf > worstR) worstR = pf;
+                if (ci < 3) {
+                  const gs = segDist(a.sh, ca, cb) - rc;
+                  const gh = segDist(a.hand, ca, cb) - rc;
+                  if (gs < dShSurf) dShSurf = gs;
+                  if (gh < dHandSurf) dHandSurf = gh;
+                } else if (ph > 0.02) {
+                  helmHits++;
+                }
               }
+              if (dShSurf < 0.85 * armLenR) {
+                rReachArms++;
+                if (dHandSurf > 0.15) rReachOffPad++;
+              }
+              if (dHandSurf > 0.25) rFarFloat++;
             }
             if (worstR > 0.05) rInB++;
 
@@ -7076,6 +7107,10 @@ test("placeHands keeps locked hands on the man, arms clear of each other, and sm
     assert.ok(rInB / lockedPairs < 0.1, `scale ${scale}: rusher passed into blocker >0.05 yd on ${(100 * rInB / lockedPairs).toFixed(1)}% (${rInB}/${lockedPairs})`);
     assert.ok(armCross / lockedPairs < 0.15, `scale ${scale}: locked arms crossed >0.05 yd on ${(100 * armCross / lockedPairs).toFixed(1)}% (${armCross}/${lockedPairs})`);
     assert.ok(bAir / lockedPairs < 0.12, `scale ${scale}: blocker hands hung >0.15 yd off rusher on ${(100 * bAir / lockedPairs).toFixed(1)}% (${bAir}/${lockedPairs})`);
+    assert.ok(rElbHighWide / rArmFrames < 0.04, `scale ${scale}: locked rusher elbows winged high&wide on ${(100 * rElbHighWide / rArmFrames).toFixed(1)}% (${rElbHighWide}/${rArmFrames})`);
+    assert.ok(rReachArms > 200 && rReachOffPad / rReachArms < (scale > 1.05 ? 0.08 : 0.06), `scale ${scale}: reachable rusher hand >0.15 yd off blocker pad on ${(100 * rReachOffPad / rReachArms).toFixed(1)}% (${rReachOffPad}/${rReachArms})`);
+    assert.ok(rFarFloat / rArmFrames < 0.12, `scale ${scale}: locked rusher hands floated >0.25 yd off blocker on ${(100 * rFarFloat / rArmFrames).toFixed(1)}% (${rFarFloat}/${rArmFrames})`);
+    assert.strictEqual(helmHits, 0, `scale ${scale}: locked rusher hand hit blocker helmet ${helmHits} times`);
     assert.ok(medGap < 0.07 * scale, `scale ${scale}: blocker closest-hand median gap=${medGap.toFixed(3)} yd`);
     assert.ok(shedChecks > 0 && maxShedDf1 < 4.5, `scale ${scale}: freed-rusher +17ms let-go arm Δv=${maxShedDf1.toFixed(2)} yd/s (${shedChecks} sheds)`);
   }

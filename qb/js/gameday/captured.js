@@ -343,7 +343,7 @@ function fromPose(pose, build, out) {
 }
 
 const unit = (v) => {
-  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  const l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1;
   return [v[0] / l, v[1] / l, v[2] / l];
 };
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -1652,19 +1652,38 @@ export function createCaptured(lib) {
 
   const handState = new Map();
   const isDown = (id) => !!(recs.has(id) && recs.get(id).down);
+  const byId = new Map();
+  const capsPool = new Map();
+  const capsCache = new Map();
+  const blockers = [];
+  const rushers = [];
+  const rest = [];
+  const nbrCaps = [];
+  const nbrArmPool = [];
+  const targetArmCaps = [
+    [null, null, 0],
+    [null, null, 0],
+    [null, null, 0],
+    [null, null, 0],
+  ];
+  const avoidCaps = [];
 
   function placeHands(list, ctx, now) {
     if (!list || !list.length) return;
     if (ctx.snap) handState.clear();
     const live = !ctx.huddle && ctx.state.phase !== "presnap" && ctx.state.phase !== "dead";
-    const byId = new Map();
-    for (const it of list) if (it.J) byId.set(it.p.id, it);
-    const capsCache = new Map();
+    byId.clear();
+    capsCache.clear();
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (it.J) byId.set(it.p.id, it);
+    }
     const capsOf = (it) => {
-      let c = capsCache.get(it.p.id);
+      const pid = it.p.id;
+      let c = capsCache.get(pid);
       if (!c) {
-        c = bodyCaps(it);
-        capsCache.set(it.p.id, c);
+        c = bodyCaps(it, capsPool);
+        capsCache.set(pid, c);
       }
       return c;
     };
@@ -1674,8 +1693,8 @@ export function createCaptured(lib) {
         st = {
           t: now,
           arms: [
-            { active: false, wasEng: false, rel: null, vel: [0, 0, 0], gPrev: null, elN: null, uPrev: null, angV: 0 },
-            { active: false, wasEng: false, rel: null, vel: [0, 0, 0], gPrev: null, elN: null, uPrev: null, angV: 0 },
+            { active: false, wasEng: false, hasRel: false, hasGPrev: false, hasElN: false, rel: [0, 0, 0], vel: [0, 0, 0], gPrev: [0, 0, 0], elN: [0, 0, 0], uPrev: [0, 0, 0], angV: 0 },
+            { active: false, wasEng: false, hasRel: false, hasGPrev: false, hasElN: false, rel: [0, 0, 0], vel: [0, 0, 0], gPrev: [0, 0, 0], elN: [0, 0, 0], uPrev: [0, 0, 0], angV: 0 },
           ],
         };
         handState.set(id, st);
@@ -1684,31 +1703,48 @@ export function createCaptured(lib) {
     };
 
     const gatherNeighbors = (it, htId, locked) => {
-      const caps = [];
+      nbrCaps.length = 0;
+      let nbrArmN = 0;
       let sumX = 0;
       let sumY = 0;
       let sumN = 0;
-      for (const other of list) {
+      const ix = it.x;
+      const iy = it.y;
+      const itBlock = it.pose.kind === "block";
+      for (let i = 0; i < list.length; i++) {
+        const other = list[i];
         if (other === it || !other.J || isDown(other.p.id) || other.pose.kind === "down") continue;
         if (other.p.id === htId) continue;
-        const d2d = Math.hypot(other.x - it.x, other.y - it.y);
-        const sameBlock = it.pose.kind === "block" && other.pose.kind === "block";
-        if (d2d > (sameBlock ? 1.25 : 1.6)) continue;
+        const dx = other.x - ix;
+        const dy = other.y - iy;
+        const d2 = dx * dx + dy * dy;
+        const sameBlock = itBlock && other.pose.kind === "block";
+        const lim = sameBlock ? 1.5625 : 2.56;
+        if (d2 > lim) continue;
         const cO = capsOf(other);
-        for (const cap of cO.caps) caps.push(cap);
-        if (!locked && sameBlock && d2d < 1.2) {
-          caps.push(
-            [other.J.arms[0].sh, other.J.arms[0].elbow, HAND_THICK.upperArm * cO.b.d * cO.k],
-            [other.J.arms[0].elbow, other.J.arms[0].hand, HAND_THICK.foreArm * cO.b.d * cO.k],
-            [other.J.arms[1].sh, other.J.arms[1].elbow, HAND_THICK.upperArm * cO.b.d * cO.k],
-            [other.J.arms[1].elbow, other.J.arms[1].hand, HAND_THICK.foreArm * cO.b.d * cO.k],
-          );
+        const oc = cO.caps;
+        for (let j = 0; j < oc.length; j++) nbrCaps.push(oc[j]);
+        if (!locked && sameBlock && d2 < 1.44) {
+          const rU = HAND_THICK.upperArm * cO.b.d * cO.k;
+          const rF = HAND_THICK.foreArm * cO.b.d * cO.k;
+          const a0 = other.J.arms[0];
+          const a1 = other.J.arms[1];
+          while (nbrArmPool.length < nbrArmN + 4) nbrArmPool.push([null, null, 0]);
+          const c0 = nbrArmPool[nbrArmN++];
+          c0[0] = a0.sh; c0[1] = a0.elbow; c0[2] = rU;
+          const c1 = nbrArmPool[nbrArmN++];
+          c1[0] = a0.elbow; c1[1] = a0.hand; c1[2] = rF;
+          const c2 = nbrArmPool[nbrArmN++];
+          c2[0] = a1.sh; c2[1] = a1.elbow; c2[2] = rU;
+          const c3 = nbrArmPool[nbrArmN++];
+          c3[0] = a1.elbow; c3[1] = a1.hand; c3[2] = rF;
+          nbrCaps.push(c0, c1, c2, c3);
         }
         sumX += other.J.chest[0];
         sumY += other.J.chest[1];
         sumN++;
       }
-      return { caps, sumX, sumY, sumN };
+      return { sumX, sumY, sumN };
     };
 
     const processOne = (it, withTargetArms) => {
@@ -1720,14 +1756,14 @@ export function createCaptured(lib) {
       const dt = jump ? 0 : Math.min(now - st.t, 0.05);
       st.t = now;
       if (jump || ctx.state.phase === "presnap" || ctx.huddle) {
-        for (const a of st.arms) {
+        for (let h = 0; h < 2; h++) {
+          const a = st.arms[h];
           a.active = false;
           a.wasEng = false;
-          a.rel = null;
-          a.vel = [0, 0, 0];
-          a.gPrev = null;
-          a.elN = null;
-          a.uPrev = null;
+          a.hasRel = false;
+          a.hasGPrev = false;
+          a.hasElN = false;
+          a.vel[0] = 0; a.vel[1] = 0; a.vel[2] = 0;
           a.angV = 0;
         }
         return;
@@ -1750,35 +1786,41 @@ export function createCaptured(lib) {
       const spineA = unit(J.spine);
       const rightA = unit(J.right);
       const fwdA = unit(cross(spineA, rightA));
-      const fwdFlatA = Math.hypot(fwdA[0], fwdA[1]) > 1e-4 ? unit([fwdA[0], fwdA[1], 0]) : fwdA;
-      const nbr = isLine ? gatherNeighbors(it, cB ? B.p.id : null, !!(cB && ht)) : { caps: [], sumX: 0, sumY: 0, sumN: 0 };
-      const targetArmCaps = [];
-      const avoidCaps = [];
+      const fwdFlatA = fwdA[0] * fwdA[0] + fwdA[1] * fwdA[1] > 1e-8 ? unit([fwdA[0], fwdA[1], 0]) : fwdA;
+      const nbr = isLine ? gatherNeighbors(it, cB ? B.p.id : null, !!(cB && ht)) : ((nbrCaps.length = 0), { sumX: 0, sumY: 0, sumN: 0 });
+      let hasTargetArms = false;
+      avoidCaps.length = 0;
       if (cB) {
-        for (const cap of cB.caps) avoidCaps.push(cap);
+        const bc = cB.caps;
+        for (let i = 0; i < bc.length; i++) avoidCaps.push(bc[i]);
         if (withTargetArms && ht && (ht.role === "rush" || ht.role === "fight")) {
           const bB = cB.b;
           const kB = cB.k;
-          targetArmCaps.push(
-            [B.J.arms[0].sh, B.J.arms[0].elbow, HAND_THICK.upperArm * bB.d * kB],
-            [B.J.arms[0].elbow, B.J.arms[0].hand, HAND_THICK.foreArm * bB.d * kB],
-            [B.J.arms[1].sh, B.J.arms[1].elbow, HAND_THICK.upperArm * bB.d * kB],
-            [B.J.arms[1].elbow, B.J.arms[1].hand, HAND_THICK.foreArm * bB.d * kB],
-          );
-          for (const cap of targetArmCaps) avoidCaps.push(cap);
+          const rUB = HAND_THICK.upperArm * bB.d * kB;
+          const rFB = HAND_THICK.foreArm * bB.d * kB;
+          const ba0 = B.J.arms[0];
+          const ba1 = B.J.arms[1];
+          targetArmCaps[0][0] = ba0.sh; targetArmCaps[0][1] = ba0.elbow; targetArmCaps[0][2] = rUB;
+          targetArmCaps[1][0] = ba0.elbow; targetArmCaps[1][1] = ba0.hand; targetArmCaps[1][2] = rFB;
+          targetArmCaps[2][0] = ba1.sh; targetArmCaps[2][1] = ba1.elbow; targetArmCaps[2][2] = rUB;
+          targetArmCaps[3][0] = ba1.elbow; targetArmCaps[3][1] = ba1.hand; targetArmCaps[3][2] = rFB;
+          hasTargetArms = true;
+          avoidCaps.push(targetArmCaps[0], targetArmCaps[1], targetArmCaps[2], targetArmCaps[3]);
         }
       }
-      for (const cap of nbr.caps) avoidCaps.push(cap);
+      for (let i = 0; i < nbrCaps.length; i++) avoidCaps.push(nbrCaps[i]);
       const awayNbr = nbr.sumN ? unit([J.chest[0] - nbr.sumX / nbr.sumN, J.chest[1] - nbr.sumY / nbr.sumN, 0]) : fwdFlatA;
+      const isRusher = !!(cB && ht && (ht.role === "rush" || ht.role === "fight"));
+      const tgtArms = hasTargetArms ? targetArmCaps : null;
 
       for (let h = 0; h < 2; h++) {
         const as = st.arms[h];
         const arm = J.arms[h];
         const sideA = h ? 1 : -1;
         const rawHand = arm.hand;
-        const rawRel = sub(rawHand, arm.sh);
+        const rawRel = [rawHand[0] - arm.sh[0], rawHand[1] - arm.sh[1], rawHand[2] - arm.sh[2]];
         const rawU = unit(rawRel);
-        const rawPole = unit(sub(arm.elbow, arm.sh));
+        const rawPole = unit([arm.elbow[0] - arm.sh[0], arm.elbow[1] - arm.sh[1], arm.elbow[2] - arm.sh[2]]);
         const rawN = orthoDir(rawPole, rawU, null);
         const minD = Math.max(0.28 * (l1 + l2), Math.abs(l1 - l2) + 0.03);
         const maxD = HAND_REACH * (l1 + l2);
@@ -1788,17 +1830,16 @@ export function createCaptured(lib) {
         let engage = false;
 
         if (cB && ht) {
-          const tgt = handTargetOnMan(it, B, h, ht.role, cB.caps, targetArmCaps, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2);
+          const tgt = handTargetOnMan(it, B, h, ht.role, cB.caps, tgtArms, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2);
           wantHand = tgt.pt;
           wantPole = tgt.pole;
           engage = true;
         }
-        if (nbr.caps.length) {
+        if (nbrCaps.length) {
           if (cB && ht) {
-            const hPen = pointCapPen(wantHand, rSurf, nbr.caps);
-            if (hPen > 0) wantHand = pushOutCaps(wantHand, rSurf, nbr.caps, awayNbr);
+            if (pointCapPen(wantHand, rSurf, nbrCaps) > 0) wantHand = pushOutCaps(wantHand, rSurf, nbrCaps, awayNbr, -1, -1);
           } else {
-            const pen = armPen(arm.sh, arm.elbow, wantHand, nbr.caps, rUp, rFore, rClear);
+            const pen = armPen(arm.sh, arm.elbow, wantHand, nbrCaps, rUp, rFore, rClear);
             if (pen > -0.025) {
               const blend = smooth(-0.025, 0.03, pen);
               const compact = [
@@ -1806,7 +1847,7 @@ export function createCaptured(lib) {
                 J.chest[1] + (fwdFlatA[1] * 0.24 + rightA[1] * sideA * 0.16 - spineA[1] * 0.14) * kA,
                 J.chest[2] + (fwdFlatA[2] * 0.24 + rightA[2] * sideA * 0.16 - spineA[2] * 0.14) * kA,
               ];
-              const tucked = pushOutCaps(compact, rClear, nbr.caps, awayNbr);
+              const tucked = pushOutCaps(compact, rClear, nbrCaps, awayNbr, -1, -1);
               wantHand = [
                 wantHand[0] + (tucked[0] - wantHand[0]) * blend,
                 wantHand[1] + (tucked[1] - wantHand[1]) * blend,
@@ -1827,16 +1868,18 @@ export function createCaptured(lib) {
           }
         }
 
-        const wantRel = engage ? clampRelLen(sub(wantHand, arm.sh), minD, maxD, wantPole) : rawRel;
+        const wantRel = engage ? clampRelLen([wantHand[0] - arm.sh[0], wantHand[1] - arm.sh[1], wantHand[2] - arm.sh[2]], minD, maxD, wantPole) : rawRel;
         if (!engage && !as.active) {
-          if (as.rel && dt > 0) {
-            as.vel = capVec3([(rawRel[0] - as.rel[0]) / dt, (rawRel[1] - as.rel[1]) / dt, (rawRel[2] - as.rel[2]) / dt], 4.5 * kA);
-            const pn = transportN(as.elN, as.uPrev, rawU);
+          if (as.hasRel && dt > 0) {
+            setCapVec3(as.vel, (rawRel[0] - as.rel[0]) / dt, (rawRel[1] - as.rel[1]) / dt, (rawRel[2] - as.rel[2]) / dt, 4.5 * kA);
+            const pn = as.hasElN ? transportN(as.elN, as.uPrev, rawU) : null;
             if (pn) {
-              const pp = cross(rawU, pn);
+              const ppx = rawU[1] * pn[2] - rawU[2] * pn[1];
+              const ppy = rawU[2] * pn[0] - rawU[0] * pn[2];
+              const ppz = rawU[0] * pn[1] - rawU[1] * pn[0];
               as.angV = clamp(
                 Math.atan2(
-                  rawN[0] * pp[0] + rawN[1] * pp[1] + rawN[2] * pp[2],
+                  rawN[0] * ppx + rawN[1] * ppy + rawN[2] * ppz,
                   rawN[0] * pn[0] + rawN[1] * pn[1] + rawN[2] * pn[2]
                 ) / dt,
                 -9,
@@ -1846,13 +1889,16 @@ export function createCaptured(lib) {
               as.angV = 0;
             }
           } else {
-            as.vel = [0, 0, 0];
+            as.vel[0] = 0; as.vel[1] = 0; as.vel[2] = 0;
             as.angV = 0;
           }
-          as.rel = [...rawRel];
-          as.gPrev = [...rawRel];
-          as.elN = rawN;
-          as.uPrev = rawU;
+          as.rel[0] = rawRel[0]; as.rel[1] = rawRel[1]; as.rel[2] = rawRel[2];
+          as.gPrev[0] = rawRel[0]; as.gPrev[1] = rawRel[1]; as.gPrev[2] = rawRel[2];
+          as.elN[0] = rawN[0]; as.elN[1] = rawN[1]; as.elN[2] = rawN[2];
+          as.uPrev[0] = rawU[0]; as.uPrev[1] = rawU[1]; as.uPrev[2] = rawU[2];
+          as.hasRel = true;
+          as.hasGPrev = true;
+          as.hasElN = true;
           as.wasEng = false;
           continue;
         }
@@ -1860,50 +1906,105 @@ export function createCaptured(lib) {
         as.wasEng = engage;
         if (engage) as.active = true;
 
-        if (!as.rel || dt === 0) {
-          as.rel = [...wantRel];
-          as.vel = [0, 0, 0];
-          as.gPrev = [...wantRel];
-          as.elN = null;
-          as.uPrev = null;
+        if (!as.hasRel || dt === 0) {
+          as.rel[0] = wantRel[0]; as.rel[1] = wantRel[1]; as.rel[2] = wantRel[2];
+          as.vel[0] = 0; as.vel[1] = 0; as.vel[2] = 0;
+          as.gPrev[0] = wantRel[0]; as.gPrev[1] = wantRel[1]; as.gPrev[2] = wantRel[2];
+          as.hasRel = true;
+          as.hasGPrev = true;
+          as.hasElN = false;
           as.angV = 0;
         } else {
-          const vg = as.gPrev && !flipped
-            ? capVec3([(wantRel[0] - as.gPrev[0]) / dt, (wantRel[1] - as.gPrev[1]) / dt, (wantRel[2] - as.gPrev[2]) / dt], 4.2 * kA)
-            : [0, 0, 0];
-          as.gPrev = [...wantRel];
-          const [nRel, nVel] = stepTrack3(as.rel, as.vel, wantRel, vg, 18, 55 * kA, dt);
-          const rawD = Math.hypot(rawRel[0], rawRel[1], rawRel[2]);
+          let vgx = 0, vgy = 0, vgz = 0;
+          if (as.hasGPrev && !flipped) {
+            vgx = (wantRel[0] - as.gPrev[0]) / dt;
+            vgy = (wantRel[1] - as.gPrev[1]) / dt;
+            vgz = (wantRel[2] - as.gPrev[2]) / dt;
+            const vgl2 = vgx * vgx + vgy * vgy + vgz * vgz;
+            const vMax = 4.2 * kA;
+            if (vgl2 > vMax * vMax) {
+              const s = vMax / Math.sqrt(vgl2);
+              vgx *= s;
+              vgy *= s;
+              vgz *= s;
+            }
+            // During approach into contact, a closing rusher's target moves
+            // toward his own shoulder; strip any opposing feed-forward component
+            // while the hand is still far from the pad so it never kicks back.
+            const ex = wantRel[0] - as.rel[0], ey = wantRel[1] - as.rel[1], ez = wantRel[2] - as.rel[2];
+            const el2 = ex * ex + ey * ey + ez * ez;
+            const elMin = 0.05 * kA;
+            if (el2 > elMin * elMin) {
+              const proj = (vgx * ex + vgy * ey + vgz * ez) / el2;
+              if (proj < 0) {
+                const strip = smooth(elMin, 0.12 * kA, Math.sqrt(el2));
+                vgx -= ex * proj * strip;
+                vgy -= ey * proj * strip;
+                vgz -= ez * proj * strip;
+              }
+            }
+          }
+          as.gPrev[0] = wantRel[0]; as.gPrev[1] = wantRel[1]; as.gPrev[2] = wantRel[2];
+          as.hasGPrev = true;
+          stepTrack3Into(as.rel, as.vel, wantRel, vgx, vgy, vgz, isRusher ? 22 : 18, (isRusher ? 68 : 55) * kA, dt);
+          const rawD = Math.sqrt(rawRel[0] * rawRel[0] + rawRel[1] * rawRel[1] + rawRel[2] * rawRel[2]);
           const dMin = engage ? minD : Math.abs(l1 - l2) * 1.01 + 0.005;
           const dMax = engage ? maxD : Math.min((l1 + l2) * 0.985, Math.max(maxD, rawD + 0.01 * kA));
-          const nl = Math.hypot(nRel[0], nRel[1], nRel[2]);
-          if (nl < dMin) {
-            const dir = nl > 1e-4 ? [nRel[0] / nl, nRel[1] / nl, nRel[2] / nl] : as.uPrev || rawU;
-            as.rel = [dir[0] * dMin, dir[1] * dMin, dir[2] * dMin];
-            const vr = nVel[0] * dir[0] + nVel[1] * dir[1] + nVel[2] * dir[2];
-            as.vel = vr < 0 ? [nVel[0] - dir[0] * vr, nVel[1] - dir[1] * vr, nVel[2] - dir[2] * vr] : nVel;
-          } else if (nl > dMax) {
-            const dir = [nRel[0] / nl, nRel[1] / nl, nRel[2] / nl];
-            as.rel = [dir[0] * dMax, dir[1] * dMax, dir[2] * dMax];
-            const vr = nVel[0] * dir[0] + nVel[1] * dir[1] + nVel[2] * dir[2];
-            as.vel = vr > 0 ? [nVel[0] - dir[0] * vr, nVel[1] - dir[1] * vr, nVel[2] - dir[2] * vr] : nVel;
-          } else {
-            as.rel = nRel;
-            as.vel = nVel;
+          const nl2 = as.rel[0] * as.rel[0] + as.rel[1] * as.rel[1] + as.rel[2] * as.rel[2];
+          if (nl2 < dMin * dMin) {
+            const nl = Math.sqrt(nl2);
+            const dx = nl > 1e-4 ? as.rel[0] / nl : (as.hasElN ? as.uPrev[0] : rawU[0]);
+            const dy = nl > 1e-4 ? as.rel[1] / nl : (as.hasElN ? as.uPrev[1] : rawU[1]);
+            const dz = nl > 1e-4 ? as.rel[2] / nl : (as.hasElN ? as.uPrev[2] : rawU[2]);
+            as.rel[0] = dx * dMin; as.rel[1] = dy * dMin; as.rel[2] = dz * dMin;
+            const vr = as.vel[0] * dx + as.vel[1] * dy + as.vel[2] * dz;
+            if (vr < 0) { as.vel[0] -= dx * vr; as.vel[1] -= dy * vr; as.vel[2] -= dz * vr; }
+          } else if (nl2 > dMax * dMax) {
+            const nl = Math.sqrt(nl2);
+            const dx = as.rel[0] / nl, dy = as.rel[1] / nl, dz = as.rel[2] / nl;
+            as.rel[0] = dx * dMax; as.rel[1] = dy * dMax; as.rel[2] = dz * dMax;
+            const vr = as.vel[0] * dx + as.vel[1] * dy + as.vel[2] * dz;
+            if (vr > 0) { as.vel[0] -= dx * vr; as.vel[1] -= dy * vr; as.vel[2] -= dz * vr; }
           }
-          as.vel = capVec3(as.vel, 4.5 * kA);
+          setCapVec3(as.vel, as.vel[0], as.vel[1], as.vel[2], 4.5 * kA);
         }
 
-        const clampedH = [arm.sh[0] + as.rel[0], arm.sh[1] + as.rel[1], arm.sh[2] + as.rel[2]];
+        let chx = arm.sh[0] + as.rel[0], chy = arm.sh[1] + as.rel[1], chz = arm.sh[2] + as.rel[2];
+        if (engage && cB) {
+          const bc = cB.caps;
+          for (let hi = 3; hi < bc.length; hi++) {
+            const hc = bc[hi];
+            const hdx = chx - hc[0][0], hdy = chy - hc[0][1], hdz = chz - hc[0][2];
+            const hNeed = hc[2] + rHand + 0.008 * kA;
+            const hd2 = hdx * hdx + hdy * hdy + hdz * hdz;
+            if (hd2 < hNeed * hNeed) {
+              const hd = Math.sqrt(hd2);
+              let dx, dy, dz;
+              if (hd > 1e-4) { dx = hdx / hd; dy = hdy / hd; dz = hdz / hd; }
+              else {
+                const fl = Math.sqrt(fwdFlatA[0] * fwdFlatA[0] + fwdFlatA[1] * fwdFlatA[1] + 0.16) || 1;
+                dx = fwdFlatA[0] / fl; dy = fwdFlatA[1] / fl; dz = -0.4 / fl;
+              }
+              const pr = clampRelLen([hc[0][0] + dx * hNeed - arm.sh[0], hc[0][1] + dy * hNeed - arm.sh[1], hc[0][2] + dz * hNeed - arm.sh[2]], minD, maxD, wantPole);
+              as.rel[0] = pr[0]; as.rel[1] = pr[1]; as.rel[2] = pr[2];
+              chx = arm.sh[0] + pr[0]; chy = arm.sh[1] + pr[1]; chz = arm.sh[2] + pr[2];
+            }
+          }
+        }
+        const clampedH = [chx, chy, chz];
         const u = unit(as.rel);
-        const repelledPole = engage && avoidCaps.length ? clearPole(arm.sh, clampedH, l1, l2, wantPole, avoidCaps, rUp, rFore) : wantPole;
-        const prevN = transportN(as.elN, as.uPrev, u);
+        const repelledPole = engage && avoidCaps.length
+          ? clearPole(arm.sh, clampedH, l1, l2, wantPole, avoidCaps, rUp, rFore, null, isRusher ? spineA : null, isRusher ? rightA : null, sideA, kA)
+          : wantPole;
+        const prevN = as.hasElN ? transportN(as.elN, as.uPrev, u) : null;
         const wantN = orthoDir(repelledPole, u, prevN);
         let useN = wantN;
         if (prevN && dt > 0) {
-          const perp = cross(u, prevN);
+          const ppx = u[1] * prevN[2] - u[2] * prevN[1];
+          const ppy = u[2] * prevN[0] - u[0] * prevN[2];
+          const ppz = u[0] * prevN[1] - u[1] * prevN[0];
           const err = Math.atan2(
-            wantN[0] * perp[0] + wantN[1] * perp[1] + wantN[2] * perp[2],
+            wantN[0] * ppx + wantN[1] * ppy + wantN[2] * ppz,
             wantN[0] * prevN[0] + wantN[1] * prevN[1] + wantN[2] * prevN[2]
           );
           const acc = clamp(15 * 15 * err - 2 * 15 * as.angV, -55, 55);
@@ -1912,21 +2013,26 @@ export function createCaptured(lib) {
           as.angV = nv;
           const c = Math.cos(dAng);
           const s = Math.sin(dAng);
-          useN = unit([prevN[0] * c + perp[0] * s, prevN[1] * c + perp[1] * s, prevN[2] * c + perp[2] * s]);
+          useN = unit([prevN[0] * c + ppx * s, prevN[1] * c + ppy * s, prevN[2] * c + ppz * s]);
         } else {
           as.angV = 0;
         }
-        as.elN = useN;
-        as.uPrev = u;
-        if (
-          !engage &&
-          Math.hypot(as.rel[0] - rawRel[0], as.rel[1] - rawRel[1], as.rel[2] - rawRel[2]) < 0.008 * kA &&
-          Math.hypot(as.vel[0], as.vel[1], as.vel[2]) < 0.25 * kA &&
-          useN[0] * rawN[0] + useN[1] * rawN[1] + useN[2] * rawN[2] > 0.992 &&
-          Math.abs(as.angV) < 1.2
-        ) {
-          as.active = false;
-          continue;
+        as.elN[0] = useN[0]; as.elN[1] = useN[1]; as.elN[2] = useN[2];
+        as.uPrev[0] = u[0]; as.uPrev[1] = u[1]; as.uPrev[2] = u[2];
+        as.hasElN = true;
+        if (!engage) {
+          const drx = as.rel[0] - rawRel[0], dry = as.rel[1] - rawRel[1], drz = as.rel[2] - rawRel[2];
+          const eLim = 0.008 * kA;
+          const vLim = 0.25 * kA;
+          if (
+            drx * drx + dry * dry + drz * drz < eLim * eLim &&
+            as.vel[0] * as.vel[0] + as.vel[1] * as.vel[1] + as.vel[2] * as.vel[2] < vLim * vLim &&
+            useN[0] * rawN[0] + useN[1] * rawN[1] + useN[2] * rawN[2] > 0.992 &&
+            Math.abs(as.angV) < 1.2
+          ) {
+            as.active = false;
+            continue;
+          }
         }
         const solved = solveArmWithN(arm.sh, clampedH, l1, l2, useN);
         arm.elbow = solved.elbow;
@@ -1934,19 +2040,20 @@ export function createCaptured(lib) {
       }
     };
 
-    const blockers = [];
-    const rushers = [];
-    const rest = [];
-    for (const it of list) {
+    blockers.length = 0;
+    rushers.length = 0;
+    rest.length = 0;
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
       if (!it.J) continue;
       const role = it.pose && it.pose.handTarget ? it.pose.handTarget.role : "";
       if (role === "block" || role === "runBlock") blockers.push(it);
       else if (role === "rush" || role === "fight" || role === "sackReach") rushers.push(it);
       else if ((live && (it.pose.kind === "block" || it.pose.kind === "rush")) || handState.has(it.p.id)) rest.push(it);
     }
-    for (const it of blockers) processOne(it, false);
-    for (const it of rushers) processOne(it, true);
-    for (const it of rest) processOne(it, false);
+    for (let i = 0; i < blockers.length; i++) processOne(blockers[i], false);
+    for (let i = 0; i < rushers.length; i++) processOne(rushers[i], true);
+    for (let i = 0; i < rest.length; i++) processOne(rest[i], false);
   }
 
   // made(id): what the man was made of on his last frame (for tests and
@@ -1962,24 +2069,34 @@ export function createCaptured(lib) {
 const HAND_THICK = { upperArm: 0.065, foreArm: 0.055, hand: 0.045 };
 const HAND_REACH = 0.91;
 
-function capVec3(v, maxL) {
-  const l = Math.hypot(v[0], v[1], v[2]);
-  if (l <= maxL || l < 1e-9) return v;
-  const s = maxL / l;
-  return [v[0] * s, v[1] * s, v[2] * s];
+function setCapVec3(dst, vx, vy, vz, maxL) {
+  const l2 = vx * vx + vy * vy + vz * vz;
+  if (l2 > maxL * maxL && l2 > 1e-18) {
+    const s = maxL / Math.sqrt(l2);
+    dst[0] = vx * s;
+    dst[1] = vy * s;
+    dst[2] = vz * s;
+  } else {
+    dst[0] = vx;
+    dst[1] = vy;
+    dst[2] = vz;
+  }
 }
 
-function stepTrack3(x, v, g, vg, w, aMax, dt) {
+function stepTrack3Into(rel, vel, g, vgx, vgy, vgz, w, aMax, dt) {
   const steps = dt > 0.025 ? 2 : 1;
   const h = dt / steps;
-  let px = x[0], py = x[1], pz = x[2];
-  let vx = v[0], vy = v[1], vz = v[2];
+  const w2 = w * w;
+  const w2d = 2 * w;
+  const aMax2 = aMax * aMax;
+  let px = rel[0], py = rel[1], pz = rel[2];
+  let vx = vel[0], vy = vel[1], vz = vel[2];
   for (let s = 0; s < steps; s++) {
-    const ax = w * w * (g[0] - px) + 2 * w * (vg[0] - vx);
-    const ay = w * w * (g[1] - py) + 2 * w * (vg[1] - vy);
-    const az = w * w * (g[2] - pz) + 2 * w * (vg[2] - vz);
-    const al = Math.hypot(ax, ay, az);
-    const sc = al > aMax ? aMax / al : 1;
+    const ax = w2 * (g[0] - px) + w2d * (vgx - vx);
+    const ay = w2 * (g[1] - py) + w2d * (vgy - vy);
+    const az = w2 * (g[2] - pz) + w2d * (vgz - vz);
+    const al2 = ax * ax + ay * ay + az * az;
+    const sc = al2 > aMax2 ? aMax / Math.sqrt(al2) : 1;
     const nvx = vx + ax * sc * h;
     const nvy = vy + ay * sc * h;
     const nvz = vz + az * sc * h;
@@ -1990,68 +2107,93 @@ function stepTrack3(x, v, g, vg, w, aMax, dt) {
     vy = nvy;
     vz = nvz;
   }
-  return [[px, py, pz], [vx, vy, vz]];
+  rel[0] = px; rel[1] = py; rel[2] = pz;
+  vel[0] = vx; vel[1] = vy; vel[2] = vz;
 }
 
-function bodyCaps(it) {
+function bodyCaps(it, pool) {
   const J = it.J;
   const k = J.k;
   const b = it.build || buildOf(it.p, it.uni);
+  const pid = it.p.id;
+  let rec = pool.get(pid);
+  if (!rec) {
+    const hMid = [0, 0, 0];
+    rec = {
+      k,
+      b,
+      hMid,
+      caps: [
+        [null, null, 0],
+        [null, null, 0],
+        [null, null, 0],
+        [hMid, hMid, 0],
+        [null, null, 0],
+      ],
+    };
+    pool.set(pid, rec);
+  }
+  rec.k = k;
+  rec.b = b;
   const hFwd = J.headFwd;
   const hUp = J.headUp;
-  const hMid = [
-    J.head[0] + (hFwd[0] * HELMET_AT[0] + hUp[0] * HELMET_AT[1]) * k,
-    J.head[1] + (hFwd[1] * HELMET_AT[0] + hUp[1] * HELMET_AT[1]) * k,
-    J.head[2] + (hFwd[2] * HELMET_AT[0] + hUp[2] * HELMET_AT[1]) * k,
-  ];
-  return {
-    k,
-    b,
-    caps: [
-      [J.pelvis, J.chest, THICK.trunk * b.d * k],
-      [J.arms[0].sh, J.arms[1].sh, THICK.shoulders * b.d * k],
-      [J.legs[0].hip, J.legs[1].hip, THICK.hips * b.d * k],
-      [hMid, hMid, HELMET_R * k],
-      [J.head, J.head, HELMET_R * k],
-    ],
-  };
+  const hMid = rec.hMid;
+  hMid[0] = J.head[0] + (hFwd[0] * HELMET_AT[0] + hUp[0] * HELMET_AT[1]) * k;
+  hMid[1] = J.head[1] + (hFwd[1] * HELMET_AT[0] + hUp[1] * HELMET_AT[1]) * k;
+  hMid[2] = J.head[2] + (hFwd[2] * HELMET_AT[0] + hUp[2] * HELMET_AT[1]) * k;
+  const c = rec.caps;
+  c[0][0] = J.pelvis; c[0][1] = J.chest; c[0][2] = THICK.trunk * b.d * k;
+  c[1][0] = J.arms[0].sh; c[1][1] = J.arms[1].sh; c[1][2] = THICK.shoulders * b.d * k;
+  c[2][0] = J.legs[0].hip; c[2][1] = J.legs[1].hip; c[2][2] = THICK.hips * b.d * k;
+  c[3][2] = HELMET_R * k;
+  c[4][0] = J.head; c[4][1] = J.head; c[4][2] = HELMET_R * k;
+  return rec;
 }
 
-function closestOnSeg(p, a, b) {
-  const dx = b[0] - a[0];
-  const dy = b[1] - a[1];
-  const dz = b[2] - a[2];
-  const len = dx * dx + dy * dy + dz * dz;
-  const t = len > 1e-9 ? clamp(((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / len, 0, 1) : 0;
-  const q = [a[0] + dx * t, a[1] + dy * t, a[2] + dz * t];
-  return [q, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])];
-}
-
-function pushOutCaps(pt, rPt, caps, prefDir, rByIdx) {
-  let p = [pt[0], pt[1], pt[2]];
+function pushOutCaps(pt, rPt, caps, prefDir, rSh, rHelm) {
+  let px = pt[0], py = pt[1], pz = pt[2];
+  const pdx = prefDir[0], pdy = prefDir[1], pdz = prefDir[2];
+  const hasPad = rSh >= 0;
   for (let pass = 0; pass < 3; pass++) {
+    let moved = false;
     for (let i = 0; i < caps.length; i++) {
-      const [a, b, rCap] = caps[i];
-      const [q, d] = closestOnSeg(p, a, b);
-      const need = rCap + (rByIdx ? rByIdx(i, rPt) : rPt);
-      if (d < need) {
-        const dv = sub(p, q);
-        const aligned = d > 1e-4 && dv[0] * prefDir[0] + dv[1] * prefDir[1] + dv[2] * prefDir[2] >= -0.1 * d;
-        const dir = aligned ? [dv[0] / d, dv[1] / d, dv[2] / d] : prefDir;
-        p = along(q, dir, need);
+      const cap = caps[i];
+      const a = cap[0], b = cap[1];
+      const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+      const len = dx * dx + dy * dy + dz * dz;
+      const t = len > 1e-9 ? clamp(((px - a[0]) * dx + (py - a[1]) * dy + (pz - a[2]) * dz) / len, 0, 1) : 0;
+      const qx = a[0] + dx * t, qy = a[1] + dy * t, qz = a[2] + dz * t;
+      const rx = px - qx, ry = py - qy, rz = pz - qz;
+      const need = cap[2] + (hasPad ? (i >= 3 ? rHelm : i === 1 ? rSh : rPt) : rPt);
+      const d2 = rx * rx + ry * ry + rz * rz;
+      if (d2 < need * need) {
+        const d = Math.sqrt(d2);
+        if (d > 1e-4 && rx * pdx + ry * pdy + rz * pdz >= -0.1 * d) {
+          const s = need / d;
+          px = qx + rx * s;
+          py = qy + ry * s;
+          pz = qz + rz * s;
+        } else {
+          px = qx + pdx * need;
+          py = qy + pdy * need;
+          pz = qz + pdz * need;
+        }
+        moved = true;
       }
     }
+    if (!moved) break;
   }
-  return p;
+  return [px, py, pz];
 }
 
 function armPen(sh, el, hand, caps, rUp, rFore, rHand) {
   let worst = -9;
   for (let i = 0; i < caps.length; i++) {
-    const [a, b, rCap] = caps[i];
-    const pF = rCap + rFore - nearSegs(el, hand, a, b, 0, 0);
-    const pU = rCap + rUp - nearSegs(sh, el, a, b, 0, 0);
-    const pH = rHand ? rCap + rHand - nearSeg(hand, a, b, 0, 0) : -9;
+    const cap = caps[i];
+    const a = cap[0], b = cap[1], rCap = cap[2];
+    const pF = rCap + rFore - Math.sqrt(nearSegsSq(el, hand, a, b, 0, 0));
+    const pU = rCap + rUp - Math.sqrt(nearSegsSq(sh, el, a, b, 0, 0));
+    const pH = rHand ? rCap + rHand - Math.sqrt(nearSegSq(hand, a, b, 0, 0)) : -9;
     if (pF > worst) worst = pF;
     if (pU > worst) worst = pU;
     if (pH > worst) worst = pH;
@@ -2062,19 +2204,25 @@ function armPen(sh, el, hand, caps, rUp, rFore, rHand) {
 function pointCapPen(pt, rPt, caps) {
   let worst = -9;
   for (let i = 0; i < caps.length; i++) {
-    const [a, b, rCap] = caps[i];
-    const p = rCap + rPt - nearSeg(pt, a, b, 0, 0);
+    const cap = caps[i];
+    const p = cap[2] + rPt - Math.sqrt(nearSegSq(pt, cap[0], cap[1], 0, 0));
     if (p > worst) worst = p;
   }
   return worst;
 }
 
 function clampRelLen(dv, minD, maxD, fallback) {
-  const d = Math.hypot(dv[0], dv[1], dv[2]);
-  if (d > maxD) return [(dv[0] / d) * maxD, (dv[1] / d) * maxD, (dv[2] / d) * maxD];
-  if (d < minD) {
-    const dir = d > 1e-4 ? [dv[0] / d, dv[1] / d, dv[2] / d] : fallback;
-    return [dir[0] * minD, dir[1] * minD, dir[2] * minD];
+  const d2 = dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2];
+  if (d2 > maxD * maxD) {
+    const s = maxD / Math.sqrt(d2);
+    return [dv[0] * s, dv[1] * s, dv[2] * s];
+  }
+  if (d2 < minD * minD) {
+    if (d2 > 1e-8) {
+      const s = minD / Math.sqrt(d2);
+      return [dv[0] * s, dv[1] * s, dv[2] * s];
+    }
+    return [fallback[0] * minD, fallback[1] * minD, fallback[2] * minD];
   }
   return dv;
 }
@@ -2084,8 +2232,11 @@ function orthoDir(v, u, fallback) {
   const nx = v[0] - u[0] * pd;
   const ny = v[1] - u[1] * pd;
   const nz = v[2] - u[2] * pd;
-  const nl = Math.hypot(nx, ny, nz);
-  if (nl >= 0.06) return [nx / nl, ny / nl, nz / nl];
+  const nl2 = nx * nx + ny * ny + nz * nz;
+  if (nl2 >= 0.0036) {
+    const inv = 1 / Math.sqrt(nl2);
+    return [nx * inv, ny * inv, nz * inv];
+  }
   if (fallback) return fallback;
   const ref = Math.abs(u[2]) < 0.8 ? [0, 0, -1] : [1, 0, 0];
   const rd = ref[0] * u[0] + ref[1] * u[1] + ref[2] * u[2];
@@ -2111,61 +2262,96 @@ function transportN(n, u0, u1) {
 }
 
 function solveArmWithN(sh, hand, l1, l2, n0) {
-  const ab = sub(hand, sh);
-  const dl = Math.hypot(ab[0], ab[1], ab[2]) || 1e-6;
-  const u = [ab[0] / dl, ab[1] / dl, ab[2] / dl];
+  const abx = hand[0] - sh[0], aby = hand[1] - sh[1], abz = hand[2] - sh[2];
+  const dl = Math.sqrt(abx * abx + aby * aby + abz * abz) || 1e-6;
+  const ux = abx / dl, uy = aby / dl, uz = abz / dl;
   const on = (l1 * l1 - l2 * l2 + dl * dl) / (2 * dl);
   const out = Math.sqrt(Math.max(0, l1 * l1 - on * on));
-  const elbow = [sh[0] + u[0] * on + n0[0] * out, sh[1] + u[1] * on + n0[1] * out, sh[2] + u[2] * on + n0[2] * out];
+  const elbow = [sh[0] + ux * on + n0[0] * out, sh[1] + uy * on + n0[1] * out, sh[2] + uz * on + n0[2] * out];
   return { elbow, hand };
 }
 
 const POLE_SCAN = [0, 0.43, -0.43, 0.86, -0.86, 1.29, -1.29, 1.72, -1.72].map((ang) => [ang, Math.cos(ang), Math.sin(ang), 0.04 * ang * ang]);
+const POLE_NEAR = [];
+const POLE_EL = [0, 0, 0];
+const OWN_TRUNK = [[null, null, 0]];
 
-function clearPole(sh, hand, l1, l2, basePole, caps, rUp, rFore, extraCaps) {
-  const ab = sub(hand, sh);
-  const dl = Math.hypot(ab[0], ab[1], ab[2]) || 1e-6;
-  const u = [ab[0] / dl, ab[1] / dl, ab[2] / dl];
+function clearPole(sh, hand, l1, l2, basePole, caps, rUp, rFore, extraCaps, spineA, rightA, sideA, kA) {
+  const abx = hand[0] - sh[0], aby = hand[1] - sh[1], abz = hand[2] - sh[2];
+  const dl = Math.sqrt(abx * abx + aby * aby + abz * abz) || 1e-6;
+  const ux = abx / dl, uy = aby / dl, uz = abz / dl;
+  const u = [ux, uy, uz];
   const n0 = orthoDir(basePole, u, null);
-  const n1 = cross(u, n0);
+  const n1x = uy * n0[2] - uz * n0[1];
+  const n1y = uz * n0[0] - ux * n0[2];
+  const n1z = ux * n0[1] - uy * n0[0];
   const on = (l1 * l1 - l2 * l2 + dl * dl) / (2 * dl);
   const out = Math.sqrt(Math.max(0, l1 * l1 - on * on));
-  const midX = sh[0] + u[0] * on;
-  const midY = sh[1] + u[1] * on;
-  const midZ = sh[2] + u[2] * on;
+  const midX = sh[0] + ux * on;
+  const midY = sh[1] + uy * on;
+  const midZ = sh[2] + uz * on;
+  const reachLim = l1 + l2 + Math.max(rUp, rFore) + 0.02;
+  POLE_NEAR.length = 0;
+  for (let i = 0; i < caps.length; i++) {
+    const cap = caps[i];
+    const lim = reachLim + cap[2];
+    if (nearSegSq(sh, cap[0], cap[1], 0, 0) <= lim * lim) POLE_NEAR.push(cap);
+  }
+  if (extraCaps) {
+    for (let i = 0; i < extraCaps.length; i++) {
+      const cap = extraCaps[i];
+      const lim = reachLim + cap[2];
+      if (nearSegSq(sh, cap[0], cap[1], 0, 0) <= lim * lim) POLE_NEAR.push(cap);
+    }
+  }
   let bestCa = 1;
   let bestSa = 0;
   let bestCost = Infinity;
-  const el = [0, 0, 0];
+  const el = POLE_EL;
   // Evaluate 9 candidate bend angles outward from basePole (-100..+100 deg);
   // stop as soon as the angle penalty alone exceeds bestCost (exact).
   for (let s = 0; s < POLE_SCAN.length; s++) {
-    const [, ca, sa, angCost] = POLE_SCAN[s];
+    const row = POLE_SCAN[s];
+    const angCost = row[3];
     if (angCost >= bestCost) break;
-    const nx = n0[0] * ca + n1[0] * sa;
-    const ny = n0[1] * ca + n1[1] * sa;
-    const nz = n0[2] * ca + n1[2] * sa;
+    const ca = row[1], sa = row[2];
+    const nx = n0[0] * ca + n1x * sa;
+    const ny = n0[1] * ca + n1y * sa;
+    const nz = n0[2] * ca + n1z * sa;
     el[0] = midX + nx * out;
     el[1] = midY + ny * out;
     el[2] = midZ + nz * out;
     let cost = angCost;
-    for (let i = 0; i < caps.length; i++) {
-      const [a, b, rCap] = caps[i];
-      const pF = rCap + rFore + 0.015 - nearSegs(el, hand, a, b, 0, 0);
-      if (pF > 0) cost += pF * pF * 90 + pF * 6;
-      const pU = rCap + rUp + 0.01 - nearSegs(sh, el, a, b, 0, 0);
-      if (pU > 0) cost += pU * pU * 45 + pU * 3;
-      if (cost >= bestCost) break;
-    }
-    if (extraCaps && cost < bestCost) {
-      for (let i = 0; i < extraCaps.length; i++) {
-        const [a, b, rCap] = extraCaps[i];
-        const pF = rCap + rFore + 0.015 - nearSegs(el, hand, a, b, 0, 0);
-        if (pF > 0) cost += pF * pF * 90 + pF * 6;
-        const pU = rCap + rUp + 0.01 - nearSegs(sh, el, a, b, 0, 0);
-        if (pU > 0) cost += pU * pU * 45 + pU * 3;
-        if (cost >= bestCost) break;
+    if (spineA) {
+      const ex = el[0] - sh[0], ey = el[1] - sh[1], ez = el[2] - sh[2];
+      const eUp = ex * spineA[0] + ey * spineA[1] + ez * spineA[2];
+      const eOut = (ex * rightA[0] + ey * rightA[1] + ez * rightA[2]) * sideA;
+      const hi = eUp + 0.15 * kA;
+      const wi = eOut - 0.195 * kA;
+      if (hi > 0 && wi > 0) cost += 2.5 + (hi + wi) * 20;
+      else if (hi > 0) cost += hi * hi * 14;
+      if (eOut > 0.22 * kA) {
+        const w2 = eOut - 0.22 * kA;
+        cost += w2 * w2 * 12;
       }
+      if (cost >= bestCost) continue;
+    }
+    for (let i = 0; i < POLE_NEAR.length; i++) {
+      const cap = POLE_NEAR[i];
+      const a = cap[0], b = cap[1], rCap = cap[2];
+      const limF = rCap + rFore + 0.015;
+      const dF2 = nearSegsSq(el, hand, a, b, 0, 0);
+      if (dF2 < limF * limF) {
+        const pF = limF - Math.sqrt(dF2);
+        cost += pF * pF * 90 + pF * 6;
+      }
+      const limU = rCap + rUp + 0.01;
+      const dU2 = nearSegsSq(sh, el, a, b, 0, 0);
+      if (dU2 < limU * limU) {
+        const pU = limU - Math.sqrt(dU2);
+        cost += pU * pU * 45 + pU * 3;
+      }
+      if (cost >= bestCost) break;
     }
     if (cost < bestCost) {
       bestCost = cost;
@@ -2173,129 +2359,237 @@ function clearPole(sh, hand, l1, l2, basePole, caps, rUp, rFore, extraCaps) {
       bestSa = sa;
     }
   }
-  return unit([n0[0] * bestCa + n1[0] * bestSa, n0[1] * bestCa + n1[1] * bestSa, n0[2] * bestCa + n1[2] * bestSa]);
+  return unit([n0[0] * bestCa + n1x * bestSa, n0[1] * bestCa + n1y * bestSa, n0[2] * bestCa + n1z * bestSa]);
+}
+
+function seatOnShoulderPad(p, sh0, sh1, padLim, minZ, maxZ, rSurf, capsB, nB, rShPad, rHelmPad) {
+  const sx = sh1[0] - sh0[0], sy = sh1[1] - sh0[1], sz = sh1[2] - sh0[2];
+  const sl = sx * sx + sy * sy + sz * sz;
+  const t = sl > 1e-9 ? clamp(((p[0] - sh0[0]) * sx + (p[1] - sh0[1]) * sy + (p[2] - sh0[2]) * sz) / sl, 0, 1) : 0.5;
+  const qx = sh0[0] + sx * t, qy = sh0[1] + sy * t, qz = sh0[2] + sz * t;
+  const rx = p[0] - qx, ry = p[1] - qy, rz = p[2] - qz;
+  const d2 = rx * rx + ry * ry + rz * rz;
+  let q;
+  if (d2 > padLim * padLim && d2 > 1e-8) {
+    const s = padLim / Math.sqrt(d2);
+    q = [qx + rx * s, qy + ry * s, clamp(qz + rz * s, minZ, maxZ)];
+  } else {
+    q = [p[0], p[1], clamp(p[2], minZ, maxZ)];
+  }
+  return pushOutCaps(q, rSurf, capsB, nB, rShPad, rHelmPad);
 }
 
 function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2) {
   const kA = A.J.k;
   const kB = B.J.k;
+  const bA = A.build || buildOf(A.p, A.uni);
   const bB = B.build || buildOf(B.p, B.uni);
   const spineB = unit(B.J.spine);
   const rightB = unit(B.J.right);
   const fwdB = unit(cross(spineB, rightB));
-  const toA = sub(A.J.chest, B.J.chest);
-  const dSp = toA[0] * spineB[0] + toA[1] * spineB[1] + toA[2] * spineB[2];
-  const nFlat = [toA[0] - spineB[0] * dSp, toA[1] - spineB[1] * dSp, toA[2] - spineB[2] * dSp];
-  const nB = Math.hypot(nFlat[0], nFlat[1], nFlat[2]) > 1e-4 ? unit(nFlat) : fwdB;
+  const toAx = A.J.chest[0] - B.J.chest[0], toAy = A.J.chest[1] - B.J.chest[1], toAz = A.J.chest[2] - B.J.chest[2];
+  const dSp = toAx * spineB[0] + toAy * spineB[1] + toAz * spineB[2];
+  const nfx = toAx - spineB[0] * dSp, nfy = toAy - spineB[1] * dSp, nfz = toAz - spineB[2] * dSp;
+  const nB = nfx * nfx + nfy * nfy + nfz * nfz > 1e-8 ? unit([nfx, nfy, nfz]) : fwdB;
   const tB = unit(cross(spineB, nB));
   const sideA = h ? 1 : -1;
   const shHalfB = DIM.shHalf * bB.w * kB;
   const isInside = role === "block" || role === "runBlock";
   const isSack = role === "sackReach";
-  const capPad = (idx, r) => (idx >= 3 || idx === 1 ? (isInside ? rShClear : rFore + 0.014 * kA) : r);
-  // Disjoint trench lanes: blockers shoot low and inside on the rusher's chest
-  // plate; rushers fight high and outside on the blocker's shoulder pads. When
-  // an edge rusher turns the corner sideways to his blocker (`headOn -> 0`),
-  // shift the target forward along his facing direction onto the blocker's near
-  // shoulder instead of aiming behind his own back.
+  const rShPad = isInside ? rShClear : rSurf;
+  const rHelmPad = isInside ? rShClear : rFore + 0.035 * kA;
   const headOn = clamp(-(fwdFlatA[0] * nB[0] + fwdFlatA[1] * nB[1]), 0, 1);
   const fwdAlongT = fwdFlatA[0] * tB[0] + fwdFlatA[1] * tB[1];
-  const baseLat = isInside ? 0.35 : isSack ? 0.65 : 0.92;
-  const lat = (sideA * baseLat * headOn + (1 - headOn) * fwdAlongT * (isInside ? 0.3 : 0.7)) * shHalfB;
-  const dz = (isInside ? (role === "runBlock" ? -0.19 : -0.17) : isSack ? -0.12 : 0.02) * kB;
-  const base = along(B.J.chest, spineB, dz);
-  let pt = along(along(base, tB, lat), nB, THICK.trunk * bB.d * kB + rSurf);
-  const maxZ = Math.min(B.J.chest[2] + (isInside ? 0.02 : 0.08) * kB, B.J.head[2] - (HELMET_R - 0.01) * kB);
+  const baseLat = isInside ? 0.35 : isSack ? 0.65 : 0.86;
+  const shA = A.J.arms[h].sh;
+  const sh0 = B.J.arms[0].sh;
+  const sh1 = B.J.arms[1].sh;
+  const armLen = l1 + l2;
+  const trunkSurf = THICK.trunk * bB.d * kB + rSurf;
+  const padLim = THICK.shoulders * bB.d * kB + rShPad + 0.01 * kB;
+  const maxZ = Math.min(B.J.chest[2] + (isInside ? 0.02 : 0.06) * kB, B.J.head[2] - (HELMET_R - 0.01) * kB);
   const minZ = B.J.pelvis[2] + 0.12 * kB;
-  pt[2] = clamp(pt[2], minZ, maxZ);
-  pt = pushOutCaps(pt, rSurf, capsB, nB, capPad);
+  let pt;
+  if (!isInside && !isSack) {
+    const shVx = sh1[0] - sh0[0], shVy = sh1[1] - sh0[1], shVz = sh1[2] - sh0[2];
+    const shSign = shVx * tB[0] + shVy * tB[1] + shVz * tB[2] >= 0 ? 1 : -1;
+    const rawU = sideA * 0.84 * headOn + (1 - headOn) * fwdAlongT * 0.65;
+    const tSh = 0.5 + 0.5 * clamp(rawU, -1, 1) * shSign;
+    const shOn = [
+      sh0[0] + shVx * tSh - spineB[0] * 0.06 * kB,
+      sh0[1] + shVy * tSh - spineB[1] * 0.06 * kB,
+      sh0[2] + shVz * tSh - spineB[2] * 0.06 * kB,
+    ];
+    const nFlatH = nB[0] * nB[0] + nB[1] * nB[1] > 1e-8 ? unit([nB[0], nB[1], 0]) : nB;
+    const cornerSign = headOn > 0.25 ? sideA : fwdAlongT >= 0 ? 1 : -1;
+    const sA = 0.18 * headOn;
+    const cA = Math.sqrt(Math.max(0.01, 1 - sA * sA));
+    const padDir = unit([
+      nFlatH[0] * cA + tB[0] * cornerSign * sA,
+      nFlatH[1] * cA + tB[1] * cornerSign * sA,
+      nFlatH[2] * cA + tB[2] * cornerSign * sA,
+    ]);
+    const rOut = THICK.shoulders * bB.d * kB + rShPad;
+    pt = [shOn[0] + padDir[0] * rOut, shOn[1] + padDir[1] * rOut, clamp(shOn[2] + padDir[2] * rOut, minZ, maxZ)];
+    pt = pushOutCaps(pt, rSurf, capsB, padDir, rShPad, rHelmPad);
+  } else {
+    const lat = (sideA * baseLat * headOn + (1 - headOn) * fwdAlongT * 0.3) * shHalfB;
+    const dz = (isInside ? (role === "runBlock" ? -0.19 : -0.17) : -0.12) * kB;
+    pt = [
+      B.J.chest[0] + spineB[0] * dz + tB[0] * lat + nB[0] * trunkSurf,
+      B.J.chest[1] + spineB[1] * dz + tB[1] * lat + nB[1] * trunkSurf,
+      clamp(B.J.chest[2] + spineB[2] * dz + tB[2] * lat + nB[2] * trunkSurf, minZ, maxZ),
+    ];
+    pt = pushOutCaps(pt, rSurf, capsB, nB, rShPad, rHelmPad);
+  }
   const outSign = headOn > 0.25 ? sideA : fwdAlongT >= 0 ? 1 : -1;
-  if (targetArmCaps.length) {
-    // Slide a rusher's hand smoothly up/outward along B's shoulder pad when
-    // B's arm occupies the spot, rather than floating off into air.
+  if (targetArmCaps) {
     const armPenNow = pointCapPen(pt, rSurf, targetArmCaps);
-    const slide = Math.min(0.16 * kB, Math.max(0, armPenNow + 0.025 * kB) * 1.1);
+    const slide = Math.min(0.11 * kB, Math.max(0, armPenNow + 0.022 * kB) * 1.08);
     if (slide > 0) {
-      pt = along(along(pt, tB, outSign * slide * 0.85), spineB, slide * 0.55);
-      pt[2] = clamp(pt[2], minZ, maxZ);
-      pt = pushOutCaps(pt, rSurf, capsB, nB, capPad);
+      pt = [
+        pt[0] + tB[0] * outSign * slide * 0.5 + spineB[0] * slide * 0.72,
+        pt[1] + tB[1] * outSign * slide * 0.5 + spineB[1] * slide * 0.72,
+        pt[2] + tB[2] * outSign * slide * 0.5 + spineB[2] * slide * 0.72,
+      ];
+      pt = seatOnShoulderPad(pt, sh0, sh1, padLim, minZ, maxZ, rSurf, capsB, nB, rShPad, rHelmPad);
     }
   }
-  const poleOut = isInside ? 0.24 : isSack ? 0.65 : 0.96 * headOn;
-  const poleDown = isInside ? 0.95 : isSack ? 0.6 : 0.18 + 0.72 * (1 - headOn);
-  const poleBack = isInside ? 0.35 : isSack ? 0.34 : 0.24 + 0.35 * (1 - headOn);
-  const poleAway = isInside || isSack ? 0 : 0.55 * (1 - headOn);
-  const pole = unit([
+  const poleOut = isInside ? 0.24 : isSack ? 0.42 : 0.22 * headOn + 0.12 * (1 - headOn);
+  const poleDown = isInside ? 0.95 : isSack ? 0.82 : 0.94 + 0.04 * (1 - headOn);
+  const poleBack = isInside ? 0.35 : isSack ? 0.35 : 0.34;
+  const poleAway = isInside || isSack ? 0 : 0.14 * (1 - headOn);
+  let pole = unit([
     rightA[0] * sideA * poleOut - spineA[0] * poleDown - fwdFlatA[0] * poleBack + nB[0] * poleAway,
     rightA[1] * sideA * poleOut - spineA[1] * poleDown - fwdFlatA[1] * poleBack + nB[1] * poleAway,
     rightA[2] * sideA * poleOut - spineA[2] * poleDown - fwdFlatA[2] * poleBack + nB[2] * poleAway,
   ]);
-  const shA = A.J.arms[h].sh;
-  const armLen = l1 + l2;
   const minD = Math.max(0.28 * armLen, Math.abs(l1 - l2) + 0.03);
   const maxD = HAND_REACH * armLen;
-  // Preview the arm against B's trunk and shoulders (plus B's arms for
-  // rushers): ramp any clearance nudge smoothly from zero so steady-drive
-  // contact never jolts when a forearm grazes a shoulder pad.
   if (!isSack) {
-    const rel0 = clampRelLen(sub(pt, shA), minD, maxD, pole);
+    const rel0 = clampRelLen([pt[0] - shA[0], pt[1] - shA[1], pt[2] - shA[2]], minD, maxD, pole);
     const h0 = [shA[0] + rel0[0], shA[1] + rel0[1], shA[2] + rel0[2]];
-    const p0 = clearPole(shA, h0, l1, l2, pole, capsB, rUp, rFore, targetArmCaps.length ? targetArmCaps : null);
-    const { elbow } = solveArmWithN(shA, h0, l1, l2, orthoDir(p0, unit(rel0), null));
-    const [ta, tb, tr] = capsB[0];
-    const [sa, sb, sr] = capsB[1];
-    const trPen = tr + rFore - nearSegs(elbow, h0, ta, tb, 0, 0);
-    const shPen = sr + rFore - nearSegs(elbow, h0, sa, sb, 0, 0);
-    const bodyPen = Math.max(trPen, shPen);
-    const nudge = Math.min(0.12 * kA, Math.max(0, bodyPen + 0.02 * kA) * 1.15);
-    if (nudge > 0) {
-      if (isInside) {
-        pt = along(along(pt, nB, nudge * 0.85), spineB, -nudge * 0.55);
-      } else {
-        pt = along(along(pt, nB, nudge * 0.58), tB, outSign * nudge * 0.82);
-      }
-      pt[2] = clamp(pt[2], minZ, maxZ);
-      pt = pushOutCaps(pt, rSurf, capsB, nB, capPad);
-    }
-    if (targetArmCaps.length) {
-      let foreArmPen = -9;
+    const u0 = unit(rel0);
+    let { elbow } = solveArmWithN(shA, h0, l1, l2, orthoDir(pole, u0, null));
+    const tc = capsB[0], sc = capsB[1];
+    let trPen = tc[2] + rFore - Math.sqrt(nearSegsSq(elbow, h0, tc[0], tc[1], 0, 0));
+    let shPen = sc[2] + rFore - Math.sqrt(nearSegsSq(elbow, h0, sc[0], sc[1], 0, 0));
+    let bodyPen = Math.max(trPen, shPen);
+    let foreArmPen = -9;
+    if (targetArmCaps) {
       for (let i = 0; i < targetArmCaps.length; i++) {
-        const [a, b, rCap] = targetArmCaps[i];
-        const pF = rCap + rFore - nearSegs(elbow, h0, a, b, 0, 0);
+        const cap = targetArmCaps[i];
+        const pF = cap[2] + rFore - Math.sqrt(nearSegsSq(elbow, h0, cap[0], cap[1], 0, 0));
         if (pF > foreArmPen) foreArmPen = pF;
       }
-      const slide = Math.min(0.14 * kB, Math.max(0, foreArmPen + 0.022 * kB) * 1.1);
-      if (slide > 0) {
-        pt = along(along(pt, tB, outSign * slide * 0.82), spineB, slide * 0.58);
-        pt[2] = clamp(pt[2], minZ, maxZ);
-        pt = pushOutCaps(pt, rSurf, capsB, nB, capPad);
+    }
+    let p0 = null;
+    if (bodyPen > -0.01 || foreArmPen > -0.01) {
+      p0 = clearPole(
+        shA,
+        h0,
+        l1,
+        l2,
+        pole,
+        capsB,
+        rUp,
+        rFore,
+        targetArmCaps,
+        isInside ? null : spineA,
+        isInside ? null : rightA,
+        sideA,
+        kA
+      );
+      elbow = solveArmWithN(shA, h0, l1, l2, orthoDir(p0, u0, null)).elbow;
+      trPen = tc[2] + rFore - Math.sqrt(nearSegsSq(elbow, h0, tc[0], tc[1], 0, 0));
+      shPen = sc[2] + rFore - Math.sqrt(nearSegsSq(elbow, h0, sc[0], sc[1], 0, 0));
+      bodyPen = Math.max(trPen, shPen);
+      if (targetArmCaps) {
+        foreArmPen = -9;
+        for (let i = 0; i < targetArmCaps.length; i++) {
+          const cap = targetArmCaps[i];
+          const pF = cap[2] + rFore - Math.sqrt(nearSegsSq(elbow, h0, cap[0], cap[1], 0, 0));
+          if (pF > foreArmPen) foreArmPen = pF;
+        }
+      }
+    }
+    const nudge = Math.min((isInside ? 0.12 : 0.08) * kA, Math.max(0, bodyPen + 0.02 * kA) * 1.12);
+    if (nudge > 0) {
+      if (isInside) {
+        pt = [
+          pt[0] + nB[0] * nudge * 0.85 - spineB[0] * nudge * 0.55,
+          pt[1] + nB[1] * nudge * 0.85 - spineB[1] * nudge * 0.55,
+          clamp(pt[2] + nB[2] * nudge * 0.85 - spineB[2] * nudge * 0.55, minZ, maxZ),
+        ];
+        pt = pushOutCaps(pt, rSurf, capsB, nB, rShPad, rHelmPad);
+      } else {
+        pt = [
+          pt[0] + nB[0] * nudge * 0.5 + spineB[0] * nudge * 0.45 + tB[0] * outSign * nudge * 0.72,
+          pt[1] + nB[1] * nudge * 0.5 + spineB[1] * nudge * 0.45 + tB[1] * outSign * nudge * 0.72,
+          pt[2] + nB[2] * nudge * 0.5 + spineB[2] * nudge * 0.45 + tB[2] * outSign * nudge * 0.72,
+        ];
+        pt = seatOnShoulderPad(pt, sh0, sh1, padLim, minZ, maxZ, rSurf, capsB, nB, rShPad, rHelmPad);
+      }
+    }
+    let slide2 = 0;
+    if (targetArmCaps) {
+      slide2 = Math.min(0.11 * kB, Math.max(0, foreArmPen + 0.022 * kB) * 1.1);
+      if (slide2 > 0) {
+        pt = [
+          pt[0] + tB[0] * outSign * slide2 * 0.55 + spineB[0] * slide2 * 0.68,
+          pt[1] + tB[1] * outSign * slide2 * 0.55 + spineB[1] * slide2 * 0.68,
+          pt[2] + tB[2] * outSign * slide2 * 0.55 + spineB[2] * slide2 * 0.68,
+        ];
+        pt = seatOnShoulderPad(pt, sh0, sh1, padLim, minZ, maxZ, rSurf, capsB, nB, rShPad, rHelmPad);
       }
     }
   }
-  const dv = sub(pt, shA);
-  const dGoal = Math.hypot(dv[0], dv[1], dv[2]);
-  const fwdDot = dGoal > 1e-4 ? (dv[0] * fwdFlatA[0] + dv[1] * fwdFlatA[1]) / Math.max(1e-4, Math.hypot(dv[0], dv[1])) : 1;
-  const sideOff = (dv[0] * rightA[0] + dv[1] * rightA[1] + dv[2] * rightA[2]) * sideA;
+  const dvx = pt[0] - shA[0], dvy = pt[1] - shA[1], dvz = pt[2] - shA[2];
+  const dGoal = Math.sqrt(dvx * dvx + dvy * dvy + dvz * dvz);
+  const dXY = Math.sqrt(dvx * dvx + dvy * dvy);
+  const fwdDot = dGoal > 1e-4 ? (dvx * fwdFlatA[0] + dvy * fwdFlatA[1]) / Math.max(1e-4, dXY) : 1;
+  const sideOff = (dvx * rightA[0] + dvy * rightA[1] + dvz * rightA[2]) * sideA;
   // Keep a near arm fighting on the opponent even when turning the corner;
-  // only ease a far arm back to a compact guard when it would have to cross
-  // behind the torso or stretch far beyond arm length.
-  const wReach = 1 - smooth(armLen * 1.25, armLen * 1.65, dGoal);
-  const wBack = sideOff >= -0.15 * kA ? smooth(-0.65, -0.25, fwdDot) : smooth(-0.15, 0.2, fwdDot);
-  const wCross = smooth(-0.42 * kA, -0.18 * kA, sideOff);
+  // tuck a far arm tight across the chest/ribs toward contact instead of
+  // floating it out sideways in open air.
+  const wReach = 1 - smooth(armLen * 1.35, armLen * 1.8, dGoal);
+  const wBack = sideOff >= -0.15 * kA ? smooth(-0.75, -0.35, fwdDot) : smooth(-0.15, 0.2, fwdDot);
+  const wCross = smooth(-0.48 * kA, -0.24 * kA, sideOff);
   const wOn = wReach * wBack * wCross;
   if (wOn < 0.999) {
-    const guard = pushOutCaps(
-      [
-        A.J.chest[0] + (fwdFlatA[0] * 0.34 + rightA[0] * sideA * 0.24 - spineA[0] * 0.1) * kA,
-        A.J.chest[1] + (fwdFlatA[1] * 0.34 + rightA[1] * sideA * 0.24 - spineA[1] * 0.1) * kA,
-        A.J.chest[2] + (fwdFlatA[2] * 0.34 + rightA[2] * sideA * 0.24 - spineA[2] * 0.1) * kA,
-      ],
-      rSurf,
-      capsB,
-      nB,
-      capPad
-    );
+    const gPt = isInside
+      ? [
+          A.J.chest[0] + (fwdFlatA[0] * 0.34 + rightA[0] * sideA * 0.24 - spineA[0] * 0.1) * kA,
+          A.J.chest[1] + (fwdFlatA[1] * 0.34 + rightA[1] * sideA * 0.24 - spineA[1] * 0.1) * kA,
+          A.J.chest[2] + (fwdFlatA[2] * 0.34 + rightA[2] * sideA * 0.24 - spineA[2] * 0.1) * kA,
+        ]
+      : [
+          A.J.chest[0] + (fwdFlatA[0] * 0.16 - nB[0] * 0.3 - spineA[0] * 0.16) * kA,
+          A.J.chest[1] + (fwdFlatA[1] * 0.16 - nB[1] * 0.3 - spineA[1] * 0.16) * kA,
+          A.J.chest[2] + (fwdFlatA[2] * 0.16 - nB[2] * 0.3 - spineA[2] * 0.16) * kA,
+        ];
+    let guard = pushOutCaps(gPt, rSurf, capsB, nB, rShPad, rHelmPad);
+    if (!isInside) {
+      OWN_TRUNK[0][0] = A.J.pelvis; OWN_TRUNK[0][1] = A.J.chest; OWN_TRUNK[0][2] = THICK.trunk * bA.d * kA;
+      if (pointCapPen(guard, rSurf, OWN_TRUNK) > 0) {
+        guard = pushOutCaps(pushOutCaps(guard, rSurf, OWN_TRUNK, fwdFlatA, -1, -1), rSurf, capsB, nB, rShPad, rHelmPad);
+      }
+    }
     pt = [guard[0] + (pt[0] - guard[0]) * wOn, guard[1] + (pt[1] - guard[1]) * wOn, guard[2] + (pt[2] - guard[2]) * wOn];
+    if (wOn > 0.001) pt = pushOutCaps(pt, rSurf, capsB, nB, rShPad, rHelmPad);
+    if (!isInside) {
+      const tuckPole = unit([
+        rightA[0] * sideA * 0.16 - spineA[0] * 0.94 - fwdFlatA[0] * 0.34,
+        rightA[1] * sideA * 0.16 - spineA[1] * 0.94 - fwdFlatA[1] * 0.34,
+        rightA[2] * sideA * 0.16 - spineA[2] * 0.94 - fwdFlatA[2] * 0.34,
+      ]);
+      const t = 1 - wOn;
+      pole = unit([
+        pole[0] + (tuckPole[0] - pole[0]) * t,
+        pole[1] + (tuckPole[1] - pole[1]) * t,
+        pole[2] + (tuckPole[2] - pole[2]) * t,
+      ]);
+    }
   }
   return { pt, pole };
 }
@@ -2338,9 +2632,8 @@ const THICK = { trunk: 0.15, shoulders: 0.13, hips: 0.14, neck: 0.08, upperArm: 
 // picture.)
 const LENS = { room: 0.14, trails: 0.3, reach: 3, back: 4, step: 0.04, most: 1.6, under: 0.25, turns: 6 };
 
-// The nearest a point `p` comes to the segment a-b, the segment moved by
-// (ox, oy) over the ground.
-function nearSeg(p, a, b, ox, oy) {
+// The squared distance from a point `p` to the segment a-b, moved by (ox, oy).
+function nearSegSq(p, a, b, ox, oy) {
   const ax = a[0] + ox;
   const ay = a[1] + oy;
   const dx = b[0] - a[0];
@@ -2348,31 +2641,44 @@ function nearSeg(p, a, b, ox, oy) {
   const dz = b[2] - a[2];
   const len = dx * dx + dy * dy + dz * dz;
   const t = len > 1e-9 ? clamp(((p[0] - ax) * dx + (p[1] - ay) * dy + (p[2] - a[2]) * dz) / len, 0, 1) : 0;
-  return Math.hypot(ax + dx * t - p[0], ay + dy * t - p[1], a[2] + dz * t - p[2]);
+  const rx = ax + dx * t - p[0];
+  const ry = ay + dy * t - p[1];
+  const rz = a[2] + dz * t - p[2];
+  return rx * rx + ry * ry + rz * rz;
 }
-// And the nearest two segments come to each other: p1-q1, and p2-q2 moved
-// by (ox, oy) over the ground.
-function nearSegs(p1, q1, p2, q2, ox, oy) {
-  const d1 = sub(q1, p1);
-  const d2 = sub(q2, p2);
-  const r = [p1[0] - p2[0] - ox, p1[1] - p2[1] - oy, p1[2] - p2[2]];
-  const a = d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2];
-  const e = d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2];
-  if (a < 1e-9) return nearSeg(p1, p2, q2, ox, oy);
-  const c = d1[0] * r[0] + d1[1] * r[1] + d1[2] * r[2];
+// The squared distance between segments p1-q1 and p2-q2 moved by (ox, oy).
+function nearSegsSq(p1, q1, p2, q2, ox, oy) {
+  const d1x = q1[0] - p1[0], d1y = q1[1] - p1[1], d1z = q1[2] - p1[2];
+  const d2x = q2[0] - p2[0], d2y = q2[1] - p2[1], d2z = q2[2] - p2[2];
+  const rx = p1[0] - p2[0] - ox, ry = p1[1] - p2[1] - oy, rz = p1[2] - p2[2];
+  const a = d1x * d1x + d1y * d1y + d1z * d1z;
+  const e = d2x * d2x + d2y * d2y + d2z * d2z;
+  if (a < 1e-9) return nearSegSq(p1, p2, q2, ox, oy);
+  const c = d1x * rx + d1y * ry + d1z * rz;
   let s = 0;
   let t = 0;
   if (e < 1e-9) s = clamp(-c / a, 0, 1);
   else {
-    const f = d2[0] * r[0] + d2[1] * r[1] + d2[2] * r[2];
-    const b = d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2];
+    const f = d2x * rx + d2y * ry + d2z * rz;
+    const b = d1x * d2x + d1y * d2y + d1z * d2z;
     const den = a * e - b * b;
     s = den > 1e-9 ? clamp((b * f - c * e) / den, 0, 1) : 0;
     t = (b * s + f) / e;
-    if (t < 0) [t, s] = [0, clamp(-c / a, 0, 1)];
-    else if (t > 1) [t, s] = [1, clamp((b - c) / a, 0, 1)];
+    if (t < 0) {
+      t = 0;
+      s = clamp(-c / a, 0, 1);
+    } else if (t > 1) {
+      t = 1;
+      s = clamp((b - c) / a, 0, 1);
+    }
   }
-  return Math.hypot(r[0] + d1[0] * s - d2[0] * t, r[1] + d1[1] * s - d2[1] * t, r[2] + d1[2] * s - d2[2] * t);
+  const ex = rx + d1x * s - d2x * t;
+  const ey = ry + d1y * s - d2y * t;
+  const ez = rz + d1z * s - d2z * t;
+  return ex * ex + ey * ey + ez * ez;
+}
+function nearSegs(p1, q1, p2, q2, ox, oy) {
+  return Math.sqrt(nearSegsSq(p1, q1, p2, q2, ox, oy));
 }
 
 // One of these for each picture.
