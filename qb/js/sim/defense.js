@@ -332,9 +332,11 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
     return { x: rx + side * 0.6, y: los + 7 };
   }
   if (role === "NB" || role === "DIME") {
-    const key = role === "NB" ? (s > 0 ? "R2" : "L2") : s > 0 ? "L2" : "R2";
-    const r2 = rec(key) || rec(s > 0 ? "R1" : "L1");
-    const side = role === "NB" ? s : -s;
+    const r3Strong = rec(s > 0 ? "R3" : "L3");
+    const strongJob = role === "NB" || (!!r3Strong && ((assign.t === "zone" && assign.zone.endsWith("S")) || (assign.t === "rush" && assign.gap === "edgeS")));
+    const side = strongJob ? s : -s;
+    const key = side > 0 ? "R2" : "L2";
+    const r2 = rec(key) || (strongJob ? r3Strong || rec(s > 0 ? "R1" : "L1") : null);
     if (assign.t === "man") {
       const tgt = [...numbering.L, ...numbering.R, ...numbering.backs].find((q) => q.id === assign.targetId);
       if (tgt && Math.abs(tgt.x - ballX) <= 3) {
@@ -344,7 +346,10 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
       const manBase = tgt ? tgt.x : r2 ? r2.x : ballX + side * 7;
       return { x: manBase - manSide * (assign.trail ? 1.0 : 0.8), y: los + (showPressure || assign.trail ? 1.6 : 3.5) };
     }
-    const base = r2 ? r2.x : ballX + side * 7;
+    if (role === "DIME" && assign.t === "rush" && assign.gap === "C") {
+      return { x: edgeOut(side) + side * 0.4, y: los + (showPressure ? 1.8 : 3.2) };
+    }
+    const base = role === "DIME" && strongJob && r3Strong ? r3Strong.x : r2 ? r2.x : ballX + side * 7;
     if (assign.t === "rush" && showPressure) return { x: base - side * 2.5, y: los + 2.2 };
     return { x: base - side * 1.8, y: los + 5 };
   }
