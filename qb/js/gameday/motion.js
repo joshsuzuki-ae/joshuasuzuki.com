@@ -3259,7 +3259,7 @@ function target(p, ctx, r, now) {
   const speed = phase === "dead" && !ctx.replay && !r.on ? r.sp * Math.max(0, 1 - (ctx.deadFor || 0) * 2.2) : r.sp;
   const n = stride(o, r, speed);
   o.rate = 12;
-  o.limbRate = n > 0.06 ? 34 : 12;
+  o.limbRate = 12 + 22 * smooth(clamp((n - 0.06) / 0.25, 0, 1));
   if (presnap) return o;
   // After the whistle the play is over. A man the picture has slowing down
   // and walking back lets go of what he was doing (his block, his rush, his
@@ -3557,6 +3557,15 @@ function target(p, ctx, r, now) {
         o.engaged = true;
         o.handTarget = { id: man.id, role: drives ? "runBlock" : "block" };
       } else o.hands = [[0.34, -0.18, 1.16], [0.34, 0.18, 1.16]];
+      if (r.jolt && r.jolt.role === "block" && !o.beaten) {
+        const u = joltCurve(r.jolt.t, JOLT.rise, JOLT.blockFall) * r.jolt.amp;
+        if (u > 1e-4) {
+          o.pitch -= JOLT.blockPitch * u;
+          o.pelvisF -= JOLT.blockPelvisF * u;
+          o.pelvisZ -= JOLT.blockPelvisZ * u;
+          o.headPitch -= JOLT.blockHead * u;
+        }
+      }
     } else if (fights) {
       // Taking on a run block: low, hands on the blocker, eyes for the ball.
       const [mf, mr] = toBody(p, fights.x, fights.y, face);
@@ -3609,6 +3618,15 @@ function target(p, ctx, r, now) {
         const df = Math.max(0, Math.sin(o.pitch) - 0.22) * 0.56;
         const dz = Math.min(0, (o.pelvisZ - 0.94) - (1 - Math.cos(o.pitch)) * 0.45);
         o.hands = o.hands.map(([hx, hy, hz]) => [hx + df, hy, hz + dz]);
+      }
+      if (r.jolt && r.jolt.role === "rush" && !free) {
+        const u = joltCurve(r.jolt.t, JOLT.rise, JOLT.rushFall) * r.jolt.amp;
+        if (u > 1e-4) {
+          o.pitch += JOLT.rushPitch * u;
+          o.pelvisF += JOLT.rushPelvisF * u;
+          o.pelvisZ -= JOLT.rushPelvisZ * u;
+          o.headPitch += JOLT.rushHead * u;
+        }
       }
     }
   }
@@ -3813,11 +3831,42 @@ function stepAside(o, g, dx, dy, top, dt, back = null) {
   o[0] += g[0] * dt;
   o[1] += g[1] * dt;
 }
+// Contact jolt: when a rusher meets a blocker, both bodies take the stop over
+// about a tenth of a second instead of stopping or hopping in one frame. The
+// rusher's trunk carries on 0.05-0.08 yd into the hit and returns; the
+// blocker's rocks back and recovers over a quarter second. No sustained lean.
+const JOLT = {
+  rise: 0.08,
+  rushFall: 0.16,
+  blockFall: 0.24,
+  rushPitch: 0.11,
+  rushPelvisF: 0.025,
+  rushPelvisZ: 0.02,
+  rushHead: 0.04,
+  blockPitch: 0.16,
+  blockPelvisF: 0.03,
+  blockPelvisZ: 0.025,
+  blockHead: 0.05,
+  omega: 12,
+  zeta: 1.2,
+  rushAcc: 72,
+  blockAcc: 68,
+  minPair: 0.9,
+};
+const TRENCH_ALPHA = 45;
+function joltCurve(t, rise, fall) {
+  if (t <= 0 || t >= rise + fall) return 0;
+  return t < rise ? smooth(t / rise) : 1 - smooth((t - rise) / fall);
+}
+
 export function createApart() {
   const off = new Map();
+  const drawn = new Map();
   const glides = new Map();
   const moved = new Map();
+  const jolts = new Map();
   const seen = new Set();
+  const byId = new Map();
   return {
     // list: [{ p, x, y, fixed }]; x and y are moved. dt: seconds since the
     // last frame; cut: the picture jumps on this frame, so nothing is
@@ -3925,14 +3974,142 @@ export function createApart() {
         }
         it.x = it.ox + o[0];
         it.y = it.oy + o[1];
+        it.joltV = null;
+      }
+      // Absorb the simulation's one-frame contact stop/hop on rusher and
+      // blocker spots over ~0.10 s with an overdamped 2nd-order filter (no
+      // backward rebound) while holding pair trunk clearance.
+      if (cut || !apart || dt <= 0) {
+        jolts.clear();
+      } else {
+        const activeList = [];
+        for (const it of list) {
+          const id = it.p.id;
+          const role = it.p.rush ? "rush" : it.p.block ? "block" : null;
+          if (!role || it.fixed) {
+            jolts.delete(id);
+            continue;
+          }
+          const eng = role === "rush" ? it.p.rush.phase === "engaged" : !!it.p.block.engaged;
+          const going = !!(it.pose && ((it.pose.freed && it.pose.freed.by) || it.pose.beaten));
+          const tx = it.x;
+          const ty = it.y;
+          let c = jolts.get(id);
+          if (!c) {
+            const vx0 = it.p.vx || 0;
+            const vy0 = it.p.vy || 0;
+            c = { pos: [tx, ty], vel: [vx0, vy0], tx, ty, wasEng: eng, active: false, t: 0, role };
+            jolts.set(id, c);
+            continue;
+          }
+          const vTx = (tx - c.tx) / dt;
+          const vTy = (ty - c.ty) / dt;
+          if (eng && !c.wasEng && !going) {
+            c.active = true;
+            c.t = 0;
+            c.role = role;
+          }
+          if (c.active) {
+            c.t += dt;
+            const finishing = going || !eng || c.t > 0.5;
+            const w = finishing ? 18 : JOLT.omega;
+            const z = JOLT.zeta;
+            const accCap = finishing ? 115 : c.role === "rush" ? JOLT.rushAcc : JOLT.blockAcc;
+            const ex = c.pos[0] - c.tx;
+            const ey = c.pos[1] - c.ty;
+            let ax = -2 * z * w * (c.vel[0] - vTx) - w * w * ex;
+            let ay = -2 * z * w * (c.vel[1] - vTy) - w * w * ey;
+            const am = Math.hypot(ax, ay);
+            if (am > accCap) {
+              ax *= accCap / am;
+              ay *= accCap / am;
+            }
+            c.vel[0] += ax * dt;
+            c.vel[1] += ay * dt;
+            c.pos[0] += c.vel[0] * dt;
+            c.pos[1] += c.vel[1] * dt;
+            const dErr = Math.hypot(tx - c.pos[0], ty - c.pos[1]);
+            const vErr = Math.hypot(vTx - c.vel[0], vTy - c.vel[1]);
+            if (dErr < 0.003 && (vErr < 0.1 || finishing)) {
+              c.pos[0] = tx;
+              c.pos[1] = ty;
+              c.vel[0] = vTx;
+              c.vel[1] = vTy;
+              if (c.t > 0.25 || finishing) c.active = false;
+            } else activeList.push([it, c, tx, ty]);
+          } else {
+            c.pos[0] = tx;
+            c.pos[1] = ty;
+            c.vel[0] = vTx;
+            c.vel[1] = vTy;
+          }
+          c.tx = tx;
+          c.ty = ty;
+          c.wasEng = eng;
+        }
+        // Keep engaged rusher-blocker pairs from compressing past clearance:
+        // any excess carry transfers smoothly onto the blocker's give.
+        if (activeList.length) {
+          byId.clear();
+          for (const it of list) byId.set(it.p.id, it);
+          for (const [it, c] of activeList) {
+            if (c.role !== "rush" || !it.p.rush || it.p.rush.phase !== "engaged" || !it.p.rush.blockerId) continue;
+            const bIt = byId.get(it.p.rush.blockerId);
+            const bC = bIt ? jolts.get(bIt.p.id) : null;
+            if (!bIt || !bC) continue;
+            const dTarget = Math.hypot(bC.tx - c.tx, bC.ty - c.ty);
+            const dMin = Math.min(dTarget, JOLT.minPair * scale);
+            const dx = bC.pos[0] - c.pos[0];
+            const dy = bC.pos[1] - c.pos[1];
+            const d = Math.hypot(dx, dy);
+            if (d > 1e-6 && d < dMin) {
+              const push = Math.min(dMin - d, 0.03);
+              const ux = dx / d;
+              const uy = dy / d;
+              const bShare = bC.active ? 0.6 : 0;
+              const rShare = 1 - bShare;
+              c.pos[0] -= ux * push * rShare;
+              c.pos[1] -= uy * push * rShare;
+              if (bShare > 0) {
+                bC.pos[0] += ux * push * bShare;
+                bC.pos[1] += uy * push * bShare;
+              }
+              const relV = (c.vel[0] - bC.vel[0]) * ux + (c.vel[1] - bC.vel[1]) * uy;
+              if (relV > 0) {
+                c.vel[0] -= ux * relV * rShare;
+                c.vel[1] -= uy * relV * rShare;
+                if (bShare > 0) {
+                  bC.vel[0] += ux * relV * bShare;
+                  bC.vel[1] += uy * relV * bShare;
+                }
+              }
+            }
+          }
+          for (const [it, c] of activeList) {
+            it.x = c.pos[0];
+            it.y = c.pos[1];
+            it.joltV = [c.vel[0], c.vel[1]];
+          }
+        }
+      }
+      for (const it of list) {
+        const d = drawn.get(it.p.id);
+        const dx = it.x - it.ox;
+        const dy = it.y - it.oy;
+        if (d) {
+          d[0] = dx;
+          d[1] = dy;
+        } else drawn.set(it.p.id, [dx, dy]);
       }
       for (const id of off.keys()) if (!seen.has(id)) off.delete(id);
+      for (const id of drawn.keys()) if (!seen.has(id)) drawn.delete(id);
       for (const id of glides.keys()) if (!seen.has(id)) glides.delete(id);
       for (const id of moved.keys()) if (!seen.has(id)) moved.delete(id);
+      for (const id of jolts.keys()) if (!seen.has(id)) jolts.delete(id);
     },
     // How far he was drawn eased off where he is put on the last frame
     // ([dx, dy]), if he was drawn.
-    get: (id) => off.get(id),
+    get: (id) => drawn.get(id) || off.get(id),
     // How fast that was going ([x, y] yards a second), for a blocker
     // stepping aside: createAfter has him slow from it.
     gliding: (id) => (glides.has(id) && moved.get(id)) || null,
@@ -4079,7 +4256,7 @@ export function createMotion() {
         // [x, y, facing].)
         const was = ctx.from && ctx.from.get(p.id);
         const f = sane(was ? was[2] : p.facing, Math.PI / 2);
-        r = { t: now, x: px, y: py, facing: f, face: f, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false, stanced: false, handV: [[0, 0, 0], [0, 0, 0]] };
+        r = { t: now, x: px, y: py, facing: f, face: f, faceV: 0, ph: hashId(p.id) % 7, sp, sF: 1, sR: 0, turn: 0, cur: null, on: false, way: null, look: 0, watch: null, own: [0, 0], lying: 0, under: false, up: false, stanced: false, wasEng: false, jolt: null, handV: [[0, 0, 0], [0, 0, 0]] };
         recs.set(p, r);
       }
       const dt = clamp(now - r.t, 0, 0.1);
@@ -4152,9 +4329,51 @@ export function createMotion() {
       if (st.phase !== "presnap" && (jump || ctx.snap || st.phase !== "live")) r.stanced = false;
       const riseU = !jump && !ctx.snap && st.phase === "live" && r.stanced ? st.t - snapDelay(p, hashId(p.id)) : 1;
       const riseG = p.side === "D" || riseU >= SNAP_RISE.over ? 1 : riseU <= 1e-6 ? 0 : smooth(clamp(riseU / SNAP_RISE.over, 0, 1));
-      const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
+      const isTrench = p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" || !!p.rush || !!p.block || (r.cur && (r.cur.sets || r.cur.pivots));
+      const trenchTurn = !plan && !on && (st.phase === "live" || st.phase === "air" || (st.phase === "yac" && !st.run)) && (isTrench || (p.side === "O" && p.status === "blocking"));
       const faced = r.face;
-      r.face = jump || ctx.snap ? want : r.face + clamp(swing * e((want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
+      if (jump || ctx.snap) {
+        r.face = want;
+        r.faceV = 0;
+      } else if (trenchTurn) {
+        const cap = (p.side === "D" && st.phase === "live" ? 8 : BY.pivots) * riseG;
+        const alpha = (p.side === "D" && st.phase === "live" ? 60 : TRENCH_ALPHA) * riseG;
+        const gain = want === p.facing && !turning && !on ? 30 : 9;
+        const wantV = Math.sign(swing) * Math.min(cap, Math.abs(swing) * gain, Math.sqrt(2 * alpha * Math.abs(swing)));
+        r.faceV += clamp(wantV - r.faceV, -alpha * dt, alpha * dt);
+        if (Math.abs(swing) < 1e-4 && Math.abs(r.faceV) < alpha * dt) {
+          r.face = want;
+          r.faceV = 0;
+        } else r.face += r.faceV * dt;
+      } else {
+        const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
+        r.face += clamp(swing * e((want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
+        r.faceV = dt > 0 ? angleDiff(r.face, faced) / dt : 0;
+      }
+      // Track trench contact onset for the trunk impact jolt (carry-in on the
+      // rusher, rock-back and quarter-second recovery on the blocker).
+      const roleJolt = p.rush ? "rush" : p.block ? "block" : null;
+      const engJolt = roleJolt === "rush" ? p.rush.phase === "engaged" : roleJolt === "block" ? !!p.block.engaged : false;
+      if (jump || ctx.snap || st.phase === "presnap" || !roleJolt) {
+        r.jolt = null;
+        r.wasEng = false;
+      } else {
+        if (engJolt && !r.wasEng) {
+          let amp = 0.85;
+          if (roleJolt === "rush") amp = clamp(r.sp / 5.5, 0.35, 1.15);
+          else {
+            const rm = p.block.rusherId ? st.byId[p.block.rusherId] : null;
+            const vIn = rm ? Math.hypot((rm.vx || 0) - (p.vx || 0), (rm.vy || 0) - (p.vy || 0)) : 5;
+            amp = clamp(vIn / 5.5, 0.45, 1.15);
+          }
+          r.jolt = { role: roleJolt, t: 0, amp };
+        } else if (r.jolt) {
+          r.jolt.t += engJolt ? dt : dt * 2;
+          const span = r.jolt.role === "rush" ? JOLT.rise + JOLT.rushFall : JOLT.rise + JOLT.blockFall;
+          if (r.jolt.t >= span) r.jolt = null;
+        }
+        r.wasEng = engJolt;
+      }
       // How far round from his hips he is looking (to his left).
       // (Going straight away from it he could look over either shoulder:
       // he keeps to the one he has.)

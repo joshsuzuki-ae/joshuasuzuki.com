@@ -7115,3 +7115,177 @@ test("placeHands keeps locked hands on the man, arms clear of each other, and sm
     assert.ok(shedChecks > 0 && maxShedDf1 < 4.5, `scale ${scale}: freed-rusher +17ms let-go arm Δv=${maxShedDf1.toFixed(2)} yd/s (${shedChecks} sheds)`);
   }
 });
+
+test("at contact both bodies absorb the hit and settle without a lean, take swaps cross-fade, and beaten/throw turns never snap at 14 rad/s", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createApart } = m.motion;
+  const { createCaptured } = m.captured;
+  const dt = 1 / 60;
+  const angDiff = (a, b) => ((a - b + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  const leanDeg = (J, face) => Math.atan2((J.chest[0] - J.pelvis[0]) * Math.cos(face) + (J.chest[1] - J.pelvis[1]) * Math.sin(face), J.chest[2] - J.pelvis[2]) * (180 / Math.PI);
+
+  let contacts = 0;
+  let maxBlockBodyDv = 0;
+  let maxRushBodyDv = 0;
+  let maxBlockUpperDv = 0;
+  let rusherGives = 0;
+  let blockerRocks = 0;
+  let maxSustainedLeanDrift = 0;
+  let beatenChecks = 0;
+  let maxBeatenFaceRate = 0;
+  let maxThrowTrenchFaceRate = 0;
+  let fbThrowSwaps = 0;
+  let maxFbThrowUpperDv = 0;
+
+  const cases = [
+    { seed: 4, formation: "gunTrips", concept: "stick", coverage: "cover1", throwAt: 1.8 },
+    { seed: 8, formation: "gunTrips", concept: "mesh", coverage: "cover1", throwAt: 1.8 },
+    { seed: 10, formation: "gunTrips", concept: "stick", coverage: "cover1", throwAt: null },
+    { seed: 10, formation: "gunTrips", concept: "mesh", coverage: "cover1", throwAt: null },
+    { seed: 16, formation: "aceTwins", concept: "stick", coverage: "cover1", throwAt: 1.8 },
+    { seed: 18, formation: "aceTwins", concept: "flood", coverage: "cover1", throwAt: 1.8 },
+  ];
+
+  for (const tc of cases) {
+    const state = m.engine.createSnap({ ...snapSetup(m), seed: tc.seed, los: 35, formation: tc.formation, concept: tc.concept, coverage: tc.coverage, auto: true });
+    const motion = createMotion();
+    const captured = createCaptured(lib);
+    const apart = createApart();
+    const eyes = state.qb.id;
+    let now = 0;
+    let thrown = false;
+    const prev = new Map();
+    const joltTrack = new Map();
+    const wasEng = new Map();
+
+    const step = (f, snap) => {
+      const ctx = { state, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap, eyes };
+      const list = [...state.offense, ...state.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null, fixed: p.id === eyes }));
+      apart.update(list, 1, dt, snap, state.phase !== "presnap");
+      for (const it of list) it.J = captured.joints(it, ctx, now, 1);
+      captured.placeHands(list, ctx, now);
+      const byId = new Map(list.map((it) => [it.p.id, it]));
+
+      if (!snap && (state.phase === "live" || state.phase === "air")) {
+        const bodyDvById = new Map();
+        const nextPrev = new Map();
+        for (const it of list) {
+          const p = it.p;
+          const pr = prev.get(p.id);
+          const vx = pr ? (it.x - pr.x) / dt : 0;
+          const vy = pr ? (it.y - pr.y) / dt : 0;
+          const bodyDv = pr && pr.hasV ? Math.hypot(vx - pr.vx, vy - pr.vy) : 0;
+          bodyDvById.set(p.id, bodyDv);
+          const made = captured.made(p.id);
+          const J = it.J;
+          const upperPts = [J.chest, J.head, J.arms[0].sh, J.arms[0].elbow, J.arms[0].hand, J.arms[1].sh, J.arms[1].elbow, J.arms[1].hand].map((q) => [q[0] - J.pelvis[0], q[1] - J.pelvis[1], q[2] - J.pelvis[2]]);
+          const upperV = pr ? upperPts.map((q, i) => [(q[0] - pr.upperPts[i][0]) / dt, (q[1] - pr.upperPts[i][1]) / dt, (q[2] - pr.upperPts[i][2]) / dt]) : null;
+          let upperDv = 0;
+          if (upperV && pr.upperV) {
+            for (let i = 0; i < upperV.length; i++) {
+              const dv = Math.hypot(upperV[i][0] - pr.upperV[i][0], upperV[i][1] - pr.upperV[i][1], upperV[i][2] - pr.upperV[i][2]);
+              if (dv > upperDv) upperDv = dv;
+            }
+          }
+          const faceRate = pr ? Math.abs(angDiff(it.pose.face, pr.face)) / dt : 0;
+          const isTrench = p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" || !!p.rush || !!p.block;
+
+          if (it.pose.beaten && pr) {
+            beatenChecks++;
+            if (faceRate > maxBeatenFaceRate) maxBeatenFaceRate = faceRate;
+          }
+          if (state.phase === "air" && isTrench && pr) {
+            if (faceRate > maxThrowTrenchFaceRate) maxThrowTrenchFaceRate = faceRate;
+            if ((pr.made === "free:back" && made === "free") || (pr.made === "free" && made === "free:back")) {
+              fbThrowSwaps++;
+              if (upperDv > maxFbThrowUpperDv) maxFbThrowUpperDv = upperDv;
+            }
+          }
+
+          if (p.rush && state.phase === "live") {
+            const eng = p.rush.phase === "engaged";
+            const b = p.rush.blockerId ? byId.get(p.rush.blockerId) : null;
+            if (eng && !wasEng.get(p.id) && b) {
+              contacts++;
+              joltTrack.set(p.id, {
+                f0: f,
+                blockerId: b.p.id,
+                rLean0: leanDeg(J, it.pose.face),
+                rLeanMax: leanDeg(J, it.pose.face),
+                bLean0: leanDeg(b.J, b.pose.face),
+                bLeanMin: leanDeg(b.J, b.pose.face),
+                done: false,
+              });
+            }
+            wasEng.set(p.id, eng);
+          }
+
+          const tr = joltTrack.get(p.id);
+          if (tr && !tr.done && state.phase === "live") {
+            const df = f - tr.f0;
+            const b = byId.get(tr.blockerId);
+            if (!b || !p.rush || p.rush.phase !== "engaged") tr.done = true;
+            else {
+              if (df >= 0 && df <= 16) {
+                if (bodyDv > maxRushBodyDv) maxRushBodyDv = bodyDv;
+                const bDv = bodyDvById.get(b.p.id) || 0;
+                if (bDv > maxBlockBodyDv) maxBlockBodyDv = bDv;
+                const rl = leanDeg(J, it.pose.face);
+                const bl = leanDeg(b.J, b.pose.face);
+                if (rl > tr.rLeanMax) tr.rLeanMax = rl;
+                if (bl < tr.bLeanMin) tr.bLeanMin = bl;
+              }
+              if (df === 36) {
+                if (tr.rLeanMax - tr.rLean0 >= 2) rusherGives++;
+                if (tr.bLean0 - tr.bLeanMin >= 1.2) blockerRocks++;
+                const rDrift = Math.abs(leanDeg(J, it.pose.face) - 28.8);
+                if (rDrift > maxSustainedLeanDrift) maxSustainedLeanDrift = rDrift;
+                tr.done = true;
+              }
+            }
+          }
+          if (p.block && p.block.engaged && state.phase === "live") {
+            for (const t of joltTrack.values()) {
+              if (t.blockerId === p.id && f >= t.f0 && f <= t.f0 + 18 && upperDv > maxBlockUpperDv) maxBlockUpperDv = upperDv;
+            }
+          }
+
+          nextPrev.set(p.id, { x: it.x, y: it.y, vx, vy, hasV: !!pr, face: it.pose.face, made, upperPts, upperV });
+        }
+        prev.clear();
+        for (const [k, v] of nextPrev) prev.set(k, v);
+      } else {
+        for (const it of list) {
+          const J = it.J;
+          const upperPts = [J.chest, J.head, J.arms[0].sh, J.arms[0].elbow, J.arms[0].hand, J.arms[1].sh, J.arms[1].elbow, J.arms[1].hand].map((q) => [q[0] - J.pelvis[0], q[1] - J.pelvis[1], q[2] - J.pelvis[2]]);
+          prev.set(it.p.id, { x: it.x, y: it.y, vx: 0, vy: 0, hasV: false, face: it.pose.face, made: captured.made(it.p.id), upperPts, upperV: null });
+        }
+      }
+      now += dt;
+    };
+
+    step(0, true);
+    m.engine.command(state, { type: "snap" });
+    for (let f = 1; f <= 260 && state.phase !== "dead"; f++) {
+      if (tc.throwAt !== null && !thrown && state.phase === "live" && state.t >= tc.throwAt && state.reads.length) {
+        thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+      }
+      m.engine.step(state);
+      step(f, false);
+    }
+  }
+
+  assert.ok(contacts >= 15, `expected >= 15 trench contacts, got ${contacts}`);
+  assert.ok(maxBlockBodyDv < 3.6, `contact blocker drawn body Δv=${maxBlockBodyDv.toFixed(2)} yd/s (expected < 3.6)`);
+  assert.ok(maxRushBodyDv < 4.5, `contact rusher drawn body Δv=${maxRushBodyDv.toFixed(2)} yd/s (expected < 4.5)`);
+  assert.ok(maxBlockUpperDv < 3.2, `contact blocker upper-body Δv=${maxBlockUpperDv.toFixed(2)} yd/s (expected < 3.2)`);
+  assert.ok(rusherGives >= 8, `expected rusher trunk carry-in on >= 8 contacts, got ${rusherGives}`);
+  assert.ok(blockerRocks >= 8, `expected blocker trunk rock-back on >= 8 contacts, got ${blockerRocks}`);
+  assert.ok(maxSustainedLeanDrift < 2.5, `rusher lean did not settle back (drift=${maxSustainedLeanDrift.toFixed(2)} deg)`);
+  assert.ok(beatenChecks > 40, `expected beaten blocker frames, got ${beatenChecks}`);
+  assert.ok(maxBeatenFaceRate <= 5.2, `beaten blocker facing rate=${maxBeatenFaceRate.toFixed(2)} rad/s (expected <= 5.2)`);
+  assert.ok(maxThrowTrenchFaceRate <= 5.2, `trench throw facing rate=${maxThrowTrenchFaceRate.toFixed(2)} rad/s (expected <= 5.2)`);
+  assert.ok(fbThrowSwaps > 0, `expected free:back <-> free throw transitions, got ${fbThrowSwaps}`);
+  assert.ok(maxFbThrowUpperDv < 2.5, `free:back <-> free throw upper-body Δv=${maxFbThrowUpperDv.toFixed(2)} yd/s (expected < 2.5)`);
+});

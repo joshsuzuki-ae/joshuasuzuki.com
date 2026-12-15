@@ -736,6 +736,10 @@ const TALLER = 0.02;
 const SET_HIPS = 0.86;
 // How long a change of what a man is made of takes to ease in (seconds).
 const BLEND = 0.2;
+// Cross-fade length for locomotion/contact gait switches (~6 frames) and
+// transitions between held-arm and free-arm takes (~10 frames).
+const TAKE_CROSS = 0.1;
+const TAKE_SWITCH = 0.16;
 // The recorded throw about its mark: how long before it the arm is cocked,
 // and how long after it the hand is at full reach (seconds).
 // After the catch: from when to when the recorded hands let go (seconds).
@@ -1077,7 +1081,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p, it.uni));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), from: new Float32Array(N * 3), fromV: new Float32Array(N * 3), cross: false, fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -1097,8 +1101,8 @@ export function createCaptured(lib) {
     // stand in under half a second, as motion.js has him. A man the picture
     // runs on after it (it.v, yards a second) goes as he is drawn.
     const after = state.phase === "dead" && !ctx.replay ? Math.max(0, 1 - (ctx.deadFor || 0) * 2.2) : 1;
-    const vx = it.v ? it.v[0] : (p.vx || 0) * after;
-    const vy = it.v ? it.v[1] : (p.vy || 0) * after;
+    const vx = it.v ? it.v[0] : it.joltV ? it.joltV[0] : (p.vx || 0) * after;
+    const vy = it.v ? it.v[1] : it.joltV ? it.joltV[1] : (p.vy || 0) * after;
     const speed = Math.hypot(vx, vy);
     // (After the whistle his legs lose their speed no faster than a man
     // can, STOPS: see it.)
@@ -1499,32 +1503,68 @@ export function createCaptured(lib) {
     // lineman for a frame and popped him forward on the next.
     const riseBase = (k) => k === "pose" || k === "held" || k === "still" || k === "free";
     const riseGait = (k) => (k.startsWith("held:") || k.startsWith("still:") || k.startsWith("free:")) && !k.endsWith(":catch");
+    const baseTag = (k) => (k.startsWith("held") ? 1 : k.startsWith("free") ? 2 : k.startsWith("still") ? 3 : 0);
+    const sameBase = baseTag(r.key) > 0 && baseTag(r.key) === baseTag(key);
+    // Crossing w near zero between a base pose and its own stride (e.g.
+    // free:back <-> free as a lineman slows on a throw) has no jump in P;
+    // restarting a fade there only froze the joints for a frame.
+    const nearZeroW = sameBase && ((riseBase(r.key) && riseGait(key) && w < 0.1) || (riseGait(r.key) && riseBase(key) && r.w < 0.1));
     const snapSmooth = pose.rise < 1 && ((riseBase(r.key) && riseBase(key)) || (riseBase(r.key) && riseGait(key) && w < 0.15) || (riseGait(r.key) && riseBase(key) && r.w < 0.15));
     const riseLegsOnly = pose.rise < 0.5 && r.key.startsWith("held:") && key.startsWith("held:") && !r.key.endsWith(":catch") && !key.endsWith(":catch");
     if (key !== r.key) {
       // (A fall starts from how he stood: there is nothing to ease.)
-      if (r.has && !jump && key !== "fall" && key !== "fallBack" && !snapSmooth) {
-        for (let i = 0; i < N * 3; i++) r.off[i] = !riseLegsOnly || LEG_POINT[(i / 3) | 0] || i % 3 !== 2 ? r.out[i] - P[i] : 0;
-        r.fade = 0;
-        r.over = key === "throw" || (p.side === "D" && riseLegsOnly) ? QUICK : REACTS[key] || REACTS[r.key] || CHEERS[key] || CHEERS[r.key] ? TURNS_TO : BLEND;
-      } else if (!snapSmooth) r.fade = 1;
+      if (r.has && !jump && key !== "fall" && key !== "fallBack" && !snapSmooth && !nearZeroW) {
+        const gaitSwap = pose.rise >= 1 && p.pos !== "QB" && (riseBase(r.key) || riseGait(r.key)) && (riseBase(key) || riseGait(key)) && !riseLegsOnly && hand <= 0;
+        if (gaitSwap) {
+          r.from.set(r.out);
+          if (r.hasPrev && dt > 0) {
+            const invDt = 1 / dt;
+            for (let i = 0; i < N * 3; i++) r.fromV[i] = clamp((r.out[i] - r.prev[i]) * invDt, -12, 12);
+          } else r.fromV.fill(0);
+          r.cross = true;
+          r.fade = 0;
+          r.over = sameBase ? TAKE_CROSS : TAKE_SWITCH;
+        } else {
+          for (let i = 0; i < N * 3; i++) r.off[i] = !riseLegsOnly || LEG_POINT[(i / 3) | 0] || i % 3 !== 2 ? r.out[i] - P[i] : 0;
+          r.cross = false;
+          r.fade = 0;
+          r.over = key === "throw" || (p.side === "D" && riseLegsOnly) ? QUICK : REACTS[key] || REACTS[r.key] || CHEERS[key] || CHEERS[r.key] ? TURNS_TO : BLEND;
+        }
+      } else if (!snapSmooth && !nearZeroW) {
+        r.fade = 1;
+        r.cross = false;
+      }
       r.key = key;
     }
     r.w = w;
-    if (jump) r.fade = 1;
+    if (jump) {
+      r.fade = 1;
+      r.cross = false;
+    }
     if (r.has && !jump) {
       r.prev.set(r.out);
       r.hasPrev = true;
     } else if (jump) r.hasPrev = false;
     if (r.fade < 1) {
       r.fade = Math.min(1, r.fade + dt / r.over);
-      const k = 1 - smooth(0, 1, r.fade);
-      for (let i = 0; i < N * 3; i++) r.out[i] = P[i] + r.off[i] * k;
-      // (An arm up for the ball is not held back by it. A defender who
-      // has just pulled up, or who sets off as the ball gets there, had
-      // his hand half his size under where the pose had it while how he
-      // stood, his arms hanging, was let go: up after the ball.)
-      if (hand > 0) for (let i = (R_SH + 1) * 3; i < (R_SH + 4) * 3; i++) r.out[i] = P[i] + r.off[i] * k * (1 - hand);
+      const s = smooth(0, 1, r.fade);
+      const k = 1 - s;
+      if (r.cross) {
+        const damp = Math.exp(-dt * 16);
+        for (let i = 0; i < N * 3; i++) {
+          r.from[i] += r.fromV[i] * dt;
+          r.fromV[i] *= damp;
+          r.out[i] = r.from[i] + (P[i] - r.from[i]) * s;
+        }
+        if (hand > 0) for (let i = (R_SH + 1) * 3; i < (R_SH + 4) * 3; i++) r.out[i] = P[i] + (r.out[i] - P[i]) * (1 - hand);
+      } else {
+        for (let i = 0; i < N * 3; i++) r.out[i] = P[i] + r.off[i] * k;
+        // (An arm up for the ball is not held back by it. A defender who
+        // has just pulled up, or who sets off as the ball gets there, had
+        // his hand half his size under where the pose had it while how he
+        // stood, his arms hanging, was let go: up after the ball.)
+        if (hand > 0) for (let i = (R_SH + 1) * 3; i < (R_SH + 4) * 3; i++) r.out[i] = P[i] + r.off[i] * k * (1 - hand);
+      }
       // Part way from a stride to sitting down the points of a leg are not
       // a leg: a knee comes out straighter than a thigh and a shin allow,
       // and he is lifted to make room for it (a runner going onto his back
