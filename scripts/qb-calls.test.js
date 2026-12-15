@@ -560,7 +560,7 @@ test("the no-pick rule in a game with its own options is the main game's: the an
 // and keep those with a best read that keyHasAnswer fails.
 const FAILS_UNDER_OPTIONS = [
   ["2026-12-13", "mcvay", 3],
-  ["2026-12-21", "johnson", 1],
+  ["2026-12-23", "johnson", 4],
 ];
 
 test("a game with its own options: a Daily snap whose key under them fails the Daily's tests is replaced, the replacement passes them under the same options, and it is the same replacement every time", { timeout: 600000 }, () => {

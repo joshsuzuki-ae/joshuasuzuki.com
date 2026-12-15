@@ -7,7 +7,7 @@ import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, t
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
-import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
+import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR } from "./ball.js";
@@ -255,7 +255,7 @@ function callReady(state) {
   if (!state.motionMan) return true;
   const m = state.motion;
   if (!m) return false;
-  if (m.done) return m.type !== "shift" || (m.doneT !== undefined && state.t - m.doneT >= SHIFT_SET_TIME);
+  if (m.done) return m.type !== "shift" || (m.doneT !== undefined && state.t - m.doneT >= SHIFT_SET_TIME && !(state.realign && state.realign.active));
   // Jet motion is snapped with him on the move, as he crosses the ball.
   const p = state.byId[m.id];
   return m.type === "jet" && Math.abs(p.x - state.ballX) < 3;
@@ -967,6 +967,408 @@ function motionFollowSpot(state, f, tx, baseY) {
 }
 
 const MOTION_SETTLE_STEP = 0.15;
+const REALIGN_CLEAR = 1.65;
+const REALIGN_PATH_HIT = 1.55;
+
+function matchJobGroup(state, group, prevPos) {
+  if (group.length < 2) return;
+  const tell = state.tell || 0;
+  const jobs = group.map((d) => ({
+    assign: d.ai.assign,
+    show: { x: d.show.x, y: d.show.y },
+    truePre: { x: d.truePre.x, y: d.truePre.y },
+    goal: tellSpot(state, d, tell),
+  }));
+  const prev = group.map((d) => prevPos.get(d.id) || { x: d.x, y: d.y });
+  const perms = group.length === 2
+    ? [[0, 1], [1, 0]]
+    : [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  let best = perms[0];
+  let bestCost = Infinity;
+  for (const perm of perms) {
+    let cost = 0;
+    for (let i = 0; i < group.length; i++) {
+      const g = jobs[perm[i]].goal;
+      cost += hypot(prev[i].x - g.x, prev[i].y - g.y);
+    }
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        const gi = jobs[perm[i]].goal;
+        const gj = jobs[perm[j]].goal;
+        if (Math.abs((prev[i].y + gi.y) / 2 - (prev[j].y + gj.y) / 2) < 3.0 && (prev[j].x - prev[i].x) * (gj.x - gi.x) < -0.25) {
+          cost += 2.0;
+        }
+      }
+    }
+    if (cost < bestCost - 1e-4) {
+      bestCost = cost;
+      best = perm;
+    }
+  }
+  if (best.every((k, i) => k === i)) return;
+  for (let i = 0; i < group.length; i++) {
+    const d = group[i];
+    const job = jobs[best[i]];
+    d.ai.assign = job.assign;
+    d.show = job.show;
+    d.truePre = job.truePre;
+  }
+}
+
+function tradeRealignJobs(state, prevPos, lockedIds = null) {
+  const unlocked = (d) => !lockedIds || !lockedIds.has(d.id);
+  const lbs = state.defense.filter((d) => d.pos === "LB" && unlocked(d));
+  if (lbs.length >= 2) matchJobGroup(state, lbs, prevPos);
+  const safeties = state.defense.filter((d) => (d.role === "FS" || d.role === "SS") && unlocked(d));
+  if (safeties.length === 2) {
+    const p0 = prevPos.get(safeties[0].id) || safeties[0];
+    const p1 = prevPos.get(safeties[1].id) || safeties[1];
+    if (Math.abs(p0.y - p1.y) <= 3.5 && Math.abs(safeties[0].show.y - safeties[1].show.y) <= 3.5) {
+      matchJobGroup(state, safeties, prevPos);
+    }
+  }
+  const slots = state.defense.filter((d) => (d.role === "NB" || d.role === "DIME") && unlocked(d));
+  if (slots.length === 2) matchJobGroup(state, slots, prevPos);
+}
+
+function segmentsCross(a0, a1, b0, b1) {
+  const ccw = (p, q, r) => (r.y - p.y) * (q.x - p.x) > (q.y - p.y) * (r.x - p.x);
+  return ccw(a0, b0, b1) !== ccw(a1, b0, b1) && ccw(a0, a1, b0) !== ccw(a0, a1, b1);
+}
+
+function buildRealignPlan(state) {
+  const tell = state.tell || 0;
+  const info = state.defense.map((d) => {
+    const start = { x: d.x, y: d.y };
+    const goal = tellSpot(state, d, tell);
+    return { d, id: d.id, start, goal, dist: hypot(goal.x - start.x, goal.y - start.y), cross: false, laneY: null, wps: [], speed: 0, done: false };
+  });
+  for (let i = 0; i < info.length; i++) {
+    const a = info[i];
+    if (a.dist < 0.02) {
+      a.done = true;
+      continue;
+    }
+    for (let j = 0; j < info.length; j++) {
+      if (i === j) continue;
+      const b = info[j];
+      let blocked = false;
+      if (b.dist < 0.02) {
+        blocked = pointSegment(b.start, a.start, a.goal).d < REALIGN_PATH_HIT;
+      } else {
+        // When two movers' straight paths conflict, only the longer traveler
+        // takes the behind-the-box lane so short parallel sliders (like MIKE
+        // and WILL sliding 2.6 yd together) stay on their depth.
+        const aYields = a.dist > b.dist + 0.4 || (Math.abs(a.dist - b.dist) <= 0.4 && (a.start.y > b.start.y + 0.1 || (Math.abs(a.start.y - b.start.y) <= 0.1 && i > j)));
+        if (aYields) {
+          if (segmentsCross(a.start, a.goal, b.start, b.goal)) blocked = true;
+          if (!blocked) {
+            for (const u of [0.2, 0.4, 0.6, 0.8]) {
+              const ax = lerp(a.start.x, a.goal.x, u);
+              const ay = lerp(a.start.y, a.goal.y, u);
+              const bx = lerp(b.start.x, b.goal.x, u);
+              const by = lerp(b.start.y, b.goal.y, u);
+              if (hypot(ax - bx, ay - by) < REALIGN_PATH_HIT) {
+                blocked = true;
+                break;
+              }
+            }
+          }
+          if (!blocked && a.dist > b.dist + 2.0 && pointSegment(b.goal, a.start, a.goal).d < REALIGN_PATH_HIT) {
+            blocked = true;
+          }
+        }
+      }
+      if (blocked) {
+        a.cross = true;
+        break;
+      }
+    }
+  }
+  const crossers = info.filter((it) => !it.done && it.cross).sort((a, b) => a.start.y - b.start.y || b.dist - a.dist);
+  const usedLanes = [];
+  for (const it of crossers) {
+    const loX = Math.min(it.start.x, it.goal.x) - 1.45;
+    const hiX = Math.max(it.start.x, it.goal.x) + 1.45;
+    let laneY = Math.max(it.start.y, it.goal.y, state.los + 0.8);
+    for (let pass = 0; pass < 14; pass++) {
+      let bumped = false;
+      for (const o of info) {
+        if (o.id === it.id) continue;
+        const oEnd = state.disguised ? tellSpot(state, o.d, Math.min(1, tell + 0.3)) : o.goal;
+        const oLoX = Math.min(o.start.x, o.goal.x, oEnd.x);
+        const oHiX = Math.max(o.start.x, o.goal.x, oEnd.x);
+        if (oHiX < loX || oLoX > hiX) continue;
+        const oMinY = Math.min(o.start.y, o.goal.y, oEnd.y);
+        const oMaxY = Math.max(o.start.y, o.goal.y, oEnd.y);
+        if (laneY >= oMinY - REALIGN_CLEAR && laneY <= oMaxY + REALIGN_CLEAR) {
+          laneY = oMaxY + REALIGN_CLEAR + 0.05;
+          bumped = true;
+        }
+      }
+      for (const used of usedLanes) {
+        if (used.hiX < loX || used.loX > hiX) continue;
+        if (Math.abs(laneY - used.laneY) < REALIGN_CLEAR) {
+          laneY = used.laneY + REALIGN_CLEAR + 0.05;
+          bumped = true;
+        }
+      }
+      if (!bumped) break;
+    }
+    it.laneY = laneY;
+    usedLanes.push({ loX, hiX, laneY });
+    it.wps = [{ x: it.start.x, y: laneY }, { x: it.goal.x, y: laneY }];
+    const pathLen = Math.abs(laneY - it.start.y) + Math.abs(it.goal.x - it.start.x) + Math.abs(it.goal.y - laneY);
+    it.speed = clamp(Math.max(6.5, pathLen / 1.9), 6.5, 13.5);
+  }
+  for (const it of info) {
+    if (it.done || it.cross) continue;
+    it.speed = clamp(Math.max(3.6, it.dist / 0.75), 3.6, 8.5);
+  }
+  const active = info.some((it) => !it.done);
+  if (!active) {
+    state.realign = null;
+    return;
+  }
+  const byId = new Map();
+  for (const it of info) byId.set(it.id, { id: it.id, wps: it.wps, idx: 0, speed: it.speed, done: it.done });
+  state.realign = { active: true, byId };
+}
+
+function startShiftRealign(state) {
+  const m = state.motion;
+  if (!m || m.type !== "shift" || m.realignStarted) return;
+  m.realignStarted = true;
+  const p = state.byId[m.id];
+  const dest = m.path[m.path.length - 1];
+  const prevPos = new Map(state.defense.map((d) => [d.id, { x: d.x, y: d.y }]));
+  const saveX = p.x;
+  const saveY = p.y;
+  p.x = dest.x;
+  p.y = dest.y;
+  setupDefense(state);
+  p.x = saveX;
+  p.y = saveY;
+  tradeRealignJobs(state, prevPos);
+  buildRealignPlan(state);
+}
+
+function stepShiftRealign(state, dt) {
+  const ra = state.realign;
+  if (!ra || !ra.active) return;
+  const tell = state.tell || 0;
+  const prev = state.defense.map((d) => ({ x: d.x, y: d.y }));
+  for (const d of state.defense) {
+    const re = ra.byId.get(d.id);
+    if (!re || re.done) continue;
+    const goal = tellSpot(state, d, tell);
+    while (re.idx < re.wps.length && hypot(re.wps[re.idx].x - d.x, re.wps[re.idx].y - d.y) < 0.45) {
+      re.idx += 1;
+    }
+    const finalLeg = re.idx >= re.wps.length;
+    const wp = finalLeg ? goal : re.wps[re.idx];
+    const dx = wp.x - d.x;
+    const dy = wp.y - d.y;
+    const dist = hypot(dx, dy);
+    if (finalLeg && dist <= 0.04) {
+      const clear = !state.defense.some((o) => o.id !== d.id && hypot(o.x - goal.x, o.y - goal.y) < MIN_DEFENDER_GAP - 1e-3);
+      if (clear) {
+        d.x = goal.x;
+        d.y = goal.y;
+        d.vx = 0;
+        d.vy = 0;
+        d.facing = -Math.PI / 2;
+        re.done = true;
+        continue;
+      }
+    }
+    if (dist < 1e-4) continue;
+    let ux = dx / dist;
+    let uy = dy / dist;
+    const clearHome = finalLeg && dist < 1.5 && !state.defense.some((o) => o.id !== d.id && pointSegment(o, d, goal).d < MIN_DEFENDER_GAP - 0.04);
+    let ax = 0;
+    let ay = 0;
+    if (!clearHome) {
+      let bestO = null;
+      let bestScore = -1;
+      const blockers = [];
+      for (const o of state.defense) {
+        if (o.id === d.id) continue;
+        const ox = o.x - d.x;
+        const oy = o.y - d.y;
+        const od = hypot(ox, oy);
+        if (od > 2.35 || od < 1e-4) continue;
+        const nx = ox / od;
+        const ny = oy / od;
+        const ahead = nx * ux + ny * uy;
+        if (ahead <= 0.05) continue;
+        const perp = Math.abs(-ny * ux + nx * uy) * od;
+        if (perp > 1.42) continue;
+        if (finalLeg && hypot(o.x - goal.x, o.y - goal.y) >= MIN_DEFENDER_GAP - 0.02 && od > dist + 0.2) continue;
+        const w = clamp((2.35 - od) / 1.15, 0, 1.8) * (0.4 + ahead);
+        blockers.push({ o, nx, ny, w });
+        if (w > bestScore) {
+          bestScore = w;
+          bestO = { o, nx, ny };
+        }
+      }
+      if (bestO) {
+        // Choose ONE consistent turn sign from the closest blocker. When two
+        // teammates form a wall, commit to an escape direction briefly so a
+        // blocker entering/exiting range cannot flip the mover back and forth.
+        if (re.wallTimer > 0) re.wallTimer = Math.max(0, re.wallTimer - dt);
+        if (blockers.length >= 2 && re.wallTimer <= 0) {
+          if (Math.abs(uy) > Math.abs(ux)) {
+            const meanBx = blockers.reduce((s, b) => s + b.o.x, 0) / blockers.length;
+            const outX = Math.abs(dx) > 0.6 ? Math.sign(dx) : (Math.abs(d.x - meanBx) > 0.15 ? Math.sign(d.x - meanBx) : (goal.x < state.ballX ? -1 : 1));
+            re.wallDir = { x: outX, y: 0 };
+          } else {
+            re.wallDir = { x: 0, y: 1 };
+          }
+          re.wallTimer = 0.35;
+        }
+        const dir = re.wallTimer > 0 && re.wallDir ? re.wallDir : { x: ux, y: uy };
+        const sign = (-bestO.ny * dir.x + bestO.nx * dir.y) >= 0 ? 1 : -1;
+        for (const b of blockers) {
+          let tx = -b.ny * sign;
+          let ty = b.nx * sign;
+          if (d.y < state.los + 1.6 && ty < -0.35) {
+            tx = -tx;
+            ty = -ty;
+          }
+          ax += (tx * 1.15 - b.nx * 0.45) * b.w;
+          ay += (ty * 1.15 - b.ny * 0.45) * b.w;
+        }
+      } else {
+        re.wallTimer = 0;
+        re.wallDir = null;
+      }
+    }
+    if (ax || ay) {
+      const sx = ux + ax;
+      const sy = uy + ay;
+      const sn = hypot(sx, sy);
+      if (sn > 1e-4) {
+        ux = sx / sn;
+        uy = sy / sn;
+      }
+    }
+    const spd = finalLeg && dist < 0.9 ? Math.max(2.0, re.speed * (dist / 0.9)) : re.speed;
+    const stepLen = Math.min(dist, spd * dt);
+    d.x = clamp(d.x + ux * stepLen, 1.25, FIELD_WIDTH - 1.25);
+    d.y = Math.max(state.los + 0.5, d.y + uy * stepLen);
+  }
+  const gap = MIN_DEFENDER_GAP;
+  for (let pass = 0; pass < 16; pass++) {
+    let moved = false;
+    for (let i = 0; i < state.defense.length; i++) {
+      const a = state.defense[i];
+      const actA = !(ra.byId.get(a.id)?.done ?? true);
+      for (let j = i + 1; j < state.defense.length; j++) {
+        const b = state.defense[j];
+        const actB = !(ra.byId.get(b.id)?.done ?? true);
+        if (!actA && !actB) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = hypot(dx, dy);
+        if (dist >= gap - 1e-3) continue;
+        const ux = dist > 1e-4 ? dx / dist : 0;
+        const uy = dist > 1e-4 ? dy / dist : 1;
+        const need = gap - dist + 0.002;
+        if (actA !== actB) {
+          const mover = actA ? a : b;
+          const sgn = actA ? -1 : 1;
+          mover.x = clamp(mover.x + sgn * ux * need, 1.25, FIELD_WIDTH - 1.25);
+          mover.y = Math.max(state.los + 0.5, mover.y + sgn * uy * need);
+          const anchor = actA ? b : a;
+          const rem = hypot(mover.x - anchor.x, mover.y - anchor.y);
+          if (rem < gap - 1e-3) {
+            const needDy = Math.sqrt(Math.max(0, gap * gap - (mover.x - anchor.x) * (mover.x - anchor.x)));
+            mover.y = anchor.y + needDy;
+          }
+        } else {
+          const push = need / 2;
+          a.x = clamp(a.x - ux * push, 1.25, FIELD_WIDTH - 1.25);
+          a.y = Math.max(state.los + 0.5, a.y - uy * push);
+          b.x = clamp(b.x + ux * push, 1.25, FIELD_WIDTH - 1.25);
+          b.y = Math.max(state.los + 0.5, b.y + uy * push);
+        }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  let anyLeft = false;
+  for (let i = 0; i < state.defense.length; i++) {
+    const d = state.defense[i];
+    const re = ra.byId.get(d.id);
+    if (!re || re.done) continue;
+    anyLeft = true;
+    const vx = (d.x - prev[i].x) / dt;
+    const vy = (d.y - prev[i].y) / dt;
+    d.vx = vx;
+    d.vy = vy;
+    if (re.wps.length > 0 && hypot(vx, vy) > 2.2) {
+      d.facing = atan2(vy, vx);
+    } else {
+      d.facing = -Math.PI / 2;
+    }
+  }
+  if (!anyLeft) {
+    ra.active = false;
+    state.realign = null;
+  }
+}
+
+function stepTellTick(state, tell) {
+  const ra = state.realign && state.realign.active ? state.realign : null;
+  const skip = (d) =>
+    (state.motion && !state.motion.done && (d.id === state.motion.followerId || state.motion.settle)) ||
+    (ra && !(ra.byId.get(d.id)?.done ?? true));
+  const next = state.defense.map((d) => ({
+    id: d.id,
+    role: d.role,
+    pos: d.pos,
+    assign: d.ai.assign,
+    x: d.x,
+    y: d.y,
+    moved: false,
+  }));
+  for (let i = 0; i < state.defense.length; i++) {
+    const d = state.defense[i];
+    if (skip(d)) continue;
+    const at = tellSpot(state, d, tell);
+    const far = hypot(at.x - d.x, at.y - d.y);
+    const f = far > TELL_STEP_MAX ? TELL_STEP_MAX / far : 1;
+    if (far > 1e-4) {
+      next[i].x = d.x + (at.x - d.x) * f;
+      next[i].y = d.y + (at.y - d.y) * f;
+      next[i].moved = true;
+    }
+  }
+  let stacked = false;
+  for (let i = 0; i < next.length && !stacked; i++) {
+    for (let j = i + 1; j < next.length; j++) {
+      if (hypot(next[j].x - next[i].x, next[j].y - next[i].y) < MIN_DEFENDER_GAP - 1e-4) {
+        stacked = true;
+        break;
+      }
+    }
+  }
+  if (stacked) {
+    const fixedIds = new Set(next.filter((it) => !it.moved).map((it) => it.id));
+    separateDefenders(next, { ballX: state.ballX, los: state.los, fixedIds });
+    separateDefenders(next, { ballX: state.ballX, los: state.los });
+  }
+  for (let i = 0; i < state.defense.length; i++) {
+    const d = state.defense[i];
+    if (skip(d)) continue;
+    d.x = next[i].x;
+    d.y = next[i].y;
+    d.vx = 0;
+    d.vy = 0;
+  }
+}
 
 function postMotionTargets(state, m) {
   const liveItems = state.defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.x, y: d.y }));
@@ -1006,6 +1408,9 @@ function updateMotion(state, dt) {
   const wp = m.path[m.idx];
   const last = m.idx === m.path.length - 1;
   steer(p, wp.x, wp.y, dt, { speedFrac: 1, arrive: last || (m.type === "return" && m.idx === 0) });
+  if (m.type === "shift" && !m.realignStarted && ((p.x - state.ballX) * m.dir >= 0 || last)) {
+    startShiftRealign(state);
+  }
   if (m.followerId) {
     const f = state.byId[m.followerId];
     if (m.followY === undefined) m.followY = m.type === "orbit" ? Math.max(f.y, state.los + 1.5) : f.y;
@@ -1070,14 +1475,21 @@ function finishMotion(state) {
       f.facing = -Math.PI / 2;
     }
   }
-  const oldAssigns = new Map(state.defense.map((d) => [d.id, d.ai.assign]));
-  setupDefense(state);
-  for (const d of state.defense) {
-    const prev = oldAssigns.get(d.id);
-    if (!m.bump && m.type !== "shift" && prev && prev.t === "man" && prev.targetId) d.ai.assign = prev;
-    if (m.read === "man" && d.id === m.followerId) {
-      d.show = { x: p.x + (p.x < state.ballX ? 0.8 : -0.8), y: d.y };
-      d.truePre = { x: d.show.x, y: d.show.y };
+  if (m.type === "shift") {
+    if (!m.realignStarted) startShiftRealign(state);
+  } else {
+    const prevPos = new Map(state.defense.map((d) => [d.id, { x: d.x, y: d.y }]));
+    const oldAssigns = new Map(state.defense.map((d) => [d.id, d.ai.assign]));
+    setupDefense(state);
+    const locked = m.followerId ? new Set([m.followerId]) : null;
+    tradeRealignJobs(state, prevPos, locked);
+    for (const d of state.defense) {
+      const prev = oldAssigns.get(d.id);
+      if (!m.bump && prev && prev.t === "man" && prev.targetId) d.ai.assign = prev;
+      if (m.read === "man" && d.id === m.followerId) {
+        d.show = { x: p.x + (p.x < state.ballX ? 0.8 : -0.8), y: d.y };
+        d.truePre = { x: d.show.x, y: d.show.y };
+      }
     }
   }
   if (m.followerId) {
@@ -1182,6 +1594,7 @@ function snap(state) {
   state.phase = "live";
   state.snapClock = state.playClock;
   state.t = 0;
+  state.realign = null;
   for (const p of state.offense) p.trail = [];
   for (const p of state.defense) p.trail = [];
   const call = COVERAGES[state.coverageKey];
@@ -2088,22 +2501,20 @@ function presnapStep(state, dt) {
   state.tell = tell;
   // The defense waits at its alignment until the offense sets at the line,
   // so the line plays the same however long the huddle took.
-  for (const d of state.atLine ? state.defense : []) {
-    if (state.motion && !state.motion.done && (d.id === state.motion.followerId || state.motion.settle)) continue;
-    // (No sway, and no drifting between ticks: where a man stands at the
-    // snap mustn't depend on the moment beyond the tick.)
-    if (stepNow) {
-      // A step at a walk: a long way (a realignment) takes several ticks.
-      const at = tellSpot(state, d, tell);
-      const far = hypot(at.x - d.x, at.y - d.y);
-      const f = far > TELL_STEP_MAX ? TELL_STEP_MAX / far : 1;
-      d.x += (at.x - d.x) * f;
-      d.y += (at.y - d.y) * f;
+  if (state.atLine) {
+    if (stepNow) stepTellTick(state, tell);
+    else {
+      const ra = state.realign && state.realign.active ? state.realign : null;
+      for (const d of state.defense) {
+        if (state.motion && !state.motion.done && (d.id === state.motion.followerId || state.motion.settle)) continue;
+        if (ra && !(ra.byId.get(d.id)?.done ?? true)) continue;
+        d.vx = 0;
+        d.vy = 0;
+      }
     }
-    d.vx = 0;
-    d.vy = 0;
   }
   updateMotion(state, dt);
+  stepShiftRealign(state, dt);
   if (state.motion && !state.motion.done && state.motion.followerId) {
     const f = state.byId[state.motion.followerId];
     if (f) integrate(f, dt);

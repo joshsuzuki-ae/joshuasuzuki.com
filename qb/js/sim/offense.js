@@ -1405,11 +1405,13 @@ const PROTECTION_WORDS = {
 //   protection  { slide, count, scat } for a dropback pass, else null (a
 //               screen or an RPO carries its own)
 //   tag         the tag as spoken ("X Go"), or null
-export function sheetCall({ book, formation, dir, motion = null, play, run = null, protection = null, tag = null }) {
+export function sheetCall({ book, formation, dir, motion = null, shift = false, play, run = null, protection = null, tag = null }) {
   const f = FORMATIONS[formation];
   const style = book.style;
   const side = dir > 0 ? "Right" : "Left";
-  const playText = fitPlayName(play, { formation: f, motion, shift: style === "shiftHeavy" });
+  const hasShiftMotion = !!(motion && motion.type === "shift");
+  const fitted = fitPlayName(play, { formation: f, motion, shift: !!shift });
+  const playText = hasShiftMotion ? fitted.replace(/^Shift\s+/i, "") : fitted;
   const tokens = [{ kind: "personnel", text: style === "numbered" ? `${f.personnel} Personnel` : f.personnel }];
   const word = (book.formations && book.formations[formation]) || f.name;
   const sided = /\b(Right|Left)\b/.test(word);

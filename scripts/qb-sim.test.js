@@ -1448,6 +1448,13 @@ test("the sheet call: personnel, formation, motion, protection, play, tag, in ea
   assert.equal(text("johnson", { play: "Duo", run: { side: -1 } }), "21, Far Right, Duo Left");
   assert.equal(text("reid", { formation: "gunTrips", play: "Bubble Screen" }), "11, Gun Trips Right, Bubble Screen");
   assert.equal(text("johnson", { formation: "aceTwins", motion: { label: "Y", type: "shift" }, play: "Stick" }), "12, Tight Right, Y Shift, Stick");
+  assert.equal(text("johnson", { formation: "gunTrips", dir: -1, play: "Shift Slant-Flat", protection: { slide: 1, count: 6 } }), "11, Gun Trips Left, 2 Jet, Slant-Flat");
+  assert.equal(text("johnson", { formation: "gunTrips", dir: -1, motion: { label: "H", type: "across" }, play: "Shift Slant-Flat", protection: { slide: 1, count: 6 } }), "11, Gun Trips Left, H Zip, 2 Jet, Slant-Flat");
+  assert.equal(text("johnson", { formation: "gunDoubles", dir: -1, motion: { label: "Y", type: "shift" }, play: "Shift Slant-Flat", protection: { slide: 1, count: 6 } }), "11, Gun Doubles Left, Y Shift, 2 Jet, Slant-Flat");
+  assert.equal(text("johnson", { formation: "gunTrips", dir: -1, shift: true, play: "Shift Slant-Flat", protection: { slide: 1, count: 6 } }), "11, Gun Trips Left, 2 Jet, Shift Slant-Flat");
+  assert.equal(text("reid", { formation: "gunTrips", play: "Bunch Mesh", protection: { slide: 1, count: 6 } }), "11, Gun Trips Right, 22, Mesh");
+  assert.equal(text("reid", { formation: "gunBunch", play: "Bunch Mesh", protection: { slide: 1, count: 6 } }), "11, Gun Bunch Right, 22, Bunch Mesh");
+  assert.equal(text("mcvay", { formation: "gunTrips", play: "13 Leak Shot", protection: { slide: -1, count: 6 } }), "11, Gun Trips Right, 3 Jet, Leak Shot");
   assert.equal(text("shanahan", { motion: { label: "Z", type: "moonwalk" } }), "21 Personnel, Brown Right, Yankee");
   // The count: five linemen, the concept's own blockers, max protectors, and each man who checks first.
   const routes = m.offense.conceptRoutes("stick", "gunTrips");
@@ -4189,7 +4196,7 @@ test("the answer box under his calls at the line: it names the calls the key was
       assert.ok(g.best.simulated && m.engine.keyFits(s), `${where}: graded by the key under the kill`);
       // (A kill to a play with no good answer has its own box: the test after the next.)
       if (g.best.none) continue;
-      const [was, now] = [m.grading.readWorth(s, sc.analysis.reads[0]).value, g.answerWorth];
+      const [was, now] = [m.grading.readWorth(s, sc.analysis.reads[0]).value, g.best.second ? Math.max(g.answerWorth, g.best.second.worth) : g.answerWorth];
       if (was > now) {
         seen.better++;
         assert.match(g.best.called, new RegExp(`^As called (it was|the answer was \\S+ on the [a-z ()]+,) worth ${m.grading.playText(was).replace("+", "\\+")}\\.$`), `${where}: ${g.best.called}`);
@@ -4518,10 +4525,10 @@ test("with a key in force, a throw to a man it didn't study is graded as the thr
   assert.ok(thrown >= 8 && capped >= 2, `${thrown} throws, ${capped} that the field alone would have graded 0 or better`);
 });
 
-test("after an audible, the man the key under it didn't study (Johnson, 4 Dec 2026, snap 5, Four Verts: X at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
+test("after an audible, the man the key under it didn't study (Johnson, 5 Dec 2026, snap 4, Four Verts: X at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
   const m = await load();
-  const game = dailyOf(m, "johnson", "2026-12-04");
-  const sc = game.scenarios[4];
+  const game = dailyOf(m, "johnson", "2026-12-05");
+  const sc = game.scenarios[3];
   const old = sc.analysis.reads[0];
   const s = playUnderCalls(m, game, sc, [{ type: "audible", concept: "verts" }], () => ({ id: old.id, t: old.idealT }));
   assert.ok(!s.analysis.reads.some((r) => r.id === old.id), "the key under the audible has no throw to him");
@@ -6112,4 +6119,80 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
     }
   }
   assert.ok(maxFinishJump <= 0.5, `largest one-tick move at finishMotion was ${maxFinishJump.toFixed(3)} yd in ${worstJumpCase}`);
+
+  // 5. Post-shift realignment and first-ready-tick snap sweep: zero pairs < 1.20 yd at the snap across all 13 formations x 14 coverages x 2 dirs x 4 motions (across, return, orbit, shift), zero pairs < 1.20 yd on any tick from shift to snap, Mike and Will trade jobs without crossing in Gun Doubles nickel Y-Shift, and crossers are set before the snap.
+  const allCovs = Object.keys(defMod.COVERAGES);
+  for (const fk of Object.keys(offMod.FORMATIONS)) {
+    for (const ck of allCovs) {
+      for (const dir of [1, -1]) {
+        for (const mt of ["across", "return", "orbit", "shift"]) {
+          if (!offMod.motionAllowed(fk, mt)) continue;
+          const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir, formation: fk, concept: "smash", kill: "stick", coverage: ck, motion: { type: mt }, auto: true }));
+          if (!s.motionMan) continue;
+          m.engine.command(s, { type: "set" });
+          for (let f = 0; f < 600 && !m.engine.readyToSnap(s); f++) {
+            const prev = s.defense.map((d) => ({ x: d.x, y: d.y }));
+            m.engine.step(s, m.engine.DT);
+            if (mt === "shift" && s.motion) {
+              for (let i = 0; i < s.defense.length; i++) {
+                const d = s.defense[i];
+                const jump = Math.hypot(d.x - prev[i].x, d.y - prev[i].y);
+                assert.ok(jump <= 0.5, `post-shift one-tick jump ${jump.toFixed(3)} yd (${d.role}) in ${fk}/${ck}/dir=${dir}`);
+                for (let j = i + 1; j < s.defense.length; j++) {
+                  const b = s.defense[j];
+                  const dist = Math.hypot(d.x - b.x, d.y - b.y);
+                  assert.ok(dist >= 1.2, `during-shift ${d.role}/${b.role} stacked (${dist.toFixed(3)} yd) in ${fk}/${ck}/dir=${dir}`);
+                }
+              }
+            }
+          }
+          assert.ok(m.engine.readyToSnap(s), `never reached readyToSnap in ${fk}/${ck}/${mt}/dir=${dir}`);
+          assert.ok(!(s.realign && s.realign.active), `defender still realigning at snap in ${fk}/${ck}/${mt}/dir=${dir}`);
+          if (mt === "shift" && s.motion?.doneT !== undefined) {
+            assert.ok(s.t - s.motion.doneT <= 1.05, `shift hold stretched to ${(s.t - s.motion.doneT).toFixed(3)}s in ${fk}/${ck}/dir=${dir}`);
+          }
+          for (let i = 0; i < s.defense.length; i++) {
+            for (let j = i + 1; j < s.defense.length; j++) {
+              const a = s.defense[i], b = s.defense[j];
+              const dist = Math.hypot(a.x - b.x, a.y - b.y);
+              assert.ok(dist >= 1.2, `at-snap ${a.role}/${b.role} stacked (${dist.toFixed(3)} yd) in ${fk}/${ck}/${mt}/dir=${dir}`);
+            }
+          }
+        }
+      }
+    }
+  }
+  // Mike and Will trade jobs rather than passing through each other after a Gun Doubles Y-Shift vs nickel.
+  for (const ck of ["cover1", "cover2", "cover3", "cover4", "cover0"]) {
+    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: "gunDoubles", concept: "smash", kill: "stick", coverage: ck, personnel: "nickel", motion: { type: "shift" }, auto: true }));
+    const mike = s.defense.find((d) => d.role === "MIKE");
+    const will = s.defense.find((d) => d.role === "WILL");
+    const initSign = Math.sign(mike.x - will.x);
+    m.engine.command(s, { type: "set" });
+    let minMW = Infinity;
+    for (let f = 0; f < 600 && !m.engine.readyToSnap(s); f++) {
+      m.engine.step(s, m.engine.DT);
+      minMW = Math.min(minMW, Math.hypot(mike.x - will.x, mike.y - will.y));
+      assert.equal(Math.sign(mike.x - will.x), initSign, `MIKE and WILL crossed in gunDoubles/${ck} nickel Y-Shift`);
+    }
+    assert.ok(minMW >= 2.0, `MIKE/WILL came within ${minMW.toFixed(2)} yd in gunDoubles/${ck} nickel Y-Shift`);
+  }
+  // Disguised shells, hash placements, and Johnson shiftSystem shifts stay clear through the snap.
+  for (const ballX of [fld.HASH_LEFT, fld.HASH_RIGHT]) {
+    for (const fk of ["gunDoubles", "aceTwins", "tight13", "wing12"]) {
+      for (const ck of ["cover0", "twoMan", "cover2", "fireZone"]) {
+        const s = m.engine.createSnap(setup(m, { seed: 17, los, ballX, dir: 1, playClock: 20, formation: fk, concept: "smash", kill: "stick", coverage: ck, shownShell: "0", motion: { type: "shift" }, auto: true }));
+        m.engine.command(s, { type: "set" });
+        for (let f = 0; f < 600 && !m.engine.readyToSnap(s); f++) {
+          m.engine.step(s, m.engine.DT);
+          if (s.motion) {
+            for (let i = 0; i < s.defense.length; i++)
+              for (let j = i + 1; j < s.defense.length; j++)
+                assert.ok(Math.hypot(s.defense[i].x - s.defense[j].x, s.defense[i].y - s.defense[j].y) >= 1.2, `hash/tell shift overlap in ${fk}/${ck}/x=${ballX.toFixed(1)}`);
+          }
+        }
+        assert.ok(m.engine.readyToSnap(s) && !(s.realign && s.realign.active), `hash/tell shift did not settle in ${fk}/${ck}/x=${ballX.toFixed(1)}`);
+      }
+    }
+  }
 });
