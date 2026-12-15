@@ -461,3 +461,10 @@ html[data-look="gameday"] .modal.hc-sit-end .cta .btn {
     grid-template-columns: 1fr;
   }
 }
+
+@media (max-width: 680px) {
+  html[data-look="gameday"] .hc .scorebug .hc-sit-team {
+    min-width: 0;
+    gap: 5px;
+  }
+}

@@ -2334,13 +2334,15 @@ html[data-look="gameday"] .hc .hc-stage {
 
 html[data-look="gameday"] .hc .scorebug {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   top: 64px;
   left: 16px;
   right: auto;
   bottom: auto;
   width: auto;
-  height: 40px;
+  max-width: calc(100% - 32px);
+  height: auto;
+  min-height: 40px;
   background: var(--ink);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
   font-size: 17px;
@@ -2351,7 +2353,7 @@ html[data-look="gameday"] .hc .scorebug > span {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  height: 100%;
+  height: 40px;
   padding: 0 11px;
   background: transparent;
   font: 700 17px / 1 var(--display);
@@ -2404,7 +2406,7 @@ html[data-look="gameday"] .hc .scorebug .soft {
   position: static;
   left: auto;
   bottom: auto;
-  height: 100%;
+  height: 40px;
   padding: 0 11px;
   background: transparent;
   border-right: 0;
@@ -2551,13 +2553,15 @@ html[data-look="gameday"] .hc-look-row select {
 @media (max-width: 1099px), (max-height: 520px) {
   html[data-look="gameday"] .hc .scorebug {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     top: 64px;
     left: 14px;
     right: auto;
     bottom: auto;
     width: auto;
-    height: 38px;
+    max-width: calc(100% - 28px);
+    height: auto;
+    min-height: 38px;
     background: var(--ink);
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
   }
@@ -2565,9 +2569,14 @@ html[data-look="gameday"] .hc-look-row select {
   html[data-look="gameday"] .hc .scorebug > span {
     flex: 0 0 auto;
     white-space: nowrap;
+    height: 38px;
     padding: 0 9px;
     font-size: 15px;
     background: transparent;
+  }
+
+  html[data-look="gameday"] .hc .scorebug .soft {
+    height: 38px;
   }
 
   html[data-look="gameday"] .hc .scorebug .team {
@@ -2589,20 +2598,61 @@ html[data-look="gameday"] .hc-look-row select {
 }
 
 @media (max-width: 680px) {
+  .hc .scorebug {
+    left: 8px;
+    max-width: calc(100% - 16px);
+  }
+
+  .hc .hc-scout,
+  .hc .radio {
+    top: 70px;
+  }
+
   html[data-look="gameday"] .hc .scorebug {
     top: 52px;
     left: 8px;
-    right: 8px;
-    height: 34px;
-    overflow-x: auto;
+    right: auto;
+    max-width: calc(100% - 16px);
+    height: auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  html[data-look="gameday"] .hc .scorebug > span {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  html[data-look="gameday"] .hc .scorebug .team {
+    min-width: 0;
+    gap: 6px;
+    padding: 0 8px;
+    font-size: 16px;
+  }
+
+  html[data-look="gameday"] .hc .scorebug .team i {
+    font-size: 19px;
+  }
+
+  html[data-look="gameday"] .hc .scorebug .soft {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+
+  html[data-look="gameday"] .hc .scorebug .to {
+    gap: 4px;
+    padding: 0 8px;
   }
 
   html[data-look="gameday"] .hc .hc-scout {
-    top: 94px;
+    top: 120px;
   }
 
   html[data-look="gameday"] .hc .radio {
-    top: 94px;
+    top: 120px;
     left: 8px;
     right: 8px;
   }

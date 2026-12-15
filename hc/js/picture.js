@@ -14,6 +14,7 @@ import {
 import { FIELD_WIDTH, CENTER_X } from "../../qb/js/sim/field.js";
 import { sin, cos, atan2, hypot } from "../../qb/js/sim/math.js";
 import { whoFalls, tacklePlan, tackleCarry } from "../../qb/js/gameday/motion.js";
+import { placeTagBox } from "../../qb/js/gameday/overlay.js";
 import { cameraGoal as gamedayCameraGoal, framePoints as gamedayFramePoints, fitShot as gamedayFitShot } from "../../qb/js/gameday/rigs.js";
 import { drawDiagram, drawBackfieldChips, isBackfieldBehindLine, routeList } from "./diagram.js";
 import { playOf } from "./call.js";
@@ -59,7 +60,6 @@ export function createDrawnSeparator() {
   const offsets = new Map();
   const lastRaw = new Map();
   const engagedDur = new Map();
-  const freeSince = new Map();
   let lastById = null;
   let deadKey = null;
   let deadTargets = null;
@@ -68,7 +68,6 @@ export function createDrawnSeparator() {
     offsets.clear();
     lastRaw.clear();
     engagedDur.clear();
-    freeSince.clear();
     lastById = null;
     deadKey = null;
     deadTargets = null;
@@ -84,7 +83,6 @@ export function createDrawnSeparator() {
       offsets.clear();
       lastRaw.clear();
       engagedDur.clear();
-      freeSince.clear();
       lastById = state.byId || null;
       deadKey = null;
       deadTargets = null;
@@ -112,7 +110,7 @@ export function createDrawnSeparator() {
     const carrierId = !presnap
       ? state.carrier || (state.ball && state.ball.state === "held" && state.qb ? state.qb.id : null) || airTargetId
       : null;
-    const fallers = dead && state.result ? whoFalls(state) : null;
+    const fallers = on3d && dead && state.result ? whoFalls(state) : null;
 
     // On 3D Gameday, the shared engine's tackle carry owns only the ball carrier
     // (or targeted receiver on ball arrival) and the closing tackler from contact
@@ -241,7 +239,7 @@ export function createDrawnSeparator() {
       }
     }
 
-    const poseTag = pose && W > 0 && H > 0
+    const poseTag = on3d && pose && W > 0 && H > 0
       ? `${Math.round(W)}x${Math.round(H)}:${scale}:${Math.round(pose.x * 10)},${Math.round(pose.y * 10)},${Math.round(pose.z * 10)},${Math.round(pose.ly * 10)},${Math.round(pose.fov)}`
       : `${scale}`;
 
@@ -325,7 +323,6 @@ export function createDrawnSeparator() {
     const isLineRole = (p) => isApproachingTrench(p) || isEngagedTrench(p);
     if (presnap || dead) {
       engagedDur.clear();
-      freeSince.clear();
     } else {
       for (let i = 0; i < n; i++) {
         const p = active[i];
@@ -334,46 +331,8 @@ export function createDrawnSeparator() {
         } else {
           engagedDur.delete(p.id);
         }
-        if (p.rush && p.rush.phase === "free" && p.rush.blockerId) {
-          if (!freeSince.has(p.id)) {
-            const bl = state.byId && state.byId[p.rush.blockerId];
-            const stopped = !!(bl && bl.down > 0 && bl.down <= 0.25 && bl.block && bl.block.rusherId === p.id && !bl.block.engaged);
-            const won = stopped || p.rush.engagedT >= p.rush.winT;
-            if (won) freeSince.set(p.id, (state.t || 0) - (0.25 - (stopped ? bl.down : 0)));
-          }
-        } else {
-          freeSince.delete(p.id);
-        }
       }
     }
-    const isActiveBypassPair = (a, b) => {
-      if (!on3d || state.phase !== "live") return false;
-      let r = null;
-      let bl = null;
-      if (a.rush && a.rush.phase === "free" && a.rush.blockerId === b.id) {
-        r = a;
-        bl = b;
-      } else if (b.rush && b.rush.phase === "free" && b.rush.blockerId === a.id) {
-        r = b;
-        bl = a;
-      } else {
-        return false;
-      }
-      if (!bl.block || bl.block.engaged || bl.block.rusherId !== r.id) return false;
-      const t0 = freeSince.get(r.id);
-      if (t0 === undefined || (state.t || 0) - t0 >= 0.8) return false;
-      const qb = state.qb;
-      if (qb) {
-        const qdx = qb.x - r.x;
-        const qdy = qb.y - r.y;
-        const qd = hypot(qdx, qdy);
-        if (qd > 1e-3) {
-          const on = ((r.x - bl.x) * qdx + (r.y - bl.y) * qdy) / qd;
-          if (on >= 0.7) return false;
-        }
-      }
-      return true;
-    };
     const isFreshLine = (p) => isApproachingTrench(p) || (isEngagedTrench(p) && (engagedDur.get(p.id) || 0) <= 0.4);
     // Hold settled offsets steady after the whistle so post-whistle walkers in
     // scene.js do not drift against a shrinking root offset.
@@ -461,7 +420,7 @@ export function createDrawnSeparator() {
       const dx = x[i] - bx[i];
       const dy = y[i] - by[i];
       const d = hypot(dx, dy);
-      const maxOff = dead ? 3.2 : p.id === moverId ? 2.2 : 1.75;
+      const maxOff = dead && on3d ? 3.2 : p.id === moverId ? 2.2 : 1.75;
       if (d > maxOff) {
         const k = maxOff / d;
         x[i] = bx[i] + dx * k;
@@ -557,7 +516,11 @@ export function createDrawnSeparator() {
           if (partnerIdx[i] === j) continue;
           const b = active[j];
           if (a.id === carrierId || b.id === carrierId) continue;
-          if (isActiveBypassPair(a, b)) {
+          if (
+            on3d &&
+            ((a.rush && a.rush.phase === "free" && a.rush.blockerId === b.id) ||
+              (b.rush && b.rush.phase === "free" && b.rush.blockerId === a.id))
+          ) {
             continue;
           }
           const bLock = isTackleLocked(b);
@@ -669,18 +632,19 @@ export function createDrawnSeparator() {
             let minD =
               (bodyGirth(a) + bodyGirth(b)) * lockScale +
               (on3d && sameLock && scale > 1.25 ? 0 : 0.02);
-            const freePairA = !presnap && !dead && a.rush && a.rush.phase === "free" && a.rush.blockerId === b.id;
-            const freePairB = !presnap && !dead && b.rush && b.rush.phase === "free" && b.rush.blockerId === a.id;
             if (on3d && !presnap && !dead) {
               // Let a closing tackler stay on his true path into the ball carrier.
               if ((a.id === carrierId && liveContact.has(b.id)) || (b.id === carrierId && liveContact.has(a.id))) continue;
-              // While scene.js's BY step-aside owns a freed rusher passing his beaten
-              // blocker, do not double-separate them; resume normal separation once
-              // BY finishes or the ball leaves the QB's hand.
-              if (isActiveBypassPair(a, b)) continue;
+              // Let scene.js's freed-rusher / beaten-blocker step-aside own that single pair.
+              if (
+                (a.rush && a.rush.phase === "free" && a.rush.blockerId === b.id) ||
+                (b.rush && b.rush.phase === "free" && b.rush.blockerId === a.id)
+              ) {
+                continue;
+              }
             }
             if (presnap && a.side === "D" && b.side === "D") minD += 0.08;
-            if (dead && a.side === "D" && b.side === "D") minD = Math.max(minD + 0.28, 1.38);
+            if (on3d && dead && a.side === "D" && b.side === "D") minD = Math.max(minD + 0.28, 1.38);
 
             let dx = x[j] - x[i];
             let dy = y[j] - y[i];
@@ -759,11 +723,6 @@ export function createDrawnSeparator() {
                 wa = 0.15;
                 wb = 0.85;
               }
-            } else if (freePairA || freePairB) {
-              // Bend the freed rusher around his beaten blocker rather than shoving
-              // the blocker backward into adjacent pocket linemen or linebackers.
-              wa = freePairA ? 0.65 : 0.35;
-              wb = 1 - wa;
             } else if (carrierId) {
               if (a.id === carrierId && b.id !== carrierId) {
                 wa = isRunFilm ? 0 : 0.15;
@@ -810,7 +769,7 @@ export function createDrawnSeparator() {
               uy = useSign;
               const needY = Math.sqrt(Math.max(0, minD * minD - dx * dx));
               gap = Math.max(0.02, needY - dy * useSign) * 1.02;
-            } else if (!presnap && (cut || dead) && !sameLock && rawD >= 0.25 && dx * rdx + dy * rdy < 0 && a.id !== carrierId && b.id !== carrierId) {
+            } else if (!presnap && (cut || (dead && on3d)) && !sameLock && rawD >= 0.25 && dx * rdx + dy * rdy < 0 && a.id !== carrierId && b.id !== carrierId) {
               // On a cut or dead-ball re-solve, never let a warm-start offset keep
               // two free men inverted after they have already passed each other.
               ux = rdx / rawD;
@@ -951,7 +910,7 @@ export function createDrawnSeparator() {
     // Space post-whistle defender tags strictly by where they land on screen so
     // defenders at different depths (e.g. FS behind CB near a sideline) never sit flush,
     // without moving any defender involved in the tackle (`fallers`).
-    if (dead && pose && W > 0 && H > 0) {
+    if (on3d && dead && pose && W > 0 && H > 0) {
       const basis = poseBasis(pose, W / Math.max(1, H));
       const headZ = 2.0 * scale + 0.2;
       const defIdx = [];
@@ -1497,6 +1456,138 @@ export function resultSafeBand({ w, h, topPx, resH }) {
   };
 }
 
+const SHORT_ROLE = {
+  LE: "DE",
+  RE: "DE",
+  LDT: "DT",
+  RDT: "DT",
+  LCB: "CB",
+  RCB: "CB",
+  NB: "NB",
+  FS: "FS",
+  SS: "SS",
+  MIKE: "M",
+  WILL: "W",
+  SAM: "S",
+  DIME: "DB",
+};
+
+const tagBoxOverlap = (a, b) =>
+  Math.min(a.x2, b.x2) > Math.max(a.x1, b.x1) && Math.min(a.y2, b.y2) > Math.max(a.y1, b.y1);
+
+// Place Classic 2D post-whistle defender tags using placeTagBox against both
+// prior tags and visible HUD obstacles (scorebug, topbar, result card) so tags
+// never overlap each other or clip the HUD without moving players after the whistle.
+export function layout2dDefLabels(cam, state, { figScale = 1, W = 0, H = 0, obstacles = [], measure = null } = {}) {
+  if (!state || !state.defense) return [];
+  const pad = 6;
+  const h = 16;
+  const placed = obstacles.map((r) => ({
+    x1: r.x1 - 4,
+    x2: r.x2 + 4,
+    y1: r.y1 - 4,
+    y2: r.y2 + 4,
+  }));
+  const defs = [];
+  for (const d of state.defense) {
+    const z = (d.down > 0 ? 0.85 : 2.0) * (figScale || 1);
+    const sp = project(cam, d.x, d.y, z);
+    if (!sp || !Number.isFinite(sp.x) || !Number.isFinite(sp.y)) continue;
+    if (W > 0 && (sp.x < -30 || sp.x > W + 30)) continue;
+    if (H > 0 && (sp.y < -30 || sp.y > H + 30)) continue;
+    defs.push({ d, sp });
+  }
+  defs.sort((a, b) => b.sp.y - a.sp.y || a.sp.x - b.sp.x);
+
+  const out = [];
+  for (const { d, sp } of defs) {
+    const text = SHORT_ROLE[d.role] || d.role;
+    const tw = measure ? measure(text) : text.length * 6.6;
+    const w = Math.ceil(tw + 9);
+    const prevCount = placed.length;
+    let box = placeTagBox(sp.x, sp.y, w, h, { placed, W, H, pad });
+    let blocked = false;
+    for (let i = 0; i < prevCount; i++) {
+      if (tagBoxOverlap(box, placed[i])) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) {
+      const minCx = W > 0 ? pad + w / 2 : -Infinity;
+      const maxCx = W > 0 ? W - pad - w / 2 : Infinity;
+      const minTop = H > 0 ? pad : -Infinity;
+      const maxTop = H > 0 ? H - pad - h : Infinity;
+      let best = null;
+      let bestDist = Infinity;
+      for (let ring = 1; ring <= 6; ring++) {
+        const r = ring * 18;
+        for (let step = 0; step < 16; step++) {
+          const ang = (step * Math.PI * 2) / 16;
+          const cx = clamp(sp.x + cos(ang) * r, minCx, maxCx);
+          const top = clamp(sp.y - h - 5 + sin(ang) * r, minTop, maxTop);
+          const cand = { x1: cx - w / 2, x2: cx + w / 2, y1: top, y2: top + h, cx, top, moved: true };
+          let hits = false;
+          for (let i = 0; i < prevCount; i++) {
+            if (tagBoxOverlap(cand, placed[i])) {
+              hits = true;
+              break;
+            }
+          }
+          if (!hits) {
+            const dist = hypot(cx - sp.x, top + h - sp.y);
+            if (dist < bestDist) {
+              bestDist = dist;
+              best = cand;
+            }
+          }
+        }
+        if (best) break;
+      }
+      if (best) {
+        box = best;
+        placed[prevCount] = { x1: box.x1 - 2, x2: box.x2 + 2, y1: box.y1 - 2, y2: box.y2 + 2 };
+      }
+    }
+    out.push({ id: d.id, role: d.role, text, ax: sp.x, ay: sp.y, w, h, box });
+  }
+  return out;
+}
+
+function draw2dDefLabels(g, cam, state, { figScale, W, H, obstacles }) {
+  g.clearRect(0, 0, W, H);
+  g.save();
+  g.font = '700 11px "Barlow Condensed", "Arial Narrow", system-ui, sans-serif';
+  const tags = layout2dDefLabels(cam, state, {
+    figScale,
+    W,
+    H,
+    obstacles,
+    measure: (t) => g.measureText(t).width,
+  });
+  for (const { text, ax, ay, w, h, box } of tags) {
+    if (box.moved) {
+      const sx = clamp(ax, box.x1, box.x2);
+      const sy = clamp(ay, box.y1, box.y2);
+      if (hypot(ax - sx, ay - sy) >= 3) {
+        g.strokeStyle = "rgba(255,255,255,0.48)";
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(sx, sy);
+        g.lineTo(ax, ay);
+        g.stroke();
+      }
+    }
+    g.fillStyle = "rgba(10,12,16,0.74)";
+    g.fillRect(box.x1, box.top, w, h);
+    g.fillStyle = "#ffffff";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text, box.cx, box.top + h / 2 + 0.5);
+  }
+  g.restore();
+}
+
 export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs, savePrefs }) {
   const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
   const diagramCanvas = document.createElement("canvas");
@@ -1560,6 +1651,25 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
       const r = el.getBoundingClientRect();
       return { x0: r.left - base.left, x1: r.right - base.left, y1: r.bottom - base.top };
     });
+  }
+
+  function deadObstacles() {
+    const base = stage.getBoundingClientRect();
+    const resEl = stage.querySelector(".hc-result") || document.querySelector(".hc-result");
+    const topEl = document.querySelector(".topbar");
+    const out = [];
+    for (const el of [topEl, bug, resEl, scout]) {
+      if (!el || el.hidden || el.classList.contains("is-hidden")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      out.push({
+        x1: r.left - base.left,
+        x2: r.right - base.left,
+        y1: r.top - base.top,
+        y2: r.bottom - base.top,
+      });
+    }
+    return out;
   }
 
   function topInsetPx(sr) {
@@ -1703,6 +1813,7 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
     easeCamera(cam, goal, dt, snapNext);
     snapNext = false;
 
+    const on3d = ls.name === "gameday" && !ls.pending;
     const hud = hudRects(live);
     const view = {
       coach: true,
@@ -1716,7 +1827,7 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
       vision: null,
       focusId: null,
       knownRoutes: null,
-      defLabels: dead,
+      defLabels: on3d && dead,
       reveal: dead,
       tele: null,
       quality: 0,
@@ -1739,12 +1850,12 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
       }
     }
 
-    const on3d = ls.name === "gameday" && !ls.pending;
     const restorePos = live
       ? separator.apply(state, { figScale, dt, cut: cut || snapped, lead: lead || 0, pose: dead ? goal : null, W, H, on3d })
       : null;
     if (!live) separator.clear();
 
+    const show2dDefLabels = !on3d && live && dead && state.phase === "dead" && !ls.pending;
     try {
       if (ls.name === "gameday" && returnedToSheet) {
         // Flush scene.js's dead-play carry spots so returning to the static Play
@@ -1753,6 +1864,9 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
         render(ctx, cam, flushState, { ...view, routes: null, defLabels: false, reveal: false }, W, H, now);
       }
       render(ctx, cam, state, view, W, H, now);
+      if (show2dDefLabels) {
+        draw2dDefLabels(dctx, cam, state, { figScale, W, H, obstacles: deadObstacles() });
+      }
     } finally {
       if (restorePos) restorePos();
       for (const [p, prev] of hiddenForOverlay) p.readNum = prev;
@@ -1767,7 +1881,7 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
 
     const showSheetDiagram = !live && !!call && rendered && state.phase === "presnap";
     const showLiveBackfieldChips = live && rendered && state.phase === "presnap" && backfieldChips.size > 0;
-    diagramCanvas.hidden = !(showSheetDiagram || showLiveBackfieldChips);
+    diagramCanvas.hidden = !(showSheetDiagram || showLiveBackfieldChips || show2dDefLabels);
     if (showSheetDiagram || showLiveBackfieldChips) {
       // Only draw HC1's own overlay once the active renderer has synced its camera projection matrix.
       const anchor = project(cam, state.ballX, state.los, 0);
