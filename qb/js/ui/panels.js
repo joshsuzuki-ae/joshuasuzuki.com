@@ -5,6 +5,9 @@ import { FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { downLabel, describeSpot } from "../sim/field.js";
 import { killWord, codeFor } from "../sim/audible-codes.js";
 import { tierOf, playText, TIER_COLOR, filmRead } from "../sim/grading.js";
+import { snapPlayName } from "../app/snap-flow.js";
+
+export { snapPlayName };
 
 const FAMILY_COLORS = ["#2f8f5b", "#4fb37c", "#8fd3a8", "#c9e9d4", "#e4f4ea"];
 
@@ -43,10 +46,7 @@ export function situationCard(app) {
   const f = FORMATIONS[state.formation];
   let context = "";
   if (game.mode === "daily" && scenario.score !== undefined) context = scoreText(scenario);
-  const hasShift = !!(state.motionMan && state.motionType === "shift");
-  const playLabel = scenario.play && !state.killed && !state.audibled
-    ? fitPlayName(scenario.play.name, { formation: state.formation, motion: state.motionMan ? state.motionType : null, shift: hasShift })
-    : conceptLabel(state, state.concept);
+  const playLabel = snapPlayName(state, scenario);
   return h(
     "div",
     { class: "card" },
