@@ -456,7 +456,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     } else if (style === "wristband") {
       const num = flowDice(s).int(11, 89);
       const others = PACKAGES.filter((p) => p.p1 !== s.concept).map((p) => fitPlayName(CONCEPTS[p.p1].name, { formation: s.formation }));
-      const rows = [{ num, name: fitPlayName(CONCEPTS[s.concept].name, { formation: s.formation }), real: true }];
+      const motion = s.motionMan ? s.motionType : null;
+      const rows = [{ num, name: fitPlayName(CONCEPTS[s.concept].name, { formation: s.formation, motion, shift: motion === "shift" }), real: true }];
       while (rows.length < 6) rows.push({ num: flowDice(s).int(11, 89), name: flowDice(s).pick(others) });
       rows.sort((a, b) => a.num - b.num);
       app.wristband = { num, rows, found: false };

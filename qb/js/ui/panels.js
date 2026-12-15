@@ -1,6 +1,7 @@
 import { h, kbd } from "./dom.js";
 import { readColor } from "../render/read-colors.js";
 import { CONCEPTS, DROPS, FORMATIONS, fitPlayName } from "../sim/offense.js";
+import { PLAYBOOKS } from "../sim/playbooks.js";
 import { FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { downLabel, describeSpot } from "../sim/field.js";
 import { killWord, codeFor } from "../sim/audible-codes.js";
@@ -36,6 +37,27 @@ function scoreText(sc) {
 
 const conceptLabel = (state, key) => fitPlayName((state && state.book && state.book.conceptNames && state.book.conceptNames[key]) || CONCEPTS[key].name, { formation: state && state.formation });
 
+// Fit the snap's play name to what actually runs on the field. Playbook
+// builders may strip a conditional prefix (like "Shift " on gunTrips) before
+// createSnap rolls motion, so recover the book's full name when the base name
+// matches and let fitPlayName decide from the live snap's formation and motion.
+export function snapPlayName(state, scenario) {
+  if (!state || state.killed || state.audibled) return conceptLabel(state, state && state.concept);
+  const motion = state.motionMan ? state.motionType : null;
+  const ctx = { formation: state.formation, motion, shift: motion === "shift" };
+  if (scenario && scenario.play) {
+    const bookId = (state.book && state.book.id) || scenario.book;
+    const book = bookId && PLAYBOOKS[bookId];
+    const bookPlay = book && book.plays.find((p) => p.concept === state.concept);
+    const raw = bookPlay && fitPlayName(bookPlay.name, {}) === fitPlayName(scenario.play.name, {})
+      ? bookPlay.name
+      : scenario.play.name;
+    return fitPlayName(raw, ctx);
+  }
+  const raw = (state.book && state.book.conceptNames && state.book.conceptNames[state.concept]) || CONCEPTS[state.concept].name;
+  return fitPlayName(raw, ctx);
+}
+
 // The headline: down and distance, the game situation, and the play.
 export function situationCard(app) {
   const { state, scenario, game } = app;
@@ -43,10 +65,7 @@ export function situationCard(app) {
   const f = FORMATIONS[state.formation];
   let context = "";
   if (game.mode === "daily" && scenario.score !== undefined) context = scoreText(scenario);
-  const hasShift = !!(state.motionMan && state.motionType === "shift");
-  const playLabel = scenario.play && !state.killed && !state.audibled
-    ? fitPlayName(scenario.play.name, { formation: state.formation, motion: state.motionMan ? state.motionType : null, shift: hasShift })
-    : conceptLabel(state, state.concept);
+  const playLabel = snapPlayName(state, scenario);
   return h(
     "div",
     { class: "card" },

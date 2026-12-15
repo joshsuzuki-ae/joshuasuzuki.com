@@ -14,7 +14,12 @@ import { createSnap, command, step, readyToSnap, DT } from "../qb/js/sim/engine.
 import { buildScenario, snapSetup, recordSnap } from "../qb/js/sim/game.js";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { createRng } from "../qb/js/sim/rng.js";
-import { situationCard, callCard, progressionCard } from "../qb/js/ui/panels.js";
+import { situationCard, callCard, progressionCard, snapPlayName } from "../qb/js/ui/panels.js";
+import { unpack } from "../qb/js/app/first-snaps.js";
+import { dailyRequest } from "../qb/js/app/daily-request.js";
+import { RAW_SITUATIONS } from "../qb/js/sim/situations-data.js";
+import { getSituation, startSituation } from "../qb/js/sim/situations.js";
+import { callProfile } from "../qb/js/app/situations-flow.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const audioDir = path.join(root, "qb", "audio");
@@ -446,8 +451,10 @@ test("Shift wording appears if and only if a man shifts across every book, forma
             const stripTxt = callCard(fakeApp).textAll();
             const progTxt = progressionCard(fakeApp).textAll();
             assert.equal(hasShift(stripTxt), actualShift, `e2e callCard ${i}: ${stripTxt}`);
+            const rawBookPlay = book.plays.find((p) => p.concept === s.concept);
+            const rawHasShift = !!(rawBookPlay && scen.play && fitPlayName(rawBookPlay.name, {}) === fitPlayName(scen.play.name, {}) && hasShift(rawBookPlay.name));
             if (!actualShift) assert.ok(!hasShift(sitTxt), `e2e situationCard non-shift said Shift: ${sitTxt}`);
-            else if (scen.play && hasShift(scen.play.name)) assert.ok(hasShift(sitTxt), `e2e situationCard shift dropped Shift: ${sitTxt}`);
+            else if (rawHasShift) assert.ok(hasShift(sitTxt), `e2e situationCard shift dropped Shift: ${sitTxt}`);
             assert.ok(!hasShift(progTxt), `e2e progressionCard leaked Shift: ${progTxt}`);
             // Step presnap after "set": SHIFT! bark, 1.0 s lockout, and revealUntil fire iff a man actually shifts.
             command(s, { type: "set" });
@@ -613,4 +620,214 @@ test("Shift wording appears if and only if a man shifts across every book, forma
 
   assert.ok(callsChecked >= 100000, `expected >= 100,000 calls checked, got ${callsChecked}`);
   assert.ok(surfacesChecked >= 300000, `expected >= 300,000 call surfaces checked, got ${surfacesChecked}`);
+});
+
+test("every surface takes the play name from what the snap actually does across all shipped first snaps and every NFL situation opening", () => {
+  const relayHas = (id) => has(relayId(id));
+  const hasShift = (text) => /\bShift\b/i.test(text);
+  const callText = (tokens) => tokens.map((t) => t.text).join(" | ");
+
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  class FakeNode {
+    constructor(tag, text = "") {
+      this.tag = tag;
+      this.textContent = text;
+      this.className = "";
+      this.children = [];
+      this.dataset = {};
+      this.style = { setProperty() {} };
+    }
+    setAttribute() {}
+    addEventListener() {}
+    append(...nodes) { this.children.push(...nodes); }
+    textAll() { return this.textContent + this.children.map((c) => c.textAll()).join(" "); }
+    findTag(tag) {
+      if (this.tag === tag) return this;
+      for (const c of this.children) {
+        const hit = c.findTag(tag);
+        if (hit) return hit;
+      }
+      return null;
+    }
+  }
+  globalThis.Node = FakeNode;
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (text) => new FakeNode("#text", text),
+  };
+
+  const expectedPlayLabel = (bookId, sc, s) => {
+    const actualMotion = s.motionMan ? s.motionType : null;
+    const ctx = { formation: s.formation, motion: actualMotion, shift: actualMotion === "shift" };
+    if (sc && sc.play && !s.killed && !s.audibled) {
+      const bp = PLAYBOOKS[bookId].plays.find((p) => p.concept === s.concept);
+      const raw = bp && fitPlayName(bp.name, {}) === fitPlayName(sc.play.name, {}) ? bp.name : sc.play.name;
+      return fitPlayName(raw, ctx);
+    }
+    return fitPlayName((s.book && s.book.conceptNames && s.book.conceptNames[s.concept]) || CONCEPTS[s.concept].name, { formation: s.formation });
+  };
+
+  const assertAllSurfaces = (label, bookId, fakeGame, sc, s) => {
+    const actualShift = !!(s.motionMan && s.motionType === "shift");
+    const wantLabel = expectedPlayLabel(bookId, sc, s);
+    assert.equal(snapPlayName(s, sc), wantLabel, `${label}: snapPlayName`);
+
+    const fakeApp = { state: s, scenario: sc, game: fakeGame, callTyped: true };
+    const sitCardNode = situationCard(fakeApp);
+    const boldNode = sitCardNode.findTag("b");
+    assert.ok(boldNode, `${label}: situationCard missing bold play name`);
+    assert.equal(boldNode.textContent, wantLabel, `${label}: situationCard bold label`);
+    assert.equal(hasShift(sitCardNode.textAll()), hasShift(wantLabel), `${label}: situationCard Shift wording`);
+
+    const stripTxt = callCard(fakeApp).textAll();
+    const progTxt = progressionCard(fakeApp).textAll();
+    const radio = callTokens(s.call);
+    const relay = relayTokens(radio, s.snapCount).filter((t) => t.kind !== "count" && t.kind !== "break");
+
+    assert.equal(hasShift(callText(s.call)), actualShift, `${label}: state.call`);
+    assert.equal(hasShift(stripTxt), actualShift, `${label}: callCard`);
+    assert.equal(hasShift(callText(radio)), actualShift, `${label}: radio`);
+    assert.equal(hasShift(callText(relay)), actualShift, `${label}: relay`);
+    assert.deepEqual(callClipGroups(s.call, has, { down: s.down, togo: s.togo }).missing, [], `${label}: coach clips`);
+    assert.deepEqual(callClipGroups(relay, relayHas).missing, [], `${label}: relay clips`);
+    assert.ok(!hasShift(progTxt), `${label}: progressionCard leaked Shift`);
+  };
+
+  let firstSnapsChecked = 0;
+  let shiftingFirstSnaps = 0;
+  let sawDec19Johnson = false;
+  let sitOpeningsChecked = 0;
+  let shiftingSitOpenings = 0;
+  let sawGunTripsShiftSit = false;
+  let sawUcDoublesShiftSitYes = false;
+  let sawUcDoublesShiftSitNo = false;
+
+  try {
+    // 1. Every shipped Daily first snap across all dates and all 5 playbooks.
+    const firstSnapDir = path.join(root, "qb", "data", "first-snaps");
+    const files = fs.readdirSync(firstSnapDir).filter((f) => f.endsWith(".json")).sort();
+    assert.ok(files.length >= 45, `expected >= 45 shipped first-snap dates, got ${files.length}`);
+
+    for (const fn of files) {
+      const data = JSON.parse(fs.readFileSync(path.join(firstSnapDir, fn), "utf8"));
+      for (const bookId of PLAYBOOK_ORDER) {
+        const { scenarios } = unpack(data.books[bookId]);
+        const sc = scenarios[0];
+        const req = dailyRequest(data.date, bookId);
+        const fakeGame = {
+          mode: "daily",
+          knobs: req.knobs,
+          options: { ...req.options, terminology: "book" },
+          stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0 },
+          snaps: [],
+          index: 0,
+          total: 5,
+          runCred: sc.runCredibility ?? 0.5,
+          formationsUsed: {},
+          used: {},
+        };
+        const s = createSnap({ ...snapSetup(fakeGame, sc), auto: true });
+        const actualShift = !!(s.motionMan && s.motionType === "shift");
+        firstSnapsChecked++;
+        if (actualShift) shiftingFirstSnaps++;
+
+        assertAllSurfaces(`daily ${data.date} ${bookId}`, bookId, fakeGame, sc, s);
+
+        if (data.date === "2026-12-19" && bookId === "johnson") {
+          sawDec19Johnson = true;
+          assert.equal(s.formation, "gunTrips");
+          assert.equal(s.concept, "slantFlat");
+          assert.equal(actualShift, true, "Dec 19 Johnson should shift Y");
+          assert.equal(snapPlayName(s, sc), "Shift Slant-Flat");
+          assert.match(callText(s.call), /\bY-Shift\b/);
+        }
+
+        // Checks at the line drop pre-snap Shift on the situation card while keeping call surfaces accurate.
+        if (actualShift) {
+          const sKill = createSnap({ ...snapSetup(fakeGame, sc), auto: true });
+          if (command(sKill, { type: "kill" })) {
+            const killLabel = expectedPlayLabel(bookId, sc, sKill);
+            assert.ok(!hasShift(killLabel), `daily ${data.date} ${bookId} kill kept Shift: ${killLabel}`);
+            assert.equal(snapPlayName(sKill, sc), killLabel);
+            assert.equal(situationCard({ state: sKill, scenario: sc, game: fakeGame, callTyped: true }).findTag("b").textContent, killLabel);
+          }
+          s.result = { kind: "incomplete", yards: 0 };
+          const rec = recordSnap(fakeGame, sc, s);
+          assert.ok(!hasShift(rec.concept), `daily ${data.date} ${bookId} recordSnap leaked Shift: ${rec.concept}`);
+        }
+      }
+    }
+
+    // 2. Every real NFL Situation opening across all 30 situations x all 5 playbooks (plus multi-rep sweep for shifting gunTrips & ucDoubles).
+    for (const rawSit of RAW_SITUATIONS) {
+      const sit = getSituation(rawSit.id);
+      for (const bookId of PLAYBOOK_ORDER) {
+        for (let rep = 1; rep <= 3; rep++) {
+          const sitGame = startSituation(sit);
+          const series = sitGame.series;
+          const sitDice = createRng(`sit:${sit.id}:${rep}`);
+          const profile = callProfile(series, sit.goal);
+          const sitObj = {
+            down: series.down,
+            togo: series.togo,
+            los: series.los,
+            ballX: series.ballX,
+            quarter: series.quarter,
+            clock: series.clock,
+            score: series.us - series.them,
+            passOnly: !!(profile && (profile.mode === "twoMin" || profile.mode === "chase")),
+            ...(profile ? { situationCall: profile } : null),
+          };
+          const sc = buildScenario(sitDice, sitObj, KNOBS, { book: bookId });
+          if (profile && profile.urgent) sc.motion = null;
+          const fakeGame = {
+            mode: "situation",
+            knobs: KNOBS,
+            options: { playbook: bookId, terminology: "book" },
+            stats: { att: 0, comp: 0, yds: 0, td: 0, ints: 0, sacks: 0 },
+            snaps: [],
+            index: 0,
+            total: Infinity,
+            runCred: sc.runCredibility ?? 0.5,
+            formationsUsed: {},
+            used: {},
+          };
+          const s = createSnap({ ...snapSetup(fakeGame, sc), auto: true });
+          const actualShift = !!(s.motionMan && s.motionType === "shift");
+          sitOpeningsChecked++;
+          if (actualShift) shiftingSitOpenings++;
+
+          assertAllSurfaces(`sit ${sit.id} r${rep} ${bookId}`, bookId, fakeGame, sc, s);
+
+          if (bookId === "johnson" && s.concept === "slantFlat") {
+            if (s.formation === "gunTrips" && actualShift) {
+              sawGunTripsShiftSit = true;
+              assert.equal(snapPlayName(s, sc), "Shift Slant-Flat");
+            }
+            if (s.formation === "ucDoubles") {
+              if (actualShift) {
+                sawUcDoublesShiftSitYes = true;
+                assert.equal(snapPlayName(s, sc), "Shift Slant-Flat");
+              } else {
+                sawUcDoublesShiftSitNo = true;
+                assert.equal(snapPlayName(s, sc), "Slant-Flat");
+              }
+            }
+          }
+        }
+      }
+    }
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+  }
+
+  assert.ok(firstSnapsChecked >= 225, `expected >= 225 shipped first snaps, got ${firstSnapsChecked}`);
+  assert.ok(shiftingFirstSnaps >= 40, `expected >= 40 shifting first snaps, got ${shiftingFirstSnaps}`);
+  assert.ok(sawDec19Johnson, "2026-12-19 Johnson first snap must be checked");
+  assert.ok(sitOpeningsChecked >= 450, `expected >= 450 situation openings, got ${sitOpeningsChecked}`);
+  assert.ok(shiftingSitOpenings >= 20, `expected >= 20 shifting situation openings, got ${shiftingSitOpenings}`);
+  assert.ok(sawGunTripsShiftSit, "shifting gunTrips Shift Slant-Flat situation opening must be exercised");
+  assert.ok(sawUcDoublesShiftSitYes || sawUcDoublesShiftSitNo, "ucDoubles Shift Slant-Flat situation opening must be exercised");
 });
