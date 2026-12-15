@@ -5499,3 +5499,216 @@ test("Y Shift holds a full 1.0 s legal set in sim time while non-shift set motio
   assert.ok(/m\.doneT\s*>=\s*\(m\.type === "shift" \? 0\.65 : 0\.25\)/.test(mainSrc), "Hut! cadence must trigger at 0.65 s for shifts and 0.25 s for other motions");
 });
 
+test("drawn separator keeps locked block pairs together, bounds 1-frame jumps across all 5 books (3D + 2D), and resolves inverted free pairs smoothly", async () => {
+  if (!globalThis.location) globalThis.location = { search: "" };
+  const m = await modules();
+  const pic = await load("hc/js/picture.js");
+  const { PLAYBOOK_ORDER } = await load("qb/js/sim/playbooks.js");
+  const { FORMATIONS } = m.offense;
+  const team = m.roster.createTeam();
+
+  // Collect every unique play-sheet call across all 5 books and all sections.
+  const defaultSit = { down: 1, togo: 10, los: 30, ballX: 26.67, quarter: 1, clock: 900, margin: 0, timeouts: 3 };
+  const uniqueCalls = [];
+  const seen = new Set();
+  for (const bookId of PLAYBOOK_ORDER) {
+    const inst = m.install.installFor(bookId);
+    for (const sec of Object.keys(m.sheet.SECTIONS)) {
+      const sit =
+        sec === "redZone" ? { ...defaultSit, los: 85 } :
+        sec === "goalLine" ? { ...defaultSit, los: 97 } :
+        sec === "backedUp" ? { ...defaultSit, los: 6 } :
+        sec === "thirdShort" ? { ...defaultSit, down: 3, togo: 2 } :
+        sec === "thirdMedium" ? { ...defaultSit, down: 3, togo: 5 } :
+        sec === "thirdLong" ? { ...defaultSit, down: 3, togo: 10 } :
+        sec === "fourth" ? { ...defaultSit, down: 4, togo: 2 } :
+        sec === "twoMinute" ? { ...defaultSit, quarter: 2, clock: 75 } :
+        sec === "fourMinute" ? { ...defaultSit, quarter: 4, clock: 180, margin: 7 } :
+        defaultSit;
+      for (const qc of m.sheet.quickCalls(inst, sec, sit)) {
+        const c = qc.call;
+        const key = `${c.book}|${c.personnel}|${c.formation}|${c.play}|${c.motion}|${c.protection}|${c.tag}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        uniqueCalls.push(c);
+      }
+    }
+  }
+  assert.ok(uniqueCalls.length >= 100, `expected full 5-book play sheet (>=100 calls, got ${uniqueCalls.length})`);
+
+  const covs = ["cover3", "cover1", "cover0"];
+  for (const mode of [
+    { name: "3D", on3d: true, figScale: 1.14 },
+    { name: "2D", on3d: false, figScale: 1.25 },
+  ]) {
+    let rushApartFrames = 0;
+    let totalApartFrames = 0;
+    let maxSepJump = 0;
+    let maxSepDelta = 0;
+    let lockedPairTicks = 0;
+    for (let ci = 0; ci < uniqueCalls.length; ci++) {
+      const c = uniqueCalls[ci];
+      const cov = covs[ci % covs.length];
+      const form = FORMATIONS[c.formation];
+      const pers = ["21", "12", "13", "22"].includes(c.personnel) ? "base" : "nickel";
+      const play = m.snap.createPlay({
+        call: c,
+        defense: { coverage: cov, personnel: pers, front: "four", blitz: cov === "cover0" ? 6 : 5, press: 0, disguise: 0, shell: null, leverage: 0 },
+        sit: { down: 1, toGo: 10, los: 30, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
+        seed: 100 + ci,
+        team,
+        lineup: m.roster.lineupFor(team, form),
+      });
+      const sep = pic.createDrawnSeparator();
+      const prevDrawn = new Map();
+      const prevRaw = new Map();
+      const prevOff = new Map();
+      let liveTick = 0;
+      for (let tick = 0; tick < 1200; tick++) {
+        const done = play.tick();
+        const s = play.state;
+        const all = [...s.offense, ...s.defense];
+        const raw = new Map();
+        for (const p of all) raw.set(p.id, [p.x, p.y]);
+        const restore = sep.apply(s, { figScale: mode.figScale, dt: 1 / 60, cut: tick === 0, on3d: mode.on3d });
+        if (s.phase !== "presnap" && s.phase !== "dead") {
+          liveTick++;
+          if (!s.hc?.runFilm) {
+            let rushApart = false;
+            let anyApart = false;
+            for (const b of s.offense) {
+              if (b.down > 0) continue;
+              if (b.block && b.block.engaged && b.block.rusherId) {
+                const d = s.byId[b.block.rusherId];
+                if (d && !(d.down > 0) && d.rush && d.rush.phase === "engaged" && d.rush.blockerId === b.id) {
+                  lockedPairTicks++;
+                  const ra = raw.get(b.id);
+                  const rb = raw.get(d.id);
+                  const rawD = Math.hypot(rb[0] - ra[0], rb[1] - ra[1]);
+                  const drawnD = Math.hypot(d.x - b.x, d.y - b.y);
+                  if (rawD <= 1.55 && drawnD > 1.55) {
+                    rushApart = true;
+                    anyApart = true;
+                  }
+                }
+              }
+              if (b.screenBlock && b.screenBlock.engaged) {
+                const d = s.byId[b.screenBlock.engaged];
+                if (d && !(d.down > 0)) {
+                  lockedPairTicks++;
+                  const ra = raw.get(b.id);
+                  const rb = raw.get(d.id);
+                  const rawD = Math.hypot(rb[0] - ra[0], rb[1] - ra[1]);
+                  const drawnD = Math.hypot(d.x - b.x, d.y - b.y);
+                  if (rawD <= 1.55 && drawnD > 1.55) anyApart = true;
+                }
+              }
+            }
+            if (rushApart) rushApartFrames++;
+            if (anyApart) totalApartFrames++;
+          }
+          if (liveTick > 1) {
+            for (const p of all) {
+              const [rx, ry] = raw.get(p.id);
+              const ox = p.x - rx;
+              const oy = p.y - ry;
+              const po = prevOff.get(p.id) || [0, 0];
+              const pd = prevDrawn.get(p.id);
+              const pr = prevRaw.get(p.id);
+              if ((Math.hypot(ox, oy) > 1e-4 || Math.hypot(po[0], po[1]) > 1e-4) && pd && pr) {
+                const sd = Math.hypot(ox - po[0], oy - po[1]);
+                const rawStep = Math.hypot(rx - pr[0], ry - pr[1]);
+                const j = Math.hypot(p.x - pd[0], p.y - pd[1]);
+                if (sd > maxSepDelta) maxSepDelta = sd;
+                if (j > rawStep && j > maxSepJump) maxSepJump = j;
+              }
+            }
+          }
+        }
+        prevDrawn.clear();
+        prevRaw.clear();
+        prevOff.clear();
+        for (const p of all) {
+          const [rx, ry] = raw.get(p.id);
+          prevDrawn.set(p.id, [p.x, p.y]);
+          prevRaw.set(p.id, [rx, ry]);
+          prevOff.set(p.id, [p.x - rx, p.y - ry]);
+        }
+        restore();
+        if (done) break;
+      }
+    }
+    assert.ok(lockedPairTicks > 20000, `${mode.name}: expected >20k locked pair-ticks, got ${lockedPairTicks}`);
+    assert.equal(rushApartFrames, 0, `${mode.name}: rush/pass-block locked pairs must never be drawn apart (${rushApartFrames} frames)`);
+    assert.ok(totalApartFrames <= 2, `${mode.name}: total locked-apart frames too high (${totalApartFrames})`);
+    assert.ok(maxSepDelta <= 0.60, `${mode.name}: largest 1-frame separator delta ${maxSepDelta.toFixed(3)} yd must stay <= 0.60 yd`);
+    assert.ok(maxSepJump < 0.75, `${mode.name}: largest 1-frame separator-amplified jump ${maxSepJump.toFixed(3)} yd must stay < 0.75 yd`);
+  }
+
+  // I Pro Drift 3D double-team check: RG and DT stay locked through C's slide with zero pop.
+  const driftCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "none", protection: "slide", play: "drift", tempo: "normal" });
+  const driftPlay = m.snap.createPlay({
+    call: driftCall,
+    defense: { coverage: "cover3", personnel: "base", front: "four", blitz: 5, press: 0, disguise: 0, shell: null, leverage: 0 },
+    sit: { down: 1, toGo: 10, los: 30, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
+    seed: 11,
+    team,
+    lineup: m.roster.lineupFor(team, FORMATIONS.iPro),
+  });
+  const driftSep = pic.createDrawnSeparator();
+  let cSlideFrames = 0;
+  let prevRG = null;
+  let prevDT = null;
+  for (let tick = 0; tick < 500; tick++) {
+    const done = driftPlay.tick();
+    const s = driftPlay.state;
+    const rg = s.byId.o_RG;
+    const dt = s.byId[rg?.block?.rusherId || "d_RDT"];
+    const c = s.byId.o_C;
+    const rRG = [rg.x, rg.y];
+    const rDT = [dt.x, dt.y];
+    const restore = driftSep.apply(s, { figScale: 1.14, dt: 1 / 60, cut: tick === 0, on3d: true });
+    if (s.phase !== "presnap" && s.phase !== "dead" && rg.block?.engaged && dt.rush?.phase === "engaged" && dt.rush.blockerId === rg.id) {
+      const rawD = Math.hypot(rDT[0] - rRG[0], rDT[1] - rRG[1]);
+      const drawnD = Math.hypot(dt.x - rg.x, dt.y - rg.y);
+      if (Math.min(Math.hypot(c.x - rg.x, c.y - rg.y), Math.hypot(c.x - dt.x, c.y - dt.y)) < 1.5) {
+        cSlideFrames++;
+        if (rawD <= 1.15) assert.ok(drawnD <= 1.20, `iPro Drift: RG-DT opened to ${drawnD.toFixed(2)} yd while C slid (raw ${rawD.toFixed(2)})`);
+      }
+      if (prevRG) assert.ok(Math.hypot(rg.x - prevRG[0], rg.y - prevRG[1]) < 0.35, "iPro Drift: RG jumped during lock");
+      if (prevDT) assert.ok(Math.hypot(dt.x - prevDT[0], dt.y - prevDT[1]) < 0.35, "iPro Drift: DT jumped during lock");
+      prevRG = [rg.x, rg.y];
+      prevDT = [dt.x, dt.y];
+    }
+    restore();
+    if (done) break;
+  }
+  assert.ok(cSlideFrames >= 50, `iPro Drift: expected C slide near RG-DT for >=50 frames, got ${cSlideFrames}`);
+
+  // Free-man inversion recovery: two unblocked men who pass each other in the sim
+  // swing smoothly around to their true raw sides without sticking inverted or jumping.
+  const freeSep = pic.createDrawnSeparator();
+  const a = { id: "o_X", side: "O", pos: "WR", x: 26.0, y: 35.0, vx: 0, vy: 6, down: 0 };
+  const b = { id: "d_CB1", side: "D", pos: "CB", x: 26.0, y: 35.6, vx: 0, vy: -6, down: 0 };
+  const st = { phase: "live", los: 30, t: 1.0, offense: [a], defense: [b], byId: { o_X: a, d_CB1: b }, ball: { carrier: null } };
+  let r0 = freeSep.apply(st, { figScale: 1.14, dt: 1 / 60, cut: true, on3d: true });
+  let lastAx = a.x, lastAy = a.y, lastBx = b.x, lastBy = b.y;
+  r0();
+  let resolved = false;
+  for (let f = 1; f <= 18; f++) {
+    a.y += 0.10;
+    b.y -= 0.10;
+    st.t += 1 / 60;
+    const rawDy = b.y - a.y;
+    const restore = freeSep.apply(st, { figScale: 1.14, dt: 1 / 60, cut: false, on3d: true });
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    assert.ok(d >= 0.55, `free crossing clipped to ${d.toFixed(2)} yd at frame ${f}`);
+    assert.ok(Math.hypot(a.x - lastAx, a.y - lastAy) < 0.50, `free crossing jumped o_X at frame ${f}`);
+    assert.ok(Math.hypot(b.x - lastBx, b.y - lastBy) < 0.50, `free crossing jumped d_CB1 at frame ${f}`);
+    if (rawDy < -0.5 && (b.y - a.y) * rawDy > 0) resolved = true;
+    lastAx = a.x; lastAy = a.y; lastBx = b.x; lastBy = b.y;
+    restore();
+  }
+  assert.ok(resolved, "free crossing pair must flip to their true raw sides after passing");
+});
+
