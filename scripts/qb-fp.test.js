@@ -2195,3 +2195,20 @@ test("#179 call rules in first person: checked calls speak code word only and sh
     assert.equal(hasShortFirstRead(sc20.concept), false, `<=25s snap ${i} (${sc20.concept}) has no short first read`);
   }
 });
+
+test("spike, kneel, and new snap clear any previous play's bark and stop pumping stale events during sitSnap", () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const startSitSnapMatch = mainSrc.match(/function startSitSnap\(kind\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(startSitSnapMatch, "startSitSnap exists in qb/fp/js/main.js");
+  assert.match(startSitSnapMatch[0], /flow\.pumpEvents\(\);\s*clearBark\(\);/, "startSitSnap drains pending events and clears previous play's bark");
+
+  const snapStartingMatch = mainSrc.match(/snapStarting\(\)\s*\{[\s\S]*?\n    \},/);
+  assert.ok(snapStartingMatch, "snapStarting exists in qb/fp/js/main.js");
+  assert.match(snapStartingMatch[0], /clearBark\(\);/, "snapStarting clears previous play's bark on a new snap");
+
+  const clearBarkMatch = mainSrc.match(/function clearBark\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(clearBarkMatch, "clearBark exists in qb/fp/js/main.js");
+  assert.match(clearBarkMatch[0], /bark\.textContent = "";[\s\S]*bark\.hidden = true;/, "clearBark clears bark text and hides the element");
+
+  assert.match(mainSrc, /if \(!app\.sitSnap && !app\.sideline\) flow\.pumpEvents\(\);/, "tickHud does not pump stale play events during spike/kneel or sideline");
+});

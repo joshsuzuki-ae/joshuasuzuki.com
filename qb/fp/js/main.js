@@ -634,6 +634,10 @@ function buildSitSnapState(kind, base, series) {
 function startSitSnap(kind) {
   const info = sitCtrl.availableActions();
   if (!info || !info.series || app.sitSnap) return false;
+  flow.pumpEvents();
+  clearBark();
+  pendingSackHud = null;
+  shownSackHold = false;
   clearSitBanner();
   lowerThird.hidden = true;
   radio.hidden = true;
@@ -801,6 +805,8 @@ function triggerSitSpike() {
   const info = sitCtrl.availableActions();
   if (!info || !info.spike || app.sitSnap) return false;
   if (info.spikeRunoff && (info.spikeRunoff.hitsTwoMin || info.spikeRunoff.expires)) {
+    flow.pumpEvents();
+    clearBark();
     return sitCtrl.doSpike();
   }
   return startSitSnap("spike");
@@ -813,7 +819,11 @@ function triggerSitKneel() {
   if (s.running && s.playClock > 2) {
     const bleed = Math.max(0, s.playClock - 2);
     const hits2mw = (s.quarter === 2 || s.quarter === 4) && !s.twoMinute && s.clock > 120 && s.clock - bleed <= 120;
-    if (hits2mw || s.clock <= bleed) return sitCtrl.doKneel();
+    if (hits2mw || s.clock <= bleed) {
+      flow.pumpEvents();
+      clearBark();
+      return sitCtrl.doKneel();
+    }
   }
   return startSitSnap("kneel");
 }
@@ -1835,7 +1845,7 @@ function tickHud() {
   } else rhythm.hidden = true;
 
   // The play log as barks and game events, the beats and the caption.
-  flow.pumpEvents();
+  if (!app.sitSnap && !app.sideline) flow.pumpEvents();
   if (playCard.isOpen(s)) syncPlayCard();
 }
 
@@ -1862,6 +1872,7 @@ let barkTimer = null;
 function clearBark() {
   cancel(barkTimer);
   barkTimer = null;
+  bark.textContent = "";
   bark.hidden = true;
 }
 
@@ -2357,6 +2368,7 @@ function showSituationPicker() {
 function showSituationSummary() {
   const g = app.game;
   if (!g || !g.situation) return showMenu();
+  clearBark();
   clearSitBanner();
   app.sitSnap = null;
   app.sideline = null;
