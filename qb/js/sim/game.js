@@ -2,8 +2,8 @@ import { createRng } from "./rng.js";
 import { ROAD_CROWD_NOISE } from "./knobs.js";
 import { clamp } from "./geom.js";
 import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP } from "./field.js";
-import { PACKAGES, CONCEPTS, checkReleaser } from "./offense.js";
-import { pickBookPlay, bookSetup, bookPackages, isClockStatic } from "./playbooks.js";
+import { PACKAGES, CONCEPTS, checkReleaser, fitPlayName } from "./offense.js";
+import { pickBookPlay, bookSetup, bookPackages, bookConceptName, isClockStatic } from "./playbooks.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { createSnap, command, step, autoThrowType } from "./engine.js";
 import { gradeSnap, passerRating, dayGrade } from "./grading.js";
@@ -65,11 +65,12 @@ function coachTip(rng, sit, tend, pkg) {
   const top = tend.families[0];
   const base = beatsTerms(CONCEPTS[pkg.p1]);
   const killOnly = beatsTerms(CONCEPTS[pkg.p2]).filter((t) => !base.includes(t));
+  const killName = pkg.book ? bookConceptName(pkg.book, pkg.p2, { formation: pkg.formation }) : fitPlayName(CONCEPTS[pkg.p2].name, { formation: pkg.formation });
   const tips = [
     `They love ${top[0]} here: ${Math.round(top[1] * 100)}% of the time.`,
     tend.blitz > 0.22 ? `Watch for pressure: they bring it ${Math.round(tend.blitz * 100)}% of the time in this spot.` : null,
     tend.sim > 0.06 ? "They like to show six and drop out. Count who's really coming." : null,
-    killOnly.length ? `If it's ${killOnly[0]}, don't be afraid to kill to ${CONCEPTS[pkg.p2].name}.` : null,
+    killOnly.length ? `If it's ${killOnly[0]}, don't be afraid to kill to ${killName}.` : null,
     sit.down === 3 ? `It's 3rd and ${Math.round(sit.togo)}: get it past the sticks.` : null,
     sit.los >= 65 && sit.los < 75
       ? "In field-goal range. Don't take a sack."
@@ -341,7 +342,7 @@ export function snapSetup(game, scenario) {
     runCredibility: scenario.runCredibility,
     opponent: scenario.opponent || null,
     auto: true,
-    book: scenario.book ? bookSetup(scenario.book, scenario.play) : null,
+    book: scenario.book ? bookSetup(scenario.book, scenario.play, scenario.formation) : null,
     formationRepeat: !!scenario.formationRepeat,
     ...(scenario.snapCount != null ? { snapCount: scenario.snapCount } : null),
     ...(scenario.motion !== undefined ? { motion: scenario.motion } : null),
@@ -394,7 +395,13 @@ export function recordSnap(game, scenario, state) {
     if (r.kind === "int") s.ints += 1;
     if (r.kind === "sack") s.sacks += 1;
   }
-  const entry = { scenario, result: r, grade, coverage: grade.coverage, concept: CONCEPTS[state.concept].name };
+  const entry = {
+    scenario,
+    result: r,
+    grade,
+    coverage: grade.coverage,
+    concept: fitPlayName(CONCEPTS[state.concept].name, { formation: state.formation, motion: state.motionMan ? state.motionType : null }),
+  };
   const gained = ["complete", "run", "scramble"].includes(r.kind) ? r.yards : 0;
   entry.firstDown = !r.td && gained >= scenario.togo;
   game.snaps.push(entry);

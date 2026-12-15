@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createGameEvents } from "../qb/js/app/game-events.js";
+import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { callProfile, createSituationsController } from "../qb/js/app/situations-flow.js";
 import { situationClockTools, situationPickerModal, situationScorebug, situationSideCard, situationSummaryModal } from "../qb/js/ui/situations-ui.js";
 import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
-import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, pickBookPlay, hasShortFirstRead, bookConceptName } from "../qb/js/sim/playbooks.js";
-import { FORMATIONS, CONCEPTS, conceptRoutes } from "../qb/js/sim/offense.js";
+import { applyPlay, playDuration } from "../qb/js/sim/series.js";
+import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, bookPackages, pickBookPlay, hasShortFirstRead, bookConceptName } from "../qb/js/sim/playbooks.js";
+import { FORMATIONS, CONCEPTS, conceptRoutes, fitPlayName } from "../qb/js/sim/offense.js";
 import { ROUTES } from "../qb/js/sim/routes.js";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
 import { buildScenario, createGame, snapSetup } from "../qb/js/sim/game.js";
@@ -91,7 +92,7 @@ function makeHarness({ skipAnalyze = false } = {}) {
     clock: fakeClock,
   });
   sitCtrl = createSituationsController({ app, flow, prefs, ui });
-  return { app, flow, sitCtrl, log, prefs };
+  return { app, flow, sitCtrl, log, prefs, events };
 }
 
 test("Situations flow runs two-minute drill with live clock, timeout/spike/FG, and final summary", () => {
@@ -1104,38 +1105,44 @@ test("Checked calls use the book's own concept name in label, relay, and line re
   const relayHas = (id) => has(relayId(id));
 
   const cases = [
-    ["mccarthy", "slantFlat", "Dragon"],
-    ["mccarthy", "verts", "All-Go"],
-    ["shanahan", "drive", "Shallow"],
-    ["shanahan", "paBoot", "Boot Keeper"],
-    ["shanahan", "zoneRun", "Wide Zone"],
-    ["reid", "mesh", "Bunch Mesh"],
-    ["johnson", "paBoot", "Boot Flood"],
-    ["johnson", "zoneRun", "Duo"],
-    ["mcvay", "zoneRun", "Duo"],
+    ["mccarthy", "slantFlat", "Dragon", null],
+    ["mccarthy", "verts", "All-Go", null],
+    ["shanahan", "drive", "Shallow", null],
+    ["shanahan", "paBoot", "Boot Keeper", null],
+    ["shanahan", "zoneRun", "Wide Zone", null],
+    ["shanahan", "rbScreen", "RB Screen", "gunTrey"],
+    ["mcvay", "leakShot", "Leak Shot", "gunTrips"],
+    ["mcvay", "leakShot", "13 Leak Shot", "tight13"],
+    ["reid", "mesh", "Mesh", "gunTrips"],
+    ["reid", "mesh", "Bunch Mesh", "gunBunch"],
+    ["johnson", "paBoot", "Boot Flood", null],
+    ["johnson", "zoneRun", "Duo", null],
+    ["mcvay", "zoneRun", "Duo", null],
   ];
 
-  for (const [book, concept, expected] of cases) {
-    assert.equal(bookConceptName(book, concept), expected);
+  for (const [book, concept, expected, formation] of cases) {
+    assert.equal(bookConceptName(book, concept, formation ? { formation } : {}), expected);
     const play = PLAYBOOKS[book].plays.find((p) => p.concept !== concept) || PLAYBOOKS[book].plays[0];
+    const fk = formation || play.formations[0];
     const s = createSnap({
-      formation: play.formations[0],
+      formation: fk,
       concept: play.concept,
       kill: concept,
       coverage: "cover3",
       terminology: "book",
-      book: bookSetup(book, play),
+      book: bookSetup(book, play, fk),
       knobs: KNOBS,
       seed: 11,
     });
-    assert.ok(s.call.some((t) => t.text === `Kill ${expected}`), `${book} pre-kill token names ${expected}`);
+    assert.ok(s.call.some((t) => t.text === `Kill ${expected}`), `${book} (${fk}) pre-kill token names ${expected}: ${s.call.map((t) => t.text).join(" | ")}`);
     command(s, { type: "set" });
     command(s, { type: "kill" });
-    assert.ok(s.call.some((t) => t.text === `Kill → ${expected}`), `${book} killed label names ${expected}`);
+    assert.ok(s.call.some((t) => t.text === `Kill → ${expected}`), `${book} (${fk}) killed label names ${expected}: ${s.call.map((t) => t.text).join(" | ")}`);
     const killRelay = relayTokens(callTokens(s.call), 1);
-    assert.ok(killRelay.some((t) => t.text === `Kill → ${expected}` && t.speak === expected.replace(/-/g, " ")), `${book} killed relay uses ${expected}`);
-    assert.deepEqual(callClipGroups(s.call, has).missing, [], `${book} killed coach audio`);
-    assert.deepEqual(callClipGroups(killRelay.filter((t) => t.kind !== "count" && t.kind !== "break"), relayHas).missing, [], `${book} killed relay audio`);
+    const speakWant = expected.replace(/^13\b/, "one three").replace(/-/g, " ");
+    assert.ok(killRelay.some((t) => t.text === `Kill → ${expected}` && t.speak === speakWant), `${book} (${fk}) killed relay uses ${expected}`);
+    assert.deepEqual(callClipGroups(s.call, has).missing, [], `${book} (${fk}) killed coach audio`);
+    assert.deepEqual(callClipGroups(killRelay.filter((t) => t.kind !== "count" && t.kind !== "break"), relayHas).missing, [], `${book} (${fk}) killed relay audio`);
   }
 
   // Live flow: McCarthy audibles to slantFlat ("Dragon"), then presses R at the line to replay the checked call.
@@ -1157,6 +1164,176 @@ test("Checked calls use the book's own concept name in label, relay, and line re
   assert.ok(audRelay.some((t) => t.text === "Audible → Dragon" && t.speak === "Dragon"));
   assert.deepEqual(callClipGroups(h.app.flow.script.lines, has).missing, []);
   assert.deepEqual(callClipGroups(audRelay.filter((t) => t.kind !== "count" && t.kind !== "break"), relayHas).missing, []);
+
+  // No-huddle R replay during coordinator's opening read after an audible OR kill refreshes script to the checked call and keeps clock running (lineReplay).
+  for (const checkKind of ["audible", "kill"]) {
+    const nh = makeHarness({ skipAnalyze: true });
+    nh.prefs.playbook = "mccarthy";
+    nh.sitCtrl.start("2021-div-chiefs-13-seconds-fg", { playbook: "mccarthy", seed: `nohuddle-${checkKind}`, asyncAnalyze: false });
+    assert.equal(nh.app.huddle, false, "13-second drill starts at the line with no huddle");
+    assert.equal(nh.app.flow.stage, "call", "coordinator's opening read is still playing");
+    const target = checkKind === "audible" ? "mesh" : nh.app.state.killConcept;
+    assert.equal(nh.flow.act(checkKind === "audible" ? { type: "audible", concept: target } : { type: "kill" }), true);
+    const want = `${checkKind === "audible" ? "Audible" : "Kill"} → ${bookConceptName("mccarthy", target, { formation: nh.app.state.formation })}`;
+    assert.ok(nh.app.state.call.some((t) => t.text === want), `checked call line has ${want}`);
+    nh.flow.replayTheCall();
+    assert.equal(nh.app.flow.lineReplay, true, `no-huddle replay during opening read (${checkKind}) sets lineReplay`);
+    assert.equal(nh.app.flow.replaying, false, `no-huddle replay during opening read (${checkKind}) does not freeze play clock`);
+    const nhLines = nh.app.flow.script.lines.map((l) => l.text);
+    assert.ok(nhLines.includes(want), `no-huddle replay (${checkKind}) names checked call "${want}": ${nhLines.join(" | ")}`);
+  }
+
+  // Unified play-name rule across all 5 books' openings (packages + situations): formation, personnel, and motion words appear only when carried by the call.
+  for (const book of PLAYBOOK_ORDER) {
+    for (const pkg of bookPackages(book)) {
+      const f = FORMATIONS[pkg.formation];
+      const sc = {
+        down: 1, togo: 10, los: 30, ballX: 26.67, quarter: "Q1", clock: "10:00", score: 0,
+        formation: pkg.formation, concept: pkg.p1, kill: pkg.p2, coverage: "cover3", dir: 1,
+        book, play: pkg.play, seed: 19,
+      };
+      const s = createSnap(snapSetup({ knobs: KNOBS, options: { terminology: "book" } }, sc));
+      const callStr = s.call.map((t) => t.text).join(" | ");
+      if (!/\bbunch\b/i.test(f.name)) assert.doesNotMatch(callStr, /\bBunch Mesh\b/i, `${book}/${pkg.formation}: ${callStr}`);
+      if (f.personnel !== "13") assert.doesNotMatch(callStr, /\b13 Leak Shot\b/i, `${book}/${pkg.formation}: ${callStr}`);
+      if (!s.motionMan || s.motionType !== "jet") assert.doesNotMatch(callStr, /\b(Jet Sweep|Snap-Motion)\b/i, `${book}/${pkg.formation}: ${callStr}`);
+      assert.deepEqual(callClipGroups(s.call, has).missing, [], `${book}/${pkg.formation} opening coach clips`);
+      const rel = relayTokens(callTokens(s.call), s.snapCount).filter((t) => t.kind !== "count" && t.kind !== "break");
+      assert.deepEqual(callClipGroups(rel, relayHas).missing, [], `${book}/${pkg.formation} opening relay clips`);
+    }
+  }
+});
+
+test("Situations run film holds scorebug, barks, sounds, and holds until the run ends or is skipped", () => {
+  const stepRunToFilm = (h) => {
+    const s = h.app.state;
+    while (h.app.huddle) {
+      h.flow.skipAhead();
+      h.flow.tick(0.5);
+    }
+    h.flow.doSnap();
+    for (let k = 0; k < 360 && s.phase === "presnap"; k++) {
+      h.flow.tick(0.02);
+      if (k % 90 === 89 && s.phase === "presnap") h.flow.doSnap();
+    }
+    assert.ok(
+      s.phase === "live" || h.app.runFilm,
+      `run snap left presnap (phase=${s.phase}, huddle=${h.app.huddle}, atLine=${s.atLine}, huts=${s.huts}/${s.snapCount}, queued=${s.queuedHuts}, auto=${JSON.stringify(s.auto)}, motion=${JSON.stringify(s.motion && { done: s.motion.done, idx: s.motion.idx, settle: !!s.motion.settle })}, keying=${!!h.app.keying})`,
+    );
+    for (let i = 0; i < 300 && !h.app.runFilm; i++) {
+      h.flow.tick(0.02);
+    }
+    assert.ok(h.app.runFilm, "handoff starts run film");
+  };
+
+  // Run across multiple four-minute situations & books, testing both full playback and skipFilm(),
+  // plus high-stakes edge cases (TD / pendingTry, turnover on downs, two-minute warning, clock zero).
+  const runCases = [
+    { sitId: "2023-wc-lions-407-1to", book: "shanahan", seed: "proof-run-5", skip: false, mutate: null },
+    { sitId: "2023-wc-lions-407-1to", book: "shanahan", seed: "proof-run-5", skip: true, mutate: null },
+    { sitId: "2023-wc-lions-407-1to", book: "shanahan", seed: "proof-run-5", skip: false, mutate: (ser) => { ser.los = 96; ser.togo = 4; } }, // TD -> pendingTry hold & TD bark
+    { sitId: "2023-wc-lions-407-1to", book: "shanahan", seed: "proof-run-1", skip: false, mutate: (ser) => { ser.down = 4; ser.togo = 9; } }, // Turnover on downs -> over hold
+    { sitId: "2023-wc-lions-407-1to", book: "shanahan", seed: "proof-run-5", skip: false, mutate: (ser) => { ser.clock = 122; ser.twoMinute = false; } }, // Two-minute warning bark
+    { sitId: "2023-wc-lions-407-1to", book: "shanahan", seed: "proof-run-5", skip: true, mutate: (ser) => { ser.clock = 2; ser.twoMinute = true; } }, // Clock runs out -> over hold
+  ];
+
+  withFakeDom(({ allText }) => {
+    for (const tc of runCases) {
+      const h = makeHarness({ skipAnalyze: true });
+      h.prefs.playbook = tc.book;
+      const emitted = [];
+      for (const evName of [EV.WHISTLE, EV.TOUCHDOWN, EV.RESULT, EV.FIRST_DOWN]) {
+        h.events.on(evName, () => emitted.push(evName));
+      }
+      const game = h.sitCtrl.start(tc.sitId, { playbook: tc.book, seed: tc.seed, asyncAnalyze: false });
+      const ser = game.sitGame.series;
+      if (tc.mutate) {
+        const prevLos = ser.los;
+        tc.mutate(ser);
+        const dLos = ser.los - prevLos;
+        h.app.state.down = ser.down;
+        h.app.state.togo = ser.togo;
+        h.app.state.los = ser.los;
+        h.app.scenario.down = ser.down;
+        h.app.scenario.togo = ser.togo;
+        h.app.scenario.los = ser.los;
+        if (dLos) {
+          for (const p of [...h.app.state.offense, ...h.app.state.defense]) {
+            p.y += dLos;
+            if (p.home) p.home.y += dLos;
+            if (p.show) p.show.y += dLos;
+            if (p.true) p.true.y += dLos;
+          }
+          if (h.app.state.ball) h.app.state.ball.y += dLos;
+        }
+      }
+      assert.equal(!!(h.app.state.drop && h.app.state.drop.run), true, `${tc.sitId}/${tc.seed} drew a run call`);
+
+      // Snapshot pre-snap state and scorebug text, plus clone series to compute today's exact expected end state.
+      while (h.app.huddle) {
+        h.flow.skipAhead();
+        h.flow.tick(0.5);
+      }
+      const preBug = allText(situationScorebug(game));
+      const preSnap = {
+        down: ser.down,
+        togo: ser.togo,
+        los: ser.los,
+        clock: ser.clock,
+        us: ser.us,
+        them: ser.them,
+        over: ser.over,
+        pendingTry: ser.pendingTry,
+      };
+      const expectedSeries = structuredClone(ser);
+      const barksBeforeSnap = h.log.barks.length;
+
+      stepRunToFilm(h);
+      const s = h.app.state;
+      const preFilmT = s.handoffT ?? s.t;
+      const preFilmEndX = s.ball && s.ball.x !== undefined ? s.ball.x : ser.ballX;
+
+      // Step partway through the run film and verify NOTHING of the result has shown, sounded, or held.
+      for (let i = 0; i < 15 && h.app.runFilm; i++) h.flow.tick(1 / 60);
+      assert.ok(h.app.runFilm, "still inside run film");
+      assert.equal(allText(situationScorebug(game)), preBug, `scorebug during run film equals pre-snap (${tc.seed})`);
+      assert.deepEqual(
+        { down: ser.down, togo: ser.togo, los: ser.los, clock: ser.clock, us: ser.us, them: ser.them, over: ser.over, pendingTry: ser.pendingTry },
+        preSnap,
+        "series fields unchanged during run film",
+      );
+      assert.equal(h.app.lastEntry, null, "lastEntry held until film ends");
+      assert.equal(game.snaps.length, 0, "snaps list held until film ends");
+      assert.equal(emitted.length, 0, `no whistle/result/TD/first-down events during film: ${emitted.join(",")}`);
+      assert.equal(h.log.banners.length, 0, "no result banner during film");
+      assert.equal(h.log.lowerThirds.length, 0, "no lower third during film");
+      assert.equal(h.log.barks.slice(barksBeforeSnap).filter((b) => /touchdown|two-minute|timeout/i.test(b)).length, 0, "no result barks during film");
+      const midAvail = h.sitCtrl.availableActions();
+      assert.equal(midAvail.pendingTry, false, "pendingTry hold does not trip during film");
+      assert.equal(!!(midAvail.series && midAvail.series.over), false, "over hold does not trip during film");
+
+      // Finish or skip the run film.
+      if (tc.skip) {
+        assert.equal(h.flow.skipFilm(), true);
+      } else {
+        for (let i = 0; i < 60 * 12 && h.app.runFilm; i++) h.flow.tick(1 / 60);
+      }
+      assert.equal(h.app.runFilm, null, "run film ended");
+      assert.equal(s.phase, "dead", "state is dead after film");
+      assert.ok(h.app.lastEntry, "lastEntry populated after film");
+      assert.ok(emitted.includes(EV.WHISTLE) && emitted.includes(EV.RESULT), "whistle and result fire after film");
+
+      // Compare final series and scorebug text against applying the play with pre-film snap timing (today's exact end state).
+      applyPlay(expectedSeries, { ...s.result, oob: false }, { oob: false, playTime: playDuration(preFilmT), endX: preFilmEndX });
+      assert.deepEqual(
+        { down: ser.down, togo: ser.togo, los: ser.los, clock: ser.clock, running: ser.running, us: ser.us, them: ser.them, over: ser.over, pendingTry: ser.pendingTry },
+        { down: expectedSeries.down, togo: expectedSeries.togo, los: expectedSeries.los, clock: expectedSeries.clock, running: expectedSeries.running, us: expectedSeries.us, them: expectedSeries.them, over: expectedSeries.over, pendingTry: expectedSeries.pendingTry },
+        "series end state after run film matches today's exact end state",
+      );
+      const expectedGame = { ...game, sitGame: { ...game.sitGame, series: expectedSeries } };
+      assert.equal(allText(situationScorebug(game)), allText(situationScorebug(expectedGame)), "scorebug text after film matches today's");
+    }
+  });
 });
 
 test("Daily Five play selection and snap count are untouched when situationCall/snapCount are omitted", () => {

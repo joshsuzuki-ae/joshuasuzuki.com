@@ -3,7 +3,7 @@ import { createRng } from "./sim/rng.js";
 import { CENTER_X } from "./sim/field.js";
 import { KNOBS } from "./sim/knobs.js";
 import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade } from "./sim/game.js";
-import { CONCEPTS, TERMINOLOGIES } from "./sim/offense.js";
+import { CONCEPTS, TERMINOLOGIES, fitPlayName } from "./sim/offense.js";
 import { COVERAGES } from "./sim/defense.js";
 import { buildRoutePath, HOT_ROUTE_OPTIONS, ROUTES } from "./sim/routes.js";
 import { passerRating, bandOf, playText, dayCeiling } from "./sim/grading.js";
@@ -251,7 +251,7 @@ const sitCtrl = createSituationsController({
   },
 });
 const isSituation = () => !!(app.game && app.game.mode === "situation");
-const conceptLabel = (s, k) => (s && s.book && s.book.conceptNames && s.book.conceptNames[k]) || CONCEPTS[k].name;
+const conceptLabel = (s, k) => fitPlayName((s && s.book && s.book.conceptNames && s.book.conceptNames[k]) || CONCEPTS[k].name, { formation: s && s.formation });
 
 // Team colors and kickoff for the broadcast: real situation teams (including
 // historical franchises like STL) in Situations mode, or the playbook coach's

@@ -1,6 +1,6 @@
 import { h, kbd } from "./dom.js";
 import { readColor } from "../render/read-colors.js";
-import { CONCEPTS, DROPS, FORMATIONS } from "../sim/offense.js";
+import { CONCEPTS, DROPS, FORMATIONS, fitPlayName } from "../sim/offense.js";
 import { FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { downLabel, describeSpot } from "../sim/field.js";
 import { killWord, codeFor } from "../sim/audible-codes.js";
@@ -34,7 +34,7 @@ function scoreText(sc) {
   return `${s > 0 ? "Up" : "Down"} ${Math.abs(s)}, ${sc.clock} left in the ${q}`;
 }
 
-const conceptLabel = (state, key) => (state && state.book && state.book.conceptNames && state.book.conceptNames[key]) || CONCEPTS[key].name;
+const conceptLabel = (state, key) => fitPlayName((state && state.book && state.book.conceptNames && state.book.conceptNames[key]) || CONCEPTS[key].name, { formation: state && state.formation });
 
 // The headline: down and distance, the game situation, and the play.
 export function situationCard(app) {
@@ -43,12 +43,16 @@ export function situationCard(app) {
   const f = FORMATIONS[state.formation];
   let context = "";
   if (game.mode === "daily" && scenario.score !== undefined) context = scoreText(scenario);
+  const hasShift = !!(state.book && state.book.mechanics && state.book.mechanics.includes("shiftSystem") && !(state.setup && state.setup.motion === null));
+  const playLabel = scenario.play && !state.killed && !state.audibled
+    ? fitPlayName(scenario.play.name, { formation: state.formation, motion: state.motionMan ? state.motionType : null, shift: hasShift })
+    : conceptLabel(state, state.concept);
   return h(
     "div",
     { class: "card" },
     h("h2", { text: scenario && scenario.isTwoPt ? "2-Pt Try from the 2" : `${sit.dd} on ${sit.spot.toLowerCase()}` }),
     context ? h("div", { class: "sub", text: context }) : null,
-    h("div", { class: "sub" }, h("b", { text: scenario.play && !state.killed && !state.audibled ? scenario.play.name : conceptLabel(state, state.concept) }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}${state.book ? ` · ${state.book.name}` : ""}`)
+    h("div", { class: "sub" }, h("b", { text: playLabel }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}${state.book ? ` · ${state.book.name}` : ""}`)
   );
 }
 

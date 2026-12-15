@@ -272,7 +272,7 @@ export function finishRecall(flow) {
 // starts the relay over when it ends.
 export function replayCall(flow) {
   if (!flow.script.lines.length || flow.stage === "break") return false;
-  if (flow.stage === "line") flow.lineReplay = true;
+  if (flow.stage === "line" || !flow.plan.huddle) flow.lineReplay = true;
   else {
     flow.replaying = true;
     flow.afterReplay = flow.stage === "recall" ? "recall" : flow.stage === "relay" ? "relay" : flow.afterReplay;
