@@ -5537,112 +5537,198 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
   assert.ok(uniqueCalls.length >= 100, `expected full 5-book play sheet (>=100 calls, got ${uniqueCalls.length})`);
 
   const covs = ["cover3", "cover1", "cover0"];
+  const { whoFalls, tacklePlan } = await load("qb/js/gameday/motion.js");
   for (const mode of [
-    { name: "3D", on3d: true, figScale: 1.14 },
-    { name: "2D", on3d: false, figScale: 1.25 },
+    { name: "3D", on3d: true, figScale: 1.25, seedOffsets: [100, 200] },
+    { name: "2D", on3d: false, figScale: 1.25, seedOffsets: [100] },
   ]) {
     let rushApartFrames = 0;
     let totalApartFrames = 0;
     let maxSepJump = 0;
     let maxSepDelta = 0;
+    let maxAirContactSepDelta = 0;
+    let maxFallerWhistleSepDelta = 0;
+    let tacklePlansChecked = 0;
+    let tacklePlanMismatches = 0;
     let lockedPairTicks = 0;
     for (let ci = 0; ci < uniqueCalls.length; ci++) {
       const c = uniqueCalls[ci];
-      const cov = covs[ci % covs.length];
       const form = FORMATIONS[c.formation];
       const pers = ["21", "12", "13", "22"].includes(c.personnel) ? "base" : "nickel";
-      const play = m.snap.createPlay({
-        call: c,
-        defense: { coverage: cov, personnel: pers, front: "four", blitz: cov === "cover0" ? 6 : 5, press: 0, disguise: 0, shell: null, leverage: 0 },
-        sit: { down: 1, toGo: 10, los: 30, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
-        seed: 100 + ci,
-        team,
-        lineup: m.roster.lineupFor(team, form),
-      });
-      const sep = pic.createDrawnSeparator();
-      const prevDrawn = new Map();
-      const prevRaw = new Map();
-      const prevOff = new Map();
-      let liveTick = 0;
-      for (let tick = 0; tick < 1200; tick++) {
-        const done = play.tick();
-        const s = play.state;
-        const all = [...s.offense, ...s.defense];
-        const raw = new Map();
-        for (const p of all) raw.set(p.id, [p.x, p.y]);
-        const restore = sep.apply(s, { figScale: mode.figScale, dt: 1 / 60, cut: tick === 0, on3d: mode.on3d });
-        if (s.phase !== "presnap" && s.phase !== "dead") {
-          liveTick++;
-          if (!s.hc?.runFilm) {
-            let rushApart = false;
-            let anyApart = false;
-            for (const b of s.offense) {
-              if (b.down > 0) continue;
-              if (b.block && b.block.engaged && b.block.rusherId) {
-                const d = s.byId[b.block.rusherId];
-                if (d && !(d.down > 0) && d.rush && d.rush.phase === "engaged" && d.rush.blockerId === b.id) {
-                  lockedPairTicks++;
-                  const ra = raw.get(b.id);
-                  const rb = raw.get(d.id);
-                  const rawD = Math.hypot(rb[0] - ra[0], rb[1] - ra[1]);
-                  const drawnD = Math.hypot(d.x - b.x, d.y - b.y);
-                  if (rawD <= 1.55 && drawnD > 1.55) {
-                    rushApart = true;
-                    anyApart = true;
+      for (const seedOffset of mode.seedOffsets) {
+        const cov = covs[(ci + (seedOffset === 200 ? 1 : 0)) % covs.length];
+        const play = m.snap.createPlay({
+          call: c,
+          defense: { coverage: cov, personnel: pers, front: "four", blitz: cov === "cover0" ? 6 : 5, press: 0, disguise: 0, shell: null, leverage: 0 },
+          sit: { down: 1, toGo: 10, los: 30, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
+          seed: seedOffset + ci,
+          team,
+          lineup: m.roster.lineupFor(team, form),
+        });
+        const sep = pic.createDrawnSeparator();
+        const prevDrawn = new Map();
+        const prevRaw = new Map();
+        const prevOff = new Map();
+        let prevPhase = null;
+        let liveTick = 0;
+        for (let tick = 0; tick < 1200; tick++) {
+          const done = play.tick();
+          const s = play.state;
+          const all = [...s.offense, ...s.defense];
+          const raw = new Map();
+          for (const p of all) raw.set(p.id, [p.x, p.y]);
+          const fallers = mode.on3d && s.phase === "dead" && s.result ? whoFalls(s) : null;
+          const rawPlan = fallers ? tacklePlan(s, fallers) : null;
+          const restore = sep.apply(s, { figScale: mode.figScale, dt: 1 / 60, cut: tick === 0, on3d: mode.on3d });
+          if (mode.on3d && prevPhase !== "dead" && s.phase === "dead" && rawPlan) {
+            tacklePlansChecked++;
+            const drawPlan = tacklePlan(s, fallers);
+            if (JSON.stringify(drawPlan) !== JSON.stringify(rawPlan)) tacklePlanMismatches++;
+            for (const id of fallers) {
+              const pl = s.byId[id];
+              const po = prevOff.get(id);
+              const r = raw.get(id);
+              if (pl && po && r) {
+                const sd = Math.hypot((pl.x - r[0]) - po[0], (pl.y - r[1]) - po[1]);
+                if (sd > maxFallerWhistleSepDelta) maxFallerWhistleSepDelta = sd;
+              }
+            }
+          }
+          if (s.phase !== "presnap" && s.phase !== "dead") {
+            liveTick++;
+            if (!s.hc?.runFilm) {
+              let rushApart = false;
+              let anyApart = false;
+              for (const b of s.offense) {
+                if (b.down > 0) continue;
+                if (b.block && b.block.engaged && b.block.rusherId) {
+                  const d = s.byId[b.block.rusherId];
+                  if (d && !(d.down > 0) && d.rush && d.rush.phase === "engaged" && d.rush.blockerId === b.id) {
+                    lockedPairTicks++;
+                    const ra = raw.get(b.id);
+                    const rb = raw.get(d.id);
+                    const rawD = Math.hypot(rb[0] - ra[0], rb[1] - ra[1]);
+                    const drawnD = Math.hypot(d.x - b.x, d.y - b.y);
+                    if (rawD <= 1.55 && drawnD > 1.55) {
+                      rushApart = true;
+                      anyApart = true;
+                    }
+                  }
+                }
+                if (b.screenBlock && b.screenBlock.engaged) {
+                  const d = s.byId[b.screenBlock.engaged];
+                  if (d && !(d.down > 0)) {
+                    lockedPairTicks++;
+                    const ra = raw.get(b.id);
+                    const rb = raw.get(d.id);
+                    const rawD = Math.hypot(rb[0] - ra[0], rb[1] - ra[1]);
+                    const drawnD = Math.hypot(d.x - b.x, d.y - b.y);
+                    if (rawD <= 1.55 && drawnD > 1.55) anyApart = true;
                   }
                 }
               }
-              if (b.screenBlock && b.screenBlock.engaged) {
-                const d = s.byId[b.screenBlock.engaged];
-                if (d && !(d.down > 0)) {
-                  lockedPairTicks++;
-                  const ra = raw.get(b.id);
-                  const rb = raw.get(d.id);
-                  const rawD = Math.hypot(rb[0] - ra[0], rb[1] - ra[1]);
-                  const drawnD = Math.hypot(d.x - b.x, d.y - b.y);
-                  if (rawD <= 1.55 && drawnD > 1.55) anyApart = true;
+              if (rushApart) rushApartFrames++;
+              if (anyApart) totalApartFrames++;
+            }
+            if (liveTick > 1) {
+              const airContact = s.phase === "air" || s.phase === "yac";
+              for (const p of all) {
+                const [rx, ry] = raw.get(p.id);
+                const ox = p.x - rx;
+                const oy = p.y - ry;
+                const po = prevOff.get(p.id) || [0, 0];
+                const pd = prevDrawn.get(p.id);
+                const pr = prevRaw.get(p.id);
+                if ((Math.hypot(ox, oy) > 1e-4 || Math.hypot(po[0], po[1]) > 1e-4) && pd && pr) {
+                  const sd = Math.hypot(ox - po[0], oy - po[1]);
+                  const rawStep = Math.hypot(rx - pr[0], ry - pr[1]);
+                  const j = Math.hypot(p.x - pd[0], p.y - pd[1]);
+                  if (sd > maxSepDelta) maxSepDelta = sd;
+                  if (airContact && sd > maxAirContactSepDelta) maxAirContactSepDelta = sd;
+                  if (j > rawStep && j > maxSepJump) maxSepJump = j;
                 }
               }
             }
-            if (rushApart) rushApartFrames++;
-            if (anyApart) totalApartFrames++;
           }
-          if (liveTick > 1) {
-            for (const p of all) {
-              const [rx, ry] = raw.get(p.id);
-              const ox = p.x - rx;
-              const oy = p.y - ry;
-              const po = prevOff.get(p.id) || [0, 0];
-              const pd = prevDrawn.get(p.id);
-              const pr = prevRaw.get(p.id);
-              if ((Math.hypot(ox, oy) > 1e-4 || Math.hypot(po[0], po[1]) > 1e-4) && pd && pr) {
-                const sd = Math.hypot(ox - po[0], oy - po[1]);
-                const rawStep = Math.hypot(rx - pr[0], ry - pr[1]);
-                const j = Math.hypot(p.x - pd[0], p.y - pd[1]);
-                if (sd > maxSepDelta) maxSepDelta = sd;
-                if (j > rawStep && j > maxSepJump) maxSepJump = j;
-              }
-            }
+          prevPhase = s.phase;
+          prevDrawn.clear();
+          prevRaw.clear();
+          prevOff.clear();
+          for (const p of all) {
+            const [rx, ry] = raw.get(p.id);
+            prevDrawn.set(p.id, [p.x, p.y]);
+            prevRaw.set(p.id, [rx, ry]);
+            prevOff.set(p.id, [p.x - rx, p.y - ry]);
           }
+          restore();
+          if (done) break;
         }
-        prevDrawn.clear();
-        prevRaw.clear();
-        prevOff.clear();
-        for (const p of all) {
-          const [rx, ry] = raw.get(p.id);
-          prevDrawn.set(p.id, [p.x, p.y]);
-          prevRaw.set(p.id, [rx, ry]);
-          prevOff.set(p.id, [p.x - rx, p.y - ry]);
-        }
-        restore();
-        if (done) break;
       }
     }
     assert.ok(lockedPairTicks > 20000, `${mode.name}: expected >20k locked pair-ticks, got ${lockedPairTicks}`);
     assert.equal(rushApartFrames, 0, `${mode.name}: rush/pass-block locked pairs must never be drawn apart (${rushApartFrames} frames)`);
     assert.ok(totalApartFrames <= 2, `${mode.name}: total locked-apart frames too high (${totalApartFrames})`);
     assert.ok(maxSepDelta <= 0.60, `${mode.name}: largest 1-frame separator delta ${maxSepDelta.toFixed(3)} yd must stay <= 0.60 yd`);
+    assert.ok(maxAirContactSepDelta <= 0.60, `${mode.name}: largest 1-frame air/YAC contact separator delta ${maxAirContactSepDelta.toFixed(3)} yd must stay <= 0.60 yd`);
     assert.ok(maxSepJump < 0.75, `${mode.name}: largest 1-frame separator-amplified jump ${maxSepJump.toFixed(3)} yd must stay < 0.75 yd`);
+    if (mode.on3d) {
+      assert.ok(tacklePlansChecked >= 30, `3D: expected >=30 tackled snaps checked, got ${tacklePlansChecked}`);
+      assert.equal(tacklePlanMismatches, 0, `3D: separator must not alter engine tacklePlan (${tacklePlanMismatches} mismatches)`);
+      assert.ok(maxFallerWhistleSepDelta <= 0.35, `3D: faller whistle separator jump ${maxFallerWhistleSepDelta.toFixed(3)} yd must stay <= 0.35 yd`);
+    }
+  }
+
+  // Yankee vs Cover 3 (seed sj:yankee-c3:1): secondary defender entering liveContact
+  // near ball arrival must stay on its warm-start side and ease without jumping >= 1 yd.
+  const yankeeCall = m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "none", protection: "slide", play: "yankee", tempo: "normal" });
+  for (const figScale of [1.25, 1.14]) {
+    const yPlay = m.snap.createPlay({
+      call: yankeeCall,
+      defense: { coverage: "cover3", personnel: "base", front: "four", blitz: 5, press: 0, disguise: 0, shell: null, leverage: 0 },
+      sit: { down: 1, toGo: 10, los: 30, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
+      seed: "sj:yankee-c3:1",
+      team,
+      lineup: m.roster.lineupFor(team, FORMATIONS.iPro),
+    });
+    const ySep = pic.createDrawnSeparator();
+    const yPrevDrawn = new Map();
+    const yPrevOff = new Map();
+    let maxDrawnMove = 0;
+    let maxYStepDelta = 0;
+    let maxLcbAirMove = 0;
+    let sawAirArrival = false;
+    for (let tick = 0; tick < 800; tick++) {
+      const done = yPlay.tick();
+      const s = yPlay.state;
+      const all = [...s.offense, ...s.defense];
+      const raw = new Map();
+      for (const p of all) raw.set(p.id, [p.x, p.y]);
+      const restore = ySep.apply(s, { figScale, dt: 1 / 60, cut: tick === 0, on3d: true });
+      if (tick > 0 && s.phase !== "presnap") {
+        if (s.phase === "air" && s.t >= 5.05 && s.t <= 5.20) sawAirArrival = true;
+        for (const p of all) {
+          const pd = yPrevDrawn.get(p.id);
+          const po = yPrevOff.get(p.id);
+          const [rx, ry] = raw.get(p.id);
+          const move = Math.hypot(p.x - pd[0], p.y - pd[1]);
+          const sd = Math.hypot((p.x - rx) - po[0], (p.y - ry) - po[1]);
+          if (move > maxDrawnMove) maxDrawnMove = move;
+          if (sd > maxYStepDelta) maxYStepDelta = sd;
+          if (p.id === "d_LCB" && s.phase === "air" && move > maxLcbAirMove) maxLcbAirMove = move;
+        }
+      }
+      for (const p of all) {
+        const [rx, ry] = raw.get(p.id);
+        yPrevDrawn.set(p.id, [p.x, p.y]);
+        yPrevOff.set(p.id, [p.x - rx, p.y - ry]);
+      }
+      restore();
+      if (done) break;
+    }
+    assert.ok(sawAirArrival, `yankee-c3 (${figScale}): expected air arrival window around t=5.13s`);
+    assert.ok(maxDrawnMove < 0.75, `yankee-c3 (${figScale}): max 1-frame drawn move ${maxDrawnMove.toFixed(3)} yd must stay < 0.75 yd`);
+    assert.ok(maxYStepDelta <= 0.50, `yankee-c3 (${figScale}): max 1-frame separator delta ${maxYStepDelta.toFixed(3)} yd must stay <= 0.50 yd`);
+    assert.ok(maxLcbAirMove < 0.35, `yankee-c3 (${figScale}): d_LCB air-phase 1-frame move ${maxLcbAirMove.toFixed(3)} yd must stay < 0.35 yd`);
   }
 
   // I Pro Drift 3D double-team check: RG and DT stay locked through C's slide with zero pop.

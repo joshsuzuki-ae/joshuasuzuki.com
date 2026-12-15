@@ -303,7 +303,7 @@ export function createDrawnSeparator() {
         prevOx[i] = prev ? prev[0] : 0;
         prevOy[i] = prev ? prev[1] : 0;
       }
-      if ((fallers && fallers.has(p.id)) || (on3d && !presnap && !dead && p.id === carrierId && p.id !== airTargetId)) {
+      if (fallers && fallers.has(p.id)) {
         x[i] = ex;
         y[i] = ey;
         continue;
@@ -321,34 +321,37 @@ export function createDrawnSeparator() {
           oy *= k;
         }
       }
-      if (on3d && !presnap && !dead && p.id === airTargetId) {
-        const keep = clamp((airRemain - 0.12) / 0.33, 0, 1);
-        const tx = ox * keep;
-        const ty = oy * keep;
-        if (cut || airRemain <= 0.08) {
+      const easeOffsetTo = (tx, ty) => {
+        if (cut) {
           ox = tx;
           oy = ty;
-        } else {
-          const maxPull = Math.max(0.28, 18 * Math.max(dt || 0, 1 / 60));
-          const pdx = tx - ox;
-          const pdy = ty - oy;
-          const pm = hypot(pdx, pdy);
-          if (pm > maxPull) {
-            const pk = maxPull / pm;
-            ox += pdx * pk;
-            oy += pdy * pk;
-          } else {
-            ox = tx;
-            oy = ty;
-          }
+          return;
         }
-      } else if (on3d && !presnap && !dead && liveContact.has(p.id)) {
-        // Ease a closing tackler onto exact simulation coordinates before contact
-        // so tacklePlan/tackleCarry/inFront see the true impact geometry.
+        const maxPull = Math.max(0.28, 18 * Math.max(dt || 0, 1 / 60));
+        const pdx = tx - ox;
+        const pdy = ty - oy;
+        const pm = hypot(pdx, pdy);
+        if (pm > maxPull) {
+          const pk = maxPull / pm;
+          ox += pdx * pk;
+          oy += pdy * pk;
+        } else {
+          ox = tx;
+          oy = ty;
+        }
+      };
+      if (on3d && !presnap && !dead && p.id === carrierId && p.id !== airTargetId) {
+        easeOffsetTo(0, 0);
+      } else if (on3d && !presnap && !dead && p.id === airTargetId) {
+        const keep = clamp((airRemain - 0.12) / 0.33, 0, 1);
+        easeOffsetTo(ox * keep, oy * keep);
+      } else if (on3d && !presnap && !dead && p.id === tacklerId && liveContact.has(p.id)) {
+        // Ease the closing primary tackler onto exact simulation coordinates over a
+        // few frames before contact so tacklePlan/tackleCarry/inFront see true impact
+        // geometry without snapping a secondary defender across the tackler.
         const dist = liveContact.get(p.id);
         const keep = clamp((dist - 1.25) / 1.0, 0, 1);
-        ox *= keep;
-        oy *= keep;
+        easeOffsetTo(ox * keep, oy * keep);
       }
       x[i] = ex + ox;
       y[i] = ey + oy;
@@ -753,16 +756,16 @@ export function createDrawnSeparator() {
 
     separateBodies(10);
 
-    // Bound per-frame separator offset change on consecutive live frames for
-    // non-tackle-locked players so no multi-body squeeze ever jumps anyone a
-    // yard in one frame, while scaling locked pairs identically.
+    // Bound per-frame separator offset change on every consecutive live frame so
+    // no multi-body squeeze or tackle-contact handoff jumps anyone a yard in one
+    // frame, while scaling locked pairs identically.
     if (!presnap && !dead && !cut) {
       const maxDelta = Math.max(0.45, 28 * Math.max(dt || 0, 1 / 60));
       for (let i = 0; i < n; i++) {
-        if (!hadPrev[i] || isTackleLocked(active[i])) continue;
+        if (!hadPrev[i]) continue;
         const j = partnerIdx[i];
         if (j >= 0 && j < i) continue;
-        if (j > i && hadPrev[j] && !isTackleLocked(active[j])) {
+        if (j > i && hadPrev[j]) {
           const dxi = (x[i] - bx[i]) - prevOx[i];
           const dyi = (y[i] - by[i]) - prevOy[i];
           const dxj = (x[j] - bx[j]) - prevOx[j];
