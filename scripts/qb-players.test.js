@@ -7677,3 +7677,313 @@ test("createApart seeds contact filter from sim velocity and resets on target ju
     assert.ok(maxAfterOff < 0.9, `whistle after 30-tick jump handed ${maxAfterOff.toFixed(3)} yd offset to createAfter (expected < 0.9)`);
   }
 });
+
+test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5-book sweep at 1.14/1.25/1.75 (60 Hz and 12 Hz)", async () => {
+  const m = await load();
+  const [playbooks, defense] = await Promise.all([js("sim/playbooks.js"), js("sim/defense.js")]);
+  const { createMotion, createApart, freedState } = m.motion;
+  const DT = m.engine.DT;
+
+  const applyInitTell = (state) => {
+    const initTell = Math.max(0, Math.min(1, (20 - state.playClock) / 16)) * state.knobs.tellAmount;
+    if (initTell <= 0) return;
+    state.tell = initTell;
+    for (const d of state.defense) {
+      const blitzer = d.ai && d.ai.assign && d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+      let k = state.tell || 0;
+      if (blitzer) k = Math.min(1, k * 1.25);
+      if (defense.COVERAGES[state.coverageKey]?.fake && !blitzer && d.y - state.los < 3) k = 0;
+      d.x = d.show.x + (d.truePre.x - d.show.x) * k;
+      d.y = d.show.y + (d.truePre.y - d.show.y) * k;
+    }
+  };
+
+  const makeSetup = (spec) => ({
+    seed: spec.seed,
+    knobs: m.knobs.KNOBS,
+    los: 35,
+    ballX: 26.67,
+    dir: 1,
+    down: 1,
+    togo: 10,
+    formation: spec.formation,
+    concept: spec.concept,
+    kill: spec.concept,
+    coverage: spec.coverage,
+    personnel: spec.personnel || "base",
+    slide: -1,
+    runCredibility: 0.4,
+    runSide: 1,
+    runKey: 0,
+    weather: null,
+    auto: true,
+    book: playbooks.bookSetup(spec.book, { concept: spec.concept, name: spec.name }, spec.formation),
+    playClock: 14.5,
+    motion: null,
+    ...(spec.protection ? { protection: spec.protection } : {}),
+  });
+
+  // The four named repros (Cause A in phase === "air" and Cause B in phase === "live").
+  const repros = [
+    {
+      name: "sack_s8",
+      book: "shanahan",
+      formation: "gunTrips",
+      concept: "drift",
+      coverage: "cover1",
+      personnel: "nickel",
+      seed: 8,
+      commands: [{ tick: 0, cmd: { type: "set" } }, { tick: 66, cmd: { type: "snap" } }, { tick: 236, cmd: { type: "throwAway" } }],
+    },
+    {
+      name: "mcvay_tight13_leak",
+      book: "mcvay",
+      formation: "tight13",
+      concept: "leakShot",
+      coverage: "cover3",
+      personnel: "base",
+      seed: 6,
+      commands: [{ tick: 0, cmd: { type: "set" } }, { tick: 66, cmd: { type: "snap" } }, { tick: 271, cmd: { type: "throw", id: "o_Y", throwType: "touch", offset: { x: -1.4368944990047199, y: 6.779596928349642 } } }],
+    },
+    {
+      name: "john_ace_pacross",
+      book: "johnson",
+      formation: "aceTwins",
+      concept: "paCrossers",
+      coverage: "cover1",
+      personnel: "base",
+      seed: 6,
+      protection: "check",
+      commands: [{ tick: 0, cmd: { type: "set" } }, { tick: 66, cmd: { type: "snap" } }, { tick: 228, cmd: { type: "throw", id: "o_Y", throwType: "bullet", offset: { x: -0.44947307566355565, y: -1.5156928562687433 } } }],
+    },
+    {
+      name: "burner-post",
+      book: "shanahan",
+      formation: "aceTwins",
+      concept: "burnerPost",
+      coverage: "cover3",
+      personnel: "base",
+      seed: 3,
+      protection: "check",
+      commands: [{ tick: 0, cmd: { type: "set" } }, { tick: 66, cmd: { type: "snap" } }, { tick: 291, cmd: { type: "throw", id: "o_Y", throwType: "bullet", offset: { x: 0.7304222378496945, y: 1.3621920607236382 } } }],
+    },
+  ];
+
+  // Five-book sweep covering all five playbooks (4 plays/book x 2 coverages x 3 seeds = 120 plays).
+  const bookPlays = [
+    ["shanahan", "iPro", "paBoot"],
+    ["shanahan", "iPro", "yankee", "check"],
+    ["shanahan", "aceTwins", "burnerPost", "check"],
+    ["shanahan", "iPro", "drift", "check"],
+    ["mcvay", "tight13", "leakShot"],
+    ["mcvay", "ucDoubles", "drift", "check"],
+    ["mcvay", "ucDoubles", "dagger"],
+    ["mcvay", "gunBunch", "mesh"],
+    ["mccarthy", "gunTrips", "slantFlat"],
+    ["mccarthy", "gunDoubles", "lion"],
+    ["mccarthy", "gunDoubles", "texas"],
+    ["mccarthy", "gunEmpty", "spacing"],
+    ["reid", "gunTrips", "rpoSlants"],
+    ["reid", "gunTrey", "rpoStick"],
+    ["reid", "gunTrips", "allGoSpecial"],
+    ["reid", "gunBunch", "mesh"],
+    ["johnson", "gunTrips", "slantFlat"],
+    ["johnson", "aceTwins", "longDig", "check"],
+    ["johnson", "iPro", "paCrossers", "check"],
+    ["johnson", "aceTwins", "paBoot"],
+  ];
+
+  const sweepSpecs = [...repros];
+  for (const [book, formation, concept, protection] of bookPlays) {
+    for (const coverage of ["cover1", "cover3"]) {
+      for (const seed of [3, 6, 8]) {
+        sweepSpecs.push({
+          name: `${book}/${formation}/${concept}/${coverage}/s${seed}`,
+          book,
+          formation,
+          concept,
+          coverage,
+          personnel: "base",
+          seed,
+          protection,
+          autoThrowAt: 2.3 + (seed % 3) * 0.45,
+        });
+      }
+    }
+  }
+
+  const runPlay = (spec, scale, ticksPerDraw) => {
+    const s = m.engine.createSnap(makeSetup(spec));
+    applyInitTell(s);
+    const mot = createMotion();
+    const apart = createApart();
+    const dt = ticksPerDraw / 60;
+    let ci = 0;
+    let tick = 0;
+    let now = 1;
+    let thrown = false;
+    let airFrames = 0;
+    const seenPairs = new Set();
+    const prevDrawn = new Map();
+    const prevRaw = new Map();
+    let lt05 = 0;
+    let minD = Infinity;
+    let closerInPair = 0;
+    let maxSlideR = 0;
+    let maxSlideB = 0;
+    let throwRevR = 0;
+    let throwRevB = 0;
+    let sackOff = 0;
+    let freedStateChecks = 0;
+    let freedStateMismatches = 0;
+
+    for (let f = 0; f < 420 && s.phase !== "dead"; f++) {
+      for (let k = 0; k < ticksPerDraw && s.phase !== "dead"; k++) {
+        if (spec.commands) {
+          while (ci < spec.commands.length && spec.commands[ci].tick === tick) {
+            const c = spec.commands[ci++].cmd;
+            if (c.type === "snap") for (const d of s.defense) { d.vx = 0; d.vy = 0; }
+            m.engine.command(s, c);
+          }
+        } else {
+          if (tick === 0) m.engine.command(s, { type: "set" });
+          if (tick === 66) {
+            for (const d of s.defense) { d.vx = 0; d.vy = 0; }
+            m.engine.command(s, { type: "snap" });
+          }
+          if (!thrown && s.phase === "live" && s.t >= spec.autoThrowAt) {
+            const tgt = (s.reads && s.reads[0] && s.reads[0].id) || null;
+            thrown = m.engine.command(s, tgt ? { type: "throw", id: tgt, throwType: "bullet" } : { type: "throwAway" }) || true;
+          }
+        }
+        m.engine.step(s, DT);
+        tick++;
+      }
+      now += dt;
+      if (s.phase === "air") airFrames++;
+      else airFrames = 0;
+      const inThrow = s.phase === "air" && airFrames <= Math.ceil(15 / ticksPerDraw);
+      const rawNow = new Map([...s.offense, ...s.defense].map((p) => [p.id, [p.x, p.y]]));
+      const ctx = { state: s, huddle: false, fallers: null, deadFor: 0, replay: false, snap: f === 0 };
+      const list = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: mot.pose(p, ctx, now, null, null) }));
+      if (s.phase !== "dead") apart.update(list, scale, dt, f === 0, s.phase !== "presnap");
+      const drawn = new Map(list.map((it) => [it.p.id, it]));
+
+      if (s.phase === "live" || s.phase === "air") {
+        for (const r of s.defense) {
+          if (!r.rush || r.rush.phase !== "free" || !r.rush.blockerId) continue;
+          const bl = s.byId[r.rush.blockerId];
+          if (!bl) continue;
+          seenPairs.add(`${r.id}:${bl.id}`);
+          const ir = drawn.get(r.id);
+          const ib = drawn.get(bl.id);
+          const [rrx, rry] = rawNow.get(r.id);
+          const [rbx, rby] = rawNow.get(bl.id);
+          const rawD = Math.hypot(rrx - rbx, rry - rby);
+          const d = Math.hypot(ir.x - ib.x, ir.y - ib.y);
+          if (d < minD) minD = d;
+          if (d < 0.5) lt05++;
+          if (d < Math.min(rawD, 0.9 * scale) - 1e-4) closerInPair++;
+
+          // Verify freedState read-only lookup matches pose.freed / pose.beaten.
+          const fsR = freedState(s, r, false);
+          const fsB = freedState(s, bl, false);
+          freedStateChecks++;
+          if (!!fsR !== !!ir.pose.freed) freedStateMismatches++;
+          if (fsR && (fsR.role !== "rusher" || fsR.beat !== ir.pose.freed.beat || fsR.blockerId !== ir.pose.freed.beat || fsR.goingBy !== !!ir.pose.freed.by)) freedStateMismatches++;
+          if (!!(fsB && fsB.goingBy) !== !!ib.pose.beaten) freedStateMismatches++;
+          if (s.phase === "air" && (fsR !== null || fsB !== null)) freedStateMismatches++;
+          if (fsR && fsR.by) {
+            const orig = fsR.by[0];
+            fsR.by[0] = 999;
+            const fsR2 = freedState(s, r, false);
+            if (!fsR2 || !fsR2.by || fsR2.by[0] !== orig) freedStateMismatches++;
+          }
+
+          for (const [it, id, isR] of [[ir, r.id, true], [ib, bl.id, false]]) {
+            const pr = prevDrawn.get(id);
+            const rr = prevRaw.get(id);
+            if (!pr || !rr) continue;
+            const [rx, ry] = rawNow.get(id);
+            const sl = Math.hypot((it.x - rx) - (pr[0] - rr[0]), (it.y - ry) - (pr[1] - rr[1]));
+            if (isR) maxSlideR = Math.max(maxSlideR, sl);
+            else maxSlideB = Math.max(maxSlideB, sl);
+            if (inThrow) {
+              const rvx = rx - rr[0];
+              const rvy = ry - rr[1];
+              const rs = Math.hypot(rvx, rvy);
+              if (rs > 0.03) {
+                const proj = ((it.x - pr[0]) * rvx + (it.y - pr[1]) * rvy) / rs;
+                if (proj < -0.01) {
+                  if (isR) throwRevR++;
+                  else throwRevB++;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (s.phase === "dead" && s.result && s.result.kind === "sack") {
+        const sacker = s.defense.find((d) => d.rush && d.rush.phase === "free");
+        if (sacker) {
+          const [rx, ry] = rawNow.get(sacker.id);
+          const ir = drawn.get(sacker.id);
+          sackOff = Math.max(sackOff, Math.hypot(ir.x - rx, ir.y - ry));
+        }
+      }
+      for (const it of list) {
+        prevDrawn.set(it.p.id, [it.x, it.y]);
+        prevRaw.set(it.p.id, rawNow.get(it.p.id));
+      }
+    }
+    // Null outside live play (dead or invalid args).
+    assert.equal(freedState(s, s.defense[0], false), null);
+    assert.equal(freedState(null, null), null);
+    return { pairs: seenPairs.size, lt05, minD, closerInPair, maxSlideR, maxSlideB, throwRevR, throwRevB, sackOff, freedStateChecks, freedStateMismatches };
+  };
+
+  for (const [scale, ticksPerDraw] of [[1.14, 1], [1.14, 5], [1.25, 1], [1.25, 5], [1.75, 1], [1.75, 5]]) {
+    const hz = ticksPerDraw === 1 ? "60Hz" : "12Hz";
+    const dt = ticksPerDraw / 60;
+    let totalPairs = 0;
+    let totalLt05 = 0;
+    let totalCloser = 0;
+    let minD = Infinity;
+    let maxSlideR = 0;
+    let maxSlideB = 0;
+    let throwRevR = 0;
+    let throwRevB = 0;
+    let sackOff = 0;
+    let fsChecks = 0;
+    let fsMismatches = 0;
+
+    for (const spec of sweepSpecs) {
+      const r = runPlay(spec, scale, ticksPerDraw);
+      totalPairs += r.pairs;
+      totalLt05 += r.lt05;
+      totalCloser += r.closerInPair;
+      if (r.minD < minD) minD = r.minD;
+      maxSlideR = Math.max(maxSlideR, r.maxSlideR);
+      maxSlideB = Math.max(maxSlideB, r.maxSlideB);
+      throwRevR += r.throwRevR;
+      throwRevB += r.throwRevB;
+      sackOff = Math.max(sackOff, r.sackOff);
+      fsChecks += r.freedStateChecks;
+      fsMismatches += r.freedStateMismatches;
+    }
+
+    assert.ok(totalPairs >= 150, `scale=${scale} ${hz}: expected >=150 free-rusher pairs across 5 books, saw ${totalPairs}`);
+    assert.equal(totalLt05, 0, `scale=${scale} ${hz}: freed rusher drawn <0.5 yd from beaten blocker on ${totalLt05} ticks (minD=${minD.toFixed(3)})`);
+    assert.equal(totalCloser, 0, `scale=${scale} ${hz}: freed pair drawn closer than sim inside pair clearance on ${totalCloser} ticks`);
+    assert.ok(sackOff < 1e-6, `scale=${scale} ${hz}: sack arrival offset ${sackOff.toFixed(4)} yd (expected 0.000)`);
+    assert.ok(fsChecks > 0 && fsMismatches === 0, `scale=${scale} ${hz}: freedState mismatches=${fsMismatches} over ${fsChecks} checks`);
+    if (ticksPerDraw === 1) {
+      assert.ok(maxSlideR <= 0.25 && maxSlideB <= 0.25, `scale=${scale} 60Hz: slide > 0.25 yd (R=${maxSlideR.toFixed(3)}, B=${maxSlideB.toFixed(3)})`);
+      assert.equal(throwRevR, 0, `scale=${scale} 60Hz: freed rusher reversed through throw on ${throwRevR} ticks`);
+      assert.equal(throwRevB, 0, `scale=${scale} 60Hz: beaten blocker reversed through throw on ${throwRevB} ticks`);
+    } else {
+      // Stalled 12 Hz keeps motion's own rate*dt instead of clamping to a 60 Hz per-frame cap.
+      assert.ok(maxSlideR > 0.25 && maxSlideR <= Math.max(0.29, 3.2 * dt + 0.02), `scale=${scale} 12Hz: rusher slide=${maxSlideR.toFixed(3)} yd out of rate*dt range`);
+    }
+  }
+});

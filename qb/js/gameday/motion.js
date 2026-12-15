@@ -232,6 +232,10 @@ function sideStep(state, r, rec, all = false) {
 // none inside `clear`, eased between so that he comes onto his spot on a
 // curve) }. Or nothing.
 function freed(state, r, replay) {
+  // Once the ball is thrown (or the play is dead), pass rush is over: turn
+  // freed off symmetrically with protecting()/beatenBy() so the picture stops
+  // pinning the rusher onto the blocker's side in phase === "air".
+  if (state.phase !== "live") return null;
   const rec = shedOf(state, r, replay);
   const q = state.qb;
   const d = rec ? Math.hypot(q.x - r.x, q.y - r.y) : 0;
@@ -259,6 +263,44 @@ function givesWay(state, r, all = false) {
   // blocker gives what he doesn't.)
   const far = -(BY.gives + BY.far * (1 - smooth(clamp((d - BY.clear) / BY.fade, 0, 1)))) * rec.side * sideStep(state, r, rec, all);
   return [(-(q.y - r.y) / d) * far, ((q.x - r.x) / d) * far];
+}
+// Read-only lookup of whether `p` is currently a freed rusher or the blocker
+// he beat in the shared picture's own state (null outside live pass rush).
+export function freedState(state, p, replay = false) {
+  if (!state || !p || state.phase !== "live") return null;
+  if (p.rush) {
+    const f = freed(state, p, replay);
+    if (!f) return null;
+    return {
+      role: "rusher",
+      rusherId: p.id,
+      blockerId: f.beat,
+      beat: f.beat,
+      goingBy: !!f.by,
+      by: f.by ? [f.by[0], f.by[1]] : null,
+      to: [f.to[0], f.to[1]],
+      yields: f.yields,
+    };
+  }
+  if (p.side === "O" && p.block && protecting(p, state)) {
+    const r = (p.block.rusherId && state.byId && state.byId[p.block.rusherId]) || null;
+    const f = r ? freed(state, r, replay) : null;
+    if (!f || f.beat !== p.id) return null;
+    const beat = beatenBy(p, state, replay);
+    const gives = beat ? givesWay(state, beat) : null;
+    const givesAll = beat ? givesWay(state, beat, true) : null;
+    return {
+      role: "blocker",
+      rusherId: r.id,
+      blockerId: p.id,
+      beatenBy: beat ? beat.id : null,
+      goingBy: !!beat,
+      gives: gives ? [gives[0], gives[1]] : null,
+      givesAll: givesAll ? [givesAll[0], givesAll[1]] : null,
+      yields: f.yields,
+    };
+  }
+  return null;
 }
 // The man a blocker in pass protection squares up to and reaches for: the
 // man he has, as blockMan has him; or, with nobody locked on him, a rusher
@@ -3596,6 +3638,7 @@ function target(p, ctx, r, now) {
       // (freed: he has beaten his man, for the picture's easing apart; and
       // going by him he turns his near shoulder through the gap. BY.)
       o.freed = freed(state, p, ctx.replay);
+      if (state.phase === "air" && p.rush.phase === "free" && p.rush.blockerId) o.airFree = true;
       if (o.freed && o.freed.by) o.twist = (BY.rips * (o.freed.by[1] * o.freed.to[0] - o.freed.by[0] * o.freed.to[1])) / BY.far;
       o.pelvisZ = Math.min(o.pelvisZ, 0.88);
       o.pitch = Math.max(o.pitch, 0.5);
@@ -3743,10 +3786,10 @@ export function createCatchEase() {
 // picture. list: [{ p, x, y }]; x and y are moved. A man marked `fixed`
 // (the player the camera sits in) stays where he is put, and the other man
 // gives all the room.
-export function separate(list, scale = 1) {
+export function separate(list, scale = 1, passSides = null) {
   // (On the ground: not a blocker the simulation has stopped a moment
   // while the man who beat him goes by, who is on his feet. BY.)
-  const lies = (it) => it.p.down > 0 && !(it.pose && it.pose.beaten);
+  const lies = (it) => it.p.down > 0 && !(it.pose && (it.pose.beaten || (it.pose.kind && it.pose.kind !== "down")));
   const freedOf = (it) => (it.pose && it.pose.freed) || null;
   const yields = (it, to) => (freedOf(it) && to.p.pos !== "QB" && !freedOf(to) ? freedOf(it).yields : 1);
   for (const it of list) it.parted = null;
@@ -3766,6 +3809,32 @@ export function separate(list, scale = 1) {
         const dy = b.y - a.y;
         const d2 = dx * dx + dy * dy;
         if (d2 >= min * min) continue;
+        // After the throw (phase === "air"), a freed rusher overtaking the
+        // blocker he beat passes cleanly to the side already open instead of
+        // flipping the radial push 180 degrees through the blocker's trunk.
+        if (passSides && !by) {
+          const ps = passSides.get(`${a.p.id}:${b.p.id}`) || passSides.get(`${b.p.id}:${a.p.id}`);
+          if (ps) {
+            const isR = ps.rId === a.p.id;
+            const rIt = isR ? a : b;
+            const bIt = isR ? b : a;
+            const rx = bIt.x - rIt.x;
+            const ry = bIt.y - rIt.y;
+            const along = rx * ps.tx + ry * ps.ty;
+            const across = rx * ps.nx + ry * ps.ny;
+            const need = Math.sqrt(Math.max(0, min * min - along * along));
+            const shift = need - across;
+            if (shift > 0) {
+              const rShare = rIt.fixed ? 0 : bIt.fixed ? 1 : 0.5;
+              const bShare = 1 - rShare;
+              rIt.x -= ps.nx * shift * rShare;
+              rIt.y -= ps.ny * shift * rShare;
+              bIt.x += ps.nx * shift * bShare;
+              bIt.y += ps.ny * shift * bShare;
+            }
+            continue;
+          }
+        }
         const d = Math.sqrt(d2);
         // Two players on exactly the same spot part across the field.
         const ux = d > 1e-3 ? dx / d : 1;
@@ -3885,6 +3954,7 @@ export function createApart() {
   const glides = new Map();
   const moved = new Map();
   const jolts = new Map();
+  const passSides = new Map();
   const seen = new Set();
   const byId = new Map();
   let jumpResets = 0;
@@ -3898,6 +3968,82 @@ export function createApart() {
         it.ox = it.x;
         it.oy = it.y;
       }
+      // Track active freed-rusher / beaten-blocker pairs only when one exists,
+      // so plays without a freed rusher follow the exact baseline path.
+      let freePairs = null;
+      let pairOfBlocker = null;
+      if (apart) {
+        for (const it of list) {
+          if (it.p.rush && it.p.rush.phase === "free" && it.p.rush.blockerId && it.pose && (it.pose.freed || it.pose.airFree)) {
+            if (!freePairs) {
+              freePairs = [];
+              byId.clear();
+              for (const x of list) byId.set(x.p.id, x);
+            }
+            const bIt = byId.get(it.p.rush.blockerId);
+            if (bIt) {
+              freePairs.push([it, bIt]);
+              if (!pairOfBlocker) pairOfBlocker = new Map();
+              pairOfBlocker.set(bIt.p.id, it);
+            }
+          }
+        }
+      }
+      let activePass = null;
+      if (cut || !apart || !freePairs) {
+        passSides.clear();
+      } else {
+        const keepKeys = new Set();
+        for (const [rIt, bIt] of freePairs) {
+          const isAir = !(rIt.pose && rIt.pose.freed);
+          if (!isAir) continue;
+          const key = `${rIt.p.id}:${bIt.p.id}`;
+          const prev = passSides.get(key) || null;
+          const vx = rIt.p.vx || 0;
+          const vy = rIt.p.vy || 0;
+          const spd = Math.hypot(vx, vy);
+          let tx = prev ? prev.tx : 0;
+          let ty = prev ? prev.ty : 1;
+          if (spd > 0.25) {
+            tx = vx / spd;
+            ty = vy / spd;
+          } else if (!prev) {
+            const dx0 = bIt.ox - rIt.ox;
+            const dy0 = bIt.oy - rIt.oy;
+            const d0 = Math.hypot(dx0, dy0);
+            if (d0 > 1e-3) {
+              tx = dx0 / d0;
+              ty = dy0 / d0;
+            }
+          }
+          let nx = -ty;
+          let ny = tx;
+          // Choose the shoulder normal in the same world half-plane as the
+          // current drawn offset (falling back to the previous normal only when
+          // nearly head-on), so a post-throw turn never flips sides through
+          // the blocker's body.
+          const ro = off.get(rIt.p.id);
+          const bo = off.get(bIt.p.id);
+          const cdx = bIt.ox + (bo ? bo[0] : 0) - (rIt.ox + (ro ? ro[0] : 0));
+          const cdy = bIt.oy + (bo ? bo[1] : 0) - (rIt.oy + (ro ? ro[1] : 0));
+          const latCur = cdx * nx + cdy * ny;
+          let s = 1;
+          if (Math.abs(latCur) > 0.08) s = latCur >= 0 ? 1 : -1;
+          else if (prev) s = prev.nx * nx + prev.ny * ny >= 0 ? 1 : -1;
+          else {
+            const latRaw = (bIt.ox - rIt.ox) * nx + (bIt.oy - rIt.oy) * ny;
+            s = latRaw >= 0 ? 1 : -1;
+          }
+          nx *= s;
+          ny *= s;
+          const ps = { rId: rIt.p.id, bId: bIt.p.id, tx, ty, nx, ny };
+          passSides.set(key, ps);
+          keepKeys.add(key);
+          if (!activePass) activePass = new Map();
+          activePass.set(key, ps);
+        }
+        for (const k of passSides.keys()) if (!keepKeys.has(k)) passSides.delete(k);
+      }
       if (apart) {
         // (A rusher going by the man he has beaten is drawn to one side of
         // where he is put, before anyone is eased off anyone. BY.)
@@ -3905,7 +4051,16 @@ export function createApart() {
           const to = it.pose && ((it.pose.freed && it.pose.freed.by) || it.pose.gives);
           if (to) [it.x, it.y] = [it.x + to[0] * scale, it.y + to[1] * scale];
         }
-        separate(list, scale);
+        separate(list, scale, activePass);
+      }
+      const prevOff = freePairs ? new Map() : null;
+      if (prevOff) {
+        for (const [rIt, bIt] of freePairs) {
+          const ro = off.get(rIt.p.id);
+          const bo = off.get(bIt.p.id);
+          if (ro) prevOff.set(rIt.p.id, [ro[0], ro[1]]);
+          if (bo) prevOff.set(bIt.p.id, [bo[0], bo[1]]);
+        }
       }
       seen.clear();
       for (const it of list) {
@@ -3931,11 +4086,30 @@ export function createApart() {
         // is, and coming back to where he is, slower: STEPS_ASIDE.)
         const aside = !steps && going && o && Math.hypot(ax, ay) > Math.hypot(o[0], o[1]) && Math.hypot(it.p.vx || 0, it.p.vy || 0) < BY.stands;
         const away = !steps && going && it.pose.givesAll ? Math.hypot(it.pose.givesAll[0], it.pose.givesAll[1]) : 0;
-        const back = away > 1e-9 ? [-it.pose.givesAll[0] / away, -it.pose.givesAll[1] / away, STEPS_ASIDE[3]] : null;
-        const most = (steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside ? BY.rate : EASES_APART) * Math.max(0, dt);
+        // Only cap return speed when -givesAll actually points into the rusher
+        // who beat him; if the rusher has crossed onto the gives side, let the
+        // blocker clear away from him instead of throttling into his path.
+        const freeR = pairOfBlocker ? pairOfBlocker.get(it.p.id) || null : null;
+        let back = away > 1e-9 ? [-it.pose.givesAll[0] / away, -it.pose.givesAll[1] / away, STEPS_ASIDE[3]] : null;
+        let urgentLive = false;
+        if (freeR && o && !cut) {
+          const ro = prevOff.get(freeR.p.id);
+          const rx = freeR.ox + (ro ? ro[0] : 0);
+          const ry = freeR.oy + (ro ? ro[1] : 0);
+          const bx = it.ox + o[0];
+          const by = it.oy + o[1];
+          if (back && (rx - bx) * back[0] + (ry - by) * back[1] <= 0) back = null;
+          if (!back && freeR.pose && freeR.pose.freed) {
+            const pairMin = bodiesApart(freeR.p, it.p) * scale;
+            const curD = Math.hypot(bx - rx, by - ry);
+            const tgtD = Math.hypot(it.ox + (going ? ax : wx) - rx, it.oy + (going ? ay : wy) - ry);
+            if (curD < pairMin * 0.95 || (tgtD > curD + 0.05 && curD < pairMin * 1.15)) urgentLive = true;
+          }
+        }
+        const most = (steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside || urgentLive ? BY.rate : EASES_APART) * Math.max(0, dt);
         const was = o && !cut ? [o[0], o[1]] : null;
         // (A man first drawn on this frame starts where he should be.)
-        const top = steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside ? BY.rate * STEPS_ASIDE[2] : EASES_APART;
+        const top = steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside ? BY.rate * STEPS_ASIDE[2] : urgentLive ? BY.rate : EASES_APART;
         let g = glides.get(it.p.id) || null;
         let aim = null;
         if (!o || cut) {
@@ -3995,6 +4169,96 @@ export function createApart() {
         }
         it.x = it.ox + o[0];
         it.y = it.oy + o[1];
+      }
+      // Keep easing lag from pulling a freed rusher and the blocker he beat
+      // inside clearance or closer than the simulation's own spots. In live
+      // play the blocker yields so the rusher's sack path stays exact; in air
+      // both share the nudge along the continuous pass side.
+      if (freePairs && !cut && dt > 0) {
+        for (const [rIt, bIt] of freePairs) {
+          if (bIt.fixed) continue;
+          const isLive = !!(rIt.pose && rIt.pose.freed);
+          const pairMin = bodiesApart(rIt.p, bIt.p) * scale;
+          const rawD = Math.hypot(bIt.ox - rIt.ox, bIt.oy - rIt.oy);
+          const floor = Math.min(pairMin, Math.max(0.65 * scale, rawD));
+          const dx = bIt.x - rIt.x;
+          const dy = bIt.y - rIt.y;
+          const d = Math.hypot(dx, dy);
+          if (d >= floor) continue;
+          const key = `${rIt.p.id}:${bIt.p.id}`;
+          const ps = activePass ? activePass.get(key) || null : null;
+          const ro0 = prevOff.get(rIt.p.id);
+          const bo0 = prevOff.get(bIt.p.id);
+          let ux = 0;
+          let uy = 0;
+          let usedPrev = false;
+          if (d > 1e-3) {
+            ux = dx / d;
+            uy = dy / d;
+          }
+          if (ro0 && bo0) {
+            const pdx = bIt.ox + bo0[0] - (rIt.ox + ro0[0]);
+            const pdy = bIt.oy + bo0[1] - (rIt.oy + ro0[1]);
+            const pd = Math.hypot(pdx, pdy);
+            if (pd > 1e-3 && (d <= 1e-3 || ux * (pdx / pd) + uy * (pdy / pd) < 0)) {
+              if (ps) {
+                ux = ps.nx;
+                uy = ps.ny;
+              } else {
+                ux = pdx / pd;
+                uy = pdy / pd;
+              }
+              usedPrev = true;
+            }
+          }
+          if (ux === 0 && uy === 0) {
+            if (ps) {
+              ux = ps.nx;
+              uy = ps.ny;
+            } else {
+              ux = 1;
+              uy = 0;
+            }
+          }
+          const need = usedPrev ? floor - (dx * ux + dy * uy) : floor - d;
+          if (!(need > 0)) continue;
+          const rShare = isLive || rIt.fixed ? 0 : 0.35;
+          const bShare = 1 - rShare;
+          const bo = off.get(bIt.p.id);
+          const ro = off.get(rIt.p.id);
+          if (bShare > 0 && bo) {
+            bo[0] += ux * need * bShare;
+            bo[1] += uy * need * bShare;
+            bIt.x = bIt.ox + bo[0];
+            bIt.y = bIt.oy + bo[1];
+            const bWas = prevOff.get(bIt.p.id);
+            if (bWas) moved.set(bIt.p.id, [(bo[0] - bWas[0]) / dt, (bo[1] - bWas[1]) / dt]);
+            const bg = glides.get(bIt.p.id);
+            if (bg) {
+              const vIn = -(bg[0] * ux + bg[1] * uy);
+              if (vIn > 0) {
+                bg[0] += ux * vIn;
+                bg[1] += uy * vIn;
+              }
+            }
+          }
+          if (rShare > 0 && ro) {
+            ro[0] -= ux * need * rShare;
+            ro[1] -= uy * need * rShare;
+            rIt.x = rIt.ox + ro[0];
+            rIt.y = rIt.oy + ro[1];
+            const rWas = prevOff.get(rIt.p.id);
+            if (rWas) moved.set(rIt.p.id, [(ro[0] - rWas[0]) / dt, (ro[1] - rWas[1]) / dt]);
+            const rg = glides.get(rIt.p.id);
+            if (rg) {
+              const vIn = rg[0] * ux + rg[1] * uy;
+              if (vIn > 0) {
+                rg[0] -= ux * vIn;
+                rg[1] -= uy * vIn;
+              }
+            }
+          }
+        }
       }
       // Absorb the simulation's one-frame contact stop/hop on rusher and
       // blocker spots over ~0.10 s with an overdamped 2nd-order filter (no
@@ -4241,6 +4505,7 @@ export function createApart() {
       glides.clear();
       moved.clear();
       jolts.clear();
+      passSides.clear();
     },
     joltResets: () => jumpResets,
   };
@@ -4670,6 +4935,8 @@ export function createMotion() {
       c.engaged = T.engaged;
       c.handTarget = T.handTarget || null;
       c.freed = T.freed || null;
+      if (T.airFree) c.airFree = true;
+      else if (c.airFree) delete c.airFree;
       c.beaten = T.beaten || null;
       c.gives = T.gives || null;
       c.givesAll = T.givesAll || null;
