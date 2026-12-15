@@ -3,13 +3,17 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FORMATIONS, CONCEPTS, MOTION_WORD, buildCall, sheetCall, motionMen, motionAllowed } from "../qb/js/sim/offense.js";
+import { FORMATIONS, CONCEPTS, MOTION_WORD, buildCall, sheetCall, fitPlayName, motionMen, motionAllowed } from "../qb/js/sim/offense.js";
 import { callClipGroups, callWords, qbIds, BARK_CLIPS, HARD_COUNT_IDS, FIRST_HUT_IDS } from "../qb/js/audio/lexicon.js";
 import { planCall, crowdTarget, crowdReaction, estimateCallDuration, estimateRelayDuration, intensityTier, relayId, tierClip, HUDDLE, RADIO, TIER } from "../qb/js/audio/plan.js";
 import { PLAYBOOK_CALLS, PLAYBOOK_PLAYS } from "./qb-audio/playbooks.mjs";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
-import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, formationWord } from "../qb/js/sim/playbooks.js";
+import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, bookPackages, bookConceptName, pickBookPlay, formationWord } from "../qb/js/sim/playbooks.js";
 import { AUDIBLE_PLAYS, CODE_BOOKS, codeFor, killWord } from "../qb/js/sim/audible-codes.js";
+import { createSnap, command } from "../qb/js/sim/engine.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { createRng } from "../qb/js/sim/rng.js";
+import { situationCard, callCard } from "../qb/js/ui/panels.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const audioDir = path.join(root, "qb", "audio");
@@ -351,4 +355,193 @@ test("crowd reactions depend on who is home", () => {
   for (const kind of ["td", "bigPlay", "firstDown", "complete", "incomplete", "sack", "int", "fumble", "penaltyOffense", "penaltyDefense"]) {
     for (const offenseHome of [true, false]) for (const s of crowdReaction(kind, { offenseHome }).shots) assert.ok(has(s.clip), s.clip);
   }
+});
+
+test("Shift wording appears if and only if a man shifts across every book, formation, motion, concept, line check, and call surface, with coach and relay clips for every call", () => {
+  const relayHas = (id) => has(relayId(id));
+  const hasShift = (text) => /\bShift\b/i.test(text);
+  const callText = (tokens) => tokens.map((t) => t.text).join(" | ");
+  const allForms = Object.keys(FORMATIONS);
+  const allConcepts = Object.keys(CONCEPTS);
+  const allMotions = [null, "jet", "across", "return", "orbit", "shift"];
+
+  // Minimal DOM stub so situationCard and callCard run directly in Node.
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  class FakeNode {
+    constructor(tag, text = "") {
+      this.tag = tag;
+      this.textContent = text;
+      this.className = "";
+      this.children = [];
+      this.dataset = {};
+      this.style = { setProperty() {} };
+    }
+    setAttribute() {}
+    addEventListener() {}
+    append(...nodes) { this.children.push(...nodes); }
+    textAll() { return this.textContent + this.children.map((c) => c.textAll()).join(" "); }
+  }
+  globalThis.Node = FakeNode;
+  globalThis.document = {
+    createElement: (tag) => new FakeNode(tag),
+    createTextNode: (text) => new FakeNode("#text", text),
+  };
+
+  let callsChecked = 0;
+  let surfacesChecked = 0;
+  const assertAudio = (tokens, label) => {
+    const coachMiss = callClipGroups(tokens, has, { down: 3, togo: 7 }).missing;
+    assert.deepEqual(coachMiss, [], `missing coach clip (${label}): ${callText(tokens)}`);
+    const relayDirect = callClipGroups(tokens, relayHas).missing;
+    assert.deepEqual(relayDirect, [], `missing relay clip (${label}): ${callText(tokens)}`);
+  };
+
+  try {
+    // 1. Playbook builders: bookPackages, pickBookPlay (normal + two-minute static), bookSetup, bookConceptName, sheetCall.
+    for (const bookId of PLAYBOOK_ORDER) {
+      const book = PLAYBOOKS[bookId];
+      for (const pkg of bookPackages(bookId)) {
+        surfacesChecked++;
+        const raw = book.plays.find((p) => p.concept === pkg.p1 && p.type === pkg.play.type && p.formations.includes(pkg.formation));
+        const want = pkg.play.motion === "shift" && !!(raw && hasShift(raw.name));
+        assert.equal(hasShift(pkg.play.name), want, `bookPackages ${bookId}/${pkg.formation}/${pkg.play.name}`);
+      }
+      const rng = createRng(`shift-word-audit:${bookId}`);
+      for (let i = 0; i < 40; i++) {
+        for (const sit of [
+          { daily: true, down: (i % 3) + 1, togo: 7, los: 40, runCredibility: 0.6 },
+          { daily: true, down: 2, togo: 8, los: 45, clock: "0:35", runCredibility: 0.5, situationCall: { mode: "twoMin", timeouts: 0, urgent: true } },
+        ]) {
+          const picked = pickBookPlay(rng, bookId, sit, {});
+          surfacesChecked++;
+          if (picked.play.motion !== "shift") {
+            assert.ok(!hasShift(picked.play.name), `pickBookPlay non-shift said Shift: ${bookId}/${picked.formation}/${picked.play.name}`);
+          }
+        }
+      }
+      for (const ck of allConcepts) {
+        for (const fk of allForms) {
+          surfacesChecked++;
+          assert.ok(!hasShift(bookConceptName(bookId, ck, { formation: fk })), `bookConceptName without shift said Shift: ${bookId}/${ck}/${fk}`);
+        }
+      }
+      for (const play of book.plays) {
+        for (const fk of allForms) {
+          for (const mt of allMotions) {
+            if (mt && !motionAllowed(fk, mt)) continue;
+            const mm = mt ? motionMen(fk)[mt === "shift" ? "shift" : "motion"] : null;
+            if (mt && !mm) continue;
+            const p = { ...play, motion: mt };
+            const bs = bookSetup(bookId, p, fk);
+            surfacesChecked++;
+            assert.equal(hasShift(bs.playName), mt === "shift" && hasShift(play.name), `bookSetup ${bookId}/${fk}/${play.name}/${mt}: ${bs.playName}`);
+            for (const [ck, cn] of Object.entries(bs.conceptNames)) {
+              assert.ok(!hasShift(cn), `bookSetup.conceptNames ${bookId}/${fk}/${ck}: ${cn}`);
+            }
+            const mot = mm ? { label: mm.label, type: mt } : null;
+            const sc = sheetCall({
+              book: bs, formation: fk, dir: 1, motion: mot, shift: mt === "shift", play: play.name,
+              ...(play.type === "run" ? { run: { side: 1 } } : { protection: { slide: 1, count: 6 } }),
+            });
+            callsChecked++;
+            assert.equal(hasShift(callText(sc)), mt === "shift", `sheetCall ${bookId}/${fk}/${play.name}/${mt}: ${callText(sc)}`);
+            assertAudio(sc, `sheetCall ${bookId}/${fk}/${play.name}/${mt}`);
+          }
+        }
+      }
+    }
+
+    // 2. Engine createSnap + rebuildCall + every check at the line + radio/relay tokens + situationCard/callCard.
+    for (const bookId of PLAYBOOK_ORDER) {
+      const bookObj = PLAYBOOKS[bookId];
+      for (const fk of allForms) {
+        for (const concept of allConcepts) {
+          const bookPlay = bookObj.plays.find((p) => p.concept === concept) || null;
+          const kill = concept === "slantFlat" ? "stick" : "slantFlat";
+          const aud = concept === "slantFlat" ? "verts" : "slantFlat";
+          for (const mt of allMotions) {
+            if (mt && !motionAllowed(fk, mt)) continue;
+            const playObj = bookPlay
+              ? { name: fitPlayName(bookPlay.name, { formation: fk, motion: mt, shift: mt === "shift" }), type: bookPlay.type, condensed: !!bookPlay.condensed, motion: mt }
+              : null;
+            const book = bookSetup(bookId, bookPlay ? { ...bookPlay, motion: mt } : null, fk);
+            const s = createSnap({
+              seed: 42, los: 35, ballX: 160 / 6, dir: 1, down: 1, togo: 10,
+              formation: fk, concept, kill, coverage: "cover3", knobs: KNOBS,
+              book, motion: mt ? { type: mt } : null,
+              fullCall: true, protectionCalls: true, auto: true,
+            });
+            const actualShift = !!(s.motionMan && s.motionType === "shift");
+            const checkAllSurfaces = (stage) => {
+              const label = `${bookId}/${fk}/${concept}/${mt || "static"}/${stage}`;
+              const txt = callText(s.call);
+              callsChecked++;
+              assert.equal(hasShift(txt), actualShift, `engine call ${label}: ${txt}`);
+              assertAudio(s.call, `engine ${label}`);
+              // Radio + huddle relay token lists
+              const radio = callTokens(s.call);
+              const relay = relayTokens(radio, s.snapCount).filter((t) => t.kind !== "count" && t.kind !== "break");
+              surfacesChecked += 2;
+              assert.equal(hasShift(callText(radio)), actualShift, `radio tokens ${label}`);
+              assert.equal(hasShift(callText(relay)), actualShift, `relay tokens ${label}`);
+              assert.deepEqual(callClipGroups(relay, relayHas).missing, [], `relay token clips ${label}`);
+              // Play card + call strip DOM output
+              const fakeApp = {
+                state: s,
+                scenario: { down: s.down, togo: s.togo, los: s.los, play: playObj, tip: null },
+                game: { mode: "practice" },
+                callTyped: true,
+              };
+              const sitCard = situationCard(fakeApp).textAll();
+              const stripCard = callCard(fakeApp).textAll();
+              surfacesChecked += 2;
+              if (!actualShift) assert.ok(!hasShift(sitCard), `situationCard non-shift said Shift (${label}): ${sitCard}`);
+              assert.equal(hasShift(stripCard), actualShift, `callCard ${label}: ${stripCard}`);
+            };
+            checkAllSurfaces("init");
+            if (command(s, { type: "slide", value: -1 })) checkAllSurfaces("slide");
+            const offLine = s.defense.find((d) => d.role === "MIKE" || d.role === "WILL");
+            if (offLine && command(s, { type: "mike", id: offLine.id })) checkAllSurfaces("mike");
+            const blocker = s.offense.find((p) => p.pos === "RB" || p.pos === "TE");
+            if (blocker && command(s, { type: "protect", id: blocker.id })) checkAllSurfaces("protect");
+            if (command(s, { type: "maxProtect", on: true })) checkAllSurfaces("maxProtect");
+            if (command(s, { type: "maxProtect", on: false })) checkAllSurfaces("maxProtectOff");
+            if (command(s, { type: "shift" })) checkAllSurfaces("lineShift");
+            if (command(s, { type: "kill" })) checkAllSurfaces("kill");
+            if (command(s, { type: "audible", concept: aud })) checkAllSurfaces("audible");
+          }
+        }
+      }
+    }
+
+    // 3. Non-book terminologies (westCoast, coryell, airRaid) across every formation, motion/shift, concept, and check state.
+    for (const system of ["westCoast", "coryell", "airRaid"]) {
+      for (const fk of allForms) {
+        for (const concept of allConcepts) {
+          for (const mt of allMotions) {
+            if (mt && !motionAllowed(fk, mt)) continue;
+            const mm = mt ? motionMen(fk)[mt === "shift" ? "shift" : "motion"] : null;
+            if (mt && !mm) continue;
+            const mot = mm ? { label: mm.label, type: mt } : null;
+            for (const flags of [{ full: false }, { full: true }, { killed: true, full: true }, { audibled: true, full: true }]) {
+              const call = buildCall({
+                formation: fk, dir: 1, concept, kill: concept === "stick" ? "smash" : "stick",
+                slide: 1, motion: mot, shift: mt === "shift", count: 1, system, ...flags,
+              });
+              callsChecked++;
+              assert.equal(hasShift(callText(call)), mt === "shift", `buildCall ${system}/${fk}/${concept}/${mt}: ${callText(call)}`);
+              assertAudio(call, `buildCall ${system}/${fk}/${concept}/${mt}`);
+            }
+          }
+        }
+      }
+    }
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+  }
+
+  assert.ok(callsChecked >= 100000, `expected >= 100,000 calls checked, got ${callsChecked}`);
+  assert.ok(surfacesChecked >= 300000, `expected >= 300,000 call surfaces checked, got ${surfacesChecked}`);
 });

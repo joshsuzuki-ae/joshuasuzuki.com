@@ -6296,9 +6296,11 @@ test("post-shift coverage integrity, Shift call wording, Cover-0 SS pickup align
   }
 
   // 2: Call wording says Shift only when a man shifts, everywhere calls are built, with zero missing audio clips.
+  const { relayId } = await audio("plan.js");
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "qb", "audio", "manifest.json"), "utf8"));
   const clipSet = new Set(Object.keys(manifest.clips));
-  const hasFor = (prefix) => (id) => clipSet.has(`${prefix}:${id}`) || clipSet.has(id);
+  const hasCoach = (id) => clipSet.has(id);
+  const hasRelay = (id) => clipSet.has(relayId(id));
   for (const bookId of pb.PLAYBOOK_ORDER) {
     for (const pkg of pb.bookPackages(bookId)) {
       assert.equal(/\bShift\b/i.test(pkg.play.name), pkg.play.motion === "shift", `bookPackages ${bookId}/${pkg.play.name}`);
@@ -6322,8 +6324,8 @@ test("post-shift coverage integrity, Shift call wording, Cover-0 SS pickup align
       if (bookId === "johnson") {
         assert.equal(hasShiftWord, actuallyShifts, `${file} johnson: motion=${s.motionType} call=${s.call.map((t) => t.text).join(" | ")}`);
       }
-      assert.deepEqual(callClipGroups(s.call, hasFor("c")).missing, [], `${file}/${bookId} missing coach clip`);
-      assert.deepEqual(callClipGroups(s.call, hasFor("r")).missing, [], `${file}/${bookId} missing relay clip`);
+      assert.deepEqual(callClipGroups(s.call, hasCoach).missing, [], `${file}/${bookId} missing coach clip`);
+      assert.deepEqual(callClipGroups(s.call, hasRelay).missing, [], `${file}/${bookId} missing relay clip`);
     }
   }
 });
