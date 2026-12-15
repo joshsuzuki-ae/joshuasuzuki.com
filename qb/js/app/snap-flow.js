@@ -96,6 +96,61 @@ export function flowDice(s) {
   return flowStreams.get(s);
 }
 
+const conceptLabel = (state, key) => fitPlayName((state && state.book && state.book.conceptNames && state.book.conceptNames[key]) || CONCEPTS[key].name, { formation: state && state.formation });
+
+// Fit the snap's play name to what actually runs on the field. Playbook
+// builders may strip a conditional prefix (like "Shift " on gunTrips) before
+// createSnap rolls motion, so recover the book's full name when the base name
+// matches and let fitPlayName decide from the live snap's formation and motion.
+export function snapPlayName(state, scenario) {
+  if (!state || !state.concept) return "";
+  if (state.killed || state.audibled) return conceptLabel(state, state.concept);
+  const motion = state.motionMan ? state.motionType : null;
+  const ctx = { formation: state.formation, motion, shift: motion === "shift" };
+  if (scenario && scenario.play) {
+    const bookId = (state.book && state.book.id) || scenario.book;
+    const book = bookId && PLAYBOOKS[bookId];
+    const bookPlay = book && book.plays.find((p) => p.concept === state.concept);
+    const raw = bookPlay && fitPlayName(bookPlay.name, {}) === fitPlayName(scenario.play.name, {})
+      ? bookPlay.name
+      : scenario.play.name;
+    return fitPlayName(raw, ctx);
+  }
+  const raw = (state.book && state.book.conceptNames && state.book.conceptNames[state.concept]) || CONCEPTS[state.concept].name;
+  return fitPlayName(raw, ctx);
+}
+
+// Build the six wristband tiles: the live call named identically to the
+// situation card, plus five distinct decoys in the same book's vocabulary
+// fitted only to the on-field formation (no uncalled motion or shift words).
+export function wristbandRows(s, scenario, dice = flowDice(s)) {
+  const realName = snapPlayName(s, scenario);
+  const bookId = (s.book && s.book.id) || (scenario && scenario.book);
+  const book = bookId && PLAYBOOKS[bookId];
+  const rawPool = book
+    ? book.plays.filter((p) => p.concept !== s.concept).map((p) => fitPlayName(p.name, { formation: s.formation }))
+    : PACKAGES.filter((p) => p.p1 !== s.concept).map((p) => fitPlayName(CONCEPTS[p.p1].name, { formation: s.formation }));
+  const others = [...new Set(rawPool)].filter((name) => name && name !== realName);
+  const usedNums = new Set();
+  const nextNum = () => {
+    let n = dice.int(11, 89);
+    while (usedNums.has(n)) n = 11 + ((n - 11 + 1) % 79);
+    usedNums.add(n);
+    return n;
+  };
+  const num = nextNum();
+  const rows = [{ num, name: realName, real: true }];
+  const pool = others.slice();
+  while (rows.length < 6 && (pool.length || others.length)) {
+    const src = pool.length ? pool : others;
+    const idx = dice.int(0, src.length - 1);
+    const name = src === pool ? pool.splice(idx, 1)[0] : src[idx];
+    rows.push({ num: nextNum(), name });
+  }
+  rows.sort((a, b) => a.num - b.num);
+  return { num, rows, found: false };
+}
+
 export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendencies, dateKey, ui, clock = REAL_CLOCK, shippedFirst = null, sitHooks = null }) {
   const dailyCache = new Map();
   // Dailies still being built: their first snap, and the whole five.
@@ -454,13 +509,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const shuffled = words.map((w, i) => ({ w, i, k: flowDice(s).next() })).sort((a, b) => a.k - b.k);
       app.recall = { words, shuffled, picked: 0, strikes: 0, hidden: false };
     } else if (style === "wristband") {
-      const num = flowDice(s).int(11, 89);
-      const others = PACKAGES.filter((p) => p.p1 !== s.concept).map((p) => fitPlayName(CONCEPTS[p.p1].name, { formation: s.formation }));
-      const motion = s.motionMan ? s.motionType : null;
-      const rows = [{ num, name: fitPlayName(CONCEPTS[s.concept].name, { formation: s.formation, motion, shift: motion === "shift" }), real: true }];
-      while (rows.length < 6) rows.push({ num: flowDice(s).int(11, 89), name: flowDice(s).pick(others) });
-      rows.sort((a, b) => a.num - b.num);
-      app.wristband = { num, rows, found: false };
+      app.wristband = wristbandRows(s, app.scenario, flowDice(s));
     }
   }
 
