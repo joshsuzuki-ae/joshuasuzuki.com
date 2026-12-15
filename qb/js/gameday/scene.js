@@ -787,14 +787,14 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
 
     const list = [];
     const ghostList = [];
-    const pLead = deadJump ? 0 : lead;
+    const pLead = loose ? 0 : lead;
     // A receiver the simulation has just put on the ball is drawn easing
     // onto it.
     // (A tape that doesn't say what it is showing is timed from the frame the
     // ball is first drawn caught.)
-    const eased = deadJump ? null : catchEase.update(play, { now, lead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor });
+    const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: deadJump });
     // And a back in the mesh is drawn stepping in to the ball.
-    const meshed = meshEase.update(play, now, deadJump);
+    const meshed = meshEase.update(play, now, deadJump, ctx.replay);
     // And a man who made the tackle from a step off, diving the rest.
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
@@ -925,7 +925,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // From a camera in a player's eyes nobody else is on the lens: now his
     // eye is known, whoever would be is moved off it and drawn again.
     const me = captured && frame.eyes !== undefined ? info.get(frame.eyes) : null;
-    if (eyeGuard.clear(list, me ? frame.eyes : undefined, now, me ? me.eye : null)) info = drawnAs === "drawn" ? bodies.update(list, figScale) : skinned.update(list, figScale);
+    if (eyeGuard.clear(list, me ? frame.eyes : undefined, now, me ? me.eye : null, ctx.snap)) info = drawnAs === "drawn" ? bodies.update(list, figScale) : skinned.update(list, figScale);
     playersMs += (performance.now() - t0 - playersMs) * 0.1;
     ghosts.update(ghostList, figScale);
 

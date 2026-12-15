@@ -607,13 +607,20 @@ export function upTimes(pose, id, stays = false) {
 export function createMeshEase() {
   let k = 0;
   let last = null;
+  let skipped = null;
   const out = { id: "", dx: 0, dy: 0 };
   return {
-    update(state, now = 0, cut = false) {
+    update(state, now = 0, cut = false, replay = false) {
       const dt = last === null ? 0 : clamp(now - last, 0, 0.1);
       last = now;
       const b = meshBack(state);
-      if (!b || state.phase === "presnap" || cut) {
+      const replaying = replay || !!state.tape;
+      const r = state.phase === "dead" ? state.result || state : null;
+      if (!replaying) {
+        if (cut) skipped = r;
+        else if (!r || r !== skipped) skipped = null;
+      }
+      if (!b || state.phase === "presnap" || cut || (!replaying && skipped)) {
         k = 0;
         return null;
       }
@@ -3679,18 +3686,31 @@ function catchHop(state, p, was) {
 export function createCatchEase() {
   let wasAir = false;
   let shownAt = null;
+  let skipped = null;
   const out = { id: "", dx: 0, dy: 0 };
   return {
     // opts: now (the picture's clock, seconds), lead (seconds past the last
     // simulation step), replay (the teach tape is playing: it runs at half
     // speed and the simulation's clock stands still, so the ease is timed
     // from the frame the ball is first shown caught), deadFor (seconds since
-    // the whistle, for a catch that ends the play on the same step).
+    // the whistle, for a catch that ends the play on the same step), cut
+    // (a jump into the dead play: latch this catch off so it never eases back
+    // onto the throw spot on the frames after the skip).
     // Returns null, or whom to move and by how much: { id, dx, dy }.
-    update(state, { now = 0, lead = 0, replay = false, deadFor = 0 } = {}) {
+    update(state, { now = 0, lead = 0, replay = false, deadFor = 0, cut = false } = {}) {
       const cf = state.catchFrom;
       const hop = hopOf(state);
       const air = state.ball.state === "air";
+      const replaying = replay || !!state.tape;
+      if (!replaying) {
+        if (cut) skipped = cf || null;
+        else if (!cf || cf !== skipped) skipped = null;
+        if (skipped) {
+          wasAir = air;
+          shownAt = null;
+          return null;
+        }
+      }
       let since = Infinity;
       let span = Math.max(0.1, hop / 6);
       if (hop >= 0.05) {

@@ -2044,7 +2044,8 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
   const m = await load();
   const { shouldCutDeadJump } = await js("gameday/scene.js");
   const { createRunFilm } = await js("sim/run-film.js");
-  const { createMotion, createApart, createAfter, createMeshEase, whoFalls, tacklePlan } = m.motion;
+  const { createEyeGuard } = await js("gameday/captured.js");
+  const { createMotion, createApart, createAfter, createCatchEase, createMeshEase, momentOf, whoFalls, tacklePlan } = m.motion;
   const DT = 1 / 60;
 
   // Decision table for shouldCutDeadJump:
@@ -2183,6 +2184,152 @@ test("reaching dead by a time jump cuts apart and after on skips without disturb
     }
     const djNormal = shouldCutDeadJump({ loose: true, wasLoose: false, wasReplay: false, samePlay: true, lastPhase: lp2, lastT: lt2, t: s2.t, dt: DT, resultKind: s2.result.kind });
     assert.equal(djNormal, false, "normal sack must not trigger deadJump");
+  }
+
+  // 3. Skipping a play into a catch-and-tackle latches catchEase off across
+  //    frames +0..+10 so the receiver lands on his spot on +0 without snapping
+  //    backward on +1, keeping his largest step over the first 10 frames <= base's,
+  //    while teach tape and the next snap still ease normally.
+  {
+    const setup = { formation: "gunTrips", concept: "mesh", coverage: "cover2" };
+    const press = pressOnce(m, { at: 1.4, read: 0 });
+    const seed = seedWhere(m, setup, press, (st) => {
+      const cf = st.catchFrom;
+      const cp = st.catchPoint;
+      if (!cf || !cp || st.result?.kind !== "complete") return false;
+      const hop = Math.hypot(cf.x - cp.x, cf.y - cp.y);
+      const span = Math.max(0.1, hop / 6);
+      return hop >= 0.25 && st.t - cf.t < span * 0.6 && whoFalls(st).size >= 2;
+    });
+    const runSkippedCatch = (withCut) => {
+      const s = m.engine.createSnap(snapSetup(m, { ...setup, seed }));
+      const motion = createMotion();
+      const apart = createApart();
+      const after = createAfter();
+      const catchEase = createCatchEase();
+      let now = 0;
+      let lastT = s.t;
+      let lastPhase = s.phase;
+      const mem = {};
+      const drawLive = (cut) => {
+        const ctx = { state: s, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap: cut };
+        catchEase.update(s, { now, lead: 0, replay: false, deadFor: 0, cut: false });
+        const list = [...s.offense, ...s.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null, fixed: false }));
+        apart.update(list, 1, cut ? 0 : DT, cut, s.phase !== "presnap");
+        lastT = s.t;
+        lastPhase = s.phase;
+      };
+      drawLive(true);
+      m.engine.command(s, { type: "snap" });
+      for (let f = 0; f < 45 && s.phase !== "dead"; f++) {
+        press(s, mem);
+        m.engine.step(s);
+        now += DT;
+        if (s.phase !== "dead") drawLive(false);
+      }
+      // Skip straight to the catch-and-tackle whistle without painting.
+      while (s.phase !== "dead") {
+        press(s, mem);
+        m.engine.step(s);
+      }
+      const fallers = whoFalls(s);
+      const rec = s.byId[s.catchFrom.id];
+      const spots = [];
+      let wasLoose = false;
+      for (let f = 0; f <= 10; f++) {
+        now += DT;
+        const dj = withCut && shouldCutDeadJump({ loose: true, wasLoose, wasReplay: false, samePlay: true, lastPhase, lastT, t: s.t, dt: DT, resultKind: s.result.kind });
+        if (dj) apart.reset();
+        const eased = catchEase.update(s, { now, lead: 0, replay: false, deadFor: f * DT, cut: dj });
+        if (withCut) assert.equal(eased, null, `catchEase must stay latched off on frame +${f} after deadJump`);
+        after.update(s, { deadFor: f * DT, dt: DT, replay: false, fallers, down: null, bodies: [], apart, scale: 1.14, shoved: [], huddle: false });
+        const on = after.get(rec.id);
+        const x = rec.x + (on ? on.dx : 0) + (eased && eased.id === rec.id ? eased.dx : 0);
+        const y = rec.y + (on ? on.dy : 0) + (eased && eased.id === rec.id ? eased.dy : 0);
+        spots.push([x, y]);
+        wasLoose = true;
+      }
+      let maxStep = 0;
+      for (let f = 1; f < spots.length; f++) {
+        maxStep = Math.max(maxStep, Math.hypot(spots[f][0] - spots[f - 1][0], spots[f][1] - spots[f - 1][1]));
+      }
+      const frame0Off = Math.hypot(spots[0][0] - rec.x, spots[0][1] - rec.y);
+      return { s, catchEase, now, frame0Off, maxStep };
+    };
+
+    const baseRun = runSkippedCatch(false);
+    const fixedRun = runSkippedCatch(true);
+    assert.ok(fixedRun.frame0Off < 0.001, `skipped catch-tackle left ${fixedRun.frame0Off.toFixed(4)} yd offset on frame +0`);
+    assert.ok(
+      fixedRun.maxStep <= baseRun.maxStep + 1e-6,
+      `receiver max step over frames +0..+10 after skip was ${fixedRun.maxStep.toFixed(4)} yd, exceeding base ${baseRun.maxStep.toFixed(4)} yd`
+    );
+
+    // Teach tape of that exact skipped play still runs catchEase normally,
+    // and returning from teach tape back to the dead play stays latched off.
+    const s = fixedRun.s;
+    const tapeAtCatch = momentOf(s, { phase: "yac", step: Math.max(0, Math.round(s.catchFrom.t / DT) - 1), fraction: 0.5 });
+    const tapeEased = fixedRun.catchEase.update(tapeAtCatch, { now: fixedRun.now + DT, lead: 0.5 * DT, replay: false, deadFor: 0, cut: false });
+    assert.ok(tapeEased && tapeEased.id === s.catchFrom.id && Math.hypot(tapeEased.dx, tapeEased.dy) > 0.05, "teach tape of a skipped play still eases the catch");
+    const backDead = fixedRun.catchEase.update(s, { now: fixedRun.now + 2 * DT, lead: 0, replay: false, deadFor: 0, cut: false });
+    assert.equal(backDead, null, "exiting teach tape back to the skipped dead play keeps catchEase latched off");
+
+    // A fresh snap with a new catchFrom object eases normally again.
+    const sNext = { ...s, phase: "yac", t: s.catchFrom.t + 0.01, catchFrom: { ...s.catchFrom } };
+    const nextEased = fixedRun.catchEase.update(sNext, { now: fixedRun.now + 3 * DT, lead: 0, replay: false, deadFor: 0, cut: false });
+    assert.ok(nextEased && nextEased.id === sNext.catchFrom.id, "next snap clears skipped catch latch");
+  }
+
+  // 4. createMeshEase latches off across frames +0..+10 on a skipped dead RPO
+  //    give (where gave(state) stays true), while replay still eases normally.
+  {
+    const s = m.engine.createSnap(snapSetup(m, { seed: 7, los: 35, formation: "gunTrips", concept: "rpoStick", coverage: "cover3" }));
+    const meshBack = s.offense.find((p) => p.routeKey === "mesh");
+    assert.ok(meshBack, "expected mesh back");
+    const meshEase = createMeshEase();
+    meshBack.x = s.qb.x + 1.4;
+    meshBack.y = s.qb.y;
+    s.phase = "dead";
+    s.rpoGave = true;
+    s.carrier = null;
+    s.result = { kind: "run", yards: 4 };
+    for (let f = 0; f <= 10; f++) {
+      const e = meshEase.update(s, 1 + f * DT, f === 0, false);
+      assert.equal(e, null, `meshEase must stay latched off on frame +${f} after skipped RPO give`);
+    }
+    const tapeGive = momentOf(s, { phase: "dead", step: 60, fraction: 0 });
+    let tapePulled = null;
+    for (let f = 1; f <= 10; f++) tapePulled = meshEase.update(tapeGive, 2 + f * DT, false, false);
+    assert.ok(tapePulled && tapePulled.id === meshBack.id && Math.hypot(tapePulled.dx, tapePulled.dy) > 0.05, "teach tape still runs meshEase");
+  }
+
+  // 5. createEyeGuard clears stale lens offsets on a cut so a player who moved
+  //    far away during a skip is not dragged off his spot on frames +0..+10.
+  {
+    const guard = createEyeGuard();
+    const mkJ = (x, y) => ({
+      k: 1,
+      pelvis: [x, y, 0.95],
+      chest: [x, y, 1.38],
+      neck: [x, y, 1.56],
+      head: [x, y, 1.72],
+      headFwd: [0, 1, 0],
+      headUp: [0, 0, 1],
+      arms: [
+        { sh: [x - 0.2, y, 1.45], elbow: [x - 0.25, y, 1.15], hand: [x - 0.2, y, 0.9] },
+        { sh: [x + 0.2, y, 1.45], elbow: [x + 0.25, y, 1.15], hand: [x + 0.2, y, 0.9] },
+      ],
+      legs: [
+        { hip: [x - 0.1, y, 0.95], knee: [x - 0.1, y, 0.5], ankle: [x - 0.1, y, 0.08], toe: [x - 0.1, y + 0.15, 0.04] },
+        { hip: [x + 0.1, y, 0.95], knee: [x + 0.1, y, 0.5], ankle: [x + 0.1, y, 0.08], toe: [x + 0.1, y + 0.15, 0.04] },
+      ],
+    });
+    const qb = { p: { id: "o_QB", pos: "QB" }, x: 26, y: 30, J: mkJ(26, 30) };
+    const dlClose = { p: { id: "d_RDT", pos: "DL" }, x: 26, y: 30.1, J: mkJ(26, 30.1) };
+    assert.ok(guard.clear([qb, dlClose], "o_QB", 1.0, [26, 30, 1.72], false) > 0, "close defender is pushed off lens");
+    const dlFar = { p: { id: "d_RDT", pos: "DL" }, x: 35, y: 40, J: mkJ(35, 40) };
+    assert.equal(guard.clear([qb, dlFar], "o_QB", 1.0 + DT, [26, 30, 1.72], true), 0, "cut clears stale eyeGuard offset for distant defender");
+    assert.equal(dlFar.x, 35, "distant defender stays on his exact spot after cut");
   }
 });
 
