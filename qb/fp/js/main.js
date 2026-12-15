@@ -11,7 +11,7 @@ import { cos, sin } from "../../js/sim/math.js";
 import { createGame, startSnap, buildScenario, todayKey, dailyNumber, gameGrade, rollWeather } from "../../js/sim/game.js";
 import { createRng } from "../../js/sim/rng.js";
 import { CENTER_X, downLabel } from "../../js/sim/field.js";
-import { CONCEPTS } from "../../js/sim/offense.js";
+import { CONCEPTS, fitPlayName } from "../../js/sim/offense.js";
 import { passerRating, bandOf, playText, dayCeiling } from "../../js/sim/grading.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../js/sim/playbooks.js";
 import { resolveTheme } from "../../js/render/teams.js";
@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clamp, LOOK_LIMIT, TALL, isSack, sidelineCamera, sitSnapCamera } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, isSack, sidelineCamera, sitSnapCamera } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -1112,8 +1112,8 @@ function buildDots() {
   if (!g) return;
   const finite = Number.isFinite(g.total);
   dots.hidden = !finite;
-  const shown = app.runFilm ? Math.max(0, g.snaps.length - 1) : g.snaps.length;
-  const cur = app.runFilm ? shown : g.index;
+  const shown = g.snaps.length;
+  const cur = g.index;
   if (finite) {
     for (let i = 0; i < g.total; i++) {
       const sn = i < shown ? g.snaps[i] : null;
@@ -1249,7 +1249,7 @@ function setSlide(value) {
   if (audio.enabled) audio.qb.slide(value);
 }
 
-const conceptLabel = (s, k) => (s && s.book && s.book.conceptNames && s.book.conceptNames[k]) || CONCEPTS[k].name;
+const conceptLabel = (s, k) => fitPlayName((s && s.book && s.book.conceptNames && s.book.conceptNames[k]) || CONCEPTS[k].name, { formation: s && s.formation });
 
 // The audible menu: the playbook's code words. Saying one changes the play.
 function openAudibles() {
@@ -1283,7 +1283,7 @@ const playCard = createPlayCard();
 let playKey = "";
 
 function playCardKey(s) {
-  const m = s.motion ? `${s.motion.id}:${s.motion.done ? 1 : s.motion.idx}` : s.motionMan || "";
+  const m = s.motion ? `${s.motion.id}:${s.motion.done ? "d" : s.motion.settle ? "s" : s.motion.idx}` : s.motionMan || "";
   const call = (s.call || []).map((tk) => tk.text).join("|");
   return `${s.setup && s.setup.seed}|${s.concept}|${s.killed ? 1 : 0}|${s.audibled || ""}|${s.maxProtect ? 1 : 0}|${s.headsetCut ? 1 : 0}|${s.slide}|${m}|${call}`;
 }
@@ -1727,7 +1727,7 @@ function refreshHud() {
     parts = [...scoreBugTeams(app.theme, app.scenario, app.game)];
     const qtr = quarterText(app.scenario, app.game);
     if (qtr) parts.push(h("span", { class: "qtr", text: qtr }));
-    const snapNum = app.runFilm ? Math.max(1, app.game.index) : Math.max(1, Math.min(app.game.total, app.game.index + (s.phase === "dead" ? 0 : 1)));
+    const snapNum = Math.max(1, Math.min(app.game.total, app.game.index + (s.phase === "dead" ? 0 : 1)));
     parts.push(h("span", { text: `${snapNum}/${app.game.total}` }));
     parts.push(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
   }
@@ -2613,6 +2613,7 @@ let perfTimer = 0;
 const viewCtx = { eye: null, head: null, sacker: null, qbX: 0, qbY: 0, look: app.look, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: false };
 const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 60 };
 const hidden = new Set();
+const nearLensMem = new Map();
 const smooth = (t) => t * t * (3 - 2 * t);
 
 // Draw the offense in the huddle, or jogging from it to the line (k: 0..1).
@@ -2758,7 +2759,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
       : s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && cam.y < s.qb.y - (app.qbHidden ? 0.05 : 0.25) && (app.qbHidden || replay || s.t < 0.1));
   if (hideQb) {
     hidden.add(s.qb.id);
-    if (cam.y < s.qb.y - 0.25 && (s.phase === "presnap" || (s.phase === "live" && s.t < 0.5))) {
+    if (cam.y < s.qb.y - 0.25 && s.phase === "presnap") {
       for (const p of s.offense) {
         if (p !== s.qb && p.pos !== "OL" && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 0.95) hidden.add(p.id);
       }
@@ -2773,7 +2774,14 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
   const art = tele || ringKey ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}) } : undefined;
   const wasCut = app.cut;
-  const out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });
+  if (wasCut || s.phase !== "live") nearLensMem.clear();
+  const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead) : null;
+  let out;
+  try {
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });
+  } finally {
+    restoreNearLens(nearShifts);
+  }
   if (!preview && app.state && playersReady()) firstFrameState = app.state;
   app.cut = false;
   const me = out.players.get(s.qb.id);

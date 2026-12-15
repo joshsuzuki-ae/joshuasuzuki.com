@@ -232,7 +232,13 @@ function goal(view, s, ctx, out) {
     const eyes = s.qbEyes;
     out.k = 24;
     if (eyes) {
-      out.yaw = eyes.angle;
+      if (s.drop && s.drop.fake && eyes.y < out.y + 1.8) {
+        const ahead = smooth((eyes.y - out.y - 0.3) / 1.5);
+        const yawFwd = Math.atan2(Math.max(3, eyes.y - out.y), eyes.x - out.x);
+        out.yaw = yawFwd + angleDiff(yawFwd, eyes.angle) * ahead;
+      } else {
+        out.yaw = eyes.angle;
+      }
       const d = Math.hypot(eyes.x - out.x, eyes.y - out.y);
       out.pitch = clamp(Math.atan2(1.55 - out.z, Math.max(3, d)), -0.12, 0.05);
     }
@@ -653,3 +659,56 @@ export function replayViewState(s, tape, overlay = null) {
   if (overlay) return overlay(s, patch, ballPatch);
   return { ...s, ...patch, ball: { ...s.ball, ...ballPatch } };
 }
+
+const LENS_CLEAR_R = 2.1;
+const LENS_FADE_R = 3.2;
+
+// Keep an offensive skill teammate who passes through the helmet lens on an
+// under-center snap smoothly routed around the QB's hip instead of clipping
+// the visor or popping in and out in open view. Returns restore records for
+// `restoreNearLens` so the simulation state stays untouched after draw.
+export function clearNearLens(s, cam, mem, lead = 0) {
+  if (!s || !cam || !s.offense) return null;
+  let shifts = null;
+  for (const p of s.offense) {
+    if (p === s.qb || p.pos === "OL" || p.id === s.carrier) continue;
+    const px = p.x + (p.vx || 0) * lead;
+    const py = p.y + (p.vy || 0) * lead;
+    const dx = px - cam.x;
+    const dy = py - cam.y;
+    const d = Math.hypot(dx, dy);
+    if (d >= LENS_FADE_R) {
+      if (mem) mem.delete(p.id);
+      continue;
+    }
+    let side = mem && mem.get(p.id);
+    if (!side) {
+      const pts = p.route && p.route.pts;
+      const rdx = pts && pts.length ? pts[0].x - p.x : 0;
+      if (Math.abs(p.vx || 0) > 1e-3) side = p.vx > 0 ? 1 : -1;
+      else if (Math.abs(rdx) > 0.1) side = rdx > 0 ? 1 : -1;
+      else if (Math.abs(dx) > 0.2) side = dx > 0 ? 1 : -1;
+      else if (s.bootSide) side = -s.bootSide;
+      else {
+        const gazeX = Math.cos(cam.yaw);
+        side = Math.abs(gazeX) > 0.12 ? (gazeX > 0 ? -1 : 1) : p.role === "rb" ? 1 : -1;
+      }
+      if (mem) mem.set(p.id, side);
+    }
+    const ramp = s.t < 0.2 ? smooth(s.t / 0.2) : 1;
+    const fade = smooth(1 - d / LENS_FADE_R) * ramp;
+    const shift = Math.max(0, LENS_CLEAR_R - dx * side) * fade;
+    if (shift > 1e-4) {
+      if (!shifts) shifts = [];
+      shifts.push([p, p.x]);
+      p.x += side * shift;
+    }
+  }
+  return shifts;
+}
+
+export function restoreNearLens(shifts) {
+  if (!shifts) return;
+  for (let i = 0; i < shifts.length; i++) shifts[i][0].x = shifts[i][1];
+}
+

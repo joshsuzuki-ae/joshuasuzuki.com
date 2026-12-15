@@ -4,7 +4,7 @@
 // The model builder and toggle state have no DOM dependencies so tests run
 // under Node.
 import { FIELD_WIDTH, HASH_LEFT, HASH_RIGHT } from "../../js/sim/field.js";
-import { CONCEPTS, DROPS, FORMATIONS } from "../../js/sim/offense.js";
+import { CONCEPTS, DROPS, FORMATIONS, fitPlayName } from "../../js/sim/offense.js";
 import { ROUTES, buildRoutePath } from "../../js/sim/routes.js";
 import { motionPath } from "../../js/sim/engine.js";
 import { h } from "../../js/ui/dom.js";
@@ -78,8 +78,12 @@ export function playDiagram(state, scenario = null) {
   const c = CONCEPTS[state.concept];
   const f = FORMATIONS[state.formation];
   const d = DROPS[state.dropKey];
+  const hasShift = !!(state.book && state.book.mechanics && state.book.mechanics.includes("shiftSystem") && !(state.setup && state.setup.motion === null));
   const bookName = state.book && state.book.conceptNames && state.book.conceptNames[state.concept];
-  const title = scenario && scenario.play && !state.killed && !state.audibled ? scenario.play.name : bookName || (c ? c.name : state.concept);
+  const title =
+    scenario && scenario.play && !state.killed && !state.audibled
+      ? fitPlayName(scenario.play.name, { formation: state.formation, motion: state.motionMan ? state.motionType : null, shift: hasShift })
+      : fitPlayName(bookName || (c ? c.name : state.concept), { formation: state.formation });
   const sideWord = state.dir > 0 ? "Right" : "Left";
   const subtitle = `${f ? f.name : state.formation} ${sideWord}${d ? ` · ${d.name}` : ""}`;
   const tags = [];
@@ -102,7 +106,7 @@ export function playDiagram(state, scenario = null) {
   const bootDir = d && d.boot ? (c && c.bootSide ? c.bootSide : -1) * state.dir : 0;
   const qb = { x: state.qb.x, y: state.qb.y, bootDir };
 
-  const m = state.motion && !state.motion.done ? state.motion : null;
+  const m = state.motion && !state.motion.done && !state.motion.settle ? state.motion : null;
   const skills = [];
   for (const p of state.offense) {
     if (p.pos === "OL" || p.pos === "QB") continue;

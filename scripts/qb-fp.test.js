@@ -1605,7 +1605,7 @@ test("playtest replay-2 fixes: monotonic under-center snap, bootleg plant, Esc c
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   assert.match(mainSrc, /if \(app\.pocket\.mode === "choose"\)/, "NEW-5: Esc cancels scramble choice before pause menu");
-  assert.match(mainSrc, /const shown = app\.runFilm \? Math\.max\(0, g\.snaps\.length - 1\) : g\.snaps\.length;/, "B8: dots hold back in-progress run-film snap");
+  assert.match(mainSrc, /const shown = g\.snaps\.length;/, "B8: dots reflect recorded snaps directly (run-film recording deferred until endFilm)");
   assert.match(mainSrc, /k\(\["S", "\/", "↑"\], "tuck and run"\)/, "C3: escaping keyline shows S / ↑");
   assert.match(mainSrc, /"fp-mark tele"/, "B11: Teach Tape projects telestration text labels");
   assert.match(mainSrc, /rhythm\.hidden = true;[\s\S]*lowerThird\.hidden = false;/, "NEW-6: lower-third hides rhythm bar");
@@ -2124,8 +2124,9 @@ test("#179 call rules in first person: checked calls speak code word only and sh
   st.atLine = true;
   const aud = st.audibles.find((k) => st.book.conceptNames[k] && st.book.conceptNames[k] !== CONCEPTS[k].name) || st.audibles[0];
   command(st, { type: "audible", concept: aud });
-  const expectedBookName = st.book.conceptNames[aud] || CONCEPTS[aud].name;
-  assert.equal(playDiagram(st, sc).title, expectedBookName, "Play Card title shows playbook concept name after audible");
+  const { fitPlayName } = await sim("offense.js");
+  const expectedBookName = fitPlayName(st.book.conceptNames[aud] || CONCEPTS[aud].name, { formation: st.formation });
+  assert.equal(playDiagram(st, sc).title, expectedBookName, "Play Card title shows fitted playbook concept name after audible");
 
   const spoken = [];
   const events = createGameEvents();
@@ -2211,4 +2212,127 @@ test("spike, kneel, and new snap clear any previous play's bark and stop pumping
   assert.match(clearBarkMatch[0], /bark\.textContent = "";[\s\S]*bark\.hidden = true;/, "clearBark clears bark text and hides the element");
 
   assert.match(mainSrc, /if \(!app\.sitSnap && !app\.sideline\) flow\.pumpEvents\(\);/, "tickHud does not pump stale play events during spike/kneel or sideline");
+});
+
+test("fitPlayName strips Bunch from Reid's mesh checked to from Gun Trips Left on the Play Card and conceptLabel", async () => {
+  const [{ createGame, startSnap }, { KNOBS }, { command }, { CENTER_X }, { playDiagram }] = await Promise.all([
+    sim("game.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), fp("play-card.js"),
+  ]);
+  const g = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "reid", snapOptions: OPTIONS });
+  const sc = { down: 1, togo: 10, los: 35, ballX: CENTER_X, formation: "gunTrips", concept: "flood", kill: "insideZone", coverage: "cover3", dir: 1, book: "reid", snapCount: 1, seed: 42 };
+  const st = startSnap(g, sc);
+  command(st, { type: "audible", concept: "mesh" });
+  const diag = playDiagram(st, sc);
+  assert.equal(diag.title, "Mesh", "Reid's mesh checked to from gunTrips reads Mesh without Bunch");
+  assert.ok(!/\bbunch\b/i.test(diag.title), "Play Card title drops Bunch outside gunBunch");
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /const conceptLabel = \(s, k\) => fitPlayName\(/, "conceptLabel passes names through fitPlayName");
+});
+
+test("motion.settle clears the Play Card motion arrow and armed snaps still fire cleanly across across/return vs cover0", async () => {
+  const [{ createGame, startSnap }, { KNOBS }, { command, step }, { CENTER_X }, { playDiagram }] = await Promise.all([
+    sim("game.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), fp("play-card.js"),
+  ]);
+  const g = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "shanahan", snapOptions: OPTIONS });
+  const combos = [
+    ["gunDoubles", "across"],
+    ["gunDoubles", "return"],
+    ["gunSpread10", "across"],
+    ["gunSpread10", "return"],
+    ["gunBunch", "across"],
+    ["gunBunch", "return"],
+  ];
+  let sawSettle = 0;
+  for (const [formation, motion] of combos) {
+    const sc = { down: 1, togo: 10, los: 35, ballX: CENTER_X, formation, concept: "mesh", kill: "insideZone", coverage: "cover0", dir: 1, book: "shanahan", snapCount: 1, motion: { type: motion }, seed: 7 };
+    const st = startSnap(g, sc);
+    st.atLine = true;
+    st.atLineT = 0;
+    let checkedSettle = false;
+    let armedSnap = false;
+    for (let i = 0; i < 400 && st.phase === "presnap"; i++) {
+      step(st);
+      if (st.motion && st.motion.settle && !st.motion.done) {
+        sawSettle++;
+        checkedSettle = true;
+        const sk = playDiagram(st, sc).skills.find((k) => k.id === st.motion.id);
+        assert.deepEqual(sk.motion, [], `${formation}/${motion} vs cover0 hides stale motion lead arrow during m.settle`);
+        if (!armedSnap) {
+          command(st, { type: "hut" });
+          armedSnap = true;
+        }
+      }
+      if (st.motion && st.motion.done && !armedSnap) {
+        command(st, { type: "hut" });
+        armedSnap = true;
+      }
+    }
+    if (!armedSnap) {
+      command(st, { type: "hut" });
+      for (let i = 0; i < 120 && st.phase === "presnap"; i++) step(st);
+    }
+    assert.equal(st.phase, "live", `${formation}/${motion} vs cover0 snaps cleanly into live play${checkedSettle ? " after arming during settle" : ""}`);
+  }
+  assert.ok(sawSettle > 0, "exercised motion.settle windows against cover0");
+
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /s\.motion\.settle\s*\?\s*"s"/, "playCardKey distinguishes motion.settle from active motion and done");
+});
+
+test("under-center PA boot keeps helmet eyes forward during fake and clearNearLens routes backs around the hip cleanly", async () => {
+  const [{ createGame, startSnap }, { KNOBS }, { command, step }, { CENTER_X }, v] = await Promise.all([
+    sim("game.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), fp("view.js"),
+  ]);
+  const g = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "reid", snapOptions: OPTIONS });
+  const sc = { down: 1, togo: 10, los: 35, ballX: CENTER_X, formation: "iPro", concept: "paBoot", kill: "insideZone", coverage: "cover3", dir: 1, book: "reid", snapCount: 1, motion: null, seed: 42 };
+  const st = startSnap(g, sc);
+  command(st, { type: "hut" });
+  const view = v.createView();
+  const mem = new Map();
+  const ctx = { eye: null, qbX: st.qb.x, qbY: st.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [st.ball.x, st.ball.y, 1], deadFor: 0, calm: true };
+  let minD = Infinity;
+  let maxYawOff = 0;
+  let maxShiftJump = 0;
+  let prevShift = 0;
+  let shiftedCount = 0;
+  let prevSide = null;
+  for (let f = 0; f < 105; f++) {
+    step(st);
+    ctx.eye = [st.qb.x, st.qb.y, 1.78];
+    ctx.qbX = st.qb.x;
+    ctx.qbY = st.qb.y;
+    v.updateView(view, st, ctx, 1 / 60);
+    if (st.drop && st.drop.fake) {
+      maxYawOff = Math.max(maxYawOff, Math.abs(v.angleDiff(view.yaw, Math.PI / 2)));
+    }
+    const origX = new Map(st.offense.map((p) => [p.id, p.x]));
+    const rest = v.clearNearLens(st, view, mem, 0);
+    if (rest && rest.length) shiftedCount++;
+    const fb = st.byId.o_F;
+    const shift = fb.x - origX.get("o_F");
+    maxShiftJump = Math.max(maxShiftJump, Math.abs(shift - prevShift));
+    prevShift = shift;
+    const d = Math.hypot(fb.x - view.x, fb.y - view.y);
+    if (d < minD) minD = d;
+    if (mem.has("o_F")) {
+      const side = mem.get("o_F");
+      if (prevSide !== null) assert.equal(side, prevSide, "passing side stays latched without flipping mid-pass");
+      prevSide = side;
+    }
+    v.restoreNearLens(rest);
+    for (const p of st.offense) {
+      assert.equal(p.x, origX.get(p.id), `restoreNearLens restores exact sim x for ${p.id}`);
+    }
+  }
+  assert.ok(maxYawOff < 0.75, `PA boot fake keeps helmet facing downfield (max yaw off downfield: ${maxYawOff.toFixed(2)} rad)`);
+  assert.ok(shiftedCount > 0, "clearNearLens actively routes the passing back around the hip");
+  assert.ok(minD >= 1.7, `fullback stays clear of the helmet lens while passing (min dist: ${minD.toFixed(2)} yd)`);
+  assert.ok(maxShiftJump < 0.15, `clearNearLens fades smoothly with no jump at the fade boundary (max step: ${maxShiftJump.toFixed(3)} yd)`);
+});
+
+test("handoff run film holds off recording the snap in Daily until endFilm without stale length-1 workarounds", () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.doesNotMatch(mainSrc, /app\.runFilm\s*\?\s*g\.snaps\.length\s*-\s*1/, "buildDots no longer subtracts 1 during runFilm");
+  assert.doesNotMatch(mainSrc, /app\.runFilm\s*\?\s*app\.game\.index\s*:\s*app\.game\.index\s*\+\s*1/, "refreshHud no longer shifts snapNum during runFilm");
 });
