@@ -2243,7 +2243,6 @@ test("motion.settle clears the Play Card motion arrow and armed snaps still fire
     ["gunBunch", "across"],
     ["gunBunch", "return"],
   ];
-  let sawSettle = 0;
   for (const [formation, motion] of combos) {
     const sc = { down: 1, togo: 10, los: 35, ballX: CENTER_X, formation, concept: "mesh", kill: "insideZone", coverage: "cover0", dir: 1, book: "shanahan", snapCount: 1, motion: { type: motion }, seed: 7 };
     const st = startSnap(g, sc);
@@ -2254,7 +2253,6 @@ test("motion.settle clears the Play Card motion arrow and armed snaps still fire
     for (let i = 0; i < 400 && st.phase === "presnap"; i++) {
       step(st);
       if (st.motion && st.motion.settle && !st.motion.done) {
-        sawSettle++;
         checkedSettle = true;
         const sk = playDiagram(st, sc).skills.find((k) => k.id === st.motion.id);
         assert.deepEqual(sk.motion, [], `${formation}/${motion} vs cover0 hides stale motion lead arrow during m.settle`);
@@ -2274,7 +2272,39 @@ test("motion.settle clears the Play Card motion arrow and armed snaps still fire
     }
     assert.equal(st.phase, "live", `${formation}/${motion} vs cover0 snaps cleanly into live play${checkedSettle ? " after arming during settle" : ""}`);
   }
-  assert.ok(sawSettle > 0, "exercised motion.settle windows against cover0");
+
+  // Directly exercise playDiagram's m.settle guard (planFollowerLane avoids most live settle windows)
+  const scSettle = { down: 1, togo: 10, los: 35, ballX: CENTER_X, formation: "gunDoubles", concept: "mesh", kill: "insideZone", coverage: "cover0", dir: 1, book: "shanahan", snapCount: 1, motion: { type: "across" }, seed: 7 };
+  const stSettle = startSnap(g, scSettle);
+  stSettle.atLine = true;
+  stSettle.atLineT = 0;
+  for (let i = 0; i < 120 && !stSettle.motion; i++) step(stSettle);
+  assert.ok(stSettle.motion && !stSettle.motion.done, "motion starts before settle guard check");
+  const activeArrow = playDiagram(stSettle, scSettle).skills.find((k) => k.id === stSettle.motion.id).motion;
+  assert.ok(activeArrow.length >= 2, "active motion shows lead arrow on Play Card");
+  stSettle.motion.settle = stSettle.defense.map((d) => ({ x: d.x, y: d.y }));
+  const settleArrow = playDiagram(stSettle, scSettle).skills.find((k) => k.id === stSettle.motion.id).motion;
+  assert.deepEqual(settleArrow, [], "motion.settle clears the Play Card motion arrow");
+
+  // Also verify shift + realign arms and snaps cleanly once SHIFT_SET_TIME and realign complete
+  const scShift = { down: 1, togo: 10, los: 35, ballX: CENTER_X, formation: "ucDoubles", concept: "mesh", kill: "insideZone", coverage: "cover0", dir: 1, book: "johnson", snapCount: 1, motion: { type: "shift" }, seed: 7 };
+  const stShift = startSnap(g, scShift);
+  stShift.atLine = true;
+  stShift.atLineT = 0;
+  let sawRealign = false;
+  let shiftArmed = false;
+  for (let i = 0; i < 500 && stShift.phase === "presnap"; i++) {
+    step(stShift);
+    if (stShift.realign && stShift.realign.active) {
+      sawRealign = true;
+      if (!shiftArmed) {
+        command(stShift, { type: "hut" });
+        shiftArmed = true;
+      }
+    }
+  }
+  assert.ok(sawRealign, "shift vs cover0 entered defensive realignment");
+  assert.equal(stShift.phase, "live", "armed snap during shift realignment fires cleanly into live play");
 
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /s\.motion\.settle\s*\?\s*"s"/, "playCardKey distinguishes motion.settle from active motion and done");
@@ -2619,9 +2649,9 @@ test("?fake=turn switch turns the helmet to the back through the mesh on under-c
   }
 });
 
-test("playDiagram title matches s.call across all playbooks, formations, motions, and checks (catches Shift Slant-Flat non-shift motions)", async () => {
-  const [{ PLAYBOOKS, PLAYBOOK_ORDER, bookSetup }, { KNOBS }, { createSnap, command }, { CENTER_X }, { playDiagram }] = await Promise.all([
-    sim("playbooks.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), fp("play-card.js"),
+test("playDiagram title and SHIFT! barks agree with the engine across all playbooks, motions, checks, and Johnson's Daily snaps", async () => {
+  const [{ PLAYBOOKS, PLAYBOOK_ORDER, bookSetup }, { KNOBS }, { createSnap, command, step }, { CENTER_X }, { fitPlayName }, { createGame, snapSetup }, { unpack }, { dailyRequest }, { playDiagram }] = await Promise.all([
+    sim("playbooks.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), sim("offense.js"), sim("game.js"), load("js/app/first-snaps.js"), load("js/app/daily-request.js"), fp("play-card.js"),
   ]);
   const motions = [undefined, null, { type: "shift" }, { type: "across" }, { type: "return" }, { type: "jet" }];
   let checked = 0;
@@ -2633,8 +2663,14 @@ test("playDiagram title matches s.call across all playbooks, formations, motions
           checked++;
           const st = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: fm, dir: 1, concept: play.concept, runType: play.runType, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup(b, play, fm), ...(motion !== undefined ? { motion } : {}), fullCall: true });
           const diag = playDiagram(st, { play });
+          const actualShift = !!(st.motionMan && st.motionType === "shift");
+          const expectedTitle = fitPlayName(play.name, { formation: st.formation, motion: st.motionMan ? st.motionType : null, shift: actualShift });
           const callConcept = st.call.find((t) => t.kind === "concept")?.text;
-          assert.equal(diag.title, callConcept, `${b}/${play.name}/${fm} motion=${motion ? motion.type : String(motion)}: card title "${diag.title}" matches s.call "${callConcept}"`);
+          assert.equal(diag.title, expectedTitle, `${b}/${play.name}/${fm} motion=${motion ? motion.type : String(motion)}: card title "${diag.title}" matches panels fitPlayName "${expectedTitle}"`);
+          if (!actualShift) {
+            assert.equal(diag.title, callConcept, `${b}/${play.name}/${fm} non-shift: card title "${diag.title}" matches s.call "${callConcept}"`);
+            assert.ok(!/\bshift\b/i.test(diag.title), `${b}/${play.name}/${fm} non-shift: no Shift leak in card title`);
+          }
           if (fm !== "gunBunch") assert.ok(!/\bbunch\b/i.test(diag.title), `${b}/${play.name}/${fm}: no Bunch leak`);
           if (fm !== "tight13") assert.ok(!/\b13\b/.test(diag.title), `${b}/${play.name}/${fm}: no 13 leak`);
         }
@@ -2643,16 +2679,61 @@ test("playDiagram title matches s.call across all playbooks, formations, motions
   }
   assert.ok(checked >= 288, `checked all opening call combinations (${checked})`);
 
-  // Explicitly verify the 3 Johnson Shift Slant-Flat gunTrips non-shift motions and shift motion
+  // Explicitly verify Johnson Shift Slant-Flat across non-shifting gunTrips and shifting ucDoubles + checks
   const slantFlat = PLAYBOOKS.johnson.plays.find((p) => p.concept === "slantFlat");
-  for (const mType of ["across", "return", "jet"]) {
-    const st = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: "gunTrips", dir: 1, concept: slantFlat.concept, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup("johnson", slantFlat, "gunTrips"), motion: { type: mType }, fullCall: true });
-    assert.equal(playDiagram(st, { play: slantFlat }).title, "Slant-Flat", `Johnson gunTrips ${mType} reads Slant-Flat without Shift`);
+  for (const mType of [undefined, null, "across", "return", "jet", "shift"]) {
+    const st = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: "gunTrips", dir: 1, concept: slantFlat.concept, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup("johnson", slantFlat, "gunTrips"), ...(mType !== undefined ? { motion: mType ? { type: mType } : null } : {}), fullCall: true });
+    assert.equal(playDiagram(st, { play: slantFlat }).title, "Slant-Flat", `Johnson gunTrips ${String(mType)} reads Slant-Flat without Shift`);
   }
-  const stShift = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: "gunTrips", dir: 1, concept: slantFlat.concept, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup("johnson", slantFlat, "gunTrips"), motion: { type: "shift" }, fullCall: true });
-  assert.equal(playDiagram(stShift, { play: slantFlat }).title, "Shift Slant-Flat", "Johnson gunTrips shift keeps Shift Slant-Flat");
-  command(stShift, { type: "audible", concept: "mesh" });
-  assert.equal(playDiagram(stShift, { play: slantFlat }).title, "Mesh", "checking to Mesh from gunTrips reads Mesh without Bunch or Shift");
+  const stUcShift = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: "ucDoubles", dir: 1, concept: slantFlat.concept, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup("johnson", slantFlat, "ucDoubles"), motion: { type: "shift" }, fullCall: true });
+  assert.equal(stUcShift.motionType, "shift", "ucDoubles shift assigns a shifting man");
+  assert.equal(playDiagram(stUcShift, { play: slantFlat }).title, "Shift Slant-Flat", "Johnson ucDoubles actual shift keeps Shift Slant-Flat");
+  command(stUcShift, { type: "audible", concept: "mesh" });
+  assert.equal(playDiagram(stUcShift, { play: slantFlat }).title, "Mesh", "checking to Mesh reads Mesh without Bunch or Shift");
+
+  // Sweep all 45 shipped Daily first snaps for Johnson: card title, s.call, and SHIFT! bark must all agree with actual shift
+  const snapsDir = path.join(ROOT, "qb", "data", "first-snaps");
+  const dates = fs.readdirSync(snapsDir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", "")).sort();
+  let jan3Checked = false;
+  let dec19Checked = false;
+  for (const date of dates) {
+    const file = JSON.parse(fs.readFileSync(path.join(snapsDir, `${date}.json`), "utf8"));
+    const day = unpack(file.books.johnson);
+    const { knobs, options } = dailyRequest(date, "johnson");
+    const g = createGame("daily", knobs, { ...options, asyncAnalyze: true, terminology: "book", snapOptions: OPTIONS, prebuilt: day });
+    const sc = g.scenarios[0];
+    const st = createSnap(snapSetup(g, sc));
+    const actualShift = !!(st.motionMan && st.motionType === "shift");
+    const diag = playDiagram(st, sc);
+    const callText = st.call.map((t) => t.text).join(" · ");
+    const callConcept = st.call.find((t) => t.kind === "concept")?.text;
+    assert.equal(diag.title, callConcept, `Johnson ${date}: card title "${diag.title}" matches s.call concept "${callConcept}"`);
+    assert.equal(/\bshift\b/i.test(callText), actualShift, `Johnson ${date}: s.call Shift word matches actual shift (${actualShift})`);
+    command(st, { type: "set" });
+    let sawShiftBark = false;
+    for (let i = 0; i < 240; i++) {
+      step(st, 1 / 60);
+      while (st.events.length) {
+        const ev = st.events.shift();
+        if (ev.kind === "shift" || /\bshift\b/i.test(ev.text || "")) sawShiftBark = true;
+      }
+    }
+    assert.equal(sawShiftBark, actualShift, `Johnson ${date}: SHIFT! bark fires iff a man actually shifts (${actualShift})`);
+    if (date === "2027-01-03") {
+      jan3Checked = true;
+      assert.equal(actualShift, false, "Johnson Jan 3 has no shift");
+      assert.equal(st.motionMan, null, "Johnson Jan 3 has no motion");
+      assert.equal(sawShiftBark, false, "Johnson Jan 3 fires no SHIFT! bark");
+      assert.equal(diag.title, "Slant-Flat", "Johnson Jan 3 card reads Slant-Flat");
+    }
+    if (date === "2026-12-19") {
+      dec19Checked = true;
+      assert.equal(actualShift, true, "Johnson Dec 19 has Y-Shift");
+      assert.equal(sawShiftBark, true, "Johnson Dec 19 fires SHIFT! bark");
+      assert.equal(diag.title, "Slant-Flat", "Johnson Dec 19 card title agrees with s.call concept Slant-Flat");
+    }
+  }
+  assert.ok(jan3Checked && dec19Checked, "checked both Johnson Jan 3 (non-shift) and Dec 19 (Y-Shift)");
 });
 
 test("handoff run film holds off recording the snap in Daily until endFilm without stale length-1 workarounds", () => {
