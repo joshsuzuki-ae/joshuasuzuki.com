@@ -378,7 +378,7 @@ function deepPlan(state) {
       if (!hasFlat) return true;
       return p.x >= z.x0 - 2 && p.x <= z.x1 + 2;
     }
-    if (p.x < z.x0 || p.x > z.x1) return false;
+    if ((p.x < z.x0 || p.x > z.x1) && (r.x < z.x0 || r.x > z.x1)) return false;
     // Once a crosser is moving away from this defender and across the midline
     // into the opposite half, let the backside deep man take him over the top.
     const trailing = r.vx * (d.x - r.x) < -2 && (p.x - state.ballX) * (z.lx - state.ballX) < 0;
@@ -575,7 +575,6 @@ function biteOn(state, d) {
   const eyes = state.qbEyes;
   const r = eyes && eyes.id && state.byId[eyes.id];
   if (!r || !r.route || !JUMPS.has(r.routeKey)) return false;
-  if (r.routeKey === "deepCross" && Math.abs(r.x - state.ballX) > 10) return false;
   const qb = state.qb;
   // A look at a spot straight down the field (eyes on nobody) holds him.
   const look = atan2(eyes.y - qb.y, eyes.x - qb.x) - Math.PI / 2;
@@ -755,9 +754,7 @@ function deepOver(state, d, dt, z, r) {
   if (d.ai.jumped === r) {
     // Jumping the route under him the eyes took him to: on it, not over it.
     d.faceTarget = { x: qb.x, y: qb.y };
-    let jx = clamp(pr.x, 1.5, FIELD_W - 1.5);
-    if (middle && r.routeKey === "deepCross") jx = clamp(jx, Math.max(1.5, z.x0 - 2), Math.min(FIELD_W - 1.5, z.x1 + 2));
-    steer(d, jx, pr.y + (r.routeKey === "deepCross" ? 2.5 : 1), dt, { arrive: false });
+    steer(d, clamp(pr.x, 1.5, FIELD_W - 1.5), pr.y + 1, dt, { arrive: false });
     return;
   }
   let tx = clamp(pr.x, 1.5, FIELD_W - 1.5);
