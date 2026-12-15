@@ -7831,6 +7831,8 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
     let closerInPair = 0;
     let maxSlideR = 0;
     let maxSlideB = 0;
+    let throwHitchR = 0;
+    let throwHitchB = 0;
     let throwRevR = 0;
     let throwRevB = 0;
     let sackOff = 0;
@@ -7917,6 +7919,9 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
                 if (proj < -0.01) {
                   if (isR) throwRevR++;
                   else throwRevB++;
+                } else if (proj < rs * 0.25) {
+                  if (isR) throwHitchR++;
+                  else throwHitchB++;
                 }
               }
             }
@@ -7939,7 +7944,7 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
     // Null outside live play (dead or invalid args).
     assert.equal(freedState(s, s.defense[0], false), null);
     assert.equal(freedState(null, null), null);
-    return { pairs: seenPairs.size, lt05, minD, closerInPair, maxSlideR, maxSlideB, throwRevR, throwRevB, sackOff, freedStateChecks, freedStateMismatches };
+    return { pairs: seenPairs.size, lt05, minD, closerInPair, maxSlideR, maxSlideB, throwHitchR, throwHitchB, throwRevR, throwRevB, sackOff, freedStateChecks, freedStateMismatches };
   };
 
   for (const [scale, ticksPerDraw] of [[1.14, 1], [1.14, 5], [1.25, 1], [1.25, 5], [1.75, 1], [1.75, 5]]) {
@@ -7951,6 +7956,8 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
     let minD = Infinity;
     let maxSlideR = 0;
     let maxSlideB = 0;
+    let throwHitchR = 0;
+    let throwHitchB = 0;
     let throwRevR = 0;
     let throwRevB = 0;
     let sackOff = 0;
@@ -7965,6 +7972,8 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
       if (r.minD < minD) minD = r.minD;
       maxSlideR = Math.max(maxSlideR, r.maxSlideR);
       maxSlideB = Math.max(maxSlideB, r.maxSlideB);
+      throwHitchR += r.throwHitchR;
+      throwHitchB += r.throwHitchB;
       throwRevR += r.throwRevR;
       throwRevB += r.throwRevB;
       sackOff = Math.max(sackOff, r.sackOff);
@@ -7977,10 +7986,12 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
     assert.equal(totalCloser, 0, `scale=${scale} ${hz}: freed pair drawn closer than sim inside pair clearance on ${totalCloser} ticks`);
     assert.ok(sackOff < 1e-6, `scale=${scale} ${hz}: sack arrival offset ${sackOff.toFixed(4)} yd (expected 0.000)`);
     assert.ok(fsChecks > 0 && fsMismatches === 0, `scale=${scale} ${hz}: freedState mismatches=${fsMismatches} over ${fsChecks} checks`);
+    assert.equal(throwHitchR, 0, `scale=${scale} ${hz}: freed rusher hitched through throw on ${throwHitchR} ticks`);
+    assert.equal(throwHitchB, 0, `scale=${scale} ${hz}: beaten blocker hitched through throw on ${throwHitchB} ticks`);
+    assert.equal(throwRevR, 0, `scale=${scale} ${hz}: freed rusher reversed through throw on ${throwRevR} ticks`);
+    assert.equal(throwRevB, 0, `scale=${scale} ${hz}: beaten blocker reversed through throw on ${throwRevB} ticks`);
     if (ticksPerDraw === 1) {
       assert.ok(maxSlideR <= 0.25 && maxSlideB <= 0.25, `scale=${scale} 60Hz: slide > 0.25 yd (R=${maxSlideR.toFixed(3)}, B=${maxSlideB.toFixed(3)})`);
-      assert.equal(throwRevR, 0, `scale=${scale} 60Hz: freed rusher reversed through throw on ${throwRevR} ticks`);
-      assert.equal(throwRevB, 0, `scale=${scale} 60Hz: beaten blocker reversed through throw on ${throwRevB} ticks`);
     } else {
       // Stalled 12 Hz keeps motion's own rate*dt instead of clamping to a 60 Hz per-frame cap.
       assert.ok(maxSlideR > 0.25 && maxSlideR <= Math.max(0.29, 3.2 * dt + 0.02), `scale=${scale} 12Hz: rusher slide=${maxSlideR.toFixed(3)} yd out of rate*dt range`);
