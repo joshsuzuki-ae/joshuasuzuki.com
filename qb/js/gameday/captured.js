@@ -1523,7 +1523,7 @@ export function createCaptured(lib) {
           } else r.fromV.fill(0);
           r.cross = true;
           r.fade = 0;
-          r.over = sameBase ? TAKE_CROSS : TAKE_SWITCH;
+          r.over = sameBase && r.key !== "free:backLow" && key !== "free:backLow" ? TAKE_CROSS : TAKE_SWITCH;
         } else {
           for (let i = 0; i < N * 3; i++) r.off[i] = !riseLegsOnly || LEG_POINT[(i / 3) | 0] || i % 3 !== 2 ? r.out[i] - P[i] : 0;
           r.cross = false;

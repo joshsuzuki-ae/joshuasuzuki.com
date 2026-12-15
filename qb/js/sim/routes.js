@@ -126,7 +126,10 @@ export const ROUTE_BREAK_PAIR = {
   outUp: { dir: "out", opposite: "sluggo" },
 };
 
+export const SIDELINE_OUTLET = 2.5; // yards inside each sideline where lateral routes throttle and work back
+export const SIDELINE_PAINT = 1.3; // yards inside each sideline where clock-stop outlets hold the paint
 const VERTICAL_ROUTES = new Set(["go", "fade", "seam", "bendSeam", "wheel"]);
+const VERTICAL_FINISH = new Set(["go", "fade", "seam", "bendSeam", "wheel", "outUp", "sluggo"]);
 const BEHIND_LOS_ROUTES = new Set(["swing", "bubble", "screen", "shovel", "checkdown"]);
 const RUB_ROUTES = new Set(["meshHigh", "meshLow"]);
 
@@ -198,9 +201,11 @@ export function buildRoutePath(routeKey, side, alignX, los, mod = null) {
   const customDepth = spec ? clamp(mod.depth, spec.min, spec.max) : null;
   const delta = spec ? customDepth - spec.base : 0;
   const from = spec ? spec.from || 0 : 0;
+  const vertical = VERTICAL_FINISH.has(routeKey);
+  const pad = vertical ? 1.2 : mod && mod.stopClock ? SIDELINE_PAINT : SIDELINE_OUTLET;
   const pts = def.pts.map((pt, i) => {
     let x = pt.x ? resolveLandmark(pt.x, effSide, alignX) : alignX + effSide * pt.o;
-    x = clamp(x, 1.2, FIELD_WIDTH - 1.2);
+    x = clamp(x, pad, FIELD_WIDTH - pad);
     let d = pt.d;
     if (delta !== 0 && i >= from && !(spec.keepLast && i === def.pts.length - 1)) {
       d = Math.max(0.5, d + delta);
@@ -208,7 +213,7 @@ export function buildRoutePath(routeKey, side, alignX, los, mod = null) {
     return { x, y: Math.min(los + d, 108.2), stop: !!pt.stop, window: !!pt.window, settleVsZone: !!(pt.settleVsZone || (def.settleVsZone && pt === def.pts[def.pts.length - 1])) };
   });
   const depth = spec && def.depth !== "deep" && def.depth !== "block" ? (customDepth < 8 ? "short" : customDepth <= 16 ? "mid" : "deep") : def.depth;
-  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth, customDepth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check, stalk: !!def.stalk, pace: def.pace || 1, readyAt: def.readyAt || 0 };
+  return { key: routeKey, name: def.name, pts, delay: def.delay || 0, depth, customDepth, block: !!def.block, vsMan: def.vsMan || null, check: !!def.check, stalk: !!def.stalk, vertical, pace: def.pace || 1, readyAt: def.readyAt || 0 };
 }
 
 // Scramble-drill conversion, per common coaching rules: short routes turn up,

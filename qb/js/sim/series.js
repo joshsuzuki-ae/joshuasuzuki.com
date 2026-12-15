@@ -290,6 +290,13 @@ export function outOfBoundsStops(series) {
   return (series.quarter === 2 && series.clock <= 120) || (series.quarter === 4 && series.clock <= 300);
 }
 
+// True when the offense needs sideline routes to hold the paint and get out of
+// bounds to stop the clock (hurry-up inside the NFL OOB clock-stop windows).
+export function needsClockStop(series, goal = null) {
+  if (!series || series.over) return false;
+  return clockRegime(series, goal).mode === "hurry" && outOfBoundsStops(series);
+}
+
 // Does an untimed Try at Q4 0:00 affect the outcome (Rule 4-8-2-c)?
 function tryMattersAtZero(series) {
   if (series.quarter !== 4 || series.clock > 0) return true;

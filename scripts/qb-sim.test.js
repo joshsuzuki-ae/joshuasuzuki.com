@@ -4005,9 +4005,9 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
   }
   assert.ok(studied >= 8, `${studied} later moments studied, ${blocked} sacked first`);
   // Burner Post: the post on its beat is the answer; a hitch later the defender has taken it back.
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-09-19", playbook: "shanahan", terminology: "book" });
-  const bp = game.scenarios[3];
-  assert.equal(bp.concept, "burnerPost", "Shanahan's 19 Sep Daily, snap 4, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-09-30", playbook: "shanahan", terminology: "book" });
+  const bp = game.scenarios[1];
+  assert.equal(bp.concept, "burnerPost", "Shanahan's 30 Sep Daily, snap 2, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
   const post = bp.analysis.reads[0];
   assert.ok(post.route === "post" && post.later, `${post.route}`);
   assert.ok(post.later.value < 0.62 * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
@@ -6423,4 +6423,247 @@ test("post-shift coverage integrity, Shift call wording, Cover-0 SS pickup align
       }
     }
   }
+});
+
+test("lateral routes throttle and work back at SIDELINE_OUTLET, predictRoute mirrors it, air chase stays in bounds, and verticals are unchanged", async () => {
+  const m = await load();
+  const fld = await sim("field.js");
+  const W = fld.FIELD_WIDTH;
+  const SL = m.routes.SIDELINE_OUTLET;
+  const knobs = { ...m.knobs.KNOBS, rushTime: 50 };
+
+  // 1. Lateral/out-breaking routes reaching the sideline throttle at SIDELINE_OUTLET,
+  // work back toward the QB, stay in bounds and past the line, and never turn up the paint.
+  const lateralCases = [
+    { name: "flat", formation: "gunTrips", concept: "slantFlat", route: "flat", ballX: fld.HASH_RIGHT, dir: 1 },
+    { name: "flat-left", formation: "gunTrips", concept: "slantFlat", route: "flat", ballX: fld.HASH_LEFT, dir: -1 },
+    { name: "arrow", formation: "gunTrips", concept: "stick", route: "arrow", ballX: fld.HASH_RIGHT, dir: 1 },
+    { name: "swing", formation: "gunBunch", concept: "mesh", route: "swing", ballX: fld.HASH_LEFT, dir: 1 },
+    { name: "stickOut", formation: "ucDoubles", concept: "daggerStick", route: "stickOut", ballX: fld.HASH_RIGHT, dir: 1, coverage: "cover1", seed: 1 },
+    { name: "corner", formation: "gunBunch", concept: "mesh", route: "corner", ballX: fld.HASH_RIGHT, dir: 1 },
+    { name: "deepCross", formation: "tight13", concept: "leakShot", route: "deepCross", ballX: fld.HASH_LEFT, dir: 1 },
+  ];
+  const leadErrs = [];
+  for (const c of lateralCases) {
+    const cfg = setup(m, { knobs, seed: c.seed || 19, los: 35, ballX: c.ballX, dir: c.dir, formation: c.formation, concept: c.concept, kill: "verts", coverage: c.coverage || "cover3" });
+    const s = m.engine.createSnap(cfg);
+    m.engine.command(s, { type: "snap" });
+    const r = s.receivers.find((x) => x.route && x.route.key === c.route);
+    assert.ok(r, `${c.name}: found route ${c.route}`);
+    assert.equal(r.route.vertical, false, `${c.name}: non-vertical`);
+    for (const pt of r.route.pts) {
+      assert.ok(pt.x >= SL - 1e-6 && pt.x <= W - SL + 1e-6, `${c.name}: waypoint x=${pt.x.toFixed(2)} inside SIDELINE_OUTLET`);
+    }
+    let sawBrake = false;
+    let sawBack = false;
+    let sawSettled = false;
+    let brakeY = null;
+    let wallEdge = null;
+    let maxClimbAfterBrake = 0;
+    const hist = [];
+    for (let i = 0; i < 420 && s.phase !== "dead"; i++) {
+      m.engine.step(s);
+      const edge = Math.min(r.x, W - r.x);
+      assert.ok(!m.engine.outOfBounds(r), `${c.name}: out of bounds at t=${s.t.toFixed(2)}`);
+      assert.ok(edge >= SL - 0.6, `${c.name}: edge=${edge.toFixed(2)} stayed inside SIDELINE_OUTLET`);
+      if (r.route.sideline) {
+        if (r.route.sideline.phase === "brake" && !sawBrake) {
+          sawBrake = true;
+          brakeY = r.y;
+        }
+        if (r.route.sideline.phase === "back") {
+          if (!sawBack) wallEdge = edge;
+          sawBack = true;
+          assert.ok(r.y >= s.los, `${c.name}: behind line during work-back (y=${r.y.toFixed(2)} < los=${s.los})`);
+        }
+      }
+      if (sawBrake) {
+        maxClimbAfterBrake = Math.max(maxClimbAfterBrake, r.y - brakeY);
+        if (r.status === "settled") {
+          sawSettled = true;
+          assert.ok(r.y >= s.los, `${c.name}: settled behind line (y=${r.y.toFixed(2)} < los=${s.los})`);
+        }
+      }
+      hist.push({ t: s.t, x: r.x, y: r.y });
+    }
+    assert.ok(sawBrake, `${c.name}: entered sideline brake`);
+    assert.ok(sawBack, `${c.name}: worked back toward QB`);
+    if (c.route !== "corner" && c.route !== "deepCross") {
+      assert.ok(sawSettled, `${c.name}: settled facing QB`);
+      assert.ok(Math.min(r.x, W - r.x) > wallEdge + 0.4, `${c.name}: worked back inward (${wallEdge.toFixed(2)} -> ${Math.min(r.x, W - r.x).toFixed(2)})`);
+    }
+    assert.ok(maxClimbAfterBrake < 3.5, `${c.name}: did not streak up the paint (climbed ${maxClimbAfterBrake.toFixed(2)} yd after brake)`);
+
+    // 2. predictRoute and leadPoint mirror the sideline throttle-back.
+    const s2 = m.engine.createSnap(cfg);
+    m.engine.command(s2, { type: "snap" });
+    const r2 = s2.receivers.find((x) => x.route && x.route.key === c.route);
+    for (const t0 of [1.2, 1.8, 2.4, 3.0]) {
+      while (s2.phase === "live" && s2.t < t0) m.engine.step(s2);
+      if (s2.phase !== "live") break;
+      const lp = m.engine.leadPoint(s2, r2, m.engine.autoThrowType(s2, r2));
+      assert.ok(lp.x >= SL - 0.05 && lp.x <= W - SL + 0.05, `${c.name}@${t0}: leadPoint x=${lp.x.toFixed(2)} inside SIDELINE_OUTLET`);
+      const pred = m.engine.predictRoute(r2, 0.7, s2, { thrown: true });
+      const fut = hist.find((h) => h.t >= s2.t + 0.7 - 1e-4);
+      if (fut) leadErrs.push(Math.hypot(pred.x - fut.x, pred.y - fut.y));
+    }
+  }
+  leadErrs.sort((a, b) => a - b);
+  assert.ok(leadErrs[Math.floor(leadErrs.length / 2)] < 0.5, `median sideline predictRoute error ${leadErrs[Math.floor(leadErrs.length / 2)].toFixed(2)} yd`);
+
+  // 3. Open leakShot and paBoot flats thrown at the beat stay in bounds (no sideline OOB).
+  let openFlats = 0;
+  let sideOob = 0;
+  for (const [concept, formation] of [["leakShot", "tight13"], ["paBoot", "ucDoubles"]]) {
+    for (const ballX of [fld.HASH_LEFT, fld.CENTER_X, fld.HASH_RIGHT]) {
+      for (let seed = 1; seed <= 6; seed++) {
+        const s = m.engine.createSnap(setup(m, { seed, los: 35, ballX, dir: 1, formation, concept, kill: "verts", coverage: "cover3", auto: true }));
+        m.engine.command(s, { type: "snap" });
+        const target = s.receivers.find((r) => r.route && r.route.key === "flat");
+        if (!target) continue;
+        let threw = false;
+        for (let i = 0; i < 450 && s.phase !== "dead"; i++) {
+          if (!threw && s.phase === "live" && s.t >= s.lastBeat - 0.15) {
+            const snap = m.engine.readSnapshot(s).find((x) => x.id === target.id);
+            if (snap && snap.open >= 0.7 && snap.sep >= 1.5) {
+              openFlats++;
+              threw = m.engine.command(s, { type: "throw", id: target.id, throwType: m.engine.autoThrowType(s, target) });
+            }
+          }
+          m.engine.step(s);
+        }
+        if (threw && s.result && s.result.kind === "incomplete" && s.result.why === "out of bounds" && s.ball.y <= fld.END_LINE_OPP) sideOob++;
+      }
+    }
+  }
+  assert.ok(openFlats >= 10, `tested ${openFlats} open leakShot/paBoot flats`);
+  assert.equal(sideOob, 0, `open leakShot/paBoot flats went sideline OOB ${sideOob}/${openFlats}`);
+
+  // 4. Air-phase ball chase clamps x inside the field even when a wide throw sails out of bounds.
+  {
+    const s = m.engine.createSnap(setup(m, { knobs, seed: 7, los: 35, ballX: fld.HASH_RIGHT, dir: 1, formation: "gunTrips", concept: "slantFlat", kill: "verts", coverage: "cover3" }));
+    m.engine.command(s, { type: "snap" });
+    const r = s.receivers.find((x) => x.route && x.route.key === "flat");
+    while (s.phase === "live" && s.t < 1.5) m.engine.step(s);
+    m.engine.command(s, { type: "throw", id: r.id, throwType: "bullet", offset: { x: 8, y: 0 } });
+    while (s.phase === "air") {
+      m.engine.step(s);
+      assert.ok(r.x >= 0 && r.x <= W, `air-phase ball chase ran OOB (x=${r.x.toFixed(2)})`);
+    }
+  }
+
+  // 5. Vertical routes stay marked vertical, never enter sideline outlet, and climb upfield.
+  for (const routeKey of ["go", "fade", "seam", "bendSeam", "wheel", "outUp", "sluggo"]) {
+    const built = m.routes.buildRoutePath(routeKey, 1, W - 4, 35);
+    assert.equal(built.vertical, true, `${routeKey} marked vertical`);
+  }
+  {
+    const s = m.engine.createSnap(setup(m, { knobs, seed: 11, los: 35, ballX: fld.HASH_RIGHT, dir: 1, formation: "gunTrips", concept: "verts", kill: "verts", coverage: "cover3" }));
+    m.engine.command(s, { type: "snap" });
+    const goR = s.receivers.find((r) => r.route && r.route.key === "go");
+    for (let i = 0; i < 180 && s.phase !== "dead"; i++) {
+      m.engine.step(s);
+      assert.ok(!goR.route.sideline, "go never enters sideline outlet");
+    }
+    assert.ok(goR.y > 55 && goR.vy > 4, `go still climbs vertically (y=${goR.y.toFixed(1)}, vy=${goR.vy.toFixed(1)})`);
+  }
+});
+
+test("predictRoute and leadPoint mirror end-line settle and air chase stays inside the back of the end zone", async () => {
+  const m = await load();
+  const fld = await sim("field.js");
+  const knobs = { ...m.knobs.KNOBS, rushTime: 50 };
+  const errs = [];
+  for (const [concept, formation, routeKey] of [["verts", "gunTrips", "go"], ["verts", "gunTrips", "bendSeam"], ["leakShot", "tight13", "seam"], ["paBoot", "iPro", "go"], ["drive", "ucDoubles", "post"]]) {
+    const cfg = setup(m, { knobs, seed: 11, los: 92, ballX: fld.CENTER_X, dir: 1, formation, concept, kill: "verts", coverage: "cover3" });
+    const s = m.engine.createSnap(cfg);
+    m.engine.command(s, { type: "snap" });
+    const r = s.receivers.find((x) => x.route && x.route.key === routeKey);
+    assert.ok(r, `${concept}/${routeKey}: found`);
+    const hist = [];
+    for (let i = 0; i < 240 && s.phase !== "dead"; i++) {
+      m.engine.step(s);
+      assert.ok(r.y <= fld.END_LINE_OPP, `${concept}/${routeKey}: ran past end line (y=${r.y.toFixed(2)})`);
+      hist.push({ t: s.t, x: r.x, y: r.y });
+    }
+    assert.equal(r.status, "settled", `${concept}/${routeKey}: settled in front of end line`);
+    assert.ok(r.y <= fld.END_LINE_OPP - 1.2, `${concept}/${routeKey}: settled at y=${r.y.toFixed(2)}`);
+
+    const s2 = m.engine.createSnap(cfg);
+    m.engine.command(s2, { type: "snap" });
+    const r2 = s2.receivers.find((x) => x.route && x.route.key === routeKey);
+    for (const t0 of [1.2, 1.8, 2.4]) {
+      while (s2.phase === "live" && s2.t < t0) m.engine.step(s2);
+      if (s2.phase !== "live") break;
+      const lp = m.engine.leadPoint(s2, r2, m.engine.autoThrowType(s2, r2));
+      assert.ok(lp.y <= fld.END_LINE_OPP - 1.75, `${concept}/${routeKey}@${t0}: leadPoint y=${lp.y.toFixed(2)} inside end-line settle`);
+      const pred = m.engine.predictRoute(r2, 0.8, s2, { thrown: true });
+      const fut = hist.find((h) => h.t >= s2.t + 0.8 - 1e-4);
+      if (fut) errs.push(Math.hypot(pred.x - fut.x, pred.y - fut.y));
+    }
+  }
+  errs.sort((a, b) => a - b);
+  assert.ok(errs[Math.floor(errs.length / 2)] < 0.5, `median end-line predictRoute error ${errs[Math.floor(errs.length / 2)].toFixed(2)} yd`);
+
+  // Air-phase ball chase clamps y inside the back of the end zone when a throw sails long.
+  const s = m.engine.createSnap(setup(m, { knobs, seed: 7, los: 94, ballX: fld.CENTER_X, dir: 1, formation: "gunTrips", concept: "verts", kill: "verts", coverage: "cover3" }));
+  m.engine.command(s, { type: "snap" });
+  const goR = s.receivers.find((x) => x.route && x.route.key === "go");
+  while (s.phase === "live" && s.t < 1.3) m.engine.step(s);
+  m.engine.command(s, { type: "throw", id: goR.id, throwType: "lob", offset: { x: 0, y: 8 } });
+  while (s.phase === "air") {
+    m.engine.step(s);
+    assert.ok(goR.y <= fld.END_LINE_OPP, `air-phase ball chase ran out the back of the end zone (y=${goR.y.toFixed(2)})`);
+  }
+});
+
+test("play-action shots read the shot ahead of any flat/arrow/swing outlet", async () => {
+  const m = await load();
+  const off = await sim("offense.js");
+  const OUTLETS = new Set(["flat", "arrow", "swing"]);
+  const SHOTS = new Set(["deepCross", "post", "dig", "go", "seam", "corner", "wheel"]);
+  for (const [key, c] of Object.entries(off.CONCEPTS)) {
+    if (c.drop?.gun !== "paShot" && c.drop?.center !== "paShot") continue;
+    let sawOutlet = null;
+    for (const role of c.reads) {
+      const route = c.routes[role];
+      if (OUTLETS.has(route)) sawOutlet = `${role}:${route}`;
+      else if (sawOutlet && SHOTS.has(route)) {
+        assert.fail(`${key}: outlet ${sawOutlet} listed ahead of shot ${role}:${route} in reads [${c.reads.join(", ")}]`);
+      }
+    }
+  }
+  // Under tight13 with max protect, f2 stays in to block and 13 Leak Shot reads [deepCross, flat].
+  const s = m.engine.createSnap(setup(m, { seed: 7, los: 35, ballX: 26.67, dir: 1, formation: "tight13", concept: "leakShot", kill: "verts", coverage: "cover3", protection: "max" }));
+  assert.deepEqual(
+    s.reads.map((r) => s.byId[r.id].routeKey),
+    ["deepCross", "flat"],
+    "13 Leak Shot under tight13 + max protect reads deep cross first, flat outlet second",
+  );
+});
+
+test("man defender arrives and stays on a settled sideline outlet instead of sprinting through him", async () => {
+  const m = await load();
+  const fld = await sim("field.js");
+  const knobs = { ...m.knobs.KNOBS, rushTime: 50 };
+  const s = m.engine.createSnap(setup(m, { knobs, seed: 11, los: 35, ballX: fld.HASH_RIGHT, dir: 1, formation: "gunTrips", concept: "slantFlat", kill: "verts", coverage: "cover1" }));
+  m.engine.command(s, { type: "snap" });
+  const r = s.receivers.find((x) => x.route && x.route.key === "flat");
+  const d = s.defense.find((x) => x.ai && x.ai.assign && x.ai.assign.t === "man" && x.ai.assign.targetId === r.id);
+  assert.ok(r && d, "found flat receiver and assigned man defender");
+  let tSettle = null;
+  let maxAfterSettle = 0;
+  let oobDef = false;
+  for (let i = 0; i < 330 && s.phase !== "dead"; i++) {
+    m.engine.step(s);
+    if (d.x < 0 || d.x > fld.FIELD_WIDTH) oobDef = true;
+    if (tSettle === null && r.status === "settled") tSettle = s.t;
+    if (tSettle !== null && s.t - tSettle >= 0.8 && s.t - tSettle <= 2.2) {
+      const dist = Math.hypot(d.x - r.x, d.y - r.y);
+      if (dist > maxAfterSettle) maxAfterSettle = dist;
+    }
+  }
+  assert.ok(tSettle !== null, "flat receiver settled after sideline work-back");
+  assert.equal(oobDef, false, "man defender stayed in bounds while receiver worked back");
+  assert.ok(maxAfterSettle < 2.5, `man defender stayed on settled receiver instead of sprinting through (max dist ${maxAfterSettle.toFixed(2)} yd)`);
 });

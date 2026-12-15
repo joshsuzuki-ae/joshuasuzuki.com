@@ -259,7 +259,7 @@ test("two answers on a beaten key: a key made under his calls whose first read i
     command(s, { type: "set" });
     for (const calls of [[{ type: "audible", concept: s.audibles[0], at: 2 }], [{ type: "maxProtect", at: 2 }], [{ type: "kill", at: 2 }]]) {
       const an = analyzeSnap({ ...setup, callsMade: calls }, { variants: 8 });
-      if (an && an.answers) {
+      if (an && an.answers && keyAnswers(an, { atTheLine: true }).length === 2) {
         found = { setup, an };
         break;
       }
