@@ -5,9 +5,10 @@ import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import * as S from "../qb/js/sim/series.js";
 import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
 import { createGame, nextScenario, snapSetup } from "../qb/js/sim/game.js";
-import { createSnap } from "../qb/js/sim/engine.js";
+import { createSnap, command, step, readyToSnap, DT } from "../qb/js/sim/engine.js";
 import { analyzeSnap } from "../qb/js/sim/oracle.js";
 import { gradeSnap } from "../qb/js/sim/grading.js";
+import { routeGetsOutOfBounds } from "../qb/js/sim/clock-grade.js";
 
 // Build a clean, deterministic snap state with controlled oracle reads and
 // route geometry so every clock-grading rule is verified without dice noise.
@@ -323,3 +324,56 @@ test("clock notes across all 30 situations name timeouts only when (series.timeo
   assert.match(gWithoutTo.why, /with no timeouts left no time for another snap/i);
 });
 
+test("stopClock holds the sideline paint and steps out of bounds, while clock credit and notes follow the throw and finish", () => {
+  const hurryQ4 = S.newSeries({ quarter: 4, clock: 12, los: 45, down: 2, togo: 8, us: 20, them: 23, timeouts: 0, oppTimeouts: 1, twoMinute: true });
+  const runOutQ4 = S.newSeries({ quarter: 4, clock: 110, los: 58, down: 2, togo: 8, us: 24, them: 20, timeouts: 1, oppTimeouts: 1, twoMinute: true });
+  const hurryQ2Early = S.newSeries({ quarter: 2, clock: 150, los: 35, down: 1, togo: 10, us: 10, them: 10, timeouts: 1, oppTimeouts: 2, twoMinute: false });
+  assert.equal(S.needsClockStop(hurryQ4, { kind: "win", endQuarter: 4 }), true, "hurry in Q4 <= 5:00 needs clock stop");
+  assert.equal(S.needsClockStop(runOutQ4, { kind: "hold_lead", endQuarter: 4 }), false, "run-out keeps receivers inside");
+  assert.equal(S.needsClockStop(hurryQ2Early, { kind: "score_half", endQuarter: 2 }), false, "Q2 > 2:00 does not stop clock on OOB");
+
+  // Compare a late open flat throw with stopClock=false vs stopClock=true.
+  const baseSetup = { seed: 2, knobs: KNOBS, los: 45, ballX: FIELD_WIDTH / 2, dir: 1, down: 2, togo: 8, formation: "gunDoubles", concept: "stick", coverage: "cover3", auto: true };
+  const runFlat = (stopClock) => {
+    const s = createSnap({ ...baseSetup, stopClock });
+    let g = 0; while (!readyToSnap(s) && g++ < 600) step(s, DT);
+    command(s, { type: "snap" });
+    const flat = s.receivers.find((r) => r.routeKey === "flat");
+    let thrown = false;
+    while (s.phase !== "dead" && s.t < 8) {
+      if (!thrown && s.phase === "live" && s.t >= 2.8) {
+        command(s, { type: "throw", id: flat.id, throwType: "bullet" });
+        thrown = true;
+      }
+      step(s, DT);
+    }
+    return { s, flat };
+  };
+
+  const normal = runFlat(false);
+  const clockStop = runFlat(true);
+  assert.equal(normal.s.result.kind, "complete");
+  assert.equal(clockStop.s.result.kind, "complete");
+  assert.ok(normal.s.throwInfo.targetClock.workingBack || normal.s.throwInfo.targetClock.edge > 2.8, `normal flat works back inside (${JSON.stringify(normal.s.throwInfo.targetClock)})`);
+  assert.ok(clockStop.s.throwInfo.targetClock.edge <= 1.8, `stopClock flat holds the paint (${clockStop.s.throwInfo.targetClock.edge.toFixed(2)} yd)`);
+  assert.equal(clockStop.s.result.oob, true, "stopClock open flat steps out of bounds");
+
+  // routeGetsOutOfBounds follows what the receiver was doing at release:
+  // settled/working back inside gets no OOB credit; at the paint gets OOB credit.
+  assert.equal(routeGetsOutOfBounds(normal.s, { id: normal.flat.id, route: "flat", air: 3 }), false, "settled-inside receiver gets no OOB credit");
+  assert.equal(routeGetsOutOfBounds(clockStop.s, { id: clockStop.flat.id, route: "flat", air: 3 }), true, "receiver holding the paint gets OOB credit");
+
+  // Decision grade stays on the decision, while a play tackled in bounds that
+  // expires the clock with 0 TO never reads as a clean clock play.
+  const hurry8 = ctxFor({ quarter: 4, clock: 8, los: 75, down: 1, togo: 10, us: 16, them: 23, timeouts: 0, oppTimeouts: 2, twoMinute: true });
+  const reads = [
+    { id: "o_Z", label: "Z", route: "corner", routeName: "Corner", air: 16, oob: true, value: 0.85, comp: 0.72, idealT: 2.0 },
+    { id: "o_X", label: "X", route: "slant", routeName: "Slant", air: 9, oob: false, value: 0.65, comp: 0.75, idealT: 1.5 },
+  ];
+  const tackledInBounds = gradeSnap(makeSnap({ los: 75, reads, throwTo: "o_Z", result: { kind: "complete", yards: 16, td: false, oob: false, t: 2.0 }, clockCtx: hurry8 }));
+  const steppedOut = gradeSnap(makeSnap({ los: 75, reads, throwTo: "o_Z", result: { kind: "complete", yards: 16, td: false, oob: true, t: 2.0 }, clockCtx: hurry8 }));
+  assert.equal(tackledInBounds.play, steppedOut.play, "grade stays on the decision whether tackled in bounds or OOB");
+  assert.ok(tackledInBounds.play > 0, "sideline decision grade stays positive");
+  assert.match(tackledInBounds.why, /tackled in bounds.*clock runs out/i, "clock-expiring in-bounds tackle never reads as a clean clock play");
+  assert.match(steppedOut.why, /out of bounds stops the clock/i, "OOB finish notes the clock stop");
+});

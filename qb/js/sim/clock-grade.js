@@ -1,7 +1,7 @@
 import { FIELD_WIDTH, GOAL_OPP } from "./field.js";
 import { clamp } from "./geom.js";
 import { ROUTES } from "./routes.js";
-import { PLAY_TIME, playDuration, clockRegime, clockAssessment, clockText } from "./series.js";
+import { PLAY_TIME, playDuration, clockRegime, clockAssessment, clockText, outOfBoundsStops } from "./series.js";
 import { SOUND_SHARE, SOUND_INT, readWorth } from "./read-ladder.js";
 import { caughtEnough, ANSWER_WORTH } from "./key-answer.js";
 
@@ -23,6 +23,7 @@ const SIDELINE_ROUTES = new Set([
   "fade", "flat", "arrow", "whip", "wheel", "swing", "stickOut", "go", "outUp",
 ]);
 const SIDELINE_BAND = 7.5; // yards from sideline (outside the numbers)
+const PAINT_OOB_BAND = 2.8; // yards from sideline where a settled outlet can still step out
 const RUN_OUT_STOP_WEIGHT = 0.85;
 const RUN_OUT_HIGH_STOP = 0.45;
 
@@ -33,7 +34,8 @@ function routeEndX(state, p, air) {
   const pts = p.route && p.route.pts;
   if (!pts || !pts.length) return p.x;
   const targetY = state.los + air;
-  let prev = { x: p.x, y: p.y };
+  const start = p.home || p;
+  let prev = { x: start.x, y: start.y };
   for (const pt of pts) {
     if (pt.y >= targetY && pt.y > prev.y + 0.01) {
       const f = clamp((targetY - prev.y) / (pt.y - prev.y), 0, 1);
@@ -45,10 +47,25 @@ function routeEndX(state, p, air) {
 }
 
 // Whether a read's route works to the sideline out-of-bounds zone (pre-dice).
+// When evaluating the actual throw made, follows what the receiver was doing
+// at release (at the paint and able to step out, or settled/working back inside).
 export function routeGetsOutOfBounds(state, rd) {
   if (rd && rd.oob !== undefined) return !!rd.oob;
   const p = rd && state.byId ? state.byId[rd.id] : null;
   const rKey = (rd && rd.route) || (p && p.route ? p.route.key : p && p.routeKey);
+  const ti = state && state.throwInfo;
+  if (ti && ti.targetClock && rd && ti.targetId === rd.id) {
+    const tc = ti.targetClock;
+    if (tc.workingBack) return false;
+    if (tc.settled) return tc.edge <= PAINT_OOB_BAND;
+    const nearEdge = Math.min(tc.edge, tc.aimEdge);
+    if (SIDELINE_ROUTES.has(rKey)) {
+      return tc.stopClock
+        ? nearEdge <= SIDELINE_BAND
+        : nearEdge <= PAINT_OOB_BAND || (tc.outward > 1.5 && tc.aimEdge <= SIDELINE_BAND);
+    }
+    return tc.outward > 1.5 && nearEdge <= PAINT_OOB_BAND;
+  }
   if (!SIDELINE_ROUTES.has(rKey)) return false;
   const x = routeEndX(state, p, Math.max(0, (rd && rd.air) ?? 0));
   return Math.min(x, FIELD_WIDTH - x) <= SIDELINE_BAND;
@@ -291,9 +308,13 @@ export function applyClockDecision(state, play, ctx, out) {
         : series.down >= 4
           ? " Give a receiver toward the sideline or end zone a shot — 4th down has to convert."
           : " Throw it away or toward the sideline to stop the clock.";
+      const prefix =
+        state.result && state.result.kind === "complete" && !state.result.td && !state.result.oob
+          ? "Tackled in bounds"
+          : "In bounds";
       const head = noTimeouts
-        ? `In bounds short of the goal with no timeouts and ${clk} left: no time for another snap.`
-        : `In bounds short of the goal with ${clk} left: no time for another snap.`;
+        ? `${prefix} short of the goal with no timeouts and ${clk} left: no time for another snap.`
+        : `${prefix} short of the goal with ${clk} left: no time for another snap.`;
       return out(Math.min(play.value, -1), `${head}${alt}`);
     }
     if (fault === "behindClock") {
@@ -309,6 +330,38 @@ export function applyClockDecision(state, play, ctx, out) {
         ? `Sideline throw protecting a lead stops the clock (${pctStop}%).${hint ? ` ${hint} in bounds was the right read.` : ""}`
         : `Low-odds throw protecting a lead stops the clock ${pctStop}% of the time.${hint ? ` ${hint} in bounds was the right read.` : ""}`;
       return out(Math.min(play.value, -0.5), why);
+    }
+
+    // Grade stays on the decision; the note still tells how the play ended on
+    // the clock so no snap that runs the clock out reads as a clean clock play.
+    const res = state.result;
+    if (res && res.kind === "complete" && !res.td) {
+      const clk = clockText(series.clock);
+      if (regime.mode === "hurry") {
+        if (!res.oob) {
+          const actualTime = playDuration(res.t ?? state.t ?? PLAY_TIME.pass);
+          const actual = clockAssessment(
+            series,
+            { gain: res.yards ?? 0, td: false, oob: false, playTime: actualTime, comp: 1, kind: "pass" },
+            clockCtx.goal
+          );
+          if (actual.noNextSnap) {
+            return out(
+              play.value,
+              noTimeouts
+                ? `${play.why} Tackled in bounds with ${clk} left and no timeouts: the clock runs out.`
+                : `${play.why} Tackled in bounds with ${clk} left: the clock runs out.`
+            );
+          }
+          if (actual.runningAfter && info && info.oobStops) {
+            return out(play.value, `${play.why} Tackled in bounds: the clock keeps running with ${clk} left.`);
+          }
+        } else if (outOfBoundsStops(series) && play.value >= 0) {
+          return out(play.value, `${play.why} Out of bounds stops the clock.`);
+        }
+      } else if (regime.mode === "run-out" && res.oob && outOfBoundsStops(series)) {
+        return out(play.value, `${play.why} Forced out of bounds: the clock stops.`);
+      }
     }
   }
 

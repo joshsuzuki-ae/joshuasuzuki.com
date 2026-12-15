@@ -127,6 +127,7 @@ export const ROUTE_BREAK_PAIR = {
 };
 
 export const SIDELINE_OUTLET = 2.5; // yards inside each sideline where lateral routes throttle and work back
+export const SIDELINE_PAINT = 1.3; // yards inside each sideline where clock-stop outlets hold the paint
 const VERTICAL_ROUTES = new Set(["go", "fade", "seam", "bendSeam", "wheel"]);
 const VERTICAL_FINISH = new Set(["go", "fade", "seam", "bendSeam", "wheel", "outUp", "sluggo"]);
 const BEHIND_LOS_ROUTES = new Set(["swing", "bubble", "screen", "shovel", "checkdown"]);
@@ -201,7 +202,7 @@ export function buildRoutePath(routeKey, side, alignX, los, mod = null) {
   const delta = spec ? customDepth - spec.base : 0;
   const from = spec ? spec.from || 0 : 0;
   const vertical = VERTICAL_FINISH.has(routeKey);
-  const pad = vertical ? 1.2 : SIDELINE_OUTLET;
+  const pad = vertical ? 1.2 : mod && mod.stopClock ? SIDELINE_PAINT : SIDELINE_OUTLET;
   const pts = def.pts.map((pt, i) => {
     let x = pt.x ? resolveLandmark(pt.x, effSide, alignX) : alignX + effSide * pt.o;
     x = clamp(x, pad, FIELD_WIDTH - pad);

@@ -4,7 +4,8 @@ import { keepsWorth } from "./read-ladder.js";
 import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs } from "./players.js";
-import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET } from "./routes.js";
+import { buildRoutePath, scrambleTarget, ROUTES, SIDELINE_OUTLET, SIDELINE_PAINT } from "./routes.js";
+import { needsClockStop } from "./series.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
 import { COVERAGES, MIN_DEFENDER_GAP, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
@@ -86,6 +87,7 @@ export function createSnap(setup) {
     keyCalls: [],
     keyUnderCalls: false,
     runCred: setup.runCredibility ?? knobs.runCredibility,
+    stopClock: !!setup.stopClock,
   };
   // Offense
   // setup.alignment (off by default): custom formation/alignment for any
@@ -1898,7 +1900,8 @@ function snap(state) {
     if (key === "screen" && state.motionType === "jet" && state.motion) side = -state.motion.dir;
     const mod = p.routeMod || null;
     if (mod && !p.jetSnap && !(key === "screen" && state.motionType === "jet" && state.motion) && (mod.side === -1 || mod.side === 1)) side = mod.side;
-    const routeMod = p.jetSnap ? { ...(mod || {}), jet: true } : mod;
+    let routeMod = p.jetSnap ? { ...(mod || {}), jet: true } : mod;
+    if (wantsClockStop(state)) routeMod = { ...(routeMod || {}), stopClock: true };
     p.route = routeMod ? buildRoutePath(key, side, p.x, state.los, routeMod) : buildRoutePath(key, side, p.x, state.los);
     p.route.idx = 0;
     p.route.side = side;
@@ -2355,6 +2358,17 @@ function throwTo(state, cmd) {
   const pressure = state.pressure.level;
   if (pressure === "hurried" && typeKey !== "bullet") typeKey = "bullet";
   const hit = state.rushers.some((r) => hypot(r.x - qb.x, r.y - qb.y) < 1.25);
+  const targetRec = targetId ? state.byId[targetId] : null;
+  const targetClock = targetRec
+    ? {
+        edge: Math.min(targetRec.x, FIELD_WIDTH - targetRec.x),
+        aimEdge: Math.min(aim.x, FIELD_WIDTH - aim.x),
+        settled: targetRec.status === "settled",
+        workingBack: !!(targetRec.route && targetRec.route.sideline && targetRec.route.sideline.phase === "back"),
+        outward: targetRec.x < FIELD_WIDTH / 2 ? -targetRec.vx : targetRec.vx,
+        stopClock: wantsClockStop(state),
+      }
+    : null;
   state.throwInfo = {
     t: state.t,
     // When the player pressed throw (the release waits for his eyes).
@@ -2372,6 +2386,7 @@ function throwTo(state, cmd) {
     readSnapshot: readSnapshot(state),
     aim: { ...aim },
     qb: { x: qb.x, y: qb.y },
+    targetClock,
   };
   // The screen invites the rush: a lob over it to the screen man isn't rattled
   // by bodies coming, only by getting hit or hurried.
@@ -2479,8 +2494,14 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
     const wait = Math.max(0, r.route.delay + (r.releaseDelay || 0) - state.t);
     if (T <= wait) return { x: r.x, y: r.y };
     T -= wait;
-  } else if (!r.route || r.status === "settled" || r.status === "blocking") return { x: r.x + r.vx * T * 0.3, y: Math.min(r.y + r.vy * T * 0.3, Math.max(r.y, END_LINE_OPP - INSIDE)) };
-  else {
+  } else if (!r.route || r.status === "settled" || r.status === "blocking") {
+    let px = r.x + r.vx * T * 0.3;
+    if (r.status === "settled" && wantsClockStop(state)) {
+      const edge = Math.min(SIDELINE_PAINT, Math.max(INSIDE, Math.min(r.x, FIELD_WIDTH - r.x)));
+      px = clamp(px, edge, FIELD_WIDTH - edge);
+    }
+    return { x: px, y: Math.min(r.y + r.vy * T * 0.3, Math.max(r.y, END_LINE_OPP - INSIDE)) };
+  } else {
     // A delayed release (a screen selling the block, an angle's pause).
     const wait = Math.max(0, (r.route.delay || 0) + (r.releaseDelay || 0) - state.t);
     if (T <= wait) return { x: r.x, y: r.y };
@@ -2542,7 +2563,8 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
         aBrake = decel * 0.75;
       } else if (sits(pts[i])) vEnd = 0;
       else if (next && ((next.stop && next.y < ty) || turnAt(i) > Math.PI / 4)) vEnd = vCut;
-      const canOutlet = (i === pts.length - 1 && !sits(pts[i])) || pts[i].x <= SIDELINE_OUTLET + 0.1 || pts[i].x >= FIELD_WIDTH - SIDELINE_OUTLET - 0.1;
+      const edge = sidelineEdge(state);
+      const canOutlet = (i === pts.length - 1 && !sits(pts[i])) || pts[i].x <= edge + 0.1 || pts[i].x >= FIELD_WIDTH - edge - 0.1;
       if (canOutlet && !pts[i].stop) {
         const l0 = hypot(tx - x, ty - y) || 1;
         const wall = sidelineBrakeWall(state, r, x, y, (tx - x) / l0, (ty - y) / l0, v);
@@ -2593,6 +2615,7 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
         y = ty;
         v = 0;
         if (sl.phase === "brake") {
+          if (wantsClockStop(state)) break;
           const back = sidelineOutletTarget(state, x, y);
           sl = { phase: "back", x: back.x, y: back.y };
         } else {
@@ -2613,7 +2636,8 @@ export function predictRoute(r, T, state, { thrown = false } = {}) {
       y += hy * step;
     }
   }
-  const minEdge = r.route && !r.route.vertical ? Math.min(SIDELINE_OUTLET, Math.max(0.5, Math.min(r.x, FIELD_WIDTH - r.x))) : 0.5;
+  const edge = sidelineEdge(state);
+  const minEdge = r.route && !r.route.vertical ? Math.min(edge, Math.max(0.5, Math.min(r.x, FIELD_WIDTH - r.x))) : 0.5;
   return { x: clamp(x, minEdge, FIELD_WIDTH - minEdge), y: Math.min(y, Math.max(r.y, END_LINE_OPP - END_LINE_SETTLE)) };
 }
 
@@ -3064,6 +3088,14 @@ const INSIDE = 0.6; // yards inside a line he keeps
 const END_LINE_SETTLE = 1.8; // yards inside the back of the end zone where routes settle
 const SIDELINE_OUTLET_PACE = 0.35;
 const SIDELINE_OUTLET_BACK = 1.5;
+function wantsClockStop(state) {
+  if (state.stopClock) return true;
+  const c = state.clockCtx;
+  return !!(c && c.series && needsClockStop(c.series, c.goal));
+}
+function sidelineEdge(state) {
+  return wantsClockStop(state) ? SIDELINE_PAINT : SIDELINE_OUTLET;
+}
 export function outOfBounds(p) {
   return p.x < 0 || p.x > FIELD_WIDTH || p.y > END_LINE_OPP;
 }
@@ -3082,24 +3114,26 @@ function sidelineOutletTarget(state, x, y) {
 }
 function sidelineWall(state, r, x, y, ux, uy) {
   if (!r.route || r.route.vertical || r.route.block || r.route.stalk) return null;
+  const edge = sidelineEdge(state);
   const yMin = Math.min(state.los + 1, END_LINE_OPP - 1.8);
   if (ux < -0.15) {
-    const t = Math.max(0, (x - SIDELINE_OUTLET) / -ux);
-    return { x: SIDELINE_OUTLET, y: clamp(y + uy * t, yMin, END_LINE_OPP - 1.8) };
+    const t = Math.max(0, (x - edge) / -ux);
+    return { x: edge, y: clamp(y + uy * t, yMin, END_LINE_OPP - 1.8) };
   }
   if (ux > 0.15) {
-    const t = Math.max(0, (FIELD_WIDTH - SIDELINE_OUTLET - x) / ux);
-    return { x: FIELD_WIDTH - SIDELINE_OUTLET, y: clamp(y + uy * t, yMin, END_LINE_OPP - 1.8) };
+    const t = Math.max(0, (FIELD_WIDTH - edge - x) / ux);
+    return { x: FIELD_WIDTH - edge, y: clamp(y + uy * t, yMin, END_LINE_OPP - 1.8) };
   }
   return null;
 }
 function sidelineBrakeWall(state, r, x, y, ux, uy, v) {
   const wall = sidelineWall(state, r, x, y, ux, uy);
   if (!wall) return null;
+  const edge = sidelineEdge(state);
   const d = hypot(wall.x - x, wall.y - y);
   const aBrake = r.attrs.decel * 0.75;
   const brakeDist = (v * v) / (2 * aBrake) + 0.35;
-  return d <= brakeDist || x <= SIDELINE_OUTLET + 0.25 || x >= FIELD_WIDTH - SIDELINE_OUTLET - 0.25 ? wall : null;
+  return d <= brakeDist || x <= edge + 0.25 || x >= FIELD_WIDTH - edge - 0.25 ? wall : null;
 }
 function stepSidelineOutlet(state, r, dt) {
   const sl = r.route && r.route.sideline;
@@ -3110,8 +3144,15 @@ function stepSidelineOutlet(state, r, dt) {
     const d = hypot(sl.x - r.x, sl.y - r.y);
     const intoWall = sl.x < FIELD_WIDTH / 2 ? -r.vx : r.vx;
     if (d < 0.25 || (Math.abs(r.x - sl.x) < 0.5 && intoWall < 0.4)) {
-      const back = sidelineOutletTarget(state, r.x, r.y);
-      r.route.sideline = { phase: "back", x: back.x, y: back.y };
+      if (wantsClockStop(state)) {
+        r.status = "settled";
+        r.settleX = r.x;
+        r.route.sideline = null;
+        r.faceTarget = { x: state.qb.x, y: state.qb.y };
+      } else {
+        const back = sidelineOutletTarget(state, r.x, r.y);
+        r.route.sideline = { phase: "back", x: back.x, y: back.y };
+      }
     }
     return true;
   }
@@ -3205,6 +3246,10 @@ function receiverStep(state, r, dt) {
       }
     }
     r.faceTarget = { x: state.qb.x, y: state.qb.y };
+    if (wantsClockStop(state) && Math.min(r.x, FIELD_WIDTH - r.x) <= SIDELINE_OUTLET + 0.5) {
+      brake(r, dt);
+      return;
+    }
     const lo = Math.max(r.settleX - 2, Math.min(r.settleX, SIDELINE_OUTLET));
     const hi = Math.min(r.settleX + 2, Math.max(r.settleX, FIELD_WIDTH - SIDELINE_OUTLET));
     if (near && nd < 3) steer(r, clamp(r.x + Math.sign(r.x - near.x) * 1.5, lo, hi), r.y, dt, { speedFrac: 0.4 });
@@ -3240,7 +3285,8 @@ function receiverStep(state, r, dt) {
   const zoneCoverage = zoneFor(state, r);
   if (wp.window && zoneCoverage && !route.windowPicked && hypot(wp.x - r.x, wp.y - r.y) < WINDOW_LOOK) wp = pts[route.idx] = findWindow(state, r, wp, route);
   if (!wp.stop) {
-    const canOutlet = (route.idx === pts.length - 1 && !(wp.settleVsZone && zoneCoverage)) || wp.x <= SIDELINE_OUTLET + 0.1 || wp.x >= FIELD_WIDTH - SIDELINE_OUTLET - 0.1;
+    const edge = sidelineEdge(state);
+    const canOutlet = (route.idx === pts.length - 1 && !(wp.settleVsZone && zoneCoverage)) || wp.x <= edge + 0.1 || wp.x >= FIELD_WIDTH - edge - 0.1;
     if (canOutlet) {
       const l0 = hypot(wp.x - r.x, wp.y - r.y) || 1;
       const wall = sidelineBrakeWall(state, r, r.x, r.y, (wp.x - r.x) / l0, (wp.y - r.y) / l0, speedOf(r));
@@ -3788,7 +3834,12 @@ function airStep(state, dt) {
     state.catchFrom = { id: r.id, x: r.x, y: r.y, t: state.t };
     r.x = b.target.x;
     r.y = b.target.y;
-    if (leadDot < -0.4) {
+    const stopEdge = Math.min(r.x, FIELD_WIDTH - r.x);
+    const stepOutCatch = wantsClockStop(state) && r.y < GOAL_OPP - 5 && stopEdge <= SIDELINE_OUTLET + 0.5;
+    if (stepOutCatch) {
+      const outDir = r.x < FIELD_WIDTH / 2 ? -1 : 1;
+      if (r.vx * outDir < 5.0) r.vx = outDir * 5.0;
+    } else if (leadDot < -0.4) {
       r.vx *= 0.35;
       r.vy *= 0.35;
     } else if (Math.abs(r.vx) > 1.5 * Math.abs(r.vy)) {
@@ -3834,21 +3885,29 @@ function yacStep(state, dt) {
   const offenseBall = c.side === "O";
   const chasers = offenseBall ? state.defense : state.offense;
   const goalY = offenseBall ? GOAL_OPP + 1 : state.los - 60;
-  // Runner: head upfield, bend away from the nearest pursuers.
+  // Runner: when the offense needs the clock stopped and the ball is caught
+  // near the sideline, take the step out of bounds; otherwise head upfield
+  // and bend away from pursuers.
   let ux = 0;
   let uy = offenseBall ? 1 : -1;
-  for (const d of chasers) {
-    const dx = c.x - d.x;
-    const dy = c.y - d.y;
-    const dist = hypot(dx, dy);
-    if (dist > 7 || dist < 0.01) continue;
-    // A defender locked up with a blocker is something to run off, not away from.
-    const w = (d.blockedUntil > state.t ? 0.3 : 1.6) / (dist * dist);
-    ux += (dx / dist) * w;
-    uy += (dy / dist) * w * 0.35;
+  const edgeDist = Math.min(c.x, FIELD_WIDTH - c.x);
+  if (offenseBall && wantsClockStop(state) && c.y < GOAL_OPP - 5 && edgeDist <= 6.5) {
+    ux = c.x < FIELD_WIDTH / 2 ? -1 : 1;
+    uy = 0.25;
+  } else {
+    for (const d of chasers) {
+      const dx = c.x - d.x;
+      const dy = c.y - d.y;
+      const dist = hypot(dx, dy);
+      if (dist > 7 || dist < 0.01) continue;
+      // A defender locked up with a blocker is something to run off, not away from.
+      const w = (d.blockedUntil > state.t ? 0.3 : 1.6) / (dist * dist);
+      ux += (dx / dist) * w;
+      uy += (dy / dist) * w * 0.35;
+    }
+    if (c.x < 2.5) ux = Math.max(ux, 0.2);
+    if (c.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, -0.2);
   }
-  if (c.x < 2.5) ux = Math.max(ux, 0.2);
-  if (c.x > FIELD_WIDTH - 2.5) ux = Math.min(ux, -0.2);
   moveDir(c, ux, uy, 0.9 * yacBoost(state, c), dt); // carrying the ball costs a step of speed
   for (const d of chasers) {
     if (d.id === c.id) continue;
@@ -3869,7 +3928,15 @@ function yacStep(state, dt) {
     }
     pursue(state, d, c, dt);
     const dist = hypot(d.x - c.x, d.y - c.y);
-    if (dist < 0.95 && tackleAttempt(state, c, d)) return tackleRunner(state, c, d, false);
+    if (dist < 0.95 && tackleAttempt(state, c, d)) {
+      if (offenseBall && wantsClockStop(state) && c.y < GOAL_OPP - 5) {
+        const outDir = c.x < FIELD_WIDTH / 2 ? -1 : 1;
+        const defOob = d.x < 0 || d.x > FIELD_WIDTH;
+        const paintShove = edgeDist <= SIDELINE_PAINT + 0.25 && dist > 0.45 && (c.x - d.x) * outDir > 0.25;
+        if (defOob || paintShove) return endPlay(state, { kind: "complete", catcher: c.id, yards: c.y - state.los, oob: true, by: d.id });
+      }
+      return tackleRunner(state, c, d, false);
+    }
     const closing = (c.x - d.x) * (c.vx - d.vx) + (c.y - d.y) * (c.vy - d.vy) < -0.5;
     // A chaser who can't close dives at the legs from up to about two yards.
     if (!closing && dist >= 0.95 && dist < 1.9 && speedOf(d) > 5 && tackleAttempt(state, c, d, dist)) return tackleRunner(state, c, d, false);

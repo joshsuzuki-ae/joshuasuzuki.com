@@ -8,6 +8,7 @@ import {
   PLAY_TIME,
   playDuration,
   clockRegime,
+  needsClockStop,
   runoff,
   tickClock,
   callTimeout,
@@ -119,6 +120,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     const series = activeSeries();
     if (!game || !series || !app.state || game.pendingTwoPt) return;
     app.state.clockCtx = clockContextOf(series, game.situation);
+    app.state.stopClock = needsClockStop(series, game.situation.goal);
   }
 
   function clearSpecialChrome() {
@@ -207,6 +209,7 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     sc.clock = clockText(series.clock);
     sc.score = series.us - series.them;
     sc.isTwoPt = isTwoPt;
+    sc.stopClock = !isTwoPt && needsClockStop(series, game.situation.goal);
     if (profile) {
       sc.snapCount = situationSnapCount(game.sitDice, profile, series);
       if (profile.urgent) sc.motion = null;

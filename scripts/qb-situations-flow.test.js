@@ -102,6 +102,7 @@ test("Situations flow runs two-minute drill with live clock, timeout/spike/FG, a
   assert.equal(game.total, Infinity);
   assert.equal(game.tempo, true, "two-minute starts in hurry-up tempo");
   assert.ok(app.state && app.state.clockCtx, "clockCtx attached to snap state");
+  assert.equal(app.state.stopClock, true, "two-minute hurry sets stopClock on snap state");
   assert.equal(app.state.clockCtx.series.clock, 81);
   assert.equal(app.state.clockCtx.series.timeouts, 0);
 
@@ -122,6 +123,7 @@ test("Situations flow runs four-minute run-out in huddle tempo with kneels and v
   const { app, sitCtrl } = makeHarness();
   const game = sitCtrl.start("2003-div-patriots-138-edge", { seed: "test-2003", asyncAnalyze: false });
   assert.equal(game.tempo, false, "run-out starts in normal huddle tempo");
+  assert.equal(app.state.stopClock, false, "run-out does not set stopClock");
   const s = game.sitGame.series;
   // Set up clean 1st & 10 victory kneel-out spot (1:15, 0 def TOs).
   s.down = 1;
@@ -154,6 +156,7 @@ test("Situations flow runs multi-possession comeback with live 2-point snap and 
   assert.equal(game.pendingTwoPt, true);
   assert.equal(app.state.los, 98);
   assert.ok(!app.state.clockCtx, "untimed Try has no clockCtx");
+  assert.equal(app.state.stopClock, false, "untimed Try does not set stopClock");
 
   // Complete the 2-point try.
   app.state.phase = "dead";
