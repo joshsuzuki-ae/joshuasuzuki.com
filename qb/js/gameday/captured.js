@@ -1869,16 +1869,18 @@ export function createCaptured(lib) {
         let wantHand = rawHand;
         let wantPole = rawPole;
         let engage = false;
+        let capMaxZ = Infinity;
 
         if (cB && ht) {
           const tgt = handTargetOnMan(it, B, h, ht.role, cB.caps, tgtArms, spineA, rightA, fwdFlatA, rSurf, rShClear, rUp, rFore, l1, l2);
           wantHand = tgt.pt;
           wantPole = tgt.pole;
+          capMaxZ = tgt.maxZ;
           engage = true;
         }
         if (nbrCaps.length) {
           if (cB && ht) {
-            if (pointCapPen(wantHand, rSurf, nbrCaps) > 0) wantHand = pushOutCaps(wantHand, rSurf, nbrCaps, awayNbr, -1, -1);
+            if (pointCapPen(wantHand, rSurf, nbrCaps) > 0) wantHand = pushOutCaps(wantHand, rSurf, nbrCaps, awayNbr, -1, -1, capMaxZ);
           } else {
             const pen = armPen(arm.sh, arm.elbow, wantHand, nbrCaps, rUp, rFore, rClear);
             if (pen > -0.025) {
@@ -1910,6 +1912,17 @@ export function createCaptured(lib) {
         }
 
         const wantRel = engage ? clampRelLen([wantHand[0] - arm.sh[0], wantHand[1] - arm.sh[1], wantHand[2] - arm.sh[2]], minD, maxD, wantPole) : rawRel;
+        if (engage && capMaxZ < Infinity && arm.sh[2] + wantRel[2] > capMaxZ) {
+          const maxRelZ = clamp(capMaxZ - arm.sh[2], -maxD * 0.92, maxD * 0.92);
+          wantRel[2] = maxRelZ;
+          const xy2 = wantRel[0] * wantRel[0] + wantRel[1] * wantRel[1];
+          const lim2 = Math.max(0, maxD * maxD - maxRelZ * maxRelZ);
+          if (xy2 > lim2 && xy2 > 1e-8) {
+            const s = Math.sqrt(lim2 / xy2);
+            wantRel[0] *= s;
+            wantRel[1] *= s;
+          }
+        }
         if (!engage && !as.active) {
           if (as.hasRel && dt > 0) {
             setCapVec3(as.vel, (rawRel[0] - as.rel[0]) / dt, (rawRel[1] - as.rel[1]) / dt, (rawRel[2] - as.rel[2]) / dt, 4.5 * kA);
@@ -2028,14 +2041,17 @@ export function createCaptured(lib) {
               const td2 = rx * rx + ry * ry + rz * rz;
               if (td2 < tNeed * tNeed) {
                 const td = Math.sqrt(td2);
+                const rzc = capMaxZ < Infinity && (ti === 1 || chz >= capMaxZ) ? Math.min(0, rz) : rz;
+                const tdc = Math.sqrt(rx * rx + ry * ry + rzc * rzc);
                 let dx, dy, dz;
-                if (td > 1e-4 && rx * pref[0] + ry * pref[1] >= -0.1 * td) {
-                  dx = rx / td; dy = ry / td; dz = rz / td;
+                if (tdc > 1e-4 && rx * pref[0] + ry * pref[1] >= -0.1 * tdc) {
+                  dx = rx / tdc; dy = ry / tdc; dz = rzc / tdc;
                 } else {
                   dx = pref[0]; dy = pref[1]; dz = 0;
                 }
                 const push = Math.min(tNeed - td, maxPush);
-                const pr = clampRelLen([chx + dx * push - arm.sh[0], chy + dy * push - arm.sh[1], chz + dz * push - arm.sh[2]], minD, maxD, wantPole);
+                const nz = capMaxZ < Infinity ? Math.min(capMaxZ, chz + dz * push) : chz + dz * push;
+                const pr = clampRelLen([chx + dx * push - arm.sh[0], chy + dy * push - arm.sh[1], nz - arm.sh[2]], minD, maxD, wantPole);
                 as.rel[0] = pr[0]; as.rel[1] = pr[1]; as.rel[2] = pr[2];
                 const vn = as.vel[0] * dx + as.vel[1] * dy + as.vel[2] * dz;
                 if (vn < 0) { as.vel[0] -= dx * vn; as.vel[1] -= dy * vn; as.vel[2] -= dz * vn; }
@@ -2051,15 +2067,46 @@ export function createCaptured(lib) {
             if (hd2 < hNeed * hNeed) {
               const hd = Math.sqrt(hd2);
               let dx, dy, dz;
-              if (hd > 1e-4) { dx = hdx / hd; dy = hdy / hd; dz = hdz / hd; }
-              else {
+              if (hd > 1e-4) {
+                if (capMaxZ < Infinity) {
+                  const rzc = Math.min(-0.35 * hd, hdz);
+                  const dl = Math.sqrt(hdx * hdx + hdy * hdy + rzc * rzc) || 1;
+                  dx = hdx / dl; dy = hdy / dl; dz = rzc / dl;
+                } else {
+                  dx = hdx / hd; dy = hdy / hd; dz = hdz / hd;
+                }
+              } else {
                 const fl = Math.sqrt(fwdFlatA[0] * fwdFlatA[0] + fwdFlatA[1] * fwdFlatA[1] + 0.16) || 1;
                 dx = fwdFlatA[0] / fl; dy = fwdFlatA[1] / fl; dz = -0.4 / fl;
               }
-              const pr = clampRelLen([hc[0][0] + dx * hNeed - arm.sh[0], hc[0][1] + dy * hNeed - arm.sh[1], hc[0][2] + dz * hNeed - arm.sh[2]], minD, maxD, wantPole);
+              const nz = capMaxZ < Infinity ? Math.min(capMaxZ, hc[0][2] + dz * hNeed) : hc[0][2] + dz * hNeed;
+              const pr = clampRelLen([hc[0][0] + dx * hNeed - arm.sh[0], hc[0][1] + dy * hNeed - arm.sh[1], nz - arm.sh[2]], minD, maxD, wantPole);
               as.rel[0] = pr[0]; as.rel[1] = pr[1]; as.rel[2] = pr[2];
               chx = arm.sh[0] + pr[0]; chy = arm.sh[1] + pr[1]; chz = arm.sh[2] + pr[2];
             }
+          }
+          if (capMaxZ < Infinity && chz > capMaxZ) {
+            const maxDrop = (dt > 0 ? 1.6 * dt : 0.026) * kA;
+            const nz = Math.max(capMaxZ, chz - maxDrop);
+            const relZ = clamp(nz - arm.sh[2], -maxD * 0.92, maxD * 0.92);
+            let relX = as.rel[0], relY = as.rel[1];
+            const xy2 = relX * relX + relY * relY;
+            const maxXY2 = Math.max(0, maxD * maxD - relZ * relZ);
+            if (xy2 > maxXY2 && xy2 > 1e-8) {
+              const s = Math.sqrt(maxXY2 / xy2);
+              relX *= s; relY *= s;
+            } else {
+              const minXY2 = Math.max(0, minD * minD - relZ * relZ);
+              if (xy2 < minXY2) {
+                const xy = Math.sqrt(xy2);
+                const rNeed = Math.sqrt(minXY2);
+                if (xy > 1e-4) { relX *= rNeed / xy; relY *= rNeed / xy; }
+                else { relX = fwdFlatA[0] * rNeed; relY = fwdFlatA[1] * rNeed; }
+              }
+            }
+            as.rel[0] = relX; as.rel[1] = relY; as.rel[2] = relZ;
+            if (as.vel[2] > 0) as.vel[2] = Math.max(0, as.vel[2] - 1.6 * kA);
+            chx = arm.sh[0] + relX; chy = arm.sh[1] + relY; chz = arm.sh[2] + relZ;
           }
         }
         const clampedH = [chx, chy, chz];
@@ -2221,9 +2268,9 @@ function bodyCaps(it, pool) {
   return rec;
 }
 
-function pushOutCaps(pt, rPt, caps, prefDir, rSh, rHelm) {
-  let px = pt[0], py = pt[1], pz = pt[2];
-  const pdx = prefDir[0], pdy = prefDir[1], pdz = prefDir[2];
+function pushOutCaps(pt, rPt, caps, prefDir, rSh, rHelm, maxZ = Infinity) {
+  let px = pt[0], py = pt[1], pz = maxZ < Infinity ? Math.min(pt[2], maxZ) : pt[2];
+  const pdx = prefDir[0], pdy = prefDir[1], pdz = maxZ < Infinity ? Math.min(0, prefDir[2]) : prefDir[2];
   const hasPad = rSh >= 0;
   for (let pass = 0; pass < 3; pass++) {
     let moved = false;
@@ -2239,16 +2286,38 @@ function pushOutCaps(pt, rPt, caps, prefDir, rSh, rHelm) {
       const d2 = rx * rx + ry * ry + rz * rz;
       if (d2 < need * need) {
         const d = Math.sqrt(d2);
+        let nx, ny, nz;
         if (d > 1e-4 && rx * pdx + ry * pdy + rz * pdz >= -0.1 * d) {
           const s = need / d;
-          px = qx + rx * s;
-          py = qy + ry * s;
-          pz = qz + rz * s;
+          nx = qx + rx * s;
+          ny = qy + ry * s;
+          nz = qz + rz * s;
         } else {
-          px = qx + pdx * need;
-          py = qy + pdy * need;
-          pz = qz + pdz * need;
+          nx = qx + pdx * need;
+          ny = qy + pdy * need;
+          nz = qz + pdz * need;
         }
+        if (maxZ < Infinity && nz > maxZ) {
+          nz = maxZ;
+          const dzc = nz - qz;
+          const rem2 = need * need - dzc * dzc;
+          if (rem2 > 0) {
+            const rXY = Math.sqrt(rem2);
+            const hxy = Math.hypot(rx, ry);
+            const pxy = Math.hypot(pdx, pdy);
+            let hx, hy;
+            if (hxy > 1e-4 && (pxy < 1e-4 || rx * pdx + ry * pdy >= -0.1 * hxy * pxy)) {
+              hx = rx / hxy; hy = ry / hxy;
+            } else if (pxy > 1e-4) {
+              hx = pdx / pxy; hy = pdy / pxy;
+            } else {
+              hx = 1; hy = 0;
+            }
+            nx = qx + hx * rXY;
+            ny = qy + hy * rXY;
+          }
+        }
+        px = nx; py = ny; pz = nz;
         moved = true;
       }
     }
@@ -2478,8 +2547,15 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
   const armLen = l1 + l2;
   const trunkSurf = THICK.trunk * bB.d * kB + rSurf;
   const padLim = THICK.shoulders * bB.d * kB + rShPad + 0.01 * kB;
-  const maxZ = Math.min(B.J.chest[2] + (isInside ? 0.02 : 0.06) * kB, B.J.head[2] - (HELMET_R - 0.01) * kB);
   const minZ = B.J.pelvis[2] + 0.12 * kB;
+  const foeShLine = Math.min(0.5 * (sh0[2] + sh1[2]) - 0.025 * kB, Math.min(sh0[2], sh1[2]) + 0.01 * kB);
+  const maxZ = isInside
+    ? Math.max(minZ, Math.min(foeShLine, B.J.head[2] - (HELMET_R + 0.035) * kB, shA[2] - 0.07 * kA))
+    : Math.min(B.J.chest[2] + 0.06 * kB, B.J.head[2] - (HELMET_R - 0.01) * kB);
+  const capMaxZ = isInside ? maxZ : Infinity;
+  const nFlatB = nB[0] * nB[0] + nB[1] * nB[1] > 1e-8 ? unit([nB[0], nB[1], 0]) : nB;
+  const nLowB = nB[2] > 0 ? nFlatB : nB;
+  const pushDir = isInside ? nLowB : nB;
   let pt;
   if (!isInside && !isSack) {
     const shVx = sh1[0] - sh0[0], shVy = sh1[1] - sh0[1], shVz = sh1[2] - sh0[2];
@@ -2504,14 +2580,25 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
     pt = [shOn[0] + padDir[0] * rOut, shOn[1] + padDir[1] * rOut, clamp(shOn[2] + padDir[2] * rOut, minZ, maxZ)];
     pt = pushOutCaps(pt, rSurf, capsB, padDir, rShPad, rHelmPad);
   } else {
-    const lat = (sideA * baseLat * headOn + (1 - headOn) * fwdAlongT * 0.3) * shHalfB;
-    const dz = (isInside ? (role === "runBlock" ? -0.19 : -0.17) : -0.12) * kB;
+    const bSide = ((B.J.chest[0] - A.J.chest[0]) * rightA[0] + (B.J.chest[1] - A.J.chest[1]) * rightA[1]) * sideA;
+    const farReach = isInside ? smooth(-0.20 * kA, -0.50 * kA, bSide) : 0;
+    const nearSign = (shA[0] - B.J.chest[0]) * tB[0] + (shA[1] - B.J.chest[1]) * tB[1] >= 0 ? 1 : -1;
+    const stdLat = (sideA * baseLat * headOn + (1 - headOn) * fwdAlongT * 0.3) * shHalfB;
+    const nearLat = nearSign * 0.72 * shHalfB;
+    const lat = stdLat + (nearLat - stdLat) * farReach;
+    const dz = (isInside ? (role === "runBlock" ? -0.19 : -0.17 - 0.04 * farReach) : -0.12) * kB;
+    const outDepth = trunkSurf * (1 - 0.16 * farReach);
+    const outDir = isInside ? nLowB : nB;
+    const tZ = isInside ? Math.min(0, tB[2] * lat) : tB[2] * lat;
     pt = [
-      B.J.chest[0] + spineB[0] * dz + tB[0] * lat + nB[0] * trunkSurf,
-      B.J.chest[1] + spineB[1] * dz + tB[1] * lat + nB[1] * trunkSurf,
-      clamp(B.J.chest[2] + spineB[2] * dz + tB[2] * lat + nB[2] * trunkSurf, minZ, maxZ),
+      B.J.chest[0] + spineB[0] * dz + tB[0] * lat + outDir[0] * outDepth,
+      B.J.chest[1] + spineB[1] * dz + tB[1] * lat + outDir[1] * outDepth,
+      clamp(B.J.chest[2] + spineB[2] * dz + tZ + outDir[2] * outDepth, minZ, maxZ),
     ];
-    pt = pushOutCaps(pt, rSurf, capsB, nB, rShPad, rHelmPad);
+    const pref = farReach > 0.05
+      ? unit([nLowB[0] + tB[0] * nearSign * 0.35 * farReach, nLowB[1] + tB[1] * nearSign * 0.35 * farReach, Math.min(0, nLowB[2])])
+      : pushDir;
+    pt = pushOutCaps(pt, rSurf, capsB, pref, rShPad, rHelmPad, capMaxZ);
   }
   const outSign = headOn > 0.25 ? sideA : fwdAlongT >= 0 ? 1 : -1;
   if (targetArmCaps) {
@@ -2588,11 +2675,11 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
     if (nudge > 0) {
       if (isInside) {
         pt = [
-          pt[0] + nB[0] * nudge * 0.85 - spineB[0] * nudge * 0.55,
-          pt[1] + nB[1] * nudge * 0.85 - spineB[1] * nudge * 0.55,
-          clamp(pt[2] + nB[2] * nudge * 0.85 - spineB[2] * nudge * 0.55, minZ, maxZ),
+          pt[0] + nLowB[0] * nudge * 0.85 - spineB[0] * nudge * 0.55,
+          pt[1] + nLowB[1] * nudge * 0.85 - spineB[1] * nudge * 0.55,
+          clamp(pt[2] + nLowB[2] * nudge * 0.85 - spineB[2] * nudge * 0.55, minZ, maxZ),
         ];
-        pt = pushOutCaps(pt, rSurf, capsB, nB, rShPad, rHelmPad);
+        pt = pushOutCaps(pt, rSurf, capsB, nLowB, rShPad, rHelmPad, capMaxZ);
       } else {
         pt = [
           pt[0] + nB[0] * nudge * 0.5 + spineB[0] * nudge * 0.45 + tB[0] * outSign * nudge * 0.72,
@@ -2621,33 +2708,31 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
   const fwdDot = dGoal > 1e-4 ? (dvx * fwdFlatA[0] + dvy * fwdFlatA[1]) / Math.max(1e-4, dXY) : 1;
   const sideOff = (dvx * rightA[0] + dvy * rightA[1] + dvz * rightA[2]) * sideA;
   // Keep a near arm fighting on the opponent even when turning the corner;
-  // tuck a far arm tight across the chest/ribs toward contact instead of
-  // floating it out sideways in open air.
+  // on an outside reach keep a blocker's far arm reaching onto the near pad
+  // or ribs and tuck cleanly below the shoulder line when out of range.
   const wReach = 1 - smooth(armLen * 1.35, armLen * 1.8, dGoal);
   const wBack = sideOff >= -0.15 * kA ? smooth(-0.75, -0.35, fwdDot) : smooth(-0.15, 0.2, fwdDot);
-  const wCross = smooth(-0.48 * kA, -0.24 * kA, sideOff);
+  const wCross = isInside ? smooth(-0.68 * kA, -0.40 * kA, sideOff) : smooth(-0.48 * kA, -0.24 * kA, sideOff);
   const wOn = wReach * wBack * wCross;
   if (wOn < 0.999) {
     const gPt = isInside
       ? [
-          A.J.chest[0] + (fwdFlatA[0] * 0.34 + rightA[0] * sideA * 0.24 - spineA[0] * 0.1) * kA,
-          A.J.chest[1] + (fwdFlatA[1] * 0.34 + rightA[1] * sideA * 0.24 - spineA[1] * 0.1) * kA,
-          A.J.chest[2] + (fwdFlatA[2] * 0.34 + rightA[2] * sideA * 0.24 - spineA[2] * 0.1) * kA,
+          A.J.chest[0] + (fwdFlatA[0] * 0.28 + rightA[0] * sideA * 0.1 - nFlatB[0] * 0.14 - spineA[0] * 0.24) * kA,
+          A.J.chest[1] + (fwdFlatA[1] * 0.28 + rightA[1] * sideA * 0.1 - nFlatB[1] * 0.14 - spineA[1] * 0.24) * kA,
+          Math.min(maxZ, A.J.chest[2] + (fwdFlatA[2] * 0.28 + rightA[2] * sideA * 0.1 - spineA[2] * 0.24) * kA),
         ]
       : [
           A.J.chest[0] + (fwdFlatA[0] * 0.16 - nB[0] * 0.3 - spineA[0] * 0.16) * kA,
           A.J.chest[1] + (fwdFlatA[1] * 0.16 - nB[1] * 0.3 - spineA[1] * 0.16) * kA,
           A.J.chest[2] + (fwdFlatA[2] * 0.16 - nB[2] * 0.3 - spineA[2] * 0.16) * kA,
         ];
-    let guard = pushOutCaps(gPt, rSurf, capsB, nB, rShPad, rHelmPad);
-    if (!isInside) {
-      OWN_TRUNK[0][0] = A.J.pelvis; OWN_TRUNK[0][1] = A.J.chest; OWN_TRUNK[0][2] = THICK.trunk * bA.d * kA;
-      if (pointCapPen(guard, rSurf, OWN_TRUNK) > 0) {
-        guard = pushOutCaps(pushOutCaps(guard, rSurf, OWN_TRUNK, fwdFlatA, -1, -1), rSurf, capsB, nB, rShPad, rHelmPad);
-      }
+    let guard = pushOutCaps(gPt, rSurf, capsB, pushDir, rShPad, rHelmPad, capMaxZ);
+    OWN_TRUNK[0][0] = A.J.pelvis; OWN_TRUNK[0][1] = A.J.chest; OWN_TRUNK[0][2] = THICK.trunk * bA.d * kA;
+    if (pointCapPen(guard, rSurf, OWN_TRUNK) > 0) {
+      guard = pushOutCaps(pushOutCaps(guard, rSurf, OWN_TRUNK, fwdFlatA, -1, -1, capMaxZ), rSurf, capsB, pushDir, rShPad, rHelmPad, capMaxZ);
     }
     pt = [guard[0] + (pt[0] - guard[0]) * wOn, guard[1] + (pt[1] - guard[1]) * wOn, guard[2] + (pt[2] - guard[2]) * wOn];
-    if (wOn > 0.001) pt = pushOutCaps(pt, rSurf, capsB, nB, rShPad, rHelmPad);
+    if (wOn > 0.001) pt = pushOutCaps(pt, rSurf, capsB, pushDir, rShPad, rHelmPad, capMaxZ);
     if (!isInside) {
       const tuckPole = unit([
         rightA[0] * sideA * 0.16 - spineA[0] * 0.94 - fwdFlatA[0] * 0.34,
@@ -2661,8 +2746,13 @@ function handTargetOnMan(A, B, h, role, capsB, targetArmCaps, spineA, rightA, fw
         pole[2] + (tuckPole[2] - pole[2]) * t,
       ]);
     }
+  } else if (isInside && sideOff < -0.25 * kA) {
+    OWN_TRUNK[0][0] = A.J.pelvis; OWN_TRUNK[0][1] = A.J.chest; OWN_TRUNK[0][2] = THICK.trunk * bA.d * kA;
+    if (pointCapPen(pt, rSurf, OWN_TRUNK) > 0) {
+      pt = pushOutCaps(pushOutCaps(pt, rSurf, OWN_TRUNK, fwdFlatA, -1, -1, capMaxZ), rSurf, capsB, pushDir, rShPad, rHelmPad, capMaxZ);
+    }
   }
-  return { pt, pole };
+  return { pt, pole, maxZ: capMaxZ };
 }
 
 // A camera in a player's eyes. Bodies are drawn where the simulation's
