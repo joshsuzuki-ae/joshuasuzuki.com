@@ -268,6 +268,20 @@ function teamPaBite(state) {
   return state.teamPaBite;
 }
 
+// When a convincing play-action fake pulls the second level up on a concept
+// attacking behind the linebackers with an underneath in-breaker (e.g. a
+// long-fake dig), underneath spare men bite into their normal zone/run-fit
+// instead of sitting under the dig; when the fake fails, they rob it.
+function fakeBitesUnder(state) {
+  if (!state.drop.fake || teamPaBite(state) < 0.65) return false;
+  let hasUnderIn = false;
+  for (const r of routesOut(state)) {
+    if (r.routeKey === "deepCross") return false;
+    if (IN_BREAKERS.has(r.routeKey) && !DEEP_ROUTES.has(r.routeKey)) hasUnderIn = true;
+  }
+  return hasUnderIn;
+}
+
 function fakeCleared(state, d, scale = 0.75) {
   if (!state.drop.fake) return true;
   const bite = d && d.ai.paBite > 0 ? d.ai.paBite : teamPaBite(state) * scale;
@@ -584,6 +598,7 @@ function helpCover(state, d, dt, z) {
   if (!r) return false;
   if (z.kind === "deep") deepOver(state, d, dt, z, r);
   else {
+    if (fakeBitesUnder(state)) return false;
     if (state.helpSitT !== state.t) {
       state.helpSit = new Set();
       state.helpSitFlat = new Set();
@@ -600,6 +615,7 @@ function helpCover(state, d, dt, z) {
     if (d.ai.helpExtra || (cappedVert && !spotDrop3)) {
       const taken = z.flat ? state.helpSitFlat : state.helpSit;
       let ib = inBreakerOver(state, d, cappedVert || !!z.flat, taken, z.flat ? 34 : 0);
+      if (ib && z.flat && ib.routeKey !== "deepCross" && Math.abs(ib.x - d.x) > UNDER_AREA_WIDE) ib = null;
       let farLead = z.flat ? 1.4 : UNDER_LEAD;
       // If an interior helper already took the near window on a deep cross, an
       // extra helper positioned ahead of the crosser walls the far window too.
@@ -675,7 +691,7 @@ function blockDropHelp(state, d, dt) {
     (o) => !o.rush && o.ai.assign.t === "zone" && state.zones[o.ai.assign.zone] && state.zones[o.ai.assign.zone].robber
   );
   let ib = inBreakerOver(state, d, true, state.blockRob);
-  if (ib && ib.routeKey !== "deepCross" && !help) ib = null;
+  if (ib && ib.routeKey !== "deepCross" && (!help || fakeBitesUnder(state))) ib = null;
   if (!ib) return false;
   // With a dedicated robber on convincing play-action, if the deep safety is
   // already capping this crosser, the box defender stays in his hook/run-fit;

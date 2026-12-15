@@ -6807,4 +6807,23 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
       }
     }
   }
+
+  // 6. On Long-Fake Dig, underneath spare men bite when the play-action fake convinces them
+  //    (leaving the dig open behind the linebackers) and rob the dig when the fake fails.
+  for (const cov of ["cover2", "cover3"]) {
+    let biteOpen = 0;
+    let noBiteOpen = 0;
+    let n = 0;
+    for (let seed = 10; seed < 18; seed++) {
+      for (const [rc, add] of [[0.85, (v) => (biteOpen += v)], [0.1, (v) => (noBiteOpen += v)]]) {
+        const s = createSnap({ ...base, seed, formation: "aceTwins", concept: "longDig", kill: "longDig", coverage: cov, protection: "check", runCredibility: rc });
+        command(s, { type: "snap" });
+        for (let i = 0; i < 240 && s.phase === "live" && s.t < 2.8; i++) step(s);
+        const q = readSnapshot(s).find((x) => s.byId[x.id].routeKey === "dig");
+        if (q) add(q.open);
+      }
+      n++;
+    }
+    assert.ok(biteOpen / n > noBiteOpen / n + 0.15, `Long Dig vs ${cov} should be noticeably more open when fake bites (${(biteOpen / n).toFixed(2)}) than when fake fails (${(noBiteOpen / n).toFixed(2)})`);
+  }
 });
