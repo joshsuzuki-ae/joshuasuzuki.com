@@ -966,10 +966,43 @@ function motionFollowSpot(state, f, tx, baseY) {
   return { x, y };
 }
 
+const MOTION_SETTLE_STEP = 0.15;
+
+function postMotionTargets(state, m) {
+  const liveItems = state.defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.x, y: d.y }));
+  const stationary = new Set(state.defense.filter((d) => d.id !== m.followerId).map((d) => d.id));
+  separateDefenders(liveItems, { ballX: state.ballX, los: state.los, fixedIds: stationary });
+  separateDefenders(liveItems, { ballX: state.ballX, los: state.los });
+  return liveItems;
+}
+
 function updateMotion(state, dt) {
   const m = state.motion;
   if (!m || m.done) return;
   const p = state.byId[m.id];
+  if (m.settle) {
+    let left = false;
+    for (let i = 0; i < state.defense.length; i++) {
+      const d = state.defense[i];
+      const t = m.settle[i];
+      const dx = t.x - d.x;
+      const dy = t.y - d.y;
+      const dist = hypot(dx, dy);
+      if (dist > MOTION_SETTLE_STEP) {
+        const s = MOTION_SETTLE_STEP / dist;
+        d.x += dx * s;
+        d.y += dy * s;
+        left = true;
+      } else {
+        d.x = t.x;
+        d.y = t.y;
+      }
+      d.vx = 0;
+      d.vy = 0;
+    }
+    if (!left) finishMotion(state);
+    return;
+  }
   const wp = m.path[m.idx];
   const last = m.idx === m.path.length - 1;
   steer(p, wp.x, wp.y, dt, { speedFrac: 1, arrive: last || (m.type === "return" && m.idx === 0) });
@@ -989,12 +1022,39 @@ function updateMotion(state, dt) {
   }
   const dist = hypot(p.x - wp.x, p.y - wp.y);
   if (!last && dist < 0.8) m.idx += 1;
-  if (last && dist < 0.3 && speedOf(p) < 0.6) finishMotion(state);
+  if (last && dist < 0.3 && speedOf(p) < 0.6) {
+    if (m.followerId) {
+      const liveItems = postMotionTargets(state, m);
+      let maxMove = 0;
+      for (let i = 0; i < state.defense.length; i++) {
+        const d = state.defense[i];
+        maxMove = Math.max(maxMove, hypot(liveItems[i].x - d.x, liveItems[i].y - d.y));
+      }
+      if (maxMove > MOTION_SETTLE_STEP) {
+        p.vx = 0;
+        p.vy = 0;
+        p.facing = Math.PI / 2;
+        p.status = "set";
+        p.home = { x: p.x, y: p.y };
+        const f = state.byId[m.followerId];
+        if (f) {
+          f.vx = 0;
+          f.vy = 0;
+          f.facing = -Math.PI / 2;
+        }
+        m.settle = liveItems.map((it) => ({ x: it.x, y: it.y }));
+        updateMotion(state, dt);
+        return;
+      }
+    }
+    finishMotion(state);
+  }
 }
 
 function finishMotion(state) {
   const m = state.motion;
   const p = state.byId[m.id];
+  m.settle = null;
   m.done = true;
   m.doneT = state.t;
   p.vx = 0;
@@ -1024,10 +1084,7 @@ function finishMotion(state) {
     // Settle the follower cleanly clear of any stationary teammate at the
     // moment the motion man sets, without stranding his target alignment
     // (d.show/d.truePre still pull him to his man, cleanly separated too).
-    const liveItems = state.defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.x, y: d.y }));
-    const stationary = new Set(state.defense.filter((d) => d.id !== m.followerId).map((d) => d.id));
-    separateDefenders(liveItems, { ballX: state.ballX, los: state.los, fixedIds: stationary });
-    separateDefenders(liveItems, { ballX: state.ballX, los: state.los });
+    const liveItems = postMotionTargets(state, m);
     for (let i = 0; i < state.defense.length; i++) {
       const d = state.defense[i];
       d.x = liveItems[i].x;
@@ -2032,7 +2089,7 @@ function presnapStep(state, dt) {
   // The defense waits at its alignment until the offense sets at the line,
   // so the line plays the same however long the huddle took.
   for (const d of state.atLine ? state.defense : []) {
-    if (state.motion && !state.motion.done && d.id === state.motion.followerId) continue;
+    if (state.motion && !state.motion.done && (d.id === state.motion.followerId || state.motion.settle)) continue;
     // (No sway, and no drifting between ticks: where a man stands at the
     // snap mustn't depend on the moment beyond the tick.)
     if (stepNow) {

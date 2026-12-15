@@ -753,13 +753,14 @@ async function giveRun(dt) {
     if (s.result.kind !== "delay") flow.nextSnap();
     else await new Promise((r) => setTimeout(r, 1300));
   }
-  const at = { lowerThirds: null, rb: null, result: null };
+  const at = { lowerThirds: null, rb: null, result: null, lastEntry: undefined };
   const s = playSnap(h, now, {
     ride: true,
     filmDt: dt,
     watch: (st) => {
       if (app.recorded && !at.result) {
-        at.result = { ...app.lastEntry.result };
+        at.result = { ...st.result };
+        at.lastEntry = app.lastEntry;
         at.rb = { x: st.byRole.rb.x, y: st.byRole.rb.y };
         at.lowerThirds = h.seen.lowerThirds;
       }
@@ -775,6 +776,7 @@ test("snap flow: a give's run plays out from its settled result, ends in a tackl
   assert.equal(s.result.kind, "run", "left to ride, it's handed off");
   assert.equal(app.runFilm, null, "the run finished");
   assert.equal(h.seen.refreshed.at(-1), "dead", "and the page was redrawn for the dead ball (its Next)");
+  assert.equal(at.lastEntry, null, "the entry waits until the run has been seen");
   assert.equal(h.seen.lowerThirds, at.lowerThirds + 1, "the result is shown once the run has been seen, not at the whistle");
   assert.ok(Math.hypot(s.byRole.rb.x - at.rb.x, s.byRole.rb.y - at.rb.y) > 1, "the back carried it after the result was in");
   assert.ok(Math.abs(s.byRole.rb.y - (s.los + s.result.yards)) < 1.5, "to about where the run's yards put him");

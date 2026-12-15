@@ -226,10 +226,11 @@ export function applyClockDecision(state, play, ctx, out) {
 
   const view = ctx.view;
   const hint = answerHint(state, view);
+  const noTimeouts = (series.timeouts ?? 0) === 0;
 
   if (ctx.kind === "delay") {
     const inTwoMin = (series.quarter === 2 || series.quarter === 4) && (series.twoMinute || series.clock <= 120);
-    if (regime.mode === "hurry" && inTwoMin && series.running && (series.timeouts ?? 0) === 0 && series.clock <= 10) {
+    if (regime.mode === "hurry" && inTwoMin && series.running && noTimeouts && series.clock <= 10) {
       return out(-1, "Delay of game triggered a 10-second runoff that ended it.");
     }
     return play;
@@ -239,7 +240,10 @@ export function applyClockDecision(state, play, ctx, out) {
     if (regime.mode === "hurry" && play.value < 0) {
       const info = clockAssessment(series, { gain: -7, playTime: PLAY_TIME.sack, oob: false, kind: "sack" }, clockCtx.goal);
       if (info.noNextSnap) {
-        return out(Math.min(play.value, -1), `${play.why} Taking the sack with no timeouts left no time for another snap.`);
+        const why = noTimeouts
+          ? `${play.why} Taking the sack with no timeouts left no time for another snap.`
+          : `${play.why} Taking the sack ran the clock out with no time for another snap.`;
+        return out(Math.min(play.value, -1), why);
       }
     }
     return play;
@@ -256,7 +260,7 @@ export function applyClockDecision(state, play, ctx, out) {
         return out(-1, "Threw it away when victory formation kneels iced the game. Stopping the clock keeps them alive.");
       }
       if (state.throwInfo && state.throwInfo.pressure === "clean") {
-        return out(Math.min(play.value, -0.5), `Threw it away with time protecting a lead: stopping the clock gives them a free timeout.${hint ? ` ${hint} kept it running.` : ""}`);
+        return out(Math.min(play.value, -0.5), `Threw it away with time protecting a lead: stopping the clock gives them a free stop.${hint ? ` ${hint} kept it running.` : ""}`);
       }
       return play;
     }
@@ -287,11 +291,17 @@ export function applyClockDecision(state, play, ctx, out) {
         : series.down >= 4
           ? " Give a receiver toward the sideline or end zone a shot — 4th down has to convert."
           : " Throw it away or toward the sideline to stop the clock.";
-      return out(Math.min(play.value, -1), `In bounds short of the goal with no timeouts and ${clk} left: no time for another snap.${alt}`);
+      const head = noTimeouts
+        ? `In bounds short of the goal with no timeouts and ${clk} left: no time for another snap.`
+        : `In bounds short of the goal with ${clk} left: no time for another snap.`;
+      return out(Math.min(play.value, -1), `${head}${alt}`);
     }
     if (fault === "behindClock") {
       const clk = clockText(series.clock);
-      return out(Math.min(play.value, -0.5), `In bounds burns clock you don't have with ${clk} left and no timeouts.${hint ? ` ${hint} was the clock-smart read.` : ""}`);
+      const head = noTimeouts
+        ? `In bounds burns clock you don't have with ${clk} left and no timeouts.`
+        : `In bounds burns clock you don't have with ${clk} left.`;
+      return out(Math.min(play.value, -0.5), `${head}${hint ? ` ${hint} was the clock-smart read.` : ""}`);
     }
     if (fault === "stopsClock") {
       const pctStop = Math.round((info ? info.stopOdds : 1) * 100);

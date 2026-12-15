@@ -1269,6 +1269,20 @@ const MOTION_GLOSS = {
 };
 export const MOTION_WORD = { jet: "Jet", across: "Zip", return: "Yo-yo", orbit: "Orbit", shift: "Shift" };
 
+// A formation, personnel or motion word stays in a play name only when the call
+// carries that formation, personnel, motion or shift.
+export function fitPlayName(name, { formation = null, motion = null, shift = false } = {}) {
+  if (!name) return name;
+  const f = typeof formation === "string" ? FORMATIONS[formation] : formation;
+  const mt = typeof motion === "string" ? motion : motion && motion.type ? motion.type : null;
+  let out = name;
+  if (!(f && /\bbunch\b/i.test(f.name))) out = out.replace(/^Bunch\s+/i, "");
+  if (!(f && f.personnel === "13")) out = out.replace(/^13\s+/, "");
+  if (mt !== "jet") out = out.replace(/^(Jet Sweep|Snap-Motion)\s+/i, "");
+  if (!(shift || mt === "shift")) out = out.replace(/^Shift\s+/i, "");
+  return out;
+}
+
 // Play-call grammar, in one of three terminology systems. Each token carries
 // its glossary entry and a kind for color coding.
 //
@@ -1289,18 +1303,20 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, shift 
   const tokens = [];
   const motionTok = motion ? { kind: "motion", text: `${motion.label}-${MOTION_WORD[motion.type] || "Jet"}`, gloss: `${motion.label} ${MOTION_GLOSS[motion.type] || MOTION_GLOSS.jet} A defender who travels with him means man.` } : null;
   const countTok = count === "silent" ? { kind: "count", text: "Silent", gloss: "Silent count: too loud to hear. The center snaps on your leg lift: one Space, and no hard counts." } : count ? { kind: "count", text: count === 2 ? "On two" : "On one", gloss: `Snap count: the ball comes on ${count === 2 ? "the second" : "the first"} "hut". Each Space is a hut.` } : null;
-  const bookConcept = (key) => (book && book.conceptNames && book.conceptNames[key]) || CONCEPTS[key].name;
+  const callCtx = { formation: f, motion, shift: !!(book && book.style === "shiftHeavy" && shift) };
+  const checkCtx = { formation: f, motion: null, shift: false };
+  const bookConcept = (key) => fitPlayName((book && book.conceptNames && book.conceptNames[key]) || CONCEPTS[key].name, checkCtx);
   const checked = killed || audibled;
   const checkPrefix = killed ? "Kill → " : audibled ? "Audible → " : "";
-  const killName = k ? (book ? bookConcept(kill) : k.name) : "";
-  const killTok = checked || !k ? null : { kind: "kill", text: system === "airRaid" ? `Check ${k.name}` : `Kill ${killName}`, gloss: `Kill call: press K at the line to flip to ${killName}. Beats ${k.beats}.` };
+  const killName = k ? (book ? bookConcept(kill) : fitPlayName(k.name, checkCtx)) : "";
+  const killTok = checked || !k ? null : { kind: "kill", text: system === "airRaid" ? `Check ${killName}` : `Kill ${killName}`, gloss: `Kill call: press K at the line to flip to ${killName}. Beats ${k.beats}.` };
   if (book) {
     // A playbook's own voice: its formation words and play names.
     // A formation word with its own side in it ("Gun Right Slot") flips with the call.
     const named = (book.formations && book.formations[formation]) || f.name;
     const sided = /\b(Right|Left)\b/.test(named);
     const fname = sided ? named.replace(/\b(Right|Left)\b/, side) : named;
-    const play = checked ? bookConcept(concept) : (book.playName || bookConcept(concept));
+    const play = checked ? bookConcept(concept) : fitPlayName(book.playName || bookConcept(concept), callCtx);
     const pers = { kind: "personnel", text: book.style === "numbered" ? `${f.personnel} Personnel` : f.personnel, gloss: `${f.personnel} personnel: ${f.personnel[0]} back, ${f.personnel[1]} tight end${f.personnel[1] === "1" ? "" : "s"}.` };
     const form = { kind: "formation", text: sided ? fname : `${fname} ${side}`, gloss: `${fname} (${f.name}): ${f.qb === "gun" ? "QB in the gun" : "QB under center"}, strength ${side.toLowerCase()}.` };
     const prot = book.style === "numbered"
@@ -1318,10 +1334,11 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, shift 
     if (book.style === "numbered" || book.style === "westCoast") tokens.push(prot);
     tokens.push(conceptTok);
   } else if (system === "airRaid") {
+    const cname = fitPlayName(c.name, checked ? checkCtx : callCtx);
     tokens.push({ kind: "formation", text: f.name.replace("Gun ", ""), gloss: `${f.name}: the Air Raid lives in the gun; personnel is implied by the formation.` });
     tokens.push({ kind: "strength", text: dir > 0 ? "Rt" : "Lt", gloss: "Direction: frontside receivers line up this way." });
     if (motionTok) tokens.push(motionTok);
-    tokens.push({ kind: "concept", text: `${checkPrefix}${c.name}`, gloss: `In the Air Raid the concept name is the play. ${c.name}: ${c.keyNote} Protection is the base ${protNum[0]}-man unless you change it.` });
+    tokens.push({ kind: "concept", text: `${checkPrefix}${cname}`, gloss: `In the Air Raid the concept name is the play. ${cname}: ${c.keyNote} Protection is the base ${protNum[0]}-man unless you change it.` });
   } else if (system === "coryell") {
     tokens.push({ kind: "formation", text: `${f.name} ${side}`, gloss: `${f.name} ${side}: ${f.qb === "gun" ? "QB in the gun" : "QB under center"}, strength ${side.toLowerCase()}.` });
     if (motionTok) tokens.push(motionTok);
@@ -1337,13 +1354,14 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, shift 
       tokens.push({ kind: "tag", text: `${labelOf(role)}-${ROUTE_TAG[rk] || rk}`, gloss: `A tag: ${labelOf(role)} runs ${ROUTE_TAG[rk] || rk}.` });
     }
   } else {
+    const cname = fitPlayName(c.name, checked ? checkCtx : callCtx);
     tokens.push({ kind: "personnel", text: f.personnel, gloss: `${f.personnel} personnel: ${f.personnel[0]} back, ${f.personnel[1]} tight end${f.personnel[1] === "1" ? "" : "s"}.` });
     tokens.push({ kind: "formation", text: f.name, gloss: `${f.name}: ${f.qb === "gun" ? "QB in the gun at 5 yards" : "QB under center"}.` });
     tokens.push({ kind: "strength", text: side, gloss: "The call side: frontside receivers line up this way." });
     if (motionTok) tokens.push(motionTok);
     const slideWord = slide > 0 ? "Ram" : "Lion";
     tokens.push({ kind: "protection", text: `${protNum} ${slideWord}`, gloss: `${protNum}: ${protNum[0]}-man protection. ${slideWord}: the line slides ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` });
-    tokens.push({ kind: "concept", text: `${checkPrefix}${c.name}`, gloss: `${c.name}: ${c.keyNote}` });
+    tokens.push({ kind: "concept", text: `${checkPrefix}${cname}`, gloss: `${cname}: ${c.keyNote}` });
   }
   if (tag) tokens.push({ kind: "tag", text: tag, gloss: "A tag changes one route in the concept." });
   if (full) fullCall(tokens, { f, c, routes, prot, protNum, slide, condensed: !!(book && book.condensed), own: conceptRoutes(concept, formation) });
@@ -1391,6 +1409,7 @@ export function sheetCall({ book, formation, dir, motion = null, play, run = nul
   const f = FORMATIONS[formation];
   const style = book.style;
   const side = dir > 0 ? "Right" : "Left";
+  const playText = fitPlayName(play, { formation: f, motion, shift: style === "shiftHeavy" });
   const tokens = [{ kind: "personnel", text: style === "numbered" ? `${f.personnel} Personnel` : f.personnel }];
   const word = (book.formations && book.formations[formation]) || f.name;
   const sided = /\b(Right|Left)\b/.test(word);
@@ -1398,7 +1417,7 @@ export function sheetCall({ book, formation, dir, motion = null, play, run = nul
   if (motion && MOTION_WORD[motion.type]) tokens.push({ kind: "motion", text: `${motion.label} ${MOTION_WORD[motion.type]}` });
   if (run) {
     const right = run.side > 0;
-    tokens.push({ kind: "concept", text: style === "numbered" ? `${right ? "18" : "19"} ${play}` : `${play} ${right ? "Right" : "Left"}` });
+    tokens.push({ kind: "concept", text: style === "numbered" ? `${right ? "18" : "19"} ${playText}` : `${playText} ${right ? "Right" : "Left"}` });
     return tokens;
   }
   if (protection) {
@@ -1408,7 +1427,7 @@ export function sheetCall({ book, formation, dir, motion = null, play, run = nul
     const text = w.counted ? `${Math.min(7, Math.max(5, protection.count))}0 ${slide}` : protection.count >= 7 ? `${slide} Max` : protection.scat ? `${slide} Scat` : slide;
     tokens.push({ kind: "protection", text });
   }
-  tokens.push({ kind: "concept", text: play });
+  tokens.push({ kind: "concept", text: playText });
   if (tag) tokens.push({ kind: "tag", text: tag });
   return tokens;
 }

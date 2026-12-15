@@ -407,10 +407,12 @@ export function createSituationsController({ app, flow, prefs, ui, snapOptions: 
     }
 
     const r = s.result || {};
-    const endX = s.ball && s.ball.x !== undefined ? s.ball.x : s.carrier ? s.carrier.x : series.ballX;
+    const meta = entry && entry.snapMeta;
+    const endX = meta && meta.endX !== undefined ? meta.endX : s.ball && s.ball.x !== undefined ? s.ball.x : s.carrier ? s.carrier.x : series.ballX;
     const nearSide = Math.min(endX, FIELD_WIDTH - endX) <= 1.25;
     const oob = !!(r.oob || (r.kind === "complete" && nearSide) || (r.kind === "scramble" && nearSide));
-    const playTime = playDuration(s.t ?? PLAY_TIME.pass);
+    const snapT = meta && meta.t !== undefined ? meta.t : s.t;
+    const playTime = playDuration(snapT ?? PLAY_TIME.pass);
     const playEntry = applyPlay(series, { ...r, oob }, { oob, playTime, endX });
     if (playEntry && playEntry.td && !r.td) {
       r.td = true;

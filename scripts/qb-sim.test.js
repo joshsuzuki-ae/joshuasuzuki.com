@@ -5890,11 +5890,30 @@ test("shared engine fixes: motion man stops and squares up on set, shifts hold a
 
     const sReAud = m.engine.createSnap(setup(m, {
       seed: 7, los: 35, dir: 1, formation: "gunTrips", concept: "zIn", kill: "allGoSpecial", coverage: "cover3",
-      terminology: "book", book: pbMod.bookSetup("reid", pbMod.PLAYBOOKS.reid.plays.find((p) => p.concept === "zIn")),
+      terminology: "book", book: pbMod.bookSetup("reid", pbMod.PLAYBOOKS.reid.plays.find((p) => p.concept === "zIn"), "gunTrips"),
     }));
     m.engine.command(sReAud, { type: "set" });
     m.engine.command(sReAud, { type: "audible", concept: "mesh" });
-    assert.ok(sReAud.call.some((t) => t.text === "Audible → Bunch Mesh"), `Reid audible to mesh uses Bunch Mesh: ${sReAud.call.map((t) => t.text).join(" | ")}`);
+    assert.ok(sReAud.call.some((t) => t.text === "Audible → Mesh"), `Reid audible to mesh from Gun Trips omits Bunch: ${sReAud.call.map((t) => t.text).join(" | ")}`);
+
+    const sReBunch = m.engine.createSnap(setup(m, {
+      seed: 7, los: 35, dir: 1, formation: "gunBunch", concept: "zIn", kill: "allGoSpecial", coverage: "cover3",
+      terminology: "book", book: pbMod.bookSetup("reid", pbMod.PLAYBOOKS.reid.plays.find((p) => p.concept === "zIn"), "gunBunch"),
+    }));
+    m.engine.command(sReBunch, { type: "set" });
+    m.engine.command(sReBunch, { type: "audible", concept: "mesh" });
+    assert.ok(sReBunch.call.some((t) => t.text === "Audible → Bunch Mesh"), `Reid audible to mesh from Gun Bunch keeps Bunch: ${sReBunch.call.map((t) => t.text).join(" | ")}`);
+
+    const sMv11 = m.engine.createSnap(setup(m, {
+      seed: 7, los: 35, dir: 1, formation: "gunTrips", concept: "dagger", kill: "leakShot", coverage: "cover3",
+      terminology: "book", book: pbMod.bookSetup("mcvay", pbMod.PLAYBOOKS.mcvay.plays.find((p) => p.concept === "dagger"), "gunTrips"),
+    }));
+    assert.ok(sMv11.call.some((t) => t.text === "Kill Leak Shot"), `McVay kill to leakShot from 11 omits 13: ${sMv11.call.map((t) => t.text).join(" | ")}`);
+    const sMv13 = m.engine.createSnap(setup(m, {
+      seed: 7, los: 35, dir: 1, formation: "tight13", concept: "dagger", kill: "leakShot", coverage: "cover3",
+      terminology: "book", book: pbMod.bookSetup("mcvay", pbMod.PLAYBOOKS.mcvay.plays.find((p) => p.concept === "dagger"), "tight13"),
+    }));
+    assert.ok(sMv13.call.some((t) => t.text === "Kill 13 Leak Shot"), `McVay kill to leakShot from 13 keeps 13: ${sMv13.call.map((t) => t.text).join(" | ")}`);
 
     const sAud = m.engine.createSnap(setup(m, {
       seed: 7, los: 35, dir: -1, formation: "iPro", concept: "paBoot", kill: "zoneRun", coverage: "cover2",
@@ -6052,7 +6071,9 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
     assert.ok(sackT !== null && sackT <= maxSackT, `${fk}/${ck} blitz arrived at ${sackT}s (max ${maxSackT}s)`);
   }
 
-  // 4. Post-motion defender spacing: zero pairs < 1.20 yd when motion finishes and zero LOS cuts by follower across all formations, motions, and 7 coverages.
+  // 4. Post-motion defender spacing: zero pairs < 1.20 yd when motion finishes, zero LOS cuts by follower, and no defender moves > 0.5 yd in one tick across all formations, motions, and 7 coverages.
+  let maxFinishJump = 0;
+  let worstJumpCase = "";
   for (const fk of Object.keys(offMod.FORMATIONS)) {
     for (const ck of ["cover0", "cover1", "twoMan", "cover2", "cover3", "cover4", "fireZone"]) {
       for (const dir of [1, -1]) {
@@ -6063,7 +6084,17 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
           if (!s.motion) continue;
           const fid = s.motion.followerId;
           for (let f = 0; f < 240; f++) {
+            const prev = s.defense.map((d) => ({ role: d.role, x: d.x, y: d.y }));
             m.engine.step(s, m.engine.DT);
+            for (let i = 0; i < s.defense.length; i++) {
+              const d = s.defense[i];
+              const jump = Math.hypot(d.x - prev[i].x, d.y - prev[i].y);
+              if (jump > maxFinishJump) {
+                maxFinishJump = jump;
+                worstJumpCase = `${fk}/${ck}/${mt}/dir=${dir} (${d.role})`;
+              }
+              assert.ok(jump <= 0.5, `post-motion one-tick defender jump ${jump.toFixed(3)} yd (${d.role}) in ${fk}/${ck}/${mt}/dir=${dir}`);
+            }
             if (fid) assert.ok(s.byId[fid].y >= los + 0.35, `follower cut LOS in ${fk}/${ck}/${mt}/dir=${dir}`);
             if (s.motion.done) break;
           }
@@ -6080,4 +6111,5 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
       }
     }
   }
+  assert.ok(maxFinishJump <= 0.5, `largest one-tick move at finishMotion was ${maxFinishJump.toFixed(3)} yd in ${worstJumpCase}`);
 });

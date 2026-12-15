@@ -1,4 +1,4 @@
-import { CONCEPTS, FORMATIONS } from "./offense.js";
+import { CONCEPTS, FORMATIONS, fitPlayName } from "./offense.js";
 import { ROUTES } from "./routes.js";
 
 // Selectable offenses modeled on NFL play-callers' systems (docs: coach-playbooks.md).
@@ -176,10 +176,25 @@ function killFor(book, play) {
 const PACKAGE_ORDER = ["quick", "dropback", "screen", "rpo", "pa", "trick"];
 export function bookPackages(bookId) {
   const book = PLAYBOOKS[bookId] || PLAYBOOKS[DEFAULT_PLAYBOOK];
+  const shift = book.mechanics.includes("shiftSystem");
   return book.plays
     .filter((p) => p.type !== "run")
     .sort((a, b) => PACKAGE_ORDER.indexOf(a.type) - PACKAGE_ORDER.indexOf(b.type))
-    .flatMap((play) => play.formations.map((formation) => ({ formation, p1: play.concept, p2: killFor(book, play), play: { name: play.name, type: play.type, condensed: !!play.condensed, motion: play.motion || null, runType: play.runType || null }, book: book.id })));
+    .flatMap((play) =>
+      play.formations.map((formation) => ({
+        formation,
+        p1: play.concept,
+        p2: killFor(book, play),
+        play: {
+          name: fitPlayName(play.name, { formation, motion: play.motion || null, shift }),
+          type: play.type,
+          condensed: !!play.condensed,
+          motion: play.motion || null,
+          runType: play.runType || null,
+        },
+        book: book.id,
+      })),
+    );
 }
 
 const SHORT = new Set(["quick", "screen", "rpo"]);
@@ -337,7 +352,9 @@ function needsSidelineClock(sit, sc) {
 
 function playResult(book, play, formation, kill, sit = null, sc = null) {
   const noMotion = !!(sc && isClockStatic(sit, sc));
-  const name = noMotion ? play.name.replace(/^(Snap-Motion|Shift)\s+/i, "") : play.name;
+  const motion = noMotion ? null : play.motion || null;
+  const shift = !noMotion && book.mechanics.includes("shiftSystem");
+  const name = fitPlayName(play.name, { formation, motion, shift });
   return {
     formation,
     p1: play.concept,
@@ -346,7 +363,7 @@ function playResult(book, play, formation, kill, sit = null, sc = null) {
       name,
       type: play.type,
       condensed: !!play.condensed,
-      motion: noMotion ? null : play.motion || null,
+      motion,
       runType: play.runType || null,
     },
     book: book.id,
@@ -578,7 +595,9 @@ export function pickBookPlay(rng, bookId, sit, used = {}) {
   const weighted = book.plays.map((p) => [p, weightOf(p)]).filter(([, w]) => w > 0);
   const play = rng.weighted(weighted.length ? weighted : book.plays.map((p) => [p, 1]));
   const formation = book.mechanics.includes("windowDressing") ? rng.pick(play.formations) : play.formations[0];
-  return { formation, p1: play.concept, p2: killFor(book, play), play: { name: play.name, type: play.type, condensed: !!play.condensed, motion: play.motion || null, runType: play.runType || null }, book: book.id };
+  const shift = book.mechanics.includes("shiftSystem");
+  const name = fitPlayName(play.name, { formation, motion: play.motion || null, shift });
+  return { formation, p1: play.concept, p2: killFor(book, play), play: { name, type: play.type, condensed: !!play.condensed, motion: play.motion || null, runType: play.runType || null }, book: book.id };
 }
 
 // Each coach's run package: four runs, in his words (run-game.js RUN_TYPES).
@@ -597,23 +616,25 @@ export function formationWord(bookId, formation) {
   return (book && book.verbiage.formations[formation]) || FORMATIONS[formation].name;
 }
 
-// The name a playbook gives a concept when it has its own (leading motion or
-// shift tags stripped for line checks), else the engine's concept name.
-export function bookConceptName(bookId, conceptKey) {
+// The name a playbook gives a concept when it has its own, fitted to the
+// call's formation, personnel, motion, and shift (else the engine's name).
+export function bookConceptName(bookId, conceptKey, ctx = {}) {
   const book = PLAYBOOKS[bookId];
   const play = book && book.plays.find((p) => p.concept === conceptKey);
-  if (play) return play.name.replace(/^(Snap-Motion|Shift)\s+/i, "");
-  return CONCEPTS[conceptKey] ? CONCEPTS[conceptKey].name : conceptKey;
+  const raw = play ? play.name : CONCEPTS[conceptKey] ? CONCEPTS[conceptKey].name : conceptKey;
+  return fitPlayName(raw, ctx);
 }
 
 // The bits of a book the simulation needs for one snap (plain data, so it
 // can cross to the oracle worker).
-export function bookSetup(bookId, play) {
+export function bookSetup(bookId, play, formation = null) {
   const book = PLAYBOOKS[bookId];
   if (!book) return null;
   const conceptNames = {};
   for (const p of book.plays) {
-    if (!(p.concept in conceptNames)) conceptNames[p.concept] = p.name.replace(/^(Snap-Motion|Shift)\s+/i, "");
+    if (!(p.concept in conceptNames)) conceptNames[p.concept] = fitPlayName(p.name, { formation });
   }
-  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, conceptNames, playName: play ? play.name : null, condensed: !!(play && play.condensed), motion: (play && play.motion) || null, runType: (play && play.runType) || null, mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
+  const shift = book.mechanics.includes("shiftSystem");
+  const playName = play ? (formation ? fitPlayName(play.name, { formation, motion: play.motion || null, shift }) : play.name) : null;
+  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, conceptNames, playName, condensed: !!(play && play.condensed), motion: (play && play.motion) || null, runType: (play && play.runType) || null, mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
 }

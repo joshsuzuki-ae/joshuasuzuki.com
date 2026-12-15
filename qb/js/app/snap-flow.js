@@ -2,7 +2,7 @@ import { DT, command, step, autoThrowType, keyAtSnap, callsFor } from "../sim/en
 import { callsChangePlay } from "../sim/oracle.js";
 import { keyHasAnswer } from "../sim/key-answer.js";
 import { createGame, nextScenario, replayScenario, startSnap, snapSetup, recordSnap, lateClose, gameGrade } from "../sim/game.js";
-import { CONCEPTS, PACKAGES } from "../sim/offense.js";
+import { CONCEPTS, PACKAGES, fitPlayName } from "../sim/offense.js";
 import { COVERAGES, FAMILY_NAMES, shellLabel } from "../sim/defense.js";
 import { passerRating, tierOf } from "../sim/grading.js";
 import { KNOBS } from "../sim/knobs.js";
@@ -373,41 +373,48 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     // using up one of the five snaps (Situations enforces NFL delay rules via
     // situations-flow.js).
     if (app.state.result.kind === "delay" && app.game.mode !== "situation") return replayDown();
-    const entry = recordSnap(app.game, app.scenario, app.state);
-    entry.keyLine = keyLine(app.state);
-    tendencies.observe(entry, app.state);
-    if (app.game.over && app.game.mode === "daily") tendencies.finishDaily(app.game);
-    app.lastEntry = entry;
-    if (app.game.mode === "situation" && sitHooks && sitHooks.onSnapCompleted) {
-      sitHooks.onSnapCompleted(entry);
-    }
-    const g = entry.grade;
-    const res = app.state.result;
-    const rk = res.kind;
-    const detail = { kind: rk, yards: entry.result.yards, note: res.note, grade: g.play, label: g.label, td: !!res.td, firstDown: !!entry.firstDown, turnover: !!res.turnover, phase: "dead" };
-    events.emit(EV.WHISTLE, { phase: "dead" });
-    const specific = res.td ? EV.TOUCHDOWN : { complete: EV.CATCH, int: EV.INTERCEPTION, sack: EV.SACK, incomplete: EV.INCOMPLETE }[rk];
-    if (specific) events.emit(specific, detail);
-    events.emit(EV.RESULT, detail);
-    if (entry.firstDown) events.emit(EV.FIRST_DOWN, { los: app.scenario.los, phase: "dead" });
-    ui.cheer(res.td ? 1 : entry.result.kind === "complete" && entry.result.yards > 15 ? 0.6 : 0.1);
-    // The big word is what happened on the field. A dime that wasn't caught keeps its grade on the lower third and the
-    // card, and gets no banner, like any other incompletion.
-    const big = res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
-    const show = () => {
+    const s = app.state;
+    const snapMeta = {
+      t: s.t,
+      endX: s.ball && s.ball.x !== undefined ? s.ball.x : s.carrier ? s.carrier.x : undefined,
+    };
+    const keyText = keyLine(s);
+    const settle = () => {
+      const entry = recordSnap(app.game, app.scenario, s);
+      entry.keyLine = keyText;
+      entry.snapMeta = snapMeta;
+      tendencies.observe(entry, app.state);
+      if (app.game.over && app.game.mode === "daily") tendencies.finishDaily(app.game);
+      app.lastEntry = entry;
+      if (app.game.mode === "situation" && sitHooks && sitHooks.onSnapCompleted) {
+        sitHooks.onSnapCompleted(entry);
+      }
+      const g = entry.grade;
+      const res = s.result;
+      const rk = res.kind;
+      const detail = { kind: rk, yards: entry.result.yards, note: res.note, grade: g.play, label: g.label, td: !!res.td, firstDown: !!entry.firstDown, turnover: !!res.turnover, phase: "dead" };
+      events.emit(EV.WHISTLE, { phase: "dead" });
+      const specific = res.td ? EV.TOUCHDOWN : { complete: EV.CATCH, int: EV.INTERCEPTION, sack: EV.SACK, incomplete: EV.INCOMPLETE }[rk];
+      if (specific) events.emit(specific, detail);
+      events.emit(EV.RESULT, detail);
+      if (entry.firstDown) events.emit(EV.FIRST_DOWN, { los: app.scenario.los, phase: "dead" });
+      ui.cheer(res.td ? 1 : entry.result.kind === "complete" && entry.result.yards > 15 ? 0.6 : 0.1);
+      // The big word is what happened on the field. A dime that wasn't caught keeps its grade on the lower third and the
+      // card, and gets no banner, like any other incompletion.
+      const big = res.td ? "Touchdown" : g.label === "Dime" && rk === "complete" ? "Dime" : g.label === "Pick" ? "Picked" : g.label === "Sack" || g.label === "Strip sack" ? g.label : entry.firstDown ? "First down" : null;
       if (!app.scenario.isTwoPt && big) ui.banner(big, rk === "int" || rk === "sack" || g.label === "Pick" || /sack/i.test(g.label) ? "bad" : "good");
       if (rk === "sack" || rk === "int") ui.shake(rk === "sack" ? 1 : 0.6);
       ui.lowerThird(entry);
       ui.dots();
+      if (app.game.mode === "daily") saveDaily();
     };
-    if (app.game.mode === "daily") saveDaily();
     // A handoff's run is played out from its settled result (run-film.js),
     // for the picture and the tape; it changes nothing that was recorded.
-    // Its result is shown when the run has been seen (or skipped).
-    if (rk === "run" && app.state.run) {
-      app.runFilm = createRunFilm(app.state);
-      app.afterFilm = show;
-    } else show();
+    // Nothing of the play's result shows or sounds until the run ends or is skipped.
+    if (s.result.kind === "run" && s.run) {
+      app.runFilm = createRunFilm(s);
+      app.afterFilm = settle;
+    } else settle();
     ui.refresh();
   }
 
@@ -448,8 +455,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       app.recall = { words, shuffled, picked: 0, strikes: 0, hidden: false };
     } else if (style === "wristband") {
       const num = flowDice(s).int(11, 89);
-      const others = PACKAGES.filter((p) => p.p1 !== s.concept).map((p) => CONCEPTS[p.p1].name);
-      const rows = [{ num, name: CONCEPTS[s.concept].name, real: true }];
+      const others = PACKAGES.filter((p) => p.p1 !== s.concept).map((p) => fitPlayName(CONCEPTS[p.p1].name, { formation: s.formation }));
+      const rows = [{ num, name: fitPlayName(CONCEPTS[s.concept].name, { formation: s.formation }), real: true }];
       while (rows.length < 6) rows.push({ num: flowDice(s).int(11, 89), name: flowDice(s).pick(others) });
       rows.sort((a, b) => a.num - b.num);
       app.wristband = { num, rows, found: false };
@@ -466,7 +473,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const count = s.silent ? "silent" : s.snapCount;
       app.flow = createFlow(app.plan, callScript(tokens), { recall: !!(app.recall || app.wristband), count, relayCall: app.wristband ? callTokens(s.call) : null });
     } else {
-      if (app.flow && (app.flow.stage === "line" || app.flow.lineReplay) && !app.flow.cut && s.call && s.call.length) {
+      if (app.flow && (app.flow.stage === "line" || app.flow.lineReplay || !app.huddle) && (!app.flow.cut || s.killed || s.audibled) && s.call && s.call.length) {
         app.flow.script = callScript(callTokens(s.call, { headsetCut: s.headsetCut }));
       }
       if (!replayCall(app.flow)) return;
@@ -853,7 +860,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const name = ev.kind === "throw" && /away/.test(ev.text) ? EV.THROWAWAY : ENGINE_EVENTS[ev.kind];
       // What he says at the line is a code: the kill word, a check code, or a dead one.
       const code = ev.kind === "kill" ? killWord(s.book && s.book.id) : ev.kind === "audible" ? s.audibleCode : ev.kind === "dummy" ? ev.text.split("!")[0] : undefined;
-      const conceptName = (s.book && s.book.conceptNames && s.book.conceptNames[s.concept]) || CONCEPTS[s.concept].name;
+      const conceptName = fitPlayName((s.book && s.book.conceptNames && s.book.conceptNames[s.concept]) || CONCEPTS[s.concept].name, { formation: s.formation });
       if (name) events.emit(name, { text: ev.text, code, phase: ev.phase, concept: conceptName, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined });
     }
     tickRadio();
@@ -934,6 +941,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   function endFilm() {
     app.runFilm = null;
     acc = 0;
+    if (app.state) app.state.phase = "dead";
     const show = app.afterFilm;
     app.afterFilm = null;
     if (show) show();

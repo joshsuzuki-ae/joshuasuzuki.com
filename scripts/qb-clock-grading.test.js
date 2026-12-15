@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { KNOBS } from "../qb/js/sim/knobs.js";
 import { FIELD_WIDTH } from "../qb/js/sim/field.js";
 import * as S from "../qb/js/sim/series.js";
+import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
 import { createGame, nextScenario, snapSetup } from "../qb/js/sim/game.js";
 import { createSnap } from "../qb/js/sim/engine.js";
 import { analyzeSnap } from "../qb/js/sim/oracle.js";
@@ -254,3 +255,71 @@ test("Daily Five / normal snaps without clockCtx have zero drift", () => {
   const s2 = { ...s1, clockCtx: null };
   assert.deepEqual(gradeSnap(s1), gradeSnap(s2), "omitted vs null clockCtx is bit-identical");
 });
+
+test("clock notes across all 30 situations name timeouts only when (series.timeouts ?? 0) === 0", () => {
+  const inBoundsReads = [
+    { id: "o_X", label: "X", route: "slant", routeName: "Slant", air: 6, oob: false, value: 0.72, comp: 0.80, idealT: 1.5 },
+    { id: "o_Z", label: "Z", route: "out", routeName: "Out", air: 12, oob: true, value: 0.65, comp: 0.74, idealT: 1.7 },
+  ];
+  let checked = 0;
+  for (const raw of SITUATIONS) {
+    const base = startSituation(raw);
+    const goal = base.situation.goal;
+    const timeoutsList = [...new Set([base.series.timeouts, 0, 1, 2])];
+    for (const timeouts of timeoutsList) {
+      const probes = [
+        // Sack that expires the clock (1 s or 3 s left)
+        {
+          clock: 1,
+          snap: { los: Math.min(75, base.series.los), down: Math.min(3, base.series.down), togo: base.series.togo, reads: inBoundsReads, result: { kind: "sack", yards: -7, td: false, t: 3.4 }, sackT: 3.4 },
+        },
+        // Sack with 8 s left (hurry noNextSnap when timeouts === 0, safe when timeouts > 0)
+        {
+          clock: 8,
+          snap: { los: Math.min(75, base.series.los), down: Math.min(3, base.series.down), togo: base.series.togo, reads: inBoundsReads, result: { kind: "sack", yards: -7, td: false, t: 3.4 }, sackT: 3.4 },
+        },
+        // In-bounds completion short of goal at 6 s and 24 s
+        {
+          clock: 6,
+          snap: { los: Math.min(70, base.series.los), down: Math.min(3, base.series.down), togo: 10, reads: inBoundsReads, throwTo: "o_X", result: { kind: "complete", yards: 6, td: false, t: 1.5 } },
+        },
+        {
+          clock: 24,
+          snap: { los: Math.min(70, base.series.los), down: Math.min(3, base.series.down), togo: 10, reads: inBoundsReads, throwTo: "o_X", result: { kind: "complete", yards: 6, td: false, t: 1.5 } },
+        },
+        // Clean-pocket throwaway (hits run-out branch when leading)
+        {
+          clock: Math.min(base.series.clock, 95),
+          snap: { los: Math.min(60, base.series.los), down: Math.min(3, base.series.down), togo: 8, reads: inBoundsReads, throwaway: true, pressure: "clean", result: { kind: "incomplete", why: "throwaway", yards: 0, td: false, t: 2.1 } },
+        },
+      ];
+      for (const p of probes) {
+        const series = { ...base.series, timeouts, clock: p.clock, twoMinute: p.clock <= 120 };
+        const grade = gradeSnap(makeSnap({ ...p.snap, clockCtx: { series, goal } }));
+        checked++;
+        const allText = [grade.why, ...(grade.notes || [])].join(" ");
+        if (timeouts > 0) {
+          assert.doesNotMatch(
+            allText,
+            /\btimeouts?\b/i,
+            `${raw.id} (to=${timeouts}, clk=${p.clock}, kind=${p.snap.result.kind}) named timeouts while offense had ${timeouts} left: ${allText}`,
+          );
+        }
+      }
+    }
+  }
+  assert.ok(checked >= 500, `checked ${checked} situation clock snaps`);
+
+  // Direct verification: sack running the clock out at 0:01 with 1 timeout left vs 0 timeouts left.
+  const withTo = ctxFor({ quarter: 4, clock: 1, los: 55, down: 3, togo: 10, us: 33, them: 36, timeouts: 1, oppTimeouts: 3, twoMinute: true });
+  const gWithTo = gradeSnap(makeSnap({ los: 55, down: 3, togo: 10, reads: inBoundsReads, result: { kind: "sack", yards: -7, td: false, t: 3.4 }, sackT: 3.4, clockCtx: withTo }));
+  assert.equal(gWithTo.play, -1);
+  assert.match(gWithTo.why, /ran the clock out with no time for another snap/i);
+  assert.doesNotMatch(gWithTo.why, /\btimeouts?\b/i);
+
+  const withoutTo = ctxFor({ quarter: 4, clock: 1, los: 55, down: 3, togo: 10, us: 33, them: 36, timeouts: 0, oppTimeouts: 3, twoMinute: true });
+  const gWithoutTo = gradeSnap(makeSnap({ los: 55, down: 3, togo: 10, reads: inBoundsReads, result: { kind: "sack", yards: -7, td: false, t: 3.4 }, sackT: 3.4, clockCtx: withoutTo }));
+  assert.equal(gWithoutTo.play, -1);
+  assert.match(gWithoutTo.why, /with no timeouts left no time for another snap/i);
+});
+
