@@ -7,7 +7,7 @@ import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, t
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
 import { killWord, codeFor, dummyCodes } from "./audible-codes.js";
 import { FORMATIONS, CONCEPTS, DROPS, MOTION_WORD, ROLE_ORDER, alignFormation, resolveFormation, conceptRoutes, calledRoutes, motionMen, dropFor, buildCall } from "./offense.js";
-import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
+import { COVERAGES, numberReceivers, buildZones, defenseRoster, assignCoverage, alignDefender, separateDefenders, separateTellPaths, chooseShownShell, matchPersonnel, fakeRead, screenRead } from "./defense.js";
 import { coverageStep, contactStep } from "./coverage.js";
 import { initRush, rushStep, blockStep, pressureRead, assignProtection, reviewProtection, blockSkill } from "./rush.js";
 import { launch, ballStep, inFlightContest, resolveCatch, throwSpeed, solveArc, ballHeightAt, MAX_AIR } from "./ball.js";
@@ -206,9 +206,10 @@ function autoSlide(state) {
     const depth = d.y - state.los;
     const dx = d.x - state.ballX;
     if (depth > 5.5 || Math.abs(dx) > 9) continue;
-    // Walked out over a man split out of the box: not a box defender.
+    // Walked out over a man split out of the box (or free safety manned off the
+    // ball on an inline tight end): not a box defender.
     const a = d.ai.assign;
-    if (a.t === "man" && (a.pickup || d.pos === "S" || d.pos === "LB") && state.byId[a.targetId] && Math.abs(state.byId[a.targetId].x - state.ballX) > 4.5) continue;
+    if (a.t === "man" && (a.pickup || d.pos === "S" || d.pos === "LB") && state.byId[a.targetId] && (Math.abs(state.byId[a.targetId].x - state.ballX) > 4.5 || (d.role === "FS" && depth >= 4.5))) continue;
     const w = d.pos === "DL" || d.pos === "EDGE" ? 1 : 1.2;
     if (dx < 0) left += w;
     else right += w;
@@ -334,6 +335,15 @@ function setupDefense(state) {
     d.show = showPos;
     d.truePre = truePos;
   }
+  const showItems = state.defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.show.x, y: d.show.y }));
+  const trueItems = state.defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.truePre.x, y: d.truePre.y }));
+  separateDefenders(showItems, { ballX: state.ballX, los: state.los });
+  separateDefenders(trueItems, { ballX: state.ballX, los: state.los });
+  for (let i = 0; i < state.defense.length; i++) {
+    state.defense[i].show = { x: showItems[i].x, y: showItems[i].y };
+    state.defense[i].truePre = { x: trueItems[i].x, y: trueItems[i].y };
+  }
+  if (disguised) separateTellPaths(state.defense, { ballX: state.ballX, los: state.los, fake: !!call.fake });
 }
 
 const CUSTOM_NON_READ = new Set(["block", "mesh", "stalk"]);
@@ -928,6 +938,34 @@ function startMotion(state) {
   state.motion.read = follower && !bump ? "man" : "zone";
 }
 
+function motionFollowSpot(state, f, tx, baseY) {
+  const x = clamp(tx, 1.3, FIELD_WIDTH - 1.3);
+  let y = Math.max(baseY, state.los + 0.5);
+  // Sidestep only defenders currently blocking our lane (within body clearance
+  // of our current step or destination) so return motions don't arc backward
+  // around front defenders before turning out.
+  const rxOf = (d) => Math.min(Math.abs(f.x - d.x), Math.abs(x - d.x));
+  const avoid = state.defense.filter((d) => d.id !== f.id && rxOf(d) < 1.28);
+  const blocked = (cy) => avoid.some((d) => hypot(rxOf(d), cy - d.y) < 1.26);
+  if (blocked(y)) {
+    const cands = [];
+    for (const d of avoid) {
+      const rx = rxOf(d);
+      const need = Math.sqrt(Math.max(0, 1.3 * 1.3 - rx * rx));
+      if (d.pos !== "DL" && d.pos !== "EDGE" && d.y - need >= state.los + 1.8) cands.push(d.y - need);
+      cands.push(d.y + need);
+    }
+    const clear = cands.filter((cy) => cy >= state.los + 0.5 && !blocked(cy));
+    if (clear.length) {
+      clear.sort((a, b) => Math.abs(a - baseY) - Math.abs(b - baseY));
+      y = clear[0];
+    } else if (cands.length) {
+      y = Math.max(y, ...cands);
+    }
+  }
+  return { x, y };
+}
+
 function updateMotion(state, dt) {
   const m = state.motion;
   if (!m || m.done) return;
@@ -937,9 +975,17 @@ function updateMotion(state, dt) {
   steer(p, wp.x, wp.y, dt, { speedFrac: 1, arrive: last || (m.type === "return" && m.idx === 0) });
   if (m.followerId) {
     const f = state.byId[m.followerId];
-    // Trail over the top of motion in the backfield; otherwise run with him.
-    const ty = m.type === "orbit" ? Math.max(f.y, state.los + 1.5) : f.y;
-    steer(f, p.x + (p.x < state.ballX ? 0.8 : -0.8), ty, dt, { speedFrac: m.type === "jet" ? 1 : 0.85 });
+    if (m.followY === undefined) m.followY = m.type === "orbit" ? Math.max(f.y, state.los + 1.5) : f.y;
+    const tx = p.x + (p.x < state.ballX ? 0.8 : -0.8);
+    const spot = motionFollowSpot(state, f, tx, m.followY);
+    steer(f, spot.x, spot.y, dt, { speedFrac: m.type === "jet" ? 1 : 0.85 });
+    // Brake vertical velocity as the follower reaches his clearance lane so a
+    // shallow press corner doesn't overshoot backward into a deeper safety.
+    const yErr = spot.y - f.y;
+    if (Math.abs(yErr) < 1.5) {
+      const capVy = clamp(yErr * 4.5, -f.attrs.speed * 0.6, f.attrs.speed * 0.6);
+      if (Math.abs(f.vy) > Math.abs(capVy) && f.vy * yErr >= 0) f.vy = capVy;
+    }
   }
   const dist = hypot(p.x - wp.x, p.y - wp.y);
   if (!last && dist < 0.8) m.idx += 1;
@@ -971,8 +1017,35 @@ function finishMotion(state) {
     if (!m.bump && m.type !== "shift" && prev && prev.t === "man" && prev.targetId) d.ai.assign = prev;
     if (m.read === "man" && d.id === m.followerId) {
       d.show = { x: p.x + (p.x < state.ballX ? 0.8 : -0.8), y: d.y };
-      d.truePre = d.show;
+      d.truePre = { x: d.show.x, y: d.show.y };
     }
+  }
+  if (m.followerId) {
+    // Settle the follower cleanly clear of any stationary teammate at the
+    // moment the motion man sets, without stranding his target alignment
+    // (d.show/d.truePre still pull him to his man, cleanly separated too).
+    const liveItems = state.defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.x, y: d.y }));
+    const stationary = new Set(state.defense.filter((d) => d.id !== m.followerId).map((d) => d.id));
+    separateDefenders(liveItems, { ballX: state.ballX, los: state.los, fixedIds: stationary });
+    separateDefenders(liveItems, { ballX: state.ballX, los: state.los });
+    for (let i = 0; i < state.defense.length; i++) {
+      const d = state.defense[i];
+      d.x = liveItems[i].x;
+      d.y = liveItems[i].y;
+      if (m.read === "man" && d.id === m.followerId) {
+        d.show = { x: d.show.x, y: d.y };
+        d.truePre = { x: d.truePre.x, y: d.y };
+      }
+    }
+    const showItems = state.defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.show.x, y: d.show.y }));
+    const trueItems = state.defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.truePre.x, y: d.truePre.y }));
+    separateDefenders(showItems, { ballX: state.ballX, los: state.los });
+    separateDefenders(trueItems, { ballX: state.ballX, los: state.los });
+    for (let i = 0; i < state.defense.length; i++) {
+      state.defense[i].show = { x: showItems[i].x, y: showItems[i].y };
+      state.defense[i].truePre = { x: trueItems[i].x, y: trueItems[i].y };
+    }
+    if (state.disguised) separateTellPaths(state.defense, { ballX: state.ballX, los: state.los, fake: !!COVERAGES[state.coverageKey].fake });
   }
   applyConcept(state, state.concept);
   keepLineCalls(state);
