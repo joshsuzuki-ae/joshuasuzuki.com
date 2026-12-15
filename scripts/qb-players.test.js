@@ -7387,3 +7387,143 @@ test("contact jolt and trench turns stay stable across stalled frames (dt = 1/60
     assert.ok(r.faceOvershoots <= 15, `${label}: trench facing overshoots=${r.faceOvershoots} (expected <= 15)`);
   }
 });
+
+test("engaged blockers keep both hands on the chest or pads below the rusher's shoulder line, including on outside edge reaches, at both scales", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createApart } = m.motion;
+  const { createCaptured } = m.captured;
+  const { buildOf } = await js("gameday/looks.js");
+  const { resolveTheme } = await js("render/teams.js");
+  const { DIM } = m.rig;
+  const theme = resolveTheme({ playbook: "shanahan" });
+
+  const segDist = (p, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const l2 = dx * dx + dy * dy + dz * dz;
+    const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / l2)) : 0;
+    return Math.hypot(p[0] - (a[0] + dx * t), p[1] - (a[1] + dy * t), p[2] - (a[2] + dz * t));
+  };
+
+  const plays = [
+    ["aceTwins", "flood", "cover0", 15],
+    ["aceTwins", "mesh", "cover0", 10],
+    ["gunDoubles", "mesh", "cover0", 41],
+    ["gunEmpty", "verts", "cover2", 37],
+    ["gunBunch", "verts", "cover2", 59],
+    ["gunDoubles", "mesh", "cover1", 27],
+    ["gunTrips", "flood", "cover1", 31],
+    ["gunEmpty", "stick", "cover0", 3],
+    ["gunTrips", "mesh", "cover0", 6],
+    ["gunBunch", "flood", "cover2", 54],
+    ["aceTwins", "verts", "cover3", 25],
+    ["gunTrips", "stick", "cover3", 46],
+  ];
+
+  for (const scale of [1, 1.14]) {
+    let olArmFrames = 0;
+    let abvOwnSh = 0;
+    let abvFoeSh = 0;
+    let abvFoeRim = 0;
+    let maxOverFoeSh = -9;
+    let reachFarFrames = 0;
+    let reachFarGapSum = 0;
+    let reachFarReachable = 0;
+    let reachFarOff15 = 0;
+    let reachFarOff25 = 0;
+
+    for (const [formation, concept, coverage, seed] of plays) {
+      const state = m.engine.createSnap({ ...snapSetup(m), seed, los: 35, formation, concept, kill: "verts", coverage, auto: true });
+      const motion = createMotion();
+      const captured = createCaptured(lib);
+      const apart = createApart();
+      const dt = 1 / 60;
+      let now = 0;
+
+      const stepFrame = (snap) => {
+        const ctx = { state, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap, eyes: state.qb.id, theme };
+        const list = [
+          ...state.offense.map((p) => ({ p, uni: theme.offense })),
+          ...state.defense.map((p) => ({ p, uni: theme.defense })),
+        ].map(({ p, uni }) => ({ p, uni, build: buildOf(p, uni), pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null, fixed: p.id === state.qb.id }));
+        apart.update(list, scale, dt, snap, state.phase !== "presnap");
+        const byId = new Map();
+        for (const it of list) {
+          it.J = captured.joints(it, ctx, now, scale);
+          byId.set(it.p.id, it);
+        }
+        captured.placeHands(list, ctx, now);
+
+        if (state.phase === "live") {
+          for (const it of list) {
+            const p = it.p;
+            const ht = it.pose.handTarget;
+            if (!p.block || !p.block.engaged || !ht) continue;
+            const B = byId.get(ht.id);
+            if (!B || !B.J) continue;
+
+            const J = it.J, BJ = B.J, k = J.k, kB = BJ.k, bB = B.build;
+            const armLen = (DIM.upperArm + DIM.foreArm) * k;
+            const foeShMax = Math.max(BJ.arms[0].sh[2], BJ.arms[1].sh[2]);
+            const foeHeadRim = BJ.head[2] - 0.145 * kB;
+            const rLen = Math.hypot(J.right[0], J.right[1], J.right[2]) || 1;
+            const bSide = ((BJ.chest[0] - J.chest[0]) * J.right[0] + (BJ.chest[1] - J.chest[1]) * J.right[1]) / rLen;
+            const rHand = 0.045 * k;
+            const pads = [
+              [BJ.pelvis, BJ.chest, 0.145 * bB.d * kB],
+              [BJ.arms[0].sh, BJ.arms[1].sh, 0.125 * bB.d * kB],
+              [BJ.legs[0].hip, BJ.legs[1].hip, 0.135 * bB.d * kB],
+            ];
+
+            for (let side = 0; side < 2; side++) {
+              const arm = J.arms[side];
+              const h = arm.hand;
+              olArmFrames++;
+              if (h[2] > arm.sh[2] + 0.05) abvOwnSh++;
+              const overFoeSh = h[2] - foeShMax;
+              if (overFoeSh > maxOverFoeSh) maxOverFoeSh = overFoeSh;
+              if (overFoeSh > 0) abvFoeSh++;
+              if (h[2] > foeHeadRim) abvFoeRim++;
+
+              const sgn = side === 0 ? -1 : 1;
+              if (Math.abs(bSide) > 0.3 * k && bSide * sgn < 0) {
+                let minGap = Infinity;
+                let minShGap = Infinity;
+                for (const [ca, cb, rc] of pads) {
+                  const g = segDist(h, ca, cb) - (rc + rHand);
+                  const gs = segDist(arm.sh, ca, cb) - rc;
+                  if (g < minGap) minGap = g;
+                  if (gs < minShGap) minShGap = gs;
+                }
+                reachFarFrames++;
+                reachFarGapSum += minGap;
+                if (minShGap < 0.9 * armLen) {
+                  reachFarReachable++;
+                  if (minGap > 0.15) reachFarOff15++;
+                  if (minGap > 0.25) reachFarOff25++;
+                }
+              }
+            }
+          }
+        }
+        now += dt;
+      };
+
+      stepFrame(true);
+      m.engine.command(state, { type: "snap" });
+      for (let f = 1; f <= 200 && state.phase !== "dead"; f++) {
+        m.engine.step(state);
+        stepFrame(false);
+      }
+    }
+
+    assert.ok(olArmFrames > 8000, `scale ${scale}: expected engaged OL arm frames, got ${olArmFrames}`);
+    assert.strictEqual(abvOwnSh, 0, `scale ${scale}: blocker hand rose >0.05 yd above own shoulder ${abvOwnSh}/${olArmFrames} times`);
+    assert.strictEqual(abvFoeRim, 0, `scale ${scale}: blocker hand rose above rusher helmet rim ${abvFoeRim}/${olArmFrames} times`);
+    assert.strictEqual(abvFoeSh, 0, `scale ${scale}: blocker hand rose above rusher shoulder line ${abvFoeSh}/${olArmFrames} times (max=+${maxOverFoeSh.toFixed(3)} yd)`);
+    assert.ok(reachFarFrames > 600 && reachFarReachable > 400, `scale ${scale}: expected outside-reach far-hand frames, got ${reachFarFrames} (${reachFarReachable} reachable)`);
+    assert.ok(reachFarGapSum / reachFarFrames < 0.18, `scale ${scale}: outside-reach far-hand mean gap=${(reachFarGapSum / reachFarFrames).toFixed(3)} yd (expected < 0.18)`);
+    assert.ok(reachFarOff15 / reachFarReachable < 0.2, `scale ${scale}: reachable outside-reach far hand >0.15 yd off rusher on ${(100 * reachFarOff15 / reachFarReachable).toFixed(1)}% (${reachFarOff15}/${reachFarReachable})`);
+    assert.ok(reachFarOff25 / reachFarReachable < 0.03, `scale ${scale}: reachable outside-reach far hand >0.25 yd off rusher on ${(100 * reachFarOff25 / reachFarReachable).toFixed(1)}% (${reachFarOff25}/${reachFarReachable})`);
+  }
+});
