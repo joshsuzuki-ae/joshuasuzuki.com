@@ -1,5 +1,5 @@
 import { FIELD_WIDTH, GRAVITY, END_LINE_OPP } from "./field.js";
-import { angleDiff, clamp } from "./geom.js";
+import { angleDiff, clamp, pointSegment } from "./geom.js";
 import { hypot, atan2, sin, cos } from "./math.js";
 
 export const THROW_TYPES = {
@@ -116,6 +116,26 @@ export function launch(state, aim, typeKey, opts, rng) {
     drift = hypot(dx, dy);
     arc = solveArc(from, target, typeKey, armScale, releaseZ);
   }
+  const targetRec = opts.targetId && state.byId ? state.byId[opts.targetId] : null;
+  const releaseDef = {};
+  for (const d of state.defense || []) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const qbAngle = atan2(from.y - d.y, from.x - d.x);
+    const eyesOnQb = Math.abs(angleDiff(d.facing, qbAngle)) < 1.25;
+    const distAim = hypot(d.x - aim.x, d.y - aim.y);
+    const distLine = pointSegment(d, from, aim).d;
+    const distRec = targetRec ? hypot(d.x - targetRec.x, d.y - targetRec.y) : Infinity;
+    const assign = d.ai && d.ai.assign;
+    const z = assign && assign.t === "zone" && state.zones ? state.zones[assign.zone] : null;
+    const isDeepZone = !!(z && z.kind === "deep");
+    const assignedOff = assign && assign.t === "man" && assign.targetId && state.byId ? state.byId[assign.targetId] : null;
+    const isPrimaryMan = !!(assign && assign.t === "man" && (!assignedOff || assignedOff.status !== "blocking"));
+    const isUnderHelper =
+      !isDeepZone &&
+      !isPrimaryMan &&
+      !!(d.ai && (d.ai.helpExtra || d.ai.helpId || d.ai.deepRobId || (assignedOff && assignedOff.status === "blocking")));
+    releaseDef[d.id] = { eyesOnQb, distAim, distLine, distRec, isUnderHelper };
+  }
   state.ball = {
     state: "air",
     type: typeKey,
@@ -136,8 +156,24 @@ export function launch(state, aim, typeKey, opts, rng) {
     error: err,
     windDrift: drift,
     touched: [],
+    releaseDef,
   };
   return state.ball;
+}
+
+// Off-picture underneath helpers closing from more than 7.5 yd away with their
+// backs to the quarterback can break the pass up if they get there, but do not
+// intercept a ball they could not see leave his hand. Deep-zone defenders,
+// primary man defenders, and any defender in the throwing picture keep their
+// full pick chance whichever way their hips face at release.
+const HELPER_PICTURE_DIST = 7.5;
+const HELPER_LINE_DIST = 4.5;
+
+function catchVisibility(b, d) {
+  const rel = b.releaseDef && b.releaseDef[d.id];
+  if (!rel || !rel.isUnderHelper || rel.eyesOnQb) return 1;
+  if (rel.distAim <= HELPER_PICTURE_DIST || rel.distRec <= HELPER_PICTURE_DIST || rel.distLine <= HELPER_LINE_DIST) return 1;
+  return 0;
 }
 
 export function ballStep(state, dt) {
@@ -176,10 +212,12 @@ export function inFlightContest(state, rng) {
       continue;
     }
     const speedFactor = b.type === "bullet" ? 0.75 : 1;
-    const pInt = (0.32 + d.attrs.hands * 0.35) * speedFactor * state.knobs.ballHawk * (1 - dh);
+    const vis = catchVisibility(b, d);
+    const baseInt = (0.32 + d.attrs.hands * 0.35) * speedFactor * state.knobs.ballHawk * (1 - dh);
+    const pInt = baseInt * vis;
     const r = rng.next();
     if (r < pInt) return { kind: "int", by: d.id };
-    if (r < pInt + 0.38) return { kind: "tipped", by: d.id };
+    if (r < pInt + 0.38 + (baseInt - pInt)) return { kind: "tipped", by: d.id };
   }
   return null;
 }
@@ -268,10 +306,12 @@ export function resolveCatch(state, rng) {
   if (def && dd < 1.25 && (dd + 0.3 < dr || dr > 1.7)) {
     const ballAngle = atan2(b.from.y - def.y, b.from.x - def.x);
     const facing = Math.abs(angleDiff(def.facing, ballAngle)) < 1.4;
-    const pInt = clamp((0.22 + def.attrs.hands * 0.4) * (facing ? 1 : 0.55) * hawk * (1.3 - dd), 0, 0.85) * intShare;
+    const vis = catchVisibility(b, def);
+    const baseInt = clamp((0.22 + def.attrs.hands * 0.4) * (facing ? 1 : 0.55) * hawk * (1.3 - dd), 0, 0.85) * intShare;
+    const pInt = baseInt * vis;
     const r = rng.next();
     if (r < pInt) return { kind: "int", ...info };
-    if (r < pInt + 0.55 + DEEP_PBU_ADD * deep) return { kind: "pbu", ...info };
+    if (r < pInt + 0.55 + DEEP_PBU_ADD * deep + (baseInt - pInt)) return { kind: "pbu", ...info };
   }
   // He went out of bounds before the ball got there.
   if (rec && dr <= 1.75 && (rec.x < 0 || rec.x > FIELD_WIDTH || rec.y > END_LINE_OPP)) return { kind: "incomplete", why: "out of bounds", ...info };
@@ -299,7 +339,12 @@ export function resolveCatch(state, rng) {
   if (near && de < 1.6) {
     const at = hypot(near.x - P.x, near.y - P.y);
     p *= 0.45 + 0.55 * clamp(de / 1.6, 0, 1);
-    if (at < dr && at < 1.6 && rng.chance(0.2 * hawk * (1.6 - at) * intShare)) return { kind: "int", ...info };
+    const vis = catchVisibility(b, near);
+    const baseInt = at < dr && at < 1.6 ? 0.2 * hawk * (1.6 - at) * intShare : 0;
+    if (baseInt > 0 && rng.chance(baseInt)) {
+      if (vis >= 1) return { kind: "int", ...info };
+      return { kind: "pbu", ...info };
+    }
     if (rng.chance(0.35 * (1.6 - de))) return { kind: "pbu", ...info };
   }
   if (b.type === "bullet" && b.T < 0.45 && dr > 0.5) p *= 0.93;

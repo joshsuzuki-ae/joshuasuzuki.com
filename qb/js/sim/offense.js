@@ -849,7 +849,7 @@ export const CONCEPTS = {
     routes: { f1: "deepCross", f2: "seam", f3: "flat", b1: "go", b2: "flat", rb: "block" },
     reads: ["f2", "f1", "b2"],
     key: "the linebacker on the tight end",
-    keyNote: "13 personnel usually brings out their base defense: a linebacker on your tight end. If he's on him, throw the seam; if not, the leak to the flat.",
+    keyNote: "13 personnel usually brings out their base defense: a linebacker on your tight end. Take the seam if you have the match-up, work the deep cross behind the linebackers if it's capped, and check to the leak in the flat.",
     best: { C0: ["f2", "b2"], C1: ["f2", "f1"], C2: ["f1", "b2"], C3: ["f2", "b2"], C4: ["b2", "f1"], C6: ["f1", "b2"], FZ: ["b2", "f2"] },
     drop: { gun: "paShot", center: "paShot" },
     hot: "b2",
