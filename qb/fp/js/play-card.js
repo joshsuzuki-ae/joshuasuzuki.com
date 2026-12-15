@@ -78,7 +78,9 @@ export function playDiagram(state, scenario = null) {
   const c = CONCEPTS[state.concept];
   const f = FORMATIONS[state.formation];
   const d = DROPS[state.dropKey];
-  const hasShift = !!(state.book && state.book.mechanics && state.book.mechanics.includes("shiftSystem") && !(state.setup && state.setup.motion === null));
+  const calledMotion = state.setup ? state.setup.motion : undefined;
+  const shiftSys = !!(state.book && state.book.mechanics && state.book.mechanics.includes("shiftSystem") && (calledMotion === undefined || (!!calledMotion && calledMotion.type === "shift")));
+  const hasShift = shiftSys && !(state.motionMan && state.motionType === "shift");
   const bookName = state.book && state.book.conceptNames && state.book.conceptNames[state.concept];
   const title =
     scenario && scenario.play && !state.killed && !state.audibled

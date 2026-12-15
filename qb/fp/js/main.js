@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, isSack, sidelineCamera, sitSnapCamera } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, sidelineCamera, sitSnapCamera } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -216,6 +216,9 @@ const view = createView();
 // ?eyes=tall: in the pocket the view sits over his eyes, to see his
 // receivers over his own line (TALL in view.js). Without it, his own eyes.
 TALL.on = params.get("eyes") === "tall";
+// ?fake=turn: on under-center play action, turn the helmet to the back at the
+// fake and back downfield (FAKE_TURN in view.js). Without it, eyes stay downfield.
+FAKE_TURN.on = params.get("fake") === "turn";
 const meter = createMeter();
 // A software renderer (no GPU) starts at the lowest level; a real one at the top.
 const governor = createGovernor({ start: fixedLevel ?? 0, enabled: quality() === "auto" && fixedLevel === null, levels: LEVELS.length });
@@ -2775,7 +2778,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const art = tele || ringKey ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}) } : undefined;
   const wasCut = app.cut;
   if (wasCut || s.phase !== "live") nearLensMem.clear();
-  const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead) : null;
+  const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
     out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });

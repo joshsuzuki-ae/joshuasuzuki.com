@@ -81,6 +81,12 @@ export function deepBallRise(s, deadFor = 0) {
 // away from, or the one he is faking a handoff beside.
 export const TALL = { on: false, height: 0.2, near: 2.4, hit: 1.3, least: 0.4, down: 20, up: 5, clear: 0.5 };
 
+// Play-action fake head turn. By default his eyes stay downfield through the
+// fake so he reads the linebacker bite and safety rotation; with `on`
+// (?fake=turn), the helmet turns back to the back up to the mesh and swings
+// back downfield on the boot or drop.
+export const FAKE_TURN = { on: false };
+
 // Holding the ball in the pocket to throw it: not a called run or an option,
 // not a bootleg (he leaves the pocket by design), not running, escaping to
 // a side or out past his tackles.
@@ -231,13 +237,32 @@ function goal(view, s, ctx, out) {
     }
     const eyes = s.qbEyes;
     out.k = 24;
+    const rb = s.byRole && s.byRole.rb;
+    const fakeEnd = s.drop && s.drop.fake ? Math.min(Math.max(0.45, (s.drop.setTime || 1.5) - 0.35), Math.max(s.drop.fake + 0.12, 0.96)) : 0;
+    const fakeSide = s.bootSide ? -s.bootSide : s.dir || 1;
+    if (FAKE_TURN.on && under && s.drop && s.drop.fake > 0 && rb && !s.throwQueue && s.ball && s.ball.state === "held" && !s.qbSet && rb.y < out.y - 0.85 && s.t < fakeEnd) {
+      const rbAng = Math.atan2(rb.y - out.y, rb.x - out.x);
+      out.yaw = Math.abs(angleDiff(view.yaw, rbAng)) > 2.2 ? (fakeSide > 0 ? -0.35 : -Math.PI + 0.35) : rbAng;
+      const rd = Math.hypot(rb.x - out.x, rb.y - out.y);
+      out.pitch = clamp(Math.atan2(1.38 - out.z, Math.max(1.5, rd)), -0.18, 0.04);
+      out.k = 10;
+      if (ucKeep > 0) out.pitch += (UC_PITCH - out.pitch) * ucKeep;
+      return out;
+    }
     if (eyes) {
+      let targetYaw = eyes.angle;
       if (s.drop && s.drop.fake && eyes.y < out.y + 1.8) {
         const ahead = smooth((eyes.y - out.y - 0.3) / 1.5);
         const yawFwd = Math.atan2(Math.max(3, eyes.y - out.y), eyes.x - out.x);
-        out.yaw = yawFwd + angleDiff(yawFwd, eyes.angle) * ahead;
+        targetYaw = yawFwd + angleDiff(yawFwd, eyes.angle) * ahead;
+      }
+      if (FAKE_TURN.on && under && s.drop && s.drop.fake > 0 && Math.abs(angleDiff(view.yaw, targetYaw)) > 2.4) {
+        const retSide = s.bootSide || fakeSide;
+        out.yaw = retSide > 0 ? 0.35 : Math.PI - 0.35;
+        out.k = 12;
       } else {
-        out.yaw = eyes.angle;
+        out.yaw = targetYaw;
+        if (FAKE_TURN.on && under && s.drop && s.drop.fake > 0 && Math.abs(angleDiff(view.yaw, targetYaw)) > 0.3) out.k = 12;
       }
       const d = Math.hypot(eyes.x - out.x, eyes.y - out.y);
       out.pitch = clamp(Math.atan2(1.55 - out.z, Math.max(3, d)), -0.12, 0.05);
@@ -660,49 +685,92 @@ export function replayViewState(s, tape, overlay = null) {
   return { ...s, ...patch, ball: { ...s.ball, ...ballPatch } };
 }
 
-const LENS_CLEAR_R = 2.1;
-const LENS_FADE_R = 3.2;
+const LENS_CLEAR_R = 0.78;
+const LENS_CORE_R = 0.44;
+const LENS_FADE_R = 0.98;
+const LENS_FREE_CLEAR_R = 1.42;
+const LENS_FREE_CORE_R = 0.95;
+const LENS_FREE_FADE_R = 2.0;
+const LENS_FREE_CAP = 0.85;
+const LENS_SHIFT_RATE = 9.5;
 
-// Keep an offensive skill teammate who passes through the helmet lens on an
-// under-center snap smoothly routed around the QB's hip instead of clipping
-// the visor or popping in and out in open view. Returns restore records for
-// `restoreNearLens` so the simulation state stays untouched after draw.
-export function clearNearLens(s, cam, mem, lead = 0) {
-  if (!s || !cam || !s.offense) return null;
+function pickNearLensSide(s, p, px, py, dx) {
+  if (Math.abs(p.vx || 0) > 0.15) return p.vx > 0 ? 1 : -1;
+  if (Math.abs(dx) > 0.05) return dx > 0 ? 1 : -1;
+  if (p.block && p.block.rusherId && s.byId && s.byId[p.block.rusherId]) {
+    const r = s.byId[p.block.rusherId];
+    if (Math.abs(r.x - px) > 0.15) return r.x > px ? 1 : -1;
+  }
+  if (s.rushers) {
+    let bestFree = null;
+    let bestFreeD = Infinity;
+    let bestAny = null;
+    let bestAnyD = Infinity;
+    for (const r of s.rushers) {
+      const rd = Math.hypot(r.x - px, r.y - py);
+      if (rd < bestAnyD) {
+        bestAnyD = rd;
+        bestAny = r;
+      }
+      if (!(r.rush && r.rush.phase === "engaged") && rd < bestFreeD) {
+        bestFreeD = rd;
+        bestFree = r;
+      }
+    }
+    const pick = bestFree || bestAny;
+    if (pick && Math.abs(pick.x - px) > 0.25) return pick.x > px ? 1 : -1;
+  }
+  if (s.bootSide) return -s.bootSide;
+  return p.role === "rb" ? s.dir || 1 : -(s.dir || 1);
+}
+
+// Keep a back running through the QB's hip on an under-center play-action fake
+// from slicing across the helmet lens while the QB is hidden from eyeGuard.
+// Tightly scoped to RB/FB on play-action fakes so handoffs, routes, and pass
+// protection blockers stay true to the simulation.
+export function clearNearLens(s, cam, mem, lead = 0, dt = 1 / 60) {
+  if (!s || !cam || !s.offense || !s.drop || !(s.drop.fake > 0)) return null;
   let shifts = null;
   for (const p of s.offense) {
-    if (p === s.qb || p.pos === "OL" || p.id === s.carrier) continue;
+    if (p === s.qb || (p.pos !== "RB" && p.pos !== "FB") || p.id === s.carrier) continue;
+    if (s.motion && p.id === s.motion.id) continue;
+    const prevRec = mem ? mem.get(p.id) : null;
+    const prevVal = prevRec ? prevRec.shift : 0;
     const px = p.x + (p.vx || 0) * lead;
     const py = p.y + (p.vy || 0) * lead;
+    const leanY = clamp((p.vy || 0) * 0.048, -0.05, 0.32);
     const dx = px - cam.x;
-    const dy = py - cam.y;
-    const d = Math.hypot(dx, dy);
-    if (d >= LENS_FADE_R) {
+    const dy = py + leanY - cam.y;
+    const d = Math.hypot(dx, dy > 0 ? dy * 1.2 : dy);
+    const engaged = !!(p.block && p.block.engaged);
+    const freeBack = !p.block;
+    const clearR = freeBack ? LENS_FREE_CLEAR_R : LENS_CLEAR_R;
+    const coreR = freeBack ? LENS_FREE_CORE_R : LENS_CORE_R;
+    const fadeR = freeBack ? LENS_FREE_FADE_R : LENS_FADE_R;
+    const cap = freeBack ? LENS_FREE_CAP : LENS_CLEAR_R;
+    let side = prevRec ? prevRec.side : 0;
+    let target = 0;
+    if (!engaged && d < fadeR) {
+      if (!side || prevVal < 0.05) side = pickNearLensSide(s, p, px, py, dx);
+      const env = d <= coreR ? 1 : 1 - smooth((d - coreR) / (fadeR - coreR));
+      const ramp = s.t < 0.2 ? smooth(s.t / 0.2) : 1;
+      const need = Math.min(cap, Math.max(0, clearR - dx * side));
+      target = need * env * ramp;
+    }
+    let shift = target;
+    if (dt > 0) {
+      const maxStep = LENS_SHIFT_RATE * dt;
+      if (shift < prevVal - maxStep) shift = prevVal - maxStep;
+      else if (shift > prevVal + maxStep) shift = prevVal + maxStep;
+    }
+    if (shift <= 1e-4) {
       if (mem) mem.delete(p.id);
       continue;
     }
-    let side = mem && mem.get(p.id);
-    if (!side) {
-      const pts = p.route && p.route.pts;
-      const rdx = pts && pts.length ? pts[0].x - p.x : 0;
-      if (Math.abs(p.vx || 0) > 1e-3) side = p.vx > 0 ? 1 : -1;
-      else if (Math.abs(rdx) > 0.1) side = rdx > 0 ? 1 : -1;
-      else if (Math.abs(dx) > 0.2) side = dx > 0 ? 1 : -1;
-      else if (s.bootSide) side = -s.bootSide;
-      else {
-        const gazeX = Math.cos(cam.yaw);
-        side = Math.abs(gazeX) > 0.12 ? (gazeX > 0 ? -1 : 1) : p.role === "rb" ? 1 : -1;
-      }
-      if (mem) mem.set(p.id, side);
-    }
-    const ramp = s.t < 0.2 ? smooth(s.t / 0.2) : 1;
-    const fade = smooth(1 - d / LENS_FADE_R) * ramp;
-    const shift = Math.max(0, LENS_CLEAR_R - dx * side) * fade;
-    if (shift > 1e-4) {
-      if (!shifts) shifts = [];
-      shifts.push([p, p.x]);
-      p.x += side * shift;
-    }
+    if (mem) mem.set(p.id, { side: side || 1, shift });
+    if (!shifts) shifts = [];
+    shifts.push([p, p.x]);
+    p.x += (side || 1) * shift;
   }
   return shifts;
 }

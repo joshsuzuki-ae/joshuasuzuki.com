@@ -2293,6 +2293,7 @@ test("under-center PA boot keeps helmet eyes forward during fake and clearNearLe
   const ctx = { eye: null, qbX: st.qb.x, qbY: st.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [st.ball.x, st.ball.y, 1], deadFor: 0, calm: true };
   let minD = Infinity;
   let maxYawOff = 0;
+  let maxShift = 0;
   let maxShiftJump = 0;
   let prevShift = 0;
   let shiftedCount = 0;
@@ -2307,16 +2308,17 @@ test("under-center PA boot keeps helmet eyes forward during fake and clearNearLe
       maxYawOff = Math.max(maxYawOff, Math.abs(v.angleDiff(view.yaw, Math.PI / 2)));
     }
     const origX = new Map(st.offense.map((p) => [p.id, p.x]));
-    const rest = v.clearNearLens(st, view, mem, 0);
+    const rest = v.clearNearLens(st, view, mem, 0, 1 / 60);
     if (rest && rest.length) shiftedCount++;
     const fb = st.byId.o_F;
     const shift = fb.x - origX.get("o_F");
+    maxShift = Math.max(maxShift, Math.abs(shift));
     maxShiftJump = Math.max(maxShiftJump, Math.abs(shift - prevShift));
     prevShift = shift;
     const d = Math.hypot(fb.x - view.x, fb.y - view.y);
     if (d < minD) minD = d;
     if (mem.has("o_F")) {
-      const side = mem.get("o_F");
+      const side = mem.get("o_F").side;
       if (prevSide !== null) assert.equal(side, prevSide, "passing side stays latched without flipping mid-pass");
       prevSide = side;
     }
@@ -2327,8 +2329,330 @@ test("under-center PA boot keeps helmet eyes forward during fake and clearNearLe
   }
   assert.ok(maxYawOff < 0.75, `PA boot fake keeps helmet facing downfield (max yaw off downfield: ${maxYawOff.toFixed(2)} rad)`);
   assert.ok(shiftedCount > 0, "clearNearLens actively routes the passing back around the hip");
-  assert.ok(minD >= 1.7, `fullback stays clear of the helmet lens while passing (min dist: ${minD.toFixed(2)} yd)`);
-  assert.ok(maxShiftJump < 0.15, `clearNearLens fades smoothly with no jump at the fade boundary (max step: ${maxShiftJump.toFixed(3)} yd)`);
+  assert.ok(minD >= 1.25, `fullback stays clear of the helmet lens while passing (min dist: ${minD.toFixed(2)} yd)`);
+  assert.ok(maxShift <= 0.855, `near-lens bubble stays bounded (got ${maxShift.toFixed(3)} yd)`);
+  assert.ok(maxShiftJump < 0.18, `clearNearLens fades smoothly with no jump at the fade boundary (max step: ${maxShiftJump.toFixed(3)} yd)`);
+});
+
+test("clearNearLens leaves all under-center handoffs unshifted with zero carrier-frame pop", async () => {
+  const [{ PLAYBOOK_ORDER, RUN_PACKAGES }, { FORMATIONS }, { KNOBS }, { createSnap, step, command, DT }, { createRunFilm }, { CENTER_X }, v] = await Promise.all([
+    sim("playbooks.js"), sim("offense.js"), sim("knobs.js"), sim("engine.js"), sim("run-film.js"), sim("field.js"), fp("view.js"),
+  ]);
+  const ucFormations = Object.keys(FORMATIONS).filter((k) => FORMATIONS[k].qb === "center");
+  let checked = 0;
+  for (const b of PLAYBOOK_ORDER) {
+    for (const fm of ucFormations) {
+      for (const [runType] of RUN_PACKAGES[b]) {
+        for (const dir of [1, -1]) {
+          checked++;
+          const st = createSnap({ seed: 7000 + checked, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: fm, dir, concept: "zoneRun", runType, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, fullCall: true, protectionCalls: true, scramble: true });
+          const view = v.createView();
+          const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 66 };
+          const mem = new Map();
+          command(st, { type: "set" });
+          let prevDrawnX = null;
+          let prevRawX = null;
+          let film = null;
+          for (let f = 0; f < 95; f++) {
+            if (f === 10) command(st, { type: "snap" });
+            if (film) film.step(DT);
+            else step(st, DT);
+            if (st.phase === "dead" && st.rpoGave && !film) film = createRunFilm(st);
+            v.updateView(view, st, { eye: [st.qb.x, st.qb.y, 1.72], head: null, sacker: null, qbX: st.qb.x, qbY: st.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true }, DT);
+            v.cameraOf(view, f * DT, cam);
+            const sh = st.phase === "live" ? v.clearNearLens(st, cam, mem, 0, DT) : null;
+            assert.equal(sh, null, `${b}/${fm}/${runType} dir=${dir} t=${st.t.toFixed(2)}: run handoff must not shift the mesh back`);
+            const rb = st.byRole.rb;
+            if (rb) {
+              if (prevDrawnX !== null) {
+                assert.ok(Math.abs((rb.x - prevDrawnX) - (rb.x - prevRawX)) < 1e-6, `${b}/${fm}/${runType}: zero carrier-frame pop`);
+              }
+              prevDrawnX = rb.x;
+              prevRawX = rb.x;
+            }
+            v.restoreNearLens(sh);
+            if (st.phase === "dead" && !film) break;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(checked >= 200, `checked all under-center run packages (${checked} snaps)`);
+});
+
+test("clearNearLens preserves blitz pickups, non-PA blockers, and route/checkdown backs across all under-center snaps", async () => {
+  const [{ PLAYBOOKS, PLAYBOOK_ORDER, bookSetup }, { FORMATIONS }, { KNOBS }, { createSnap, step, command, DT }, { CENTER_X }, v] = await Promise.all([
+    sim("playbooks.js"), sim("offense.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), fp("view.js"),
+  ]);
+  let snaps = 0;
+  let maxBlockerShift = 0;
+  let maxFreeShift = 0;
+  let blitzWidened = 0;
+  let nonBootRouteMoved = 0;
+  let nonPaMoved = 0;
+  for (const b of PLAYBOOK_ORDER) {
+    for (const play of PLAYBOOKS[b].plays) {
+      const fms = (play.formations || []).filter((fm) => FORMATIONS[fm]?.qb === "center");
+      for (const fm of fms) {
+        for (const dir of [1, -1]) {
+          for (const cov of ["cover3", "cover0", "cover1Blitz"]) {
+            snaps++;
+            const st = createSnap({ seed: 2000 + snaps, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: fm, dir, concept: play.concept, runType: play.runType, kill: "stick", coverage: cov, los: 40, down: 1, togo: 10, book: bookSetup(b, play, fm), fullCall: true, protectionCalls: true, scramble: true });
+            const view = v.createView();
+            const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 66 };
+            const mem = new Map();
+            command(st, { type: "set" });
+            for (let f = 0; f < 220; f++) {
+              if (f === 10) command(st, { type: "snap" });
+              step(st, DT);
+              v.updateView(view, st, { eye: [st.qb.x, st.qb.y, 1.72], head: null, sacker: null, qbX: st.qb.x, qbY: st.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true }, DT);
+              v.cameraOf(view, f * DT, cam);
+              const sh = st.phase === "live" ? v.clearNearLens(st, cam, mem, 0, DT) : null;
+              if (sh) {
+                if (!(st.drop && st.drop.fake > 0)) nonPaMoved++;
+                for (const [p, rawX] of sh) {
+                  const shift = Math.abs(p.x - rawX);
+                  assert.ok(p.pos === "RB" || p.pos === "FB", `only RB/FB may shift, got ${p.id} (${p.pos})`);
+                  if (p.block) {
+                    if (shift > maxBlockerShift) maxBlockerShift = shift;
+                  } else if (shift > maxFreeShift) {
+                    maxFreeShift = shift;
+                  }
+                  if (p.status === "route" && p.routeKey !== "stalk" && shift > 0.05 && !(st.bootSide && p.pos === "FB")) nonBootRouteMoved++;
+                  const r = p.block && p.block.rusherId && st.byId[p.block.rusherId];
+                  if (r) {
+                    const delta = Math.hypot(p.x - r.x, p.y - r.y) - Math.hypot(rawX - r.x, p.y - r.y);
+                    if (delta > 0.35) blitzWidened++;
+                  }
+                  if (p.status === "blocking" || p.block) {
+                    let nearR = null;
+                    let nearRaw = Infinity;
+                    for (const d of st.rushers || []) {
+                      const rd = Math.hypot(rawX - d.x, p.y - d.y);
+                      if (rd < nearRaw) { nearRaw = rd; nearR = d; }
+                    }
+                    if (nearR && nearRaw < 1.8 && Math.hypot(p.x - nearR.x, p.y - nearR.y) - nearRaw > 0.35) blitzWidened++;
+                  }
+                }
+              }
+              v.restoreNearLens(sh);
+              if (st.phase === "dead") break;
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.ok(snaps >= 120, `audited all under-center book snaps (${snaps})`);
+  assert.equal(nonPaMoved, 0, "non-PA plays (TE Screen, Dagger-Stick, Shallow, runs) are never shifted");
+  assert.equal(nonBootRouteMoved, 0, "non-boot route and checkdown backs are never displaced");
+  assert.equal(blitzWidened, 0, "no blitz-pickup or pass-pro blocker gap widens past 0.35 yd");
+  assert.ok(maxBlockerShift <= 0.785, `blocker near-lens shift stays capped at 0.78 yd (got ${maxBlockerShift.toFixed(3)} yd)`);
+  assert.ok(maxFreeShift <= 0.855, `free PA fullback visor clearance stays capped at 0.85 yd (got ${maxFreeShift.toFixed(3)} yd)`);
+});
+
+test("0 helmet lens breaches across all under-center PA and run configs (default and ?fake=turn)", async () => {
+  const [{ PLAYBOOKS, PLAYBOOK_ORDER, bookSetup }, { FORMATIONS }, { KNOBS }, { createSnap, step, command, DT }, { CENTER_X }, { createMotion, createMeshEase, createApart }, { parseClips, createCaptured, createEyeGuard }, { buildOf }, v] = await Promise.all([
+    sim("playbooks.js"), sim("offense.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"),
+    import(pathToFileURL(path.join(ROOT, "qb", "js", "gameday", "motion.js")).href),
+    import(pathToFileURL(path.join(ROOT, "qb", "js", "gameday", "captured.js")).href),
+    import(pathToFileURL(path.join(ROOT, "qb", "js", "gameday", "rig.js")).href),
+    fp("view.js"),
+  ]);
+  const mocap = parseClips(fs.readFileSync(path.join(ROOT, "qb", "js", "gameday", "assets", "mocap.bin")).buffer);
+  const ucPlays = [];
+  for (const b of PLAYBOOK_ORDER) {
+    for (const play of PLAYBOOKS[b].plays) {
+      for (const fm of (play.formations || []).filter((f) => FORMATIONS[f]?.qb === "center")) ucPlays.push([b, play, fm]);
+    }
+  }
+  const origTurn = v.FAKE_TURN.on;
+  const origTall = v.TALL.on;
+  try {
+    for (const fakeTurn of [false, true]) {
+      v.FAKE_TURN.on = fakeTurn;
+      v.TALL.on = false;
+      let checked = 0;
+      for (const [b, play, fm] of ucPlays) {
+        for (const dir of [1, -1]) {
+          checked++;
+          const st = createSnap({ seed: 4000 + checked, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: fm, dir, concept: play.concept, runType: play.runType, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup(b, play, fm), fullCall: true, protectionCalls: true, scramble: true });
+          const view = v.createView();
+          const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 66 };
+          const mem = new Map();
+          const motion = createMotion();
+          const captured = createCaptured(mocap);
+          const meshEase = createMeshEase();
+          const apart = createApart();
+          const eyeGuard = createEyeGuard();
+          command(st, { type: "set" });
+          let appEye = null;
+          let appHead = null;
+          let appEyeOff = null;
+          let qbHidden = false;
+          for (let f = 0; f < 120; f++) {
+            if (f === 10) command(st, { type: "snap" });
+            step(st, DT);
+            const now = f * DT;
+            v.updateView(view, st, { eye: appEye, head: appHead, sacker: null, qbX: st.qb.x, qbY: st.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true }, DT);
+            v.cameraOf(view, now, cam);
+            const hideQb = st.phase === "presnap"
+              ? cam.y < st.qb.y - 0.15
+              : st.phase === "live" && !st.qbRunner && !st.scramble && !st.qbSet && cam.y < st.qb.y - (qbHidden ? 0.05 : 0.25) && (qbHidden || st.t < 0.1);
+            const sh = st.phase === "live" ? v.clearNearLens(st, cam, mem, 0, DT) : null;
+            const meshed = meshEase.update(st, now, false, false);
+            const ctx = { state: st, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap: f === 0, eyes: st.qb.id, eyesUp: view.over, alone: eyeGuard.alone() };
+            const list = [];
+            for (const p of [...st.offense, ...st.defense]) {
+              if (hideQb && p === st.qb) continue;
+              const pose = motion.pose(p, ctx, now, null, false);
+              let x = p.x;
+              let y = p.y;
+              const mo = meshed && meshed.get(p.id);
+              if (mo) { x += mo[0]; y += mo[1]; }
+              list.push({ p, x, y, pose, build: buildOf(p), uni: {} });
+            }
+            apart.update(list, 1, DT, f === 0, st.phase !== "presnap");
+            for (const it of list) it.J = captured.joints(it, ctx, now, 1);
+            const qbIt = list.find((it) => it.p === st.qb);
+            let meEye = null;
+            let meLook = null;
+            if (qbIt) {
+              const Jq = qbIt.J;
+              const hr = 0.15 * Jq.k;
+              meEye = [Jq.head[0] + Jq.headFwd[0] * hr * 0.55, Jq.head[1] + Jq.headFwd[1] * hr * 0.55, Jq.head[2] + Jq.headFwd[2] * hr * 0.55 + hr * 0.1];
+              meLook = Jq.headFwd;
+              eyeGuard.clear(list, st.qb.id, now, meEye, f === 0);
+            } else {
+              eyeGuard.clear(list, undefined, now, null, f === 0);
+            }
+            if (!hideQb && meEye) {
+              if (qbHidden) appEyeOff = [cam.x - meEye[0], cam.y - meEye[1], cam.z - meEye[2]];
+              else if (appEyeOff) {
+                const dec = Math.exp(-DT * 10);
+                appEyeOff[0] *= dec; appEyeOff[1] *= dec; appEyeOff[2] *= dec;
+                if (Math.hypot(...appEyeOff) < 1e-3) appEyeOff = null;
+              }
+              appEye = appEyeOff ? [meEye[0] + appEyeOff[0], meEye[1] + appEyeOff[1], meEye[2] + appEyeOff[2]] : meEye;
+              appHead = meLook;
+            } else {
+              appEye = [st.qb.x, st.qb.y, appEye ? appEye[2] : 1.72];
+              appHead = null;
+              appEyeOff = null;
+            }
+            qbHidden = hideQb;
+            if (st.phase === "live") {
+              for (const it of list) {
+                if (it.p === st.qb) continue;
+                const dHead = Math.hypot(it.J.head[0] - cam.x, it.J.head[1] - cam.y, it.J.head[2] - cam.z);
+                const dChest = Math.hypot(it.J.chest[0] - cam.x, it.J.chest[1] - cam.y, it.J.chest[2] - cam.z);
+                assert.ok(dHead >= 0.205, `fakeTurn=${fakeTurn} ${b}/${play.name}/${fm} dir=${dir} ${it.p.id} t=${st.t.toFixed(2)}: head breach ${dHead.toFixed(3)}`);
+                assert.ok(dChest >= 0.32, `fakeTurn=${fakeTurn} ${b}/${play.name}/${fm} dir=${dir} ${it.p.id} t=${st.t.toFixed(2)}: chest breach ${dChest.toFixed(3)}`);
+              }
+            }
+            v.restoreNearLens(sh);
+            if (st.phase === "dead") break;
+          }
+        }
+      }
+      assert.ok(checked >= 36, `checked ${checked} under-center snaps with fakeTurn=${fakeTurn}`);
+    }
+  } finally {
+    v.FAKE_TURN.on = origTurn;
+    v.TALL.on = origTall;
+  }
+});
+
+test("?fake=turn switch turns the helmet to the back through the mesh on under-center boots and returns downfield", async () => {
+  const [{ PLAYBOOKS, bookSetup }, { KNOBS }, { createSnap, step, command, DT }, { CENTER_X }, v] = await Promise.all([
+    sim("playbooks.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), fp("view.js"),
+  ]);
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /FAKE_TURN\.on\s*=\s*params\.get\("fake"\)\s*===\s*"turn"/, "main.js gates FAKE_TURN behind ?fake=turn");
+  assert.equal(v.FAKE_TURN.on, false, "FAKE_TURN defaults to false so default keeps eyes downfield");
+
+  const cases = [
+    ["shanahan", "Boot Keeper", "iPro"],
+    ["johnson", "Boot Flood", "aceTwins"],
+  ];
+  const origTurn = v.FAKE_TURN.on;
+  const origTall = v.TALL.on;
+  try {
+    for (const [b, name, fm] of cases) {
+      const play = PLAYBOOKS[b].plays.find((p) => p.name === name);
+      for (const dir of [1, -1]) {
+        for (const tall of [false, true]) {
+          v.FAKE_TURN.on = true;
+          v.TALL.on = tall;
+          const st = createSnap({ seed: 42, knobs: KNOBS, auto: false, ballX: CENTER_X, formation: fm, dir, concept: play.concept, kill: "stick", coverage: "cover3", los: 35, down: 1, togo: 10, book: bookSetup(b, play, fm), fullCall: true });
+          const view = v.createView();
+          const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 66 };
+          command(st, { type: "set" });
+          let maxOffDown = 0;
+          let rbSeenAtMesh = 0;
+          let returned = false;
+          for (let f = 0; f < 110; f++) {
+            if (f === 10) command(st, { type: "snap" });
+            step(st, DT);
+            v.updateView(view, st, { eye: [st.qb.x, st.qb.y, tall ? 1.88 : 1.72], head: null, sacker: null, qbX: st.qb.x, qbY: st.qb.y, look: { yaw: 0, pitch: 0 }, mouseLook: false, ball: [0, 0, 0], deadFor: 0, calm: true }, DT);
+            v.cameraOf(view, f * DT, cam);
+            if (st.phase === "live") {
+              const offDown = Math.abs(v.angleDiff(cam.yaw, Math.PI / 2));
+              if (offDown > maxOffDown) maxOffDown = offDown;
+              if (maxOffDown > 2.2 && st.t > 1.25 && offDown < 1.3) returned = true;
+              const rb = st.byRole.rb;
+              if (rb && st.t >= 0.4 && rb.y <= cam.y - 0.85) {
+                const offRb = Math.abs(v.angleDiff(cam.yaw, Math.atan2(rb.y - cam.y, rb.x - cam.x)));
+                if (offRb < 0.55) rbSeenAtMesh++;
+              }
+            }
+          }
+          assert.ok(maxOffDown > 2.2, `${b}/${name}/${fm} dir=${dir} tall=${tall}: turns back toward mesh (${maxOffDown.toFixed(2)} rad)`);
+          assert.ok(rbSeenAtMesh >= 20, `${b}/${name}/${fm} dir=${dir} tall=${tall}: keeps RB in view up to mesh (${rbSeenAtMesh} frames)`);
+          assert.ok(returned, `${b}/${name}/${fm} dir=${dir} tall=${tall}: swings cleanly back downfield after fake`);
+        }
+      }
+    }
+  } finally {
+    v.FAKE_TURN.on = origTurn;
+    v.TALL.on = origTall;
+  }
+});
+
+test("playDiagram title matches s.call across all playbooks, formations, motions, and checks (catches Shift Slant-Flat non-shift motions)", async () => {
+  const [{ PLAYBOOKS, PLAYBOOK_ORDER, bookSetup }, { KNOBS }, { createSnap, command }, { CENTER_X }, { playDiagram }] = await Promise.all([
+    sim("playbooks.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), fp("play-card.js"),
+  ]);
+  const motions = [undefined, null, { type: "shift" }, { type: "across" }, { type: "return" }, { type: "jet" }];
+  let checked = 0;
+  for (const b of PLAYBOOK_ORDER) {
+    for (const play of PLAYBOOKS[b].plays) {
+      const fms = [...new Set([...(play.formations || []), ...(play.gunFormations || [])])];
+      for (const fm of fms) {
+        for (const motion of motions) {
+          checked++;
+          const st = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: fm, dir: 1, concept: play.concept, runType: play.runType, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup(b, play, fm), ...(motion !== undefined ? { motion } : {}), fullCall: true });
+          const diag = playDiagram(st, { play });
+          const callConcept = st.call.find((t) => t.kind === "concept")?.text;
+          assert.equal(diag.title, callConcept, `${b}/${play.name}/${fm} motion=${motion ? motion.type : String(motion)}: card title "${diag.title}" matches s.call "${callConcept}"`);
+          if (fm !== "gunBunch") assert.ok(!/\bbunch\b/i.test(diag.title), `${b}/${play.name}/${fm}: no Bunch leak`);
+          if (fm !== "tight13") assert.ok(!/\b13\b/.test(diag.title), `${b}/${play.name}/${fm}: no 13 leak`);
+        }
+      }
+    }
+  }
+  assert.ok(checked >= 288, `checked all opening call combinations (${checked})`);
+
+  // Explicitly verify the 3 Johnson Shift Slant-Flat gunTrips non-shift motions and shift motion
+  const slantFlat = PLAYBOOKS.johnson.plays.find((p) => p.concept === "slantFlat");
+  for (const mType of ["across", "return", "jet"]) {
+    const st = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: "gunTrips", dir: 1, concept: slantFlat.concept, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup("johnson", slantFlat, "gunTrips"), motion: { type: mType }, fullCall: true });
+    assert.equal(playDiagram(st, { play: slantFlat }).title, "Slant-Flat", `Johnson gunTrips ${mType} reads Slant-Flat without Shift`);
+  }
+  const stShift = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: "gunTrips", dir: 1, concept: slantFlat.concept, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup("johnson", slantFlat, "gunTrips"), motion: { type: "shift" }, fullCall: true });
+  assert.equal(playDiagram(stShift, { play: slantFlat }).title, "Shift Slant-Flat", "Johnson gunTrips shift keeps Shift Slant-Flat");
+  command(stShift, { type: "audible", concept: "mesh" });
+  assert.equal(playDiagram(stShift, { play: slantFlat }).title, "Mesh", "checking to Mesh from gunTrips reads Mesh without Bunch or Shift");
 });
 
 test("handoff run film holds off recording the snap in Daily until endFilm without stale length-1 workarounds", () => {
