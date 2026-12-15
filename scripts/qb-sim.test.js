@@ -7006,16 +7006,23 @@ test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence
     assert.ok(m.engine.readyToSnap(sJet) && sJet.motion && !sJet.motion.done, "jet motion stays snap-in-flight");
   }
 
-  // 2. Landmark arrival and zero 3D frame jumps >= 0.30 yd on key Daily repros (2027-01-08 mcvay, 2027-01-17 mccarthy, 2027-01-20 mccarthy).
-  for (const [date, bookId] of [["2027-01-08", "mcvay"], ["2027-01-17", "mccarthy"], ["2027-01-20", "mccarthy"]]) {
+  // 2. Landmark arrival and zero 3D frame jumps >= 0.30 yd on key Daily repros through snapSetup.
+  for (const [date, bookId, lineCall] of [["2027-01-03", "reid", "dummy"], ["2027-01-17", "mccarthy", null], ["2027-01-20", "mccarthy", null]]) {
     const game = dailyOf(m, bookId, date);
     const sc = game.scenarios[0];
-    const s = m.engine.createSnap({ ...sc, knobs: m.knobs.KNOBS, book: game.book, auto: true });
+    const s = m.engine.createSnap(m.game.snapSetup(game, sc));
     m.engine.command(s, { type: "set" });
     const before = createBefore();
     let maxDrawn = 0;
     let prev = null;
-    for (let i = 0; i < 600 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) {
+    let called = !lineCall;
+    let reachedReady = false;
+    let readySnapErr = 0;
+    for (let i = 0; i < 600 && s.phase === "presnap"; i++) {
+      if (!called && s.t >= 0.45 && (!s.motion || s.motion.done)) {
+        m.engine.command(s, { type: lineCall });
+        called = true;
+      }
       m.engine.step(s, m.engine.DT);
       before.update(s, { now: s.t, scale: 1 });
       const cur = new Map();
@@ -7031,21 +7038,26 @@ test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence
         }
       }
       prev = cur;
+      if (!reachedReady && called && m.engine.readyToSnap(s) && (!s.motion || s.motion.done)) {
+        reachedReady = true;
+        assert.ok(!s.realign || !s.realign.active, `${date}/${bookId}: no defender still parked or running past readyToSnap`);
+        for (const d of s.defense) {
+          const tell = s.tell || 0;
+          const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+          let k = tell;
+          if (blitzer) k = Math.min(1, tell * 1.25);
+          if (def.COVERAGES[s.coverageKey].fake && !blitzer && d.y - s.los < 3) k = 0;
+          const gx = d.show.x + (d.truePre.x - d.show.x) * k;
+          const gy = d.show.y + (d.truePre.y - d.show.y) * k;
+          const err = Math.hypot(d.x - gx, d.y - gy);
+          if (err > readySnapErr) readySnapErr = err;
+        }
+        break;
+      }
     }
-    assert.ok(m.engine.readyToSnap(s), `${date}/${bookId}: reached readyToSnap`);
+    assert.ok(reachedReady, `${date}/${bookId}: reached readyToSnap`);
     assert.ok(maxDrawn < 0.30, `${date}/${bookId}: max drawn 3D step ${maxDrawn.toFixed(4)} yd >= 0.30 yd`);
-    assert.ok(!s.realign || !s.realign.active, `${date}/${bookId}: no defender still parked or running past readyToSnap`);
-    for (const d of s.defense) {
-      const tell = s.tell || 0;
-      const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
-      let k = tell;
-      if (blitzer) k = Math.min(1, tell * 1.25);
-      if (def.COVERAGES[s.coverageKey].fake && !blitzer && d.y - s.los < 3) k = 0;
-      const gx = d.show.x + (d.truePre.x - d.show.x) * k;
-      const gy = d.show.y + (d.truePre.y - d.show.y) * k;
-      const err = Math.hypot(d.x - gx, d.y - gy);
-      assert.ok(err <= 0.35, `${date}/${bookId} ${d.id}: landmark error ${err.toFixed(3)} yd > 0.35 yd`);
-    }
+    assert.ok(readySnapErr <= 0.25, `${date}/${bookId}: worst landmark error ${readySnapErr.toFixed(3)} yd > 0.25 yd`);
   }
 
   // 3. Base/nickel zone motion bump keeps underneath zone defenders on their side of the ball; no delay of game at 7.0/7.5/8.0 s clocks.
@@ -7071,26 +7083,58 @@ test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence
     }
   }
 
-  // 4. Hard 1.20 yd tell-tick cap (including separation kick) and opt-in tellAtSpawn (off by default).
+  // 4. Hard 1.20 yd tell-tick cap (including separation kick), 0.25 s tell-step cooldown on line calls, and opt-in tellAtSpawn (off by default).
   const sDefault = m.engine.createSnap(setup(m, { seed: 9, los: 35, formation: "gunTrips", concept: "smash", kill: "stick", coverage: "cover1", shownShell: "2", playClock: 10 }));
   const sOptIn = m.engine.createSnap(setup(m, { seed: 9, los: 35, formation: "gunTrips", concept: "smash", kill: "stick", coverage: "cover1", shownShell: "2", playClock: 10, tellAtSpawn: true }));
   assert.equal(sDefault.tell || 0, 0, "tellAtSpawn defaults to false (tell starts at 0)");
   assert.ok(sOptIn.tell > 0, `tellAtSpawn: true places defenders at initial clock tell (${sOptIn.tell.toFixed(3)})`);
   let maxTellStep = 0;
+  let maxTell12Hz = 0;
   for (const call of [{ type: "hardCount" }, { type: "dummy" }]) {
     const s = m.engine.createSnap(setup(m, { seed: 42, los: 35, formation: "gunTrips", concept: "smash", kill: "stick", coverage: "cover1", shownShell: "2", playClock: 25 }));
-    m.engine.command(s, call);
-    for (let i = 0; i < 600 && s.phase === "presnap"; i++) {
+    m.engine.command(s, { type: "set" });
+    const before12 = createBefore();
+    before12.update(s, { now: s.t, scale: 1 });
+    let prev12 = new Map(s.defense.map((d) => {
+      const o = before12.get(d.id);
+      return [d.id, { x: d.x + (o ? o.dx : 0), y: d.y + (o ? o.dy : 0) }];
+    }));
+    let lastMoveT = null;
+    let called = false;
+    for (let i = 1; i <= 600 && s.phase === "presnap"; i++) {
+      if (!called && s.t >= 0.45) {
+        m.engine.command(s, call);
+        called = true;
+      }
       const prev = s.defense.map((d) => ({ x: d.x, y: d.y }));
       m.engine.step(s, m.engine.DT);
+      let tickMax = 0;
       for (let j = 0; j < s.defense.length; j++) {
         const d = s.defense[j];
         const stepYd = Math.hypot(d.x - prev[j].x, d.y - prev[j].y);
         if (stepYd > maxTellStep) maxTellStep = stepYd;
+        if (stepYd > tickMax) tickMax = stepYd;
+      }
+      if (tickMax > 0.05) {
+        if (lastMoveT !== null) assert.ok(s.t - lastMoveT >= 0.24, `${call.type}: moving tell steps spaced by ${(s.t - lastMoveT).toFixed(3)} s < 0.24 s`);
+        lastMoveT = s.t;
+      }
+      if (i % 5 === 0) {
+        before12.update(s, { now: s.t, scale: 1 });
+        for (const d of s.defense) {
+          const o = before12.get(d.id);
+          const ax = d.x + (o ? o.dx : 0);
+          const ay = d.y + (o ? o.dy : 0);
+          const p = prev12.get(d.id);
+          const step12 = Math.hypot(ax - p.x, ay - p.y);
+          if (step12 > maxTell12Hz) maxTell12Hz = step12;
+          prev12.set(d.id, { x: ax, y: ay });
+        }
       }
     }
   }
   assert.ok(maxTellStep <= 1.2005, `tell-tick step capped at <= 1.20 yd including separation (saw ${maxTellStep.toFixed(4)} yd)`);
+  assert.ok(maxTell12Hz < 1.50, `stalled 12 Hz drawn step stayed below STEP.most 1.50 yd (saw ${maxTell12Hz.toFixed(4)} yd)`);
 
   // 5. Live pre-snap realignment velocity is preserved into snap() rather than zeroed.
   {

@@ -2064,14 +2064,17 @@ function stepTellTick(state, tell) {
       }
     }
   }
+  let anyMoved = false;
   for (let i = 0; i < state.defense.length; i++) {
     const d = state.defense[i];
     if (skip(d)) continue;
+    if (hypot(next[i].x - orig[i].x, next[i].y - orig[i].y) > 1e-4) anyMoved = true;
     d.x = next[i].x;
     d.y = next[i].y;
     d.vx = 0;
     d.vy = 0;
   }
+  if (anyMoved) state.lastTellStepT = state.t;
 }
 
 function postMotionTargets(state, m) {
@@ -3339,8 +3342,14 @@ function presnapStep(state, dt) {
   }
   // Tells: as the clock runs down, defenders drift from the look they show to
   // where they really need to be. Hard counts make them flinch early.
+  // Keep at least half a SNAP_TICK between moving tell steps so a line call
+  // that burns playClock right before a 0.5 s boundary never stacks two
+  // 1.20 yd steps into consecutive ticks (which would exceed gameday's 1.50 yd
+  // STEP.most inside a stalled 12 Hz frame).
   const tick = tickOf(state.playClock);
-  const stepNow = state.atLine && state.tellTick !== tick;
+  const tellCooled =
+    state.lastTellStepT === undefined || state.t - state.lastTellStepT >= SNAP_TICK * 0.5 - 1e-4;
+  const stepNow = state.atLine && state.tellTick !== tick && tellCooled;
   if (stepNow) state.tellTick = tick;
   const tell = tellAt(state, tick * SNAP_TICK);
   state.tell = tell;
