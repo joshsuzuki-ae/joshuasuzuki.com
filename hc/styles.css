@@ -2349,6 +2349,7 @@ html[data-look="gameday"] .hc .scorebug {
 
 html[data-look="gameday"] .hc .scorebug > span {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   height: 100%;
   padding: 0 11px;
@@ -2562,6 +2563,8 @@ html[data-look="gameday"] .hc-look-row select {
   }
 
   html[data-look="gameday"] .hc .scorebug > span {
+    flex: 0 0 auto;
+    white-space: nowrap;
     padding: 0 9px;
     font-size: 15px;
     background: transparent;

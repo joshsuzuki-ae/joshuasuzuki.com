@@ -6325,3 +6325,228 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
   assert.ok(resolved, "free crossing pair must flip to their true raw sides after passing");
 });
 
+test("freed edge rusher clears beaten tackle, portrait 1.75x locks stay tight, 2D Duo end eases smoothly, and 430px scorebug does not shrink", async () => {
+  if (!globalThis.location) globalThis.location = { search: "" };
+  const m = await modules();
+  const pic = await load("hc/js/picture.js");
+  const { createMotion, createApart, whoFalls } = await load("qb/js/gameday/motion.js");
+  const { FORMATIONS } = m.offense;
+  const team = m.roster.createTeam();
+
+  // 1. Freed LE on Shanahan Drift (Gun Trips vs Cover 1, seed 8) stays clear of beaten LT
+  //    at both 60 Hz and stalled 12 Hz, including after the ball leaves the QB's hand.
+  const driftCall = m.call.normalizeCall({
+    book: "shanahan",
+    personnel: "11",
+    formation: "gunTrips",
+    dir: 1,
+    motion: "none",
+    protection: "slide",
+    play: "drift",
+    tempo: "normal",
+  });
+  for (const cfg of [
+    { label: "nickel-pa04", dp: "nickel", blitz: 5, paBite: 0.4 },
+    { label: "nickel-pa05", dp: "nickel", blitz: 5, paBite: 0.5 },
+    { label: "base-b6", dp: "base", blitz: 6, paBite: null },
+  ]) {
+    for (const hz of [60, 12]) {
+      const stepN = hz === 60 ? 1 : 5;
+      const dt = stepN / 60;
+      const play = m.snap.createPlay({
+        call: driftCall,
+        defense: {
+          coverage: "cover1",
+          personnel: cfg.dp,
+          front: "four",
+          blitz: cfg.blitz,
+          press: 0,
+          disguise: 0,
+          shell: null,
+          leverage: 0,
+          ...(cfg.paBite != null ? { paBite: cfg.paBite } : {}),
+        },
+        sit: { down: 1, togo: 10, los: 35, quarter: 1, clock: 900, margin: 0, ballX: 26.67, hash: 0 },
+        seed: 8,
+        team,
+        lineup: m.roster.lineupFor(team, FORMATIONS.gunTrips),
+      });
+      const sep = pic.createDrawnSeparator();
+      const motion = createMotion();
+      const apart = createApart();
+      let now = 0;
+      let sawFree = false;
+      let minFreeD = Infinity;
+      for (let f = 0; f < 900; f++) {
+        for (let k = 0; k < stepN && !play.result; k++) play.tick();
+        now += dt;
+        const s = play.state;
+        const dead = s.phase === "dead";
+        const presnap = s.phase === "presnap";
+        const restore = sep.apply(s, { figScale: 1.14, dt, cut: f === 0, on3d: true });
+        try {
+          const ctx = { state: s, snap: f === 0, deadFor: 0, replay: false, huddle: false, fallers: null };
+          const list = [...s.offense, ...s.defense].map((p) => ({
+            p,
+            pose: motion.pose(p, ctx, now, null, null),
+            x: p.x,
+            y: p.y,
+            v: null,
+          }));
+          if (!dead) apart.update(list, 1.14, dt, f === 0, !presnap);
+          if (!presnap && !dead) {
+            const lt = list.find((it) => it.p.id === "o_LT");
+            const le = list.find((it) => it.p.id === "d_LE");
+            if (lt && le && le.p.rush && le.p.rush.phase === "free" && le.p.rush.blockerId === "o_LT") {
+              sawFree = true;
+              const d = Math.hypot(lt.x - le.x, lt.y - le.y);
+              if (d < minFreeD) minFreeD = d;
+            }
+          }
+        } finally {
+          restore();
+        }
+        if (dead) break;
+      }
+      assert.ok(sawFree, `${cfg.label} (${hz}Hz): expected d_LE to beat o_LT into free phase`);
+      assert.ok(minFreeD >= 0.75, `${cfg.label} (${hz}Hz): freed d_LE clipped beaten o_LT at ${minFreeD.toFixed(3)} yd`);
+    }
+  }
+
+  // 2. Portrait 3D figScale=1.75: engaged RG-RDT lock does not compound past motion.js's floor.
+  {
+    const play = m.snap.createPlay({
+      call: driftCall,
+      defense: { coverage: "cover1", personnel: "nickel", front: "four", blitz: 5, press: 0, disguise: 0, shell: null, leverage: 0, paBite: 0.4 },
+      sit: { down: 1, togo: 10, los: 35, quarter: 1, clock: 900, margin: 0, ballX: 26.67, hash: 0 },
+      seed: 8,
+      team,
+      lineup: m.roster.lineupFor(team, FORMATIONS.gunTrips),
+    });
+    const sep = pic.createDrawnSeparator();
+    const motion = createMotion();
+    const apart = createApart();
+    let now = 0;
+    let maxRgRdt = 0;
+    let minRgRdt = Infinity;
+    for (let tick = 0; tick < 900; tick++) {
+      if (!play.result) play.tick();
+      now += 1 / 60;
+      const s = play.state;
+      const dead = s.phase === "dead";
+      const presnap = s.phase === "presnap";
+      const restore = sep.apply(s, { figScale: 1.75, dt: 1 / 60, cut: tick === 0, on3d: true });
+      try {
+        const ctx = { state: s, snap: tick === 0, deadFor: 0, replay: false, huddle: false, fallers: null };
+        const list = [...s.offense, ...s.defense].map((p) => ({
+          p,
+          pose: motion.pose(p, ctx, now, null, null),
+          x: p.x,
+          y: p.y,
+          v: null,
+        }));
+        if (!dead) apart.update(list, 1.75, 1 / 60, tick === 0, !presnap);
+        if (!presnap && !dead) {
+          const rg = list.find((it) => it.p.id === "o_RG");
+          const rdt = list.find((it) => it.p.id === "d_RDT");
+          if (rg && rdt && rg.p.block?.engaged && rdt.p.rush?.phase === "engaged" && rdt.p.rush.blockerId === "o_RG") {
+            const d = Math.hypot(rg.x - rdt.x, rg.y - rdt.y);
+            if (d > maxRgRdt) maxRgRdt = d;
+            if (d < minRgRdt) minRgRdt = d;
+          }
+        }
+      } finally {
+        restore();
+      }
+      if (dead) break;
+    }
+    assert.ok(maxRgRdt <= 1.75, `portrait 1.75x RG-RDT lock widened to ${maxRgRdt.toFixed(3)} yd (> 1.75 yd)`);
+    assert.ok(minRgRdt >= 1.30, `portrait 1.75x RG-RDT lock clipped to ${minRgRdt.toFixed(3)} yd (< 1.30 yd)`);
+  }
+
+  // 3. 2D Duo run-film end (I Pro vs Cover 3, seed 7) eases dead-ball spacing with <= 0.5 yd/frame.
+  {
+    const { createRunFilm } = await load("qb/js/sim/run-film.js");
+    const duoCall = m.call.normalizeCall({
+      book: "mcvay",
+      personnel: "21",
+      formation: "iPro",
+      dir: 1,
+      motion: "none",
+      protection: "slide",
+      play: "duo",
+      tempo: "normal",
+    });
+    const W = 1280;
+    const H = 720;
+    const safe = pic.resultSafeBand({ w: W, h: H, topPx: 110, resH: 220 });
+    for (const figScale of [1.0, 1.25]) {
+      const play = m.snap.createPlay({
+        call: duoCall,
+        defense: { coverage: "cover3", personnel: "base", front: "four", blitz: 5, press: 0, disguise: 0, shell: null, leverage: 0 },
+        sit: { down: 1, togo: 10, los: 30, quarter: 1, clock: 900, margin: 0, ballX: 26.67, hash: 0 },
+        seed: 7,
+        team,
+        lineup: m.roster.lineupFor(team, FORMATIONS.iPro),
+      });
+      while (!play.result) play.tick();
+      const s = play.state;
+      s.result = play.result;
+      const film = createRunFilm(s, play.run);
+      const sep = pic.createDrawnSeparator();
+      const prev = new Map();
+      let maxMove = 0;
+      let maxWho = "";
+      let filmDone = false;
+      let deadFrames = 0;
+      let settledMinD = Infinity;
+      for (let tick = 0; tick < 600; tick++) {
+        if (!filmDone) {
+          filmDone = film.step(1 / 60);
+          if (!filmDone) m.snap.separateRunFilm(s, film);
+        }
+        const dead = s.phase === "dead";
+        const g = dead ? pic.fitResultGoal({ mode: "tv" }, s, W / H, safe, figScale, false) : null;
+        const restore = sep.apply(s, { figScale, dt: 1 / 60, cut: tick === 0, pose: g, W, H, on3d: false });
+        try {
+          const all = [...s.offense, ...s.defense];
+          for (const p of all) {
+            if (prev.has(p.id)) {
+              const [px, py] = prev.get(p.id);
+              const mv = Math.hypot(p.x - px, p.y - py);
+              if (mv > maxMove) {
+                maxMove = mv;
+                maxWho = `${p.id}@t=${s.t.toFixed(2)}(${s.phase})`;
+              }
+            }
+            prev.set(p.id, [p.x, p.y]);
+          }
+          if (dead && deadFrames === 39) {
+            const fallers = whoFalls(s);
+            for (let i = 0; i < all.length; i++) {
+              for (let j = i + 1; j < all.length; j++) {
+                if (fallers.has(all[i].id) && fallers.has(all[j].id)) continue;
+                const d = Math.hypot(all[i].x - all[j].x, all[i].y - all[j].y);
+                if (d < settledMinD) settledMinD = d;
+              }
+            }
+          }
+        } finally {
+          restore();
+        }
+        if (dead && ++deadFrames >= 40) break;
+      }
+      assert.ok(deadFrames === 40, `2D Duo (${figScale}) run film must reach dead ball and ease for 40 frames`);
+      assert.ok(maxMove <= 0.5, `2D duo_iPro_s7 (${figScale}) max single-frame move ${maxMove.toFixed(3)} yd (${maxWho}) exceeds 0.50 yd`);
+      assert.ok(settledMinD >= 0.78, `2D duo_iPro_s7 (${figScale}) settled dead-ball min clearance ${settledMinD.toFixed(3)} yd < 0.78 yd`);
+    }
+  }
+
+  // 4. Narrow 430px gameday scorebug spans must not shrink into each other.
+  const css = fs.readFileSync(path.join(ROOT, "hc/styles.css"), "utf8");
+  const scorebugSpanRule = css.match(/html\[data-look="gameday"\]\s+\.hc\s+\.scorebug\s*>\s*span\s*\{([^}]+)\}/);
+  assert.ok(scorebugSpanRule, "expected gameday .hc .scorebug > span CSS rule");
+  assert.match(scorebugSpanRule[1], /flex\s*:\s*0\s+0\s+auto/, "scorebug spans must set flex: 0 0 auto");
+  assert.match(scorebugSpanRule[1], /white-space\s*:\s*nowrap/, "scorebug spans must set white-space: nowrap");
+});
+

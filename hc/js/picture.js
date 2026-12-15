@@ -59,6 +59,7 @@ export function createDrawnSeparator() {
   const offsets = new Map();
   const lastRaw = new Map();
   const engagedDur = new Map();
+  const freeSince = new Map();
   let lastById = null;
   let deadKey = null;
   let deadTargets = null;
@@ -67,6 +68,7 @@ export function createDrawnSeparator() {
     offsets.clear();
     lastRaw.clear();
     engagedDur.clear();
+    freeSince.clear();
     lastById = null;
     deadKey = null;
     deadTargets = null;
@@ -77,10 +79,12 @@ export function createDrawnSeparator() {
       clear();
       return () => {};
     }
-    if (cut || state.byId !== lastById) {
+    const isCut = cut || state.byId !== lastById;
+    if (isCut) {
       offsets.clear();
       lastRaw.clear();
       engagedDur.clear();
+      freeSince.clear();
       lastById = state.byId || null;
       deadKey = null;
       deadTargets = null;
@@ -242,14 +246,14 @@ export function createDrawnSeparator() {
       : `${scale}`;
 
     const applyDeadEase = () => {
-      const step = !on3d || cut ? Infinity : 6.0 * Math.max(0, dt || 0);
+      const step = isCut ? Infinity : 6.0 * Math.min(Math.max(0, dt || 0), 1 / 20);
       const savedX = new Array(n);
       const savedY = new Array(n);
       for (let i = 0; i < n; i++) {
         const p = active[i];
         savedX[i] = p.x;
         savedY[i] = p.y;
-        if (fallers && fallers.has(p.id)) {
+        if (on3d && fallers && fallers.has(p.id)) {
           offsets.delete(p.id);
           continue;
         }
@@ -321,6 +325,7 @@ export function createDrawnSeparator() {
     const isLineRole = (p) => isApproachingTrench(p) || isEngagedTrench(p);
     if (presnap || dead) {
       engagedDur.clear();
+      freeSince.clear();
     } else {
       for (let i = 0; i < n; i++) {
         const p = active[i];
@@ -329,8 +334,46 @@ export function createDrawnSeparator() {
         } else {
           engagedDur.delete(p.id);
         }
+        if (p.rush && p.rush.phase === "free" && p.rush.blockerId) {
+          if (!freeSince.has(p.id)) {
+            const bl = state.byId && state.byId[p.rush.blockerId];
+            const stopped = !!(bl && bl.down > 0 && bl.down <= 0.25 && bl.block && bl.block.rusherId === p.id && !bl.block.engaged);
+            const won = stopped || p.rush.engagedT >= p.rush.winT;
+            if (won) freeSince.set(p.id, (state.t || 0) - (0.25 - (stopped ? bl.down : 0)));
+          }
+        } else {
+          freeSince.delete(p.id);
+        }
       }
     }
+    const isActiveBypassPair = (a, b) => {
+      if (!on3d || state.phase !== "live") return false;
+      let r = null;
+      let bl = null;
+      if (a.rush && a.rush.phase === "free" && a.rush.blockerId === b.id) {
+        r = a;
+        bl = b;
+      } else if (b.rush && b.rush.phase === "free" && b.rush.blockerId === a.id) {
+        r = b;
+        bl = a;
+      } else {
+        return false;
+      }
+      if (!bl.block || bl.block.engaged || bl.block.rusherId !== r.id) return false;
+      const t0 = freeSince.get(r.id);
+      if (t0 === undefined || (state.t || 0) - t0 >= 0.8) return false;
+      const qb = state.qb;
+      if (qb) {
+        const qdx = qb.x - r.x;
+        const qdy = qb.y - r.y;
+        const qd = hypot(qdx, qdy);
+        if (qd > 1e-3) {
+          const on = ((r.x - bl.x) * qdx + (r.y - bl.y) * qdy) / qd;
+          if (on >= 0.7) return false;
+        }
+      }
+      return true;
+    };
     const isFreshLine = (p) => isApproachingTrench(p) || (isEngagedTrench(p) && (engagedDur.get(p.id) || 0) <= 0.4);
     // Hold settled offsets steady after the whistle so post-whistle walkers in
     // scene.js do not drift against a shrinking root offset.
@@ -514,11 +557,7 @@ export function createDrawnSeparator() {
           if (partnerIdx[i] === j) continue;
           const b = active[j];
           if (a.id === carrierId || b.id === carrierId) continue;
-          if (
-            on3d &&
-            ((a.rush && a.rush.phase === "free" && a.rush.blockerId === b.id) ||
-              (b.rush && b.rush.phase === "free" && b.rush.blockerId === a.id))
-          ) {
+          if (isActiveBypassPair(a, b)) {
             continue;
           }
           const bLock = isTackleLocked(b);
@@ -624,17 +663,21 @@ export function createDrawnSeparator() {
             const sameLock = !presnap && !dead && partnerIdx[i] === j;
             // Match scene.js's `bodiesApart * figScale` (plus a small sway cushion
             // for pre-snap defenders and breathing room for dead-ball defender tags).
-            let minD = (bodyGirth(a) + bodyGirth(b)) * scale + 0.02;
+            // Cap engaged trench locks at 1.25x on 3D so portrait figScale (1.75)
+            // does not compound motion.js's own JOLT.minPair scaling.
+            const lockScale = on3d && sameLock ? Math.min(scale, 1.25) : scale;
+            let minD =
+              (bodyGirth(a) + bodyGirth(b)) * lockScale +
+              (on3d && sameLock && scale > 1.25 ? 0 : 0.02);
+            const freePairA = !presnap && !dead && a.rush && a.rush.phase === "free" && a.rush.blockerId === b.id;
+            const freePairB = !presnap && !dead && b.rush && b.rush.phase === "free" && b.rush.blockerId === a.id;
             if (on3d && !presnap && !dead) {
               // Let a closing tackler stay on his true path into the ball carrier.
               if ((a.id === carrierId && liveContact.has(b.id)) || (b.id === carrierId && liveContact.has(a.id))) continue;
-              // Let scene.js's freed-rusher / beaten-blocker step-aside own that single pair.
-              if (
-                (a.rush && a.rush.phase === "free" && a.rush.blockerId === b.id) ||
-                (b.rush && b.rush.phase === "free" && b.rush.blockerId === a.id)
-              ) {
-                continue;
-              }
+              // While scene.js's BY step-aside owns a freed rusher passing his beaten
+              // blocker, do not double-separate them; resume normal separation once
+              // BY finishes or the ball leaves the QB's hand.
+              if (isActiveBypassPair(a, b)) continue;
             }
             if (presnap && a.side === "D" && b.side === "D") minD += 0.08;
             if (dead && a.side === "D" && b.side === "D") minD = Math.max(minD + 0.28, 1.38);
@@ -716,6 +759,11 @@ export function createDrawnSeparator() {
                 wa = 0.15;
                 wb = 0.85;
               }
+            } else if (freePairA || freePairB) {
+              // Bend the freed rusher around his beaten blocker rather than shoving
+              // the blocker backward into adjacent pocket linemen or linebackers.
+              wa = freePairA ? 0.65 : 0.35;
+              wb = 1 - wa;
             } else if (carrierId) {
               if (a.id === carrierId && b.id !== carrierId) {
                 wa = isRunFilm ? 0 : 0.15;
