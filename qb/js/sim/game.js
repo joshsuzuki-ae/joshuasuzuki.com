@@ -8,7 +8,7 @@ import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { createSnap, command, step, autoThrowType } from "./engine.js";
 import { gradeSnap, passerRating, dayGrade } from "./grading.js";
 import { analyzeSnap } from "./oracle.js";
-import { ANSWER_WORTH, keyHasAnswer } from "./key-answer.js";
+import { keyHasAnswer } from "./key-answer.js";
 import { nflScores } from "./scores.js";
 import { sin, cos } from "./math.js";
 
@@ -266,7 +266,7 @@ function designedSnap(game, rng, sit, existing) {
   let last = null;
   const keyed = (sc) => sc.analysis && sc.analysis.bestId;
   // A snap taken in jet motion has its own key (oracle.js inMotion): it needs an answer too.
-  const inMotionWorth = (sc) => !sc.analysis.inMotion || (!!sc.analysis.inMotion.bestId && sc.analysis.inMotion.reads[0].value >= ANSWER_WORTH && !sc.analysis.inMotion.beaten);
+  const inMotionWorth = (sc) => !sc.analysis.inMotion || keyHasAnswer(sc.analysis.inMotion);
   // A Daily's answer passes the answer tests (key-answer.js keyHasAnswer: worth enough, a good throw on its fresh study, no read out-valuing it on the numbers the card shows).
   const worth = (sc) => keyHasAnswer(sc.analysis) && inMotionWorth(sc) && onlyThrowCaught(game, sc);
   const keep = (sc) => {

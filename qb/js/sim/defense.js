@@ -1,5 +1,6 @@
 import { CENTER_X, FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, NUMBERS_LEFT, NUMBERS_RIGHT } from "./field.js";
 import { clamp } from "./geom.js";
+import { hypot } from "./math.js";
 import { FORMATIONS, CONCEPTS } from "./offense.js";
 import { CONCEPT_VALUE } from "./concept-beats.js";
 
@@ -301,9 +302,21 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
   const walksOut = assign.t === "man" && (assign.pickup || role === "FS" || role === "SS" || role === "MIKE" || role === "WILL" || role === "SAM");
   if (walksOut) {
     const p = [...numbering.L, ...numbering.R, ...numbering.backs].find((q) => q.id === assign.targetId);
-    if (p && Math.abs(p.x - ballX) > (assign.pickup ? 3 : WALK_OUT)) {
+    const wide = p && Math.abs(p.x - ballX) > (assign.pickup ? 3 : WALK_OUT);
+    const condensedWr = p && p.pos === "WR";
+    // A safety manned on an inline TE walks over him when showing zero-high,
+    // showing two-high, or aligned on the opposite side of the ball (e.g. FS
+    // on strong TE in Cover 0, or SS on weak TE in Ace Twins Cover 1). Strong
+    // safety already over the strong-side TE in honest one-high stays at his
+    // normal safety depth so heavy run boxes stay true.
+    const inlineTeMismatch =
+      p &&
+      p.pos === "TE" &&
+      ((role === "FS" && shell !== "1") || (role === "SS" && (showPressure || shell === "2" || (p.x - ballX) * s < 0)));
+    if (p && (wide || condensedWr || inlineTeMismatch)) {
       const side = p.x < ballX ? -1 : 1;
-      return { x: p.x - side * 1, y: los + (showPressure ? 2 : pos === "LB" ? 4.5 : 5) };
+      const depth = !wide && inlineTeMismatch ? (showPressure ? 5 : 6.8) : showPressure ? 2 : pos === "LB" ? 4.5 : 5;
+      return { x: p.x - side * 1, y: los + depth };
     }
   }
   if (role === "LCB" || role === "RCB") {
@@ -364,6 +377,269 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
     y = los + 1.7;
   }
   return { x, y };
+}
+
+// Minimum pre-snap clearance between any two defenders (yards).
+export const MIN_DEFENDER_GAP = 1.24;
+const DEF_X_MIN = 1.3;
+const DEF_X_MAX = FIELD_WIDTH - 1.3;
+
+function defBounds(role, pos, los) {
+  if (pos === "DL" || pos === "EDGE") return { minY: los + 0.35, maxY: los + 3.0 };
+  if (role === "FS" || role === "SS") return { minY: los + 1.55, maxY: los + 19.4 };
+  if (role === "MIKE" || role === "WILL" || role === "SAM") return { minY: los + 0.65, maxY: los + 11.4 };
+  return { minY: los + 0.4, maxY: los + 19.4 };
+}
+
+function anchorTier(item, los, fixedIds) {
+  if (item.pos === "DL" || item.pos === "EDGE") return 0;
+  if (fixedIds && fixedIds.has(item.id)) return 0;
+  const dy = item.y - los;
+  if ((item.role === "LCB" || item.role === "RCB") && dy <= 2.0) return 1;
+  if (item.assign && item.assign.t === "rush" && dy <= 2.2) return 1;
+  return 2;
+}
+
+function clampDefenderSpot(item, x, y, los, ballX, x0) {
+  const b = defBounds(item.role, item.pos, los);
+  let nx = clamp(x, DEF_X_MIN, DEF_X_MAX);
+  // Keep a defender on his own side of the ball when he started clearly on one side.
+  if (Math.abs(x0 - ballX) >= 0.5) {
+    if (x0 < ballX) nx = Math.min(nx, ballX - 0.15);
+    else nx = Math.max(nx, ballX + 0.15);
+  }
+  const ny = clamp(y, b.minY, b.maxY);
+  return { x: nx, y: ny };
+}
+
+// Resolve pre-snap pairs closer than `gap` with the smallest move that respects
+// anchor tiers: down linemen never move, pressed corners and on-line rushers
+// hold against off-ball defenders, off-ball men take pure depth against an
+// anchor, and equal-tier pairs share the separation.
+export function separateDefenders(items, { ballX, los, gap = MIN_DEFENDER_GAP, fixedIds = null } = {}) {
+  const n = items.length;
+  const x0 = items.map((it) => it.x);
+  const tiers = items.map((it) => anchorTier(it, los, fixedIds));
+  for (let i = 0; i < n; i++) {
+    const c = clampDefenderSpot(items[i], items[i].x, items[i].y, los, ballX, x0[i]);
+    items[i].x = c.x;
+    items[i].y = c.y;
+  }
+  for (let iter = 0; iter < 24; iter++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const a = items[i];
+        const b = items[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = hypot(dx, dy);
+        if (dist >= gap - 1e-6) continue;
+        const ta = tiers[i];
+        const tb = tiers[j];
+        if (ta === 0 && tb === 0) continue;
+        let wA = 0.5;
+        let wB = 0.5;
+        if (ta < tb) {
+          wA = 0;
+          wB = 1;
+        } else if (tb < ta) {
+          wA = 1;
+          wB = 0;
+        } else {
+          const rushA = a.assign && a.assign.t === "rush";
+          const rushB = b.assign && b.assign.t === "rush";
+          if (rushA !== rushB) {
+            wA = rushA ? 0.25 : 0.75;
+            wB = rushB ? 0.25 : 0.75;
+          }
+        }
+        const adx = Math.abs(dx);
+        const ady = Math.abs(dy);
+        if (wA === 0 || wB === 0) {
+          // One anchor, one mover: take pure depth behind the anchor first.
+          const anchor = wA === 0 ? a : b;
+          const mover = wA === 0 ? b : a;
+          const mIdx = wA === 0 ? j : i;
+          const bnd = defBounds(mover.role, mover.pos, los);
+          const needDy = Math.sqrt(Math.max(0, gap * gap - adx * adx));
+          const deepY = anchor.y + needDy;
+          const shallowY = anchor.y - needDy;
+          let nx = mover.x;
+          let ny = mover.y;
+          if (mover.y >= anchor.y - 0.35 && deepY <= bnd.maxY) {
+            ny = deepY;
+          } else if (mover.y < anchor.y - 0.35 && shallowY >= bnd.minY) {
+            ny = shallowY;
+          } else if (deepY <= bnd.maxY) {
+            ny = deepY;
+          } else {
+            // Fallback radial push if depth bounds cannot absorb the full gap.
+            const ux = dist > 1e-4 ? (mover.x - anchor.x) / dist : mover.x >= ballX ? 1 : -1;
+            const uy = dist > 1e-4 ? (mover.y - anchor.y) / dist : 0;
+            const push = gap - dist;
+            nx = mover.x + ux * push;
+            ny = mover.y + uy * push;
+          }
+          const c = clampDefenderSpot(mover, nx, ny, los, ballX, x0[mIdx]);
+          mover.x = c.x;
+          mover.y = c.y;
+          moved = true;
+          continue;
+        }
+        // Equal-tier pair: share the smallest move. Side-by-side at nearly the
+        // same depth takes a tiny shared lateral+depth step; otherwise pure
+        // depth stagger so neither defender drifts off his horizontal landmark.
+        if (ady < 0.25 && adx >= 0.65) {
+          const push = gap - dist;
+          const sx = dx >= 0 ? 1 : -1;
+          const ux = dx / dist;
+          const uy = dy / dist;
+          const ca = clampDefenderSpot(a, a.x - ux * push * wA, a.y - uy * push * wA, los, ballX, x0[i]);
+          const cb = clampDefenderSpot(b, b.x + ux * push * wB, b.y + uy * push * wB, los, ballX, x0[j]);
+          // If clamping ate part of the horizontal push, absorb the rest in depth.
+          a.x = ca.x;
+          a.y = ca.y;
+          b.x = cb.x;
+          b.y = cb.y;
+          if (hypot(b.x - a.x, b.y - a.y) < gap - 1e-4) {
+            const needDy = Math.sqrt(Math.max(0, gap * gap - (b.x - a.x) * (b.x - a.x)));
+            const midY = (a.y + b.y) / 2;
+            const signY = a.y <= b.y ? 1 : -1;
+            const c2a = clampDefenderSpot(a, a.x, midY - signY * needDy * wA, los, ballX, x0[i]);
+            const c2b = clampDefenderSpot(b, b.x, midY + signY * needDy * wB, los, ballX, x0[j]);
+            a.x = c2a.x;
+            a.y = c2a.y;
+            b.x = c2b.x;
+            b.y = c2b.y;
+          }
+          void sx;
+        } else {
+          const needDy = Math.sqrt(Math.max(0, gap * gap - adx * adx));
+          const extra = Math.max(0, needDy - ady);
+          const aFirst = a.y < b.y || (a.y === b.y && i < j);
+          const top = aFirst ? a : b;
+          const bot = aFirst ? b : a;
+          const tIdx = aFirst ? i : j;
+          const bIdx = aFirst ? j : i;
+          const wTop = aFirst ? wA : wB;
+          const wBot = aFirst ? wB : wA;
+          const bTop = defBounds(top.role, top.pos, los);
+          const bBot = defBounds(bot.role, bot.pos, los);
+          let dTop = Math.min(extra * wTop, Math.max(0, top.y - bTop.minY));
+          let dBot = Math.min(extra - dTop, Math.max(0, bBot.maxY - bot.y));
+          if (dTop + dBot < extra - 1e-4) {
+            dTop = Math.min(extra - dBot, Math.max(0, top.y - bTop.minY));
+          }
+          top.y = clamp(top.y - dTop, bTop.minY, bTop.maxY);
+          bot.y = clamp(bot.y + dBot, bBot.minY, bBot.maxY);
+          // Fallback if vertical bounds still leave them < gap.
+          if (hypot(bot.x - top.x, bot.y - top.y) < gap - 1e-4) {
+            const needDx = Math.sqrt(Math.max(0, gap * gap - (bot.y - top.y) * (bot.y - top.y)));
+            const remX = Math.max(0, needDx - Math.abs(bot.x - top.x));
+            const sgn = bot.x >= top.x ? 1 : -1;
+            const cTop = clampDefenderSpot(top, top.x - sgn * remX * wTop, top.y, los, ballX, x0[tIdx]);
+            const cBot = clampDefenderSpot(bot, bot.x + sgn * remX * wBot, bot.y, los, ballX, x0[bIdx]);
+            top.x = cTop.x;
+            bot.x = cBot.x;
+          }
+        }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return items;
+}
+
+// Keep disguised defenders clear of each other along their pre-snap tell paths
+// (show -> truePre at tell = 0.25, 0.5, 0.75, 1.0) without disturbing anchors.
+export function separateTellPaths(defense, { ballX, los, fake = false, gap = MIN_DEFENDER_GAP } = {}) {
+  const n = defense.length;
+  const origShowX = defense.map((d) => d.show.x);
+  const origTrueX = defense.map((d) => d.truePre.x);
+  const kFor = (d, tell) => {
+    const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+    let k = blitzer ? Math.min(1, tell * 1.25) : tell;
+    if (fake && !blitzer && d.show.y - los < 3) k = 0;
+    return k;
+  };
+  const syncSep = () => {
+    const showItems = defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.show.x, y: d.show.y }));
+    const trueItems = defense.map((d) => ({ id: d.id, role: d.role, pos: d.pos, assign: d.ai.assign, x: d.truePre.x, y: d.truePre.y }));
+    separateDefenders(showItems, { ballX, los, gap });
+    separateDefenders(trueItems, { ballX, los, gap });
+    for (let i = 0; i < n; i++) {
+      defense[i].show = { x: showItems[i].x, y: showItems[i].y };
+      defense[i].truePre = { x: trueItems[i].x, y: trueItems[i].y };
+    }
+  };
+  for (let iter = 0; iter < 16; iter++) {
+    let worst = null;
+    for (const tell of [0.25, 0.5, 0.75, 1.0]) {
+      const pts = defense.map((d) => {
+        const k = kFor(d, tell);
+        return { k, x: d.show.x + (d.truePre.x - d.show.x) * k, y: d.show.y + (d.truePre.y - d.show.y) * k };
+      });
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) {
+          const dist = hypot(pts[j].x - pts[i].x, pts[j].y - pts[i].y);
+          if (dist < gap - 1e-4 && (!worst || dist < worst.dist)) {
+            worst = { i, j, tell, dist, pi: pts[i], pj: pts[j] };
+          }
+        }
+      }
+    }
+    if (!worst) break;
+    const { i, j, dist, pi, pj } = worst;
+    const a = defense[i];
+    const b = defense[j];
+    const ta = anchorTier({ ...a, assign: a.ai.assign, y: pi.y }, los);
+    const tb = anchorTier({ ...b, assign: b.ai.assign, y: pj.y }, los);
+    let wA = ta < tb ? 0 : tb < ta ? 1 : 0.5;
+    let wB = ta < tb ? 1 : tb < ta ? 0 : 0.5;
+    if (ta === 0 && tb === 0) break;
+    const dx = pj.x - pi.x;
+    const dy = pj.y - pi.y;
+    const crossingY = (a.show.y - b.show.y) * (a.truePre.y - b.truePre.y) <= 0;
+    const need = gap - dist + 0.04;
+    if (crossingY) {
+      // Paths swap depth along the same vertical lane: separate horizontally
+      // (outside man outward, inside man inward) across both endpoints.
+      const outA = Math.abs(pi.x - ballX);
+      const outB = Math.abs(pj.x - ballX);
+      const sgn = Math.abs(dx) > 0.05 ? Math.sign(dx) : outB >= outA ? (pj.x >= ballX ? 1 : -1) : (pi.x >= ballX ? -1 : 1);
+      const pushX = Math.max(need, gap - Math.abs(dx) + 0.04);
+      if (wA > 0) {
+        const cs = clampDefenderSpot(a, a.show.x - sgn * pushX * wA, a.show.y, los, ballX, origShowX[i]);
+        const ct = clampDefenderSpot(a, a.truePre.x - sgn * pushX * wA, a.truePre.y, los, ballX, origTrueX[i]);
+        a.show = cs;
+        a.truePre = ct;
+      }
+      if (wB > 0) {
+        const cs = clampDefenderSpot(b, b.show.x + sgn * pushX * wB, b.show.y, los, ballX, origShowX[j]);
+        const ct = clampDefenderSpot(b, b.truePre.x + sgn * pushX * wB, b.truePre.y, los, ballX, origTrueX[j]);
+        b.show = cs;
+        b.truePre = ct;
+      }
+    } else {
+      const ux = dist > 1e-4 ? dx / dist : 0;
+      const uy = dist > 1e-4 ? dy / dist : 1;
+      const applyPush = (d, idx, k, sign, w) => {
+        if (w <= 0) return;
+        const sW = 1 - k;
+        const tW = k;
+        const denom = sW * sW + tW * tW || 1;
+        const ds = (need * w * sW) / denom;
+        const dt = (need * w * tW) / denom;
+        d.show = clampDefenderSpot(d, d.show.x + sign * ux * ds, d.show.y + sign * uy * ds, los, ballX, origShowX[idx]);
+        d.truePre = clampDefenderSpot(d, d.truePre.x + sign * ux * dt, d.truePre.y + sign * uy * dt, los, ballX, origTrueX[idx]);
+      };
+      applyPush(a, i, pi.k, -1, wA);
+      applyPush(b, j, pj.k, 1, wB);
+    }
+    syncSep();
+  }
 }
 
 // Play-action is only as good as the fake. What a run fake does to a defense

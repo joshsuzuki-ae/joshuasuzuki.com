@@ -5906,3 +5906,178 @@ test("shared engine fixes: motion man stops and squares up on set, shifts hold a
     assert.ok(afterAud.includes("21 Personnel") && afterAud.some((t) => /Brown Left/.test(t)) && afterAud.includes("Audible → Smash"), `audible keeps book voice: ${afterAud.join(" | ")}`);
   }
 });
+
+test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell/post-motion without costing man, zone, or blitz jobs", async () => {
+  const m = await load();
+  const defMod = await sim("defense.js");
+  const offMod = await sim("offense.js");
+  const fld = await sim("field.js");
+  const hashes = [fld.HASH_LEFT, fld.CENTER_X, fld.HASH_RIGHT];
+  const los = 35;
+
+  const checkSpacing = (s, tag, snapLos = los) => {
+    for (const kind of ["show", "truePre"]) {
+      for (let i = 0; i < s.defense.length; i++) {
+        const a = s.defense[i];
+        const dy = a[kind].y - snapLos;
+        assert.ok(dy >= 0.35, `${a.role} neutral zone (${dy.toFixed(2)}, ${kind}) in ${tag}`);
+        assert.ok(a[kind].x >= 1.2 && a[kind].x <= 52.1, `${a.role} sideline (x=${a[kind].x.toFixed(2)}, ${kind}) in ${tag}`);
+        if (a.role === "FS" || a.role === "SS") assert.ok(dy >= 1.5 && dy <= 19.5, `${a.role} safety depth (${dy.toFixed(2)}, ${kind}) in ${tag}`);
+        if (a.role === "MIKE" || a.role === "WILL" || a.role === "SAM") assert.ok(dy >= 0.6 && dy <= 11.5, `${a.role} LB depth (${dy.toFixed(2)}, ${kind}) in ${tag}`);
+        for (let j = i + 1; j < s.defense.length; j++) {
+          const b = s.defense[j];
+          const dist = Math.hypot(a[kind].x - b[kind].x, a[kind].y - b[kind].y);
+          assert.ok(dist >= 1.2, `${a.role}/${b.role} stacked (${dist.toFixed(3)} yd, ${kind}) in ${tag}`);
+        }
+      }
+      for (const d of s.defense) {
+        if (d.ai.assign.t !== "man") continue;
+        const tgt = s.byId[d.ai.assign.targetId];
+        if (!tgt || tgt.pos === "RB" || tgt.pos === "FB") continue;
+        const dx = Math.abs(d[kind].x - tgt.x);
+        assert.ok(dx <= 8, `${d.role} on ${tgt.id}(${tgt.pos}) starts ${dx.toFixed(2)} yd across (${kind}) in ${tag}`);
+      }
+    }
+    if (s.disguised) {
+      const cov = defMod.COVERAGES[s.coverageKey];
+      for (const tell of [0.25, 0.5, 0.75, 1]) {
+        const pts = s.defense.map((d) => {
+          const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+          let k = blitzer ? Math.min(1, tell * 1.25) : tell;
+          if (cov.fake && !blitzer && d.show.y - snapLos < 3) k = 0;
+          return { role: d.role, x: d.show.x + (d.truePre.x - d.show.x) * k, y: d.show.y + (d.truePre.y - d.show.y) * k };
+        });
+        for (let i = 0; i < pts.length; i++) {
+          for (let j = i + 1; j < pts.length; j++) {
+            const dist = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y);
+            assert.ok(dist >= 1.2, `${pts[i].role}/${pts[j].role} stacked mid-tell (${dist.toFixed(3)} yd, tell=${tell}) in ${tag}`);
+          }
+        }
+      }
+    }
+  };
+
+  // 1. Exhaustive pre-snap sweep across all named formations, coverages, hashes, directions, shells, press, condensed, personnels, and edge LOS.
+  for (const fk of Object.keys(offMod.FORMATIONS)) {
+    for (const ck of Object.keys(defMod.COVERAGES)) {
+      for (const ballX of hashes) {
+        for (const dir of [1, -1]) {
+          for (const sh of ["0", "1", "2"]) {
+            for (const press of [false, true]) {
+              for (const condensed of [false, true]) {
+                const s = m.engine.createSnap({
+                  seed: 42, knobs: m.knobs.KNOBS, los, ballX, dir, down: 1, togo: 10,
+                  formation: fk, concept: "smash", kill: "stick", coverage: ck,
+                  shownShell: sh, press, book: condensed ? { id: "mcvay", condensed: true, mechanics: [], mods: {} } : null,
+                });
+                checkSpacing(s, `${fk}/${ck}/x=${ballX.toFixed(1)}/dir=${dir}/sh=${sh}/p=${press}/c=${condensed}`);
+              }
+            }
+          }
+        }
+      }
+      for (const pers of ["base", "nickel", "dime"]) {
+        for (const snapLos of [5, 95]) {
+          const s = m.engine.createSnap({
+            seed: 17, knobs: m.knobs.KNOBS, los: snapLos, ballX: fld.HASH_LEFT, dir: 1, down: 1, togo: Math.min(10, 100 - snapLos),
+            formation: fk, concept: "smash", kill: "stick", coverage: ck, personnel: pers, shownShell: "0", press: true,
+          });
+          checkSpacing(s, `${fk}/${ck}/${pers}/los=${snapLos}`, snapLos);
+        }
+      }
+    }
+  }
+
+  // 2. Coverage & landmark preservation: spacing never moves men off their job.
+  // 2a. DIME in 3x1 dime stays on the strong side for strong-side zone/edge rush (never shoved weak).
+  for (const fk of ["gunTrips", "gunTrey", "gunBunch"]) {
+    for (const ck of ["cover3", "cover2", "cover3Match", "fireZone"]) {
+      const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: ck, personnel: "dime", shownShell: defMod.COVERAGES[ck].shell, press: false }));
+      const dime = s.byId.d_DIME;
+      assert.ok((dime.x - s.ballX) * s.numbering.strong > 0, `DIME stayed strong-side in ${fk}/${ck} dime (x=${dime.x.toFixed(2)}, ballX=${s.ballX.toFixed(2)}, s=${s.numbering.strong})`);
+    }
+  }
+  // 2b. SS & MIKE on inline TE in iPro/gunSplit21 stay over o_Y (never dropped to Cover-1 8 yd or pulled into the box).
+  for (const fk of ["iPro", "gunSplit21"]) {
+    const sC1 = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: "cover1", shownShell: "1", press: false }));
+    const ss = sC1.byId.d_SS;
+    const te = sC1.byId.o_Y;
+    assert.ok(Math.abs(ss.x - te.x) <= 1.5 && ss.y - los <= 5.6, `SS stayed tight over o_Y in ${fk}/cover1 (dx=${Math.abs(ss.x - te.x).toFixed(2)}, dy=${(ss.y - los).toFixed(2)})`);
+    const s2M = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: "twoMan", shownShell: "2", press: false }));
+    const mike = s2M.byId.d_MIKE;
+    assert.ok(Math.abs(mike.x - s2M.byId.o_Y.x) <= 1.5 && mike.y - los <= 4.6, `MIKE walked out on o_Y in ${fk}/twoMan (dx=${Math.abs(mike.x - s2M.byId.o_Y.x).toFixed(2)}, dy=${(mike.y - los).toFixed(2)})`);
+  }
+  // 2c. tight13 LCB over inline o_F stays on o_F (not shoved wide/deep).
+  for (const [ck, press, maxDy] of [["cover1", true, 5.8], ["twoMan", false, 2.0], ["cover1", false, 5.8]]) {
+    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: "tight13", concept: "smash", kill: "stick", coverage: ck, shownShell: defMod.COVERAGES[ck].shell, press }));
+    const lcb = s.byId.d_LCB;
+    const f = s.byId.o_F;
+    assert.ok(Math.abs(lcb.x - f.x) <= 1.3 && lcb.y - los <= maxDy, `tight13 LCB stayed over o_F in ${ck}/press=${press} (dx=${Math.abs(lcb.x - f.x).toFixed(2)}, dy=${(lcb.y - los).toFixed(2)})`);
+  }
+  // 2d. SAM keeps inside leverage on strong inline TE, and WILL keeps his simPressure hook horizontal landmark.
+  for (const fk of ["iPro", "aceTwins", "wing12"]) {
+    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: "cover2", shownShell: "2", press: false }));
+    const sam = s.byId.d_SAM;
+    const te = s.byId.o_Y;
+    assert.ok((sam.x - te.x) * s.numbering.strong < 0, `SAM kept inside leverage on o_Y in ${fk}/cover2 (SAM=${sam.x.toFixed(2)}, TE=${te.x.toFixed(2)})`);
+  }
+  {
+    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: "iPro", concept: "smash", kill: "stick", coverage: "simPressure", shownShell: "0", press: false }));
+    const will = s.byId.d_WILL;
+    const expectedX = s.ballX - s.numbering.strong * 1.95;
+    assert.ok(Math.abs(will.x - expectedX) <= 0.1, `WILL kept simPressure x landmark (${will.x.toFixed(2)} vs ${expectedX.toFixed(2)})`);
+  }
+  // 2e. Genuine wrong-job fixes stay fixed: FS over o_Y in cover0, SS over weak inline TE in aceTwins cover1*.
+  for (const fk of ["gunTrey", "wing12", "tight13"]) {
+    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: "cover0", shownShell: "0", press: false }));
+    assert.ok(Math.abs(s.byId.d_FS.x - s.byId.o_Y.x) <= 1.5, `FS lined up over o_Y in ${fk}/cover0`);
+  }
+  for (const ck of ["cover1", "cover1Blitz", "cover1Dog"]) {
+    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: "aceTwins", concept: "smash", kill: "stick", coverage: ck, shownShell: "1", press: false }));
+    assert.ok(Math.abs(s.byId.d_SS.x - s.byId.o_F.x) <= 1.5, `SS lined up over weak TE o_F in aceTwins/${ck}`);
+  }
+
+  // 3. Blitz arrivals stay prompt on cover0 and simPressure probes.
+  for (const [fk, ck, maxSackT] of [["iPro", "cover0", 1.65], ["ucDoubles", "cover0", 1.65], ["iPro", "simPressure", 3.9], ["aceTwins", "simPressure", 3.9]]) {
+    const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir: 1, formation: fk, concept: "smash", kill: "stick", coverage: ck, shownShell: defMod.COVERAGES[ck].shell, press: false }));
+    m.engine.command(s, { type: "snap" });
+    let sackT = null;
+    for (let f = 1; f <= 300; f++) {
+      m.engine.step(s, m.engine.DT);
+      if (s.phase === "dead") {
+        if (s.result?.kind === "sack") sackT = f / 60;
+        break;
+      }
+    }
+    assert.ok(sackT !== null && sackT <= maxSackT, `${fk}/${ck} blitz arrived at ${sackT}s (max ${maxSackT}s)`);
+  }
+
+  // 4. Post-motion defender spacing: zero pairs < 1.20 yd when motion finishes and zero LOS cuts by follower across all formations, motions, and 7 coverages.
+  for (const fk of Object.keys(offMod.FORMATIONS)) {
+    for (const ck of ["cover0", "cover1", "twoMan", "cover2", "cover3", "cover4", "fireZone"]) {
+      for (const dir of [1, -1]) {
+        for (const mt of ["jet", "across", "orbit", "return", "shift"]) {
+          const s = m.engine.createSnap(setup(m, { seed: 42, los, ballX: fld.CENTER_X, dir, formation: fk, concept: "smash", kill: "stick", coverage: ck, motion: { type: mt } }));
+          if (!s.motionMan) continue;
+          m.engine.command(s, { type: "motion" });
+          if (!s.motion) continue;
+          const fid = s.motion.followerId;
+          for (let f = 0; f < 240; f++) {
+            m.engine.step(s, m.engine.DT);
+            if (fid) assert.ok(s.byId[fid].y >= los + 0.35, `follower cut LOS in ${fk}/${ck}/${mt}/dir=${dir}`);
+            if (s.motion.done) break;
+          }
+          if (s.motion.done) {
+            for (let i = 0; i < s.defense.length; i++) {
+              for (let j = i + 1; j < s.defense.length; j++) {
+                const a = s.defense[i], b = s.defense[j];
+                const dist = Math.hypot(a.x - b.x, a.y - b.y);
+                assert.ok(dist >= 1.2, `post-motion ${a.role}/${b.role} stacked (${dist.toFixed(3)} yd) in ${fk}/${ck}/${mt}/dir=${dir}`);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+});
