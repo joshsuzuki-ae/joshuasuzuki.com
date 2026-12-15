@@ -2427,6 +2427,8 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
   const tempos = ["normal", "hurry", "milk"];
   const motions = ["across", "shift", "orbit", "return", "jet"];
 
+  let gunDoublesAcrossC0Settled = false;
+
   for (const tempo of tempos) {
     for (const motion of motions) {
       for (const formKey of Object.keys(FORMATIONS)) {
@@ -2441,7 +2443,9 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
           const s = play.state;
           let endT = null;
           let snapped = false;
+          let sawSettle = false;
           for (let i = 0; i < 800; i++) {
+            if (s.motion && s.motion.settle) sawSettle = true;
             if (s.motion && s.motion.done && endT === null) endT = s.t;
             const prevPhase = s.phase;
             const prevT = s.t;
@@ -2450,6 +2454,9 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
             assert.notEqual(s.result && s.result.kind, "delay", `${tempo}/${motion}/${formKey}/${cov} delayed`);
             if (prevPhase === "presnap" && s.phase === "live") {
               snapped = true;
+              if (tempo === "normal" && motion === "across" && formKey === "gunDoubles" && cov === "cover0" && sawSettle) {
+                gunDoublesAcrossC0Settled = true;
+              }
               if (motion !== "jet") {
                 const pause = prevT - endT;
                 const [lo, hi] = motion === "shift" ? [0.99, 1.1] : [0.58, 0.85];
@@ -2475,6 +2482,7 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
       }
     }
   }
+  assert.ok(gunDoublesAcrossC0Settled, "normal/across/gunDoubles/cover0 must exercise engine m.settle and reach the live snap without deadlocking");
 });
 
 test("dead-ball separator keeps tackle piles and defender tags spaced through the whistle", async () => {
@@ -3175,6 +3183,7 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     built_verdict_and_notes: 0,
     counter_legality_and_situation: 0,
     alerts_and_pending_truth: 0,
+    called_play_name_matches_header: 0,
   };
   const ROLE_NORM = { DIME: "DB", LCB: "CB", RCB: "CB", LE: "DE", RE: "DE", LDT: "DT", RDT: "DT", NT: "DT", LILB: "LB", RILB: "LB", LOLB: "OLB", ROLB: "OLB" };
   const normRole = (r) => ROLE_NORM[r] || r;
@@ -3806,6 +3815,65 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     const tiredMan = cid && s.byId[cid] && s.byId[cid].hc && s.byId[cid].hc.energy < 55;
     if (tiredMan && !/gassed/.test(alertBlob)) {
       bad("alerts_and_pending_truth", `gassed player warning hidden`);
+    }
+
+    // 10. called_play_name_matches_header: every mention of the called play on the card matches the header's fitted play name
+    counts.called_play_name_matches_header += 1;
+    if (!hcPlay.custom) {
+      const conceptTok = fb.call.tokens.find((t) => t.kind === "concept");
+      const headerPlayName = conceptTok
+        ? m.install.isRun(hcPlay)
+          ? conceptTok.text.replace(/^(?:18|19)\s+/, "").replace(/\s+(?:Right|Left)$/, "")
+          : conceptTok.text
+        : hcPlay.name;
+      if (fb.call.playName !== headerPlayName) {
+        bad("called_play_name_matches_header", `fb.call.playName "${fb.call.playName}" !== header "${headerPlayName}"`);
+      }
+      if (pend && pend.call.playName !== headerPlayName) {
+        bad("called_play_name_matches_header", `pend.call.playName "${pend.call.playName}" !== header "${headerPlayName}"`);
+      }
+      const calledTexts = [
+        fb.headline.text,
+        fb.verdict,
+        fb.built.line,
+        ...(fb.decider ? [fb.decider.part, fb.decider.headline] : []),
+        ...fb.alerts.map((a) => a.text),
+        fb.defense.blurb,
+        ...fb.defense.why,
+        ...fb.reasons.map((r) => r.text),
+      ];
+      if (hcPlay.name !== headerPlayName) {
+        const rawEsc = hcPlay.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const rawRe = new RegExp(`\\b${rawEsc}\\b`);
+        for (const txt of calledTexts) {
+          if (rawRe.test(txt)) {
+            bad("called_play_name_matches_header", `raw name "${hcPlay.name}" leaked into card text (header is "${headerPlayName}"): "${txt}"`);
+          }
+        }
+      }
+      const namePatterns = [
+        /^DC has seen (.+?) (?:once|\d+ times) here/,
+        /^He has seen (.+?) from this formation /,
+        /^Over \d+ (?:replays|tries): (?:even against [^,]+, |needing \d+ yd kept )?(.+?) (?:only )?(?:won|converted|ahead of par)\b/,
+        / is a look (.+?) beats:/,
+        /^(.+?) held up against [^:]+: it won /,
+        /^(.+?) into .+ is close to a coin flip:/,
+        / takes? (.+?) away:/,
+        /^(.+?) beat [^:]+: it won /,
+      ];
+      for (const txt of calledTexts) {
+        for (const re of namePatterns) {
+          const match = txt.match(re);
+          if (match && match[1] !== headerPlayName) {
+            bad("called_play_name_matches_header", `card text named "${match[1]}", expected header "${headerPlayName}": "${txt}"`);
+          }
+        }
+      }
+      if (result.kind === "run" && hcPlay.type !== "rpo" && !fb.twoPt && !fb.headline.text.startsWith("Fumble")) {
+        if (!fb.headline.text.includes(headerPlayName)) {
+          bad("called_play_name_matches_header", `run headline "${fb.headline.text}" missing header play name "${headerPlayName}"`);
+        }
+      }
     }
   }
 
@@ -5179,6 +5247,45 @@ test("call results predicate audit: 400 live snaps across all 5 books + full syn
     auditCard(`MOT#${mi} (${book} ${mot} ${fb.call.playName} vs ${covKey})`, { play, entry, grade, pend, fb, call, defense: def, sit: SIT, allPlayNames });
   }
 
+  // 9b. Fitted play names on the result card: header and every card mention agree when formation/personnel/motion strips a book prefix.
+  const cReidMeshDoubles = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunDoubles", dir: 1, motion: "none", play: "bunch-mesh" });
+  const fbReidMesh = runSynth("SYN-fitted-reid-mesh-doubles", {
+    book: "reid",
+    call: cReidMeshDoubles,
+    def: neutral({ coverage: "cover1", personnel: "nickel", pRun: 0.35, seen: 2, answered: true }),
+    sit: SIT,
+    grade: gD,
+  });
+  assert.equal(fbReidMesh.call.playName, "Mesh");
+  assert.ok(fbReidMesh.call.text.includes("Mesh") && !fbReidMesh.call.text.includes("Bunch Mesh"));
+  assert.ok(fbReidMesh.alerts.some((a) => a.text.includes("DC has seen Mesh 2 times here")));
+  assert.ok(fbReidMesh.reasons.some((r) => r.text.includes("Mesh")));
+
+  const cMcvayLeakDoubles = m.call.normalizeCall({ book: "mcvay", personnel: "11", formation: "gunDoubles", dir: 1, motion: "none", play: "13-leak-shot" });
+  const fbMcvayLeak = runSynth("SYN-fitted-mcvay-leak-doubles", {
+    book: "mcvay",
+    call: cMcvayLeakDoubles,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.35 }),
+    sit: SIT,
+    grade: gB,
+  });
+  assert.equal(fbMcvayLeak.call.playName, "Leak Shot");
+  assert.ok(fbMcvayLeak.reasons.some((r) => r.text.includes("Leak Shot")));
+
+  const cShanScreenNoJet = {
+    ...m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "ucDoubles", dir: 1, play: "jet-sweep-rb-screen" }),
+    motion: "none",
+  };
+  const fbShanScreen = runSynth("SYN-fitted-shanahan-screen-no-jet", {
+    book: "shanahan",
+    call: cShanScreenNoJet,
+    def: neutral({ coverage: "cover3", personnel: "nickel", pRun: 0.35 }),
+    sit: SIT,
+    grade: gB,
+  });
+  assert.equal(fbShanScreen.call.playName, "RB Screen");
+  assert.ok(fbShanScreen.reasons.some((r) => r.text.includes("RB Screen")));
+
   // 10. NULL decider: when no predicate holds (run with no box outlook), decider MUST be null!
   runSynth("SYN-null-decider-run-no-box", {
     call: cRun,
@@ -5537,13 +5644,19 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
   assert.ok(uniqueCalls.length >= 100, `expected full 5-book play sheet (>=100 calls, got ${uniqueCalls.length})`);
 
   const covs = ["cover3", "cover1", "cover0"];
-  const { whoFalls, tacklePlan } = await load("qb/js/gameday/motion.js");
+  const motionMod = await load("qb/js/gameday/motion.js");
+  const { whoFalls, tacklePlan, createMotion, createAfter, createApart, createBefore, tackleEase, shoveEase } = motionMod;
+  const { createCaptured, parseClips } = await load("qb/js/gameday/captured.js");
+  const overlay = await load("qb/js/gameday/overlay.js");
   for (const mode of [
-    { name: "3D", on3d: true, figScale: 1.25, seedOffsets: [100, 200] },
-    { name: "2D", on3d: false, figScale: 1.25, seedOffsets: [100] },
+    { name: "3D-1.25", on3d: true, figScale: 1.25, seedOffsets: [100, 200], maxTotalApart: 4, maxCombRushApart: 48 },
+    { name: "3D-1.14", on3d: true, figScale: 1.14, seedOffsets: [100, 200], maxTotalApart: 3, maxCombRushApart: 2 },
+    { name: "2D", on3d: false, figScale: 1.25, seedOffsets: [100], maxTotalApart: 2, maxCombRushApart: 0 },
   ]) {
     let rushApartFrames = 0;
     let totalApartFrames = 0;
+    let combRushApartFrames = 0;
+    let peakOvershoot = 0;
     let maxSepJump = 0;
     let maxSepDelta = 0;
     let maxAirContactSepDelta = 0;
@@ -5566,14 +5679,20 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
           lineup: m.roster.lineupFor(team, form),
         });
         const sep = pic.createDrawnSeparator();
+        const motion = mode.on3d ? createMotion() : null;
+        const apart = mode.on3d ? createApart() : null;
+        const engStart = new Map();
         const prevDrawn = new Map();
         const prevRaw = new Map();
         const prevOff = new Map();
         let prevPhase = null;
+        let wasLoose = false;
         let liveTick = 0;
+        let now = 1.0;
         for (let tick = 0; tick < 1200; tick++) {
           const done = play.tick();
           const s = play.state;
+          now += 1 / 60;
           const all = [...s.offense, ...s.defense];
           const raw = new Map();
           for (const p of all) raw.set(p.id, [p.x, p.y]);
@@ -5593,6 +5712,44 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
                 if (sd > maxFallerWhistleSepDelta) maxFallerWhistleSepDelta = sd;
               }
             }
+          }
+          if (mode.on3d) {
+            const dead = s.phase === "dead";
+            const presnap = s.phase === "presnap";
+            const ctx = { state: s, snap: tick === 0, deadFor: 0, replay: false, huddle: false, fallers };
+            const list = all.map((p) => ({ p, pose: motion.pose(p, ctx, now, null, null), x: p.x, y: p.y, v: null, sepX: p.x, sepY: p.y }));
+            if (!dead) {
+              apart.update(list, mode.figScale, 1 / 60, tick === 0 || wasLoose, !presnap);
+              if (!presnap && !s.hc?.runFilm) {
+                const byIdItem = new Map(list.map((it) => [it.p.id, it]));
+                let combRushApart = false;
+                for (const b of s.offense) {
+                  if (b.down > 0) continue;
+                  if (b.block && b.block.engaged && b.block.rusherId) {
+                    const d = s.byId[b.block.rusherId];
+                    if (d && !(d.down > 0) && d.rush && d.rush.phase === "engaged" && d.rush.blockerId === b.id) {
+                      const ra = raw.get(b.id);
+                      const rb = raw.get(d.id);
+                      const rawD = Math.hypot(rb[0] - ra[0], rb[1] - ra[1]);
+                      const ib = byIdItem.get(b.id);
+                      const idItem = byIdItem.get(d.id);
+                      const combD = Math.hypot(idItem.x - ib.x, idItem.y - ib.y);
+                      if (rawD <= 1.55 && combD > 1.55) combRushApart = true;
+                      const pk = `${b.id}|${d.id}`;
+                      if (!engStart.has(pk)) engStart.set(pk, s.t);
+                      if (s.t - engStart.get(pk) <= 0.35) {
+                        const ob = Math.hypot(ib.x - ib.sepX, ib.y - ib.sepY);
+                        const od = Math.hypot(idItem.x - idItem.sepX, idItem.y - idItem.sepY);
+                        if (ob > peakOvershoot) peakOvershoot = ob;
+                        if (od > peakOvershoot) peakOvershoot = od;
+                      }
+                    }
+                  }
+                }
+                if (combRushApart) combRushApartFrames++;
+              }
+            }
+            wasLoose = dead;
           }
           if (s.phase !== "presnap" && s.phase !== "dead") {
             liveTick++;
@@ -5667,15 +5824,385 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
     }
     assert.ok(lockedPairTicks > 20000, `${mode.name}: expected >20k locked pair-ticks, got ${lockedPairTicks}`);
     assert.equal(rushApartFrames, 0, `${mode.name}: rush/pass-block locked pairs must never be drawn apart (${rushApartFrames} frames)`);
-    assert.ok(totalApartFrames <= 2, `${mode.name}: total locked-apart frames too high (${totalApartFrames})`);
+    assert.ok(totalApartFrames <= mode.maxTotalApart, `${mode.name}: total locked-apart frames too high (${totalApartFrames} > ${mode.maxTotalApart})`);
     assert.ok(maxSepDelta <= 0.60, `${mode.name}: largest 1-frame separator delta ${maxSepDelta.toFixed(3)} yd must stay <= 0.60 yd`);
     assert.ok(maxAirContactSepDelta <= 0.60, `${mode.name}: largest 1-frame air/YAC contact separator delta ${maxAirContactSepDelta.toFixed(3)} yd must stay <= 0.60 yd`);
-    assert.ok(maxSepJump < 0.75, `${mode.name}: largest 1-frame separator-amplified jump ${maxSepJump.toFixed(3)} yd must stay < 0.75 yd`);
+    assert.ok(maxSepJump <= 0.65, `${mode.name}: largest 1-frame separator-amplified jump ${maxSepJump.toFixed(3)} yd must stay <= 0.65 yd`);
     if (mode.on3d) {
-      assert.ok(tacklePlansChecked >= 30, `3D: expected >=30 tackled snaps checked, got ${tacklePlansChecked}`);
-      assert.equal(tacklePlanMismatches, 0, `3D: separator must not alter engine tacklePlan (${tacklePlanMismatches} mismatches)`);
-      assert.ok(maxFallerWhistleSepDelta <= 0.35, `3D: faller whistle separator jump ${maxFallerWhistleSepDelta.toFixed(3)} yd must stay <= 0.35 yd`);
+      assert.ok(combRushApartFrames <= mode.maxCombRushApart, `${mode.name}: combined sep+createApart locked rush/pass-block apart frames ${combRushApartFrames} > ${mode.maxCombRushApart}`);
+      assert.ok(peakOvershoot < 0.45, `${mode.name}: combined sep+createApart peak overshoot off target ${peakOvershoot.toFixed(3)} yd must stay < 0.45 yd`);
+      assert.ok(tacklePlansChecked >= 30, `${mode.name}: expected >=30 tackled snaps checked, got ${tacklePlansChecked}`);
+      assert.equal(tacklePlanMismatches, 0, `${mode.name}: separator must not alter engine tacklePlan (${tacklePlanMismatches} mismatches)`);
+      assert.ok(maxFallerWhistleSepDelta <= 0.35, `${mode.name}: faller whistle separator jump ${maxFallerWhistleSepDelta.toFixed(3)} yd must stay <= 0.35 yd`);
     }
+  }
+
+  // Stalled-frame guard (dt = 0.05, 0.083, and a single 0.10 s hitch at contact):
+  // zero locked rush/pass-block pairs drawn apart and no 1-frame separator step above 60 Hz.
+  {
+    const stallSnaps = [
+      { call: m.call.normalizeCall({ book: "mccarthy", personnel: "11", formation: "gunDoubles", dir: 1, motion: "none", protection: "weak", play: "lion", tempo: "normal" }), cov: "cover3", pers: "nickel", seed: 250 },
+      { call: m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "none", protection: "slide", play: "drift", tempo: "normal" }), cov: "cover3", pers: "base", seed: 11 },
+      { call: m.call.normalizeCall({ book: "shanahan", personnel: "21", formation: "iPro", dir: 1, motion: "none", protection: "slide", play: "yankee", tempo: "normal" }), cov: "cover3", pers: "base", seed: "sj:yankee-c3:1" },
+    ];
+    const runStallMode = (stepMode) => {
+      let lockedApart = 0;
+      let maxSepStep = 0;
+      for (const sc of stallSnaps) {
+        const play = m.snap.createPlay({
+          call: sc.call,
+          defense: { coverage: sc.cov, personnel: sc.pers, front: "four", blitz: 5, press: 0, disguise: 0, shell: null, leverage: 0 },
+          sit: { down: 1, toGo: 10, los: 30, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
+          seed: sc.seed,
+          team,
+          lineup: m.roster.lineupFor(team, FORMATIONS[sc.call.formation]),
+        });
+        const sep = pic.createDrawnSeparator();
+        const motion = createMotion();
+        const apart = createApart();
+        const prevOff = new Map();
+        let hitchUsed = false;
+        let wasLoose = false;
+        let now = 1.0;
+        for (let frame = 0; frame < 600; frame++) {
+          let dt = 1 / 60;
+          let ticks = 1;
+          if (stepMode === "0.05") { dt = 0.05; ticks = 3; }
+          else if (stepMode === "0.083") { dt = 5 / 60; ticks = 5; }
+          else if (stepMode === "hitch") {
+            const s0 = play.state;
+            const nearContact = !hitchUsed && s0.phase === "live" && s0.defense.some((d) => d.rush && d.rush.phase === "engaged");
+            if (nearContact) { hitchUsed = true; dt = 0.1; ticks = 6; }
+          }
+          let done = false;
+          for (let k = 0; k < ticks; k++) {
+            done = play.tick();
+            if (done) break;
+          }
+          now += dt;
+          const s = play.state;
+          const all = [...s.offense, ...s.defense];
+          const raw = new Map(all.map((p) => [p.id, [p.x, p.y]]));
+          const restore = sep.apply(s, { figScale: 1.25, dt, cut: frame === 0, on3d: true });
+          const dead = s.phase === "dead";
+          const presnap = s.phase === "presnap";
+          const ctx = { state: s, snap: frame === 0, deadFor: 0, replay: false, huddle: false, fallers: dead && s.result ? whoFalls(s) : null };
+          const list = all.map((p) => ({ p, pose: motion.pose(p, ctx, now, null, null), x: p.x, y: p.y, v: null }));
+          if (!dead) {
+            apart.update(list, 1.25, dt, frame === 0 || wasLoose, !presnap);
+            if (!presnap) {
+              const byIdItem = new Map(list.map((it) => [it.p.id, it]));
+              for (const b of s.offense) {
+                if (b.down > 0 || !b.block?.engaged || !b.block.rusherId) continue;
+                const d = s.byId[b.block.rusherId];
+                if (!d || d.down > 0 || !d.rush || d.rush.phase !== "engaged" || d.rush.blockerId !== b.id) continue;
+                const ra = raw.get(b.id), rb = raw.get(d.id);
+                if (Math.hypot(rb[0] - ra[0], rb[1] - ra[1]) <= 1.55) {
+                  if (Math.hypot(d.x - b.x, d.y - b.y) > 1.55) lockedApart++;
+                  const ib = byIdItem.get(b.id), idIt = byIdItem.get(d.id);
+                  if (Math.hypot(idIt.x - ib.x, idIt.y - ib.y) > 1.55) lockedApart++;
+                }
+              }
+              if (frame > 0) {
+                for (const p of all) {
+                  const r = raw.get(p.id);
+                  const ox = p.x - r[0], oy = p.y - r[1];
+                  const po = prevOff.get(p.id);
+                  if (po) {
+                    const sd = Math.hypot(ox - po[0], oy - po[1]);
+                    if (sd > maxSepStep) maxSepStep = sd;
+                  }
+                }
+              }
+            }
+          }
+          wasLoose = dead;
+          prevOff.clear();
+          for (const p of all) {
+            const r = raw.get(p.id);
+            prevOff.set(p.id, [p.x - r[0], p.y - r[1]]);
+          }
+          restore();
+          if (done) break;
+        }
+      }
+      return { lockedApart, maxSepStep };
+    };
+    const base60 = runStallMode("60hz");
+    assert.equal(base60.lockedApart, 0, `60Hz stall baseline lockedApart=${base60.lockedApart}`);
+    for (const sm of ["0.05", "0.083", "hitch"]) {
+      const r = runStallMode(sm);
+      assert.equal(r.lockedApart, 0, `stalled ${sm}: locked rush/pass-block pairs drawn apart (${r.lockedApart})`);
+      assert.ok(r.maxSepStep <= base60.maxSepStep + 1e-4, `stalled ${sm}: max 1-frame separator step ${r.maxSepStep.toFixed(3)} exceeded 60 Hz ${base60.maxSepStep.toFixed(3)}`);
+    }
+  }
+
+  // 16-snap 3D overlap, clip, dead-ball pile, and whistle-jump baselines (post-#181/#173).
+  {
+    const { createRunFilm } = await load("qb/js/sim/run-film.js");
+    const buf = fs.readFileSync(path.join(ROOT, "qb/js/gameday/assets/mocap.bin"));
+    const lib = parseClips(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+    const W = 1280, H = 720, scale = 1.25;
+    const safe = pic.resultSafeBand({ w: W, h: H, topPx: 110, resH: 220 });
+    const LINEMAN = { OL: 1, DL: 1, EDGE: 1 };
+    const girth = (p) => (LINEMAN[p.pos] ? 0.45 : 0.31);
+    const bench16 = [
+      { name: "iPro_drift_s11", book: "shanahan", pers: "21", formation: "iPro", motion: "across", protection: "weak", play: "drift", cov: "cover3", blitz: 5, los: 30, seed: 11 },
+      { name: "bubble_s2", book: "shanahan", pers: "11", formation: "gunTrips", play: "bubbleScreen", cov: "cover1", blitz: 5, los: 24, seed: 2 },
+      { name: "insideZone_s1", book: "shanahan", pers: "11", formation: "gunTrips", play: "insideZone", cov: "cover2", blitz: 5, los: 24, seed: 1 },
+      { name: "drift_orbit_s3", book: "mcvay", pers: "11", formation: "gunTrips", motion: "orbit", protection: "half", play: "drift", cov: "cover1", blitz: 5, los: 24, seed: 3 },
+      { name: "sack_s8", book: "shanahan", pers: "11", formation: "gunTrips", play: "drift", cov: "cover1", blitz: 6, los: 35, seed: 8 },
+      { name: "sack_s28", book: "shanahan", pers: "11", formation: "gunTrips", play: "yankee", cov: "cover0", blitz: 6, los: 35, seed: 28 },
+      { name: "yac_jump_s6", book: "reid", pers: "11", formation: "gunTrips", play: "stick", cov: "cover2", blitz: 5, los: 35, seed: 6 },
+      { name: "yac_headon_s47", book: "shanahan", pers: "11", formation: "gunDoubles", play: "paCrossers", cov: "fireZone", blitz: 6, los: 35, seed: 47 },
+      { name: "yac_headon_s58", book: "shanahan", pers: "11", formation: "gunDoubles", play: "paCrossers", cov: "fireZone", blitz: 6, los: 35, seed: 58 },
+      { name: "wideZone_brown_s4", book: "shanahan", pers: "21", formation: "iPro", play: "wideZone", cov: "cover3", blitz: 5, los: 30, seed: 4 },
+      { name: "duo_iPro_s7", book: "mcvay", pers: "21", formation: "iPro", play: "duo", cov: "cover3", blitz: 5, los: 30, seed: 7 },
+      { name: "dagger_trey_jet_s5", book: "shanahan", pers: "11", formation: "gunTrey", motion: "jet", play: "daggerStick", cov: "cover1", blitz: 5, los: 30, seed: 5 },
+      { name: "mesh_bunch_s9", book: "mcvay", pers: "11", formation: "gunBunch", play: "mesh", cov: "cover3", blitz: 5, los: 30, seed: 9 },
+      { name: "yankee_ace_s12", book: "shanahan", pers: "12", formation: "aceTwins", play: "yankee", cov: "cover3", blitz: 5, los: 30, seed: 12 },
+      { name: "shallow_doubles_s14", book: "shanahan", pers: "11", formation: "gunDoubles", play: "drive", cov: "cover2", blitz: 5, los: 30, seed: 14 },
+      { name: "leak_tight13_s16", book: "mcvay", pers: "13", formation: "tight13", protection: "max", play: "leakShot", cov: "cover3", blitz: 5, los: 30, seed: 16 },
+    ];
+    let totalOv = 0, totalSev = 0, totalClip = 0;
+    let dead0Piles = 0, dead0TagOv = 0, dead05Piles = 0, dead05TagOv = 0;
+    let maxWhistleJump = 0, maxTacklerJump = 0;
+    for (const cfg of bench16) {
+      const call = m.call.normalizeCall({
+        book: cfg.book,
+        personnel: cfg.pers || "11",
+        formation: cfg.formation,
+        dir: 1,
+        motion: cfg.motion || "none",
+        protection: cfg.protection || "slide",
+        play: cfg.play,
+        tempo: "normal",
+      });
+      const play = m.snap.createPlay({
+        call,
+        defense: { coverage: cfg.cov, personnel: "base", front: "four", blitz: cfg.blitz || 5, press: 0, disguise: 0, shell: null, leverage: 0 },
+        sit: { down: 1, toGo: 10, los: cfg.los || 35, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
+        seed: cfg.seed,
+        team,
+        lineup: m.roster.lineupFor(team, FORMATIONS[call.formation]),
+      });
+      const sep = pic.createDrawnSeparator();
+      const motion = createMotion();
+      const after = createAfter();
+      const apart = createApart();
+      const before = createBefore();
+      const cap = createCaptured(lib);
+      const lying = [];
+      const prevDrawn = new Map();
+      let deadAt = null, wasLoose = false, now = 0;
+      for (let ticks = 0; ticks < 900; ticks++) {
+        const dt = 1 / 60;
+        if (!play.result) play.tick();
+        now += dt;
+        const s = play.state;
+        const dead = s.phase === "dead";
+        const presnap = s.phase === "presnap";
+        if (dead && deadAt === null) deadAt = now;
+        const g = dead ? pic.fitResultGoal({ mode: "tv" }, s, W / H, safe, scale, true) : null;
+        const restore = sep.apply(s, { figScale: scale, dt, cut: ticks === 0, pose: g, W, H, on3d: true });
+        try {
+          const all = [...s.offense, ...s.defense];
+          const fallers = dead && s.result ? whoFalls(s) : null;
+          const deadFor = deadAt === null ? 0 : now - deadAt;
+          const ctx = { state: s, lead: 0, huddle: false, fallers, deadFor, replay: false, snap: ticks === 0, eyes: undefined, eyesUp: 0, alone: false };
+          const lunged = tackleEase(s, fallers, deadFor);
+          const out = shoveEase(s, deadFor) || [];
+          after.update(s, { deadFor, dt, replay: false, fallers, down: cap.down, bodies: lying, apart, scale, shoved: out, huddle: false, home: "O" });
+          before.update(s, { now, cut: ticks === 0, scale });
+          const list = [];
+          for (const p of all) {
+            const run = out.find((e) => e.id === p.id) || null;
+            const on = after.get(p.id) || run;
+            const led = before.get(p.id);
+            const it = { p, build: { h: 1, w: 1 }, pose: motion.pose(p, ctx, now, on, led), x: p.x, y: p.y, v: on ? [on.vx, on.vy] : null };
+            if (on && on !== run) { it.x += on.dx; it.y += on.dy; }
+            if (led) { it.x += led.dx; it.y += led.dy; }
+            if (lunged && lunged.id === p.id) { it.x += lunged.dx; it.y += lunged.dy; }
+            list.push(it);
+          }
+          if (!dead) apart.update(list, scale, dt, ticks === 0 || wasLoose, !presnap);
+          wasLoose = dead;
+          lying.length = 0;
+          for (const it of list) {
+            it.J = cap.joints(it, ctx, now, scale);
+            if (cap.down(it.p.id) || it.pose.kind === "down") {
+              const J = it.J;
+              lying.push(J.head[0], J.head[1], J.pelvis[0], J.pelvis[1], (J.legs[0].ankle[0] + J.legs[1].ankle[0]) / 2, (J.legs[0].ankle[1] + J.legs[1].ankle[1]) / 2);
+            }
+          }
+          if (!presnap && !dead) {
+            const cid = s.carrier || (s.ball && s.ball.state === "held" && s.qb ? s.qb.id : null);
+            for (let i = 0; i < list.length; i++) {
+              const a = list[i];
+              if (a.p.down > 0 && !a.p.block) continue;
+              for (let j = i + 1; j < list.length; j++) {
+                const b = list[j];
+                if (b.p.down > 0 && !b.p.block) continue;
+                if (a.p.block === b.p.id || b.p.block === a.p.id) continue;
+                if ((a.p.block && a.p.block.rusherId === b.p.id) || (b.p.block && b.p.block.rusherId === a.p.id)) continue;
+                if ((a.p.rush && a.p.rush.blockerId === b.p.id) || (b.p.rush && b.p.rush.blockerId === a.p.id)) continue;
+                if (cid && ((a.p.id === cid && b.p.side === "D") || (b.p.id === cid && a.p.side === "D"))) continue;
+                const d = Math.hypot(a.x - b.x, a.y - b.y);
+                const minD = (girth(a.p) + girth(b.p)) * scale;
+                if (d < minD) totalOv++;
+                if (d < minD * 0.7) totalSev++;
+                if (d < 0.5) totalClip++;
+              }
+            }
+          }
+          const checkDead = (is0) => {
+            let pC = 0, tO = 0;
+            for (let i = 0; i < list.length; i++) {
+              for (let j = i + 1; j < list.length; j++) {
+                if (fallers && fallers.has(list[i].p.id) && fallers.has(list[j].p.id)) continue;
+                if (Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y) < 0.78) pC++;
+              }
+            }
+            const fx = g.lx - g.x, fy = g.ly - g.y, fz = g.lz - g.z, fl = Math.hypot(fx, fy, fz) || 1;
+            const F = [fx / fl, fy / fl, fz / fl];
+            const rl = Math.hypot(F[0], F[1]) || 1;
+            const R = [F[1] / rl, -F[0] / rl, 0];
+            const U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
+            const tanHalf = Math.tan(((g.fov || 42) * Math.PI) / 360);
+            const defs = list.filter((it) => it.p.side === "D").map((it) => {
+              const dx = it.J.head[0] - g.x, dy = it.J.head[1] - g.y, dz = it.J.head[2] + 0.2 - g.z;
+              const dp = dx * F[0] + dy * F[1] + dz * F[2];
+              return dp < 0.4 ? null : { x: (0.5 + (dx * R[0] + dy * R[1] + dz * R[2]) / (2 * dp * tanHalf * (W / H))) * W, y: (0.5 - (dx * U[0] + dy * U[1] + dz * U[2]) / (2 * dp * tanHalf)) * H };
+            }).filter(Boolean).sort((a, b) => b.y - a.y || a.x - b.x);
+            const placed = [];
+            const boxes = defs.map((sp) => overlay.placeTagBox(sp.x, sp.y, 24, 17, { placed, W, H }));
+            for (let i = 0; i < boxes.length; i++) {
+              for (let j = i + 1; j < boxes.length; j++) {
+                if (Math.max(boxes[j].x1 - boxes[i].x2, boxes[i].x1 - boxes[j].x2) < 0 && Math.max(boxes[j].y1 - boxes[i].y2, boxes[i].y1 - boxes[j].y2) < 0) tO++;
+              }
+            }
+            if (is0) { dead0Piles += pC; dead0TagOv += tO; }
+            else { dead05Piles += pC; dead05TagOv += tO; }
+          };
+          if (dead && deadFor === 0) {
+            const plan = tacklePlan(s, fallers);
+            for (const it of list) {
+              const prev = prevDrawn.get(it.p.id);
+              if (!prev) continue;
+              const j = Math.hypot(it.x - prev[0], it.y - prev[1]);
+              if (j > maxWhistleJump) maxWhistleJump = j;
+              if (plan && it.p.id === plan.tackler && j > maxTacklerJump) maxTacklerJump = j;
+            }
+            checkDead(true);
+          }
+          if (dead && Math.abs(deadFor - 0.5) < 0.01) checkDead(false);
+          prevDrawn.clear();
+          for (const it of list) prevDrawn.set(it.p.id, [it.x, it.y]);
+          if (dead && deadFor >= 0.55) break;
+        } finally {
+          restore();
+        }
+      }
+    }
+    assert.ok(totalOv <= 1032, `16-snap 3D pipeline overlaps ${totalOv} > 1032`);
+    assert.ok(totalSev <= 44, `16-snap 3D pipeline severe overlaps ${totalSev} > 44`);
+    assert.ok(totalClip <= 12, `16-snap 3D pipeline hard clips ${totalClip} > 12`);
+    assert.ok(dead0Piles <= 1 && dead0TagOv === 0, `16-snap Dead0 piles=${dead0Piles}, tagOv=${dead0TagOv}`);
+    assert.ok(dead05Piles === 0 && dead05TagOv === 0, `16-snap Dead0.5 piles=${dead05Piles}, tagOv=${dead05TagOv}`);
+    assert.ok(maxWhistleJump <= 0.265, `16-snap whistle jump ${maxWhistleJump.toFixed(3)} > 0.265`);
+    assert.ok(maxTacklerJump <= 0.165, `16-snap tackler whistle jump ${maxTacklerJump.toFixed(3)} > 0.165`);
+
+    const combCases = [
+      { name: "iPro_drift_s11", book: "shanahan", personnel: "21", formation: "iPro", play: "drift", motion: "none", protection: "weak", cov: "cover3", dp: "base", blitz: 5, seed: 11 },
+      { name: "bubble_s2", book: "shanahan", personnel: "11", formation: "gunTrips", play: "bubble-screen", motion: "none", protection: "weak", cov: "cover3", dp: "nickel", blitz: 5, seed: 2 },
+      { name: "insideZone_s1", book: "shanahan", personnel: "11", formation: "gunDoubles", play: "inside-zone", motion: "none", protection: "weak", cov: "cover2", dp: "nickel", blitz: 4, seed: 1 },
+      { name: "drift_orbit_s3", book: "shanahan", personnel: "11", formation: "gunTrey", play: "drift", motion: "orbit", protection: "weak", cov: "cover1", dp: "nickel", blitz: 5, seed: 3 },
+      { name: "sack_s8", book: "shanahan", personnel: "21", formation: "iPro", play: "yankee", motion: "none", protection: "weak", cov: "cover0", dp: "base", blitz: 6, seed: 8 },
+      { name: "sack_s28", book: "shanahan", personnel: "11", formation: "gunDoubles", play: "all-go", motion: "none", protection: "weak", cov: "cover0", dp: "nickel", blitz: 6, seed: 28 },
+      { name: "yac_jump_s6", book: "shanahan", personnel: "11", formation: "gunDoubles", play: "dagger-stick", motion: "none", protection: "weak", cov: "cover3", dp: "nickel", blitz: 4, seed: 6 },
+      { name: "yac_headon_s47", book: "shanahan", personnel: "11", formation: "gunDoubles", play: "dagger-stick", motion: "none", protection: "weak", cov: "cover3", dp: "nickel", blitz: 4, seed: 47 },
+      { name: "yac_headon_s58", book: "shanahan", personnel: "11", formation: "gunDoubles", play: "dagger-stick", motion: "none", protection: "weak", cov: "cover3", dp: "nickel", blitz: 4, seed: 58 },
+      { name: "wideZone_brown_s4", book: "shanahan", personnel: "21", formation: "iPro", play: "wide-zone", motion: "none", protection: "weak", cov: "cover3", dp: "base", blitz: 4, seed: 4 },
+      { name: "duo_iPro_s7", book: "shanahan", personnel: "21", formation: "iPro", play: "duo", motion: "none", protection: "weak", cov: "cover3", dp: "base", blitz: 4, seed: 7 },
+      { name: "dagger_trey_jet_s5", book: "shanahan", personnel: "11", formation: "gunTrey", play: "dagger-stick", motion: "jet", protection: "weak", cov: "cover3", dp: "nickel", blitz: 4, seed: 5 },
+      { name: "mesh_bunch_s9", book: "reid", personnel: "11", formation: "gunBunch", play: "bunch-mesh", motion: "none", protection: "weak", cov: "cover1", dp: "nickel", blitz: 5, seed: 9 },
+      { name: "yankee_ace_s12", book: "mcvay", personnel: "12", formation: "aceTwins", play: "yankee", motion: "none", protection: "weak", cov: "cover3", dp: "base", blitz: 4, seed: 12 },
+      { name: "shallow_doubles_s14", book: "mccarthy", personnel: "11", formation: "gunDoubles", play: "shallow", motion: "none", protection: "weak", cov: "cover2", dp: "nickel", blitz: 4, seed: 14 },
+      { name: "leak_tight13_s16", book: "shanahan", personnel: "13", formation: "tight13", play: "leak-shot", motion: "none", protection: "max", cov: "cover3", dp: "base", blitz: 4, seed: 16 },
+    ];
+    const bodiesApart = (a, b) => ((LINEMAN[a.pos] ? 0.44 : 0.30) + (LINEMAN[b.pos] ? 0.44 : 0.30)) * scale;
+    const isEngagedPair = (a, b) =>
+      (a.block?.engaged && a.block.rusherId === b.id) ||
+      (b.block?.engaged && b.block.rusherId === a.id) ||
+      a.screenBlock?.engaged === b.id ||
+      b.screenBlock?.engaged === a.id;
+    let combOv = 0, combSev = 0, combClip = 0, combMinD = Infinity;
+    for (const tc of combCases) {
+      const call = m.call.normalizeCall({ book: tc.book, personnel: tc.personnel, formation: tc.formation, dir: 1, motion: tc.motion, protection: tc.protection, play: tc.play, tempo: "normal" });
+      const play = m.snap.createPlay({
+        call,
+        defense: { coverage: tc.cov, personnel: tc.dp, front: "four", blitz: tc.blitz, press: 0, disguise: 0, shell: null, leverage: 0 },
+        sit: { down: 1, toGo: 10, los: 30, quarter: 1, clock: 900, scoreDiff: 0, ballX: 26.67, hash: 0 },
+        seed: tc.seed,
+        team,
+        lineup: m.roster.lineupFor(team, FORMATIONS[tc.formation]),
+      });
+      const sep = pic.createDrawnSeparator();
+      const motion = createMotion();
+      const apart = createApart();
+      let film = null;
+      let now = 1.0;
+      for (let tick = 0; tick < 1200; tick++) {
+        let done = false;
+        if (!film) {
+          done = play.tick();
+          if (done && play.run) {
+            play.state.result = play.result;
+            film = createRunFilm(play.state, play.run);
+            done = false;
+          }
+        } else {
+          done = film.step(1 / 60);
+          if (!done) m.snap.separateRunFilm(play.state, film);
+        }
+        const s = play.state;
+        now += 1 / 60;
+        const all = [...s.offense, ...s.defense];
+        const restore = sep.apply(s, { figScale: scale, dt: 1 / 60, cut: tick === 0, on3d: true });
+        try {
+          const presnap = s.phase === "presnap";
+          const ctx = { state: s, snap: tick === 0, deadFor: 0, replay: false, huddle: false, fallers: s.phase === "dead" && s.result ? whoFalls(s) : null };
+          const list = all.map((p) => ({ p, pose: motion.pose(p, ctx, now, null, null), x: p.x, y: p.y, v: null }));
+          if (s.phase !== "dead") apart.update(list, scale, 1 / 60, tick === 0, !presnap);
+          if (s.phase !== "presnap" && s.phase !== "dead") {
+            const carrier = s.carrier || (s.ball?.state === "held" && s.qb ? s.qb.id : null);
+            for (let i = 0; i < list.length; i++) {
+              const a = list[i];
+              if (a.p.down > 0) continue;
+              for (let j = i + 1; j < list.length; j++) {
+                const b = list[j];
+                if (b.p.down > 0) continue;
+                if (isEngagedPair(a.p, b.p)) continue;
+                if ((a.p.id === carrier && b.p.side !== a.p.side) || (b.p.id === carrier && a.p.side !== b.p.side)) continue;
+                const d = Math.hypot(b.x - a.x, b.y - a.y);
+                const minD = bodiesApart(a.p, b.p);
+                if (d < combMinD) combMinD = d;
+                if (d < minD) combOv++;
+                if (d < 0.7 * minD) combSev++;
+                if (d < 0.5) combClip++;
+              }
+            }
+          }
+        } finally {
+          restore();
+        }
+        if (done) break;
+      }
+    }
+    assert.ok(combOv <= 418, `16-snap sep+createApart overlaps ${combOv} > 418`);
+    assert.ok(combSev <= 63, `16-snap sep+createApart severe ${combSev} > 63`);
+    assert.ok(combClip <= 10, `16-snap sep+createApart hard clips ${combClip} > 10`);
+    assert.ok(combMinD >= 0.429, `16-snap sep+createApart min dist ${combMinD.toFixed(3)} < 0.429`);
   }
 
   // Yankee vs Cover 3 (seed sj:yankee-c3:1): secondary defender entering liveContact

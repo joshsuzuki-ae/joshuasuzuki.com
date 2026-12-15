@@ -250,6 +250,18 @@ export function callText(call) {
   return callTokens(call).map((t) => t.text).join(", ");
 }
 
+// The play's name as called in the header (fitted to formation, personnel and motion).
+export function calledPlayName(call, play = playOf(call), tokens = null) {
+  if (!play) return "";
+  if (isCustomCall(call)) return play.name;
+  const toks = tokens || callTokens(call);
+  const tok = toks.find((t) => t.kind === "concept");
+  if (!tok) return play.name;
+  if (!isRun(play)) return tok.text;
+  const style = bookSetup(installFor(call.book).id, null).style;
+  return style === "numbered" ? tok.text.replace(/^(?:18|19)\s+/, "") : tok.text.replace(/\s+(?:Right|Left)$/, "");
+}
+
 // How many men run a route on this call, as the engine puts it on the field.
 export function routesOut(call) {
   if (isCustomCall(call)) {

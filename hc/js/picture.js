@@ -58,6 +58,7 @@ function isUnderCenterQbCenter(state, a, b, bxA, byA, bxB, byB) {
 export function createDrawnSeparator() {
   const offsets = new Map();
   const lastRaw = new Map();
+  const engagedDur = new Map();
   let lastById = null;
   let deadKey = null;
   let deadTargets = null;
@@ -65,6 +66,7 @@ export function createDrawnSeparator() {
   const clear = () => {
     offsets.clear();
     lastRaw.clear();
+    engagedDur.clear();
     lastById = null;
     deadKey = null;
     deadTargets = null;
@@ -78,6 +80,7 @@ export function createDrawnSeparator() {
     if (cut || state.byId !== lastById) {
       offsets.clear();
       lastRaw.clear();
+      engagedDur.clear();
       lastById = state.byId || null;
       deadKey = null;
       deadTargets = null;
@@ -145,8 +148,15 @@ export function createDrawnSeparator() {
     }
 
     const active = [];
-    for (const p of state.offense) if (dead || !(p.down > 0) || p.block) active.push(p);
-    for (const p of state.defense) if (dead || !(p.down > 0)) active.push(p);
+    const downEase = [];
+    for (const p of state.offense) {
+      if (dead || !(p.down > 0) || p.block) active.push(p);
+      else if (offsets.has(p.id)) downEase.push(p);
+    }
+    for (const p of state.defense) {
+      if (dead || !(p.down > 0)) active.push(p);
+      else if (offsets.has(p.id)) downEase.push(p);
+    }
 
     const n = active.length;
     if (n < 2) return () => {};
@@ -188,22 +198,28 @@ export function createDrawnSeparator() {
       partnerIdx[i] = pi !== undefined ? pi : -1;
     }
     const approachPairs = [];
+    const approachIdx = new Int32Array(n).fill(-1);
     if (!presnap && !dead && !isRunFilm) {
       const seenApproach = new Set();
-      const addApproach = (a, b) => {
+      const addApproach = (a, b, maxD = 2.4, coupleD = 0) => {
         if (!a || !b || a.down > 0 || b.down > 0) return;
         const ia = indexById.get(a.id);
         const ib = indexById.get(b.id);
         if (ia === undefined || ib === undefined || partnerIdx[ia] >= 0 || partnerIdx[ib] >= 0) return;
-        if (hypot(b.x - a.x, b.y - a.y) > 2.4) return;
+        const dist = hypot(b.x - a.x, b.y - a.y);
+        if (dist > maxD) return;
         const key = ia < ib ? `${ia}:${ib}` : `${ib}:${ia}`;
         if (seenApproach.has(key)) return;
         seenApproach.add(key);
         approachPairs.push([ia, ib]);
+        if (coupleD > 0 && dist <= coupleD && approachIdx[ia] < 0 && approachIdx[ib] < 0) {
+          approachIdx[ia] = ib;
+          approachIdx[ib] = ia;
+        }
       };
       for (const d of state.defense) {
         if (!d.rush || d.rush.phase !== "approach" || !d.rush.blockerId || d.down > 0) continue;
-        addApproach(state.byId && state.byId[d.rush.blockerId], d);
+        addApproach(state.byId && state.byId[d.rush.blockerId], d, 3.6, 2.6);
       }
       for (const b of state.offense) {
         if (b.down > 0 || !b.screenBlock || b.screenBlock.engaged || !b.screenBlock.released) continue;
@@ -283,9 +299,43 @@ export function createDrawnSeparator() {
     const prevOx = new Float64Array(n);
     const prevOy = new Float64Array(n);
     const hadPrev = new Uint8Array(n);
+    const rawDt = Math.max(0, dt || 0);
+    // Bound live separator steps to their 60 Hz ceiling so stalled frames
+    // (dt = 0.05..0.10 s) never inject multi-yard one-frame offset jumps.
+    const stepDt = Math.min(rawDt > 0 ? rawDt : 1 / 60, 1 / 60);
+    const isApproachingTrench = (p) => {
+      if (presnap || dead) return false;
+      if (p.rush && p.rush.phase === "approach") return true;
+      if (p.block && !p.block.engaged && p.block.rusherId) {
+        const r = state.byId && state.byId[p.block.rusherId];
+        if (r && r.rush && r.rush.phase === "approach") return true;
+      }
+      return false;
+    };
+    const isEngagedTrench = (p) => {
+      if (presnap || dead) return false;
+      if (p.rush && p.rush.phase === "engaged") return true;
+      if (p.block && p.block.engaged) return true;
+      return false;
+    };
+    const isLineRole = (p) => isApproachingTrench(p) || isEngagedTrench(p);
+    if (presnap || dead) {
+      engagedDur.clear();
+    } else {
+      for (let i = 0; i < n; i++) {
+        const p = active[i];
+        if (isEngagedTrench(p)) {
+          engagedDur.set(p.id, (engagedDur.get(p.id) || 0) + Math.min(rawDt, 0.1));
+        } else {
+          engagedDur.delete(p.id);
+        }
+      }
+    }
+    const isFreshLine = (p) => isApproachingTrench(p) || (isEngagedTrench(p) && (engagedDur.get(p.id) || 0) <= 0.4);
     // Hold settled offsets steady after the whistle so post-whistle walkers in
     // scene.js do not drift against a shrinking root offset.
-    const returnStep = dead ? 0 : 4.5 * Math.max(0, dt || 0);
+    const returnStep = dead ? 0 : 4.5 * Math.min(rawDt, 1 / 60);
+    const lineReturnStep = dead ? 0 : 2.0 * Math.min(rawDt, 1 / 60);
 
     for (let i = 0; i < n; i++) {
       const p = active[i];
@@ -311,12 +361,13 @@ export function createDrawnSeparator() {
       let ox = prev ? prev[0] : 0;
       let oy = prev ? prev[1] : 0;
       const mag = hypot(ox, oy);
-      if (mag > 1e-5 && returnStep > 0) {
-        if (mag <= returnStep) {
+      const rStep = on3d && !presnap && isFreshLine(p) ? lineReturnStep : returnStep;
+      if (mag > 1e-5 && rStep > 0) {
+        if (mag <= rStep) {
           ox = 0;
           oy = 0;
         } else {
-          const k = (mag - returnStep) / mag;
+          const k = (mag - rStep) / mag;
           ox *= k;
           oy *= k;
         }
@@ -327,7 +378,7 @@ export function createDrawnSeparator() {
           oy = ty;
           return;
         }
-        const maxPull = Math.max(0.28, 18 * Math.max(dt || 0, 1 / 60));
+        const maxPull = 18 * stepDt;
         const pdx = tx - ox;
         const pdy = ty - oy;
         const pm = hypot(pdx, pdy);
@@ -424,15 +475,26 @@ export function createDrawnSeparator() {
           clampPlayer(j);
         }
       };
-      const pairClose = cut ? Infinity : Math.max(0.36, 22 * Math.max(dt || 0, 1 / 60));
+      const pairClose = cut ? Infinity : 22 * stepDt;
+      const linePairClose = cut ? Infinity : 3.5 * stepDt;
+      const settledPairClose = cut ? Infinity : 8.0 * stepDt;
       for (let i = 0; i < n; i++) {
         const j = partnerIdx[i];
         if (j <= i) continue;
-        closePair(i, j, pairClose);
+        const step = !on3d
+          ? pairClose
+          : isFreshLine(active[i]) || isFreshLine(active[j])
+            ? linePairClose
+            : isLineRole(active[i]) || isLineRole(active[j])
+              ? settledPairClose
+              : pairClose;
+        closePair(i, j, step);
       }
-      const approachClose = cut ? Infinity : Math.max(0.28, 18 * Math.max(dt || 0, 1 / 60));
+      const approachClose = cut ? Infinity : 3.5 * stepDt;
       for (const [ia, ib] of approachPairs) {
-        closePair(ia, ib, approachClose);
+        if (hypot(x[ib] - x[ia], y[ib] - y[ia]) > hypot(bx[ib] - bx[ia], by[ib] - by[ia]) + 0.02) {
+          closePair(ia, ib, approachClose);
+        }
       }
     }
 
@@ -440,13 +502,14 @@ export function createDrawnSeparator() {
     // men who have already passed each other in the simulation do not stay drawn
     // on the wrong sides, without teleporting them or opening a locked block.
     if (!presnap && !dead && !cut) {
-      const swingStep = Math.max(0.32, 20 * Math.max(dt || 0, 1 / 60));
+      const swingStep = 20 * stepDt;
       const swX = new Float64Array(n);
       const swY = new Float64Array(n);
       for (let i = 0; i < n; i++) {
         const a = active[i];
         const aLock = isTackleLocked(a);
         const aBlock = partnerIdx[i] >= 0;
+        const aLine = isLineRole(a);
         for (let j = i + 1; j < n; j++) {
           if (partnerIdx[i] === j) continue;
           const b = active[j];
@@ -460,7 +523,8 @@ export function createDrawnSeparator() {
           }
           const bLock = isTackleLocked(b);
           const bBlock = partnerIdx[j] >= 0;
-          if ((aLock || aBlock) && (bLock || bBlock)) continue;
+          const bLine = isLineRole(b);
+          if ((aLock || aBlock || aLine) && (bLock || bBlock || bLine)) continue;
           const rdx = bx[j] - bx[i];
           const rdy = by[j] - by[i];
           const rawD = hypot(rdx, rdy);
@@ -487,7 +551,7 @@ export function createDrawnSeparator() {
           const ty = R * (ry * cos(thetaNew) + py * sin(thetaNew));
           const mvx = tx - dx;
           const mvy = ty - dy;
-          const wa = aLock || aBlock ? 0 : bLock || bBlock ? 1 : 0.5;
+          const wa = aLock || aBlock || aLine ? 0 : bLock || bBlock || bLine ? 1 : 0.5;
           const wb = 1 - wa;
           if (wa > 0) {
             swX[i] -= mvx * wa;
@@ -558,6 +622,9 @@ export function createDrawnSeparator() {
             if (isUnderCenterQbCenter(state, a, b, bx[i], by[i], bx[j], by[j])) continue;
             if (fallers && fallers.has(a.id) && fallers.has(b.id)) continue;
             const sameLock = !presnap && !dead && partnerIdx[i] === j;
+            // Match scene.js's `bodiesApart * figScale` (plus a small sway cushion
+            // for pre-snap defenders and breathing room for dead-ball defender tags).
+            let minD = (bodyGirth(a) + bodyGirth(b)) * scale + 0.02;
             if (on3d && !presnap && !dead) {
               // Let a closing tackler stay on his true path into the ball carrier.
               if ((a.id === carrierId && liveContact.has(b.id)) || (b.id === carrierId && liveContact.has(a.id))) continue;
@@ -569,10 +636,6 @@ export function createDrawnSeparator() {
                 continue;
               }
             }
-
-            // Match scene.js's `bodiesApart * figScale` (plus a small sway cushion
-            // for pre-snap defenders and breathing room for dead-ball defender tags).
-            let minD = (bodyGirth(a) + bodyGirth(b)) * scale + 0.02;
             if (presnap && a.side === "D" && b.side === "D") minD += 0.08;
             if (dead && a.side === "D" && b.side === "D") minD = Math.max(minD + 0.28, 1.38);
 
@@ -589,8 +652,15 @@ export function createDrawnSeparator() {
             let wb = 0.5;
             const aLocked = isTackleLocked(a);
             const bLocked = isTackleLocked(b);
-            const aBlockLocked = !presnap && !dead && partnerIdx[i] >= 0;
-            const bBlockLocked = !presnap && !dead && partnerIdx[j] >= 0;
+            const aEngPartner = !presnap && !dead ? partnerIdx[i] : -1;
+            const bEngPartner = !presnap && !dead ? partnerIdx[j] : -1;
+            const aAppPartner = !presnap && !dead && aEngPartner < 0 ? approachIdx[i] : -1;
+            const bAppPartner = !presnap && !dead && bEngPartner < 0 ? approachIdx[j] : -1;
+            const aPartner = aEngPartner >= 0 ? aEngPartner : aAppPartner;
+            const bPartner = bEngPartner >= 0 ? bEngPartner : bAppPartner;
+            const samePair = aPartner === j;
+            const aBlockLocked = aEngPartner >= 0;
+            const bBlockLocked = bEngPartner >= 0;
             let moveUnitA = false;
             let moveUnitB = false;
             if (aLocked && bLocked) {
@@ -604,17 +674,21 @@ export function createDrawnSeparator() {
                 continue;
               }
             } else if (aLocked || bLocked) {
+              const paLocked = aPartner >= 0 && isTackleLocked(active[aPartner]);
+              const pbLocked = bPartner >= 0 && isTackleLocked(active[bPartner]);
               wa = aLocked ? 0 : 1;
               wb = 1 - wa;
-            } else if (!sameLock && (aBlockLocked || bBlockLocked)) {
-              const paLocked = aBlockLocked && isTackleLocked(active[partnerIdx[i]]);
-              const pbLocked = bBlockLocked && isTackleLocked(active[partnerIdx[j]]);
+              if (wa > 0 && aBlockLocked && !paLocked) moveUnitA = true;
+              if (wb > 0 && bBlockLocked && !pbLocked) moveUnitB = true;
+            } else if (!samePair && (aBlockLocked || bBlockLocked)) {
+              const paLocked = aBlockLocked && isTackleLocked(active[aEngPartner]);
+              const pbLocked = bBlockLocked && isTackleLocked(active[bEngPartner]);
               if (aBlockLocked && !bBlockLocked) {
-                wa = paLocked ? 0 : 0.15;
+                wa = paLocked ? 0 : bAppPartner >= 0 ? 0.5 : 0.15;
                 wb = 1 - wa;
                 moveUnitA = wa > 0;
               } else if (!aBlockLocked && bBlockLocked) {
-                wb = pbLocked ? 0 : 0.15;
+                wb = pbLocked ? 0 : aAppPartner >= 0 ? 0.5 : 0.15;
                 wa = 1 - wb;
                 moveUnitB = wb > 0;
               } else {
@@ -715,8 +789,7 @@ export function createDrawnSeparator() {
               uy = dy / d;
             }
 
-            const shiftUnit = (idx, sx, sy) => {
-              const pIdx = partnerIdx[idx];
+            const shiftUnit = (idx, pIdx, sx, sy) => {
               const ox0 = x[idx];
               const oy0 = y[idx];
               x[idx] += sx;
@@ -733,18 +806,34 @@ export function createDrawnSeparator() {
               y[idx] = oy0 + (y[pIdx] - py0);
             };
             if (wa > 0) {
-              if (moveUnitA) shiftUnit(i, -ux * gap * wa, -uy * gap * wa);
+              const sx = -ux * gap * wa;
+              const sy = -uy * gap * wa;
+              const appCoupleA =
+                !samePair &&
+                aAppPartner >= 0 &&
+                !isTackleLocked(active[aAppPartner]) &&
+                hypot(x[aAppPartner] - (x[i] + sx), y[aAppPartner] - (y[i] + sy)) >
+                  Math.max(hypot(bx[aAppPartner] - bx[i], by[aAppPartner] - by[i]) + 0.1, 1.35);
+              if (moveUnitA || appCoupleA) shiftUnit(i, aPartner, sx, sy);
               else {
-                x[i] -= ux * gap * wa;
-                y[i] -= uy * gap * wa;
+                x[i] += sx;
+                y[i] += sy;
                 clampPlayer(i);
               }
             }
             if (wb > 0) {
-              if (moveUnitB) shiftUnit(j, ux * gap * wb, uy * gap * wb);
+              const sx = ux * gap * wb;
+              const sy = uy * gap * wb;
+              const appCoupleB =
+                !samePair &&
+                bAppPartner >= 0 &&
+                !isTackleLocked(active[bAppPartner]) &&
+                hypot(x[bAppPartner] - (x[j] + sx), y[bAppPartner] - (y[j] + sy)) >
+                  Math.max(hypot(bx[bAppPartner] - bx[j], by[bAppPartner] - by[j]) + 0.1, 1.35);
+              if (moveUnitB || appCoupleB) shiftUnit(j, bPartner, sx, sy);
               else {
-                x[j] += ux * gap * wb;
-                y[j] += uy * gap * wb;
+                x[j] += sx;
+                y[j] += sy;
                 clampPlayer(j);
               }
             }
@@ -758,32 +847,52 @@ export function createDrawnSeparator() {
 
     // Bound per-frame separator offset change on every consecutive live frame so
     // no multi-body squeeze or tackle-contact handoff jumps anyone a yard in one
-    // frame, while scaling locked pairs identically.
+    // frame, while scaling locked pairs identically and keeping active linemen
+    // at realistic man speeds so createApart's contact filter sees real motion.
     if (!presnap && !dead && !cut) {
-      const maxDelta = Math.max(0.45, 28 * Math.max(dt || 0, 1 / 60));
+      const maxDelta = 27 * stepDt;
+      const lineMaxDelta = 3.5 * stepDt;
+      const settledLineMaxDelta = 8.0 * stepDt;
+      const capFor = (p) => {
+        if (!on3d || !isLineRole(p)) return maxDelta;
+        if (p.id === tacklerId && liveContact.has(p.id)) return maxDelta;
+        return isFreshLine(p) ? lineMaxDelta : settledLineMaxDelta;
+      };
       for (let i = 0; i < n; i++) {
         if (!hadPrev[i]) continue;
-        const j = partnerIdx[i];
+        const ap = approachIdx[i];
+        const appJ =
+          partnerIdx[i] < 0 &&
+          ap >= 0 &&
+          hypot(x[ap] - x[i], y[ap] - y[i]) > Math.max(hypot(bx[ap] - bx[i], by[ap] - by[i]) + 0.1, 1.35)
+            ? ap
+            : -1;
+        const j = partnerIdx[i] >= 0 ? partnerIdx[i] : appJ;
         if (j >= 0 && j < i) continue;
         if (j > i && hadPrev[j]) {
+          const pairClosing =
+            (active[i].id === tacklerId && liveContact.has(active[i].id)) ||
+            (active[j].id === tacklerId && liveContact.has(active[j].id));
+          const lim = pairClosing ? maxDelta : Math.min(capFor(active[i]), capFor(active[j]));
           const dxi = (x[i] - bx[i]) - prevOx[i];
           const dyi = (y[i] - by[i]) - prevOy[i];
           const dxj = (x[j] - bx[j]) - prevOx[j];
           const dyj = (y[j] - by[j]) - prevOy[j];
           const m = Math.max(hypot(dxi, dyi), hypot(dxj, dyj));
-          if (m > maxDelta) {
-            const k = maxDelta / m;
+          if (m > lim) {
+            const k = lim / m;
             x[i] = bx[i] + prevOx[i] + dxi * k;
             y[i] = by[i] + prevOy[i] + dyi * k;
             x[j] = bx[j] + prevOx[j] + dxj * k;
             y[j] = by[j] + prevOy[j] + dyj * k;
           }
         } else {
+          const lim = capFor(active[i]);
           const dxi = (x[i] - bx[i]) - prevOx[i];
           const dyi = (y[i] - by[i]) - prevOy[i];
           const m = hypot(dxi, dyi);
-          if (m > maxDelta) {
-            const k = maxDelta / m;
+          if (m > lim) {
+            const k = lim / m;
             x[i] = bx[i] + prevOx[i] + dxi * k;
             y[i] = by[i] + prevOy[i] + dyi * k;
           }
@@ -885,6 +994,27 @@ export function createDrawnSeparator() {
       return applyDeadEase();
     }
 
+    const downSaved = [];
+    if (!presnap && !dead && !cut && downEase.length) {
+      const downStep = 12 * stepDt;
+      for (const p of downEase) {
+        const prev = offsets.get(p.id);
+        if (!prev) continue;
+        let ox = prev[0];
+        let oy = prev[1];
+        const mag = hypot(ox, oy);
+        if (mag <= downStep) {
+          ox = 0;
+          oy = 0;
+        } else {
+          const k = (mag - downStep) / mag;
+          ox *= k;
+          oy *= k;
+        }
+        downSaved.push([p, p.x, p.y, ox, oy]);
+      }
+    }
+
     offsets.clear();
     lastRaw.clear();
     for (let i = 0; i < n; i++) {
@@ -896,11 +1026,23 @@ export function createDrawnSeparator() {
       p.x = x[i] - (p.vx || 0) * effLead;
       p.y = y[i] - (p.vy || 0) * effLead;
     }
+    for (const [p, sx, sy, ox, oy] of downSaved) {
+      lastRaw.set(p.id, [sx, sy]);
+      if (Math.abs(ox) > 1e-5 || Math.abs(oy) > 1e-5) {
+        offsets.set(p.id, [ox, oy]);
+        p.x = sx + ox;
+        p.y = sy + oy;
+      }
+    }
 
     return () => {
       for (let i = 0; i < n; i++) {
         active[i].x = savedX[i];
         active[i].y = savedY[i];
+      }
+      for (const [p, sx, sy] of downSaved) {
+        p.x = sx;
+        p.y = sy;
       }
     };
   }

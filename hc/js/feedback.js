@@ -4,7 +4,7 @@ import { CONCEPTS, formationsFor } from "../../qb/js/sim/offense.js";
 import { RUN_TYPES } from "../../qb/js/sim/run-game.js";
 import { spotText, playDuration } from "../../qb/js/sim/series.js";
 import { hypot } from "../../qb/js/sim/math.js";
-import { PROTECTIONS, tagOf, callTokens, formDefOf, routesOut, playAllowed } from "./call.js";
+import { PROTECTIONS, tagOf, callTokens, calledPlayName, formDefOf, routesOut, playAllowed } from "./call.js";
 import { isCustomCall } from "./custom.js";
 import { isRun, isDropback, installFor, conceptTargetText } from "./install.js";
 import { personnelName, bucketOf, describeCustomMatchup } from "./defense-ai.js";
@@ -552,7 +552,7 @@ export function snapFacts(play, entry, built = null, letter = null) {
     beforeDown,
     beforeTogo,
     downLbl: `${downOrd} & ${Math.max(1, Math.round(beforeTogo))}`,
-    runLabel: hcPlay.type === "rpo" ? "Handoff" : hcPlay.name,
+    runLabel: hcPlay.type === "rpo" ? "Handoff" : calledPlayName(call, hcPlay),
     isDropback: isDropback(hcPlay),
     hasProtection,
     rushers,
@@ -641,7 +641,7 @@ function callSummary(call, hcPlay) {
     tokens,
     text: tokens.map((t) => t.text).join(" · "),
     custom: !!isCustomCall(call),
-    playName: hcPlay.name,
+    playName: calledPlayName(call, hcPlay, tokens),
     tempo: call.tempo === "hurry" ? "Hurry-up" : call.tempo === "milk" ? "Milk clock" : null,
     personnel: call.personnel,
   };
@@ -1256,10 +1256,11 @@ function motionSummary(play, f) {
 
 // High-priority actionable cues that must NEVER hide inside collapsed Snap notes:
 // gassed player to sub, repeat-call DC recognition, material motion tell, unbought fake, safety depth.
-function buildAlerts(play, result, cov, motion) {
+function buildAlerts(play, result, cov, motion, playName) {
   const s = play.state;
   const { defense } = s.hc;
   const hcPlay = s.hc.play;
+  const name = playName || calledPlayName(s.hc.call, hcPlay);
   const ti = s.throwInfo;
   const th = play.ai && play.ai.threw;
   const alerts = [];
@@ -1278,8 +1279,8 @@ function buildAlerts(play, result, cov, motion) {
       tone: "warn",
       tag: "Scouted",
       text: defense.answered
-        ? `DC has seen ${hcPlay.name} ${times} here — dialed up ${cov.name} to counter it.`
-        : `DC has seen ${hcPlay.name} ${times} here — defenders broke faster.`,
+        ? `DC has seen ${name} ${times} here — dialed up ${cov.name} to counter it.`
+        : `DC has seen ${name} ${times} here — defenders broke faster.`,
     });
   }
 
@@ -1306,17 +1307,17 @@ function buildAlerts(play, result, cov, motion) {
 }
 
 // Keep the bullet list aligned with the replay grade across all play types.
-function reconcileReasons(reasons, { letter, won, grade, sit, hcPlay, cov, isRunResult, allNegRunBox, isTwoPt }) {
+function reconcileReasons(reasons, { letter, won, grade, sit, playName, cov, isRunResult, allNegRunBox, isTwoPt }) {
   const out = reasons.map(([tone, text]) => [tone, text]);
   if (letter === "A" || letter === "B") {
     const hasGood = out.some(([t]) => t === "good");
     if (!hasGood || (isRunResult && allNegRunBox)) {
       const needYds = Math.max(1, Math.round(needFor(sit)));
       const msg = isTwoPt
-        ? `Over ${grade.n} tries: ${hcPlay.name} converted ${pct(grade.success)} against ${cov.name}.`
+        ? `Over ${grade.n} tries: ${playName} converted ${pct(grade.success)} against ${cov.name}.`
         : isRunResult
-          ? `Over ${grade.n} replays: needing ${needYds} yd kept ${hcPlay.name} ahead of par (${pct(grade.success)} success, ${yds(grade.yards)}).`
-          : `Over ${grade.n} replays: ${hcPlay.name} won ${pct(grade.success)} (${yds(grade.yards)}) against ${cov.name}.`;
+          ? `Over ${grade.n} replays: needing ${needYds} yd kept ${playName} ahead of par (${pct(grade.success)} success, ${yds(grade.yards)}).`
+          : `Over ${grade.n} replays: ${playName} won ${pct(grade.success)} (${yds(grade.yards)}) against ${cov.name}.`;
       out.unshift(["good", msg]);
       if (out.length > 4) out.pop();
     }
@@ -1332,8 +1333,8 @@ function reconcileReasons(reasons, { letter, won, grade, sit, hcPlay, cov, isRun
     const hasBad = out.some(([t]) => t === "bad");
     if (!hasBad) {
       const msg = isTwoPt
-        ? `Over ${grade.n} tries: ${hcPlay.name} only converted ${pct(grade.success)} against ${cov.name}.`
-        : `Over ${grade.n} replays: ${hcPlay.name} only won ${pct(grade.success)} (${yds(grade.yards)}) against ${cov.name}.`;
+        ? `Over ${grade.n} tries: ${playName} only converted ${pct(grade.success)} against ${cov.name}.`
+        : `Over ${grade.n} replays: ${playName} only won ${pct(grade.success)} (${yds(grade.yards)}) against ${cov.name}.`;
       out.unshift(["bad", msg]);
       if (out.length > 4) out.pop();
     }
@@ -1416,6 +1417,8 @@ export function explain(play, entry, grade) {
   const s = play.state;
   const { call, defense, sit } = s.hc;
   const hcPlay = s.hc.play;
+  const callInfo = callSummary(call, hcPlay);
+  const playName = callInfo.playName;
   const result = play.result;
   const cov = COVERAGES[s.coverageKey];
   const reasons = [];
@@ -1446,26 +1449,26 @@ export function explain(play, entry, grade) {
   } else {
     const odds = pct(grade.success);
     if (hcPlay.custom && !hcPlay.isNamedConcept) {
-      if (letter === "A" || letter === "B") add(["good", `${hcPlay.name} beat ${cov.name}: it won ${odds} of the replays.`]);
-      else if (letter === "C") add(["info", `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays.`]);
-      else add(["bad", built.fits ? `Over ${grade.n} replays: even against ${cov.name}, ${hcPlay.name} only won ${odds} (${yds(grade.yards)}).` : `${cov.name} took ${hcPlay.name} away: it won ${odds} of the replays.`]);
+      if (letter === "A" || letter === "B") add(["good", `${playName} beat ${cov.name}: it won ${odds} of the replays.`]);
+      else if (letter === "C") add(["info", `${playName} into ${cov.name} is close to a coin flip: it won ${odds} of the replays.`]);
+      else add(["bad", built.fits ? `Over ${grade.n} replays: even against ${cov.name}, ${playName} only won ${odds} (${yds(grade.yards)}).` : `${cov.name} took ${playName} away: it won ${odds} of the replays.`]);
     } else {
       const builtNote = `It is drawn up for ${built.target}.`;
       if (letter === "A" || letter === "B") {
         add([
           "good",
           built.fits
-            ? `${cov.name} is a look ${hcPlay.name} beats: it won ${odds} of the replays.`
-            : `${hcPlay.name} held up against ${cov.name}: it won ${odds} of the replays, though it is drawn up for ${built.target}.`,
+            ? `${cov.name} is a look ${playName} beats: it won ${odds} of the replays.`
+            : `${playName} held up against ${cov.name}: it won ${odds} of the replays, though it is drawn up for ${built.target}.`,
         ]);
       } else if (letter === "C") {
-        add(["info", built.fits ? `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays.` : `${hcPlay.name} into ${cov.name} is close to a coin flip: it won ${odds} of the replays. ${builtNote}`]);
+        add(["info", built.fits ? `${playName} into ${cov.name} is close to a coin flip: it won ${odds} of the replays.` : `${playName} into ${cov.name} is close to a coin flip: it won ${odds} of the replays. ${builtNote}`]);
       } else {
         add([
           "bad",
           built.fits
-            ? `Over ${grade.n} replays: even against ${cov.name}, ${hcPlay.name} only won ${odds} (${yds(grade.yards)}) in this spot.`
-            : `${cov.name} takes ${hcPlay.name} away: it won ${odds} of the replays. ${builtNote}`,
+            ? `Over ${grade.n} replays: even against ${cov.name}, ${playName} only won ${odds} (${yds(grade.yards)}) in this spot.`
+            : `${cov.name} takes ${playName} away: it won ${odds} of the replays. ${builtNote}`,
         ]);
       }
     }
@@ -1476,11 +1479,11 @@ export function explain(play, entry, grade) {
     if (defense.seen >= 1) {
       const times = defense.seen === 1 ? "once" : `${defense.seen} times`;
       if (defense.answered && (letter === "A" || letter === "B")) {
-        add(["info", `He has seen ${hcPlay.name} from this formation ${times} already: he dialed up ${cov.name} to counter it and they broke on it faster, though the call still held up in the replays.`]);
+        add(["info", `He has seen ${playName} from this formation ${times} already: he dialed up ${cov.name} to counter it and they broke on it faster, though the call still held up in the replays.`]);
       } else if (defense.answered) {
-        add(["bad", `He has seen ${hcPlay.name} from this formation ${times} already: he called a coverage to take it away, and they broke on it faster.`]);
+        add(["bad", `He has seen ${playName} from this formation ${times} already: he called a coverage to take it away, and they broke on it faster.`]);
       } else {
-        add(["bad", `He has seen ${hcPlay.name} from this formation ${times} already: they broke on it faster.`]);
+        add(["bad", `He has seen ${playName} from this formation ${times} already: they broke on it faster.`]);
       }
     }
     add(tendencyReason(play, result));
@@ -1488,7 +1491,7 @@ export function explain(play, entry, grade) {
   }
   if (result.kind === "run" && defense.seen >= 1) {
     const times = defense.seen === 1 ? "once" : `${defense.seen} times`;
-    add(["bad", `He has seen ${hcPlay.name} from this formation ${times} already: they fit it faster.`]);
+    add(["bad", `He has seen ${playName} from this formation ${times} already: they fit it faster.`]);
   }
   if (!defense.seen) {
     for (const w of defense.why) if (/seen/.test(w)) add(["bad", w]);
@@ -1497,7 +1500,7 @@ export function explain(play, entry, grade) {
   if (tired && !won) add(["bad", `${tired.label} is gassed (${Math.round(tired.hc.energy)}% energy): sub him.`]);
 
   const allNegRunBox = !!(result.kind === "run" && play.run && play.run.outlook && play.run.outlook.factors.length > 0 && !play.run.outlook.factors.some((f) => f.v > 0));
-  const aligned = reconcileReasons(reasons, { letter, won, grade, sit, hcPlay, cov, isRunResult: result.kind === "run", allNegRunBox, isTwoPt });
+  const aligned = reconcileReasons(reasons, { letter, won, grade, sit, playName, cov, isRunResult: result.kind === "run", allNegRunBox, isTwoPt });
   const goodCall = letter === "A" || letter === "B";
   const verdict = goodCall
     ? won
@@ -1513,7 +1516,7 @@ export function explain(play, entry, grade) {
   const tag = !hcPlay.custom && isDropback(hcPlay) ? tagOf(call) : null;
   const decider = pickDecider(f);
   const motion = motionSummary(play, f);
-  const alerts = buildAlerts(play, result, cov, motion);
+  const alerts = buildAlerts(play, result, cov, motion, playName);
   const motionInAlerts = alerts.some((a) => a.tag === "Motion");
   const counter = counterLine(play, call, hcPlay, cov, letter);
   return {
@@ -1523,7 +1526,7 @@ export function explain(play, entry, grade) {
     verdict,
     letter,
     grade,
-    call: callSummary(call, hcPlay),
+    call: callInfo,
     built,
     decider,
     alerts,

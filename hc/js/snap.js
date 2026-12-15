@@ -257,7 +257,7 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
     let followerVel = null;
     const savedPos = new Map();
     if (wasPresnap && s.motion && s.motion.type !== "jet") {
-      if (!s.motion.done) {
+      if (!s.motion.done && !s.motion.settle) {
         if (s.motion.followerId) {
           const f = s.byId[s.motion.followerId];
           if (f) followerVel = { id: f.id, vx: f.vx, vy: f.vy };
@@ -271,7 +271,7 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
             }
           }
         }
-      } else {
+      } else if (s.motion.done) {
         for (const d of s.defense) {
           const t = defenderTarget(s, d);
           if (hypot(d.x - t.x, d.y - t.y) > 0.08) savedPos.set(d.id, { x: d.x, y: d.y });
@@ -291,7 +291,7 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
       if (!wasMotionDone && s.motion.done) {
         if (followerVel) realignVel.set(followerVel.id, { vx: followerVel.vx, vy: followerVel.vy });
       }
-      if (!s.motion.done && s.t - s.motion.t0 >= MOTION_REACT_DELAY) {
+      if (!s.motion.done && !s.motion.settle && s.t - s.motion.t0 >= MOTION_REACT_DELAY) {
         if (!play.postSpots) play.postSpots = predictPostMotionSpots(s);
         if (play.postSpots) {
           for (const [id, spot] of play.postSpots.entries()) {
