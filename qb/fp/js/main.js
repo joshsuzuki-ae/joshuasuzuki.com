@@ -1449,7 +1449,7 @@ function refreshPanel() {
       const result = resultCard(app, app.lastEntry);
       // The eyes line goes in the shared card, above the coverage, where it shows without scrolling.
       if (eyes) {
-        const el = h("div", { class: `callout${eyes.kind === "off" ? " good" : ""}`, dataset: { eyes: eyes.kind } }, h("b", { text: "Eyes. " }), eyes.card);
+        const el = h("div", { class: `callout${eyes.good ? " good" : ""}`, dataset: { eyes: eyes.kind } }, h("b", { text: "Eyes. " }), eyes.card);
         const first = result.querySelector(".callout");
         if (first) first.before(el);
         else result.append(el);

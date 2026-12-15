@@ -117,10 +117,10 @@ function commitOf(w, s) {
 // that hands it on): then this line doesn't say he never left it.
 const cardSaysLeft = (s, w) => keyed(s, w) && /\. He left the /.test(keyLine(s) || "");
 
-// After the whistle: { kind, card, tape } when the safety played his eyes
-// and the throw went deep, else null. `mouse`: the player moved the eyes
+// After the whistle: { kind, good, card, tape } when the safety played his
+// eyes and the throw went deep, else null. `mouse`: the player moved the eyes
 // himself; on the keyboard the engine works them. `grade`: the card's grade
-// of the snap (grading.js), read for the praise only.
+// of the snap (grading.js), read for the praise and callout tint only.
 export function eyesLine(w, s, mouse, grade = null) {
   if (!w || !w.plays || !w.target || w.sep === null) return null;
   // After a call of his at the line that left no good answer (the key made
@@ -139,6 +139,7 @@ export function eyesLine(w, s, mouse, grade = null) {
     const caught = !marked && s.result && s.result.kind === "complete" && answerReads(s).some((r) => r.id === w.target);
     return {
       kind: "off",
+      good: !marked,
       card: `${mouse ? "You looked the safety off" : "Your eyes took the safety off"} ${route(to)}: ${mouse ? "your eyes" : "they"} had been on ${on} a beat at ${jumped.t.toFixed(2)} s, and he was ${yards(w.sep)} from ${route(to)} when the ball got there.${mouse && caught ? " That is the way to throw it." : ""}`,
       tape: `${mouse ? "You had looked the safety off" : "Your eyes had taken the safety off"} ${route(to)}.`,
     };
@@ -158,6 +159,7 @@ export function eyesLine(w, s, mouse, grade = null) {
     const how = stared ? (mouse ? `You stared ${route(to)} down, so the safety never left it` : `Your eyes were on ${route(to)}, so the safety never left it`) : `Your eyes gave the safety nothing to jump, so he never left ${route(to)}`;
     return {
       kind: "over",
+      good: false,
       card: `${how}: he was ${yards(w.sep)} from it when the ball got there. ${fix}`,
       tape: `${stared ? (mouse ? "You had stared it down" : "Your eyes had been on it") : "Your eyes had given him nothing to jump"}: the safety was still over ${route(to)}.`,
     };

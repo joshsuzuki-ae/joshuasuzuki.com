@@ -796,9 +796,19 @@ test("after the play, the eyes line says what his eyes did to the middle safety"
   assert.ok(!/That is the way/.test(play((t) => (t < 0.95 ? "f2" : "f1"), { answer: "f2" }).line.card), "and not when the answer was another man");
   // (Nor when the card marks the answer down: thrown late and gone, or with a late note beside its worth.)
   const onBeat = { play: 1.5, checks: { timing: "on" } };
-  assert.equal(/That is the way to throw it\.$/.test(eyes.eyesLine(answered.w, answered.s, true, onBeat).card), answered.s.result.kind === "complete");
-  for (const g of [{ play: -0.5, checks: { timing: "late" } }, { play: 1.5, checks: { timing: "late" } }, { play: 0, checks: { timing: "on" } }])
-    assert.ok(!/That is the way/.test(eyes.eyesLine(answered.w, answered.s, true, g).card), "no praise beside a throw the card marks down or calls late");
+  const praised = eyes.eyesLine(answered.w, answered.s, true, onBeat);
+  assert.equal(/That is the way to throw it\.$/.test(praised.card), answered.s.result.kind === "complete");
+  assert.equal(praised.good, true, "on-beat positive look-off gets the green callout tint");
+  for (const g of [
+    { play: -1, checks: { timing: "on" } },
+    { play: -0.5, checks: { timing: "late" } },
+    { play: 1.5, checks: { timing: "late" } },
+    { play: 0, checks: { timing: "on" } },
+  ]) {
+    const markedLine = eyes.eyesLine(answered.w, answered.s, true, g);
+    assert.ok(!/That is the way/.test(markedLine.card), "no praise beside a throw the card marks down or calls late");
+    assert.equal(markedLine.good, false, `callout drops green tint whenever the grade marks the play down (play=${g.play}, timing=${g.checks.timing})`);
+  }
   // His own max protect keeps the man on the dig in to block. The line never sends his eyes to a blocker: it says his call
   // took the dig away, in the card's words for a man max protect kept in.
   const kept = play(() => "f1", { max: true });
@@ -2862,4 +2872,118 @@ test("handoff run film holds off recording the snap in Daily until endFilm witho
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.doesNotMatch(mainSrc, /app\.runFilm\s*\?\s*g\.snaps\.length\s*-\s*1/, "buildDots no longer subtracts 1 during runFilm");
   assert.doesNotMatch(mainSrc, /app\.runFilm\s*\?\s*app\.game\.index\s*:\s*app\.game\.index\s*\+\s*1/, "refreshHud no longer shifts snapNum during runFilm");
+});
+
+test("#186 shot-play deep cross carry/cap, 13 Leak Shot reads, and grade-linked Eyes callout tint", async () => {
+  const [
+    { CONCEPTS },
+    { createSnap, command, step, readyToSnap },
+    { KNOBS },
+    { analyzeSnap },
+    { gradeSnap },
+    { watchKeyDefender },
+    { playDiagram },
+    { SNAP_OPTIONS },
+    { createEyesWatch, watchEyes, eyesLine },
+  ] = await Promise.all([
+    sim("offense.js"),
+    sim("engine.js"),
+    sim("knobs.js"),
+    sim("oracle.js"),
+    sim("grading.js"),
+    load("js/app/key-line.js"),
+    fp("play-card.js"),
+    fp("options.js"),
+    fp("eyes.js"),
+  ]);
+
+  // 1. main.js uses eyes.good for the green callout class, not eyes.kind === "off"
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /class:\s*`callout\$\{eyes\.good \? " good" : ""\}`/, "Eyes callout tint is gated on eyes.good");
+  assert.doesNotMatch(mainSrc, /class:\s*`callout\$\{eyes\.kind === "off" \? " good" : ""\}`/, "Eyes callout no longer tints green solely from eyes.kind");
+
+  // 2. 13 Leak Shot keyNote, progression reads, play card, and Cover 3 underneath carry + over-the-top safety
+  assert.match(CONCEPTS.leakShot.keyNote, /seam.*deep cross.*leak/i, "13 Leak Shot keyNote names all three reads");
+  const sLeak = createSnap({ seed: 7, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "tight13", concept: "leakShot", coverage: "cover3", auto: true, ...SNAP_OPTIONS });
+  const diag = playDiagram(sLeak, null);
+  assert.equal(diag.title, "13 Leak Shot");
+  assert.deepEqual(
+    sLeak.reads.map((r) => `${sLeak.byId[r.id].label}:${sLeak.byId[r.id].routeKey}`),
+    ["Y:seam", "Z:deepCross", "F:flat"],
+    "13 Leak Shot progression matches the three reads in keyNote"
+  );
+  command(sLeak, { type: "set" });
+  for (let i = 0; i < 600 && sLeak.phase === "presnap"; i++) {
+    if (readyToSnap(sLeak)) command(sLeak, { type: "hut" });
+    step(sLeak);
+  }
+  let carrier = null;
+  let deepCapDist = Infinity;
+  const z = sLeak.byRole.f1;
+  for (let i = 0; i < 240 && sLeak.phase === "live"; i++) {
+    step(sLeak);
+    if (sLeak.t >= 1.5 && sLeak.t <= 3.2) {
+      if (z.carriedBy) carrier = z.carriedBy;
+      for (const d of sLeak.defense) {
+        if (d.rush && d.rush.phase !== "dropped") continue;
+        const zn = d.ai?.assign?.t === "zone" && sLeak.zones[d.ai.assign.zone];
+        if (zn && zn.kind === "deep" && d.y >= z.y - 1) {
+          deepCapDist = Math.min(deepCapDist, Math.hypot(d.x - z.x, d.y - z.y));
+        }
+      }
+    }
+  }
+  assert.ok(carrier, "underneath defender carries Z deep cross on 13 Leak Shot vs Cover 3");
+  assert.ok(deepCapDist < 4, `deep safety stays over the top of the deep cross (min dist=${deepCapDist.toFixed(2)} yd)`);
+
+  // 3. Look-off + clock-danger play: eyesLine still records kind="off" but drops praise and sets good=false
+  const sC3 = createSnap({ seed: 2, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "tight13", concept: "leakShot", coverage: "cover3", auto: true, ...SNAP_OPTIONS, playerEyes: true });
+  sC3.analysis = analyzeSnap(sC3.setup);
+  const w = createEyesWatch();
+  command(sC3, { type: "set" });
+  for (let i = 0; i < 600 && sC3.phase === "presnap"; i++) {
+    if (readyToSnap(sC3)) command(sC3, { type: "hut" });
+    step(sC3);
+  }
+  let threw = false;
+  for (let i = 0; i < 900 && sC3.phase !== "dead"; i++) {
+    if (sC3.phase === "live" && sC3.ball.state === "held" && !sC3.throwQueue) {
+      command(sC3, { type: "look", id: sC3.t < 1.3 ? sC3.byRole.f1.id : sC3.byRole.f2.id });
+    }
+    if (!threw && sC3.phase === "live" && sC3.t >= 2.6) {
+      threw = command(sC3, { type: "throw", id: sC3.byRole.f2.id }) || true;
+    }
+    step(sC3);
+    watchKeyDefender(sC3);
+    watchEyes(w, sC3);
+  }
+  assert.ok(w.plays && w.jumped && w.jumped.id === sC3.byRole.f1.id, "single-high safety jumps Z deep cross when held with eyes on 13 Leak Shot");
+  sC3.result = { kind: "complete", catcher: sC3.byRole.f2.id, yards: 18, td: false, oob: false, t: 3.1 };
+  sC3.clockCtx = {
+    series: { quarter: 4, clock: 12, running: false, timeouts: 0, oppTimeouts: 1, us: 17, them: 21, down: 1, togo: 10, los: 30, playClock: 40 },
+    goal: "td",
+  };
+  const dangerGrade = gradeSnap(sC3);
+  assert.ok(dangerGrade.play <= -1, `0:12 no-TO look-off tackled in bounds grades as Danger play (got ${dangerGrade.play})`);
+  assert.equal(dangerGrade.label, "Danger play");
+  const dangerEyes = eyesLine(w, sC3, true, dangerGrade);
+  assert.ok(dangerEyes && dangerEyes.kind === "off", `look-off still reports kind=off (sep=${w.sep?.toFixed(2)})`);
+  assert.equal(dangerEyes.good, false, "look-off ending in a danger-graded play has good=false (no green tint)");
+  assert.ok(!/That is the way to throw it/.test(dangerEyes.card), "praise omitted on danger-graded look-off");
+  const plusEyes = eyesLine(w, sC3, true, { play: 1.5, label: "Dime", checks: { timing: "on" } });
+  assert.equal(plusEyes.good, true, "look-off ending in an on-time positive play keeps good=true");
+
+  // 4. Cover 0 safeties playing the block never trigger middle-safety eyesLine
+  const sC0 = createSnap({ seed: 7, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation: "tight13", concept: "leakShot", coverage: "cover0", auto: true, ...SNAP_OPTIONS, playerEyes: true });
+  const w0 = createEyesWatch();
+  command(sC0, { type: "set" });
+  for (let i = 0; i < 600 && sC0.phase === "presnap"; i++) {
+    if (readyToSnap(sC0)) command(sC0, { type: "hut" });
+    step(sC0);
+  }
+  for (let i = 0; i < 180 && sC0.phase === "live"; i++) {
+    step(sC0);
+    watchEyes(w0, sC0);
+  }
+  assert.equal(w0.plays, false, "Cover 0 safeties playing the block do not trigger single-high middle-safety watch");
 });
