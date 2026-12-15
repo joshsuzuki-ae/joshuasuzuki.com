@@ -7312,6 +7312,7 @@ test("contact jolt and trench turns stay stable across stalled frames (dt = 1/60
     let vFlips = 0;
     let faceOvershoots = 0;
     let maxExtraStep = 0;
+    let resets = 0;
     for (const tc of setups) {
       const state = m.engine.createSnap({ ...snapSetup(m), seed: tc.seed, los: 35, formation: tc.formation, concept: tc.concept, coverage: tc.coverage, auto: true });
       const motion = createMotion();
@@ -7369,8 +7370,9 @@ test("contact jolt and trench turns stay stable across stalled frames (dt = 1/60
           nextDt = schedule(drawIdx);
         }
       }
+      resets += apart.joltResets();
     }
-    return { vFlips, faceOvershoots, maxExtraStep };
+    return { vFlips, faceOvershoots, maxExtraStep, resets };
   };
 
   const schedules = [
@@ -7385,6 +7387,7 @@ test("contact jolt and trench turns stay stable across stalled frames (dt = 1/60
     assert.ok(r.vFlips <= 7, `${label}: trench velocity sign flips=${r.vFlips} (expected <= 7)`);
     assert.ok(r.maxExtraStep <= 0.42, `${label}: largest extra one-frame step=${r.maxExtraStep.toFixed(3)} yd (expected <= 0.42)`);
     assert.ok(r.faceOvershoots <= 15, `${label}: trench facing overshoots=${r.faceOvershoots} (expected <= 15)`);
+    assert.strictEqual(r.resets, 0, `${label}: expected 0 false jolt resets, got ${r.resets}`);
   }
 });
 
@@ -7525,5 +7528,147 @@ test("engaged blockers keep both hands on the chest or pads below the rusher's s
     assert.ok(reachFarGapSum / reachFarFrames < 0.18, `scale ${scale}: outside-reach far-hand mean gap=${(reachFarGapSum / reachFarFrames).toFixed(3)} yd (expected < 0.18)`);
     assert.ok(reachFarOff15 / reachFarReachable < 0.2, `scale ${scale}: reachable outside-reach far hand >0.15 yd off rusher on ${(100 * reachFarOff15 / reachFarReachable).toFixed(1)}% (${reachFarOff15}/${reachFarReachable})`);
     assert.ok(reachFarOff25 / reachFarReachable < 0.03, `scale ${scale}: reachable outside-reach far hand >0.25 yd off rusher on ${(100 * reachFarOff25 / reachFarReachable).toFixed(1)}% (${reachFarOff25}/${reachFarReachable})`);
+  }
+});
+
+test("createApart seeds contact filter from sim velocity and resets on target jumps (0.35 yd pre-contact step & 30-tick unpainted harness)", async () => {
+  const m = await load();
+  const { createMotion, createApart, createAfter, whoFalls } = m.motion;
+  const DT = 1 / 60;
+
+  // 1. A rusher whose spot is stepped 0.35 yd in the frame before engagement
+  //    (21 yd/s finite-difference spike, as from an external separator) keeps
+  //    his simulated approach velocity and stays within 0.3 yd of his spot.
+  {
+    const apart = createApart();
+    let rx = 20;
+    let ry = 38;
+    const bx = 20;
+    const by = 35;
+    const mk = (eng) => [
+      { p: { id: "d_LE", side: "D", pos: "EDGE", x: rx, y: ry, vx: 0, vy: eng ? 0 : -6, rush: { phase: eng ? "engaged" : "free", blockerId: "o_LT" } }, pose: {}, x: rx, y: ry, v: null, fixed: false },
+      { p: { id: "o_LT", side: "O", pos: "OL", x: bx, y: by, vx: 0, vy: 0, block: { engaged: eng, rusherId: "d_LE" } }, pose: {}, x: bx, y: by, v: null, fixed: false },
+    ];
+    apart.update(mk(false), 1, DT, true, true);
+    for (let f = 1; f <= 10; f++) {
+      ry -= 6 * DT;
+      apart.update(mk(false), 1, DT, false, true);
+    }
+    rx += 0.35;
+    ry -= 6 * DT;
+    apart.update(mk(false), 1, DT, false, true);
+    let maxOff = 0;
+    for (let f = 12; f <= 45; f++) {
+      const list = mk(true);
+      apart.update(list, 1, DT, false, true);
+      const off = Math.hypot(list[0].x - rx, list[0].y - ry);
+      if (off > maxOff) maxOff = off;
+    }
+    assert.ok(maxOff < 0.3, `0.35 yd pre-contact step flung rusher ${maxOff.toFixed(3)} yd off his spot (expected < 0.3)`);
+  }
+
+  // Also verify on a real QB1 snap: stepping an edge rusher 0.35 yd outward on
+  // the frame before engagement holds him within 0.3 yd through the hit.
+  {
+    const base = { ...snapSetup(m), seed: 1, los: 35, formation: "gunTrips", concept: "stick", coverage: "cover1", auto: true };
+    const probe = m.engine.createSnap(base);
+    m.engine.command(probe, { type: "snap" });
+    let engF = 0;
+    for (let f = 1; f <= 120 && !engF; f++) {
+      m.engine.step(probe);
+      if (probe.byId.d_LE.rush && probe.byId.d_LE.rush.phase === "engaged") engF = f;
+    }
+    assert.ok(engF > 5, `expected d_LE engagement frame, got ${engF}`);
+    const s = m.engine.createSnap(base);
+    const motion = createMotion();
+    const apart = createApart();
+    let now = 0;
+    let maxOff = 0;
+    const drawAt = (f, cut) => {
+      const ctx = { state: s, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap: cut, eyes: s.qb.id };
+      const list = [...s.offense, ...s.defense].map((p) => {
+        const shift = p.id === "d_LE" && f >= engF - 1 ? -0.35 : 0;
+        return { p, pose: motion.pose(p, ctx, now, null), x: p.x + shift, y: p.y, v: null, fixed: p.id === s.qb.id };
+      });
+      const target = list.find((it) => it.p.id === "d_LE");
+      const tx = target.x;
+      const ty = target.y;
+      apart.update(list, 1, cut ? 0 : DT, cut, s.phase !== "presnap");
+      if (f >= engF && f <= engF + 30) {
+        const off = Math.hypot(target.x - tx, target.y - ty);
+        if (off > maxOff) maxOff = off;
+      }
+    };
+    drawAt(0, true);
+    m.engine.command(s, { type: "snap" });
+    for (let f = 1; f <= engF + 30 && s.phase !== "dead"; f++) {
+      m.engine.step(s);
+      now += DT;
+      drawAt(f, false);
+    }
+    assert.ok(maxOff < 0.3, `QB1 snap d_LE stepped 0.35 yd pre-contact drifted ${maxOff.toFixed(3)} yd (expected < 0.3)`);
+  }
+
+  // 2. 30-tick (0.5 s) unpainted harness + one painted frame (dt = 0.1 s):
+  //    jumping rushers reset onto their targets instead of lagging 1.5-2.5 yd
+  //    and handing that lag to createAfter() on a whistle.
+  {
+    const forms = ["gunTrips", "aceTwins", "gunDoubles", "gunBunch", "gunTrey"];
+    const concepts = ["stick", "mesh", "flood", "verts", "slantFlat"];
+    const covs = ["cover1", "cover2", "cover3", "cover0", "cover4"];
+    let totalResets = 0;
+    let maxJumpLag = 0;
+    let maxAfterOff = 0;
+    for (let i = 0; i < 20; i++) {
+      for (const startAt of [20, 35, 50, 70, 90]) {
+        const s = m.engine.createSnap({ ...snapSetup(m), seed: i + 1, los: 35, formation: forms[i % 5], concept: concepts[i % 5], coverage: covs[i % 5], auto: true });
+        const motion = createMotion();
+        const apart = createApart();
+        const apartCut = createApart();
+        const eyes = s.qb.id;
+        let now = 0;
+        const paint = (ap, dt, cut) => {
+          const ctx = { state: s, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap: cut, eyes };
+          const list = [...s.offense, ...s.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null, fixed: p.id === eyes }));
+          ap.update(list, 1, dt, cut, s.phase !== "presnap");
+          return list;
+        };
+        paint(apart, 0, true);
+        m.engine.command(s, { type: "snap" });
+        for (let f = 1; f <= startAt && s.phase !== "dead"; f++) {
+          m.engine.step(s);
+          now += DT;
+          paint(apart, DT, false);
+        }
+        if (s.phase === "dead") continue;
+        for (let k = 0; k < 30 && s.phase !== "dead"; k++) m.engine.step(s);
+        if (s.phase === "dead") continue;
+        now += 0.1;
+        const list = paint(apart, 0.1, false);
+        const ref = paint(apartCut, 0.1, true);
+        totalResets += apart.joltResets();
+        for (let idx = 0; idx < list.length; idx++) {
+          const it = list[idx];
+          if (!(it.p.rush || it.p.block)) continue;
+          const lag = Math.hypot(it.x - ref[idx].x, it.y - ref[idx].y);
+          if (lag > maxJumpLag) maxJumpLag = lag;
+        }
+        // Check a whistle on the very next tick (as in the scripted sack harness).
+        m.engine.step(s);
+        if (s.phase === "dead" && s.result) {
+          const after = createAfter();
+          after.update(s, { deadFor: 0, dt: DT, replay: false, fallers: whoFalls(s), down: null, bodies: [], apart, scale: 1, shoved: [], huddle: false, eyes });
+          for (const p of [...s.offense, ...s.defense]) {
+            const on = after.get(p.id);
+            if (!on) continue;
+            const d = Math.hypot(on.dx, on.dy);
+            if (d > maxAfterOff) maxAfterOff = d;
+          }
+        }
+      }
+    }
+    assert.ok(totalResets > 0, `expected jump resets on 30-tick unpainted jumps, got ${totalResets}`);
+    assert.ok(maxJumpLag < 0.9, `30-tick unpainted jump left ${maxJumpLag.toFixed(3)} yd jolt lag (expected < 0.9; was 2.45 yd)`);
+    assert.ok(maxAfterOff < 0.9, `whistle after 30-tick jump handed ${maxAfterOff.toFixed(3)} yd offset to createAfter (expected < 0.9)`);
   }
 });

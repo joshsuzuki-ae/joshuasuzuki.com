@@ -2881,7 +2881,7 @@ export function createEyeGuard() {
     // drawn ([x, y, z], as the picture reports it); now: seconds. The men
     // in the way are moved: their joints, and x and y. Returns how many
     // (they are to be drawn again).
-    clear(list, eyes, now, eye) {
+    clear(list, eyes, now, eye, cut = false) {
       const me = eyes === undefined || eyes === null || !eye ? null : list.find((it) => it.p.id === eyes);
       if (!me) {
         who = null;
@@ -2890,7 +2890,7 @@ export function createEyeGuard() {
         return 0;
       }
       nearest = Infinity;
-      if (who !== eyes || at === null || Math.abs(now - at) > LENS.trails) {
+      if (cut || who !== eyes || at === null || Math.abs(now - at) > LENS.trails) {
         lately.length = 0;
         was.clear();
       }
