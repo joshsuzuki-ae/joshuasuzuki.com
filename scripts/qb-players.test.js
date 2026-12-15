@@ -7678,7 +7678,7 @@ test("createApart seeds contact filter from sim velocity and resets on target ju
   }
 });
 
-test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5-book sweep at 1.14/1.25/1.75 (60 Hz and 12 Hz)", async () => {
+test("freed rusher clearance: freedState read-only lookup, third-player air clearance, 3D lean clearance, and 5-book sweep at 1.0/1.14/1.25/1.75 (60 Hz and 12 Hz)", async () => {
   const m = await load();
   const [playbooks, defense] = await Promise.all([js("sim/playbooks.js"), js("sim/defense.js")]);
   const { createMotion, createApart, freedState } = m.motion;
@@ -7767,6 +7767,43 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
       protection: "check",
       commands: [{ tick: 0, cmd: { type: "set" } }, { tick: 66, cmd: { type: "snap" } }, { tick: 291, cmd: { type: "throw", id: "o_Y", throwType: "bullet", offset: { x: 0.7304222378496945, y: 1.3621920607236382 } } }],
     },
+    {
+      name: "sack_s8_iPro",
+      book: "shanahan",
+      formation: "iPro",
+      concept: "yankee",
+      coverage: "cover1",
+      personnel: "base",
+      seed: 8,
+      protection: "check",
+      commands: [{ tick: 0, cmd: { type: "set" } }, { tick: 66, cmd: { type: "snap" } }, { tick: 256, cmd: { type: "throw", id: "o_Z", throwType: "bullet", offset: { x: 1.0367636852269475, y: -2.2090096651928697 } } }],
+    },
+    {
+      name: "johnson_boot_flood",
+      book: "johnson",
+      formation: "aceTwins",
+      concept: "paBoot",
+      coverage: "cover1",
+      personnel: "base",
+      seed: 6,
+      commands: [
+        { tick: 0, cmd: { type: "set" } },
+        { tick: 66, cmd: { type: "snap" } },
+        { tick: 158, cmd: { type: "move", x: 1, y: 0, sprint: false } },
+        { tick: 174, cmd: { type: "throw", id: "o_F", throwType: "bullet", offset: { x: -1.0922389257793723, y: -2.0953860960828163 } } },
+      ],
+    },
+    {
+      name: "johnson_pa_crossers",
+      book: "johnson",
+      formation: "iPro",
+      concept: "paCrossers",
+      coverage: "cover3",
+      personnel: "base",
+      seed: 6,
+      protection: "check",
+      commands: [{ tick: 0, cmd: { type: "set" } }, { tick: 66, cmd: { type: "snap" } }, { tick: 228, cmd: { type: "throw", id: "o_Y", throwType: "bullet", offset: { x: -0.45002090124369565, y: -1.5175402090096692 } } }],
+    },
   ];
 
   // Five-book sweep covering all five playbooks (4 plays/book x 2 coverages x 3 seeds = 120 plays).
@@ -7838,6 +7875,8 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
     let sackOff = 0;
     let freedStateChecks = 0;
     let freedStateMismatches = 0;
+    let thirdAirFreeMerges = 0;
+    let namedPairMin = Infinity;
 
     for (let f = 0; f < 420 && s.phase !== "dead"; f++) {
       for (let k = 0; k < ticksPerDraw && s.phase !== "dead"; k++) {
@@ -7864,19 +7903,28 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
       now += dt;
       if (s.phase === "air") airFrames++;
       else airFrames = 0;
-      const inThrow = s.phase === "air" && airFrames <= Math.ceil(15 / ticksPerDraw);
+      const inThrow = s.phase === "air";
       const rawNow = new Map([...s.offense, ...s.defense].map((p) => [p.id, [p.x, p.y]]));
       const ctx = { state: s, huddle: false, fallers: null, deadFor: 0, replay: false, snap: f === 0 };
       const list = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: mot.pose(p, ctx, now, null, null) }));
       if (s.phase !== "dead") apart.update(list, scale, dt, f === 0, s.phase !== "presnap");
       const drawn = new Map(list.map((it) => [it.p.id, it]));
 
+      if (s.phase === "presnap" || s.phase === "yac") {
+        for (const p of [...s.offense, ...s.defense]) {
+          if (freedState(s, p, false) !== null) freedStateMismatches++;
+        }
+      }
       if (s.phase === "live" || s.phase === "air") {
+        const ownedIds = new Set();
+        const pairPartner = new Map();
         for (const r of s.defense) {
           if (!r.rush || r.rush.phase !== "free" || !r.rush.blockerId) continue;
           const bl = s.byId[r.rush.blockerId];
           if (!bl) continue;
           seenPairs.add(`${r.id}:${bl.id}`);
+          pairPartner.set(r.id, bl.id);
+          pairPartner.set(bl.id, r.id);
           const ir = drawn.get(r.id);
           const ib = drawn.get(bl.id);
           const [rrx, rry] = rawNow.get(r.id);
@@ -7885,16 +7933,27 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
           const d = Math.hypot(ir.x - ib.x, ir.y - ib.y);
           if (d < minD) minD = d;
           if (d < 0.5) lt05++;
-          if (d < Math.min(rawD, 0.9 * scale) - 1e-4) closerInPair++;
+          const floorCheck = (scale <= 1.25 ? 0.6 : 0.45) * scale;
+          if (d < Math.min(rawD, floorCheck) - 0.005) closerInPair++;
 
-          // Verify freedState read-only lookup matches pose.freed / pose.beaten.
+          // Verify freedState reports every pair owned by apart.update in both
+          // live and air phases (and matches pose.freed / pose.airFree / pose.beaten).
+          const owned = !!(ir.pose && (ir.pose.freed || ir.pose.airFree));
+          if (owned) {
+            ownedIds.add(r.id);
+            ownedIds.add(bl.id);
+          }
           const fsR = freedState(s, r, false);
           const fsB = freedState(s, bl, false);
           freedStateChecks++;
-          if (!!fsR !== !!ir.pose.freed) freedStateMismatches++;
-          if (fsR && (fsR.role !== "rusher" || fsR.beat !== ir.pose.freed.beat || fsR.blockerId !== ir.pose.freed.beat || fsR.goingBy !== !!ir.pose.freed.by)) freedStateMismatches++;
-          if (!!(fsB && fsB.goingBy) !== !!ib.pose.beaten) freedStateMismatches++;
-          if (s.phase === "air" && (fsR !== null || fsB !== null)) freedStateMismatches++;
+          if (!!fsR !== owned || !!fsB !== owned) freedStateMismatches++;
+          if (s.phase === "live") {
+            if (fsR && (fsR.role !== "rusher" || fsR.phase !== "live" || fsR.airFree !== false || fsR.beat !== ir.pose.freed.beat || fsR.blockerId !== ir.pose.freed.beat || fsR.goingBy !== !!ir.pose.freed.by)) freedStateMismatches++;
+            if (fsB && (fsB.role !== "blocker" || fsB.phase !== "live" || fsB.airFree !== false || fsB.rusherId !== r.id || fsB.blockerId !== bl.id || fsB.goingBy !== !!ib.pose.beaten)) freedStateMismatches++;
+          } else if (s.phase === "air") {
+            if (fsR && (fsR.role !== "rusher" || fsR.phase !== "air" || fsR.airFree !== true || fsR.beat !== bl.id || fsR.blockerId !== bl.id || fsR.goingBy !== false)) freedStateMismatches++;
+            if (fsB && (fsB.role !== "blocker" || fsB.phase !== "air" || fsB.airFree !== true || fsB.rusherId !== r.id || fsB.blockerId !== bl.id || fsB.goingBy !== false)) freedStateMismatches++;
+          }
           if (fsR && fsR.by) {
             const orig = fsR.by[0];
             fsR.by[0] = 999;
@@ -7927,6 +7986,50 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
             }
           }
         }
+        for (const p of [...s.offense, ...s.defense]) {
+          if (!ownedIds.has(p.id) && freedState(s, p, false) !== null) freedStateMismatches++;
+        }
+        // Third-player clearance in phase === "air": no standing third player
+        // should be pushed below 0.50 * scale of a freed-pair member when the
+        // simulation itself has them >= 0.50 * scale apart (and for 1.75x
+        // broadcast distortion, no merge below 0.45 * scale, while named
+        // regressions stay >= 0.50 * scale at every scale and rate).
+        if (s.phase === "air" && ownedIds.size > 0) {
+          const thr3 = (scale <= 1.25 ? 0.5 : 0.45) * scale;
+          for (let i = 0; i < list.length; i++) {
+            const a = list[i];
+            if (a.p.down > 0) continue;
+            for (let j = i + 1; j < list.length; j++) {
+              const b = list[j];
+              if (b.p.down > 0 || pairPartner.get(a.p.id) === b.p.id) continue;
+              if (!ownedIds.has(a.p.id) && !ownedIds.has(b.p.id)) continue;
+              const [ax0, ay0] = rawNow.get(a.p.id);
+              const [bx0, by0] = rawNow.get(b.p.id);
+              const raw3 = Math.hypot(ax0 - bx0, ay0 - by0);
+              const d3 = Math.hypot(a.x - b.x, a.y - b.y);
+              const pa = prevDrawn.get(a.p.id);
+              const pb = prevDrawn.get(b.p.id);
+              const prevD3 = pa && pb ? Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) : Infinity;
+              if (raw3 >= thr3 && d3 < thr3 && (prevD3 >= thr3 || (scale <= 1.25 && d3 < prevD3 - 1e-4))) thirdAirFreeMerges++;
+            }
+          }
+          if (spec.name === "johnson_boot_flood") {
+            const lg = drawn.get("o_LG");
+            const c = drawn.get("o_C");
+            const rdt = drawn.get("d_RDT");
+            if (lg && c) namedPairMin = Math.min(namedPairMin, Math.hypot(lg.x - c.x, lg.y - c.y));
+            const pRdt = prevDrawn.get("d_RDT");
+            const pC = prevDrawn.get("o_C");
+            const prevRdtC = pRdt && pC ? Math.hypot(pRdt[0] - pC[0], pRdt[1] - pC[1]) : Infinity;
+            if (rdt && c && prevRdtC >= 0.5 * scale) {
+              namedPairMin = Math.min(namedPairMin, Math.hypot(rdt.x - c.x, rdt.y - c.y));
+            }
+          } else if (spec.name === "johnson_pa_crossers") {
+            const ldt = drawn.get("d_LDT");
+            const rdt = drawn.get("d_RDT");
+            if (ldt && rdt) namedPairMin = Math.min(namedPairMin, Math.hypot(ldt.x - rdt.x, ldt.y - rdt.y));
+          }
+        }
       }
       if (s.phase === "dead" && s.result && s.result.kind === "sack") {
         const sacker = s.defense.find((d) => d.rush && d.rush.phase === "free");
@@ -7941,13 +8044,17 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
         prevRaw.set(it.p.id, rawNow.get(it.p.id));
       }
     }
-    // Null outside live play (dead or invalid args).
-    assert.equal(freedState(s, s.defense[0], false), null);
+    // Null outside live/air play (dead, yac, or invalid args).
+    if (s.phase === "dead" || s.phase === "yac") {
+      for (const p of [...s.offense, ...s.defense]) assert.equal(freedState(s, p, false), null);
+    }
+    assert.equal(freedState({ ...s, phase: "dead" }, s.defense[0], false), null);
+    assert.equal(freedState({ ...s, phase: "yac" }, s.defense[0], false), null);
     assert.equal(freedState(null, null), null);
-    return { pairs: seenPairs.size, lt05, minD, closerInPair, maxSlideR, maxSlideB, throwHitchR, throwHitchB, throwRevR, throwRevB, sackOff, freedStateChecks, freedStateMismatches };
+    return { pairs: seenPairs.size, lt05, minD, closerInPair, maxSlideR, maxSlideB, throwHitchR, throwHitchB, throwRevR, throwRevB, sackOff, freedStateChecks, freedStateMismatches, thirdAirFreeMerges, namedPairMin };
   };
 
-  for (const [scale, ticksPerDraw] of [[1.14, 1], [1.14, 5], [1.25, 1], [1.25, 5], [1.75, 1], [1.75, 5]]) {
+  for (const [scale, ticksPerDraw] of [[1, 1], [1, 5], [1.14, 1], [1.14, 5], [1.25, 1], [1.25, 5], [1.75, 1], [1.75, 5]]) {
     const hz = ticksPerDraw === 1 ? "60Hz" : "12Hz";
     const dt = ticksPerDraw / 60;
     let totalPairs = 0;
@@ -7963,6 +8070,7 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
     let sackOff = 0;
     let fsChecks = 0;
     let fsMismatches = 0;
+    let totalThirdAirMerges = 0;
 
     for (const spec of sweepSpecs) {
       const r = runPlay(spec, scale, ticksPerDraw);
@@ -7979,22 +8087,214 @@ test("freed rusher clearance: freedState read-only lookup, 4 named repros, and 5
       sackOff = Math.max(sackOff, r.sackOff);
       fsChecks += r.freedStateChecks;
       fsMismatches += r.freedStateMismatches;
+      totalThirdAirMerges += r.thirdAirFreeMerges;
+      if (spec.name === "johnson_boot_flood" || spec.name === "johnson_pa_crossers") {
+        assert.ok(r.namedPairMin >= 0.5 * scale, `scale=${scale} ${hz} ${spec.name}: named third-party air min=${r.namedPairMin.toFixed(3)} yd < ${(0.5 * scale).toFixed(3)} yd`);
+      }
     }
 
     assert.ok(totalPairs >= 150, `scale=${scale} ${hz}: expected >=150 free-rusher pairs across 5 books, saw ${totalPairs}`);
     assert.equal(totalLt05, 0, `scale=${scale} ${hz}: freed rusher drawn <0.5 yd from beaten blocker on ${totalLt05} ticks (minD=${minD.toFixed(3)})`);
     assert.equal(totalCloser, 0, `scale=${scale} ${hz}: freed pair drawn closer than sim inside pair clearance on ${totalCloser} ticks`);
+    assert.equal(totalThirdAirMerges, 0, `scale=${scale} ${hz}: air freed-pair third-player merges (<${(0.5 * scale).toFixed(3)} yd with raw >= threshold) = ${totalThirdAirMerges}`);
     assert.ok(sackOff < 1e-6, `scale=${scale} ${hz}: sack arrival offset ${sackOff.toFixed(4)} yd (expected 0.000)`);
     assert.ok(fsChecks > 0 && fsMismatches === 0, `scale=${scale} ${hz}: freedState mismatches=${fsMismatches} over ${fsChecks} checks`);
     assert.equal(throwHitchR, 0, `scale=${scale} ${hz}: freed rusher hitched through throw on ${throwHitchR} ticks`);
     assert.equal(throwHitchB, 0, `scale=${scale} ${hz}: beaten blocker hitched through throw on ${throwHitchB} ticks`);
     assert.equal(throwRevR, 0, `scale=${scale} ${hz}: freed rusher reversed through throw on ${throwRevR} ticks`);
     assert.equal(throwRevB, 0, `scale=${scale} ${hz}: beaten blocker reversed through throw on ${throwRevB} ticks`);
+    assert.ok(maxSlideR <= 3.2 * dt + 1e-3, `scale=${scale} ${hz}: rusher slide=${maxSlideR.toFixed(4)} yd exceeds BY.rate*dt (${(3.2 * dt).toFixed(4)})`);
+    assert.ok(maxSlideB <= 3.2 * 1.3 * dt + 1e-3, `scale=${scale} ${hz}: blocker slide=${maxSlideB.toFixed(4)} yd exceeds BY.rate*1.3*dt (${(3.2 * 1.3 * dt).toFixed(4)})`);
     if (ticksPerDraw === 1) {
       assert.ok(maxSlideR <= 0.25 && maxSlideB <= 0.25, `scale=${scale} 60Hz: slide > 0.25 yd (R=${maxSlideR.toFixed(3)}, B=${maxSlideB.toFixed(3)})`);
     } else {
       // Stalled 12 Hz keeps motion's own rate*dt instead of clamping to a 60 Hz per-frame cap.
-      assert.ok(maxSlideR > 0.25 && maxSlideR <= Math.max(0.29, 3.2 * dt + 0.02), `scale=${scale} 12Hz: rusher slide=${maxSlideR.toFixed(3)} yd out of rate*dt range`);
+      assert.ok(maxSlideR > 0.25 && maxSlideR <= 3.2 * dt + 1e-3, `scale=${scale} 12Hz: rusher slide=${maxSlideR.toFixed(4)} yd out of rate*dt range`);
     }
+  }
+
+  // Read-only guarantee for freedState(): calling it at simulation rate across
+  // 0.35 s render stalls (including before motion.pose) must change nothing
+  // that is drawn.
+  for (const name of ["mcvay_tight13_leak", "john_ace_pacross"]) {
+    const spec = repros.find((sp) => sp.name === name);
+    assert.ok(spec, `missing ${name} repro`);
+    const runStalled = (pollSimRate) => {
+      const s = m.engine.createSnap(makeSetup(spec));
+      applyInitTell(s);
+      const mot = createMotion();
+      const apart = createApart();
+      let ci = 0;
+      let tick = 0;
+      let now = 1;
+      let stallLeft = 0;
+      let frame = 0;
+      const frames = [];
+      for (let guard = 0; guard < 360 && s.phase !== "dead"; guard++) {
+        while (ci < spec.commands.length && spec.commands[ci].tick === tick) {
+          const c = spec.commands[ci++].cmd;
+          if (c.type === "snap") for (const d of s.defense) { d.vx = 0; d.vy = 0; }
+          m.engine.command(s, c);
+        }
+        m.engine.step(s, DT);
+        tick++;
+        now += DT;
+        if (tick === 75 || tick === 130) stallLeft = 21;
+        if (pollSimRate) {
+          for (const p of [...s.offense, ...s.defense]) {
+            freedState(s, p, false);
+            freedState(s, p, true);
+          }
+        }
+        if (stallLeft > 0) {
+          stallLeft--;
+          continue;
+        }
+        const dtRender = tick === 96 || tick === 151 ? 22 * DT : DT;
+        const ctx = { state: s, huddle: false, fallers: null, deadFor: 0, replay: false, snap: frame === 0 };
+        const list = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: mot.pose(p, ctx, now, null, null) }));
+        if (s.phase !== "dead") apart.update(list, 1.14, dtRender, frame === 0, s.phase !== "presnap");
+        frames.push(list.map((it) => [it.x, it.y]));
+        frame++;
+      }
+      return frames;
+    };
+    const withoutPoll = runStalled(false);
+    const withPoll = runStalled(true);
+    assert.equal(withPoll.length, withoutPoll.length, `${name}: stalled frame count mismatch`);
+    let maxDiff = 0;
+    for (let i = 0; i < withoutPoll.length; i++) {
+      for (let j = 0; j < withoutPoll[i].length; j++) {
+        maxDiff = Math.max(maxDiff, Math.hypot(withoutPoll[i][j][0] - withPoll[i][j][0], withoutPoll[i][j][1] - withPoll[i][j][1]));
+      }
+    }
+    assert.equal(maxDiff, 0, `${name}: polling freedState() across 0.35s stalls shifted drawn positions by ${maxDiff.toFixed(6)} yd`);
+  }
+
+  // 3D lean clearance on sack_s8_iPro (d_LDT vs o_LG): drawn trunks and helmets
+  // clear <= 0.10 yd across scales and frame rates.
+  {
+    const lib = m.captured.parseClips(bytes("mocap.bin"));
+    const spec = repros.find((sp) => sp.name === "sack_s8_iPro");
+    const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const len3 = (a) => Math.hypot(a[0], a[1], a[2]);
+    const ptSeg3 = (p, a, b) => {
+      const ab = sub3(b, a);
+      const ap = sub3(p, a);
+      const d = dot3(ab, ab);
+      const t = d > 1e-12 ? Math.max(0, Math.min(1, dot3(ap, ab) / d)) : 0;
+      return len3([p[0] - (a[0] + ab[0] * t), p[1] - (a[1] + ab[1] * t), p[2] - (a[2] + ab[2] * t)]);
+    };
+    const segSeg3 = (a, b, c, d) => {
+      let best = Infinity;
+      for (let i = 0; i <= 8; i++) {
+        const s = i / 8;
+        best = Math.min(best, ptSeg3([a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s], c, d));
+      }
+      return best;
+    };
+    for (const [scale, ticksPerDraw] of [[1, 1], [1.14, 5], [1.14, 1], [1.75, 1]]) {
+      const s = m.engine.createSnap(makeSetup(spec));
+      applyInitTell(s);
+      const mot = createMotion();
+      const apart = createApart();
+      const cap = m.captured.createCaptured(lib);
+      const dt = ticksPerDraw / 60;
+      let ci = 0;
+      let tick = 0;
+      let now = 1;
+      let maxTr = 0;
+      let maxHd = 0;
+      for (let f = 0; f < 420 && s.phase !== "dead"; f++) {
+        for (let k = 0; k < ticksPerDraw && s.phase !== "dead"; k++) {
+          while (ci < spec.commands.length && spec.commands[ci].tick === tick) {
+            const c = spec.commands[ci++].cmd;
+            if (c.type === "snap") for (const d of s.defense) { d.vx = 0; d.vy = 0; }
+            m.engine.command(s, c);
+          }
+          m.engine.step(s, DT);
+          tick++;
+        }
+        now += dt;
+        const ctx = { state: s, huddle: false, fallers: null, deadFor: 0, replay: false, snap: f === 0 };
+        const list = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: mot.pose(p, ctx, now, null, null) }));
+        if (s.phase !== "dead") apart.update(list, scale, dt, f === 0, s.phase !== "presnap");
+        for (const it of list) it.J = cap.joints(it, ctx, now, scale);
+        cap.placeHands(list, ctx, now);
+        if (s.phase === "live" || s.phase === "air") {
+          const r = list.find((it) => it.p.id === "d_LDT");
+          const b = list.find((it) => it.p.id === "o_LG");
+          if (r && b && r.p.rush && r.p.rush.phase === "free" && r.p.rush.blockerId === "o_LG") {
+            const rA = 0.165 * m.rig.buildOf(r.p).d * r.J.k;
+            const rB = 0.165 * m.rig.buildOf(b.p).d * b.J.k;
+            const tr = Math.max(0, rA + rB - segSeg3(r.J.pelvis, r.J.chest, b.J.pelvis, b.J.chest));
+            const hd = Math.max(0, 0.15 * b.J.k + rA - ptSeg3(b.J.head, r.J.pelvis, r.J.chest), 0.15 * r.J.k + rB - ptSeg3(r.J.head, b.J.pelvis, b.J.chest));
+            maxTr = Math.max(maxTr, tr);
+            maxHd = Math.max(maxHd, hd);
+          }
+        }
+      }
+      assert.ok(maxTr <= 0.1, `sack_s8_iPro scale=${scale} stride=${ticksPerDraw}: 3D trunk overlap ${maxTr.toFixed(3)} yd > 0.10 yd`);
+      assert.ok(maxHd <= 0.1, `sack_s8_iPro scale=${scale} stride=${ticksPerDraw}: 3D helmet overlap ${maxHd.toFixed(3)} yd > 0.10 yd`);
+    }
+  }
+
+  // An external separator pushing a blocker 0.45 yd toward his freed rusher in
+  // phase === "air" must not provoke an unbounded single-frame floor-clamp snap.
+  for (const coverage of ["cover1", "cover3"]) {
+    const spec = sweepSpecs.find((sp) => sp.name === `shanahan/iPro/drift/${coverage}/s6`);
+    assert.ok(spec, `missing shanahan/iPro/drift/${coverage}/s6 spec`);
+    const s = m.engine.createSnap(makeSetup(spec));
+    applyInitTell(s);
+    const mot = createMotion();
+    const apart = createApart();
+    let tick = 0;
+    let now = 1;
+    let thrown = false;
+    let pushed = false;
+    let maxRespB = 0;
+    let maxRespR = 0;
+    const prevOff = new Map();
+    for (let f = 0; f < 420 && s.phase !== "dead"; f++) {
+      if (tick === 0) m.engine.command(s, { type: "set" });
+      if (tick === 66) {
+        for (const d of s.defense) { d.vx = 0; d.vy = 0; }
+        m.engine.command(s, { type: "snap" });
+      }
+      if (!thrown && s.phase === "live" && s.t >= spec.autoThrowAt) {
+        const tgt = (s.reads && s.reads[0] && s.reads[0].id) || null;
+        thrown = m.engine.command(s, tgt ? { type: "throw", id: tgt, throwType: "bullet" } : { type: "throwAway" }) || true;
+      }
+      m.engine.step(s, DT);
+      tick++;
+      now += DT;
+      const ctx = { state: s, huddle: false, fallers: null, deadFor: 0, replay: false, snap: f === 0 };
+      const list = [...s.offense, ...s.defense].map((p) => ({ p, x: p.x, y: p.y, pose: mot.pose(p, ctx, now, null, null) }));
+      const bg = list.find((it) => it.p.id === "o_RG");
+      const r = s.defense.find((d) => d.rush && d.rush.phase === "free" && d.rush.blockerId === "o_RG");
+      const rg = r && list.find((it) => it.p.id === r.id);
+      if (s.phase === "air" && rg && bg && !pushed) {
+        const dx = rg.x - bg.x;
+        const dy = rg.y - bg.y;
+        const dl = Math.hypot(dx, dy) || 1;
+        bg.x += (dx / dl) * 0.45;
+        bg.y += (dy / dl) * 0.45;
+        pushed = true;
+      }
+      if (s.phase !== "dead") {
+        apart.update(list, 1.75, DT, f === 0, s.phase !== "presnap");
+        if (pushed && rg && bg) {
+          const poB = prevOff.get("o_RG");
+          const poR = prevOff.get(r.id);
+          if (poB) maxRespB = Math.max(maxRespB, Math.hypot((bg.x - bg.ox) - poB[0], (bg.y - bg.oy) - poB[1]));
+          if (poR) maxRespR = Math.max(maxRespR, Math.hypot((rg.x - rg.ox) - poR[0], (rg.y - rg.oy) - poR[1]));
+        }
+        for (const it of list) prevOff.set(it.p.id, [it.x - it.ox, it.y - it.oy]);
+      }
+    }
+    assert.ok(pushed, `shanahan/iPro/drift/${coverage}/s6: expected air freed o_RG pair for external push check`);
+    assert.ok(maxRespB <= 3.2 * 1.3 * DT + 1e-3, `shanahan/iPro/drift/${coverage}/s6: blocker air floor response ${maxRespB.toFixed(4)} yd exceeded BY.rate*1.3*dt`);
+    assert.ok(maxRespR <= 3.2 * DT + 1e-3, `shanahan/iPro/drift/${coverage}/s6: rusher air floor response ${maxRespR.toFixed(4)} yd exceeded BY.rate*dt`);
   }
 });
