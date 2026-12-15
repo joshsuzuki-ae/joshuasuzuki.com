@@ -125,10 +125,16 @@ export function launch(state, aim, typeKey, opts, rng) {
     const distAim = hypot(d.x - aim.x, d.y - aim.y);
     const distLine = pointSegment(d, from, aim).d;
     const distRec = targetRec ? hypot(d.x - targetRec.x, d.y - targetRec.y) : Infinity;
-    const defFromQb = atan2(d.y - from.y, d.x - from.x);
-    const sightAngle = Math.abs(angleDiff(defFromQb, throwAngle));
-    const along = (d.x - from.x) * ux + (d.y - from.y) * uy;
-    releaseDef[d.id] = { eyesOnQb, distAim, distLine, distRec, sightAngle, along };
+    const assign = d.ai && d.ai.assign;
+    const z = assign && assign.t === "zone" && state.zones ? state.zones[assign.zone] : null;
+    const isDeepZone = !!(z && z.kind === "deep");
+    const assignedOff = assign && assign.t === "man" && assign.targetId && state.byId ? state.byId[assign.targetId] : null;
+    const isPrimaryMan = !!(assign && assign.t === "man" && (!assignedOff || assignedOff.status !== "blocking"));
+    const isUnderHelper =
+      !isDeepZone &&
+      !isPrimaryMan &&
+      !!(d.ai && (d.ai.helpExtra || d.ai.helpId || d.ai.deepRobId || (assignedOff && assignedOff.status === "blocking")));
+    releaseDef[d.id] = { eyesOnQb, distAim, distLine, distRec, isUnderHelper };
   }
   state.ball = {
     state: "air",
@@ -155,31 +161,18 @@ export function launch(state, aim, typeKey, opts, rng) {
   return state.ball;
 }
 
-// Intercept visibility at release: a defender who had eyes on the quarterback
-// in the throwing picture keeps his full pick rate; a defender running in phase
-// with the receiver plays the hands (break-up far more often than a pick); a
-// defender sprinting off-picture with his head turned can still break the pass
-// up if he closes, but cannot pick a ball he could not see come out.
-const IN_PICTURE_AIM = 7.5;
-const IN_PICTURE_LINE = 4.5;
-const IN_PICTURE_REC = 6.5;
-const IN_PICTURE_SIGHT = 0.35; // ~20 deg off the QB's throw line when eyes are on the QB
-const IN_PHASE_DIST = 4.5;
-const IN_PHASE_INT_SHARE = 0.4;
+// Off-picture underneath helpers closing from more than 7.5 yd away with their
+// backs to the quarterback can break the pass up if they get there, but do not
+// intercept a ball they could not see leave his hand. Deep-zone defenders,
+// primary man defenders, and any defender in the throwing picture keep their
+// full pick chance whichever way their hips face at release.
+const HELPER_PICTURE_DIST = 7.5;
+const HELPER_LINE_DIST = 4.5;
 
 function catchVisibility(b, d) {
   const rel = b.releaseDef && b.releaseDef[d.id];
-  if (!rel) return 1;
-  if (
-    rel.eyesOnQb &&
-    (rel.distAim <= IN_PICTURE_AIM ||
-      rel.distLine <= IN_PICTURE_LINE ||
-      rel.distRec <= IN_PICTURE_REC ||
-      (rel.along > 0 && rel.sightAngle <= IN_PICTURE_SIGHT))
-  ) {
-    return 1;
-  }
-  if (rel.distRec <= IN_PHASE_DIST || rel.distAim <= IN_PHASE_DIST) return IN_PHASE_INT_SHARE;
+  if (!rel || !rel.isUnderHelper || rel.eyesOnQb) return 1;
+  if (rel.distAim <= HELPER_PICTURE_DIST || rel.distRec <= HELPER_PICTURE_DIST || rel.distLine <= HELPER_LINE_DIST) return 1;
   return 0;
 }
 
@@ -349,7 +342,7 @@ export function resolveCatch(state, rng) {
     const vis = catchVisibility(b, near);
     const baseInt = at < dr && at < 1.6 ? 0.2 * hawk * (1.6 - at) * intShare : 0;
     if (baseInt > 0 && rng.chance(baseInt)) {
-      if (vis >= 1 || (vis > 0 && rng.chance(vis))) return { kind: "int", ...info };
+      if (vis >= 1) return { kind: "int", ...info };
       return { kind: "pbu", ...info };
     }
     if (rng.chance(0.35 * (1.6 - de))) return { kind: "pbu", ...info };

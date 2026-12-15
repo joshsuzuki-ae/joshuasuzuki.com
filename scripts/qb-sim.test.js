@@ -4486,9 +4486,9 @@ test("on a key with no answer no note asks for a throw that wasn't there: a thro
   for (const [k, n] of Object.entries(seen)) assert.ok(n >= 4, `${n} cards: ${k}`);
 });
 
-test("a hot route that leaves no good answer (Johnson, 10 Dec 2026, snap 4: Y to a fade): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
+test("a hot route that leaves no good answer (Johnson, 7 Dec 2026, snap 4: Y to a fade): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
   const m = await load();
-  const game = dailyOf(m, "johnson", "2026-12-10");
+  const game = dailyOf(m, "johnson", "2026-12-07");
   const sc = game.scenarios[3];
   const s = playUnderCalls(m, game, sc, [{ type: "hotRoute", id: "o_Y", route: "fade" }]);
   const ka = await sim("key-answer.js");
@@ -6902,13 +6902,13 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
     }
   }
 
-  // 9. Intercept visibility at release (ball.js): off-picture head-turned sprinters cannot pick
-  //    the pass, in-phase defenders break it up far more often than they pick it, and a defender
-  //    with eyes on the quarterback in the throwing picture keeps his full pick rate.
+  // 9. Intercept visibility at release (ball.js): only off-picture underneath helpers closing
+  //    from > 7.5 yd with their backs to the QB are limited to break-ups; deep-zone defenders,
+  //    primary man defenders, and any defender in the picture keep their full pick chance.
   {
     const ballMod = await sim("ball.js");
     const rngMod = await sim("rng.js");
-    const runContest = (relDef, defFacing) => {
+    const runContest = (relDef, defFacing, defAi) => {
       let ints = 0;
       let pbus = 0;
       for (let seed = 1; seed <= 250; seed++) {
@@ -6916,7 +6916,7 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
         const from = { x: 26.65, y: 30 };
         const aim = { x: 26.65, y: 45 };
         const rec = { id: "r1", x: 26.65, y: 44.3, vx: 0, vy: 5, status: "route", attrs: { hands: 0.8, reach: 3.0 } };
-        const def = { id: "d1", x: relDef.x, y: relDef.y, vx: 0, vy: 0, facing: defFacing, rush: null, attrs: { hands: 0.65, reach: 2.9 } };
+        const def = { id: "d1", x: relDef.x, y: relDef.y, vx: 0, vy: 0, facing: defFacing, rush: null, ai: defAi, attrs: { hands: 0.65, reach: 2.9 } };
         const st = {
           t: 2.0,
           los: 35,
@@ -6924,6 +6924,10 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
           qb: { x: from.x, y: from.y, vx: 0, vy: 0 },
           receivers: [rec],
           defense: [def],
+          zones: {
+            halfW: { kind: "deep" },
+            flatR: { kind: "under" },
+          },
           byId: { r1: rec, d1: def },
           weather: null,
         };
@@ -6947,13 +6951,15 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
       }
       return { ints, pbus };
     };
-    const offPicture = runContest({ x: 35.2, y: 42.0 }, 0); // 9 yd away at release, head turned away from QB
-    const inPhase = runContest({ x: 27.6, y: 43.8 }, Math.PI / 2); // 1 yd from receiver at release, back to QB
-    const inPictureEyes = runContest({ x: 26.65, y: 41.5 }, -Math.PI / 2); // 3.5 yd in front of aim, eyes on QB
-    assert.equal(offPicture.ints, 0, `off-picture head-turned defender must not pick the pass (saw ${offPicture.ints})`);
-    assert.ok(offPicture.pbus > 50, `off-picture defender who closes still breaks up passes (saw ${offPicture.pbus})`);
-    assert.ok(inPhase.pbus > inPhase.ints * 1.5, `in-phase back-turned defender should break up far more than pick (pbu=${inPhase.pbus}, int=${inPhase.ints})`);
-    assert.ok(inPictureEyes.ints > inPhase.ints * 2.0, `eyes-on-QB defender in the throwing picture should keep full pick rate (${inPictureEyes.ints} vs ${inPhase.ints})`);
+    const offPictureHelper = runContest({ x: 35.2, y: 42.0 }, 0, { assign: { t: "zone", zone: "flatR" }, helpExtra: true });
+    const deepSafetyBackTurned = runContest({ x: 35.2, y: 42.0 }, Math.PI / 2, { assign: { t: "zone", zone: "halfW" } });
+    const primaryManInPhase = runContest({ x: 27.6, y: 43.8 }, Math.PI / 2, { assign: { t: "man", targetId: "r1" } });
+    const helperInPicture = runContest({ x: 26.65, y: 41.5 }, -Math.PI / 2, { assign: { t: "zone", zone: "flatR" }, helpExtra: true });
+    assert.equal(offPictureHelper.ints, 0, `off-picture back-turned underneath helper must not pick the pass (saw ${offPictureHelper.ints})`);
+    assert.ok(offPictureHelper.pbus > 50, `off-picture helper who closes still breaks up passes (saw ${offPictureHelper.pbus})`);
+    assert.equal(deepSafetyBackTurned.ints, helperInPicture.ints, `deep-zone defender running with his back turned keeps full pick rate (${deepSafetyBackTurned.ints} vs ${helperInPicture.ints})`);
+    assert.equal(primaryManInPhase.ints, helperInPicture.ints, `primary man defender running in phase keeps full pick rate (${primaryManInPhase.ints} vs ${helperInPicture.ints})`);
+    assert.ok(helperInPicture.ints > 50, `eyes-on-QB underneath helper in the picture keeps full pick rate (${helperInPicture.ints})`);
   }
 
   // 10. 13 Leak Shot huddle keyNote names all three reads: seam, deep cross, and flat leak.

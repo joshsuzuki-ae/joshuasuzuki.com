@@ -144,11 +144,12 @@ const FINDERS = {
     return null;
   },
   // scripts/qb-calls.test.js "a game with its own options: a Daily snap whose key under them fails…":
-  // one McVay and one Johnson December snap whose key under first person's options has a best read
-  // that fails keyHasAnswer.
+  // two snaps (from different playbooks where available) whose key under first person's options
+  // has a best read that fails keyHasAnswer.
   failsUnderOptions() {
     const out = [];
-    for (const book of ["mcvay", "johnson"]) {
+    for (const book of ["mcvay", "johnson", "shanahan", "reid", "mccarthy"]) {
+      if (out.length >= 2) break;
       let got = 0;
       for (let day = 1; day <= 31 && got < 1; day++) {
         const dateKey = december(day);
