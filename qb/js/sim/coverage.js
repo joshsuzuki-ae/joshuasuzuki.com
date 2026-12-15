@@ -70,18 +70,33 @@ function manCover(state, d, dt, a = d.ai.assign) {
     steer(d, qb.x, qb.y, dt, { arrive: false });
     return;
   }
+  // Cushion is measured from the line for a man who starts behind it (a back),
+  // or the defender drops to stay eight yards on top of a back in the backfield.
+  if (a.cushion0 === undefined) a.cushion0 = Math.max(0, d.y - Math.max(r.y, los));
   // His man stayed in to block. A linebacker on him adds on to the rush, at
   // most two of them a snap, when that makes a rusher the protection can't
   // block; anyone else (a safety or corner on a tight end, a third linebacker,
-  // or a linebacker whose add-on buys nothing) drops to help underneath and
-  // picks his man back up if he releases. If he stepped up for a run fake he
-  // is stuck in his run fit until he finds the ball.
+  // or a linebacker whose add-on buys nothing) holds his man until he has seen
+  // him block (through the fake plus his read, or a read after the snap with
+  // no fake), then drops to help from where he stands and picks his man back
+  // up if he releases.
   if (r.status === "blocking") {
     if (a.addOn === undefined) {
       a.addOn = !!a.hug && d.pos === "LB" && (state.addOns || 0) < MAX_ADD_ONS && freesARusher(state);
       if (a.addOn) state.addOns = (state.addOns || 0) + 1;
     }
     if (!a.addOn) {
+      if (state.t < blockReadAt(state, d)) {
+        d.faceTarget = { x: qb.x, y: qb.y };
+        // A safety over a backfield blocker who did not bite on a fake eases
+        // a step off the box while still holding his man through the read.
+        const cushion = d.pos === "S" && !d.ai.paBite && r.y < los - 1 && state.t >= 0.35
+          ? Math.max(a.cushion0, 6.5) : a.cushion0;
+        const holdY = Math.max(los + 2, Math.max(r.y, los) + Math.max(2, Math.min(cushion, 7)));
+        const holdX = clamp(r.x + (r.x < state.ballX ? 0.9 : -0.9), 0.8, FIELD_W - 0.8);
+        steer(d, holdX, holdY, dt, { speedFrac: 0.45 });
+        return;
+      }
       if (!r.route || !r.route.check) {
         const rob = blockDropHelp(state, d, dt);
         if (rob) return;
@@ -96,9 +111,6 @@ function manCover(state, d, dt, a = d.ai.assign) {
     d.ai.rushConvert = true;
     return;
   }
-  // Cushion is measured from the line for a man who starts behind it (a back),
-  // or the defender drops to stay eight yards on top of a back in the backfield.
-  if (a.cushion0 === undefined) a.cushion0 = Math.max(0, d.y - Math.max(r.y, los));
   const seen = delayedState(r, state.t, d.ai.react);
   const insideSign = r.x < state.ballX ? 1 : -1;
   const settled = r.status === "settled" || !!(r.route && r.route.sideline && r.route.sideline.phase === "back");
@@ -287,6 +299,16 @@ function fakeCleared(state, d, scale = 0.75) {
   const bite = d && d.ai.paBite > 0 ? d.ai.paBite : teamPaBite(state) * scale;
   if (bite <= 0) return state.t >= state.drop.fake + 0.15;
   return state.t >= state.drop.fake + SINK_READS * (0.45 + 1.15 * bite);
+}
+
+const BLOCK_READ_BASE = 0.45;
+function blockReadAt(state, d) {
+  const react = (d && d.ai && d.ai.react) || 0.25;
+  if (state.drop.fake) {
+    const extra = d && d.ai.paBite > 0 ? d.ai.paBite * 0.35 : 0;
+    return state.drop.fake + react + extra;
+  }
+  return BLOCK_READ_BASE + react;
 }
 
 function helping(state) {
@@ -612,29 +634,33 @@ function helpCover(state, d, dt, z) {
       && state.defense.some((o) => !o.rush && o.ai.assign.t === "zone" && o.ai.assign.zone === "thirdM")
       && !state.defense.some((o) => o.rush && o.rush.phase === "dropped");
     if (d.ai.helpExtra || (cappedVert && !spotDrop3)) {
+      if (!fakeCleared(state, d)) return false;
       const taken = z.flat ? state.helpSitFlat : state.helpSit;
-      let ib = inBreakerOver(state, d, cappedVert || !!z.flat, taken, z.flat ? 34 : 0);
-      if (ib && z.flat && ib.routeKey !== "deepCross" && Math.abs(ib.x - d.x) > UNDER_AREA_WIDE) ib = null;
-      let farLead = z.flat ? 1.4 : UNDER_LEAD;
-      // If an interior helper already took the near window on a deep cross, an
-      // extra helper positioned ahead of the crosser walls the far window too.
-      if (!ib && !z.flat && d.ai.helpExtra) {
-        const cross = inBreakerOver(state, d, true, null);
-        if (cross && cross.routeKey === "deepCross" && Math.abs(cross.vx) >= 2 && (d.x - cross.x) * cross.vx > 0 && !state.helpSitFlat.has(cross.id)) {
+      let ib = inBreakerOver(state, d, cappedVert || !!z.flat, taken, z.flat ? UNDER_AREA_WIDE : 0, true);
+      // A Cover-2 cloud corner with no flat threat sinks inside his own half
+      // when a broken deep cross is heading into his side of the field.
+      if (!ib && z.flat) {
+        const cross = inBreakerOver(state, d, true, taken, 26, true);
+        if (cross && cross.routeKey === "deepCross" && (z.lx - state.ballX) * cross.vx > 0 && Math.abs(cross.x - state.ballX) <= 14) {
           ib = cross;
-          farLead = 1.45;
+        }
+      }
+      // If an interior helper already took the near window on a deep cross, an
+      // extra helper ahead of the crosser within his area walls the far window too.
+      if (!ib && !z.flat && d.ai.helpExtra) {
+        const cross = inBreakerOver(state, d, true, null, UNDER_AREA, true);
+        if (cross && cross.routeKey === "deepCross" && (d.x - cross.x) * cross.vx > 0 && !state.helpSitFlat.has(cross.id)) {
+          ib = cross;
         }
       }
       if (!ib) return false;
       // A flat corner only sinks under a deep cross heading into his half;
       // away from him he holds the flat.
-      if (z.flat && ib.routeKey === "deepCross" && Math.abs(ib.vx) >= 2 && (z.lx - state.ballX) * ib.vx < 0) return false;
-      if (farLead > UNDER_LEAD) state.helpSitFlat.add(ib.id);
+      if (z.flat && ib.routeKey === "deepCross" && (z.lx - state.ballX) * ib.vx < 0) return false;
+      if (!z.flat && d.ai.helpExtra && state.helpSit.has(ib.id)) state.helpSitFlat.add(ib.id);
       else taken.add(ib.id);
-      if (!fakeCleared(state, d)) {
-        d.faceTarget = { x: state.qb.x, y: state.qb.y };
-        steer(d, d.x, d.y, dt, { speedFrac: 0.3 });
-      } else sitUnder(state, d, dt, ib, ib.routeKey === "deepCross" ? farLead : UNDER_LEAD);
+      const halfClamp = z.flat ? (z.lx < state.ballX ? [1.5, state.ballX - 2] : [state.ballX + 2, FIELD_W - 1.5]) : null;
+      sitUnder(state, d, dt, ib, UNDER_LEAD, halfClamp);
       return true;
     }
     if (!fakeCleared(state, d) && r.routeKey === "deepCross") {
@@ -648,11 +674,12 @@ function helpCover(state, d, dt, z) {
   return true;
 }
 
-// A man defender whose assignment stays in to block helps underneath at the
-// crosser's depth (never piling two droppers on the same spot, and in
-// Cover 0 a free safety pops deep over an uncovered vertical right off the snap).
+// A man defender whose assignment stayed in to block helps from where he
+// stands once he has read the block and cleared any fake: in Cover 0 a free
+// safety may fall off over a route that is actually threatening deep, and
+// underneath droppers help on an in-breaker once it has broken.
 function blockDropHelp(state, d, dt) {
-  if (state.ball.state !== "held") return false;
+  if (state.ball.state !== "held" || state.t < blockReadAt(state, d)) return false;
   if (state.blockRobT !== state.t) {
     state.blockRob = new Set();
     state.blockRobDeep = new Set();
@@ -662,57 +689,49 @@ function blockDropHelp(state, d, dt) {
     (o) => !o.rush && o.ai.assign.t === "zone" && state.zones[o.ai.assign.zone] && state.zones[o.ai.assign.zone].kind === "deep"
   );
   const help = helping(state);
-  const hasCross = routesOut(state).some((r) => r.routeKey === "deepCross");
-  // In Cover 0 against a deep-cross shot, a free safety whose TE/FB blocks
-  // bails deep as soon as he sees the block, capping the deepest vertical.
-  if (!hasDeepSafety && (help || hasCross) && d.pos === "S" && state.t >= 0.2 && (d.role === "FS" || state.blockRob.size > 0)) {
-    let vert = null;
-    for (const r of routesOut(state)) {
-      if (!DEEP_ROUTES.has(r.routeKey) || state.blockRobDeep.has(r.id)) continue;
-      if (r.y - state.los < 3) continue;
-      if (!vert || r.y > vert.y) vert = r;
-    }
-    if (vert) {
-      state.blockRobDeep.add(vert.id);
-      const pr = project(vert, 0.85);
-      const needY = Math.max(state.los + 18, pr.y + 4);
-      d.faceTarget = d.y < needY - 2 ? null : { x: state.qb.x, y: state.qb.y };
-      steer(d, clamp(pr.x, 1.5, FIELD_W - 1.5), needY, dt, { arrive: false });
-      return true;
-    }
-    if (d.role === "FS") {
-      d.faceTarget = d.y < state.los + 16 ? null : { x: state.qb.x, y: state.qb.y };
-      steer(d, state.ballX, state.los + 20, dt, { arrive: false });
-      return true;
+  if (!hasDeepSafety && d.pos === "S") {
+    // Among blocker-dropping safeties in Cover 0, the deepest one falls off
+    // over a route threatening vertically once he has read his man.
+    const deeperPeer = state.defense.some(
+      (o) => o !== d && !o.rush && o.pos === "S" && o.ai.assign.t === "man" && state.byId[o.ai.assign.targetId]?.status === "blocking" && !o.ai.assign.addOn && o.y > d.y + 0.5
+    );
+    if (!deeperPeer || state.blockRob.size > 0) {
+      let vert = null;
+      let bestScore = -Infinity;
+      for (const r of routesOut(state)) {
+        if (state.blockRobDeep.has(r.id)) continue;
+        const seen = delayedState(r, state.t, d.ai.react);
+        const gain = r.y - state.los;
+        const climbing = (gain >= 3.0 && seen.vy > 5.0 && Math.abs(seen.vx) < seen.vy * 0.55) || (gain >= 11 && seen.vy > 1.5);
+        if (!climbing) continue;
+        const score = r.y + seen.vy * 0.5 - Math.abs(seen.vx) * 1.2 + (d.ai.deepRobId === r.id && gain >= 8 ? 2.0 : 0);
+        if (score > bestScore) { bestScore = score; vert = r; }
+      }
+      if (vert) {
+        d.ai.deepRobId = vert.id;
+        state.blockRobDeep.add(vert.id);
+        const pr = project(vert, 0.95);
+        // Help from the box gains depth down the inside/post lane first rather
+        // than chasing a wide receiver sideways toward the sideline.
+        const tx = clamp(vert.y - state.los < 12 ? (state.ballX + pr.x) * 0.5 : pr.x, 1.5, FIELD_W - 1.5);
+        const needY = Math.max(state.los + 20, pr.y + 5);
+        d.faceTarget = d.y < needY - 2 ? null : { x: state.qb.x, y: state.qb.y };
+        steer(d, tx, needY, dt, { arrive: false });
+        return true;
+      }
     }
   }
   const hasRobber = state.defense.some(
     (o) => !o.rush && o.ai.assign.t === "zone" && state.zones[o.ai.assign.zone] && state.zones[o.ai.assign.zone].robber
   );
-  let ib = inBreakerOver(state, d, true, state.blockRob);
+  let ib = inBreakerOver(state, d, true, state.blockRob, 0, true);
   if (ib && ib.routeKey !== "deepCross" && (!help || fakeBitesUnder(state))) ib = null;
   if (!ib) return false;
   // With a dedicated robber on convincing play-action, if the deep safety is
-  // already capping this crosser, the box defender stays in his hook/run-fit;
-  // if a post pulled the deep safety away, he reads the fake before robbing.
-  if (hasRobber && state.drop.fake && teamPaBite(state) > 0.35) {
-    if (ib.routeKey === "deepCross" && deepCovered(state, ib)) return false;
-    const clearAt = state.drop.fake + SINK_READS * (0.6 + 1.4 * teamPaBite(state));
-    if (state.t < clearAt) {
-      d.faceTarget = { x: state.qb.x, y: state.qb.y };
-      steer(d, d.x, d.y, dt, { speedFrac: 0.35 });
-      return true;
-    }
-  } else if (state.drop.fake) {
-    const clearAt = state.drop.fake + (d.ai.biteHold || 0.15);
-    if (state.t < clearAt) {
-      d.faceTarget = { x: state.qb.x, y: state.qb.y };
-      steer(d, d.x, d.y, dt, { speedFrac: 0.35 });
-      return true;
-    }
-  }
+  // already capping this crosser, the box defender stays in his hook/run-fit.
+  if (hasRobber && state.drop.fake && teamPaBite(state) > 0.35 && ib.routeKey === "deepCross" && deepCovered(state, ib)) return false;
   state.blockRob.add(ib.id);
-  sitUnder(state, d, dt, ib, ib.routeKey === "deepCross" ? 1.45 : UNDER_LEAD);
+  sitUnder(state, d, dt, ib, UNDER_LEAD);
   return true;
 }
 
@@ -721,8 +740,8 @@ function blockDropHelp(state, d, dt) {
 // quarterback, in the window it's breaking into (sitUnder).
 const IN_BREAKERS = new Set(["dig", "daggerDig", "deepCross", "post", "glance", "slant", "meshHigh", "shallow", "angle"]);
 const UNDER_AREA = 15;
-const UNDER_AREA_WIDE = 22;
-function inBreakerOver(state, d, wide = false, skip = null, reachOverride = 0) {
+const UNDER_AREA_WIDE = 18;
+function inBreakerOver(state, d, wide = false, skip = null, reachOverride = 0, afterBreak = false) {
   // A crosser at depth (an over, a dig) before a post, which the deep men are
   // over: he sinks under the over.
   const reach = reachOverride || (wide ? UNDER_AREA_WIDE : UNDER_AREA);
@@ -732,6 +751,10 @@ function inBreakerOver(state, d, wide = false, skip = null, reachOverride = 0) {
     if (!IN_BREAKERS.has(r.routeKey) || Math.abs(r.x - d.x) > reach || r.y - state.los > HELP_UNDER_MAX) continue;
     if (skip && skip.has(r.id)) continue;
     if (wide && (r.y - state.los < 3 || DEEP_ROUTES.has(r.routeKey))) continue;
+    if (afterBreak) {
+      const seen = delayedState(r, state.t, d.ai.react);
+      if (Math.abs(seen.vx) < 2.5) continue;
+    }
     if (!best || r.y > best.y) best = r;
     if (JUMPS.has(r.routeKey) && (!cross || r.y > cross.y)) cross = r;
   }
@@ -749,7 +772,7 @@ function deepOver(state, d, dt, z, r) {
   const qb = state.qb;
   d.faceTarget = { x: qb.x, y: qb.y };
   const middle = !z.quarter && z.x0 > 5 && z.x1 < FIELD_W - 5;
-  const pr = project(r, !middle && r.routeKey === "deepCross" && Math.abs(r.vx) >= 2.5 ? 1.0 : 0.8);
+  const pr = project(r, r.routeKey === "deepCross" && Math.abs(r.vx) >= 2.5 ? 1.0 : 0.8);
   const land = state.los + z.ld;
   if (d.ai.jumped === r) {
     // Jumping the route under him the eyes took him to: on it, not over it.
@@ -971,33 +994,34 @@ function squeezeCross(state, d, dt, z) {
 const UNDER_DEEP = 12;
 const UNDER_LANE_DEEP = 1.5;
 const UNDER_LEAD = 0.9; // about a ball's flight: where he's breaking to, not where he is
-function sitUnder(state, d, dt, r, lead = UNDER_LEAD) {
+const UNDER_LEAD_MAX = 1.0;
+function sitUnder(state, d, dt, r, lead = UNDER_LEAD, xBounds = null) {
   const qb = state.qb;
-  const effLead = r.routeKey === "deepCross" && Math.abs(r.vx) >= 2.5 ? Math.max(lead, 1.15) : lead;
+  const effLead = Math.min(lead, UNDER_LEAD_MAX);
   const pr = project(r, effLead);
   const l = hypot(qb.x - pr.x, qb.y - pr.y) || 1;
   // Under a deep one he sits close enough to get a hand on a ball dropped
   // in over him.
   const lane = pr.y - state.los > UNDER_DEEP ? UNDER_LANE_DEEP : UNDER_LANE;
   let tx = pr.x + ((qb.x - pr.x) / l) * lane;
-  // Before a deep cross breaks across, wall from inside leverage near the
-  // numbers rather than following his vertical stem outside and getting left
-  // behind on the break.
-  if (r.routeKey === "deepCross" && Math.abs(r.vx) < 2.5) {
-    const inside = lead > UNDER_LEAD ? 0 : 4.5;
-    tx = r.x > state.ballX ? Math.min(tx, Math.min(r.x - 2.5, state.ballX + inside)) : Math.max(tx, Math.max(r.x + 2.5, state.ballX - inside));
+  // Already ahead of a crossing receiver: hold ahead-of-route wall leverage
+  // rather than backing toward his hip and letting him run past.
+  if (Math.abs(r.vx) >= 2.5 && (d.x - r.x) * r.vx > 0 && Math.abs(d.x - r.x) <= 12) {
+    tx = r.vx > 0 ? Math.max(tx, d.x - 0.5) : Math.min(tx, d.x + 0.5);
   }
-  tx = clamp(tx, 1.5, FIELD_W - 1.5);
+  const lo = xBounds ? xBounds[0] : 1.5;
+  const hi = xBounds ? xBounds[1] : FIELD_W - 1.5;
+  tx = clamp(tx, lo, hi);
   const ty = Math.max(state.los + 3, Math.min(pr.y + ((qb.y - pr.y) / l) * lane, state.los + HELP_UNDER_MAX));
-  const far = hypot(tx - d.x, ty - d.y) > 3.5;
+  const far = hypot(tx - d.x, ty - d.y) > 4.5;
   if (far) d.faceTarget = null;
   else eyesOrRun(state, d, tx, ty);
   steer(d, tx, ty, dt, { speedFrac: far ? 1 : 0.9, brakeScale: 0.6 });
 }
 
 // Eyes on the quarterback once he's nearly stopped, or while he runs at an
-// angle he can look over; otherwise he turns and runs to the spot (nobody
-// shuffles or backpedals at a sprint).
+// angle he can look over his shoulder; when sprinting away he flips his hips
+// and runs.
 const LOOK_OVER = Math.PI / 4;
 function eyesOrRun(state, d, tx, ty) {
   const qb = state.qb;

@@ -1,5 +1,5 @@
 import { FIELD_WIDTH, GRAVITY, END_LINE_OPP } from "./field.js";
-import { angleDiff, clamp } from "./geom.js";
+import { angleDiff, clamp, pointSegment } from "./geom.js";
 import { hypot, atan2, sin, cos } from "./math.js";
 
 export const THROW_TYPES = {
@@ -116,6 +116,20 @@ export function launch(state, aim, typeKey, opts, rng) {
     drift = hypot(dx, dy);
     arc = solveArc(from, target, typeKey, armScale, releaseZ);
   }
+  const targetRec = opts.targetId && state.byId ? state.byId[opts.targetId] : null;
+  const releaseDef = {};
+  for (const d of state.defense || []) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const qbAngle = atan2(from.y - d.y, from.x - d.x);
+    const eyesOnQb = Math.abs(angleDiff(d.facing, qbAngle)) < 1.25;
+    const distAim = hypot(d.x - aim.x, d.y - aim.y);
+    const distLine = pointSegment(d, from, aim).d;
+    const distRec = targetRec ? hypot(d.x - targetRec.x, d.y - targetRec.y) : Infinity;
+    const defFromQb = atan2(d.y - from.y, d.x - from.x);
+    const sightAngle = Math.abs(angleDiff(defFromQb, throwAngle));
+    const along = (d.x - from.x) * ux + (d.y - from.y) * uy;
+    releaseDef[d.id] = { eyesOnQb, distAim, distLine, distRec, sightAngle, along };
+  }
   state.ball = {
     state: "air",
     type: typeKey,
@@ -136,8 +150,37 @@ export function launch(state, aim, typeKey, opts, rng) {
     error: err,
     windDrift: drift,
     touched: [],
+    releaseDef,
   };
   return state.ball;
+}
+
+// Intercept visibility at release: a defender who had eyes on the quarterback
+// in the throwing picture keeps his full pick rate; a defender running in phase
+// with the receiver plays the hands (break-up far more often than a pick); a
+// defender sprinting off-picture with his head turned can still break the pass
+// up if he closes, but cannot pick a ball he could not see come out.
+const IN_PICTURE_AIM = 7.5;
+const IN_PICTURE_LINE = 4.5;
+const IN_PICTURE_REC = 6.5;
+const IN_PICTURE_SIGHT = 0.35; // ~20 deg off the QB's throw line when eyes are on the QB
+const IN_PHASE_DIST = 4.5;
+const IN_PHASE_INT_SHARE = 0.4;
+
+function catchVisibility(b, d) {
+  const rel = b.releaseDef && b.releaseDef[d.id];
+  if (!rel) return 1;
+  if (
+    rel.eyesOnQb &&
+    (rel.distAim <= IN_PICTURE_AIM ||
+      rel.distLine <= IN_PICTURE_LINE ||
+      rel.distRec <= IN_PICTURE_REC ||
+      (rel.along > 0 && rel.sightAngle <= IN_PICTURE_SIGHT))
+  ) {
+    return 1;
+  }
+  if (rel.distRec <= IN_PHASE_DIST || rel.distAim <= IN_PHASE_DIST) return IN_PHASE_INT_SHARE;
+  return 0;
 }
 
 export function ballStep(state, dt) {
@@ -176,10 +219,12 @@ export function inFlightContest(state, rng) {
       continue;
     }
     const speedFactor = b.type === "bullet" ? 0.75 : 1;
-    const pInt = (0.32 + d.attrs.hands * 0.35) * speedFactor * state.knobs.ballHawk * (1 - dh);
+    const vis = catchVisibility(b, d);
+    const baseInt = (0.32 + d.attrs.hands * 0.35) * speedFactor * state.knobs.ballHawk * (1 - dh);
+    const pInt = baseInt * vis;
     const r = rng.next();
     if (r < pInt) return { kind: "int", by: d.id };
-    if (r < pInt + 0.38) return { kind: "tipped", by: d.id };
+    if (r < pInt + 0.38 + (baseInt - pInt)) return { kind: "tipped", by: d.id };
   }
   return null;
 }
@@ -268,10 +313,12 @@ export function resolveCatch(state, rng) {
   if (def && dd < 1.25 && (dd + 0.3 < dr || dr > 1.7)) {
     const ballAngle = atan2(b.from.y - def.y, b.from.x - def.x);
     const facing = Math.abs(angleDiff(def.facing, ballAngle)) < 1.4;
-    const pInt = clamp((0.22 + def.attrs.hands * 0.4) * (facing ? 1 : 0.55) * hawk * (1.3 - dd), 0, 0.85) * intShare;
+    const vis = catchVisibility(b, def);
+    const baseInt = clamp((0.22 + def.attrs.hands * 0.4) * (facing ? 1 : 0.55) * hawk * (1.3 - dd), 0, 0.85) * intShare;
+    const pInt = baseInt * vis;
     const r = rng.next();
     if (r < pInt) return { kind: "int", ...info };
-    if (r < pInt + 0.55 + DEEP_PBU_ADD * deep) return { kind: "pbu", ...info };
+    if (r < pInt + 0.55 + DEEP_PBU_ADD * deep + (baseInt - pInt)) return { kind: "pbu", ...info };
   }
   // He went out of bounds before the ball got there.
   if (rec && dr <= 1.75 && (rec.x < 0 || rec.x > FIELD_WIDTH || rec.y > END_LINE_OPP)) return { kind: "incomplete", why: "out of bounds", ...info };
@@ -299,7 +346,12 @@ export function resolveCatch(state, rng) {
   if (near && de < 1.6) {
     const at = hypot(near.x - P.x, near.y - P.y);
     p *= 0.45 + 0.55 * clamp(de / 1.6, 0, 1);
-    if (at < dr && at < 1.6 && rng.chance(0.2 * hawk * (1.6 - at) * intShare)) return { kind: "int", ...info };
+    const vis = catchVisibility(b, near);
+    const baseInt = at < dr && at < 1.6 ? 0.2 * hawk * (1.6 - at) * intShare : 0;
+    if (baseInt > 0 && rng.chance(baseInt)) {
+      if (vis >= 1 || (vis > 0 && rng.chance(vis))) return { kind: "int", ...info };
+      return { kind: "pbu", ...info };
+    }
     if (rng.chance(0.35 * (1.6 - de))) return { kind: "pbu", ...info };
   }
   if (b.type === "bullet" && b.T < 0.45 && dr > 0.5) p *= 0.93;
