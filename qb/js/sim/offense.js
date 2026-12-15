@@ -1289,16 +1289,18 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, shift 
   const tokens = [];
   const motionTok = motion ? { kind: "motion", text: `${motion.label}-${MOTION_WORD[motion.type] || "Jet"}`, gloss: `${motion.label} ${MOTION_GLOSS[motion.type] || MOTION_GLOSS.jet} A defender who travels with him means man.` } : null;
   const countTok = count === "silent" ? { kind: "count", text: "Silent", gloss: "Silent count: too loud to hear. The center snaps on your leg lift: one Space, and no hard counts." } : count ? { kind: "count", text: count === 2 ? "On two" : "On one", gloss: `Snap count: the ball comes on ${count === 2 ? "the second" : "the first"} "hut". Each Space is a hut.` } : null;
+  const bookConcept = (key) => (book && book.conceptNames && book.conceptNames[key]) || CONCEPTS[key].name;
   const checked = killed || audibled;
   const checkPrefix = killed ? "Kill → " : audibled ? "Audible → " : "";
-  const killTok = checked ? null : { kind: "kill", text: system === "airRaid" ? `Check ${k.name}` : `Kill ${k.name}`, gloss: `Kill call: press K at the line to flip to ${k.name}. Beats ${k.beats}.` };
+  const killName = k ? (book ? bookConcept(kill) : k.name) : "";
+  const killTok = checked || !k ? null : { kind: "kill", text: system === "airRaid" ? `Check ${k.name}` : `Kill ${killName}`, gloss: `Kill call: press K at the line to flip to ${killName}. Beats ${k.beats}.` };
   if (book) {
     // A playbook's own voice: its formation words and play names.
     // A formation word with its own side in it ("Gun Right Slot") flips with the call.
     const named = (book.formations && book.formations[formation]) || f.name;
     const sided = /\b(Right|Left)\b/.test(named);
     const fname = sided ? named.replace(/\b(Right|Left)\b/, side) : named;
-    const play = book.playName || c.name;
+    const play = checked ? bookConcept(concept) : (book.playName || bookConcept(concept));
     const pers = { kind: "personnel", text: book.style === "numbered" ? `${f.personnel} Personnel` : f.personnel, gloss: `${f.personnel} personnel: ${f.personnel[0]} back, ${f.personnel[1]} tight end${f.personnel[1] === "1" ? "" : "s"}.` };
     const form = { kind: "formation", text: sided ? fname : `${fname} ${side}`, gloss: `${fname} (${f.name}): ${f.qb === "gun" ? "QB in the gun" : "QB under center"}, strength ${side.toLowerCase()}.` };
     const prot = book.style === "numbered"
@@ -1306,7 +1308,7 @@ export function buildCall({ formation, dir, concept, kill, slide, motion, shift 
       : { kind: "protection", text: `${protNum} ${slide > 0 ? "Ram" : "Lion"}`, gloss: `${protNum[0]}-man protection sliding ${slide > 0 ? "right" : "left"}. Any rusher past the count is yours: throw hot.` };
     const hasShiftMotion = !!(motion && motion.type === "shift");
     const playText = hasShiftMotion || !shift ? play.replace(/^Shift\s+/i, "") : play;
-    const conceptTok = { kind: "concept", text: `${checkPrefix}${playText}`, gloss: `${playText} (${c.name}): ${c.keyNote}` };
+    const conceptTok = { kind: "concept", text: `${checkPrefix}${playText}`, gloss: checked ? `${playText}${playText !== c.name ? ` (${c.name})` : ""}: ${c.keyNote}` : `${playText} (${c.name}): ${c.keyNote}` };
     if (book.style !== "spreadNamed") tokens.push(pers);
     tokens.push(form);
     if (book.style === "shiftHeavy" && shift && !hasShiftMotion && !/\bshift\b/i.test(playText)) {

@@ -2062,7 +2062,8 @@ function checkCallOnField(m, s, label) {
       }
       case "kill": {
         const name = tk.text.replace(/^(Kill|Check) /, "");
-        if (off.CONCEPTS[s.killConcept].name !== name) problems.push(`${tk.text}: kill is ${off.CONCEPTS[s.killConcept].name}`);
+        const expected = s.book?.conceptNames?.[s.killConcept] || off.CONCEPTS[s.killConcept].name;
+        if (expected !== name) problems.push(`${tk.text}: kill is ${expected}`);
         break;
       }
       case "count": {
@@ -2886,10 +2887,10 @@ test("answer keys with protectionCalls: the grade and the card carry the key's c
   assert.equal(not.g.best.calls, made.g.best.calls, "the card shows the calls either way");
 
   // Max protect: the key holds with max protect on, because it was worked out that way.
-  // A snap keyed under max protect alone: Reid's Bubble Screen against Cover 2 (his 27 Dec Daily's third, under these options).
-  const gameMax = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-27", playbook: "reid", terminology: "book", snapOptions: options });
-  setup = m.game.snapSetup(gameMax, gameMax.scenarios[2]);
-  assert.equal(setup.concept, "bubbleScreen", "Reid's 27 Dec Daily, snap 3, is still Bubble Screen; if the draw moved, re-pin to a Daily snap keyed on max protect alone that still gets its throw out without it");
+  // A snap keyed under max protect alone: Reid's All-Go Special against Cover 1 (his 11 Dec Daily's second, under these options).
+  const gameMax = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-11", playbook: "reid", terminology: "book", snapOptions: options });
+  setup = m.game.snapSetup(gameMax, gameMax.scenarios[1]);
+  assert.equal(setup.concept, "allGoSpecial", "Reid's 11 Dec Daily, snap 2, is still All-Go Special; if the draw moved, re-pin to a Daily snap keyed on max protect alone that still gets its throw out without it");
   an = m.oracle.analyzeSnap(setup, { variants: 8 });
   assert.equal(an.calls.protection, "max");
   made = play(setup, an, true);
@@ -3984,10 +3985,10 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
     }
   }
   assert.ok(studied >= 8, `${studied} later moments studied, ${blocked} sacked first`);
-  // Burner Post against Sky: the post on its beat is the answer; a hitch later the corner has taken it back.
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-12-20", playbook: "shanahan", terminology: "book" });
-  const bp = game.scenarios[1];
-  assert.equal(bp.concept, "burnerPost", "Shanahan's 20 Dec Daily, snap 2, is still Burner Post; if the draw moved, re-pin to a Burner Post against Cover 3");
+  // Burner Post: the post on its beat is the answer; a hitch later the defender has taken it back.
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-09-19", playbook: "shanahan", terminology: "book" });
+  const bp = game.scenarios[3];
+  assert.equal(bp.concept, "burnerPost", "Shanahan's 19 Sep Daily, snap 4, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
   const post = bp.analysis.reads[0];
   assert.ok(post.route === "post" && post.later, `${post.route}`);
   assert.ok(post.later.value < 0.62 * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
@@ -4466,10 +4467,10 @@ test("on a key with no answer no note asks for a throw that wasn't there: a thro
   for (const [k, n] of Object.entries(seen)) assert.ok(n >= 4, `${n} cards: ${k}`);
 });
 
-test("a hot route that leaves no good answer (Johnson, 13 Dec 2026, snap 5: Y to a fade): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
+test("a hot route that leaves no good answer (Johnson, 7 Dec 2026, snap 4: Y to a fade): the fade on time was a dime on the card and the right read on the tape; now it is the best of what was left, 0", async () => {
   const m = await load();
-  const game = dailyOf(m, "johnson", "2026-12-13");
-  const sc = game.scenarios[4];
+  const game = dailyOf(m, "johnson", "2026-12-07");
+  const sc = game.scenarios[3];
   const s = playUnderCalls(m, game, sc, [{ type: "hotRoute", id: "o_Y", route: "fade" }]);
   const ka = await sim("key-answer.js");
   assert.equal(ka.keyHasAnswer(s.analysis), false, "the key under the hot route has no answer");
@@ -4732,8 +4733,8 @@ test("max protect that keeps the called answer in: the box named him as the answ
     const s = playUnderCalls(m, game, sc, cmds);
     return { s, sc, g: m.grading.gradeSnap(s), man: s.byId[sc.analysis.reads[0].id] };
   };
-  // An answer worth less (McCarthy, 1 Dec 2026, snap 4: Drive, Y on the dig as called, kept in to block under max protect).
-  const less = under("mccarthy", "2026-12-01", 3, [{ type: "maxProtect" }]);
+  // An answer worth less (McCarthy, 3 Dec 2026, snap 3: Drive, Y on the dig as called, kept in to block under max protect).
+  const less = under("mccarthy", "2026-12-03", 2, [{ type: "maxProtect" }]);
   assert.deepEqual([less.man.label, less.man.routeKey, less.s.keyUnderCalls, !!less.g.best.none], ["Y", "block", true, false], "the snap this test reads was redrawn");
   assert.ok(less.g.answerWorth < m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value);
   assert.equal(less.g.best.called, `As called the answer was Y on the dig, worth ${m.grading.playText(m.grading.readWorth(less.s, less.sc.analysis.reads[0]).value)}.${said}`);
@@ -4752,7 +4753,7 @@ test("max protect that keeps the called answer in: the box named him as the answ
   assert.match(out.g.best.called, /^As called the answer was Z on the dig, worth \+?\d\.\d\.$/);
   // Across both Dailies under max protect: said exactly where the line names the called answer and that man is kept in.
   let [named, kept] = [0, 0];
-  for (const [book, date] of [["johnson", "2026-12-13"], ["mccarthy", "2026-12-01"]]) {
+  for (const [book, date] of [["johnson", "2026-12-13"], ["mccarthy", "2026-12-03"]]) {
     dailyOf(m, book, date).scenarios.forEach((sc, k) => {
       if (!sc.analysis || !sc.analysis.reads.length) return;
       const { s, g, man } = under(book, date, k, [{ type: "maxProtect" }]);
@@ -5000,7 +5001,7 @@ test("play grades: a snap moment that changes the answer's route grades the thro
   const playbooks = await sim("playbooks.js");
   // A Reid All-Go Special against Cover 1 whose key throws H's seam after the jet motion.
   const su = {
-    seed: 7, los: 19, ballX: 29.750333333333337, dir: -1, down: 3, togo: 7, formation: "gunTrey", concept: "allGoSpecial", kill: "mesh", coverage: "cover1",
+    seed: 30, los: 19, ballX: 29.750333333333337, dir: -1, down: 3, togo: 7, formation: "gunTrey", concept: "allGoSpecial", kill: "mesh", coverage: "cover1",
     terminology: "westCoast", weather: { kind: "clear", mph: 1, wind: { x: 0.35806529854999153, y: 0.07591582939041838 } }, runCredibility: 0.6243637554347514,
     opponent: null, auto: true, formationRepeat: false, noPickOnRightRead: true, knobs: m.knobs.KNOBS,
     book: playbooks.bookSetup("reid", playbooks.PLAYBOOKS.reid.plays.find((p) => p.name === "All-Go Special")),
@@ -5745,5 +5746,163 @@ test("pre-snap defender fixes: zero-shell SAM/WILL and dime man alignment avoid 
     const d0 = dailyGame.scenarios[0];
     assert.ok(scoresMod.isValidNflScore(d0.us) && scoresMod.isValidNflScore(d0.them), `Daily score ${d0.us}-${d0.them}`);
     assert.equal(d0.score, d0.us - d0.them);
+  }
+});
+
+test("shared engine fixes: motion man stops and squares up on set, shifts hold a 1.0 s set before queued huts, blockers never steal catches or click-aim, and killed/audibled calls keep playbook language", async () => {
+  const m = await load();
+  const ballMod = await sim("ball.js");
+  const pbMod = await sim("playbooks.js");
+  const rngMod = await sim("rng.js");
+
+  // 1. After a motion man sets, his velocity zeroes, he squares downfield, and he stays put for 3.5 s without crossing the LOS.
+  for (const [formation, type] of [["iPro", "shift"], ["gunTrips", "across"], ["gunDoubles", "return"], ["gunTrips", "orbit"]]) {
+    const s = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation, concept: "smash", kill: "stick", coverage: "cover1", auto: true, motion: { type } }));
+    m.engine.command(s, { type: "set" });
+    let doneAt = null;
+    let p0 = null;
+    for (let i = 0; i < 600 && s.phase === "presnap"; i++) {
+      m.engine.step(s);
+      if (s.motion && s.motion.done && doneAt === null) {
+        doneAt = s.t;
+        const p = s.byId[s.motion.id];
+        p0 = { x: p.x, y: p.y };
+        assert.equal(p.vx, 0, `${formation}/${type}: vx zeroed on set`);
+        assert.equal(p.vy, 0, `${formation}/${type}: vy zeroed on set`);
+        assert.ok(Math.abs(p.facing - Math.PI / 2) < 1e-6, `${formation}/${type}: squared downfield`);
+        if (s.motion.followerId) {
+          const f = s.byId[s.motion.followerId];
+          assert.equal(f.vx, 0, `${formation}/${type}: follower vx zeroed`);
+          assert.equal(f.vy, 0, `${formation}/${type}: follower vy zeroed`);
+          assert.ok(Math.abs(f.facing + Math.PI / 2) < 1e-6, `${formation}/${type}: follower squared up`);
+        }
+      }
+      if (doneAt !== null && s.t - doneAt >= 3.5) {
+        const p = s.byId[s.motion.id];
+        assert.equal(Math.hypot(p.x - p0.x, p.y - p0.y), 0, `${formation}/${type}: 0.00 yd drift 3.5 s after set`);
+        assert.ok(p.y < s.los, `${formation}/${type}: stays behind LOS`);
+        break;
+      }
+    }
+    assert.ok(doneAt !== null, `${formation}/${type}: motion finished`);
+  }
+
+  // 2. 1.0 s post-shift set rule: queued huts wait a full 1.0 s after a TE shift or Johnson's shiftSystem; single-man motions snap as soon as set.
+  {
+    const sShift = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "iPro", concept: "smash", kill: "stick", coverage: "cover1", auto: true, snapCount: 1, motion: { type: "shift" } }));
+    m.engine.command(sShift, { type: "set" });
+    m.engine.command(sShift, { type: "hut" });
+    let doneAt = null;
+    let ticksAfterDone = 0;
+    for (let i = 0; i < 600 && sShift.phase === "presnap"; i++) {
+      m.engine.step(sShift);
+      if (sShift.phase === "presnap" && sShift.motion && sShift.motion.done) {
+        if (doneAt === null) doneAt = sShift.t;
+        else ticksAfterDone += 1;
+      }
+    }
+    assert.equal(sShift.phase, "live", "TE shift snaps once 1.0 s set completes");
+    assert.ok(doneAt !== null && ticksAfterDone >= 59, `queued hut waited ${ticksAfterDone} ticks (~${(ticksAfterDone / 60).toFixed(2)} s) after TE shift`);
+
+    const sCheck = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "iPro", concept: "smash", kill: "stick", coverage: "cover1", auto: true, motion: { type: "shift" } }));
+    m.engine.command(sCheck, { type: "set" });
+    for (let i = 0; i < 600 && !m.engine.readyToSnap(sCheck); i++) m.engine.step(sCheck);
+    assert.ok(sCheck.t - sCheck.motion.doneT >= 1.0, `TE shift ready after ${(sCheck.t - sCheck.motion.doneT).toFixed(3)} s (>= 1.0 s)`);
+
+    const sJohn = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "gunTrips", concept: "slantFlat", kill: "stick", coverage: "cover1", auto: true, book: pbMod.bookSetup("johnson", { name: "Shift Slant-Flat", type: "quick" }) }));
+    m.engine.command(sJohn, { type: "set" });
+    for (let i = 0; i < 600 && !m.engine.readyToSnap(sJohn); i++) m.engine.step(sJohn);
+    assert.ok(sJohn.shiftT !== undefined && sJohn.t - sJohn.shiftT >= 1.0, `Johnson shiftSystem ready after ${(sJohn.t - sJohn.shiftT).toFixed(3)} s (>= 1.0 s)`);
+
+    const sAcross = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "gunTrips", concept: "smash", kill: "stick", coverage: "cover1", auto: true, motion: { type: "across" } }));
+    m.engine.command(sAcross, { type: "set" });
+    for (let i = 0; i < 600 && !m.engine.readyToSnap(sAcross); i++) m.engine.step(sAcross);
+    assert.ok(sAcross.t - sAcross.motion.doneT < 0.05, `single-man across motion stays immediately ready (${(sAcross.t - sAcross.motion.doneT).toFixed(3)} s)`);
+  }
+
+  // 3. Blocker-catch guard: stalk and screen blockers are never awarded catches in resolveCatch or targeted by click-aim.
+  for (const [formation, concept] of [["gunDoubles", "rbScreen"], ["gunTrips", "rpoSlants"], ["gunTrips", "bubbleScreen"], ["gunDoubles", "teScreen"]]) {
+    const s = m.engine.createSnap(setup(m, { seed: 7, los: 35, formation, concept, kill: "stick", coverage: "cover3", auto: false }));
+    m.engine.command(s, { type: "snap" });
+    for (let i = 0; i < 40 && s.phase === "live"; i++) m.engine.step(s);
+    const stalk = s.receivers.find((r) => r.route?.stalk || r.screenBlock);
+    const eligible = s.receivers.find((r) => r.status !== "blocking" && !r.route?.stalk && !r.screenBlock);
+    assert.ok(stalk && eligible, `${concept}: has both stalk/screen blocker and eligible receiver`);
+    const P = { x: eligible.x + 0.6, y: eligible.y };
+    stalk.x = P.x;
+    stalk.y = P.y;
+    for (const d of s.defense) { d.x = 1; d.y = s.los + 35; }
+    s.ball = { state: "air", from: { x: s.qb.x, y: s.qb.y }, target: P, targetId: eligible.id, throwaway: false };
+    const caught = ballMod.resolveCatch(s, rngMod.createRng("blocker-catch-test"));
+    assert.equal(caught.kind, "complete", `${concept}: eligible receiver catches ball`);
+    assert.equal(caught.rec.id, eligible.id, `${concept}: blocker ${stalk.id} did not steal catch from ${eligible.id}`);
+    s.phase = "live";
+    s.t = Math.max(s.t, m.engine.earliestRelease(s) + 0.2);
+    s.ball = { state: "held" };
+    assert.equal(m.engine.command(s, { type: "throw", x: P.x, y: P.y, throwType: "bullet" }), true);
+    assert.notEqual(s.throwInfo.targetId, stalk.id, `${concept}: click-aim skips blocker ${stalk.id}`);
+    assert.equal(s.throwInfo.targetId, eligible.id, `${concept}: click-aim picks eligible ${eligible.id}`);
+  }
+
+  // 4. Killed and audibled calls retain playbook language (personnel, formation, protection) while showing the new concept.
+  {
+    const play = pbMod.PLAYBOOKS.shanahan.plays.find((p) => p.concept === "paBoot");
+    const s = m.engine.createSnap(setup(m, {
+      seed: 7, los: 35, dir: -1, formation: "iPro", concept: "paBoot", kill: "zoneRun", coverage: "cover2",
+      terminology: "book", book: pbMod.bookSetup("shanahan", play),
+    }));
+    const before = s.call.map((t) => t.text);
+    assert.ok(before.includes("21 Personnel") && before.some((t) => /Brown Left/.test(t)), `pre-kill Shanahan voice: ${before.join(" | ")}`);
+    m.engine.command(s, { type: "set" });
+    m.engine.command(s, { type: "kill" });
+    const afterKill = s.call.map((t) => t.text);
+    assert.ok(afterKill.includes("21 Personnel"), `kill keeps numbered personnel: ${afterKill.join(" | ")}`);
+    assert.ok(afterKill.some((t) => /Brown Left/.test(t)), `kill keeps book formation: ${afterKill.join(" | ")}`);
+    assert.ok(afterKill.includes("18") || afterKill.includes("19"), `kill keeps numbered protection: ${afterKill.join(" | ")}`);
+    assert.ok(afterKill.includes("Kill → Wide Zone"), `kill shows book concept name: ${afterKill.join(" | ")}`);
+
+    // Checked calls use the book's own concept name wherever the book has one (Dragon, All-Go, Shallow, Boot Keeper, Bunch Mesh, Boot Flood).
+    const mcPlay = pbMod.PLAYBOOKS.mccarthy.plays.find((p) => p.concept === "smash");
+    const sMc = m.engine.createSnap(setup(m, {
+      seed: 7, los: 35, dir: 1, formation: "gunDoubles", concept: "smash", kill: "verts", coverage: "cover3",
+      terminology: "book", book: pbMod.bookSetup("mccarthy", mcPlay),
+    }));
+    assert.ok(sMc.call.some((t) => t.text === "Kill All-Go"), `McCarthy kill call uses book name: ${sMc.call.map((t) => t.text).join(" | ")}`);
+    m.engine.command(sMc, { type: "set" });
+    m.engine.command(sMc, { type: "kill" });
+    assert.ok(sMc.call.some((t) => t.text === "Kill → All-Go"), `McCarthy killed call uses All-Go: ${sMc.call.map((t) => t.text).join(" | ")}`);
+
+    const sMcAud = m.engine.createSnap(setup(m, {
+      seed: 7, los: 35, dir: -1, formation: "aceTwins", concept: "zoneRun", kill: "paBoot", coverage: "cover2",
+      terminology: "book", book: pbMod.bookSetup("mccarthy", pbMod.PLAYBOOKS.mccarthy.plays.find((p) => p.concept === "zoneRun")),
+    }));
+    m.engine.command(sMcAud, { type: "set" });
+    m.engine.command(sMcAud, { type: "audible", concept: "slantFlat" });
+    assert.ok(sMcAud.call.some((t) => t.text === "Audible → Dragon"), `McCarthy audible to slantFlat uses Dragon: ${sMcAud.call.map((t) => t.text).join(" | ")}`);
+
+    const sShAud = m.engine.createSnap(setup(m, {
+      seed: 7, los: 35, dir: -1, formation: "iPro", concept: "paBoot", kill: "zoneRun", coverage: "cover2",
+      terminology: "book", book: pbMod.bookSetup("shanahan", play),
+    }));
+    m.engine.command(sShAud, { type: "set" });
+    m.engine.command(sShAud, { type: "audible", concept: "drive" });
+    assert.ok(sShAud.call.some((t) => t.text === "Audible → Shallow"), `Shanahan audible to drive uses Shallow: ${sShAud.call.map((t) => t.text).join(" | ")}`);
+
+    const sReAud = m.engine.createSnap(setup(m, {
+      seed: 7, los: 35, dir: 1, formation: "gunTrips", concept: "zIn", kill: "allGoSpecial", coverage: "cover3",
+      terminology: "book", book: pbMod.bookSetup("reid", pbMod.PLAYBOOKS.reid.plays.find((p) => p.concept === "zIn")),
+    }));
+    m.engine.command(sReAud, { type: "set" });
+    m.engine.command(sReAud, { type: "audible", concept: "mesh" });
+    assert.ok(sReAud.call.some((t) => t.text === "Audible → Bunch Mesh"), `Reid audible to mesh uses Bunch Mesh: ${sReAud.call.map((t) => t.text).join(" | ")}`);
+
+    const sAud = m.engine.createSnap(setup(m, {
+      seed: 7, los: 35, dir: -1, formation: "iPro", concept: "paBoot", kill: "zoneRun", coverage: "cover2",
+      terminology: "book", book: pbMod.bookSetup("shanahan", play),
+    }));
+    m.engine.command(sAud, { type: "set" });
+    m.engine.command(sAud, { type: "audible", concept: "smash" });
+    const afterAud = sAud.call.map((t) => t.text);
+    assert.ok(afterAud.includes("21 Personnel") && afterAud.some((t) => /Brown Left/.test(t)) && afterAud.includes("Audible → Smash"), `audible keeps book voice: ${afterAud.join(" | ")}`);
   }
 });

@@ -246,13 +246,15 @@ export function readyToSnap(state) {
   return callReady(state);
 }
 
+const SHIFT_SET_TIME = 1.0;
+
 function callReady(state) {
   if (shiftSystem(state) && !state.shifts) return false;
-  if (state.shiftT !== undefined && state.t - state.shiftT < 0.9) return false;
+  if (state.shiftT !== undefined && state.t - state.shiftT < SHIFT_SET_TIME) return false;
   if (!state.motionMan) return true;
   const m = state.motion;
   if (!m) return false;
-  if (m.done) return true;
+  if (m.done) return m.type !== "shift" || (m.doneT !== undefined && state.t - m.doneT >= SHIFT_SET_TIME);
   // Jet motion is snapped with him on the move, as he crosses the ball.
   const p = state.byId[m.id];
   return m.type === "jet" && Math.abs(p.x - state.ballX) < 3;
@@ -262,7 +264,7 @@ function runCalledMovement(state) {
   if (!state.auto || !state.atLine) return;
   const since = state.t - state.atLineT;
   if (shiftSystem(state) && !state.shifts && since >= SHIFT_AT) presnapCommand(state, { type: "shift" });
-  const shiftDone = state.shiftT === undefined || state.t - state.shiftT >= 0.9;
+  const shiftDone = state.shiftT === undefined || state.t - state.shiftT >= SHIFT_SET_TIME;
   if (state.motionMan && !state.motion && shiftDone && since >= MOTION_AT) startMotion(state);
   if (state.queuedHuts && callReady(state)) {
     state.queuedHuts -= 1;
@@ -277,7 +279,7 @@ function rebuildCall(state) {
   }
   const mm = state.motionMan ? state.byId[state.motionMan] : null;
   const term = state.setup.terminology;
-  const book = state.book && (!term || term === "book") && !state.killed && !state.audibled ? state.book : null;
+  const book = state.book && (!term || term === "book") ? state.book : null;
   const kept = state.maxProtect || Object.values(state.keptIn || {}).some(Boolean);
   let routes = state.calledRoutes ? state.routeMap : null;
   if (kept) {
@@ -948,8 +950,20 @@ function finishMotion(state) {
   const m = state.motion;
   const p = state.byId[m.id];
   m.done = true;
+  m.doneT = state.t;
+  p.vx = 0;
+  p.vy = 0;
+  p.facing = Math.PI / 2;
   p.status = "set";
   p.home = { x: p.x, y: p.y };
+  if (m.followerId) {
+    const f = state.byId[m.followerId];
+    if (f) {
+      f.vx = 0;
+      f.vy = 0;
+      f.facing = -Math.PI / 2;
+    }
+  }
   const oldAssigns = new Map(state.defense.map((d) => [d.id, d.ai.assign]));
   setupDefense(state);
   for (const d of state.defense) {
@@ -1513,7 +1527,7 @@ function throwTo(state, cmd) {
     aim = { x: cmd.x, y: cmd.y };
     let best = 3.5;
     for (const r of state.receivers) {
-      if (r.status === "blocking") continue;
+      if (r.status === "blocking" || r.route?.stalk || r.screenBlock) continue;
       const d = hypot(r.x - aim.x, r.y - aim.y);
       if (d < best) {
         best = d;
@@ -1965,7 +1979,7 @@ function presnapStep(state, dt) {
     if (f) integrate(f, dt);
   }
   for (const p of state.offense) {
-    if (state.motion && p.id === state.motion.id) integrate(p, dt);
+    if (state.motion && !state.motion.done && p.id === state.motion.id) integrate(p, dt);
   }
   if (state.qbEyes && state.qbEyes.id) {
     const p = state.byId[state.qbEyes.id];

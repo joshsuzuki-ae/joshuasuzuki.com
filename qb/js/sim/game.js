@@ -3,7 +3,7 @@ import { ROAD_CROWD_NOISE } from "./knobs.js";
 import { clamp } from "./geom.js";
 import { HASH_LEFT, HASH_RIGHT, CENTER_X, GOAL_OPP } from "./field.js";
 import { PACKAGES, CONCEPTS, checkReleaser } from "./offense.js";
-import { pickBookPlay, bookSetup, bookPackages } from "./playbooks.js";
+import { pickBookPlay, bookSetup, bookPackages, isClockStatic } from "./playbooks.js";
 import { COVERAGES, FAMILY_NAMES } from "./defense.js";
 import { createSnap, command, step, autoThrowType } from "./engine.js";
 import { gradeSnap, passerRating, dayGrade } from "./grading.js";
@@ -95,6 +95,7 @@ export function buildScenario(rng, sit, knobs, opts = {}) {
   const pkg = opts.package || (opts.book ? pickBookPlay(rng, opts.book, sit, opts.used) : pickPackage(rng, sit));
   const coverage = opts.coverage || rng.weighted(tend.calls);
   const dir = opts.dir || (rng.chance(0.5) ? 1 : -1);
+  const clockStatic = !!(sit && sit.situationCall && isClockStatic(sit, sit.situationCall));
   return {
     ...sit,
     formation: pkg.formation,
@@ -106,6 +107,7 @@ export function buildScenario(rng, sit, knobs, opts = {}) {
     tip: coachTip(rng, sit, tend, pkg),
     book: pkg.book || null,
     play: pkg.play || null,
+    ...(clockStatic ? { motion: null, snapCount: 1 } : null),
     seed: rng.int(1, 1073741824), // 2^30
     weather: sit.weather || null,
   };

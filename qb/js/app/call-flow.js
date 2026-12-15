@@ -30,7 +30,7 @@ function numberWords(n) {
 
 // "11" is "eleven personnel"; "50 Lion" is "fifty Lion"; "Lt" is "left".
 export function speakable(text, kind) {
-  let t = text.replace(/→/g, "to").replace(/\bRt\b/g, "right").replace(/\bLt\b/g, "left");
+  let t = text.replace(/^(?:Kill|Audible) → /, "").replace(/→/g, "to").replace(/\bRt\b/g, "right").replace(/\bLt\b/g, "left");
   t = t.replace(/\b\d+\b/g, (d) => (d.length === 2 && d[0] !== "0" && Number(d) < 100 && kind !== "concept" ? numberWords(Number(d)) : d.split("").map((c) => ONES[Number(c)]).join("-")));
   if (kind === "personnel") t += " personnel";
   return t.replace(/-/g, " ");

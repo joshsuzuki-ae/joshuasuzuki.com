@@ -465,7 +465,12 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const tokens = callTokens(s.call, { headsetCut: s.headsetCut, wristband: app.wristband && app.wristband.num });
       const count = s.silent ? "silent" : s.snapCount;
       app.flow = createFlow(app.plan, callScript(tokens), { recall: !!(app.recall || app.wristband), count, relayCall: app.wristband ? callTokens(s.call) : null });
-    } else if (!replayCall(app.flow)) return;
+    } else {
+      if (app.flow && (app.flow.stage === "line" || app.flow.lineReplay) && !app.flow.cut && s.call && s.call.length) {
+        app.flow.script = callScript(callTokens(s.call, { headsetCut: s.headsetCut }));
+      }
+      if (!replayCall(app.flow)) return;
+    }
     const flow = app.flow;
     if (flow.stage !== "call") {
       if (flow.stage === "line") onFlow(["atLine"]);
@@ -848,7 +853,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       const name = ev.kind === "throw" && /away/.test(ev.text) ? EV.THROWAWAY : ENGINE_EVENTS[ev.kind];
       // What he says at the line is a code: the kill word, a check code, or a dead one.
       const code = ev.kind === "kill" ? killWord(s.book && s.book.id) : ev.kind === "audible" ? s.audibleCode : ev.kind === "dummy" ? ev.text.split("!")[0] : undefined;
-      if (name) events.emit(name, { text: ev.text, code, phase: ev.phase, concept: CONCEPTS[s.concept].name, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined });
+      const conceptName = (s.book && s.book.conceptNames && s.book.conceptNames[s.concept]) || CONCEPTS[s.concept].name;
+      if (name) events.emit(name, { text: ev.text, code, phase: ev.phase, concept: conceptName, throwType: ev.kind === "throw" && s.throwInfo ? s.throwInfo.type : undefined });
     }
     tickRadio();
   }

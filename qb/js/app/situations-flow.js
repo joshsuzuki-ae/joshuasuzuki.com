@@ -31,7 +31,7 @@ import {
   advancePossession,
   clockContextOf,
 } from "../sim/situations.js";
-import { PLAYBOOKS, DEFAULT_PLAYBOOK } from "../sim/playbooks.js";
+import { PLAYBOOKS, DEFAULT_PLAYBOOK, isClockStatic } from "../sim/playbooks.js";
 import { KNOBS, ROAD_CROWD_NOISE } from "../sim/knobs.js";
 import { situationRoad, situationNeutralSite } from "../render/teams.js";
 
@@ -55,7 +55,6 @@ export function callProfile(series, goal = null) {
   const clock = series.clock ?? 0;
   const timeouts = series.timeouts ?? 0;
   const oppTimeouts = series.oppTimeouts ?? 0;
-  const running = !!series.running;
 
   if (regime.mode === "run-out") {
     return { mode: "fourMin", need: "run-out", timeouts, oppTimeouts, urgent: false };
@@ -64,13 +63,15 @@ export function callProfile(series, goal = null) {
     const isHalf = !!(goal && goal.kind === "score_half") || series.quarter === 2;
     const isTwoMin = isHalf || clock <= 120 || (timeouts === 0 && clock <= 180);
     if (isTwoMin) {
-      const urgent = clock <= 45 || (timeouts === 0 && clock <= 90 && running);
+      const urgent = isClockStatic({ clock }, { mode: "twoMin", timeouts });
       return { mode: "twoMin", need: regime.need, timeouts, oppTimeouts, urgent };
     }
-    return { mode: "chase", need: regime.need, timeouts, oppTimeouts, urgent: false };
+    const urgent = isClockStatic({ clock }, { mode: "chase", timeouts });
+    return { mode: "chase", need: regime.need, timeouts, oppTimeouts, urgent };
   }
   if (series.quarter === 4 && margin <= -9) {
-    return { mode: "chase", need: "td", timeouts, oppTimeouts, urgent: false };
+    const urgent = isClockStatic({ clock }, { mode: "chase", timeouts });
+    return { mode: "chase", need: "td", timeouts, oppTimeouts, urgent };
   }
   return null;
 }
@@ -78,6 +79,7 @@ export function callProfile(series, goal = null) {
 function situationSnapCount(rng, profile, series) {
   if ((series.los ?? 50) <= 5) return 1;
   if (!profile) return null;
+  if (profile.urgent) return 1;
   if (profile.mode === "twoMin") return 1;
   if (profile.mode === "chase") return (series.clock ?? 0) <= 300 ? 1 : rng.chance(0.8) ? 1 : 2;
   if (profile.mode === "fourMin") return rng.chance(0.6) ? 2 : 1;

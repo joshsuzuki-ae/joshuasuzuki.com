@@ -60,7 +60,7 @@ export function callParts(call) {
   const parts = [];
   for (let i = 0; i < call.length; i++) {
     const t = call[i];
-    let text = String(t.text).replace(/^Kill → /, "");
+    let text = String(t.text).replace(/^(?:Kill|Audible) → /, "");
     if (t.kind === "personnel" && /^\d+$/.test(text)) text += " personnel";
     if (t.kind === "formation" && call[i + 1] && call[i + 1].kind === "strength") {
       text += ` ${call[++i].text}`;

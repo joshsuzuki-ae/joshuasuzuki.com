@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
 import { createGameEvents, EV } from "../qb/js/app/game-events.js";
 import { createGame, addDailySnap, snapSetup, replaceSnap } from "../qb/js/sim/game.js";
-import { analyzeSnap } from "../qb/js/sim/oracle.js";
+import { analyzeSnap, callsChangePlay } from "../qb/js/sim/oracle.js";
 import { createOracle } from "../qb/js/app/oracle-client.js";
 import { dailyRequest } from "../qb/js/app/daily-request.js";
 import { DT, createSnap } from "../qb/js/sim/engine.js";
@@ -996,8 +996,19 @@ test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no
   }
   // Teach tape Confirm caption has no double period, stopReplay exits early, and keyUnderCalls uses latestOnly/cancelLine.
   const dir = new URL("../qb/data/first-snaps/", import.meta.url);
-  const dateKey = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()[0].slice(0, 10);
-  const day = unpack(JSON.parse(readFileSync(new URL(`${dateKey}.json`, dir), "utf8")).books.shanahan);
+  let dateKey = null;
+  let day = null;
+  for (const f of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
+    const dk = f.slice(0, 10);
+    const d = unpack(JSON.parse(readFileSync(new URL(f, dir), "utf8")).books.shanahan);
+    const g = createGame("daily", KNOBS, { dateKey: dk, playbook: "shanahan", prebuilt: d });
+    if (callsChangePlay(snapSetup(g, d.scenarios[0]), [{ type: "maxProtect", at: 0 }])) {
+      dateKey = dk;
+      day = d;
+      break;
+    }
+  }
+  assert.ok(dateKey && day, "found a shipped Shanahan snap where maxProtect changes the play");
   let latestOpt = null;
   let canceled = 0;
   const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
@@ -1060,7 +1071,7 @@ test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no
 });
 
 test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits EV.SACK, like any sack", async () => {
-  const dateKey = "2027-01-11";
+  const dateKey = "2026-12-31";
   const book = "johnson";
   const day = unpack(JSON.parse(readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8")).books[book]);
 
@@ -1121,8 +1132,8 @@ test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits E
     return { app, events, banners, shakes };
   };
 
-  // With max protect on 2027-01-11 Johnson snap 1: blind-side strip sack.
-  const strip = await runSack(true);
+  // Without max protect on 2026-12-31 Johnson snap 1: blind-side strip sack.
+  const strip = await runSack(false);
   assert.equal(strip.app.state.result.kind, "sack");
   assert.equal(strip.app.state.result.fumble, true, "snap ends in a strip sack");
   assert.equal(strip.app.lastEntry.grade.label, "Strip sack");
@@ -1130,8 +1141,8 @@ test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits E
   assert.deepEqual(strip.shakes, [1], "Strip sack still triggers sack camera shake");
   assert.ok(strip.events.log.some((e) => e.name === EV.SACK), "Strip sack emits EV.SACK for sack audio");
 
-  // Without max protect on the same snap: plain sack.
-  const plain = await runSack(false);
+  // With max protect on the same snap: plain sack.
+  const plain = await runSack(true);
   assert.equal(plain.app.state.result.kind, "sack");
   assert.equal(plain.app.state.result.fumble, false);
   assert.equal(plain.app.lastEntry.grade.label, "Sack");

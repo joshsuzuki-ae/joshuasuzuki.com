@@ -34,11 +34,12 @@ function scoreText(sc) {
   return `${s > 0 ? "Up" : "Down"} ${Math.abs(s)}, ${sc.clock} left in the ${q}`;
 }
 
+const conceptLabel = (state, key) => (state && state.book && state.book.conceptNames && state.book.conceptNames[key]) || CONCEPTS[key].name;
+
 // The headline: down and distance, the game situation, and the play.
 export function situationCard(app) {
   const { state, scenario, game } = app;
   const sit = situationLine({ ...scenario, down: state.down, togo: state.togo, los: state.los }, game);
-  const c = CONCEPTS[state.concept];
   const f = FORMATIONS[state.formation];
   let context = "";
   if (game.mode === "daily" && scenario.score !== undefined) context = scoreText(scenario);
@@ -47,7 +48,7 @@ export function situationCard(app) {
     { class: "card" },
     h("h2", { text: scenario && scenario.isTwoPt ? "2-Pt Try from the 2" : `${sit.dd} on ${sit.spot.toLowerCase()}` }),
     context ? h("div", { class: "sub", text: context }) : null,
-    h("div", { class: "sub" }, h("b", { text: scenario.play && !state.killed && !state.audibled ? scenario.play.name : c.name }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}${state.book ? ` · ${state.book.name}` : ""}`)
+    h("div", { class: "sub" }, h("b", { text: scenario.play && !state.killed && !state.audibled ? scenario.play.name : conceptLabel(state, state.concept) }), ` from ${f.name} ${state.dir > 0 ? "Right" : "Left"} · ${DROPS[state.dropKey].name}${state.book ? ` · ${state.book.name}` : ""}`)
   );
 }
 
@@ -92,8 +93,8 @@ function codesBlock(state) {
   return h(
     "div",
     { class: "codes" },
-    h("div", { class: "codes-kill" }, h("b", { text: `“${kw}, ${kw.toLowerCase()}”` }), state.killConcept && !state.killed ? ` (K) flips to ${CONCEPTS[state.killConcept].name}` : " (K) flips to the second play"),
-    h("ul", { class: "codes-list", "aria-label": "Audible codes" }, (state.audibles || []).map((k, i) => h("li", {}, kbd(String(i + 1)), h("b", { text: codeFor(id, k) || "?" }), h("span", { text: CONCEPTS[k].name }))))
+    h("div", { class: "codes-kill" }, h("b", { text: `“${kw}, ${kw.toLowerCase()}”` }), state.killConcept && !state.killed ? ` (K) flips to ${conceptLabel(state, state.killConcept)}` : " (K) flips to the second play"),
+    h("ul", { class: "codes-list", "aria-label": "Audible codes" }, (state.audibles || []).map((k, i) => h("li", {}, kbd(String(i + 1)), h("b", { text: codeFor(id, k) || "?" }), h("span", { text: conceptLabel(state, k) }))))
   );
 }
 
@@ -129,12 +130,13 @@ function runCredLine(state) {
 export function progressionCard(app) {
   const { state } = app;
   const c = CONCEPTS[state.concept];
-  if (!state.reads.length) return h("div", { class: "card" }, h("h3", { text: c.name }), h("p", { text: c.keyNote }));
+  const label = conceptLabel(state, state.concept);
+  if (!state.reads.length) return h("div", { class: "card" }, h("h3", { text: label }), h("p", { text: c.keyNote }));
   const items = state.reads.map((r) => {
     const p = state.byId[r.id];
     return h("li", {}, h("span", { class: "n", vars: { "--c": readColor(r.n) }, text: String(r.n) }), h("span", {}, h("b", { text: p.label }), ` ${p.route ? p.route.name : routeName(p.routeKey)}`), state.hotId === r.id ? h("span", { class: "muted", text: "hot" }) : null);
   });
-  return h("div", { class: "card" }, h("h3", { text: `Reads: ${c.name}` }), h("p", { class: "sub", text: c.keyNote }), h("ul", { class: "reads" }, items));
+  return h("div", { class: "card" }, h("h3", { text: `Reads: ${label}` }), h("p", { class: "sub", text: c.keyNote }), h("ul", { class: "reads" }, items));
 }
 
 export function routeName(key) {

@@ -1,4 +1,5 @@
 import { CONCEPTS, FORMATIONS } from "./offense.js";
+import { ROUTES } from "./routes.js";
 
 // Selectable offenses modeled on NFL play-callers' systems (docs: coach-playbooks.md).
 // Labeled "<Coach>-style"; no team names or marks. `colors` is the coach's
@@ -186,11 +187,26 @@ const TWO_PT_CONCEPTS = new Set([
   "slantFlat", "lion", "texas", "spacing", "drive", "smash", "mesh", "stick",
   "daggerStick", "rpoSlants", "rpoStick", "shovel", "rbScreen", "bubbleScreen", "teScreen",
 ]);
-const SIDELINE_CONCEPTS = new Set(["flood", "smash", "curlFlat", "stick", "daggerStick", "mesh", "texas", "spacing"]);
-const SEAM_CHUNK_CONCEPTS = new Set(["verts", "allGoSpecial", "flood", "smash", "daggerStick", "dagger", "zIn"]);
+const SIDELINE_CONCEPTS = new Set(["flood", "smash", "curlFlat", "stick", "daggerStick", "slantFlat"]);
+const VERTICAL_SHOT_CONCEPTS = new Set(["verts", "allGoSpecial"]);
+const SEAM_CHUNK_CONCEPTS = new Set(["verts", "allGoSpecial", "flood", "smash", "dagger", "zIn"]);
 const DEEP_SHOT_CONCEPTS = new Set(["verts", "allGoSpecial", "yankee", "burnerPost", "leakShot", "longDig", "overWheel", "paShot", "fleaFlicker"]);
 const DEEP_DROPS = new Set(["uc5", "uc7", "gun5", "paShot", "paLong", "paBoot", "paQuick", "screenDrift"]);
+const SHORT_FIRST_READ_ROUTES = new Set([
+  "shallow", "slant", "stick", "stickOut", "angle", "snag", "meshLow", "meshHigh", "shovel", "hitch",
+  "flat", "arrow", "swing", "bubble", "screen", "checkdown", "quickOut", "speedOut", "whip",
+]);
+export function hasShortFirstRead(conceptKey) {
+  const c = CONCEPTS[conceptKey];
+  if (!c || !c.reads || !c.reads.length) return false;
+  const r0 = c.reads[0];
+  const candidates = [c.routes && c.routes[r0], c.twoByTwo && c.twoByTwo[r0]].filter(Boolean);
+  return candidates.some((rk) => SHORT_FIRST_READ_ROUTES.has(rk) || ROUTES[rk]?.depth === "short");
+}
+const isShortChunkExcluded = (p) => p.type === "quick" || p.concept === "mesh" || hasShortFirstRead(p.concept);
 const isDeepDrop = (conceptKey, qb) => DEEP_DROPS.has(CONCEPTS[conceptKey]?.drop?.[qb]);
+const isClockFitConcept = (concept, los) =>
+  SIDELINE_CONCEPTS.has(concept) || (los < 82 && VERTICAL_SHOT_CONCEPTS.has(concept));
 
 // Shared two-minute / hurry-up shotgun packages per playbook. Books with thin
 // gun menus (Shanahan, McVay, Johnson) pair their own dropback/quick concepts
@@ -301,8 +317,26 @@ function clockSecondsOf(clock) {
   return 120;
 }
 
-function playResult(book, play, formation, kill, sc = null) {
-  const noMotion = !!(sc && sc.urgent);
+export function isClockStatic(sit, sc) {
+  if (!sc || (sc.mode !== "twoMin" && sc.mode !== "chase")) return false;
+  if (sc.urgent) return true;
+  const clk = clockSecondsOf(sit && sit.clock);
+  const to = sc.timeouts ?? 3;
+  if (to === 0 && clk <= 130) return true;
+  if (to === 1 && clk <= 60) return true;
+  if (sc.mode === "twoMin" && clk <= 45) return true;
+  return false;
+}
+
+function needsSidelineClock(sit, sc) {
+  if (!sc || (sc.mode !== "twoMin" && sc.mode !== "chase")) return false;
+  const clk = clockSecondsOf(sit && sit.clock);
+  const to = sc.timeouts ?? 3;
+  return (to === 0 && clk <= 130) || (to === 1 && clk <= 60);
+}
+
+function playResult(book, play, formation, kill, sit = null, sc = null) {
+  const noMotion = !!(sc && isClockStatic(sit, sc));
   const name = noMotion ? play.name.replace(/^(Snap-Motion|Shift)\s+/i, "") : play.name;
   return {
     formation,
@@ -320,17 +354,27 @@ function playResult(book, play, formation, kill, sc = null) {
 }
 
 function needsChunkPass(sit, sc) {
-  if (!sc || sc.mode !== "twoMin") return false;
+  if (!sc || (sc.mode !== "twoMin" && sc.mode !== "chase")) return false;
   const clk = clockSecondsOf(sit.clock);
   const los = sit.los ?? 50;
   return clk <= 25 && los > 5 && los < (sc.need === "fg" ? 62 : 82);
+}
+
+function needsDeepTdChunk(sit, sc) {
+  if (!sc || sc.mode !== "twoMin") return false;
+  const needTd = sc.need === "td" || sc.need === "td+2" || sc.need === "two-scores";
+  if (!needTd || (sc.timeouts ?? 3) > 0) return false;
+  const clk = clockSecondsOf(sit.clock);
+  const los = sit.los ?? 50;
+  return clk <= 75 && los > 5 && los <= 35;
 }
 
 function gunPassKill(pool, play, sit, sc) {
   const fam = CONCEPTS[play.concept].family;
   const clk = clockSecondsOf(sit.clock);
   const los = sit.los ?? 50;
-  const chunks = needsChunkPass(sit, sc);
+  const chunks = needsChunkPass(sit, sc) || needsDeepTdChunk(sit, sc);
+  const sidelineClock = needsSidelineClock(sit, sc);
   const candidates = pool.filter(
     (p) =>
       p.concept !== play.concept &&
@@ -338,7 +382,8 @@ function gunPassKill(pool, play, sit, sc) {
       CONCEPTS[p.concept].family !== "rpo" &&
       !(los >= 82 && DEEP_SHOT_CONCEPTS.has(p.concept)) &&
       !(los <= 5 && isDeepDrop(p.concept, "gun")) &&
-      !(chunks && p.type === "quick"),
+      !(chunks && isShortChunkExcluded(p)) &&
+      !(sidelineClock && !isClockFitConcept(p.concept, los)),
   );
   const diffFam = candidates.filter((p) => CONCEPTS[p.concept].family !== fam);
   const list = diffFam.length ? diffFam : candidates;
@@ -347,7 +392,7 @@ function gunPassKill(pool, play, sit, sc) {
     const chunk = list.find((p) => SEAM_CHUNK_CONCEPTS.has(p.concept));
     if (chunk) return chunk.concept;
   }
-  if ((sc.timeouts ?? 3) === 0) {
+  if (sidelineClock || (sc.timeouts ?? 3) === 0) {
     const sideline = list.find((p) => SIDELINE_CONCEPTS.has(p.concept));
     if (sideline) return sideline.concept;
   }
@@ -403,12 +448,14 @@ export function pickSituationPlay(rng, bookId, sit, used = {}) {
   const gunPool = TWO_MIN_PACKAGES[book.id] || TWO_MIN_PACKAGES[DEFAULT_PLAYBOOK];
 
   if (sc.mode === "twoMin") {
-    const chunks = needsChunkPass(sit, sc);
+    const chunks = needsChunkPass(sit, sc) || needsDeepTdChunk(sit, sc);
+    const sidelineClock = needsSidelineClock(sit, sc);
     const eligible = gunPool.filter(
       (p) =>
         !(los <= 5 && (p.type === "screen" || p.type === "pa" || isDeepDrop(p.concept, "gun"))) &&
         !(los >= 82 && DEEP_SHOT_CONCEPTS.has(p.concept)) &&
-        !(chunks && p.type === "quick"),
+        !(chunks && isShortChunkExcluded(p)) &&
+        !(sidelineClock && !isClockFitConcept(p.concept, los)),
     );
     const activePool = eligible.length ? eligible : gunPool;
     const weighted = activePool.map((p) => {
@@ -422,14 +469,18 @@ export function pickSituationPlay(rng, bookId, sit, used = {}) {
     const play = rng.weighted(weighted);
     const formation = rng.pick(play.formations);
     const kill = gunPassKill(gunPool, play, sit, sc);
-    return playResult(book, play, formation, kill, sc);
+    return playResult(book, play, formation, kill, sit, sc);
   }
 
   if (sc.mode === "chase") {
+    const chunks = needsChunkPass(sit, sc);
+    const sidelineClock = needsSidelineClock(sit, sc);
     const eligible = gunPool.filter(
       (p) =>
         !(los <= 5 && (p.type === "screen" || p.type === "pa" || isDeepDrop(p.concept, "gun"))) &&
-        !(los >= 82 && DEEP_SHOT_CONCEPTS.has(p.concept)),
+        !(los >= 82 && DEEP_SHOT_CONCEPTS.has(p.concept)) &&
+        !(chunks && isShortChunkExcluded(p)) &&
+        !(sidelineClock && !isClockFitConcept(p.concept, los)),
     );
     const activePool = eligible.length ? eligible : gunPool;
     const weighted = [];
@@ -438,23 +489,27 @@ export function pickSituationPlay(rng, bookId, sit, used = {}) {
       if (down >= 3 && togo <= 4) w *= p.type === "quick" ? 2.0 : 0.75;
       if (down >= 3 && togo >= 8) w *= p.type === "dropback" ? 2.2 : 0.45;
       if (clk <= 180 && (sc.timeouts ?? 3) === 0 && SIDELINE_CONCEPTS.has(p.concept)) w *= 2.0;
+      if (chunks && SEAM_CHUNK_CONCEPTS.has(p.concept)) w *= 2.5;
       weighted.push([p, w]);
     }
     // Comebacks stay in the gun: spread books can sprinkle shotgun RPOs and
-    // bubble screens (never inside own 5, never on 3rd & long), never under-center PA.
-    for (const p of book.plays) {
-      const gunOnly = p.formations.filter((f) => FORMATIONS[f] && FORMATIONS[f].qb === "gun");
-      if (!gunOnly.length) continue;
-      if (down >= 3 && togo >= 8) continue;
-      if (los <= 5 && (p.type === "screen" || isDeepDrop(p.concept, "gun"))) continue;
-      if ((p.type === "rpo" && p.concept !== "shovel") || p.concept === "bubbleScreen") {
-        weighted.push([{ ...p, formations: gunOnly }, 0.45]);
+    // bubble screens above 5:00 (never inside own 5, never on 3rd & long,
+    // never at or under 5:00), never under-center PA.
+    if (clk > 300) {
+      for (const p of book.plays) {
+        const gunOnly = p.formations.filter((f) => FORMATIONS[f] && FORMATIONS[f].qb === "gun");
+        if (!gunOnly.length) continue;
+        if (down >= 3 && togo >= 8) continue;
+        if (los <= 5 && (p.type === "screen" || isDeepDrop(p.concept, "gun"))) continue;
+        if ((p.type === "rpo" && p.concept !== "shovel") || p.concept === "bubbleScreen") {
+          weighted.push([{ ...p, formations: gunOnly }, 0.45]);
+        }
       }
     }
     const play = rng.weighted(weighted);
     const formation = rng.pick(play.formations);
     const kill = gunPassKill(gunPool, play, sit, sc);
-    return playResult(book, play, formation, kill, sc);
+    return playResult(book, play, formation, kill, sit, sc);
   }
 
   if (sc.mode === "fourMin") {
@@ -468,7 +523,7 @@ export function pickSituationPlay(rng, bookId, sit, used = {}) {
       const runPlay = fourMinRunPlay(book);
       const formation = rng.pick(runPlay.formations);
       const kill = fourMinKill(passPool, runPlay, formation, sit);
-      return playResult(book, runPlay, formation, kill, sc);
+      return playResult(book, runPlay, formation, kill, sit, sc);
     }
 
     const weighted = passPool
@@ -493,7 +548,7 @@ export function pickSituationPlay(rng, bookId, sit, used = {}) {
     const useGun = passingDown && los > 5 && play.gunFormations && play.gunFormations.length;
     const formation = rng.pick(useGun ? play.gunFormations : play.formations);
     const kill = fourMinKill(passPool, play, formation, sit);
-    return playResult(book, play, formation, kill, sc);
+    return playResult(book, play, formation, kill, sit, sc);
   }
 
   return pickBookPlay(rng, bookId, { ...sit, situationCall: null }, used);
@@ -542,10 +597,23 @@ export function formationWord(bookId, formation) {
   return (book && book.verbiage.formations[formation]) || FORMATIONS[formation].name;
 }
 
+// The name a playbook gives a concept when it has its own (leading motion or
+// shift tags stripped for line checks), else the engine's concept name.
+export function bookConceptName(bookId, conceptKey) {
+  const book = PLAYBOOKS[bookId];
+  const play = book && book.plays.find((p) => p.concept === conceptKey);
+  if (play) return play.name.replace(/^(Snap-Motion|Shift)\s+/i, "");
+  return CONCEPTS[conceptKey] ? CONCEPTS[conceptKey].name : conceptKey;
+}
+
 // The bits of a book the simulation needs for one snap (plain data, so it
 // can cross to the oracle worker).
 export function bookSetup(bookId, play) {
   const book = PLAYBOOKS[bookId];
   if (!book) return null;
-  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, playName: play ? play.name : null, condensed: !!(play && play.condensed), motion: (play && play.motion) || null, runType: (play && play.runType) || null, mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
+  const conceptNames = {};
+  for (const p of book.plays) {
+    if (!(p.concept in conceptNames)) conceptNames[p.concept] = p.name.replace(/^(Snap-Motion|Shift)\s+/i, "");
+  }
+  return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, conceptNames, playName: play ? play.name : null, condensed: !!(play && play.condensed), motion: (play && play.motion) || null, runType: (play && play.runType) || null, mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
 }

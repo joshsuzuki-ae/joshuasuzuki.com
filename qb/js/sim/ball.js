@@ -233,7 +233,7 @@ export function resolveCatch(state, rng) {
   let rec = null;
   let dr = Infinity;
   for (const r of state.receivers) {
-    if (r.status === "blocking") continue;
+    if (r.status === "blocking" || r.route?.stalk || r.screenBlock) continue;
     const d = hypot(r.x - P.x, r.y - P.y);
     if (d < dr) {
       dr = d;

@@ -72,7 +72,7 @@ test("calls at the line: a hot route to the route he runs, or max protect called
   const { setup } = firstSnaps().find(({ setup }) => {
     const s = createSnap(setup);
     command(s, { type: "set" });
-    return s.offense.some(runs);
+    return !s.silent && s.offense.some(runs);
   });
   const s = createSnap(setup);
   command(s, { type: "set" });

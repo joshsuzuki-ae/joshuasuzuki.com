@@ -251,6 +251,7 @@ const sitCtrl = createSituationsController({
   },
 });
 const isSituation = () => !!(app.game && app.game.mode === "situation");
+const conceptLabel = (s, k) => (s && s.book && s.book.conceptNames && s.book.conceptNames[k]) || CONCEPTS[k].name;
 
 // Team colors and kickoff for the broadcast: real situation teams (including
 // historical franchises like STL) in Situations mode, or the playbook coach's
@@ -475,7 +476,7 @@ function refreshActions(changed) {
     const snapLabel = keying ? (armed ? "Snap armed: reading your call" : "Reading your call…") : armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
     const snapBtn = btn(snapLabel, ["Space"], () => doSnap(), armed ? "primary on" : "primary", armed);
     const tools = [];
-    if (!s.headsetCut) tools.push(btn(s.killed ? "Killed" : `Kill: ${CONCEPTS[s.killConcept].name}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
+    if (!s.headsetCut) tools.push(btn(s.killed ? "Killed" : `Kill: ${conceptLabel(s, s.killConcept)}`, ["K"], () => act({ type: "kill" }), s.killed ? "on" : "", s.killed));
     tools.push(btn(s.audibled ? "Audibled" : "Audible", ["A"], (e) => openAudibles(e), s.audibled ? "on" : "", !!s.audibled));
     tools.push(btn("More", null, (e) => openMoreTools(e), "ghost"));
     if (isSituation()) {
@@ -846,8 +847,9 @@ function openAudibles(ev) {
   const items = [h("b", { text: "Audible (costs 2 s of play clock)" })];
   s.audibles.forEach((k, i) => {
     const c = CONCEPTS[k];
+    const label = conceptLabel(s, k);
     // His code for it (what he'll say), then what it means to him.
-    items.push(h("button", { type: "button", onclick: () => pickAudible(i) }, kbd(String(i + 1)), h("b", { text: codeFor(s.book && s.book.id, k) || c.name }), ` ${c.name}`, h("small", { text: `beats ${c.beats.split(" and ")[0]}` })));
+    items.push(h("button", { type: "button", onclick: () => pickAudible(i) }, kbd(String(i + 1)), h("b", { text: codeFor(s.book && s.book.id, k) || label }), ` ${label}`, h("small", { text: `beats ${c.beats.split(" and ")[0]}` })));
   });
   placeMenu(h("div", { class: "menu" }, items), ev);
   app.audibleOpen = true;

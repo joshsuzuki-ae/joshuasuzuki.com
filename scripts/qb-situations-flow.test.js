@@ -8,8 +8,10 @@ import { createSnapFlow } from "../qb/js/app/snap-flow.js";
 import { callProfile, createSituationsController } from "../qb/js/app/situations-flow.js";
 import { situationClockTools, situationPickerModal, situationScorebug, situationSideCard, situationSummaryModal } from "../qb/js/ui/situations-ui.js";
 import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
-import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, pickBookPlay } from "../qb/js/sim/playbooks.js";
-import { FORMATIONS, CONCEPTS } from "../qb/js/sim/offense.js";
+import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, pickBookPlay, hasShortFirstRead, bookConceptName } from "../qb/js/sim/playbooks.js";
+import { FORMATIONS, CONCEPTS, conceptRoutes } from "../qb/js/sim/offense.js";
+import { ROUTES } from "../qb/js/sim/routes.js";
+import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
 import { buildScenario, createGame, snapSetup } from "../qb/js/sim/game.js";
 import { createSnap, command, step } from "../qb/js/sim/engine.js";
 import { gradeSnap } from "../qb/js/sim/grading.js";
@@ -672,10 +674,13 @@ test("callProfile classifies all 30 situations into twoMin, fourMin, or chase wi
   assert.equal(counts.chase, 9, "all 9 Q4 multi-score comebacks > 2:00");
   assert.equal(counts.normal, 0);
 
-  // Urgent flag: <= 45s always urgent; 0 TOs & <= 90s urgent only on running clock.
+  // Urgent/static clock gate: <= 45s in twoMin, 0 TOs & <= 130s (running or stopped), or 1 TO & <= 60s.
   assert.equal(callProfile({ quarter: 4, clock: 13, us: 33, them: 36, timeouts: 3, oppTimeouts: 1, running: false }, { kind: "tie_or_win" }).urgent, true);
-  assert.equal(callProfile({ quarter: 4, clock: 81, us: 17, them: 17, timeouts: 0, oppTimeouts: 0, running: false }, { kind: "win" }).urgent, false);
+  assert.equal(callProfile({ quarter: 4, clock: 81, us: 17, them: 17, timeouts: 0, oppTimeouts: 0, running: false }, { kind: "win" }).urgent, true);
   assert.equal(callProfile({ quarter: 4, clock: 81, us: 17, them: 17, timeouts: 0, oppTimeouts: 0, running: true }, { kind: "win" }).urgent, true);
+  assert.equal(callProfile({ quarter: 4, clock: 130, us: 17, them: 24, timeouts: 0, oppTimeouts: 1, running: false }, { kind: "tie_or_win" }).urgent, true);
+  assert.equal(callProfile({ quarter: 4, clock: 60, us: 17, them: 20, timeouts: 1, oppTimeouts: 1, running: false }, { kind: "tie_or_win" }).urgent, true);
+  assert.equal(callProfile({ quarter: 4, clock: 90, us: 17, them: 20, timeouts: 1, oppTimeouts: 1, running: false }, { kind: "tie_or_win" }).urgent, false);
   // Q4 trailing by 7 above 5:00 stays normal (not chase).
   assert.equal(callProfile({ quarter: 4, clock: 420, us: 14, them: 21, timeouts: 3, oppTimeouts: 3, running: false }, { kind: "tie_or_win" }), null);
 });
@@ -846,16 +851,37 @@ test("Every situation x every playbook drawn many times obeys field, clock, kill
           if (/\bShift\b/i.test(callStr)) violations.push(`urgent phantom Shift: ${raw.id}/${book} ${callStr}`);
           if (/\bSnap-Motion\b/i.test(callStr)) violations.push(`urgent phantom Snap-Motion: ${raw.id}/${book} ${callStr}`);
         }
-        if (profile?.mode === "twoMin" && series.clock <= 25 && series.los > 5 && series.los < (profile.need === "fg" ? 62 : 82)) {
-          if (sc.play?.type === "quick" || CONCEPTS[sc.concept].family === "quick" || CONCEPTS[sc.kill].family === "quick") {
-            violations.push(`13s quick play (${sc.concept}/${sc.kill}): ${raw.id}/${book} ${callStr}`);
+        if ((profile?.mode === "twoMin" || profile?.mode === "chase") && series.clock <= 25 && series.los > 5 && series.los < (profile.need === "fg" ? 62 : 82)) {
+          if (sc.play?.type === "quick" || CONCEPTS[sc.concept].family === "quick" || CONCEPTS[sc.kill].family === "quick" || sc.concept === "mesh" || sc.kill === "mesh" || hasShortFirstRead(sc.concept) || hasShortFirstRead(sc.kill)) {
+            violations.push(`<=25s short-first-read play (${sc.concept}/${sc.kill}): ${raw.id}/${book} ${callStr}`);
+          }
+          const rm = conceptRoutes(sc.concept, sc.formation);
+          const firstRole = CONCEPTS[sc.concept].reads.find((r) => rm[r] && !["block", "mesh", "stalk"].includes(rm[r]));
+          if (firstRole && ROUTES[rm[firstRole]]?.depth === "short") {
+            violations.push(`<=25s actual first read is short (${sc.concept} ${firstRole}:${rm[firstRole]}): ${raw.id}/${book} ${callStr}`);
+          }
+        }
+        if (profile?.mode === "twoMin" && (profile.need === "td" || profile.need === "td+2" || profile.need === "two-scores") && (profile.timeouts ?? 3) === 0 && series.clock <= 75 && series.los > 5 && series.los <= 35) {
+          if (sc.play?.type === "quick" || CONCEPTS[sc.concept].family === "quick" || CONCEPTS[sc.kill].family === "quick" || sc.concept === "mesh" || sc.kill === "mesh") {
+            violations.push(`deep-TD quick/mesh play (${sc.concept}/${sc.kill}): ${raw.id}/${book} ${callStr}`);
+          }
+        }
+        const MIDDLE_CONCEPTS = new Set(["texas", "mesh", "drive", "dagger", "zIn", "lion", "spacing"]);
+        if ((profile?.mode === "twoMin" || profile?.mode === "chase") && (((profile.timeouts ?? 3) === 0 && series.clock <= 130) || ((profile.timeouts ?? 3) === 1 && series.clock <= 60))) {
+          if (st.motionMan !== null) violations.push(`clock-static motion: ${raw.id}/${book} ${callStr}`);
+          if (st.snapCount === 2) violations.push(`clock-static on-two: ${raw.id}/${book} ${callStr}`);
+          if (MIDDLE_CONCEPTS.has(sc.concept) || MIDDLE_CONCEPTS.has(sc.kill)) {
+            violations.push(`clock-static middle call/kill (${sc.concept}/${sc.kill}): ${raw.id}/${book} ${callStr}`);
           }
         }
 
-        // 3. Comeback (chase): stays in shotgun, zero under center, zero play-action.
+        // 3. Comeback (chase): stays in shotgun, zero under center, zero play-action, zero RPO/bubbleScreen at or under 5:00.
         if (profile?.mode === "chase") {
           if (qb !== "gun") violations.push(`chase under center: ${raw.id}/${book} ${callStr}`);
           if (sc.play?.type === "pa" || CONCEPTS[sc.concept].family === "playaction") violations.push(`chase PA: ${raw.id}/${book} ${callStr}`);
+          if (series.clock <= 300 && (sc.play?.type === "rpo" || CONCEPTS[sc.concept].family === "rpo" || sc.concept === "bubbleScreen")) {
+            violations.push(`chase <=5:00 RPO/bubble (${sc.concept}): ${raw.id}/${book} ${callStr}`);
+          }
         }
 
         // 4. Red zone (los >= 82): no four-verticals / deep-shot primary or kill.
@@ -992,6 +1018,145 @@ test("Situations controller forwards snapCount/motion to both live state and ora
   baseRun.box = { inBox: 9, blockers: 7 };
   baseRun.result = { kind: "run", yards: 22, td: false, t: 1.5, note: "Handed off: +22." };
   assert.equal(gradeSnap(baseRun).play, -0.5, "loaded box (9v7) grades -0.5 even on a big yardage roll");
+});
+
+test("Situation call rules: 13s no mesh, chase <=5:00 no RPO/bubble, 2012 Ravens no quick/mesh, and 0-TO <=2:10 / 1-TO <=1:00 static + sideline/vertical kills", () => {
+  const MIDDLE = new Set(["texas", "mesh", "drive", "dagger", "zIn", "lion", "spacing"]);
+  for (const book of PLAYBOOK_ORDER) {
+    // 1. 13 Seconds: no mesh or quick primary or kill.
+    for (let i = 0; i < 40; i++) {
+      const sc = buildScenario(createRng(`rule-13s:${book}:${i}`), {
+        down: 1, togo: 10, los: 25, ballX: 26.67, quarter: 4, clock: 13, score: -3, passOnly: true,
+        situationCall: { mode: "twoMin", need: "fg", timeouts: 3, oppTimeouts: 1, urgent: true },
+      }, KNOBS, { book });
+      assert.notEqual(sc.concept, "mesh", `13s ${book} primary mesh`);
+      assert.notEqual(sc.kill, "mesh", `13s ${book} kill mesh`);
+      assert.notEqual(sc.play?.type, "quick", `13s ${book} primary quick`);
+      assert.equal(hasShortFirstRead(sc.concept), false, `13s ${book} primary ${sc.concept} has short first read`);
+      assert.equal(hasShortFirstRead(sc.kill), false, `13s ${book} kill ${sc.kill} has short first read`);
+      assert.equal(sc.motion, null, `13s ${book} static`);
+      assert.equal(sc.snapCount, 1, `13s ${book} on one`);
+    }
+    // 1b. Chase <= 25s needing yards: same short-first-read rule in all five books.
+    for (let i = 0; i < 40; i++) {
+      const sc = buildScenario(createRng(`rule-chase25:${book}:${i}`), {
+        down: 1, togo: 10, los: 30, ballX: 26.67, quarter: 4, clock: 22, score: -10, passOnly: true,
+        situationCall: { mode: "chase", need: "two-scores", timeouts: 1, oppTimeouts: 2, urgent: true },
+      }, KNOBS, { book });
+      assert.equal(hasShortFirstRead(sc.concept), false, `chase<=25 ${book} primary ${sc.concept} has short first read`);
+      assert.equal(hasShortFirstRead(sc.kill), false, `chase<=25 ${book} kill ${sc.kill} has short first read`);
+    }
+    // 2. Chase <= 5:00: no RPO or bubbleScreen; > 5:00 still allowed for spread books.
+    for (let i = 0; i < 50; i++) {
+      const sc = buildScenario(createRng(`rule-chase300:${book}:${i}`), {
+        down: 1, togo: 10, los: 35, ballX: 26.67, quarter: 4, clock: 294, score: -14, passOnly: true,
+        situationCall: { mode: "chase", need: "td", timeouts: 2, oppTimeouts: 3, urgent: false },
+      }, KNOBS, { book });
+      assert.notEqual(sc.play?.type, "rpo", `chase<=300 ${book} rpo`);
+      assert.notEqual(sc.concept, "bubbleScreen", `chase<=300 ${book} bubbleScreen`);
+    }
+    // 3. 2012 Ravens (twoMin TD, 0 TO, <= 75s, los <= 35): no quick, no mesh, static, sideline/vertical kills.
+    for (let i = 0; i < 40; i++) {
+      const sc = buildScenario(createRng(`rule-ravens:${book}:${i}`), {
+        down: 1, togo: 10, los: 23, ballX: 26.67, quarter: 4, clock: 69, score: -7, passOnly: true,
+        situationCall: { mode: "twoMin", need: "td", timeouts: 0, oppTimeouts: 2, urgent: true },
+      }, KNOBS, { book });
+      assert.notEqual(sc.play?.type, "quick", `ravens ${book} quick`);
+      assert.notEqual(sc.concept, "mesh", `ravens ${book} mesh`);
+      assert.equal(MIDDLE.has(sc.concept), false, `ravens ${book} middle primary ${sc.concept}`);
+      assert.equal(MIDDLE.has(sc.kill), false, `ravens ${book} middle kill ${sc.kill}`);
+      assert.equal(sc.motion, null);
+      assert.equal(sc.snapCount, 1);
+      const st = createSnap(snapSetup({ knobs: KNOBS, options: { terminology: "book" } }, sc));
+      assert.equal(st.motionMan, null, `ravens ${book} no motion`);
+      assert.equal(st.shifts || 0, 0);
+      command(st, { type: "set" });
+      for (let t = 0; t < 40; t++) step(st);
+      assert.equal(st.shifts || 0, 0, `ravens ${book} no shiftSystem`);
+    }
+    // 4. 0 TO <= 2:10 (130s) and 1 TO <= 1:00 (60s), including backed up (los=3) and red zone (los=86),
+    // even when buildScenario is called directly without setting urgent: true.
+    for (const [to, clk, los] of [[0, 130, 25], [0, 81, 17], [0, 95, 3], [0, 70, 86], [1, 60, 30], [1, 45, 86]]) {
+      for (let i = 0; i < 25; i++) {
+        const sc = buildScenario(createRng(`rule-p52:${book}:${to}:${clk}:${los}:${i}`), {
+          down: 1, togo: 10, los, ballX: 26.67, quarter: 4, clock: clk, score: -3, passOnly: true,
+          situationCall: { mode: "twoMin", need: "fg", timeouts: to, oppTimeouts: 1, urgent: false },
+        }, KNOBS, { book });
+        assert.equal(sc.motion, null, `p52 ${book} ${to}TO ${clk}s los=${los} static`);
+        assert.equal(sc.snapCount, 1, `p52 ${book} ${to}TO ${clk}s los=${los} on one`);
+        assert.equal(MIDDLE.has(sc.concept), false, `p52 ${book} ${to}TO ${clk}s los=${los} primary ${sc.concept}`);
+        assert.equal(MIDDLE.has(sc.kill), false, `p52 ${book} ${to}TO ${clk}s los=${los} kill ${sc.kill}`);
+        if (los >= 82) {
+          assert.notEqual(sc.concept, "verts");
+          assert.notEqual(sc.kill, "verts");
+          assert.notEqual(sc.concept, "allGoSpecial");
+          assert.notEqual(sc.kill, "allGoSpecial");
+        }
+      }
+    }
+  }
+});
+
+test("Checked calls use the book's own concept name in label, relay, and line replay with full audio coverage", () => {
+  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, "qb", "audio", "manifest.json"), "utf8"));
+  const has = (id) => id in manifest.clips;
+  const relayHas = (id) => has(relayId(id));
+
+  const cases = [
+    ["mccarthy", "slantFlat", "Dragon"],
+    ["mccarthy", "verts", "All-Go"],
+    ["shanahan", "drive", "Shallow"],
+    ["shanahan", "paBoot", "Boot Keeper"],
+    ["shanahan", "zoneRun", "Wide Zone"],
+    ["reid", "mesh", "Bunch Mesh"],
+    ["johnson", "paBoot", "Boot Flood"],
+    ["johnson", "zoneRun", "Duo"],
+    ["mcvay", "zoneRun", "Duo"],
+  ];
+
+  for (const [book, concept, expected] of cases) {
+    assert.equal(bookConceptName(book, concept), expected);
+    const play = PLAYBOOKS[book].plays.find((p) => p.concept !== concept) || PLAYBOOKS[book].plays[0];
+    const s = createSnap({
+      formation: play.formations[0],
+      concept: play.concept,
+      kill: concept,
+      coverage: "cover3",
+      terminology: "book",
+      book: bookSetup(book, play),
+      knobs: KNOBS,
+      seed: 11,
+    });
+    assert.ok(s.call.some((t) => t.text === `Kill ${expected}`), `${book} pre-kill token names ${expected}`);
+    command(s, { type: "set" });
+    command(s, { type: "kill" });
+    assert.ok(s.call.some((t) => t.text === `Kill → ${expected}`), `${book} killed label names ${expected}`);
+    const killRelay = relayTokens(callTokens(s.call), 1);
+    assert.ok(killRelay.some((t) => t.text === `Kill → ${expected}` && t.speak === expected.replace(/-/g, " ")), `${book} killed relay uses ${expected}`);
+    assert.deepEqual(callClipGroups(s.call, has).missing, [], `${book} killed coach audio`);
+    assert.deepEqual(callClipGroups(killRelay.filter((t) => t.kind !== "count" && t.kind !== "break"), relayHas).missing, [], `${book} killed relay audio`);
+  }
+
+  // Live flow: McCarthy audibles to slantFlat ("Dragon"), then presses R at the line to replay the checked call.
+  const h = makeHarness({ skipAnalyze: true });
+  h.prefs.playbook = "mccarthy";
+  h.sitCtrl.start("2010-afccg-steelers-256-3to", { seed: "audible-dragon-check", asyncAnalyze: false });
+  h.flow.skipAhead();
+  for (let i = 0; i < 6 && h.app.huddle; i++) {
+    h.flow.doSnap();
+    h.flow.tick(0.5);
+  }
+  assert.equal(h.app.huddle, false);
+  assert.equal(h.flow.act({ type: "audible", concept: "slantFlat" }), true);
+  assert.ok(h.app.state.call.some((t) => t.text === "Audible → Dragon"), `McCarthy audible label: ${h.app.state.call.map((t) => t.text).join(" | ")}`);
+  h.flow.replayTheCall();
+  const replayed = h.app.flow.script.lines.map((l) => l.text);
+  assert.ok(replayed.includes("Audible → Dragon"), `Line replay reflects checked call: ${replayed.join(" | ")}`);
+  const audRelay = relayTokens(h.app.flow.script.lines, 1);
+  assert.ok(audRelay.some((t) => t.text === "Audible → Dragon" && t.speak === "Dragon"));
+  assert.deepEqual(callClipGroups(h.app.flow.script.lines, has).missing, []);
+  assert.deepEqual(callClipGroups(audRelay.filter((t) => t.kind !== "count" && t.kind !== "break"), relayHas).missing, []);
 });
 
 test("Daily Five play selection and snap count are untouched when situationCall/snapCount are omitted", () => {

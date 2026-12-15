@@ -304,6 +304,29 @@ test("call plan: a hotter tier plays the tier's takes and times the call by them
   assert.equal(notYet.duration, base.duration);
 });
 
+test("checked calls (Kill → / Audible →) strip the check prefix in callParts and have full coach + relay clips across all books", () => {
+  for (const [bookId, concept, expected] of [
+    ["mccarthy", "slantFlat", "Dragon"],
+    ["mccarthy", "verts", "All-Go"],
+    ["shanahan", "drive", "Shallow"],
+    ["shanahan", "paBoot", "Boot Keeper"],
+    ["reid", "mesh", "Bunch Mesh"],
+    ["johnson", "paBoot", "Boot Flood"],
+  ]) {
+    const play = PLAYBOOKS[bookId].plays[0];
+    const book = bookSetup(bookId, play);
+    for (const flags of [{ killed: true }, { audibled: true }]) {
+      const call = buildCall({ formation: play.formations[0], dir: 1, concept, kill: "smash", slide: 1, count: 1, book, ...flags });
+      const prefix = flags.killed ? "Kill → " : "Audible → ";
+      assert.ok(call.some((t) => t.text === `${prefix}${expected}`), `${bookId} ${concept}: ${call.map((t) => t.text).join(" | ")}`);
+      assert.deepEqual(callClipGroups(call, has).missing, [], `${bookId} ${concept} coach clips`);
+      const relay = relayTokens(callTokens(call), 1).filter((t) => t.kind !== "count" && t.kind !== "break");
+      assert.ok(relay.some((t) => t.text === `${prefix}${expected}` && t.speak === expected.replace(/-/g, " ")));
+      assert.deepEqual(callClipGroups(relay, (id) => has(relayId(id))).missing, [], `${bookId} ${concept} relay clips`);
+    }
+  }
+});
+
 test("crowd: road third down roars and chants, the home offense gets quiet at the line", () => {
   const road3 = crowdTarget({ down: 3, togo: 7, offenseHome: false, phase: "line" });
   const road1 = crowdTarget({ down: 1, togo: 10, offenseHome: false, phase: "line" });
