@@ -1,7 +1,7 @@
 import { createRng } from "./rng.js";
 import { keyAnswers } from "./key-answer.js";
 import { keepsWorth } from "./read-ladder.js";
-import { clamp, lerp, angleDiff, pointSegment } from "./geom.js";
+import { clamp, lerp, angleDiff, rotateToward, pointSegment } from "./geom.js";
 import { FIELD_WIDTH, GOAL_OPP, OL_SPACING, END_LINE_OPP } from "./field.js";
 import { createPlayer, steer, moveDir, brake, integrate, recordTrail, speedOf, tiredLegs } from "./players.js";
 import { buildRoutePath, scrambleTarget, ROUTES } from "./routes.js";
@@ -287,7 +287,8 @@ function rebuildCall(state) {
     routes = { ...(routes || conceptRoutes(state.concept, state.formation)) };
     for (const p of state.offense) if (p.role && p.routeKey === "block") routes[p.role] = "block";
   }
-  state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, shift: shiftSystem(state), count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
+  const hasShift = !!(mm && state.motionType === "shift");
+  state.call = buildCall({ routes, formation: state.formation, dir: state.dir, concept: state.concept, kill: state.killConcept, slide: state.slide, motion: mm ? { label: mm.label, type: state.motionType } : null, shift: hasShift, count: state.silent ? "silent" : state.snapCount, killed: state.killed, audibled: !!state.audibled, system: term && term !== "book" ? term : "westCoast", book, full: !!state.setup.fullCall });
 }
 
 // Rain costs grip; snow costs footing on cuts and some grip.
@@ -941,17 +942,21 @@ function startMotion(state) {
 function motionFollowSpot(state, f, tx, baseY) {
   const x = clamp(tx, 1.3, FIELD_WIDTH - 1.3);
   let y = Math.max(baseY, state.los + 0.5);
-  // Sidestep only defenders currently blocking our lane (within body clearance
-  // of our current step or destination) so return motions don't arc backward
-  // around front defenders before turning out.
-  const rxOf = (d) => Math.min(Math.abs(f.x - d.x), Math.abs(x - d.x));
-  const avoid = state.defense.filter((d) => d.id !== f.id && rxOf(d) < 1.28);
-  const blocked = (cy) => avoid.some((d) => hypot(rxOf(d), cy - d.y) < 1.26);
+  // Look ahead along the follower's travel direction so he curves onto a clear
+  // lane well before closing inside body clearance of stationary teammates.
+  const travel = x - f.x;
+  const lookX = Math.abs(travel) > 4.8 ? f.x + Math.sign(travel) * 4.8 : x;
+  const loX = Math.min(f.x, lookX);
+  const hiX = Math.max(f.x, lookX);
+  const rxOf = (d) => (d.x < loX ? loX - d.x : d.x > hiX ? d.x - hiX : 0);
+  const avoid = state.defense.filter((d) => d.id !== f.id && rxOf(d) < 1.34);
+  const blocked = (cy) => avoid.some((d) => hypot(rxOf(d), cy - d.y) < 1.32);
+  let aimX = x;
   if (blocked(y)) {
     const cands = [];
     for (const d of avoid) {
       const rx = rxOf(d);
-      const need = Math.sqrt(Math.max(0, 1.3 * 1.3 - rx * rx));
+      const need = Math.sqrt(Math.max(0, 1.36 * 1.36 - rx * rx));
       if (d.pos !== "DL" && d.pos !== "EDGE" && d.y - need >= state.los + 1.8) cands.push(d.y - need);
       cands.push(d.y + need);
     }
@@ -962,8 +967,39 @@ function motionFollowSpot(state, f, tx, baseY) {
     } else if (cands.length) {
       y = Math.max(y, ...cands);
     }
+    if (Math.abs(y - f.y) > 0.25 && Math.abs(travel) > 2.4) {
+      aimX = f.x + Math.sign(travel) * 2.4;
+    }
   }
-  return { x, y };
+  return { x: aimX, y };
+}
+
+function projectSingleClear(state, mover, gap) {
+  for (let pass = 0; pass < 8; pass++) {
+    let pushed = false;
+    for (const o of state.defense) {
+      if (o.id === mover.id) continue;
+      const dx = mover.x - o.x;
+      const dy = mover.y - o.y;
+      const dist = hypot(dx, dy);
+      if (dist >= gap - 1e-3) continue;
+      let ux = dist > 1e-4 ? dx / dist : 0;
+      let uy = dist > 1e-4 ? dy / dist : 1;
+      // Nudge slightly around in y when grazing near the equator so lateral
+      // followers don't stall head-on against a stationary box teammate.
+      if (Math.abs(uy) < 0.35) {
+        uy = mover.y < state.los + 2.2 || o.pos === "DL" || o.pos === "EDGE" ? 0.5 : (uy >= 0 ? 0.5 : -0.5);
+        const n = hypot(ux, uy) || 1;
+        ux /= n;
+        uy /= n;
+      }
+      const need = gap - dist + 0.002;
+      mover.x = clamp(mover.x + ux * need, 1.25, FIELD_WIDTH - 1.25);
+      mover.y = Math.max(state.los + 0.5, mover.y + uy * need);
+      pushed = true;
+    }
+    if (!pushed) break;
+  }
 }
 
 const MOTION_SETTLE_STEP = 0.15;
@@ -1119,11 +1155,13 @@ function buildRealignPlan(state) {
     usedLanes.push({ loX, hiX, laneY });
     it.wps = [{ x: it.start.x, y: laneY }, { x: it.goal.x, y: laneY }];
     const pathLen = Math.abs(laneY - it.start.y) + Math.abs(it.goal.x - it.start.x) + Math.abs(it.goal.y - laneY);
-    it.speed = clamp(Math.max(6.5, pathLen / 1.9), 6.5, 13.5);
+    const maxSpd = Math.min(it.d.attrs.speed * 0.92, 8.6);
+    it.speed = clamp(Math.max(5.2, pathLen / 2.2), 5.2, maxSpd);
   }
   for (const it of info) {
     if (it.done || it.cross) continue;
-    it.speed = clamp(Math.max(3.6, it.dist / 0.75), 3.6, 8.5);
+    const maxSpd = Math.min(it.d.attrs.speed * 0.85, 7.6);
+    it.speed = clamp(Math.max(3.6, it.dist / 0.8), 3.6, maxSpd);
   }
   const active = info.some((it) => !it.done);
   if (!active) {
@@ -1177,8 +1215,11 @@ function stepShiftRealign(state, dt) {
         d.y = goal.y;
         d.vx = 0;
         d.vy = 0;
-        d.facing = -Math.PI / 2;
-        re.done = true;
+        d.facing = rotateToward(d.facing, -Math.PI / 2, 11.0 * dt);
+        if (Math.abs(angleDiff(d.facing, -Math.PI / 2)) <= 0.04) {
+          d.facing = -Math.PI / 2;
+          re.done = true;
+        }
         continue;
       }
     }
@@ -1308,11 +1349,8 @@ function stepShiftRealign(state, dt) {
     const vy = (d.y - prev[i].y) / dt;
     d.vx = vx;
     d.vy = vy;
-    if (re.wps.length > 0 && hypot(vx, vy) > 2.2) {
-      d.facing = atan2(vy, vx);
-    } else {
-      d.facing = -Math.PI / 2;
-    }
+    const wantFace = re.wps.length > 0 && hypot(vx, vy) > 2.2 ? atan2(vy, vx) : -Math.PI / 2;
+    d.facing = rotateToward(d.facing, wantFace, 9.0 * dt);
   }
   if (!anyLeft) {
     ra.active = false;
@@ -1408,7 +1446,7 @@ function updateMotion(state, dt) {
   const wp = m.path[m.idx];
   const last = m.idx === m.path.length - 1;
   steer(p, wp.x, wp.y, dt, { speedFrac: 1, arrive: last || (m.type === "return" && m.idx === 0) });
-  if (m.type === "shift" && !m.realignStarted && ((p.x - state.ballX) * m.dir >= 0 || last)) {
+  if (m.type === "shift" && !m.realignStarted && (Math.abs(p.x - m.from.x) >= 1.5 || (p.x - state.ballX) * m.dir >= 0 || last)) {
     startShiftRealign(state);
   }
   if (m.followerId) {
@@ -1478,11 +1516,8 @@ function finishMotion(state) {
   if (m.type === "shift") {
     if (!m.realignStarted) startShiftRealign(state);
   } else {
-    const prevPos = new Map(state.defense.map((d) => [d.id, { x: d.x, y: d.y }]));
     const oldAssigns = new Map(state.defense.map((d) => [d.id, d.ai.assign]));
     setupDefense(state);
-    const locked = m.followerId ? new Set([m.followerId]) : null;
-    tradeRealignJobs(state, prevPos, locked);
     for (const d of state.defense) {
       const prev = oldAssigns.get(d.id);
       if (!m.bump && prev && prev.t === "man" && prev.targetId) d.ai.assign = prev;
@@ -2517,7 +2552,10 @@ function presnapStep(state, dt) {
   stepShiftRealign(state, dt);
   if (state.motion && !state.motion.done && state.motion.followerId) {
     const f = state.byId[state.motion.followerId];
-    if (f) integrate(f, dt);
+    if (f) {
+      integrate(f, dt);
+      projectSingleClear(state, f, MIN_DEFENDER_GAP);
+    }
   }
   for (const p of state.offense) {
     if (state.motion && !state.motion.done && p.id === state.motion.id) integrate(p, dt);

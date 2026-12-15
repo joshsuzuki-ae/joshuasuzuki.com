@@ -1290,7 +1290,7 @@ export function fitPlayName(name, { formation = null, motion = null, shift = fal
 // field to the call: where the back lines up, condensed splits, the
 // protection's count and type, a tag for each route the concept's name
 // doesn't cover, and the hot receiver.
-export function buildCall({ formation, dir, concept, kill, slide, motion, shift = true, tag, count, killed, audibled = false, system = "westCoast", book = null, full = false, routes: called = null }) {
+export function buildCall({ formation, dir, concept, kill, slide, motion, shift = false, tag, count, killed, audibled = false, system = "westCoast", book = null, full = false, routes: called = null }) {
   const f = FORMATIONS[formation];
   const c = CONCEPTS[concept];
   const k = CONCEPTS[kill];

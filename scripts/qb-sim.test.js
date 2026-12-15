@@ -46,10 +46,12 @@ function test(name, fn) {
   if (shard === i) return nodeTest(name, fn);
 }
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 const sim = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "sim", file)).href);
+const audio = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", "audio", file)).href);
 // Daily snaps some tests are pinned to (scripts/qb-sim/test-pins.json). A pin
 // that stops qualifying after the engine moves the keys fails at once and
 // names the command that finds a new one; the search isn't run in verify.
@@ -1885,7 +1887,8 @@ test("every playbook play runs on the shared engine and speaks in its book's voi
   for (const id of pb.PLAYBOOK_ORDER) {
     for (const p of pb.PLAYBOOKS[id].plays) {
       const s = m.engine.createSnap(setup(m, { formation: p.formations[0], concept: p.concept, kill: "slantFlat", coverage: "cover3", book: pb.bookSetup(id, p) }));
-      assert.ok(s.call.some((t) => t.text.includes(p.name)), `${id}/${p.name}: ${s.call.map((t) => t.text).join(" | ")}`);
+      const wantName = m.offense.fitPlayName(p.name, { formation: s.formation, motion: s.motionMan ? s.motionType : null, shift: !!(s.motionMan && s.motionType === "shift") });
+      assert.ok(s.call.some((t) => t.text.includes(wantName)), `${id}/${p.name} (want ${wantName}): ${s.call.map((t) => t.text).join(" | ")}`);
       m.engine.command(s, { type: "snap" });
       let thrown = false;
       for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
@@ -4754,10 +4757,10 @@ test("max protect that keeps the called answer in: the box named him as the answ
   // After a kill as well, "as called" is the play before the kill: not said.
   const killed = under("johnson", "2026-12-13", 1, [{ type: "kill" }, { type: "maxProtect" }]);
   assert.ok(killed.s.maxProtect && killed.s.killed && !(killed.g.best.called || "").includes(said), killed.g.best.called);
-  // A called answer who still runs his route (Johnson, 29 Dec 2026, snap 1: Z on the dig, and no good answer under max protect): named, and not said.
-  const out = under("johnson", "2026-12-29", 0, [{ type: "maxProtect" }]);
+  // A called answer who still runs his route (McVay, 18 Dec 2026, snap 1: Z on the deep cross, and no good answer under max protect): named, and not said.
+  const out = under("mcvay", "2026-12-18", 0, [{ type: "maxProtect" }]);
   assert.deepEqual([out.man.label, out.man.routeKey !== "block", !!out.g.best.none], ["Z", true, true], "the snap this test reads was redrawn");
-  assert.match(out.g.best.called, /^As called the answer was Z on the dig, worth \+?\d\.\d\.$/);
+  assert.match(out.g.best.called, /^As called the answer was Z on the deep cross, worth \+?\d\.\d\.$/);
   // Across both Dailies under max protect: said exactly where the line names the called answer and that man is kept in.
   let [named, kept] = [0, 0];
   for (const [book, date] of [["johnson", "2026-12-13"], ["mccarthy", "2026-12-03"]]) {
@@ -6193,6 +6196,134 @@ test("pre-snap defender spacing rework: zero stacks across show/truePre/mid-tell
         }
         assert.ok(m.engine.readyToSnap(s) && !(s.realign && s.realign.active), `hash/tell shift did not settle in ${fk}/${ck}/x=${ballX.toFixed(1)}`);
       }
+    }
+  }
+});
+
+test("post-shift coverage integrity, Shift call wording, Cover-0 SS pickup alignment, realistic realign speed/turn, and motion follower clearance", async () => {
+  const m = await load();
+  const pb = await sim("playbooks.js");
+  const { callClipGroups } = await audio("lexicon.js");
+  const forms = Object.keys(m.offense.FORMATIONS);
+  const covs = Object.keys(m.defense.COVERAGES);
+  const personnels = [null, "nickel", "dime", "base"];
+
+  // 1, 3, 4, 5: Exhaustive sweep over all non-shift motions and shifts across formations x coverages x dirs x personnels.
+  for (const mt of ["across", "return", "orbit", "jet", "shift"]) {
+    for (const fk of forms) {
+      if (!m.offense.motionAllowed(fk, mt)) continue;
+      for (const ck of covs) {
+        const cov = m.defense.COVERAGES[ck];
+        const expectedRushers = 4 + Object.values(cov.roles).filter((r) => r.t === "blitz").length;
+        const expectedRobber = Object.values(cov.roles).some((r) => r.t === "zone" && r.zone === "robber");
+        for (const dir of [-1, 1]) {
+          for (const personnel of personnels) {
+            const s = m.engine.createSnap(setup(m, {
+              seed: 42, los: 35, ballX: 26.67, dir, formation: fk, concept: "smash", kill: "stick", coverage: ck,
+              motion: { type: mt }, ...(personnel ? { personnel } : {}),
+            }));
+            if (!s.motionMan || s.motionType !== mt) continue;
+            const tag = `${mt}/${fk}/${ck}/${personnel || "auto"}/d${dir}`;
+            m.engine.command(s, { type: "motion" });
+            for (let t = 0; t < 400 && !m.engine.readyToSnap(s); t++) {
+              const prev = s.defense.map((d) => ({ x: d.x, y: d.y, f: d.facing }));
+              m.engine.step(s, m.engine.DT);
+              for (let i = 0; i < s.defense.length; i++) {
+                for (let j = i + 1; j < s.defense.length; j++) {
+                  const dist = Math.hypot(s.defense[i].x - s.defense[j].x, s.defense[i].y - s.defense[j].y);
+                  assert.ok(dist >= 1.2, `${tag} mid-tick ${s.defense[i].role}/${s.defense[j].role} stacked (${dist.toFixed(3)} yd)`);
+                }
+                const d = s.defense[i];
+                const stepDist = Math.hypot(d.x - prev[i].x, d.y - prev[i].y);
+                if (mt === "shift") {
+                  assert.ok(stepDist * 60 <= 9.0, `${tag} ${d.role} realign speed ${(stepDist * 60).toFixed(2)} yd/s > 9.0`);
+                  let df = Math.abs(d.facing - prev[i].f);
+                  if (df > Math.PI) df = Math.PI * 2 - df;
+                  assert.ok((df * 180) / Math.PI <= 30, `${tag} ${d.role} single-tick facing flip ${((df * 180) / Math.PI).toFixed(1)} deg`);
+                } else if (s.motion && !s.motion.done && d.id === s.motion.followerId) {
+                  assert.ok(stepDist <= 0.25, `${tag} follower jumped ${stepDist.toFixed(3)} yd in one tick`);
+                }
+              }
+            }
+            assert.ok(m.engine.readyToSnap(s), `${tag} never reached readyToSnap`);
+            for (let i = 0; i < s.defense.length; i++) {
+              for (let j = i + 1; j < s.defense.length; j++) {
+                const dist = Math.hypot(s.defense[i].x - s.defense[j].x, s.defense[i].y - s.defense[j].y);
+                assert.ok(dist >= 1.2, `${tag} at-snap ${s.defense[i].role}/${s.defense[j].role} stacked (${dist.toFixed(3)} yd)`);
+              }
+            }
+            if (mt !== "jet") {
+              const manCounts = new Map();
+              let rushers = 0, robbers = 0;
+              for (const d of s.defense) {
+                const a = d.ai.assign;
+                if (a.t === "man" && a.targetId) {
+                  manCounts.set(a.targetId, (manCounts.get(a.targetId) || 0) + 1);
+                  const tgt = s.byId[a.targetId];
+                  if (tgt) {
+                    const dx = Math.abs(d.x - tgt.x);
+                    assert.ok(dx <= 9.0, `${tag} ${d.role}->${tgt.label} aligned ${dx.toFixed(2)} yd away`);
+                    if (mt === "shift" && ck === "cover0" && d.role === "SS") {
+                      assert.ok(dx <= 2.5, `${tag} Cover-0 SS aligned ${dx.toFixed(2)} yd from ${tgt.label}`);
+                    }
+                  }
+                }
+                if (a.t === "rush" || a.t === "blitz") rushers++;
+                if (a.t === "zone" && a.zone === "robber") robbers++;
+              }
+              for (const [tid, count] of manCounts) assert.equal(count, 1, `${tag} double-covered ${tid}`);
+              assert.ok(rushers >= expectedRushers, `${tag} lost blitz rusher (${rushers} < ${expectedRushers})`);
+              if (expectedRobber) assert.ok(robbers >= 1, `${tag} lost Cover-1 robber`);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Shipped Daily check: Dec 22 McVay snap 1 keeps its Cover-1 robber and single-covered back after motion.
+  {
+    const game = dailyOf(m, "mcvay", "2026-12-22");
+    const s = m.engine.createSnap({ ...m.game.snapSetup(game, game.scenarios[0]), auto: true });
+    m.engine.command(s, { type: "set" });
+    for (let i = 0; i < 600 && !m.engine.readyToSnap(s); i++) m.engine.step(s, m.engine.DT);
+    const manCounts = new Map();
+    for (const d of s.defense) if (d.ai.assign.t === "man" && d.ai.assign.targetId) manCounts.set(d.ai.assign.targetId, (manCounts.get(d.ai.assign.targetId) || 0) + 1);
+    for (const [tid, count] of manCounts) assert.equal(count, 1, `2026-12-22 mcvay snap 1 double-covered ${tid}`);
+    if (Object.values(m.defense.COVERAGES[s.coverageKey].roles).some((r) => r.t === "zone" && r.zone === "robber")) {
+      assert.ok(s.defense.some((d) => d.ai.assign.t === "zone" && d.ai.assign.zone === "robber"), "2026-12-22 mcvay snap 1 lost its Cover-1 robber");
+    }
+  }
+
+  // 2: Call wording says Shift only when a man shifts, everywhere calls are built, with zero missing audio clips.
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "qb", "audio", "manifest.json"), "utf8"));
+  const clipSet = new Set(Object.keys(manifest.clips));
+  const hasFor = (prefix) => (id) => clipSet.has(`${prefix}:${id}`) || clipSet.has(id);
+  for (const bookId of pb.PLAYBOOK_ORDER) {
+    for (const pkg of pb.bookPackages(bookId)) {
+      assert.equal(/\bShift\b/i.test(pkg.play.name), pkg.play.motion === "shift", `bookPackages ${bookId}/${pkg.play.name}`);
+    }
+  }
+  const snapDir = path.join(__dirname, "..", "qb", "data", "first-snaps");
+  const files = fs.readdirSync(snapDir).filter((f) => f.endsWith(".json")).sort();
+  for (const file of files) {
+    const data = JSON.parse(fs.readFileSync(path.join(snapDir, file), "utf8"));
+    for (const [bookId, entry] of Object.entries(data.books)) {
+      const sc = entry.scenarios[0];
+      const book = sc.play ? pb.bookSetup(bookId, sc.play, sc.formation) : pb.bookSetup(bookId);
+      const s = m.engine.createSnap({
+        seed: sc.seed, los: sc.los, ballX: sc.ballX, dir: sc.dir, down: sc.down, togo: sc.togo,
+        formation: sc.formation, concept: sc.concept, kill: sc.kill, coverage: sc.coverage,
+        weather: sc.weather, runCredibility: sc.runCredibility, knobs: m.knobs.KNOBS, book, auto: true,
+        ...(sc.motion !== undefined ? { motion: sc.motion } : {}),
+      });
+      const actuallyShifts = !!(s.motionMan && s.motionType === "shift");
+      const hasShiftWord = s.call.some((t) => /\bShift\b/i.test(t.text));
+      if (bookId === "johnson") {
+        assert.equal(hasShiftWord, actuallyShifts, `${file} johnson: motion=${s.motionType} call=${s.call.map((t) => t.text).join(" | ")}`);
+      }
+      assert.deepEqual(callClipGroups(s.call, hasFor("c")).missing, [], `${file}/${bookId} missing coach clip`);
+      assert.deepEqual(callClipGroups(s.call, hasFor("r")).missing, [], `${file}/${bookId} missing relay clip`);
     }
   }
 });
