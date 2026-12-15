@@ -12,7 +12,9 @@ import { fileURLToPath } from "node:url";
 import { createGame, snapSetup } from "../../qb/js/sim/game.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
 import { analyzeSnap } from "../../qb/js/sim/oracle.js";
-import { createSnap } from "../../qb/js/sim/engine.js";
+import { createSnap, command, step, readyToSnap, autoThrowType } from "../../qb/js/sim/engine.js";
+import { gradeSnap } from "../../qb/js/sim/grading.js";
+import { keyHasAnswer } from "../../qb/js/sim/key-answer.js";
 import { COVERAGES } from "../../qb/js/sim/defense.js";
 
 const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "test-pins.json");
@@ -96,6 +98,72 @@ const FINDERS = {
       if (adds) days.push(december(day));
     }
     return days;
+  },
+  // scripts/qb-sim.test.js "after an audible, the man the key under it didn't study…":
+  // a Johnson December snap whose old answer isn't studied after audibling to Four Verts,
+  // and throwing to him at the old answer's moment grades 0 (studied no throw).
+  audibleUnstudied() {
+    for (let day = 1; day <= 31; day++) {
+      const dateKey = december(day);
+      const game = createGame("daily", KNOBS, { dateKey, playbook: "johnson", terminology: "book" });
+      for (let i = 0; i < game.scenarios.length; i++) {
+        const sc = game.scenarios[i];
+        if (!sc.analysis || !sc.analysis.reads.length || sc.concept === "verts") continue;
+        const old = sc.analysis.reads[0];
+        const su = snapSetup(game, sc);
+        const s = createSnap({ ...su, playClock: 20 });
+        s.analysis = sc.analysis;
+        command(s, { type: "set" });
+        command(s, { type: "audible", concept: "verts" });
+        const made = s.callsMade.map((c) => ({ ...c }));
+        const an = analyzeSnap({ ...su, callsMade: made }, { variants: 8 });
+        if (an.reads.some((r) => r.id === old.id)) continue;
+        s.calledKey = sc.analysis;
+        s.analysis = an;
+        s.keyCalls = made;
+        s.keyUnderCalls = true;
+        while (s.phase === "presnap" && s.playClock > 12) step(s);
+        for (let k = 0; k < 600 && s.phase === "presnap" && !readyToSnap(s); k++) step(s);
+        for (let h = 0; h < s.snapCount && s.phase === "presnap"; h++) {
+          command(s, { type: "hut" });
+          for (let k = 0; k < 9 && s.phase === "presnap"; k++) step(s);
+        }
+        if (s.phase === "presnap") command(s, { type: "snap" });
+        let thrown = false;
+        for (let k = 0; k < 1500 && s.phase !== "dead"; k++) {
+          if (!thrown && s.phase === "live" && s.t >= old.idealT) thrown = command(s, { type: "throw", id: old.id, throwType: autoThrowType(s, s.byId[old.id]) });
+          step(s);
+        }
+        if (!s.throwInfo || s.throwInfo.targetId !== old.id) continue;
+        const g = gradeSnap(s);
+        if (g.play === 0 && g.why === `The answer key studied no throw to ${s.byId[old.id].label}: the expected play.` && g.play <= g.ceiling) {
+          return ["johnson", dateKey, i, "verts"];
+        }
+      }
+    }
+    return null;
+  },
+  // scripts/qb-calls.test.js "a game with its own options: a Daily snap whose key under them fails…":
+  // one McVay and one Johnson December snap whose key under first person's options has a best read
+  // that fails keyHasAnswer.
+  failsUnderOptions() {
+    const out = [];
+    for (const book of ["mcvay", "johnson"]) {
+      let got = 0;
+      for (let day = 1; day <= 31 && got < 1; day++) {
+        const dateKey = december(day);
+        const daily = createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book" });
+        const game = createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book", snapOptions: FIRST_PERSON, prebuilt: { scenarios: daily.scenarios.map((x) => ({ ...x, analysis: null })), weather: daily.weather } });
+        for (let i = 0; i < game.scenarios.length && got < 1; i++) {
+          const key = analyzeSnap({ ...snapSetup(game, game.scenarios[i]), playerEyes: false }, { variants: 8 });
+          if (!keyHasAnswer(key) && key && key.bestId) {
+            out.push([dateKey, book, i]);
+            got++;
+          }
+        }
+      }
+    }
+    return out;
   },
 };
 

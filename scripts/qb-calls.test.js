@@ -554,14 +554,10 @@ test("the no-pick rule in a game with its own options is the main game's: the an
   assert.ok(kept > 0);
 });
 
-// Snaps whose key under first person's options fails the Daily's tests. If the
-// simulation moves these, find them again: key each Daily snap with
-// analyzeSnap({ ...snapSetup(game with snapOptions OWN, sc), playerEyes: false })
-// and keep those with a best read that keyHasAnswer fails.
-const FAILS_UNDER_OPTIONS = [
-  ["2026-12-13", "mcvay", 3],
-  ["2026-12-23", "johnson", 4],
-];
+// Snaps whose key under first person's options fails the Daily's tests, pinned
+// in scripts/qb-sim/test-pins.json. Re-pin if a redraw moves them:
+//   node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/find-test-pins.mjs failsUnderOptions
+const FAILS_UNDER_OPTIONS = JSON.parse(fs.readFileSync(new URL("./qb-sim/test-pins.json", import.meta.url), "utf8")).failsUnderOptions;
 
 test("a game with its own options: a Daily snap whose key under them fails the Daily's tests is replaced, the replacement passes them under the same options, and it is the same replacement every time", { timeout: 600000 }, () => {
   let found = 0;

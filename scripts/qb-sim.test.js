@@ -4537,13 +4537,14 @@ test("with a key in force, a throw to a man it didn't study is graded as the thr
   assert.ok(thrown >= 8 && capped >= 2, `${thrown} throws, ${capped} that the field alone would have graded 0 or better`);
 });
 
-test("after an audible, the man the key under it didn't study (Johnson, 5 Dec 2026, snap 4, Four Verts: X at the old answer's moment) was a dime above the snap's best possible; now the expected play", async () => {
+test("after an audible, the man the key under it didn't study (pinned: audibleUnstudied) was a dime above the snap's best possible; now the expected play", async () => {
   const m = await load();
-  const game = dailyOf(m, "johnson", "2026-12-05");
-  const sc = game.scenarios[3];
+  const [book, dateKey, idx, audible] = PINS.audibleUnstudied;
+  const game = dailyOf(m, book, dateKey);
+  const sc = game.scenarios[idx];
   const old = sc.analysis.reads[0];
-  const s = playUnderCalls(m, game, sc, [{ type: "audible", concept: "verts" }], () => ({ id: old.id, t: old.idealT }));
-  assert.ok(!s.analysis.reads.some((r) => r.id === old.id), "the key under the audible has no throw to him");
+  const s = playUnderCalls(m, game, sc, [{ type: "audible", concept: audible }], () => ({ id: old.id, t: old.idealT }));
+  assert.ok(!s.analysis.reads.some((r) => r.id === old.id), `the key under the audible has no throw to him: ${repin("audibleUnstudied")}`);
   assert.equal(s.throwInfo.targetId, old.id);
   const g = m.grading.gradeSnap(s);
   assert.deepEqual([g.play, g.why], [0, `The answer key studied no throw to ${s.byId[old.id].label}: the expected play.`]);

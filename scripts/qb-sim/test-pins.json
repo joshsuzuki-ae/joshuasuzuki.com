@@ -1,10 +1,15 @@
 {
   "protectionCalls": [
-    ["mcvay", "2026-12-05", "leakShot"],
-    ["mcvay", "2026-12-13", "rbScreen"],
+    ["mcvay", "2026-12-03", "leakShot"],
+    ["mcvay", "2026-12-15", "dagger"],
     ["johnson", "2026-12-17", "paBoot"]
   ],
-  "differentMike": ["mcvay", "2026-12-05", "leakShot"],
+  "differentMike": ["mcvay", "2026-12-03", "leakShot"],
   "firstPersonKeyless": ["2026-12-23", "2026-12-29"],
-  "parityDays": ["2026-12-01", "2026-12-02"]
+  "parityDays": ["2026-12-01", "2026-12-02"],
+  "audibleUnstudied": ["johnson", "2026-12-20", 0, "verts"],
+  "failsUnderOptions": [
+    ["2026-12-16", "mcvay", 1],
+    ["2026-12-05", "johnson", 1]
+  ]
 }
