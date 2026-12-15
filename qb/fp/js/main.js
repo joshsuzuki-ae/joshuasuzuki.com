@@ -1239,6 +1239,8 @@ function setSlide(value) {
   if (audio.enabled) audio.qb.slide(value);
 }
 
+const conceptLabel = (s, k) => (s && s.book && s.book.conceptNames && s.book.conceptNames[k]) || CONCEPTS[k].name;
+
 // The audible menu: the playbook's code words. Saying one changes the play.
 function openAudibles() {
   const s = app.state;
@@ -1247,7 +1249,7 @@ function openAudibles() {
   const book = s.book && s.book.id;
   const items = [h("b", { text: "Audible (costs 2 s of play clock)" })];
   s.audibles.forEach((k, i) => {
-    items.push(h("button", { type: "button", onclick: () => pickAudible(i) }, kbd(String(i + 1)), h("b", { text: codeFor(book, k) || "?" }), h("small", { text: CONCEPTS[k].name })));
+    items.push(h("button", { type: "button", onclick: () => pickAudible(i) }, kbd(String(i + 1)), h("b", { text: codeFor(book, k) || "?" }), h("small", { text: conceptLabel(s, k) })));
   });
   app.menu = h("div", { class: "menu fp-menu" }, items);
   stage.append(app.menu);

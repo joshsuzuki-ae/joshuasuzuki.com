@@ -2102,3 +2102,96 @@ test("situation dead-ball, sideline, and teach-tape state overlays reuse one obj
   assert.doesNotMatch(mainSrc, /const drawState = ser && s\.phase === "dead" && !replay \? \{ \.\.\.s/, "main.js no longer allocates a fresh drawState object every dead-ball paint");
   assert.doesNotMatch(mainSrc, /const boardState = ser\s*\?\s*\{ \.\.\.s/, "main.js no longer allocates a fresh boardState object every sideline paint");
 });
+
+test("#179 call rules in first person: checked calls speak code word only and show book names, motion stays set, situations follow clock rules", async () => {
+  const { createGame, startSnap, buildScenario } = await sim("game.js");
+  const { step, command } = await sim("engine.js");
+  const { createRng } = await sim("rng.js");
+  const { KNOBS } = await sim("knobs.js");
+  const { CENTER_X } = await sim("field.js");
+  const { CONCEPTS } = await sim("offense.js");
+  const { hasShortFirstRead } = await sim("playbooks.js");
+  const { callProfile } = await load("js/app/situations-flow.js");
+  const { createGameEvents, EV } = await load("js/app/game-events.js");
+  const { wireSound } = await load("js/app/sound-wiring.js");
+  const { SNAP_OPTIONS } = await fp("options.js");
+  const { playDiagram } = await fp("play-card.js");
+
+  // 1. Checked call shows playbook concept name on the Play Card and speaks only the code word at the line.
+  const g = createGame("daily", KNOBS, { playbook: "shanahan", dateKey: "2026-12-14" });
+  const sc = buildScenario(createRng(77), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: "shanahan" });
+  const st = startSnap(g, sc, SNAP_OPTIONS);
+  st.atLine = true;
+  const aud = st.audibles.find((k) => st.book.conceptNames[k] && st.book.conceptNames[k] !== CONCEPTS[k].name) || st.audibles[0];
+  command(st, { type: "audible", concept: aud });
+  const expectedBookName = st.book.conceptNames[aud] || CONCEPTS[aud].name;
+  assert.equal(playDiagram(st, sc).title, expectedBookName, "Play Card title shows playbook concept name after audible");
+
+  const spoken = [];
+  const events = createGameEvents();
+  const fakeAudio = {
+    calling: false,
+    setSituation() {},
+    playCall() { return { duration: 1 }; },
+    cutRadio() {},
+    react() {},
+    qb: {
+      breakHuddle() {},
+      mike() { return 0; },
+      slide() {},
+      hut() {},
+      killWord(w) { spoken.push(["kill", w]); },
+      code(w) { spoken.push(["code", w]); },
+      hardCount() {},
+      maxProtect() {},
+      bark() {},
+    },
+  };
+  wireSound(events, fakeAudio);
+  events.emit(EV.KILL, { code: "Kill", concept: expectedBookName, text: `Kill! ${expectedBookName}` });
+  events.emit(EV.AUDIBLE, { code: st.audibleCode, concept: expectedBookName, text: `${st.audibleCode}! ${expectedBookName}` });
+  assert.deepEqual(spoken, [["kill", "Kill"], ["code", st.audibleCode]], "checks at the line speak only the code word");
+
+  // 2. Motion man stays completely set after motion finishes in first person.
+  let motionState = null;
+  for (let seed = 1; seed <= 80 && !motionState; seed++) {
+    const scM = buildScenario(createRng(seed), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: "shanahan" });
+    const sM = startSnap(g, scM, SNAP_OPTIONS);
+    if (sM.motionMan && sM.motionType !== "jet") {
+      sM.atLine = true;
+      sM.atLineT = 0;
+      for (let i = 0; i < 400 && !(sM.motion && sM.motion.done); i++) step(sM);
+      if (sM.motion && sM.motion.done) motionState = sM;
+    }
+  }
+  assert.ok(motionState, "found a first-person snap with set motion");
+  const mm = motionState.byId[motionState.motion.id];
+  const setX = mm.x;
+  const setY = mm.y;
+  for (let i = 0; i < 60; i++) step(motionState);
+  assert.equal(mm.vx, 0, "motion man vx stays 0 after setting");
+  assert.equal(mm.vy, 0, "motion man vy stays 0 after setting");
+  assert.equal(mm.x, setX, "motion man x stays fixed after setting");
+  assert.equal(mm.y, setY, "motion man y stays fixed after setting");
+
+  // 3. First-person situations calls follow the clock rules (0 TO two-minute = no motion/shift/on-two; <=25s = no short first read).
+  const twoMinNoTo = { down: 1, togo: 10, los: 25, ballX: CENTER_X, quarter: 4, clock: 81, us: 17, them: 17, timeouts: 0, oppTimeouts: 0, running: true };
+  const prof = callProfile(twoMinNoTo, { kind: "score_fg" });
+  const twoMin20s = { ...twoMinNoTo, clock: 20 };
+  const prof20 = callProfile(twoMin20s, { kind: "score_fg" });
+  for (let i = 0; i < 40; i++) {
+    const s81 = startSnap(g, buildScenario(createRng(`fp-2m-${i}`), { ...twoMinNoTo, clock: "1:21", situationCall: prof }, KNOBS, { book: "shanahan" }), SNAP_OPTIONS);
+    assert.equal(s81.motionMan, null, `two-minute 0-TO snap ${i} has no motion`);
+    assert.ok(!s81.shifts, `two-minute 0-TO snap ${i} has no shift`);
+    assert.equal(s81.snapCount, 1, `two-minute 0-TO snap ${i} is never on two`);
+    if (i < 5) {
+      s81.atLine = true;
+      s81.atLineT = 0;
+      for (let k = 0; k < 150; k++) step(s81);
+      assert.ok(!s81.shifts && !s81.motion, `two-minute 0-TO snap ${i} never triggers auto shift or motion at the line`);
+    }
+
+    const sc20 = buildScenario(createRng(`fp-25s-${i}`), { ...twoMin20s, clock: "0:20", situationCall: prof20 }, KNOBS, { book: "shanahan" });
+    assert.equal(hasShortFirstRead(sc20.concept), false, `<=25s snap ${i} (${sc20.concept}) has no short first read`);
+  }
+});
