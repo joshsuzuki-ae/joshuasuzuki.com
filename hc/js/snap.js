@@ -20,7 +20,6 @@ import { createQb, qbStep } from "./qb-ai.js";
 
 const LINE_TIME = 1.1; // seconds at the line before the snap, at least
 const MOTION_SET_TIME = 0.6; // visible beat after non-jet motion stops before the snap
-const SHIFT_SET_TIME = 1.0; // full 1-second legal set after a tight-end shift before the snap
 const RESET_MAX_WAIT = 1.0; // safety ceiling for defense realignment after motion/shift
 const RESET_TOL = 0.25; // yards: defender is aligned once within this of his landmark
 const MOTION_REACT_DELAY = 0.25; // seconds after motion starts before non-followers adjust
@@ -206,7 +205,7 @@ export function applyCall(state) {
 export function createPlay(spec, { qbSeed = 1, profile } = {}) {
   const state = buildSnap(spec);
   const ai = createQb(createRng(`${spec.seed}:qb:${qbSeed}`), profile);
-  const play = { state, ai, spec, result: null, run: null, snapped: false, motionDoneT: null, postSpots: null };
+  const play = { state, ai, spec, result: null, run: null, snapped: false, postSpots: null };
   const realignVel = new Map();
   const motionPeak = new Map();
   const sampleMotionPeak = (s) => {
@@ -226,15 +225,12 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
       if (!s.atLine) command(s, { type: "set" });
       let setOk = true;
       if (s.motion && s.motion.done && s.motion.type !== "jet") {
-        if (play.motionDoneT === null) play.motionDoneT = s.t;
-        const sinceDone = s.t - play.motionDoneT;
-        const setTime = s.motion.type === "shift" ? SHIFT_SET_TIME : MOTION_SET_TIME;
-        const maxWait = Math.max(RESET_MAX_WAIT, setTime);
+        const sinceDone = s.t - (s.motion.doneT ?? s.t);
         const defendersReady = s.defense.every((d) => {
           const t = defenderTarget(s, d);
           return hypot(d.x - t.x, d.y - t.y) <= RESET_TOL;
         });
-        setOk = (sinceDone >= setTime && defendersReady) || sinceDone >= maxWait || s.playClock <= 0.8;
+        setOk = (sinceDone >= MOTION_SET_TIME && defendersReady) || sinceDone >= RESET_MAX_WAIT || s.playClock <= 0.8;
       }
       if (readyToSnap(s) && s.t - s.atLineT >= LINE_TIME && setOk) {
         for (const d of s.defense) {
@@ -293,7 +289,6 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
     // realignment velocity here instead of re-accelerating from rest each frame.
     if (s.phase === "presnap" && s.motion && s.motion.type !== "jet") {
       if (!wasMotionDone && s.motion.done) {
-        play.motionDoneT = s.t;
         if (followerVel) realignVel.set(followerVel.id, { vx: followerVel.vx, vy: followerVel.vy });
       }
       if (!s.motion.done && s.t - s.motion.t0 >= MOTION_REACT_DELAY) {
@@ -327,12 +322,6 @@ export function createPlay(spec, { qbSeed = 1, profile } = {}) {
           }
         }
       } else if (s.motion.done) {
-        const man = s.byId[s.motion.id];
-        if (man) {
-          man.vx = 0;
-          man.vy = 0;
-          man.facing = rotateToward(man.facing, Math.PI / 2, 7.5 * DT);
-        }
         for (const d of s.defense) {
           const prev = savedPos.get(d.id);
           if (prev) {

@@ -5496,6 +5496,6 @@ test("Y Shift holds a full 1.0 s legal set in sim time while non-shift set motio
 
   // Cadence "Hut!" fires at 0.65 s after a shift sets and 0.25 s after other non-jet motions.
   const mainSrc = fs.readFileSync(path.join(ROOT, "hc", "js", "main.js"), "utf8");
-  assert.ok(/motionDoneT\s*>=\s*\(m\.type === "shift" \? 0\.65 : 0\.25\)/.test(mainSrc), "Hut! cadence must trigger at 0.65 s for shifts and 0.25 s for other motions");
+  assert.ok(/m\.doneT\s*>=\s*\(m\.type === "shift" \? 0\.65 : 0\.25\)/.test(mainSrc), "Hut! cadence must trigger at 0.65 s for shifts and 0.25 s for other motions");
 });
 
