@@ -1551,8 +1551,9 @@ export function createCaptured(lib) {
       const k = 1 - s;
       if (r.cross) {
         const damp = Math.exp(-dt * 16);
+        const move = dt > 1e-6 ? (1 - damp) / 16 : dt;
         for (let i = 0; i < N * 3; i++) {
-          r.from[i] += r.fromV[i] * dt;
+          r.from[i] += r.fromV[i] * move;
           r.fromV[i] *= damp;
           r.out[i] = r.from[i] + (P[i] - r.from[i]) * s;
         }
@@ -2012,6 +2013,36 @@ export function createCaptured(lib) {
         let chx = arm.sh[0] + as.rel[0], chy = arm.sh[1] + as.rel[1], chz = arm.sh[2] + as.rel[2];
         if (engage && cB) {
           const bc = cB.caps;
+          if (!isRusher) {
+            const pref = unit([arm.sh[0] - B.J.chest[0], arm.sh[1] - B.J.chest[1], 0]);
+            const maxPush = (dt > 0 ? 1.35 * dt : 0.022) * kA;
+            for (let ti = 0; ti < 3; ti++) {
+              const tc = bc[ti];
+              const a = tc[0], b = tc[1];
+              const sx = b[0] - a[0], sy = b[1] - a[1], sz = b[2] - a[2];
+              const len = sx * sx + sy * sy + sz * sz;
+              const uT = len > 1e-9 ? clamp(((chx - a[0]) * sx + (chy - a[1]) * sy + (chz - a[2]) * sz) / len, 0, 1) : 0;
+              const qx = a[0] + sx * uT, qy = a[1] + sy * uT, qz = a[2] + sz * uT;
+              const rx = chx - qx, ry = chy - qy, rz = chz - qz;
+              const tNeed = tc[2] + rSurf;
+              const td2 = rx * rx + ry * ry + rz * rz;
+              if (td2 < tNeed * tNeed) {
+                const td = Math.sqrt(td2);
+                let dx, dy, dz;
+                if (td > 1e-4 && rx * pref[0] + ry * pref[1] >= -0.1 * td) {
+                  dx = rx / td; dy = ry / td; dz = rz / td;
+                } else {
+                  dx = pref[0]; dy = pref[1]; dz = 0;
+                }
+                const push = Math.min(tNeed - td, maxPush);
+                const pr = clampRelLen([chx + dx * push - arm.sh[0], chy + dy * push - arm.sh[1], chz + dz * push - arm.sh[2]], minD, maxD, wantPole);
+                as.rel[0] = pr[0]; as.rel[1] = pr[1]; as.rel[2] = pr[2];
+                const vn = as.vel[0] * dx + as.vel[1] * dy + as.vel[2] * dz;
+                if (vn < 0) { as.vel[0] -= dx * vn; as.vel[1] -= dy * vn; as.vel[2] -= dz * vn; }
+                chx = arm.sh[0] + pr[0]; chy = arm.sh[1] + pr[1]; chz = arm.sh[2] + pr[2];
+              }
+            }
+          }
           for (let hi = 3; hi < bc.length; hi++) {
             const hc = bc[hi];
             const hdx = chx - hc[0][0], hdy = chy - hc[0][1], hdz = chz - hc[0][2];

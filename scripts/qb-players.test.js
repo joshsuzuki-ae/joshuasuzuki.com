@@ -7289,3 +7289,101 @@ test("at contact both bodies absorb the hit and settle without a lean, take swap
   assert.ok(fbThrowSwaps > 0, `expected free:back <-> free throw transitions, got ${fbThrowSwaps}`);
   assert.ok(maxFbThrowUpperDv < 2.5, `free:back <-> free throw upper-body Δv=${maxFbThrowUpperDv.toFixed(2)} yd/s (expected < 2.5)`);
 });
+
+test("contact jolt and trench turns stay stable across stalled frames (dt = 1/60, 0.05, 0.083, and a single 0.1 s hitch)", async () => {
+  const m = await load();
+  const { createMotion, createApart } = m.motion;
+  const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  const forms = ["gunTrips", "aceTwins", "gunDoubles", "gunBunch", "gunTrey"];
+  const concepts = ["stick", "mesh", "flood", "verts", "slantFlat"];
+  const covs = ["cover1", "cover2", "cover3", "cover0", "cover4"];
+  const setups = [];
+  for (let i = 0; i < 20; i++) {
+    setups.push({
+      seed: i + 1,
+      formation: forms[i % forms.length],
+      concept: concepts[i % concepts.length],
+      coverage: covs[i % covs.length],
+      throwAt: i % 3 === 0 ? 1.9 + (i % 4) * 0.25 : null,
+    });
+  }
+
+  const runSchedule = (schedule) => {
+    let vFlips = 0;
+    let faceOvershoots = 0;
+    let maxExtraStep = 0;
+    for (const tc of setups) {
+      const state = m.engine.createSnap({ ...snapSetup(m), seed: tc.seed, los: 35, formation: tc.formation, concept: tc.concept, coverage: tc.coverage, auto: true });
+      const motion = createMotion();
+      const apart = createApart();
+      const eyes = state.qb.id;
+      let now = 0;
+      let thrown = false;
+      let drawIdx = 0;
+      const prev = new Map();
+
+      const draw = (dt, snap) => {
+        const ctx = { state, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap, eyes };
+        const list = [...state.offense, ...state.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null, fixed: p.id === eyes }));
+        apart.update(list, 1, dt, snap, state.phase !== "presnap");
+        if (!snap && (state.phase === "live" || state.phase === "air")) {
+          for (const it of list) {
+            const p = it.p;
+            if (!(p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" || p.rush || p.block)) continue;
+            const pr = prev.get(p.id);
+            if (pr) {
+              const simStep = Math.hypot(p.x - pr.sx, p.y - pr.sy);
+              const drawnStep = Math.hypot(it.x - pr.x, it.y - pr.y);
+              const extra = drawnStep - simStep;
+              if (extra > maxExtraStep) maxExtraStep = extra;
+              const vx = (it.x - pr.x) / dt;
+              const vy = (it.y - pr.y) / dt;
+              if (pr.has && vx * pr.vx + vy * pr.vy < 0 && Math.hypot(vx, vy) > 2.5 && Math.hypot(pr.vx, pr.vy) > 2.5) vFlips++;
+              const df = angDiff(it.pose.face, pr.face);
+              const dsf = angDiff(p.facing, pr.sf);
+              if (pr.has && df * pr.df < 0 && Math.abs(df) > 0.08 && Math.abs(pr.df) > 0.08 && Math.abs(dsf) < 0.25) faceOvershoots++;
+              prev.set(p.id, { x: it.x, y: it.y, sx: p.x, sy: p.y, vx, vy, face: it.pose.face, sf: p.facing, df, has: true });
+            } else {
+              prev.set(p.id, { x: it.x, y: it.y, sx: p.x, sy: p.y, vx: 0, vy: 0, face: it.pose.face, sf: p.facing, df: 0, has: false });
+            }
+          }
+        }
+      };
+
+      draw(0, true);
+      m.engine.command(state, { type: "snap" });
+      let acc = 0;
+      let nextDt = schedule(0);
+      for (let f = 1; f <= 300 && state.phase !== "dead"; f++) {
+        if (tc.throwAt !== null && !thrown && state.phase === "live" && state.t >= tc.throwAt && state.reads.length) {
+          thrown = m.engine.command(state, { type: "throw", id: state.reads[0].id, throwType: "bullet" });
+        }
+        m.engine.step(state);
+        acc += 1 / 60;
+        if (acc + 1e-6 >= nextDt) {
+          const dt = Math.min(0.1, acc);
+          now += dt;
+          draw(dt, false);
+          acc = 0;
+          drawIdx++;
+          nextDt = schedule(drawIdx);
+        }
+      }
+    }
+    return { vFlips, faceOvershoots, maxExtraStep };
+  };
+
+  const schedules = [
+    ["60 Hz (dt=1/60)", () => 1 / 60],
+    ["20 Hz (dt=0.05)", () => 0.05],
+    ["12 Hz (dt=0.083)", () => 5 / 60],
+    ["single 0.1 s hitch", (i) => (i === 80 ? 0.1 : 1 / 60)],
+    ["periodic 0.1 s hitch", (i) => (i % 10 === 9 ? 0.1 : 1 / 60)],
+  ];
+  for (const [label, sched] of schedules) {
+    const r = runSchedule(sched);
+    assert.ok(r.vFlips <= 7, `${label}: trench velocity sign flips=${r.vFlips} (expected <= 7)`);
+    assert.ok(r.maxExtraStep <= 0.42, `${label}: largest extra one-frame step=${r.maxExtraStep.toFixed(3)} yd (expected <= 0.42)`);
+    assert.ok(r.faceOvershoots <= 15, `${label}: trench facing overshoots=${r.faceOvershoots} (expected <= 15)`);
+  }
+});

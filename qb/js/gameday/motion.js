@@ -3851,7 +3851,7 @@ const JOLT = {
   zeta: 1.2,
   rushAcc: 72,
   blockAcc: 68,
-  minPair: 0.9,
+  minPair: 1.0,
 };
 const TRENCH_ALPHA = 45;
 function joltCurve(t, rise, fall) {
@@ -3974,11 +3974,11 @@ export function createApart() {
         }
         it.x = it.ox + o[0];
         it.y = it.oy + o[1];
-        it.joltV = null;
       }
       // Absorb the simulation's one-frame contact stop/hop on rusher and
       // blocker spots over ~0.10 s with an overdamped 2nd-order filter (no
-      // backward rebound) while holding pair trunk clearance.
+      // backward rebound), substepped to <= 1/60 s so stalled frames match
+      // 60 Hz, while holding OL-DL trunk clearance.
       if (cut || !apart || dt <= 0) {
         jolts.clear();
       } else {
@@ -3998,45 +3998,23 @@ export function createApart() {
           if (!c) {
             const vx0 = it.p.vx || 0;
             const vy0 = it.p.vy || 0;
-            c = { pos: [tx, ty], vel: [vx0, vy0], tx, ty, wasEng: eng, active: false, t: 0, role };
+            c = { pos: [tx, ty], vel: [vx0, vy0], tx, ty, tx0: tx, ty0: ty, vTx: vx0, vTy: vy0, wasEng: eng, active: false, t: 0, role };
             jolts.set(id, c);
             continue;
           }
           const vTx = (tx - c.tx) / dt;
           const vTy = (ty - c.ty) / dt;
+          c.tx0 = c.tx;
+          c.ty0 = c.ty;
+          c.vTx = vTx;
+          c.vTy = vTy;
           if (eng && !c.wasEng && !going) {
             c.active = true;
             c.t = 0;
             c.role = role;
           }
           if (c.active) {
-            c.t += dt;
-            const finishing = going || !eng || c.t > 0.5;
-            const w = finishing ? 18 : JOLT.omega;
-            const z = JOLT.zeta;
-            const accCap = finishing ? 115 : c.role === "rush" ? JOLT.rushAcc : JOLT.blockAcc;
-            const ex = c.pos[0] - c.tx;
-            const ey = c.pos[1] - c.ty;
-            let ax = -2 * z * w * (c.vel[0] - vTx) - w * w * ex;
-            let ay = -2 * z * w * (c.vel[1] - vTy) - w * w * ey;
-            const am = Math.hypot(ax, ay);
-            if (am > accCap) {
-              ax *= accCap / am;
-              ay *= accCap / am;
-            }
-            c.vel[0] += ax * dt;
-            c.vel[1] += ay * dt;
-            c.pos[0] += c.vel[0] * dt;
-            c.pos[1] += c.vel[1] * dt;
-            const dErr = Math.hypot(tx - c.pos[0], ty - c.pos[1]);
-            const vErr = Math.hypot(vTx - c.vel[0], vTy - c.vel[1]);
-            if (dErr < 0.003 && (vErr < 0.1 || finishing)) {
-              c.pos[0] = tx;
-              c.pos[1] = ty;
-              c.vel[0] = vTx;
-              c.vel[1] = vTy;
-              if (c.t > 0.25 || finishing) c.active = false;
-            } else activeList.push([it, c, tx, ty]);
+            activeList.push([it, c, eng, going]);
           } else {
             c.pos[0] = tx;
             c.pos[1] = ty;
@@ -4047,40 +4025,156 @@ export function createApart() {
           c.ty = ty;
           c.wasEng = eng;
         }
-        // Keep engaged rusher-blocker pairs from compressing past clearance:
-        // any excess carry transfers smoothly onto the blocker's give.
         if (activeList.length) {
           byId.clear();
-          for (const it of list) byId.set(it.p.id, it);
-          for (const [it, c] of activeList) {
-            if (c.role !== "rush" || !it.p.rush || it.p.rush.phase !== "engaged" || !it.p.rush.blockerId) continue;
-            const bIt = byId.get(it.p.rush.blockerId);
-            const bC = bIt ? jolts.get(bIt.p.id) : null;
-            if (!bIt || !bC) continue;
-            const dTarget = Math.hypot(bC.tx - c.tx, bC.ty - c.ty);
-            const dMin = Math.min(dTarget, JOLT.minPair * scale);
-            const dx = bC.pos[0] - c.pos[0];
-            const dy = bC.pos[1] - c.pos[1];
-            const d = Math.hypot(dx, dy);
-            if (d > 1e-6 && d < dMin) {
-              const push = Math.min(dMin - d, 0.03);
-              const ux = dx / d;
-              const uy = dy / d;
-              const bShare = bC.active ? 0.6 : 0;
-              const rShare = 1 - bShare;
-              c.pos[0] -= ux * push * rShare;
-              c.pos[1] -= uy * push * rShare;
-              if (bShare > 0) {
-                bC.pos[0] += ux * push * bShare;
-                bC.pos[1] += uy * push * bShare;
+          const lineList = [];
+          for (const it of list) {
+            byId.set(it.p.id, it);
+            if ((it.p.rush || it.p.block) && !it.fixed && it.p.down <= 0) lineList.push(it);
+          }
+          const subN = Math.max(1, Math.ceil(dt * 60 - 1e-9));
+          const h = dt / subN;
+          for (let s = 0; s < subN; s++) {
+            const t0 = s * h;
+            const t1 = (s + 1) * h;
+            for (const [, c, eng, going] of activeList) {
+              const exT = c.tx0 + c.vTx * t1;
+              const eyT = c.ty0 + c.vTy * t1;
+              if (!c.active) {
+                c.pos[0] = exT;
+                c.pos[1] = eyT;
+                c.vel[0] = c.vTx;
+                c.vel[1] = c.vTy;
+                continue;
               }
-              const relV = (c.vel[0] - bC.vel[0]) * ux + (c.vel[1] - bC.vel[1]) * uy;
-              if (relV > 0) {
-                c.vel[0] -= ux * relV * rShare;
-                c.vel[1] -= uy * relV * rShare;
+              c.t += h;
+              const finishing = going || !eng || c.t > 0.3;
+              const w = finishing ? 18 : JOLT.omega;
+              const z = JOLT.zeta;
+              const accCap = finishing ? 115 : c.role === "rush" ? JOLT.rushAcc : JOLT.blockAcc;
+              const sx = c.tx0 + c.vTx * t0;
+              const sy = c.ty0 + c.vTy * t0;
+              const ex = c.pos[0] - sx;
+              const ey = c.pos[1] - sy;
+              let ax = -2 * z * w * (c.vel[0] - c.vTx) - w * w * ex;
+              let ay = -2 * z * w * (c.vel[1] - c.vTy) - w * w * ey;
+              const am = Math.hypot(ax, ay);
+              if (am > accCap) {
+                ax *= accCap / am;
+                ay *= accCap / am;
+              }
+              c.vel[0] += ax * h;
+              c.vel[1] += ay * h;
+              c.pos[0] += c.vel[0] * h;
+              c.pos[1] += c.vel[1] * h;
+              const dErr = Math.hypot(exT - c.pos[0], eyT - c.pos[1]);
+              const vErr = Math.hypot(c.vTx - c.vel[0], c.vTy - c.vel[1]);
+              if ((dErr < 0.003 && (vErr < 0.1 || finishing)) || (finishing && dErr < 0.008 && vErr < 0.25)) {
+                c.pos[0] = exT;
+                c.pos[1] = eyT;
+                c.vel[0] = c.vTx;
+                c.vel[1] = c.vTy;
+                if (c.t > 0.22 || finishing) c.active = false;
+              }
+            }
+            // Keep engaged rusher-blocker pairs from compressing past target
+            // clearance: any excess carry transfers smoothly onto the blocker.
+            for (const [it, c, eng] of activeList) {
+              if (!c.active || c.role !== "rush" || !eng || !it.p.rush.blockerId) continue;
+              const bIt = byId.get(it.p.rush.blockerId);
+              const bC = bIt ? jolts.get(bIt.p.id) : null;
+              if (!bIt || !bC) continue;
+              const bTx = bC.tx0 + bC.vTx * t1;
+              const bTy = bC.ty0 + bC.vTy * t1;
+              const rTx = c.tx0 + c.vTx * t1;
+              const rTy = c.ty0 + c.vTy * t1;
+              const dTarget = Math.hypot(bTx - rTx, bTy - rTy);
+              const dMin = Math.min(dTarget, JOLT.minPair * scale);
+              const bPx = bC.active ? bC.pos[0] : bTx;
+              const bPy = bC.active ? bC.pos[1] : bTy;
+              const dx = bPx - c.pos[0];
+              const dy = bPy - c.pos[1];
+              const d = Math.hypot(dx, dy);
+              if (d > 1e-6 && d < dMin) {
+                const push = Math.min(dMin - d, 0.025 * (h * 60));
+                const ux = dx / d;
+                const uy = dy / d;
+                const bShare = bC.active ? 0.48 : 0;
+                const rShare = 1 - bShare;
+                c.pos[0] -= ux * push * rShare;
+                c.pos[1] -= uy * push * rShare;
                 if (bShare > 0) {
-                  bC.vel[0] += ux * relV * bShare;
-                  bC.vel[1] += uy * relV * bShare;
+                  bC.pos[0] += ux * push * bShare;
+                  bC.pos[1] += uy * push * bShare;
+                }
+                const bVx = bC.active ? bC.vel[0] : bC.vTx;
+                const bVy = bC.active ? bC.vel[1] : bC.vTy;
+                const relV = (c.vel[0] - bVx) * ux + (c.vel[1] - bVy) * uy;
+                if (relV > 0) {
+                  c.vel[0] -= ux * relV * rShare;
+                  c.vel[1] -= uy * relV * rShare;
+                  if (bShare > 0) {
+                    bC.vel[0] += ux * relV * bShare;
+                    bC.vel[1] += uy * relV * bShare;
+                  }
+                }
+              }
+            }
+            // Pull active linemen back toward their target spot if contact
+            // carry brings them inside torso clearance of a non-pair opponent
+            // (never pushing past target or imparting the opponent's velocity).
+            const nonPairStep = 0.015 * (h * 60);
+            for (let i = 0; i < lineList.length; i++) {
+              const a = lineList[i];
+              const aC = jolts.get(a.p.id);
+              if (!aC) continue;
+              for (let j = i + 1; j < lineList.length; j++) {
+                const b = lineList[j];
+                if (a.p.side === b.p.side) continue;
+                if ((a.p.rush && a.p.rush.phase === "engaged" && a.p.rush.blockerId === b.p.id) || (b.p.rush && b.p.rush.phase === "engaged" && b.p.rush.blockerId === a.p.id)) continue;
+                const bC = jolts.get(b.p.id);
+                if (!bC || (!aC.active && !bC.active)) continue;
+                const aTx = aC.tx0 + aC.vTx * t1;
+                const aTy = aC.ty0 + aC.vTy * t1;
+                const bTx = bC.tx0 + bC.vTx * t1;
+                const bTy = bC.ty0 + bC.vTy * t1;
+                const dTarget = Math.hypot(bTx - aTx, bTy - aTy);
+                const dMin = Math.min(dTarget, 0.98 * scale);
+                const aPx = aC.active ? aC.pos[0] : aTx;
+                const aPy = aC.active ? aC.pos[1] : aTy;
+                const bPx = bC.active ? bC.pos[0] : bTx;
+                const bPy = bC.active ? bC.pos[1] : bTy;
+                const dx = bPx - aPx;
+                const dy = bPy - aPy;
+                const d = Math.hypot(dx, dy);
+                if (d > 1e-6 && d < dMin && dTarget > d + 1e-4) {
+                  const k = clamp((dMin - d) / (dTarget - d), 0, 0.5);
+                  const ux = dx / d;
+                  const uy = dy / d;
+                  if (aC.active) {
+                    const lx = aTx - aC.pos[0], ly = aTy - aC.pos[1];
+                    const ll = Math.hypot(lx, ly);
+                    const ak = ll * k > nonPairStep && ll > 1e-6 ? nonPairStep / ll : k;
+                    aC.pos[0] += lx * ak;
+                    aC.pos[1] += ly * ak;
+                    const vIn = (aC.vel[0] - aC.vTx) * ux + (aC.vel[1] - aC.vTy) * uy;
+                    if (vIn > 0) {
+                      aC.vel[0] -= ux * vIn * ak;
+                      aC.vel[1] -= uy * vIn * ak;
+                    }
+                  }
+                  if (bC.active) {
+                    const lx = bTx - bC.pos[0], ly = bTy - bC.pos[1];
+                    const ll = Math.hypot(lx, ly);
+                    const bk = ll * k > nonPairStep && ll > 1e-6 ? nonPairStep / ll : k;
+                    bC.pos[0] += lx * bk;
+                    bC.pos[1] += ly * bk;
+                    const vIn = -(bC.vel[0] - bC.vTx) * ux - (bC.vel[1] - bC.vTy) * uy;
+                    if (vIn > 0) {
+                      bC.vel[0] += ux * vIn * bk;
+                      bC.vel[1] += uy * vIn * bk;
+                    }
+                  }
                 }
               }
             }
@@ -4088,7 +4182,7 @@ export function createApart() {
           for (const [it, c] of activeList) {
             it.x = c.pos[0];
             it.y = c.pos[1];
-            it.joltV = [c.vel[0], c.vel[1]];
+            if (c.active && it.p.side === "O") it.joltV = [c.vel[0], c.vel[1]];
           }
         }
       }
@@ -4336,15 +4430,31 @@ export function createMotion() {
         r.face = want;
         r.faceV = 0;
       } else if (trenchTurn) {
-        const cap = (p.side === "D" && st.phase === "live" ? 8 : BY.pivots) * riseG;
-        const alpha = (p.side === "D" && st.phase === "live" ? 60 : TRENCH_ALPHA) * riseG;
-        const gain = want === p.facing && !turning && !on ? 30 : 9;
-        const wantV = Math.sign(swing) * Math.min(cap, Math.abs(swing) * gain, Math.sqrt(2 * alpha * Math.abs(swing)));
-        r.faceV += clamp(wantV - r.faceV, -alpha * dt, alpha * dt);
-        if (Math.abs(swing) < 1e-4 && Math.abs(r.faceV) < alpha * dt) {
-          r.face = want;
-          r.faceV = 0;
-        } else r.face += r.faceV * dt;
+        if (dt > 0) {
+          const cap = (p.side === "D" && st.phase === "live" ? 8 : BY.pivots) * riseG;
+          const alpha = (p.side === "D" && st.phase === "live" ? 60 : TRENCH_ALPHA) * riseG;
+          if (alpha <= 1e-9 || cap <= 1e-9) {
+            r.faceV = 0;
+          } else {
+            const gain = want === p.facing && !turning && !on ? 30 : 9;
+            const subN = Math.max(1, Math.ceil(dt * 60 - 1e-9));
+            const h = dt / subN;
+            let rem = swing;
+            for (let s = 0; s < subN; s++) {
+              const aRem = Math.abs(rem);
+              const wantV = Math.sign(rem) * Math.min(cap, aRem * gain, Math.sqrt(2 * alpha * aRem));
+              r.faceV += clamp(wantV - r.faceV, -alpha * h, alpha * h);
+              const step = r.faceV * h;
+              if ((aRem < 1e-4 && Math.abs(r.faceV) < alpha * h) || (rem * step > 0 && Math.abs(step) >= aRem)) {
+                r.face += rem;
+                r.faceV = 0;
+                break;
+              }
+              r.face += step;
+              rem -= step;
+            }
+          }
+        }
       } else {
         const most = (wrapping ? Math.max(TURN_DOWN[3], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : plan ? Math.max(TURN_DOWN[1], TURN_DOWN[0] * (1 - (ctx.deadFor || 0) / TURN_DOWN[2])) : on && on.easy ? TURN_EASY : r.cur && r.cur.pivots ? BY.pivots : TURN) * dt * riseG;
         r.face += clamp(swing * e((want === p.facing && !turning && !on ? 30 : 9) * riseG), -most, most);
