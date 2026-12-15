@@ -609,11 +609,11 @@ export function createMeshEase() {
   let last = null;
   const out = { id: "", dx: 0, dy: 0 };
   return {
-    update(state, now = 0) {
+    update(state, now = 0, cut = false) {
       const dt = last === null ? 0 : clamp(now - last, 0, 0.1);
       last = now;
       const b = meshBack(state);
-      if (!b || state.phase === "presnap") {
+      if (!b || state.phase === "presnap" || cut) {
         k = 0;
         return null;
       }
@@ -3867,6 +3867,7 @@ export function createApart() {
   const jolts = new Map();
   const seen = new Set();
   const byId = new Map();
+  let jumpResets = 0;
   return {
     // list: [{ p, x, y, fixed }]; x and y are moved. dt: seconds since the
     // last frame; cut: the picture jumps on this frame, so nothing is
@@ -4002,6 +4003,13 @@ export function createApart() {
             jolts.set(id, c);
             continue;
           }
+          if (Math.hypot(tx - c.tx, ty - c.ty) > Math.max(0.6, 12 * dt)) {
+            [c.pos[0], c.pos[1]] = [tx, ty];
+            [c.vel[0], c.vel[1]] = [it.p.vx || 0, it.p.vy || 0];
+            [c.tx, c.ty, c.active, c.t, c.wasEng] = [tx, ty, false, 0, eng];
+            jumpResets++;
+            continue;
+          }
           const vTx = (tx - c.tx) / dt;
           const vTy = (ty - c.ty) / dt;
           c.tx0 = c.tx;
@@ -4018,8 +4026,8 @@ export function createApart() {
           } else {
             c.pos[0] = tx;
             c.pos[1] = ty;
-            c.vel[0] = vTx;
-            c.vel[1] = vTy;
+            c.vel[0] = it.p.vx || 0;
+            c.vel[1] = it.p.vy || 0;
           }
           c.tx = tx;
           c.ty = ty;
@@ -4207,6 +4215,14 @@ export function createApart() {
     // How fast that was going ([x, y] yards a second), for a blocker
     // stepping aside: createAfter has him slow from it.
     gliding: (id) => (glides.has(id) && moved.get(id)) || null,
+    reset() {
+      off.clear();
+      drawn.clear();
+      glides.clear();
+      moved.clear();
+      jolts.clear();
+    },
+    joltResets: () => jumpResets,
   };
 }
 

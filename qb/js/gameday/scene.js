@@ -67,6 +67,15 @@ export function shouldCarryPresnap({ cut, wasDead, phase, replay, huddle, hasSpo
   if (Number.isFinite(deadSpot) && Number.isFinite(los) && Math.abs(los - deadSpot) > 5.5) return false;
   return true;
 }
+// Whether a play reaching dead jumped ahead by more than one painted frame's
+// worth of simulation time (skipFilm in QB1 and first person, skipAhead in
+// HC1): treated as a cut for apart and after so nobody keeps a stale pre-skip
+// offset on the first dead frames.
+export function shouldCutDeadJump({ loose, wasLoose, wasReplay, samePlay, lastPhase = null, lastT = null, t = 0, dt = 0, resultKind = null } = {}) {
+  if (!loose || wasLoose || wasReplay || !samePlay || lastT === null) return false;
+  const simDt = lastPhase === "presnap" && resultKind !== "delay" ? t : t - lastT;
+  return simDt > Math.max(dt, DT) + 1.5 * DT;
+}
 const GHOST_UNI = { jersey: "#9fb0c8", pants: "#9fb0c8", socks: "#9fb0c8", helmet: "#9fb0c8", stripe: "#9fb0c8", mask: "#9fb0c8", skin: "#9fb0c8", shoe: "#9fb0c8", glove: "#9fb0c8" };
 export const readColor = (n) => READ_COLORS[(n - 1) % READ_COLORS.length] || "#888";
 
@@ -465,6 +474,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   let deadTurnoverOrTd = false;
   let deadSpot = null;
   let wasLoose = false;
+  let wasReplay = false;
+  let lastPlay = null;
+  let lastPlayT = null;
+  let lastPlayPhase = null;
   let snapFrom = null;
 
   // The modeled character and the recorded motion, each used once its file
@@ -748,15 +761,40 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const dt = first ? 0 : Math.min(0.1, Math.max(0, now - drawnAt));
     drawnAt = now;
 
+    // (After the whistle the men keep off each other themselves.)
+    const loose = play.phase === "dead" && !ctx.replay;
+    const deadJump = shouldCutDeadJump({
+      loose,
+      wasLoose,
+      wasReplay,
+      samePlay: play === lastPlay,
+      lastPhase: lastPlayPhase,
+      lastT: lastPlayT,
+      t: play.t,
+      dt,
+      resultKind: play.result ? play.result.kind : null,
+    });
+    if (deadJump) {
+      ctx.snap = true;
+      apart.reset();
+    }
+    if (!ctx.replay) {
+      lastPlay = play;
+      lastPlayT = play.t;
+      lastPlayPhase = play.phase;
+    }
+    wasReplay = ctx.replay;
+
     const list = [];
     const ghostList = [];
+    const pLead = deadJump ? 0 : lead;
     // A receiver the simulation has just put on the ball is drawn easing
     // onto it.
     // (A tape that doesn't say what it is showing is timed from the frame the
     // ball is first drawn caught.)
-    const eased = catchEase.update(play, { now, lead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor });
+    const eased = deadJump ? null : catchEase.update(play, { now, lead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor });
     // And a back in the mesh is drawn stepping in to the ball.
-    const meshed = meshEase.update(play, now);
+    const meshed = meshEase.update(play, now, deadJump);
     // And a man who made the tackle from a step off, diving the rest.
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
@@ -765,8 +803,6 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // Before the snap a defender walks the steps the simulation gives him,
     // and the defense at the line sways (motion.js, createBefore).
     before.update(play, { now, cut: ctx.snap, scale: figScale, defense: theme && theme.defense });
-    // (After the whistle the men keep off each other themselves.)
-    const loose = play.phase === "dead" && !ctx.replay;
     const moved = [eased, meshed, lunged, ...out];
     const cold = !!(atm && (atm.time === "night" || atm.weather === "snow"));
     const item = (p, uni) => {
@@ -777,7 +813,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       const on = ctx.replay ? run : after.get(p.id) || run;
       // (A defender before the snap, on a step or swaying: createBefore.)
       const led = before.get(p.id);
-      const it = { p, uni, cold, build: buildOf(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, lead), y: aheadY(p, lead), v: on ? [on.vx, on.vy] : null };
+      const it = { p, uni, cold, build: buildOf(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
       if (on && on !== run) {
         it.x += on.dx;
         it.y += on.dy;

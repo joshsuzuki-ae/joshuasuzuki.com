@@ -2040,6 +2040,152 @@ test("delay of game keeps the ball spotted at the line and run-film / line cuts 
   assert.equal(shouldCarryPresnap({ ...base, deadKind: "delay", deadSpot: 40, los: 40 }), true, "delay replay at -5 yd keeps huddle carry");
 });
 
+test("reaching dead by a time jump cuts apart and after on skips without disturbing normal whistles, sack carries, or replays", async () => {
+  const m = await load();
+  const { shouldCutDeadJump } = await js("gameday/scene.js");
+  const { createRunFilm } = await js("sim/run-film.js");
+  const { createMotion, createApart, createAfter, createMeshEase, whoFalls, tacklePlan } = m.motion;
+  const DT = 1 / 60;
+
+  // Decision table for shouldCutDeadJump:
+  const base = { loose: true, wasLoose: false, wasReplay: false, samePlay: true, lastPhase: "yac", lastT: 1.0, t: 2.8, dt: DT, resultKind: "run" };
+  assert.equal(shouldCutDeadJump(base), true, "skipFilm jump to dead cuts");
+  assert.equal(shouldCutDeadJump({ ...base, lastPhase: "presnap", lastT: 5.5, t: 2.4, resultKind: "sack" }), true, "skip straight from presnap over live to dead cuts");
+  assert.equal(shouldCutDeadJump({ ...base, t: 1.0 + DT }), false, "normal 60 Hz whistle does not cut");
+  assert.equal(shouldCutDeadJump({ ...base, t: 1.0 + 2 * DT }), false, "normal 2-tick 60 Hz whistle does not cut");
+  assert.equal(shouldCutDeadJump({ ...base, dt: 0.1, t: 1.0 + 7 * DT }), false, "0.1 s stalled frame / hidden-tab whistle does not cut");
+  assert.equal(shouldCutDeadJump({ ...base, wasLoose: true }), false, "subsequent dead frames do not re-cut");
+  assert.equal(shouldCutDeadJump({ ...base, wasReplay: true }), false, "exiting teach tape / replay does not cut");
+  assert.equal(shouldCutDeadJump({ ...base, samePlay: false }), false, "fresh play object does not treat old clock as jump");
+  assert.equal(shouldCutDeadJump({ ...base, lastPhase: "presnap", lastT: 5.5, t: 5.5 + DT, resultKind: "delay" }), false, "delay of game at line does not cut");
+
+  // 1. Skipping a run film resets apart and meshEase so every player starts
+  //    within 0.001 yd (< 0.1 yd) of his simulated spot on frame 0 after skip.
+  {
+    const s = m.engine.createSnap(snapSetup(m, { seed: 111, los: 35, formation: "iPro", concept: "zoneRun", runType: "wideZone", coverage: "cover3" }));
+    const motion = createMotion();
+    const apart = createApart();
+    const after = createAfter();
+    const meshEase = createMeshEase();
+    let now = 0;
+    let lastT = s.t;
+    let lastPhase = s.phase;
+    const drawLive = (cut) => {
+      const ctx = { state: s, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap: cut, eyes: s.qb.id };
+      meshEase.update(s, now, false);
+      const list = [...s.offense, ...s.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null, fixed: p.id === s.qb.id }));
+      apart.update(list, 1, cut ? 0 : DT, cut, s.phase !== "presnap");
+      lastT = s.t;
+      lastPhase = s.phase;
+    };
+    drawLive(true);
+    m.engine.command(s, { type: "snap" });
+    while (s.phase !== "dead") {
+      m.engine.step(s);
+      now += DT;
+      if (s.phase !== "dead") drawLive(false);
+    }
+    const film = createRunFilm(s);
+    assert.ok(film, "expected run film");
+    for (let f = 0; f < 45 && !film.done; f++) {
+      film.step(DT);
+      now += DT;
+      if (!film.done) drawLive(false);
+    }
+    // Skip the rest of the run film without painting.
+    while (!film.done) film.step(DT);
+    now += DT;
+    const deadJump = shouldCutDeadJump({ loose: true, wasLoose: false, wasReplay: false, samePlay: true, lastPhase, lastT, t: s.t, dt: DT, resultKind: s.result?.kind });
+    assert.equal(deadJump, true, "run-film skip triggers deadJump");
+    if (deadJump) apart.reset();
+    const meshed = meshEase.update(s, now, deadJump);
+    assert.equal(meshed, null, "meshEase resets on deadJump");
+    after.update(s, { deadFor: 0, dt: DT, replay: false, fallers: whoFalls(s), down: null, bodies: [], apart, scale: 1, shoved: [], huddle: false, eyes: s.qb.id });
+    let maxOff = 0;
+    for (const p of [...s.offense, ...s.defense]) {
+      const on = after.get(p.id);
+      const d = on ? Math.hypot(on.dx, on.dy) : 0;
+      if (d > maxOff) maxOff = d;
+    }
+    assert.ok(maxOff < 0.001, `run-film skip left ${maxOff.toFixed(4)} yd offset on frame 0 (expected < 0.001)`);
+  }
+
+  // 2. Skipping during a sack resets stale pre-skip apart on frame 0 while
+  //    keeping the sack carry and fall starting cleanly from the sack spot;
+  //    a normal (non-skipped) sack keeps its apart handoff intact.
+  {
+    const setup = snapSetup(m, { seed: 10, los: 35, formation: "gunTrips", concept: "stick", coverage: "cover1", auto: true });
+    // Skipped sack
+    const s = m.engine.createSnap(setup);
+    const motion = createMotion();
+    const apart = createApart();
+    const after = createAfter();
+    let now = 0;
+    let lastT = s.t;
+    let lastPhase = s.phase;
+    const drawLive = (cut) => {
+      const ctx = { state: s, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap: cut };
+      const list = [...s.offense, ...s.defense].map((p) => ({ p, pose: motion.pose(p, ctx, now, null), x: p.x, y: p.y, v: null, fixed: false }));
+      apart.update(list, 1, cut ? 0 : DT, cut, s.phase !== "presnap");
+      lastT = s.t;
+      lastPhase = s.phase;
+    };
+    drawLive(true);
+    m.engine.command(s, { type: "snap" });
+    for (let f = 0; f < 45 && s.phase !== "dead"; f++) {
+      m.engine.step(s);
+      now += DT;
+      if (s.phase !== "dead") drawLive(false);
+    }
+    while (s.phase !== "dead") m.engine.step(s);
+    assert.equal(s.result.kind, "sack", "expected sack scenario");
+    now += DT;
+    const dj = shouldCutDeadJump({ loose: true, wasLoose: false, wasReplay: false, samePlay: true, lastPhase, lastT, t: s.t, dt: DT, resultKind: s.result.kind });
+    assert.equal(dj, true, "mid-play skip to sack triggers deadJump");
+    if (dj) apart.reset();
+    const fallers = whoFalls(s);
+    const plan = tacklePlan(s, fallers);
+    assert.ok(plan && plan.carry, "sack has tackle carry plan");
+    after.update(s, { deadFor: 0, dt: DT, replay: false, fallers, down: null, bodies: [], apart, scale: 1, shoved: [], huddle: false });
+    let maxFrame0 = 0;
+    for (const p of [...s.offense, ...s.defense]) {
+      const on = after.get(p.id);
+      if (on) maxFrame0 = Math.max(maxFrame0, Math.hypot(on.dx, on.dy));
+    }
+    assert.ok(maxFrame0 < 0.001, `skipped sack left ${maxFrame0.toFixed(4)} yd stale offset on frame 0`);
+    for (let k = 1; k <= 20; k++) {
+      after.update(s, { deadFor: k * DT, dt: DT, replay: false, fallers, down: null, bodies: [], apart, scale: 1, shoved: [], huddle: false });
+    }
+    const cCarry = after.get(plan.carrier);
+    const tCarry = after.get(plan.tackler);
+    assert.ok(Math.hypot(cCarry.dx, cCarry.dy) > 0.3 && Math.hypot(tCarry.dx, tCarry.dy) > 0.3, "skipped sack still carries QB and sacker cleanly after frame 0");
+
+    // Non-skipped sack: must NOT trigger deadJump and preserves apart handoff.
+    const s2 = m.engine.createSnap(setup);
+    const m2 = createMotion();
+    const ap2 = createApart();
+    let n2 = 0;
+    let lt2 = s2.t;
+    let lp2 = s2.phase;
+    const draw2 = (cut) => {
+      const ctx = { state: s2, lead: 0, huddle: false, fallers: null, deadFor: 0, replay: false, snap: cut };
+      const list = [...s2.offense, ...s2.defense].map((p) => ({ p, pose: m2.pose(p, ctx, n2, null), x: p.x, y: p.y, v: null, fixed: false }));
+      ap2.update(list, 1, cut ? 0 : DT, cut, s2.phase !== "presnap");
+      lt2 = s2.t;
+      lp2 = s2.phase;
+    };
+    draw2(true);
+    m.engine.command(s2, { type: "snap" });
+    while (s2.phase !== "dead") {
+      m.engine.step(s2);
+      n2 += DT;
+      if (s2.phase !== "dead") draw2(false);
+    }
+    const djNormal = shouldCutDeadJump({ loose: true, wasLoose: false, wasReplay: false, samePlay: true, lastPhase: lp2, lastT: lt2, t: s2.t, dt: DT, resultKind: s2.result.kind });
+    assert.equal(djNormal, false, "normal sack must not trigger deadJump");
+  }
+});
+
 test("the overlay: defensive tags avoid collisions and stay inside the viewport", async () => {
   const m = await load();
   const { placeTagBox, drawOverlay } = m.overlay;
