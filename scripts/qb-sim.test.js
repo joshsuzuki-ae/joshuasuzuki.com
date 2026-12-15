@@ -5156,7 +5156,7 @@ test("Two-Man: the trail men sit on the inside hip and undercut a slant, so it's
   assert.ok(two.yac <= one.yac + 1, `${two.yac.toFixed(1)} after the catch against Two-Man, ${one.yac.toFixed(1)} against Cover 1`);
 });
 
-test("the picture is the contest at the catch point, for every throw: the bracketed post reads covered, and late in the down Yankee's deep cross reads covered with everyone kept in and open with the back released (HC1 cases 7 and 8)", async () => {
+test("the picture is the contest at the catch point, for every throw: the bracketed post reads covered, and late in the down Yankee's deep cross stays covered both with everyone kept in and when only a checkdown is released (HC1 cases 7 and 8)", async () => {
   const m = await load();
   const { command, step, createSnap, readSnapshot } = m.engine;
   const base = { los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, knobs: m.knobs.KNOBS, auto: true };
@@ -5169,7 +5169,7 @@ test("the picture is the contest at the catch point, for every throw: the bracke
     }
   }
   assert.ok(posts >= 5, `${posts} posts studied`);
-  // Yankee's deep cross at 2.9 s against Cover 3: covered with two routes out, open with three.
+  // Yankee's deep cross at 2.9 s against Cover 3: a checkdown at 7 on 3 does not switch off spare-defender help.
   const at = (protection) => {
     let sum = 0;
     let n = 0;
@@ -5184,7 +5184,7 @@ test("the picture is the contest at the catch point, for every throw: the bracke
   };
   const kept = at("max");
   const released = at("check");
-  assert.ok(kept < 0.4 && released > kept + 0.2, `the deep cross at 2.9 s reads ${kept.toFixed(2)} kept in, ${released.toFixed(2)} released`);
+  assert.ok(kept < 0.4 && released < 0.4, `the deep cross at 2.9 s reads ${kept.toFixed(2)} kept in, ${released.toFixed(2)} with checkdown released`);
 });
 
 test("max protect: with everyone in and two routes out, the coverage helps on them through the whole down, so against plain coverage the best throw at any moment doesn't beat the same call with the back released (HC1 case 7, Yankee)", async () => {
@@ -6666,4 +6666,145 @@ test("man defender arrives and stays on a settled sideline outlet instead of spr
   assert.ok(tSettle !== null, "flat receiver settled after sideline work-back");
   assert.equal(oobDef, false, "man defender stayed in bounds while receiver worked back");
   assert.ok(maxAfterSettle < 2.5, `man defender stayed on settled receiver instead of sprinting through (max dist ${maxAfterSettle.toFixed(2)} yd)`);
+});
+
+test("deep cross defense: hook carry with safety over top, blocking-man rob at crosser depth, backside corner squeeze, and 7-on-3 spare help with no defender out of bounds", async () => {
+  const m = await load();
+  const fld = await sim("field.js");
+  const { command, step, createSnap, readSnapshot } = m.engine;
+  const knobs = { ...m.knobs.KNOBS, rushTime: 50 };
+  const base = { los: 35, ballX: fld.CENTER_X, dir: 1, down: 1, togo: 10, knobs, auto: true };
+
+  // 1. Hook defender walls and carries deepCross across the field with a safety over the top (13 Leak Shot vs Cover 3,
+  //    both in standard 7-on-3 help mode and in 4-route carryCross mode on PA Crossers).
+  {
+    const s = createSnap({ ...base, seed: 7, formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "cover3", protection: "max" });
+    command(s, { type: "snap" });
+    const cross = s.receivers.find((r) => r.routeKey === "deepCross");
+    assert.ok(cross, "found deepCross on 13 Leak Shot");
+    let underTicks = 0;
+    let overTopTicks = 0;
+    for (let i = 0; i < 240 && s.phase === "live"; i++) {
+      step(s);
+      if (s.t >= 1.5 && s.t <= 3.0) {
+        const under = s.defense.find((d) => {
+          const z = d.ai.assign.t === "zone" && s.zones[d.ai.assign.zone];
+          return !d.rush && z && z.kind !== "deep" && d.y <= cross.y + 1.5 && Math.hypot(d.x - cross.x, d.y - cross.y) < 6.5;
+        });
+        if (under) underTicks++;
+        const overTop = s.defense.find((d) => {
+          const z = d.ai.assign.t === "zone" && s.zones[d.ai.assign.zone];
+          return !d.rush && z && z.kind === "deep" && d.y >= cross.y - 1 && Math.hypot(d.x - cross.x, d.y - cross.y) < 9.5;
+        });
+        if (overTop) overTopTicks++;
+      }
+    }
+    assert.ok(underTicks >= 10, `expected hook defender carrying underneath deepCross on 13 Leak Shot, saw ${underTicks} ticks`);
+    assert.ok(overTopTicks >= 10, `expected deep safety over top of deepCross on 13 Leak Shot, saw ${overTopTicks} ticks`);
+
+    const p = createSnap({ ...base, seed: 7, formation: "iPro", concept: "paCrossers", kill: "paCrossers", coverage: "cover3" });
+    command(p, { type: "snap" });
+    const pCross = p.receivers.find((r) => r.routeKey === "deepCross");
+    let carryTicks = 0;
+    for (let i = 0; i < 240 && p.phase === "live"; i++) {
+      step(p);
+      if (p.t >= 1.5 && p.t <= 3.0) {
+        const carrier = p.defense.find((d) => !d.rush && d.ai.carryOver === pCross.id);
+        if (carrier && Math.hypot(carrier.x - pCross.x, carrier.y - pCross.y) < 7.5) carryTicks++;
+      }
+    }
+    assert.ok(carryTicks >= 10, `expected hook carryCross defender tracking deepCross on PA Crossers, saw ${carryTicks} ticks`);
+  }
+
+  // 2. A man defender whose assignment stays in to block helps underneath at the crosser's depth rather than 8.5 yd (13 Leak Shot vs twoMan).
+  {
+    const s = createSnap({ ...base, seed: 7, formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "twoMan", protection: "max" });
+    command(s, { type: "snap" });
+    const cross = s.receivers.find((r) => r.routeKey === "deepCross");
+    const droppers = s.defense.filter((d) => {
+      if (d.rush || d.ai.assign.t !== "man") return false;
+      const man = s.byId[d.ai.assign.targetId];
+      return man && man.route && man.route.block;
+    });
+    assert.ok(droppers.length >= 1, "found man defender assigned to a blocker");
+    let robbedDeep = false;
+    for (let i = 0; i < 240 && s.phase === "live"; i++) {
+      step(s);
+      if (s.t >= 1.6 && s.t <= 3.0) {
+        for (const d of droppers) {
+          if (d.y - s.los >= 12 && Math.hypot(d.x - cross.x, d.y - cross.y) < 6.5) robbedDeep = true;
+        }
+      }
+    }
+    assert.ok(robbedDeep, "man defender on a blocker should climb past 8.5 yd to rob deepCross at its depth");
+  }
+
+  // 3. Backside deep corner with no vertical threat on his side squeezes an incoming deepCross into his half (13 Leak Shot vs Cover 4),
+  //    while a corner facing a vertical on his side (verts vs Cover 4) stays over his vertical threat.
+  {
+    const s = createSnap({ ...base, seed: 7, formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "cover4", protection: "max" });
+    command(s, { type: "snap" });
+    const cross = s.receivers.find((r) => r.routeKey === "deepCross");
+    let squeezed = false;
+    for (let i = 0; i < 240 && s.phase === "live"; i++) {
+      step(s);
+      if (s.t >= 1.8 && s.t <= 3.2) {
+        const cb = s.defense.find((d) => {
+          const z = d.ai.assign.t === "zone" && s.zones[d.ai.assign.zone];
+          return !d.rush && z && z.kind === "deep" && d.pos === "CB" && (cross.x - s.ballX) * (z.lx - s.ballX) > 0;
+        });
+        if (cb && Math.hypot(cb.x - cross.x, cb.y - cross.y) < 7.0) squeezed = true;
+      }
+    }
+    assert.ok(squeezed, "backside deep corner with no vertical on his side should squeeze incoming deepCross");
+
+    const v = createSnap({ ...base, seed: 7, formation: "gunTrips", concept: "verts", kill: "verts", coverage: "cover4" });
+    command(v, { type: "snap" });
+    const goR = v.receivers.find((r) => r.routeKey === "go");
+    let cbNearGo = 0;
+    for (let i = 0; i < 180 && v.phase === "live"; i++) {
+      step(v);
+      if (v.t >= 1.6 && v.t <= 2.6) {
+        const cb = v.defense.find((d) => !d.rush && d.pos === "CB" && (goR.x - v.ballX) * (d.x - v.ballX) > 0);
+        if (cb && cb.y >= goR.y - 1 && Math.hypot(cb.x - goR.x, cb.y - goR.y) < 9.0) cbNearGo++;
+      }
+    }
+    assert.ok(cbNearGo >= 10, `corner facing a vertical on his side must stay on top of go (saw ${cbNearGo} ticks)`);
+  }
+
+  // 4. Spare-defender help counts threatening routes: 13 Leak Shot with 2-yard flat outlets (7 on 3) still keeps help active.
+  {
+    let sumOpen = 0;
+    let n = 0;
+    for (let seed = 10; seed < 18; seed++) {
+      const s = createSnap({ ...base, seed, formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "cover2", protection: "max" });
+      command(s, { type: "snap" });
+      for (let i = 0; i < 240 && s.phase === "live" && s.t < 2.9; i++) step(s);
+      const q = readSnapshot(s).find((x) => s.byId[x.id].routeKey === "deepCross");
+      if (q) (sumOpen += q.open), n++;
+    }
+    assert.ok(n > 0 && sumOpen / n < 0.35, `13 Leak Shot deepCross vs Cover 2 with 2-yd flat outlets should stay bracketed at 2.9 s (open=${(sumOpen / Math.max(1, n)).toFixed(2)})`);
+  }
+
+  // 5. No defender steps out of bounds across sideline-pushing deep-cross and boot snaps.
+  const oobCases = [
+    { formation: "tight13", concept: "leakShot", coverage: "cover3", ballX: fld.HASH_LEFT, protection: "max" },
+    { formation: "tight13", concept: "leakShot", coverage: "cover4", ballX: fld.HASH_RIGHT, protection: "max" },
+    { formation: "iPro", concept: "yankee", coverage: "cover2", ballX: fld.HASH_RIGHT, protection: "check" },
+    { formation: "aceTwins", concept: "paBoot", coverage: "cover3", ballX: fld.HASH_LEFT },
+    { formation: "aceTwins", concept: "paBoot", coverage: "cover1", ballX: fld.HASH_RIGHT },
+    { formation: "aceTwins", concept: "overWheel", coverage: "palms", ballX: fld.HASH_LEFT },
+  ];
+  for (const c of oobCases) {
+    for (const seed of [3, 17, 41]) {
+      const s = createSnap({ ...base, seed, ballX: c.ballX, formation: c.formation, concept: c.concept, kill: c.concept, coverage: c.coverage, ...(c.protection ? { protection: c.protection } : {}) });
+      command(s, { type: "snap" });
+      for (let i = 0; i < 260 && s.phase !== "dead"; i++) {
+        step(s);
+        for (const d of s.defense) {
+          assert.ok(d.x >= 0 && d.x <= fld.FIELD_WIDTH, `${c.concept}/${c.coverage} seed=${seed} t=${s.t.toFixed(2)} ${d.id} stepped OOB at x=${d.x.toFixed(2)}`);
+        }
+      }
+    }
+  }
 });
