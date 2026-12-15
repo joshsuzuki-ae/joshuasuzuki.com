@@ -2649,10 +2649,11 @@ test("?fake=turn switch turns the helmet to the back through the mesh on under-c
   }
 });
 
-test("playDiagram title and SHIFT! barks agree with the engine across all playbooks, motions, checks, and Johnson's Daily snaps", async () => {
-  const [{ PLAYBOOKS, PLAYBOOK_ORDER, bookSetup }, { KNOBS }, { createSnap, command, step }, { CENTER_X }, { fitPlayName }, { createGame, snapSetup }, { unpack }, { dailyRequest }, { playDiagram }] = await Promise.all([
-    sim("playbooks.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), sim("offense.js"), sim("game.js"), load("js/app/first-snaps.js"), load("js/app/daily-request.js"), fp("play-card.js"),
+test("playDiagram title, snapPlayName, wristbandRows, and SHIFT! barks agree across all playbooks, motions, checks, and Johnson's Daily snaps", async () => {
+  const [{ PLAYBOOKS, PLAYBOOK_ORDER, bookSetup }, { KNOBS }, { createSnap, command, step }, { CENTER_X }, { createGame, snapSetup }, { unpack }, { dailyRequest }, { snapPlayName, wristbandRows }, { snapPlayName: panelSnapPlayName }, { playDiagram }] = await Promise.all([
+    sim("playbooks.js"), sim("knobs.js"), sim("engine.js"), sim("field.js"), sim("game.js"), load("js/app/first-snaps.js"), load("js/app/daily-request.js"), load("js/app/snap-flow.js"), load("js/ui/panels.js"), fp("play-card.js"),
   ]);
+  assert.equal(panelSnapPlayName, snapPlayName, "panels.js re-exports snap-flow.js snapPlayName");
   const motions = [undefined, null, { type: "shift" }, { type: "across" }, { type: "return" }, { type: "jet" }];
   let checked = 0;
   for (const b of PLAYBOOK_ORDER) {
@@ -2662,11 +2663,14 @@ test("playDiagram title and SHIFT! barks agree with the engine across all playbo
         for (const motion of motions) {
           checked++;
           const st = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: fm, dir: 1, concept: play.concept, runType: play.runType, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup(b, play, fm), ...(motion !== undefined ? { motion } : {}), fullCall: true });
-          const diag = playDiagram(st, { play });
+          const sc = { play, book: b };
+          const diag = playDiagram(st, sc);
           const actualShift = !!(st.motionMan && st.motionType === "shift");
-          const expectedTitle = fitPlayName(play.name, { formation: st.formation, motion: st.motionMan ? st.motionType : null, shift: actualShift });
+          const expectedTitle = snapPlayName(st, sc);
+          const realTile = wristbandRows(st, sc).rows.find((r) => r.real);
           const callConcept = st.call.find((t) => t.kind === "concept")?.text;
-          assert.equal(diag.title, expectedTitle, `${b}/${play.name}/${fm} motion=${motion ? motion.type : String(motion)}: card title "${diag.title}" matches panels fitPlayName "${expectedTitle}"`);
+          assert.equal(diag.title, expectedTitle, `${b}/${play.name}/${fm} motion=${motion ? motion.type : String(motion)}: card title "${diag.title}" matches snapPlayName "${expectedTitle}"`);
+          assert.equal(realTile && realTile.name, expectedTitle, `${b}/${play.name}/${fm}: wristband real tile agrees with snapPlayName`);
           if (!actualShift) {
             assert.equal(diag.title, callConcept, `${b}/${play.name}/${fm} non-shift: card title "${diag.title}" matches s.call "${callConcept}"`);
             assert.ok(!/\bshift\b/i.test(diag.title), `${b}/${play.name}/${fm} non-shift: no Shift leak in card title`);
@@ -2683,15 +2687,15 @@ test("playDiagram title and SHIFT! barks agree with the engine across all playbo
   const slantFlat = PLAYBOOKS.johnson.plays.find((p) => p.concept === "slantFlat");
   for (const mType of [undefined, null, "across", "return", "jet", "shift"]) {
     const st = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: "gunTrips", dir: 1, concept: slantFlat.concept, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup("johnson", slantFlat, "gunTrips"), ...(mType !== undefined ? { motion: mType ? { type: mType } : null } : {}), fullCall: true });
-    assert.equal(playDiagram(st, { play: slantFlat }).title, "Slant-Flat", `Johnson gunTrips ${String(mType)} reads Slant-Flat without Shift`);
+    assert.equal(playDiagram(st, { play: slantFlat, book: "johnson" }).title, "Slant-Flat", `Johnson gunTrips ${String(mType)} reads Slant-Flat without Shift`);
   }
   const stUcShift = createSnap({ seed: 42, knobs: KNOBS, auto: true, ballX: CENTER_X, formation: "ucDoubles", dir: 1, concept: slantFlat.concept, kill: "stick", coverage: "cover3", los: 40, down: 1, togo: 10, book: bookSetup("johnson", slantFlat, "ucDoubles"), motion: { type: "shift" }, fullCall: true });
   assert.equal(stUcShift.motionType, "shift", "ucDoubles shift assigns a shifting man");
-  assert.equal(playDiagram(stUcShift, { play: slantFlat }).title, "Shift Slant-Flat", "Johnson ucDoubles actual shift keeps Shift Slant-Flat");
+  assert.equal(playDiagram(stUcShift, { play: slantFlat, book: "johnson" }).title, "Shift Slant-Flat", "Johnson ucDoubles actual shift keeps Shift Slant-Flat");
   command(stUcShift, { type: "audible", concept: "mesh" });
-  assert.equal(playDiagram(stUcShift, { play: slantFlat }).title, "Mesh", "checking to Mesh reads Mesh without Bunch or Shift");
+  assert.equal(playDiagram(stUcShift, { play: slantFlat, book: "johnson" }).title, "Mesh", "checking to Mesh reads Mesh without Bunch or Shift");
 
-  // Sweep all 45 shipped Daily first snaps for Johnson: card title, s.call, and SHIFT! bark must all agree with actual shift
+  // Sweep all 45 shipped Daily first snaps for Johnson: card title, snapPlayName, wristband real tile, s.call, and SHIFT! bark must all agree
   const snapsDir = path.join(ROOT, "qb", "data", "first-snaps");
   const dates = fs.readdirSync(snapsDir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", "")).sort();
   let jan3Checked = false;
@@ -2705,9 +2709,13 @@ test("playDiagram title and SHIFT! barks agree with the engine across all playbo
     const st = createSnap(snapSetup(g, sc));
     const actualShift = !!(st.motionMan && st.motionType === "shift");
     const diag = playDiagram(st, sc);
+    const liveName = snapPlayName(st, sc);
+    const realTile = wristbandRows(st, sc).rows.find((r) => r.real);
     const callText = st.call.map((t) => t.text).join(" · ");
     const callConcept = st.call.find((t) => t.kind === "concept")?.text;
-    assert.equal(diag.title, callConcept, `Johnson ${date}: card title "${diag.title}" matches s.call concept "${callConcept}"`);
+    assert.equal(diag.title, liveName, `Johnson ${date}: card title "${diag.title}" agrees with snapPlayName "${liveName}"`);
+    assert.equal(realTile && realTile.name, liveName, `Johnson ${date}: wristband real tile agrees with snapPlayName "${liveName}"`);
+    if (!actualShift) assert.equal(diag.title, callConcept, `Johnson ${date}: non-shift card title "${diag.title}" matches s.call concept "${callConcept}"`);
     assert.equal(/\bshift\b/i.test(callText), actualShift, `Johnson ${date}: s.call Shift word matches actual shift (${actualShift})`);
     command(st, { type: "set" });
     let sawShiftBark = false;
@@ -2730,10 +2738,124 @@ test("playDiagram title and SHIFT! barks agree with the engine across all playbo
       dec19Checked = true;
       assert.equal(actualShift, true, "Johnson Dec 19 has Y-Shift");
       assert.equal(sawShiftBark, true, "Johnson Dec 19 fires SHIFT! bark");
-      assert.equal(diag.title, "Slant-Flat", "Johnson Dec 19 card title agrees with s.call concept Slant-Flat");
+      assert.equal(diag.title, "Shift Slant-Flat", "Johnson Dec 19 card title recovers Shift Slant-Flat via snapPlayName");
     }
   }
   assert.ok(jan3Checked && dec19Checked, "checked both Johnson Jan 3 (non-shift) and Dec 19 (Y-Shift)");
+});
+
+test("first-person Situations propagate stopClock through situations-flow and surface #184 danger-play clock wording", async () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const startSnapCalls = mainSrc.match(/\bstartSnap\s*\(/g) || [];
+  assert.equal(startSnapCalls.length, 1, "first person only calls startSnap for the static menu preview; all live snaps go through snap-flow / situations-flow");
+  assert.match(mainSrc, /app\.preview\s*=\s*startSnap\(/, "the lone startSnap call in main.js is the menu preview");
+
+  const [
+    { SNAP_OPTIONS },
+    { createGameEvents },
+    { createSnapFlow },
+    { createSituationsController },
+    { createTendencies },
+    { analyzeSnap },
+    { gradeSnap },
+    { createSnap, command, step },
+    { KNOBS },
+    { HASH_RIGHT },
+    { needsClockStop },
+    { eyesLine },
+  ] = await Promise.all([
+    fp("options.js"),
+    load("js/app/game-events.js"),
+    load("js/app/snap-flow.js"),
+    load("js/app/situations-flow.js"),
+    load("js/app/tendencies.js"),
+    sim("oracle.js"),
+    sim("grading.js"),
+    sim("engine.js"),
+    sim("knobs.js"),
+    sim("field.js"),
+    sim("series.js"),
+    fp("eyes.js"),
+  ]);
+
+  function makeHarness() {
+    const app = { game: null, state: null, scenario: null, knobs: null, huddle: false, paused: false, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, menu: null };
+    const prefs = { playbook: "shanahan", terminology: "book", huddleStyle: "standard" };
+    const oracle = { daily: () => Promise.resolve({ scenarios: [], weather: null }), analyze: (setup) => Promise.resolve(analyzeSnap(setup)), replace: () => Promise.resolve(null), warmKeys: () => {} };
+    const noop = () => {};
+    let sitCtrl = null;
+    const sitHooks = {
+      onBeforeSnap: () => sitCtrl && sitCtrl.onBeforeSnap(),
+      tickPresnap: (dt) => sitCtrl && sitCtrl.tickPresnap(dt),
+      applyCommandCost: (d) => sitCtrl && sitCtrl.applyCommandCost(d),
+      onSnapCompleted: (e) => sitCtrl && sitCtrl.onSnapCompleted(e),
+    };
+    const ui = {
+      refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop, situationSummary: noop,
+      snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop, lowerThird: noop, hideLowerThird: noop, dots: noop, replayStarted: noop, tape: noop,
+      radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
+    };
+    const flow = createSnapFlow({ app, events: createGameEvents(), oracle, sitHooks, prefs, savePrefs: noop, tendencies: createTendencies(null), dateKey: "2026-12-13", ui, clock: { now: () => 0, later: () => 1, cancel: noop } });
+    sitCtrl = createSituationsController({ app, flow, prefs, ui });
+    return { app, sitCtrl };
+  }
+
+  // Two-minute hurry sets stopClock = needsClockStop(series, goal) = true
+  const hurry = makeHarness();
+  const hGame = hurry.sitCtrl.start("sb36-patriots-no-timeouts-fg", { seed: "fp-stop-1", asyncAnalyze: false, snapOptions: { ...SNAP_OPTIONS } });
+  assert.equal(needsClockStop(hGame.sitGame.series, hGame.situation.goal), true);
+  assert.equal(hurry.app.state.stopClock, true, "first-person two-minute hurry sets stopClock=true");
+
+  // Four-minute run-out keeps stopClock = false
+  const runOut = makeHarness();
+  const rGame = runOut.sitCtrl.start("2003-div-patriots-138-edge", { seed: "fp-stop-2", asyncAnalyze: false, snapOptions: { ...SNAP_OPTIONS } });
+  assert.equal(needsClockStop(rGame.sitGame.series, rGame.situation.goal), false);
+  assert.equal(runOut.app.state.stopClock, false, "first-person run-out sets stopClock=false");
+
+  // Under SNAP_OPTIONS, stopClock=false slows and works back inside SIDELINE_OUTLET while stopClock=true holds SIDELINE_PAINT and steps out
+  const baseSetup = { ...SNAP_OPTIONS, seed: 7, knobs: KNOBS, auto: true, ballX: HASH_RIGHT, formation: "gunTrips", dir: 1, concept: "slantFlat", kill: "stick", coverage: "cover3", los: 65, down: 1, togo: 10 };
+  const sNormal = createSnap({ ...baseSetup, stopClock: false });
+  const sStop = createSnap({ ...baseSetup, stopClock: true });
+  for (const s of [sNormal, sStop]) {
+    command(s, { type: "snap" });
+    const flat = s.receivers.find((r) => r.routeKey === "flat");
+    let threw = false;
+    for (let i = 0; i < 420 && s.phase !== "dead"; i++) {
+      step(s, 1 / 60);
+      if (!threw && s.t >= 2.6) {
+        command(s, { type: "look", id: flat.id });
+        command(s, { type: "throw", id: flat.id, throwType: "bullet" });
+        threw = true;
+      }
+    }
+  }
+  assert.equal(sNormal.result.kind, "complete");
+  assert.equal(sNormal.throwInfo.targetClock.workingBack, true, "normal flat works back inside SIDELINE_OUTLET under SNAP_OPTIONS");
+  assert.ok(sNormal.throwInfo.targetClock.edge >= 2.5, `normal flat stays inside SIDELINE_OUTLET (edge=${sNormal.throwInfo.targetClock.edge.toFixed(2)} yd)`);
+  assert.equal(sStop.result.kind, "complete");
+  assert.equal(sStop.throwInfo.targetClock.workingBack, false, "stopClock flat does not work back inside");
+  assert.ok(sStop.throwInfo.targetClock.edge <= 1.8, `stopClock flat holds the sideline paint (edge=${sStop.throwInfo.targetClock.edge.toFixed(2)} yd)`);
+  assert.equal(sStop.result.oob, true, "stopClock flat steps out of bounds under SNAP_OPTIONS");
+
+  // Verify the 0:12 no-timeout in-bounds tackle grades as a Danger play and eyesLine does not praise it
+  const sDanger = createSnap({ ...baseSetup, stopClock: true });
+  sDanger.analysis = analyzeSnap(sDanger.setup);
+  const rdIn = sDanger.analysis.reads.find((r) => r.route === "slant") || sDanger.analysis.reads[0];
+  sDanger.phase = "dead";
+  sDanger.t = 1.6;
+  sDanger.throwInfo = { t: 1.4, targetId: rdIn.id, type: "bullet", pressure: "clean", hit: false, late: 0, readSnapshot: [] };
+  sDanger.result = { kind: "complete", catcher: rdIn.id, yards: 6, td: false, oob: false, t: 2.0 };
+  sDanger.clockCtx = {
+    series: { quarter: 4, clock: 12, running: false, timeouts: 0, oppTimeouts: 1, us: 17, them: 20, down: 1, togo: 10, los: 65, playClock: 40 },
+    goal: "fg",
+  };
+  const gDanger = gradeSnap(sDanger);
+  assert.ok(gDanger.play <= -1, `0:12 no-TO tackle in bounds grades as Danger play (got ${gDanger.play})`);
+  assert.equal(gDanger.label, "Danger play", "danger-play label matches resultCard tag");
+  assert.match(gDanger.why, /^Tackled in bounds short of the goal with no timeouts and 0:12 left: no time for another snap\./, `danger-play why uses #184 wording (got: ${gDanger.why})`);
+  const fakeWatch = { plays: true, target: rdIn.id, sep: 8, mid: { id: "d_FS" }, jumped: { id: "o_H", t: 1.0 }, onIt: {}, open: 0.6 };
+  const eye = eyesLine(fakeWatch, sDanger, true, gDanger);
+  assert.ok(!eye || !/That is the way to throw it\./.test(eye.card), "eyesLine never praises a clock-danger play");
 });
 
 test("handoff run film holds off recording the snap in Daily until endFilm without stale length-1 workarounds", () => {

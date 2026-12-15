@@ -4,9 +4,10 @@
 // The model builder and toggle state have no DOM dependencies so tests run
 // under Node.
 import { FIELD_WIDTH, HASH_LEFT, HASH_RIGHT } from "../../js/sim/field.js";
-import { CONCEPTS, DROPS, FORMATIONS, fitPlayName } from "../../js/sim/offense.js";
+import { CONCEPTS, DROPS, FORMATIONS } from "../../js/sim/offense.js";
 import { ROUTES, buildRoutePath } from "../../js/sim/routes.js";
 import { motionPath } from "../../js/sim/engine.js";
+import { snapPlayName } from "../../js/app/snap-flow.js";
 import { h } from "../../js/ui/dom.js";
 
 const CUT_KEEP = new Set(["personnel", "formation", "strength", "motion", "concept"]);
@@ -78,12 +79,7 @@ export function playDiagram(state, scenario = null) {
   const c = CONCEPTS[state.concept];
   const f = FORMATIONS[state.formation];
   const d = DROPS[state.dropKey];
-  const hasShift = !!(state.motionMan && state.motionType === "shift");
-  const bookName = state.book && state.book.conceptNames && state.book.conceptNames[state.concept];
-  const title =
-    scenario && scenario.play && !state.killed && !state.audibled
-      ? fitPlayName(scenario.play.name, { formation: state.formation, motion: state.motionMan ? state.motionType : null, shift: hasShift })
-      : fitPlayName(bookName || (c ? c.name : state.concept), { formation: state.formation });
+  const title = snapPlayName(state, scenario) || (c ? c.name : state.concept);
   const sideWord = state.dir > 0 ? "Right" : "Left";
   const subtitle = `${f ? f.name : state.formation} ${sideWord}${d ? ` · ${d.name}` : ""}`;
   const tags = [];
