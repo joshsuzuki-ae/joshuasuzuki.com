@@ -4005,9 +4005,9 @@ test("answer keys: the answer and each sound read worth a plus with no later bea
   }
   assert.ok(studied >= 8, `${studied} later moments studied, ${blocked} sacked first`);
   // Burner Post: the post on its beat is the answer; a hitch later the defender has taken it back.
-  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-09-19", playbook: "shanahan", terminology: "book" });
-  const bp = game.scenarios[3];
-  assert.equal(bp.concept, "burnerPost", "Shanahan's 19 Sep Daily, snap 4, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
+  const game = m.game.createGame("daily", m.knobs.KNOBS, { dateKey: "2026-09-30", playbook: "shanahan", terminology: "book" });
+  const bp = game.scenarios[1];
+  assert.equal(bp.concept, "burnerPost", "Shanahan's 30 Sep Daily, snap 2, is still Burner Post; if the draw moved, re-pin to a Burner Post whose post drops off a hitch late");
   const post = bp.analysis.reads[0];
   assert.ok(post.route === "post" && post.later, `${post.route}`);
   assert.ok(post.later.value < 0.62 * post.value, `a hitch late the post is not sound: ${post.later.value.toFixed(2)} against ${post.value.toFixed(2)}`);
