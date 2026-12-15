@@ -10,7 +10,7 @@ import { situationClockTools, situationPickerModal, situationScorebug, situation
 import { SITUATIONS, startSituation } from "../qb/js/sim/situations.js";
 import { applyPlay, playDuration } from "../qb/js/sim/series.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER, bookSetup, bookPackages, pickBookPlay, hasShortFirstRead, bookConceptName } from "../qb/js/sim/playbooks.js";
-import { FORMATIONS, CONCEPTS, conceptRoutes, fitPlayName } from "../qb/js/sim/offense.js";
+import { FORMATIONS, CONCEPTS, conceptRoutes, fitPlayName, sheetCall } from "../qb/js/sim/offense.js";
 import { ROUTES } from "../qb/js/sim/routes.js";
 import { callTokens, relayTokens } from "../qb/js/app/call-flow.js";
 import { buildScenario, createGame, snapSetup } from "../qb/js/sim/game.js";
@@ -1202,6 +1202,16 @@ test("Checked calls use the book's own concept name in label, relay, and line re
       assert.deepEqual(callClipGroups(rel, relayHas).missing, [], `${book}/${pkg.formation} opening relay clips`);
     }
   }
+
+  // sheetCall fits Shift only when the call carries a shift (Johnson's static scripts with motion: null drop "Shift").
+  const jBook = bookSetup("johnson", null);
+  const jStatic = sheetCall({ book: jBook, formation: "gunTrips", dir: -1, motion: null, play: "Shift Slant-Flat", protection: { slide: 1, count: 6 } });
+  assert.equal(jStatic.map((t) => t.text).join(", "), "11, Gun Trips Left, 2 Jet, Slant-Flat");
+  assert.deepEqual(callClipGroups(jStatic, has).missing, [], "sheetCall static Johnson slant-flat audio");
+  const jShift = sheetCall({ book: jBook, formation: "gunTrips", dir: -1, motion: null, shift: true, play: "Shift Slant-Flat", protection: { slide: 1, count: 6 } });
+  assert.equal(jShift.map((t) => t.text).join(", "), "11, Gun Trips Left, 2 Jet, Shift Slant-Flat");
+  const jYShift = sheetCall({ book: jBook, formation: "gunDoubles", dir: -1, motion: { label: "Y", type: "shift" }, play: "Shift Slant-Flat", protection: { slide: 1, count: 6 } });
+  assert.equal(jYShift.map((t) => t.text).join(", "), "11, Gun Doubles Left, Y Shift, 2 Jet, Slant-Flat");
 });
 
 test("Situations run film holds scorebug, barks, sounds, and holds until the run ends or is skipped", () => {

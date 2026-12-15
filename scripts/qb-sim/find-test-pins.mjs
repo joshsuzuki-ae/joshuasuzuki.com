@@ -62,14 +62,19 @@ const FINDERS = {
     }
     return null;
   },
-  // "first person's Daily: every snap has a key under its options…": two Johnson December Dailies with a
+  // "first person's Daily: every snap has a key under its options…": two Johnson Dailies with a
   // snap no call answers under first person's options.
   firstPersonKeyless() {
     const out = [];
-    for (let day = 1; day <= 31 && out.length < 2; day++) {
-      const game = createGame("daily", KNOBS, { dateKey: december(day), playbook: "johnson", terminology: "book" });
+    const dates = [
+      ...Array.from({ length: 31 }, (_, i) => december(i + 1)),
+      ...Array.from({ length: 31 }, (_, i) => `2027-01-${String(i + 1).padStart(2, "0")}`),
+    ];
+    for (const dateKey of dates) {
+      if (out.length >= 2) break;
+      const game = createGame("daily", KNOBS, { dateKey, playbook: "johnson", terminology: "book" });
       const fp = { ...game, options: { ...game.options, snapOptions: FIRST_PERSON } };
-      if (game.scenarios.some((sc) => { const an = analyzeSnap(snapSetup(fp, sc), { variants: 8 }); return !(an && an.bestId); })) out.push(december(day));
+      if (game.scenarios.some((sc) => { const an = analyzeSnap(snapSetup(fp, sc), { variants: 8 }); return !(an && an.bestId); })) out.push(dateKey);
     }
     return out;
   },

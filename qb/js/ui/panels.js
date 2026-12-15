@@ -43,7 +43,7 @@ export function situationCard(app) {
   const f = FORMATIONS[state.formation];
   let context = "";
   if (game.mode === "daily" && scenario.score !== undefined) context = scoreText(scenario);
-  const hasShift = !!(state.book && state.book.mechanics && state.book.mechanics.includes("shiftSystem") && !(state.setup && state.setup.motion === null));
+  const hasShift = !!(state.motionMan && state.motionType === "shift");
   const playLabel = scenario.play && !state.killed && !state.audibled
     ? fitPlayName(scenario.play.name, { formation: state.formation, motion: state.motionMan ? state.motionType : null, shift: hasShift })
     : conceptLabel(state, state.concept);

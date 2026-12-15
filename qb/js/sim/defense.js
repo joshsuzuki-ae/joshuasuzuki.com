@@ -313,10 +313,11 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
       p &&
       p.pos === "TE" &&
       ((role === "FS" && shell !== "1") || (role === "SS" && (showPressure || shell === "2" || (p.x - ballX) * s < 0)));
-    if (p && (wide || condensedWr || inlineTeMismatch)) {
-      const side = p.x < ballX ? -1 : 1;
-      const depth = !wide && inlineTeMismatch ? (showPressure ? 5 : 6.8) : showPressure ? 2 : pos === "LB" ? 4.5 : 5;
-      return { x: p.x - side * 1, y: los + depth };
+    const zeroBackMan = showPressure && !wide && (role === "FS" || role === "SS") && p && (p.pos === "RB" || p.pos === "FB");
+    if (p && (wide || condensedWr || inlineTeMismatch || zeroBackMan)) {
+      const side = Math.abs(p.x - ballX) > 0.25 ? (p.x < ballX ? -1 : 1) : s;
+      const depth = zeroBackMan ? 5.2 : !wide && inlineTeMismatch ? (showPressure ? 5 : 6.8) : showPressure ? 2 : pos === "LB" ? 4.5 : 5;
+      return { x: zeroBackMan ? p.x + side * 0.6 : p.x - side * 1, y: los + depth };
     }
   }
   if (role === "LCB" || role === "RCB") {
@@ -360,9 +361,10 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
       const bx = r ? (r.x + ballX) / 2 : ballX + s * 5;
       return { x: bx, y: los + 8 };
     }
-    // Zero shell: both safeties walked down over the inside receivers.
-    const r = rec(side > 0 ? "R2" : "L2") || rec(side > 0 ? "R1" : "L1");
-    const bx = r ? r.x - side * 1 : ballX + side * 5;
+    // Zero shell: walk down over the #2 receiver on this side, or to the box
+    // edge when only #1 is out wide (where the corner already sits).
+    const r = rec(side > 0 ? "R2" : "L2");
+    const bx = r ? r.x - side * 1 : ballX + side * 3.5;
     return { x: bx, y: los + 6 };
   }
   // Linebackers.

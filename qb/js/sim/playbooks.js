@@ -1,4 +1,4 @@
-import { CONCEPTS, FORMATIONS, fitPlayName } from "./offense.js";
+import { CONCEPTS, FORMATIONS, fitPlayName, motionAllowed } from "./offense.js";
 import { ROUTES } from "./routes.js";
 
 // Selectable offenses modeled on NFL play-callers' systems (docs: coach-playbooks.md).
@@ -176,7 +176,6 @@ function killFor(book, play) {
 const PACKAGE_ORDER = ["quick", "dropback", "screen", "rpo", "pa", "trick"];
 export function bookPackages(bookId) {
   const book = PLAYBOOKS[bookId] || PLAYBOOKS[DEFAULT_PLAYBOOK];
-  const shift = book.mechanics.includes("shiftSystem");
   return book.plays
     .filter((p) => p.type !== "run")
     .sort((a, b) => PACKAGE_ORDER.indexOf(a.type) - PACKAGE_ORDER.indexOf(b.type))
@@ -186,7 +185,11 @@ export function bookPackages(bookId) {
         p1: play.concept,
         p2: killFor(book, play),
         play: {
-          name: fitPlayName(play.name, { formation, motion: play.motion || null, shift }),
+          name: fitPlayName(play.name, {
+            formation,
+            motion: play.motion || null,
+            shift: play.motion === "shift" || (!play.motion && book.mechanics.includes("shiftSystem") && motionAllowed(formation, "shift")),
+          }),
           type: play.type,
           condensed: !!play.condensed,
           motion: play.motion || null,
@@ -353,7 +356,7 @@ function needsSidelineClock(sit, sc) {
 function playResult(book, play, formation, kill, sit = null, sc = null) {
   const noMotion = !!(sc && isClockStatic(sit, sc));
   const motion = noMotion ? null : play.motion || null;
-  const shift = !noMotion && book.mechanics.includes("shiftSystem");
+  const shift = !noMotion && (motion === "shift" || (!motion && book.mechanics.includes("shiftSystem") && motionAllowed(formation, "shift")));
   const name = fitPlayName(play.name, { formation, motion, shift });
   return {
     formation,
@@ -595,7 +598,7 @@ export function pickBookPlay(rng, bookId, sit, used = {}) {
   const weighted = book.plays.map((p) => [p, weightOf(p)]).filter(([, w]) => w > 0);
   const play = rng.weighted(weighted.length ? weighted : book.plays.map((p) => [p, 1]));
   const formation = book.mechanics.includes("windowDressing") ? rng.pick(play.formations) : play.formations[0];
-  const shift = book.mechanics.includes("shiftSystem");
+  const shift = play.motion === "shift" || (!play.motion && book.mechanics.includes("shiftSystem") && motionAllowed(formation, "shift"));
   const name = fitPlayName(play.name, { formation, motion: play.motion || null, shift });
   return { formation, p1: play.concept, p2: killFor(book, play), play: { name, type: play.type, condensed: !!play.condensed, motion: play.motion || null, runType: play.runType || null }, book: book.id };
 }
@@ -634,7 +637,7 @@ export function bookSetup(bookId, play, formation = null) {
   for (const p of book.plays) {
     if (!(p.concept in conceptNames)) conceptNames[p.concept] = fitPlayName(p.name, { formation });
   }
-  const shift = book.mechanics.includes("shiftSystem");
+  const shift = !!(play && (play.motion === "shift" || (!play.motion && book.mechanics.includes("shiftSystem") && (!formation || motionAllowed(formation, "shift")))));
   const playName = play ? (formation ? fitPlayName(play.name, { formation, motion: play.motion || null, shift }) : play.name) : null;
   return { id: book.id, name: book.displayName, style: book.verbiage.style, formations: book.verbiage.formations, conceptNames, playName, condensed: !!(play && play.condensed), motion: (play && play.motion) || null, runType: (play && play.runType) || null, mods: book.modifiers, mechanics: book.mechanics, motionRate: book.tendencies.motion };
 }
