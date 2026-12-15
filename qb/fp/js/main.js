@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, replayViewState, clamp, LOOK_LIMIT, TALL, isSack, sidelineCamera, sitSnapCamera } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clamp, LOOK_LIMIT, TALL, isSack, sidelineCamera, sitSnapCamera } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -1347,8 +1347,9 @@ function pocketMove(move) {
 // the ball where it was at that moment.
 // The snap as the teach tape is showing it: the flow has put the players and
 // the ball back where they were, and says which moment that is (flow.tape).
+const replayOverlay = createStateOverlay();
 function replayState(s) {
-  return replayViewState(s, flow.tape);
+  return replayViewState(s, flow.tape, replayOverlay);
 }
 
 // ---------------------------------------------------------------- HUD
@@ -2653,6 +2654,9 @@ function showPreview() {
   previewDirty = true;
 }
 
+const deadOverlay = createStateOverlay();
+const sidelineOverlay = createStateOverlay();
+
 // One frame of the picture: aim the camera from his eyes, draw the world,
 // and put the labels where the players ended up.
 function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, labels = true, dt = 1 / 60, preview = false } = {}) {
@@ -2694,9 +2698,10 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     for (const p of s.offense) hidden.add(p.id);
     for (const p of s.defense) hidden.add(p.id);
     const board = app.sideline.board || sitVideoboard(app.game, nextPossessionSub(app.game));
-    const boardState = ser
-      ? { ...s, phase: "dead", down: ser.down, togo: ser.togo, los: Math.max(1, Math.min(99, ser.los)), board, ball: { ...s.ball, state: "dead", x: -999, y: -999, z: -10 } }
-      : { ...s, phase: "dead", board, ball: { ...s.ball, state: "dead", x: -999, y: -999, z: -10 } };
+    const boardPatch = ser
+      ? { phase: "dead", down: ser.down, togo: ser.togo, los: clamp(ser.los, 1, 99), board }
+      : { phase: "dead", board };
+    const boardState = sidelineOverlay(s, boardPatch, { state: "dead", x: -999, y: -999, z: -10 });
     picture.draw({
       state: boardState,
       theme: app.theme,
@@ -2749,7 +2754,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     for (const p of s.offense) if (p !== s.qb && p.id !== s.carrier && Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
     for (const p of s.defense) if (Math.hypot(p.x - cam.x, p.y - cam.y) < 1.3) hidden.add(p.id);
   }
-  const drawState = ser && s.phase === "dead" && !replay ? { ...s, down: ser.down, togo: ser.togo, los: Math.max(1, Math.min(99, ser.los)) } : s;
+  const drawState = seriesDeadState(s, ser, replay, deadOverlay);
   const tele = replay && app.replay && app.replay.tele && app.replay.tele.length ? app.replay.tele : null;
   const ringKey = !replay && (s.drop.rpo || s.drop.option) && s.conflictId && (s.phase === "presnap" || (s.phase === "live" && s.ball.state === "held" && !s.qbPulled && s.t <= (s.drop.mesh || 0.7) + 0.15));
   const art = tele || ringKey ? { ...(tele ? { tele } : {}), ...(ringKey ? { keyDefender: s.conflictId } : {}) } : undefined;

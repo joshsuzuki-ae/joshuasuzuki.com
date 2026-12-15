@@ -2026,3 +2026,79 @@ test("sack HUD hold and extra point tryGood result wiring", async () => {
   }
   assert.ok(sawGood && sawMiss, "PAT simulation covers both made and missed extra points");
 });
+
+test("situation dead-ball, sideline, and teach-tape state overlays reuse one object per snap so dead-ball motion advances", async () => {
+  const v = await fp("view.js");
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+
+  // 1. Situations dead-ball overlay returns one stable state identity across frames
+  //    so scene.js WeakMap(falls) / deadFor advances smoothly instead of resetting to 0.
+  const deadOverlay = v.createStateOverlay();
+  const snap1 = { phase: "dead", down: 1, togo: 10, los: 25, t: 2.8, qb: { id: "o_QB", y: 18 }, ball: { state: "held", x: 26, y: 18, z: 1.1 }, result: { kind: "sack", by: "d_RDT", yards: -7 } };
+  const ser1 = { down: 2, togo: 17, los: 18 };
+  const falls = new WeakMap();
+  let firstOut = null;
+  let lastDeadFor = 0;
+  for (let i = 0; i <= 60; i++) {
+    const now = 10 + i / 60;
+    const ds = v.seriesDeadState(snap1, ser1, false, deadOverlay);
+    if (i === 0) firstOut = ds;
+    assert.strictEqual(ds, firstOut, `dead-ball frame ${i} reuses the exact same state reference`);
+    assert.equal(ds.down, 2, "overlay carries series down");
+    assert.equal(ds.togo, 17, "overlay carries series distance");
+    assert.equal(ds.los, 18, "overlay carries series spot");
+    assert.equal(snap1.los, 25, "underlying snap state is not mutated");
+    let fl = falls.get(ds);
+    if (!fl) {
+      fl = { deadAt: now };
+      falls.set(ds, fl);
+    }
+    lastDeadFor = now - fl.deadAt;
+  }
+  assert.ok(Math.abs(lastDeadFor - 1.0) < 1e-6, `dead-ball clock advances across 60 frames (got ${lastDeadFor})`);
+
+  // Clamps out-of-range series los to [1, 99], updates in place without breaking identity.
+  const updated = v.seriesDeadState(snap1, { down: 1, togo: 10, los: 102 }, false, deadOverlay);
+  assert.strictEqual(updated, firstOut, "updating series values preserves object identity for the same dead ball");
+  assert.equal(updated.los, 99, "series los clamps to 99");
+
+  // Non-dead, non-series, or replay frames pass the source state straight through.
+  assert.strictEqual(v.seriesDeadState({ ...snap1, phase: "live" }, ser1, false, deadOverlay).phase, "live");
+  assert.strictEqual(v.seriesDeadState(snap1, null, false, deadOverlay), snap1);
+  assert.strictEqual(v.seriesDeadState(snap1, ser1, true, deadOverlay), snap1);
+
+  // A new snap gets a distinct overlay object so the 3D world starts its new dead-ball clock.
+  const snap2 = { ...snap1, los: 18, result: { kind: "complete", yards: 12 } };
+  const secondOut = v.seriesDeadState(snap2, { down: 1, togo: 10, los: 30 }, false, deadOverlay);
+  assert.notStrictEqual(secondOut, firstOut, "next snap allocates a new overlay identity");
+  assert.strictEqual(v.seriesDeadState(snap2, { down: 1, togo: 10, los: 30 }, false, deadOverlay), secondOut, "next snap reuses its own overlay across frames");
+
+  // 2. Teach-tape overlay reuses one state and ball reference across replay timestamps.
+  const replayOverlay = v.createStateOverlay();
+  const tapeSnap = { ...snap1, qbRunner: true, carrier: "o_WR1", tucked: 1.5, scramble: { t0: 1.2 } };
+  const r0 = v.replayViewState(tapeSnap, { phase: "live", t: 0.4 }, replayOverlay);
+  const r1 = v.replayViewState(tapeSnap, { phase: "air", t: 1.6 }, replayOverlay);
+  const r2 = v.replayViewState(tapeSnap, { phase: "yac", t: 2.1 }, replayOverlay);
+  assert.strictEqual(r1, r0, "teach tape reuses state identity from live to air");
+  assert.strictEqual(r2, r0, "teach tape reuses state identity from air to yac");
+  assert.strictEqual(r2.ball, r0.ball, "teach tape reuses ball overlay identity");
+  assert.equal(r2.phase, "yac", "teach tape updates phase in place");
+  assert.equal(r2.carrier, "o_WR1", "teach tape updates carrier in place");
+  assert.equal(r2.ball.state, "carried", "teach tape updates ball state in place");
+  assert.notStrictEqual(v.replayViewState(snap2, { phase: "live", t: 0.2 }, replayOverlay), r0, "new snap allocates a fresh teach-tape overlay");
+
+  // 3. Sideline overlay reuses one state and ball reference across frames.
+  const sideOverlay = v.createStateOverlay();
+  const b0 = sideOverlay(snap1, { phase: "dead", down: 2, togo: 17, los: 18, board: { main: "2ND & 17" } }, { state: "dead", x: -999, y: -999, z: -10 });
+  const b1 = sideOverlay(snap1, { phase: "dead", down: 2, togo: 17, los: 18, board: { main: "KICKOFF" } }, { state: "dead", x: -999, y: -999, z: -10 });
+  assert.strictEqual(b1, b0, "sideline overlay reuses state reference across paints");
+  assert.strictEqual(b1.ball, b0.ball, "sideline overlay reuses ball reference across paints");
+  assert.equal(b1.board.main, "KICKOFF", "sideline board updates in place");
+
+  // 4. main.js draw() / replayState() wire all three overlays and never spread `{ ...s` per frame.
+  assert.match(mainSrc, /const drawState = seriesDeadState\(s, ser, replay, deadOverlay\);/, "main.js uses cached seriesDeadState for dead-ball draws");
+  assert.match(mainSrc, /const boardState = sidelineOverlay\(s, boardPatch,/, "main.js uses cached sidelineOverlay for sideline draws");
+  assert.match(mainSrc, /return replayViewState\(s, flow\.tape, replayOverlay\);/, "main.js uses cached replayOverlay for teach tape");
+  assert.doesNotMatch(mainSrc, /const drawState = ser && s\.phase === "dead" && !replay \? \{ \.\.\.s/, "main.js no longer allocates a fresh drawState object every dead-ball paint");
+  assert.doesNotMatch(mainSrc, /const boardState = ser\s*\?\s*\{ \.\.\.s/, "main.js no longer allocates a fresh boardState object every sideline paint");
+});

@@ -596,9 +596,43 @@ export function separateMarks(marks, { minY = 106, maxY = 600, gapX = 28, gapY =
   return marks;
 }
 
+// Reuse one shallow overlay object per source snap so the 3D world keeps one
+// state identity across frames instead of resetting dead-ball motion on every paint.
+export function createStateOverlay() {
+  let src = null;
+  let out = null;
+  let ball = null;
+  return function overlay(s, patch, ballPatch = null) {
+    if (!patch) return s;
+    if (s !== src) {
+      src = s;
+      out = { ...s };
+      ball = ballPatch ? { ...s.ball } : null;
+    } else {
+      Object.assign(out, s);
+    }
+    Object.assign(out, patch);
+    if (ballPatch) {
+      if (!ball) ball = { ...s.ball };
+      else Object.assign(ball, s.ball);
+      Object.assign(ball, ballPatch);
+      out.ball = ball;
+    }
+    return out;
+  };
+}
+
+// Overlay a Situation series' next down, distance and spot onto a dead-ball
+// snap without allocating a fresh state object on every paint.
+export function seriesDeadState(s, ser, replay, overlay) {
+  if (!ser || s.phase !== "dead" || replay) return s;
+  const patch = { down: ser.down, togo: ser.togo, los: clamp(ser.los, 1, 99) };
+  return overlay ? overlay(s, patch) : { ...s, ...patch };
+}
+
 // Reconstruct per-frame state during Teach Tape so scramble/runner flags match
 // the replayed timestamp rather than freezing at the end-of-play values.
-export function replayViewState(s, tape) {
+export function replayViewState(s, tape, overlay = null) {
   const phase = tape ? tape.phase : "live";
   const t = tape ? tape.t : s.t;
   const after = phase === "yac" || phase === "dead";
@@ -614,5 +648,8 @@ export function replayViewState(s, tape) {
           ? s.qb.y > s.los + 0.25
           : s.qb.y > s.los + 0.5
   );
-  return { ...s, phase, t, result: null, carrier: after ? s.carrier : null, tucked, scramble, qbRunner, ball: { ...s.ball, state: ball } };
+  const patch = { phase, t, result: null, carrier: after ? s.carrier : null, tucked, scramble, qbRunner };
+  const ballPatch = { state: ball };
+  if (overlay) return overlay(s, patch, ballPatch);
+  return { ...s, ...patch, ball: { ...s.ball, ...ballPatch } };
 }
