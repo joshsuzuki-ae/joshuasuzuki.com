@@ -1121,9 +1121,9 @@ test("his max protect is a play call: over a key that didn't ask for it the snap
   const [{ flowFor }, fk, { answerReads, keyFits }] = await Promise.all([import(pathToFileURL(path.join(ROOT, "scripts", "qb-sim", "flow-player.mjs")).href), fp("first-key.js"), sim("engine.js")]);
   const frame = (h) => (h.clock.advance(1000 / 60), h.flow.tick(1 / 60, h.clock.now()), h.flow.pumpEvents());
   const idle = () => new Promise((r) => setTimeout(r, 0));
-  // Reid, Dec 14, first snap, at the line with its own key in: a call whose answer is the tight end, and whose key doesn't ask for max protect.
+  // Johnson, Jan 28, first snap, at the line with its own key in: a call whose answer is the tight end, and whose key doesn't ask for max protect.
   async function atTheLine() {
-    const h = await flowFor({ daily: await shippedFirstOf("2026-12-14", "reid"), dateKey: "2026-12-14", book: "reid", gameOptions: { snapOptions: { ...OPTIONS, playerEyes: false } } });
+    const h = await flowFor({ daily: await shippedFirstOf("2027-01-28", "johnson"), dateKey: "2027-01-28", book: "johnson", gameOptions: { snapOptions: { ...OPTIONS, playerEyes: false } } });
     for (let i = 0; i < 5000 && !(h.app.state && h.app.scenario.analysis); i++) await idle();
     for (let i = 0; i < 2400 && !(h.app.flow && h.app.flow.stage === "line"); i++) {
       if (h.app.huddle) h.flow.skipAhead();
@@ -2986,4 +2986,157 @@ test("#186 shot-play deep cross carry/cap, 13 Leak Shot reads, and grade-linked 
     watchEyes(w0, sC0);
   }
   assert.equal(w0.plays, false, "Cover 0 safeties playing the block do not trigger single-high middle-safety watch");
+});
+
+test("#191 first-person pre-snap checks: tells, set beats, verdicts, and defense reads during continuous realignment", async () => {
+  const [{ snapSetup }, { createSnap, command, step, DT }, { KNOBS }, { CENTER_X }, { createBefore }, { snapArmed }, { unpack }, { SIM_ID }, { nextMike, aimedMike, protectionCalls }, { playDiagram }, { SNAP_OPTIONS }] = await Promise.all([
+    sim("game.js"),
+    sim("engine.js"),
+    sim("knobs.js"),
+    sim("field.js"),
+    load("js/gameday/motion.js"),
+    load("js/app/snap-flow.js"),
+    load("js/app/first-snaps.js"),
+    load("js/app/sim-id.js"),
+    fp("line.js"),
+    fp("play-card.js"),
+    fp("options.js"),
+  ]);
+  const fpGame = { knobs: KNOBS, options: { snapOptions: SNAP_OPTIONS } };
+
+  // 1. Tells + hard count / dummy call: steps <= 1.20 yd, >= 0.50 s apart, first step one tick after call, no app.cut in main.js
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.doesNotMatch(mainSrc, /hardCount[\s\S]{0,80}app\.cut\s*=\s*true|dummy[\s\S]{0,80}app\.cut\s*=\s*true/, "hardCount/dummy do not set app.cut in first person");
+  let maxTellStep = 0;
+  let minTellGap = Infinity;
+  let hcNextTickMoves = 0;
+  let dummyNextTickMoves = 0;
+  let disguisedSeen = 0;
+  for (let seed = 1; seed <= 40 && !(disguisedSeen >= 8 && hcNextTickMoves > 0 && dummyNextTickMoves > 0); seed++) {
+    const s = createSnap(snapSetup(fpGame, { seed, down: 1, togo: 10, los: 35, ballX: CENTER_X, formation: "gunTrips", concept: "slantFlat", kill: "insideZone", coverage: seed % 2 ? "cover1" : "cover3", dir: 1, book: "mccarthy", snapCount: 1, motion: null }));
+    if (!s.disguised) continue;
+    disguisedSeen++;
+    command(s, { type: "set" });
+    const before = createBefore();
+    const prev = new Map(s.defense.map((d) => [d.id, { x: d.x, y: d.y }]));
+    let lastMoveT = null;
+    for (let i = 0; i < 600 && s.phase === "presnap"; i++) {
+      if (i === 40) {
+        const type = seed % 2 ? "hardCount" : "dummy";
+        const p0 = s.defense.map((d) => [d.x, d.y]);
+        command(s, { type });
+        const p1 = s.defense.map((d) => [d.x, d.y]);
+        const syncMove = Math.max(...p0.map((p, k) => Math.hypot(p1[k][0] - p[0], p1[k][1] - p[1])));
+        assert.equal(syncMove, 0, `${type} does not move defenders synchronously inside command()`);
+        step(s);
+        const p2 = s.defense.map((d) => [d.x, d.y]);
+        const nextMove = Math.max(...p1.map((p, k) => Math.hypot(p2[k][0] - p[0], p2[k][1] - p[1])));
+        if (nextMove > 0.02) {
+          if (type === "hardCount") hcNextTickMoves++;
+          else dummyNextTickMoves++;
+        }
+      } else {
+        step(s);
+      }
+      let stepMax = 0;
+      for (const d of s.defense) {
+        const p = prev.get(d.id);
+        const dist = Math.hypot(d.x - p.x, d.y - p.y);
+        if (dist > stepMax) stepMax = dist;
+        p.x = d.x;
+        p.y = d.y;
+      }
+      if (stepMax > 0.02) {
+        maxTellStep = Math.max(maxTellStep, stepMax);
+        if (lastMoveT !== null) minTellGap = Math.min(minTellGap, s.t - lastMoveT);
+        lastMoveT = s.t;
+      }
+      before.update(s, { now: s.t, cut: false, scale: 1, defense: "BAL" });
+    }
+  }
+  assert.ok(hcNextTickMoves > 0 && dummyNextTickMoves > 0, `hardCount (${hcNextTickMoves}) and dummy (${dummyNextTickMoves}) trigger tell step on the next tick`);
+  assert.ok(maxTellStep <= 1.2 + 1e-4, `tell steps capped at 1.20 yd (got ${maxTellStep.toFixed(4)})`);
+  assert.ok(minTellGap >= 0.5 - 1e-3, `tell steps at least 0.50 s apart (got ${minTellGap.toFixed(4)})`);
+
+  // 2. Set beats: 0.6 s after across/orbit/return, 1.0 s after shift; snap pressed during beat arms and fires at beat end
+  for (const [fm, type, book, expectedBeat] of [
+    ["gunTrips", "across", "mccarthy", 0.6],
+    ["gunDoubles", "orbit", "shanahan", 0.6],
+    ["gunDoubles", "return", "shanahan", 0.6],
+    ["ucDoubles", "shift", "johnson", 1.0],
+  ]) {
+    const s = createSnap(snapSetup(fpGame, { seed: 7, down: 1, togo: 10, los: 35, ballX: CENTER_X, formation: fm, concept: "slantFlat", kill: "insideZone", coverage: "cover1", dir: 1, book, snapCount: 1, motion: { type } }));
+    command(s, { type: "set" });
+    let doneAt = null;
+    let armed = false;
+    let beatWait = null;
+    for (let i = 0; i < 600 && s.phase === "presnap"; i++) {
+      step(s);
+      if (s.motion && s.motion.done && doneAt === null) doneAt = s.t;
+      if (doneAt !== null && !armed && s.t - doneAt >= 0.1) {
+        command(s, { type: "hut" });
+        armed = snapArmed(s);
+      }
+      if (s.phase === "live") beatWait = (i + 1) * DT - doneAt;
+    }
+    assert.equal(armed, true, `${type}: pressing snap during set beat arms snapArmed(s)`);
+    assert.equal(s.phase, "live", `${type}: armed snap fires once set beat ends`);
+    assert.ok(beatWait >= expectedBeat - 1e-3 && beatWait <= expectedBeat + 0.05, `${type}: armed snap fires right at ${expectedBeat}s beat (got ${beatWait?.toFixed(3)}s)`);
+  }
+
+  // 3. First-snap verdicts match SIM_ID and shipped window
+  const verdicts = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "fp", "data", "first-snap-verdicts.json"), "utf8"));
+  assert.equal(verdicts.simId, SIM_ID, "first-snap verdicts match current SIM_ID");
+  assert.equal(verdicts.dates[0], "2026-12-15");
+  assert.equal(verdicts.dates[verdicts.dates.length - 1], "2027-01-28");
+  assert.equal(verdicts.dates.length, 45);
+  assert.deepEqual(verdicts.replaced, ["2026-12-17:mccarthy", "2027-01-01:reid", "2027-01-08:mcvay"]);
+
+  // 4. Pre-snap defense reads during continuous realignment on Jan 20 McCarthy Dragon (Gun Trips vs Cover 1, across motion)
+  const jan20 = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", "2027-01-20.json"), "utf8"));
+  const sc20 = unpack(jan20.books.mccarthy).scenarios[0];
+  const s20 = createSnap(snapSetup(fpGame, sc20));
+  command(s20, { type: "set" });
+  const before20 = createBefore();
+  const prev20 = new Map(s20.defense.map((d) => [d.id, { x: d.x, y: d.y }]));
+  let maxRealignStep = 0;
+  let pointed = null;
+  let aimedDuringMotion = false;
+  let realignEventsBefore = 0;
+  for (let i = 0; i < 420 && s20.phase === "presnap"; i++) {
+    step(s20);
+    before20.update(s20, { now: s20.t, cut: false, scale: 1, defense: "BAL" });
+    for (const d of s20.defense) {
+      const p = prev20.get(d.id);
+      const dist = Math.hypot(d.x - p.x, d.y - p.y);
+      if (s20.motion) maxRealignStep = Math.max(maxRealignStep, dist);
+      p.x = d.x;
+      p.y = d.y;
+    }
+    if (s20.realign && s20.realign.active && !pointed) {
+      realignEventsBefore = s20.events.length;
+      const cand = nextMike(s20);
+      assert.ok(cand, "nextMike finds a live candidate during realignment");
+      const yawToCand = Math.atan2(cand.y - s20.qb.y, cand.x - s20.qb.x);
+      const aimed = aimedMike(s20, yawToCand, s20.qb.x, s20.qb.y);
+      aimedDuringMotion = !!aimed;
+      assert.ok(command(s20, { type: "mike", id: cand.id }));
+      assert.ok(command(s20, { type: "slide", value: -s20.slide }));
+      pointed = { mikeId: s20.mikeId, slide: s20.slide, num: String(cand.num) };
+      const calls = protectionCalls(s20);
+      assert.equal(calls.mike, pointed.num);
+      assert.equal(calls.slide, pointed.slide);
+      assert.equal(calls.by, "you");
+    }
+    if (s20.motion && s20.motion.done) {
+      const diag = playDiagram(s20, sc20);
+      assert.ok(diag.skills.every((sk) => sk.motion.length === 0), "play card clears motion arrow once set beat begins");
+    }
+  }
+  assert.ok(pointed && aimedDuringMotion, "Mike pointing and mouse aiming both work while defenders run to new spots");
+  assert.equal(s20.mikeId, pointed.mikeId, "pointed Mike persists across continuous realignment");
+  assert.equal(s20.slide, pointed.slide, "flipped slide persists across continuous realignment");
+  assert.ok(maxRealignStep < 0.2, `no defender jumps during Dragon across motion (max step ${maxRealignStep.toFixed(4)} yd)`);
+  const postEvents = s20.events.slice(realignEventsBefore).map((e) => e.kind);
+  assert.deepEqual(postEvents, ["mike", "slide", "motion"], "continuous realignment adds no spurious pre-snap barks");
 });
