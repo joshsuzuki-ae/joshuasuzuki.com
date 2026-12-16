@@ -2143,10 +2143,16 @@ function rerouteDefender(state, ra, d, re, goal, tell, activeFollower) {
     cands.sort((a, b) => a.len - b.len);
     const pick = cands[Math.min(cands.length - 1, re.reroutes > 2 ? (re.reroutes - 1) % Math.min(3, cands.length) : 0)];
     re.wps = pick.wps;
+    re.avoidId = null;
+    re.avoidSign = 0;
+    re.avoidTimer = 0;
     return;
   }
   const sideX = clamp(re.reroutes % 2 === 1 ? leftXs[0] : rightXs[0], 1.5, FIELD_WIDTH - 1.5);
   re.wps = [{ x: sideX, y: Math.max(state.los + 1.2, d.y) }, { x: sideX, y: laneY }, { x: goal.x, y: laneY }];
+  re.avoidId = null;
+  re.avoidSign = 0;
+  re.avoidTimer = 0;
 }
 
 function stepShiftRealign(state, dt) {
@@ -2163,10 +2169,21 @@ function stepShiftRealign(state, dt) {
       if (!re.done) {
         re.bestDist = Infinity;
         re.noProgT = 0;
+        re.avoidId = null;
+        re.avoidSign = 0;
+        re.avoidTimer = 0;
       }
     }
   }
-  const prev = state.defense.map((d) => ({ x: d.x, y: d.y, spd: ra.byId.get(d.id)?.curSpd ?? hypot(d.vx || 0, d.vy || 0) }));
+  const prev = state.defense.map((d) => ({
+    x: d.x,
+    y: d.y,
+    vx: d.vx || 0,
+    vy: d.vy || 0,
+    spd: ra.byId.get(d.id)?.curSpd ?? hypot(d.vx || 0, d.vy || 0),
+  }));
+  const arrived = new Set();
+  const brakingRev = new Map();
   for (const d of state.defense) {
     const re = ra.byId.get(d.id);
     if (!re || re.done) continue;
@@ -2216,6 +2233,7 @@ function stepShiftRealign(state, dt) {
               re.curSpd = 0;
             }
             d.facing = rotateToward(d.facing, -Math.PI / 2, 18.0 * dt);
+            arrived.add(d.id);
             continue;
           }
         }
@@ -2223,9 +2241,11 @@ function stepShiftRealign(state, dt) {
         d.vx = 0;
         d.vy = 0;
         d.facing = rotateToward(d.facing, -Math.PI / 2, 18.0 * dt);
-        if (Math.abs(angleDiff(d.facing, -Math.PI / 2)) <= 0.18) {
+        if (Math.abs(angleDiff(d.facing, -Math.PI / 2)) < 1e-4) {
           d.facing = -Math.PI / 2;
           re.done = true;
+        } else {
+          arrived.add(d.id);
         }
         continue;
       }
@@ -2328,7 +2348,12 @@ function stepShiftRealign(state, dt) {
           re.wallTimer = 0.35;
         }
         const dir = re.wallTimer > 0 && re.wallDir ? re.wallDir : { x: ux, y: uy };
-        const sign = (-bestO.ny * dir.x + bestO.nx * dir.y) >= 0 ? 1 : -1;
+        const cross = -bestO.ny * dir.x + bestO.nx * dir.y;
+        const holdLatch = re.avoidId === bestO.o.id && re.avoidSign && Math.abs(cross) < 0.35;
+        const sign = holdLatch ? re.avoidSign : (cross >= 0 ? 1 : -1);
+        re.avoidId = bestO.o.id;
+        re.avoidSign = sign;
+        re.avoidTimer = 0.25;
         for (const b of blockers) {
           let tx = -b.ny * sign;
           let ty = b.nx * sign;
@@ -2342,6 +2367,19 @@ function stepShiftRealign(state, dt) {
       } else {
         re.wallTimer = 0;
         re.wallDir = null;
+        if (re.avoidTimer > 0) {
+          re.avoidTimer = Math.max(0, re.avoidTimer - dt);
+          if (re.avoidTimer <= 0) {
+            re.avoidId = null;
+            re.avoidSign = 0;
+          }
+        }
+      }
+    } else if (re.avoidTimer > 0) {
+      re.avoidTimer = Math.max(0, re.avoidTimer - dt);
+      if (re.avoidTimer <= 0) {
+        re.avoidId = null;
+        re.avoidSign = 0;
       }
     }
     if (ax || ay) {
@@ -2355,8 +2393,9 @@ function stepShiftRealign(state, dt) {
     }
     // Two-tier kinematic speed ramp: cross SWAY.still ([0.5, 1.5] yd/s) at
     // <= 11.5 yd/s^2 (max 1-frame sway delta ~0.038 yd < 0.05 yd) on launch
-    // and arrival so idle sway fades cleanly without snaps, while moving
-    // athletically above 2.2 yd/s.
+    // and arrival so idle sway fades cleanly without snaps, brake before
+    // reversing > 110 deg at speed, and cap speed below backpedal sprint
+    // until hips open on fast upfield bails.
     let wantSpd = re.speed;
     if (legFinal) {
       const dLow = (1.65 * 1.65) / (2 * 11.0); // 0.124 yd braking zone across SWAY.still ([0.5, 1.5])
@@ -2365,13 +2404,37 @@ function stepShiftRealign(state, dt) {
         : Math.sqrt(1.65 * 1.65 + 2 * 26.0 * (ldist - dLow));
       wantSpd = Math.min(wantSpd, brakeSpd);
     }
-    const maxAcc = (re.curSpd < 1.65 ? 11.5 : 28.0) * dt;
-    const maxDec = (re.curSpd < 1.70 ? 11.5 : 30.0) * dt;
-    if (wantSpd > re.curSpd) re.curSpd = Math.min(wantSpd, re.curSpd + maxAcc);
-    else re.curSpd = Math.max(wantSpd, re.curSpd - maxDec);
-    const stepLen = Math.min(ldist, Math.max(0.002, re.curSpd * dt));
-    d.x = clamp(d.x + ux * stepLen, 1.25, FIELD_WIDTH - 1.25);
-    d.y = Math.max(state.los + 0.5, d.y + uy * stepLen);
+    const pvx = d.vx || 0;
+    const pvy = d.vy || 0;
+    const pSpd = hypot(pvx, pvy);
+    const cosAlign = pSpd > 0.25 ? (pvx * ux + pvy * uy) / pSpd : 1;
+    if (pSpd > 1.95 && cosAlign < -0.96) {
+      brakingRev.set(d.id, atan2(uy, ux));
+      re.curSpd = Math.max(1.85, pSpd - 75.0 * dt);
+      const bx = pvx / pSpd;
+      const by = pvy / pSpd;
+      d.x = clamp(d.x + bx * re.curSpd * dt, 1.25, FIELD_WIDTH - 1.25);
+      d.y = Math.max(state.los + 0.5, d.y + by * re.curSpd * dt);
+    } else if (pSpd > 1.95 && cosAlign < -0.48) {
+      const curA = atan2(pvy, pvx);
+      const wantA = atan2(uy, ux);
+      const stepA = rotateToward(curA, wantA, 1.00);
+      re.curSpd = Math.min(wantSpd, pSpd);
+      const stepLen = Math.min(ldist, re.curSpd * dt);
+      d.x = clamp(d.x + cos(stepA) * stepLen, 1.25, FIELD_WIDTH - 1.25);
+      d.y = Math.max(state.los + 0.5, d.y + sin(stepA) * stepLen);
+    } else {
+      if (Math.abs(angleDiff(d.facing, atan2(uy, ux))) > 2.00 && wantSpd > 4.9) {
+        wantSpd = 4.9;
+      }
+      const maxAcc = (re.curSpd < 1.65 ? 11.5 : 28.0) * dt;
+      const maxDec = (re.curSpd < 1.70 ? 11.5 : 30.0) * dt;
+      if (wantSpd > re.curSpd) re.curSpd = Math.min(wantSpd, re.curSpd + maxAcc);
+      else re.curSpd = Math.max(wantSpd, re.curSpd - maxDec);
+      const stepLen = Math.min(ldist, Math.max(0.002, re.curSpd * dt));
+      d.x = clamp(d.x + ux * stepLen, 1.25, FIELD_WIDTH - 1.25);
+      d.y = Math.max(state.los + 0.5, d.y + uy * stepLen);
+    }
   }
   const gap = MIN_DEFENDER_GAP;
   for (let pass = 0; pass < 16; pass++) {
@@ -2427,6 +2490,14 @@ function stepShiftRealign(state, dt) {
       d.x = prev[i].x + (dx / far) * maxStep;
       d.y = Math.max(state.los + 0.5, prev[i].y + (dy / far) * maxStep);
       anyFast = true;
+    } else {
+      const pvMag = hypot(prev[i].vx, prev[i].vy);
+      if (pvMag >= 1.95 && far > 1.80 * dt + 1e-4 && (dx * prev[i].vx + dy * prev[i].vy) / (far * pvMag) < -0.45) {
+        const cap = 1.80 * dt;
+        d.x = prev[i].x + (dx / far) * cap;
+        d.y = Math.max(state.los + 0.5, prev[i].y + (dy / far) * cap);
+        anyFast = true;
+      }
     }
   }
   for (let i = 0; i < state.defense.length; i++) {
@@ -2462,6 +2533,7 @@ function stepShiftRealign(state, dt) {
     const re = ra.byId.get(d.id);
     if (!re || re.done) continue;
     anyLeft = true;
+    if (arrived.has(d.id)) continue;
     const prevSpd = prev[i].spd;
     const vx = (d.x - prev[i].x) / dt;
     const vy = (d.y - prev[i].y) / dt;
@@ -2469,14 +2541,15 @@ function stepShiftRealign(state, dt) {
     let drawSpd = vNow;
     if (vNow < 1.65 && prevSpd > vNow + 11.5 * dt) drawSpd = prevSpd - 11.5 * dt;
     else if (prevSpd < 1.65 && vNow > prevSpd + 11.5 * dt) drawSpd = prevSpd + 11.5 * dt;
-    if (vNow > 1e-4) {
+    const sepBounce = prevSpd > 0.8 && vNow < prevSpd * 0.5 && vx * prev[i].vx + vy * prev[i].vy < 0;
+    if (vNow > 1e-4 && !sepBounce) {
       d.vx = (vx / vNow) * drawSpd;
       d.vy = (vy / vNow) * drawSpd;
     } else if (drawSpd > 1e-4) {
-      const oldM = hypot(d.vx || 0, d.vy || 0);
+      const oldM = hypot(prev[i].vx, prev[i].vy);
       if (oldM > 1e-4) {
-        d.vx = (d.vx / oldM) * drawSpd;
-        d.vy = (d.vy / oldM) * drawSpd;
+        d.vx = (prev[i].vx / oldM) * drawSpd;
+        d.vy = (prev[i].vy / oldM) * drawSpd;
       } else {
         d.vx = 0;
         d.vy = 0;
@@ -2496,29 +2569,36 @@ function stepShiftRealign(state, dt) {
       if (dWp < (re.bestDist ?? Infinity) - 0.04) {
         re.bestDist = dWp;
         re.noProgT = 0;
-      } else if (vNow >= 1.2 || dWp > 0.85) {
+      } else if (!brakingRev.has(d.id) && (vNow >= 1.2 || dWp > 0.85)) {
         re.noProgT = (re.noProgT || 0) + dt;
       }
     } else {
       re.bestDist = Infinity;
       re.noProgT = 0;
     }
-    // Face the direction of travel whenever moving faster than a shuffle (and
-    // turn smoothly into the run during launch so high-speed sideways movement
-    // never renders as a crab-shuffle), keeping straight-back backpedals facing
-    // the line and turning cleanly back to the LOS on final arrival.
+    // Face the direction of travel whenever moving faster than a shuffle or
+    // launching a fast upfield bail (opening hips early so neither a high-speed
+    // backpedal crouch nor a crab-shuffle ever renders), keeping slow/short
+    // backpedals squared to the line and turning cleanly back to the LOS on
+    // final arrival.
     const backpedaling = Math.abs(angleDiff(d.facing, -Math.PI / 2)) < 0.45;
-    const pureBackpedal = vy > 0 && Math.abs(vx) < vy * (backpedaling ? 0.90 : 0.45) && (backpedaling || vNow < 3.0);
+    const fastBail = re.speed >= 4.0 && (re.idx < re.wps.length || dGoal > 1.0);
+    const pureBackpedal =
+      !fastBail &&
+      vy > 0 &&
+      Math.abs(vx) < vy * (backpedaling ? 0.55 : 0.40) &&
+      vNow < (backpedaling ? 3.4 : 2.8);
     const arriving = re.idx >= re.wps.length && dGoal < 0.90 && vNow < 4.5;
-    const wantFace = !pureBackpedal && !arriving && vNow > 0.25 && (re.idx < re.wps.length || dGoal > 0.35 || vNow > 2.4)
-      ? atan2(vy, vx)
-      : -Math.PI / 2;
-    const faceErr = angleDiff(wantFace, d.facing);
+    const brakeFace = brakingRev.get(d.id);
+    const wantFace = brakeFace !== undefined
+      ? brakeFace
+      : !pureBackpedal && !arriving && vNow > 0.12 && (re.idx < re.wps.length || dGoal > 0.35 || vNow > 2.4)
+        ? atan2(vy, vx)
+        : -Math.PI / 2;
+    const faceErr = angleDiff(d.facing, wantFace);
     const turnSpd = arriving ? 16.0 : Math.abs(faceErr) > 1.2 ? 20.0 : 15.0;
-    if (Math.abs(faceErr) > 2.0 && Math.abs(angleDiff(-Math.PI / 2, d.facing)) < 2.7) {
-      const toLos = angleDiff(-Math.PI / 2, d.facing);
-      if (toLos * faceErr < 0) d.facing = rotateToward(d.facing, -Math.PI / 2, turnSpd * dt);
-      else d.facing = rotateToward(d.facing, wantFace, turnSpd * dt);
+    if (Math.abs(faceErr) > 2.75 && Math.abs(angleDiff(d.facing, -Math.PI / 2)) > 0.6 && Math.abs(angleDiff(d.facing, -Math.PI / 2)) < 2.6) {
+      d.facing = rotateToward(d.facing, -Math.PI / 2, turnSpd * dt);
     } else {
       d.facing = rotateToward(d.facing, wantFace, turnSpd * dt);
     }
@@ -2655,6 +2735,7 @@ function updateMotion(state, dt) {
       }
       d.vx = 0;
       d.vy = 0;
+      d.facing = rotateToward(d.facing, -Math.PI / 2, 18.0 * dt);
     }
     if (!left) finishMotion(state);
     return;
@@ -2839,7 +2920,6 @@ function updateMotion(state, dt) {
         if (f) {
           f.vx = 0;
           f.vy = 0;
-          f.facing = -Math.PI / 2;
         }
         m.settle = liveItems.map((it) => ({ x: it.x, y: it.y }));
         updateMotion(state, dt);
@@ -2905,7 +2985,7 @@ function finishMotion(state) {
       reExisting.speed = Math.max(reExisting.speed, clamp(dist / 0.25, 5.8, Math.min(8.8, d.attrs.speed * 0.98)));
       continue;
     }
-    if (dist > 0.015 || (isFollower && fLiveSpd > 0.48)) {
+    if (dist > 0.015 || (isFollower && (fLiveSpd > 0.48 || Math.abs(angleDiff(d.facing, -Math.PI / 2)) > 0.18))) {
       wake.push({ d, g, dist, isFollower });
     }
   }
@@ -2940,7 +3020,7 @@ function finishMotion(state) {
       state.realign.byId.set(d.id, { id: d.id, wps, idx: 0, speed: spd, curSpd, done: false });
     }
   } else {
-    if (f) {
+    if (f && !(state.realign && state.realign.active && !(state.realign.byId.get(f.id)?.done ?? true))) {
       f.vx = 0;
       f.vy = 0;
       f.facing = -Math.PI / 2;

@@ -6978,7 +6978,7 @@ test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence
   const off = await sim("offense.js");
   const def = await sim("defense.js");
   const fld = await sim("field.js");
-  const { createBefore } = await import("../qb/js/gameday/motion.js");
+  const { createBefore, createMotion } = await import("../qb/js/gameday/motion.js");
 
   // 1. Shared cadence: across/orbit/return wait 0.6 s with queued hut firing cleanly; jet stays snap-in-flight; shift waits 1.0 s.
   for (const [formation, mtype, minBeat, maxBeat] of [
@@ -7334,5 +7334,102 @@ test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence
     const s2x2Base = m.engine.createSnap(setup(m, { seed: 5, los: 24, ballX: fld.CENTER_X, formation: "ucDoubles", concept: "smash", kill: "stick", coverage: "fireZone", shownShell: "2", personnel: "dime" }));
     const dimeBase = s2x2Base.defense.find((d) => d.role === "DIME");
     assert.ok(dimeBase && Math.abs(dimeBase.show.y - (s2x2Base.los + 5.0)) < 0.25, `2x2 ucDoubles/fireZone sh=2 DIME holds base landmark (y=${dimeBase?.show.y.toFixed(2)})`);
+  }
+
+  // 10. Pre-snap motion quality: no fast backpedal (>= 5.5 yd/s), no crab-shuffle (>= 5.0 yd/s),
+  // no one-frame 180-deg velocity reversal, no avoidance ping-pong, facing turn capped <= 0.3334 rad/tick
+  // with no arrival snap, and braking velocity carried bit-for-bit across snap().
+  {
+    const angDiff = (a, b) => {
+      let d = a - b;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return d;
+    };
+    for (const [date, bookId, trig, trigF] of [
+      ["2027-01-19", "mccarthy", null, 0],
+      ["2027-01-20", "mccarthy", "dummy", 60],
+      ["2027-01-20", "mccarthy", "dummy", 105],
+      ["2027-01-09", "mcvay", "hardCount", 105],
+      ["2027-01-03", "reid", null, 0],
+      ["2027-01-02", "shanahan", null, 0],
+    ]) {
+      const game = dailyOf(m, bookId, date);
+      const s = m.engine.createSnap({ ...m.game.snapSetup(game, game.scenarios[0]), playClock: 18 });
+      m.engine.command(s, { type: "set" });
+      const mo = createMotion();
+      const bef = createBefore();
+      const prevV = new Map();
+      const prevF = new Map();
+      const prevPF = new Map();
+      const vxFlip = new Map();
+      for (let f = 0; f < 300 && s.phase === "presnap"; f++) {
+        if (trig && f === trigF) m.engine.command(s, { type: trig });
+        m.engine.step(s, m.engine.DT);
+        if (s.phase !== "presnap") break;
+        const now = f * m.engine.DT;
+        const ctx = { state: s, huddle: false, fallers: null, deadFor: 0, replay: false, snap: f === 0 };
+        bef.update(s, { now, cut: f === 0, scale: 1, defense: null });
+        for (const d of s.defense) {
+          const led = bef.get(d.id);
+          const pose = mo.pose(d, ctx, now, null, led);
+          const spd = Math.hypot(d.vx || 0, d.vy || 0);
+          assert.ok(!(pose.kind === "backpedal" && spd >= 5.5), `${date}/${bookId} ${d.role} f=${f}: fast backpedal ${spd.toFixed(2)} yd/s`);
+          assert.ok(!(pose.kind === "shuffle" && spd >= 5.0), `${date}/${bookId} ${d.role} f=${f}: crab-shuffle ${spd.toFixed(2)} yd/s`);
+          const pf = prevF.get(d.id);
+          if (pf !== undefined) {
+            const stepRad = Math.abs(angDiff(d.facing, pf));
+            assert.ok(stepRad <= 0.3335, `${date}/${bookId} ${d.role} f=${f}: facing step ${stepRad.toFixed(4)} rad > 0.3334`);
+          }
+          prevF.set(d.id, d.facing);
+          const ppf = prevPF.get(d.id);
+          if (ppf !== undefined) {
+            const pSpin = Math.abs(angDiff(pose.face, ppf)) / m.engine.DT;
+            assert.ok(pSpin <= 22.0, `${date}/${bookId} ${d.role} f=${f}: pose spin ${pSpin.toFixed(2)} rad/s > 22`);
+          }
+          prevPF.set(d.id, pose.face);
+          const pv = prevV.get(d.id);
+          if (pv) {
+            const pSpd = Math.hypot(pv.vx, pv.vy);
+            const dv = Math.hypot(d.vx - pv.vx, d.vy - pv.vy);
+            if (pSpd >= 2.0 && spd >= 2.0) {
+              const dot = (d.vx * pv.vx + d.vy * pv.vy) / (pSpd * spd);
+              assert.ok(!(dot < -0.5 && dv >= 4.0), `${date}/${bookId} ${d.role} f=${f}: 1-frame 180 reversal dv=${dv.toFixed(2)} dot=${dot.toFixed(2)}`);
+            }
+            const sNow = d.vx > 2.0 ? 1 : d.vx < -2.0 ? -1 : 0;
+            const rec = vxFlip.get(d.id) || { s: 0, f: -99, n: 0 };
+            if (sNow && rec.s && sNow !== rec.s && f - rec.f <= 6) {
+              rec.n += 1;
+              assert.ok(rec.n < 3, `${date}/${bookId} ${d.role} f=${f}: 60 Hz avoidance ping-pong`);
+            } else if (f - rec.f > 10) {
+              rec.n = 0;
+            }
+            if (sNow) { rec.s = sNow; rec.f = f; }
+            vxFlip.set(d.id, rec);
+          }
+          prevV.set(d.id, { vx: d.vx || 0, vy: d.vy || 0 });
+        }
+      }
+    }
+    const gSnap = dailyOf(m, "mccarthy", "2027-01-20");
+    const sSnap = m.engine.createSnap({ ...m.game.snapSetup(gSnap, gSnap.scenarios[0]), playClock: 18 });
+    m.engine.command(sSnap, { type: "set" });
+    let checkedCarry = false;
+    for (let f = 0; f < 300 && sSnap.phase === "presnap"; f++) {
+      m.engine.step(sSnap, m.engine.DT);
+      const nb = sSnap.defense.find((d) => d.role === "NB");
+      const spd = Math.hypot(nb.vx || 0, nb.vy || 0);
+      if (sSnap.realign?.active && spd > 0.5 && spd < 3.0) {
+        const vxBefore = nb.vx;
+        const vyBefore = nb.vy;
+        m.engine.command(sSnap, { type: "snap" });
+        assert.equal(sSnap.phase, "live", "braking snap transitioned to live");
+        assert.equal(nb.vx, vxBefore, "braking defender carries vx bit-for-bit across snap()");
+        assert.equal(nb.vy, vyBefore, "braking defender carries vy bit-for-bit across snap()");
+        checkedCarry = true;
+        break;
+      }
+    }
+    assert.ok(checkedCarry, "verified braking defender velocity carry through snap()");
   }
 });
