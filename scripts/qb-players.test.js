@@ -8191,9 +8191,13 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
       }
       return best;
     };
-    for (const [specName, rId, bId] of [["sack_s8", "d_LE", "o_LT"], ["sack_s8_iPro", "d_LDT", "o_LG"]]) {
+    for (const [specName, rId, bId, pairs] of [
+      ["sack_s8", "d_LE", "o_LT", [[1, 1], [1.14, 5], [1.14, 1], [1.25, 1], [1.75, 1]]],
+      ["sack_s8_iPro", "d_LDT", "o_LG", [[1, 1], [1.14, 5], [1.14, 1], [1.25, 1], [1.75, 1]]],
+      ["mcvay_tight13_leak", "d_LDT", "o_LG", [[1.75, 5]]],
+    ]) {
       const spec = repros.find((sp) => sp.name === specName);
-      for (const [scale, ticksPerDraw] of [[1, 1], [1.14, 5], [1.14, 1], [1.25, 1], [1.75, 1]]) {
+      for (const [scale, ticksPerDraw] of pairs) {
         const s = m.engine.createSnap(makeSetup(spec));
         applyInitTell(s);
         const mot = createMotion();
@@ -8205,6 +8209,7 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
         let now = 1;
         let maxTr = 0;
         let maxHd = 0;
+        let minAirD = Infinity;
         for (let f = 0; f < 420 && s.phase !== "dead"; f++) {
           for (let k = 0; k < ticksPerDraw && s.phase !== "dead"; k++) {
             while (ci < spec.commands.length && spec.commands[ci].tick === tick) {
@@ -8225,6 +8230,7 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
             const r = list.find((it) => it.p.id === rId);
             const b = list.find((it) => it.p.id === bId);
             if (r && b && freedState(s, r, false)) {
+              if (s.phase === "air") minAirD = Math.min(minAirD, Math.hypot(r.x - b.x, r.y - b.y));
               const rA = 0.165 * m.rig.buildOf(r.p).d * r.J.k;
               const rB = 0.165 * m.rig.buildOf(b.p).d * b.J.k;
               const tr = Math.max(0, rA + rB - segSeg3(r.J.pelvis, r.J.chest, b.J.pelvis, b.J.chest));
@@ -8237,8 +8243,47 @@ test("freed rusher clearance: freedState read-only lookup, third-player air clea
         const limit = scale <= 1.25 ? 0.1 : 0.15;
         assert.ok(maxTr <= limit, `${specName} scale=${scale} stride=${ticksPerDraw}: 3D trunk overlap ${maxTr.toFixed(3)} yd > ${limit} yd`);
         assert.ok(maxHd <= limit, `${specName} scale=${scale} stride=${ticksPerDraw}: 3D helmet overlap ${maxHd.toFixed(3)} yd > ${limit} yd`);
+        if (specName === "mcvay_tight13_leak") {
+          assert.ok(minAirD >= 1.15, `${specName} scale=${scale} stride=${ticksPerDraw}: air won pair collapsed to ${minAirD.toFixed(3)} yd`);
+        }
       }
     }
+  }
+
+  // When third players sit directly along a won air pair's radial axis at a
+  // stalled 12 Hz (blocking straight radial pushes via rayTrimFromOthers),
+  // tangent air search must clear laterally without moving bystanders or
+  // pinching the flanking third players.
+  {
+    const apart = createApart();
+    const dt12 = 5 / 60;
+    const scale = 1.14;
+    const makeAirList = (rx, ry, bx, by, cy, fy) => {
+      const rP = { id: "d_LDT", side: "D", pos: "DL", x: rx, y: ry, vx: 0, vy: 2.0, face: Math.PI / 2, rush: { phase: "free", blockerId: "o_LG", engagedT: 2.0, winT: 1.5 } };
+      const bP = { id: "o_LG", side: "O", pos: "OL", x: bx, y: by, vx: 0, vy: -1.0, face: -Math.PI / 2 };
+      const cP = { id: "o_C", side: "O", pos: "OL", x: bx, y: cy, vx: 0, vy: 0, face: Math.PI / 2 };
+      const fP = { id: "o_F", side: "O", pos: "RB", x: rx, y: fy, vx: 0, vy: 0, face: Math.PI / 2 };
+      const rPose = { kind: "rush", airFree: true, airBeat: "o_LG", lean: 0.2 };
+      const bPose = { kind: "run", airFree: true, lean: 0.2 };
+      const idlePose = { kind: "run", lean: 0.1 };
+      return [
+        { p: rP, x: rP.x, y: rP.y, pose: rPose },
+        { p: bP, x: bP.x, y: bP.y, pose: bPose },
+        { p: cP, x: cP.x, y: cP.y, pose: idlePose, fixed: true },
+        { p: fP, x: fP.x, y: fP.y, pose: idlePose, fixed: true },
+      ];
+    };
+    const l0 = makeAirList(25, 29.1, 25, 30.2, 31.2, 28.0);
+    apart.update(l0, scale, dt12, true, true);
+    const l1 = makeAirList(25, 29.6, 25, 30.0, 30.62, 28.98);
+    apart.update(l1, scale, dt12, false, true);
+    const [rIt, bIt, cIt, fIt] = l1;
+    const pairD = Math.hypot(rIt.x - bIt.x, rIt.y - bIt.y);
+    assert.ok(pairD >= 0.55, `flanked 12 Hz air pair stayed pinched at ${pairD.toFixed(3)} yd (expected >= 0.55)`);
+    assert.equal(Math.hypot(cIt.x - cIt.p.x, cIt.y - cIt.p.y), 0, "flanking bystander o_C moved");
+    assert.equal(Math.hypot(fIt.x - fIt.p.x, fIt.y - fIt.p.y), 0, "flanking bystander o_F moved");
+    assert.ok(Math.hypot(bIt.x - cIt.x, bIt.y - cIt.y) >= 0.62 - 1e-3, "blocker pinched flanking o_C");
+    assert.ok(Math.hypot(rIt.x - fIt.x, rIt.y - fIt.y) >= 0.62 - 1e-3, "rusher pinched flanking o_F");
   }
 
   // An external separator pushing a blocker 0.45 yd toward his won freed rusher

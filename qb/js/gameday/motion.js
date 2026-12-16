@@ -4738,6 +4738,77 @@ export function createApart() {
                 [rDx, rDy] = capStep(ro, ro0, rDx, rDy, rCap);
                 [rDx, rDy] = rayTrimFromOthers(rIt, rDx, rDy, bIt.p.id, trimGuard, false, rPred);
               }
+              const searchAir = (who, o, o0, skipId, cap, vDir, sign, curX, curY, target, noSlow) => {
+                const refDx = sign > 0 ? dx - rDx : dx + bDx;
+                const refDy = sign > 0 ? dy - rDy : dy + bDy;
+                let bestX = curX;
+                let bestY = curY;
+                const initD = Math.hypot(refDx + sign * curX, refDy + sign * curY);
+                let bestD = initD;
+                if (bestD >= target - 1e-4) return [bestX, bestY];
+                let bestDev = Math.hypot(curX, curY);
+                const maxOff = Math.max(Math.hypot(o[0], o[1]), target * 1.15);
+                const s1x = o[0] - o0[0];
+                const s1y = o[1] - o0[1];
+                const tryStep = (sx2, sy2) => {
+                  let [cx2, cy2] = rayTrimFromOthers(who, sx2, sy2, skipId, trimGuard, false, true);
+                  [cx2, cy2] = clampNonBack(who, o, o0, cx2, cy2);
+                  [cx2, cy2] = rayTrimFromOthers(who, cx2, cy2, skipId, trimGuard, false, true);
+                  [cx2, cy2] = capStep(o, o0, cx2, cy2, cap);
+                  [cx2, cy2] = rayTrimFromOthers(who, cx2, cy2, skipId, trimGuard, false, true);
+                  if (noSlow && vDir && cx2 * vDir[0] + cy2 * vDir[1] < -1e-4) return;
+                  if (Math.hypot(o[0] + cx2, o[1] + cy2) > maxOff + 1e-4) return;
+                  const nd = Math.hypot(refDx + sign * cx2, refDy + sign * cy2);
+                  const dev = Math.hypot(cx2, cy2);
+                  const clearsNow = bestD >= target - 1e-4;
+                  const clearsCand = nd >= target - 1e-4;
+                  if (!clearsCand && nd - initD < 0.5 * Math.hypot(cx2 - curX, cy2 - curY)) return;
+                  const better = clearsCand && clearsNow
+                    ? dev < bestDev - 1e-4
+                    : clearsCand && !clearsNow
+                      ? true
+                      : !clearsNow && nd > bestD + 1e-4;
+                  if (better) {
+                    bestD = nd;
+                    bestDev = dev;
+                    bestX = cx2;
+                    bestY = cy2;
+                  }
+                };
+                const tryTot = (totX, totY) => tryStep(totX - s1x, totY - s1y);
+                const baseAng = Math.atan2(sign * uy, sign * ux);
+                for (let k = -10; k <= 10; k++) {
+                  if (k === 0) continue;
+                  const ang = baseAng + (k * Math.PI) / 16;
+                  tryStep(sign * (Math.cos(ang) * target - refDx), sign * (Math.sin(ang) * target - refDy));
+                }
+                const c0x = sign * (refDx - sign * s1x);
+                const c0y = sign * (refDy - sign * s1y);
+                const c0d = Math.hypot(c0x, c0y);
+                if (c0d > 1e-4 && c0d < target + cap && c0d > Math.abs(target - cap)) {
+                  const a = (cap * cap - target * target + c0d * c0d) / (2 * c0d);
+                  const h = Math.sqrt(Math.max(0, cap * cap - a * a));
+                  const ex = -c0x / c0d;
+                  const ey = -c0y / c0d;
+                  tryTot(ex * a - ey * h, ey * a + ex * h);
+                  tryTot(ex * a + ey * h, ey * a - ex * h);
+                }
+                if (bestD < target - 1e-4) {
+                  for (let k = 0; k < 24; k++) {
+                    const ang = (k * Math.PI * 2) / 24;
+                    tryTot(Math.cos(ang) * cap, Math.sin(ang) * cap);
+                  }
+                }
+                return [bestX, bestY];
+              };
+              const airSearchTargetB = scale >= 1.4 ? floor : Math.min(floor, baseAirFloor);
+              if (!isLeanOnly && bo && bo0 && bShare > 0) {
+                const adB = Math.hypot(dx + bDx - rDx, dy + bDy - rDy);
+                const wantB = scale >= 1.4 ? Math.max(baseAirFloor, floor - 0.08) : airSearchTargetB - 0.08;
+                if (adB < wantB - 1e-4) {
+                  [bDx, bDy] = searchAir(bIt, bo, bo0, rIt.p.id, bCap, bv, 1, bDx, bDy, airSearchTargetB, false);
+                }
+              }
               if (!rIt.fixed && ro && ro0) {
                 const adx = dx + bDx - rDx;
                 const ady = dy + bDy - rDy;
@@ -4766,6 +4837,13 @@ export function createApart() {
                   [exDx, exDy] = rayTrimFromOthers(rTmp, exDx, exDy, bIt.p.id, trimGuard, false, rPred);
                   rDx += exDx;
                   rDy += exDy;
+                  if (!isLeanOnly) {
+                    const airSearchTargetR = scale >= 1.4 ? wantFloor : Math.min(wantFloor, baseAirFloor);
+                    const adR = Math.hypot(dx + bDx - rDx, dy + bDy - rDy);
+                    if (adR < airSearchTargetR - 0.08 - 1e-4) {
+                      [rDx, rDy] = searchAir(rIt, ro, ro0, bIt.p.id, rCap, rv, -1, rDx, rDy, airSearchTargetR, true);
+                    }
+                  }
                 }
               }
             }
