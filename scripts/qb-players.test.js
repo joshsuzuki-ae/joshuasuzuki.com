@@ -9355,3 +9355,180 @@ test("searchAir guards clear high-scale pairs from third-party merges and slow-m
     }
   }
 });
+
+// Phone-portrait (scale > 1.25) forward-reach cap in captured.js: keep height
+// and build intact, preserve laptop sizes (1.00 / 1.14 / 1.25) identically,
+// clear opening-snap OL-DL trunk overlap, and keep blocker hands on target.
+test("phone-size forward reach in captured.js holds trench lean to 1.25x while keeping height, build, laptop parity, and blocker hands", async () => {
+  const m = await load();
+  const lib = m.captured.parseClips(bytes("mocap.bin"));
+  const { createMotion, createApart, createBefore, createCatchEase, createMeshEase, stepPlayClock } = m.motion;
+  const { bookSetup } = await js("sim/playbooks.js");
+  const { unpack } = await js("app/first-snaps.js");
+  const { snapSetup: gameSnapSetup } = await js("sim/game.js");
+  const DT = m.engine.DT;
+
+  const segSeg3 = (a0, a1, b0, b1) => {
+    const u = [a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]];
+    const v = [b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]];
+    const w = [a0[0] - b0[0], a0[1] - b0[1], a0[2] - b0[2]];
+    const a = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+    const b = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const c = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    const d = u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
+    const e = v[0] * w[0] + v[1] * w[1] + v[2] * w[2];
+    const D = a * c - b * b;
+    let sN, sD = D, tN, tD = D;
+    if (D < 1e-8) { sN = 0; sD = 1; tN = e; tD = c; }
+    else {
+      sN = b * e - c * d; tN = a * e - b * d;
+      if (sN < 0) { sN = 0; tN = e; tD = c; } else if (sN > sD) { sN = sD; tN = e + b; tD = c; }
+    }
+    if (tN < 0) { tN = 0; if (-d < 0) sN = 0; else if (-d > a) sN = sD; else { sN = -d; sD = a; } }
+    else if (tN > tD) { tN = tD; if (-d + b < 0) sN = 0; else if (-d + b > a) sN = sD; else { sN = -d + b; sD = a; } }
+    const sc = Math.abs(sN) < 1e-8 ? 0 : sN / sD;
+    const tc = Math.abs(tN) < 1e-8 ? 0 : tN / tD;
+    return Math.hypot(w[0] + sc * u[0] - tc * v[0], w[1] + sc * u[1] - tc * v[1], w[2] + sc * u[2] - tc * v[2]);
+  };
+  const ptSeg3 = (pt, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+    const l2 = dx * dx + dy * dy + dz * dz;
+    const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy + (pt[2] - a[2]) * dz) / l2)) : 0;
+    return Math.hypot(pt[0] - a[0] - dx * t, pt[1] - a[1] - dy * t, pt[2] - a[2] - dz * t);
+  };
+
+  // 1. Pre-snap three-point & two-point stances: laptop scales (1.00 / 1.14 / 1.25)
+  //    scale linearly, while 1.75 holds forward torso reach to 1.25 and keeps height & build.
+  const rawDaily = JSON.parse(fs.readFileSync(path.join(root, "data", "first-snaps", "2026-12-28.json"), "utf8"));
+  const dailySetup = gameSnapSetup({ options: { playbook: "shanahan" }, knobs: m.knobs.KNOBS }, unpack(rawDaily.books.shanahan).scenarios[0]);
+  const sPre = m.engine.createSnap(dailySetup);
+  m.engine.command(sPre, { type: "set" });
+  m.engine.step(sPre, DT);
+  const preCtx = { state: sPre, lead: 0, playDt: DT, huddle: false, fallers: new Set(), deadFor: 0, replay: false, snap: true };
+  const byScale = new Map();
+  for (const scale of [1.0, 1.14, 1.25, 1.75]) {
+    const mot = createMotion();
+    const cap = m.captured.createCaptured(lib);
+    const map = new Map();
+    for (const p of [...sPre.offense, ...sPre.defense]) {
+      const b = m.rig.buildOf(p);
+      const pose = mot.pose(p, preCtx, 1, null, null);
+      const J = cap.joints({ p, uni: p.side === "O" ? "SF" : "KC", build: b, pose, x: p.x, y: p.y }, preCtx, 1, scale);
+      map.set(p.id, { p, b, pose, J });
+    }
+    byScale.set(scale, map);
+  }
+  for (const id of ["o_C", "o_LG", "o_LT", "d_LDT", "d_RDT", "d_LE"]) {
+    const fwdProj = (rec) => {
+      const fa = rec.pose.face ?? rec.p.facing;
+      return (rec.J.chest[0] - rec.J.pelvis[0]) * Math.cos(fa) + (rec.J.chest[1] - rec.J.pelvis[1]) * Math.sin(fa);
+    };
+    const r100 = byScale.get(1.0).get(id);
+    const r114 = byScale.get(1.14).get(id);
+    const r125 = byScale.get(1.25).get(id);
+    const r175 = byScale.get(1.75).get(id);
+    assert.ok(Math.abs(fwdProj(r114) / r114.J.k - fwdProj(r100) / r100.J.k) < 1e-12, `${id}: 1.14 normalized forward reach drifted`);
+    assert.ok(Math.abs(fwdProj(r125) / r125.J.k - fwdProj(r100) / r100.J.k) < 1e-12, `${id}: 1.25 normalized forward reach drifted`);
+    assert.ok(Math.abs(fwdProj(r175) - fwdProj(r125)) < 1e-5, `${id}: 1.75 forward torso reach (${fwdProj(r175).toFixed(4)}) did not match 1.25 (${fwdProj(r125).toFixed(4)})`);
+    assert.ok(Math.abs(r175.J.k - 1.75 * r175.b.h) < 1e-12, `${id}: 1.75 height/scale k altered`);
+    const torsoLen = Math.hypot(r175.J.chest[0] - r175.J.pelvis[0], r175.J.chest[1] - r175.J.pelvis[1], r175.J.chest[2] - r175.J.pelvis[2]);
+    assert.ok(Math.abs(torsoLen - m.rig.DIM.torso * r175.J.k) < 1e-5, `${id}: 1.75 torso bone length distorted`);
+  }
+
+  // 2. Opening 0.35 s after the snap at 1.75x: no OL-defender trunk overlap > 0.25 yd,
+  //    and engaged blockers still place hands on the defender they block.
+  const cases = [
+    { name: "daily:2026-12-28/shanahan", setup: dailySetup, snapAt: 12 },
+    {
+      name: "mcvay/tight13/leakShot/s6",
+      setup: {
+        seed: 6, knobs: m.knobs.KNOBS, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10,
+        formation: "tight13", concept: "leakShot", kill: "leakShot", coverage: "cover3",
+        personnel: "base", slide: -1, runCredibility: 0.4, runSide: 1, runKey: 0,
+        weather: null, auto: true, motion: null, playClock: 14.5,
+        book: bookSetup("mcvay", { concept: "leakShot", name: "leakShot" }, "tight13"),
+      },
+      snapAt: 66,
+    },
+    {
+      name: "shanahan/iPro/wideZone/s4",
+      setup: {
+        seed: 4, knobs: m.knobs.KNOBS, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10,
+        formation: "iPro", concept: "zoneRun", runType: "wideZone", kill: "stick", coverage: "cover3",
+        personnel: "base", runSide: 1, runKey: 0, weather: null, auto: true, motion: null,
+        book: bookSetup("shanahan", { concept: "zoneRun", type: "run", runType: "wideZone", name: "wideZone" }, "iPro"),
+      },
+      snapAt: 12,
+    },
+  ];
+  let engHandPairs = 0;
+  let engHandHits = 0;
+  for (const c of cases) {
+    const s = m.engine.createSnap(c.setup);
+    const mot = createMotion(), ap = createApart(), bef = createBefore(), ce = createCatchEase(), me = createMeshEase();
+    const cap = m.captured.createCaptured(lib);
+    const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+    let now = 1, snapped = false, earlyMaxTr = 0;
+    for (let f = 0; f < 160 && s.phase !== "dead"; f++) {
+      if (f === 0) m.engine.command(s, { type: "set" });
+      if (!snapped && (f === c.snapAt || (c.snapAt === 12 && s.phase === "presnap" && m.engine.readyToSnap(s) && (!s.motion || s.motion.done)))) {
+        if (c.snapAt === 66) for (const d of s.defense) { d.vx = 0; d.vy = 0; }
+        m.engine.command(s, { type: "snap" });
+        snapped = true;
+      }
+      m.engine.step(s, DT);
+      now += DT;
+      const cut = f === 0;
+      const playDt = s.phase === "dead" ? DT : stepPlayClock(pc, { t: s.t, lead: 0, phase: s.phase, offense: s.offense, tape: false, cut, first: cut, dt: DT });
+      const ctx = { state: s, lead: 0, playDt, huddle: false, fallers: new Set(), deadFor: 0, replay: false, snap: cut };
+      bef.update(s, { now, cut, scale: 1.75, defense: "KC" });
+      const eased = ce.update(s, { now, lead: 0, replay: false, deadFor: 0, cut: false });
+      const meshed = me.update(s, now, false, false);
+      const list = [];
+      for (const p of [...s.offense, ...s.defense]) {
+        const led = p.side === "D" ? bef.get(p.id) : null;
+        const it = { p, uni: p.side === "O" ? "SF" : "KC", build: m.rig.buildOf(p), pose: mot.pose(p, ctx, now, null, led), x: p.x + (led ? led.dx : 0), y: p.y + (led ? led.dy : 0), v: null };
+        if (eased && eased.id === p.id) { it.x += eased.dx; it.y += eased.dy; }
+        if (meshed && meshed.id === p.id) { it.x += meshed.dx; it.y += meshed.dy; }
+        list.push(it);
+      }
+      ap.update(list, 1.75, DT, cut, s.phase !== "presnap", playDt);
+      for (const it of list) it.J = cap.joints(it, ctx, now, 1.75);
+      cap.placeHands(list, ctx, now);
+      if (s.phase === "live" && s.t <= 0.35 + 1e-9) {
+        for (let i = 0; i < list.length; i++) {
+          const A = list[i];
+          if (A.p.pos !== "OL" || A.p.down > 0) continue;
+          for (let j = 0; j < list.length; j++) {
+            const B = list[j];
+            if (B.p.side !== "D" || B.p.down > 0) continue;
+            const rA = 0.165 * A.build.d * A.J.k;
+            const rB = 0.165 * B.build.d * B.J.k;
+            const tr = Math.max(0, rA + rB - segSeg3(A.J.pelvis, A.J.chest, B.J.pelvis, B.J.chest));
+            if (tr > earlyMaxTr) earlyMaxTr = tr;
+          }
+        }
+      }
+      if (s.phase === "live") {
+        const byId = new Map(list.map((it) => [it.p.id, it]));
+        for (const it of list) {
+          const ht = it.pose.handTarget;
+          if (!ht || (ht.role !== "block" && ht.role !== "runBlock") || (it.pose.rise !== undefined && it.pose.rise < 0.7)) continue;
+          const B = byId.get(ht.id);
+          if (!B || B.p.down > 0) continue;
+          const eng = (B.p.rush && B.p.rush.blockerId === it.p.id && B.p.rush.phase === "engaged") || (it.p.block && it.p.block.rusherId === B.p.id && it.p.block.engaged);
+          if (!eng) continue;
+          const rTr = 0.15 * B.build.d * B.J.k, rSh = 0.13 * B.build.d * B.J.k, rH = 0.045 * it.J.k;
+          const minGap = Math.min(...[0, 1].map((h) => {
+            const pt = it.J.arms[h].hand;
+            return Math.max(0, Math.min(ptSeg3(pt, B.J.pelvis, B.J.chest) - (rTr + rH), ptSeg3(pt, B.J.arms[0].sh, B.J.arms[1].sh) - (rSh + rH)));
+          }));
+          engHandPairs++;
+          if (minGap <= 0.15) engHandHits++;
+        }
+      }
+    }
+    assert.ok(earlyMaxTr <= 0.25, `${c.name} at 1.75x had opening-snap OL-D trunk overlap ${earlyMaxTr.toFixed(3)} yd (> 0.25)`);
+  }
+  assert.ok(engHandPairs > 100 && engHandHits / engHandPairs >= 0.85, `engaged blocker hand contact at 1.75x dropped to ${engHandHits}/${engHandPairs}`);
+});

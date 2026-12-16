@@ -53,7 +53,14 @@ export { FALL };
 
 const N = 22;
 const [PELVIS, CHEST, NECK, HEAD, HEAD_TOP, HEAD_FRONT, L_HIP, , , , R_HIP, , , , L_SH, , , , R_SH] = Array.from({ length: N }, (_, i) => i);
+const TRUNK_HEAD = [CHEST, NECK, HEAD, HEAD_TOP, HEAD_FRONT];
 const UPPER = [CHEST, NECK, HEAD, HEAD_TOP, HEAD_FRONT, 14, 15, 16, 17, 18, 19, 20, 21];
+// Above laptop figure sizes (1.25x), hold forward torso/pelvis reach to the
+// 1.25x world extent so phone-portrait linemen keep height and build without
+// projecting through the man across from them.
+const REACH_CAP = 1.25;
+const TRENCH_POSE = { three: 1, two: 1, block: 1, rush: 1 };
+const REACH_SKIP = { down: 1, throw: 1, load: 1, pocket: 1, qbUnder: 1, qbGun: 1, celebrate: 1, clap: 1, dejected: 1, up: 1, over: 1, pump: 1 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (a, b, x) => {
   const t = clamp((x - a) / (b - a), 0, 1);
@@ -965,6 +972,74 @@ function bend(P, hip, knee, ankle, k) {
   P[K + 2] += (P[H + 2] + uz * along + pz * out - P[K + 2]) * k;
 }
 
+// Above REACH_CAP (1.25x), hold forward trunk and pelvis reach to the 1.25x
+// world extent while keeping full height, build, gaze level, and arm elevation.
+function capReach(P, pose, scale, posePf, w) {
+  if (scale <= REACH_CAP) return P;
+  const kind = pose.kind;
+  if (REACH_SKIP[kind]) return P;
+  const s = REACH_CAP / scale;
+  const ramp = smooth(REACH_CAP, REACH_CAP + 0.25, scale);
+  let pf = P[PELVIS * 3];
+  let shiftF = 0;
+  // While rising out of a stance at the snap, keep the stride-mixed pelvis from
+  // lurching forward ahead of the stance's own hip-back pelvisF.
+  const riseBack = pose.rise !== undefined && pose.rise < 1 ? 1 - pose.rise : 0;
+  if (TRENCH_POSE[kind] && w > 0 && riseBack > 0 && posePf < pf) {
+    const want = pf + (posePf - pf) * riseBack * ramp;
+    shiftF += want - pf;
+    pf = want;
+  }
+  if (pf > 0) {
+    shiftF += pf * (s - 1);
+    pf *= s;
+  }
+  if (shiftF !== 0) {
+    for (let i = 0; i < N; i++) P[i * 3] += shiftF;
+  }
+  const f0 = P[PELVIS * 3];
+  const z0 = P[PELVIS * 3 + 2];
+  const df = P[CHEST * 3] - f0;
+  const dz = P[CHEST * 3 + 2] - z0;
+  if (df > 1e-4 && dz >= 0) {
+    const r = Math.hypot(df, dz);
+    if (r > 1e-4) {
+      const a0 = Math.atan2(df, dz);
+      const a1 = Math.asin(clamp((df / r) * s, -1, 1));
+      const da = a1 - a0;
+      const ca = Math.cos(da);
+      const sa = Math.sin(da);
+      const hfx = P[HEAD_FRONT * 3] - P[HEAD * 3];
+      const hfz = P[HEAD_FRONT * 3 + 2] - P[HEAD * 3 + 2];
+      const htx = P[HEAD_TOP * 3] - P[HEAD * 3];
+      const htz = P[HEAD_TOP * 3 + 2] - P[HEAD * 3 + 2];
+      for (const i of TRUNK_HEAD) {
+        const f = P[i * 3] - f0;
+        const z = P[i * 3 + 2] - z0;
+        P[i * 3] = f0 + f * ca + z * sa;
+        P[i * 3 + 2] = z0 - f * sa + z * ca;
+      }
+      P[HEAD_FRONT * 3] = P[HEAD * 3] + hfx;
+      P[HEAD_FRONT * 3 + 2] = P[HEAD * 3 + 2] + hfz;
+      P[HEAD_TOP * 3] = P[HEAD * 3] + htx;
+      P[HEAD_TOP * 3 + 2] = P[HEAD * 3 + 2] + htz;
+      for (const sh of [L_SH, R_SH]) {
+        const f = P[sh * 3] - f0;
+        const z = P[sh * 3 + 2] - z0;
+        const nf = f0 + f * ca + z * sa;
+        const nz = z0 - f * sa + z * ca;
+        const dsf = nf - P[sh * 3];
+        const dsz = nz - P[sh * 3 + 2];
+        for (let i = sh; i <= sh + 3; i++) {
+          P[i * 3] += dsf;
+          P[i * 3 + 2] += dsz;
+        }
+      }
+    }
+  }
+  return P;
+}
+
 export function createCaptured(lib) {
   const { clips, sample } = lib;
   const recs = new Map();
@@ -1118,6 +1193,7 @@ export function createCaptured(lib) {
     // What motion.js has him doing: the base, and all of it for what was
     // never recorded.
     const P = fromPose(pose, build, A);
+    const posePf = P[PELVIS * 3];
     // What he is made of this frame (which take, whose arms). A change of
     // it is eased in below.
     let key = "pose";
@@ -1493,6 +1569,7 @@ export function createCaptured(lib) {
     // takes were walked with it up).
     r.bow += ((pose.low && !going && !floored ? BOW * (1 - smooth(BOWS[0], BOWS[1], r.sp)) : 0) - r.bow) * (jump ? 1 : 1 - Math.exp(-dt * 5));
     if (r.bow > 0.01) bow(P, r.bow);
+    if (scale > REACH_CAP && !going && !floored && r.rise < 0 && !key.endsWith(":catch")) capReach(P, pose, scale, posePf, w);
 
     // A change of what he is made of is eased, never cut: the difference
     // between how he was drawn and what he is now is kept, and let go over a
