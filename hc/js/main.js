@@ -753,7 +753,8 @@ function refreshPreview() {
   const call = app.call;
   const s = sit();
   const personnel = matchPersonnel(app.dc, s, call.personnel, { hurry: !!hurryLocked() });
-  const state = buildSnap({ call, defense: { coverage: "cover3", personnel, pRun: 0.5, mods: {}, why: [], paBite: 0.5 }, sit: s, seed: 7, team: app.team, lineup: lineup() });
+  const goal = app.sit && app.sit.situation ? app.sit.situation.goal : null;
+  const state = buildSnap({ call, defense: { coverage: "cover3", personnel, pRun: 0.5, mods: {}, why: [], paBite: 0.5 }, sit: s, series: app.drive, goal, seed: 7, team: app.team, lineup: lineup() });
   // The diagram shows the offense only: the defense hasn't lined up yet.
   app.preview = { ...state, defense: [], ball: { state: "sheet" } };
 }
@@ -1643,7 +1644,8 @@ function send() {
   const seed = app.sit
     ? `${app.sit.seedKey}:${app.sit.sitGame.possession}:${app.seed}`
     : `${app.game.seedKey}:${app.game.index}:${app.seed}`;
-  const spec = { call, defense, sit: s, seed, team: app.team, lineup: lu };
+  const goal = app.sit && app.sit.situation ? app.sit.situation.goal : null;
+  const spec = { call, defense, sit: s, series: d, goal, seed, team: app.team, lineup: lu };
   app.spec = spec;
   app.play = createPlay(spec);
   app.grader = createGrader(spec, 12);
@@ -2629,8 +2631,8 @@ function frame(now) {
   overlayFrames = els.overlay.hidden || !pic.settled() ? 0 : overlayFrames + 1;
   if (overlayFrames > 20) return void requestAnimationFrame(frame);
   const dead = !!(state && state.phase === "dead" && app.phase === "result");
-  const lead = app.phase === "play" || app.phase === "film" ? acc : 0;
-  pic.draw({ state, call: app.call, theme: app.theme, live, dead, dt: dtReal, now: now / 1000, lead });
+  const lead = paused ? 0 : app.phase === "play" || app.phase === "film" ? acc : 0;
+  pic.draw({ state, call: app.call, theme: app.theme, live, dead, dt: dtReal, now: now / 1000, lead, paused });
   pic.cheer.level *= 0.99;
   requestAnimationFrame(frame);
 }

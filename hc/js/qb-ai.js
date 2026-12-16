@@ -79,9 +79,18 @@ const HOT_BAR = 0.4; // the hot throw against a free rusher goes unless his man 
 const RPO_BAR = 0.5; // the RPO's throw behind the conflict defender
 const HURRIED_BAR = 0.5; // with the rush on him he takes less
 const FORCE_BAR = 0.2; // and, some snaps, almost anything
+const ON_CLOCK_BAR = 0.55; // on thin calls with a loose rusher closing (not hurried), he still needs a real window
 const TRICK_BAR = 0.7; // a trick play is called to take the shot
 const SCREEN_BAR = 0; // a screen is thrown unless the window looks this bad (a defender sitting on it)
 const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
+const STOP_CLOCK_SIDELINE = 0.6; // yards from the sideline when the clock needs stopping (outlets hold the paint at 1.3 yd)
+const CONTEST_REACH = 0.3; // matches engine.js readSnapshot reach for second-defender bracket timing
+const BRACKET_FIRST = 0.25; // first defender must also contest within the bracket window
+const BRACKET_WINDOW = 0.25; // seconds past catch arrival within which an opposite-side second defender brackets a downfield throw
+const BRACKET_COST = 0.22; // window discount when two defenders bracket a downfield catch point from opposite sides
+const PA_IN_BREAKERS = new Set(["dig"]);
+const PA_NOBITE_BAR = 0.14; // extra window required on a PA in-breaker when underneath defenders didn't bite
+const PA_NOBITE_LOOK = 0.15; // seconds before coming off a PA in-breaker when linebackers stayed at depth
 
 // `dice` is his own stream (snap.js seeds it from the snap's seed), never the snap's: the engine's dice stay
 // the engine's (scripts/qb-state-dice.test.js).
@@ -91,6 +100,62 @@ export function createQb(dice, profile = QB_PROFILE) {
 
 function note(ai, state, kind, extra = {}) {
   ai.log.push({ t: state.t, kind, ...extra });
+}
+
+function reachTime(d, P, react) {
+  const dx = P.x - d.x;
+  const dy = P.y - d.y;
+  const dist = hypot(dx, dy) || 1e-6;
+  const v0 = (d.vx * dx + d.vy * dy) / dist;
+  let D = Math.max(0, dist - CONTEST_REACH - v0 * react);
+  let t = 0;
+  let v = v0;
+  if (v < 0) {
+    t += -v / d.attrs.decel;
+    D += (v * v) / (2 * d.attrs.decel);
+    v = 0;
+  }
+  const vmax = d.attrs.speed;
+  const a = d.attrs.accel;
+  const dAcc = (vmax * vmax - v * v) / (2 * a);
+  if (D <= dAcc) return t + (Math.sqrt(v * v + 2 * a * D) - v) / a;
+  return t + (vmax - v) / a + (D - dAcc) / vmax;
+}
+
+// Arrival margin of a bracketing second coverage defender on the opposite side of catch point P.
+// A starter with 1.2+ yd placement spread has no safe miss side into a true high-low or inside-out double-team.
+function bracketLate(state, P, T) {
+  let first = Infinity;
+  let d1 = null;
+  const list = [];
+  for (const d of state.defense) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const react = d.ai.ballReact + (d.faceTarget ? 0 : 0.18);
+    const late = react + reachTime(d, P, react) - T;
+    list.push({ d, late });
+    if (late < first) {
+      first = late;
+      d1 = d;
+    }
+  }
+  if (!d1 || first > BRACKET_FIRST) return Infinity;
+  const dx1 = d1.x - P.x;
+  const dy1 = d1.y - P.y;
+  let opp = Infinity;
+  for (const it of list) {
+    if (it.d === d1 || it.late >= opp) continue;
+    if ((it.d.x - P.x) * dx1 + (it.d.y - P.y) * dy1 < 0) opp = it.late;
+  }
+  return opp;
+}
+
+function paNoBite(state, r) {
+  if (!state.drop || !state.drop.fake || !r || !r.route || !PA_IN_BREAKERS.has(r.route.key)) return false;
+  let maxBite = 0;
+  for (const d of state.defense) {
+    if (d.ai && d.ai.paBite > maxBite) maxBite = d.ai.paBite;
+  }
+  return maxBite <= 0.35;
 }
 
 // How open a throw to `r` looks. The picture is the engine's own (readSnapshot `open`: the contest at the
@@ -103,10 +168,20 @@ export function windowFor(state, r, type, snapshot = readSnapshot(state)) {
   const T = Math.max(0.18, dist / throwSpeed(type, dist, state.knobs.arm));
   const seen = snapshot.find((x) => x.id === r.id);
   let open = seen ? seen.open : 0;
-  // No room left: the catch point is on the sideline.
-  const noRoom = P.x < SIDELINE || P.x > FIELD_WIDTH - SIDELINE;
+  const depth = P.y - state.los;
+  // Bracket / second-defender discount on downfield throws when two defenders bracket the catch point.
+  if (open > 0 && depth > 12) {
+    const late2 = bracketLate(state, P, T);
+    if (late2 < BRACKET_WINDOW) {
+      const depthW = clamp((depth - 12) / 6, 0, 1);
+      open = Math.max(0, open - BRACKET_COST * depthW * clamp((BRACKET_WINDOW - late2) / BRACKET_WINDOW, 0, 1));
+    }
+  }
+  // No room left: the catch point is on the sideline (clock-stop outlets hold the paint at 1.3 yd).
+  const sideline = state.stopClock ? STOP_CLOCK_SIDELINE : SIDELINE;
+  const noRoom = P.x < sideline || P.x > FIELD_WIDTH - sideline;
   if (noRoom) open = 0;
-  return { P, T, dist, depth: P.y - state.los, sep: seen ? seen.sep : 0, open, noRoom };
+  return { P, T, dist, depth, sep: seen ? seen.sep : 0, open, noRoom };
 }
 
 // Whether the route is far enough along to throw: the engine's rule, the one
@@ -152,8 +227,11 @@ function look(ai, state, r, { glance = false } = {}) {
   // Underneath he takes less: a throw of 4 yards or less is there before a defender can break on it, so
   // it looks a little more open to him than the contest says (none of this by 8 yards).
   const under = w.open <= 0 ? 0 : UNDER * clamp((8 - w.depth) / 4, 0, 1);
+  // Taper positive window bias on clean-pocket reads when a defender is visibly on top of the catch
+  // point so he doesn't hallucinate an open first-read throw into blanketed coverage.
+  const errScale = pressure === "clean" && b.err > 0 && w.open < 0.35 ? clamp(w.open / 0.35, 0.35, 1) : 1;
   const seen = w.open + under;
-  const view = { id: r.id, type, open: w.dist > p.arm ? -1 : seen + b.err + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t, noRoom: w.noRoom };
+  const view = { id: r.id, type, open: w.dist > p.arm ? -1 : seen + b.err * errScale + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t, noRoom: w.noRoom };
   ai.seen.set(r.id, view);
   return view;
 }
@@ -253,7 +331,7 @@ function thinCall(state) {
 }
 
 // The bar a window has to clear for him to throw it.
-function bar(ai, state, view, { last, alert }) {
+function bar(ai, state, view, { last, alert, r }) {
   // A trick play is called to take the shot: he lets it go unless his man is blanketed.
   if (isTrick(state)) return TRICK_BAR;
   // A screen is thrown unless a defender has jumped it: the blockers out in
@@ -263,6 +341,8 @@ function bar(ai, state, view, { last, alert }) {
   // The farther downfield, the more open it has to look.
   b += DEEP_BAR * (keptIn(state) ? SHOT_SHARE : 1) * clamp((view.depth - INTERMEDIATE) / (DEEP - INTERMEDIATE), 0, 1);
   if (alert) b += 0.08;
+  // On play-action in-breakers, underneath defenders who didn't bite stay sitting in the window.
+  if (paNoBite(state, r)) b += PA_NOBITE_BAR;
   // The checkdown is where the ball goes when nothing else was there.
   if (last && view.depth < 8) b -= 0.22;
   const pressure = state.pressure.level;
@@ -493,13 +573,14 @@ export function qbStep(ai, state) {
       const view = look(ai, state, cur, { glance: cur.id !== eyeId });
       const alert = state.tagId === cur.id;
       // (A peek is one glance at a route the concept doesn't read: it has to be plainly open.)
-      if (view.open >= bar(ai, state, view, { last, alert }) + (reads[idx].peek ? PEEK_BAR : 0)) {
+      if (view.open >= bar(ai, state, view, { last, alert, r: cur }) + (reads[idx].peek ? PEEK_BAR : 0)) {
         // (His last read is a checkdown only when it is a man underneath.)
         const why = alert ? "alert" : last && view.depth < 8 ? "checkdown" : idx === 0 ? "first" : "progression";
         return void throwIt(ai, state, view, why);
       }
       // (A peek is one look: it is there off his last step or he moves on.)
-      if (!last && (reads[idx].peek || state.t - ai.since.get(cur.id) >= LOOK_TIME)) ai.spent.add(cur.id);
+      const lookWindow = paNoBite(state, cur) ? PA_NOBITE_LOOK : LOOK_TIME;
+      if (!last && (reads[idx].peek || state.t - ai.since.get(cur.id) >= lookWindow)) ai.spent.add(cur.id);
       // A route that has run out of field isn't a read: he passes over it at once. (13 Leak Shot's leak to
       // the flat is at the sideline by the time he is set on the long fake.)
       // (Holding the next read to his next hitch was tried and isn't kept: on 13 Leak Shot it gave back the
@@ -555,17 +636,25 @@ export function qbStep(ai, state) {
     }
     // The longer he holds it, the tighter the window he'll try.
     const held = clamp((state.t - state.lastBeat - 0.5) / 1.2, 0, 1);
-    const rushed = pressure === "hurried" || onTheClock;
-    const floor = screen ? SCREEN_BAR : rushed ? (ai.force ? FORCE_BAR : HURRIED_BAR) : LATE_FLOOR - 0.2 * held * (0.5 + p.aggression);
-    if (!best || best.worth < floor) best = dump;
+    const hurried = pressure === "hurried";
+    const rushed = hurried || onTheClock;
+    const floor = screen
+      ? SCREEN_BAR
+      : hurried
+        ? (ai.force ? FORCE_BAR : HURRIED_BAR)
+        : onTheClock
+          ? ON_CLOCK_BAR
+          : LATE_FLOOR - 0.2 * held * (0.5 + p.aggression);
+    // When on the clock (not hurried) with an open checkdown and a tight downfield window, take the checkdown.
+    if (dump && (!best || best.worth < floor || (onTheClock && !hurried && best.open < 0.6 && dump.open > best.open + 0.3))) best = dump;
     if (best && best.worth >= floor) return void throwIt(ai, state, best, rushed ? "underPressure" : "late");
     // A screen that's covered goes in the dirt: he was never going to hold it.
-    if (screen && (pressure === "hurried" || state.t > state.beats[0] + 1.2)) return void throwAway(ai, state, "screenCovered");
+    if (screen && (hurried || state.t > state.beats[0] + 1.2)) return void throwAway(ai, state, "screenCovered");
     // Men kept in against a pressure (five or more coming): the routes that are out are one on one with no
     // help behind them. He takes the best of them on time before he throws it away.
     if (rushed && !screen && keptIn(state) && blitzed(state) && single && single.open >= ONE_ON_ONE) return void throwIt(ai, state, single, "oneOnOne");
     // Nothing there. With the rush on him, or on the clock, he goes to throw it away (whether he gets it
     // out is the rush's say: heldUp); with time he gives it a little longer first.
-    if (rushed || state.t > Math.min(state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP), Math.max(HOLD, state.lastBeat + 0.6))) return void throwAway(ai, state, pressure === "hurried" ? "pressure" : "nothingThere");
+    if (rushed || state.t > Math.min(state.lastBeat + (isTrick(state) ? 0.8 : GIVE_UP), Math.max(HOLD, state.lastBeat + 0.6))) return void throwAway(ai, state, hurried ? "pressure" : "nothingThere");
   }
 }

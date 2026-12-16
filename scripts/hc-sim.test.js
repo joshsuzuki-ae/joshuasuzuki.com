@@ -147,7 +147,7 @@ test("the simulated quarterback plays like a believable starter", async () => {
   // measured with (scripts/hc-sim/caller.mjs): he runs about as often as NFL callers do there.
   const { pickCall } = await load("scripts/hc-sim/caller.mjs");
   const t = { att: 0, comp: 0, yds: 0, sack: 0, int: 0, away: 0, runs: 0, runYds: 0, plays: 0, runCalls: 0, draws: 0 };
-  for (let g = 0; g < 30; g++) {
+  for (let g = 0; g < 60; g++) {
     const book = m.install.PLAYBOOK_ORDER[g % 5];
     const inst = m.install.installFor(book);
     const dc = m.defenseAi.createCoordinator(m.random.createRng(`dc${g}`));
@@ -179,8 +179,9 @@ test("the simulated quarterback plays like a believable starter", async () => {
       }
     }
   }
-  // Each band sits two or three points either side of what these 720 snaps measure (noted beside it), so a
-  // drift in the quarterback or the engine under him fails here. Reset them when he is retuned.
+  // Each band sits two or three points either side of the signed-off long-run mean (noted beside it), so a
+  // drift in the quarterback or the engine under him fails here. 60 games (1,440 snaps) keeps sampling error
+  // below the yards-per-attempt band without changing any signed-off band. Reset bands only on a retune.
   const comp = t.comp / t.att;
   const ypa = t.yds / t.att;
   const sack = t.sack / (t.att + t.sack);
@@ -2418,10 +2419,12 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
   const { FORMATIONS, motionAllowed } = await load("qb/js/sim/offense.js");
   const team = m.roster.createTeam();
 
-  // Engine now handles pre-snap spacing and man-follower integration; ensure workarounds stay removed.
+  // Engine now handles pre-snap spacing, realignment, tellAtSpawn and man-follower integration; ensure workarounds stay removed.
   const snapSrc = fs.readFileSync(path.join(ROOT, "hc", "js", "snap.js"), "utf8");
   assert.ok(!snapSrc.includes("separatePreSnapDefense"), "separatePreSnapDefense workaround must stay removed");
   assert.ok(!snapSrc.includes("fSave"), "fSave follower workaround must stay removed");
+  assert.ok(!snapSrc.includes("predictPostMotionSpots"), "HC1 local realign copy must stay removed");
+  assert.ok(snapSrc.includes("tellAtSpawn: true"), "buildSnap must pass tellAtSpawn: true to createSnap");
 
   const coverages = ["cover3", "cover1", "cover0", "cover2", "simPressure"];
   const tempos = ["normal", "hurry", "milk"];
@@ -2443,9 +2446,9 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
           const s = play.state;
           let endT = null;
           let snapped = false;
-          let sawSettle = false;
+          let sawRealign = false;
           for (let i = 0; i < 800; i++) {
-            if (s.motion && s.motion.settle) sawSettle = true;
+            if (s.realign && s.realign.active) sawRealign = true;
             if (s.motion && s.motion.done && endT === null) endT = s.t;
             const prevPhase = s.phase;
             const prevT = s.t;
@@ -2454,7 +2457,7 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
             assert.notEqual(s.result && s.result.kind, "delay", `${tempo}/${motion}/${formKey}/${cov} delayed`);
             if (prevPhase === "presnap" && s.phase === "live") {
               snapped = true;
-              if (tempo === "normal" && motion === "across" && formKey === "gunDoubles" && cov === "cover0" && sawSettle) {
+              if (tempo === "normal" && motion === "across" && formKey === "gunDoubles" && cov === "cover0" && sawRealign) {
                 gunDoublesAcrossC0Settled = true;
               }
               if (motion !== "jet") {
@@ -2482,7 +2485,7 @@ test("playtest batch 7: ~0.6 s post-motion snap and defenders on landmarks acros
       }
     }
   }
-  assert.ok(gunDoublesAcrossC0Settled, "normal/across/gunDoubles/cover0 must exercise engine m.settle and reach the live snap without deadlocking");
+  assert.ok(gunDoublesAcrossC0Settled, "normal/across/gunDoubles/cover0 must exercise continuous engine realignment and reach the live snap without deadlocking");
 });
 
 test("dead-ball separator keeps tackle piles and defender tags spaced through the whistle", async () => {
@@ -2617,18 +2620,42 @@ test("dead-ball separator keeps tackle piles and defender tags spaced through th
     const { whoFalls } = await load("qb/js/gameday/motion.js");
     const fallers = whoFalls(s);
     const g = pic.fitResultGoal({ mode: "tv" }, s, W / H, safe, 1.25, true);
-    const rd = liveSep.apply(s, { figScale: 1.25, dt: 1 / 60, pose: g, W, H, on3d: true });
-    try {
-      const all = [...s.offense, ...s.defense];
-      for (let i = 0; i < all.length; i++) {
-        for (let j = i + 1; j < all.length; j++) {
-          if (fallers.has(all[i].id) && fallers.has(all[j].id)) continue;
-          const d = Math.hypot(all[i].x - all[j].x, all[i].y - all[j].y);
-          assert.ok(d >= 0.78, `${tc.play} ${tc.cov} seed ${tc.seed}: ${all[i].id}/${all[j].id} crowded at ${d.toFixed(3)} yd`);
+    const all = [...s.offense, ...s.defense];
+    // Dead-ball easing runs at 6.0 yd/s so two non-fallers meeting at an
+    // incomplete pass breakup settle apart over a few frames instead of snapping.
+    let prevPos = null;
+    for (let f = 0; f < 35; f++) {
+      const rd = liveSep.apply(s, { figScale: 1.25, dt: 1 / 60, pose: g, W, H, on3d: true });
+      try {
+        if (prevPos) {
+          for (const p of all) {
+            const [px, py] = prevPos.get(p.id);
+            const step = Math.hypot(p.x - px, p.y - py);
+            assert.ok(step <= 0.25, `${tc.play} ${tc.cov} seed ${tc.seed}: ${p.id} dead-ball eased ${step.toFixed(3)} yd in 1 frame`);
+          }
         }
+        prevPos = new Map(all.map((p) => [p.id, [p.x, p.y]]));
+        if (f === 34) {
+          for (let i = 0; i < all.length; i++) {
+            for (let j = i + 1; j < all.length; j++) {
+              if (fallers.has(all[i].id) && fallers.has(all[j].id)) continue;
+              const d = Math.hypot(all[i].x - all[j].x, all[i].y - all[j].y);
+              assert.ok(d >= 0.78, `${tc.play} ${tc.cov} seed ${tc.seed}: ${all[i].id}/${all[j].id} crowded at ${d.toFixed(3)} yd`);
+            }
+          }
+        }
+      } finally {
+        rd();
+      }
+    }
+    const rHold = liveSep.apply(s, { figScale: 1.25, dt: 1 / 60, pose: g, W, H, on3d: true });
+    try {
+      for (const p of all) {
+        const [px, py] = prevPos.get(p.id);
+        assert.ok(Math.hypot(p.x - px, p.y - py) < 1e-6, `${tc.play} ${tc.cov} seed ${tc.seed}: ${p.id} drifted after dead-ball settle`);
       }
     } finally {
-      rd();
+      rHold();
     }
   }
 });
@@ -2638,7 +2665,7 @@ test("3D separator hands only tackle carry to engine while holding non-tackle li
   const m = await modules();
   const pic = await load("hc/js/picture.js");
   const overlay = await load("qb/js/gameday/overlay.js");
-  const { createMotion, createAfter, createApart, createBefore, tacklePlan, tackleEase, shoveEase, whoFalls } = await load("qb/js/gameday/motion.js");
+  const { createMotion, createAfter, createApart, createBefore, createCatchEase, createMeshEase, tacklePlan, tackleEase, shoveEase, whoFalls } = await load("qb/js/gameday/motion.js");
   const { createCaptured, parseClips } = await load("qb/js/gameday/captured.js");
   const { FORMATIONS } = m.offense;
   const team = m.roster.createTeam();
@@ -2672,6 +2699,8 @@ test("3D separator hands only tackle carry to engine while holding non-tackle li
     const apart = createApart();
     const after = createAfter();
     const before = createBefore();
+    const catchEase = createCatchEase();
+    const meshEase = createMeshEase();
     const motion = createMotion();
     const cap = createCaptured(lib);
 
@@ -2707,10 +2736,13 @@ test("3D separator hands only tackle carry to engine while holding non-tackle li
         }
         const deadFor = deadAt === null ? 0 : now - deadAt;
         const ctx = { state: s, lead: 0, huddle: false, fallers, deadFor, replay: false, snap: ticks === 0, eyes: undefined, eyesUp: 0, alone: false };
+        const eased = catchEase.update(s, { now, lead: 0, replay: false, deadFor, cut: ticks === 0 });
+        const meshed = meshEase.update(s, now, ticks === 0, false);
         const lunged = tackleEase(s, fallers, deadFor);
         const out = shoveEase(s, deadFor) || [];
         after.update(s, { deadFor, dt, replay: false, fallers, down: cap.down, bodies: lying, apart, scale, shoved: out, huddle: false, home: "O" });
         before.update(s, { now, cut: ticks === 0, scale });
+        const moved = [eased, meshed, lunged, ...out];
         const list = [];
         for (const p of [...s.offense, ...s.defense]) {
           const run = out.find((e) => e.id === p.id) || null;
@@ -2725,9 +2757,10 @@ test("3D separator hands only tackle carry to engine while holding non-tackle li
             it.x += led.dx;
             it.y += led.dy;
           }
-          if (lunged && lunged.id === p.id) {
-            it.x += lunged.dx;
-            it.y += lunged.dy;
+          for (const e of moved) {
+            if (!e || p.id !== e.id || (e !== on && out.includes(e))) continue;
+            it.x += e.dx;
+            it.y += e.dy;
           }
           list.push(it);
         }
@@ -2833,10 +2866,10 @@ test("3D separator hands only tackle carry to engine while holding non-tackle li
   };
 
   const cases = [
-    { name: "sack_s8", book: "shanahan", formation: "gunTrips", play: "drift", cov: "cover1", blitz: 6, seed: 8, expectBack: true },
+    { name: "sack_s110", book: "shanahan", formation: "gunTrips", play: "drift", cov: "cover1", blitz: 6, seed: 110, expectBack: true },
     { name: "sack_s28", book: "shanahan", formation: "gunTrips", play: "yankee", cov: "cover0", blitz: 6, seed: 28, expectBack: true },
     { name: "yac_jump_s6", book: "reid", formation: "gunTrips", play: "stick", cov: "cover2", blitz: 5, seed: 6, expectZeroClips: true },
-    { name: "yac_headon_s58", book: "shanahan", formation: "gunDoubles", play: "paCrossers", cov: "fireZone", blitz: 6, seed: 58, expectInFront: true, expectZeroClips: true },
+    { name: "yac_headon_s14", book: "shanahan", formation: "gunTrips", play: "drift", cov: "cover1", blitz: 6, seed: 14, expectInFront: true, expectZeroClips: true },
     { name: "iPro_drift_s11", book: "shanahan", pers: "21", formation: "iPro", motion: "across", protection: "weak", play: "drift", cov: "cover3", blitz: 5, los: 30, seed: 11, expectZeroClips: true },
     { name: "bubble_s2", book: "shanahan", pers: "11", formation: "gunTrips", play: "bubbleScreen", cov: "cover1", blitz: 5, los: 24, seed: 2, expectZeroClips: true },
   ];
@@ -5524,7 +5557,7 @@ test("Y Shift holds a full 1.0 s legal set in sim time while non-shift set motio
       const s = play.state;
       let doneT = null;
       let donePos = null;
-      let sawDefWalkAfterDone = false;
+      let sawDefRealign = false;
       let maxManDrift = 0;
       let preSnapMan = null;
       let snapped = false;
@@ -5534,14 +5567,16 @@ test("Y Shift holds a full 1.0 s legal set in sim time while non-shift set motio
           const man = s.byId[s.motion.id];
           donePos = { x: man.x, y: man.y };
         }
+        if (s.motion && s.phase === "presnap") {
+          for (const d of s.defense) {
+            if (Math.hypot(d.vx, d.vy) > 0.3) sawDefRealign = true;
+          }
+        }
         if (doneT !== null && s.phase === "presnap") {
           assert.equal(s.hc.postMotion, null, `${c.book}/${c.form}/${tempo}: postMotion snapshot must wait until snap after 1.0 s set`);
           const man = s.byId[s.motion.id];
           maxManDrift = Math.max(maxManDrift, Math.hypot(man.x - donePos.x, man.y - donePos.y));
           preSnapMan = { vx: man.vx, vy: man.vy, facing: man.facing };
-          for (const d of s.defense) {
-            if (Math.hypot(d.vx, d.vy) > 0.3) sawDefWalkAfterDone = true;
-          }
         }
         const prevPhase = s.phase;
         const prevT = s.t;
@@ -5576,7 +5611,7 @@ test("Y Shift holds a full 1.0 s legal set in sim time while non-shift set motio
       }
       assert.ok(snapped, `${c.book}/${c.form}/${tempo} never snapped`);
       if (c.form === "iPro" && c.pers === "dime") {
-        assert.ok(sawDefWalkAfterDone, `${c.book}/${c.form}/${tempo}: defenders must finish walking during the 1.0 s shift settle`);
+        assert.ok(sawDefRealign, `${c.book}/${c.form}/${tempo}: defenders must realign during the shift and settle within 0.25 yd`);
       }
     }
   }
@@ -5645,7 +5680,7 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
 
   const covs = ["cover3", "cover1", "cover0"];
   const motionMod = await load("qb/js/gameday/motion.js");
-  const { whoFalls, tacklePlan, createMotion, createAfter, createApart, createBefore, tackleEase, shoveEase } = motionMod;
+  const { whoFalls, tacklePlan, createMotion, createAfter, createApart, createBefore, createCatchEase, createMeshEase, tackleEase, shoveEase } = motionMod;
   const { createCaptured, parseClips } = await load("qb/js/gameday/captured.js");
   const overlay = await load("qb/js/gameday/overlay.js");
   for (const mode of [
@@ -5991,6 +6026,8 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
       const after = createAfter();
       const apart = createApart();
       const before = createBefore();
+      const catchEase = createCatchEase();
+      const meshEase = createMeshEase();
       const cap = createCaptured(lib);
       const lying = [];
       const prevDrawn = new Map();
@@ -6010,10 +6047,13 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
           const fallers = dead && s.result ? whoFalls(s) : null;
           const deadFor = deadAt === null ? 0 : now - deadAt;
           const ctx = { state: s, lead: 0, huddle: false, fallers, deadFor, replay: false, snap: ticks === 0, eyes: undefined, eyesUp: 0, alone: false };
+          const eased = catchEase.update(s, { now, lead: 0, replay: false, deadFor, cut: ticks === 0 });
+          const meshed = meshEase.update(s, now, ticks === 0, false);
           const lunged = tackleEase(s, fallers, deadFor);
           const out = shoveEase(s, deadFor) || [];
           after.update(s, { deadFor, dt, replay: false, fallers, down: cap.down, bodies: lying, apart, scale, shoved: out, huddle: false, home: "O" });
           before.update(s, { now, cut: ticks === 0, scale });
+          const moved = [eased, meshed, lunged, ...out];
           const list = [];
           for (const p of all) {
             const run = out.find((e) => e.id === p.id) || null;
@@ -6022,7 +6062,11 @@ test("drawn separator keeps locked block pairs together, bounds 1-frame jumps ac
             const it = { p, build: { h: 1, w: 1 }, pose: motion.pose(p, ctx, now, on, led), x: p.x, y: p.y, v: on ? [on.vx, on.vy] : null };
             if (on && on !== run) { it.x += on.dx; it.y += on.dy; }
             if (led) { it.x += led.dx; it.y += led.dy; }
-            if (lunged && lunged.id === p.id) { it.x += lunged.dx; it.y += lunged.dy; }
+            for (const e of moved) {
+              if (!e || p.id !== e.id || (e !== on && out.includes(e))) continue;
+              it.x += e.dx;
+              it.y += e.dy;
+            }
             list.push(it);
           }
           if (!dead) apart.update(list, scale, dt, ticks === 0 || wasLoose, !presnap);
@@ -6688,4 +6732,128 @@ test("freed edge rusher clears beaten tackle, portrait 1.75x locks stay tight, 2
   assert.match(scorebugSpanRule[1], /flex\s*:\s*0\s+0\s+auto/, "scorebug spans must set flex: 0 0 auto");
   assert.match(scorebugSpanRule[1], /white-space\s*:\s*nowrap/, "scorebug spans must set white-space: nowrap");
 });
+
+test("buildSnap wires stopClock for two-minute pass drives and lets an open flat receiver step out of bounds", async () => {
+  const m = await modules();
+  const { FORMATIONS } = m.offense;
+  const team = m.roster.createTeam();
+  const twoMinSit = { down: 1, togo: 10, los: 40, ballX: 26.67, hash: 0, quarter: 4, clock: 55, margin: -4, us: 17, them: 21, timeouts: 0 };
+  const normalSit = { down: 1, togo: 10, los: 40, ballX: 26.67, hash: 0, quarter: 1, clock: 600, margin: 0, us: 0, them: 0, timeouts: 3 };
+  const passCall = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, motion: "none", protection: "slide", play: "slant-flat", tempo: "hurry" });
+  const runCall = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunDoubles", dir: 1, motion: "none", protection: "slide", play: "inside-zone", tempo: "hurry" });
+  const def = { coverage: "cover3", personnel: "nickel", front: "four", blitz: 4, press: 0, disguise: 0, shell: null, leverage: 0, paBite: 0.5 };
+  const lineup = m.roster.lineupFor(team, FORMATIONS.gunDoubles);
+
+  const sPassTwoMin = m.snap.buildSnap({ call: passCall, defense: def, sit: twoMinSit, seed: 2, team, lineup });
+  assert.equal(sPassTwoMin.stopClock, true, "trailing Q4 <1:00 pass play must set stopClock=true");
+  const sRunTwoMin = m.snap.buildSnap({ call: runCall, defense: def, sit: twoMinSit, seed: 2, team, lineup });
+  assert.equal(sRunTwoMin.stopClock, false, "run play must keep stopClock=false even in two-minute drill");
+  const sTwoPt = m.snap.buildSnap({ call: passCall, defense: def, sit: { ...twoMinSit, isTwoPt: true }, seed: 2, team, lineup });
+  assert.equal(sTwoPt.stopClock, false, "2-pt try must keep stopClock=false");
+  const sNormal = m.snap.buildSnap({ call: passCall, defense: def, sit: normalSit, seed: 2, team, lineup });
+  assert.equal(sNormal.stopClock, false, "Q1 normal drive must keep stopClock=false");
+
+  const play = m.snap.createPlay({ call: passCall, defense: def, sit: twoMinSit, seed: 2, team, lineup });
+  let catchX = null;
+  let routeKey = null;
+  for (let k = 0; k < 600 && !play.result; k++) {
+    const prev = play.state.phase;
+    play.tick();
+    if (prev === "air" && play.state.phase === "yac" && play.state.carrier) {
+      const rec = play.state.byId[play.state.carrier];
+      catchX = rec.x;
+      routeKey = rec.route?.key || rec.routeKey;
+    }
+  }
+  assert.equal(routeKey, "flat", "two-minute slant-flat should hit the open flat outlet");
+  assert.ok(catchX !== null && catchX > 1.0 && catchX < 52.33, `flat catch must be inside the sideline (catchX=${catchX})`);
+  assert.equal(play.result.kind, "complete", "open flat throw must complete");
+  assert.equal(play.result.oob, true, "clock-stop flat receiver must step out of bounds");
+});
+
+test("2D dead-ball catch-tackle ease keeps downed tackle pairs smooth and paused separator freezes offsets verbatim", async () => {
+  if (!globalThis.location) globalThis.location = { search: "" };
+  const m = await modules();
+  const pic = await load("hc/js/picture.js");
+  const { FORMATIONS } = m.offense;
+  const team = m.roster.createTeam();
+
+  // 1. 2D catch-tackle ease: on dead pass plays, downed tackle pairs do not drift or pop apart after the whistle.
+  const driftCall = m.call.normalizeCall({ book: "shanahan", personnel: "11", formation: "gunTrips", dir: 1, motion: "none", protection: "slide", play: "drift", tempo: "normal" });
+  const play2d = m.snap.createPlay({
+    call: driftCall,
+    defense: { coverage: "cover1", personnel: "nickel", front: "four", blitz: 5, press: 0, disguise: 0, shell: null, leverage: 0, paBite: 0.4 },
+    sit: { down: 1, togo: 10, los: 35, quarter: 1, clock: 900, margin: 0, ballX: 26.67, hash: 0 },
+    seed: 14,
+    team,
+    lineup: m.roster.lineupFor(team, FORMATIONS.gunTrips),
+  });
+  const sep2d = pic.createDrawnSeparator();
+  let prevOff2d = null;
+  let maxWhistleSepDelta2d = 0;
+  let postWhistleDrift2d = 0;
+  for (let tick = 0; tick < 600; tick++) {
+    const wasDead = play2d.state.phase === "dead";
+    if (!play2d.result) play2d.tick();
+    const s = play2d.state;
+    const raw = new Map([...s.offense, ...s.defense].map((p) => [p.id, [p.x, p.y]]));
+    const r = sep2d.apply(s, { figScale: 1.25, dt: 1 / 60, cut: tick === 0, on3d: false });
+    const cur = new Map([...s.offense, ...s.defense].map((p) => [p.id, [p.x, p.y]]));
+    const curOff = new Map([...s.offense, ...s.defense].map((p) => [p.id, [p.x - raw.get(p.id)[0], p.y - raw.get(p.id)[1]]]));
+    r();
+    if (!wasDead && s.phase === "dead" && prevOff2d) {
+      for (const [id, [ox, oy]] of curOff) {
+        const [pox, poy] = prevOff2d.get(id);
+        const sd = Math.hypot(ox - pox, oy - poy);
+        if (sd > maxWhistleSepDelta2d) maxWhistleSepDelta2d = sd;
+      }
+      let prevPos = cur;
+      for (let f = 0; f < 30; f++) {
+        const rd = sep2d.apply(s, { figScale: 1.25, dt: 1 / 60, on3d: false });
+        for (const p of [...s.offense, ...s.defense]) {
+          const [px, py] = prevPos.get(p.id);
+          const d = Math.hypot(p.x - px, p.y - py);
+          if (d > postWhistleDrift2d) postWhistleDrift2d = d;
+        }
+        prevPos = new Map([...s.offense, ...s.defense].map((p) => [p.id, [p.x, p.y]]));
+        rd();
+      }
+      break;
+    }
+    prevOff2d = curOff;
+  }
+  assert.ok(maxWhistleSepDelta2d <= 0.15, `2D catch-tackle whistle separator delta ${maxWhistleSepDelta2d.toFixed(3)} yd must stay smooth`);
+  assert.equal(postWhistleDrift2d, 0, `2D catch-tackle fallers must not ease apart post-whistle (got ${postWhistleDrift2d.toFixed(4)} yd)`);
+
+  // 2. Paused separator freeze: once paused, offsets stay bit-for-bit frozen across wall-clock frames.
+  const playPause = m.snap.createPlay({
+    call: driftCall,
+    defense: { coverage: "cover1", personnel: "nickel", front: "four", blitz: 5, press: 0, disguise: 0, shell: null, leverage: 0, paBite: 0.4 },
+    sit: { down: 1, togo: 10, los: 35, quarter: 1, clock: 900, margin: 0, ballX: 26.67, hash: 0 },
+    seed: 8,
+    team,
+    lineup: m.roster.lineupFor(team, FORMATIONS.gunTrips),
+  });
+  const sepPause = pic.createDrawnSeparator();
+  for (let tick = 0; tick < 210 && !playPause.result; tick++) {
+    playPause.tick();
+    sepPause.apply(playPause.state, { figScale: 1.25, dt: 1 / 60, cut: tick === 0, on3d: true })();
+  }
+  const sP = playPause.state;
+  const r0 = sepPause.apply(sP, { figScale: 1.25, dt: 0, paused: true, on3d: true });
+  const snap0 = new Map([...sP.offense, ...sP.defense].map((p) => [p.id, [p.x, p.y]]));
+  r0();
+  let maxPausedDrift = 0;
+  for (let f = 0; f < 25; f++) {
+    const rf = sepPause.apply(sP, { figScale: 1.25, dt: f === 24 ? 0.1 : 1 / 60, paused: true, on3d: true });
+    for (const p of [...sP.offense, ...sP.defense]) {
+      const [x0, y0] = snap0.get(p.id);
+      const d = Math.hypot(p.x - x0, p.y - y0);
+      if (d > maxPausedDrift) maxPausedDrift = d;
+    }
+    rf();
+  }
+  assert.equal(maxPausedDrift, 0, `paused separator must hold drawn offsets verbatim (got drift=${maxPausedDrift})`);
+});
+
 
