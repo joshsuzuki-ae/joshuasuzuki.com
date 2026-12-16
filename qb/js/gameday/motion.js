@@ -3851,6 +3851,10 @@ export function createCatchEase() {
           shownAt = null;
           return null;
         }
+      } else if (cut) {
+        wasAir = air;
+        shownAt = null;
+        return null;
       }
       let since = Infinity;
       let span = Math.max(0.1, hop / 6);
@@ -3988,18 +3992,20 @@ function stepAside(o, g, dx, dy, top, dt, back = null) {
   let [ex, ey] = [tx - g[0], ty - g[1]];
   const v = Math.hypot(g[0], g[1]);
   const along = v > 1e-9 ? (ex * g[0] + ey * g[1]) / v : 0;
-  const a = STEPS_ASIDE[0] * dt;
   const dtRef = 1 / 60;
-  const slowsRef = STEPS_ASIDE[1] * dtRef;
-  if (dt < dtRef && along < -slowsRef) {
-    const aRef = STEPS_ASIDE[0] * dtRef;
-    [ex, ey] = [ex - ((along + slowsRef) * g[0]) / v, ey - ((along + slowsRef) * g[1]) / v];
+  if (dt < dtRef - 1e-9) {
+    const slowsRef = STEPS_ASIDE[1] * dtRef;
+    const a = STEPS_ASIDE[0] * dt;
+    if (along < -slowsRef) [ex, ey] = [ex - ((along + slowsRef) * g[0]) / v, ey - ((along + slowsRef) * g[1]) / v];
     const dv = Math.hypot(ex, ey);
-    const k = (dv > aRef ? aRef / dv : 1) * (dt / dtRef);
-    [g[0], g[1]] = [g[0] + ex * k, g[1] + ey * k];
+    const k = dv > a ? a / dv : 1;
+    let [gx, gy] = [ex * k, ey * k];
+    const gAlong = v > 1e-9 ? (gx * g[0] + gy * g[1]) / v : 0;
+    if (gAlong < -slows) [gx, gy] = [gx - ((gAlong + slows) * g[0]) / v, gy - ((gAlong + slows) * g[1]) / v];
+    [g[0], g[1]] = [g[0] + gx, g[1] + gy];
   } else {
     if (along < -slows) [ex, ey] = [ex - ((along + slows) * g[0]) / v, ey - ((along + slows) * g[1]) / v];
-    const dv = Math.hypot(ex, ey);
+    const [dv, a] = [Math.hypot(ex, ey), STEPS_ASIDE[0] * dt];
     const k = dv > a ? a / dv : 1;
     [g[0], g[1]] = [g[0] + ex * k, g[1] + ey * k];
   }
@@ -4038,37 +4044,62 @@ function joltCurve(t, rise, fall) {
 // so freed-pair movement tracks the play's own speed (1.0x live, 0.2x slow-mo,
 // 0.5x teach tape, 0 on held captions or pauses) without callers passing an
 // extra time scale. Handles `presnap -> live` resetting `state.t` to 0 without
-// `cut`, and shallow-copied replay view states that preserve `state.offense`.
+// `cut`, shallow-copied replay view states that preserve `state.offense`, and
+// sets `prev.rewound` whenever the play's clock steps backward or switches
+// stream without an explicit `cut`.
 export function stepPlayClock(prev, { t, lead = 0, phase = null, offense = null, tape = false, cut = false, first = false, dt = 0 }) {
   const clock = Number.isFinite(t) ? t + lead : null;
   if (clock === null) {
     prev.at = null;
+    prev.t = null;
     prev.offense = null;
     prev.tape = false;
     prev.phase = null;
+    prev.rewound = false;
     return Math.max(0, dt);
   }
   const isTape = !!tape;
-  if (first || cut || prev.at === null || offense !== prev.offense || isTape !== prev.tape) {
+  if (first || cut || prev.at === null) {
     prev.at = clock;
+    prev.t = t;
     prev.offense = offense;
     prev.tape = isTape;
     prev.phase = phase;
+    prev.rewound = false;
     return 0;
   }
-  if (prev.phase === "presnap" && phase !== "presnap") {
+  const sameStream = offense === prev.offense && isTape === prev.tape;
+  if (sameStream && prev.phase === "presnap" && phase !== "presnap") {
     prev.at = clock;
+    prev.t = t;
     prev.phase = phase;
+    prev.rewound = false;
+    if (!isTape && clock > 1e-9 && dt > 0 && clock <= dt + 1e-9) return Math.min(0.1, dt);
     return Math.min(0.1, Math.max(0, clock));
   }
-  if (clock < prev.at - 1e-6) {
+  const tBack = prev.t != null ? t < prev.t - 1e-6 : clock < prev.at - 1e-6;
+  const clockBack = clock < prev.at - 1e-6 && (isTape || lead > 1e-9 || tBack);
+  const phaseBack = prev.phase !== null && prev.phase !== "presnap" && phase === "presnap";
+  if (!sameStream || phaseBack || clockBack) {
     prev.at = clock;
+    prev.t = t;
+    prev.offense = offense;
+    prev.tape = isTape;
     prev.phase = phase;
+    prev.rewound = true;
     return 0;
   }
-  const step = Math.min(0.1, Math.max(0, clock - prev.at));
+  if (clock < prev.at - 1e-6) {
+    prev.phase = phase;
+    prev.rewound = false;
+    return 0;
+  }
+  const raw = Math.min(0.1, Math.max(0, clock - prev.at));
+  const step = Math.abs(raw - dt) < 1e-9 ? dt : raw;
   prev.at = clock;
+  prev.t = t;
   prev.phase = phase;
+  prev.rewound = false;
   return step;
 }
 
@@ -4140,6 +4171,7 @@ export function createApart() {
           partnerOf.set(bIt.p.id, rIt.p.id);
         }
       }
+      if (cut) moved.clear();
       if (cut || !freePairs) {
         shiftedByPair.clear();
         pairShift.clear();
@@ -4584,7 +4616,8 @@ export function createApart() {
                 const ry0 = it.y - other.y;
                 const d0 = Math.hypot(rx0, ry0);
                 if (d0 < 1.35 * scale && rx0 * rvx + ry0 * rvy > 0) {
-                  for (const tau of [0.08, 0.16]) {
+                  const taus = predict === 2 ? [0.025, 0.08, 0.16] : [0.08, 0.16];
+                  for (const tau of taus) {
                     trimAgainst(other.x + rvx * tau, other.y + rvy * tau, guard);
                     if (maxT <= 1e-6) return [0, 0];
                   }
@@ -4611,74 +4644,73 @@ export function createApart() {
           const lift = limit - nextAlong;
           return [dx + vx * lift, dy + vy * lift];
         };
-        const enforceFreePairs = () => {
+        const enforcePair = (rIt, bIt) => {
           const min3Guard = 0;
-          for (const [rIt, bIt] of freePairs) {
-            if (bIt.fixed) continue;
-            const isLive = !(rIt.pose && rIt.pose.airFree);
-            const bCap = isLive ? bCapLive : rCap;
-            const dx = bIt.x - rIt.x;
-            const dy = bIt.y - rIt.y;
-            const d = Math.hypot(dx, dy);
-            const ro0 = prevOff.get(rIt.p.id);
-            const bo0 = prevOff.get(bIt.p.id);
-            let ux = 0;
-            let uy = 0;
-            let usedPrev = false;
-            if (d > 1e-3) {
-              ux = dx / d;
-              uy = dy / d;
-            }
-            if (ro0 && bo0) {
-              const pdx = bIt.ox + bo0[0] - (rIt.ox + ro0[0]);
-              const pdy = bIt.oy + bo0[1] - (rIt.oy + ro0[1]);
-              const pd = Math.hypot(pdx, pdy);
-              if (pd > 1e-3 && (d <= 1e-3 || ux * (pdx / pd) + uy * (pdy / pd) < 0)) {
-                const pux = pdx / pd;
-                const puy = pdy / pd;
-                const pFloor = freePairFloor(rIt, bIt, pux, puy);
-                const maxReach = isLive ? bCap : bCap + rCap;
-                if (d <= 1e-3 || pFloor - (dx * pux + dy * puy) <= maxReach + 1e-4) {
-                  ux = pux;
-                  uy = puy;
-                  usedPrev = true;
-                }
+          if (bIt.fixed) return;
+          const isLive = !(rIt.pose && rIt.pose.airFree);
+          const bCap = isLive ? bCapLive : rCap;
+          const dx = bIt.x - rIt.x;
+          const dy = bIt.y - rIt.y;
+          const d = Math.hypot(dx, dy);
+          const ro0 = prevOff.get(rIt.p.id);
+          const bo0 = prevOff.get(bIt.p.id);
+          let ux = 0;
+          let uy = 0;
+          let usedPrev = false;
+          if (d > 1e-3) {
+            ux = dx / d;
+            uy = dy / d;
+          }
+          if (ro0 && bo0) {
+            const pdx = bIt.ox + bo0[0] - (rIt.ox + ro0[0]);
+            const pdy = bIt.oy + bo0[1] - (rIt.oy + ro0[1]);
+            const pd = Math.hypot(pdx, pdy);
+            if (pd > 1e-3 && (d <= 1e-3 || ux * (pdx / pd) + uy * (pdy / pd) < 0)) {
+              const pux = pdx / pd;
+              const puy = pdy / pd;
+              const pFloor = freePairFloor(rIt, bIt, pux, puy);
+              const maxReach = isLive ? bCap : bCap + rCap;
+              if (d <= 1e-3 || pFloor - (dx * pux + dy * puy) <= maxReach + 1e-4) {
+                ux = pux;
+                uy = puy;
+                usedPrev = true;
               }
             }
-            if (ux === 0 && uy === 0) {
-              ux = 1;
-              uy = 0;
+          }
+          if (ux === 0 && uy === 0) {
+            ux = 1;
+            uy = 0;
+          }
+          const floor = freePairFloor(rIt, bIt, ux, uy);
+          if (d >= floor) return;
+          let rShare = isLive || rIt.fixed ? 0 : 0.35;
+          if (!isLive && !rIt.fixed) {
+            let bMin3 = Infinity;
+            let rMin3 = Infinity;
+            for (const other of list) {
+              if (other === bIt || other === rIt || (other.pose && other.pose.kind === "down")) continue;
+              const db3 = Math.hypot(bIt.x - other.x, bIt.y - other.y);
+              const dr3 = Math.hypot(rIt.x - other.x, rIt.y - other.y);
+              if (db3 < bMin3) bMin3 = db3;
+              if (dr3 < rMin3) rMin3 = dr3;
             }
-            const floor = freePairFloor(rIt, bIt, ux, uy);
-            if (d >= floor) continue;
-            let rShare = isLive || rIt.fixed ? 0 : 0.35;
-            if (!isLive && !rIt.fixed) {
-              let bMin3 = Infinity;
-              let rMin3 = Infinity;
-              for (const other of list) {
-                if (other === bIt || other === rIt || (other.pose && other.pose.kind === "down")) continue;
-                const db3 = Math.hypot(bIt.x - other.x, bIt.y - other.y);
-                const dr3 = Math.hypot(rIt.x - other.x, rIt.y - other.y);
-                if (db3 < bMin3) bMin3 = db3;
-                if (dr3 < rMin3) rMin3 = dr3;
-              }
-              if (bMin3 < 0.35 * scale && rMin3 > bMin3 + 0.25 * scale) rShare = 1;
-              else if (rMin3 < 0.35 * scale && bMin3 > rMin3 + 0.25 * scale) rShare = 0;
-            }
-            const bShare = 1 - rShare;
-            const bo = off.get(bIt.p.id);
-            const ro = off.get(rIt.p.id);
-            let bDx = 0;
-            let bDy = 0;
-            let rDx = 0;
-            let rDy = 0;
-            if (isLive) {
-              const need = usedPrev ? floor - (dx * ux + dy * uy) : floor - d;
-              if (!(need > 0)) continue;
-              const trimLive = (sx, sy) => {
-                let [tx, ty] = rayTrimFromOthers(bIt, sx, sy, rIt.p.id, min3Guard, false, true);
+            if (bMin3 < 0.35 * scale && rMin3 > bMin3 + 0.25 * scale) rShare = 1;
+            else if (rMin3 < 0.35 * scale && bMin3 > rMin3 + 0.25 * scale) rShare = 0;
+          }
+          const bShare = 1 - rShare;
+          const bo = off.get(bIt.p.id);
+          const ro = off.get(rIt.p.id);
+          let bDx = 0;
+          let bDy = 0;
+          let rDx = 0;
+          let rDy = 0;
+          if (isLive) {
+            const need = usedPrev ? floor - (dx * ux + dy * uy) : floor - d;
+            if (!(need > 0)) return;
+              const trimLive = (sx, sy, pred = true) => {
+                let [tx, ty] = rayTrimFromOthers(bIt, sx, sy, rIt.p.id, min3Guard, false, pred);
                 [tx, ty] = capStep(bo, bo0, tx, ty, bCap);
-                return rayTrimFromOthers(bIt, tx, ty, rIt.p.id, min3Guard, false, true);
+                return rayTrimFromOthers(bIt, tx, ty, rIt.p.id, min3Guard, false, pred);
               };
               const ga = bIt.pose && bIt.pose.givesAll;
               const gLen = ga ? Math.hypot(ga[0], ga[1]) : 0;
@@ -4692,23 +4724,35 @@ export function createApart() {
                 const s1x = bo[0] - bo0[0];
                 const s1y = bo[1] - bo0[1];
                 const keepGives = gLen > 0.05 && s1x * gUx + s1y * gUy > 1e-4;
+                const useLook = scale <= 1.05 && bestD < Math.min(floor, 0.58) - 1e-4;
+                const predLive = useLook ? 2 : true;
+                const rvxP = (rIt.p.vx || 0) - (bIt.p.vx || 0);
+                const rvyP = (rIt.p.vy || 0) - (bIt.p.vy || 0);
+                const pairScore = (cx2, cy2, nd0) => {
+                  if (!useLook || nd0 >= floor - 1e-4) return nd0;
+                  const nd1 = Math.hypot(dx + cx2 - rvxP * 0.05, dy + cy2 - rvyP * 0.05);
+                  return Math.min(nd0, nd1);
+                };
+                let bestScore = pairScore(candX, candY, bestD);
                 const searchAround = (enforceGives) => {
                   const tryStep = (sx2, sy2) => {
-                    const [cx2, cy2] = trimLive(sx2, sy2);
+                    const [cx2, cy2] = trimLive(sx2, sy2, predLive);
                     if (enforceGives && (s1x + cx2) * gUx + (s1y + cy2) * gUy < -1e-4) return;
                     const dev = Math.hypot(cx2, cy2);
                     const maxDev = scale >= 1.4 ? Math.max(need * 3, 0.12) : Math.max(need * 3, Math.min(0.22, 2 * bCap + 0.01));
                     if (dev > maxDev) return;
                     const nd = Math.hypot(dx + cx2, dy + cy2);
+                    const sc = pairScore(cx2, cy2, nd);
                     const clearsNow = bestD >= floor - 1e-4;
                     const clearsCand = nd >= floor - 1e-4;
                     const better = clearsCand && clearsNow
                       ? dev < bestDev - 1e-4
                       : clearsCand && !clearsNow
                         ? true
-                        : !clearsNow && nd > bestD + 1e-4;
+                        : !clearsNow && sc > bestScore + 1e-4;
                     if (better) {
                       bestD = nd;
+                      bestScore = sc;
                       bestDev = dev;
                       best = [cx2, cy2];
                     }
@@ -4795,7 +4839,7 @@ export function createApart() {
                 [rDx, rDy] = capStep(ro, ro0, erx * best.rs * best.t, ery * best.rs * best.t, rCap);
               } else if (!isLeanOnly) {
                 const need = usedPrev ? floor - (dx * ux + dy * uy) : floor - d;
-                if (!(need > 0)) continue;
+                if (!(need > 0)) return;
                 [bDx, bDy] = capStep(bo, bo0, ebx * need * bShare, eby * need * bShare, bCap);
                 [rDx, rDy] = capStep(ro, ro0, erx * need * rShare, ery * need * rShare, rCap);
               }
@@ -4934,7 +4978,9 @@ export function createApart() {
             if (Math.hypot(rDx, rDy) > 1e-4) shiftedByPair.add(rIt.p.id);
             applyDelta(bIt, bDx, bDy);
             applyDelta(rIt, rDx, rDy);
-          }
+        };
+        const enforceFreePairs = () => {
+          for (const [rIt, bIt] of freePairs) enforcePair(rIt, bIt);
         };
         // If pair clearance displaced a beaten blocker into an oncoming third
         // player's lane, allow only that displaced blocker to unwind its own
@@ -4990,9 +5036,29 @@ export function createApart() {
             }
             if (!bestMove) continue;
             const [ux, uy, stepLen] = bestMove;
-            let [tx, ty] = rayTrimFromOthers(bIt, ux * stepLen, uy * stepLen, null, 0, false, false);
+            const trimPairFloor = (dx, dy) => {
+              const sL = Math.hypot(dx, dy);
+              if (!(sL > 1e-9)) return [0, 0];
+              const rx0 = bIt.x - rIt.x;
+              const ry0 = bIt.y - rIt.y;
+              const d0 = Math.hypot(rx0, ry0);
+              const floorR = Math.min(d0, Math.max(0.51, 0.505 * scale));
+              if (Math.hypot(rx0 + dx, ry0 + dy) >= floorR - 1e-4) return [dx, dy];
+              const ux0 = dx / sL;
+              const uy0 = dy / sL;
+              const bDot = rx0 * ux0 + ry0 * uy0;
+              if (bDot >= 0) return [0, 0];
+              const c = rx0 * rx0 + ry0 * ry0 - floorR * floorR;
+              const disc = bDot * bDot - c;
+              const safeT = c <= 0 ? 0 : disc > 0 ? Math.max(0, -bDot - Math.sqrt(disc)) : 0;
+              return [ux0 * safeT, uy0 * safeT];
+            };
+            const skipPair = scale <= 1.05 ? rIt.p.id : null;
+            let [tx, ty] = rayTrimFromOthers(bIt, ux * stepLen, uy * stepLen, skipPair, 0, false, false);
+            if (skipPair) [tx, ty] = trimPairFloor(tx, ty);
             [tx, ty] = capStep(bo, bo0, tx, ty, bCap);
-            [tx, ty] = rayTrimFromOthers(bIt, tx, ty, null, 0, false, false);
+            [tx, ty] = rayTrimFromOthers(bIt, tx, ty, skipPair, 0, false, false);
+            if (skipPair) [tx, ty] = trimPairFloor(tx, ty);
             if (Math.hypot(tx, ty) > 1e-4) {
               applyDelta(bIt, tx, ty);
               ps[0] += tx;
@@ -5002,41 +5068,100 @@ export function createApart() {
           }
         };
         // An offset that is easing back never moves a man toward the other
-        // man of his pair inside the pair's clearance.
+        // man of his pair inside the pair's clearance. Only engages after
+        // enforceFreePairs leaves a pair inside clearance and a Step-1
+        // easing-back offset pulled it inward; trims against third players so
+        // a third man in the way takes precedence.
+        const snapMember = (it) => {
+          const id = it.p.id;
+          const o = off.get(id);
+          const g = glides.get(id);
+          const m = moved.get(id);
+          const ps = pairShift.get(id);
+          return {
+            o: o ? [o[0], o[1]] : null,
+            x: it.x,
+            y: it.y,
+            g: g ? [g[0], g[1]] : null,
+            m: m ? [m[0], m[1]] : null,
+            ps: ps ? [ps[0], ps[1]] : null,
+            sh: shiftedByPair.has(id),
+          };
+        };
+        const restoreMember = (it, snap) => {
+          const id = it.p.id;
+          const o = off.get(id);
+          if (o && snap.o) { o[0] = snap.o[0]; o[1] = snap.o[1]; }
+          it.x = snap.x;
+          it.y = snap.y;
+          if (snap.g) {
+            const g = glides.get(id);
+            if (g) { g[0] = snap.g[0]; g[1] = snap.g[1]; }
+            else glides.set(id, [snap.g[0], snap.g[1]]);
+          } else glides.delete(id);
+          if (snap.m) moved.set(id, [snap.m[0], snap.m[1]]);
+          else moved.delete(id);
+          if (snap.ps) pairShift.set(id, [snap.ps[0], snap.ps[1]]);
+          else pairShift.delete(id);
+          if (snap.sh) shiftedByPair.add(id);
+          else shiftedByPair.delete(id);
+        };
+        const step1Snaps = new Map();
+        for (const [rIt, bIt] of freePairs) {
+          step1Snaps.set(rIt.p.id, snapMember(rIt));
+          step1Snaps.set(bIt.p.id, snapMember(bIt));
+        }
         const guardPairReturn = () => {
           for (const [rIt, bIt] of freePairs) {
             const ro0 = prevOff.get(rIt.p.id);
             const bo0 = prevOff.get(bIt.p.id);
-            const ro = off.get(rIt.p.id);
-            const bo = off.get(bIt.p.id);
-            if (!ro0 || !bo0 || !ro || !bo) continue;
+            const s1R = step1Snaps.get(rIt.p.id);
+            const s1B = step1Snaps.get(bIt.p.id);
+            if (!ro0 || !bo0 || !s1R || !s1B || !s1R.o || !s1B.o) continue;
+            const postD = Math.hypot(bIt.x - rIt.x, bIt.y - rIt.y);
             const hdx = bIt.ox + bo0[0] - (rIt.ox + ro0[0]);
             const hdy = bIt.oy + bo0[1] - (rIt.oy + ro0[1]);
             const hd = Math.hypot(hdx, hdy);
-            const cdx = bIt.x - rIt.x;
-            const cdy = bIt.y - rIt.y;
-            const cd = Math.hypot(cdx, cdy);
+            const s1dx = s1B.x - s1R.x;
+            const s1dy = s1B.y - s1R.y;
+            const s1d = Math.hypot(s1dx, s1dy);
             let ux = 0;
             let uy = 0;
             if (hd > 1e-3) {
               ux = hdx / hd;
               uy = hdy / hd;
-            } else if (cd > 1e-3) {
-              ux = cdx / cd;
-              uy = cdy / cd;
+            } else if (s1d > 1e-3) {
+              ux = s1dx / s1d;
+              uy = s1dy / s1d;
             } else {
               continue;
             }
-            const clear = freePairFloor(rIt, bIt, ux, uy);
-            if (cd >= clear - 1e-4 && hd >= clear - 1e-4) continue;
-            const blockReturn = (who, o, o0, ax, ay, isLiveR) => {
+            const clear = Math.min(freePairFloor(rIt, bIt, ux, uy), 0.56);
+            if (postD >= clear - 1e-4) continue;
+            if (s1d >= hd - 1e-4) continue;
+            const bIn = (s1B.o[0] - bo0[0]) * bo0[0] + (s1B.o[1] - bo0[1]) * bo0[1] < -1e-9
+              ? -((s1B.o[0] - bo0[0]) * ux + (s1B.o[1] - bo0[1]) * uy) : 0;
+            const rIn = (s1R.o[0] - ro0[0]) * ro0[0] + (s1R.o[1] - ro0[1]) * ro0[1] < -1e-9
+              ? -((s1R.o[0] - ro0[0]) * -ux + (s1R.o[1] - ro0[1]) * -uy) : 0;
+            if (bIn <= 1e-9 && rIn <= 1e-9) continue;
+            const afterR = snapMember(rIt);
+            const afterB = snapMember(bIt);
+            restoreMember(rIt, s1R);
+            restoreMember(bIt, s1B);
+            const ro = off.get(rIt.p.id);
+            const bo = off.get(bIt.p.id);
+            const isLive = !(rIt.pose && rIt.pose.airFree);
+            let movedAny = false;
+            const blockReturn = (who, partner, o, o0, ax, ay, isLiveR, cap) => {
               if (who.fixed) return;
               const dox = o[0] - o0[0];
               const doy = o[1] - o0[1];
               if (dox * o0[0] + doy * o0[1] >= -1e-9) return;
               const inward = -(dox * ax + doy * ay);
               if (inward <= 1e-9) return;
-              let push = hd >= clear ? Math.min(inward, clear - Math.hypot(bIt.x - rIt.x, bIt.y - rIt.y)) : inward;
+              const curD = Math.hypot(bIt.x - rIt.x, bIt.y - rIt.y);
+              if (curD >= clear - 1e-4) return;
+              let push = Math.min(inward, clear - curD);
               if (push <= 1e-9) return;
               if (isLiveR && who.pose && who.pose.freed) {
                 const [qx, qy] = who.pose.freed.to;
@@ -5048,14 +5173,38 @@ export function createApart() {
                   if (push <= 1e-9) return;
                 }
               }
-              applyDelta(who, ax * push, ay * push);
+              const predG = who === bIt ? 2 : false;
+              let [tx, ty] = rayTrimFromOthers(who, ax * push, ay * push, partner.p.id, 0, false, predG);
+              if (!isLive && who === rIt) [tx, ty] = clampNonBack(who, o, o0, tx, ty);
+              [tx, ty] = capStep(o, o0, tx, ty, cap);
+              [tx, ty] = rayTrimFromOthers(who, tx, ty, partner.p.id, 0, false, predG);
+              if (Math.hypot(tx, ty) > 1e-6) {
+                applyDelta(who, tx, ty);
+                movedAny = true;
+                if (who === bIt) {
+                  shiftedByPair.add(who.p.id);
+                  const ps = pairShift.get(who.p.id);
+                  if (ps) { ps[0] += tx; ps[1] += ty; } else pairShift.set(who.p.id, [tx, ty]);
+                }
+              }
             };
-            blockReturn(bIt, bo, bo0, ux, uy, false);
-            blockReturn(rIt, ro, ro0, -ux, -uy, !(rIt.pose && rIt.pose.airFree));
+            blockReturn(bIt, rIt, bo, bo0, ux, uy, false, isLive ? bCapLive : rCap);
+            blockReturn(rIt, bIt, ro, ro0, -ux, -uy, isLive, rCap);
+            if (!movedAny) {
+              restoreMember(rIt, afterR);
+              restoreMember(bIt, afterB);
+              continue;
+            }
+            enforcePair(rIt, bIt);
+            const retryD = Math.hypot(bIt.x - rIt.x, bIt.y - rIt.y);
+            if (retryD <= postD + 1e-4) {
+              restoreMember(rIt, afterR);
+              restoreMember(bIt, afterB);
+            }
           }
         };
-        guardPairReturn();
         enforceFreePairs();
+        guardPairReturn();
         enforceShiftedBlockers();
       }
       // Absorb the simulation's one-frame contact stop/hop on rusher and
@@ -5481,9 +5630,11 @@ export function createMotion() {
       [r.act, r.since, r.beat, r.mine, r.low] = on && on.act ? [on.act, on.since || 0, on.beat || 0, on.own || 0, false] : [null, 0, 0, 0, !!(on && on.low)];
       // (walks: walked to a place after a score. captured.js.)
       r.walks = !!(on && on.goes);
-      let want = on ? (on.toward ? Math.atan2(on.toward[1], on.toward[0]) : sp > (on.goes ? 0.3 : 1.5) && !on.keeps ? Math.atan2(vy, vx) : r.face) : sane(wantFace(p, ctx.state, r.face, ctx.replay), r.face);
+      const baseFace = ctx.snap ? sane(p.facing, Math.PI / 2) : r.face;
+      let want = on ? (on.toward ? Math.atan2(on.toward[1], on.toward[0]) : sp > (on.goes ? 0.3 : 1.5) && !on.keeps ? Math.atan2(vy, vx) : baseFace) : sane(wantFace(p, ctx.state, baseFace, ctx.replay), baseFace);
       // A defender on the move: his hips square to the way he goes.
       let looks = null;
+      if (ctx.snap) r.way = null;
       if (p.side === "D" && !on && ctx.state.phase !== "presnap" && !(p.down > 0)) {
         if (ctx.state.phase === "dead") {
           // At the whistle he stays as he was.
@@ -5501,7 +5652,8 @@ export function createMotion() {
         const w = squaresTo(p, ctx.state, ctx.replay, BY.sees);
         const by = w && w.free ? beatenBy(p, ctx.state, ctx.replay, false, ctx.lead || 0) : null;
         const g = (by && givesWay(ctx.state, by, true, ctx.replay, false, ctx.lead || 0)) || [0, 0];
-        if (by || r.gave) {
+        if (jump || ctx.snap) r.gave = by ? { at: [g[0], g[1]], v: [0, 0] } : null;
+        else if (by || r.gave) {
           if (!r.gave) r.gave = { at: [0, 0], v: [0, 0] };
           const gaveDt = ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
           if (gaveDt > 0) stepAside(r.gave.at, r.gave.v, g[0] - r.gave.at[0], g[1] - r.gave.at[1], BY.rate * STEPS_ASIDE[2], gaveDt);
@@ -5665,7 +5817,7 @@ export function createMotion() {
         const wants = overShoulder(T.look)[0];
         const was = r.chest ?? r.twisted ?? wants;
         const hips = angleDiff(r.face, faced);
-        const cDt = ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
+        const cDt = ctx.state.phase !== "dead" && ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
         const most = Math.max(BY.pivots * cDt, Math.abs(hips));
         const goes = cDt > 0 || Math.abs(hips) > 0 ? clamp(hips + (wants - was) * (1 - Math.exp(-cDt * 10)), -most, most) - hips : 0;
         r.chest = jump || ctx.snap ? null : clamp(was + goes, -ROUND[1], ROUND[1]);

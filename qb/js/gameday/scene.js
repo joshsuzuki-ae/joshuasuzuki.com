@@ -467,7 +467,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const before = createBefore();
   const spots = new Map();
   const lying = [];
-  const playClock = { at: null, offense: null, tape: false, phase: null };
+  const playClock = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
   let drawnAt = null;
   let wasDead = false;
   let wasHuddle = false;
@@ -789,24 +789,32 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const list = [];
     const ghostList = [];
     const pLead = loose ? 0 : lead;
-    const cut = ctx.snap || first || wasLoose;
+    const baseCut = ctx.snap || first || wasLoose;
     let playDt = 0;
+    let rewound = false;
     if (loose) {
       playClock.at = null;
+      playClock.t = null;
       playClock.offense = null;
       playClock.tape = false;
       playClock.phase = null;
+      playClock.rewound = false;
+      playDt = dt;
     } else {
-      playDt = stepPlayClock(playClock, { t: play.t, lead: pLead, phase: play.phase, offense: s.offense, tape: !!tape, cut, first, dt });
+      playDt = stepPlayClock(playClock, { t: play.t, lead: pLead, phase: play.phase, offense: s.offense, tape: !!tape, cut: baseCut, first, dt });
+      rewound = !!playClock.rewound;
+      if (play.phase === "dead") playDt = dt;
     }
+    const cut = baseCut || rewound;
+    if (rewound || (wasLoose && ctx.replay)) ctx.snap = true;
     ctx.playDt = playDt;
     // A receiver the simulation has just put on the ball is drawn easing
     // onto it.
     // (A tape that doesn't say what it is showing is timed from the frame the
     // ball is first drawn caught.)
-    const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: deadJump });
+    const eased = catchEase.update(play, { now, lead: pLead, replay: ctx.replay && !tape, deadFor: tape ? 0 : ctx.deadFor, cut: deadJump || (rewound && ctx.replay) });
     // And a back in the mesh is drawn stepping in to the ball.
-    const meshed = meshEase.update(play, now, deadJump, ctx.replay);
+    const meshed = meshEase.update(play, now, deadJump || rewound, ctx.replay);
     // And a man who made the tackle from a step off, diving the rest.
     const lunged = tackleEase(play, ctx.fallers, ctx.deadFor);
     // Or the man run out of bounds going over the sideline.
