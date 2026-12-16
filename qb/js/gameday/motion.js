@@ -209,19 +209,25 @@ function shedOf(state, r, replay, readonly = false) {
   return rec && state.t - rec.t0 > -1e-6 ? rec : null;
 }
 // (While he is going by him: the step and a little after.)
-const goingBy = (state, rec) => state.t - rec.t0 < BY.lasts + BY.tail;
+const goingBy = (state, rec, lead = 0) => state.t + lead - rec.t0 < BY.lasts + BY.tail;
 // How much of the step to one side there is: all of it once he has taken
 // it (`into` seconds), until he is past the man he beat (`past` yards on
 // toward the quarterback, gone over the next `over`), and none from
 // `lasts` seconds after he won however that goes. (all: as if he had
 // taken it, from the moment after he won; a tape stopped on that moment
 // has him not yet started.)
-function sideStep(state, r, rec, all = false) {
+function sideStep(state, r, rec, all = false, lead = 0) {
   const b = state.byId[rec.b];
   const q = state.qb;
-  const d = Math.hypot(q.x - r.x, q.y - r.y) || 1;
-  const on = b ? ((r.x - b.x) * (q.x - r.x) + (r.y - b.y) * (q.y - r.y)) / d : 9;
-  const since = state.t - rec.t0;
+  const rx = aheadX(r, lead);
+  const ry = aheadY(r, lead);
+  const bx = b ? aheadX(b, lead) : 0;
+  const by = b ? aheadY(b, lead) : 0;
+  const qx = aheadX(q, lead);
+  const qy = aheadY(q, lead);
+  const d = Math.hypot(qx - rx, qy - ry) || 1;
+  const on = b ? ((rx - bx) * (qx - rx) + (ry - by) * (qy - ry)) / d : 9;
+  const since = state.t + lead - rec.t0;
   return (all ? +(since > 0) : smooth(clamp(since / BY.into, 0, 1))) * (1 - smooth(clamp((on - BY.past) / BY.over, 0, 1))) * (1 - smooth(clamp((since - (BY.lasts - BY.out)) / BY.out, 0, 1)));
 }
 // A rusher who has beaten his man, for the rest of the play: { beat: that
@@ -231,35 +237,43 @@ function sideStep(state, r, rec, all = false) {
 // gives (all of it `clear + fade` yards from the quarterback and beyond,
 // none inside `clear`, eased between so that he comes onto his spot on a
 // curve) }. Or nothing.
-function freed(state, r, replay, readonly = false) {
+function freed(state, r, replay, readonly = false, lead = 0) {
   if (state.phase !== "live" && state.phase !== "air") return null;
   const rec = shedOf(state, r, replay, readonly);
   const q = state.qb;
-  const d = rec ? Math.hypot(q.x - r.x, q.y - r.y) : 0;
+  const rx = aheadX(r, lead);
+  const ry = aheadY(r, lead);
+  const qx = aheadX(q, lead);
+  const qy = aheadY(q, lead);
+  const d = rec ? Math.hypot(qx - rx, qy - ry) : 0;
   if (d < 1e-3) return null;
-  const to = [(q.x - r.x) / d, (q.y - r.y) / d];
+  const to = [(qx - rx) / d, (qy - ry) / d];
   const yields = smooth(clamp((d - BY.clear) / BY.fade, 0, 1));
-  if (!goingBy(state, rec)) return { beat: rec.b, to, by: null, yields };
-  const far = BY.far * sideStep(state, r, rec) * yields * rec.side;
+  if (!goingBy(state, rec, lead)) return { beat: rec.b, to, by: null, yields };
+  const far = BY.far * sideStep(state, r, rec, false, lead) * yields * rec.side;
   return { beat: rec.b, to, by: [-to[1] * far, to[0] * far], yields };
 }
 // The rusher who has just beaten this blocker and is going by him, or null.
-function beatenBy(p, state, replay, readonly = false) {
+function beatenBy(p, state, replay, readonly = false, lead = 0) {
   const r = (p.block && p.block.rusherId && state.byId[p.block.rusherId]) || null;
   const rec = r ? shedOf(state, r, replay, readonly) : null;
-  return rec && rec.b === p.id && goingBy(state, rec) ? r : null;
+  return rec && rec.b === p.id && goingBy(state, rec, lead) ? r : null;
 }
 // And how far to the other side that blocker is drawn: [dx, dy]. (all: the
 // whole of it, as it will be once his man has stepped.)
-function givesWay(state, r, all = false, replay = false, readonly = false) {
+function givesWay(state, r, all = false, replay = false, readonly = false, lead = 0) {
   const rec = shedOf(state, r, replay, readonly);
   const q = state.qb;
-  const d = rec ? Math.hypot(q.x - r.x, q.y - r.y) : 0;
+  const rx = aheadX(r, lead);
+  const ry = aheadY(r, lead);
+  const qx = aheadX(q, lead);
+  const qy = aheadY(q, lead);
+  const d = rec ? Math.hypot(qx - rx, qy - ry) : 0;
   if (d < 1e-3) return null;
   // (Hard by the quarterback the rusher takes less of a step, or none: the
   // blocker gives what he doesn't.)
-  const far = -(BY.gives + BY.far * (1 - smooth(clamp((d - BY.clear) / BY.fade, 0, 1)))) * rec.side * sideStep(state, r, rec, all);
-  return [(-(q.y - r.y) / d) * far, ((q.x - r.x) / d) * far];
+  const far = -(BY.gives + BY.far * (1 - smooth(clamp((d - BY.clear) / BY.fade, 0, 1)))) * rec.side * sideStep(state, r, rec, all, lead);
+  return [(-(qy - ry) / d) * far, ((qx - rx) / d) * far];
 }
 // Read-only lookup of whether `p` is currently a freed rusher or the blocker
 // he beat in the shared picture's own state: both live pass rush and the air
@@ -3297,7 +3311,7 @@ function target(p, ctx, r, now) {
   // simulation has stopped, and would leave him on his knees.)
   // (Not a blocker whose man has just beaten him and is going by: the
   // simulation stops him a moment, and he is on his feet. BY.)
-  const beatBy = p.side === "O" ? beatenBy(p, state, ctx.replay) : null;
+  const beatBy = p.side === "O" ? beatenBy(p, state, ctx.replay, false, ctx.lead || 0) : null;
   const floored = p.down > 0 && !beatBy && (!ctx.replay || !!state.tape) && !(phase === "dead" && !ctx.replay && (ctx.deadFor || 0) > LETS_GO + (hashId(p.id) % 4) * 0.1);
   if (floored || going) {
     const k = floored ? 1 : smooth(clamp((ctx.deadFor - 0.02) * 2.9, 0, 1));
@@ -3641,7 +3655,7 @@ function target(p, ctx, r, now) {
       // (beaten: the man going by him, and gives: how far to the other
       // side he is drawn, for the picture's easing apart; givesAll, how
       // far once his man has stepped, for where he steps aside to.)
-      if (beatBy) [o.beaten, o.gives, o.givesAll] = [beatBy.id, givesWay(state, beatBy), givesWay(state, beatBy, true)];
+      if (beatBy) [o.beaten, o.gives, o.givesAll] = [beatBy.id, givesWay(state, beatBy, false, ctx.replay, false, ctx.lead || 0), givesWay(state, beatBy, true, ctx.replay, false, ctx.lead || 0)];
       // (pivots: turning to a man who has got by. He turns no faster
       // than a lineman steps round, and his feet step: captured.js.)
       o.pivots = !!(man && man.free);
@@ -3691,7 +3705,7 @@ function target(p, ctx, r, now) {
       o.kind = "rush";
       // (freed: he has beaten his man, for the picture's easing apart; and
       // going by him he turns his near shoulder through the gap. BY.)
-      o.freed = freed(state, p, ctx.replay);
+      o.freed = freed(state, p, ctx.replay, false, ctx.lead || 0);
       if (phase === "air") {
         const airShed = shedOf(state, p, ctx.replay);
         if (airShed) {
@@ -3967,14 +3981,28 @@ function stepAside(o, g, dx, dy, top, dt, back = null) {
   const by = back ? tx * back[0] + ty * back[1] - back[2] : 0;
   if (by > 0) [tx, ty] = [tx - by * back[0], ty - by * back[1]];
   // (What of the change slows him goes no faster than he can stop, turning
-  // back or not; the rest no faster than he gathers.)
+  // back or not; the rest no faster than he gathers. When braking on a
+  // sub-60Hz slow-motion step, evaluate the clamped brake/turn vector at the
+  // 60 Hz reference step and scale by dt * 60 so braking stays step-size
+  // invariant without altering dt >= 1/60.)
   let [ex, ey] = [tx - g[0], ty - g[1]];
   const v = Math.hypot(g[0], g[1]);
   const along = v > 1e-9 ? (ex * g[0] + ey * g[1]) / v : 0;
-  if (along < -slows) [ex, ey] = [ex - ((along + slows) * g[0]) / v, ey - ((along + slows) * g[1]) / v];
-  const [dv, a] = [Math.hypot(ex, ey), STEPS_ASIDE[0] * dt];
-  const k = dv > a ? a / dv : 1;
-  [g[0], g[1]] = [g[0] + ex * k, g[1] + ey * k];
+  const a = STEPS_ASIDE[0] * dt;
+  const dtRef = 1 / 60;
+  const slowsRef = STEPS_ASIDE[1] * dtRef;
+  if (dt < dtRef && along < -slowsRef) {
+    const aRef = STEPS_ASIDE[0] * dtRef;
+    [ex, ey] = [ex - ((along + slowsRef) * g[0]) / v, ey - ((along + slowsRef) * g[1]) / v];
+    const dv = Math.hypot(ex, ey);
+    const k = (dv > aRef ? aRef / dv : 1) * (dt / dtRef);
+    [g[0], g[1]] = [g[0] + ex * k, g[1] + ey * k];
+  } else {
+    if (along < -slows) [ex, ey] = [ex - ((along + slows) * g[0]) / v, ey - ((along + slows) * g[1]) / v];
+    const dv = Math.hypot(ex, ey);
+    const k = dv > a ? a / dv : 1;
+    [g[0], g[1]] = [g[0] + ex * k, g[1] + ey * k];
+  }
   o[0] += g[0] * dt;
   o[1] += g[1] * dt;
 }
@@ -4006,6 +4034,44 @@ function joltCurve(t, rise, fall) {
   return t < rise ? smooth(t / rise) : 1 - smooth((t - rise) / fall);
 }
 
+// Advance a play-clock tracker from the current moment's play time (`t + lead`)
+// so freed-pair movement tracks the play's own speed (1.0x live, 0.2x slow-mo,
+// 0.5x teach tape, 0 on held captions or pauses) without callers passing an
+// extra time scale. Handles `presnap -> live` resetting `state.t` to 0 without
+// `cut`, and shallow-copied replay view states that preserve `state.offense`.
+export function stepPlayClock(prev, { t, lead = 0, phase = null, offense = null, tape = false, cut = false, first = false, dt = 0 }) {
+  const clock = Number.isFinite(t) ? t + lead : null;
+  if (clock === null) {
+    prev.at = null;
+    prev.offense = null;
+    prev.tape = false;
+    prev.phase = null;
+    return Math.max(0, dt);
+  }
+  const isTape = !!tape;
+  if (first || cut || prev.at === null || offense !== prev.offense || isTape !== prev.tape) {
+    prev.at = clock;
+    prev.offense = offense;
+    prev.tape = isTape;
+    prev.phase = phase;
+    return 0;
+  }
+  if (prev.phase === "presnap" && phase !== "presnap") {
+    prev.at = clock;
+    prev.phase = phase;
+    return Math.min(0.1, Math.max(0, clock));
+  }
+  if (clock < prev.at - 1e-6) {
+    prev.at = clock;
+    prev.phase = phase;
+    return 0;
+  }
+  const step = Math.min(0.1, Math.max(0, clock - prev.at));
+  prev.at = clock;
+  prev.phase = phase;
+  return step;
+}
+
 export function createApart() {
   const off = new Map();
   const drawn = new Map();
@@ -4022,8 +4088,11 @@ export function createApart() {
     // list: [{ p, x, y, fixed }]; x and y are moved. dt: seconds since the
     // last frame; cut: the picture jumps on this frame, so nothing is
     // eased; apart: false while nobody is eased apart (before the snap),
-    // and whoever was comes back to where he is put.
-    update(list, scale, dt, cut, apart = true) {
+    // and whoever was comes back to where he is put; pairDt: play-clock
+    // step for freed-rusher / beaten-blocker movement and unwinds (defaults
+    // to dt for full-speed callers).
+    update(list, scale, dt, cut, apart = true, pairDt = dt) {
+      const pDt = Math.max(0, pairDt);
       for (const it of list) {
         it.ox = it.x;
         it.oy = it.y;
@@ -4085,6 +4154,13 @@ export function createApart() {
         const liveFreed = (it.pose && it.pose.freed) || null;
         const steps = (liveFreed && liveFreed.by) || null;
         const going = !!(steps || (it.pose && it.pose.beaten));
+        const eDt = pDt;
+        if (!cut && o && eDt <= 0) {
+          if (it.glide) it.glide = null;
+          it.x = it.ox + o[0];
+          it.y = it.oy + o[1];
+          continue;
+        }
         // (Closing on the quarterback he goes sideways no faster than
         // anyone is eased: he arrives along his path.)
         const near = steps ? clamp(liveFreed.yields * 2 - 1, 0, 1) : 1;
@@ -4146,7 +4222,7 @@ export function createApart() {
             }
           }
         }
-        const most = (steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside || urgentLive ? BY.rate : EASES_APART) * Math.max(0, dt);
+        const most = (steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside || urgentLive ? BY.rate : EASES_APART) * eDt;
         const was = o && !cut ? [o[0], o[1]] : null;
         // (A man first drawn on this frame starts where he should be.)
         const top = steps ? EASES_APART + (BY.rate - EASES_APART) * near : aside ? BY.rate * STEPS_ASIDE[2] : urgentLive ? BY.rate : EASES_APART;
@@ -4172,21 +4248,21 @@ export function createApart() {
             if (far > cap) [tx, ty] = [(tx * cap) / far, (ty * cap) / far];
           }
           aim = [tx, ty];
-          stepAside(o, g, aim[0] - o[0], aim[1] - o[1], top, Math.max(0, dt), back);
-          if ((aside || steps) && was && dt > 0) {
+          stepAside(o, g, aim[0] - o[0], aim[1] - o[1], top, eDt, back);
+          if ((aside || steps) && was && eDt > 0) {
             const sdx = o[0] - was[0];
             const sdy = o[1] - was[1];
             const sl = Math.hypot(sdx, sdy);
-            const cap = (aside ? top : BY.rate) * dt;
+            const cap = (aside ? top : BY.rate) * eDt;
             if (sl > cap) {
               const k = cap / sl;
               o[0] = was[0] + sdx * k;
               o[1] = was[1] + sdy * k;
-              g[0] = (o[0] - was[0]) / dt;
-              g[1] = (o[1] - was[1]) / dt;
+              g[0] = (o[0] - was[0]) / eDt;
+              g[1] = (o[1] - was[1]) / eDt;
             }
           }
-          if (liveFreed && aim[0] === 0 && aim[1] === 0 && was && was[0] * o[0] + was[1] * o[1] < 0 && Math.hypot(g[0], g[1]) <= STEPS_ASIDE[1] * Math.max(0, dt) + 1e-6) [o[0], o[1]] = [0, 0];
+          if (liveFreed && aim[0] === 0 && aim[1] === 0 && was && was[0] * o[0] + was[1] * o[1] < 0 && Math.hypot(g[0], g[1]) <= STEPS_ASIDE[1] * eDt + 1e-6) [o[0], o[1]] = [0, 0];
         } else {
           const far = Math.hypot(wx - o[0], wy - o[1]);
           const k = far > most ? most / far : 1;
@@ -4215,8 +4291,8 @@ export function createApart() {
           if (toward > room) {
             o[0] -= (toward - room) * ux;
             o[1] -= (toward - room) * uy;
-            if (was && dt > 0) {
-              const lim = BY.rate * dt;
+            if (was && eDt > 0) {
+              const lim = BY.rate * eDt;
               const sdx = o[0] - was[0];
               const sdy = o[1] - was[1];
               if (sdx * sdx + sdy * sdy > lim * lim) {
@@ -4244,13 +4320,13 @@ export function createApart() {
         }
         // Prevent Step-1 unwind of an air pair-clearance offset from pulling a
         // turning rusher backward into a new hitch or reversal.
-        if (it.pose && it.pose.airFree && shiftedByPair.has(it.p.id) && was && dt > 0) {
+        if (it.pose && it.pose.airFree && shiftedByPair.has(it.p.id) && was && eDt > 0) {
           const pr = prevRaw.get(it.p.id);
           if (pr) {
             const rvx = it.ox - pr[0];
             const rvy = it.oy - pr[1];
             const rs = Math.hypot(rvx, rvy);
-            if (rs > 0.025) {
+            if (rs > Math.min(0.025, 1.5 * eDt)) {
               const rux = rvx / rs;
               const ruy = rvy / rs;
               const stepDot = (o[0] - was[0]) * rux + (o[1] - was[1]) * ruy;
@@ -4267,10 +4343,10 @@ export function createApart() {
           shiftedByPair.delete(it.p.id);
           pairShift.delete(it.p.id);
         }
-        if (was && dt > 0) moved.set(it.p.id, [(o[0] - was[0]) / dt, (o[1] - was[1]) / dt]);
+        if (was && eDt > 0) moved.set(it.p.id, [(o[0] - was[0]) / eDt, (o[1] - was[1]) / eDt]);
         if (it.glide) it.glide = null;
         if (g) {
-          if (was && dt > 0) [g[0], g[1]] = moved.get(it.p.id);
+          if (was && eDt > 0) [g[0], g[1]] = moved.get(it.p.id);
           // (For the picture's feet: where he is going yet, and how.)
           if (going && !steps) it.glide = { v: [g[0], g[1]], to: [aim[0] - o[0], aim[1] - o[1]], top, back };
           else if (!going && Math.hypot(g[0], g[1]) < 1e-3 && Math.hypot(aim[0] - o[0], aim[1] - o[1]) < 1e-4) glides.delete(it.p.id);
@@ -4284,7 +4360,7 @@ export function createApart() {
       // both share the nudge while preserving their previous passing side.
       // Every floor nudge stays inside the per-frame rate bar so an external
       // push never triggers an unbounded one-frame snap.
-      if (freePairs && !cut && dt > 0) {
+      if (freePairs && !cut && pDt > 0) {
         const capStep = (o, o0, dx, dy, cap) => {
           if (!o || !o0 || !(dx || dy)) return [dx, dy];
           const cx = o[0] - o0[0];
@@ -4307,15 +4383,16 @@ export function createApart() {
           const s = tl > maxT && tl > 1e-9 ? maxT / tl : 1;
           return [vn * ex + tx * s - cx, vn * ey + ty * s - cy];
         };
-        const rCap = BY.rate * dt;
-        const bCapLive = BY.rate * STEPS_ASIDE[2] * dt;
+        const rCap = BY.rate * pDt;
+        const bCapLive = BY.rate * STEPS_ASIDE[2] * pDt;
+        const minRawVs = Math.min(1e-3, 0.06 * pDt);
         const rawDir = (it) => {
           const pr = prevRaw.get(it.p.id);
           if (!pr) return null;
           const vx = it.ox - pr[0];
           const vy = it.oy - pr[1];
           const vs = Math.hypot(vx, vy);
-          return vs > 1e-3 ? [vx / vs, vy / vs] : null;
+          return vs > minRawVs ? [vx / vs, vy / vs] : null;
         };
         const nonBack = (dirX, dirY, v, prefX, prefY) => {
           if (!v) return [dirX, dirY];
@@ -4344,7 +4421,7 @@ export function createApart() {
           it.x = it.ox + o[0];
           it.y = it.oy + o[1];
           const w0 = prevOff.get(it.p.id);
-          if (w0) moved.set(it.p.id, [(o[0] - w0[0]) / dt, (o[1] - w0[1]) / dt]);
+          if (w0) moved.set(it.p.id, [(o[0] - w0[0]) / pDt, (o[1] - w0[1]) / pDt]);
           const g = glides.get(it.p.id);
           if (g) {
             const gx = dx / dLen;
@@ -4390,8 +4467,8 @@ export function createApart() {
             fwd = Math.max(0.20, (pose.pelvisF || 0) + DIM.torso * Math.sin(Math.max(0, pose.pitch || 0)));
           }
           const lat = heldTorso
-            ? (pose.airFree ? (dt > 0.04 ? 0.18 : 0.05) : 0)
-            : dt > 0.04
+            ? (pose.airFree ? (pDt > 0.04 ? 0.18 : 0.05) : 0)
+            : pDt > 0.04
               ? k === "shuffle"
                 ? 0.29
                 : 0.10 + 0.19 * clamp((Math.abs(dR) - 0.2) / 0.45, 0, 1)
@@ -4408,7 +4485,7 @@ export function createApart() {
           const radii = 0.165 * (bR.d * kR + bB.d * kB);
           const reach = reachAlong(rIt, ux, uy) * kR + reachAlong(bIt, -ux, -uy) * kB;
           const isAir = !!(rIt.pose && rIt.pose.airFree);
-          const margin = (isAir ? 0.088 : 0.068) - (dt > 0.04 ? 0.02 : 0);
+          const margin = (isAir ? 0.088 : 0.068) - (pDt > 0.04 ? 0.02 : 0);
           const leanNeed = radii - margin + reach;
           const basePair = bodiesApart(rIt.p, bIt.p);
           let pairCap;
@@ -4524,7 +4601,7 @@ export function createApart() {
           const rvx = who.ox - pr[0];
           const rvy = who.oy - pr[1];
           const rs = Math.hypot(rvx, rvy);
-          if (!(rs > 1e-3)) return [dx, dy];
+          if (!(rs > minRawVs)) return [dx, dy];
           const vx = rvx / rs;
           const vy = rvy / rs;
           const curAlong = (o[0] - o0[0]) * vx + (o[1] - o0[1]) * vy;
@@ -4924,6 +5001,60 @@ export function createApart() {
             }
           }
         };
+        // An offset that is easing back never moves a man toward the other
+        // man of his pair inside the pair's clearance.
+        const guardPairReturn = () => {
+          for (const [rIt, bIt] of freePairs) {
+            const ro0 = prevOff.get(rIt.p.id);
+            const bo0 = prevOff.get(bIt.p.id);
+            const ro = off.get(rIt.p.id);
+            const bo = off.get(bIt.p.id);
+            if (!ro0 || !bo0 || !ro || !bo) continue;
+            const hdx = bIt.ox + bo0[0] - (rIt.ox + ro0[0]);
+            const hdy = bIt.oy + bo0[1] - (rIt.oy + ro0[1]);
+            const hd = Math.hypot(hdx, hdy);
+            const cdx = bIt.x - rIt.x;
+            const cdy = bIt.y - rIt.y;
+            const cd = Math.hypot(cdx, cdy);
+            let ux = 0;
+            let uy = 0;
+            if (hd > 1e-3) {
+              ux = hdx / hd;
+              uy = hdy / hd;
+            } else if (cd > 1e-3) {
+              ux = cdx / cd;
+              uy = cdy / cd;
+            } else {
+              continue;
+            }
+            const clear = freePairFloor(rIt, bIt, ux, uy);
+            if (cd >= clear - 1e-4 && hd >= clear - 1e-4) continue;
+            const blockReturn = (who, o, o0, ax, ay, isLiveR) => {
+              if (who.fixed) return;
+              const dox = o[0] - o0[0];
+              const doy = o[1] - o0[1];
+              if (dox * o0[0] + doy * o0[1] >= -1e-9) return;
+              const inward = -(dox * ax + doy * ay);
+              if (inward <= 1e-9) return;
+              let push = hd >= clear ? Math.min(inward, clear - Math.hypot(bIt.x - rIt.x, bIt.y - rIt.y)) : inward;
+              if (push <= 1e-9) return;
+              if (isLiveR && who.pose && who.pose.freed) {
+                const [qx, qy] = who.pose.freed.to;
+                const dQ = ax * qx + ay * qy;
+                if (dQ > 1e-6) {
+                  const maxQ = Math.max(0, o0[0] * qx + o0[1] * qy);
+                  const curQ = o[0] * qx + o[1] * qy;
+                  push = Math.min(push, Math.max(0, (maxQ - curQ) / dQ));
+                  if (push <= 1e-9) return;
+                }
+              }
+              applyDelta(who, ax * push, ay * push);
+            };
+            blockReturn(bIt, bo, bo0, ux, uy, false);
+            blockReturn(rIt, ro, ro0, -ux, -uy, !(rIt.pose && rIt.pose.airFree));
+          }
+        };
+        guardPairReturn();
         enforceFreePairs();
         enforceShiftedBlockers();
       }
@@ -4931,8 +5062,16 @@ export function createApart() {
       // blocker spots over ~0.10 s with an overdamped 2nd-order filter (no
       // backward rebound), substepped to <= 1/60 s so stalled frames match
       // 60 Hz, while holding OL-DL trunk clearance.
-      if (cut || !apart || dt <= 0) {
+      if (cut || !apart) {
         jolts.clear();
+      } else if (pDt <= 0) {
+        for (const it of list) {
+          const c = jolts.get(it.p.id);
+          if (c && c.active) {
+            it.x = c.pos[0];
+            it.y = c.pos[1];
+          }
+        }
       } else {
         const activeList = [];
         for (const it of list) {
@@ -4954,15 +5093,15 @@ export function createApart() {
             jolts.set(id, c);
             continue;
           }
-          if (Math.hypot(tx - c.tx, ty - c.ty) > Math.max(0.6, 12 * dt)) {
+          if (Math.hypot(tx - c.tx, ty - c.ty) > Math.max(0.6, 12 * pDt)) {
             [c.pos[0], c.pos[1]] = [tx, ty];
             [c.vel[0], c.vel[1]] = [it.p.vx || 0, it.p.vy || 0];
             [c.tx, c.ty, c.active, c.t, c.wasEng] = [tx, ty, false, 0, eng];
             jumpResets++;
             continue;
           }
-          const vTx = (tx - c.tx) / dt;
-          const vTy = (ty - c.ty) / dt;
+          const vTx = (tx - c.tx) / pDt;
+          const vTy = (ty - c.ty) / pDt;
           c.tx0 = c.tx;
           c.ty0 = c.ty;
           c.vTx = vTx;
@@ -4991,8 +5130,8 @@ export function createApart() {
             byId.set(it.p.id, it);
             if ((it.p.rush || it.p.block) && !it.fixed && it.p.down <= 0) lineList.push(it);
           }
-          const subN = Math.max(1, Math.ceil(dt * 60 - 1e-9));
-          const h = dt / subN;
+          const subN = Math.max(1, Math.ceil(pDt * 60 - 1e-9));
+          const h = pDt / subN;
           for (let s = 0; s < subN; s++) {
             const t0 = s * h;
             const t1 = (s + 1) * h;
@@ -5360,11 +5499,12 @@ export function createMotion() {
       // (Given way as createApart eases him there: r.gave.)
       if (p.side === "O" && !on && r.cur && r.cur.sets && (ctx.state.phase === "live" || ctx.state.phase === "air")) {
         const w = squaresTo(p, ctx.state, ctx.replay, BY.sees);
-        const by = w && w.free ? beatenBy(p, ctx.state, ctx.replay) : null;
-        const g = (by && givesWay(ctx.state, by, true)) || [0, 0];
+        const by = w && w.free ? beatenBy(p, ctx.state, ctx.replay, false, ctx.lead || 0) : null;
+        const g = (by && givesWay(ctx.state, by, true, ctx.replay, false, ctx.lead || 0)) || [0, 0];
         if (by || r.gave) {
           if (!r.gave) r.gave = { at: [0, 0], v: [0, 0] };
-          stepAside(r.gave.at, r.gave.v, g[0] - r.gave.at[0], g[1] - r.gave.at[1], BY.rate * STEPS_ASIDE[2], dt);
+          const gaveDt = ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
+          if (gaveDt > 0) stepAside(r.gave.at, r.gave.v, g[0] - r.gave.at[0], g[1] - r.gave.at[1], BY.rate * STEPS_ASIDE[2], gaveDt);
         }
         const at = r.gave ? r.gave.at : g;
         if (w && w.free) looks = Math.atan2(w.y - py - at[1], w.x - px - at[0]);
@@ -5403,20 +5543,22 @@ export function createMotion() {
       const riseG = p.side === "D" || riseU >= SNAP_RISE.over ? 1 : riseU <= 1e-6 ? 0 : smooth(clamp(riseU / SNAP_RISE.over, 0, 1));
       const isTrench = p.pos === "OL" || p.pos === "DL" || p.pos === "EDGE" || !!p.rush || !!p.block || (r.cur && (r.cur.sets || r.cur.pivots));
       const trenchTurn = !plan && !on && (st.phase === "live" || st.phase === "air" || (st.phase === "yac" && !st.run)) && (isTrench || (p.side === "O" && p.status === "blocking"));
+      const pairTurn = trenchTurn && !!(r.gave || (p.side === "D" && p.rush && p.rush.phase === "free" && freed(st, p, ctx.replay, true, ctx.lead || 0)) || (p.side === "O" && beatenBy(p, st, ctx.replay, true, ctx.lead || 0)));
+      const turnDt = pairTurn && ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
       const faced = r.face;
       if (jump || ctx.snap) {
         r.face = want;
         r.faceV = 0;
       } else if (trenchTurn) {
-        if (dt > 0) {
+        if (turnDt > 0) {
           const cap = (p.side === "D" && st.phase === "live" ? 8 : BY.pivots) * riseG;
           const alpha = (p.side === "D" && st.phase === "live" ? 60 : TRENCH_ALPHA) * riseG;
           if (alpha <= 1e-9 || cap <= 1e-9) {
             r.faceV = 0;
           } else {
             const gain = want === p.facing && !turning && !on ? 30 : 9;
-            const subN = Math.max(1, Math.ceil(dt * 60 - 1e-9));
-            const h = dt / subN;
+            const subN = Math.max(1, Math.ceil(turnDt * 60 - 1e-9));
+            const h = turnDt / subN;
             let rem = swing;
             for (let s = 0; s < subN; s++) {
               const aRem = Math.abs(rem);
@@ -5523,8 +5665,9 @@ export function createMotion() {
         const wants = overShoulder(T.look)[0];
         const was = r.chest ?? r.twisted ?? wants;
         const hips = angleDiff(r.face, faced);
-        const most = Math.max(BY.pivots * dt, Math.abs(hips));
-        const goes = clamp(hips + (wants - was) * e(10), -most, most) - hips;
+        const cDt = ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
+        const most = Math.max(BY.pivots * cDt, Math.abs(hips));
+        const goes = cDt > 0 || Math.abs(hips) > 0 ? clamp(hips + (wants - was) * (1 - Math.exp(-cDt * 10)), -most, most) - hips : 0;
         r.chest = jump || ctx.snap ? null : clamp(was + goes, -ROUND[1], ROUND[1]);
         if (!T.beaten && r.chest !== null && Math.abs(r.chest - wants) < 1e-3) r.chest = null;
       }

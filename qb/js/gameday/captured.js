@@ -612,7 +612,7 @@ function stepsRound(J, r, on, dt, k, jump, goes, { turns = false, look = 0, glid
     const turn = F.last !== i || offs[1 - i] < off / 2 || i === spins;
     const crossing = turns && across < gap / 2 && (o.t < 0 || o.t >= PIVOT.lands);
     const waits = opening >= 0 && i !== opening && off <= PIVOT.far * k;
-    if (f.t < 0 && !waits && ((off > PIVOT.reach * k && turn && (o.t < 0 || o.t >= PIVOT.lands)) || off > PIVOT.far * k || crossing)) {
+    if (dt > 0 && f.t < 0 && !waits && ((off > PIVOT.reach * k && turn && (o.t < 0 || o.t >= PIVOT.lands)) || off > PIVOT.far * k || crossing)) {
       F.last = i;
       if (i === opening) F.opened = true;
       const [T, M] = [PIVOT.takes, F.moves];
@@ -1680,7 +1680,8 @@ export function createCaptured(lib) {
     }
     const [x, y] = rel ? [it.x + rel[0], it.y + rel[1]] : [it.x, it.y];
     const J = place(r.out, x, y, face, k, build);
-    stepsRound(J, r, kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going, dt, k, jump, [vx, vy], { turns: !!pose.beaten, look: pose.look || 0, glide: it.glide || null, strides: !!pose.strides });
+    const stepDt = (pose.beaten || it.glide) && ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt;
+    stepsRound(J, r, kind === "block" && !!(pose.sets || pose.pivots) && !floored && !going, stepDt, k, jump, [vx, vy], { turns: !!pose.beaten, look: pose.look || 0, glide: it.glide || null, strides: !!pose.strides });
     r.ends = heldTo(J, ends, x, y, dt, threw || key === "throw");
     if (!rel) return J;
     J.release = rel;

@@ -9,7 +9,7 @@ import { buildOf } from "./rig.js";
 import { numberColorsFor } from "./looks.js";
 import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
-import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY } from "./motion.js";
+import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
 import { createBall, centerSpot } from "./ball.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
@@ -467,6 +467,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const before = createBefore();
   const spots = new Map();
   const lying = [];
+  const playClock = { at: null, offense: null, tape: false, phase: null };
   let drawnAt = null;
   let wasDead = false;
   let wasHuddle = false;
@@ -788,6 +789,17 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     const list = [];
     const ghostList = [];
     const pLead = loose ? 0 : lead;
+    const cut = ctx.snap || first || wasLoose;
+    let playDt = 0;
+    if (loose) {
+      playClock.at = null;
+      playClock.offense = null;
+      playClock.tape = false;
+      playClock.phase = null;
+    } else {
+      playDt = stepPlayClock(playClock, { t: play.t, lead: pLead, phase: play.phase, offense: s.offense, tape: !!tape, cut, first, dt });
+    }
+    ctx.playDt = playDt;
     // A receiver the simulation has just put on the ball is drawn easing
     // onto it.
     // (A tape that doesn't say what it is showing is timed from the frame the
@@ -855,10 +867,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     }
     // (After the whistle the men keep off each other themselves, each from
     // where he was drawn eased to: createAfter.)
-    const cut = ctx.snap || first || wasLoose;
     if (!loose) {
       separatePresnapDefense(list, figScale, s.los, { offsets: presnapOff, dt, cut: cut || !!view.huddle, active: presnap && !view.huddle });
-      apart.update(list, figScale, dt, cut, !presnap);
+      apart.update(list, figScale, dt, cut, !presnap, playDt);
     } else if (presnapOff.size) {
       presnapOff.clear();
     }
