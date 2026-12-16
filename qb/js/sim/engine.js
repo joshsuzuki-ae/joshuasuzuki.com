@@ -953,29 +953,41 @@ export function motionPath(state, p, type) {
   }
 }
 
-function planFollowerLane(state, f, m, customObs = null) {
+function planFollowerLane(state, f, m, customObs = null, goalSpot = null) {
   const gap = MIN_DEFENDER_GAP + 0.04;
   const floorY = state.los + 0.55;
   const underFloor = state.los + 2.36;
   const baseY = m.type === "orbit" ? Math.max(f.y, state.los + 1.5) : f.y;
-  const wantBase = Math.max(baseY, floorY);
+  const wantBase = goalSpot ? Math.max(goalSpot.y, floorY) : Math.max(baseY, floorY);
   const endWp = m.type === "return" ? m.path[0] : m.path[m.path.length - 1];
-  const endX = m.type === "return"
+  const endX = goalSpot
+    ? clamp(goalSpot.x, 1.3, FIELD_WIDTH - 1.3)
+    : m.type === "return"
     ? clamp(endWp.x, 1.3, FIELD_WIDTH - 1.3)
     : clamp(endWp.x + (endWp.x < state.ballX ? 0.8 : -0.8), 1.3, FIELD_WIDTH - 1.3);
+  const endY = goalSpot ? Math.max(goalSpot.y, floorY) : wantBase;
   const obs = customObs
     ? customObs.filter((eo) => eo.id !== f.id)
     : state.defense.filter((d) => d.id !== f.id);
   const stepX = 0.25;
   const pad = m.type === "return" ? 0.45 : 1.5;
-  const minX = Math.max(1.25, Math.min(f.x, endX) - pad);
-  const maxX = Math.min(FIELD_WIDTH - 1.25, Math.max(f.x, endX) + pad);
+  let spanMinX = Math.min(f.x, endX);
+  let spanMaxX = Math.max(f.x, endX);
+  if (!goalSpot || m.type !== "return") {
+    for (const w of m.path) {
+      const wx = clamp(w.x + (w.x < state.ballX ? 0.8 : -0.8), 1.3, FIELD_WIDTH - 1.3);
+      if (wx < spanMinX) spanMinX = wx;
+      if (wx > spanMaxX) spanMaxX = wx;
+    }
+  }
+  const minX = Math.max(1.25, spanMinX - pad);
+  const maxX = Math.min(FIELD_WIDTH - 1.25, spanMaxX + pad);
   const n = Math.max(2, Math.ceil((maxX - minX) / stepX) + 1);
-  const maxY = Math.max(wantBase + 5.5, state.los + 10.5);
+  const maxY = Math.max(wantBase + 5.5, endY + 5.5, state.los + 10.5);
   const stepY = 0.125;
   const rawY = [];
   for (let y = floorY; y <= maxY + 1e-6; y += stepY) rawY.push(y);
-  rawY.push(wantBase, Math.max(f.y, floorY));
+  rawY.push(wantBase, endY, Math.max(f.y, floorY));
   rawY.sort((a, b) => a - b);
   const yGrid = [];
   for (const y of rawY) if (!yGrid.length || y - yGrid[yGrid.length - 1] > 0.02) yGrid.push(y);
@@ -992,26 +1004,22 @@ function planFollowerLane(state, f, m, customObs = null) {
     if (y < wantBase - 0.05 && y < underFloor) return false;
     return true;
   };
-  const dirIdx = f.x <= endX ? 1 : -1;
   const startI = clamp(Math.round((f.x - minX) / stepX), 0, n - 1);
-  // Plan past endX all the way to the padded edge so minor braking overshoot
-  // (e.g. return motion turn or across deceleration) stays on a checked lane.
-  const farI = dirIdx > 0 ? n - 1 : 0;
-  const order = [];
-  for (let i = startI; dirIdx > 0 ? i <= farI : i >= farI; i += dirIdx) order.push(i);
   const free = Array.from({ length: n }, (_, i) => {
     const x = minX + i * stepX;
     const arr = new Uint8Array(mLen);
     for (let j = 0; j < mLen; j++) if (isFree(x, yGrid[j])) arr[j] = 1;
     return arr;
   });
-  const solve = (maxDyLimit) => {
-    const dp = Array.from({ length: n }, () => new Float64Array(mLen).fill(1e9));
-    const prev = Array.from({ length: n }, () => new Int16Array(mLen).fill(-1));
+  const solveDir = (order, maxDyLimit, startJFixed = -1) => {
+    if (order.length < 2) return null;
+    const dp = Array.from({ length: order.length }, () => new Float64Array(mLen).fill(1e9));
+    const prev = Array.from({ length: order.length }, () => new Int16Array(mLen).fill(-1));
     const firstI = order[0];
     for (let j = 0; j < mLen; j++) {
       if (!free[firstI][j]) continue;
-      dp[firstI][j] = Math.abs(yGrid[j] - f.y) * 12;
+      if (startJFixed >= 0 && j !== startJFixed) continue;
+      dp[0][j] = Math.abs(yGrid[j] - f.y) * 12;
     }
     const maxStepJ = Math.ceil(maxDyLimit / stepY) + 1;
     for (let k = 1; k < order.length; k++) {
@@ -1027,13 +1035,16 @@ function planFollowerLane(state, f, m, customObs = null) {
         if (!free[i][j]) continue;
         const y = yGrid[j];
         const over = y - wantBase;
-        const dev = over >= 0 ? over * 1.4 + over * over * 1.8 : -over * 1.0;
+        const nearEnd = Math.abs(x - endX) <= stepX * 2.5 ? Math.abs(y - endY) * 6.0 : 0;
+        const dev = (m.type === "jet"
+          ? (over >= 0 ? over * 1.4 + over * over * 1.8 : -over * 1.0)
+          : (over >= 0 ? over * 1.3 + over * over * 1.2 : (-over) * 2.8 + over * over * 3.5)) + nearEnd;
         let best = 1e9;
         let bestPj = -1;
         const loJ = Math.max(0, j - stepLim);
         const hiJ = Math.min(mLen - 1, j + stepLim);
         for (let pj = loJ; pj <= hiJ; pj++) {
-          const base = dp[pi][pj];
+          const base = dp[k - 1][pj];
           if (base >= 1e8) continue;
           const dy = y - yGrid[pj];
           if (Math.abs(dy) > lim + 1e-6) continue;
@@ -1044,31 +1055,76 @@ function planFollowerLane(state, f, m, customObs = null) {
             bestPj = pj;
           }
         }
-        dp[i][j] = best;
-        prev[i][j] = bestPj;
+        dp[k][j] = best;
+        prev[k][j] = bestPj;
       }
     }
-    const lastI = order[order.length - 1];
+    const lastK = order.length - 1;
     let bestJ = -1;
     let bestCost = 1e9;
     for (let j = 0; j < mLen; j++) {
-      const c = dp[lastI][j] + Math.abs(yGrid[j] - wantBase) * 2;
+      const c = dp[lastK][j] + Math.abs(yGrid[j] - endY) * 2;
       if (c < bestCost) {
         bestCost = c;
         bestJ = j;
       }
     }
     if (bestJ < 0 || bestCost >= 1e8) return null;
-    const lane = new Float64Array(n).fill(wantBase);
+    const out = new Int16Array(order.length);
     let curJ = bestJ;
-    for (let k = order.length - 1; k >= 0; k--) {
-      lane[order[k]] = yGrid[curJ];
-      curJ = prev[order[k]][curJ];
+    for (let k = lastK; k >= 0; k--) {
+      out[k] = curJ;
+      curJ = prev[k][curJ];
       if (curJ < 0) break;
+    }
+    return out;
+  };
+  const dirIdx = f.x <= endX ? 1 : -1;
+  const mainOrder = [];
+  for (let i = startI; dirIdx > 0 ? i <= n - 1 : i >= 0; i += dirIdx) mainOrder.push(i);
+  const backOrder = [];
+  for (let i = startI; dirIdx > 0 ? i >= 0 : i <= n - 1; i -= dirIdx) backOrder.push(i);
+  const solve = (maxDyLimit) => {
+    const mainJ = solveDir(mainOrder, maxDyLimit, -1);
+    if (!mainJ) return null;
+    const lane = new Float64Array(n).fill(wantBase);
+    for (let k = 0; k < mainOrder.length; k++) lane[mainOrder[k]] = yGrid[mainJ[k]];
+    if (backOrder.length >= 2) {
+      const backJ =
+        solveDir(backOrder, maxDyLimit, mainJ[0]) ||
+        solveDir(backOrder, 0.45, mainJ[0]) ||
+        solveDir(backOrder, 0.9, mainJ[0]) ||
+        solveDir(backOrder, 1.5, mainJ[0]) ||
+        solveDir(backOrder, 1.5, -1);
+      if (backJ) {
+        for (let k = 1; k < backOrder.length; k++) lane[backOrder[k]] = yGrid[backJ[k]];
+      } else {
+        const firstY = lane[startI];
+        for (let k = 1; k < backOrder.length; k++) {
+          const i = backOrder[k];
+          const prevY = lane[backOrder[k - 1]];
+          const x = minX + i * stepX;
+          if (isFree(x, prevY)) {
+            lane[i] = prevY;
+          } else {
+            let bestY = firstY;
+            let bestD = Infinity;
+            for (let j = 0; j < mLen; j++) {
+              if (!free[i][j]) continue;
+              const d = Math.abs(yGrid[j] - prevY);
+              if (d < bestD) {
+                bestD = d;
+                bestY = yGrid[j];
+              }
+            }
+            lane[i] = bestY;
+          }
+        }
+      }
     }
     return lane;
   };
-  const lane = solve(0.16) || solve(0.28) || solve(0.45);
+  const lane = solve(0.24) || solve(0.36) || solve(0.52);
   if (!lane) return null;
   // Smooth the piecewise-linear grid contour with collision-checked 3-point
   // passes so the follower banks through continuous curvature (<10 deg/tick).
@@ -1079,20 +1135,6 @@ function planFollowerLane(state, f, m, customObs = null) {
       if (isFree(x, sm) && isFree(x - stepX * 0.5, (lane[i - 1] + sm) * 0.5) && isFree(x + stepX * 0.5, (sm + lane[i + 1]) * 0.5)) {
         lane[i] = sm;
       }
-    }
-  }
-  // Fill the short behind-start pad safely without stepping into any defender.
-  const firstI = order[0];
-  const firstY = lane[firstI];
-  if (dirIdx > 0) {
-    for (let i = firstI - 1; i >= 0; i--) {
-      const x = minX + i * stepX;
-      lane[i] = isFree(x, lane[i + 1]) ? lane[i + 1] : firstY;
-    }
-  } else {
-    for (let i = firstI + 1; i < n; i++) {
-      const x = minX + i * stepX;
-      lane[i] = isFree(x, lane[i - 1]) ? lane[i - 1] : firstY;
     }
   }
   return { minX, stepX, n, lane, wantBase };
@@ -1465,70 +1507,309 @@ function computeRealignGoals(state, tell, fixedIds = null) {
   return goals;
 }
 
-function pickClearLaneY(state, it, info, usedLanes, tell) {
+function pickClearLaneY(state, it, info, usedLanes, tell, clearPad = 0.16, avoidY = null) {
   const loX = Math.min(it.start.x, it.goal.x) - 1.45;
   const hiX = Math.max(it.start.x, it.goal.x) + 1.45;
   const baseY = Math.max(it.start.y, it.goal.y, state.los + 0.8);
   const floorY = state.los + 0.8;
   const m = state.motion;
   const fPlan = m && !m.done && m.lanePlan ? m.lanePlan : null;
-  const laneClear = MIN_DEFENDER_GAP + 0.16;
-  const isLaneClear = (laneY) => {
-    if (laneY < floorY || laneY > state.los + 19.2) return false;
-    for (const o of info) {
-      if (o.id === it.id) continue;
-      // Check actual occupied depth intervals (start, goal, and near-term
-      // disguise spot) rather than spanning the full vertical sweep of a deep
-      // safety rotating from y=5 to y=14.5.
-      const pts = [o.start, o.goal];
-      if (state.disguised) pts.push(tellSpot(state, o.d, Math.min(1, tell + 0.3)));
-      const flatMover = Math.abs(o.goal.y - o.start.y) <= 2.2;
-      if (flatMover) {
-        const oLoX = Math.min(...pts.map((q) => q.x));
-        const oHiX = Math.max(...pts.map((q) => q.x));
-        if (oHiX >= loX && oLoX <= hiX) {
-          const oMinY = Math.min(...pts.map((q) => q.y));
-          const oMaxY = Math.max(...pts.map((q) => q.y));
-          if (laneY >= oMinY - laneClear && laneY <= oMaxY + laneClear) return false;
+  const check = (laneClear, yCap, ignoreMovedStarts = false, checkVert = true) => {
+    const isLaneClear = (laneY) => {
+      if (laneY < floorY || laneY > yCap) return false;
+      if (avoidY !== null && Math.abs(laneY - avoidY) < 0.8) return false;
+      const p1 = { x: it.start.x, y: laneY };
+      const p2 = { x: it.goal.x, y: laneY };
+      for (const o of info) {
+        if (o.id === it.id) continue;
+        const oMoved = hypot(o.goal.x - o.start.x, o.goal.y - o.start.y) > 1.0;
+        const pts = ignoreMovedStarts && oMoved ? [o.goal] : [o.start, o.goal];
+        if (!ignoreMovedStarts && state.disguised && laneClear >= MIN_DEFENDER_GAP + 0.12) pts.push(tellSpot(state, o.d, Math.min(1, tell + 0.3)));
+        const flatMover = !ignoreMovedStarts && Math.abs(o.goal.y - o.start.y) <= 2.2;
+        if (flatMover) {
+          const oLoX = Math.min(...pts.map((q) => q.x));
+          const oHiX = Math.max(...pts.map((q) => q.x));
+          if (oHiX >= loX && oLoX <= hiX) {
+            const oMinY = Math.min(...pts.map((q) => q.y));
+            const oMaxY = Math.max(...pts.map((q) => q.y));
+            if (laneY >= oMinY - laneClear && laneY <= oMaxY + laneClear) return false;
+          }
+        } else {
+          for (const q of pts) {
+            if (q.x >= loX && q.x <= hiX && Math.abs(laneY - q.y) < laneClear) return false;
+          }
         }
-      } else {
-        for (const q of pts) {
-          if (q.x >= loX && q.x <= hiX && Math.abs(laneY - q.y) < laneClear) return false;
+        if ((o.d.pos === "DL" || o.d.pos === "EDGE") && o.start.x >= loX && o.start.x <= hiX && laneY < o.start.y + laneClear) return false;
+        if (checkVert) {
+          const dropClear = MIN_DEFENDER_GAP - 0.02;
+          if (Math.abs(laneY - it.goal.y) > 0.25 && pointSegment(o.goal, p2, it.goal).d < dropClear) return false;
+          if (!oMoved && Math.abs(laneY - it.start.y) > 0.25 && pointSegment(o.start, it.start, p1).d < dropClear) return false;
         }
       }
-      if ((o.d.pos === "DL" || o.d.pos === "EDGE") && o.start.x >= loX && o.start.x <= hiX && laneY < o.start.y + laneClear) return false;
-    }
-    for (const used of usedLanes) {
-      if (used.hiX < loX || used.loX > hiX) continue;
-      if (Math.abs(laneY - used.laneY) < laneClear) return false;
-    }
-    if (fPlan) {
-      const f = state.byId[m.followerId];
-      const fNear = !f || (f.x >= loX - 6.0 && f.x <= hiX + 6.0);
-      if (fNear) {
-        for (let x = Math.max(loX, fPlan.minX); x <= Math.min(hiX, fPlan.minX + (fPlan.n - 1) * fPlan.stepX); x += 0.5) {
-          if (Math.abs(laneY - sampleFollowerLane(fPlan, x)) < laneClear) return false;
+      const myDir = state.motion?.type !== "shift" && Math.abs(it.goal.x - it.start.x) > 0.6 ? Math.sign(it.goal.x - it.start.x) : 0;
+      const fNow = fPlan ? state.byId[m.followerId] : null;
+      for (const used of usedLanes) {
+        if (used.hiX < loX || used.loX > hiX) continue;
+        const fDelaysFront = !!(fNow && Math.abs(fNow.x - used.startX) < 3.5 && Math.abs(fNow.y - it.start.y) < 1.8);
+        if (!fDelaysFront && myDir && used.dir === myDir && Math.abs(used.startX - it.start.x) >= 2.2 && Math.abs(used.goalX - it.goal.x) >= 2.2) continue;
+        if (Math.abs(laneY - used.laneY) < laneClear) return false;
+      }
+      if (fPlan) {
+        const f = state.byId[m.followerId];
+        const fNear = !f || (f.x >= loX - 6.0 && f.x <= hiX + 6.0);
+        if (fNear) {
+          for (let x = Math.max(loX, fPlan.minX); x <= Math.min(hiX, fPlan.minX + (fPlan.n - 1) * fPlan.stepX); x += 0.5) {
+            if (Math.abs(laneY - sampleFollowerLane(fPlan, x)) < laneClear) return false;
+          }
         }
+      }
+      return true;
+    };
+    let bestY = null;
+    let bestLen = Infinity;
+    const consider = (y) => {
+      if (!isLaneClear(y)) return;
+      const len = Math.abs(y - it.start.y) + Math.abs(it.goal.x - it.start.x) + Math.abs(it.goal.y - y) + (y < baseY ? 0.35 : 0);
+      if (len < bestLen) {
+        bestLen = len;
+        bestY = y;
+      }
+    };
+    consider(baseY);
+    for (let off = 0.2; off <= 14.0; off += 0.2) {
+      consider(baseY + off);
+      if (baseY - off >= state.los + 2.45) consider(baseY - off);
+    }
+    return bestY;
+  };
+  const shortCap = Math.max(baseY + 4.4, state.los + 7.5);
+  const nearCap = Math.max(baseY + 5.8, state.los + 10.2);
+  return (
+    check(MIN_DEFENDER_GAP + clearPad, shortCap, false, true) ??
+    check(MIN_DEFENDER_GAP + 0.05, shortCap, true, true) ??
+    check(MIN_DEFENDER_GAP + clearPad, nearCap, false, true) ??
+    check(MIN_DEFENDER_GAP + 0.05, nearCap, true, true) ??
+    check(MIN_DEFENDER_GAP + clearPad, shortCap, false, false) ??
+    check(MIN_DEFENDER_GAP + 0.05, nearCap, true, false) ??
+    check(MIN_DEFENDER_GAP + clearPad, state.los + 19.2, false, true) ??
+    check(MIN_DEFENDER_GAP + 0.04, state.los + 19.2, true, false) ??
+    baseY + 1.8
+  );
+}
+
+function planClearDetour(state, it, info, usedLanes, tell) {
+  const obs = [];
+  for (const o of info) {
+    if (o.id === it.id) continue;
+    obs.push(o.goal);
+    const oMove = hypot(o.goal.x - o.start.x, o.goal.y - o.start.y);
+    if (oMove <= 1.0 && oMove > 0.05) obs.push({ x: o.start.x, y: o.start.y, startOnly: oMove > 0.25 });
+  }
+  const m = state.motion;
+  const fPlan = m && !m.done && m.lanePlan ? m.lanePlan : null;
+  const fObj = fPlan && m.followerId ? state.byId[m.followerId] : null;
+  const segClear = (a, b, toGoal = false, fromStart = false) => {
+    for (const q of obs) {
+      if (q.startOnly && !fromStart) continue;
+      const ps = pointSegment(q, a, b);
+      if (ps.d < MIN_DEFENDER_GAP - 0.02) {
+        if (toGoal && ps.t > 0.90 && hypot(q.x - it.goal.x, q.y - it.goal.y) >= MIN_DEFENDER_GAP - 0.05) continue;
+        if (fromStart && ps.t < 0.12 && hypot(q.x - it.start.x, q.y - it.start.y) < MIN_DEFENDER_GAP - 0.02 && hypot(q.x - b.x, q.y - b.y) > hypot(q.x - a.x, q.y - a.y)) continue;
+        return false;
+      }
+    }
+    const segDx = Math.abs(b.x - a.x);
+    const segDy = Math.abs(b.y - a.y);
+    if (fPlan && segDx > 1.2 && segDx > segDy && (!fObj || (fObj.x >= Math.min(a.x, b.x) - 6.0 && fObj.x <= Math.max(a.x, b.x) + 6.0))) {
+      const fEnd = fPlan.minX + (fPlan.n - 1) * fPlan.stepX;
+      for (let u = 0.1; u <= 0.95; u += 0.15) {
+        const px = lerp(a.x, b.x, u);
+        if (px < fPlan.minX || px > fEnd) continue;
+        const py = lerp(a.y, b.y, u);
+        if (Math.abs(py - sampleFollowerLane(fPlan, px)) < MIN_DEFENDER_GAP + 0.06) return false;
       }
     }
     return true;
   };
-  let bestY = null;
-  let bestLen = Infinity;
-  const consider = (y) => {
-    if (!isLaneClear(y)) return;
-    const len = Math.abs(y - it.start.y) + Math.abs(it.goal.x - it.start.x) + Math.abs(it.goal.y - y) + (y < baseY ? 0.4 : 0);
-    if (len < bestLen) {
-      bestLen = len;
-      bestY = y;
+  const pathClear = (wps) => {
+    let prev = it.start;
+    for (let wi = 0; wi < wps.length; wi++) {
+      const w = wps[wi];
+      if (!segClear(prev, w, false, wi === 0)) return false;
+      prev = w;
     }
+    return segClear(prev, it.goal, true, wps.length === 0);
   };
-  consider(baseY);
-  for (let off = 0.2; off <= 14.0; off += 0.2) {
-    consider(baseY + off);
-    if (baseY - off >= state.los + 2.45) consider(baseY - off);
+  const pathLen = (wps) => {
+    let prev = it.start;
+    let len = 0;
+    for (const w of wps) {
+      len += hypot(w.x - prev.x, w.y - prev.y);
+      prev = w;
+    }
+    return len + hypot(it.goal.x - prev.x, it.goal.y - prev.y);
+  };
+
+  if (segClear(it.start, it.goal, true, true)) {
+    return { wps: [], len: hypot(it.goal.x - it.start.x, it.goal.y - it.start.y), laneY: null };
   }
-  return bestY ?? baseY + 1.8;
+
+  let best = null;
+  const offer = (wps, laneY = null) => {
+    const clean = [];
+    let prev = it.start;
+    for (const w of wps) {
+      if (hypot(w.x - prev.x, w.y - prev.y) > 0.12 && hypot(w.x - it.goal.x, w.y - it.goal.y) > 0.12) {
+        clean.push({ x: clamp(w.x, 1.4, FIELD_WIDTH - 1.4), y: clamp(w.y, state.los + 1.0, state.los + 19.2) });
+        prev = clean[clean.length - 1];
+      }
+    }
+    if (!pathClear(clean)) return;
+    const len = pathLen(clean);
+    if (!best || len < best.len) best = { wps: clean, len, laneY };
+  };
+
+  const dx = Math.abs(it.goal.x - it.start.x);
+  const dy = Math.abs(it.goal.y - it.start.y);
+  let fallbackLaneY = null;
+  if (dx > 0.6 || dy < 1.0) {
+    const pad = state.motion && state.motion.done ? 0.14 : 0.32;
+    const laneY = pickClearLaneY(state, it, info, usedLanes, tell, pad);
+    fallbackLaneY = laneY;
+    offer([{ x: it.start.x, y: laneY }, { x: it.goal.x, y: laneY }], laneY);
+    const offerDiagLane = (rx, dx2, dy2) => {
+      if (state.motion?.type === "shift" || usedLanes.length > 0) return;
+      const spanX = Math.abs(dx2 - rx);
+      const liftY = Math.max(Math.abs(laneY - it.start.y), Math.abs(laneY - it.goal.y));
+      if (spanX < 2.2 || liftY < 3.6) return;
+      const allStartsClear = (wps) => {
+        let prev = it.start;
+        const pts = [...wps, it.goal];
+        for (let k = 0; k < pts.length; k++) {
+          const cur = pts[k];
+          for (const o of info) {
+            if (o.id === it.id) continue;
+            const ps = pointSegment(o.start, prev, cur);
+            if (ps.d < MIN_DEFENDER_GAP - 0.02) {
+              if (k === pts.length - 1 && ps.t > 0.90) continue;
+              return false;
+            }
+          }
+          prev = cur;
+        }
+        return true;
+      };
+      const tail = Math.abs(dx2 - it.goal.x) > 0.15 ? [{ x: dx2, y: dy2 }] : [];
+      const head = Math.abs(rx - it.start.x) > 0.15 ? [{ x: rx, y: Math.max(state.los + 1.15, it.start.y) }] : [];
+      for (const f1 of [0.3, 0.5]) {
+        const wps = f1 === 0.5
+          ? [...head, { x: (rx + dx2) * 0.5, y: laneY }, ...tail]
+          : [...head, { x: lerp(rx, dx2, f1), y: laneY }, { x: lerp(rx, dx2, 1 - f1), y: laneY }, ...tail];
+        if (allStartsClear(wps)) offer(wps, laneY);
+      }
+    };
+    offerDiagLane(it.start.x, it.goal.x, Math.max(state.los + 1.15, it.goal.y));
+    // If straight vertical rise or drop onto laneY is blocked by a defender
+    // sitting right above start or goal (e.g. LCB over MIKE's gap or SS over
+    // SAM's launch), step riseX / dropX cleanly around that blocker.
+    const riseB = obs.filter((q) => hypot(q.x - it.start.x, q.y - it.start.y) >= MIN_DEFENDER_GAP - 0.02 && pointSegment(q, it.start, { x: it.start.x, y: laneY }).d < MIN_DEFENDER_GAP - 0.01);
+    const dropB = obs.filter((q) => !q.startOnly && pointSegment(q, { x: it.goal.x, y: laneY }, it.goal).d < MIN_DEFENDER_GAP - 0.01);
+    if (riseB.length || dropB.length) {
+      const tightOff = MIN_DEFENDER_GAP + 0.05;
+      const addGapMids = (xs, bs, skipStartOnly) => {
+        for (const b of bs) {
+          for (const q of obs) {
+            if (skipStartOnly && q.startOnly) continue;
+            const dx = Math.abs(q.x - b.x);
+            if (dx >= 2 * MIN_DEFENDER_GAP - 0.04 && dx <= 2 * REALIGN_CLEAR + 0.1 && Math.abs(q.y - b.y) < 3.5) {
+              xs.push(clamp((b.x + q.x) * 0.5, 1.5, FIELD_WIDTH - 1.5));
+            }
+          }
+        }
+        return xs;
+      };
+      const riseXs = riseB.length
+        ? addGapMids(
+            [
+              clamp(Math.min(...riseB.map((q) => q.x)) - tightOff, 1.5, FIELD_WIDTH - 1.5),
+              clamp(Math.min(...riseB.map((q) => q.x)) - REALIGN_CLEAR, 1.5, FIELD_WIDTH - 1.5),
+              clamp(Math.max(...riseB.map((q) => q.x)) + tightOff, 1.5, FIELD_WIDTH - 1.5),
+              clamp(Math.max(...riseB.map((q) => q.x)) + REALIGN_CLEAR, 1.5, FIELD_WIDTH - 1.5),
+            ],
+            riseB,
+            false,
+          )
+        : [it.start.x];
+      const dropXs = dropB.length
+        ? addGapMids(
+            [
+              clamp(Math.min(...dropB.map((q) => q.x)) - tightOff, 1.5, FIELD_WIDTH - 1.5),
+              clamp(Math.min(...dropB.map((q) => q.x)) - REALIGN_CLEAR, 1.5, FIELD_WIDTH - 1.5),
+              clamp(Math.max(...dropB.map((q) => q.x)) + tightOff, 1.5, FIELD_WIDTH - 1.5),
+              clamp(Math.max(...dropB.map((q) => q.x)) + REALIGN_CLEAR, 1.5, FIELD_WIDTH - 1.5),
+            ],
+            dropB,
+            true,
+          )
+        : [it.goal.x];
+      const sy = Math.max(state.los + 1.15, it.start.y);
+      const gy = Math.max(state.los + 1.15, it.goal.y);
+      const dropYs = gy < state.los + 2.45 ? [state.los + 2.45, Math.max(gy, state.los + 2.0), gy] : [gy];
+      for (const rx of riseXs) {
+        for (const dx2 of dropXs) {
+          for (const dy2 of dropYs) {
+            const pts = [];
+            if (Math.abs(rx - it.start.x) > 0.15) pts.push({ x: rx, y: sy });
+            pts.push({ x: rx, y: laneY }, { x: dx2, y: laneY });
+            if (Math.abs(dx2 - it.goal.x) > 0.15) pts.push({ x: dx2, y: dy2 });
+            offer(pts, laneY);
+            offerDiagLane(rx, dx2, dy2);
+          }
+        }
+      }
+    }
+  }
+
+  // Side-bypass columns around actual path blockers: essential for vertical
+  // moves (dx ~ 0) or tight box drops where going up to laneY would drop
+  // straight back through safeties.
+  const blockers = obs.filter((q) => pointSegment(q, it.start, it.goal).d < MIN_DEFENDER_GAP + 0.06);
+  if (blockers.length) {
+    const tightClear = MIN_DEFENDER_GAP + 0.16;
+    const bMinX = Math.min(...blockers.map((q) => q.x));
+    const bMaxX = Math.max(...blockers.map((q) => q.x));
+    const bMidY = blockers.reduce((s, q) => s + q.y, 0) / blockers.length;
+    const leftXs = [
+      clamp(bMinX - tightClear, 1.5, FIELD_WIDTH - 1.5),
+      clamp(bMinX - REALIGN_CLEAR, 1.5, FIELD_WIDTH - 1.5),
+      clamp(Math.min(it.start.x, it.goal.x, bMinX) - REALIGN_CLEAR, 1.5, FIELD_WIDTH - 1.5),
+      clamp(it.start.x - 1.5, 1.5, FIELD_WIDTH - 1.5),
+    ];
+    const rightXs = [
+      clamp(bMaxX + tightClear, 1.5, FIELD_WIDTH - 1.5),
+      clamp(bMaxX + REALIGN_CLEAR, 1.5, FIELD_WIDTH - 1.5),
+      clamp(Math.max(it.start.x, it.goal.x, bMaxX) + REALIGN_CLEAR, 1.5, FIELD_WIDTH - 1.5),
+      clamp(it.start.x + 1.5, 1.5, FIELD_WIDTH - 1.5),
+    ];
+    const startY = Math.max(state.los + 1.15, it.start.y);
+    const midY = clamp((startY + it.goal.y) * 0.5, state.los + 1.15, state.los + 18.0);
+    for (const sx of [...leftXs, ...rightXs]) {
+      offer([{ x: sx, y: bMidY }]);
+      offer([{ x: sx, y: midY }]);
+      for (let off = 0; off <= 4.0; off += 0.4) {
+        const ey = clamp(it.goal.y + off, state.los + 1.15, state.los + 18.0);
+        offer([{ x: sx, y: startY }, { x: sx, y: ey }]);
+        if (off > 0 && it.goal.y - off >= state.los + 1.15) {
+          offer([{ x: sx, y: startY }, { x: sx, y: it.goal.y - off }]);
+        }
+      }
+    }
+  }
+
+  if (best) return best;
+  const laneY = fallbackLaneY ?? pickClearLaneY(state, it, info, usedLanes, tell);
+  const wps = [{ x: it.start.x, y: laneY }, { x: it.goal.x, y: laneY }];
+  return { wps, len: pathLen(wps), laneY };
 }
 
 function realignBudget(state) {
@@ -1545,13 +1826,15 @@ function realignBudget(state) {
     cy = m.path[i].y;
   }
   const spd = Math.max(4.5, p.attrs.speed || 8.0);
-  return Math.max(0.5, rem / spd + setBeat - 0.15);
+  return Math.max(0.45, rem / spd + setBeat - 0.35);
 }
 
 function buildRealignPlan(state, skipIds = null) {
   const tell = state.tell || 0;
-  const goals = computeRealignGoals(state, tell, skipIds);
-  const budget = Math.max(0.45, realignBudget(state) - 0.12);
+  // Never freeze a transiently moving follower inside computeRealignGoals;
+  // non-followers always aim for their true separated post-motion landmarks.
+  const goals = computeRealignGoals(state, tell, null);
+  const budget = Math.max(0.38, realignBudget(state) - 0.18);
   const info = state.defense.map((d) => {
     const start = { x: d.x, y: d.y };
     const skipped = !!(skipIds && skipIds.has(d.id));
@@ -1561,31 +1844,35 @@ function buildRealignPlan(state, skipIds = null) {
   });
   for (let i = 0; i < info.length; i++) {
     const a = info[i];
-    if (a.done || a.dist < 1.8) continue;
+    if (a.done || a.dist < 1.2) continue;
     for (let j = 0; j < info.length; j++) {
       if (i === j) continue;
       const b = info[j];
+      if (skipIds && skipIds.has(b.id)) continue;
       let blocked = false;
       if (b.done) {
         blocked = pointSegment(b.start, a.start, a.goal).d < REALIGN_PATH_HIT;
       } else {
         const aYields = a.dist > b.dist + 0.4 || (Math.abs(a.dist - b.dist) <= 0.4 && (a.start.y > b.start.y + 0.1 || (Math.abs(a.start.y - b.start.y) <= 0.1 && i > j)));
         if (aYields) {
-          if (segmentsCross(a.start, a.goal, b.start, b.goal)) blocked = true;
-          if (!blocked) {
-            for (const u of [0.2, 0.4, 0.6, 0.8]) {
-              const ax = lerp(a.start.x, a.goal.x, u);
-              const ay = lerp(a.start.y, a.goal.y, u);
-              const bx = lerp(b.start.x, b.goal.x, u);
-              const by = lerp(b.start.y, b.goal.y, u);
+          const dvs = Math.abs(a.dist - b.dist) > 1.5 ? [-0.15, 0, 0.15] : [0];
+          for (const u of [0.15, 0.3, 0.45, 0.6, 0.75, 0.9]) {
+            const ax = lerp(a.start.x, a.goal.x, u);
+            const ay = lerp(a.start.y, a.goal.y, u);
+            for (const dv of dvs) {
+              const v = clamp(u + dv, 0, 1);
+              const bx = lerp(b.start.x, b.goal.x, v);
+              const by = lerp(b.start.y, b.goal.y, v);
               if (hypot(ax - bx, ay - by) < REALIGN_PATH_HIT) {
                 blocked = true;
                 break;
               }
             }
+            if (blocked) break;
           }
-          if (!blocked && a.dist > b.dist + 2.0 && pointSegment(b.goal, a.start, a.goal).d < REALIGN_PATH_HIT) {
-            blocked = true;
+          if (!blocked && a.dist > b.dist + 2.0) {
+            const ps = pointSegment(b.goal, a.start, a.goal);
+            if (ps.d < REALIGN_PATH_HIT && ps.t >= 0.35) blocked = true;
           }
         }
       }
@@ -1600,7 +1887,7 @@ function buildRealignPlan(state, skipIds = null) {
       const loX = Math.min(a.start.x, a.goal.x) - 6.0;
       const hiX = Math.max(a.start.x, a.goal.x) + 6.0;
       if (!f || (f.x >= loX && f.x <= hiX)) {
-        for (const u of [0.15, 0.35, 0.55, 0.75, 0.9]) {
+        for (const u of [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95]) {
           const ax = lerp(a.start.x, a.goal.x, u);
           const ay = lerp(a.start.y, a.goal.y, u);
           if (ax >= fPlan.minX && ax <= fPlan.minX + (fPlan.n - 1) * fPlan.stepX && Math.abs(ay - sampleFollowerLane(fPlan, ax)) < REALIGN_PATH_HIT) {
@@ -1616,18 +1903,20 @@ function buildRealignPlan(state, skipIds = null) {
   for (const it of crossers) {
     const loX = Math.min(it.start.x, it.goal.x) - 1.45;
     const hiX = Math.max(it.start.x, it.goal.x) + 1.45;
-    const laneY = pickClearLaneY(state, it, info, usedLanes, tell);
-    it.laneY = laneY;
-    usedLanes.push({ loX, hiX, laneY });
-    it.wps = [{ x: it.start.x, y: laneY }, { x: it.goal.x, y: laneY }];
-    const pathLen = Math.abs(laneY - it.start.y) + Math.abs(it.goal.x - it.start.x) + Math.abs(it.goal.y - laneY);
+    const detour = planClearDetour(state, it, info, usedLanes, tell);
+    it.laneY = detour.laneY;
+    if (detour.laneY !== null) {
+      const dir = Math.abs(it.goal.x - it.start.x) > 0.6 ? Math.sign(it.goal.x - it.start.x) : 0;
+      usedLanes.push({ loX, hiX, laneY: detour.laneY, dir, startX: it.start.x, goalX: it.goal.x });
+    }
+    it.wps = detour.wps;
     const maxSpd = Math.min(8.8, it.d.attrs.speed * 0.96);
-    it.speed = clamp(Math.max(4.8, pathLen / Math.min(budget, 2.0)), 4.8, maxSpd);
+    it.speed = clamp(Math.max(4.8, detour.len / Math.min(budget, 1.40)), 4.8, maxSpd);
   }
   for (const it of info) {
     if (it.done || it.cross) continue;
-    const maxSpd = Math.min(8.6, it.d.attrs.speed * 0.92);
-    it.speed = clamp(Math.max(3.6, it.dist / Math.min(budget, 1.1)), 3.6, maxSpd);
+    const maxSpd = Math.min(8.6, it.d.attrs.speed * 0.94);
+    it.speed = clamp(Math.max(3.6, it.dist / Math.min(budget, 0.95)), 3.6, maxSpd);
   }
   const active = info.some((it) => !it.done);
   if (!active) {
@@ -1635,7 +1924,9 @@ function buildRealignPlan(state, skipIds = null) {
     return;
   }
   const byId = new Map();
-  for (const it of info) byId.set(it.id, { id: it.id, wps: it.wps, idx: 0, speed: it.speed, done: it.done });
+  for (const it of info) {
+    byId.set(it.id, { id: it.id, wps: it.wps, idx: 0, speed: it.speed, curSpd: hypot(it.d.vx || 0, it.d.vy || 0), done: it.done });
+  }
   state.realign = { active: true, byId, goalTell: tell, goals };
 }
 
@@ -1718,16 +2009,144 @@ function startMotionRealign(state) {
       for (const d of state.defense) {
         if (d.id === f.id) continue;
         const g = tellSpot(state, d, tell);
-        planObs.push({ id: d.id, pos: d.pos, x: g.x, y: g.y });
-        if (hypot(g.x - d.x, g.y - d.y) > 0.25 && Math.abs(d.x - f.x) < 4.0) {
+        const vacatedByF = m.type !== "orbit" && hypot(g.x - f.x, g.y - f.y) < MIN_DEFENDER_GAP + 0.35 && hypot(g.x - d.x, g.y - d.y) > 2.0;
+        if (!vacatedByF) {
+          planObs.push({ id: d.id, pos: d.pos, x: g.x, y: g.y });
+          if (state.disguised && tell < 0.99) {
+            const gFuture = tellSpot(state, d, Math.min(1, tell + 0.35));
+            if (hypot(gFuture.x - g.x, gFuture.y - g.y) > 0.12) {
+              planObs.push({ id: d.id, pos: d.pos, x: gFuture.x, y: gFuture.y });
+            }
+          }
+        }
+        if (hypot(g.x - d.x, g.y - d.y) > 0.25 && Math.abs(d.x - f.x) < 2.2) {
           planObs.push({ id: d.id, pos: d.pos, x: d.x, y: d.y });
         }
       }
-      const updated = planFollowerLane(state, f, m, planObs);
+      const fGoal = tellSpot(state, f, tell);
+      const updated = planFollowerLane(state, f, m, planObs, fGoal);
       if (updated) m.lanePlan = updated;
     }
   }
   buildRealignPlan(state, skipIds);
+}
+
+function rerouteDefender(state, ra, d, re, goal, tell, activeFollower) {
+  const obs = state.defense.filter((o) => o.id !== d.id && o.id !== activeFollower);
+  const segClear = (a, b, pad = -0.02) => !obs.some((o) => pointSegment(o, a, b).d < MIN_DEFENDER_GAP + pad);
+  const ptClear = (x, y) => !obs.some((o) => hypot(o.x - x, o.y - y) < MIN_DEFENDER_GAP + 0.04);
+  const pathClear = (wps) => {
+    let prev = d;
+    for (const w of wps) {
+      if (!segClear(prev, w)) return false;
+      prev = w;
+    }
+    return segClear(prev, goal);
+  };
+  const pathLen = (wps) => {
+    let prev = d;
+    let len = 0;
+    for (const w of wps) {
+      len += hypot(w.x - prev.x, w.y - prev.y);
+      prev = w;
+    }
+    return len + hypot(goal.x - prev.x, goal.y - prev.y);
+  };
+  re.reroutes = (re.reroutes || 0) + 1;
+  re.idx = 0;
+  re.stuck = 0;
+  re.noProgT = 0;
+  re.bestDist = Infinity;
+  re.speed = Math.min(d.attrs.speed * 0.98, Math.max(re.speed, 8.2));
+  if (segClear(d, goal)) {
+    re.wps = [];
+    return;
+  }
+  const near = obs.filter((o) => hypot(o.x - d.x, o.y - d.y) < 3.5 || pointSegment(o, d, goal).d < REALIGN_CLEAR);
+  const cands = [];
+  const addCand = (wps) => {
+    const clean = [];
+    let prev = d;
+    for (const w of wps) {
+      if (hypot(w.x - prev.x, w.y - prev.y) > 0.25 && hypot(w.x - goal.x, w.y - goal.y) > 0.25) {
+        clean.push({ x: clamp(w.x, 1.4, FIELD_WIDTH - 1.4), y: clamp(w.y, state.los + 1.0, state.los + 19.2) });
+        prev = clean[clean.length - 1];
+      }
+    }
+    if (pathClear(clean)) cands.push({ wps: clean, len: pathLen(clean) });
+  };
+
+  // Candidate family 1: side-bypass arcs and columns left and right of blockers,
+  // preferring tight bypasses around the actual path blockers first.
+  const pathBlockers = obs.filter((o) => pointSegment(o, d, goal).d < REALIGN_CLEAR);
+  const tightClear = MIN_DEFENDER_GAP + 0.16;
+  const leftXs = [];
+  const rightXs = [];
+  if (pathBlockers.length) {
+    const bMinX = Math.min(...pathBlockers.map((o) => o.x));
+    const bMaxX = Math.max(...pathBlockers.map((o) => o.x));
+    leftXs.push(bMinX - tightClear, bMinX - REALIGN_CLEAR);
+    rightXs.push(bMaxX + tightClear, bMaxX + REALIGN_CLEAR);
+  }
+  if (near.length) {
+    leftXs.push(Math.min(d.x, ...near.map((o) => o.x)) - REALIGN_CLEAR, Math.min(d.x, goal.x, ...near.map((o) => o.x)) - 2.0);
+    rightXs.push(Math.max(d.x, ...near.map((o) => o.x)) + REALIGN_CLEAR, Math.max(d.x, goal.x, ...near.map((o) => o.x)) + 2.0);
+  } else {
+    leftXs.push(d.x - 1.8);
+    rightXs.push(d.x + 1.8);
+  }
+  const bMidY = pathBlockers.length
+    ? pathBlockers.reduce((s, o) => s + o.y, 0) / pathBlockers.length
+    : (d.y + goal.y) * 0.5;
+  for (const rawX of [...leftXs, ...rightXs]) {
+    const sx = clamp(rawX, 1.5, FIELD_WIDTH - 1.5);
+    addCand([{ x: sx, y: bMidY }]);
+    addCand([{ x: sx, y: (d.y + goal.y) * 0.5 }]);
+    const startY = Math.max(state.los + 1.15, d.y);
+    for (let dyOff = 0; dyOff <= 5.6; dyOff += 0.4) {
+      const ey = clamp(goal.y + dyOff, state.los + 1.15, state.los + 18.0);
+      addCand([{ x: sx, y: startY }, { x: sx, y: ey }]);
+      if (dyOff > 0) {
+        const eyLo = goal.y - dyOff;
+        if (eyLo >= state.los + 1.15) addCand([{ x: sx, y: startY }, { x: sx, y: eyLo }]);
+      }
+      if (cands.length >= 10) break;
+    }
+  }
+
+  // Candidate family 2: upfield shelf vertical-alley drop straight onto goal.x.
+  const maxNearY = near.length ? Math.max(d.y, goal.y, ...near.map((o) => o.y)) : Math.max(d.y, goal.y);
+  const beforeShelf = cands.length;
+  for (let add = 0; add <= 5.0; add += 0.5) {
+    const sy = clamp(Math.max(goal.y + 1.85, maxNearY + REALIGN_CLEAR) + add, state.los + 2.6, state.los + 18.5);
+    if (!ptClear(goal.x, sy)) continue;
+    addCand([{ x: d.x, y: sy }, { x: goal.x, y: sy }]);
+    for (const rawX of [leftXs[0], rightXs[0]]) {
+      const sx = clamp(rawX, 1.5, FIELD_WIDTH - 1.5);
+      addCand([{ x: sx, y: Math.max(state.los + 1.15, d.y) }, { x: sx, y: sy }, { x: goal.x, y: sy }]);
+    }
+    if (cands.length > beforeShelf) break;
+  }
+
+  // Candidate family 3: horizontal clear laneY above or below blockers.
+  const info = state.defense.map((o) => ({
+    d: o,
+    id: o.id,
+    start: { x: o.x, y: o.y },
+    goal: ra.goals.get(o.id) || tellSpot(state, o, tell),
+  }));
+  const laneY = pickClearLaneY(state, { id: d.id, start: { x: d.x, y: d.y }, goal }, info, [], tell, 0.08, re.lastLaneY ?? null);
+  re.lastLaneY = laneY;
+  addCand([{ x: d.x, y: laneY }, { x: goal.x, y: laneY }]);
+
+  if (cands.length) {
+    cands.sort((a, b) => a.len - b.len);
+    const pick = cands[Math.min(cands.length - 1, re.reroutes > 2 ? (re.reroutes - 1) % Math.min(3, cands.length) : 0)];
+    re.wps = pick.wps;
+    return;
+  }
+  const sideX = clamp(re.reroutes % 2 === 1 ? leftXs[0] : rightXs[0], 1.5, FIELD_WIDTH - 1.5);
+  re.wps = [{ x: sideX, y: Math.max(state.los + 1.2, d.y) }, { x: sideX, y: laneY }, { x: goal.x, y: laneY }];
 }
 
 function stepShiftRealign(state, dt) {
@@ -1738,16 +2157,39 @@ function stepShiftRealign(state, dt) {
   const m = state.motion;
   const activeFollower = m && !m.done && m.followerId ? m.followerId : null;
   if (ra.goalTell !== tell || !ra.goals) {
-    ra.goals = computeRealignGoals(state, tell, activeFollower ? new Set([activeFollower]) : null);
+    ra.goals = computeRealignGoals(state, tell, null);
     ra.goalTell = tell;
+    for (const re of ra.byId.values()) {
+      if (!re.done) {
+        re.bestDist = Infinity;
+        re.noProgT = 0;
+      }
+    }
   }
-  const prev = state.defense.map((d) => ({ x: d.x, y: d.y }));
+  const prev = state.defense.map((d) => ({ x: d.x, y: d.y, spd: ra.byId.get(d.id)?.curSpd ?? hypot(d.vx || 0, d.vy || 0) }));
   for (const d of state.defense) {
     const re = ra.byId.get(d.id);
     if (!re || re.done) continue;
+    if (re.curSpd === undefined) re.curSpd = hypot(d.vx || 0, d.vy || 0);
+    if (re.curSpd < 0.01 && d.lastTellStepT !== undefined && state.t - d.lastTellStepT < 0.10) {
+      d.vx = 0;
+      d.vy = 0;
+      continue;
+    }
     const goal = ra.goals.get(d.id) || tellSpot(state, d, tell);
     while (re.idx < re.wps.length && hypot(re.wps[re.idx].x - d.x, re.wps[re.idx].y - d.y) < 0.45) {
       re.idx += 1;
+      re.bestDist = Infinity;
+      re.noProgT = 0;
+    }
+    if (
+      re.idx < re.wps.length &&
+      hypot(goal.x - d.x, goal.y - d.y) < 1.05 &&
+      !state.defense.some((o) => o.id !== d.id && pointSegment(o, d, goal).d < MIN_DEFENDER_GAP + 0.06)
+    ) {
+      re.idx = re.wps.length;
+      re.bestDist = Infinity;
+      re.noProgT = 0;
     }
     const finalLeg = re.idx >= re.wps.length;
     const wp = finalLeg ? goal : re.wps[re.idx];
@@ -1759,68 +2201,113 @@ function stepShiftRealign(state, dt) {
       if (dist <= 0.015 && clearGoal) {
         d.x = goal.x;
         d.y = goal.y;
+        // Decelerate smoothly below SWAY.still[0] (0.5 yd/s) before zeroing
+        // velocity so gameday's idle sway never snaps in one frame on arrival.
+        if (re.curSpd > 0.50) {
+          re.curSpd = Math.max(0, re.curSpd - 11.5 * dt);
+          if (re.curSpd > 0.50) {
+            const vMag = hypot(d.vx || 0, d.vy || 0);
+            if (vMag > 1e-4) {
+              d.vx = (d.vx / vMag) * re.curSpd;
+              d.vy = (d.vy / vMag) * re.curSpd;
+            } else {
+              d.vx = 0;
+              d.vy = 0;
+              re.curSpd = 0;
+            }
+            d.facing = rotateToward(d.facing, -Math.PI / 2, 18.0 * dt);
+            continue;
+          }
+        }
+        re.curSpd = 0;
         d.vx = 0;
         d.vy = 0;
-        d.facing = rotateToward(d.facing, -Math.PI / 2, 11.0 * dt);
-        if (Math.abs(angleDiff(d.facing, -Math.PI / 2)) <= 0.04) {
+        d.facing = rotateToward(d.facing, -Math.PI / 2, 18.0 * dt);
+        if (Math.abs(angleDiff(d.facing, -Math.PI / 2)) <= 0.18) {
           d.facing = -Math.PI / 2;
           re.done = true;
         }
         continue;
       }
-      // If wedged or oscillating behind a settled wall while still off his
-      // landmark, route cleanly around the blocker instead of freezing or
-      // pacing back and forth.
-      if (((re.stuck || 0) >= 0.25 || (re.noProgT || 0) >= 0.28) && dist > 0.015) {
-        if (Math.abs(dy) > Math.abs(dx) * 0.8) {
-          // Blocked vertically: step out horizontally past the wall, then drop
-          // to goal.y and step in.
-          const near = state.defense.filter((o) => o.id !== d.id && hypot(o.x - d.x, o.y - d.y) < 3.0);
-          const leftX = Math.max(1.5, Math.min(d.x, ...near.map((o) => o.x)) - REALIGN_CLEAR);
-          const rightX = Math.min(FIELD_WIDTH - 1.5, Math.max(d.x, ...near.map((o) => o.x)) + REALIGN_CLEAR);
-          const sideX = Math.abs(leftX - goal.x) + Math.abs(leftX - d.x) <= Math.abs(rightX - goal.x) + Math.abs(rightX - d.x) ? leftX : rightX;
-          const dropY = Math.max(state.los + 2.45, goal.y);
-          re.wps = [{ x: sideX, y: d.y }, { x: sideX, y: dropY }];
-        } else {
-          const info = state.defense.map((o) => ({
-            d: o,
-            id: o.id,
-            start: { x: o.x, y: o.y },
-            goal: ra.goals.get(o.id) || tellSpot(state, o, tell),
-          }));
-          const laneY = pickClearLaneY(state, { id: d.id, start: { x: d.x, y: d.y }, goal }, info, [], tell);
-          re.wps = [{ x: d.x, y: laneY }, { x: goal.x, y: laneY }];
-        }
-        re.idx = 0;
-        re.stuck = 0;
+    }
+    // Check if wedged or stalled on ANY leg (including intermediate waypoints).
+    // Do not hijack into a wide detour when the only blocker ahead is the
+    // transiently passing motion follower.
+    if (((re.stuck || 0) >= 0.22 || (re.noProgT || 0) >= 0.28) && dist > 0.015) {
+      const fObj = activeFollower ? state.byId[activeFollower] : null;
+      const followerMoving = !!(fObj && hypot(fObj.vx || 0, fObj.vy || 0) > 1.2);
+      const followerBlocking = followerMoving && pointSegment(fObj, d, wp).d < 1.8 && hypot(fObj.x - d.x, fObj.y - d.y) < 3.0;
+      const staticBlocking = state.defense.some((o) => o.id !== d.id && o.id !== activeFollower && hypot(o.x - d.x, o.y - d.y) < 2.6 && pointSegment(o, d, wp).d < 1.55);
+      if (!followerBlocking || staticBlocking) {
+        rerouteDefender(state, ra, d, re, goal, tell, activeFollower);
+      } else {
         re.noProgT = 0;
-        re.bestDist = Infinity;
-        re.speed = Math.min(d.attrs.speed * 0.98, Math.max(re.speed, 8.2));
+        re.stuck = 0;
       }
     }
-    if (dist < 1e-4) continue;
-    let ux = dx / dist;
-    let uy = dy / dist;
-    const clearHome = finalLeg && dist < 1.5 && !state.defense.some((o) => o.id !== d.id && pointSegment(o, d, goal).d < MIN_DEFENDER_GAP - 0.04);
+    const legFinal = re.idx >= re.wps.length;
+    const legWp = legFinal ? goal : re.wps[re.idx];
+    const ldx = legWp.x - d.x;
+    const ldy = legWp.y - d.y;
+    const ldist = hypot(ldx, ldy);
+    if (ldist < 1e-4) continue;
+    let ux = ldx / ldist;
+    let uy = ldy / ldist;
+    const isTightDrop = !legFinal && re.idx === re.wps.length - 1 && Math.abs(ldx) < 0.45 && ldy < -0.45;
+    const clearHome =
+      (legFinal && ldist < 3.5 && !state.defense.some((o) => o.id !== d.id && pointSegment(o, d, goal).d < MIN_DEFENDER_GAP - 0.02)) ||
+      (isTightDrop &&
+        ldist < 4.2 &&
+        !state.defense.some((o) => {
+          if (o.id === d.id) return false;
+          if (pointSegment(o, d, legWp).d < MIN_DEFENDER_GAP - 0.02) return true;
+          const oSpd = hypot(o.vx || 0, o.vy || 0);
+          if (oSpd > 0.8 && hypot(o.x - d.x, o.y - d.y) < 2.25) {
+            const relX = d.x - o.x;
+            const relY = d.y - o.y;
+            if ((o.vx * relX + o.vy * relY) / oSpd > -0.3) return true;
+          }
+          return false;
+        }));
     let ax = 0;
     let ay = 0;
     if (!clearHome) {
       let bestO = null;
       let bestScore = -1;
       const blockers = [];
+      const perpLim = legFinal ? MIN_DEFENDER_GAP + 0.04 : 1.38;
       for (const o of state.defense) {
         if (o.id === d.id) continue;
         const ox = o.x - d.x;
         const oy = o.y - d.y;
         const od = hypot(ox, oy);
-        if (od > 2.35 || od < 1e-4) continue;
+        const isFollow = o.id === activeFollower;
+        const range = isFollow ? 3.1 : 2.35;
+        if (od > range || od < 1e-4) continue;
         const nx = ox / od;
         const ny = oy / od;
         const ahead = nx * ux + ny * uy;
+        if (isFollow && hypot(o.vx || 0, o.vy || 0) > 1.5 && od < 2.25) {
+          // Give the crossing man follower clean right-of-way so a realigner
+          // never locks head-on with him, without pushing the realigner yards
+          // off his landmark.
+          const relX = d.x - o.x;
+          const relY = d.y - o.y;
+          const fSpd = hypot(o.vx, o.vy);
+          const approaching = (o.vx * relX + o.vy * relY) / fSpd > -0.3;
+          const perpF = Math.abs(-o.vy * relX + o.vx * relY) / fSpd;
+          if (approaching && perpF < 1.38) {
+            const yieldY = legFinal && d.y < o.y - 0.35 && d.y > state.los + 2.4 ? -1 : 1;
+            const fw = clamp((2.25 - od) / 1.0, 0, 1.8);
+            ay += yieldY * 1.6 * fw;
+            ax += -nx * 0.35 * fw;
+            continue;
+          }
+        }
         if (ahead <= 0.05) continue;
         const perp = Math.abs(-ny * ux + nx * uy) * od;
-        if (perp > 1.42) continue;
-        if (finalLeg && hypot(o.x - goal.x, o.y - goal.y) >= MIN_DEFENDER_GAP - 0.02 && od > dist + 0.2) continue;
+        if (perp > perpLim) continue;
+        if (legFinal && hypot(o.x - goal.x, o.y - goal.y) >= MIN_DEFENDER_GAP - 0.02 && od > ldist + 0.05) continue;
         const w = clamp((2.35 - od) / 1.15, 0, 1.8) * (0.4 + ahead);
         blockers.push({ o, nx, ny, w });
         if (w > bestScore) {
@@ -1833,7 +2320,7 @@ function stepShiftRealign(state, dt) {
         if (blockers.length >= 2 && re.wallTimer <= 0) {
           if (Math.abs(uy) > Math.abs(ux)) {
             const meanBx = blockers.reduce((s, b) => s + b.o.x, 0) / blockers.length;
-            const outX = Math.abs(dx) > 0.6 ? Math.sign(dx) : (Math.abs(d.x - meanBx) > 0.15 ? Math.sign(d.x - meanBx) : (goal.x < state.ballX ? -1 : 1));
+            const outX = Math.abs(ldx) > 0.6 ? Math.sign(ldx) : (Math.abs(d.x - meanBx) > 0.15 ? Math.sign(d.x - meanBx) : (goal.x < state.ballX ? -1 : 1));
             re.wallDir = { x: outX, y: 0 };
           } else {
             re.wallDir = { x: 0, y: 1 };
@@ -1866,10 +2353,23 @@ function stepShiftRealign(state, dt) {
         uy = sy / sn;
       }
     }
-    re.runT = (re.runT || 0) + dt;
-    const ramp = Math.min(1, Math.max(0.25, re.runT / 0.14));
-    const spd = (finalLeg && dist < 0.9 ? Math.max(2.0, re.speed * (dist / 0.9)) : re.speed) * ramp;
-    const stepLen = Math.min(dist, spd * dt);
+    // Two-tier kinematic speed ramp: cross SWAY.still ([0.5, 1.5] yd/s) at
+    // <= 11.5 yd/s^2 (max 1-frame sway delta ~0.038 yd < 0.05 yd) on launch
+    // and arrival so idle sway fades cleanly without snaps, while moving
+    // athletically above 2.2 yd/s.
+    let wantSpd = re.speed;
+    if (legFinal) {
+      const dLow = (1.65 * 1.65) / (2 * 11.0); // 0.124 yd braking zone across SWAY.still ([0.5, 1.5])
+      const brakeSpd = ldist <= dLow
+        ? Math.sqrt(Math.max(0, 2 * 11.0 * ldist))
+        : Math.sqrt(1.65 * 1.65 + 2 * 26.0 * (ldist - dLow));
+      wantSpd = Math.min(wantSpd, brakeSpd);
+    }
+    const maxAcc = (re.curSpd < 1.65 ? 11.5 : 28.0) * dt;
+    const maxDec = (re.curSpd < 1.70 ? 11.5 : 30.0) * dt;
+    if (wantSpd > re.curSpd) re.curSpd = Math.min(wantSpd, re.curSpd + maxAcc);
+    else re.curSpd = Math.max(wantSpd, re.curSpd - maxDec);
+    const stepLen = Math.min(ldist, Math.max(0.002, re.curSpd * dt));
     d.x = clamp(d.x + ux * stepLen, 1.25, FIELD_WIDTH - 1.25);
     d.y = Math.max(state.los + 0.5, d.y + uy * stepLen);
   }
@@ -1962,26 +2462,66 @@ function stepShiftRealign(state, dt) {
     const re = ra.byId.get(d.id);
     if (!re || re.done) continue;
     anyLeft = true;
+    const prevSpd = prev[i].spd;
     const vx = (d.x - prev[i].x) / dt;
     const vy = (d.y - prev[i].y) / dt;
-    d.vx = vx;
-    d.vy = vy;
+    const vNow = hypot(vx, vy);
+    let drawSpd = vNow;
+    if (vNow < 1.65 && prevSpd > vNow + 11.5 * dt) drawSpd = prevSpd - 11.5 * dt;
+    else if (prevSpd < 1.65 && vNow > prevSpd + 11.5 * dt) drawSpd = prevSpd + 11.5 * dt;
+    if (vNow > 1e-4) {
+      d.vx = (vx / vNow) * drawSpd;
+      d.vy = (vy / vNow) * drawSpd;
+    } else if (drawSpd > 1e-4) {
+      const oldM = hypot(d.vx || 0, d.vy || 0);
+      if (oldM > 1e-4) {
+        d.vx = (d.vx / oldM) * drawSpd;
+        d.vy = (d.vy / oldM) * drawSpd;
+      } else {
+        d.vx = 0;
+        d.vy = 0;
+        drawSpd = 0;
+      }
+    } else {
+      d.vx = 0;
+      d.vy = 0;
+    }
+    re.curSpd = drawSpd;
     re.stuck = hypot(d.x - prev[i].x, d.y - prev[i].y) < 0.008 ? (re.stuck || 0) + dt : 0;
     const gNow = ra.goals.get(d.id) || tellSpot(state, d, tell);
-    const dNow = hypot(gNow.x - d.x, gNow.y - d.y);
-    if (re.idx >= re.wps.length && dNow > 0.1) {
-      if (dNow < (re.bestDist ?? Infinity) - 0.12) {
-        re.bestDist = dNow;
+    const wpNow = re.idx < re.wps.length ? re.wps[re.idx] : gNow;
+    const dWp = hypot(wpNow.x - d.x, wpNow.y - d.y);
+    const dGoal = hypot(gNow.x - d.x, gNow.y - d.y);
+    if (dWp > 0.1) {
+      if (dWp < (re.bestDist ?? Infinity) - 0.04) {
+        re.bestDist = dWp;
         re.noProgT = 0;
-      } else {
+      } else if (vNow >= 1.2 || dWp > 0.85) {
         re.noProgT = (re.noProgT || 0) + dt;
       }
     } else {
       re.bestDist = Infinity;
       re.noProgT = 0;
     }
-    const wantFace = re.wps.length > 0 && hypot(vx, vy) > 2.2 ? atan2(vy, vx) : -Math.PI / 2;
-    d.facing = rotateToward(d.facing, wantFace, 9.0 * dt);
+    // Face the direction of travel whenever moving faster than a shuffle (and
+    // turn smoothly into the run during launch so high-speed sideways movement
+    // never renders as a crab-shuffle), keeping straight-back backpedals facing
+    // the line and turning cleanly back to the LOS on final arrival.
+    const backpedaling = Math.abs(angleDiff(d.facing, -Math.PI / 2)) < 0.45;
+    const pureBackpedal = vy > 0 && Math.abs(vx) < vy * (backpedaling ? 0.90 : 0.45) && (backpedaling || vNow < 3.0);
+    const arriving = re.idx >= re.wps.length && dGoal < 0.90 && vNow < 4.5;
+    const wantFace = !pureBackpedal && !arriving && vNow > 0.25 && (re.idx < re.wps.length || dGoal > 0.35 || vNow > 2.4)
+      ? atan2(vy, vx)
+      : -Math.PI / 2;
+    const faceErr = angleDiff(wantFace, d.facing);
+    const turnSpd = arriving ? 16.0 : Math.abs(faceErr) > 1.2 ? 20.0 : 15.0;
+    if (Math.abs(faceErr) > 2.0 && Math.abs(angleDiff(-Math.PI / 2, d.facing)) < 2.7) {
+      const toLos = angleDiff(-Math.PI / 2, d.facing);
+      if (toLos * faceErr < 0) d.facing = rotateToward(d.facing, -Math.PI / 2, turnSpd * dt);
+      else d.facing = rotateToward(d.facing, wantFace, turnSpd * dt);
+    } else {
+      d.facing = rotateToward(d.facing, wantFace, turnSpd * dt);
+    }
   }
   if (!anyLeft) {
     ra.active = false;
@@ -2025,9 +2565,13 @@ function stepTellTick(state, tell) {
     return false;
   };
   if (hasOverlap(next)) {
-    const fixedIds = new Set(next.filter((it) => !it.moved).map((it) => it.id));
+    const fixedIds = new Set(next.filter((it, i) => !it.moved || skip(state.defense[i])).map((it) => it.id));
     separateDefenders(next, { ballX: state.ballX, los: state.los, fixedIds });
-    if (hasOverlap(next)) separateDefenders(next, { ballX: state.ballX, los: state.los });
+    // Never move skipped defenders (active realigners or follower); if a
+    // non-skipped mover still crowds a skipped defender, let the shrink loop
+    // below pull only that non-skipped mover back toward orig.
+    const skipIds = new Set(state.defense.filter((d) => skip(d)).map((d) => d.id));
+    if (hasOverlap(next)) separateDefenders(next, { ballX: state.ballX, los: state.los, fixedIds: skipIds });
   }
   // Cap every mover's total displacement — including any separation kick — at
   // TELL_STEP_MAX (1.20 yd < gameday's 1.50 yd STEP.most) while keeping all
@@ -2045,7 +2589,7 @@ function stepTellTick(state, tell) {
       anyOver = true;
     }
   }
-  if (anyOver) {
+  if (anyOver || hasOverlap(next)) {
     for (let iter = 0; iter < 16 && hasOverlap(next); iter++) {
       const bad = new Set();
       for (let i = 0; i < next.length; i++) {
@@ -2068,7 +2612,9 @@ function stepTellTick(state, tell) {
   for (let i = 0; i < state.defense.length; i++) {
     const d = state.defense[i];
     if (skip(d)) continue;
-    if (hypot(next[i].x - orig[i].x, next[i].y - orig[i].y) > 1e-4) anyMoved = true;
+    const movedFar = hypot(next[i].x - orig[i].x, next[i].y - orig[i].y);
+    if (movedFar > 1e-4) anyMoved = true;
+    if (movedFar > 0.02) d.lastTellStepT = state.t;
     d.x = next[i].x;
     d.y = next[i].y;
     d.vx = 0;
@@ -2125,30 +2671,145 @@ function updateMotion(state, dt) {
     const f = state.byId[m.followerId];
     const returning = m.type === "return" && m.idx >= 1;
     if (m.followY === undefined) m.followY = m.type === "orbit" ? Math.max(f.y, state.los + 1.5) : f.y;
-    const desiredY = returning ? f.show.y : m.followY;
-    const tx = returning ? f.show.x : p.x + (p.x < state.ballX ? 0.8 : -0.8);
-    const spot = motionFollowSpot(state, f, tx, desiredY, m.laneY ?? desiredY, returning ? null : m.lanePlan);
+    const retSpot = returning ? tellSpot(state, f, state.tell || 0) : null;
+    if (returning && m.returnPlan === undefined) {
+      const tell = state.tell || 0;
+      const blockedRet = state.defense.some((o) => {
+        if (o.id === f.id) return false;
+        if (pointSegment(o, f, retSpot).d < MIN_DEFENDER_GAP + 0.32) return true;
+        if (state.disguised && tell < 0.99) {
+          const of = tellSpot(state, o, Math.min(1, tell + 0.35));
+          if (pointSegment(of, f, retSpot).d < MIN_DEFENDER_GAP + 0.20) return true;
+        }
+        return false;
+      });
+      m.returnPlan = blockedRet ? planFollowerLane(state, f, m, null, retSpot) : null;
+    }
+    const finalLegKnown = !returning && m.realignStarted && m.idx >= m.path.length - 1 && m.type !== "return";
+    const postSpot = !returning && m.realignStarted && m.type !== "return" ? tellSpot(state, f, state.tell || 0) : null;
+    if (m.type === "orbit" && m.realignStarted && m.idx >= 2 && !m.orbitReplanned) {
+      const anyOtherRealigning = !!(state.realign && [...state.realign.byId.values()].some((r) => r.id !== f.id && !r.done));
+      if (!anyOtherRealigning && m.lanePlan) {
+        m.orbitReplanned = true;
+        const tell = state.tell || 0;
+        const retObs = [];
+        for (const d of state.defense) {
+          if (d.id === f.id) continue;
+          const g = tellSpot(state, d, tell);
+          retObs.push({ id: d.id, pos: d.pos, x: g.x, y: g.y });
+          if (state.disguised && tell < 0.99) {
+            const gFuture = tellSpot(state, d, Math.min(1, tell + 0.35));
+            if (hypot(gFuture.x - g.x, gFuture.y - g.y) > 0.12) {
+              retObs.push({ id: d.id, pos: d.pos, x: gFuture.x, y: gFuture.y });
+            }
+          }
+          if (hypot(g.x - d.x, g.y - d.y) > 0.25 && Math.abs(d.x - f.x) < 2.5) {
+            retObs.push({ id: d.id, pos: d.pos, x: d.x, y: d.y });
+          }
+        }
+        const fresh = planFollowerLane(state, f, m, retObs, postSpot);
+        if (fresh && Math.abs(sampleFollowerLane(fresh, f.x) - f.y) < 0.95) {
+          const loX = Math.min(f.x, postSpot.x);
+          const hiX = Math.max(f.x, postSpot.x);
+          let oldPeak = 0;
+          let newPeak = 0;
+          for (let x = loX; x <= hiX; x += 0.5) {
+            oldPeak = Math.max(oldPeak, sampleFollowerLane(m.lanePlan, x));
+            newPeak = Math.max(newPeak, sampleFollowerLane(fresh, x));
+          }
+          if (newPeak < oldPeak - 0.35) m.lanePlan = fresh;
+        }
+      }
+    }
+    const finalSpot = finalLegKnown ? postSpot : null;
+    const desiredY = returning ? retSpot.y : finalSpot ? finalSpot.y : m.followY;
+    let tx;
+    if (returning) {
+      tx = retSpot.x;
+    } else {
+      const wpX = m.path[Math.min(m.idx, m.path.length - 1)].x;
+      const leadPx = clamp(p.x + (p.vx || 0) * 0.18, Math.min(p.x, wpX), Math.max(p.x, wpX));
+      tx = leadPx + (leadPx < state.ballX ? 0.8 : -0.8);
+      if (finalSpot) {
+        if (Math.abs(p.x - wpX) < 2.0) {
+          tx = finalSpot.x;
+        } else {
+          tx = clamp(tx, Math.min(f.x, finalSpot.x), Math.max(f.x, finalSpot.x));
+        }
+      } else if (postSpot && m.idx >= m.path.length - 2 && Math.abs(p.x - m.path[m.path.length - 1].x) < 2.2) {
+        tx = clamp(tx, Math.min(f.x, postSpot.x), Math.max(f.x, postSpot.x));
+      } else if (m.idx >= m.path.length - 1 && m.type !== "return") {
+        const destX = clamp(wpX + (wpX < state.ballX ? 0.8 : -0.8), 1.3, FIELD_WIDTH - 1.3);
+        if ((p.x - wpX) * (f.x - destX) < 0) tx = destX;
+      }
+    }
+    const activePlan = returning ? m.returnPlan : m.lanePlan;
+    const spot = motionFollowSpot(state, f, tx, desiredY, m.laneY ?? desiredY, activePlan);
     m.laneY = spot.y;
     const detouring = Math.abs(spot.y - desiredY) > 0.25 || Math.abs(f.y - desiredY) > 0.25;
-    const lagging = Math.abs(spot.x - f.x) > (m.type === "return" ? 0.8 : 2.2);
-    const baseFrac = m.type === "jet" ? 1 : returning && hypot(f.show.x - f.x, f.show.y - f.y) > 0.6 ? 1 : lagging ? 0.96 : detouring ? 0.89 : 0.85;
-    if (m.lanePlan && !returning) {
+    const lagging = Math.abs(spot.x - f.x) > 0.75;
+    const baseFrac = m.type === "jet" ? 1 : returning && hypot(retSpot.x - f.x, retSpot.y - f.y) > 0.5 ? 1 : lagging || detouring ? 1.0 : 0.94;
+    if (activePlan) {
       const dxFull = spot.x - f.x;
       const distX = Math.abs(dxFull);
-      const yGoal = sampleFollowerLane(m.lanePlan, spot.x);
-      const step = Math.min(distX, 1.05);
-      const cx = distX > 1e-4 ? Math.sign(dxFull) * step : 0;
-      const probeX = clamp(f.x + cx, 1.3, FIELD_WIDTH - 1.3);
-      const yProbe = sampleFollowerLane(m.lanePlan, probeX);
-      const cy = yProbe - f.y;
-      const scale = Math.abs(cx) > 0.15 ? distX / Math.abs(cx) : 1;
-      const targetX = f.x + cx * scale;
-      const minY = Math.min(f.y, yProbe, yGoal);
-      const maxY = Math.max(f.y, yProbe, yGoal);
-      const targetY = clamp(f.y + cy * scale, minY, maxY);
-      const sec = Math.abs(cx) > 0.15 ? Math.min(1.24, hypot(cx, cy) / Math.abs(cx)) : 1;
-      const speedFrac = Math.min(1.0, baseFrac * sec);
-      steer(f, targetX, targetY, dt, { speedFrac });
+      const nearFinish = (returning || m.idx >= m.path.length - 1) && distX < 2.6;
+      const dropTargetX = finalSpot ? finalSpot.x : spot.x;
+      const canDropToGoal = !postSpot || Math.abs(spot.x - postSpot.x) < 1.2 || returning;
+      const directDropClear =
+        canDropToGoal &&
+        (distX < 1.3 || nearFinish) &&
+        Math.abs(f.y - desiredY) > 0.15 &&
+        !state.defense.some((o) => o.id !== f.id && pointSegment(o, f, { x: dropTargetX, y: desiredY }).d < MIN_DEFENDER_GAP - 0.01);
+      if (directDropClear) {
+        steer(f, spot.x, desiredY, dt, { speedFrac: baseFrac, arrive: distX < 1.6 && Math.abs(desiredY - f.y) < 1.4 });
+      } else {
+        const yGoal = sampleFollowerLane(activePlan, spot.x);
+        const step = Math.min(distX, 1.05);
+        const cx = distX > 1e-4 ? Math.sign(dxFull) * step : 0;
+        const probeX = clamp(f.x + cx, 1.3, FIELD_WIDTH - 1.3);
+        let yProbe = sampleFollowerLane(activePlan, probeX);
+        const progX = m.lastFx !== undefined ? (f.x - m.lastFx) * Math.sign(dxFull) : 1;
+        m.lastFx = f.x;
+        if (distX > 1.0 && progX < 1.6 * dt) m.followStuck = (m.followStuck || 0) + dt;
+        else m.followStuck = 0;
+        let liveBlocked = false;
+        let chestBlocked = false;
+        // Guard against a teammate who stepped into the planned lane on a tell
+        // tick after planFollowerLane ran: steer cleanly over him instead of
+        // pressing horizontally into his chest (only when activePlan isn't
+        // already routing cleanly underneath him).
+        for (const o of state.defense) {
+          if (o.id === f.id) continue;
+          const ahead = (o.x - f.x) * Math.sign(dxFull);
+          if (ahead > 0.10 && ahead < 3.2 && Math.abs(o.y - f.y) < 1.05 && yProbe >= o.y - 0.35 && pointSegment(o, f, { x: probeX, y: yProbe }).d < MIN_DEFENDER_GAP - 0.02) {
+            yProbe = Math.max(yProbe, o.y + MIN_DEFENDER_GAP + 0.18);
+            liveBlocked = true;
+            if (
+              (ahead < 1.32 && Math.abs(o.y - f.y) < 0.70 && hypot(o.x - f.x, o.y - f.y) < MIN_DEFENDER_GAP + 0.12) ||
+              (m.followStuck >= 0.08 && ahead < 1.65 && hypot(o.x - f.x, o.y - f.y) < MIN_DEFENDER_GAP + 0.35)
+            ) {
+              chestBlocked = true;
+            }
+          }
+        }
+        const stepX = chestBlocked ? Math.sign(dxFull) * Math.min(Math.abs(cx), 0.35) : cx;
+        const cy = yProbe - f.y;
+        const rawScale = Math.abs(stepX) > 0.15 ? distX / Math.abs(stepX) : 1;
+        const scale = liveBlocked || cy > 0.25 ? 1 : rawScale;
+        const targetX = f.x + stepX * scale;
+        const minY = Math.min(f.y, yProbe, yGoal);
+        const maxY = Math.max(f.y, yProbe, yGoal);
+        const targetY = clamp(f.y + cy * scale, minY, maxY);
+        const sec = Math.abs(stepX) > 0.15 ? Math.min(1.24, hypot(stepX, cy) / Math.abs(stepX)) : 1;
+        const speedFrac = Math.min(1.0, baseFrac * sec);
+        steer(f, targetX, targetY, dt, { speedFrac, arrive: !liveBlocked && distX < 1.6 && Math.abs(targetY - f.y) < 1.0 });
+        const yErr = yProbe - f.y;
+        const yNext = sampleFollowerLane(activePlan, clamp(probeX + Math.sign(dxFull) * 0.8, 1.3, FIELD_WIDTH - 1.3));
+        if (!liveBlocked && f.vy > 0 && yErr >= 0 && yErr < 0.35 && yNext <= yProbe + 0.05) {
+          const capVy = yErr * 5.0;
+          if (f.vy > capVy) f.vy = capVy;
+        }
+      }
     } else {
       steer(f, spot.x, spot.y, dt, { speedFrac: baseFrac, arrive: returning });
       const yErr = spot.y - f.y;
@@ -2200,14 +2861,8 @@ function finishMotion(state) {
   p.facing = Math.PI / 2;
   p.status = "set";
   p.home = { x: p.x, y: p.y };
-  if (m.followerId) {
-    const f = state.byId[m.followerId];
-    if (f) {
-      f.vx = 0;
-      f.vy = 0;
-      f.facing = -Math.PI / 2;
-    }
-  }
+  const f = m.followerId ? state.byId[m.followerId] : null;
+  const fLiveSpd = f ? hypot(f.vx || 0, f.vy || 0) : 0;
   if (!m.realignStarted) startMotionRealign(state);
   if (m.followerId) {
     const liveItems = postMotionTargets(state, m);
@@ -2233,47 +2888,66 @@ function finishMotion(state) {
       state.defense[i].truePre = { x: trueItems[i].x, y: trueItems[i].y };
     }
     if (state.disguised) separateTellPaths(state.defense, { ballX: state.ballX, los: state.los, fake: !!COVERAGES[state.coverageKey].fake });
-    // If the follower still has a short finish step onto his separated
-    // post-motion landmark, fold him into state.realign so he walks there
-    // smoothly during the 0.6 s set beat instead of stepping on a tell tick.
-    const f = state.byId[m.followerId];
-    if (f) {
-      const tell = state.tell || 0;
-      const goals = computeRealignGoals(state, tell);
-      const fg = goals.get(f.id) || tellSpot(state, f, tell);
-      const fDist = hypot(fg.x - f.x, fg.y - f.y);
-      if (fDist > 0.015) {
-        const blocked = fDist > 0.8 && Math.abs(fg.x - f.x) > 0.8 && state.defense.some((o) => o.id !== f.id && pointSegment(o, f, fg).d < MIN_DEFENDER_GAP + 0.04);
-        let fWps = [];
-        let fPathLen = fDist;
-        if (blocked) {
-          const info = state.defense.map((o) => ({
-            d: o,
-            id: o.id,
-            start: { x: o.x, y: o.y },
-            goal: goals.get(o.id) || tellSpot(state, o, tell),
-          }));
-          const laneY = pickClearLaneY(state, { id: f.id, start: { x: f.x, y: f.y }, goal: fg }, info, [], tell);
-          fWps = [{ x: f.x, y: laneY }, { x: fg.x, y: laneY }];
-          fPathLen = Math.abs(laneY - f.y) + Math.abs(fg.x - f.x) + Math.abs(fg.y - laneY);
-        }
-        const fSpd = clamp(fPathLen / 0.32, 4.2, Math.min(8.8, f.attrs.speed * 0.96));
-        if (!state.realign || !state.realign.active) {
-          const byId = new Map();
-          for (const d of state.defense) {
-            const isF = d.id === f.id;
-            byId.set(d.id, { id: d.id, wps: isF ? fWps : [], idx: 0, speed: fSpd, done: !isF, runT: isF ? 0.14 : 0 });
-          }
-          state.realign = { active: true, byId, goalTell: tell, goals };
-        } else {
-          state.realign.goals = goals;
-          state.realign.goalTell = tell;
-          state.realign.byId.set(f.id, { id: f.id, wps: fWps, idx: 0, speed: fSpd, done: false, runT: 0.14 });
-        }
-      } else if (state.realign && state.realign.active) {
-        state.realign.goals = goals;
-        state.realign.goalTell = tell;
+  }
+  // Wake every defender (follower AND non-followers whose goals shifted when
+  // the follower finished) who still sits off his separated post-motion
+  // landmark, or a follower still coasting above SWAY.still[0], so nobody
+  // ever parks short or snaps idle sway on arrival.
+  const tell = state.tell || 0;
+  const goals = computeRealignGoals(state, tell, null);
+  const wake = [];
+  for (const d of state.defense) {
+    const g = goals.get(d.id) || tellSpot(state, d, tell);
+    const dist = hypot(g.x - d.x, g.y - d.y);
+    const reExisting = state.realign && state.realign.active ? state.realign.byId.get(d.id) : null;
+    const isFollower = !!(f && d.id === f.id);
+    if (reExisting && !reExisting.done) {
+      reExisting.speed = Math.max(reExisting.speed, clamp(dist / 0.25, 5.8, Math.min(8.8, d.attrs.speed * 0.98)));
+      continue;
+    }
+    if (dist > 0.015 || (isFollower && fLiveSpd > 0.48)) {
+      wake.push({ d, g, dist, isFollower });
+    }
+  }
+  if (wake.length) {
+    const info = state.defense.map((o) => ({
+      d: o,
+      id: o.id,
+      start: { x: o.x, y: o.y },
+      goal: goals.get(o.id) || tellSpot(state, o, tell),
+    }));
+    if (!state.realign || !state.realign.active) {
+      const byId = new Map();
+      for (const d of state.defense) {
+        byId.set(d.id, { id: d.id, wps: [], idx: 0, speed: 4.2, curSpd: 0, done: true });
       }
+      state.realign = { active: true, byId, goalTell: tell, goals };
+    } else {
+      state.realign.goals = goals;
+      state.realign.goalTell = tell;
+    }
+    for (const { d, g, dist, isFollower } of wake) {
+      const blocked = dist > 0.6 && state.defense.some((o) => o.id !== d.id && pointSegment(o, d, g).d < MIN_DEFENDER_GAP - 0.02);
+      let wps = [];
+      let pathLen = dist;
+      if (blocked) {
+        const detour = planClearDetour(state, { id: d.id, start: { x: d.x, y: d.y }, goal: g }, info, [], tell);
+        wps = detour.wps;
+        pathLen = detour.len;
+      }
+      const spd = clamp(pathLen / 0.16, 6.0, Math.min(8.8, d.attrs.speed * 0.98));
+      const curSpd = isFollower ? fLiveSpd : hypot(d.vx || 0, d.vy || 0);
+      state.realign.byId.set(d.id, { id: d.id, wps, idx: 0, speed: spd, curSpd, done: false });
+    }
+  } else {
+    if (f) {
+      f.vx = 0;
+      f.vy = 0;
+      f.facing = -Math.PI / 2;
+    }
+    if (state.realign && state.realign.active) {
+      state.realign.goals = goals;
+      state.realign.goalTell = tell;
     }
   }
   applyConcept(state, state.concept);
@@ -3342,13 +4016,13 @@ function presnapStep(state, dt) {
   }
   // Tells: as the clock runs down, defenders drift from the look they show to
   // where they really need to be. Hard counts make them flinch early.
-  // Keep at least half a SNAP_TICK between moving tell steps so a line call
-  // that burns playClock right before a 0.5 s boundary never stacks two
-  // 1.20 yd steps into consecutive ticks (which would exceed gameday's 1.50 yd
-  // STEP.most inside a stalled 12 Hz frame).
+  // Keep a full SNAP_TICK (0.50 s > STEP.takes 0.42 s + STEP.late 0.07 s)
+  // between moving tell steps so a hard count or dummy call that burns
+  // playClock right before a 0.5 s boundary never stacks two 1.20 yd steps
+  // in gameday's createBefore while the first step is still easing.
   const tick = tickOf(state.playClock);
   const tellCooled =
-    state.lastTellStepT === undefined || state.t - state.lastTellStepT >= SNAP_TICK * 0.5 - 1e-4;
+    state.lastTellStepT === undefined || state.t - state.lastTellStepT >= SNAP_TICK - 1e-4;
   const stepNow = state.atLine && state.tellTick !== tick && tellCooled;
   if (stepNow) state.tellTick = tick;
   const tell = tellAt(state, tick * SNAP_TICK);
@@ -3374,7 +4048,7 @@ function presnapStep(state, dt) {
     if (f) {
       const p = state.byId[state.motion.id];
       const returning = state.motion.type === "return" && state.motion.idx >= 1;
-      const tx = returning ? f.show.x : (p ? p.x + (p.x < state.ballX ? 0.8 : -0.8) : f.x);
+      const tx = returning ? tellSpot(state, f, state.tell || 0).x : (p ? p.x + (p.x < state.ballX ? 0.8 : -0.8) : f.x);
       const travelDir = Math.abs(tx - f.x) > 0.15 ? Math.sign(tx - f.x) : 0;
       const fPrev = { x: f.x, y: f.y };
       integrate(f, dt);

@@ -346,9 +346,6 @@ export function alignDefender(role, pos, shell, assign, numbering, ballX, los, p
       const manBase = tgt ? tgt.x : r2 ? r2.x : ballX + side * 7;
       return { x: manBase - manSide * (assign.trail ? 1.0 : 0.8), y: los + (showPressure || assign.trail ? 1.6 : 3.5) };
     }
-    if (role === "DIME" && assign.t === "rush" && assign.gap === "C") {
-      return { x: edgeOut(side) + side * 0.4, y: los + (showPressure ? 1.8 : 3.2) };
-    }
     const base = role === "DIME" && strongJob && r3Strong ? r3Strong.x : r2 ? r2.x : ballX + side * 7;
     if (assign.t === "rush" && showPressure) return { x: base - side * 2.5, y: los + 2.2 };
     return { x: base - side * 1.8, y: los + 5 };
@@ -583,17 +580,38 @@ export function separateTellPaths(defense, { ballX, los, fake = false, gap = MIN
   };
   for (let iter = 0; iter < 16; iter++) {
     let worst = null;
-    for (const tell of [0.25, 0.5, 0.75, 1.0]) {
-      const pts = defense.map((d) => {
-        const k = kFor(d, tell);
-        return { k, x: d.show.x + (d.truePre.x - d.show.x) * k, y: d.show.y + (d.truePre.y - d.show.y) * k };
-      });
+    const checkPairAt = (i, j, tell) => {
+      const a = defense[i];
+      const b = defense[j];
+      const ka = kFor(a, tell);
+      const kb = kFor(b, tell);
+      const pi = { k: ka, x: a.show.x + (a.truePre.x - a.show.x) * ka, y: a.show.y + (a.truePre.y - a.show.y) * ka };
+      const pj = { k: kb, x: b.show.x + (b.truePre.x - b.show.x) * kb, y: b.show.y + (b.truePre.y - b.show.y) * kb };
+      const dist = hypot(pj.x - pi.x, pj.y - pi.y);
+      if (dist < gap - 1e-4 && (!worst || dist < worst.dist)) {
+        worst = { i, j, tell, dist, pi, pj };
+      }
+    };
+    for (const tell of [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0]) {
       for (let i = 0; i < n; i++) {
-        for (let j = i + 1; j < n; j++) {
-          const dist = hypot(pts[j].x - pts[i].x, pts[j].y - pts[i].y);
-          if (dist < gap - 1e-4 && (!worst || dist < worst.dist)) {
-            worst = { i, j, tell, dist, pi: pts[i], pj: pts[j] };
-          }
+        for (let j = i + 1; j < n; j++) checkPairAt(i, j, tell);
+      }
+    }
+    // Also check exact closest-approach tell in (0, 1) for any crossing pair.
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const a = defense[i];
+        const b = defense[j];
+        const sA = kFor(a, 0.5) * 2;
+        const sB = kFor(b, 0.5) * 2;
+        const r0x = b.show.x - a.show.x;
+        const r0y = b.show.y - a.show.y;
+        const rvx = (b.truePre.x - b.show.x) * sB - (a.truePre.x - a.show.x) * sA;
+        const rvy = (b.truePre.y - b.show.y) * sB - (a.truePre.y - a.show.y) * sA;
+        const vv = rvx * rvx + rvy * rvy;
+        if (vv > 1e-4) {
+          const tStar = clamp(-(r0x * rvx + r0y * rvy) / vv, 0.05, 0.99);
+          checkPairAt(i, j, tStar);
         }
       }
     }
@@ -608,9 +626,24 @@ export function separateTellPaths(defense, { ballX, los, fake = false, gap = MIN
     if (ta === 0 && tb === 0) break;
     const dx = pj.x - pi.x;
     const dy = pj.y - pi.y;
+    const crossingX = (a.show.x - b.show.x) * (a.truePre.x - b.truePre.x) < 0;
+    const sameDepth = Math.abs(a.show.y - b.show.y) < 0.8 && Math.abs(a.truePre.y - b.truePre.y) < 0.8;
     const crossingY = (a.show.y - b.show.y) * (a.truePre.y - b.truePre.y) <= 0;
     const need = gap - dist + 0.04;
-    if (crossingY) {
+    if (crossingX && sameDepth) {
+      // Paths cross horizontally at the same depth (e.g. rotating safeties):
+      // stagger their depth slightly across both endpoints so they pass cleanly.
+      const sgnY = Math.abs(dy) > 0.05 ? Math.sign(dy) : i < j ? 1 : -1;
+      const pushY = Math.max(need, gap - Math.abs(dy) + 0.06);
+      if (wA > 0) {
+        a.show = clampDefenderSpot(a, a.show.x, a.show.y - sgnY * pushY * wA, los, ballX, origShowX[i]);
+        a.truePre = clampDefenderSpot(a, a.truePre.x, a.truePre.y - sgnY * pushY * wA, los, ballX, origTrueX[i]);
+      }
+      if (wB > 0) {
+        b.show = clampDefenderSpot(b, b.show.x, b.show.y + sgnY * pushY * wB, los, ballX, origShowX[j]);
+        b.truePre = clampDefenderSpot(b, b.truePre.x, b.truePre.y + sgnY * pushY * wB, los, ballX, origTrueX[j]);
+      }
+    } else if (crossingY) {
       // Paths swap depth along the same vertical lane: separate horizontally
       // (outside man outward, inside man inward) across both endpoints.
       const outA = Math.abs(pi.x - ballX);
