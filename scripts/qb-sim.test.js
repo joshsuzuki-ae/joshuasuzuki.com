@@ -36,6 +36,9 @@ const PLACED = [
   ["with a key in force, a throw to a man it didn't study", 2],
   ["a hot route that leaves no good answer", 2],
   ["after an audible, the man the key under it didn't study", 2],
+  ["answer keys: the answer and each sound read worth a plus", 1],
+  ["post-shift coverage integrity", 2],
+  ["pre-snap continuous realignment", 2],
 ];
 let order = 0;
 function test(name, fn) {
