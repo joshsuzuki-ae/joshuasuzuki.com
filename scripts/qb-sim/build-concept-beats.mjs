@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { CONCEPTS, FORMATIONS, PACKAGES, conceptRoutes } from "../../qb/js/sim/offense.js";
+import { CONCEPTS, FORMATIONS, PACKAGES, conceptRoutes, checkReleaser } from "../../qb/js/sim/offense.js";
 import { COVERAGES } from "../../qb/js/sim/defense.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../qb/js/sim/playbooks.js";
 import { KNOBS } from "../../qb/js/sim/knobs.js";
@@ -47,6 +47,24 @@ function formationsOf(concept) {
   return [...out].slice(0, 3);
 }
 
+export function beatSetup(concept, formation, dir, k, down, togo, coverage) {
+  return {
+    seed: 9173 * k + (dir > 0 ? 0 : 500009),
+    knobs: KNOBS,
+    los: 35,
+    ballX: 160 / 6,
+    dir,
+    down,
+    togo,
+    formation,
+    concept,
+    kill: concept,
+    coverage,
+    auto: true,
+    ...(CONCEPTS[concept] && CONCEPTS[concept].checkRelease && checkReleaser(concept, formation) ? { protection: "check" } : null),
+  };
+}
+
 export function measure(concept, coverage, seeds = SEEDS, situation = "first10") {
   const { down, togo } = SITUATIONS[situation];
   let sum = 0;
@@ -54,7 +72,7 @@ export function measure(concept, coverage, seeds = SEEDS, situation = "first10")
   for (const formation of formationsOf(concept)) {
     for (const dir of [1, -1]) {
       for (let k = 1; k <= seeds; k++) {
-        const setup = { seed: 9173 * k + (dir > 0 ? 0 : 500009), knobs: KNOBS, los: 35, ballX: 160 / 6, dir, down, togo, formation, concept, kill: concept, coverage, auto: true };
+        const setup = beatSetup(concept, formation, dir, k, down, togo, coverage);
         const an = analyzeSnap(setup, { variants: 4 });
         sum += an && an.reads.length && an.bestId ? Math.max(0, an.reads[0].value) : 0;
         n++;
