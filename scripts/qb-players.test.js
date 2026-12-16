@@ -8395,6 +8395,13 @@ test("freed-rusher and beaten-blocker easing follows play-clock speed across slo
     // New snap (different offense array) without cut resets as a cut
     assert.equal(stepPlayClock(pc, { t: 0.0, lead: 0, phase: "presnap", offense: offB, tape: false, cut: false, first: false, dt: DT }), 0);
     assert.equal(pc.rewound, true);
+    // Already-slowed snap (presnap -> live with clock < dt) returns clock, not full dt
+    assert.ok(Math.abs(stepPlayClock(pc, { t: 0, lead: DT * 0.2, phase: "live", offense: offB, tape: false, cut: false, first: false, dt: DT }) - DT * 0.2) < 1e-9);
+    assert.equal(stepPlayClock(pc, { t: 4.5, lead: 0, phase: "presnap", offense: offB, tape: false, cut: false, first: false, dt: DT }), 0);
+    assert.ok(Math.abs(stepPlayClock(pc, { t: DT * 2, lead: DT * 0.5, phase: "live", offense: offB, tape: false, cut: false, first: false, dt: 5 * DT }) - 2.5 * DT) < 1e-9);
+    // Full-speed 12 Hz mid-frame snap (clock = 4*DT, dt = 5*DT, lead = 0) still aligns to dt
+    assert.equal(stepPlayClock(pc, { t: 4.5, lead: 0, phase: "presnap", offense: offB, tape: false, cut: false, first: false, dt: 5 * DT }), 0);
+    assert.equal(stepPlayClock(pc, { t: 4 * DT, lead: 0, phase: "live", offense: offB, tape: false, cut: false, first: false, dt: 5 * DT }), 5 * DT);
   }
 
   // 2. End-to-end slow-motion, teach-tape hold, pause hold, and choice open/close
@@ -9235,6 +9242,116 @@ test("dead-phase beaten blockers unwind chest twist after the whistle while post
         assert.equal(Math.hypot(it.x - w[0], it.y - w[1]), 0, `${c.concept} s${c.seed}: ${it.p.id} drifted during post-whistle pause`);
         assert.equal(it.pose.chest, w[2], `${c.concept} s${c.seed}: ${it.p.id} chest drifted during post-whistle pause`);
       }
+    }
+  }
+});
+
+test("searchAir guards clear high-scale pairs from third-party merges and slow-mo jolts obey apart rate caps", async () => {
+  const m = await load();
+  const { createMotion, createApart, stepPlayClock, aheadX, aheadY } = m.motion;
+  const { bookSetup } = await js("sim/playbooks.js");
+  const DT = m.engine.DT;
+
+  const makeSnap = ({ book, formation, concept, coverage, personnel = "base", seed, protection }) => {
+    const s = m.engine.createSnap({
+      seed, knobs: m.knobs.KNOBS, los: 35, ballX: 26.67, dir: 1, down: 1, togo: 10,
+      formation, concept, kill: concept, coverage, personnel, slide: -1,
+      runCredibility: 0.4, runSide: 1, runKey: 0, weather: null, auto: true,
+      book: bookSetup(book, { concept, name: concept }, formation),
+      playClock: 14.5, motion: null, ...(protection ? { protection } : {}),
+    });
+    if (s.tell) {
+      for (const d of s.defense) {
+        if (d.show && d.truePre) {
+          d.x = d.show.x + (d.truePre.x - d.show.x) * s.tell;
+          d.y = d.show.y + (d.truePre.y - d.show.y) * s.tell;
+        }
+      }
+    }
+    return s;
+  };
+
+  // 1. mcvay/gunBunch/mesh/cover1/s8 at 1.75x (60 Hz & 12 Hz): o_LT:d_LDT stays clear (>= 0.5 * 1.75)
+  for (const rate of [60, 12]) {
+    const stride = Math.round(60 / rate);
+    const dt = stride * DT;
+    const s = makeSnap({ book: "mcvay", formation: "gunBunch", concept: "mesh", coverage: "cover1", seed: 8 });
+    const mot = createMotion(), ap = createApart();
+    const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+    let tick = 0, now = 1, thrown = false, minThird = Infinity;
+    for (let f = 0; f < 420 && s.phase !== "dead"; f++) {
+      for (let k = 0; k < stride && s.phase !== "dead"; k++) {
+        if (tick === 0) m.engine.command(s, { type: "set" });
+        if (tick === 66) {
+          for (const d of s.defense) { d.vx = 0; d.vy = 0; }
+          m.engine.command(s, { type: "snap" });
+        }
+        if (!thrown && s.phase === "live" && s.t >= 2.8 && s.reads.length) {
+          m.engine.command(s, { type: "throw", id: s.reads[0].id, throwType: "bullet" });
+          thrown = true;
+        }
+        m.engine.step(s, DT);
+        tick++;
+      }
+      now += dt;
+      const playDt = stepPlayClock(pc, { t: s.t, lead: 0, phase: s.phase, offense: s.offense, tape: false, cut: f === 0, first: f === 0, dt });
+      const ctx = { state: s, lead: 0, playDt, huddle: false, fallers: new Set(), deadFor: 0, replay: false, snap: f === 0 };
+      const list = [...s.offense, ...s.defense].map((p) => ({ p, pose: mot.pose(p, ctx, now), x: p.x, y: p.y }));
+      ap.update(list, 1.75, dt, f === 0, s.phase !== "presnap", playDt);
+      if (s.phase === "air") {
+        const lt = list.find((it) => it.p.id === "o_LT");
+        const ldt = list.find((it) => it.p.id === "d_LDT");
+        minThird = Math.min(minThird, Math.hypot(lt.x - ldt.x, lt.y - ldt.y));
+      }
+    }
+    const minOk = rate === 60 ? 0.55 : 0.7;
+    assert.ok(minThird >= minOk, `mesh s8 1.75x ${rate}Hz collapsed o_LT:d_LDT to ${minThird.toFixed(3)} yd (expected >= ${minOk})`);
+  }
+
+  // 2. Slow-mo jolts stay <= 1.000x of apart rate caps on johnson_pa_crossers & yankee s6 at 0.5x and 0.2x
+  const slowCases = [
+    { name: "johnson_pa_crossers", book: "johnson", formation: "iPro", concept: "paCrossers", coverage: "cover3", seed: 6, protection: "check", rId: "d_RDT", bId: "o_RG" },
+    { name: "yankee_s6", book: "shanahan", formation: "iPro", concept: "yankee", coverage: "cover1", seed: 6, protection: "check", rId: "d_RDT", bId: "o_RG" },
+  ];
+  for (const sc of slowCases) {
+    for (const speed of [0.5, 0.2]) {
+      const s = makeSnap(sc);
+      m.engine.command(s, { type: "snap" });
+      const mot = createMotion(), ap = createApart();
+      const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
+      let now = 10, acc = 0, first = true, winT = null, prevR = null, prevB = null;
+      let maxRRate = 0, maxBRate = 0;
+      for (let f = 0; f < 2400 && s.phase !== "dead"; f++) {
+        acc += DT * speed;
+        while (acc >= DT - 1e-12) {
+          m.engine.step(s, DT);
+          acc = Math.max(0, acc - DT);
+          if (s.phase === "dead") { acc = 0; break; }
+        }
+        if (s.phase === "dead" || (winT !== null && s.t > winT + 1.2)) break;
+        if (winT === null && s.byId[sc.rId]?.rush?.phase === "free") winT = s.t;
+        const lead = Math.min(Math.max(acc, 0), 0.05);
+        const dt = first ? 0 : DT;
+        const playDt = stepPlayClock(pc, { t: s.t, lead, phase: s.phase, offense: s.offense, tape: false, cut: first, first, dt });
+        const ctx = { state: s, lead, playDt, huddle: false, fallers: new Set(), deadFor: 0, replay: false, snap: first };
+        const list = [...s.offense, ...s.defense].map((p) => ({ p, pose: mot.pose(p, ctx, now), x: aheadX(p, lead), y: aheadY(p, lead) }));
+        ap.update(list, 1.14, dt, first, true, playDt);
+        const rIt = list.find((it) => it.p.id === sc.rId);
+        const bIt = list.find((it) => it.p.id === sc.bId);
+        const ro = [rIt.x - rIt.ox, rIt.y - rIt.oy];
+        const bo = [bIt.x - bIt.ox, bIt.y - bIt.oy];
+        if (prevR && winT !== null && playDt > 1e-6) {
+          maxRRate = Math.max(maxRRate, Math.hypot(ro[0] - prevR[0], ro[1] - prevR[1]) / (3.2 * playDt));
+          maxBRate = Math.max(maxBRate, Math.hypot(bo[0] - prevB[0], bo[1] - prevB[1]) / (3.2 * 1.3 * playDt));
+        }
+        prevR = ro;
+        prevB = bo;
+        now += DT;
+        first = false;
+      }
+      assert.ok(winT !== null, `${sc.name} ${speed}x did not trigger rusher win`);
+      assert.ok(maxRRate <= 1.001, `${sc.name} ${speed}x rusher rate ${maxRRate.toFixed(3)}x exceeded 1.000x`);
+      assert.ok(maxBRate <= 1.001, `${sc.name} ${speed}x blocker rate ${maxBRate.toFixed(3)}x exceeded 1.000x`);
     }
   }
 });

@@ -4074,7 +4074,7 @@ export function stepPlayClock(prev, { t, lead = 0, phase = null, offense = null,
     prev.t = t;
     prev.phase = phase;
     prev.rewound = false;
-    if (!isTape && clock > 1e-9 && dt > 0 && clock <= dt + 1e-9) return Math.min(0.1, dt);
+    if (!isTape && clock > 1e-9 && dt > 0 && clock <= dt + 1e-9 && (Math.abs(clock - dt) < 1e-9 || (lead <= 1e-9 && clock >= Math.max(1 / 60 - 1e-9, dt * 0.6)))) return Math.min(0.1, dt);
     return Math.min(0.1, Math.max(0, clock));
   }
   const tBack = prev.t != null ? t < prev.t - 1e-6 : clock < prev.at - 1e-6;
@@ -4922,11 +4922,11 @@ export function createApart() {
                 }
                 return [bestX, bestY];
               };
-              const airSearchTargetB = scale >= 1.4 ? floor : Math.min(floor, baseAirFloor);
+              const airNear = Math.min(floor, baseAirFloor, (pDt > 1 / 60 + 1e-4 ? 0.48 : 0.44) * scale);
+              const airSearchTargetB = Math.min(floor, baseAirFloor);
               if (!isLeanOnly && bo && bo0 && bShare > 0) {
                 const adB = Math.hypot(dx + bDx - rDx, dy + bDy - rDy);
-                const wantB = scale >= 1.4 ? Math.max(baseAirFloor, floor - 0.08) : airSearchTargetB - 0.08;
-                if (adB < wantB - 1e-4) {
+                if (adB < airNear - 1e-4) {
                   [bDx, bDy] = searchAir(bIt, bo, bo0, rIt.p.id, bCap, bv, 1, bDx, bDy, airSearchTargetB, false);
                 }
               }
@@ -4959,9 +4959,9 @@ export function createApart() {
                   rDx += exDx;
                   rDy += exDy;
                   if (!isLeanOnly) {
-                    const airSearchTargetR = scale >= 1.4 ? wantFloor : Math.min(wantFloor, baseAirFloor);
+                    const airSearchTargetR = Math.min(wantFloor, baseAirFloor);
                     const adR = Math.hypot(dx + bDx - rDx, dy + bDy - rDy);
-                    if (adR < airSearchTargetR - 0.08 - 1e-4) {
+                    if (adR < Math.min(wantFloor, airNear) - 1e-4) {
                       [rDx, rDy] = searchAir(rIt, ro, ro0, bIt.p.id, rCap, rv, -1, rDx, rDy, airSearchTargetR, true);
                     }
                   }
@@ -5222,6 +5222,7 @@ export function createApart() {
           }
         }
       } else {
+        const subSlow = pDt < 1 / 60 - 1e-9;
         const activeList = [];
         for (const it of list) {
           const id = it.p.id;
@@ -5238,19 +5239,22 @@ export function createApart() {
           if (!c) {
             const vx0 = it.p.vx || 0;
             const vy0 = it.p.vy || 0;
-            c = { pos: [tx, ty], vel: [vx0, vy0], tx, ty, tx0: tx, ty0: ty, vTx: vx0, vTy: vy0, wasEng: eng, active: false, t: 0, role };
+            c = { pos: [tx, ty], vel: [vx0, vy0], tx, ty, ox: it.ox, oy: it.oy, tx0: tx, ty0: ty, vTx: vx0, vTy: vy0, wasEng: eng, active: false, t: 0, role };
             jolts.set(id, c);
             continue;
           }
           if (Math.hypot(tx - c.tx, ty - c.ty) > Math.max(0.6, 12 * pDt)) {
             [c.pos[0], c.pos[1]] = [tx, ty];
             [c.vel[0], c.vel[1]] = [it.p.vx || 0, it.p.vy || 0];
-            [c.tx, c.ty, c.active, c.t, c.wasEng] = [tx, ty, false, 0, eng];
+            [c.tx, c.ty, c.ox, c.oy, c.active, c.t, c.wasEng] = [tx, ty, it.ox, it.oy, false, 0, eng];
             jumpResets++;
             continue;
           }
-          const vTx = (tx - c.tx) / pDt;
-          const vTy = (ty - c.ty) / pDt;
+          // In slowed play (pDt < 1/60), engine.step lands a full 1/60 s jump on
+          // one sub-frame; dividing (tx - c.tx) by pDt inflates vTx by 1/(60*pDt).
+          // Build the slowed target velocity from sim velocity plus offset delta.
+          const vTx = subSlow ? (it.p.vx || 0) + ((tx - it.ox) - (c.tx - c.ox)) / pDt : (tx - c.tx) / pDt;
+          const vTy = subSlow ? (it.p.vy || 0) + ((ty - it.oy) - (c.ty - c.oy)) / pDt : (ty - c.ty) / pDt;
           c.tx0 = c.tx;
           c.ty0 = c.ty;
           c.vTx = vTx;
@@ -5270,6 +5274,8 @@ export function createApart() {
           }
           c.tx = tx;
           c.ty = ty;
+          c.ox = it.ox;
+          c.oy = it.oy;
           c.wasEng = eng;
         }
         if (activeList.length) {
@@ -5285,8 +5291,8 @@ export function createApart() {
             const t0 = s * h;
             const t1 = (s + 1) * h;
             for (const [, c, eng, going] of activeList) {
-              const exT = c.tx0 + c.vTx * t1;
-              const eyT = c.ty0 + c.vTy * t1;
+              const exT = subSlow ? c.tx : c.tx0 + c.vTx * t1;
+              const eyT = subSlow ? c.ty : c.ty0 + c.vTy * t1;
               if (!c.active) {
                 c.pos[0] = exT;
                 c.pos[1] = eyT;
@@ -5296,6 +5302,23 @@ export function createApart() {
               }
               c.t += h;
               const finishing = going || !eng || c.t > 0.3;
+              if (subSlow && finishing) {
+                const k = Math.exp(-12 * h);
+                const nrx = (c.pos[0] - c.tx0) * k;
+                const nry = (c.pos[1] - c.ty0) * k;
+                c.pos[0] = exT + nrx;
+                c.pos[1] = eyT + nry;
+                c.vel[0] = c.vTx - 12 * nrx;
+                c.vel[1] = c.vTy - 12 * nry;
+                if (Math.hypot(nrx, nry) < 0.003) {
+                  c.pos[0] = exT;
+                  c.pos[1] = eyT;
+                  c.vel[0] = c.vTx;
+                  c.vel[1] = c.vTy;
+                  c.active = false;
+                }
+                continue;
+              }
               const w = finishing ? 18 : JOLT.omega;
               const z = JOLT.zeta;
               const accCap = finishing ? 115 : c.role === "rush" ? JOLT.rushAcc : JOLT.blockAcc;
@@ -5331,10 +5354,10 @@ export function createApart() {
               const bIt = byId.get(it.p.rush.blockerId);
               const bC = bIt ? jolts.get(bIt.p.id) : null;
               if (!bIt || !bC) continue;
-              const bTx = bC.tx0 + bC.vTx * t1;
-              const bTy = bC.ty0 + bC.vTy * t1;
-              const rTx = c.tx0 + c.vTx * t1;
-              const rTy = c.ty0 + c.vTy * t1;
+              const bTx = subSlow ? bC.tx : bC.tx0 + bC.vTx * t1;
+              const bTy = subSlow ? bC.ty : bC.ty0 + bC.vTy * t1;
+              const rTx = subSlow ? c.tx : c.tx0 + c.vTx * t1;
+              const rTy = subSlow ? c.ty : c.ty0 + c.vTy * t1;
               const dTarget = Math.hypot(bTx - rTx, bTy - rTy);
               const dMin = Math.min(dTarget, JOLT.minPair * scale);
               const bPx = bC.active ? bC.pos[0] : bTx;
@@ -5381,10 +5404,10 @@ export function createApart() {
                 if ((a.p.rush && a.p.rush.phase === "engaged" && a.p.rush.blockerId === b.p.id) || (b.p.rush && b.p.rush.phase === "engaged" && b.p.rush.blockerId === a.p.id)) continue;
                 const bC = jolts.get(b.p.id);
                 if (!bC || (!aC.active && !bC.active)) continue;
-                const aTx = aC.tx0 + aC.vTx * t1;
-                const aTy = aC.ty0 + aC.vTy * t1;
-                const bTx = bC.tx0 + bC.vTx * t1;
-                const bTy = bC.ty0 + bC.vTy * t1;
+                const aTx = subSlow ? aC.tx : aC.tx0 + aC.vTx * t1;
+                const aTy = subSlow ? aC.ty : aC.ty0 + aC.vTy * t1;
+                const bTx = subSlow ? bC.tx : bC.tx0 + bC.vTx * t1;
+                const bTy = subSlow ? bC.ty : bC.ty0 + bC.vTy * t1;
                 const dTarget = Math.hypot(bTx - aTx, bTy - aTy);
                 const dMin = Math.min(dTarget, 0.98 * scale);
                 const aPx = aC.active ? aC.pos[0] : aTx;
