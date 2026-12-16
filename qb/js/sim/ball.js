@@ -47,12 +47,13 @@ export function throwError(ctx) {
     if (v > 0.01) parts.push({ label, v });
     return v;
   };
-  let sd = 0.42 * ctx.accuracyScale;
+  let sd = 0.42 * ctx.accuracyScale * clamp(ctx.dist / 6, 0.72, 1);
   sd += add("distance", Math.max(0, ctx.dist - 10) * 0.013);
   sd += add("type", THROW_TYPES[ctx.type].sd);
   // A rusher on him costs more the farther he has to put it: a deep ball
-  // thrown with the rush closing misses like one.
-  const reach = 1 + Math.max(0, ctx.dist - 10) / 20;
+  // thrown with the rush closing misses like one, while short dump-offs under
+  // pressure do not scatter like intermediate throws.
+  const reach = ctx.dist < 10 ? clamp(ctx.dist / 10, 0.35, 1) : 1 + (ctx.dist - 10) / 20;
   if (ctx.pressure === "muddy") sd += add("pressure", 0.32 * reach);
   if (ctx.pressure === "hurried") sd += add("pressure", 0.75 * reach);
   if (ctx.hit) sd += add("hit as he threw", 1.5);

@@ -39,6 +39,8 @@ const PLACED = [
   ["answer keys: the answer and each sound read worth a plus", 1],
   ["post-shift coverage integrity", 2],
   ["pre-snap continuous realignment", 2],
+  ["throw error by distance and pressure:", 0],
+  ["concept-beats builder passes check protection", 2],
 ];
 let order = 0;
 function test(name, fn) {
@@ -7435,4 +7437,77 @@ test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence
     }
     assert.ok(checkedCarry, "verified braking defender velocity carry through snap()");
   }
+});
+
+test("throw error by distance and pressure: short throws scale down while 6-10 clean and 10+ stay unchanged", async () => {
+  const ball = await sim("ball.js");
+  const base = {
+    type: "bullet",
+    platform: "set",
+    moving: 0,
+    moveAngle: 0,
+    throwAngle: Math.PI / 2,
+    eyeAngle: Math.PI / 2,
+    eyeLock: 0.7,
+    accuracyScale: 1,
+  };
+  const errAt = (dist, pressure) => ball.throwError({ ...base, dist, pressure });
+  const typeSd = ball.THROW_TYPES.bullet.sd;
+
+  // Under 6 yards: base scatter and muddy/hurried pressure penalties both shrink.
+  const c4 = errAt(4, "clean");
+  const m4 = errAt(4, "muddy");
+  const h4 = errAt(4, "hurried");
+  const c10 = errAt(10, "clean");
+  const m10 = errAt(10, "muddy");
+  const h10 = errAt(10, "hurried");
+  assert.ok(c4.sd < c10.sd, `4 yd clean (${c4.sd.toFixed(3)}) < 10 yd clean (${c10.sd.toFixed(3)})`);
+  assert.ok(Math.abs(c4.sd - (0.42 * 0.72 + typeSd)) < 1e-9, "4 yd clean hits the 0.72 floor");
+  assert.ok(m4.sd - c4.sd < (m10.sd - c10.sd) * 0.5, "4 yd muddy penalty shrinks well below 10 yd");
+  assert.ok(h4.sd - c4.sd < (h10.sd - c10.sd) * 0.5, "4 yd hurried penalty shrinks well below 10 yd");
+  assert.ok(Math.abs((m4.sd - c4.sd) - 0.32 * 0.4) < 1e-9, "4 yd muddy reach is dist/10");
+  assert.ok(Math.abs((h4.sd - c4.sd) - 0.75 * 0.4) < 1e-9, "4 yd hurried reach is dist/10");
+  assert.ok(Math.abs((errAt(2, "hurried").sd - errAt(2, "clean").sd) - 0.75 * 0.35) < 1e-9, "pressure reach floors at 0.35");
+
+  // Clean throws from 6 to 10 yards are unchanged from the legacy flat base.
+  for (const d of [6, 7.5, 9.9]) {
+    assert.ok(Math.abs(errAt(d, "clean").sd - (0.42 + typeSd)) < 1e-9, `${d} yd clean unchanged`);
+    assert.ok(errAt(d, "muddy").sd < errAt(10, "muddy").sd, `${d} yd muddy scales smoothly below 10 yd`);
+    assert.ok(errAt(d, "hurried").sd < errAt(10, "hurried").sd, `${d} yd hurried scales smoothly below 10 yd`);
+  }
+
+  // 10 yards and deeper: clean, muddy, and hurried are identical to the legacy formula.
+  for (const d of [10, 15, 25, 40]) {
+    const distPart = (d - 10) * 0.013;
+    const reach = 1 + (d - 10) / 20;
+    assert.ok(Math.abs(errAt(d, "clean").sd - (0.42 + distPart + typeSd)) < 1e-9, `${d} yd clean`);
+    assert.ok(Math.abs(errAt(d, "muddy").sd - (0.42 + distPart + typeSd + 0.32 * reach)) < 1e-9, `${d} yd muddy`);
+    assert.ok(Math.abs(errAt(d, "hurried").sd - (0.42 + distPart + typeSd + 0.75 * reach)) < 1e-9, `${d} yd hurried`);
+  }
+});
+
+test("concept-beats builder passes check protection for checkRelease concepts", async () => {
+  const m = await load();
+  const { CONCEPT_VALUE } = await sim("concept-beats.js");
+  const { beatSetup, measure } = await import(pathToFileURL(path.join(__dirname, "qb-sim", "build-concept-beats.mjs")).href);
+
+  // Every checkRelease concept with a check releaser gets protection: "check"; others do not.
+  assert.equal(beatSetup("longDig", "iPro", 1, 1, 1, 10, "cover1").protection, "check");
+  assert.equal(beatSetup("drift", "iPro", 1, 1, 1, 10, "cover1").protection, "check");
+  assert.equal(beatSetup("paCrossers", "iPro", 1, 1, 1, 10, "cover1").protection, "check");
+  assert.equal(beatSetup("yankee", "iPro", 1, 1, 1, 10, "cover1").protection, undefined);
+  assert.equal(beatSetup("stick", "gunTrips", 1, 1, 1, 10, "cover3").protection, undefined);
+  // Passing beatSetup into createSnap actually puts the releasing back on a checkdown.
+  const longDigSnap = m.engine.createSnap(beatSetup("longDig", "iPro", 1, 1, 1, 10, "cover1"));
+  m.engine.command(longDigSnap, { type: "snap" });
+  assert.equal(longDigSnap.byId.o_RB.route.key, "checkdown", "longDig releases the back on checkdown");
+  const yankeeSnap = m.engine.createSnap(beatSetup("yankee", "iPro", 1, 1, 1, 10, "cover1"));
+  m.engine.command(yankeeSnap, { type: "snap" });
+  assert.equal(yankeeSnap.byId.o_RB.route.key, "block", "non-checkRelease concept keeps the back blocking");
+
+  // Rebuilt longDig vs cover1 reflects the released back and matches CONCEPT_VALUE.
+  const measured = Number(measure("longDig", "cover1", 4, "first10").toFixed(2));
+  assert.equal(measured, CONCEPT_VALUE.first10.longDig.cover1, "table matches builder output for longDig vs cover1");
+  assert.ok(measured >= 0.85, `longDig vs cover1 with check release (${measured}) stays strong`);
+  assert.ok(CONCEPT_VALUE.third8.longDig.cover1 >= 0.95, `third8 longDig vs cover1 (${CONCEPT_VALUE.third8.longDig.cover1})`);
 });

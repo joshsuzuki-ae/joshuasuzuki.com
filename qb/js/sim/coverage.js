@@ -800,7 +800,7 @@ function underTrail(state, d, dt, r, trail = true) {
   const los = state.los;
   d.faceTarget = { x: state.qb.x, y: state.qb.y };
   if (r.route && r.route.check && r.y < los + 3) {
-    steer(d, clamp(r.x, 4, FIELD_W - 4), Math.max(los + 3.5, r.y + 1.5), dt, { speedFrac: 0.85 });
+    steer(d, clamp(r.x, 4, FIELD_W - 4), Math.max(los + 5.5, r.y + 3.5), dt, { speedFrac: 0.85 });
     return;
   }
   if (r.y - los > HELP_UNDER_MAX) {

@@ -3602,7 +3602,7 @@ test("the player the camera is in gets up once he is alone: slowly, his head lev
   // tackle and one that ends in a slide.
   const cases = [];
   for (let n = 0; n < 8; n++) cases.push({ n, formation: n % 2 ? "gunTrey" : "gunTrips", concept: ["stick", "verts", "flood", "smash"][n % 4], coverage: ["cover1", "cover3", "cover3", "cover1"][n % 4], run: false });
-  cases.push({ n: 0, formation: "gunTrips", concept: "verts", coverage: "cover2", run: true, slideAt: null }, { n: 2, formation: "gunTrips", concept: "stick", coverage: "cover1", run: true, slideAt: 4 });
+  cases.push({ n: 2, formation: "gunTrips", concept: "verts", coverage: "cover2", run: true, slideAt: null }, { n: 2, formation: "gunTrips", concept: "stick", coverage: "cover1", run: true, slideAt: 4 });
   for (const c of cases) {
     const state = m.engine.createSnap({ ...snapSetup(m), seed: 1 + c.n, los: 35, formation: c.formation, concept: c.concept, kill: "stick", coverage: c.coverage, auto: !c.run, scramble: c.run });
     // First person's view after the whistle, as its view.js has it (at
