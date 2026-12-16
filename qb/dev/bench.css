@@ -1,0 +1,98 @@
+/* Developer benchmark page. Not loaded by the game. */
+body {
+  margin: 0;
+  background: #0b0d11;
+  color: #e8eaf0;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+main {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 22px;
+}
+
+p {
+  max-width: 78ch;
+  margin: 0 0 12px;
+  color: #b5bccb;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid #39414f;
+  border-radius: 6px;
+  background: #1a1f29;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 72vh;
+  overflow: hidden;
+  background: #000;
+}
+
+.stage > canvas[data-canvas] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.stage.three > canvas[data-canvas] {
+  opacity: 0;
+}
+
+pre {
+  margin: 12px 0;
+  white-space: pre-wrap;
+  color: #9fd8b0;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 6px 8px;
+  border-bottom: 1px solid #262c38;
+  text-align: right;
+}
+
+th:nth-child(-n + 3),
+td:nth-child(-n + 3) {
+  text-align: left;
+}
+
+th {
+  color: #9aa3b5;
+  font-weight: 600;
+}

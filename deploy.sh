@@ -143,6 +143,13 @@ aws s3 cp "s3://${S3_BUCKET}/sunset/index.html" "s3://${S3_BUCKET}/sunset/index.
   --profile "${AWS_PROFILE}" \
   --region "${AWS_REGION}"
 
+aws s3 cp "s3://${S3_BUCKET}/qb/index.html" "s3://${S3_BUCKET}/qb/index.html" \
+  --metadata-directive REPLACE \
+  --cache-control "no-cache, no-store, must-revalidate" \
+  --content-type "text/html; charset=utf-8" \
+  --profile "${AWS_PROFILE}" \
+  --region "${AWS_REGION}"
+
 aws s3 cp "s3://${S3_BUCKET}/fantasy/index.html" "s3://${S3_BUCKET}/fantasy/index.html" \
   --metadata-directive REPLACE \
   --cache-control "no-cache, no-store, must-revalidate" \
@@ -211,6 +218,17 @@ for key in "sunset" "sunset/"; do
     --bucket "${S3_BUCKET}" \
     --key "${key}" \
     --body "sunset/index.html" \
+    --cache-control "no-cache, no-store, must-revalidate" \
+    --content-type "text/html; charset=utf-8" \
+    --profile "${AWS_PROFILE}" \
+    --region "${AWS_REGION}" >/dev/null
+done
+
+for key in "qb" "qb/"; do
+  aws s3api put-object \
+    --bucket "${S3_BUCKET}" \
+    --key "${key}" \
+    --body "qb/index.html" \
     --cache-control "no-cache, no-store, must-revalidate" \
     --content-type "text/html; charset=utf-8" \
     --profile "${AWS_PROFILE}" \

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'"
+    />
+    <meta name="robots" content="noindex" />
+    <title>QB1 picture benchmark (dev)</title>
+    <link rel="stylesheet" href="../gameday.css" />
+    <link rel="stylesheet" href="bench.css" />
+  </head>
+  <body>
+    <main>
+      <h1>QB1 picture benchmark</h1>
+      <p>
+        Developer page, not part of the game. It runs one scripted play on a loop through the game's own renderers, at each Gameday quality in day and night light and
+        then in the Classic 2D look, and reports the frame rate of each. Nothing is saved.
+      </p>
+      <p class="row">
+        <button type="button" data-run>Run (about a minute)</button>
+        <button type="button" data-quick>Quick run</button>
+        <button type="button" data-copy disabled>Copy results</button>
+        <span data-status></span>
+      </p>
+      <div class="stage" data-stage><canvas data-canvas></canvas></div>
+      <pre data-device></pre>
+      <table>
+        <thead>
+          <tr>
+            <th>Look</th>
+            <th>Light</th>
+            <th>Quality</th>
+            <th>Pixels</th>
+            <th>fps</th>
+            <th>Median frame</th>
+            <th>95% of frames under</th>
+            <th>Script a frame</th>
+            <th>Draw calls</th>
+            <th>Triangles</th>
+          </tr>
+        </thead>
+        <tbody data-rows></tbody>
+      </table>
+    </main>
+    <script type="module" src="bench.js"></script>
+  </body>
+</html>

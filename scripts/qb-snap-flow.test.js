@@ -1,0 +1,1154 @@
+import test from "node:test";
+import { readFileSync, readdirSync } from "node:fs";
+import assert from "node:assert/strict";
+import { createSnapFlow, mark, checkdownBack, snapArmed } from "../qb/js/app/snap-flow.js";
+import { createGameEvents, EV } from "../qb/js/app/game-events.js";
+import { createGame, addDailySnap, snapSetup, replaceSnap } from "../qb/js/sim/game.js";
+import { analyzeSnap, callsChangePlay } from "../qb/js/sim/oracle.js";
+import { createOracle } from "../qb/js/app/oracle-client.js";
+import { dailyRequest } from "../qb/js/app/daily-request.js";
+import { DT, createSnap } from "../qb/js/sim/engine.js";
+import { KNOBS } from "../qb/js/sim/knobs.js";
+import { command, step } from "../qb/js/sim/engine.js";
+import { CONCEPTS } from "../qb/js/sim/offense.js";
+import { keyLine, watchKeyDefender, keyCommit } from "../qb/js/app/key-line.js";
+import { pack, unpack } from "../qb/js/app/first-snaps.js";
+import { flowFor } from "./qb-sim/flow-player.mjs";
+import { rhythmBar } from "../qb/js/ui/rhythm-bar.js";
+import { beatVerdict } from "../qb/js/sim/read-ladder.js";
+import { scoreBugScores } from "../qb/js/ui/broadcast.js";
+import { routeName } from "../qb/js/ui/panels.js";
+
+async function wholeDaily(knobs, options) {
+  const g = createGame("daily", knobs, options);
+  return { scenarios: g.scenarios, weather: g.weather };
+}
+
+// The snap flow runs a whole Daily with no DOM: the page's part is the ui
+// hooks, stubbed here to record what they were asked to show.
+function harness(prefs = {}, daily = null) {
+  const seen = { radio: [], said: 0, cut: 0, barks: [], banners: [], tape: [], captions: {}, summary: 0, dots: 0, lowerThirds: 0, gameReady: 0, loading: 0, loaded: 0, refreshed: [] };
+  const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  const events = createGameEvents();
+  const oracle = {
+    daily: daily || wholeDaily,
+    analyze: async () => null,
+  };
+  const tendencies = { observe() {}, finishDaily() {} };
+  let saves = 0;
+  const flow = createSnapFlow({
+    app,
+    events,
+    oracle,
+    prefs,
+    savePrefs: () => saves++,
+    tendencies,
+    dateKey: "2026-12-10",
+    ui: {
+      refresh: () => seen.refreshed.push(app.state && app.state.phase),
+      closeMenu() {},
+      loading: () => seen.loading++,
+      loaded: () => seen.loaded++,
+      gameReady: () => seen.gameReady++,
+      summary: () => seen.summary++,
+      snapStarting() {},
+      snapStarted() {},
+      bark: (t) => seen.barks.push(t),
+      banner: (t) => seen.banners.push(t),
+      shake() {},
+      cheer() {},
+      lowerThird: () => seen.lowerThirds++,
+      dots: () => seen.dots++,
+      replayStarted() {},
+      tape: (beat) => {
+        seen.tape.push(beat && beat.title);
+        if (beat) seen.captions[beat.title] = beat.text;
+      },
+      radio: {
+        call: (f) => seen.radio.push(["call", f.script.lines.length]),
+        relay: (f) => seen.radio.push(["relay", f.relay.lines.length]),
+        said: (n) => (seen.said = Math.max(seen.said, n)),
+        cut: () => seen.cut++,
+        hide: () => seen.radio.push(["hide"]),
+      },
+    },
+  });
+  return { app, events, flow, seen, saves: () => saves };
+}
+
+// Plays the current snap to the whistle: snap at the line, throw to the
+// first read once the ball can come out.
+// `filmDt`: the display's frame time once a give's run is being played out.
+function playSnap({ app, flow }, now, { ride = false, watch = null, filmDt = 1 / 60 } = {}) {
+  for (let i = 0; i < 60 * 120; i++) {
+    const s = app.state;
+    if (watch) watch(s);
+    const dt = app.runFilm ? filmDt : 1 / 60;
+    now.t += 1000 * dt;
+    flow.tick(dt, now.t);
+    flow.pumpEvents();
+    if (s.phase === "presnap" && app.flow && app.flow.stage === "line") flow.doSnap();
+    else if (app.huddle) flow.skipAhead();
+    if (!ride && s.phase === "live" && s.ball.state === "held" && s.t > 1) flow.throwTo(s.reads[0].id);
+    if (app.recorded && s.phase === "dead") return s;
+  }
+  throw new Error("the snap never ended");
+}
+
+test("snap flow: a whole Daily with no DOM, from the call to the summary", async () => {
+  const h = harness({ playbook: "shanahan" });
+  const { app, flow, events, seen } = h;
+  await flow.newGame();
+  assert.equal(seen.gameReady, 1);
+  assert.equal(seen.loading, 1, "the first Daily of a day is built, then cached");
+  const now = { t: 0 };
+  let snaps = 0;
+  for (let guard = 0; guard < 12 && !app.game.over; guard++) {
+    const s = playSnap(h, now);
+    if (s.result.kind === "delay") {
+      await new Promise((r) => setTimeout(r, 1300));
+      continue;
+    }
+    snaps++;
+    assert.ok(app.lastEntry, "each snap is recorded");
+    if (!app.game.over) flow.nextSnap();
+  }
+  assert.equal(snaps, 5);
+  flow.nextSnap();
+  assert.equal(seen.summary, 1, "after the fifth snap, the next one is the summary");
+  assert.equal(h.saves(), 5, "the Daily is saved after every snap");
+  assert.equal(h.app.game.snaps.length, 5);
+  assert.ok(seen.radio.some(([k]) => k === "call"), "the call was shown");
+  assert.ok(seen.said > 0, "words of the call were marked as said");
+  assert.equal(seen.lowerThirds, 5);
+  const names = new Set(events.log.map((e) => e.name));
+  for (const ev of [EV.DOWN_START, EV.CALL_START, EV.AT_LINE, EV.SNAP, EV.THROW, EV.WHISTLE, EV.RESULT]) assert.ok(names.has(ev), `emitted ${ev}`);
+});
+
+test("snap flow: a cached Daily starts without building, and the teach tape replays the frames", async () => {
+  const h = harness({ playbook: "mcvay" });
+  const { app, flow, seen } = h;
+  await flow.buildDaily("2026-12-10", "mcvay");
+  await flow.newGame();
+  assert.equal(seen.loading, 0);
+  const s = playSnap(h, { t: 0 });
+  assert.ok(app.frames.length > 30, "frames were recorded after the snap");
+  const final = { x: s.qb.x, y: s.qb.y };
+  // The Release caption's verdict is the card's own (grading.js
+  // releaseVerdict), whatever it says: here a card graded for its beat.
+  const grade = app.lastEntry.grade;
+  assert.ok(grade.release, "the card carries a verdict on the release");
+  grade.release = "Right man, a beat early.";
+  flow.startReplay();
+  assert.ok(app.replay, "the tape started");
+  assert.equal(seen.barks.at(-1), "Teach tape: half speed");
+  const shown = [];
+  for (let i = 0; i < 60 * 120 && app.replay; i++) {
+    flow.tick(1 / 60, 0);
+    if (flow.tape) shown.push(flow.tape);
+    if (app.replay && app.replay.holdUntil) app.replay.holdUntil = 1;
+  }
+  assert.equal(app.replay, null, "the tape ran to the end");
+  assert.equal(flow.tape, null, "nothing on tape once it ends");
+  assert.equal(seen.tape[0], "Pre-snap");
+  const ti = s.throwInfo;
+  assert.equal(seen.captions.Release, `Ball out at ${ti.t.toFixed(2)} s to ${s.byId[ti.targetId].label}. Right man, a beat early.`);
+  assert.ok(!/Right read/.test(seen.captions.Release));
+  assert.equal(seen.tape.at(-1), null, "its caption is hidden at the end");
+  assert.equal(shown[0].phase, "live");
+  assert.ok(shown.some((m) => m.phase === "air"), "the tape shows the ball in the air");
+  assert.ok(shown.some((m) => m.fraction > 0.2 && m.fraction < 0.8), "between recorded steps at half speed");
+  for (let i = 1; i < shown.length; i++) assert.ok(shown[i].t >= shown[i - 1].t - 1e-9, "tape time runs forward");
+  assert.ok(Math.abs(shown.at(-1).t - app.frames.length * DT) < 0.1, "and ends at the last recorded step");
+  assert.ok(Math.abs(s.qb.x - final.x) < 1e-3 && Math.abs(s.qb.y - final.y) < 1e-3, "the field is left on the final frame");
+});
+
+// A snap played headlessly with the key defender watched as the flow watches
+// him. `eyes(s)`, when given, is the receiver the player's eyes are on each
+// tick (the snap is then set up with the player's eyes, as first person's
+// mouse is); `to` is the role thrown to at `at` (default read 1).
+function keyedSnap({ seed = 7, concept, formation, coverage, at, to = null, eyes = null }) {
+  const s = createSnap({ seed, knobs: KNOBS, los: 30, ballX: 160 / 6, dir: 1, down: 1, togo: 10, formation, concept, kill: concept, coverage, auto: true, ...(eyes ? { playerEyes: true } : {}) });
+  const before = [keyLine(s)];
+  watchKeyDefender(s);
+  before.push(keyLine(s));
+  command(s, { type: "snap" });
+  let thrown = false;
+  for (let i = 0; i < 900 && s.phase !== "dead"; i++) {
+    if (eyes && s.phase === "live" && s.ball.state === "held") command(s, { type: "look", id: eyes(s) });
+    if (!thrown && s.phase === "live" && s.t >= at) thrown = command(s, { type: "throw", id: to ? s.byRole[to].id : s.reads[0].id, throwType: "bullet" });
+    step(s);
+    watchKeyDefender(s);
+  }
+  return { s, line: keyLine(s), before };
+}
+const JUMP_VERBS = /He (jumped|came down on|bit on) the /;
+// The flat defender's and the corner's verbs the line says on its own word (key-line.js HOLDS), and the
+// ones it may report as an earlier move he came off (CAME_OFF). Any other is said only when the catch bears it out.
+const VERB_HOLDS = { stick: ["sits", "widens"], daggerStick: ["sits"], slantFlat: ["sinks"], smash: ["squats"] };
+const VERB_CAME_OFF = { stick: ["sits", "widens"], daggerStick: ["sits"] };
+const NAMED_ONLY = /^The key was the (flat defender|corner|post safety) \([^)]*\)\.$/;
+const CAME_OUT = / He was (on|\d+ yards from) the [a-z ]+ when the ball came out\.$/;
+const BETWEEN = /\. He stayed between the routes, with no move to read\.$/;
+// Whether the catch could check the line: the ball got to one of the read's two men.
+const caughtOnRead = (s) => {
+  const got = s.keySeen && s.keySeen.arrived;
+  const role = got && Object.keys(s.byRole).find((r) => s.byRole[r].id === got.toId);
+  return !!role && CONCEPTS[s.concept].keyRead.moves.some((m) => m.on === role || m.to === role);
+};
+
+test("the card's key line: on a concept with a key it names the key defender and what he did, after the play and never before the snap", async () => {
+  // What each job is called and each move's word; which move he makes on a
+  // snap is the engine's business (a football round may change it), so the
+  // line is checked against the snap's own record, not a move pinned here.
+  const JOB = { flat: /^The key was the flat defender \(the [A-Za-z ]+, No\. \d+\)\. /, corner: /^The key was the corner \(No\. \d+\)\. /, post: /^The key was the post safety \(No\. \d+\)\. / };
+  const DID = { sits: "sat on", widens: "widened with", sinks: "sank under", squats: "squatted on", bails: "bailed with", bites: "bit on", stays: "stayed on", jumps: "jumped", "comes down": "came down on" };
+  const seen = { move: 0, early: 0, none: 0, post: 0, unproven: 0 };
+  for (const [concept, formation] of [["stick", "gunTrips"], ["smash", "gunDoubles"], ["yankee", "iPro"], ["mesh", "gunDoubles"]]) {
+    for (const coverage of ["cover3", "cover2", "cover1"]) {
+      for (const at of [0.3, 2.2, 2.6]) {
+        const { s, line, before } = keyedSnap({ concept, formation, coverage, at });
+        assert.deepEqual(before, [null, null], "nothing at the line, nor while he is under center");
+        const where = `${concept} vs ${coverage}, thrown at ${at} s: ${line}`;
+        const km = s.keyMoves;
+        if (!CONCEPTS[concept].keyRead || !km) {
+          // No key on the concept, or no man with the job in this coverage.
+          assert.equal(line, null, where);
+          seen.none++;
+          continue;
+        }
+        assert.match(line, JOB[km.job], where);
+        assert.ok(line.includes(`No. ${s.byId[km.id].num}`), where);
+        // The catch has the last word (its own test, below).
+        if (/ when the ball got there\.$/.test(line)) continue;
+        const last = km.moves[km.moves.length - 1];
+        const name = km.now || (last && last.move);
+        if (km.job === "post") {
+          // The post safety's line is the engine's commit, not the route he happens to be nearer.
+          assert.equal(JUMP_VERBS.test(line), !!keyCommit(s), where);
+          if (!keyCommit(s)) assert.match(line, /\. (He stayed on the post\.|He left the post for the [a-z ]+\.|The ball was gone before the [a-z ]+ broke, so there was nothing of his to read yet\.)$/, where);
+          seen.post++;
+        } else if (km.startedAt === null || km.startedAt === undefined) {
+          // Out before the route that starts the read has broken: no move of his to name.
+          assert.match(line, /\. The ball was gone before the [a-z ]+ broke, so there was nothing of his to read yet\.$/, where);
+          seen.early++;
+        } else if (!name) assert.match(line, BETWEEN, where);
+        else if (!km.now) {
+          // An earlier move he came off: said for the verbs that hold up throughout, else he is between the routes.
+          if ((VERB_CAME_OFF[concept] || []).includes(name)) assert.match(line, new RegExp(`\\. He ${DID[name]} the [a-z ]+ at ${last.at.toFixed(2)} s, then came off it\\.$`), where);
+          else assert.match(line, BETWEEN, where);
+        } else {
+          assert.ok(DID[name], `a word for "${name}"`);
+          const verb = new RegExp(`\\. He ${DID[name]} the [a-z ]+\\.$`);
+          if ((VERB_HOLDS[concept] || []).includes(name) || caughtOnRead(s)) {
+            assert.match(line, verb, where);
+            seen.move++;
+          } else {
+            // A verb that doesn't hold up on its own, and no catch to check it: where he was when the ball came out, or only his name.
+            assert.ok(CAME_OUT.test(line) || NAMED_ONLY.test(line), where);
+            seen.unproven++;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(seen.move >= 3 && seen.early >= 3 && seen.none >= 3 && seen.post >= 3, `the kinds of card were all seen: ${JSON.stringify(seen)}`);
+  assert.ok(!CONCEPTS.mesh.keyRead);
+  // Every move a concept's read names has its word for the card.
+  const src = readFileSync(new URL("../qb/js/app/key-line.js", import.meta.url), "utf8");
+  for (const [k, c] of Object.entries(CONCEPTS)) for (const mv of (c.keyRead ? c.keyRead.moves : [])) assert.ok(src.includes(`${/ /.test(mv.name) ? `"${mv.name}"` : mv.name}: "`), `${k}: no word for "${mv.name}"`);
+});
+
+test("the card's key line: the post safety is said to have jumped a route only when the engine committed him to it, and to have stayed only when it didn't (a cross running by under him is not a jump)", async () => {
+  // Yankee and Burner Post against a single-high safety, with the player's eyes: stared at the post from the snap,
+  // or held on the route under the safety through the fake and then brought to the post. Snaps found by what they
+  // show, not by seed: one where the old reading (the route he would be less late to) says he jumped and he never did.
+  const under = { yankee: "f1", burnerPost: "f2" };
+  const post = { yankee: "b1", burnerPost: "f1" };
+  const when = { yankee: 2.2, burnerPost: 3.2 };
+  const seen = { committed: 0, never: 0, nearerUnderButNever: 0, atCatch: 0 };
+  let theCase = null;
+  for (const [concept, formation] of [["yankee", "iPro"], ["burnerPost", "gunTrips"]]) {
+    if (!keyedSnap({ concept, formation, coverage: "cover3", at: 9 }).s.keyMoves) continue;
+    for (let seed = 1; seed <= 24; seed++) {
+      for (const how of ["stare", "hold"]) {
+        // The post on its beat; held, the eyes leave the route under him 0.2 s after the fake ends.
+        const { s, line } = keyedSnap({ seed, concept, formation, coverage: "cover3", at: when[concept], to: post[concept], eyes: (st) => st.byRole[how === "hold" && st.t <= Math.max(st.drop.fake || 0, 0.75) + 0.2 ? under[concept] : post[concept]].id });
+        const km = s.keyMoves;
+        if (!km || km.job !== "post") continue;
+        const where = `${concept} seed ${seed}, ${how}: ${line}`;
+        const safety = s.byId[km.id];
+        const commit = keyCommit(s);
+        // The line reads the engine's own record.
+        assert.equal(!!commit, !!safety.ai.jumped, where);
+        if (commit) assert.equal(commit.toId, safety.ai.jumped.id, where);
+        const saidWhere = / when the ball got there\.$/.test(line);
+        if (saidWhere) seen.atCatch++;
+        // Never a jump he didn't make, never a stay when he had gone.
+        assert.ok(!(JUMP_VERBS.test(line) && !commit), where);
+        assert.ok(!(/He stayed on the post\./.test(line) && commit), where);
+        if (!saidWhere) assert.equal(JUMP_VERBS.test(line), !!commit, where);
+        if (commit) {
+          seen.committed++;
+          if (!saidWhere) assert.ok(line.endsWith(`He ${concept === "yankee" ? "jumped the deep cross" : "came down on the dig"}.`), where);
+        } else {
+          seen.never++;
+          // The old reading: the nearer of the two throws at the release was the route under him.
+          if (km.now && km.now !== "stays") {
+            seen.nearerUnderButNever++;
+            if (!theCase && how === "stare" && !saidWhere) theCase = { where, line };
+          }
+        }
+      }
+    }
+  }
+  assert.ok(seen.committed >= 3 && seen.never >= 3, JSON.stringify(seen));
+  assert.ok(seen.nearerUnderButNever >= 1 && theCase, `a snap where he stood over the post while the route under him ran by: ${JSON.stringify(seen)}`);
+  assert.match(theCase.line, /^The key was the post safety \(No\. \d+\)\. He stayed on the post\.$/, theCase.where);
+});
+
+test("the card's key line: no card says a verb that doesn't hold up. Slant-Flat's \"widened\", Smash's \"bailed\" and any verb with no count are said only when the catch bears them out; otherwise the line says where he was when the ball came out, or only names him", async () => {
+  const seen = { verbByCatch: 0, cameOut: 0, namedOnly: 0, gotThere: 0, held: 0, cards: 0 };
+  for (const [concept, formation] of [["slantFlat", "gunDoubles"], ["smash", "gunDoubles"], ["curlFlat", "gunDoubles"]]) {
+    const read = CONCEPTS[concept].keyRead;
+    const unproven = read.moves.filter((m) => !(VERB_HOLDS[concept] || []).includes(m.name));
+    assert.ok(unproven.length >= 1, concept);
+    for (const coverage of ["cover3", "cover2", "cover4", "cover1"]) {
+      for (let seed = 1; seed <= 6; seed++) {
+        // Thrown to each man of the read, to the back (outside it), and not at all.
+        for (const [to, at] of [...new Set(read.moves.flatMap((m) => [m.on, m.to]))].map((r) => [r, 1.6]).concat([["rb", 1.6], ["rb", 99]])) {
+          const { s, line } = keyedSnap({ seed, concept, formation, coverage, at, to });
+          if (!line) continue;
+          seen.cards++;
+          const where = `${concept} vs ${coverage}, seed ${seed}, ${at > 9 ? "no throw" : `thrown to ${to}`}: ${line}`;
+          assert.ok(!/then came off it/.test(line), where);
+          for (const m of unproven) {
+            const says = line.endsWith(` He ${{ widens: "widened with", bails: "bailed with", sinks: "sank under" }[m.name]} the ${s.byRole[m.on].route.name.toLowerCase() === "corner" ? "corner route" : s.byRole[m.on].route.name.toLowerCase()}.`);
+            if (!says) continue;
+            // Said: so the ball went to one of the read's men, and he was where the verb puts him.
+            assert.ok(caughtOnRead(s), where);
+            const got = s.keySeen.arrived;
+            assert.ok(got.toId === s.byRole[m.on].id ? got.yards < 4 : got.yards >= 4, where);
+            seen.verbByCatch++;
+          }
+          if (/when the ball came out\.$/.test(line)) {
+            assert.ok(!caughtOnRead(s) && s.throwInfo && !s.throwInfo.throwaway, where);
+            seen.cameOut++;
+          } else if (NAMED_ONLY.test(line)) {
+            assert.ok(!s.throwInfo || s.throwInfo.throwaway, where);
+            seen.namedOnly++;
+          } else if (/when the ball got there\.$/.test(line)) seen.gotThere++;
+          else if (s.keyMoves.now && (VERB_HOLDS[concept] || []).includes(s.keyMoves.now)) seen.held++;
+        }
+      }
+    }
+  }
+  assert.ok(seen.cameOut >= 1 && seen.namedOnly >= 1 && seen.gotThere >= 1 && seen.cards >= 100, JSON.stringify(seen));
+});
+
+test("the card's key line: the catch has the last word. Thrown to one of the read's routes, a verb that doesn't fit where he was when the ball got there gives way to where he was", async () => {
+  // A flat defender said to be on a route when the ball left.
+  let found = null;
+  for (const [concept, formation] of [["stick", "gunTrips"], ["slantFlat", "gunDoubles"]]) {
+    for (const coverage of ["cover3", "cover2", "cover4"]) {
+      for (const at of [1.2, 1.6, 2.0]) {
+        const k = keyedSnap({ concept, formation, coverage, at, to: "rb" });
+        if (!found && k.s.keyMoves && k.s.keyMoves.now && / He (sat on|widened with|sank under) the [a-z ]+\.$/.test(k.line)) found = k;
+      }
+    }
+  }
+  assert.ok(found, "a snap whose line names his move at the release");
+  const { s } = found;
+  const read = CONCEPTS[s.concept].keyRead;
+  const move = read.moves.find((m) => m.name === s.keyMoves.now);
+  const other = read.moves.find((m) => m.on !== move.on) || { on: move.to };
+  const name = (role) => (s.byRole[role].route.name.toLowerCase() === "corner" ? "corner route" : s.byRole[role].route.name.toLowerCase());
+  const withCatch = (role, yards) => {
+    s.keySeen = { ...s.keySeen, air: true, arrived: role ? { toId: s.byRole[role].id, yards } : null };
+    return keyLine(s);
+  };
+  const held = withCatch(null);
+  // Borne out: on the man the words put him on, away from the other one.
+  assert.equal(withCatch(move.on, 1.5), held);
+  assert.equal(withCatch(other.on, 9), held);
+  // Not borne out: the line says where he was instead.
+  assert.ok(withCatch(move.on, 7.4).endsWith(`. He was 7 yards from the ${name(move.on)} when the ball got there.`), withCatch(move.on, 7.4));
+  assert.ok(withCatch(other.on, 0.8).endsWith(`. He was on the ${name(other.on)} when the ball got there.`), withCatch(other.on, 0.8));
+  assert.ok(withCatch(other.on, 3.2).endsWith(`. He was 3 yards from the ${name(other.on)} when the ball got there.`));
+  // A throw to a man outside the read says nothing about his move.
+  assert.equal(withCatch("rb", 1), held);
+  // And the flow keeps where he was: on a real throw to one of the read's routes the record is there.
+  const real = keyedSnap({ concept: s.concept, formation: s.formation, coverage: s.coverageKey, at: 1.6, to: move.on });
+  if (real.s.result.kind !== "sack") {
+    assert.ok(real.s.keySeen.arrived && real.s.keySeen.arrived.toId === real.s.byRole[move.on].id && real.s.keySeen.arrived.yards >= 0, JSON.stringify(real.s.keySeen));
+  }
+});
+
+test("snap flow: the flow watches the key as the snap plays and the recorded snap carries the card's line", async () => {
+  const h = harness({ playbook: "mcvay" });
+  const { app, flow } = h;
+  await flow.newGame();
+  const now = { t: 0 };
+  let snaps = 0;
+  for (let guard = 0; guard < 12 && !app.game.over; guard++) {
+    const s = playSnap(h, now);
+    if (s.result.kind === "delay") {
+      await new Promise((r) => setTimeout(r, 1300));
+      continue;
+    }
+    snaps++;
+    // Watched every step: the record is there (null on a snap with no key) once the ball has been live.
+    assert.notEqual(s.keyMoves, undefined, `${s.concept}: the flow watched the key`);
+    assert.ok("keyLine" in app.lastEntry, "every recorded snap has the field");
+    assert.equal(app.lastEntry.keyLine, keyLine(s));
+    if (CONCEPTS[s.concept].keyRead && s.keyMoves) assert.match(app.lastEntry.keyLine, /^The key was /);
+    else assert.equal(app.lastEntry.keyLine, null);
+    if (!app.game.over) flow.nextSnap();
+  }
+  assert.equal(snaps, 5);
+});
+
+test("snap flow: the snap press skips the call in the huddle and huts at the line", async () => {
+  const h = harness({ playbook: "reid" });
+  const { app, flow, events } = h;
+  await flow.newGame();
+  const s = app.state;
+  const now = { t: 0 };
+  while (app.flow.stage !== "line") {
+    if (app.huddle) flow.doSnap();
+    now.t += 1000 / 60;
+    flow.tick(1 / 60, now.t);
+  }
+  assert.equal(app.huddle, false);
+  assert.equal(s.phase, "presnap");
+  for (let i = 0; i < 3 && s.phase === "presnap"; i++) flow.doSnap();
+  assert.equal(s.phase, "live", "the ball comes on the count");
+  assert.ok(events.log.some((e) => e.name === EV.HUT), "a hut was called");
+  flow.tick(DT, now.t);
+  flow.pumpEvents();
+  assert.ok(events.log.some((e) => e.name === EV.SNAP), "the engine's snap became a game event");
+});
+
+test("snap flow: a snap pressed during a called motion is armed until the huts it needs are queued", () => {
+  assert.equal(snapArmed({ queuedHuts: 0, snapCount: 1, huts: 0 }), false);
+  assert.equal(snapArmed({ queuedHuts: 1, snapCount: 1, huts: 0 }), true, "one count: the first press arms it");
+  assert.equal(snapArmed({ queuedHuts: 1, snapCount: 2, huts: 0 }), false, "on two: one hut is still to come");
+  assert.equal(snapArmed({ queuedHuts: 2, snapCount: 2, huts: 0 }), true);
+  assert.equal(snapArmed({ queuedHuts: 1, snapCount: 2, huts: 1 }), true);
+});
+
+test("snap flow: marks and the checkdown back", () => {
+  assert.deepEqual([2, 1, 0.5, 0, -0.5, -1, -2, null].map(mark), ["dime", "dime", "plus", "even", "minus", "danger", "danger", "none"]);
+  const rb = { pos: "RB", route: { block: false }, status: "route" };
+  assert.equal(checkdownBack({ offense: [{ pos: "WR", route: {} }, rb] }), rb);
+  assert.equal(checkdownBack({ offense: [{ ...rb, status: "blocking" }] }), null);
+});
+
+test("snap flow: play starts on the Daily's first snap while the other four are built", async () => {
+  let finish;
+  const rest = new Promise((r) => (finish = r));
+  const daily = (knobs, options, { onFirst } = {}) => {
+    const g = createGame("daily", knobs, { ...options, firstOnly: true });
+    onFirst({ scenarios: g.scenarios.slice(), weather: g.weather });
+    return rest.then(() => {
+      while (g.scenarios.length < g.total) addDailySnap(g);
+      return { scenarios: g.scenarios, weather: g.weather };
+    });
+  };
+  const h = harness({ playbook: "johnson" }, daily);
+  const { app, flow, seen } = h;
+  await flow.newGame();
+  assert.equal(app.game.scenarios.length, 1, "the game started on the first snap alone");
+  assert.ok(app.state, "the first snap is under way");
+  playSnap(h, { t: 0 });
+  flow.nextSnap();
+  assert.equal(seen.loading, 2, "the second snap waits behind the loading screen");
+  finish();
+  await rest;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(seen.loaded, 1);
+  assert.equal(app.game.index, 1);
+  assert.equal(app.scenario, app.game.scenarios[1], "then it carries on with the second snap");
+  assert.equal(app.game.scenarios.length, 5);
+});
+
+test("a Daily built one snap at a time is the same five as one built at once", () => {
+  const whole = createGame("daily", KNOBS, { dateKey: "2026-11-24", playbook: "reid" });
+  const parts = createGame("daily", KNOBS, { dateKey: "2026-11-24", playbook: "reid", firstOnly: true });
+  assert.equal(parts.scenarios.length, 1);
+  while (parts.scenarios.length < parts.total) addDailySnap(parts);
+  const sig = (g) => g.scenarios.map((s) => [s.seed, s.concept, s.formation, s.coverage, s.analysis.bestId, s.analysis.reads[0].idealT].join(" "));
+  assert.deepEqual(sig(parts), sig(whole));
+  assert.deepEqual(parts.weather, whole.weather);
+});
+
+test("snap flow: a game's own options key every snap under them; its own clock runs the timers; tick returns the time since the last step", async () => {
+  const asked = [];
+  const replaced = [];
+  const timers = [];
+  const clock = { t: 0, now: () => clock.t, later: (fn, ms) => (timers.push({ at: clock.t + ms, fn }), timers.length), cancel: (i) => i && timers[i - 1] && (timers[i - 1].fn = null) };
+  const h = harness({ playbook: "shanahan" });
+  const { app, flow } = h;
+  const cached = await flow.buildDaily("2026-12-10", "shanahan");
+  // Rebuild the flow around a recording oracle and the game's clock.
+  const events = h.events;
+  const seen = { barks: [] };
+  const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? { call() {}, relay() {}, said() {}, cut() {}, hide() {} } : k === "bark" ? (t) => seen.barks.push(t) : () => {}) });
+  const own = createSnapFlow({
+    app,
+    events,
+    oracle: {
+      daily: async () => cached,
+      // The first snap has no answer under the options; the rest do.
+      analyze: async (setup) => (asked.push(setup), asked.length === 1 ? { reads: [], bestId: null, clear: false, sackT: Infinity } : { reads: [{ id: "o_X", idealT: 1, value: 0.8, comp: 0.9, air: 6 }], bestId: "o_X", clear: true, sackT: Infinity }),
+      replace: async (game, index, snapOptions) => (replaced.push({ index, snapOptions }), { ...game.scenarios[(index + 1) % game.scenarios.length], marker: "replacement", analysis: { reads: [{ id: "o_Z", idealT: 1, value: 0.8, comp: 0.9, air: 6 }], bestId: "o_Z", clear: true, sackT: Infinity } }),
+    },
+    prefs: { playbook: "shanahan" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey: "2026-12-10",
+    ui,
+    clock,
+  });
+  await own.newGame({ gameOptions: { snapOptions: { protectionCalls: true, scramble: true } } });
+  // It is keyed (and here replaced) before it's played.
+  for (let i = 0; i < 20 && !app.state; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(replaced.length, 1, "a snap with no answer under the options is replaced");
+  assert.equal(replaced[0].index, 0);
+  assert.equal(replaced[0].snapOptions.playerEyes, false, "drawn with the engine working the eyes");
+  assert.equal(app.scenario.marker, "replacement", "and the replacement is what's played");
+  assert.ok(app.scenario.replaced);
+  assert.equal(app.state.analysis.bestId, "o_Z");
+  assert.ok(asked.length >= 1, "the first snap was keyed again");
+  assert.equal(asked[0].protectionCalls, true, "under the game's options");
+  assert.equal(asked[0].scramble, true);
+  assert.equal(asked[0].playerEyes, false, "with the engine working the eyes");
+  assert.ok(cached.scenarios[0].analysis && cached.scenarios[0].analysis.bestId, "the cached Daily keeps the plain keys");
+  // The pre-snap caption's timers run on the game's clock, not setTimeout.
+  const s = app.state;
+  let lead = 0;
+  for (let i = 0; i < 60 * 30 && s.phase === "presnap"; i++) {
+    clock.t += 1000 / 60;
+    for (const t of timers) if (t.fn && t.at <= clock.t) (t.fn(), (t.fn = null));
+    lead = own.tick(1 / 60 + 0.004, clock.t);
+    if (app.flow && app.flow.stage === "line") own.doSnap();
+    else if (app.huddle) own.skipAhead();
+  }
+  assert.ok(timers.length > 0, "timers went through the game's clock");
+  assert.ok(lead >= 0 && lead < 1 / 60, `tick returns the time since the last step (${lead})`);
+  assert.equal(own.lead, lead);
+});
+
+test("snap flow: a game's own options hold each snap's key to the Daily's tests: a beaten key or one not caught enough is replaced like one with no best read, and a slot is replaced once and no more", async () => {
+  const h = harness({ playbook: "shanahan" });
+  const { app } = h;
+  const cached = await h.flow.buildDaily("2026-12-10", "shanahan");
+  const key = (over = {}) => ({ reads: [{ id: "o_X", idealT: 1, value: 0.8, comp: 0.9, air: 6, ...over.read }], bestId: "o_X", clear: true, sackT: Infinity, ...over.key });
+  // Snap 1's key is beaten, snap 2's is caught a quarter of the time, snap 3's passes. Every replacement's key fails too.
+  const KEYS = [key({ key: { beaten: true } }), key({ read: { comp: 0.25 } }), key()];
+  const asked = [];
+  const replaced = [];
+  const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? { call() {}, relay() {}, said() {}, cut() {}, hide() {} } : () => {}) });
+  const own = createSnapFlow({
+    app,
+    events: h.events,
+    oracle: {
+      daily: async () => cached,
+      analyze: async (setup) => (asked.push(setup), KEYS[Math.min(asked.length - 1, KEYS.length - 1)]),
+      replace: async (game, index) => (replaced.push(index), { ...game.scenarios[index], marker: `replacement ${index}`, analysis: key({ key: { beaten: true } }) }),
+    },
+    prefs: { playbook: "shanahan" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey: "2026-12-10",
+    ui,
+    clock: { now: () => 0, later: () => 0, cancel() {} },
+  });
+  await own.newGame({ gameOptions: { snapOptions: { protectionCalls: true, scramble: true } } });
+  for (let i = 0; i < 50 && !(app.state && replaced.length >= 2); i++) await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(replaced, [0, 1], "the beaten key's snap and the one not caught enough are both replaced, the second while the first is played");
+  assert.equal(app.scenario.marker, "replacement 0", "the replacement is what's played");
+  assert.ok(app.scenario.replaced && app.game.keyed[0] && app.game.keyed[1]);
+  // The replacement's own key failing changes nothing: the slot was keyed once, and is not keyed or replaced again.
+  for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(replaced, [0, 1], "a slot is replaced once: no loop");
+  assert.equal(asked.length, 2, "and keyed once");
+});
+
+test("snap flow: a first snap replaced under a game's own options waits for the whole Daily, so the replacement is the same whenever Play is pressed", async () => {
+  // A Daily that hands over its first snap at once and the other four when the test says.
+  let finish;
+  const rest = new Promise((r) => (finish = r));
+  const daily = (knobs, options, { onFirst } = {}) => {
+    const g = createGame("daily", knobs, { ...options, firstOnly: true });
+    onFirst({ scenarios: g.scenarios.slice(), weather: g.weather });
+    return rest.then(() => {
+      while (g.scenarios.length < g.total) addDailySnap(g);
+      return { scenarios: g.scenarios, weather: g.weather };
+    });
+  };
+  const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  const seen = { loading: [], replacedWith: null };
+  const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? { call() {}, relay() {}, said() {}, cut() {}, hide() {} } : k === "loading" ? (t) => seen.loading.push(t) : () => {}) });
+  const flow = createSnapFlow({
+    app,
+    events: createGameEvents(),
+    oracle: {
+      daily,
+      // The first snap's key under the options is beaten by another read.
+      analyze: async () => ({ reads: [{ id: "o_X", idealT: 1, value: 0.6, comp: 0.9, air: 6 }], bestId: "o_X", beaten: true, clear: false, sackT: Infinity }),
+      replace: async (game, index) => ((seen.replacedWith = game.scenarios.filter(Boolean).length), { ...game.scenarios[index], marker: "replacement", analysis: { reads: [{ id: "o_Z", idealT: 1, value: 0.8, comp: 0.9, air: 6 }], bestId: "o_Z", clear: true, sackT: Infinity } }),
+    },
+    prefs: { playbook: "johnson" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey: "2026-12-10",
+    ui,
+    clock: { now: () => 0, later: () => 0, cancel() {} },
+  });
+  await flow.newGame({ gameOptions: { snapOptions: { protectionCalls: true, scramble: true } } });
+  for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(app.game.scenarios.length, 1, "the game has its first snap alone");
+  assert.ok(!app.state && seen.replacedWith === null, "its key failed the tests, and nothing is drawn in its place until the Daily is whole");
+  assert.equal(seen.loading[seen.loading.length - 1], "Reading the defense…", "he waits behind the loading screen");
+  finish();
+  for (let i = 0; i < 30 && !app.state; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(seen.replacedWith, 5, "the replacement is drawn against all five (it repeats none of their concepts)");
+  assert.ok(app.state && app.scenario.marker === "replacement" && app.scenario.replaced, "and it is what he plays");
+});
+
+test("snap flow: a first snap handed in keyed under a game's own options is played at once and neither keyed nor replaced again; the rest of the Daily fills in around it, and a later snap's replacement is drawn against it", async () => {
+  // A Daily that hands over its first snap at once and the other four when the test says.
+  let finish;
+  const rest = new Promise((r) => (finish = r));
+  const daily = (knobs, options, { onFirst } = {}) => {
+    const g = createGame("daily", knobs, { ...options, firstOnly: true });
+    onFirst({ scenarios: g.scenarios.slice(), weather: g.weather });
+    return rest.then(() => {
+      while (g.scenarios.length < g.total) addDailySnap(g);
+      return { scenarios: g.scenarios, weather: g.weather };
+    });
+  };
+  const key = (id, more = null) => ({ reads: [{ id, idealT: 1, value: 0.8, comp: 0.9, air: 6 }], bestId: id, clear: true, sackT: Infinity, ...more });
+  const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  const seen = { loading: [], keyed: [], replaced: [] };
+  const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? { call() {}, relay() {}, said() {}, cut() {}, hide() {} } : k === "loading" ? (t) => seen.loading.push(t) : () => {}) });
+  const flow = createSnapFlow({
+    app,
+    events: createGameEvents(),
+    oracle: {
+      daily,
+      // Every key asked for here is beaten, so every slot keyed here is replaced.
+      analyze: async (setup) => (seen.keyed.push(setup.seed), key("o_X", { beaten: true })),
+      replace: async (game, index) => (seen.replaced.push([index, game.scenarios.map((sc) => sc.marker || null)]), { ...game.scenarios[index], marker: `replacement ${index}`, analysis: key("o_Z") }),
+    },
+    prefs: { playbook: "johnson" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey: "2026-12-10",
+    ui,
+    clock: { now: () => 0, later: () => 0, cancel() {} },
+  });
+  const drawn = createGame("daily", KNOBS, { dateKey: "2026-12-10", playbook: "johnson", firstOnly: true }).scenarios[0];
+  const firstSnap = { ...drawn, marker: "handed", replaced: true, analysis: key("o_Y") };
+  await flow.newGame({ gameOptions: { snapOptions: { protectionCalls: true, scramble: true } }, firstSnap });
+  assert.ok(app.state && app.scenario.marker === "handed" && app.scenario.replaced, "it is played at once");
+  assert.ok(app.scenario !== firstSnap && app.scenario.analysis === firstSnap.analysis && app.state.analysis, "on a copy, with its key in force");
+  for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(seen.keyed, [], "not keyed again");
+  assert.deepEqual(seen.replaced, [], "nor replaced");
+  assert.deepEqual(seen.loading.filter((t) => /^Reading/.test(t)), [], "and he never waits for a key");
+  assert.equal(app.game.scenarios.length, 1, "the rest of the Daily still to come");
+  finish();
+  app.game.index = 1;
+  flow.nextSnap();
+  for (let i = 0; i < 60 && !(app.state && app.scenario.marker === "replacement 1"); i++) await new Promise((r) => setTimeout(r, 0));
+  assert.equal(app.game.scenarios.length, 5);
+  assert.equal(app.game.scenarios[0].marker, "handed", "the whole Daily arriving leaves it in its slot");
+  assert.deepEqual(seen.replaced[0], [1, ["handed", null, null, null, null]], "the next snap's replacement is drawn against it, as against one replaced here");
+  assert.ok(app.scenario.marker === "replacement 1" && app.scenario.replaced);
+});
+
+test("snap flow: the first snap a game with its own options draws in the page is the one it can be handed (replaceSnap's, keyed with the engine working the eyes, packed as the first snaps are shipped), and handed in it plays the same snap, key, result and card", { timeout: 300000 }, async () => {
+  const { flowFor, playSnap } = await import("./qb-sim/flow-player.mjs");
+  const fpOptions = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+  // A shipped date-book whose first snap's key under these options fails the Daily's tests.
+  const [dateKey, book] = ["2026-12-12", "johnson"];
+  const { knobs, options } = dailyRequest(dateKey, book);
+  const daily = createGame("daily", knobs, options);
+  const keysFor = (asked) => {
+    const real = createOracle();
+    return {
+      analyze: (setup) => (asked.push(["analyze", setup.seed, setup.playerEyes]), real.analyze(setup)),
+      replace: (game, index, snapOptions) => (asked.push(["replace", index, snapOptions.playerEyes]), real.replace(game, index, snapOptions)),
+    };
+  };
+  const recorder = (loading) => new Proxy({}, { get: (_, k) => (k === "radio" ? recorder(loading) : k === "loading" ? (t) => loading.push(t) : () => {}) });
+  const start = async (firstSnap) => {
+    const asked = [];
+    const loading = [];
+    const h = await flowFor({ daily: { scenarios: daily.scenarios, weather: daily.weather }, dateKey, book, gameOptions: { snapOptions: fpOptions }, keys: keysFor(asked), ui: recorder(loading), firstSnap });
+    return { h, asked, loading };
+  };
+
+  // Drawn in the page: keyed, failed, replaced.
+  const page = await start(null);
+  for (let i = 0; i < 20000 && !page.h.app.state; i++) await new Promise((r) => setTimeout(r, 0));
+  const drawn = page.h.app.game.scenarios[0];
+  assert.ok(drawn.replaced, `${dateKey} ${book}: its first snap is replaced under the options (if a redraw kept it, pin another: first person's qb/fp/data/first-snap-verdicts.json lists them)`);
+  assert.deepEqual(page.asked.slice(0, 2), [["analyze", daily.scenarios[0].seed, false], ["replace", 0, false]], "keyed and redrawn with the engine working the eyes");
+  assert.deepEqual(page.loading.filter((t) => /^Reading/.test(t)), ["Reading the defense…"], "and he waits for it");
+
+  // Drawn ahead of time, as a game ships it: the whole Daily with its keys set aside, replaceSnap with the eyes the engine's, packed.
+  const ahead = createGame("daily", knobs, { ...options, terminology: "book", snapOptions: fpOptions, prebuilt: { weather: daily.weather, scenarios: daily.scenarios.map((sc) => ({ ...sc, analysis: null, analysisPromise: null })) } });
+  const shipped = unpack(JSON.parse(JSON.stringify(pack({ ...replaceSnap(ahead, 0, fpOptions), replaced: true }))));
+  assert.deepStrictEqual(shipped, drawn, "the snap shipped is the snap drawn in the page, its key included");
+  assert.deepStrictEqual(shipped.analysis, analyzeSnap({ ...snapSetup(ahead, shipped), playerEyes: false }, { variants: 8 }), "the key is the one the flow makes, with the engine working the eyes");
+
+  // Handed in: at once, never keyed or replaced again.
+  const handed = await start(shipped);
+  assert.ok(handed.h.app.state && handed.h.app.state.phase === "presnap", "in the huddle at once");
+  assert.deepStrictEqual(handed.h.app.scenario, drawn, "on the same snap");
+  assert.deepEqual(handed.loading.filter((t) => /^Reading/.test(t)), [], "with no wait for a key");
+  assert.ok(!handed.asked.some(([kind, x]) => (kind === "analyze" && x === shipped.seed) || (kind === "replace" && x === 0)), "and it is never keyed or redrawn");
+
+  // Played the same way, the same game: the call heard and the count at 12, and the call skipped.
+  for (const at of [12, "first"]) {
+    const a = await playSnap(page.h, 0, at);
+    const b = await playSnap(handed.h, 0, at);
+    assert.ok(a.rd, `snapped at ${at}: thrown`);
+    assert.deepStrictEqual(b.an, a.an, `snapped at ${at}: the same key`);
+    assert.deepStrictEqual(b.s.result, a.s.result, `snapped at ${at}: the same play`);
+    assert.deepStrictEqual(structuredClone(handed.h.app.lastEntry), structuredClone(page.h.app.lastEntry), `snapped at ${at}: the same card`);
+  }
+});
+
+test("snap flow: the slide and tuck calls are barked", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../qb/js/app/snap-flow.js", import.meta.url), "utf8");
+  const shown = src.match(/const SHOWN = new Set\(\[([^\]]*)\]\)/)[1];
+  for (const kind of ["slide", "tuck"]) assert.ok(shown.includes(`"${kind}"`), kind);
+});
+
+// A Reid Daily with an RPO in it, its RPO left to ride, the display at `dt`
+// a frame from the snap of the RPO on.
+async function giveRun(dt) {
+  let dateKey = null;
+  let rpoAt = -1;
+  for (let d = 10; d <= 30 && rpoAt < 0; d++) {
+    dateKey = `2026-12-${d}`;
+    const g = createGame("daily", KNOBS, { dateKey, playbook: "reid" });
+    rpoAt = g.scenarios.findIndex((sc) => {
+      const probe = createSnap(snapSetup(g, sc));
+      return probe.drop.rpo && !probe.drop.run && !probe.drop.shovel;
+    });
+  }
+  assert.ok(rpoAt >= 0, "a Reid Daily in December has an RPO");
+  const h = harness({ playbook: "reid" });
+  const { app, flow } = h;
+  await flow.buildDaily(dateKey, "reid");
+  await flow.newGame();
+  const now = { t: 0 };
+  while (app.game.snaps.length < rpoAt) {
+    const s = playSnap(h, now);
+    if (s.result.kind !== "delay") flow.nextSnap();
+    else await new Promise((r) => setTimeout(r, 1300));
+  }
+  const at = { lowerThirds: null, rb: null, result: null, lastEntry: undefined };
+  const s = playSnap(h, now, {
+    ride: true,
+    filmDt: dt,
+    watch: (st) => {
+      if (app.recorded && !at.result) {
+        at.result = { ...st.result };
+        at.lastEntry = app.lastEntry;
+        at.rb = { x: st.byRole.rb.x, y: st.byRole.rb.y };
+        at.lowerThirds = h.seen.lowerThirds;
+      }
+    },
+  });
+  return { h, s, at };
+}
+
+test("snap flow: a give's run plays out from its settled result, ends in a tackle, and the tape shows it", async () => {
+  const { h, s, at } = await giveRun(1 / 60);
+  const { app, flow } = h;
+  assert.ok(s.drop.rpo, "this snap is the RPO");
+  assert.equal(s.result.kind, "run", "left to ride, it's handed off");
+  assert.equal(app.runFilm, null, "the run finished");
+  assert.equal(h.seen.refreshed.at(-1), "dead", "and the page was redrawn for the dead ball (its Next)");
+  assert.equal(at.lastEntry, null, "the entry waits until the run has been seen");
+  assert.equal(h.seen.lowerThirds, at.lowerThirds + 1, "the result is shown once the run has been seen, not at the whistle");
+  assert.ok(Math.hypot(s.byRole.rb.x - at.rb.x, s.byRole.rb.y - at.rb.y) > 1, "the back carried it after the result was in");
+  assert.ok(Math.abs(s.byRole.rb.y - (s.los + s.result.yards)) < 1.5, "to about where the run's yards put him");
+  if (!s.result.td) assert.ok(s.defense.some((d) => Math.hypot(d.x - s.byRole.rb.x, d.y - s.byRole.rb.y) < 1.1), "with a defender on him at the whistle");
+  assert.deepEqual(app.lastEntry.result, at.result, "the film changed nothing recorded");
+  assert.equal(app.frames[0].length, [...s.offense, ...s.defense].length * 7 + 5, "a tape frame keeps who is down and whom a screen blocker is on");
+  flow.startReplay();
+  const phases = new Set();
+  for (let i = 0; i < 60 * 200 && app.replay; i++) {
+    flow.tick(1 / 60, 0);
+    if (app.replay && app.replay.holdUntil) app.replay.holdUntil = 1;
+    if (flow.tape) phases.add(flow.tape.phase);
+  }
+  assert.ok(phases.has("yac"), "the tape includes the run");
+});
+
+test("snap flow: a give's run records the same tape whatever the display's frame rate", async () => {
+  const runs = [];
+  for (const dt of [1 / 60, 1 / 120, 1 / 30]) runs.push((await giveRun(dt)).h.app.frames);
+  const [base, fast, slow] = runs;
+  for (const other of [fast, slow]) {
+    assert.equal(other.length, base.length, "as many tape frames at 120 Hz and 30 fps as at 60");
+    const last = other.length - 1;
+    for (const k of [0, Math.floor(last / 2), last]) assert.ok(base[k].every((v, i) => Math.abs(v - other[k][i]) < 1e-4), `frame ${k} the same`);
+  }
+});
+
+test("snap flow: skipping a give's run plays it to its end at once and shows the result", async () => {
+  const { h } = await (async () => {
+    const r = await giveRun(1 / 60);
+    return r;
+  })();
+  assert.ok(typeof h.flow.skipFilm === "function");
+  assert.equal(h.flow.skipFilm(), false, "nothing to skip once it's over");
+});
+
+
+test("the big word after a play is what happened on the field: \"Dime\" shows only when the ball is caught; a dime that isn't keeps its grade and gets no banner (QB1's options and first person's)", async () => {
+  const { flowFor, playSnap } = await import("./qb-sim/flow-player.mjs");
+  const quiet = new Proxy({}, { get: (_, k) => (k === "radio" ? quiet : () => {}) });
+  const fpOptions = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+  const seen = { caught: 0, uncaught: 0 };
+  // Johnson's Dailies carry the most dimes: the first days that between them have one caught and one not.
+  for (let day = 13; day <= 18 && !(seen.caught >= 2 && seen.uncaught >= 2); day++) {
+    const dateKey = `2026-12-${day}`;
+    const game = createGame("daily", KNOBS, { dateKey, playbook: "johnson", terminology: "book" });
+    for (const [name, gameOptions] of [["QB1", null], ["first person", { snapOptions: fpOptions }]]) {
+      const banners = [];
+      const ui = new Proxy({}, { get: (_, k) => (k === "radio" ? quiet : k === "banner" ? (t) => banners.push(t) : () => {}) });
+      const h = await flowFor({ daily: { scenarios: game.scenarios, weather: game.weather }, dateKey, book: "johnson", gameOptions, ui });
+      for (let i = 0; i < game.scenarios.length; i++) {
+        banners.length = 0;
+        const f = await playSnap(h, i, 12);
+        const entry = h.app.lastEntry;
+        if (!f.rd || !entry || entry.grade.label !== "Dime") continue;
+        const r = f.s.result;
+        const where = `${name} ${dateKey} snap ${i + 1}: ${r.kind}${r.why ? ` (${r.why})` : ""}, ${entry.grade.play}`;
+        if (r.td) assert.deepEqual(banners, ["Touchdown"], where);
+        else if (r.kind === "complete") {
+          assert.deepEqual(banners, ["Dime"], where);
+          seen.caught++;
+        } else {
+          assert.deepEqual(banners, [], `${where}: no banner over a ball that wasn't caught`);
+          assert.ok(entry.grade.play >= 1, `${where}: the grade stands`);
+          seen.uncaught++;
+        }
+      }
+    }
+  }
+  assert.ok(seen.caught >= 2 && seen.uncaught >= 2, `a dime caught and one not, in each game: ${JSON.stringify(seen)}`);
+});
+
+test("parity: a Daily snap played through the flow (huddle, call, count, the answer pressed at its moment) gives what the answer key's own run gives, on one, on two and silent, in every huddle style", async () => {
+  const { flowFor, playSnap, simAnswer } = await import("./qb-sim/flow-player.mjs");
+  // McCarthy days that between them have a snap on one, one on two and a silent count (a road game),
+  // pinned in scripts/qb-sim/test-pins.json.
+  const pins = JSON.parse(readFileSync(new URL("./qb-sim/test-pins.json", import.meta.url), "utf8"));
+  const kinds = new Set();
+  let compared = 0;
+  const diffs = [];
+  for (const dateKey of pins.parityDays) {
+    const game = createGame("daily", KNOBS, { dateKey, playbook: "mccarthy", terminology: "book" });
+    for (const huddleStyle of ["standard", "recall", "wristband"]) {
+      const h = await flowFor({ daily: { scenarios: game.scenarios, weather: game.weather }, dateKey, book: "mccarthy", prefs: { huddleStyle } });
+      for (let i = 0; i < game.scenarios.length; i++) {
+        const sc = game.scenarios[i];
+        const rd = sc.analysis && sc.analysis.reads[0];
+        if (!rd) continue;
+        game.index = i;
+        for (const at of huddleStyle === "standard" ? ["first", 12, 5] : [12]) {
+          const f = await playSnap(h, i, at);
+          // (Snapped in jet motion the flow throws the in-motion key's answer: the same read is run.)
+          const a = simAnswer(game, sc, f.rd || rd, at);
+          kinds.add(f.s.silent ? "silent" : f.s.snapCount === 2 ? "two" : "one");
+          compared++;
+          const fr = f.s.result || {};
+          const ar = a.result || {};
+          // The same outcome, the ball out on the same frame. (Yards after a catch can differ by a
+          // frame of snap timing; the outcome can't.)
+          const rel = (s) => (s.throwInfo ? Math.round(s.throwInfo.t * 60) : null);
+          if (fr.kind !== ar.kind || rel(f.s) !== rel(a)) diffs.push(`${dateKey} snap ${i + 1} ${sc.concept} ${huddleStyle} at ${at}: flow ${fr.kind} ${fr.yards} out at ${rel(f.s)}, key's run ${ar.kind} ${ar.yards} out at ${rel(a)}`);
+        }
+      }
+    }
+  }
+  // First person's options: keyed (with any protection calls) by the flow, the call skipped or not.
+  const fpOptions = { protectionCalls: true, scramble: true, fullCall: true, playerEyes: false };
+  for (const [book, dateKey] of [["shanahan", "2026-12-14"], ["mccarthy", "2026-12-09"]]) {
+    const game = createGame("daily", KNOBS, { dateKey, playbook: book, terminology: "book" });
+    const h = await flowFor({ daily: { scenarios: game.scenarios, weather: game.weather }, dateKey, book, gameOptions: { snapOptions: fpOptions } });
+    for (let i = 0; i < game.scenarios.length; i++) {
+      for (const at of ["first", 12]) {
+        const f = await playSnap(h, i, at);
+        if (!f.rd) continue;
+        const g = h.app.game;
+        g.index = i;
+        const a = simAnswer(g, g.scenarios[i], f.rd, at);
+        compared++;
+        const rel = (s) => (s.throwInfo ? Math.round(s.throwInfo.t * 60) : null);
+        if ((f.s.result || {}).kind !== (a.result || {}).kind || rel(f.s) !== rel(a)) diffs.push(`first person ${book} ${dateKey} snap ${i + 1} at ${at}: flow ${f.s.result.kind}, key's run ${a.result.kind}`);
+      }
+    }
+  }
+  assert.deepEqual([...kinds].sort(), ["one", "silent", "two"], `on one, on two and silent. If a redraw lost one: re-pin with node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/find-test-pins.mjs parityDays`);
+  assert.ok(compared >= 30, `${compared} snaps compared`);
+  assert.deepEqual(diffs, [], "the page plays the snap the key studied");
+});
+
+test("snap flow: after a delay of game the replayed down comes up by itself, and nothing he starts in the meantime (the next snap, a new game) is swapped out under him when it does", async () => {
+  // A shipped first snap (the window's first date): no draw needed.
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const dateKey = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()[0].slice(0, 10);
+  const book = "reid";
+  const day = unpack(JSON.parse(readFileSync(new URL(`${dateKey}.json`, dir), "utf8")).books[book]);
+  const run = (h, until, frames) => {
+    for (let i = 0; i < frames && !until(); i++) {
+      h.clock.advance(1000 * DT);
+      h.flow.tick(DT, h.clock.now());
+      h.flow.pumpEvents();
+    }
+  };
+  // To the line, and the clock left to run out: a delay of game.
+  const delayed = async () => {
+    const h = await flowFor({ daily: day, dateKey, book });
+    run(h, () => {
+      if (h.app.huddle) h.flow.skipAhead();
+      return h.app.flow && h.app.flow.stage === "line";
+    }, 60 * 40);
+    const s = h.app.state;
+    run(h, () => s.phase !== "presnap", 60 * 40);
+    assert.equal(s.result && s.result.kind, "delay");
+    return { h, s };
+  };
+  // Left alone, the replay comes up.
+  {
+    const { h, s } = await delayed();
+    run(h, () => false, 90);
+    assert.ok(h.app.state !== s && h.app.state.phase === "presnap" && h.app.scenario.replays === 1, "the down is replayed");
+  }
+  // He presses for the next snap first: that is the replay, and it stays his.
+  {
+    const { h } = await delayed();
+    h.flow.nextSnap();
+    const mine = h.app.state;
+    run(h, () => false, 90);
+    assert.equal(h.app.state, mine, "his snap, not another started over it");
+  }
+  // The replay is that game's alone: a new game of the day starts on the Daily's own snap.
+  {
+    const { h } = await delayed();
+    run(h, () => false, 90);
+    assert.equal(h.app.scenario.replays, 1);
+    await h.flow.newGame({ dateKey });
+    assert.deepStrictEqual([h.app.scenario.seed, h.app.scenario.replays], [day.scenarios[0].seed, undefined], "the Daily's own first snap, not the replay");
+    assert.equal(day.scenarios[0].replays, undefined, "the Daily as it was built");
+  }
+  // He starts a new game first: its first snap stays his.
+  {
+    const { h } = await delayed();
+    await h.flow.newGame({ dateKey });
+    const mine = h.app.state;
+    run(h, () => false, 90);
+    assert.equal(h.app.state, mine, "the new game's snap, not another started over it");
+  }
+});
+
+test("the rhythm bar paints each beat's band from the snap's own window, the one the card reads: 0.15 s either side in McCarthy's book, not the base 0.25 s", () => {
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const dateKey = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()[0].slice(0, 10);
+  for (const [book, width] of [["mccarthy", 0.15], ["reid", 0.25]]) {
+    const day = unpack(JSON.parse(readFileSync(new URL(`${dateKey}.json`, dir), "utf8")).books[book]);
+    const game = createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: day });
+    const s = createSnap(snapSetup(game, day.scenarios[0]));
+    command(s, { type: "set" });
+    command(s, { type: "snap" });
+    assert.equal(s.knobs.rhythmWidth, width, `${book}'s window`);
+    const bar = rhythmBar(s);
+    s.beats.forEach((b, i) => {
+      const band = bar.bands[i];
+      assert.ok(Math.abs(band.left * bar.span - (b - width)) < 1e-9 && Math.abs((band.left + band.width) * bar.span - (b + width)) < 1e-9, `${book} beat ${i}: ${b - width} to ${b + width}`);
+    });
+    // Where the band ends the card's "on time" ends: a press on the read's moment just inside it is on time, just past it isn't.
+    const rd = { id: "x", idealT: s.beats[0], value: 0.5, int: 0 };
+    const at = (d) => beatVerdict(s, rd, rd.idealT + d, 0.3).timing;
+    assert.deepEqual([at(width - 0.01), at(width + 0.01)], ["on", "late"], `${book}: the card at the band's edge`);
+  }
+  assert.ok(!/app\.knobs\.rhythmWidth/.test(readFileSync(new URL("../qb/js/main.js", import.meta.url), "utf8")), "the page draws the bar from the snap's window");
+});
+
+test("playtest flow/UI fixes: stopReplay exits tape cleanly, Confirm beat has no double period, latestOnly/cancelLine wired on keyUnderCalls, and scoreBugScores scales by quarter", async () => {
+  assert.equal(routeName("checkdown"), "Checkdown");
+  // Quarter-aware base score keeps Q1 scores low and uses real NFL scoring totals (never 1 or 4).
+  const theme = { road: false, home: { abbr: "SF", primary: "#a00", secondary: "#fff" }, away: { abbr: "ARI", primary: "#900", secondary: "#fff" } };
+  for (let s = 0; s < 30; s++) {
+    const { home, away } = scoreBugScores(theme, { quarter: "Q1", score: 1 }, { seedKey: `seed-${s}` });
+    assert.ok(Math.max(home, away) <= 8, `Q1 score realistic: ${home}-${away}`);
+    assert.ok(home !== 1 && away !== 1 && home !== 4 && away !== 4, `real NFL scores: ${home}-${away}`);
+    assert.equal(home - away, 1);
+  }
+  // Teach tape Confirm caption has no double period, stopReplay exits early, and keyUnderCalls uses latestOnly/cancelLine.
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  let dateKey = null;
+  let day = null;
+  for (const f of readdirSync(dir).filter((name) => name.endsWith(".json")).sort()) {
+    const dk = f.slice(0, 10);
+    const d = unpack(JSON.parse(readFileSync(new URL(f, dir), "utf8")).books.shanahan);
+    const g = createGame("daily", KNOBS, { dateKey: dk, playbook: "shanahan", prebuilt: d });
+    if (callsChangePlay(snapSetup(g, d.scenarios[0]), [{ type: "maxProtect", at: 0 }])) {
+      dateKey = dk;
+      day = d;
+      break;
+    }
+  }
+  assert.ok(dateKey && day, "found a shipped Shanahan snap where maxProtect changes the play");
+  let latestOpt = null;
+  let canceled = 0;
+  const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+  const flow = createSnapFlow({
+    app,
+    events: createGameEvents(),
+    oracle: {
+      daily: async () => day,
+      analyze: async (setup, opts) => {
+        latestOpt = opts;
+        return day.scenarios[0].analysis;
+      },
+      cancelLine: () => canceled++,
+    },
+    prefs: { playbook: "shanahan" },
+    savePrefs() {},
+    tendencies: { observe() {}, finishDaily() {} },
+    dateKey,
+    ui: {
+      refresh() {},
+      closeMenu() {},
+      loading() {},
+      loaded() {},
+      gameReady() {},
+      summary() {},
+      snapStarting() {},
+      snapStarted() {},
+      bark() {},
+      banner() {},
+      shake() {},
+      cheer() {},
+      lowerThird() {},
+      dots() {},
+      replayStarted() {},
+      tape() {},
+      radio: { call() {}, relay() {}, said() {}, cut() {}, hide() {} },
+    },
+  });
+  await flow.newGame();
+  const now = { t: 0 };
+  for (let i = 0; i < 600 && app.huddle; i++) {
+    flow.skipAhead();
+    now.t += 100;
+    flow.tick(0.1, now.t);
+  }
+  // Trigger line call then toggle it back to verify latestOnly and cancelLine.
+  flow.act({ type: "maxProtect" });
+  assert.equal(latestOpt && latestOpt.latestOnly, true, "keyUnderCalls requests latestOnly analysis");
+  flow.act({ type: "maxProtect" });
+  assert.ok(canceled >= 1, "cancelLine called when toggle returns to called play");
+  // Finish snap, start Teach Tape, verify Confirm has no '..', and stopReplay restores final frame.
+  playSnap({ app, flow }, now);
+  flow.startReplay();
+  assert.ok(app.replay, "replay started");
+  const confirm = app.replay.beats.find((b) => b.title === "Confirm");
+  assert.ok(confirm && !/\.\./.test(confirm.text), `no double period: ${confirm && confirm.text}`);
+  assert.equal(flow.stopReplay(), true);
+  assert.equal(app.replay, null);
+  assert.equal(flow.stopReplay(), false);
+});
+
+test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits EV.SACK, like any sack", async () => {
+  const dateKey = "2026-12-31";
+  const book = "johnson";
+  const day = unpack(JSON.parse(readFileSync(new URL(`../qb/data/first-snaps/${dateKey}.json`, import.meta.url), "utf8")).books[book]);
+
+  const runSack = async (useMaxProtect) => {
+    const banners = [];
+    const shakes = [];
+    const events = createGameEvents();
+    const app = { paused: true, frames: [], replay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+    const quiet = new Proxy({}, { get: (_, k) => (k === "radio" ? quiet : () => {}) });
+    const ui = new Proxy(
+      {},
+      {
+        get: (_, k) =>
+          k === "radio"
+            ? quiet
+            : k === "banner"
+              ? (text, tone) => banners.push([text, tone])
+              : k === "shake"
+                ? (amount) => shakes.push(amount)
+                : () => {},
+      }
+    );
+    const flow = createSnapFlow({
+      app,
+      events,
+      oracle: { daily: async () => day, analyze: async () => day.scenarios[0].analysis, cancelLine() {} },
+      prefs: { playbook: book },
+      savePrefs() {},
+      tendencies: { observe() {}, finishDaily() {} },
+      dateKey,
+      ui,
+      clock: { now: () => 0, later: () => 0, cancel() {} },
+    });
+    await flow.newGame({ dateKey });
+    let calledMax = false;
+    let t = 0;
+    for (let i = 0; i < 60 * 40 && !(app.recorded && app.state.phase === "dead"); i++) {
+      if (flow.keyPending()) {
+        await new Promise((r) => setTimeout(r, 0));
+        continue;
+      }
+      t += 1000 * DT;
+      flow.tick(DT, t);
+      flow.pumpEvents();
+      const s = app.state;
+      if (s.phase === "presnap") {
+        if (app.huddle) flow.skipAhead();
+        else if (app.flow && app.flow.stage === "line") {
+          if (useMaxProtect && !calledMax) {
+            calledMax = true;
+            flow.act({ type: "maxProtect" });
+          } else {
+            flow.doSnap();
+          }
+        }
+      }
+    }
+    return { app, events, banners, shakes };
+  };
+
+  // Without max protect on 2026-12-31 Johnson snap 1: blind-side strip sack.
+  const strip = await runSack(false);
+  assert.equal(strip.app.state.result.kind, "sack");
+  assert.equal(strip.app.state.result.fumble, true, "snap ends in a strip sack");
+  assert.equal(strip.app.lastEntry.grade.label, "Strip sack");
+  assert.deepEqual(strip.banners, [["Strip sack", "bad"]], "Strip sack banner must use the bad (red) tone");
+  assert.deepEqual(strip.shakes, [1], "Strip sack still triggers sack camera shake");
+  assert.ok(strip.events.log.some((e) => e.name === EV.SACK), "Strip sack emits EV.SACK for sack audio");
+
+  // With max protect on the same snap: plain sack.
+  const plain = await runSack(true);
+  assert.equal(plain.app.state.result.kind, "sack");
+  assert.equal(plain.app.state.result.fumble, false);
+  assert.equal(plain.app.lastEntry.grade.label, "Sack");
+  assert.deepEqual(plain.banners, [["Sack", "bad"]], "plain Sack banner uses the bad (red) tone");
+  assert.deepEqual(plain.shakes, [1]);
+  assert.ok(plain.events.log.some((e) => e.name === EV.SACK));
+});

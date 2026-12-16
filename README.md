@@ -12,8 +12,8 @@ files directly in a browser.
 python3 -m http.server 8000
 ```
 
-Then open `http://localhost:8000/`, `/fantasy/`, `/fantasy/football/`, or
-`/sunset/`.
+Then open `http://localhost:8000/`, `/fantasy/`, `/fantasy/football/`,
+`/sunset/`, or `/qb/`.
 
 **Gotcha:** the ESPN connector extension matches production RosterLab URLs
 only. It does not activate on localhost. See
@@ -29,8 +29,10 @@ Requires Node 22+. No AWS credentials.
 npm test
 ```
 
-GitHub Actions runs the same script on every pull request
-(`.github/workflows/ci.yml`). Production deploy is separate
+GitHub Actions runs the same script on every pull request, as three jobs
+(`.github/workflows/ci.yml`): **verify**, **simulation**, and **flow and
+world**. Each runs one part of it (`QB_SUITES`, at the top of the script).
+Production deploy is separate
 (`.github/workflows/deploy.yml`) and only assumes the AWS role after
 verify + `sam validate` succeed.
 
@@ -39,8 +41,8 @@ IAM role `GitHubActionsDeployPersonalSite`. The repo uses GitHub's immutable
 OIDC subjects, so the `sub` claim must be
 `repo:joshsuzuki-ae@272345758/joshuasuzuki.com@1121822714:ref:refs/heads/main`.
 
-Mark **CI / verify** as a required status check on `main` (Settings →
-Branches). The GitHub API from this environment cannot set branch
+Mark **CI / verify**, **CI / simulation** and **CI / flow and world** as
+required status checks on `main` (Settings → Branches). The GitHub API from this environment cannot set branch
 protection.
 
 ## Architecture
@@ -56,3 +58,4 @@ protection.
 - `/fantasy/`: RosterLab fantasy baseball trade analysis
 - `/fantasy/football/`: Redraft football trade calculator
 - `/sunset/`: Afterglow sunset quality forecast
+- `/qb/`: QB1, a daily quarterback game (hear the call, read the defense, throw on time)
