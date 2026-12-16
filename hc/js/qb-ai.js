@@ -19,7 +19,7 @@ export const QB_PROFILE = {
   processing: 0.72, // how true his picture of a window is, and how fast he sees a free rusher
   poise: 0.72, // getting rid of the ball instead of taking the sack
   aggression: 0.5, // how tight a window he will throw into
-  deepBall: 0.9, // how well he places a ball that travels 20 yards and more (0 to 1)
+  deepBall: 1.0, // how well he places a ball that travels 20 yards and more (0 to 1)
   arm: 56, // the farthest he will try to throw it, in yards from where he stands
   // The concepts he reads by their key defender (see readKey). A key read is on only where it beats his own
   // picture of the windows. The engine keeps two things about the key defender: the move he has made (he
@@ -47,12 +47,12 @@ const OPEN_ENOUGH = 1; // how open a read has to look for him to throw it on tim
 const LAYER = 9; // yards downfield where, on the boot, he puts touch on the ball
 const DEEP = 20; // yards downfield where a throw counts as a deep ball
 const INTERMEDIATE = 13; // yards downfield past which a window has to look more open the deeper it is
-const DEEP_BAR = 0.1; // how much more open a deep ball has to look
+const DEEP_BAR = 0.04; // how much more open a deep ball has to look
 const LOOK_TIME = 0.3; // seconds a read gets before he comes off it
 const LATE_FLOOR = 0.75; // the window he'll take once the progression is done
-const LATE_DEEP = 0.5; // how much more open a late deep ball has to look
+const LATE_DEEP = 0.25; // how much more open a late deep ball has to look
 const GIVE_UP = 1.8; // seconds past his last hitch before he throws it away
-const UNDER = 0.3; // how much more open a throw of 4 yards or less looks to him (none by 8 yards)
+const UNDER = 0; // how much more open a throw of 4 yards or less looks to him (none by 8 yards)
 const SHOT_SHARE = 0.6; // on a call with men kept in to protect, the share of the deep-ball premium a window still has to clear
 const PEEK_BAR = 0.5; // how much more open a route he only peeks at has to look
 const ON_TIME = 0.2; // seconds past his last hitch from which, on a call with men kept in or everyone out, he gets rid of it once a loose rusher is closing
@@ -60,7 +60,7 @@ const HOLD = 4.3; // seconds after the snap he won't hold it past, whatever the 
 const CLOCK = 2.3; // seconds from a loose, closing rusher at which, on such a call, he stops waiting
 const SET_CLOCK = 1.65; // and, set but still in his hitches, the seconds from that rusher at which he doesn't wait for his last one
 const ONE_ON_ONE = 0.4; // how open the best man has to look for him to take a one-on-one with a rusher loose
-const FEEL = 1.6; // seconds from a loose, closing rusher inside which he may not get the ball out
+const FEEL = 1.70; // seconds from a loose, closing rusher inside which he may not get the ball out
 const HOME = 0.8; // seconds from that rusher at which a starter never does
 const HELD_MARGIN = 0.3; // seconds past that rusher's arrival before he can try again, if the rusher was slowed
 const ERR = 1.3; // how far off his picture of a window can be, at no processing at all
@@ -83,7 +83,7 @@ const ON_CLOCK_BAR = 0.55; // on thin calls with a loose rusher closing (not hur
 const TRICK_BAR = 0.7; // a trick play is called to take the shot
 const SCREEN_BAR = 0; // a screen is thrown unless the window looks this bad (a defender sitting on it)
 const SIDELINE = 1.6; // yards from the sideline where he won't put the ball
-const STOP_CLOCK_SIDELINE = 0.6; // yards from the sideline when the clock needs stopping (outlets hold the paint at 1.3 yd)
+const STOP_CLOCK_SIDELINE = 1.20; // yards from the sideline when the clock needs stopping (outlets hold the paint at 1.3 yd)
 const CONTEST_REACH = 0.3; // matches engine.js readSnapshot reach for second-defender bracket timing
 const BRACKET_FIRST = 0.25; // first defender must also contest within the bracket window
 const BRACKET_WINDOW = 0.25; // seconds past catch arrival within which an opposite-side second defender brackets a downfield throw
@@ -428,7 +428,7 @@ function throwIt(ai, state, view, why) {
   // hardest one to place.
   const far = view.dist || 0;
   const past = Math.max(0, far - 36);
-  const sd = (playFamily(state) === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + past * past * 0.008;
+  const sd = (playFamily(state) === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + past * past * 0.0045;
   const offset = sd > 0 ? { x: ai.dice.gauss(0, sd), y: ai.dice.gauss(0, sd * 1.2) } : null;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };

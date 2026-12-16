@@ -486,14 +486,16 @@ export function createDrawnSeparator() {
           oy = ty;
           return;
         }
+        const bx0 = prev ? prev[0] : 0;
+        const by0 = prev ? prev[1] : 0;
         const maxPull = 18 * stepDt;
-        const pdx = tx - ox;
-        const pdy = ty - oy;
+        const pdx = tx - bx0;
+        const pdy = ty - by0;
         const pm = hypot(pdx, pdy);
         if (pm > maxPull) {
           const pk = maxPull / pm;
-          ox += pdx * pk;
-          oy += pdy * pk;
+          ox = bx0 + pdx * pk;
+          oy = by0 + pdy * pk;
         } else {
           ox = tx;
           oy = ty;
@@ -1873,7 +1875,7 @@ export function createPicture({ stage, canvas, overlay, bug, sheet, scout, prefs
     const figScale = cam.mode === "all22" ? 1 : 1.25;
     const goal = goalFor(state, call, routes, live, dead, figScale);
     const snapped = snapNext;
-    easeCamera(cam, goal, dt, snapNext);
+    easeCamera(cam, goal, paused ? 0 : dt, snapNext);
     snapNext = false;
 
     const on3d = ls.name === "gameday" && !ls.pending;

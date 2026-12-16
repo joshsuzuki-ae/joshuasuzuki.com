@@ -27,7 +27,8 @@ fi
 #                           the Gameday and players suites (world); either
 #                           may be given alone
 #   QB_SUITES=hc            only HC1's suite (the head coach's game, on
-#                           QB1's simulation)
+#                           QB1's simulation, split into two shards via
+#                           QB_HC_SHARDS)
 QB_SUITES="${QB_SUITES:-}"
 for suite in ${QB_SUITES}; do
   case "${suite}" in
@@ -58,6 +59,17 @@ for shard in ${QB_FLOW_SHARDS}; do
     0 | 1) ;;
     *)
       echo "ERROR: QB_FLOW_SHARDS has no \"${shard}\" (0 or 1)." >&2
+      exit 2
+      ;;
+  esac
+done
+# QB_HC_SHARDS: which of HC1's two shards an hc run takes (both if unset).
+QB_HC_SHARDS="${QB_HC_SHARDS:-0 1}"
+for shard in ${QB_HC_SHARDS}; do
+  case "${shard}" in
+    0 | 1) ;;
+    *)
+      echo "ERROR: QB_HC_SHARDS has no \"${shard}\" (0 or 1)." >&2
       exit 2
       ;;
   esac
@@ -224,7 +236,30 @@ fi
 fi
 
 if wants hc; then
-node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/hc-sim.test.js
+hc_shards=(${QB_HC_SHARDS})
+if [ "${#hc_shards[@]}" -eq 1 ]; then
+  HC_SIM_SHARD="${hc_shards[0]}/2" node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/hc-sim.test.js
+else
+  hc_logs=()
+  hc_pids=()
+  for shard in "${hc_shards[@]}"; do
+    log="$(mktemp)"
+    hc_logs+=("${log}")
+    HC_SIM_SHARD="${shard}/2" node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/hc-sim.test.js >"${log}" 2>&1 &
+    hc_pids+=("$!")
+  done
+  hc_failed=0
+  for k in "${!hc_shards[@]}"; do
+    wait "${hc_pids[$k]}" || hc_failed=1
+    echo "==> HC1 suite, shard ${hc_shards[$k]} of 2"
+    cat "${hc_logs[$k]}"
+    rm -f "${hc_logs[$k]}"
+  done
+  if [ "${hc_failed}" -ne 0 ]; then
+    echo "ERROR: an HC1 suite shard failed (see above)." >&2
+    exit 1
+  fi
+fi
 fi
 
 if wants rest; then
