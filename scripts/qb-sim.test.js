@@ -5790,12 +5790,12 @@ test("shared engine fixes: motion man stops and squares up on set, shifts hold a
         assert.equal(p.vx, 0, `${formation}/${type}: vx zeroed on set`);
         assert.equal(p.vy, 0, `${formation}/${type}: vy zeroed on set`);
         assert.ok(Math.abs(p.facing - Math.PI / 2) < 1e-6, `${formation}/${type}: squared downfield`);
-        if (s.motion.followerId) {
-          const f = s.byId[s.motion.followerId];
-          assert.equal(f.vx, 0, `${formation}/${type}: follower vx zeroed`);
-          assert.equal(f.vy, 0, `${formation}/${type}: follower vy zeroed`);
-          assert.ok(Math.abs(f.facing + Math.PI / 2) < 1e-6, `${formation}/${type}: follower squared up`);
-        }
+      }
+      if (doneAt !== null && m.engine.readyToSnap(s) && s.motion.followerId) {
+        const f = s.byId[s.motion.followerId];
+        assert.equal(f.vx, 0, `${formation}/${type}: follower vx zeroed by readyToSnap`);
+        assert.equal(f.vy, 0, `${formation}/${type}: follower vy zeroed by readyToSnap`);
+        assert.ok(Math.abs(f.facing + Math.PI / 2) < 1e-6, `${formation}/${type}: follower squared up by readyToSnap`);
       }
       if (doneAt !== null && s.t - doneAt >= 3.5) {
         const p = s.byId[s.motion.id];
@@ -5842,7 +5842,8 @@ test("shared engine fixes: motion man stops and squares up on set, shifts hold a
     const sAcross = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "gunTrips", concept: "smash", kill: "stick", coverage: "cover1", auto: true, motion: { type: "across" } }));
     m.engine.command(sAcross, { type: "set" });
     for (let i = 0; i < 600 && !m.engine.readyToSnap(sAcross); i++) m.engine.step(sAcross);
-    assert.ok(sAcross.t - sAcross.motion.doneT < 0.05, `single-man across motion stays immediately ready (${(sAcross.t - sAcross.motion.doneT).toFixed(3)} s)`);
+    const acrossBeat = sAcross.t - sAcross.motion.doneT;
+    assert.ok(acrossBeat >= 0.59 && acrossBeat <= 0.70, `single-man across motion holds the shared 0.6 s set beat (${acrossBeat.toFixed(3)} s)`);
   }
 
   // 3. Blocker-catch guard: stalk and screen blockers are never awarded catches in resolveCatch or targeted by click-aim.
@@ -6969,5 +6970,466 @@ test("deep cross defense: hook carry with safety over top, blocking-man rob at c
     assert.ok(note.includes("seam"), "leakShot keyNote names the seam");
     assert.ok(note.includes("deep cross"), "leakShot keyNote names the deep cross");
     assert.ok(note.includes("flat"), "leakShot keyNote names the flat");
+  }
+});
+
+test("pre-snap continuous realignment: shared 0.6 s motion / 1.0 s shift cadence, zone vs man read, landmark arrival, 1.20 yd tell cap, and opt-in tellAtSpawn", async () => {
+  const m = await load();
+  const off = await sim("offense.js");
+  const def = await sim("defense.js");
+  const fld = await sim("field.js");
+  const { createBefore, createMotion } = await import("../qb/js/gameday/motion.js");
+
+  // 1. Shared cadence: across/orbit/return wait 0.6 s with queued hut firing cleanly; jet stays snap-in-flight; shift waits 1.0 s.
+  for (const [formation, mtype, minBeat, maxBeat] of [
+    ["gunTrips", "across", 0.59, 0.72],
+    ["gunDoubles", "orbit", 0.59, 0.72],
+    ["gunTrips", "return", 0.59, 0.72],
+    ["iPro", "shift", 0.99, 1.12],
+  ]) {
+    const s = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation, concept: "smash", kill: "stick", coverage: "cover3", auto: true, snapCount: 1, motion: { type: mtype } }));
+    m.engine.command(s, { type: "set" });
+    m.engine.command(s, { type: "hut" });
+    let ticksAfterDone = 0;
+    for (let i = 0; i < 600 && s.phase === "presnap"; i++) {
+      m.engine.step(s);
+      if (s.phase === "presnap" && s.motion && s.motion.done) ticksAfterDone += 1;
+    }
+    assert.equal(s.phase, "live", `${formation}/${mtype}: queued hut snapped`);
+    const beat = ticksAfterDone * m.engine.DT;
+    assert.ok(beat >= minBeat - 0.02 && beat <= maxBeat, `${formation}/${mtype}: set beat ${beat.toFixed(3)} s outside [${minBeat}, ${maxBeat}]`);
+  }
+  {
+    const sJet = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "gunTrips", concept: "slantFlat", kill: "stick", coverage: "cover3", auto: true, motion: { type: "jet" } }));
+    m.engine.command(sJet, { type: "set" });
+    for (let i = 0; i < 200 && !m.engine.readyToSnap(sJet); i++) m.engine.step(sJet);
+    assert.ok(m.engine.readyToSnap(sJet) && sJet.motion && !sJet.motion.done, "jet motion stays snap-in-flight");
+  }
+
+  // 2. Landmark arrival and zero 3D frame jumps >= 0.30 yd on key Daily repros through snapSetup.
+  for (const [date, bookId, lineCall] of [["2027-01-03", "reid", "dummy"], ["2027-01-17", "mccarthy", null], ["2027-01-20", "mccarthy", null]]) {
+    const game = dailyOf(m, bookId, date);
+    const sc = game.scenarios[0];
+    const s = m.engine.createSnap(m.game.snapSetup(game, sc));
+    m.engine.command(s, { type: "set" });
+    const before = createBefore();
+    let maxDrawn = 0;
+    let prev = null;
+    let called = !lineCall;
+    let reachedReady = false;
+    let readySnapErr = 0;
+    for (let i = 0; i < 600 && s.phase === "presnap"; i++) {
+      if (!called && s.t >= 0.45 && (!s.motion || s.motion.done)) {
+        m.engine.command(s, { type: lineCall });
+        called = true;
+      }
+      m.engine.step(s, m.engine.DT);
+      before.update(s, { now: s.t, scale: 1 });
+      const cur = new Map();
+      for (const d of s.defense) {
+        const off = before.get(d.id);
+        const ax = d.x + (off ? off.dx : 0);
+        const ay = d.y + (off ? off.dy : 0);
+        cur.set(d.id, { x: ax, y: ay });
+        if (prev) {
+          const p = prev.get(d.id);
+          const stepYd = Math.hypot(ax - p.x, ay - p.y);
+          if (stepYd > maxDrawn) maxDrawn = stepYd;
+        }
+      }
+      prev = cur;
+      if (!reachedReady && called && m.engine.readyToSnap(s) && (!s.motion || s.motion.done)) {
+        reachedReady = true;
+        assert.ok(!s.realign || !s.realign.active, `${date}/${bookId}: no defender still parked or running past readyToSnap`);
+        for (const d of s.defense) {
+          const tell = s.tell || 0;
+          const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+          let k = tell;
+          if (blitzer) k = Math.min(1, tell * 1.25);
+          if (def.COVERAGES[s.coverageKey].fake && !blitzer && d.y - s.los < 3) k = 0;
+          const gx = d.show.x + (d.truePre.x - d.show.x) * k;
+          const gy = d.show.y + (d.truePre.y - d.show.y) * k;
+          const err = Math.hypot(d.x - gx, d.y - gy);
+          if (err > readySnapErr) readySnapErr = err;
+        }
+        break;
+      }
+    }
+    assert.ok(reachedReady, `${date}/${bookId}: reached readyToSnap`);
+    assert.ok(maxDrawn < 0.30, `${date}/${bookId}: max drawn 3D step ${maxDrawn.toFixed(4)} yd >= 0.30 yd`);
+    assert.ok(readySnapErr <= 0.25, `${date}/${bookId}: worst landmark error ${readySnapErr.toFixed(3)} yd > 0.25 yd`);
+  }
+
+  // 3. Base/nickel zone motion bump keeps underneath zone defenders on their side of the ball; no delay of game at 7.0/7.5/8.0 s clocks.
+  for (const [formation, pers, cov, mtype, startClk] of [
+    ["gunTrips", "nickel", "cover3", "across", 7.0],
+    ["gunDoubles", "nickel", "cover4", "orbit", 8.0],
+    ["gunTrey", "base", "cover2", "across", 7.0],
+    ["iPro", "dime", "cover0", "shift", 7.5],
+  ]) {
+    const s = m.engine.createSnap(setup(m, { seed: 3, los: 35, ballX: fld.CENTER_X, formation, concept: "drive", kill: "stick", coverage: cov, personnel: pers, playClock: startClk, auto: true, motion: { type: mtype } }));
+    const startPos = new Map(s.defense.map((d) => [d.id, { x: d.x, y: d.y }]));
+    m.engine.command(s, { type: "set" });
+    for (let i = 0; i < 600 && s.phase === "presnap" && !m.engine.readyToSnap(s); i++) m.engine.step(s, m.engine.DT);
+    assert.ok(s.phase === "presnap" && m.engine.readyToSnap(s) && s.playClock > 0.5, `${formation}/${pers}/${cov}/${mtype}: ready with clock remaining (${s.playClock.toFixed(2)} s)`);
+    if (s.motion && s.motion.read === "zone" && !s.motion.bump && pers !== "dime") {
+      for (const d of s.defense) {
+        if (d.pos === "DL" || d.pos === "EDGE" || d.role === "LCB" || d.role === "RCB") continue;
+        const st = startPos.get(d.id);
+        if (st.y - s.los <= 9.5 && d.show.y - s.los <= 9.5 && Math.abs(st.x - s.ballX) > 1.2 && Math.abs(d.show.x - s.ballX) > 1.2) {
+          assert.ok((st.x - s.ballX) * (d.show.x - s.ballX) >= 0, `${formation}/${pers}/${cov}/${mtype} ${d.id}: underneath zone defender crossed ball (${st.x.toFixed(2)} -> ${d.show.x.toFixed(2)})`);
+        }
+      }
+    }
+  }
+
+  // 4. Hard 1.20 yd tell-tick cap (including separation kick), 0.50 s tell-step cooldown on line calls, and opt-in tellAtSpawn (off by default).
+  const sDefault = m.engine.createSnap(setup(m, { seed: 9, los: 35, formation: "gunTrips", concept: "smash", kill: "stick", coverage: "cover1", shownShell: "2", playClock: 10 }));
+  const sOptIn = m.engine.createSnap(setup(m, { seed: 9, los: 35, formation: "gunTrips", concept: "smash", kill: "stick", coverage: "cover1", shownShell: "2", playClock: 10, tellAtSpawn: true }));
+  assert.equal(sDefault.tell || 0, 0, "tellAtSpawn defaults to false (tell starts at 0)");
+  assert.ok(sOptIn.tell > 0, `tellAtSpawn: true places defenders at initial clock tell (${sOptIn.tell.toFixed(3)})`);
+  {
+    const prev0 = sOptIn.defense.map((d) => [d.x, d.y]);
+    m.engine.command(sOptIn, { type: "set" });
+    m.engine.step(sOptIn, m.engine.DT);
+    for (let i = 0; i < sOptIn.defense.length; i++) {
+      assert.ok(Math.hypot(sOptIn.defense[i].x - prev0[i][0], sOptIn.defense[i].y - prev0[i][1]) <= 0.05, "tellAtSpawn has no tick-0 jump");
+    }
+  }
+  let maxTellStep = 0;
+  let maxTell12Hz = 0;
+  for (const call of [{ type: "hardCount" }, { type: "dummy" }]) {
+    const s = m.engine.createSnap(setup(m, { seed: 42, los: 35, formation: "gunTrips", concept: "smash", kill: "stick", coverage: "cover1", shownShell: "2", playClock: 25 }));
+    m.engine.command(s, { type: "set" });
+    const before12 = createBefore();
+    before12.update(s, { now: s.t, scale: 1 });
+    let prev12 = new Map(s.defense.map((d) => {
+      const o = before12.get(d.id);
+      return [d.id, { x: d.x + (o ? o.dx : 0), y: d.y + (o ? o.dy : 0) }];
+    }));
+    let lastMoveT = null;
+    let called = false;
+    for (let i = 1; i <= 600 && s.phase === "presnap"; i++) {
+      if (!called && s.t >= 0.45) {
+        m.engine.command(s, call);
+        called = true;
+      }
+      const prev = s.defense.map((d) => ({ x: d.x, y: d.y }));
+      m.engine.step(s, m.engine.DT);
+      let tickMax = 0;
+      for (let j = 0; j < s.defense.length; j++) {
+        const d = s.defense[j];
+        const stepYd = Math.hypot(d.x - prev[j].x, d.y - prev[j].y);
+        if (stepYd > maxTellStep) maxTellStep = stepYd;
+        if (stepYd > tickMax) tickMax = stepYd;
+      }
+      if (tickMax > 0.05) {
+        if (lastMoveT !== null) assert.ok(s.t - lastMoveT >= 0.49, `${call.type}: moving tell steps spaced by ${(s.t - lastMoveT).toFixed(3)} s < 0.49 s`);
+        lastMoveT = s.t;
+      }
+      if (i % 5 === 0) {
+        before12.update(s, { now: s.t, scale: 1 });
+        for (const d of s.defense) {
+          const o = before12.get(d.id);
+          const ax = d.x + (o ? o.dx : 0);
+          const ay = d.y + (o ? o.dy : 0);
+          const p = prev12.get(d.id);
+          const step12 = Math.hypot(ax - p.x, ay - p.y);
+          if (step12 > maxTell12Hz) maxTell12Hz = step12;
+          prev12.set(d.id, { x: ax, y: ay });
+        }
+      }
+    }
+  }
+  assert.ok(maxTellStep <= 1.2005, `tell-tick step capped at <= 1.20 yd including separation (saw ${maxTellStep.toFixed(4)} yd)`);
+  assert.ok(maxTell12Hz < 1.50, `stalled 12 Hz drawn step stayed below STEP.most 1.50 yd (saw ${maxTell12Hz.toFixed(4)} yd)`);
+
+  // 5. Live pre-snap realignment velocity is preserved into snap() rather than zeroed.
+  {
+    const s = m.engine.createSnap(setup(m, { seed: 11, los: 35, formation: "gunTrips", concept: "smash", kill: "stick", coverage: "cover3", auto: true, motion: { type: "across" } }));
+    m.engine.command(s, { type: "set" });
+    let movingId = null;
+    let preVx = 0, preVy = 0;
+    for (let i = 0; i < 180 && s.phase === "presnap"; i++) {
+      m.engine.step(s, m.engine.DT);
+      const mover = s.defense.find((d) => Math.hypot(d.vx, d.vy) > 2.0);
+      if (mover) {
+        movingId = mover.id;
+        preVx = mover.vx;
+        preVy = mover.vy;
+        break;
+      }
+    }
+    assert.ok(movingId, "found actively realigning defender during motion");
+    m.engine.command(s, { type: "snap" });
+    const dAfter = s.byId[movingId];
+    assert.equal(s.phase, "live", "snap transitioned to live");
+    assert.ok(Math.abs(dAfter.vx - preVx) < 1e-6 && Math.abs(dAfter.vy - preVy) < 1e-6, "snap() preserved moving defender's live velocity");
+  }
+
+  // 6. Custom inline-TE f3 shift support in motionMen.
+  const custom12 = {
+    qb: "under",
+    skill: [
+      { role: "b1", label: "X", pos: "WR", align: "wide", side: -1, onBall: true },
+      { role: "f1", label: "Z", pos: "WR", align: "wide", side: 1, onBall: false },
+      { role: "f2", label: "Y", pos: "TE", align: "wing", side: 1, onBall: false },
+      { role: "f3", label: "F", pos: "TE", align: "inline", side: 1, onBall: true },
+      { role: "rb", label: "RB", pos: "RB", align: "singleBack", side: 0, onBall: false },
+    ],
+  };
+  assert.equal(off.motionMen(custom12).shift?.role, "f3", "motionMen detects inline f3 TE as a legal shift man");
+
+  // 7. Regression coverage for forced-package / non-book / drawing-board pre-snap realignment edge cases
+  // (shift wedges, follower/realigner deadlock, premature parking, disguised return target, and defender gap).
+  const tellAtSpot = (s, d) => {
+    const blitzer = d.ai.assign.t === "rush" && d.pos !== "DL" && d.pos !== "EDGE";
+    let k = s.tell || 0;
+    if (blitzer) k = Math.min(1, k * 1.25);
+    if (def.COVERAGES[s.coverageKey].fake && !blitzer && d.y - s.los < 3) k = 0;
+    return { x: d.show.x + (d.truePre.x - d.show.x) * k, y: d.show.y + (d.truePre.y - d.show.y) * k };
+  };
+  const checkRealignCase = (label, cfg, { isBook = true, isShift = false } = {}) => {
+    const s = m.engine.createSnap(cfg);
+    const tol = isShift ? 0.25 : 0.35;
+    const [pLo, pHi] = isShift ? [0.99, 1.06] : [0.58, 0.68];
+    let doneT = null;
+    let snapT = null;
+    let minGap = Infinity;
+    for (let i = 0; i < 1800 && s.phase === "presnap"; i++) {
+      if (!s.atLine) m.engine.command(s, { type: "set" });
+      if (s.motion?.done && doneT === null) doneT = s.t;
+      for (let a = 0; a < s.defense.length; a++) {
+        for (let b = a + 1; b < s.defense.length; b++) {
+          const g = Math.hypot(s.defense[a].x - s.defense[b].x, s.defense[a].y - s.defense[b].y);
+          if (g < minGap) minGap = g;
+        }
+      }
+      if (m.engine.readyToSnap(s) && s.t - s.atLineT >= 1.1) {
+        snapT = s.t;
+        let maxOff = 0;
+        let anyRun = false;
+        for (const d of s.defense) {
+          const t = tellAtSpot(s, d);
+          maxOff = Math.max(maxOff, Math.hypot(d.x - t.x, d.y - t.y));
+          if (Math.hypot(d.vx, d.vy) > 0.30) anyRun = true;
+        }
+        assert.ok(maxOff <= tol, `${label}: off landmark ${maxOff.toFixed(3)} yd > ${tol} yd`);
+        if (isBook) assert.ok(!s.realign?.active && !anyRun, `${label}: still running at earliest snap`);
+        break;
+      }
+      m.engine.step(s, m.engine.DT);
+    }
+    assert.ok(snapT !== null && doneT !== null, `${label}: reached earliest snap without delay`);
+    const pause = snapT - doneT;
+    assert.ok(pause >= pLo && pause <= pHi, `${label}: set pause ${pause.toFixed(3)} s outside [${pLo}, ${pHi}]`);
+    assert.ok(minGap >= def.MIN_DEFENDER_GAP - 0.0011, `${label}: min defender gap ${minGap.toFixed(4)} yd < ${def.MIN_DEFENDER_GAP}`);
+  };
+
+  for (const [label, formKey, mot, pkg, cov, playClock, seed] of [
+    ["wing12/shift/dime/cover0/normal", "wing12", "shift", "dime", "cover0", 14.5, 7],
+    ["wing12/shift/dime/cover0/milk", "wing12", "shift", "dime", "cover0", 7.5, 7],
+    ["wing12/shift/dime/cover0/hurry", "wing12", "shift", "dime", "cover0", 28.5, 7],
+    ["tight13/across/base/cover0", "tight13", "across", "base", "cover0", 14.5, 1],
+    ["gunFlex12/across/dime/cover1", "gunFlex12", "across", "dime", "cover1", 14.5, 7],
+    ["gunFlex12/orbit/dime/cover1", "gunFlex12", "orbit", "dime", "cover1", 14.5, 3],
+    ["gunSplit21/across/dime/cover0", "gunSplit21", "across", "dime", "cover0", 14.5, 3],
+    ["gunSpread10/orbit/base/cover1", "gunSpread10", "orbit", "base", "cover1", 14.5, 3],
+  ]) {
+    const fDef = off.FORMATIONS[formKey];
+    const men = off.motionMen(fDef);
+    const pick = mot === "shift" ? men.shift : men.motion;
+    const role = pick && !off.motionIllegalReason(fDef, mot, pick.role)
+      ? pick.role
+      : fDef.skill.find((sk) => !off.motionIllegalReason(fDef, mot, sk.role)).role;
+    checkRealignCase(
+      label,
+      setup(m, { seed, los: 30, ballX: fld.CENTER_X, formation: formKey, concept: "drift", kill: "drift", coverage: cov, personnel: pkg, playClock, auto: true, tellAtSpawn: true, motion: { type: mot, role } }),
+      { isBook: true, isShift: mot === "shift" },
+    );
+  }
+
+  for (const [label, spec, mot, role, pkg, cov, playClock, seed] of [
+    ["board 13/empty/gun/shift:f3/dime/cover3", { personnel: "13", shell: "empty", qb: "gun", condensed: false, backSide: -1 }, "shift", "f3", "dime", "cover3", 14.5, 19],
+    ["board 11/nub/gun/across:f1/dime/cover0", { personnel: "11", shell: "nub", qb: "gun", condensed: false, backSide: -1 }, "across", "f1", "dime", "cover0", 14.5, 20],
+    ["board 12/wing/pistol/orbit:rb/nickel/cover1", { personnel: "12", shell: "wing", qb: "pistol", condensed: false, backSide: -1 }, "orbit", "rb", "nickel", "cover1", 14.5, 17],
+    ["board 11/doubles/pistol/return:rb/dime/cover0/milk", { personnel: "11", shell: "doubles", qb: "pistol", condensed: false, backSide: -1 }, "return", "rb", "dime", "cover0", 7.0, 17],
+    ["board 21/split/pistol/return:rb/dime/cover0/milk", { personnel: "21", shell: "split", qb: "pistol", condensed: false, backSide: -1 }, "return", "rb", "dime", "cover0", 7.0, 19],
+    ["board 12/wing/pistol/cond/across:rb/nickel/cover1", { personnel: "12", shell: "wing", qb: "pistol", condensed: true, backSide: -1 }, "across", "rb", "nickel", "cover1", 14.5, 17],
+  ]) {
+    const align = off.buildAlignment(spec);
+    const baseForm = off.baseFormationFor({ personnel: spec.personnel, shell: spec.shell, qb: spec.qb });
+    checkRealignCase(
+      label,
+      setup(m, { seed, los: 30, ballX: fld.CENTER_X, formation: baseForm, alignment: align, concept: "curlFlat", kill: "curlFlat", coverage: cov, personnel: pkg, playClock, auto: true, tellAtSpawn: true, motion: { type: mot, role } }),
+      { isBook: false, isShift: mot === "shift" },
+    );
+  }
+
+  // 8. Queued hut fires at end of 0.60 s (across/orbit/return) and 1.00 s (shift) set beat;
+  // jet snaps in flight and realigns continuously when held past finish.
+  for (const [mot, formKey, pkg, cov, wantPause] of [
+    ["across", "gunDoubles", "nickel", "cover3", 0.6],
+    ["orbit", "gunDoubles", "nickel", "cover1", 0.6],
+    ["return", "gunDoubles", "nickel", "cover3", 0.6],
+    ["shift", "iPro", "dime", "cover0", 1.0],
+  ]) {
+    const fDef = off.FORMATIONS[formKey];
+    const men = off.motionMen(fDef);
+    const role = (mot === "shift" ? men.shift : men.motion).role;
+    const s = m.engine.createSnap(setup(m, { seed: 11, los: 30, ballX: fld.CENTER_X, formation: formKey, concept: "drift", kill: "drift", coverage: cov, personnel: pkg, playClock: 14.5, snapCount: 1, auto: true, tellAtSpawn: true, motion: { type: mot, role } }));
+    m.engine.command(s, { type: "set" });
+    let queued = false;
+    let doneT = null;
+    let snapT = null;
+    for (let i = 0; i < 600 && s.phase === "presnap"; i++) {
+      if (s.motion && !queued && !s.motion.done) {
+        m.engine.command(s, { type: "hut" });
+        queued = true;
+      }
+      if (s.motion?.done && doneT === null) doneT = s.t;
+      const prev = s.phase;
+      const pt = s.t;
+      m.engine.step(s, m.engine.DT);
+      if (prev === "presnap" && s.phase === "live") { snapT = pt; break; }
+    }
+    assert.ok(queued && doneT !== null && snapT !== null && Math.abs((snapT - doneT) - wantPause) <= 0.04, `queued hut ${mot}: pause ${(snapT - doneT).toFixed(3)} s != ${wantPause}`);
+  }
+  {
+    const jetCfg = setup(m, { seed: 3, los: 30, ballX: fld.CENTER_X, formation: "gunTrey", concept: "daggerStick", kill: "daggerStick", coverage: "cover3", personnel: "nickel", playClock: 14.5, auto: true, tellAtSpawn: true, motion: { type: "jet" } });
+    const sIn = m.engine.createSnap(jetCfg);
+    m.engine.command(sIn, { type: "set" });
+    let inFlight = false;
+    for (let i = 0; i < 400 && sIn.phase === "presnap"; i++) {
+      m.engine.step(sIn, m.engine.DT);
+      if (sIn.motion && !sIn.motion.done && m.engine.readyToSnap(sIn)) {
+        if (Math.abs(sIn.byId[sIn.motion.id].x - sIn.ballX) < 3) inFlight = true;
+        break;
+      }
+    }
+    assert.ok(inFlight, "jet readyToSnap fires in flight");
+    const sPost = m.engine.createSnap(jetCfg);
+    m.engine.command(sPost, { type: "set" });
+    let jetDoneT = null;
+    let sawRa = false;
+    for (let i = 0; i < 600 && sPost.phase === "presnap"; i++) {
+      m.engine.step(sPost, m.engine.DT);
+      if (sPost.motion?.done && jetDoneT === null) jetDoneT = sPost.t;
+      if (sPost.motion?.done && sPost.realign?.active) sawRa = true;
+      if (jetDoneT !== null && sPost.t - jetDoneT >= 1.5) break;
+    }
+    let postOff = 0;
+    for (const d of sPost.defense) {
+      const t = tellAtSpot(sPost, d);
+      postOff = Math.max(postOff, Math.hypot(d.x - t.x, d.y - t.y));
+    }
+    assert.ok(jetDoneT !== null && sawRa && postOff <= 0.05, `jet post-flight realign settled (sawRa=${sawRa}, off=${postOff.toFixed(3)})`);
+  }
+
+  // 9. DIME alignment stays on #2 strong in 2x2 formations (only strong-side 3x1 aligns on r3Strong).
+  {
+    const s2x2Show = m.engine.createSnap(setup(m, { seed: 5, los: 24, ballX: fld.CENTER_X, formation: "ucDoubles", concept: "smash", kill: "stick", coverage: "fireZone", shownShell: "0", personnel: "dime" }));
+    const dimeShow = s2x2Show.defense.find((d) => d.role === "DIME");
+    assert.ok(dimeShow && Math.abs(dimeShow.show.y - (s2x2Show.los + 2.2)) < 0.25, `2x2 ucDoubles/fireZone sh=0 DIME holds showPressure landmark (y=${dimeShow?.show.y.toFixed(2)})`);
+    const s2x2Base = m.engine.createSnap(setup(m, { seed: 5, los: 24, ballX: fld.CENTER_X, formation: "ucDoubles", concept: "smash", kill: "stick", coverage: "fireZone", shownShell: "2", personnel: "dime" }));
+    const dimeBase = s2x2Base.defense.find((d) => d.role === "DIME");
+    assert.ok(dimeBase && Math.abs(dimeBase.show.y - (s2x2Base.los + 5.0)) < 0.25, `2x2 ucDoubles/fireZone sh=2 DIME holds base landmark (y=${dimeBase?.show.y.toFixed(2)})`);
+  }
+
+  // 10. Pre-snap motion quality: no fast backpedal (>= 5.5 yd/s), no crab-shuffle (>= 5.0 yd/s),
+  // no one-frame 180-deg velocity reversal, no avoidance ping-pong, facing turn capped <= 0.3334 rad/tick
+  // with no arrival snap, and braking velocity carried bit-for-bit across snap().
+  {
+    const angDiff = (a, b) => {
+      let d = a - b;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return d;
+    };
+    for (const [date, bookId, trig, trigF] of [
+      ["2027-01-19", "mccarthy", null, 0],
+      ["2027-01-20", "mccarthy", "dummy", 60],
+      ["2027-01-20", "mccarthy", "dummy", 105],
+      ["2027-01-09", "mcvay", "hardCount", 105],
+      ["2027-01-03", "reid", null, 0],
+      ["2027-01-02", "shanahan", null, 0],
+    ]) {
+      const game = dailyOf(m, bookId, date);
+      const s = m.engine.createSnap({ ...m.game.snapSetup(game, game.scenarios[0]), playClock: 18 });
+      m.engine.command(s, { type: "set" });
+      const mo = createMotion();
+      const bef = createBefore();
+      const prevV = new Map();
+      const prevF = new Map();
+      const prevPF = new Map();
+      const vxFlip = new Map();
+      for (let f = 0; f < 300 && s.phase === "presnap"; f++) {
+        if (trig && f === trigF) m.engine.command(s, { type: trig });
+        m.engine.step(s, m.engine.DT);
+        if (s.phase !== "presnap") break;
+        const now = f * m.engine.DT;
+        const ctx = { state: s, huddle: false, fallers: null, deadFor: 0, replay: false, snap: f === 0 };
+        bef.update(s, { now, cut: f === 0, scale: 1, defense: null });
+        for (const d of s.defense) {
+          const led = bef.get(d.id);
+          const pose = mo.pose(d, ctx, now, null, led);
+          const spd = Math.hypot(d.vx || 0, d.vy || 0);
+          assert.ok(!(pose.kind === "backpedal" && spd >= 5.5), `${date}/${bookId} ${d.role} f=${f}: fast backpedal ${spd.toFixed(2)} yd/s`);
+          assert.ok(!(pose.kind === "shuffle" && spd >= 5.0), `${date}/${bookId} ${d.role} f=${f}: crab-shuffle ${spd.toFixed(2)} yd/s`);
+          const pf = prevF.get(d.id);
+          if (pf !== undefined) {
+            const stepRad = Math.abs(angDiff(d.facing, pf));
+            assert.ok(stepRad <= 0.3335, `${date}/${bookId} ${d.role} f=${f}: facing step ${stepRad.toFixed(4)} rad > 0.3334`);
+          }
+          prevF.set(d.id, d.facing);
+          const ppf = prevPF.get(d.id);
+          if (ppf !== undefined) {
+            const pSpin = Math.abs(angDiff(pose.face, ppf)) / m.engine.DT;
+            assert.ok(pSpin <= 22.0, `${date}/${bookId} ${d.role} f=${f}: pose spin ${pSpin.toFixed(2)} rad/s > 22`);
+          }
+          prevPF.set(d.id, pose.face);
+          const pv = prevV.get(d.id);
+          if (pv) {
+            const pSpd = Math.hypot(pv.vx, pv.vy);
+            const dv = Math.hypot(d.vx - pv.vx, d.vy - pv.vy);
+            if (pSpd >= 2.0 && spd >= 2.0) {
+              const dot = (d.vx * pv.vx + d.vy * pv.vy) / (pSpd * spd);
+              assert.ok(!(dot < -0.5 && dv >= 4.0), `${date}/${bookId} ${d.role} f=${f}: 1-frame 180 reversal dv=${dv.toFixed(2)} dot=${dot.toFixed(2)}`);
+            }
+            const sNow = d.vx > 2.0 ? 1 : d.vx < -2.0 ? -1 : 0;
+            const rec = vxFlip.get(d.id) || { s: 0, f: -99, n: 0 };
+            if (sNow && rec.s && sNow !== rec.s && f - rec.f <= 6) {
+              rec.n += 1;
+              assert.ok(rec.n < 3, `${date}/${bookId} ${d.role} f=${f}: 60 Hz avoidance ping-pong`);
+            } else if (f - rec.f > 10) {
+              rec.n = 0;
+            }
+            if (sNow) { rec.s = sNow; rec.f = f; }
+            vxFlip.set(d.id, rec);
+          }
+          prevV.set(d.id, { vx: d.vx || 0, vy: d.vy || 0 });
+        }
+      }
+    }
+    const gSnap = dailyOf(m, "mccarthy", "2027-01-20");
+    const sSnap = m.engine.createSnap({ ...m.game.snapSetup(gSnap, gSnap.scenarios[0]), playClock: 18 });
+    m.engine.command(sSnap, { type: "set" });
+    let checkedCarry = false;
+    for (let f = 0; f < 300 && sSnap.phase === "presnap"; f++) {
+      m.engine.step(sSnap, m.engine.DT);
+      const nb = sSnap.defense.find((d) => d.role === "NB");
+      const spd = Math.hypot(nb.vx || 0, nb.vy || 0);
+      if (sSnap.realign?.active && spd > 0.5 && spd < 3.0) {
+        const vxBefore = nb.vx;
+        const vyBefore = nb.vy;
+        m.engine.command(sSnap, { type: "snap" });
+        assert.equal(sSnap.phase, "live", "braking snap transitioned to live");
+        assert.equal(nb.vx, vxBefore, "braking defender carries vx bit-for-bit across snap()");
+        assert.equal(nb.vy, vyBefore, "braking defender carries vy bit-for-bit across snap()");
+        checkedCarry = true;
+        break;
+      }
+    }
+    assert.ok(checkedCarry, "verified braking defender velocity carry through snap()");
   }
 });

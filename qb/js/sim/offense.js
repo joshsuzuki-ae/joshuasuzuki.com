@@ -1146,7 +1146,7 @@ export function motionMen(formKey) {
   const f2 = at("f2");
   const f1 = at("f1");
   const motion = b2 && (b2.pos === "WR" || b2.pos === "RB") ? b2 : f2 && f2.pos === "WR" ? f2 : f1 && !f1.onBall ? f1 : null;
-  const shift = skill.find((s) => s.pos === "TE" && s.align === "inline" && (s.role === "f2" || s.role === "b2")) || null;
+  const shift = skill.find((s) => s.pos === "TE" && s.align === "inline" && (s.role === "f2" || s.role === "f3" || s.role === "b2")) || null;
   return { motion, shift };
 }
 
