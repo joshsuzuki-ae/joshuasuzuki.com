@@ -9397,8 +9397,10 @@ test("phone-size forward reach in captured.js holds trench lean to 1.25x while k
     return Math.hypot(pt[0] - a[0] - dx * t, pt[1] - a[1] - dy * t, pt[2] - a[2] - dz * t);
   };
 
-  // 1. Pre-snap three-point & two-point stances: laptop scales (1.00 / 1.14 / 1.25)
-  //    scale linearly, while 1.75 holds forward torso reach to 1.25 and keeps height & build.
+  // 1. Pre-snap stances: three-point stances stay identical to un-capped geometry
+  //    at every scale (down hand on turf, center hand on ball, centerSpot unchanged),
+  //    two-point stances hold forward reach to 1.25 at 1.75 while keeping height & build,
+  //    and 1.25 -> 1.30 moves smoothly (<= 0.02 yd beyond size ratio, <= 2 deg pitch).
   const rawDaily = JSON.parse(fs.readFileSync(path.join(root, "data", "first-snaps", "2026-12-28.json"), "utf8"));
   const dailySetup = gameSnapSetup({ options: { playbook: "shanahan" }, knobs: m.knobs.KNOBS }, unpack(rawDaily.books.shanahan).scenarios[0]);
   const sPre = m.engine.createSnap(dailySetup);
@@ -9406,7 +9408,7 @@ test("phone-size forward reach in captured.js holds trench lean to 1.25x while k
   m.engine.step(sPre, DT);
   const preCtx = { state: sPre, lead: 0, playDt: DT, huddle: false, fallers: new Set(), deadFor: 0, replay: false, snap: true };
   const byScale = new Map();
-  for (const scale of [1.0, 1.14, 1.25, 1.75]) {
+  for (const scale of [1.0, 1.14, 1.25, 1.3, 1.75]) {
     const mot = createMotion();
     const cap = m.captured.createCaptured(lib);
     const map = new Map();
@@ -9418,25 +9420,52 @@ test("phone-size forward reach in captured.js holds trench lean to 1.25x while k
     }
     byScale.set(scale, map);
   }
+  const fwdProj = (rec) => {
+    const fa = rec.pose.face ?? rec.p.facing;
+    return (rec.J.chest[0] - rec.J.pelvis[0]) * Math.cos(fa) + (rec.J.chest[1] - rec.J.pelvis[1]) * Math.sin(fa);
+  };
+  const pitchDeg = (rec) => Math.atan2(fwdProj(rec), rec.J.chest[2] - rec.J.pelvis[2]) * (180 / Math.PI);
   for (const id of ["o_C", "o_LG", "o_LT", "d_LDT", "d_RDT", "d_LE"]) {
-    const fwdProj = (rec) => {
-      const fa = rec.pose.face ?? rec.p.facing;
-      return (rec.J.chest[0] - rec.J.pelvis[0]) * Math.cos(fa) + (rec.J.chest[1] - rec.J.pelvis[1]) * Math.sin(fa);
-    };
     const r100 = byScale.get(1.0).get(id);
     const r114 = byScale.get(1.14).get(id);
     const r125 = byScale.get(1.25).get(id);
+    const r130 = byScale.get(1.3).get(id);
     const r175 = byScale.get(1.75).get(id);
     assert.ok(Math.abs(fwdProj(r114) / r114.J.k - fwdProj(r100) / r100.J.k) < 1e-12, `${id}: 1.14 normalized forward reach drifted`);
     assert.ok(Math.abs(fwdProj(r125) / r125.J.k - fwdProj(r100) / r100.J.k) < 1e-12, `${id}: 1.25 normalized forward reach drifted`);
-    assert.ok(Math.abs(fwdProj(r175) - fwdProj(r125)) < 1e-5, `${id}: 1.75 forward torso reach (${fwdProj(r175).toFixed(4)}) did not match 1.25 (${fwdProj(r125).toFixed(4)})`);
+    assert.ok(Math.abs(pitchDeg(r130) - pitchDeg(r125)) <= 2, `${id}: 1.25->1.30 pitch jumped ${Math.abs(pitchDeg(r130) - pitchDeg(r125)).toFixed(2)} deg`);
+    const ratio = 1.3 / 1.25;
+    for (const ptKey of ["pelvis", "chest", "neck", "head"]) {
+      const a = r125.J[ptKey], b = r130.J[ptKey];
+      const d = Math.hypot(b[0] - (r125.p.x + (a[0] - r125.p.x) * ratio), b[1] - (r125.p.y + (a[1] - r125.p.y) * ratio), b[2] - a[2] * ratio);
+      assert.ok(d <= 0.02, `${id} ${ptKey}: 1.25->1.30 moved ${d.toFixed(4)} yd beyond size ratio`);
+    }
     assert.ok(Math.abs(r175.J.k - 1.75 * r175.b.h) < 1e-12, `${id}: 1.75 height/scale k altered`);
     const torsoLen = Math.hypot(r175.J.chest[0] - r175.J.pelvis[0], r175.J.chest[1] - r175.J.pelvis[1], r175.J.chest[2] - r175.J.pelvis[2]);
     assert.ok(Math.abs(torsoLen - m.rig.DIM.torso * r175.J.k) < 1e-5, `${id}: 1.75 torso bone length distorted`);
+    if (r100.pose.kind === "three") {
+      assert.ok(Math.abs(fwdProj(r175) / r175.J.k - fwdProj(r100) / r100.J.k) < 1e-12, `${id}: three-point stance altered at 1.75`);
+      const minZ100 = Math.min(r100.J.arms[0].hand[2], r100.J.arms[1].hand[2]);
+      const minZ175 = Math.min(r175.J.arms[0].hand[2], r175.J.arms[1].hand[2]);
+      assert.ok(Math.abs(minZ175 / r175.J.k - minZ100 / r100.J.k) < 1e-12, `${id}: three-point down hand lifted off turf at 1.75`);
+    } else {
+      assert.ok(Math.abs(fwdProj(r175) - fwdProj(r125)) < 1e-5, `${id}: 1.75 forward torso reach (${fwdProj(r175).toFixed(4)}) did not match 1.25 (${fwdProj(r125).toFixed(4)})`);
+    }
+  }
+
+  // Catch pose stays uncapped at 1.75x (exact proportional scaling vs 1.00x).
+  {
+    const recP = sPre.offense.find((p) => p.pos === "WR") || sPre.offense[0];
+    const recB = m.rig.buildOf(recP);
+    const catchPose = { ...m.rig.basePose(), kind: "catch", face: Math.PI / 2, pitch: 0.35, pelvisF: 0.08 };
+    const jC100 = m.captured.createCaptured(lib).joints({ p: recP, uni: "SF", build: recB, pose: catchPose, x: recP.x, y: recP.y }, preCtx, 1, 1.0);
+    const jC175 = m.captured.createCaptured(lib).joints({ p: recP, uni: "SF", build: recB, pose: catchPose, x: recP.x, y: recP.y }, preCtx, 1, 1.75);
+    assert.ok(Math.abs((jC175.chest[1] - jC175.pelvis[1]) / jC175.k - (jC100.chest[1] - jC100.pelvis[1]) / jC100.k) < 1e-12, "catch pose should stay uncapped at 1.75x");
   }
 
   // 2. Opening 0.35 s after the snap at 1.75x: no OL-defender trunk overlap > 0.25 yd,
-  //    and engaged blockers still place hands on the defender they block.
+  //    smooth rise out of three-point stance with no pitch or hand pop, and engaged
+  //    blockers still place hands on the defender they block.
   const cases = [
     { name: "daily:2026-12-28/shanahan", setup: dailySetup, snapAt: 12 },
     {
@@ -9468,7 +9497,8 @@ test("phone-size forward reach in captured.js holds trench lean to 1.25x while k
     const mot = createMotion(), ap = createApart(), bef = createBefore(), ce = createCatchEase(), me = createMeshEase();
     const cap = m.captured.createCaptured(lib);
     const pc = { at: null, t: null, offense: null, tape: false, phase: null, rewound: false };
-    let now = 1, snapped = false, earlyMaxTr = 0;
+    let now = 1, snapped = false, earlyMaxTr = 0, maxDpitch = 0, maxDhand = 0;
+    const prev = new Map(), wasThree = new Set();
     for (let f = 0; f < 160 && s.phase !== "dead"; f++) {
       if (f === 0) m.engine.command(s, { type: "set" });
       if (!snapped && (f === c.snapAt || (c.snapAt === 12 && s.phase === "presnap" && m.engine.readyToSnap(s) && (!s.motion || s.motion.done)))) {
@@ -9495,6 +9525,17 @@ test("phone-size forward reach in captured.js holds trench lean to 1.25x while k
       ap.update(list, 1.75, DT, cut, s.phase !== "presnap", playDt);
       for (const it of list) it.J = cap.joints(it, ctx, now, 1.75);
       cap.placeHands(list, ctx, now);
+      for (const it of list) {
+        if (s.phase === "presnap" && it.pose.kind === "three") wasThree.add(it.p.id);
+        const pd = pitchDeg(it);
+        const h0 = it.J.arms[0].hand, h1 = it.J.arms[1].hand;
+        if (s.phase === "live" && s.t <= 0.35 + 1e-9 && wasThree.has(it.p.id) && prev.has(it.p.id)) {
+          const pv = prev.get(it.p.id);
+          maxDpitch = Math.max(maxDpitch, Math.abs(pd - pv.pd));
+          maxDhand = Math.max(maxDhand, Math.hypot(h0[0] - pv.h0[0], h0[1] - pv.h0[1], h0[2] - pv.h0[2]), Math.hypot(h1[0] - pv.h1[0], h1[1] - pv.h1[1], h1[2] - pv.h1[2]));
+        }
+        prev.set(it.p.id, { pd, h0: [...h0], h1: [...h1] });
+      }
       if (s.phase === "live" && s.t <= 0.35 + 1e-9) {
         for (let i = 0; i < list.length; i++) {
           const A = list[i];
@@ -9529,6 +9570,8 @@ test("phone-size forward reach in captured.js holds trench lean to 1.25x while k
       }
     }
     assert.ok(earlyMaxTr <= 0.25, `${c.name} at 1.75x had opening-snap OL-D trunk overlap ${earlyMaxTr.toFixed(3)} yd (> 0.25)`);
+    assert.ok(maxDpitch <= 12, `${c.name} at 1.75x popped trunk pitch ${maxDpitch.toFixed(2)} deg in one frame rising from three-point stance`);
+    assert.ok(maxDhand <= 0.3, `${c.name} at 1.75x popped a hand ${maxDhand.toFixed(3)} yd in one frame rising from three-point stance`);
   }
   assert.ok(engHandPairs > 100 && engHandHits / engHandPairs >= 0.85, `engaged blocker hand contact at 1.75x dropped to ${engHandHits}/${engHandPairs}`);
 });

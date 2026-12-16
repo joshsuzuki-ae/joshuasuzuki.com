@@ -59,8 +59,9 @@ const UPPER = [CHEST, NECK, HEAD, HEAD_TOP, HEAD_FRONT, 14, 15, 16, 17, 18, 19, 
 // 1.25x world extent so phone-portrait linemen keep height and build without
 // projecting through the man across from them.
 const REACH_CAP = 1.25;
-const TRENCH_POSE = { three: 1, two: 1, block: 1, rush: 1 };
-const REACH_SKIP = { down: 1, throw: 1, load: 1, pocket: 1, qbUnder: 1, qbGun: 1, celebrate: 1, clap: 1, dejected: 1, up: 1, over: 1, pump: 1 };
+const THREE_RISE = 0.22;
+const TRENCH_POSE = { block: 1, rush: 1 };
+const REACH_SKIP = { down: 1, throw: 1, load: 1, pocket: 1, catch: 1, three: 1, qbUnder: 1, qbGun: 1, celebrate: 1, clap: 1, dejected: 1, up: 1, over: 1, pump: 1 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (a, b, x) => {
   const t = clamp((x - a) / (b - a), 0, 1);
@@ -974,12 +975,15 @@ function bend(P, hip, knee, ankle, k) {
 
 // Above REACH_CAP (1.25x), hold forward trunk and pelvis reach to the 1.25x
 // world extent while keeping full height, build, gaze level, and arm elevation.
-function capReach(P, pose, scale, posePf, w) {
+function capReach(P, pose, scale, posePf, w, capW = 1) {
   if (scale <= REACH_CAP) return P;
   const kind = pose.kind;
   if (REACH_SKIP[kind]) return P;
-  const s = REACH_CAP / scale;
-  const ramp = smooth(REACH_CAP, REACH_CAP + 0.25, scale);
+  const rt = clamp((scale - REACH_CAP) / 0.25, 0, 1);
+  const ramp = rt * rt * rt * (rt * (rt * 6 - 15) + 10);
+  const kScale = ramp * capW;
+  const sRaw = REACH_CAP / scale;
+  const s = kScale >= 1 ? sRaw : 1 + (sRaw - 1) * kScale;
   let pf = P[PELVIS * 3];
   let shiftF = 0;
   // While rising out of a stance at the snap, keep the stride-mixed pelvis from
@@ -1005,8 +1009,8 @@ function capReach(P, pose, scale, posePf, w) {
     const r = Math.hypot(df, dz);
     if (r > 1e-4) {
       const a0 = Math.atan2(df, dz);
-      const a1 = Math.asin(clamp((df / r) * s, -1, 1));
-      const da = a1 - a0;
+      const a1 = Math.asin(clamp((df / r) * sRaw, -1, 1));
+      const da = kScale >= 1 ? a1 - a0 : (a1 - a0) * kScale;
       const ca = Math.cos(da);
       const sa = Math.sin(da);
       const hfx = P[HEAD_FRONT * 3] - P[HEAD * 3];
@@ -1156,7 +1160,7 @@ export function createCaptured(lib) {
     const build = it.build || (it.build = buildOf(p, it.uni));
     let r = recs.get(p.id);
     if (!r) {
-      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), from: new Float32Array(N * 3), fromV: new Float32Array(N * 3), cross: false, fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0 };
+      r = { t: now, x: it.x, y: it.y, ph: (hashId(p.id) % 97) / 97, idle: (hashId(p.id) % 53) / 13, sp: 0, drive: 0, hold: null, holdV: 0, fast: null, steps: 0, key: "", w: 0, off: new Float32Array(N * 3), from: new Float32Array(N * 3), fromV: new Float32Array(N * 3), cross: false, fade: 1, out: new Float32Array(N * 3), prev: new Float32Array(N * 3), has: false, hasPrev: false, stood: null, vel: null, over0: 0, lead: 1, gait: "", floored: 0, rise: -1, turn: 0, turned: -9, over: BLEND, down: null, rose: null, bow: 0, fromThree: 0 };
       recs.set(p.id, r);
     }
     const dt = clamp(now - r.t, 0, 0.1);
@@ -1569,7 +1573,11 @@ export function createCaptured(lib) {
     // takes were walked with it up).
     r.bow += ((pose.low && !going && !floored ? BOW * (1 - smooth(BOWS[0], BOWS[1], r.sp)) : 0) - r.bow) * (jump ? 1 : 1 - Math.exp(-dt * 5));
     if (r.bow > 0.01) bow(P, r.bow);
-    if (scale > REACH_CAP && !going && !floored && r.rise < 0 && !key.endsWith(":catch")) capReach(P, pose, scale, posePf, w);
+    if (kind === "three") r.fromThree = 1;
+    else if (jump || r.fromThree <= 0) r.fromThree = 0;
+    else r.fromThree = Math.max(0, r.fromThree - (ctx.playDt !== undefined ? Math.max(0, ctx.playDt) : dt) / THREE_RISE);
+    const capW = r.fromThree > 0 ? smooth(0, 1, 1 - r.fromThree) : 1;
+    if (scale > REACH_CAP && !going && !floored && r.rise < 0 && !key.endsWith(":catch")) capReach(P, pose, scale, posePf, w, capW);
 
     // A change of what he is made of is eased, never cut: the difference
     // between how he was drawn and what he is now is kept, and let go over a
