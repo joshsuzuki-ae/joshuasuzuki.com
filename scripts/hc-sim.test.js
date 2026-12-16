@@ -900,7 +900,9 @@ test("runs answer the box, the side, and what the defense expects", async () => 
 test("the Shovel Option: he flips it under an end who chases and lets it ride when the end sits", async () => {
   const m = await modules();
   const call = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunTrey", dir: 1, play: "shovel-option" });
-  const t = { chased: 0, sat: 0, flipChased: 0, flipSat: 0, yards: 0, n: 160, flipAt: 0, flips: 0 };
+  // Re-centred on the 10,400-snap long-run mean (4.99 yd/call, width 0.8 kept: 4.6..5.4) with n = 600
+  // so a regression back to pre-fix placement (4.48 on these 600 seeds) falls under the 4.6 floor.
+  const t = { chased: 0, sat: 0, flipChased: 0, flipSat: 0, yards: 0, n: 600, flipAt: 0, flips: 0 };
   for (let i = 0; i < t.n; i++) {
     const dc = m.defenseAi.createCoordinator(m.random.createRng(`shovel${i}`));
     const defense = m.defenseAi.callDefense(dc, SIT, call, m.knobs.KNOBS);
@@ -925,7 +927,7 @@ test("the Shovel Option: he flips it under an end who chases and lets it ride wh
   assert.ok(t.flipSat / t.sat < 0.2, `end sitting: flipped ${t.flipSat} of ${t.sat}`);
   // The engine flips it at the end of the ride.
   assert.ok(Math.abs(t.flipAt / t.flips - 1) < 0.08, `flipped at ${(t.flipAt / t.flips).toFixed(2)} s`);
-  assert.ok(t.yards / t.n > 3.6 && t.yards / t.n < 4.4, `${(t.yards / t.n).toFixed(1)} yards a call`);
+  assert.ok(t.yards / t.n > 4.6 && t.yards / t.n < 5.4, `${(t.yards / t.n).toFixed(1)} yards a call`);
 });
 
 test("substitutions: traits reach the engine, legs tire and the bench recovers", async () => {
@@ -6902,6 +6904,76 @@ test("2D dead-ball catch-tackle ease keeps downed tackle pairs smooth and paused
   assert.deepEqual(cam, camStart, "3D camera pose must not move when dt=0 under a paused overlay");
   const picSrc = fs.readFileSync(path.join(ROOT, "hc/js/picture.js"), "utf8");
   assert.match(picSrc, /easeCamera\(cam,\s*goal,\s*paused\s*\?\s*0\s*:\s*dt,\s*snapNext\)/, "picture.js must pass paused ? 0 : dt to easeCamera");
+});
+
+test("Shovel Option flip from a clean pocket to an open man completes at least 85% at release", async () => {
+  const m = await modules();
+  const { FIELD_WIDTH } = await load("qb/js/sim/field.js");
+  const COVS = [
+    "cover0", "cover1", "cover1Blitz", "cover2", "tampa2", "twoMan", "cover3",
+    "cover4", "cover6", "cover3Match", "palms", "cover1Dog", "fireZone", "simPressure",
+  ];
+  const sit = { down: 2, togo: 7, los: 35, ballX: FIELD_WIDTH / 2 };
+  const call = m.call.normalizeCall({ book: "reid", personnel: "11", formation: "gunTrey", dir: 1, play: "shovel-option" });
+  let relCleanOpen = 0;
+  let relCleanComp = 0;
+  let meshCleanOpen = 0;
+  let meshCleanComp = 0;
+  let ints = 0;
+  for (let i = 0; i < 840; i++) {
+    const cov = COVS[i % COVS.length];
+    const defense = m.defenseAi.callDefense(m.defenseAi.createCoordinator(m.random.createRng(`shovelRule:dc:${i}`)), sit, call, m.knobs.KNOBS, { coverage: cov });
+    const play = m.snap.createPlay({ call, defense, sit, seed: `shovelRule:${i}` });
+    const r = m.snap.runToEnd(play);
+    const ti = play.state.throwInfo;
+    if (!ti || ti.throwaway) continue;
+    const row = ti.readSnapshot ? ti.readSnapshot.find((x) => x.id === ti.targetId) : null;
+    const sep = row ? row.sep : 0;
+    if (sep < 3) continue;
+    const aiP = play.ai.threw ? play.ai.threw.pressure : ti.pressure;
+    if (ti.pressure === "clean") {
+      relCleanOpen += 1;
+      if (r.kind === "complete") relCleanComp += 1;
+      if (r.kind === "int") ints += 1;
+    }
+    if (aiP === "clean") {
+      meshCleanOpen += 1;
+      if (r.kind === "complete") meshCleanComp += 1;
+    }
+  }
+  assert.ok(relCleanOpen >= 25, `expected >= 25 clean-release open flips, got ${relCleanOpen}`);
+  assert.ok(relCleanComp / relCleanOpen >= 0.85, `clean-release shovel flips: ${relCleanComp}/${relCleanOpen} (${((100 * relCleanComp) / relCleanOpen).toFixed(1)}%) < 85%`);
+  assert.ok(meshCleanOpen >= 300, `expected >= 300 mesh-clean open flips, got ${meshCleanOpen}`);
+  assert.ok(meshCleanComp / meshCleanOpen >= 0.78, `mesh-clean shovel flips: ${meshCleanComp}/${meshCleanOpen} (${((100 * meshCleanComp) / meshCleanOpen).toFixed(1)}%) < 78%`);
+  assert.equal(ints, 0, `clean-release open shovel flips must not be intercepted (got ${ints})`);
+});
+
+test("Flea Flicker late checkdown against zone sees a waiting defender: <= 4% picked over 300 snaps", async () => {
+  const m = await modules();
+  const { FIELD_WIDTH } = await load("qb/js/sim/field.js");
+  const ZONE_COVS = ["cover2", "tampa2", "cover3", "cover4", "cover6", "palms", "cover3Match"];
+  const sit = { down: 2, togo: 7, los: 35, ballX: FIELD_WIDTH / 2 };
+  const call = m.call.normalizeCall({ book: "johnson", personnel: "11", formation: "ucDoubles", dir: 1, play: "flea-flicker" });
+  let checkdowns = 0;
+  let checkdownComp = 0;
+  let checkdownInts = 0;
+  for (let i = 0; i < 300; i++) {
+    const cov = ZONE_COVS[i % ZONE_COVS.length];
+    const defense = m.defenseAi.callDefense(m.defenseAi.createCoordinator(m.random.createRng(`fleaE:${i}:dc`)), sit, call, m.knobs.KNOBS, { coverage: cov });
+    const play = m.snap.createPlay({ call, defense, sit, seed: `fleaE:${i}` });
+    const r = m.snap.runToEnd(play);
+    const th = play.ai.threw;
+    if (!th || !th.id) continue;
+    const rec = play.state.byId[th.id];
+    if (!rec || !rec.route || !rec.route.check) continue;
+    checkdowns += 1;
+    if (r.kind === "complete") checkdownComp += 1;
+    else if (r.kind === "int") checkdownInts += 1;
+  }
+  assert.ok(checkdowns >= 100, `expected >= 100 Flea Flicker zone checkdowns, got ${checkdowns}`);
+  assert.ok(checkdownInts <= 5, `Flea Flicker zone checkdowns intercepted ${checkdownInts} of ${checkdowns} (> 5)`);
+  assert.ok(checkdownInts / checkdowns <= 0.04, `Flea Flicker zone checkdown INT rate ${checkdownInts}/${checkdowns} (${((100 * checkdownInts) / checkdowns).toFixed(2)}%) > 4%`);
+  assert.ok(checkdownComp / checkdowns >= 0.55, `Flea Flicker zone checkdown completion ${checkdownComp}/${checkdowns} (${((100 * checkdownComp) / checkdowns).toFixed(1)}%) < 55%`);
 });
 
 

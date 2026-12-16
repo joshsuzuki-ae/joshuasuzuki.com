@@ -91,6 +91,10 @@ const BRACKET_COST = 0.22; // window discount when two defenders bracket a downf
 const PA_IN_BREAKERS = new Set(["dig"]);
 const PA_NOBITE_BAR = 0.14; // extra window required on a PA in-breaker when underneath defenders didn't bite
 const PA_NOBITE_LOOK = 0.15; // seconds before coming off a PA in-breaker when linebackers stayed at depth
+const CHECK_LEAD_RANGE = 3.0; // yards from a checkdown's lead point inside which a waiting defender shortens his lead
+const CHECK_LEAD_PULL = 0.68; // max share of a checkdown's lead pulled back toward the back away from a waiting defender
+const CHECK_WAIT_RANGE = 2.5; // yards from a checkdown's catch point inside which a waiting defender discounts the window
+const CHECK_WAIT_COST = 0.85; // window discount when a coverage defender sits waiting at a checkdown's catch point
 
 // `dice` is his own stream (snap.js seeds it from the snap's seed), never the snap's: the engine's dice stay
 // the engine's (scripts/qb-state-dice.test.js).
@@ -158,16 +162,58 @@ function paNoBite(state, r) {
   return maxBite <= 0.35;
 }
 
+// On a checkdown, a zone defender parked in front of the back reads open in catchContest when
+// he drifts slowly upfield, yet leading the back forward throws straight into his chest. Pull the
+// lead back toward the back away from a waiting defender and discount the window when one sits
+// at the catch point.
+function checkdownAdjustment(state, r, P0) {
+  if (!r || !r.route || !r.route.check) return { dx: 0, dy: 0, cost: 0 };
+  const lx = P0.x - r.x;
+  const ly = P0.y - r.y;
+  const leadLen = hypot(lx, ly);
+  let minAhead = Infinity;
+  const waiters = [];
+  for (const d of state.defense) {
+    if (d.rush && d.rush.phase !== "dropped") continue;
+    const dP0 = hypot(d.x - P0.x, d.y - P0.y);
+    const away = dP0 > 1e-4 ? ((d.x - P0.x) * d.vx + (d.y - P0.y) * d.vy) / dP0 : 0;
+    if (away > 3.0) continue;
+    waiters.push({ d, dP0 });
+    const dR = hypot(d.x - r.x, d.y - r.y);
+    if (dP0 < dR && dP0 < minAhead) minAhead = dP0;
+  }
+  let dx = 0;
+  let dy = 0;
+  if (leadLen > 0.3 && minAhead < CHECK_LEAD_RANGE) {
+    const pull = CHECK_LEAD_PULL * clamp((CHECK_LEAD_RANGE - minAhead) / (CHECK_LEAD_RANGE - 0.8), 0, 1);
+    dx = -lx * pull;
+    dy = -ly * pull;
+  }
+  const px = P0.x + dx;
+  const py = P0.y + dy;
+  let minWait = Infinity;
+  for (const w of waiters) {
+    const dP = hypot(w.d.x - px, w.d.y - py);
+    const dWait = Math.min(dP, w.dP0);
+    if (dWait < minWait) minWait = dWait;
+  }
+  const cost = minWait < CHECK_WAIT_RANGE ? CHECK_WAIT_COST * clamp((CHECK_WAIT_RANGE - minWait) / (CHECK_WAIT_RANGE - 0.6), 0, 1) : 0;
+  return { dx, dy, cost };
+}
+
 // How open a throw to `r` looks. The picture is the engine's own (readSnapshot `open`: the contest at the
 // catch point, 0.7 when the first defender who can get there arrives with the ball), the same one the
 // answer keys and the grade read; where the ball would be caught is the engine's lead (leadPoint).
 export function windowFor(state, r, type, snapshot = readSnapshot(state)) {
   const qb = state.qb;
-  const P = leadPoint(state, r, type);
+  const P0 = leadPoint(state, r, type);
+  const adj = checkdownAdjustment(state, r, P0);
+  const P = adj.dx || adj.dy ? { x: P0.x + adj.dx, y: P0.y + adj.dy } : P0;
   const dist = hypot(P.x - qb.x, P.y - qb.y);
   const T = Math.max(0.18, dist / throwSpeed(type, dist, state.knobs.arm));
   const seen = snapshot.find((x) => x.id === r.id);
   let open = seen ? seen.open : 0;
+  if (adj.cost > 0 && open > 0) open = Math.max(0, open - adj.cost);
   const depth = P.y - state.los;
   // Bracket / second-defender discount on downfield throws when two defenders bracket the catch point.
   if (open > 0 && depth > 12) {
@@ -181,7 +227,8 @@ export function windowFor(state, r, type, snapshot = readSnapshot(state)) {
   const sideline = state.stopClock ? STOP_CLOCK_SIDELINE : SIDELINE;
   const noRoom = P.x < sideline || P.x > FIELD_WIDTH - sideline;
   if (noRoom) open = 0;
-  return { P, T, dist, depth, sep: seen ? seen.sep : 0, open, noRoom };
+  const lead = adj.dx || adj.dy ? { x: adj.dx, y: adj.dy } : null;
+  return { P, T, dist, depth, sep: seen ? seen.sep : 0, open, noRoom, lead };
 }
 
 // Whether the route is far enough along to throw: the engine's rule, the one
@@ -231,7 +278,7 @@ function look(ai, state, r, { glance = false } = {}) {
   // point so he doesn't hallucinate an open first-read throw into blanketed coverage.
   const errScale = pressure === "clean" && b.err > 0 && w.open < 0.35 ? clamp(w.open / 0.35, 0.35, 1) : 1;
   const seen = w.open + under;
-  const view = { id: r.id, type, open: w.dist > p.arm ? -1 : seen + b.err * errScale + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t, noRoom: w.noRoom };
+  const view = { id: r.id, type, open: w.dist > p.arm ? -1 : seen + b.err * errScale + jitter, real: w.open, depth: w.depth, dist: w.dist, t: state.t, noRoom: w.noRoom, lead: w.lead };
   ai.seen.set(r.id, view);
   return view;
 }
@@ -249,6 +296,10 @@ function inTheLane(state, r) {
     if (inside > LANE_NEAR && inside < LANE_FAR && d.y >= state.los && d.y <= P.y + LANE_DEEP) return true;
   }
   return false;
+}
+
+function isShovelFlip(state, id) {
+  return !!(state.drop && state.drop.shovel && id && state.byId[id] && state.byId[id].routeKey === "shovel");
 }
 
 function playFamily(state) {
@@ -424,12 +475,14 @@ function throwIt(ai, state, view, why) {
     }
   }
   // He is a starter, not a surgeon: every throw is a little off the spot,
-  // more the farther it goes (a screen is a toss). The long ball is the
-  // hardest one to place.
+  // more the farther it goes (a screen or a shovel flip is a toss). The long
+  // ball is the hardest one to place.
   const far = view.dist || 0;
   const past = Math.max(0, far - 36);
-  const sd = (playFamily(state) === "screen" ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + past * past * 0.0045;
-  const offset = sd > 0 ? { x: ai.dice.gauss(0, sd), y: ai.dice.gauss(0, sd * 1.2) } : null;
+  const toss = playFamily(state) === "screen" || isShovelFlip(state, view.id);
+  const sd = (toss ? 0 : PLACEMENT_SHORT + (PLACEMENT - PLACEMENT_SHORT) * clamp((far - 8) / 8, 0, 1)) + Math.max(0, far - FAR) * (0.14 - 0.13 * ai.profile.deepBall) + past * past * 0.0045;
+  const err = sd > 0 ? { x: ai.dice.gauss(0, sd), y: ai.dice.gauss(0, sd * 1.2) } : null;
+  const offset = view.lead ? { x: view.lead.x + (err ? err.x : 0), y: view.lead.y + (err ? err.y : 0) } : err;
   if (!command(state, { type: "throw", id: view.id, throwType: view.type, offset })) return false;
   ai.threw = { id: view.id, why, open: view.open, real: view.real, t: state.t, pressure: state.pressure.level, deep: sd > 0.8 };
   note(ai, state, "throw", { id: view.id, why });
