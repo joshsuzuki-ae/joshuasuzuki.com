@@ -1241,7 +1241,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /openChoice\(app\.pocket, s\.t\)/);
   assert.match(src["main.js"], /type: "escape", dir: -1, decidedAt: at \}.*type: "run", decidedAt: at \}/);
   // The players are the world's (the modeled character, with the ones drawn in code as its last rung), and its credit lines show on the menu.
-  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, players, motion, calmCrowd \}\)/);
+  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, players, motion, calmCrowd, vibrant \}\)/);
   assert.match(src["picture.js"], /\{ rung: 3, ratio: 1 \},\n  \{ rung: BOTTOM, ratio: 1 \},/, "below the far copies comes the rung with the players drawn in code, then fewer pixels");
   assert.match(src["picture.js"], /export \{ CREDITS \}/);
   // The world keeps other men's bodies this far from the eyes of the player the camera is in; a lens that starts further out than that would cut into them.
@@ -3263,4 +3263,19 @@ test("P25-1 drag-off cancel on floating receiver chip aborts bullet and lob whil
   assert.match(mainSrc, /function finishHoldThrow\(ev = null\) \{[\s\S]*if \(checkHoldDrag\(ev\)\) return false;[\s\S]*throwTo\(rec\.id, "bullet"\);/, "pointerup checks drag-off before firing bullet throw");
   assert.match(mainSrc, /beginHoldThrow\(chip\.dataset\.targetId, chip, ev\);/, "chip pointerdown forwards event to beginHoldThrow");
   assert.match(mainSrc, /if \(pick\) return beginHoldThrow\(pick\.id, pick\.el, ev\);/, "near-chip canvas pointerdown forwards event to beginHoldThrow");
+});
+
+test("first-person vibrant realistic color scheme: opt-in vibrant world flag, cohesive broadcast HUD, and QB1 default isolation", () => {
+  const picSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "picture.js"), "utf8");
+  const gamedayIndexSrc = fs.readFileSync(path.join(ROOT, "qb", "js", "gameday", "index.js"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  const playCardSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "play-card.js"), "utf8");
+
+  assert.match(picSrc, /calmCrowd = true, vibrant = true/, "first person opts into both calmCrowd and vibrant realistic lighting by default");
+  assert.match(picSrc, /createWorld\(canvas, \{ antialias, players, motion, calmCrowd, vibrant \}\)/, "picture forwards calmCrowd and vibrant to shared world");
+  assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd overrides");
+  assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 8px;/, "first person applies cohesive broadcast scorebug/clockbug styling");
+  assert.match(css, /\.fp-pw-concept \{[\s\S]*\.fp-pw-protection \{/, "play-card playcall chips carry subtle semantic tints");
+  assert.match(css, /\.fp-all22-cov \{[\s\S]*rgba\(79, 155, 255, 0\.2\)/, "All-22 coverage pill uses crisp sapphire broadcast badge");
+  assert.match(playCardSrc, /fill: "#faf9f5"/, "play card uses crisp ivory sideline card surface");
 });

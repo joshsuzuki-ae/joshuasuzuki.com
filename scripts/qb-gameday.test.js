@@ -2529,3 +2529,74 @@ test("stadium crowdTone: default broadcast look is unchanged; calmCrowd desatura
     assert.ok(calm.shirtWash >= 0.6 && calm.washAlpha >= 0.15 && calm.blurLower > base.blurLower, `${time}: calmCrowd desaturates and softens crowd noise`);
   }
 });
+
+test("vibrant first-person palette: opt-in atmosphere, emerald turf, warm calm stands, and architectural tones leave default broadcast unchanged", async () => {
+  const { atmosphereFor } = await import("../qb/js/gameday/atmosphere.js");
+  const { PALETTES } = await import("../qb/js/gameday/field-paint.js");
+  const { crowdTone, stadiumPalette } = await import("../qb/js/gameday/stadium.js");
+
+  // 1. Default broadcast palettes & atmospheres stay exact.
+  assert.deepEqual(PALETTES.day, { a: "#4e8d3a", b: "#437c33", apron: "#3a6b2e", line: "#f4f5f0", noise: 0.1 });
+  assert.deepEqual(PALETTES.night, { a: "#39853f", b: "#317538", apron: "#27592d", line: "#ffffff", noise: 0.08 });
+  assert.equal(atmosphereFor({ time: "day", weather: "clear" }).palette, "day");
+  assert.equal(atmosphereFor({ time: "dusk", weather: "clear" }).palette, "day");
+  assert.equal(atmosphereFor({ time: "night", weather: "clear" }).palette, "night");
+
+  // 2. Vibrant first-person palettes are rich emerald with distinct mowed stripe contrast and crisp white lines.
+  const hexRgb = (hex) => {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  for (const key of ["fpDay", "fpDusk", "fpNight"]) {
+    const p = PALETTES[key];
+    assert.ok(p, `${key} turf palette exists`);
+    const [ar, ag, ab] = hexRgb(p.a);
+    const [br, bg, bb] = hexRgb(p.b);
+    assert.ok(ag > ar * 1.8 && ag > ab * 1.8, `${key}: light stripe is natural emerald green (${p.a})`);
+    assert.ok(bg > br * 1.8 && bg > bb * 1.8, `${key}: dark stripe is natural emerald green (${p.b})`);
+    assert.ok(ag - bg >= 20, `${key}: mowed stripes have crisp contrast (${ag} vs ${bg})`);
+    assert.ok(/^#fff/i.test(p.line), `${key}: yard lines are bright white (${p.line})`);
+  }
+
+  // 3. Vibrant atmospheres lift exposure, clear distance fog, warm golden-hour dusk sky, and preserve weather distinctions.
+  for (const time of ["day", "dusk", "night"]) {
+    for (const weather of ["clear", "rain", "snow"]) {
+      const def = atmosphereFor({ time, weather });
+      const vib = atmosphereFor({ time, weather }, { vibrant: true });
+      assert.ok(vib.key.endsWith("|v") && !def.key.endsWith("|v"), `${time}/${weather}: distinct cache key`);
+      assert.ok(vib.fog.near > def.fog.near, `${time}/${weather}: vibrant pushes haze back (${vib.fog.near} > ${def.fog.near})`);
+      assert.ok(vib.exposure > def.exposure, `${time}/${weather}: vibrant lifts exposure (${vib.exposure} > ${def.exposure})`);
+      assert.ok(PALETTES[vib.palette], `${time}/${weather}: vibrant references valid turf palette ${vib.palette}`);
+    }
+  }
+  const vDay = atmosphereFor({ time: "day", weather: "clear" }, { vibrant: true });
+  const vDusk = atmosphereFor({ time: "dusk", weather: "clear" }, { vibrant: true });
+  const vNight = atmosphereFor({ time: "night", weather: "clear" }, { vibrant: true });
+  assert.ok(vDay.rim && vDusk.rim, "day and dusk vibrant lighting include soft sky-bounce fill for dark uniforms");
+  assert.ok(vDusk.sky.mid[0] > vDusk.sky.mid[2], "dusk mid-sky above stadium rim carries warm golden-hour glow");
+  assert.ok(vNight.banks === 1 && vNight.pool && vNight.crowd < vDay.crowd, "night keeps bright field lights with darker atmospheric bowl");
+
+  // 4. Vibrant calm stands stay smooth/calm while eliminating the dark grey slate crush, and canopy soffit gets neutral emissive.
+  for (const time of ["day", "dusk", "night"]) {
+    const defAtm = atmosphereFor({ time, weather: "clear" });
+    const vibAtm = atmosphereFor({ time, weather: "clear" }, { vibrant: true });
+    const base = crowdTone(defAtm, false, false);
+    const legacyCalm = crowdTone(defAtm, true, false);
+    const vibCalm = crowdTone(vibAtm, true, true);
+    assert.ok(vibCalm.blurLower > base.blurLower && vibCalm.blurUpper > base.blurUpper, `${time}: vibrant calm keeps soft blur to prevent confetti shimmer`);
+    assert.ok(vibCalm.shirtWash < legacyCalm.shirtWash && vibCalm.washAlpha < legacyCalm.washAlpha, `${time}: vibrant calm removes heavy dark slate wash`);
+    assert.ok(vibCalm.ribbon > legacyCalm.ribbon && vibCalm.wall > legacyCalm.wall, `${time}: vibrant calm restores crisp ribbon and field wall contrast`);
+    if (time !== "night") {
+      assert.ok(vibCalm.lower > legacyCalm.lower && vibCalm.lower < base.lower, `${time}: vibrant calm sits cleanly between crushed grey and raw broadcast`);
+    }
+    const defSp = stadiumPalette(defAtm, false);
+    const vibSp = stadiumPalette(vibAtm, true);
+    assert.equal(defSp.canopyEmissive, 0, `${time}: default stadium canopy has no emissive override`);
+    assert.ok(vibSp.canopyEmissive > 0, `${time}: vibrant stadium canopy soffit stays neutral architectural steel instead of green grass bounce`);
+    if (time !== "night") {
+      const r = (vibSp.concrete >> 16) & 255;
+      const b = vibSp.concrete & 255;
+      assert.ok(r > b, `${time}: vibrant sunlit architectural concrete leans warm stone instead of cold grey`);
+    }
+  }
+});

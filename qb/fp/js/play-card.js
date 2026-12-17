@@ -259,20 +259,20 @@ export function renderPlayCard(diagram, { onClose } = {}) {
 
   const svg = svgEl("svg", { class: "fp-play-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${diagram.title} offensive routes` });
 
-  // Laminated ivory card surface.
-  svg.append(svgEl("rect", { x: 0, y: 0, width: W, height: H, rx: 8, fill: "#f4f0e4" }));
+  // Crisp laminated ivory-white sideline play card surface.
+  svg.append(svgEl("rect", { x: 0, y: 0, width: W, height: H, rx: 8, fill: "#faf9f5" }));
 
   // Sidelines.
-  svg.append(svgEl("line", { x1: sx(0), y1: 6, x2: sx(0), y2: H - 6, stroke: "#d4ceb8", "stroke-width": 1.2 }));
-  svg.append(svgEl("line", { x1: sx(FIELD_WIDTH), y1: 6, x2: sx(FIELD_WIDTH), y2: H - 6, stroke: "#d4ceb8", "stroke-width": 1.2 }));
+  svg.append(svgEl("line", { x1: sx(0), y1: 6, x2: sx(0), y2: H - 6, stroke: "#cbd7e8", "stroke-width": 1.2 }));
+  svg.append(svgEl("line", { x1: sx(FIELD_WIDTH), y1: 6, x2: sx(FIELD_WIDTH), y2: H - 6, stroke: "#cbd7e8", "stroke-width": 1.2 }));
 
   // 5-yard horizontal reference lines ahead of the line of scrimmage.
   for (let d = 5; d <= 20; d += 5) {
     const fy = diagram.los + d;
     if (fy > diagram.maxY - 0.5) break;
     const py = sy(fy);
-    svg.append(svgEl("line", { x1: sx(0), y1: py.toFixed(1), x2: sx(FIELD_WIDTH), y2: py.toFixed(1), stroke: "#ded8c6", "stroke-width": 1, "stroke-dasharray": "3 3" }));
-    const lbl = svgEl("text", { x: 4, y: (py + 3).toFixed(1), fill: "#837b66", "font-size": 8.5, "font-weight": 700, "font-family": "ui-monospace, monospace" });
+    svg.append(svgEl("line", { x1: sx(0), y1: py.toFixed(1), x2: sx(FIELD_WIDTH), y2: py.toFixed(1), stroke: "#dce5f2", "stroke-width": 1, "stroke-dasharray": "3 3" }));
+    const lbl = svgEl("text", { x: 4, y: (py + 3).toFixed(1), fill: "#627694", "font-size": 8.5, "font-weight": 700, "font-family": "ui-monospace, monospace" });
     lbl.textContent = `+${d}`;
     svg.append(lbl);
   }
@@ -284,22 +284,22 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     const py = sy(fy);
     for (const hx of [HASH_LEFT, HASH_RIGHT]) {
       const px = sx(hx);
-      svg.append(svgEl("line", { x1: (px - 2.5).toFixed(1), y1: py.toFixed(1), x2: (px + 2.5).toFixed(1), y2: py.toFixed(1), stroke: "#cbc4b0", "stroke-width": 1 }));
+      svg.append(svgEl("line", { x1: (px - 2.5).toFixed(1), y1: py.toFixed(1), x2: (px + 2.5).toFixed(1), y2: py.toFixed(1), stroke: "#bccbe0", "stroke-width": 1 }));
     }
   }
 
   // Goal line when inside the red zone.
   if (100 > diagram.minY && 100 <= diagram.maxY) {
     const gy = sy(100);
-    svg.append(svgEl("line", { x1: sx(0), y1: gy.toFixed(1), x2: sx(FIELD_WIDTH), y2: gy.toFixed(1), stroke: "#b45309", "stroke-width": 2 }));
-    const gl = svgEl("text", { x: W - 18, y: (gy - 3).toFixed(1), fill: "#b45309", "font-size": 8.5, "font-weight": 800, "font-family": "ui-monospace, monospace" });
+    svg.append(svgEl("line", { x1: sx(0), y1: gy.toFixed(1), x2: sx(FIELD_WIDTH), y2: gy.toFixed(1), stroke: "#c2590a", "stroke-width": 2 }));
+    const gl = svgEl("text", { x: W - 18, y: (gy - 3).toFixed(1), fill: "#c2590a", "font-size": 8.5, "font-weight": 800, "font-family": "ui-monospace, monospace" });
     gl.textContent = "GL";
     svg.append(gl);
   }
 
   // Line of scrimmage.
   const losY = sy(diagram.los);
-  svg.append(svgEl("line", { x1: sx(0), y1: losY.toFixed(1), x2: sx(FIELD_WIDTH), y2: losY.toFixed(1), stroke: "#2b59b5", "stroke-width": 1.8, opacity: 0.7 }));
+  svg.append(svgEl("line", { x1: sx(0), y1: losY.toFixed(1), x2: sx(FIELD_WIDTH), y2: losY.toFixed(1), stroke: "#2563eb", "stroke-width": 1.8, opacity: 0.78 }));
 
   // QB bootleg rollout stem when the play rolls him out.
   if (diagram.qb.bootDir) {
@@ -350,27 +350,27 @@ export function renderPlayCard(diagram, { onClose } = {}) {
   }
 
   // Football at the center.
-  svg.append(svgEl("ellipse", { cx: sx(diagram.ballX).toFixed(1), cy: (losY - 1).toFixed(1), rx: 3.4, ry: 2.1, fill: "#7a3b18", stroke: "#f4f0e4", "stroke-width": 0.7 }));
+  svg.append(svgEl("ellipse", { cx: sx(diagram.ballX).toFixed(1), cy: (losY - 1).toFixed(1), rx: 3.4, ry: 2.1, fill: "#8a4218", stroke: "#faf9f5", "stroke-width": 0.7 }));
 
   // Offensive line (5 squares; center filled solid).
   for (const ol of diagram.linemen) {
     const px = sx(ol.x);
     const py = sy(ol.y);
-    svg.append(svgEl("rect", { x: (px - 4.5).toFixed(1), y: (py - 4.5).toFixed(1), width: 9, height: 9, rx: 2, fill: ol.center ? "#182438" : "#f4f0e4", stroke: "#182438", "stroke-width": 1.6 }));
+    svg.append(svgEl("rect", { x: (px - 4.5).toFixed(1), y: (py - 4.5).toFixed(1), width: 9, height: 9, rx: 2, fill: ol.center ? "#14233d" : "#faf9f5", stroke: "#14233d", "stroke-width": 1.6 }));
   }
 
   // Quarterback marker (nudged clear below the center square under center).
   const { x: qx, y: qy } = layout.qb;
-  svg.append(svgEl("circle", { cx: qx.toFixed(1), cy: qy.toFixed(1), r: 6, fill: "#f4f0e4", stroke: "#182438", "stroke-width": 1.8 }));
-  const qt = svgEl("text", { x: qx.toFixed(1), y: (qy + 3).toFixed(1), "text-anchor": "middle", fill: "#182438", "font-size": 8.2, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+  svg.append(svgEl("circle", { cx: qx.toFixed(1), cy: qy.toFixed(1), r: 6, fill: "#faf9f5", stroke: "#14233d", "stroke-width": 1.8 }));
+  const qt = svgEl("text", { x: qx.toFixed(1), y: (qy + 3).toFixed(1), "text-anchor": "middle", fill: "#14233d", "font-size": 8.2, "font-weight": 800, "font-family": "system-ui, sans-serif" });
   qt.textContent = "Q";
   svg.append(qt);
 
   // Offensive skill badges (position letter at alignment).
   for (const n of layout.nodes) {
-    const fill = n.sk.readNum ? n.sk.color : "#111c30";
-    svg.append(svgEl("rect", { x: (n.x - (n.wide ? 10 : 8)).toFixed(1), y: (n.y - 7.5).toFixed(1), width: n.wide ? 20 : 16, height: 15, rx: 7.5, fill, stroke: "#f4f0e4", "stroke-width": 1.4 }));
-    const txt = svgEl("text", { x: n.x.toFixed(1), y: (n.y + 3).toFixed(1), "text-anchor": "middle", fill: "#f8f6ef", "font-size": n.wide ? 8 : 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+    const fill = n.sk.readNum ? n.sk.color : "#14233d";
+    svg.append(svgEl("rect", { x: (n.x - (n.wide ? 10 : 8)).toFixed(1), y: (n.y - 7.5).toFixed(1), width: n.wide ? 20 : 16, height: 15, rx: 7.5, fill, stroke: "#faf9f5", "stroke-width": 1.4 }));
+    const txt = svgEl("text", { x: n.x.toFixed(1), y: (n.y + 3).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": n.wide ? 8 : 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
     txt.textContent = n.sk.label;
     svg.append(txt);
   }
