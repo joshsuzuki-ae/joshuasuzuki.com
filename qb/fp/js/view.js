@@ -399,6 +399,19 @@ export function inVisionCone(viewYaw, qbX, qbY, px, py, pt, width, height) {
   return Math.abs(angleDiff(viewYaw, bearing)) <= VISION_CONE_HALF;
 }
 
+// Drag-off cancellation for floating receiver throw chips: keep a stationary
+// hold safe while a fast receiver sprints across the screen, and cancel once
+// the pointer itself drags meaningfully away from its press point and outside
+// the chip's padded bounds.
+export const HOLD_DRAG_PX = 18;
+export const HOLD_CHIP_PAD = 24;
+export function shouldCancelHoldThrow({ downX, downY, x, y, rect = null, moveThreshold = HOLD_DRAG_PX, pad = HOLD_CHIP_PAD } = {}) {
+  if (!Number.isFinite(downX) || !Number.isFinite(downY) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+  if (Math.hypot(x - downX, y - downY) <= moveThreshold) return false;
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return true;
+  return x < rect.left - pad || x > rect.right + pad || y < rect.top - pad || y > rect.bottom + pad;
+}
+
 const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
 
 export function updateView(view, s, ctx, dt) {

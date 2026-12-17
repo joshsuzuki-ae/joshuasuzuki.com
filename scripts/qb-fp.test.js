@@ -3236,3 +3236,31 @@ test("Option C surgical polish: instant All-22 loop replay, unified vision-cone 
   assert.match(html, /data-all22/, "HTML mounts dedicated post-play All-22 replay bar");
   assert.match(picSrc, /calmCrowd = true/, "first person enables calmer stadium crowd contrast by default");
 });
+
+test("P25-1 drag-off cancel on floating receiver chip aborts bullet and lob while keeping stationary click/hold throwing", async () => {
+  const { shouldCancelHoldThrow, HOLD_DRAG_PX, HOLD_CHIP_PAD } = await fp("view.js");
+  const chip = { left: 500, right: 538, top: 240, bottom: 278, width: 38, height: 38 };
+
+  // 1. Stationary pointer (or small jitter <= HOLD_DRAG_PX) never false-cancels,
+  //    even when a fast receiver's chip sprints 120 px across the screen.
+  const movedChip = { left: 640, right: 678, top: 230, bottom: 268, width: 38, height: 38 };
+  assert.equal(shouldCancelHoldThrow({ downX: 519, downY: 259, x: 519, y: 259, rect: chip }), false, "stationary press on chip stays armed");
+  assert.equal(shouldCancelHoldThrow({ downX: 519, downY: 259, x: 528, y: 265, rect: movedChip }), false, "small jitter stays armed even if fast receiver moves chip far away");
+  assert.equal(shouldCancelHoldThrow({ downX: 519, downY: 259, x: 519, y: 259, rect: null }), false, "stationary press does not cancel if chip momentarily hides");
+
+  // 2. Moving inside the chip + forgiveness pad stays armed.
+  assert.equal(shouldCancelHoldThrow({ downX: 519, downY: 259, x: chip.right + HOLD_CHIP_PAD - 2, y: 259, rect: chip }), false, "pointer still within padded chip stays armed");
+
+  // 3. Dragging past HOLD_DRAG_PX and outside the padded chip cancels immediately.
+  assert.equal(shouldCancelHoldThrow({ downX: 519, downY: 259, x: chip.right + HOLD_CHIP_PAD + 5, y: 259, rect: chip }), true, "dragging just outside padded chip cancels");
+  assert.equal(shouldCancelHoldThrow({ downX: 519, downY: 259, x: 120, y: 200, rect: chip }), true, "300+ px drag-off onto canvas cancels");
+  assert.equal(shouldCancelHoldThrow({ downX: 519, downY: 259, x: 519 + HOLD_DRAG_PX + 4, y: 259, rect: null }), true, "dragging past threshold with no chip rect cancels");
+
+  // 4. Wiring checks in main.js: pointerId + downX/downY tracked, capture-phase pointermove cancels timer & restores look, pointerup guards quick drag-off.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /pointerId: ev && ev\.pointerId != null \? ev\.pointerId : null,[\s\S]*downX: ev && Number\.isFinite\(ev\.clientX\) \? ev\.clientX : null,[\s\S]*downY: ev && Number\.isFinite\(ev\.clientY\) \? ev\.clientY : null,/, "beginHoldThrow tracks pointerId and press coordinates");
+  assert.match(mainSrc, /window\.addEventListener\("pointermove", checkHoldDrag, \{ capture: true \}\);/, "capture-phase pointermove checks drag-off before stage free-look handler");
+  assert.match(mainSrc, /function finishHoldThrow\(ev = null\) \{[\s\S]*if \(checkHoldDrag\(ev\)\) return false;[\s\S]*throwTo\(rec\.id, "bullet"\);/, "pointerup checks drag-off before firing bullet throw");
+  assert.match(mainSrc, /beginHoldThrow\(chip\.dataset\.targetId, chip, ev\);/, "chip pointerdown forwards event to beginHoldThrow");
+  assert.match(mainSrc, /if \(pick\) return beginHoldThrow\(pick\.id, pick\.el, ev\);/, "near-chip canvas pointerdown forwards event to beginHoldThrow");
+});

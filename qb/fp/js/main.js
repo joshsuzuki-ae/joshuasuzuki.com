@@ -32,7 +32,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, sidelineCamera, sitSnapCamera, inVisionCone } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, sidelineCamera, sitSnapCamera, inVisionCone, shouldCancelHoldThrow } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -1189,7 +1189,12 @@ function throwTo(id, throwType = "bullet") {
   closeChoice(app.pocket);
 }
 
-function beginHoldThrow(id, chipEl = null) {
+function holdTargetRect(rec) {
+  if (!rec || !rec.el || !rec.el.isConnected || rec.el.hidden) return null;
+  return rec.el.getBoundingClientRect();
+}
+
+function beginHoldThrow(id, chipEl = null, ev = null) {
   const s = app.state;
   if (!s || !canPass(s) || !eligible(s, s.byId[id])) return false;
   cancelHoldThrow();
@@ -1197,6 +1202,9 @@ function beginHoldThrow(id, chipEl = null) {
   const rec = {
     id,
     el: chipEl,
+    pointerId: ev && ev.pointerId != null ? ev.pointerId : null,
+    downX: ev && Number.isFinite(ev.clientX) ? ev.clientX : null,
+    downY: ev && Number.isFinite(ev.clientY) ? ev.clientY : null,
     fired: false,
     timer: later(() => {
       if (holdThrow !== rec || rec.fired) return;
@@ -1210,9 +1218,23 @@ function beginHoldThrow(id, chipEl = null) {
   return true;
 }
 
-function finishHoldThrow() {
+function checkHoldDrag(ev) {
   const rec = holdThrow;
   if (!rec || rec.fired) return false;
+  if (rec.pointerId != null && ev && ev.pointerId != null && ev.pointerId !== rec.pointerId) return false;
+  if (!ev || !Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return false;
+  if (shouldCancelHoldThrow({ downX: rec.downX, downY: rec.downY, x: ev.clientX, y: ev.clientY, rect: holdTargetRect(rec) })) {
+    cancelHoldThrow();
+    return true;
+  }
+  return false;
+}
+
+function finishHoldThrow(ev = null) {
+  const rec = holdThrow;
+  if (!rec || rec.fired) return false;
+  if (rec.pointerId != null && ev && ev.pointerId != null && ev.pointerId !== rec.pointerId) return false;
+  if (checkHoldDrag(ev)) return false;
   rec.fired = true;
   cancel(rec.timer);
   if (rec.el) rec.el.classList.remove("holding");
@@ -2368,6 +2390,10 @@ window.addEventListener("blur", () => {
   cancelHoldThrow();
 });
 
+// Cancel a pending chip hold-throw immediately in capture phase if dragged off
+// the chip, restoring free mouse look on that same pointermove.
+window.addEventListener("pointermove", checkHoldDrag, { capture: true });
+
 // Unified free mouse look over the field (ignoring HUD overlays so clicking
 // the play card, drawers, or All-22 scrubber never whips the helmet around).
 stage.addEventListener("pointermove", (ev) => {
@@ -2387,16 +2413,16 @@ marksEl.addEventListener("pointerdown", (ev) => {
   if (!chip) return;
   ev.preventDefault();
   ev.stopPropagation();
-  beginHoldThrow(chip.dataset.targetId, chip);
+  beginHoldThrow(chip.dataset.targetId, chip, ev);
 });
 
-window.addEventListener("pointerup", () => {
+window.addEventListener("pointerup", (ev) => {
   all22Dragging = false;
-  if (holdThrow) finishHoldThrow();
+  if (holdThrow) finishHoldThrow(ev);
 });
-window.addEventListener("pointercancel", () => {
+window.addEventListener("pointercancel", (ev) => {
   all22Dragging = false;
-  cancelHoldThrow();
+  if (!holdThrow || holdThrow.pointerId == null || ev.pointerId == null || ev.pointerId === holdThrow.pointerId) cancelHoldThrow();
 });
 
 // Direct canvas clicks: right-click points Mike at the line or throws away
@@ -2447,9 +2473,9 @@ canvas.addEventListener("pointerdown", (ev) => {
           pick = t;
         }
       }
-      if (pick) return beginHoldThrow(pick.id, pick.el);
+      if (pick) return beginHoldThrow(pick.id, pick.el, ev);
       const aimed = app.aimId && app.visibleTargets.find((t) => t.id === app.aimId);
-      if (aimed) return beginHoldThrow(aimed.id, aimed.el);
+      if (aimed) return beginHoldThrow(aimed.id, aimed.el, ev);
     }
   }
 });
