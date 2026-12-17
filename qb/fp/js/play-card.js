@@ -1,6 +1,6 @@
-// The quarterback's wristband: the playcall in words and the offense's own
-// routes, shown in the huddle and at the line before the snap. Strictly the
-// play — nothing about the defense, no coverage, no read numbers or order.
+// The quarterback's play card: routes, receiver letters, read order, and the
+// playcall in words, shown by default in the bottom-left before the snap.
+// Offense only — nothing about the defense or coverage.
 // The model builder and toggle state have no DOM dependencies so tests run
 // under Node.
 import { FIELD_WIDTH, HASH_LEFT, HASH_RIGHT } from "../../js/sim/field.js";
@@ -8,6 +8,7 @@ import { CONCEPTS, DROPS, FORMATIONS } from "../../js/sim/offense.js";
 import { ROUTES, buildRoutePath } from "../../js/sim/routes.js";
 import { motionPath } from "../../js/sim/engine.js";
 import { snapPlayName } from "../../js/app/snap-flow.js";
+import { readColor } from "../../js/render/read-colors.js";
 import { h } from "../../js/ui/dom.js";
 
 const CUT_KEEP = new Set(["personnel", "formation", "strength", "motion", "concept"]);
@@ -15,10 +16,11 @@ const DEPTH_BACK = 7.5;
 const DEPTH_AHEAD = 20.5;
 let svgNs = null;
 
-// Toggle + hold controller for the wristband: Tab holds it up while pressed,
-// W or the Play button pins/unpins it, Esc or snapping closes it.
-export function createPlayCard() {
-  let pinned = false;
+// Toggle + hold controller for the play card: pinned open by default before
+// the snap, W or Play toggles it, Tab holds it up if closed, Esc or snapping
+// closes it.
+export function createPlayCard({ defaultOpen = true } = {}) {
+  let pinned = !!defaultOpen;
   let held = false;
   return {
     get pinned() {
@@ -26,6 +28,11 @@ export function createPlayCard() {
     },
     get held() {
       return held;
+    },
+    open() {
+      pinned = true;
+      held = false;
+      return true;
     },
     toggle() {
       pinned = !pinned;
@@ -73,8 +80,8 @@ export function clipRoute(pts, maxY) {
   return out;
 }
 
-// Build the offense-only wristband diagram and playcall words for a snap.
-// Never reads defense, coverage, read order, hot tags, or tips.
+// Build the offense-only play card diagram (routes, receiver letters, read
+// order, and playcall words). Never reads defense, coverage, or tips.
 export function playDiagram(state, scenario = null) {
   const c = CONCEPTS[state.concept];
   const f = FORMATIONS[state.formation];
@@ -101,6 +108,7 @@ export function playDiagram(state, scenario = null) {
 
   const bootDir = d && d.boot ? (c && c.bootSide ? c.bootSide : -1) * state.dir : 0;
   const qb = { x: state.qb.x, y: state.qb.y, bootDir };
+  const readById = new Map((state.reads || []).map((r) => [r.id, r.n]));
 
   const m = state.motion && !state.motion.done && !state.motion.settle ? state.motion : null;
   const skills = [];
@@ -144,7 +152,9 @@ export function playDiagram(state, scenario = null) {
     }
     const motion = lead.length ? [{ x: p.x, y: p.y }, ...lead.map((pt) => ({ x: pt.x, y: pt.y }))] : [];
     const name = lead.length ? (jetOnFly ? `Motion · ${rp.name} (Flat on fly)` : `Motion · ${rp.name}`) : rp.name;
-    skills.push({ id: p.id, label: p.label, x: p.x, y: p.y, motion, route: pts, name, kind });
+    const readNum = kind === "block" || kind === "stalk" || kind === "mesh" ? null : p.readNum || readById.get(p.id) || null;
+    const color = readNum ? readColor(readNum) : kind === "check" ? "#475569" : "#182842";
+    skills.push({ id: p.id, label: p.label, x: p.x, y: p.y, motion, route: pts, name, kind, readNum, color });
   }
   skills.sort((a, b) => a.x - b.x);
 
@@ -311,7 +321,8 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     svg.append(svgEl("polygon", { points: arrowPoints(prev, end, 5.5), fill: "#7c5a2b" }));
   }
 
-  // Routes, blocks, and mesh tracks (all in uniform offensive ink — no read colors).
+  // Routes, blocks, and mesh tracks (read-ordered routes tinted by progression).
+  const readBadges = [];
   for (const sk of diagram.skills) {
     if (sk.route.length < 2) continue;
     const rpts = sk.route.map((p) => ({ x: sx(p.x), y: sy(p.y) }));
@@ -319,16 +330,22 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     const prev = rpts[rpts.length - 2];
     const end = rpts[rpts.length - 1];
     if (sk.kind === "block" || sk.kind === "stalk") {
-      svg.append(svgEl("path", { d, fill: "none", stroke: "#526075", "stroke-width": 1.8, "stroke-linecap": "round" }));
+      svg.append(svgEl("path", { d, fill: "none", stroke: "#64748b", "stroke-width": 1.8, "stroke-linecap": "round" }));
       const bar = blockBar(prev, end, 5.5);
-      svg.append(svgEl("line", { x1: bar.x1.toFixed(1), y1: bar.y1.toFixed(1), x2: bar.x2.toFixed(1), y2: bar.y2.toFixed(1), stroke: "#526075", "stroke-width": 2.2, "stroke-linecap": "round" }));
+      svg.append(svgEl("line", { x1: bar.x1.toFixed(1), y1: bar.y1.toFixed(1), x2: bar.x2.toFixed(1), y2: bar.y2.toFixed(1), stroke: "#64748b", "stroke-width": 2.2, "stroke-linecap": "round" }));
     } else if (sk.kind === "mesh") {
       svg.append(svgEl("path", { d, fill: "none", stroke: "#182842", "stroke-width": 2.8, "stroke-linecap": "round", "stroke-linejoin": "round" }));
       svg.append(svgEl("polygon", { points: arrowPoints(prev, end, 8), fill: "#182842" }));
     } else {
       const dashed = sk.kind === "check";
-      svg.append(svgEl("path", { d, fill: "none", stroke: dashed ? "#3b4c68" : "#111c30", "stroke-width": dashed ? 2 : 2.5, "stroke-dasharray": dashed ? "5 4" : null, "stroke-linecap": "round", "stroke-linejoin": "round" }));
-      svg.append(svgEl("polygon", { points: arrowPoints(prev, end, dashed ? 6.5 : 7.5), fill: dashed ? "#3b4c68" : "#111c30" }));
+      const stroke = sk.color || (dashed ? "#475569" : "#111c30");
+      svg.append(svgEl("path", { d, fill: "none", stroke, "stroke-width": dashed ? 2 : 2.6, "stroke-dasharray": dashed ? "5 4" : null, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+      svg.append(svgEl("polygon", { points: arrowPoints(prev, end, dashed ? 6.5 : 7.8), fill: stroke }));
+      if (sk.readNum) {
+        const bx = Math.max(14, Math.min(W - 14, end.x));
+        const by = Math.max(13, Math.min(H - 14, end.y - 10));
+        readBadges.push({ n: sk.readNum, x: bx, y: by, color: stroke });
+      }
     }
   }
 
@@ -349,12 +366,28 @@ export function renderPlayCard(diagram, { onClose } = {}) {
   qt.textContent = "Q";
   svg.append(qt);
 
-  // Offensive skill badges (position letter only — never read numbers).
+  // Offensive skill badges (position letter at alignment).
   for (const n of layout.nodes) {
-    svg.append(svgEl("rect", { x: (n.x - (n.wide ? 10 : 8)).toFixed(1), y: (n.y - 7.5).toFixed(1), width: n.wide ? 20 : 16, height: 15, rx: 7.5, fill: "#111c30", stroke: "#f4f0e4", "stroke-width": 1.4 }));
+    const fill = n.sk.readNum ? n.sk.color : "#111c30";
+    svg.append(svgEl("rect", { x: (n.x - (n.wide ? 10 : 8)).toFixed(1), y: (n.y - 7.5).toFixed(1), width: n.wide ? 20 : 16, height: 15, rx: 7.5, fill, stroke: "#f4f0e4", "stroke-width": 1.4 }));
     const txt = svgEl("text", { x: n.x.toFixed(1), y: (n.y + 3).toFixed(1), "text-anchor": "middle", fill: "#f8f6ef", "font-size": n.wide ? 8 : 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
     txt.textContent = n.sk.label;
     svg.append(txt);
+  }
+
+  // Read-order badges near each route's break/tip, separated slightly if crowded.
+  for (let i = 0; i < readBadges.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const a = readBadges[i];
+      const b = readBadges[j];
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 16) a.y = Math.max(13, b.y - 16);
+    }
+  }
+  for (const rb of readBadges) {
+    svg.append(svgEl("circle", { cx: rb.x.toFixed(1), cy: rb.y.toFixed(1), r: 7.5, fill: rb.color, stroke: "#f8f6ef", "stroke-width": 1.5 }));
+    const num = svgEl("text", { x: rb.x.toFixed(1), y: (rb.y + 3).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+    num.textContent = String(rb.n);
+    svg.append(num);
   }
 
   const head = h(
@@ -370,22 +403,33 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     h(
       "div",
       { class: "fp-play-ctrl" },
-      h("span", { class: "fp-play-hint", text: "Tab hold · W" }),
-      onClose ? h("button", { class: "fp-play-close", type: "button", "aria-label": "Close play", text: "×", onclick: onClose }) : null
+      h("span", { class: "fp-play-hint", text: "W" }),
+      onClose ? h("button", { class: "fp-play-close", type: "button", "aria-label": "Hide play card", text: "×", onclick: onClose }) : null
     )
   );
 
-  const words = h(
-    "div",
-    { class: "fp-play-words", "aria-label": "Playcall" },
-    diagram.words.map((tk) => h("span", { class: `fp-pw fp-pw-${tk.kind}`, text: tk.text }))
-  );
-
+  const ordered = [...diagram.skills].sort((a, b) => (a.readNum || 99) - (b.readNum || 99) || a.x - b.x);
   const assigns = h(
     "div",
     { class: "fp-play-assigns" },
-    diagram.skills.map((sk) => h("span", { class: `fp-pa${sk.kind === "block" || sk.kind === "stalk" ? " block" : ""}` }, h("b", { text: sk.label }), ` ${sk.name}`))
+    ordered.map((sk) =>
+      h(
+        "span",
+        { class: `fp-pa${sk.kind === "block" || sk.kind === "stalk" ? " block" : ""}` },
+        sk.readNum ? h("i", { class: "fp-pa-read", vars: { "--c": sk.color }, text: String(sk.readNum) }) : null,
+        h("b", { text: sk.label }),
+        ` ${sk.name}`
+      )
+    )
   );
 
-  return h("div", { class: "fp-play-card" }, head, words, h("div", { class: "fp-play-sheet" }, svg, assigns));
+  const callLine = diagram.words.length
+    ? h(
+        "div",
+        { class: "fp-play-words", "aria-label": "Playcall" },
+        diagram.words.map((tk) => h("span", { class: `fp-pw fp-pw-${tk.kind}`, text: tk.text }))
+      )
+    : null;
+
+  return h("div", { class: "fp-play-card" }, head, h("div", { class: "fp-play-sheet" }, svg, assigns), callLine);
 }

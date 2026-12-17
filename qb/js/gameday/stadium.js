@@ -250,38 +250,71 @@ function paintFieldWall(canvas, home) {
   }
 }
 
+export function crowdTone(atm, calm = false) {
+  const isNight = !!(atm && atm.time === "night");
+  const isDusk = !!(atm && atm.time === "dusk");
+  const baseCrowd = atm ? atm.crowd : 1;
+  const baseUpper = isNight ? baseCrowd * 0.94 : baseCrowd;
+  const baseRibbon = isNight ? 0.9 : isDusk ? 0.98 : 0.92;
+  const baseWall = isNight ? 0.72 : 1;
+  if (!calm) {
+    return {
+      lower: baseCrowd,
+      upper: baseUpper,
+      ribbon: baseRibbon,
+      wall: baseWall,
+      blurLower: 1.9,
+      blurUpper: 2.4,
+      shirtWash: 0,
+      washAlpha: 0,
+    };
+  }
+  return {
+    lower: baseCrowd * (isNight ? 0.84 : 0.72),
+    upper: baseUpper * (isNight ? 0.80 : 0.66),
+    ribbon: baseRibbon * 0.64,
+    wall: baseWall * 0.78,
+    blurLower: 3.0,
+    blurUpper: 3.5,
+    shirtWash: 0.68,
+    washAlpha: 0.20,
+  };
+}
+
 // Tiered seating sections with stepped concrete aisles, handrails, a concrete
 // cross-aisle concourse band, and soft rounded spectators in home colors.
 // Soft-blended to prevent shimmer during helmet head-turns.
-function paintCrowd(canvas, home, away, { up = false, upper = false, seed0 = 4242 } = {}) {
+function paintCrowd(canvas, home, away, { up = false, upper = false, seed0 = 4242, calm = false } = {}) {
   const g = canvas.getContext("2d");
   const W = canvas.width;
   const H = canvas.height;
   g.filter = "none";
 
   const bg = g.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, upper ? "#4a5260" : "#414957");
-  bg.addColorStop(1, upper ? "#383f4c" : "#343b47");
+  bg.addColorStop(0, calm ? (upper ? "#343d4b" : "#2e3643") : upper ? "#4a5260" : "#414957");
+  bg.addColorStop(1, calm ? (upper ? "#28303c" : "#242b36") : upper ? "#383f4c" : "#343b47");
   g.fillStyle = bg;
   g.fillRect(0, 0, W, H);
 
   let seed = seed0;
   const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 4294967296);
 
+  const toneCfg = crowdTone(null, calm);
+  const mute = (hex, amt = toneCfg.shirtWash) => (amt > 0 ? mixHex(hex, "#303846", amt) : hex);
   const darkHome = luma(home.primary) < 0.16;
-  const h1 = darkHome ? mixHex(home.primary, "#474f5e", 0.44) : mixHex(home.primary, "#424a58", 0.24);
-  const h1d = darkHome ? mixHex(home.primary, "#363d4a", 0.52) : mixHex(home.primary, "#2d3440", 0.36);
-  const h2 = mixHex(home.secondary, "#58606e", 0.34);
-  const aw = mixHex(away.primary, "#4c5462", 0.32);
+  const h1 = mute(darkHome ? mixHex(home.primary, "#474f5e", 0.44) : mixHex(home.primary, "#424a58", 0.24));
+  const h1d = mute(darkHome ? mixHex(home.primary, "#363d4a", 0.52) : mixHex(home.primary, "#2d3440", 0.36));
+  const h2 = mute(mixHex(home.secondary, "#58606e", 0.34));
+  const aw = mute(mixHex(away.primary, "#4c5462", 0.32));
   const shirts = [
     h1, h1, h1, h1, h1d, h1d,
     h2, h2, h2,
-    "#b8c0cb", "#a7b0bc", "#c2c5be", "#98a1ae",
-    "#4c5565", "#5a6475", "#414958", "#687283",
-    "#7c6b5e", "#56667a", aw,
+    mute("#b8c0cb"), mute("#a7b0bc"), mute("#c2c5be"), mute("#98a1ae"),
+    mute("#4c5565"), mute("#5a6475"), mute("#414958"), mute("#687283"),
+    mute("#7c6b5e"), mute("#56667a"), aw,
   ];
-  const skins = ["#be977b", "#a1795e", "#7c5842", "#c9a88f", "#664838"];
-  const seatBack = mixHex(home.primary, "#4e5665", 0.76);
+  const skins = ["#be977b", "#a1795e", "#7c5842", "#c9a88f", "#664838"].map((c) => mute(c, calm ? 0.55 : 0));
+  const seatBack = mute(mixHex(home.primary, "#4e5665", 0.76), calm ? 0.55 : 0);
 
   const rows = upper ? 22 : 18;
   const cols = upper ? 76 : 68;
@@ -373,14 +406,20 @@ function paintCrowd(canvas, home, away, { up = false, upper = false, seed0 = 424
     }
   }
 
-  g.filter = upper ? "blur(2.4px)" : "blur(1.9px)";
+  const blurPx = upper ? toneCfg.blurUpper : toneCfg.blurLower;
+  g.filter = `blur(${blurPx}px)`;
   g.drawImage(fans, 0, 0);
   g.filter = "none";
 
+  if (toneCfg.washAlpha > 0) {
+    g.fillStyle = `rgba(14, 20, 30, ${toneCfg.washAlpha})`;
+    g.fillRect(0, 0, W, H);
+  }
+
   if (upper) {
     const haze = g.createLinearGradient(0, 0, 0, H * 0.48);
-    haze.addColorStop(0, "rgba(125,142,168,0.16)");
-    haze.addColorStop(1, "rgba(125,142,168,0)");
+    haze.addColorStop(0, calm ? "rgba(28,36,48,0.28)" : "rgba(125,142,168,0.16)");
+    haze.addColorStop(1, calm ? "rgba(28,36,48,0)" : "rgba(125,142,168,0)");
     g.fillStyle = haze;
     g.fillRect(0, 0, W, H * 0.48);
   }
@@ -388,13 +427,13 @@ function paintCrowd(canvas, home, away, { up = false, upper = false, seed0 = 424
   // Horizontal concrete cross-aisle walkway & front safety wall
   const cy = crossRow * rh;
   const ch = rh * 1.1;
-  g.fillStyle = "#8a929e";
+  g.fillStyle = calm ? "#4c5461" : "#8a929e";
   g.fillRect(0, cy, W, ch);
-  g.fillStyle = "#727a87";
+  g.fillStyle = calm ? "#3d4450" : "#727a87";
   g.fillRect(0, cy + ch * 0.62, W, ch * 0.38);
-  g.fillStyle = "#4d5562";
+  g.fillStyle = calm ? "#2a303a" : "#4d5562";
   g.fillRect(0, cy, W, Math.max(2, ch * 0.14));
-  g.fillStyle = "#adb6c3";
+  g.fillStyle = calm ? "#616a78" : "#adb6c3";
   g.fillRect(0, cy + ch * 0.12, W, Math.max(1.5, ch * 0.09));
 
   // Stepped concrete vertical aisles (at x = 0, W/2, W so wrap is seamless).
@@ -402,23 +441,23 @@ function paintCrowd(canvas, home, away, { up = false, upper = false, seed0 = 424
   const drawAisle = (ax) => {
     const aw = aisleHalfPx * 2;
     const x0 = ax - aisleHalfPx;
-    g.fillStyle = "#828a96";
+    g.fillStyle = calm ? "#464e5a" : "#828a96";
     g.fillRect(x0, 0, aw, H);
-    g.fillStyle = "#4f5764";
+    g.fillStyle = calm ? "#2d333e" : "#4f5764";
     g.fillRect(x0, 0, 3, H);
     g.fillRect(x0 + aw - 3, 0, 3, H);
     const steps = rows;
     const sh = H / steps;
     for (let s = 0; s < steps; s++) {
       const sy = s * sh;
-      g.fillStyle = "#8e96a3";
+      g.fillStyle = calm ? "#4f5764" : "#8e96a3";
       g.fillRect(x0 + 3, sy, aw - 6, sh * 0.48);
-      g.fillStyle = "#737b87";
+      g.fillStyle = calm ? "#3e4551" : "#737b87";
       g.fillRect(x0 + 3, sy + sh * 0.7, aw - 6, sh * 0.3);
     }
     g.fillStyle = "rgba(32,36,44,0.28)";
     g.fillRect(ax + 1, 0, 3, H);
-    g.fillStyle = "#c8b262";
+    g.fillStyle = calm ? "#70664a" : "#c8b262";
     g.fillRect(ax - 1.5, 0, 3, H);
   };
   g.filter = "blur(0.7px)";
@@ -427,7 +466,7 @@ function paintCrowd(canvas, home, away, { up = false, upper = false, seed0 = 424
   drawAisle(W);
   g.filter = "none";
 
-  g.fillStyle = "#737a86";
+  g.fillStyle = calm ? "#3e4551" : "#737a86";
   g.fillRect(0, H - 5, W, 5);
 }
 
@@ -804,7 +843,7 @@ const SKY_FRAG = `varying vec3 vDir; uniform vec3 sun; uniform vec3 zenith; unif
     gl_FragColor = vec4(c, 1.0);
   }`;
 
-export function createStadium({ scene, renderer, small }) {
+export function createStadium({ scene, renderer, small, calmCrowd = false }) {
   const skyU = { sun: { value: new THREE.Vector3(0, 0, 1) }, zenith: { value: new THREE.Vector3() }, mid: { value: new THREE.Vector3() }, horizon: { value: new THREE.Vector3() }, glow: { value: new THREE.Vector3() }, glowAmt: { value: 0 } };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -1390,9 +1429,9 @@ export function createStadium({ scene, renderer, small }) {
         teams = theme;
         paintFieldWall(wallCanvas, theme.home);
         wallTex.needsUpdate = true;
-        paintCrowd(crowdCanvas, theme.home, theme.away, { up: false, upper: false, seed0: 4242 });
+        paintCrowd(crowdCanvas, theme.home, theme.away, { up: false, upper: false, seed0: 4242, calm: !!calmCrowd });
         crowdTex.needsUpdate = true;
-        paintCrowd(upperCanvas, theme.home, theme.away, { up: false, upper: true, seed0: 9173 });
+        paintCrowd(upperCanvas, theme.home, theme.away, { up: false, upper: true, seed0: 9173, calm: !!calmCrowd });
         upperTex.needsUpdate = true;
         paintRibbon(ribbonCanvas, theme.home, theme.away);
         ribbonTex.needsUpdate = true;
@@ -1413,9 +1452,10 @@ export function createStadium({ scene, renderer, small }) {
 
         const isNight = atm.time === "night";
         const isDusk = atm.time === "dusk";
-        crowdMat.color.setScalar(atm.crowd);
-        upperCrowdMat.color.setScalar(isNight ? atm.crowd * 0.94 : atm.crowd);
-        wallMat.color.setScalar(isNight ? 0.72 : 1);
+        const tone = crowdTone(atm, !!calmCrowd);
+        crowdMat.color.setScalar(tone.lower);
+        upperCrowdMat.color.setScalar(tone.upper);
+        wallMat.color.setScalar(tone.wall);
         clothMat.color.setScalar(Math.min(1, atm.crowd * 1.15));
 
         const concHex = isNight ? 0x454e5d : isDusk ? 0x918b86 : 0x828b99;
@@ -1428,7 +1468,7 @@ export function createStadium({ scene, renderer, small }) {
         railMat.color.setHex(railHex);
         boxRail.color.setHex(railHex);
 
-        ribbonMat.color.setScalar(isNight ? 0.9 : isDusk ? 0.98 : 0.92);
+        ribbonMat.color.setScalar(tone.ribbon);
         boardMat.color.setScalar(0.96);
 
         const suiteLit = isNight ? 0.96 : isDusk ? 0.72 : 0.14;
@@ -1463,7 +1503,7 @@ export function createStadium({ scene, renderer, small }) {
           const c = document.createElement("canvas");
           c.width = src.width;
           c.height = src.height;
-          paintCrowd(c, teams.home, teams.away, { up: true, upper, seed0 });
+          paintCrowd(c, teams.home, teams.away, { up: true, upper, seed0, calm: !!calmCrowd });
           const t = new THREE.CanvasTexture(c);
           t.colorSpace = THREE.SRGBColorSpace;
           t.wrapS = THREE.RepeatWrapping;

@@ -2511,3 +2511,21 @@ test("stadium videoboard: defaults to down/distance/spot and displays score/stat
     sub: "FIELD GOAL GOOD",
   });
 });
+
+test("stadium crowdTone: default broadcast look is unchanged; calmCrowd desaturates and darkens stands for first person", async () => {
+  const { crowdTone } = await import("../qb/js/gameday/stadium.js");
+  const { atmosphereFor } = await import("../qb/js/gameday/atmosphere.js");
+  for (const time of ["day", "dusk", "night"]) {
+    const atm = atmosphereFor({ time, weather: "clear" });
+    const base = crowdTone(atm, false);
+    const calm = crowdTone(atm, true);
+    assert.equal(base.lower, atm.crowd, `${time}: default lower crowd keeps exact atm.crowd`);
+    assert.equal(base.shirtWash, 0, `${time}: default crowd keeps full team saturation`);
+    assert.equal(base.washAlpha, 0, `${time}: default crowd adds no slate wash`);
+    assert.ok(calm.lower < base.lower, `${time}: calmCrowd darkens lower stands (${calm.lower} < ${base.lower})`);
+    assert.ok(calm.upper < base.upper, `${time}: calmCrowd darkens upper stands (${calm.upper} < ${base.upper})`);
+    assert.ok(calm.ribbon < base.ribbon, `${time}: calmCrowd tones down ribbon board`);
+    assert.ok(calm.wall < base.wall, `${time}: calmCrowd tones down field wall`);
+    assert.ok(calm.shirtWash >= 0.6 && calm.washAlpha >= 0.15 && calm.blurLower > base.blurLower, `${time}: calmCrowd desaturates and softens crowd noise`);
+  }
+});

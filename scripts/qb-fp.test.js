@@ -348,7 +348,7 @@ test("on a deeper throw the view rises to see the catch over the line, and comes
   const film = v.createView();
   film.mode = "sky";
   for (let i = 0; i < 240; i++) v.updateView(film, state, ctx, 1 / 60);
-  assert.ok(Math.abs(film.z - 15) < 0.05, "the film camera stays where it is");
+  assert.ok(Math.abs(film.z - 21) < 0.05, "the film camera stays where it is");
   RISE.on = false;
   try {
     assert.equal(deepBallRise(thrown(45)), 0, "the strict view: one switch");
@@ -1204,7 +1204,7 @@ test("first person draws with the shared world and keeps no football of its own"
   // The voices, the call language and the code words are the shared ones.
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/sim\/audible-codes\.js"/);
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/app\/sound-wiring\.js"/);
-  assert.match(src["main.js"], /snapOptions = \{ \.\.\.SNAP_OPTIONS, playerEyes: scheme\(\) === "mouse" \}/);
+  assert.match(src["main.js"], /snapOptions = \{ \.\.\.SNAP_OPTIONS, playerEyes: true \}/);
   // The rhythm bar's bands are the snap's own window (the book's), which is what the card calls on time.
   assert.match(src["main.js"], /const w = s\.knobs\.rhythmWidth;/);
   assert.ok(!/KNOBS\.rhythmWidth/.test(src["main.js"]), "not the base window");
@@ -1223,8 +1223,8 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /\n  clock,\n/, "the flow runs on first person's clock");
   assert.match(src["main.js"], /flow\.lead/);
   for (const own of [".analyze(", "analysis: null", "Lion! Lion!"]) assert.ok(!src["main.js"].includes(own), `main.js keeps its own ${own}`);
-  // The teach tape is drawn from what the flow says it is showing, and a give's result waits for the run the flow plays.
-  assert.match(src["main.js"], /tape: flow\.tape/, "the world poses the tape from flow.tape");
+  // The teach tape and looping All-22 replay are drawn from what the flow says they are showing, and a give's result waits for the run the flow plays.
+  assert.match(src["main.js"], /app\.replay \? flow\.tape : flow\.loopTape/, "the world poses the tape from flow.tape / flow.loopTape");
   assert.ok(!src["main.js"].includes("_replayBallAir"), "the tape's phase comes from the flow");
   assert.match(src["main.js"], /if \(app\.runFilm\) return flow\.skipFilm\(\);/, "while a give's run plays, the main press skips it");
   assert.match(src["main.js"], /"Skip the run"/);
@@ -1241,7 +1241,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /openChoice\(app\.pocket, s\.t\)/);
   assert.match(src["main.js"], /type: "escape", dir: -1, decidedAt: at \}.*type: "run", decidedAt: at \}/);
   // The players are the world's (the modeled character, with the ones drawn in code as its last rung), and its credit lines show on the menu.
-  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, players, motion \}\)/);
+  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, players, motion, calmCrowd \}\)/);
   assert.match(src["picture.js"], /\{ rung: 3, ratio: 1 \},\n  \{ rung: BOTTOM, ratio: 1 \},/, "below the far copies comes the rung with the players drawn in code, then fewer pixels");
   assert.match(src["picture.js"], /export \{ CREDITS \}/);
   // The world keeps other men's bodies this far from the eyes of the player the camera is in; a lens that starts further out than that would cut into them.
@@ -1265,11 +1265,11 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /CREDITS\.map\(/, "the menu shows the credits the model and the motion ask for");
   // The facemask is an SVG, which has no `hidden` property: it goes by class.
   assert.ok(!/helmetEl\.hidden/.test(src["main.js"]) && /\.fp-helmet\.off/.test(fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8")), "the film camera drops the facemask");
-  // The wristband shows the play only (never defense, coverage, read order, or tips) and works by keyboard and mouse.
+  // The play card shows the offense's routes, letters, and read order (never defense, coverage, blitz, or tips).
   const playCode = src["play-card.js"].replace(/\/\/.*$/gm, "");
   assert.ok(
-    !/\b(defense|coverage|shell|blitz|mikeId|readNum|reads|keyNote|gloss|readColor|hot)\b/.test(playCode),
-    "play-card.js stays strictly offense-only with no defense or read info"
+    !/\b(defense|coverage|shell|blitz|mikeId|keyNote|gloss|hot)\b/.test(playCode),
+    "play-card.js stays strictly offense-only with no defense or coverage info"
   );
   assert.match(src["main.js"], /code === "Tab" && s\.phase === "presnap"/, "Tab holds the wristband open before the snap");
   assert.match(src["main.js"], /code === "KeyW".*togglePlayCard\(\)/, "W toggles the wristband before the snap");
@@ -1294,11 +1294,14 @@ test("the wristband opens only before the snap, clips routes cleanly, and shows 
     return { scenario, state: startSnap(game, scenario) };
   };
 
-  // Hold / toggle / close state machine.
+  // Hold / toggle / close state machine (defaults open before the snap).
   const card = createPlayCard();
   const pre = { phase: "presnap" };
   const live = { phase: "live" };
-  assert.equal(card.isOpen(pre), false, "closed at the start");
+  assert.equal(card.isOpen(pre), true, "open by default before the snap");
+  assert.equal(card.isOpen(live), false, "never open once the ball is snapped");
+  card.close();
+  assert.equal(card.isOpen(pre), false, "Esc or close hides it");
   card.hold(true);
   assert.equal(card.isOpen(pre), true, "Tab hold opens it presnap");
   assert.equal(card.isOpen(live), false, "never open once the ball is snapped");
@@ -1311,6 +1314,8 @@ test("the wristband opens only before the snap, clips routes cleanly, and shows 
   assert.equal(card.isOpen(pre), true, "releasing Tab keeps a pinned card open");
   card.close();
   assert.equal(card.isOpen(pre), false, "Esc or snap closes it");
+  card.open();
+  assert.equal(card.isOpen(pre), true, "open() restores pinned open state for new snaps");
 
   // Clipping deep routes keeps the true stem direction inside the card window.
   const clipped = clipRoute(
@@ -1340,8 +1345,9 @@ test("the wristband opens only before the snap, clips routes cleanly, and shows 
   for (const sk of base.skills) {
     assert.ok(sk.route.length >= 2, `${sk.label} has a drawn route or block`);
     for (const pt of sk.route) assert.ok(pt.y <= base.maxY + 1e-6, `${sk.label} stays inside the card`);
-    assert.ok(!("readNum" in sk) && !("read" in sk) && !("hot" in sk), "no read order on any skill entry");
+    assert.ok(!("hot" in sk), "no hot-alert leak on any skill entry");
   }
+  assert.ok(base.skills.some((sk) => sk.readNum === 1), "play card exposes read order for the offense's progression");
   const blob = JSON.stringify(base);
   assert.ok(!blob.includes(s.coverage), "diagram never leaks the coverage name");
   if (s.motionMan) assert.ok(base.skills.some((sk) => sk.motion.length >= 2), "called motion is shown on the diagram");
@@ -1467,8 +1473,9 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   assert.match(mainSrc, /const bookName = PLAYBOOKS\[flow\.currentBook\(\)\]\.displayName;/, "Menu primary CTA resolves playbook displayName");
   assert.match(mainSrc, /Start new Daily \(\$\{bookName\}\)/, "Menu primary CTA updates when playbook changes mid-game");
   assert.match(mainSrc, /if \(!can\.climb && !can\.escape\) return can\.run \? pocketMove\("run"\) : undefined;/, "S while escaping skips disabled choice overlay");
-  assert.match(mainSrc, /Flip slide → Ram ▶/, "Slide button names the target slide action");
-  assert.match(mainSrc, /const primaryKey = mouseScheme\(\) \? \["Click"\] : \["Space"\];/, "Mouse mode primary buttons show [Click]");
+  assert.match(mainSrc, /Slide Ram ▶/, "Protect drawer exposes named Slide Ram action");
+  assert.match(mainSrc, /Slide Lion ◀/, "Protect drawer exposes named Slide Lion action");
+  assert.match(mainSrc, /const primaryKey = \["Space"\];/, "Unified controls use Space as the keyboard primary badge");
   assert.match(mainSrc, /if \(app\.aimMikeId\) pointMike\(app\.aimMikeId\);/, "Right-click on empty grass does not cycle Mike");
   assert.match(mainSrc, /function showHelp\(\)/, "Controls reference modal exists");
   assert.match(mainSrc, /Scroll for more ↓/, "Side panel scroll cue exists");
@@ -1935,15 +1942,15 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
 
-  // 1. Mouse-mode button labels & hints use Click / Scroll / Right-click instead of hardcoded Space / S / T.
-  assert.match(mainSrc, /"Play it again", kbd\(scheme\(\) === "mouse" \? "Click" : "Space"\)/, "Daily summary Play it again button shows Click in mouse mode");
-  assert.match(mainSrc, /clear\(goBtn\)\.append\(label, \.\.\.kbd\(\(canResume\(\) \? mouseScheme\(\) : scheme\(\) === "mouse"\) \? "Click" : "Space"\)\)/, "Menu primary button shows Click in mouse mode");
-  assert.match(mainSrc, /prefs\.scheme = v;\s*savePrefs\(\);\s*syncStartBtn\(\);\s*refreshAll\(\);/, "Switching Controls in Menu updates the primary button key badge live");
-  assert.match(mainSrc, /btn\("Stop tape", primaryKey/, "Teach Tape Stop tape button uses Click in mouse mode");
-  assert.match(mainSrc, /btn\("Scramble", mouseScheme\(\) \? \["Scroll"\] : \["S"\]/, "Scramble button shows Scroll in mouse mode");
-  assert.match(mainSrc, /btn\("Throw it away", mouseScheme\(\) \? \["Right-click"\] : \["T"\]/, "Throw it away button shows Right-click in mouse mode");
-  assert.match(mainSrc, /k\(mouse \? \["Click"\] : \["Space"\], "keep"\)/, "Option keep keyline shows Click in mouse mode");
-  assert.match(mainSrc, /Skip huddle \/ Hut \/ Snap \(Click in Mouse\)/, "Help modal notes Click in Mouse for Skip huddle / Hut / Snap");
+  // 1. Unified controls retire the split keys/mouse scheme while keeping clean keyboard badges & click/hold throwing.
+  assert.doesNotMatch(mainSrc, /function mouseScheme|const mouseScheme|const scheme =/, "Split keys/mouse scheme is retired");
+  assert.match(mainSrc, /"Play it again", kbd\("Space"\)/, "Daily summary Play it again button shows Space");
+  assert.match(mainSrc, /clear\(goBtn\)\.append\(label, \.\.\.kbd\("Space"\)\)/, "Menu primary button shows Space");
+  assert.match(mainSrc, /btn\("Stop tape", primaryKey/, "Teach Tape Stop tape button uses primaryKey");
+  assert.match(mainSrc, /btn\("Scramble", \["S"\]/, "Scramble button shows S");
+  assert.match(mainSrc, /btn\("Throw away", \["T"\]/, "Throw away button shows T");
+  assert.match(mainSrc, /k\(\["Space"\], "keep"\)/, "Option keep keyline shows Space");
+  assert.match(mainSrc, /Skip huddle \/ Hut \/ Snap/, "Help modal documents Skip huddle / Hut / Snap");
 
   // 2. Pre-snap bark toast sits below the far end-zone videoboard at 1440x900 and other heights.
   assert.match(css, /\.fp \.toast \{\s*top: max\(134px, 26vh\);/, "Pre-snap bark toast clears the far end-zone videoboard");
@@ -2001,16 +2008,15 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   }
 });
 
-test("sack HUD hold and extra point tryGood result wiring", async () => {
+test("instant post-whistle All-22 cut (no sack turf hold) and extra point tryGood result wiring", async () => {
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const { newSeries, applyTry } = await sim("series.js");
   const { createRng } = await sim("rng.js");
 
-  // 1. Dead-ball HUD on sacks waits until the QB is on the ground while clearing pre-play clutter at whistle.
-  assert.match(mainSrc, /function isSackHold\(/, "isSackHold gates dead-ball sack HUD until landing");
-  assert.match(mainSrc, /function deferSackHud\(/, "deferSackHud stores sack banner, lowerThird, and situation bark");
-  assert.match(mainSrc, /function releaseSackHud\(/, "releaseSackHud flushes held sack HUD when the QB hits the turf");
-  assert.match(mainSrc, /if \(isSack\(s\)\) \{\s*clearBark\(\);\s*focusChip\.hidden = true;/, "Sack whistle clears bark and focus chip on frame 1");
+  // 1. Whistle cuts immediately to high All-22 replay without isSackHold turf-staring lock.
+  assert.doesNotMatch(mainSrc, /function isSackHold\(|function deferSackHud\(|function releaseSackHud\(/, "isSackHold turf-staring lock is removed from first person");
+  assert.match(mainSrc, /function enterPostPlayAll22\(/, "enterPostPlayAll22 switches immediately on whistle");
+  assert.match(mainSrc, /if \(s\.phase === "dead"\) \{\s*app\.deadAt = now;\s*deadPhaseAt = now;\s*enterPostPlayAll22\(s\);/, "dead phase calls enterPostPlayAll22 before updateView/draw");
   assert.match(mainSrc, /if \(wasCut \|\| !helmet \|\| isSack\(s\)\) \{\s*app\.eyeOff = null;/, "Sack clears any lingering eyeOff offset");
   assert.match(mainSrc, /else if \(\+\+skipped > 2\) app\.eye = app\.head = app\.sacker = viewCtx\.eye = viewCtx\.head = viewCtx\.sacker = null;/, "Skipped paint frames clear stale app.eye so helmet never teleports on next draw");
 
@@ -3139,4 +3145,94 @@ test("#191 first-person pre-snap checks: tells, set beats, verdicts, and defense
   assert.ok(maxRealignStep < 0.2, `no defender jumps during Dragon across motion (max step ${maxRealignStep.toFixed(4)} yd)`);
   const postEvents = s20.events.slice(realignEventsBefore).map((e) => e.kind);
   assert.deepEqual(postEvents, ["mike", "slide", "motion"], "continuous realignment adds no spurious pre-snap barks");
+});
+
+test("Option C surgical polish: instant All-22 loop replay, unified vision-cone bullet/lob throwing, always-open play card with read order, and trimmed pre-snap dock", async () => {
+  const [v, { createPlayCard, playDiagram }, { createSnapFlow }, { createGameEvents }] = await Promise.all([
+    fp("view.js"),
+    fp("play-card.js"),
+    load("js/app/snap-flow.js"),
+    load("js/app/game-events.js"),
+  ]);
+  const { KNOBS } = await sim("knobs.js");
+  const { createGame, startSnap, nextScenario } = await sim("game.js");
+  const { SNAP_OPTIONS } = await fp("options.js");
+
+  // 1. Vision cone gates live floating receiver chips to receivers inside the clear forward gaze band.
+  assert.equal(v.inVisionCone(Math.PI / 2, 26, 20, 26, 35, { x: 640, y: 320 }, 1280, 720), true, "straight downfield receiver is inside vision cone");
+  assert.equal(v.inVisionCone(Math.PI / 2, 26, 20, 50, 21, { x: 1100, y: 340 }, 1280, 720), false, "wide lateral receiver outside cone requires turning head");
+  assert.equal(v.inVisionCone(Math.PI / 2 - 1.2, 26, 20, 50, 21, { x: 760, y: 340 }, 1280, 720), true, "turning head right brings that receiver into vision cone");
+  assert.equal(v.inVisionCone(Math.PI / 2, 26, 20, 26, 35, { x: 12, y: 320 }, 1280, 720), false, "receiver clipped near left edge is outside clear band");
+
+  // 2. Always-open play card includes read order & colors while hiding defense/coverage.
+  const card = createPlayCard();
+  assert.equal(card.isOpen({ phase: "presnap" }), true);
+  assert.equal(card.isOpen({ phase: "live" }), false);
+  const g0 = createGame("daily", KNOBS, { dateKey: "2026-12-16", playbook: "mccarthy", snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
+  const sc0 = nextScenario(g0);
+  const st0 = startSnap(g0, sc0);
+  const diag = playDiagram(st0, sc0);
+  assert.ok(diag.skills.some((sk) => sk.readNum === 1 && /^#/.test(sk.color)), "read 1 carries read number and tint color");
+  assert.ok(!JSON.stringify(diag).includes(st0.coverage), "play card never exposes defensive coverage");
+
+  // 3. snap-flow supports explicit bullet/lob throwType and scrubbable looping All-22 replay.
+  const runThrow = (throwType) => {
+    const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null };
+    const noop = () => {};
+    const flow = createSnapFlow({
+      app,
+      events: createGameEvents(),
+      oracle: { analyze: async () => null, daily: async () => null },
+      prefs: { playbook: "mccarthy" },
+      savePrefs: noop,
+      tendencies: { observe: noop },
+      dateKey: "2026-12-16",
+      ui: { refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop, snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop, lowerThird: noop, dots: noop, replayStarted: noop, tape: noop, radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop } },
+    });
+    const g = createGame("daily", KNOBS, { dateKey: "2026-12-16", playbook: "mccarthy", analyze: true, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
+    const sc = nextScenario(g);
+    app.game = g;
+    flow.startPreparedSnap(g, sc, { huddle: false });
+    for (let i = 0; i < 60 && app.state.phase === "presnap"; i++) {
+      flow.doSnap();
+      flow.tick(1 / 60, i * 16.7);
+    }
+    assert.equal(app.state.phase, "live");
+    let sent = false;
+    for (let i = 0; i < 900 && app.state.phase !== "dead"; i++) {
+      if (!sent && app.state.phase === "live" && app.state.t >= 0.8 && app.state.reads[0]) {
+        flow.throwTo(app.state.reads[0].id, throwType);
+        sent = true;
+      }
+      flow.tick(1 / 60, (60 + i) * 16.7);
+    }
+    assert.equal(app.state.phase, "dead");
+    assert.equal(app.state.throwInfo.type, throwType, `explicit ${throwType} throwType reaches simulation`);
+    return { app, flow };
+  };
+  runThrow("bullet");
+  const lobRun = runThrow("lob");
+  assert.ok(lobRun.app.frames.length > 10, "live play records replay frames");
+  assert.equal(lobRun.flow.startLoopReplay({ speed: 1 }), true, "looping All-22 replay starts on dead snap");
+  assert.ok(lobRun.flow.loopTape && lobRun.flow.loopTape.step === 0, "starts cleanly at frame 0");
+  lobRun.flow.setLoopTime(0.5);
+  assert.ok(Math.abs(lobRun.flow.loopTape.t - 0.5) < 0.05, "scrubbing timeline seeks accurately");
+  assert.equal(lobRun.flow.toggleLoopPause(true), true, "pause toggle holds playback");
+  const pausedT = lobRun.flow.loopTape.t;
+  lobRun.flow.tick(0.5, 99999);
+  assert.equal(lobRun.flow.loopTape.t, pausedT, "paused replay holds exact scrubbed time");
+  assert.equal(lobRun.flow.toggleLoopPause(false), false, "unpausing resumes playback");
+  lobRun.flow.tick(0.3, 100500);
+  assert.ok(lobRun.flow.loopTape.t > pausedT, "resumed replay advances forward");
+
+  // 4. First-person wiring checks: trimmed drawers, 190ms hold-lob, floating target buttons, All-22 bar, calmCrowd.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+  const picSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "picture.js"), "utf8");
+  assert.match(mainSrc, /const LOB_HOLD_MS = 190;/, "hold-for-lob threshold is ~190ms");
+  assert.match(mainSrc, /toggleDrawer\("protect"\)/, "trimmed dock groups Mike/Slide/Max protect into Protect drawer");
+  assert.match(mainSrc, /toggleDrawer\("calls"\)/, "trimmed dock groups Audible/Kill/Hard count/Dummy into Calls drawer");
+  assert.match(mainSrc, /fp-mark fp-target/, "live play renders clickable floating receiver target chips");
+  assert.match(html, /data-all22/, "HTML mounts dedicated post-play All-22 replay bar");
+  assert.match(picSrc, /calmCrowd = true/, "first person enables calmer stadium crowd contrast by default");
 });

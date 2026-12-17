@@ -1015,6 +1015,326 @@ a.btn {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
 }
 
+/* Floating clickable live receiver throw chips inside the clear vision cone:
+   short click/tap = bullet, ~190ms hold = lob. */
+.fp-mark.fp-target {
+  pointer-events: auto;
+  cursor: pointer;
+  width: 38px;
+  height: 38px;
+  margin: -46px 0 0 -19px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  background: rgba(10, 15, 24, 0.88);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 0 2px color-mix(in srgb, var(--c, #fff) 75%, transparent);
+  transition: transform 0.06s linear, background-color 0.1s ease, box-shadow 0.1s ease;
+}
+
+.fp-mark.fp-target::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 1px);
+  width: 2px;
+  height: 16px;
+  margin-left: -1px;
+  background: linear-gradient(rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.1));
+  pointer-events: none;
+}
+
+.fp-mark.fp-target:hover,
+.fp-mark.fp-target.on {
+  background: rgba(18, 28, 44, 0.96);
+  border-color: #fff;
+  box-shadow: 0 0 0 3px var(--c, #ff6b1a), 0 6px 18px rgba(0, 0, 0, 0.65);
+}
+
+.fp-mark.fp-target.far {
+  opacity: 0.68;
+  border-style: dashed;
+}
+
+.fp-mark.fp-target.holding {
+  background: #f5b83c;
+  color: #10151f;
+  border-color: #fff7d6;
+  box-shadow: 0 0 0 5px rgba(245, 184, 60, 0.45), 0 6px 20px rgba(0, 0, 0, 0.65);
+  animation: fp-lob-charge 0.19s linear forwards;
+}
+
+@keyframes fp-lob-charge {
+  from {
+    box-shadow: 0 0 0 1px rgba(245, 184, 60, 0.35), 0 4px 14px rgba(0, 0, 0, 0.55);
+  }
+  to {
+    box-shadow: 0 0 0 7px rgba(245, 184, 60, 0.85), 0 6px 22px rgba(0, 0, 0, 0.65);
+  }
+}
+
+.fp-tgt-lbl {
+  font: 800 13px / 1 var(--font);
+  letter-spacing: -0.02em;
+}
+
+.fp-tgt-num {
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--c, #6b7890);
+  border: 1.5px solid #0a0f18;
+  color: #fff;
+  font: 800 10px / 1 var(--font);
+  font-style: normal;
+  text-shadow: none;
+}
+
+.fp-mark.fp-pill {
+  margin: -34px 0 0 0;
+  translate: -50% 0;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: #e6b447;
+  border: 1.5px solid #161b26;
+  color: #10151f;
+  text-shadow: none;
+  font: 800 12px / 1.1 var(--font);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.fp-mark.fp-pill.lob {
+  background: #ffd25a;
+}
+
+/* ------------------------------------------------------------ drawers */
+.fp-drawer {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--fp-bot, 96px) + 10px);
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(560px, calc(100vw - var(--s4) * 2));
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(10, 15, 26, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(10px);
+}
+
+.fp-drawer-head {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px 3px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font: 700 11.5px / 1.2 var(--font);
+  color: var(--text);
+}
+
+.fp-drawer-head small {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.fp-drawer .btn {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: var(--t-xs);
+  background: rgba(24, 36, 58, 0.94);
+}
+
+.fp-drawer .btn.on {
+  border-color: var(--accent);
+  background: rgba(255, 107, 26, 0.22);
+}
+
+/* ------------------------------------------------------------ post-play All-22 */
+.fp-all22 {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 7;
+  display: grid;
+  gap: 8px;
+  padding: 12px var(--s4) 12px;
+  background: linear-gradient(rgba(6, 10, 18, 0), rgba(6, 10, 18, 0.88) 26%, rgba(6, 10, 18, 0.96));
+}
+
+.fp-all22-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px var(--s4);
+}
+
+.fp-all22-meta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.fp-all22-play {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font: 700 12px / 1.2 var(--font);
+  color: var(--muted);
+}
+
+.fp-all22-name {
+  color: #dce5f4;
+}
+
+.fp-all22-cov {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f3f7ff;
+  font-size: 11px;
+}
+
+.fp-all22-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font: 700 20px / 1.15 var(--font);
+  color: #fff;
+}
+
+.fp-all22-yds {
+  color: #93c5fd;
+  font-weight: 800;
+}
+
+.fp-all22-grade {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font: 700 12px / 1.1 var(--font);
+  background: rgba(255, 255, 255, 0.12);
+  color: #eef3fb;
+}
+
+.fp-all22-grade.g-dime {
+  background: rgba(34, 197, 94, 0.24);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  color: #bbf7d0;
+}
+
+.fp-all22-grade.g-plus {
+  background: rgba(59, 130, 246, 0.24);
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  color: #bfdbfe;
+}
+
+.fp-all22-grade.g-minus {
+  background: rgba(245, 158, 11, 0.24);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+
+.fp-all22-grade.g-danger {
+  background: rgba(239, 68, 68, 0.26);
+  border: 1px solid rgba(248, 113, 113, 0.6);
+  color: #fecaca;
+}
+
+.fp-all22-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fp-all22-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: var(--t-sm);
+  white-space: nowrap;
+  background: rgba(18, 28, 46, 0.92);
+}
+
+.fp-all22-btn.on {
+  border-color: var(--accent);
+}
+
+.fp-all22-next {
+  min-height: 36px;
+  min-width: 136px;
+  padding: 0 16px;
+  font-size: var(--t-sm);
+  white-space: nowrap;
+}
+
+.fp-all22-scrub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fp-all22-toggle {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(18, 28, 46, 0.92);
+  color: #fff;
+  font: 700 12px / 1 var(--font);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.fp-all22-toggle:hover {
+  border-color: #fff;
+}
+
+.fp-all22-range {
+  flex: 1 1 auto;
+  min-width: 120px;
+  accent-color: #f5b83c;
+  cursor: pointer;
+}
+
+.fp-all22-time {
+  flex: 0 0 auto;
+  min-width: 72px;
+  text-align: right;
+  font: 600 12px / 1 var(--mono);
+  color: #d7e1f0;
+}
+
+.fp-all22-sit {
+  display: flex;
+  justify-content: center;
+}
+
 /* ------------------------------------------------------------ at the line */
 .fp-line {
   position: absolute;
@@ -1053,15 +1373,16 @@ a.btn {
   margin-right: 8px;
 }
 
-/* ------------------------------------------------------------ wristband */
-/* The QB's wristband play card: routes and the call in words, offense only. */
+/* ------------------------------------------------------------ play card */
+/* Always-visible pre-snap play card: compact bottom-left corner with routes,
+   receiver letters, read order, and playcall words (offense only). */
 .fp-play {
   position: absolute;
   left: var(--s4);
-  bottom: calc(var(--fp-bot, 118px) + 10px);
+  bottom: calc(var(--fp-bot, 96px) + 10px);
   z-index: 6;
-  width: min(416px, calc(100vw - var(--s4) * 2));
-  max-height: calc(100vh - var(--fp-bot, 118px) - 108px);
+  width: min(326px, calc(100vw - var(--s4) * 2));
+  max-height: calc(100vh - var(--fp-bot, 96px) - 108px);
   animation: fp-play-in 0.14s var(--ease) both;
 }
 
@@ -1113,7 +1434,7 @@ a.btn {
 
 @media (min-width: 960px) and (min-height: 581px) {
   .fp-stage:has(.fp-play:not([hidden])):not(:has(.fp-side:not([hidden]))) .radio {
-    left: calc(min(416px, 46vw) + var(--s4) * 2);
+    left: calc(min(326px, 40vw) + var(--s4) * 2);
     right: var(--s4);
     transform: none;
     width: auto;
@@ -1132,14 +1453,14 @@ a.btn {
 
 .fp-play-card {
   display: grid;
-  gap: 8px;
-  padding: 10px 12px 11px;
-  border-radius: 14px;
-  max-height: calc(100vh - var(--fp-bot, 118px) - 108px);
+  gap: 5px;
+  padding: 7px 8px 8px;
+  border-radius: 12px;
+  max-height: calc(100vh - var(--fp-bot, 96px) - 108px);
   overflow-y: auto;
-  background: rgba(12, 16, 24, 0.95);
+  background: rgba(12, 16, 24, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: var(--text);
 }
 
@@ -1241,19 +1562,19 @@ a.btn {
 .fp-play-words {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 5px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  gap: 3px 4px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .fp-pw {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(245, 240, 226, 0.11);
-  color: #f5f0e2;
-  font: 700 11.5px / 1.25 var(--mono);
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(245, 240, 226, 0.1);
+  color: #e6e0d2;
+  font: 700 10px / 1.2 var(--mono);
   letter-spacing: 0.01em;
 }
 
@@ -1311,6 +1632,18 @@ a.btn {
   background: #111c30;
   color: #f8f6ef;
   font: 800 9.5px / 1 var(--font);
+}
+
+.fp-pa-read {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c, #111c30);
+  color: #fff;
+  font: 800 9px / 1 var(--font);
+  font-style: normal;
 }
 
 .fp-pa.block b {

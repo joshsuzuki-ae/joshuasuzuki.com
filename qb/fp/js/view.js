@@ -370,17 +370,33 @@ function goal(view, s, ctx, out) {
 }
 const H = { yaw: 0, pitch: 0 };
 
-// The film angle: high behind the offense, for looking at the play after it.
+// High All-22 film camera: elevated behind the offense so all 22 players,
+// backfield, routes, and coverage shells stay cleanly above the bottom replay bar.
 function skyGoal(s, out) {
-  out.x = CENTER_X + (s.ballX - CENTER_X) * 0.3;
-  out.y = s.los - 24;
-  out.z = 15;
+  const focusY = s.ball && Number.isFinite(s.ball.y) && s.phase !== "presnap" ? clamp(s.ball.y, s.los - 4, s.los + 30) : s.los + 10;
+  const follow = Math.max(0, focusY - (s.los + 14));
+  const camY = Math.max(-34, s.los - 27 + follow * 0.45);
+  const targetY = clamp(s.los + 8 + follow * 0.55, camY + 14, 112);
+  out.x = CENTER_X + (s.ballX - CENTER_X) * 0.25;
+  out.y = camY;
+  out.z = 21;
   out.yaw = DOWNFIELD;
-  out.pitch = -0.36;
+  out.pitch = clamp(Math.atan2(-out.z, Math.max(14, targetY - camY)), -0.78, -0.44);
   out.roll = 0;
   out.fov = 50;
-  out.k = 4;
+  out.k = 6;
   return out;
+}
+
+// Clear vision cone half-angle (radians, ~39 deg matching helmet visor focus band)
+// for floating live receiver throw chips.
+export const VISION_CONE_HALF = 0.68;
+export function inVisionCone(viewYaw, qbX, qbY, px, py, pt, width, height) {
+  if (!pt || !(width > 0) || !(height > 0)) return false;
+  if (pt.x < width * 0.06 || pt.x > width * 0.94) return false;
+  if (pt.y < 54 || pt.y > height - 64) return false;
+  const bearing = Math.atan2(py - qbY, px - qbX);
+  return Math.abs(angleDiff(viewYaw, bearing)) <= VISION_CONE_HALF;
 }
 
 const G = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, fov: 0, k: 0 };
