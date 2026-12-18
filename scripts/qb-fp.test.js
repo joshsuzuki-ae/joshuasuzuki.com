@@ -126,13 +126,11 @@ test("on the snap: keyboard eyes stay on the ball until it arrives, under center
   }
   assert.ok(uView.pitch > -0.06, `under-center snap eases smoothly to level over the center (${uView.pitch.toFixed(3)})`);
 
-  // Pre-snap barks clear on the snap, and bottom HUD stays off the center snap corridor.
+  // Pre-snap barks clear on the snap, and noisy bottom HUD pills/bars stay off the center snap corridor.
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
   assert.match(mainSrc, /was === "presnap" && s\.phase === "live"[\s\S]*clearBark\(\)/);
-  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
-  assert.match(css, /\.fp-focus \{[^}]*left: var\(--s4\);/);
-  assert.match(css, /\.fp \.rhythm \{[^}]*left: var\(--s4\);/);
-  assert.match(css, /\.fp-line \{[^}]*left: var\(--s4\);/);
+  assert.doesNotMatch(html, /data-focus|data-rhythm|data-line|data-keyline|data-strip/, "noisy focus, rhythm, line-chip, hint, and keyline chrome are removed");
 });
 
 test("down after the whistle the view tips with his head, however he went down", async () => {
@@ -1205,9 +1203,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/sim\/audible-codes\.js"/);
   assert.match(src["main.js"], /from "\.\.\/\.\.\/js\/app\/sound-wiring\.js"/);
   assert.match(src["main.js"], /snapOptions = \{ \.\.\.SNAP_OPTIONS, playerEyes: true \}/);
-  // The rhythm bar's bands are the snap's own window (the book's), which is what the card calls on time.
-  assert.match(src["main.js"], /const w = s\.knobs\.rhythmWidth;/);
-  assert.ok(!/KNOBS\.rhythmWidth/.test(src["main.js"]), "not the base window");
+  assert.ok(!/KNOBS\.rhythmWidth/.test(src["main.js"]), "no base rhythm-bar override");
   // Where the mouse sends his eyes with nobody under it is worked with the simulation's own cos and sin, so the
   // same look is the same command on every engine.
   assert.match(src["main.js"], /import \{ cos, sin \} from "\.\.\/\.\.\/js\/sim\/math\.js";/);
@@ -1236,7 +1232,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.ok(!/grade\.total|\.score\b|grade\.parts/.test(src["main.js"]), "nothing left of the 200-point score");
   // A snap pressed during a called motion is armed, as in the main game.
   assert.match(src["main.js"], /snapArmed\(s\)/);
-  assert.match(src["main.js"], /"Snap armed: after the motion"/);
+  assert.match(src["main.js"], /"Snap armed"/);
   // Leaving the pocket is timed at the press that opened the choice: the engine's decidedAt on escape and run.
   assert.match(src["main.js"], /openChoice\(app\.pocket, s\.t\)/);
   assert.match(src["main.js"], /type: "escape", dir: -1, decidedAt: at \}.*type: "run", decidedAt: at \}/);
@@ -1259,7 +1255,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.ok(barkMatch, "the bark toast uses a responsive max(px, vh) top offset below the videoboard");
   const barkMinPx = Number(barkMatch[1]);
   const barkVh = Number(barkMatch[2]);
-  assert.ok(/place-items: start center/.test(banner) && top + 88 < 0.42 * 600, `the banner starts at ${top}px and, at its tallest, stays over the horizon of a window 600px high`);
+  assert.ok(/place-items: start center/.test(banner) && top + 44 < 0.42 * 600, `the banner starts at ${top}px and stays high over the horizon of a window 600px high`);
   assert.ok(barkMinPx >= 130 && barkVh >= 25 && barkVh <= 30, `the bark toast sits at max(${barkMinPx}px, ${barkVh}vh): below the videoboard and above the horizon`);
   assert.ok(near > 0 && near < room, `the camera's near distance (${near} yd) stays under the room the world keeps round his eyes (${room} yd)`);
   assert.match(src["main.js"], /CREDITS\.map\(/, "the menu shows the credits the model and the motion ask for");
@@ -1273,7 +1269,7 @@ test("first person draws with the shared world and keeps no football of its own"
   );
   assert.match(src["main.js"], /code === "Tab" && s\.phase === "presnap"/, "Tab holds the wristband open before the snap");
   assert.match(src["main.js"], /code === "KeyW".*togglePlayCard\(\)/, "W toggles the wristband before the snap");
-  assert.match(src["main.js"], /btn\("Play", \["W"\], \(\) => togglePlayCard\(\)/, "mouse users have a Play button in the huddle and at the line");
+  assert.match(src["main.js"], /btn\("Play", null, \(\) => togglePlayCard\(\)/, "mouse users have a Play button in the huddle and at the line");
   // Broadcast lines stay off on the grass by default in helmet view, with a switch to bring them back and down & distance kept in the HUD.
   assert.match(src["main.js"], /lines: showLines\(\)/, "world draw receives the broadcast lines switch");
   assert.match(src["main.js"], /if \(code === "KeyL"\) return toggleLines\(\);/, "L key toggles broadcast lines");
@@ -1440,7 +1436,7 @@ test("playtest broken fixes: under-center framing, bootleg pocketMoves, jet wris
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /if \(s\.phase === "presnap" && app\.huddle\) return flow\.skipAhead\(\);/, "Space in huddle skips straight to the line");
   assert.match(mainSrc, /if \(app\.replay\) return stopTeachTape\(\);/, "Space exits Teach Tape");
-  assert.match(mainSrc, /btn\("Stop tape", primaryKey/, "Stop tape button shown during Teach Tape with scheme-aware key");
+  assert.match(mainSrc, /btn\("Stop tape", null, \(\) => stopTeachTape\(\), "primary"\)/, "Stop tape button shown during Teach Tape");
   assert.match(mainSrc, /replay && app\.replay && app\.replay\.tele/, "Teach Tape passes telestration markers to picture.draw");
   assert.ok(!/if \(view\.mode === "helmet"\) linesOverride = params\.get\("lines"\);/.test(mainSrc), "toggling Film cam does not clobber Lines toggle");
   assert.match(mainSrc, /today && today\.done/, "menu distinguishes in-progress vs completed Daily");
@@ -1473,15 +1469,14 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   assert.match(mainSrc, /const bookName = PLAYBOOKS\[flow\.currentBook\(\)\]\.displayName;/, "Menu primary CTA resolves playbook displayName");
   assert.match(mainSrc, /Start new Daily \(\$\{bookName\}\)/, "Menu primary CTA updates when playbook changes mid-game");
   assert.match(mainSrc, /if \(!can\.climb && !can\.escape\) return can\.run \? pocketMove\("run"\) : undefined;/, "S while escaping skips disabled choice overlay");
-  assert.match(mainSrc, /Slide Ram ▶/, "Protect drawer exposes named Slide Ram action");
-  assert.match(mainSrc, /Slide Lion ◀/, "Protect drawer exposes named Slide Lion action");
-  assert.match(mainSrc, /const primaryKey = \["Space"\];/, "Unified controls use Space as the keyboard primary badge");
+  assert.match(mainSrc, /Slide Ram ▶/, "Adjust drawer exposes named Slide Ram action");
+  assert.match(mainSrc, /Slide Lion ◀/, "Adjust drawer exposes named Slide Lion action");
+  assert.match(mainSrc, /if \(code === "Space"\) return primary\(ev\.shiftKey \? "lob" : "bullet"\);/, "Unified controls bind Space as the keyboard primary action");
   assert.match(mainSrc, /if \(app\.aimMikeId\) pointMike\(app\.aimMikeId\);/, "Right-click on empty grass does not cycle Mike");
   assert.match(mainSrc, /function showHelp\(\)/, "Controls reference modal exists");
   assert.match(mainSrc, /Scroll for more ↓/, "Side panel scroll cue exists");
   assert.match(mainSrc, /occluded\(pt\)/, "Read badges check nearer-player occlusion");
-  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
-  assert.match(html, /data-help/, "Header has ? controls button");
+  assert.match(mainSrc, /"Controls", kbd\("\?"\)/, "Menu exposes Controls modal (? hotkey)");
 });
 
 test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card separation, crisp software floor, static preview idle, and badge clamping", async () => {
@@ -1513,11 +1508,10 @@ test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card se
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   assert.match(css, /\.fp \.tape-caption \{\s*bottom: calc\(var\(--fp-bot/, "tape caption tracks dynamic bottom clearance");
   assert.match(css, /\.fp-choice button kbd \{/, "scramble choice keys have high-contrast kbd styling");
-  assert.match(css, /\.fp \.rhythm-track b \{\s*top: -15px;/, "rhythm bar step labels sit cleanly above the track");
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /stage\.style\.setProperty\("--fp-bot"/, "ResizeObserver updates --fp-bot clearance");
   assert.match(mainSrc, /hudTl\.hidden = !parts\.length;/, "scorebug unhides once snap HUD renders");
-  assert.match(mainSrc, /clamp\(pt\.y, 106, maxY\)/, "overhead badges clamp below top bar and scorebug");
+  assert.match(mainSrc, /clamp\(pt\.y, 56, maxY\)/, "overhead badges clamp cleanly below the compact top strip");
   assert.match(mainSrc, /if \(!s && app\.preview && picture && paint && previewDirty && \(clock\.manual \|\| playersReady\(\)\)\)/, "static menu preview paints once instead of spinning WebGL");
 });
 
@@ -1622,13 +1616,10 @@ test("playtest replay-2 fixes: monotonic under-center snap, bootleg plant, Esc c
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   assert.match(mainSrc, /if \(app\.pocket\.mode === "choose"\)/, "NEW-5: Esc cancels scramble choice before pause menu");
-  assert.match(mainSrc, /const shown = g\.snaps\.length;/, "B8: dots reflect recorded snaps directly (run-film recording deferred until endFilm)");
-  assert.match(mainSrc, /k\(\["S", "\/", "↑"\], "tuck and run"\)/, "C3: escaping keyline shows S / ↑");
+  assert.match(mainSrc, /const shown = app\.game\.snaps\.length;/, "B8: dots reflect recorded snaps directly (run-film recording deferred until endFilm)");
   assert.match(mainSrc, /"fp-mark tele"/, "B11: Teach Tape projects telestration text labels");
-  assert.match(mainSrc, /rhythm\.hidden = true;[\s\S]*lowerThird\.hidden = false;/, "NEW-6: lower-third hides rhythm bar");
   assert.match(mainSrc, /const panelScroll = h\("div", \{ class: "fp-side-scroll" \}\);/, "NEW-8: side panel scrolls above dedicated footer cue");
   assert.match(mainSrc, /Resume today's five \(Snap \$\{saved\.index \+ 1\}\/\$\{saved\.total\}\)/, "B13: menu offers Resume CTA");
-  assert.match(css, /\.fp-stage:has\(\.fp-side:not\(\[hidden\]\)\) \.radio/, "NEW-7: radio stays clear of side panel");
   assert.match(css, /\.fp-side-scroll \{/, "NEW-8: non-overlapping side panel scroll container");
   assert.match(css, /\.fp-side \.every th,/, "NEW-9: compact Every throw table cells inside side panel");
   assert.match(css, /\.fp \.banner \.big \{[^}]*background:/, "NEW-10: backed pill on result banners");
@@ -1881,12 +1872,12 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.match(mainSrc, /onBeforeSnap: \(\) => sitCtrl && sitCtrl\.onBeforeSnap\(\)/, "onBeforeSnap refreshes clockCtx before snap");
   assert.match(mainSrc, /updateSituationClockHud\(hudTl, app\.game, panel\)/, "tickHud syncs both scorebug and side-card clock");
   assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
-  assert.match(mainSrc, /text: "2-Pt Try" \}\), h\("span", \{ class: "playclock", text: "Untimed"/, "live 2-pt presnap shows 2-Pt Try | Untimed");
+  assert.match(mainSrc, /text: "2-Pt"/, "live 2-pt presnap shows compact 2-Pt indicator");
   assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
-  assert.match(mainSrc, /\$?\("\[data-rating\]"\)\.hidden = !finite \|\| !shown;/, "Daily passer rating stays hidden in Situations and during run film");
+  assert.match(mainSrc, /if \(app\.game && Number\.isFinite\(app\.game\.total\)\)/, "Daily progress and passer rating stay tucked inside Menu and hidden in Situations");
   assert.match(mainSrc, /if \(code === "KeyN"\) \{\s*if \(info\.kneelOffered\)/, "KeyN enforces kneelOffered and barks when trailing");
   assert.match(mainSrc, /MAX_FG_DIST/, "KeyG enforces shared 68-yd MAX_FG_DIST");
-  assert.match(html, /data-situations/, "Header includes Situations picker trigger");
+  assert.match(mainSrc, /showSituationPicker\(\)/, "Menu includes Situations picker trigger");
   assert.match(css, /\.fp \.modal\.sit-modal \{\s*display: flex;[\s\S]*overflow: hidden;/, "Situations picker preserves single scroll inside .sit-grid");
 });
 
@@ -1927,7 +1918,6 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(mainSrc, /class: "sit-summary-body"/, "Summary modal wraps scrollable body so CTA buttons stay pinned at 720p");
   assert.match(css, /\.fp \.modal\.sit-summary \{\s*display: flex;[\s\S]*overflow: hidden;/, "Summary modal uses flex column layout");
   assert.match(css, /\.fp-stage:has\(\.fp-side:not\(\[hidden\]\)\) \.toast \{/, "Long bark toasts stay clear left of .fp-side");
-  assert.match(css, /\.fp-stage:has\(\.fp-line:not\(\[hidden\]\)\) \.radio \{/, "Coordinator radio clears lineChip cleanly");
   assert.match(css, /\.fp-side\.has-more \{/, "Scroll-for-more cue sits outside .fp-side without covering text");
   assert.match(mainSrc, /function sitVideoboard\(game, sub\)/, "Sideline view passes live score/status to stadium videoboard");
   assert.match(mainSrc, /if \(app\.sitSnap \|\| app\.sideline\) \{[\s\S]*panel\.hidden = true;/, "Sideline view hides side panel so result lives in one home (banner + sideline card)");
@@ -1942,23 +1932,21 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
 
-  // 1. Unified controls retire the split keys/mouse scheme while keeping clean keyboard badges & click/hold throwing.
+  // 1. Unified controls retire the split keys/mouse scheme while keeping clean modal keyboard badges & click/hold throwing.
   assert.doesNotMatch(mainSrc, /function mouseScheme|const mouseScheme|const scheme =/, "Split keys/mouse scheme is retired");
   assert.match(mainSrc, /"Play it again", kbd\("Space"\)/, "Daily summary Play it again button shows Space");
   assert.match(mainSrc, /clear\(goBtn\)\.append\(label, \.\.\.kbd\("Space"\)\)/, "Menu primary button shows Space");
-  assert.match(mainSrc, /btn\("Stop tape", primaryKey/, "Teach Tape Stop tape button uses primaryKey");
-  assert.match(mainSrc, /btn\("Scramble", \["S"\]/, "Scramble button shows S");
-  assert.match(mainSrc, /btn\("Throw away", \["T"\]/, "Throw away button shows T");
-  assert.match(mainSrc, /k\(\["Space"\], "keep"\)/, "Option keep keyline shows Space");
+  assert.match(mainSrc, /btn\("Stop tape", null, \(\) => stopTeachTape\(\), "primary"\)/, "Teach Tape Stop tape button exists");
+  assert.match(mainSrc, /btn\("Scramble", null, \(\) => scramble\(\)\)/, "Live Scramble micro-button exists");
+  assert.match(mainSrc, /btn\("Throw away", null, \(\) => act\(\{ type: "throwAway" \}\)\)/, "Live Throw away micro-button exists");
   assert.match(mainSrc, /Skip huddle \/ Hut \/ Snap/, "Help modal documents Skip huddle / Hut / Snap");
 
   // 2. Pre-snap bark toast sits below the far end-zone videoboard at 1440x900 and other heights.
   assert.match(css, /\.fp \.toast \{\s*top: max\(134px, 26vh\);/, "Pre-snap bark toast clears the far end-zone videoboard");
 
-  // 3. Top bar pills never wrap onto two lines and compact cleanly at 900x500 and 700x720.
-  assert.match(css, /\.fp-top \.icon-btn \{[\s\S]*white-space: nowrap;[\s\S]*flex-shrink: 0;/, "Top-bar buttons stay single-line");
-  assert.match(css, /@media \(max-width: 1060px\) \{[\s\S]*\.fp-tag \{\s*display: none;/, "Narrow desktop breakpoint hides First person tag and compacts top bar");
-  assert.match(css, /@media \(max-width: 760px\) \{[\s\S]*\.fp-top \.icon-btn \{[\s\S]*height: 26px;/, "Compact 700px top bar keeps all buttons on one row above the board");
+  // 3. Minimal single-row top strip keeps scorebug and Menu compact at desktop and narrow viewports.
+  assert.match(css, /\.fp-menu-btn \{[\s\S]*white-space: nowrap;[\s\S]*flex-shrink: 0;/, "Top-right Menu button stays single-line");
+  assert.match(css, /@media \(max-width: 760px\) \{[\s\S]*\.fp-menu-btn \{[\s\S]*height: 26px;/, "Compact 760px top strip keeps scorebug and Menu on one row");
 
   // 4. S1: visible loading indicator from frame 0, workers warmed on landing, no blank flash between stages, no 404 on unshipped dates.
   assert.match(html, /<div class="overlay" data-overlay>\s*<div class="modal"><div class="loading"><span class="spinner"><\/span>Setting the field…<\/div><\/div>\s*<\/div>/, "Static HTML shows Setting the field spinner from frame 0");
@@ -1969,10 +1957,9 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   assert.match(mainSrc, /if \(picture && !clock\.manual && !stageReady\(\)\) \{[\s\S]*pendingCloseOverlay = true;/, "Shipped and unshipped dates keep the loading overlay up until the first full frame with players ready is drawn");
   assert.match(mainSrc, /function stageReady\(\) \{\s*return !!app\.state && firstFrameState === app\.state && hudState === app\.state && playersReady\(\);\s*\}/, "NEW-P5-1: overlay holds until the launched snap itself has painted both its first 3D frame and its HUD");
   assert.match(mainSrc, /draw\(app\.preview, now, \{ labels: false, dt: 0, preview: true \}\);/, "NEW-P5-1: menu preview frame never marks an active snap ready");
-  assert.match(mainSrc, /lineChip\.hidden = !\(s\.phase === "presnap" && !app\.huddle && !open && !situationHold\(\) && !app\.sitSnap && !app\.sideline && lineChip\.childElementCount > 0\);/, "NEW-P5-1: lineChip never reveals as an empty pill before HUD populates");
   assert.match(mainSrc, /if \(s && !app\.paused && !pendingCloseOverlay\)/, "NEW-P5-1: simulation clock stays frozen while the loading overlay holds");
-  assert.match(css, /\.fp-stage:has\(\.fp-play:not\(\[hidden\]\)\) \.radio \{\s*top: max\(134px, 26vh\);\s*bottom: auto;/, "NEW-P5-3: radio bar clears the end-zone videoboard when wristband is open");
-  assert.match(css, /\.fp \.radio \{[\s\S]*background: rgba\(8, 12, 20, 0\.96\);[\s\S]*animation: none;/, "NEW-P5-3: radio bar uses high-contrast opaque glass with no semi-transparent fade-in");
+  assert.match(css, /\.fp-stage:has\(\.fp-play:not\(\[hidden\]\)\) \.radio \{\s*top: max\(134px, 26vh\);\s*bottom: auto;/, "NEW-P5-3: radio bar clears the end-zone videoboard when wristband is open on narrow viewports");
+  assert.match(css, /\.fp \.radio \{[\s\S]*background: rgba\(8, 12, 20, 0\.9\);[\s\S]*animation: none;/, "NEW-P5-3: radio bar uses high-contrast glass with no semi-transparent fade-in");
   assert.match(css, /\.fp \.radio \.rw \{\s*color: #9cb0cc;\s*\}/, "NEW-P5-3: upcoming radio call words exceed 4.5:1 contrast over any background");
   assert.match(css, /\.fp-side \.card \{[\s\S]*background: rgba\(10, 15, 26, 0\.96\);[\s\S]*backdrop-filter: blur\(10px\);/, "NEW-P5-3: dead-ball grade card stays opaque and readable over bright stands and helmets");
   assert.doesNotMatch(css, /@keyframes fp-side-in \{[^}]*opacity:\s*0/, "NEW-P5-3: side panel slides in at full opacity so cards never bleed through on arrival");
@@ -3225,13 +3212,13 @@ test("Option C surgical polish: instant All-22 loop replay, unified vision-cone 
   lobRun.flow.tick(0.3, 100500);
   assert.ok(lobRun.flow.loopTape.t > pausedT, "resumed replay advances forward");
 
-  // 4. First-person wiring checks: trimmed drawers, 190ms hold-lob, floating target buttons, All-22 bar, calmCrowd.
+  // 4. First-person wiring checks: single compact Adjust toggle, 190ms hold-lob, floating target buttons, All-22 bar, calmCrowd.
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
   const picSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "picture.js"), "utf8");
   assert.match(mainSrc, /const LOB_HOLD_MS = 190;/, "hold-for-lob threshold is ~190ms");
-  assert.match(mainSrc, /toggleDrawer\("protect"\)/, "trimmed dock groups Mike/Slide/Max protect into Protect drawer");
-  assert.match(mainSrc, /toggleDrawer\("calls"\)/, "trimmed dock groups Audible/Kill/Hard count/Dummy into Calls drawer");
+  assert.match(mainSrc, /toggleDrawer\("adjust"\)/, "pre-snap secondary adjustments tuck behind one compact Adjust toggle");
+  assert.match(mainSrc, /"Point Mike"[\s\S]*"Slide Lion ◀"[\s\S]*"Slide Ram ▶"[\s\S]*"Audible"[\s\S]*"Hard count"[\s\S]*"Dummy call"/, "Adjust popover exposes full protection and line-call controls");
   assert.match(mainSrc, /fp-mark fp-target/, "live play renders clickable floating receiver target chips");
   assert.match(html, /data-all22/, "HTML mounts dedicated post-play All-22 replay bar");
   assert.match(picSrc, /calmCrowd = true/, "first person enables calmer stadium crowd contrast by default");
@@ -3275,7 +3262,36 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   assert.match(picSrc, /createWorld\(canvas, \{ antialias, players, motion, calmCrowd, vibrant \}\)/, "picture forwards calmCrowd and vibrant to shared world");
   assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd overrides");
   assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 8px;/, "first person applies cohesive broadcast scorebug/clockbug styling");
-  assert.match(css, /\.fp-pw-concept \{[\s\S]*\.fp-pw-protection \{/, "play-card playcall chips carry subtle semantic tints");
   assert.match(css, /\.fp-all22-cov \{[\s\S]*rgba\(79, 155, 255, 0\.2\)/, "All-22 coverage pill uses crisp sapphire broadcast badge");
   assert.match(playCardSrc, /fill: "#faf9f5"/, "play card uses crisp ivory sideline card surface");
+});
+
+test("aggressively decluttered HUD: minimal top strip, compact pre-snap & play diagram, near-zero live pocket HUD, and minimal post-play replay bar", () => {
+  const html = fs.readFileSync(path.join(ROOT, "qb", "fp", "index.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const playCardSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "play-card.js"), "utf8");
+
+  // 1. Minimal top strip: only scorebug, presnap play clock, and compact Menu button (no title/subtitle/pills/toggles bar).
+  assert.match(html, /class="fp-topbar"/, "single compact floating top strip");
+  assert.doesNotMatch(html, /class="fp-top"|fp-tag|data-brand-|data-sound|data-lines|data-cam|data-situations|data-help|data-dots|data-rating/, "sprawling top header bar and pills removed from viewport");
+  assert.match(mainSrc, /select\("Sound"[\s\S]*select\("Camera"[\s\S]*select\("Broadcast lines"[\s\S]*select\("Helmet"[\s\S]*select\("Quality"/, "audio, camera, lines, helmet, and quality tucked cleanly inside Menu");
+
+  // 2. Pre-snap: no hint strip, keybind legend, line chip, or 3-card huddle side panel; compact SVG-only play diagram and single Adjust toggle.
+  assert.doesNotMatch(html, /data-strip|data-keyline|data-line|data-focus|data-rhythm|data-reticle/, "helper banners, keybind legends, focus chip, line chip, and rhythm bar removed");
+  assert.doesNotMatch(playCardSrc, /fp-play-assigns|fp-play-words/, "play diagram strips redundant assignment pills and playcall word chips");
+  assert.doesNotMatch(mainSrc, /callCard\(app\)|progressionCard\(app\)|situationCard\(app\)/, "3-card huddle side panel removed so the 3D field stays wide open");
+  assert.match(mainSrc, /toggleDrawer\("adjust"\)/, "secondary pre-snap adjustments tucked behind one Adjust toggle");
+
+  // 3. Live pocket: near-zero HUD with subtle corner controls, no stopwatch, and minimal floating target markers.
+  assert.match(mainSrc, /stage\.classList\.toggle\("live-hud"/, "live pocket softens top corner chrome");
+  assert.match(mainSrc, /bottomEl\.classList\.toggle\("fp-live", liveDock\)/, "live pocket moves minimal action chips to unobtrusive bottom-right corner");
+  assert.doesNotMatch(mainSrc, /data-stopwatch/, "live pocket omits stopwatch pill in top right");
+  assert.doesNotMatch(mainSrc, /isSackHold|pendingSackHud|deferSackHud/, "no dangling sack-hold references remain in Situations callbacks");
+
+  // 4. Post-play All-22 replay: minimal floating console with collapsed Breakdown button and Teach tape inside Breakdown.
+  assert.match(css, /\.fp-all22 \{[\s\S]*width: min\(720px, calc\(100vw - 24px\)\);/, "All-22 replay uses a compact centered floating bar instead of a full-width slab");
+  assert.match(mainSrc, /dataset: \{ breakdownBtn: "" \}/, "Breakdown / Film Room stats stay collapsed behind a single button");
+  assert.match(mainSrc, /"fp-side-actions"[\s\S]*"Teach tape"/, "Teach tape sits cleanly inside expanded Breakdown (plus R hotkey)");
+  assert.match(mainSrc, /"Next Snap"/, "minimal post-play bar labels primary CTA Next Snap");
 });

@@ -16,8 +16,7 @@ import { passerRating, bandOf, playText, dayCeiling } from "../../js/sim/grading
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../js/sim/playbooks.js";
 import { resolveTheme } from "../../js/render/teams.js";
 import { readColor } from "../../js/render/read-colors.js";
-import { scoreBugTeams, quarterText } from "../../js/ui/broadcast.js";
-import { situationLine, weatherLabel, situationCard, callCard, progressionCard, resultCard } from "../../js/ui/panels.js";
+import { situationLine, resultCard } from "../../js/ui/panels.js";
 import { h, kbd, clear } from "../../js/ui/dom.js";
 import { createOracle } from "../../js/app/oracle-client.js";
 import { createAudio } from "../../js/ui/audio.js";
@@ -47,37 +46,26 @@ const params = new URLSearchParams(location.search);
 const stage = $("[data-stage]");
 const canvas = $("[data-canvas]");
 const panel = $("[data-panel]");
-const strip = $("[data-strip]");
 const actions = $("[data-actions]");
-const keyline = $("[data-keyline]");
 const overlay = $("[data-overlay]");
 const hudTl = $("[data-hud-tl]");
 const hudTr = $("[data-hud-tr]");
 const hudCenter = $("[data-hud-center]");
 const bark = $("[data-bark]");
-const reticle = $("[data-reticle]");
-const focusChip = $("[data-focus]");
 const radio = $("[data-radio]");
 const radioText = $("[data-radio-text]");
 const radioMeta = $("[data-radio-meta]");
 const lowerThird = $("[data-lower]");
 const tapeCaption = $("[data-tape]");
-const rhythm = $("[data-rhythm]");
-const rhythmTrack = $("[data-rhythm-track]");
-const rhythmNow = $("[data-rhythm-now]");
-const dots = $("[data-dots]");
 const perfEl = $("[data-perf]");
 const marksEl = $("[data-marks]");
 const helmetEl = $("[data-helmet]");
-const lineChip = $("[data-line]");
 const sitBoard = $("[data-sit-board]");
 const playEl = $("[data-play]");
 const choiceEl = $("[data-choice]");
 const all22El = $("[data-all22]");
 const edges = { left: $("[data-edge-left]"), right: $("[data-edge-right]"), back: $("[data-edge-back]") };
-const camBtn = $("[data-cam]");
-const linesBtn = $("[data-lines]");
-const bottomEl = $(".fp-bottom");
+const bottomEl = $("[data-bottom]");
 let previewDirty = true;
 
 function syncBottomClearance() {
@@ -93,9 +81,6 @@ if (typeof ResizeObserver === "function") {
 }
 
 document.title = `${BRAND.name}: first person`;
-$("[data-brand-name]").textContent = BRAND.wordmark;
-$("[data-brand-mark]").textContent = BRAND.mark;
-$("[data-brand-link]").setAttribute("aria-label", `${BRAND.name}: back to the main game`);
 
 // First person keeps its own settings and scores, and only reads the main
 // game's playbook and colors.
@@ -364,7 +349,7 @@ const flow = createSnapFlow({
       viewCtx.eye = viewCtx.head = viewCtx.sacker = null;
       app.sitSnap = null;
       app.sideline = null;
-      stage.classList.remove("sideline");
+      stage.classList.remove("sideline", "live-hud");
       if (sitBoard) sitBoard.hidden = true;
       app.cut = true;
       app.look.yaw = 0;
@@ -384,7 +369,6 @@ const flow = createSnapFlow({
     cheer() {},
     lowerThird: (entry) => {
       if (app.state && app.state.phase === "dead" && !app.sitSnap && !app.sideline && !app.replay) {
-        rhythm.hidden = true;
         lowerThird.hidden = true;
         refreshAll();
       } else showLowerThird(entry);
@@ -434,13 +418,9 @@ function enterPostPlayAll22(s) {
   playCard.close();
   closeChoice(app.pocket);
   clearBark();
-  focusChip.hidden = true;
-  app.focusShown = null;
-  reticle.hidden = true;
-  reticle.classList.remove("on");
-  rhythm.hidden = true;
   radio.hidden = true;
   lowerThird.hidden = true;
+  stage.classList.remove("live-hud");
   edges.left.style.opacity = "0";
   edges.right.style.opacity = "0";
   edges.back.style.opacity = "0";
@@ -506,15 +486,13 @@ function renderSidelineCard() {
 function enterSideline(kind, { banner, tone = "", tag, lines = [], board = null }) {
   clearBark();
   clearSitBanner();
-  pendingSackHud = null;
-  shownSackHold = false;
   lowerThird.hidden = true;
   radio.hidden = true;
-  lineChip.hidden = true;
   playCard.close();
   app.sitSnap = null;
   app.sideline = { kind, tag, lines, board };
   stage.classList.add("sideline");
+  stage.classList.remove("live-hud");
   if (banner) showBanner(banner, tone, { persist: true });
   app.cut = true;
   previewDirty = true;
@@ -541,16 +519,14 @@ const sitCtrl = createSituationsController({
     },
     bark: (text) => {
       if (suppressSitBarkAudio) return;
-      if (isSackHold()) deferSackHud().bark = text;
-      else showBark(text);
+      showBark(text);
       if (!audio.enabled || !text) return;
       if (/^Timeout called|^Defense calls timeout/i.test(text)) sitWhistle("whistle");
     },
     banner: (text, tone) => {
       if (suppressSitBannerAudio) return;
       const opts = { belowBoard: text === "Delay of game" };
-      if (isSackHold()) deferSackHud().banner = { text, tone, opts };
-      else showBanner(text, tone, opts);
+      showBanner(text, tone, opts);
       if (text === "Delay of game") radio.hidden = true;
       if (!audio.enabled) return;
       if (/Warning/i.test(text)) sitWhistle("whistle");
@@ -559,12 +535,7 @@ const sitCtrl = createSituationsController({
         audio.react("penaltyOffense", { offenseHome: sitOffenseHome() });
       }
     },
-    lowerThird: (entry) => {
-      if (isSackHold()) {
-        rhythm.hidden = true;
-        deferSackHud().lowerThird = entry;
-      } else showLowerThird(entry);
-    },
+    lowerThird: (entry) => showLowerThird(entry),
     hideLowerThird: () => (lowerThird.hidden = true),
     radio: { hide: () => (radio.hidden = true) },
     situationSummary: () => showSituationSummary(),
@@ -661,12 +632,9 @@ function startSitSnap(kind) {
   if (!info || !info.series || app.sitSnap) return false;
   flow.pumpEvents();
   clearBark();
-  pendingSackHud = null;
-  shownSackHold = false;
   clearSitBanner();
   lowerThird.hidden = true;
   radio.hidden = true;
-  lineChip.hidden = true;
   playCard.close();
   app.sideline = null;
   stage.classList.remove("sideline");
@@ -1129,21 +1097,8 @@ function nextSnap() {
 }
 
 function buildDots() {
-  clear(dots);
   const g = app.game;
   if (!g) return;
-  const finite = Number.isFinite(g.total);
-  dots.hidden = !finite;
-  const shown = g.snaps.length;
-  const cur = g.index;
-  if (finite) {
-    for (let i = 0; i < g.total; i++) {
-      const sn = i < shown ? g.snaps[i] : null;
-      dots.append(h("span", { class: sn ? `g-${mark(sn.grade.play)}` : i === cur ? "current" : "" }));
-    }
-  }
-  $("[data-rating]").hidden = !finite || !shown;
-  $("[data-rating-val]").textContent = passerRating(g.stats).toFixed(1);
   if (!app.runFilm && g.mode === "daily") {
     saveDailyResume(prefs, g, dateKey);
     savePrefs();
@@ -1402,23 +1357,27 @@ function renderDrawer() {
     app.drawer = null;
     return;
   }
-  const items = [];
-  if (app.drawer === "protect") {
-    const c = protectionCalls(s);
-    items.push(h("div", { class: "fp-drawer-head" }, h("b", { text: `Protection · Mike ${c.mike}` }), h("small", { text: c.by === "you" ? "your call" : "center's call" })));
-    items.push(btn("Point Mike", ["M"], () => { pointMike(); renderDrawer(); }));
-    items.push(btn("Slide Lion ◀", ["Q"], () => { setSlide(-1); renderDrawer(); }, s.slide < 0 ? "on" : ""));
-    items.push(btn("Slide Ram ▶", ["E"], () => { setSlide(1); renderDrawer(); }, s.slide > 0 ? "on" : ""));
-    items.push(btn(s.maxProtect ? "Called protection" : "Max protect", ["P"], () => { act({ type: "maxProtect" }); renderDrawer(); }, s.maxProtect ? "on" : ""));
-  } else if (app.drawer === "calls") {
-    const kw = killWord(s.book && s.book.id);
-    items.push(h("div", { class: "fp-drawer-head" }, h("b", { text: "Line calls" })));
-    if (!s.audibled) items.push(btn("Audible", ["A"], () => openAudibles()));
-    if (!s.headsetCut && !s.killed) items.push(btn(`“${kw}, ${kw.toLowerCase()}!”`, ["K"], () => { act({ type: "kill" }); closeDrawer(); }));
-    if (!s.silent) items.push(btn("Hard count", ["H"], () => { act({ type: "hardCount" }); renderDrawer(); }));
-    items.push(btn("Dummy call", ["D"], () => { act({ type: "dummy" }); renderDrawer(); }));
-  }
-  app.drawerEl = h("div", { class: "fp-drawer", dataset: { drawer: app.drawer } }, items);
+  const c = protectionCalls(s);
+  const kw = killWord(s.book && s.book.id);
+  const protItems = [
+    h("div", { class: "fp-drawer-label" }, h("span", { text: `Protection · Mike ${c.mike}` }), h("small", { text: c.by === "you" ? "your call" : "center's call" })),
+    btn("Point Mike", null, () => { pointMike(); renderDrawer(); }),
+    btn("Slide Lion ◀", null, () => { setSlide(-1); renderDrawer(); }, s.slide < 0 ? "on" : ""),
+    btn("Slide Ram ▶", null, () => { setSlide(1); renderDrawer(); }, s.slide > 0 ? "on" : ""),
+    btn(s.maxProtect ? "Base protect" : "Max protect", null, () => { act({ type: "maxProtect" }); renderDrawer(); }, s.maxProtect ? "on" : ""),
+  ];
+  const callItems = [h("div", { class: "fp-drawer-label" }, h("span", { text: "Line calls" }))];
+  if (!s.audibled) callItems.push(btn("Audible", null, () => openAudibles()));
+  if (!s.headsetCut && !s.killed) callItems.push(btn(`“${kw}”`, null, () => { act({ type: "kill" }); closeDrawer(); }));
+  if (!s.silent) callItems.push(btn("Hard count", null, () => { act({ type: "hardCount" }); renderDrawer(); }));
+  callItems.push(btn("Dummy call", null, () => { act({ type: "dummy" }); renderDrawer(); }));
+
+  app.drawerEl = h(
+    "div",
+    { class: "fp-drawer", dataset: { drawer: app.drawer } },
+    h("div", { class: "fp-drawer-sec" }, protItems),
+    h("div", { class: "fp-drawer-sec" }, callItems)
+  );
   stage.append(app.drawerEl);
 }
 
@@ -1437,7 +1396,6 @@ function syncPlayCard() {
   const s = app.state;
   const open = playCard.isOpen(s);
   playEl.hidden = !open;
-  if (s) lineChip.hidden = !(s.phase === "presnap" && !app.huddle && !open && !situationHold() && !app.sitSnap && !app.sideline && lineChip.childElementCount > 0);
   const pb = actions.querySelector("[data-play-btn]");
   if (pb) {
     pb.classList.toggle("on", open);
@@ -1523,7 +1481,6 @@ function flushUI() {
   refreshPanel();
   refreshAll22Bar();
   refreshActions();
-  refreshStrip();
   refreshHud();
   syncBottomClearance();
   if (app.state && hudTl.childElementCount > 0) hudState = app.state;
@@ -1568,8 +1525,8 @@ function postPlayAll22Active(s = app.state) {
   return !!(app.lastEntry || sit);
 }
 
-// The helper panel shows in the huddle, and after the play when expanded via
-// the Breakdown button (keeping the post-whistle All-22 replay wide open by default).
+// The side panel stays collapsed by default so the 3D field fills the screen,
+// opening post-play when Breakdown is toggled (or on Situations holds).
 function refreshPanel() {
   const s = app.state;
   if (!s) return;
@@ -1599,13 +1556,14 @@ function refreshPanel() {
         if (first) first.before(el);
         else result.append(el);
       }
+      if (app.frames.length > 0) {
+        result.append(h("div", { class: "fp-side-actions" }, btn("Teach tape", null, () => flow.startReplay())));
+      }
       out.push(result, line ? h("div", { class: "card fp-prot" }, h("h3", { text: "Protection" }), h("p", { text: line })) : null);
     }
     if (out.length) cards = out;
   } else if (hold && hold.pendingTry) {
     cards = [situationSideCard(app.game)];
-  } else if (s.phase === "presnap" && app.huddle) {
-    cards = [sit ? situationSideCard(app.game) : null, sit ? null : situationCard(app), callCard(app), progressionCard(app)];
   }
   clear(panelScroll);
   panel.hidden = !cards;
@@ -1646,28 +1604,16 @@ function refreshAll22Bar() {
   const done = app.game.over || (sit && app.game.sitGame.over);
   const info = sit ? sitCtrl.availableActions() : null;
   const nr = info && !done ? info.nextRunoff : null;
-  const playTitle = snapPlayName(s, app.scenario) || (CONCEPTS[s.concept] && CONCEPTS[s.concept].name) || s.concept;
   const { what, yards } = outcomeSummary(s, entry);
   const cov = (g && g.coverage) || s.coverageName || "";
 
   const left = h(
     "div",
-    { class: "fp-all22-meta" },
-    h("div", { class: "fp-all22-play" }, h("span", { class: "fp-all22-name", text: playTitle }), cov ? h("span", { class: "fp-all22-cov", text: cov }) : null),
-    h(
-      "div",
-      { class: "fp-all22-outcome" },
-      h("b", { text: what }),
-      yards ? h("span", { class: "fp-all22-yds", text: yards }) : null,
-      g
-        ? h(
-            "span",
-            { class: `fp-all22-grade g-${mark(g.play)}` },
-            h("b", { text: playText(g.play) }),
-            g.label ? ` · ${g.label}` : ""
-          )
-        : null
-    )
+    { class: "fp-all22-outcome" },
+    h("b", { text: what }),
+    yards ? h("span", { class: "fp-all22-yds", text: yards }) : null,
+    g ? h("span", { class: `fp-all22-grade g-${mark(g.play)}`, text: playText(g.play) }) : null,
+    cov ? h("span", { class: "fp-all22-cov", text: cov }) : null
   );
 
   const nextLabel = done
@@ -1676,35 +1622,34 @@ function refreshAll22Bar() {
       : "See your day"
     : nr
       ? nr.hitsTwoMin
-        ? "Next Play · 2MW"
+        ? "Next Snap · 2MW"
         : nr.expires
-          ? "Next Play · clock expires!"
-          : `Next Play · -${nr.seconds}s`
-      : "Next Play";
+          ? "Next Snap · expires!"
+          : `Next Snap · -${nr.seconds}s`
+      : "Next Snap";
   const timeoutUrgent = !!(nr && nr.expires && info && info.timeout);
 
   const rightBtns = [];
   if (entry) {
-    const bdBtn = h(
-      "button",
-      {
-        class: `btn fp-all22-btn${app.breakdownOpen ? " on" : ""}`,
-        type: "button",
-        "aria-expanded": String(app.breakdownOpen),
-        onclick: () => {
-          app.breakdownOpen = !app.breakdownOpen;
-          refreshAll();
+    rightBtns.push(
+      h(
+        "button",
+        {
+          class: `btn fp-all22-btn${app.breakdownOpen ? " on" : ""}`,
+          type: "button",
+          dataset: { breakdownBtn: "" },
+          "aria-expanded": String(app.breakdownOpen),
+          onclick: () => {
+            app.breakdownOpen = !app.breakdownOpen;
+            refreshAll();
+          },
         },
-      },
-      app.breakdownOpen ? "Hide breakdown" : "Breakdown"
+        app.breakdownOpen ? "Hide" : "Breakdown"
+      )
     );
-    rightBtns.push(bdBtn);
-    if (app.frames.length > 0) {
-      rightBtns.push(btn("Teach tape", ["R"], () => flow.startReplay(), "fp-all22-btn"));
-    }
   }
   if (!hold) {
-    rightBtns.push(btn(nextLabel, ["Space"], () => primary(), timeoutUrgent ? "fp-all22-btn" : "primary fp-all22-next"));
+    rightBtns.push(btn(nextLabel, null, () => primary(), timeoutUrgent ? "fp-all22-btn" : "primary fp-all22-next"));
   }
   const right = h("div", { class: "fp-all22-actions" }, ...rightBtns);
 
@@ -1712,21 +1657,18 @@ function refreshAll22Bar() {
   const lt = flow.loopTape;
   if (lt && app.frames.length > 0) {
     const dur = Math.max(DT, lt.duration || app.frames.length * DT);
-    const playBtn = h(
-      "button",
-      {
-        class: "fp-all22-toggle",
-        type: "button",
-        dataset: { all22Toggle: "" },
-        "aria-label": lt.paused ? "Play replay" : "Pause replay",
-        text: lt.paused ? "▶" : "❚❚",
-        onclick: () => {
-          const paused = flow.toggleLoopPause();
-          playBtn.textContent = paused ? "▶" : "❚❚";
-          playBtn.setAttribute("aria-label", paused ? "Play replay" : "Pause replay");
-        },
-      }
-    );
+    const playBtn = h("button", {
+      class: "fp-all22-toggle",
+      type: "button",
+      dataset: { all22Toggle: "" },
+      "aria-label": lt.paused ? "Play replay" : "Pause replay",
+      text: lt.paused ? "▶" : "❚❚",
+      onclick: () => {
+        const paused = flow.toggleLoopPause();
+        playBtn.textContent = paused ? "▶" : "❚❚";
+        playBtn.setAttribute("aria-label", paused ? "Play replay" : "Pause replay");
+      },
+    });
     const range = h("input", {
       class: "fp-all22-range",
       type: "range",
@@ -1789,60 +1731,79 @@ function refreshActions() {
   const s = app.state;
   if (!s) return;
   const out = [];
-  const primaryKey = ["Space"];
   const sit = isSituation();
   const hold = situationHold();
+  const liveDock = s.phase === "live" && !hold && !app.runFilm && !app.replay && !app.sitSnap;
+  bottomEl.classList.toggle("fp-live", liveDock);
+  bottomEl.classList.remove("has-primary");
   if (app.sitSnap || postPlayAll22Active(s)) {
     clear(actions);
     return;
   }
   if (s.phase === "dead" && app.lastEntry && app.replay) {
-    out.push(btn("Stop tape", primaryKey, () => stopTeachTape(), "primary"));
+    out.push(btn("Stop tape", null, () => stopTeachTape(), "primary"));
     clear(actions).append(...out);
     return;
   }
   if (hold) {
     const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
     if (tools) out.push(...tools);
-    if (s.phase === "dead" && app.lastEntry && !app.replay && !hold.recap && !app.game.specialResult) out.push(btn("Teach tape", ["R"], () => flow.startReplay()));
+    if (s.phase === "dead" && app.lastEntry && !app.replay && !hold.recap && !app.game.specialResult) out.push(btn("Teach tape", null, () => flow.startReplay()));
     clear(actions).append(...out);
     return;
   }
   if (s.phase === "presnap" && app.huddle) {
-    if (app.flow.stage === "call" || app.flow.stage === "relay") out.push(btn("Skip to the line", primaryKey, () => flow.skipAhead(), "primary"));
-    const pb = btn("Play", ["W"], () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
+    if (app.flow.stage === "call" || app.flow.stage === "relay") out.push(btn("To the line", null, () => flow.skipAhead(), "primary"));
+    const pb = btn("Play", null, () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
     pb.dataset.playBtn = "";
     pb.setAttribute("aria-pressed", String(playCard.isOpen(s)));
     out.push(pb);
   } else if (s.phase === "presnap") {
-    // Pressed while a called shift or motion runs, the huts wait for it: the snap is armed, as in the main game.
     const armed = snapArmed(s);
     const reading = !keyIsHere(app, flow);
     const kept = snapIsKept(flow);
-    const snapLabel = reading ? (kept && app.keying && app.keying.huts ? "Reading the defense… snap held" : "Reading the defense…") : armed ? "Snap armed: after the motion" : s.silent ? "Snap (silent count)" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Hut: snap it" : "Hut (on two)") : "Snap";
-    out.push(btn(snapLabel, primaryKey, () => primary(), armed ? "primary on" : "primary", armed || (reading && !kept)));
-    const c = protectionCalls(s);
-    const protLabel = `Protect · M${c.mike} ${c.slide < 0 ? "◀" : "▶"}${s.maxProtect ? " · Max" : ""} ▾`;
-    const protBtn = h("button", { class: `btn${app.drawer === "protect" ? " on" : ""}`, type: "button", dataset: { drawerBtn: "protect" }, "aria-expanded": String(app.drawer === "protect"), onclick: () => toggleDrawer("protect") }, protLabel);
-    out.push(protBtn);
-    const callsBtn = h("button", { class: `btn${app.drawer === "calls" || app.menu ? " on" : ""}`, type: "button", dataset: { drawerBtn: "calls" }, "aria-expanded": String(app.drawer === "calls"), onclick: () => toggleDrawer("calls") }, "Calls ▾");
-    out.push(callsBtn);
-    const pb = btn("Play", ["W"], () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
+    const snapLabel = reading ? (kept && app.keying && app.keying.huts ? "Reading… held" : "Reading…") : armed ? "Snap armed" : s.snapCount === 2 ? (s.huts || s.queuedHuts ? "Snap" : "Hut") : "Snap";
+    out.push(btn(snapLabel, null, () => primary(), armed ? "primary on" : "primary", armed || (reading && !kept)));
+    const adjBtn = h(
+      "button",
+      {
+        class: `btn${app.drawer === "adjust" || app.menu ? " on" : ""}`,
+        type: "button",
+        dataset: { drawerBtn: "adjust" },
+        "aria-expanded": String(app.drawer === "adjust"),
+        onclick: () => toggleDrawer("adjust"),
+      },
+      "Adjust"
+    );
+    out.push(adjBtn);
+    const pb = btn("Play", null, () => togglePlayCard(), playCard.isOpen(s) ? "on" : "");
     pb.dataset.playBtn = "";
     pb.setAttribute("aria-pressed", String(playCard.isOpen(s)));
     out.push(pb);
   } else if (app.runFilm) {
-    out.push(btn("Skip the run", primaryKey, () => primary(), "primary"));
+    out.push(btn("Skip the run", null, () => primary(), "primary"));
   } else if (s.phase === "live") {
     const can = pocketMoves(s);
-    if (s.drop.option && !s.qbPulled) out.push(btn("Keep it", primaryKey, () => act({ type: "keep" }), "primary"));
-    if ((s.drop.rpo || s.drop.option) && !s.qbPulled) out.push(btn("Give", ["G"], () => act({ type: "give" })));
-    if (can.slide) out.push(btn("Slide", ["↓"], () => pocketMove("slide"), "primary"));
-    else if (can.plant) {
-      out.push(btn("Set your feet", ["↓"], () => pocketMove("plant")));
-      out.push(btn("Run", ["S", "/", "↑"], () => pocketMove("run")));
-    } else if (can.climb || can.escape || can.run) out.push(btn("Scramble", ["S"], () => scramble()));
-    if (canPass(s)) out.push(btn("Throw away", ["T"], () => act({ type: "throwAway" })));
+    let hasPrimary = false;
+    if (s.drop.option && !s.qbPulled) {
+      out.push(btn("Keep", null, () => act({ type: "keep" }), "primary"));
+      hasPrimary = true;
+    }
+    if ((s.drop.rpo || s.drop.option) && !s.qbPulled) {
+      out.push(btn("Give", null, () => act({ type: "give" })));
+      hasPrimary = true;
+    }
+    if (can.slide) {
+      out.push(btn("Slide", null, () => pocketMove("slide"), "primary"));
+      hasPrimary = true;
+    } else if (can.plant) {
+      out.push(btn("Set feet", null, () => pocketMove("plant")));
+      out.push(btn("Run", null, () => pocketMove("run")));
+    } else if (can.climb || can.escape || can.run) {
+      out.push(btn("Scramble", null, () => scramble()));
+    }
+    if (canPass(s)) out.push(btn("Throw away", null, () => act({ type: "throwAway" })));
+    bottomEl.classList.toggle("has-primary", hasPrimary);
   } else if (s.phase === "dead" && !app.replay && (app.lastEntry || sit)) {
     const done = app.game.over || (sit && app.game.sitGame.over);
     const info = sit ? sitCtrl.availableActions() : null;
@@ -1853,14 +1814,13 @@ function refreshActions() {
         : "See your day"
       : nr
         ? nr.hitsTwoMin
-          ? "Next Play · 2MW"
+          ? "Next Snap · 2MW"
           : nr.expires
-            ? "Next Play · clock expires!"
-            : `Next Play · -${nr.seconds}s`
-        : "Next Play";
+            ? "Next Snap · expires!"
+            : `Next Snap · -${nr.seconds}s`
+        : "Next Snap";
     const timeoutUrgent = !!(nr && nr.expires && info && info.timeout);
-    out.push(btn(nextLabel, primaryKey, () => primary(), timeoutUrgent ? "" : "primary"));
-    if (app.lastEntry) out.push(btn("Teach tape", ["R"], () => flow.startReplay()));
+    out.push(btn(nextLabel, null, () => primary(), timeoutUrgent ? "" : "primary"));
   }
   if (sit && s.phase === "presnap") {
     const tools = situationClockTools(sitUiCtrl, { phase: s.phase, ...SIT_TOOL_OPTS });
@@ -1868,109 +1828,6 @@ function refreshActions() {
   }
   clear(actions).append(...out);
   if (app.drawer) renderDrawer();
-}
-
-function refreshStrip() {
-  const s = app.state;
-  if (!s) return;
-  let text = "";
-  const items = [];
-  const k = (keys, label) => items.push(h("span", {}, kbd(...keys), label));
-  const sit = isSituation();
-  const info = sit ? sitCtrl.availableActions() : null;
-  const hold = situationHold();
-  if (app.sitSnap) {
-    strip.textContent = app.sitSnap.kind === "spike" ? "Clock! Clock! Spiking it into the turf." : "Victory formation — taking a knee.";
-    clear(keyline);
-    return;
-  }
-  if (postPlayAll22Active(s)) {
-    strip.textContent = "";
-    clear(keyline);
-    return;
-  }
-  if (app.replay) {
-    text = "Teach tape: half speed.";
-    k(["Space"], "stop tape");
-    k(["V"], view.mode === "helmet" ? "film camera" : "helmet camera");
-    strip.textContent = text;
-    clear(keyline).append(...items);
-    return;
-  }
-  if (hold) {
-    if (hold.recap) {
-      text = "Click or press Space to take the field for the next possession.";
-      k(["Space"], "take the field");
-    } else if (hold.pendingTry) {
-      text = "Touchdown. Kick the PAT or go for two from the 2-yard line.";
-      k(["1"], "PAT (1 pt)");
-      k(["2"], "go for 2");
-    } else if (hold.series && hold.series.over) {
-      const scored = hold.series.over.kind === "td" || hold.series.over.kind === "fg";
-      text = app.sideline
-        ? hold.canOnside
-          ? "Choose kickoff or onside kick."
-          : "Click or press Space to continue."
-        : hold.series.over.note || "";
-      k(["Space"], scored ? "kickoff" : "continue");
-      if (hold.canOnside) k(["O"], "onside kick");
-    }
-    if (s.phase === "dead" && app.lastEntry && !hold.recap && !app.game.specialResult) k(["R"], "teach tape");
-    strip.textContent = text;
-    clear(keyline).append(...items);
-    return;
-  }
-  if (s.phase === "presnap" && app.huddle) {
-    const stage = app.flow.stage;
-    text = stage === "call" ? "The call is coming in." : stage === "relay" ? "You give it to the huddle." : "Ready, break! Heading to the line.";
-    if (stage === "call" || stage === "relay") k(["Space"], "skip to the line");
-    k(["W"], "play card");
-    if (app.flow.stage !== "break") k(["R"], "hear the call again");
-  } else if (s.phase === "presnap") {
-    text = sit && app.game.pendingTwoPt ? "Two-point conversion from the 2-yard line. Read leverage and snap." : "";
-    k(["Mouse"], "look");
-    k(["M"], "Mike");
-    k(["Q", "E"], "slide");
-    k(["A"], "audible");
-    k(["K"], "kill");
-    if (!snapArmed(s) && keyIsHere(app, flow)) k(["Space"], s.snapCount === 2 && !s.huts && !s.queuedHuts ? "hut" : "snap");
-  } else if (s.phase === "live") {
-    const can = pocketMoves(s);
-    if (app.pocket.mode === "choose") text = "Step up, or get out?";
-    else if (s.drop.option && !s.qbPulled) {
-      text = "Read the ringed end: he crashes, keep it. He sits, give it.";
-      k(["Space"], "keep");
-      k(["G"], "give");
-    } else if (can.slide) {
-      text = "Get what you can, then get down.";
-      k(["↓"], "slide");
-    } else if (canPass(s)) {
-      if (s.drop.shovel && s.t < s.drop.mesh && !s.qbPulled) text = "Read the ringed end: he chases the back, flip it to the shovel. He sits, let it ride.";
-      else if (s.drop.rpo && s.t < s.drop.mesh) text = "Read the ringed defender: he steps up, throw it. He drops, let it ride.";
-      const feet = can.climb || can.escape || can.run;
-      k(["Click"], "bullet");
-      k(["Hold"], "lob");
-      if (s.reads.length) k(["1–" + String(s.reads.length)], "read (Shift: lob)");
-      if (s.drop.rpo && !s.qbPulled && s.t < s.drop.mesh) k(["G"], "give");
-      if (can.plant) {
-        k(["S", "/", "↑"], "tuck and run");
-        k(["↓"], "set feet");
-      } else if (feet) k(["S"], "scramble");
-      k(["T"], "throw away");
-    }
-  } else if (app.runFilm) {
-    k(["Space"], "skip the run");
-  }
-  if (info && !info.pendingTwoPt && s.phase === "presnap") {
-    if (info.timeout) k(["O"], "timeout");
-    if (info.spike) k(["X"], "spike");
-    if (info.kneelOffered) k(["N"], "kneel");
-    if (info.fg) k(["G"], "FG");
-    if (info.punt) k(["U"], "punt");
-    k(["T"], "tempo");
-  }
-  strip.textContent = text;
-  clear(keyline).append(...items);
 }
 
 function refreshHud() {
@@ -1983,50 +1840,26 @@ function refreshHud() {
     parts = situationScorebug(app.game, app.theme);
   } else {
     const sit = situationLine({ ...app.scenario, down: s.down, togo: s.togo, los: s.los }, app.game);
-    parts = [...scoreBugTeams(app.theme, app.scenario, app.game)];
-    const qtr = quarterText(app.scenario, app.game);
-    if (qtr) parts.push(h("span", { class: "qtr", text: qtr }));
     const snapNum = Math.max(1, Math.min(app.game.total, app.game.index + (s.phase === "dead" ? 0 : 1)));
-    parts.push(h("span", { text: `${snapNum}/${app.game.total}` }));
-    parts.push(h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot }));
+    parts = [h("span", { class: "snap-num", text: `${snapNum}/${app.game.total}` }), h("span", { class: "dd", text: sit.dd }), h("span", { text: sit.spot })];
   }
-  if (s.weather && s.weather.kind !== "clear") parts.push(h("span", { class: "soft", text: weatherLabel(s.weather) }));
   clear(hudTl).append(...parts);
   hudTl.hidden = !parts.length;
   const right = [];
   if (hold) {
     if (hold.recap) lowerThird.hidden = true;
-    else if (hold.pendingTry) right.push(h("span", { class: "soft", text: "Try" }));
-    else if (!app.game.specialResult && s.phase === "dead") {
-      const cov = app.lastEntry && app.lastEntry.grade && app.lastEntry.grade.coverage;
-      if (cov) right.push(h("span", { text: cov }));
-    }
   } else if (s.phase === "presnap") {
     if (sitMode && app.game.pendingTwoPt) {
-      right.push(h("span", { class: "soft", text: "2-Pt Try" }), h("span", { class: "playclock", text: "Untimed" }));
+      right.push(h("span", { class: "playclock", text: "2-Pt" }));
     } else {
-      right.push(h("span", { class: "soft", text: app.huddle ? "Huddle" : "Line" }), h("span", { class: "playclock", "data-playclock": "", text: String(Math.max(0, Math.ceil(s.playClock))) }));
+      right.push(h("span", { class: "playclock", "data-playclock": "", text: String(Math.max(0, Math.ceil(s.playClock))) }));
     }
-  } else if (s.phase === "dead") {
-    const cov = app.lastEntry && app.lastEntry.grade && app.lastEntry.grade.coverage;
-    if (cov && !(sitMode && app.game.specialResult)) right.push(h("span", { text: cov }));
-  } else {
-    right.push(h("span", { class: "playclock", "data-stopwatch": "", text: s.t.toFixed(1) }));
   }
   clear(hudTr).append(...right);
   hudTr.hidden = !right.length;
   if (s.phase === "dead" || app.sideline || app.sitSnap) radio.hidden = true;
-  reticle.hidden = true;
-  stage.classList.remove("aim");
-  // The protection pill shows when the play card is hidden (otherwise Protect button carries it).
-  const atLine = s.phase === "presnap" && !app.huddle && !hold && !app.sitSnap && !app.sideline;
-  if (atLine) {
-    const c = protectionCalls(s);
-    clear(lineChip).append(h("span", {}, "Mike ", h("b", { text: c.mike })), h("span", {}, "Slide ", h("b", { text: c.slide < 0 ? "◀ Lion" : "Ram ▶" })), h("small", { text: c.by === "you" ? "your call" : "the center's call" }));
-  }
-  lineChip.hidden = !(atLine && !playCard.isOpen(s));
+  stage.classList.toggle("live-hud", !hold && !app.replay && !app.sitSnap && !app.sideline && (s.phase === "live" || s.phase === "air" || s.phase === "yac"));
   syncPlayCard();
-  if (s.phase === "dead" || app.replay || !lowerThird.hidden) rhythm.hidden = true;
   // The scramble choice.
   const choosing = app.pocket.mode === "choose" && s.phase === "live";
   choiceEl.hidden = !choosing;
@@ -2047,56 +1880,8 @@ function tickHud() {
     pc.textContent = String(Math.max(0, Math.ceil(s.playClock)));
     pc.classList.toggle("low", s.playClock < 5 && (!s.huddleFrozen || isSituation()));
   }
-  const sw = hudTr.querySelector("[data-stopwatch]");
-  if (sw) sw.textContent = (s.throwInfo ? s.throwInfo.t : s.t).toFixed(1);
-
-  // The man his eyes are on (pre-snap Mike aim, or live focused receiver).
-  const passing = canPass(s) && !app.replay && !app.loopReplay;
-  const focusId = passing ? app.aimId : s.phase === "presnap" && !app.huddle ? app.aimMikeId : null;
-  if (focusId !== app.focusShown) {
-    app.focusShown = focusId;
-    const p = focusId ? s.byId[focusId] : null;
-    focusChip.hidden = !p;
-    if (p && p.side === "D") clear(focusChip).append(h("span", { class: "n", text: String(p.num) }), h("span", { text: `No. ${p.num}` }), h("small", { text: "right-click: Mike" }));
-    else if (p) {
-      clear(focusChip).append(
-        h("span", { class: "n", vars: { "--c": p.readNum ? readColor(p.readNum) : "#6b7890" }, text: p.readNum ? String(p.readNum) : "C" }),
-        h("span", { text: `${p.label} · ${p.route ? p.route.name : ""}` }),
-        h("small", { text: "click: bullet · hold: lob" })
-      );
-    }
-  }
   tickPressure(s);
   syncAll22Scrubber();
-
-  // The rhythm bar: plant, then each hitch.
-  if ((s.phase === "live" || (s.phase === "air" && s.beats)) && !app.replay && lowerThird.hidden) {
-    rhythm.hidden = false;
-    if (rhythm.dataset.built !== String(s.setup.seed)) {
-      clear(rhythmTrack);
-      const span = s.lastBeat + 1.3;
-      // The snap's own window (the book's): what the card calls on time.
-      const w = s.knobs.rhythmWidth;
-      s.beats.forEach((b, i) => {
-        const el = h("i");
-        el.style.left = `${((b - w) / span) * 100}%`;
-        el.style.width = `${((2 * w) / span) * 100}%`;
-        rhythmTrack.append(el);
-        const lab = h("b", { text: i === 0 ? "plant" : String(i) });
-        lab.style.left = `${(b / span) * 100}%`;
-        rhythmTrack.append(lab);
-      });
-      const late = h("i", { class: "late" });
-      late.style.left = `${((s.lastBeat + w + 0.35) / span) * 100}%`;
-      late.style.right = "0";
-      rhythmTrack.append(late);
-      rhythm.dataset.built = String(s.setup.seed);
-      rhythm.dataset.span = String(span);
-    }
-    const t = s.throwInfo ? s.throwInfo.t : s.t;
-    const w = rhythm.clientWidth || 1;
-    rhythmNow.style.transform = `translateX(${Math.min(w - 3, (t / Number(rhythm.dataset.span)) * w).toFixed(1)}px)`;
-  } else rhythm.hidden = true;
 
   // The play log as barks and game events, the beats and the caption.
   if (!app.sitSnap && !app.sideline) flow.pumpEvents();
@@ -2142,7 +1927,7 @@ function showBanner(text, tone, { persist = false, belowBoard = false } = {}) {
   hudCenter.classList.toggle("below-board", !!belowBoard);
   hudCenter.hidden = false;
   cancel(app.bannerTimer);
-  if (!persist) app.bannerTimer = later(() => (hudCenter.hidden = true), 1400);
+  if (!persist) app.bannerTimer = later(() => (hudCenter.hidden = true), 1100);
 }
 
 function showLowerThird(entry) {
@@ -2157,7 +1942,6 @@ function showLowerThird(entry) {
     h("span", { class: "lt-main" }, h("b", { text: what }), tgt && r.kind !== "sack" ? ` · ${tgt.label}` : "", yards ? h("span", { class: "lt-yds", text: ` ${yards}` }) : ""),
     entry.firstDown && !s.result.td ? h("span", { class: "lt-tag", text: "1st down" }) : g.gradedAsRead && r.kind !== "complete" ? h("span", { class: "lt-tag soft", text: "Right read" }) : g.label ? h("span", { class: "lt-tag soft", text: g.label }) : null
   );
-  rhythm.hidden = true;
   lowerThird.hidden = false;
   lowerThird.classList.remove("enter");
   void lowerThird.offsetWidth;
@@ -2173,20 +1957,13 @@ function toggleCam() {
   refreshAll();
 }
 function syncCamButton() {
-  camBtn.textContent = view.mode === "helmet" ? "Film cam" : "Helmet cam";
   syncLinesButton();
 }
-camBtn.addEventListener("click", toggleCam);
 
 let linesOverride = params.get("lines");
 let skyLines = null;
 const showLines = () => (view.mode === "sky" && linesOverride === null && skyLines !== null ? skyLines : linesShown(view.mode, prefs.lines, linesOverride));
-function syncLinesButton() {
-  const on = showLines();
-  linesBtn.textContent = on ? "Lines: on" : "Lines: off";
-  linesBtn.classList.toggle("on", on);
-  linesBtn.setAttribute("aria-pressed", String(on));
-}
+function syncLinesButton() {}
 function toggleLines() {
   const next = !showLines();
   linesOverride = null;
@@ -2198,8 +1975,6 @@ function toggleLines() {
   }
   syncLinesButton();
 }
-linesBtn.addEventListener("click", toggleLines);
-syncLinesButton();
 
 const ARROWS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
 
@@ -2398,7 +2173,7 @@ window.addEventListener("pointermove", checkHoldDrag, { capture: true });
 // the play card, drawers, or All-22 scrubber never whips the helmet around).
 stage.addEventListener("pointermove", (ev) => {
   if (ev.pointerType !== "mouse" || holdThrow) return;
-  if (ev.target && ev.target.closest && ev.target.closest(".fp-play, .fp-bottom, .fp-drawer, .fp-menu, .fp-top, .fp-side, .fp-all22, .overlay, .fp-target")) return;
+  if (ev.target && ev.target.closest && ev.target.closest(".fp-play, .fp-bottom, .fp-drawer, .fp-menu, .fp-topbar, .fp-side, .fp-all22, .overlay, .fp-target")) return;
   const r = canvas.getBoundingClientRect();
   if (!(r.width > 0) || !(r.height > 0)) return;
   app.lookSource = "mouse";
@@ -2499,22 +2274,9 @@ function updateLook(dt) {
   look.pitch = clamp(look.pitch + ((hd.up ? 1 : 0) - (hd.down ? 1 : 0)) * 0.9 * dt, -0.28, 0.28);
 }
 
-const soundBtn = $("[data-sound]");
-function syncSound() {
-  soundBtn.textContent = audio.enabled ? "Sound on" : "Sound off";
-}
 if (prefs.sound === false || params.get("sound") === "0") audio.setEnabled(false);
-syncSound();
-soundBtn.addEventListener("click", () => {
-  audio.setEnabled(!audio.enabled);
-  prefs.sound = audio.enabled;
-  savePrefs();
-  syncSound();
-});
 for (const evName of ["pointerdown", "keydown"]) window.addEventListener(evName, () => audio.enabled && audio.unlock(), { passive: true });
-$("[data-situations]").addEventListener("click", () => showSituationPicker());
 $("[data-menu]").addEventListener("click", () => showMenu());
-$("[data-help]").addEventListener("click", () => showHelp());
 
 // ---------------------------------------------------------------- overlays
 
@@ -2742,19 +2504,27 @@ function showMenu() {
           : `Daily No. ${dailyNumber(dateKey)}. Grades here don't touch your main-game Daily.`;
   };
   syncStartBtn();
+  let statusRow = null;
+  if (app.game && Number.isFinite(app.game.total)) {
+    const prog = h("div", { class: "progress", "aria-label": "Snaps" });
+    const shown = app.game.snaps.length;
+    for (let i = 0; i < app.game.total; i++) {
+      const sn = i < shown ? app.game.snaps[i] : null;
+      prog.append(h("span", { class: sn ? `g-${mark(sn.grade.play)}` : i === app.game.index ? "current" : "" }));
+    }
+    statusRow = h(
+      "div",
+      { class: "fp-menu-status" },
+      prog,
+      shown ? h("span", { class: "fp-note", text: `${passerRating(app.game.stats).toFixed(1)} rating` }) : null
+    );
+  }
   openOverlay(
     h(
       "div",
       { class: "modal" },
-      h("h1", { text: `${BRAND.wordmark} · first person` }),
-      h("p", { class: "lede", text: "Today's five snaps or 30 real NFL late-game situations from inside the quarterback's helmet: the same calls, clock rules and defenses as the main game, with the work a quarterback does at the line and in the pocket." }),
-      h(
-        "ol",
-        { class: "steps" },
-        h("li", {}, h("b", { text: "1. At the line" }), "Scan the defense with your mouse, read the play card, set the Mike & slide, and snap."),
-        h("li", {}, h("b", { text: "2. Throw" }), "Look at a receiver to activate his tag: tap/click for a bullet, hold for a lob (or press 1–6 / X, Z, Y, H, C; Shift for lob)."),
-        h("li", {}, h("b", { text: "3. Instant All-22" }), "On the whistle, review the scrubbable overhead replay, grade, and Teach Tape—or press S live to scramble.")
-      ),
+      h("h1", { text: `${BRAND.wordmark} · First Person` }),
+      statusRow,
       h(
         "div",
         { class: "fp-opts" },
@@ -2765,18 +2535,26 @@ function showMenu() {
           syncStartBtn();
           if (!app.state) showPreview();
         }),
-        select("Picture quality", quality(), [["auto", "Auto: adjusts to hold a smooth frame rate"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], setQuality),
-        select("Helmet", helmetOn() ? "on" : "off", [["on", "Show the facemask"], ["off", "Clear view"]], (v) => {
-          helmetOverride = null;
-          prefs.helmet = v === "on";
+        select("Sound", audio.enabled ? "on" : "off", [["on", "On"], ["off", "Off"]], (v) => {
+          audio.setEnabled(v === "on");
+          prefs.sound = audio.enabled;
           savePrefs();
         }),
-        select("Broadcast lines", linesShown("helmet", prefs.lines, linesOverride) ? "on" : "off", [["off", "Off in helmet: read the sideline sticks"], ["on", "Show LOS & first-down lines"]], (v) => {
+        select("Camera", view.mode, [["helmet", "Helmet"], ["sky", "Film cam"]], (v) => {
+          if (view.mode !== v) toggleCam();
+        }),
+        select("Broadcast lines", linesShown("helmet", prefs.lines, linesOverride) ? "on" : "off", [["off", "Off in helmet"], ["on", "On"]], (v) => {
           linesOverride = null;
           prefs.lines = v === "on";
           savePrefs();
           syncLinesButton();
-        })
+        }),
+        select("Helmet", helmetOn() ? "on" : "off", [["on", "Facemask"], ["off", "Clear view"]], (v) => {
+          helmetOverride = null;
+          prefs.helmet = v === "on";
+          savePrefs();
+        }),
+        select("Quality", quality(), [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], setQuality)
       ),
       noteEl,
       h(
@@ -2791,7 +2569,6 @@ function showMenu() {
         h("button", { class: "btn", type: "button", onclick: () => showHelp() }, "Controls", kbd("?")),
         h("a", { class: "btn", href: "/qb/" }, "Main game")
       ),
-      h("p", { class: "fp-note", text: "Move the mouse to look around; click a receiver tag for a bullet or hold for a lob. V toggles film camera. L toggles broadcast lines. ? lists all controls." }),
       h("details", { class: "fp-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))
     ),
     start
@@ -3134,7 +2911,7 @@ function placeMarks(s, players) {
   const w = stage.clientWidth || 1280;
   const hStage = stage.clientHeight || 720;
   const maxX = Math.max(28, w - 28);
-  const maxY = Math.max(106, hStage - 120);
+  const maxY = Math.max(64, hStage - 76);
   const items = [];
   const targets = [];
   const pushItem = (cls, text, color, x, y) => items.push({ cls, text, color, x, y });
@@ -3143,7 +2920,7 @@ function placeMarks(s, players) {
     const pt = at && picture.screen(at.head[0], at.head[1], at.head[2] + 0.28);
     if (!pt) return;
     const fullCls = checkOccluded && occluded(pt) ? `${cls} far` : cls;
-    pushItem(fullCls, text, color, clamp(pt.x, 28, maxX), clamp(pt.y, 106, maxY));
+    pushItem(fullCls, text, color, clamp(pt.x, 28, maxX), clamp(pt.y, 56, maxY));
   };
   if (s && app.replay && app.replay.tele && app.replay.tele.length) {
     const teleMinX = 64;
@@ -3152,9 +2929,9 @@ function placeMarks(s, players) {
       if (!m || !m.label) continue;
       const pt = picture.screen(m.x, m.y, m.label === "ball" ? 0.55 : 2.15);
       if (!pt) continue;
-      pushItem("fp-mark tele", m.label, m.color || "#ffffff", clamp(pt.x, teleMinX, teleMaxX), clamp(pt.y, 106, maxY));
+      pushItem("fp-mark tele", m.label, m.color || "#ffffff", clamp(pt.x, teleMinX, teleMaxX), clamp(pt.y, 56, maxY));
     }
-    separateMarks(items, { minY: 106, maxY, gapX: 72, gapY: 24 });
+    separateMarks(items, { minY: 56, maxY, gapX: 72, gapY: 24 });
   } else if (s && !app.replay && !app.loopReplay && view.mode === "helmet") {
     if (s.phase === "presnap" && !app.huddle) {
       const showKey = (s.drop.rpo || s.drop.option) && s.conflictId;
@@ -3178,12 +2955,12 @@ function placeMarks(s, players) {
       }
       const back = checkdownBack(s);
       if (back && !back.readNum) pushTarget(back, "C", "#6b7890");
-      separateMarks(targets, { minY: 96, maxY, gapX: 46, gapY: 44 });
+      separateMarks(targets, { minY: 56, maxY, gapX: 42, gapY: 40 });
     }
     if (app.throwPill && clock.now() < app.throwPill.until && (s.phase === "air" || s.phase === "live")) {
       put(app.throwPill.id, `fp-mark fp-pill ${app.throwPill.kind}`, app.throwPill.text, "#f5b83c");
     }
-    separateMarks(items, { minY: 106, maxY, gapX: 28, gapY: 28 });
+    separateMarks(items, { minY: 56, maxY, gapX: 28, gapY: 28 });
   }
   for (const item of items) {
     let el = markPool[n];

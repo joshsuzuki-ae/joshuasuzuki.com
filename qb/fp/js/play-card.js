@@ -361,16 +361,16 @@ export function renderPlayCard(diagram, { onClose } = {}) {
 
   // Quarterback marker (nudged clear below the center square under center).
   const { x: qx, y: qy } = layout.qb;
-  svg.append(svgEl("circle", { cx: qx.toFixed(1), cy: qy.toFixed(1), r: 6, fill: "#faf9f5", stroke: "#14233d", "stroke-width": 1.8 }));
-  const qt = svgEl("text", { x: qx.toFixed(1), y: (qy + 3).toFixed(1), "text-anchor": "middle", fill: "#14233d", "font-size": 8.2, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+  svg.append(svgEl("circle", { cx: qx.toFixed(1), cy: qy.toFixed(1), r: 6.5, fill: "#faf9f5", stroke: "#14233d", "stroke-width": 1.8 }));
+  const qt = svgEl("text", { x: qx.toFixed(1), y: (qy + 3.2).toFixed(1), "text-anchor": "middle", fill: "#14233d", "font-size": 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
   qt.textContent = "Q";
   svg.append(qt);
 
   // Offensive skill badges (position letter at alignment).
   for (const n of layout.nodes) {
     const fill = n.sk.readNum ? n.sk.color : "#14233d";
-    svg.append(svgEl("rect", { x: (n.x - (n.wide ? 10 : 8)).toFixed(1), y: (n.y - 7.5).toFixed(1), width: n.wide ? 20 : 16, height: 15, rx: 7.5, fill, stroke: "#faf9f5", "stroke-width": 1.4 }));
-    const txt = svgEl("text", { x: n.x.toFixed(1), y: (n.y + 3).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": n.wide ? 8 : 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+    svg.append(svgEl("rect", { x: (n.x - (n.wide ? 11.5 : 9)).toFixed(1), y: (n.y - 8.5).toFixed(1), width: n.wide ? 23 : 18, height: 17, rx: 8.5, fill, stroke: "#faf9f5", "stroke-width": 1.5 }));
+    const txt = svgEl("text", { x: n.x.toFixed(1), y: (n.y + 3.5).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": n.wide ? 9 : 10.5, "font-weight": 800, "font-family": "system-ui, sans-serif" });
     txt.textContent = n.sk.label;
     svg.append(txt);
   }
@@ -380,16 +380,18 @@ export function renderPlayCard(diagram, { onClose } = {}) {
     for (let j = 0; j < i; j++) {
       const a = readBadges[i];
       const b = readBadges[j];
-      if (Math.hypot(a.x - b.x, a.y - b.y) < 16) a.y = Math.max(13, b.y - 16);
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 17) a.y = Math.max(13, b.y - 17);
     }
   }
   for (const rb of readBadges) {
-    svg.append(svgEl("circle", { cx: rb.x.toFixed(1), cy: rb.y.toFixed(1), r: 7.5, fill: rb.color, stroke: "#f8f6ef", "stroke-width": 1.5 }));
-    const num = svgEl("text", { x: rb.x.toFixed(1), y: (rb.y + 3).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": 9, "font-weight": 800, "font-family": "system-ui, sans-serif" });
+    svg.append(svgEl("circle", { cx: rb.x.toFixed(1), cy: rb.y.toFixed(1), r: 8.5, fill: rb.color, stroke: "#f8f6ef", "stroke-width": 1.5 }));
+    const num = svgEl("text", { x: rb.x.toFixed(1), y: (rb.y + 3.5).toFixed(1), "text-anchor": "middle", fill: "#ffffff", "font-size": 10.5, "font-weight": 800, "font-family": "system-ui, sans-serif" });
     num.textContent = String(rb.n);
     svg.append(num);
   }
 
+  const cut = diagram.words.some((tk) => tk.kind === "cut");
+  const tags = cut ? [...diagram.tags, "Cut"] : diagram.tags;
   const head = h(
     "div",
     { class: "fp-play-head" },
@@ -397,39 +399,10 @@ export function renderPlayCard(diagram, { onClose } = {}) {
       "div",
       { class: "fp-play-title" },
       h("b", { text: diagram.title }),
-      ...diagram.tags.map((t) => h("span", { class: "fp-play-tag", text: t })),
-      h("small", { text: diagram.subtitle })
+      ...tags.map((t) => h("span", { class: "fp-play-tag", text: t }))
     ),
-    h(
-      "div",
-      { class: "fp-play-ctrl" },
-      h("span", { class: "fp-play-hint", text: "W" }),
-      onClose ? h("button", { class: "fp-play-close", type: "button", "aria-label": "Hide play card", text: "×", onclick: onClose }) : null
-    )
+    onClose ? h("button", { class: "fp-play-close", type: "button", "aria-label": "Hide play diagram", text: "×", onclick: onClose }) : null
   );
 
-  const ordered = [...diagram.skills].sort((a, b) => (a.readNum || 99) - (b.readNum || 99) || a.x - b.x);
-  const assigns = h(
-    "div",
-    { class: "fp-play-assigns" },
-    ordered.map((sk) =>
-      h(
-        "span",
-        { class: `fp-pa${sk.kind === "block" || sk.kind === "stalk" ? " block" : ""}` },
-        sk.readNum ? h("i", { class: "fp-pa-read", vars: { "--c": sk.color }, text: String(sk.readNum) }) : null,
-        h("b", { text: sk.label }),
-        ` ${sk.name}`
-      )
-    )
-  );
-
-  const callLine = diagram.words.length
-    ? h(
-        "div",
-        { class: "fp-play-words", "aria-label": "Playcall" },
-        diagram.words.map((tk) => h("span", { class: `fp-pw fp-pw-${tk.kind}`, text: tk.text }))
-      )
-    : null;
-
-  return h("div", { class: "fp-play-card" }, head, h("div", { class: "fp-play-sheet" }, svg, assigns), callLine);
+  return h("div", { class: "fp-play-card" }, head, h("div", { class: "fp-play-sheet" }, svg));
 }
