@@ -27,6 +27,7 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 // roughness 0.16 with the stadium mirrored in it at 1.3 it was a mirror
 // ball in a light colour and a hole in a dark one.)
 const HELMET = { roughness: 0.34, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.8 };
+const VIBRANT_HELMET = { roughness: 0.23, metalness: 0.06, side: THREE.DoubleSide, envMapIntensity: 1.05 };
 // From this much of the light banks' share of the light (atmosphere.js:
 // none by day, a third at dusk, all of it at night) a player's body takes
 // no cast shadows. What throws a man's shadow is the far copy of him, a
@@ -343,7 +344,7 @@ function patchVision(material, U, detail = null, dress = false) {
 // catch, the default) or "eased" (poses eased together, always). Both
 // defaults load a file each (assets/); until it arrives, and if it can't be
 // had, the players are drawn in code and move by eased poses.
-export function createScene({ canvas, antialias = true, small = false, strict = false, players = "skinned", motion: moves = "captured" }) {
+export function createScene({ canvas, antialias = true, small = false, strict = false, players = "skinned", motion: moves = "captured", calmCrowd = false, vibrant = false }) {
   const bodyShadowsOn = bodyShadowsAsked(globalThis.location ? globalThis.location.search : "");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: strict });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -377,8 +378,8 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     scene.add(m);
     return m;
   };
-  const losLine = mkLine("#2f6fe0", 0.8);
-  const gainLine = mkLine("#ffd400", 0.85);
+  const losLine = mkLine(vibrant ? "#2b7eff" : "#2f6fe0", vibrant ? 0.88 : 0.8);
+  const gainLine = mkLine(vibrant ? "#ffd814" : "#ffd400", vibrant ? 0.92 : 0.85);
 
   // The players.
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -437,15 +438,18 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     gear: std({ roughness: 0.32, metalness: 0.08 }),
     visor: std({ color: "#d8ebff", transparent: true, opacity: 0.28, roughness: 0.08, metalness: 0.25, depthWrite: false, side: THREE.DoubleSide }),
   };
+  const helmetOpts = vibrant ? VIBRANT_HELMET : HELMET;
+  const stripeOpts = vibrant ? { roughness: 0.22, metalness: 0.04, envMapIntensity: 0.95 } : { roughness: 0.3, metalness: 0 };
+  const maskOpts = vibrant ? { roughness: 0.35, metalness: 0.42 } : { roughness: 0.45, metalness: 0.3 };
   const bodies = createBodies({
     capacity: 22,
     numbers: true,
     shadows: true,
     materials: {
-      body: std({ vertexColors: true, roughness: 0.78, metalness: 0 }),
-      helmet: std(HELMET),
-      stripe: std({ roughness: 0.3, metalness: 0 }),
-      mask: std({ roughness: 0.45, metalness: 0.3 }),
+      body: std({ vertexColors: true, roughness: vibrant ? 0.72 : 0.78, metalness: 0 }),
+      helmet: std(helmetOpts),
+      stripe: std(stripeOpts),
+      mask: std(maskOpts),
       skin: std({ roughness: 0.6, metalness: 0 }),
       shoe: std({ roughness: 0.5, metalness: 0 }),
       number: numberMat,
@@ -504,10 +508,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
             capacity: 22,
             shadows: true,
             materials: {
-              body: patchVision(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 }), U, null, true),
-              helmet: std(HELMET),
-              stripe: std({ roughness: 0.3, metalness: 0 }),
-              mask: std({ roughness: 0.45, metalness: 0.3 }),
+              body: patchVision(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: vibrant ? 0.74 : 0.82, metalness: 0 }), U, null, true),
+              helmet: std(helmetOpts),
+              stripe: std(stripeOpts),
+              mask: std(maskOpts),
               ...gearMaterials,
             },
             numbers: plates,
@@ -561,7 +565,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const dirs = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)];
   scene.fog = new THREE.Fog(0xffffff, 170, 900);
 
-  const stadium = createStadium({ scene, renderer, small });
+  const stadium = createStadium({ scene, renderer, small, calmCrowd, vibrant });
   let atm = null;
   let rung = RUNGS[0];
   let rungIndex = -1;
@@ -602,7 +606,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   }
 
   function setTheme(theme) {
-    const next = atmosphereFor(theme);
+    const next = atmosphereFor(theme, { vibrant });
     if (!atm || next.key !== atm.key) {
       atm = next;
       hemi.color.set(atm.hemi.sky);
@@ -613,7 +617,17 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       scene.fog.far = atm.fog.far;
       renderer.toneMappingExposure = atm.exposure;
       fieldMat.roughness = atm.turfRoughness;
-      const numLift = atm.time === "night" ? 0.22 : atm.snow || atm.rain ? 0.30 : 0.26;
+      const numLift = vibrant
+        ? atm.time === "night"
+          ? 0.26
+          : atm.snow || atm.rain
+            ? 0.32
+            : 0.28
+        : atm.time === "night"
+          ? 0.22
+          : atm.snow || atm.rain
+            ? 0.30
+            : 0.26;
       numberMat.emissiveIntensity = numLift;
       plateMat.emissiveIntensity = numLift;
       U.uVisTint.value.set(atm.time === "night" ? "#020308" : "#141a26");
@@ -621,10 +635,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       applyLights();
     }
     stadium.setTheme(theme, atm);
-    const fk = `${theme.home.abbr}|${atm.palette}|${atm.snow}`;
+    const fk = `${theme.home.abbr}|${atm.palette}|${atm.snow}|${vibrant ? 1 : 0}`;
     if (fk !== fieldKey) {
       fieldKey = fk;
-      paintField(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow });
+      paintField(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow, vibrant });
       fieldTex.needsUpdate = true;
     }
     const nk = `${theme.offense.jersey}|${theme.offense.number}|${theme.offense.outline}|${theme.defense.jersey}|${theme.defense.number}|${theme.defense.outline}`;

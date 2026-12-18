@@ -54,7 +54,7 @@ export function carried(at, was, now) {
 // modeled character) and motion ("eased" for poses eased together; the
 // default is recorded motion). See scene.js.
 export function createWorld(canvas, opts = {}) {
-  const scene = createScene({ canvas, antialias: opts.antialias !== false, small: !!opts.small, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured" });
+  const scene = createScene({ canvas, antialias: opts.antialias !== false, small: !!opts.small, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured", calmCrowd: !!opts.calmCrowd, vibrant: !!opts.vibrant });
   let W = 1;
   let H = 1;
   let lost = null;
