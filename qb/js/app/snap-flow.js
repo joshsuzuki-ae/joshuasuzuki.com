@@ -37,6 +37,7 @@ import { hypot } from "../sim/math.js";
 //   shake(amount)        a camera jolt
 //   cheer(level)         the crowd
 //   lowerThird(entry)    the result strip
+//   deferSettle(s, fn)   optional: return true to hold settle() through live tackle/OOB/TD follow-through
 //   dots()               the Daily's progress dots and rating
 //   replayStarted()      the teach tape is starting
 //   tape(beat)           the tape's caption ({ title, text }), or null to hide it
@@ -465,13 +466,17 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
       ui.dots();
       if (app.game.mode === "daily") saveDaily();
     };
+    const runSettle = (skipped = false) => {
+      if (!skipped && ui.deferSettle && ui.deferSettle(s, settle)) return;
+      settle();
+    };
     // A handoff's run is played out from its settled result (run-film.js),
     // for the picture and the tape; it changes nothing that was recorded.
     // Nothing of the play's result shows or sounds until the run ends or is skipped.
     if (s.result.kind === "run" && s.run) {
       app.runFilm = createRunFilm(s);
-      app.afterFilm = settle;
-    } else settle();
+      app.afterFilm = runSettle;
+    } else runSettle();
     ui.refresh();
   }
 
@@ -993,20 +998,28 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     app.lastPhase = app.state.phase;
     if (done) endFilm();
   }
-  function endFilm() {
+  function endFilm(skipped = false) {
     app.runFilm = null;
     acc = 0;
     if (app.state) app.state.phase = "dead";
     const show = app.afterFilm;
     app.afterFilm = null;
-    if (show) show();
+    if (show) show(skipped);
     ui.refresh();
   }
   // The player skipped the run: it's played to its end at once (and taped).
   function skipFilm() {
     if (!app.runFilm || app.replay) return false;
-    for (let i = 0; i < 60 * 15 && app.runFilm; i++) filmStep();
-    if (app.runFilm) endFilm();
+    for (let i = 0; i < 60 * 15 && app.runFilm; i++) {
+      const done = app.runFilm.step(DT);
+      recordFrame();
+      app.lastPhase = app.state.phase;
+      if (done) {
+        endFilm(true);
+        return true;
+      }
+    }
+    if (app.runFilm) endFilm(true);
     return true;
   }
   function recordFrame() {

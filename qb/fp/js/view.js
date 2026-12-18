@@ -128,6 +128,61 @@ export function isSack(s) {
   return !!s && s.phase === "dead" && !!s.result && s.result.kind === "sack";
 }
 
+// Live first-person follow-through after the simulation marks a play dead
+// (seconds): `whistle` fires once the ending action lands (tackle hits the
+// turf, carrier crosses the sideline paint, scorer enters the end zone, or
+// an incompletion hits the grass), and `replay` hands off to All-22 replay.
+// Sacks and delays cut straight to All-22 with zero turf-staring lock.
+export const POST_PLAY_TIMING = Object.freeze({
+  instant: Object.freeze({ whistle: 0, replay: 0 }),
+  completeTackle: Object.freeze({ whistle: 0.75, replay: 1.15 }),
+  completeOob: Object.freeze({ whistle: 0.65, replay: 1.15 }),
+  completeTd: Object.freeze({ whistle: 0.35, replay: 1.35 }),
+  intTackle: Object.freeze({ whistle: 0.75, replay: 1.1 }),
+  intOob: Object.freeze({ whistle: 0.65, replay: 1.1 }),
+  intTd: Object.freeze({ whistle: 0.35, replay: 1.25 }),
+  runTackle: Object.freeze({ whistle: 0.75, replay: 1.1 }),
+  runOob: Object.freeze({ whistle: 0.65, replay: 1.1 }),
+  runTd: Object.freeze({ whistle: 0.35, replay: 1.25 }),
+  scrambleTackle: Object.freeze({ whistle: 0.3, replay: 0.45 }),
+  scrambleSlide: Object.freeze({ whistle: 0.55, replay: 0.9 }),
+  scrambleOob: Object.freeze({ whistle: 0.6, replay: 0.95 }),
+  scrambleTd: Object.freeze({ whistle: 0.35, replay: 1.1 }),
+  incomplete: Object.freeze({ whistle: 0.55, replay: 0.85 }),
+  throwaway: Object.freeze({ whistle: 0.35, replay: 0.65 }),
+});
+
+export function postPlayTiming(s) {
+  const r = s && s.result;
+  if (!r || r.kind === "sack" || r.kind === "delay") return POST_PLAY_TIMING.instant;
+  if (r.kind === "complete") {
+    if (r.td) return POST_PLAY_TIMING.completeTd;
+    if (r.oob) return POST_PLAY_TIMING.completeOob;
+    return POST_PLAY_TIMING.completeTackle;
+  }
+  if (r.kind === "int") {
+    if (r.pick6 || r.td) return POST_PLAY_TIMING.intTd;
+    if (r.oob) return POST_PLAY_TIMING.intOob;
+    return POST_PLAY_TIMING.intTackle;
+  }
+  if (r.kind === "run") {
+    if (r.td) return POST_PLAY_TIMING.runTd;
+    if (r.oob) return POST_PLAY_TIMING.runOob;
+    return POST_PLAY_TIMING.runTackle;
+  }
+  if (r.kind === "scramble") {
+    if (r.td) return POST_PLAY_TIMING.scrambleTd;
+    if (r.oob) return POST_PLAY_TIMING.scrambleOob;
+    if (!r.by) return POST_PLAY_TIMING.scrambleSlide;
+    return POST_PLAY_TIMING.scrambleTackle;
+  }
+  if (r.kind === "incomplete") {
+    if (r.why === "thrown away" || (s.throwInfo && s.throwInfo.throwaway)) return POST_PLAY_TIMING.throwaway;
+    return POST_PLAY_TIMING.incomplete;
+  }
+  return POST_PLAY_TIMING.instant;
+}
+
 export function downAmount(eyeZ) {
   return smooth((DOWN.from - eyeZ) / (DOWN.from - DOWN.to));
 }

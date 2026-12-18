@@ -2000,10 +2000,10 @@ test("instant post-whistle All-22 cut (no sack turf hold) and extra point tryGoo
   const { newSeries, applyTry } = await sim("series.js");
   const { createRng } = await sim("rng.js");
 
-  // 1. Whistle cuts immediately to high All-22 replay without isSackHold turf-staring lock.
-  assert.doesNotMatch(mainSrc, /function isSackHold\(|function deferSackHud\(|function releaseSackHud\(/, "isSackHold turf-staring lock is removed from first person");
-  assert.match(mainSrc, /function enterPostPlayAll22\(/, "enterPostPlayAll22 switches immediately on whistle");
-  assert.match(mainSrc, /if \(s\.phase === "dead"\) \{\s*app\.deadAt = now;\s*deadPhaseAt = now;\s*enterPostPlayAll22\(s\);/, "dead phase calls enterPostPlayAll22 before updateView/draw");
+  // 1. Sacks cut immediately to high All-22 replay without isSackHold turf-staring lock (and zero dead sack-hold refs remain).
+  assert.doesNotMatch(mainSrc, /\bisSackHold\b|\bdeferSackHud\b|\breleaseSackHud\b|\bpendingSackHud\b|\bshownSackHold\b/, "isSackHold turf-staring lock and all dead references are removed from first person");
+  assert.match(mainSrc, /function enterPostPlayAll22\(/, "enterPostPlayAll22 switches cleanly to All-22");
+  assert.match(mainSrc, /if \(s\.phase === "dead"\) \{[\s\S]*app\.deadAt = now;[\s\S]*deadPhaseAt = now;[\s\S]*enterPostPlayAll22\(s\);/, "dead phase sets deadAt and hands off to enterPostPlayAll22 when no post-play follow-through is needed");
   assert.match(mainSrc, /if \(wasCut \|\| !helmet \|\| isSack\(s\)\) \{\s*app\.eyeOff = null;/, "Sack clears any lingering eyeOff offset");
   assert.match(mainSrc, /else if \(\+\+skipped > 2\) app\.eye = app\.head = app\.sacker = viewCtx\.eye = viewCtx\.head = viewCtx\.sacker = null;/, "Skipped paint frames clear stale app.eye so helmet never teleports on next draw");
 
@@ -3294,4 +3294,152 @@ test("aggressively decluttered HUD: minimal top strip, compact pre-snap & play d
   assert.match(mainSrc, /dataset: \{ breakdownBtn: "" \}/, "Breakdown / Film Room stats stay collapsed behind a single button");
   assert.match(mainSrc, /"fp-side-actions"[\s\S]*"Teach tape"/, "Teach tape sits cleanly inside expanded Breakdown (plus R hotkey)");
   assert.match(mainSrc, /"Next Snap"/, "minimal post-play bar labels primary CTA Next Snap");
+});
+
+test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live view until the play genuinely finishes before All-22 replay", async () => {
+  const [{ postPlayTiming, POST_PLAY_TIMING }, { createSnapFlow }, { createGameEvents, EV }, { unpack }, { createGame }, { KNOBS }, { SNAP_OPTIONS }] = await Promise.all([
+    fp("view.js"),
+    load("js/app/snap-flow.js"),
+    load("js/app/game-events.js"),
+    load("js/app/first-snaps.js"),
+    sim("game.js"),
+    sim("knobs.js"),
+    fp("options.js"),
+  ]);
+
+  // 1. Pure postPlayTiming covers every outcome: live follow-through for catches,
+  //    INTs, runs, scrambles, and incompletions; instant cut (no turf lock) for sacks/delays.
+  assert.deepEqual(postPlayTiming({ phase: "dead", result: { kind: "sack" } }), POST_PLAY_TIMING.instant);
+  assert.deepEqual(postPlayTiming({ phase: "dead", result: { kind: "delay" } }), POST_PLAY_TIMING.instant);
+  assert.deepEqual(postPlayTiming({ phase: "dead", result: null }), POST_PLAY_TIMING.instant);
+
+  for (const [label, st, minWhistle, minReplay] of [
+    ["complete tackle", { phase: "dead", result: { kind: "complete", yards: 12, by: "d_FS" } }, 0.65, 1.05],
+    ["complete OOB", { phase: "dead", result: { kind: "complete", yards: 9, oob: true, by: "d_LCB" } }, 0.55, 1.05],
+    ["complete TD", { phase: "dead", result: { kind: "complete", yards: 28, td: true } }, 0.25, 1.2],
+    ["int tackle", { phase: "dead", result: { kind: "int", by: "d_MIKE" } }, 0.65, 1.0],
+    ["int OOB", { phase: "dead", result: { kind: "int", by: "d_LCB", oob: true } }, 0.55, 1.0],
+    ["int pick-6", { phase: "dead", result: { kind: "int", by: "d_LCB", pick6: true } }, 0.25, 1.1],
+    ["run tackle", { phase: "dead", result: { kind: "run", yards: 5 } }, 0.65, 1.0],
+    ["run TD", { phase: "dead", result: { kind: "run", yards: 12, td: true } }, 0.25, 1.1],
+    ["scramble tackle", { phase: "dead", result: { kind: "scramble", yards: 4, by: "d_MIKE" } }, 0.2, 0.4],
+    ["scramble slide", { phase: "dead", result: { kind: "scramble", yards: 7 } }, 0.45, 0.8],
+    ["scramble OOB", { phase: "dead", result: { kind: "scramble", yards: 6, oob: true } }, 0.5, 0.85],
+    ["scramble TD", { phase: "dead", result: { kind: "scramble", yards: 10, td: true } }, 0.25, 1.0],
+    ["incomplete", { phase: "dead", result: { kind: "incomplete", why: "broken up" } }, 0.45, 0.75],
+    ["throwaway", { phase: "dead", result: { kind: "incomplete", why: "thrown away" }, throwInfo: { throwaway: true } }, 0.25, 0.55],
+  ]) {
+    const t = postPlayTiming(st);
+    assert.ok(t.whistle >= minWhistle, `${label}: whistle delay ${t.whistle}s >= ${minWhistle}s`);
+    assert.ok(t.replay >= minReplay, `${label}: replay delay ${t.replay}s >= ${minReplay}s`);
+    assert.ok(t.replay > t.whistle, `${label}: replay hands off after whistle (${t.replay}s > ${t.whistle}s)`);
+  }
+
+  // 2. Live snap-flow integration across shipped snaps: YAC plays through naturally,
+  //    deferSettle holds whistle/result on catches until tackle/OOB/TD finishes,
+  //    and sacks settle immediately without deferring.
+  const runShipped = (dateKey, book, { readIdx = 0, throwType = "bullet", holdForSack = false } = {}) => {
+    const raw = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`), "utf8"));
+    const daily = unpack(raw.books[book]);
+    const sc = daily.scenarios[0];
+    const g = createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: daily, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
+    const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, game: g };
+    const events = createGameEvents();
+    const noop = () => {};
+    let deferred = null;
+    const flow = createSnapFlow({
+      app,
+      events,
+      oracle: { analyze: async () => sc.analysis, daily: async () => daily },
+      prefs: { playbook: book },
+      savePrefs: noop,
+      tendencies: { observe: noop, finishDaily: noop },
+      dateKey,
+      clock: { now: () => 0, later: () => 0, cancel: noop },
+      ui: {
+        refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop,
+        snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop,
+        lowerThird: noop, dots: noop, replayStarted: noop, tape: noop,
+        deferSettle(s, settle) {
+          if (!(postPlayTiming(s).replay > 0)) return false;
+          deferred = settle;
+          return true;
+        },
+        radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
+      },
+    });
+    flow.startPreparedSnap(g, sc, { huddle: false });
+    for (let i = 0; i < 300 && app.state.phase === "presnap"; i++) {
+      flow.doSnap();
+      flow.tick(1 / 60, i * 16.7);
+    }
+    let threw = holdForSack;
+    let yacSteps = 0;
+    const throwAt = app.state.beats[0] || 0.9;
+    for (let i = 0; i < 600 && app.state.phase !== "dead"; i++) {
+      if (!threw && app.state.phase === "live" && app.state.t >= throwAt) {
+        const rd = app.state.reads[readIdx];
+        if (rd) {
+          flow.act({ type: "look", id: rd.id });
+          flow.throwTo(rd.id, throwType);
+          threw = true;
+        }
+      }
+      flow.tick(1 / 60, (300 + i) * 16.7);
+      if (app.state.phase === "yac") yacSteps++;
+    }
+    const whistleBeforeRelease = events.log.some((e) => e.name === EV.WHISTLE);
+    const entryBeforeRelease = app.lastEntry;
+    if (deferred) deferred();
+    const whistleAfterRelease = events.log.some((e) => e.name === EV.WHISTLE);
+    return { s: app.state, app, flow, yacSteps, deferred: !!deferred, whistleBeforeRelease, entryBeforeRelease, whistleAfterRelease };
+  };
+
+  const tackleRun = runShipped("2026-12-17", "shanahan", { readIdx: 1, throwType: "bullet" });
+  assert.equal(tackleRun.s.result.kind, "complete");
+  assert.ok(tackleRun.yacSteps > 30, `open catch continues through YAC before tackle (${tackleRun.yacSteps} steps)`);
+  assert.equal(tackleRun.deferred, true, "tackle completion defers whistle & All-22 through the tackle fall");
+  assert.equal(tackleRun.whistleBeforeRelease, false, "whistle does not fire before tackle finishes");
+  assert.equal(tackleRun.entryBeforeRelease, null, "result does not settle before tackle finishes");
+  assert.equal(tackleRun.whistleAfterRelease, true, "whistle fires once follow-through settles");
+  assert.ok(tackleRun.app.frames.length > tackleRun.yacSteps, "All-22 replay captures full live + air + YAC frames");
+
+  const oobRun = runShipped("2026-12-16", "johnson", { readIdx: 0, throwType: "bullet" });
+  assert.equal(oobRun.s.result.kind, "complete");
+  assert.equal(oobRun.s.result.oob, true);
+  assert.ok(oobRun.yacSteps > 40, `sideline catch runs YAC before going OOB (${oobRun.yacSteps} steps)`);
+  assert.equal(oobRun.deferred, true, "sideline OOB defers whistle & All-22 through sideline step");
+  assert.equal(oobRun.whistleBeforeRelease, false);
+  assert.equal(oobRun.whistleAfterRelease, true);
+
+  const tdRun = runShipped("2027-01-24", "mcvay", { readIdx: 1, throwType: "bullet" });
+  assert.equal(tdRun.s.result.kind, "complete");
+  assert.equal(tdRun.s.result.td, true);
+  assert.ok(tdRun.yacSteps > 80, `TD catch continues through YAC into end zone (${tdRun.yacSteps} steps)`);
+  assert.equal(tdRun.deferred, true, "TD defers whistle & All-22 through end-zone entry");
+  assert.equal(tdRun.whistleBeforeRelease, false);
+  assert.equal(tdRun.whistleAfterRelease, true);
+
+  const contestedRun = runShipped("2026-12-17", "reid", { readIdx: 1, throwType: "bullet" });
+  assert.equal(contestedRun.s.result.kind, "complete");
+  assert.equal(contestedRun.deferred, true, "contested catch at contact still holds live helmet view through catch & tackle fall");
+  assert.equal(contestedRun.whistleBeforeRelease, false);
+  assert.equal(contestedRun.whistleAfterRelease, true);
+
+  const sackRun = runShipped("2026-12-16", "shanahan", { holdForSack: true });
+  assert.equal(sackRun.s.result.kind, "sack");
+  assert.equal(sackRun.deferred, false, "sack settles immediately with zero turf-staring hold");
+  assert.equal(sackRun.whistleBeforeRelease, true, "sack whistle fires immediately");
+  assert.ok(sackRun.entryBeforeRelease, "sack records immediately");
+
+  // 3. First-person main.js wiring checks: catch SFX on catch (deduped on dead),
+  //    postPlay gates All-22 bar & Space advances postPlay to All-22 without skipping snap,
+  //    and painted down/distance lines stay steady during the tackle.
+  const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  assert.match(mainSrc, /if \(was === "air" && \(s\.phase === "yac" \|\| \(s\.phase === "dead" && s\.result && \(s\.result\.kind === "complete" \|\| s\.result\.kind === "int"\)\)\)\) \{\s*if \(audio\.enabled\) audio\.sfx\("catch"\);/, "catch SFX fires at the catch instead of waiting for the whistle");
+  assert.match(mainSrc, /function postPlayAll22Active\(s = app\.state\) \{\s*if \(!s \|\| s\.phase !== "dead" \|\| app\.postPlay/, "All-22 bar stays hidden while live post-play follow-through is running");
+  assert.match(mainSrc, /if \(app\.postPlay\) return finishPostPlay\(\);/, "Space during post-play finishes into All-22 instead of skipping to the next snap");
+  assert.match(mainSrc, /const ser = !app\.postPlay && isSituation\(\)/, "Situation LOS and first-down lines stay steady until post-play follow-through completes");
+  assert.match(mainSrc, /function tickPostPlay\(s, dtReal, now\)/, "frame loop advances post-play follow-through timer cleanly");
+  assert.match(mainSrc, /function settlePostPlay\(pp\) \{[\s\S]*clearBark\(\);/, "settling post-play clears any lingering live bark before showing the result banner");
 });

@@ -1152,3 +1152,69 @@ test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits E
   assert.deepEqual(plain.shakes, [1]);
   assert.ok(plain.events.log.some((e) => e.name === EV.SACK));
 });
+
+test("ui.deferSettle optionally holds post-dead settle until live tackle/OOB/TD follow-through completes", async () => {
+  const raw = JSON.parse(readFileSync(new URL("../qb/data/first-snaps/2026-12-17.json", import.meta.url), "utf8"));
+  const daily = unpack(raw.books.shanahan);
+  const sc = daily.scenarios[0];
+
+  const run = (withDefer) => {
+    const g = createGame("daily", KNOBS, { dateKey: "2026-12-17", playbook: "shanahan", prebuilt: daily });
+    const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, game: g };
+    const events = createGameEvents();
+    const noop = () => {};
+    let held = null;
+    const ui = {
+      refresh: noop, closeMenu: noop, loading: noop, loaded: noop, gameReady: noop, summary: noop,
+      snapStarting: noop, snapStarted: noop, bark: noop, banner: noop, shake: noop, cheer: noop,
+      lowerThird: noop, dots: noop, replayStarted: noop, tape: noop,
+      radio: { call: noop, relay: noop, said: noop, cut: noop, hide: noop },
+    };
+    if (withDefer) {
+      ui.deferSettle = (_s, settle) => {
+        held = settle;
+        return true;
+      };
+    }
+    const flow = createSnapFlow({
+      app,
+      events,
+      oracle: { analyze: async () => sc.analysis, daily: async () => daily },
+      prefs: { playbook: "shanahan" },
+      savePrefs: noop,
+      tendencies: { observe: noop, finishDaily: noop },
+      dateKey: "2026-12-17",
+      clock: { now: () => 0, later: () => 0, cancel: noop },
+      ui,
+    });
+    flow.startPreparedSnap(g, sc, { huddle: false });
+    for (let i = 0; i < 300 && app.state.phase === "presnap"; i++) {
+      flow.doSnap();
+      flow.tick(1 / 60, i * 16.7);
+    }
+    let threw = false;
+    for (let i = 0; i < 500 && app.state.phase !== "dead"; i++) {
+      if (!threw && app.state.phase === "live" && app.state.t >= (app.state.beats[0] || 0.9)) {
+        flow.throwTo(app.state.reads[1].id, "bullet");
+        threw = true;
+      }
+      flow.tick(1 / 60, (300 + i) * 16.7);
+    }
+    return { app, events, held };
+  };
+
+  // Without deferSettle (QB1 default): settles synchronously on dead.
+  const sync = run(false);
+  assert.equal(sync.held, null);
+  assert.ok(sync.app.lastEntry, "default flow settles synchronously when play reaches dead");
+  assert.ok(sync.events.log.some((e) => e.name === EV.WHISTLE), "default flow emits EV.WHISTLE immediately");
+
+  // With deferSettle: holds whistle & result until caller releases settle().
+  const def = run(true);
+  assert.equal(typeof def.held, "function", "deferSettle receives settle callback");
+  assert.equal(def.app.lastEntry, null, "result is held while live follow-through plays");
+  assert.equal(def.events.log.some((e) => e.name === EV.WHISTLE), false, "whistle is held while live follow-through plays");
+  def.held();
+  assert.ok(def.app.lastEntry, "releasing settle records the snap");
+  assert.ok(def.events.log.some((e) => e.name === EV.WHISTLE), "releasing settle emits EV.WHISTLE");
+});
