@@ -9,7 +9,7 @@
   "parityDays": ["2026-12-01", "2026-12-02"],
   "audibleUnstudied": ["johnson", "2026-12-01",3,"verts"],
   "failsUnderOptions": [
-    ["2026-12-05", "johnson",1],
+    ["2026-12-12", "johnson",0],
     ["2026-12-11", "shanahan",4]
   ]
 }
