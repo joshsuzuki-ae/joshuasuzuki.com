@@ -2804,6 +2804,79 @@ test("stadium cheerCrowd: false skips standing-crowd allocation, painting, and G
   assert.strictEqual(on.upperOffCheer, on.seatedUpper, "default cheerCrowd returns to seated upper crowd texture when cheer drops");
 });
 
+test("stadium finePoles: the goalposts and aisle handrails leave the building for one mesh of strips that are never under a pixel wide; without it nothing changes", async () => {
+  const THREE = await import("../qb/js/gameday/vendor/three.module.min.js");
+  const { createStadium } = await import("../qb/js/gameday/stadium.js");
+
+  function build(opts) {
+    const origDocument = globalThis.document;
+    const ctx = new Proxy(
+      {
+        createLinearGradient: () => ({ addColorStop() {} }),
+        createRadialGradient: () => ({ addColorStop() {} }),
+        createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        measureText: (t) => ({ width: String(t || "").length * 8 }),
+      },
+      { get: (target, prop) => (prop in target ? target[prop] : () => {}), set: () => true }
+    );
+    globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) };
+    try {
+      const scene = new THREE.Scene();
+      const stadium = createStadium({ scene, renderer: { capabilities: { getMaxAnisotropy: () => 4 }, initTexture() {} }, ...opts });
+      const wearing = (name) => scene.children.filter((o) => o.isMesh && o.geometry.attributes[name]);
+      return { stadium, meshes: scene.children.length, bowl: wearing("look")[0], poles: wearing("strip"), casters: scene.children.find((o) => o.castShadow && o.customDepthMaterial) };
+    } finally {
+      if (origDocument === undefined) delete globalThis.document;
+      else globalThis.document = origDocument;
+    }
+  }
+
+  const plain = build({});
+  const off = build({ finePoles: false });
+  const fine = build({ finePoles: true });
+  assert.equal(plain.poles.length, 0, "no strips unless a game asks");
+  assert.equal(off.meshes, plain.meshes);
+  assert.deepEqual(off.bowl.geometry.index.array, plain.bowl.geometry.index.array);
+
+  assert.equal(fine.poles.length, 1, "one more draw call, for all of them");
+  assert.equal(fine.meshes, plain.meshes + 1);
+  const GOALPOST = 5 * 40 * 3; // Five poles, ten-sided and closed.
+  const HANDRAILS = 32 * 12 * 3;
+  assert.equal(plain.bowl.geometry.index.count - fine.bowl.geometry.index.count, 2 * GOALPOST + HANDRAILS, "and none of them is drawn twice");
+  assert.equal(fine.casters.geometry.index.count, plain.casters.geometry.index.count, "the goalposts still throw their shadows");
+  const strip = 6 * 2 * 3;
+  const mesh = fine.poles[0];
+
+  // The two ends of each strip are where the pole's ends are.
+  const at = mesh.geometry.attributes.position;
+  const upright = [];
+  for (let i = 0; i < at.count; i += 7) if (Math.abs(at.getY(i) - 110) < 1e-3 && Math.abs(at.getX(i) - (80 / 3 + 3.085)) < 1e-3) upright.push(at.getZ(i));
+  assert.ok(Math.min(...upright) < 3.4 && Math.max(...upright) > 14.9, "an upright runs from the crossbar to its top");
+
+  // As with the building, the goalpost behind the camera isn't drawn.
+  // The handrails come first: they blend, and stand behind it.
+  const drawn = (camY) => {
+    fine.stadium.update(camY);
+    const { start, count } = mesh.geometry.drawRange;
+    const order = [];
+    for (let i = start; i < start + count; i += strip) {
+      const y = at.getY(mesh.geometry.index.getX(i));
+      const x = Math.abs(at.getX(mesh.geometry.index.getX(i)) - 80 / 3);
+      order.push(x < 3.2 && y > 109 && y < 114 ? "far" : x < 3.2 && y < -9 && y > -14 ? "near" : "rail");
+    }
+    return order;
+  };
+  const rails = Array(32).fill("rail");
+  const five = (name) => Array(5).fill(name);
+  assert.deepEqual(drawn(50), [...rails, ...five("far"), ...five("near")]);
+  assert.deepEqual(drawn(-20), [...rails, ...five("far")]);
+  assert.deepEqual(drawn(108), [...rails, ...five("near")]);
+
+  // Its size in pixels follows the picture's.
+  mesh.onBeforeRender({ getCurrentViewport: (v) => v.set(0, 0, 640, 360) });
+  assert.equal(mesh.material.uniforms.uTall.value, 360);
+});
+
 test("stadium sidelines switch: small defaults sidelines off (QB1 phone), small + sidelines: true keeps benches, people, and bench shadows (First Person phone), desktop stays unchanged", async () => {
   const THREE = await import("../qb/js/gameday/vendor/three.module.min.js");
   const { createStadium } = await import("../qb/js/gameday/stadium.js");

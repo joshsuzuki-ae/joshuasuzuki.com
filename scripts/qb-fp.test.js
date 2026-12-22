@@ -1243,7 +1243,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /openChoice\(app\.pocket, s\.t\)/);
   assert.match(src["main.js"], /type: "escape", dir: -1, decidedAt: at \}.*type: "run", decidedAt: at \}/);
   // The players are the world's (the modeled character, with the ones drawn in code as its last rung), and its credit lines show on the menu.
-  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd \}\)/);
+  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/);
   assert.match(src["main.js"], /const small = Math\.min\(window\.innerWidth, window\.innerHeight\) < 600;/, "phone-size check matches QB1 (short side under 600)");
   assert.match(src["main.js"], /antialias: aaParam !== null \? aaParam !== "0" : \(window\.devicePixelRatio \|\| 1\) < 2,/, "antialiasing turns off on dense screens (dpr >= 2) unless ?aa is set");
   assert.match(src["main.js"], /small,\n\s*sidelines: true,/, "first person takes phone small savings while keeping sideline benches and people");
@@ -3336,8 +3336,8 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   const playCardSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "play-card.js"), "utf8");
 
   assert.match(picSrc, /small = false, sidelines = true, players, motion, calmCrowd = true, vibrant = true, cheerCrowd = false/, "first person opts into calmCrowd/vibrant, keeps sidelines on by default, and skips standing-crowd textures it never shows");
-  assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world");
-  assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b|\bsidelines\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd/sidelines overrides");
+  assert.match(picSrc, /createWorld\(canvas, \{ antialias, small, sidelines, players, motion, calmCrowd, vibrant, cheerCrowd, finePoles: !antialias \}\)/, "picture forwards small, sidelines, calmCrowd, vibrant, and cheerCrowd to shared world, and asks for whole goalposts where antialiasing is off");
+  assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b|\bsidelines\b|\bfinePoles\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd/sidelines/finePoles overrides");
   assert.match(css, /\.fp \.overlay \{[\s\S]*top: 0;[\s\S]*place-items: center;/, "first person keeps modal overlays full-screen on phones despite QB1's topbar offset");
   assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 8px;/, "first person applies cohesive broadcast scorebug/clockbug styling");
   assert.match(css, /\.fp-all22-cov \{[\s\S]*rgba\(79, 155, 255, 0\.2\)/, "All-22 coverage pill uses crisp sapphire broadcast badge");
@@ -3873,6 +3873,7 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
     { w: 932, h: 430, touch: true },
     { w: 740, h: 360, touch: true },
     { w: 844, h: 390, touch: false },
+    { w: 740, h: 360, touch: false },
     { w: 1280, h: 800, touch: false },
     { w: 1280, h: 500, touch: false },
   ];
@@ -3928,7 +3929,10 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
     const sit = computeStyle(t.sitModal, vp);
     assert.equal(sit.height, "auto", `${tag}: Situations sheet keeps height: auto`);
     assert.equal(computeStyle(t.sitCta, vp).display, "flex", `${tag}: Situations Back button stays visible (First Person has no × close bar)`);
-    assert.equal(computeStyle(t.sitLede, vp).display, vp.touch && vp.h <= 720 ? "none" : "block", `${tag}: Situations lede visibility matches 41daa115`);
+    assert.equal(computeStyle(t.sitLede, vp).display, vp.h <= (vp.touch ? 720 : 480) ? "none" : "block", `${tag}: Situations lede gives way to the list where the sheet is short`);
+    const beside = vp.h <= (vp.touch ? 520 : 480);
+    assert.equal(sit.display, beside ? "grid" : "flex", `${tag}: in a short window Back goes beside the tabs, or the list has no height and no card can be clicked`);
+    if (beside) assert.equal(computeStyle(t.sitGrid, vp)["grid-area"], "list", `${tag}: the list takes the height that is left`);
     const tabs = computeStyle(t.sitTabs, vp);
     assert.equal(tabs["flex-wrap"], "wrap", `${tag}: Situations tabs wrap cleanly`);
     assert.equal(tabs["overflow-x"], "visible", `${tag}: Situations tabs do not clip or horizontal-scroll`);
@@ -3951,7 +3955,7 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=3 \.\/fp\.css\?v=7"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=8"/, "CSS cache-bust query strings bumped once for this PR");
   assert.match(html, /data-main="\.\/js\/main\.js\?v=6"/, "main.js cache-bust query string bumped once for this PR");
 });
 
