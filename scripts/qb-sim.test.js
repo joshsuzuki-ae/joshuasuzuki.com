@@ -2582,7 +2582,8 @@ test("Dailies: every snap has a key with an answer the player can reach and that
       // The right read thrown on time is never picked, whenever he snaps.
       const su = m.game.snapSetup(game, sc);
       for (const snapAt of [null, 12, 6, 4.5]) {
-        const s = playAnswer(m, su, an.reads[0], snapAt, an);
+        const rd = snapAt === null && an.inMotion && an.inMotion.reads[0] ? an.inMotion.reads[0] : an.reads[0];
+        const s = playAnswer(m, su, rd, snapAt, an);
         assert.notEqual(s.result.kind, "int", `${book} ${dateKey} snap ${i + 1} (${sc.concept}): the answer on time was picked (snap at ${snapAt ?? "the first chance"})`);
       }
     });
@@ -7510,4 +7511,72 @@ test("concept-beats builder passes check protection for checkRelease concepts", 
   assert.equal(measured, CONCEPT_VALUE.first10.longDig.cover1, "table matches builder output for longDig vs cover1");
   assert.ok(measured >= 0.85, `longDig vs cover1 with check release (${measured}) stays strong`);
   assert.ok(CONCEPT_VALUE.third8.longDig.cover1 >= 0.95, `third8 longDig vs cover1 (${CONCEPT_VALUE.third8.longDig.cover1})`);
+});
+
+test("Cover 6: each corner's zone stays on his own side for both strengths, before and after motion", async () => {
+  const m = await load();
+  const { HASH_LEFT, HASH_RIGHT, CENTER_X } = await sim("field.js");
+  const { alignDefender, assignCoverage, COVERAGES } = m.defense;
+  const checkCorners = (s, label) => {
+    const lcb = s.defense.find((d) => d.role === "LCB");
+    const rcb = s.defense.find((d) => d.role === "RCB");
+    const lz = s.zones[lcb.ai.assign.zone];
+    const rz = s.zones[rcb.ai.assign.zone];
+    assert.ok(lz.lx < s.ballX, `${label}: LCB zone ${lcb.ai.assign.zone} (lx=${lz.lx.toFixed(1)}) on left of ballX=${s.ballX.toFixed(1)}`);
+    assert.ok(rz.lx > s.ballX, `${label}: RCB zone ${rcb.ai.assign.zone} (lx=${rz.lx.toFixed(1)}) on right of ballX=${s.ballX.toFixed(1)}`);
+    const strong = s.numbering.strong;
+    assert.equal(lcb.ai.assign.zone, strong < 0 ? "quarterS_C" : "flatW_C", `${label}: LCB zone matches strong=${strong}`);
+    assert.equal(rcb.ai.assign.zone, strong < 0 ? "flatW_C" : "quarterS_C", `${label}: RCB zone matches strong=${strong}`);
+    const lSpot = alignDefender("LCB", "CB", "2", lcb.ai.assign, s.numbering, s.ballX, s.los, false);
+    const rSpot = alignDefender("RCB", "CB", "2", rcb.ai.assign, s.numbering, s.ballX, s.los, false);
+    assert.equal(lSpot.y - s.los, strong < 0 ? 7 : 4.5, `${label}: LCB honest two-high depth`);
+    assert.equal(rSpot.y - s.los, strong < 0 ? 4.5 : 7, `${label}: RCB honest two-high depth`);
+  };
+
+  let sawStrongL = 0;
+  let sawStrongR = 0;
+  let sawFlipPosToNeg = 0;
+  let sawFlipNegToPos = 0;
+  const cases = [
+    { formation: "gunTrips", concept: "verts", dir: -1, ballX: CENTER_X, motion: null },
+    { formation: "gunTrips", concept: "verts", dir: 1, ballX: CENTER_X, motion: null },
+    { formation: "gunTrips", concept: "stick", dir: 1, ballX: HASH_RIGHT, motion: { type: "across" } },
+    { formation: "gunTrips", concept: "stick", dir: -1, ballX: HASH_LEFT, motion: { type: "across" } },
+    { formation: "gunDoubles", concept: "smash", dir: -1, ballX: HASH_RIGHT, motion: { type: "across" } },
+    { formation: "gunDoubles", concept: "smash", dir: 1, ballX: HASH_LEFT, motion: { type: "across" } },
+    { formation: "aceTwins", concept: "longDig", dir: 1, ballX: HASH_RIGHT, motion: { type: "shift" } },
+    { formation: "aceTwins", concept: "longDig", dir: -1, ballX: HASH_LEFT, motion: { type: "shift" } },
+  ];
+  for (const c of cases) {
+    const su = setup(m, { ...c, kill: c.concept, coverage: "cover6", seed: 42, knobs: { ...m.knobs.KNOBS, disguiseRate: 0 }, playClock: 20 });
+    const s = m.engine.createSnap(su);
+    const beforeStrong = s.numbering.strong;
+    if (beforeStrong < 0) sawStrongL++;
+    else sawStrongR++;
+    checkCorners(s, `${c.formation} dir=${c.dir} ballX=${c.ballX.toFixed(1)} before`);
+    if (c.motion) {
+      m.engine.command(s, { type: "motion" });
+      for (let i = 0; i < 600 && s.phase === "presnap" && (!s.motion || !s.motion.done); i++) m.engine.step(s);
+      for (let i = 0; i < 120 && s.phase === "presnap" && s.realign; i++) m.engine.step(s);
+      assert.ok(s.motion && s.motion.done, `${c.formation} dir=${c.dir} ${c.motion.type}: motion completed`);
+      const afterStrong = s.numbering.strong;
+      if (beforeStrong > 0 && afterStrong < 0) sawFlipPosToNeg++;
+      if (beforeStrong < 0 && afterStrong > 0) sawFlipNegToPos++;
+      checkCorners(s, `${c.formation} dir=${c.dir} ${c.motion.type} after`);
+    }
+  }
+  assert.ok(sawStrongL > 0 && sawStrongR > 0, "checked both strong=-1 and strong=+1");
+  assert.ok(sawFlipPosToNeg > 0 && sawFlipNegToPos > 0, "checked motion flipping strong both ways");
+
+  // All non-Cover-6 coverages keep their exact corner assignments for both strengths.
+  for (const dir of [-1, 1]) {
+    const s = m.engine.createSnap(setup(m, { formation: "gunTrips", concept: "verts", kill: "verts", coverage: "cover6", dir, ballX: CENTER_X, motion: null }));
+    const roster = s.defense.map((d) => ({ role: d.role, pos: d.pos, id: d.id }));
+    for (const [key, cov] of Object.entries(COVERAGES)) {
+      if (key === "cover6") continue;
+      const got = assignCoverage(key, roster, s.numbering);
+      assert.equal(got.LCB.zone, cov.roles.LCB.zone, `${key} dir=${dir}: LCB zone unchanged`);
+      assert.equal(got.RCB.zone, cov.roles.RCB.zone, `${key} dir=${dir}: RCB zone unchanged`);
+    }
+  }
 });

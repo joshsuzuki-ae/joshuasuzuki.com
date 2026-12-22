@@ -62,3 +62,65 @@ test("oracle: with no module workers (drawn inline, between paints), the Daily, 
   assert.deepStrictEqual(structuredClone(got.daily), expected.daily);
   assert.deepStrictEqual(structuredClone(got.first), drawFirst(DAY, BOOK));
 });
+
+// A worker that never answers of its own accord. `made`: every one the oracle started.
+function deafWorkers() {
+  const made = [];
+  return {
+    made,
+    Worker: class {
+      constructor() {
+        this.asked = [];
+        made.push(this);
+      }
+      postMessage(msg) {
+        this.asked.push(msg);
+      }
+      terminate() {}
+    },
+  };
+}
+
+test("oracle: what a worker was asked for before it failed is drawn and keyed in the page, the same as in the worker", async () => {
+  const { made, Worker } = deafWorkers();
+  const had = globalThis.Worker;
+  globalThis.Worker = Worker;
+  try {
+    const got = together(createOracle());
+    assert.deepEqual(made.map((w) => w.asked.map((m) => m.type)), [["daily"], ["analyze"]]);
+    for (const w of made) w.onerror();
+    const { daily, key, first } = await got;
+    assert.deepStrictEqual(structuredClone(daily), expected.daily);
+    assert.deepStrictEqual(structuredClone(key), expected.key);
+    assert.deepStrictEqual(structuredClone(first), drawFirst(DAY, BOOK));
+  } finally {
+    globalThis.Worker = had;
+  }
+});
+
+test("oracle: a Daily whose worker never answers is drawn in the page when asked to be (drawHere); one that answers in the meantime is taken", async () => {
+  const had = globalThis.Worker;
+  const { knobs, options } = dailyRequest(DAY, BOOK);
+  try {
+    const silent = deafWorkers();
+    globalThis.Worker = silent.Worker;
+    const oracle = createOracle();
+    const daily = oracle.daily(knobs, options);
+    oracle.drawHere();
+    oracle.drawHere();
+    assert.deepStrictEqual(structuredClone(await daily), expected.daily);
+    assert.deepStrictEqual(structuredClone(await oracle.daily(knobs, options)), expected.daily, "and so is the next");
+    assert.equal(silent.made[0].asked.length, 1, "with nothing more asked of the worker");
+
+    const slow = deafWorkers();
+    globalThis.Worker = slow.Worker;
+    const late = createOracle();
+    const answer = late.daily(knobs, options);
+    late.drawHere();
+    const theirs = { scenarios: [], weather: null };
+    slow.made[0].onmessage({ data: { id: slow.made[0].asked[0].id, daily: theirs } });
+    assert.equal(await answer, theirs);
+  } finally {
+    globalThis.Worker = had;
+  }
+});
