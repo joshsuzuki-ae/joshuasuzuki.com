@@ -455,10 +455,10 @@ function drawTo(spec, step) {
 // is only too far away is the only one drawn again. When the paths of an option don't
 // work together, it draws over as few of them as it can.
 export function sendTo(spec, step) {
-  const redraw = troubleWith(spec, step)?.kind === "option";
+  const redraw = drawnWrong(spec, step)?.kind === "option";
   if (!isOption(spec, step) && !redraw) return drawTo(spec, step);
   const { actorId, toId } = step;
-  const works = () => (redraw ? !troubleWith(spec, step) : !gapIn(spec, step) && pitchesFrom(spec, step, step.at, optionSide(spec, optionOf(spec))));
+  const works = () => (redraw ? !drawnWrong(spec, step) : !gapIn(spec, step) && pitchesFrom(spec, step, step.at, optionSide(spec, optionOf(spec))));
   const before = JSON.stringify([spec.assignments, stepsOf(spec).before.map(({ at, toAt }) => ({ at, toAt }))]);
   for (const ids of redraw ? [[toId], [actorId], [actorId, toId], optionOf(spec).flatMap((s) => [s.actorId, s.toId])] : [[toId]]) {
     const [assignments, spots] = JSON.parse(before);
@@ -629,8 +629,11 @@ function givenAlready(spec, step, own) {
   return first !== step && !before.slice(before.indexOf(first), before.indexOf(step)).some((s) => s.toId === step.actorId);
 }
 
-// What is wrong with a step as it is drawn, for the list and the rules strip.
-export function troubleWith(spec, step) {
+// What is wrong with a step, for the list and the rules strip.
+export const troubleWith = (spec, step) => drawnWrong(spec, step) || tooLate(spec, step);
+
+// What is wrong with how it is drawn, which other paths may put right.
+export function drawnWrong(spec, step) {
   const own = optionOf(spec);
   if (givenAlready(spec, step, own)) return { kind: "twice", illegal: false, text: `${manOf(spec, step.toId).label} already gets it above. Pick somebody else here.` };
   const { before } = stepsOf(spec);
@@ -651,6 +654,22 @@ export function troubleWith(spec, step) {
   if (sideOfPath(spec, step.toId) && sideOfPath(spec, step.toId) !== side) return { kind: "option", illegal: false, text: `${by} goes ${words[side]} and ${to}'s path goes ${words[-side]}, so he can't pitch it to him.` };
   if (!pitchesFrom(spec, step, step.at, side)) return { kind: "option", illegal: false, text: `${to} isn't outside ${by} here, so ${by} will mostly keep it.` };
   return null;
+}
+
+// A man who lines up this far to the other side of the quarterback is not outside
+// him yet when he has to decide. A longer way there gives him little more time.
+const ACROSS_FAR = 9.3;
+function tooLate(spec, step) {
+  const { actorId, toId } = step;
+  if (!isOption(spec, step) || (isOurs(spec, actorId) && isOurs(spec, toId))) return null;
+  const spot = spotOf(spec, step);
+  const side = meetingOf(spec, step).dx < spot.dx ? -1 : 1;
+  const from = startOf(spec, manOf(spec, actorId)).dx;
+  const across = (from - startOf(spec, manOf(spec, toId)).dx) * side;
+  if (across + 0.2 * (spot.dx - from) * side <= ACROSS_FAR) return null;
+  const to = manOf(spec, toId).label;
+  const by = manOf(spec, actorId).label;
+  return { kind: "late", illegal: false, text: `${to} starts too far away to get outside ${by} in time, so ${by} will mostly keep it. Start him closer, or pick somebody else.` };
 }
 
 function gapIn(spec, step) {

@@ -20,7 +20,7 @@ import { evaluateWindow, DEFAULT_PASSER_PROFILE } from "./passer-ai.js";
 import { startCarry, tryTackles, pursue, isHeld } from "./ball-carrier.js";
 import { planRunBlocks, stepRunBlocker, stepRunDefender, stepPairs, makeRoom, escort } from "./run-blocking.js";
 import { setUpDefense, stepPassDefender, stepReceiver, stepPassBlocker } from "./pass-play.js";
-import { stepsOf, rpoOf, holdersOf, meetingOf, PITCH_FAR } from "./ball-steps.js";
+import { stepsOf, rpoOf, holdersOf, isOurs, meetingOf, PITCH_FAR } from "./ball-steps.js";
 import { planReads, stepOptionMan, takesTheGive } from "./option-reads.js";
 import { leadFor, coveredAt, startPitch, stepPitch, startLoose, stepLoose } from "./loose-ball.js";
 
@@ -42,6 +42,13 @@ const STAYS_HOME = 0.7; // how often the end a reverse comes back at has not cha
 const SEES_IT_COME = [0.85, 0.5]; // and how often the two men nearest to it off the ball see the second one coming
 const TOP_DEEP = 9; // how deep the last man stays until it is past the line
 const READ_FROM = 3.4; // yards from the read man at which a runner has to decide
+const TRAIL = 0.4; // yards behind the quarterback that the man he may pitch to stays
+const AHEAD = 0.3; // seconds a pitch to him takes, about
+const REACH_BACK = 0.7; // yards behind where he will be that he can still take it
+const TRAIL_WIDE = [4, 7]; // and yards outside of him
+const ACROSS = 4; // yards to the other side of him from which he has to come across
+const INSIDE = -0.5; // yards outside of him at which he is still on his way across
+const WAITS = 0.6; // how much the quarterback slows down for him then
 
 const dist2 = (a, b) => hypot(a.x - b.x, a.y - b.y);
 
@@ -122,6 +129,12 @@ export function beginWay(state) {
   };
   w.steps = w.steps.map(make);
   w.after = before.length ? w.after.map(make) : w.steps;
+  // Next to a path drawn by hand the pitch man goes by where the quarterback is.
+  for (const s of w.steps) {
+    const side = s.meet.x >= s.spot.x ? 1 : -1;
+    s.trails = s.mode === "pitch" && !s.forward && s.actor === state.qb && !!w.steps[0].read && (s.spot.x - state.qb.x) * side > 0 && !(isOurs(spec, s.actorId) && isOurs(spec, s.toId));
+    s.crosses = s.trails && (state.qb.x - s.to.x) * side > ACROSS;
+  }
   for (const d of state.defense) d.lined = { x: d.x, y: d.y };
 
   // A pass that starts with a fake: the front plays run until the ball comes back.
@@ -430,6 +443,22 @@ function follow(p, dt, pace) {
   else steer(p, wp.x, wp.y, dt, { speedFrac: pace, arrive: false });
 }
 
+// The man a quarterback may still pitch to stays outside and a little behind him,
+// also where his path would take him in front.
+function keepsBehind({ actor, to, spot, meet, meetAt }, left, eta, dt) {
+  const { track } = to;
+  const next = left < 0.8 || track.i > meetAt ? meet : track.pts[track.i];
+  const side = meet.x >= spot.x ? 1 : -1;
+  const out = (to.x - actor.x) * side;
+  let top = actor.y - TRAIL - Math.max(0, actor.vy) * AHEAD;
+  if (out >= 1) top = Math.min(top, next.y);
+  if (next.y <= top && to.y <= top && out + to.vx * side * AHEAD <= TRAIL_WIDE[1]) return false;
+  const x = clamp(side * clamp(side * next.x, side * actor.x + TRAIL_WIDE[0], side * actor.x + TRAIL_WIDE[1]), 1, FIELD_WIDTH - 1);
+  const pace = out < TRAIL_WIDE[0] ? 0.94 : clamp(dist2(to, { x, y: top }) / (to.attrs.speed * Math.max(0.3, eta)), 0.4, 0.94);
+  steer(to, x, top, dt, { speedFrac: pace });
+  return true;
+}
+
 // The man it is going to times his run to be there when the ball is.
 function comeForIt(state, step, eta, dt) {
   const { to, meet } = step;
@@ -442,6 +471,8 @@ function comeForIt(state, step, eta, dt) {
   } else if (step.mode === "handoff" && dist2(to, step.actor) < 3.2 && left > 0.2) {
     // Close by, he comes to the ball.
     steer(to, (step.actor.x + meet.x) / 2, (step.actor.y + meet.y) / 2, dt, { speedFrac: 0.85, arrive: false });
+  } else if (step.trails && keepsBehind(step, left, eta, dt)) {
+    // Out in front it would go forward to him.
   } else if (step.mode === "pitch" && step.read && left < 0.8 && Math.abs(to.x - step.actor.x) > Math.abs(meet.x - step.spot.x) + 0.5) {
     // Out there early, he waits for the man with the ball to come to him.
     steer(to, meet.x, meet.y, dt, { speedFrac: 0.6 });
@@ -524,8 +555,9 @@ function ballAt(state, x, y) {
 function pitchTo(state, step) {
   const lead = leadFor(step.actor, step.to);
   // One drawn forward goes once his man is ahead of him, as it was drawn.
-  const placed = step.forward ? lead.y > step.actor.y + 0.3 : lead.y <= step.actor.y - 0.05;
-  return { lead, ok: placed && lead.dist <= PITCH_FAR + 1.5 };
+  const placed = step.forward ? lead.y > step.actor.y + 0.3 : lead.y <= step.actor.y + (step.trails ? REACH_BACK : -0.05);
+  const near = lead.dist <= PITCH_FAR + 1.5;
+  return { lead, ok: placed && near, why: !near ? "far" : !placed && !step.forward ? "ahead" : "missed" };
 }
 
 // One tick with the ball in his hands and a step still to do.
@@ -567,12 +599,15 @@ function holdForStep(state, step, dt, hands) {
   const there = left < 0.6;
   const chased = freeNear(state, c, step.man ? 1.5 : 1.7);
   const toGo = leftTo(to, to.track.i, to.track, step.meetAt);
-  const wide = (to.x - c.x) * (step.meet.x >= step.spot.x ? 1 : -1) >= 1;
+  const out = (to.x - c.x) * (step.meet.x >= step.spot.x ? 1 : -1);
+  const wide = out >= 1;
   const set = to.track.pts.length === 1 ? dist2(to, step.meet) < 0.6 : dist2(to, step.meet) < 1.6 || toGo < 0.8;
   if (t >= SNAP_TIME) {
     if (step.man) {
       if (there || chased || (dist2(step.man, c) < READ_FROM && (set || (wide && p.lead.dist > 3.2)))) {
-        if (takesTheGive(state, step) || !p.ok) return keep(state, step, p.ok ? "read" : "missed");
+        if (step.crosses && out < INSIDE) return keep(state, step, "inside");
+        if (takesTheGive(state, step)) return keep(state, step, "read");
+        if (!p.ok) return keep(state, step, wide || p.why === "far" ? p.why : "inside");
         const cover = coveredAt(state, p.lead, p.lead.T);
         return cover && w.dice.chance(0.75) ? keep(state, step, "covered", cover) : pitch(state, step, p.lead, !!chased);
       }
@@ -585,11 +620,17 @@ function holdForStep(state, step, dt, hands) {
         if (t - step.held > 0.3) return keep(state, step, "covered", cover);
       }
     }
-    if (!step.man && there && t > due) return keep(state, step, "missed");
+    if (!step.man && there && t > due) return keep(state, step, p.why);
   }
   if (!there) {
     // He doesn't outrun the man he is going to pitch it to.
     const pace = w.late ? 1 : 0.9 * clamp((left / c.attrs.speed) / Math.max(0.1, toGo / (to.attrs.speed * 0.92)), 0.6, 1);
+    if (step.crosses && !wide && c.y < state.los - 1) {
+      // Nor does he cut up while that man is still on his way across.
+      follow(c, dt, pace * WAITS);
+      integrate(c, dt);
+      return ballAt(state, c.x, c.y);
+    }
     return runOn(state, c, dt, hands, { ...step.spot, at: step.at }, pace);
   }
   if (c.y > state.los + 1 && !w.late) return runOn(state, c, dt, hands);

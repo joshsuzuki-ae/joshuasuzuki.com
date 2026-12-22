@@ -139,7 +139,7 @@ export function wireBallPanel({ edit }) {
       const warn = el("div", `ball-warn${trouble.illegal ? " is-illegal" : ""}`);
       warn.append(el("span", "", trouble.text));
       if (trouble.kind === "read") warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", `Read the ${READS[trouble.read].toLowerCase()}`, "", () => onStep(late, i, (play, s) => setRead(play, s, trouble.read))));
-      else if (trouble.kind !== "twice" && trouble.kind !== "never") warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", trouble.kind === "option" ? "Redraw the paths for me" : `Bring ${nameOf(step.toId)} to it`, "", () => fix(late, i)));
+      else if (!["twice", "never", "late"].includes(trouble.kind)) warn.append(button(`${at}fix`, "btn btn-ghost btn-sm", trouble.kind === "option" ? "Redraw the paths for me" : `Bring ${nameOf(step.toId)} to it`, "", () => fix(late, i)));
       row.append(warn);
     }
     return row;
