@@ -23,7 +23,7 @@ import {
 } from "../playbook/js/sim/schema.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
 import { ROUTE_STAMPS, classifyCustomRoute, compileCustomRoute, stepCustomRoute } from "../playbook/js/sim/custom-routes.js";
-import { runSandboxPlay } from "../playbook/js/sim/runner.js";
+import { createSandboxPlay, stepSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLAYBOOK_SIM_DIR = path.join(ROOT, "playbook", "js", "sim");
@@ -276,6 +276,123 @@ test("Strict NFL vs Sandbox No Flags: illegal formation throws 5-yd flag under S
   assert.equal(backyardState.penalty, null);
   assert.ok(backyardState.ignoredFlags.length >= 1);
   assert.equal(backyardState.ignoredFlags[0].rule, "Illegal Formation");
+});
+
+const COVERAGE_KEYS = Object.keys(COVERAGES);
+const PASS_STARTERS = starterPlays().filter((p) => p.playType !== "run");
+const INSIDE_ZONE = starterPlays().find((p) => p.playType === "run");
+const share = (list, fn) => list.filter(fn).length / list.length;
+const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+
+function snaps(play, perCoverage, opts = {}) {
+  const out = [];
+  for (const coverage of COVERAGE_KEYS) {
+    for (let i = 0; i < perCoverage; i++) out.push(runSandboxPlay(play, { coverage, runCred: 0.5, seed: 1002 + i, los: 30, down: 1, togo: 10, ...opts }));
+  }
+  return out;
+}
+
+const thrownTo = (st) => (st.throwInfo && !st.throwInfo.throwaway ? st.throwInfo.targetId : null);
+
+function withReads(play, change) {
+  const copy = clonePlay(play);
+  const node = copy.ballGraph.nodes.find((n) => n.kind === "pass");
+  node.reads = change(node.reads);
+  return copy;
+}
+
+test("Runs: inside zone gains about four yards, with stuffs and long gains, and the box and the front change it", () => {
+  const yards = Object.fromEntries([0.15, 0.5, 0.85].map((runCred) => [runCred, snaps(INSIDE_ZONE, 12, { runCred }).map((s) => s.result.yards)]));
+  const all = Object.values(yards).flat();
+  assert.ok(mean(all) > 3 && mean(all) < 6, `average ${mean(all)}`);
+  assert.ok(share(all, (y) => y <= 0) > 0.03 && share(all, (y) => y <= 0) < 0.25, `stuffed ${share(all, (y) => y <= 0)}`);
+  assert.ok(share(all, (y) => y >= 10) > 0.02 && share(all, (y) => y >= 10) < 0.2, `10 or more ${share(all, (y) => y >= 10)}`);
+  assert.ok(new Set(all).size > 60, `${new Set(all).size} different gains`);
+  assert.ok(mean(yards[0.15]) > mean(yards[0.85]) + 0.5, "a defense sitting on the run gives up less");
+  const dime = snaps(INSIDE_ZONE, 12, { defPersonnel: "dime" }).map((s) => s.result.yards);
+  assert.ok(mean(dime) > mean(yards[0.5]), "six defensive backs give up more than the nickel");
+});
+
+test("Runs: the line holds the defensive tackles while the back gets to it", () => {
+  const held = [];
+  for (const coverage of COVERAGE_KEYS) {
+    const st = createSandboxPlay(INSIDE_ZONE, { coverage, seed: 1003 });
+    let ticks = 0;
+    while (st.phase !== "dead") {
+      stepSandboxPlay(st);
+      for (const d of st.defense) if (d.pos === "DL" && d.engagedBy) ticks += 1;
+    }
+    held.push(ticks / 60 / st.defense.filter((d) => d.pos === "DL").length);
+  }
+  assert.ok(mean(held) > 0.6, `a tackle is blocked for ${mean(held)} s`);
+});
+
+test("Passes: sacks, scrambles and throwaways all happen, most throws are caught, and who gets the ball depends on the coverage", () => {
+  const all = [];
+  for (const play of PASS_STARTERS) {
+    const list = snaps(play, 9);
+    all.push(...list);
+    const targets = new Set(list.map(thrownTo).filter(Boolean));
+    assert.ok(targets.size >= 3, `${play.name}: ${targets.size} receivers thrown to`);
+    assert.ok(share(list, (s) => s.result.td && s.result.yards > 40) < 0.05, `${play.name}: long touchdowns are rare`);
+  }
+  const kind = (k) => share(all, (s) => s.result.kind === k);
+  const throws = all.filter(thrownTo);
+  const caught = share(throws, (s) => s.result.kind === "complete");
+  assert.ok(kind("sack") > 0.02 && kind("sack") < 0.1, `sacks ${kind("sack")}`);
+  assert.ok(kind("scramble") > 0.005 && kind("scramble") < 0.08, `scrambles ${kind("scramble")}`);
+  const away = share(all, (s) => s.throwInfo?.throwaway);
+  assert.ok(away > 0.01 && away < 0.08, `throwaways ${away}`);
+  assert.ok(caught > 0.53 && caught < 0.7, `completions ${caught}`);
+  assert.ok(share(throws, (s) => s.result.kind === "int") < 0.05);
+});
+
+test("Reads: a receiver set to Off is never thrown to, and moving one to first gets him more throws", () => {
+  for (const play of PASS_STARTERS) {
+    const { reads } = play.ballGraph.nodes.find((n) => n.kind === "pass");
+    const count = (list, id) => list.filter((s) => thrownTo(s) === id).length;
+    const asDrawn = snaps(play, 5);
+    let before = 0;
+    let after = 0;
+    for (const id of reads) {
+      assert.equal(count(snaps(withReads(play, (r) => r.filter((x) => x !== id)), 2), id), 0, `${play.name}: ${id} is off`);
+      if (id === reads[0]) continue;
+      const was = count(asDrawn, id);
+      const first = count(snaps(withReads(play, (r) => [id, ...r.filter((x) => x !== id)]), 5), id);
+      assert.ok(first >= was, `${play.name}: ${id} first gets ${first}, was ${was}`);
+      before += was;
+      after += first;
+    }
+    assert.ok(after > before * 1.2, `${play.name}: moved to first they get ${after}, were ${before}`);
+    assert.ok(snaps(withReads(play, () => []), 2).every((s) => !thrownTo(s)), `${play.name}: nobody is on`);
+  }
+});
+
+test("Reads: a receiver whose route was cleared is not thrown to", () => {
+  const play = clonePlay(PASS_STARTERS[0]);
+  const [first] = play.ballGraph.nodes.find((n) => n.kind === "pass").reads;
+  play.assignments[first].route.pts = [];
+  assert.ok(snaps(play, 3).every((s) => thrownTo(s) !== first));
+});
+
+test("The replay ends where the result says, every position is a number, and no two coverages play out alike", () => {
+  for (const play of starterPlays()) {
+    const seen = new Map();
+    for (const coverage of COVERAGE_KEYS) {
+      const opts = { coverage, seed: 1004, los: 30 };
+      const st = runSandboxPlay(play, opts);
+      assert.deepStrictEqual(runSandboxPlay(play, opts).tape, st.tape, `${play.name} ${coverage}: same snap, same tape`);
+      for (const f of st.tape) for (const p of [...f.offense, ...f.defense]) assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y), `${play.name} ${coverage}: ${p.id}`);
+      for (const d of st.defense) assert.ok(Number.isFinite(d.ai.react) && d.ai.react > 0, `${d.id} reacts in ${d.ai.react}`);
+      const last = st.tape[st.tape.length - 1];
+      const { kind, carrierId, yards, td } = st.result;
+      const who = carrierId || (kind === "sack" ? st.qb.id : null);
+      if (who && !td) assert.ok(Math.abs(last.offense.find((p) => p.id === who).y - st.los - yards) < 0.06, `${play.name} ${coverage}: ${kind} for ${yards}`);
+      const end = JSON.stringify(last.defense.map((p) => [p.x, p.y]));
+      assert.ok(!seen.has(end), `${play.name}: ${coverage} plays like ${seen.get(end)}`);
+      seen.set(end, coverage);
+    }
+  }
 });
 
 test("QB1 invariance & playbook/js/sim math hygiene: SIM_ID unchanged and no engine Math.* or ** in playbook/js/sim", () => {

@@ -1,263 +1,408 @@
-// Generalized hands-off AI passer for Playbook Designer.
-// Evaluates custom waypoint read progressions (1 -> 2 -> 3, Hot, Checkdown)
-// using qb/js/sim/ball.js flight & closingDistance physics and its own seeded
-// dice stream (never drawing from state.rng).
-import { FIELD_WIDTH } from "../../../qb/js/sim/field.js";
-import { clamp } from "../../../qb/js/sim/geom.js";
+// The passer. He works the read order the user set, one man at a time, and
+// throws to the first who will be open when the ball gets there. Nobody left
+// off the list is ever thrown to. When the rush gets to him first he finds
+// something quick, gets out of the pocket, throws it away or goes down.
+// His dice are his own stream (never state.rng).
+import { FIELD_WIDTH, END_LINE_OPP, GRAVITY } from "../../../qb/js/sim/field.js";
+import { clamp, rotateToward, angleDiff } from "../../../qb/js/sim/geom.js";
 import { hypot, atan2 } from "../../../qb/js/sim/math.js";
-import { throwSpeed, closingDistance, CATCH_REACH_T, arrivalShare, launch } from "../../../qb/js/sim/ball.js";
-import { predictCustomRoute } from "./custom-routes.js";
+import { speedOf } from "../../../qb/js/sim/players.js";
+import { throwSpeed, launch, THROW_TYPES } from "../../../qb/js/sim/ball.js";
+import { findLane, covers } from "./ball-carrier.js";
+import { finalHeading } from "./pass-play.js";
 
 const THINK_STEP = 0.1;
-const SIDELINE_PAD = 1.5;
+const LOOK_DT = 0.08; // seconds a step when he pictures where a route is going
+const RELEASE_Z = 2.05;
+const SHOT_FROM = 19; // yards downfield that make a throw a shot
+const SHOT_HELP = 2; // yards from the ball a second defender has to stay for it to be one on one
+const SHOTS = 0.35; // the share of snaps he takes one at his first read, covered one on one
+const ESCAPES = 0.4; // the chance, each time he looks with a rusher on him, that he slips out of the pocket
+const DIRTS = 0.35; // the chance, when he does not, that he gets it to the ground before he is hit
+const DIRT_REACH = 14; // the farthest receiver, in yards, whose feet he can put it at
+const RUN_ROOM = 3.5; // yards he has to picture ahead of him before he tucks it
 
+// Yards of room (at the catch, to the nearest defender) he wants before he
+// lets it go: on a read in rhythm, once he has been through them all, and
+// with somebody in his face.
 export const DEFAULT_PASSER_PROFILE = {
-  processing: 0.76,
-  poise: 0.74,
-  arm: 56,
-  openBar: 0.78,
-  lateBar: 0.56,
-  hotBar: 0.36,
+  arm: 54,
+  openBar: 2.4,
+  lateBar: 1.6,
+  hotBar: 1.6,
+  misjudge: 0.8, // how far off he sees a window, yards (one standard deviation)
+  dwell: 0.3, // seconds on a man who is not open before the next
+  patience: 0.55, // and on a man who has not come out of his break yet
+  windup: 0.22, // from making up his mind to letting it go
+  placement: 0.45, // how far off he puts it, yards, on top of the engine's own error
+  misses: 0.13, // the share of throws he just misses with
 };
 
 export function createPasserAi(dice, profile = DEFAULT_PASSER_PROFILE) {
   return {
     dice,
     profile,
-    nextThink: 0.18,
+    order: null,
     readIdx: 0,
-    lookT: 0,
+    lookFrom: 0,
     activeReadId: null,
-    bias: new Map(),
+    throughReads: false,
+    nextThink: 0,
+    windup: null,
+    bias: {},
+    shot: {},
     threw: null,
     log: [],
+    // How soon he feels the rush, how long he will hold it with nobody open and
+    // how fast he gets through his reads differ from snap to snap.
+    feels: clamp(dice.gauss(0.6, 0.16), 0.22, 0.95),
+    holds: clamp(dice.gauss(2.1, 0.3), 1.4, 2.8),
+    tempo: clamp(dice.gauss(1, 0.14), 0.7, 1.35),
   };
 }
 
-export function chooseThrowType(state, r, aim) {
-  const depth = aim.y - state.los;
-  const dist = hypot(aim.x - state.qb.x, aim.y - state.qb.y);
-  if (depth <= 1.5) return "bullet";
-  if (depth >= 21 || dist >= 28) return "lob";
-  if (depth >= 12 || r.route?.traits?.routeKey === "corner" || r.route?.traits?.routeKey === "wheel") return "touch";
-  return "bullet";
+// The user's reads, in order: only men who are running a route and may catch it.
+function readOrder(state) {
+  const order = [];
+  for (const id of state.passNode?.reads || []) {
+    const p = state.byId[id];
+    if (p && p.route && !p.route.block && (state.noFlags || p.eligible) && !order.includes(id)) order.push(id);
+  }
+  return order;
 }
 
-// Measure how open a throw to receiver `r` is right now on the engine's scale
-// (~0.7 when closest closing defender arrives with the ball, higher = wider open).
-export function evaluateWindow(state, r) {
-  const qb = state.qb;
-  const rawDist = hypot(r.x - qb.x, r.y - qb.y);
-  const guessType = r.y - state.los >= 20 ? "lob" : r.y - state.los >= 11 ? "touch" : "bullet";
-  const tEst = clamp(rawDist / throwSpeed(guessType, Math.max(4, rawDist), state.knobs.arm), 0.18, 2.3);
-  const P = predictCustomRoute(r, tEst, state);
-  const type = chooseThrowType(state, r, P);
-  const dist = hypot(P.x - qb.x, P.y - qb.y);
-  const T = clamp(dist / throwSpeed(type, Math.max(4, dist), state.knobs.arm), 0.18, 2.5);
-  const lead = predictCustomRoute(r, T, state);
-
-  const oob = lead.x < SIDELINE_PAD || lead.x > FIELD_WIDTH - SIDELINE_PAD;
-  let nearest = Infinity;
-  let nearestDef = null;
-  for (const d of state.defense) {
-    if (d.rush && d.rush.phase !== "dropped") continue;
-    const reachT = CATCH_REACH_T * arrivalShare(lead.y - state.los);
-    const cd = closingDistance(d, lead, reachT + T * 0.42, r);
-    const dAt = hypot(d.x - lead.x, d.y - lead.y);
-    const eff = Math.min(dAt, cd);
-    if (eff < nearest) {
-      nearest = eff;
-      nearestDef = d;
+// Where a receiver will be `T` seconds from now, running the route as he runs
+// it: up to speed, and through his breaks at the pace his legs allow.
+function forecast(state, r, T) {
+  const rt = r.route;
+  let { x, y, vx, vy } = r;
+  if (r.status === "settled") return { x, y, broke: true, onLast: true };
+  const pts = rt.pts;
+  const last = pts.length - 1;
+  let idx = rt.idx;
+  let out = rt.finished;
+  let broke = idx > 0 || out;
+  let left = T - Math.max(0, rt.delay + (r.releaseDelay || 0) * 0.6 - state.t);
+  const top = r.attrs.speed;
+  const turn = r.attrs.decel * (0.75 + 0.35 * r.attrs.agility);
+  while (left > 0) {
+    const dt = Math.min(LOOK_DT, left);
+    left -= dt;
+    const wp = pts[Math.min(idx, last)];
+    let wx;
+    let wy;
+    let v = top * wp.pace;
+    if (out) {
+      const h = finalHeading(r);
+      if ((h.x < 0 && x < 3) || (h.x > 0 && x > FIELD_WIDTH - 3) || y > END_LINE_OPP - 2.5) return { x, y, broke: true, onLast: true };
+      wx = h.x;
+      wy = h.y;
+    } else {
+      const spot = wp.stop && rt.sitSpot && idx === last ? rt.sitSpot : wp;
+      wx = spot.x - x;
+      wy = spot.y - y;
+      const d = hypot(wx, wy);
+      if (d < (wp.cut ? 0.9 : wp.stop ? 0.6 : 1.1)) {
+        broke = true;
+        if (idx < last) idx += 1;
+        else if (wp.stop) return { x: spot.x, y: spot.y, broke, onLast: true };
+        else out = true;
+        continue;
+      }
+      if (wp.stop && idx === last) v = Math.min(v, Math.sqrt(2 * r.attrs.decel * d));
+      wx /= d;
+      wy /= d;
     }
+    let dvx = wx * v - vx;
+    let dvy = wy * v - vy;
+    const dv = hypot(dvx, dvy);
+    const most = (vx * wx + vy * wy > 0.85 * hypot(vx, vy) && v > hypot(vx, vy) ? r.attrs.accel : turn) * dt;
+    if (dv > most) {
+      dvx *= most / dv;
+      dvy *= most / dv;
+    }
+    vx += dvx;
+    vy += dvy;
+    x += vx * dt;
+    y += vy * dt;
   }
-  // Normalize separation in yards to window openness (~0.7 at 2.1 yd closing sep).
-  const open = oob ? 0 : clamp((nearest - 0.65) / 2.2, 0, 1.85);
-  return { P: lead, type, dist, T, depth: lead.y - state.los, sep: nearest, open, oob, nearestDef };
+  return { x, y, broke, onLast: idx === last };
 }
 
-function routeIsReady(state, r) {
-  if (!r || !r.route || r.route.block || r.status === "blocking") return false;
-  if (r.route.delay > 0 && state.t < r.route.delay + 0.25) return false;
-  if (r.status === "settled") return true;
-  if (r.route.pts.length <= 1) return state.t >= 0.45;
-  // Wait until receiver approaches or clears first break for multi-leg routes.
-  const first = r.route.pts[0];
-  return r.route.idx >= 1 || hypot(first.x - r.x, first.y - r.y) < 2.2 || state.t >= 1.35;
+// How near defender `d` can be to a spot `t` seconds from now, if the ball is
+// thrown there now: he keeps going until he has seen it, then drives on it.
+function nearIn(d, x, y, t) {
+  const react = Math.min(t, d.faceTarget ? d.ai.ballReact : d.ai.ballReact + 0.18);
+  const dx = x - d.x - d.vx * react;
+  const dy = y - d.y - d.vy * react;
+  const dist = hypot(dx, dy);
+  if (dist < 0.05) return 0;
+  const toward = clamp((d.vx * dx + d.vy * dy) / dist, -4, d.attrs.speed);
+  return t <= react ? dist : Math.max(0, dist - covers(toward, d.attrs.speed, d.attrs.accel * 1.2, t - react));
 }
 
-function perceivedOpen(ai, state, r, w) {
-  if (!ai.bias.has(r.id)) {
-    ai.bias.set(r.id, ai.dice.gauss(0, 0.06 + 0.35 * (1 - ai.profile.processing)));
+function windowOf(state, r, type) {
+  const qb = state.qb;
+  let T = 0.6;
+  let P = null;
+  let dist = 0;
+  const arm = state.knobs.arm;
+  for (let i = 0; i < 3; i++) {
+    P = forecast(state, r, T);
+    dist = hypot(P.x - qb.x, P.y - qb.y);
+    T = Math.max(0.18, dist / throwSpeed(type, dist, arm));
   }
-  const pressureNoise = state.pressure.level === "clean" ? 0.03 : 0.1;
-  const underBonus = w.open > 0.15 && w.depth <= 6 ? 0.22 * clamp((6 - w.depth) / 4, 0, 1) : 0;
-  return w.dist > ai.profile.arm ? -1 : w.open + underBonus + ai.bias.get(r.id) + ai.dice.gauss(0, pressureNoise);
+  const depth = P.y - state.los;
+  const oob = P.x < 1.1 || P.x > FIELD_WIDTH - 1.1 || P.y > END_LINE_OPP - 0.8;
+  const vz = (THROW_TYPES[type].catchZ - RELEASE_Z + 0.5 * GRAVITY * T * T) / T;
+  let sep = 6;
+  let next = 6;
+  let by = null;
+  for (const d of state.defense) {
+    if (d.rush || d.down > 0) continue;
+    let gap = nearIn(d, P.x, P.y, T);
+    // Somebody under it, in the throwing lane, is as good as somebody on the man.
+    const k = ((d.x - qb.x) * (P.x - qb.x) + (d.y - qb.y) * (P.y - qb.y)) / Math.max(1, dist * dist);
+    if (k > 0.2 && k < 0.92) {
+      const s = k * T;
+      const z = RELEASE_Z + vz * s - 0.5 * GRAVITY * s * s;
+      if (z < d.attrs.reach + 0.3) gap = Math.min(gap, 1.5 * Math.max(0, nearIn(d, qb.x + (P.x - qb.x) * k, qb.y + (P.y - qb.y) * k, s) - 0.5));
+    }
+    if (gap < sep) {
+      next = sep;
+      sep = gap;
+      by = d.id;
+    } else if (gap < next) next = gap;
+  }
+  return { P: { x: P.x, y: P.y }, broke: P.broke, onLast: P.onLast, type, dist, T, depth, sep: oob ? 0 : sep, alone: next > SHOT_HELP, by, oob };
 }
 
-function fireThrow(ai, state, target, w, why) {
-  const qb = state.qb;
-  const eyeAngle = atan2(w.P.y - qb.y, w.P.x - qb.x);
-  state.qbEyes = { angle: eyeAngle, stare: 0.4, targetId: target.id };
-  const pressure = state.pressure.level === "hurried" ? 0.7 : state.pressure.level === "muddy" ? 0.3 : 0;
-  const hit = state.pressure.ttc < 0.35;
-  const platform = state.drop?.boot ? "moving" : state.qbSet ? "set" : "moving";
-  const b = launch(
-    state,
-    w.P,
-    w.type,
-    {
-      targetId: target.id,
-      pressure,
-      hit,
-      platform,
-      eyeAngle,
-      flip: w.depth <= 1.2 && w.dist <= 7,
-    },
-    state.rng
-  );
-  state.phase = "air";
-  state.throwInfo = {
-    t: state.t,
-    targetId: target.id,
-    type: w.type,
-    aim: { ...w.P },
-    open: w.open,
-    sep: w.sep,
-    depth: w.depth,
-    why,
-    throwaway: false,
-  };
-  ai.threw = { id: target.id, t: state.t, why, open: w.open, type: w.type };
-  ai.log.push({ t: state.t, kind: "throw", targetId: target.id, why, open: w.open });
-  return b;
+// The better of a throw on a line and one with some air under it.
+export function evaluateWindow(state, r) {
+  const far = hypot(r.x - state.qb.x, r.y - state.qb.y);
+  const depth = r.y - state.los;
+  const flat = far < 32 ? windowOf(state, r, "bullet") : null;
+  if (depth < 7 && flat) return flat;
+  const air = windowOf(state, r, depth >= 17 || far > 26 ? "lob" : "touch");
+  return flat && flat.sep >= air.sep - 0.4 ? flat : air;
 }
 
-function fireThrowaway(ai, state, why) {
-  const qb = state.qb;
-  const side = qb.x < FIELD_WIDTH / 2 ? -1 : 1;
-  const aim = { x: side < 0 ? -1.5 : FIELD_WIDTH + 1.5, y: Math.max(state.los + 3, qb.y + 8) };
-  launch(state, aim, "bullet", { throwaway: true, pressure: 0.6, platform: "moving", eyeAngle: 0, noError: true }, state.rng);
+function look(ai, state, r) {
+  const w = evaluateWindow(state, r);
+  if (ai.bias[r.id] === undefined) {
+    ai.bias[r.id] = ai.dice.gauss(0, ai.profile.misjudge);
+    ai.shot[r.id] = ai.dice.chance(SHOTS / (1 + ai.order.indexOf(r.id)));
+  }
+  const rushed = state.pressure.level === "clean" ? 0 : 0.25;
+  w.seen = w.oob || w.dist > ai.profile.arm ? -1 : w.sep + ai.bias[r.id] + (rushed ? ai.dice.gauss(0, rushed) : 0);
+  // A long throw has to be more open: more can go wrong on the way. So does
+  // one at the line, or it is a catch for nothing, and one to a man with a
+  // better part of his route still to run.
+  w.need = 0.08 * clamp(w.depth - 10, 0, 20) + 0.6 * clamp(4.5 - w.depth, 0, 5) + (w.onLast ? 0 : 0.8);
+  // Deep with one man on him and no help near: now and then he lets him go and get it.
+  w.shot = ai.shot[r.id] && w.seen > -1 && w.depth >= SHOT_FROM && w.alone && !!w.by && state.byId[w.by].ai.assign.t === "man";
+  if (w.shot) w.need = -9;
+  return w;
+}
+
+function turnEyes(ai, state, id, dt) {
+  const r = id && state.byId[id];
+  if (!state.qbEyes) state.qbEyes = { id: null, targetId: null, x: state.qb.x, y: state.qb.y + 10, angle: Math.PI / 2, since: 0, stare: 0, follow: true };
+  const eyes = state.qbEyes;
+  if (!r) return;
+  if (eyes.id !== id) {
+    eyes.id = id;
+    eyes.targetId = id;
+    eyes.since = state.t;
+    eyes.stare = 0;
+  }
+  ai.activeReadId = id;
+  eyes.x = r.x;
+  eyes.y = r.y;
+  const want = atan2(r.y - state.qb.y, r.x - state.qb.x);
+  eyes.angle = rotateToward(eyes.angle, want, state.knobs.eyeSpeed * dt);
+  if (Math.abs(angleDiff(eyes.angle, want)) < 0.2) eyes.stare = Math.min(1.2, eyes.stare + dt);
+}
+
+function cock(ai, state, id, why, quick = false) {
+  ai.windup = { id, why, at: state.t + (quick ? 0.6 : 1) * ai.profile.windup };
+}
+
+function letGo(ai, state) {
+  const { id, why } = ai.windup;
+  const { qb, pressure } = state;
+  const r = state.byId[id];
+  const w = evaluateWindow(state, r);
+  const moving = !!state.escape || speedOf(qb) > 2.5;
+  // Where he puts it.
+  const off = ai.profile.placement * (0.7 + w.dist / 16) * (ai.dice.chance(ai.profile.misses) ? 2.6 : 1);
+  const aim = { x: clamp(w.P.x + ai.dice.gauss(0, off), 0.6, FIELD_WIDTH - 0.6), y: w.P.y + ai.dice.gauss(0, off) };
+  launch(state, aim, w.type, { targetId: id, pressure: pressure.level, hit: pressure.ttc < 0.22, platform: moving ? "moving" : state.qbSet ? "set" : "dropping", eyeAngle: state.qbEyes.angle }, state.rng);
   state.phase = "air";
-  state.throwInfo = { t: state.t, targetId: null, type: "bullet", aim, throwaway: true, why };
+  state.throwInfo = { t: state.t, targetId: id, type: w.type, aim, open: w.sep, sep: w.sep, depth: w.depth, why, throwaway: false };
+  ai.windup = null;
+  ai.threw = { id, t: state.t, why, type: w.type };
+  ai.log.push({ t: state.t, kind: "throw", targetId: id, why, open: w.sep });
+}
+
+// Out of bounds from outside the tackles; from the pocket, where nobody can
+// catch it but near `near`: at his feet, or well past him when he is deep.
+function throwAway(ai, state, why, near = null) {
+  const qb = state.qb;
+  const right = state.escape ? state.escape.dir > 0 : qb.x > FIELD_WIDTH / 2;
+  const past = near && hypot(near.x - qb.x, near.y - qb.y) > DIRT_REACH;
+  const aim = past
+    ? { x: near.x + Math.sign(near.x - FIELD_WIDTH / 2) * 4, y: Math.min(near.y + near.vy + 9, END_LINE_OPP + 3) }
+    : near ? { x: near.x + near.vx * 0.5, y: Math.max(state.los + 0.5, near.y + near.vy * 0.5 - 2.5) } : { x: right ? FIELD_WIDTH + 2 : -2, y: Math.max(state.los + 4, qb.y + 9) };
+  const type = past ? "lob" : "touch";
+  launch(state, aim, type, { throwaway: true, pressure: state.pressure.level, platform: "moving", eyeAngle: 0, noError: true }, state.rng);
+  state.phase = "air";
+  state.throwInfo = { t: state.t, targetId: null, type, aim, throwaway: true, why };
   ai.threw = { id: null, t: state.t, why };
   ai.log.push({ t: state.t, kind: "throwaway", why });
 }
 
-// One tick of the autonomous passer AI during live pass plays.
-export function passerAiStep(ai, state) {
-  if (state.phase !== "live" || state.ball.state !== "held" || state.qbRunner || ai.threw) return;
+// Out of the pocket, away from whoever is closest, eyes still downfield.
+function getOut(ai, state) {
+  const qb = state.qb;
+  const from = state.pressure.rusherId ? state.byId[state.pressure.rusherId] : null;
+  let dir = from && Math.abs(from.x - qb.x) > 0.4 ? Math.sign(qb.x - from.x) : ai.dice.chance(0.5) ? 1 : -1;
+  if (qb.x < 9) dir = 1;
+  else if (qb.x > FIELD_WIDTH - 9) dir = -1;
+  state.escape = { dir, up: from && from.y < qb.y ? 0.45 : 0.05, t0: state.t };
+  state.scramble = { t0: state.t };
+  state.qbSet = true;
+}
 
-  const passNode = state.passNode;
-  const orderedIds = (passNode?.reads || []).filter((id) => {
-    const p = state.byId[id];
-    return p && p.route && !p.route.block && (state.noFlags || p.eligible);
-  });
-  // Append any other route-runners not explicitly numbered in reads.
-  for (const r of state.receivers) {
-    if (r.route && !r.route.block && !orderedIds.includes(r.id) && (state.noFlags || r.eligible)) {
-      orderedIds.push(r.id);
+function takeOff(ai, state) {
+  state.qbRunner = true;
+  ai.activeReadId = null;
+  ai.log.push({ t: state.t, kind: "run" });
+}
+
+// Outside the tackles, where he may throw it out of bounds.
+const outside = (state, qb) => Math.abs(qb.x - state.ballX) > 4.2;
+
+function nearest(state, order) {
+  let best = null;
+  let at = 45;
+  for (const id of order) {
+    const r = state.byId[id];
+    const d = hypot(r.x - state.qb.x, r.y - state.qb.y);
+    if (d < at && r.status !== "check") {
+      at = d;
+      best = r;
     }
   }
-  if (!orderedIds.length) {
-    if (state.t >= 0.85) state.qbRunner = true;
+  return best;
+}
+
+function onTheMove(ai, state, order) {
+  const qb = state.qb;
+  const since = state.t - state.escape.t0;
+  if (since < 0.3) return;
+  const best = pickBest(ai, state, order, 2.2);
+  if (best) return cock(ai, state, best.id, "pressure", true);
+  const lane = findLane(state, qb);
+  if (lane.gain > RUN_ROOM - 1.2 * since) return takeOff(ai, state);
+  const boxedIn = state.pressure.ttc < 0.42 || qb.x < 3.5 || qb.x > FIELD_WIDTH - 3.5 || since > 1.7;
+  if (outside(state, qb) && boxedIn && ai.dice.chance(0.6)) throwAway(ai, state, "pressure");
+}
+
+// The most open man on the list, an earlier read when it is close.
+function pickBest(ai, state, order, bar) {
+  let best = null;
+  for (let i = 0; i < order.length; i++) {
+    const r = state.byId[order[i]];
+    if (r.status === "check") continue;
+    const w = look(ai, state, r);
+    if (!w.broke && w.depth < 8) continue;
+    const score = Math.min(w.seen, 3.2) - w.need - 0.15 * i;
+    if (w.seen >= bar + w.need && (!best || score > best.score)) best = { id: order[i], score, i };
+  }
+  return best;
+}
+
+// With somebody in his face there is no time for the whole list: the hot man
+// when it is a blitz, the man he is on, the next one, and the checkdown.
+function quickList(ai, order, node, hot) {
+  const i = Math.min(ai.readIdx, order.length - 1);
+  const ids = [hot ? node.hotId : null, order[i], order[i + 1], node.checkdownId];
+  return ids.filter((id, k) => order.includes(id) && ids.indexOf(id) === k);
+}
+
+export function passerAiStep(ai, state, dt) {
+  if (state.phase !== "live" || state.ball.state !== "held" || state.qbRunner || ai.threw) return;
+  if (!ai.order) ai.order = readOrder(state);
+  const { order, profile } = ai;
+  const { t, drop, pressure } = state;
+  turnEyes(ai, state, ai.windup ? ai.windup.id : order[Math.min(ai.readIdx, order.length - 1)], dt);
+
+  if (ai.windup) {
+    if (t >= ai.windup.at) letGo(ai, state);
     return;
   }
+  if (t < ai.nextThink) return;
+  ai.nextThink = t + THINK_STEP;
+  if (state.escape) return onTheMove(ai, state, order);
 
-  // Aim QB eyes at active read every tick so zone defenders react smoothly.
-  const lookTarget = state.byId[orderedIds[Math.min(ai.readIdx, orderedIds.length - 1)]] || state.byId[orderedIds[0]];
-  if (lookTarget) {
-    ai.activeReadId = lookTarget.id;
-    const ang = atan2(lookTarget.y - state.qb.y, lookTarget.x - state.qb.x);
-    state.qbEyes = { angle: ang, stare: Math.min(1.2, (state.qbEyes?.stare || 0) + 0.015), targetId: lookTarget.id };
-  }
+  const earliest = drop.setTime * (0.92 + 0.35 * (ai.tempo - 1));
+  const node = state.passNode;
 
-  if (state.t < ai.nextThink) return;
-  ai.nextThink = state.t + THINK_STEP;
-
-  // Don't throw before minimum drop/fake beat unless an unblocked rusher is in his lap.
-  const minDropT = state.drop?.fake ? 0.92 : state.drop?.style === "quick" ? 0.42 : 0.62;
-  const freeRusher = state.rushers.find((d) => d.rush && d.rush.phase === "free");
-  const urgent = state.pressure.ttc < 0.95 || (freeRusher && state.pressure.ttc < 1.35);
-
-  if (urgent && state.t >= 0.45) {
-    // Hot throw against free rusher / heavy heat.
-    const hotId = passNode?.hotId && state.byId[passNode.hotId] ? passNode.hotId : orderedIds[0];
-    const hotRec = state.byId[hotId];
-    if (hotRec && hotRec.route && !hotRec.route.block && (state.noFlags || hotRec.eligible)) {
-      const hw = evaluateWindow(state, hotRec);
-      if (perceivedOpen(ai, state, hotRec, hw) >= ai.profile.hotBar) {
-        fireThrow(ai, state, hotRec, hw, freeRusher ? "hot" : "pressure");
-        return;
-      }
-    }
-    // Check best available underneath option before bailing.
-    let best = null;
-    for (const id of orderedIds) {
+  // A rusher nobody has: the hot man first, then down the list, whoever is open now.
+  const free = pressure.rusherId ? state.byId[pressure.rusherId] : null;
+  const unblocked = free && free.rush.phase === "free" && !free.rush.blockerId && !free.rush.contain && !free.rush.chaseFake;
+  const hot = unblocked && pressure.ttc < ai.feels + 0.5;
+  if (t > Math.max(0.4, drop.fake + 0.15) && (hot || pressure.ttc < ai.feels)) {
+    for (const id of quickList(ai, order, node, hot)) {
       const r = state.byId[id];
-      if (!r || r.status === "blocking") continue;
-      const w = evaluateWindow(state, r);
-      const pOpen = perceivedOpen(ai, state, r, w);
-      if (!best || pOpen > best.pOpen) best = { r, w, pOpen };
+      if (r.status === "check") continue;
+      const w = look(ai, state, r);
+      if (w.depth < 16 && w.seen >= profile.hotBar + w.need) return cock(ai, state, id, hot ? "hot" : "pressure", true);
     }
-    if (best && best.pOpen >= 0.42) {
-      fireThrow(ai, state, best.r, best.w, "pressure");
-      return;
+    if (pressure.ttc < ai.feels) {
+      if (outside(state, state.qb)) return throwAway(ai, state, "pressure");
+      if (t > 1.1 && findLane(state, state.qb).gain > RUN_ROOM + 1) return takeOff(ai, state);
+      if (ai.dice.chance(ESCAPES)) return getOut(ai, state);
+      const near = pressure.ttc < 0.45 && nearest(state, order);
+      if (near && ai.dice.chance(DIRTS)) return throwAway(ai, state, "pressure", near);
     }
-    if (state.pressure.ttc < 0.65) {
-      if (ai.dice.chance(ai.profile.poise * 0.65)) {
-        fireThrowaway(ai, state, "pressure");
-      } else {
-        state.qbRunner = true;
-      }
-      return;
+  }
+  if (t < earliest) return;
+
+  // Before he starts down the list: is a man further down it alone deep?
+  if (!ai.lookFrom) {
+    for (let i = 1; i < order.length; i++) {
+      const r = state.byId[order[i]];
+      if (r.status !== "check" && look(ai, state, r).shot) return cock(ai, state, r.id, `read${i + 1}`);
     }
   }
 
-  if (state.t < minDropT) return;
-
-  // Work custom read progression in order: 1 -> 2 -> 3 ...
-  const curId = orderedIds[Math.min(ai.readIdx, orderedIds.length - 1)];
-  const cur = state.byId[curId];
-  if (cur && routeIsReady(state, cur)) {
-    const w = evaluateWindow(state, cur);
-    const pOpen = perceivedOpen(ai, state, cur, w);
-    const bar = ai.profile.openBar + (w.depth >= 18 ? 0.08 : 0);
-    if (pOpen >= bar) {
-      fireThrow(ai, state, cur, w, `read${ai.readIdx + 1}`);
-      return;
-    }
-    ai.lookT += THINK_STEP;
-    if (ai.lookT >= 0.36 && ai.readIdx < orderedIds.length - 1) {
+  if (!ai.throughReads && order.length) {
+    const id = order[ai.readIdx];
+    const r = state.byId[id];
+    if (!ai.lookFrom) ai.lookFrom = t;
+    const w = r.status === "check" ? null : look(ai, state, r);
+    // He throws it as the man comes out of his break, not while he is still
+    // running at the coverage; a man going deep needs time to get there.
+    const ready = w && (w.broke || w.depth >= 14);
+    if (ready && w.seen >= profile.openBar + w.need) return cock(ai, state, id, `read${ai.readIdx + 1}`);
+    if (t - ai.lookFrom < (ready ? profile.dwell : profile.patience) * ai.tempo) return;
+    ai.lookFrom = t;
+    if (ai.readIdx < order.length - 1) {
       ai.readIdx += 1;
-      ai.lookT = 0;
-    }
-  } else if (state.t >= minDropT + 0.55 && ai.readIdx < orderedIds.length - 1) {
-    ai.readIdx += 1;
-    ai.lookT = 0;
-  }
-
-  // Late in progression or pocket aging: take checkdown / best open receiver / scramble / throwaway.
-  if (state.t >= 2.25 || (ai.readIdx >= orderedIds.length - 1 && ai.lookT >= 0.36)) {
-    let best = null;
-    for (const id of orderedIds) {
-      const r = state.byId[id];
-      if (!r || r.status === "blocking") continue;
-      const w = evaluateWindow(state, r);
-      const pOpen = perceivedOpen(ai, state, r, w);
-      if (!best || pOpen > best.pOpen) best = { r, w, pOpen };
-    }
-    if (best && best.pOpen >= ai.profile.lateBar) {
-      fireThrow(ai, state, best.r, best.w, best.r.id === passNode?.checkdownId ? "checkdown" : "lateRead");
       return;
     }
-    if (state.t >= 3.35) {
-      if (best && best.pOpen >= 0.35) {
-        fireThrow(ai, state, best.r, best.w, "lateForced");
-      } else if (state.t >= 3.8) {
-        fireThrowaway(ai, state, "covered");
-      } else {
-        state.qbRunner = true;
-      }
-    }
+    ai.throughReads = true;
+  }
+
+  // Nobody came open in order. Whoever has the most room, for less and less
+  // of it, and then it is time to go.
+  const late = clamp((t - state.lastBeat) / 1.2, 0, 1);
+  const best = pickBest(ai, state, order, profile.lateBar - 0.8 * late);
+  if (best) return cock(ai, state, best.id, best.id === node?.checkdownId ? "checkdown" : best.i === ai.readIdx ? `read${best.i + 1}` : "lateRead");
+  if (t > drop.setTime + (order.length ? ai.holds : 0.6)) {
+    if (findLane(state, state.qb).gain > RUN_ROOM - 1) return takeOff(ai, state);
+    getOut(ai, state);
   }
 }
