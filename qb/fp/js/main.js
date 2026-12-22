@@ -31,7 +31,7 @@ import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
 import { BRAND } from "../../js/brand.js";
 import { createPicture, LEVELS, CREDITS } from "./picture.js";
-import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
+import { createView, updateView, cameraOf, sideOf, aimedReceiver, eligible, huddleSpot, watchingSnap, snapDuration, SNAP_TIME, separateMarks, createStateOverlay, seriesDeadState, replayViewState, clearNearLens, restoreNearLens, clamp, LOOK_LIMIT, TALL, FAKE_TURN, isSack, postPlayTiming, sidelineCamera, sitSnapCamera, inVisionCone, skyMark, nearestMark, shouldCancelHoldThrow, angleDiff, lensFor, thumbDown, thumbMove, isTap, pressedButton, turnHead, sideOfEdge, placeChips, tappedMan } from "./view.js";
 import { nextMike, aimedMike, protectionCalls, protectionLine } from "./line.js";
 import { createPocket, openChoice, closeChoice, decidedAt, tickPocket, pocketMoves } from "./pocket.js";
 import { createPlayCard, playDiagram, renderPlayCard } from "./play-card.js";
@@ -2397,19 +2397,18 @@ let turningThumb = null;
 // A browser makes a click of a touch only when it is the one finger down, so
 // with a thumb on the field the buttons over it would do nothing. They are
 // pressed here instead, as the finger lifts, and the click that a lone finger
-// still brings after it is dropped, whatever it lands on by then. (Not in the
-// windows over the game: they scroll under a finger, and need only the one.)
+// still brings after it is dropped, whatever it lands on by then. (In the
+// windows over the game, which scroll under a finger and need only the one,
+// that goes just for the touch that brings in the thumb layout.)
 const buttonAt = (el) => {
   const b = el && el.closest ? el.closest("button") : null;
-  return b && stage.contains(b) && !marksEl.contains(b) ? b : null;
+  return b && !marksEl.contains(b) ? b : null;
 };
 let pressed = null;
 function pressButton(t, ev) {
-  // (The buttons are drawn again when the play changes: the same one, by its name, will do.)
-  const b = buttonAt(document.elementFromPoint(t.x0, t.y0));
-  if (!b || b.disabled || (b !== t.button && b.textContent !== t.button.textContent)) return;
   pressed = { at: ev.timeStamp, x: ev.clientX, y: ev.clientY };
-  b.click();
+  const b = pressedButton(t, (x, y) => buttonAt(document.elementFromPoint(x, y)), [...document.querySelectorAll("button")]);
+  if (b && !b.disabled) b.click();
 }
 window.addEventListener(
   "click",
@@ -2424,22 +2423,86 @@ window.addEventListener(
 );
 
 function setTouch(on) {
+  cancelTouchLater();
   if (app.touch === on) return;
   app.touch = on;
   document.body.classList.toggle("touch", on);
   // (Not under the press that did it: that would take the button it is on away.)
   later(refreshAll, 300);
 }
+
+// Native controls (select, label, link, summary) rely on the browser's own
+// tap handling, so hold off on switching into the taller touch layout until
+// the first tap after a mouse lands on them.
+let touchLater = null;
+function cancelTouchLater() {
+  if (!touchLater) return;
+  touchLater.cancel();
+  touchLater = null;
+}
+function deferTouch(target) {
+  cancelTouchLater();
+  const label = target.closest && target.closest("label");
+  const field = (target.closest && target.closest("select")) || (label && label.control && label.control.tagName === "SELECT" ? label.control : null);
+  let timer = 0;
+  const done = () => {
+    if (!touchLater) return;
+    cancelTouchLater();
+    setTouch(true);
+  };
+  const finish = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (field && document.activeElement === field) return;
+      done();
+    }, 400);
+  };
+  const onClick = () => {
+    if (field) return;
+    clearTimeout(timer);
+    timer = setTimeout(done, 0);
+  };
+  window.addEventListener("pointerup", finish, { once: true });
+  window.addEventListener("pointercancel", finish, { once: true });
+  window.addEventListener("click", onClick);
+  if (field) {
+    field.addEventListener("change", done, { once: true });
+    field.addEventListener("blur", done, { once: true });
+  }
+  touchLater = {
+    cancel() {
+      clearTimeout(timer);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("click", onClick);
+      if (field) {
+        field.removeEventListener("change", done);
+        field.removeEventListener("blur", done);
+      }
+    },
+  };
+}
 if (matchMedia("(hover: none) and (pointer: coarse)").matches) setTouch(true);
 
 window.addEventListener(
   "pointerdown",
   (ev) => {
-    if (!byThumb(ev)) return;
+    if (!byThumb(ev)) {
+      cancelTouchLater();
+      return;
+    }
+    const over = buttonAt(ev.target);
+    if (!app.touch && !over && ev.target && ev.target.closest && ev.target.closest("select, label, a, summary")) {
+      pressed = null;
+      app.lookSource = "touch";
+      deferTouch(ev.target);
+      return;
+    }
+    const first = !app.touch;
     setTouch(true);
     pressed = null;
     app.lookSource = "touch";
-    const button = buttonAt(ev.target);
+    const button = over && (first || stage.contains(over)) ? over : null;
     if (button || ev.target === canvas || marksEl.contains(ev.target)) thumbs.set(ev.pointerId, { ...thumbDown(ev.clientX, ev.clientY, ev.timeStamp), field: ev.target === canvas, button });
   },
   { capture: true }
@@ -3673,8 +3736,12 @@ function initPicture({ preview = true } = {}) {
     clearTimeout(pictureTimer);
     pictureTimer = 0;
   }
+  const small = Math.min(window.innerWidth, window.innerHeight) < 600;
+  const aaParam = params.get("aa");
   picture = createPicture(canvas, {
-    antialias: params.get("aa") !== "0",
+    antialias: aaParam !== null ? aaParam !== "0" : (window.devicePixelRatio || 1) < 2,
+    small,
+    sidelines: true,
     players: params.get("players") === "drawn" ? "drawn" : undefined,
     motion: params.get("motion") === "eased" ? "eased" : undefined,
   });

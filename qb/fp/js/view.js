@@ -551,6 +551,22 @@ export function thumbMove(t, x, y) {
 
 export const isTap = (t, at = 0) => !t.turning && at - t.at <= THUMB.tap;
 
+// The button a finger came down on, as it lifts, wherever that button is by
+// then: the first touch on a laptop brings in the thumb layout, which moves
+// them, and a change of play draws them again, under the same names. Null if
+// it is gone, or something is over it. `at` is the button showing at a point.
+export function pressedButton(t, at, buttons) {
+  const was = t.button;
+  const same = (b) => b === was || (!was.isConnected && b.textContent === was.textContent);
+  const here = at(t.x0, t.y0);
+  if (here && same(here)) return here;
+  const showing = (b) => {
+    const r = b.getBoundingClientRect();
+    return at(r.left + r.width / 2, r.top + r.height / 2) === b;
+  };
+  return buttons.find((b) => same(b) && showing(b)) || null;
+}
+
 // His head goes the way the thumb does: right to look right, up to look up.
 export function turnHead(look, dx, dy) {
   look.yaw = clamp(look.yaw - (dx / THUMB.sweep) * LOOK_LIMIT, -LOOK_LIMIT, LOOK_LIMIT);

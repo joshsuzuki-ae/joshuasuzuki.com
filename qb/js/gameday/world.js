@@ -48,13 +48,17 @@ export function carried(at, was, now) {
 
 // canvas: the canvas to draw on (the world owns its WebGL context).
 // opts: antialias (default true), small (true on small screens: a lighter
-// field texture and nobody on the sidelines), strict (refuse a
+// field texture, smaller shadows, no second night shadow or gear shadows,
+// and fewer detailed bodies), sidelines (default !small; pass true to keep
+// the benches and sideline people on small screens), strict (refuse a
 // software-only WebGL; throws if the context can't be had), players
 // ("drawn" for the bodies drawn in code on every rung; the default is the
 // modeled character) and motion ("eased" for poses eased together; the
 // default is recorded motion). See scene.js.
 export function createWorld(canvas, opts = {}) {
-  const scene = createScene({ canvas, antialias: opts.antialias !== false, small: !!opts.small, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured", calmCrowd: !!opts.calmCrowd, vibrant: !!opts.vibrant });
+  const small = !!opts.small;
+  const sidelines = opts.sidelines === undefined ? !small : !!opts.sidelines;
+  const scene = createScene({ canvas, antialias: opts.antialias !== false, small, sidelines, strict: !!opts.strict, players: opts.players === "drawn" ? "drawn" : "skinned", motion: opts.motion === "eased" ? "eased" : "captured", calmCrowd: !!opts.calmCrowd, vibrant: !!opts.vibrant, cheerCrowd: opts.cheerCrowd !== false });
   let W = 1;
   let H = 1;
   let lost = null;

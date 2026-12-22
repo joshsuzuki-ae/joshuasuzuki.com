@@ -195,9 +195,12 @@ kbd {
 }
 
 .icon-btn {
+  position: relative;
+  flex: none;
   min-width: 40px;
   height: 36px;
   padding: 0 var(--s3);
+  white-space: nowrap;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--surface);
@@ -208,6 +211,16 @@ kbd {
 
 .icon-btn:hover {
   background: var(--surface-2);
+}
+
+/* Sound: words where there is room, a speaker on a phone. */
+.sound-btn svg {
+  display: none;
+}
+
+.sound-btn[aria-pressed="true"] .sound-mute,
+.sound-btn[aria-pressed="false"] .sound-waves {
+  display: none;
 }
 
 /* ------------------------------------------------------------ layout */
@@ -296,6 +309,11 @@ kbd {
 .scorebug span:last-child,
 .clockbug span:last-child {
   border-right: 0;
+}
+
+.scorebug:empty,
+.clockbug:empty {
+  display: none;
 }
 
 .scorebug .dd {
@@ -391,8 +409,9 @@ kbd {
 .toast {
   position: absolute;
   left: 50%;
-  top: 52px;
+  top: 88px;
   transform: translateX(-50%);
+  width: max-content;
   max-width: 80%;
   padding: 8px 14px;
   border-radius: 999px;
@@ -710,6 +729,11 @@ kbd {
   outline-offset: 2px;
 }
 
+/* Nothing to say: no empty box, but its line is kept so the buttons under it don't jump. */
+.hint:empty {
+  visibility: hidden;
+}
+
 .hint b {
   color: var(--text);
   font-weight: 600;
@@ -929,12 +953,19 @@ kbd {
   color: var(--muted);
 }
 
+/* A popover has the room at the foot of the field to itself. */
+.stage:has(> .menu) .radio {
+  visibility: hidden;
+}
+
 /* ------------------------------------------------------------ side panel */
 .side {
   display: flex;
   flex-direction: column;
   gap: var(--s3);
   min-width: 0;
+  /* Its column slides open: what is in it is wider than that until it has. */
+  overflow-x: clip;
   transition: opacity 0.2s linear;
 }
 
@@ -1324,13 +1355,22 @@ details.card[open] > summary {
 }
 
 /* ------------------------------------------------------------ overlays */
+/* The top bar stays up over an open sheet, which starts under it, so the
+   button that opened a sheet is there to close it. */
+.app:has(+ .overlay:not([hidden])) .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 22;
+}
+
 .overlay {
+  --top: 64px;
   position: fixed;
   inset: 0;
   z-index: 20;
   display: grid;
   place-items: center;
-  padding: var(--s4);
+  padding: calc(var(--top) + 8px) var(--s4) var(--s4);
   background: rgba(4, 8, 14, 0.72);
   backdrop-filter: blur(6px);
   animation: fade-in 0.16s both;
@@ -1338,7 +1378,8 @@ details.card[open] > summary {
 
 .modal {
   width: min(760px, 100%);
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - var(--top) - 24px);
+  max-height: calc(100dvh - var(--top) - 24px);
   overflow: auto;
   padding: var(--s5) var(--s5) var(--s4);
   border-radius: 20px;
@@ -1352,6 +1393,58 @@ details.card[open] > summary {
   margin: 0 0 var(--s2);
   font: 900 var(--t-2xl) / 1 var(--font);
   letter-spacing: -0.03em;
+}
+
+/* The way out of every sheet. The bar has no height, so the sheet's first
+   line sits where it would without it; it is stuck to the sheet's top edge,
+   so the button never scrolls away. */
+.modal-bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: none;
+  height: 0;
+}
+
+.modal-close {
+  position: absolute;
+  top: -12px;
+  right: -12px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--surface-3);
+  color: var(--text);
+  font: 500 28px / 1 var(--font);
+  transition: background 0.12s;
+}
+
+.modal-close:hover {
+  background: #2a3a5e;
+}
+
+.modal-bar ~ h1 {
+  margin-right: 44px;
+}
+
+/* The five playbooks side by side, so what comes after them is in view. */
+.menu-modal,
+.picker-modal {
+  --pad: var(--s5);
+  --sheet: var(--surface);
+  width: min(1060px, 100%);
+}
+
+.menu-modal .choices {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.menu-modal .choice {
+  min-height: 72px;
 }
 
 .modal h2 {
@@ -1457,6 +1550,7 @@ details.card[open] > summary {
 }
 
 .row select {
+  max-width: 100%;
   min-height: 40px;
   padding: 0 var(--s3);
   border-radius: var(--r-sm);
@@ -1541,7 +1635,17 @@ details.card[open] > summary {
   }
   .topbar {
     height: 52px;
-    gap: var(--s2);
+    gap: 6px;
+    margin: 0 calc(-1 * var(--s2));
+    padding: 0 var(--s2);
+  }
+  .top-actions {
+    gap: 2px;
+    min-width: 0;
+  }
+  .brand,
+  .progress {
+    flex: none;
   }
   .brand-name {
     font-size: var(--t-lg);
@@ -1550,9 +1654,12 @@ details.card[open] > summary {
     width: 30px;
     height: 30px;
   }
+  .progress {
+    gap: 4px;
+  }
   .progress span {
-    width: 11px;
-    height: 11px;
+    width: 10px;
+    height: 10px;
   }
   .rating {
     display: none;
@@ -1561,9 +1668,33 @@ details.card[open] > summary {
     display: none;
   }
   .icon-btn {
-    height: 34px;
-    min-width: 34px;
-    padding: 0 10px;
+    height: 44px;
+    min-width: 0;
+    padding: 0 7px;
+  }
+  /* The gaps around them count as the button. */
+  .icon-btn::after {
+    content: "";
+    position: absolute;
+    inset: -4px -1px;
+  }
+  /* The two with one mark each are a thumb wide, and give up a few pixels where the bar is full. */
+  .icon-btn.sound-btn,
+  .icon-btn[data-help] {
+    flex: 0 1 auto;
+    width: 44px;
+    min-width: 32px;
+  }
+  .sound-btn {
+    display: grid;
+    place-items: center;
+    padding: 0;
+  }
+  .sound-btn svg {
+    display: block;
+  }
+  .sound-btn [data-sound-label] {
+    display: none;
   }
   .stage {
     aspect-ratio: 4 / 5;
@@ -1576,19 +1707,30 @@ details.card[open] > summary {
     top: var(--s2);
     font-size: 11px;
   }
+  /* The two bugs share the row: the clock keeps its number, and the coverage
+     is on the card under the picture. */
   .scorebug {
     left: var(--s2);
-    max-width: calc(100% - 110px);
+    max-width: calc(100% - 74px);
   }
   .clockbug {
     right: var(--s2);
   }
-  .scorebug span,
+  .clockbug .soft,
+  .clockbug:not(:has(.playclock)) {
+    display: none;
+  }
+  .scorebug span {
+    padding: 7px 6px;
+  }
   .clockbug span {
-    padding: 7px 8px;
+    padding: 7px 4px;
   }
   .hint {
     font-size: var(--t-sm);
+  }
+  .hint:empty {
+    display: none;
   }
   .radio {
     bottom: 10px;
@@ -1633,12 +1775,59 @@ details.card[open] > summary {
   .steps {
     grid-template-columns: 1fr;
   }
+  .app:has(+ .overlay:not([hidden])) .topbar {
+    background: var(--bg);
+  }
+  .overlay {
+    --top: 52px;
+    top: var(--top);
+    place-items: start center;
+    padding: var(--s2);
+  }
   .modal {
+    max-height: calc(100vh - var(--top) - 16px);
+    max-height: calc(100dvh - var(--top) - 16px);
     padding: var(--s4);
     border-radius: var(--r-lg);
   }
+  .menu-modal,
+  .picker-modal {
+    --pad: var(--s4);
+  }
   .modal h1 {
-    font-size: 32px;
+    font-size: 30px;
+  }
+  .modal h2 {
+    margin-top: var(--s3);
+  }
+  .modal-close {
+    top: -10px;
+    right: -10px;
+  }
+  .lede {
+    margin-bottom: var(--s3);
+    font-size: var(--t-md);
+    line-height: 1.4;
+  }
+  .row select {
+    width: 100%;
+    min-height: 44px;
+  }
+  .menu-modal .choices {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .menu-modal .choice {
+    justify-content: center;
+    gap: 2px;
+    min-height: 52px;
+    padding: 7px var(--s4);
+  }
+  .menu-modal .choice:not(.featured) {
+    min-height: 44px;
+  }
+  .menu-modal .choice:not(.featured) small {
+    display: none;
   }
   .foot {
     padding: var(--s3) var(--s3) var(--s5);
@@ -1737,16 +1926,125 @@ details.card[open] > summary {
   letter-spacing: 2px;
 }
 
+/* Where the sheet is taller than the screen, Play holds to its bottom edge
+   while the playbooks scroll behind it. */
+@media (max-width: 680px), (max-height: 760px) {
+  .menu-modal .choices,
+  .picker-modal .cta {
+    position: sticky;
+    bottom: calc(-1 * var(--s4));
+    z-index: 2;
+    margin: var(--s2) calc(-1 * var(--pad)) 0;
+    padding: 10px var(--pad);
+    border-top: 1px solid var(--line-2);
+    background: var(--sheet);
+  }
+  .picker-modal .cta {
+    margin-bottom: calc(-1 * var(--s4));
+  }
+}
+
+/* The first screen and the summaries the same way: their buttons are in view
+   when the sheet opens, whatever its height. */
+.intro-modal,
+.summary {
+  --sheet: var(--surface);
+}
+
+@media (max-width: 680px), (max-height: 520px) {
+  .intro-modal .cta,
+  .summary .cta {
+    position: sticky;
+    bottom: calc(-1 * var(--s4));
+    z-index: 2;
+    margin: 0 0 calc(-1 * var(--s4));
+    padding: 10px 0 var(--s4);
+    background: var(--sheet);
+  }
+}
+
+/* A short phone: the three steps give up their air, so they and the buttons fit one screen. */
+@media (max-width: 680px) and (max-height: 700px) {
+  .intro-modal .steps {
+    gap: 6px;
+    margin: var(--s3) 0 0;
+  }
+  .intro-modal .steps li {
+    padding: 6px var(--s3);
+  }
+  .intro-modal .steps b {
+    display: inline;
+    margin-right: 6px;
+  }
+}
+
+/* A phone on its side: the steps in a row, and one row of buttons. */
+@media (max-height: 520px) {
+  .intro-modal .steps {
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--s2);
+    margin: var(--s3) 0 0;
+  }
+  .intro-modal .cta .btn,
+  .picker-modal .cta .btn,
+  .summary .cta .btn {
+    flex: 1 1 auto;
+    padding: 0 10px;
+    font-size: var(--t-md);
+  }
+}
+
+/* A phone on its side: the pinned row drops to one line so the cards keep the room. */
+@media (max-height: 520px) {
+  .menu-modal .choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .menu-modal .choices small {
+    display: none;
+  }
+  .menu-modal .choice {
+    justify-content: center;
+    min-height: 48px;
+  }
+}
+
+/* Five across once there is room for them. */
+@media (min-width: 1000px) {
+  .menu-modal .pb-cards,
+  .picker-modal .pb-cards {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .pb-card strong {
+    white-space: nowrap;
+  }
+  .pb-card .pb-meta {
+    margin-top: auto;
+  }
+}
+
+/* A phone: the name and its tag on one line, what it is under them. */
 @media (max-width: 680px) {
   .pb-cards {
     grid-template-columns: 1fr;
     gap: 6px;
   }
   .pb-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px var(--s2);
     padding: var(--s2) var(--s3);
+  }
+  .pb-card small {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
   .pb-bar {
     display: none;
+  }
+  .pb-meta {
+    gap: var(--s2);
+    margin: 0;
   }
 }
 
@@ -1807,9 +2105,9 @@ details.card[open] > summary {
 .sit-modal {
   display: flex;
   flex-direction: column;
-  max-width: 920px;
-  width: min(94vw, 920px);
-  max-height: min(86vh, 760px);
+  width: min(920px, 100%);
+  max-height: min(86vh, 760px, 100vh - var(--top) - 24px);
+  max-height: min(86vh, 760px, 100dvh - var(--top) - 24px);
   overflow: hidden;
 }
 
@@ -2097,5 +2395,157 @@ html:not([data-look="gameday"]) .game.is-situation .sit-tools .btn {
 @media (max-width: 680px) {
   .sit-grid {
     grid-template-columns: 1fr;
+    gap: var(--s2);
+    margin-bottom: 0;
+  }
+  .sit-modal {
+    height: 100%;
+  }
+  /* One row of filters to swipe, so the games start higher. */
+  .sit-tabs {
+    flex-wrap: nowrap;
+    margin: 0 calc(-1 * var(--s4)) var(--s2);
+    padding: 0 var(--s4);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .sit-tab {
+    flex: none;
+    min-height: 44px;
+  }
+  /* More filters past the edge: the row fades out under an arrow until it is swiped to its end. */
+  .sit-tabs.more::after {
+    content: "\203a";
+    position: sticky;
+    right: calc(-1 * var(--s4));
+    flex: none;
+    display: grid;
+    place-items: center end;
+    width: 56px;
+    margin-left: -56px;
+    padding-right: 10px;
+    background: linear-gradient(to right, transparent, var(--sheet, var(--surface)) 60%);
+    font: 700 26px / 1 var(--font);
+    pointer-events: none;
+  }
+}
+
+/* A phone on its side: a sheet gives its height to what is in it. The list
+   of games drops its blurb and its last row, which does what the × does. */
+@media (max-height: 520px) {
+  .modal {
+    padding-top: 14px;
+  }
+  .modal h1 {
+    font-size: 30px;
+  }
+  .modal-close {
+    top: -8px;
+  }
+  .sit-modal .lede,
+  .sit-modal .cta {
+    display: none;
+  }
+  .sit-tabs {
+    margin: var(--s2) 0;
+  }
+  .sit-grid {
+    margin-bottom: 0;
+  }
+}
+
+/* A thumb's height for what is smaller under a mouse. */
+@media (hover: none) {
+  .sit-tab,
+  .fold > summary {
+    min-height: 44px;
+  }
+}
+
+@media (hover: none) and (min-width: 681px) {
+  .icon-btn {
+    min-width: 44px;
+    height: 44px;
+  }
+}
+
+@media (hover: none) and (min-height: 600px) {
+  .menu button {
+    min-height: 44px;
+  }
+}
+
+/* The 2D look on a phone on its side: the field, the tip and one row of
+   buttons fill the screen, so the snap is never below the fold. */
+@media (min-width: 681px) and (max-height: 520px) {
+  html:not([data-look="gameday"]) .app {
+    padding: 0 var(--s3);
+  }
+  html:not([data-look="gameday"]) .topbar {
+    height: 48px;
+  }
+  html:not([data-look="gameday"]) .overlay {
+    --top: 48px;
+  }
+  html:not([data-look="gameday"]) .stage-col,
+  html:not([data-look="gameday"]) .game.is-situation .stage-col {
+    gap: 6px;
+  }
+  /* One line is all the room between the field and the buttons. */
+  html:not([data-look="gameday"]) .hint.coach,
+  html:not([data-look="gameday"]) .game.is-situation .hint.coach {
+    padding: 2px 10px;
+    font-size: var(--t-sm);
+    line-height: 1.3;
+  }
+  html:not([data-look="gameday"]) .stage,
+  html:not([data-look="gameday"]) .game.is-situation .stage {
+    aspect-ratio: auto;
+    height: calc(100svh - 142px);
+    min-height: 170px;
+    max-height: none;
+  }
+  html:not([data-look="gameday"]) .dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    flex-wrap: nowrap;
+    padding-bottom: calc(6px + env(safe-area-inset-bottom));
+    background: var(--bg);
+  }
+  html:not([data-look="gameday"]) .dock .tools,
+  html:not([data-look="gameday"]) .dock .dock-main {
+    flex-wrap: nowrap;
+    width: auto;
+  }
+  html:not([data-look="gameday"]) .dock .dock-main {
+    flex: 1 1 auto;
+  }
+  html:not([data-look="gameday"]) .dock .btn {
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  html:not([data-look="gameday"]) .dock .btn.primary {
+    flex-basis: auto;
+  }
+  html:not([data-look="gameday"]) .rcv {
+    min-height: 48px;
+  }
+}
+
+/* The narrowest phones: the bar keeps its buttons and gives up the name. */
+@media (max-width: 389px) {
+  .brand-name {
+    display: none;
+  }
+}
+
+@media (max-width: 345px) {
+  .icon-btn:not(.sound-btn) {
+    padding: 0 6px;
+  }
+  .progress span {
+    width: 8px;
+    height: 8px;
   }
 }

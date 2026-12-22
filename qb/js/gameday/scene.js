@@ -381,7 +381,7 @@ function patchVision(material, U, detail = null, dress = false) {
 // catch, the default) or "eased" (poses eased together, always). Both
 // defaults load a file each (assets/); until it arrives, and if it can't be
 // had, the players are drawn in code and move by eased poses.
-export function createScene({ canvas, antialias = true, small = false, strict = false, players = "skinned", motion: moves = "captured", calmCrowd = false, vibrant = false }) {
+export function createScene({ canvas, antialias = true, small = false, sidelines = !small, strict = false, players = "skinned", motion: moves = "captured", calmCrowd = false, vibrant = false, cheerCrowd = true }) {
   const bodyShadowsOn = bodyShadowsAsked(globalThis.location ? globalThis.location.search : "");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias, alpha: false, powerPreference: "high-performance", failIfMajorPerformanceCaveat: strict });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -642,7 +642,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const dirs = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)];
   scene.fog = new THREE.Fog(0xffffff, 170, 900);
 
-  const stadium = createStadium({ scene, renderer, small, calmCrowd, vibrant });
+  const stadium = createStadium({ scene, renderer, small, sidelines, calmCrowd, vibrant, cheerCrowd });
   let atm = null;
   let rung = rungFor(0, small);
   let rungIndex = -1;
@@ -666,7 +666,9 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       l.intensity = cfg.intensity;
     };
     set(key, atm.sun, true, rung.shadow > 0);
-    set(second, atm.second, true, rung.shadow > 0 && rung.second);
+    // (A small screen draws no shadow of the second light on any rung, and
+    // stays small for as long as this scene lasts: its programs do without.)
+    set(second, atm.second, !small, rung.shadow > 0 && rung.second);
     set(rim, atm.rim, false, false);
     dirs[0].set(...atm.sun.dir).normalize();
     if (atm.second) dirs[1].set(...atm.second.dir).normalize();

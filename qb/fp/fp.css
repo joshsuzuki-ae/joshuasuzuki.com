@@ -183,6 +183,7 @@ body.fp {
 
 .fp .toast {
   top: max(134px, 26vh);
+  width: auto;
   padding: 6px 12px;
   font-size: 12.5px;
   box-shadow: 0 6px 20px rgba(3, 8, 20, 0.35);
@@ -326,10 +327,14 @@ body.fp {
   opacity: 0.96;
 }
 
-/* The main game's narrow layout turns its dock into a slab across the bottom
-   with full-width buttons; here it stays a row of floating ones. */
-.fp-bottom .dock {
+/* The main game's narrow and sideways layouts turn its dock into a sticky slab
+   across the bottom with nowrap buttons; here it stays a wrapping row of
+   floating ones, scoped under .fp so it beats html:not([data-look="gameday"]). */
+.fp .fp-bottom .dock {
   position: static;
+  bottom: auto;
+  z-index: auto;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 6px;
   min-height: 0;
@@ -339,10 +344,11 @@ body.fp {
   pointer-events: auto;
 }
 
-.fp-bottom .btn {
+.fp .fp-bottom .dock .btn {
   flex: 0 0 auto;
   min-height: 34px;
   padding: 0 13px;
+  white-space: normal;
   border-radius: 999px;
   font-size: 13px;
   background: rgba(9, 17, 34, 0.88);
@@ -351,18 +357,18 @@ body.fp {
   box-shadow: 0 4px 14px rgba(3, 8, 20, 0.36);
 }
 
-.fp-bottom .btn:hover {
+.fp .fp-bottom .dock .btn:hover {
   background: rgba(20, 38, 70, 0.94);
   border-color: rgba(188, 218, 255, 0.42);
 }
 
-.fp-bottom .btn.on {
+.fp .fp-bottom .dock .btn.on {
   border-color: rgba(255, 134, 72, 0.82);
   background: rgba(245, 78, 0, 0.24);
   color: #ffffff;
 }
 
-.fp-bottom .btn.primary {
+.fp .fp-bottom .dock .btn.primary {
   flex: 0 0 auto;
   min-width: 108px;
   padding: 0 18px;
@@ -372,11 +378,11 @@ body.fp {
   box-shadow: 0 6px 18px rgba(245, 78, 0, 0.38);
 }
 
-.fp-bottom .btn.primary:hover {
+.fp .fp-bottom .dock .btn.primary:hover {
   background: linear-gradient(180deg, #ff7d38, #f54e00);
 }
 
-.fp-bottom.fp-live .btn {
+.fp .fp-bottom.fp-live .dock .btn {
   min-height: 28px;
   padding: 0 10px;
   font-size: 12px;
@@ -385,25 +391,27 @@ body.fp {
   box-shadow: 0 3px 10px rgba(3, 8, 20, 0.28);
 }
 
-.fp-bottom.fp-live .btn.primary {
+.fp .fp-bottom.fp-live .dock .btn.primary {
   min-width: 86px;
   padding: 0 14px;
 }
 
-.fp-bottom .sit-tools {
+.fp .fp-bottom .dock .sit-tools {
   flex: 1 0 100%;
+  flex-wrap: wrap;
+  width: 100%;
   justify-content: center;
   gap: 5px;
   margin-top: 2px;
 }
 
-.fp-stage:has(.sit-tools) .fp-bottom .btn {
+.fp-stage:has(.sit-tools) .fp-bottom .dock .btn {
   min-height: 30px;
   padding: 0 10px;
   font-size: 12px;
 }
 
-.fp-stage:has(.sit-tools) .fp-bottom .btn.primary {
+.fp-stage:has(.sit-tools) .fp-bottom .dock .btn.primary {
   min-width: 104px;
 }
 
@@ -411,8 +419,36 @@ body.fp {
 .fp .modal.sit-modal {
   display: flex;
   flex-direction: column;
+  width: min(94vw, 920px);
+  height: auto;
   max-height: min(88vh, 760px);
   overflow: hidden;
+}
+
+/* First Person has no × close bar on sheets, so keep Back and lede under .fp's own rules. */
+.fp .modal.sit-modal .lede {
+  display: block;
+}
+
+.fp .modal.sit-modal .cta {
+  display: flex;
+}
+
+.fp .modal.sit-modal .sit-tabs {
+  flex-wrap: wrap;
+  margin: var(--s3) 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.fp .sit-tab {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.fp .modal.sit-modal .sit-grid {
+  gap: var(--s3);
+  margin-bottom: var(--s3);
 }
 
 .fp .modal.sit-summary {
@@ -420,6 +456,7 @@ body.fp {
   flex-direction: column;
   gap: 8px;
   max-height: calc(100vh - 28px);
+  max-height: calc(100dvh - 28px);
   overflow: hidden;
 }
 
@@ -438,8 +475,33 @@ body.fp {
 }
 
 .fp .modal.sit-summary .cta {
+  position: static;
+  bottom: auto;
   flex: none;
-  margin-top: 4px;
+  margin: 4px 0 0;
+  padding: 0;
+  background: transparent;
+}
+
+.fp .modal.sit-summary .cta .btn {
+  flex: 0 1 auto;
+  padding: 0 var(--s4);
+  font-size: var(--t-md);
+}
+
+.fp .modal.sit-summary .cta .btn.primary {
+  flex: 1 1 220px;
+  font-size: var(--t-lg);
+}
+
+@media (max-width: 680px) {
+  .fp .modal.sit-summary .cta .btn {
+    flex: 1 1 auto;
+  }
+
+  .fp .modal.sit-summary .cta .btn.primary {
+    flex-basis: 100%;
+  }
 }
 
 .fp-stage.sideline .banner {
@@ -794,6 +856,9 @@ body.fp {
 }
 
 .fp .overlay {
+  top: 0;
+  place-items: center;
+  padding: var(--s4);
   background: rgba(4, 8, 14, 0.8);
   backdrop-filter: none;
 }
@@ -802,7 +867,32 @@ body.fp {
   padding: 20px 24px;
   gap: 10px;
   max-height: calc(100vh - 28px);
+  max-height: calc(100dvh - 28px);
   overflow-y: auto;
+}
+
+.fp .modal h1 {
+  font-size: var(--t-2xl);
+}
+
+.fp .modal h2 {
+  margin-top: var(--s5);
+}
+
+.fp .modal .lede {
+  margin-bottom: var(--s4);
+  font-size: var(--t-lg);
+  line-height: 1.5;
+}
+
+@media (max-width: 680px) {
+  .fp .overlay {
+    padding: var(--s2);
+  }
+
+  .fp .modal h1 {
+    font-size: 32px;
+  }
 }
 
 .fp-menu-status {
@@ -812,8 +902,16 @@ body.fp {
   gap: 10px;
 }
 
-.fp-menu-status .progress {
+.fp .fp-menu-status .progress {
+  gap: 6px;
   margin: 0;
+}
+
+@media (max-width: 680px) {
+  .fp .fp-menu-status .progress span {
+    width: 11px;
+    height: 11px;
+  }
 }
 
 .fp-opts {
@@ -1716,7 +1814,7 @@ a.btn {
   pointer-events: none;
 }
 
-.fp.touch .fp-bottom .btn {
+.fp.touch .fp-bottom .dock .btn {
   pointer-events: auto;
 }
 
@@ -1726,28 +1824,29 @@ a.btn {
   pointer-events: none;
 }
 
-.fp.touch .fp-bottom .sit-tools {
+.fp.touch .fp-bottom .dock .sit-tools {
   justify-content: flex-end;
   gap: 8px;
 }
 
-.fp.touch .fp-stage .fp-bottom .btn {
+.fp.touch .fp-stage .fp-bottom .dock .btn {
   min-height: 44px;
   padding: 0 14px;
   font-size: 13px;
 }
 
-.fp.touch .fp-stage .fp-bottom .btn.primary {
+.fp.touch .fp-stage .fp-bottom .dock .btn.primary {
   min-width: 104px;
 }
 
-.fp.touch .fp-stage .fp-bottom.fp-live .btn:not(.primary, .on) {
+.fp.touch .fp-stage .fp-bottom.fp-live .dock .btn:not(.primary, .on) {
   background: rgba(9, 17, 34, 0.8);
   border-color: rgba(168, 206, 255, 0.28);
 }
 
 /* The camera switch: a film camera, over the name of the view it goes to. */
-.fp.touch .fp-stage .btn.fp-cam {
+.fp.touch .fp-stage .btn.fp-cam,
+.fp.touch .fp-stage .fp-bottom .dock .btn.fp-cam {
   flex: 0 0 auto;
   flex-direction: column;
   gap: 4px;
