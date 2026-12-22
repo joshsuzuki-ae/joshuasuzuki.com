@@ -260,6 +260,9 @@ test("shared broadcast menu files stand on their own and cover all 30 situations
   assert.deepEqual([...bJs.matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["./ui/dom.js", "./situation-words.js"]);
   assert.match(bJs, /el\.tabIndex = -1[\s\S]*el\.focus\(\{ preventScroll: true \}\)/, "opening Situations focuses the list container");
   assert.match(bCss, /\.tv-back:focus-visible\s*\{[^}]*outline-offset:\s*-8px/, "Back button focus ring stays clear of the paper beside it");
+  assert.match(bCss, /\.tv-controls li > span:last-child\s*\{[^}]*flex-shrink:\s*0/, "control keycap groups do not shrink");
+  assert.match(bCss, /\.tv-controls kbd\s*\{[^}]*white-space:\s*nowrap/, "control keycaps do not wrap");
+  assert.match(bCss, /@media\s*\(max-width:\s*760px\)\s*\{[^}]*\.tv-sheet:has\(\.tv-controls ~ \.tv-controls\)/, "control lists stack to one column at <= 760px in either orientation");
 
   const drawn = new Set((bJs + mainSrc + html).match(/\btv-[a-z-]+[a-z]\b/g));
   const styled = new Set([...(bCss + "\n" + styles).matchAll(/\.(tv-[a-z-]+)/g)].map((m) => m[1]));

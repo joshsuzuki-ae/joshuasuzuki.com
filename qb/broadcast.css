@@ -681,6 +681,7 @@
 
 .tv-controls li > span:last-child {
   display: flex;
+  flex-shrink: 0;
   gap: 4px;
 }
 
@@ -695,6 +696,7 @@
   background: var(--dark);
   color: #fff;
   font: 700 17px / 1 var(--face);
+  white-space: nowrap;
 }
 
 /* ---------------------------------------------------- smaller screens */
@@ -924,7 +926,9 @@
   .tv-choice legend {
     float: none;
   }
+}
 
+@media (max-width: 760px) {
   .tv-sheet:has(.tv-controls ~ .tv-controls),
   .tv-controls:nth-of-type(3) ul {
     grid-template-columns: 1fr;
