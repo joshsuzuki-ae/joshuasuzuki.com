@@ -30,6 +30,8 @@ jobs:
 
       - name: Verify
         run: ./scripts/verify.sh
+        env:
+          QB_SUITES: skip
 
       - name: Set up AWS SAM
         uses: aws-actions/setup-sam@341eee193f458fa5aae5d52c94b0c5cf3a1c5a52 # v3
@@ -41,9 +43,128 @@ jobs:
           sam validate --lint --template-file fantasy-backend/template.yaml
           sam validate --lint --template-file fantasy-insights/template.yaml
 
+  simulation:
+    name: simulation ${{ matrix.shard }} of 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Verify
+        run: |
+          set -euo pipefail
+          if [[ -f scripts/qb-sim.test.js ]]; then
+            ./scripts/verify.sh
+          else
+            echo "No qb simulation suite on this ref; skipping."
+          fi
+        env:
+          QB_SUITES: sim
+          QB_SIM_SHARDS: ${{ matrix.shard }}
+
+  flow:
+    name: flow ${{ matrix.shard }} of 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Verify
+        run: |
+          set -euo pipefail
+          if [[ -f scripts/qb-snap-flow.test.js ]]; then
+            ./scripts/verify.sh
+          else
+            echo "No qb flow suite on this ref; skipping."
+          fi
+        env:
+          QB_SUITES: flow
+          QB_FLOW_SHARDS: ${{ matrix.shard }}
+
+  world:
+    name: world
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Verify
+        run: |
+          set -euo pipefail
+          if [[ -f scripts/qb-gameday.test.js ]]; then
+            ./scripts/verify.sh
+          else
+            echo "No qb world suite on this ref; skipping."
+          fi
+        env:
+          QB_SUITES: world
+
+  first-snaps:
+    name: first snaps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Check every shipped date (four shards at once)
+        run: |
+          set -euo pipefail
+          if [[ ! -f scripts/qb-sim/build-first-snaps.mjs ]]; then
+            echo "No qb first-snaps suite on this ref; skipping."
+            exit 0
+          fi
+          pids=()
+          for k in 0 1 2 3; do
+            node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim/build-first-snaps.mjs --check --shard "${k}/4" &
+            pids+=("$!")
+          done
+          failed=0
+          for p in "${pids[@]}"; do wait "${p}" || failed=1; done
+          exit "${failed}"
+
   deploy:
     name: deploy
-    needs: verify
+    needs: [verify, simulation, flow, world, first-snaps]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -458,7 +579,7 @@ jobs:
 
   notify:
     name: notify
-    needs: [verify, deploy]
+    needs: [verify, simulation, flow, world, first-snaps, deploy]
     if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
