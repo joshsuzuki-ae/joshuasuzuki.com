@@ -11,6 +11,7 @@ import { createCamera, cameraGoal, easeCamera, unproject, project, updateBasis, 
 import { resolveTheme, TEAMS, TEAM_KEYS, PLAYBOOK_TEAMS, KICKOFFS, situationRoad } from "./render/teams.js";
 import { scoreBugTeams, quarterText } from "./ui/broadcast.js";
 import { h, kbd, clear } from "./ui/dom.js";
+import { SLOW_BUILD_MS, slowBuildSheet } from "./ui/slow-build.js";
 import { rhythmBar } from "./ui/rhythm-bar.js";
 import { situationCard, callCard, readCard, progressionCard, resultCard, receiverButtons, situationLine, routeName, weatherLabel, recallBlock, wristBlock } from "./ui/panels.js";
 import { createOracle } from "./app/oracle-client.js";
@@ -163,7 +164,6 @@ new ResizeObserver(() => {
 const gameEl = $("main.game");
 
 const dateKey = todayKey();
-const oracle = createOracle();
 
 // ---------------------------------------------------------------- game flow
 
@@ -177,7 +177,7 @@ const sitHooks = {
 const flow = createSnapFlow({
   app,
   events,
-  oracle,
+  oracle: createOracle(),
   sitHooks,
   // The Daily's first snap shipped for the date (first-snaps.js): the game starts on it or on the worker's, whichever is first.
   shippedFirst: (day, book) => shippedFirstSnap(day, book),
@@ -194,6 +194,7 @@ const flow = createSnapFlow({
     summary: () => showSummary(),
     shareText: (game) => shareText(game),
     snapStarting: () => {
+      keyWait = 0;
       hudCenter.hidden = true;
       tapeCaption.hidden = true;
       lowerThird.hidden = true;
@@ -318,8 +319,9 @@ function gameReady(game) {
   buildDots();
 }
 
-const SLOW_BUILD_MS = 10000;
 let slowTimer = null;
+let onLeaveSlow = null;
+let keyWait = 0;
 function showLoading(text) {
   clearTimeout(slowTimer);
   const graphic = tv.loading({ tag: showTag(), text });
@@ -328,15 +330,15 @@ function showLoading(text) {
 }
 
 // The build should be here by now. It still may be (the sheet goes when it lands), but he isn't held to it.
-function showSlowBuild(text) {
-  const again = h("button", { class: "tv-slow-primary", type: "button", onclick: () => (oracle.drawHere(), showLoading(text)) }, "Try again");
-  const sheet = tv.sheet(
-    "Taking a while",
-    () => showMenu(),
-    h("p", { class: "tv-slow-copy", text: `${text} It starts by itself when ready. Try again, or go back to the menu.` }),
-    h("div", { class: "tv-slow-actions" }, again, h("button", { type: "button", onclick: () => showMenu() }, "Menu"))
-  );
-  openOverlay(tv.page(sheet), { name: "slow", onClose: () => showMenu() });
+function showSlowBuild(text, { onRetry = null, onLeave = () => flow.stopWaiting(), onClose = () => showMenu() } = {}) {
+  const retry = () => {
+    flow.drawHere();
+    if (onRetry) onRetry();
+    else showLoading(text);
+  };
+  const { sheet, again } = slowBuildSheet({ tv, text, onTryAgain: retry, onMenu: () => showMenu(), onClose });
+  openOverlay(tv.page(sheet), { name: "slow", onClose, go: retry });
+  onLeaveSlow = onLeave;
   again.focus({ preventScroll: true });
 }
 
@@ -1162,7 +1164,10 @@ for (const [name, open] of [["help", showHelp], ["situations", showSituationPick
 
 // A slow build he has left doesn't take the field from what he does next.
 function leaveSlowBuild() {
-  if (app.overlayName === "slow") flow.stopWaiting();
+  if (app.overlayName !== "slow") return;
+  const fn = onLeaveSlow;
+  onLeaveSlow = null;
+  if (fn) fn();
 }
 
 let overlayGo = null;
@@ -1185,6 +1190,8 @@ function syncStageSize() {
 }
 
 function closeOverlay() {
+  clearTimeout(slowTimer);
+  slowTimer = null;
   leaveSlowBuild();
   app.sitPickerOpen = false;
   previewSituation(null);
@@ -1204,7 +1211,10 @@ function closeOverlay() {
 
 // onClose: what Esc and the close button do. Left out, both go back to the game under the overlay, when there is one.
 function openOverlay(node, { name = null, onClose = app.game ? closeOverlay : null, go = null, keys = null } = {}) {
+  clearTimeout(slowTimer);
+  slowTimer = null;
   if (name !== "loading") leaveSlowBuild();
+  onLeaveSlow = null;
   if (name !== "situations") previewSituation(null);
   app.dismissOverlay = onClose;
   app.overlayName = name;
@@ -1830,6 +1840,23 @@ function frame(now) {
   const pictureNow = (now - heldMs) / 1000;
   if (s && s === app.state && !app.paused) {
     flow.tick(dtReal, now);
+    if (s.phase === "presnap" && flow.keyPending()) {
+      keyWait += Math.min(1000, Math.max(0, gap));
+      if (keyWait >= SLOW_BUILD_MS) {
+        keyWait = 0;
+        const ask = app.keying;
+        const close = () => {
+          keyWait = 0;
+          closeOverlay();
+        };
+        showSlowBuild("Reading the defense…", { onRetry: close, onLeave: () => (keyWait = 0), onClose: close });
+        if (ask && ask.ready) {
+          ask.ready.then((a) => a && app.overlayName === "slow" && app.keying === ask && closeOverlay());
+        }
+      }
+    } else {
+      keyWait = 0;
+    }
     hudTimer += dtReal;
     if (hudTimer > 0.05) {
       hudTimer = 0;
