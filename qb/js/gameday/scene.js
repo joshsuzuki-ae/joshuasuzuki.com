@@ -82,27 +82,64 @@ export const readColor = (n) => READ_COLORS[(n - 1) % READ_COLORS.length] || "#8
 
 // Quality rungs, best first: share of the device's pixels each way, shadow
 // map size (0 = flat discs under the players instead), the second shadow at
-// night, the sidelines (the people on them, the benches and the chains),
-// and how the players are drawn: "skinned" is the modeled character, with
-// his whole body for anyone large on the screen and his far copy for the
-// rest; "far" is his far copy for everyone; "drawn" is the bodies swept in
-// code, the cheapest. The last rung is the same picture
-// as the one above it with the players drawn in code: what is left to try
-// before a device that still can't keep up is given the 2D look.
+// night, whether the small things on a player (his cage, hair and towel)
+// throw shadows as his body does, the sidelines (the people on them, the
+// benches and the chains), and how the players are drawn: "skinned" is the
+// modeled character, with his whole body for up to `near` of those large on
+// the screen and his far copy for the rest; "far" is his far copy for
+// everyone. Each rung is less work than the one above it, for the graphics
+// card and for the page. ("drawn", the bodies swept in code, is not a rung:
+// it takes the page twice as long as the far copies do. It is who is on the
+// field until the character has loaded, and if he can't be had.)
 export const RUNGS = [
-  { scale: 1, shadow: 2048, second: true, sidelines: true, players: "skinned" },
-  { scale: 0.8, shadow: 2048, second: true, sidelines: true, players: "skinned" },
-  { scale: 0.66, shadow: 1024, second: false, sidelines: true, players: "skinned" },
-  { scale: 0.5, shadow: 0, second: false, sidelines: false, players: "far" },
-  { scale: 0.5, shadow: 0, second: false, sidelines: false, players: "drawn" },
+  { scale: 1, shadow: 2048, second: true, gear: true, sidelines: true, players: "skinned", near: 8 },
+  { scale: 0.8, shadow: 1024, second: false, gear: false, sidelines: true, players: "skinned", near: 5 },
+  { scale: 0.66, shadow: 1024, second: false, gear: false, sidelines: true, players: "skinned", near: 3 },
+  { scale: 0.5, shadow: 0, second: false, gear: false, sidelines: false, players: "far", near: 0 },
+  { scale: 0.4, shadow: 0, second: false, gear: false, sidelines: false, players: "far", near: 0 },
 ];
+// What a rung comes to on a small screen: a phone's best rung with both
+// shadows drew more triangles into them than into the picture, for shadows
+// a few pixels long.
+const SMALL = { shadow: 1024, near: 4 };
+export const rungFor = (i, small = false) => {
+  const r = RUNGS[Math.max(0, Math.min(RUNGS.length - 1, i | 0))];
+  return small ? { ...r, shadow: Math.min(r.shadow, SMALL.shadow), second: false, gear: false, near: Math.min(r.near, SMALL.near) } : r;
+};
+
+// Which lights there are is the weather's and the hour's, and three.js writes
+// it into every material's program: how many shine, and how many of those
+// throw shadows. Which of them have a shadow drawn is the rung's, and must
+// stay out of the programs, or a rung change in the middle of a play stops the
+// game while some forty of them compile. So a light that throws shadows always
+// says so (castShadow). Given a size of 0 its map is let go, no pass is made
+// for it, and everything is outside its frame, which is where nothing is in
+// shadow.
+const NOWHERE = new THREE.Matrix4().set(0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1);
+export function drawShadow(light, size) {
+  const sh = light.shadow;
+  if (sh.map && sh.mapSize.x !== size) {
+    sh.map.dispose();
+    sh.map = null;
+  }
+  sh.autoUpdate = size > 0;
+  sh.needsUpdate = false;
+  if (size) sh.mapSize.set(size, size);
+  else sh.matrix.copy(NOWHERE);
+}
 
 // A player this many pixels tall on the screen gets his whole body; he goes
 // back to the far copy once he is a little smaller than that, so a player
-// near the line between the two doesn't flick from one to the other.
+// near the line between the two doesn't flick from one to the other. From
+// SOON of it, his whole body is made ready between plays.
 const NEAR_PX = 300;
 const FAR_AGAIN = 0.85;
-const MAX_NEAR = 8;
+const SOON = 0.5;
+// Milliseconds a frame spent getting players ready ahead of time: while the
+// character has just loaded (the men drawn in code stand in until he fits
+// everyone), and between plays.
+const FIT_MS = 8;
+const READY_MS = 3;
 const PRESNAP_EASE = 2.0;
 
 // Keep truly fused pre-snap defenders from intersecting without distorting
@@ -351,6 +388,8 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // (Asking each program whether it compiled makes the page wait for it.)
+  renderer.debug.checkShaderErrors = false;
   const scene = new THREE.Scene();
   const U = visionUniforms();
   const std = (o) => patchVision(new THREE.MeshStandardMaterial(o), U);
@@ -369,6 +408,14 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   field.receiveShadow = true;
   scene.add(field);
   let fieldKey = "";
+  // The graphics card has its own copy once it is uploaded; the page's is
+  // let go (36 MB, and phones count canvases against a limit). It is sized
+  // again when there is another field to paint. (Nothing asks for it twice:
+  // if the browser takes the graphics away the whole scene is made again.)
+  const fieldSize = [fieldCanvas.width, fieldCanvas.height];
+  fieldTex.onUpdate = () => {
+    fieldCanvas.width = fieldCanvas.height = 0;
+  };
 
   // Scrimmage and the line to gain, laid on the turf like the TV lines.
   const lineGeo = new THREE.PlaneGeometry(1, 1);
@@ -383,13 +430,15 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
 
   // The players.
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  // The numbers of the bodies drawn in code: every one there is, for both
+  // sides. Painted while those bodies are on the field and let go after.
   const numCanvas = document.createElement("canvas");
-  numCanvas.width = 1280;
-  numCanvas.height = 640;
+  numCanvas.width = numCanvas.height = 0;
   const numTex = new THREE.CanvasTexture(numCanvas);
   numTex.colorSpace = THREE.SRGBColorSpace;
   numTex.anisotropy = maxAniso;
   let numKey = "";
+  let sheetKey = "";
   const numberMat = std({ map: numTex, emissive: 0xffffff, emissiveMap: numTex, emissiveIntensity: 0.26, transparent: true, alphaTest: 0.42, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -1.5, polygonOffsetUnits: -1.5 });
   // The modeled players' numbers. From arm's length a number fills a few
   // hundred pixels, and the sheet above gives each 64. So only the numbers
@@ -421,7 +470,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         // it did, the last cell would be shared.)
         at = Math.min(this.taken.size, PLATE.across * PLATE.down - 1);
         this.taken.set(key, at);
-        const g = plateCanvas.getContext("2d");
+        const g = plateCanvas.getContext("2d", { willReadFrequently: true });
         const x = (at % PLATE.across) * PLATE.cell;
         const y = Math.floor(at / PLATE.across) * PLATE.cell;
         g.clearRect(x, y, PLATE.cell, PLATE.cell);
@@ -457,10 +506,18 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     },
   });
   scene.add(bodies.group);
+  // (Their bodies are one mesh, the one that isn't painted by an image.)
+  const drawnBody = bodies.group.children.find((o) => o.isMesh && !o.isInstancedMesh && o.material.vertexColors);
   const ghostHelmet = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.3, side: THREE.DoubleSide });
   const ghosts = createBodies({ capacity: 11, ghost: true, shadows: false, materials: { body: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: true }), helmet: ghostHelmet, skin: ghostHelmet, shoe: ghostHelmet } });
   ghosts.group.renderOrder = 4;
   scene.add(ghosts.group);
+  // (Whether instances have colors of their own is part of their program.
+  // Given them now, the first ghost of a play doesn't stop it to compile.)
+  for (const { group } of [bodies, ghosts])
+    group.traverse((o) => {
+      if (o.isInstancedMesh) o.setColorAt(0, new THREE.Color("#ffffff"));
+    });
   const motion = createMotion();
   const catchEase = createCatchEase();
   const meshEase = createMeshEase();
@@ -489,6 +546,11 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   // has arrived.
   let skinned = null;
   let captured = null;
+  // The character has loaded, his programs are compiling, and everyone has
+  // been fitted: from then on he is who is drawn.
+  let compiling = false;
+  let compiled = false;
+  let fitted = false;
   const loading = { ready: false, bytes: 0, loadMs: 0, error: "" };
   {
     const t0 = performance.now();
@@ -516,6 +578,8 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
             },
             numbers: plates,
           });
+          skinned.group.visible = false;
+          skinned.gearShadows(rung.gear);
           scene.add(skinned.group);
           loading.bytes += model.bytes;
         })
@@ -530,9 +594,21 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
         loading.loadMs = performance.now() - t0;
       });
   }
+  // A player's build doesn't change while he is out there.
+  const builds = new WeakMap();
+  function built(p, uni) {
+    const at = builds.get(p);
+    if (at && at.team === uni.team && at.id === p.id && at.pos === p.pos && at.label === p.label && at.role === p.role) return at.build;
+    const build = buildOf(p, uni);
+    builds.set(p, { team: uni.team, id: p.id, pos: p.pos, label: p.label, role: p.role, build });
+    return build;
+  }
+
   // Who was drawn from his whole body last frame, and how the players were
   // drawn.
   const wasNear = new Set();
+  const nearCandidates = [];
+  const camFwd = new THREE.Vector3();
   let drawnAs = "drawn";
   let playersMs = 0;
 
@@ -562,47 +638,40 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   const rim = mkLight();
   const hemi = new THREE.HemisphereLight(0xffffff, 0x446644, 1);
   scene.add(hemi);
+  const lights = [key, second, rim];
   const dirs = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)];
   scene.fog = new THREE.Fog(0xffffff, 170, 900);
 
   const stadium = createStadium({ scene, renderer, small, calmCrowd, vibrant });
   let atm = null;
-  let rung = RUNGS[0];
+  let rung = rungFor(0, small);
   let rungIndex = -1;
   let W = 1;
   let H = 1;
   let dpr = 1;
   const falls = new WeakMap();
 
+  // Set when there are other lights than there were: everything needs new
+  // programs.
+  let uncompiled = true;
   function applyLights() {
     if (!atm) return;
-    const shadows = rung.shadow > 0;
-    if (renderer.shadowMap.enabled !== shadows) {
-      renderer.shadowMap.enabled = shadows;
-      scene.traverse((o) => {
-        if (o.material) o.material.needsUpdate = true;
-      });
-    }
-    const set = (l, cfg, cast) => {
+    const set = (l, cfg, casts, drawn) => {
+      if (l.visible !== !!cfg) uncompiled = true;
       l.visible = !!cfg;
+      l.castShadow = !!cfg && casts;
+      drawShadow(l, l.castShadow && drawn ? rung.shadow : 0);
       if (!cfg) return;
       l.color.set(cfg.color);
       l.intensity = cfg.intensity;
-      if (l.castShadow !== cast) l.castShadow = cast;
-      if (cast && l.shadow.mapSize.x !== rung.shadow) {
-        l.shadow.mapSize.set(rung.shadow, rung.shadow);
-        if (l.shadow.map) {
-          l.shadow.map.dispose();
-          l.shadow.map = null;
-        }
-      }
     };
-    set(key, atm.sun, shadows);
-    set(second, atm.second, shadows && rung.second && !!atm.second);
-    set(rim, atm.rim, false);
+    set(key, atm.sun, true, rung.shadow > 0);
+    set(second, atm.second, true, rung.shadow > 0 && rung.second);
+    set(rim, atm.rim, false, false);
     dirs[0].set(...atm.sun.dir).normalize();
     if (atm.second) dirs[1].set(...atm.second.dir).normalize();
     if (atm.rim) dirs[2].set(...atm.rim.dir).normalize();
+    if (skinned) skinned.gearShadows(rung.gear);
   }
 
   function setTheme(theme) {
@@ -637,6 +706,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     stadium.setTheme(theme, atm);
     const fk = `${theme.home.abbr}|${atm.palette}|${atm.snow}|${vibrant ? 1 : 0}`;
     if (fk !== fieldKey) {
+      [fieldCanvas.width, fieldCanvas.height] = fieldSize;
       fieldKey = fk;
       paintField(fieldCanvas, { palette: PALETTES[atm.palette], home: { primary: theme.home.primary, secondary: theme.home.secondary, label: theme.home.label }, snow: atm.snow, vibrant });
       fieldTex.needsUpdate = true;
@@ -646,16 +716,6 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       numKey = nk;
       const offNum = numberColorsFor(theme.offense);
       const defNum = numberColorsFor(theme.defense);
-      const sheet = document.createElement("canvas");
-      sheet.width = 640;
-      sheet.height = 640;
-      const g = numCanvas.getContext("2d");
-      g.clearRect(0, 0, 1280, 640);
-      paintNumberSheet(sheet, offNum.fill, offNum.outline, offNum.outlineWeight);
-      g.drawImage(sheet, 0, 0);
-      paintNumberSheet(sheet, defNum.fill, defNum.outline, defNum.outlineWeight);
-      g.drawImage(sheet, 640, 0);
-      numTex.needsUpdate = true;
       plateFill.O = offNum.fill;
       plateFill.D = defNum.fill;
       plateOutline.O = offNum.outline;
@@ -665,6 +725,31 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       plates.taken.clear();
       plates.version++;
     }
+  }
+
+  // The code-drawn bodies' numbers: `on` while they are on the field.
+  function numberSheet(on) {
+    const want = on ? numKey : "";
+    if (want === sheetKey) return;
+    sheetKey = want;
+    if (!on) {
+      numTex.dispose();
+      numCanvas.width = numCanvas.height = 0;
+      return;
+    }
+    numCanvas.width = 1280;
+    numCanvas.height = 640;
+    const g = numCanvas.getContext("2d");
+    const sheet = document.createElement("canvas");
+    sheet.width = 640;
+    sheet.height = 640;
+    sheet.getContext("2d", { willReadFrequently: true });
+    [plateFill.O, plateFill.D].forEach((fill, i) => {
+      const side = i ? "D" : "O";
+      paintNumberSheet(sheet, fill, plateOutline[side], plateWeight[side]);
+      g.drawImage(sheet, i * 640, 0);
+    });
+    numTex.needsUpdate = true;
   }
 
   function applySize() {
@@ -847,7 +932,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       const on = ctx.replay ? run : after.get(p.id) || run;
       // (A defender before the snap, on a step or swaying: createBefore.)
       const led = before.get(p.id);
-      const it = { p, uni, cold, build: buildOf(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
+      const it = { p, uni, cold, build: built(p, uni), pose: motion.pose(p, ctx, now, on, led), x: aheadX(p, pLead), y: aheadY(p, pLead), v: on ? [on.vx, on.vy] : null };
       if (on && on !== run) {
         it.x += on.dx;
         it.y += on.dy;
@@ -915,50 +1000,72 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     if (ctx.carry || (play.phase !== "dead" && !ctx.replay)) spots.clear();
     if (play.phase === "dead" && !ctx.replay) for (const it of list) spots.set(it.p.id, [it.x, it.y, it.pose.face ?? it.p.facing, it.v ? it.v[0] : 0, it.v ? it.v[1] : 0]);
     let info;
-    drawnAs = skinned ? rung.players : "drawn";
-    if (drawnAs === "drawn") {
-      if (skinned) skinned.update([], figScale);
-      wasNear.clear();
-      info = bodies.update(list, figScale);
-    } else {
-      bodies.update([], figScale);
-      // How tall a player stands on the screen, in the pixels drawn. Only
-      // players inside the camera's forward cone upgrade to the 14.5k-tri
-      // near body, capped to the closest visible men so top-rung triangle
-      // counts stay well below half a million.
+    // How tall a player stands on the screen, in the pixels drawn. Only
+    // players inside the camera's forward cone upgrade to the 14.5k-tri
+    // near body, capped to the closest visible men so top-rung triangle
+    // counts stay well below half a million. (Whoever is near to that size
+    // has it made ready between plays.)
+    if (skinned && rung.near) {
       const perYard = (H * dpr * rung.scale) / (2 * Math.tan((camera.fov * Math.PI) / 360));
-      const camFwd = new THREE.Vector3();
       camera.getWorldDirection(camFwd);
-      const nearCandidates = [];
+      nearCandidates.length = 0;
       for (const it of list) {
         it.near = false;
-        if (drawnAs !== "skinned" || it.hideBody) continue;
+        if (it.hideBody) continue;
         const dx = it.x - camera.position.x;
         const dy = it.y - camera.position.y;
         const dz = 1 - camera.position.z;
         const dist = Math.max(0.5, Math.hypot(dx, dy, dz));
-        const inView = it.p.id === frame.eyes || (dx * camFwd.x + dy * camFwd.y + dz * camFwd.z) / dist > 0.22;
-        if (!inView) continue;
-        const tall = (2 * figScale * perYard) / dist;
-        if (tall > (wasNear.has(it.p.id) ? NEAR_PX * FAR_AGAIN : NEAR_PX)) nearCandidates.push([tall, it]);
+        it.tall = (2 * figScale * perYard) / dist;
+        it.inView = it.p.id === frame.eyes || (dx * camFwd.x + dy * camFwd.y + dz * camFwd.z) / dist > 0.22;
+        if (it.tall > NEAR_PX * SOON) nearCandidates.push(it);
       }
-      nearCandidates.sort((a, b) => b[0] - a[0]);
-      for (let i = 0; i < Math.min(MAX_NEAR, nearCandidates.length); i++) nearCandidates[i][1].near = true;
-      wasNear.clear();
-      for (const it of list) if (it.near) wasNear.add(it.p.id);
-      info = skinned.update(list, figScale);
+      nearCandidates.sort((a, b) => b.tall - a.tall);
+      let left = rung.near;
+      nearCandidates.forEach((it, i) => {
+        it.soon = i < rung.near * 2;
+        it.near = left > 0 && it.inView && it.tall > (wasNear.has(it.p.id) ? NEAR_PX * FAR_AGAIN : NEAR_PX);
+        if (it.near) left--;
+      });
     }
+    wasNear.clear();
+    for (const it of list) if (it.near) wasNear.add(it.p.id);
+    if (skinned && !fitted) {
+      // (Before the first picture there is nothing to hold up: a page that
+      // waits for the character to show anything gets him in its first.)
+      if (!compiling) {
+        compiling = true;
+        const done = () => (compiled = true);
+        if (!first && renderer.extensions.has("KHR_parallel_shader_compile")) renderer.compileAsync(skinned.group, camera, scene).then(done, done);
+        else done(renderer.compile(skinned.group, camera, scene));
+      }
+      fitted = skinned.prepare(list, first ? Infinity : FIT_MS) && compiled;
+    }
+    // A play that is running makes one whole body a frame at most: whoever
+    // else grows large enough for his is drawn from his far copy till then.
+    const running = play.phase === "live" || play.phase === "air" || play.phase === "yac";
+    const draw = () => (drawnAs === "drawn" ? bodies.update(list, figScale) : skinned.update(list, figScale, running && !frame.cut ? 1 : Infinity));
+    if (fitted) {
+      // (Out of the scene, the bodies drawn in code have nothing compiled
+      // for them that they won't be there to use.)
+      if (drawnAs === "drawn") scene.remove(bodies.group);
+      drawnAs = rung.players;
+    }
+    numberSheet(drawnAs === "drawn");
+    info = draw();
     // Under the lights the players' bodies take no cast shadows: their
     // own shading, and their shadows on the turf, are as they were. The
     // night's two banks light a man's back from either side, and the
     // shadow one part of him threw on another came out as a pattern of
     // dots and blotches down the backs of his legs (see UNDER_LIGHTS).
     const takes = bodyShadowsOn || bodiesTakeShadows(atm);
-    for (const g of [bodies.group, skinned && skinned.group]) if (g) for (const o of g.children) if (o.isMesh && !o.isInstancedMesh && o.material && o.material.vertexColors && o.receiveShadow !== takes) o.receiveShadow = takes;
+    if (drawnBody) drawnBody.receiveShadow = takes;
+    if (skinned) skinned.takeShadows(takes);
     // From a camera in a player's eyes nobody else is on the lens: now his
     // eye is known, whoever would be is moved off it and drawn again.
     const me = captured && frame.eyes !== undefined ? info.get(frame.eyes) : null;
-    if (eyeGuard.clear(list, me ? frame.eyes : undefined, now, me ? me.eye : null, ctx.snap)) info = drawnAs === "drawn" ? bodies.update(list, figScale) : skinned.update(list, figScale);
+    if (eyeGuard.clear(list, me ? frame.eyes : undefined, now, me ? me.eye : null, ctx.snap)) info = draw();
+    if (fitted && !running && drawnAs === "skinned") skinned.prepare(list, READY_MS);
     playersMs += (performance.now() - t0 - playersMs) * 0.1;
     ghosts.update(ghostList, figScale);
 
@@ -1060,11 +1167,10 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
     // in whole texels so shadow edges don't crawl.
     const fx = frame.focus[0];
     const fy = frame.focus[1];
-    const lights = [key, second, rim];
     for (let i = 0; i < 3; i++) {
       const l = lights[i];
       if (!l.visible) continue;
-      const step = l.castShadow ? 68 / l.shadow.mapSize.x : 0.01;
+      const step = l.shadow.autoUpdate ? 68 / l.shadow.mapSize.x : 0.01;
       const tx = Math.round(fx / step) * step;
       const ty = Math.round((fy + 3) / step) * step;
       l.target.position.set(tx, ty, 0);
@@ -1085,6 +1191,14 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
   return {
     update,
     render(camera) {
+      // A change of lights (the first frame, a day game after a night one)
+      // is new programs for everything. Asked for all together, the browser
+      // compiles them side by side; drawn without asking, one at a time.
+      // And what isn't in the picture yet doesn't stop a play to compile.
+      if (uncompiled) {
+        uncompiled = false;
+        renderer.compile(scene, camera);
+      }
       renderer.render(scene, camera);
     },
     resize(w, h, r) {
@@ -1097,7 +1211,7 @@ export function createScene({ canvas, antialias = true, small = false, strict = 
       const k = Math.max(0, Math.min(RUNGS.length - 1, i | 0));
       if (k === rungIndex) return;
       rungIndex = k;
-      rung = RUNGS[k];
+      rung = rungFor(k, small);
       applySize();
       applyLights();
       stadium.setDetail(rung.sidelines);

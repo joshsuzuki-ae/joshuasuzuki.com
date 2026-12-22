@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { partsOf } = require("./qb-player-parts.js");
 
 const js = (file) => import(pathToFileURL(path.join(__dirname, "..", "qb", "js", file)).href);
 const bytes = (name) => {
@@ -204,9 +205,8 @@ test("skinned meshes: flat non-balloon pads, barrel lineman waists, thick thighs
   const sample = [state.byId.o_QB, state.byId.o_X, state.byId.o_LG, state.byId.o_LT, state.byId.o_C, state.byId.o_F, state.byId.d_RDT, state.byId.d_LDT];
   sk.update(sample.map((p) => ({ p, pose, uni, near: true })), 1);
 
-  const wholeMeshes = sk.group.children.filter((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === model.tris * 3);
-  const plateMeshes = sk.group.children.filter((c) => c.isSkinnedMesh && c.geometry.attributes.uv);
-  assert.equal(wholeMeshes.length, sample.length);
+  const wholeMeshes = sample.map((p) => partsOf(sk, model, p.id).whole);
+  assert.ok(wholeMeshes.every((mesh) => mesh && mesh.visible && mesh.geometry.index.count === model.tris * 3));
 
   const statsOf = (mesh) => {
     const pos = mesh.geometry.attributes.position.array;
@@ -264,7 +264,7 @@ test("skinned meshes: flat non-balloon pads, barrel lineman waists, thick thighs
   const worldHeights = [];
   sample.forEach((p, i) => {
     const b = looks.buildOf(p);
-    const pp = plateMeshes[i].geometry.attributes.position.array;
+    const pp = partsOf(sk, model, p.id).plate.position;
     for (let f = 0; f < 2; f++) {
       const base = f * n;
       // Every grid column keeps constant y (no trapezoid flare/tilt).
@@ -433,12 +433,15 @@ test("skinned dress bands: no triangle crosses active/inactive limb boundary and
   const pose = { pelvisF: 0, pelvisZ: 1.0, pitch: 0.06, roll: 0, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.13, 0.085], [0, 0.13, 0.085]], hands: [[0.06, -0.3, 0.98], [0.06, 0.3, 0.98]], fall: 0, kind: "stand" };
   sk.update([state.byId.o_LG, state.byId.o_LT].map((p) => ({ p, pose, uni, near: true })), 1);
 
-  const meshes = sk.group.children.filter((c) => c.isSkinnedMesh && c.geometry.attributes.aAlong);
-  assert.equal(meshes.length, 4);
-  for (const mesh of meshes) {
-    const along = mesh.geometry.attributes.aAlong.array;
-    const band = mesh.geometry.attributes.aBand.array;
-    const idx = mesh.geometry.index.array;
+  const bodies = ["o_LG", "o_LT"].flatMap((id) => {
+    const { whole, far } = partsOf(sk, model, id);
+    const near = whole.geometry.attributes;
+    return [
+      { along: near.aAlong.array, band: near.aBand.array, idx: whole.geometry.index.array },
+      { along: far.aAlong, band: far.aBand, idx: model.far.index },
+    ];
+  });
+  for (const { along, band, idx } of bodies) {
     let activeVerts = 0;
     for (let v = 0; v < along.length; v++) if (along[v] >= 0 && band[v * 2] <= band[v * 2 + 1]) activeVerts++;
     assert.ok(activeVerts > 20, "expected active limb band vertices (two-tone socks / spatting / sleeves)");
@@ -667,22 +670,14 @@ test("headless QB hides own body when down/dead, number plates bind only to trun
   }
   const downPose = { pelvisF: 0, pelvisZ: 0.25, pitch: -1.35, roll: 0.2, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.15, 0.08], [0, 0.15, 0.08]], hands: [[0.2, -0.3, 0.2], [0.2, 0.3, 0.2]], fall: 1, kind: "down" };
   sk.update([{ p: state.qb, pose: downPose, uni: sf, near: true, headless: true }], 1);
-  // When down in helmet view, near mesh & number plate hide and far mesh stays shadow-layer-only.
-  const meshes = sk.group.children.filter((c) => c.isSkinnedMesh);
-  const nearMesh = meshes.find((m) => m.geometry.index && m.geometry.index.count === model.tris * 3);
-  const farMesh = meshes.find((m) => m.geometry.index && m.geometry.index.count === model.far.tris * 3);
-  const plateMesh = meshes.find((m) => m.geometry.attributes.uv);
-  assert.equal(nearMesh.visible, false, "down headless QB near body must be hidden from camera");
-  assert.equal(plateMesh.visible, false, "down headless QB number plate must be hidden");
-  assert.equal(farMesh.layers.mask & 1, 0, "down headless QB far body must stay off camera layer 0");
-  assert.ok((farMesh.layers.mask & (1 << 1)) !== 0, "down headless QB far body keeps shadow layer");
+  // When down in helmet view, his body and his number are not drawn; his
+  // shadow still is.
+  assert.deepEqual(partsOf(sk, model, state.qb.id).shows, { far: false, shadow: true, number: false, whole: false });
 
   // Nose tackle number plates bind purely to trunk bones (pelvis/spine), never clavicle/upperarm.
   const standPose = { pelvisF: 0, pelvisZ: 1.0, pitch: 0.06, roll: 0, twist: 0, headPitch: 0, headYaw: 0, feet: [[0, -0.13, 0.085], [0, 0.13, 0.085]], hands: [[0.06, -0.3, 0.98], [0.06, 0.3, 0.98]], fall: 0, kind: "stand" };
   sk.update([{ p: state.byId.d_RDT, pose: standPose, uni: sf, near: true }], 1);
-  const ntPlate = sk.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.uv);
-  const sj = ntPlate.geometry.attributes.skinIndex.array;
-  const sw = ntPlate.geometry.attributes.skinWeight.array;
+  const { skinIndex: sj, skinWeight: sw } = partsOf(sk, model, "d_RDT").plate;
   for (let i = 0; i < sj.length; i++) {
     if (sw[i] === 0) continue;
     const bn = model.head.bones[sj[i]].name;
@@ -729,7 +724,7 @@ test("U2: linemen have flat padded rear pants without a cleft, sturdy ankles, an
       const p = { id, side: pos === "DL" ? "D" : "O", pos, label, num: 70, x: 0, y: 0, facing: 0 };
       const b = looks.buildOf(p, u);
       const info = sk.update([{ p, pose, uni: u, build: b, near: true }], 1).get(id);
-      const whole = sk.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === model.tris * 3);
+      const { whole } = partsOf(sk, model, id);
       const posA = whole.geometry.attributes.position.array;
       const colA = whole.geometry.attributes.color.array;
       let maxY = 0;
@@ -893,16 +888,14 @@ test("U2 watertightness: rendering every stance and live pose from behind shows 
   // any enclosed interior background pixels (holes through the mesh).
   function renderBehind(p, pose, uni, checkCrease = false) {
     sk.update([{ p, x: p.x, y: p.y, pose, uni, build: looks.buildOf(p, uni), near: true }], 1);
-    sk.group.updateMatrixWorld(true);
-    const whole = sk.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === model.tris * 3);
-    const far = sk.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === model.far.tris * 3);
+    const { whole, far } = partsOf(sk, model, p.id);
     const posA = whole.geometry.attributes.position.array;
-    const farPosA = far.geometry.attributes.position.array;
+    const farPosA = far.position;
     const norA = whole.geometry.attributes.normal.array;
     const sjA = whole.geometry.attributes.skinIndex.array;
     const swA = whole.geometry.attributes.skinWeight.array;
-    const farSjA = far.geometry.attributes.skinIndex.array;
-    const farSwA = far.geometry.attributes.skinWeight.array;
+    const farSjA = far.skinIndex;
+    const farSwA = far.skinWeight;
 
     // 1. Welded seam peers must never split in position or skin weights (near & far).
     for (const [label, seams, pa, sja, swa] of [
@@ -924,8 +917,7 @@ test("U2 watertightness: rendering every stance and live pose from behind shows 
     }
 
     // 2. Skin vertices into world space using the real posed skeleton.
-    const nb = whole.skeleton.bones.length;
-    const skinMats = Array.from({ length: nb }, (_, j) => new THREE.Matrix4().multiplyMatrices(whole.skeleton.bones[j].matrixWorld, whole.skeleton.boneInverses[j]));
+    const skinMats = whole.skeleton.bones.map((_, j) => new THREE.Matrix4().fromArray(whole.skeleton.boneMatrices, j * 16));
     const n = model.verts;
     const wx = new Float32Array(n);
     const wy = new Float32Array(n);

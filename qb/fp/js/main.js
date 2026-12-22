@@ -2949,7 +2949,7 @@ function showMenu() {
           ? h("button", { class: "btn", type: "button", onclick: () => { const saved = savedDailyFor(prefs, dateKey, flow.currentBook()); newGame(saved ? { resume: saved } : { fresh: true }); } }, "Today's five")
           : null,
         h("button", { class: "btn", type: "button", onclick: () => showHelp() }, "Controls", kbd("?")),
-        h("a", { class: "btn", href: "/qb/" }, "Main game")
+        h("a", { class: "btn", href: "../" }, "Main game")
       ),
       h("details", { class: "fp-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))
     ),
@@ -2983,7 +2983,7 @@ function showSummary() {
       h("p", { class: "lede", text: `${s.comp}/${s.att} for ${Math.round(s.yds)} yards, ${s.td} TD, ${s.ints} INT. Passer rating ${rating.toFixed(1)}.` }),
       h("p", { class: "marks", text: marks }),
       h("ol", { class: "notes" }, g.snaps.map((x) => h("li", {}, h("b", { text: playText(x.grade.play) }), ` ${x.grade.label || x.result.kind} · ${x.concept} vs ${x.coverage}`))),
-      h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: again }, "Play it again", kbd("Space")), h("button", { class: "btn", type: "button", onclick: () => showMenu() }, "Menu"), h("a", { class: "btn", href: "/qb/" }, "Main game"))
+      h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: again }, "Play it again", kbd("Space")), h("button", { class: "btn", type: "button", onclick: () => showMenu() }, "Menu"), h("a", { class: "btn", href: "../" }, "Main game"))
     ),
     again
   );
@@ -2996,7 +2996,7 @@ function showUnsupported() {
       { class: "modal" },
       h("h1", { text: "First person needs WebGL 2" }),
       h("p", { class: "lede", text: "The first-person view draws real 3D, and this browser didn't give it a WebGL 2 context. Current Safari, Chrome, Edge and Firefox all have it; check that hardware acceleration is on." }),
-      h("div", { class: "cta" }, h("a", { class: "btn primary", href: "/qb/" }, "Play the main game"))
+      h("div", { class: "cta" }, h("a", { class: "btn primary", href: "../" }, "Play the main game"))
     )
   );
 }
