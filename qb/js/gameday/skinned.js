@@ -15,6 +15,11 @@ import { helmetChinstrap, createGearLayer } from "./gear.js";
 // He comes in two weights. The whole body (about 14,000 triangles) is drawn
 // for a player who is large on the screen. Everyone else, and every shadow,
 // is drawn from the far copy (about 3,000), which moves on the same bones.
+//
+// The bones are numbers, not three.js Bones: a frame moves some 1,400 of
+// them, and as objects each would be turned to its parent's space, made a
+// matrix and turned back again. update() has each one where it belongs in
+// the world already, so it writes the matrices the graphics card reads.
 
 // The layer the far copy sits on while it is only there to cast its
 // player's shadow. The scene's shadow cameras see this layer; the picture's
@@ -70,6 +75,24 @@ const HOLDS = { carry: 1, pocket: 1, load: 1, ride: 1 };
 const V3 = () => new THREE.Vector3();
 const a3 = (v) => new THREE.Vector3(v[0], v[1], v[2]);
 
+// Bone matrices as three.js hands them to its skinning: a skeleton of `count`
+// bones it has nothing to work out for. Whoever writes boneMatrices sets
+// boneTexture.needsUpdate, once a frame however many meshes are on it.
+const UNMOVED = new THREE.Matrix4();
+class BoneSheet extends THREE.Skeleton {
+  constructor(count) {
+    super(new Array(count).fill(null), new Array(count).fill(UNMOVED));
+    this.computeBoneTexture();
+  }
+  update() {}
+}
+// Never culled, and nothing for three.js to measure: asked how big a skinned
+// mesh is (to sort it) it would bend every corner of it in code.
+function still(mesh) {
+  mesh.frustumCulled = false;
+  mesh.boundingSphere = new THREE.Sphere();
+}
+
 // Unit axes from an aim direction and a pole: the aim, the pole made square
 // to it, and their cross.
 function frame(m, d, pole, e2, e3) {
@@ -96,26 +119,25 @@ export function createSkinned(opts) {
   };
   const parent = H.bones.map((b) => b.parent);
   const bq = H.bones.map((b) => new THREE.Quaternion(b.q[0], b.q[1], b.q[2], b.q[3]));
+  const bi = bq.map((q) => q.clone().invert());
   const bp = H.bones.map((b) => a3(b.p));
   const lq = [];
   const lp = [];
-  const inverses = [];
-  const one = new THREE.Vector3(1, 1, 1);
   for (let i = 0; i < nb; i++) {
     const p = parent[i];
     if (p < 0) {
       lq[i] = bq[i].clone();
       lp[i] = bp[i].clone();
     } else {
-      const inv = bq[p].clone().invert();
-      lq[i] = inv.clone().multiply(bq[i]);
-      lp[i] = bp[i].clone().sub(bp[p]).applyQuaternion(inv);
+      lq[i] = bi[p].clone().multiply(bq[i]);
+      lp[i] = bp[i].clone().sub(bp[p]).applyQuaternion(bi[p]);
     }
-    inverses[i] = new THREE.Matrix4().compose(bp[i], bq[i], one).invert();
   }
 
-  // The bones that are aimed, each with the bone it points at and the line
-  // that fixes its roll, as they are in the bind pose.
+  // The bones that are aimed. inv undoes how each lies in the bind pose (the
+  // bone it points at, and the line that fixes its roll); to and pole are
+  // where it points and its roll now. first: the first bone of an arm or a
+  // leg, whose whole limb is worked out when it is reached.
   const dirB = (a, b) => bp[B(b)].clone().sub(bp[B(a)]).normalize();
   const hipLine = dirB("thigh_l", "thigh_r");
   const shLine = dirB("upperarm_l", "upperarm_r");
@@ -126,31 +148,30 @@ export function createSkinned(opts) {
   const tm = new THREE.Matrix4();
   const e2 = V3();
   const e3 = V3();
-  const aimed = [];
-  const aim = (name, d, pole, key) => {
+  const byBone = new Array(nb).fill(null);
+  const aim = (name, d, pole, first = "", side = 0) => {
     const m = frame(new THREE.Matrix4(), d.clone(), pole.clone(), V3(), V3());
-    aimed.push({ i: B(name), inv: m.clone().transpose(), key });
+    return (byBone[B(name)] = { inv: new THREE.Quaternion().setFromRotationMatrix(m).invert(), first, side, to: V3(), pole: V3() });
   };
-  aim("pelvis", dirB("pelvis", "spine_01"), hipLine, "pelvis");
-  aim("spine_01", dirB("spine_01", "spine_02"), hipLine, "spine1");
-  aim("spine_02", dirB("spine_02", "spine_03"), hipLine, "spine2");
-  aim("spine_03", dirB("spine_03", "neck_01"), shLine, "chest");
-  aim("neck_01", dirB("neck_01", "Head"), shLine, "neck");
-  aim("Head", new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0), "head");
+  const trunk = {
+    pelvis: aim("pelvis", dirB("pelvis", "spine_01"), hipLine),
+    spine1: aim("spine_01", dirB("spine_01", "spine_02"), hipLine),
+    spine2: aim("spine_02", dirB("spine_02", "spine_03"), hipLine),
+    chest: aim("spine_03", dirB("spine_03", "neck_01"), shLine),
+    neck: aim("neck_01", dirB("neck_01", "Head"), shLine),
+    head: aim("Head", new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)),
+  };
   const limb = [];
   for (const s of ["l", "r"]) {
     const side = s === "l" ? 0 : 1;
     const legH = hinge(`thigh_${s}`, `calf_${s}`, `foot_${s}`, new THREE.Vector3(0, 1, 0));
     const armH = hinge(`upperarm_${s}`, `lowerarm_${s}`, `hand_${s}`, V3().crossVectors(dirB(`upperarm_${s}`, `lowerarm_${s}`), new THREE.Vector3(1, 0, 0)));
-    aim(`upperarm_${s}`, dirB(`upperarm_${s}`, `lowerarm_${s}`), armH, `arm${side}a`);
-    aim(`lowerarm_${s}`, dirB(`lowerarm_${s}`, `hand_${s}`), armH, `arm${side}b`);
-    aim(`thigh_${s}`, dirB(`thigh_${s}`, `calf_${s}`), legH, `leg${side}a`);
-    aim(`calf_${s}`, dirB(`calf_${s}`, `foot_${s}`), legH, `leg${side}b`);
-    aim(`foot_${s}`, dirB(`foot_${s}`, `ball_${s}`), legH, `leg${side}c`);
+    const arm = [aim(`upperarm_${s}`, dirB(`upperarm_${s}`, `lowerarm_${s}`), armH, "arm", side), aim(`lowerarm_${s}`, dirB(`lowerarm_${s}`, `hand_${s}`), armH)];
+    const leg = [aim(`thigh_${s}`, dirB(`thigh_${s}`, `calf_${s}`), legH, "leg", side), aim(`calf_${s}`, dirB(`calf_${s}`, `foot_${s}`), legH), aim(`foot_${s}`, dirB(`foot_${s}`, `ball_${s}`), legH)];
     // His arm from the shoulder to the elbow, and from there to the middle
     // of his palm, which is the point the joints call his hand.
     const span = (a, b) => bp[B(a)].distanceTo(bp[B(b)]);
-    limb[side] = { legH, armH, thigh: dirB(`thigh_${s}`, `calf_${s}`), upper: dirB(`upperarm_${s}`, `lowerarm_${s}`), iThigh: B(`thigh_${s}`), iCalf: B(`calf_${s}`), iFoot: B(`foot_${s}`), iHand: B(`hand_${s}`), iPalm: B(`middle_01_${s}`), thighLen: span(`thigh_${s}`, `calf_${s}`), shinLen: span(`calf_${s}`, `foot_${s}`), upperLen: span(`upperarm_${s}`, `lowerarm_${s}`), foreLen: span(`lowerarm_${s}`, `hand_${s}`) + span(`hand_${s}`, `middle_01_${s}`) * PALM };
+    limb[side] = { arm, leg, legH, armH, thigh: dirB(`thigh_${s}`, `calf_${s}`), upper: dirB(`upperarm_${s}`, `lowerarm_${s}`), iThigh: B(`thigh_${s}`), iCalf: B(`calf_${s}`), iFoot: B(`foot_${s}`), iHand: B(`hand_${s}`), iPalm: B(`middle_01_${s}`), thighLen: span(`thigh_${s}`, `calf_${s}`), shinLen: span(`calf_${s}`, `foot_${s}`), upperLen: span(`upperarm_${s}`, `lowerarm_${s}`), foreLen: span(`lowerarm_${s}`, `hand_${s}`) + span(`hand_${s}`, `middle_01_${s}`) * PALM };
   }
 
   // Fingers. Each knuckle bends about the line across the finger, toward the
@@ -170,12 +191,10 @@ export function createSkinned(opts) {
         const i = B(`${name}_0${j + 1}_${s}`);
         const along = V3().subVectors(bp[B(`${name}_0${j + 2}${j === 2 ? "_leaf" : ""}_${s}`)], bp[i]).normalize();
         const toward = name === "thumb" ? V3().subVectors(middle, bp[i]).normalize() : palmOut;
-        const axis = V3().crossVectors(along, toward).normalize().applyQuaternion(bq[i].clone().invert());
+        const axis = V3().crossVectors(along, toward).normalize().applyQuaternion(bi[i]);
         finger[i] = { side, joint: j, thumb: name === "thumb", axis };
       }
   }
-  const byBone = new Array(nb).fill(null);
-  for (const a of aimed) byBone[a.i] = a;
   const iPelvis = B("pelvis");
   const iNeck = B("neck_01");
   const iHead = B("Head");
@@ -195,7 +214,7 @@ export function createSkinned(opts) {
     hi.max(v);
   }
   const headMid = lo.clone().add(hi).multiplyScalar(0.5);
-  const headLocal = headMid.clone().sub(bp[iHead]).applyQuaternion(bq[iHead].clone().invert());
+  const headLocal = headMid.clone().sub(bp[iHead]).applyQuaternion(bi[iHead]);
   const helmetR = Math.max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z) * 0.5 * 1.27;
 
   const group = new THREE.Group();
@@ -327,27 +346,17 @@ export function createSkinned(opts) {
   };
   const nearWeights = smoothSeatWeights(model, nearWeld);
   const farWeights = smoothSeatWeights(model.far, farWeld);
-  // What every player's copy of a body shares: all but where its corners are
-  // (his build) and what color they are (his uniform and dress).
-  const shared = (m, meta, weights) => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("normal", new THREE.BufferAttribute(m.nor, 3, true));
-    g.setAttribute("skinIndex", new THREE.BufferAttribute(weights.sj, 4));
-    g.setAttribute("skinWeight", new THREE.BufferAttribute(weights.sw, 4, true));
-    g.setAttribute("aAlong", meta.along);
-    g.setIndex(new THREE.BufferAttribute(m.index, 1));
-    return g;
-  };
-  const base = shared(model, nearMeta, nearWeights);
-  const farBase = shared(model.far, farMeta, farWeights);
+  // What every player's whole body shares: all but where its corners are and
+  // how they face (his build) and what color they are (his uniform and dress).
+  const base = new THREE.BufferGeometry();
+  base.setAttribute("skinIndex", new THREE.BufferAttribute(nearWeights.sj, 4));
+  base.setAttribute("skinWeight", new THREE.BufferAttribute(nearWeights.sw, 4, true));
+  base.setAttribute("aAlong", nearMeta.along);
+  base.setIndex(new THREE.BufferAttribute(model.index, 1));
 
-  // The number plates, as one more small skinned mesh a player.
+  // The number plates' triangles.
   const PU = H.plate.u;
   const PV = H.plate.v;
-  const plates = new THREE.BufferGeometry();
-  plates.setAttribute("normal", new THREE.BufferAttribute(model.plate.nor, 3, true));
-  plates.setAttribute("skinIndex", new THREE.BufferAttribute(model.plate.sj, 4));
-  plates.setAttribute("skinWeight", new THREE.BufferAttribute(model.plate.sw, 4, true));
   const pi = [];
   for (let f = 0; f < 2; f++)
     for (let y = 0; y < PV - 1; y++)
@@ -355,7 +364,6 @@ export function createSkinned(opts) {
         const a = f * PU * PV + y * PU + x;
         pi.push(a, a + 1, a + PU, a + 1, a + PU + 1, a + PU);
       }
-  plates.setIndex(pi);
   // Precompute jersey triangles and bind-space plate extents so each build's
   // chest and back numbers keep an unwarped rectangular shape and constant
   // physical size while hugging the reshaped torso.
@@ -447,7 +455,7 @@ export function createSkinned(opts) {
       out[i * 3 + 1] = Math.max(-127, Math.min(127, Math.round((acc[g + 1] / l) * 127)));
       out[i * 3 + 2] = Math.max(-127, Math.min(127, Math.round((acc[g + 2] / l) * 127)));
     }
-    return new THREE.BufferAttribute(out, 3, true);
+    return out;
   };
   const projectPlates = (bodyArr, bodyNor, hScale, fallbackPos) => {
     const count = PU * PV * 2;
@@ -562,12 +570,7 @@ export function createSkinned(opts) {
         }
       }
     }
-    return {
-      pos: new THREE.BufferAttribute(pos, 3),
-      nor: new THREE.BufferAttribute(nor, 3, true),
-      sj: new THREE.BufferAttribute(sj, 4),
-      sw: new THREE.BufferAttribute(sw, 4, true),
-    };
+    return { pos, nor, sj, sw };
   };
   // Precompute smooth crew-neck collar Z targets for vertices on the zone-2/3
   // collar seam so jersey necklines read cleanly without triangle sawtooths.
@@ -599,7 +602,16 @@ export function createSkinned(opts) {
   const nearCollar = collarTarget(model);
   const farCollar = collarTarget(model.far);
 
+  // Each build, once: where the corners of both bodies are, how they face,
+  // and the plates laid on the chest and back. That is several milliseconds
+  // of work, so it is left in steps (sh.left) for prepare() to spread out;
+  // wholeShape() does whatever is left of them.
   const shapes = new Map();
+  const wholeShape = (b) => {
+    const sh = shapeOf(b);
+    while (sh.left.length) sh.left.shift()();
+    return sh;
+  };
   function shapeOf(b) {
     const belly = b.belly ?? Math.max(0, (b.d - 1.05) * 2.2);
     const thigh = b.thigh ?? b.limb;
@@ -608,6 +620,11 @@ export function createSkinned(opts) {
     const key = `${b.w}:${b.d}:${b.limb}:${belly}:${thigh}:${pad}:${hScale}`;
     let sh = shapes.get(key);
     if (sh) return sh;
+    // (A long session meets many teams: builds nobody is wearing go.)
+    if (shapes.size >= cap * 3) {
+      const worn = new Set(places.map((pl) => pl.shape));
+      for (const [k, old] of shapes) if (!worn.has(k)) shapes.delete(k);
+    }
     const wide = 1 + (b.w - 1) * 0.65;
     const deep = 1 + (b.d - 1) * 0.55;
     const armThick = 1 + (b.limb - 1) * 0.72;
@@ -777,19 +794,17 @@ export function createSkinned(opts) {
       }
       return out;
     };
-    const bodyArr = bend(model.pos, nearWeights.sj, nearWeights.sw, H.verts, 0, model.zone, nearCollar);
-    const farArr = bend(model.far.pos, farWeights.sj, farWeights.sw, model.far.verts, 0, model.far.zone, farCollar);
-    const bodyNorAttr = recomputeNormals(bodyArr, model.index, nearWeld, model.nor, nearWeights.sj, model.zone, H.verts);
-    const fallbackPlate = bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2, PU * PV);
-    const plate = projectPlates(bodyArr, bodyNorAttr.array, hScale, fallbackPlate);
-    sh = {
-      key,
-      body: new THREE.BufferAttribute(bodyArr, 3),
-      bodyNor: bodyNorAttr,
-      far: new THREE.BufferAttribute(farArr, 3),
-      farNor: recomputeNormals(farArr, model.far.index, farWeld, model.far.nor, farWeights.sj, model.far.zone, model.far.verts),
-      plate,
-    };
+    sh = { key, body: null, bodyNor: null, far: null, farNor: null, plate: null, left: null };
+    const put = (arr, itemSize, normalized) => new THREE.BufferAttribute(arr, itemSize, normalized);
+    sh.left = [
+      () => (sh.body = put(bend(model.pos, nearWeights.sj, nearWeights.sw, H.verts, 0, model.zone, nearCollar), 3)),
+      () => (sh.bodyNor = put(recomputeNormals(sh.body.array, model.index, nearWeld, model.nor, nearWeights.sj, model.zone, H.verts), 3, true)),
+      () => (sh.plate = projectPlates(sh.body.array, sh.bodyNor.array, hScale, bend(model.plate.pos, model.plate.sj, model.plate.sw, PU * PV * 2, PU * PV))),
+      () => {
+        sh.far = bend(model.far.pos, farWeights.sj, farWeights.sw, model.far.verts, 0, model.far.zone, farCollar);
+        sh.farNor = recomputeNormals(sh.far, model.far.index, farWeld, model.far.nor, farWeights.sj, model.far.zone, model.far.verts);
+      },
+    ];
     shapes.set(key, sh);
     return sh;
   }
@@ -808,11 +823,16 @@ export function createSkinned(opts) {
   const chinstrap = inst(helmetChinstrap(), opts.materials.cloth || opts.materials.stripe || opts.materials.helmet);
   const gearLayer = createGearLayer({ cap, shadows: !!opts.shadows, materials: opts.materials });
   group.add(gearLayer.group);
+  // (Whether instances have colors of their own is part of their program.
+  // Given them now, a part first worn in the middle of a play doesn't stop
+  // it to compile.)
+  for (const m of Object.values(gearLayer.parts)) m.setColorAt(0, new THREE.Color("#ffffff"));
   // Seen only by the lights: the helmet of the player the camera sits in,
-  // who is drawn without his head.
+  // who is drawn without his head, and everyone's bodies (below).
+  const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   let headShadow = null;
   if (opts.shadows) {
-    headShadow = new THREE.Mesh(helmetShell(), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    headShadow = new THREE.Mesh(helmetShell(), unseen);
     headShadow.layers.set(SHADOW_LAYER);
     headShadow.castShadow = true;
     headShadow.visible = false;
@@ -821,52 +841,153 @@ export function createSkinned(opts) {
     group.add(headShadow);
   }
 
-  const pool = [];
-  function player(n) {
-    if (pool[n]) return pool[n];
-    const bones = H.bones.map((b, i) => {
-      const bone = new THREE.Bone();
-      bone.name = b.name;
-      bone.position.copy(lp[i]);
-      bone.quaternion.copy(lq[i]);
-      return bone;
-    });
-    const holder = new THREE.Group();
-    bones.forEach((b, i) => (parent[i] < 0 ? holder : bones[parent[i]]).add(b));
-    const skeleton = new THREE.Skeleton(bones, inverses);
-    // One of the two bodies, on this player's bones.
-    const body = (from, verts) => {
-      const geo = new THREE.BufferGeometry();
-      for (const name of ["normal", "skinIndex", "skinWeight", "aAlong"]) geo.setAttribute(name, from.attributes[name]);
-      geo.setIndex(from.index);
-      const color = new THREE.BufferAttribute(new Float32Array(verts * 3), 3);
-      const band = new THREE.BufferAttribute(new Float32Array(verts * 2), 2);
-      const bandCol = new THREE.BufferAttribute(new Float32Array(verts * 3), 3);
-      geo.setAttribute("color", color);
-      geo.setAttribute("aBand", band);
-      geo.setAttribute("aBandCol", bandCol);
-      const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
-      mesh.frustumCulled = false;
-      mesh.receiveShadow = !!opts.shadows;
-      mesh.bind(skeleton, new THREE.Matrix4());
-      group.add(mesh);
-      return { mesh, color, band, bandCol };
-    };
-    group.add(holder);
-    // The far copy casts the shadow whichever body is drawn. The whole body
-    // is made the first time he is large enough on the screen to need it.
-    const far = body(farBase, model.far.verts);
-    far.mesh.castShadow = !!opts.shadows;
-    const pg = new THREE.BufferGeometry();
-    for (const name of ["normal", "skinIndex", "skinWeight"]) pg.setAttribute(name, plates.attributes[name]);
-    pg.setIndex(plates.index);
-    const uv = new THREE.BufferAttribute(new Float32Array(PU * PV * 4), 2);
-    pg.setAttribute("uv", uv);
-    const number = new THREE.SkinnedMesh(pg, opts.numbers.material);
-    number.frustumCulled = false;
-    number.bind(skeleton, new THREE.Matrix4());
-    group.add(number);
-    return (pool[n] = { bones, holder, far, near: null, makeNear: () => body(base, H.verts), number, uv, key: "" });
+  // Everyone's far copy is one mesh, everyone's numbers another, and what
+  // throws their shadows a third (the far copies again: the same corners
+  // under another list of who is in it). Each player has a place in them:
+  // his run of corners, on his run of bones. So the twenty-two are drawn in
+  // a call or two where they took one each.
+  const FAR_V = model.far.verts;
+  const FAR_I = model.far.tris * 3;
+  const PLATE_V = PU * PV * 2;
+  const PLATE_I = pi.length;
+  const bones = new BoneSheet(cap * nb);
+  const each = (src) => {
+    const out = new src.constructor(src.length * cap);
+    for (let n = 0; n < cap; n++) out.set(src, n * src.length);
+    return out;
+  };
+  const eachIndex = (index, verts) => {
+    const out = new (verts * cap > 65535 ? Uint32Array : Uint16Array)(index.length * cap);
+    for (let n = 0; n < cap; n++) for (let i = 0; i < index.length; i++) out[n * index.length + i] = index[i] + n * verts;
+    return new THREE.BufferAttribute(out, 1);
+  };
+  const onBones = (out, n, sj) => {
+    for (let i = 0; i < sj.length; i++) out[n * sj.length + i] = sj[i] + n * nb;
+  };
+  const eachBones = (sj) => {
+    const out = new Uint16Array(sj.length * cap);
+    for (let n = 0; n < cap; n++) onBones(out, n, sj);
+    return new THREE.BufferAttribute(out, 4);
+  };
+  const crowd = (attributes, index, material) => {
+    const geo = new THREE.BufferGeometry();
+    for (const [name, a] of Object.entries(attributes)) geo.setAttribute(name, a);
+    geo.setIndex(index);
+    // (A list of one material: three.js then draws the geometry's groups,
+    // which say whose places are in the picture.)
+    const mesh = new THREE.SkinnedMesh(geo, [material]);
+    mesh.bind(bones, new THREE.Matrix4());
+    still(mesh);
+    mesh.visible = false;
+    group.add(mesh);
+    return mesh;
+  };
+  const farIndex = eachIndex(model.far.index, FAR_V);
+  const farAttrs = {
+    position: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
+    normal: new THREE.BufferAttribute(new Int8Array(cap * FAR_V * 3), 3, true),
+    skinIndex: eachBones(farWeights.sj),
+    skinWeight: new THREE.BufferAttribute(each(farWeights.sw), 4, true),
+    aAlong: new THREE.BufferAttribute(each(farMeta.along.array), 1),
+    color: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
+    aBand: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 2), 2),
+    aBandCol: new THREE.BufferAttribute(new Float32Array(cap * FAR_V * 3), 3),
+  };
+  const farBodies = crowd(farAttrs, farIndex, opts.materials.body);
+  farBodies.name = "far bodies";
+  farBodies.receiveShadow = !!opts.shadows;
+  let shades = null;
+  if (opts.shadows) {
+    shades = crowd({ position: farAttrs.position, skinIndex: farAttrs.skinIndex, skinWeight: farAttrs.skinWeight }, farIndex, unseen);
+    shades.name = "body shadows";
+    shades.layers.set(SHADOW_LAYER);
+    shades.castShadow = true;
+  }
+  const plateAttrs = {
+    position: new THREE.BufferAttribute(new Float32Array(cap * PLATE_V * 3), 3),
+    normal: new THREE.BufferAttribute(new Int8Array(cap * PLATE_V * 3), 3, true),
+    skinIndex: eachBones(model.plate.sj),
+    skinWeight: new THREE.BufferAttribute(each(model.plate.sw), 4, true),
+    uv: new THREE.BufferAttribute(new Float32Array(cap * PLATE_V * 2), 2),
+  };
+  const numbers = crowd(plateAttrs, eachIndex(pi, PLATE_V), opts.numbers.material);
+  numbers.name = "numbers";
+
+  // Whose places a mesh draws: runs of neighbors, each one call.
+  const drawRuns = (mesh, on, was, per) => {
+    let same = true;
+    for (let n = 0; n < cap && same; n++) same = on[n] === was[n];
+    if (same) return;
+    was.set(on);
+    const geo = mesh.geometry;
+    geo.clearGroups();
+    for (let n = 0; n < cap; n++) {
+      if (!on[n]) continue;
+      const from = n;
+      while (n + 1 < cap && on[n + 1]) n++;
+      geo.addGroup(from * per, (n + 1 - from) * per, 0);
+    }
+    mesh.visible = geo.groups.length > 0;
+  };
+  const show = { far: new Uint8Array(cap), shade: new Uint8Array(cap), number: new Uint8Array(cap) };
+  const shown = { far: new Uint8Array(cap), shade: new Uint8Array(cap), number: new Uint8Array(cap) };
+
+  // Uploads one player's part of an attribute everyone shares.
+  const touch = (a, n) => {
+    const per = a.array.length / cap;
+    a.addUpdateRange(n * per, per);
+    a.needsUpdate = true;
+  };
+
+  // The places. A player keeps his while he is on the field, whoever else
+  // comes and goes from the list, so nobody is dressed again mid-play.
+  // look: what he is wearing there; dressed: how many times that has changed.
+  const places = Array.from({ length: cap }, (_, n) => ({ n, id: undefined, at: 0, look: {}, gear: null, shape: "", dressed: 0, near: null, bones: bones.boneMatrices.subarray(n * nb * 16, (n + 1) * nb * 16) }));
+  const placeOf = new Map();
+  let seating = 0;
+  function seat(list) {
+    seating++;
+    let fresh = false;
+    for (const it of list) {
+      const pl = placeOf.get(it.p.id);
+      if (pl) pl.at = seating;
+      else fresh = true;
+    }
+    if (!fresh) return;
+    for (const it of list) {
+      if (placeOf.has(it.p.id)) continue;
+      // The one empty the longest. (With more in the list than places, the
+      // last of them aren't drawn: opts.capacity is everyone there can be.)
+      let pl = null;
+      for (const c of places) if (c.at !== seating && (!pl || c.at < pl.at)) pl = c;
+      if (!pl) return;
+      placeOf.delete(pl.id);
+      pl.id = it.p.id;
+      pl.at = seating;
+      placeOf.set(pl.id, pl);
+    }
+  }
+
+  // A player's whole body, on bones of his own. It is made the first time he
+  // is large enough on the screen to need it, or before that by prepare().
+  function nearBody(pl) {
+    const geo = new THREE.BufferGeometry();
+    for (const name of ["skinIndex", "skinWeight", "aAlong"]) geo.setAttribute(name, base.attributes[name]);
+    geo.setIndex(base.index);
+    const color = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
+    const band = new THREE.BufferAttribute(new Float32Array(H.verts * 2), 2);
+    const bandCol = new THREE.BufferAttribute(new Float32Array(H.verts * 3), 3);
+    geo.setAttribute("color", color);
+    geo.setAttribute("aBand", band);
+    geo.setAttribute("aBandCol", bandCol);
+    const mesh = new THREE.SkinnedMesh(geo, opts.materials.body);
+    mesh.name = "whole body";
+    mesh.receiveShadow = farBodies.receiveShadow;
+    mesh.bind(new BoneSheet(nb), new THREE.Matrix4());
+    still(mesh);
+    mesh.visible = false;
+    group.add(mesh);
+    return (pl.near = { mesh, color, band, bandCol, dressed: -1 });
   }
 
   const tmpC = new THREE.Color();
@@ -880,11 +1001,10 @@ export function createSkinned(opts) {
     if (style === "bicep") return [0.29, 0.37];
     return [10, 9];
   };
-  // His build, uniform, and per-player dress on one of his bodies.
-  function wear(part, it, m, meta, position, normal) {
+  // His uniform and per-player dress on one of his bodies: the colors of its
+  // corners, written from corner `at` on.
+  function wear(it, m, meta, arr, bArr, bcArr, at) {
     const u = it.uni;
-    part.mesh.geometry.setAttribute("position", position);
-    if (normal) part.mesh.geometry.setAttribute("normal", normal);
     const dr = it.dress || (it.dress = dressOf(it.p, u, { cold: it.cold }));
     const trim = u.trim || u.jersey;
     const pal = [u.pants, u.socks, u.jersey, dr.skin, dr.cleat, dr.skin, "#1c120c", "#e6e3da", trim, trim].map(rgbOf);
@@ -912,9 +1032,6 @@ export function createSkinned(opts) {
       legCol = spatC;
     }
 
-    const arr = part.color.array;
-    const bArr = part.band.array;
-    const bcArr = part.bandCol.array;
     const tag = meta.tag;
     for (let n = 0; n < m.verts; n++) {
       const z = m.zone[n];
@@ -962,50 +1079,118 @@ export function createSkinned(opts) {
           lit += (Math.max(lit, 0.97) - lit) * lift;
         }
       }
-      arr[n * 3] = c[0] * lit;
-      arr[n * 3 + 1] = c[1] * lit;
-      arr[n * 3 + 2] = c[2] * lit;
-      bArr[n * 2] = blo;
-      bArr[n * 2 + 1] = bhi;
-      bcArr[n * 3] = bc[0] * lit;
-      bcArr[n * 3 + 1] = bc[1] * lit;
-      bcArr[n * 3 + 2] = bc[2] * lit;
+      const o = at + n;
+      arr[o * 3] = c[0] * lit;
+      arr[o * 3 + 1] = c[1] * lit;
+      arr[o * 3 + 2] = c[2] * lit;
+      bArr[o * 2] = blo;
+      bArr[o * 2 + 1] = bhi;
+      bcArr[o * 3] = bc[0] * lit;
+      bcArr[o * 3 + 1] = bc[1] * lit;
+      bcArr[o * 3 + 2] = bc[2] * lit;
     }
-    part.color.needsUpdate = true;
-    part.band.needsUpdate = true;
-    part.bandCol.needsUpdate = true;
   }
-  function paint(pl, it) {
-    const sh = shapeOf(it.build);
-    wear(pl.far, it, model.far, farMeta, sh.far, sh.farNor);
-    if (pl.near) wear(pl.near, it, model, nearMeta, sh.body, sh.bodyNor);
-    pl.number.geometry.setAttribute("position", sh.plate.pos);
-    pl.number.geometry.setAttribute("normal", sh.plate.nor);
-    pl.number.geometry.setAttribute("skinIndex", sh.plate.sj);
-    pl.number.geometry.setAttribute("skinWeight", sh.plate.sw);
+
+  // Whether a place already holds this player as he is dressed and built now.
+  const LOOK = ["team", "jersey", "pants", "socks", "trim", "stripe", "shoe", "glove", "skin"];
+  const BUILD = ["w", "d", "limb", "belly", "thigh", "pad", "h", "group"];
+  function wearing(pl, it, b) {
+    const at = pl.look;
+    let same = at.id === it.p.id && at.num === it.p.num && at.side === it.p.side && at.cold === !!it.cold && at.version === opts.numbers.version;
+    for (let i = 0; i < LOOK.length && same; i++) same = at[LOOK[i]] === it.uni[LOOK[i]];
+    for (let i = 0; i < BUILD.length && same; i++) same = at[BUILD[i]] === b[BUILD[i]];
+    return same;
+  }
+
+  // Dresses his far copy and his numbers, in his place.
+  function paint(pl, it, b, sh) {
+    const n = pl.n;
+    Object.assign(pl.look, { id: it.p.id, num: it.p.num, side: it.p.side, cold: !!it.cold, version: opts.numbers.version });
+    for (const f of LOOK) pl.look[f] = it.uni[f];
+    for (const f of BUILD) pl.look[f] = b[f];
+    pl.shape = sh.key;
+    pl.dressed++;
+    pl.gear = gearOf(it.p, it.uni, { cold: it.cold });
+    it.dress = dressOf(it.p, it.uni, { cold: it.cold });
+    farAttrs.position.array.set(sh.far, n * FAR_V * 3);
+    farAttrs.normal.array.set(sh.farNor, n * FAR_V * 3);
+    wear(it, model.far, farMeta, farAttrs.color.array, farAttrs.aBand.array, farAttrs.aBandCol.array, n * FAR_V);
+    for (const name of ["position", "normal", "color", "aBand", "aBandCol"]) touch(farAttrs[name], n);
+    plateAttrs.position.array.set(sh.plate.pos, n * PLATE_V * 3);
+    plateAttrs.normal.array.set(sh.plate.nor, n * PLATE_V * 3);
+    onBones(plateAttrs.skinIndex.array, n, sh.plate.sj);
+    plateAttrs.skinWeight.array.set(sh.plate.sw, n * PLATE_V * 4);
     // His number's cell on the sheet, on both plates.
     const [cu, cv, cw, ch] = opts.numbers.cell(it.p.side, Math.max(0, Math.min(99, it.p.num || 0)));
-    let q = 0;
+    let q = n * PLATE_V * 2;
     for (let f = 0; f < 2; f++)
       for (let y = 0; y < PV; y++)
         for (let x = 0; x < PU; x++) {
-          pl.uv.array[q++] = cu + (x / (PU - 1)) * cw;
-          pl.uv.array[q++] = cv + (y / (PV - 1)) * ch;
+          plateAttrs.uv.array[q++] = cu + (x / (PU - 1)) * cw;
+          plateAttrs.uv.array[q++] = cv + (y / (PV - 1)) * ch;
         }
-    pl.uv.needsUpdate = true;
+    for (const a of Object.values(plateAttrs)) touch(a, n);
+  }
+  function paintNear(pl, it, sh) {
+    const near = pl.near;
+    near.mesh.geometry.setAttribute("position", sh.body);
+    near.mesh.geometry.setAttribute("normal", sh.bodyNor);
+    wear(it, model, nearMeta, near.color.array, near.band.array, near.bandCol.array, 0);
+    near.color.needsUpdate = true;
+    near.band.needsUpdate = true;
+    near.bandCol.needsUpdate = true;
+    near.dressed = pl.dressed;
+  }
+
+  // Does what drawing `list` will ask for ahead of time (each man's build,
+  // his far copy dressed, and the whole body of anyone whose `soon` is set),
+  // a piece at a time until about `ms` have gone by. Says whether all of it
+  // is done.
+  function prepare(list, ms) {
+    const until = performance.now() + ms;
+    seat(list);
+    for (const it of list) {
+      const pl = placeOf.get(it.p.id);
+      if (!pl) continue;
+      const b = it.build || (it.build = buildOf(it.p, it.uni));
+      const far = wearing(pl, it, b);
+      const near = !it.soon || (pl.near && pl.near.dressed === pl.dressed);
+      if (far && near) continue;
+      const sh = shapeOf(b);
+      while (sh.left.length) {
+        sh.left.shift()();
+        if (performance.now() >= until) return false;
+      }
+      if (!far) {
+        paint(pl, it, b, sh);
+        if (performance.now() >= until) return false;
+      }
+      if (it.soon) {
+        if (!pl.near) nearBody(pl);
+        paintNear(pl, it, sh);
+        if (performance.now() >= until) return false;
+      }
+    }
+    return true;
   }
 
   const qw = Array.from({ length: nb }, () => new THREE.Quaternion());
   const pw = Array.from({ length: nb }, () => V3());
-  const qa = new THREE.Quaternion();
+  // Each bone's turn from the bind pose, how much it is scaled, and where it
+  // sits once the bones above it are (only a headless man's are).
+  const turn = Array.from({ length: nb }, () => new THREE.Quaternion());
+  const size = new Float64Array(nb);
+  const sits = Array.from({ length: nb }, () => V3());
   const qf = new THREE.Quaternion();
   const grip = [0, 0];
   const S = V3();
   const T = V3();
   const u = V3();
   const E = V3();
-  const qPelvis = new THREE.Quaternion();
-  const qChest = new THREE.Quaternion();
+  const up = V3();
+  const fw = V3();
+  const headR = V3();
+  const hc = V3();
   const qs = new THREE.Quaternion();
   const d = V3();
   const d2 = V3();
@@ -1017,6 +1202,41 @@ export function createSkinned(opts) {
   const drawn = { near: 0, far: 0 };
   const mix = (out, a, b, k) => out.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k).normalize();
   const dirOf = (out, a, b) => out.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+  const put = (out, v) => {
+    out[0] = v.x;
+    out[1] = v.y;
+    out[2] = v.z;
+    return out;
+  };
+  // What a player's gear hangs from, filled in for each in turn.
+  const at3 = () => [0, 0, 0];
+  const rt = at3();
+  const u2 = at3();
+  const f3 = at3();
+  const hung = {
+    p: null,
+    b: null,
+    uni: null,
+    gear: null,
+    k: 1,
+    head: { rt, u2, fw: f3, hc: at3(), hr: 0 },
+    pelvis: at3(),
+    spine: null,
+    hipRight: null,
+    knees: [{ hip: at3(), knee: at3(), ankle: at3() }, { hip: at3(), knee: at3(), ankle: at3() }],
+    leftArm: { elbow: at3(), wrist: at3() },
+    headless: false,
+    bare: false,
+  };
+  const inHands = { arms: [{ hand: null }, { hand: null }] };
+  // The uniform colors each helmet was last painted.
+  const shellOf = new Array(cap).fill("");
+  const stripeOf = new Array(cap).fill("");
+  for (let n = 0; n < cap; n++) {
+    shell.setColorAt(n, tmpC.set("#ffffff"));
+    stripe.setColorAt(n, tmpC);
+    chinstrap.setColorAt(n, tmpC.set("#f2f2ed"));
+  }
 
   // The knee's or elbow's axis: square to the two bones where the joint is
   // bent, and where it is straight, wherever the limb's swing from the bind
@@ -1029,162 +1249,235 @@ export function createSkinned(opts) {
     return out.addScaledVector(t2, 0.35).normalize();
   }
 
+  // Writes a bone's matrix, as three.js's Skeleton would: the turn and scale
+  // from the bind pose about where the bone was in it (b), moved to `p`.
+  function write(out, o, q, s, k, p, b) {
+    const sk = s * k;
+    const x2 = q.x + q.x;
+    const y2 = q.y + q.y;
+    const z2 = q.z + q.z;
+    const xx = q.x * x2;
+    const xy = q.x * y2;
+    const xz = q.x * z2;
+    const yy = q.y * y2;
+    const yz = q.y * z2;
+    const zz = q.z * z2;
+    const wx = q.w * x2;
+    const wy = q.w * y2;
+    const wz = q.w * z2;
+    const m0 = (1 - yy - zz) * sk;
+    const m1 = (xy + wz) * sk;
+    const m2 = (xz - wy) * sk;
+    const m4 = (xy - wz) * sk;
+    const m5 = (1 - xx - zz) * sk;
+    const m6 = (yz + wx) * sk;
+    const m8 = (xz + wy) * sk;
+    const m9 = (yz - wx) * sk;
+    const m10 = (1 - xx - yy) * sk;
+    out[o] = m0;
+    out[o + 1] = m1;
+    out[o + 2] = m2;
+    out[o + 3] = 0;
+    out[o + 4] = m4;
+    out[o + 5] = m5;
+    out[o + 6] = m6;
+    out[o + 7] = 0;
+    out[o + 8] = m8;
+    out[o + 9] = m9;
+    out[o + 10] = m10;
+    out[o + 11] = 0;
+    out[o + 12] = p.x * k - (m0 * b.x + m4 * b.y + m8 * b.z);
+    out[o + 13] = p.y * k - (m1 * b.x + m5 * b.y + m9 * b.z);
+    out[o + 14] = p.z * k - (m2 * b.x + m6 * b.y + m10 * b.z);
+    out[o + 15] = 1;
+  }
+
+  // His arm is not the joints' arm: the bones are other lengths and his
+  // shoulder sits where his own frame puts it. So it is solved again, from
+  // his shoulder, to put the middle of his palm where the joints have the
+  // hand, with the elbow on the side theirs is.
+  function arm(L, from, J, k) {
+    S.copy(from).multiplyScalar(k);
+    T.set(J.hand[0], J.hand[1], J.hand[2]);
+    const la = L.upperLen * k;
+    const lb = L.foreLen * k;
+    u.subVectors(T, S);
+    const far = u.length();
+    const reach = Math.max(Math.abs(la - lb) + 1e-3, Math.min(la + lb - 1e-3, far));
+    if (far > 1e-6) u.multiplyScalar(1 / far);
+    else u.set(J.elbow[0] - J.sh[0], J.elbow[1] - J.sh[1], J.elbow[2] - J.sh[2]).normalize();
+    const along = (la * la - lb * lb + reach * reach) / (2 * reach);
+    const out = Math.sqrt(Math.max(0, la * la - along * along));
+    E.set(J.elbow[0], J.elbow[1], J.elbow[2]).sub(S);
+    E.addScaledVector(u, -E.dot(u));
+    if (E.lengthSq() < 1e-8) E.set(0, 0, -1).addScaledVector(u, u.z);
+    E.normalize().multiplyScalar(out).addScaledVector(u, along);
+    d.copy(E).normalize();
+    d2.copy(u).multiplyScalar(reach).sub(E).normalize();
+    bend(pole, d, d2, L.upper, L.armH, turn[iChest]);
+    L.arm[0].to.copy(d);
+    L.arm[0].pole.copy(pole);
+    L.arm[1].to.copy(d2);
+    L.arm[1].pole.copy(pole);
+  }
+  function leg(L, J) {
+    dirOf(d, J.hip, J.knee);
+    dirOf(d2, J.knee, J.ankle);
+    bend(pole, d, d2, L.thigh, L.legH, turn[iPelvis]);
+    L.leg[0].to.copy(d);
+    L.leg[0].pole.copy(pole);
+    L.leg[1].to.copy(d2);
+    L.leg[1].pole.copy(pole);
+    dirOf(L.leg[2].to, J.ankle, J.toe);
+    L.leg[2].pole.copy(pole);
+  }
+
+  // Works out one player's bones from his joints J and writes them into his
+  // place. fingers: whether his hands are close enough to see them bend.
+  function pose(out, J, k, fingers, headless) {
+    // What each aimed bone points along, and the line that fixes its roll.
+    headR.crossVectors(fw, up).normalize();
+    trunk.pelvis.to.fromArray(J.spine);
+    trunk.pelvis.pole.fromArray(J.hipRight);
+    trunk.spine1.to.fromArray(J.spine);
+    mix(trunk.spine1.pole, J.hipRight, J.right, 0.33);
+    trunk.spine2.to.fromArray(J.spine);
+    mix(trunk.spine2.pole, J.hipRight, J.right, 0.66);
+    trunk.chest.to.fromArray(J.spine);
+    trunk.chest.pole.fromArray(J.right);
+    mix(trunk.neck.to, J.spine, J.headUp, 0.5);
+    mix(trunk.neck.pole, J.right, put(rt, headR), 0.5);
+    trunk.head.to.copy(up);
+    trunk.head.pole.copy(headR);
+
+    for (let i = 0; i < nb; i++) {
+      const a = byBone[i];
+      const par = parent[i];
+      // Where the bone sits follows from the bones above it.
+      if (par < 0) pw[i].copy(bp[i]);
+      else if (i === iPelvis) pw[i].set(J.pelvis[0] / k, J.pelvis[1] / k, J.pelvis[2] / k);
+      else pw[i].copy(lp[i]).applyQuaternion(qw[par]).add(pw[par]);
+      if (a) {
+        // Limbs are worked out once the body they hang from is known.
+        if (a.first === "arm") arm(limb[a.side], pw[i], J.arms[a.side], k);
+        else if (a.first === "leg") leg(limb[a.side], J.legs[a.side]);
+        turn[i].setFromRotationMatrix(frame(tm, a.to, a.pole, e2, e3)).multiply(a.inv);
+        qw[i].multiplyQuaternions(turn[i], bq[i]);
+        if (i === iPelvis) {
+          // His lower foot goes where the joints have theirs: his legs
+          // are not quite the joints' lengths, so his hips ride that
+          // much higher or lower, and everything above them with them.
+          let low = Infinity;
+          for (let side = 0; side < 2; side++) {
+            const L = limb[side];
+            const g = J.legs[side];
+            const z = pw[i].z + t1.copy(lp[L.iThigh]).applyQuaternion(qw[i]).z + dirOf(d, g.hip, g.knee).z * L.thighLen + dirOf(d2, g.knee, g.ankle).z * L.shinLen;
+            low = Math.min(low, z);
+          }
+          pw[i].z += Math.min(J.legs[0].ankle[2], J.legs[1].ankle[2]) / k - low;
+        }
+      } else if (par < 0) {
+        qw[i].copy(bq[i]);
+        turn[i].identity();
+      } else {
+        qw[i].multiplyQuaternions(qw[par], lq[i]);
+        // (Fingers are too small to see on the far copy: left straight.)
+        const f = fingers ? finger[i] : null;
+        if (f) {
+          const g = grip[f.side];
+          const open = (f.thumb ? CURL.thumbOpen : CURL.open)[f.joint];
+          const ball = (f.thumb ? CURL.thumbBall : CURL.ball)[f.joint];
+          qw[i].multiply(qf.setFromAxisAngle(f.axis, open + (ball - open) * g));
+          turn[i].multiplyQuaternions(qw[i], bi[i]);
+        } else turn[i].copy(turn[par]);
+      }
+      // The player the camera sits in has no head: it is drawn down to
+      // nothing at the top of his neck, on both bodies.
+      const above = par < 0 ? 1 : size[par];
+      size[i] = headless && i === iNeck ? above * 0.05 : headless && i === iHead ? above * NO_HEAD : above;
+      if (above === 1) sits[i].copy(pw[i]);
+      else sits[i].copy(lp[i]).multiplyScalar(above).applyQuaternion(qw[par]).add(sits[par]);
+      write(out, i * 16, turn[i], size[i], k, sits[i], bp[i]);
+    }
+  }
+
+  const scaled = (out, v, k) => {
+    out[0] = v.x * k;
+    out[1] = v.y * k;
+    out[2] = v.z * k;
+    return out;
+  };
+  const palm = (side, k) => {
+    const w = pw[limb[side].iHand];
+    const m = pw[limb[side].iPalm];
+    return [(w.x + (m.x - w.x) * PALM) * k, (w.y + (m.y - w.y) * PALM) * k, (w.z + (m.z - w.z) * PALM) * k];
+  };
+
   // list: as bodies.update takes it, and each item's `near` says he is large
-  // enough on the screen for the whole body. Returns the same Map.
-  function update(list, scale = 1) {
+  // enough on the screen for the whole body. builds: how many whole bodies
+  // may be made or dressed for it now; anyone past that is drawn from his
+  // far copy until a later call. Returns the same Map each time. (What is in
+  // it is new each time: the caller may keep where a man's eyes were.)
+  function update(list, scale = 1, builds = Infinity) {
     info.clear();
     drawn.near = 0;
     drawn.far = 0;
     if (headShadow) headShadow.visible = false;
+    show.far.fill(0);
+    show.shade.fill(0);
+    show.number.fill(0);
+    for (const pl of places) if (pl.near) pl.near.mesh.visible = false;
     gearLayer.begin();
-    list.forEach((it, n) => {
+    seat(list);
+    let painted = false;
+    let n = -1;
+    for (const it of list) {
       const p = it.p;
+      const pl = placeOf.get(p.id);
+      if (!pl) continue;
+      n++;
       const b = it.build || (it.build = buildOf(p, it.uni));
       const J = it.J || solve(it.pose, p, b, scale, it.x ?? p.x, it.y ?? p.y);
       const k = J.k;
-      const pl = player(n);
-      const key = `${it.uni.team || ""}:${p.id}:${p.num}:${p.side}:${it.uni.jersey}:${it.uni.pants}:${it.uni.socks}:${it.uni.trim}:${it.uni.stripe}:${it.uni.shoe}:${it.uni.glove}:${it.uni.skin}:${it.cold ? 1 : 0}:${b.w}:${b.d}:${b.limb}:${b.belly ?? 0}:${b.thigh ?? b.limb}:${b.pad ?? 0.6}:${b.h ?? 1}:${opts.numbers.version}`;
-      if (key !== pl.key) {
-        pl.key = key;
-        it.dress = dressOf(p, it.uni, { cold: it.cold });
-        paint(pl, it);
-      }
-      if (it.near && !pl.near) {
-        pl.near = pl.makeNear();
-        const sh = shapeOf(b);
-        wear(pl.near, it, model, nearMeta, sh.body, sh.bodyNor);
-      }
+      if (!wearing(pl, it, b)) paint(pl, it, b, wholeShape(b));
       // One body in the picture; the far copy alone in the shadow pass.
       const hideBody = !!(it.headless && (it.hideBody || it.pose.kind === "down"));
-      const near = !!it.near && !hideBody;
-      if (pl.near) pl.near.mesh.visible = near;
-      pl.far.mesh.visible = true;
-      pl.far.mesh.layers.mask = hideBody || near ? 1 << SHADOW_LAYER : 1 | (1 << SHADOW_LAYER);
-      if (!hideBody) drawn[near ? "near" : "far"]++;
-      pl.number.visible = !hideBody;
-      pl.holder.scale.setScalar(k);
-
-      // What each aimed bone points along, and the line that fixes its roll.
-      const want = {};
-      const set = (name, aimTo, poleTo) => (want[name] = [aimTo.clone(), poleTo.clone()]);
-      const spine = a3(J.spine);
-      const hipR = a3(J.hipRight);
-      const shR = a3(J.right);
-      const up = a3(J.headUp);
-      const fw = a3(J.headFwd);
-      const headR = V3().crossVectors(fw, up).normalize();
-      set("pelvis", spine, hipR);
-      set("spine1", spine, mix(V3(), J.hipRight, J.right, 0.33));
-      set("spine2", spine, mix(V3(), J.hipRight, J.right, 0.66));
-      set("chest", spine, shR);
-      set("neck", mix(V3(), J.spine, J.headUp, 0.5), mix(V3(), J.right, [headR.x, headR.y, headR.z], 0.5));
-      set("head", up, headR);
+      let near = !!it.near && !hideBody;
+      if (near && !(pl.near && pl.near.dressed === pl.dressed)) {
+        if (builds-- > 0) {
+          if (!pl.near) nearBody(pl);
+          paintNear(pl, it, wholeShape(b));
+        } else near = false;
+      }
+      show.shade[pl.n] = 1;
+      if (!hideBody) {
+        show.number[pl.n] = 1;
+        if (!near) show.far[pl.n] = 1;
+        drawn[near ? "near" : "far"]++;
+      }
 
       // Hands: closed round the ball when he has it (the right, and the left
       // too when both are on it), hanging open otherwise.
       const has = HOLDS[it.pose.kind] ? 1 : 0;
       grip[0] = has && it.pose.grip === "both" ? 1 : 0;
       grip[1] = has;
-
-      for (let i = 0; i < nb; i++) {
-        const a = byBone[i];
-        const par = parent[i];
-        // Where the bone sits follows from the bones above it.
-        if (par < 0) pw[i].copy(bp[i]);
-        else if (i === iPelvis) pw[i].set(J.pelvis[0] / k, J.pelvis[1] / k, J.pelvis[2] / k);
-        else pw[i].copy(lp[i]).applyQuaternion(qw[par]).add(pw[par]);
-        if (a) {
-          if (a.key.startsWith("leg") || a.key.startsWith("arm")) {
-            // Limbs are worked out once the body they hang from is known.
-            const side = Number(a.key[3]);
-            const L = limb[side];
-            if (a.key.endsWith("a")) {
-              if (a.key.startsWith("leg")) {
-                const leg = J.legs[side];
-                dirOf(d, leg.hip, leg.knee);
-                dirOf(d2, leg.knee, leg.ankle);
-                bend(pole, d, d2, L.thigh, L.legH, qPelvis);
-                want[`leg${side}a`] = [d.clone(), pole.clone()];
-                want[`leg${side}b`] = [d2.clone(), pole.clone()];
-                want[`leg${side}c`] = [dirOf(V3(), leg.ankle, leg.toe), pole.clone()];
-              } else {
-                // His arm is not the joints' arm: the bones are other
-                // lengths and his shoulder sits where his own frame puts it.
-                // So it is solved again, from his shoulder, to put the middle
-                // of his palm where the joints have the hand, with the elbow
-                // on the side theirs is.
-                const arm = J.arms[side];
-                S.copy(pw[i]).multiplyScalar(k);
-                T.set(arm.hand[0], arm.hand[1], arm.hand[2]);
-                const la = L.upperLen * k;
-                const lb = L.foreLen * k;
-                u.subVectors(T, S);
-                const far = u.length();
-                const reach = Math.max(Math.abs(la - lb) + 1e-3, Math.min(la + lb - 1e-3, far));
-                if (far > 1e-6) u.multiplyScalar(1 / far);
-                else u.set(arm.elbow[0] - arm.sh[0], arm.elbow[1] - arm.sh[1], arm.elbow[2] - arm.sh[2]).normalize();
-                const along = (la * la - lb * lb + reach * reach) / (2 * reach);
-                const out = Math.sqrt(Math.max(0, la * la - along * along));
-                E.set(arm.elbow[0], arm.elbow[1], arm.elbow[2]).sub(S);
-                E.addScaledVector(u, -E.dot(u));
-                if (E.lengthSq() < 1e-8) E.set(0, 0, -1).addScaledVector(u, u.z);
-                E.normalize().multiplyScalar(out).addScaledVector(u, along);
-                d.copy(E).normalize();
-                d2.copy(u).multiplyScalar(reach).sub(E).normalize();
-                bend(pole, d, d2, L.upper, L.armH, qChest);
-                want[`arm${side}a`] = [d.clone(), pole.clone()];
-                want[`arm${side}b`] = [d2.clone(), pole.clone()];
-              }
-            }
-          }
-          const [aimTo, poleTo] = want[a.key];
-          frame(tm, aimTo, poleTo, e2, e3).multiply(a.inv);
-          qa.setFromRotationMatrix(tm);
-          qw[i].copy(qa).multiply(bq[i]);
-          if (a.key === "pelvis") {
-            qPelvis.copy(qa);
-            // His lower foot goes where the joints have theirs: his legs
-            // are not quite the joints' lengths, so his hips ride that
-            // much higher or lower, and everything above them with them.
-            let low = Infinity;
-            for (let side = 0; side < 2; side++) {
-              const L = limb[side];
-              const leg = J.legs[side];
-              const z = pw[i].z + t1.copy(lp[L.iThigh]).applyQuaternion(qw[i]).z + dirOf(d, leg.hip, leg.knee).z * L.thighLen + dirOf(d2, leg.knee, leg.ankle).z * L.shinLen;
-              low = Math.min(low, z);
-            }
-            pw[i].z += Math.min(J.legs[0].ankle[2], J.legs[1].ankle[2]) / k - low;
-          } else if (a.key === "chest") qChest.copy(qa);
-        } else if (par < 0) qw[i].copy(bq[i]);
-        else {
-          qw[i].copy(qw[par]).multiply(lq[i]);
-          // (Fingers are too small to see on the far copy: left straight.)
-          const f = near ? finger[i] : null;
-          if (f) {
-            const g = grip[f.side];
-            const open = (f.thumb ? CURL.thumbOpen : CURL.open)[f.joint];
-            const ball = (f.thumb ? CURL.thumbBall : CURL.ball)[f.joint];
-            qw[i].multiply(qf.setFromAxisAngle(f.axis, open + (ball - open) * g));
-          }
-        }
-        const bone = pl.bones[i];
-        if (par < 0) bone.quaternion.copy(qw[i]);
-        else bone.quaternion.copy(qw[par]).invert().multiply(qw[i]);
+      up.fromArray(J.headUp);
+      fw.fromArray(J.headFwd);
+      pose(pl.bones, J, k, near, !!it.headless);
+      if (near) {
+        pl.near.mesh.visible = true;
+        pl.near.mesh.skeleton.boneMatrices.set(pl.bones);
+        pl.near.mesh.skeleton.boneTexture.needsUpdate = true;
       }
-      const pp = parent[iPelvis];
-      pl.bones[iPelvis].position.copy(pw[iPelvis]).sub(pw[pp]).applyQuaternion(qa.copy(qw[pp]).invert());
 
       // Helmet, on his own head. The player the camera sits in has neither:
-      // his head is drawn down to nothing at the top of his neck, on both
-      // bodies, and a stand-in throws his helmet's shadow.
+      // a stand-in throws his helmet's shadow.
       const hr = helmetR * k;
-      const hc = t1.copy(headLocal).applyQuaternion(qw[iHead]).add(pw[iHead]).multiplyScalar(k);
+      hc.copy(headLocal).applyQuaternion(qw[iHead]).add(pw[iHead]).multiplyScalar(k);
       const hs = it.headless ? 0 : hr;
-      const rt = [headR.x, headR.y, headR.z];
-      const u2 = [up.x, up.y, up.z];
-      const f3 = [fw.x, fw.y, fw.z];
-      pl.bones[iNeck].scale.setScalar(it.headless ? 0.05 : 1);
-      pl.bones[iHead].scale.setScalar(it.headless ? NO_HEAD : 1);
+      put(rt, headR);
+      put(u2, up);
+      put(f3, fw);
       if (it.headless && headShadow) {
         basis(headShadow.matrix, rt, u2, f3, hr, hr, hr, hc.x, hc.y, hc.z);
         headShadow.matrixWorldNeedsUpdate = true;
@@ -1192,67 +1485,81 @@ export function createSkinned(opts) {
       }
       basis(M, rt, u2, f3, hs, hs, hs, hc.x, hc.y, hc.z);
       shell.setMatrixAt(n, M);
-      shell.setColorAt(n, tmpC.set(it.uni.helmet));
       stripe.setMatrixAt(n, M);
-      stripe.setColorAt(n, tmpC.set(it.uni.stripe));
       chinstrap.setMatrixAt(n, M);
-      chinstrap.setColorAt(n, tmpC.set("#f2f2ed"));
-
-      const gear = it.gear || (it.gear = gearOf(p, it.uni, { cold: it.cold }));
-      const wPt = (i) => [pw[i].x * k, pw[i].y * k, pw[i].z * k];
-      if (!hideBody) {
-        gearLayer.add({
-          p,
-          b,
-          uni: it.uni,
-          gear,
-          k,
-          head: { rt, u2, fw: f3, hc: [hc.x, hc.y, hc.z], hr },
-          pelvis: wPt(iPelvis),
-          spine: J.spine,
-          hipRight: J.hipRight,
-          knees: [
-            { hip: wPt(limb[0].iThigh), knee: wPt(limb[0].iCalf), ankle: wPt(limb[0].iFoot) },
-            { hip: wPt(limb[1].iThigh), knee: wPt(limb[1].iCalf), ankle: wPt(limb[1].iFoot) },
-          ],
-          leftArm: { elbow: wPt(iElbowL), wrist: wPt(limb[0].iHand) },
-          headless: !!it.headless,
-          bare: false,
-        });
+      if (shellOf[n] !== it.uni.helmet || stripeOf[n] !== it.uni.stripe) {
+        shell.setColorAt(n, tmpC.set((shellOf[n] = it.uni.helmet)));
+        stripe.setColorAt(n, tmpC.set((stripeOf[n] = it.uni.stripe)));
+        painted = true;
       }
 
-      const palm = (s) => {
-        const w = pw[limb[s].iHand];
-        const m = pw[limb[s].iPalm];
-        return [(w.x + (m.x - w.x) * PALM) * k, (w.y + (m.y - w.y) * PALM) * k, (w.z + (m.z - w.z) * PALM) * k];
-      };
-      const hands = [palm(0), palm(1)];
+      if (!hideBody) {
+        hung.p = p;
+        hung.b = b;
+        hung.uni = it.uni;
+        hung.gear = it.gear || pl.gear;
+        hung.k = k;
+        put(hung.head.hc, hc);
+        hung.head.hr = hr;
+        scaled(hung.pelvis, pw[iPelvis], k);
+        hung.spine = J.spine;
+        hung.hipRight = J.hipRight;
+        for (let side = 0; side < 2; side++) {
+          scaled(hung.knees[side].hip, pw[limb[side].iThigh], k);
+          scaled(hung.knees[side].knee, pw[limb[side].iCalf], k);
+          scaled(hung.knees[side].ankle, pw[limb[side].iFoot], k);
+        }
+        scaled(hung.leftArm.elbow, pw[iElbowL], k);
+        scaled(hung.leftArm.wrist, pw[limb[0].iHand], k);
+        hung.headless = !!it.headless;
+        gearLayer.add(hung);
+      }
+
+      const hands = [palm(0, k), palm(1, k)];
+      inHands.arms[0].hand = hands[0];
+      inHands.arms[1].hand = hands[1];
       info.set(p.id, {
         head: [hc.x, hc.y, hc.z + hr * 1.25],
         eye: [hc.x + fw.x * hr * 0.55, hc.y + fw.y * hr * 0.55, hc.z + fw.z * hr * 0.55 + hr * 0.1],
-        look: f3,
+        look: [fw.x, fw.y, fw.z],
         chest: [pw[iChest].x * k, pw[iChest].y * k, pw[iChest].z * k],
         hands,
-        ball: ballInHands({ arms: [{ hand: hands[0] }, { hand: hands[1] }] }, it.pose),
+        ball: ballInHands(inHands, it.pose),
         kind: it.pose.kind,
       });
-    });
-    for (let n = list.length; n < pool.length; n++)
-      if (pool[n]) {
-        pool[n].far.mesh.visible = false;
-        if (pool[n].near) pool[n].near.mesh.visible = false;
-        pool[n].number.visible = false;
-      }
+    }
+    n++;
+    if (n) bones.boneTexture.needsUpdate = true;
+    drawRuns(farBodies, show.far, shown.far, FAR_I);
+    if (shades) drawRuns(shades, show.shade, shown.shade, FAR_I);
+    drawRuns(numbers, show.number, shown.number, PLATE_I);
     for (const m of [shell, stripe, chinstrap]) {
-      m.count = list.length;
+      m.count = n;
       m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+    if (painted) {
+      shell.instanceColor.needsUpdate = true;
+      stripe.instanceColor.needsUpdate = true;
     }
     gearLayer.end();
-    group.visible = list.length > 0;
+    group.visible = n > 0;
     return info;
   }
 
-  // drawn: how many players the last update drew from each body.
-  return { group, update, info, drawn, triangles: H.tris, farTriangles: model.far.tris, bones: nb };
+  // Whether the players' bodies take cast shadows.
+  function takeShadows(on) {
+    if (farBodies.receiveShadow === on) return;
+    farBodies.receiveShadow = on;
+    for (const pl of places) if (pl.near) pl.near.mesh.receiveShadow = on;
+  }
+  // Whether the small things on them (cages, hair, towels) throw shadows.
+  // Their bodies and helmets always do.
+  const casts = Object.values(gearLayer.parts).filter((m) => m.castShadow);
+  function gearShadows(on) {
+    for (const m of casts) m.castShadow = on;
+  }
+
+  // drawn: how many players the last update drew from each body. bones: how
+  // many a player has; sheet: everyone's, as they are drawn.
+  return { group, update, prepare, takeShadows, gearShadows, info, drawn, triangles: H.tris, farTriangles: model.far.tris, bones: nb, sheet: bones, placeOf: (id) => placeOf.get(id) };
 }
