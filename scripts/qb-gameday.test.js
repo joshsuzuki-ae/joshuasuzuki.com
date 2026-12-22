@@ -2426,6 +2426,83 @@ test("the overlay: defensive tags avoid collisions and stay inside the viewport"
   }
 });
 
+test("what a play brings in is drawn ahead of it, shrunk to a point, until the play has brought it in", async () => {
+  const m = await load();
+  const [THREE, { createBodies }, { createFirstDraws }] = await Promise.all(["vendor/three.module.min.js", "bodies.js", "first-draw.js"].map((f) => js(`gameday/${f}`)));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const ghosts = createBodies({ capacity: 11, ghost: true, materials: { body: mat(), helmet: mat(), skin: mat(), shoe: mat() } });
+  // As the ball is: himself in sight, his streak not, and that one placed by
+  // its matrix.
+  const ball = new THREE.Group();
+  const football = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), mat());
+  football.position.set(20, 30, 1);
+  const streak = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat());
+  streak.matrixAutoUpdate = false;
+  streak.matrix.makeTranslation(5, 6, 7);
+  streak.visible = false;
+  ball.add(football, streak);
+  const scene = new THREE.Scene();
+  scene.add(ghosts.group, ball);
+
+  const meshes = [...ghosts.group.children, football, streak];
+  const look = () => {
+    scene.updateMatrixWorld();
+    return meshes.map((o) => [o.parent.visible, o.visible, o.frustumCulled, o.matrixAutoUpdate, o.count, o.renderOrder, o.geometry.drawRange.count, o.boundingSphere, o.geometry.boundingSphere, ...o.matrixWorld.elements]);
+  };
+  const drawn = (o) => o.parent.visible && o.visible && o.geometry.drawRange.count >= 3 && (!o.isInstancedMesh || o.count >= 1);
+  const point = (o) => [0, 1, 2, 4, 5, 6, 8, 9, 10].every((i) => o.matrixWorld.elements[i] === 0);
+  // One frame: what is in it, what of that is only a point, and nothing left
+  // changed by it.
+  const first = createFirstDraws([ghosts.group, ball]);
+  let orders = [];
+  const frame = () => {
+    const was = look();
+    first.before();
+    orders.push(ghosts.group.children.map((o) => o.renderOrder));
+    scene.updateMatrixWorld();
+    const out = meshes.map((o) => (!drawn(o) ? "-" : point(o) ? "point" : "seen")).join(" ");
+    first.after();
+    assert.deepEqual(look(), was, "the frame left something changed");
+    return out;
+  };
+  const men = ghosts.group.children.length;
+  const all = (what) => Array(men).fill(what).join(" ");
+
+  ghosts.update([], 1);
+  assert.equal(frame(), `${all("-")} seen -`, "nothing is added before anything has been compiled");
+  first.again();
+  orders = [];
+  for (let i = 0; i < 4; i++) assert.equal(frame(), `${all("point")} seen point`);
+  // (From the first to the last in one frame, from the last to the first in
+  // the next, and never so far apart that something else comes between.)
+  const sorted = (list) => list.map((_, i) => i).sort((a, b) => list[a] - list[b]);
+  const forth = Array.from({ length: men }, (_, i) => i);
+  assert.deepEqual([...new Set(orders.map((o) => sorted(o).join()))].sort(), [forth.join(), [...forth].reverse().join()]);
+  assert.deepEqual(orders[0], orders[2]);
+  for (const o of orders.flat()) assert.ok(Math.abs(o) < 0.5, `drawn at ${o}`);
+  // The ball itself is out of the picture (a runner has it).
+  ball.visible = false;
+  assert.equal(frame(), `${all("point")} point point`);
+  ball.visible = true;
+
+  // The passer loses sight of a man, then sees him again.
+  const state = m.engine.createSnap(snapSetup(m));
+  const p = state.defense[0];
+  const ghost = { p, uni: { jersey: "#888888", pants: "#888888", helmet: "#888888" }, alpha: 0.4, pose: m.motion.createMotion().pose(p, { state, snap: true }, 0) };
+  ghosts.update([ghost], 1);
+  assert.equal(frame(), `${all("seen")} seen point`);
+  ghosts.update([], 1);
+  assert.equal(frame(), `${all("-")} seen point`, "he is added again after he has been seen");
+  // The throw.
+  streak.visible = true;
+  assert.equal(frame(), `${all("-")} seen seen`);
+  streak.visible = false;
+  assert.equal(frame(), `${all("-")} seen -`);
+  // New lights: from the start.
+  first.again();
+  assert.equal(frame(), `${all("point")} seen point`);
+});
+
 test("the frame watch: recovers rungs after a transient hitch and locks ceiling so borderline GPUs never flap", async () => {
   const { createWatch, screenPace, BOTTOM } = (await load()).policy;
 

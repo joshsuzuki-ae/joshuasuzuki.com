@@ -11,6 +11,7 @@ import { loadModel, createSkinned, SHADOW_LAYER } from "./skinned.js";
 import { loadClips, createCaptured, createEyeGuard } from "./captured.js";
 import { createMotion, createCatchEase, createMeshEase, createApart, createAfter, createBefore, tackleEase, shoveEase, whoFalls, wonBy, momentOf, ballHolder, aheadX, aheadY, stepPlayClock } from "./motion.js";
 import { createBall, centerSpot } from "./ball.js";
+import { createFirstDraws } from "./first-draw.js";
 import { createTurfArt, clipDepth } from "./turf-art.js";
 import { createStadium } from "./stadium.js";
 import { atmosphereFor } from "./atmosphere.js";
@@ -1190,6 +1191,8 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
     return { info, ballAt };
   }
 
+  const firstDraws = createFirstDraws([ghosts.group, ball.group]);
+
   return {
     update,
     render(camera) {
@@ -1200,8 +1203,11 @@ export function createScene({ canvas, antialias = true, small = false, sidelines
       if (uncompiled) {
         uncompiled = false;
         renderer.compile(scene, camera);
+        firstDraws.again();
       }
+      firstDraws.before();
       renderer.render(scene, camera);
+      firstDraws.after();
     },
     resize(w, h, r) {
       W = w;

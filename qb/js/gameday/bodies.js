@@ -854,20 +854,21 @@ export function createBodies(opts) {
     if (headShadow && !sawHeadless) headShadow.visible = false;
     const n = list.length;
     geo.setDrawRange(0, n * tris * 3);
-    aPos.needsUpdate = true;
-    aNor.needsUpdate = true;
+    // (With nobody to draw there is nothing new to send to the graphics card.)
+    aPos.needsUpdate = n > 0;
+    aNor.needsUpdate = n > 0;
     for (const m of [shell, face, stripe, chinstrap]) {
       if (!m) continue;
       m.count = n;
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      m.instanceMatrix.needsUpdate = n > 0;
+      if (m.instanceColor) m.instanceColor.needsUpdate = n > 0;
     }
     if (gearLayer) gearLayer.end();
     shoe.count = n * 2;
     for (const m of [shoe, ...hands]) {
       if (m !== shoe) m.count = n;
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      m.instanceMatrix.needsUpdate = n > 0;
+      if (m.instanceColor) m.instanceColor.needsUpdate = n > 0;
     }
     if (numbers) {
       numbers.geometry.setDrawRange(0, n * 2 * (NUM_U - 1) * (NUM_V - 1) * 6);
