@@ -339,6 +339,17 @@ const OPTION_BACK = [[1.5, -4], [5, 1], [7, 10]];
 const BACK_DEPTH = -4;
 const startsAway = (across) => Math.min(-2, -1.2 - 0.15 * across); // yards: the farther the man has to come, the more time it has to take
 const CATCHES = 6.5; // yards past the pitch at which that man gets it
+// With a man already outside him to pitch to first, he can't start away: that one would
+// stand out there alone while the defense goes the other way. He runs at the end as ever,
+// and goes on along the line until the man from the other side has come around.
+const OPTION_FLAT = [[3, -4], [5, -2], [6.5, -3], [8, 2], [9, 11]];
+const FLAT_AT = 3;
+const FLAT_CATCHES = 4;
+// How the page used to draw his way for a man who comes across. Plays saved then still
+// have it, and it is no more somebody's own work than the one above.
+const OLD_BACK = [[-6, -3.5], [5, -4], [6, 3], [7, 12]];
+const OLD_BACK_UNDER = [[-5, -3.5], ...OLD_BACK.slice(1)];
+const OLD_BACK_AFTER = [[-4, -5], [4, -4.5], [6, 1], [7, 9]];
 const OUTSIDE = 2; // yards the runner has to be outside him for the pitch
 const optionPts = (dots, side) => dots.map(([dx, dy]) => ({ dx: dx * side, dy }));
 const sideRead = (key) => ({ L: -1, R: 1 })[key?.slice(-1)] || 0;
@@ -400,15 +411,16 @@ function lastBehind(line) {
 
 // The man outside him for the pitch. A path he drew stays, and when only the
 // mark is in the wrong place, only the mark moves.
-function layPitch(spec, step, side, moved, goesBack) {
+function layPitch(spec, step, side, moved, { goesBack, goesFlat }) {
   const { actorId, toId } = step;
   const from = startOf(spec, manOf(spec, actorId));
   const own = optionOf(spec);
   const line = lineOf(spec, actorId);
   // The first pitch goes from a dot of its own, unless it follows a fake.
   const dot = own[0] === step || (goesBack && own.find((s) => s.mode === "pitch") === step);
-  const usual = dot ? Math.max(OPTION_AT, line.length - OPTION_BACK.length) : lastBehind(line);
+  const usual = !dot ? lastBehind(line) : goesFlat ? OPTION_AT : Math.max(OPTION_AT, line.length - OPTION_BACK.length);
   const back = isBack(spec, toId);
+  const comes = (goesBack || goesFlat) && !back && acrossTo(spec, step, side) > ACROSS_SOME;
   let redrawn = moved;
   if (isOurs(spec, toId)) {
     if (isOurs(spec, actorId)) redrawn = setPath(spec, toId, optionPts(back ? OPTION_WIDE : OPTION_LOOP, side).map((pt) => ({ ...pt, dx: round1(clamp(pt.dx + from.dx, -25, 25)) }))) || moved;
@@ -418,11 +430,11 @@ function layPitch(spec, step, side, moved, goesBack) {
   if (!redrawn && pitchesFrom(spec, step, step.at, side)) return;
   if (isOurs(spec, actorId) && isOurs(spec, toId)) {
     // One who starts on the far side is as near on his way across, so say where.
-    step.at = usual;
+    step.at = comes && goesFlat ? FLAT_AT : usual;
     step.toAt = back ? 2 : 1;
-    if (goesBack && !back) {
+    if (comes) {
       const [start, turn] = lineOf(spec, toId);
-      step.toAt = clamp(Math.round(((spotOf(spec, step).dx + side * CATCHES - start.dx) / (turn.dx - start.dx)) * 100) / 100, 0.1, 1);
+      step.toAt = clamp(Math.round(((spotOf(spec, step).dx + side * (goesFlat ? FLAT_CATCHES : CATCHES) - start.dx) / (turn.dx - start.dx)) * 100) / 100, 0.1, 1);
     }
     return;
   }
@@ -435,26 +447,44 @@ function layPitch(spec, step, side, moved, goesBack) {
   if (step.at < 0.5) step.at = Math.min(usual, line.length - 1);
 }
 
-// How far a pitch man has to come across from the other side, when the page has the
-// quarterback start away from the side he is going to for him, and 0 otherwise.
-function counters(spec, own, side) {
-  const from = startOf(spec, manOf(spec, spec.ballGraph.snapTo)).dx;
-  const across = own.filter((s) => s.mode === "pitch" && isOurs(spec, s.toId) && !isBack(spec, s.toId)).map((s) => round1((from - startOf(spec, manOf(spec, s.toId)).dx) * side));
-  return Math.max(0, ...across.filter((yards) => yards > (own[0].mode === "handoff" ? ACROSS_AFTER : ACROSS_SOME) && yards <= ACROSS_FAR));
+// How far to the other side of the quarterback the man of a pitch starts, in yards.
+const acrossTo = (spec, step, side) => round1((startOf(spec, manOf(spec, step.actorId)).dx - startOf(spec, manOf(spec, step.toId)).dx) * side);
+
+// What the quarterback does for a pitch man who comes across from the other side:
+// `goesBack` is how far that man has to come when he starts away and turns back for
+// him, and `goesFlat` is set when he can't, for the man outside who gets it first.
+const STRAIGHT = { goesBack: 0, goesFlat: false };
+function wayFor(spec, own, side) {
+  const pitches = own.filter((s) => s.mode === "pitch");
+  const some = own[0].mode === "handoff" ? ACROSS_AFTER : ACROSS_SOME;
+  const wide = (s) => !isBack(spec, s.toId);
+  const comes = pitches.filter((s) => wide(s) && isOurs(spec, s.toId) && acrossTo(spec, s, side) > some && acrossTo(spec, s, side) <= ACROSS_FAR);
+  if (!comes.length) return STRAIGHT;
+  if (own[0].mode === "pitch" && wide(own[0]) && acrossTo(spec, own[0], side) <= ACROSS_SOME) return { goesBack: 0, goesFlat: true };
+  return { goesBack: Math.max(...comes.map((s) => acrossTo(spec, s, side))), goesFlat: false };
 }
 
 // The quarterback's own path in an option, past the men he may give it to.
-function keeperPts(own, from, side, goesBack) {
+function keeperPts(own, from, side, { goesBack, goesFlat }) {
+  if (own[0].mode === "handoff" && !goesBack) return keepPts(from, side);
+  const dots = goesBack ? [[startsAway(goesBack), BACK_DEPTH], ...OPTION_BACK] : goesFlat ? OPTION_FLAT : OPTION_RUN;
+  return pathFrom(from, dots, side);
+}
+const pathFrom = (from, dots, side) => optionPts(dots, side).map((pt) => ({ ...pt, dx: round1(pt.dx + from.dx) }));
+
+// The same as the page drew it before, when only the first of them who starts wide counted.
+function oldKeeperPts(spec, own, from, side) {
   const dives = own[0].mode === "handoff";
-  if (dives && !goesBack) return keepPts(from, side);
-  const dots = goesBack ? [[startsAway(goesBack), BACK_DEPTH], ...OPTION_BACK] : OPTION_RUN;
-  return optionPts(dots, side).map((pt) => ({ ...pt, dx: round1(pt.dx + from.dx) }));
+  const wide = own.find((s) => s.mode === "pitch" && isOurs(spec, s.toId) && !isBack(spec, s.toId));
+  const across = wide ? acrossTo(spec, wide, side) : 0;
+  if (across <= (dives ? ACROSS_AFTER : ACROSS_SOME) || across > ACROSS_FAR) return null;
+  return pathFrom(from, dives ? OLD_BACK_AFTER : from.dy > -3 ? OLD_BACK_UNDER : OLD_BACK, side);
 }
 
 // Draws the paths an option needs out of who gets it and who is read, whatever
 // order they were picked in. Paths somebody drew are kept, and what does not
 // work with them is for drawnWrong to say.
-function layOption(spec, { straight = false } = {}) {
+function layOption(spec, { straight = false, old = false } = {}) {
   const own = optionOf(spec);
   if (!own.length) return;
   const qb = spec.ballGraph.snapTo;
@@ -462,15 +492,16 @@ function layOption(spec, { straight = false } = {}) {
   const side = optionSide(spec, own);
   const [first] = own;
   const dives = first.mode === "handoff" && isOurs(spec, first.toId) && isBack(spec, first.toId);
-  const goesBack = straight ? 0 : counters(spec, own, side);
-  const depth = dives && isOurs(spec, qb) ? meshDepth(spec, first.toId, goesBack) : from.dy;
+  const way = straight || old ? STRAIGHT : wayFor(spec, own, side);
+  const turned = old ? oldKeeperPts(spec, own, from, side) : null;
+  const depth = dives && isOurs(spec, qb) ? meshDepth(spec, first.toId, way.goesBack || turned) : from.dy;
   const drops = depth < from.dy;
   if (dives) setPath(spec, first.toId, divePts(-side, depth));
   let moved = false;
-  if (isOurs(spec, qb)) moved = setPath(spec, qb, [...(drops ? [{ dx: from.dx, dy: depth }] : []), ...keeperPts(own, { dx: from.dx, dy: depth }, side, goesBack)]);
+  if (isOurs(spec, qb)) moved = setPath(spec, qb, [...(drops ? [{ dx: from.dx, dy: depth }] : []), ...(turned || keeperPts(own, { dx: from.dx, dy: depth }, side, way))]);
   if (moved && first.mode === "handoff") first.at = drops ? 1 : 0;
   for (const step of own) {
-    if (step.mode === "pitch") layPitch(spec, step, side, moved, goesBack);
+    if (step.mode === "pitch") layPitch(spec, step, side, moved, way);
     else if (step !== first && (moved || step.at <= first.at)) {
       // He has carried out the first fake by then, and is on his way.
       step.at = Math.min(first.at + 1, lastBehind(lineOf(spec, qb)));
@@ -490,20 +521,23 @@ export function redrawerOf(spec) {
   return isLaid(spec, optionOf(spec)) ? () => layOption(spec) : () => {};
 }
 
-// Whether the paths and marks of an option are just as the page draws them.
+// Whether the paths and marks of an option are just as the page draws them, or drew them
+// before.
 function isLaid(spec, own) {
   if (!own.length || !own.every((s) => isOurs(spec, s.actorId) && isOurs(spec, s.toId))) return false;
   const drawn = (play) => JSON.stringify(optionOf(play).map((s) => [s, ...[s.actorId, s.toId].map((id) => dotsOf(play, id).map(({ dx, dy }) => [dx, dy]))]));
-  const play = JSON.parse(JSON.stringify(spec));
-  layOption(play);
-  return drawn(play) === drawn(spec);
+  return [false, true].some((old) => {
+    const play = JSON.parse(JSON.stringify(spec));
+    layOption(play, { old });
+    return drawn(play) === drawn(spec);
+  });
 }
 
 // Before he gets a path drawn by hand: the marks on one that starts the other way are
 // no use on it, so they go where they are on a straight one.
 export function clearWayFor(spec, id) {
   const own = optionOf(spec);
-  if (own.length && own[0].actorId === id && isLaid(spec, own) && counters(spec, own, optionSide(spec, own))) layOption(spec, { straight: true });
+  if (own.length && own[0].actorId === id && isLaid(spec, own)) layOption(spec, { straight: true });
 }
 
 // Has the page draw the paths of a step, over any that were drawn by hand. A man who

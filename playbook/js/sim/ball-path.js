@@ -150,6 +150,9 @@ export function beginWay(state) {
     s.seen = s.trails && s.ours && across > ACROSS_SOME; // they can all see him come from the other side
     s.turns = s.trails && s.ours ? turnOf(s, side) : 0;
     s.side = side;
+    // He pitched to somebody else first, and goes on along the line for this one.
+    const prev = w.steps[w.steps.indexOf(s) - 1];
+    s.waits = s.seen && prev?.mode === "pitch" && prev.at >= 2 && s.at > prev.at + 0.5 && s.spot.y < state.los - 1;
     s.alone = s.crosses && s.ours && across > ACROSS_FAR + 0.05; // he doesn't wait for a man who can't make it
   }
   for (const d of state.defense) d.lined = { x: d.x, y: d.y };
@@ -311,7 +314,8 @@ function stayHome(state, step) {
 
 // The first man is covered and there is another still to come: the nearest men off
 // the ball leave the back and get out there. When nobody is being read for him, or
-// he comes back inside for it, there is one more of them, and they don't wait.
+// he comes back inside for it, there is one more of them, and they don't wait. There is
+// also one more when the quarterback keeps going along the line for him.
 function coverPitch(state, step) {
   const more = !step.man || step.mode !== "pitch";
   const near = step.seen && !step.crosses; // he doesn't come far, so fewer of them see it in time
@@ -321,11 +325,14 @@ function coverPitch(state, step) {
   // The deepest man comes across with it and doesn't come up.
   const last = free.sort((a, b) => b.y - a.y).shift();
   if (last) last.top = true;
+  // The one who went out with the man before him is there already.
+  const before = step.waits ? state.way.steps[state.way.steps.indexOf(step) - 1].man : null;
+  if (before && !before.pair && before.option?.takes === "give") free.unshift(before);
   // One of them keeps outside him, so he can't run around them all.
-  for (const place of [x + side * FORCE, x, x - side * FORCE].slice(0, more ? 3 : near ? 1 : 2)) {
-    const from = (d) => hypot(d.x - place, d.y - state.los - ALLEY_DEEP);
+  for (const place of [x + side * FORCE, x, x - side * FORCE].slice(0, more || step.waits ? 3 : near ? 1 : 2)) {
+    const from = (d) => (d === before ? -1 : hypot(d.x - place, d.y - state.los - ALLEY_DEEP));
     const d = free.sort((a, b) => from(a) - from(b)).shift();
-    if (d) d.alley = { step, x: clamp(place, 1, FIELD_WIDTH - 1), from: state.t + state.dice.range(0.1, more ? 0.2 : 0.5) };
+    if (d) d.alley = { step, x: clamp(place, 1, FIELD_WIDTH - 1), from: state.t + state.dice.range(0.1, more || step.waits ? 0.2 : 0.5) };
   }
 }
 
@@ -625,7 +632,7 @@ function holdForStep(state, step, dt, hands) {
   const set = to.track.pts.length === 1 ? dist2(to, step.meet) < 0.6 : dist2(to, step.meet) < 1.6 || toGo < 0.8;
   if (t >= SNAP_TIME && !isTurning(step)) {
     if (step.man) {
-      if (there || chased || (dist2(step.man, c) < READ_FROM && (set || (wide && p.lead.dist > 3.2)))) {
+      if ((there && !(step.waits && !wide && t < due)) || chased || (!step.turns && dist2(step.man, c) < READ_FROM && (set || (wide && p.lead.dist > 3.2)))) {
         if (step.crosses && out < INSIDE) return keep(state, step, "inside");
         if (takesTheGive(state, step)) return keep(state, step, "read");
         if (!p.ok) return keep(state, step, wide || p.why === "far" ? p.why : "inside");
@@ -646,7 +653,7 @@ function holdForStep(state, step, dt, hands) {
   if (!there) {
     // He doesn't outrun the man he is going to pitch it to.
     const pace = w.late ? 1 : step.alone ? 0.9 : 0.9 * clamp((left / c.attrs.speed) / Math.max(0.1, toGo / (to.attrs.speed * 0.92)), 0.6, 1);
-    const waits = step.crosses && !step.alone && !wide;
+    const waits = (step.crosses || step.waits) && !step.alone && !wide;
     if ((waits || step.turns) && c.y < state.los - 1) {
       // Nor does he cut up while that man is still on his way across.
       follow(c, dt, waits ? pace * WAITS : pace);

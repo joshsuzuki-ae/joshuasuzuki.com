@@ -563,6 +563,55 @@ test("Options: from empty, H going right gets most of his chances after another 
   }
 });
 
+test("Options: with a man outside to pitch to first and one coming across after him, both can get it and nobody runs free", () => {
+  const all = [];
+  for (const [personnel, snapKind, a, b, end] of [["11", "gun", "H", "Y", "L"], ["13", "under", "X", "U", "L"], ["10", "pistol", "Z", "H", "R"], ["11", "under", "Z", "H", "R"], ["10", "gun", "X", "Y", "L"]]) {
+    const play = createBlankPlay({ personnel, snapKind });
+    const { step: first } = addStep(play, { actorId: "p5", toId: idOf(play, a), at: 0 });
+    setRead(play, first, `end${end}`);
+    const { step: second } = addStep(play, { actorId: "p5", toId: idOf(play, b), at: 1 });
+    setRead(play, second, `lb${end}`);
+    const name = `${personnel} ${snapKind}, ${a} then ${b}`;
+    for (const step of [first, second]) assert.equal(troubleWith(play, step), null, name);
+    assert.ok(second.at > first.at, name);
+    const runs = snaps(play, 6);
+    const yards = mean(runs);
+    assert.ok(yards < 9, `${name}: ${yards.toFixed(1)} yards`);
+    all.push(yards);
+    const ends = lastTo(runs, second.toId).filter((e) => !["read", "covered"].includes(e.why));
+    assert.ok(ends.filter((e) => e.kind === "pitch").length > ends.length * 0.6, `${name}: ${ends.map((e) => e.why || e.kind)}`);
+  }
+  const yards = all.reduce((sum, y) => sum + y, 0) / all.length;
+  assert.ok(yards > 1 && yards < 6, `${yards.toFixed(1)} yards`);
+});
+
+test("Options: a play saved with the paths the page used to draw is drawn again too, unless one was drawn by hand", () => {
+  const saved = () => {
+    const made = undrawn("H", 1, { from: "gun", snapKind: "under" });
+    Object.assign(made.pitch(), { at: 2, toAt: 1 });
+    made.play.assignments.p5.run.pts = [[-6, -3.5], [5, -4], [6, 3], [7, 12]].map(([dx, dy]) => ({ dx, dy }));
+    return made;
+  };
+  const { play, turn } = saved();
+  const again = redrawerOf(play);
+  turn();
+  again();
+  const fresh = undrawn("H", 1, { from: "gun", snapKind: "under" });
+  fresh.turn();
+  fresh.pitch();
+  assert.deepEqual(play.assignments, fresh.play.assignments);
+  assert.deepEqual(stepsOf(play), stepsOf(fresh.play));
+  for (const label of ["QB", "H"]) {
+    const { play: own, turn: turnOwn } = saved();
+    delete own.assignments[idOf(own, label)].run.auto;
+    const was = clonePlay(own);
+    const redraw = redrawerOf(own);
+    turnOwn();
+    redraw();
+    assert.deepEqual(own.assignments, was.assignments, label);
+  }
+});
+
 test("Options: the page draws its own paths again when the men line up elsewhere, and leaves drawn ones", () => {
   for (const [from, snapKind] of [["gun", "pistol"], ["gun", "under"], ["under", "gun"]]) for (const dive of [null, "RB"]) {
     const { play, pitch, turn } = undrawn("H", 1, { from, snapKind, dive });
