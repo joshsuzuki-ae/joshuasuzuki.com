@@ -1123,6 +1123,17 @@ body {
   .field-block.is-long {
     grid-column: 1 / -1;
   }
+  .sub-head {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .read-btns {
+    flex: 1 0 100%;
+  }
+  .read-btns .mini-btn {
+    flex: 1;
+    min-width: 36px;
+  }
   .vertex-box {
     flex-wrap: wrap;
   }
