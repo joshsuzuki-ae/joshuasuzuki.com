@@ -2659,14 +2659,10 @@ test("stadium cheerCrowd: false skips standing-crowd allocation, painting, and G
       const stadium = createStadium({ scene, renderer, small: false, ...opts });
       const createdCrowdCanvases = canvases.filter((c) => c.width === 1024 && c.height === 512).length;
 
-      const bowl = scene.children.find((o) => o.material && o.material.customProgramCacheKey && o.material.customProgramCacheKey() === "bowl");
+      const bowl = scene.children.find((o) => o.material && o.material.isShaderMaterial && o.material.uniforms && o.material.uniforms.u_crowd);
       assert.ok(bowl, "bowl mesh added to scene");
-      const uniforms = {};
-      bowl.material.onBeforeCompile({
-        uniforms,
-        vertexShader: THREE.ShaderLib.lambert.vertexShader,
-        fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
-      });
+      const { uniforms } = bowl.material;
+      assert.ok(uniforms.uCanopyEmissive && bowl.material.vertexShader.includes("uCanopyEmissive"), "canopy glow uniform wired into the building shader");
       const seatedLower = uniforms.u_crowd.value;
       const seatedUpper = uniforms.u_upper.value;
 
