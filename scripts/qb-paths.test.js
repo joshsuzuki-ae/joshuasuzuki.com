@@ -35,8 +35,12 @@ test("no root-absolute /qb/ references exist in qb/ web assets", () => {
 
 test("qb/index.html boots all local assets via relative paths and dir-boot.js", () => {
   const html = fs.readFileSync(path.join(QB_DIR, "index.html"), "utf8");
-  const bootTag = html.match(/<script\b[^>]*\bsrc="\/dir-boot\.js(?:\?[^"]*)?"[^>]*>/i);
-  assert.ok(bootTag, "qb/index.html must load /dir-boot.js");
+  const headMatch = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i);
+  assert.ok(headMatch, "qb/index.html must have a <head>");
+  const bootTag = headMatch[1].match(/<script\b[^>]*\bsrc="\/dir-boot\.js(?:\?[^"]*)?"[^>]*>/i);
+  assert.ok(bootTag, "qb/index.html must load /dir-boot.js inside <head>");
+  assert.ok(!/\b(?:async|defer)\b/i.test(bootTag[0]), "/dir-boot.js must be synchronous so written stylesheets block rendering");
+  assert.ok(!/\btype="module"/i.test(bootTag[0]), "/dir-boot.js must be a classic script so document.write works");
 
   const attr = (name) => {
     const m = bootTag[0].match(new RegExp(`\\b${name}="([^"]+)"`, "i"));
@@ -106,13 +110,24 @@ test("createGameAudio resolves manifest.json relative to engine.js, not /qb/audi
   assert.deepEqual(fetched, [expected]);
 });
 
-test("dir-boot.js redirects slashless directory URLs before mounting assets and boots trailing-slash URLs", () => {
+test("dir-boot.js redirects slashless URLs without painting and writes parser-blocking tags on trailing-slash URLs", () => {
   const code = fs.readFileSync(path.join(ROOT, "dir-boot.js"), "utf8");
 
-  function runBoot({ pathname, search = "", hash = "", readyState = "loading" }) {
+  function runBoot({
+    pathname,
+    search = "",
+    hash = "",
+    readyState = "loading",
+    attrs = {
+      "data-css": "./styles.css?v=2",
+      "data-preload": "./js/main.js?v=2 ./js/sim/engine.js",
+      "data-main": "./js/main.js?v=2",
+    },
+  }) {
     const replaced = [];
+    const written = [];
     const appended = [];
-    const docListeners = new Map();
+    const docEl = { style: {} };
 
     const makeEl = (tag) => {
       const listeners = new Map();
@@ -128,12 +143,6 @@ test("dir-boot.js redirects slashless directory URLs before mounting assets and 
       };
     };
 
-    const attrs = {
-      "data-css": "./styles.css?v=2",
-      "data-preload": "./js/main.js?v=2 ./js/sim/engine.js",
-      "data-main": "./js/main.js?v=2",
-    };
-
     const context = vm.createContext({
       location: {
         pathname,
@@ -145,52 +154,68 @@ test("dir-boot.js redirects slashless directory URLs before mounting assets and 
       },
       document: {
         readyState,
+        documentElement: docEl,
         currentScript: { getAttribute: (k) => attrs[k] || null },
+        write(html) {
+          written.push(html);
+        },
         head: {
           appendChild(el) {
             appended.push(el);
           },
         },
         createElement: makeEl,
-        addEventListener(type, fn) {
-          docListeners.set(type, [...(docListeners.get(type) || []), fn]);
-        },
       },
     });
 
     vm.runInContext(code, context);
-    return {
-      replaced,
-      appended,
-      emitDomReady() {
-        for (const fn of docListeners.get("DOMContentLoaded") || []) fn();
-      },
-    };
+    return { replaced, written, appended, docEl };
   }
 
   const slashless = runBoot({ pathname: "/p/7k4m9x2v/qb", search: "?look=gameday&quality=4", hash: "#top" });
   assert.deepEqual(slashless.replaced, ["/p/7k4m9x2v/qb/?look=gameday&quality=4#top"]);
-  assert.equal(slashless.appended.length, 0, "no relative tags mounted before redirect");
+  assert.equal(slashless.docEl.style.display, "none", "hides document before redirect so body never flashes unstyled");
+  assert.equal(slashless.written.length, 0, "no tags written before redirect");
+  assert.equal(slashless.appended.length, 0, "no tags appended before redirect");
 
   const withSlash = runBoot({ pathname: "/p/7k4m9x2v/qb/" });
   assert.deepEqual(withSlash.replaced, []);
-  assert.equal(withSlash.appended.length, 3, "css + 2 modulepreloads mounted immediately");
-  assert.equal(withSlash.appended[0].rel, "stylesheet");
-  assert.equal(withSlash.appended[0].href, "./styles.css?v=2");
-  withSlash.emitDomReady();
-  assert.equal(withSlash.appended.length, 3, "main waits until stylesheet finishes loading");
-  withSlash.appended[0].emit("load");
-  assert.equal(withSlash.appended.length, 4, "entry module mounts once DOM and CSS are ready");
-  assert.equal(withSlash.appended[3].type, "module");
-  assert.equal(withSlash.appended[3].src, "./js/main.js?v=2");
+  assert.equal(withSlash.docEl.style.display, undefined);
+  assert.equal(withSlash.written.length, 1, "writes parser-inserted tags synchronously while loading");
+  assert.equal(
+    withSlash.written[0],
+    '<link rel="stylesheet" href="./styles.css?v=2">' +
+      '<link rel="modulepreload" href="./js/main.js?v=2">' +
+      '<link rel="modulepreload" href="./js/sim/engine.js">' +
+      '<script type="module" src="./js/main.js?v=2"></script>'
+  );
+  assert.equal(withSlash.appended.length, 0);
 
-  const indexHtml = runBoot({ pathname: "/p/7k4m9x2v/qb/index.html", readyState: "interactive" });
+  const multiSheet = runBoot({
+    pathname: "/p/7k4m9x2v/qb/fp/",
+    attrs: {
+      "data-css": "../styles.css?v=2 ./fp.css?v=5&a=1",
+      "data-main": "./js/main.js?v=4",
+    },
+  });
+  assert.equal(multiSheet.written.length, 1);
+  assert.equal(
+    multiSheet.written[0],
+    '<link rel="stylesheet" href="../styles.css?v=2">' +
+      '<link rel="stylesheet" href="./fp.css?v=5&amp;a=1">' +
+      '<script type="module" src="./js/main.js?v=4"></script>'
+  );
+
+  const indexHtml = runBoot({ pathname: "/p/7k4m9x2v/qb/index.html", readyState: "loading" });
   assert.deepEqual(indexHtml.replaced, []);
-  indexHtml.appended[0].emit("load");
-  assert.equal(indexHtml.appended.length, 4);
+  assert.equal(indexHtml.written.length, 1);
 
-  const local = runBoot({ pathname: "/qb/", readyState: "complete" });
-  assert.deepEqual(local.replaced, []);
-  local.appended[0].emit("load");
-  assert.equal(local.appended.length, 4);
+  const fallback = runBoot({ pathname: "/qb/", readyState: "complete" });
+  assert.deepEqual(fallback.replaced, []);
+  assert.equal(fallback.written.length, 0, "never calls document.write once parsing finished");
+  assert.equal(fallback.appended.length, 3);
+  fallback.appended[0].emit("load");
+  assert.equal(fallback.appended.length, 4);
+  assert.equal(fallback.appended[3].type, "module");
+  assert.equal(fallback.appended[3].src, "./js/main.js?v=2");
 });
