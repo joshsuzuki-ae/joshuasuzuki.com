@@ -688,7 +688,9 @@ html[data-look="gameday"] .modal-close:hover {
 }
 
 html[data-look="gameday"] .menu-modal,
-html[data-look="gameday"] .picker-modal {
+html[data-look="gameday"] .picker-modal,
+html[data-look="gameday"] .intro-modal,
+html[data-look="gameday"] .sit-modal {
   --sheet: #0c0e12;
 }
 
@@ -792,13 +794,18 @@ html[data-look="gameday"] .overlay:not([hidden]) ~ .foot a {
 
 /* The menus stop short of it. */
 html[data-look="gameday"] .overlay {
+  --top: 54px;
   --foot: 30px;
-  padding-bottom: calc(var(--foot) + 14px);
+  padding-bottom: calc(var(--foot) + 8px);
 }
 
 html[data-look="gameday"] .overlay .modal {
-  max-height: calc(100vh - 30px - var(--foot));
-  max-height: calc(100dvh - 30px - var(--foot));
+  max-height: calc(100vh - var(--top) - var(--foot) - 16px);
+  max-height: calc(100dvh - var(--top) - var(--foot) - 16px);
+}
+
+html[data-look="gameday"] .app:has(+ .overlay:not([hidden])) .topbar {
+  position: fixed;
 }
 
 /* ---- laptop: the field is the screen */
@@ -1139,6 +1146,11 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     font-size: 56px;
   }
 
+  html[data-look="gameday"] .menu-modal {
+    padding-top: 16px;
+    padding-bottom: 10px;
+  }
+
   html[data-look="gameday"] .pb-card strong {
     font-size: 21px;
   }
@@ -1364,6 +1376,14 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     height: 44px;
   }
 
+  html[data-look="gameday"] .overlay {
+    --top: 44px;
+  }
+
+  html[data-look="gameday"] .modal h1 {
+    font-size: 36px;
+  }
+
   html[data-look="gameday"] .hint {
     top: 46px;
     font-size: 15px;
@@ -1430,23 +1450,23 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   }
 }
 
+/* A thumb's height for the bar's buttons on a tablet and a phone on its side. */
+@media (hover: none) and (min-width: 681px) {
+  html[data-look="gameday"] .icon-btn {
+    min-width: 44px;
+    height: 44px;
+  }
+}
+
 /* ---- phone: picture on top, thumb controls under it */
 @media (max-width: 680px) {
   /* The footer runs to three lines here. */
   html[data-look="gameday"] .overlay {
     --top: 46px;
     --foot: calc(60px + env(safe-area-inset-bottom));
-    padding-bottom: calc(var(--foot) + 8px);
-  }
-
-  html[data-look="gameday"] .overlay .modal {
-    max-height: calc(100vh - var(--top) - var(--foot) - 16px);
-    max-height: calc(100dvh - var(--top) - var(--foot) - 16px);
   }
 
   html[data-look="gameday"] .app:has(+ .overlay:not([hidden])) .topbar {
-    position: fixed;
-    z-index: 22;
     background: #0b0d11;
   }
 
@@ -1484,7 +1504,6 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
 
   html[data-look="gameday"] .icon-btn {
     height: 44px;
-    min-width: 34px;
     padding: 0 7px;
     font-size: 15px;
   }
@@ -1715,8 +1734,19 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   }
 
   html[data-look="gameday"] .icon-btn {
-    min-width: 30px;
     letter-spacing: 0.02em;
+  }
+}
+
+/* A sheet on a small phone on its side: one row of buttons. */
+@media (max-width: 680px) and (max-height: 520px) {
+  html[data-look="gameday"] .intro-modal .cta .btn,
+  html[data-look="gameday"] .picker-modal .cta .btn,
+  html[data-look="gameday"] .summary .cta .btn {
+    flex-basis: auto;
+    min-height: 44px;
+    font-size: 17px;
+    letter-spacing: 0.03em;
   }
 }
 
