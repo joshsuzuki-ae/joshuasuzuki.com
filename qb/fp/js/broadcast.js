@@ -112,6 +112,7 @@ export function situationList({ play, back, preview }) {
     detail
   );
   el.classList.add("tv-list");
+  el.tabIndex = -1;
 
   // Up and down go through all of them, left and right from one kind to the next.
   const step = (d) => ALL[ALL.indexOf(at) + d];
@@ -121,7 +122,11 @@ export function situationList({ play, back, preview }) {
   };
   return {
     el,
-    shown: () => show(at),
+    // (With the focus on the page itself, Tab starts at its top.)
+    shown() {
+      show(at);
+      el.focus({ preventScroll: true });
+    },
     go: () => play(at.sit),
     keys(ev, code) {
       const move = { ArrowUp: () => step(-1), ArrowDown: () => step(1), ArrowLeft: () => turn(-1), ArrowRight: () => turn(1) }[code];

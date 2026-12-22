@@ -3949,6 +3949,23 @@ test("the menu's words about a situation: a short name for each, what he needs, 
   assert.equal(byId("2003-mnf-colts-down-21-bucs").need, "Three scores", "and so is 21");
 });
 
+test("the words on a team's color are white or dark, whichever reads better on it", async () => {
+  const { teamLook } = await fp("situation-words.js");
+  const { TEAMS, HISTORICAL_TEAMS } = await import(pathToFileURL(path.join(ROOT, "qb", "js", "render", "teams.js")).href);
+  const light = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+  };
+  const inks = ["#ffffff", "#0c1016"];
+  for (const [code, team] of Object.entries({ ...TEAMS, ...HISTORICAL_TEAMS })) {
+    const look = teamLook(team);
+    for (const [on, ink] of [[look.color, look.ink], [look.trim, look.trimInk]]) {
+      const [picked, other] = [ink, inks.find((i) => i !== ink)].map((i) => Math.max(light(i) / light(on), light(on) / light(i)));
+      assert.ok(inks.includes(ink) && picked >= other && picked > 4.4, `${code}: ${ink} on ${on} is ${picked.toFixed(2)}, the other ${other.toFixed(2)}`);
+    }
+  }
+});
+
 test("Enter and Space on one of an overlay's own buttons press that button, never the main one", () => {
   const src = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const at = src.indexOf('(code === "Space" || code === "Enter") && overlayGo && !ev.repeat');
@@ -3956,7 +3973,14 @@ test("Enter and Space on one of an overlay's own buttons press that button, neve
   assert.match(branch, /if \(overlay\.contains\(ev\.target\) && ev\.target\.closest\("button, a, summary"\)\) return;\s*ev\.preventDefault\(\);/);
 });
 
-test("the broadcast graphics stand on their own: every class drawn has its rules, the fonts are there, and QB1 can use both files as they are", () => {
+test("Situations opened during a game goes back to the game, and otherwise to the menu", () => {
+  const src = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const picker = src.slice(src.indexOf("function showSituationPicker()"), src.indexOf("function showSituationSummary()"));
+  assert.match(picker, /const back = \(\) => \(app\.game && !app\.game\.over \? closeOverlay\(\) : showMenu\(\)\);/);
+  assert.match(picker, /openOverlay\(list\.el, list\.go, back, list\.keys\);/, "Escape does what Back does");
+});
+
+test("the broadcast graphics stand on their own: every class drawn has its rules, the fonts are there, and QB1 can use both files as they are", async () => {
   const dir = path.join(ROOT, "qb", "fp");
   const css = fs.readFileSync(path.join(dir, "broadcast.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const js = fs.readFileSync(path.join(dir, "js", "broadcast.js"), "utf8");
@@ -3969,6 +3993,18 @@ test("the broadcast graphics stand on their own: every class drawn has its rules
   const fonts = [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => path.resolve(dir, m[1]));
   assert.equal(fonts.length, 3);
   for (const f of fonts) assert.ok(fs.existsSync(f), `${path.relative(ROOT, f)} exists`);
+  // They are cut to the characters in unicode-range, so what the graphics say has to stay inside it.
+  const ranges = [...css.matchAll(/unicode-range: ([^;]+);/g)].map((m) => m[1]);
+  assert.equal(ranges.length, 3);
+  assert.equal(new Set(ranges).size, 1);
+  const has = (ch) => ranges[0].split(", ").some((r) => {
+    const [from, to = from] = r.slice(2).split("-").map((x) => parseInt(x, 16));
+    return ch.codePointAt(0) >= from && ch.codePointAt(0) <= to;
+  });
+  const { ALL, GROUPS } = await fp("situation-words.js");
+  const { PLAYBOOKS } = await sim("playbooks.js");
+  const said = JSON.stringify([ALL, GROUPS, Object.values(PLAYBOOKS).map((b) => b.displayName)]);
+  assert.deepEqual([...new Set(said)].filter((ch) => !has(ch)), []);
   assert.doesNotMatch(css, /(^|[\s,(])\.(?!tv\b|long\b|more\b)[a-z]/m, "no rule needs a class of fp.css");
   assert.deepEqual([...js.matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["../../js/ui/dom.js", "./situation-words.js"]);
 });

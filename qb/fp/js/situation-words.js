@@ -56,11 +56,17 @@ function needOf({ need, start }) {
   return `${kick ? "Field goal" : "Touchdown"} to ${margin + (kick ? 3 : 7) > 0 ? "win" : "tie"}`;
 }
 
-// Black or white, whichever reads better on a team's color.
-function inkOn(hex) {
-  const [r, g, b] = [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.26 ? "#0c1016" : "#fff";
+// How much two colors differ to the eye, from 1 to 21 (WCAG's contrast ratio).
+function contrast(a, b) {
+  const [x, y] = [a, b].map((hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+  });
+  return Math.max(x / y, y / x);
 }
+
+// The words on a team's color: white or dark, whichever reads better.
+const inkOn = (hex) => ["#ffffff", "#0c1016"].reduce((a, b) => (contrast(b, hex) > contrast(a, hex) ? b : a));
 
 // A team from teams.js as the graphics show it. (Two share Los Angeles and New
 // York, but beside an opponent the city is enough.)

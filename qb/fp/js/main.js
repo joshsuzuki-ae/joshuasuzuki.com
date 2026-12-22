@@ -2760,6 +2760,7 @@ function openSheet(title, body, closed = null) {
   const el = tv.sheet(title, closeSheet, ...body);
   for (const x of covered) x.inert = true;
   under.append(el);
+  syncMore();
   el.focus({ preventScroll: true });
 }
 // (What it covers can't be pressed, so a press beside it lands on the page itself.)
@@ -2837,7 +2838,7 @@ function syncMore() {
   if (overlay.hidden) return;
   for (const el of overlay.querySelectorAll(".modal, .sit-summary-body, .tv-sheet")) el.classList.toggle("more", el.scrollHeight - el.clientHeight - el.scrollTop > 12);
 }
-for (const evName of ["scroll", "click"]) overlay.addEventListener(evName, syncMore, { capture: evName === "scroll", passive: true });
+for (const evName of ["scroll", "toggle", "click"]) overlay.addEventListener(evName, syncMore, { capture: evName !== "click", passive: true });
 window.addEventListener("resize", syncMore);
 
 function openOverlay(node, go = null, esc = null, keys = null) {
@@ -2868,15 +2869,16 @@ function aimPreview() {
 window.addEventListener("resize", () => !overlay.hidden && aimPreview());
 
 function showSituationPicker() {
+  const back = () => (app.game && !app.game.over ? closeOverlay() : showMenu());
   const list = tv.situationList({
     play: async (sit) => {
       if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
       startSituationGame(sit);
     },
-    back: () => showMenu(),
+    back,
     preview: previewSituation,
   });
-  openOverlay(list.el, list.go, () => showMenu(), list.keys);
+  openOverlay(list.el, list.go, back, list.keys);
   list.shown();
 }
 
