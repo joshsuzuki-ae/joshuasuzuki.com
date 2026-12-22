@@ -1237,7 +1237,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /openChoice\(app\.pocket, s\.t\)/);
   assert.match(src["main.js"], /type: "escape", dir: -1, decidedAt: at \}.*type: "run", decidedAt: at \}/);
   // The players are the world's (the modeled character, with the ones drawn in code as its last rung), and its credit lines show on the menu.
-  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, players, motion, calmCrowd, vibrant \}\)/);
+  assert.match(src["picture.js"], /createWorld\(canvas, \{ antialias, players, motion, calmCrowd, vibrant, cheerCrowd \}\)/);
   assert.match(src["picture.js"], /\{ rung: 3, ratio: 1 \},\n  \{ rung: BOTTOM, ratio: 1 \},/, "below the far copies comes the rung with the players drawn in code, then fewer pixels");
   assert.match(src["picture.js"], /export \{ CREDITS \}/);
   // The world keeps other men's bodies this far from the eyes of the player the camera is in; a lens that starts further out than that would cut into them.
@@ -3287,9 +3287,10 @@ test("first-person vibrant realistic color scheme: opt-in vibrant world flag, co
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   const playCardSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "play-card.js"), "utf8");
 
-  assert.match(picSrc, /calmCrowd = true, vibrant = true/, "first person opts into both calmCrowd and vibrant realistic lighting by default");
-  assert.match(picSrc, /createWorld\(canvas, \{ antialias, players, motion, calmCrowd, vibrant \}\)/, "picture forwards calmCrowd and vibrant to shared world");
-  assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd overrides");
+  assert.match(picSrc, /calmCrowd = true, vibrant = true, cheerCrowd = false/, "first person opts into calmCrowd/vibrant and skips standing-crowd textures it never shows");
+  assert.match(picSrc, /createWorld\(canvas, \{ antialias, players, motion, calmCrowd, vibrant, cheerCrowd \}\)/, "picture forwards calmCrowd, vibrant, and cheerCrowd to shared world");
+  assert.doesNotMatch(gamedayIndexSrc, /\bvibrant\b|\bcalmCrowd\b|\bcheerCrowd\b/, "QB1 default broadcast world does not opt into first-person vibrant/calmCrowd/cheerCrowd overrides");
+  assert.match(css, /\.fp \.overlay \{[\s\S]*top: 0;[\s\S]*place-items: center;/, "first person keeps modal overlays full-screen on phones despite QB1's topbar offset");
   assert.match(css, /\.fp \.scorebug,\s*\.fp \.clockbug \{[\s\S]*border-radius: 8px;/, "first person applies cohesive broadcast scorebug/clockbug styling");
   assert.match(css, /\.fp-all22-cov \{[\s\S]*rgba\(79, 155, 255, 0\.2\)/, "All-22 coverage pill uses crisp sapphire broadcast badge");
   assert.match(playCardSrc, /fill: "#faf9f5"/, "play card uses crisp ivory sideline card surface");

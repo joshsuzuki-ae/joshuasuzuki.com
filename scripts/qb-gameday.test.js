@@ -2600,3 +2600,133 @@ test("vibrant first-person palette: opt-in atmosphere, emerald turf, warm calm s
     }
   }
 });
+
+test("stadium cheerCrowd: false skips standing-crowd allocation, painting, and GPU upload on start and team change; default keeps cheering intact", async () => {
+  const THREE = await import("../qb/js/gameday/vendor/three.module.min.js");
+  const { createStadium } = await import("../qb/js/gameday/stadium.js");
+
+  const makeTheme = (homeKey, awayKey, primary, secondary) => ({
+    homeKey,
+    awayKey,
+    road: false,
+    home: { abbr: homeKey, label: homeKey, primary, secondary },
+    away: { abbr: awayKey, label: awayKey, primary: "#1d4ed8", secondary: "#93c5fd" },
+  });
+  const themeA = makeTheme("PHI", "DAL", "#004c54", "#a5acaf");
+  const themeB = makeTheme("KC", "BUF", "#e31837", "#ffb81c");
+
+  function runWith(opts) {
+    const canvases = [];
+    const initTextures = [];
+    const origDocument = globalThis.document;
+    const makeCtx = () => {
+      const grad = { addColorStop() {} };
+      const noop = () => {};
+      return new Proxy(
+        {
+          createLinearGradient: () => grad,
+          createRadialGradient: () => grad,
+          createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+          measureText: (t) => ({ width: String(t || "").length * 8 }),
+        },
+        {
+          get(target, prop) {
+            return prop in target ? target[prop] : noop;
+          },
+          set(target, prop, value) {
+            target[prop] = value;
+            return true;
+          },
+        }
+      );
+    };
+    globalThis.document = {
+      createElement(tag) {
+        assert.equal(tag, "canvas");
+        const c = { width: 0, height: 0, _ctx: null, getContext: () => (c._ctx ||= makeCtx()) };
+        canvases.push(c);
+        return c;
+      },
+    };
+    try {
+      const scene = new THREE.Scene();
+      const renderer = {
+        capabilities: { getMaxAnisotropy: () => 4 },
+        initTexture(tex) {
+          initTextures.push(tex);
+        },
+      };
+      const stadium = createStadium({ scene, renderer, small: false, ...opts });
+      const createdCrowdCanvases = canvases.filter((c) => c.width === 1024 && c.height === 512).length;
+
+      const bowl = scene.children.find((o) => o.material && o.material.customProgramCacheKey && o.material.customProgramCacheKey() === "bowl");
+      assert.ok(bowl, "bowl mesh added to scene");
+      const uniforms = {};
+      bowl.material.onBeforeCompile({
+        uniforms,
+        vertexShader: THREE.ShaderLib.lambert.vertexShader,
+        fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
+      });
+      const seatedLower = uniforms.u_crowd.value;
+      const seatedUpper = uniforms.u_upper.value;
+
+      // Initial theme (just after game starts).
+      stadium.setTheme(themeA, { key: "" });
+      const afterThemeACanvases = canvases.length;
+      for (let i = 0; i < 60; i++) stadium.update(20, 0, i * 0.016);
+      const updateCanvasesA = canvases.length - afterThemeACanvases;
+      const initAfterA = initTextures.length;
+      // Check cheering beat: cheer > 0.25 and Math.floor(now * 7) % 2 === 1.
+      stadium.update(20, 1, 1 / 7);
+      const lowerOnCheer = uniforms.u_crowd.value;
+      const upperOnCheer = uniforms.u_upper.value;
+      stadium.update(20, 0, 1 / 7);
+      const lowerOffCheer = uniforms.u_crowd.value;
+      const upperOffCheer = uniforms.u_upper.value;
+
+      // Team change.
+      stadium.setTheme(themeB, { key: "" });
+      const afterThemeBCanvases = canvases.length;
+      for (let i = 0; i < 60; i++) stadium.update(20, 0, i * 0.016);
+      const updateCanvasesB = canvases.length - afterThemeBCanvases;
+      const initAfterB = initTextures.length;
+
+      return {
+        createdCrowdCanvases,
+        updateCanvasesA,
+        updateCanvasesB,
+        initAfterA,
+        initAfterB,
+        seatedLower,
+        seatedUpper,
+        lowerOnCheer,
+        upperOnCheer,
+        lowerOffCheer,
+        upperOffCheer,
+      };
+    } finally {
+      if (origDocument === undefined) delete globalThis.document;
+      else globalThis.document = origDocument;
+    }
+  }
+
+  const off = runWith({ cheerCrowd: false });
+  assert.equal(off.createdCrowdCanvases, 2, "cheerCrowd: false only allocates the two seated crowd canvases");
+  assert.equal(off.updateCanvasesA, 0, "cheerCrowd: false paints no standing-crowd canvases after game start");
+  assert.equal(off.updateCanvasesB, 0, "cheerCrowd: false paints no standing-crowd canvases after team change");
+  assert.equal(off.initAfterA, 0, "cheerCrowd: false uploads no standing-crowd textures after game start");
+  assert.equal(off.initAfterB, 0, "cheerCrowd: false uploads no standing-crowd textures after team change");
+  assert.strictEqual(off.lowerOnCheer, off.seatedLower, "cheerCrowd: false keeps seated lower crowd texture even when cheer > 0.25");
+  assert.strictEqual(off.upperOnCheer, off.seatedUpper, "cheerCrowd: false keeps seated upper crowd texture even when cheer > 0.25");
+
+  const on = runWith({});
+  assert.equal(on.createdCrowdCanvases, 4, "default cheerCrowd allocates seated and standing canvases for both tiers");
+  assert.equal(on.updateCanvasesA, 2, "default cheerCrowd paints both standing-crowd canvases after game start");
+  assert.equal(on.updateCanvasesB, 2, "default cheerCrowd repaints both standing-crowd canvases after team change");
+  assert.equal(on.initAfterA, 2, "default cheerCrowd uploads both standing-crowd textures after game start");
+  assert.equal(on.initAfterB, 4, "default cheerCrowd re-uploads both standing-crowd textures after team change");
+  assert.notStrictEqual(on.lowerOnCheer, on.seatedLower, "default cheerCrowd swaps to standing lower crowd texture on cheer beat");
+  assert.notStrictEqual(on.upperOnCheer, on.seatedUpper, "default cheerCrowd swaps to standing upper crowd texture on cheer beat");
+  assert.strictEqual(on.lowerOffCheer, on.seatedLower, "default cheerCrowd returns to seated lower crowd texture when cheer drops");
+  assert.strictEqual(on.upperOffCheer, on.seatedUpper, "default cheerCrowd returns to seated upper crowd texture when cheer drops");
+});

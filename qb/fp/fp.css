@@ -794,6 +794,8 @@ body.fp {
 }
 
 .fp .overlay {
+  top: 0;
+  place-items: center;
   background: rgba(4, 8, 14, 0.8);
   backdrop-filter: none;
 }

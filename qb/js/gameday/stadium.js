@@ -1740,7 +1740,7 @@ function columnOf(people, n) {
   };
 }
 
-export function createStadium({ scene, renderer, small, calmCrowd = false, vibrant = false }) {
+export function createStadium({ scene, renderer, small, calmCrowd = false, vibrant = false, cheerCrowd = true }) {
   const skyU = { uSun: { value: new THREE.Vector3(0, 0, 1) }, uZenith: { value: new THREE.Vector3() }, uMid: { value: new THREE.Vector3() }, uHorizon: { value: new THREE.Vector3() }, uGlow: { value: new THREE.Vector3() }, uGlowAmt: { value: 0 } };
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -2180,9 +2180,10 @@ export function createStadium({ scene, renderer, small, calmCrowd = false, vibra
 
   // The crowd on its feet, for a cheer: painted a few rows a frame from when
   // the teams are known, and sent to the graphics card then too, so that the
-  // first cheer has nothing to wait for.
-  const [riseCanvas, riseTex] = mkTex(1024, 512, true, bowlAniso);
-  const [upperRiseCanvas, upperRiseTex] = mkTex(1024, 512, true, bowlAniso);
+  // first cheer has nothing to wait for. Pages that never cheer skip both
+  // pictures altogether.
+  const [riseCanvas, riseTex] = cheerCrowd ? mkTex(1024, 512, true, bowlAniso) : [null, null];
+  const [upperRiseCanvas, upperRiseTex] = cheerCrowd ? mkTex(1024, 512, true, bowlAniso) : [null, null];
   const RISE_MS = 0.8;
   let rising = null;
   let risen = false;
@@ -2257,7 +2258,7 @@ export function createStadium({ scene, renderer, small, calmCrowd = false, vibra
         paintCrowd(upperCanvas, theme.home, theme.away, { up: false, upper: true, seed0: 9173, calm: !!calmCrowd, vibrant: !!vibrant });
         upperTex.needsUpdate = true;
         risen = false;
-        rising = paintRise(theme);
+        rising = cheerCrowd ? paintRise(theme) : null;
         paintRibbon(ribbonCanvas, theme.home, theme.away, !!vibrant);
         ribbonTex.needsUpdate = true;
         setTint("boardTrim", theme.home.primary);
@@ -2324,7 +2325,7 @@ export function createStadium({ scene, renderer, small, calmCrowd = false, vibra
       nearPostShade.on = near;
       blow(wind, now);
       if (rising) rise();
-      const up = risen && cheer > 0.25 && Math.floor(now * 7) % 2 === 1;
+      const up = cheerCrowd && risen && cheer > 0.25 && Math.floor(now * 7) % 2 === 1;
       bowlU.u_crowd.value = up ? riseTex : crowdTex;
       bowlU.u_upper.value = up ? upperRiseTex : upperTex;
       lineU.uNow.value = now;
