@@ -1417,7 +1417,22 @@ html body:has(> .overlay:not([hidden]) > .tv) .game .stage {
 }
 
 /* QB1-only controls inside broadcast.css's .tv-sheet (team colors, past
-   dailies, attribution link, slow-build fallback) and immediate loading paint. */
+   dailies, attribution link, slow-build fallback), immediate loading paint,
+   and a metric-matched fallback so font-display: swap never jumps the menu. */
+@font-face {
+  font-family: "Barlow Condensed Fallback";
+  src: local("Arial Bold"), local("Helvetica Neue Bold"), local("Liberation Sans Bold"), local("Roboto Bold"), local("DejaVu Sans Bold"), local("Arial"), local("Liberation Sans"), local("DejaVu Sans");
+  font-weight: 600 800;
+  size-adjust: 73%;
+  ascent-override: 137%;
+  descent-override: 27%;
+  line-gap-override: 0%;
+}
+
+.overlay .tv {
+  --face: "Barlow Condensed", "Barlow Condensed Fallback", "Arial Narrow", sans-serif;
+}
+
 .tv-loading,
 .tv-loading .tv-tag {
   font-family: var(--font);

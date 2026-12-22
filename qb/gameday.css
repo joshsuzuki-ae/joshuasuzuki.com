@@ -5,36 +5,14 @@
 
    Loaded by js/look.js and scoped under html[data-look="gameday"], so the 2D
    look keeps the page exactly as styles.css draws it. */
-@font-face {
-  font-family: "Barlow Condensed";
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-  src: url("fonts/barlow-condensed-latin-600-normal.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Barlow Condensed";
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-  src: url("fonts/barlow-condensed-latin-700-normal.woff2") format("woff2");
-}
-
+/* Barlow Condensed 600/700/800 normal come from broadcast.css (font-display: swap)
+   so 3D Gameday never downloads a second copy of the same weights. */
 @font-face {
   font-family: "Barlow Condensed";
   font-weight: 700;
   font-style: italic;
   font-display: swap;
   src: url("fonts/barlow-condensed-latin-700-italic.woff2") format("woff2");
-}
-
-@font-face {
-  font-family: "Barlow Condensed";
-  font-weight: 800;
-  font-style: normal;
-  font-display: swap;
-  src: url("fonts/barlow-condensed-latin-800-normal.woff2") format("woff2");
 }
 
 /* The 3D picture sits over the game's own canvas, which keeps taking the

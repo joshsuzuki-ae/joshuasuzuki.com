@@ -1176,7 +1176,7 @@ function syncMore() {
     el.classList.toggle("more", el.scrollHeight - el.clientHeight - el.scrollTop > 12);
   }
 }
-for (const evName of ["scroll", "click"]) overlay.addEventListener(evName, syncMore, { capture: evName === "scroll", passive: true });
+for (const evName of ["scroll", "click", "toggle"]) overlay.addEventListener(evName, syncMore, { capture: evName !== "click", passive: true });
 window.addEventListener("resize", syncMore);
 
 function syncStageSize() {
@@ -1569,8 +1569,6 @@ function showSituationPicker() {
   });
   openOverlay(list.el, { name: "situations", go: list.go, onClose: back, keys: list.keys });
   list.shown();
-  const focusEl = list.el.querySelector('.tv-row[aria-current="true"]') || list.el.querySelector(".tv-back");
-  if (focusEl) focusEl.focus({ preventScroll: true });
 }
 
 function showSituationSummary() {

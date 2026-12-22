@@ -48,13 +48,15 @@ test("qb/index.html boots all local assets via relative paths and dir-boot.js", 
   };
 
   const css = attr("data-css");
+  const fontPreload = attr("data-font-preload");
   const preload = attr("data-preload");
   const main = attr("data-main");
   assert.ok(css.length > 0, "data-css must list at least one stylesheet");
+  assert.equal(fontPreload.length, 3, "data-font-preload must preload the three Barlow Condensed woff2 weights");
   assert.ok(preload.length > 0, "data-preload must list preloaded modules");
   assert.equal(main.length, 1, "data-main must name one entry module");
 
-  for (const rel of [...css, ...preload, ...main]) {
+  for (const rel of [...css, ...fontPreload, ...preload, ...main]) {
     assert.ok(rel.startsWith("./"), `boot asset must be relative (./...): ${rel}`);
     const clean = rel.split(/[?#]/)[0];
     assert.ok(fs.existsSync(path.join(QB_DIR, clean)), `boot asset missing on disk: ${rel}`);
@@ -206,6 +208,22 @@ test("dir-boot.js redirects slashless URLs without painting and writes parser-bl
       '<script type="module" src="./js/main.js?v=4"></script>'
   );
 
+  const withFonts = runBoot({
+    pathname: "/qb/",
+    attrs: {
+      "data-css": "./styles.css?v=3 ./broadcast.css?v=1",
+      "data-font-preload": "./fonts/barlow-condensed-latin-600-normal.woff2",
+      "data-main": "./js/main.js?v=3",
+    },
+  });
+  assert.equal(
+    withFonts.written[0],
+    '<link rel="stylesheet" href="./styles.css?v=3">' +
+      '<link rel="stylesheet" href="./broadcast.css?v=1">' +
+      '<link rel="preload" as="font" type="font/woff2" href="./fonts/barlow-condensed-latin-600-normal.woff2" crossorigin>' +
+      '<script type="module" src="./js/main.js?v=3"></script>'
+  );
+
   const indexHtml = runBoot({ pathname: "/p/7k4m9x2v/qb/index.html", readyState: "loading" });
   assert.deepEqual(indexHtml.replaced, []);
   assert.equal(indexHtml.written.length, 1);
@@ -227,11 +245,16 @@ test("shared broadcast menu files stand on their own and cover all 30 situations
   const mainSrc = fs.readFileSync(path.join(QB_DIR, "js", "main.js"), "utf8");
   const html = fs.readFileSync(path.join(QB_DIR, "index.html"), "utf8");
 
-  const fonts = [...bCss.matchAll(/url\("([^"]+)"\)/g)].map((m) => path.resolve(QB_DIR, m[1]));
+  const fonts = [...bCss.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]);
   assert.equal(fonts.length, 3, "broadcast.css loads the three local Barlow Condensed font faces");
-  for (const f of fonts) assert.ok(fs.existsSync(f), `missing font: ${path.relative(ROOT, f)}`);
+  assert.doesNotMatch(bCss, /font-display:\s*block/, "broadcast.css uses font-display: swap so words never go blank");
+  assert.doesNotMatch(fs.readFileSync(path.join(QB_DIR, "gameday.css"), "utf8"), /font-display:\s*block/, "gameday.css uses font-display: swap");
+  const bootFonts = html.match(/data-font-preload="([^"]+)"/)[1].trim().split(/\s+/);
+  assert.deepEqual(bootFonts, fonts, "qb/index.html preloads the exact font URLs broadcast.css asks for");
+  for (const rel of fonts) assert.ok(fs.existsSync(path.resolve(QB_DIR, rel)), `missing font: ${rel}`);
   assert.doesNotMatch(bCss, /(^|[\s,(])\.(?!tv\b|long\b|more\b)[a-z]/m, "broadcast.css depends on no game-specific classes");
   assert.deepEqual([...bJs.matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["./ui/dom.js", "./situation-words.js"]);
+  assert.match(bJs, /el\.tabIndex = -1[\s\S]*el\.focus\(\{ preventScroll: true \}\)/, "opening Situations focuses the list container");
 
   const drawn = new Set((bJs + mainSrc + html).match(/\btv-[a-z-]+[a-z]\b/g));
   const styled = new Set([...(bCss + "\n" + styles).matchAll(/\.(tv-[a-z-]+)/g)].map((m) => m[1]));
@@ -271,7 +294,7 @@ test("QB1 menu keeps every mode, setting, link and after-game modal while removi
   assert.match(mainSrc, /href: "\/"[\s\S]*?joshuasuzuki\.com/, "Settings keeps site home link");
   assert.match(mainSrc, /ev\.target\.closest\("button, a, select, input, textarea, summary"\)/, "Space/Enter does not hijack focused menu controls");
   assert.match(mainSrc, /const back = \(\) => \(activeGame\(\) \? closeOverlay\(\) : showMenu\(\)\);/, "Situations Back returns to an active game directly");
-  assert.match(mainSrc, /list\.el\.querySelector\('\.tv-row\[aria-current="true"\]'\)/, "opening Situations puts keyboard focus inside the list");
+  assert.match(mainSrc, /\["scroll", "click", "toggle"\]/, "More cue updates on scroll, click, and Credits details toggle");
   assert.match(mainSrc, /your QB drops and reads on his own/, "first Daily snap explains snap, auto-drop/reads, and throw at the line");
   assert.match(mainSrc, /tv-help-lead/, "Controls sheet keeps the orientation line on auto-drop and reads");
   assert.match(mainSrc, /function showSummary\([\s\S]*?class: "modal summary"/, "Daily summary stays a modal");
