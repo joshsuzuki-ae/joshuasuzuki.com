@@ -192,10 +192,11 @@ function createStorage(limit = Infinity) {
   };
 }
 
-function openLibrary(storage) {
+function openLibrary(storage, options = {}) {
   const heard = [];
   let waiting = null;
   const library = createLibrary({
+    ...options,
     openStorage: () => storage,
     schedule: (fn) => (waiting = fn),
     cancel: () => { waiting = null; },
@@ -275,6 +276,175 @@ test("Library: broken, newer, full and missing storage lose nothing and stop not
     assert.equal(library2.status, "blocked");
     assert.equal(library2.list().length, 1);
   }
+});
+
+// Two tabs on the same storage. `held` is the play in use in that tab.
+function openTab(storage) {
+  const tab = { outside: [], clashes: [], held: null };
+  const { library, tick } = openLibrary(storage, {
+    isHeld: (id) => id === tab.held,
+    onOutside: (list) => tab.outside.push(...list),
+    onClash: (clash) => tab.clashes.push(clash),
+  });
+  return Object.assign(tab, { library, tick });
+}
+const moved = (library, id, dx) => {
+  const play = clonePlay(library.get(id).play);
+  play.players[7].align.dx = dx;
+  return play;
+};
+const dxOf = (library, id) => library.get(id).play.players[7].align.dx;
+
+test("Tabs: an older tab never writes over newer work, even if it was not told", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const { id } = a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const b = openTab(storage);
+  a.library.update(id, moved(a.library, id, -20));
+  a.library.flush();
+
+  b.library.update(id, moved(b.library, id, -10));
+  b.library.flush();
+  assert.equal(b.library.status, "saved");
+  const [clash] = b.clashes;
+  assert.equal(clash.id, id);
+  assert.equal(clash.deleted, false);
+  assert.equal(clash.copy.play.name, "Mesh copy");
+  const c = openTab(storage);
+  assert.equal(c.library.list().length, 2);
+  assert.equal(dxOf(c.library, id), -20, "the newer play is as the first tab left it");
+  assert.equal(dxOf(c.library, clash.copy.id), -10, "and this tab's version is beside it");
+  assert.equal(dxOf(b.library, id), -20);
+
+  b.library.update(clash.copy.id, moved(b.library, clash.copy.id, -9));
+  b.library.flush();
+  assert.equal(b.clashes.length, 1, "the copy then saves like any other play");
+
+  a.library.sync();
+  assert.deepEqual(a.outside.map((o) => o.id), [clash.copy.id]);
+  a.library.update(id, moved(a.library, id, -19));
+  a.library.flush();
+  assert.equal(a.clashes.length, 0, "the first tab is not disturbed");
+});
+
+test("Tabs: plays added, renamed, changed and deleted elsewhere show up here", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const one = a.library.add(createBlankPlay({ name: "One" })).id;
+  const two = a.library.add(createBlankPlay({ name: "Two" })).id;
+  a.library.flush();
+  const b = openTab(storage);
+  a.library.update(one, { ...a.library.get(one).play, name: "Renamed" });
+  a.library.remove(two);
+  const three = a.library.add(createBlankPlay({ name: "Three" })).id;
+  a.library.flush();
+
+  assert.deepEqual(b.library.sync(), []);
+  assert.deepEqual([...b.library.names()], ["Renamed", "Three"]);
+  assert.deepEqual(b.outside.map((o) => [o.id, !!o.before, !!o.after]).sort(), [[one, true, true], [two, true, false], [three, false, true]].sort());
+  assert.deepEqual(b.library.sync(), []);
+  assert.equal(b.outside.length, 3, "and only once");
+  b.library.saveSetting("speed", 1);
+  b.library.flush();
+  assert.equal(openTab(storage).library.list().length, 2, "looking changes nothing that is stored");
+});
+
+test("Tabs: a play in use here waits, and changing it then keeps both", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const { id } = a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const b = openTab(storage);
+  b.held = id;
+  a.library.update(id, moved(a.library, id, -20));
+  a.library.flush();
+  assert.deepEqual(b.library.sync([id]), [id]);
+  assert.notEqual(dxOf(b.library, id), -20, "nothing moves while it is in use");
+  b.held = null;
+  assert.deepEqual(b.library.sync([id]), []);
+  assert.equal(dxOf(b.library, id), -20);
+
+  a.library.update(id, moved(a.library, id, -21));
+  a.library.flush();
+  b.library.update(id, moved(b.library, id, -5));
+  assert.deepEqual(b.library.sync(), [], "one with changes waiting here is left for the save");
+  assert.equal(dxOf(b.library, id), -5);
+  b.library.flush();
+  assert.equal(b.clashes.length, 1);
+  assert.equal(dxOf(b.library, b.clashes[0].copy.id), -5);
+
+  a.library.sync();
+  b.library.update(id, moved(b.library, id, -12));
+  b.library.flush();
+  a.library.update(id, moved(a.library, id, -12));
+  a.library.flush();
+  assert.equal(a.clashes.length, 0, "the same change made twice needs no copy");
+});
+
+test("Tabs: deleting in one tab and changing in another loses neither", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const { id } = a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const b = openTab(storage);
+
+  a.library.update(id, moved(a.library, id, -20));
+  a.library.flush();
+  b.library.remove(id);
+  b.library.flush();
+  assert.deepEqual(b.clashes.pop(), { id, name: "Mesh", copy: null, deleted: false });
+  assert.equal(dxOf(b.library, id), -20, "a play changed elsewhere is not deleted");
+  assert.equal(dxOf(openTab(storage).library, id), -20);
+
+  const gone = a.library.remove(id);
+  a.library.flush();
+  b.library.update(id, moved(b.library, id, -7));
+  b.library.flush();
+  const { copy, deleted } = b.clashes.pop();
+  assert.equal(deleted, true);
+  assert.equal(copy.play.name, "Mesh");
+  assert.notEqual(copy.id, id);
+  a.library.restore(gone);
+  a.library.flush();
+  assert.equal(a.clashes.length, 0, "undoing the delete brings back the first tab's play");
+  const c = openTab(storage).library;
+  assert.deepEqual([dxOf(c, id), dxOf(c, copy.id)], [-20, -7]);
+});
+
+test("Tabs: a clash with no room left keeps this tab's version on screen", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const { id } = a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const b = openTab(storage);
+  a.library.update(id, moved(a.library, id, -20));
+  a.library.flush();
+  storage.limit = 0;
+  b.library.update(id, moved(b.library, id, -7));
+  b.library.flush();
+  const { copy } = b.clashes[0];
+  assert.equal(b.library.status, "full");
+  assert.equal(dxOf(b.library, copy.id), -7);
+  assert.equal(dxOf(openTab(storage).library, id), -20);
+  storage.limit = Infinity;
+  b.library.flush();
+  assert.equal(b.library.status, "saved");
+  assert.equal(dxOf(openTab(storage).library, copy.id), -7);
+});
+
+test("Tabs: each tab reopens its own play, and a setting changed in one is kept by the other", () => {
+  const storage = createStorage();
+  const own = [createStorage(), createStorage()];
+  const [a, b] = own.map((tab) => openLibrary(storage, { openTabStorage: () => tab }).library);
+  a.rememberPlay("first");
+  b.rememberPlay("second");
+  assert.deepEqual(openLibrary(storage, { openTabStorage: () => own[0] }).library.lastPlays(), ["first", "second"]);
+  assert.deepEqual(openLibrary(storage, { openTabStorage: () => { throw new Error("denied"); } }).library.lastPlays(), ["second"]);
+  a.saveSetting("speed", 1);
+  b.saveSetting("other", true);
+  a.saveSetting("speed", 0.5);
+  assert.deepEqual(JSON.parse(storage.getItem(SETTINGS_KEY)), { version: 1, lastPlay: "second", speed: 0.5, other: true });
 });
 
 test("Library: a play that could not be read back is never written", () => {

@@ -1,12 +1,14 @@
 // The coach's own plays, kept in this browser. Each play is one storage entry,
 // so saving an edit writes that play and nothing else, and one bad entry can
-// never take the others with it.
+// never take the others with it. The page may be open in several tabs, so every
+// write first checks that the stored play is still the one this tab last saw.
 import { clonePlay, parsePlay } from "../sim/schema.js";
 import { snapPlay } from "./grid.js";
 
 export const PLAY_PREFIX = "playbook.play.";
 export const BAD_PREFIX = "playbook.unreadable.";
 export const SETTINGS_KEY = "playbook.settings";
+export const TAB_KEY = "playbook.open";
 const VERSION = 1;
 const PLAY_ID = /^[a-z0-9_-]{1,64}$/i;
 const SAVE_DELAY = 250;
@@ -30,11 +32,30 @@ export function uniqueName(name, taken) {
 }
 
 // `openStorage` returns the browser's storage, and may throw where it is turned
-// off. `schedule` runs a save a moment later. `onStatus` hears "saving",
-// "saved", "full" or "blocked".
-export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(fn, ms), cancel = (t) => clearTimeout(t), now = () => Date.now(), onStatus = () => {} }) {
+// off; `openTabStorage` the same for this tab alone. `schedule` runs a save a
+// moment later. `onStatus` hears "saving", "saved", "full" or "blocked".
+//   isHeld(id)         true while that play must not change on screen
+//   onOutside(list)    plays other tabs changed: [{ id, before, after }], where
+//                      `after` is null for one that was deleted
+//   onClash(clash)     a play changed both here and in another tab:
+//                      { id, name, copy, deleted }, where `copy` is the new play
+//                      holding this tab's version, or null when this tab had
+//                      deleted it and it stays because of the other's changes
+export function createLibrary({
+  openStorage,
+  openTabStorage = () => null,
+  schedule = (fn, ms) => setTimeout(fn, ms),
+  cancel = (t) => clearTimeout(t),
+  now = () => Date.now(),
+  onStatus = () => {},
+  isHeld = () => false,
+  onOutside = () => {},
+  onClash = () => {},
+}) {
   const entries = new Map();
   const unsaved = new Set();
+  // The text each play had in storage when this tab last read or wrote it.
+  const seen = new Map();
   let storage = null;
   let timer = null;
   let busy = false;
@@ -60,6 +81,19 @@ export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(f
     return { id, play, made, from: typeof rec.from === "string" ? rec.from : null };
   }
 
+  const storedText = (id) => storage.getItem(PLAY_PREFIX + id);
+  const seenText = (id) => seen.get(id) ?? null;
+  const storedKeys = () => Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter((k) => k && k.startsWith(PLAY_PREFIX));
+
+  function readSettings() {
+    try {
+      const raw = JSON.parse(storage.getItem(SETTINGS_KEY) || "{}");
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) settings = raw;
+    } catch {
+      settings = {};
+    }
+  }
+
   // Reads everything stored. An entry that cannot be read is set aside under
   // another name, never drawn and never deleted.
   function load() {
@@ -67,7 +101,7 @@ export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(f
     try {
       storage = openStorage();
       if (!storage) throw new Error("no storage");
-      keys = Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter((k) => k && k.startsWith(PLAY_PREFIX));
+      keys = storedKeys();
     } catch {
       storage = null;
       report("blocked");
@@ -80,7 +114,10 @@ export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(f
         text = storage.getItem(key);
         const entry = readEntry(key, text);
         if (entry === "newer") newer += 1;
-        else found.push(entry);
+        else {
+          found.push(entry);
+          seen.set(entry.id, text);
+        }
       } catch {
         unreadable += 1;
         setAside(key, text);
@@ -88,12 +125,7 @@ export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(f
     }
     found.sort((a, b) => a.made - b.made || (a.id < b.id ? -1 : 1));
     for (const e of found) entries.set(e.id, e);
-    try {
-      const raw = JSON.parse(storage.getItem(SETTINGS_KEY) || "{}");
-      if (raw && typeof raw === "object" && !Array.isArray(raw)) settings = raw;
-    } catch {
-      settings = {};
-    }
+    readSettings();
   }
 
   function setAside(key, text) {
@@ -106,18 +138,89 @@ export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(f
     }
   }
 
+  // The text to store for a play, and the play as a reload would read it back,
+  // so one that could not be opened again is never what gets stored.
+  function pack(e) {
+    const text = JSON.stringify({ version: VERSION, made: e.made, from: e.from, play: e.play });
+    return { text, play: readEntry(PLAY_PREFIX + e.id, text).play };
+  }
+
   function writeEntry(id) {
     const e = entries.get(id);
-    const key = PLAY_PREFIX + id;
     if (!e) {
-      storage.removeItem(key);
+      storage.removeItem(PLAY_PREFIX + id);
+      seen.delete(id);
       return;
     }
-    const text = JSON.stringify({ version: VERSION, made: e.made, from: e.from, play: e.play });
-    // Read back through the same check a reload uses, so a play that could not
-    // be opened again is never what gets stored.
-    readEntry(key, text);
-    storage.setItem(key, text);
+    const { text } = pack(e);
+    storage.setItem(PLAY_PREFIX + id, text);
+    seen.set(id, text);
+  }
+
+  // The play another tab stored, or null when there is none this page can read.
+  function readOutside(id, text) {
+    if (text === null) return null;
+    try {
+      const entry = readEntry(PLAY_PREFIX + id, text);
+      return entry === "newer" ? null : entry;
+    } catch {
+      return null;
+    }
+  }
+
+  function take(id, text, entry) {
+    if (entry) entries.set(id, entry);
+    else entries.delete(id);
+    if (text === null) seen.delete(id);
+    else seen.set(id, text);
+  }
+
+  // This tab and another one both changed a play. The other tab's stays where it
+  // is and this tab's becomes a play of its own, so neither is lost.
+  function part(id, text) {
+    const mine = entries.get(id);
+    const theirs = readOutside(id, text);
+    const kept = mine && pack(mine).play;
+    take(id, text, theirs);
+    unsaved.delete(id);
+    if (!mine) return text === null ? null : { id, name: theirs?.play.name || "", copy: null, deleted: false };
+    if (theirs && JSON.stringify(theirs.play) === JSON.stringify(kept)) return null;
+    const { name } = mine.play;
+    const copyId = newPlayId();
+    const taken = new Set([...entries.values()].map((e) => e.play.name));
+    const copy = { ...mine, id: copyId, made: now(), play: { ...mine.play, id: copyId, name: text === null ? uniqueName(name, taken) : uniqueName(`${name.slice(0, 43)} copy`, taken) } };
+    entries.set(copyId, copy);
+    unsaved.add(copyId);
+    return { id, name, copy, deleted: text === null };
+  }
+
+  // Takes in what other tabs have saved, for some plays or for all of them.
+  // Returns the ones that have to wait because they are being used here.
+  function sync(ids = null) {
+    const waiting = [];
+    if (!storage) return waiting;
+    const changes = [];
+    try {
+      const look = ids || new Set([...storedKeys().map((k) => k.slice(PLAY_PREFIX.length)), ...seen.keys()]);
+      for (const id of look) {
+        const text = storedText(id);
+        // One this tab has changed too is sorted out when that change is saved.
+        if (text === seenText(id) || unsaved.has(id)) continue;
+        if (isHeld(id)) {
+          waiting.push(id);
+          continue;
+        }
+        const after = readOutside(id, text);
+        if (text !== null && !after) continue;
+        const before = entries.get(id) || null;
+        take(id, text, after);
+        changes.push({ id, before, after });
+      }
+    } catch {
+      // Storage was turned off since the page opened; the next save says so.
+    }
+    if (changes.length) onOutside(changes);
+    return waiting;
   }
 
   // Writes everything waiting. Called by the timer, and at once when the page is
@@ -133,8 +236,16 @@ export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(f
       return status;
     }
     let trouble = null;
-    for (const id of [...unsaved]) {
+    const clashes = [];
+    for (let id of [...unsaved]) {
       try {
+        const text = storedText(id);
+        if (text !== seenText(id)) {
+          const clash = part(id, text);
+          if (clash) clashes.push(clash);
+          if (!clash?.copy) continue;
+          id = clash.copy.id;
+        }
         writeEntry(id);
         unsaved.delete(id);
       } catch (err) {
@@ -142,6 +253,7 @@ export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(f
       }
     }
     report(trouble || "saved");
+    for (const clash of clashes) onClash(clash);
     return status;
   }
 
@@ -159,9 +271,34 @@ export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(f
     wait();
   }
 
+  // The ids to open first, best first: the play this tab had, then the last one
+  // opened in any tab.
+  function lastPlays() {
+    let mine = null;
+    try {
+      mine = openTabStorage()?.getItem(TAB_KEY);
+    } catch {
+      // The tab's own memory is turned off.
+    }
+    return [mine, settings.lastPlay].filter((id) => typeof id === "string");
+  }
+
+  function saveSetting(key, value) {
+    if (storage) readSettings();
+    if (settings[key] === value) return;
+    settings = { ...settings, version: VERSION, [key]: value };
+    try {
+      storage?.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // A lost preference is not worth a warning; the plays have their own.
+    }
+  }
+
   return {
     load,
     flush,
+    sync,
+    lastPlays,
     list: () => [...entries.values()],
     get: (id) => entries.get(id) || null,
     has: (id) => entries.has(id),
@@ -207,14 +344,14 @@ export function createLibrary({ openStorage, schedule = (fn, ms) => setTimeout(f
       touch(entry.id);
     },
     setting: (key) => settings[key],
-    saveSetting(key, value) {
-      if (settings[key] === value) return;
-      settings = { ...settings, version: VERSION, [key]: value };
+    rememberPlay(id) {
       try {
-        storage?.setItem(SETTINGS_KEY, JSON.stringify(settings));
+        openTabStorage()?.setItem(TAB_KEY, id);
       } catch {
-        // A lost preference is not worth a warning; the plays have their own.
+        // Without it a reload opens the last play opened in any tab.
       }
+      saveSetting("lastPlay", id);
     },
+    saveSetting,
   };
 }
