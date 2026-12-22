@@ -30,6 +30,7 @@ import { hypot } from "../sim/math.js";
 //   loaded()             it's built: take the loading screen down
 //   gameReady(game)      a game was created, before its first snap
 //   summary()            the game is over
+//   shareText(game)      a finished Daily's text to share, kept with the day's result
 //   snapStarting()       a new down: clear the banner, tape and lower third
 //   snapStarted()        the down is set up (camera, panels)
 //   bark(text)           a short line on the field
@@ -155,6 +156,8 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   const dailyCache = new Map();
   // Dailies still being built: their first snap, and the whole five.
   const building = new Map();
+  // The wait the loading sheet is up for. Once he has left it, what it was for doesn't start when it lands.
+  let waiting = null;
   let acc = 0;
 
   // Nothing starts under an open sheet: what comes up by itself waits for it to close.
@@ -236,7 +239,9 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     let prebuilt = dailyCache.get(`${options.dateKey}:${options.playbook}`);
     if (!prebuilt) {
       ui.loading("Building today's five…");
+      const mine = (waiting = {});
       prebuilt = await startable(options.dateKey, options.playbook);
+      if (waiting !== mine) return;
     }
     // The game plays on its own list of the Daily's snaps: a down replayed
     // after a delay of game takes its slot there, never in the cached Daily
@@ -255,27 +260,28 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     nextSnap();
   }
 
+  function snapAfter(ready, text) {
+    const game = app.game;
+    ui.loading(text);
+    const mine = (waiting = {});
+    ready.then(() => {
+      if (waiting !== mine) return;
+      ui.loaded();
+      if (app.game === game) nextSnap();
+    });
+  }
+
   function nextSnap() {
     const game = app.game;
     if (game.over) return ui.summary();
     const rest = game.options.prebuilt && game.options.prebuilt.rest;
     if (!game.scenarios[game.index] && rest) {
       // He got here before the rest of the Daily was built.
-      ui.loading("Building the next snap…");
-      wholeDaily(game).then(() => {
-        ui.loaded();
-        if (app.game === game) nextSnap();
-      });
-      return;
+      return snapAfter(wholeDaily(game), "Building the next snap…");
     }
     if (game.options.snapOptions && !(game.keyed && game.keyed[game.index])) {
       // Keyed under his options before it's played (and replaced if there's no answer under them).
-      ui.loading("Reading the defense…");
-      keySlot(game, game.index).then(() => {
-        ui.loaded();
-        if (app.game === game) nextSnap();
-      });
-      return;
+      return snapAfter(keySlot(game, game.index), "Reading the defense…");
     }
     ui.closeMenu();
     app.scenario = nextScenario(game);
@@ -492,13 +498,17 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
     clock.later(() => whenClear(() => app.state === s && !app.replay && nextSnap()), 1200);
   }
 
-  // The first five he finishes on a day are the day's result: a replay leaves it alone.
+  // The first five he finishes on a day are the day's result: a replay leaves it alone, and has it to hand (game.kept).
   function saveDaily() {
     const g = app.game;
     const day = g.options.dateKey || dateKey;
     prefs.daily = prefs.daily || {};
-    if (prefs.daily[day] && prefs.daily[day].done) return;
+    if (prefs.daily[day] && prefs.daily[day].done) {
+      g.kept = prefs.daily[day];
+      return;
+    }
     prefs.daily[day] = { grade: gameGrade(g), rating: passerRating(g.stats), marks: g.snaps.map((s) => mark(s.grade.play)), done: g.over };
+    if (g.over && ui.shareText) prefs.daily[day].share = ui.shareText(g);
     savePrefs();
   }
 
@@ -1165,6 +1175,7 @@ export function createSnapFlow({ app, events, oracle, prefs, savePrefs, tendenci
   return {
     currentBook,
     buildDaily,
+    stopWaiting: () => (waiting = null),
     warmBooks,
     // Whether the key under his calls at the line is still being made (the snap waits for it).
     keyPending: () => !!app.keying,
