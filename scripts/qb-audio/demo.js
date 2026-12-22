@@ -5,7 +5,7 @@ import { createGameAudio } from "../../qb/js/audio/engine.js";
 import { buildCall } from "../../qb/js/sim/offense.js";
 import { crowdTarget } from "../../qb/js/audio/plan.js";
 
-const audio = createGameAudio({ base: "/qb/audio/" });
+const audio = createGameAudio();
 const $ = (s) => document.querySelector(s);
 const now = $("[data-now]");
 const log = $("[data-log]");

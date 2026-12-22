@@ -1,6 +1,6 @@
 # QB1 audio
 
-Pre-rendered voices, crowd and effects for `/qb/`, played by
+Pre-rendered voices, crowd and effects for QB1, played by
 `qb/js/audio/engine.js`. Sources and licenses: [SOURCES.md](./SOURCES.md).
 
 About 1.4 MB in four MP3 sprites (mono; Chrome, Safari and iOS all decode
@@ -28,7 +28,7 @@ home/away crowd.
 
 ```js
 import { createAudio } from "./ui/audio.js"; // or createGameAudio from ./audio/engine.js
-const audio = createAudio({ base: "/qb/audio/" });
+const audio = createAudio();
 
 audio.load();                  // after the menu; resolves when all sprites are in
 audio.unlock();                // in a tap/key handler (iOS needs a gesture)
