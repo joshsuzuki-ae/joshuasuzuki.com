@@ -2730,16 +2730,17 @@ test("playDiagram title, snapPlayName, wristbandRows, and SHIFT! barks agree acr
   command(stUcShift, { type: "audible", concept: "mesh" });
   assert.equal(playDiagram(stUcShift, { play: slantFlat, book: "johnson" }).title, "Mesh", "checking to Mesh reads Mesh without Bunch or Shift");
 
-  // Sweep all 45 shipped Daily first snaps for Johnson: card title, snapPlayName, wristband real tile, s.call, and SHIFT! bark must all agree
+  // Sweep all 45 shipped Daily first snaps for Johnson (plus 2026-12-19 if rolled out of the window): card title, snapPlayName, wristband real tile, s.call, and SHIFT! bark must all agree
   const snapsDir = path.join(ROOT, "qb", "data", "first-snaps");
-  const dates = fs.readdirSync(snapsDir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", "")).sort();
+  const shipped = fs.readdirSync(snapsDir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", "")).sort();
+  const dates = shipped.includes("2026-12-19") ? shipped : ["2026-12-19", ...shipped];
   let jan3Checked = false;
   let dec19Checked = false;
   for (const date of dates) {
-    const file = JSON.parse(fs.readFileSync(path.join(snapsDir, `${date}.json`), "utf8"));
-    const day = unpack(file.books.johnson);
     const { knobs, options } = dailyRequest(date, "johnson");
-    const g = createGame("daily", knobs, { ...options, asyncAnalyze: true, terminology: "book", snapOptions: OPTIONS, prebuilt: day });
+    const snapPath = path.join(snapsDir, `${date}.json`);
+    const day = fs.existsSync(snapPath) ? unpack(JSON.parse(fs.readFileSync(snapPath, "utf8")).books.johnson) : null;
+    const g = createGame("daily", knobs, { ...options, asyncAnalyze: true, terminology: "book", snapOptions: OPTIONS, ...(day ? { prebuilt: day } : {}) });
     const sc = g.scenarios[0];
     const st = createSnap(snapSetup(g, sc));
     const actualShift = !!(st.motionMan && st.motionType === "shift");
@@ -3111,11 +3112,11 @@ test("#191 first-person pre-snap checks: tells, set beats, verdicts, and defense
 
   // 3. First-snap verdicts match SIM_ID and shipped window
   const verdicts = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "fp", "data", "first-snap-verdicts.json"), "utf8"));
+  const shipped = fs.readdirSync(path.join(ROOT, "qb", "data", "first-snaps")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort();
   assert.equal(verdicts.simId, SIM_ID, "first-snap verdicts match current SIM_ID");
-  assert.equal(verdicts.dates[0], "2026-12-15");
-  assert.equal(verdicts.dates[verdicts.dates.length - 1], "2027-01-28");
+  assert.deepEqual(verdicts.dates, shipped, "first-snap verdicts cover the shipped first-snaps window");
   assert.equal(verdicts.dates.length, 45);
-  assert.deepEqual(verdicts.replaced, ["2026-12-17:mccarthy", "2027-01-01:reid", "2027-01-08:mcvay"]);
+  assert.deepEqual(Object.keys(verdicts.replacements || {}), verdicts.replaced, "each replaced first snap has a packed replacement");
 
   // 4. Pre-snap defense reads during continuous realignment on Jan 20 McCarthy Dragon (Gun Trips vs Cover 1, across motion)
   const jan20 = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", "2027-01-20.json"), "utf8"));
@@ -3411,8 +3412,10 @@ test("first-person post-catch YAC and tackle/OOB/TD follow-through holds live vi
   //    deferSettle holds whistle/result on catches until tackle/OOB/TD finishes,
   //    and sacks settle immediately without deferring.
   const runShipped = (dateKey, book, { readIdx = 0, throwType = "bullet", holdForSack = false } = {}) => {
-    const raw = JSON.parse(fs.readFileSync(path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`), "utf8"));
-    const daily = unpack(raw.books[book]);
+    const snapPath = path.join(ROOT, "qb", "data", "first-snaps", `${dateKey}.json`);
+    const daily = fs.existsSync(snapPath)
+      ? unpack(JSON.parse(fs.readFileSync(snapPath, "utf8")).books[book])
+      : createGame("daily", KNOBS, { dateKey, playbook: book, asyncAnalyze: true });
     const sc = daily.scenarios[0];
     const g = createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: daily, snapOptions: { ...SNAP_OPTIONS, playerEyes: true } });
     const app = { paused: false, frames: [], replay: null, loopReplay: null, eventsSeen: 0, lastPhase: null, lastEntry: null, game: g };
