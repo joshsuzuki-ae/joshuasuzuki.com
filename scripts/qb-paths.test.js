@@ -248,7 +248,11 @@ test("shared broadcast menu files stand on their own and cover all 30 situations
   const fonts = [...bCss.matchAll(/url\("([^"]+)"\)/g)].map((m) => m[1]);
   assert.equal(fonts.length, 3, "broadcast.css loads the three local Barlow Condensed font faces");
   assert.doesNotMatch(bCss, /font-display:\s*block/, "broadcast.css uses font-display: swap so words never go blank");
-  assert.doesNotMatch(fs.readFileSync(path.join(QB_DIR, "gameday.css"), "utf8"), /font-display:\s*block/, "gameday.css uses font-display: swap");
+  const gCss = fs.readFileSync(path.join(QB_DIR, "gameday.css"), "utf8");
+  assert.doesNotMatch(gCss, /font-display:\s*block/, "gameday.css uses font-display: swap");
+  const gFonts = [...gCss.matchAll(/url\("([^"]+)"\)/g)].map((m) => path.resolve(QB_DIR, m[1]));
+  assert.equal(gFonts.length, 4, "gameday.css keeps all four Barlow Condensed faces for standalone callers like bench.html and HC1");
+  for (const rel of fonts) assert.ok(gFonts.includes(path.resolve(QB_DIR, rel)), `gameday.css shares exact font URL: ${rel}`);
   const bootFonts = html.match(/data-font-preload="([^"]+)"/)[1].trim().split(/\s+/);
   assert.deepEqual(bootFonts, fonts, "qb/index.html preloads the exact font URLs broadcast.css asks for");
   for (const rel of fonts) assert.ok(fs.existsSync(path.resolve(QB_DIR, rel)), `missing font: ${rel}`);
