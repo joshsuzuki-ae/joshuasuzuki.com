@@ -1304,3 +1304,75 @@ test("snap flow: a strip sack shows its banner in bad (red), shakes, and emits E
   assert.deepEqual(plain.shakes, [1]);
   assert.ok(plain.events.log.some((e) => e.name === EV.SACK));
 });
+
+test("snap flow: drawHere finishes a stalled line-call key inline and fires the armed snap", async () => {
+  const { createOracle } = await import("../qb/js/app/oracle-client.js");
+  const { createGame } = await import("../qb/js/sim/game.js");
+  const { KNOBS } = await import("../qb/js/sim/knobs.js");
+  const { createSnapFlow } = await import("../qb/js/app/snap-flow.js");
+  const { createGameEvents } = await import("../qb/js/app/game-events.js");
+
+  const hadWorker = globalThis.Worker;
+  globalThis.Worker = class SilentWorker {
+    postMessage() {}
+    terminate() {}
+  };
+  try {
+    const day = "2026-12-26";
+    const daily = createGame("daily", KNOBS, { dateKey: day, playbook: "johnson" });
+    const app = {
+      knobs: { ...KNOBS },
+      game: null,
+      scenario: null,
+      state: null,
+      flow: null,
+      plan: null,
+      huddle: false,
+      paused: false,
+      lastEntry: null,
+      recorded: false,
+      frames: [],
+      replay: null,
+      loopReplay: null,
+      runFilm: null,
+    };
+    const oracle = createOracle();
+    const ui = {
+      refresh() {}, closeMenu() {}, loading() {}, loaded() {}, gameReady() {}, summary() {}, shareText: () => "",
+      snapStarting() {}, snapStarted() {}, bark() {}, banner() {}, shake() {}, cheer() {}, lowerThird() {}, dots() {},
+      replayStarted() {}, tape() {}, radio: { call() {}, relay() {}, said() {}, cut() {}, hide() {} },
+    };
+    const flow = createSnapFlow({
+      app,
+      events: createGameEvents(),
+      oracle,
+      prefs: { playbook: "johnson", voice: false, huddle: false, daily: {} },
+      savePrefs() {},
+      tendencies: { observe() {}, finishDaily() {} },
+      dateKey: day,
+      shippedFirst: () => ({ scenarios: daily.scenarios.slice(0, 1), weather: daily.weather }),
+      ui,
+    });
+    await flow.newGame();
+    let t = 0;
+    while (app.huddle && t < 5000) {
+      flow.skipAhead();
+      t += 50;
+      flow.tick(0.05, t);
+    }
+    assert.equal(app.state.phase, "presnap");
+    assert.equal(flow.keyPending(), false);
+    flow.act({ type: "kill" });
+    assert.equal(flow.keyPending(), true, "kill waits on the silent line-key worker");
+    flow.doSnap();
+    assert.equal(app.state.phase, "presnap", "armed snap waits for the key");
+    assert.ok(app.keying && app.keying.ready, "pending line key exposes its ready promise");
+    flow.drawHere();
+    await app.keying.ready;
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(flow.keyPending(), false, "drawHere resolves the stalled key inline");
+    assert.equal(app.state.phase, "live", "armed snap fires once the inline key lands");
+  } finally {
+    globalThis.Worker = hadWorker;
+  }
+});
