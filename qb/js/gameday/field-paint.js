@@ -256,7 +256,10 @@ function parseColorRGB(hex) {
 
 // Fill transparent background pixels with the outer stroke's RGB at alpha 0 so
 // WebGL mipmaps never blend bright jersey numerals with transparent black.
-function bleedTransparent(ctx, x, y, w, h, hex) {
+// `ctx` is read back: make it with READBACK, or the browser keeps it on the
+// graphics card and every read waits for that.
+const READBACK = { willReadFrequently: true };
+function bleedTransparent(ctx, x, y, w, h, hex, to = ctx, toX = x, toY = y) {
   if (typeof ctx.getImageData !== "function" || typeof ctx.putImageData !== "function") return;
   const rx = Math.max(0, Math.floor(x));
   const ry = Math.max(0, Math.floor(y));
@@ -273,12 +276,27 @@ function bleedTransparent(ctx, x, y, w, h, hex) {
       d[i + 2] = b;
     }
   }
-  ctx.putImageData(img, rx, ry);
+  to.putImageData(img, Math.max(0, Math.floor(toX)), Math.max(0, Math.floor(toY)));
 }
 
-// A 10x10 sheet of jersey numbers 0-99, for one uniform.
-// One jersey number in the square cell whose top left corner is (cx, cy).
+let scratch = null;
+function scratchCell(cell) {
+  if (!scratch) scratch = document.createElement("canvas").getContext("2d", READBACK);
+  // (Sizing a canvas clears it.)
+  scratch.canvas.width = scratch.canvas.height = Math.ceil(cell);
+  return scratch;
+}
+
+// One jersey number in the square cell whose top left corner is (cx, cy). A
+// number that bleeds is painted on a canvas of its own and put in the cell
+// whole, so that the caller's canvas is never read back.
 export function paintNumber(ctx, n, cx, cy, cell, fill, outline, outlineWeight = 0.08, bleed = true) {
+  if (bleed && typeof document !== "undefined") {
+    const own = scratchCell(cell);
+    paintNumber(own, n, 0, 0, cell, fill, outline, outlineWeight, false);
+    bleedTransparent(own, 0, 0, cell, cell, outline || fill, ctx, cx, cy);
+    return;
+  }
   const digits = n < 10 ? [n] : [Math.floor(n / 10), n % 10];
   const h = cell * 0.8;
   const w = h * 0.58;
@@ -302,8 +320,9 @@ export function paintNumber(ctx, n, cx, cy, cell, fill, outline, outlineWeight =
   if (bleed) bleedTransparent(ctx, cx, cy, cell, cell, outline || fill);
 }
 
+// A 10x10 sheet of jersey numbers 0-99, for one uniform.
 export function paintNumberSheet(canvas, fill, outline, outlineWeight = 0.08) {
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", READBACK);
   const cell = canvas.width / 10;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   for (let n = 0; n < 100; n++) paintNumber(ctx, n, (n % 10) * cell, Math.floor(n / 10) * cell, cell, fill, outline, outlineWeight, false);

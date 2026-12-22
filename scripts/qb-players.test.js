@@ -10,6 +10,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { partsOf } = require("./qb-player-parts.js");
 
 const root = path.join(__dirname, "..", "qb");
 const js = (file) => import(pathToFileURL(path.join(root, "js", file)).href);
@@ -277,8 +278,7 @@ test("a player's belt and the cuffs of his sleeves are cut into him between the 
   const far = model.far;
   const painted = (uni) => {
     skinned.update([{ p: qb, pose, uni, near: false }], 1);
-    const mesh = skinned.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.color && c.geometry.index.count === far.tris * 3);
-    return mesh.geometry.attributes.color.array;
+    return partsOf(skinned, model, qb.id).far.color;
   };
   const dressed = { jersey: "#f3f2ee", pants: "#ffffff", socks: "#002c5f", helmet: "#f4f4f2", mask: "#002c5f", stripe: "#002c5f" };
   const shown = (uni, part, color) => {
@@ -418,24 +418,156 @@ test("thinning a mesh: down to the count asked for, still one closed surface fac
   assert.ok(top > dear.used.length * 0.7, `${top} of ${dear.used.length} corners are on the half held dear`);
 });
 
-test("the quality ladder: pixels go first, then shadows, then the modeled players, and the watch knows its last rung", async () => {
+test("the quality ladder: every rung is less work than the one above it, and the watch knows its last rung", async () => {
   const m = await load();
-  const { RUNGS } = m.scene;
+  const { RUNGS, rungFor } = m.scene;
   assert.equal(m.policy.BOTTOM, RUNGS.length - 1);
-  for (let i = 1; i < RUNGS.length; i++) {
-    assert.ok(RUNGS[i].scale <= RUNGS[i - 1].scale, `rung ${i} draws more pixels than the one above`);
-    assert.ok(RUNGS[i].shadow <= RUNGS[i - 1].shadow, `rung ${i} has finer shadows than the one above`);
+  // The bodies drawn in code cost the page more than the character's far
+  // copies do, so no rung steps down to them.
+  const order = ["skinned", "far"];
+  for (const small of [false, true]) {
+    for (let i = 1; i < RUNGS.length; i++) {
+      const [up, r] = [rungFor(i - 1, small), rungFor(i, small)];
+      assert.ok(r.scale < up.scale, `rung ${i} draws as many pixels as the one above`);
+      assert.ok(r.shadow <= up.shadow && r.near <= up.near && r.second <= up.second && r.gear <= up.gear && r.sidelines <= up.sidelines, `rung ${i} does more than the one above`);
+      assert.ok(order.indexOf(r.players) >= order.indexOf(up.players) && order.includes(r.players));
+    }
+    assert.equal(rungFor(0, small).players, "skinned");
   }
-  // The modeled character on every rung but the last, where the players are
-  // drawn in code and nothing else changes: what a device gives up last
-  // before the 2D look.
-  const order = ["skinned", "far", "drawn"];
-  for (let i = 1; i < RUNGS.length; i++) assert.ok(order.indexOf(RUNGS[i].players) >= order.indexOf(RUNGS[i - 1].players));
-  assert.equal(RUNGS[0].players, "skinned");
-  const [above, last] = RUNGS.slice(-2);
-  assert.equal(last.players, "drawn");
-  assert.notEqual(above.players, "drawn");
-  assert.deepEqual({ ...last, players: 0 }, { ...above, players: 0 });
+  // The first step down on a computer saves shadows, not only pixels.
+  assert.ok(RUNGS[0].second && !RUNGS[1].second && RUNGS[1].shadow < RUNGS[0].shadow);
+  // A phone's best rung draws one shadow, no finer than a phone can show.
+  assert.ok(!rungFor(0, true).second && rungFor(0, true).shadow < RUNGS[0].shadow);
+});
+
+test("a rung without a light's shadow lets its map go and leaves the light saying it throws one, so no program changes", async () => {
+  const { scene, three: THREE } = await load();
+  const light = new THREE.DirectionalLight(0xffffff, 1);
+  light.castShadow = true;
+  scene.drawShadow(light, 2048);
+  assert.ok(light.shadow.autoUpdate && light.shadow.mapSize.x === 2048);
+  let gone = 0;
+  const map = () => ({ dispose: () => gone++ });
+  // Another size, and none: the old map is let go each time.
+  light.shadow.map = map();
+  scene.drawShadow(light, 2048);
+  assert.ok(gone === 0 && light.shadow.map, "the same size keeps its map");
+  scene.drawShadow(light, 1024);
+  assert.ok(gone === 1 && light.shadow.map === null && light.shadow.mapSize.x === 1024);
+  light.shadow.map = map();
+  scene.drawShadow(light, 0);
+  assert.ok(gone === 2 && light.shadow.map === null);
+  // three.js counts the lights that throw shadows into every program: this
+  // one still does. It asks for no pass, and nowhere on the field (or off
+  // it) is inside its frame, so nothing is in its shadow.
+  assert.equal(light.castShadow, true);
+  assert.ok(!light.shadow.autoUpdate && !light.shadow.needsUpdate);
+  for (const at of [[0, 0, 0], [26, 50, 1], [53, 120, 30], [-400, -400, 0]]) {
+    const v = new THREE.Vector4(...at, 1).applyMatrix4(light.shadow.matrix);
+    assert.ok(v.x / v.w > 1 && v.y / v.w > 1, `${at} is inside the frame`);
+  }
+  scene.drawShadow(light, 1024);
+  assert.ok(light.shadow.autoUpdate && light.castShadow);
+  // And the renderer's own switch, which is in every program too, is thrown
+  // once.
+  const src = fs.readFileSync(path.join(root, "js", "gameday", "scene.js"), "utf8");
+  assert.deepEqual(src.match(/shadowMap\.enabled\s*=[^=].*/g), ["shadowMap.enabled = true;"]);
+});
+
+// A modeled character with 22 places, and the players of a snap to draw.
+async function cast(m) {
+  const THREE = m.three;
+  const model = m.skinned.parseModel(bytes("player.bin"));
+  const mat = () => new THREE.MeshBasicMaterial();
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: true, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers: { material: mat(), version: 0, cell: () => [0, 0, 1, 1] } });
+  const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
+  const state = m.engine.createSnap(snapSetup(m));
+  const motion = m.motion.createMotion();
+  const list = [...state.offense, ...state.defense].map((p) => ({ p, uni, near: false, pose: motion.pose(p, { state, snap: true }, 0) }));
+  return { model, skinned, list, state };
+}
+
+test("getting the players ready is done a piece at a time, and then drawing them is not held up by any of it", async () => {
+  const m = await load();
+  const { model, skinned, list } = await cast(m);
+  list.forEach((it, i) => (it.soon = i < 3));
+  // With no time to spend it still does one piece a call, and it gets there.
+  let calls = 1;
+  while (!skinned.prepare(list, 0)) assert.ok(++calls < 1000);
+  assert.ok(calls > 22, `all of it was done in ${calls} calls`);
+  assert.ok(skinned.prepare(list, 0), "there is nothing left to do");
+  const parts = list.map((it) => partsOf(skinned, model, it.p.id));
+  const meshes = parts.slice(0, 3).map((his) => his.whole);
+  assert.ok(meshes.every((mesh) => mesh && !mesh.visible), "whole bodies made ready are not shown yet");
+  assert.ok(parts.slice(3).every((his) => his.whole === null));
+  // Drawing them now uploads bones, and nothing of what they wear.
+  const versions = () => ["far bodies", "numbers"].flatMap((name) => Object.values(skinned.group.getObjectByName(name).geometry.attributes).map((a) => a.version)).concat(meshes.flatMap((mesh) => Object.values(mesh.geometry.attributes).map((a) => a.version)));
+  const was = versions();
+  list.forEach((it, i) => (it.near = i < 3));
+  skinned.update(list, 1, 0);
+  assert.deepEqual(skinned.drawn, { near: 3, far: 19 });
+  assert.deepEqual(versions(), was);
+  // He looks as he would have if nothing had been made ready.
+  const late = await cast(m);
+  late.list.forEach((it, i) => (it.near = i < 3));
+  late.skinned.update(late.list, 1);
+  for (const it of [list[0], list[10]]) {
+    const [a, b] = [partsOf(skinned, model, it.p.id), partsOf(late.skinned, late.model, it.p.id)];
+    for (const k of Object.keys(a.far)) assert.deepEqual(a.far[k], b.far[k], `${it.p.id} ${k}`);
+    for (const k of Object.keys(a.plate)) assert.deepEqual(a.plate[k], b.plate[k], `${it.p.id} number's ${k}`);
+    assert.deepEqual(a.matrices, b.matrices);
+  }
+});
+
+test("while a play runs no more whole bodies are made in a frame than it is told, and whoever waits for his is still drawn", async () => {
+  const m = await load();
+  const { model, skinned, list } = await cast(m);
+  skinned.update(list, 1);
+  for (const it of list) it.near = list.indexOf(it) < 4;
+  for (let made = 1; made <= 4; made++) {
+    skinned.update(list, 1, 1);
+    assert.deepEqual(skinned.drawn, { near: made, far: 22 - made });
+    for (const it of list) {
+      const { shows } = partsOf(skinned, model, it.p.id);
+      assert.ok(shows.far !== shows.whole && shows.shadow && shows.number, `${it.p.id} is drawn once`);
+    }
+  }
+});
+
+test("a player keeps his place when others leave the picture, and nobody is dressed again for it", async () => {
+  const m = await load();
+  const { skinned, list } = await cast(m);
+  skinned.update(list, 1);
+  const at = new Map(list.map((it) => [it.p.id, skinned.placeOf(it.p.id).n]));
+  assert.equal(new Set(at.values()).size, 22);
+  const painted = () => skinned.group.getObjectByName("far bodies").geometry.attributes.color.version;
+  const was = painted();
+  // The quarterback's eyes lose half the defense, then find it again.
+  const some = list.filter((it, i) => i < 11 || i % 2);
+  skinned.update(some, 1);
+  assert.equal(skinned.drawn.far, some.length);
+  skinned.update([...list].reverse(), 1);
+  for (const it of list) assert.equal(skinned.placeOf(it.p.id).n, at.get(it.p.id), it.p.id);
+  assert.equal(painted(), was);
+  // One man in for another takes a place nobody is in, and is dressed.
+  const sub = { ...list[21], p: { ...list[21].p, id: "d_SUB", num: 77 } };
+  skinned.update([...list.slice(0, 21), sub], 1);
+  assert.equal(skinned.placeOf("d_SUB").n, at.get(list[21].p.id));
+  assert.equal(skinned.placeOf(list[21].p.id), undefined);
+  assert.equal(painted(), was + 1);
+});
+
+test("where a player's eyes, hands and the ball were stays what it was after the next frame", async () => {
+  const m = await load();
+  const { skinned, list, state } = await cast(m);
+  // (The camera in his eyes and the easing after a catch keep these from one
+  // frame to the next.)
+  const kept = skinned.update(list, 1).get(state.qb.id);
+  const copy = structuredClone(kept);
+  for (const it of list) it.x = it.p.x + 5;
+  const next = skinned.update(list, 1).get(state.qb.id);
+  assert.deepEqual(kept, copy);
+  assert.ok(Math.abs(next.eye[0] - kept.eye[0] - 5) < 1e-4);
 });
 
 test("credit where it is asked for: Carnegie Mellon's two sentences are in the game, and the licences are beside the files", async () => {
@@ -4639,12 +4771,9 @@ test("from his own helmet the quarterback carries the ball where he can see it, 
   assert.ok(ahead > 0.25 && below > 0.2 && below < 0.56, `the top of the ball is ${ahead.toFixed(2)} yd ahead of his eye and ${((below * 180) / Math.PI).toFixed(0)} degrees below it`);
 
   // His fingers: closed round the ball, more than a hand hanging open.
-  skinned.group.updateMatrixWorld(true);
-  const tip = (name) => new THREE.Vector3().setFromMatrixPosition(skinned.group.getObjectByName(name).matrixWorld);
-  const spread = (s) => tip(`middle_04_leaf_${s}`).distanceTo(tip(`hand_${s}`));
+  const spread = (s) => dist(partsOf(skinned, model, qb.id).bone(`middle_04_leaf_${s}`), partsOf(skinned, model, qb.id).bone(`hand_${s}`));
   const closed = [spread("l"), spread("r")];
   skinned.update([{ p: qb, pose: { ...own, kind: "stand", grip: undefined }, uni, near: true }], 1);
-  skinned.group.updateMatrixWorld(true);
   const open = [spread("l"), spread("r")];
   for (const h of [0, 1]) assert.ok(closed[h] < open[h] - 0.01, `hand ${h}: fingertip ${closed[h].toFixed(3)} yd from the wrist on the ball, ${open[h].toFixed(3)} open`);
   // And an open hand is not flat either: the fingertip sits inside the
@@ -4727,25 +4856,24 @@ test("the player the camera sits in is drawn without his head, and his helmet st
   // How far the corners of his head are from the top of his neck, on the
   // body the picture draws and on the one the lights draw.
   const reach = () => {
-    skinned.group.updateMatrixWorld(true);
-    const joint = new THREE.Vector3().setFromMatrixPosition(skinned.group.getObjectByName("Head").matrixWorld);
-    const v = new THREE.Vector3();
-    return skinned.group.children
-      .filter((c) => c.isSkinnedMesh && c.geometry.attributes.color)
-      .map((mesh) => {
-        mesh.skeleton.update();
-        const sj = mesh.geometry.attributes.skinIndex;
-        const sw = mesh.geometry.attributes.skinWeight;
-        let far = 0;
-        let n = 0;
-        for (let i = 0; i < sj.count; i++) {
-          if (sj.getX(i) !== iHead || sw.getX(i) < 0.99) continue;
-          far = Math.max(far, mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).distanceTo(joint));
-          n++;
-        }
-        assert.ok(n > 20, `only ${n} corners move with his head alone`);
-        return far;
-      });
+    const his = partsOf(skinned, model, qb.id);
+    const joint = his.bone("Head");
+    const m4 = his.matrices.subarray(iHead * 16, iHead * 16 + 16);
+    const whole = Object.fromEntries(Object.entries(his.whole.geometry.attributes).map(([name, a]) => [name, a.array]));
+    // (Both bodies are bent by the same matrices.)
+    assert.deepEqual([...his.whole.skeleton.boneMatrices.subarray(0, his.matrices.length)], [...his.matrices]);
+    return [whole, his.far].map((body) => {
+      let far = 0;
+      let n = 0;
+      for (let i = 0; i < body.position.length / 3; i++) {
+        if (body.skinIndex[i * 4] !== iHead || body.skinWeight[i * 4] < 0.99 * 255) continue;
+        const [x, y, z] = body.position.subarray(i * 3, i * 3 + 3);
+        far = Math.max(far, dist([0, 1, 2].map((r) => m4[r] * x + m4[4 + r] * y + m4[8 + r] * z + m4[12 + r]), joint));
+        n++;
+      }
+      assert.ok(n > 20, `only ${n} corners move with his head alone`);
+      return far;
+    });
   };
   const standIn = () => skinned.group.children.find((c) => c.isMesh && !c.isSkinnedMesh && !c.isInstancedMesh);
   assert.ok(standIn() && !standIn().visible);
@@ -4957,7 +5085,7 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   // The sheet of numbers: each number asked for gets a cell of its own.
   const asked = [];
   const numbers = { material: mat(), version: 0, cell: (side, num) => (asked.push(`${side}${num}`), [0.25, 0.5, 0.125, 0.25]) };
-  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: false, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers });
+  const skinned = m.skinned.createSkinned({ model, capacity: 22, shadows: true, materials: { body: mat(), helmet: mat(), stripe: mat(), mask: mat() }, numbers });
   const uni = { jersey: "#aa0000", pants: "#ffffff", socks: "#aa0000", helmet: "#aa0000", mask: "#ffffff", stripe: "#ffffff" };
   // The last frame of a play: some standing, some running, one on the ground.
   const last = new Map();
@@ -4972,45 +5100,50 @@ test("the skinned player: his bones follow the joints he is given", async () => 
   // Every player's number was asked for once, and his plates are mapped
   // onto the cell he was given.
   assert.deepEqual([...asked].sort(), list.map((it) => `${it.p.side}${it.p.num}`).sort());
-  const plate = skinned.group.children.find((c) => c.isSkinnedMesh && c.geometry.attributes.uv);
-  const uv = plate.geometry.attributes.uv.array;
-  for (let i = 0; i < uv.length; i += 2) assert.ok(uv[i] >= 0.25 - 1e-6 && uv[i] <= 0.375 + 1e-6 && uv[i + 1] >= 0.5 - 1e-6 && uv[i + 1] <= 0.75 + 1e-6);
+  for (const it of list) {
+    const { uv } = partsOf(skinned, model, it.p.id).plate;
+    for (let i = 0; i < uv.length; i += 2) assert.ok(uv[i] >= 0.25 - 1e-6 && uv[i] <= 0.375 + 1e-6 && uv[i + 1] >= 0.5 - 1e-6 && uv[i + 1] <= 0.75 + 1e-6);
+  }
   // Asked again only when the sheet says it was painted again.
   skinned.update(list, 1);
   assert.equal(asked.length, 22);
   numbers.version++;
   skinned.update(list, 1);
   assert.equal(asked.length, 44);
-  skinned.group.updateMatrixWorld(true);
-  // Each of the three is drawn from his whole body, and his far copy is
-  // left on the shadow layer alone. Everyone else is his far copy, in the
-  // picture and in the shadows. Nobody has a whole body he never needed.
-  const { SHADOW_LAYER } = m.skinned;
-  const bodies = skinned.group.children.filter((c) => c.isSkinnedMesh && c.geometry.attributes.color);
-  const whole = bodies.filter((c) => c.geometry.index.count === model.tris * 3);
-  const copies = bodies.filter((c) => c.geometry.index.count === model.far.tris * 3);
-  assert.equal(whole.length, 3);
-  assert.equal(copies.length, 22);
-  assert.ok(whole.every((c) => c.visible && c.layers.mask === 1 && !c.castShadow));
-  assert.equal(copies.filter((c) => c.visible && c.layers.mask === 1 << SHADOW_LAYER).length, 3);
-  assert.equal(copies.filter((c) => c.visible && c.layers.mask === (1 | (1 << SHADOW_LAYER))).length, 19);
+  // Each of the three is drawn from his whole body, and his far copy only
+  // throws his shadow. Everyone else is his far copy, in the picture and in
+  // the shadows. Nobody has a whole body he never needed.
+  const parts = (it) => partsOf(skinned, model, it.p.id);
+  for (const it of list) {
+    const { shows, whole } = parts(it);
+    assert.deepEqual(shows, { far: !it.near, shadow: true, number: true, whole: it.near }, it.p.id);
+    assert.equal(!!whole, it.near, it.p.id);
+    if (whole) assert.ok(whole.layers.mask === 1 && !whole.castShadow && whole.geometry.index.count === model.tris * 3);
+  }
+  // Only the lights see what throws the shadows, and nothing in the picture
+  // throws them again.
+  const named = (name) => skinned.group.getObjectByName(name);
+  assert.equal(named("body shadows").layers.mask, 1 << m.skinned.SHADOW_LAYER);
+  assert.ok(named("body shadows").castShadow && !named("far bodies").castShadow && !named("numbers").castShadow);
+  // All of the copies are one call when nobody near breaks the run, and all
+  // of the shadows and the numbers always are.
+  assert.equal(named("body shadows").geometry.groups.length, 1);
+  assert.equal(named("numbers").geometry.groups.length, 1);
   // When they are small again their whole bodies are put away, not thrown
   // away, and the copies are back in the picture.
+  const had = list.filter((it) => it.near).map((it) => parts(it).whole);
   for (const it of list) it.near = false;
   skinned.update(list, 1);
   assert.deepEqual(skinned.drawn, { near: 0, far: 22 });
-  assert.ok(whole.every((c) => !c.visible));
-  assert.ok(copies.every((c) => c.visible && c.layers.mask === (1 | (1 << SHADOW_LAYER))));
+  for (const it of list) assert.deepEqual(parts(it).shows, { far: true, shadow: true, number: true, whole: false }, it.p.id);
+  assert.equal(named("far bodies").geometry.groups.length, 1);
   // Nobody to draw (the players are being drawn in code): all hidden.
   skinned.update([], 1);
-  assert.ok(bodies.every((c) => !c.visible));
+  for (const it of list) assert.deepEqual(parts(it).shows, { far: false, shadow: false, number: false, whole: false }, it.p.id);
   for (const it of list) it.near = big.has(it.p.id);
   skinned.update(list, 1);
-  skinned.group.updateMatrixWorld(true);
-  const v = new THREE.Vector3();
-  const at = (holder, name) => v.setFromMatrixPosition(holder.getObjectByName(name).matrixWorld).toArray();
-  const holders = skinned.group.children.filter((c) => c.getObjectByName && c.getObjectByName("pelvis") && !c.isMesh);
-  assert.equal(holders.length, 22);
+  assert.deepEqual(list.filter((it) => it.near).map((it) => parts(it).whole), had);
+  const at = (it, name) => parts(it).bone(name);
   const gaps = [];
   list.forEach((it, n) => {
     const J = it.J;
@@ -5022,8 +5155,8 @@ test("the skinned player: his bones follow the joints he is given", async () => 
     for (const [s, side] of [["l", 0], ["r", 1]]) {
       const leg = J.legs[side];
       const want = [leg.knee[0] - leg.hip[0], leg.knee[1] - leg.hip[1], leg.knee[2] - leg.hip[2]];
-      const a = at(holders[n], `thigh_${s}`);
-      const b = at(holders[n], `calf_${s}`);
+      const a = at(it, `thigh_${s}`);
+      const b = at(it, `calf_${s}`);
       const got = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
       const cos = (want[0] * got[0] + want[1] * got[1] + want[2] * got[2]) / (Math.hypot(...want) * Math.hypot(...got));
       assert.ok(cos > 0.995, `thigh of ${who} is ${Math.acos(Math.min(1, cos)).toFixed(2)} rad off`);
@@ -5033,10 +5166,10 @@ test("the skinned player: his bones follow the joints he is given", async () => 
     for (const side of [0, 1]) {
       const off = dist(me.hands[side], J.arms[side].hand);
       gaps.push(off / J.k);
-      const sh = at(holders[n], `upperarm_${side ? "r" : "l"}`);
+      const sh = at(it, `upperarm_${side ? "r" : "l"}`);
       if (dist(sh, J.arms[side].hand) < 0.6 * J.k) assert.ok(off < 0.03 * J.k, `${side ? "right" : "left"} hand of ${who} is ${off.toFixed(3)} yd from where it is aimed`);
     }
-    const low = Math.min(at(holders[n], "foot_l")[2], at(holders[n], "foot_r")[2]);
+    const low = Math.min(at(it, "foot_l")[2], at(it, "foot_r")[2]);
     assert.ok(Math.abs(low - Math.min(J.legs[0].ankle[2], J.legs[1].ankle[2])) < 0.02, `feet of ${who}`);
     assert.ok(dist(me.head, J.head) < 0.45 * J.k, `head of ${who}`);
   });

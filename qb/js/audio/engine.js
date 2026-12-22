@@ -21,7 +21,7 @@ const LEVELS = { master: 0.9, radio: 1.0, voice: 0.95, crowd: 0.72, sfx: 0.8 };
 const norm = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "");
 const BARKS = new Map(Object.entries(BARK_CLIPS).map(([text, id]) => [norm(text), id]));
 
-export function createGameAudio({ base = "/qb/audio/" } = {}) {
+export function createGameAudio({ base = new URL("../../audio/", import.meta.url).href } = {}) {
   let ctx = null;
   let manifest = null;
   let loading = null;
