@@ -25,7 +25,8 @@ import {
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
 import { ROUTE_STAMPS, classifyCustomRoute, compileCustomRoute, stepCustomRoute } from "../playbook/js/sim/custom-routes.js";
 import { createSandboxPlay, stepSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
-import { setReads } from "../playbook/js/app/assign.js";
+import { matchPlayType, setReads, tidyReads } from "../playbook/js/app/assign.js";
+import { slideLine } from "../playbook/js/app/inspector.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLAYBOOK_SIM_DIR = path.join(ROOT, "playbook", "js", "sim");
@@ -368,6 +369,27 @@ test("Runs: men on Pull & Lead leave the line and get to the hole, and the run s
   assert.ok(mean(yards) > 3 && mean(yards) < 5.5, `average ${mean(yards)}`);
 });
 
+test("Play Type: every starter and an untouched New Play plays out as a pass and as a run against every coverage", () => {
+  for (const base of [...starterPlays(), createBlankPlay({ personnel: "11" })]) {
+    for (const playType of ["pass", "run"]) {
+      const play = clonePlay(base);
+      if (play.playType !== playType) {
+        play.playType = playType;
+        matchPlayType(play);
+        tidyReads(play);
+      }
+      for (const coverage of COVERAGE_KEYS) {
+        for (const seed of [1002, 1003, 1004]) {
+          const what = `${base.name} as a ${playType}, ${coverage}, seed ${seed}`;
+          let st;
+          assert.doesNotThrow(() => { st = runSandboxPlay(play, { coverage, runCred: 0.5, seed, los: 30, down: 1, togo: 10 }); }, what);
+          assert.ok(st.phase === "dead" && Number.isFinite(st.result.yards) && st.result.t < 15, `${what}: ${JSON.stringify(st.result)}`);
+        }
+      }
+    }
+  }
+});
+
 test("Passes: no two pass blockers stand on one spot for a second", () => {
   let both = 0;
   let all = 0;
@@ -498,11 +520,43 @@ test("Passes: the end a rollout leaves alone gets home now and then, not the sam
   }
   assert.ok(all.flat().some((s) => s.pulledUp), "he never pulls up");
   const slid = clonePlay(flood);
-  slid.protection.slide = 1;
+  slideLine(slid, 1);
   const kept = clonePlay(flood);
   kept.assignments[kept.players.find((p) => p.label === "Y").id] = { role: "block", block: { kind: "passPro", dir: 0 } };
   for (const play of [slid, kept]) {
     for (const list of againstEach(play, 60, 61000)) assert.ok(sacks(list).length < 0.03 * list.length, `${list[0].coverageKey}: ${sacks(list).length} sacks with him blocked`);
+  }
+});
+
+test("Passes: a lineman set to slide steps that way, and most of the line set one way is the same as sliding the line", () => {
+  const LINE = ["LT", "LG", "C", "RG", "RT"];
+  const setTo = (play, kind, labels) => {
+    const copy = clonePlay(play);
+    for (const p of copy.players) if (labels.includes(p.label)) copy.assignments[p.id] = { role: "block", block: { kind, dir: kind === "slideRight" ? 1 : 0 } };
+    return copy;
+  };
+  const whoHasWhom = (play, coverage) => {
+    const st = createSandboxPlay(play, { coverage, seed: 1002 });
+    while (!st.rushers?.some((d) => d.rush)) stepSandboxPlay(st);
+    return st.rushers.map((d) => `${d.label} ${st.byId[d.rush.blockerId]?.label || "free"}`).join(", ");
+  };
+  const smash = PASS_STARTERS.find((p) => p.name.includes("Smash"));
+  const [left, right] = [-1, 1].map((slide) => ({ ...setTo(smash, "passPro", LINE), protection: { slide } }));
+  for (const coverage of COVERAGE_KEYS) {
+    assert.equal(whoHasWhom(setTo(left, "slideRight", LINE), coverage), whoHasWhom(setTo(right, "slideRight", LINE), coverage), `${coverage}: all five`);
+    assert.equal(whoHasWhom(setTo(left, "slideRight", ["C", "RG", "RT"]), coverage), whoHasWhom(right, coverage), `${coverage}: the center and the right side`);
+  }
+  assert.notEqual(whoHasWhom(left, "cover0"), whoHasWhom(right, "cover0"));
+  assert.ok(COVERAGE_KEYS.some((coverage) => whoHasWhom(setTo(left, "slideRight", ["RT"]), coverage) !== whoHasWhom(left, coverage)), "one man set to slide changes nothing");
+  for (const play of PASS_STARTERS) {
+    const turned = clonePlay(play);
+    slideLine(turned, -play.protection.slide);
+    for (const p of turned.players) {
+      const { block } = turned.assignments[p.id];
+      if (/^slide/.test(block?.kind)) assert.deepEqual(block, turned.protection.slide > 0 ? { kind: "slideRight", dir: 1 } : { kind: "slideLeft", dir: -1 }, `${play.name}: ${p.label} turns with the line`);
+    }
+    slideLine(turned, play.protection.slide);
+    assert.deepEqual(turned, play, `${play.name}: and back`);
   }
 });
 

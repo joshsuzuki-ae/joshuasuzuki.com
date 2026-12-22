@@ -395,10 +395,10 @@ function slips(ai, d) {
 
 // With somebody in his face there is no time for the whole list: his first
 // read (the hot man when it is a blitz), the man he is on, the next one, and
-// the checkdown.
+// the checkdown. A run switched to a pass has no pass step until somebody gets a route.
 function quickList(ai, order, node, hot) {
   const i = Math.min(ai.readIdx, order.length - 1);
-  const ids = [hot ? node.hotId : order[0], order[i], order[i + 1], node.checkdownId];
+  const ids = [hot ? node?.hotId : order[0], order[i], order[i + 1], node?.checkdownId];
   return ids.filter((id, k) => order.includes(id) && ids.indexOf(id) === k);
 }
 

@@ -19,6 +19,15 @@ function fill(select, entries) {
   }
 }
 
+// Which way the line slides. The men set to slide turn with it, so the board
+// and the play agree.
+export function slideLine(spec, dir) {
+  spec.protection.slide = dir;
+  for (const { block } of Object.values(spec.assignments)) {
+    if (block?.kind === "slideLeft" || block?.kind === "slideRight") Object.assign(block, { kind: dir > 0 ? "slideRight" : "slideLeft", dir });
+  }
+}
+
 // edit(change, options) runs a change, redraws from it and saves it. The options
 // are the ones commit() takes in plays.js.
 export function wireInspector({ edit }) {
@@ -206,7 +215,7 @@ export function wireInspector({ edit }) {
 
   for (const b of dom.slides) {
     b.addEventListener("click", () => edit(() => {
-      app.spec.protection.slide = Number(b.dataset.slide);
+      slideLine(app.spec, Number(b.dataset.slide));
     }));
   }
 

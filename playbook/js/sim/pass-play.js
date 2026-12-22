@@ -45,6 +45,8 @@ const COMES = 0.85; // the share of blitzes on which the end a boot leaves alone
 const COMES_AT = { atOnce: [0, 0.3], fake: [0.25, 0.9], chases: [0.6, 1.15], home: [1.5, 2.6] };
 const EDGE_KEPT = 0.5; // yards out he steps while he looks, on the side a boot is headed for
 const HOME_TILL = 4.5; // yards: with the passer this near him he stops waiting
+const SLIDES = { slideLeft: -1, slideRight: 1 };
+const SLIDE_STEP = 0.65; // yards over that a sliding lineman steps, as in qb/js/sim/rush.js
 const KICK_REACH = 5; // yards out a lineman with nobody goes to get an end
 
 // An end lined up outside a tight end who runs a route is still the tackle's,
@@ -61,6 +63,34 @@ function kickOut(state) {
     d.rush.winT = PICKED_UP * state.knobs.rushTime * exp(state.dice.gauss(0, 0.22));
     b.block = { rusherId: d.id, engaged: false };
   }
+}
+
+const ownSlide = (b) => (b.pos === "OL" && SLIDES[b.assignSpec.block?.kind]) || 0;
+
+// Which way the line slides: the play's way, unless most of the linemen are set
+// to slide the other way themselves.
+function lineSlide(play, blockers) {
+  const line = blockers.filter((b) => b.pos === "OL");
+  const against = line.filter((b) => ownSlide(b) === -play);
+  return against.length > line.length / 2 ? -play : play;
+}
+
+// Who has whom, as qb/js/sim/rush.js gives it out. It slides the line one way, so
+// a lineman set to slide himself is stood where that comes out at the gap he is
+// told to step to.
+function giveOutRushers(state) {
+  const { blockers, ballX } = state;
+  state.slide = lineSlide(state.slide, blockers);
+  const { slide } = state;
+  const slides = (x) => (x - ballX) * slide >= -0.2;
+  state.blockers = blockers.map((b) => {
+    const own = ownSlide(b);
+    if (!own || (own === slide && slides(b.x))) return b;
+    const x = b.x + own * SLIDE_STEP;
+    return { ...b, x: slides(x) ? x - slide * SLIDE_STEP : x };
+  });
+  initRush(state, state.rng);
+  state.blockers = blockers;
 }
 
 export function setUpDefense(state) {
@@ -112,7 +142,7 @@ export function setUpDefense(state) {
       d.ai.runFit = { until: drop.fake * bite, y: los + 7, k: bite };
     }
   }
-  initRush(state, rng);
+  giveOutRushers(state);
   if (COVERAGES[state.coverageKey].pressure && state.dice.chance(COMES)) for (const d of state.rushers) d.rush.contain = d.rush.chaseFake = false;
   kickOut(state);
 
