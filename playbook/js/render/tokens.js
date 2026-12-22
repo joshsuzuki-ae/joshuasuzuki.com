@@ -1,5 +1,5 @@
 // The moving pictures: players, the ball, and what the defense was doing.
-// Player tokens are drawn once into a sheet and copied from there each frame.
+// Each look of a player token is drawn once and copied from there each frame.
 import { screenX, screenY } from "./viewport.js";
 import { readColor } from "./chalk.js";
 
@@ -8,9 +8,8 @@ const FONT = "system-ui, -apple-system, sans-serif";
 const DEF_LABEL = { LE: "E", RE: "E", LDT: "T", RDT: "T", LCB: "CB", RCB: "CB", NB: "NB", FS: "FS", SS: "SS", MIKE: "M", WILL: "W", SAM: "S", DIME: "DB" };
 export const defenderLabel = (role) => DEF_LABEL[role] || role;
 
-const SHEET_COLS = 10;
-const SHEET_ROWS = 10;
 const CELL = 76;
+const MOST_LOOKS = 150;
 
 export const tokenRadius = (vp) => Math.max(6.5, Math.min(14, vp.scale * 0.56));
 export const lineSize = (vp) => Math.max(6, Math.min(24, vp.scale * 0.92));
@@ -18,40 +17,31 @@ export const lineSize = (vp) => Math.max(6, Math.min(24, vp.scale * 0.92));
 // Linemen carry the letter a playbook gives them: T G C G T.
 const lineLetter = (label) => (/^[LR][TG]$/.test(label) ? label[1] : label);
 
-export function createTokenSheet() {
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  const cells = new Map();
+export function createTokens() {
+  const looks = new Map();
   let vp = null;
   let dpr = 1;
 
-  // Empties the sheet. Setting a canvas's size also wipes it.
   function reset(nextVp, nextDpr) {
     vp = nextVp;
     dpr = nextDpr;
-    canvas.width = Math.round(CELL * SHEET_COLS * dpr);
-    canvas.height = Math.round(CELL * SHEET_ROWS * dpr);
-    cells.clear();
+    looks.clear();
   }
 
-  const room = () => SHEET_COLS * SHEET_ROWS - cells.size;
-
   function cell(key, paint) {
-    let i = cells.get(key);
-    if (i !== undefined) return i;
-    i = cells.size;
-    cells.set(key, i);
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, (i % SHEET_COLS) * CELL * dpr, Math.floor(i / SHEET_COLS) * CELL * dpr);
-    ctx.beginPath();
-    ctx.rect(0, 0, CELL, CELL);
-    ctx.clip();
-    ctx.translate(CELL / 2, CELL / 2);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    paint(ctx);
-    ctx.restore();
-    return i;
+    let canvas = looks.get(key);
+    if (canvas) return canvas;
+    // Labels are free text, so the looks could grow without end.
+    if (looks.size >= MOST_LOOKS) looks.clear();
+    canvas = document.createElement("canvas");
+    canvas.width = canvas.height = Math.round(CELL * dpr);
+    const g = canvas.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, (CELL / 2) * dpr, (CELL / 2) * dpr);
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    paint(g);
+    looks.set(key, canvas);
+    return canvas;
   }
 
   function pill(g, text, y, back, color, size = 9) {
@@ -157,12 +147,9 @@ export function createTokenSheet() {
     });
   }
 
-  function draw(target, i, x, y) {
-    const size = CELL * dpr;
-    target.drawImage(canvas, (i % SHEET_COLS) * size, Math.floor(i / SHEET_COLS) * size, size, size, x - CELL / 2, y - CELL / 2, CELL, CELL);
-  }
+  const draw = (target, canvas, x, y) => target.drawImage(canvas, x - CELL / 2, y - CELL / 2, CELL, CELL);
 
-  return { reset, room, offense, defense, draw };
+  return { reset, offense, defense, draw };
 }
 
 export function ring(ctx, x, y, r, color, width) {

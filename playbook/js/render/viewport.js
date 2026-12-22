@@ -42,8 +42,3 @@ export function cameraFor(vp, ballY) {
   if (ballY < vp.yMin + TRAIL) return Math.min(0, Math.max(ballY - vp.yMin - TRAIL, FIELD_BOTTOM - vp.yMin));
   return 0;
 }
-
-// The whole field at the same scale, for painting it once.
-export function wholeField(vp) {
-  return { ...vp, yMin: FIELD_BOTTOM + 1, yMax: FIELD_TOP - 1, oy: 0, cam: 0, H: (FIELD_TOP - FIELD_BOTTOM - 2) * vp.scale };
-}

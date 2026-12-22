@@ -68,14 +68,28 @@ const round1 = (v) => Math.round(v * 10) / 10;
 const motionEnd = (play, id) => (play.presnap || []).find((s) => s.kind === "motion" && s.playerId === id && s.path?.length)?.path.at(-1);
 const routeOf = (play, id) => (play.assignments[id]?.role === "route" ? play.assignments[id].route.pts : null);
 
+// Routes a sideline has bent since the page opened: how each looks now, and how
+// wide its points were before, so it opens up again when its man comes back.
+const MAX_BENT = 500;
+const bent = new Map();
+const lookOf = (id, dx, pts) => `${id} ${dx}:${pts.map((pt) => `${pt.dx},${pt.dy}`).join(" ")}`;
+
+function bend(look, wide) {
+  bent.delete(look);
+  bent.set(look, wide);
+  if (bent.size > MAX_BENT) bent.delete(bent.keys().next().value);
+}
+
 // Where every route begins and where its points are. A route begins where its
 // man ends his motion, or on his spot when he has none.
 export function routeStarts(play) {
-  return play.players.map((p) => ({
-    id: p.id,
-    dx: (motionEnd(play, p.id) || p.align).dx,
-    pts: routeOf(play, p.id)?.map((pt) => pt.dx) || null,
-  }));
+  return play.players.map((p) => {
+    const { dx } = motionEnd(play, p.id) || p.align;
+    const pts = routeOf(play, p.id);
+    if (!pts) return { id: p.id, dx, pts: null, wide: null };
+    const now = pts.map((pt) => pt.dx);
+    return { id: p.id, dx, pts: now, wide: bent.get(lookOf(p.id, dx, pts)) || now };
+  });
 }
 
 // Slides each route sideways by as much as its beginning has moved, measured
@@ -85,10 +99,11 @@ export function carryRoutes(play, starts) {
     const pts = routeOf(play, start.id);
     const p = play.players.find((q) => q.id === start.id);
     if (!p || !pts || !start.pts || pts.length !== start.pts.length) continue;
-    const shift = (motionEnd(play, p.id) || p.align).dx - start.dx;
-    pts.forEach((pt, i) => {
-      pt.dx = shift ? Math.max(MIN_DX, Math.min(MAX_DX, round1(start.pts[i] + shift))) : start.pts[i];
-    });
+    const { dx } = motionEnd(play, p.id) || p.align;
+    const shift = dx - start.dx;
+    const wide = shift ? start.wide.map((x) => round1(x + shift)) : start.wide;
+    pts.forEach((pt, i) => (pt.dx = shift ? clampDx(wide[i]) : start.pts[i]));
+    if (pts.some((pt, i) => pt.dx !== wide[i])) bend(lookOf(p.id, dx, pts), wide);
   }
 }
 

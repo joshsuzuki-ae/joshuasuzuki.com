@@ -2,7 +2,7 @@
 // so saving an edit writes that play and nothing else, and one bad entry can
 // never take the others with it. The page may be open in several tabs, so every
 // write first checks that the stored play is still the one this tab last saw.
-import { clonePlay, parsePlay } from "../sim/schema.js";
+import { clonePlay, MAX_NAME, nameWith, parsePlay } from "../sim/schema.js";
 import { snapPlay } from "./grid.js";
 
 export const PLAY_PREFIX = "playbook.play.";
@@ -22,11 +22,19 @@ export function newPlayId() {
 }
 
 export function uniqueName(name, taken) {
-  const base = name.trim().slice(0, 48) || "Untitled Play";
+  const base = name.trim().slice(0, MAX_NAME) || "Untitled Play";
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) {
-    const tail = ` ${n}`;
-    const next = base.slice(0, 48 - tail.length) + tail;
+    const next = nameWith(base, ` ${n}`);
+    if (!taken.has(next)) return next;
+  }
+}
+
+// The next free number after the one a name has: "My Play 3" makes "My Play 4".
+function nextName(name, taken) {
+  const [, stem, n] = /^(.*\S) (\d{1,3})$/.exec(name) || [name, name, 1];
+  for (let k = Number(n) + 1; ; k++) {
+    const next = nameWith(stem, ` ${k}`);
     if (!taken.has(next)) return next;
   }
 }
@@ -35,8 +43,11 @@ export function uniqueName(name, taken) {
 // off; `openTabStorage` the same for this tab alone. `schedule` runs a save a
 // moment later. `onStatus` hears "saving", "saved", "full" or "blocked".
 //   isHeld(id)         true while that play must not change on screen
-//   onOutside(list)    plays other tabs changed: [{ id, before, after }], where
-//                      `after` is null for one that was deleted
+//   onOutside(list, renamed)
+//                      plays other tabs changed: [{ id, before, after }], where
+//                      `after` is null for one that was deleted, and new plays
+//                      of this tab that took another name because one of those
+//                      has it: [{ id, from, to }]
 //   onClash(clash)     a play changed both here and in another tab:
 //                      { id, name, copy, deleted }, where `copy` is the new play
 //                      holding this tab's version, or null when this tab had
@@ -56,6 +67,8 @@ export function createLibrary({
   const unsaved = new Set();
   // The text each play had in storage when this tab last read or wrote it.
   const seen = new Map();
+  // Plays added in this tab that still have the name the page chose for them.
+  const namedHere = new Set();
   let storage = null;
   let timer = null;
   let busy = false;
@@ -84,6 +97,15 @@ export function createLibrary({
   const storedText = (id) => storage.getItem(PLAY_PREFIX + id);
   const seenText = (id) => seen.get(id) ?? null;
   const storedKeys = () => Array.from({ length: storage.length }, (_, i) => storage.key(i)).filter((k) => k && k.startsWith(PLAY_PREFIX));
+
+  // Stored plays this tab has not read.
+  function strangers() {
+    try {
+      return storedKeys().map((k) => k.slice(PLAY_PREFIX.length)).filter((id) => !seen.has(id));
+    } catch {
+      return [];
+    }
+  }
 
   function readSettings() {
     try {
@@ -188,10 +210,30 @@ export function createLibrary({
     const { name } = mine.play;
     const copyId = newPlayId();
     const taken = new Set([...entries.values()].map((e) => e.play.name));
-    const copy = { ...mine, id: copyId, made: now(), play: { ...mine.play, id: copyId, name: text === null ? uniqueName(name, taken) : uniqueName(`${name.slice(0, 43)} copy`, taken) } };
+    const copy = { ...mine, id: copyId, made: now(), play: { ...mine.play, id: copyId, name: text === null ? uniqueName(name, taken) : uniqueName(nameWith(name, " copy"), taken) } };
     entries.set(copyId, copy);
+    namedHere.add(copyId);
     unsaved.add(copyId);
     return { id, name, copy, deleted: text === null };
+  }
+
+  // Two tabs can choose the same name for a new play at the same moment. The one
+  // made later takes another, in the tab that made it, so both tabs agree.
+  function settleNames(changes) {
+    const renamed = [];
+    for (const { before, after } of changes) {
+      if (before || !after) continue;
+      for (const id of namedHere) {
+        const e = entries.get(id);
+        if (!e || e.play.name !== after.play.name || e.made < after.made || (e.made === after.made && id < after.id)) continue;
+        const from = e.play.name;
+        const to = nextName(from, names());
+        e.play = { ...e.play, name: to };
+        touch(id);
+        renamed.push({ id, from, to });
+      }
+    }
+    return renamed;
   }
 
   // Takes in what other tabs have saved, for some plays or for all of them.
@@ -219,7 +261,9 @@ export function createLibrary({
     } catch {
       // Storage was turned off since the page opened; the next save says so.
     }
-    if (changes.length) onOutside(changes);
+    if (changes.length) onOutside(changes, settleNames(changes));
+    // One of them may have made room for what could not be saved here.
+    if (changes.length && status === "full" && unsaved.size) wait();
     return waiting;
   }
 
@@ -235,9 +279,12 @@ export function createLibrary({
       report("blocked");
       return status;
     }
+    // A new play of another tab may have the name this one is about to store.
+    if ([...unsaved].some((id) => namedHere.has(id) && !seen.has(id))) sync(strangers());
     let trouble = null;
     const clashes = [];
-    for (let id of [...unsaved]) {
+    // Deleted plays go first, since they may make room for the others.
+    for (let id of [...unsaved].sort((a, b) => entries.has(a) - entries.has(b))) {
       try {
         const text = storedText(id);
         if (text !== seenText(id)) {
@@ -264,6 +311,8 @@ export function createLibrary({
       if (!busy) flush();
     }, SAVE_DELAY);
   }
+
+  const names = () => new Set([...entries.values()].map((e) => e.play.name));
 
   function touch(id) {
     unsaved.add(id);
@@ -302,7 +351,7 @@ export function createLibrary({
     list: () => [...entries.values()],
     get: (id) => entries.get(id) || null,
     has: (id) => entries.has(id),
-    names: () => new Set([...entries.values()].map((e) => e.play.name)),
+    names,
     get status() {
       return status;
     },
@@ -318,16 +367,19 @@ export function createLibrary({
       busy = on;
       if (!on && unsaved.size && timer === null) wait();
     },
-    add(play, { from = null, id = newPlayId(), made = now() } = {}) {
+    // `named` is true when a person chose the name.
+    add(play, { from = null, id = newPlayId(), made = now(), named = false } = {}) {
       const kept = clonePlay(play);
       kept.id = id;
       entries.set(id, { id, play: kept, made, from });
+      if (!named) namedHere.add(id);
       touch(id);
       return entries.get(id);
     },
     update(id, play) {
       const e = entries.get(id);
       if (!e) return;
+      if (play.name !== e.play.name) namedHere.delete(id);
       e.play = clonePlay(play);
       e.play.id = id;
       touch(id);

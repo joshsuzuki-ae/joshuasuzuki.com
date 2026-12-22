@@ -1,19 +1,24 @@
 // Headless tests for what the Playbook Designer page does around the
-// simulation: the whole-yard grid, playback speed, saving, reading plays that
-// come from outside, the read order, and the list of files it loads early.
+// simulation: the whole-yard grid, playback speed, how much the board redraws,
+// saving, reading plays that come from outside, the read order, and the list of
+// files it loads early.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { clonePlay, createBlankPlay, mirrorPlay, parsePlay, PERSONNEL_PRESETS, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
+import { clonePlay, createBlankPlay, mirrorPlay, nameWith, parsePlay, PERSONNEL_PRESETS, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
 import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
 import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
 import { carryRoutes, MAX_DX, MAX_DY, MIN_DX, MIN_DY, nearestSpot, placePlayer, routeStarts, snapPlay, stepSpot, takenSpots } from "../playbook/js/app/grid.js";
 import { advanceLive, advanceReplay, createLiveRun, createScene, DEFAULT_SPEED, liveScene, replayScene, SPEEDS } from "../playbook/js/app/playback.js";
 import { BAD_PREFIX, createLibrary, PLAY_PREFIX, SETTINGS_KEY, uniqueName } from "../playbook/js/app/library.js";
 import { giveBall, matchPlayType, runnerOf, setReads, tidyReads } from "../playbook/js/app/assign.js";
+import { createBoard } from "../playbook/js/render/board.js";
+import { fieldY, screenX, screenY } from "../playbook/js/render/viewport.js";
+import { wirePointer } from "../playbook/js/app/pointer.js";
+import { app, BALL_X, LOS } from "../playbook/js/app/state.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SETUP = { coverage: "cover3", defPersonnel: "auto", runCred: 0.5, noFlags: true, los: 30, down: 1, togo: 10 };
@@ -75,6 +80,26 @@ test("Grid: a route goes where its man goes, by hand or by motion, and comes bac
   assert.deepEqual(play.assignments, before.assignments);
 });
 
+test("Grid: a route a sideline has bent opens up again when its man comes back, also in a later drag", () => {
+  const play = createBlankPlay();
+  const h = play.players.find((p) => p.label === "H");
+  const { pts } = play.assignments[h.id].route;
+  pts.splice(0, pts.length, { dx: h.align.dx, dy: 7 }, { dx: h.align.dx - 7.5, dy: 14 });
+  const home = { ...h.align };
+  const before = clonePlay(play);
+  placePlayer(play, h, { dx: MIN_DX, dy: -1 });
+  assert.deepEqual(pts.map((pt) => pt.dx), [MIN_DX, MIN_DX]);
+  const flat = clonePlay(play);
+  placePlayer(play, h, { dx: MIN_DX + 2, dy: -1 });
+  placePlayer(play, h, home);
+  assert.deepEqual(play.assignments, before.assignments);
+
+  Object.assign(play, clonePlay(flat));
+  const again = play.players.find((p) => p.id === h.id);
+  placePlayer(play, again, home);
+  assert.deepEqual(play.assignments, before.assignments, "also after an Undo");
+});
+
 test("Playback: the same play ends the same way at every speed and on every screen", () => {
   assert.equal(DEFAULT_SPEED, 0.75);
   assert.ok(SPEEDS.includes(0.5) && SPEEDS.includes(1));
@@ -128,6 +153,134 @@ test("Playback: every picture is new, and the replay passes through each taped f
   }
   assert.equal(at, end);
   assert.ok(steps > 60);
+});
+
+// A canvas that only counts the pictures and the big rectangles put on it.
+function fakeCanvas() {
+  const calls = { drawImage: 0, fillRect: 0 };
+  const plain = { measureText: (text) => ({ width: text.length * 6 }) };
+  const ctx = new Proxy(plain, {
+    get: (t, k) => (k in t ? t[k] : k in calls ? () => void calls[k]++ : () => {}),
+    set: (t, k, v) => ((t[k] = v), true),
+  });
+  const canvas = { width: 0, height: 0, style: {}, calls, getContext: () => ctx };
+  plain.canvas = canvas;
+  return canvas;
+}
+
+test("Board: one canvas, grass drawn only when the view moves, and Reset puts the view back at once", (t) => {
+  const made = [];
+  globalThis.document = { createElement: () => (made.push(fakeCanvas()), made[made.length - 1]) };
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+  const top = fakeCanvas();
+  const board = createBoard(top, { ballX: 26.65, los: 30, togo: 10 });
+  const back = made[0];
+  const spec = starterPlays()[0];
+  const ui = { selectedId: spec.players[7].id, vertex: null, armed: null, pen: null, movingId: null, touch: false };
+  const scene = createScene();
+  const view = { mode: "design", spec, legality: checkPlayLegality(spec), shell: null, run: null, scene, reveal: false, ui };
+  board.resize(1000, 700, 2);
+  board.draw(view, 0);
+  const grass = back.calls.fillRect;
+  assert.ok(grass > 0);
+
+  ui.movingId = ui.selectedId;
+  for (let i = 1; i <= 5; i++) {
+    board.startGlide(spec.players[7], i * 100);
+    spec.players[7].align.dx -= 1;
+    board.specChanged();
+    board.draw(view, i * 100 + 20);
+  }
+  assert.equal(back.calls.fillRect, grass, "moving a man does not redraw the grass");
+
+  ui.movingId = null;
+  const run = createSandboxPlay(spec, { ...SETUP, coverage: "cover1", seed: 3 });
+  const live = createLiveRun(run);
+  Object.assign(view, { mode: "live", run });
+  board.runChanged();
+  liveScene(live, scene);
+  board.draw(view, 1000);
+  const rest = screenY(board.vp, 30);
+  scene.ballY = 75;
+  board.draw(view, 1016);
+  assert.ok(screenY(board.vp, 30) > rest + 100, "the view follows a long gain");
+  board.runChanged();
+  assert.equal(screenY(board.vp, 30), rest);
+  assert.ok(Math.abs(fieldY(board.vp, rest) - 30) < 1e-9, "a press before the next frame lands where it looks");
+
+  const html = fs.readFileSync(path.join(ROOT, "playbook/index.html"), "utf8");
+  assert.equal(html.match(/<canvas/g).length, 1, "every canvas on the page costs time in every frame");
+});
+
+// The board under a finger or a mouse, at a size, with nothing drawn on it.
+function openPointer(t, width, height) {
+  globalThis.document = { createElement: fakeCanvas };
+  globalThis.window = { matchMedia: () => ({ matches: false }), addEventListener() {} };
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+  const heard = {};
+  const canvas = Object.assign(fakeCanvas(), {
+    addEventListener: (type, fn) => (heard[type] = fn),
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    setPointerCapture() {},
+    classList: { add() {}, remove() {}, toggle() {} },
+  });
+  const board = createBoard(canvas, { ballX: BALL_X, los: LOS, togo: 10 });
+  board.resize(width, height, 1);
+  const nothing = () => {};
+  wirePointer({ canvas, board, scene: createScene(), redraw: nothing, preview: nothing, commit: nothing, release: nothing, select: nothing, reset: nothing, say: nothing });
+  const tap = (dx, dy, pointerType, off = 0) => {
+    const ev = { button: 0, pointerId: 1, pointerType, clientX: screenX(board.vp, BALL_X + dx) + off, clientY: screenY(board.vp, LOS + dy) + off };
+    heard.pointerdown(ev);
+    heard.pointerup(ev);
+  };
+  return { board, tap };
+}
+
+test("Drawing: a new route follows the taps on every size of board, whatever was there before", (t) => {
+  const tree = {
+    out: [[0, 10], [7, 10]], "quick out": [[0, 5], [5, 5]], slant: [[0, 3], [-5, 8]], curl: [[0, 11], [-1, 9]], post: [[0, 12], [-6, 22]], drag: [[-1, 2], [-14, 5]], flat: [[3, 1], [7, 3]], whip: [[0, 5], [-2, 5], [3, 5]],
+  };
+  for (const [width, height, pointerType] of [[374, 420, "touch"], [560, 270, "touch"], [768, 620, "touch"], [900, 640, "mouse"]]) {
+    const { board, tap } = openPointer(t, width, height);
+    for (const label of ["X", "H", "Y", "Z", "RB"]) {
+      for (const [route, steps] of Object.entries(tree)) {
+        app.spec = createBlankPlay();
+        app.drawing = app.vertex = null;
+        app.tool = "select";
+        const p = app.spec.players.find((q) => q.label === label);
+        const { dx, dy } = p.align;
+        const side = dx < 0 ? -1 : 1;
+        tap(dx, dy, pointerType);
+        app.tool = "route";
+        for (const [over, up] of steps) tap(dx + side * over, dy + up, pointerType);
+        const { pts } = app.spec.assignments[p.id].route;
+        const what = `${label} ${route} at ${width}x${height}, ${board.vp.scale.toFixed(1)} pixels a yard`;
+        assert.equal(pts.length, steps.length, what);
+        pts.forEach((pt, i) => assert.ok(Math.hypot(pt.dx - dx - side * steps[i][0], pt.dy - dy - steps[i][1]) < 0.1, what));
+        assert.deepEqual([p.align.dx, p.align.dy], [dx, dy]);
+      }
+    }
+    app.spec = createBlankPlay();
+    app.drawing = app.vertex = null;
+    app.tool = "route";
+    const [x, h] = ["X", "H"].map((l) => app.spec.players.find((p) => p.label === l));
+    app.selectedId = x.id;
+    tap(x.align.dx, 9, pointerType);
+    tap(h.align.dx, h.align.dy, pointerType, 3);
+    assert.equal(app.selectedId, h.id, "a tap beside the next man picks him");
+    tap(h.align.dx, 6, pointerType);
+    tap(h.align.dx, 12, pointerType);
+    tap(h.align.dx, 12, pointerType);
+    assert.equal(app.drawing, null, "a tap on the last dot ends the path");
+    assert.deepEqual([x, h].map((p) => app.spec.assignments[p.id].route.pts.length), [1, 2]);
+  }
 });
 
 test("Reading a play: anything broken is refused with a sentence and nothing half read", () => {
@@ -279,14 +432,15 @@ test("Library: broken, newer, full and missing storage lose nothing and stop not
 });
 
 // Two tabs on the same storage. `held` is the play in use in that tab.
-function openTab(storage) {
+function openTab(storage, options = {}) {
   const tab = { outside: [], clashes: [], held: null };
-  const { library, tick } = openLibrary(storage, {
+  const { library, tick, isWaiting } = openLibrary(storage, {
+    ...options,
     isHeld: (id) => id === tab.held,
     onOutside: (list) => tab.outside.push(...list),
     onClash: (clash) => tab.clashes.push(clash),
   });
-  return Object.assign(tab, { library, tick });
+  return Object.assign(tab, { library, tick, isWaiting });
 }
 const moved = (library, id, dx) => {
   const play = clonePlay(library.get(id).play);
@@ -447,6 +601,86 @@ test("Tabs: each tab reopens its own play, and a setting changed in one is kept 
   assert.deepEqual(JSON.parse(storage.getItem(SETTINGS_KEY)), { version: 1, lastPlay: "second", speed: 0.5, other: true });
 });
 
+test("Library: deleting a play when storage is full saves the work that was waiting, here or in another tab", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const b = openTab(storage);
+  const ids = ["One", "Two", "Three"].map((name) => a.library.add(createBlankPlay({ name })).id);
+  a.library.flush();
+  b.library.sync();
+  const used = [...storage.data].reduce((sum, [k, v]) => sum + k.length + v.length, 0);
+  storage.limit = used + 5;
+  const longer = (name) => ({ ...a.library.get(ids[0]).play, name });
+  const stored = () => JSON.parse(storage.getItem(PLAY_PREFIX + ids[0])).play.name;
+
+  a.library.update(ids[0], longer("Waiting for room"));
+  assert.equal(a.library.flush(), "full");
+  a.library.remove(ids[1]);
+  assert.equal(a.library.flush(), "saved");
+  assert.equal(stored(), "Waiting for room");
+
+  storage.limit = [...storage.data].reduce((sum, [k, v]) => sum + k.length + v.length, 0) + 5;
+  a.library.update(ids[0], longer("Waiting for room once more"));
+  assert.equal(a.library.flush(), "full");
+  a.library.sync();
+  assert.equal(a.isWaiting(), false, "nothing has changed, so nothing is tried");
+  b.library.sync();
+  b.library.remove(ids[2]);
+  b.library.flush();
+  a.library.sync();
+  a.tick();
+  assert.equal(a.library.status, "saved");
+  assert.equal(stored(), "Waiting for room once more");
+});
+
+test("Tabs: two new plays that took the same name end up with two names, the same ones in both tabs", () => {
+  for (const second of [1000, 1007]) {
+    const storage = createStorage();
+    let clock = 1000;
+    const [a, b] = [openTab(storage, { now: () => clock }), openTab(storage, { now: () => clock })];
+    const one = a.library.add(createBlankPlay({ name: "My Smash" })).id;
+    clock = second;
+    const two = b.library.add(createBlankPlay({ name: "My Smash" })).id;
+    b.library.flush();
+    a.library.flush();
+    for (let i = 0; i < 2; i++) for (const t of [a, b]) t.library.sync(), t.library.flush();
+    const names = (t) => [one, two].map((id) => t.library.get(id).play.name).sort();
+    assert.deepEqual(names(a), ["My Smash", "My Smash 2"]);
+    assert.deepEqual(names(b), names(a));
+    assert.deepEqual(names(openTab(storage)), names(a));
+    if (second > 1000) assert.equal(a.library.get(one).play.name, "My Smash", "the first one keeps it");
+  }
+
+  const storage = createStorage();
+  const [a, b] = [openTab(storage), openTab(storage)];
+  for (const t of [a, b]) t.library.add(createBlankPlay({ name: "My Play 3" }));
+  for (const t of [a, b]) t.library.flush();
+  assert.deepEqual([...b.library.names()].sort(), ["My Play 3", "My Play 4"]);
+  a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const { id } = b.library.add(createBlankPlay({ name: "Mesh" }), { named: true });
+  b.library.flush();
+  b.library.sync();
+  assert.equal(b.library.get(id).play.name, "Mesh", "a name a coach typed is left alone");
+});
+
+test("Names: flipping or copying a play with a long name keeps all of it, now and after a reload", () => {
+  const storage = createStorage();
+  const { library } = openLibrary(storage);
+  const long = "Trips Bunch Wide Y Leak Throwback Off Play Actio";
+  assert.equal(long.length, 48, "the most the name field takes");
+  const flipped = mirrorPlay(createBlankPlay({ name: long }));
+  assert.equal(flipped.name, `${long} (Flipped)`);
+  assert.equal(mirrorPlay(flipped).name, long);
+  const full = "A".repeat(60);
+  assert.equal(mirrorPlay(createBlankPlay({ name: full })).name, full, "a name with no room for the ending stays as it is");
+  const copy = createBlankPlay({ name: uniqueName(nameWith(flipped.name, " copy"), new Set()) });
+  const ids = [flipped, copy].map((p) => library.add(p).id);
+  library.flush();
+  const again = openLibrary(storage).library;
+  assert.deepEqual(ids.map((id) => again.get(id).play.name), [flipped.name, copy.name]);
+});
+
 test("Library: a play that could not be read back is never written", () => {
   const storage = createStorage();
   const { library } = openLibrary(storage);
@@ -465,7 +699,8 @@ test("Names: a second play of the same name gets a number and stays short", () =
   const long = "A".repeat(60);
   assert.equal(uniqueName("Mesh", new Set()), "Mesh");
   assert.equal(uniqueName("Mesh", new Set(["Mesh", "Mesh 2"])), "Mesh 3");
-  assert.equal(uniqueName(long, new Set([long.slice(0, 48)])).length, 48);
+  assert.equal(uniqueName(long, new Set([long])).length, 62);
+  assert.equal(uniqueName("A".repeat(80), new Set(["A".repeat(64)])), `${"A".repeat(62)} 2`);
   const play = starterPlays()[0];
   assert.equal(mirrorPlay(mirrorPlay(play)).name, play.name);
 });

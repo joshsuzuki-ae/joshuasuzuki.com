@@ -243,12 +243,20 @@ export function clonePlay(play) {
   return JSON.parse(JSON.stringify(play));
 }
 
+// The longest name a play keeps. The page lets a coach type 48 letters, which
+// leaves room for what copying and flipping a play add to it.
+export const MAX_NAME = 64;
+
+// Adds an ending to a name. When the two are too long, the name gives way.
+export const nameWith = (name, ending) => name.slice(0, MAX_NAME - ending.length).trimEnd() + ending;
+
 export function mirrorPlay(play) {
   const m = clonePlay(play);
   if (m.name) {
+    const flipped = `${m.name} (Flipped)`;
     if (/\bRight\b/.test(m.name)) m.name = m.name.replace(/\bRight\b/, "Left");
     else if (/\bLeft\b/.test(m.name)) m.name = m.name.replace(/\bLeft\b/, "Right");
-    else m.name = / \(Flipped\)$/.test(m.name) ? m.name.replace(/ \(Flipped\)$/, "") : `${m.name} (Flipped)`;
+    else m.name = / \(Flipped\)$/.test(m.name) ? m.name.replace(/ \(Flipped\)$/, "") : flipped.length > MAX_NAME ? m.name : flipped;
   }
   if (m.drop && m.drop.bootDir) m.drop.bootDir = -m.drop.bootDir;
   if (m.protection && m.protection.slide) m.protection.slide = -m.protection.slide;
@@ -482,7 +490,7 @@ export function parsePlay(json) {
   checkBallGraph(raw.ballGraph, ids);
 
   const play = normalizePlay(raw);
-  play.name = play.name.trim().slice(0, 48) || "Untitled Play";
+  play.name = play.name.trim().slice(0, MAX_NAME) || "Untitled Play";
   for (const p of play.players) p.label = p.label.trim().slice(0, 6);
   return play;
 }

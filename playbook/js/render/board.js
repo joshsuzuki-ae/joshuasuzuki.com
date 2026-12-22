@@ -1,37 +1,29 @@
-// The board is four stacked canvases, so that moving a player or playing a
-// frame redraws the players and leaves the grass and the chalk alone:
-//   field  the whole field, painted once for each size
-//   under  the dots a player can stand on, or the zones after a play
-//   chalk  the drawn play
-//   top    players, ball and pointer marks
-// On a long gain the first three are slid down the screen as they are.
-import { cameraFor, createViewport, fitViewport, screenX, screenY, wholeField } from "./viewport.js";
+// The board is one canvas. The grass, with the dots a player can stand on or the
+// zones after a play, is kept in a picture off the page (`back`). A frame copies
+// that picture and draws the play and the players on it.
+import { cameraFor, createViewport, fitViewport, screenX, screenY } from "./viewport.js";
 import { paintDots, paintField } from "./field.js";
 import { motionOf, paintChalk, passReads } from "./chalk.js";
-import { createTokenSheet, drawBall, drawEyes, drawFlag, drawLinks, lineSize, linkReveal, paintZones, ring, tokenRadius } from "./tokens.js";
+import { createTokens, drawBall, drawEyes, drawFlag, drawLinks, lineSize, linkReveal, paintZones, ring, tokenRadius } from "./tokens.js";
 import { describeSpot } from "../app/grid.js";
 
 const GLIDE_MS = 70;
-const TOKENS_PER_FRAME = 24;
-const MAX_FIELD_PX = 4096;
+const FAINT = 0.3;
 const ACCENT = "#38bdf8";
 const NO_DASH = [];
 const PEN_DASH = [6, 6];
+const NO_MARKS = { selectedId: null, vertex: null, armed: null };
 
-export function createBoard(canvases, { ballX, los, togo }) {
+export function createBoard(canvas, { ballX, los, togo }) {
   const vp = createViewport(los);
-  const ctx = {
-    field: canvases.field.getContext("2d", { alpha: false }),
-    under: canvases.under.getContext("2d"),
-    chalk: canvases.chalk.getContext("2d"),
-    top: canvases.top.getContext("2d"),
-  };
-  const sheet = createTokenSheet();
+  const top = canvas.getContext("2d", { alpha: false });
+  const back = document.createElement("canvas").getContext("2d", { alpha: false });
+  const tokens = createTokens();
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
-  const stale = { field: true, chalk: true, tokens: true };
+  const stale = { back: true, tokens: true };
   const glide = { id: null, fromX: 0, fromY: 0, start: 0 };
   let dpr = 1;
-  let underKind = "";
+  let under = "";
   let offense = [];
   let order = [];
   let defense = [];
@@ -44,53 +36,47 @@ export function createBoard(canvases, { ballX, los, togo }) {
     if (vp.W === W && vp.H === H && dpr === nextDpr) return false;
     dpr = nextDpr;
     fitViewport(vp, W, H, los);
-    for (const c of [canvases.under, canvases.chalk, canvases.top]) {
+    for (const c of [canvas, back.canvas]) {
       c.width = Math.round(W * dpr);
       c.height = Math.round(H * dpr);
-      c.style.width = `${W}px`;
-      c.style.height = `${H}px`;
     }
-    sheet.reset(vp, dpr);
-    stale.field = stale.chalk = stale.tokens = true;
-    underKind = "";
+    canvas.style.width = `${W}px`;
+    canvas.style.height = `${H}px`;
+    tokens.reset(vp, dpr);
+    stale.back = stale.tokens = true;
     defenseOf = null;
     return true;
   }
 
-  function setCamera(cam) {
-    if (cam === vp.cam) return;
-    vp.cam = cam;
-    const slide = cam ? `translate3d(0, ${crisp(cam * vp.scale)}px, 0)` : "";
-    for (const c of [canvases.field, canvases.under, canvases.chalk]) c.style.transform = slide;
-  }
-
-  function paintGround() {
-    const whole = wholeField(vp);
-    const sharp = Math.min(dpr, MAX_FIELD_PX / whole.H);
-    canvases.field.width = Math.round(whole.W * sharp);
-    canvases.field.height = Math.round(whole.H * sharp);
-    canvases.field.style.width = `${whole.W}px`;
-    canvases.field.style.height = `${whole.H}px`;
-    canvases.field.style.top = `${screenY(vp, whole.yMax)}px`;
-    ctx.field.setTransform(sharp, 0, 0, sharp, 0, 0);
-    paintField(ctx.field, whole, los, togo);
-  }
-
   function begin(c) {
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.clearRect(0, 0, canvases.top.width, canvases.top.height);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.globalAlpha = 1;
     c.setLineDash(NO_DASH);
   }
 
-  function paintUnder(kind, view) {
-    if (underKind === kind) return;
-    underKind = kind;
-    setCamera(0);
-    begin(ctx.under);
-    if (kind === "dots") paintDots(ctx.under, vp, ballX, los);
-    else paintZones(ctx.under, vp, view.run, los);
+  // Draws everything that is under the players.
+  function drawGround(view) {
+    const design = view.mode === "design";
+    const cam = design ? 0 : crisp(cameraFor(vp, view.scene.ballY) * vp.scale) / vp.scale;
+    const nextUnder = design ? (view.ui.movingId ? "dots" : "") : view.reveal ? "zones" : "";
+    if (stale.back || cam !== vp.cam || (under && nextUnder !== under)) {
+      vp.cam = cam;
+      begin(back);
+      paintField(back, vp, los, togo);
+      stale.back = false;
+      under = "";
+    }
+    if (nextUnder !== under) {
+      begin(back);
+      if (nextUnder === "dots") paintDots(back, vp, ballX, los);
+      else paintZones(back, vp, view.run, los);
+      under = nextUnder;
+    }
+    top.setTransform(1, 0, 0, 1, 0, 0);
+    top.drawImage(back.canvas, 0, 0);
+    begin(top);
+    if (design) paintChalk(top, vp, view.spec, ballX, los, view.ui);
+    else paintChalk(top, vp, view.spec, ballX, los, NO_MARKS, FAINT);
   }
 
   function flaggedIds(list) {
@@ -106,7 +92,7 @@ export function createBoard(canvases, { ballX, los, togo }) {
     const errors = design ? flaggedIds(legality.errors) : flaggedIds(penaltyOf ? [penaltyOf] : []);
     const warnings = design ? flaggedIds(legality.warnings) : errors;
     offense = spec.players.map((p) =>
-      sheet.offense(p, {
+      tokens.offense(p, {
         design,
         eligible: design && !!legality.playerStatus[p.id]?.eligible,
         issue: errors.has(p.id) ? "error" : warnings.has(p.id) ? "warn" : "",
@@ -117,7 +103,7 @@ export function createBoard(canvases, { ballX, los, togo }) {
   }
 
   function buildDefense(men, ghost) {
-    defense = men.map((d) => sheet.defense(d.role, ghost));
+    defense = men.map((d) => tokens.defense(d.role, ghost));
     defenseOf = men;
   }
 
@@ -213,7 +199,7 @@ export function createBoard(canvases, { ballX, los, togo }) {
     const shell = view.shell?.defense || null;
     if (shell) {
       if (defenseOf !== shell) buildDefense(shell, true);
-      shell.forEach((d, i) => sheet.draw(c, defense[i], crisp(screenX(vp, d.x)), crisp(screenY(vp, d.y))));
+      shell.forEach((d, i) => tokens.draw(c, defense[i], crisp(screenX(vp, d.x)), crisp(screenY(vp, d.y))));
     }
     const moving = ui.movingId ? spec.players.find((p) => p.id === ui.movingId) : null;
     if (moving) drawSpotMark(c, moving);
@@ -229,13 +215,13 @@ export function createBoard(canvases, { ballX, los, togo }) {
       }
       const [x, y, sliding] = drawnAt(p, now);
       more = more || sliding;
-      sheet.draw(c, offense[i], x, y);
+      tokens.draw(c, offense[i], x, y);
     }
     if (top >= 0) {
       const p = spec.players[top];
       const [x, y, sliding] = drawnAt(p, now);
       more = more || sliding;
-      sheet.draw(c, offense[top], x, y);
+      tokens.draw(c, offense[top], x, y);
       const r = p.pos === "OL" && !p.reportedEligible ? lineSize(vp) * 0.66 : tokenRadius(vp) + 2.5;
       ring(c, x, y, r + 1, "#ffffff", 2.4);
     }
@@ -258,11 +244,11 @@ export function createBoard(canvases, { ballX, los, togo }) {
       const qb = Math.max(0, spec.players.findIndex((p) => p.id === spec.ballGraph?.snapTo));
       drawEyes(c, vp, scene.x[qb], scene.y[qb], scene.eyes);
     }
-    for (let i = n; i < scene.count; i++) sheet.draw(c, defense[i - n], screenX(vp, scene.x[i]), screenY(vp, scene.y[i]));
+    for (let i = n; i < scene.count; i++) tokens.draw(c, defense[i - n], screenX(vp, scene.x[i]), screenY(vp, scene.y[i]));
     for (const i of order) {
       const x = screenX(vp, scene.x[i]);
       const y = screenY(vp, scene.y[i]);
-      sheet.draw(c, offense[i], x, y);
+      tokens.draw(c, offense[i], x, y);
       const { id } = run.offense[i];
       if (id === scene.carrier || id === scene.activeReadId) ring(c, x, y, tokenRadius(vp) + 3.5, "#ffffff", 2.4);
     }
@@ -273,36 +259,18 @@ export function createBoard(canvases, { ballX, los, togo }) {
   // Paints whatever has changed. Returns true while something is still sliding.
   function draw(view, now) {
     const design = view.mode === "design";
-    if (stale.field || stale.chalk) setCamera(0);
-    if (stale.field) {
-      paintGround();
-      stale.field = false;
-    }
     const penalty = design ? null : view.scene.penalty;
     if (penalty !== penaltyOf) {
       penaltyOf = penalty;
       stale.tokens = true;
     }
-    if (sheet.room() < TOKENS_PER_FRAME) {
-      sheet.reset(vp, dpr);
-      stale.tokens = true;
-      defenseOf = null;
-    }
     if (stale.tokens) {
       buildOffense(view);
       stale.tokens = false;
     }
-    if (stale.chalk) {
-      begin(ctx.chalk);
-      paintChalk(ctx.chalk, vp, view.spec, ballX, los, design ? view.ui : { selectedId: null, vertex: null, armed: null });
-      stale.chalk = false;
-    }
-    if (design && view.ui.movingId) paintUnder("dots", view);
-    else if (view.reveal) paintUnder("zones", view);
-    setCamera(design ? 0 : cameraFor(vp, view.scene.ballY));
-    begin(ctx.top);
-    if (design) return drawDesign(ctx.top, view, now);
-    drawPlay(ctx.top, view);
+    drawGround(view);
+    if (design) return drawDesign(top, view, now);
+    drawPlay(top, view);
     return false;
   }
 
@@ -312,17 +280,13 @@ export function createBoard(canvases, { ballX, los, togo }) {
     draw,
     startGlide,
     specChanged() {
-      stale.chalk = stale.tokens = true;
+      stale.tokens = true;
     },
-    chalkChanged() {
-      stale.chalk = true;
-    },
-    // The zones belong to one run, so the next one has to paint its own.
     runChanged() {
-      stale.chalk = stale.tokens = true;
+      // A press can land before the next frame, and is read with this view.
+      vp.cam = 0;
+      stale.back = stale.tokens = true;
       linksOf = null;
-      if (underKind === "zones") underKind = "";
-      setCamera(0);
     },
     routeStart(spec, player) {
       const motion = motionOf(spec, player.id);
