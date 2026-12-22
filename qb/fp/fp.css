@@ -14,7 +14,8 @@ body.fp {
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background: #0a162b;
+  /* A sky and grass, until the field is drawn. */
+  background: linear-gradient(#1b2c44, #26303a 42%, #1d4a26 46%, #143a1c);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -415,84 +416,7 @@ body.fp {
   min-width: 104px;
 }
 
-/* ------------------------------------------------------------ situations sideline + modals */
-.fp .modal.sit-modal {
-  display: flex;
-  flex-direction: column;
-  width: min(94vw, 920px);
-  height: auto;
-  max-height: min(88vh, 760px);
-  overflow: hidden;
-}
-
-/* First Person has no × close bar on sheets, so keep Back and lede under .fp's own rules. */
-.fp .modal.sit-modal .lede {
-  display: block;
-}
-
-.fp .modal.sit-modal .cta {
-  display: flex;
-}
-
-.fp .modal.sit-modal .sit-tabs {
-  flex-wrap: wrap;
-  margin: var(--s3) 0;
-  padding: 0;
-  overflow: visible;
-}
-
-.fp .sit-tab {
-  flex: 0 1 auto;
-  min-height: 0;
-}
-
-.fp .modal.sit-modal .sit-grid {
-  gap: var(--s3);
-  margin-bottom: var(--s3);
-}
-
-/* A window too short for the title, the tabs, the list and the way back one
-   under the other leaves the list no height: laid out as on a phone's side. */
-@media (max-height: 480px) {
-  .fp:not(.touch) .modal.sit-modal {
-    display: grid;
-    grid-template: "title title" auto "tabs back" auto "list list" minmax(0, 1fr) / minmax(0, 1fr) auto;
-    gap: 8px 12px;
-    padding: 12px 16px;
-  }
-
-  .fp:not(.touch) .modal.sit-modal h1 {
-    grid-area: title;
-    margin: 0;
-    font-size: var(--t-lg);
-  }
-
-  .fp:not(.touch) .modal.sit-modal .lede {
-    display: none;
-  }
-
-  .fp:not(.touch) .modal.sit-modal .sit-tabs {
-    grid-area: tabs;
-    margin: 0;
-  }
-
-  .fp:not(.touch) .modal.sit-modal .cta {
-    grid-area: back;
-    align-self: start;
-    margin: 0;
-  }
-
-  .fp:not(.touch) .modal.sit-modal .cta .btn {
-    min-height: 0;
-    height: 36px;
-  }
-
-  .fp:not(.touch) .modal.sit-modal .sit-grid {
-    grid-area: list;
-    margin: 0;
-  }
-}
-
+/* ------------------------------------------------------------ after a situation, and its sideline */
 .fp .modal.sit-summary {
   display: flex;
   flex-direction: column;
@@ -600,31 +524,6 @@ body.fp {
 .fp-side .sit-panel-compact .sit-meta-row {
   gap: 6px 10px;
   font-size: 11px;
-}
-
-.fp-help-sit {
-  margin-top: 2px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-
-.fp-help-sit h3 {
-  margin: 0 0 6px;
-  font: 700 var(--t-xs) / 1.2 var(--font);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.fp-help-sit .fp-help-list {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px var(--s3);
-}
-
-@media (max-width: 760px) {
-  .fp-help-sit .fp-help-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 /* ------------------------------------------------------------ collapsed breakdown panel */
@@ -839,50 +738,7 @@ body.fp {
   }
 }
 
-/* ------------------------------------------------------------ controls + menu modals */
-.fp-help-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s3);
-}
-
-.fp-help-col h3 {
-  margin: 0 0 6px;
-  font: 700 var(--t-xs) / 1.2 var(--font);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.fp-help-list {
-  display: grid;
-  gap: 5px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--t-sm);
-}
-
-.fp-help-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.fp-help-list kbd {
-  display: inline-grid;
-  margin-left: 4px;
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.12);
-}
-
-@media (max-width: 760px) {
-  .fp-help-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
+/* ------------------------------------------------------------ over the game */
 .fp-perf {
   position: absolute;
   left: 12px;
@@ -903,6 +759,18 @@ body.fp {
   padding: var(--s4);
   background: rgba(4, 8, 14, 0.8);
   backdrop-filter: none;
+}
+
+/* The broadcast graphics (broadcast.css) lie on the picture itself. Under them
+   a game left open keeps only that: its score, its call and its buttons go. */
+.fp .overlay:has(> .tv) {
+  display: block;
+  overflow: hidden;
+  background: none;
+}
+
+.fp:has(.tv) .fp-stage > :not(canvas, .fp-helmet) {
+  visibility: hidden;
 }
 
 .fp .modal {
@@ -935,73 +803,6 @@ body.fp {
   .fp .modal h1 {
     font-size: 32px;
   }
-}
-
-.fp-menu-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.fp .fp-menu-status .progress {
-  gap: 6px;
-  margin: 0;
-}
-
-@media (max-width: 680px) {
-  .fp .fp-menu-status .progress span {
-    width: 11px;
-    height: 11px;
-  }
-}
-
-.fp-opts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px var(--s3);
-}
-
-.fp-opts label {
-  display: grid;
-  gap: 3px;
-  color: var(--muted);
-  font-size: var(--t-xs);
-  font-weight: 600;
-}
-
-.fp-opts select {
-  width: 100%;
-  min-width: 0;
-  height: 34px;
-  padding: 0 var(--s3);
-  border-radius: var(--r-sm);
-  border: 1px solid var(--line-2);
-  background: var(--surface-2);
-}
-
-.fp-note {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--t-sm);
-}
-
-.fp-credits {
-  color: var(--muted);
-  font-size: var(--t-sm);
-}
-
-.fp-credits summary {
-  list-style: none;
-  cursor: pointer;
-  display: flex;
-  gap: 6px;
-  width: fit-content;
-}
-
-.fp-credits ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
 }
 
 a.btn {
@@ -1628,10 +1429,6 @@ a.btn {
 }
 
 @media (max-width: 760px) {
-  .fp-opts {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .fp-topbar {
     top: max(8px, env(safe-area-inset-top));
     left: max(8px, env(safe-area-inset-left));
@@ -2082,12 +1879,8 @@ a.btn {
   max-height: calc(100dvh - max(14px, env(safe-area-inset-top)) - max(14px, env(safe-area-inset-bottom)));
 }
 
-.fp.touch .modal.sit-modal {
-  width: min(100%, 920px);
-}
-
 /* More of a window below the edge of the screen (main.js): it says so there. */
-.fp.touch .overlay .more::after {
+.fp.touch .overlay :is(.modal, .sit-summary-body).more::after {
   content: "More ↓";
   flex: none;
   grid-column: 1 / -1;
@@ -2110,61 +1903,6 @@ a.btn {
   bottom: -20px;
 }
 
-/* (Under 16px a phone zooms the page in on a list it opens.) */
-.fp.touch .fp-opts select {
-  height: 44px;
-  font-size: 16px;
-}
-
-.fp.touch .fp-credits summary {
-  align-items: center;
-  min-height: 44px;
-}
-
-.fp.touch .sit-tab {
-  min-height: 44px;
-}
-
-/* On a short screen the menu keeps its buttons in view, and the list of
-   situations gets what height there is. */
-@media (max-height: 720px) {
-  .fp.touch .fp-opts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .fp.touch .fp-opts select {
-    padding: 0 0 0 8px;
-    text-overflow: ellipsis;
-  }
-
-  .fp.touch .modal.sit-modal {
-    padding: 12px 16px;
-  }
-
-  .fp.touch .sit-modal h1 {
-    font-size: var(--t-lg);
-  }
-
-  .fp.touch .sit-modal .lede {
-    display: none;
-  }
-
-  .fp.touch .sit-modal .sit-tabs,
-  .fp.touch .sit-modal .sit-grid,
-  .fp.touch .sit-modal .cta {
-    margin: 0;
-  }
-}
-
-.fp-help-thumbs {
-  gap: 10px;
-  font-size: var(--t-md);
-}
-
-.fp-help-thumbs b {
-  text-align: right;
-}
-
 @media (max-height: 520px) {
   /* Sideways there is no room for the call over the play card: it goes beside
      it, up under the board, clear of the MIKE tag. A hint goes under the call. */
@@ -2183,44 +1921,6 @@ a.btn {
     right: max(12px, env(safe-area-inset-right));
     transform: none;
     animation: none;
-  }
-
-  .fp.touch .fp-opts {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  /* (And the way back goes beside the tabs.) */
-  .fp.touch .modal.sit-modal {
-    display: grid;
-    grid-template: "title title" auto "tabs back" auto "list list" minmax(0, 1fr) / minmax(0, 1fr) auto;
-    gap: 8px 12px;
-  }
-
-  .fp.touch .sit-modal h1 {
-    grid-area: title;
-    margin: 0;
-  }
-
-  .fp.touch .sit-modal .sit-tabs {
-    grid-area: tabs;
-  }
-
-  .fp.touch .sit-modal .cta {
-    grid-area: back;
-    align-self: start;
-  }
-
-  .fp.touch .sit-modal .cta .btn {
-    min-height: 44px;
-  }
-
-  .fp.touch .sit-modal .sit-grid {
-    grid-area: list;
-  }
-
-  .fp-help-thumbs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 28px;
   }
 
   .fp.touch .fp-choice .left,

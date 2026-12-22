@@ -14,7 +14,7 @@ import { CENTER_X, FIELD_WIDTH, downLabel } from "../../js/sim/field.js";
 import { CONCEPTS, fitPlayName } from "../../js/sim/offense.js";
 import { passerRating, bandOf, playText, dayCeiling } from "../../js/sim/grading.js";
 import { PLAYBOOKS, PLAYBOOK_ORDER } from "../../js/sim/playbooks.js";
-import { resolveTheme } from "../../js/render/teams.js";
+import { resolveTheme, situationRoad } from "../../js/render/teams.js";
 import { readColor } from "../../js/render/read-colors.js";
 import { situationLine, resultCard } from "../../js/ui/panels.js";
 import { h, kbd, clear } from "../../js/ui/dom.js";
@@ -25,7 +25,7 @@ import { wireSound } from "../../js/app/sound-wiring.js";
 import { createSnapFlow, mark, checkdownBack, snapArmed, snapPlayName } from "../../js/app/snap-flow.js";
 import { MAX_FG_DIST, SPIKE_SET_TIME, fieldGoal, clockText, spotText } from "../../js/sim/series.js";
 import { createSituationsController } from "../../js/app/situations-flow.js";
-import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationPickerModal, situationSummaryModal } from "../../js/ui/situations-ui.js";
+import { situationScorebug, updateSituationClockHud, situationSideCard, situationClockTools, situationSummaryModal } from "../../js/ui/situations-ui.js";
 import { shippedFirstSnap, hasShippedDay } from "../../js/app/first-snaps.js";
 import { createTendencies } from "../../js/app/tendencies.js";
 import { lineProgress } from "../../js/app/call-flow.js";
@@ -40,6 +40,8 @@ import { createEyesWatch, watchEyes, eyesLine } from "./eyes.js";
 import { SNAP_OPTIONS, linesShown } from "./options.js";
 import { loadVerdicts, startAtOnce, firstSnapFor, keyIsHere, snapIsKept } from "./first-key.js";
 import { savedDailyFor, saveDailyResume, clearDailyResume, applyDailyResume } from "./resume.js";
+import * as tv from "./broadcast.js";
+import { ALL as SITUATIONS, byId as situationWords, teamLook } from "./situation-words.js";
 
 const $ = (sel) => document.querySelector(sel);
 const params = new URLSearchParams(location.search);
@@ -1190,8 +1192,13 @@ function startSituationGame(situationOrId) {
   return sitCtrl.start(situationOrId, { snapOptions: { ...snapOptions } });
 }
 
+// The name on the graphics before the snap, and his team's colors there.
+const showTag = () => [h("b", { text: BRAND.wordmark }), " First Person"];
+const ourLook = (theme) => teamLook(theme.road ? theme.away : theme.home);
+
 function showLoading(text) {
-  openOverlay(h("div", { class: "modal" }, h("div", { class: "loading" }, h("span", { class: "spinner" }), text)));
+  const graphic = tv.loading({ tag: showTag(), text });
+  openOverlay(tv.page(app.theme ? tv.wear(graphic, ourLook(app.theme)) : graphic));
 }
 
 async function hasShippedForDate(day) {
@@ -2214,20 +2221,23 @@ function arrowMove(dir) {
 
 window.addEventListener("keydown", (ev) => {
   const code = ev.code || ev.key;
+  if (closeSheet && code === "Escape") return closeSheet();
   // The replay's scrubber keeps the arrows once it has been dragged; every other key is still the game's.
   if (ev.target && (ev.target.tagName === "SELECT" || (ev.target.tagName === "INPUT" && (ev.target.type !== "range" || ARROWS[code])))) return;
   if (code === "Backquote") return togglePerf();
   if (ev.key === "?" && !ev.repeat) {
     ev.preventDefault();
-    if (!overlay.hidden && overlay.dataset.help) return app.game ? closeOverlay() : showMenu();
-    return showHelp();
+    return closeSheet ? closeSheet() : showHelp();
   }
   if (!overlay.hidden) {
+    if (closeSheet) return;
+    if (overlayKeys && overlayKeys(ev, code)) return;
     if (code === "Escape") {
       if (overlayEsc) overlayEsc();
-      else if (overlay.dataset.help) return app.game ? closeOverlay() : showMenu();
       else if (app.game) closeOverlay();
-    } else if ((code === "Space" || code === "Enter") && overlay.dataset.go && !ev.repeat) {
+    } else if ((code === "Space" || code === "Enter") && overlayGo && !ev.repeat) {
+      // On one of the overlay's own buttons they press that one.
+      if (overlay.contains(ev.target) && ev.target.closest("button, a, summary")) return;
       ev.preventDefault();
       overlayGo();
     }
@@ -2715,8 +2725,8 @@ function stageReady() {
 function closeOverlay() {
   if (app.state && ui.dirty) flushUI();
   if (picture && !clock.manual && !stageReady()) {
-    const showingSpinner = !overlay.hidden && !!overlay.querySelector(".loading");
-    if (!showingSpinner) {
+    const showingLoading = !overlay.hidden && !!overlay.querySelector(".tv-loading");
+    if (!showingLoading) {
       showLoading("Setting the field…");
       revealWait = 1;
     }
@@ -2727,149 +2737,147 @@ function closeOverlay() {
   pendingCloseOverlay = false;
   revealWait = 0;
   overlay.hidden = true;
-  delete overlay.dataset.go;
-  delete overlay.dataset.help;
-  overlayAction = null;
-  overlayEsc = null;
+  overlayGo = overlayEsc = overlayKeys = closeSheet = null;
   clear(overlay);
   if (app.state) app.paused = false;
 }
 
-function thumbsHelp() {
-  const say = (press, does) => h("li", {}, h("span", { text: press }), h("b", { text: does }));
-  return h(
-    "ul",
-    { class: "fp-help-list fp-help-thumbs" },
-    say("Drag on the field", "Turn his head"),
-    say("Tap a receiver's tag", "Throw a bullet"),
-    say("Hold the tag, then let go", "Lob it"),
-    say("Tag with an arrow, at the edge", "He's past that side"),
-    say("Film / Helmet", "Switch cameras"),
-    say("Tap the field", "Skip the huddle, or slide"),
-    say("Adjust", "Mike, slide, audible, kill"),
-    say("Scramble", "Step up, get out or run")
-  );
+// Settings or controls, over the page they were asked for on, or over the game.
+function openSheet(title, body, closed = null) {
+  let under = overlay.hidden ? null : overlay.querySelector(".tv");
+  const alone = !under;
+  if (alone) openOverlay((under = tv.page()));
+  const from = document.activeElement;
+  const covered = [...under.children];
+  closeSheet = () => {
+    closeSheet = null;
+    if (alone) return app.game ? closeOverlay() : showMenu();
+    el.remove();
+    for (const x of covered) x.inert = false;
+    if (closed) closed();
+    if (from && from.isConnected) from.focus({ preventScroll: true });
+  };
+  const el = tv.sheet(title, closeSheet, ...body);
+  for (const x of covered) x.inert = true;
+  under.append(el);
+  el.focus({ preventScroll: true });
 }
+// (What it covers can't be pressed, so a press beside it lands on the page itself.)
+overlay.addEventListener("click", (ev) => closeSheet && ev.target.matches(".tv") && closeSheet());
 
 function showHelp() {
-  const row = (keys, desc) => h("li", {}, h("span", { text: desc }), h("span", {}, ...keys.map((k) => kbd(k))));
-  const close = () => (app.game ? closeOverlay() : showMenu());
-  openOverlay(
-    h(
-      "div",
-      { class: "modal" },
-      h("h1", { text: "Controls" }),
-      ...(app.touch ? [thumbsHelp()] : [
-      h(
-        "div",
-        { class: "fp-help-grid" },
-        h(
-          "div",
-          { class: "fp-help-col" },
-          h("h3", { text: "At the line" }),
-          h(
-            "ul",
-            { class: "fp-help-list" },
-            row(["Space"], "Skip huddle / Hut / Snap"),
-            row(["W", "Tab"], "Toggle or hold Play card"),
-            row(["Mouse", "←", "→"], "Look across the field"),
-            row(["M", "Right-click"], "Point the Mike"),
-            row(["Q", "E"], "Slide Lion ◀ / Ram ▶"),
-            row(["K"], "Kill to second play"),
-            row(["A"], "Audible menu (1–9 pick)"),
-            row(["P"], "Max protect"),
-            row(["H", "D"], "Hard count / Dummy call"),
-            row(["R"], "Hear the call again")
-          )
-        ),
-        h(
-          "div",
-          { class: "fp-help-col" },
-          h("h3", { text: "Pocket, camera & tape" }),
-          h(
-            "ul",
-            { class: "fp-help-list" },
-            row(["Click", "Hold"], "Bullet / Lob on receiver tag"),
-            row(["1–6", "X/Z/Y/H", "C"], "Throw bullet (Shift: lob)"),
-            row(["Space"], "Throw to eyes (Shift: lob)"),
-            row(["G"], "Give on RPO or option"),
-            row(["T", "Right-click"], "Throw it away"),
-            row(["S"], "Scramble choice"),
-            row(["↑", "←", "→"], "Climb / Escape left or right"),
-            row(["↓", "↑"], "Set feet or Slide / Tuck & run"),
-            row(["R"], "Start or stop Teach Tape"),
-            row(["V", "L"], "Film cam / Broadcast lines"),
-            row(["?", "`"], "This help / Frame times")
-          )
-        )
-      ),
-      h(
-        "div",
-        { class: "fp-help-sit" },
-        h("h3", { text: "Situations (pre-snap & dead ball)" }),
-        h(
-          "ul",
-          { class: "fp-help-list" },
-          row(["O"], "Timeout / Onside kick after score"),
-          row(["X", "N"], "Spike / Kneel (when tied or ahead)"),
-          row(["G", "U"], `Field goal (≤ ${MAX_FG_DIST} yd) / Punt (4th down)`),
-          row(["T", "1", "2"], "Hurry or huddle tempo · PAT / 2-pt try")
-        )
-      )
-      ]),
-      h("div", { class: "cta" }, h("button", { class: "btn primary", type: "button", onclick: close }, app.game ? "Back to the game" : "Back to menu", kbd("Esc")))
-    ),
-    close,
-    close
-  );
-  overlay.dataset.help = "1";
+  if (!overlay.hidden && overlay.querySelector(".tv-loading")) return;
+  openSheet("Controls", app.touch ? [tv.controlList(null, THUMB_CONTROLS)] : KEY_CONTROLS.map(([title, rows]) => tv.controlList(title, rows)));
 }
 
-let overlayAction = null;
+const THUMB_CONTROLS = [
+  ["Drag on the field", "Turn his head"],
+  ["Tap a receiver's tag", "Throw a bullet"],
+  ["Hold the tag, then let go", "Lob it"],
+  ["Tag with an arrow, at the edge", "He's past that side"],
+  ["Film / Helmet", "Switch cameras"],
+  ["Tap the field", "Skip the huddle, or slide"],
+  ["Adjust", "Mike, slide, audible, kill"],
+  ["Scramble", "Step up, get out or run"],
+];
+
+const KEY_CONTROLS = [
+  [
+    "At the line",
+    [
+      [["Space"], "Skip huddle / Hut / Snap"],
+      [["W", "Tab"], "Toggle or hold Play card"],
+      [["Mouse", "←", "→"], "Look across the field"],
+      [["M", "Right-click"], "Point the Mike"],
+      [["Q", "E"], "Slide Lion ◀ / Ram ▶"],
+      [["K"], "Kill to second play"],
+      [["A"], "Audible menu (1–9 pick)"],
+      [["P"], "Max protect"],
+      [["H", "D"], "Hard count / Dummy call"],
+      [["R"], "Hear the call again"],
+    ],
+  ],
+  [
+    "Pocket, camera & tape",
+    [
+      [["Click", "Hold"], "Bullet / Lob on receiver tag"],
+      [["1–6", "X/Z/Y/H", "C"], "Throw bullet (Shift: lob)"],
+      [["Space"], "Throw to eyes (Shift: lob)"],
+      [["G"], "Give on RPO or option"],
+      [["T", "Right-click"], "Throw it away"],
+      [["S"], "Scramble choice"],
+      [["↑", "←", "→"], "Climb / Escape left or right"],
+      [["↓", "↑"], "Set feet or Slide / Tuck & run"],
+      [["R"], "Start or stop Teach Tape"],
+      [["V", "L"], "Film cam / Broadcast lines"],
+      [["?", "`"], "This help / Frame times"],
+    ],
+  ],
+  [
+    "Situations (pre-snap & dead ball)",
+    [
+      [["O"], "Timeout / Onside kick after score"],
+      [["X", "N"], "Spike / Kneel (when tied or ahead)"],
+      [["G", "U"], `Field goal (≤ ${MAX_FG_DIST} yd) / Punt (4th down)`],
+      [["T", "1", "2"], "Hurry or huddle tempo · PAT / 2-pt try"],
+    ],
+  ],
+];
+
+// What Space or Enter does while the overlay is up, what Escape does, and a
+// page's own keys (true when it took the key). With a sheet open, closeSheet
+// puts it away.
+let overlayGo = null;
 let overlayEsc = null;
-function overlayGo() {
-  if (overlayAction) overlayAction();
-}
+let overlayKeys = null;
+let closeSheet = null;
 
 // A window with more of it below the screen's edge says so (fp.css), on a phone.
 function syncMore() {
   if (overlay.hidden) return;
-  for (const el of overlay.querySelectorAll(".modal, .sit-grid, .sit-summary-body")) el.classList.toggle("more", el.scrollHeight - el.clientHeight - el.scrollTop > 12);
+  for (const el of overlay.querySelectorAll(".modal, .sit-summary-body, .tv-sheet")) el.classList.toggle("more", el.scrollHeight - el.clientHeight - el.scrollTop > 12);
 }
 for (const evName of ["scroll", "click"]) overlay.addEventListener(evName, syncMore, { capture: evName === "scroll", passive: true });
 window.addEventListener("resize", syncMore);
 
-// `go` is what Space or Enter does while the overlay is up.
-function openOverlay(node, go = null, esc = null) {
+function openOverlay(node, go = null, esc = null, keys = null) {
   pendingCloseOverlay = false;
   revealWait = 0;
   clear(overlay).append(node);
   overlay.hidden = false;
   requestAnimationFrame(syncMore);
-  overlayAction = go;
+  overlayGo = go;
   overlayEsc = esc;
-  if (go) overlay.dataset.go = "1";
-  else delete overlay.dataset.go;
+  overlayKeys = keys;
+  closeSheet = null;
   app.paused = true;
+  aimPreview();
+}
+
+// A page says in broadcast.css how far the middle of the picture belongs from
+// the middle of the screen (--aim-x, --aim-y, as shares of it), so what it lays
+// over the stadium covers grass and stands and not the line of scrimmage. The
+// camera behind the first screen turns that much.
+const previewAim = { x: 0, y: 0 };
+function aimPreview() {
+  const css = getComputedStyle(overlay.firstElementChild || overlay);
+  previewAim.x = parseFloat(css.getPropertyValue("--aim-x")) || 0;
+  previewAim.y = parseFloat(css.getPropertyValue("--aim-y")) || 0;
   previewDirty = true;
 }
-
-function select(label, value, options, onChange) {
-  return h("label", {}, label, h("select", { onchange: (e) => onChange(e.target.value) }, options.map(([v, t]) => h("option", { value: v, text: t, selected: v === value }))));
-}
+window.addEventListener("resize", () => !overlay.hidden && aimPreview());
 
 function showSituationPicker() {
-  const inGame = !!(app.game && !app.game.over);
-  const back = () => (inGame ? closeOverlay() : showMenu());
-  const modal = situationPickerModal({
-    onPick: async (sit) => {
+  const list = tv.situationList({
+    play: async (sit) => {
       if (!pictureReady && !(await ensurePicture("Setting the field…"))) return;
       startSituationGame(sit);
     },
-    onBack: back,
-    backLabel: inGame ? "Back to game" : "Back to menu",
+    back: () => showMenu(),
+    preview: previewSituation,
   });
-  openOverlay(modal, null, back);
+  openOverlay(list.el, list.go, () => showMenu(), list.keys);
+  list.shown();
 }
 
 function showSituationSummary() {
@@ -2911,113 +2919,114 @@ function showSituationSummary() {
   openOverlay(modal, again, () => showMenu());
 }
 
+function setSound(on) {
+  audio.setEnabled(on);
+  prefs.sound = audio.enabled;
+  savePrefs();
+}
+
+// Everything set once and left alone.
+const settings = () => [
+  { label: "Sound", value: audio.enabled ? "on" : "off", options: [["on", "On"], ["off", "Off"]], set: (v) => setSound(v === "on") },
+  { label: "Camera", value: view.mode, options: [["helmet", "Helmet"], ["sky", "Film cam"]], set: (v) => view.mode !== v && toggleCam() },
+  {
+    label: "Broadcast lines",
+    value: linesShown("helmet", prefs.lines, linesOverride) ? "on" : "off",
+    options: [["off", "Off in helmet"], ["on", "On"]],
+    set(v) {
+      linesOverride = null;
+      prefs.lines = v === "on";
+      savePrefs();
+      syncLinesButton();
+    },
+  },
+  {
+    label: "Helmet",
+    value: helmetOn() ? "on" : "off",
+    options: [["on", "Facemask"], ["off", "Clear view"]],
+    set(v) {
+      helmetOverride = null;
+      prefs.helmet = v === "on";
+      savePrefs();
+      previewDirty = true;
+    },
+  },
+  { label: "Quality", value: quality(), options: [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], set: setQuality },
+];
+
+function resumeDaily() {
+  const saved = savedDailyFor(prefs, dateKey, flow.currentBook());
+  return newGame(saved ? { resume: saved } : { fresh: true });
+}
+
+// The menu's main button: where he stands, and what pressing it does.
+function menuLead() {
+  const g = app.game && !app.game.over ? app.game : null;
+  const bookChanged = !!g && g.options.playbook !== flow.currentBook();
+  if (g && isSituation()) {
+    const { name, event } = situationWords(g.situation.id);
+    const over = "Situation in progress";
+    if (bookChanged) return { over, title: name, say: "New playbook: this starts it again.", act: "Restart", go: () => startSituationGame(g.situation) };
+    return { over, title: name, say: event, act: "Resume", go: () => closeOverlay() };
+  }
+  const five = { over: `Daily No. ${dailyNumber(dateKey)}`, title: "Today's five", go: resumeDaily };
+  const today = prefs.daily && prefs.daily[dateKey];
+  const saved = savedDailyFor(prefs, dateKey, flow.currentBook());
+  if (g && !bookChanged) return { ...five, say: `Snap ${Math.min(g.index + 1, g.total)} of ${g.total}${g.snaps.length ? ` · ${passerRating(g.stats).toFixed(1)} rating` : ""}`, act: "Resume", go: () => closeOverlay() };
+  if (saved) return { ...five, say: `You're on snap ${saved.index + 1} of ${saved.total}`, act: "Resume" };
+  if (g || (today && !today.done)) return { ...five, say: "New playbook: this starts a new five.", act: "Start" };
+  if (today) return { ...five, say: today.grade != null ? `Your grade today: ${today.grade.toFixed(1)}` : "Played today", act: "Play again" };
+  const { home, away } = themeFor(previewGame());
+  return { ...five, say: `${teamLook(home).city} against ${teamLook(away).city}`, act: "Play" };
+}
+
 function showMenu() {
   if (app.game && !isSituation()) warmDaily();
-  const bookChanged = () => !!(app.game && !app.game.over && app.game.options.playbook !== flow.currentBook());
-  const canResume = () => !!(app.game && !app.game.over && !bookChanged());
-  const today = prefs.daily && prefs.daily[dateKey];
-  const savedForBook = () => (!app.game || app.game.over ? savedDailyFor(prefs, dateKey, flow.currentBook()) : null);
-  const start = () => {
-    if (canResume()) return closeOverlay();
-    if (isSituation() && app.game && !app.game.over && app.game.situation) return startSituationGame(app.game.situation);
-    const saved = savedForBook();
-    return newGame(saved ? { resume: saved } : { fresh: true });
-  };
-  const goBtn = h("button", { class: "btn primary", type: "button", onclick: start });
-  const freshBtn = h("button", { class: "btn", type: "button", hidden: true, onclick: () => newGame({ fresh: true }) }, "Start over");
-  const noteEl = h("p", { class: "fp-note" });
-  const syncStartBtn = () => {
-    const bookName = PLAYBOOKS[flow.currentBook()].displayName;
-    const saved = savedForBook();
-    const label = !app.game || app.game.over
-      ? saved
-        ? `Resume today's five (Snap ${saved.index + 1}/${saved.total})`
-        : "Play today's five"
-      : bookChanged()
-        ? isSituation()
-          ? `Restart situation (${bookName})`
-          : `Start new Daily (${bookName})`
-        : "Back to the game";
-    clear(goBtn).append(label, ...kbd("Space"));
-    freshBtn.hidden = !saved;
-    noteEl.textContent = saved
-      ? `In progress today (${saved.index}/${saved.total} played). Resume picks up at Snap ${saved.index + 1}; grades here don't touch your main-game Daily.`
-      : today && today.done
-        ? `Played in first person today${today.grade != null ? `: grade ${today.grade.toFixed(1)}` : ""}. Grades here don't touch your main-game Daily.`
-        : today
-          ? `In progress today (${today.marks ? today.marks.length : 0}/5 played). Starting fresh replaces today's run; grades here don't touch your main-game Daily.`
-          : `Daily No. ${dailyNumber(dateKey)}. Grades here don't touch your main-game Daily.`;
-  };
-  syncStartBtn();
-  let statusRow = null;
-  if (app.game && Number.isFinite(app.game.total)) {
-    const prog = h("div", { class: "progress", "aria-label": "Snaps" });
-    const shown = app.game.snaps.length;
-    for (let i = 0; i < app.game.total; i++) {
-      const sn = i < shown ? app.game.snaps[i] : null;
-      prog.append(h("span", { class: sn ? `g-${mark(sn.grade.play)}` : i === app.game.index ? "current" : "" }));
-    }
-    statusRow = h(
-      "div",
-      { class: "fp-menu-status" },
-      prog,
-      shown ? h("span", { class: "fp-note", text: `${passerRating(app.game.stats).toFixed(1)} rating` }) : null
-    );
-  }
-  openOverlay(
-    h(
-      "div",
-      { class: "modal" },
-      h("h1", { text: `${BRAND.wordmark} · First Person` }),
-      statusRow,
-      h(
-        "div",
-        { class: "fp-opts" },
-        select("Playbook", flow.currentBook(), PLAYBOOK_ORDER.map((id) => [id, PLAYBOOKS[id].displayName]), (v) => {
-          prefs.playbook = v;
-          savePrefs();
-          if (dailyWarmed) flow.buildDaily(dateKey);
-          syncStartBtn();
-          if (!app.state) showPreview();
-        }),
-        select("Sound", audio.enabled ? "on" : "off", [["on", "On"], ["off", "Off"]], (v) => {
-          audio.setEnabled(v === "on");
-          prefs.sound = audio.enabled;
-          savePrefs();
-        }),
-        select("Camera", view.mode, [["helmet", "Helmet"], ["sky", "Film cam"]], (v) => {
-          if (view.mode !== v) toggleCam();
-        }),
-        select("Broadcast lines", linesShown("helmet", prefs.lines, linesOverride) ? "on" : "off", [["off", "Off in helmet"], ["on", "On"]], (v) => {
-          linesOverride = null;
-          prefs.lines = v === "on";
-          savePrefs();
-          syncLinesButton();
-        }),
-        select("Helmet", helmetOn() ? "on" : "off", [["on", "Facemask"], ["off", "Clear view"]], (v) => {
-          helmetOverride = null;
-          prefs.helmet = v === "on";
-          savePrefs();
-        }),
-        select("Quality", quality(), [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]], setQuality)
-      ),
-      noteEl,
-      h(
-        "div",
-        { class: "cta" },
-        goBtn,
-        freshBtn,
-        h("button", { class: "btn", type: "button", onclick: () => showSituationPicker() }, "Situations"),
-        isSituation() && !app.game.over
-          ? h("button", { class: "btn", type: "button", onclick: () => { const saved = savedDailyFor(prefs, dateKey, flow.currentBook()); newGame(saved ? { resume: saved } : { fresh: true }); } }, "Today's five")
-          : null,
-        h("button", { class: "btn", type: "button", onclick: () => showHelp() }, "Controls", kbd("?")),
-        h("a", { class: "btn", href: "../" }, "Main game")
-      ),
-      h("details", { class: "fp-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))
-    ),
-    start
+  previewSituation(null);
+  const inGame = !!app.game && !app.game.over;
+  const small = (text, onclick) => h("button", { type: "button", onclick }, text);
+  const extra = (text, onclick) => h("button", { class: "tv-extra", type: "button", onclick }, text);
+  const startOver = extra("Start over", () => newGame({ fresh: true }));
+  const sound = small("", () => {
+    setSound(!audio.enabled);
+    sync();
+  });
+  const book = h(
+    "select",
+    {
+      onchange: () => {
+        prefs.playbook = book.value;
+        savePrefs();
+        if (dailyWarmed) flow.buildDaily(dateKey);
+        sync();
+        if (!app.state) showPreview();
+      },
+    },
+    PLAYBOOK_ORDER.map((id) => h("option", { value: id, text: PLAYBOOKS[id].displayName, selected: id === flow.currentBook() }))
   );
+  const third = tv.lowerThird({
+    tag: showTag(),
+    lead: tv.leadButton(menuLead()),
+    side: { title: "Situations", say: `${SITUATIONS.length} real NFL finishes`, go: () => showSituationPicker() },
+    strip: [
+      h("label", {}, h("span", { text: "Playbook" }), book),
+      startOver,
+      inGame && isSituation() ? extra("Today's five", resumeDaily) : null,
+      sound,
+      small("Settings", () => openSheet("Settings", [...settings().map(tv.choice), h("details", { class: "tv-credits" }, h("summary", { text: "Credits" }), h("ul", {}, CREDITS.map((line) => h("li", { text: line }))))], sync)),
+      small("Controls", () => showHelp()),
+      h("a", { href: "../" }, "Main game"),
+    ],
+  });
+  // (With no team of his own picked in the main game, the playbook says whose colors he wears.)
+  function sync() {
+    tv.wear(third, ourLook(inGame ? app.theme : themeFor(previewGame())));
+    third.querySelector(".tv-lead").replaceWith(tv.leadButton(menuLead()));
+    startOver.hidden = inGame || !savedDailyFor(prefs, dateKey, flow.currentBook());
+    sound.textContent = audio.enabled ? "Sound on" : "Sound off";
+  }
+  sync();
+  openOverlay(tv.page(third), () => menuLead().go(), () => inGame && closeOverlay());
 }
 
 // The share marks, as the main game has them: a dime, a plus play, expected,
@@ -3171,13 +3180,33 @@ function restorePlayers(s) {
 
 let prevLineK = 1;
 
-// Behind the first screen: a formation at the line, seen from the helmet.
-function showPreview() {
+function previewGame() {
   const weather = rollWeather(createRng(`daily:${dateKey}`));
-  const game = createGame("daily", KNOBS, { dateKey, prebuilt: { scenarios: [], weather }, playbook: flow.currentBook() });
-  const scenario = buildScenario(createRng(7), { down: 1, togo: 10, los: 35, ballX: CENTER_X }, KNOBS, { book: flow.currentBook() });
+  return createGame("daily", KNOBS, { dateKey, prebuilt: { scenarios: [], weather }, playbook: flow.currentBook() });
+}
+
+let previewSit = null;
+function previewSituation(sit) {
+  if (sit === previewSit) return;
+  previewSit = sit;
+  if (pictureReady && !app.state) showPreview();
+}
+
+// Behind the first screen: a formation at the line, seen from the helmet. With
+// a situation picked in the list, its spot, its two teams and its score on the
+// board. (The day's light stays: a new one is seconds of shaders on a slow phone.)
+function showPreview() {
+  const sit = previewSit;
+  const game = previewGame();
+  const at = sit ? sit.start : { down: 1, togo: 10, los: 35, ballX: CENTER_X };
+  const scenario = buildScenario(createRng(7), { down: at.down, togo: at.togo, los: at.los, ballX: at.ballX }, KNOBS, { book: flow.currentBook() });
   app.preview = startSnap(game, scenario);
   app.theme = themeFor(game);
+  if (sit) {
+    const road = situationRoad(sit);
+    app.preview.board = sitVideoboard({ situation: sit, road, sitGame: { series: at } }, `${downLabel(at.down)} & ${at.los + at.togo >= 100 ? "goal" : at.togo} · ${spotText(at.los)}`);
+    app.theme = resolveTheme({ team: sit.offense, opponent: sit.defense, playbook: flow.currentBook(), seedKey: sit.id, kickoff: app.theme.time, weather: game.weather, road });
+  }
   app.eye = app.head = app.sacker = null;
   app.qbHidden = false;
   app.eyeOff = null;
@@ -3260,6 +3289,11 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   viewCtx.head = helmet ? app.head : null;
   viewCtx.sacker = helmet ? app.sacker : null;
   cameraOf(view, now / 1000, cam, picture.size.w / picture.size.h);
+  if (preview) {
+    const half = Math.tan((cam.fov * Math.PI) / 360);
+    cam.yaw += Math.atan(2 * previewAim.x * half * (picture.size.w / picture.size.h));
+    cam.pitch += Math.atan(2 * previewAim.y * half);
+  }
   picture.aim(cam);
   // (The world is told how far over his eyes the view is carried, so the
   // ball he holds comes up with it: nothing, unless the page was asked for
@@ -3274,6 +3308,8 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
     (s.phase === "presnap"
       ? cam.y < s.qb.y - 0.15
       : s.phase === "live" && !s.qbRunner && !s.scramble && !s.qbSet && cam.y < s.qb.y - (app.qbHidden ? 0.05 : 0.25) && (app.qbHidden || replay || s.t < 0.1));
+  // (With the first screen's camera turned down he would see himself, and the pocket's clock around him.)
+  if (preview && previewAim.y) hidden.add(s.qb.id);
   if (hideQb) {
     hidden.add(s.qb.id);
     if (cam.y < s.qb.y - 0.25 && s.phase === "presnap") {
@@ -3295,7 +3331,7 @@ function draw(s, now, { ahead = 0, huddle = false, replay = false, tape = null, 
   const nearShifts = !replay && helmet && underCenter && s.phase === "live" && !s.qbRunner && !s.scramble ? clearNearLens(drawState, cam, nearLensMem, ahead, dt) : null;
   let out;
   try {
-    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art });
+    out = picture.draw({ state: drawState, theme: app.theme, now: now / 1000, lead: ahead, huddle, replay, tape, cut: wasCut, eyes: helmet ? s.qb.id : undefined, eyesUp: view.over, hide: hidden.size ? hidden : undefined, lines: showLines(), ballScale: s.ball.state === "air" ? 1.5 : 1, art, coach: preview && !!previewAim.y });
   } finally {
     restoreNearLens(nearShifts);
   }

@@ -1191,7 +1191,7 @@ test("the quality scaler steps down when frames run long and climbs back when th
 test("first person draws with the shared world and keeps no football of its own", () => {
   const dir = path.join(ROOT, "qb", "fp", "js");
   const files = fs.readdirSync(dir);
-  assert.deepEqual(files.sort(), ["eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "view.js"], "no renderer, game flow or cards of its own");
+  assert.deepEqual(files.sort(), ["broadcast.js", "eyes.js", "first-key.js", "line.js", "main.js", "options.js", "perf.js", "picture.js", "play-card.js", "pocket.js", "resume.js", "situation-words.js", "view.js"], "no renderer, game flow or cards of its own");
   const src = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]));
   assert.match(src["picture.js"], /from "\.\.\/\.\.\/js\/gameday\/world\.js"/, "the picture is the Gameday world");
   for (const [name, text] of Object.entries(src)) {
@@ -1225,7 +1225,7 @@ test("first person draws with the shared world and keeps no football of its own"
   assert.match(src["main.js"], /if \(app\.runFilm\) return flow\.skipFilm\(\);/, "while a give's run plays, the main press skips it");
   assert.match(src["main.js"], /"Skip the run"/);
   // The grade is the engine's: the play grade on the dots and the lower third, the day grade and its ceiling on the end screen, and no score of first person's own.
-  assert.match(src["main.js"], /mark\(sn\.grade\.play\)/);
+  assert.match(src["main.js"], /mark\(x\.grade\.play\)/);
   assert.match(src["main.js"], /playText\(g\.play\)/);
   assert.match(src["main.js"], /gameGrade\(g\)/);
   assert.match(src["main.js"], /dayCeiling\(/);
@@ -1276,7 +1276,7 @@ test("first person draws with the shared world and keeps no football of its own"
   // Broadcast lines stay off on the grass by default in helmet view, with a switch to bring them back and down & distance kept in the HUD.
   assert.match(src["main.js"], /lines: showLines\(\)/, "world draw receives the broadcast lines switch");
   assert.match(src["main.js"], /if \(code === "KeyL"\) return toggleLines\(\);/, "L key toggles broadcast lines");
-  assert.match(src["main.js"], /select\("Broadcast lines"/, "the menu includes the broadcast lines switch");
+  assert.match(src["main.js"], /label: "Broadcast lines"/, "the settings include the broadcast lines switch");
   assert.match(src["main.js"], /h\("span", \{ class: "dd", text: sit\.dd \}\), h\("span", \{ text: sit\.spot \}\)/, "down and distance stay in the HUD scorebug");
 });
 
@@ -1442,7 +1442,7 @@ test("playtest broken fixes: under-center framing, bootleg pocketMoves, jet wris
   assert.match(mainSrc, /btn\("Stop tape", null, \(\) => stopTeachTape\(\), "primary"\)/, "Stop tape button shown during Teach Tape");
   assert.match(mainSrc, /replay && app\.replay && app\.replay\.tele/, "Teach Tape passes telestration markers to picture.draw");
   assert.ok(!/if \(view\.mode === "helmet"\) linesOverride = params\.get\("lines"\);/.test(mainSrc), "toggling Film cam does not clobber Lines toggle");
-  assert.match(mainSrc, /today && today\.done/, "menu distinguishes in-progress vs completed Daily");
+  assert.match(mainSrc, /today && !today\.done/, "menu distinguishes in-progress vs completed Daily");
 });
 
 test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mouse labels, RPO ring, help modal, scroll cue, and occlusion badges", async () => {
@@ -1469,8 +1469,8 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   // Confusing #1, #2, #3, #4, #5, #7, #8: main.js, index.html, and fp.css wiring checks.
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   assert.match(mainSrc, /keyDefender: s\.conflictId/, "RPO/option draws gold ground ring on conflict defender");
-  assert.match(mainSrc, /const bookName = PLAYBOOKS\[flow\.currentBook\(\)\]\.displayName;/, "Menu primary CTA resolves playbook displayName");
-  assert.match(mainSrc, /Start new Daily \(\$\{bookName\}\)/, "Menu primary CTA updates when playbook changes mid-game");
+  assert.match(mainSrc, /text: PLAYBOOKS\[id\]\.displayName, selected: id === flow\.currentBook\(\)/, "Menu names the playbook by its displayName");
+  assert.match(mainSrc, /say: "New playbook: this starts a new five\.", act: "Start"/, "Menu primary CTA updates when playbook changes mid-game");
   assert.match(mainSrc, /if \(!can\.climb && !can\.escape\) return can\.run \? pocketMove\("run"\) : undefined;/, "S while escaping skips disabled choice overlay");
   assert.match(mainSrc, /Slide Ram ▶/, "Adjust drawer exposes named Slide Ram action");
   assert.match(mainSrc, /Slide Lion ◀/, "Adjust drawer exposes named Slide Lion action");
@@ -1479,7 +1479,7 @@ test("playtest confusing fixes: pitch-aware aiming, wristband hot-tag filter, mo
   assert.match(mainSrc, /function showHelp\(\)/, "Controls reference modal exists");
   assert.match(mainSrc, /Scroll for more ↓/, "Side panel scroll cue exists");
   assert.match(mainSrc, /occluded\(pt\)/, "Read badges check nearer-player occlusion");
-  assert.match(mainSrc, /"Controls", kbd\("\?"\)/, "Menu exposes Controls modal (? hotkey)");
+  assert.match(mainSrc, /small\("Controls", \(\) => showHelp\(\)\)/, "Menu exposes Controls (? hotkey)");
 });
 
 test("playtest ugly & slow fixes: dynamic bottom clearance, Q/Bunch play-card separation, crisp software floor, static preview idle, and badge clamping", async () => {
@@ -1619,10 +1619,9 @@ test("playtest replay-2 fixes: monotonic under-center snap, bootleg plant, Esc c
   const mainSrc = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
   const css = fs.readFileSync(path.join(ROOT, "qb", "fp", "fp.css"), "utf8");
   assert.match(mainSrc, /if \(app\.pocket\.mode === "choose"\)/, "NEW-5: Esc cancels scramble choice before pause menu");
-  assert.match(mainSrc, /const shown = app\.game\.snaps\.length;/, "B8: dots reflect recorded snaps directly (run-film recording deferred until endFilm)");
   assert.match(mainSrc, /"fp-mark tele"/, "B11: Teach Tape projects telestration text labels");
   assert.match(mainSrc, /const panelScroll = h\("div", \{ class: "fp-side-scroll" \}\);/, "NEW-8: side panel scrolls above dedicated footer cue");
-  assert.match(mainSrc, /Resume today's five \(Snap \$\{saved\.index \+ 1\}\/\$\{saved\.total\}\)/, "B13: menu offers Resume CTA");
+  assert.match(mainSrc, /if \(saved\) return \{ \.\.\.five, say: `You're on snap \$\{saved\.index \+ 1\} of \$\{saved\.total\}`, act: "Resume" \};/, "B13: menu offers Resume CTA");
   assert.match(css, /\.fp-side-scroll \{/, "NEW-8: non-overlapping side panel scroll container");
   assert.match(css, /\.fp-side \.every th,/, "NEW-9: compact Every throw table cells inside side panel");
   assert.match(css, /\.fp \.banner \.big \{[^}]*background:/, "NEW-10: backed pill on result banners");
@@ -1636,7 +1635,7 @@ test("the page keeps the site's strict policy and loads nothing from elsewhere",
   const policy = (text) => text.match(/Content-Security-Policy"\s+content="([^"]+)"/)[1];
   assert.equal(policy(html), policy(main), "same policy as the main game");
   assert.ok(html.includes('name="robots" content="noindex"'), "first person stays out of search");
-  const files = [html, fs.readFileSync(path.join(dir, "fp.css"), "utf8"), ...fs.readdirSync(path.join(dir, "js")).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
+  const files = [html, ...["fp.css", "broadcast.css"].map((f) => fs.readFileSync(path.join(dir, f), "utf8")), ...fs.readdirSync(path.join(dir, "js")).map((f) => fs.readFileSync(path.join(dir, "js", f), "utf8"))];
   for (const text of files) assert.ok(!/https?:\/\//.test(text), "no absolute URLs: everything is served from this site");
 
   const headMatch = html.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i);
@@ -1906,11 +1905,10 @@ test("first-person Situations clock tools, HUD wiring, and QB1 pass 1–3 safegu
   assert.match(mainSrc, /situationSideCard\(app\.game, \{ compact: showGrade \}\)/, "dead-ball grade view uses compact Situation header");
   assert.match(mainSrc, /text: "2-Pt"/, "live 2-pt presnap shows compact 2-Pt indicator");
   assert.match(mainSrc, /entry\.twoPt \? \(entry\.twoPt\.good \? "2-Pt Good" : "2-Pt No Good"\)/, "lower-third labels 2-pt conversions as 2-Pt Good / No Good");
-  assert.match(mainSrc, /if \(app\.game && Number\.isFinite\(app\.game\.total\)\)/, "Daily progress and passer rating stay tucked inside Menu and hidden in Situations");
+  assert.match(mainSrc, /if \(g && isSituation\(\)\) \{[\s\S]*?\n  \}\n[\s\S]*passerRating\(g\.stats\)/, "Daily progress and passer rating stay tucked inside Menu and hidden in Situations");
   assert.match(mainSrc, /if \(code === "KeyN"\) \{\s*if \(info\.kneelOffered\)/, "KeyN enforces kneelOffered and barks when trailing");
   assert.match(mainSrc, /MAX_FG_DIST/, "KeyG enforces shared 68-yd MAX_FG_DIST");
   assert.match(mainSrc, /showSituationPicker\(\)/, "Menu includes Situations picker trigger");
-  assert.match(css, /\.fp \.modal\.sit-modal \{\s*display: flex;[\s\S]*overflow: hidden;/, "Situations picker preserves single scroll inside .sit-grid");
 });
 
 test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sideline kick camera, clean audio, 720p summary & panel layout, and Menu displayName", async () => {
@@ -1942,7 +1940,7 @@ test("first-person Situations playtest fixes: helmet spike/kneel camera, own-sid
   assert.match(mainSrc, /function enterSideline\(/, "Own-sideline view for kicks & opponent possessions exists");
   assert.match(mainSrc, /function sitWhistle\(/, "Deduplicated single-whistle helper exists");
   assert.ok(!/PLAYBOOKS\[flow\.currentBook\(\)\]\.name\b/.test(mainSrc), "Menu CTA never uses undefined .name on PLAYBOOKS");
-  assert.match(mainSrc, /Restart situation \(\$\{bookName\}\)/, "Mid-Situation Playbook switch updates Menu CTA cleanly");
+  assert.match(mainSrc, /if \(bookChanged\) return \{ over, title: name, say: "New playbook: this starts it again\.", act: "Restart", go: \(\) => startSituationGame\(g\.situation\) \};/, "Mid-Situation Playbook switch updates Menu CTA cleanly");
   assert.match(mainSrc, /clock\.now\(\) - deadPhaseAt < 400/, "400ms dead-ball grace window guards cross-phase G/T keys");
   assert.match(mainSrc, /delay: "Delay"/, "Lower-third capitalizes Delay penalty");
   assert.match(mainSrc, /if \(s\.phase === "dead" \|\| app\.sideline \|\| app\.sitSnap\) radio\.hidden = true;/, "Radio hides immediately on dead ball / delay / sideline");
@@ -1967,7 +1965,6 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   // 1. Unified controls retire the split keys/mouse scheme while keeping clean modal keyboard badges & click/hold throwing.
   assert.doesNotMatch(mainSrc, /function mouseScheme|const mouseScheme|const scheme =/, "Split keys/mouse scheme is retired");
   assert.match(mainSrc, /"Play it again", kbd\("Space"\)/, "Daily summary Play it again button shows Space");
-  assert.match(mainSrc, /clear\(goBtn\)\.append\(label, \.\.\.kbd\("Space"\)\)/, "Menu primary button shows Space");
   assert.match(mainSrc, /btn\("Stop tape", null, \(\) => stopTeachTape\(\), "primary"\)/, "Teach Tape Stop tape button exists");
   assert.match(mainSrc, /btn\("Scramble", null, \(\) => scramble\(\)\)/, "Live Scramble micro-button exists");
   assert.match(mainSrc, /btn\("Throw away", null, \(\) => act\(\{ type: "throwAway" \}\)\)/, "Live Throw away micro-button exists");
@@ -1981,7 +1978,7 @@ test("third-pass polish: mouse button labels, videoboard toast clearance, narrow
   assert.match(css, /@media \(max-width: 760px\) \{[\s\S]*\.fp-menu-btn \{[\s\S]*height: 26px;/, "Compact 760px top strip keeps scorebug and Menu on one row");
 
   // 4. S1: visible loading indicator from frame 0, workers warmed on landing, no blank flash between stages, no 404 on unshipped dates.
-  assert.match(html, /<div class="overlay" data-overlay>\s*<div class="modal"><div class="loading"><span class="spinner"><\/span>Setting the field…<\/div><\/div>\s*<\/div>/, "Static HTML shows Setting the field spinner from frame 0");
+  assert.match(html, /<div class="overlay" data-overlay>\s*<div class="tv">\s*<div class="tv-third tv-loading" role="status">[\s\S]*?<p class="tv-wait">Setting the field…<\/p>/, "Static HTML shows Setting the field from frame 0");
   assert.match(mainSrc, /flow\.warmKeys\(\);\s*flow\.buildDaily\(dateKey\);/, "warmDaily warms both the keys and daily workers");
   assert.match(mainSrc, /const weather = rollWeather\(createRng\(`daily:\$\{dateKey\}`\)\);/, "Preview uses today's dateKey and weather so Play does not repaint the field");
   assert.match(mainSrc, /if \(!game\.options\.snapOptions \|\| \(game\.keyed && game\.keyed\[game\.index\]\)\) closeOverlay\(\);/, "Unshipped date keeps loading overlay up until keySlot finishes");
@@ -3347,7 +3344,7 @@ test("aggressively decluttered HUD: minimal top strip, compact pre-snap & play d
   // 1. Minimal top strip: only scorebug, presnap play clock, and compact Menu button (no title/subtitle/pills/toggles bar).
   assert.match(html, /class="fp-topbar"/, "single compact floating top strip");
   assert.doesNotMatch(html, /class="fp-top"|fp-tag|data-brand-|data-sound|data-lines|data-cam|data-situations|data-help|data-dots|data-rating/, "sprawling top header bar and pills removed from viewport");
-  assert.match(mainSrc, /select\("Sound"[\s\S]*select\("Camera"[\s\S]*select\("Broadcast lines"[\s\S]*select\("Helmet"[\s\S]*select\("Quality"/, "audio, camera, lines, helmet, and quality tucked cleanly inside Menu");
+  assert.match(mainSrc, /label: "Sound"[\s\S]*label: "Camera"[\s\S]*label: "Broadcast lines"[\s\S]*label: "Helmet"[\s\S]*label: "Quality"/, "audio, camera, lines, helmet, and quality tucked cleanly inside Settings");
 
   // 2. Pre-snap: no hint strip, keybind legend, line chip, or 3-card huddle side panel; compact SVG-only play diagram and single Adjust toggle.
   assert.doesNotMatch(html, /data-strip|data-keyline|data-line|data-focus|data-rhythm|data-reticle/, "helper banners, keybind legends, focus chip, line chip, and rhythm bar removed");
@@ -3829,31 +3826,20 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
     const toast = mk("div", ["toast"]);
     const stage = mk("div", ["fp-stage"], {}, [bottom, toast]);
 
-    const menuH1 = mk("h1");
-    const menuH2 = mk("h2");
-    const menuLede = mk("p", ["lede"]);
-    const progDot = mk("span");
-    const progress = mk("div", ["progress"], {}, [progDot]);
-    const menuStatus = mk("div", ["fp-menu-status"], {}, [progress]);
-    const menuModal = mk("div", ["modal"], {}, [menuH1, menuH2, menuLede, menuStatus]);
-
-    const sitH1 = mk("h1");
-    const sitLede = mk("p", ["lede"]);
-    const sitTab = mk("button", ["sit-tab"]);
-    const sitTabs = mk("div", ["sit-tabs"], {}, [sitTab]);
-    const sitGrid = mk("div", ["sit-grid"]);
-    const sitCta = mk("div", ["cta"], {}, [mk("button", ["btn"])]);
-    const sitModal = mk("div", ["modal", "sit-modal"], {}, [sitH1, sitLede, sitTabs, sitGrid, sitCta]);
+    const h1 = mk("h1");
+    const h2 = mk("h2");
+    const lede = mk("p", ["lede"]);
+    const modal = mk("div", ["modal"], {}, [h1, h2, lede]);
 
     const sumBtn = mk("button", ["btn"]);
     const sumPri = mk("button", ["btn", "primary"]);
     const sumCta = mk("div", ["cta"], {}, [sumPri, sumBtn]);
     const sumModal = mk("div", ["modal", "summary", "sit-summary"], {}, [mk("h1"), sumCta]);
 
-    const overlay = mk("div", ["overlay"], {}, [menuModal, sitModal, sumModal]);
+    const overlay = mk("div", ["overlay"], {}, [modal, sumModal]);
     const body = mk("body", touch ? ["fp", "touch"] : ["fp"], {}, [stage, overlay]);
     mk("html", [], {}, [body]);
-    return { dock, camBtn, snapBtn, adjBtn, sitTools, toast, overlay, menuModal, menuH1, menuH2, menuLede, progress, progDot, sitModal, sitH1, sitLede, sitTabs, sitTab, sitGrid, sitCta, sumModal, sumCta, sumBtn, sumPri };
+    return { dock, camBtn, snapBtn, adjBtn, sitTools, toast, overlay, modal, h1, h2, lede, sumModal, sumCta, sumBtn, sumPri };
   };
 
   // Every size from the playtest matrix: portrait phones, sideways phones, full & short laptops.
@@ -3910,27 +3896,11 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
     assert.equal(ov["place-items"], "center", `${tag}: overlay centers sheets`);
     assert.equal(ov["padding-top"], vp.touch ? "max(14px, env(safe-area-inset-top))" : vp.w <= 680 ? "var(--s2)" : "var(--s4)", `${tag}: overlay padding isolated from QB1 --top`);
 
-    const mod = computeStyle(t.menuModal, vp);
+    const mod = computeStyle(t.modal, vp);
     assert.equal(mod["padding-top"], "20px", `${tag}: modal padding-top never shrinks to QB1's 14px leak`);
-    assert.equal(computeStyle(t.menuH1, vp)["font-size"], vp.w <= 680 ? "32px" : "var(--t-2xl)", `${tag}: modal h1 keeps 41daa115 size`);
-    assert.equal(computeStyle(t.menuH2, vp)["margin-top"], "var(--s5)", `${tag}: modal h2 keeps var(--s5) margin`);
-    assert.equal(computeStyle(t.menuLede, vp)["font-size"], "var(--t-lg)", `${tag}: modal lede keeps var(--t-lg) size`);
-    assert.equal(computeStyle(t.progress, vp).gap, "6px", `${tag}: menu progress dots keep 6px gap`);
-    if (vp.w <= 680) assert.equal(computeStyle(t.progDot, vp).width, "11px", `${tag}: narrow menu progress dots keep 11px size`);
-
-    const sit = computeStyle(t.sitModal, vp);
-    assert.equal(sit.height, "auto", `${tag}: Situations sheet keeps height: auto`);
-    assert.equal(computeStyle(t.sitCta, vp).display, "flex", `${tag}: Situations Back button stays visible (First Person has no × close bar)`);
-    assert.equal(computeStyle(t.sitLede, vp).display, vp.h <= (vp.touch ? 720 : 480) ? "none" : "block", `${tag}: Situations lede gives way to the list where the sheet is short`);
-    const beside = vp.h <= (vp.touch ? 520 : 480);
-    assert.equal(sit.display, beside ? "grid" : "flex", `${tag}: in a short window Back goes beside the tabs, or the list has no height and no card can be clicked`);
-    if (beside) assert.equal(computeStyle(t.sitGrid, vp)["grid-area"], "list", `${tag}: the list takes the height that is left`);
-    const tabs = computeStyle(t.sitTabs, vp);
-    assert.equal(tabs["flex-wrap"], "wrap", `${tag}: Situations tabs wrap cleanly`);
-    assert.equal(tabs["overflow-x"], "visible", `${tag}: Situations tabs do not clip or horizontal-scroll`);
-    assert.equal(tabs["margin-left"], "0", `${tag}: Situations tabs have no negative side bleed`);
-    assert.equal(computeStyle(t.sitTab, vp)["min-height"], vp.touch ? "44px" : "0", `${tag}: Situations tab min-height isolated to touch`);
-    assert.equal(computeStyle(t.sitGrid, vp).gap, "var(--s3)", `${tag}: Situations grid keeps var(--s3) gap`);
+    assert.equal(computeStyle(t.h1, vp)["font-size"], vp.w <= 680 ? "32px" : "var(--t-2xl)", `${tag}: modal h1 keeps 41daa115 size`);
+    assert.equal(computeStyle(t.h2, vp)["margin-top"], "var(--s5)", `${tag}: modal h2 keeps var(--s5) margin`);
+    assert.equal(computeStyle(t.lede, vp)["font-size"], "var(--t-lg)", `${tag}: modal lede keeps var(--t-lg) size`);
 
     const sumCta = computeStyle(t.sumCta, vp);
     assert.equal(sumCta.position, "static", `${tag}: Situation Summary footer stays pinned by flex layout, not sticky`);
@@ -3947,7 +3917,50 @@ test("first-person dock, buttons, and sheets stay isolated from shared styles.cs
   }
 
   assert.match(mainSrc, /if \(!app\.touch && !over && ev\.target && ev\.target\.closest && ev\.target\.closest\("select, label, a, summary"\)\) \{\s*pressed = null;\s*app\.lookSource = "touch";\s*deferTouch\(ev\.target\);\s*return;\s*\}/, "first touch after mouse on native menu controls defers body.touch so selects and links do not jump before the tap lands");
-  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=8"/, "CSS cache-bust query strings bumped once for this PR");
-  assert.match(html, /data-main="\.\/js\/main\.js\?v=6"/, "main.js cache-bust query string bumped once for this PR");
+  assert.match(html, /data-css="\.\.\/styles\.css\?v=4 \.\/fp\.css\?v=9 \.\/broadcast\.css\?v=1"/, "CSS cache-bust query strings bumped once for this PR");
+  assert.match(html, /data-main="\.\/js\/main\.js\?v=7"/, "main.js cache-bust query string bumped once for this PR");
 });
 
+test("the menu's words about a situation: a short name for each, what he needs, and how the score stands", async () => {
+  const { ALL, GROUPS, SHORT_NAMES, byId } = await fp("situation-words.js");
+  const { SITUATIONS } = await sim("situations.js");
+  assert.deepEqual(ALL.map((s) => s.id), SITUATIONS.map((s) => s.id));
+  assert.deepEqual(Object.keys(SHORT_NAMES).sort(), SITUATIONS.map((s) => s.id).sort(), "a short name for every one, and none for one that is gone");
+  assert.equal(new Set(Object.values(SHORT_NAMES)).size, ALL.length, "no two share a name");
+  for (const s of ALL) {
+    assert.ok(s.name.length <= 30, `${s.name} fits its line`);
+    assert.ok(GROUPS.some((g) => g.id === s.group), `${s.id} is under one of the three kinds`);
+    assert.deepEqual([s.us.score, s.them.score], [s.sit.start.us, s.sit.start.them]);
+    const behind = s.them.score - s.us.score;
+    if (s.need === "Three scores") assert.ok(behind > 16, `${s.id}: down ${behind}`);
+    if (s.need === "Two scores") assert.ok(behind > 8 && behind <= 16, `${s.id}: down ${behind}`);
+    if (/to tie$/.test(s.need)) assert.equal(behind, { F: 3, T: /two/.test(s.need) ? 8 : 7 }[s.need[0]], `${s.id}: ${s.need}`);
+    if (/to win$/.test(s.need)) assert.ok(behind >= 0 && behind < (s.need[0] === "F" ? 3 : 7), `${s.id}: ${s.need}`);
+  }
+  assert.equal(byId("sb51-patriots-down-19-falcons").need, "Three scores", "19 down is three scores");
+  assert.equal(byId("2003-mnf-colts-down-21-bucs").need, "Three scores", "and so is 21");
+});
+
+test("Enter and Space on one of an overlay's own buttons press that button, never the main one", () => {
+  const src = fs.readFileSync(path.join(ROOT, "qb", "fp", "js", "main.js"), "utf8");
+  const at = src.indexOf('(code === "Space" || code === "Enter") && overlayGo && !ev.repeat');
+  const branch = src.slice(at, src.indexOf("overlayGo();", at));
+  assert.match(branch, /if \(overlay\.contains\(ev\.target\) && ev\.target\.closest\("button, a, summary"\)\) return;\s*ev\.preventDefault\(\);/);
+});
+
+test("the broadcast graphics stand on their own: every class drawn has its rules, the fonts are there, and QB1 can use both files as they are", () => {
+  const dir = path.join(ROOT, "qb", "fp");
+  const css = fs.readFileSync(path.join(dir, "broadcast.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const js = fs.readFileSync(path.join(dir, "js", "broadcast.js"), "utf8");
+  const page = fs.readFileSync(path.join(dir, "js", "main.js"), "utf8") + fs.readFileSync(path.join(dir, "index.html"), "utf8");
+  const drawn = new Set((js + page).match(/\btv-[a-z-]+[a-z]\b/g));
+  const styled = new Set([...css.matchAll(/\.(tv-[a-z-]+)/g)].map((m) => m[1]));
+  drawn.delete("tv-loading"); // (Only a mark, for main.js to know it by.)
+  assert.deepEqual([...drawn].filter((c) => !styled.has(c)), []);
+  assert.deepEqual([...styled].filter((c) => !drawn.has(c)), []);
+  const fonts = [...css.matchAll(/url\("([^"]+)"\)/g)].map((m) => path.resolve(dir, m[1]));
+  assert.equal(fonts.length, 3);
+  for (const f of fonts) assert.ok(fs.existsSync(f), `${path.relative(ROOT, f)} exists`);
+  assert.doesNotMatch(css, /(^|[\s,(])\.(?!tv\b|long\b|more\b)[a-z]/m, "no rule needs a class of fp.css");
+  assert.deepEqual([...js.matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["../../js/ui/dom.js", "./situation-words.js"]);
+});
