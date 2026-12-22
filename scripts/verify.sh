@@ -101,6 +101,9 @@ node --check space.js
 for f in $(git ls-files 'qb/*.js' 'qb/**/*.js'); do
   node --check "${f}"
 done
+for f in $(git ls-files 'playbook/*.js' 'playbook/**/*.js'); do
+  node --check "${f}"
+done
 
 echo "==> Unit tests"
 node scripts/fantasy-trade-engine.test.js
@@ -118,6 +121,7 @@ node scripts/qb-state-dice.test.js
 # recorded bits, and nothing in qb/js/sim using the engine's.
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim-math.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-sim.test.js
 fi
 
 if wants sim; then

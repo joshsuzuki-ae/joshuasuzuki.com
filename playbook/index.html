@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'none'; form-action 'none'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>Playbook Designer — All-22 Tactical Lab</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#09111a" />
+    <link rel="icon" type="image/svg+xml" href="/transparent-favicon.svg?v=5" />
+    <link rel="stylesheet" href="/playbook/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand-group">
+          <span class="brand-badge" aria-hidden="true">PB</span>
+          <div class="brand-copy">
+            <span class="brand-title">Playbook Designer</span>
+            <span class="brand-sub">All-22 Lab</span>
+          </div>
+          <label class="sr-only" for="play-select">Starter play</label>
+          <select id="play-select" class="ctrl-select play-picker" data-play-select></select>
+          <button type="button" class="btn btn-ghost" data-new-play>+ New Play</button>
+          <button type="button" class="btn btn-ghost" data-mirror-play title="Mirror Left / Right (M)">Mirror L/R</button>
+          <button type="button" class="btn btn-ghost" data-json-open title="Import or Export PlaySpec v1 JSON">JSON</button>
+        </div>
+
+        <div class="legality-strip" data-legality-strip role="status" aria-live="polite">
+          <span class="legality-label">NFL Rules</span>
+          <div class="legality-pills" data-legality-pills></div>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="stage-col">
+          <div class="tool-bar">
+            <div class="mode-group" role="group" aria-label="Canvas tool">
+              <button type="button" class="tool-btn is-active" data-tool="select" title="Drag players & route handles (1)">Drag / Select</button>
+              <button type="button" class="tool-btn" data-tool="route" title="Click turf to add route waypoints (2)">Draw Route</button>
+              <button type="button" class="tool-btn" data-tool="motion" title="Click turf to draw pre-snap motion (3)">Draw Motion</button>
+              <button type="button" class="tool-btn" data-tool="run" title="Click turf to draw runner path (4)">Run Path</button>
+            </div>
+            <div class="tool-toggles">
+              <label class="toggle-chip">
+                <input type="checkbox" checked data-snap-guides />
+                <span>LOS/Hash Snap</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" data-preview-def />
+                <span>Defense Shell</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="stage-wrap" data-stage-wrap>
+            <canvas class="chalk-canvas" data-canvas aria-label="All-22 football chalkboard"></canvas>
+            <div class="result-banner" data-result-banner hidden></div>
+            <div class="canvas-hint" data-canvas-hint>Drag any player to align. Select a receiver and switch to Draw Route to click waypoints.</div>
+          </div>
+
+          <div class="sandbox-dock" data-sandbox-dock>
+            <div class="dock-row" data-design-controls>
+              <button type="button" class="btn btn-run" data-run-play>Run Play (Space)</button>
+              <label class="field-inline">
+                <span>Coverage</span>
+                <select class="ctrl-select" data-cov-select></select>
+              </label>
+              <label class="field-inline">
+                <span>Defense</span>
+                <select class="ctrl-select" data-def-pers>
+                  <option value="auto">Auto-Match</option>
+                  <option value="base">Base 4-3</option>
+                  <option value="nickel">Nickel 4-2-5</option>
+                  <option value="dime">Dime 4-1-6</option>
+                </select>
+              </label>
+              <label class="field-inline">
+                <span>Box Tilt</span>
+                <input type="range" min="15" max="85" value="50" data-box-tilt />
+                <span class="mono-val" data-box-tilt-val>50%</span>
+              </label>
+              <label class="toggle-chip toggle-rules" data-noflags-wrap title="Strict NFL rules throw 5-yd flags by default. Enable No Flags for Sandbox Backyard play.">
+                <input type="checkbox" data-noflags-toggle />
+                <span data-noflags-label>Strict NFL Rules</span>
+              </label>
+            </div>
+
+            <div class="dock-row replay-row" data-replay-controls hidden>
+              <button type="button" class="btn btn-primary" data-replay-play>Play</button>
+              <button type="button" class="btn btn-ghost" data-replay-step-back title="Previous frame">&lt;</button>
+              <button type="button" class="btn btn-ghost" data-replay-step-fwd title="Next frame">&gt;</button>
+              <select class="ctrl-select speed-select" data-replay-speed aria-label="Replay speed">
+                <option value="0.25">0.25x</option>
+                <option value="0.5" selected>0.5x</option>
+                <option value="1">1.0x</option>
+              </select>
+              <input type="range" class="replay-scrubber" min="0" max="100" value="0" data-replay-scrub aria-label="Replay timeline" />
+              <span class="mono-val replay-time" data-replay-time>0.00s</span>
+              <label class="toggle-chip toggle-reveal">
+                <input type="checkbox" checked data-coverage-reveal />
+                <span>Coverage Reveal</span>
+              </label>
+              <button type="button" class="btn btn-ghost" data-rerun-play>Re-Run</button>
+              <button type="button" class="btn btn-ghost" data-back-design>Edit Play</button>
+            </div>
+          </div>
+        </section>
+
+        <aside class="inspector" data-inspector>
+          <section class="panel-card legality-card" data-legality-card hidden>
+            <h2 class="panel-title">NFL Legality Alerts</h2>
+            <ul class="legality-list" data-legality-list></ul>
+          </section>
+
+          <section class="panel-card">
+            <h2 class="panel-title">Play Setup</h2>
+            <div class="form-grid">
+              <label class="field-block span-2">
+                <span>Play Name</span>
+                <input type="text" class="ctrl-input" data-play-name maxlength="48" />
+              </label>
+              <label class="field-block">
+                <span>Personnel</span>
+                <select class="ctrl-select" data-personnel-select></select>
+              </label>
+              <label class="field-block">
+                <span>Play Type</span>
+                <select class="ctrl-select" data-play-type>
+                  <option value="pass">Pass</option>
+                  <option value="run">Run</option>
+                </select>
+              </label>
+              <label class="field-block">
+                <span>Snap</span>
+                <select class="ctrl-select" data-snap-kind>
+                  <option value="gun">Shotgun</option>
+                  <option value="pistol">Pistol</option>
+                  <option value="under">Under Center</option>
+                </select>
+              </label>
+              <label class="field-block">
+                <span>QB Drop</span>
+                <select class="ctrl-select" data-drop-style></select>
+              </label>
+              <label class="field-block span-2">
+                <span>Line Slide</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-slide="-1">Slide Left</button>
+                  <button type="button" class="seg-btn" data-slide="1">Slide Right</button>
+                </div>
+              </label>
+            </div>
+          </section>
+
+          <section class="panel-card" data-player-card>
+            <div class="panel-head">
+              <h2 class="panel-title" data-player-heading>Player Inspector</h2>
+              <span class="elig-badge" data-player-elig>Eligible</span>
+            </div>
+
+            <div class="form-grid">
+              <label class="field-block">
+                <span>Label</span>
+                <input type="text" class="ctrl-input" data-p-label maxlength="6" />
+              </label>
+              <label class="field-block">
+                <span>Position</span>
+                <select class="ctrl-select" data-p-pos></select>
+              </label>
+              <label class="field-block">
+                <span>Jersey #</span>
+                <input type="number" class="ctrl-input" min="0" max="99" data-p-num />
+              </label>
+              <label class="field-block">
+                <span>Assignment</span>
+                <select class="ctrl-select" data-p-role>
+                  <option value="route">Pass Route</option>
+                  <option value="block">Block</option>
+                  <option value="runner">Ball Carrier</option>
+                  <option value="passer">Passer</option>
+                </select>
+              </label>
+              <label class="check-row span-2">
+                <input type="checkbox" data-p-onlos />
+                <span>On Line of Scrimmage (LOS)</span>
+              </label>
+              <label class="check-row span-2" data-report-elig-row>
+                <input type="checkbox" data-p-reported />
+                <span>Report Eligible (#50–79 Tackle-Eligible)</span>
+              </label>
+            </div>
+
+            <div class="sub-section" data-route-section>
+              <div class="sub-head">
+                <span>Read Order</span>
+                <div class="read-btns" data-read-btns>
+                  <button type="button" class="mini-btn" data-read="1">1</button>
+                  <button type="button" class="mini-btn" data-read="2">2</button>
+                  <button type="button" class="mini-btn" data-read="3">3</button>
+                  <button type="button" class="mini-btn" data-read="4">4</button>
+                  <button type="button" class="mini-btn" data-read="0">Off</button>
+                </div>
+              </div>
+              <label class="field-block">
+                <span>Chip / Release Delay (<span data-delay-val>0.0s</span>)</span>
+                <input type="range" min="0" max="12" step="1" value="0" data-p-delay />
+              </label>
+              <div class="stamp-grid" data-route-stamps></div>
+              <div class="vertex-box" data-vertex-box hidden>
+                <span class="vertex-label" data-vertex-label>Waypoint 1</span>
+                <select class="ctrl-select" data-vertex-action>
+                  <option value="run">Run Through</option>
+                  <option value="cut">Sharp Cut</option>
+                  <option value="sit">Sit / Settle vs Zone</option>
+                  <option value="stemFake">Stem Fake</option>
+                </select>
+                <button type="button" class="btn btn-danger-ghost" data-vertex-del>Del</button>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn btn-ghost btn-sm" data-clear-route>Clear Route</button>
+              </div>
+            </div>
+
+            <div class="sub-section" data-block-section hidden>
+              <label class="field-block">
+                <span>Block Scheme</span>
+                <select class="ctrl-select" data-p-block-kind></select>
+              </label>
+            </div>
+
+            <div class="sub-section" data-motion-section>
+              <div class="sub-head">
+                <span>Pre-Snap Motion</span>
+                <button type="button" class="btn btn-ghost btn-sm" data-clear-motion>Clear</button>
+              </div>
+              <label class="field-block">
+                <span>Motion Trigger</span>
+                <select class="ctrl-select" data-motion-trigger>
+                  <option value="snapAtEnd">Set Before Snap</option>
+                  <option value="snapOnCross">Snap in Motion (Jet)</option>
+                </select>
+              </label>
+            </div>
+          </section>
+
+          <section class="panel-card film-card" data-film-card hidden>
+            <h2 class="panel-title">Post-Play Film</h2>
+            <div class="film-summary" data-film-summary></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <div class="modal-backdrop" data-json-modal hidden>
+      <div class="modal-box" role="dialog" aria-modal="true" aria-label="PlaySpec JSON">
+        <div class="modal-head">
+          <h2>PlaySpec v1 JSON</h2>
+          <button type="button" class="btn btn-ghost btn-sm" data-json-close>Close</button>
+        </div>
+        <textarea class="json-area" data-json-text spellcheck="false"></textarea>
+        <div class="modal-foot">
+          <span class="json-status" data-json-status></span>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-json-copy>Copy</button>
+            <button type="button" class="btn btn-primary" data-json-import>Load JSON</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/playbook/js/app/main.js"></script>
+  </body>
+</html>
