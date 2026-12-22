@@ -8,7 +8,7 @@ import { hypot, exp, sin, cos } from "../../../qb/js/sim/math.js";
 import { steer, brake, moveDir } from "../../../qb/js/sim/players.js";
 import { COVERAGES, fakeRead } from "../../../qb/js/sim/defense.js";
 import { coverageStep } from "../../../qb/js/sim/coverage.js";
-import { initRush, rushStep, blockStep, blockSkill } from "../../../qb/js/sim/rush.js";
+import { assignProtection, initRush, rushStep, blockStep, blockSkill } from "../../../qb/js/sim/rush.js";
 import { stepCustomRoute } from "./custom-routes.js";
 import { cutOff } from "./ball-carrier.js";
 
@@ -40,13 +40,15 @@ const SAFETY_FIT = 0.6; // how much a quarters safety has to believe the fake to
 const PICKED_UP = 3; // seconds, before the shares above, that a man picked up late is held
 const COMES = 0.85; // the share of blitzes on which the end a boot leaves alone goes straight for the passer
 // When, in seconds after the snap, a rusher nobody blocks comes for the passer,
-// from the soonest to the latest: off the ball a little late, or once he has seen
+// from the soonest to the latest: once he sees that nobody has him, or has seen
 // through the fake. The end a boot leaves alone goes for the fake first or stays home.
-const COMES_AT = { atOnce: [0, 0.3], fake: [0.25, 0.9], chases: [0.6, 1.15], home: [1.5, 2.6] };
+const COMES_AT = { atOnce: [0, 0.7], fake: [0.25, 0.9], chases: [0.6, 1.15], home: [1.5, 2.6] };
+const FEELS_OUT = 0.2; // how fast he comes up until then, as a share of his speed: any faster and a late start is made up by the line
 const EDGE_KEPT = 0.5; // yards out he steps while he looks, on the side a boot is headed for
 const HOME_TILL = 4.5; // yards: with the passer this near him he stops waiting
 const SLIDES = { slideLeft: -1, slideRight: 1 };
 const SLIDE_STEP = 0.65; // yards over that a sliding lineman steps, as in qb/js/sim/rush.js
+const TO_THE_END = 0.6; // yards inside an end that a tackle set to slide out to him steps
 const KICK_REACH = 5; // yards out a lineman with nobody goes to get an end
 
 // An end lined up outside a tight end who runs a route is still the tackle's,
@@ -75,6 +77,15 @@ function lineSlide(play, blockers) {
   return against.length > line.length / 2 ? -play : play;
 }
 
+// The end a tackle set to slide out, away from the rest of the line, goes to get:
+// the one on his side who would come free.
+function endToGet(state, b, own) {
+  const { rushers, blockers, slide, ballX, drop } = state;
+  if (own === slide || (b.x - ballX) * own <= 0 || (b.label !== "LT" && b.label !== "RT") || (drop.boot && own === state.bootSide)) return null;
+  const { free } = assignProtection(blockers, rushers, slide, ballX);
+  return rushers.find((r) => (r.pos === "EDGE" || r.pos === "DL") && (r.x - b.x) * own > TO_THE_END && Math.abs(r.x - b.x) < KICK_REACH && free.includes(r.id)) || null;
+}
+
 // Who has whom, as qb/js/sim/rush.js gives it out. It slides the line one way, so
 // a lineman set to slide himself is stood where that comes out at the gap he is
 // told to step to.
@@ -86,6 +97,8 @@ function giveOutRushers(state) {
   state.blockers = blockers.map((b) => {
     const own = ownSlide(b);
     if (!own || (own === slide && slides(b.x))) return b;
+    const end = endToGet(state, b, own);
+    if (end) return { ...b, x: end.x - own * TO_THE_END };
     const x = b.x + own * SLIDE_STEP;
     return { ...b, x: slides(x) ? x - slide * SLIDE_STEP : x };
   });
@@ -176,7 +189,7 @@ function waits(state, d, dt) {
     steer(d, state.ballX - state.bootSide * 2.5, state.los - 0.8, dt, { arrive: false });
   } else {
     const outside = (truePre.x - state.ballX) * state.bootSide > 0;
-    steer(d, outside ? truePre.x + state.bootSide * EDGE_KEPT : lerp(truePre.x, state.ballX, 0.2), state.los + 0.2, dt, { speedFrac: 0.5 });
+    steer(d, outside ? truePre.x + state.bootSide * EDGE_KEPT : lerp(truePre.x, state.ballX, 0.2), state.los + 0.2, dt, { speedFrac: state.fake ? 0.5 : FEELS_OUT });
   }
   return true;
 }
@@ -308,6 +321,7 @@ function addToRush(state, d) {
     winT: spare ? PICKED_UP * state.knobs.rushTime * blockSkill(state, spare.id) * exp(state.dice.gauss(0, 0.25)) : 0,
   };
   if (spare) spare.block = { rusherId: d.id, engaged: false };
+  else d.ai.comesAt = state.t + state.dice.range(...COMES_AT.atOnce);
   state.rushers.push(d);
 }
 

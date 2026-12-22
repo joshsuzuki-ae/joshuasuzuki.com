@@ -548,7 +548,15 @@ test("Passes: a lineman set to slide steps that way, and most of the line set on
     assert.equal(whoHasWhom(setTo(left, "slideRight", ["C", "RG", "RT"]), coverage), whoHasWhom(right, coverage), `${coverage}: the center and the right side`);
   }
   assert.notEqual(whoHasWhom(left, "cover0"), whoHasWhom(right, "cover0"));
-  assert.ok(COVERAGE_KEYS.some((coverage) => whoHasWhom(setTo(left, "slideRight", ["RT"]), coverage) !== whoHasWhom(left, coverage)), "one man set to slide changes nothing");
+  for (const [line, tackle, kind, end] of [[left, "RT", "slideRight", "RE"], [right, "LT", "slideLeft", "LE"]]) {
+    for (const coverage of ["cover0", "cover1Dog"]) {
+      const men = (play) => whoHasWhom(play, coverage).split(", ");
+      assert.ok(men(line).includes(`${end} free`), `${coverage}: ${end} is not free to start with`);
+      const slid = men(setTo(line, kind, [tackle]));
+      assert.ok(slid.includes(`${end} ${tackle}`), `${coverage}: ${tackle} set to slide out does not take the end: ${slid.join(", ")}`);
+      assert.equal(slid.filter((m) => m.endsWith(" free")).length, 1, `${coverage}: ${slid.join(", ")}`);
+    }
+  }
   for (const play of PASS_STARTERS) {
     const turned = clonePlay(play);
     slideLine(turned, -play.protection.slide);
@@ -569,6 +577,27 @@ test("Passes: a deep drop, play-action or a rollout from under center is not a s
     play.assignments[y.id] = { role: "route", route: { releaseDelay: 0, pts: [{ dx: 1, dy: 5, pace: 1, action: "cut" }, { dx: 9, dy: 6, pace: 1, action: "cut" }] } };
     setReads(play, defaultReads(play.players, play.assignments));
     for (const list of againstEach(play, 40, 62000)) assert.ok(sacks(list).length < 0.4 * list.length, `${style} ${list[0].coverageKey}: ${sacks(list).length} of ${list.length}`);
+  }
+});
+
+test("Passes: a man nobody blocks on a deep drop does not end it with the same sack again and again", () => {
+  for (const [snapKind, backBlocks] of [["under", false], ["gun", false], ["gun", true]]) {
+    const play = createBlankPlay({ personnel: "11", snapKind });
+    play.drop = { style: "5step", bootDir: 1 };
+    const idOf = (label) => play.players.find((p) => p.label === label).id;
+    for (const [label, pts] of [["X", [[-16, 12], [-6, 28]]], ["Z", [[15, 14], [0, 15]]], ["Y", [[3, 5], [-10, 7]]]]) {
+      play.assignments[idOf(label)] = { role: "route", route: { releaseDelay: 0, pts: pts.map(([dx, dy], i) => ({ dx, dy, pace: 1, action: i ? "run" : "cut" })) } };
+    }
+    if (backBlocks) play.assignments[idOf("RB")] = { role: "block", block: { kind: "passPro", dir: 0 } };
+    setReads(play, defaultReads(play.players, play.assignments));
+    for (const list of againstEach(play, 100, 71000)) {
+      const ways = {};
+      for (const { result } of sacks(list)) {
+        const way = `${result.by} at ${result.t.toFixed(1)} s for ${Math.round(result.yards * 2) / 2}`;
+        ways[way] = (ways[way] || 0) + 1;
+      }
+      for (const [way, count] of Object.entries(ways)) assert.ok(count < 0.11 * list.length, `${snapKind} ${list[0].coverageKey}: ${way} on ${count} of ${list.length}`);
+    }
   }
 });
 
