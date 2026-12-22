@@ -125,6 +125,30 @@ test("snap flow: a whole Daily with no DOM, from the call to the summary", async
   for (const ev of [EV.DOWN_START, EV.CALL_START, EV.AT_LINE, EV.SNAP, EV.THROW, EV.WHISTLE, EV.RESULT]) assert.ok(names.has(ev), `emitted ${ev}`);
 });
 
+test("snap flow: the day keeps its first finished result: playing it again changes nothing, left after one snap or finished", async () => {
+  const day = "2026-12-10";
+  const prefs = { playbook: "shanahan" };
+  const h = harness(prefs);
+  const now = { t: 0 };
+  const play = async (snaps) => {
+    await h.flow.newGame();
+    while (h.app.game.snaps.length < snaps) {
+      if (playSnap(h, now).result.kind === "delay") await new Promise((r) => setTimeout(r, 1300));
+      else if (h.app.game.snaps.length < snaps) h.flow.nextSnap();
+    }
+  };
+  await play(1);
+  assert.deepEqual([prefs.daily[day].marks.length, prefs.daily[day].done], [1, false], "a day under way is saved snap by snap");
+  await play(5);
+  const finished = structuredClone(prefs.daily[day]);
+  assert.deepEqual([finished.marks.length, finished.done], [5, true], "and a day he left unfinished can still be finished");
+  for (const snaps of [1, 5]) {
+    await play(snaps);
+    assert.deepEqual(prefs.daily[day], finished, `played again for ${snaps}`);
+  }
+  assert.equal(h.saves(), 6);
+});
+
 test("snap flow: a cached Daily starts without building, and the teach tape replays the frames", async () => {
   const h = harness({ playbook: "mcvay" });
   const { app, flow, seen } = h;
@@ -936,6 +960,16 @@ test("snap flow: after a delay of game the replayed down comes up by itself, and
     run(h, () => false, 90);
     assert.ok(h.app.state !== s && h.app.state.phase === "presnap" && h.app.scenario.replays === 1, "the down is replayed");
   }
+  // A sheet he has opened in the meantime (Menu) holds it back until it is closed.
+  {
+    const { h, s } = await delayed();
+    h.app.paused = true;
+    for (let i = 0; i < 50; i++) h.clock.advance(100);
+    assert.ok(h.app.state === s && h.app.paused, "nothing starts under the open sheet");
+    h.app.paused = false;
+    run(h, () => false, 90);
+    assert.ok(h.app.state !== s && h.app.state.phase === "presnap" && h.app.scenario.replays === 1, "the down is replayed once it is closed");
+  }
   // He presses for the next snap first: that is the replay, and it stays his.
   {
     const { h } = await delayed();
@@ -961,6 +995,45 @@ test("snap flow: after a delay of game the replayed down comes up by itself, and
     run(h, () => false, 90);
     assert.equal(h.app.state, mine, "the new game's snap, not another started over it");
   }
+});
+
+test("snap flow: huts given while his call is being keyed don't snap the ball under an open sheet: the key waits for it to close", async () => {
+  const dir = new URL("../qb/data/first-snaps/", import.meta.url);
+  const book = "shanahan";
+  const call = { type: "maxProtect", at: 0 };
+  let dateKey, day;
+  for (const f of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) {
+    dateKey = f.slice(0, 10);
+    day = unpack(JSON.parse(readFileSync(new URL(f, dir), "utf8")).books[book]);
+    if (callsChangePlay(snapSetup(createGame("daily", KNOBS, { dateKey, playbook: book, prebuilt: day }), day.scenarios[0]), [call])) break;
+  }
+  let land;
+  const h = await flowFor({ daily: day, dateKey, book, keys: { analyze: () => new Promise((r) => (land = r)) } });
+  const { app, flow, clock } = h;
+  const tick = (n) => {
+    for (let i = 0; i < n; i++) {
+      clock.advance(1000 * DT);
+      if (!app.paused) flow.tick(DT, clock.now());
+    }
+  };
+  for (let i = 0; i < 60 * 40 && !(app.flow && app.flow.stage === "line"); i++) {
+    if (app.huddle) flow.skipAhead();
+    tick(1);
+  }
+  const s = app.state;
+  flow.act({ type: "maxProtect" });
+  for (let i = 0; i < s.snapCount; i++) flow.doSnap();
+  tick(10);
+  assert.ok(land && app.keying && s.phase === "presnap", "the ball waits on the key");
+  app.paused = true;
+  land(day.scenarios[0].analysis);
+  await new Promise((r) => setTimeout(r));
+  tick(60);
+  assert.ok(app.paused && s.phase === "presnap" && !s.huts, "nothing moves under the open sheet");
+  app.paused = false;
+  tick(60);
+  assert.equal(app.state, s);
+  assert.notEqual(s.phase, "presnap", "closed, the ball is snapped on his huts");
 });
 
 test("the rhythm bar paints each beat's band from the snap's own window, the one the card reads: 0.15 s either side in McCarthy's book, not the base 0.25 s", () => {

@@ -1750,6 +1750,14 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   }
 }
 
+@media (max-width: 600px) and (max-height: 520px) {
+  html[data-look="gameday"] .intro-modal .cta .btn {
+    padding: 0 8px;
+    font-size: 16px;
+    letter-spacing: 0.02em;
+  }
+}
+
 html[data-look="gameday"] .modal.summary .cta {
   background: #0d0f13;
 }
