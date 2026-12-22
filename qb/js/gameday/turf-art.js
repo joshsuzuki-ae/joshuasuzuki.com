@@ -36,6 +36,11 @@ export function createTurfArt(maxVerts = 9000) {
     col[nv * 4 + 3] = a;
     return nv++;
   };
+  const send = (attribute, count) => {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, count);
+    attribute.needsUpdate = true;
+  };
   const api = {
     mesh,
     begin() {
@@ -145,11 +150,15 @@ export function createTurfArt(maxVerts = 9000) {
       idx[ni++] = v0 + 1;
       idx[ni++] = v0 + 2;
     },
+    // Sends the GPU what was drawn, and nothing on a frame without art (the
+    // buffers are 306 KB, and most huddles draw none).
     end() {
       geo.setDrawRange(0, ni);
-      aPos.needsUpdate = true;
-      aCol.needsUpdate = true;
-      aIdx.needsUpdate = true;
+      mesh.visible = ni > 0;
+      if (!ni) return;
+      send(aPos, nv * 3);
+      send(aCol, nv * 4);
+      send(aIdx, ni);
     },
   };
   return api;
