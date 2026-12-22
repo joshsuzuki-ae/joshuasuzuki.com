@@ -1,0 +1,833 @@
+// Headless tests for what the Playbook Designer page does around the
+// simulation: the whole-yard grid, playback speed, how much the board redraws,
+// saving, reading plays that come from outside, the read order, and the list of
+// files it loads early.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { clonePlay, createBlankPlay, mirrorPlay, nameWith, parsePlay, PERSONNEL_PRESETS, serializePlay, starterPlays } from "../playbook/js/sim/schema.js";
+import { checkPlayLegality } from "../playbook/js/sim/nfl-rules.js";
+import { createSandboxPlay, runSandboxPlay } from "../playbook/js/sim/runner.js";
+import { carryRoutes, MAX_DX, MAX_DY, MIN_DX, MIN_DY, nearestSpot, placePlayer, routeStarts, snapPlay, stepSpot, takenSpots } from "../playbook/js/app/grid.js";
+import { advanceLive, advanceReplay, createLiveRun, createScene, DEFAULT_SPEED, liveScene, replayScene, SPEEDS } from "../playbook/js/app/playback.js";
+import { BAD_PREFIX, createLibrary, PLAY_PREFIX, SETTINGS_KEY, uniqueName } from "../playbook/js/app/library.js";
+import { giveBall, matchPlayType, runnerOf, setReads, tidyReads } from "../playbook/js/app/assign.js";
+import { createBoard } from "../playbook/js/render/board.js";
+import { fieldY, screenX, screenY } from "../playbook/js/render/viewport.js";
+import { wirePointer } from "../playbook/js/app/pointer.js";
+import { app, BALL_X, LOS } from "../playbook/js/app/state.js";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SETUP = { coverage: "cover3", defPersonnel: "auto", runCred: 0.5, noFlags: true, los: 30, down: 1, togo: 10 };
+const passOf = (play) => play.ballGraph.nodes.find((n) => n.kind === "pass");
+const onGrid = (play) => play.players.every((p) => Number.isInteger(p.align.dx) && Number.isInteger(p.align.dy)) && takenSpots(play).size === 11;
+
+test("Grid: every starter and new play lines up legally on whole-yard spots of its own", () => {
+  const plays = [...starterPlays(), ...Object.keys(PERSONNEL_PRESETS).map((personnel) => createBlankPlay({ personnel }))];
+  for (const play of plays) {
+    assert.ok(onGrid(play), `${play.name} is on the grid`);
+    assert.equal(checkPlayLegality(play).legal, true, `${play.name} is legal`);
+    assert.deepEqual(snapPlay(clonePlay(play)), play, `${play.name} does not move when snapped again`);
+    assert.ok(onGrid(mirrorPlay(play)));
+  }
+});
+
+test("Grid: a pointer anywhere finds the nearest open spot, and a taken one is never given out", () => {
+  const taken = new Set();
+  const play = starterPlays()[0];
+  const mover = play.players[7];
+  const others = takenSpots(play, mover.id);
+  for (let x = -30; x <= 30; x += 0.37) {
+    for (let y = -14; y <= 5; y += 0.41) {
+      const free = nearestSpot(x, y, taken);
+      assert.ok(Math.abs(free.dx - Math.max(MIN_DX, Math.min(MAX_DX, x))) <= 0.5 + 1e-9 && Math.abs(free.dy - Math.max(MIN_DY, Math.min(MAX_DY, y))) <= 0.5 + 1e-9);
+      const spot = nearestSpot(x, y, others);
+      assert.ok(!play.players.some((p) => p !== mover && p.align.dx === spot.dx && p.align.dy === spot.dy));
+    }
+  }
+  assert.deepEqual(nearestSpot(3.52, 0, taken, { held: { dx: 3, dy: 0 } }), { dx: 3, dy: 0 }, "a hand resting between two spots does not make him chatter");
+  assert.deepEqual(stepSpot({ dx: -3, dy: 0 }, 1, 0, takenSpots(play)), { dx: 4, dy: 0 }, "an arrow key steps past the men in the way");
+  assert.equal(stepSpot({ dx: MAX_DX, dy: -1 }, 1, 0, taken), null);
+});
+
+test("Grid: a route goes where its man goes, by hand or by motion, and comes back exactly", () => {
+  const play = createBlankPlay();
+  const h = play.players.find((p) => p.label === "H");
+  const { pts } = play.assignments[h.id].route;
+  pts.splice(0, pts.length, { dx: -9.3, dy: 7 }, { dx: -3.4, dy: 14 });
+  const before = clonePlay(play);
+  const shift = () => pts.map((pt, i) => Math.round((pt.dx - before.assignments[h.id].route.pts[i].dx) * 10) / 10);
+
+  const home = { ...h.align };
+  placePlayer(play, h, { dx: home.dx + 3, dy: -2 });
+  assert.deepEqual(shift(), [3, 3]);
+  placePlayer(play, h, home);
+  assert.deepEqual(play.assignments, before.assignments);
+
+  let starts = routeStarts(play);
+  play.presnap = [{ kind: "motion", playerId: h.id, trigger: "snapAtEnd", path: [{ dx: home.dx + 12, dy: -3 }] }];
+  carryRoutes(play, starts);
+  assert.deepEqual(shift(), [12, 12]);
+  placePlayer(play, h, { dx: home.dx - 2, dy: -1 });
+  assert.deepEqual(shift(), [12, 12], "his spot is not where the route begins while he has motion");
+  placePlayer(play, h, home);
+  starts = routeStarts(play);
+  play.presnap = [];
+  carryRoutes(play, starts);
+  assert.deepEqual(play.assignments, before.assignments);
+});
+
+test("Grid: a route a sideline has bent opens up again when its man comes back, also in a later drag", () => {
+  const play = createBlankPlay();
+  const h = play.players.find((p) => p.label === "H");
+  const { pts } = play.assignments[h.id].route;
+  pts.splice(0, pts.length, { dx: h.align.dx, dy: 7 }, { dx: h.align.dx - 7.5, dy: 14 });
+  const home = { ...h.align };
+  const before = clonePlay(play);
+  placePlayer(play, h, { dx: MIN_DX, dy: -1 });
+  assert.deepEqual(pts.map((pt) => pt.dx), [MIN_DX, MIN_DX]);
+  const flat = clonePlay(play);
+  placePlayer(play, h, { dx: MIN_DX + 2, dy: -1 });
+  placePlayer(play, h, home);
+  assert.deepEqual(play.assignments, before.assignments);
+
+  Object.assign(play, clonePlay(flat));
+  const again = play.players.find((p) => p.id === h.id);
+  placePlayer(play, again, home);
+  assert.deepEqual(play.assignments, before.assignments, "also after an Undo");
+});
+
+test("Playback: the same play ends the same way at every speed and on every screen", () => {
+  assert.equal(DEFAULT_SPEED, 0.75);
+  assert.ok(SPEEDS.includes(0.5) && SPEEDS.includes(1));
+  for (const play of starterPlays()) {
+    const options = { ...SETUP, seed: 1002 };
+    const { result, tickCount, tape } = runSandboxPlay(play, options);
+    const lasted = {};
+    for (const speed of SPEEDS) {
+      for (const hz of [30, 59.94, 60, 120, 144]) {
+        const state = createSandboxPlay(play, options);
+        const run = createLiveRun(state);
+        let shown = 0;
+        while (!advanceLive(run, 1 / hz, speed)) shown += 1;
+        assert.deepEqual(state.result, result);
+        assert.equal(state.tickCount, tickCount);
+        assert.equal(JSON.stringify(state.tape), JSON.stringify(tape));
+        lasted[speed] = shown / hz;
+      }
+    }
+    assert.ok(lasted[0.5] > lasted[0.75] && lasted[0.75] > lasted[1]);
+  }
+});
+
+test("Playback: every picture is new, and the replay passes through each taped frame", () => {
+  const state = createSandboxPlay(starterPlays()[0], { ...SETUP, seed: 1002 });
+  const run = createLiveRun(state);
+  const scene = createScene();
+  let last = null;
+  let same = 0;
+  while (!advanceLive(run, 1 / 120, 0.75)) {
+    liveScene(run, scene);
+    const now = `${scene.x.join()}|${scene.y.join()}|${scene.ballX}`;
+    if (state.t > 0 && now === last) same += 1;
+    last = now;
+  }
+  assert.equal(same, 0, "no picture is shown twice once the ball is snapped");
+
+  const end = state.tape.length - 1;
+  for (const i of [0, 5, end]) {
+    replayScene(state, i, scene);
+    assert.equal(scene.x[3], state.tape[i].offense[3].x);
+    assert.equal(scene.y[3], state.tape[i].offense[3].y);
+  }
+  let at = 0;
+  let steps = 0;
+  while (at < end) {
+    const next = advanceReplay(state, at, 1 / 60, 1);
+    assert.ok(next > at);
+    at = next;
+    steps += 1;
+  }
+  assert.equal(at, end);
+  assert.ok(steps > 60);
+});
+
+// A canvas that only counts the pictures and the big rectangles put on it.
+function fakeCanvas() {
+  const calls = { drawImage: 0, fillRect: 0 };
+  const plain = { measureText: (text) => ({ width: text.length * 6 }) };
+  const ctx = new Proxy(plain, {
+    get: (t, k) => (k in t ? t[k] : k in calls ? () => void calls[k]++ : () => {}),
+    set: (t, k, v) => ((t[k] = v), true),
+  });
+  const canvas = { width: 0, height: 0, style: {}, calls, getContext: () => ctx };
+  plain.canvas = canvas;
+  return canvas;
+}
+
+test("Board: one canvas, grass drawn only when the view moves, and Reset puts the view back at once", (t) => {
+  const made = [];
+  globalThis.document = { createElement: () => (made.push(fakeCanvas()), made[made.length - 1]) };
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+  const top = fakeCanvas();
+  const board = createBoard(top, { ballX: 26.65, los: 30, togo: 10 });
+  const back = made[0];
+  const spec = starterPlays()[0];
+  const ui = { selectedId: spec.players[7].id, vertex: null, armed: null, pen: null, movingId: null, touch: false };
+  const scene = createScene();
+  const view = { mode: "design", spec, legality: checkPlayLegality(spec), shell: null, run: null, scene, reveal: false, ui };
+  board.resize(1000, 700, 2);
+  board.draw(view, 0);
+  const grass = back.calls.fillRect;
+  assert.ok(grass > 0);
+
+  ui.movingId = ui.selectedId;
+  for (let i = 1; i <= 5; i++) {
+    board.startGlide(spec.players[7], i * 100);
+    spec.players[7].align.dx -= 1;
+    board.specChanged();
+    board.draw(view, i * 100 + 20);
+  }
+  assert.equal(back.calls.fillRect, grass, "moving a man does not redraw the grass");
+
+  ui.movingId = null;
+  const run = createSandboxPlay(spec, { ...SETUP, coverage: "cover1", seed: 3 });
+  const live = createLiveRun(run);
+  Object.assign(view, { mode: "live", run });
+  board.runChanged();
+  liveScene(live, scene);
+  board.draw(view, 1000);
+  const rest = screenY(board.vp, 30);
+  scene.ballY = 75;
+  board.draw(view, 1016);
+  assert.ok(screenY(board.vp, 30) > rest + 100, "the view follows a long gain");
+  board.runChanged();
+  assert.equal(screenY(board.vp, 30), rest);
+  assert.ok(Math.abs(fieldY(board.vp, rest) - 30) < 1e-9, "a press before the next frame lands where it looks");
+
+  const html = fs.readFileSync(path.join(ROOT, "playbook/index.html"), "utf8");
+  assert.equal(html.match(/<canvas/g).length, 1, "every canvas on the page costs time in every frame");
+});
+
+// The board under a finger or a mouse, at a size, with nothing drawn on it.
+function openPointer(t, width, height) {
+  globalThis.document = { createElement: fakeCanvas };
+  globalThis.window = { matchMedia: () => ({ matches: false }), addEventListener() {} };
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+  const heard = {};
+  const canvas = Object.assign(fakeCanvas(), {
+    addEventListener: (type, fn) => (heard[type] = fn),
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    setPointerCapture() {},
+    classList: { add() {}, remove() {}, toggle() {} },
+  });
+  const board = createBoard(canvas, { ballX: BALL_X, los: LOS, togo: 10 });
+  board.resize(width, height, 1);
+  const nothing = () => {};
+  const pointer = wirePointer({ canvas, board, scene: createScene(), redraw: nothing, preview: nothing, commit: nothing, release: nothing, select: nothing, reset: nothing, say: nothing });
+  const tap = (dx, dy, pointerType, off = 0) => {
+    const ev = { button: 0, pointerId: 1, pointerType, clientX: screenX(board.vp, BALL_X + dx) + off, clientY: screenY(board.vp, LOS + dy) + off };
+    heard.pointerdown(ev);
+    heard.pointerup(ev);
+  };
+  const drag = (from, to, pointerType) => {
+    const at = ([dx, dy]) => ({ button: 0, pointerId: 1, pointerType, clientX: screenX(board.vp, BALL_X + dx), clientY: screenY(board.vp, LOS + dy) });
+    heard.pointerdown(at(from));
+    heard.pointermove(at(to));
+    heard.pointerup(at(to));
+  };
+  return { board, tap, drag, pointer };
+}
+
+test("Drawing: a new route follows the taps on every size of board, whatever was there before", (t) => {
+  const tree = {
+    out: [[0, 10], [7, 10]], "quick out": [[0, 5], [5, 5]], slant: [[0, 3], [-5, 8]], curl: [[0, 11], [-1, 9]], post: [[0, 12], [-6, 22]], drag: [[-1, 2], [-14, 5]], flat: [[3, 1], [7, 3]], whip: [[0, 5], [-2, 5], [3, 5]],
+  };
+  for (const [width, height, pointerType] of [[374, 420, "touch"], [560, 270, "touch"], [768, 620, "touch"], [900, 640, "mouse"]]) {
+    const { board, tap } = openPointer(t, width, height);
+    for (const label of ["X", "H", "Y", "Z", "RB"]) {
+      for (const [route, steps] of Object.entries(tree)) {
+        app.spec = createBlankPlay();
+        app.drawing = app.vertex = null;
+        app.tool = "select";
+        const p = app.spec.players.find((q) => q.label === label);
+        const { dx, dy } = p.align;
+        const side = dx < 0 ? -1 : 1;
+        tap(dx, dy, pointerType);
+        app.tool = "route";
+        for (const [over, up] of steps) tap(dx + side * over, dy + up, pointerType);
+        const { pts } = app.spec.assignments[p.id].route;
+        const what = `${label} ${route} at ${width}x${height}, ${board.vp.scale.toFixed(1)} pixels a yard`;
+        assert.equal(pts.length, steps.length, what);
+        pts.forEach((pt, i) => assert.ok(Math.hypot(pt.dx - dx - side * steps[i][0], pt.dy - dy - steps[i][1]) < 0.1, what));
+        assert.deepEqual([p.align.dx, p.align.dy], [dx, dy]);
+      }
+    }
+    app.spec = createBlankPlay();
+    app.drawing = app.vertex = null;
+    app.tool = "route";
+    const [x, h] = ["X", "H"].map((l) => app.spec.players.find((p) => p.label === l));
+    app.selectedId = x.id;
+    tap(x.align.dx, 9, pointerType);
+    tap(h.align.dx, h.align.dy, pointerType, 3);
+    assert.equal(app.selectedId, h.id, "a tap beside the next man picks him");
+    tap(h.align.dx, 6, pointerType);
+    tap(h.align.dx, 12, pointerType);
+    tap(h.align.dx, 12, pointerType);
+    assert.equal(app.drawing.done, true, "a tap on the last dot ends the path");
+    assert.deepEqual([x, h].map((p) => app.spec.assignments[p.id].route.pts.length), [1, 2]);
+  }
+});
+
+test("Drawing: a finished route stays until the next one is started, and its last dot picks it up again", (t) => {
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  for (const [width, height, pointerType] of [[374, 420, "touch"], [560, 270, "touch"], [900, 640, "mouse"]]) {
+    const { tap, drag, pointer } = openPointer(t, width, height);
+    app.spec = createBlankPlay();
+    app.vertex = app.drawing = null;
+    app.tool = "route";
+    const x = app.spec.players.find((p) => p.label === "X");
+    app.selectedId = x.id;
+    const { dx } = x.align;
+    const ups = () => app.spec.assignments[x.id].route.pts.map((q) => Math.round(q.dy));
+    const click = (dy, wait = 2000) => {
+      clock += wait;
+      tap(dx, dy, pointerType);
+    };
+    click(6);
+    click(10);
+    click(10);
+    click(10, 150);
+    assert.deepEqual(ups(), [6, 10], "a double click on the last dot ends the route and keeps it");
+    assert.equal(pointer.isDrawing(), false);
+    clock += 2000;
+    drag([dx, 10], [dx, 13], pointerType);
+    assert.deepEqual(ups(), [6, 13], "a dot of the finished route can be dragged");
+    assert.equal(pointer.isDrawing(), false);
+    click(13);
+    click(17);
+    assert.deepEqual(ups(), [6, 13, 17], "a click on the last dot adds to the route again");
+    pointer.endPath();
+    drag([dx, 6], [dx, 4], pointerType);
+    assert.deepEqual(ups(), [4, 13, 17], "also after ending it with a key");
+    click(9);
+    assert.deepEqual(ups(), [9], "a click on the field starts a new one");
+    app.drawing = null;
+    click(9);
+    click(14);
+    assert.deepEqual(ups(), [9, 14], "the dots of an older route do not catch the first click");
+  }
+});
+
+test("Reading a play: anything broken is refused with a sentence and nothing half read", () => {
+  const good = JSON.parse(serializePlay(starterPlays()[2]));
+  const routeId = good.players.find((p) => good.assignments[p.id].role === "route").id;
+  const breakIt = {
+    "a point that is null": (p) => { p.assignments[routeId].route.pts = [null]; },
+    "a point that is text": (p) => { p.assignments[routeId].route.pts = [{ dx: "4", dy: 5 }]; },
+    "a point far off the field": (p) => { p.assignments[routeId].route.pts[0].dx = 1e9; },
+    "a null pre-snap step": (p) => { p.presnap = [null]; },
+    "a pre-snap list that is not one": (p) => { p.presnap = {}; },
+    "motion for nobody": (p) => { p.presnap = [{ kind: "motion", playerId: "p99", path: [] }]; },
+    "a null pass step": (p) => { p.ballGraph.nodes = [null]; },
+    "no ball steps": (p) => { delete p.ballGraph; },
+    "reads given as text": (p) => { passOf(p).reads = "p7"; },
+    "a read for nobody": (p) => { passOf(p).reads = ["p99"]; },
+    "a hot man who is not there": (p) => { passOf(p).hotId = "p99"; },
+    "ten men": (p) => { p.players.pop(); },
+    "two men with one id": (p) => { p.players[1].id = "p0"; },
+    "an id that reaches the prototype": (p) => { p.players[1].id = "__proto__"; },
+    "a man with no spot": (p) => { delete p.players[3].align; },
+    "a missing assignment": (p) => { delete p.assignments[routeId]; },
+    "an unknown assignment": (p) => { p.assignments[routeId] = { role: "kicker" }; },
+    "a newer version": (p) => { p.schemaVersion = 99; },
+  };
+  for (const [what, change] of Object.entries(breakIt)) {
+    const bad = clonePlay(good);
+    change(bad);
+    assert.throws(() => parsePlay(JSON.stringify(bad)), (err) => err.constructor === Error && /^[A-Z].*\.$/.test(err.message) && !/undefined|null|\[object/.test(err.message), what);
+  }
+  for (const text of ["", "{", "null", "[]", "7", '"play"']) assert.throws(() => parsePlay(text), Error);
+  for (const play of [...starterPlays(), createBlankPlay(), mirrorPlay(starterPlays()[1])]) assert.deepEqual(JSON.parse(serializePlay(parsePlay(serializePlay(play)))), JSON.parse(serializePlay(play)));
+});
+
+test("Reading a play: one drawn before the grid is moved onto it", () => {
+  const old = createBlankPlay();
+  old.players.forEach((p) => {
+    if (p.pos === "OL") p.align = { dx: p.align.dx * 1.3, dy: -0.35, onLos: true };
+    else if (p.align.dy === 0) p.align = { dx: p.align.dx + 0.3, dy: -0.35, onLos: true };
+    else p.align = { dx: p.align.dx + 0.2, dy: p.align.dy - 0.3, onLos: false };
+  });
+  const play = snapPlay(parsePlay(JSON.stringify(old)));
+  assert.ok(onGrid(play));
+  assert.equal(checkPlayLegality(play).legal, true);
+});
+
+// A stand-in for the browser's storage, with a size limit in characters.
+function createStorage(limit = Infinity) {
+  const data = new Map();
+  return {
+    data,
+    limit,
+    get length() { return data.size; },
+    key: (i) => [...data.keys()][i] ?? null,
+    getItem: (k) => data.get(k) ?? null,
+    removeItem: (k) => void data.delete(k),
+    setItem(k, v) {
+      const used = [...data].reduce((sum, [key, value]) => sum + (key === k ? 0 : key.length + value.length), 0);
+      if (used + k.length + v.length > this.limit) throw Object.assign(new Error("full"), { name: "QuotaExceededError" });
+      data.set(k, v);
+    },
+  };
+}
+
+function openLibrary(storage, options = {}) {
+  const heard = [];
+  let waiting = null;
+  const library = createLibrary({
+    ...options,
+    openStorage: () => storage,
+    schedule: (fn) => (waiting = fn),
+    cancel: () => { waiting = null; },
+    onStatus: (s) => heard.push(s),
+  });
+  library.load();
+  return { library, heard, tick: () => { const fn = waiting; waiting = null; fn?.(); }, isWaiting: () => !!waiting };
+}
+
+test("Library: plays save by themselves after the drag, and come back on reload", () => {
+  const storage = createStorage();
+  const a = openLibrary(storage);
+  const play = createBlankPlay({ name: "Mine" });
+  const { id } = a.library.add(play, { from: "starter_gun_smash" });
+  a.library.setBusy(true);
+  play.players[7].align.dx = 5;
+  a.library.update(id, play);
+  a.tick();
+  assert.equal(storage.data.size, 0, "nothing is written while a player is being dragged");
+  a.library.setBusy(false);
+  assert.ok(a.isWaiting());
+  a.tick();
+  assert.equal(a.library.status, "saved");
+  a.library.saveSetting("lastPlay", id);
+
+  const b = openLibrary(storage);
+  assert.equal(b.library.list().length, 1);
+  assert.equal(b.library.get(id).play.players[7].align.dx, 5);
+  assert.equal(b.library.get(id).from, "starter_gun_smash");
+  assert.equal(b.library.setting("lastPlay"), id);
+
+  const gone = b.library.remove(id);
+  b.library.flush();
+  assert.equal(openLibrary(storage).library.list().length, 0);
+  b.library.restore(gone);
+  b.library.flush();
+  assert.equal(openLibrary(storage).library.get(id).play.name, "Mine");
+});
+
+test("Library: broken, newer, full and missing storage lose nothing and stop nothing", () => {
+  const storage = createStorage();
+  const first = openLibrary(storage);
+  const { id } = first.library.add(createBlankPlay({ name: "Good" }));
+  first.library.flush();
+  const newer = JSON.stringify({ version: 2, play: {} });
+  storage.setItem(`${PLAY_PREFIX}torn`, '{"version":1,"play":{"pl');
+  storage.setItem(`${PLAY_PREFIX}empty`, JSON.stringify({ version: 1, play: { players: [null] } }));
+  storage.setItem(`${PLAY_PREFIX}later`, newer);
+  storage.setItem(SETTINGS_KEY, "[[");
+  storage.setItem("someone.else", "kept");
+  const { library } = openLibrary(storage);
+  assert.deepEqual(library.list().map((e) => e.id), [id]);
+  assert.equal(library.unreadable, 2);
+  assert.equal(library.newer, 1);
+  assert.equal(storage.getItem(`${BAD_PREFIX}torn`), '{"version":1,"play":{"pl', "an unreadable play is set aside, not thrown away");
+  assert.equal(storage.getItem(`${PLAY_PREFIX}later`), newer);
+  assert.equal(storage.getItem("someone.else"), "kept");
+  assert.equal(openLibrary(storage).library.unreadable, 0, "and is mentioned once");
+
+  const small = createStorage(400);
+  const full = openLibrary(small);
+  const kept = full.library.add(createBlankPlay({ name: "Too big" }));
+  full.library.flush();
+  assert.equal(full.library.status, "full");
+  assert.equal(full.library.get(kept.id).play.name, "Too big");
+  small.limit = Infinity;
+  full.library.update(kept.id, createBlankPlay({ name: "Fits now" }));
+  full.library.flush();
+  assert.equal(full.library.status, "saved");
+  assert.equal(openLibrary(small).library.get(kept.id).play.name, "Fits now");
+
+  for (const openStorage of [() => { throw new Error("denied"); }, () => null]) {
+    const library2 = createLibrary({ openStorage, schedule: () => 0, cancel: () => {} });
+    library2.load();
+    library2.add(createBlankPlay());
+    library2.flush();
+    assert.equal(library2.status, "blocked");
+    assert.equal(library2.list().length, 1);
+  }
+});
+
+// Two tabs on the same storage. `held` is the play in use in that tab.
+function openTab(storage, options = {}) {
+  const tab = { outside: [], clashes: [], held: null };
+  const { library, tick, isWaiting } = openLibrary(storage, {
+    ...options,
+    isHeld: (id) => id === tab.held,
+    onOutside: (list) => tab.outside.push(...list),
+    onClash: (clash) => tab.clashes.push(clash),
+  });
+  return Object.assign(tab, { library, tick, isWaiting });
+}
+const moved = (library, id, dx) => {
+  const play = clonePlay(library.get(id).play);
+  play.players[7].align.dx = dx;
+  return play;
+};
+const dxOf = (library, id) => library.get(id).play.players[7].align.dx;
+
+test("Tabs: an older tab never writes over newer work, even if it was not told", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const { id } = a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const b = openTab(storage);
+  a.library.update(id, moved(a.library, id, -20));
+  a.library.flush();
+
+  b.library.update(id, moved(b.library, id, -10));
+  b.library.flush();
+  assert.equal(b.library.status, "saved");
+  const [clash] = b.clashes;
+  assert.equal(clash.id, id);
+  assert.equal(clash.deleted, false);
+  assert.equal(clash.copy.play.name, "Mesh copy");
+  const c = openTab(storage);
+  assert.equal(c.library.list().length, 2);
+  assert.equal(dxOf(c.library, id), -20, "the newer play is as the first tab left it");
+  assert.equal(dxOf(c.library, clash.copy.id), -10, "and this tab's version is beside it");
+  assert.equal(dxOf(b.library, id), -20);
+
+  b.library.update(clash.copy.id, moved(b.library, clash.copy.id, -9));
+  b.library.flush();
+  assert.equal(b.clashes.length, 1, "the copy then saves like any other play");
+
+  a.library.sync();
+  assert.deepEqual(a.outside.map((o) => o.id), [clash.copy.id]);
+  a.library.update(id, moved(a.library, id, -19));
+  a.library.flush();
+  assert.equal(a.clashes.length, 0, "the first tab is not disturbed");
+});
+
+test("Tabs: plays added, renamed, changed and deleted elsewhere show up here", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const one = a.library.add(createBlankPlay({ name: "One" })).id;
+  const two = a.library.add(createBlankPlay({ name: "Two" })).id;
+  a.library.flush();
+  const b = openTab(storage);
+  a.library.update(one, { ...a.library.get(one).play, name: "Renamed" });
+  a.library.remove(two);
+  const three = a.library.add(createBlankPlay({ name: "Three" })).id;
+  a.library.flush();
+
+  assert.deepEqual(b.library.sync(), []);
+  assert.deepEqual([...b.library.names()], ["Renamed", "Three"]);
+  assert.deepEqual(b.outside.map((o) => [o.id, !!o.before, !!o.after]).sort(), [[one, true, true], [two, true, false], [three, false, true]].sort());
+  assert.deepEqual(b.library.sync(), []);
+  assert.equal(b.outside.length, 3, "and only once");
+  b.library.saveSetting("speed", 1);
+  b.library.flush();
+  assert.equal(openTab(storage).library.list().length, 2, "looking changes nothing that is stored");
+});
+
+test("Tabs: a play in use here waits, and changing it then keeps both", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const { id } = a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const b = openTab(storage);
+  b.held = id;
+  a.library.update(id, moved(a.library, id, -20));
+  a.library.flush();
+  assert.deepEqual(b.library.sync([id]), [id]);
+  assert.notEqual(dxOf(b.library, id), -20, "nothing moves while it is in use");
+  b.held = null;
+  assert.deepEqual(b.library.sync([id]), []);
+  assert.equal(dxOf(b.library, id), -20);
+
+  a.library.update(id, moved(a.library, id, -21));
+  a.library.flush();
+  b.library.update(id, moved(b.library, id, -5));
+  assert.deepEqual(b.library.sync(), [], "one with changes waiting here is left for the save");
+  assert.equal(dxOf(b.library, id), -5);
+  b.library.flush();
+  assert.equal(b.clashes.length, 1);
+  assert.equal(dxOf(b.library, b.clashes[0].copy.id), -5);
+
+  a.library.sync();
+  b.library.update(id, moved(b.library, id, -12));
+  b.library.flush();
+  a.library.update(id, moved(a.library, id, -12));
+  a.library.flush();
+  assert.equal(a.clashes.length, 0, "the same change made twice needs no copy");
+});
+
+test("Tabs: deleting in one tab and changing in another loses neither", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const { id } = a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const b = openTab(storage);
+
+  a.library.update(id, moved(a.library, id, -20));
+  a.library.flush();
+  b.library.remove(id);
+  b.library.flush();
+  assert.deepEqual(b.clashes.pop(), { id, name: "Mesh", copy: null, deleted: false });
+  assert.equal(dxOf(b.library, id), -20, "a play changed elsewhere is not deleted");
+  assert.equal(dxOf(openTab(storage).library, id), -20);
+
+  const gone = a.library.remove(id);
+  a.library.flush();
+  b.library.update(id, moved(b.library, id, -7));
+  b.library.flush();
+  const { copy, deleted } = b.clashes.pop();
+  assert.equal(deleted, true);
+  assert.equal(copy.play.name, "Mesh");
+  assert.notEqual(copy.id, id);
+  a.library.restore(gone);
+  a.library.flush();
+  assert.equal(a.clashes.length, 0, "undoing the delete brings back the first tab's play");
+  const c = openTab(storage).library;
+  assert.deepEqual([dxOf(c, id), dxOf(c, copy.id)], [-20, -7]);
+});
+
+test("Tabs: a clash with no room left keeps this tab's version on screen", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const { id } = a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const b = openTab(storage);
+  a.library.update(id, moved(a.library, id, -20));
+  a.library.flush();
+  storage.limit = 0;
+  b.library.update(id, moved(b.library, id, -7));
+  b.library.flush();
+  const { copy } = b.clashes[0];
+  assert.equal(b.library.status, "full");
+  assert.equal(dxOf(b.library, copy.id), -7);
+  assert.equal(dxOf(openTab(storage).library, id), -20);
+  storage.limit = Infinity;
+  b.library.flush();
+  assert.equal(b.library.status, "saved");
+  assert.equal(dxOf(openTab(storage).library, copy.id), -7);
+});
+
+test("Tabs: each tab reopens its own play, and a setting changed in one is kept by the other", () => {
+  const storage = createStorage();
+  const own = [createStorage(), createStorage()];
+  const [a, b] = own.map((tab) => openLibrary(storage, { openTabStorage: () => tab }).library);
+  a.rememberPlay("first");
+  b.rememberPlay("second");
+  assert.deepEqual(openLibrary(storage, { openTabStorage: () => own[0] }).library.lastPlays(), ["first", "second"]);
+  assert.deepEqual(openLibrary(storage, { openTabStorage: () => { throw new Error("denied"); } }).library.lastPlays(), ["second"]);
+  a.saveSetting("speed", 1);
+  b.saveSetting("other", true);
+  a.saveSetting("speed", 0.5);
+  assert.deepEqual(JSON.parse(storage.getItem(SETTINGS_KEY)), { version: 1, lastPlay: "second", speed: 0.5, other: true });
+});
+
+test("Library: deleting a play when storage is full saves the work that was waiting, here or in another tab", () => {
+  const storage = createStorage();
+  const a = openTab(storage);
+  const b = openTab(storage);
+  const ids = ["One", "Two", "Three"].map((name) => a.library.add(createBlankPlay({ name })).id);
+  a.library.flush();
+  b.library.sync();
+  const used = [...storage.data].reduce((sum, [k, v]) => sum + k.length + v.length, 0);
+  storage.limit = used + 5;
+  const longer = (name) => ({ ...a.library.get(ids[0]).play, name });
+  const stored = () => JSON.parse(storage.getItem(PLAY_PREFIX + ids[0])).play.name;
+
+  a.library.update(ids[0], longer("Waiting for room"));
+  assert.equal(a.library.flush(), "full");
+  a.library.remove(ids[1]);
+  assert.equal(a.library.flush(), "saved");
+  assert.equal(stored(), "Waiting for room");
+
+  storage.limit = [...storage.data].reduce((sum, [k, v]) => sum + k.length + v.length, 0) + 5;
+  a.library.update(ids[0], longer("Waiting for room once more"));
+  assert.equal(a.library.flush(), "full");
+  a.library.sync();
+  assert.equal(a.isWaiting(), false, "nothing has changed, so nothing is tried");
+  b.library.sync();
+  b.library.remove(ids[2]);
+  b.library.flush();
+  a.library.sync();
+  a.tick();
+  assert.equal(a.library.status, "saved");
+  assert.equal(stored(), "Waiting for room once more");
+});
+
+test("Tabs: two new plays that took the same name end up with two names, the same ones in both tabs", () => {
+  for (const second of [1000, 1007]) {
+    const storage = createStorage();
+    let clock = 1000;
+    const [a, b] = [openTab(storage, { now: () => clock }), openTab(storage, { now: () => clock })];
+    const one = a.library.add(createBlankPlay({ name: "My Smash" })).id;
+    clock = second;
+    const two = b.library.add(createBlankPlay({ name: "My Smash" })).id;
+    b.library.flush();
+    a.library.flush();
+    for (let i = 0; i < 2; i++) for (const t of [a, b]) t.library.sync(), t.library.flush();
+    const names = (t) => [one, two].map((id) => t.library.get(id).play.name).sort();
+    assert.deepEqual(names(a), ["My Smash", "My Smash 2"]);
+    assert.deepEqual(names(b), names(a));
+    assert.deepEqual(names(openTab(storage)), names(a));
+    if (second > 1000) assert.equal(a.library.get(one).play.name, "My Smash", "the first one keeps it");
+  }
+
+  const storage = createStorage();
+  const [a, b] = [openTab(storage), openTab(storage)];
+  for (const t of [a, b]) t.library.add(createBlankPlay({ name: "My Play 3" }));
+  for (const t of [a, b]) t.library.flush();
+  assert.deepEqual([...b.library.names()].sort(), ["My Play 3", "My Play 4"]);
+  a.library.add(createBlankPlay({ name: "Mesh" }));
+  a.library.flush();
+  const { id } = b.library.add(createBlankPlay({ name: "Mesh" }), { named: true });
+  b.library.flush();
+  b.library.sync();
+  assert.equal(b.library.get(id).play.name, "Mesh", "a name a coach typed is left alone");
+});
+
+test("Tabs: a play brought back in another tab keeps its name", () => {
+  const storage = createStorage();
+  const [a, b] = [openTab(storage), openTab(storage)];
+  const { id } = a.library.add(createBlankPlay({ name: "My Play 1" }));
+  a.library.flush();
+  b.library.sync();
+  for (let i = 0; i < 2; i++) {
+    a.library.remove(id);
+    a.library.flush();
+    const gone = b.library.get(id);
+    b.library.sync();
+    b.library.restore(gone);
+    b.library.flush();
+    a.library.sync();
+    a.library.flush();
+    b.library.sync();
+    for (const t of [a, b]) assert.deepEqual([...t.library.names()], ["My Play 1"]);
+  }
+});
+
+test("Tabs: every tab lists the plays in the same order, oldest first", () => {
+  const storage = createStorage();
+  let clock = 0;
+  const [a, b] = [openTab(storage, { now: () => ++clock }), openTab(storage, { now: () => ++clock })];
+  const ids = [a, b, a, b].map((t, i) => t.library.add(createBlankPlay({ name: `Play ${i}` })).id);
+  b.library.flush();
+  a.library.flush();
+  for (const t of [a, b]) t.library.sync();
+  const back = a.library.remove(ids[1]);
+  a.library.restore(back);
+  for (const t of [a, b, openTab(storage)]) assert.deepEqual(t.library.list().map((e) => e.id), ids);
+});
+
+test("Names: flipping or copying a play with a long name keeps all of it, now and after a reload", () => {
+  const storage = createStorage();
+  const { library } = openLibrary(storage);
+  const long = "Trips Bunch Wide Y Leak Throwback Off Play Actio";
+  assert.equal(long.length, 48, "the most the name field takes");
+  const flipped = mirrorPlay(createBlankPlay({ name: long }));
+  assert.equal(flipped.name, `${long} (Flipped)`);
+  assert.equal(mirrorPlay(flipped).name, long);
+  const full = "A".repeat(60);
+  assert.equal(mirrorPlay(createBlankPlay({ name: full })).name, full, "a name with no room for the ending stays as it is");
+  const copy = createBlankPlay({ name: uniqueName(nameWith(flipped.name, " copy"), new Set()) });
+  const ids = [flipped, copy].map((p) => library.add(p).id);
+  library.flush();
+  const again = openLibrary(storage).library;
+  assert.deepEqual(ids.map((id) => again.get(id).play.name), [flipped.name, copy.name]);
+});
+
+test("Library: a play that could not be read back is never written", () => {
+  const storage = createStorage();
+  const { library } = openLibrary(storage);
+  const play = createBlankPlay();
+  const { id } = library.add(play);
+  library.flush();
+  const stored = storage.getItem(PLAY_PREFIX + id);
+  play.assignments.p7 = { role: "route", route: { pts: [null] } };
+  library.update(id, play);
+  library.flush();
+  assert.notEqual(library.status, "saved");
+  assert.equal(storage.getItem(PLAY_PREFIX + id), stored);
+});
+
+test("Names: a second play of the same name gets a number and stays short", () => {
+  const long = "A".repeat(60);
+  assert.equal(uniqueName("Mesh", new Set()), "Mesh");
+  assert.equal(uniqueName("Mesh", new Set(["Mesh", "Mesh 2"])), "Mesh 3");
+  assert.equal(uniqueName(long, new Set([long])).length, 62);
+  assert.equal(uniqueName("A".repeat(80), new Set(["A".repeat(64)])), `${"A".repeat(62)} 2`);
+  const play = starterPlays()[0];
+  assert.equal(mirrorPlay(mirrorPlay(play)).name, play.name);
+});
+
+test("Assignments: the hot throw follows the reads, and nobody without a route is in them", () => {
+  const play = starterPlays()[2];
+  const node = passOf(play);
+  const [first, ...rest] = node.reads;
+  setReads(play, rest);
+  assert.ok(![...node.reads, node.hotId, node.checkdownId].includes(first));
+  assert.equal(node.hotId, rest[0]);
+  play.assignments[rest[0]] = { role: "block", block: { kind: "passPro", dir: 0 } };
+  play.assignments[rest[1]].route.pts = [];
+  tidyReads(play);
+  assert.ok(![...node.reads, node.hotId, node.checkdownId].some((id) => id === rest[0] || id === rest[1]));
+  setReads(play, []);
+  assert.equal(node.hotId, null);
+  assert.equal(node.checkdownId, null);
+});
+
+test("Assignments: a run has one man with the ball and he is a back unless told otherwise", () => {
+  const play = starterPlays()[0];
+  play.playType = "run";
+  assert.equal(matchPlayType(play).pos, "RB");
+  const h = play.players.find((p) => p.label === "H");
+  giveBall(play, h);
+  assert.equal(runnerOf(play), h);
+  assert.equal(Object.values(play.assignments).filter((a) => a.role === "runner").length, 1);
+  assert.equal(runSandboxPlay(play, { ...SETUP, seed: 1002 }).result.carrierId, h.id);
+  play.playType = "pass";
+  assert.equal(matchPlayType(play), null);
+  assert.equal(runnerOf(play), null);
+});
+
+test("Page: every module the page needs is loaded early, and nothing else", () => {
+  const html = fs.readFileSync(path.join(ROOT, "playbook", "index.html"), "utf8");
+  const at = (href) => path.resolve(ROOT, "playbook", href);
+  const listed = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((m) => at(m[1]));
+  const entry = at(html.match(/<script type="module" src="([^"]+)"/)[1]);
+  const needed = new Set();
+  const visit = (file) => {
+    if (needed.has(file)) return;
+    needed.add(file);
+    for (const m of fs.readFileSync(file, "utf8").matchAll(/^(?:import|export)[^;]*?from "(\.[^"]+)";/gm)) visit(path.resolve(path.dirname(file), m[1]));
+  };
+  visit(entry);
+  needed.delete(entry);
+  const names = (files) => [...files].map((f) => path.relative(ROOT, f)).sort();
+  assert.deepEqual(names(listed), names(needed));
+});
