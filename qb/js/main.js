@@ -1841,8 +1841,8 @@ function frame(now) {
   if (s && s === app.state && !app.paused) {
     flow.tick(dtReal, now);
     if (s.phase === "presnap" && flow.keyPending()) {
-      keyWait += dtReal;
-      if (keyWait >= SLOW_BUILD_MS / 1000) {
+      keyWait += Math.min(1000, Math.max(0, gap));
+      if (keyWait >= SLOW_BUILD_MS) {
         keyWait = 0;
         const ask = app.keying;
         const close = () => {
