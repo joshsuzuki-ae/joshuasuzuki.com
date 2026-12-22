@@ -19,7 +19,9 @@ export const app = {
   tool: "select", // "select" | "route" | "motion" | "run"
   selectedId: "p7",
   vertex: null, // { playerId, kind: "route" | "run" | "motion", idx }
-  drawing: null, // the path being drawn click by click: { playerId, kind }
+  // The path being drawn click by click: { playerId, kind, done }. Once it is
+  // done it stays here, so its dots still work, until something else is picked.
+  drawing: null,
   gesture: null, // the press in progress on the board
   pen: null, // the line from the path's end to the pointer
   touch: false,

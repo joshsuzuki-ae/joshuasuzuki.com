@@ -10,6 +10,7 @@ const REACH = { mouse: { player: 16, dot: 13, drag: 3 }, touch: { player: 26, do
 const OTHER_MAN = 14;
 const PAST_LINE = 0.5;
 const MARK_MS = 700;
+const DOUBLE_MS = 500;
 
 const round1 = (v) => Math.round(v * 10) / 10;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -22,6 +23,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   const { vp } = board;
   let rect = null;
   let markTimer = 0;
+  let endedAt = 0;
 
   const at = (ev) => {
     if (!rect) rect = canvas.getBoundingClientRect();
@@ -63,7 +65,14 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
     return best;
   }
 
-  const isDrawing = () => !!app.drawing && app.drawing.playerId === app.selectedId && app.drawing.kind === app.tool;
+  // The selected man's path was drawn since the tool was picked, so its dots work.
+  const isLive = () => !!app.drawing && app.drawing.playerId === app.selectedId && app.drawing.kind === app.tool;
+  const isDrawing = () => isLive() && !app.drawing.done;
+
+  function endPath() {
+    if (app.drawing) app.drawing.done = true;
+    app.pen = null;
+  }
 
   // With a path tool, how near a press must be to a man to mean him and not a
   // point of the path. A finger's usual reach is several yards of a small board,
@@ -87,12 +96,12 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
 
   // What a press means. With Move, the nearest thing within reach. With a path
   // tool, a point of the path unless it is right on a man or on a dot of the path
-  // being drawn. The dots of the path it replaces do not count.
+  // just drawn. The dots of an older path, which it replaces, do not count.
   function under(pt) {
     const moving = app.tool === "select";
     const y = fieldY(vp, pt.y) - LOS;
     const player = nearestPlayer(pt, moving ? () => reach().player : (p) => reachWhileDrawing(p, y));
-    const dot = moving ? nearestDot(pt, reach().dot, ["route", "run", "motion"]) : isDrawing() ? nearestDot(pt, Math.max(8, Math.min(reach().dot, vp.scale * 0.9)), [app.tool]) : null;
+    const dot = moving ? nearestDot(pt, reach().dot, ["route", "run", "motion"]) : isLive() ? nearestDot(pt, Math.max(8, Math.min(reach().dot, vp.scale * 0.9)), [app.tool]) : null;
     if (dot && (!player || dot.d <= player.d)) return { dot };
     return player ? { player } : null;
   }
@@ -133,7 +142,7 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   // Clears the way for a new path and returns its empty list of points.
   function startPath(p, kind) {
     const { spec } = app;
-    app.drawing = { playerId: p.id, kind };
+    app.drawing = { playerId: p.id, kind, done: false };
     if (kind === "motion") {
       const trigger = motionStep(p.id)?.trigger || "snapAtEnd";
       const step = { kind: "motion", playerId: p.id, trigger, path: [] };
@@ -280,8 +289,13 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
       const p = app.spec.players.find((q) => q.id === g.playerId);
       g.moved = p.align.dx !== g.fromDx || p.align.dy !== g.fromDy;
     } else if (!g.moved && app.tool === g.pathKind && g.idx === pathPoints(g.playerId, g.pathKind).length - 1) {
-      // A click on the last dot ends the path.
-      app.drawing = null;
+      // A click on the last dot ends the path, and a later one picks it up again.
+      // The second click of a double click does neither.
+      const now = performance.now();
+      if (!app.drawing.done) {
+        endPath();
+        endedAt = now;
+      } else if (now - endedAt > DOUBLE_MS) app.drawing.done = false;
       select();
     }
     if (g.moved) commit({ note: g.note });
@@ -323,5 +337,5 @@ export function wirePointer({ canvas, board, scene, redraw, preview, commit, rel
   window.addEventListener("scroll", forgetRect, { passive: true, capture: true });
   window.addEventListener("resize", forgetRect);
 
-  return { step, nudge, forgetRect, isDrawing };
+  return { step, nudge, forgetRect, isDrawing, isLive, endPath };
 }

@@ -234,13 +234,19 @@ function openPointer(t, width, height) {
   const board = createBoard(canvas, { ballX: BALL_X, los: LOS, togo: 10 });
   board.resize(width, height, 1);
   const nothing = () => {};
-  wirePointer({ canvas, board, scene: createScene(), redraw: nothing, preview: nothing, commit: nothing, release: nothing, select: nothing, reset: nothing, say: nothing });
+  const pointer = wirePointer({ canvas, board, scene: createScene(), redraw: nothing, preview: nothing, commit: nothing, release: nothing, select: nothing, reset: nothing, say: nothing });
   const tap = (dx, dy, pointerType, off = 0) => {
     const ev = { button: 0, pointerId: 1, pointerType, clientX: screenX(board.vp, BALL_X + dx) + off, clientY: screenY(board.vp, LOS + dy) + off };
     heard.pointerdown(ev);
     heard.pointerup(ev);
   };
-  return { board, tap };
+  const drag = (from, to, pointerType) => {
+    const at = ([dx, dy]) => ({ button: 0, pointerId: 1, pointerType, clientX: screenX(board.vp, BALL_X + dx), clientY: screenY(board.vp, LOS + dy) });
+    heard.pointerdown(at(from));
+    heard.pointermove(at(to));
+    heard.pointerup(at(to));
+  };
+  return { board, tap, drag, pointer };
 }
 
 test("Drawing: a new route follows the taps on every size of board, whatever was there before", (t) => {
@@ -278,8 +284,49 @@ test("Drawing: a new route follows the taps on every size of board, whatever was
     tap(h.align.dx, 6, pointerType);
     tap(h.align.dx, 12, pointerType);
     tap(h.align.dx, 12, pointerType);
-    assert.equal(app.drawing, null, "a tap on the last dot ends the path");
+    assert.equal(app.drawing.done, true, "a tap on the last dot ends the path");
     assert.deepEqual([x, h].map((p) => app.spec.assignments[p.id].route.pts.length), [1, 2]);
+  }
+});
+
+test("Drawing: a finished route stays until the next one is started, and its last dot picks it up again", (t) => {
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  for (const [width, height, pointerType] of [[374, 420, "touch"], [560, 270, "touch"], [900, 640, "mouse"]]) {
+    const { tap, drag, pointer } = openPointer(t, width, height);
+    app.spec = createBlankPlay();
+    app.vertex = app.drawing = null;
+    app.tool = "route";
+    const x = app.spec.players.find((p) => p.label === "X");
+    app.selectedId = x.id;
+    const { dx } = x.align;
+    const ups = () => app.spec.assignments[x.id].route.pts.map((q) => Math.round(q.dy));
+    const click = (dy, wait = 2000) => {
+      clock += wait;
+      tap(dx, dy, pointerType);
+    };
+    click(6);
+    click(10);
+    click(10);
+    click(10, 150);
+    assert.deepEqual(ups(), [6, 10], "a double click on the last dot ends the route and keeps it");
+    assert.equal(pointer.isDrawing(), false);
+    clock += 2000;
+    drag([dx, 10], [dx, 13], pointerType);
+    assert.deepEqual(ups(), [6, 13], "a dot of the finished route can be dragged");
+    assert.equal(pointer.isDrawing(), false);
+    click(13);
+    click(17);
+    assert.deepEqual(ups(), [6, 13, 17], "a click on the last dot adds to the route again");
+    pointer.endPath();
+    drag([dx, 6], [dx, 4], pointerType);
+    assert.deepEqual(ups(), [4, 13, 17], "also after ending it with a key");
+    click(9);
+    assert.deepEqual(ups(), [9], "a click on the field starts a new one");
+    app.drawing = null;
+    click(9);
+    click(14);
+    assert.deepEqual(ups(), [9, 14], "the dots of an older route do not catch the first click");
   }
 });
 
@@ -662,6 +709,26 @@ test("Tabs: two new plays that took the same name end up with two names, the sam
   b.library.flush();
   b.library.sync();
   assert.equal(b.library.get(id).play.name, "Mesh", "a name a coach typed is left alone");
+});
+
+test("Tabs: a play brought back in another tab keeps its name", () => {
+  const storage = createStorage();
+  const [a, b] = [openTab(storage), openTab(storage)];
+  const { id } = a.library.add(createBlankPlay({ name: "My Play 1" }));
+  a.library.flush();
+  b.library.sync();
+  for (let i = 0; i < 2; i++) {
+    a.library.remove(id);
+    a.library.flush();
+    const gone = b.library.get(id);
+    b.library.sync();
+    b.library.restore(gone);
+    b.library.flush();
+    a.library.sync();
+    a.library.flush();
+    b.library.sync();
+    for (const t of [a, b]) assert.deepEqual([...t.library.names()], ["My Play 1"]);
+  }
 });
 
 test("Tabs: every tab lists the plays in the same order, oldest first", () => {

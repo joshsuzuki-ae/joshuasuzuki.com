@@ -277,7 +277,7 @@ export function wireInspector({ edit }) {
       const releaseDelay = app.spec.assignments[p.id]?.route?.releaseDelay || 0;
       app.spec.assignments[p.id] = { role: "route", route: { releaseDelay, pts } };
       app.vertex = { playerId: p.id, idx: pts.length - 1, kind: "route" };
-      app.drawing = null;
+      app.drawing = { playerId: p.id, kind: "route", done: true };
     });
   });
 

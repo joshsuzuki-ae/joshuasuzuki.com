@@ -36,6 +36,7 @@ export function wirePlays({ library, show }) {
     toast: $("[data-toast]"),
     toastText: $("[data-toast-text]"),
     toastAction: $("[data-toast-action]"),
+    toastClose: $("[data-toast-close]"),
     modal: $("[data-json-modal]"),
     modalTitle: $("[data-json-title]"),
     modalText: $("[data-json-text]"),
@@ -63,7 +64,7 @@ export function wirePlays({ library, show }) {
 
   function say(text, { label = "", action = null, ms = NOTE_MS } = {}) {
     clearTimeout(toastTimer);
-    if (kept && !action) [label, action] = kept.action ? ["Bring it back", kept.action] : ["OK", hideToast];
+    if (kept?.action && !action) [label, action] = ["Bring it back", kept.action];
     toastAction = action;
     setText(dom.toastText, kept ? `${kept.text} ${text}`.trim() : text);
     setText(dom.toastAction, label);
@@ -137,7 +138,7 @@ export function wirePlays({ library, show }) {
   }
 
   // Everything needed to put a play back exactly as it is now.
-  const snapshot = () => ({ id: app.playId, spec: clonePlay(app.spec), changed: app.changed, entry: library.get(app.playId) });
+  const snapshot = () => ({ id: app.playId, spec: clonePlay(app.spec), changed: app.changed, entry: library.get(app.playId), drawing: app.drawing });
 
   // `gone` is what Undo can still bring back once this play is open.
   function open(ids, gone = []) {
@@ -146,6 +147,7 @@ export function wirePlays({ library, show }) {
     app.playId = source.id;
     app.spec = clonePlay(source);
     app.changed = false;
+    app.drawing = null;
     current = opened = snapshot();
     past.length = future.length = 0;
     past.push(...gone);
@@ -159,7 +161,8 @@ export function wirePlays({ library, show }) {
   function remember(merge = "") {
     const at = performance.now();
     const joins = merge && merge === lastMerge && at - lastAt < MERGE_MS && past.length;
-    if (!joins) past.push(current);
+    // Whether its path was still being drawn may change later, so a step has its own copy.
+    if (!joins) past.push({ ...current, drawing: current.drawing && { ...current.drawing } });
     if (past.length > MAX_UNDO) past.shift();
     future.length = 0;
     lastMerge = merge;
@@ -211,7 +214,7 @@ export function wirePlays({ library, show }) {
     library.rememberPlay(to.id);
     renderList();
     syncButtons();
-    show({});
+    show({ drawing: to.drawing });
   }
 
   function undo() {
@@ -469,6 +472,7 @@ export function wirePlays({ library, show }) {
   dom.restore.addEventListener("click", restoreStarter);
   $("[data-duplicate-play]").addEventListener("click", duplicate);
   dom.toastAction.addEventListener("click", runToast);
+  dom.toastClose.addEventListener("click", hideToast);
   dom.menuButton.addEventListener("click", () => setMenu(dom.menu.hidden));
   document.addEventListener("pointerdown", (ev) => {
     if (!dom.menu.hidden && !ev.target.closest(".menu")) setMenu(false);

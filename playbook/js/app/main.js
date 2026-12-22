@@ -54,7 +54,7 @@ const library = createLibrary({
   onStatus: (s) => plays?.renderStatus(s),
   // Nothing changes under a drag, and the play on screen also waits for a path
   // being drawn or a play being watched.
-  isHeld: (id) => !!app.gesture || (id === app.playId && (!!app.drawing || app.mode !== "design")),
+  isHeld: (id) => !!app.gesture || (id === app.playId && (pointer.isDrawing() || app.mode !== "design")),
   onOutside: (changes, renamed) => plays.takeOutside(changes, renamed),
   onClash: (clash) => plays.takeClash(clash),
 });
@@ -79,7 +79,7 @@ function paint(now) {
   view.reveal = app.mode === "replay" && app.showReveal;
   ui.selectedId = app.selectedId;
   ui.vertex = app.vertex;
-  ui.armed = app.tool !== "select" && !pointer.isDrawing() ? app.tool : null;
+  ui.armed = app.tool !== "select" && !pointer.isLive() ? app.tool : null;
   ui.pen = app.pen;
   ui.movingId = app.movingId;
   ui.touch = app.touch;
@@ -155,10 +155,10 @@ function select() {
   redraw();
 }
 
-function showPlay({ opened = false }) {
+function showPlay({ opened = false, drawing = null }) {
   if (opened || !app.spec.players.some((p) => p.id === app.selectedId)) app.selectedId = app.spec.players[7].id;
   app.vertex = null;
-  app.drawing = null;
+  app.drawing = drawing;
   app.pen = null;
   toDesign();
   refresh();
@@ -193,6 +193,7 @@ function syncHint() {
   dom.hint.classList.toggle("is-basic", app.tool === "select");
   if (app.tool === "select") setText(dom.hint, "Drag a player from spot to spot, or drag a dot to bend his path. Arrow keys move him one yard, and [ and ] pick another man.");
   else if (pointer.isDrawing()) setText(dom.hint, `Click to add to ${label}'s ${name}. Press Enter or click the last dot to finish.`);
+  else if (pointer.isLive()) setText(dom.hint, `Click the last dot to add to it, or the field to draw ${label} a new ${name}.`);
   else setText(dom.hint, `Click the field to draw ${label} a new ${name}, or click another player.`);
 }
 
@@ -236,8 +237,7 @@ function runPlay() {
   app.run = createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: app.noFlags, seed: 1000 + app.runSeed, down: 1, togo: TOGO });
   app.live = createLiveRun(app.run);
   app.playing = false;
-  app.drawing = null;
-  app.pen = null;
+  pointer.endPath();
   app.vertex = null;
   lastFrame = 0;
   setMode("live");
@@ -430,10 +430,9 @@ function onKey(ev) {
     else togglePlaying();
   } else if (!design && (key === "r" || ev.key === "Escape")) {
     reset();
-  } else if (design && app.drawing && (ev.key === "Enter" || ev.key === "Escape")) {
+  } else if (design && pointer.isDrawing() && (ev.key === "Enter" || ev.key === "Escape")) {
     if (ownsKey(ev.target)) return;
-    app.drawing = null;
-    app.pen = null;
+    pointer.endPath();
     select();
   } else if (design && (ev.key === "Delete" || ev.key === "Backspace")) {
     if (!inspector.removeDot()) return;

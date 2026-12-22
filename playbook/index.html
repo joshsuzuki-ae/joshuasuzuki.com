@@ -104,10 +104,6 @@
             <canvas class="chalk-canvas" data-canvas tabindex="0" role="application" aria-label="Football field. Arrow keys move the selected player one yard. Left and right brackets pick another player."></canvas>
             <div class="result-banner" data-result-banner role="status" hidden></div>
             <div class="canvas-hint" data-canvas-hint></div>
-            <div class="toast" data-toast role="status" hidden>
-              <span data-toast-text></span>
-              <button type="button" class="btn btn-toast" data-toast-action hidden></button>
-            </div>
           </div>
 
           <div class="dock">
@@ -311,6 +307,12 @@
             </div>
           </section>
         </aside>
+
+        <div class="toast" data-toast role="status" hidden>
+          <span class="toast-text" data-toast-text></span>
+          <button type="button" class="btn btn-toast" data-toast-action hidden></button>
+          <button type="button" class="btn btn-quiet toast-close" data-toast-close aria-label="Close this note">&times;</button>
+        </div>
       </main>
     </div>
 

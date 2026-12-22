@@ -220,14 +220,15 @@ export function createLibrary({
   }
 
   // Two tabs can choose the same name for a new play at the same moment. The one
-  // made later takes another, in the tab that made it, so both tabs agree.
+  // made later takes another, in the tab that made it, so both tabs agree. A play
+  // another tab brought back is not a second one.
   function settleNames(changes) {
     const renamed = [];
     for (const { before, after } of changes) {
       if (before || !after) continue;
       for (const id of namedHere) {
         const e = entries.get(id);
-        if (!e || e.play.name !== after.play.name || e.made < after.made || (e.made === after.made && id < after.id)) continue;
+        if (!e || id === after.id || e.play.name !== after.play.name || e.made < after.made || (e.made === after.made && id < after.id)) continue;
         const from = e.play.name;
         const to = nextName(from, names());
         e.play = { ...e.play, name: to };
