@@ -688,14 +688,13 @@ function paintBoard(canvas, home, away, snap) {
 // --- ONE MESH FOR THE BUILDING ---
 // Everything round the field that stands still is one mesh in one material:
 // the stands and their boards, the steel, the lamps, the goalposts and the
-// flags, and the sky behind them, so that all of it is one draw call. Each
-// surface below keeps its own color (`uTint`, set in setTheme) and says which
-// picture it wears and how it is lit.
+// flags, so that all of it is one draw call. Each surface below keeps its own
+// color (`uTint`, set in setTheme) and says which picture it wears and how it
+// is lit.
 const PLAIN = 1; // Its own color, whatever the light.
 const AS_PAINTED = 2; // And not toned down with the rest of the picture.
 const NO_HAZE = 4;
 const ROOMS = 8; // Lit from inside once the lights are on.
-const SKY = 16;
 const PICTURES = ["wall", "crowd", "upper", "ribbon", "suite", "board", "lamp"];
 const SURFACES = {
   wall: { picture: "wall" },
@@ -720,22 +719,8 @@ const SURFACES = {
   streamer: { light: PLAIN },
   post: { color: 0xf2c200 },
   pylon: { color: 0xff6a13 },
-  sky: { light: SKY },
 };
 const SURFACE_NAMES = Object.keys(SURFACES);
-
-const SKY_GLSL = `uniform vec3 uSun; uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uGlow; uniform float uGlowAmt;
-  vec3 skyColor(vec3 way){
-    vec3 d = normalize(way);
-    float h = clamp(d.z, 0.0, 1.0);
-    vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.22, h));
-    c = mix(c, uZenith, smoothstep(0.18, 0.85, h));
-    float s = max(dot(d, uSun), 0.0);
-    c += uGlow * uGlowAmt * (pow(s, 18.0) + pow(s, 400.0) * 8.0);
-    if (d.z < 0.0) c = mix(uHorizon * 0.8, uHorizon * 0.25, smoothstep(0.0, -0.2, d.z));
-    return c;
-  }
-`;
 
 // Puts `text` in a three.js shader in place of `at` (or after it, with
 // `after`), and says so if a new three.js no longer has it there.
@@ -744,59 +729,84 @@ function splice(source, at, text, after = false) {
   return source.replace(at, () => (after ? `${at}\n${text}` : text));
 }
 
+// The building fills half of a phone's screen, so each of its pixels is one
+// picture read, toned and hazed like the rest of the frame, and no more. Its
+// light is worked out at its corners, the way three.js does it for each pixel
+// of a Lambert material: every face is flat, or nearly, and no shadow falls
+// on it, so it comes to the same colors.
 function bowlMaterial(uniforms, clothSteps) {
-  const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
-  m.customProgramCacheKey = () => "bowl";
-  m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms);
-    const shared = `
-      varying vec2 vAt;
-      varying vec3 vFromMiddle;
-      flat varying vec3 vTint;
-      flat varying vec2 vLook;
-    `;
-    let v = shader.vertexShader;
-    v = splice(v, "void main() {", `${shared}
+  const shared = `
+    varying vec2 vAt;
+    varying vec3 vFront; // The color of the side that faces out, and of the other one.
+    varying vec3 vBack;
+    varying vec2 vLook; // Its picture, and 1 if that is shown as painted.
+  `;
+  return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    lights: true,
+    fog: true,
+    uniforms: { ...THREE.UniformsUtils.merge([THREE.UniformsLib.lights, THREE.UniformsLib.fog]), ...uniforms },
+    vertexShader: `
+      #include <common>
+      #include <fog_pars_vertex>
+      #include <lights_pars_begin>
+      ${shared}
       attribute vec4 look; // Its surface, that surface's picture and light, and the step of the cloth it hangs on (from 1).
       uniform vec3 uTint[${SURFACE_NAMES.length}];
       uniform vec3 uCloth[${clothSteps}];
-      void main() {`);
-    v = splice(v, "#include <begin_vertex>", `
-      if (look.w > 0.5) transformed += uCloth[int(look.w + 0.5) - 1];
-      vAt = uv;
-      vFromMiddle = transformed - vec3(${CENTER_X.toFixed(4)}, 50.0, 0.0);
-      vTint = uTint[int(look.x + 0.5)];
-      vLook = look.yz;
-    `, true);
-    shader.vertexShader = v;
-    let f = shader.fragmentShader;
-    // (The gradients are taken before the pictures are told apart, and handed
-    // over: asked for inside a branch, some drivers read all seven.)
-    f = splice(f, "void main() {", `${shared}
-      ${PICTURES.map((p) => `uniform sampler2D u_${p};`).join("\n")}
       uniform float uRooms;
-      ${SKY_GLSL}
+      uniform samplerCube uAround;
+      uniform vec2 uAroundAmt; // How bright, and which of its levels is the blurred one.
+      vec3 lit(vec3 inView, vec3 inWorld) {
+        vec3 light = ambientLightColor + PI * uAroundAmt.x * textureLod(uAround, inWorld, uAroundAmt.y).rgb;
+        #if NUM_HEMI_LIGHTS > 0
+          for (int i = 0; i < NUM_HEMI_LIGHTS; i++) light += getHemisphereLightIrradiance(hemisphereLights[i], inView);
+        #endif
+        #if NUM_DIR_LIGHTS > 0
+          for (int i = 0; i < NUM_DIR_LIGHTS; i++) light += saturate(dot(inView, directionalLights[i].direction)) * directionalLights[i].color;
+        #endif
+        return light * RECIPROCAL_PI;
+      }
       void main() {
-        int light = int(vLook.y + 0.5);
-        if ((light & ${SKY}) != 0) {
-          gl_FragColor = vec4(skyColor(vFromMiddle), 1.0);
-          return;
-        }`);
-    f = splice(f, "#include <map_fragment>", `
-      vec2 across = dFdx(vAt);
-      vec2 along = dFdy(vAt);
-      int picture = int(vLook.x + 0.5);
-      vec3 texel = vec3(1.0);
-      ${PICTURES.map((p, i) => `if (picture == ${i + 1}) texel = textureGrad(u_${p}, vAt, across, along).rgb;`).join("\n else ")}
-      diffuseColor.rgb = vTint * texel;
-    `);
-    f = splice(f, "#include <emissivemap_fragment>", `if ((light & ${ROOMS}) != 0) totalEmissiveRadiance += texel * uRooms;`);
-    f = splice(f, "#include <opaque_fragment>", `if ((light & ${PLAIN}) != 0) outgoingLight = diffuseColor.rgb;\n#include <opaque_fragment>`);
-    f = splice(f, "#include <tonemapping_fragment>", `if ((light & ${AS_PAINTED}) != 0) gl_FragColor.rgb = outgoingLight;`, true);
-    f = splice(f, "#include <fog_fragment>", `if ((light & ${NO_HAZE}) == 0) {\n#include <fog_fragment>\n}`);
-    shader.fragmentShader = f;
-  };
-  return m;
+        vec3 transformed = position;
+        if (look.w > 0.5) transformed += uCloth[int(look.w + 0.5) - 1];
+        vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        vec3 tint = uTint[int(look.x + 0.5)];
+        int light = int(look.z + 0.5);
+        if ((light & ${PLAIN}) != 0) {
+          vFront = vBack = tint;
+        } else {
+          vec3 inView = normalize(normalMatrix * normal);
+          vec3 rooms = vec3((light & ${ROOMS}) != 0 ? uRooms : 0.0);
+          vFront = tint * lit(inView, normal) + rooms;
+          vBack = tint * lit(-inView, -normal) + rooms;
+        }
+        vAt = uv;
+        vLook = vec2(look.y, (light & ${AS_PAINTED}) != 0 ? 1.0 : 0.0);
+        #include <fog_vertex>
+        #ifdef USE_FOG
+          if ((light & ${NO_HAZE}) != 0) vFogDepth = 0.0;
+        #endif
+      }`,
+    // (The same picture all over a triangle, so the graphics card can go to
+    // the one read it needs and still knows how small the picture is there.)
+    fragmentShader: `
+      #include <common>
+      #include <fog_pars_fragment>
+      ${shared}
+      ${PICTURES.map((p) => `uniform sampler2D u_${p};`).join("\n")}
+      void main() {
+        vec3 color = gl_FrontFacing ? vFront : vBack;
+        int picture = int(vLook.x + 0.5);
+        ${PICTURES.map((p, i) => `if (picture == ${i + 1}) color *= texture2D(u_${p}, vAt).rgb;`).join("\n else ")}
+        gl_FragColor = vec4(color, 1.0);
+        #include <tonemapping_fragment>
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, color, vLook.y);
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
 }
 
 // Gathers shapes into the arrays one mesh is drawn from.
@@ -1616,7 +1626,17 @@ export function createStadium({ scene, renderer, small }) {
     fog: false,
     uniforms: skyU,
     vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-    fragmentShader: `varying vec3 vDir; ${SKY_GLSL} void main(){ gl_FragColor = vec4(skyColor(vDir), 1.0); }`,
+    fragmentShader: `varying vec3 vDir; uniform vec3 uSun; uniform vec3 uZenith; uniform vec3 uMid; uniform vec3 uHorizon; uniform vec3 uGlow; uniform float uGlowAmt;
+      void main(){
+        vec3 d = normalize(vDir);
+        float h = clamp(d.z, 0.0, 1.0);
+        vec3 c = mix(uHorizon, uMid, smoothstep(0.0, 0.22, h));
+        c = mix(c, uZenith, smoothstep(0.18, 0.85, h));
+        float s = max(dot(d, uSun), 0.0);
+        c += uGlow * uGlowAmt * (pow(s, 18.0) + pow(s, 400.0) * 8.0);
+        if (d.z < 0.0) c = mix(uHorizon * 0.8, uHorizon * 0.25, smoothstep(0.0, -0.2, d.z));
+        gl_FragColor = vec4(c, 1.0);
+      }`,
   });
   const skyBall = () => new THREE.SphereGeometry(1300, 32, 20);
 
@@ -1904,18 +1924,16 @@ export function createStadium({ scene, renderer, small }) {
   for (const y of [0, 100, -10, 110])
     for (const x of [0, FIELD_WIDTH]) pylonBoxes.push({ x: x + (x ? 0.07 : -0.07), y, z: 0.25, sx: 0.14, sy: 0.14, sz: 0.5 });
   for (const b of pylonBoxes) batch.box(b, "pylon");
-  // (The sky is after all it is behind, which leaves the graphics card only
-  // what still shows of it.)
-  batch.add(skyBall().translate(CENTER_X, 50, 0), "sky");
   const nearPostStart = batch.length;
   post(false);
 
   const clothAts = new Float32Array(cloths.length * CLOTH_STEPS * 3);
   const bowlU = {
-    ...skyU,
     uTint: { value: tints },
     uCloth: { value: clothAts },
     uRooms: { value: 0 },
+    uAround: { value: null },
+    uAroundAmt: { value: new THREE.Vector2() },
     u_wall: { value: wallTex },
     u_crowd: { value: crowdTex },
     u_upper: { value: upperTex },
@@ -1930,6 +1948,12 @@ export function createStadium({ scene, renderer, small }) {
   bowl.frustumCulled = false;
   bowl.renderOrder = 1;
   scene.add(bowl);
+  // (And the sky last of all, where nothing hides it.)
+  const sky = new THREE.Mesh(skyBall(), skyMat);
+  sky.position.set(CENTER_X, 50, 0);
+  sky.frustumCulled = false;
+  sky.renderOrder = 2;
+  scene.add(sky);
   const way = [0, 0, 0];
   const blow = (wind, t) => {
     let o = 0;
@@ -2175,6 +2199,8 @@ export function createStadium({ scene, renderer, small }) {
         envTex = next;
         scene.environment = envTex;
         scene.environmentIntensity = atm.env;
+        bowlU.uAround.value = envTex;
+        bowlU.uAroundAmt.value.set(atm.env, envTex.mipmaps.length - 1);
       }
     },
     update(camY, cheer = 0, now = 0, wind = null, ballY = undefined) {
