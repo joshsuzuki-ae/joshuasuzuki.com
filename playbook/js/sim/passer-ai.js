@@ -17,8 +17,14 @@ const RELEASE_Z = 2.05;
 const SHOT_FROM = 19; // yards downfield that make a throw a shot
 const SHOT_HELP = 2; // yards from the ball a second defender has to stay for it to be one on one
 const SHOTS = 0.35; // the share of snaps he takes one at his first read, covered one on one
+const GLIMPSE = 0.6; // yards more open a man has to be for him to catch sight of him out of order, under pressure
+const COVERED = 0.8; // yards of room or less that tell him at a glance that a read is not there
+const QUICK_DEEP = 28; // the farthest downfield he can get it to with no time to step into it
+const FORCES = 0.9; // the share of snaps he gives a covered man a chance at it, with only deep routes to pick from
+const SHORT = 8; // yards downfield, or less, that make a read a short one
+const CONTESTED = -0.5; // the least room he has to think he sees for that, in yards
 const ESCAPES = 0.4; // the chance, each time he looks with a rusher on him, that he slips out of the pocket
-const DIRTS = 0.35; // the chance, when he does not, that he gets it to the ground before he is hit
+const DIRTS = 0.5; // the chance, when he does not, that he gets it to the ground before he is hit
 const DIRT_REACH = 14; // the farthest receiver, in yards, whose feet he can put it at
 const RUN_ROOM = 3.5; // yards he has to picture ahead of him before he tucks it
 
@@ -58,6 +64,7 @@ export function createPasserAi(dice, profile = DEFAULT_PASSER_PROFILE) {
     feels: clamp(dice.gauss(0.6, 0.16), 0.22, 0.95),
     holds: clamp(dice.gauss(2.1, 0.3), 1.4, 2.8),
     tempo: clamp(dice.gauss(1, 0.14), 0.7, 1.35),
+    forces: dice.chance(FORCES),
   };
 }
 
@@ -323,11 +330,29 @@ function pickBest(ai, state, order, bar) {
   return best;
 }
 
-// With somebody in his face there is no time for the whole list: the hot man
-// when it is a blitz, the man he is on, the next one, and the checkdown.
+// The least covered man, for a jump ball. Only when every read is deep: with
+// somebody short to come back to he never needs one.
+function fiftyFifty(ai, state, order) {
+  let best = null;
+  let most = CONTESTED;
+  for (const id of order) {
+    const r = state.byId[id];
+    if (r.status === "check") continue;
+    const w = look(ai, state, r);
+    if (w.depth < SHORT) return null;
+    if (w.oob || w.depth > QUICK_DEEP || w.seen <= most) continue;
+    most = w.seen;
+    best = id;
+  }
+  return best;
+}
+
+// With somebody in his face there is no time for the whole list: his first
+// read (the hot man when it is a blitz), the man he is on, the next one, and
+// the checkdown.
 function quickList(ai, order, node, hot) {
   const i = Math.min(ai.readIdx, order.length - 1);
-  const ids = [hot ? node.hotId : null, order[i], order[i + 1], node.checkdownId];
+  const ids = [hot ? node.hotId : order[0], order[i], order[i + 1], node.checkdownId];
   return ids.filter((id, k) => order.includes(id) && ids.indexOf(id) === k);
 }
 
@@ -358,10 +383,14 @@ export function passerAiStep(ai, state, dt) {
       const r = state.byId[id];
       if (r.status === "check") continue;
       const w = look(ai, state, r);
-      if (w.depth < 16 && w.seen >= profile.hotBar + w.need) return cock(ai, state, id, hot ? "hot" : "pressure", true);
+      if (w.depth < QUICK_DEEP && w.seen >= profile.hotBar + w.need) return cock(ai, state, id, hot ? "hot" : "pressure", true);
     }
+    const open = pickBest(ai, state, order, profile.hotBar + GLIMPSE);
+    if (open) return cock(ai, state, open.id, "pressure", true);
     if (pressure.ttc < ai.feels) {
       if (outside(state, state.qb)) return throwAway(ai, state, "pressure");
+      const contested = ai.forces && fiftyFifty(ai, state, order);
+      if (contested) return cock(ai, state, contested, "pressure", true);
       if (t > 1.1 && findLane(state, state.qb).gain > RUN_ROOM + 1) return takeOff(ai, state);
       if (ai.dice.chance(ESCAPES)) return getOut(ai, state);
       const near = pressure.ttc < 0.45 && nearest(state, order);
@@ -387,7 +416,7 @@ export function passerAiStep(ai, state, dt) {
     // running at the coverage; a man going deep needs time to get there.
     const ready = w && (w.broke || w.depth >= 14);
     if (ready && w.seen >= profile.openBar + w.need) return cock(ai, state, id, `read${ai.readIdx + 1}`);
-    if (t - ai.lookFrom < (ready ? profile.dwell : profile.patience) * ai.tempo) return;
+    if (t - ai.lookFrom < (!ready ? profile.patience : w.seen < COVERED ? profile.dwell / 2 : profile.dwell) * ai.tempo) return;
     ai.lookFrom = t;
     if (ai.readIdx < order.length - 1) {
       ai.readIdx += 1;
@@ -402,6 +431,8 @@ export function passerAiStep(ai, state, dt) {
   const best = pickBest(ai, state, order, profile.lateBar - 0.8 * late);
   if (best) return cock(ai, state, best.id, best.id === node?.checkdownId ? "checkdown" : best.i === ai.readIdx ? `read${best.i + 1}` : "lateRead");
   if (t > drop.setTime + (order.length ? ai.holds : 0.6)) {
+    const contested = ai.forces && fiftyFifty(ai, state, order);
+    if (contested) return cock(ai, state, contested, "lateRead");
     if (findLane(state, state.qb).gain > RUN_ROOM - 1) return takeOff(ai, state);
     getOut(ai, state);
   }

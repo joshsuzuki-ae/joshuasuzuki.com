@@ -16,6 +16,7 @@ const HEADINGS = [-78, -58, -40, -25, -12, 0, 12, 25, 40, 58, 78].map((deg) => {
 
 const REACH = 0.95; // yards: a free defender can wrap him up from here
 const ARM_REACH = 0.8; // and one held by a blocker can get an arm on him
+const OWN_MAN = 0.1; // how near one of his own blockers can be before that lane looks tighter
 const LEG_DIVE = 1.7; // a chaser who can't close leaves his feet from here
 const DIVE_GAIN = 1.2; // yards a second he has to be gaining to stay up and run him down
 const TIRES_AFTER = 2.5; // seconds of running before the man with the ball starts to slow
@@ -49,6 +50,8 @@ export function findLane(state, c, guide = null, prev = null) {
     const held = isHeld(state, d);
     near.push({ x: d.x + d.vx * 0.12, y: d.y + d.vy * 0.12, held, late: 0.14 + Math.max(0, d.down), sp: d.attrs.speed * 0.8 });
   }
+  // His own blockers are in the way too, if not as badly.
+  if (state.isRunPlay) for (const b of state.blockers) if (Math.abs(b.y - c.y) < 6 && Math.abs(b.x - c.x) < 6) near.push({ x: b.x + b.vx * 0.12, y: b.y + b.vy * 0.12, held: true, own: true });
   for (const h of HEADINGS) {
     let alive = 1;
     let gain = 0;
@@ -59,7 +62,7 @@ export function findLane(state, c, guide = null, prev = null) {
       if (nx < 0.7 || nx > FIELD_WIDTH - 0.7) break;
       let gap = 9;
       for (const d of near) {
-        const reach = d.held ? 0.75 : 0.85 + Math.max(0, T - d.late) * d.sp;
+        const reach = d.own ? OWN_MAN : d.held ? 0.75 : 0.85 + Math.max(0, T - d.late) * d.sp;
         const dx = d.x - nx;
         const dy = d.y - ny;
         const g = Math.sqrt(dx * dx + dy * dy) - reach;

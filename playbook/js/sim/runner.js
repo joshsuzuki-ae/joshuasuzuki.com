@@ -28,7 +28,7 @@ import { checkPlayLegality, checkLivePassLegality } from "./nfl-rules.js";
 import { compileCustomRoute } from "./custom-routes.js";
 import { createPasserAi, passerAiStep } from "./passer-ai.js";
 import { startCarry, stepCarrier, tryTackles, pursue, outOrScored } from "./ball-carrier.js";
-import { planRunBlocks, stepRunBlocker, stepRunDefender, stepPairs, escort } from "./run-blocking.js";
+import { planRunBlocks, stepRunBlocker, stepRunDefender, stepPairs, makeRoom, escort } from "./run-blocking.js";
 import { setUpDefense, setUpDrop, stepPassDefender, stepReceiver, stepPassBlocker, stepDropback } from "./pass-play.js";
 
 export const DT = 1 / 60;
@@ -611,6 +611,7 @@ function stepLiveRun(state, dt) {
     stepRunDefender(state, d, runner, dt);
     integrate(d, dt);
   }
+  makeRoom(state, runner, dt);
   if (state.handoffDone) tryTackles(state, runner);
 }
 

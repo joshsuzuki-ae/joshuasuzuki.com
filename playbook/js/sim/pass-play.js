@@ -29,11 +29,29 @@ export function setUpDrop(style, cfg, isRunPlay) {
 // How long a block holds, as a share of what qb/js/sim/rush.js gives it, and
 // how much that differs from one rusher and snap to the next.
 const EDGE_WIN = 0.35;
-const INSIDE_WIN = 0.65;
-const WIN_SPREAD = 0.55;
+const INSIDE_WIN = 0.9;
+const WIN_SPREAD = 0.9;
 
 const PRESS_REACH = 2.4; // yards: a corner this close at the snap gets his hands on his man
 const SAFETY_FIT = 0.6; // how much a quarters safety has to believe the fake to come up for it
+
+const PICKED_UP = 3; // seconds, before the shares above, that a man picked up late is held
+const KICK_REACH = 5; // yards out a lineman with nobody goes to get an end
+
+// An end lined up outside a tight end who runs a route is still the tackle's.
+function kickOut(state) {
+  for (const d of state.rushers) {
+    if ((d.pos !== "EDGE" && d.pos !== "DL") || d.rush.blockerId) continue;
+    let b = null;
+    for (const o of state.blockers) if (o.pos === "OL" && !o.block?.rusherId && Math.abs(o.x - d.x) < (b ? Math.abs(b.x - d.x) : KICK_REACH)) b = o;
+    if (!b) continue;
+    d.rush.blockerId = b.id;
+    d.rush.phase = "approach";
+    d.rush.freeAt = null;
+    d.rush.winT = PICKED_UP * state.knobs.rushTime * exp(state.dice.gauss(0, 0.22));
+    b.block = { rusherId: d.id, engaged: false };
+  }
+}
 
 export function setUpDefense(state) {
   const { rng, drop, los } = state;
@@ -84,6 +102,7 @@ export function setUpDefense(state) {
     }
   }
   initRush(state, rng);
+  kickOut(state);
 
   // No two snaps are played alike: a rusher wins at once or not at all, a
   // cover man is a step early or late, a receiver comes off the ball clean or doesn't.
@@ -224,7 +243,7 @@ function addToRush(state, d) {
     edge: false,
     side: d.x < state.ballX ? -1 : 1,
     engagedT: 0,
-    winT: spare ? 3 * state.knobs.rushTime * blockSkill(state, spare.id) * exp(state.dice.gauss(0, 0.25)) : 0,
+    winT: spare ? PICKED_UP * state.knobs.rushTime * blockSkill(state, spare.id) * exp(state.dice.gauss(0, 0.25)) : 0,
   };
   if (spare) spare.block = { rusherId: d.id, engaged: false };
   state.rushers.push(d);
@@ -274,6 +293,64 @@ function planDeep(state) {
   for (const d of men) if (!plan.has(d.id)) pick(d, DEEP_LEND, true);
 }
 
+const CARRY_FROM = 1.5; // yards downfield a man has to be, going straight up, before an underneath man runs with him
+const CARRY_TO = 20; // and where he is let go
+const CARRY_REACH = 5; // yards to either side an underneath man will go to get on him
+const TURNS_AT = 4.5; // yards short of him the man is when he turns to run
+const SHORT = 9; // yards downfield within which another route is reason enough to stay home
+
+const straightUp = (r) => r.status === "route" && r.vy > 3.5 && r.vy > 1.6 * Math.abs(r.vx);
+
+// Which underneath zone men run with somebody: a route going straight up that
+// no deep man has takes the nearest one along, unless he has somebody short.
+function planCarry(state) {
+  const { los } = state;
+  const had = new Set(state.deepPlan.values());
+  const plan = new Map();
+  state.carryPlan = plan;
+  const under = state.defense.filter((d) => !d.rush && d.ai.assign.t === "zone" && state.zones[d.ai.assign.zone]?.kind === "under" && !(d.ai.paBite && state.t < d.ai.addOnAt));
+  const manned = new Set(state.defense.filter((d) => !d.rush && d.ai.assign.t === "man").map((d) => d.ai.assign.targetId));
+  for (const r of state.receivers) {
+    const deep = r.y - los;
+    if (!straightUp(r) || had.has(r) || manned.has(r.id) || deep < CARRY_FROM || deep > CARRY_TO) continue;
+    let best = null;
+    let least = CARRY_REACH;
+    for (const d of under) {
+      if (plan.has(d)) continue;
+      const kept = d.ai.carryId === r.id;
+      if (!kept && (r.y > d.y + 2.5 || r.y < d.y - TURNS_AT)) continue;
+      const wide = Math.abs(r.x - d.x) - (kept ? 3 : 0);
+      if (wide >= least || (!kept && state.receivers.some((o) => o !== r && o.status !== "blocking" && o.y > los - 1 && o.y < los + SHORT && !straightUp(o) && hypot(o.x - d.x, o.y - d.y) < CARRY_REACH))) continue;
+      least = wide;
+      best = d;
+    }
+    if (!best) continue;
+    plan.set(best, r);
+    best.ai.carryId = r.id;
+  }
+}
+
+// On his inside hip, stride for stride.
+function carry(state, d, r, dt) {
+  d.faceTarget = null;
+  steer(d, r.x + r.vx * 0.3 + (r.x < state.ballX ? 0.7 : -0.7), Math.max(r.y, d.y) + r.vy * 0.3, dt, { arrive: false });
+}
+
+const PAST = 1.2; // yards past him a man can be and still be ridden stride for stride
+
+// A man who presses or trails, and whose man is coming straight up the field:
+// he waits for him and turns with him, and never steps up as he runs past.
+function ridesUp(state, d, r) {
+  if (r.status !== "route" || r.y < state.los - 1.5 || r.vy < 1.5 * Math.abs(r.vx)) return false;
+  return r.y < d.y - 0.6 || (straightUp(r) && r.y < d.y + PAST);
+}
+
+function letHimCome(state, d, r, dt) {
+  if (straightUp(r) && r.y > d.y - TURNS_AT + 1) return carry(state, d, r, dt);
+  d.faceTarget = { x: state.qb.x, y: state.qb.y };
+  steer(d, clamp(r.x + (r.x < state.ballX ? 0.6 : -0.6), 0.8, FIELD_WIDTH - 0.8), Math.max(d.y, r.y + 0.5), dt, { speedFrac: 0.7 });
+}
+
 // A back swinging out is met where he will cross the line, not chased behind it.
 function meetBack(state, d, r, dt) {
   const t = clamp((state.los + 1 - r.y) / Math.max(2.5, r.vy), 0.1, 0.9);
@@ -300,7 +377,10 @@ function rallies(state, d, dt) {
 }
 
 export function stepPassDefender(state, d, dt) {
-  if (state.deepPlanT !== state.t) planDeep(state);
+  if (state.deepPlanT !== state.t) {
+    planDeep(state);
+    planCarry(state);
+  }
   if (d.ai.rushConvert && !d.rush) addToRush(state, d);
   if (!d.rush) {
     if (state.qbRunner && state.qb.y > state.los - 1) {
@@ -311,8 +391,10 @@ export function stepPassDefender(state, d, dt) {
     }
     if (state.phase === "air" && rallies(state, d, dt)) return;
     const a = d.ai.assign;
-    const man = a.t === "man" && state.phase === "live" ? state.byId[a.targetId] : null;
+    const man = a.t === "man" && (state.phase === "live" || state.t - state.ball.releaseT < d.ai.ballReact) ? state.byId[a.targetId] : null;
     if (man && man.status === "route" && man.y < state.los - 0.3 && man.home.y < state.los - 2.5 && state.t > man.route.delay + d.ai.react) meetBack(state, d, man, dt);
+    else if (man && (a.trail || a.press) && ridesUp(state, d, man)) letHimCome(state, d, man, dt);
+    else if (state.phase === "live" && state.carryPlan.has(d)) carry(state, d, state.carryPlan.get(d), dt);
     else coverageStep(state, d, dt);
     return;
   }

@@ -115,6 +115,8 @@ function fitFor(state, d) {
   return { level, react, blitz, miss, fill };
 }
 
+const CHASE = 0.8; // what each yard he has to make up on a man already past him costs the match
+
 // Order-preserving match of the men on the line to the men in the box, so no
 // blocker crosses another's face and the defender left free is the one
 // furthest from the play.
@@ -132,7 +134,12 @@ function matchLine(line, box, hit) {
   };
   const pairCost = (L, d) => {
     const dx = Math.abs(d.x - L.lane);
-    if (d.fit.level === "front") return dx > (L.edge ? 3.6 : 2.7) ? Infinity : dx;
+    if (d.fit.level === "front") {
+      // A man already between him and the hole has the block; one who has to
+      // catch him from behind mostly doesn't.
+      const behind = (d.x - L.b.x) * Math.sign(hit.x - d.x);
+      return dx > (L.edge ? 3.6 : 2.7) ? Infinity : dx + CHASE * Math.max(0, behind - 0.3);
+    }
     return dx > 5 ? Infinity : dx + 0.9 + 0.2 * Math.max(0, d.y - L.b.y - 3);
   };
   for (let i = 0; i <= n; i++) {
@@ -168,6 +175,23 @@ function matchLine(line, box, hit) {
     }
   }
   return out;
+}
+
+// A lineman with somebody on his nose takes him, and the man who had to come
+// from further away for him gets the one behind instead.
+function tradeUp(state, line) {
+  const far = (b, d) => hypot(d.x - b.x, d.y - b.y);
+  for (const own of line) {
+    const d = own.job && state.byId[own.job.id];
+    if (!d || d.fit.level !== "front" || far(own, d) < ENGAGE + 0.05) continue;
+    let near = null;
+    for (const b of line) {
+      const has = b.job && state.byId[b.job.id];
+      if (b === own || (has && has.fit.level === "front") || far(b, d) > (near ? far(near, d) : ENGAGE)) continue;
+      near = b;
+    }
+    if (near) [own.job, near.job] = [near.job, own.job];
+  }
 }
 
 export function planRunBlocks(state) {
@@ -210,6 +234,7 @@ export function planRunBlocks(state) {
   const lanes = line.map((b) => ({ b, lane: b.x + dirOf(b) * (reaching ? 1.2 : 0.6), edge: b.pos !== "OL" || b.label === "LT" || b.label === "RT" }));
   lanes.sort((a, b) => a.lane - b.lane);
   for (const [b, d] of matchLine(lanes, box, state.hit)) give(b, d);
+  tradeUp(state, line);
 
   // Pullers and lead blockers take who is left, nearest the hole first.
   const loose = state.defense.filter((d) => !taken.has(d.id) && d.fit.level !== "deep");
@@ -367,6 +392,49 @@ export function stepPairs(state, c, dt) {
     b.vy = my;
     b.x += mx * dt;
     b.y += my * dt;
+  }
+}
+
+const BODY = 0.9; // yards two men take up side by side
+const BACK = 0.75; // and how close the back squeezes by a man
+const GIVES = 5; // yards a second they make room for each other at
+const BACK_GIVES = 8; // and the back for a man he runs up behind
+const BUMP = 1.5; // how fast that takes away the speed he is running into the man with
+
+// Nobody stands inside anybody else: men who overlap are eased apart, and the
+// back slides off his own blockers and the men they hold instead of running
+// through them. A free defender on the back is a tackle, not a bump.
+export function makeRoom(state, c, dt) {
+  const men = state.inTheWay || (state.inTheWay = [...state.offense.filter((o) => o !== state.qb || o === c), ...state.defense]);
+  for (let i = 0; i < men.length; i++) {
+    const a = men[i];
+    if (a.down > 0) continue;
+    for (let j = i + 1; j < men.length; j++) {
+      const b = men[j];
+      const dx = b.x - a.x;
+      if (dx >= BODY || dx <= -BODY || b.down > 0) continue;
+      const dy = b.y - a.y;
+      const d2 = dx * dx + dy * dy;
+      const back = a === c || b === c;
+      const room = back ? BACK : BODY;
+      if (d2 >= room * room || (a.pair && a.pair === b.pair)) continue;
+      if (back && a.side !== b.side && !(a === c ? b : a).pair) continue;
+      const dist = Math.sqrt(d2);
+      const nx = dist > 0.02 ? dx / dist : 1;
+      const ny = dist > 0.02 ? dy / dist : 0;
+      const give = Math.min(room - dist, (back ? BACK_GIVES : GIVES) * dt);
+      const mine = !back ? 0.5 : a === c ? 0.75 : 0.25;
+      a.x -= nx * give * mine;
+      a.y -= ny * give * mine;
+      b.x += nx * give * (1 - mine);
+      b.y += ny * give * (1 - mine);
+      if (!back) continue;
+      const into = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+      if (into <= 0) continue;
+      const k = (a === c ? -1 : 1) * into * Math.min(1, BUMP * dt);
+      c.vx += nx * k;
+      c.vy += ny * k;
+    }
   }
 }
 
