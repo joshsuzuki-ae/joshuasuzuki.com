@@ -346,6 +346,30 @@ test("Drawing: a keeper drawn with Run Path still becomes an option, on the path
   assert.equal(hasSteps(alone), false);
 });
 
+test("Drawing: a path drawn over one that starts the other way first gets its marks where a straight one has them", (t) => {
+  t.after(() => (app.tool = "select"));
+  const { tap } = openPointer(t, 900, 640);
+  for (const [snapKind, marks] of [["gun", [0, 1.5]], ["under", [1, 2.25]]]) {
+    app.spec = createBlankPlay({ snapKind });
+    app.drawing = app.vertex = null;
+    app.tool = "run";
+    const [qb, rb, h] = ["QB", "RB", "H"].map((l) => app.spec.players.find((p) => p.label === l));
+    const end = h.align.dx < 0 ? "R" : "L";
+    const over = Math.sign(-h.align.dx);
+    const { step: first } = addStep(app.spec, { actorId: qb.id, toId: rb.id, at: 0 });
+    setRead(app.spec, first, `end${end}`);
+    const { step } = addStep(app.spec, { actorId: qb.id, toId: h.id, at: 1 });
+    setRead(app.spec, step, `lb${end}`);
+    assert.ok(app.spec.assignments[qb.id].run.pts.some((pt) => pt.dx * over < 0), "the page has him start the other way");
+
+    app.selectedId = qb.id;
+    const drawn = [[4, -4.5], [8, -3], [10, 6]].map(([dx, dy]) => ({ dx: dx * over, dy }));
+    for (const { dx, dy } of drawn) tap(dx, dy, "mouse");
+    assert.equal(app.spec.assignments[qb.id].run.pts.length, 3);
+    assert.deepEqual([first.at, step.at], marks, snapKind);
+  }
+});
+
 test("Drawing: a new route follows the taps on every size of board, whatever was there before", (t) => {
   const tree = {
     out: [[0, 10], [7, 10]], "quick out": [[0, 5], [5, 5]], slant: [[0, 3], [-5, 8]], curl: [[0, 11], [-1, 9]], post: [[0, 12], [-6, 22]], drag: [[-1, 2], [-14, 5]], flat: [[3, 1], [7, 3]], whip: [[0, 5], [-2, 5], [3, 5]],

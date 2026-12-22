@@ -1,7 +1,7 @@
 // Who does what on a play: the read order and who carries the ball.
 import { ROUTE_STAMPS } from "../sim/custom-routes.js";
 import { defaultReads } from "../sim/schema.js";
-import { addStep, dotsOf, drawnWrong, hasSteps, holdersOf, isOurs, mirrorRead, passOf, setRead, startOf, stepsOf, tidySteps, usualRead, writeHandoff } from "../sim/ball-steps.js";
+import { addStep, clearWayFor, dotsOf, drawnWrong, hasSteps, holdersOf, isOurs, mirrorRead, passOf, setRead, startOf, stepsOf, tidySteps, usualRead, writeHandoff } from "../sim/ball-steps.js";
 import { troubleWith } from "../sim/option-check.js";
 import { MAX_DX, MIN_DX } from "./grid.js";
 
@@ -78,6 +78,7 @@ export function giveBall(spec, p, drawn = null) {
   const pts = drawn || defaultRunPath(p);
   const run = drawn ? { pts } : { auto: true, pts };
   if (hasSteps(spec)) {
+    if (drawn) clearWayFor(spec, p.id);
     spec.assignments[p.id] = { role: "runner", run };
     return pts;
   }

@@ -448,7 +448,7 @@ function keeperPts(own, from, side, goesBack) {
 // Draws the paths an option needs out of who gets it and who is read, whatever
 // order they were picked in. Paths somebody drew are kept, and what does not
 // work with them is for drawnWrong to say.
-function layOption(spec) {
+function layOption(spec, { straight = false } = {}) {
   const own = optionOf(spec);
   if (!own.length) return;
   const qb = spec.ballGraph.snapTo;
@@ -456,7 +456,7 @@ function layOption(spec) {
   const side = optionSide(spec, own);
   const [first] = own;
   const dives = first.mode === "handoff" && isOurs(spec, first.toId) && isBack(spec, first.toId);
-  const goesBack = counters(spec, own, side);
+  const goesBack = !straight && counters(spec, own, side);
   const depth = dives && isOurs(spec, qb) ? meshDepth(spec, first.toId, goesBack) : from.dy;
   const drops = depth < from.dy;
   if (dives) setPath(spec, first.toId, divePts(-side, depth));
@@ -481,12 +481,23 @@ function drawTo(spec, step) {
 // An option the page drew by itself is drawn again when the men in it line up
 // somewhere else. Ask for this before they move, and call it after.
 export function redrawerOf(spec) {
-  const own = optionOf(spec);
+  return isLaid(spec, optionOf(spec)) ? () => layOption(spec) : () => {};
+}
+
+// Whether the paths and marks of an option are just as the page draws them.
+function isLaid(spec, own) {
+  if (!own.length || !own.every((s) => isOurs(spec, s.actorId) && isOurs(spec, s.toId))) return false;
   const drawn = (play) => JSON.stringify(optionOf(play).map((s) => [s, ...[s.actorId, s.toId].map((id) => dotsOf(play, id).map(({ dx, dy }) => [dx, dy]))]));
   const play = JSON.parse(JSON.stringify(spec));
   layOption(play);
-  const asDrawn = own.length > 0 && own.every((s) => isOurs(spec, s.actorId) && isOurs(spec, s.toId)) && drawn(play) === drawn(spec);
-  return asDrawn ? () => layOption(spec) : () => {};
+  return drawn(play) === drawn(spec);
+}
+
+// Before he gets a path drawn by hand: the marks on one that starts the other way are
+// no use on it, so they go where they are on a straight one.
+export function clearWayFor(spec, id) {
+  const own = optionOf(spec);
+  if (own.length && own[0].actorId === id && isLaid(spec, own) && counters(spec, own, optionSide(spec, own))) layOption(spec, { straight: true });
 }
 
 // Has the page draw the paths of a step, over any that were drawn by hand. A man who
