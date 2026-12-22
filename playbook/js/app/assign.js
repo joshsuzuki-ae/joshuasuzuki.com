@@ -1,7 +1,7 @@
 // Who does what on a play: the read order and who carries the ball.
 import { ROUTE_STAMPS } from "../sim/custom-routes.js";
 import { defaultReads } from "../sim/schema.js";
-import { addStep, dotsOf, hasSteps, holdersOf, isOurs, mirrorRead, passOf, setRead, startOf, stepsOf, tidySteps, troubleWith, usualRead, writeHandoff } from "../sim/ball-steps.js";
+import { addStep, dotsOf, drawnWrong, hasSteps, holdersOf, isOurs, mirrorRead, passOf, setRead, startOf, stepsOf, tidySteps, troubleWith, usualRead, writeHandoff } from "../sim/ball-steps.js";
 import { MAX_DX, MIN_DX } from "./grid.js";
 
 export const CARRIERS = ["RB", "FB"];
@@ -133,7 +133,7 @@ export function makeOption(spec) {
   const usual = usualRead(spec, step);
   for (const key of [usual, mirrorRead(usual), usual]) {
     setRead(spec, step, key);
-    if (!troubleWith(spec, step)) break;
+    if (!drawnWrong(spec, step)) break;
   }
 
   const notes = [`This is an option now. In the Ball list, pick who ${by} reads and what he does when he keeps it.`];

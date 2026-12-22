@@ -118,6 +118,7 @@ export function wirePitch({ vp, reach, preview, say }) {
       return notes.join(" ");
     }
     const trouble = troubleWith(app.spec, step);
+    if (trouble?.kind === "late") return trouble.text;
     if (trouble) return `${trouble.text}${isOurs(app.spec, target.toId) ? "" : " His own path was kept."} The Ball list can draw one that works.`;
     if (read) {
       const first = before.find((s) => s.read && s.actorId === actorId);

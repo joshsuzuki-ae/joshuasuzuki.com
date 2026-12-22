@@ -420,6 +420,69 @@ test("Building: bringing a man to the pitch moves him and keeps the path the qua
   }
 });
 
+// A triple option from New Play with the quarterback's path drawn by hand.
+function tripleTo(label, side, drawn, options = { personnel: "21" }) {
+  const play = createBlankPlay(options);
+  const id = idOf(play, label);
+  const end = side > 0 ? "R" : "L";
+  const { step: first } = addStep(play, { actorId: "p5", toId: "p6", at: 0 });
+  const { step } = addStep(play, { actorId: "p5", toId: id, at: 1 });
+  setRead(play, first, `end${end}`);
+  setRead(play, step, `lb${end}`);
+  if (drawn) {
+    play.assignments.p5 = { role: "runner", run: { pts: drawn.map(([dx, dy]) => ({ dx: dx * side, dy })) } };
+    sendTo(play, step);
+  }
+  return { play, step, id };
+}
+const QB_PATHS = {
+  "wide and flat": [[4, -5], [8, -3], [10, 7]],
+  bent: [[3, -4], [6, -2], [8, 6]],
+  tight: [[2.5, -3.6], [4, -1], [5, 7]],
+};
+const CANT = ["ahead", "inside", "far", "missed"];
+const lastTo = (runs, id) => runs.map((r) => r.way.log.filter((e) => e.toId === id && ["pitch", "keep"].includes(e.kind)).pop()).filter(Boolean);
+
+test("Options: the last man gets the pitch when the quarterback's path was drawn by hand, on either side", () => {
+  for (const side of [1, -1]) for (const [shape, drawn] of Object.entries(QB_PATHS)) for (const his of [false, true]) {
+    const { play, step, id } = tripleTo("FB", side, drawn);
+    if (his) {
+      play.assignments[id] = { role: "runner", run: { pts: [[10, -5], [12, 1], [12, 10]].map(([dx, dy]) => ({ dx: dx * side, dy })) } };
+      delete step.toAt;
+    }
+    const name = `${shape}, ${side > 0 ? "right" : "left"}${his ? ", and FB's path too" : ""}`;
+    const ends = lastTo(snaps(play, 6), id);
+    const got = ends.filter((e) => e.kind === "pitch").length;
+    const cant = ends.filter((e) => CANT.includes(e.why)).length;
+    assert.ok(got > ends.length * 0.3 && cant < got * 0.3, `${name}: ${got} pitches, ${cant} he could not make, of ${ends.length}`);
+  }
+});
+
+test("Options: only next to a path drawn by hand does the pitch man leave his own to stay behind the quarterback", () => {
+  const trails = (play) => runSandboxPlay(play, { seed: 5, coverage: "cover3" }).way.steps.map((s) => !!s.trails);
+  assert.deepEqual(trails(tripleTo("FB", 1, null).play), [false, false]);
+  assert.deepEqual(trails(starter("Speed Option")), [false]);
+  assert.deepEqual(trails(tripleTo("FB", 1, QB_PATHS.bent).play), [false, true]);
+});
+
+test("Options: a man who starts too far away for the pitch is said to be, before the snap and on the film", () => {
+  const { play, step, id } = tripleTo("H", 1, QB_PATHS.bent, {});
+  const h = play.players.find((p) => p.id === id);
+  h.align.dx = -8;
+  assert.equal(troubleWith(play, step), null, "from the slot he just makes it");
+  h.align.dx = -12;
+  sendTo(play, step);
+  assert.match(troubleWith(play, step).text, /^H starts too far away to get outside QB in time, so QB will mostly keep it/);
+  const runs = snaps(play, 6);
+  const ends = lastTo(runs, id);
+  assert.ok(ends.filter((e) => e.kind === "pitch").length < ends.length * 0.2);
+  const words = runs.filter((r) => r.way.log.some((e) => e.toId === id && e.why === "inside")).map((r) => whatHeSaw(r, r.result).map(([, text]) => text).join(" "));
+  assert.ok(words.length > 5 && words.every((w) => w.includes("because H had not got outside him yet")), words[0]);
+  h.align.dx = 8;
+  sendTo(play, step);
+  assert.equal(troubleWith(play, step), null, "nor from the side it goes to");
+});
+
 test("Reverse: the defense reacts to a man coming back the other way, and it is still a play worth calling", () => {
   for (const [options, at] of [[{}, 0], [{}, 0.5], [{}, 1], [{ snapKind: "under" }, 1]]) {
     const play = createBlankPlay(options);
@@ -492,16 +555,56 @@ test("Film: it names the man who was read, what he did, and why the ball went wh
   const e = (kind, to, took, more) => ({ kind, from: "QB", fromId: "p5", to, read: { role: "LE", took, drops: false }, ...more });
   assert.deepEqual(film([e("keep", "FB", "give", { why: "read" }), e("pitch", "RB", "keep")]), ["QB read LE, who went for FB. QB pulled it and went on to RB", "QB read LE, who stayed with QB. QB pitched it to RB"]);
   assert.deepEqual(film([e("keep", "RB", "keep", { why: "covered", by: "FS" })]), ["QB read LE, who stayed with QB. QB kept it, because FS had RB covered"]);
+  const kept = (why) => film([e("keep", "FB", "keep", { why })])[0].split("because ")[1];
+  assert.equal(kept("ahead"), "FB was ahead of him, so the pitch would have gone forward");
+  assert.equal(kept("far"), "FB was too far away");
+  assert.equal(kept("missed"), "FB was not there for it");
 });
 
-test("RPO: he doesn't throw it away with an open man in front of him", () => {
+// New Play with the hand-off read and a throw to H, who has nothing drawn.
+function rpoToH() {
   const play = createBlankPlay();
   const { step } = addStep(play, { actorId: "p5", toId: "p6", at: 0 });
   setRead(play, step, "endL");
   setRpo(play, idOf(play, "H"));
-  const away = snaps(play, 30).map((r) => r.way.log.find((e) => e.kind === "throwaway")).filter(Boolean);
-  for (const e of away) assert.ok(e.why !== "late" && e.by, JSON.stringify(e));
-  assert.ok(away.length <= 6, `${away.length} thrown away`);
+  return play;
+}
+const logged = (r, ...what) => r.way.log.find((e) => what.includes(e.kind));
+// How far H is from the man assigned to him, or null when it is zone.
+function offH(r, t) {
+  const h = r.offense.find((p) => p.label === "H").id;
+  const i = r.defense.findIndex((d) => d.ai.assign.t === "man" && d.ai.assign.targetId === h);
+  if (i < 0) return null;
+  const f = r.tape.reduce((best, g) => (Math.abs(g.t - t) < Math.abs(best.t - t) ? g : best));
+  const at = f.offense.find((p) => p.id === h);
+  return Math.hypot(f.defense[i].x - at.x, f.defense[i].y - at.y);
+}
+
+test("RPO: the man covering H stays with him while the throw may come, though he lines up close to the line", () => {
+  const runs = snaps(rpoToH(), 30);
+  const thrown = runs.filter((r) => logged(r, "throw", "throwaway")).map((r) => offH(r, logged(r, "throw", "throwaway").t)).filter((d) => d !== null);
+  assert.ok(thrown.length > 50);
+  assert.ok(thrown.every((d) => d < 4), `${Math.max(...thrown).toFixed(1)} yards off him`);
+  assert.ok(thrown.filter((d) => d < 2.5).length > thrown.length * 0.9);
+  const cover1 = mean(runs.filter((r) => r.coverage === "cover1"));
+  assert.ok(cover1 > 1 && cover1 < 8, `${cover1.toFixed(1)} yards in Cover 1`);
+});
+
+test("RPO: he throws it away only when the throw is covered and the run is gone", () => {
+  const runs = snaps(rpoToH(), 30);
+  const away = runs.filter((r) => logged(r, "throwaway"));
+  for (const r of away) {
+    const e = logged(r, "throwaway");
+    assert.ok(e.why !== "late" && e.by, JSON.stringify(e));
+    assert.ok(e.t - logged(r, "keep").t > 0.4, "RB went by long ago");
+    const off = offH(r, e.t);
+    if (off !== null) assert.ok(e.why === "covered" && off < 2.5, `${r.coverage}: ${e.why}, ${off.toFixed(1)} yards off H`);
+  }
+  // H is the only man this play lets him throw to. In man coverage somebody is on
+  // him from the snap, so the ball goes away more often than it does against a zone.
+  const zone = away.filter((r) => offH(r, 1) === null);
+  assert.ok(zone.length <= 6, `${zone.length} thrown away against a zone`);
+  assert.ok(away.length < runs.length * 0.1, `${away.length} of ${runs.length} thrown away`);
 });
 
 test("Reads: turned off by hand they stay off through a run and an RPO, and a play that never had any gets them", () => {
@@ -605,7 +708,7 @@ test("Reads: the ball goes where the defender the quarterback reads does not", (
 
 test("Reads: whoever he reads and wherever the back runs, he gets it wrong now and then and not often", () => {
   const wrong = (play) => {
-    const seen = snaps(play, 12).map((r) => r.way.log[0]).filter((e) => e?.read && e.read.took !== "both" && e.why !== "missed");
+    const seen = snaps(play, 12).map((r) => r.way.log[0]).filter((e) => e?.read && e.read.took !== "both" && [undefined, "read", "covered"].includes(e.why));
     return seen.filter((e) => (e.read.took === "give") === (e.kind === "handoff" || e.kind === "pitch")).length / seen.length;
   };
   const paths = { left: [[-1.5, -3], [-2.5, 1], [-4, 8]], right: [[1.5, -3], [2.5, 1], [4, 8]], "wide left": [[-4, -5], [-7, 1], [-8, 9]] };
@@ -625,10 +728,14 @@ test("Reads: whoever he reads and wherever the back runs, he gets it wrong now a
   assert.ok(wrong(starter("Zone Read")) > 0.02, "but he is no machine");
 });
 
+// The slant of the starter is gone before the line gets downfield. H goes deep, so
+// the quarterback sometimes has to wait for him.
 test("RPO: a slow throw can catch a lineman downfield, and most don't", () => {
-  const runs = snaps(starter("RPO"), 60).filter((r) => r.way.log.some((e) => e.kind === "throw"));
+  const runs = snaps(rpoToH(), 60).filter((r) => logged(r, "throw"));
   const flags = runs.filter((r) => r.result.penalty?.code === "ineligibleDownfield");
   assert.ok(flags.length > 0 && flags.length < runs.length * 0.05, `${flags.length} of ${runs.length}`);
+  assert.ok(flags.every((r) => logged(r, "throw").t > 1), "only when he held it");
+  assert.ok(flags.some((r) => (offH(r, logged(r, "throw").t) ?? Infinity) < 2.5), "also with a man on H");
 });
 
 test("Tricks: they work often enough to call, never always, and the coverage decides a lot of it", () => {

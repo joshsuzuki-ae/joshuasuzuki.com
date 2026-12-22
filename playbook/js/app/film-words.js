@@ -24,6 +24,15 @@ const NO_THROW = {
   late: (by, to) => `${to} wasn't open in time`,
 };
 
+// Why he kept a ball he meant to give up.
+const NOT_THERE = {
+  covered: (to, by) => `${by} had ${to} covered`,
+  ahead: (to) => `${to} was ahead of him, so the pitch would have gone forward`,
+  inside: (to) => `${to} had not got outside him yet`,
+  far: (to) => `${to} was too far away`,
+  missed: (to) => `${to} was not there for it`,
+};
+
 // The choices the man with the ball made, each with the defender he read, what
 // that man did, and why he then did what he did.
 export function whatHeSaw(run, res) {
@@ -32,7 +41,7 @@ export function whatHeSaw(run, res) {
   const lines = [];
   way.log.forEach(({ from, fromId, to, kind, why, by, read }, i, log) => {
     if (kind === "throwaway" || kind === "run") lines.push(["Throw", `${NO_THROW[why](by, to)}, so ${from} ${kind === "run" ? "ran with it" : "threw it away"}`]);
-    const because = kind !== "keep" || why === "read" ? "" : why === "covered" ? `, because ${by} had ${to} covered` : `, because ${to} was not there for it`;
+    const because = kind !== "keep" || why === "read" ? "" : `, because ${NOT_THERE[why](to, by)}`;
     if (!read) {
       if (because) lines.push(["Pitch", `${from} kept it${because}`]);
       return;
