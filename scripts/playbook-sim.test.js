@@ -17,6 +17,7 @@ import {
   starterPlays,
   createBlankPlay,
   clonePlay,
+  defaultReads,
   mirrorPlay,
   serializePlay,
   parsePlay,
@@ -408,12 +409,12 @@ test("Passes: an untouched New Play is playable but no better than a drawn one: 
   for (const from of [list, snaps(createBlankPlay({ personnel: "00" }), 20)]) assert.ok(yards(from) < drawn - 1, `${yards(from)} against ${drawn}`);
 });
 
-test("Passes: four rushers never leave an end unblocked", () => {
+test("Passes: four rushers never leave an end unblocked, but for the one a rollout leaves out wide", () => {
   for (const play of [...PASS_STARTERS, ...["11", "13", "22"].map((personnel) => createBlankPlay({ personnel }))]) {
     for (const coverage of ["cover1", "cover2", "cover3", "cover4"]) {
       const st = createSandboxPlay(play, { coverage, seed: 1002 });
       while (!st.rushers?.some((d) => d.rush)) stepSandboxPlay(st);
-      for (const d of st.rushers) assert.ok(d.rush.blockerId, `${play.name} ${coverage}: nobody has ${d.label}`);
+      for (const d of st.rushers) assert.ok(d.rush.blockerId || (st.bootSide && (d.rush.contain || d.rush.chaseFake)), `${play.name} ${coverage}: nobody has ${d.label}`);
     }
   }
 });
@@ -469,9 +470,51 @@ test("Passes: each corner's zone is on his own side, whichever side is strong", 
 });
 
 test("Passes: a blitz gets to the passer more often than four rushers do", () => {
+  // Sacks alone are too rare to compare on this many snaps.
+  const gotThere = (s) => s.result.kind === "sack" || s.tape.some((f) => {
+    if (f.phase !== "live" || f.t > Math.min(2.5, s.throwInfo?.t ?? 2.5)) return false;
+    const qb = f.offense.find((p) => p.id === s.qb.id);
+    return s.rushers.some(({ id }) => { const d = f.defense.find((p) => p.id === id); return Math.hypot(d.x - qb.x, d.y - qb.y) < 1.5; });
+  });
   const list = PASS_STARTERS.flatMap((play) => snaps(play, 15));
-  const sacked = (blitz) => share(list.filter((s) => BLITZES.includes(s.coverageKey) === blitz), (s) => s.result.kind === "sack");
-  assert.ok(sacked(true) > 1.3 * sacked(false), `${sacked(true)} against ${sacked(false)}`);
+  const [blitz, four] = [true, false].map((is) => share(list.filter((s) => BLITZES.includes(s.coverageKey) === is), gotThere));
+  assert.ok(blitz > 1.6 * four, `${blitz} against ${four}`);
+});
+
+const NOBODY_LEFT = ["cover0", "cover1Dog"];
+const againstEach = (play, count, seed) => NOBODY_LEFT.map((coverage) => Array.from({ length: count }, (_, i) => runSandboxPlay(play, { coverage, runCred: 0.5, seed: seed + i, los: 30, down: 1, togo: 10 })));
+const sacks = (list) => list.filter((s) => s.result.kind === "sack");
+
+test("Passes: the end a rollout leaves alone gets home now and then, not the same way every time, and a block stops him", () => {
+  const flood = PASS_STARTERS.find((p) => p.name.startsWith("Jet"));
+  const all = againstEach(flood, 120, 61000);
+  for (const list of all) {
+    const byEnd = sacks(list).filter((s) => s.byId[s.result.by].pos === "EDGE");
+    const { coverageKey } = list[0];
+    assert.ok(byEnd.length > 1 && byEnd.length < 0.15 * list.length, `${coverageKey}: ${byEnd.length} of ${list.length}`);
+    const ways = new Set(byEnd.map((s) => `${s.result.t.toFixed(1)} s for ${s.result.yards.toFixed(1)}`));
+    assert.ok(ways.size > byEnd.length / 2, `${coverageKey}: ${byEnd.length} sacks, only ${[...ways].join(", ")}`);
+    assert.ok(list.some((s) => thrownTo(s) && s.throwInfo.t < 1.3), `${coverageKey}: he never gets rid of it early`);
+  }
+  assert.ok(all.flat().some((s) => s.pulledUp), "he never pulls up");
+  const slid = clonePlay(flood);
+  slid.protection.slide = 1;
+  const kept = clonePlay(flood);
+  kept.assignments[kept.players.find((p) => p.label === "Y").id] = { role: "block", block: { kind: "passPro", dir: 0 } };
+  for (const play of [slid, kept]) {
+    for (const list of againstEach(play, 60, 61000)) assert.ok(sacks(list).length < 0.03 * list.length, `${list[0].coverageKey}: ${sacks(list).length} sacks with him blocked`);
+  }
+});
+
+test("Passes: a deep drop, play-action or a rollout from under center is not a sack every time everybody comes", () => {
+  for (const style of ["5step", "pa", "boot"]) {
+    const play = createBlankPlay({ personnel: "12", snapKind: "under" });
+    play.drop = { style, bootDir: 1 };
+    const y = play.players.find((p) => p.label === "Y");
+    play.assignments[y.id] = { role: "route", route: { releaseDelay: 0, pts: [{ dx: 1, dy: 5, pace: 1, action: "cut" }, { dx: 9, dy: 6, pace: 1, action: "cut" }] } };
+    setReads(play, defaultReads(play.players, play.assignments));
+    for (const list of againstEach(play, 40, 62000)) assert.ok(sacks(list).length < 0.4 * list.length, `${style} ${list[0].coverageKey}: ${sacks(list).length} of ${list.length}`);
+  }
 });
 
 test("Passes: the film card's distance is the real one, and he is only hurried with a rusher loose near him", () => {

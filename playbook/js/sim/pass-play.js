@@ -26,6 +26,8 @@ export function setUpDrop(style, cfg, isRunPlay) {
   return { style, setDepth: cfg.depth, boot: cfg.boot, run: isRunPlay, ...(TIMING[style] || TIMING["3step"]) };
 }
 
+const ROLL_SPREAD = 1.1; // yards deeper or shallower that he rolls out from one snap to the next
+
 // How long a block holds, as a share of what qb/js/sim/rush.js gives it, and
 // how much that differs from one rusher and snap to the next.
 const EDGE_WIN = 0.35;
@@ -36,13 +38,20 @@ const PRESS_REACH = 2.4; // yards: a corner this close at the snap gets his hand
 const SAFETY_FIT = 0.6; // how much a quarters safety has to believe the fake to come up for it
 
 const PICKED_UP = 3; // seconds, before the shares above, that a man picked up late is held
-const COMES = 0.5; // the share of blitzes on which the end a boot leaves alone goes straight for the passer
+const COMES = 0.85; // the share of blitzes on which the end a boot leaves alone goes straight for the passer
+// When, in seconds after the snap, a rusher nobody blocks comes for the passer,
+// from the soonest to the latest: off the ball a little late, or once he has seen
+// through the fake. The end a boot leaves alone goes for the fake first or stays home.
+const COMES_AT = { atOnce: [0, 0.3], fake: [0.25, 0.9], chases: [0.6, 1.15], home: [1.5, 2.6] };
+const EDGE_KEPT = 0.5; // yards out he steps while he looks, on the side a boot is headed for
+const HOME_TILL = 4.5; // yards: with the passer this near him he stops waiting
 const KICK_REACH = 5; // yards out a lineman with nobody goes to get an end
 
-// An end lined up outside a tight end who runs a route is still the tackle's.
+// An end lined up outside a tight end who runs a route is still the tackle's,
+// unless he is staying out there for a boot, or gone after the fake.
 function kickOut(state) {
   for (const d of state.rushers) {
-    if ((d.pos !== "EDGE" && d.pos !== "DL") || d.rush.blockerId) continue;
+    if ((d.pos !== "EDGE" && d.pos !== "DL") || d.rush.blockerId || d.rush.contain || d.rush.chaseFake) continue;
     let b = null;
     for (const o of state.blockers) if (o.pos === "OL" && !o.block?.rusherId && Math.abs(o.x - d.x) < (b ? Math.abs(b.x - d.x) : KICK_REACH)) b = o;
     if (!b) continue;
@@ -58,9 +67,10 @@ export function setUpDefense(state) {
   const { rng, drop, los } = state;
   const qb = state.qb;
   state.qbStart = { x: qb.x, y: qb.y };
+  const deeper = drop.boot ? clamp(state.dice.gauss(0, ROLL_SPREAD), -1.8, 2) : 0;
   state.dropTarget = {
     x: clamp(qb.x + (drop.boot ? state.bootSide * 6.5 : 0), 5, FIELD_WIDTH - 5),
-    y: clamp(los - Math.max(los - qb.y, drop.setDepth), 1, los - 1.5),
+    y: clamp(los - Math.max(los - qb.y, drop.setDepth) - deeper, 1, los - 1.5),
   };
   state.beats = [drop.setTime];
   for (let i = 1; i <= drop.hitches; i++) state.beats.push(drop.setTime + i * drop.beat);
@@ -119,6 +129,26 @@ export function setUpDefense(state) {
     r.releaseDelay += Math.abs(dice.gauss(0, 0.08));
     r.attrs.speed *= 1 + clamp(dice.gauss(0, 0.02), -0.05, 0.05);
   }
+  for (const d of state.rushers) if (!d.rush.blockerId) d.ai.comesAt = dice.range(...COMES_AT[d.rush.contain ? "home" : d.rush.chaseFake ? "chases" : drop.fake ? "fake" : "atOnce"]);
+}
+
+// A rusher nobody blocks, until he comes.
+function waits(state, d, dt) {
+  const { rush, truePre } = d;
+  if (rush.blockerId || !(state.t < d.ai.comesAt) || (rush.contain && hypot(d.x - state.qb.x, d.y - state.qb.y) < HOME_TILL)) {
+    if (d.ai.comesAt !== undefined) rush.contain = rush.chaseFake = false;
+    return false;
+  }
+  if (rush.contain) {
+    d.faceTarget = { x: state.qb.x, y: state.qb.y };
+    steer(d, state.dropTarget.x + state.bootSide * 1.5, state.los - 1.2, dt, { speedFrac: 0.7 });
+  } else if (rush.chaseFake) {
+    steer(d, state.ballX - state.bootSide * 2.5, state.los - 0.8, dt, { arrive: false });
+  } else {
+    const outside = (truePre.x - state.ballX) * state.bootSide > 0;
+    steer(d, outside ? truePre.x + state.bootSide * EDGE_KEPT : lerp(truePre.x, state.ballX, 0.2), state.los + 0.2, dt, { speedFrac: 0.5 });
+  }
+  return true;
 }
 
 export function stepDropback(state, dt) {
@@ -150,8 +180,8 @@ export function stepDropback(state, dt) {
     }
     return;
   }
-  // A boot keeps rolling until he runs out of room.
-  if (drop.boot && t < drop.setTime + 1.4 && qb.x > 6 && qb.x < FIELD_WIDTH - 6) {
+  // A boot keeps rolling until he pulls up or runs out of room.
+  if (drop.boot && !state.pulledUp && t < drop.setTime + 1.4 && qb.x > 6 && qb.x < FIELD_WIDTH - 6) {
     moveDir(qb, state.bootSide, 0.12, 0.5, dt);
     return;
   }
@@ -495,7 +525,7 @@ export function stepPassDefender(state, d, dt) {
     return;
   }
   if (state.phase !== "air") {
-    rushStep(state, d, dt);
+    if (!waits(state, d, dt)) rushStep(state, d, dt);
     return;
   }
   // The ball is gone: he pulls up and turns to look for it.

@@ -30,6 +30,7 @@ const BLIND = 0.36; // and of those who come from behind his eyes, or who showed
 const IN_HIS_FACE = 3; // yards: a rusher loose this near him is why he threw it
 const UNSEEN = 0.8; // the soonest he feels one he did not see, as a share of how soon he feels one he did; often it is too late
 const HOT_FROM = 0.75; // how much of his drop he takes before anything makes him throw
+const HOT_BY = 1.02; // and the longest that is, in seconds, on a deep drop: a man nobody blocks is there soon after
 const BLIND_FROM = 1.05; // radians off where he is looking that a rusher is behind his eyes
 const DIRT_REACH = 14; // the farthest receiver, in yards, whose feet he can put it at
 const RUN_ROOM = 3.5; // yards he has to picture ahead of him before he tucks it
@@ -301,6 +302,13 @@ function getOut(ai, state) {
   state.qbSet = true;
 }
 
+// The end he was rolling to is coming at him: he stops short of him and reads from there.
+function pullUp(state) {
+  state.pulledUp = true;
+  state.qbSet = true;
+  state.setPoint = { x: state.qb.x, y: state.qb.y };
+}
+
 function takeOff(ai, state) {
   state.qbRunner = true;
   ai.activeReadId = null;
@@ -372,7 +380,7 @@ function fiftyFifty(ai, state, order) {
 function spotted(ai, state, d) {
   if (ai.spots[d.id] === undefined) {
     const off = Math.abs(angleDiff(state.qbEyes.angle, atan2(d.y - state.qb.y, d.x - state.qb.x)));
-    const seen = ai.dice.chance(off > BLIND_FROM || d.ai.rotateDelay > 0 ? BLIND : SPOTS);
+    const seen = ai.dice.chance(d.ai.rotateDelay > 0 || (d.rush.blockerId && off > BLIND_FROM) ? BLIND : SPOTS);
     ai.spots[d.id] = seen ? 1 : ai.dice.range(0, UNSEEN);
   }
   return ai.spots[d.id];
@@ -409,15 +417,15 @@ export function passerAiStep(ai, state, dt) {
   ai.nextThink = t + THINK_STEP;
   if (state.escape) return onTheMove(ai, state, order);
 
-  const earliest = drop.setTime * (0.92 + 0.35 * (ai.tempo - 1));
+  const earliest = state.pulledUp ? 0 : drop.setTime * (0.92 + 0.35 * (ai.tempo - 1));
   const node = state.passNode;
 
   // A rusher nobody has: the hot man first, then down the list, whoever is open now.
   const free = pressure.rusherId ? state.byId[pressure.rusherId] : null;
-  const unblocked = free && free.rush.phase === "free" && !free.rush.blockerId && !free.rush.contain && !free.rush.chaseFake;
+  const unblocked = free && free.rush.phase === "free" && !free.rush.blockerId && !(t < free.ai.comesAt);
   const hot = unblocked && pressure.ttc < ai.feels + 0.5 && spotted(ai, state, free) === 1;
   const feels = free && pressure.ttc < ai.feels + 0.5 ? ai.feels * spotted(ai, state, free) : ai.feels;
-  if (t > Math.max(drop.setTime * HOT_FROM, drop.fake + 0.15) && (hot || pressure.ttc < feels)) {
+  if (t > (drop.fake ? drop.fake + 0.15 : Math.min(drop.setTime * HOT_FROM, HOT_BY)) && (hot || pressure.ttc < feels)) {
     for (const id of quickList(ai, order, node, hot)) {
       const r = state.byId[id];
       if (r.status === "check") continue;
@@ -426,6 +434,7 @@ export function passerAiStep(ai, state, dt) {
     }
     const open = pickBest(ai, state, order, profile.hotBar + GLIMPSE);
     if (open) return cock(ai, state, open.id, "pressure", true);
+    if (hot && state.bootSide && !state.qbSet && !outside(state, state.qb)) return pullUp(state);
     if (pressure.ttc < feels) {
       if (outside(state, state.qb)) return throwAway(ai, state, "pressure");
       const contested = ai.forces && fiftyFifty(ai, state, order);
