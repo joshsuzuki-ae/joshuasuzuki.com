@@ -400,6 +400,7 @@ const pointer = wirePointer({
     library.setBusy(false);
     inspector.syncPlay();
     syncHint();
+    if (app.tool === "run") ballPanel.drawn();
   },
   release: () => library.setBusy(false),
   select,

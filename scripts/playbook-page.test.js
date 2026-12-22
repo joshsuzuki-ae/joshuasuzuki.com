@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { scrollPast } from "../playbook/js/app/ball-panel.js";
 import { app } from "../playbook/js/app/state.js";
 
 function anything(known = {}) {
@@ -36,13 +37,14 @@ function element(selector) {
 const later = globalThis.setTimeout;
 let frame = null;
 const said = [];
+const onWindow = {};
 let now = 1000;
 const stored = new Map();
 const globals = {
   document: anything({ hidden: false, createElement: () => anything({ append: (...parts) => said.push(...parts.filter((v) => typeof v === "string")) }), querySelector: element, querySelectorAll: () => [] }),
   window: globalThis,
   localStorage: { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)), removeItem: (k) => stored.delete(k), key: (i) => [...stored.keys()][i] ?? null, get length() { return stored.size; } },
-  addEventListener: () => {},
+  addEventListener: (type, act) => (onWindow[type] ??= []).push(act),
   matchMedia: () => anything({ matches: false }),
   ResizeObserver: class { observe() {} },
   Option: class { constructor(text, value) { Object.assign(this, { text, value }); } },
@@ -190,4 +192,71 @@ test("Page: the option button works when the quarterback is the one with the bal
     assert.equal(app.mode, "replay");
     click("[data-reset-play]");
   }
+});
+
+test("Page: the settings scroll a control out from under the note about it, but never with a finger down or while typing", async (t) => {
+  const settings = element("[data-inspector]");
+  const add = element("[data-ball-option]");
+  const list = element("[data-ball-list]");
+  const box = (top, bottom) => () => ({ top, bottom, left: 0, right: 300 });
+  const read = anything({ focus: () => {}, getBoundingClientRect: box(560, 600) });
+  const findRow = list.querySelector;
+  const fingers = (n) => onWindow.touchstart.forEach((act) => act({ touches: { length: n } }));
+  const active = document.activeElement;
+  t.after(() => {
+    list.querySelector = findRow;
+    document.activeElement = active;
+    app.tool = "select";
+    fingers(0);
+    for (const el of [settings, add, list, element("[data-toast]")]) el.getBoundingClientRect = box(0, 0);
+  });
+  settings.getBoundingClientRect = box(100, 600);
+  element("[data-toast]").getBoundingClientRect = box(520, 600);
+  list.querySelector = (what) => (what.includes("read") ? read : null);
+
+  const press = (held) => {
+    click("[data-new-play]");
+    settings.scrollTop = 0;
+    document.activeElement = { matches: () => false, dataset: {} };
+    fingers(held);
+    click("[data-ball-option]");
+    return settings.scrollTop;
+  };
+  list.getBoundingClientRect = box(300, 700);
+  assert.equal(press(0), 188, "the list ends just above the note");
+  assert.equal(press(1), 0, "not with a finger down");
+  settings.getBoundingClientRect = box(500, 600);
+  assert.equal(press(0), 52, "with little room the picker comes first");
+  settings.getBoundingClientRect = box(100, 600);
+
+  // A dot of a path is let go, with the button half under the note.
+  const draw = async (held, typing) => {
+    click("[data-new-play]");
+    settings.scrollTop = 0;
+    add.getBoundingClientRect = box(500, 544);
+    app.tool = "run";
+    app.gesture = { pointerId: 1, kind: "dot", pathKind: "run", moved: true, note: "This is now a run, and QB carries the ball." };
+    document.activeElement = { matches: () => typing, dataset: {} };
+    fingers(1);
+    element("[data-canvas]").on.pointerup({ pointerId: 1 });
+    assert.equal(settings.scrollTop, 0, "the finger is still down");
+    fingers(held);
+    await new Promise((done) => later(done, 90));
+    return settings.scrollTop;
+  };
+  assert.equal(await draw(0, false), 32);
+  assert.equal(await draw(1, false), 0, "another finger is still down");
+  assert.equal(await draw(0, true), 0, "he is typing");
+});
+
+test("Page: how far to scroll depends on where the note really is", () => {
+  const rect = (top, bottom, left = 0) => ({ top, bottom, left, right: left + 300 });
+  const settings = rect(100, 600);
+  const button = rect(540, 584);
+  assert.equal(scrollPast(settings, rect(520, 600), button, button), 72);
+  assert.equal(scrollPast(settings, null, button, button), 0, "no note");
+  assert.equal(scrollPast(settings, rect(10, 60), button, button), 0, "a note over the board");
+  assert.equal(scrollPast(settings, rect(520, 600, 400), button, button), 0, "a note beside the settings");
+  assert.equal(scrollPast(settings, rect(520, 600), rect(300, 344), rect(300, 344)), 0, "nothing under it");
+  assert.equal(scrollPast(settings, null, rect(60, 90), rect(60, 90)), -48, "one above the settings comes down");
 });

@@ -6,6 +6,8 @@ import { $, app, setHidden, setText } from "./state.js";
 
 const NOBODY = "";
 const VERBS = { handoff: "hands to", pitch: "pitches to" };
+const NOTE_GAP = 8; // pixels between a control and the note over the settings
+const LIFT_MS = 60; // a finger counts as down until a little after its press has ended
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -35,12 +37,41 @@ function button(key, className, text, label, press) {
 const nameOf = (id) => app.spec.players.find((p) => p.id === id)?.label || "?";
 const menBut = (...ids) => app.spec.players.filter((p) => !ids.includes(p.id)).map((p) => [p.id, p.label]);
 
+// How far the settings have to scroll for the note to leave everything between two
+// controls in sight, or as much of it as fits below the first one.
+export function scrollPast(box, note, from, to) {
+  const covers = note && note.bottom > box.top && note.top < box.bottom && note.right > box.left && note.left < box.right;
+  const end = covers ? note.top : box.bottom;
+  const top = from.top - NOTE_GAP - box.top;
+  return top < 0 ? top : Math.max(0, Math.min(to.bottom + NOTE_GAP - end, top));
+}
+
 // edit(change, options) runs a change, redraws from it and saves it.
 export function wireBallPanel({ edit }) {
   const line = $("[data-ball-line]");
   const list = $("[data-ball-list]");
   const add = $("[data-ball-option]");
+  const settings = $("[data-inspector]");
+  const note = $("[data-toast]");
   let shown = "";
+  let fingers = 0;
+  for (const type of ["touchstart", "touchend", "touchcancel"]) window.addEventListener(type, (ev) => (fingers = ev.touches.length), { capture: true, passive: true });
+
+  const isBusy = () => fingers > 0 || !!app.gesture || !!document.activeElement?.matches("input[type=text], input[type=number], textarea");
+  const rect = (node) => node.getBoundingClientRect();
+  function keepClear(from, to = from) {
+    if (!isBusy()) settings.scrollTop += scrollPast(rect(settings), note.hidden ? null : rect(note), rect(from), rect(to));
+  }
+
+  // A path was drawn: when the note about it lies over the option button, the button
+  // moves out from under it. One that was out of sight anyway stays there.
+  function drawn() {
+    setTimeout(() => {
+      if (add.hidden || note.hidden) return;
+      const [box, over, b] = [settings, note, add].map(rect);
+      if (b.bottom > over.top && b.top < over.bottom && b.top < box.bottom && b.right > over.left && b.left < over.right) keepClear(add);
+    }, LIFT_MS);
+  }
 
   // A row of a plain run stands for a step that is not written yet, so the change
   // writes it first and then looks it up by its place.
@@ -157,7 +188,10 @@ export function wireBallPanel({ edit }) {
   add.addEventListener("click", () => {
     const options = {};
     edit(() => (options.note = makeOption(app.spec)), options);
-    list.querySelector("[data-ball$='read']")?.focus();
+    const read = list.querySelector("[data-ball$='read']");
+    if (!read) return;
+    read.focus({ preventScroll: true });
+    keepClear(read, list);
   });
 
   // Rebuilt only when what it says has changed, so a drag on the board is cheap.
@@ -182,7 +216,7 @@ export function wireBallPanel({ edit }) {
     if (focused) list.querySelector(`[data-ball="${focused}"]`)?.focus();
   }
 
-  return { sync };
+  return { sync, drawn };
 }
 
 // Everyone who has the ball at some point, by name, for the hint on the board.
