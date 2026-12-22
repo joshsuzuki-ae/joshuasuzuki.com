@@ -184,6 +184,10 @@ html[data-look="gameday"] .icon-btn:hover {
   background: rgba(255, 255, 255, 0.12);
 }
 
+html[data-look="gameday"] .hint:empty {
+  display: none;
+}
+
 html[data-look="gameday"] .rating {
   font: 600 14px / 1 var(--display);
   letter-spacing: 0.08em;
@@ -390,6 +394,7 @@ html[data-look="gameday"] .lt-tag {
 }
 
 html[data-look="gameday"] .toast {
+  top: 52px;
   border-radius: 0;
   background: #fff;
   font: 800 17px / 1.1 var(--display);
@@ -529,6 +534,8 @@ html[data-look="gameday"] .rcv {
   background: var(--slab);
   box-shadow: inset 0 -3px 0 rgba(255, 255, 255, 0.14);
   font-family: var(--display);
+  /* His eyes move on in a moment: the letters and what is behind them change together. */
+  transition: transform 0.06s;
 }
 
 html[data-look="gameday"] .rcv strong {
@@ -666,6 +673,23 @@ html[data-look="gameday"] .modal {
   border-top: 5px solid var(--accent);
   border-radius: 0;
   background: rgba(11, 13, 17, 0.95);
+}
+
+html[data-look="gameday"] .modal-close {
+  border: 0;
+  border-radius: 0;
+  background: #262a32;
+  font: 700 34px / 1 var(--display);
+}
+
+html[data-look="gameday"] .modal-close:hover {
+  background: var(--accent);
+  color: var(--ink);
+}
+
+html[data-look="gameday"] .menu-modal,
+html[data-look="gameday"] .picker-modal {
+  --sheet: #0c0e12;
 }
 
 html[data-look="gameday"] .modal h1 {
@@ -822,8 +846,8 @@ html[data-look="gameday"] .overlay .modal {
   html[data-look="gameday"] .radio,
   html[data-look="gameday"] .lower-third,
   html[data-look="gameday"] .tape-caption {
-    left: 24px;
-    bottom: 128px;
+    left: 22px;
+    bottom: 136px;
     max-width: min(780px, 60%);
   }
 
@@ -832,46 +856,50 @@ html[data-look="gameday"] .overlay .modal {
   }
 
   html[data-look="gameday"] .rhythm {
-    bottom: 96px;
+    bottom: 128px;
   }
 
   html[data-look="gameday"] .hint {
     position: fixed;
     left: 22px;
-    bottom: 38px;
+    bottom: 92px;
     z-index: 10;
-    max-width: 300px;
+    max-width: 560px;
     min-height: 0;
     padding: 0;
+    font-size: 17px;
   }
 
   html[data-look="gameday"] .hint.coach {
-    padding: 8px 10px;
+    padding: 6px 10px;
     border-radius: 0;
     background: rgba(11, 13, 17, 0.85);
     border: 0;
     border-left: 4px solid var(--accent);
   }
 
+  /* The tip and its keys stand on the left over the score bug's row, not in
+     it: the bug is as wide as it needs to be. */
   html[data-look="gameday"] .keyline {
     position: fixed;
     left: 22px;
-    bottom: 14px;
+    bottom: 66px;
     z-index: 10;
     margin: 0;
     padding: 0;
-    max-width: 320px;
+    max-width: 470px;
   }
 
+  /* The button Space presses holds the corner, beside the bug; the rest are
+     one row over it, where there is the width for them. */
   html[data-look="gameday"] .dock {
     position: fixed;
     right: 20px;
     bottom: 14px;
     z-index: 10;
-    flex-wrap: wrap-reverse;
-    justify-content: flex-end;
+    flex-flow: column-reverse nowrap;
+    align-items: flex-end;
     gap: 6px;
-    max-width: calc(50% - 232px - 110px);
     min-height: 0;
   }
 
@@ -926,6 +954,51 @@ html[data-look="gameday"] .overlay .modal {
     padding: 0 8px;
     font-size: 13px;
     white-space: nowrap;
+  }
+
+  /* The ball is live: the receivers in one row, the ways out under them. */
+  html[data-look="gameday"] .game .dock:has(.receivers) {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  html[data-look="gameday"] .dock .receivers {
+    flex-wrap: nowrap;
+  }
+
+  /* The recall and wristband huddles: the words he picks from are a card of
+     their own over the bug's row, and the huddle sheet ends above it. */
+  html[data-look="gameday"] .game .dock:has(.relay) {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  html[data-look="gameday"] .dock .relay {
+    flex: none;
+    width: min(560px, calc(100vw - 424px));
+    padding: 10px 12px;
+    background: var(--slab);
+  }
+
+  html[data-look="gameday"] .dock .relay p {
+    margin: 0 0 6px;
+  }
+
+  html[data-look="gameday"] .game:has(.relay) .side {
+    bottom: 292px;
+  }
+
+  html[data-look="gameday"] .dock .btn.primary.on {
+    max-width: calc(50vw - 348px);
+  }
+
+  html[data-look="gameday"] .dock:has(.receivers) .tools {
+    max-width: calc(50vw - 322px);
+  }
+
+  html[data-look="gameday"] .dock:has(.receivers) .tools .btn {
+    padding: 0 11px;
+    font-size: 16px;
   }
 
   html[data-look="gameday"] .side {
@@ -1061,7 +1134,22 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   font-size: 0;
 }
 
-@media (min-width: 1100px) {
+@media (min-width: 1000px) {
+  html[data-look="gameday"] .menu-modal h1 {
+    font-size: 56px;
+  }
+
+  html[data-look="gameday"] .pb-card strong {
+    font-size: 21px;
+  }
+}
+
+@media (min-width: 1200px) {
+  /* The keys end over the bug's left corner: the weather sits in from it. */
+  html[data-look="gameday"] .scorebug .soft {
+    left: 112px;
+  }
+
   html[data-look="gameday"] .game.is-situation .scorebug {
     left: auto;
     right: calc(100vw - 534px);
@@ -1115,11 +1203,11 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
    phone either way up): two rows. The teams and the down and distance keep
    the main row; the quarter and clock, the snap count and the field position
    sit in a thin row on top of it, each over the block it goes with. */
-@media (max-width: 1099px), (max-height: 520px) {
+@media (max-width: 1199px), (max-height: 520px) {
   html[data-look="gameday"] .scorebug {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-    grid-template-rows: 22px 46px;
+    grid-template-rows: auto 22px 46px;
     height: auto;
     background: none;
     box-shadow: none;
@@ -1127,7 +1215,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
 
   html[data-look="gameday"] .scorebug .team,
   html[data-look="gameday"] .scorebug .dd {
-    grid-row: 2;
+    grid-row: 3;
   }
 
   html[data-look="gameday"] .scorebug .dd {
@@ -1138,7 +1226,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
      down and distance), the field position (the one after it). */
   html[data-look="gameday"] .scorebug .qtr,
   html[data-look="gameday"] .scorebug > span:not([class]) {
-    grid-row: 1;
+    grid-row: 2;
     justify-content: center;
     min-width: 0;
     padding: 0 8px;
@@ -1164,8 +1252,13 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     color: #fff;
   }
 
-  /* The weather's tab rides on top of both rows. */
+  /* The weather's tab rides on top of both rows. It is a row of the bug, so
+     what is placed over the bug clears it too. */
   html[data-look="gameday"] .scorebug .soft {
+    position: static;
+    grid-row: 1;
+    grid-column: 1 / -1;
+    justify-self: start;
     height: 20px;
   }
 }
@@ -1173,7 +1266,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
 /* ---- small laptop windows, tablets and phones on their side: the bug moves
    to the left corner so the controls have the right one, and the tip goes to
    the top. */
-@media (min-width: 681px) and (max-width: 1099px), (min-width: 681px) and (max-height: 520px) {
+@media (min-width: 681px) and (max-width: 1199px), (min-width: 681px) and (max-height: 520px) {
   html[data-look="gameday"] .scorebug {
     left: 14px;
     right: auto;
@@ -1196,8 +1289,10 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   html[data-look="gameday"] .hint {
     top: 58px;
     bottom: auto;
-    left: 16px;
+    left: 14px;
     max-width: calc(100% - 400px);
+    padding: 6px 10px 5px;
+    background: rgba(11, 13, 17, 0.78);
     font-size: 16px;
   }
 
@@ -1207,7 +1302,36 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
 
   html[data-look="gameday"] .dock {
     right: 14px;
-    max-width: calc(100% - 500px);
+  }
+
+  /* The bug is two rows high here, so the receivers have only what is beside
+     it: his letter over his route, as on a phone. */
+  html[data-look="gameday"] .dock .receivers {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: none;
+    width: min(460px, calc(100vw - 412px));
+  }
+
+  html[data-look="gameday"] .dock:has(.receivers) .tools,
+  html[data-look="gameday"] .dock .btn.primary.on {
+    max-width: calc(100vw - 474px);
+  }
+
+  /* Under the tip, which has the top left corner here. */
+  html[data-look="gameday"] .toast {
+    top: 88px;
+  }
+
+  html[data-look="gameday"] .dock .rcv {
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    min-height: 54px;
+    padding: 0 4px;
+    border-left: 0;
+    border-top: 5px solid var(--c);
   }
 
   /* (Both a row higher than on a wide screen: the bug has two.) */
@@ -1224,7 +1348,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   html[data-look="gameday"] .tape-caption {
     left: 14px;
     bottom: 148px;
-    max-width: min(560px, 58%);
+    max-width: min(560px, 56%);
   }
 
   html[data-look="gameday"] .side {
@@ -1248,7 +1372,7 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   /* No height to spare: the bug's two rows fit in about the height of its
      one, so the bar and the captions over it stay where they were. */
   html[data-look="gameday"] .scorebug {
-    grid-template-rows: 16px 34px;
+    grid-template-rows: auto 16px 34px;
   }
 
   html[data-look="gameday"] .scorebug .team {
@@ -1296,6 +1420,10 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     bottom: 122px;
   }
 
+  html[data-look="gameday"] .game:has(.relay) .side {
+    display: none;
+  }
+
   html[data-look="gameday"] .dock .btn,
   html[data-look="gameday"] .dock .rcv {
     min-height: 44px;
@@ -1306,7 +1434,20 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
 @media (max-width: 680px) {
   /* The footer runs to three lines here. */
   html[data-look="gameday"] .overlay {
+    --top: 46px;
     --foot: calc(60px + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--foot) + 8px);
+  }
+
+  html[data-look="gameday"] .overlay .modal {
+    max-height: calc(100vh - var(--top) - var(--foot) - 16px);
+    max-height: calc(100dvh - var(--top) - var(--foot) - 16px);
+  }
+
+  html[data-look="gameday"] .app:has(+ .overlay:not([hidden])) .topbar {
+    position: fixed;
+    z-index: 22;
+    background: #0b0d11;
   }
 
   html[data-look="gameday"] .app {
@@ -1320,21 +1461,40 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     right: 0;
     z-index: 6;
     height: 46px;
-    padding: 0 10px;
+    margin: 0;
+    padding: 0 6px 0 10px;
+  }
+
+  html[data-look="gameday"] .top-actions {
+    gap: 0;
   }
 
   html[data-look="gameday"] .brand-name {
     font-size: 24px;
   }
 
+  html[data-look="gameday"] .progress {
+    gap: 4px;
+  }
+
   html[data-look="gameday"] .progress span {
-    width: 16px;
+    width: 14px;
     height: 6px;
   }
 
   html[data-look="gameday"] .icon-btn {
+    height: 44px;
+    min-width: 34px;
     padding: 0 7px;
     font-size: 15px;
+  }
+
+  html[data-look="gameday"] .sound-btn {
+    padding: 0;
+  }
+
+  html[data-look="gameday"] .toast {
+    top: 58px;
   }
 
   /* The picture takes everything the thumb controls don't need. */
@@ -1343,6 +1503,15 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     height: max(56svh, calc(100svh - 200px));
     max-height: none;
     min-height: 0;
+  }
+
+  /* A situation has a row of clock buttons more under it. */
+  html[data-look="gameday"] .is-situation .stage {
+    height: max(52svh, calc(100svh - 240px));
+  }
+
+  html[data-look="gameday"] .game:has(.relay) .stage {
+    height: max(40svh, calc(100svh - 370px));
   }
 
   html[data-look="gameday"] .stage::after {
@@ -1358,11 +1527,11 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
 
   html[data-look="gameday"] .scorebug {
     left: 8px;
-    right: 66px;
+    right: 68px;
   }
 
   html[data-look="gameday"] .scorebug {
-    grid-template-rows: 20px 38px;
+    grid-template-rows: auto 20px 38px;
     height: auto;
   }
 
@@ -1384,6 +1553,8 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   html[data-look="gameday"] .clockbug {
     right: 8px;
     left: auto;
+    justify-content: center;
+    width: 60px;
     border-left: 0;
   }
 
@@ -1444,6 +1615,13 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     text-shadow: none;
   }
 
+  html[data-look="gameday"] .hint.coach {
+    padding: 8px 12px 7px;
+    border: 0;
+    border-left: 4px solid var(--accent);
+    border-radius: 0;
+  }
+
   html[data-look="gameday"] .dock {
     margin: 0;
     padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
@@ -1466,6 +1644,17 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
     width: 100%;
   }
 
+  /* The clock buttons, three to a row. */
+  html[data-look="gameday"] .sit-tools {
+    margin-top: 0;
+  }
+
+  html[data-look="gameday"] .sit-tools .btn {
+    padding: 0 8px;
+    font-size: 16px;
+    letter-spacing: 0.03em;
+  }
+
   html[data-look="gameday"] .rcv {
     flex: 1 1 0;
     flex-direction: column;
@@ -1482,11 +1671,52 @@ html[data-look="gameday"] .scorebug .team .to-pips i {
   }
 
   html[data-look="gameday"] .modal h1 {
-    font-size: 54px;
+    font-size: 36px;
+  }
+
+  html[data-look="gameday"] .lede {
+    font-size: 15px;
+  }
+
+  html[data-look="gameday"] .pb-card strong {
+    font-size: 19px;
+    white-space: nowrap;
+  }
+
+  html[data-look="gameday"] .pb-tag {
+    padding: 1px 6px;
+    font-size: 12px;
+    letter-spacing: 0.05em;
+  }
+
+  html[data-look="gameday"] .choice strong {
+    font-size: 21px;
+  }
+
+  html[data-look="gameday"] .pb-card {
+    border-top-width: 0;
+    border-left: 5px solid var(--pb1);
   }
 
   html[data-look="gameday"] .result-score b {
     font-size: 84px;
+  }
+}
+
+@media (max-width: 374px) {
+  html[data-look="gameday"] .is-situation .stage {
+    height: max(48svh, calc(100svh - 280px));
+  }
+}
+
+@media (max-width: 345px) {
+  html[data-look="gameday"] .progress span {
+    width: 9px;
+  }
+
+  html[data-look="gameday"] .icon-btn {
+    min-width: 30px;
+    letter-spacing: 0.02em;
   }
 }
 
