@@ -100,8 +100,8 @@ function applyShortYardageAlignment(pos, d, state, a) {
   const manWide = !!(manTarget && Math.abs(manTarget.x - ballX) > 6.5);
   const strong = state.numbering?.strong || 1;
   if (d.role === "LDT" || d.role === "RDT") {
-    const shade = d.role === "LDT" ? -1.85 : 1.85;
-    pos.x = ballX + shade;
+    const dtShade = goalLine ? 1.85 : 1.92;
+    pos.x = ballX + (d.role === "LDT" ? -dtShade : dtShade);
     pos.y = los + 0.95;
   } else if (d.role === "LE" || d.role === "RE") {
     const edge = goalLine ? 3.8 : 3.5;
@@ -117,11 +117,11 @@ function applyShortYardageAlignment(pos, d, state, a) {
     if (!manWide) pos.x = ballX + strong * (goalLine ? 3.15 : 4.6);
     pos.y = los + (goalLine ? 2.35 : 2.45);
   } else if (d.role === "NB") {
-    if (!manWide) pos.x = goalLine ? clamp(pos.x, ballX - 5.2, ballX + 5.2) : ballX + strong * 4.7;
-    pos.y = Math.min(pos.y, los + (goalLine ? 2.2 : 2.5));
+    if (!manWide) pos.x = goalLine ? clamp(pos.x, ballX - 5.2, ballX + 5.2) : ballX + strong * 4.6;
+    pos.y = Math.min(pos.y, los + (goalLine ? 2.2 : 2.45));
   } else if (d.role === "SS") {
     if (!manWide) {
-      const ssSide = state.defPersonnel === "base" ? -strong : strong;
+      const ssSide = goalLine && state.defPersonnel !== "base" ? strong : -strong;
       pos.x = ballX + ssSide * (goalLine ? 4.5 : 3.4);
     }
     pos.y = los + (goalLine ? 3.1 : 3.45);

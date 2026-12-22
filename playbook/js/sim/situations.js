@@ -622,7 +622,7 @@ export const REAL_SITUATIONS = [
     defSetup: {
       coverageKey: "cover1",
       defPersonnel: "nickel",
-      runCred: 0.74,
+      runCred: 0.84,
       disguise: "none",
       lookNote: "Tight nickel box braced for short-yardage.",
     },
@@ -658,7 +658,7 @@ export const REAL_SITUATIONS = [
     defSetup: {
       coverageKey: "cover1",
       defPersonnel: "nickel",
-      runCred: 0.7,
+      runCred: 0.82,
       disguise: "none",
       lookNote: "Four-man rush nickel alignment with tight coverage near the sticks.",
     },

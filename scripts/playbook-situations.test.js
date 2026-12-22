@@ -353,12 +353,17 @@ test("short-yardage defense gives realistic NFL rates: QB Sneak beats blank run 
   const seeds = comparisonSeeds(100);
   const blank = createBlankPlay({ name: "Blank 22 UC Run", personnel: "22", snapKind: "under" });
   blank.playType = "run";
+  const uiBlank = createBlankPlay({ name: "UI Blank 22 UC Run", personnel: "22", snapKind: "gun" });
+  uiBlank.playType = "run";
+  matchPlayType(uiBlank);
+  uiBlank.ballGraph.snapKind = "under";
+  uiBlank.players.find((p) => p.pos === "QB").align = { dx: 0, dy: -1, onLos: false };
   const qbSneak = createBlankPlay({ name: "QB Sneak", personnel: "22", snapKind: "under" });
   qbSneak.playType = "run";
   matchPlayType(qbSneak);
   const qb = qbSneak.players.find((p) => p.pos === "QB");
   giveBall(qbSneak, qb);
-  qbSneak.assignments[qb.id] = { role: "runner", run: { pts: [{ dx: 0, dy: 0.4 }, { dx: 0, dy: 2.5 }] } };
+  qbSneak.assignments[qb.id] = { role: "runner", run: { pts: [{ dx: 0, dy: 2.5 }] } };
 
   const winRate = (sit, play) => {
     let w = 0;
@@ -373,9 +378,12 @@ test("short-yardage defense gives realistic NFL rates: QB Sneak beats blank run 
     const sit = situationById(id);
     const sneakPct = winRate(sit, qbSneak);
     const blankPct = winRate(sit, blank);
+    const uiBlankPct = winRate(sit, uiBlank);
     assert.ok(sneakPct >= 60 && sneakPct <= 88, `${id}: QB Sneak ${sneakPct}% outside realistic 60..88%`);
     assert.ok(blankPct <= 50, `${id}: Blank 22 UC Run ${blankPct}% too high`);
+    assert.ok(uiBlankPct <= 55, `${id}: UI Blank 22 UC Run ${uiBlankPct}% too high`);
     assert.ok(sneakPct - blankPct >= 20, `${id}: QB Sneak (${sneakPct}%) must clearly beat Blank Run (${blankPct}%)`);
+    assert.ok(sneakPct - uiBlankPct >= 10, `${id}: QB Sneak (${sneakPct}%) must clearly beat UI Blank Run (${uiBlankPct}%)`);
   }
 
   // Goal-line Smash at sb49 stays realistic (not 81%)
