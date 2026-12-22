@@ -122,6 +122,7 @@ node scripts/qb-state-dice.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-sim-math.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/qb-situations.test.js
 node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-sim.test.js
+node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/playbook-app.test.js
 fi
 
 if wants sim; then

@@ -1,1116 +1,562 @@
-// Playbook Designer (M1) — Interactive 2D All-22 Chalkboard & Hands-Off Sandbox Controller.
-import { CENTER_X, FIELD_WIDTH, HASH_LEFT, HASH_RIGHT, NUMBERS_LEFT, NUMBERS_RIGHT } from "../../../qb/js/sim/field.js";
+// Playbook Designer: draw a play on the All-22 board, run it hands-off against a
+// chosen defense, watch it again, and go straight back to drawing.
 import { COVERAGES } from "../../../qb/js/sim/defense.js";
-import { clamp } from "../../../qb/js/sim/geom.js";
-import {
-  POSITIONS,
-  PERSONNEL_PRESETS,
-  DROP_STYLES,
-  BLOCK_KINDS,
-  starterPlays,
-  createBlankPlay,
-  buildPersonnelPlayers,
-  defaultAssignmentsFor,
-  clonePlay,
-  mirrorPlay,
-  serializePlay,
-  parsePlay,
-} from "../sim/schema.js";
-import { checkPlayLegality, LOS_BAND } from "../sim/nfl-rules.js";
-import { ROUTE_STAMPS } from "../sim/custom-routes.js";
-import { DT, createSandboxPlay, stepSandboxPlay } from "../sim/runner.js";
-import { createViewport, fitViewport, fieldToScreen, screenToField, renderChalkboard } from "../render/chalkboard.js";
-
-const DEFAULT_LOS = 30;
-const DEFAULT_TOGO = 10;
-const DEFAULT_BALL_X = CENTER_X;
-
-const $ = (sel) => document.querySelector(sel);
+import { clonePlay, mirrorPlay } from "../sim/schema.js";
+import { checkPlayLegality } from "../sim/nfl-rules.js";
+import { createSandboxPlay, stepSandboxPlay } from "../sim/runner.js";
+import { createBoard } from "../render/board.js";
+import { screenX, screenY } from "../render/viewport.js";
+import { canCarry, likelyRunner, tidyReads } from "./assign.js";
+import { createLibrary } from "./library.js";
+import { advanceLive, advanceReplay, createLiveRun, createScene, liveScene, replayScene, SPEEDS } from "./playback.js";
+import { wireInspector } from "./inspector.js";
+import { wirePlays } from "./plays.js";
+import { wirePointer } from "./pointer.js";
+import { $, $$, app, BALL_X, LOS, selectedPlayer, setHidden, setText, TOGO } from "./state.js";
 
 const dom = {
-  playSelect: $("[data-play-select]"),
-  newPlay: $("[data-new-play]"),
-  mirrorPlay: $("[data-mirror-play]"),
-  jsonOpen: $("[data-json-open]"),
-  legalityStrip: $("[data-legality-strip]"),
-  legalityPills: $("[data-legality-pills]"),
-  legalityCard: $("[data-legality-card]"),
-  legalityList: $("[data-legality-list]"),
-  stageWrap: $("[data-stage-wrap]"),
+  stage: $("[data-stage-wrap]"),
   canvas: $("[data-canvas]"),
-  resultBanner: $("[data-result-banner]"),
-  canvasHint: $("[data-canvas-hint]"),
-  toolBtns: [...document.querySelectorAll("[data-tool]")],
-  snapGuides: $("[data-snap-guides]"),
-  previewDef: $("[data-preview-def]"),
-  designControls: $("[data-design-controls]"),
-  replayControls: $("[data-replay-controls]"),
-  runPlay: $("[data-run-play]"),
-  covSelect: $("[data-cov-select]"),
-  defPers: $("[data-def-pers]"),
+  hint: $("[data-canvas-hint]"),
+  banner: $("[data-result-banner]"),
+  tools: $$("[data-tool]"),
+  speeds: $$("[data-speed]"),
+  mirror: $("[data-mirror-play]"),
+  shell: $("[data-preview-def]"),
+  designRow: $("[data-design-controls]"),
+  replayRow: $("[data-replay-controls]"),
+  coverage: $("[data-cov-select]"),
+  defPersonnel: $("[data-def-pers]"),
   boxTilt: $("[data-box-tilt]"),
   boxTiltVal: $("[data-box-tilt-val]"),
-  noFlagsWrap: $("[data-noflags-wrap]"),
-  noFlagsToggle: $("[data-noflags-toggle]"),
-  noFlagsLabel: $("[data-noflags-label]"),
+  rules: $$("[data-rules]"),
   replayPlay: $("[data-replay-play]"),
-  replayStepBack: $("[data-replay-step-back]"),
-  replayStepFwd: $("[data-replay-step-fwd]"),
-  replaySpeed: $("[data-replay-speed]"),
-  replayScrub: $("[data-replay-scrub]"),
-  replayTime: $("[data-replay-time]"),
-  coverageReveal: $("[data-coverage-reveal]"),
-  rerunPlay: $("[data-rerun-play]"),
-  backDesign: $("[data-back-design]"),
-  playName: $("[data-play-name]"),
-  personnelSelect: $("[data-personnel-select]"),
-  playType: $("[data-play-type]"),
-  snapKind: $("[data-snap-kind]"),
-  dropStyle: $("[data-drop-style]"),
-  slideBtns: [...document.querySelectorAll("[data-slide]")],
-  playerHeading: $("[data-player-heading]"),
-  playerElig: $("[data-player-elig]"),
-  pLabel: $("[data-p-label]"),
-  pPos: $("[data-p-pos]"),
-  pNum: $("[data-p-num]"),
-  pRole: $("[data-p-role]"),
-  pOnLos: $("[data-p-onlos]"),
-  pReported: $("[data-p-reported]"),
-  routeSection: $("[data-route-section]"),
-  readBtns: [...document.querySelectorAll("[data-read]")],
-  pDelay: $("[data-p-delay]"),
-  delayVal: $("[data-delay-val]"),
-  routeStamps: $("[data-route-stamps]"),
-  vertexBox: $("[data-vertex-box]"),
-  vertexLabel: $("[data-vertex-label]"),
-  vertexAction: $("[data-vertex-action]"),
-  vertexDel: $("[data-vertex-del]"),
-  clearRoute: $("[data-clear-route]"),
-  blockSection: $("[data-block-section]"),
-  pBlockKind: $("[data-p-block-kind]"),
-  motionSection: $("[data-motion-section]"),
-  motionTrigger: $("[data-motion-trigger]"),
-  clearMotion: $("[data-clear-motion]"),
+  steps: $$("[data-replay-step]"),
+  scrub: $("[data-replay-scrub]"),
+  time: $("[data-replay-time]"),
+  reveal: $("[data-coverage-reveal]"),
+  rulesCard: $("[data-legality-card]"),
   filmCard: $("[data-film-card]"),
-  filmSummary: $("[data-film-summary]"),
-  jsonModal: $("[data-json-modal]"),
-  jsonText: $("[data-json-text]"),
-  jsonStatus: $("[data-json-status]"),
-  jsonClose: $("[data-json-close]"),
-  jsonCopy: $("[data-json-copy]"),
-  jsonImport: $("[data-json-import]"),
+  statusCard: $("[data-status-card]"),
+  film: $("[data-film-summary]"),
+  modal: $("[data-json-modal]"),
 };
 
-const ctx = dom.canvas.getContext("2d");
-const vp = createViewport(DEFAULT_LOS);
+const board = createBoard(
+  { field: $("[data-layer-field]"), under: $("[data-layer-under]"), chalk: $("[data-layer-chalk]"), top: dom.canvas },
+  { ballX: BALL_X, los: LOS, togo: TOGO }
+);
+const scene = createScene();
+const ui = { selectedId: null, vertex: null, armed: null, pen: null, movingId: null, touch: false };
+const view = { mode: "design", spec: null, legality: null, shell: null, run: null, scene, reveal: false, ui };
 
-const app = {
-  plays: starterPlays(),
-  activePlayIdx: 0,
-  spec: null,
-  legality: null,
-  previewDefState: null,
-  mode: "design", // "design" | "live" | "replay"
-  tool: "select", // "select" | "route" | "motion" | "run"
-  selectedPlayerId: "p7",
-  selectedVertex: null, // { playerId, idx, kind: "route" | "run" }
-  drag: null,
-  dragInfo: null,
-  snapGuides: true,
-  showDefensePreview: false,
-  coverage: "cover3",
-  defPersonnel: "auto",
-  runCred: 0.5,
-  noFlags: false,
-  runSeed: 1,
-  simState: null,
-  replayIdx: 0,
-  replayPlaying: false,
-  replaySpeed: 0.5,
-  replayAccum: 0,
-  showCoverageReveal: true,
-  lastRaf: 0,
-};
+let plays = null;
+const library = createLibrary({ openStorage: () => window.localStorage, onStatus: (s) => plays?.renderStatus(s) });
 
-function currentPassNode() {
-  let node = (app.spec.ballGraph?.nodes || []).find((n) => n.kind === "pass");
-  if (!node) {
-    const qb = app.spec.players.find((p) => p.pos === "QB") || app.spec.players[0];
-    node = { id: "n_pass", actorId: qb.id, kind: "pass", reads: [], hotId: null, checkdownId: null };
-    app.spec.ballGraph.nodes.push(node);
-  }
-  return node;
+// ---- drawing ---------------------------------------------------------------
+
+let queued = false;
+let lastFrame = 0;
+
+function redraw() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(frame);
 }
 
-function getSelectedPlayer() {
-  return app.spec.players.find((p) => p.id === app.selectedPlayerId) || app.spec.players[0];
+function paint(now) {
+  view.mode = app.mode;
+  view.spec = app.spec;
+  view.legality = app.legality;
+  view.shell = app.shell;
+  view.run = app.run;
+  view.reveal = app.mode === "replay" && app.showReveal;
+  ui.selectedId = app.selectedId;
+  ui.vertex = app.vertex;
+  ui.armed = app.tool !== "select" && !pointer.isDrawing() ? app.tool : null;
+  ui.pen = app.pen;
+  ui.movingId = app.movingId;
+  ui.touch = app.touch;
+  dom.stage.classList.toggle("is-moving", !!app.movingId);
+  return board.draw(view, now);
 }
 
-function populateStaticSelects() {
-  for (const [k, v] of Object.entries(COVERAGES)) {
-    const o = document.createElement("option");
-    o.value = k;
-    o.textContent = v.name;
-    dom.covSelect.append(o);
-  }
-  dom.covSelect.value = app.coverage;
+const isRolling = () => app.mode === "live" || app.playing;
 
-  for (const [k, v] of Object.entries(PERSONNEL_PRESETS)) {
-    const o = document.createElement("option");
-    o.value = k;
-    o.textContent = v.name;
-    dom.personnelSelect.append(o);
-  }
-
-  for (const [k, v] of Object.entries(DROP_STYLES)) {
-    const o = document.createElement("option");
-    o.value = k;
-    o.textContent = v.label;
-    dom.dropStyle.append(o);
-  }
-
-  for (const pos of POSITIONS) {
-    const o = document.createElement("option");
-    o.value = pos;
-    o.textContent = pos;
-    dom.pPos.append(o);
-  }
-
-  for (const [k, label] of Object.entries(BLOCK_KINDS)) {
-    const o = document.createElement("option");
-    o.value = k;
-    o.textContent = label;
-    dom.pBlockKind.append(o);
-  }
-
-  for (const [k, st] of Object.entries(ROUTE_STAMPS)) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "stamp-btn";
-    b.textContent = st.label;
-    b.dataset.stamp = k;
-    b.addEventListener("click", () => applyRouteStamp(k));
-    dom.routeStamps.append(b);
+// Runs only while something is moving or has just changed.
+function frame(now) {
+  queued = false;
+  const seconds = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 0;
+  let more = false;
+  try {
+    pointer.step(now);
+    if (app.mode === "live") {
+      const over = advanceLive(app.live, seconds, app.speed);
+      liveScene(app.live, scene);
+      if (over) finishRun();
+    } else if (app.playing) {
+      moveReplay(advanceReplay(app.run, app.replayAt, seconds, app.speed));
+      if (app.replayAt >= app.run.tape.length - 1) setPlaying(false);
+    }
+    more = paint(now);
+  } finally {
+    const rolling = isRolling();
+    lastFrame = rolling ? now : 0;
+    if (rolling || more) redraw();
   }
 }
 
-function refreshPlayDropdown() {
-  dom.playSelect.textContent = "";
-  app.plays.forEach((p, idx) => {
-    const o = document.createElement("option");
-    o.value = String(idx);
-    o.textContent = p.name;
-    dom.playSelect.append(o);
-  });
-  dom.playSelect.value = String(app.activePlayIdx);
+function fitBoard() {
+  const W = Math.max(200, Math.round(dom.stage.clientWidth));
+  const H = Math.max(160, Math.round(dom.stage.clientHeight));
+  pointer.forgetRect();
+  if (board.resize(W, H, Math.min(window.devicePixelRatio || 1, 2))) paint(performance.now());
 }
 
-function loadPlay(idx) {
-  app.activePlayIdx = clamp(idx, 0, app.plays.length - 1);
-  app.spec = clonePlay(app.plays[app.activePlayIdx]);
-  app.selectedPlayerId = app.spec.players[7]?.id || app.spec.players[0].id;
-  app.selectedVertex = null;
-  enterDesignMode();
-  refreshPlayDropdown();
-  recomputeLegality();
-  syncAllControls();
+// ---- changing the play -------------------------------------------------------
+
+const defenseOptions = () => ({ coverage: app.coverage, defPersonnel: app.defPersonnel, runCred: app.runCred, los: LOS, ballX: BALL_X });
+
+function refreshShell() {
+  app.shell = app.showShell ? createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: true, seed: 1 }) : null;
+  redraw();
 }
 
-function saveActiveSpec() {
-  app.plays[app.activePlayIdx] = clonePlay(app.spec);
-  const opt = dom.playSelect.options[app.activePlayIdx];
-  if (opt) opt.textContent = app.spec.name;
-}
-
-function recomputeLegality() {
+// Redraws everything that depends on the play. Nothing is saved here.
+function refresh() {
   app.legality = checkPlayLegality(app.spec);
-  if (app.showDefensePreview) {
-    app.previewDefState = createSandboxPlay(app.spec, {
-      coverage: app.coverage,
-      defPersonnel: app.defPersonnel,
-      runCred: app.runCred,
-      noFlags: true,
-      seed: 1,
-      los: DEFAULT_LOS,
-      ballX: DEFAULT_BALL_X,
-    });
-  } else {
-    app.previewDefState = null;
-  }
-  renderLegalityUi();
+  inspector.syncRules();
+  inspector.syncPlayer();
+  board.specChanged();
+  refreshShell();
 }
 
-function renderLegalityUi() {
-  const leg = app.legality;
-  dom.legalityStrip.classList.toggle("is-illegal", !leg.legal);
-  dom.legalityStrip.classList.toggle("is-warn", leg.legal && leg.warnings.length > 0);
-  dom.legalityPills.textContent = "";
-
-  for (const ch of Object.values(leg.checks)) {
-    const span = document.createElement("span");
-    span.className = `l-pill ${ch.ok ? (ch.warn ? "warn" : "ok") : "err"}`;
-    span.textContent = ch.label;
-    dom.legalityPills.append(span);
-  }
-
-  const hasIssues = leg.errors.length > 0 || leg.warnings.length > 0;
-  dom.legalityCard.hidden = !hasIssues;
-  dom.legalityList.textContent = "";
-  for (const e of leg.errors) {
-    const li = document.createElement("li");
-    li.className = "is-err";
-    li.textContent = `${e.rule} (-${e.yards} yd): ${e.summary}`;
-    dom.legalityList.append(li);
-  }
-  for (const w of leg.warnings) {
-    const li = document.createElement("li");
-    li.className = "is-warn";
-    li.textContent = `${w.rule}: ${w.summary}`;
-    dom.legalityList.append(li);
-  }
+// Changing anything but the name of a play while watching it goes back to
+// drawing first, so the film on screen is always of the play it shows.
+function edit(change, options = {}) {
+  if (!options.renamed) reset();
+  change();
+  tidyReads(app.spec);
+  refresh();
+  inspector.syncPlay();
+  plays.commit(options);
+  syncHint();
 }
 
-function syncAllControls() {
-  dom.playName.value = app.spec.name;
-  dom.personnelSelect.value = app.spec.personnel;
-  dom.playType.value = app.spec.playType;
-  dom.snapKind.value = app.spec.ballGraph?.snapKind || "gun";
-  dom.dropStyle.value = app.spec.drop?.style || "3step";
-  for (const b of dom.slideBtns) {
-    b.classList.toggle("is-active", Number(b.dataset.slide) === (app.spec.protection?.slide ?? -1));
-  }
-  syncPlayerInspector();
+// The selection or the drawing state changed, the play did not.
+function select() {
+  inspector.syncPlayer();
+  board.chalkChanged();
+  syncHint();
+  redraw();
 }
 
-function syncPlayerInspector() {
-  const p = getSelectedPlayer();
-  if (!p) return;
-  const st = app.legality?.playerStatus?.[p.id];
-  const asgn = app.spec.assignments[p.id] || { role: "block", block: { kind: "passPro" } };
-  const passNode = currentPassNode();
-  const readPos = (passNode.reads || []).indexOf(p.id) + 1;
-
-  dom.playerHeading.textContent = `${p.label} (#${p.num}) Inspector`;
-  dom.playerElig.textContent = st?.covered ? "Covered (Inelig)" : st?.eligible ? "Eligible" : "Ineligible";
-  dom.playerElig.className = `elig-badge ${st?.covered ? "is-covered" : st?.eligible ? "" : "is-inelig"}`;
-
-  dom.pLabel.value = p.label;
-  dom.pPos.value = p.pos;
-  dom.pNum.value = String(p.num);
-  dom.pRole.value = asgn.role;
-  dom.pOnLos.checked = !!p.align.onLos;
-  dom.pReported.checked = !!p.reportedEligible;
-
-  dom.routeSection.hidden = asgn.role !== "route";
-  dom.blockSection.hidden = asgn.role !== "block";
-
-  if (asgn.role === "route") {
-    for (const b of dom.readBtns) {
-      b.classList.toggle("is-active", Number(b.dataset.read) === readPos);
-    }
-    const delay = Number(asgn.route?.releaseDelay || 0);
-    dom.pDelay.value = String(Math.round(delay * 10));
-    dom.delayVal.textContent = `${delay.toFixed(1)}s`;
-
-    const selV = app.selectedVertex && app.selectedVertex.playerId === p.id && app.selectedVertex.kind === "route" ? app.selectedVertex : null;
-    const vPt = selV && asgn.route?.pts?.[selV.idx];
-    dom.vertexBox.hidden = !vPt;
-    if (vPt) {
-      dom.vertexLabel.textContent = `Pt ${selV.idx + 1} (${Math.round(vPt.dy)}y)`;
-      dom.vertexAction.value = vPt.action || "run";
-    }
-  } else if (asgn.role === "block") {
-    dom.pBlockKind.value = asgn.block?.kind || "passPro";
-  }
-
-  const mStep = (app.spec.presnap || []).find((s) => s.kind === "motion" && s.playerId === p.id);
-  dom.motionTrigger.value = mStep?.trigger || "snapAtEnd";
+function showPlay({ opened = false }) {
+  if (opened || !app.spec.players.some((p) => p.id === app.selectedId)) app.selectedId = app.spec.players[7].id;
+  app.vertex = null;
+  app.drawing = null;
+  app.pen = null;
+  toDesign();
+  refresh();
+  inspector.syncPlay();
+  syncHint();
 }
 
 function setTool(tool) {
   app.tool = tool;
-  for (const b of dom.toolBtns) {
+  app.drawing = null;
+  app.pen = null;
+  for (const b of dom.tools) {
     b.classList.toggle("is-active", b.dataset.tool === tool);
+    b.setAttribute("aria-pressed", String(b.dataset.tool === tool));
   }
-  dom.canvas.classList.toggle("mode-draw", tool !== "select");
-  const hints = {
-    select: "Drag any player to align (watch the NFL Rules strip). Drag route handles to reshape breaks.",
-    route: "Click turf to add route waypoints for the selected player. Click a player to switch selection.",
-    motion: "Click in the backfield to draw a pre-snap motion path for the selected player.",
-    run: "Click turf to draw the live ball-carrier path for the selected player.",
-  };
-  dom.canvasHint.textContent = hints[tool] || "";
+  dom.canvas.classList.toggle("is-drawing", tool !== "select");
+  // The ball goes to a back unless another man already has it or is picked next.
+  if (tool === "run") {
+    const runner = likelyRunner(app.spec);
+    if (runner) app.selectedId = runner.id;
+    else if (!canCarry(selectedPlayer())) app.selectedId = app.spec.players.find(canCarry).id;
+    app.vertex = null;
+  }
+  select();
 }
 
-function applyRouteStamp(stampKey) {
-  const p = getSelectedPlayer();
-  const stamp = ROUTE_STAMPS[stampKey];
-  if (!p || !stamp) return;
-  const motion = (app.spec.presnap || []).find((s) => s.kind === "motion" && s.playerId === p.id && s.path?.length);
-  const startDx = motion ? motion.path[motion.path.length - 1].dx : p.align.dx;
-  const side = startDx >= 0 ? 1 : -1;
-  const pts = stamp.build(startDx, side).map((pt) => ({
-    dx: Math.round(clamp(pt.dx, -24.5, 24.5) * 10) / 10,
-    dy: Math.round(clamp(pt.dy, -4, 34) * 10) / 10,
-    pace: pt.pace ?? 1.0,
-    action: pt.action || "run",
-  }));
-  const prevDelay = app.spec.assignments[p.id]?.route?.releaseDelay || 0;
-  app.spec.assignments[p.id] = { role: "route", route: { releaseDelay: prevDelay, pts } };
-  app.selectedVertex = { playerId: p.id, idx: pts.length - 1, kind: "route" };
-  saveActiveSpec();
-  recomputeLegality();
-  syncPlayerInspector();
+const PATH_NAME = { route: "route", motion: "motion", run: "run path" };
+
+function syncHint() {
+  const { label } = selectedPlayer();
+  const name = PATH_NAME[app.tool];
+  dom.hint.classList.toggle("is-basic", app.tool === "select");
+  if (app.tool === "select") setText(dom.hint, "Drag a player from spot to spot, or drag a dot to bend his path. Arrow keys move him one yard, and [ and ] pick another man.");
+  else if (pointer.isDrawing()) setText(dom.hint, `Click to add to ${label}'s ${name}. Press Enter or click the last dot to finish.`);
+  else setText(dom.hint, `Click the field to draw ${label} a new ${name}. Click its last dot to add to the one he has, or click another player.`);
 }
 
-function enterDesignMode() {
-  app.mode = "design";
-  app.simState = null;
-  app.replayPlaying = false;
-  dom.designControls.hidden = false;
-  dom.replayControls.hidden = true;
-  dom.resultBanner.hidden = true;
-  dom.filmCard.hidden = true;
-  dom.canvasHint.hidden = false;
+// ---- running and watching ------------------------------------------------------
+
+function setMode(mode) {
+  app.mode = mode;
+  dom.stage.dataset.mode = mode;
+  dom.designRow.hidden = mode !== "design";
+  dom.replayRow.hidden = mode === "design";
+  dom.hint.hidden = mode !== "design";
+  setHidden(dom.banner, true);
+  setHidden(dom.filmCard, mode !== "replay");
+  setHidden(dom.rulesCard, mode === "replay");
+  dom.statusCard.classList.toggle("is-film", mode === "replay");
+  dom.replayPlay.disabled = dom.scrub.disabled = mode !== "replay";
+  for (const b of dom.steps) b.disabled = mode !== "replay";
 }
 
-function startSandboxRun() {
-  saveActiveSpec();
+function toDesign() {
+  app.run = null;
+  app.live = null;
+  app.playing = false;
+  setMode("design");
+  board.runChanged();
+  redraw();
+}
+
+// Puts everyone back where the play has them. Running a play never changes it,
+// so its routes, motion, blocks, reads and the defense are all as they were.
+function reset() {
+  if (app.mode === "design") return;
+  toDesign();
+  syncHint();
+}
+
+function runPlay() {
+  if (app.gesture) return;
+  library.flush();
   app.runSeed += 1;
-  app.simState = createSandboxPlay(app.spec, {
-    coverage: app.coverage,
-    defPersonnel: app.defPersonnel,
-    runCred: app.runCred,
-    noFlags: app.noFlags,
-    seed: 1000 + app.runSeed,
-    los: DEFAULT_LOS,
-    ballX: DEFAULT_BALL_X,
-    down: 1,
-    togo: DEFAULT_TOGO,
-  });
-  app.mode = "live";
-  app.replayPlaying = false;
-  dom.designControls.hidden = true;
-  dom.replayControls.hidden = false;
-  dom.resultBanner.hidden = true;
-  dom.canvasHint.hidden = true;
-  dom.replayPlay.textContent = "Live...";
-  dom.replayPlay.disabled = true;
-  dom.replayScrub.disabled = true;
+  app.run = createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: app.noFlags, seed: 1000 + app.runSeed, down: 1, togo: TOGO });
+  app.live = createLiveRun(app.run);
+  app.playing = false;
+  app.drawing = null;
+  app.pen = null;
+  app.vertex = null;
+  lastFrame = 0;
+  setMode("live");
+  setText(dom.replayPlay, "Play");
+  dom.scrub.value = "0";
+  setText(dom.time, "0.0s");
+  board.runChanged();
+  redraw();
 }
 
-function enterReplayMode() {
-  app.mode = "replay";
-  const st = app.simState;
-  const maxIdx = Math.max(0, st.tape.length - 1);
-  app.replayIdx = maxIdx;
-  app.replayPlaying = false;
-  dom.replayPlay.disabled = false;
-  dom.replayPlay.textContent = "Play";
-  dom.replayScrub.disabled = false;
-  dom.replayScrub.max = String(maxIdx);
-  dom.replayScrub.value = String(maxIdx);
-  updateReplayTime();
+function finishRun() {
+  app.live = null;
+  setMode("replay");
+  const last = app.run.tape.length - 1;
+  dom.scrub.max = String(last);
+  moveReplay(last);
+  showResult();
+}
 
-  // Populate Result Banner
-  const res = st.result || { kind: "incomplete", yards: 0, note: "Play ended." };
-  dom.resultBanner.hidden = false;
-  dom.resultBanner.textContent = res.note;
-  dom.resultBanner.className = "result-banner";
-  if (res.kind === "penalty") dom.resultBanner.classList.add("is-flag");
-  else if (res.kind === "int" || res.kind === "sack") dom.resultBanner.classList.add("is-bad");
-  else if (res.td || res.yards >= 4) dom.resultBanner.classList.add("is-good");
+const FINISH = { penalty: "Penalty", int: "Intercepted", sack: "Sack", incomplete: "Incomplete", complete: "Complete", run: "Run", scramble: "Quarterback run" };
+const SHELL_WORDS = { 0: "no deep safety", 1: "one deep safety", 2: "two deep safeties" };
+const NTH = ["first", "second", "third", "fourth", "fifth"];
 
-  // Populate Post-Play Film Card
-  dom.filmCard.hidden = false;
-  dom.filmSummary.textContent = "";
+function whyHeThrew(why) {
+  const nth = /^read(\d+)$/.exec(why)?.[1];
+  if (nth) return `his ${NTH[nth - 1] || `number ${nth}`} read`;
+  return { hot: "a quick throw against a free rusher", pressure: "hurried by the rush", checkdown: "his checkdown", lateRead: "late, after his reads were covered", lateForced: "late, and forced" }[why] || "an open man";
+}
+
+function showResult() {
+  const { run } = app;
+  const res = run.result || { kind: "incomplete", yards: 0, note: "Play ended." };
+  setText(dom.banner, res.note);
+  const tone = res.kind === "penalty" ? " is-flag" : res.kind === "int" || res.kind === "sack" ? " is-bad" : res.td || res.yards >= 4 ? " is-good" : "";
+  dom.banner.className = `result-banner${tone}`;
+
+  const { coverageName, disguised, shownShell } = run.coverageReveal;
   const lines = [
-    ["Defense", `${st.coverageReveal.coverageName} (${st.defPersonnel.toUpperCase()}${st.coverageReveal.disguised ? `, disguised from ${st.coverageReveal.shownShell}` : ""})`],
-    ["Result", `${res.kind.toUpperCase()} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`],
+    ["Defense", `${coverageName} (${run.defPersonnel})${disguised ? `. Before the snap it showed ${SHELL_WORDS[shownShell] || "another look"}` : ""}`],
+    ["Result", `${res.td ? "TOUCHDOWN" : FINISH[res.kind] || res.kind} (${res.yards >= 0 ? "+" : ""}${res.yards.toFixed(1)} yds)`],
   ];
-  if (st.throwInfo && !st.throwInfo.throwaway) {
-    const tgt = st.byId[st.throwInfo.targetId];
-    lines.push(["Passer Read", `Threw ${st.throwInfo.type} to ${tgt ? tgt.label : "target"} (${st.throwInfo.why}, sep ${st.throwInfo.sep.toFixed(1)} yd)`]);
+  if (run.throwInfo && !run.throwInfo.throwaway) {
+    const { type, targetId, why, sep } = run.throwInfo;
+    lines.push(["Throw", `${type} to ${run.byId[targetId]?.label || "a receiver"}, ${whyHeThrew(why)}, ${sep.toFixed(1)} yd from the nearest defender`]);
   }
   if (res.kind === "penalty" && res.penalty) {
     lines.push(["Penalty", `${res.penalty.rule} (-${res.penalty.yards} yds): ${res.penalty.summary}`]);
-  } else if (st.ignoredFlags && st.ignoredFlags.length) {
-    lines.push(["Backyard Mode", `Ignored ${st.ignoredFlags.length} NFL flag(s): ${st.ignoredFlags.map((f) => f.rule).join(", ")}`]);
+  } else if (run.ignoredFlags?.length) {
+    lines.push(["No Flags", `Let go: ${run.ignoredFlags.map((f) => f.rule).join(", ")}`]);
   }
-  for (const [k, v] of lines) {
-    const row = document.createElement("div");
-    const strong = document.createElement("strong");
-    strong.textContent = `${k}: `;
-    row.append(strong, document.createTextNode(v));
-    dom.filmSummary.append(row);
-  }
+  dom.film.replaceChildren(
+    ...lines.map(([k, v]) => {
+      const row = document.createElement("div");
+      const strong = document.createElement("strong");
+      strong.textContent = `${k}: `;
+      row.append(strong, v);
+      return row;
+    })
+  );
 }
 
-function updateReplayTime() {
-  const frame = app.simState?.tape?.[app.replayIdx];
-  dom.replayTime.textContent = `${(frame ? frame.t : 0).toFixed(2)}s`;
+function moveReplay(position) {
+  app.replayAt = Math.max(0, Math.min(app.run.tape.length - 1, position));
+  replayScene(app.run, app.replayAt, scene);
+  const at = String(Math.round(app.replayAt * 20) / 20);
+  if (dom.scrub.value !== at) dom.scrub.value = at;
+  setHidden(dom.banner, app.replayAt < app.run.tape.length - 1.5);
+  setText(dom.time, `${app.run.tape[Math.floor(app.replayAt)].t.toFixed(1)}s`);
 }
 
-// Coordinate snapping when dragging players on the chalkboard.
-function snapAlign(dx, dy) {
-  if (!app.snapGuides) {
-    const clDy = clamp(Math.round(dy * 10) / 10, -11, 2.5);
-    return {
-      dx: clamp(Math.round(dx * 10) / 10, -25.0, 25.0),
-      dy: clDy,
-      onLos: Math.abs(clDy) <= LOS_BAND && clDy <= 0.2,
-    };
-  }
-  // Magnetic snap to NFL landmarks (center, hashes, numbers) or 0.5 yd grid
-  const marks = [0, HASH_LEFT - DEFAULT_BALL_X, HASH_RIGHT - DEFAULT_BALL_X, NUMBERS_LEFT - DEFAULT_BALL_X, NUMBERS_RIGHT - DEFAULT_BALL_X];
-  let sdx = Math.round(dx * 2) / 2;
-  for (const m of marks) {
-    if (Math.abs(dx - m) < 0.45) {
-      sdx = Math.round(m * 100) / 100;
-      break;
-    }
-  }
-  sdx = clamp(sdx, -25.0, 25.0);
-
-  let sdy = Math.round(dy * 4) / 4;
-  let onLos = false;
-  if (dy > -0.85 && dy <= 0.15) {
-    sdy = -0.35;
-    onLos = true;
-  } else if (dy <= -0.85 && dy >= -1.55) {
-    sdy = -1.25;
-    onLos = false;
-  }
-  sdy = clamp(sdy, -11, 2.5);
-  return { dx: sdx, dy: sdy, onLos };
+function setPlaying(on) {
+  app.playing = on;
+  setText(dom.replayPlay, on ? "Pause" : "Play");
 }
 
-function canvasPoint(ev) {
-  const rect = dom.canvas.getBoundingClientRect();
-  return { sx: ev.clientX - rect.left, sy: ev.clientY - rect.top };
+function togglePlaying() {
+  if (app.mode !== "replay") return;
+  if (!app.playing && app.replayAt >= app.run.tape.length - 1) moveReplay(0);
+  setPlaying(!app.playing);
+  redraw();
 }
 
-function hitTestDesign(sx, sy) {
-  // 1. Check selected player's route / run handles first so vertices are easy to grab.
-  const sel = getSelectedPlayer();
-  if (sel) {
-    const asgn = app.spec.assignments[sel.id];
-    const list = asgn?.role === "route" ? asgn.route?.pts : asgn?.role === "runner" ? asgn.run?.pts : null;
-    const kind = asgn?.role === "runner" ? "run" : "route";
-    if (list) {
-      for (let i = 0; i < list.length; i++) {
-        const sp = fieldToScreen(vp, DEFAULT_BALL_X + list[i].dx, DEFAULT_LOS + list[i].dy);
-        if (Math.hypot(sp.x - sx, sp.y - sy) <= 13) {
-          return { type: "vertex", playerId: sel.id, idx: i, kind };
-        }
-      }
-    }
-  }
-  // 2. Check all 11 offensive players.
-  for (const p of app.spec.players) {
-    const sp = fieldToScreen(vp, DEFAULT_BALL_X + p.align.dx, DEFAULT_LOS + p.align.dy);
-    if (Math.hypot(sp.x - sx, sp.y - sy) <= 18) {
-      return { type: "player", playerId: p.id };
-    }
-  }
-  return null;
+function stepReplay(frames) {
+  if (app.mode !== "replay") return;
+  setPlaying(false);
+  moveReplay(Math.round(app.replayAt) + frames);
+  redraw();
 }
 
-function onPointerDown(ev) {
-  if (app.mode !== "design" || ev.button !== 0) return;
-  const { sx, sy } = canvasPoint(ev);
-  const hit = hitTestDesign(sx, sy);
+function setSpeed(speed) {
+  app.speed = speed;
+  for (const b of dom.speeds) {
+    const on = Number(b.dataset.speed) === speed;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-pressed", String(on));
+  }
+  library.saveSetting("speed", speed);
+}
 
-  if (hit && hit.type === "vertex") {
-    app.selectedVertex = { playerId: hit.playerId, idx: hit.idx, kind: hit.kind };
-    app.drag = hit;
-    dom.canvas.setPointerCapture(ev.pointerId);
-    dom.canvas.classList.add("mode-grabbing");
-    syncPlayerInspector();
+// ---- wiring ----------------------------------------------------------------------
+
+const pointer = wirePointer({
+  canvas: dom.canvas,
+  board,
+  scene,
+  redraw,
+  preview: () => {
+    library.setBusy(true);
+    refresh();
+  },
+  commit: (options) => {
+    plays.commit(options);
+    library.setBusy(false);
+    inspector.syncPlay();
+    syncHint();
+  },
+  select,
+  reset,
+  say: (text) => plays.say(text),
+});
+const inspector = wireInspector({ edit });
+plays = wirePlays({ library, show: showPlay });
+
+// A control reached with the Tab key keeps its own keys. One just clicked with
+// the mouse does not, so Space still runs the play after a click on the board's
+// buttons.
+let byKeyboard = false;
+const TEXT_TYPES = ["text", "number"];
+const isTyping = (el, code) => {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.matches("select")) return byKeyboard || code !== "Space";
+  return el.matches("textarea") || (el instanceof HTMLInputElement && TEXT_TYPES.includes(el.type));
+};
+const ownsKey = (el) => byKeyboard && el instanceof HTMLElement && el.matches("button, input[type=checkbox]");
+
+// The next man left or right of the one selected.
+function pickNext(step) {
+  const men = [...app.spec.players].sort((a, b) => a.align.dx - b.align.dx || b.align.dy - a.align.dy);
+  const i = men.findIndex((p) => p.id === app.selectedId);
+  app.selectedId = men[(i + step + men.length) % men.length].id;
+  app.vertex = null;
+  app.drawing = null;
+  app.pen = null;
+  select();
+}
+
+// Some browsers press a focused button when Space comes back up.
+let spaceUsed = false;
+function onKeyUp(ev) {
+  if (ev.code !== "Space" || !spaceUsed) return;
+  spaceUsed = false;
+  ev.preventDefault();
+}
+
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+const TOOL_KEYS = { 1: "select", 2: "route", 3: "motion", 4: "run" };
+
+function onKey(ev) {
+  if (ev.key === "Tab") byKeyboard = true;
+  if (dom.modal.open || (ev.key === "Escape" && plays.dismiss())) return;
+  if (isTyping(ev.target, ev.code) || app.gesture || ev.altKey) return;
+  const design = app.mode === "design";
+  const key = ev.key.toLowerCase();
+  if (ev.ctrlKey || ev.metaKey) {
+    if (key === "z" && !ev.shiftKey) plays.undo();
+    else if (key === "y" || key === "z") plays.redo();
+    else return;
+    ev.preventDefault();
     return;
   }
-
-  if (hit && hit.type === "player") {
-    app.selectedPlayerId = hit.playerId;
-    app.selectedVertex = null;
-    if (app.tool === "select") {
-      app.drag = hit;
-      dom.canvas.setPointerCapture(ev.pointerId);
-      dom.canvas.classList.add("mode-grabbing");
-    }
-    syncPlayerInspector();
-    return;
-  }
-
-  // Empty turf click while in a draw tool
-  const field = screenToField(vp, sx, sy);
-  const dx = Math.round(clamp(field.x - DEFAULT_BALL_X, -25, 25) * 10) / 10;
-  const dy = Math.round(clamp(field.y - DEFAULT_LOS, -10, 34) * 10) / 10;
-  const p = getSelectedPlayer();
-  if (!p) return;
-
-  if (app.tool === "route") {
-    const cur = app.spec.assignments[p.id];
-    const pts = cur?.role === "route" && Array.isArray(cur.route?.pts) ? [...cur.route.pts] : [];
-    const delay = cur?.route?.releaseDelay || 0;
-    pts.push({ dx, dy, pace: 1.0, action: pts.length === 0 ? "cut" : "run" });
-    app.spec.assignments[p.id] = { role: "route", route: { releaseDelay: delay, pts } };
-    app.selectedVertex = { playerId: p.id, idx: pts.length - 1, kind: "route" };
-    // Ensure newly drawn route is in read list if under 4 reads
-    const passNode = currentPassNode();
-    if (!passNode.reads.includes(p.id) && passNode.reads.length < 4 && p.pos !== "QB") {
-      passNode.reads.push(p.id);
-    }
-    saveActiveSpec();
-    recomputeLegality();
-    syncPlayerInspector();
-  } else if (app.tool === "motion") {
-    const clampedDy = Math.min(-0.8, dy);
-    let mStep = (app.spec.presnap || []).find((s) => s.kind === "motion" && s.playerId === p.id);
-    if (!mStep) {
-      app.spec.presnap = (app.spec.presnap || []).filter((s) => s.kind !== "motion");
-      mStep = { kind: "motion", playerId: p.id, trigger: dom.motionTrigger.value || "snapAtEnd", path: [] };
-      app.spec.presnap.push(mStep);
-    }
-    mStep.path.push({ dx, dy: clampedDy, speedFrac: 0.88 });
-    saveActiveSpec();
-    recomputeLegality();
-    syncPlayerInspector();
-  } else if (app.tool === "run") {
-    app.spec.playType = "run";
-    const cur = app.spec.assignments[p.id];
-    const pts = cur?.role === "runner" && Array.isArray(cur.run?.pts) ? [...cur.run.pts] : [];
-    pts.push({ dx, dy });
-    app.spec.assignments[p.id] = { role: "runner", run: { pts } };
-    app.selectedVertex = { playerId: p.id, idx: pts.length - 1, kind: "run" };
-    saveActiveSpec();
-    recomputeLegality();
-    syncAllControls();
-  }
-}
-
-function onPointerMove(ev) {
-  if (app.mode !== "design") return;
-  const { sx, sy } = canvasPoint(ev);
-  if (!app.drag) {
-    if (app.tool === "select") {
-      const hit = hitTestDesign(sx, sy);
-      dom.canvas.classList.toggle("mode-grab", !!hit);
-    }
-    return;
-  }
-  const field = screenToField(vp, sx, sy);
-  if (app.drag.type === "player") {
-    const p = app.spec.players.find((x) => x.id === app.drag.playerId);
-    if (!p) return;
-    const prevDx = p.align.dx;
-    const snapped = snapAlign(field.x - DEFAULT_BALL_X, field.y - DEFAULT_LOS);
-    const shiftX = snapped.dx - prevDx;
-    p.align.dx = snapped.dx;
-    p.align.dy = snapped.dy;
-    p.align.onLos = snapped.onLos;
-    // Shift route horizontally with player when dragging pre-snap alignment so custom shape stays intact.
-    const asgn = app.spec.assignments[p.id];
-    if (asgn?.role === "route" && asgn.route?.pts) {
-      for (const pt of asgn.route.pts) pt.dx = Math.round(clamp(pt.dx + shiftX, -25, 25) * 10) / 10;
-    }
-    app.dragInfo = {
-      label: p.label,
-      x: DEFAULT_BALL_X + p.align.dx,
-      y: DEFAULT_LOS + p.align.dy,
-      dx: p.align.dx,
-      dy: p.align.dy,
-      onLos: p.align.onLos,
-    };
-    recomputeLegality();
-    syncPlayerInspector();
-  } else if (app.drag.type === "vertex") {
-    const asgn = app.spec.assignments[app.drag.playerId];
-    const list = app.drag.kind === "run" ? asgn?.run?.pts : asgn?.route?.pts;
-    if (!list || !list[app.drag.idx]) return;
-    list[app.drag.idx].dx = Math.round(clamp(field.x - DEFAULT_BALL_X, -25, 25) * 10) / 10;
-    list[app.drag.idx].dy = Math.round(clamp(field.y - DEFAULT_LOS, -10, 34) * 10) / 10;
-    recomputeLegality();
-    syncPlayerInspector();
-  }
-}
-
-function onPointerUp(ev) {
-  if (!app.drag) return;
-  try {
-    dom.canvas.releasePointerCapture(ev.pointerId);
-  } catch {
-    // ignore if pointer already released
-  }
-  app.drag = null;
-  app.dragInfo = null;
-  dom.canvas.classList.remove("mode-grabbing");
-  saveActiveSpec();
-}
-
-function wireEvents() {
-  dom.canvas.addEventListener("pointerdown", onPointerDown);
-  dom.canvas.addEventListener("pointermove", onPointerMove);
-  dom.canvas.addEventListener("pointerup", onPointerUp);
-  dom.canvas.addEventListener("pointercancel", onPointerUp);
-
-  dom.playSelect.addEventListener("change", () => loadPlay(Number(dom.playSelect.value)));
-
-  dom.newPlay.addEventListener("click", () => {
-    const fresh = createBlankPlay({ name: `Custom Play ${app.plays.length + 1}` });
-    app.plays.push(fresh);
-    loadPlay(app.plays.length - 1);
-  });
-
-  dom.mirrorPlay.addEventListener("click", () => {
-    app.spec = mirrorPlay(app.spec);
-    saveActiveSpec();
-    recomputeLegality();
-    syncAllControls();
-  });
-
-  for (const b of dom.toolBtns) {
-    b.addEventListener("click", () => setTool(b.dataset.tool));
-  }
-
-  dom.snapGuides.addEventListener("change", () => {
-    app.snapGuides = dom.snapGuides.checked;
-  });
-
-  dom.previewDef.addEventListener("change", () => {
-    app.showDefensePreview = dom.previewDef.checked;
-    recomputeLegality();
-  });
-
-  dom.covSelect.addEventListener("change", () => {
-    app.coverage = dom.covSelect.value;
-    if (app.showDefensePreview) recomputeLegality();
-  });
-
-  dom.defPers.addEventListener("change", () => {
-    app.defPersonnel = dom.defPers.value;
-    if (app.showDefensePreview) recomputeLegality();
-  });
-
-  dom.boxTilt.addEventListener("input", () => {
-    app.runCred = Number(dom.boxTilt.value) / 100;
-    dom.boxTiltVal.textContent = `${dom.boxTilt.value}%`;
-    if (app.showDefensePreview) recomputeLegality();
-  });
-
-  dom.noFlagsToggle.addEventListener("change", () => {
-    app.noFlags = dom.noFlagsToggle.checked;
-    dom.noFlagsWrap.classList.toggle("is-backyard", app.noFlags);
-    dom.noFlagsLabel.textContent = app.noFlags ? "No Flags / Backyard" : "Strict NFL Rules";
-  });
-
-  dom.runPlay.addEventListener("click", startSandboxRun);
-  dom.rerunPlay.addEventListener("click", startSandboxRun);
-  dom.backDesign.addEventListener("click", enterDesignMode);
-
-  dom.replayPlay.addEventListener("click", () => {
-    if (app.mode !== "replay" || !app.simState) return;
-    if (app.replayIdx >= app.simState.tape.length - 1) app.replayIdx = 0;
-    app.replayPlaying = !app.replayPlaying;
-    dom.replayPlay.textContent = app.replayPlaying ? "Pause" : "Play";
-  });
-
-  dom.replayStepBack.addEventListener("click", () => {
-    if (app.mode !== "replay" || !app.simState) return;
-    app.replayPlaying = false;
-    dom.replayPlay.textContent = "Play";
-    app.replayIdx = Math.max(0, app.replayIdx - 1);
-    dom.replayScrub.value = String(app.replayIdx);
-    updateReplayTime();
-  });
-
-  dom.replayStepFwd.addEventListener("click", () => {
-    if (app.mode !== "replay" || !app.simState) return;
-    app.replayPlaying = false;
-    dom.replayPlay.textContent = "Play";
-    app.replayIdx = Math.min(app.simState.tape.length - 1, app.replayIdx + 1);
-    dom.replayScrub.value = String(app.replayIdx);
-    updateReplayTime();
-  });
-
-  dom.replaySpeed.addEventListener("change", () => {
-    app.replaySpeed = Number(dom.replaySpeed.value) || 0.5;
-  });
-
-  dom.replayScrub.addEventListener("input", () => {
-    if (app.mode !== "replay" || !app.simState) return;
-    app.replayPlaying = false;
-    dom.replayPlay.textContent = "Play";
-    app.replayIdx = clamp(Number(dom.replayScrub.value), 0, Math.max(0, app.simState.tape.length - 1));
-    updateReplayTime();
-  });
-
-  dom.coverageReveal.addEventListener("change", () => {
-    app.showCoverageReveal = dom.coverageReveal.checked;
-  });
-
-  // Play setup inspector
-  dom.playName.addEventListener("input", () => {
-    app.spec.name = dom.playName.value || "Untitled Play";
-    saveActiveSpec();
-  });
-
-  dom.personnelSelect.addEventListener("change", () => {
-    const pers = dom.personnelSelect.value;
-    const snapKind = app.spec.ballGraph?.snapKind || "gun";
-    app.spec.personnel = pers;
-    app.spec.players = buildPersonnelPlayers(pers, snapKind);
-    app.spec.assignments = defaultAssignmentsFor(app.spec.players);
-    app.spec.presnap = [];
-    const passNode = currentPassNode();
-    passNode.reads = app.spec.players
-      .filter((p) => app.spec.assignments[p.id]?.role === "route")
-      .slice(0, 3)
-      .map((p) => p.id);
-    app.selectedPlayerId = app.spec.players[7]?.id || app.spec.players[0].id;
-    app.selectedVertex = null;
-    saveActiveSpec();
-    recomputeLegality();
-    syncAllControls();
-  });
-
-  dom.playType.addEventListener("change", () => {
-    app.spec.playType = dom.playType.value;
-    saveActiveSpec();
-    recomputeLegality();
-  });
-
-  dom.snapKind.addEventListener("change", () => {
-    const k = dom.snapKind.value;
-    app.spec.ballGraph.snapKind = k;
-    const qb = app.spec.players.find((p) => p.pos === "QB");
-    if (qb) {
-      qb.align.dy = k === "under" ? -1.15 : k === "pistol" ? -3.8 : -4.8;
-      qb.align.onLos = false;
-    }
-    saveActiveSpec();
-    recomputeLegality();
-    syncPlayerInspector();
-  });
-
-  dom.dropStyle.addEventListener("change", () => {
-    app.spec.drop.style = dom.dropStyle.value;
-    saveActiveSpec();
-  });
-
-  for (const b of dom.slideBtns) {
-    b.addEventListener("click", () => {
-      app.spec.protection.slide = Number(b.dataset.slide);
-      saveActiveSpec();
-      syncAllControls();
-    });
-  }
-
-  // Player inspector controls
-  dom.pLabel.addEventListener("input", () => {
-    const p = getSelectedPlayer();
-    if (!p) return;
-    p.label = dom.pLabel.value.trim() || p.label;
-    saveActiveSpec();
-    recomputeLegality();
-  });
-
-  dom.pPos.addEventListener("change", () => {
-    const p = getSelectedPlayer();
-    if (!p) return;
-    p.pos = dom.pPos.value;
-    saveActiveSpec();
-    recomputeLegality();
-    syncPlayerInspector();
-  });
-
-  dom.pNum.addEventListener("input", () => {
-    const p = getSelectedPlayer();
-    if (!p) return;
-    const n = Number(dom.pNum.value);
-    if (Number.isFinite(n)) p.num = clamp(Math.round(n), 0, 99);
-    saveActiveSpec();
-    recomputeLegality();
-    syncPlayerInspector();
-  });
-
-  dom.pRole.addEventListener("change", () => {
-    const p = getSelectedPlayer();
-    if (!p) return;
-    const role = dom.pRole.value;
-    if (role === "route") {
-      const prev = app.spec.assignments[p.id]?.route;
-      app.spec.assignments[p.id] = {
-        role: "route",
-        route: prev && prev.pts?.length ? prev : { releaseDelay: 0, pts: [{ dx: p.align.dx, dy: 8, pace: 1.0, action: "cut" }] },
-      };
-    } else if (role === "block") {
-      app.spec.assignments[p.id] = { role: "block", block: { kind: "passPro", dir: 0 } };
-    } else if (role === "runner") {
-      app.spec.playType = "run";
-      app.spec.assignments[p.id] = {
-        role: "runner",
-        run: { pts: [{ dx: p.align.dx + 1.5, dy: 0.6 }, { dx: p.align.dx + 2.5, dy: 8.0 }] },
-      };
+  if (ARROWS[ev.key]) {
+    const [dx, dy] = ARROWS[ev.key];
+    if (ev.target === dom.scrub || !design) {
+      if (app.mode !== "replay" || !dx) return;
+      stepReplay(dx);
+    } else if (ev.target instanceof HTMLInputElement) {
+      return;
     } else {
-      app.spec.assignments[p.id] = { role: "passer" };
+      pointer.nudge(dx, dy);
     }
-    app.selectedVertex = null;
-    saveActiveSpec();
-    recomputeLegality();
-    syncAllControls();
-  });
-
-  dom.pOnLos.addEventListener("change", () => {
-    const p = getSelectedPlayer();
-    if (!p) return;
-    p.align.onLos = dom.pOnLos.checked;
-    p.align.dy = p.align.onLos ? -0.35 : -1.3;
-    saveActiveSpec();
-    recomputeLegality();
-    syncPlayerInspector();
-  });
-
-  dom.pReported.addEventListener("change", () => {
-    const p = getSelectedPlayer();
-    if (!p) return;
-    p.reportedEligible = dom.pReported.checked;
-    saveActiveSpec();
-    recomputeLegality();
-    syncPlayerInspector();
-  });
-
-  for (const b of dom.readBtns) {
-    b.addEventListener("click", () => {
-      const p = getSelectedPlayer();
-      if (!p) return;
-      const num = Number(b.dataset.read);
-      const passNode = currentPassNode();
-      const reads = (passNode.reads || []).filter((id) => id !== p.id);
-      if (num > 0) reads.splice(Math.min(num - 1, reads.length), 0, p.id);
-      passNode.reads = reads;
-      saveActiveSpec();
-      syncPlayerInspector();
-    });
+  } else if (design && (ev.key === "[" || ev.key === "]")) {
+    pickNext(ev.key === "[" ? -1 : 1);
+  } else if (ev.repeat) {
+    return;
+  } else if (ev.code === "Space") {
+    if (ownsKey(ev.target)) return;
+    spaceUsed = true;
+    if (design) runPlay();
+    else togglePlaying();
+  } else if (!design && (key === "r" || ev.key === "Escape")) {
+    reset();
+  } else if (design && app.drawing && (ev.key === "Enter" || ev.key === "Escape")) {
+    if (ownsKey(ev.target)) return;
+    app.drawing = null;
+    app.pen = null;
+    select();
+  } else if (design && (ev.key === "Delete" || ev.key === "Backspace")) {
+    if (!inspector.removeDot()) return;
+  } else if (design && TOOL_KEYS[ev.key]) {
+    setTool(TOOL_KEYS[ev.key]);
+  } else if (design && key === "m") {
+    dom.mirror.click();
+  } else {
+    return;
   }
+  ev.preventDefault();
+}
 
-  dom.pDelay.addEventListener("input", () => {
-    const p = getSelectedPlayer();
-    const asgn = p && app.spec.assignments[p.id];
-    if (!asgn || asgn.role !== "route") return;
-    const sec = Number(dom.pDelay.value) / 10;
-    asgn.route.releaseDelay = sec;
-    dom.delayVal.textContent = `${sec.toFixed(1)}s`;
-    saveActiveSpec();
-  });
+for (const [value, { name }] of Object.entries(COVERAGES)) {
+  const o = document.createElement("option");
+  o.value = value;
+  o.textContent = name;
+  dom.coverage.append(o);
+}
+dom.coverage.value = app.coverage;
 
-  dom.vertexAction.addEventListener("change", () => {
-    const v = app.selectedVertex;
-    const pt = v && app.spec.assignments[v.playerId]?.route?.pts?.[v.idx];
-    if (!pt) return;
-    pt.action = dom.vertexAction.value;
-    saveActiveSpec();
-    recomputeLegality();
-  });
-
-  dom.vertexDel.addEventListener("click", () => {
-    const v = app.selectedVertex;
-    const pts = v && app.spec.assignments[v.playerId]?.route?.pts;
-    if (!pts || !pts[v.idx]) return;
-    pts.splice(v.idx, 1);
-    app.selectedVertex = pts.length ? { playerId: v.playerId, idx: Math.max(0, v.idx - 1), kind: "route" } : null;
-    saveActiveSpec();
-    recomputeLegality();
-    syncPlayerInspector();
-  });
-
-  dom.clearRoute.addEventListener("click", () => {
-    const p = getSelectedPlayer();
-    if (!p) return;
-    app.spec.assignments[p.id] = { role: "route", route: { releaseDelay: 0, pts: [] } };
-    app.selectedVertex = null;
-    saveActiveSpec();
-    recomputeLegality();
-    syncPlayerInspector();
-  });
-
-  dom.pBlockKind.addEventListener("change", () => {
-    const p = getSelectedPlayer();
-    const asgn = p && app.spec.assignments[p.id];
-    if (!asgn || asgn.role !== "block") return;
-    const kind = dom.pBlockKind.value;
-    asgn.block = { kind, dir: kind === "slideLeft" ? -1 : kind === "slideRight" || kind === "runDrive" || kind === "pullLead" ? 1 : 0 };
-    saveActiveSpec();
-  });
-
-  dom.motionTrigger.addEventListener("change", () => {
-    const p = getSelectedPlayer();
-    const m = p && (app.spec.presnap || []).find((s) => s.kind === "motion" && s.playerId === p.id);
-    if (m) {
-      m.trigger = dom.motionTrigger.value;
-      saveActiveSpec();
-      recomputeLegality();
-    }
-  });
-
-  dom.clearMotion.addEventListener("click", () => {
-    const p = getSelectedPlayer();
-    if (!p) return;
-    app.spec.presnap = (app.spec.presnap || []).filter((s) => !(s.kind === "motion" && s.playerId === p.id));
-    saveActiveSpec();
-    recomputeLegality();
-  });
-
-  // JSON Import / Export Modal
-  dom.jsonOpen.addEventListener("click", () => {
-    dom.jsonText.value = serializePlay(app.spec);
-    dom.jsonStatus.textContent = "";
-    dom.jsonModal.hidden = false;
-  });
-
-  dom.jsonClose.addEventListener("click", () => {
-    dom.jsonModal.hidden = true;
-  });
-
-  dom.jsonCopy.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(dom.jsonText.value);
-      dom.jsonStatus.textContent = "Copied PlaySpec v1 JSON to clipboard.";
-    } catch {
-      dom.jsonText.select();
-      dom.jsonStatus.textContent = "Selected JSON — press Ctrl/Cmd+C to copy.";
-    }
-  });
-
-  dom.jsonImport.addEventListener("click", () => {
-    try {
-      const loaded = parsePlay(dom.jsonText.value);
-      app.spec = loaded;
-      saveActiveSpec();
-      recomputeLegality();
-      syncAllControls();
-      dom.jsonModal.hidden = true;
-    } catch (err) {
-      dom.jsonStatus.textContent = `Invalid JSON: ${err.message}`;
-    }
-  });
-
-  // Keyboard shortcuts
-  window.addEventListener("keydown", (ev) => {
-    const tag = ev.target && ev.target.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (ev.code === "Space") {
-      ev.preventDefault();
-      if (app.mode === "design") startSandboxRun();
-      else if (app.mode === "replay") dom.replayPlay.click();
-    } else if (ev.code === "Escape" && app.mode !== "design") {
-      enterDesignMode();
-    } else if (app.mode === "design") {
-      if (ev.key === "1") setTool("select");
-      else if (ev.key === "2") setTool("route");
-      else if (ev.key === "3") setTool("motion");
-      else if (ev.key === "4") setTool("run");
-      else if (ev.key === "m" || ev.key === "M") dom.mirrorPlay.click();
+for (const b of dom.tools) b.addEventListener("click", () => setTool(b.dataset.tool));
+for (const b of dom.speeds) b.addEventListener("click", () => setSpeed(Number(b.dataset.speed)));
+dom.mirror.addEventListener("click", () => {
+  app.drawing = null;
+  edit(() => {
+    app.spec = mirrorPlay(app.spec);
+  }, { renamed: false });
+});
+dom.shell.addEventListener("change", () => {
+  app.showShell = dom.shell.checked;
+  refreshShell();
+});
+dom.coverage.addEventListener("change", () => {
+  app.coverage = dom.coverage.value;
+  refreshShell();
+});
+dom.defPersonnel.addEventListener("change", () => {
+  app.defPersonnel = dom.defPersonnel.value;
+  refreshShell();
+});
+dom.boxTilt.addEventListener("input", () => {
+  app.runCred = Number(dom.boxTilt.value) / 100;
+  setText(dom.boxTiltVal, `${dom.boxTilt.value}%`);
+  refreshShell();
+});
+for (const b of dom.rules) {
+  b.addEventListener("click", () => {
+    app.noFlags = b.dataset.rules === "none";
+    for (const other of dom.rules) {
+      other.classList.toggle("is-active", other === b);
+      other.setAttribute("aria-pressed", String(other === b));
     }
   });
 }
+$("[data-run-play]").addEventListener("click", runPlay);
+$("[data-rerun-play]").addEventListener("click", runPlay);
+$("[data-reset-play]").addEventListener("click", reset);
+dom.replayPlay.addEventListener("click", togglePlaying);
+for (const b of dom.steps) b.addEventListener("click", () => stepReplay(Number(b.dataset.replayStep)));
+dom.scrub.addEventListener("input", () => {
+  if (app.mode !== "replay") return;
+  setPlaying(false);
+  moveReplay(Number(dom.scrub.value));
+  redraw();
+});
+dom.reveal.addEventListener("change", () => {
+  app.showReveal = dom.reveal.checked;
+  dom.stage.classList.toggle("is-revealed", app.showReveal);
+  redraw();
+});
+window.addEventListener("keydown", onKey);
+window.addEventListener("keyup", onKeyUp);
+window.addEventListener("pointerdown", () => {
+  byKeyboard = false;
+}, true);
+window.addEventListener("pagehide", () => library.flush());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") library.flush();
+});
 
-function resizeCanvas() {
-  const rect = dom.stageWrap.getBoundingClientRect();
-  const W = Math.max(320, Math.round(rect.width));
-  const H = Math.max(320, Math.round(rect.height));
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  if (dom.canvas.width !== Math.round(W * dpr) || dom.canvas.height !== Math.round(H * dpr)) {
-    dom.canvas.width = Math.round(W * dpr);
-    dom.canvas.height = Math.round(H * dpr);
-  }
-  fitViewport(vp, W, H, DEFAULT_LOS, 11, 31);
-  return dpr;
-}
-
-function tickFrame(nowMs) {
-  const dt = app.lastRaf ? Math.min(0.05, (nowMs - app.lastRaf) / 1000) : DT;
-  app.lastRaf = nowMs;
-
-  if (app.mode === "live" && app.simState) {
-    // Advance simulation smoothly at 60 Hz wall-clock pace
-    const steps = Math.max(1, Math.min(3, Math.round(dt / DT)));
-    for (let i = 0; i < steps && app.simState.phase !== "dead"; i++) {
-      stepSandboxPlay(app.simState, DT);
-    }
-    if (app.simState.phase === "dead") {
-      enterReplayMode();
-    }
-  } else if (app.mode === "replay" && app.replayPlaying && app.simState) {
-    app.replayAccum += dt * 30 * app.replaySpeed; // tape recorded at 30 Hz
-    while (app.replayAccum >= 1) {
-      app.replayAccum -= 1;
-      if (app.replayIdx < app.simState.tape.length - 1) {
-        app.replayIdx += 1;
-      } else {
-        app.replayPlaying = false;
-        dom.replayPlay.textContent = "Play";
-        break;
-      }
-    }
-    dom.replayScrub.value = String(app.replayIdx);
-    updateReplayTime();
-  }
-
-  const dpr = resizeCanvas();
-  const activeFrame =
-    app.mode === "live" && app.simState
-      ? app.simState.tape[app.simState.tape.length - 1]
-      : app.mode === "replay" && app.simState
-        ? app.simState.tape[clamp(app.replayIdx, 0, Math.max(0, app.simState.tape.length - 1))]
-        : null;
-
-  renderChalkboard(ctx, vp, {
-    spec: app.spec,
-    legality: app.legality,
-    ballX: DEFAULT_BALL_X,
-    los: DEFAULT_LOS,
-    togo: DEFAULT_TOGO,
-    dpr,
-    mode: app.mode,
-    frame: activeFrame,
-    previewDef: app.previewDefState,
-    coverageReveal: app.simState?.coverageReveal || null,
-    showCoverageReveal: app.mode === "replay" && app.showCoverageReveal,
-    ui: {
-      selectedPlayerId: app.selectedPlayerId,
-      selectedVertex: app.selectedVertex,
-      dragInfo: app.dragInfo,
-      showDefensePreview: app.showDefensePreview,
-    },
-  });
-
-  requestAnimationFrame(tickFrame);
-}
-
-// Expose read-only inspection hook for automated playtests/captures without polluting gameplay.
+// For automated playtests; the page itself never reads it.
 window.__playbookDebug = {
   getState: () => ({
     mode: app.mode,
     tool: app.tool,
-    selectedPlayerId: app.selectedPlayerId,
+    playId: app.playId,
+    selectedPlayerId: app.selectedId,
     coverage: app.coverage,
     noFlags: app.noFlags,
+    speed: app.speed,
+    saved: library.status,
     legality: app.legality,
-    result: app.simState?.result || null,
-    tapeLen: app.simState?.tape?.length || 0,
-    replayIdx: app.replayIdx,
-    showCoverageReveal: app.showCoverageReveal,
+    result: app.run?.result || null,
+    tapeLen: app.run?.tape.length || 0,
+    replayIdx: Math.round(app.replayAt),
+    showCoverageReveal: app.showReveal,
   }),
+  getPlay: () => clonePlay(app.spec),
   fieldToCanvasPoint: (dx, dy) => {
     const rect = dom.canvas.getBoundingClientRect();
-    const p = fieldToScreen(vp, DEFAULT_BALL_X + dx, DEFAULT_LOS + dy);
-    return { x: rect.left + p.x, y: rect.top + p.y };
+    return { x: rect.left + screenX(board.vp, BALL_X + dx), y: rect.top + screenY(board.vp, LOS + dy) };
   },
 };
 
-populateStaticSelects();
-wireEvents();
-loadPlay(0);
+plays.start();
+setSpeed(SPEEDS.includes(library.setting("speed")) ? library.setting("speed") : app.speed);
 setTool("select");
-requestAnimationFrame(tickFrame);
+new ResizeObserver(fitBoard).observe(dom.stage);
+fitBoard();
+warmUp();
+
+// The first run of a play is slow until the browser has compiled the simulation,
+// so a throwaway play is run in the gaps after the page has drawn itself.
+function warmUp() {
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(() => fn({ timeRemaining: () => 4 }), 60));
+  let left = 3;
+  let state = null;
+  const slice = (deadline) => {
+    while (left > 0 && isRolling() === false && deadline.timeRemaining() > 2) {
+      if (!state) state = createSandboxPlay(app.spec, { ...defenseOptions(), noFlags: true, seed: left });
+      for (let i = 0; i < 4 && state.phase !== "dead"; i++) stepSandboxPlay(state);
+      if (state.phase === "dead") {
+        state = null;
+        left -= 1;
+      }
+    }
+    if (left > 0) idle(slice);
+  };
+  idle(slice);
+}
