@@ -502,6 +502,7 @@ function enterPostPlayAll22(s) {
 // on would throw the play away, and the replay would put the men back at the
 // snap before the spot was marked.
 const GRADE_WAIT_MAX = 12; // seconds; past it the oracle is not coming, and a situation can go on without the grade
+const GRADE_WAIT_LONG = 3; // seconds; past it the bar says it is still at it, so the wait doesn't look stuck
 function awaitsGrade(s) {
   if (app.lastEntry || app.replay || app.runFilm || !s.result || s.result.kind === "delay") return false;
   return !(app.game && (app.game.recap || app.game.specialResult));
@@ -511,7 +512,13 @@ function tickGradeWait(s, dtReal) {
   const w = app.gradeWait;
   if (!w) return;
   w.waited += dtReal;
-  if (w.state === s && s.phase === "dead" && awaitsGrade(s) && !(isSituation() && w.waited >= GRADE_WAIT_MAX)) return;
+  if (w.state === s && s.phase === "dead" && awaitsGrade(s) && !(isSituation() && w.waited >= GRADE_WAIT_MAX)) {
+    if (!w.long && w.waited >= GRADE_WAIT_LONG) {
+      w.long = true;
+      refreshAll22Bar();
+    }
+    return;
+  }
   app.gradeWait = null;
   if (w.state !== s || s.phase !== "dead" || app.replay || app.runFilm || app.sitSnap || app.sideline) return;
   if (app.frames.length > 0) flow.startLoopReplay({ speed: 1 });
@@ -1421,8 +1428,11 @@ function steerEyes(s) {
 }
 
 // From the film camera his eyes go where the pointer is: to the receiver
-// whose chip it is nearest, or to that spot on the grass.
+// whose chip it is nearest, or to that spot on the grass. A pointer behind the
+// line is on its way to a button or back from one: his eyes stay downfield,
+// over it, so a throw by key doesn't wait for his head to come round.
 const SKY_AIM_PX = 64;
+const SKY_DOWNFIELD = 10; // yards past the line
 const onHalfYard = (v) => Math.round(v * 2) / 2;
 function steerEyesFromSky(s) {
   const at = { x: ((app.mouse.nx + 1) / 2) * stage.clientWidth, y: ((app.mouse.ny + 1) / 2) * stage.clientHeight };
@@ -1439,7 +1449,7 @@ function steerEyesFromSky(s) {
   const spot = picture.ground(at.x, at.y);
   if (!spot) return;
   const x = onHalfYard(clamp(spot.x, 0, FIELD_WIDTH));
-  const y = onHalfYard(clamp(spot.y, s.los - 8, s.los + 45));
+  const y = onHalfYard(spot.y < s.los ? s.los + SKY_DOWNFIELD : Math.min(spot.y, s.los + 45));
   command(s, { type: "look", x, y });
 }
 
@@ -1800,7 +1810,7 @@ function refreshAll22Bar() {
     { class: "fp-all22-outcome" },
     h("b", { text: what }),
     yards ? h("span", { class: "fp-all22-yds", text: yards }) : null,
-    g ? h("span", { class: `fp-all22-grade g-${mark(g.play)}`, text: playText(g.play) }) : grading ? h("span", { class: "fp-all22-grade grading", text: "Grading…" }) : null,
+    g ? h("span", { class: `fp-all22-grade g-${mark(g.play)}`, text: playText(g.play) }) : grading ? h("span", { class: "fp-all22-grade grading", text: app.gradeWait.long ? "Still grading…" : "Grading…" }) : null,
     cov ? h("span", { class: "fp-all22-cov", text: cov }) : null
   );
 
